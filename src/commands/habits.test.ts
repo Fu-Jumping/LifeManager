@@ -217,4 +217,170 @@ describe('habit commands', () => {
     expect(second.habit.goal).toBe(1);
     expect(store.map((item) => item.id)).toEqual(['habit-a', 'habit-b']);
   });
+
+  it('TASKS-10: reconciles today active HabitRecord.completed when editing habit goal or type without altering past records', async () => {
+    let habits: Habit[] = [
+      {
+        id: 'habit-goal',
+        title: '喝水',
+        type: 'count',
+        goal: 8,
+        unit: '杯',
+        frequency: { type: 'daily' },
+        archived: false,
+        createdAt: '2026-05-01T08:00:00.000Z',
+        updatedAt: '2026-05-01T08:00:00.000Z',
+        deletedAt: null,
+      },
+    ];
+    let records: HabitRecord[] = [
+      {
+        id: 'rec-yesterday',
+        habitId: 'habit-goal',
+        date: '2026-05-09',
+        value: 8,
+        completed: true,
+        createdAt: '2026-05-09T20:00:00.000Z',
+        updatedAt: '2026-05-09T20:00:00.000Z',
+        deletedAt: null,
+      },
+      {
+        id: 'rec-today',
+        habitId: 'habit-goal',
+        date: '2026-05-10',
+        value: 4,
+        completed: false,
+        createdAt: '2026-05-10T09:00:00.000Z',
+        updatedAt: '2026-05-10T09:00:00.000Z',
+        deletedAt: null,
+      },
+    ];
+    const writeHabitRecords = vi.fn(async (next: HabitRecord[]) => {
+      records = next;
+      return next;
+    });
+
+    const commands = createHabitCommands({
+      habitRepository: {
+        readHabits: async () => habits,
+        writeHabits: async (next) => {
+          habits = next;
+          return next;
+        },
+        readHabitRecords: async () => records,
+        writeHabitRecords,
+      },
+    });
+
+    const noonMay10 = new Date(2026, 4, 10, 12, 0, 0).toISOString();
+
+    // Case A1: goal 从 8 降到 4 -> 今日 4/4 立即变为 completed: true
+    const lowered = await commands.saveHabit(
+      { ...habits[0], goal: 4 },
+      noonMay10,
+    );
+    expect(lowered.habit.goal).toBe(4);
+    expect(records.find((r) => r.id === 'rec-today')?.completed).toBe(true);
+    expect(records.find((r) => r.id === 'rec-yesterday')?.completed).toBe(true);
+    expect(writeHabitRecords).toHaveBeenCalledTimes(1);
+
+    // Case B: goal 从 4 升到 10 -> 今日 4/10 立即变为 completed: false，且历史记录不动
+    const raised = await commands.saveHabit(
+      { ...habits[0], goal: 10 },
+      noonMay10,
+    );
+    expect(raised.habit.goal).toBe(10);
+    expect(records.find((r) => r.id === 'rec-today')?.completed).toBe(false);
+    expect(records.find((r) => r.id === 'rec-yesterday')?.completed).toBe(true);
+
+    // 此时再点 +1（5/10）仍为未完成，不会出现从已完成突然掉回未完成的反常
+    const incremented = await commands.incrementHabitRecord(
+      { habitId: 'habit-goal', date: '2026-05-10', delta: 1 },
+      noonMay10,
+    );
+    expect(incremented.record.value).toBe(5);
+    expect(incremented.record.completed).toBe(false);
+
+    // Case A2: type 切换为 boolean -> goal 规范化为 1，今日 5 >= 1 立即变为 completed: true
+    const switchedToBool = await commands.saveHabit(
+      { ...habits[0], type: 'boolean', goal: 10 },
+      noonMay10,
+    );
+    expect(switchedToBool.habit.type).toBe('boolean');
+    expect(switchedToBool.habit.goal).toBe(1);
+    expect(records.find((r) => r.id === 'rec-today')?.completed).toBe(true);
+  });
+
+  it('TASKS-10: uses dayStartHour logical today when reconciling HabitRecord.completed on saveHabit', async () => {
+    let habits: Habit[] = [
+      {
+        id: 'habit-night',
+        title: '夜间阅读',
+        type: 'count',
+        goal: 10,
+        unit: '页',
+        frequency: { type: 'daily' },
+        archived: false,
+        createdAt: '2026-05-01T08:00:00.000Z',
+        updatedAt: '2026-05-01T08:00:00.000Z',
+        deletedAt: null,
+      },
+    ];
+    let records: HabitRecord[] = [
+      {
+        id: 'rec-logical-today',
+        habitId: 'habit-night',
+        date: '2026-05-09',
+        value: 5,
+        completed: false,
+        createdAt: '2026-05-09T23:00:00.000Z',
+        updatedAt: '2026-05-09T23:00:00.000Z',
+        deletedAt: null,
+      },
+      {
+        id: 'rec-physical-next',
+        habitId: 'habit-night',
+        date: '2026-05-10',
+        value: 5,
+        completed: false,
+        createdAt: '2026-05-10T01:00:00.000Z',
+        updatedAt: '2026-05-10T01:00:00.000Z',
+        deletedAt: null,
+      },
+    ];
+
+    const commands = createHabitCommands({
+      habitRepository: {
+        readHabits: async () => habits,
+        writeHabits: async (next) => {
+          habits = next;
+          return next;
+        },
+        readHabitRecords: async () => records,
+        writeHabitRecords: async (next) => {
+          records = next;
+          return next;
+        },
+      },
+      appRepo: {
+        readSnapshot: async () => ({
+          tasks: [],
+          habits,
+          habitRecords: records,
+          focusLogs: [],
+          countdowns: [],
+          journals: {},
+          dailyStats: [],
+          settings: { schedule: { startOfWeek: 1, dayStartHour: 4 } } as never,
+        }),
+      },
+    });
+
+    // 本地 2026-05-10 02:00 在 dayStartHour=4 下属于逻辑日 2026-05-09
+    const twoAmLocal = new Date(2026, 4, 10, 2, 0, 0).toISOString();
+    await commands.saveHabit({ ...habits[0], goal: 5 }, twoAmLocal);
+
+    expect(records.find((r) => r.id === 'rec-logical-today')?.completed).toBe(true);
+    expect(records.find((r) => r.id === 'rec-physical-next')?.completed).toBe(false);
+  });
 });

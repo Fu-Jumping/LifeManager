@@ -1,8 +1,18 @@
 import type { CourseException, DBData, Semester } from '../../../src/types';
+import { isValidCalendarDate } from '../../../src/utils/logicalDate';
 import { resolveSemesterWeekNumber } from '../../../src/utils/semesterWeek';
 import { isCourseVisibleInSemester } from '../../../src/shared/courseVisibility';
 
 export { isCourseVisibleInSemester };
+
+export const DEFAULT_SEMESTER_TOTAL_WEEKS = 20;
+
+export const normalizeSemesterTotalWeeks = (totalWeeks?: number | null): number => {
+  if (typeof totalWeeks !== 'number' || !Number.isFinite(totalWeeks) || totalWeeks <= 0) {
+    return DEFAULT_SEMESTER_TOTAL_WEEKS;
+  }
+  return Math.min(52, Math.max(1, Math.floor(totalWeeks)));
+};
 
 export interface ResolvedDailyCourseItem {
   courseId: string;
@@ -25,7 +35,7 @@ const isNotDeleted = (item: { deletedAt?: string | null } | null | undefined): b
   Boolean(item) && !item?.deletedAt;
 
 const isValidIsoDate = (value: unknown): value is string =>
-  typeof value === 'string' && ISO_DATE_REGEX.test(value);
+  typeof value === 'string' && ISO_DATE_REGEX.test(value) && isValidCalendarDate(value);
 
 export const selectActiveSemesterForRead = (semesters: readonly Semester[]): Semester | null => {
   const active = semesters.filter((sem) => isNotDeleted(sem) && isValidIsoDate(sem.startDate));
@@ -71,10 +81,13 @@ export const resolveScheduledCoursesForDate = (
     ? resolveSemesterWeekNumber(activeSemester.startDate, isoDate, startOfWeek)
     : null;
 
+  const effectiveTotalWeeks = activeSemester
+    ? normalizeSemesterTotalWeeks(activeSemester.totalWeeks)
+    : 0;
   const isWithinSemester = activeSemester === null
     || (weekNumber !== null
       && weekNumber >= 1
-      && (activeSemester.totalWeeks <= 0 || weekNumber <= activeSemester.totalWeeks));
+      && weekNumber <= effectiveTotalWeeks);
 
   const activeCourses = (snapshot.courses ?? []).filter((course) =>
     isCourseVisibleInSemester(course, activeSemester, snapshot.semesters ?? []),

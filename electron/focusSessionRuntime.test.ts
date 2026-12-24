@@ -31,8 +31,7 @@ describe('focus session runtime', () => {
       soundsEnabled: true,
     });
 
-    vi.advanceTimersByTime(61_000);
-    await Promise.resolve();
+    await vi.advanceTimersByTimeAsync(61_000);
 
     expect(runtime.getSnapshot()).toEqual(expect.objectContaining({
       status: 'completed',
@@ -638,5 +637,75 @@ describe('focus session runtime', () => {
     await vi.advanceTimersByTimeAsync(120_000);
     expect(addFocusSession).toHaveBeenCalledTimes(1);
     runtime.dispose();
+  });
+
+  it('CALFOC-7: awaits addFocusSession before publishing completed snapshot and never celebrates false completion on DB write failure', async () => {
+    // 1) Non-cycle success: must NOT emit completed while DB write is in-flight
+    let resolvePersist!: () => void;
+    const delayedAdd = vi.fn(
+      () => new Promise<void>((resolve) => {
+        resolvePersist = resolve;
+      }),
+    );
+    const emitSuccess = vi.fn();
+    const successRuntime = createFocusSessionRuntime({
+      addFocusSession: delayedAdd,
+      emitSnapshot: emitSuccess,
+      now: () => Date.now(),
+      setInterval: global.setInterval,
+      clearInterval: global.clearInterval,
+    });
+
+    await successRuntime.start({
+      mode: 'custom',
+      customMinutes: 1,
+      initialTimeSeconds: 60,
+      selection: { type: 'custom', label: '先落库再报完成' },
+      soundsEnabled: true,
+    });
+
+    vi.advanceTimersByTime(60_000);
+    expect(delayedAdd).toHaveBeenCalledTimes(1);
+    expect(emitSuccess).not.toHaveBeenCalledWith(expect.objectContaining({ lastEvent: 'completed' }));
+    expect(successRuntime.getSnapshot().status).toBe('paused');
+    expect(successRuntime.getSnapshot().lastEvent).not.toBe('completed');
+
+    resolvePersist();
+    await vi.advanceTimersByTimeAsync(0);
+
+    const completedEmissions = emitSuccess.mock.calls.filter(
+      ([snap]) => (snap as { lastEvent?: string })?.lastEvent === 'completed',
+    );
+    expect(completedEmissions).toHaveLength(1);
+    expect(successRuntime.getSnapshot().status).toBe('completed');
+    successRuntime.dispose();
+
+    // 2) Non-cycle failure (unhandled): must NEVER emit completed, must call onPersistError and pause
+    const emitFailure = vi.fn();
+    const onPersistError = vi.fn();
+    const failingRuntime = createFocusSessionRuntime({
+      addFocusSession: vi.fn().mockRejectedValueOnce(new Error('SQLITE_FULL')),
+      emitSnapshot: emitFailure,
+      onPersistError,
+      now: () => Date.now(),
+      setInterval: global.setInterval,
+      clearInterval: global.clearInterval,
+    });
+
+    await failingRuntime.start({
+      mode: 'custom',
+      customMinutes: 1,
+      initialTimeSeconds: 60,
+      selection: { type: 'custom', label: '写库失败不报完成' },
+      soundsEnabled: true,
+    });
+
+    await vi.advanceTimersByTimeAsync(61_000);
+
+    expect(emitFailure).not.toHaveBeenCalledWith(expect.objectContaining({ lastEvent: 'completed' }));
+    expect(emitFailure).not.toHaveBeenCalledWith(expect.objectContaining({ status: 'completed' }));
+    expect(onPersistError).toHaveBeenCalledTimes(1);
+    expect(failingRuntime.getSnapshot().status).toBe('paused');
+    failingRuntime.dispose();
   });
 });

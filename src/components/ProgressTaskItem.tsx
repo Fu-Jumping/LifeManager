@@ -13,6 +13,12 @@ import {
 import { resolveTaskProgressMetrics } from '../services/taskProgressMetrics';
 import { maxDaysInclusive } from '../utils/dayCountProgress';
 import { formatLogicalDate } from '../utils/logicalDate';
+import {
+  MAX_SAFE_PROGRESS_VALUE,
+  getMaxProgressInputValue,
+  isSafeProgressValue,
+  toMinutes,
+} from '../utils/progressTime';
 import { PaperPopover } from './paper/Paper';
 import { DSButton, DSSegmented, DSTag, FigmaIcon, type DSTagColor } from './design-system';
 import './ProgressTaskItem.css';
@@ -33,6 +39,7 @@ const TEXT = {
   confirm: '\u786e\u8ba4',
   supplement: '\u8865\u5f55',
   editProgress: '\u4fee\u6539\u8fdb\u5ea6',
+  progressValueOverflow: '输入数值超出允许范围',
 };
 
 interface ProgressTaskItemProps {
@@ -77,6 +84,9 @@ const ProgressTaskItem: React.FC<ProgressTaskItemProps> = ({
   const reachedDayLimit = isDayProgress && maxDays > 0 && currentBase >= maxDays;
   const isDayBlocked = isBeforeStart || reachedDayLimit;
   const dayBlockedMessage = isBeforeStart ? '项目尚未开始' : '今日天数已记录';
+  const isTimeUnitProgress = Boolean(metrics?.isTime && !isDayProgress);
+  const maxInlineTimeInput = getMaxProgressInputValue(unit, isTimeUnitProgress);
+  const maxInlineCountInput = isDayProgress && Number.isFinite(maxDays) ? maxDays : MAX_SAFE_PROGRESS_VALUE;
   const isOverdue =
     projectKind === 'stage' &&
     !!task.endDate &&
@@ -100,6 +110,7 @@ const ProgressTaskItem: React.FC<ProgressTaskItemProps> = ({
 
   const [isActing, setIsActing] = useState(false);
   const actingRef = React.useRef(false);
+  const editRawTextRef = React.useRef<string | null>(null);
 
   const handleUpdateProgress = async (opts: { mode: 'absolute' | 'delta'; value: number }) => {
     if (actingRef.current) return;
@@ -136,20 +147,55 @@ const ProgressTaskItem: React.FC<ProgressTaskItemProps> = ({
   };
 
   const openEditor = () => {
+    editRawTextRef.current = null;
     setEditMode('absolute');
     setEditValue(currentDisplay);
     setIsEditOpen(true);
   };
 
   const handleEditModeChange = (nextMode: 'absolute' | 'delta') => {
+    editRawTextRef.current = null;
     setEditMode(nextMode);
     setEditValue(nextMode === 'absolute' ? currentDisplay : null);
   };
 
   const handleConfirmInlineEdit = async () => {
     if (actingRef.current) return;
-    const submittedValue = editValue ?? 0;
     const submittedMode = editMode;
+    const maxInput = isTimeUnitProgress ? maxInlineTimeInput : MAX_SAFE_PROGRESS_VALUE;
+    const rawText = editRawTextRef.current?.trim() ?? '';
+    let submittedValue = editValue ?? 0;
+
+    if (rawText.length > 0) {
+      const parsedRaw = Number(rawText);
+      if (!Number.isFinite(parsedRaw) || Math.abs(parsedRaw) > maxInput) {
+        message.warning(TEXT.progressValueOverflow);
+        return;
+      }
+      submittedValue = parsedRaw;
+    }
+
+    if (!Number.isFinite(submittedValue) || Math.abs(submittedValue) > maxInput) {
+      message.warning(TEXT.progressValueOverflow);
+      return;
+    }
+
+    const convertedValue = isTimeUnitProgress
+      ? toMinutes(submittedValue, unit)
+      : Math.round(submittedValue);
+    const projectedBase = submittedMode === 'absolute'
+      ? convertedValue
+      : currentBase + convertedValue;
+    if (
+      !isSafeProgressValue(convertedValue)
+      || !Number.isFinite(projectedBase)
+      || projectedBase > MAX_SAFE_PROGRESS_VALUE
+    ) {
+      message.warning(TEXT.progressValueOverflow);
+      return;
+    }
+
+    editRawTextRef.current = null;
     setIsEditOpen(false);
     setEditValue(submittedMode === 'delta' ? null : currentDisplay);
     await handleUpdateProgress({ mode: submittedMode, value: submittedValue });
@@ -231,10 +277,18 @@ const ProgressTaskItem: React.FC<ProgressTaskItemProps> = ({
                   <div className={`${editorClassName}__row`}>
                     <InputNumber
                       value={editValue}
-                      min={editMode === 'absolute' ? 0 : undefined}
+                      min={editMode === 'absolute' ? 0 : -maxInlineTimeInput}
+                      max={maxInlineTimeInput}
+                      changeOnBlur={false}
                       placeholder={editMode === 'delta' ? '请输入增量' : undefined}
                       aria-label={editMode === 'absolute' ? TEXT.editAbsolute : TEXT.editDelta}
+                      onInput={(text) => {
+                        editRawTextRef.current = text;
+                      }}
                       onChange={(value) => setEditValue(typeof value === 'number' && Number.isFinite(value) ? value : null)}
+                      onStep={() => {
+                        editRawTextRef.current = null;
+                      }}
                       style={{ width: '100%' }}
                     />
                   </div>
@@ -273,10 +327,18 @@ const ProgressTaskItem: React.FC<ProgressTaskItemProps> = ({
                   <div className={`${editorClassName}__row`}>
                     <InputNumber
                       min={0}
+                      max={maxInlineCountInput}
+                      changeOnBlur={false}
                       precision={0}
                       aria-label={`修改${task.title}进度数值`}
                       value={editValue}
+                      onInput={(text) => {
+                        editRawTextRef.current = text;
+                      }}
                       onChange={(value) => setEditValue(typeof value === 'number' && Number.isFinite(value) ? value : null)}
+                      onStep={() => {
+                        editRawTextRef.current = null;
+                      }}
                     />
                     <DSButton
                       intent="themed"

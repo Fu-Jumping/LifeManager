@@ -185,4 +185,21 @@ describe('useFocusRecords', () => {
       '上午专注',
     ]);
   });
+
+  it('CALFOC-5: does not pin legacy same-minute focus logs to the top for 24h while keeping 1440m full-day ordering valid', async () => {
+    const logs = [
+      createFocusLog(1, { date: '2026-04-10', startTime: '10:12', endTime: '10:12', duration: 1, tag: '历史同分钟记录' }),
+      createFocusLog(2, { date: '2026-04-10', startTime: '14:00', endTime: '14:30', duration: 30, tag: '下午较新专注' }),
+      createFocusLog(3, { date: '2026-04-09', startTime: '00:00', endTime: '00:00', duration: 1440, tag: '历史满日记录' }),
+    ];
+
+    const { result } = renderRecords(logs);
+    await waitFor(() => expect(result.current.recentRecords).toHaveLength(3));
+
+    expect(result.current.recentRecords.map((record) => record.label)).toEqual([
+      '下午较新专注',
+      '历史同分钟记录',
+      '历史满日记录',
+    ]);
+  });
 });

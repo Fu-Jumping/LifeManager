@@ -1,3 +1,4 @@
+import { App } from 'antd';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -332,5 +333,44 @@ describe('ProgressTaskItem', () => {
     const plusBtn = screen.getByRole('button', { name: '增加Future Day Project进度' });
     expect(plusBtn).toBeDisabled();
     expect(plusBtn).toHaveAttribute('title', '项目尚未开始');
+  });
+
+  it('TASKS-6: 行内补录输入 1e308 或增量叠加越界时拒绝写入且不调用 applyTaskProgress', async () => {
+    const mockedApplyTaskProgress = vi.mocked(applyTaskProgress);
+    const hourTask: any = {
+      id: 'p-hour-extreme',
+      title: 'Extreme Hour Project',
+      status: 'todo',
+      isDailyPlan: false,
+      timeSpent: 999_999_960,
+      dateMode: 'progress',
+      startDate: dayjs().format('YYYY-MM-DD'),
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      progressConfig: { type: 'time', total: 100, unit: '小时', currentCount: 999_999_960 },
+      projectMeta: { kind: 'continuous', status: 'in_progress' },
+    };
+
+    render(
+      <App>
+        <ProgressTaskItem task={hourTask} onUpdate={vi.fn()} onStartFocus={vi.fn()} />
+      </App>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'project-supplement-trigger' }));
+    const absInput = (await screen.findByRole('spinbutton', { name: '修改累计' })) as HTMLInputElement;
+    fireEvent.change(absInput, { target: { value: '1e308' } });
+    fireEvent.click(screen.getByRole('button', { name: '确认' }));
+    await waitFor(() => {
+      expect(screen.getAllByText('输入数值超出允许范围').length).toBeGreaterThan(0);
+    });
+    expect(mockedApplyTaskProgress).not.toHaveBeenCalled();
+
+    // 切换到增量模式，当前已接近上限，再输入 +10 小时叠加越界同样拦截
+    fireEvent.click(screen.getByRole('tab', { name: '添加增量' }));
+    const deltaInput = (await screen.findByRole('spinbutton', { name: '添加增量' })) as HTMLInputElement;
+    fireEvent.change(deltaInput, { target: { value: '10' } });
+    fireEvent.click(screen.getByRole('button', { name: '确认' }));
+    expect(mockedApplyTaskProgress).not.toHaveBeenCalled();
   });
 });

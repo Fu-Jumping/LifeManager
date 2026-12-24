@@ -158,4 +158,63 @@ describe('countdown metrics', () => {
     expect(progressSummary.metrics.isAllDay).toBe(false);
     expect(progressSummary.metrics.isWithin24Hours).toBe(true);
   });
+
+  it('TASKS-8: aligns all-day elapsedDays and progress with dayStartHour logical date before dayStartHour', () => {
+    // 2026-05-10 02:00 在 dayStartHour=4 下仍属逻辑日 2026-05-09：距 2026-05-10 还剩 1 天，已过 8/9 天，进度条不得显示 100%
+    const beforeBoundary = getCountdownProgressSummary('2026-05-01', '2026-05-10', {
+      now: dayjs('2026-05-10 02:00:00'),
+      isAllDay: true,
+      dayStartHour: 4,
+    });
+    expect(beforeBoundary.metrics).toMatchObject({
+      days: 1,
+      isToday: false,
+      isPast: false,
+      isAllDay: true,
+    });
+    expect(beforeBoundary.totalDays).toBe(9);
+    expect(beforeBoundary.elapsedDays).toBe(8);
+    expect(beforeBoundary.progress).toBeLessThan(100);
+    expect(beforeBoundary.progress).toBeGreaterThan(80);
+
+    // 到达 2026-05-10 04:00（逻辑日切到 2026-05-10）：变为「就是今天」，已过 9/9 天，进度 100%
+    const atBoundary = getCountdownProgressSummary('2026-05-01', '2026-05-10', {
+      now: dayjs('2026-05-10 04:00:00'),
+      isAllDay: true,
+      dayStartHour: 4,
+    });
+    expect(atBoundary.metrics).toMatchObject({
+      days: 0,
+      isToday: true,
+      isPast: false,
+    });
+    expect(atBoundary.elapsedDays).toBe(9);
+    expect(atBoundary.progress).toBe(100);
+
+    // 次日凌晨 02:00（2026-05-11 02:00）仍属逻辑日 2026-05-10，仍为今天且未过期
+    const stillToday = getCountdownProgressSummary('2026-05-01', '2026-05-10', {
+      now: dayjs('2026-05-11 02:00:00'),
+      isAllDay: true,
+      dayStartHour: 4,
+    });
+    expect(stillToday.metrics).toMatchObject({
+      days: 0,
+      isToday: true,
+      isPast: false,
+    });
+    expect(stillToday.progress).toBe(100);
+
+    // 2026-05-11 04:00 才切到已过 1 天
+    const pastTarget = getCountdownProgressSummary('2026-05-01', '2026-05-10', {
+      now: dayjs('2026-05-11 04:00:00'),
+      isAllDay: true,
+      dayStartHour: 4,
+    });
+    expect(pastTarget.metrics).toMatchObject({
+      days: 1,
+      isToday: false,
+      isPast: true,
+    });
+    expect(pastTarget.progress).toBe(100);
+  });
 });

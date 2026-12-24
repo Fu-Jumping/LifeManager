@@ -9,10 +9,10 @@ import { invalidateRawDbSnapshot } from '../services/dbSnapshot';
 import { cleanupOrphanedTaskDependentsInCollections } from '../shared/taskCleanup';
 import { enqueueCollectionOp, enqueueCollectionOps } from '../utils/commandQueue';
 import { buildFocusDayRecords } from './focus';
-import { sumTaskProgress } from '../services/progressRecords';
-import { syncProjectTask } from '../services/projectRules';
+import { resolveProjectStartDate, syncProjectTask } from '../services/projectRules';
 import { clampDaysCount } from '../utils/dayCountProgress';
 import { formatLogicalDate, normalizeDayStartHour } from '../utils/logicalDate';
+import { MAX_SAFE_PROGRESS_VALUE } from '../utils/progressTime';
 import { isActiveFocusLog } from '../utils/syncFilters';
 
 export interface SetTaskCompletedResult {
@@ -108,7 +108,7 @@ export const createTaskCommands = (
     return resolveRecurringOccurrenceTask(snapshot, baseTaskId, occurrenceDate, { startOfWeek });
   };
 
-  const readAppCollection = async <K extends 'progressRecords' | 'taskOccurrences' | 'courses'>(
+  const readAppCollection = async <K extends 'focusLogs' | 'progressRecords' | 'taskOccurrences' | 'courses'>(
     key: K,
   ): Promise<NonNullable<DBData[K]>> => {
     if (typeof appRepo.readCollection === 'function') {
@@ -793,12 +793,15 @@ export const createTaskCommands = (
     let updatedTask: Task | undefined;
 
     const snapshot = typeof appRepo.readSnapshot === 'function' ? await appRepo.readSnapshot() : null;
-    const focusLogs = Array.isArray(snapshot?.focusLogs) ? snapshot.focusLogs : [];
+    const focusLogs = Array.isArray(snapshot?.focusLogs)
+      ? snapshot.focusLogs
+      : (typeof appRepo.readCollection === 'function' ? await readAppCollection('focusLogs') : []);
     const existingProgressRecords = typeof appRepo.readCollection === 'function'
       ? await readAppCollection('progressRecords')
       : (Array.isArray(snapshot?.progressRecords) ? snapshot.progressRecords : []);
+    const hasLedgerAccess = snapshot !== null || typeof appRepo.readCollection === 'function';
     const dayStartHour = normalizeDayStartHour(snapshot?.settings?.schedule?.dayStartHour);
-    const logicalToday = formatLogicalDate(undefined, dayStartHour);
+    const logicalToday = formatLogicalDate(nowIso, dayStartHour);
 
     let nextProgressRecords = existingProgressRecords;
     let progressRecordsChanged = false;
@@ -814,21 +817,28 @@ export const createTaskCommands = (
       }
 
       changed = true;
+      const deletedAtIso = task.deletedAt;
+      const deletedAtMs = deletedAtIso ? Date.parse(deletedAtIso) : Number.NaN;
       let candidate: Task = {
         ...task,
         deletedAt: undefined,
         updatedAt: nowIso,
       };
 
-      if (focusLogs.length > 0 || existingProgressRecords.length > 0) {
-        const focusDuration = focusLogs
-          .filter((log) => isActiveFocusLog(log) && log.taskId === taskId && Number(log.duration) > 0)
-          .reduce((sum, log) => sum + Number(log.duration || 0), 0);
-        if (focusDuration > Number(candidate.timeSpent || 0)) {
-          candidate = { ...candidate, timeSpent: focusDuration };
-        }
+      const activeFocusDuration = focusLogs
+        .filter((log) => isActiveFocusLog(log) && log.taskId === taskId && Number(log.duration) > 0)
+        .reduce((sum, log) => sum + Number(log.duration || 0), 0);
+      const hasTaskFocusLogs = focusLogs.some((log) => log.taskId === taskId);
 
-        if (candidate.dateMode === 'progress' && candidate.progressConfig?.unit === '天') {
+      if (candidate.dateMode === 'progress' && candidate.progressConfig) {
+        const progressConfig = candidate.progressConfig;
+        const isDayProject = progressConfig.unit === '天';
+        const isTimeProject = progressConfig.type === 'time' && !isDayProject;
+
+        if (isDayProject) {
+          const oldFocusDayRecords = existingProgressRecords.filter(
+            (record) => record.taskId === taskId && record.source === 'focus' && record.unitType === 'day',
+          );
           const rebuiltForTask = buildFocusDayRecords(
             focusLogs.filter((log) => log.taskId === taskId),
             existingProgressRecords,
@@ -840,20 +850,117 @@ export const createTaskCommands = (
           );
           nextProgressRecords = [...otherRecords, ...rebuiltForTask];
           progressRecordsChanged =
-            rebuiltForTask.length !== existingProgressRecords.length - otherRecords.length
-            || rebuiltForTask.some((record) => !existingProgressRecords.some((old) => old.id === record.id && old.delta === record.delta && old.deletedAt === record.deletedAt));
-          const totalDays = sumTaskProgress(taskId, nextProgressRecords, 'day');
-          const nextCount = clampDaysCount(totalDays, candidate.startDate, logicalToday);
-          if (candidate.progressConfig.currentCount !== nextCount) {
+            rebuiltForTask.length !== oldFocusDayRecords.length
+            || rebuiltForTask.some((record) => !oldFocusDayRecords.some(
+              (old) => old.id === record.id && old.delta === record.delta && old.deletedAt === record.deletedAt,
+            ));
+
+          const oldFocusDayCount = oldFocusDayRecords
+            .filter((record) => !record.deletedAt)
+            .reduce((sum, record) => sum + (Number.isFinite(Number(record.delta)) ? Number(record.delta) : 0), 0);
+          const newFocusDayCount = rebuiltForTask
+            .filter((record) => !record.deletedAt)
+            .reduce((sum, record) => sum + (Number.isFinite(Number(record.delta)) ? Number(record.delta) : 0), 0);
+          const nonFocusDayDeltaWhileDeleted = existingProgressRecords
+            .filter((record) => record.taskId === taskId && record.unitType === 'day' && record.source !== 'focus')
+            .reduce((sum, record) => {
+              const delta = Number.isFinite(Number(record.delta)) ? Number(record.delta) : 0;
+              if (delta === 0 || !Number.isFinite(deletedAtMs)) {
+                return sum;
+              }
+              const createdMs = record.createdAt ? Date.parse(record.createdAt) : Number.NaN;
+              const recDeletedMs = record.deletedAt ? Date.parse(record.deletedAt) : Number.NaN;
+              if (!record.deletedAt && Number.isFinite(createdMs) && createdMs > deletedAtMs) {
+                return sum + delta;
+              }
+              if (
+                record.deletedAt
+                && Number.isFinite(recDeletedMs)
+                && recDeletedMs > deletedAtMs
+                && (!Number.isFinite(createdMs) || createdMs <= deletedAtMs)
+              ) {
+                return sum - delta;
+              }
+              return sum;
+            }, 0);
+
+          const rawSavedCount = Math.round(Number(progressConfig.currentCount || 0));
+          const savedCurrentCount = Number.isFinite(rawSavedCount) ? Math.max(0, rawSavedCount) : 0;
+          const manualBaseline = Math.max(0, savedCurrentCount - oldFocusDayCount);
+          const reconciledDays = Math.min(
+            MAX_SAFE_PROGRESS_VALUE,
+            Math.max(0, manualBaseline + newFocusDayCount + nonFocusDayDeltaWhileDeleted),
+          );
+          const nextCount = clampDaysCount(
+            reconciledDays,
+            resolveProjectStartDate(candidate, dayStartHour),
+            logicalToday,
+          );
+
+          if (hasTaskFocusLogs) {
+            const safeFocusMinutes = Math.min(
+              MAX_SAFE_PROGRESS_VALUE,
+              Math.max(0, Math.round(activeFocusDuration)),
+            );
+            if (safeFocusMinutes !== Number(candidate.timeSpent || 0)) {
+              candidate = { ...candidate, timeSpent: safeFocusMinutes };
+            }
+          }
+
+          if (progressConfig.currentCount !== nextCount) {
             candidate = {
               ...candidate,
               progressConfig: {
-                ...candidate.progressConfig,
+                ...progressConfig,
                 currentCount: nextCount,
               },
             };
           }
           candidate = syncProjectTask(candidate, logicalToday, dayStartHour).task;
+        } else if (isTimeProject) {
+          if (hasLedgerAccess) {
+            const activeManualMinutes = existingProgressRecords
+              .filter(
+                (record) =>
+                  record.taskId === taskId
+                  && record.unitType === 'minute'
+                  && record.source !== 'focus'
+                  && !record.deletedAt,
+              )
+              .reduce((sum, record) => sum + (Number.isFinite(Number(record.delta)) ? Number(record.delta) : 0), 0);
+            const reconciledTimeSpent = Math.min(
+              MAX_SAFE_PROGRESS_VALUE,
+              Math.max(0, Math.round(activeFocusDuration + activeManualMinutes)),
+            );
+            candidate = {
+              ...candidate,
+              timeSpent: reconciledTimeSpent,
+              progressConfig: {
+                ...progressConfig,
+                currentCount: reconciledTimeSpent,
+              },
+            };
+          }
+          candidate = syncProjectTask(candidate, logicalToday, dayStartHour).task;
+        } else {
+          if (hasTaskFocusLogs) {
+            const safeFocusMinutes = Math.min(
+              MAX_SAFE_PROGRESS_VALUE,
+              Math.max(0, Math.round(activeFocusDuration)),
+            );
+            if (safeFocusMinutes !== Number(candidate.timeSpent || 0)) {
+              candidate = { ...candidate, timeSpent: safeFocusMinutes };
+            }
+          }
+          candidate = syncProjectTask(candidate, logicalToday, dayStartHour).task;
+        }
+      } else if (hasTaskFocusLogs) {
+        const safeFocusMinutes = Math.min(
+          MAX_SAFE_PROGRESS_VALUE,
+          Math.max(0, Math.round(activeFocusDuration)),
+        );
+        if (safeFocusMinutes !== Number(candidate.timeSpent || 0)) {
+          candidate = { ...candidate, timeSpent: safeFocusMinutes };
         }
       }
 

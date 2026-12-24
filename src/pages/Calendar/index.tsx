@@ -34,6 +34,7 @@ import {
   getWeekRange,
   isCourseVisibleInSemester,
   isOvernightTimeRange,
+  normalizeSemesterTotalWeeks,
   pickActiveCurrentSemester,
   resolveActiveCourseSessionsForWeek,
   resolveCourseExceptionsForDate,
@@ -356,7 +357,7 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
     [data?.semesters],
   );
   const weekNum = getSemesterWeek(weekStart, currentSemester, weekStartDay);
-  const semesterWeeks = currentSemester?.totalWeeks || 20;
+  const semesterWeeks = normalizeSemesterTotalWeeks(currentSemester?.totalWeeks);
   const inSemester = Boolean(currentSemester) && weekNum >= 1 && weekNum <= semesterWeeks;
 
   const setMiniMonthForDate = (date: dayjs.Dayjs) => {

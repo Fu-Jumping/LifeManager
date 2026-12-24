@@ -46,19 +46,38 @@ interface FocusCommandDeps {
 }
 
 const DAY_UNIT = '天';
+const RECURRING_TASK_OCCURRENCE_ID_REGEX = /^(.+):(\d{4}-\d{2}-\d{2})$/;
 
 const isFocusDayProgressTask = (task: Task) =>
   task.dateMode === 'progress' &&
   task.progressConfig?.unit === DAY_UNIT;
 
-const buildTaskDurationMap = (logs: FocusLog[]) => {
+export const resolveFocusTaskTargetId = (
+  taskId: string | undefined,
+  taskMap?: ReadonlyMap<string, Task>,
+): string | undefined => {
+  if (!taskId) {
+    return undefined;
+  }
+  if (taskMap?.has(taskId)) {
+    return taskId;
+  }
+  const match = RECURRING_TASK_OCCURRENCE_ID_REGEX.exec(taskId);
+  if (match && match[1]) {
+    return match[1];
+  }
+  return taskId;
+};
+
+const buildTaskDurationMap = (logs: FocusLog[], taskMap?: ReadonlyMap<string, Task>) => {
   const byTask = new Map<string, number>();
   logs.filter(isActiveFocusLog).forEach((log) => {
-    if (!log.taskId || Number(log.duration) <= 0) {
+    const resolvedTaskId = resolveFocusTaskTargetId(log.taskId, taskMap);
+    if (!resolvedTaskId || Number(log.duration) <= 0) {
       return;
     }
 
-    byTask.set(log.taskId, (byTask.get(log.taskId) || 0) + log.duration);
+    byTask.set(resolvedTaskId, (byTask.get(resolvedTaskId) || 0) + log.duration);
   });
   return byTask;
 };
@@ -91,16 +110,17 @@ export const buildFocusDayRecords = (
 
   const byTaskDate = new Map<string, { taskId: string; date: string }>();
   logs.filter(isActiveFocusLog).forEach((log) => {
-    if (!log.taskId || Number(log.duration) <= 0) {
+    const resolvedTaskId = resolveFocusTaskTargetId(log.taskId, taskMap);
+    if (!resolvedTaskId || Number(log.duration) <= 0) {
       return;
     }
 
-    const task = taskMap.get(log.taskId);
+    const task = taskMap.get(resolvedTaskId);
     if (!task || task.deletedAt || !isFocusDayProgressTask(task)) {
       return;
     }
 
-    byTaskDate.set(`${log.taskId}::${log.date}`, { taskId: log.taskId, date: log.date });
+    byTaskDate.set(`${resolvedTaskId}::${log.date}`, { taskId: resolvedTaskId, date: log.date });
   });
 
   return [...byTaskDate.values()]
@@ -246,8 +266,9 @@ const computeTaskAndProgressMutation = (
   const dayStartHour = normalizeDayStartHour(snapshot.settings?.schedule?.dayStartHour);
   const currentDate = formatLogicalDate(nowIso, dayStartHour);
 
-  const oldFocusByTask = buildTaskDurationMap(previousLogs);
-  const newFocusByTask = buildTaskDurationMap(nextFocusLogs);
+  const taskMap = new Map(snapshot.tasks.map((task) => [task.id, task]));
+  const oldFocusByTask = buildTaskDurationMap(previousLogs, taskMap);
+  const newFocusByTask = buildTaskDurationMap(nextFocusLogs, taskMap);
 
   const existingProgressRecords = snapshot.progressRecords ?? [];
   const rebuiltFocusRecords = buildFocusDayRecords(
@@ -347,11 +368,16 @@ const computeHabitRecordsMutation = (
   }
 
   let updatedHabitRecords: HabitRecord[] = [...snapshot.habitRecords];
+  let changed = false;
 
   affectedHabitKeys.forEach((key) => {
     const [habitId, date] = key.split('::');
     const habit = snapshot.habits.find((item) => item.id === habitId);
     const isHabitActive = Boolean(habit && !habit.deletedAt && !habit.archived);
+    // 已归档、已删除或不存在的习惯一律跳过，避免专注结束/修改时篡改历史打卡记录。
+    if (!isHabitActive) {
+      return;
+    }
     const currentRecord = findActiveHabitRecord(updatedHabitRecords, habitId, date);
     const deletedRecord = [...updatedHabitRecords]
       .reverse()
@@ -361,6 +387,7 @@ const computeHabitRecordsMutation = (
 
     if (nextValue <= 0) {
       if (currentRecord) {
+        changed = true;
         updatedHabitRecords = updatedHabitRecords.map((record) =>
           record.id === currentRecord.id
             ? {
@@ -374,12 +401,9 @@ const computeHabitRecordsMutation = (
       return;
     }
 
-    if (!isHabitActive && !currentRecord) {
-      return;
-    }
-
     const completed = habit ? nextValue >= habit.goal : currentRecord?.completed || false;
     if (currentRecord) {
+      changed = true;
       updatedHabitRecords = updatedHabitRecords.map((record) =>
         record.id === currentRecord.id
           ? {
@@ -393,6 +417,7 @@ const computeHabitRecordsMutation = (
           : record,
       );
     } else if (deletedRecord) {
+      changed = true;
       updatedHabitRecords = updatedHabitRecords.map((record) =>
         record.id === deletedRecord.id
           ? {
@@ -406,6 +431,7 @@ const computeHabitRecordsMutation = (
           : record,
       );
     } else {
+      changed = true;
       updatedHabitRecords = [
         ...updatedHabitRecords,
         {
@@ -422,7 +448,7 @@ const computeHabitRecordsMutation = (
     }
   });
 
-  return updatedHabitRecords;
+  return changed ? updatedHabitRecords : undefined;
 };
 
 export const computeFocusMutationDraft = (

@@ -13,7 +13,7 @@ import {
 import { clampDaysCount } from '../utils/dayCountProgress';
 import { enqueueCollectionOp, enqueueCollectionOps } from '../utils/commandQueue';
 import { formatLogicalDate, normalizeDayStartHour } from '../utils/logicalDate';
-import { toMinutes } from '../utils/progressTime';
+import { MAX_SAFE_PROGRESS_VALUE, isSafeProgressValue, toMinutes } from '../utils/progressTime';
 import { getUnitTypeForTask } from '../services/progressRecords';
 import { invalidateRawDbSnapshot } from '../services/dbSnapshot';
 
@@ -111,17 +111,19 @@ const getTaskProgressSnapshot = (
   const totalBase = config.total || 100;
   const isTime = config.type === 'time';
   const isDayProgress = config.unit === DAY_UNIT;
-  const rawCurrentBase = isTime
+  const rawCurrentBaseCandidate = isTime
     ? isDayProgress
       ? config.currentCount || 0
       : Math.round(task.timeSpent || 0)
     : Math.round(config.currentCount || 0);
+  const rawCurrentBase = Number.isFinite(rawCurrentBaseCandidate) ? rawCurrentBaseCandidate : 0;
   const currentBase = isDayProgress
     ? clampDaysCount(Math.max(0, rawCurrentBase), resolveProjectStartDate(task, dayStartHour), date)
     : Math.max(0, rawCurrentBase);
+  const convertedTotalBase = isTime && !isDayProgress ? toMinutes(totalBase, config.unit) : totalBase;
 
   return {
-    totalBase: isTime && !isDayProgress ? toMinutes(totalBase, config.unit) : totalBase,
+    totalBase: Number.isFinite(convertedTotalBase) ? convertedTotalBase : MAX_SAFE_PROGRESS_VALUE,
     currentBase,
     rawCurrentBase,
     isTime,
@@ -205,6 +207,9 @@ export const createTaskProgressCommands = (
       const snapshot = await appRepo.readSnapshot().catch(() => undefined);
       return normalizeDayStartHour(snapshot?.settings?.schedule?.dayStartHour);
     }
+    if (deps.taskRepo || deps.progressRepo) {
+      return 0;
+    }
     const { appRepository } = await import('../repositories/appRepository');
     const snapshot = await appRepository.readSnapshot().catch(() => undefined);
     return normalizeDayStartHour(snapshot?.settings?.schedule?.dayStartHour);
@@ -214,13 +219,9 @@ export const createTaskProgressCommands = (
     explicitDate: string | undefined,
     nowIso: string,
   ): Promise<{ date: string; dayStartHour: number }> => {
-    if (explicitDate) {
-      const dayStartHour = appRepo ? await readDayStartHour() : 0;
-      return { date: explicitDate, dayStartHour };
-    }
     const dayStartHour = await readDayStartHour();
     return {
-      date: formatLogicalDate(nowIso, dayStartHour),
+      date: explicitDate ?? formatLogicalDate(nowIso, dayStartHour),
       dayStartHour,
     };
   };
@@ -270,14 +271,43 @@ export const createTaskProgressCommands = (
       }
 
       const nextValueBase = normalizeInputValue(task, input.value, snapshot);
+      if (!isSafeProgressValue(nextValueBase)) {
+        return {
+          changed: false,
+          task,
+          tasks,
+          progressRecords,
+          reopened: false,
+        };
+      }
+
       const rawNextBase =
         input.mode === 'absolute'
           ? nextValueBase
           : snapshot.currentBase + nextValueBase;
+      if (!Number.isFinite(rawNextBase) || rawNextBase > MAX_SAFE_PROGRESS_VALUE) {
+        return {
+          changed: false,
+          task,
+          tasks,
+          progressRecords,
+          reopened: false,
+        };
+      }
+
       const nextBase = snapshot.isDayProgress
         ? clampDaysCount(Math.max(0, rawNextBase), resolveProjectStartDate(task, dayStartHour), effectiveDate)
         : Math.max(0, rawNextBase);
       const delta = nextBase - snapshot.currentBase;
+      if (!isSafeProgressValue(nextBase) || !isSafeProgressValue(delta)) {
+        return {
+          changed: false,
+          task,
+          tasks,
+          progressRecords,
+          reopened: false,
+        };
+      }
       const needsNormalization = snapshot.rawCurrentBase !== snapshot.currentBase
         || (!snapshot.isTime && typeof task.progressConfig.currentCount === 'number' && !Number.isInteger(task.progressConfig.currentCount));
 
@@ -351,7 +381,7 @@ export const createTaskProgressCommands = (
         };
       }
 
-      const manuallyUpdatedTask = applyManualProjectStatus(task, input.status, effectiveDate);
+      const manuallyUpdatedTask = applyManualProjectStatus(task, input.status, effectiveDate, dayStartHour);
 
       if (input.status !== 'completed') {
         const effectiveStatus = getProjectStatus(
@@ -441,8 +471,9 @@ export const createTaskProgressCommands = (
             if (deletedRecord.unitType === ownerUnitType && delta !== 0) {
               let nextOwner: Task = owner;
               if (ownerUnitType === 'minute') {
-                const currentMinutes = Math.max(0, Math.round(owner.timeSpent || 0));
-                const revertedMinutes = Math.max(0, currentMinutes - delta);
+                const rawCurrent = Math.round(owner.timeSpent || 0);
+                const currentMinutes = Number.isFinite(rawCurrent) ? Math.max(0, rawCurrent) : 0;
+                const revertedMinutes = Math.min(MAX_SAFE_PROGRESS_VALUE, Math.max(0, currentMinutes - delta));
                 nextOwner = {
                   ...owner,
                   timeSpent: revertedMinutes,
@@ -454,13 +485,14 @@ export const createTaskProgressCommands = (
                 };
               } else if (ownerUnitType === 'day') {
                 const startDate = resolveProjectStartDate(owner, dayStartHour);
+                const rawCurrentDays = Math.round(owner.progressConfig.currentCount || 0);
                 const currentDays = clampDaysCount(
-                  Math.max(0, Math.round(owner.progressConfig.currentCount || 0)),
+                  Number.isFinite(rawCurrentDays) ? Math.max(0, rawCurrentDays) : 0,
                   startDate,
                   effectiveDate,
                 );
                 const revertedDays = clampDaysCount(
-                  Math.max(0, currentDays - delta),
+                  Math.min(MAX_SAFE_PROGRESS_VALUE, Math.max(0, currentDays - delta)),
                   startDate,
                   effectiveDate,
                 );
@@ -473,8 +505,9 @@ export const createTaskProgressCommands = (
                   updatedAt: nowIso,
                 };
               } else {
-                const currentCount = Math.max(0, Math.round(owner.progressConfig.currentCount || 0));
-                const revertedCount = Math.max(0, currentCount - delta);
+                const rawCurrentCount = Math.round(owner.progressConfig.currentCount || 0);
+                const currentCount = Number.isFinite(rawCurrentCount) ? Math.max(0, rawCurrentCount) : 0;
+                const revertedCount = Math.min(MAX_SAFE_PROGRESS_VALUE, Math.max(0, currentCount - delta));
                 nextOwner = {
                   ...owner,
                   progressConfig: {

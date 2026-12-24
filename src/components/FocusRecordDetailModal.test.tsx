@@ -421,4 +421,130 @@ describe('FocusRecordDetailModal', () => {
       useAppSpy.mockRestore();
     }
   }, 60000);
+
+  it('CALFOC-6: renders human-readable labels for deleted/archived targets, recurring task occurrences, and course targets instead of raw IDs', async () => {
+    (getDB as any).mockResolvedValue({
+      tasks: [
+        { id: 'rec-task-1', title: '每日复盘', dateMode: 'recurring', deletedAt: null },
+        { id: 'task-soft-deleted', title: '旧计划任务', deletedAt: '2026-05-01T00:00:00.000Z' },
+      ],
+      habits: [
+        { id: 'habit-arch', title: '晨间冥想', archived: true, deletedAt: null },
+        { id: 'habit-del', title: '夜读打卡', archived: false, deletedAt: '2026-05-01T00:00:00.000Z' },
+      ],
+      courses: [
+        { id: 'course-1', name: '高等数学', deletedAt: null },
+      ],
+      focusLogs: [],
+      settings: { schedule: { dayStartHour: 0 } },
+    });
+
+    // 1) Recurring occurrence + archived habit
+    const { rerender } = render(
+      <AntdApp>
+        <FocusRecordDetailModal
+          visible
+          onCancel={vi.fn()}
+          onSuccess={vi.fn()}
+          record={{
+            id: 'f-rec',
+            date: '2026-05-27',
+            startTime: '09:00',
+            endTime: '09:30',
+            duration: 30,
+            tag: '每日复盘',
+            taskId: 'rec-task-1:2026-05-27',
+            habitId: 'habit-arch',
+          }}
+        />
+      </AntdApp>,
+    );
+
+    let modal = await screen.findByRole('dialog');
+    await waitFor(() => {
+      expect(within(modal).getByTestId('focus-detail-task-select')).toHaveTextContent('每日复盘（2026-05-27）');
+      expect(within(modal).getByTestId('focus-detail-habit-select')).toHaveTextContent('晨间冥想（已归档）');
+    });
+    expect(within(modal).getByTestId('focus-detail-task-select')).not.toHaveTextContent('rec-task-1:2026-05-27');
+    expect(within(modal).getByTestId('focus-detail-habit-select')).not.toHaveTextContent('habit-arch');
+
+    // 2) Calendar course target + soft-deleted habit
+    rerender(
+      <AntdApp>
+        <FocusRecordDetailModal
+          visible
+          onCancel={vi.fn()}
+          onSuccess={vi.fn()}
+          record={{
+            id: 'f-course',
+            date: '2026-05-27',
+            startTime: '10:00',
+            endTime: '10:45',
+            duration: 45,
+            tag: '复习：高等数学',
+            taskId: 'course-focus-course-1',
+            habitId: 'habit-del',
+          }}
+        />
+      </AntdApp>,
+    );
+    modal = await screen.findByRole('dialog');
+    await waitFor(() => {
+      expect(within(modal).getByTestId('focus-detail-task-select')).toHaveTextContent('课程：高等数学');
+      expect(within(modal).getByTestId('focus-detail-habit-select')).toHaveTextContent('夜读打卡（已删除）');
+    });
+    expect(within(modal).getByTestId('focus-detail-task-select')).not.toHaveTextContent('course-focus-course-1');
+
+    // 3) Permanently deleted UUID task + permanently deleted UUID habit + missing course: prefix
+    rerender(
+      <AntdApp>
+        <FocusRecordDetailModal
+          visible
+          onCancel={vi.fn()}
+          onSuccess={vi.fn()}
+          record={{
+            id: 'f-deleted',
+            date: '2026-05-27',
+            startTime: '14:00',
+            endTime: '14:30',
+            duration: 30,
+            tag: '旧记录',
+            taskId: '7f2e4a11-dead-beef-0000-111122223333',
+            habitId: '9a8b7c6d-dead-beef-0000-444455556666',
+          }}
+        />
+      </AntdApp>,
+    );
+    modal = await screen.findByRole('dialog');
+    await waitFor(() => {
+      expect(within(modal).getByTestId('focus-detail-task-select')).toHaveTextContent('已删除任务');
+      expect(within(modal).getByTestId('focus-detail-habit-select')).toHaveTextContent('已删除习惯');
+    });
+    expect(within(modal).getByTestId('focus-detail-task-select')).not.toHaveTextContent('7f2e4a11-dead-beef');
+    expect(within(modal).getByTestId('focus-detail-habit-select')).not.toHaveTextContent('9a8b7c6d-dead-beef');
+
+    rerender(
+      <AntdApp>
+        <FocusRecordDetailModal
+          visible
+          onCancel={vi.fn()}
+          onSuccess={vi.fn()}
+          record={{
+            id: 'f-course-missing',
+            date: '2026-05-27',
+            startTime: '15:00',
+            endTime: '15:30',
+            duration: 30,
+            tag: '旧课程',
+            taskId: 'course:missing-course-99',
+          }}
+        />
+      </AntdApp>,
+    );
+    modal = await screen.findByRole('dialog');
+    await waitFor(() => {
+      expect(within(modal).getByTestId('focus-detail-task-select')).toHaveTextContent('已删除课程');
+    });
+    expect(within(modal).getByTestId('focus-detail-task-select')).not.toHaveTextContent('course:missing-course-99');
+  }, 60000);
 });

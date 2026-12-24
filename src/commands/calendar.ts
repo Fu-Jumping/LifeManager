@@ -84,9 +84,26 @@ export interface CalendarCommands {
   ) => Promise<SaveSemesterConfigResult>;
 }
 
+const sortSemestersNewestFirst = (semesters: readonly Semester[]): Semester[] =>
+  [...semesters].sort((left, right) => {
+    const leftValid = isValidCalendarDate(left.startDate);
+    const rightValid = isValidCalendarDate(right.startDate);
+    if (leftValid !== rightValid) {
+      return rightValid ? 1 : -1;
+    }
+    const dateCmp = String(right.startDate ?? '').localeCompare(String(left.startDate ?? ''));
+    if (dateCmp !== 0) return dateCmp;
+    return String(right.updatedAt ?? '').localeCompare(String(left.updatedAt ?? ''));
+  });
+
 const pickCurrentSemester = (semesters: Semester[]): Semester | undefined => {
   const activeSemesters = semesters.filter((semester) => !semester.deletedAt);
-  return activeSemesters.find((semester) => semester.isCurrent) ?? activeSemesters[0];
+  if (activeSemesters.length === 0) {
+    return undefined;
+  }
+  const currentSemesters = activeSemesters.filter((semester) => semester.isCurrent);
+  const pool = currentSemesters.length > 0 ? currentSemesters : activeSemesters;
+  return sortSemestersNewestFirst(pool)[0];
 };
 
 const normalizeCourseForSave = (
@@ -488,14 +505,16 @@ export const createCalendarCommands = (
     }
     const semesters = await repository.readSemesters();
     let changed = false;
+    let deletedWasCurrent = false;
     let updatedSemester: Semester | undefined;
 
-    const nextSemesters = semesters.map((semester) => {
+    let nextSemesters = semesters.map((semester) => {
       if (semester.id !== semesterId || semester.deletedAt) {
         return semester;
       }
 
       changed = true;
+      deletedWasCurrent = Boolean(semester.isCurrent);
       updatedSemester = {
         ...semester,
         isCurrent: false,
@@ -504,6 +523,25 @@ export const createCalendarCommands = (
       };
       return updatedSemester;
     });
+
+    if (changed && deletedWasCurrent) {
+      const remainingActive = nextSemesters.filter((semester) => !semester.deletedAt);
+      const hasRemainingCurrent = remainingActive.some((semester) => semester.isCurrent);
+      if (!hasRemainingCurrent && remainingActive.length > 0) {
+        const promoted = sortSemestersNewestFirst(remainingActive)[0];
+        if (promoted) {
+          nextSemesters = nextSemesters.map((semester) =>
+            semester.id === promoted.id
+              ? {
+                  ...semester,
+                  isCurrent: true,
+                  updatedAt: nowIso,
+                }
+              : semester,
+          );
+        }
+      }
+    }
 
     if (changed) {
       await repository.writeSemesters(nextSemesters);

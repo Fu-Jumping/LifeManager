@@ -23,6 +23,7 @@ export interface FocusSessionRuntimeDeps {
     log: FocusSessionPersistInput,
     error: unknown,
   ) => Promise<boolean | void> | boolean | void;
+  onPersistError?: (error: unknown, snapshot: FocusSessionSnapshot) => void;
   emitSnapshot?: (snapshot: FocusSessionSnapshot) => void;
   onPhaseChanged?: (snapshot: FocusSessionSnapshot) => void;
   now?: () => number;
@@ -215,6 +216,7 @@ const phaseDurationSeconds = (
 export const createFocusSessionRuntime = ({
   addFocusSession,
   onPersistFailed,
+  onPersistError,
   emitSnapshot,
   onPhaseChanged,
   now,
@@ -517,7 +519,11 @@ export const createFocusSessionRuntime = ({
     return persistPayload(payload);
   };
 
-  const enterPhase = (nextCycle: FocusCycleState, autoStart: boolean) => {
+  const enterPhase = (
+    nextCycle: FocusCycleState,
+    autoStart: boolean,
+    options: { notifyPhaseChanged?: boolean } = {},
+  ) => {
     const config = cycleConfig;
     if (!config) return snapshot;
 
@@ -564,7 +570,9 @@ export const createFocusSessionRuntime = ({
       ensureTimer();
     }
     const published = publish(snapshot);
-    onPhaseChanged?.(published);
+    if (options.notifyPhaseChanged !== false) {
+      onPhaseChanged?.(published);
+    }
     return published;
   };
 
@@ -601,6 +609,7 @@ export const createFocusSessionRuntime = ({
         isActive: false,
         statusLabel: '暂停中',
         modeStatusLabel: buildModeStatusLabel(ended.mode, '暂停中', ended.cycle),
+        lastEvent: 'paused',
       };
       const payloadToPersist = isFocusPhase ? buildCurrentSessionPersistPayload(true) : null;
       isCompletingPhase = true;
@@ -649,16 +658,23 @@ export const createFocusSessionRuntime = ({
         return;
       }
 
-      if (isFocusPhase && (!persistError || persistDeferred)) {
+      const unhandledPersistFailure = Boolean(persistError && !persistDeferred);
+      if (isFocusPhase && !unhandledPersistFailure) {
         cumulativeFocusMs += completedFocusMs;
       }
-      // FOC-06: 落库途中若用户点了暂停（或未被接管的落库失败），进入下一阶段暂停态并清零 didComplete，防止永久死锁在 00:00。
+      // FOC-06 / CALFOC-7: 落库途中若用户点了暂停或发生未被接管的落库失败，进入下一阶段暂停态并清零 didComplete；
+      // 落库失败时不触发休息切换庆祝提示，并通过 onPersistError 暴露故障。
       const autoStartNext =
-        (persistError && !persistDeferred) || actionDuringCompletion === 'pause'
+        unhandledPersistFailure || actionDuringCompletion === 'pause'
           ? false
           : config.autoStartNext;
       userActionDuringCompletion = 'none';
-      enterPhase(nextCycle, autoStartNext);
+      const nextPublished = enterPhase(nextCycle, autoStartNext, {
+        notifyPhaseChanged: !unhandledPersistFailure,
+      });
+      if (unhandledPersistFailure) {
+        onPersistError?.(persistError, nextPublished);
+      }
       return;
     }
 
@@ -679,8 +695,16 @@ export const createFocusSessionRuntime = ({
       cumulativeFocusMs: 0,
     };
 
-    // 非循环会话沿用既有顺序：先同步发布完成态，再基于完成态构建落库载荷并落库，避免改动完成通知时序。
-    publish(completedSnapshot);
+    // CALFOC-7: 必须先完成落库（或由延后队列可靠接管）后再发布 'completed' 通知，避免写库失败前误报“已完成”。
+    snapshot = {
+      ...ended,
+      status: 'paused',
+      hasStarted: true,
+      isActive: false,
+      statusLabel: '暂停中',
+      modeStatusLabel: buildModeStatusLabel(ended.mode, '暂停中', ended.cycle),
+      lastEvent: 'paused',
+    };
     const payloadToPersist = isFocusPhase ? buildCurrentSessionPersistPayload(true) : null;
     if (payloadToPersist) {
       isCompletingPhase = true;
@@ -718,10 +742,8 @@ export const createFocusSessionRuntime = ({
       if (generation !== sessionGeneration) {
         return;
       }
-      if (!persistError || persistDeferred) {
-        publish(completedSnapshot);
-      } else {
-        // STOR-4: 落库瞬态失败且未被延后队列接管时，保留已完成片段并退回暂停态，避免静默丢失。
+      if (persistError && !persistDeferred) {
+        // STOR-4 / CALFOC-7: 落库失败且未被延后队列接管时，保留已完成片段并退回暂停态，不发布误导性的完成通知。
         didComplete = false;
         snapshot = {
           ...ended,
@@ -733,7 +755,8 @@ export const createFocusSessionRuntime = ({
           elapsedMs: elapsedMsSnapshot,
           lastEvent: 'paused',
         };
-        publish(snapshot);
+        const pausedPublished = publish(snapshot);
+        onPersistError?.(persistError, pausedPublished);
         return;
       }
     }
@@ -742,6 +765,7 @@ export const createFocusSessionRuntime = ({
       cycleConfig = null;
       focusSecondsForCycle = 0;
       cumulativeFocusMs = 0;
+      publish(completedSnapshot);
     }
   };
 

@@ -151,11 +151,37 @@ export const computeWrappedEndTime = (startTime: string, durationMinutes: number
     return formatMinutesToHHMM(endTotal);
 };
 
+export const DEFAULT_SEMESTER_TOTAL_WEEKS = 20;
+
+export const normalizeSemesterTotalWeeks = (totalWeeks?: number | null): number => {
+    if (typeof totalWeeks !== 'number' || !Number.isFinite(totalWeeks) || totalWeeks <= 0) {
+        return DEFAULT_SEMESTER_TOTAL_WEEKS;
+    }
+    return Math.min(52, Math.max(1, Math.floor(totalWeeks)));
+};
+
+export const sortSemestersNewestFirst = (semesters: readonly Semester[]): Semester[] =>
+    [...semesters].sort((left, right) => {
+        const leftValid = isValidCalendarDate(left.startDate);
+        const rightValid = isValidCalendarDate(right.startDate);
+        if (leftValid !== rightValid) {
+            return rightValid ? 1 : -1;
+        }
+        const dateCmp = String(right.startDate ?? '').localeCompare(String(left.startDate ?? ''));
+        if (dateCmp !== 0) return dateCmp;
+        return String(right.updatedAt ?? '').localeCompare(String(left.updatedAt ?? ''));
+    });
+
 export const pickActiveCurrentSemester = (
-    semesters?: Semester[] | null,
+    semesters?: readonly Semester[] | null,
 ): Semester | undefined => {
     const activeSemesters = (semesters ?? []).filter((semester) => !semester.deletedAt);
-    return activeSemesters.find((semester) => semester.isCurrent) ?? activeSemesters[0];
+    if (activeSemesters.length === 0) {
+        return undefined;
+    }
+    const currentSemesters = activeSemesters.filter((semester) => semester.isCurrent);
+    const pool = currentSemesters.length > 0 ? currentSemesters : activeSemesters;
+    return sortSemestersNewestFirst(pool)[0];
 };
 
 export const getWeekRange = (
@@ -234,7 +260,8 @@ export const isCourseScheduleActiveInSemesterWeek = (
     if (!Number.isFinite(weekNum) || !Number.isInteger(weekNum)) {
         return false;
     }
-    if (weekNum < 1 || weekNum > semester.totalWeeks) {
+    const effectiveTotalWeeks = normalizeSemesterTotalWeeks(semester.totalWeeks);
+    if (weekNum < 1 || weekNum > effectiveTotalWeeks) {
         return false;
     }
     return isCourseActiveInWeek(schedule, weekNum);
@@ -441,7 +468,7 @@ export const resolveActiveCourseSessionsForWeek = (
                 location: ex.newLocation || course.defaultLocation || '',
                 weekType: 'all',
                 startWeek: 1,
-                endWeek: semester?.totalWeeks || 20,
+                endWeek: normalizeSemesterTotalWeeks(semester?.totalWeeks),
             };
             sessions.push({
                 course,

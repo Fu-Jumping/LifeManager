@@ -50,9 +50,19 @@ const getLogEndTimestampMs = (log: FocusLog, dayStartHour: number): number => {
     : null;
   let endAt = resolveLogicalDateTime(log.date, endTime, dayStartHour, 'logical');
 
-  // 23:50-00:00 首片或跨午夜片段：物理 endAt 若早于或等于 startAt，结束时刻视为次日
-  if (startAt?.isValid() && endAt.isValid() && !endAt.isAfter(startAt)) {
-    endAt = endAt.add(1, 'day');
+  // 23:50-00:00 首片或跨午夜片段：物理 endAt 若严格早于 startAt，结束时刻视为次日；
+  // 若历史脏数据出现 startTime === endTime，则按 duration 推导真实结束时刻（仅 duration >= 1440 才视为满 24 小时），避免同分钟记录被置顶 24 小时。
+  if (startAt?.isValid() && endAt.isValid()) {
+    if (endAt.isBefore(startAt)) {
+      endAt = endAt.add(1, 'day');
+    } else if (endAt.isSame(startAt)) {
+      const durationMinutes = Number(log.duration);
+      if (Number.isFinite(durationMinutes) && durationMinutes >= 1440) {
+        endAt = startAt.add(1, 'day');
+      } else if (Number.isFinite(durationMinutes) && durationMinutes > 0) {
+        endAt = startAt.add(Math.round(durationMinutes), 'minute');
+      }
+    }
   }
 
   return endAt.isValid() ? endAt.valueOf() : Number.NEGATIVE_INFINITY;

@@ -1201,4 +1201,30 @@ describe('focus floating window manager', () => {
     expect(win.webContents.send).toHaveBeenCalledWith('focus-floating:display-settings', reloaded);
     manager.dispose();
   });
+
+  it('CALFOC-8: ignores show/toggle while main window is fullscreen without spawning a hidden window or delayed pop-up on exit', async () => {
+    const manager = createManager();
+
+    manager.setMainFullscreen(true);
+    const shown = await manager.show();
+    const toggled = await manager.toggle();
+
+    expect(shown).toBeNull();
+    expect(toggled).toBe(false);
+    expect(browserWindowInstances).toHaveLength(0);
+
+    manager.setMainFullscreen(false);
+    expect(browserWindowInstances).toHaveLength(0);
+    expect(manager.isVisible()).toBe(false);
+
+    // Pre-fullscreen opened window still hides during fullscreen and restores on exit
+    await manager.show();
+    const win = browserWindowInstances[0]!;
+    expect(win.show).toHaveBeenCalledTimes(1);
+    manager.setMainFullscreen(true);
+    expect(win.hide).toHaveBeenCalledTimes(1);
+    manager.setMainFullscreen(false);
+    expect(win.show).toHaveBeenCalledTimes(2);
+    manager.dispose();
+  });
 });

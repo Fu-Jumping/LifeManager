@@ -706,4 +706,39 @@ describe('CalendarInspector', () => {
     const activeAfterDelete = storedExceptions.filter((item) => !item.deletedAt);
     expect(activeAfterDelete.map((item) => item.id)).toEqual(['ex-pm']);
   });
+
+  it('CALFOC-9: clamps totalWeeks <= 0 to default 20 consistently across CalendarInspector week status and course schedule activity', () => {
+    const zeroWeekSemester = {
+      id: 'sem-zero',
+      name: '异常零周学期',
+      startDate: '2026-05-04',
+      totalWeeks: 0,
+      isCurrent: true,
+      createdAt: '',
+      updatedAt: '',
+      deletedAt: null,
+    };
+    const longCourse = {
+      ...course,
+      schedule: [{ ...schedule, startWeek: 1, endWeek: 25 }],
+    } as Course;
+
+    const { rerender } = renderInspector({
+      selected: { type: 'course', id: 'course-1' },
+      courses: [longCourse],
+      currentSemester: zeroWeekSemester,
+      weekNum: 20,
+    });
+    expect(screen.getByText('第 20 周')).toBeInTheDocument();
+    expect(screen.getByText('正常行课')).toBeInTheDocument();
+
+    rerender(<CalendarInspector {...buildProps({
+      selected: { type: 'course', id: 'course-1' },
+      courses: [longCourse],
+      currentSemester: zeroWeekSemester,
+      weekNum: 21,
+    })} />);
+    expect(screen.getByText('学期外')).toBeInTheDocument();
+    expect(screen.getByText('本周无课')).toBeInTheDocument();
+  });
 });

@@ -387,4 +387,62 @@ describe('FocusTimer visual contrast and display copy', () => {
     expect(focusFullscreenSceneSource).not.toContain('展开设置抽屉');
   });
 
+  it('CALFOC-8: exits focus fullscreen when OS leave-full-screen fires and shows toast without toggling floating window on fullscreen PiP click', async () => {
+    let fullscreenListener: ((isFullscreen: boolean) => void) | null = null;
+    const unsubscribeFullscreen = vi.fn();
+    const setWindowFullscreen = vi.fn(async (enabled: boolean) => enabled);
+    const focusFloatingToggle = vi.fn(async () => true);
+    const focusFloatingShow = vi.fn(async () => true);
+    const onFullscreenChange = vi.fn();
+
+    (window as typeof window & { electronAPI?: Window['electronAPI'] }).electronAPI = {
+      ...window.electronAPI,
+      setWindowFullscreen,
+      onFullscreenChange: vi.fn((cb: (isFullscreen: boolean) => void) => {
+        fullscreenListener = cb;
+        return unsubscribeFullscreen;
+      }),
+      focusFloatingToggle,
+      focusFloatingShow,
+    };
+
+    render(
+      <AntdApp>
+        <FocusTimer onFullscreenChange={onFullscreenChange} />
+      </AntdApp>,
+    );
+
+    const enterButton = await screen.findByTitle('进入全屏专注');
+    vi.useFakeTimers();
+    fireEvent.click(enterButton);
+
+    expect(screen.getByTestId('focus-fullscreen-scene')).toBeInTheDocument();
+    expect(onFullscreenChange).toHaveBeenCalledWith(true);
+
+    // Clicking PiP while in fullscreen must NOT call focusFloatingToggle/Show and must show feedback toast
+    fireEvent.click(screen.getByTestId('focus-dock-pip'));
+    expect(focusFloatingToggle).not.toHaveBeenCalled();
+    expect(focusFloatingShow).not.toHaveBeenCalled();
+    expect(screen.getByTestId('focus-fullscreen-toast')).toHaveTextContent('全屏沉浸模式下暂不支持打开悬浮窗');
+
+    // Finish entering transition
+    await act(async () => {
+      vi.advanceTimersByTime(360);
+      await Promise.resolve();
+    });
+
+    // OS exits fullscreen (e.g. F11): FocusTimer exits immersive mode and notifies parent to restore sidebar/titlebar
+    expect(fullscreenListener).toBeTruthy();
+    act(() => {
+      fullscreenListener?.(false);
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(360);
+      await Promise.resolve();
+    });
+
+    expect(screen.getByTestId('focus-paper-scene')).toBeInTheDocument();
+    expect(onFullscreenChange).toHaveBeenLastCalledWith(false);
+    expect(unsubscribeFullscreen).toHaveBeenCalledTimes(1);
+  });
 });

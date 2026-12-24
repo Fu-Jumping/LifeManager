@@ -637,4 +637,119 @@ describe('focus commands', () => {
     });
     expect(deps.focusRepo.writeAll).toHaveBeenCalledTimes(1);
   });
+
+  it('CALFOC-6: skips updating existing habitRecords for archived/deleted habits and credits recurring occurrence focus to base task timeSpent', async () => {
+    const recurringTask: Task = {
+      id: 'rec-task-1',
+      title: '每日复盘',
+      status: 'todo',
+      isDailyPlan: false,
+      dateMode: 'recurring',
+      recurringRule: { frequency: 'daily', interval: 1 },
+      startDate: '2026-05-01',
+      timeSpent: 15,
+      createdAt: '2026-05-01T00:00:00.000Z',
+      updatedAt: '2026-05-01T00:00:00.000Z',
+    } as Task;
+    const archivedHabit: Habit = {
+      id: 'habit-archived',
+      title: '已归档冥想',
+      type: 'time',
+      goal: 20,
+      unit: '分钟',
+      frequency: { type: 'daily' },
+      archived: true,
+      createdAt: '2026-05-01T00:00:00.000Z',
+      updatedAt: '2026-05-01T00:00:00.000Z',
+      deletedAt: null,
+    };
+    const deletedHabit: Habit = {
+      id: 'habit-deleted',
+      title: '已删除阅读',
+      type: 'time',
+      goal: 30,
+      unit: '分钟',
+      frequency: { type: 'daily' },
+      archived: false,
+      createdAt: '2026-05-01T00:00:00.000Z',
+      updatedAt: '2026-05-01T00:00:00.000Z',
+      deletedAt: '2026-05-27T09:00:00.000Z',
+    };
+    const existingArchivedRecord: HabitRecord = {
+      id: 'hr-archived',
+      habitId: 'habit-archived',
+      date: '2026-05-27',
+      value: 10,
+      completed: false,
+      createdAt: '2026-05-27T08:00:00.000Z',
+      updatedAt: '2026-05-27T08:00:00.000Z',
+      deletedAt: null,
+    };
+    const existingDeletedRecord: HabitRecord = {
+      id: 'hr-deleted',
+      habitId: 'habit-deleted',
+      date: '2026-05-27',
+      value: 12,
+      completed: false,
+      createdAt: '2026-05-27T08:00:00.000Z',
+      updatedAt: '2026-05-27T08:00:00.000Z',
+      deletedAt: null,
+    };
+    const snapshot: DBData = {
+      tasks: [recurringTask],
+      habits: [archivedHabit, deletedHabit],
+      habitRecords: [existingArchivedRecord, existingDeletedRecord],
+      focusLogs: [],
+      progressRecords: [],
+      countdowns: [],
+      journals: {},
+      dailyStats: [],
+      courses: [],
+      courseExceptions: [],
+      semesters: [],
+      weeklyReviews: [],
+      sleepRecords: [],
+      dietRecords: [],
+      waterRecords: [],
+      settings: undefined as never,
+    };
+    const deps = createBaseDeps(snapshot);
+    let seq = 0;
+    const commands = createFocusCommands({
+      ...deps,
+      createId: () => `focus-cal6-${++seq}`,
+      now: () => '2026-05-27T10:30:00.000Z',
+    });
+
+    await commands.addFocusSession({
+      date: '2026-05-27',
+      startTime: '10:00',
+      endTime: '10:25',
+      duration: 25,
+      tag: '每日复盘',
+      taskId: 'rec-task-1:2026-05-27',
+      habitId: 'habit-archived',
+    });
+
+    // Base recurring task accumulates timeSpent (15 + 25 = 40)
+    expect(deps.taskRepo.writeAll).toHaveBeenCalledWith([
+      expect.objectContaining({
+        id: 'rec-task-1',
+        timeSpent: 40,
+      }),
+    ]);
+    // Archived habit's pre-existing HabitRecord must NOT be mutated
+    expect(deps.habitRepo.writeHabitRecords).not.toHaveBeenCalled();
+
+    // Soft-deleted habit with pre-existing HabitRecord must also NOT be mutated
+    await commands.addFocusSession({
+      date: '2026-05-27',
+      startTime: '11:00',
+      endTime: '11:20',
+      duration: 20,
+      tag: '已删除阅读',
+      habitId: 'habit-deleted',
+    });
+    expect(deps.habitRepo.writeHabitRecords).not.toHaveBeenCalled();
+  });
 });

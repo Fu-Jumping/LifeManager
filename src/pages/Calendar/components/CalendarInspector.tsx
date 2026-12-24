@@ -11,6 +11,7 @@ import {
   getSemesterWeek,
   isCourseScheduleActiveInSemesterWeek,
   isOvernightTimeRange,
+  normalizeSemesterTotalWeeks,
   parseTimeToMinutes,
   resolveActiveCourseSessionsForWeek,
   resolveCourseExceptionsForDate,
@@ -491,7 +492,7 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
       || course.defaultLocation
       || '未填写';
     const weekStatusLabel = activeSemester
-      ? (weekNum >= 1 && weekNum <= activeSemester.totalWeeks ? `第 ${weekNum} 周` : '学期外')
+      ? (weekNum >= 1 && weekNum <= normalizeSemesterTotalWeeks(activeSemester.totalWeeks) ? `第 ${weekNum} 周` : '学期外')
       : '本周';
     const isRescheduledIntoThisWeek = Boolean(
       modifyException?.newDate

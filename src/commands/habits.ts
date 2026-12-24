@@ -1,8 +1,10 @@
 import { v4 as uuidv4 } from 'uuid';
 import type { Habit, HabitRecord } from '../types';
+import type { AppRepository } from '../repositories/appRepository';
 import { habitRepository, type HabitRepository } from '../repositories/habitRepository';
 import { invalidateRawDbSnapshot } from '../services/dbSnapshot';
-import { enqueueCollectionOp } from '../utils/commandQueue';
+import { enqueueCollectionOp, enqueueCollectionsOp } from '../utils/commandQueue';
+import { formatLogicalDate, normalizeDayStartHour } from '../utils/logicalDate';
 import { findActiveHabitRecord } from '../utils/syncFilters';
 
 export interface UpsertHabitRecordInput {
@@ -22,6 +24,7 @@ export interface SaveHabitResult {
   habit: Habit;
   habits: Habit[];
   created: boolean;
+  records?: HabitRecord[];
 }
 
 export interface ArchiveHabitResult {
@@ -51,13 +54,34 @@ export interface SoftDeleteHabitRecordResult {
   records: HabitRecord[];
 }
 
-const normalizeHabitGoal = (goal: unknown): number =>
-  typeof goal === 'number' && Number.isFinite(goal) && goal > 0 ? goal : 1;
+const normalizeHabitGoal = (goal: unknown, type?: Habit['type']): number => {
+  if (type === 'boolean') {
+    return 1;
+  }
+  return typeof goal === 'number' && Number.isFinite(goal) && goal > 0 ? goal : 1;
+};
 
 export const createHabitCommands = (
-  deps: { habitRepository?: HabitRepository } = {},
+  deps: {
+    habitRepository?: HabitRepository;
+    appRepo?: Pick<AppRepository, 'readSnapshot'>;
+  } = {},
 ): HabitCommands => {
   const repository = deps.habitRepository ?? habitRepository;
+  const appRepo = deps.appRepo;
+
+  const readDayStartHour = async (): Promise<number> => {
+    if (appRepo && typeof appRepo.readSnapshot === 'function') {
+      const snapshot = await appRepo.readSnapshot().catch(() => undefined);
+      return normalizeDayStartHour(snapshot?.settings?.schedule?.dayStartHour);
+    }
+    if (deps.habitRepository) {
+      return 0;
+    }
+    const { appRepository } = await import('../repositories/appRepository');
+    const snapshot = await appRepository.readSnapshot().catch(() => undefined);
+    return normalizeDayStartHour(snapshot?.settings?.schedule?.dayStartHour);
+  };
 
   const normalizeHabitForSave = (
     habit: Habit,
@@ -66,7 +90,7 @@ export const createHabitCommands = (
   ): Habit => ({
     ...(existingHabit ?? {}),
     ...habit,
-    goal: normalizeHabitGoal(habit.goal),
+    goal: normalizeHabitGoal(habit.goal, habit.type ?? existingHabit?.type),
     archived: habit.archived ?? existingHabit?.archived ?? false,
     createdAt: habit.createdAt ?? existingHabit?.createdAt ?? nowIso,
     updatedAt: nowIso,
@@ -96,7 +120,7 @@ export const createHabitCommands = (
               );
 
         const completed = habit
-          ? safeValue >= normalizeHabitGoal(habit.goal)
+          ? safeValue >= normalizeHabitGoal(habit.goal, habit.type)
           : existing?.completed ?? false;
         const record: HabitRecord = existing
           ? {
@@ -159,7 +183,7 @@ export const createHabitCommands = (
             : 0;
         const nextValue = Math.max(0, baseValue + input.delta);
         const completed = habit
-          ? nextValue >= normalizeHabitGoal(habit.goal)
+          ? nextValue >= normalizeHabitGoal(habit.goal, habit.type)
           : fallbackExisting?.completed ?? false;
         const record: HabitRecord = fallbackExisting
           ? {
@@ -227,7 +251,10 @@ export const createHabitCommands = (
         };
       }),
     saveHabit: (habit, nowIso = new Date().toISOString(), options) =>
-      enqueueCollectionOp('habits', async () => {
+      enqueueCollectionsOp(['habits', 'habitRecords'], async () => {
+        if (!deps.habitRepository) {
+          invalidateRawDbSnapshot();
+        }
         const habits = await repository.readHabits();
         const existingHabit = habits.find((item) => item.id === habit.id);
         if (options?.rejectIfDeleted && existingHabit && (existingHabit.deletedAt || existingHabit.archived)) {
@@ -241,10 +268,58 @@ export const createHabitCommands = (
 
         await repository.writeHabits(nextHabits);
 
+        let updatedRecords: HabitRecord[] | undefined;
+        const goalOrTypeChanged = Boolean(
+          existingHabit
+          && !normalizedHabit.deletedAt
+          && !normalizedHabit.archived
+          && (
+            normalizeHabitGoal(existingHabit.goal, existingHabit.type) !== normalizedHabit.goal
+            || existingHabit.type !== normalizedHabit.type
+          ),
+        );
+
+        if (goalOrTypeChanged) {
+          const dayStartHour = await readDayStartHour();
+          const logicalToday = formatLogicalDate(nowIso, dayStartHour);
+          const records = await repository.readHabitRecords();
+          let recordsChanged = false;
+
+          const nextRecords = records.map((record) => {
+            if (
+              record.habitId !== normalizedHabit.id
+              || record.date !== logicalToday
+              || record.deletedAt
+            ) {
+              return record;
+            }
+            const safeValue =
+              typeof record.value === 'number' && Number.isFinite(record.value)
+                ? Math.max(0, record.value)
+                : 0;
+            const nextCompleted = safeValue >= normalizedHabit.goal;
+            if (record.completed === nextCompleted) {
+              return record;
+            }
+            recordsChanged = true;
+            return {
+              ...record,
+              completed: nextCompleted,
+              updatedAt: nowIso,
+            };
+          });
+
+          if (recordsChanged) {
+            await repository.writeHabitRecords(nextRecords);
+            updatedRecords = nextRecords;
+          }
+        }
+
         return {
           habit: normalizedHabit,
           habits: nextHabits,
           created,
+          ...(updatedRecords ? { records: updatedRecords } : {}),
         };
       }),
     archiveHabit: (habitId, nowIso = new Date().toISOString()) =>

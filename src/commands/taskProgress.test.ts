@@ -1,6 +1,16 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { ProgressRecord, Task } from '../types';
-import { createTaskProgressCommands } from './taskProgress';
+import {
+  MAX_SAFE_PROGRESS_VALUE,
+  fromMinutes,
+  getMaxProgressInputValue,
+  toMinutes,
+} from '../utils/progressTime';
+import {
+  applyTaskProgress,
+  createTaskProgressCommands,
+  setProjectTaskStatus,
+} from './taskProgress';
 
 describe('task progress commands', () => {
   it('updates a regular progress task and appends a progress record through the command seam', async () => {
@@ -711,5 +721,205 @@ describe('task progress commands', () => {
     expect(records.find((r) => r.id === 'r1')?.deletedAt).toBe('2026-05-10T10:00:00.000Z');
     expect(records.find((r) => r.id === 'r2')?.deletedAt).toBeUndefined();
     expect(records.find((r) => r.id === 'r3')?.deletedAt).toBeUndefined();
+  });
+
+  it('TASKS-6: rejects overflowing numeric inputs after unit conversion and delta addition without persisting Infinity/null', async () => {
+    expect(toMinutes(1e308, '小时')).toBeNaN();
+    expect(toMinutes(MAX_SAFE_PROGRESS_VALUE, '小时')).toBeNaN();
+    expect(toMinutes(getMaxProgressInputValue('小时', true), '小时')).toBeLessThanOrEqual(MAX_SAFE_PROGRESS_VALUE);
+    expect(fromMinutes(Number.POSITIVE_INFINITY, '小时')).toBe(0);
+    expect(fromMinutes(Number.NaN, '小时')).toBe(0);
+
+    let tasks: Task[] = [
+      {
+        id: 'proj-hour-overflow',
+        title: '小时项目',
+        status: 'todo',
+        isDailyPlan: false,
+        timeSpent: 60,
+        dateMode: 'progress',
+        startDate: '2026-05-01',
+        progressConfig: { type: 'time', total: 100, unit: '小时', currentCount: 60 },
+        projectMeta: { kind: 'continuous', status: 'in_progress' },
+        createdAt: '2026-05-01T00:00:00.000Z',
+        updatedAt: '2026-05-01T00:00:00.000Z',
+      },
+      {
+        id: 'proj-count-overflow',
+        title: '计数项目',
+        status: 'todo',
+        isDailyPlan: false,
+        timeSpent: 0,
+        dateMode: 'progress',
+        startDate: '2026-05-01',
+        progressConfig: { type: 'count', total: 100, unit: '次', currentCount: 600_000_000 },
+        projectMeta: { kind: 'continuous', status: 'in_progress' },
+        createdAt: '2026-05-01T00:00:00.000Z',
+        updatedAt: '2026-05-01T00:00:00.000Z',
+      },
+    ];
+    let records: ProgressRecord[] = [];
+    const writeTasks = vi.fn(async (next: Task[]) => {
+      tasks = next;
+      return next;
+    });
+    const writeProgress = vi.fn(async (next: ProgressRecord[]) => {
+      records = next;
+      return next;
+    });
+
+    const commands = createTaskProgressCommands({
+      taskRepo: {
+        readAll: async () => tasks,
+        writeAll: writeTasks,
+        findById: async (id) => tasks.find((item) => item.id === id),
+      },
+      progressRepo: {
+        readAll: async () => records,
+        writeAll: writeProgress,
+      },
+    });
+
+    // 1. 时长（小时）输入 1e308：乘以 60 溢出为 Infinity，必须直接拒绝且不落库
+    const hourOverflow = await commands.applyTaskProgress(
+      {
+        taskId: 'proj-hour-overflow',
+        date: '2026-05-10',
+        mode: 'absolute',
+        value: 1e308,
+        source: 'detail',
+      },
+      '2026-05-10T10:00:00.000Z',
+    );
+    expect(hourOverflow.changed).toBe(false);
+    expect(tasks[0].timeSpent).toBe(60);
+    expect(writeTasks).not.toHaveBeenCalled();
+    expect(writeProgress).not.toHaveBeenCalled();
+
+    // 2. 计数增量叠加超过 MAX_SAFE_PROGRESS_VALUE（6e8 + 5e8 = 1.1e9 > 1e9），直接拒绝
+    const countDeltaOverflow = await commands.applyTaskProgress(
+      {
+        taskId: 'proj-count-overflow',
+        date: '2026-05-10',
+        mode: 'delta',
+        value: 500_000_000,
+        source: 'detail',
+      },
+      '2026-05-10T10:01:00.000Z',
+    );
+    expect(countDeltaOverflow.changed).toBe(false);
+    expect(tasks[1].progressConfig?.currentCount).toBe(600_000_000);
+    expect(writeTasks).not.toHaveBeenCalled();
+    expect(writeProgress).not.toHaveBeenCalled();
+
+    // 3. 计数直接输入 1e308 同样拒绝
+    const countAbsOverflow = await commands.applyTaskProgress(
+      {
+        taskId: 'proj-count-overflow',
+        date: '2026-05-10',
+        mode: 'absolute',
+        value: 1e308,
+        source: 'detail',
+      },
+      '2026-05-10T10:02:00.000Z',
+    );
+    expect(countAbsOverflow.changed).toBe(false);
+    expect(records).toHaveLength(0);
+  });
+
+  it('TASKS-11: default singleton reads real dayStartHour even when explicitDate is supplied and forwards it to applyManualProjectStatus', async () => {
+    // 凌晨 02:00（本地时间）在 dayStartHour=4 下归属逻辑日 2026-05-09
+    const createdAtLocal2am = new Date(2026, 4, 10, 2, 0, 0).toISOString();
+    const nowLocal2am = new Date(2026, 4, 10, 2, 10, 0).toISOString();
+
+    const mockDb: Record<string, unknown> = {
+      tasks: [
+        {
+          id: 'proj-singleton-daystart',
+          title: '凌晨新建的天数项目',
+          status: 'todo',
+          isDailyPlan: false,
+          timeSpent: 0,
+          dateMode: 'progress',
+          // 无 startDate / planDate，依赖 resolveProjectStartDate(task, dayStartHour) 从 createdAt 解析
+          createdAt: createdAtLocal2am,
+          updatedAt: createdAtLocal2am,
+          progressConfig: {
+            type: 'count',
+            total: 21,
+            unit: '天',
+            currentCount: 0,
+          },
+          projectMeta: {
+            kind: 'continuous',
+            status: 'paused',
+            manualStatus: 'paused',
+          },
+        } satisfies Task,
+      ],
+      progressRecords: [] as ProgressRecord[],
+      settings: {
+        schedule: {
+          startOfWeek: 1,
+          dayStartHour: 4,
+        },
+      },
+    };
+
+    const prevElectronApi = (window as unknown as { electronAPI?: unknown }).electronAPI;
+    (window as unknown as { electronAPI?: unknown }).electronAPI = {
+      dbRead: vi.fn(async () => mockDb),
+      dbUpdate: vi.fn(async (key: string, value: unknown) => {
+        mockDb[key] = value;
+        return mockDb;
+      }),
+    };
+
+    try {
+      // 1. 默认单例 + 显式传入逻辑日 '2026-05-09'：不应再把 dayStartHour 硬编码为 0
+      const progressRes = await applyTaskProgress(
+        {
+          taskId: 'proj-singleton-daystart',
+          date: '2026-05-09',
+          mode: 'delta',
+          value: 1,
+          source: 'manager',
+          deltaNote: '凌晨打卡',
+        },
+        nowLocal2am,
+      );
+      expect(progressRes.changed).toBe(true);
+      expect(progressRes.task?.progressConfig?.currentCount).toBe(1);
+      expect(progressRes.record?.delta).toBe(1);
+
+      // 2. 默认单例切换状态为进行中：在 dayStartHour=4 下 '2026-05-09' 已是开始日，允许切换
+      const resumeRes = await setProjectTaskStatus(
+        {
+          taskId: 'proj-singleton-daystart',
+          date: '2026-05-09',
+          status: 'in_progress',
+        },
+        nowLocal2am,
+      );
+      expect(resumeRes.changed).toBe(true);
+      expect(resumeRes.task?.projectMeta?.status).toBe('in_progress');
+
+      // 3. 手动标记完成：applyManualProjectStatus 收到 dayStartHour=4，快照保留 currentBase=1 而非被夹成 0
+      const completeRes = await setProjectTaskStatus(
+        {
+          taskId: 'proj-singleton-daystart',
+          date: '2026-05-09',
+          status: 'completed',
+        },
+        nowLocal2am,
+      );
+      expect(completeRes.changed).toBe(true);
+      expect(completeRes.task?.projectMeta?.completedProgressSnapshot).toEqual({
+        currentBase: 1,
+        totalBase: 21,
+      });
+    } finally {
+      (window as unknown as { electronAPI?: unknown }).electronAPI = prevElectronApi;
+    }
   });
 });

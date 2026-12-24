@@ -211,6 +211,8 @@ const isHeadlessBridgeMode = hasHeadlessBridgeFlag(process.argv);
 const EXTERNAL_CLIENT_POLICIES_STORE_KEY = 'externalAgent.clientPolicies';
 const LAST_MEMORY_CONSOLIDATED_DATE_KEY = 'ai.lastMemoryConsolidatedDate';
 const MEMORY_CONSOLIDATION_IDLE_DELAY_MS = 90_000;
+const STARTUP_FOCUS_TRAY_RETRY_DELAY_MS = 10_000;
+const STARTUP_FOCUS_TRAY_MAX_AUTO_RETRIES = 3;
 const BACKUP_QUIT_WAIT_TIMEOUT_MS = 30_000;
 const RENDERER_QUIT_FLUSH_TIMEOUT_MS = 2_000;
 const ZOOM_QUIT_FLUSH_TIMEOUT_MS = 3_000;
@@ -259,6 +261,7 @@ let lastFocusCompletionNotificationKey: string | null = null;
 let lastFocusPhaseChangedNotificationKey: string | null = null;
 let powerResumeListenerRegistered = false;
 let memoryConsolidationTimer: ReturnType<typeof setTimeout> | null = null;
+let startupFocusTrayRetryTimer: ReturnType<typeof setTimeout> | null = null;
 const pendingThumbnailBuffers = new Map<string, Promise<Buffer | null>>();
 
 const safeWebContentsSend = (
@@ -619,13 +622,23 @@ const notifyFocusPhaseChanged = (snapshot: FocusSessionSnapshot) => {
   safeWebContentsSend(targetWindow, 'focus-session:phase-changed', snapshot);
 };
 
+const isWindowVisiblyShowing = (
+  win: ElectronBrowserWindow | null | undefined,
+): boolean => {
+  if (!win || win.isDestroyed()) {
+    return false;
+  }
+  const minimized = typeof win.isMinimized === 'function' ? win.isMinimized() : false;
+  return win.isVisible() && !minimized;
+};
+
 const getFocusCompletionNotificationTarget = (): ElectronBrowserWindow | null => {
-  if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()) {
+  if (mainWindow && isWindowVisiblyShowing(mainWindow)) {
     return mainWindow;
   }
 
   const floatingWindow = focusFloatingWindowManager?.getWindow() ?? null;
-  if (floatingWindow && !floatingWindow.isDestroyed() && floatingWindow.isVisible()) {
+  if (floatingWindow && isWindowVisiblyShowing(floatingWindow)) {
     return floatingWindow;
   }
 
@@ -704,7 +717,84 @@ const resetDailyMemoryConsolidationGuard = () => {
   }
 };
 
+const clearStartupFocusTrayRetryTimer = () => {
+  if (startupFocusTrayRetryTimer) {
+    clearTimeout(startupFocusTrayRetryTimer);
+    startupFocusTrayRetryTimer = null;
+  }
+};
+
+const flushStartupDeferredFocusTray = async (
+  activeTray: FocusDeferralTray,
+  attempt = 0,
+): Promise<void> => {
+  clearStartupFocusTrayRetryTimer();
+  if (
+    isAppQuitting
+    || focusDeferralTray !== activeTray
+    || activeTray.getPendingCount() === 0
+  ) {
+    return;
+  }
+
+  const scheduleRetryIfAllowed = () => {
+    if (isAppQuitting || focusDeferralTray !== activeTray || activeTray.getPendingCount() === 0) {
+      return;
+    }
+    if (attempt >= STARTUP_FOCUS_TRAY_MAX_AUTO_RETRIES) {
+      return;
+    }
+    startupFocusTrayRetryTimer = setTimeout(() => {
+      startupFocusTrayRetryTimer = null;
+      void flushStartupDeferredFocusTray(activeTray, attempt + 1);
+    }, STARTUP_FOCUS_TRAY_RETRY_DELAY_MS);
+    startupFocusTrayRetryTimer.unref?.();
+  };
+
+  if (leaseManager?.isWriteLeaseActive() || isBackupInFlightSafe()) {
+    if (leaseManager) {
+      broadcastExternalAgentLeaseChanged(leaseManager.getLeaseState());
+    }
+    emitExternalAgentHubUpdated();
+    scheduleRetryIfAllowed();
+    return;
+  }
+
+  try {
+    const result = await activeTray.flushPendingFocusCompletions();
+    if (isAppQuitting || focusDeferralTray !== activeTray) {
+      return;
+    }
+    if (leaseManager) {
+      broadcastExternalAgentLeaseChanged(leaseManager.getLeaseState());
+    }
+    emitExternalAgentHubUpdated();
+
+    if (result.failedCount > 0 || result.remainingItems.length > 0) {
+      console.error(
+        '[ExternalBridge] Failed to auto-flush persisted deferred focus items on startup:',
+        result.errors,
+      );
+      scheduleRetryIfAllowed();
+    }
+  } catch (error) {
+    if (isAppQuitting || focusDeferralTray !== activeTray) {
+      return;
+    }
+    console.error(
+      '[ExternalBridge] Unexpected error while auto-flushing persisted deferred focus items on startup:',
+      error,
+    );
+    if (leaseManager) {
+      broadcastExternalAgentLeaseChanged(leaseManager.getLeaseState());
+    }
+    emitExternalAgentHubUpdated();
+    scheduleRetryIfAllowed();
+  }
+};
+
 const clearFocusDeferralTrayCompletely = async (): Promise<void> => {
+  clearStartupFocusTrayRetryTimer();
   focusDeferralTray?.clear();
   const trayFilePath = path.join(app.getPath('userData'), 'focus-deferral-tray.json');
   await fs.promises.rm(trayFilePath, { force: true }).catch(() => undefined);
@@ -1138,9 +1228,11 @@ function createWindow () {
 
   win.on('enter-full-screen', () => {
     focusFloatingWindowManager?.setMainFullscreen(true);
+    safeWebContentsSend(win, 'window-fullscreen-state', true);
   });
   win.on('leave-full-screen', () => {
     focusFloatingWindowManager?.setMainFullscreen(false);
+    safeWebContentsSend(win, 'window-fullscreen-state', false);
   });
   win.on('closed', () => {
     focusFloatingWindowManager?.setMainFullscreen(false);
@@ -1297,9 +1389,9 @@ const ensureGuiShellInitialized = () => {
       confirmCloseAction: async () => {
         const result = await showMessageBoxForMain({
           type: 'question',
-          buttons: ['退出程序', '隐藏到系统托盘并继续提醒'],
+          buttons: ['退出程序', '隐藏到系统托盘并继续提醒', '取消'],
           defaultId: 1,
-          cancelId: 1,
+          cancelId: 2,
           title: '关闭 LifeManager',
           message: '关闭窗口后，你希望 LifeManager 如何处理？',
           detail: '选择“隐藏到系统托盘并继续提醒”后，应用会继续在后台运行，并保留系统提醒。',
@@ -1502,6 +1594,12 @@ function registerExternalAgentIpc () {
       };
     }
     const result = await focusDeferralTray.flushPendingFocusCompletions();
+    if (result.remainingItems.length === 0) {
+      clearStartupFocusTrayRetryTimer();
+    }
+    if (leaseManager) {
+      broadcastExternalAgentLeaseChanged(leaseManager.getLeaseState());
+    }
     emitExternalAgentHubUpdated();
     return result;
   });
@@ -1766,6 +1864,11 @@ const setupExternalAgentRuntime = () => {
     void headlessLifecycle.promoteHeadlessToGui().catch((error) => {
       console.error('[ExternalBridge] Failed to promote headless instance to GUI:', error);
     });
+  }
+
+  if (focusDeferralTray.getPendingCount() > 0) {
+    trayManager?.setExternalAgentNotice(buildExternalAgentTrayNotice(leaseManager.getLeaseState()));
+    void flushStartupDeferredFocusTray(focusDeferralTray, 0);
   }
 
   void bridgeServer.start().then((started) => {
@@ -2893,6 +2996,7 @@ app.on('before-quit', (event) => {
     clearTimeout(memoryConsolidationTimer);
     memoryConsolidationTimer = null;
   }
+  clearStartupFocusTrayRetryTimer();
   cancelAllAIRuns();
   if (uiZoomPersistTimer) {
     clearTimeout(uiZoomPersistTimer);

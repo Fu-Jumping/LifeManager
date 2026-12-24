@@ -26,6 +26,12 @@ import {
 import { resolveTaskProgressMetrics } from '../services/taskProgressMetrics';
 import { maxDaysInclusive } from '../utils/dayCountProgress';
 import { formatLogicalDate } from '../utils/logicalDate';
+import {
+  MAX_SAFE_PROGRESS_VALUE,
+  getMaxProgressInputValue,
+  isSafeProgressValue,
+  toMinutes,
+} from '../utils/progressTime';
 import MarkdownEditor from './MarkdownEditor';
 import { PaperModal, paperFloatingPanelClassNames } from './paper';
 import type { PaperModalAction } from './paper';
@@ -71,6 +77,7 @@ const TEXT = {
   progressFullBlock: '进度已满，如需重新开启请先调低进度或调大目标',
   beforeStart: '项目尚未开始',
   dayLimitReached: '今日天数已记录',
+  progressValueOverflow: '输入数值超出允许范围',
 };
 
 const PROJECT_STATUS_BUTTON_META: Record<ProjectStatus, { accent: string; border: string; background: string }> = {
@@ -124,6 +131,8 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
   const [isActing, setIsActing] = useState(false);
   const actingRef = useRef(false);
   const lastSubmittedCountRef = useRef<number | null>(null);
+  const supplementRawTextRef = useRef<string | null>(null);
+  const countRawTextRef = useRef<string | null>(null);
   const [isStatusMenuOpen, setIsStatusMenuOpen] = useState(false);
   const [isSupplementOpen, setIsSupplementOpen] = useState(false);
   const [supplementMode, setSupplementMode] = useState<'absolute' | 'delta'>('absolute');
@@ -165,11 +174,14 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
   const reachedDayLimit = isDayProgress && maxDays > 0 && currentBase >= maxDays;
   const isDayBlocked = isBeforeStart || reachedDayLimit;
   const dayBlockedMessage = isBeforeStart ? TEXT.beforeStart : TEXT.dayLimitReached;
+  const maxSupplementInput = getMaxProgressInputValue(unit, isTime && !isDayProgress);
+  const maxCountInput = isDayProgress && Number.isFinite(maxDays) ? maxDays : MAX_SAFE_PROGRESS_VALUE;
   const statusButtonMeta = PROJECT_STATUS_BUTTON_META[projectStatus];
 
   useEffect(() => {
     setCountDraft(currentBase);
     lastSubmittedCountRef.current = currentBase;
+    countRawTextRef.current = null;
   }, [currentBase, currentTask?.id, open]);
 
   const statusMenuItems: MenuProps['items'] = (Object.keys(PROJECT_STATUS_META) as ProjectStatus[]).map((status) => ({
@@ -263,6 +275,7 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
   const handleOpenSupplement = () => {
     if (readonly || actingRef.current) return;
     if (!currentTask?.progressConfig) return;
+    supplementRawTextRef.current = null;
     setSupplementMode('absolute');
     setSupplementValue(currentDisplay);
     setIsSupplementOpen(true);
@@ -271,6 +284,37 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
   const handleSubmitSupplement = async () => {
     if (!isSupplementOpen || !currentTask?.progressConfig || actingRef.current) return;
 
+    const rawText = supplementRawTextRef.current?.trim() ?? '';
+    let submittedValue = supplementValue ?? 0;
+    if (rawText.length > 0) {
+      const parsedRaw = Number(rawText);
+      if (!Number.isFinite(parsedRaw) || Math.abs(parsedRaw) > maxSupplementInput) {
+        message.warning(TEXT.progressValueOverflow);
+        return;
+      }
+      submittedValue = parsedRaw;
+    }
+
+    if (!Number.isFinite(submittedValue) || Math.abs(submittedValue) > maxSupplementInput) {
+      message.warning(TEXT.progressValueOverflow);
+      return;
+    }
+
+    const convertedValue = isTime && !isDayProgress
+      ? toMinutes(submittedValue, unit)
+      : Math.round(submittedValue);
+    const projectedBase = supplementMode === 'absolute'
+      ? convertedValue
+      : currentBase + convertedValue;
+    if (
+      !isSafeProgressValue(convertedValue)
+      || !Number.isFinite(projectedBase)
+      || projectedBase > MAX_SAFE_PROGRESS_VALUE
+    ) {
+      message.warning(TEXT.progressValueOverflow);
+      return;
+    }
+
     actingRef.current = true;
     try {
       setIsActing(true);
@@ -278,7 +322,7 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
         taskId: currentTask.id,
         date: effectiveToday,
         mode: supplementMode,
-        value: supplementValue ?? 0,
+        value: submittedValue,
         source: 'detail',
         absoluteNote: TEXT.editAbsolute,
         deltaNote: TEXT.editDelta,
@@ -295,6 +339,7 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
       message.success(TEXT.supplementSuccess);
       onChanged?.();
 
+      supplementRawTextRef.current = null;
       setIsSupplementOpen(false);
     } catch (error) {
       console.error('Failed to supplement project progress:', error);
@@ -309,8 +354,17 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
     if (!currentTask?.progressConfig || actingRef.current) return;
     if (readonly) return;
 
+    if (typeof nextCount !== 'number' || !Number.isFinite(nextCount) || nextCount > MAX_SAFE_PROGRESS_VALUE) {
+      message.warning(TEXT.progressValueOverflow);
+      setCountDraft(currentBase);
+      lastSubmittedCountRef.current = currentBase;
+      countRawTextRef.current = null;
+      return;
+    }
+
     const normalizedNext = Math.max(0, Math.round(nextCount));
     lastSubmittedCountRef.current = normalizedNext;
+    countRawTextRef.current = null;
     actingRef.current = true;
 
     try {
@@ -350,13 +404,26 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
 
   const commitCountDraft = async () => {
     if (actingRef.current) return;
+    const rawText = countRawTextRef.current?.trim() ?? '';
+    if (rawText.length > 0) {
+      const parsedRaw = Number(rawText);
+      if (!Number.isFinite(parsedRaw) || parsedRaw > MAX_SAFE_PROGRESS_VALUE) {
+        message.warning(TEXT.progressValueOverflow);
+        setCountDraft(currentBase);
+        lastSubmittedCountRef.current = currentBase;
+        countRawTextRef.current = null;
+        return;
+      }
+    }
     if (countDraft === null) {
       setCountDraft(currentBase);
+      countRawTextRef.current = null;
       return;
     }
     const nextCount = Math.max(0, Math.round(countDraft));
     if (nextCount === currentBase || nextCount === lastSubmittedCountRef.current) {
       setCountDraft(lastSubmittedCountRef.current ?? currentBase);
+      countRawTextRef.current = null;
       return;
     }
     await handleCountQuickChange(nextCount);
@@ -528,17 +595,24 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
                     />
                     <InputNumber
                       min={0}
-                      max={isDayProgress && Number.isFinite(maxDays) ? maxDays : undefined}
+                      max={maxCountInput}
+                      changeOnBlur={false}
                       precision={0}
                       aria-label="当前进度数值"
                       value={countDraft}
+                      onInput={(text) => {
+                        countRawTextRef.current = text;
+                      }}
                       onChange={(value) => setCountDraft(typeof value === 'number' && Number.isFinite(value) ? value : null)}
                       onBlur={() => void commitCountDraft()}
                       onPressEnter={(event) => {
                         if (isImeComposingEvent(event)) return;
                         void commitCountDraft();
                       }}
-                      onStep={(value) => void handleCountQuickChange(value)}
+                      onStep={(value) => {
+                        countRawTextRef.current = null;
+                        void handleCountQuickChange(value);
+                      }}
                       style={{ width: 80 }}
                       disabled={isActing}
                     />
@@ -603,6 +677,7 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
                 ]}
                 value={supplementMode}
                 onChange={(value) => {
+                  supplementRawTextRef.current = null;
                   setSupplementMode(value);
                   setSupplementValue(value === 'absolute' ? currentDisplay : null);
                 }}
@@ -615,11 +690,19 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
                   {supplementMode === 'absolute' ? TEXT.newTotal : TEXT.increment}
                 </div>
                 <InputNumber
-                  min={supplementMode === 'absolute' ? 0 : undefined}
+                  min={supplementMode === 'absolute' ? 0 : -maxSupplementInput}
+                  max={maxSupplementInput}
+                  changeOnBlur={false}
                   aria-label={supplementMode === 'absolute' ? TEXT.newTotal : TEXT.increment}
                   placeholder={supplementMode === 'delta' ? '请输入增量' : undefined}
                   value={supplementValue}
+                  onInput={(text) => {
+                    supplementRawTextRef.current = text;
+                  }}
                   onChange={(value) => setSupplementValue(typeof value === 'number' && Number.isFinite(value) ? value : null)}
+                  onStep={() => {
+                    supplementRawTextRef.current = null;
+                  }}
                   style={{ flex: 1 }}
                 />
                 <div className="progress-task-supplement-paper__unit">{unit}</div>

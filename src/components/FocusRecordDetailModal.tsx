@@ -1,10 +1,10 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { App, DatePicker, Form, InputNumber, message as staticMessage, Popconfirm, Select, TimePicker } from 'antd';
 import dayjs from 'dayjs';
 import MarkdownEditor from './MarkdownEditor';
 import { deleteFocusSession, replaceFocusSession } from '../commands/focus';
 import { getDB } from '../services/db';
-import type { FocusLog, Habit, Task } from '../types';
+import type { Course, FocusLog, Habit, Task } from '../types';
 import {
   buildFocusLogDraftFromForm,
   findFocusLogConflicts,
@@ -18,6 +18,76 @@ import { toAppUserFriendlyError } from '../shared/userFacingErrors';
 
 import { PaperModal, paperFloatingPanelClassNames } from './paper';
 import { DSButton, DSCheckbox, DSInput } from './design-system';
+
+const RECURRING_OCCURRENCE_ID_REGEX = /^(.+):(\d{4}-\d{2}-\d{2})$/;
+
+const extractCourseFocusId = (taskId: string): string | null => {
+  if (taskId.startsWith('course-focus-')) {
+    return taskId.slice('course-focus-'.length) || null;
+  }
+  if (taskId.startsWith('course:')) {
+    return taskId.slice('course:'.length) || null;
+  }
+  return null;
+};
+
+const resolveFallbackTaskOptionLabel = (
+  taskId: string,
+  allTasks: Task[],
+  allCourses: Course[],
+  optionsLoaded: boolean,
+): string => {
+  if (!optionsLoaded) {
+    return '加载中...';
+  }
+  const courseId = extractCourseFocusId(taskId);
+  if (courseId !== null) {
+    const matchedCourse = allCourses.find((course) => course.id === courseId);
+    if (matchedCourse) {
+      return matchedCourse.deletedAt ? `课程：${matchedCourse.name}（已删除）` : `课程：${matchedCourse.name}`;
+    }
+    return '已删除课程';
+  }
+
+  const recurringMatch = RECURRING_OCCURRENCE_ID_REGEX.exec(taskId);
+  if (recurringMatch && recurringMatch[1]) {
+    const [, baseTaskId, occurrenceDate] = recurringMatch;
+    const baseTask = allTasks.find((task) => task.id === baseTaskId);
+    if (baseTask) {
+      return baseTask.deletedAt
+        ? `${baseTask.title}（已删除）`
+        : `${baseTask.title}（${occurrenceDate}）`;
+    }
+    return '已删除任务';
+  }
+
+  const deletedTask = allTasks.find((task) => task.id === taskId);
+  if (deletedTask) {
+    return `${deletedTask.title}（已删除）`;
+  }
+  return '已删除任务';
+};
+
+const resolveFallbackHabitOptionLabel = (
+  habitId: string,
+  allHabits: Habit[],
+  optionsLoaded: boolean,
+): string => {
+  if (!optionsLoaded) {
+    return '加载中...';
+  }
+  const matchedHabit = allHabits.find((habit) => habit.id === habitId);
+  if (matchedHabit) {
+    if (matchedHabit.deletedAt) {
+      return `${matchedHabit.title}（已删除）`;
+    }
+    if (matchedHabit.archived) {
+      return `${matchedHabit.title}（已归档）`;
+    }
+    return matchedHabit.title;
+  }
+  return '已删除习惯';
+};
 
 interface FocusRecordDetailModalProps {
   visible: boolean;
@@ -44,10 +114,16 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
   const [content, setContent] = useState('');
   const [lastDurationType, setLastDurationType] = useState<'auto' | 'manual'>('auto');
   const [tasks, setTasks] = useState<Task[]>([]);
+  const [allTasks, setAllTasks] = useState<Task[]>([]);
   const [habits, setHabits] = useState<Habit[]>([]);
+  const [allHabits, setAllHabits] = useState<Habit[]>([]);
+  const [allCourses, setAllCourses] = useState<Course[]>([]);
+  const [optionsLoaded, setOptionsLoaded] = useState(false);
   const [dayStartHour, setDayStartHour] = useState(0);
   const dayStartHourRef = useRef(0);
   const crossMidnightTouchedRef = useRef(false);
+  const watchedTaskId = Form.useWatch('taskId', form) as string | undefined;
+  const watchedHabitId = Form.useWatch('habitId', form) as string | undefined;
 
   useEffect(() => {
     if (!visible) {
@@ -57,6 +133,7 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
       submittingRef.current = false;
       setConfirmLoading(false);
       crossMidnightTouchedRef.current = false;
+      setOptionsLoaded(false);
       return;
     }
 
@@ -65,6 +142,7 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
     setConfirmLoading(false);
     formDirtyRef.current = false;
     crossMidnightTouchedRef.current = false;
+    setOptionsLoaded(false);
 
     let cancelled = false;
     const fetchOptions = async () => {
@@ -74,13 +152,21 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
         const nextDayStartHour = dbData.settings?.schedule?.dayStartHour ?? 0;
         dayStartHourRef.current = nextDayStartHour;
         setDayStartHour(nextDayStartHour);
-        setTasks((dbData.tasks || []).filter((task) => !task.deletedAt));
-        setHabits((dbData.habits || []).filter(isActiveHabit));
+        const rawTasks = dbData.tasks || [];
+        const rawHabits = dbData.habits || [];
+        const rawCourses = dbData.courses || [];
+        setAllTasks(rawTasks);
+        setTasks(rawTasks.filter((task) => !task.deletedAt));
+        setAllHabits(rawHabits);
+        setHabits(rawHabits.filter(isActiveHabit));
+        setAllCourses(rawCourses);
+        setOptionsLoaded(true);
         if (record && !crossMidnightTouchedRef.current) {
           form.setFieldValue('allowCrossMidnight', isFocusLogCrossMidnight(record.startTime, record.endTime, nextDayStartHour));
         }
       } catch (error) {
         if (!cancelled) {
+          setOptionsLoaded(true);
           console.error('Failed to load focus record options:', error);
           notifyMessage('error', toAppUserFriendlyError(error, '加载选项失败，请重试'));
         }
@@ -274,6 +360,40 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
   const datePickerClassNames = { popup: { root: paperFloatingPanelClassNames.datePicker } };
   const selectClassNames = { popup: { root: paperFloatingPanelClassNames.select } };
 
+  const taskSelectOptions = useMemo(() => {
+    const baseOptions = tasks.map((task) => ({ label: task.title, value: task.id }));
+    const activeTaskId = watchedTaskId !== undefined
+      ? watchedTaskId
+      : (formDirtyRef.current ? undefined : record?.taskId);
+    if (activeTaskId && !tasks.some((task) => task.id === activeTaskId)) {
+      return [
+        {
+          label: resolveFallbackTaskOptionLabel(activeTaskId, allTasks, allCourses, optionsLoaded),
+          value: activeTaskId,
+        },
+        ...baseOptions,
+      ];
+    }
+    return baseOptions;
+  }, [allCourses, allTasks, optionsLoaded, record?.taskId, tasks, watchedTaskId]);
+
+  const habitSelectOptions = useMemo(() => {
+    const baseOptions = habits.map((habit) => ({ label: habit.title, value: habit.id }));
+    const activeHabitId = watchedHabitId !== undefined
+      ? watchedHabitId
+      : (formDirtyRef.current ? undefined : record?.habitId);
+    if (activeHabitId && !habits.some((habit) => habit.id === activeHabitId)) {
+      return [
+        {
+          label: resolveFallbackHabitOptionLabel(activeHabitId, allHabits, optionsLoaded),
+          value: activeHabitId,
+        },
+        ...baseOptions,
+      ];
+    }
+    return baseOptions;
+  }, [allHabits, habits, optionsLoaded, record?.habitId, watchedHabitId]);
+
   useEffect(() => {
     if (!visible) {
       discardConfirmRef.current?.destroy();
@@ -457,7 +577,7 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
                   showSearch
                   placeholder="不关联"
                   optionFilterProp="label"
-                  options={tasks.map((task) => ({ label: task.title, value: task.id }))}
+                  options={taskSelectOptions}
                   classNames={selectClassNames}
                 />
               </Form.Item>
@@ -471,7 +591,7 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
                   showSearch
                   placeholder="不关联"
                   optionFilterProp="label"
-                  options={habits.map((habit) => ({ label: habit.title, value: habit.id }))}
+                  options={habitSelectOptions}
                   classNames={selectClassNames}
                 />
               </Form.Item>

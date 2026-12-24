@@ -210,4 +210,62 @@ describe('calendar commands', () => {
       },
     ]);
   });
+
+  it('CALFOC-9: softDeleteSemester promotes the newest remaining active semester (startDate DESC) when deleting the current semester', async () => {
+    const sem2024: Semester = {
+      id: 'sem-2024',
+      name: '2024 秋',
+      startDate: '2024-09-02',
+      totalWeeks: 18,
+      isCurrent: false,
+      createdAt: '2024-09-01T00:00:00.000Z',
+      updatedAt: '2024-09-01T00:00:00.000Z',
+      deletedAt: null,
+    };
+    const sem2025: Semester = {
+      id: 'sem-2025',
+      name: '2025 秋',
+      startDate: '2025-09-01',
+      totalWeeks: 18,
+      isCurrent: false,
+      createdAt: '2025-09-01T00:00:00.000Z',
+      updatedAt: '2025-09-01T00:00:00.000Z',
+      deletedAt: null,
+    };
+    const sem2026: Semester = {
+      id: 'sem-2026',
+      name: '2026 秋',
+      startDate: '2026-09-07',
+      totalWeeks: 18,
+      isCurrent: true,
+      createdAt: '2026-09-01T00:00:00.000Z',
+      updatedAt: '2026-09-01T00:00:00.000Z',
+      deletedAt: null,
+    };
+    const { state, repo } = createInMemoryCalendarRepo({
+      courses: [],
+      courseExceptions: [],
+      semesters: [sem2024, sem2025, sem2026],
+    });
+    const commands = createCalendarCommands({ calendarRepository: repo });
+
+    const delNow = '2026-09-10T08:00:00.000Z';
+    const result = await commands.softDeleteSemester('sem-2026', delNow);
+    expect(result.changed).toBe(true);
+    expect(state.semesters.find((s) => s.id === 'sem-2026')).toMatchObject({
+      isCurrent: false,
+      deletedAt: delNow,
+    });
+    expect(state.semesters.find((s) => s.id === 'sem-2025')).toMatchObject({
+      isCurrent: true,
+      updatedAt: delNow,
+    });
+    expect(state.semesters.find((s) => s.id === 'sem-2024')?.isCurrent).toBe(false);
+    await expect(commands.getCurrentSemester()).resolves.toMatchObject({ id: 'sem-2025' });
+
+    // Deleting a non-current semester does not change current ownership
+    const delOld = await commands.softDeleteSemester('sem-2024', '2026-09-11T08:00:00.000Z');
+    expect(delOld.changed).toBe(true);
+    expect(state.semesters.find((s) => s.id === 'sem-2025')?.isCurrent).toBe(true);
+  });
 });

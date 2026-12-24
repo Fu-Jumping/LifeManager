@@ -71,6 +71,22 @@ export const FocusFullscreenScene: React.FC<FocusFullscreenSceneProps> = ({
   const { showToast, toast } = useFocusToast();
   const timerPopEl = React.useRef<HTMLDivElement | null>(null);
   const timerPopover = useFocusPopover(timerPopEl);
+  const onExitFullscreenRef = React.useRef(onExitFullscreen);
+
+  React.useEffect(() => {
+    onExitFullscreenRef.current = onExitFullscreen;
+  }, [onExitFullscreen]);
+
+  React.useEffect(() => {
+    const unsubscribe = window.electronAPI?.onFullscreenChange?.((isFullscreen) => {
+      if (!isFullscreen) {
+        onExitFullscreenRef.current();
+      }
+    });
+    return () => {
+      unsubscribe?.();
+    };
+  }, []);
 
   React.useEffect(() => {
     onPopoverOpenChange?.(timerPopover.open);
@@ -253,11 +269,13 @@ export const FocusFullscreenScene: React.FC<FocusFullscreenSceneProps> = ({
         onOpenBackgroundPanel={onOpenBackgroundPanel}
         onOpenDisplayPanel={onOpenDisplayPanel}
         activeSettingsPanel={activeSettingsPanel}
-        onToggleFloating={async () => {
-          await controller.toggleFloating();
+        onToggleFloating={() => {
+          showToast('全屏沉浸模式下暂不支持打开悬浮窗，请先退出全屏');
         }}
-        canOpenFloating={state.hasStarted || state.canStart}
-        onFloatingUnavailable={onStartUnavailable}
+        canOpenFloating={false}
+        onFloatingUnavailable={() => {
+          showToast('全屏沉浸模式下暂不支持打开悬浮窗，请先退出全屏');
+        }}
       />
 
       <button

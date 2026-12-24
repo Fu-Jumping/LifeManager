@@ -1087,4 +1087,231 @@ describe('task commands', () => {
     expect(noopResult.changed).toBe(false);
     expect(writeAll).not.toHaveBeenCalled();
   });
+
+  it('TASKS-7 Path A: restoreDeletedTask preserves manual initial day progress and reconciles focus days changed while in RecycleBin', async () => {
+    const manualDayProject: Task = {
+      id: 'proj-day-manual',
+      title: '手工初始天数项目',
+      status: 'todo',
+      isDailyPlan: false,
+      timeSpent: 0,
+      dateMode: 'progress',
+      startDate: '2026-05-01',
+      progressConfig: { type: 'count', total: 21, unit: '天', currentCount: 3 },
+      projectMeta: { kind: 'continuous', status: 'in_progress', manualStatus: null },
+      createdAt: '2026-05-01T08:00:00.000Z',
+      updatedAt: '2026-05-05T08:00:00.000Z',
+      deletedAt: '2026-05-05T09:00:00.000Z',
+    };
+    const hybridDayProject: Task = {
+      id: 'proj-day-hybrid',
+      title: '手工+专注混合天数项目',
+      status: 'todo',
+      isDailyPlan: false,
+      timeSpent: 30,
+      dateMode: 'progress',
+      startDate: '2026-05-01',
+      progressConfig: { type: 'count', total: 21, unit: '天', currentCount: 3 },
+      projectMeta: { kind: 'continuous', status: 'in_progress', manualStatus: null },
+      createdAt: '2026-05-01T08:00:00.000Z',
+      updatedAt: '2026-05-05T08:00:00.000Z',
+      deletedAt: '2026-05-05T09:00:00.000Z',
+    };
+    let tasks: Task[] = [manualDayProject, hybridDayProject];
+    const focusLogs = [
+      // 无关任务的专注记录，触发全局 focusLogs 非空
+      {
+        id: 'fl-other',
+        taskId: 'unrelated-task',
+        date: '2026-05-05',
+        startTime: '10:00',
+        endTime: '10:30',
+        duration: 30,
+        mode: 'countdown' as const,
+      },
+      // hybridDayProject 在回收站期间其专注记录被软删除
+      {
+        id: 'fl-hybrid-deleted',
+        taskId: 'proj-day-hybrid',
+        date: '2026-05-03',
+        startTime: '10:00',
+        endTime: '10:30',
+        duration: 30,
+        mode: 'countdown' as const,
+        createdAt: '2026-05-03T10:30:00.000Z',
+        deletedAt: '2026-05-05T10:00:00.000Z',
+      },
+    ];
+    let progressRecords = [
+      // hybridDayProject 删除前同步生成的 focus-day 流水（focus.ts 删除日志时会跳过已删任务从而保留此条）
+      {
+        id: 'proj-day-hybrid:2026-05-03:focus-day',
+        taskId: 'proj-day-hybrid',
+        date: '2026-05-03',
+        unitType: 'day' as const,
+        delta: 1,
+        source: 'focus' as const,
+        createdAt: '2026-05-03T10:30:00.000Z',
+      },
+    ];
+
+    const commands = createTaskCommands({
+      taskRepo: {
+        readAll: async () => tasks,
+        writeAll: async (next) => {
+          tasks = next;
+          return next;
+        },
+        findById: async (id) => tasks.find((t) => t.id === id),
+      },
+      appRepo: {
+        readSnapshot: async () => ({
+          tasks,
+          focusLogs,
+          progressRecords,
+          settings: { schedule: { dayStartHour: 0 } },
+        }),
+        readCollection: async (key: string) => (key === 'progressRecords' ? progressRecords : []),
+        writeCollection: async (key: string, value: unknown) => {
+          if (key === 'progressRecords') progressRecords = value as typeof progressRecords;
+          return { tasks, progressRecords };
+        },
+      } as any,
+    });
+
+    // 1. 纯手工初始天数=3 的项目恢复后仍保留 3 天，不会被归零
+    const manualRes = await commands.restoreDeletedTask('proj-day-manual', '2026-05-06T10:00:00.000Z');
+    expect(manualRes.changed).toBe(true);
+    expect(manualRes.task?.progressConfig?.currentCount).toBe(3);
+    expect(manualRes.task?.deletedAt).toBeUndefined();
+
+    // 2. 手工 2 天 + 专注 1 天（回收站期间删了专注日志）恢复后扣除已删专注日，保留手工底数 2 天
+    const hybridRes = await commands.restoreDeletedTask('proj-day-hybrid', '2026-05-06T10:05:00.000Z');
+    expect(hybridRes.changed).toBe(true);
+    expect(hybridRes.task?.progressConfig?.currentCount).toBe(2);
+    expect(hybridRes.task?.timeSpent).toBe(0);
+    expect(progressRecords.filter((r) => r.taskId === 'proj-day-hybrid' && r.source === 'focus')).toHaveLength(0);
+  });
+
+  it('TASKS-7 Path B: restoreDeletedTask reconciles time-unit project timeSpent against surviving focus logs + manual records and re-syncs completion status', async () => {
+    const completedTimeProject: Task = {
+      id: 'proj-time-reopen',
+      title: '60分钟时长项目',
+      status: 'completed',
+      isDailyPlan: false,
+      timeSpent: 60,
+      dateMode: 'progress',
+      startDate: '2026-05-01',
+      progressConfig: { type: 'time', total: 60, unit: '分钟', currentCount: 60 },
+      projectMeta: {
+        kind: 'continuous',
+        status: 'completed',
+        manualStatus: null,
+        completedAt: '2026-05-05',
+        completionSource: 'auto',
+      },
+      createdAt: '2026-05-01T08:00:00.000Z',
+      updatedAt: '2026-05-05T08:00:00.000Z',
+      deletedAt: '2026-05-05T09:00:00.000Z',
+    };
+    const autoCompleteProject: Task = {
+      id: 'proj-time-complete',
+      title: '回收站期间新增专注达标项目',
+      status: 'todo',
+      isDailyPlan: false,
+      timeSpent: 30,
+      dateMode: 'progress',
+      startDate: '2026-05-01',
+      progressConfig: { type: 'time', total: 60, unit: '分钟', currentCount: 30 },
+      projectMeta: {
+        kind: 'continuous',
+        status: 'in_progress',
+        manualStatus: null,
+      },
+      createdAt: '2026-05-01T08:00:00.000Z',
+      updatedAt: '2026-05-05T08:00:00.000Z',
+      deletedAt: '2026-05-05T09:00:00.000Z',
+    };
+
+    let tasks: Task[] = [completedTimeProject, autoCompleteProject];
+    const focusLogs = [
+      // 在回收站期间被删除的 30m 专注日志
+      {
+        id: 'fl-time-deleted',
+        taskId: 'proj-time-reopen',
+        date: '2026-05-04',
+        startTime: '09:00',
+        endTime: '09:30',
+        duration: 30,
+        mode: 'countdown' as const,
+        deletedAt: '2026-05-05T10:00:00.000Z',
+      },
+      // 存活的 30m 专注日志
+      {
+        id: 'fl-time-active',
+        taskId: 'proj-time-complete',
+        date: '2026-05-05',
+        startTime: '11:00',
+        endTime: '11:30',
+        duration: 30,
+        mode: 'countdown' as const,
+      },
+    ];
+    const progressRecords = [
+      {
+        id: 'pr-manual-reopen',
+        taskId: 'proj-time-reopen',
+        date: '2026-05-04',
+        unitType: 'minute' as const,
+        delta: 30,
+        source: 'detail' as const,
+        createdAt: '2026-05-04T12:00:00.000Z',
+      },
+      {
+        id: 'pr-manual-complete',
+        taskId: 'proj-time-complete',
+        date: '2026-05-04',
+        unitType: 'minute' as const,
+        delta: 30,
+        source: 'detail' as const,
+        createdAt: '2026-05-04T12:00:00.000Z',
+      },
+    ];
+
+    const commands = createTaskCommands({
+      taskRepo: {
+        readAll: async () => tasks,
+        writeAll: async (next) => {
+          tasks = next;
+          return next;
+        },
+        findById: async (id) => tasks.find((t) => t.id === id),
+      },
+      appRepo: {
+        readSnapshot: async () => ({
+          tasks,
+          focusLogs,
+          progressRecords,
+          settings: { schedule: { dayStartHour: 0 } },
+        }),
+        readCollection: async (key: string) => (key === 'progressRecords' ? progressRecords : []),
+      } as any,
+    });
+
+    // 1. 删除专注日志后恢复：仅剩 30m 手工补录，timeSpent/currentCount 同步回 30 并重开为进行中
+    const reopenRes = await commands.restoreDeletedTask('proj-time-reopen', '2026-05-06T10:00:00.000Z');
+    expect(reopenRes.changed).toBe(true);
+    expect(reopenRes.task?.timeSpent).toBe(30);
+    expect(reopenRes.task?.progressConfig?.currentCount).toBe(30);
+    expect(reopenRes.task?.status).toBe('todo');
+    expect(reopenRes.task?.projectMeta?.status).toBe('in_progress');
+
+    // 2. 存活 30m 专注 + 30m 手工补录 = 60m：恢复后达标自动同步为已完成
+    const completeRes = await commands.restoreDeletedTask('proj-time-complete', '2026-05-06T10:05:00.000Z');
+    expect(completeRes.changed).toBe(true);
+    expect(completeRes.task?.timeSpent).toBe(60);
+    expect(completeRes.task?.progressConfig?.currentCount).toBe(60);
+    expect(completeRes.task?.status).toBe('completed');
+    expect(completeRes.task?.projectMeta?.status).toBe('completed');
+  });
 });

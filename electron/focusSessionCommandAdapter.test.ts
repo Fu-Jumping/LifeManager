@@ -327,4 +327,177 @@ describe('focus session command adapter', () => {
       expect.objectContaining({ date: '2026-04-11', startTime: '00:00', endTime: '11:20', duration: 680 }),
     ]);
   });
+
+  it('CALFOC-5: never persists startTime === endTime after >=60s pause + same-minute stop or at 23:59 boundary', async () => {
+    vi.resetModules();
+    let seq = 0;
+    const { createMainProcessFocusSessionCommands } = await import('./focusSessionCommandAdapter');
+    const { resolveFocusFormTimeRange, findFocusLogConflicts } = await import('../src/utils/focusLogForm');
+    const commands = createMainProcessFocusSessionCommands({
+      createId: () => `focus-cal5-pause-${++seq}`,
+      now: () => '2026-04-10T10:12:50.000Z',
+    });
+
+    await commands.addFocusSession({
+      date: '2026-04-10',
+      startTime: '10:00',
+      endTime: '10:12',
+      duration: 10,
+      tag: '暂停同分钟收尾',
+      segments: [
+        {
+          startMs: new Date('2026-04-10T10:00:00').getTime(),
+          endMs: new Date('2026-04-10T10:10:00').getTime(),
+        },
+        {
+          startMs: new Date('2026-04-10T10:12:05').getTime(),
+          endMs: new Date('2026-04-10T10:12:50').getTime(),
+        },
+      ],
+    });
+
+    expect(dbMock.data.focusLogs).toHaveLength(2);
+    expect(dbMock.data.focusLogs.reduce((sum, item) => sum + item.duration, 0)).toBe(10);
+    for (const log of dbMock.data.focusLogs) {
+      expect(log.startTime).not.toBe(log.endTime);
+      expect(log.duration).toBeGreaterThanOrEqual(1);
+      expect(log.duration).toBeLessThanOrEqual(1439);
+      const resolved = resolveFocusFormTimeRange({
+        date: log.date,
+        startTime: log.startTime,
+        endTime: log.endTime,
+        allowCrossMidnight: log.endTime < log.startTime,
+        dayStartHour: 0,
+        dateKind: 'logical',
+      });
+      expect(resolved.ok).toBe(true);
+      if (resolved.ok) {
+        expect(log.duration).toBeLessThanOrEqual(resolved.durationMinutes);
+      }
+    }
+    expect(dbMock.data.focusLogs[1]).toEqual(
+      expect.objectContaining({ date: '2026-04-10', startTime: '10:12', endTime: '10:13', duration: 1 }),
+    );
+    // Adjusted second slice participates in conflict detection
+    const conflicts = findFocusLogConflicts(
+      { date: '2026-04-10', startTime: '10:12', endTime: '10:20', duration: 8, tag: '重叠检查' },
+      dbMock.data.focusLogs,
+      { dayStartHour: 0, draftDateKind: 'logical' },
+    );
+    expect(conflicts.map((item) => item.id)).toContain(dbMock.data.focusLogs[1]?.id);
+
+    // Same-minute slice at 23:59 stays within the same logical day (23:59-00:00)
+    dbMock.data = createDbData();
+    await commands.addFocusSession({
+      date: '2026-04-10',
+      startTime: '23:45',
+      endTime: '23:59',
+      duration: 10,
+      tag: '午夜前收尾',
+      segments: [
+        {
+          startMs: new Date('2026-04-10T23:45:00').getTime(),
+          endMs: new Date('2026-04-10T23:55:00').getTime(),
+        },
+        {
+          startMs: new Date('2026-04-10T23:59:10').getTime(),
+          endMs: new Date('2026-04-10T23:59:50').getTime(),
+        },
+      ],
+    });
+    expect(dbMock.data.focusLogs).toEqual([
+      expect.objectContaining({ date: '2026-04-10', startTime: '23:45', endTime: '23:55', duration: 9 }),
+      expect.objectContaining({ date: '2026-04-10', startTime: '23:59', endTime: '00:00', duration: 1 }),
+    ]);
+  });
+
+  it('CALFOC-5: splits >=48h continuous sessions without duration=1440 or 00:00-00:00 slices under dayStartHour=0 and dayStartHour=4', async () => {
+    vi.resetModules();
+    let seq = 0;
+    const { createMainProcessFocusSessionCommands } = await import('./focusSessionCommandAdapter');
+    const { isFocusLogCrossMidnight, resolveFocusFormTimeRange } = await import('../src/utils/focusLogForm');
+    const commands = createMainProcessFocusSessionCommands({
+      createId: () => `focus-50h-${++seq}`,
+      now: () => '2026-04-12T12:00:00.000Z',
+    });
+
+    await commands.addFocusSession({
+      date: '2026-04-10',
+      startTime: '10:00',
+      endTime: '12:00',
+      duration: 3000,
+      tag: '50小时马拉松',
+      segments: [
+        {
+          startMs: new Date('2026-04-10T10:00:00').getTime(),
+          endMs: new Date('2026-04-12T12:00:00').getTime(),
+        },
+      ],
+    });
+
+    expect(dbMock.data.focusLogs).toHaveLength(4);
+    expect(dbMock.data.focusLogs.reduce((sum, item) => sum + item.duration, 0)).toBe(3000);
+    expect(dbMock.data.focusLogs).toEqual([
+      expect.objectContaining({ date: '2026-04-10', startTime: '10:00', endTime: '00:00', duration: 840 }),
+      expect.objectContaining({ date: '2026-04-11', startTime: '00:00', endTime: '12:00', duration: 720 }),
+      expect.objectContaining({ date: '2026-04-11', startTime: '12:00', endTime: '00:00', duration: 720 }),
+      expect.objectContaining({ date: '2026-04-12', startTime: '00:00', endTime: '12:00', duration: 720 }),
+    ]);
+    for (const log of dbMock.data.focusLogs) {
+      expect(log.startTime).not.toBe(log.endTime);
+      expect(log.duration).toBeLessThanOrEqual(1439);
+      const resolved = resolveFocusFormTimeRange({
+        date: log.date,
+        startTime: log.startTime,
+        endTime: log.endTime,
+        allowCrossMidnight: isFocusLogCrossMidnight(log.startTime, log.endTime, 0),
+        dayStartHour: 0,
+        dateKind: 'logical',
+      });
+      expect(resolved.ok).toBe(true);
+    }
+    expect(dbMock.data.dailyStats).toEqual([
+      { date: '2026-04-10', focusDuration: 840 },
+      { date: '2026-04-11', focusDuration: 1440 },
+      { date: '2026-04-12', focusDuration: 720 },
+    ]);
+
+    // Also verify with dayStartHour=4
+    dbMock.data = {
+      ...createDbData(),
+      settings: { schedule: { dayStartHour: 4 } } as never,
+    };
+    await commands.addFocusSession({
+      date: '2026-04-10',
+      startTime: '10:00',
+      endTime: '12:00',
+      duration: 3000,
+      tag: '50小时逻辑日',
+      segments: [
+        {
+          startMs: new Date('2026-04-10T10:00:00').getTime(),
+          endMs: new Date('2026-04-12T12:00:00').getTime(),
+        },
+      ],
+    });
+    expect(dbMock.data.focusLogs).toEqual([
+      expect.objectContaining({ date: '2026-04-10', startTime: '10:00', endTime: '04:00', duration: 1080 }),
+      expect.objectContaining({ date: '2026-04-11', startTime: '04:00', endTime: '16:00', duration: 720 }),
+      expect.objectContaining({ date: '2026-04-11', startTime: '16:00', endTime: '04:00', duration: 720 }),
+      expect.objectContaining({ date: '2026-04-12', startTime: '04:00', endTime: '12:00', duration: 480 }),
+    ]);
+    for (const log of dbMock.data.focusLogs) {
+      expect(log.startTime).not.toBe(log.endTime);
+      expect(log.duration).toBeLessThanOrEqual(1439);
+      const resolved = resolveFocusFormTimeRange({
+        date: log.date,
+        startTime: log.startTime,
+        endTime: log.endTime,
+        allowCrossMidnight: isFocusLogCrossMidnight(log.startTime, log.endTime, 4),
+        dayStartHour: 4,
+        dateKind: 'logical',
+      });
+      expect(resolved.ok).toBe(true);
+    }
+  });
 });

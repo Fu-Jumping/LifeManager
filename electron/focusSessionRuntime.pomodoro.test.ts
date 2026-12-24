@@ -357,4 +357,40 @@ describe('focus session runtime - pomodoro cycle', () => {
     await runtime.stop({ save: true });
     expect(runtime.getSnapshot().cumulativeFocusMs).toBe(0);
   });
+
+  it('CALFOC-7: suppresses celebratory phase-changed callback, alerts onPersistError, and queues payload when cycle persistence fails', async () => {
+    const addFocusSession = vi.fn()
+      .mockRejectedValueOnce(new Error('SQLITE_BUSY'))
+      .mockResolvedValueOnce(undefined);
+    const onPhaseChanged = vi.fn();
+    const onPersistError = vi.fn();
+    const runtime = createFocusSessionRuntime({
+      addFocusSession,
+      onPhaseChanged,
+      onPersistError,
+      now: () => Date.now(),
+      setInterval: global.setInterval,
+      clearInterval: global.clearInterval,
+    });
+
+    await startPomodoro(runtime, makeConfig({
+      rounds: 2,
+      sets: 1,
+      shortBreakMinutes: 1,
+      longBreakMinutes: 0,
+      autoStartNext: true,
+    }));
+
+    await vi.advanceTimersByTimeAsync(61_000);
+
+    expect(onPhaseChanged).not.toHaveBeenCalled();
+    expect(onPersistError).toHaveBeenCalledTimes(1);
+    expect(runtime.getSnapshot().status).toBe('paused');
+    expect(runtime.getSnapshot().cycle?.phase).toBe('shortBreak');
+    expect(runtime.getPendingPersistenceCount()).toBe(1);
+
+    await expect(runtime.flushPendingPersistence()).resolves.toBe(1);
+    expect(runtime.getPendingPersistenceCount()).toBe(0);
+    runtime.dispose();
+  });
 });

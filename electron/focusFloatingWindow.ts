@@ -799,6 +799,10 @@ export const createFocusFloatingWindowManager = ({
   screen.on?.('display-metrics-changed', reconstrainWindow);
 
   const show = async () => {
+    if (isMainFullscreen) {
+      return null;
+    }
+
     userOpenedInThisRun = true;
     hiddenForMainFullscreen = false;
 
@@ -815,8 +819,9 @@ export const createFocusFloatingWindowManager = ({
     }
 
     if (isMainFullscreen) {
-      hiddenForMainFullscreen = true;
-      return floatingWindow;
+      userOpenedInThisRun = false;
+      hiddenForMainFullscreen = false;
+      return null;
     }
 
     reconstrainWindow();
@@ -849,6 +854,9 @@ export const createFocusFloatingWindowManager = ({
         }
         if (isVisible()) {
           hide();
+          return false;
+        }
+        if (isMainFullscreen) {
           return false;
         }
         await show();

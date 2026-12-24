@@ -9,6 +9,9 @@ let capturedSecondInstanceHandler: ((commandLine?: string[], workingDirectory?: 
 let capturedTrayRestoreMainWindow: (() => void) | null = null;
 let capturedTrayGetCloseAction: (() => unknown) | null = null;
 let capturedTraySaveCloseAction: ((action: 'hide' | 'quit') => Promise<void> | void) | null = null;
+let capturedTrayConfirmCloseAction:
+  | (() => Promise<{ action: 'quit' | 'tray'; remember: boolean } | null>)
+  | null = null;
 let currentUserDataDir = '';
 let capturedDbWriteGuard: ((channel: string) => void) | null = null;
 let capturedNotesWriteGuard: ((channel: string) => void) | null = null;
@@ -34,10 +37,12 @@ const createTrayManagerMock = vi.fn((options: {
   restoreMainWindow?: () => void;
   getCloseAction?: () => unknown;
   saveCloseAction?: (action: 'hide' | 'quit') => Promise<void> | void;
+  confirmCloseAction?: () => Promise<{ action: 'quit' | 'tray'; remember: boolean } | null>;
 }) => {
   capturedTrayRestoreMainWindow = options.restoreMainWindow ?? null;
   capturedTrayGetCloseAction = options.getCloseAction ?? null;
   capturedTraySaveCloseAction = options.saveCloseAction ?? null;
+  capturedTrayConfirmCloseAction = options.confirmCloseAction ?? null;
   return trayManagerInstance;
 });
 const registerSingleInstanceGuardMock = vi.fn((
@@ -508,6 +513,7 @@ describe('main window bootstrap', () => {
     capturedTrayRestoreMainWindow = null;
     capturedTrayGetCloseAction = null;
     capturedTraySaveCloseAction = null;
+    capturedTrayConfirmCloseAction = null;
     capturedDbWriteGuard = null;
     capturedNotesWriteGuard = null;
     capturedJournalWriteGuard = null;
@@ -1136,6 +1142,61 @@ describe('main window bootstrap', () => {
       status: 'completed',
       lastEvent: 'completed',
     }));
+  });
+
+  it('CALFOC-8: routes completed focus notification to visible floating window when main window is minimized (Windows isVisible=true) and syncs OS fullscreen events to renderer', async () => {
+    await import('./main');
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const main = browserWindowInstances[0];
+    // Simulate Windows Electron behavior: minimized window still reports isVisible() === true
+    main?.isVisible.mockReturnValue(true);
+    main?.isMinimized.mockReturnValue(true);
+
+    const startHandler = ipcMainMock.handle.mock.calls.find(([channel]) => channel === 'focus-session:start')?.[1] as
+      | ((event: unknown, input: unknown) => Promise<unknown>)
+      | undefined;
+    const stopHandler = ipcMainMock.handle.mock.calls.find(([channel]) => channel === 'focus-session:stop')?.[1] as
+      | ((event: unknown, options: unknown) => Promise<unknown>)
+      | undefined;
+    const showFloatingHandler = ipcMainMock.handle.mock.calls.find(([channel]) => channel === 'focus-floating:show')?.[1] as
+      | (() => Promise<unknown>)
+      | undefined;
+
+    await showFloatingHandler?.();
+    const floating = browserWindowInstances[1];
+
+    await startHandler?.({}, {
+      mode: 'custom',
+      customMinutes: 1,
+      initialTimeSeconds: 60,
+      selection: { type: 'custom', label: '最小化主窗完成提醒' },
+      soundsEnabled: true,
+    });
+    await stopHandler?.({}, { save: false, completed: true });
+
+    expect(main?.webContents.send).not.toHaveBeenCalledWith('focus-session:completed', expect.anything());
+    expect(floating?.webContents.send).toHaveBeenCalledWith('focus-session:completed', expect.objectContaining({
+      status: 'completed',
+      lastEvent: 'completed',
+    }));
+
+    // Verify OS enter-full-screen / leave-full-screen syncs window-fullscreen-state to main renderer
+    const enterFsListener = main?.on.mock.calls.find(([eventName]) => eventName === 'enter-full-screen')?.[1] as
+      | (() => void)
+      | undefined;
+    const leaveFsListener = main?.on.mock.calls.find(([eventName]) => eventName === 'leave-full-screen')?.[1] as
+      | (() => void)
+      | undefined;
+    expect(enterFsListener).toBeTruthy();
+    expect(leaveFsListener).toBeTruthy();
+
+    enterFsListener?.();
+    expect(main?.webContents.send).toHaveBeenCalledWith('window-fullscreen-state', true);
+
+    leaveFsListener?.();
+    expect(main?.webContents.send).toHaveBeenCalledWith('window-fullscreen-state', false);
   });
 
   it('falls back to the hidden main window for completed focus notification when no visible window exists', async () => {
@@ -2378,5 +2439,167 @@ describe('main window bootstrap', () => {
     dialogMock.showOpenDialog.mockResolvedValueOnce({ canceled: true, filePaths: [] });
     await selectDirHandler!({ sender: exportWin.webContents }, {});
     expect(isTrustedMock).toHaveBeenCalledWith(exportWin.id, mainWin.id);
+  });
+
+  it('SHELL-9: confirmCloseAction adds an explicit 取消 button bound to cancelId 2 so Esc/X returns null without hiding to tray or persisting closeAction', async () => {
+    await import('./main');
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(capturedTrayConfirmCloseAction).toBeTypeOf('function');
+
+    // Escape / dialog X / 取消 -> response: 2 must return null even if checkboxChecked is true
+    dialogMock.showMessageBox.mockResolvedValueOnce({ response: 2, checkboxChecked: true });
+    const cancelledResult = await capturedTrayConfirmCloseAction!();
+    expect(cancelledResult).toBeNull();
+    expect(dialogMock.showMessageBox).toHaveBeenCalledWith(
+      browserWindowInstances[0],
+      expect.objectContaining({
+        buttons: ['退出程序', '隐藏到系统托盘并继续提醒', '取消'],
+        defaultId: 1,
+        cancelId: 2,
+      }),
+    );
+
+    // Button 0 -> quit
+    dialogMock.showMessageBox.mockResolvedValueOnce({ response: 0, checkboxChecked: false });
+    await expect(capturedTrayConfirmCloseAction!()).resolves.toEqual({
+      action: 'quit',
+      remember: false,
+    });
+
+    // Button 1 -> tray
+    dialogMock.showMessageBox.mockResolvedValueOnce({ response: 1, checkboxChecked: true });
+    await expect(capturedTrayConfirmCloseAction!()).resolves.toEqual({
+      action: 'tray',
+      remember: true,
+    });
+  });
+
+  it('SHELL-7: automatically flushes persisted leftover focus-deferral-tray.json items into DB on startup', async () => {
+    const trayFile = path.join(currentUserDataDir, 'focus-deferral-tray.json');
+    fs.writeFileSync(
+      trayFile,
+      JSON.stringify([
+        {
+          id: 'leftover-focus-1',
+          enqueuedAt: '2026-12-24T08:00:00.000Z',
+          summary: '崩溃残留专注',
+          focusLog: {
+            date: '2026-12-24',
+            startTime: '07:30',
+            endTime: '07:55',
+            duration: 25,
+            tag: '崩溃残留专注',
+          },
+        },
+      ]),
+      'utf-8',
+    );
+
+    await import('./main');
+
+    await vi.waitFor(() => {
+      expect(defaultMainDb.data.focusLogs).toHaveLength(1);
+    });
+    expect(defaultMainDb.data.focusLogs[0]).toEqual(
+      expect.objectContaining({
+        date: '2026-12-24',
+        duration: 25,
+        tag: '崩溃残留专注',
+      }),
+    );
+
+    await vi.waitFor(() => {
+      expect(fs.existsSync(trayFile)).toBe(false);
+    });
+
+    const getLeaseHandler = ipcMainMock.handle.mock.calls.find(
+      ([channel]) => channel === 'external-agent:get-lease-state',
+    )?.[1] as ((event: { sender: unknown }) => { mode: string; deferredFocusCount: number }) | undefined;
+    expect(getLeaseHandler!({ sender: browserWindowInstances[0]!.webContents })).toEqual(
+      expect.objectContaining({
+        mode: 'idle',
+        deferredFocusCount: 0,
+      }),
+    );
+  });
+
+  it('SHELL-7: retains failed startup deferred focus items, broadcasts idle deferredFocusCount to renderer/tray, and retries automatically', async () => {
+    vi.useFakeTimers();
+    const consoleErrSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const trayFile = path.join(currentUserDataDir, 'focus-deferral-tray.json');
+      fs.writeFileSync(
+        trayFile,
+        JSON.stringify([
+          {
+            id: 'leftover-focus-retry',
+            enqueuedAt: '2026-12-24T09:00:00.000Z',
+            summary: '待重试专注',
+            focusLog: {
+              date: '2026-12-24',
+              startTime: '08:30',
+              endTime: '08:55',
+              duration: 25,
+              tag: '待重试专注',
+            },
+          },
+        ]),
+        'utf-8',
+      );
+
+      // Fail first startup flush attempt, succeed on retry
+      mutateMainDBMock.mockRejectedValueOnce(new Error('SQLITE_BUSY: startup transient'));
+
+      await import('./main');
+      await vi.advanceTimersByTimeAsync(0);
+      await Promise.resolve();
+      await Promise.resolve();
+
+      const mainWin = browserWindowInstances[0]!;
+      const getLeaseHandler = ipcMainMock.handle.mock.calls.find(
+        ([channel]) => channel === 'external-agent:get-lease-state',
+      )?.[1] as ((event: { sender: unknown }) => { mode: string; deferredFocusCount: number }) | undefined;
+
+      expect(defaultMainDb.data.focusLogs).toHaveLength(0);
+      expect(getLeaseHandler!({ sender: mainWin.webContents })).toEqual(
+        expect.objectContaining({
+          mode: 'idle',
+          deferredFocusCount: 1,
+        }),
+      );
+      expect(trayManagerInstance.setExternalAgentNotice).toHaveBeenCalledWith(
+        expect.stringContaining('专注完成已暂存待入库'),
+      );
+      expect(mainWin.webContents.send).toHaveBeenCalledWith(
+        'external-agent:lease-changed',
+        expect.objectContaining({
+          mode: 'idle',
+          deferredFocusCount: 1,
+        }),
+      );
+
+      // Advance past the 10s retry window -> automatic retry flushes cleanly into DB
+      await vi.advanceTimersByTimeAsync(10_050);
+
+      expect(defaultMainDb.data.focusLogs).toHaveLength(1);
+      expect(getLeaseHandler!({ sender: mainWin.webContents })).toEqual(
+        expect.objectContaining({
+          mode: 'idle',
+          deferredFocusCount: 0,
+        }),
+      );
+      expect(mainWin.webContents.send).toHaveBeenCalledWith(
+        'external-agent:lease-changed',
+        expect.objectContaining({
+          mode: 'idle',
+          deferredFocusCount: 0,
+        }),
+      );
+    } finally {
+      consoleErrSpy.mockRestore();
+      vi.useRealTimers();
+    }
   });
 });

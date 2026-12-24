@@ -395,6 +395,11 @@ const mainElectronAPI: ElectronAPI = {
     ipcRenderer.on('window-maximized-state', listener);
     return () => ipcRenderer.removeListener('window-maximized-state', listener);
   },
+  onFullscreenChange: (callback: (isFullscreen: boolean) => void) => {
+    const listener = (_event: unknown, isFullscreen: boolean) => callback(isFullscreen);
+    ipcRenderer.on('window-fullscreen-state', listener);
+    return () => ipcRenderer.removeListener('window-fullscreen-state', listener);
+  },
   getZoomFactor: () => ipcRenderer.invoke('app:get-zoom-factor') as Promise<number>,
   setZoomFactor: (factor: number, options?: { silent?: boolean }) =>
     ipcRenderer.invoke('app:set-zoom-factor', factor, options) as Promise<number>,

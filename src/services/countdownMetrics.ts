@@ -1,5 +1,5 @@
 import dayjs, { type Dayjs } from 'dayjs';
-import { isValidCalendarDate, normalizeDayStartHour } from '../utils/logicalDate';
+import { isValidCalendarDate, normalizeDayStartHour, resolveLogicalDate } from '../utils/logicalDate';
 
 export interface CountdownMetrics {
   days: number;
@@ -133,9 +133,7 @@ export const getCountdownMetrics = (
 
   const isAllDay = isCountdownAllDay(targetDate, explicitIsAllDay);
   const normalizedHour = normalizeDayStartHour(dayStartHour);
-  const effectiveNowDay = normalizedHour > 0 && now.hour() < normalizedHour
-    ? now.subtract(1, 'day').startOf('day')
-    : now.startOf('day');
+  const effectiveNowDay = resolveLogicalDate(now, normalizedHour);
   const isToday = isAllDay
     ? target.startOf('day').isSame(effectiveNowDay, 'day')
     : target.isSame(now, 'day');
@@ -232,21 +230,40 @@ export const getCountdownProgressSummary = (
   const parsedStart = resolveDayjs(createdAt);
   const start = parsedStart.isValid() ? parsedStart : now;
   const end = resolveDayjs(targetDate);
+  const normalizedHour = normalizeDayStartHour(options?.dayStartHour);
+  const startIsAllDay = parsedStart.isValid() && isCountdownAllDay(createdAt);
 
-  const totalDays = Math.max(1, end.startOf('day').diff(start.startOf('day'), 'day'));
+  const effectiveStartDay = metrics.isAllDay
+    ? (startIsAllDay ? start.startOf('day') : resolveLogicalDate(start, normalizedHour))
+    : start.startOf('day');
+  const effectiveEndDay = end.startOf('day');
+  const effectiveNowDay = metrics.isAllDay
+    ? resolveLogicalDate(now, normalizedHour)
+    : now.startOf('day');
+
+  const totalDays = Math.max(1, effectiveEndDay.diff(effectiveStartDay, 'day'));
   const elapsedDays = metrics.isPast
     ? totalDays
-    : Math.min(totalDays, Math.max(0, now.startOf('day').diff(start.startOf('day'), 'day')));
+    : Math.min(totalDays, Math.max(0, effectiveNowDay.diff(effectiveStartDay, 'day')));
+
+  const effectiveStart = metrics.isAllDay
+    ? (startIsAllDay ? start.startOf('day') : start.subtract(normalizedHour, 'hour'))
+    : start;
+  const effectiveEnd = metrics.isAllDay ? effectiveEndDay : end;
+  const effectiveNow = metrics.isAllDay ? now.subtract(normalizedHour, 'hour') : now;
 
   let progress: number;
-  if (metrics.isPast || now.isAfter(end)) {
+  if (metrics.isPast || effectiveNow.isAfter(effectiveEnd)) {
     progress = 100;
   } else {
-    const total = end.diff(start);
-    const current = now.diff(start);
-    progress = total <= 0
-      ? 0
-      : Math.min(100, Math.max(0, Math.floor((current / total) * 100)));
+    const total = effectiveEnd.diff(effectiveStart);
+    const current = effectiveNow.diff(effectiveStart);
+    if (total <= 0) {
+      progress = 0;
+    } else {
+      const rawProgress = Math.min(100, Math.max(0, Math.floor((current / total) * 100)));
+      progress = metrics.isAllDay && !metrics.isToday && rawProgress >= 100 ? 99 : rawProgress;
+    }
   }
 
   return {

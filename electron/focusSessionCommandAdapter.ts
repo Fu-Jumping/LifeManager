@@ -15,7 +15,11 @@ import type { ProgressRepository } from '../src/repositories/progressRepository'
 import type { TaskRepository } from '../src/repositories/taskRepository';
 import type { FocusActiveSegment } from '../src/shared/focusSessionTypes';
 import type { DBData, FocusLog, HabitRecord, ProgressRecord, Task } from '../src/types';
-import { normalizeDayStartHour, resolveLogicalDate } from '../src/utils/logicalDate';
+import {
+  normalizeDayStartHour,
+  resolveLogicalDate,
+  resolveLogicalDateTime,
+} from '../src/utils/logicalDate';
 import { broadcastDBUpdated, enqueueMainDBWrite, getMainDB, mutateMainDB } from './db';
 
 export type MainProcessFocusPersistInput = Omit<FocusLog, 'id'> & {
@@ -34,7 +38,9 @@ export interface MainProcessFocusCommandOptions {
   onDeferFocusSession?: (log: MainProcessFocusPersistInput) => Promise<void> | void;
 }
 
+const MS_PER_MINUTE = 60 * 1000;
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
+const MAX_SINGLE_SLICE_MINUTES = 1439;
 
 interface RawActiveSlice {
   startMs: number;
@@ -42,6 +48,113 @@ interface RawActiveSlice {
   durationMs: number;
   minutes: number;
 }
+
+const shouldSubdivideLongSlice = (startMs: number, endMs: number): boolean => {
+  const durationMs = endMs - startMs;
+  if (durationMs >= MS_PER_DAY - MS_PER_MINUTE) {
+    return true;
+  }
+  return (
+    durationMs >= 12 * 60 * 60 * 1000
+    && dayjs(startMs).format('HH:mm') === dayjs(endMs).format('HH:mm')
+  );
+};
+
+const pushNormalizedLogicalDayRawSlices = (
+  slices: RawActiveSlice[],
+  startMs: number,
+  endMs: number,
+) => {
+  if (endMs <= startMs) {
+    return;
+  }
+  if (shouldSubdivideLongSlice(startMs, endMs)) {
+    const rawMidMs = Math.floor((startMs + endMs) / 2);
+    const alignedMidMs = Math.floor(rawMidMs / MS_PER_MINUTE) * MS_PER_MINUTE;
+    const midMs = alignedMidMs > startMs && alignedMidMs < endMs ? alignedMidMs : rawMidMs;
+    if (midMs > startMs && midMs < endMs) {
+      slices.push({
+        startMs,
+        endMs: midMs,
+        durationMs: midMs - startMs,
+        minutes: 0,
+      });
+      slices.push({
+        startMs: midMs,
+        endMs,
+        durationMs: endMs - midMs,
+        minutes: 0,
+      });
+      return;
+    }
+  }
+  slices.push({
+    startMs,
+    endMs,
+    durationMs: endMs - startMs,
+    minutes: 0,
+  });
+};
+
+const normalizeAllocatedSliceBounds = (
+  slice: RawActiveSlice,
+  safeHour: number,
+): RawActiveSlice[] => {
+  const targetMinutes = Math.max(1, Math.round(slice.minutes));
+
+  // If allocated minutes somehow still exceed the 1439-minute single-record ceiling,
+  // subdivide into two valid slices inside the same logical day.
+  if (targetMinutes > MAX_SINGLE_SLICE_MINUTES) {
+    const firstMinutes = Math.floor(targetMinutes / 2);
+    const secondMinutes = targetMinutes - firstMinutes;
+    const rawMidMs = Math.floor((slice.startMs + slice.endMs) / 2);
+    const alignedMidMs = Math.floor(rawMidMs / MS_PER_MINUTE) * MS_PER_MINUTE;
+    const midMs = alignedMidMs > slice.startMs && alignedMidMs < slice.endMs
+      ? alignedMidMs
+      : slice.startMs + Math.max(MS_PER_MINUTE, Math.floor((slice.endMs - slice.startMs) / 2));
+    return [
+      ...normalizeAllocatedSliceBounds(
+        { startMs: slice.startMs, endMs: midMs, durationMs: Math.max(0, midMs - slice.startMs), minutes: firstMinutes },
+        safeHour,
+      ),
+      ...normalizeAllocatedSliceBounds(
+        { startMs: midMs, endMs: slice.endMs, durationMs: Math.max(0, slice.endMs - midMs), minutes: secondMinutes },
+        safeHour,
+      ),
+    ];
+  }
+
+  const logicalDay = resolveLogicalDate(slice.startMs, safeHour);
+  const logicalDayStart = logicalDay.hour(safeHour).minute(0).second(0).millisecond(0);
+  const logicalDayEnd = logicalDayStart.add(1, 'day');
+
+  let startFloor = dayjs(slice.startMs).startOf('minute');
+  let endFloor = dayjs(slice.endMs).startOf('minute');
+  const sameClockMinute = startFloor.format('HH:mm') === endFloor.format('HH:mm');
+  const formattedSpanMinutes = endFloor.diff(startFloor, 'minute');
+
+  if (sameClockMinute || formattedSpanMinutes < targetMinutes) {
+    let adjustedEnd = startFloor.add(targetMinutes, 'minute');
+    let adjustedStart = startFloor;
+    if (adjustedEnd.isAfter(logicalDayEnd)) {
+      adjustedEnd = logicalDayEnd;
+      const pulledStart = adjustedEnd.subtract(targetMinutes, 'minute');
+      adjustedStart = pulledStart.isBefore(logicalDayStart) ? logicalDayStart : pulledStart;
+    }
+    startFloor = adjustedStart;
+    endFloor = adjustedEnd;
+    return [
+      {
+        startMs: startFloor.valueOf(),
+        endMs: endFloor.valueOf(),
+        durationMs: Math.max(0, endFloor.valueOf() - startFloor.valueOf()),
+        minutes: targetMinutes,
+      },
+    ];
+  }
+
+  return [{ ...slice, minutes: targetMinutes }];
+};
 
 const splitSegmentsIntoLogicalDaySlices = (
   segments: FocusActiveSegment[],
@@ -64,12 +177,7 @@ const splitSegmentsIntoLogicalDaySlices = (
         .millisecond(0)
         .valueOf();
       const sliceEndMs = nextBoundaryMs > cursorMs && nextBoundaryMs < endMs ? nextBoundaryMs : endMs;
-      slices.push({
-        startMs: cursorMs,
-        endMs: sliceEndMs,
-        durationMs: sliceEndMs - cursorMs,
-        minutes: 0,
-      });
+      pushNormalizedLogicalDayRawSlices(slices, cursorMs, sliceEndMs);
       cursorMs = sliceEndMs;
     }
   }
@@ -93,7 +201,93 @@ const splitSegmentsIntoLogicalDaySlices = (
     deficit -= 1;
   }
 
-  return slices.filter((slice) => slice.minutes > 0);
+  return slices
+    .filter((slice) => slice.minutes > 0)
+    .flatMap((slice) => normalizeAllocatedSliceBounds(slice, safeHour));
+};
+
+const sanitizePersistedFocusLogs = (
+  logs: FocusLog[],
+  dayStartHour: number,
+  createId: () => string,
+): FocusLog[] => {
+  const safeHour = normalizeDayStartHour(dayStartHour);
+  const sanitized: FocusLog[] = [];
+
+  for (const log of logs) {
+    if (!Number.isFinite(log.duration) || log.duration <= 0) {
+      sanitized.push(log);
+      continue;
+    }
+
+    const startAt = resolveLogicalDateTime(log.date, log.startTime, safeHour, 'logical');
+    if (!startAt.isValid()) {
+      sanitized.push(log);
+      continue;
+    }
+
+    const logicalDayStart = resolveLogicalDate(startAt, safeHour)
+      .hour(safeHour)
+      .minute(0)
+      .second(0)
+      .millisecond(0);
+    const logicalDayEnd = logicalDayStart.add(1, 'day');
+
+    if (log.duration > MAX_SINGLE_SLICE_MINUTES) {
+      const totalMinutes = Math.round(log.duration);
+      const firstMinutes = Math.floor(totalMinutes / 2);
+      const secondMinutes = totalMinutes - firstMinutes;
+      const midAt = startAt.add(firstMinutes, 'minute');
+      const endAt = midAt.add(secondMinutes, 'minute');
+      const sessionId = log.sessionId || randomUUID();
+      sanitized.push(
+        ...sanitizePersistedFocusLogs(
+          [
+            {
+              ...log,
+              sessionId,
+              startTime: startAt.format('HH:mm'),
+              endTime: midAt.format('HH:mm'),
+              duration: firstMinutes,
+            },
+            {
+              ...log,
+              id: createId(),
+              sessionId,
+              startTime: midAt.format('HH:mm'),
+              endTime: endAt.format('HH:mm'),
+              duration: secondMinutes,
+            },
+          ],
+          safeHour,
+          createId,
+        ),
+      );
+      continue;
+    }
+
+    if (log.startTime === log.endTime) {
+      const targetMinutes = Math.max(1, Math.min(MAX_SINGLE_SLICE_MINUTES, Math.round(log.duration)));
+      let adjustedStart = startAt;
+      let adjustedEnd = startAt.add(targetMinutes, 'minute');
+      if (adjustedEnd.isAfter(logicalDayEnd)) {
+        adjustedEnd = logicalDayEnd;
+        const pulledStart = adjustedEnd.subtract(targetMinutes, 'minute');
+        adjustedStart = pulledStart.isBefore(logicalDayStart) ? logicalDayStart : pulledStart;
+      }
+      sanitized.push({
+        ...log,
+        startTime: adjustedStart.format('HH:mm'),
+        endTime: adjustedEnd.format('HH:mm'),
+        duration: targetMinutes,
+      });
+      continue;
+    }
+
+    sanitized.push(log);
+  }
+
+  return sanitized;
 };
 
 const cloneDBValue = <T>(value: T): T => {
@@ -275,7 +469,7 @@ export const createMainProcessFocusSessionCommands = (
         : [];
       const sortedSegments = validSegments.sort((a, b) => a.startMs - b.startMs);
       const shouldSplitSegments = sortedSegments.length > 1
-        || (sortedSegments.length === 1 && sortedSegments[0]!.endMs - sortedSegments[0]!.startMs >= MS_PER_DAY);
+        || (sortedSegments.length === 1 && sortedSegments[0]!.endMs - sortedSegments[0]!.startMs >= MS_PER_DAY - MS_PER_MINUTE);
 
       await runMainProcessMutation((draft) => {
         const nowIso = now();
@@ -339,7 +533,8 @@ export const createMainProcessFocusSessionCommands = (
           }
         }
 
-        const nextFocusLogs = [...previousLogs, ...logsToInsert];
+        const sanitizedLogs = sanitizePersistedFocusLogs(logsToInsert, dayStartHour, createId);
+        const nextFocusLogs = [...previousLogs, ...sanitizedLogs];
         const mutation = computeFocusMutationDraft(draft, nextFocusLogs, previousLogs, nowIso, createId);
         return applyDraftToDB(draft, mutation);
       });

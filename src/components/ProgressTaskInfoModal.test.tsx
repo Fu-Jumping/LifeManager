@@ -380,4 +380,41 @@ describe('ProgressTaskInfoModal', () => {
     expect(screen.getByTestId('progress-task-supplement-paper-modal')).toBeInTheDocument();
     expect((screen.getByLabelText('增加') as HTMLInputElement).value).toBe('15');
   });
+
+  it('TASKS-6: 补录输入极端超大数值 1e308 时在界面层拦截提示且不向数据库写入 Infinity/null', async () => {
+    const hourTask = {
+      ...(window as any).__test_db__.tasks[0],
+      id: 'project-hour-extreme',
+      title: 'Hour Extreme Project',
+      timeSpent: 60,
+      progressConfig: { type: 'time', total: 10, unit: '小时', currentCount: 60 },
+      projectMeta: { kind: 'continuous', status: 'in_progress' },
+    };
+    (window as any).__test_db__.tasks = [hourTask];
+
+    render(
+      <App>
+        <ProgressTaskInfoModal
+          open
+          task={hourTask}
+          todayDate={dayjs().format('YYYY-MM-DD')}
+          onClose={vi.fn()}
+          onEdit={vi.fn()}
+          onChanged={vi.fn()}
+        />
+      </App>,
+    );
+
+    fireEvent.click(screen.getByTestId('project-detail-supplement-trigger'));
+    const input = (await screen.findByLabelText('新的累计')) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: '1e308' } });
+    fireEvent.click(screen.getByTestId('progress-task-supplement-confirm'));
+
+    await waitFor(() => {
+      expect(screen.getByText('输入数值超出允许范围')).toBeInTheDocument();
+    });
+    expect((window as any).electronAPI.dbUpdate).not.toHaveBeenCalled();
+    expect((window as any).__test_db__.tasks[0].timeSpent).toBe(60);
+    expect((window as any).__test_db__.progressRecords).toHaveLength(0);
+  });
 });

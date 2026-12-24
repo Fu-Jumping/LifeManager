@@ -348,6 +348,7 @@ export interface ElectronAPI {
     pageVisible: boolean;
   }) => void;
   onMaximizedChange: (callback: (isMaximized: boolean) => void) => (() => void);
+  onFullscreenChange?: (callback: (isFullscreen: boolean) => void) => (() => void);
   getZoomFactor?: () => Promise<number>;
   setZoomFactor?: (factor: number, options?: { silent?: boolean }) => Promise<number>;
   onZoomChanged?: (
