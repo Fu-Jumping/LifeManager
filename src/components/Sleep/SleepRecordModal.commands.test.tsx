@@ -1,3 +1,4 @@
+import React, { useState } from 'react';
 import { App } from 'antd';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
@@ -393,6 +394,341 @@ describe('SleepRecordModal command wiring', () => {
     expect(screen.getByTestId('sleep-record-net-duration')).toHaveTextContent('入睡耗时须小于在床总时长');
     await clickWithAct(saveButton);
     expect(await screen.findByText('入睡耗时必须小于在床总时长')).toBeInTheDocument();
+    expect(saveSleepRecordMock).not.toHaveBeenCalled();
+  });
+
+  it('HLTHSTAT-1: keeps double-submit guard during active save and unlocks buttons/close on reopen of same mounted instance', async () => {
+    let resolveFirstSave: ((value: unknown) => void) | null = null;
+    saveSleepRecordMock.mockImplementationOnce((record) => new Promise((resolve) => {
+      resolveFirstSave = () => resolve({
+        record,
+        records: [record],
+        created: true,
+      });
+    }));
+
+    let currentRecord: Record<string, unknown> | null = null;
+    getDBMock.mockImplementation(async () => ({
+      sleepRecords: currentRecord ? [currentRecord] : [],
+    }));
+
+    const onCancelSpy = vi.fn();
+    const onSuccessSpy = vi.fn();
+
+    const StatefulHost: React.FC = () => {
+      const [visible, setVisible] = useState(true);
+      return (
+        <App>
+          <button type="button" onClick={() => setVisible(true)}>
+            reopen-modal
+          </button>
+          <SleepRecordModal
+            visible={visible}
+            currentDate="2026-03-01"
+            onCancel={() => {
+              onCancelSpy();
+              setVisible(false);
+            }}
+            onSuccess={() => {
+              onSuccessSpy();
+              setVisible(false);
+            }}
+          />
+        </App>
+      );
+    };
+
+    render(<StatefulHost />);
+    await screen.findByText('8h 0m');
+    await waitForSystemValues();
+
+    const saveButton = screen.getByRole('button', { name: /保\s*存|OK/i });
+    const cancelButton = screen.getByRole('button', { name: /取\s*消/i });
+    const closeButton = screen.getByRole('button', { name: '关闭睡眠记录' });
+
+    // Start async save and verify double-submit & close lock while in-flight
+    await clickWithAct(saveButton);
+    await waitFor(() => {
+      expect(saveSleepRecordMock).toHaveBeenCalledTimes(1);
+    });
+    expect(saveButton).toBeDisabled();
+    expect(cancelButton).toBeDisabled();
+    expect(closeButton).toBeDisabled();
+
+    // Second click during in-flight save must not submit again
+    await clickWithAct(saveButton);
+    expect(saveSleepRecordMock).toHaveBeenCalledTimes(1);
+
+    // Finish first save -> closes modal
+    currentRecord = saveSleepRecordMock.mock.calls[0][0] as Record<string, unknown>;
+    await act(async () => {
+      resolveFirstSave?.(undefined);
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(onSuccessSpy).toHaveBeenCalledTimes(1);
+    });
+
+    // Wait for PaperModal close transition to finish before reopening same mounted instance
+    await act(async () => {
+      await new Promise((resolve) => {
+        setTimeout(resolve, 500);
+      });
+    });
+
+    // Reopen same mounted instance
+    await clickWithAct(screen.getByRole('button', { name: 'reopen-modal' }));
+    await screen.findByRole('button', { name: '删除记录' });
+    await waitForSystemValues();
+
+    const reopenedSave = screen.getByRole('button', { name: /保\s*存|OK/i });
+    const reopenedDelete = screen.getByRole('button', { name: '删除记录' });
+    const reopenedCancel = screen.getByRole('button', { name: /取\s*消/i });
+    const reopenedClose = screen.getByRole('button', { name: '关闭睡眠记录' });
+
+    await waitFor(() => {
+      expect(reopenedSave).not.toBeDisabled();
+      expect(reopenedDelete).not.toBeDisabled();
+      expect(reopenedCancel).not.toBeDisabled();
+      expect(reopenedClose).not.toBeDisabled();
+    });
+
+    // Close via header X button works
+    await clickWithAct(reopenedClose);
+    expect(onCancelSpy).toHaveBeenCalledTimes(1);
+
+    // Reopen immediately (without waiting for close animation) and perform a 2nd save
+    await clickWithAct(screen.getByRole('button', { name: 'reopen-modal' }));
+    await screen.findByRole('button', { name: '删除记录' });
+    await waitForSystemValues();
+
+    const thirdOpenSave = screen.getByRole('button', { name: /保\s*存|OK/i });
+    await waitFor(() => {
+      expect(thirdOpenSave).not.toBeDisabled();
+    });
+    await clickWithAct(thirdOpenSave);
+
+    await waitFor(() => {
+      expect(saveSleepRecordMock).toHaveBeenCalledTimes(2);
+    });
+    expect(onSuccessSpy).toHaveBeenCalledTimes(2);
+  }, 60000);
+
+  it('HLTHSTAT-1: unlocks buttons and close controls after delete -> close -> reopen on same mounted instance', async () => {
+    let hasRecord = true;
+    getDBMock.mockImplementation(async () => ({
+      sleepRecords: hasRecord
+        ? [
+            {
+              id: 'sleep-delete-reopen',
+              date: '2026-03-01',
+              bedTime: '22:30',
+              wakeTime: '06:30',
+              duration: 480,
+              quality: 4,
+              tags: [],
+              createdAt: '2026-03-01T00:00:00.000Z',
+              updatedAt: '2026-03-01T06:30:00.000Z',
+              deletedAt: null,
+            },
+          ]
+        : [],
+    }));
+
+    const onCancelSpy = vi.fn();
+    const onSuccessSpy = vi.fn();
+
+    const StatefulHost: React.FC = () => {
+      const [visible, setVisible] = useState(true);
+      return (
+        <App>
+          <button type="button" onClick={() => setVisible(true)}>
+            reopen-after-delete
+          </button>
+          <SleepRecordModal
+            visible={visible}
+            currentDate="2026-03-01"
+            onCancel={() => {
+              onCancelSpy();
+              setVisible(false);
+            }}
+            onSuccess={() => {
+              hasRecord = false;
+              onSuccessSpy();
+              setVisible(false);
+            }}
+          />
+        </App>
+      );
+    };
+
+    render(<StatefulHost />);
+    const deleteButton = await screen.findByRole('button', { name: '删除记录' });
+    await waitForSystemValues();
+    await clickWithAct(deleteButton);
+
+    await waitFor(() => {
+      expect(softDeleteSleepRecordMock).toHaveBeenCalledWith('sleep-delete-reopen');
+      expect(onSuccessSpy).toHaveBeenCalledTimes(1);
+    });
+
+    // Reopen same mounted instance
+    await clickWithAct(screen.getByRole('button', { name: 'reopen-after-delete' }));
+    await screen.findByText('8h 0m');
+    await waitForSystemValues();
+
+    const saveButton = screen.getByRole('button', { name: /保\s*存|OK/i });
+    const cancelButton = screen.getByRole('button', { name: /取\s*消/i });
+    const closeButton = screen.getByRole('button', { name: '关闭睡眠记录' });
+
+    await waitFor(() => {
+      expect(saveButton).not.toBeDisabled();
+      expect(cancelButton).not.toBeDisabled();
+      expect(closeButton).not.toBeDisabled();
+    });
+
+    await clickWithAct(cancelButton);
+    expect(onCancelSpy).toHaveBeenCalledTimes(1);
+  }, 60000);
+
+  it('HLTHSTAT-2: renders clean fallback on nap-only record, rejects partial night time without persisting Invalid Date/NaN, and saves once both valid times are picked', async () => {
+    const onSuccess = vi.fn();
+    getDBMock.mockResolvedValueOnce({
+      sleepRecords: [
+        {
+          id: 'sleep-nap-only',
+          date: '2026-03-01',
+          bedTime: '',
+          wakeTime: '',
+          duration: 0,
+          quality: 3,
+          naps: [
+            { id: 'nap-1', startTime: '13:10', endTime: '13:45', duration: 35, note: '午休' },
+          ],
+          tags: [],
+          createdAt: '2026-03-01T13:45:00.000Z',
+          updatedAt: '2026-03-01T13:45:00.000Z',
+          deletedAt: null,
+        },
+      ],
+    });
+
+    renderModal({ onSuccess });
+
+    const napDuration = await screen.findByTestId('sleep-nap-duration-0');
+    expect(napDuration).toHaveTextContent('午睡时长 0h 35m');
+    await waitForSystemValues();
+
+    const modalRoot = screen.getByTestId('sleep-record-paper-modal');
+    expect(modalRoot.textContent).not.toContain('NaN');
+    expect(modalRoot.textContent).not.toContain('Invalid Date');
+    expect(document.querySelector('.sleep-record-paper-form__duration')).toHaveTextContent('--');
+
+    const bedInput = screen.getByPlaceholderText('入睡时间') as HTMLInputElement;
+    const wakeInput = screen.getByPlaceholderText('起床时间') as HTMLInputElement;
+    expect(bedInput.value).toBe('');
+    expect(wakeInput.value).toBe('');
+
+    const saveButton = screen.getByRole('button', { name: /保\s*存|OK/i });
+    await waitFor(() => {
+      expect(saveButton).not.toBeDisabled();
+    });
+
+    // Pick only bedTime -> still no NaN, clicking Save must be rejected
+    await act(async () => {
+      fireEvent.mouseDown(bedInput);
+      fireEvent.focus(bedInput);
+      fireEvent.change(bedInput, { target: { value: '23:00' } });
+      fireEvent.keyDown(bedInput, { key: 'Enter', code: 'Enter' });
+      fireEvent.blur(bedInput);
+      await Promise.resolve();
+    });
+
+    expect(modalRoot.textContent).not.toContain('NaN');
+    expect(document.querySelector('.sleep-record-paper-form__duration')).toHaveTextContent('--');
+
+    await clickWithAct(saveButton);
+    expect(await screen.findByText('请选择起床时间')).toBeInTheDocument();
+    expect(saveSleepRecordMock).not.toHaveBeenCalled();
+
+    // Now pick valid wakeTime -> duration updates and Save persists valid record
+    await act(async () => {
+      fireEvent.mouseDown(wakeInput);
+      fireEvent.focus(wakeInput);
+      fireEvent.change(wakeInput, { target: { value: '07:00' } });
+      fireEvent.keyDown(wakeInput, { key: 'Enter', code: 'Enter' });
+      fireEvent.blur(wakeInput);
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(document.querySelector('.sleep-record-paper-form__duration')).toHaveTextContent('8h 0m');
+    });
+    expect(screen.getByTestId('sleep-record-net-duration')).toHaveTextContent('净睡眠 8h 0m');
+
+    await clickWithAct(saveButton);
+    await waitFor(() => {
+      expect(saveSleepRecordMock).toHaveBeenCalledTimes(1);
+    });
+
+    const savedPayload = saveSleepRecordMock.mock.calls[0][0] as Record<string, unknown>;
+    expect(savedPayload).toEqual(expect.objectContaining({
+      id: 'sleep-nap-only',
+      date: '2026-03-01',
+      bedTime: '23:00',
+      wakeTime: '07:00',
+      duration: 480,
+      quality: 3,
+      naps: [
+        expect.objectContaining({
+          id: 'nap-1',
+          startTime: '13:10',
+          endTime: '13:45',
+          duration: 35,
+          note: '午休',
+        }),
+      ],
+    }));
+    expect(Number.isFinite(savedPayload.duration)).toBe(true);
+    expect(savedPayload.wakeTime).not.toContain('Invalid');
+    expect(onSuccess).toHaveBeenCalledTimes(1);
+  }, 60000);
+
+  it('HLTHSTAT-2: sanitizes corrupted Invalid Date / NaN records on load and blocks saving until repaired', async () => {
+    getDBMock.mockResolvedValueOnce({
+      sleepRecords: [
+        {
+          id: 'sleep-corrupted',
+          date: '2026-03-01',
+          bedTime: '23:00',
+          wakeTime: 'Invalid Date',
+          duration: Number.NaN,
+          quality: 3,
+          naps: [],
+          tags: [],
+          createdAt: '2026-03-01T00:00:00.000Z',
+          updatedAt: '2026-03-01T00:00:00.000Z',
+          deletedAt: null,
+        },
+      ],
+    });
+
+    renderModal();
+    const saveButton = screen.getByRole('button', { name: /保\s*存|OK/i });
+    await waitFor(() => {
+      expect(saveButton).not.toBeDisabled();
+    });
+    await waitForSystemValues();
+
+    const modalRoot = screen.getByTestId('sleep-record-paper-modal');
+    expect(modalRoot.textContent).not.toContain('NaN');
+    expect(modalRoot.textContent).not.toContain('Invalid Date');
+    expect(document.querySelector('.sleep-record-paper-form__duration')).toHaveTextContent('--');
+    expect((screen.getByPlaceholderText('入睡时间') as HTMLInputElement).value).toBe('23:00');
+    expect((screen.getByPlaceholderText('起床时间') as HTMLInputElement).value).toBe('');
+
+    await clickWithAct(saveButton);
+    expect(await screen.findByText('请选择起床时间')).toBeInTheDocument();
     expect(saveSleepRecordMock).not.toHaveBeenCalled();
   });
 });

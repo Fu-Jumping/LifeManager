@@ -518,3 +518,154 @@ describe('Phase C2 富文本扩展（链接安全、行内扩展、KaTeX、表�
     }
   });
 });
+
+describe('AIFE-1 行内链接线性扫描与 ReDoS 防护回归', () => {
+  it('parses unclosed 200-char and 5000-char links in linear time (< 50ms) without ReDoS', () => {
+    resetChatMarkdownCacheForTests();
+    const unclosed200 = `[ref](https://example.com/${'a'.repeat(200)}`;
+    const unclosed5000 = `[ref](https://example.com/${'a'.repeat(5000)}`;
+
+    const start200 = performance.now();
+    const nodes200 = renderChatMarkdown(unclosed200, { streaming: true });
+    const elapsed200 = performance.now() - start200;
+    expect(elapsed200).toBeLessThan(50);
+
+    const start5000 = performance.now();
+    const nodes5000 = renderChatMarkdown(unclosed5000, { streaming: true });
+    const elapsed5000 = performance.now() - start5000;
+    expect(elapsed5000).toBeLessThan(50);
+
+    const startCompleted5000 = performance.now();
+    const completed5000 = renderChatMarkdown(unclosed5000);
+    const elapsedCompleted5000 = performance.now() - startCompleted5000;
+    expect(elapsedCompleted5000).toBeLessThan(50);
+
+    const host200 = renderToInnerHtml(nodes200);
+    expect(host200).not.toContain('<a ');
+    expect(host200).toContain('https://example.com/');
+
+    const host5000 = renderToInnerHtml(nodes5000);
+    expect(host5000).not.toContain('<a ');
+    expect(host5000).toContain('a'.repeat(100));
+
+    const hostCompleted = renderToInnerHtml(completed5000);
+    expect(hostCompleted).not.toContain('<a ');
+  });
+
+  it('handles adversarial repeated brackets and unclosed links in linear time (< 50ms)', () => {
+    resetChatMarkdownCacheForTests();
+    const adversarialInputs = [
+      '[a]('.repeat(2000),
+      `${'['.repeat(2000)}](https://example.com/${'a'.repeat(2000)}`,
+      '[a](x[b](y)z'.repeat(1000),
+      `${'`[`'.repeat(500)}](https://example.com/end)`,
+      `[ref](https://example.com/${'a_(b)'.repeat(600)}`,
+    ];
+
+    for (const input of adversarialInputs) {
+      const start = performance.now();
+      renderChatMarkdown(input, { streaming: true });
+      const elapsed = performance.now() - start;
+      expect(elapsed).toBeLessThan(50);
+    }
+  });
+
+  it('renders streaming long URLs cleanly across partial frames and activates link upon closing paren', () => {
+    resetChatMarkdownCacheForTests();
+    const fullUrl = `https://docs.example.com/guide/getting-started_(v2)/${'segment-'.repeat(15)}index.html`;
+    const fullMarkdown = `查看参考 [官方文档](${fullUrl}) 即可继续。`;
+    const closeParenIdx = fullMarkdown.indexOf(`${fullUrl})`) + fullUrl.length;
+
+    // 逐段流式推进：未闭合期间保持纯文本不卡死。
+    const cuts: number[] = [];
+    const streamStart = performance.now();
+    for (let len = 10; len <= closeParenIdx; len += 5) {
+      cuts.push(len);
+      const partial = fullMarkdown.slice(0, len);
+      const nodes = renderChatMarkdown(partial, { streaming: true, streamCuts: cuts });
+      const html = renderToInnerHtml(nodes);
+      expect(html).not.toContain('<a ');
+    }
+    const streamElapsed = performance.now() - streamStart;
+    expect(streamElapsed).toBeLessThan(200);
+
+    // 闭合 ')' 到达后立即可渲染为安全链接。
+    const { container } = render(
+      <div data-testid="md-host">
+        {renderChatMarkdown(fullMarkdown, { streaming: true, streamCuts: [...cuts, fullMarkdown.length] })}
+      </div>,
+    );
+    const link = container.querySelector('a');
+    expect(link).not.toBeNull();
+    expect(link).toHaveAttribute('href', fullUrl);
+    expect(link).toHaveAttribute('target', '_blank');
+    expect(link).toHaveAttribute('rel', 'noreferrer noopener');
+    expect(link).toHaveTextContent('官方文档');
+  });
+
+  it('supports closed URLs with balanced parentheses and degrades malformed partial parens cleanly', () => {
+    resetChatMarkdownCacheForTests();
+    const host = renderBlocks(
+      [
+        '单组括号 [维基](https://example.com/a_(b)) 与多组 [双括号](https://example.com/a_(b)_(c)) 与空括号 [空](https://example.com/a_())',
+        '外层正文括号（([包裹](https://example.com/a_(b)))）',
+        '残缺内括号 [坏1](https://example.com/a_(b 与仅闭合内括号 [坏2](https://example.com/a_(b)',
+        '嵌套双括号 [坏3](https://example.com/a_((b)) 与多余右括号 [正常](https://example.com/a_b))',
+        '无空格紧邻后续链接 [坏4](https://example.com/a_(b[有效](https://example.com/ok)',
+        '空格分隔后续链接 [坏5](https://example.com/a_(b) [有效2](https://example.com/ok2)',
+      ].join('\n'),
+    );
+
+    const anchors = Array.from(host.querySelectorAll('a')).map((a) => ({
+      href: a.getAttribute('href'),
+      text: a.textContent,
+    }));
+    expect(anchors).toEqual([
+      { href: 'https://example.com/a_(b)', text: '维基' },
+      { href: 'https://example.com/a_(b)_(c)', text: '双括号' },
+      { href: 'https://example.com/a_()', text: '空' },
+      { href: 'https://example.com/a_(b)', text: '包裹' },
+      { href: 'https://example.com/a_b', text: '正常' },
+      { href: 'https://example.com/ok', text: '有效' },
+      { href: 'https://example.com/ok2', text: '有效2' },
+    ]);
+    expect(host).toHaveTextContent('[坏1](https://example.com/a_(b');
+    expect(host).toHaveTextContent('[坏2](https://example.com/a_(b)');
+    expect(host).toHaveTextContent('[坏3](https://example.com/a_((b))');
+  });
+
+  it('preserves citations, nested inline formatting, code precedence, currency skip, and unsafe scheme blocking', () => {
+    resetChatMarkdownCacheForTests();
+    const host = renderBlocks(
+      [
+        '引用 [1](https://example.com/source) 与 [**加粗** 与 `代码`](https://example.com/nested_(1))',
+        '外层格式 **[粗链](https://example.com/bold)**、*[斜链](https://example.com/em)*、~~[删链](https://example.com/del)~~',
+        '代码内保持原样 `[代码里](https://example.com/ignored)`',
+        '预算 $50，看 [文档](https://example.com/a_(b)) 与公式 $a + b = c$。',
+        '危险协议不解析内部样式 [**JS**](javascript:alert(1))',
+      ].join('\n'),
+    );
+
+    const anchors = host.querySelectorAll('a');
+    expect(anchors).toHaveLength(6);
+    expect(anchors[0]).toHaveAttribute('href', 'https://example.com/source');
+    expect(anchors[0]).toHaveTextContent('1');
+
+    expect(anchors[1]).toHaveAttribute('href', 'https://example.com/nested_(1)');
+    expect(anchors[1].querySelector('strong')).toHaveTextContent('加粗');
+    expect(anchors[1].querySelector('code')).toHaveTextContent('代码');
+
+    expect(anchors[2].closest('strong')).not.toBeNull();
+    expect(anchors[3].closest('em')).not.toBeNull();
+    expect(anchors[4].closest('del')).not.toBeNull();
+
+    expect(anchors[5]).toHaveAttribute('href', 'https://example.com/a_(b)');
+    expect(host.querySelectorAll('.aiwb-md__math-inline .katex')).toHaveLength(1);
+    expect(host).toHaveTextContent('预算 $50');
+    expect(host).toHaveTextContent('[代码里](https://example.com/ignored)');
+    expect(host).toHaveTextContent('[**JS**](javascript:alert(1))');
+    // 确认危险链接内的 **JS** 未被解析为 <strong>。
+    const strongTexts = Array.from(host.querySelectorAll('strong')).map((el) => el.textContent);
+    expect(strongTexts).not.toContain('JS');
+  });
+});

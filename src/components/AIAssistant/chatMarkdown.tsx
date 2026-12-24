@@ -27,7 +27,6 @@ import './chatRichContent.css';
 
 const INLINE_TOKEN_SOURCE = [
   '`[^`\\n]+`',
-  '\\[[^\\]\\n]+\\]\\((?:[^()\\s]+|\\([^()\\s]*\\))+\\)',
   '\\*\\*\\*(?!\\s)[^*\\n]+?(?<!\\s)\\*\\*\\*',
   '\\*\\*(?!\\s)(?:[^*\\n]|\\*(?!\\*))+?(?<!\\s)\\*\\*',
   '(?<!\\*)\\*(?!\\*)(?!\\s)[^*\\n]+?(?<!\\s)\\*(?!\\*)',
@@ -35,7 +34,137 @@ const INLINE_TOKEN_SOURCE = [
   '(?<!\\\\)(?<!\\$)\\$(?!\\$)(?!\\s)(?:[^$\\n\\\\]|\\\\.)+?(?<!\\s)(?<!\\\\)\\$(?!\\$)(?!\\d)',
 ].join('|');
 
-const LINK_PATTERN = /^\[([^\]]+)\]\(((?:[^()\s]+|\([^()\s]*\))+)\)$/;
+const WHITESPACE_CHAR_PATTERN = /\s/;
+
+interface ScannedInlineLink {
+  start: number;
+  end: number;
+  label: string;
+  url: string;
+}
+
+interface InlineLinkScanResult {
+  link: ScannedInlineLink | null;
+  nextSearchFloor: number;
+}
+
+const isWhitespaceChar = (ch: string): boolean => {
+  const code = ch.charCodeAt(0);
+  if (
+    code === 32
+    || code === 9
+    || code === 10
+    || code === 13
+    || code === 12
+    || code === 11
+  ) {
+    return true;
+  }
+  if (code < 128) {
+    return false;
+  }
+  return WHITESPACE_CHAR_PATTERN.test(ch);
+};
+
+/**
+ * 线性 O(N) 无回溯扫描 `[label](url)` 行内链接：
+ * - 支持 URL 内单层平衡括号（如 `https://example.com/a_(b)`、`a_(b)_(c)`），杜绝嵌套量词指数回溯；
+ * - 仅在 `[fromIndex, maxStartExclusive)` 区间内寻找首个有效链接起点，
+ *   并推进单调游标 `nextSearchFloor` 跳过已确认无法闭合的 `[` 位置。
+ */
+const findNextInlineLinkBefore = (
+  text: string,
+  fromIndex: number,
+  maxStartExclusive: number,
+): InlineLinkScanResult => {
+  const len = text.length;
+  let searchPos = fromIndex;
+
+  while (searchPos < maxStartExclusive) {
+    const openBracket = text.indexOf('[', searchPos);
+    if (openBracket === -1) {
+      return { link: null, nextSearchFloor: len };
+    }
+    if (openBracket >= maxStartExclusive) {
+      return { link: null, nextSearchFloor: openBracket };
+    }
+
+    let closeBracket = -1;
+    let newlinePos = -1;
+    for (let i = openBracket + 1; i < len; i += 1) {
+      const ch = text[i];
+      if (ch === ']') {
+        closeBracket = i;
+        break;
+      }
+      if (ch === '\n') {
+        newlinePos = i;
+        break;
+      }
+    }
+
+    if (closeBracket === -1) {
+      if (newlinePos === -1) {
+        return { link: null, nextSearchFloor: len };
+      }
+      searchPos = newlinePos + 1;
+      continue;
+    }
+
+    // 空标签 `[]` 或 `]` 后未紧跟 `(`：该区间内其余 `[` 共享同一首个 `]`，均不可闭合。
+    if (
+      closeBracket === openBracket + 1
+      || closeBracket + 1 >= len
+      || text[closeBracket + 1] !== '('
+    ) {
+      searchPos = closeBracket + 1;
+      continue;
+    }
+
+    const urlStart = closeBracket + 2;
+    let parenDepth = 0;
+    let closeParen = -1;
+
+    for (let i = urlStart; i < len; i += 1) {
+      const ch = text[i];
+      if (isWhitespaceChar(ch)) {
+        break;
+      }
+      if (ch === '(') {
+        if (parenDepth >= 1) {
+          break;
+        }
+        parenDepth = 1;
+      } else if (ch === ')') {
+        if (parenDepth === 1) {
+          parenDepth = 0;
+        } else {
+          if (i > urlStart) {
+            closeParen = i;
+          }
+          break;
+        }
+      }
+    }
+
+    if (closeParen !== -1) {
+      return {
+        link: {
+          start: openBracket,
+          end: closeParen + 1,
+          label: text.slice(openBracket + 1, closeBracket),
+          url: text.slice(urlStart, closeParen),
+        },
+        nextSearchFloor: closeParen + 1,
+      };
+    }
+
+    // URL 未闭合或非法：同区间内 `[` 共享同一 `closeBracket` 与 `(`，安全推进到 `closeBracket + 1`。
+    searchPos = closeBracket + 1;
+  }
+
+  return { link: null, nextSearchFloor: Math.max(fromIndex, searchPos) };
+};
 const HEADING_PATTERN = /^(#{1,4})\s+(.*)$/;
 const HR_PATTERN = /^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/;
 const BLOCKQUOTE_PATTERN = /^\s*>\s?(.*)$/;
@@ -93,12 +222,29 @@ const parseFenceLanguage = (fenceLine: string): string | null => {
 const normalizeSourceLines = (source: string): string[] =>
   source.replace(/\r\n/g, '\n').split('\n');
 
+const HTTP_PROTOCOL_PREFIX_PATTERN = /^https?:/i;
+
 const isSafeHttpUrl = (rawUrl: string): boolean => {
+  if (!HTTP_PROTOCOL_PREFIX_PATTERN.test(rawUrl)) {
+    return false;
+  }
   try {
     const parsed = new URL(rawUrl);
     return parsed.protocol === 'http:' || parsed.protocol === 'https:';
   } catch {
     return false;
+  }
+};
+
+const pushTextNode = (nodes: ReactNode[], chunk: string): void => {
+  if (!chunk) {
+    return;
+  }
+  const lastIdx = nodes.length - 1;
+  if (lastIdx >= 0 && typeof nodes[lastIdx] === 'string') {
+    nodes[lastIdx] = `${nodes[lastIdx] as string}${chunk}`;
+  } else {
+    nodes.push(chunk);
   }
 };
 
@@ -170,11 +316,53 @@ const parseInlineTokens = (
 ): ReactNode[] => {
   const nodes: ReactNode[] = [];
   let lastIndex = 0;
+  let linkSearchFloor = 0;
   let tokenIndex = 0;
-  let match: RegExpExecArray | null;
 
   const pattern = new RegExp(INLINE_TOKEN_SOURCE, 'g');
-  while ((match = pattern.exec(text)) !== null) {
+  let nextRegexMatch: RegExpExecArray | null = pattern.exec(text);
+
+  while (lastIndex < text.length) {
+    if (nextRegexMatch !== null && nextRegexMatch.index < lastIndex) {
+      pattern.lastIndex = lastIndex;
+      nextRegexMatch = pattern.exec(text);
+    }
+
+    const maxLinkStart = nextRegexMatch !== null ? nextRegexMatch.index : text.length;
+    const linkStartFrom = Math.max(lastIndex, linkSearchFloor);
+    let linkMatch: ScannedInlineLink | null = null;
+    if (linkStartFrom < maxLinkStart) {
+      const scanResult = findNextInlineLinkBefore(text, linkStartFrom, maxLinkStart);
+      linkSearchFloor = Math.max(linkSearchFloor, scanResult.nextSearchFloor);
+      linkMatch = scanResult.link;
+    }
+
+    if (linkMatch !== null) {
+      const key = `${keyPrefix}-t${tokenIndex}`;
+      tokenIndex += 1;
+      if (linkMatch.start > lastIndex) {
+        pushTextNode(nodes, text.slice(lastIndex, linkMatch.start));
+      }
+      if (isSafeHttpUrl(linkMatch.url)) {
+        nodes.push(
+          <a key={key} href={linkMatch.url} target="_blank" rel="noreferrer noopener">
+            {depth < MAX_INLINE_DEPTH
+              ? parseInlineTokens(linkMatch.label, key, depth + 1)
+              : linkMatch.label}
+          </a>,
+        );
+      } else {
+        pushTextNode(nodes, text.slice(linkMatch.start, linkMatch.end));
+      }
+      lastIndex = linkMatch.end;
+      continue;
+    }
+
+    if (nextRegexMatch === null) {
+      break;
+    }
+
+    const match = nextRegexMatch;
     const token = match[0];
     const key = `${keyPrefix}-t${tokenIndex}`;
     tokenIndex += 1;
@@ -183,21 +371,23 @@ const parseInlineTokens = (
       const expr = token.slice(1, -1);
       if (isRejectedCurrencyMathExpr(expr)) {
         // 仅跳过当前开头的 '$'，以免遮蔽同一行后续合法的 $...$ 公式。
-        nodes.push(text.slice(lastIndex, match.index + 1));
+        pushTextNode(nodes, text.slice(lastIndex, match.index + 1));
         lastIndex = match.index + 1;
-        pattern.lastIndex = match.index + 1;
+        pattern.lastIndex = lastIndex;
+        nextRegexMatch = pattern.exec(text);
         continue;
       }
       if (match.index > lastIndex) {
-        nodes.push(text.slice(lastIndex, match.index));
+        pushTextNode(nodes, text.slice(lastIndex, match.index));
       }
       nodes.push(renderKatexInline(expr, key));
       lastIndex = match.index + token.length;
+      nextRegexMatch = pattern.exec(text);
       continue;
     }
 
     if (match.index > lastIndex) {
-      nodes.push(text.slice(lastIndex, match.index));
+      pushTextNode(nodes, text.slice(lastIndex, match.index));
     }
 
     if (token.startsWith('`')) {
@@ -244,27 +434,14 @@ const parseInlineTokens = (
             : inner}
         </del>,
       );
-    } else {
-      const link = token.match(LINK_PATTERN);
-      if (link && isSafeHttpUrl(link[2])) {
-        const label = link[1];
-        nodes.push(
-          <a key={key} href={link[2]} target="_blank" rel="noreferrer noopener">
-            {depth < MAX_INLINE_DEPTH
-              ? parseInlineTokens(label, key, depth + 1)
-              : label}
-          </a>,
-        );
-      } else {
-        nodes.push(token);
-      }
     }
 
     lastIndex = match.index + token.length;
+    nextRegexMatch = pattern.exec(text);
   }
 
   if (lastIndex < text.length) {
-    nodes.push(text.slice(lastIndex));
+    pushTextNode(nodes, text.slice(lastIndex));
   }
   return nodes;
 };
