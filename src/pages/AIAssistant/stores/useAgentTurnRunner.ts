@@ -19,6 +19,7 @@ import {
   isAgentRuntimeAvailable,
   listPendingAgentRuns,
   mapAgentRunResultToChatTurn,
+  rejectAgentRun,
   resumeAgentRunThroughBridge,
   runAgentTurnThroughBridge,
 } from '../../../services/aiAgentBridge';
@@ -80,12 +81,14 @@ export interface UseAgentTurnRunnerOptions {
 
 interface TurnRunnerState {
   chatBusy: boolean;
+  clarificationBusy: boolean;
   chatPersistWarning: boolean;
   retryingPersist: boolean;
 }
 
 type TurnRunnerAction =
   | { type: 'SET_BUSY'; busy: boolean }
+  | { type: 'SET_CLARIFICATION_BUSY'; busy: boolean }
   | { type: 'SET_PERSIST_WARNING'; warning: boolean }
   | { type: 'SET_RETRYING_PERSIST'; retrying: boolean };
 
@@ -96,6 +99,10 @@ const turnRunnerReducer = (
   switch (action.type) {
     case 'SET_BUSY':
       return state.chatBusy === action.busy ? state : { ...state, chatBusy: action.busy };
+    case 'SET_CLARIFICATION_BUSY':
+      return state.clarificationBusy === action.busy
+        ? state
+        : { ...state, clarificationBusy: action.busy };
     case 'SET_PERSIST_WARNING':
       return state.chatPersistWarning === action.warning
         ? state
@@ -107,10 +114,16 @@ const turnRunnerReducer = (
   }
 };
 
+type PersistTurnBundle = Omit<ChatPersistTurnBundle, 'userMessage'> & {
+  userMessage?: AIChatMessage;
+  patchExistingAssistant?: boolean;
+};
+
 interface ActiveExecutionHandle {
   kind: 'run' | 'resume';
   runId: string;
   generation: number;
+  isIncognito: boolean;
   cancelled: boolean;
   settled: boolean;
   clearFlushTimer: () => void;
@@ -123,11 +136,69 @@ const PRE_TRANSITION_KEEP_CARD_ERROR_CODES = new Set([
   'invalid_modified_args',
   'missing-run',
   'missing-tool-calls',
+  'missing-api-key',
+  'missing-base-url',
+  'missing-model',
+  'unsupported_agent_step',
   'SESSION_BUSY',
   'concurrent_resume',
   'lease_busy',
   'EXTERNAL_WRITE_LEASE_ACTIVE',
 ]);
+
+const finalizeCancelledProcessBlocks = (
+  blocks: readonly AIChatBlock[],
+  stoppedAtIso: string,
+): AIChatBlock[] =>
+  blocks
+    .filter((block) => block.kind !== 'text')
+    .map((block): AIChatBlock => {
+      if (block.kind !== 'tool-call') {
+        return block;
+      }
+      return {
+        ...block,
+        toolCalls: block.toolCalls.map((call) => (
+          call.status === 'running'
+            ? {
+                ...call,
+                status: 'blocked' as const,
+                finishedAt: call.finishedAt ?? stoppedAtIso,
+                errorMessage: call.errorMessage || '已手动停止',
+              }
+            : call
+        )),
+      };
+    });
+
+const mergeResumeStreamBlocks = (
+  preBlocks: readonly AIChatBlock[],
+  streamBlocks: readonly AIChatBlock[],
+): AIChatBlock[] => {
+  if (preBlocks.length === 0) {
+    return [...streamBlocks];
+  }
+  const streamedToolIds = new Set<string>();
+  for (const block of streamBlocks) {
+    if (block.kind === 'tool-call') {
+      for (const call of block.toolCalls) {
+        streamedToolIds.add(call.id);
+      }
+    }
+  }
+  const preservedPreBlocks: AIChatBlock[] = [];
+  for (const block of preBlocks) {
+    if (block.kind === 'thinking') {
+      preservedPreBlocks.push(block);
+    } else if (block.kind === 'tool-call') {
+      const remainingCalls = block.toolCalls.filter((call) => !streamedToolIds.has(call.id));
+      if (remainingCalls.length > 0) {
+        preservedPreBlocks.push({ ...block, toolCalls: remainingCalls });
+      }
+    }
+  }
+  return [...preservedPreBlocks, ...streamBlocks];
+};
 
 const buildAgentUndoableBundle = (
   toolTrace: AgentToolTraceItem[] | undefined,
@@ -220,6 +291,7 @@ const buildBackendCancelledTurn = (
   userMessage: AIChatMessage,
   assistantMessage: AIChatMessage,
   sessionId: string,
+  executions: AIActionExecution[] = [],
 ) => {
   const existingText = assistantMessage.text?.trim() ?? '';
   const noticeText = '本次回复已被取消，你可以直接重试或继续提问。';
@@ -242,7 +314,7 @@ const buildBackendCancelledTurn = (
       status: 'complete' as const,
       blocks,
     },
-    executions: [] as AIActionExecution[],
+    executions,
     cancelled: true,
   };
 };
@@ -255,6 +327,7 @@ const buildBackendCancelledTurn = (
 export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
   const [state, dispatch] = useReducer(turnRunnerReducer, {
     chatBusy: false,
+    clarificationBusy: false,
     chatPersistWarning: false,
     retryingPersist: false,
   });
@@ -272,7 +345,7 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
     clearingContext: boolean;
     clarificationSubmitting: boolean;
     retryingPersist: boolean;
-    persistRetryQueue: ChatPersistTurnBundle[];
+    persistRetryQueue: PersistTurnBundle[];
     incognitoAssistantMessageIds: Set<string>;
   }>({
     mounted: true,
@@ -291,26 +364,36 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
     rt.mounted = true;
     return () => {
       rt.mounted = false;
-      rt.activeExecution?.clearFlushTimer();
-      rt.activeExecution?.unsubscribeStream();
+      const active = rt.activeExecution;
+      if (active) {
+        active.clearFlushTimer();
+        active.unsubscribeStream();
+        if (active.isIncognito && !active.cancelled && !active.settled) {
+          active.cancelled = true;
+          active.settled = true;
+          void invokeCancelRun(active.runId);
+        }
+      }
     };
   }, []);
 
-  const persistChatTurnResult = useCallback(async (result: ChatPersistTurnBundle) => {
+  const persistChatTurnResult = useCallback(async (result: PersistTurnBundle) => {
     const cur = latestRef.current;
     const snap = cur.sessionStore.getSnapshot();
     const baseSession = result.session ?? snap.state.activeSession ?? snap.chatSession;
-    const autoTitle = shouldDeriveConversationTitle(baseSession)
+    const autoTitle = result.userMessage && shouldDeriveConversationTitle(baseSession)
       ? deriveConversationTitle(result.userMessage.text ?? '')
       : undefined;
     const persistFailures: string[] = [];
     const describeError = (error: unknown): string =>
       error instanceof Error && error.message.trim() ? error.message : '未知原因';
 
-    const userMessage: AIChatMessage = {
-      ...result.userMessage,
-      sessionId: baseSession.id,
-    };
+    const userMessage: AIChatMessage | undefined = result.userMessage
+      ? {
+          ...result.userMessage,
+          sessionId: baseSession.id,
+        }
+      : undefined;
     const assistantMessage: AIChatMessage = {
       ...result.assistantMessage,
       sessionId: baseSession.id,
@@ -325,39 +408,57 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
       }
     }
     try {
-      await aiChatRepository.appendMessage(userMessage);
-      await aiChatRepository.appendMessage(assistantMessage);
+      if (userMessage) {
+        await aiChatRepository.appendMessage(userMessage);
+      }
+      if (result.patchExistingAssistant) {
+        await aiChatRepository.patchMessage(assistantMessage.id, {
+          text: assistantMessage.text,
+          blocks: assistantMessage.blocks,
+          status: assistantMessage.status,
+          ...(assistantMessage.errorMessage
+            ? { errorMessage: assistantMessage.errorMessage }
+            : {}),
+        });
+      } else {
+        await aiChatRepository.appendMessage(assistantMessage);
+      }
     } catch (error) {
       persistFailures.push(`对话消息保存失败：${describeError(error)}`);
     }
-    try {
-      const persistedRuntimeSettings: AIModelRuntimeSettings =
-        assistantMessage.status === 'failed'
-        && snap.chatRuntimeSettings.modelSource !== 'session-override'
-          ? {
-              ...snap.chatRuntimeSettings,
-              modelSource: 'global',
-              providerPreset: cur.providerPresetId,
-            }
-          : snap.chatRuntimeSettings;
-      await cur.sessionStore.persistSessionPatch({
-        ...(autoTitle ? { title: autoTitle } : {}),
-        runtimeSettings: persistedRuntimeSettings,
-        toolState: snap.state.chatToolState,
-        activeDate: snap.effectiveActiveDate,
-        ...(result.clarifications && result.clarifications.length > 0
-          ? { clarifications: result.clarifications }
-          : {}),
-      }, { baseSession });
-    } catch (error) {
-      persistFailures.push(`会话状态保存失败：${describeError(error)}`);
+    if (userMessage || (result.clarifications && result.clarifications.length > 0)) {
+      try {
+        const persistedRuntimeSettings: AIModelRuntimeSettings =
+          assistantMessage.status === 'failed'
+          && snap.chatRuntimeSettings.modelSource !== 'session-override'
+            ? {
+                ...snap.chatRuntimeSettings,
+                modelSource: 'global',
+                providerPreset: cur.providerPresetId,
+              }
+            : snap.chatRuntimeSettings;
+        await cur.sessionStore.persistSessionPatch({
+          ...(autoTitle ? { title: autoTitle } : {}),
+          runtimeSettings: persistedRuntimeSettings,
+          toolState: snap.state.chatToolState,
+          activeDate: snap.effectiveActiveDate,
+          ...(result.clarifications && result.clarifications.length > 0
+            ? { clarifications: result.clarifications }
+            : {}),
+        }, { baseSession });
+      } catch (error) {
+        persistFailures.push(`会话状态保存失败：${describeError(error)}`);
+      }
     }
 
     const rt = runtimeRef.current;
+    cur.sessionStore.emitSurfaceSync();
+
     if (persistFailures.length > 0) {
-      const retryEntry: ChatPersistTurnBundle = {
-        userMessage,
+      const retryEntry: PersistTurnBundle = {
+        ...(userMessage ? { userMessage } : {}),
         assistantMessage,
+        ...(result.patchExistingAssistant ? { patchExistingAssistant: true } : {}),
         executions,
         ...(result.session ? { session: result.session } : {}),
         ...(result.clarifications && result.clarifications.length > 0
@@ -372,9 +473,11 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
       } else {
         rt.persistRetryQueue.push(retryEntry);
       }
-      dispatch({ type: 'SET_PERSIST_WARNING', warning: true });
+      if (rt.mounted) {
+        dispatch({ type: 'SET_PERSIST_WARNING', warning: true });
+      }
       return {
-        userMessage,
+        ...(userMessage ? { userMessage } : {}),
         assistantMessage: {
           ...assistantMessage,
           blocks: [
@@ -397,10 +500,12 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
     rt.persistRetryQueue = rt.persistRetryQueue.filter(
       (item) => item.assistantMessage.id !== assistantMessage.id,
     );
-    dispatch({ type: 'SET_PERSIST_WARNING', warning: rt.persistRetryQueue.length > 0 });
-    void cur.sessionStore.refreshSessionsAndExecutions();
+    if (rt.mounted) {
+      dispatch({ type: 'SET_PERSIST_WARNING', warning: rt.persistRetryQueue.length > 0 });
+      void cur.sessionStore.refreshSessionsAndExecutions();
+    }
     return {
-      userMessage,
+      ...(userMessage ? { userMessage } : {}),
       assistantMessage: {
         ...assistantMessage,
         blocks: assistantMessage.blocks.filter(
@@ -493,9 +598,13 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
 
     // 发送时同步清空已发送草稿（单源输入文本 + 清除已发送 localStorage 草稿，无痕态不触碰 localStorage）。
     const shouldClearComposer =
-      typeof overrideText !== 'string'
-      || sendOptions?.fromComposer === true
-      || rawText === snap.state.composerText;
+      sendOptions?.fromComposer === false
+        ? false
+        : (
+            typeof overrideText !== 'string'
+            || sendOptions?.fromComposer === true
+            || rawText === snap.state.composerText
+          );
     if (shouldClearComposer) {
       cur.sessionStore.setComposerText('');
       if (!isIncognitoTurn) {
@@ -507,6 +616,7 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
       kind: 'run',
       runId,
       generation,
+      isIncognito: isIncognitoTurn,
       cancelled: false,
       settled: false,
       clearFlushTimer: () => {},
@@ -535,9 +645,10 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
     executionHandle.clearFlushTimer = pump.clearTimer;
     executionHandle.onCancel = () => {
       pump.clearTimer();
+      const stoppedAtIso = new Date().toISOString();
       const snapshot = pump.getSnapshot();
       const hasPartialText = snapshot.text.trim().length > 0;
-      const processBlocks = snapshot.blocks.filter((block) => block.kind !== 'text');
+      const processBlocks = finalizeCancelledProcessBlocks(snapshot.blocks, stoppedAtIso);
       const assistantBlocks: AIChatBlock[] = [
         ...processBlocks,
         ...(hasPartialText
@@ -561,7 +672,7 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
         id: assistantMessageId,
         sessionId: activeChatId,
         role: 'assistant',
-        createdAt: new Date().toISOString(),
+        createdAt: stoppedAtIso,
         text: hasPartialText ? snapshot.text : '已手动停止本次生成。',
         status: 'complete',
         blocks: assistantBlocks,
@@ -681,10 +792,16 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
         const taggedFailed = quickModeSnapshot
           ? { ...failedTurn, userMessage: { ...failedTurn.userMessage, quickMode: quickModeSnapshot } }
           : failedTurn;
-        const outcome = isIncognitoTurn ? taggedFailed : await persistChatTurnResult(taggedFailed);
-        if (!executionHandle.cancelled && rt.generation === generation && rt.mounted) {
+        const outcome = isIncognitoTurn
+          ? taggedFailed
+          : await persistChatTurnResult({ ...taggedFailed, session: sessionSnapshot });
+        if (!executionHandle.cancelled && rt.generation === generation && rt.mounted && outcome.userMessage) {
           executionHandle.settled = true;
-          settleTurn(outcome);
+          settleTurn({
+            userMessage: outcome.userMessage,
+            assistantMessage: outcome.assistantMessage,
+            ...('executions' in outcome ? { executions: outcome.executions } : {}),
+          });
         }
         return;
       }
@@ -736,7 +853,10 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
           ...(quickModeSnapshot ? { quickMode: quickModeSnapshot } : {}),
         });
       } catch (error) {
-        if (executionHandle.cancelled || rt.generation !== generation || !rt.mounted) {
+        if (executionHandle.cancelled || rt.generation !== generation) {
+          return;
+        }
+        if (isIncognitoTurn && !rt.mounted) {
           return;
         }
         const failedTurn = createFailedChatTurn(
@@ -748,34 +868,123 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
         const taggedFailed = quickModeSnapshot
           ? { ...failedTurn, userMessage: { ...failedTurn.userMessage, quickMode: quickModeSnapshot } }
           : failedTurn;
-        const outcome = isIncognitoTurn ? taggedFailed : await persistChatTurnResult(taggedFailed);
-        if (!executionHandle.cancelled && rt.generation === generation && rt.mounted) {
+        const outcome = isIncognitoTurn
+          ? taggedFailed
+          : await persistChatTurnResult({ ...taggedFailed, session: sessionSnapshot });
+        if (!executionHandle.cancelled && rt.generation === generation && rt.mounted && outcome.userMessage) {
           executionHandle.settled = true;
-          settleTurn(outcome);
+          settleTurn({
+            userMessage: outcome.userMessage,
+            assistantMessage: outcome.assistantMessage,
+            ...('executions' in outcome ? { executions: outcome.executions } : {}),
+          });
         }
         return;
       }
 
       pump.clearTimer();
-      if (executionHandle.cancelled || rt.generation !== generation || !rt.mounted) {
+
+      const buildUndoBundleForTurn = () => {
+        const latestSnap = latestRef.current.sessionStore.getSnapshot();
+        return buildAgentUndoableBundle(
+          bridgeOut.result.toolTrace,
+          new Date().toISOString(),
+          {
+            runId,
+            sessionId: activeChatId,
+            messageId: assistantMessageId,
+            existingExecutions: [
+              ...latestSnap.state.executions,
+              ...latestSnap.state.persistedExecutions,
+            ],
+          },
+        );
+      };
+
+      if (executionHandle.cancelled) {
+        // 即使前端已手动停止，若后台在取消前已提交写入或落盘 awaiting_approval 检查点，仍须收口。
+        const cancelledUndoBundle = buildUndoBundleForTurn();
+        if (cancelledUndoBundle.executions.length > 0) {
+          if (!isIncognitoTurn) {
+            for (const exec of cancelledUndoBundle.executions) {
+              await aiChatRepository.saveExecution(exec).catch(() => undefined);
+            }
+            latestRef.current.sessionStore.emitSurfaceSync();
+          }
+          if (rt.mounted) {
+            const latestSnap = latestRef.current.sessionStore.getSnapshot();
+            if (
+              latestSnap.chatSession.id === activeChatId
+              && latestSnap.state.incognito === isIncognitoTurn
+            ) {
+              latestRef.current.sessionStore.prependExecutions(
+                cancelledUndoBundle.executions,
+                !isIncognitoTurn,
+              );
+              if (cancelledUndoBundle.undoableActions.length > 0) {
+                latestRef.current.approvalStore.enqueueUndoableActions(
+                  cancelledUndoBundle.undoableActions,
+                );
+              }
+            } else if (!isIncognitoTurn) {
+              void latestRef.current.sessionStore.refreshSessionsAndExecutions();
+            }
+            if (!isIncognitoTurn) {
+              latestRef.current.onMemoryChanged?.();
+            }
+          }
+        }
+        if (bridgeOut.result.status === 'awaiting_approval' || bridgeOut.pendingRun) {
+          const zombieRunId = bridgeOut.pendingRun?.runId || bridgeOut.result.runId || runId;
+          await rejectAgentRun({ runId: zombieRunId }).catch(() => undefined);
+          if (rt.mounted) {
+            latestRef.current.approvalStore.removePendingRun(zombieRunId);
+          }
+        }
+        return;
+      }
+
+      if (rt.generation !== generation) {
+        return;
+      }
+      if (isIncognitoTurn && !rt.mounted) {
         return;
       }
       executionHandle.settled = true;
+
+      const undoBundle = buildUndoBundleForTurn();
 
       if (bridgeOut.cancelled) {
         const cancelledTurn = buildBackendCancelledTurn(
           bridgeOut.userMessage,
           bridgeOut.assistantMessage,
           activeChatId,
+          undoBundle.executions,
         );
         const outcome = isIncognitoTurn
           ? cancelledTurn
-          : { ...(await persistChatTurnResult(cancelledTurn)), cancelled: true };
-        settleTurn(outcome);
+          : {
+              ...(await persistChatTurnResult({ ...cancelledTurn, session: sessionSnapshot })),
+              cancelled: true,
+            };
+        if (rt.mounted && outcome.userMessage) {
+          settleTurn({
+            userMessage: outcome.userMessage,
+            assistantMessage: outcome.assistantMessage,
+            executions: outcome.executions,
+            cancelled: true,
+          });
+          if (undoBundle.executions.length > 0) {
+            latestRef.current.sessionStore.prependExecutions(undoBundle.executions, !isIncognitoTurn);
+            if (undoBundle.undoableActions.length > 0) {
+              latestRef.current.approvalStore.enqueueUndoableActions(undoBundle.undoableActions);
+            }
+          }
+        }
         return;
       }
 
-      if (bridgeOut.pendingRun) {
+      if (bridgeOut.pendingRun && rt.mounted) {
         cur.approvalStore.upsertPendingRun(bridgeOut.pendingRun, isIncognitoTurn);
         if (cur.defaultInspectorOpen !== false) {
           cur.sessionStore.openInspector({ tab: 'actions' });
@@ -786,46 +995,41 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
       const nextClarifications = bridgeOut.clarification
         ? mergeChatClarificationStates(currentClarifications, [bridgeOut.clarification])
         : currentClarifications;
-      if (bridgeOut.clarification) {
+      if (bridgeOut.clarification && rt.mounted) {
         cur.sessionStore.applyClarifications(nextClarifications);
       }
 
-      const undoBundle = buildAgentUndoableBundle(
-        bridgeOut.result.toolTrace,
-        new Date().toISOString(),
-        {
-          runId,
-          sessionId: activeChatId,
-          messageId: assistantMessageId,
-          existingExecutions: [
-            ...cur.sessionStore.getSnapshot().state.executions,
-            ...cur.sessionStore.getSnapshot().state.persistedExecutions,
-          ],
-        },
-      );
-      if (undoBundle.undoableActions.length > 0) {
+      if (undoBundle.undoableActions.length > 0 && rt.mounted) {
         cur.approvalStore.enqueueUndoableActions(undoBundle.undoableActions);
       }
 
       if (isIncognitoTurn) {
-        settleTurn({
-          userMessage: { ...bridgeOut.userMessage, sessionId: activeChatId },
-          assistantMessage: { ...bridgeOut.assistantMessage, sessionId: activeChatId },
-          ...(undoBundle.executions.length > 0 ? { executions: undoBundle.executions } : {}),
-        });
+        if (rt.mounted) {
+          settleTurn({
+            userMessage: { ...bridgeOut.userMessage, sessionId: activeChatId },
+            assistantMessage: { ...bridgeOut.assistantMessage, sessionId: activeChatId },
+            ...(undoBundle.executions.length > 0 ? { executions: undoBundle.executions } : {}),
+          });
+        }
         return;
       }
 
       const persisted = await persistChatTurnResult({
         userMessage: bridgeOut.userMessage,
         assistantMessage: bridgeOut.assistantMessage,
+        session: sessionSnapshot,
         ...(undoBundle.executions.length > 0 ? { executions: undoBundle.executions } : {}),
         ...(nextClarifications.length > 0 ? { clarifications: nextClarifications } : {}),
       });
-      settleTurn(persisted);
-
-      if (bridgeOut.result.status !== 'error') {
-        cur.onMemoryChanged?.();
+      if (rt.mounted && persisted.userMessage) {
+        settleTurn({
+          userMessage: persisted.userMessage,
+          assistantMessage: persisted.assistantMessage,
+          executions: persisted.executions,
+        });
+        if (bridgeOut.result.status !== 'error') {
+          cur.onMemoryChanged?.();
+        }
       }
     } catch (error) {
       if (executionHandle.cancelled || rt.generation !== generation || !rt.mounted) {
@@ -879,10 +1083,15 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
     const targetPending = cur.approvalStore.getPendingRunById(approveInput.runId);
     const isIncognitoRun =
       snap.state.incognito || cur.approvalStore.isIncognitoPendingRun(approveInput.runId);
+    const targetSessionIdBase = targetPending?.sessionId || snap.chatSession.id;
+    const sessionSnapshot = snap.state.activeSession ?? snap.chatSession;
     const targetAssistantMsgId = targetPending?.assistantMessageId || '';
     const originalAssistantMsg = targetAssistantMsgId
       ? snap.state.messages.find((msg) => msg.id === targetAssistantMsgId)
       : undefined;
+    const preApprovalProcessBlocks: AIChatBlock[] = (originalAssistantMsg?.blocks ?? []).filter(
+      (block) => block.kind === 'thinking' || block.kind === 'tool-call',
+    );
 
     const generation = rt.generation + 1;
     rt.generation = generation;
@@ -891,11 +1100,33 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
       kind: 'resume',
       runId: approveInput.runId,
       generation,
+      isIncognito: isIncognitoRun,
       cancelled: false,
       settled: false,
       clearFlushTimer: () => {},
       unsubscribeStream: () => {},
       onCancel: () => {},
+    };
+
+    const syncPendingRunsAfterResumeCancel = (sessionIdToSync: string) => {
+      if (!isAgentRuntimeAvailable() || isIncognitoRun) {
+        return;
+      }
+      void listPendingAgentRuns(sessionIdToSync)
+        .then((runs) => {
+          const latest = latestRef.current;
+          const latestSnap = latest.sessionStore.getSnapshot();
+          if (
+            !rt.mounted
+            || rt.chatBusy
+            || latestSnap.state.incognito
+            || latestSnap.chatSession.id !== sessionIdToSync
+          ) {
+            return;
+          }
+          latest.approvalStore.setPendingRuns(runs);
+        })
+        .catch(() => undefined);
     };
 
     const pump = createStreamDeltaPump({
@@ -910,8 +1141,8 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
               ? {
                   ...message,
                   status: 'streaming',
-                  text: streamSnapshot.text || message.text,
-                  blocks: streamSnapshot.blocks,
+                  text: streamSnapshot.text,
+                  blocks: mergeResumeStreamBlocks(preApprovalProcessBlocks, streamSnapshot.blocks),
                   streamStatus: streamSnapshot.statusText || undefined,
                 }
               : message
@@ -927,9 +1158,11 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
       if (!targetAssistantMsgId) {
         return;
       }
+      const stoppedAtIso = new Date().toISOString();
       const streamSnapshot = pump.getSnapshot();
       const hasPartialText = streamSnapshot.text.trim().length > 0;
-      const processBlocks = streamSnapshot.blocks.filter((block) => block.kind !== 'text');
+      const mergedBlocks = mergeResumeStreamBlocks(preApprovalProcessBlocks, streamSnapshot.blocks);
+      const processBlocks = finalizeCancelledProcessBlocks(mergedBlocks, stoppedAtIso);
       const cancelledBlocks: AIChatBlock[] = [
         ...processBlocks,
         ...(hasPartialText
@@ -965,25 +1198,16 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
         true,
       );
       if (!isIncognitoRun) {
-        void aiChatRepository.patchMessage(targetAssistantMsgId, {
-          text: cancelledText,
-          blocks: cancelledBlocks,
-          status: 'complete',
-        }).catch(() => undefined);
-      }
-      // 取消恢复后重新同步待确认列表：若后台在写入前成功取消并回退为 awaiting_approval，重新展示审批卡。
-      if (isAgentRuntimeAvailable()) {
-        const targetSessionId = targetPending?.sessionId || snap.chatSession.id;
-        window.setTimeout(() => {
-          if (!rt.mounted || rt.chatBusy) return;
-          void listPendingAgentRuns(targetSessionId)
-            .then((runs) => {
-              if (rt.mounted && !rt.chatBusy) {
-                latestRef.current.approvalStore.setPendingRuns(runs);
-              }
-            })
-            .catch(() => undefined);
-        }, 180);
+        void aiChatRepository
+          .patchMessage(targetAssistantMsgId, {
+            text: cancelledText,
+            blocks: cancelledBlocks,
+            status: 'complete',
+          })
+          .then(() => {
+            latestRef.current.sessionStore.emitSurfaceSync();
+          })
+          .catch(() => undefined);
       }
     };
     rt.activeExecution = executionHandle;
@@ -1022,56 +1246,120 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
       });
 
       pump.clearTimer();
-      if (executionHandle.cancelled || rt.generation !== generation || !rt.mounted) {
+
+      const targetSessionId = res.sessionId || targetSessionIdBase;
+      const resolvedAssistantMsgId =
+        targetAssistantMsgId
+        || res.assistantMessageId
+        || createChatMessageId('assistant');
+
+      if (executionHandle.cancelled) {
+        const latestSnap = latestRef.current.sessionStore.getSnapshot();
+        const cancelledUndoBundle = buildAgentUndoableBundle(
+          res.toolTrace,
+          new Date().toISOString(),
+          {
+            runId: approveInput.runId,
+            sessionId: targetSessionId,
+            messageId: resolvedAssistantMsgId,
+            existingExecutions: [
+              ...latestSnap.state.executions,
+              ...latestSnap.state.persistedExecutions,
+            ],
+          },
+        );
+        if (cancelledUndoBundle.executions.length > 0) {
+          if (!isIncognitoRun) {
+            for (const exec of cancelledUndoBundle.executions) {
+              await aiChatRepository.saveExecution(exec).catch(() => undefined);
+            }
+            latestRef.current.sessionStore.emitSurfaceSync();
+          }
+          if (rt.mounted) {
+            if (
+              latestSnap.chatSession.id === targetSessionId
+              && latestSnap.state.incognito === isIncognitoRun
+            ) {
+              latestRef.current.sessionStore.prependExecutions(
+                cancelledUndoBundle.executions,
+                !isIncognitoRun,
+              );
+              if (cancelledUndoBundle.undoableActions.length > 0) {
+                latestRef.current.approvalStore.enqueueUndoableActions(
+                  cancelledUndoBundle.undoableActions,
+                );
+              }
+            } else if (!isIncognitoRun) {
+              void latestRef.current.sessionStore.refreshSessionsAndExecutions();
+            }
+            if (!isIncognitoRun) {
+              latestRef.current.onMemoryChanged?.();
+            }
+          }
+        }
+        if (res.status === 'awaiting_approval') {
+          const zombieRunId = res.runId || approveInput.runId;
+          await rejectAgentRun({ runId: zombieRunId }).catch(() => undefined);
+          if (rt.mounted) {
+            latestRef.current.approvalStore.removePendingRun(zombieRunId);
+          }
+        }
+        syncPendingRunsAfterResumeCancel(targetSessionId);
+        return;
+      }
+
+      if (rt.generation !== generation) {
+        return;
+      }
+      if (isIncognitoRun && !rt.mounted) {
         return;
       }
       executionHandle.settled = true;
 
       const errCode = res.error?.code ?? '';
       if (!res.ok && PRE_TRANSITION_KEEP_CARD_ERROR_CODES.has(errCode)) {
-        if (targetAssistantMsgId && originalAssistantMsg) {
-          cur.sessionStore.patchMessage(targetAssistantMsgId, () => originalAssistantMsg);
+        if (rt.mounted) {
+          if (targetAssistantMsgId && originalAssistantMsg) {
+            cur.sessionStore.patchMessage(targetAssistantMsgId, () => originalAssistantMsg);
+          }
+          const conflictText = toUserFriendlyErrorMessage(
+            res.error?.message,
+            errCode === 'version_conflict'
+              ? formatVersionConflictMessage()
+              : '当前暂无法提交确认，请检查输入或稍后重试。',
+          );
+          cur.approvalStore.setRunConflict(approveInput.runId, conflictText);
+          cur.onWriteFeedback({ type: 'error', text: conflictText });
         }
-        const conflictText = toUserFriendlyErrorMessage(
-          res.error?.message,
-          errCode === 'version_conflict'
-            ? formatVersionConflictMessage()
-            : '当前暂无法提交确认，请检查输入或稍后重试。',
-        );
-        cur.approvalStore.setRunConflict(approveInput.runId, conflictText);
-        cur.onWriteFeedback({ type: 'error', text: conflictText });
         return;
       }
 
-      cur.approvalStore.clearRunConflict(approveInput.runId);
-      cur.approvalStore.clearRunDraft(approveInput.runId);
+      if (rt.mounted) {
+        cur.approvalStore.clearRunConflict(approveInput.runId);
+        cur.approvalStore.clearRunDraft(approveInput.runId);
 
-      if (
-        res.status === 'awaiting_approval'
-        && Array.isArray(res.pendingActions)
-        && res.pendingActions.length > 0
-      ) {
-        const nowIso = new Date().toISOString();
-        const refreshedPending: AgentPendingRunSummary = {
-          runId: approveInput.runId,
-          sessionId: res.sessionId || targetPending?.sessionId || snap.chatSession.id,
-          assistantMessageId: res.assistantMessageId || targetAssistantMsgId,
-          status: 'awaiting_approval',
-          pendingActions: res.pendingActions,
-          expiresAt: targetPending?.expiresAt ?? nowIso,
-          createdAt: targetPending?.createdAt ?? nowIso,
-          updatedAt: nowIso,
-        };
-        cur.approvalStore.upsertPendingRun(refreshedPending, isIncognitoRun);
-      } else {
-        cur.approvalStore.removePendingRun(approveInput.runId);
+        if (
+          res.status === 'awaiting_approval'
+          && Array.isArray(res.pendingActions)
+          && res.pendingActions.length > 0
+        ) {
+          const nowIso = new Date().toISOString();
+          const refreshedPending: AgentPendingRunSummary = {
+            runId: approveInput.runId,
+            sessionId: targetSessionId,
+            assistantMessageId: res.assistantMessageId || targetAssistantMsgId,
+            status: 'awaiting_approval',
+            pendingActions: res.pendingActions,
+            expiresAt: targetPending?.expiresAt ?? nowIso,
+            createdAt: targetPending?.createdAt ?? nowIso,
+            updatedAt: nowIso,
+          };
+          cur.approvalStore.upsertPendingRun(refreshedPending, isIncognitoRun);
+        } else {
+          cur.approvalStore.removePendingRun(approveInput.runId);
+        }
       }
 
-      const targetSessionId = res.sessionId || targetPending?.sessionId || snap.chatSession.id;
-      const resolvedAssistantMsgId =
-        targetAssistantMsgId
-        || res.assistantMessageId
-        || createChatMessageId('assistant');
       const mapped = mapAgentRunResultToChatTurn({
         sessionId: targetSessionId,
         userMessageId: 'resumed-user',
@@ -1090,17 +1378,20 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
       };
 
       // 修复：resume 返回 clarify_required 时同步写入澄清单（此前会被丢弃）。
+      let mergedClarifications: AIClarificationState[] | undefined;
       if (mapped.clarification) {
         const latestClarifications = cur.sessionStore.getSnapshot().state.clarifications;
-        const mergedClarifications = mergeChatClarificationStates(
+        mergedClarifications = mergeChatClarificationStates(
           latestClarifications,
           [mapped.clarification],
         );
-        cur.sessionStore.applyClarifications(mergedClarifications);
+        if (rt.mounted) {
+          cur.sessionStore.applyClarifications(mergedClarifications);
+        }
         if (!isIncognitoRun) {
-          await cur.sessionStore.persistSessionPatch({
-            clarifications: mergedClarifications,
-          }).catch(() => undefined);
+          await cur.sessionStore
+            .persistSessionPatch({ clarifications: mergedClarifications }, { baseSession: sessionSnapshot })
+            .catch(() => undefined);
         }
       }
 
@@ -1131,7 +1422,9 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
         (msg) => msg.id === resolvedAssistantMsgId,
       );
       if (messageExistsInThread) {
-        cur.sessionStore.patchMessage(resolvedAssistantMsgId, () => patchedAssistantMessage);
+        if (rt.mounted) {
+          cur.sessionStore.patchMessage(resolvedAssistantMsgId, () => patchedAssistantMessage);
+        }
         if (!isIncognitoRun) {
           try {
             await aiChatRepository.patchMessage(resolvedAssistantMsgId, {
@@ -1147,7 +1440,9 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
           }
         }
       } else {
-        cur.sessionStore.updateMessages((current) => [...current, patchedAssistantMessage]);
+        if (rt.mounted) {
+          cur.sessionStore.updateMessages((current) => [...current, patchedAssistantMessage]);
+        }
         if (!isIncognitoRun) {
           try {
             await aiChatRepository.appendMessage(patchedAssistantMessage);
@@ -1168,35 +1463,47 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
               }
             }
           }
-          cur.sessionStore.prependExecutions(undoBundle.executions, !isIncognitoRun);
-          if (undoBundle.undoableActions.length > 0) {
-            cur.approvalStore.enqueueUndoableActions(undoBundle.undoableActions);
+          if (rt.mounted) {
+            cur.sessionStore.prependExecutions(undoBundle.executions, !isIncognitoRun);
+            if (undoBundle.undoableActions.length > 0) {
+              cur.approvalStore.enqueueUndoableActions(undoBundle.undoableActions);
+            }
           }
         }
-        if (res.ok && res.status === 'completed') {
-          cur.onWriteFeedback({ type: 'success', text: '已确认并执行选定操作' });
-        } else if (!res.ok) {
-          cur.onWriteFeedback({
-            type: 'error',
-            text: toUserFriendlyErrorMessage(res.error?.message, '操作已生效，但生成回复摘要时遇到异常'),
-          });
+        if (rt.mounted) {
+          if (res.ok && res.status === 'completed') {
+            cur.onWriteFeedback({ type: 'success', text: '已确认并执行选定操作' });
+          } else if (!res.ok) {
+            cur.onWriteFeedback({
+              type: 'error',
+              text: toUserFriendlyErrorMessage(res.error?.message, '操作已生效，但生成回复摘要时遇到异常'),
+            });
+          }
+          if (!isIncognitoRun) {
+            cur.onMemoryChanged?.();
+            void cur.sessionStore.refreshSessionsAndExecutions();
+          }
         }
-        if (!isIncognitoRun) {
-          cur.onMemoryChanged?.();
-          void cur.sessionStore.refreshSessionsAndExecutions();
-        }
-      } else if (!res.ok) {
+      } else if (!res.ok && rt.mounted) {
         cur.onWriteFeedback({
           type: 'error',
           text: toUserFriendlyErrorMessage(res.error?.message, '操作执行失败'),
         });
       }
 
+      if (!isIncognitoRun) {
+        cur.sessionStore.emitSurfaceSync();
+      }
+
       if (resumePersistFailed && !isIncognitoRun) {
-        const retryEntry: ChatPersistTurnBundle = {
-          userMessage: mapped.userMessage,
+        const retryEntry: PersistTurnBundle = {
           assistantMessage: patchedAssistantMessage,
+          patchExistingAssistant: messageExistsInThread,
           executions: undoBundle.executions,
+          session: sessionSnapshot,
+          ...(mergedClarifications && mergedClarifications.length > 0
+            ? { clarifications: mergedClarifications }
+            : {}),
         };
         const existingIdx = rt.persistRetryQueue.findIndex(
           (item) => item.assistantMessage.id === patchedAssistantMessage.id,
@@ -1206,10 +1513,16 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
         } else {
           rt.persistRetryQueue.push(retryEntry);
         }
-        dispatch({ type: 'SET_PERSIST_WARNING', warning: true });
+        if (rt.mounted) {
+          dispatch({ type: 'SET_PERSIST_WARNING', warning: true });
+        }
       }
     } catch (error) {
-      if (executionHandle.cancelled || rt.generation !== generation || !rt.mounted) {
+      if (executionHandle.cancelled) {
+        syncPendingRunsAfterResumeCancel(targetSessionIdBase);
+        return;
+      }
+      if (rt.generation !== generation || !rt.mounted) {
         return;
       }
       executionHandle.settled = true;
@@ -1264,6 +1577,7 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
       const clearedAt = new Date().toISOString();
       if (!snap.state.incognito) {
         await aiChatRepository.markContextCleared(snap.chatSession.id, clearedAt);
+        cur.sessionStore.emitSurfaceSync();
       }
       cur.sessionStore.markContextExcluded(clearedAt);
       cur.onWriteFeedback(null);
@@ -1283,6 +1597,7 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
       return;
     }
     rt.clarificationSubmitting = true;
+    dispatch({ type: 'SET_CLARIFICATION_BUSY', busy: true });
     const cur = latestRef.current;
     const snap = cur.sessionStore.getSnapshot();
     const prevClarifications = snap.state.clarifications;
@@ -1307,6 +1622,9 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
       }
       cur.sessionStore.applyClarifications(nextStates);
       await cur.sessionStore.persistSessionPatch({ clarifications: nextStates });
+      if (!snap.state.incognito) {
+        cur.sessionStore.emitSurfaceSync();
+      }
 
       const matchedState = matched as AIClarificationState;
       const replyText = input.text?.trim()
@@ -1323,12 +1641,15 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
       });
     } finally {
       rt.clarificationSubmitting = false;
+      if (rt.mounted) {
+        dispatch({ type: 'SET_CLARIFICATION_BUSY', busy: false });
+      }
     }
   }, [sendMessage]);
 
   const handleSendComposerMessage = useCallback((
     rawText: string,
-    sendOpts?: { ignoreActiveQuickMode?: boolean },
+    sendOpts?: { ignoreActiveQuickMode?: boolean; preserveComposerDraft?: boolean },
   ) => {
     const cur = latestRef.current;
     const snap = cur.sessionStore.getSnapshot();
@@ -1348,15 +1669,16 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
     if (!ignoreMode) {
       cur.sessionStore.setActiveQuickMode(null);
     }
+    const fromComposer = sendOpts?.preserveComposerDraft !== true;
     void sendMessage(
       effectiveText,
       currentMode
         ? {
             quickMode: toChatMessageQuickMode(currentMode),
             hasUserSupplement,
-            fromComposer: true,
+            fromComposer,
           }
-        : { fromComposer: true },
+        : { fromComposer },
     );
   }, [sendMessage]);
 
@@ -1374,6 +1696,7 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
 
   return {
     chatBusy: state.chatBusy,
+    clarificationBusy: state.clarificationBusy,
     isBusy: () => runtimeRef.current.chatBusy,
     chatPersistWarning: state.chatPersistWarning,
     retryingPersist: state.retryingPersist,

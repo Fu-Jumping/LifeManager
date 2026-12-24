@@ -451,10 +451,30 @@ export const useAIChatController = (
     runState.buildCancelledMessages = () => {
       pump.clearTimer();
       const snapshot = pump.getSnapshot();
+      const stoppedAtIso = new Date().toISOString();
       const hasPartialText = snapshot.text.trim().length > 0;
-      const latestThinking = snapshot.thinking.trim();
+      const processBlocks: AIChatBlock[] = snapshot.blocks
+        .filter((block) => block.kind !== 'text')
+        .map((block): AIChatBlock => {
+          if (block.kind !== 'tool-call') {
+            return block;
+          }
+          return {
+            ...block,
+            toolCalls: block.toolCalls.map((call) => (
+              call.status === 'running'
+                ? {
+                    ...call,
+                    status: 'blocked' as const,
+                    finishedAt: call.finishedAt ?? stoppedAtIso,
+                    errorMessage: call.errorMessage || '已手动停止',
+                  }
+                : call
+            )),
+          };
+        });
       const assistantBlocks: AIChatBlock[] = [
-        ...(latestThinking ? [{ kind: 'thinking' as const, text: latestThinking }] : []),
+        ...processBlocks,
         ...(hasPartialText
           ? [
               { kind: 'text' as const, text: snapshot.text },

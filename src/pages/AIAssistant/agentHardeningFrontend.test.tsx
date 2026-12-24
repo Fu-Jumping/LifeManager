@@ -1,14 +1,37 @@
-import { describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import {
   pruneUnreachableProposalsAndExecutions,
   readFromChatCollections,
 } from '../../shared/ai/chatCollections';
 import { AgentPendingApprovalCard } from '../../components/AIAssistant/AgentPendingApprovalCard';
-import { createStreamDeltaPump } from '../../components/AIAssistant/streamDeltaPump';
+import {
+  createStreamDeltaPump,
+  THINKING_STREAM_CAP,
+} from '../../components/AIAssistant/streamDeltaPump';
 import { ChatMessageList } from '../../components/AIAssistant/ChatMessageList';
-import type { AIActionExecution, AIChatMessage } from '../../types/ai';
-import type { AgentPendingRunSummary } from '../../types/aiAgent';
+import { aiChatRepository } from '../../repositories/aiChatRepository';
+import {
+  AI_ASSISTANT_DRAFT_STORAGE_KEY,
+  readLocalAIAssistantDraft,
+} from '../../services/aiAssistantDraftStorage';
+import type {
+  AIAssistantDefaultToolState,
+  AIActionExecution,
+  AIChatMessage,
+  AIChatSession,
+  AIClarificationState,
+} from '../../types/ai';
+import type { AgentPendingRunSummary, AgentRunResult } from '../../types/aiAgent';
+import type { AIChatStreamEvent } from '../../types/aiStream';
+import { useAIAssistantInspectorContent } from './hooks/useAIAssistantInspectorContent';
+import {
+  AI_SURFACE_SYNC_EVENT,
+  useAIChatSessionStore,
+  type SessionStoreBridgeCallbacks,
+} from './stores/useAIChatSessionStore';
+import { useAgentApprovalAndUndo } from './stores/useAgentApprovalAndUndo';
+import { useAgentTurnRunner } from './stores/useAgentTurnRunner';
 
 describe('Frontend AI Workbench Hardening Regressions (Phase 4)', () => {
   it('preserves Agent executions on 200-message pruning and reads sessionId-owned executions', () => {
@@ -239,5 +262,1170 @@ describe('Frontend AI Workbench Hardening Regressions (Phase 4)', () => {
     await new Promise((resolve) => setTimeout(resolve, 180));
     expect(snapshots[snapshots.length - 1]?.text).toBe('这是平滑流式输出的一段完整中文回复内容。');
     pump.clearTimer();
+  });
+
+  it('truncates thinking text safely at THINKING_STREAM_CAP without splitting UTF-16 surrogate pairs (#70 #15)', () => {
+    const initialOverflow = `${'思'.repeat(THINKING_STREAM_CAP - 1)}🎉尾巴`;
+    const pumpFromInit = createStreamDeltaPump({
+      shouldIgnore: () => false,
+      onFlush: () => undefined,
+      initialThinking: initialOverflow,
+    });
+    const initThinking = pumpFromInit.getSnapshot().thinking;
+    expect(initThinking.length).toBe(THINKING_STREAM_CAP - 1);
+    expect(/[\uD800-\uDFFF]/.test(initThinking)).toBe(false);
+    pumpFromInit.clearTimer();
+
+    const pumpFromDelta = createStreamDeltaPump({
+      shouldIgnore: () => false,
+      onFlush: () => undefined,
+    });
+    pumpFromDelta.handleEvent({
+      runId: 'r-surrogate',
+      kind: 'reasoning-delta',
+      payload: '思'.repeat(THINKING_STREAM_CAP - 1),
+      at: 't1',
+      stepIndex: 0,
+    });
+    pumpFromDelta.handleEvent({
+      runId: 'r-surrogate',
+      kind: 'reasoning-delta',
+      payload: '🎉溢出',
+      at: 't2',
+      stepIndex: 0,
+    });
+    const deltaThinking = pumpFromDelta.getSnapshot().thinking;
+    expect(deltaThinking.length).toBe(THINKING_STREAM_CAP - 1);
+    expect(/[\uD800-\uDFFF]/.test(deltaThinking)).toBe(false);
+    pumpFromDelta.clearTimer();
+  });
+
+  it('adds overflowWrap anywhere and minWidth 0 on inspector history items and normalizes legacy candidates tab (#69 #16, #68 #19c)', () => {
+    const onSelectTab = vi.fn();
+    const longToken = `https://example.com/${'segment'.repeat(30)}`;
+    const { result } = renderHook(() => useAIAssistantInspectorContent({
+      busyExecutionIds: new Set<string>(),
+      persistedChatExecutions: [],
+      chatMessages: [],
+      chatExecutions: [
+        {
+          id: 'exec-long-url',
+          proposalId: 'prop-long',
+          sessionId: 'sess-1',
+          executedAt: '2026-12-24T10:00:00.000Z',
+          executor: 'auto',
+          commandName: 'note.create',
+          resultSummary: longToken,
+          undoAvailable: false,
+        },
+      ],
+      pendingAgentRunCount: 0,
+      chatInspectorOpen: false,
+      chatInspectorSelection: { tab: 'candidates' },
+      chatCloseInspector: vi.fn(),
+      handleInspectorTabSelect: onSelectTab,
+      onUndoExecution: vi.fn(async () => undefined),
+    }));
+
+    const { container } = render(<div>{result.current.historyInspectorContent}</div>);
+    const labelSpan = container.querySelector('.aiwb-ds-text') as HTMLElement | null;
+    expect(labelSpan).not.toBeNull();
+    expect(labelSpan?.style.overflowWrap).toBe('anywhere');
+    expect(labelSpan?.style.minWidth).toBe('0px');
+
+    act(() => {
+      result.current.handleToggleWorkbench();
+    });
+    expect(onSelectTab).toHaveBeenCalledWith('actions');
+  });
+});
+
+describe('Store Lifecycle, Incognito, Approval, Undo & Turn Runner Hardening Regressions', () => {
+  const NOW = '2026-12-24T10:00:00.000Z';
+  const DEFAULT_TOOLS: AIAssistantDefaultToolState = {
+    localRecords: true,
+    webSearch: false,
+    knowledgeBase: false,
+    mcp: false,
+  };
+
+  const makeSession = (id: string, overrides?: Partial<AIChatSession>): AIChatSession => ({
+    id,
+    title: `会话 ${id}`,
+    source: 'ai-assistant',
+    topicKey: 'source:ai-assistant',
+    activeDate: '2026-12-24',
+    runtimeSettings: {
+      mode: 'standard',
+      model: 'deepseek-chat',
+      modelSource: 'global',
+      providerPreset: 'deepseek',
+      reasoningEffort: 'default',
+      replyLength: 'detailed',
+    },
+    toolState: DEFAULT_TOOLS,
+    createdAt: NOW,
+    updatedAt: NOW,
+    archivedAt: null,
+    ...overrides,
+  });
+
+  const makeMessage = (
+    id: string,
+    sessionId: string,
+    role: 'user' | 'assistant',
+    text: string,
+  ): AIChatMessage => ({
+    id,
+    sessionId,
+    role,
+    createdAt: NOW,
+    text,
+    status: 'complete',
+    blocks: [{ kind: 'text', text }],
+  });
+
+  const makeExecution = (id: string, token: string): AIActionExecution => ({
+    id,
+    proposalId: `agent-call:${id}`,
+    sessionId: 'sess-1',
+    executedAt: NOW,
+    executor: 'auto',
+    commandName: 'task.create',
+    resultSummary: `执行 ${id}`,
+    undoAvailable: true,
+    undoPayload: {
+      kind: 'agent.undoToken',
+      undoToken: token,
+      toolName: 'task.create',
+    },
+  });
+
+  const makePendingRun = (
+    runId: string,
+    sessionId: string,
+    toolCallIds: string[],
+    assistantMessageId = 'msg-assist-1',
+  ): AgentPendingRunSummary => ({
+    runId,
+    sessionId,
+    assistantMessageId,
+    status: 'awaiting_approval',
+    createdAt: NOW,
+    updatedAt: NOW,
+    expiresAt: '2026-12-25T10:00:00.000Z',
+    pendingActions: toolCallIds.map((toolCallId) => ({
+      toolCallId,
+      toolName: 'task.create',
+      riskTier: 'tier_b',
+      label: `任务 ${toolCallId}`,
+      summary: `创建 ${toolCallId}`,
+      args: { title: `任务 ${toolCallId}` },
+      expectedVersions: [],
+      idempotencyKey: `idem-${toolCallId}`,
+    })),
+  });
+
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    window.localStorage.clear();
+    delete (window as typeof window & { electronAPI?: unknown }).electronAPI;
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    delete (window as typeof window & { electronAPI?: unknown }).electronAPI;
+  });
+
+  it('detects archived session in syncCurrentSurfaceSession and switches to fallback or fresh transient session (#68 #1 P0)', async () => {
+    const sessA = makeSession('sess-a');
+    const sessB = makeSession('sess-b', { updatedAt: '2026-12-24T09:00:00.000Z' });
+    const msgA = makeMessage('m-a', 'sess-a', 'assistant', 'A 回复');
+    const msgB = makeMessage('m-b', 'sess-b', 'assistant', 'B 回复');
+
+    let activeSessions: AIChatSession[] = [sessA, sessB];
+    let allSessions: AIChatSession[] = [sessA, sessB];
+    vi.spyOn(aiChatRepository, 'readActiveSessions').mockImplementation(async () => activeSessions);
+    vi.spyOn(aiChatRepository, 'readSessions').mockImplementation(async () => allSessions);
+    vi.spyOn(aiChatRepository, 'readMessages').mockImplementation(async (sid) =>
+      (sid === 'sess-a' ? [msgA] : sid === 'sess-b' ? [msgB] : []));
+    vi.spyOn(aiChatRepository, 'readExecutions').mockResolvedValue([]);
+    vi.spyOn(aiChatRepository, 'readAllExecutions').mockResolvedValue([]);
+
+    const resetTransientState = vi.fn();
+    const callbacksRef: { current: SessionStoreBridgeCallbacks | null } = {
+      current: {
+        isTurnBusy: () => false,
+        setPendingRuns: vi.fn(),
+        resetTransientState,
+        cleanupIncognitoPendingRuns: vi.fn(),
+      },
+    };
+
+    const { result, rerender } = renderHook(
+      (props: { isSurfaceActive: boolean }) => useAIChatSessionStore({
+        settingsLoaded: true,
+        surfaceMode: 'drawer',
+        isSurfaceActive: props.isSurfaceActive,
+        entryContext: null,
+        providerPreset: 'deepseek',
+        normalizedModel: 'deepseek-chat',
+        streamingEnabled: false,
+        defaultReplyLength: 'detailed',
+        dayStartHour: 0,
+        logicalToday: '2026-12-24',
+        bridgeCallbacksRef: callbacksRef,
+      }),
+      { initialProps: { isSurfaceActive: true } },
+    );
+
+    await waitFor(() => {
+      expect(result.current.activeSession?.id).toBe('sess-a');
+      expect(result.current.messages).toHaveLength(1);
+    });
+
+    // 关闭 Drawer，在 Workbench 删除 sess-a，再重新打开 Drawer -> 应切换到 sess-b，绝不保留 sess-a
+    rerender({ isSurfaceActive: false });
+    activeSessions = [sessB];
+    allSessions = [{ ...sessA, archivedAt: '2026-12-24T11:00:00.000Z' }, sessB];
+    rerender({ isSurfaceActive: true });
+
+    await waitFor(() => {
+      expect(result.current.activeSession?.id).toBe('sess-b');
+      expect(result.current.messages[0]?.id).toBe('m-b');
+    });
+    expect(resetTransientState).toHaveBeenCalled();
+
+    // 删除最后一条会话 sess-b 后重新打开 Drawer -> 应切到全新的临时会话 ID，绝不复活 sess-b
+    rerender({ isSurfaceActive: false });
+    activeSessions = [];
+    allSessions = [
+      { ...sessA, archivedAt: '2026-12-24T11:00:00.000Z' },
+      { ...sessB, archivedAt: '2026-12-24T11:05:00.000Z' },
+    ];
+    rerender({ isSurfaceActive: true });
+
+    await waitFor(() => {
+      expect(result.current.activeSession?.id).not.toBe('sess-b');
+      expect(result.current.activeSession?.id).not.toBe('sess-a');
+      expect(result.current.messages).toHaveLength(0);
+    });
+  });
+
+  it('cleanly exits incognito on persisted session select, resets incognito on new conversation, and allows pinning persisted sessions (#68 #2, #19a)', async () => {
+    const sess1 = makeSession('sess-1');
+    const sess2 = makeSession('sess-2', { updatedAt: '2026-12-24T08:00:00.000Z' });
+    const msg1 = makeMessage('m-1', 'sess-1', 'assistant', '会话1回复');
+    const msg2 = makeMessage('m-2', 'sess-2', 'assistant', '会话2回复');
+
+    vi.spyOn(aiChatRepository, 'readActiveSessions').mockResolvedValue([sess1, sess2]);
+    vi.spyOn(aiChatRepository, 'readMessages').mockImplementation(async (sid) =>
+      (sid === 'sess-1' ? [msg1] : sid === 'sess-2' ? [msg2] : []));
+    vi.spyOn(aiChatRepository, 'readExecutions').mockResolvedValue([]);
+    vi.spyOn(aiChatRepository, 'readAllExecutions').mockResolvedValue([]);
+
+    let releasePin!: () => void;
+    const pinSpy = vi.spyOn(aiChatRepository, 'setSessionPinned').mockImplementation(
+      async (sid, pinned, pinnedAt) => {
+        await new Promise<void>((resolve) => {
+          releasePin = resolve;
+        });
+        return [sess1, { ...sess2, pinned, pinnedAt: pinnedAt ?? null }];
+      },
+    );
+
+    const cleanupIncognitoPendingRuns = vi.fn();
+    const callbacksRef: { current: SessionStoreBridgeCallbacks | null } = {
+      current: {
+        isTurnBusy: () => false,
+        setPendingRuns: vi.fn(),
+        resetTransientState: vi.fn(),
+        cleanupIncognitoPendingRuns,
+      },
+    };
+
+    const { result } = renderHook(() => useAIChatSessionStore({
+      settingsLoaded: true,
+      surfaceMode: 'workbench',
+      isSurfaceActive: true,
+      entryContext: null,
+      providerPreset: 'deepseek',
+      normalizedModel: 'deepseek-chat',
+      streamingEnabled: false,
+      defaultReplyLength: 'detailed',
+      dayStartHour: 0,
+      logicalToday: '2026-12-24',
+      bridgeCallbacksRef: callbacksRef,
+    }));
+
+    await waitFor(() => {
+      expect(result.current.activeSession?.id).toBe('sess-1');
+    });
+
+    // 进入无痕（原会话有消息，因此 incognitoPinStreamLayout 置 true）
+    act(() => {
+      result.current.handleToggleIncognito();
+    });
+    expect(result.current.incognito).toBe(true);
+    expect(result.current.incognitoPinStreamLayout).toBe(true);
+    const firstIncognitoId = result.current.activeSession?.id ?? '';
+    expect(firstIncognitoId.startsWith('incognito:')).toBe(true);
+
+    // 无痕态点击「新对话」：清理无痕待审批单、复位 incognitoPinStreamLayout 并生成新 incognito: ID
+    act(() => {
+      result.current.handleNewConversation();
+    });
+    expect(cleanupIncognitoPendingRuns).toHaveBeenCalledTimes(1);
+    expect(result.current.incognito).toBe(true);
+    expect(result.current.incognitoPinStreamLayout).toBe(false);
+    expect(result.current.activeSession?.id.startsWith('incognito:')).toBe(true);
+    expect(result.current.activeSession?.id).not.toBe(firstIncognitoId);
+
+    // 无痕态允许置顶持久化会话且拒绝并发重复点击，同时拒绝置顶 incognito: 会话
+    await act(async () => {
+      await result.current.handleTogglePinConversation(result.current.activeSession!.id);
+    });
+    expect(pinSpy).not.toHaveBeenCalled();
+
+    let p1!: Promise<void>;
+    let p2!: Promise<void>;
+    act(() => {
+      p1 = result.current.handleTogglePinConversation('sess-2');
+      p2 = result.current.handleTogglePinConversation('sess-2');
+    });
+    expect(pinSpy).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      releasePin();
+      await Promise.all([p1, p2]);
+    });
+
+    // 无痕态点击持久化会话：自动清理无痕待审批单并退出无痕再加载该会话
+    let selected = false;
+    await act(async () => {
+      selected = await result.current.handleSelectConversation(sess2);
+    });
+    expect(selected).toBe(true);
+    expect(cleanupIncognitoPendingRuns).toHaveBeenCalledTimes(2);
+    expect(result.current.incognito).toBe(false);
+    expect(result.current.incognitoPinStreamLayout).toBe(false);
+    expect(result.current.activeSession?.id).toBe('sess-2');
+    expect(result.current.messages[0]?.id).toBe('m-2');
+  });
+
+  it('hydrates runtimeSettings/toolState on sync, clears localStorage draft on empty/switch/delete, normalizes legacy candidates tab, and falls back on delete read failure (#68 #13, #14, #19b, #19c)', async () => {
+    window.localStorage.setItem(
+      AI_ASSISTANT_DRAFT_STORAGE_KEY,
+      JSON.stringify({
+        version: 2,
+        scopes: {
+          'source:ai-assistant': {
+            savedAt: NOW,
+            input: '旧草稿',
+            chatComposerText: '旧草稿',
+            followUpInput: '',
+            clarificationThread: { baseInput: '', followUps: [] },
+            clarificationSelections: {},
+            parseResult: null,
+            chatInspectorOpen: true,
+            chatInspectorSelection: { tab: 'candidates' },
+          },
+        },
+      }),
+    );
+
+    const sess1 = makeSession('sess-1');
+    const sess2 = makeSession('sess-2', { updatedAt: '2026-12-24T08:00:00.000Z' });
+    let activeSessions = [sess1, sess2];
+    let failSess2Read = false;
+
+    vi.spyOn(aiChatRepository, 'readActiveSessions').mockImplementation(async () => activeSessions);
+    vi.spyOn(aiChatRepository, 'readSessions').mockImplementation(async () => activeSessions);
+    vi.spyOn(aiChatRepository, 'readMessages').mockImplementation(async (sid) => {
+      if (sid === 'sess-2' && failSess2Read) {
+        throw new Error('disk read failed');
+      }
+      return [makeMessage(`m-${sid}`, sid, 'assistant', `回复 ${sid}`)];
+    });
+    vi.spyOn(aiChatRepository, 'readExecutions').mockResolvedValue([]);
+    vi.spyOn(aiChatRepository, 'readAllExecutions').mockResolvedValue([]);
+    vi.spyOn(aiChatRepository, 'archiveSession').mockImplementation(async (sid) => {
+      activeSessions = activeSessions.filter((s) => s.id !== sid);
+      return activeSessions;
+    });
+
+    const { result } = renderHook(() => useAIChatSessionStore({
+      settingsLoaded: true,
+      surfaceMode: 'workbench',
+      isSurfaceActive: true,
+      entryContext: null,
+      providerPreset: 'deepseek',
+      normalizedModel: 'deepseek-chat',
+      streamingEnabled: false,
+      defaultReplyLength: 'detailed',
+      dayStartHour: 0,
+      logicalToday: '2026-12-24',
+    }));
+
+    // #19c: legacy 'candidates' tab normalized to 'actions' at draft hydration
+    expect(result.current.inspectorSelection).toEqual({ tab: 'actions' });
+    expect(result.current.composerText).toBe('旧草稿');
+
+    await waitFor(() => {
+      expect(result.current.activeSession?.id).toBe('sess-1');
+    });
+
+    // #14: emptying composerText clears localStorage draft
+    act(() => {
+      result.current.setComposerText('');
+    });
+    expect(readLocalAIAssistantDraft('source:ai-assistant')).toBeNull();
+
+    // #13: syncCurrentSurfaceSession hydrates updated model/reasoning/replyLength/toolState
+    activeSessions = [
+      makeSession('sess-1', {
+        runtimeSettings: {
+          mode: 'standard',
+          model: 'deepseek-reasoner',
+          modelSource: 'session-override',
+          providerPreset: 'deepseek',
+          reasoningEffort: 'high',
+          replyLength: 'concise',
+        },
+        toolState: { ...DEFAULT_TOOLS, webSearch: true },
+      }),
+      sess2,
+    ];
+    await act(async () => {
+      await result.current.syncCurrentSurfaceSession();
+    });
+    expect(result.current.activeChatModel).toBe('deepseek-reasoner');
+    expect(result.current.chatReasoningEffort).toBe('high');
+    expect(result.current.chatReplyLength).toBe('concise');
+    expect(result.current.chatToolState.webSearch).toBe(true);
+
+    // #14 + #19b: delete active session when reading nextSessions[0] fails -> falls back to fresh transient session and clears draft
+    act(() => {
+      result.current.setComposerText('删除前草稿');
+    });
+    expect(readLocalAIAssistantDraft('source:ai-assistant')?.chatComposerText).toBe('删除前草稿');
+    failSess2Read = true;
+    await act(async () => {
+      await result.current.handleDeleteConversation('sess-1');
+    });
+    expect(result.current.activeSession?.id).not.toBe('sess-1');
+    expect(result.current.activeSession?.id).not.toBe('sess-2');
+    expect(result.current.messages).toHaveLength(0);
+    expect(readLocalAIAssistantDraft('source:ai-assistant')).toBeNull();
+  });
+
+  it('discards stale refreshPendingAgentRun responses across session switch and selects newly appearing toolCallIds (#68 #9 P1)', async () => {
+    let resolveRefresh!: (res: { ok: boolean; runId: string; status: string; pendingRun?: AgentPendingRunSummary }) => void;
+    const refreshMock = vi.fn(
+      () => new Promise<{ ok: boolean; runId: string; status: string; pendingRun?: AgentPendingRunSummary }>((resolve) => {
+        resolveRefresh = resolve;
+      }),
+    );
+
+    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+      aiAgentRun: vi.fn(),
+      aiAgentListPending: vi.fn(async () => []),
+      aiAgentRefreshPending: refreshMock,
+    };
+
+    const { result, rerender } = renderHook(
+      (props: { activeSessionId: string; incognito: boolean }) => useAgentApprovalAndUndo({
+        activeSessionId: props.activeSessionId,
+        incognito: props.incognito,
+        isSurfaceActive: true,
+        findExecutionById: () => undefined,
+        onExecutionUndone: vi.fn(),
+        onWriteFeedback: vi.fn(),
+      }),
+      { initialProps: { activeSessionId: 'sess-a', incognito: false } },
+    );
+
+    // 1. 同一会话内：用户取消勾选 tc-2 后刷新，新出现的 tc-3 自动勾选，tc-2 保持未勾选
+    act(() => {
+      result.current.upsertPendingRun(makePendingRun('run-1', 'sess-a', ['tc-1', 'tc-2']));
+    });
+    act(() => {
+      result.current.handlePendingApprovalSelectionChange('run-1', ['tc-1']);
+    });
+    expect(result.current.pendingApprovalDraftsByRunId['run-1']?.selectedToolCallIds).toEqual(['tc-1']);
+
+    let refreshPromise!: Promise<void>;
+    act(() => {
+      refreshPromise = result.current.handleRefreshAgentConflict('run-1');
+    });
+    await act(async () => {
+      resolveRefresh({
+        ok: true,
+        runId: 'run-1',
+        status: 'awaiting_approval',
+        pendingRun: makePendingRun('run-1', 'sess-a', ['tc-1', 'tc-2', 'tc-3']),
+      });
+      await refreshPromise;
+    });
+    expect(result.current.pendingApprovalDraftsByRunId['run-1']?.selectedToolCallIds).toEqual(['tc-1', 'tc-3']);
+
+    // 2. 刷新请求在途时切换会话到 sess-b：旧会话的 resolve 结果必须被丢弃，绝不注入 sess-b
+    act(() => {
+      refreshPromise = result.current.handleRefreshAgentConflict('run-1');
+    });
+    rerender({ activeSessionId: 'sess-b', incognito: false });
+    act(() => {
+      result.current.resetTransientState();
+    });
+    await act(async () => {
+      resolveRefresh({
+        ok: true,
+        runId: 'run-1',
+        status: 'awaiting_approval',
+        pendingRun: makePendingRun('run-1', 'sess-a', ['tc-1']),
+      });
+      await refreshPromise;
+    });
+    expect(result.current.pendingRuns).toEqual([]);
+  });
+
+  it('serializes batch undo with synchronous lock and resumes remaining LIFO items after confirmForceUndo (#70 #4 P1)', async () => {
+    const executionsMap = new Map<string, AIActionExecution>([
+      ['e1', makeExecution('e1', 'tok-1')],
+      ['e2', makeExecution('e2', 'tok-2')],
+      ['e3', makeExecution('e3', 'tok-3')],
+    ]);
+
+    const undoCalls: Array<{ token: string; force?: boolean }> = [];
+    let releaseE3!: () => void;
+    const undoMock = vi.fn(async (input: { undoToken: string; force?: boolean }) => {
+      undoCalls.push({ token: input.undoToken, force: input.force });
+      if (input.undoToken === 'tok-3') {
+        await new Promise<void>((resolve) => {
+          releaseE3 = resolve;
+        });
+        return { ok: true, message: 'ok' };
+      }
+      if (input.undoToken === 'tok-2' && !input.force) {
+        return { ok: false, conflict: true, conflictMessage: '手动修改冲突' };
+      }
+      return { ok: true, message: 'ok' };
+    });
+
+    vi.spyOn(aiChatRepository, 'saveExecution').mockResolvedValue([]);
+    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+      aiAgentUndo: undoMock,
+    };
+
+    const { result } = renderHook(() => useAgentApprovalAndUndo({
+      activeSessionId: 'sess-1',
+      incognito: false,
+      isSurfaceActive: true,
+      findExecutionById: (id) => executionsMap.get(id),
+      isExecutionPersisted: () => true,
+      onExecutionUndone: (undone) => {
+        executionsMap.set(undone.id, undone);
+      },
+      onWriteFeedback: vi.fn(),
+    }));
+
+    // 快速双击全部撤销：第二下被 batchUndoInFlightRef 同步拦截，绝不会并行触发 tok-2
+    let p1!: Promise<void>;
+    let p2!: Promise<void>;
+    act(() => {
+      p1 = result.current.handleUndoMultipleExecutions(['e1', 'e2', 'e3']);
+      p2 = result.current.handleUndoMultipleExecutions(['e1', 'e2', 'e3']);
+    });
+    expect(undoCalls).toEqual([{ token: 'tok-3', force: undefined }]);
+
+    // 放行 tok-3 -> 进入 tok-2 命中冲突，remainingBatchIds 暂存 ['e1']
+    await act(async () => {
+      releaseE3();
+      await Promise.all([p1, p2]);
+    });
+    expect(result.current.pendingUndoConflict?.executionId).toBe('e2');
+    expect(result.current.pendingUndoConflict?.remainingBatchIds).toEqual(['e1']);
+
+    // 确认强制撤销 tok-2 -> 完成后自动续跑剩余 LIFO 项 tok-1
+    await act(async () => {
+      await result.current.confirmForceUndo();
+    });
+    expect(undoCalls).toEqual([
+      { token: 'tok-3', force: undefined },
+      { token: 'tok-2', force: undefined },
+      { token: 'tok-2', force: true },
+      { token: 'tok-1', force: undefined },
+    ]);
+    expect(result.current.pendingUndoConflict).toBeNull();
+    expect(executionsMap.get('e1')?.undoneAt).toBeTruthy();
+
+    // 取消强制撤销弹窗时必须清空 remainingBatchIds，不得继续撤销后续项
+    executionsMap.set('e4', makeExecution('e4', 'tok-4'));
+    executionsMap.set('e5', makeExecution('e5', 'tok-2'));
+    undoCalls.length = 0;
+    await act(async () => {
+      await result.current.handleUndoMultipleExecutions(['e4', 'e5']);
+    });
+    expect(result.current.pendingUndoConflict?.executionId).toBe('e5');
+    expect(result.current.pendingUndoConflict?.remainingBatchIds).toEqual(['e4']);
+    act(() => {
+      result.current.cancelForceUndo();
+    });
+    expect(result.current.pendingUndoConflict).toBeNull();
+    expect(executionsMap.get('e4')?.undoneAt).toBeUndefined();
+    expect(undoCalls).toEqual([{ token: 'tok-2', force: undefined }]);
+  });
+
+  it('persists non-incognito turn & emits sync after unmount, and cancels incognito turn on unmount (#70 #2 P0, #70 #8 P1)', async () => {
+    const sess = makeSession('sess-unmount');
+    vi.spyOn(aiChatRepository, 'readActiveSessions').mockResolvedValue([sess]);
+    vi.spyOn(aiChatRepository, 'readMessages').mockResolvedValue([]);
+    vi.spyOn(aiChatRepository, 'readExecutions').mockResolvedValue([]);
+    vi.spyOn(aiChatRepository, 'readAllExecutions').mockResolvedValue([]);
+    const appendSpy = vi.spyOn(aiChatRepository, 'appendMessage').mockResolvedValue([]);
+    const saveExecSpy = vi.spyOn(aiChatRepository, 'saveExecution').mockResolvedValue([]);
+    vi.spyOn(aiChatRepository, 'saveSession').mockResolvedValue([]);
+
+    let resolveRun!: (res: AgentRunResult) => void;
+    const cancelSpy = vi.fn(async () => true);
+    const syncEvents: Event[] = [];
+    const onSync = (e: Event) => syncEvents.push(e);
+    window.addEventListener(AI_SURFACE_SYNC_EVENT, onSync);
+
+    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+      aiAgentRun: vi.fn(
+        () => new Promise<AgentRunResult>((resolve) => {
+          resolveRun = resolve;
+        }),
+      ),
+      aiAgentListPending: vi.fn(async () => []),
+      aiCancelRun: cancelSpy,
+      aiStreamSubscribe: vi.fn(() => () => undefined),
+    };
+
+    const { result, unmount } = renderHook(() => {
+      const sessionStore = useAIChatSessionStore({
+        settingsLoaded: true,
+        surfaceMode: 'workbench',
+        isSurfaceActive: true,
+        entryContext: null,
+        providerPreset: 'deepseek',
+        normalizedModel: 'deepseek-chat',
+        streamingEnabled: true,
+        defaultReplyLength: 'detailed',
+        dayStartHour: 0,
+        logicalToday: '2026-12-24',
+      });
+      const approvalStore = useAgentApprovalAndUndo({
+        activeSessionId: sessionStore.chatSession.id,
+        incognito: sessionStore.incognito,
+        isSurfaceActive: true,
+        findExecutionById: () => undefined,
+        onExecutionUndone: sessionStore.upsertExecution,
+        onWriteFeedback: vi.fn(),
+      });
+      const turnRunner = useAgentTurnRunner({
+        sessionStore,
+        approvalStore,
+        settings: {
+          general: { theme: 'paper', weekStartsOn: 'monday', defaultPage: 'daily-summary' },
+          schedule: { dayStartHour: 0, startOfWeek: 1 },
+          interface: {},
+          diet: { dailyWaterGoal: 2000 },
+          ai: { providerPreset: 'deepseek', baseUrl: 'https://api.deepseek.com', model: 'deepseek-chat', enableStreaming: true },
+        } as never,
+        secretStatus: { hasKey: true, secretVersion: 1, available: true } as never,
+        providerPresetId: 'deepseek',
+        normalizedBaseUrl: 'https://api.deepseek.com',
+        streamingEnabled: true,
+        onWriteFeedback: vi.fn(),
+      });
+      return { sessionStore, approvalStore, turnRunner };
+    });
+
+    await waitFor(() => {
+      expect(result.current.sessionStore.activeSession?.id).toBe('sess-unmount');
+    });
+
+    let sendPromise!: Promise<void>;
+    act(() => {
+      sendPromise = result.current.turnRunner.sendMessage('后台落盘测试');
+    });
+    // 卸载组件后再返回 IPC 结果：非无痕回合仍必须完整落库并广播 AI_SURFACE_SYNC_EVENT
+    unmount();
+    expect(cancelSpy).not.toHaveBeenCalled();
+
+    await act(async () => {
+      resolveRun({
+        ok: true,
+        status: 'completed',
+        runId: 'run-unmount',
+        sessionId: 'sess-unmount',
+        assistantMessageId: 'msg-unmount',
+        route: 'agent_loop',
+        emotionLevel: 'neutral',
+        circadianWindow: 'morning',
+        replyText: '卸载后仍完整落盘',
+        toolTrace: [
+          {
+            toolCallId: 'tc-u1',
+            toolName: 'water.setAmount',
+            step: 0,
+            riskTier: 'tier_a',
+            status: 'succeeded',
+            resultSummary: '已记录饮水 300ml',
+            undoToken: 'tok-unmount-1',
+            durationMs: 5,
+          },
+        ],
+        usageSummary: { promptTokens: 5, completionTokens: 5, cachedInputTokens: 0, steps: 1, durationMs: 5 },
+        error: null,
+      });
+      await sendPromise;
+    });
+
+    expect(saveExecSpy).toHaveBeenCalledWith(expect.objectContaining({
+      id: 'agent-exec:tc-u1',
+      sessionId: 'sess-unmount',
+    }));
+    expect(appendSpy).toHaveBeenCalledWith(expect.objectContaining({
+      role: 'assistant',
+      text: '卸载后仍完整落盘',
+    }));
+    expect(syncEvents.length).toBeGreaterThan(0);
+
+    // 无痕回合卸载时必须调用 aiCancelRun
+    const { result: incogResult, unmount: unmountIncog } = renderHook(() => {
+      const sessionStore = useAIChatSessionStore({
+        settingsLoaded: true,
+        surfaceMode: 'workbench',
+        isSurfaceActive: true,
+        entryContext: null,
+        providerPreset: 'deepseek',
+        normalizedModel: 'deepseek-chat',
+        streamingEnabled: true,
+        defaultReplyLength: 'detailed',
+        dayStartHour: 0,
+        logicalToday: '2026-12-24',
+      });
+      const approvalStore = useAgentApprovalAndUndo({
+        activeSessionId: sessionStore.chatSession.id,
+        incognito: sessionStore.incognito,
+        isSurfaceActive: true,
+        findExecutionById: () => undefined,
+        onExecutionUndone: sessionStore.upsertExecution,
+        onWriteFeedback: vi.fn(),
+      });
+      const turnRunner = useAgentTurnRunner({
+        sessionStore,
+        approvalStore,
+        settings: {
+          general: { theme: 'paper', weekStartsOn: 'monday', defaultPage: 'daily-summary' },
+          schedule: { dayStartHour: 0, startOfWeek: 1 },
+          interface: {},
+          diet: { dailyWaterGoal: 2000 },
+          ai: { providerPreset: 'deepseek', baseUrl: 'https://api.deepseek.com', model: 'deepseek-chat', enableStreaming: true },
+        } as never,
+        secretStatus: { hasKey: true, secretVersion: 1, available: true } as never,
+        providerPresetId: 'deepseek',
+        normalizedBaseUrl: 'https://api.deepseek.com',
+        streamingEnabled: true,
+        onWriteFeedback: vi.fn(),
+      });
+      return { sessionStore, turnRunner };
+    });
+
+    act(() => {
+      incogResult.current.sessionStore.handleToggleIncognito();
+    });
+    act(() => {
+      void incogResult.current.turnRunner.sendMessage('无痕卸载取消');
+    });
+    unmountIncog();
+    expect(cancelSpy).toHaveBeenCalledTimes(1);
+
+    window.removeEventListener(AI_SURFACE_SYNC_EVENT, onSync);
+  });
+
+  it('marks running tools blocked on cancel, persists late committed mutations, rejects zombie awaiting_approval, preserves draft on save-to-note, exposes clarificationBusy, avoids ghost user on resume retry, and keeps card on preflight error (#70 #3/#5/#6/#7/#8/#13, #68 #11)', async () => {
+    const sess = makeSession('sess-runner');
+    vi.spyOn(aiChatRepository, 'readActiveSessions').mockResolvedValue([sess]);
+    vi.spyOn(aiChatRepository, 'readMessages').mockResolvedValue([]);
+    vi.spyOn(aiChatRepository, 'readExecutions').mockResolvedValue([]);
+    vi.spyOn(aiChatRepository, 'readAllExecutions').mockResolvedValue([]);
+    const appendSpy = vi.spyOn(aiChatRepository, 'appendMessage').mockResolvedValue([]);
+    const patchSpy = vi.spyOn(aiChatRepository, 'patchMessage').mockResolvedValue([]);
+    const saveExecSpy = vi.spyOn(aiChatRepository, 'saveExecution').mockResolvedValue([]);
+    const markClearedSpy = vi.spyOn(aiChatRepository, 'markContextCleared').mockResolvedValue({
+      sessions: [sess],
+      messages: [],
+    });
+
+    let releaseClarifyPersist: (() => void) | null = null;
+    vi.spyOn(aiChatRepository, 'saveSession').mockImplementation(async (s) => {
+      if (releaseClarifyPersist) {
+        await new Promise<void>((resolve) => {
+          const prev = releaseClarifyPersist!;
+          releaseClarifyPersist = () => {
+            prev();
+            resolve();
+          };
+        });
+      }
+      return [s];
+    });
+
+    const subscribers = new Map<string, (event: AIChatStreamEvent) => void>();
+    const rejectSpy = vi.fn(async (input: { runId: string }) => ({
+      ok: true,
+      runId: input.runId,
+      status: 'rejected',
+      message: 'ok',
+    }));
+    const listPendingSpy = vi.fn(async () => [] as AgentPendingRunSummary[]);
+    let resolveRun!: (res: AgentRunResult) => void;
+    let resumeImpl: () => Promise<AgentRunResult> = async () => ({
+      ok: false,
+      status: 'error',
+      runId: 'run-preflight',
+      sessionId: 'sess-runner',
+      assistantMessageId: 'msg-pre',
+      route: 'agent_loop',
+      emotionLevel: 'neutral',
+      circadianWindow: 'morning',
+      replyText: '',
+      toolTrace: [],
+      usageSummary: { promptTokens: 0, completionTokens: 0, cachedInputTokens: 0, steps: 0, durationMs: 0 },
+      error: { code: 'missing-api-key', message: '缺少 API Key', retryable: false },
+    });
+
+    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+      aiAgentRun: vi.fn(
+        () => new Promise<AgentRunResult>((resolve) => {
+          resolveRun = resolve;
+        }),
+      ),
+      aiAgentResume: vi.fn(() => resumeImpl()),
+      aiAgentReject: rejectSpy,
+      aiAgentListPending: listPendingSpy,
+      aiCancelRun: vi.fn(async () => true),
+      aiStreamSubscribe: vi.fn((runId: string, cb: (event: AIChatStreamEvent) => void) => {
+        subscribers.set(runId, cb);
+        return () => subscribers.delete(runId);
+      }),
+    };
+
+    const syncEvents: Event[] = [];
+    const onSync = (e: Event) => syncEvents.push(e);
+    window.addEventListener(AI_SURFACE_SYNC_EVENT, onSync);
+
+    const { result } = renderHook(() => {
+      const sessionStore = useAIChatSessionStore({
+        settingsLoaded: true,
+        surfaceMode: 'workbench',
+        isSurfaceActive: true,
+        entryContext: null,
+        providerPreset: 'deepseek',
+        normalizedModel: 'deepseek-chat',
+        streamingEnabled: true,
+        defaultReplyLength: 'detailed',
+        dayStartHour: 0,
+        logicalToday: '2026-12-24',
+      });
+      const approvalStore = useAgentApprovalAndUndo({
+        activeSessionId: sessionStore.chatSession.id,
+        incognito: sessionStore.incognito,
+        isSurfaceActive: true,
+        findExecutionById: () => undefined,
+        onExecutionUndone: sessionStore.upsertExecution,
+        onWriteFeedback: vi.fn(),
+      });
+      const turnRunner = useAgentTurnRunner({
+        sessionStore,
+        approvalStore,
+        settings: {
+          general: { theme: 'paper', weekStartsOn: 'monday', defaultPage: 'daily-summary' },
+          schedule: { dayStartHour: 0, startOfWeek: 1 },
+          interface: {},
+          diet: { dailyWaterGoal: 2000 },
+          ai: { providerPreset: 'deepseek', baseUrl: 'https://api.deepseek.com', model: 'deepseek-chat', enableStreaming: true },
+        } as never,
+        secretStatus: { hasKey: true, secretVersion: 1, available: true } as never,
+        providerPresetId: 'deepseek',
+        normalizedBaseUrl: 'https://api.deepseek.com',
+        streamingEnabled: true,
+        onWriteFeedback: vi.fn(),
+      });
+      return { sessionStore, approvalStore, turnRunner };
+    });
+
+    await waitFor(() => {
+      expect(result.current.sessionStore.activeSession?.id).toBe('sess-runner');
+    });
+
+    // 1. (#70 #5) preserveComposerDraft: true 保留未发送草稿与 localStorage
+    act(() => {
+      result.current.sessionStore.setComposerText('正在写的珍贵草稿');
+    });
+    expect(readLocalAIAssistantDraft('source:ai-assistant')?.chatComposerText).toBe('正在写的珍贵草稿');
+
+    act(() => {
+      result.current.turnRunner.handleSendComposerMessage('存入笔记测试', {
+        ignoreActiveQuickMode: true,
+        preserveComposerDraft: true,
+      });
+    });
+    expect(result.current.sessionStore.composerText).toBe('正在写的珍贵草稿');
+    expect(readLocalAIAssistantDraft('source:ai-assistant')?.chatComposerText).toBe('正在写的珍贵草稿');
+
+    // 2. (#70 #3) 运行中工具调用手动取消 -> running 转 blocked，晚到 settlement 仍保存已提交写入并 reject 僵尸 awaiting_approval
+    const activeRunId = Array.from(subscribers.keys())[0]!;
+    act(() => {
+      subscribers.get(activeRunId)?.({
+        runId: activeRunId,
+        kind: 'tool-call-start',
+        payload: JSON.stringify({ toolCallId: 'tc-live-run', toolName: 'tasks.create' }),
+        at: NOW,
+        stepIndex: 0,
+      });
+    });
+    act(() => {
+      result.current.turnRunner.cancelActiveRun();
+    });
+
+    const cancelledAssistant = result.current.sessionStore.messages.find((m) => m.role === 'assistant');
+    const toolBlock = cancelledAssistant?.blocks.find((b) => b.kind === 'tool-call');
+    expect(toolBlock && toolBlock.kind === 'tool-call' ? toolBlock.toolCalls[0] : null).toMatchObject({
+      id: 'tc-live-run',
+      status: 'blocked',
+      errorMessage: '已手动停止',
+    });
+
+    await act(async () => {
+      resolveRun({
+        ok: true,
+        status: 'awaiting_approval',
+        runId: activeRunId,
+        sessionId: 'sess-runner',
+        assistantMessageId: cancelledAssistant!.id,
+        route: 'agent_loop',
+        emotionLevel: 'neutral',
+        circadianWindow: 'morning',
+        replyText: '晚到审批',
+        pendingActions: makePendingRun(activeRunId, 'sess-runner', ['tc-zombie']).pendingActions,
+        toolTrace: [
+          {
+            toolCallId: 'tc-committed',
+            toolName: 'water.setAmount',
+            step: 0,
+            riskTier: 'tier_a',
+            status: 'succeeded',
+            resultSummary: '已记录饮水 200ml',
+            undoToken: 'tok-late-commit',
+            durationMs: 4,
+          },
+        ],
+        usageSummary: { promptTokens: 5, completionTokens: 5, cachedInputTokens: 0, steps: 1, durationMs: 5 },
+        error: null,
+      });
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(saveExecSpy).toHaveBeenCalledWith(expect.objectContaining({
+        id: 'agent-exec:tc-committed',
+      }));
+      expect(rejectSpy).toHaveBeenCalledWith({ runId: activeRunId });
+    });
+
+    // 3. (#70 #13 & #70 #6 & #70 #7) preflight 报错保留审批卡；流式恢复保留审批前过程块且不泄漏旧 text；resume 落盘失败重试不插入空白 userMessage
+    const preMsg: AIChatMessage = {
+      id: 'msg-pre',
+      sessionId: 'sess-runner',
+      role: 'assistant',
+      createdAt: NOW,
+      text: '审批前过渡文案',
+      status: 'complete',
+      blocks: [
+        { kind: 'thinking', text: '审批前思考', step: 0 },
+        {
+          kind: 'tool-call',
+          step: 0,
+          toolCalls: [{ id: 'tc-read-0', toolName: 'tasks.list', status: 'succeeded', startedAt: NOW, step: 0 }],
+        },
+        { kind: 'text', text: '审批前过渡文案' },
+      ],
+    };
+    act(() => {
+      result.current.sessionStore.updateMessages(() => [preMsg]);
+      result.current.approvalStore.upsertPendingRun(makePendingRun('run-preflight', 'sess-runner', ['tc-b1'], 'msg-pre'));
+    });
+
+    await act(async () => {
+      await result.current.turnRunner.handleApproveAgentRun({
+        runId: 'run-preflight',
+        approvedToolCallIds: ['tc-b1'],
+        modifiedArgsByToolCallId: {},
+      });
+    });
+    // missing-api-key 必须保留审批卡
+    expect(result.current.approvalStore.pendingRuns.map((r) => r.runId)).toEqual(['run-preflight']);
+
+    // 现在让 resume 流式发射 status（此时 streamSnapshot.text 为空）后失败 patchMessage 触发重试保存
+    let releaseResume!: () => void;
+    resumeImpl = async () => {
+      subscribers.get('run-preflight')?.({
+        runId: 'run-preflight',
+        kind: 'status',
+        payload: '正在继续整理…',
+        at: NOW,
+        stepIndex: 1,
+      });
+      await new Promise<void>((resolve) => {
+        releaseResume = resolve;
+      });
+      return {
+        ok: true,
+        status: 'completed',
+        runId: 'run-preflight',
+        sessionId: 'sess-runner',
+        assistantMessageId: 'msg-pre',
+        route: 'agent_loop',
+        emotionLevel: 'neutral',
+        circadianWindow: 'morning',
+        replyText: '审批执行完成',
+        toolTrace: [],
+        usageSummary: { promptTokens: 5, completionTokens: 5, cachedInputTokens: 0, steps: 2, durationMs: 8 },
+        error: null,
+      };
+    };
+    patchSpy.mockRejectedValueOnce(new Error('transient sqlite busy'));
+
+    let approvePromise!: Promise<void>;
+    act(() => {
+      approvePromise = result.current.turnRunner.handleApproveAgentRun({
+        runId: 'run-preflight',
+        approvedToolCallIds: ['tc-b1'],
+        modifiedArgsByToolCallId: {},
+      });
+    });
+
+    // 恢复流式期间：保留审批前 thinking/tool-call 块，且 message.text 为 ''（不泄漏 '审批前过渡文案'）
+    await waitFor(() => {
+      const streamingMsg = result.current.sessionStore.messages.find((m) => m.id === 'msg-pre');
+      expect(streamingMsg?.status).toBe('streaming');
+      expect(streamingMsg?.text).toBe('');
+      expect(streamingMsg?.blocks.some((b) => b.kind === 'thinking' && b.text === '审批前思考')).toBe(true);
+      expect(streamingMsg?.blocks.some((b) => b.kind === 'tool-call')).toBe(true);
+    });
+
+    await act(async () => {
+      releaseResume();
+      await approvePromise;
+    });
+    expect(result.current.turnRunner.chatPersistWarning).toBe(true);
+
+    // 点击重试保存：只 patch 现有 assistant 消息，绝不 append 空白 'resumed-user' 气泡
+    appendSpy.mockClear();
+    patchSpy.mockResolvedValue([]);
+    await act(async () => {
+      await result.current.turnRunner.retryChatPersist();
+    });
+    expect(appendSpy).not.toHaveBeenCalled();
+    expect(patchSpy).toHaveBeenCalledWith('msg-pre', expect.objectContaining({ text: '审批执行完成' }));
+    expect(result.current.turnRunner.chatPersistWarning).toBe(false);
+
+    // 4. (#68 #11) clarificationBusy 在持久化等待期立即为 true，结束后复位为 false
+    const clarifyState: AIClarificationState = {
+      id: 'clar-1',
+      kind: 'target-choice',
+      question: {
+        id: 'q-1',
+        question: '选哪个时段？',
+        selectionMode: 'single',
+        options: [{ id: 'opt-1', label: '上午', contextAppend: '上午' }],
+      },
+      relatedProposalIds: [],
+      relatedCandidatePaths: [],
+      status: 'pending',
+    };
+    act(() => {
+      result.current.sessionStore.applyClarifications([clarifyState]);
+    });
+    releaseClarifyPersist = () => undefined;
+    let answerPromise!: Promise<void>;
+    act(() => {
+      answerPromise = result.current.turnRunner.handleAnswerClarification({
+        questionId: 'q-1',
+        optionId: 'opt-1',
+      });
+    });
+    expect(result.current.turnRunner.clarificationBusy).toBe(true);
+    await act(async () => {
+      releaseClarifyPersist?.();
+      releaseClarifyPersist = null;
+      await answerPromise;
+    });
+    expect(result.current.turnRunner.clarificationBusy).toBe(false);
+
+    // 结束澄清触发的 sendMessage
+    act(() => {
+      result.current.turnRunner.cancelActiveRun();
+    });
+
+    // 5. (#70 #8) handleClearContext 落库后广播 AI_SURFACE_SYNC_EVENT
+    const syncCountBeforeClear = syncEvents.length;
+    await act(async () => {
+      await result.current.turnRunner.handleClearContext();
+    });
+    expect(markClearedSpy).toHaveBeenCalledTimes(1);
+    expect(syncEvents.length).toBeGreaterThan(syncCountBeforeClear);
+
+    // 6. (#70 #7) resume 取消后切入无痕，settlement 同步回来的旧会话 pendingRuns 不得注入无痕态
+    let releaseCancelledResume!: () => void;
+    const rolledBackRun = makePendingRun('run-cancel-sync', 'sess-runner', ['tc-rb'], 'msg-pre');
+    listPendingSpy.mockResolvedValue([rolledBackRun]);
+    resumeImpl = async () => {
+      await new Promise<void>((resolve) => {
+        releaseCancelledResume = resolve;
+      });
+      return {
+        ok: false,
+        status: 'cancelled',
+        runId: 'run-cancel-sync',
+        sessionId: 'sess-runner',
+        assistantMessageId: 'msg-pre',
+        route: 'agent_loop',
+        emotionLevel: 'neutral',
+        circadianWindow: 'morning',
+        replyText: '',
+        toolTrace: [],
+        usageSummary: { promptTokens: 1, completionTokens: 1, cachedInputTokens: 0, steps: 1, durationMs: 2 },
+        error: { code: 'cancelled', message: 'cancelled', retryable: false },
+      };
+    };
+    act(() => {
+      result.current.approvalStore.upsertPendingRun(rolledBackRun);
+    });
+    let cancelledResumePromise!: Promise<void>;
+    act(() => {
+      cancelledResumePromise = result.current.turnRunner.handleApproveAgentRun({
+        runId: 'run-cancel-sync',
+        approvedToolCallIds: ['tc-rb'],
+        modifiedArgsByToolCallId: {},
+      });
+    });
+    act(() => {
+      result.current.turnRunner.cancelActiveRun();
+      result.current.approvalStore.resetTransientState();
+      result.current.sessionStore.handleToggleIncognito();
+    });
+    await act(async () => {
+      releaseCancelledResume();
+      await cancelledResumePromise;
+      await Promise.resolve();
+    });
+    expect(result.current.sessionStore.incognito).toBe(true);
+    expect(result.current.approvalStore.pendingRuns).toEqual([]);
+
+    window.removeEventListener(AI_SURFACE_SYNC_EVENT, onSync);
   });
 });

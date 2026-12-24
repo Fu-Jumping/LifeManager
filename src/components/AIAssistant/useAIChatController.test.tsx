@@ -1236,6 +1236,98 @@ describe('useAIChatController 中断与竞态收口（M1 / A-01 / RC-3）', () =
         '轮次2成功',
       ]);
     });
+
+    it('preserves multi-step thinking and tool-call blocks on cancel while marking running tools blocked (#70 #19)', async () => {
+      vi.spyOn(aiClientService, 'cancelRun').mockResolvedValue(true);
+      let releaseTurn: (() => void) | null = null;
+      const gate = new Promise<void>((resolve) => {
+        releaseTurn = resolve;
+      });
+      let capturedStream: {
+        runId: string;
+        onDelta?: (event: { runId: string; kind: string; payload: string; at: string; stepIndex?: number }) => void;
+      } | undefined;
+
+      const { result } = renderHook(() => useAIChatController({
+        initialSession: session,
+        runtimeSettings,
+        toolState: { localRecords: true, webSearch: false, knowledgeBase: false, mcp: false },
+        streamingEnabled: true,
+        onSendMessage: vi.fn(async (_text: string, stream) => {
+          capturedStream = stream as typeof capturedStream;
+          await gate;
+          return undefined;
+        }),
+      }));
+
+      let sendPromise!: Promise<void>;
+      act(() => {
+        sendPromise = result.current.sendMessage('多步查询测试');
+      });
+      await waitFor(() => {
+        expect(capturedStream?.onDelta).toBeDefined();
+      });
+
+      const runId = capturedStream!.runId;
+      act(() => {
+        capturedStream?.onDelta?.({ runId, kind: 'reasoning-delta', payload: '第0步思考', at: NOW, stepIndex: 0 });
+        capturedStream?.onDelta?.({
+          runId,
+          kind: 'tool-call-start',
+          payload: JSON.stringify({ toolCallId: 'tc-done', toolName: 'tasks.list' }),
+          at: NOW,
+          stepIndex: 0,
+        });
+        capturedStream?.onDelta?.({
+          runId,
+          kind: 'tool-call-result',
+          payload: JSON.stringify({ toolCallId: 'tc-done', toolName: 'tasks.list', status: 'succeeded', summary: '已读取任务' }),
+          at: NOW,
+          stepIndex: 0,
+        });
+        capturedStream?.onDelta?.({ runId, kind: 'reasoning-delta', payload: '第1步思考', at: NOW, stepIndex: 1 });
+        capturedStream?.onDelta?.({
+          runId,
+          kind: 'tool-call-start',
+          payload: JSON.stringify({ toolCallId: 'tc-running', toolName: 'notes.search' }),
+          at: NOW,
+          stepIndex: 1,
+        });
+      });
+
+      act(() => {
+        result.current.cancelTurn();
+      });
+
+      const assistantMsg = result.current.messages.find((item) => item.role === 'assistant');
+      expect(assistantMsg?.blocks).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ kind: 'thinking', text: '第0步思考', step: 0 }),
+          expect.objectContaining({
+            kind: 'tool-call',
+            step: 0,
+            toolCalls: [expect.objectContaining({ id: 'tc-done', status: 'succeeded' })],
+          }),
+          expect.objectContaining({ kind: 'thinking', text: '第1步思考', step: 1 }),
+          expect.objectContaining({
+            kind: 'tool-call',
+            step: 1,
+            toolCalls: [
+              expect.objectContaining({
+                id: 'tc-running',
+                status: 'blocked',
+                errorMessage: '已手动停止',
+              }),
+            ],
+          }),
+        ]),
+      );
+
+      releaseTurn?.();
+      await act(async () => {
+        await sendPromise;
+      });
+    });
   });
 
   describe('状态保护与流式覆盖（AI-06 / AI-09 / A-01 / A-02 / RC-3）', () => {
