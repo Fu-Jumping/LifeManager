@@ -10,6 +10,7 @@
   border-radius: var(--awb-radius-panel, 12px);
   background: var(--awb-code-bg, var(--awb-surface-soft, var(--lm-paper-surface-subtle, #f6f3ee)));
   overflow: hidden;
+  overflow-wrap: normal;
   box-sizing: border-box;
 }
 
@@ -77,6 +78,7 @@
 .aiwb-codeblock__code {
   font: inherit;
   white-space: pre;
+  overflow-wrap: normal;
 }
 
 /* highlight.js 输出 token 的温室浅色配色（仅代码块封闭域内生效）。 */
@@ -318,6 +320,7 @@ html[data-color-mode='dark'] .aiwb-codeblock .hljs-bullet {
   font-size: 13.5px;
   line-height: 20px;
   font-variant-numeric: tabular-nums;
+  overflow-wrap: normal;
   color: var(--awb-text-body, var(--lm-paper-text-secondary, rgba(27, 28, 26, 0.7)));
 }
 
@@ -348,6 +351,7 @@ html[data-color-mode='dark'] .aiwb-codeblock .hljs-bullet {
 
 .aiwb-md__quote {
   width: 100%;
+  min-width: 0;
   margin: 0;
   padding: 8px 14px;
   border-left: 3px solid var(--awb-accent-line, var(--lm-paper-accent-line, #9fdab3));
@@ -357,6 +361,7 @@ html[data-color-mode='dark'] .aiwb-codeblock .hljs-bullet {
   display: flex;
   flex-direction: column;
   row-gap: 6px;
+  overflow-wrap: anywhere;
   box-sizing: border-box;
 }
 
@@ -394,6 +399,7 @@ html[data-color-mode='dark'] .aiwb-codeblock .hljs-bullet {
   font-weight: 600;
   line-height: 20px;
   color: var(--awb-text-title, var(--lm-paper-text, #1b1c1a));
+  overflow-wrap: anywhere;
   cursor: pointer;
   user-select: none;
 }
@@ -408,12 +414,14 @@ html[data-color-mode='dark'] .aiwb-codeblock .hljs-bullet {
 }
 
 .aiwb-md__details-body {
+  min-width: 0;
   padding: 10px 14px 12px;
   border-top: 1px solid var(--awb-border, var(--lm-paper-line, rgba(27, 28, 26, 0.1)));
   background: var(--awb-surface, var(--lm-paper-surface, #ffffff));
   display: flex;
   flex-direction: column;
   row-gap: 8px;
+  overflow-wrap: anywhere;
 }
 
 /* ---------- KaTeX 数学公式 ---------- */
@@ -426,6 +434,7 @@ html[data-color-mode='dark'] .aiwb-codeblock .hljs-bullet {
   background: var(--awb-surface, var(--lm-paper-surface, #ffffff));
   color: var(--awb-text, var(--lm-paper-text, #1b1c1a));
   overflow-x: auto;
+  overflow-wrap: normal;
   box-sizing: border-box;
 }
 

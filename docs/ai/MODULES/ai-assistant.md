@@ -2,7 +2,7 @@
 
 适用范围：修改 AI 解析、候选结构、候选确认动作、提示词、provider 适配、对话助手与自动执行策略
 
-最后更新时间：2026-12-24（桌面端现代交互第二轮 6 项升级：工作过程实时耗时与动态步骤头、工作成果卡片一键直达模块、流式防抢滚轮与上下双边缘羽化、侧栏行内重命名与 Ctrl+K/Ctrl+Shift+N 快捷键、`/` 菜单方向键导航与最新回复重新生成、右侧工作台 3 页签精简与动态时段启动页；此前已完成首轮五项交互升级、Wave 3 架构瘦身与 74 场景真模型评测加固）
+最后更新时间：2026-12-24（完成 AI 助手界面边界与极限压测全量加固 55 项缺陷清零；此前已完成桌面端现代交互第二轮 6 项升级、首轮五项交互升级、Wave 3 架构瘦身与 74 场景真模型评测加固）
 
 ## 1. 模块边界
 
@@ -1537,3 +1537,12 @@ UI 实现注意：
 - **左侧对话列表行内重命名 + 桌面快捷键**：`chatCollections.ts` 与 `aiChatRepository.ts` 新增专用 `renameSession` 变更（40 字码点安全截断，刻意保留原 `updatedAt` 不打乱时间分组）；`ConversationSidebar.tsx` 支持悬浮铅笔按钮与双击标题原位重命名（Enter 保存、Escape 取消、失焦保存）及 `searchFocusSignal` 聚焦搜索；`index.tsx` 为全屏工作台接入 `Ctrl+Shift+N`（新建对话）与 `Ctrl+K`（展开侧栏并聚焦搜索）。
 - **输入框 `/` 菜单方向键导航 + 最新回复一键 `重新生成`**：`ComposerBar.tsx` 为 `/` 快捷指令菜单补齐 `ArrowDown`/`ArrowUp`/`Home`/`End` 键盘高亮导航（含末尾「清空上下文」）与回车确认；`ChatMessageList.tsx` 为最新一条已完成助手回复提供带轮廓的「重新生成」按钮（`ai-msg-regenerate`）。
 - **右侧工作台 3 页签精简 + 动态时段启动页**：`InspectorPanel.tsx` 将可见页签精简为「待确认 / 依据 / 历史」3 项（移除废弃空置的「候选」页签，历史 `'candidates'` 选中状态安全归一到 `'actions'`，折叠态不重复挂载隐藏审批卡）；`quickTaskModes.ts` 新增 `getTimeAwareWelcomeConfig`，空会话启动页按早/中/下午/晚/深夜及周末动态切换单行问候与 4 张场景优先快捷卡。
+
+### 界面边界、特殊与极限情况全量加固（2026-12-24，当前生效形态）
+
+实施计划：`docs/plans/2026-12-24-ai-ui-edge-cases-hardening-plan.md`（对三路审计确认的 **55 项** 界面与交互边界缺陷完成全量加固，8 P0 / 28 P1 / 19 P2）：
+
+- **状态生命周期、取消/卸载与多表面同步**：`useAIChatSessionStore.ts` 阻断隐藏抽屉复活已删除会话，修复无痕切换/新建/置顶/删除会话回退及清空输入后草稿残留，统一规范化模型与历史 `'candidates'` 页签；`useAgentTurnRunner.ts` 解耦非无痕轮次与恢复落库对组件挂载态的依赖（切页不丢回复与撤销令牌），手动停止时将运行中工具节点收敛为 `blocked` 并保留已提交写操作的撤销卡与清理挂起审批，新增 `preserveComposerDraft`（保护「存入笔记」不误清未发草稿）与 `clarificationBusy` 并发锁，移除无根据的 180ms 定时竞态并修补重试/恢复流式块完整性；`useAgentApprovalAndUndo.ts` 为冲突刷新加入会话/代际序守卫并修复批量撤销中途触发手动编辑覆盖确认后的串行续跑。
+- **富文本解析、流式渲染与滚动壳层**：`chatMarkdown.tsx` 消除未闭合链接正则指数级回溯（P0）、支持 4+ 反引号嵌套围栏与防 LRU 抖动缓存，新增 `renderChatMarkdownStreaming` 对齐 CRLF/行内语法/列表/多段引用偏移；`ChatMermaidBlock.tsx` 序列化初始化/渲染并重写 `<style>` 内 SVG ID 选择器与禁止错误节点污染 DOM；`ChatCodeBlock.tsx` 补齐语言别名映射与加载失败重置；`ChatMiniChartBlock.tsx` 拦截重复 key 与非数值数据并展示空态；`ChatShell.tsx` + `workbenchPaneResize.ts` 修复触控板微滚抢底、按容器宽度动态钳制左右双栏宽度防裁剪输入区、合并单遮罩层并隔离 `.aiwb-startup-scroll` 消除点阵 2 倍滚动漂移；`ChatMessageList.tsx` 切换 `ActivityTrace` 计时器至单调时钟 `performance.now()`，排除已清空上下文的「重新生成」与前驱查找，统一 UTF-16 代理对安全截断。
+- **主页面控件、快捷键与审批/成果卡**：`index.tsx` 为 `Ctrl/Cmd+K` 与 `Ctrl/Cmd+Shift+N` 补齐 IME/重复键/外部弹窗/行内重命名/非主输入框守卫并在触发前收起输入区弹层，新增 60s 定时器与 `visibilitychange` 实时刷新跨时段问候语；`ComposerBar.tsx` 与 `ModelSelect.tsx` 修复单 token `/` 触发、0 匹配回车阻断误发、外点/失焦收起与列表缩窄高亮越界；`ClarificationDock.tsx` 按会话 key 隔离草稿、合并选项与补充文本并防并发双击；`AgentPendingApprovalCard.tsx` 强化必填/日期/时间/数值范围校验与内联错误提示；`CompletedActionsCard.tsx` 按宿主能力（`canNavigateToTarget`）隐藏不可达入口并在 `busy` 态禁用页面跳转（无 `onNavigateToPage` 时 `memory.*` 仍可打开记忆中心弹窗）；`ConversationSidebar.tsx` 修复行内重命名与点击切换/按钮的失焦竞争；`MemoryCenterModal.tsx` 与弹窗统一在抽屉态提升 `stackLevel={2}`。
+- **布局、深色模式与无障碍视觉修复**：`index.css`、`ai-workbench-tokens.css`、`aiAssistantClarificationDock.css`、`chatRichContent.css` 统一 `.aiwb-root` `box-sizing: border-box` 与长文本/消息块/审批卡防溢出换行；修复启动页与紧凑澄清坞上方的弹层方向及避让间隙；补全深色模式澄清坞、操作按钮、侧栏悬浮按钮、模型菜单与滚动浮标对比度；完整保留 `ChatShell.test.tsx` 全部 10 条 CSS 契约并补齐 `:focus-visible` 与 `prefers-reduced-motion` 覆盖。
