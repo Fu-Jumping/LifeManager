@@ -11,11 +11,11 @@ describe('globalToast', () => {
   });
 
   it('falls back to the static antd message API when no app handler is registered', () => {
-    const messageOpenSpy = vi.spyOn(message, 'open').mockImplementation(() => {
+    const messageOpenSpy = vi.spyOn(message, 'open').mockImplementation((() => {
       return {
         then: (onfulfilled?: (() => void) | null) => Promise.resolve(onfulfilled?.()),
-      } as ReturnType<typeof message.open>;
-    });
+      };
+    }) as unknown as typeof message.open);
 
     showGlobalToast({
       type: 'success',
@@ -31,11 +31,11 @@ describe('globalToast', () => {
   });
 
   it('prefers the registered app-level handler over the static fallback', () => {
-    const messageOpenSpy = vi.spyOn(message, 'open').mockImplementation(() => {
+    const messageOpenSpy = vi.spyOn(message, 'open').mockImplementation((() => {
       return {
         then: (onfulfilled?: (() => void) | null) => Promise.resolve(onfulfilled?.()),
-      } as ReturnType<typeof message.open>;
-    });
+      };
+    }) as unknown as typeof message.open);
     const handler = vi.fn();
     const dispose = registerGlobalToastHandler(handler);
 

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Task } from '../types';
 import { countTaskManagerScopes, filterTaskManagerTasks, matchesTaskTimeScope } from './taskManagerFilters';
 

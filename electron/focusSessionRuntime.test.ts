@@ -257,7 +257,7 @@ describe('focus session runtime', () => {
 
   it('caps countdown endTime at theoretical end after sleep and uses last active endTime after long pause (FOC-04, D-12)', async () => {
     let wallMs = new Date('2026-06-05T10:00:00').getTime();
-    const addFocusSession = vi.fn(async () => {});
+    const addFocusSession = vi.fn(async (_input: unknown) => {});
     const runtime = createFocusSessionRuntime({
       addFocusSession,
       now: () => wallMs,
@@ -313,7 +313,7 @@ describe('focus session runtime', () => {
 
   it('attaches active segments when pause crosses a day or single span reaches 24h (FOC-04)', async () => {
     let wallMs = new Date('2026-04-10T23:45:00').getTime();
-    const addFocusSession = vi.fn(async () => {});
+    const addFocusSession = vi.fn(async (_input: unknown) => {});
     const runtime = createFocusSessionRuntime({
       addFocusSession,
       now: () => wallMs,
@@ -413,12 +413,14 @@ describe('focus session runtime', () => {
   });
 
   it('rejects non-stopwatch start with initialTimeSeconds <= 0 and clears interval on pause (FOC-18, FOC-20)', async () => {
-    const setIntervalSpy = vi.fn(global.setInterval);
+    const setIntervalSpy = vi.fn((...args: Parameters<typeof global.setInterval>) =>
+      global.setInterval(...args),
+    );
     const clearIntervalSpy = vi.fn(global.clearInterval);
     const runtime = createFocusSessionRuntime({
       addFocusSession: vi.fn(async () => {}),
       now: () => Date.now(),
-      setInterval: setIntervalSpy,
+      setInterval: setIntervalSpy as unknown as typeof global.setInterval,
       clearInterval: clearIntervalSpy,
     });
 
@@ -1134,7 +1136,7 @@ describe('focus session runtime', () => {
 
     const runningRes = runtime.resume();
     expect(runningRes.status).toBe('running');
-    expect(runningRes.selection.label).toBe('非暂停恢复校验');
+    expect(runningRes.selection?.label).toBe('非暂停恢复校验');
     runtime.dispose();
   });
 });

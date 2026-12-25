@@ -14,7 +14,7 @@ const {
   capturedRangeProps,
 } = vi.hoisted(() => ({
   runExportWithDefaultPathMock: vi.fn(async () => undefined),
-  captureElementToPngDataUrlMock: vi.fn(async () => 'data:image/png;base64,mock'),
+  captureElementToPngDataUrlMock: vi.fn<(element?: HTMLElement | null, ...args: unknown[]) => Promise<string>>(async () => 'data:image/png;base64,mock'),
   capturedWeeklyProps: [] as Record<string, any>[],
   capturedMonthlyProps: [] as Record<string, any>[],
   capturedRangeProps: [] as Record<string, any>[],

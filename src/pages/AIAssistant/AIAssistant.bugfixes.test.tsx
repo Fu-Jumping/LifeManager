@@ -195,7 +195,8 @@ const setupElectronApi = (
     }));
   }
 
-  (window as typeof window & { electronAPI?: unknown }).electronAPI = api;
+  (window as typeof window & { electronAPI?: unknown }).electronAPI =
+    api as unknown as Window['electronAPI'];
   return api;
 };
 
@@ -240,6 +241,9 @@ describe('AIAssistant bugfixes (AI-02 ~ AI-09 & BUG-05b)', () => {
       currentPage: 'daily-summary' as const,
       sourceLabel: '每日总结',
       description: '从每日总结进入',
+      sourceState: {
+        activeDate: '2026-12-17',
+      },
     };
 
     const { rerender } = render(
@@ -329,7 +333,7 @@ describe('AIAssistant bugfixes (AI-02 ~ AI-09 & BUG-05b)', () => {
     setupElectronApi(dbSnapshot, {
       withAgentRuntime: true,
       pendingRuns: pendingRunsStore,
-      aiAgentRun: vi.fn(async (input: AgentRunInput) => {
+      aiAgentRun: vi.fn(async (input: AgentRunInput): Promise<AgentRunResult> => {
         await new Promise<void>((resolve) => {
           releaseBusyRun = resolve;
         });
@@ -365,32 +369,33 @@ describe('AIAssistant bugfixes (AI-02 ~ AI-09 & BUG-05b)', () => {
         clarifications: [
           {
             id: 'clar-sync-1',
-            kind: 'clarification',
+            kind: 'target-choice',
             status: 'pending',
             question: {
               id: 'clar-sync-1',
               question: '同步过来的澄清问题？',
-              options: [{ id: 'opt-1', label: '选项一' }],
-              allowFreeform: true,
+              selectionMode: 'single',
+              options: [{ id: 'opt-1', label: '选项一', contextAppend: '选项一' }],
             },
             relatedProposalIds: [],
-            createdAt: '2026-12-17T08:05:00.000Z',
+            relatedCandidatePaths: [],
+            allowFreeform: true,
           },
         ],
       },
     ];
     dbSnapshot.aiChatMessages = [
-      ...(dbSnapshot.aiChatMessages as unknown[]),
+      ...dbSnapshot.aiChatMessages,
       {
         id: 'msg-synced-2',
         sessionId: 'session-sync-1',
-        role: 'assistant',
+        role: 'assistant' as const,
         createdAt: '2026-12-17T08:05:00.000Z',
         text: '抽屉形态刚生成的新回复',
         blocks: [
-          { kind: 'text', text: '抽屉形态刚生成的新回复' },
+          { kind: 'text' as const, text: '抽屉形态刚生成的新回复' },
         ],
-        status: 'complete',
+        status: 'complete' as const,
       },
     ];
     pendingRunsStore.push({
@@ -434,15 +439,15 @@ describe('AIAssistant bugfixes (AI-02 ~ AI-09 & BUG-05b)', () => {
     expect(await screen.findByText('正在生成的新问题')).toBeInTheDocument();
 
     dbSnapshot.aiChatMessages = [
-      ...(dbSnapshot.aiChatMessages as unknown[]),
+      ...dbSnapshot.aiChatMessages,
       {
         id: 'msg-should-not-overwrite-busy',
         sessionId: 'session-sync-1',
-        role: 'assistant',
+        role: 'assistant' as const,
         createdAt: '2026-12-17T08:10:00.000Z',
         text: '不应覆盖在途生成的消息',
-        blocks: [{ kind: 'text', text: '不应覆盖在途生成的消息' }],
-        status: 'complete',
+        blocks: [{ kind: 'text' as const, text: '不应覆盖在途生成的消息' }],
+        status: 'complete' as const,
       },
     ];
 
@@ -462,7 +467,7 @@ describe('AIAssistant bugfixes (AI-02 ~ AI-09 & BUG-05b)', () => {
     const dbSnapshot = createEmptyDbSnapshot();
     const api = setupElectronApi(dbSnapshot, {
       withAgentRuntime: true,
-      aiAgentRun: vi.fn(async (input: AgentRunInput) => ({
+      aiAgentRun: vi.fn(async (input: AgentRunInput): Promise<AgentRunResult> => ({
         ok: true,
         status: 'completed',
         runId: input.runId ?? 'run-weekly-agent',
@@ -607,7 +612,7 @@ describe('AIAssistant bugfixes (AI-02 ~ AI-09 & BUG-05b)', () => {
       pendingRuns: pendingRunsStore,
       aiAgentResume,
       aiAgentReject,
-      aiAgentRun: vi.fn(async (input: AgentRunInput) => {
+      aiAgentRun: vi.fn(async (input: AgentRunInput): Promise<AgentRunResult> => {
         const pending: AgentPendingRunSummary = {
           runId: input.runId ?? 'run-lock-1',
           sessionId: input.sessionId,
@@ -833,15 +838,19 @@ describe('AIAssistant bugfixes (AI-02 ~ AI-09 & BUG-05b)', () => {
         emotionLevel: 'neutral',
         circadianWindow: 'morning',
         replyText: '无痕操作已执行。',
-        executedActions: [
+        toolTrace: [
           {
             toolCallId: 'tc-incog-1',
             toolName: 'task.create',
-            label: '创建无痕审批测试任务',
+            step: 1,
+            riskTier: 'tier_b',
+            status: 'succeeded',
+            argumentSummary: '创建无痕审批测试任务',
             resultSummary: '已创建无痕审批测试任务',
+            undoToken: 'undo-incog-1',
+            durationMs: 2,
           },
         ],
-        toolTrace: [],
         usageSummary: { promptTokens: 5, completionTokens: 5, cachedInputTokens: 0, steps: 1, durationMs: 2 },
         error: null,
       } satisfies AgentRunResult;
@@ -851,7 +860,7 @@ describe('AIAssistant bugfixes (AI-02 ~ AI-09 & BUG-05b)', () => {
       withAgentRuntime: true,
       pendingRuns: pendingRunsStore,
       aiAgentResume,
-      aiAgentRun: vi.fn(async (input: AgentRunInput) => {
+      aiAgentRun: vi.fn(async (input: AgentRunInput): Promise<AgentRunResult> => {
         const pending: AgentPendingRunSummary = {
           runId: input.runId ?? 'incognito-run-1',
           sessionId: input.sessionId,
@@ -990,7 +999,7 @@ describe('AIAssistant bugfixes (AI-02 ~ AI-09 & BUG-05b)', () => {
     setupElectronApi(dbSnapshot, {
       withAgentRuntime: true,
       subscribers,
-      aiAgentRun: vi.fn(async (input: AgentRunInput) => {
+      aiAgentRun: vi.fn(async (input: AgentRunInput): Promise<AgentRunResult> => {
         callCount += 1;
         if (callCount === 1) {
           const emit = subscribers.get(input.runId ?? '');
@@ -1214,15 +1223,15 @@ describe('AIAssistant bugfixes (AI-02 ~ AI-09 & BUG-05b)', () => {
 
     // 模拟工作台写入新消息与待确认操作，随后重新打开抽屉（isSurfaceActive: false -> true）
     dbSnapshot.aiChatMessages = [
-      ...(dbSnapshot.aiChatMessages as unknown[]),
+      ...dbSnapshot.aiChatMessages,
       {
         id: 'msg-drawer-resync-2',
         sessionId: 'session-drawer-sync-1',
-        role: 'assistant',
+        role: 'assistant' as const,
         createdAt: '2026-12-17T08:12:00.000Z',
         text: '工作台写入后抽屉重开立刻同步到的消息',
-        blocks: [{ kind: 'text', text: '工作台写入后抽屉重开立刻同步到的消息' }],
-        status: 'complete',
+        blocks: [{ kind: 'text' as const, text: '工作台写入后抽屉重开立刻同步到的消息' }],
+        status: 'complete' as const,
       },
     ];
     pendingRunsStore.push({
@@ -1719,7 +1728,7 @@ describe('AIAssistant bugfixes (AI-02 ~ AI-09 & BUG-05b)', () => {
     const api = setupElectronApi(dbSnapshot, {
       withAgentRuntime: true,
       pendingRuns: [expiredRun],
-      aiAgentResume: vi.fn(async (input: { runId: string }) => ({
+      aiAgentResume: vi.fn(async (input: { runId: string }): Promise<AgentRunResult> => ({
         ok: false,
         status: 'error',
         runId: input.runId,
@@ -1987,7 +1996,7 @@ describe('AIAssistant bugfixes (AI-02 ~ AI-09 & BUG-05b)', () => {
     });
     const api = setupElectronApi(dbSnapshot, {
       withAgentRuntime: true,
-      aiAgentRun: vi.fn(async (input: AgentRunInput) => ({
+      aiAgentRun: vi.fn(async (input: AgentRunInput): Promise<AgentRunResult> => ({
         ok: true,
         status: 'completed',
         runId: input.runId ?? 'run-save-note',

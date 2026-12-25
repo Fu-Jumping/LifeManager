@@ -61,7 +61,7 @@ import {
 import { resolveAppAssetUrl } from './utils/urlUtils';
 import { formatLogicalDate } from './utils/logicalDate';
 import { clampAudioVolume } from './utils/audioVolume';
-import type { SidebarDragResult } from './components/sidebarMenuTypes';
+import type { SidebarDragResult, SidebarMenuNavItem } from './components/sidebarMenuTypes';
 import { DSAvatar, DSButton, DSGhostButton, FigmaIcon } from './components/design-system';
 import { paperModalCompatClassNames } from './components/paper';
 import { toAppUserFriendlyError } from './shared/userFacingErrors';
@@ -89,13 +89,6 @@ const SidebarMenuDnd = React.lazy(() => import('./components/SidebarMenuDnd'));
 
 const { Header, Content, Sider } = Layout;
 
-type MenuItem = {
-  key: string;
-  icon?: React.ReactNode;
-  label: React.ReactNode;
-  component: React.ReactNode;
-};
-
 const SIDEBAR_ORDER_STORAGE_KEY = 'sidebarOrder';
 const SIDEBAR_ORDER_VERSION_KEY = 'sidebarOrderVersion';
 const SIDEBAR_ORDER_VERSION = '2';
@@ -104,7 +97,7 @@ const LEGACY_DEFAULT_SIDEBAR_ORDER = ['1', '7', '9', '11', '8', '2', '12', '3', 
 const isSameKeyOrder = (left: string[], right: string[]): boolean =>
   left.length === right.length && left.every((key, index) => key === right[index]);
 
-const initialItems: MenuItem[] = [
+const sidebarItems: SidebarMenuNavItem[] = [
   {
     key: '11',
     icon: (
@@ -126,7 +119,6 @@ const initialItems: MenuItem[] = [
       </svg>
     ),
     label: 'AI 助手',
-    component: null,
   },
   {
     key: '1',
@@ -141,7 +133,6 @@ const initialItems: MenuItem[] = [
       </svg>
     ),
     label: '每日总结',
-    component: <DailySummary />,
   },
   {
     key: '7',
@@ -168,7 +159,6 @@ const initialItems: MenuItem[] = [
       </svg>
     ),
     label: '周历面板',
-    component: <CalendarPage />,
   },
   {
     key: '9',
@@ -190,31 +180,7 @@ const initialItems: MenuItem[] = [
         />
       </svg>
     ),
-    label: '笔记文档',
-    component: <NotesPage />,
-  },
-  {
-    key: '10',
-    icon: (
-      <svg className="nav-svg-icon" viewBox="0 0 96 96" aria-hidden="true" focusable="false">
-        <path
-          d="M35.85 84H60.15C65.6157 84 68.3485 84 70.3976 82.8525C71.8458 82.0415 73.0415 80.8458 73.8525 79.3976C75 77.3485 75 74.6157 75 69.15V26.85C75 21.3843 75 18.6515 73.8525 16.6024C73.0415 15.1542 71.8458 13.9585 70.3976 13.1475C68.3485 12 65.6157 12 60.15 12H35.85C30.3843 12 27.6515 12 25.6024 13.1475C24.1542 13.9585 22.9585 15.1542 22.1475 16.6024C21 18.6515 21 21.3843 21 26.85V69.15C21 74.6157 21 77.3485 22.1475 79.3976C22.9585 80.8458 24.1542 82.0415 25.6024 82.8525C27.6515 84 30.3843 84 35.85 84Z"
-          strokeWidth="6"
-          stroke="currentColor"
-          fill="none"
-        />
-        <path
-          d="M35 27H61M35 42H61M35 57H48"
-          strokeWidth="6"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          stroke="currentColor"
-          fill="none"
-        />
-      </svg>
-    ),
-    label: '日记库',
-    component: <NotesPage libraryMode="journals" />,
+    label: '笔记/日记',
   },
   {
     key: '8',
@@ -231,7 +197,6 @@ const initialItems: MenuItem[] = [
       </svg>
     ),
     label: '健康记录',
-    component: <DietRecordPage />,
   },
   {
     key: '2',
@@ -250,7 +215,6 @@ const initialItems: MenuItem[] = [
       </svg>
     ),
     label: '任务管理',
-    component: <TaskManager />,
   },
   {
     key: '12',
@@ -269,7 +233,6 @@ const initialItems: MenuItem[] = [
       </svg>
     ),
     label: '项目陪跑',
-    component: <ProjectCompanion />,
   },
   {
     key: '3',
@@ -288,7 +251,6 @@ const initialItems: MenuItem[] = [
       </svg>
     ),
     label: '专注时钟',
-    component: <FocusTimer />,
   },
   {
     key: '4',
@@ -317,13 +279,8 @@ const initialItems: MenuItem[] = [
       </svg>
     ),
     label: '数据统计',
-    component: <Statistics />,
   },
 ];
-
-const sidebarItems: MenuItem[] = initialItems
-  .filter((item) => item.key !== '10')
-  .map((item) => (item.key === '9' ? { ...item, label: '笔记/日记' } : item));
 
 const isVisibleSidebarKey = (key: string) => sidebarItems.some((item) => item.key === key);
 
@@ -620,7 +577,7 @@ const AppInner: React.FC = () => {
   const [notesEntryMode, setNotesEntryMode] = useState<'notes' | 'journals' | undefined>(() => (
     resolveInitialNotesEntryMode(visualPage)
   ));
-  const [menuItems, setMenuItems] = useState<MenuItem[]>(() => {
+  const [menuItems, setMenuItems] = useState<SidebarMenuNavItem[]>(() => {
     const savedOrder = localStorage.getItem(SIDEBAR_ORDER_STORAGE_KEY);
     if (savedOrder) {
       try {
@@ -642,7 +599,7 @@ const AppInner: React.FC = () => {
           );
           const orderedItems = uniqueOrderKeys
             .map((k) => sidebarItems.find((i) => i.key === k))
-            .filter((item): item is MenuItem => Boolean(item));
+            .filter((item): item is SidebarMenuNavItem => Boolean(item));
           const seenKeys = new Set(orderedItems.map((item) => item.key));
           // Add any new items that weren't in saved order
           const newItems = sidebarItems.filter((i) => !seenKeys.has(i.key));
@@ -663,6 +620,9 @@ const AppInner: React.FC = () => {
   const prevCollapsedBeforeAIRef = useRef<boolean | null>(null);
 
   const [isFocusActive, setIsFocusActive] = useState(false);
+  const isFocusActiveRef = useRef(isFocusActive);
+  isFocusActiveRef.current = isFocusActive;
+  const isMountedRef = useRef(true);
   const [isMaximized, setIsMaximized] = useState(false);
   const [isUserOptionsVisible, setIsUserOptionsVisible] = useState(false);
   const [userOptionsInitialTab, setUserOptionsInitialTab] = useState('profile');
@@ -751,7 +711,7 @@ const AppInner: React.FC = () => {
       } catch {
         // 读取审计批次失败时仍展示基础完成回执
       }
-      if (cancelled || getExternalAgentLeaseState().mode !== 'idle') {
+      if (cancelled || !isMountedRef.current || getExternalAgentLeaseState().mode !== 'idle') {
         return;
       }
       clearReceiptTimer();
@@ -765,7 +725,9 @@ const AppInner: React.FC = () => {
       });
       receiptTimerRef.current = setTimeout(() => {
         receiptTimerRef.current = null;
-        setRecentExternalReceipt(null);
+        if (isMountedRef.current) {
+          setRecentExternalReceipt(null);
+        }
       }, 5_000);
     };
 
@@ -1026,6 +988,17 @@ const AppInner: React.FC = () => {
   }, []);
 
   useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      if (receiptTimerRef.current) {
+        clearTimeout(receiptTimerRef.current);
+        receiptTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
     // 清理旧版遗留的 focus_active 标记，改为直接以主进程实时运行态为准。
     localStorage.removeItem('focus_active');
     const api = window.electronAPI;
@@ -1034,7 +1007,9 @@ const AppInner: React.FC = () => {
 
     const applySnapshot = (snapshot: { status?: string } | null | undefined) => {
       if (cancelled || !snapshot) return;
-      setIsFocusActive(snapshot.status === 'running' || snapshot.status === 'paused');
+      const nextActive = snapshot.status === 'running' || snapshot.status === 'paused';
+      isFocusActiveRef.current = nextActive;
+      setIsFocusActive(nextActive);
     };
 
     const unsubscribe = api?.focusSessionSubscribe?.((snapshot) => {
@@ -1055,7 +1030,9 @@ const AppInner: React.FC = () => {
     const handleFocusStatus = (e: Event) => {
       if (receivedLivePush) return;
       const customEvent = e as CustomEvent;
-      setIsFocusActive(Boolean(customEvent.detail?.isActive));
+      const nextActive = Boolean(customEvent.detail?.isActive);
+      isFocusActiveRef.current = nextActive;
+      setIsFocusActive(nextActive);
     };
     window.addEventListener('focus-timer-status', handleFocusStatus);
     return () => {
@@ -1067,7 +1044,7 @@ const AppInner: React.FC = () => {
 
   useEffect(() => {
     const handleStartFocusTask = (e: Event) => {
-        if (isFocusActive) {
+        if (isFocusActiveRef.current) {
             messageApi.warning('请先结束当前专注');
             return;
         }
@@ -1089,11 +1066,11 @@ const AppInner: React.FC = () => {
     return () => {
         window.removeEventListener('start-focus-task', handleStartFocusTask);
     };
-  }, [isFocusActive, messageApi]);
+  }, [messageApi]);
 
   useEffect(() => {
     const handleStartFocusHabit = (e: Event) => {
-        if (isFocusActive) {
+        if (isFocusActiveRef.current) {
             messageApi.warning('请先结束当前专注');
             return;
         }
@@ -1115,7 +1092,7 @@ const AppInner: React.FC = () => {
     return () => {
         window.removeEventListener('start-focus-habit', handleStartFocusHabit);
     };
-  }, [isFocusActive, messageApi]);
+  }, [messageApi]);
 
   useEffect(() => {
     const api = (window as unknown as { electronAPI?: Window['electronAPI'] }).electronAPI;
@@ -1699,7 +1676,9 @@ const AppInner: React.FC = () => {
       clearTimeout(receiptTimerRef.current);
       receiptTimerRef.current = null;
     }
-    setRecentExternalReceipt(null);
+    if (isMountedRef.current) {
+      setRecentExternalReceipt(null);
+    }
   }, []);
 
   const handleCancelForceUndo = useCallback(() => {
@@ -1707,6 +1686,7 @@ const AppInner: React.FC = () => {
       clearTimeout(receiptTimerRef.current);
       receiptTimerRef.current = null;
     }
+    if (!isMountedRef.current) return;
     receiptTimerRef.current = setTimeout(() => {
       handleDismissRecentExternalReceipt();
     }, 5_000);
@@ -1731,9 +1711,11 @@ const AppInner: React.FC = () => {
         return result;
       }
       if (result && !result.ok) {
-        receiptTimerRef.current = setTimeout(() => {
-          handleDismissRecentExternalReceipt();
-        }, 5_000);
+        if (isMountedRef.current) {
+          receiptTimerRef.current = setTimeout(() => {
+            handleDismissRecentExternalReceipt();
+          }, 5_000);
+        }
         void messageApi.error(
           isConflict
             ? '检测到后续仍有新改动，暂无法完成强制撤销，请稍后重试。'
@@ -1745,9 +1727,11 @@ const AppInner: React.FC = () => {
       void messageApi.success('已整批撤销刚完成的外部协同修改。');
       return result;
     } catch (error) {
-      receiptTimerRef.current = setTimeout(() => {
-        handleDismissRecentExternalReceipt();
-      }, 5_000);
+      if (isMountedRef.current) {
+        receiptTimerRef.current = setTimeout(() => {
+          handleDismissRecentExternalReceipt();
+        }, 5_000);
+      }
       void messageApi.error(
         toAppUserFriendlyError(error, '整批撤销失败，请稍后重试。'),
       );
@@ -1888,12 +1872,18 @@ const AppInner: React.FC = () => {
     if (pageKey === '9') {
       return <NotesPage onNavigate={handleNavigate} requestedLibraryMode={notesEntryMode} />;
     }
-    const component = menuItems.find(i => i.key === pageKey)?.component;
-    return component || <DailySummary onNavigate={handleNavigate} />;
+    return (
+      <DailySummary
+        onNavigate={handleNavigate}
+        onOpenAIAssistant={handleOpenAIAssistant}
+        restoreState={dailySummaryRestoreState}
+        onAIContextStateChange={setDailySummaryAIContextState}
+        onRestoreStateApplied={() => setDailySummaryRestoreState(null)}
+      />
+    );
   };
 
   const isFullBleedPage = !isFocusFullscreen && FULL_BLEED_PAGE_KEYS.has(currentKey);
-  const isPageScrollPage = false;
   const aiDrawerSourceUi = getAIAssistantEntrySourceUi(aiDrawerEntry?.source ?? 'ai-assistant');
   const showGlobalAIFloat = !isFocusFullscreen
     && currentKey !== '11'
@@ -2014,11 +2004,11 @@ const AppInner: React.FC = () => {
               }}
             >
               <div
-                className={`lm-page-viewport${isFullBleedPage ? ' lm-page-viewport--scenic' : ''}${isPageScrollPage ? ' lm-page-viewport--page-scroll' : ''}`}
+                className={`lm-page-viewport${isFullBleedPage ? ' lm-page-viewport--scenic' : ''}`}
                 data-testid="lm-page-viewport"
                 style={{
                   flex: 1,
-                  overflowY: isPageScrollPage ? 'auto' : ((isFocusFullscreen || isFullBleedPage) ? 'hidden' : 'auto'),
+                  overflowY: (isFocusFullscreen || isFullBleedPage) ? 'hidden' : 'auto',
                   overflowX: 'hidden',
                   paddingRight: (isFocusFullscreen || isFullBleedPage) ? 0 : 8,
                   paddingTop: (isFocusFullscreen || isFullBleedPage) ? 0 : 16,
@@ -2028,7 +2018,7 @@ const AppInner: React.FC = () => {
               >
                 <div
                   key={currentKey}
-                  className={`lm-page-transition-layer${isPageScrollPage ? ' lm-page-transition-layer--page-scroll' : ''}`}
+                  className="lm-page-transition-layer"
                   data-testid="lm-page-transition-layer"
                   data-page-key={currentKey}
                 >

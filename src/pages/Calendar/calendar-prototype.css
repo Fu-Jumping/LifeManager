@@ -273,7 +273,7 @@
 
       .cal-day-col-head {
         padding: 8px 6px;
-        border-inline-end: 1px solid var(--lm-paper-line);
+        border-inline-end: 1px solid var(--cal-line-soft, var(--lm-paper-ink-soft));
         display: flex;
         flex-direction: column;
         align-items: center;
@@ -1292,6 +1292,11 @@
   gap: 2px;
   padding: 8px 2px 7px;
   min-inline-size: 0;
+  border-inline-end: 1px solid var(--cal-line-soft);
+}
+
+#page-calendar .cal-day-col-head:last-child {
+  border-inline-end: 0;
 }
 
 #page-calendar .cal-day-col-head .cal-dow {
@@ -1402,6 +1407,12 @@
 #page-calendar .cal-allpill:hover {
   background: color-mix(in srgb, var(--ev-color, var(--cal-accent)) 13%, var(--cal-bg));
   border-color: color-mix(in srgb, var(--ev-color, var(--cal-accent)) 36%, var(--cal-bg));
+}
+
+#page-calendar .cal-allpill.is-selected {
+  background: color-mix(in srgb, var(--ev-color, var(--cal-accent)) 14%, var(--cal-bg));
+  border-color: color-mix(in srgb, var(--ev-color, var(--cal-accent)) 72%, var(--cal-bg));
+  box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--ev-color, var(--cal-accent)) 26%, transparent);
 }
 
 #page-calendar .cal-allpill.is-completed {
@@ -1791,6 +1802,8 @@
   inset-inline-start: 2px;
   inline-size: calc(100% - 4px);
   min-block-size: 46px;
+  box-sizing: border-box;
+  overflow: hidden;
   z-index: 8;
   display: flex;
   flex-direction: column;
@@ -1804,6 +1817,7 @@
 
 #page-calendar .cal-composer input {
   inline-size: 100%;
+  min-inline-size: 0;
   padding: 0;
   border: 0;
   outline: 0;
@@ -1814,9 +1828,12 @@
 }
 
 #page-calendar .cal-composer__hint {
+  max-inline-size: 100%;
   font-size: 9.5px;
   line-height: 1.3;
   color: var(--lm-paper-text-tertiary);
+  overflow: hidden;
+  overflow-wrap: anywhere;
 }
 
 #page-calendar .cal-allday-col .cal-composer {
@@ -2707,6 +2724,12 @@ html[data-color-mode='dark'] #page-calendar .cal-allpill:hover {
   border-color: color-mix(in srgb, var(--ev-color, var(--cal-accent)) 56%, var(--cal-bg));
 }
 
+html[data-color-mode='dark'] #page-calendar .cal-allpill.is-selected {
+  background: color-mix(in srgb, var(--ev-color, var(--cal-accent)) 28%, var(--cal-bg));
+  border-color: color-mix(in srgb, var(--ev-color, var(--cal-accent)) 76%, var(--cal-bg));
+  box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--ev-color, var(--cal-accent)) 32%, transparent);
+}
+
 html[data-color-mode='dark'] #page-calendar .cal-mini-day.is-today.is-has-item::after {
   background: var(--lm-paper-on-accent);
 }
@@ -2788,4 +2811,98 @@ html[data-color-mode='dark'] #page-calendar .cal-course-task-add select option {
   inline-size: 100%;
   background: var(--cal-bg);
   container: cal-stage / inline-size;
+}
+
+/* T09-10: 课程超周提示与调休/调课恢复列表 */
+.course-edit-week-warning {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-block-start: 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--lm-ds-warning-border);
+  border-radius: 6px;
+  background: var(--lm-ds-warning-bg);
+  color: var(--lm-ds-warning-on-bg);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.course-edit-week-warning svg {
+  flex: none;
+}
+
+.course-edit-exceptions-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-block-end: 8px;
+}
+
+.course-edit-exceptions-title {
+  color: var(--lm-paper-text);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 18px;
+}
+
+.course-edit-exceptions-count {
+  color: var(--lm-paper-text-tertiary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.course-edit-exception-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.course-edit-exception-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--lm-paper-line);
+  border-radius: 8px;
+  background: var(--lm-paper-surface-subtle);
+}
+
+.course-edit-exception-main {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-inline-size: 0;
+  flex: 1 1 auto;
+}
+
+.course-edit-exception-top {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.course-edit-exception-course {
+  color: var(--lm-paper-text);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.course-edit-exception-date {
+  color: var(--lm-paper-text);
+  font-size: 12px;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+}
+
+.course-edit-exception-detail {
+  color: var(--lm-paper-text-secondary);
+  font-size: 12px;
+  line-height: 16px;
+  overflow-wrap: anywhere;
 }

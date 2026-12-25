@@ -48,9 +48,14 @@ describe('DailySummary section visibility', () => {
 
     const fixed = new RealDate('2026-04-13T10:00:00');
     class MockDate extends RealDate {
-      constructor(...args: ConstructorParameters<typeof Date>) {
-        if (args.length === 0) return fixed;
-        return new RealDate(...args);
+      constructor(...args: unknown[]) {
+        if (args.length === 0) {
+          super(fixed.getTime());
+        } else if (args.length === 1) {
+          super(args[0] as string | number | Date);
+        } else {
+          super(...(args as [number, number, number?, number?, number?, number?, number?]));
+        }
       }
       static now() {
         return fixed.getTime();

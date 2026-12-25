@@ -6,7 +6,6 @@ import type {
   FocusAchievementView,
   FocusHabitView,
   FocusRecentRecordView,
-  FocusSelection,
   FocusTargetsActions,
   FocusTaskView,
   UseFocusTimerControllerResult,
@@ -15,7 +14,6 @@ import type {
   UseFocusTargetsResult,
 } from './types';
 import { FocusFullscreenScene } from './FocusFullscreenScene';
-import { FocusLeftRail } from './FocusLeftRail';
 import { FocusTimerPaperScene } from './FocusTimerPaperScene';
 import { FocusCanvas } from './FocusCanvas';
 import { FocusTimerParamFields } from './FocusTimerParamFields';
@@ -46,11 +44,14 @@ const createController = (
     selection: null,
     canStart: false,
     ...overrides,
+    cycle: overrides.cycle ?? null,
   },
+  hydrated: true,
   setMode: vi.fn(),
   setCustomMinutes: vi.fn(),
   setSelection: vi.fn(),
   start: vi.fn(async () => undefined),
+  startNew: vi.fn(async () => undefined),
   pause: vi.fn(async () => undefined),
   resume: vi.fn(async () => undefined),
   requestStop: vi.fn(),
@@ -83,6 +84,7 @@ const createMedia = (overrides: Partial<UseFocusTimerMediaResult> = {}): UseFocu
   setCurrentBg: vi.fn(),
   setCurrentNoise: vi.fn(),
   setVolume: vi.fn(),
+  commitVolume: vi.fn(),
   setAudioMode: vi.fn(),
   setBgMode: vi.fn(),
   setBgTimerInterval: vi.fn(),
@@ -151,7 +153,7 @@ const createTaskView = (overrides: Partial<FocusTaskView> = {}): FocusTaskView =
   id: 'task-1',
   title: '写计划',
   timeLabel: '09:00 - 10:00',
-  scene: '学习',
+  scene: '学习' as unknown as FocusTaskView['scene'],
   estimatedMinutes: 60,
   completed: false,
   sourceTask: {

@@ -45,7 +45,7 @@ interface SleepCsvImportModalProps {
 
 const SleepCsvImportModal: React.FC<SleepCsvImportModalProps> = ({ open, onClose }) => {
   const { message } = App.useApp();
-  const [records, setRecords] = useState<SleepRecord[]>([]);
+  const [, setRecords] = useState<SleepRecord[]>([]);
   const [importVendor, setImportVendor] = useState<SleepImportVendor>('huawei');
   const [parsedTable, setParsedTable] = useState<ParsedCsvTable | null>(null);
   const [pendingDrafts, setPendingDrafts] = useState<SleepImportRowDraft[]>([]);
@@ -87,8 +87,22 @@ const SleepCsvImportModal: React.FC<SleepCsvImportModalProps> = ({ open, onClose
     }
   }, []);
 
+  const clearImportSession = useCallback(() => {
+    fileLoadSeqRef.current += 1;
+    setLoadingFile(false);
+    setParsedTable(null);
+    setPendingDrafts([]);
+    setMappingMode(false);
+    setColumnMapping({ date: '', bedTime: '', wakeTime: '' });
+    setImportReport('');
+    setParseWarnings([]);
+    setParseSkippedCount(0);
+    setPickedFileName('');
+  }, []);
+
   useEffect(() => {
     if (!open) {
+      clearImportSession();
       return;
     }
     void fetchRecords();
@@ -100,20 +114,7 @@ const SleepCsvImportModal: React.FC<SleepCsvImportModalProps> = ({ open, onClose
     };
     window.addEventListener(DB_UPDATED_EVENT, handler);
     return () => window.removeEventListener(DB_UPDATED_EVENT, handler);
-  }, [fetchRecords, open]);
-
-  const clearImportSession = () => {
-    fileLoadSeqRef.current += 1;
-    setLoadingFile(false);
-    setParsedTable(null);
-    setPendingDrafts([]);
-    setMappingMode(false);
-    setColumnMapping({ date: '', bedTime: '', wakeTime: '' });
-    setImportReport('');
-    setParseWarnings([]);
-    setParseSkippedCount(0);
-    setPickedFileName('');
-  };
+  }, [clearImportSession, fetchRecords, open]);
 
   const handleClose = () => {
     if (importingRef.current) return;

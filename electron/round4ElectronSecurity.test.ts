@@ -62,15 +62,20 @@ describe('Round 4 Slice A — Electron security & bridge hardening', () => {
     ).toBe(false);
 
     // Auto-detected auxiliary window URL from webContents.getURL() also blocks leaving focusFloating=1
-    let willNavigate: ((event: { preventDefault: () => void }, url: string) => void) | null = null;
-    let willRedirect: ((event: { preventDefault: () => void }, url: string) => void) | null = null;
+    const navHandlers: {
+      willNavigate: ((event: { preventDefault: () => void }, url: string) => void) | null;
+      willRedirect: ((event: { preventDefault: () => void }, url: string) => void) | null;
+    } = {
+      willNavigate: null,
+      willRedirect: null,
+    };
     const mockAuxWin = {
       webContents: {
         getURL: () => 'http://localhost:5173/?focusFloating=1',
         setWindowOpenHandler: vi.fn(),
         on: vi.fn((eventName: string, fn: any) => {
-          if (eventName === 'will-navigate') willNavigate = fn;
-          if (eventName === 'will-redirect') willRedirect = fn;
+          if (eventName === 'will-navigate') navHandlers.willNavigate = fn;
+          if (eventName === 'will-redirect') navHandlers.willRedirect = fn;
         }),
       },
     };
@@ -79,15 +84,15 @@ describe('Round 4 Slice A — Electron security & bridge hardening', () => {
       allowExternalOpen: false,
     });
     const escalateEvent = { preventDefault: vi.fn() };
-    willNavigate?.(escalateEvent, 'http://localhost:5173/');
+    navHandlers.willNavigate?.(escalateEvent, 'http://localhost:5173/');
     expect(escalateEvent.preventDefault).toHaveBeenCalledTimes(1);
 
     const redirectEscalateEvent = { preventDefault: vi.fn() };
-    willRedirect?.(redirectEscalateEvent, 'http://localhost:5173/?notes-export=1');
+    navHandlers.willRedirect?.(redirectEscalateEvent, 'http://localhost:5173/?notes-export=1');
     expect(redirectEscalateEvent.preventDefault).toHaveBeenCalledTimes(1);
 
     const sameAuxEvent = { preventDefault: vi.fn() };
-    willNavigate?.(sameAuxEvent, 'http://localhost:5173/?focusFloating=1');
+    navHandlers.willNavigate?.(sameAuxEvent, 'http://localhost:5173/?focusFloating=1');
     expect(sameAuxEvent.preventDefault).not.toHaveBeenCalled();
   });
 
@@ -503,14 +508,14 @@ describe('Round 4 Slice A — Electron security & bridge hardening', () => {
       expect(readBridgeDiscoveryFile(badDiscovery)).toBeNull();
 
       const trayPath = path.join(dir, 'focus-deferral-tray.json');
-      let resolveFirst: (() => void) | null = null;
+      const firstState: { resolveFirst: (() => void) | null } = { resolveFirst: null };
       const persistedTaskIds: string[] = [];
       const tray = createFocusDeferralTray({
         persistPath: trayPath,
         persistFocusSession: async (log) => {
           persistedTaskIds.push(String(log.taskId));
           if (persistedTaskIds.length === 1) {
-            await new Promise<void>((resolve) => { resolveFirst = resolve; });
+            await new Promise<void>((resolve) => { firstState.resolveFirst = resolve; });
           } else {
             throw new Error('transient busy');
           }
@@ -522,6 +527,7 @@ describe('Round 4 Slice A — Electron security & bridge hardening', () => {
         startTime: '09:00',
         endTime: '09:25',
         duration: 25,
+        tag: '专注',
       });
       const flushing = tray.flushPendingFocusCompletions();
       tray.clear();
@@ -531,8 +537,9 @@ describe('Round 4 Slice A — Electron security & bridge hardening', () => {
         startTime: '10:00',
         endTime: '10:25',
         duration: 25,
+        tag: '专注',
       });
-      resolveFirst?.();
+      firstState.resolveFirst?.();
       await flushing;
       expect(tray.getPendingItems().map((item) => item.id)).toContain(kept.id);
 

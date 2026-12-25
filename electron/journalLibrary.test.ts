@@ -1094,4 +1094,40 @@ describe('journal library backend', () => {
       memDb.close();
     }
   });
+
+  it('T10-11: resolvePathInRoot enforces fs.realpath containment against symlinks escaping journalRoot', async () => {
+    const mod = await import('./journalLibrary');
+    const root = path.resolve('C:\\Documents\\LifeManager\\Journals');
+    const outside = path.resolve('C:\\OutsideSecret\\2026-03-18.md');
+
+    const realpathMock = vi.fn(async (targetPath: string) => {
+      const resolved = path.resolve(targetPath);
+      if (resolved === root) return root;
+      if (resolved === path.join(root, '2026', '2026-03')) {
+        return path.resolve('C:\\OutsideSecret');
+      }
+      const err = new Error('ENOENT') as Error & { code?: string };
+      err.code = 'ENOENT';
+      throw err;
+    });
+    const lstatMock = vi.fn(async () => ({ isSymbolicLink: () => false }));
+
+    (fsMock as Record<string, unknown>).realpath = realpathMock;
+    (fsMock as Record<string, unknown>).lstat = lstatMock;
+
+    try {
+      await expect(
+        mod.resolvePathInRoot(path.join(root, '2026', '2026-03', '2026-03-18.md'), root),
+      ).rejects.toThrow(/outside journal root/i);
+
+      await expect(mod.resolvePathInRoot(outside, root)).rejects.toThrow(/outside journal root/i);
+
+      realpathMock.mockImplementation(async (targetPath: string) => path.resolve(targetPath));
+      const validPath = path.join(root, '2026', '2026-03', '2026-03-18.md');
+      await expect(mod.resolvePathInRoot(validPath, root)).resolves.toBe(validPath);
+    } finally {
+      delete (fsMock as Record<string, unknown>).realpath;
+      delete (fsMock as Record<string, unknown>).lstat;
+    }
+  });
 });

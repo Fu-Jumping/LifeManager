@@ -127,7 +127,20 @@ export function useScrollEdgeFade<T extends HTMLElement = HTMLDivElement>(
       }
       resizeObserver?.disconnect();
     };
-  }, [resolveTarget, threshold, ...deps]);
+  }, [resolveTarget, threshold]);
+
+  const prevDepsRef = useRef<DependencyList | null>(null);
+  useEffect(() => {
+    const prev = prevDepsRef.current;
+    const changed =
+      prev === null
+      || prev.length !== deps.length
+      || deps.some((item, index) => !Object.is(item, prev[index]));
+    if (changed) {
+      prevDepsRef.current = deps;
+      syncFade();
+    }
+  });
 
   return { ref, onScroll, syncFade };
 }

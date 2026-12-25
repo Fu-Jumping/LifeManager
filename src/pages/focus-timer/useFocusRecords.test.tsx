@@ -33,7 +33,7 @@ const createDb = (focusLogs: FocusLog[]): DBData => ({
   journals: {},
   dailyStats: [],
   settings: {},
-} as DBData);
+} as unknown as DBData);
 
 const renderRecords = (logs: FocusLog[]) => {
   getDBMock.mockResolvedValue(createDb(logs));
@@ -129,21 +129,19 @@ describe('useFocusRecords', () => {
     expect(result.current.achievements.map((achievement) => achievement.unlocked)).toEqual(expectedUnlocks);
   });
 
-  it('refreshes records on DB_UPDATED_EVENT all/focusLogs and dbSubscribeUpdated IPC', async () => {
+  it('T03-11: refreshes records via DB_UPDATED_EVENT without subscribing to duplicate dbSubscribeUpdated IPC', async () => {
     const initialLogs = [createFocusLog(1, { tag: '初始记录' })];
     const updatedLogs = [createFocusLog(1, { tag: '初始记录' }), createFocusLog(2, { tag: '新记录' })];
-    let ipcListener: ((payload: { key: keyof DBData; value: unknown }) => void) | null = null;
-    const unsubscribe = vi.fn();
+    const dbSubscribeUpdated = vi.fn();
 
-    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
-      dbSubscribeUpdated: vi.fn((cb) => {
-        ipcListener = cb;
-        return unsubscribe;
-      }),
-    };
+    window.electronAPI = {
+      dbSubscribeUpdated,
+    } as unknown as Window['electronAPI'];
 
     const { result, unmount } = renderRecords(initialLogs);
     await waitFor(() => expect(result.current.recentRecords).toHaveLength(1));
+
+    expect(dbSubscribeUpdated).not.toHaveBeenCalled();
 
     getDBMock.mockResolvedValue(createDb(updatedLogs));
     act(() => {
@@ -151,15 +149,18 @@ describe('useFocusRecords', () => {
     });
     await waitFor(() => expect(result.current.recentRecords).toHaveLength(2));
 
-    const ipcLogs = [...updatedLogs, createFocusLog(3, { tag: '主进程同步' })];
+    const pushedLogs = [...updatedLogs, createFocusLog(3, { tag: '实时同步' })];
     act(() => {
-      ipcListener?.({ key: 'focusLogs', value: ipcLogs });
+      window.dispatchEvent(new CustomEvent('lifemanager:db-updated', { detail: { key: 'focusLogs', value: pushedLogs } }));
     });
     expect(result.current.recentRecords).toHaveLength(3);
-    expect(result.current.recentRecords[0].label).toBe('主进程同步');
+    expect(result.current.recentRecords[0].label).toBe('实时同步');
 
     unmount();
-    expect(unsubscribe).toHaveBeenCalledTimes(1);
+    act(() => {
+      window.dispatchEvent(new CustomEvent('lifemanager:db-updated', { detail: { key: 'focusLogs', value: [] } }));
+    });
+    expect(result.current.recentRecords).toHaveLength(3);
   });
 
   it('FOC-14: sorts recent records by physical end timestamp with dayStartHour and cross-midnight handling', async () => {

@@ -235,6 +235,75 @@ describe('PrototypeFileTree interactions', () => {
     expect(onRenameCommit).not.toHaveBeenCalled();
   });
 
+  it('T10-11: rejects Windows reserved device names and trailing dots/spaces on inline rename, and locks renamed files with .md suffix', async () => {
+    const onRenameCommit = vi.fn();
+    const onDelete = vi.fn();
+    const movedTree: FileNode[] = [
+      {
+        key: 'C:\\notes\\deep.md',
+        title: 'deep.md',
+        isLeaf: true,
+        type: 'file',
+      },
+      {
+        key: 'C:\\notes\\renamed.md',
+        title: 'renamed.md',
+        isLeaf: true,
+        type: 'file',
+      },
+    ];
+
+    render(
+      <PrototypeFileTree
+        treeData={movedTree}
+        rootPath={'C:\\notes'}
+        activeFile={null}
+        onSelect={vi.fn()}
+        onRenameCommit={onRenameCommit}
+        onDelete={onDelete}
+        onMove={vi.fn()}
+      />,
+    );
+
+    for (const invalidName of ['CON', 'con.md', 'NUL', 'COM1', 'LPT9', 'test.', 'test ']) {
+      fireEvent.contextMenu(screen.getByText('deep'));
+      const renameMenuItems = await screen.findAllByText('重命名');
+      fireEvent.click(renameMenuItems[renameMenuItems.length - 1]);
+      const renameInput = screen.getByLabelText('重命名笔记');
+      fireEvent.change(renameInput, { target: { value: invalidName } });
+      fireEvent.keyDown(renameInput, { key: 'Enter' });
+      expect(onRenameCommit).not.toHaveBeenCalled();
+    }
+
+    let resolveRename!: (value: boolean) => void;
+    onRenameCommit.mockImplementationOnce(
+      () => new Promise<boolean>((resolve) => { resolveRename = resolve; }),
+    );
+
+    fireEvent.contextMenu(screen.getByText('deep'));
+    const renameMenuItems = await screen.findAllByText('重命名');
+    fireEvent.click(renameMenuItems[renameMenuItems.length - 1]);
+    const fileInput = screen.getByLabelText('重命名笔记');
+    fireEvent.change(fileInput, { target: { value: 'renamed' } });
+    fireEvent.keyDown(fileInput, { key: 'Enter' });
+
+    expect(onRenameCommit).toHaveBeenCalledWith('C:\\notes\\deep.md', 'renamed');
+
+    // While rename of deep.md -> renamed.md is in-flight, deleting renamed.md is blocked by the .md-normalized lock key
+    fireEvent.contextMenu(screen.getByText('renamed'));
+    const deleteMenuItemsWhileLocked = await screen.findAllByText('删除');
+    fireEvent.click(deleteMenuItemsWhileLocked[deleteMenuItemsWhileLocked.length - 1]);
+    expect(onDelete).not.toHaveBeenCalled();
+
+    resolveRename(true);
+    await waitFor(async () => {
+      fireEvent.contextMenu(screen.getByText('renamed'));
+      const deleteMenuItemsUnlocked = await screen.findAllByText('删除');
+      fireEvent.click(deleteMenuItemsUnlocked[deleteMenuItemsUnlocked.length - 1]);
+      expect(onDelete).toHaveBeenCalledWith('C:\\notes\\renamed.md');
+    });
+  });
+
   it('uses chevron-down for both collapsed and expanded folders, expands all when expandAll=true, and exposes tree accessibility attributes', () => {
     const { container, rerender } = render(
       <PrototypeFileTree

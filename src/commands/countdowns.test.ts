@@ -136,7 +136,7 @@ describe('countdown commands', () => {
       ...(originalApi ?? {}),
       dbRead: vi.fn(async () => db),
       dbUpdate,
-    } as Window['electronAPI'];
+    } as unknown as Window['electronAPI'];
 
     const events: Event[] = [];
     const listener = (event: Event) => events.push(event);

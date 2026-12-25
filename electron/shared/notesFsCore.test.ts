@@ -185,8 +185,8 @@ describe('pure node notesFsCore (zero electron mock)', () => {
       const { writeMergedNotesMetaToRoot } = await import('./notesFsCore');
       await writeMergedNotesMetaToRoot(rootDir, {
         docs: {
-          'keep.md': { tags: ['alpha'], pinned: true },
-          'deleted.md': { tags: ['stale'], pinned: false },
+          'keep.md': { tags: ['alpha'], starred: true },
+          'deleted.md': { tags: ['stale'], starred: false },
         },
       });
       const merged = await writeMergedNotesMetaToRoot(rootDir, {

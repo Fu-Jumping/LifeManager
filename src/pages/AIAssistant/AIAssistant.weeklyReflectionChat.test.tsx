@@ -3,6 +3,7 @@ import '@testing-library/jest-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { App as AntdApp } from 'antd';
 import type { ReflectionLetter } from '../../types';
+import type { AIActionExecution, AIChatMessage, AIChatSession } from '../../types/ai';
 import type { AgentPendingRunSummary, AgentRunInput, AgentRunResult } from '../../types/aiAgent';
 import AIAssistantPage from './index';
 
@@ -22,10 +23,10 @@ const {
   readSettingsSnapshotMock: vi.fn(),
   readStatusMock: vi.fn(),
   listActiveReflectionLettersMock: vi.fn(async () => [] as ReflectionLetter[]),
-  readActiveSessionsMock: vi.fn(async () => []),
-  readMessagesMock: vi.fn(async () => []),
-  readExecutionsMock: vi.fn(async () => []),
-  readAllExecutionsMock: vi.fn(async () => []),
+  readActiveSessionsMock: vi.fn<() => Promise<AIChatSession[]>>(async () => []),
+  readMessagesMock: vi.fn<() => Promise<AIChatMessage[]>>(async () => []),
+  readExecutionsMock: vi.fn<() => Promise<AIActionExecution[]>>(async () => []),
+  readAllExecutionsMock: vi.fn<() => Promise<AIActionExecution[]>>(async () => []),
   saveSessionMock: vi.fn(async (session: unknown) => [session]),
   appendMessageMock: vi.fn(async (message: unknown) => [message]),
   saveExecutionMock: vi.fn(async () => []),
@@ -146,7 +147,7 @@ describe('AIAssistantPage weekly reflection conversation (Agent Runtime)', () =>
       aiAgentRun: aiAgentRunMock,
       aiAgentListPending: vi.fn(async () => []),
       aiStreamSubscribe: vi.fn(() => () => undefined),
-    };
+    } as unknown as Window['electronAPI'];
 
     renderPage();
 
@@ -230,7 +231,7 @@ describe('AIAssistantPage weekly reflection conversation (Agent Runtime)', () =>
       aiAgentRun: aiAgentRunMock,
       aiAgentListPending: vi.fn(async () => []),
       aiStreamSubscribe: vi.fn(() => () => undefined),
-    };
+    } as unknown as Window['electronAPI'];
 
     renderPage();
 
@@ -312,10 +313,10 @@ describe('AIAssistantPage weekly reflection conversation (Agent Runtime)', () =>
     (window as typeof window & { electronAPI?: unknown }).electronAPI = {
       aiAgentRun: vi.fn(),
       aiAgentResume: aiAgentResumeMock,
-      aiAgentReject: vi.fn(async () => ({ ok: true, runId: 'run-refl-action', status: 'rejected', message: 'ok' })),
+      aiAgentReject: vi.fn(async () => ({ ok: true, runId: 'run-refl-action', status: 'rejected' as const, message: 'ok' })),
       aiAgentListPending: vi.fn(async () => [pendingRun]),
       aiStreamSubscribe: vi.fn(() => () => undefined),
-    };
+    } as unknown as Window['electronAPI'];
 
     renderPage();
 

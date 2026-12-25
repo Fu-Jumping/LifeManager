@@ -20,7 +20,7 @@ import { diffCalendarDaysUtc } from '../../../utils/logicalDate';
 import { useLogicalToday } from '../../../hooks/useLogicalToday';
 import { MAX_SAFE_PROGRESS_VALUE, fromMinutes, toMinutes } from '../../../utils/progressTime';
 import { useProjectCompanionToast } from '../pcToastContext';
-import { PcAllGlyph, PcFeedRow, PcRailEmptyLine, PcRailGroup, PcRailItem } from './ProjectCompanionLeftRail';
+import { PcFeedRow, PcRailEmptyLine, PcRailGroup, PcRailItem } from './ProjectCompanionLeftRail';
 import projectGlyph from '../../../assets/decarding/project.png';
 
 type ProgressFilter = 'all' | 'in_progress' | 'paused' | 'not_started' | 'completed';

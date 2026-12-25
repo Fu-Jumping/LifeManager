@@ -443,9 +443,14 @@ export const AgentPendingApprovalCard = ({
     AgentPendingApprovalEditedValues
   >({});
 
+  const pendingActionsRef = useRef(pendingRun.pendingActions);
+  useEffect(() => {
+    pendingActionsRef.current = pendingRun.pendingActions;
+  }, [pendingRun.pendingActions]);
+
   useEffect(() => {
     if (!isSelectionControlled) {
-      setUncontrolledSelectedIds(pendingRun.pendingActions.map((action) => action.toolCallId));
+      setUncontrolledSelectedIds(pendingActionsRef.current.map((action) => action.toolCallId));
     }
     if (!isEditsControlled) {
       setUncontrolledEditedValues({});

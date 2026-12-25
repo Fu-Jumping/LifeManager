@@ -132,7 +132,7 @@ describe('focus session command adapter', () => {
     } as never;
 
     vi.resetModules();
-    const createFocusCommandsSpy = vi.fn(() => ({
+    const createFocusCommandsSpy = vi.fn((_deps: unknown) => ({
       addFocusSession: vi.fn(async () => {}),
       replaceFocusSession: vi.fn(async () => {}),
       deleteFocusSession: vi.fn(async () => {}),

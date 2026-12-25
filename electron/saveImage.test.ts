@@ -5,7 +5,13 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import * as atomicFileModule from './external/atomicFile';
-import { resolveAvailableImagePath, sanitizeExportFileName, saveImageToDefaultPath } from './saveImage';
+import {
+  normalizeImageExportDir,
+  normalizeSavedImageExtension,
+  resolveAvailableImagePath,
+  sanitizeExportFileName,
+  saveImageToDefaultPath,
+} from './saveImage';
 
 describe('saveImageToDefaultPath', () => {
   const tempDirs: string[] = [];
@@ -179,5 +185,41 @@ describe('saveImageToDefaultPath', () => {
     } finally {
       writeSpy.mockRestore();
     }
+  });
+
+  it('T02-08: normalizeSavedImageExtension increments _1/_2 suffix when forced .png rewrite collides with existing file', async () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lifemanager-save-image-t0208-'));
+    tempDirs.push(tempDir);
+
+    const jpgChoice = path.join(tempDir, 'daily.jpg');
+    expect(normalizeSavedImageExtension(jpgChoice)).toBe(path.join(tempDir, 'daily.png'));
+
+    await fs.promises.writeFile(path.join(tempDir, 'daily.png'), Buffer.from('existing-0'));
+    expect(normalizeSavedImageExtension(jpgChoice)).toBe(path.join(tempDir, 'daily_1.png'));
+
+    await fs.promises.writeFile(path.join(tempDir, 'daily_1.png'), Buffer.from('existing-1'));
+    expect(normalizeSavedImageExtension(jpgChoice)).toBe(path.join(tempDir, 'daily_2.png'));
+
+    // Explicit .png path already confirmed by OS save dialog is returned unchanged
+    const explicitPng = path.join(tempDir, 'daily.png');
+    expect(normalizeSavedImageExtension(explicitPng)).toBe(explicitPng);
+    expect(normalizeSavedImageExtension(path.join(tempDir, 'DAILY.PNG'))).toBe(
+      path.join(tempDir, 'DAILY.PNG'),
+    );
+  });
+
+  it('T04-10: normalizeImageExportDir normalizes bare Windows drive D: and keeps directories ending with .png', async () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lifemanager-save-image-t0410-'));
+    tempDirs.push(tempDir);
+
+    expect(normalizeImageExportDir('D:')).toBe('D:\\');
+    expect(normalizeImageExportDir('d:')).toBe('d:\\');
+
+    const dotPngDir = path.join(tempDir, 'shots.png');
+    fs.mkdirSync(dotPngDir, { recursive: true });
+    expect(normalizeImageExportDir(dotPngDir)).toBe(dotPngDir);
+
+    const trailingSlashDir = `${path.join(tempDir, 'future.png')}${path.sep}`;
+    expect(normalizeImageExportDir(trailingSlashDir)).toBe(path.join(tempDir, 'future.png'));
   });
 });

@@ -54,6 +54,8 @@ const CountdownTimer: React.FC<CountdownTimerProps> = ({
   const [selectedCategory, setSelectedCategory] = useState<CountdownCategoryFilter>(ALL_COUNTDOWN_CATEGORY);
   const countdownsSeqRef = useRef(0);
   const settingsSeqRef = useRef(0);
+  const dayStartHourRef = useRef<number | undefined>(undefined);
+  const fetchCountdownsRef = useRef<() => Promise<void>>(async () => {});
 
   const fetchCountdowns = async () => {
     const cSeq = ++countdownsSeqRef.current;
@@ -75,7 +77,12 @@ const CountdownTimer: React.FC<CountdownTimerProps> = ({
   };
 
   useEffect(() => {
-    void fetchCountdowns();
+    dayStartHourRef.current = settings?.schedule?.dayStartHour;
+    fetchCountdownsRef.current = fetchCountdowns;
+  });
+
+  useEffect(() => {
+    void fetchCountdownsRef.current();
   }, []);
 
   useEffect(() => {
@@ -84,12 +91,14 @@ const CountdownTimer: React.FC<CountdownTimerProps> = ({
       if (!detail?.key) return;
       if (detail.key === 'settings' && detail.value) {
         settingsSeqRef.current += 1;
-        setSettings(detail.value as AppSettings);
+        const nextSettings = detail.value as AppSettings;
+        dayStartHourRef.current = nextSettings.schedule?.dayStartHour;
+        setSettings(nextSettings);
       }
       if (detail.key === 'countdowns' && Array.isArray(detail.value)) {
         countdownsSeqRef.current += 1;
         const activeItems = (detail.value as Countdown[]).filter(isActiveSyncEntity);
-        const nextItems = sortCountdowns(activeItems, settings?.schedule?.dayStartHour);
+        const nextItems = sortCountdowns(activeItems, dayStartHourRef.current);
         setCountdowns(nextItems);
         setEditingCountdown((prev) => {
           if (prev && !nextItems.some((item) => item.id === prev.id)) {
@@ -152,7 +161,7 @@ const CountdownTimer: React.FC<CountdownTimerProps> = ({
       console.error('Delete countdown failed:', error);
       message.error('删除失败');
     }
-  }, [message, showPcToast]);
+  }, [message, settings?.schedule?.dayStartHour, showPcToast]);
 
   const handleSave = useCallback(async (input: CountdownSaveInput) => {
     try {
@@ -174,7 +183,7 @@ const CountdownTimer: React.FC<CountdownTimerProps> = ({
       message.error('保存失败');
       throw error;
     }
-  }, [message, showPcToast]);
+  }, [message, settings?.schedule?.dayStartHour, showPcToast]);
 
   const handleAdd = useCallback(() => {
     setEditingCountdown(null);

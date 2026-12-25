@@ -96,7 +96,7 @@ describe('tray manager close behavior', () => {
     const manager = createTrayManager({
       getCloseAction: () => 'ask',
       saveCloseAction,
-      confirmCloseAction: vi.fn(async () => ({ action: 'quit', remember: true })),
+      confirmCloseAction: vi.fn(async () => ({ action: 'quit' as const, remember: true })),
       quitApp,
       restoreMainWindow: vi.fn(),
       iconPath: 'build/icon.ico',

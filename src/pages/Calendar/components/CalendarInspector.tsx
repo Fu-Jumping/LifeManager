@@ -121,7 +121,7 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
   layers,
   selected,
   onClose,
-  onSelect,
+  onSelect: _onSelect,
   onCourseEdit,
   onCourseDetail,
   onCourseUpdate,
@@ -667,6 +667,9 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
   const renderTask = () => {
     if (!task) return renderSummary();
     const isBacklog = !task.startTime;
+    const isAllDayOnlyTask = Boolean(
+      task.occurrenceMeta || task.dateMode === 'recurring' || task.dateMode === 'progress',
+    );
     const dateStr = task.startDate || task.planDate;
     const activeLayer = layerOfTask(task);
     const sceneChips: Array<{ key: TaskScene; layer: CalendarLayerKey; label: string }> = [
@@ -783,7 +786,14 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
             {task.status === 'completed' ? '标为未完成' : '标记完成'}
           </button>
           {!isBacklog ? (
-            <button type="button" className="cal-mini-btn" onClick={() => onTaskUnslot(task)}>移回待排</button>
+            <button
+              type="button"
+              className="cal-mini-btn"
+              title={isAllDayOnlyTask ? '清除具体时段，放入全天行' : undefined}
+              onClick={() => onTaskUnslot(task)}
+            >
+              {isAllDayOnlyTask ? '设为全天' : '移回待排'}
+            </button>
           ) : null}
           {isBacklog ? <button type="button" className="cal-mini-btn" onClick={() => onTaskEdit(task)}>编辑任务</button> : null}
           <button type="button" className="cal-mini-btn" onClick={() => onTaskOpen(task)}>完整详情</button>
@@ -806,7 +816,11 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
           {course
             ? '课程详情'
             : task
-              ? (task.startTime ? '已排时段' : '待排任务')
+              ? (task.startTime
+                  ? '已排时段'
+                  : (task.occurrenceMeta || task.dateMode === 'recurring' || task.dateMode === 'progress'
+                      ? '全天事项'
+                      : '待排任务'))
               : '本周概览'}
         </span>
         <button type="button" className="cal-icon-btn" id="cal-insp-close-btn" aria-label="收起面板" title="收起面板" onClick={onClose}>

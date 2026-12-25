@@ -111,7 +111,7 @@ export const useJournalLibrary = () => {
   const [fileTree, setFileTree] = useState<FileNode[]>([]);
   const [activeFile, setActiveFile] = useState<string | null>(null);
   const [draftContent, setDraftContent] = useState('');
-  const [persistedContent, setPersistedContent] = useState('');
+  const [, setPersistedContent] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [saveState, setSaveState] = useState<NotesSaveState>('idle');
   const [nav, setNav] = useState<NotesNavigationState>(EMPTY_NAVIGATION);
@@ -1333,14 +1333,16 @@ export const useJournalLibrary = () => {
   }, [flushPendingSave]);
 
   useEffect(() => {
+    const pendingSaves = pendingSaveRef.current;
+    const metaQueueByDate = metaQueueByDateRef.current;
     return () => {
       const hasPendingWork =
-        pendingSaveRef.current.size > 0
+        pendingSaves.size > 0
         || currentWritePromiseRef.current !== null
         || saveTimerRef.current !== null
-        || metaQueueByDateRef.current.size > 0;
+        || metaQueueByDate.size > 0;
       clearSaveTimer();
-      const pendingMetaFlushes = Array.from(metaQueueByDateRef.current.values());
+      const pendingMetaFlushes = Array.from(metaQueueByDate.values());
       const flushPromise = flushPendingSave('unmount').then(async (flushed) => {
         if (pendingMetaFlushes.length > 0) {
           await Promise.allSettled(pendingMetaFlushes);
@@ -1352,7 +1354,7 @@ export const useJournalLibrary = () => {
       }
       void flushPromise.then(
         (flushed) => {
-          if (flushed && pendingSaveRef.current.size === 0) {
+          if (flushed && pendingSaves.size === 0) {
             clearRendererDirty('journal-library-editor');
           }
         },

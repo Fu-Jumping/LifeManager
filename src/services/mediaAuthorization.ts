@@ -132,8 +132,14 @@ export const useAuthorizedLocalMediaUrl = (source: MediaSource) => {
 };
 
 export const useAuthorizedLocalMediaUrls = (sources: MediaSource[]) => {
-  const signature = useMemo(() => sources.map((source) => String(source || '')).join('\u0001'), [sources]);
-  const sourceValues = useMemo(() => sources.map((source) => source ?? null), [signature]);
+  const sourceKey = useMemo(
+    () => JSON.stringify(sources.map((source) => source ?? null)),
+    [sources],
+  );
+  const sourceValues = useMemo(
+    () => JSON.parse(sourceKey) as (string | null)[],
+    [sourceKey],
+  );
   const displayUrls = useMemo(() => sourceValues.map((source) => resolveLocalMediaDisplayUrl(source)), [sourceValues]);
   const filePaths = useMemo(() => sourceValues.map((source) => localMediaSourceToFilePath(source)), [sourceValues]);
   const [urls, setUrls] = useState(() =>

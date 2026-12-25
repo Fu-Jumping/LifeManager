@@ -12,19 +12,19 @@ describe('dbSnapshot single-flight', () => {
   beforeEach(() => {
     resetRawDbSnapshotForTests();
     delete window.__lmRawDbSnapshotPromise;
-    (window as typeof window & { electronAPI?: unknown }).electronAPI = undefined;
+    (window as unknown as { electronAPI?: unknown }).electronAPI = undefined;
   });
 
   afterEach(() => {
     vi.clearAllMocks();
     delete window.__lmRawDbSnapshotPromise;
-    (window as typeof window & { electronAPI?: unknown }).electronAPI = undefined;
+    (window as unknown as { electronAPI?: unknown }).electronAPI = undefined;
   });
 
   it('consumes the inline promise initiated by the boot script', async () => {
     const dbRead = vi.fn(async () => ({ settings: {} })) as DbReadMock;
-    window.__lmRawDbSnapshotPromise = dbRead();
-    (window as typeof window & { electronAPI?: unknown }).electronAPI = { dbRead };
+    window.__lmRawDbSnapshotPromise = dbRead() as unknown as Promise<import('../types').DBData>;
+    (window as unknown as { electronAPI?: unknown }).electronAPI = { dbRead };
 
     const snapshot = await readRawDbSnapshot();
 
@@ -39,7 +39,7 @@ describe('dbSnapshot single-flight', () => {
 
   it('single-flights concurrent calls when no inline promise exists', async () => {
     const dbRead = vi.fn(async () => ({ settings: {} })) as DbReadMock;
-    (window as typeof window & { electronAPI?: unknown }).electronAPI = { dbRead };
+    (window as unknown as { electronAPI?: unknown }).electronAPI = { dbRead };
 
     const [left, middle, right] = await Promise.all([
       readRawDbSnapshot(),
@@ -57,7 +57,7 @@ describe('dbSnapshot single-flight', () => {
     const dbRead = vi.fn<() => Promise<Record<string, unknown>>>()
       .mockRejectedValueOnce(new Error('first call failed'))
       .mockResolvedValueOnce({ tasks: [] });
-    (window as typeof window & { electronAPI?: unknown }).electronAPI = { dbRead };
+    (window as unknown as { electronAPI?: unknown }).electronAPI = { dbRead };
 
     await expect(readRawDbSnapshot()).rejects.toThrow('first call failed');
     await expect(readRawDbSnapshot()).resolves.toEqual({ tasks: [] });
@@ -67,7 +67,7 @@ describe('dbSnapshot single-flight', () => {
 
   it('prewarms without surfacing the snapshot to callers', async () => {
     const dbRead = vi.fn(async () => ({ settings: {} })) as DbReadMock;
-    (window as typeof window & { electronAPI?: unknown }).electronAPI = { dbRead };
+    (window as unknown as { electronAPI?: unknown }).electronAPI = { dbRead };
 
     await expect(prewarmRawDbSnapshot()).resolves.toBeUndefined();
     expect(dbRead).toHaveBeenCalledTimes(1);
@@ -81,7 +81,7 @@ describe('dbSnapshot single-flight', () => {
     const dbRead = vi.fn<() => Promise<Record<string, unknown>>>()
       .mockReturnValueOnce(firstPromise)
       .mockResolvedValueOnce({ tasks: [{ id: 'fresh' }] });
-    (window as typeof window & { electronAPI?: unknown }).electronAPI = { dbRead };
+    (window as unknown as { electronAPI?: unknown }).electronAPI = { dbRead };
 
     const staleRead = readRawDbSnapshot();
     resetRawDbSnapshotForTests();
@@ -97,11 +97,11 @@ describe('dbSnapshot single-flight', () => {
   it('SHELL-4: clears a rejected inline boot promise so subsequent readRawDbSnapshot calls retry via dbRead', async () => {
     const inlineRejection = Promise.reject(new Error('transient boot dbRead failure'));
     inlineRejection.catch(() => undefined);
-    window.__lmRawDbSnapshotPromise = inlineRejection;
+    window.__lmRawDbSnapshotPromise = inlineRejection as unknown as Promise<import('../types').DBData>;
 
     const dbRead = vi.fn<() => Promise<Record<string, unknown>>>()
       .mockResolvedValueOnce({ tasks: [{ id: 'recovered' }] });
-    (window as typeof window & { electronAPI?: unknown }).electronAPI = { dbRead };
+    (window as unknown as { electronAPI?: unknown }).electronAPI = { dbRead };
 
     await expect(readRawDbSnapshot()).rejects.toThrow('transient boot dbRead failure');
     expect(window.__lmRawDbSnapshotPromise).toBeUndefined();
@@ -115,11 +115,11 @@ describe('dbSnapshot single-flight', () => {
     const bootPromise = new Promise<Record<string, unknown>>((_, reject) => {
       rejectBoot = reject;
     });
-    window.__lmRawDbSnapshotPromise = bootPromise;
+    window.__lmRawDbSnapshotPromise = bootPromise as unknown as Promise<import('../types').DBData>;
 
     const dbRead = vi.fn<() => Promise<Record<string, unknown>>>()
       .mockResolvedValueOnce({ habits: [{ id: 'h-1' }] });
-    (window as typeof window & { electronAPI?: unknown }).electronAPI = { dbRead };
+    (window as unknown as { electronAPI?: unknown }).electronAPI = { dbRead };
 
     const first = readRawDbSnapshot();
     const concurrent = readRawDbSnapshot();
@@ -138,15 +138,15 @@ describe('dbSnapshot single-flight', () => {
     const oldInline = new Promise<Record<string, unknown>>((_, reject) => {
       rejectOldInline = reject;
     });
-    window.__lmRawDbSnapshotPromise = oldInline;
+    window.__lmRawDbSnapshotPromise = oldInline as unknown as Promise<import('../types').DBData>;
 
     const dbRead = vi.fn<() => Promise<Record<string, unknown>>>();
-    (window as typeof window & { electronAPI?: unknown }).electronAPI = { dbRead };
+    (window as unknown as { electronAPI?: unknown }).electronAPI = { dbRead };
 
     const staleCall = readRawDbSnapshot();
     resetRawDbSnapshotForTests();
 
-    const newerInline = Promise.resolve({ settings: { recovered: true } });
+    const newerInline = Promise.resolve({ settings: { recovered: true } }) as unknown as Promise<import('../types').DBData>;
     window.__lmRawDbSnapshotPromise = newerInline;
     const freshCall = readRawDbSnapshot();
 
@@ -172,7 +172,7 @@ describe('dbSnapshot single-flight', () => {
       .mockResolvedValueOnce({ settings: { focus: { sounds: { enabled: false, volume: 0 } } } });
 
     // Preload exposes window.electronAPI before renderer modules load
-    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+    (window as unknown as { electronAPI?: unknown }).electronAPI = {
       dbRead,
       dbSubscribeUpdated,
     };
@@ -206,7 +206,7 @@ describe('dbSnapshot single-flight', () => {
       const nextDbRead = vi.fn<() => Promise<Record<string, unknown>>>()
         .mockResolvedValueOnce({ settings: { focus: { sounds: { enabled: true, volume: 25 } } } });
 
-      (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+      (window as unknown as { electronAPI?: unknown }).electronAPI = {
         dbRead: nextDbRead,
         dbSubscribeUpdated: nextSubscribe,
       };
@@ -236,7 +236,7 @@ describe('dbSnapshot single-flight', () => {
       .mockResolvedValueOnce({ tasks: [{ id: 't1' }] })
       .mockResolvedValueOnce({ tasks: [{ id: 't2' }] });
 
-    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+    (window as unknown as { electronAPI?: unknown }).electronAPI = {
       dbRead,
       dbSubscribeUpdated,
     };

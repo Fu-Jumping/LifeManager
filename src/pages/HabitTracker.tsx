@@ -393,7 +393,7 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({
     ...zhCN,
     Calendar: zhCN.Calendar ? { ...zhCN.Calendar } : undefined,
     DatePicker: zhCN.DatePicker ? { ...zhCN.DatePicker } : undefined,
-  }), [startOfWeek]);
+  }), []);
 
   if (loading) {
     return (

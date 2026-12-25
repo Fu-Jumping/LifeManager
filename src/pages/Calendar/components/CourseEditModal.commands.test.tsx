@@ -659,4 +659,198 @@ describe('CourseEditModal command wiring', () => {
     expect(softDeleteCourseExceptionMock).toHaveBeenCalledWith('exc-pm-note', expect.any(String));
     expect(softDeleteCourseExceptionMock).not.toHaveBeenCalledWith('exc-am', expect.any(String));
   });
+
+  it('T09-10 (1/2): lists active cancel/modify CourseExceptions in CourseEditModal and restores them via softDeleteCourseException', async () => {
+    const onExceptionChanged = vi.fn();
+    vi.mocked(getDB).mockResolvedValue({
+      courseExceptions: [
+        {
+          id: 'exc-cancel-1',
+          courseId: 'course-1',
+          originalDate: '2026-05-04',
+          originalStartTime: '08:00',
+          type: 'cancel',
+          reason: '本周调休',
+          createdAt: '2026-05-01T00:00:00.000Z',
+          updatedAt: '2026-05-01T00:00:00.000Z',
+          deletedAt: null,
+        },
+        {
+          id: 'exc-mod-1',
+          courseId: 'course-1',
+          originalDate: '2026-05-11',
+          originalStartTime: '08:00',
+          type: 'modify',
+          newDate: '2026-05-12',
+          newStartTime: '10:00',
+          newEndTime: '11:40',
+          newLocation: 'B202',
+          createdAt: '2026-05-01T00:00:00.000Z',
+          updatedAt: '2026-05-01T00:00:00.000Z',
+          deletedAt: null,
+        },
+        {
+          id: 'exc-other-course',
+          courseId: 'course-2',
+          originalDate: '2026-05-04',
+          type: 'cancel',
+          deletedAt: null,
+        },
+      ],
+      settings: { schedule: { startOfWeek: 1 } },
+    } as any);
+
+    render(
+      <AntdApp>
+        <CourseEditModal
+          visible
+          onCancel={() => undefined}
+          onSuccess={() => undefined}
+          onExceptionChanged={onExceptionChanged}
+          course={{
+            id: 'course-1',
+            name: '高等数学',
+            teacher: 'Prof. Li',
+            color: '#1677ff',
+            defaultLocation: 'A101',
+            semesterId: 'semester-1',
+            schedule: [
+              {
+                id: 'slot-1',
+                dayOfWeek: 1,
+                startTime: '08:00',
+                endTime: '09:40',
+                location: 'A101',
+                weekType: 'all',
+                startWeek: 1,
+                endWeek: 16,
+              },
+            ],
+            createdAt: '2026-05-01T00:00:00.000Z',
+            updatedAt: '2026-05-01T00:00:00.000Z',
+            deletedAt: null,
+          }}
+        />
+      </AntdApp>,
+    );
+
+    const section = await screen.findByTestId('course-edit-exceptions-section');
+    expect(section).toHaveTextContent('调休与调课记录');
+    expect(section).toHaveTextContent('2 条');
+    expect(section).toHaveTextContent('已调休');
+    expect(section).toHaveTextContent('已调课');
+    expect(section).toHaveTextContent('05/04 08:00');
+    expect(section).toHaveTextContent('改至 05/12 10:00–11:40 · B202');
+    expect(screen.queryByTestId('course-edit-exception-row-exc-other-course')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('course-edit-restore-exception-exc-cancel-1'));
+
+    await waitFor(() => {
+      expect(softDeleteCourseExceptionMock).toHaveBeenCalledWith('exc-cancel-1');
+    });
+    expect(onExceptionChanged).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId('course-edit-exception-row-exc-cancel-1')).not.toBeInTheDocument();
+    expect(screen.getByTestId('course-edit-exception-row-exc-mod-1')).toBeInTheDocument();
+  });
+
+  it('T09-10 (2/2): warns clearly when schedule weeks exceed configured semester totalWeeks and hides warning when within bounds or unconfigured', async () => {
+    getCurrentSemesterMock.mockResolvedValueOnce({
+      id: 'sem-short',
+      name: '12周短学期',
+      startDate: '2026-05-04',
+      totalWeeks: 12,
+      isCurrent: true,
+      createdAt: '2026-05-01T00:00:00.000Z',
+      updatedAt: '2026-05-01T00:00:00.000Z',
+      deletedAt: null,
+    });
+
+    const { rerender } = render(
+      <AntdApp>
+        <CourseEditModal
+          visible
+          onCancel={() => undefined}
+          onSuccess={() => undefined}
+          course={{
+            id: 'course-short-sem',
+            name: '专题研讨',
+            color: '#10B981',
+            semesterId: 'sem-short',
+            schedule: [
+              {
+                id: 'slot-1',
+                dayOfWeek: 1,
+                startTime: '09:00',
+                endTime: '10:30',
+                weekType: 'all',
+                startWeek: 1,
+                endWeek: 12,
+              },
+            ],
+            createdAt: '2026-05-01T00:00:00.000Z',
+            updatedAt: '2026-05-01T00:00:00.000Z',
+            deletedAt: null,
+          }}
+        />
+      </AntdApp>,
+    );
+
+    await screen.findByDisplayValue('专题研讨');
+    expect(screen.queryByTestId('course-edit-week-overflow-warning-0')).not.toBeInTheDocument();
+
+    const weekInputs = screen.getAllByRole('spinbutton');
+    fireEvent.change(weekInputs[1], { target: { value: '18' } });
+
+    const warning = await screen.findByTestId('course-edit-week-overflow-warning-0');
+    expect(warning).toHaveTextContent('当前学期共 12 周，第 13–18 周超出学期总周数，不会在周历显示');
+
+    // 改回 12 周后警告消失
+    fireEvent.change(weekInputs[1], { target: { value: '12' } });
+    await waitFor(() => {
+      expect(screen.queryByTestId('course-edit-week-overflow-warning-0')).not.toBeInTheDocument();
+    });
+
+    // 未配置学期时不显示超周警告
+    getCurrentSemesterMock.mockResolvedValueOnce(undefined as any);
+    rerender(
+      <AntdApp>
+        <CourseEditModal
+          visible={false}
+          onCancel={() => undefined}
+          onSuccess={() => undefined}
+        />
+      </AntdApp>,
+    );
+    rerender(
+      <AntdApp>
+        <CourseEditModal
+          visible
+          onCancel={() => undefined}
+          onSuccess={() => undefined}
+          course={{
+            id: 'course-no-sem',
+            name: '通识选修',
+            color: '#10B981',
+            semesterId: 'default',
+            schedule: [
+              {
+                id: 'slot-1',
+                dayOfWeek: 1,
+                startTime: '09:00',
+                endTime: '10:30',
+                weekType: 'all',
+                startWeek: 1,
+                endWeek: 18,
+              },
+            ],
+            createdAt: '2026-05-01T00:00:00.000Z',
+            updatedAt: '2026-05-01T00:00:00.000Z',
+            deletedAt: null,
+          }}
+        />
+      </AntdApp>,
+    );
+    await screen.findByDisplayValue('通识选修');
+    expect(screen.queryByTestId('course-edit-week-overflow-warning-0')).not.toBeInTheDocument();
+  });
 });

@@ -107,7 +107,7 @@ describe('DietFavoritesPanel（常吃快记带 + 管理 popover）', () => {
   it('quick-logs a real diet record through the band row button', async () => {
     renderPanel();
 
-    const rows = await screen.findByTestId('diet-fav-band-rows');
+    await screen.findByTestId('diet-fav-band-rows');
     fireEvent.click(screen.getByTestId('diet-fav-band-log-fav-1'));
 
     await waitFor(() => {

@@ -10,7 +10,12 @@ import {
   type ChatCollectionReadRequest,
   type ChatCollectionsSnapshot,
 } from '../../shared/ai/chatCollections';
-import type { AgentRunInput, AgentRunResult, AgentUndoInput } from '../../types/aiAgent';
+import type {
+  AgentPendingRunSummary,
+  AgentRunInput,
+  AgentRunResult,
+  AgentUndoInput,
+} from '../../types/aiAgent';
 import type { AgentMemoryCenterSnapshot } from '../../types/aiMemory';
 import type { AIChatStreamEvent } from '../../types/aiStream';
 
@@ -292,16 +297,7 @@ describe('AIAssistantPage — Phase E Agent Runtime Integration', () => {
     });
 
     let resumeAttempts = 0;
-    const pendingRunsStore: Array<{
-      runId: string;
-      sessionId: string;
-      assistantMessageId: string;
-      status: 'awaiting_approval';
-      pendingActions: AgentRunResult['pendingActions'];
-      expiresAt: string;
-      createdAt: string;
-      updatedAt: string;
-    }> = [];
+    const pendingRunsStore: AgentPendingRunSummary[] = [];
     const aiAgentResumeMock = vi.fn(async (input: { runId: string }): Promise<AgentRunResult> => {
       resumeAttempts += 1;
       const pausedEntry = pendingRunsStore.find((item) => item.runId === input.runId);
@@ -388,7 +384,7 @@ describe('AIAssistantPage — Phase E Agent Runtime Integration', () => {
         return res;
       }),
       aiAgentResume: aiAgentResumeMock,
-      aiAgentReject: vi.fn(async () => ({ ok: true, runId: 'r', status: 'rejected', message: 'ok' })),
+      aiAgentReject: vi.fn(async () => ({ ok: true, runId: 'r', status: 'rejected' as const, message: 'ok' })),
       aiAgentRefreshPending: vi.fn(async ({ runId }: { runId: string }) => {
         const current = pendingRunsStore.find((item) => item.runId === runId);
         if (!current) {
@@ -432,7 +428,7 @@ describe('AIAssistantPage — Phase E Agent Runtime Integration', () => {
         skippedExcluded: 0,
         ranAt: '2026-12-11T10:00:00.000Z',
       })),
-    };
+    } as unknown as Window['electronAPI'];
 
     renderAgentPage();
 
@@ -584,7 +580,7 @@ describe('AIAssistantPage — Phase E Agent Runtime Integration', () => {
         readFromChatCollections(dbSnapshot, request)),
       dbChatMutate: vi.fn(async (mutation: ChatCollectionMutation) => {
         const applied = applyChatCollectionMutation(dbSnapshot, mutation);
-        Object.assign(dbSnapshot, applied.snapshot);
+        Object.assign(dbSnapshot, applied.collections);
         return {
           ok: true,
           changedKeys: applied.changedKeys,
@@ -701,7 +697,7 @@ describe('AIAssistantPage — Phase E Agent Runtime Integration', () => {
         readFromChatCollections(dbSnapshot, request)),
       dbChatMutate: vi.fn(async (mutation: ChatCollectionMutation) => {
         const applied = applyChatCollectionMutation(dbSnapshot, mutation);
-        Object.assign(dbSnapshot, applied.snapshot);
+        Object.assign(dbSnapshot, applied.collections);
         return {
           ok: true,
           changedKeys: applied.changedKeys,
@@ -863,7 +859,7 @@ describe('AIAssistantPage — Phase E Agent Runtime Integration', () => {
         readFromChatCollections(dbSnapshot, request)),
       dbChatMutate: vi.fn(async (mutation: ChatCollectionMutation) => {
         const applied = applyChatCollectionMutation(dbSnapshot, mutation);
-        Object.assign(dbSnapshot, applied.snapshot);
+        Object.assign(dbSnapshot, applied.collections);
         return {
           ok: true,
           changedKeys: applied.changedKeys,
@@ -1019,7 +1015,7 @@ describe('AIAssistantPage — Phase E Agent Runtime Integration', () => {
     localStorage.setItem('lifemanager:ai-assistant-draft', JSON.stringify({
       version: 2,
       scopes: {
-        'source:daily-summary': {
+        'source:daily-summary|activeDate:2026-12-13': {
           savedAt: '2026-12-13T09:00:00.000Z',
           input: '',
           followUpInput: '',
@@ -1094,7 +1090,7 @@ describe('AIAssistantPage — Phase E Agent Runtime Integration', () => {
         readFromChatCollections(dbSnapshot, request)),
       dbChatMutate: vi.fn(async (mutation: ChatCollectionMutation) => {
         const applied = applyChatCollectionMutation(dbSnapshot, mutation);
-        Object.assign(dbSnapshot, applied.snapshot);
+        Object.assign(dbSnapshot, applied.collections);
         return {
           ok: true,
           changedKeys: applied.changedKeys,
@@ -1114,6 +1110,12 @@ describe('AIAssistantPage — Phase E Agent Runtime Integration', () => {
           entryContext={{
             source: 'daily-summary',
             currentPage: 'daily-summary',
+            sourceLabel: '每日总结',
+            description: '从每日总结进入',
+            activeDate: '2026-12-13',
+            sourceState: {
+              activeDate: '2026-12-13',
+            },
             requestId: 'req-drawer-iss027',
           }}
         />
@@ -1189,7 +1191,7 @@ describe('AIAssistantPage — Phase E Agent Runtime Integration', () => {
         readFromChatCollections(dbSnapshot, request)),
       dbChatMutate: vi.fn(async (mutation: ChatCollectionMutation) => {
         const applied = applyChatCollectionMutation(dbSnapshot, mutation);
-        Object.assign(dbSnapshot, applied.snapshot);
+        Object.assign(dbSnapshot, applied.collections);
         return {
           ok: true,
           changedKeys: applied.changedKeys,
@@ -1363,7 +1365,7 @@ describe('AIAssistantPage — Phase E Agent Runtime Integration', () => {
         readFromChatCollections(dbSnapshot, request)),
       dbChatMutate: vi.fn(async (mutation: ChatCollectionMutation) => {
         const applied = applyChatCollectionMutation(dbSnapshot, mutation);
-        Object.assign(dbSnapshot, applied.snapshot);
+        Object.assign(dbSnapshot, applied.collections);
         return {
           ok: true,
           changedKeys: applied.changedKeys,
@@ -1383,7 +1385,12 @@ describe('AIAssistantPage — Phase E Agent Runtime Integration', () => {
           entryContext={{
             source: 'daily-summary',
             currentPage: 'daily-summary',
+            sourceLabel: '每日总结',
+            description: '从每日总结进入',
             activeDate: '2026-12-17',
+            sourceState: {
+              activeDate: '2026-12-17',
+            },
             requestId: 'req-restart-wb',
           }}
         />
@@ -1411,7 +1418,12 @@ describe('AIAssistantPage — Phase E Agent Runtime Integration', () => {
           entryContext={{
             source: 'daily-summary',
             currentPage: 'daily-summary',
+            sourceLabel: '每日总结',
+            description: '从每日总结进入',
             activeDate: '2026-12-17',
+            sourceState: {
+              activeDate: '2026-12-17',
+            },
             requestId: 'req-restart-drawer',
           }}
         />
@@ -1532,12 +1544,12 @@ describe('AIAssistantPage — Phase E Agent Runtime Integration', () => {
         };
       }),
       aiAgentResume: aiAgentResumeMock,
-      aiAgentReject: vi.fn(async () => ({ ok: true, runId: 'r', status: 'rejected', message: 'ok' })),
+      aiAgentReject: vi.fn(async () => ({ ok: true, runId: 'r', status: 'rejected' as const, message: 'ok' })),
       aiAgentListPending: vi.fn(async () => [...pendingRunsStore]),
       aiAgentUndo: vi.fn(async () => ({ ok: true, message: '已撤销' })),
       aiStreamSubscribe: vi.fn(() => () => undefined),
       aiMemoryGetSnapshot: vi.fn(async () => memorySnapshotState),
-    };
+    } as unknown as Window['electronAPI'];
 
     renderAgentPage();
 
@@ -1712,13 +1724,13 @@ describe('AIAssistantPage — Phase E Agent Runtime Integration', () => {
         };
       }),
       aiAgentResume: aiAgentResumeMock,
-      aiAgentReject: vi.fn(async () => ({ ok: true, runId: 'run-conflict-refresh', status: 'rejected', message: 'ok' })),
+      aiAgentReject: vi.fn(async () => ({ ok: true, runId: 'run-conflict-refresh', status: 'rejected' as const, message: 'ok' })),
       aiAgentRefreshPending: aiAgentRefreshPendingMock,
       aiAgentListPending: vi.fn(async () => [...pendingRunsStore]),
       aiAgentUndo: vi.fn(async () => ({ ok: true, message: '已撤销' })),
       aiStreamSubscribe: vi.fn(() => () => undefined),
       aiMemoryGetSnapshot: vi.fn(async () => memorySnapshotState),
-    };
+    } as unknown as Window['electronAPI'];
 
     renderAgentPage();
 
@@ -1803,7 +1815,7 @@ describe('AIAssistantPage — Phase E Agent Runtime Integration', () => {
       aiAgentUndo: aiAgentUndoMock,
       aiStreamSubscribe: vi.fn(() => () => undefined),
       aiMemoryGetSnapshot: vi.fn(async () => memorySnapshotState),
-    };
+    } as unknown as Window['electronAPI'];
 
     renderAgentPage();
 

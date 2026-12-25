@@ -9,7 +9,12 @@ import DietHealthSection from './DietHealthSection';
 import { HealthToastProvider } from './HealthToast';
 
 const { getDBMock, saveDietFavoriteMock } = vi.hoisted(() => ({
-  getDBMock: vi.fn(async () => ({
+  getDBMock: vi.fn<() => Promise<{
+    dietRecords: Array<Record<string, unknown>>;
+    waterRecords: Array<Record<string, unknown>>;
+    dietFavorites: DietFavorite[];
+    settings: { diet?: { dailyWaterGoal?: number }; schedule?: { dayStartHour?: number } };
+  }>>(async () => ({
     dietRecords: [],
     waterRecords: [],
     dietFavorites: [],
@@ -197,6 +202,7 @@ describe('DietHealthSection layout（原型饮食主舞台）', () => {
       waterRecords: [
         { id: 'w1', date: '2026-05-10', amount: 1400, goal: 2000, deletedAt: null },
       ],
+      dietFavorites: [],
       settings: { diet: { dailyWaterGoal: 2000 } },
     });
   });

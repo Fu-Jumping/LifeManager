@@ -228,12 +228,17 @@ const useFocusFloatingViewportSize = (
 ) => {
   const [viewportSize, setViewportSize] = React.useState(() => readFloatingViewportSize(fallback));
 
+  const fallbackRef = React.useRef(fallback);
+  React.useEffect(() => {
+    fallbackRef.current = fallback;
+  }, [fallback]);
+
   React.useEffect(() => {
     let frameId: number | null = null;
 
     const commitViewportSize = () => {
       frameId = null;
-      const nextSize = readFloatingViewportSize(fallback);
+      const nextSize = readFloatingViewportSize(fallbackRef.current);
       setViewportSize((previous) => (
         previous.width === nextSize.width && previous.height === nextSize.height
           ? previous

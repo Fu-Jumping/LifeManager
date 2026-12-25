@@ -4,7 +4,7 @@ import { App as AntdApp } from 'antd';
 import { useRef, useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import type { ProgressRecord, Task } from '../../../types';
-import { PcAllGlyph, PcFeedRow, PcRailEmptyLine, PcRailGroup, PcRailItem, PcTagGlyph } from './ProjectCompanionLeftRail';
+import { PcFeedRow, PcRailEmptyLine, PcRailGroup, PcRailItem, PcTagGlyph } from './ProjectCompanionLeftRail';
 import ProjectCompanionProgressView from './ProjectCompanionProgressView';
 
 vi.mock('../../../services/db', () => ({
@@ -101,6 +101,7 @@ describe('ProjectCompanionLeftRail atoms', () => {
               onTaskRefresh={vi.fn()}
               onView={vi.fn()}
               onCreateProject={vi.fn()}
+              onEditProject={vi.fn()}
               railNode={railNode}
               railVisible
             />

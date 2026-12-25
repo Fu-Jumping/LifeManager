@@ -593,4 +593,78 @@ describe('CountdownTimer paper scene', () => {
 
     expect(screen.getByTestId('countdown-feature-days')).toHaveTextContent('15');
   });
+
+  it('T07-15: clears selectedId when countdowns becomes empty and uses 已过去 for past anniversary/birthday rows', () => {
+    const pastBirthday: Countdown = {
+      id: 'past-birthday',
+      title: '去年生日',
+      targetDate: '2026-08-01',
+      isAllDay: true,
+      category: 'Birthday',
+      createdAt: '2026-07-01T00:00:00.000Z',
+    };
+    const pastExam: Countdown = {
+      id: 'past-exam',
+      title: '期末考试',
+      targetDate: '2026-08-10',
+      isAllDay: true,
+      category: 'Exam',
+      createdAt: '2026-07-01T00:00:00.000Z',
+    };
+
+    const { rerender } = render(
+      <AntdApp>
+        <CountdownTimerScene
+          countdowns={[pastBirthday, pastExam]}
+          filteredCountdowns={[pastBirthday, pastExam]}
+          settings={null}
+          selectedCategory={ALL_COUNTDOWN_CATEGORY}
+          onCategoryChange={vi.fn()}
+          onAdd={vi.fn()}
+          onEdit={vi.fn()}
+          onDelete={vi.fn()}
+        />
+      </AntdApp>,
+    );
+
+    expect(screen.getByTestId('countdown-record-past-birthday')).toHaveTextContent('已过去');
+    expect(screen.getByTestId('countdown-record-past-exam')).toHaveTextContent('已达成');
+
+    // 手动选中第二项 past-birthday（列表按已过天数升序，past-exam 26天前在前，past-birthday 35天前在后）
+    fireEvent.click(screen.getByTestId('countdown-record-past-birthday'));
+    expect(screen.getByTestId('countdown-feature-card')).toHaveTextContent('去年生日');
+
+    // 列表清空后 selectedId 随之重置，后续再加入新列表时默认落回首项（past-exam）而非旧 selectedId
+    rerender(
+      <AntdApp>
+        <CountdownTimerScene
+          countdowns={[]}
+          filteredCountdowns={[]}
+          settings={null}
+          selectedCategory={ALL_COUNTDOWN_CATEGORY}
+          onCategoryChange={vi.fn()}
+          onAdd={vi.fn()}
+          onEdit={vi.fn()}
+          onDelete={vi.fn()}
+        />
+      </AntdApp>,
+    );
+    expect(screen.getByTestId('countdown-feature-empty')).toBeInTheDocument();
+
+    rerender(
+      <AntdApp>
+        <CountdownTimerScene
+          countdowns={[pastBirthday, pastExam]}
+          filteredCountdowns={[pastBirthday, pastExam]}
+          settings={null}
+          selectedCategory={ALL_COUNTDOWN_CATEGORY}
+          onCategoryChange={vi.fn()}
+          onAdd={vi.fn()}
+          onEdit={vi.fn()}
+          onDelete={vi.fn()}
+        />
+      </AntdApp>,
+    );
+    expect(screen.getByTestId('countdown-feature-card')).toHaveTextContent('期末考试');
+  });
 });

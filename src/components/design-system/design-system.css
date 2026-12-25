@@ -38,6 +38,11 @@
   line-height: 1;
   color: currentColor;
   vertical-align: middle;
+  overflow: visible;
+}
+
+.lm-ds-icon svg {
+  overflow: visible;
 }
 
 .lm-ds-icon--spin {

@@ -41,5 +41,34 @@ describe('exportPath utils', () => {
       filePaths: [],
     })).toBe('/');
   });
+
+  it('T04-10: normalizes bare drive D: to D:\\ and preserves .png-suffixed directories from folder picker or trailing slash', () => {
+    expect(normalizeExportDir('D:')).toBe('D:\\');
+    expect(normalizeExportDir('d:')).toBe('d:\\');
+    expect(normalizeExportDir('C:\\Users\\sky\\Desktop\\shots.png\\')).toBe(
+      'C:\\Users\\sky\\Desktop\\shots.png',
+    );
+    expect(normalizeExportDir('C:/Users/sky/Desktop/shots.png/')).toBe(
+      'C:/Users/sky/Desktop/shots.png',
+    );
+    expect(
+      normalizeExportDir('C:\\Users\\sky\\Desktop\\shots.png', { treatAsDirectory: true }),
+    ).toBe('C:\\Users\\sky\\Desktop\\shots.png');
+
+    expect(
+      getSelectedDirFromMediaSelect({
+        canceled: false,
+        baseDir: 'D:',
+        filePaths: [],
+      }),
+    ).toBe('D:\\');
+    expect(
+      getSelectedDirFromMediaSelect({
+        canceled: false,
+        baseDir: 'C:\\Users\\sky\\Desktop\\shots.png',
+        filePaths: [],
+      }),
+    ).toBe('C:\\Users\\sky\\Desktop\\shots.png');
+  });
 });
 

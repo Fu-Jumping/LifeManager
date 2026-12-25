@@ -610,7 +610,7 @@ describe('commands/reflectionLetters expected precondition guard (AIFE-7)', () =
           status: 'confirmed',
           confirmedTaskId: 'task-edited',
           appliedAt: '2026-03-15T20:00:00.000Z',
-        },
+        } as unknown as import('../types').ReflectionLetterAction,
       });
       listActiveReflectionLettersMock.mockResolvedValue([letter]);
       readRawDbSnapshotMock.mockResolvedValue({

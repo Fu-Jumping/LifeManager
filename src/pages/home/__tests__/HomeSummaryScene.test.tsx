@@ -161,10 +161,9 @@ describe('HomeSummaryScene layout', () => {
     expect(sceneCss).toContain("html[data-color-mode='dark'] .lm-home-summary::before");
     expect(sceneCss).toContain("html[data-color-mode='dark'] .lm-home-palm-shadow");
     expect(sceneCss).toContain("html[data-color-mode='dark'] .lm-home-date-button img");
-    expect(sceneCss).toContain("html[data-color-mode='dark'][data-theme='sunrise'] .lm-home-check.is-checked img");
-    expect(sceneCss).toContain("html[data-color-mode='dark'][data-theme='mist'] .lm-home-check.is-checked img");
-    expect(sceneCss).toContain("html[data-color-mode='dark'][data-theme='sky'] .lm-home-check.is-checked img");
-    expect(sceneCss).toContain("html[data-color-mode='dark'][data-theme='soil'] .lm-home-check.is-checked img");
+    expect(sceneCss).not.toContain('.lm-home-check.is-checked img');
+    expect(sceneCss).not.toContain('.lm-home-check img');
+    expect(sceneCss).toContain('.lm-home-check .lm-ds-checkmark');
   });
 
   it('renders topbar 导出总结图 button without 本周总结 even when journal card is hidden, and marks goals/habits lists with scroll edge fade', () => {
@@ -181,7 +180,7 @@ describe('HomeSummaryScene layout', () => {
             viewMode="today"
             greetingTitle="早上好"
             quote="专注当下"
-            metrics={{ focusMinutes: 0, completedTasks: 0, totalTasks: 1, journalChars: 0, tomorrowTasks: 0 }}
+            metrics={{ focusMinutes: 0, completedTasks: 0, totalTasks: 1, journalChars: 0, planCount: 0 }}
             onSelectToday={vi.fn()}
             onSelectYesterday={vi.fn()}
             onSelectPast={vi.fn()}
@@ -196,10 +195,11 @@ describe('HomeSummaryScene layout', () => {
                 id: 't1',
                 title: '整理周报',
                 color: '#2A8851',
+                tint: 'rgba(42, 136, 81, 0.12)',
                 completed: false,
                 recurring: false,
                 dateLabel: '今天',
-                dateTone: 'normal',
+                dateTone: 'muted',
                 task: { id: 't1', title: '整理周报', status: 'todo' } as never,
               }]}
               onAdd={vi.fn()}
@@ -218,6 +218,8 @@ describe('HomeSummaryScene layout', () => {
                 secondaryLabel: '每天',
                 type: 'boolean',
                 value: 0,
+                goal: 1,
+                unit: '次',
                 habit: { id: 'h1', title: '早起喝水', type: 'boolean', goal: 1 } as never,
               }]}
               onToggle={vi.fn()}

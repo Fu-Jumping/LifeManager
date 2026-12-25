@@ -32,7 +32,6 @@ describe('UI visible copy stays in Chinese', () => {
     const focusAudioPanelSource = readSource('../src/pages/focus-timer/FocusTimerAudioPanel.tsx');
     const focusBackgroundPanelSource = readSource('../src/pages/focus-timer/FocusTimerBackgroundPanel.tsx');
     const userOptionsModalContentSource = readSource('../src/components/UserOptionsModalContent.tsx');
-    const dailySummarySource = readSource('../src/pages/DailySummary.tsx');
     const heatmapSource = readSource('../src/pages/Statistics/StatisticsScene.tsx');
 
     const englishResidue = [
@@ -114,12 +113,13 @@ describe('UI visible copy stays in Chinese', () => {
       ...createFocusControlTools({}),
       ...createSignatureTools({ getSnapshot: () => emptySnapshot }),
       ...createSkillTools({
-        catalog: { skillsRoot: '.', byName: new Map(), summaries: [] },
-        getRunSkillState: () => ({
-          activeSkills: new Set(),
-          activatedAtTurn: {},
-          loadedBodies: new Map(),
-        }),
+        catalog: { byName: new Map(), summaries: [] } as unknown as Parameters<typeof createSkillTools>[0]['catalog'],
+        getRunSkillState: () =>
+          ({
+            activeSkills: new Set(),
+            activatedAtTurn: {},
+            loadedBodies: new Map(),
+          }) as unknown as ReturnType<Parameters<typeof createSkillTools>[0]['getRunSkillState']>,
       }),
     ]);
 

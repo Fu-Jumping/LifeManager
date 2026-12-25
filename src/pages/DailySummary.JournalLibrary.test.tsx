@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { App as AntdApp } from 'antd';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import DailySummary from './DailySummary';
@@ -111,11 +111,14 @@ describe('DailySummary journal library integration', () => {
 
     const fixed = new RealDate(2026, 2, 18, 12, 0, 0);
     class MockDate extends RealDate {
-      constructor(...args: ConstructorParameters<typeof Date>) {
+      constructor(...args: unknown[]) {
         if (args.length === 0) {
-          return fixed;
+          super(fixed.getTime());
+        } else if (args.length === 1) {
+          super(args[0] as string | number | Date);
+        } else {
+          super(...(args as [number, number, number?, number?, number?, number?, number?]));
         }
-        return new RealDate(...args);
       }
 
       static now() {
@@ -624,6 +627,135 @@ describe('DailySummary journal library integration', () => {
       view3.unmount();
     } finally {
       unregisterToast();
+    }
+  });
+
+  it('T05-10: skips auto-create when journal section is hidden, reverts failed auto-create cleanly without looping, clears whitespace-only content, and ignores stale focus_active', async () => {
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      // 1. Journal section disabled -> does not auto-create template journal
+      localStorage.setItem('dailyJournalTemplate', '隐藏时不应创建');
+      (getDB as unknown as ReturnType<typeof vi.fn>).mockResolvedValueOnce(
+        buildDB({
+          journals: {},
+          settings: {
+            general: {},
+            schedule: { dayStartHour: 0 },
+            focus: {},
+            notifications: {},
+            interface: {},
+            diet: {},
+            dailySummary: {
+              sections: {
+                sleep: true,
+                focus: true,
+                diet: true,
+                journal: false,
+                tasks: true,
+                projectProgress: true,
+                habits: true,
+                tomorrowTasks: false,
+              },
+            },
+          },
+        }),
+      );
+
+      const hiddenView = render(
+        <AntdApp>
+          <DailySummary />
+        </AntdApp>,
+      );
+
+      await screen.findByTestId('home-focus-card');
+      expect(upsertEntryMock).not.toHaveBeenCalled();
+      expect(screen.getByTestId('home-summary-metrics')).not.toHaveTextContent('隐藏时不应创建');
+      hiddenView.unmount();
+
+      // 2. Journal section enabled & auto-create fails -> reverts optimistic template without infinite retry loop
+      upsertEntryMock.mockRejectedValueOnce(new Error('init write failed'));
+      (getDB as unknown as ReturnType<typeof vi.fn>).mockResolvedValueOnce(
+        buildDB({ journals: {} }),
+      );
+
+      const failView = render(
+        <AntdApp>
+          <DailySummary />
+        </AntdApp>,
+      );
+
+      await waitFor(() => {
+        expect(upsertEntryMock).toHaveBeenCalledTimes(1);
+      });
+      await waitFor(() => {
+        expect(screen.getAllByRole('textbox', { name: '今日记录编辑器' })[0]).toHaveValue('');
+      });
+      // Give React effects a tick to confirm it does not retry in an infinite loop
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(upsertEntryMock).toHaveBeenCalledTimes(1);
+      failView.unmount();
+
+      // 3. Whitespace-only journal can be cleared & stale localStorage.focus_active does not block start-focus-habit
+      localStorage.removeItem('dailyJournalTemplate');
+      localStorage.setItem('focus_active', '1');
+      const habitFocusListener = vi.fn();
+      window.addEventListener('start-focus-habit', habitFocusListener);
+
+      upsertEntryMock.mockResolvedValue({
+        success: true,
+        journal: { date: '2026-03-18', lifeLog: '' },
+        journals: { '2026-03-18': { date: '2026-03-18', lifeLog: '' } },
+        filePath: 'C:\\Journals\\2026\\2026-03\\2026-03-18.md',
+      });
+      (getDB as unknown as ReturnType<typeof vi.fn>).mockResolvedValueOnce(
+        buildDB({
+          journals: {
+            '2026-03-18': { date: '2026-03-18', lifeLog: '   \n  ' },
+          },
+          habits: [
+            {
+              id: 'habit-focus-1',
+              title: '专注阅读',
+              type: 'time',
+              goal: 25,
+              unit: '分钟',
+              frequency: { type: 'daily' },
+              archived: false,
+              createdAt: '2026-03-01T08:00:00.000Z',
+            },
+          ],
+        }),
+      );
+
+      render(
+        <AntdApp>
+          <DailySummary />
+        </AntdApp>,
+      );
+
+      const editor = await getPrimaryEditor();
+      expect(editor).toHaveValue('   \n  ');
+
+      fireEvent.click(screen.getByTestId('home-journal-more'));
+      fireEvent.click(await screen.findByRole('menuitem', { name: '清空内容' }));
+      await waitFor(() => {
+        expect(document.querySelector('.ant-modal-confirm-title')?.textContent).toContain('确定清空今日记录？');
+      });
+      const confirmBtn = document.querySelector('.ant-modal-confirm-btns .ant-btn-primary') as HTMLElement;
+      expect(confirmBtn).not.toBeNull();
+      fireEvent.click(confirmBtn);
+
+      await waitFor(() => {
+        expect(screen.getAllByRole('textbox', { name: '今日记录编辑器' })[0]).toHaveValue('');
+      });
+
+      fireEvent.click(screen.getByTestId('home-habit-start-habit-focus-1'));
+      expect(habitFocusListener).toHaveBeenCalledTimes(1);
+      window.removeEventListener('start-focus-habit', habitFocusListener);
+    } finally {
+      consoleErrorSpy.mockRestore();
     }
   });
 });

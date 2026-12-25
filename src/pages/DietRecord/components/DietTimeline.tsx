@@ -172,7 +172,7 @@ const DietTimeline: React.FC<DietTimelineProps> = ({
           if (result.changed) {
             message.success('已删除');
           }
-        } catch (error) {
+        } catch {
           message.error('删除失败');
         } finally {
           deleteConfirmOpenRef.current = false;

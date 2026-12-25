@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import DietRecordPage from './index';
 
 if (!(globalThis as { ResizeObserver?: unknown }).ResizeObserver) {
-  (globalThis as {
+  (globalThis as unknown as {
     ResizeObserver: new () => { observe: () => void; unobserve: () => void; disconnect: () => void };
   }).ResizeObserver = class {
     observe() {}

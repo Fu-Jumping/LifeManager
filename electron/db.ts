@@ -334,15 +334,15 @@ const applyTaskMigrations = (
   });
 
   const logicalToday = formatLogicalDate(undefined, dayStartHour);
-  const migratedProjects = migrateTasksToProjectModel(nextTasks as any, logicalToday, dayStartHour);
+  const migratedProjects = migrateTasksToProjectModel(nextTasks, logicalToday, dayStartHour);
   if (migratedProjects.changed) {
-    nextTasks = migratedProjects.tasks as Task[];
+    nextTasks = migratedProjects.tasks;
     changed = true;
   }
 
-  const syncedProjects = syncProjectTasks(nextTasks as any, logicalToday, dayStartHour);
+  const syncedProjects = syncProjectTasks(nextTasks, logicalToday, dayStartHour);
   if (syncedProjects.changed) {
-    nextTasks = syncedProjects.tasks as Task[];
+    nextTasks = syncedProjects.tasks;
     changed = true;
   }
 
@@ -372,31 +372,10 @@ const normalizeSnapshot = (
     filterPlainObjects<Task>(snapshot.tasks),
     settings.schedule?.dayStartHour,
   );
-  const rawDietCaloriesById = new Map<string, number>();
-  if (Array.isArray(snapshot.dietRecords)) {
-    for (const rawRecord of snapshot.dietRecords) {
-      if (
-        isPlainObject(rawRecord)
-        && typeof rawRecord.id === 'string'
-        && rawRecord.id
-        && typeof rawRecord.calories === 'number'
-        && Number.isFinite(rawRecord.calories)
-        && rawRecord.calories >= 0
-      ) {
-        rawDietCaloriesById.set(rawRecord.id, Math.round(rawRecord.calories));
-      }
-    }
-  }
   const expandedCollections = normalizeExpandedSyncCollections(
     snapshot,
     settings.diet.dailyWaterGoal,
   );
-  const normalizedDietRecords = rawDietCaloriesById.size > 0
-    ? expandedCollections.dietRecords.map((record) => {
-        const calories = rawDietCaloriesById.get(record.id);
-        return calories !== undefined ? { ...record, calories } : record;
-      })
-    : expandedCollections.dietRecords;
 
   let progressRecords = filterPlainObjects<NonNullable<DBData['progressRecords']>[number]>(snapshot.progressRecords);
   let taskOccurrences = filterPlainObjects<NonNullable<DBData['taskOccurrences']>[number]>(snapshot.taskOccurrences);
@@ -427,7 +406,6 @@ const normalizeSnapshot = (
     ...createEmptyData(),
     ...snapshot,
     ...expandedCollections,
-    dietRecords: normalizedDietRecords,
     courses,
     tasks: migratedTasks.tasks as DBData['tasks'],
     habits: filterPlainObjects<Habit>(snapshot.habits).map((habit) =>
@@ -1382,7 +1360,7 @@ export const setupDB = async () => {
     });
   });
 
-  ipcMain.handle('db:update', async (event, key: keyof DBData, value: any, options?: DBUpdateOptions) => {
+  ipcMain.handle('db:update', async (event, key: keyof DBData, value: unknown, options?: DBUpdateOptions) => {
     assertMainWindowSender(event, 'db:update');
     const validKey = assertValidDBCollectionKey(key, 'db:update');
     assertNoExternalWriteLease('db:update');

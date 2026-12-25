@@ -529,9 +529,9 @@ describe('electron db replace-all helpers', () => {
     const cleaned = taskCleanupMod.cleanupOrphanedTaskDependentsInCollections({
       remainingTaskIds: new Set(['t1']),
       tasks: [null as unknown as never, 'bad' as unknown as never, { id: 't1', title: 'Keep', status: 'todo', isDailyPlan: false, timeSpent: 0, createdAt: iso, updatedAt: iso }],
-      focusLogs: [null as unknown as never, 123 as unknown as never, { id: 'f1', taskId: 'missing-task', startTime: iso, endTime: iso, duration: 10 }],
-      progressRecords: [null as unknown as never, { id: 'p1', taskId: 't1', date: '2026-12-24', createdAt: iso, updatedAt: iso }],
-      taskOccurrences: ['oops' as unknown as never, { id: 'o1', taskId: 'missing-task', date: '2026-12-24', status: 'todo', createdAt: iso, updatedAt: iso }],
+      focusLogs: [null as unknown as never, 123 as unknown as never, { id: 'f1', taskId: 'missing-task', date: '2026-12-24', startTime: iso, endTime: iso, duration: 10, tag: '专注' }],
+      progressRecords: [null as unknown as never, { id: 'p1', taskId: 't1', date: '2026-12-24', unitType: 'count', delta: 1, createdAt: iso, updatedAt: iso }],
+      taskOccurrences: ['oops' as unknown as never, { id: 'o1', taskId: 'missing-task', occurrenceDate: '2026-12-24', statusOverride: 'todo', createdAt: iso, updatedAt: iso }],
       courses: [],
     });
     expect(cleaned.focusLogs.map((l) => l.taskId)).toEqual([undefined]);

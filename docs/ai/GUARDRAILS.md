@@ -2,7 +2,7 @@
 
 适用范围：本仓库所有 AI 工具（Claude / Codex / Cursor / Trae）
 
-最后更新时间：2026-12-11
+最后更新时间：2026-12-25
 
 ## 0. 阶段 6 用户硬性例外（2026-11-27）
 
@@ -1826,10 +1826,10 @@
 - 关联模块：DailySummary / DailySummaryGardenScene / App Layout
 
 - 日期：2026-05-13
-- 对话类型：关键约束
+- 对话类型：关键约束（**2026-12-25 `T01-05` 已取代其中的 `minHeight: 860` 约束**）
 - 对话摘要：用户明确要求 DailySummary 二次收口版补两层硬约束：主窗口最小高度提升到 `860px`；花园舞台在低高度下仍要横向铺满，不能因为背景图缩小而两侧露白。
 - 落地动作：为 Electron 主窗口补 `minHeight: 860` 与对应测试；DailySummary 舞台背景改成“石墙层 + 草地前景层”的横向铺满方案。
-- 后续约束：后续再改该页时，不得恢复会导致两侧露白的 `contain` 背景策略，也不得把窗口再次压到破坏四主卡横排的高度区间。
+- 后续约束：**[已由 2026-12-25 `T01-05` 覆写]** 因 `1366×768` 等小屏与高 DPI 下 `minHeight: 860` 会导致默认 `800px` 高度窗口自相矛盾及溢出屏幕，且温室六卡四列花园舞台已拆除，主窗口最小尺寸已正式下调为基准 `960×680` 并按主屏 `workAreaSize` 动态夹紧（见 `electron/main.ts` `createWindow` 及下方 2026-12-25 条目）。
 - 关联模块：DailySummary / DailySummaryGardenScene / electron/main.ts
 
 - 日期：2026-05-13
@@ -2565,10 +2565,23 @@
 - 日期：2026-12-25
 - 对话类型：关键修改 / 关键偏好 / 误改踩坑回填（全局零宽度悬浮滚动条、设置页组件规范与 AntD 6 坑位、任务纯文字标签、每日总结内部滚动羽化与 AI 助手交互打磨）
 - 落地动作与当前权威规范：
-  1. **全局零宽度自动隐藏悬浮滚动条**：全站统一隐藏原生滚动条（`src/styles/overlay-scrollbars.css`），由顶层 `GlobalOverlayScrollbars.tsx` + `overlayScrollbarEngine.ts` 在 `z-index: 4500` 渲染单一半透明圆角滑条（停动 `1200ms` 自动隐藏，悬停加宽可拖拽，横向标签条与 `rc-virtual-list-holder` 排除防双条），严禁局部 CSS 再写 `scrollbar-gutter: stable` 或 `scrollbar-width: thin` 占宽。
+  1. **全局零宽度自动隐藏悬浮滚动条**：全站统一隐藏原生滚动条（`src/styles/overlay-scrollbars.css`），由顶层 `GlobalOverlayScrollbars.tsx` + `overlayScrollbarEngine.ts` 渲染单一半透明圆角滑条（停动 `1200ms` 自动隐藏，悬停加宽可拖拽，横向标签条与 `rc-virtual-list-holder` 排除防双条），严禁局部 CSS 再写 `scrollbar-gutter: stable` 或 `scrollbar-width: thin` 占宽；其层级已按下方 `T13-03`/`T13-13` 确定性 `z-index` 基准拆分为页面级 `950` 与弹窗级 `1005`。
   2. **弹窗辅助按钮去框线**：`PaperModal` 关闭叉号及标题栏辅助图标按钮（含 danger 图标钮）与兼容弹窗关闭钮平时均为透明无框无底，悬停/聚焦显露柔和底色；保留 `HomePaperOverlays.test.tsx` HS-12 锁定的选择器名称。
   3. **设置页标准组件对齐与 AntD 6 `AutoComplete` 坑位**：`SettingsSegmentedRadio` 包裹 `DSSegmented`，搜索与提醒时间用 `DSInput`，显隐与步进器按钮用 `DSGhostButton`，音量滑杆复用 `.paper-slider`；周历/换日/复盘日 `Select` 宽度放宽至 `114–116px`。AntD 6 `AutoComplete` 根类名变为 `.ant-select-customize`（而非旧 `.ant-select-customize-input`），弹窗全局规则必须排除该类且将 `.ant-select-customize .ant-select-content` 设为 `display: flex; align-items: center; min-height: 0; line-height: 1;` 并隐藏 `::before/::after`，避免双框、右偏及顶部 `21px` 空白错位；模型名称与地址输入关闭拼写检查波浪线。
   4. **任务场景与四象限标签纯文字着色**：通过 `src/utils/taskTagColors.ts`、`figma-tokens.css` 的 6 组浅/深色 `--lm-task-scene-*` 变量与 `DSTag` 新增 `variant="plain"` 统一渲染无背景底色、无彩色边框的纯文字着色标签；专注行 `FocusTargetRow.tsx` 将英文枚举键转中文并兼容已本地化标签。
   5. **每日总结内部滚动羽化与导出入口**：桌面 2/3 列锁定视口高度（极窄单列与超矮屏保底整页滚），目标/习惯/日记列表接入 `useScrollEdgeFade` + `.lm-scroll-fade-y` 平滑上下羽化；顶栏移除重复「本周总结」，新增「导出总结图」按钮。
   6. **AI 助手窄屏阈值、菜单去重避让与列表按钮去底色**：窄屏抽屉阈值从 `1160px` 调整为 `760px`；`+`（联网/无痕/清空上下文）与 `/`（快捷模式/短语）彻底去重；`usePopoverPlacement` 驱动 `+`、`/`、`ModelSelect` 上下自动避让与限高滚动；对话列表行 3 个操作按钮浅/深色全状态无底色无边框。
 - 关联模块：App Shell / 全局滚动条 / 设置中心 / 任务管理 / 每日总结 / AI 助手 / `docs/plans/2026-12-25-ui-polish-scrollbars-settings-home-ai-plan.md`
+
+- 日期：2026-12-25（Batch 1–4 架构与层级裁定）
+- 对话类型：关键修改 / 关键约束（小屏窗口下限、`z-index` 确定性层级、跨午夜专注段保护）
+- 落地动作与当前权威规范：
+  1. **主窗口最小尺寸下调与工作区夹紧（`T01-05`）**：`electron/main.ts` `createWindow` 基准最小尺寸下调为 `960×680`（默认初始尺寸 `1200×800`），并按 `screen.getPrimaryDisplay().workAreaSize` 动态夹紧 `initialWidth`/`initialHeight` 与 `minWidth`/`minHeight`，正式取代 `2026-05-13` 的 `minHeight: 860` 记录，确保 `1366×768` 等小屏及高 DPI 设备下主窗体不溢出、可正常缩放。
+  2. **全局浮层确定性 `z-index` 层级基准（`T13-03` / `T13-13`）**：全站严守以下唯一层序（禁止局部硬编码 `4500` 等越级值）：
+     - `950`：`.lm-overlay-scrollbar-layer`（页面级悬浮滚动条）
+     - `960`：`.lm-shell-titlebar`（顶部自定义标题栏，严格低于弹窗遮罩 `1000`）
+     - `1000`：AntD Modal / `PaperModal` 遮罩与弹层基准
+     - `1005`：`.lm-overlay-scrollbar-layer--modal`（弹窗/抽屉内悬浮滚动条，高于弹窗 `1000` 且严格低于浮层下拉）
+     - `1050+`：AntD Popover / Dropdown / Tooltip / Select 下拉面板；全局 `ant-message` / `ant-notification` 保持 `6000`
+  3. **跨午夜专注段编辑保护（`T08-03` 对齐 `§7.3 #7`）**：继续严格执行 `2026-12-17` 台账第 7 条「跨午夜编辑只改当前段」——`FocusRecordDetailModal` 与 `replaceFocusSessionLogs` 在单日编辑时仅排除当前 `record.id`，严禁传入 `excludeSessionIds` 误删同 `sessionId` 的其余分段或凌晨拆分切片。
+- 关联模块：`electron/main.ts` / `src/styles/overlay-scrollbars.css` / `src/styles/shell.css` / `src/index.css` / `src/components/GlobalOverlayScrollbars.tsx` / `src/components/FocusRecordDetailModal.tsx` / `src/commands/focus.ts`

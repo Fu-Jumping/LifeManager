@@ -235,7 +235,7 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
         timeRange: initialRange,
       });
     }
-  }, [visible, task, initialDate, initialStartTime, initialEndTime, form]);
+  }, [visible, task, isRecurringOccurrence, initialDate, initialStartTime, initialEndTime, form]);
 
   useEffect(() => {
     if (visible && !task && !initialDate && !hasUserChangedDateRef.current) {
@@ -260,7 +260,15 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
 
   const finalizeTaskForSave = (
     candidate: Task,
-    dateConfig?: any,
+    dateConfig?: {
+      dateMode?: Task['dateMode'];
+      startDate?: string;
+      endDate?: string;
+      recurringRule?: Task['recurringRule'];
+      progressConfig?: Task['progressConfig'];
+      projectMeta?: Task['projectMeta'];
+      projectStatusLocked?: boolean;
+    },
     effectiveDayStartHour = resolvedDayStartHour,
     previousTask?: Task,
   ): Task => {
@@ -353,7 +361,7 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
         endTime = values.timeRange[1].format('HH:mm');
       }
 
-      const { timeRange, dateConfig, ...restValues } = values;
+      const { timeRange: _timeRange, dateConfig, ...restValues } = values;
 
       const dateProps: Partial<Task> = {};
       if (dateConfig) {
@@ -460,8 +468,9 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
       initialDescriptionRef.current = descriptionRef.current;
       initialTimeModeRef.current = timeModeRef.current;
       onSuccess();
-    } catch (error: any) {
-      if (!error?.errorFields) {
+    } catch (error: unknown) {
+      const formErr = error as { errorFields?: unknown } | null;
+      if (!formErr?.errorFields) {
         console.error('Operation failed:', error);
         notifyMessage('error', '操作失败，请重试');
       }

@@ -63,7 +63,7 @@ const createRepository = () => {
         }
         return proposals;
       }),
-    },
+    } as unknown as import('../repositories/aiChatRepository').AIChatRepository,
   };
 };
 

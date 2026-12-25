@@ -51,7 +51,7 @@ export const NotesBlockTypeControls: React.FC = () => {
         };
       }),
       onClick: ({ key }) => {
-        setBlockType(key as BlockType);
+        applyBlockType(key as BlockType);
       },
     }),
     [t, applyBlockType],

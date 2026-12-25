@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import '@testing-library/jest-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import TaskDateConfigModal from './TaskDateConfigModal';
+import { MAX_SAFE_PROGRESS_VALUE } from '../utils/progressTime';
 
 if (!(globalThis as any).ResizeObserver) {
   (globalThis as any).ResizeObserver = class {
@@ -262,5 +263,99 @@ describe('TaskDateConfigModal Wave 1 regressions (TM-12, TM-13, TM-17)', () => {
       await screen.findByText('开始日期晚于今天时，项目状态不能设为进行中', {}, { timeout: 5000 }),
     ).toBeInTheDocument();
     expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('T07-15: enforces integer precision and max bound on count/day inputs and converts minutes <-> hours cleanly', async () => {
+    const onChange = vi.fn();
+
+    render(
+      <TaskDateConfigModal
+        open
+        logicalToday="2026-06-20"
+        value={{
+          dateMode: 'progress',
+          startDate: '2026-06-01',
+          endDate: '2026-06-30',
+          progressConfig: { type: 'count', total: 10, unit: '次', currentCount: 2 },
+          projectMeta: { kind: 'stage', status: 'in_progress', manualStatus: null },
+        }}
+        onCancel={vi.fn()}
+        onChange={onChange}
+      />,
+    );
+
+    const totalInput = await screen.findByLabelText('总目标');
+    const currentInput = await screen.findByLabelText('当前进度');
+    expect(totalInput).toHaveAttribute('aria-valuemax', String(MAX_SAFE_PROGRESS_VALUE));
+    expect(currentInput).toHaveAttribute('aria-valuemax', String(MAX_SAFE_PROGRESS_VALUE));
+
+    fireEvent.change(totalInput, { target: { value: '10.6' } });
+    fireEvent.blur(totalInput);
+    fireEvent.change(currentInput, { target: { value: '3.4' } });
+    fireEvent.blur(currentInput);
+
+    fireEvent.click(screen.getByTestId('task-date-config-save'));
+    await waitFor(() => {
+      expect(onChange).toHaveBeenCalledTimes(1);
+    });
+    expect(onChange.mock.calls[0][0].progressConfig).toEqual({
+      type: 'count',
+      total: 11,
+      unit: '次',
+      currentCount: 3,
+    });
+
+    // Minutes <-> hours conversion
+    cleanup();
+    onChange.mockClear();
+
+    render(
+      <TaskDateConfigModal
+        open
+        logicalToday="2026-06-20"
+        value={{
+          dateMode: 'progress',
+          startDate: '2026-06-01',
+          endDate: '2026-06-30',
+          progressConfig: { type: 'time', total: 600, unit: '分钟', currentCount: 0 },
+          projectMeta: { kind: 'stage', status: 'in_progress', manualStatus: null },
+        }}
+        onCancel={vi.fn()}
+        onChange={onChange}
+      />,
+    );
+
+    const comboboxes = screen.getAllByRole('combobox');
+    fireEvent.mouseDown(comboboxes[1]);
+    const hourOptions = await screen.findAllByText('小时');
+    const clickableHourOption = hourOptions.find((el) => el.classList.contains('ant-select-item-option-content')) ?? hourOptions[0];
+    fireEvent.click(clickableHourOption);
+
+    await waitFor(() => {
+      expect(screen.getByLabelText('总目标')).toHaveValue('10');
+    });
+
+    fireEvent.change(screen.getByLabelText('总目标'), { target: { value: '1.5' } });
+    fireEvent.blur(screen.getByLabelText('总目标'));
+
+    fireEvent.mouseDown(screen.getAllByRole('combobox')[1]);
+    const minuteOptions = await screen.findAllByText('分钟');
+    const clickableMinuteOption = minuteOptions.find((el) => el.classList.contains('ant-select-item-option-content')) ?? minuteOptions[0];
+    fireEvent.click(clickableMinuteOption);
+
+    await waitFor(() => {
+      expect(screen.getByLabelText('总目标')).toHaveValue('90');
+    });
+
+    fireEvent.click(screen.getByTestId('task-date-config-save'));
+    await waitFor(() => {
+      expect(onChange).toHaveBeenCalledTimes(1);
+    });
+    expect(onChange.mock.calls[0][0].progressConfig).toEqual({
+      type: 'time',
+      total: 90,
+      unit: '分钟',
+      currentCount: 0,
+    });
   });
 });

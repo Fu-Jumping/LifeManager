@@ -131,7 +131,7 @@ describe('expandedSyncNormalization optional field stability', () => {
     expect(normalized.dietRecords[0]).not.toHaveProperty('feeling');
     expect(normalized.dietRecords[0]).not.toHaveProperty('cost');
     expect(normalized.dietRecords[0]).not.toHaveProperty('healthScore');
-    expect(normalized.dietFavorites[0]).not.toHaveProperty('feeling');
+    expect(normalized.dietFavorites?.[0]).not.toHaveProperty('feeling');
   });
 
   it('preserves Course note and linkedTaskIds without adding undefined optional fields when absent', () => {
@@ -232,9 +232,57 @@ describe('expandedSyncNormalization optional field stability', () => {
       ],
     } as any);
 
-    expect(normalized.dietFavorites[0].icons).toEqual(['FaBowlFood']);
-    expect(normalized.dietFavorites[0]).not.toHaveProperty('icon');
-    expect(normalized.dietFavorites[1].icons).toEqual(['FaMugHot']);
-    expect(normalized.dietFavorites[2].icons).toEqual(['FaLeaf', 'FaSeedling']);
+    expect(normalized.dietFavorites?.[0]?.icons).toEqual(['FaBowlFood']);
+    expect(normalized.dietFavorites?.[0]).not.toHaveProperty('icon');
+    expect(normalized.dietFavorites?.[1]?.icons).toEqual(['FaMugHot']);
+    expect(normalized.dietFavorites?.[2]?.icons).toEqual(['FaLeaf', 'FaSeedling']);
+  });
+
+  it('T03-11: rounds non-negative finite diet calories and drops negative or non-finite values consistently', () => {
+    const normalized = normalizeExpandedSyncCollections({
+      dietRecords: [
+        {
+          id: 'diet-cal-decimal',
+          date: '2026-12-24',
+          time: '12:00',
+          type: 'lunch',
+          name: '鸡胸肉饭',
+          tags: [],
+          calories: 523.6,
+        },
+        {
+          id: 'diet-cal-zero',
+          date: '2026-12-24',
+          time: '15:00',
+          type: 'snack',
+          name: '无糖茶',
+          tags: [],
+          calories: 0,
+        },
+        {
+          id: 'diet-cal-negative',
+          date: '2026-12-24',
+          time: '18:00',
+          type: 'dinner',
+          name: '无效热量',
+          tags: [],
+          calories: -50,
+        },
+        {
+          id: 'diet-cal-nan',
+          date: '2026-12-24',
+          time: '20:00',
+          type: 'snack',
+          name: '非数字热量',
+          tags: [],
+          calories: Number.NaN,
+        },
+      ],
+    } as any);
+
+    expect(normalized.dietRecords[0]?.calories).toBe(524);
+    expect(normalized.dietRecords[1]?.calories).toBe(0);
+    expect(normalized.dietRecords[2]).not.toHaveProperty('calories');
+    expect(normalized.dietRecords[3]).not.toHaveProperty('calories');
   });
 });

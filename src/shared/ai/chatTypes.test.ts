@@ -19,14 +19,6 @@ describe('AI chat domain types', () => {
         kind: 'analysis-summary',
         title: '本周节奏',
         summary: '启动成本偏高。',
-        metrics: [
-          {
-            label: '拖延任务',
-            value: '2',
-            trend: 'flat',
-            evidenceRefs: ['task-export-1'],
-          },
-        ],
       },
       { kind: 'citations', citations: [] },
       { kind: 'candidate-set', payload: { tasks: [], taskUpdates: [] } as never },

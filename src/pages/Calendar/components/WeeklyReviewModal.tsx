@@ -14,7 +14,7 @@ import { setTaskCompleted, softDeleteTask } from '../../../commands/tasks';
 import { saveWeeklyReview } from '../../../commands/weeklyReviews';
 import { buildAIAssistantLaunchRequest } from '../../../shared/ai/entrySourceUi';
 import type { AIAssistantLaunchRequest } from '../../../types/ai';
-import type { DBData, WeeklyReview, Task, HabitRecord, FocusLog } from '../../../types';
+import type { DBData, WeeklyReview, Task } from '../../../types';
 import { getWeeklyProjectCollections } from '../../../services/projectCollections';
 import { getProjectKind, getProjectStatus, isProjectTask, PROJECT_KIND_META, PROJECT_STATUS_META, resolveProjectStartDate } from '../../../services/projectRules';
 import { resolveTaskProgressMetrics } from '../../../services/taskProgressMetrics';
@@ -161,7 +161,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
     visible,
     onCancel,
     startDate,
-    endDate,
+    endDate: _endDate,
     dayStartHour,
     startOfWeek,
     onOpenAIAssistant,
@@ -238,9 +238,13 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
         prevPropStartStrRef.current = propStartStr;
     }, [visible, propStartStr, startDate]);
 
+    const messageRef = useRef(message);
+    messageRef.current = message;
+    const loadDataRef = useRef<(options?: { preserveDraft?: boolean }) => Promise<void>>(async () => {});
+
     useEffect(() => {
         if (visible) {
-            loadData();
+            void loadDataRef.current();
         } else {
             loadSeqRef.current += 1;
             dirtyConfirmRef.current?.destroy();
@@ -286,14 +290,14 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                     reviewIdRef.current = nextReviewId;
                     setReviewId(nextReviewId);
                     if (prevReviewId !== null && nextReviewId === null) {
-                        message.info('原周回顾记录已被外部删除，保存时将为您新建本周回顾');
+                        messageRef.current.info('原周回顾记录已被外部删除，保存时将为您新建本周回顾');
                     } else if (prevReviewId !== null && nextReviewId !== null) {
-                        message.info('本周回顾记录已更新，保存时将更新最新记录');
+                        messageRef.current.info('本周回顾记录已更新，保存时将更新最新记录');
                     }
                 }
                 return;
             }
-            void loadData({ preserveDraft: true });
+            void loadDataRef.current({ preserveDraft: true });
         };
         window.addEventListener(DB_UPDATED_EVENT, handleDbUpdated as EventListener);
         return () => window.removeEventListener(DB_UPDATED_EVENT, handleDbUpdated as EventListener);
@@ -367,6 +371,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
             }
         }
     };
+    loadDataRef.current = loadData;
 
     const stats = useMemo(() => {
         if (!data) return { 
@@ -492,7 +497,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                 totalRecords: totalSleepRecords
             }
         };
-    }, [currentViewReview, data, endStr, isReadOnly, resolvedStartOfWeek, startStr]);
+    }, [currentViewReview, currentViewStart, data, endStr, isReadOnly, resolvedStartOfWeek, startStr]);
 
     // Next Week Tasks Logic
     const nextWeekStart = currentViewStart.add(1, 'week'); // Following week Monday

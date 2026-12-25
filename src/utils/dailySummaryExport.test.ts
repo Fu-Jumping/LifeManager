@@ -105,7 +105,7 @@ describe('dailySummaryExport', () => {
           isDailyPlan: false,
           dateMode: 'progress',
           planDate: '2026-12-18',
-          progressConfig: { type: 'count', total: 5, current: 1, unit: '章' },
+          progressConfig: { type: 'count', total: 5, currentCount: 1, unit: '章' },
           timeSpent: 0,
           createdAt: '2026-12-17T08:00:00.000Z',
           updatedAt: '2026-12-17T08:00:00.000Z',

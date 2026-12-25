@@ -616,7 +616,7 @@ describe('db.getDB expanded sync backfill', () => {
       'rec-1:2026-05-03',
     ]);
     expect(result.tasks.map((t: any) => t.id)).toEqual(['rec-1', 'concurrent-task']);
-    expect(result.taskOccurrences.map((o: any) => o.id)).toEqual([
+    expect(result.taskOccurrences?.map((o: any) => o.id)).toEqual([
       'rec-1:2026-05-02',
       'rec-1:2026-05-03',
     ]);

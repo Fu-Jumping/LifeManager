@@ -2,7 +2,7 @@
 
 适用范围：本仓库内的 Claude / Codex / Cursor / Trae 等所有 AI 编程工具
 
-最后更新时间：2026-12-11
+最后更新时间：2026-12-25
 
 ## 1. 纸面与标准组件基线说明
 
@@ -15,8 +15,8 @@
 - 后续不得新增 `*-greenhouse-*` 类名/测试 id；测试与 QA 中的 greenhouse 字样只允许作为
   「确认已删除素材/装饰不存在」的负向守卫，且需附注释。
 - 已拆除的组件、素材与脚本路径不得再引用（`GreenhouseModal`、`GreenhouseSegmentedControl`、
-  共享温室背景、`src/components/greenhouse-modal/`、`src/styles/greenhouse.css`、
-  `src/assets/figma-greenhouse/`、`src/assets/daily-summary-garden/` 与旧温室 QA 脚本）。
+  共享温室背景、`greenhouse-modal`、`greenhouse.css`、
+  `figma-greenhouse`、`daily-summary-garden` 与旧温室 QA 脚本）。
 
 ## 2. 推荐读取顺序
 

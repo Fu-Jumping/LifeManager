@@ -237,7 +237,7 @@ try {
   console.error('[multitheme] failed:', error);
   process.exitCode = 1;
 } finally {
-  try { await browser?.close(); } catch {}
+  try { await browser?.close(); } catch { /* ignore close failure */ }
   killProcessTree(child?.pid);
   await sleep(1500);
 }

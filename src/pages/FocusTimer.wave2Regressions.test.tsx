@@ -72,7 +72,7 @@ Object.defineProperty(window, 'matchMedia', {
 });
 
 if (!(globalThis as { ResizeObserver?: unknown }).ResizeObserver) {
-  (globalThis as {
+  (globalThis as unknown as {
     ResizeObserver: new () => { observe: () => void; unobserve: () => void; disconnect: () => void };
   }).ResizeObserver = class {
     observe() {}
@@ -130,7 +130,7 @@ describe('FocusTimer Wave 2 regressions (FOC-3 & FOC-15)', () => {
       },
     };
 
-    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+    window.electronAPI = {
       dbRead: vi.fn(async () => db),
       dbUpdate: vi.fn(async (key: string, value: unknown) => {
         (db as Record<string, unknown>)[key] = value;
@@ -143,7 +143,7 @@ describe('FocusTimer Wave 2 regressions (FOC-3 & FOC-15)', () => {
         height: 96,
       })),
       focusFloatingSubscribeDisplaySettings: vi.fn(() => () => undefined),
-    };
+    } as unknown as Window['electronAPI'];
   });
 
   afterEach(() => {

@@ -25,7 +25,12 @@ import type {
   AgentRunResult,
 } from '../../types/aiAgent';
 import type { AgentMemoryCenterSnapshot } from '../../types/aiMemory';
-import type { AIChatMessage, AIChatSession, AIActionExecution } from '../../types/ai';
+import type {
+  AIAssistantEntryContext,
+  AIChatMessage,
+  AIChatSession,
+  AIActionExecution,
+} from '../../types/ai';
 import type { AIChatStreamEvent } from '../../types/aiStream';
 
 const {
@@ -257,7 +262,8 @@ const setupElectronApi = (
     }));
   }
 
-  (window as typeof window & { electronAPI?: unknown }).electronAPI = api;
+  (window as typeof window & { electronAPI?: unknown }).electronAPI =
+    api as unknown as Window['electronAPI'];
   return api;
 };
 
@@ -299,7 +305,7 @@ describe('AIAssistantPage (Agent Runtime)', () => {
 
   afterEach(() => {
     vi.useRealTimers();
-    delete (window as typeof window & { electronAPI?: unknown }).electronAPI;
+    delete (window as unknown as { electronAPI?: unknown }).electronAPI;
   });
 
   it('opens with a chat shell composer, 3 streamlined inspector tabs, and compact + tools menu without dead knowledgeBase toggle', async () => {
@@ -774,13 +780,16 @@ describe('AIAssistantPage (Agent Runtime)', () => {
 
     // 带入口种子但用户未编辑时不落可恢复草稿；编辑后落草稿
     localStorage.clear();
-    const entryContext = {
+    const entryContext: AIAssistantEntryContext = {
       requestId: 'req-seed-1',
-      source: 'daily-summary' as const,
-      currentPage: 'daily-summary' as const,
+      source: 'daily-summary',
+      currentPage: 'daily-summary',
       sourceLabel: '每日总结',
       description: '从每日总结进入',
       suggestedInput: '帮我回顾今天',
+      sourceState: {
+        activeDate: '2026-12-17',
+      },
     };
     const entryScopeKey = getLocalAIAssistantDraftScopeKey(entryContext);
     renderPage({ entryContext });
@@ -872,6 +881,9 @@ describe('AIAssistantPage (Agent Runtime)', () => {
         sourceLabel: '每日总结',
         description: '回顾指定日期',
         activeDate: '2026-12-10',
+        sourceState: {
+          activeDate: '2026-12-10',
+        },
       },
     });
     const textbox = await screen.findByRole('textbox', { name: 'AI 输入' });
@@ -920,37 +932,51 @@ describe('AIAssistantPage (Agent Runtime)', () => {
         memories: [
           {
             id: 'mem-1',
-            kind: 'semantic',
-            category: 'preference',
+            memoryType: 'semantic',
+            domain: 'study',
+            title: '上午高数偏好',
             content: '偏好上午做高难度数学题',
-            summary: '上午高数偏好',
-            confidence: 0.9,
-            importance: 0.8,
-            salience: 0.85,
-            sourceRefs: [],
-            privacyLevel: 'standard',
-            status: 'active',
+            segmentedText: '偏好 上午 做 高难度 数学题',
+            tags: ['高数'],
+            validFrom: '2026-12-10T08:00:00.000Z',
+            validTo: null,
             createdAt: '2026-12-10T08:00:00.000Z',
-            updatedAt: '2026-12-10T08:00:00.000Z',
+            invalidAt: null,
+            supersededBy: null,
+            status: 'active',
+            importance: 8,
+            confidence: 0.9,
+            evidenceCount: 1,
             lastAccessedAt: '2026-12-15T08:00:00.000Z',
-            accessCount: 3,
+            lastConfirmedAt: '2026-12-10T08:00:00.000Z',
+            pinned: false,
+            authority: 'user_explicit',
+            privacyLevel: 'standard',
+            provenance: [],
           },
           {
             id: 'mem-2',
-            kind: 'episodic',
-            category: 'wellness',
+            memoryType: 'episodic',
+            domain: 'wellness',
+            title: '周三夜跑',
             content: '周三晚跑步 5 公里',
-            summary: '周三夜跑',
-            confidence: 0.85,
-            importance: 0.6,
-            salience: 0.7,
-            sourceRefs: [],
-            privacyLevel: 'standard',
-            status: 'active',
+            segmentedText: '周三 晚 跑步',
+            tags: ['运动'],
+            validFrom: '2026-12-11T08:00:00.000Z',
+            validTo: null,
             createdAt: '2026-12-11T08:00:00.000Z',
-            updatedAt: '2026-12-11T08:00:00.000Z',
+            invalidAt: null,
+            supersededBy: null,
+            status: 'active',
+            importance: 6,
+            confidence: 0.85,
+            evidenceCount: 1,
             lastAccessedAt: '2026-12-15T08:00:00.000Z',
-            accessCount: 1,
+            lastConfirmedAt: '2026-12-11T08:00:00.000Z',
+            pinned: false,
+            authority: 'user_explicit',
+            privacyLevel: 'standard',
+            provenance: [],
           },
         ],
       },

@@ -4,8 +4,8 @@ import { describe, expect, it, vi } from 'vitest';
 import MdxEditorWrapper from '../components/Editor/MdxEditorWrapper';
 import { notesCodeMirrorExtensions } from '../components/Editor/notesCodeMirrorExtensions';
 
-const codeMirrorPluginSpy = vi.fn(() => ({}));
-const codeBlockPluginSpy = vi.fn(() => ({}));
+const codeMirrorPluginSpy = vi.fn<(cfg: { codeBlockLanguages?: Record<string, string>; codeMirrorExtensions?: unknown[] }) => Record<string, unknown>>(() => ({}));
+const codeBlockPluginSpy = vi.fn<(cfg: unknown) => Record<string, unknown>>(() => ({}));
 
 vi.mock('../../../context/ThemeContext', () => ({
   useTheme: () => ({ isDarkMode: false }),

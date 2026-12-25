@@ -32,7 +32,7 @@ vi.mock('../startup/bootSplashBridge', () => ({
 vi.mock('framer-motion', async () => {
   const react = await import('react');
   const createMotionComponent = (tag: string) => react.forwardRef<unknown, Record<string, unknown>>(
-    ({ children, ...props }, ref) => react.createElement(tag, { ...props, ref }, children),
+    ({ children, ...props }, ref) => react.createElement(tag, { ...props, ref }, children as import('react').ReactNode),
   );
 
   return {

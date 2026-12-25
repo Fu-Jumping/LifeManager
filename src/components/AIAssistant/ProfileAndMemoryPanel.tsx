@@ -295,7 +295,10 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
     [snapshot?.pendingProposals],
   );
 
-  const profileFields = snapshot?.profileFields ?? [];
+  const profileFields = useMemo(
+    () => snapshot?.profileFields ?? [],
+    [snapshot?.profileFields],
+  );
 
   const profileFieldByKey = useMemo(() => {
     const map = new Map<string, UserProfileFieldView>();

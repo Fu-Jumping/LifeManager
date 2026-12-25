@@ -80,13 +80,10 @@ describe('startupPreload', () => {
     installImmediateScheduler(posted);
 
     let releaseFirst: (() => void) | undefined;
-    let releaseSecond: (() => void) | undefined;
     const first = new Promise<void>((resolve) => {
       releaseFirst = resolve;
     });
-    const second = new Promise<void>((resolve) => {
-      releaseSecond = resolve;
-    });
+    const second = new Promise<void>(() => {});
     const started: string[] = [];
 
     scheduleStartupPreload(async () => {

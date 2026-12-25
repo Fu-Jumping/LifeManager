@@ -2,7 +2,7 @@
 
 适用范围：修改 Notes 工作区、JournalLibrary、Markdown 编辑器、文件树、日记镜像链路
 
-最后更新时间：2026-12-10
+最后更新时间：2026-12-25
 
 > **温室拆除标注（2026-11-27）**：温室系统已整体拆除，Notes / JournalLibrary 现为纸面工作台（暖白底、白卡、近黑文字、暖灰线）。下文历史收口点中的温室视觉叙述为当时记录；旧 `.notes-greenhouse` 类名已于 2026-11-28 收口改名为 `.notes-paper-scene`。
 
@@ -136,6 +136,7 @@ Markdown 文件只是镜像层，由 `electron/journalLibrary.ts` 负责：
 - 工作台相关覆盖在 `notes.css` 的 `.notes-paper-scene` 范围内（2026-11-28 收口改名，现为纸面样式），不要把编辑器内部主题变量改成全局硬编码
 - 编辑器 toolbar 需要保持单行可达；空间不足时优先横向滚动或折叠菜单，不要撑破右侧编辑器卡
 - Notes / JournalLibrary 的粘贴合同现在由 `markdownPastePolicy` 统一管理；只拦截 `text/markdown` 和可识别的 Markdown-like `text/plain`，HTML 路径默认放行，不要把富 HTML 转 Markdown 静默塞回编辑态
+- **XSS 安全清洗（`T10-01`）**：`src/utils/htmlSanitize.ts`（`sanitizeMarkdownHtml`、`sanitizeHtmlDomTree`）统一剥除 `script/iframe/object/embed/style/form/input` 等高危节点、全部 `on*` 事件属性及危险协议链接；`NotesEditableMdxSurface.tsx` 与 `MarkdownReadRenderer.tsx` 均在挂载/编辑/导出渲染前强制清洗，同时 `index.html` 对 `notes-export=1` 导出窗口收紧 CSP；MDX 解析报错时自动切回兼容源码/可编辑视图防止画布冻结（`T10-05`）。
 
 ### 4.2 改 Markdown 兼容性 fixture / 只读阅读器
 
@@ -207,3 +208,9 @@ Markdown 文件只是镜像层，由 `electron/journalLibrary.ts` 负责：
 - 日记库操作条搜索按钮显式固定 `flex: none; inline-size: 28px;`，不挤压今日日记按钮；移除左侧栏顶部 `.notes-journal-notice` 占位块，改为点击「更多 → 删除」或清空日记正文时弹出轻提示。
 - `#page-notes .notes-mdxeditor` 高特殊度覆写 `@mdxeditor/editor/style.css` 默认蓝球与 32px 胶囊按钮：工具栏固定 41px 单行扁平、按钮 `28×28px` / `6px` 圆角、激活态使用 `--n-accent-soft` / `--n-accent-strong`、隐藏横向滚动条与孤立下拉三角，并通过 `:not(:has(.mdxeditor-toolbar))` 收口单线分割。
 - `#page-notes` 表单/按钮显式继承 `--lm-paper-font`，空态按钮使用 `8px` 纸面圆角；`App.tsx` 在 `'9'` / `'10'` 隐藏右下角全局 AI 悬浮球，主左栏 `.sidebar-item.active` 改为柔和浅底高亮条。
+
+### 3.7 Batch 1–4 镜像冲突保护、并发写锁与安全边界（2026-12-25 更新）
+
+- **日记库镜像冲突检测与 `.conflicts/` 备份（`T10-04`）**：`electron/journalLibrary.ts` 通过 `.lifemanager-mirror-meta.json`（`JOURNAL_MIRROR_META_FILE`）记录各镜像文件的 SHA-256 指纹；当 `reconcileJournalLibraryMirror` / 读写对账检测到外部手动改写镜像 `.md` 时，先将冲突副本备份至 `.conflicts/`（`JOURNAL_CONFLICTS_DIR`）再按内置主数据刷新，并对未受管外部 `.md` 文件保持原样不静默删除。前端 `JournalLibraryWorkspace.tsx` 与 `useJournalLibrary.ts` 展示只读镜像说明与冲突提示横幅（`journal-mirror-conflict-banner`）；`DBData.journals` 唯一主数据源地位与 `showInLibrary` 语义保持不变。
+- **外部写锁与切换文件草稿防丢（`T10-02`、`T10-03`、`T10-10`）**：`src/pages/Notes/hooks/useFileSystem.ts` 与 `src/pages/JournalLibrary/hooks/useJournalLibrary.ts` 在外部代理持有写锁期间阻断切换覆盖并回填草稿队列，切换文件等待冲洗成功后才推进 `openingTargetPathRef`，且仅在写盘彻底完成后调用 `clearRendererDirty`。
+- **锁内广播/索引与编码/路径校验（`T10-06`~`T10-09`、`T10-11`、`T10-12`）**：`electron/journalLibrary.ts` 将 `notifyJournalsUpdated` 与 `syncJournalsFtsSafely`（`getSharedFtsIndexRepository`）移入 `runSerializedDBWrite` 写锁内；`Notes/index.tsx` 与 `electron/shared/notesFsCore.ts` 在删/改名前排空 `note-meta.json` 写队列并在全目录扫描后清理孤立条目；`src/pages/Notes/utils/path.ts` 与 `electron/notes.ts` 对齐 Windows 保留文件名校验、UTF-16 `decodeMarkdownBuffer`、基准目录 `realpath` 防符号链接逃逸与相对图片安全解析；`MarkdownReadRenderer.tsx` 修正标题末尾 `#` 正则（保留 `C#` 等写法）。

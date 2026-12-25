@@ -1407,7 +1407,7 @@ describe('main window bootstrap', () => {
         },
       },
       write: vi.fn(async () => {}),
-    } as ReturnType<typeof dbMod.getMainDB>);
+    } as unknown as ReturnType<typeof dbMod.getMainDB>);
 
     try {
       await import('./main');
@@ -1869,7 +1869,7 @@ describe('main window bootstrap', () => {
       expect(capturedTrayGetCloseAction).toBeTypeOf('function');
       expect(capturedTrayGetCloseAction?.()).toBe('ask');
     } finally {
-      getMainDbMock.mockImplementation(() => defaultMainDb);
+      getMainDbMock.mockImplementation(() => defaultMainDb as unknown as ReturnType<typeof dbMod.getMainDB>);
     }
   });
 
@@ -2317,7 +2317,7 @@ describe('main window bootstrap', () => {
         resolveZoomSave = () => resolve(null);
       }),
     );
-    getZoomActionMock.mockReturnValueOnce('in');
+    getZoomActionMock.mockReturnValueOnce('zoomIn');
     nextZoomFactorMock.mockReturnValueOnce(1.2);
 
     await import('./main');
@@ -2980,7 +2980,7 @@ describe('main window bootstrap', () => {
       const updaterMod = await import('electron-updater');
       const dbMod = await import('./db');
       const zoomMod = await import('./zoom');
-      vi.mocked(zoomMod.getZoomAction).mockReturnValueOnce('in');
+      vi.mocked(zoomMod.getZoomAction).mockReturnValueOnce('zoomIn');
       vi.mocked(zoomMod.nextZoomFactor).mockReturnValueOnce(1.3);
 
       await import('./main');
@@ -3346,10 +3346,12 @@ describe('main window bootstrap', () => {
 
   it('T08-05: broadcasts lifemanager:focus-persist-error on unhandled persist failure and flushes pending persistence on resume & before-quit', async () => {
     vi.resetModules();
-    let runtimeDepsCaptured: {
-      onPersistError?: (error: unknown, snapshot: unknown) => void;
-      flushPendingPersistence?: () => Promise<number>;
-    } | null = null;
+    const runtimeCapture: {
+      deps: {
+        onPersistError?: (error: unknown, snapshot: unknown) => void;
+        flushPendingPersistence?: () => Promise<number>;
+      } | null;
+    } = { deps: null };
     const flushPendingMock = vi.fn(async () => 1);
     let pendingCount = 0;
 
@@ -3358,7 +3360,7 @@ describe('main window bootstrap', () => {
       return {
         ...actual,
         createFocusSessionRuntime: vi.fn((deps) => {
-          runtimeDepsCaptured = deps;
+          runtimeCapture.deps = deps;
           const real = actual.createFocusSessionRuntime(deps);
           return {
             ...real,
@@ -3389,7 +3391,7 @@ describe('main window bootstrap', () => {
 
       // 1. onPersistError broadcasts to main and floating windows
       const fakeSnap = { status: 'paused', mode: 'pomodoro' };
-      runtimeDepsCaptured?.onPersistError?.(new Error('SQLITE_FULL: disk full'), fakeSnap);
+      runtimeCapture.deps?.onPersistError?.(new Error('SQLITE_FULL: disk full'), fakeSnap);
       expect(mainWin.webContents.send).toHaveBeenCalledWith(
         'lifemanager:focus-persist-error',
         expect.objectContaining({
@@ -3430,7 +3432,7 @@ describe('main window bootstrap', () => {
         expect(appMock.quit).toHaveBeenCalledTimes(1);
       });
     } finally {
-      vi.doUndo?.();
+      vi.doUnmock('./focusSessionRuntime');
     }
   });
 

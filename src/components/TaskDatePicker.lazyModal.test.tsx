@@ -2,8 +2,8 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-if (!(globalThis as { ResizeObserver?: unknown }).ResizeObserver) {
-  (globalThis as { ResizeObserver: new () => { observe: () => void; unobserve: () => void; disconnect: () => void } }).ResizeObserver = class {
+if (!(globalThis as unknown as { ResizeObserver?: unknown }).ResizeObserver) {
+  (globalThis as unknown as { ResizeObserver: new () => { observe: () => void; unobserve: () => void; disconnect: () => void } }).ResizeObserver = class {
     observe() {}
     unobserve() {}
     disconnect() {}
@@ -18,7 +18,7 @@ describe('TaskDatePicker lazy modal loading', () => {
   });
 
   it('renders quick actions without importing TaskDateConfigModal immediately', async () => {
-    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+    (window as unknown as { electronAPI?: unknown }).electronAPI = {
       dbRead: vi.fn(async () => ({ settings: undefined })),
       dbUpdate: vi.fn(async () => ({})),
     };
@@ -38,7 +38,7 @@ describe('TaskDatePicker lazy modal loading', () => {
   });
 
   it('imports TaskDateConfigModal when opening calendar configuration', async () => {
-    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+    (window as unknown as { electronAPI?: unknown }).electronAPI = {
       dbRead: vi.fn(async () => ({ settings: undefined })),
       dbUpdate: vi.fn(async () => ({})),
     };

@@ -399,10 +399,10 @@ export const useFocusTimerController = (
     options.confirmStop({
       onOk: async () => {
         try {
-          options.playSfx('end');
           const latestBeforeStop = latestSnapshotRef.current;
           const stoppedSnapshot = await bridge.stop({ save: true });
           if (stoppedSnapshot.lastStopSaved === true) {
+            options.playSfx('end');
             return;
           }
           const resolvedCycle = stoppedSnapshot.cycle ?? latestBeforeStop.cycle;

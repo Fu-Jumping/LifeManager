@@ -71,7 +71,7 @@ describe('App page loading fallback', () => {
   beforeEach(() => {
     sessionStorage.setItem('splashShown', 'true');
     localStorage.setItem('sidebarCollapsed', 'false');
-    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+    (window as unknown as { electronAPI?: unknown }).electronAPI = {
       dbRead: vi.fn().mockResolvedValue({
         settings: {
           general: { theme: 'sunset' },
@@ -105,7 +105,7 @@ describe('App page loading fallback', () => {
     sessionStorage.clear();
     localStorage.clear();
     document.body.innerHTML = '';
-    (window as typeof window & { electronAPI?: unknown }).electronAPI = undefined;
+    (window as unknown as { electronAPI?: unknown }).electronAPI = undefined;
   });
 
   it('does not expose the removed legacy countdown entry as a loading target', async () => {

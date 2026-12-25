@@ -69,10 +69,10 @@ const HealthRecordPage: React.FC<HealthRecordPageProps> = ({
   );
   const [dayStartHour, setDayStartHour] = useState<number>(0);
   const hookTodayText = useLogicalToday(dayStartHour);
-  const todayText = useMemo(
-    () => formatLogicalDate(undefined, dayStartHour),
-    [dayStartHour, hookTodayText],
-  );
+  const todayText = useMemo(() => {
+    void hookTodayText;
+    return formatLogicalDate(undefined, dayStartHour);
+  }, [dayStartHour, hookTodayText]);
   const [selectedDate, setSelectedDate] = useState(() => resolveInitialSelectedDate(restoreState, 0));
   const hasCustomDateRef = useRef(Boolean(restoreState?.selectedDate));
 

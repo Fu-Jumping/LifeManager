@@ -59,6 +59,38 @@ const MAX_EOCD_SEARCH = 65_535 + 22;
 
 const WINDOWS_DRIVE_PREFIX_RE = /^[A-Za-z]:/;
 
+const utf8StrictDecoder = new TextDecoder('utf-8', { fatal: true });
+const legacyNameDecoder = (() => {
+  try {
+    return new TextDecoder('gb18030', { fatal: false });
+  } catch {
+    return null;
+  }
+})();
+
+const hasNonAsciiByte = (bytes: Uint8Array): boolean => {
+  for (let i = 0; i < bytes.length; i += 1) {
+    if (bytes[i]! >= 0x80) {
+      return true;
+    }
+  }
+  return false;
+};
+
+const decodeZipEntryName = (nameBytes: Buffer, flags: number): string => {
+  if ((flags & FLAG_UTF8) !== 0 || !hasNonAsciiByte(nameBytes)) {
+    return nameBytes.toString('utf8');
+  }
+  try {
+    return utf8StrictDecoder.decode(nameBytes);
+  } catch {
+    if (legacyNameDecoder) {
+      return legacyNameDecoder.decode(nameBytes);
+    }
+    return nameBytes.toString('utf8');
+  }
+};
+
 const formatBytesForError = (bytes: number): string => {
   if (bytes >= 1024 * 1024) {
     const mb = bytes / (1024 * 1024);
@@ -432,7 +464,8 @@ export const readZipBuffer = (
       throw new Error('Unsupported encrypted ZIP entry');
     }
 
-    const rawName = zipBuffer.subarray(cdPos + 46, cdPos + 46 + nameLen).toString('utf8');
+    const rawNameBytes = zipBuffer.subarray(cdPos + 46, cdPos + 46 + nameLen);
+    const rawName = decodeZipEntryName(rawNameBytes, flags);
     const normalizedName = normalizeAndValidateZipEntryName(rawName);
     if (result.has(normalizedName)) {
       throw new Error(`Duplicate ZIP entry name: ${normalizedName}`);

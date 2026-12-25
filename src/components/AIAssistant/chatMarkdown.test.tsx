@@ -766,3 +766,123 @@ describe('chatMarkdown 边界与极限加固（ReDoS / 多反引号围栏 / 大�
     expect(secondParaSegments).toEqual(['第二段起始', '新内容']);
   });
 });
+
+describe('T14-13 嵌套 <details> 深度计数与未闭合退化保护', () => {
+  it('renders nested <details> blocks without truncating at the first inner </details>', () => {
+    const source = [
+      '<details open><summary>外层折叠</summary>',
+      '',
+      '外层前置段落',
+      '',
+      '<details><summary>中层折叠</summary>',
+      '',
+      '中层段落',
+      '',
+      '<details><summary>内层折叠</summary>',
+      '内层内容',
+      '</details>',
+      '',
+      '中层尾段',
+      '</details>',
+      '',
+      '外层尾段',
+      '</details>',
+      '',
+      '折叠外部正文',
+    ].join('\n');
+
+    const chunks = splitChatMarkdownChunks(source);
+    expect(chunks.join('\n')).toBe(source);
+    expect(chunks).toHaveLength(2);
+
+    const host = renderBlocks(source);
+    const outer = host.querySelector(':scope > details.aiwb-md__details');
+    expect(outer).toBeInTheDocument();
+    expect(outer).toHaveAttribute('open');
+    expect(outer?.querySelector(':scope > summary')).toHaveTextContent('外层折叠');
+
+    const middle = outer?.querySelector(':scope > .aiwb-md__details-body > details.aiwb-md__details');
+    expect(middle).toBeInTheDocument();
+    expect(middle).not.toHaveAttribute('open');
+    expect(middle?.querySelector(':scope > summary')).toHaveTextContent('中层折叠');
+
+    const inner = middle?.querySelector(':scope > .aiwb-md__details-body > details.aiwb-md__details');
+    expect(inner).toBeInTheDocument();
+    expect(inner?.querySelector(':scope > summary')).toHaveTextContent('内层折叠');
+    expect(inner?.querySelector(':scope > .aiwb-md__details-body')).toHaveTextContent('内层内容');
+
+    expect(middle?.querySelector(':scope > .aiwb-md__details-body')).toHaveTextContent('中层尾段');
+    expect(outer?.querySelector(':scope > .aiwb-md__details-body')).toHaveTextContent('外层尾段');
+    expect(host.querySelector(':scope > p.aiwb-md__p')).toHaveTextContent('折叠外部正文');
+
+    // 验证分块拼接渲染与整段渲染 DOM 完全等价。
+    const wholeHtml = renderToInnerHtml(renderChatMarkdown(source));
+    const chunksHtml = chunks.map((chunk) => renderToInnerHtml(renderChatMarkdown(chunk))).join('');
+    expect(chunksHtml).toBe(wholeHtml);
+  });
+
+  it('does not steal inner <summary> when outer <details> omits <summary>', () => {
+    const source = [
+      '<details>',
+      '<details><summary>仅内层有标题</summary>',
+      '内层正文',
+      '</details>',
+      '</details>',
+    ].join('\n');
+
+    const host = renderBlocks(source);
+    const outer = host.querySelector(':scope > details.aiwb-md__details');
+    expect(outer?.querySelector(':scope > summary')).toHaveTextContent('详细信息');
+    const inner = outer?.querySelector(':scope > .aiwb-md__details-body > details.aiwb-md__details');
+    expect(inner?.querySelector(':scope > summary')).toHaveTextContent('仅内层有标题');
+  });
+
+  it('ignores <details> tags inside fenced code blocks and inline backticks inside <details>', () => {
+    const source = [
+      '<details><summary>说明</summary>',
+      '',
+      '这里提到行内 `</details>` 与 `<details>` 标签。',
+      '',
+      '```html',
+      '<details><summary>示例</summary>',
+      '</details>',
+      '```',
+      '',
+      '</details>',
+    ].join('\n');
+
+    const host = renderBlocks(source);
+    const detailsList = host.querySelectorAll('details.aiwb-md__details');
+    expect(detailsList).toHaveLength(1);
+    expect(detailsList[0].querySelector('.aiwb-codeblock pre code')?.textContent).toContain('<details>');
+  });
+
+  it('falls back unclosed <details> (or imbalanced nested tags) to paragraph without swallowing following blocks', () => {
+    const unclosedSource = [
+      '<details><summary>忘了闭合</summary>',
+      '说明第一行',
+      '',
+      '## 后续标题',
+      '- 列表项',
+    ].join('\n');
+
+    const unclosedHost = renderBlocks(unclosedSource);
+    expect(unclosedHost.querySelector('details')).toBeNull();
+    expect(unclosedHost.querySelector('p.aiwb-md__p')).toHaveTextContent('说明第一行');
+    expect(unclosedHost.querySelector('.aiwb-md__h2')).toHaveTextContent('后续标题');
+    expect(unclosedHost.querySelector('li')).toHaveTextContent('列表项');
+
+    const imbalancedSource = [
+      '<details><summary>外层未闭合</summary>',
+      '<details><summary>内层已闭合</summary>',
+      '内层内容',
+      '</details>',
+    ].join('\n');
+
+    const imbalancedHost = renderBlocks(imbalancedSource);
+    const details = imbalancedHost.querySelectorAll('details.aiwb-md__details');
+    expect(details).toHaveLength(1);
+    expect(details[0].querySelector('summary')).toHaveTextContent('内层已闭合');
+    expect(imbalancedHost.querySelector(':scope > p.aiwb-md__p')).toHaveTextContent('外层未闭合');
+  });
+});

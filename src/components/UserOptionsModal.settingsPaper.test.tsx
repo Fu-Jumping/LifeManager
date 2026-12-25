@@ -165,4 +165,44 @@ describe('UserOptionsModal 纸面迁移合同', () => {
       expect(result.totalMatches, `搜索词 "${query}" 应命中设置项`).toBeGreaterThan(0);
     }
   });
+
+  it('T13-13: 头像上传与备份文件选择触发器不存在按钮嵌套，且点击按钮可通过隐藏文件输入触发回调', async () => {
+    const UserOptionsModal = (await import('./UserOptionsModal')).default;
+    const prevElectronApi = window.electronAPI;
+    (window as unknown as { electronAPI?: unknown }).electronAPI = undefined;
+
+    try {
+      render(
+        <AntdApp>
+          <UserOptionsModal visible onClose={() => {}} initialTab="profile" />
+        </AntdApp>,
+      );
+
+      const avatarBtn = await screen.findByRole('button', { name: '更换头像' }, { timeout: 30_000 });
+      expect(avatarBtn.closest('[role="button"], button')).toBe(avatarBtn);
+      expect(avatarBtn.closest('.ant-upload')).toBeNull();
+      const avatarInput = avatarBtn.parentElement?.querySelector('input[type="file"][accept="image/*"]') as HTMLInputElement | null;
+      expect(avatarInput).not.toBeNull();
+
+      const importBtn = await screen.findByRole('button', { name: '选择文件' }, { timeout: 30_000 });
+      expect(importBtn.closest('[role="button"], button')).toBe(importBtn);
+      expect(importBtn.closest('.ant-upload')).toBeNull();
+      const importInput = importBtn.parentElement?.querySelector('input[type="file"][accept=".json"]') as HTMLInputElement | null;
+      expect(importInput).not.toBeNull();
+
+      const avatarClickSpy = vi.spyOn(avatarInput!, 'click').mockImplementation(() => undefined);
+      fireEvent.click(avatarBtn);
+      expect(avatarClickSpy).toHaveBeenCalledTimes(1);
+
+      const importClickSpy = vi.spyOn(importInput!, 'click').mockImplementation(() => undefined);
+      fireEvent.click(importBtn);
+      expect(importClickSpy).toHaveBeenCalledTimes(1);
+
+      const badImportFile = new File(['{invalid json'], 'broken.json', { type: 'application/json' });
+      fireEvent.change(importInput!, { target: { files: [badImportFile] } });
+      expect(await screen.findByText('无法读取这份备份文件，请确认文件完整有效')).toBeInTheDocument();
+    } finally {
+      window.electronAPI = prevElectronApi;
+    }
+  }, 60_000);
 });

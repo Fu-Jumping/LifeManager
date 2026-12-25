@@ -19,10 +19,12 @@ const normalizeForComparison = (pathValue: string): string => {
 };
 
 const WINDOWS_ILLEGAL_NAME_RE = /[<>:"|?*]/;
+const WINDOWS_RESERVED_DEVICE_STEM_RE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
 
 const hasControlCharacters = (value: string): boolean => {
   for (let index = 0; index < value.length; index += 1) {
-    if (value.charCodeAt(index) < 32) {
+    const code = value.charCodeAt(index);
+    if (code <= 0x1f || code === 0x7f) {
       return true;
     }
   }
@@ -34,6 +36,9 @@ export const normalizePathKey = (pathValue: string): string => {
 };
 
 export const validateNoteSegmentName = (rawName: string): string | null => {
+  if (typeof rawName !== 'string') {
+    return '请输入名称';
+  }
   const trimmed = rawName.trim();
   if (!trimmed) {
     return '请输入名称';
@@ -44,7 +49,14 @@ export const validateNoteSegmentName = (rawName: string): string | null => {
   if (trimmed === '.' || trimmed === '..' || trimmed.startsWith('.')) {
     return '名称不能为 .、.. 或以 . 开头';
   }
-  if (WINDOWS_ILLEGAL_NAME_RE.test(trimmed) || hasControlCharacters(trimmed)) {
+  if (/[. ]$/.test(rawName)) {
+    return '名称不能以空格或点号结尾';
+  }
+  const deviceStem = trimmed.split('.')[0].trim();
+  if (WINDOWS_RESERVED_DEVICE_STEM_RE.test(deviceStem)) {
+    return '名称不能使用系统保留设备名';
+  }
+  if (WINDOWS_ILLEGAL_NAME_RE.test(rawName) || hasControlCharacters(rawName)) {
     return '名称包含非法字符';
   }
   return null;

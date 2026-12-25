@@ -3,11 +3,12 @@ import {
   createElectronDevEnv,
   reloadOrStartElectronDevApp,
   startElectronDevApp,
+  type ElectronStartup,
 } from './viteElectronDev';
 
 describe('vite electron dev helpers', () => {
   it('passes the current dev server URL into Electron startup env', async () => {
-    const startup = vi.fn(async () => undefined);
+    const startup = vi.fn<ElectronStartup>(async () => undefined);
 
     await startElectronDevApp(startup, {
       VITE_DEV_SERVER_URL: 'http://localhost:5173/',

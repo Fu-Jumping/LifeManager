@@ -493,7 +493,7 @@ describe('ProfileAndMemoryPanel', () => {
   });
 
   it('blocks same-frame double-clicks on async actions via ref lock (A-07)', async () => {
-    let resolveConsolidate: (() => void) | null = null;
+    let resolveConsolidate: () => void = () => {};
     const onConsolidate = vi.fn(
       () => new Promise<void>((resolve) => {
         resolveConsolidate = resolve;

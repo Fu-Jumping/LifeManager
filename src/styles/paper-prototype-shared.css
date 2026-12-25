@@ -5,6 +5,8 @@
 
 /* ===== 工作台顶栏（原型 5759-5775） ===== */
 .wb-topbar {
+  container-name: wb-topbar;
+  container-type: inline-size;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -119,15 +121,24 @@
 @media (prefers-reduced-motion: reduce) {
   .tm-tablist > .seg-thumb { transition: none; }
 }
+@container wb-topbar (inline-size < 980px) {
+  .wb-topbar__left {
+    flex-wrap: nowrap;
+    min-inline-size: 0;
+    max-inline-size: 100%;
+  }
+  .wb-topbar__left > .tm-tablist {
+    max-inline-size: calc(100cqi - 160px);
+    overflow-x: auto;
+  }
+}
 @media (max-width: 980px) {
-  .wb-topbar__left,
   .focus-topbar__left,
   .tm-topbar > div:first-child {
     flex-wrap: nowrap;
     min-inline-size: 0;
     max-inline-size: 100%;
   }
-  .wb-topbar__left > .tm-tablist,
   .focus-topbar__left > .tm-tablist,
   .tm-topbar .tm-tablist {
     max-inline-size: calc(100vw - 160px);

@@ -171,7 +171,7 @@ describe('clientConfigs', () => {
   });
 
   it('includes merge-not-overwrite and hot-reload guidance in JSON client notes', () => {
-    const zcodeNotes = generateClientConfig({ clientId: 'zcode' }).notes.join('\n');
+    const zcodeNotes = (generateClientConfig({ clientId: 'zcode' }).notes ?? []).join('\n');
     expect(zcodeNotes).toContain('mcp.servers.lifemanager');
     expect(zcodeNotes).toContain('hooks');
     expect(zcodeNotes).toContain('plugins');
@@ -181,7 +181,7 @@ describe('clientConfigs', () => {
     expect(zcodeNotes).toContain('热加载');
 
     for (const clientId of ['antigravity', 'claude', 'workbuddy'] as const) {
-      const notes = generateClientConfig({ clientId }).notes.join('\n');
+      const notes = (generateClientConfig({ clientId }).notes ?? []).join('\n');
       expect(notes).toContain('合并');
       expect(notes).toContain('切勿整份覆盖');
     }

@@ -1182,17 +1182,22 @@ describe('external leaseManager', () => {
 
   it('SHELL-2: locks human edits and defers focus persistence before captureSnapshot starts, aborts on mid-snapshot dirty state, and unlocks in finally', async () => {
     const h = await createLeaseHarness();
-    let captureStartedResolve: (() => void) | null = null;
-    let captureContinueResolve: (() => void) | null = null;
+    const captureState: {
+      startedResolve: (() => void) | null;
+      continueResolve: (() => void) | null;
+    } = {
+      startedResolve: null,
+      continueResolve: null,
+    };
     let shouldFailCapture = false;
 
     const realCapture = h.snapshotService.captureSnapshot.bind(h.snapshotService);
     const wrappedSnapshotService = {
       ...h.snapshotService,
       captureSnapshot: vi.fn(async (input: Parameters<typeof realCapture>[0]) => {
-        captureStartedResolve?.();
+        captureState.startedResolve?.();
         await new Promise<void>((resolve) => {
-          captureContinueResolve = resolve;
+          captureState.continueResolve = resolve;
         });
         if (shouldFailCapture) {
           throw new Error('simulated sqlite backup disk error');
@@ -1223,7 +1228,7 @@ describe('external leaseManager', () => {
     try {
       // Case 1: During captureSnapshot window, isWriteLeaseActive() is true and assertCanHumanEdit() throws
       const started1 = new Promise<void>((resolve) => {
-        captureStartedResolve = resolve;
+        captureState.startedResolve = resolve;
       });
       const beginPromise1 = lm.beginBatch({
         clientId: 'codex',
@@ -1248,7 +1253,7 @@ describe('external leaseManager', () => {
       expect(h.store.data.focusLogs).toHaveLength(0);
       expect(h.focusTray.getPendingCount()).toBe(1);
 
-      captureContinueResolve?.();
+      captureState.continueResolve?.();
       const beginRes1 = await beginPromise1;
       expect(beginRes1.ok).toBe(true);
       expect(lm.getLeaseState().mode).toBe('active_write_lease');
@@ -1261,7 +1266,7 @@ describe('external leaseManager', () => {
 
       // Case 2: Renderer reports dirty draft during captureSnapshot -> aborts takeover, clears lock, and flushes any focus item deferred mid-snapshot
       const started2 = new Promise<void>((resolve) => {
-        captureStartedResolve = resolve;
+        captureState.startedResolve = resolve;
       });
       const beginPromise2 = lm.beginBatch({
         clientId: 'claude',
@@ -1284,7 +1289,7 @@ describe('external leaseManager', () => {
         updatedAt: '2026-12-18T15:20:00.000Z',
       });
 
-      captureContinueResolve?.();
+      captureState.continueResolve?.();
       const beginRes2 = await beginPromise2;
       expect(beginRes2).toMatchObject({
         ok: false,
@@ -1307,7 +1312,7 @@ describe('external leaseManager', () => {
       // Case 3: captureSnapshot throws -> lock is always released in finally
       shouldFailCapture = true;
       const started3 = new Promise<void>((resolve) => {
-        captureStartedResolve = resolve;
+        captureState.startedResolve = resolve;
       });
       const beginPromise3 = lm.beginBatch({
         clientId: 'codex',
@@ -1316,7 +1321,7 @@ describe('external leaseManager', () => {
       });
       await started3;
       expect(lm.isWriteLeaseActive()).toBe(true);
-      captureContinueResolve?.();
+      captureState.continueResolve?.();
       await expect(beginPromise3).rejects.toThrow('simulated sqlite backup disk error');
       expect(lm.isWriteLeaseActive()).toBe(false);
       expect(() => lm.assertCanHumanEdit('db:update')).not.toThrow();

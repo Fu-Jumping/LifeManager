@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import '@testing-library/jest-dom';
 import { App as AntdApp } from 'antd';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AISecretStatus } from '../shared/ai/providerTypes';
 import UserOptionsAiTab from './settings/UserOptionsAiTab';
 import {
   SLOW_AI_SETTINGS_TEST_TIMEOUT_MS,
@@ -128,9 +129,9 @@ describe('UserOptionsModal AI settings - API Key 自动保存与回填', () => {
   });
 
   it('T13-02: reflects AI API Key draft, saving, just-saved, and save-error states in top save-status pill and confirms on close failure', async () => {
-    let resolveSave: ((value: unknown) => void) | null = null;
+    let resolveSave: ((value: AISecretStatus) => void) | null = null;
     aiSecretSaveMock.mockImplementationOnce(
-      () => new Promise((resolve) => {
+      () => new Promise<AISecretStatus>((resolve) => {
         resolveSave = resolve;
       }),
     );
@@ -270,6 +271,10 @@ describe('UserOptionsModal AI settings - API Key 自动保存与回填', () => {
           webSearchConfig={{ enabled: false, provider: 'tavily', endpoint: '' }}
           search={{
             isSearching: false,
+            query: '',
+            matchedItemIds: new Set<string>(),
+            matchedGroups: new Set<string>(),
+            matchedSections: new Set(),
             totalMatches: 0,
             matchesSection: () => true,
             matchesGroup: () => true,

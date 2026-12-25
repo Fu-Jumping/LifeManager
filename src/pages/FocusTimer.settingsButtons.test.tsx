@@ -104,7 +104,7 @@ Object.defineProperty(window, 'matchMedia', {
 });
 
 if (!(globalThis as { ResizeObserver?: unknown }).ResizeObserver) {
-  (globalThis as {
+  (globalThis as unknown as {
     ResizeObserver: new () => { observe: () => void; unobserve: () => void; disconnect: () => void };
   }).ResizeObserver = class {
     observe() {}
@@ -138,7 +138,7 @@ describe('FocusTimer settings buttons', () => {
       },
     };
 
-    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+    window.electronAPI = {
       dbRead: vi.fn(async () => db),
       dbUpdate: vi.fn(async (key: string, value: unknown) => {
         (db as Record<string, unknown>)[key] = value;
@@ -150,14 +150,14 @@ describe('FocusTimer settings buttons', () => {
         width: 220,
         height: 96,
       })),
-      focusFloatingUpdateDisplaySettings: vi.fn(async (patch) => ({
+      focusFloatingUpdateDisplaySettings: vi.fn(async (patch: Partial<{ layoutPreset: string; showTargetName: boolean; width: number; height: number }>) => ({
         layoutPreset: patch.layoutPreset ?? 'compact',
         showTargetName: patch.showTargetName ?? true,
         width: patch.width ?? 220,
         height: patch.height ?? 96,
       })),
       focusFloatingSubscribeDisplaySettings: vi.fn(() => () => undefined),
-    };
+    } as unknown as Window['electronAPI'];
   });
 
   afterEach(() => {

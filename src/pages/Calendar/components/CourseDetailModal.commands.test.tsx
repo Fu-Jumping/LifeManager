@@ -68,6 +68,7 @@ describe('CourseDetailModal command wiring', () => {
             schedule: [],
             semesterId: 'semester-1',
             createdAt: '2026-03-01T00:00:00.000Z',
+            updatedAt: '2026-03-01T00:00:00.000Z',
           }}
           schedule={{
             id: 'schedule-1',
@@ -659,6 +660,7 @@ describe('CourseDetailModal command wiring', () => {
             schedule: [],
             semesterId: 'semester-1',
             createdAt: '2026-03-01T00:00:00.000Z',
+            updatedAt: '2026-03-01T00:00:00.000Z',
           }}
           schedule={{
             id: 'schedule-1',
@@ -708,6 +710,7 @@ describe('CourseDetailModal command wiring', () => {
         schedule: [],
         semesterId: 'semester-1',
         createdAt: '2026-03-01T00:00:00.000Z',
+        updatedAt: '2026-03-01T00:00:00.000Z',
       },
       schedule: {
         id: 'schedule-sun',

@@ -144,7 +144,7 @@ describe('buildStatBuckets（区间桶）', () => {
 });
 
 describe('睡眠派生', () => {
-  const makeSleep = (date: string, bedTime: string, quality: number, tags: string[] = []): SleepRecord => ({
+  const makeSleep = (date: string, bedTime: string, quality: SleepRecord['quality'], tags: string[] = []): SleepRecord => ({
     id: `sleep-${date}`,
     date,
     bedTime,
@@ -299,7 +299,6 @@ describe('专注与习惯派生', () => {
       data: data as never,
       rangeType: 'week',
       dateRange: [dayjs('2026-06-15'), dayjs('2026-06-21')],
-      startOfWeek: 1,
     });
     expect(weekCompare.focusMinutes).toBe(75);
 
@@ -307,7 +306,6 @@ describe('专注与习惯派生', () => {
       data: data as never,
       rangeType: 'month',
       dateRange: [dayjs('2026-06-01'), dayjs('2026-06-30')],
-      startOfWeek: 1,
     });
     expect(monthCompare.focusMinutes).toBe(45);
   });
@@ -396,7 +394,7 @@ describe('buildStatisticsViewModel（独立核对修复的集成口径）', () =
       notifications: {},
       interface: {},
       diet: {},
-    },
+    } as unknown as DBData['settings'],
     ...overrides,
   });
 
@@ -406,7 +404,7 @@ describe('buildStatisticsViewModel（独立核对修复的集成口径）', () =
     status: completed ? 'completed' : 'todo',
     isDailyPlan: false,
     timeSpent: 0,
-    scene: 'project',
+    scene: 'project' as unknown as Task['scene'],
     dateMode: 'progress',
     progressConfig: { type: 'count', total: 10, unit: '次', currentCount: completed ? 10 : 0 },
     startDate: '2026-06-01',
@@ -867,7 +865,7 @@ describe('buildStatisticsViewModel（独立核对修复的集成口径）', () =
             title: '九月项目',
             status: 'todo',
             isDailyPlan: false,
-            scene: 'project',
+            scene: 'project' as unknown as Task['scene'],
             dateMode: 'progress',
             startDate: '2026-09-01',
             endDate: '2026-10-01',
@@ -1166,7 +1164,7 @@ describe('buildStatisticsViewModel（独立核对修复的集成口径）', () =
           notifications: {},
           interface: {},
           diet: {},
-        },
+        } as unknown as DBData['settings'],
         focusLogs: [
           { id: 'f-morning', date: '2026-06-21', startTime: '05:10', endTime: '05:30', duration: 20, tag: '学习', createdAt: '', updatedAt: '' },
           { id: 'f-late', date: '2026-06-21', startTime: '04:10', endTime: '04:40', duration: 30, tag: '夜学', createdAt: '', updatedAt: '' },
@@ -1177,6 +1175,7 @@ describe('buildStatisticsViewModel（独立核对修复的集成口径）', () =
             date: '2026-06-21',
             amount: 500,
             goal: 2000,
+            goalUpdatedAt: '',
             intakes: [
               { intakeId: 'i1', time: '04:20', amount: 200, createdAt: '', updatedAt: '' },
               { intakeId: 'i2', time: '10:00', amount: 300, createdAt: '', updatedAt: '' },
@@ -1262,8 +1261,8 @@ describe('buildStatisticsViewModel（独立核对修复的集成口径）', () =
     const model = buildStatisticsViewModel({
       data: baseDb({
         waterRecords: [
-          { id: 'w-old', date: '2026-06-18', amount: 1200, goal: 2000, intakes: [], createdAt: '', updatedAt: '2026-06-18T08:00:00Z' },
-          { id: 'w-new', date: '2026-06-18', amount: 2100, goal: 2000, intakes: [], createdAt: '', updatedAt: '2026-06-18T20:00:00Z' },
+          { id: 'w-old', date: '2026-06-18', amount: 1200, goal: 2000, goalUpdatedAt: '', intakes: [], createdAt: '', updatedAt: '2026-06-18T08:00:00Z' },
+          { id: 'w-new', date: '2026-06-18', amount: 2100, goal: 2000, goalUpdatedAt: '', intakes: [], createdAt: '', updatedAt: '2026-06-18T20:00:00Z' },
         ],
         sleepRecords: [
           { id: 's-valid', date: '2026-06-17', bedTime: '23:00', wakeTime: '07:00', duration: 480, sleepLatencyMinutes: 0, quality: 5, tags: [], createdAt: '', updatedAt: '' },
@@ -1286,5 +1285,76 @@ describe('buildStatisticsViewModel（独立核对修复的集成口径）', () =
     expect(model.sleepAvgDurationMinutes).toBe(480);
     expect(model.sleepMetrics.find((m) => m.id === 'sleep-records')?.value).toBe('1');
     expect(model.sleepMetrics.find((m) => m.id === 'sleep-duration')?.value).toBe('8h');
+  });
+
+  it('T12-12: normalizes swapped task startDate/endDate before overdue evaluation and tracks not_due vs missed in 7-day habitMatrix', () => {
+    const model = buildStatisticsViewModel({
+      data: baseDb({
+        tasks: [
+          {
+            id: 'swapped-future',
+            title: '倒置未来区间任务',
+            status: 'todo',
+            isDailyPlan: false,
+            dateMode: 'range',
+            startDate: '2026-06-25',
+            endDate: '2026-06-15',
+            timeSpent: 0,
+            createdAt: '',
+            updatedAt: '',
+          },
+          {
+            id: 'swapped-past',
+            title: '倒置已逾期任务',
+            status: 'todo',
+            isDailyPlan: false,
+            dateMode: 'range',
+            startDate: '2026-06-17',
+            endDate: '2026-06-10',
+            timeSpent: 0,
+            createdAt: '',
+            updatedAt: '',
+          },
+        ],
+        habits: [
+          {
+            id: 'h-mwf',
+            title: '周一三五训练',
+            type: 'boolean',
+            goal: 1,
+            unit: '次',
+            frequency: { type: 'weekly', days: [1, 3, 5] },
+            archived: false,
+            createdAt: '2026-06-01T00:00:00.000Z',
+          },
+        ],
+        habitRecords: [
+          // 2026-06-15 周一打卡，2026-06-17 周三未打卡，2026-06-16 周二休息日
+          { id: 'hr-mon', habitId: 'h-mwf', date: '2026-06-15', value: 1, completed: true, createdAt: '', updatedAt: '' },
+        ],
+      }),
+      dateRange: [dayjs('2026-06-15'), dayjs('2026-06-21')],
+      rangeLabel: '2026.06.15 - 06.21',
+      rangeType: 'week',
+      today: dayjs('2026-06-18'),
+    });
+
+    // 倒置区间任务：2026-06-15..2026-06-25 在 today=2026-06-18 时不得误判逾期
+    expect(model.taskOverdueCount).toBe(1);
+    expect(model.taskOverdueItems.some((item) => item.title === '倒置未来区间任务' && item.meta.includes('逾期'))).toBe(false);
+    expect(model.taskOverdueItems.some((item) => item.title === '倒置未来区间任务' && item.meta === '2026-06-15')).toBe(true);
+    expect(model.taskOverdueItems.some((item) => item.title === '倒置已逾期任务' && item.meta === '已逾期 1 天')).toBe(true);
+
+    // 最近 7 天（2026-06-12..2026-06-18）矩阵：06-12(五)=missed, 06-13(六)=not_due, 06-14(日)=not_due, 06-15(一)=done, 06-16(二)=not_due, 06-17(三)=missed, 06-18(四)=not_due
+    expect(model.habitMatrix).toHaveLength(1);
+    expect(model.habitMatrix[0].cells).toEqual([
+      { date: '2026-06-12', status: 'missed' },
+      { date: '2026-06-13', status: 'not_due' },
+      { date: '2026-06-14', status: 'not_due' },
+      { date: '2026-06-15', status: 'done' },
+      { date: '2026-06-16', status: 'not_due' },
+      { date: '2026-06-17', status: 'missed' },
+      { date: '2026-06-18', status: 'not_due' },
+    ]);
   });
 });

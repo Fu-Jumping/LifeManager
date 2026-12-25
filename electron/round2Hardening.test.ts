@@ -94,15 +94,20 @@ describe('Round 2 Slice A hardening', () => {
   });
 
   it('B-18: windowNavigationGuard denies popup windows and blocks untrusted navigations', () => {
-    let openHandler: ((details: { url: string }) => { action: string }) | null = null;
-    let willNavigateHandler: ((event: { preventDefault: () => void }, url: string) => void) | null = null;
+    const handlers: {
+      openHandler: ((details: { url: string }) => { action: string }) | null;
+      willNavigateHandler: ((event: { preventDefault: () => void }, url: string) => void) | null;
+    } = {
+      openHandler: null,
+      willNavigateHandler: null,
+    };
     const win = {
       webContents: {
         setWindowOpenHandler: vi.fn((fn) => {
-          openHandler = fn;
+          handlers.openHandler = fn;
         }),
         on: vi.fn((eventName: string, fn: any) => {
-          if (eventName === 'will-navigate') willNavigateHandler = fn;
+          if (eventName === 'will-navigate') handlers.willNavigateHandler = fn;
         }),
       },
     };
@@ -112,14 +117,14 @@ describe('Round 2 Slice A hardening', () => {
       allowExternalOpen: false,
     });
 
-    expect(openHandler?.({ url: 'https://example.com' })).toEqual({ action: 'deny' });
+    expect(handlers.openHandler?.({ url: 'https://example.com' })).toEqual({ action: 'deny' });
 
     const navBlocked = { preventDefault: vi.fn() };
-    willNavigateHandler?.(navBlocked, 'file:///C:/Windows/System32/calc.exe');
+    handlers.willNavigateHandler?.(navBlocked, 'file:///C:/Windows/System32/calc.exe');
     expect(navBlocked.preventDefault).toHaveBeenCalledTimes(1);
 
     const navAllowed = { preventDefault: vi.fn() };
-    willNavigateHandler?.(navAllowed, 'http://127.0.0.1:5173/?focus=1');
+    handlers.willNavigateHandler?.(navAllowed, 'http://127.0.0.1:5173/?focus=1');
     expect(navAllowed.preventDefault).not.toHaveBeenCalled();
   });
 
@@ -145,11 +150,10 @@ describe('Round 2 Slice A hardening', () => {
         soundsEnabled: false,
         cycle: {
           enabled: true,
-          focusMinutes: 1,
+          rounds: 2,
+          sets: 1,
           shortBreakMinutes: 1,
           longBreakMinutes: 5,
-          roundsPerSet: 2,
-          totalSets: 1,
           autoStartNext: true,
         },
       });
@@ -190,7 +194,7 @@ describe('Round 2 Slice A hardening', () => {
         saveCloseAction: vi.fn(async () => {
           throw new Error('disk write failed');
         }),
-        confirmCloseAction: vi.fn(async () => ({ action: 'tray', remember: true })),
+        confirmCloseAction: vi.fn(async () => ({ action: 'tray' as const, remember: true })),
         restoreMainWindow: vi.fn(),
       });
 

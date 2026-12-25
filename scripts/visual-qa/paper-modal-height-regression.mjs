@@ -1009,7 +1009,7 @@ const enabledStates = () => {
 };
 
 // 界面不可达、默认跳过的形态（如实记录进报告与汇总）
-const collectSkippedStates = (states) => {
+const collectSkippedStates = () => {
   const byNum = new Map(STATES.map((s) => [s.num, s]));
   const ordered = RUN_ORDER.map((num) => byNum.get(num)).filter(Boolean);
   return ordered

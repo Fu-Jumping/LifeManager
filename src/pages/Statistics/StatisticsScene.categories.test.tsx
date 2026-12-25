@@ -1,5 +1,5 @@
 import dayjs from 'dayjs';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -19,7 +19,7 @@ const createDb = (): DBData => ({
       status: 'completed',
       isDailyPlan: false,
       timeSpent: 0,
-      dateMode: 'standard',
+      dateMode: 'single',
       startDate: todayStr,
       quadrant: 'q1',
       createdAt: `${todayStr}T08:00:00.000Z`,
@@ -31,7 +31,7 @@ const createDb = (): DBData => ({
       status: 'todo',
       isDailyPlan: false,
       timeSpent: 0,
-      dateMode: 'standard',
+      dateMode: 'single',
       startDate: today.startOf('week').add(1, 'day').format('YYYY-MM-DD'),
       quadrant: 'q2',
       createdAt: `${todayStr}T08:00:00.000Z`,
@@ -43,7 +43,7 @@ const createDb = (): DBData => ({
       status: 'completed',
       isDailyPlan: false,
       timeSpent: 0,
-      dateMode: 'standard',
+      dateMode: 'single',
       startDate: todayStr,
       quadrant: 'q3',
       createdAt: `${todayStr}T08:00:00.000Z`,
@@ -114,7 +114,7 @@ const createDb = (): DBData => ({
     notifications: {},
     interface: {},
     diet: {},
-  },
+  } as unknown as DBData['settings'],
 });
 
 const renderScene = (overrides: Partial<React.ComponentProps<typeof StatisticsScene>> = {}) => render(

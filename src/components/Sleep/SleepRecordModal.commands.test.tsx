@@ -3,6 +3,7 @@ import { App } from 'antd';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
+import type { SleepRecord } from '../../types';
 import SleepRecordModal from './SleepRecordModal';
 
 const { saveSleepRecordMock, softDeleteSleepRecordMock } = vi.hoisted(() => ({
@@ -23,7 +24,7 @@ const { saveSleepRecordMock, softDeleteSleepRecordMock } = vi.hoisted(() => ({
 }));
 
 const { getDBMock } = vi.hoisted(() => ({
-  getDBMock: vi.fn(async () => ({
+  getDBMock: vi.fn<() => Promise<{ sleepRecords: Array<SleepRecord | Record<string, unknown>> }>>(async () => ({
     sleepRecords: [],
   })),
 }));

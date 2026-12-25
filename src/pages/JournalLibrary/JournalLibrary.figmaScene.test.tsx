@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom';
-import { App as AntdApp, message } from 'antd';
+import { App as AntdApp } from 'antd';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import JournalLibraryWorkspace from './JournalLibraryWorkspace';

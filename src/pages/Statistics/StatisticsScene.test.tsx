@@ -15,6 +15,7 @@ const nodeFs = (
   }
 ).getBuiltinModule('fs');
 const statCss = nodeFs.readFileSync('src/pages/Statistics/stat-prototype.css', 'utf8');
+const sharedProtoCss = nodeFs.readFileSync('src/styles/paper-prototype-shared.css', 'utf8');
 const statisticsSource = nodeFs.readFileSync('src/pages/Statistics/StatisticsScene.tsx', 'utf8');
 
 const today = dayjs();
@@ -27,9 +28,9 @@ const createDb = (): DBData => ({
       status: 'todo',
       isDailyPlan: false,
       timeSpent: 0,
-      scene: 'project',
+      scene: 'project' as unknown as DBData['tasks'][number]['scene'],
       dateMode: 'progress',
-      progressConfig: { type: 'count', target: 10, unit: '次' },
+      progressConfig: { type: 'count', total: 10, unit: '次' },
       createdAt: '2026-06-01T08:00:00.000Z',
       updatedAt: '2026-06-01T08:00:00.000Z',
     },
@@ -88,7 +89,7 @@ const createDb = (): DBData => ({
     notifications: {},
     interface: {},
     diet: {},
-  },
+  } as unknown as DBData['settings'],
 });
 
 const renderScene = (overrides: Partial<React.ComponentProps<typeof StatisticsScene>> = {}) => render(
@@ -310,7 +311,7 @@ describe('StatisticsScene paper contracts（原型 stat-shell 骨架）', () => 
 
   it('STAT-06: displays heatRecentStreakDays and dynamic window active days note in progress KPI', () => {
     const db = createDb();
-    db.progressRecords.push({
+    (db.progressRecords ??= []).push({
       id: 'progress-gap',
       taskId: 'project-1',
       date: today.subtract(10, 'day').format('YYYY-MM-DD'),
@@ -490,7 +491,7 @@ describe('StatisticsScene paper contracts（原型 stat-shell 骨架）', () => 
       status: 'completed',
       isDailyPlan: false,
       timeSpent: 0,
-      dateMode: 'standard',
+      dateMode: 'single',
       startDate: todayStr,
       quadrant: 'q1',
       createdAt: '',
@@ -742,10 +743,10 @@ describe('StatisticsScene paper contracts（原型 stat-shell 骨架）', () => 
       { id: 'f-inf', date: '2026-06-18', startTime: '11:00', endTime: '11:30', duration: Number.POSITIVE_INFINITY, tag: '学习', createdAt: '', updatedAt: '' },
     ];
     db.waterRecords = [
-      { id: 'w-neg', date: '2026-06-16', amount: -100, goal: 2000, intakes: [], createdAt: '', updatedAt: '' },
+      { id: 'w-neg', date: '2026-06-16', amount: -100, goal: 2000, goalUpdatedAt: '', intakes: [], createdAt: '', updatedAt: '' },
     ];
     db.sleepRecords = [
-      { id: 's-nan', date: '2026-06-16', bedTime: '23:00', wakeTime: '07:00', duration: 480, quality: Number.NaN, nightAwakenings: Number.NaN, tags: [], createdAt: '', updatedAt: '' },
+      { id: 's-nan', date: '2026-06-16', bedTime: '23:00', wakeTime: '07:00', duration: 480, quality: Number.NaN as unknown as DBData['sleepRecords'][number]['quality'], nightAwakenings: Number.NaN, tags: [], createdAt: '', updatedAt: '' },
     ];
     db.tasks = [
       {
@@ -831,8 +832,8 @@ describe('StatisticsScene paper contracts（原型 stat-shell 骨架）', () => 
       { id: 's4', date: '2026-06-18', startTime: '08:00', endTime: '08:01', duration: 1, tag: '复盘', createdAt: '', updatedAt: '' },
     ];
     skewedDb.waterRecords = [
-      { id: 'w-spike', date: '2026-06-15', amount: 50000, goal: 2000, intakes: [], createdAt: '', updatedAt: '' },
-      { id: 'w-double', date: '2026-06-16', amount: 4000, goal: 2000, intakes: [], createdAt: '', updatedAt: '' },
+      { id: 'w-spike', date: '2026-06-15', amount: 50000, goal: 2000, goalUpdatedAt: '', intakes: [], createdAt: '', updatedAt: '' },
+      { id: 'w-double', date: '2026-06-16', amount: 4000, goal: 2000, goalUpdatedAt: '', intakes: [], createdAt: '', updatedAt: '' },
     ];
     skewedDb.settings = { ...skewedDb.settings!, diet: { dailyWaterGoal: 2000 } };
 
@@ -861,6 +862,174 @@ describe('StatisticsScene paper contracts（原型 stat-shell 骨架）', () => 
     const barFills = document.querySelectorAll<HTMLElement>('.stat-bar-fill');
     const doubleGoalBarPx = Number.parseInt(barFills[1].style.blockSize, 10);
     expect(doubleGoalBarPx).toBeGreaterThan(targetPx);
+  });
+
+  it('T12-11: aligns @container topbar & drawer rules, initializes narrow rail before paint, traps Tab/Escape in drawer, clears AI FAB, and compacts dense 14-bar labels', () => {
+    // 1. @container 顶栏与抽屉断点统一、底部 AI 悬浮球安全留白、密集柱签防碰撞
+    expect(sharedProtoCss).toContain('container-name: wb-topbar;');
+    expect(sharedProtoCss).toContain('@container wb-topbar (inline-size < 980px)');
+    expect(statCss).toContain('@container stat-stage (inline-size < 1100px)');
+    const narrowStatBlock = statCss.slice(statCss.indexOf('@container stat-stage (inline-size < 1100px)'));
+    expect(narrowStatBlock).toContain('.stat-shell .wb-topbar__left');
+    expect(narrowStatBlock).toContain('.stat-shell .wb-topbar__left > .tm-tablist');
+    expect(statCss).toContain('--stat-fab-clearance:');
+    expect(statCss).toContain('env(safe-area-inset-bottom');
+    expect(statCss).toContain('.stat-shell .stat-bars.stat-bars--dense .stat-bar-val');
+    expect(statCss).toContain('max-inline-size: 100%;');
+
+    // 2. 窄屏首帧前即同步收起左栏，不闪现展开；打开后支持 Tab 循环锁焦与 Escape 关闭还焦
+    const originalProtoRect = HTMLElement.prototype.getBoundingClientRect;
+    HTMLElement.prototype.getBoundingClientRect = function mockNarrowRect() {
+      if (this.getAttribute?.('data-testid') === 'stat-shell') {
+        return {
+          x: 0,
+          y: 0,
+          top: 0,
+          bottom: 800,
+          left: 0,
+          right: 960,
+          width: 960,
+          height: 800,
+          toJSON: () => ({}),
+        } as DOMRect;
+      }
+      return originalProtoRect.call(this);
+    };
+
+    try {
+      const db = createDb();
+      const customStart = dayjs('2026-06-01');
+      const customEnd = dayjs('2026-06-14');
+      db.focusLogs = Array.from({ length: 14 }, (_, idx) => ({
+        id: `f-${idx}`,
+        date: customStart.add(idx, 'day').format('YYYY-MM-DD'),
+        startTime: '09:00',
+        endTime: '11:00',
+        duration: idx === 0 ? 0 : (idx + 1) * 30,
+        tag: '学习',
+        createdAt: '',
+        updatedAt: '',
+      }));
+
+      renderScene({
+        data: db,
+        rangeType: 'custom',
+        dateRange: [customStart, customEnd],
+      });
+
+      const rail = screen.getByTestId('stat-left-rail');
+      const toggleBtn = screen.getByTestId('stat-toggle-left-btn');
+      expect(rail).toHaveAttribute('hidden');
+      expect(rail).toHaveAttribute('role', 'dialog');
+      expect(toggleBtn).toHaveAttribute('aria-expanded', 'false');
+
+      // 14 根密集柱状图：零值不渲染冗余标签，非零值紧凑显示（去单位）且保留完整 aria-label
+      const denseBars = document.querySelector('.stat-bars--dense');
+      expect(denseBars).toBeInTheDocument();
+      const denseVals = Array.from(denseBars!.querySelectorAll('.stat-bar-val')).map((el) => el.textContent);
+      expect(denseVals).toHaveLength(13);
+      expect(denseVals).not.toContain('0分');
+      expect(denseVals).toContain('60');
+      expect(denseBars!.querySelectorAll('.stat-bar-col')[0]).toHaveAttribute('aria-label', expect.stringContaining('0分'));
+
+      // 打开窄屏抽屉 -> 具备 aria-modal，焦点进入抽屉内第一/激活项，Tab 在抽屉内闭环，Esc 收起并还焦到开关按钮
+      toggleBtn.focus();
+      fireEvent.click(toggleBtn);
+      expect(rail).not.toHaveAttribute('hidden');
+      expect(rail).toHaveAttribute('aria-modal', 'true');
+
+      const railButtons = Array.from(rail.querySelectorAll<HTMLButtonElement>('button'));
+      expect(document.activeElement).toBe(railButtons[0]);
+
+      railButtons[railButtons.length - 1].focus();
+      fireEvent.keyDown(window, { key: 'Tab' });
+      expect(document.activeElement).toBe(railButtons[0]);
+
+      fireEvent.keyDown(window, { key: 'Tab', shiftKey: true });
+      expect(document.activeElement).toBe(railButtons[railButtons.length - 1]);
+
+      fireEvent.keyDown(window, { key: 'Escape' });
+      expect(rail).toHaveAttribute('hidden');
+      expect(toggleBtn).toHaveAttribute('aria-expanded', 'false');
+      expect(document.activeElement).toBe(toggleBtn);
+    } finally {
+      HTMLElement.prototype.getBoundingClientRect = originalProtoRect;
+    }
+  });
+
+  it('T12-12: balances 1/1/1 bedtime & meal distributions to 100%, distinguishes not_due rest days in habit matrix, and shows YYYY-MM-DD in tooltip', () => {
+    const db = createDb();
+    const todayStr = today.format('YYYY-MM-DD');
+    const weekStart = today.startOf('week');
+    const weekEnd = today.endOf('week');
+    const todayWeekday = today.day();
+    const restWeekday = (todayWeekday + 1) % 7;
+    const dueOnlyWeekday = todayWeekday;
+
+    db.sleepRecords = [
+      { id: 's1', date: todayStr, bedTime: '22:30', wakeTime: '06:30', duration: 480, quality: 4, tags: [], createdAt: '', updatedAt: '' },
+      { id: 's2', date: today.subtract(1, 'day').format('YYYY-MM-DD'), bedTime: '23:30', wakeTime: '07:30', duration: 480, quality: 4, tags: [], createdAt: '', updatedAt: '' },
+      { id: 's3', date: today.subtract(2, 'day').format('YYYY-MM-DD'), bedTime: '00:30', wakeTime: '08:30', duration: 480, quality: 4, tags: [], createdAt: '', updatedAt: '' },
+    ];
+    db.dietRecords = [
+      { id: 'd1', date: todayStr, time: '08:00', type: 'breakfast', name: '早', tags: [], createdAt: '', updatedAt: '' },
+      { id: 'd2', date: todayStr, time: '12:00', type: 'lunch', name: '午', tags: [], createdAt: '', updatedAt: '' },
+      { id: 'd3', date: todayStr, time: '18:00', type: 'dinner', name: '晚', tags: [], createdAt: '', updatedAt: '' },
+    ];
+    db.habits = [
+      {
+        id: 'h-weekly',
+        title: '单日周习惯',
+        type: 'boolean',
+        goal: 1,
+        unit: '次',
+        frequency: { type: 'weekly', days: [dueOnlyWeekday] },
+        archived: false,
+        createdAt: today.subtract(14, 'day').format('YYYY-MM-DDTHH:mm:ss[Z]'),
+      },
+    ];
+    db.habitRecords = [];
+
+    renderScene({
+      data: db,
+      rangeType: 'custom',
+      dateRange: [today.subtract(6, 'day'), today],
+    });
+
+    // 睡眠「入睡时间分布」1/1/1 -> 34% + 33% + 33% = 100%（而非 99%）
+    fireEvent.click(screen.getByRole('button', { name: /睡眠记录/ }));
+    const bedPctTotal = Array.from(document.querySelectorAll('.stat-rank-row > span:nth-child(2)'))
+      .reduce((sum, el) => sum + Number.parseInt(el.textContent ?? '0', 10), 0);
+    expect(bedPctTotal).toBe(100);
+
+    // 饮食「餐次记录分布」1/1/1 -> 34% + 33% + 33% = 100%（而非 99%）
+    fireEvent.click(screen.getByRole('button', { name: /饮食与饮水/ }));
+    const mealPctTotal = Array.from(document.querySelectorAll('.stat-rank-row > span:nth-child(2)'))
+      .reduce((sum, el) => sum + Number.parseInt(el.textContent ?? '0', 10), 0);
+    expect(mealPctTotal).toBe(100);
+
+    // 习惯「最近 7 天打卡矩阵」区分休息日（not_due）与未打卡（missed），悬停气泡显示具体 YYYY-MM-DD 日期而非 "第 1 天"
+    fireEvent.click(screen.getByRole('button', { name: /习惯坚持/ }));
+    const matrixCells = Array.from(document.querySelectorAll<HTMLButtonElement>('.stat-habit-cell'));
+    expect(matrixCells).toHaveLength(7);
+    const notDueCells = matrixCells.filter((cell) => cell.getAttribute('data-status') === 'not_due');
+    const missedCells = matrixCells.filter((cell) => cell.getAttribute('data-status') === 'missed');
+    expect(notDueCells.length).toBeGreaterThan(0);
+    expect(missedCells).toHaveLength(1);
+    expect(notDueCells[0]).toHaveClass('is-rest');
+    expect(missedCells[0]).toHaveClass('is-missed');
+
+    const firstCellDate = today.subtract(6, 'day').format('YYYY-MM-DD');
+    fireEvent.mouseEnter(matrixCells[0]);
+    const tooltip = screen.getByTestId('stat-tooltip');
+    expect(tooltip).toHaveClass('is-visible');
+    expect(tooltip.textContent).toContain(firstCellDate);
+    expect(tooltip.textContent).not.toContain('第 1 天');
+    if (today.subtract(6, 'day').day() === restWeekday || today.subtract(6, 'day').day() !== dueOnlyWeekday) {
+      expect(tooltip.textContent).toContain('休息日');
+    }
+
+    expect(weekStart.isBefore(weekEnd)).toBe(true);
   });
 });
 

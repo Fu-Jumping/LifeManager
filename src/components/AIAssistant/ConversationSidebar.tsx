@@ -53,7 +53,11 @@ export const ConversationSidebar = ({
   const editingTitleRef = useRef('');
   const editingSessionRef = useRef<AIChatSession | null>(null);
   const todayKey = useLogicalToday(0);
-  const now = useMemo(() => new Date(), [todayKey, sessions]);
+  const now = useMemo(() => {
+    void todayKey;
+    void sessions;
+    return new Date();
+  }, [todayKey, sessions]);
 
   useEffect(() => {
     if (!searchFocusSignal || searchFocusSignal <= 0) {

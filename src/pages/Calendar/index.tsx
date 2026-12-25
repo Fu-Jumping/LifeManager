@@ -1,5 +1,5 @@
 // src/pages/Calendar/index.tsx
-import React, { Suspense, lazy, useState, useEffect, useMemo, useRef } from 'react';
+import React, { Suspense, lazy, useCallback, useState, useEffect, useMemo, useRef } from 'react';
 import { App } from 'antd';
 import dayjs from 'dayjs';
 import weekOfYear from 'dayjs/plugin/weekOfYear';
@@ -22,7 +22,7 @@ import type { DBData, Task, TaskStatus, TaskScene, Course, CourseSchedule, Cours
 import { buildTaskOccurrenceRecordId, resolveRecurringOccurrenceTask, resolveTasksForDateRange } from '../../services/recurringTasks';
 import WeekView from './components/WeekView';
 import CalendarLeftRail from './components/CalendarLeftRail';
-import { type CalendarLayerKey, layerOfTask } from './components/calendarLayers';
+import { type CalendarLayerKey } from './components/calendarLayers';
 import CalendarInspector, {
   type CalendarInspectorSelection,
 } from './components/CalendarInspector';
@@ -57,10 +57,10 @@ import {
   DSCalendarWeek,
   DSButton,
   DSGhostButton,
+  DSTag,
   FigmaIcon,
   getSidebarToggleIconName,
 } from '../../components/design-system';
-import { formatMonthDay } from '../../utils/dateFormatting';
 import type {
   AIAssistantCalendarSourceState,
   AIAssistantLaunchRequest,
@@ -168,6 +168,8 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
   const quickScheduleQueueRef = useRef<Promise<void>>(Promise.resolve());
   const quickSchedulingIdsRef = useRef<Set<string>>(new Set());
   const [quickSchedulingIds, setQuickSchedulingIds] = useState<Set<string>>(() => new Set());
+  const restoringExceptionIdsRef = useRef<Set<string>>(new Set());
+  const [restoringExceptionIds, setRestoringExceptionIds] = useState<Set<string>>(() => new Set());
 
   const showToast = (text: string) => {
     const toast = document.getElementById('cal-toast');
@@ -225,8 +227,11 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
     }
   };
 
+  const fetchDataRef = useRef<() => Promise<void>>(async () => {});
+  fetchDataRef.current = fetchData;
+
   useEffect(() => {
-    fetchData();
+    void fetchDataRef.current();
   }, []);
 
   useEffect(() => {
@@ -435,7 +440,7 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
     setLayers((previous) => ({ ...previous, [layer]: !previous[layer] }));
   };
 
-  const resolveCalendarTask = (taskId: string): Task | undefined => {
+  const resolveCalendarTask = useCallback((taskId: string): Task | undefined => {
     if (!data) return undefined;
     if (taskId.includes(':')) {
       const [baseTaskId, occurrenceDate] = taskId.split(':');
@@ -443,7 +448,7 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
       return resolveRecurringOccurrenceTask(data, baseTaskId, occurrenceDate);
     }
     return data.tasks.find((task) => task.id === taskId);
-  };
+  }, [data]);
 
   const handleTaskCheck = async (taskId: string, checked: boolean) => {
     if (!data || checkingTaskIdsRef.current.has(taskId)) return;
@@ -714,6 +719,9 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
   };
 
   const handleTaskUnslot = async (task: Task) => {
+    const isAllDayOnly = Boolean(
+      task.occurrenceMeta || task.dateMode === 'recurring' || task.dateMode === 'progress',
+    );
     try {
       await patchTask(task.id, (latest) => ({
         ...latest,
@@ -723,7 +731,7 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
       }));
       await fetchData();
       setSelection({ type: 'task', id: task.id });
-      showToast('已移回待排任务');
+      showToast(isAllDayOnly ? '已设为全天（已清除具体时段）' : '已移回待排任务');
     } catch (error) {
       console.error(error);
       message.error(toAppUserFriendlyError(error, '移回待排失败，请稍后重试'));
@@ -886,6 +894,46 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
     (data?.courses ?? []).filter((course) => isCourseVisibleInSemester(course, currentSemester, data?.semesters))
   ), [currentSemester, data?.courses, data?.semesters]);
 
+  const activeCourseExceptions = useMemo(() => {
+    const activeCourseMap = new Map(activeCourses.map((item) => [item.id, item] as const));
+    return (data?.courseExceptions ?? [])
+      .filter((item) => (
+        !item.deletedAt
+        && (item.type === 'cancel' || item.type === 'modify')
+        && activeCourseMap.has(item.courseId)
+      ))
+      .map((item) => ({
+        exception: item,
+        course: activeCourseMap.get(item.courseId)!,
+      }))
+      .sort((left, right) => {
+        const dateCmp = String(left.exception.originalDate ?? '').localeCompare(String(right.exception.originalDate ?? ''));
+        if (dateCmp !== 0) return dateCmp;
+        return String(left.exception.originalStartTime ?? '').localeCompare(String(right.exception.originalStartTime ?? ''));
+      });
+  }, [activeCourses, data?.courseExceptions]);
+
+  const handleRestoreCourseException = async (exceptionId: string) => {
+    if (restoringExceptionIdsRef.current.has(exceptionId)) {
+      return;
+    }
+    restoringExceptionIdsRef.current.add(exceptionId);
+    setRestoringExceptionIds(new Set(restoringExceptionIdsRef.current));
+    try {
+      const result = await softDeleteCourseException(exceptionId);
+      await fetchData();
+      if (result.changed) {
+        showToast('已恢复行课');
+      }
+    } catch (error) {
+      console.error(error);
+      message.error(toAppUserFriendlyError(error, '恢复行课失败，请稍后重试'));
+    } finally {
+      restoringExceptionIdsRef.current.delete(exceptionId);
+      setRestoringExceptionIds(new Set(restoringExceptionIdsRef.current));
+    }
+  };
+
   const weekTasks = useMemo(() => {
     if (!data) return [];
     const startStr = weekStart.format('YYYY-MM-DD');
@@ -952,7 +1000,7 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
         setSelection({ type: 'summary' });
       }
     }
-  }, [activeCourses, data, selection, weekTasks]);
+  }, [activeCourses, data, resolveCalendarTask, selection, weekTasks]);
 
   useEffect(() => {
     if (!data) return;
@@ -984,7 +1032,7 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
         setViewingTask(null);
       }
     }
-  }, [data, detailCourse, editingCourse, editingTask, viewingTask]);
+  }, [data, detailCourse, editingCourse, editingTask, resolveCalendarTask, viewingTask]);
 
   const weeklyReviewRange = useMemo(
     () => getWeekRange(weeklyReviewDate, weekStartDay),
@@ -1597,6 +1645,9 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
           <CourseEditModal
             visible={isCourseEditModalVisible}
             course={editingCourse}
+            courseExceptions={data.courseExceptions || []}
+            semesters={data.semesters}
+            onExceptionChanged={fetchData}
             timeFormat={timeFormat}
             onCancel={() => {
               setIsCourseEditModalVisible(false);
@@ -1761,6 +1812,66 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
               </ul>
             )}
           </section>
+          {activeCourseExceptions.length > 0 ? (
+            <section className="paper-section-card" data-testid="course-list-exceptions-section">
+              <div className="course-edit-exceptions-head">
+                <span className="course-edit-exceptions-title">调休与调课记录</span>
+                <span className="course-edit-exceptions-count">{activeCourseExceptions.length} 条</span>
+              </div>
+              <ul className="course-edit-exception-list">
+                {activeCourseExceptions.map(({ exception: ex, course: ownerCourse }) => {
+                  const originDateText = ex.originalDate.slice(5).replace('-', '/');
+                  const originTimeText = ex.originalStartTime
+                    ? ` ${formatCalendarTime(ex.originalStartTime, timeFormat)}`
+                    : '';
+                  const detailText = ex.type === 'modify'
+                    ? `改至 ${(ex.newDate || ex.originalDate).slice(5).replace('-', '/')}${
+                        ex.newStartTime && ex.newEndTime
+                          ? ` ${formatCalendarTime(ex.newStartTime, timeFormat)}–${formatCalendarTime(ex.newEndTime, timeFormat)}`
+                          : ''
+                      }${ex.newLocation ? ` · ${ex.newLocation}` : ''}`
+                    : (ex.reason && ex.reason !== '本周调休' ? ex.reason : '暂停行课');
+                  const restoring = restoringExceptionIds.has(ex.id);
+                  return (
+                    <li
+                      key={ex.id}
+                      className="course-edit-exception-row"
+                      data-testid={`course-list-exception-row-${ex.id}`}
+                    >
+                      <span
+                        className="cal-course-list__swatch"
+                        style={{ background: ownerCourse.color }}
+                        aria-hidden="true"
+                      />
+                      <div className="course-edit-exception-main">
+                        <div className="course-edit-exception-top">
+                          <span className="course-edit-exception-course">{ownerCourse.name}</span>
+                          <DSTag color={ex.type === 'cancel' ? 'yellow' : 'blue'} size="sm">
+                            {ex.type === 'cancel' ? '已调休' : '已调课'}
+                          </DSTag>
+                          <span className="course-edit-exception-date">
+                            {originDateText}{originTimeText}
+                          </span>
+                        </div>
+                        <span className="course-edit-exception-detail">{detailText}</span>
+                      </div>
+                      <DSButton
+                        size="sm"
+                        mode="outlined"
+                        icon={<FigmaIcon name="undo" size={12} />}
+                        loading={restoring}
+                        disabled={restoring}
+                        data-testid={`course-list-restore-exception-${ex.id}`}
+                        onClick={() => void handleRestoreCourseException(ex.id)}
+                      >
+                        恢复行课
+                      </DSButton>
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          ) : null}
         </div>
       </PaperModal>
 

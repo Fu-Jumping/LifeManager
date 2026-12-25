@@ -3,6 +3,7 @@ import '@testing-library/jest-dom';
 import { App as AntdApp } from 'antd';
 import dayjs from 'dayjs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Task } from '../types';
 import TomorrowPlanningModal from './TomorrowPlanningModal';
 
 const renderModal = (ui: React.ReactElement) => render(<AntdApp>{ui}</AntdApp>);
@@ -12,10 +13,8 @@ const {
   setTaskPlanDateMock,
   getDBMock,
   mockTasks,
-} = vi.hoisted(() => ({
-  saveTaskMock: vi.fn(async (task) => ({ task, tasks: [task], created: true })),
-  setTaskPlanDateMock: vi.fn(async () => ({ changed: true, tasks: [] })),
-  mockTasks: [
+} = vi.hoisted(() => {
+  const tasks: Task[] = [
     {
       id: 'pool-task',
       title: 'Pool task',
@@ -25,11 +24,16 @@ const {
       createdAt: '2026-03-23T09:00:00.000Z',
       updatedAt: '2026-03-23T09:00:00.000Z',
     },
-  ],
-  getDBMock: vi.fn(async () => ({
-    tasks: mockTasks,
-  })),
-}));
+  ];
+  return {
+    saveTaskMock: vi.fn(async (task: Task) => ({ task, tasks: [task], created: true })),
+    setTaskPlanDateMock: vi.fn<(_id: string, _date: string) => Promise<{ changed: boolean; tasks: Task[] }>>(async () => ({ changed: true, tasks: [] })),
+    mockTasks: tasks,
+    getDBMock: vi.fn<() => Promise<{ tasks: Task[]; settings?: { schedule?: { dayStartHour?: number } } }>>(async () => ({
+      tasks,
+    })),
+  };
+});
 
 vi.mock('../commands/tasks', () => ({
   saveTask: saveTaskMock,
@@ -114,7 +118,7 @@ describe('TomorrowPlanningModal command wiring', () => {
     mockTasks.push({
       id: 'today-planned-task',
       title: 'Today planned task',
-      status: 'in_progress',
+      status: 'todo',
       planDate: dayjs().format('YYYY-MM-DD'),
       isDailyPlan: false,
       timeSpent: 15,
@@ -171,7 +175,7 @@ describe('TomorrowPlanningModal command wiring', () => {
         isDailyPlan: false,
         dateMode: 'progress',
         timeSpent: 0,
-        progressConfig: { type: 'count', total: 10, current: 2, unit: '章' },
+        progressConfig: { type: 'count', total: 10, currentCount: 2, unit: '章' },
         createdAt: '2026-03-23T09:00:00.000Z',
         updatedAt: '2026-03-23T10:00:00.000Z',
       },
@@ -428,9 +432,9 @@ describe('TomorrowPlanningModal command wiring', () => {
 
   it('T05-09: blocks half-filled timeRange, ignores IME Enter composition, and prevents closing main modal during active save', async () => {
     const onSuccess = vi.fn();
-    let resolveMove!: (value: { changed: boolean; tasks: any[] }) => void;
+    let resolveMove!: (value: { changed: boolean; tasks: Task[] }) => void;
     setTaskPlanDateMock.mockImplementationOnce(
-      () => new Promise((resolve) => {
+      () => new Promise<{ changed: boolean; tasks: Task[] }>((resolve) => {
         resolveMove = resolve;
       }),
     );

@@ -1,18 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import type { AppSettings } from '../types';
+import { mergeSettings } from '../shared/settings';
 import { formatClockTimeByHourCycle, formatMonthDay, formatTime } from './dateFormatting';
 
+const baseSettings = mergeSettings();
+
 const makeSettings = (schedule: Partial<AppSettings['schedule']>): AppSettings => ({
+  ...baseSettings,
   general: { username: '测试', theme: 'emerald', signature: '' },
-  companion: {
-    useCustomName: false,
-    customName: '',
-    tone: 'gentle',
-    nameUsage: 'balanced',
-    lateNightCare: true,
-    focusCare: true,
-  },
   schedule: {
+    ...baseSettings.schedule,
     startHour: 7,
     endHour: 23,
     startOfWeek: 1,
@@ -23,6 +20,7 @@ const makeSettings = (schedule: Partial<AppSettings['schedule']>): AppSettings =
     ...schedule,
   },
   focus: {
+    ...baseSettings.focus,
     defaultDuration: 25,
     allowManualEntry: true,
     sounds: { enabled: true, volume: 50 },
@@ -31,7 +29,7 @@ const makeSettings = (schedule: Partial<AppSettings['schedule']>): AppSettings =
     dailySummary: { enabled: true, time: '21:00' },
     focusReminder: { enabled: true, interval: 120 },
   },
-  interface: { showSplashScreen: true, buttonSfxEnabled: true },
+  interface: { ...baseSettings.interface, showSplashScreen: true, buttonSfxEnabled: true },
   diet: { dailyWaterGoal: 2000 },
 });
 

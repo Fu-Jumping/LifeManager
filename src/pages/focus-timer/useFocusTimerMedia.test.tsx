@@ -20,6 +20,9 @@ const createFakeAudio = () => {
     dispatchEnded: () => {
       listeners.ended?.forEach((listener) => listener());
     },
+    dispatchError: () => {
+      listeners.error?.forEach((listener) => listener());
+    },
     pause: vi.fn(() => {
       fakeAudio.paused = true;
     }),
@@ -57,9 +60,9 @@ describe('useFocusTimerMedia', () => {
         },
       ]),
     );
-    (window as typeof window & { electronAPI?: { authorizeMediaPaths: ReturnType<typeof vi.fn> } }).electronAPI = {
+    window.electronAPI = {
       authorizeMediaPaths: vi.fn(async () => []),
-    };
+    } as unknown as Window['electronAPI'];
   });
 
   afterEach(() => {
@@ -170,11 +173,46 @@ describe('useFocusTimerMedia', () => {
     expect(result.current.currentNoise).toBeNull();
     expect(result.current.isPlayingNoise).toBe(false);
     expect(fakeAudio.pause).toHaveBeenCalled();
+    expect(fakeAudio.removeAttribute).toHaveBeenCalledWith('src');
+    expect(fakeAudio.load).toHaveBeenCalledTimes(1);
 
     unmount();
     expect(fakeAudio.pause).toHaveBeenCalled();
     expect(fakeAudio.removeAttribute).toHaveBeenCalledWith('src');
     expect(fakeAudio.load).toHaveBeenCalled();
+  });
+
+  it('T08-08: clears audio src and calls load immediately when media error fires', async () => {
+    const onError = vi.fn();
+    const { result } = renderHook(() => useFocusTimerMedia({
+      initialVolume: 50,
+      onError,
+      onImportFeedback: vi.fn(),
+    }));
+
+    await waitFor(() => {
+      expect(result.current.noises).toHaveLength(1);
+    });
+
+    const fakeAudio = createFakeAudio();
+    act(() => {
+      result.current.audioRef.current = fakeAudio as unknown as HTMLAudioElement;
+      result.current.playNoise('noise-rain');
+    });
+
+    await waitFor(() => {
+      expect(fakeAudio.play).toHaveBeenCalledTimes(1);
+    });
+
+    act(() => {
+      fakeAudio.dispatchError();
+    });
+
+    expect(result.current.isPlayingNoise).toBe(false);
+    expect(fakeAudio.pause).toHaveBeenCalled();
+    expect(fakeAudio.removeAttribute).toHaveBeenCalledWith('src');
+    expect(fakeAudio.load).toHaveBeenCalledTimes(1);
+    expect(onError).toHaveBeenCalledTimes(1);
   });
 
   it('excludes currentBg in randomBackground when multiple backgrounds exist', async () => {

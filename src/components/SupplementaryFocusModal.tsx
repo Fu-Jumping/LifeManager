@@ -48,6 +48,8 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({
       staticMessage[type](text);
     }
   };
+  const notifyMessageRef = useRef(notifyMessage);
+  notifyMessageRef.current = notifyMessage;
   const [confirmLoading, setConfirmLoading] = useState(false);
   const submittingRef = useRef(false);
   const [manualForm] = Form.useForm();
@@ -113,7 +115,7 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({
       } catch (error) {
         if (!cancelled) {
           console.error('Failed to load supplementary focus options:', error);
-          notifyMessage('error', toAppUserFriendlyError(error, '加载选项失败，请重试'));
+          notifyMessageRef.current('error', toAppUserFriendlyError(error, '加载选项失败，请重试'));
         }
       }
     };
@@ -124,7 +126,21 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({
     };
   }, [visible, manualForm, defaultDate]);
 
-  const onValuesChange = (changedValues: any, allValues: any) => {
+  const onValuesChange = (
+    changedValues: {
+      taskId?: string;
+      habitId?: string;
+      duration?: unknown;
+      [key: string]: unknown;
+    },
+    allValues: {
+      date?: dayjs.Dayjs;
+      startTime?: dayjs.Dayjs;
+      endTime?: dayjs.Dayjs;
+      duration?: number;
+      allowCrossMidnight?: boolean;
+    },
+  ) => {
     formDirtyRef.current = true;
     const { startTime, endTime, duration } = allValues;
 
@@ -242,9 +258,10 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({
       setManualContent('');
       setLastDurationType('auto');
       setTagDirty(false);
-    } catch (error: any) {
-      if (error?.errorFields) {
-        const firstFieldError = error.errorFields?.[0]?.errors?.[0];
+    } catch (error: unknown) {
+      const formErr = error as { errorFields?: Array<{ errors?: string[] }> } | null;
+      if (formErr?.errorFields) {
+        const firstFieldError = formErr.errorFields?.[0]?.errors?.[0];
         notifyMessage('error', firstFieldError || '请填写完整信息');
       } else {
         console.error('Operation failed:', error);

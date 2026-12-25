@@ -28,7 +28,6 @@ import {
   enqueueCollectionOp,
   enqueueCollectionsOp,
   isAnyCollectionLockActive,
-  isCollectionLockActive,
 } from '../utils/commandQueue';
 import { showGlobalToast } from './globalToast';
 
@@ -552,7 +551,7 @@ export const prewarmDB = async (): Promise<DBData> => getDB();
 
 export const updateDB = async (
   key: keyof DBData,
-  value: any,
+  value: unknown,
   options?: { fallbackDispatchValue?: unknown },
 ): Promise<DBData> => {
   assertExternalAgentWriteAllowed();
@@ -575,7 +574,7 @@ export const updateDB = async (
       key === 'settings' && options?.fallbackDispatchValue
         ? resolveSettingsDispatchValue(returnedValue, options.fallbackDispatchValue as AppSettings)
         : (returnedValue ?? options?.fallbackDispatchValue ?? value);
-    dispatchDBUpdated(key, dispatchedValue);
+    dispatchDBUpdated(key, dispatchedValue as DBData[typeof key]);
     return result;
   }
 

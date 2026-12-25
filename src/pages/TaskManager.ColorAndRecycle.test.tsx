@@ -83,7 +83,7 @@ describe('TaskManager Color and Recycle Bin', () => {
     });
     const confirmBtn = popconfirm.querySelector('.ant-btn-dangerous') as HTMLButtonElement | null;
     expect(confirmBtn).toBeTruthy();
-    fireEvent.click(confirmBtn);
+    fireEvent.click(confirmBtn!);
 
     await waitFor(() => {
       expect(updateDB).toHaveBeenCalled();

@@ -419,12 +419,15 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
     }
   }, [editingTask, records.focusLogs, selectedFocusLog, selectedTaskForDetail, targets.raw.tasks]);
 
+  const { refreshFocusRecords } = records;
+  const { refreshTargets } = targets;
+
   React.useEffect(() => {
     refreshAfterSessionCompletedRef.current = () => {
-      void records.refreshFocusRecords();
-      void targets.refreshTargets();
+      void refreshFocusRecords();
+      void refreshTargets();
     };
-  }, [records.refreshFocusRecords, targets.refreshTargets]);
+  }, [refreshFocusRecords, refreshTargets]);
 
   React.useEffect(() => {
     const pendingSelection = pendingStartSelectionRef.current;

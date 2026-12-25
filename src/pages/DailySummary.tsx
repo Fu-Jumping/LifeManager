@@ -5,7 +5,6 @@ import { flushSync } from 'react-dom';
 import dayjs from 'dayjs';
 import 'dayjs/locale/zh-cn';
 import { DB_UPDATED_EVENT, getDB } from '../services/db';
-import { updateDeviceSettings } from '../commands/settings';
 import { upsertJournalEntry } from '../commands/journals';
 import { incrementHabitRecord, upsertHabitRecord } from '../commands/habits';
 import { setTaskCompleted } from '../commands/tasks';
@@ -125,7 +124,6 @@ const TomorrowPlanningModal = lazy(() => import('../components/TomorrowPlanningM
 const TaskEditModal = lazy(() => import('../components/TaskEditModal'));
 const TaskInfoModal = lazy(() => import('../components/TaskInfoModal'));
 const ProgressTaskInfoModal = lazy(() => import('../components/ProgressTaskInfoModal'));
-const FocusRecordDetailModal = lazy(() => import('../components/FocusRecordDetailModal'));
 
 interface DailySummaryProps {
     onNavigate?: (key: string) => void;
@@ -248,7 +246,7 @@ type PendingJournalSaveEntry = {
 
 const DailySummary: React.FC<DailySummaryProps> = ({
   onNavigate,
-  onOpenAIAssistant,
+  onOpenAIAssistant: _onOpenAIAssistant,
   restoreState,
   onRestoreStateApplied,
   onAIContextStateChange,
@@ -261,6 +259,8 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   const allowManualFocusEntry = data?.settings?.focus?.allowManualEntry ?? true;
   const dayStartHour = data?.settings?.schedule?.dayStartHour ?? 0;
   const initialRestoreDate = restoreState?.activeDate;
+  const initialRestoreDateRef = useRef(initialRestoreDate);
+  initialRestoreDateRef.current = initialRestoreDate;
   const [templateInitialContent, setTemplateInitialContent] = useState('');
   const templateDiscardConfirmRef = useRef<ReturnType<typeof modal.confirm> | null>(null);
   const [externalLeaseBlocked, setExternalLeaseBlocked] = useState(() => isExternalAgentWriteBlocked());
@@ -287,6 +287,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   const isTemplateModalVisibleRef = useRef(false);
   const pendingTaskIdsRef = useRef<Set<string>>(new Set());
   const pendingHabitIdsRef = useRef<Set<string>>(new Set());
+  const failedAutoInitDatesRef = useRef<Set<string>>(new Set());
   const [pendingTaskIds, setPendingTaskIds] = useState<ReadonlySet<string>>(() => new Set());
   const [pendingHabitIds, setPendingHabitIds] = useState<ReadonlySet<string>>(() => new Set());
   const [exportingDate, setExportingDate] = useState<string | null>(null);
@@ -303,10 +304,6 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   const [isTaskEditModalVisible, setIsTaskEditModalVisible] = useState(false);
   const [editingTask, setEditingTask] = useState<Task | null>(null);
   const [viewingTask, setViewingTask] = useState<Task | null>(null);
-
-  // Focus Detail Modal
-  const [selectedFocusLog, setSelectedFocusLog] = useState<FocusLog | null>(null);
-  const [isFocusDetailVisible, setIsFocusDetailVisible] = useState(false);
 
   // Template States
   const [isTemplateModalVisible, setIsTemplateModalVisible] = useState(false);
@@ -375,30 +372,6 @@ const DailySummary: React.FC<DailySummaryProps> = ({
       document.removeEventListener('visibilitychange', refreshNow);
     };
   }, []);
-
-  useEffect(() => {
-    const element = pageRef.current;
-    const viewport = element?.closest('.lm-page-viewport--page-scroll') as HTMLElement | null;
-    if (!viewport) return undefined;
-
-    viewport.classList.add('transient-scrollbars');
-    const handleViewportScroll = () => {
-      pageScrollbar.handleScroll({ currentTarget: viewport } as unknown as React.UIEvent<HTMLElement>);
-    };
-
-    viewport.addEventListener('scroll', handleViewportScroll, { passive: true });
-    return () => {
-      viewport.removeEventListener('scroll', handleViewportScroll);
-      viewport.classList.remove('is-scrolling');
-    };
-  }, [loading, pageScrollbar.handleScroll]);
-
-  useEffect(() => {
-    const element = pageRef.current;
-    const viewport = element?.closest('.lm-page-viewport--page-scroll') as HTMLElement | null;
-    if (!viewport) return;
-    viewport.classList.toggle('is-scrolling', pageScrollbar.scrollbarClassName.includes('is-scrolling'));
-  }, [pageScrollbar.scrollbarClassName]);
 
   useEffect(() => {
       // Load template on mount
@@ -491,7 +464,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
       }
       if (clearConfirmRef.current) return;
       const currentContent = dataRef.current?.journals[currentDate]?.lifeLog ?? '';
-      if (!currentContent.trim()) {
+      if (!currentContent) {
         message.info('当前记录已经是空的');
         return;
       }
@@ -651,12 +624,8 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   flushJournalSaveRef.current = flushJournalSave;
 
   const handleStartHabitFocus = React.useCallback((habit: Habit) => {
-    if (localStorage.getItem('focus_active') === '1') {
-      message.warning({ key: 'focus-active-warning', content: '请先结束当前专注' });
-      return;
-    }
     window.dispatchEvent(new CustomEvent('start-focus-habit', { detail: habit }));
-  }, [message]);
+  }, []);
 
   const patchData = React.useCallback((updater: (prev: DBData) => DBData) => {
     if (!dataRef.current) return;
@@ -739,7 +708,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
       if (!defaultViewModeInitializedRef.current) {
         defaultViewModeInitializedRef.current = true;
         setViewMode('today');
-        if (!initialRestoreDate) {
+        if (!initialRestoreDateRef.current) {
           setPastDate(resolveLogicalDate(undefined, resolvedDayStartHour).subtract(2, 'day').format('YYYY-MM-DD'));
         }
       } else if (pendingAlignRestoreDateRef.current && !restoreViewAlignedRef.current) {
@@ -749,6 +718,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
         setViewMode(resolveDailySummaryViewMode(restoreDateToAlign, resolvedDayStartHour));
       }
 
+      failedAutoInitDatesRef.current.clear();
       dataRef.current = dbData;
       setData(dbData);
 
@@ -888,8 +858,29 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     dataRef.current = data;
   }, [data]);
 
+  const sectionVisibility = useMemo(
+    () => ({
+      ...DEFAULT_DAILY_SUMMARY_SECTIONS,
+      ...data?.settings?.dailySummary?.sections,
+    }),
+    [data?.settings?.dailySummary?.sections],
+  );
+
   useEffect(() => {
-    if (!data || viewMode !== 'today' || data.journals[currentDate]) {
+    if (!sectionVisibility.journal) {
+      failedAutoInitDatesRef.current.delete(currentDate);
+    }
+  }, [currentDate, sectionVisibility.journal]);
+
+  useEffect(() => {
+    if (
+      !data
+      || viewMode !== 'today'
+      || !sectionVisibility.journal
+      || data.journals[currentDate]
+      || isExternalAgentWriteBlocked()
+      || failedAutoInitDatesRef.current.has(currentDate)
+    ) {
       return;
     }
 
@@ -922,12 +913,9 @@ const DailySummary: React.FC<DailySummaryProps> = ({
       };
     }
 
-    if (isExternalAgentWriteBlocked()) {
-      return;
-    }
-
     void persistJournalEntry(newJournal, { createIfMissing: true })
       .then((result) => {
+        failedAutoInitDatesRef.current.delete(newJournal.date);
         const persisted = result?.journal;
         if (!persisted || persisted.date !== newJournal.date || persisted.lifeLog === newJournal.lifeLog) {
           return;
@@ -949,8 +937,36 @@ const DailySummary: React.FC<DailySummaryProps> = ({
       })
       .catch((error) => {
         console.error('Failed to initialize today journal', error);
+        failedAutoInitDatesRef.current.add(newJournal.date);
+        if (
+          pendingJournalSaveRef.current.has(newJournal.date)
+          || inFlightJournalSavesRef.current.has(newJournal.date)
+        ) {
+          return;
+        }
+        if (!mountedRef.current) return;
+        patchData((prev) => {
+          if (prev.journals[newJournal.date] !== newJournal) {
+            return prev;
+          }
+          const nextJournals = { ...prev.journals };
+          delete nextJournals[newJournal.date];
+          return {
+            ...prev,
+            journals: nextJournals,
+          };
+        });
       });
-  }, [currentDate, data, mergeJournalsPreservingPending, patchData, persistJournalEntry, viewMode]);
+  }, [
+    currentDate,
+    data,
+    externalLeaseBlocked,
+    mergeJournalsPreservingPending,
+    patchData,
+    persistJournalEntry,
+    sectionVisibility.journal,
+    viewMode,
+  ]);
 
   // Sync viewingTask with data.tasks (including resolved recurring task occurrences)
   useEffect(() => {
@@ -1003,10 +1019,13 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   }, [flushJournalSave]);
 
   useEffect(() => {
+    const pendingJournalSaves = pendingJournalSaveRef.current;
+    const inFlightJournalSaves = inFlightJournalSavesRef.current;
+    const journalSaveQueues = journalSaveQueueRef.current;
     return () => {
-      const pendingEntries = Array.from(pendingJournalSaveRef.current.values());
-      const inFlightEntries = Array.from(inFlightJournalSavesRef.current.values());
-      const activeQueues = Array.from(journalSaveQueueRef.current.entries());
+      const pendingEntries = Array.from(pendingJournalSaves.values());
+      const inFlightEntries = Array.from(inFlightJournalSaves.values());
+      const activeQueues = Array.from(journalSaveQueues.entries());
 
       if (pendingEntries.length === 0 && inFlightEntries.length === 0 && activeQueues.length === 0) {
         if (Object.keys(readUnsavedJournalDrafts()).length === 0) {
@@ -1023,20 +1042,20 @@ const DailySummary: React.FC<DailySummaryProps> = ({
         inFlightEntries.forEach((journal) => {
           removeUnsavedJournalDraft(journal.date);
         });
-        pendingJournalSaveRef.current.clear();
+        pendingJournalSaves.clear();
         clearRendererDirty('daily-summary-journal');
         return;
       }
 
-      pendingJournalSaveRef.current.clear();
+      pendingJournalSaves.clear();
 
       const handleUnmountPersistFailure = (journal: DailyJournal, error: unknown) => {
         if (isExternalWriteLeaseError(error) || isExternalAgentWriteBlocked()) {
-          pendingJournalSaveRef.current.delete(journal.date);
+          pendingJournalSaves.delete(journal.date);
           removeUnsavedJournalDraft(journal.date);
           if (
-            pendingJournalSaveRef.current.size === 0
-            && inFlightJournalSavesRef.current.size === 0
+            pendingJournalSaves.size === 0
+            && inFlightJournalSaves.size === 0
             && Object.keys(readUnsavedJournalDrafts()).length === 0
           ) {
             clearRendererDirty('daily-summary-journal');
@@ -1050,8 +1069,8 @@ const DailySummary: React.FC<DailySummaryProps> = ({
         }
 
         console.error('Failed to persist journals on unmount', error);
-        if (!pendingJournalSaveRef.current.has(journal.date)) {
-          pendingJournalSaveRef.current.set(journal.date, { journal });
+        if (!pendingJournalSaves.has(journal.date)) {
+          pendingJournalSaves.set(journal.date, { journal });
         }
         saveUnsavedJournalDraft(journal);
         markRendererDirty('daily-summary-journal', '今日记录');
@@ -1079,7 +1098,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
         if (flushedDates.has(date)) {
           return;
         }
-        const inFlightJournal = inFlightJournalSavesRef.current.get(date);
+        const inFlightJournal = inFlightJournalSaves.get(date);
         if (!inFlightJournal) {
           return;
         }
@@ -1232,6 +1251,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
       
       if (window.electronAPI?.saveImage && (window.electronAPI?.selectDirectory || window.electronAPI?.selectMedia)) {
         const persistExportPath = async (dir: string) => {
+          const { updateDeviceSettings } = await import('../commands/settings');
           const result = await updateDeviceSettings({
             general: { exportPath: dir },
           });
@@ -1432,10 +1452,6 @@ const DailySummary: React.FC<DailySummaryProps> = ({
       return <div data-testid="daily-summary-initial-surface" className="daily-summary-initial-surface" />;
   }
 
-  const sectionVisibility = {
-    ...DEFAULT_DAILY_SUMMARY_SECTIONS,
-    ...data.settings?.dailySummary?.sections,
-  };
   const hasCustomCompanionName = Boolean(
     data.settings?.companion?.useCustomName && data.settings.companion.customName?.trim(),
   );
@@ -1619,22 +1635,6 @@ const DailySummary: React.FC<DailySummaryProps> = ({
               }}
             />
           )
-        ) : null}
-
-        {isFocusDetailVisible ? (
-          <FocusRecordDetailModal
-            visible={isFocusDetailVisible}
-            record={selectedFocusLog}
-            onCancel={() => {
-                setIsFocusDetailVisible(false);
-                setSelectedFocusLog(null);
-            }}
-            onSuccess={() => {
-                setIsFocusDetailVisible(false);
-                setSelectedFocusLog(null);
-                fetchData();
-            }}
-          />
         ) : null}
       </Suspense>
 

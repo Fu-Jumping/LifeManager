@@ -1,7 +1,6 @@
 import React from 'react';
 import { DSFocusIndicator, DSGhostButton, FigmaIcon, getSidebarToggleIconName } from '../../components/design-system';
 import { useFocusPopover } from './focusPopover';
-import { useFocusToast } from './useFocusToast';
 import { buildFocusIdleClockSub } from './focusClockSub';
 import { getFocusBackgroundAssetName } from './focusBackgroundAssets';
 import { FocusContentPicker } from './FocusContentPicker';

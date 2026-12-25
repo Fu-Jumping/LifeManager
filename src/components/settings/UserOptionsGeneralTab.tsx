@@ -1,5 +1,4 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Upload } from 'antd';
 import type { UploadProps } from 'antd';
 import { DEFAULT_AVATAR } from '../../constants/assets';
 import { formatDate } from '../../utils/dateFormatting';
@@ -73,6 +72,7 @@ const UserOptionsGeneralTab: React.FC<UserOptionsGeneralTabProps> = ({
   const [isSlidingVolume, setIsSlidingVolume] = useState(false);
   const volumeCommittedRef = useRef<number>(Math.round(settings.focus.sounds.volume ?? 50));
   const hasPendingSliderCommitRef = useRef(false);
+  const avatarInputRef = useRef<HTMLInputElement | null>(null);
   const [greetingPreview, setGreetingPreview] = useState<{
     greeting: string;
     supportingText: string;
@@ -198,30 +198,47 @@ const UserOptionsGeneralTab: React.FC<UserOptionsGeneralTabProps> = ({
     >
       <SettingsGroup title="个人资料" hidden={!search.matchesGroup('profile-card')}>
         <div className="set-row profile-row" hidden={!search.matchesItem('profile-info')}>
-          <Upload
+          <input
+            ref={avatarInputRef}
+            type="file"
             name="avatar"
-            showUploadList={false}
-            beforeUpload={onAvatarUpload}
             accept="image/*"
+            aria-hidden="true"
+            tabIndex={-1}
+            style={{ display: 'none' }}
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              event.target.value = '';
+              if (!file || !onAvatarUpload) return;
+              const rcFile = file as Parameters<NonNullable<UploadProps['beforeUpload']>>[0];
+              if (!rcFile.uid) {
+                try {
+                  rcFile.uid = `avatar-${Date.now()}`;
+                } catch {
+                  // Ignore if File instance is non-extensible in test mocks
+                }
+              }
+              void onAvatarUpload(rcFile, [rcFile]);
+            }}
+          />
+          <button
+            type="button"
+            aria-label="更换头像"
+            className="avatar-picker"
+            onClick={() => avatarInputRef.current?.click()}
           >
-            <button
-              type="button"
-              aria-label="更换头像"
-              className="avatar-picker"
-            >
-              <span className="avatar-picker__circle">
-                <DSAvatar
-                  variant="image"
-                  size="large"
-                  src={settings.general.avatar || DEFAULT_AVATAR}
-                  style={{ width: 68, height: 68, backgroundColor: 'var(--lm-paper-accent)' }}
-                />
-              </span>
-              <span className="avatar-picker__badge" aria-hidden="true">
-                <FigmaIcon name="camera" size={12} />
-              </span>
-            </button>
-          </Upload>
+            <span className="avatar-picker__circle">
+              <DSAvatar
+                variant="image"
+                size="large"
+                src={settings.general.avatar || DEFAULT_AVATAR}
+                style={{ width: 68, height: 68, backgroundColor: 'var(--lm-paper-accent)' }}
+              />
+            </span>
+            <span className="avatar-picker__badge" aria-hidden="true">
+              <FigmaIcon name="camera" size={12} />
+            </span>
+          </button>
 
           <div className="profile-fields">
             <div className="field-group">

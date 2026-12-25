@@ -2,6 +2,7 @@ import React from 'react';
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FocusSessionSnapshot } from '../../shared/focusSessionTypes';
+import { DEFAULT_POMODORO_SETTINGS } from '../../shared/pomodoroSettings';
 import type { FocusSelection, UseFocusTimerControllerOptions } from './types';
 import { useFocusTimerController } from './useFocusTimerController';
 import { focusSessionFallbackSnapshot } from './useFocusSessionBridge';
@@ -59,6 +60,7 @@ const createOptions = (
   }),
   playSfx: vi.fn(),
   ...overrides,
+  pomodoroSettings: overrides.pomodoroSettings ?? { ...DEFAULT_POMODORO_SETTINGS },
 });
 
 const renderController = (
@@ -238,6 +240,12 @@ describe('useFocusTimerController', () => {
       statusLabel: '暂停中',
     });
     rerender();
+
+    bridgeStop.mockResolvedValueOnce(createSnapshot({
+      status: 'idle',
+      lastEvent: 'stopped',
+      lastStopSaved: true,
+    }));
 
     await act(async () => {
       await result.current.resume();
@@ -482,9 +490,9 @@ describe('useFocusTimerController', () => {
 
   it('syncs idle preview to main process when idle parameters change and before opening floating window', async () => {
     const focusSessionSetIdlePreview = vi.fn(async () => focusSessionFallbackSnapshot);
-    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+    window.electronAPI = {
       focusSessionSetIdlePreview,
-    };
+    } as unknown as Window['electronAPI'];
 
     const { result } = renderController(taskSelection);
 
@@ -521,9 +529,9 @@ describe('useFocusTimerController', () => {
   it('skips automatic idle preview sync before bridge hydration completes', () => {
     bridgeHydrated = false;
     const focusSessionSetIdlePreview = vi.fn(async () => focusSessionFallbackSnapshot);
-    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+    window.electronAPI = {
       focusSessionSetIdlePreview,
-    };
+    } as unknown as Window['electronAPI'];
 
     const { rerender } = renderController(taskSelection);
     expect(focusSessionSetIdlePreview).not.toHaveBeenCalled();
@@ -588,9 +596,9 @@ describe('useFocusTimerController', () => {
       selection: taskSelection,
     });
     const focusSessionSetIdlePreview = vi.fn(async () => focusSessionFallbackSnapshot);
-    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+    window.electronAPI = {
       focusSessionSetIdlePreview,
-    };
+    } as unknown as Window['electronAPI'];
 
     const { result, rerender } = renderController(null);
     expect(focusSessionSetIdlePreview).not.toHaveBeenCalled();
@@ -653,5 +661,82 @@ describe('useFocusTimerController', () => {
     bridgeStop.mockResolvedValueOnce(createSnapshot({ status: 'idle', lastEvent: 'stopped' }));
     await expect(result.current.reset()).resolves.toBe(true);
     expect(bridgeStop).toHaveBeenLastCalledWith({ save: false });
+  });
+
+  it('T08-08: plays end SFX only after bridge.stop confirms persistence succeeded', async () => {
+    const playSfx = vi.fn();
+    const onInfo = vi.fn();
+    const onError = vi.fn();
+    let resolveStop!: (value: FocusSessionSnapshot) => void;
+
+    bridgeSnapshot = createSnapshot({
+      status: 'running',
+      hasStarted: true,
+      isActive: true,
+      selection: taskSelection,
+      elapsedMs: 120_000,
+    });
+
+    const { result, rerender } = renderController(taskSelection, { playSfx, onInfo, onError });
+
+    bridgeStop.mockImplementationOnce(() => new Promise<FocusSessionSnapshot>((resolve) => {
+      resolveStop = resolve;
+    }));
+
+    act(() => {
+      result.current.requestStop();
+    });
+
+    expect(bridgeStop).toHaveBeenCalledWith({ save: true });
+    expect(playSfx).not.toHaveBeenCalledWith('end');
+
+    await act(async () => {
+      resolveStop(createSnapshot({
+        status: 'idle',
+        lastEvent: 'stopped',
+        lastStopSaved: true,
+        lastStoppedElapsedMs: 120_000,
+      }));
+      await Promise.resolve();
+    });
+
+    expect(playSfx).toHaveBeenCalledTimes(1);
+    expect(playSfx).toHaveBeenCalledWith('end');
+
+    // When duration is too short (lastStopSaved: false), end SFX must NOT play
+    playSfx.mockClear();
+    bridgeSnapshot = createSnapshot({
+      status: 'running',
+      hasStarted: true,
+      isActive: true,
+      selection: taskSelection,
+      elapsedMs: 20_000,
+    });
+    rerender();
+    bridgeStop.mockResolvedValueOnce(createSnapshot({
+      status: 'idle',
+      lastEvent: 'stopped',
+      lastStopSaved: false,
+      lastStoppedElapsedMs: 20_000,
+    }));
+
+    await act(async () => {
+      result.current.requestStop();
+      await Promise.resolve();
+    });
+
+    expect(playSfx).not.toHaveBeenCalled();
+    expect(onInfo).toHaveBeenCalledWith('时间太短，不保存记录');
+
+    // When bridge.stop rejects, end SFX must NOT play
+    playSfx.mockClear();
+    bridgeStop.mockRejectedValueOnce(new Error('DB write failed'));
+    await act(async () => {
+      result.current.requestStop();
+      await Promise.resolve();
+    });
+
+    expect(playSfx).not.toHaveBeenCalled();
+    expect(onError).toHaveBeenCalledWith('结束并保存专注失败，请重试');
   });
 });

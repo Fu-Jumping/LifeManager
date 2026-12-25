@@ -35,7 +35,7 @@ describe('db snapshot invalidation after writes', () => {
   beforeEach(() => {
     resetRawDbSnapshotForTests();
     delete window.__lmRawDbSnapshotPromise;
-    (window as typeof window & { electronAPI?: unknown }).electronAPI = undefined;
+    (window as unknown as { electronAPI?: unknown }).electronAPI = undefined;
   });
 
   it('re-reads settings after updateDB instead of reusing the startup snapshot', async () => {
@@ -45,7 +45,7 @@ describe('db snapshot invalidation after writes', () => {
       .mockResolvedValue(newSnapshot);
     const dbUpdate = vi.fn(async () => newSnapshot);
 
-    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+    (window as unknown as { electronAPI?: unknown }).electronAPI = {
       dbRead,
       dbUpdate,
     };
@@ -68,7 +68,7 @@ describe('db snapshot invalidation after writes', () => {
       .mockResolvedValue(newSnapshot);
     const dbUpdate = vi.fn(async () => newSnapshot);
 
-    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+    (window as unknown as { electronAPI?: unknown }).electronAPI = {
       dbRead,
       dbUpdate,
     };

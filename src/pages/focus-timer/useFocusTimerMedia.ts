@@ -152,6 +152,21 @@ export const useFocusTimerMedia = ({
     element: null,
     src: null,
   });
+  const releasingAudioRef = React.useRef(false);
+
+  const releaseAudioHandle = React.useCallback((target?: HTMLAudioElement | null) => {
+    const el = target ?? audioRef.current ?? loadedAudioSourceRef.current.element;
+    loadedAudioSourceRef.current = { element: null, src: null };
+    if (!el) return;
+    releasingAudioRef.current = true;
+    try {
+      el.pause();
+      el.removeAttribute?.('src');
+      el.load?.();
+    } finally {
+      releasingAudioRef.current = false;
+    }
+  }, []);
 
   React.useEffect(() => {
     backgroundsRef.current = backgrounds;
@@ -278,16 +293,12 @@ export const useFocusTimerMedia = ({
 
   React.useEffect(() => {
     const audio = audioRef.current;
+    const loadedSource = loadedAudioSourceRef.current;
     return () => {
       mountedRef.current = false;
-      const target = audioRef.current ?? audio ?? loadedAudioSourceRef.current.element;
-      if (!target) return;
-      target.pause();
-      target.removeAttribute?.('src');
-      target.load?.();
-      loadedAudioSourceRef.current = { element: null, src: null };
+      releaseAudioHandle(audio ?? loadedSource.element);
     };
-  }, []);
+  }, [releaseAudioHandle]);
 
   React.useEffect(() => {
     if (audioRef.current) {
@@ -302,7 +313,7 @@ export const useFocusTimerMedia = ({
     if (isPlayingNoise && currentNoise) {
       const noisePath = noises.find((noise) => noise.id === currentNoise)?.path;
       if (!noisePath) {
-        audio.pause();
+        releaseAudioHandle(audio);
         setIsPlayingNoise(false);
         return undefined;
       }
@@ -336,14 +347,14 @@ export const useFocusTimerMedia = ({
     return () => {
       cancelled = true;
     };
-  }, [currentNoise, isPlayingNoise, noises]);
+  }, [currentNoise, isPlayingNoise, noises, releaseAudioHandle]);
 
   React.useEffect(() => {
     const audio = audioRef.current;
     if (!audio) return undefined;
     const handleAudioError = () => {
-      if (!mountedRef.current) return;
-      loadedAudioSourceRef.current = { element: null, src: null };
+      if (!mountedRef.current || releasingAudioRef.current) return;
+      releaseAudioHandle(audio);
       setIsPlayingNoise(false);
       onErrorRef.current('背景音文件加载失败，请确认文件存在后重新导入。');
     };
@@ -392,7 +403,7 @@ export const useFocusTimerMedia = ({
       audio.removeEventListener('ended', handleAudioEnded);
       audio.removeEventListener('error', handleAudioError);
     };
-  }, [audioMode, currentNoise, noises]);
+  }, [audioMode, currentNoise, noises, releaseAudioHandle]);
 
   React.useEffect(() => {
     if (bgTimerRef.current) clearInterval(bgTimerRef.current);
@@ -697,15 +708,20 @@ export const useFocusTimerMedia = ({
   }, []);
 
   const removeNoise = React.useCallback((id: string) => {
+    const removed = noisesRef.current.find((noise) => noise.id === id);
     const next = noisesRef.current.filter((noise) => noise.id !== id);
     noisesRef.current = next;
     setNoises(next);
     safeLocalStorageSetItem('customNoises', JSON.stringify(next.filter((noise) => noise.isCustom)));
-    if (currentNoise === id) {
-      pauseNoise();
-      setCurrentNoise(null);
+    const removedUrl = removed?.path ? resolveCustomMediaUrl(removed.path) : null;
+    if (currentNoise === id || (removedUrl && loadedAudioSourceRef.current.src === removedUrl)) {
+      setIsPlayingNoise(false);
+      releaseAudioHandle();
+      if (currentNoise === id) {
+        setCurrentNoise(null);
+      }
     }
-  }, [currentNoise, pauseNoise]);
+  }, [currentNoise, releaseAudioHandle]);
 
   const commitVolume = React.useCallback((nextVolume: number) => {
     setVolume(nextVolume);

@@ -2178,6 +2178,14 @@ describe('MCP 2025-11-25 Server, stdio proxy & lmCli', () => {
           clientPolicies: {} as ExternalBridgeStatusSnapshot['clientPolicies'],
           recentBatches: [],
         }),
+        getLeaseState: () => ({
+          mode: 'idle',
+          leaseId: null,
+          batchId: null,
+          clientId: null,
+          readCountActive: 0,
+          deferredFocusCount: 0,
+        }),
       },
     });
     const started = await bridgeServer.start();

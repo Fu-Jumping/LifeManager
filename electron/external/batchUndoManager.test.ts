@@ -1214,7 +1214,8 @@ describe('external batchUndoManager + snapshotService + auditStore', () => {
       await fs.writeFile(path.join(notesRoot, 'work.md'), '# Work\n用户现存重要笔记\n', 'utf-8');
 
       // Delete a backed-up note file inside the snapshot directory
-      await fs.rm(path.join(snap1.snapshotDir, 'notes', 'work.md'));
+      expect(snap1.snapshotDir).toBeTruthy();
+      await fs.rm(path.join(snap1.snapshotDir!, 'notes', 'work.md'));
 
       const corruptedRes = await snapshotService.restoreSnapshot('corrupt-note-batch');
       expect(corruptedRes).toMatchObject({
@@ -1235,7 +1236,8 @@ describe('external batchUndoManager + snapshotService + auditStore', () => {
         clientId: 'codex',
         capturedAt: '2026-12-18T10:06:00.000Z',
       });
-      await fs.rm(path.join(snap2.snapshotDir, 'notes', '.lifemanager', 'note-meta.json'));
+      expect(snap2.snapshotDir).toBeTruthy();
+      await fs.rm(path.join(snap2.snapshotDir!, 'notes', '.lifemanager', 'note-meta.json'));
 
       const corruptedMetaRes = await snapshotService.restoreSnapshot('corrupt-meta-batch');
       expect(corruptedMetaRes).toMatchObject({

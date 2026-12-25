@@ -539,4 +539,76 @@ describe('ftsIndexRepository', () => {
       db.close();
     }
   });
+
+  it('空格分隔多词在 searchRecords 与 searchNotes 中严格执行组间 AND 交集匹配', () => {
+    const db = new Database(':memory:');
+    ensureSchema(db);
+    try {
+      const repo = createFtsIndexRepository(db);
+      repo.syncRecordsFromSnapshot({
+        ...buildEmptyDbData(),
+        tasks: [
+          {
+            id: 'task-both',
+            title: 'React 性能优化实战',
+            description: '同时包含 React 与性能两个关键词',
+            status: 'todo',
+            isDailyPlan: false,
+            timeSpent: 0,
+            createdAt: ISO,
+            updatedAt: ISO,
+          },
+          {
+            id: 'task-react-only',
+            title: 'React 组件拆分',
+            description: '仅涉及目录结构调整',
+            status: 'todo',
+            isDailyPlan: false,
+            timeSpent: 0,
+            createdAt: ISO,
+            updatedAt: ISO,
+          },
+          {
+            id: 'task-perf-only',
+            title: '数据库查询性能调优',
+            description: '仅涉及索引与磁盘读取',
+            status: 'todo',
+            isDailyPlan: false,
+            timeSpent: 0,
+            createdAt: ISO,
+            updatedAt: ISO,
+          },
+        ],
+      });
+
+      const recordHits = repo.searchRecords({ query: 'React 性能' });
+      expect(recordHits.map((r) => r.recordKey)).toEqual(['task:task-both']);
+
+      repo.syncNotesBatch([
+        {
+          notePath: 'notes/both.md',
+          title: 'React 性能清单',
+          content: '记录 React 渲染性能优化要点。',
+          tags: ['前端'],
+        },
+        {
+          notePath: 'notes/react-only.md',
+          title: 'React 路由手册',
+          content: '介绍基础路由配置。',
+          tags: ['前端'],
+        },
+        {
+          notePath: 'notes/perf-only.md',
+          title: '磁盘性能手册',
+          content: '介绍 SQLite 写入性能分析。',
+          tags: ['存储'],
+        },
+      ]);
+
+      const noteHits = repo.searchNotes({ query: 'React 性能' });
+      expect(noteHits.map((n) => n.notePath)).toEqual(['notes/both.md']);
+    } finally {
+      db.close();
+    }
+  });
 });

@@ -2,9 +2,9 @@
 
 适用范围：修改每日总结、日记联动、明日计划、今日视图逻辑、日期切换与导出联动
 
-最后更新时间：2026-11-28
+最后更新时间：2026-12-25
 
-> **温室拆除标注（2026-11-27）**：温室系统已整体拆除。`DailySummary` 的旧 garden 舞台分支（`layout='garden'`）与 `DailySummaryGardenScene`、`src/assets/daily-summary-garden/` 素材均已删除；App 挂载 `<DailySummary />` 不再传 layout，页面只保留纸面首页路径，首页 UI 由 `src/pages/home/*`（`HomeDailySummaryPage` 等）承载。下文第 3 节「数字花园舞台结构」为已拆除的历史结构，仅作历史记录；Hero 温室窗景、天气装饰、花盆等描述不再对应任何现存代码。
+> **温室拆除标注（2026-11-27）**：温室系统已整体拆除。`DailySummary` 的旧 garden 舞台分支（`layout='garden'`）与 `DailySummaryGardenScene`、`daily-summary-garden` 素材均已删除；App 挂载 `<DailySummary />` 不再传 layout，页面只保留纸面首页路径，首页 UI 由 `src/pages/home/`（`HomeDailySummaryPage.tsx` 等）承载。下文第 3 节「数字花园舞台结构」为已拆除的历史结构，仅作历史记录；Hero 温室窗景、天气装饰、花盆等描述不再对应任何现存代码。
 
 ## 1. 模块角色
 
@@ -23,22 +23,21 @@
 
 ## 2. 当前关键职责
 
-### 2.0 数字花园皮肤层
+### 2.0 纸面首页与容器基线（2026-12-25 更新）
 
-`DailySummary` 当前采用“数据容器 + 场景皮肤层”结构：
+`DailySummary` 当前采用“数据容器 + 纸面首页场景层”结构：
 
-- 数据容器：仍在 `src/pages/DailySummary.tsx`
-- 场景皮肤层：`src/pages/daily-summary/DailySummaryGardenScene.tsx`
-- 视觉基线：固定拟真浅色材质，不再维护局部深色 tone 映射
+- 数据容器：`src/pages/DailySummary.tsx`（含 `homeModel.ts` 派生）
+- 纸面场景层：`src/pages/home/HomeDailySummaryPage.tsx`、`src/pages/home/HomeSummaryScene.tsx`、`src/pages/home/HomeSummaryScene.css`
+- 视觉基线：纸面（暖白底、白卡）与 4×6 外观强调色实时衔接，`HomeSummaryScene.css` 使用 `@container` 容器查询断点并在 3 列下采用 `flex: 0 0 auto` 防止卡片压缩裁切
 
 关键约束：
 
-- 只重构 `DailySummary` 内容区，不改 `App.tsx` 全局壳层
-- 外部行为接口不变：日期切换、AI 入口、导出、日记保存、任务/习惯/专注命令边界不变
-- `.figma/` 仅作设计参考，不允许运行时代码直接引用；上线素材需复制到 `src/assets/daily-summary-garden/*`
-- Electron 当前 `BrowserWindow.minWidth = 1180`、`minHeight = 860`，DailySummary 按这个桌面下限锁定六卡四列舞台，不再在该宽度段切成两列或单列，也不再允许低高度把舞台压到失真区间
+- 外部行为接口不变：日期切换、AI 实时上下文同步（`onAIContextStateChange`）、导出、日记保存、任务/习惯/专注命令边界不变
+- `.figma/` 仅作设计参考，不允许运行时代码直接引用
+- Electron 主窗口最小尺寸已于 `2026-12-25`（`T01-05`）下调为 `960×680` 并按主屏 `workAreaSize` 动态夹紧（正式取代历史 `minHeight: 860` 约束）
 
-### 2.1 三态日期视图与逻辑日期
+### 2.1 三态日期视图与逻辑日期（`dayStartHour` 对齐）
 
 当前统一为三态：`today`、`yesterday`、`past`（UI 文案为 `今日 / 昨日 / 自选`）。
 
@@ -47,33 +46,31 @@
 - 三态胶囊滑块统一定位，不再使用 `Segmented + 额外按钮` 拼接
 - `past` 选项内置日期选择能力
 - 首屏后切日期不再触发整页 loading
+- `DailySummary.tsx` 已接入 `useLogicalToday`（`src/hooks/useLogicalToday.ts`），在 `settings.schedule.dayStartHour` 跨换日点、窗口聚焦及电源恢复时自动切换逻辑今日，并通过 `onBeforeDateChange` 预先冲洗未保存日记草稿
+- 睡眠与饮水聚合统一消费 `src/services/wellnessTrends.ts`（`dedupeSleepRecordsByDate`、`isNapOnlySleepRecord`、`resolveNetSleepDurationMinutes`、`resolveTotalNapDurationMinutes`），首页睡眠卡（「近 7 天平均」）与 `dailySummaryExport.ts`、健康记录、统计页口径完全对齐
+- 关闭设置中 `sections.tomorrow` 时隐藏第 4 格，不再残留静态明日计划计数
 
-高频关键词：
-
-- `viewMode`
-- `pastDate`
-- `currentDate`
-- `daily-summary-date-slider`
-
-### 2.2 日记保存链路
+### 2.2 日记保存链路与草稿防丢
 
 仍通过 `journalLibrary` 命令边界保存，不直接整块覆写 `journals`：
 
 - `src/services/journalLibrary.ts`
 - `window.journalLibraryAPI.upsertEntry`
+- 切页或切换日期时，仅在草稿写入队列彻底落盘成功后才调用 `clearRendererDirty`，落盘失败时保留本地草稿并弹提示；若日记板块已隐藏，则不再主动初始化今日日记模板
 
 ### 2.3 今日缺失日记的局部补建
 
-当 `viewMode === 'today'` 且当日日记缺失时，仅做局部补建并异步持久化，不重置全页。
+当 `viewMode === 'today'`、日记板块开启且当日日记缺失时，仅做局部补建并异步持久化，不重置全页；初始化失败时不残留占位状态。
 
 ### 2.4 明日计划与任务联动
 
-`tomorrowPlan` 已从主界面草稿输入里淡出，页面以任务计划为主。
+`tomorrowPlan` 已从主界面草稿输入里淡出，页面以任务计划为主；查看历史日期点开「明日计划」时仍始终锚定 `logicalToday + 1`，`TomorrowPlanningModal.tsx` 支持成对时间校验、输入法回车防误触与写入锁等待。
 
 相关入口：
 
-- `src/pages/DailySummary.TomorrowPlanSync.test.tsx`
-- `src/components/TomorrowPlanningModal.*.test.tsx`
+- `src/pages/DailySummary.TomorrowPlanEntry.test.tsx`
+- `src/pages/DailySummary.Batch3Regressions.test.tsx`
+- `src/components/TomorrowPlanningModal.commands.test.tsx`
 
 ### 2.5 页面滚动与导出联动
 
@@ -87,6 +84,7 @@
 - 导出图数据由 `buildDailySummaryExportData` 统一组织
 - 当前导出图采用 `.figma/35_508` 的独立 botanical long poster：运行时根宽固定 `1600px`，高度必须由内容撑开，截图时读取 `scrollHeight/windowHeight`
 - 该导出长图只影响 `DailySummaryExport` 与导出捕获宿主，不得反向改应用内 `DailySummaryGardenScene` 六卡舞台
+- `DailySummaryExport` 对本地图片启用 `crossOrigin="anonymous"` 且主进程自定义协议始终返回 `Vary: Origin`，确保画布截图与导出稳定性
 - `DailySummaryExport` 当前信息结构：
   - 睡眠 / 饮食作为独立健康行，不参与主内容列平衡。
   - 专注区在主内容之前：`时段分布` 左侧宽卡，`专注分布` 右侧窄卡；`专注记录` 不再渲染单独图例 chips，只保留带时段和时长的记录列表，并以两列排版承载。
@@ -182,7 +180,7 @@
 
 ### 3.4 响应式规则
 
-- 当前桌面端按 `minWidth = 1180`、`minHeight = 860` 的软件窗口约束设计，四个语义列在该宽度段保持固定横向一排
+- 当前桌面端按主屏工作区及 `960×680`（历史为 `1180×860`）窗口约束演进，四个语义列曾在该宽度段保持横向一排；现行首页布局见 `src/pages/home/HomeSummaryScene.css`（支持 `@container` 自适应断点）
 - 响应式调整主要体现在 Hero 高度、间距、素材缩放和卡内内容密度，不再把四主卡改成竖向堆叠
 - 若高度不足，优先压缩 Hero 并让局部长列表内部滚动，而不是让整页继续向下拉长
 - 舞台底图必须横向优先铺满；不能再使用会在低高度下两侧露白的 `contain` 式策略
@@ -216,19 +214,21 @@ DailySummary 页面固定使用拟真浅色材质，不参与全局强调色背�
 - `src/services/journalLibrary.ts`
 - `electron/journalLibrary.ts`
 
-### 4.3 改花园舞台结构、装饰素材、补位逻辑
+### 4.3 改首页纸面舞台结构与响应式布局
 
 先看：
 
 - `src/pages/DailySummary.tsx`
-- `src/pages/daily-summary/DailySummaryGardenScene.tsx`
-- `src/pages/daily-summary/DailySummaryGardenScene.css`
+- `src/pages/home/HomeDailySummaryPage.tsx`
+- `src/pages/home/HomeSummaryScene.tsx`
+- `src/pages/home/HomeSummaryScene.css`
+- `src/pages/home/homeModel.ts`
 
-### 4.4 改 AI 上下文入口与来源状态恢复
+### 4.4 改 AI 上下文入口与实时状态同步
 
 先看：
 
-- `src/pages/DailySummary.tsx`
+- `src/pages/DailySummary.tsx`（通过 `onAIContextStateChange` 向 `src/App.tsx` 同步实时 `currentDate` 与摘要）
 - `src/shared/ai/entryContextSummary.ts`
 - `src/shared/ai/entrySourceUi.ts`
 
@@ -251,7 +251,8 @@ DailySummary 页面固定使用拟真浅色材质，不参与全局强调色背�
 
 - `src/pages/DailySummary.PastButton.test.tsx`
 - `src/pages/DailySummary.JournalLibrary.test.tsx`
-- `src/pages/DailySummary.TomorrowPlanSync.test.tsx`
+- `src/pages/DailySummary.TomorrowPlanEntry.test.tsx`
+- `src/pages/DailySummary.Batch3Regressions.test.tsx`
 - `src/pages/DailySummary.SupplementaryButton.test.tsx`
 - `src/pages/DailySummary.DayStartDefaultView.test.tsx`
 
@@ -262,6 +263,6 @@ DailySummary 页面固定使用拟真浅色材质，不参与全局强调色背�
 - `pastDate`
 - `journalLibraryAPI.upsertEntry`
 - `useTransientScrollbar`
+- `useLogicalToday`
 - `buildDailySummaryAIContextSummary`
-- `DailySummaryGardenScene`
-- `buildDailySummaryGardenLayout`
+- `HomeDailySummaryPage`

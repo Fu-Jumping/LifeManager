@@ -1505,9 +1505,10 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
 
   // 5. 卸载时标记卸载态；若处于无痕态，自动 reject 后台残留的无痕待审批单（绝不泄漏挂起检查点）。
   useEffect(() => {
-    lifecycleRef.current.mounted = true;
+    const lifecycle = lifecycleRef.current;
+    lifecycle.mounted = true;
     return () => {
-      lifecycleRef.current.mounted = false;
+      lifecycle.mounted = false;
       if (latestRef.current.state.incognito) {
         latestRef.current.options.bridgeCallbacksRef?.current?.cleanupIncognitoPendingRuns();
       }

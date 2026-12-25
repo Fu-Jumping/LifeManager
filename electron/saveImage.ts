@@ -20,7 +20,17 @@ export const MAX_SAVE_IMAGE_BASE64_LENGTH = 70 * 1024 * 1024;
 export const normalizeSavedImageExtension = (filePath: string) => {
   const parsed = path.parse(filePath);
   if (parsed.ext && parsed.ext.toLowerCase() !== '.png') {
-    return path.join(parsed.dir, `${parsed.name}.png`);
+    const baseCandidate = path.join(parsed.dir, `${parsed.name}.png`);
+    if (!fs.existsSync(baseCandidate)) {
+      return baseCandidate;
+    }
+    for (let index = 1; index <= MAX_IMAGE_COLLISION_ATTEMPTS; index += 1) {
+      const suffixedCandidate = path.join(parsed.dir, `${parsed.name}_${index}.png`);
+      if (!fs.existsSync(suffixedCandidate)) {
+        return suffixedCandidate;
+      }
+    }
+    throw new Error('目标目录同名导出图片过多，请清理目录或更换文件名后重试');
   }
   return filePath;
 };
@@ -29,7 +39,22 @@ export const normalizeImageExportDir = (defaultPath: string) => {
   if (typeof defaultPath !== 'string' || !defaultPath.trim()) {
     return '';
   }
-  let dir = path.resolve(defaultPath.trim());
+  const trimmed = defaultPath.trim();
+  if (/^[a-zA-Z]:$/.test(trimmed)) {
+    return `${trimmed}\\`;
+  }
+  const hasTrailingSeparator = /[\\/]+$/.test(trimmed);
+  let dir = path.resolve(trimmed);
+  if (hasTrailingSeparator) {
+    return dir;
+  }
+  try {
+    if (fs.existsSync(dir) && fs.statSync(dir).isDirectory()) {
+      return dir;
+    }
+  } catch {
+    // Fall back to extension heuristic when stat fails or target does not exist.
+  }
   const ext = path.extname(dir).toLowerCase();
   if (ext && IMAGE_EXTENSIONS.has(ext)) {
     dir = path.dirname(dir);

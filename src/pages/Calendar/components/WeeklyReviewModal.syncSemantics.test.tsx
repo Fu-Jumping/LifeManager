@@ -12,14 +12,14 @@ const {
   setTaskCompletedMock,
   softDeleteTaskMock,
 } = vi.hoisted(() => ({
-  saveWeeklyReviewMock: vi.fn(async (input: any) => ({
+  saveWeeklyReviewMock: vi.fn(async (input: any, _savedAt?: string, _options?: unknown) => ({
     review: {
       id: input.id ?? 'review-saved',
       startDate: input.startDate,
       endDate: input.endDate,
       content: input.content,
       nextWeekPlan: input.nextWeekPlan,
-      statsSnapshot: input.statsSnapshot,
+      statsSnapshot: input.statsSnapshot as Record<string, unknown> | undefined,
       createdAt: '2026-03-15T12:00:00.000Z',
       updatedAt: '2026-03-15T12:00:00.000Z',
       deletedAt: null,
@@ -68,11 +68,14 @@ describe('WeeklyReviewModal sync semantics', () => {
     mockNowIso = '2026-03-11T10:00:00.000Z';
 
     class MockDate extends RealDate {
-      constructor(...args: ConstructorParameters<typeof Date>) {
+      constructor(...args: unknown[]) {
         if (args.length === 0) {
-          return new RealDate(mockNowIso);
+          super(mockNowIso);
+        } else if (args.length === 1) {
+          super(args[0] as string | number | Date);
+        } else {
+          super(...(args as [number, number, number?, number?, number?, number?, number?]));
         }
-        return new RealDate(...args);
       }
 
       static now() {
@@ -686,7 +689,7 @@ describe('WeeklyReviewModal sync semantics', () => {
     fireEvent.change(editor, { target: { value: 'Keep this draft safe' } });
     fireEvent.click(screen.getAllByRole('button', { name: '关闭弹窗' })[0]);
 
-    const keepBtn = await screen.findByRole('button', { name: '继续编辑' }, { timeout: 3000 });
+    await screen.findByRole('button', { name: '继续编辑' }, { timeout: 3000 });
     expect(screen.getByRole('button', { name: '直接关闭' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '保存并关闭' })).toBeInTheDocument();
 
@@ -841,6 +844,7 @@ describe('WeeklyReviewModal sync semantics', () => {
           endDate: '2026-03-15',
           content: 'Draft saved on retry',
           nextWeekPlan: '',
+          statsSnapshot: undefined,
           createdAt: '2026-03-11T10:00:00.000Z',
           updatedAt: '2026-03-11T10:00:00.000Z',
           deletedAt: null,

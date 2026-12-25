@@ -386,4 +386,57 @@ describe('ChatMermaidBlock', () => {
     expect(styleText).not.toContain('evil.test');
     expect(styleText).toContain('url(#');
   });
+
+  it('T14-13: keeps zoom modal open and re-renders enlarged SVG cleanly when switching dark/light colorMode', async () => {
+    mermaidRender
+      .mockResolvedValueOnce({
+        svg: '<svg id="mermaid-theme-svg" data-testid="mermaid-light-svg"><rect id="box-1" fill="#ffffff" /></svg>',
+        bindFunctions: undefined,
+      })
+      .mockResolvedValueOnce({
+        svg: '<svg id="mermaid-theme-svg" data-testid="mermaid-dark-svg"><rect id="box-1" fill="#1e1c1a" /></svg>',
+        bindFunctions: undefined,
+      });
+
+    const { container, rerender } = render(<ChatMermaidBlock source={'graph TD\nA-->B'} />);
+
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="mermaid-light-svg"]')).not.toBeNull();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '放大查看图表' }));
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toBeInTheDocument();
+    expect(dialog.querySelector('[data-testid="mermaid-light-svg"]')).not.toBeNull();
+
+    // 切换深色模式：弹窗保持打开不卸载，并重新以深色主题渲染放大 SVG。
+    document.documentElement.setAttribute('data-color-mode', 'dark');
+
+    await waitFor(() => {
+      expect(mermaidInitialize).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          themeVariables: expect.objectContaining({
+            background: '#1e1c1a',
+            textColor: '#eceae6',
+          }),
+        }),
+      );
+      expect(screen.getByRole('dialog').querySelector('[data-testid="mermaid-dark-svg"]')).not.toBeNull();
+    });
+
+    const updatedDialog = screen.getByRole('dialog');
+    expect(updatedDialog).toBe(dialog);
+    expect(updatedDialog.querySelector('[id="aiwb-mermaid-modal-box-1"]')).not.toBeNull();
+
+    // 当图表源码真正变化时，放大弹窗仍应自动关闭。
+    mermaidRender.mockResolvedValueOnce({
+      svg: '<svg data-testid="mermaid-new-source-svg" />',
+      bindFunctions: undefined,
+    });
+    rerender(<ChatMermaidBlock source={'graph LR\nC-->D'} />);
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(container.querySelector('[data-testid="mermaid-new-source-svg"]')).not.toBeNull();
+    });
+  });
 });

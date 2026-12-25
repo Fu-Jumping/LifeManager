@@ -83,10 +83,14 @@ const sortCountdownsForDisplay = (items: Countdown[], now: dayjs.Dayjs, dayStart
     .map((entry) => entry.item)
 );
 
-const formatRowProgressLabel = (summary: CountdownProgressSummary): string => {
+const ANNIVERSARY_CATEGORIES = new Set(['Anniversary', 'Memorial', 'Birthday', 'Festival']);
+
+const formatRowProgressLabel = (summary: CountdownProgressSummary, category?: string): string => {
   const { metrics, elapsedDays, totalDays, progress } = summary;
   if (!metrics.isValid) return '日期无效';
-  if (metrics.isPast) return '已达成';
+  if (metrics.isPast) {
+    return category && ANNIVERSARY_CATEGORIES.has(category) ? '已过去' : '已达成';
+  }
   if (metrics.isToday && metrics.isAllDay) return '就是今天';
   if (metrics.isWithin24Hours) return `进度 ${progress}%`;
   return `已过 ${elapsedDays} / ${totalDays} 天`;
@@ -283,7 +287,11 @@ const CountdownTimerScene: React.FC<CountdownTimerSceneProps> = ({
 
   const effectiveTick = tick ?? internalTick;
   const dayStartHour = settings?.schedule?.dayStartHour;
-  const now = useMemo(() => dayjs(), [effectiveTick, active]);
+  const now = useMemo(() => {
+    void effectiveTick;
+    void active;
+    return dayjs();
+  }, [effectiveTick, active]);
   const timeSliceKey = `${effectiveTick}:${now.format('YYYY-MM-DD HH:mm:ss')}`;
 
   const categoryFor = (category: string) => COUNTDOWN_CATEGORIES.find((item) => item.value === category) || { label: category, value: 'Other', color: '#8d968b' };
@@ -300,14 +308,14 @@ const CountdownTimerScene: React.FC<CountdownTimerSceneProps> = ({
   };
 
   // CTD-10：将秒级 tick 驱动的时间切片 key 纳入依赖，跨过到期时刻或午夜时自动重排。
-  const ordered = useMemo(
-    () => sortCountdownsForDisplay(filteredCountdowns, now, dayStartHour),
-    [filteredCountdowns, now, dayStartHour, timeSliceKey],
-  );
-  const orderedAll = useMemo(
-    () => sortCountdownsForDisplay(countdowns, now, dayStartHour),
-    [countdowns, now, dayStartHour, timeSliceKey],
-  );
+  const ordered = useMemo(() => {
+    void timeSliceKey;
+    return sortCountdownsForDisplay(filteredCountdowns, now, dayStartHour);
+  }, [filteredCountdowns, now, dayStartHour, timeSliceKey]);
+  const orderedAll = useMemo(() => {
+    void timeSliceKey;
+    return sortCountdownsForDisplay(countdowns, now, dayStartHour);
+  }, [countdowns, now, dayStartHour, timeSliceKey]);
 
   // 选中节点随筛选失效时回落列表第一项（原型行 33779-33780）。
   const selected = useMemo(
@@ -315,9 +323,13 @@ const CountdownTimerScene: React.FC<CountdownTimerSceneProps> = ({
     [ordered, selectedId],
   );
   useEffect(() => {
+    if (countdowns.length === 0) {
+      if (selectedId !== null) setSelectedId(null);
+      return;
+    }
     if (selected && selected.id !== selectedId) setSelectedId(selected.id);
-    if (!selected && selectedId) setSelectedId(null);
-  }, [selected, selectedId]);
+    if (!selected && selectedId !== null) setSelectedId(null);
+  }, [countdowns.length, selected, selectedId]);
 
   const handleDeleteClick = async (id: string) => {
     if (deletingIdsRef.current.has(id)) return;
@@ -530,7 +542,7 @@ const CountdownTimerScene: React.FC<CountdownTimerSceneProps> = ({
                     <div className="pc-cd-row__motto">{targetLabel(item, metrics)}{item.motto ? ` · ${item.motto}` : ''}</div>
                   </div>
                   <div className="pc-cd-row__prog">
-                    <span>{formatRowProgressLabel(summary)}</span>
+                    <span>{formatRowProgressLabel(summary, item.category)}</span>
                     <span className="pc-cd-row__track"><span style={{ inlineSize: `${progress}%` }} /></span>
                   </div>
                   <div className="pc-cd-row__days">

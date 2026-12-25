@@ -155,7 +155,7 @@ describe('UserOptionsModal closeAction and auto-save close behavior', () => {
     Object.defineProperty(window, 'electronAPI', {
       configurable: true,
       value: {
-        ...(window as { electronAPI?: Record<string, unknown> }).electronAPI,
+        ...(window as unknown as { electronAPI?: Record<string, unknown> }).electronAPI,
         getZoomFactor,
         setZoomFactor,
         onZoomChanged,

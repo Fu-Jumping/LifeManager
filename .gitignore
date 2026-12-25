@@ -45,6 +45,8 @@ __pycache__/
 .cursorrules
 .figma/
 .design/
+.v2c/
+.video_agent/
 
 # OS files
 .DS_Store

@@ -54,8 +54,8 @@ const { saveSettingsMock, settingsFixture } = vi.hoisted(() => {
     },
   };
   return {
-    saveSettingsMock: vi.fn(),
-    settingsFixture: { current: settings },
+    saveSettingsMock: vi.fn<(patch: import('../types').AppSettingsPatch) => Promise<ReturnType<typeof normalizeSettings>>>(),
+    settingsFixture: { current: settings as import('../types').AppSettings },
   };
 });
 

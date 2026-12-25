@@ -2,15 +2,17 @@
 
 适用范围：当你已经知道想改什么，只需要最快找到入口文件
 
-最后更新时间：2026-12-24
+最后更新时间：2026-12-25
 
-> **温室拆除标注（2026-11-27）**：温室系统已整体拆除，纸面是唯一视觉基线。主弹窗用 `PaperModal`（`src/components/paper/PaperModal.tsx`），互斥切换统一切到 `DSSegmented`，浮层类名用 `paperFloatingPanelClassNames` / `paperModalCompatClassNames`，全屏页集合是 `FULL_BLEED_PAGE_KEYS`。`src/styles/greenhouse.css`、`src/components/greenhouse-modal/`、`src/assets/figma-greenhouse/`、`src/assets/daily-summary-garden/`、`src/assets/generated-ui-assets/` 与旧温室 QA 脚本均已删除；下文残留的「温室 / greenhouse」字样为历史收口点叙述或已删除素材的历史说明；旧 `*-greenhouse-*` 类名/测试 id 已于 2026-11-28 收口为 paper 命名，不代表温室视觉还在。
+> **温室拆除标注（2026-11-27）**：温室系统已整体拆除，纸面是唯一视觉基线。主弹窗用 `PaperModal`（`src/components/paper/PaperModal.tsx`），互斥切换统一切到 `DSSegmented`，浮层类名用 `paperFloatingPanelClassNames` / `paperModalCompatClassNames`，全屏页集合是 `FULL_BLEED_PAGE_KEYS`。旧 `greenhouse.css`、`greenhouse-modal`、`figma-greenhouse`、`daily-summary-garden`、`generated-ui-assets` 与旧温室 QA 脚本均已删除；下文残留的「温室 / greenhouse」字样为历史收口点叙述或已删除素材的历史说明；旧 `*-greenhouse-*` 类名/测试 id 已于 2026-11-28 收口为 paper 命名，不代表温室视觉还在。
 
 ## 1. 我想改导航或页面入口
 
 看：
 
 - `src/App.tsx`
+- `src/components/ErrorBoundary.tsx`（页面级与局部错误边界隔离）
+- `src/constants/assets.ts`（`DEFAULT_AVATAR` 指向 `src/assets/default-avatar.jpg`）
 
 搜索：
 
@@ -99,7 +101,7 @@
 
 - 2026-06-20 后任务管理纳入沉浸式工作台（历史为温室稿；2026-11-27 温室拆除后为纸面稿）；页面入口仍是 `src/pages/TaskManager.tsx`，但主视觉、工具栏、五个显式视图和滚动合同拆到 `src/pages/task-manager/*`。
 - 2026-08-18 后任务管理顶部旧 `进度` 视图入口已移除；项目进度的显式陪跑入口统一到 `项目陪跑`。
-- 任务管理不再使用温室素材（`src/assets/figma-greenhouse/` 已整体删除），也不得从运行时代码引用 `.figma/*`。
+- 任务管理不再使用温室素材（旧 `figma-greenhouse` 已整体删除），也不得从运行时代码引用 `.figma/*`。
 - 业务滚动白名单以 `taskManagerScrollContracts.ts` 为准；页面根、场景壳、主舞台、主工作区外壳和工具栏不得作为业务滚动容器。
 
 ## 4.0.1 我想改任务大弹窗（PaperModal）
@@ -137,7 +139,7 @@
 
 - `src/components/paper/PaperModal.tsx` / `PaperModal.css`、`src/components/paper/paperFloatingPanel.ts`、`src/components/paper/paperModalCompat.ts`、`src/styles/paper-overlays.css`
 - 专注：`src/components/SupplementaryFocusModal.tsx`、`src/components/FocusRecordDetailModal.tsx`
-- AI 抽屉与候选卡：`src/App.tsx`、`src/components/AIAssistant/CandidateCards.tsx`
+- AI 抽屉与待确认审批卡：`src/App.tsx`、`src/components/AIAssistant/AgentPendingApprovalCard.tsx`
 - 编辑器工具提示：`src/components/BlockEditor/Toolbar.tsx`、`src/components/BlockEditor/BlockEditor.tsx`、`src/pages/Notes/components/Editor/NotesBlockTypeControls.tsx`、`src/pages/Notes/components/Editor/NotesUndoRedo.tsx`
 - 健康 / 饮食：`src/pages/DietRecord/components/*`、`src/pages/HealthRecord/components/*`
 - 周历：`src/pages/Calendar/components/*`、`src/pages/Calendar/index.tsx`
@@ -180,8 +182,8 @@
 - 习惯场景：`src/pages/HabitTracker/HabitTrackerScene.tsx`
 - 倒计时数据壳：`src/pages/CountdownTimer.tsx`
 - 倒计时场景：`src/pages/CountdownTimer/CountdownTimerScene.tsx`（中文长日期 `formatSceneLongDate` 仅此场景使用）
-- 正式运行时素材：已拆除（`src/assets/figma-greenhouse/project-companion/*` 随温室素材整体删除）
-- 页面级生成空态：已拆除（`src/assets/generated-ui-assets/` 已删除，空态改用首页同款纸面 3D 图标）
+- 正式运行时素材：已拆除（旧 `figma-greenhouse/project-companion` 随温室素材整体删除）
+- 页面级生成空态：已拆除（旧 `generated-ui-assets` 已删除，空态改用首页同款纸面 3D 图标）
 - 共享背景与页面切换：`src/App.tsx`、`src/index.css`
 - 视觉 QA：`scripts/visual-qa/project-companion-paper-parity.mjs`
 
@@ -244,7 +246,7 @@
 - 2026-12-06 Batch C 起统计页按原型重建为 `stat-shell > wb-topbar + wb-workbench(左维度目录 + 主画布) + stat-tooltip`：横向分页舞台、分类短文案胶囊、旧 `statistics-workspace` 卡片语言与 `StatisticsScene.css` 均已退役，不得恢复。
 - 热力图双形态（决策 S-5）：默认近 60 天原型网格（`stat-heatmap-grid`，20 列 60 格、末格今天、点选读数条）；近半年 / 近一年为横滚长条（`statistics-heatmap-scroll` + `stat-heatmap-grid--long`，瞬态滚动条白名单容器）。
 - 主画布挂原型 `scroll-hint-y` 自滚；`statisticsScrollContracts.ts` 白名单只剩 `statistics-heatmap-scroll`。
-- 统计页不再使用温室素材（`src/assets/figma-greenhouse/` 已整体删除），也不得从运行时代码引用 `.figma/*`。
+- 统计页不再使用温室素材（旧 `figma-greenhouse` 已整体删除），也不得从运行时代码引用 `.figma/*`。
 - 页面根与工作台不得作为业务滚动容器；只允许 `statisticsScrollContracts.ts` 中的白名单容器滚动。
 
 ## 5. 我想改周历竖线对齐、全天栏和网格滚动行为
@@ -252,7 +254,7 @@
 看：
 
 - `src/pages/Calendar/components/WeekView/index.tsx`（2026-12-10 起周视图单文件承载表头、全天候选、时间网格与当前时间指示；旧 `AllDayRow.tsx`、`TimeGrid.tsx`、`TaskBlock.tsx`、`CourseBlock.tsx`、`CurrentTimeIndicator.tsx` 已删除）
-- `src/styles/shell.css`（共享外壳与周视图视觉；历史 `src/styles/greenhouse.css` 已随温室拆除）
+- `src/styles/shell.css`（共享外壳与周视图视觉；历史 `greenhouse.css` 已随温室拆除）
 
 搜索：
 
@@ -458,7 +460,7 @@
 
 ## 11. 我想改 AI 解析、JSON 恢复或反思信共享契约（2026-12-24 Wave 3 更新）
 
-> 旧版独立解析入口 `electron/ai/parseInput.ts`、`src/shared/ai/schemas.ts`、`src/shared/ai/taskDateResolution.ts`、`src/shared/ai/prompts.ts` 与 `CandidateCards.tsx` 已于 2026-12-24 Wave 3 重构中正式退场；所有自然语言录入与分拣统一经主进程 Agent 运行时与 `electron/ai/tools/domains/*.ts` 工具入参校验完成。
+> 旧版独立解析入口 `parseInput.ts`、`schemas.ts`、`taskDateResolution.ts`、`prompts.ts` 与 `CandidateCards.tsx` 已于 2026-12-24 Wave 3 重构中正式退场；所有自然语言录入与分拣统一经主进程 Agent 运行时与 `electron/ai/tools/domains/*.ts` 工具入参校验完成。
 
 看：
 
@@ -479,7 +481,7 @@
 
 ## 12. 我想改 AI 待确认审批卡、撤销队列或风险分级策略（2026-12-24 Wave 3 更新）
 
-> 旧版 `CandidateCards.tsx`、`ActionProposalCards.tsx`、`src/services/aiAssistantAutoActions.ts`、`src/services/aiActionRiskPolicy.ts`、`src/services/aiActionExecutor.ts` 已于 Wave 3 退场；当前唯一真源在主进程工具中间件与前端审批/撤销 Store。
+> 旧版 `CandidateCards.tsx`、`ActionProposalCards.tsx`、`aiAssistantAutoActions.ts`、`aiActionRiskPolicy.ts`、`aiActionExecutor.ts` 已于 Wave 3 退场；当前唯一真源在主进程工具中间件与前端审批/撤销 Store。
 
 看：
 
@@ -498,7 +500,7 @@
 
 看：
 
-- 聊天入口与技能：快捷模式 `src/shared/ai/quickTaskModes.ts`（`本周复盘` 显式绑定 `reflection-and-insights` 权威技能，统一走新版 Agent 运行时；旧 `src/services/aiChatOrchestrator.ts` 与 `ReflectionConsentModal.tsx` 已退场）
+- 聊天入口与技能：快捷模式 `src/shared/ai/quickTaskModes.ts`（`本周复盘` 显式绑定 `reflection-and-insights` 权威技能，统一走新版 Agent 运行时；旧 `aiChatOrchestrator.ts` 与 `ReflectionConsentModal.tsx` 已退场）
 - 周历入口：`src/pages/Calendar/components/WeeklyReflectionLauncherModal.tsx`、`src/pages/Calendar/index.tsx`（「本周总结」按钮）
 - 聊天渲染：`src/pages/AIAssistant/index.tsx`、`src/components/AIAssistant/ChatMessageList.tsx`（`reflection-letter` 块渲染）
 - 信件数据、窗口与共享契约：`src/shared/ai/reflectionContract.ts`、`src/commands/reflectionLetters.ts`、`src/services/reflectionWindow.ts`、`src/services/reflectionActionBridge.ts`、`src/services/weeklyReflectionPack.ts`、`src/components/reflection-letter/*`
@@ -642,7 +644,6 @@
 - 数据预热与图片预热：`src/services/startupWarmup.ts`
 - 就绪门控：`src/startup/startupReadiness.ts`
 - 后台预载调度：`src/startup/startupPreload.ts`
-- 关键图片清单：`src/startup/criticalAssets.ts`
 - 启动埋点：`src/services/startupTrace.ts`
 - 产物检查：`scripts/verify-startup-build.mjs`
 
@@ -698,7 +699,7 @@
 - 全域读写对等与实时专注控制：`electron/ai/tools/readTools.ts`、`notesTools.ts`、`writeTools.ts`（34L 聚合入口）+ `domains/*.ts`、`memoryTools.ts`、`focusControlTools.ts`、`riskPolicy.ts`、`undoTypes.ts`、`agentUndo.ts`、`electron/ai/agentIpc.ts`、`electron/ai/agentRuntimeService.ts`、`src/shared/ai/userFacingCopy.ts`
 - 主进程集成与预加载：`electron/main.ts`、`electron/preload.ts`、`electron/trayManager.ts`、`electron/focusSessionCommandAdapter.ts`、`src/global.d.ts`
 - 前端观战态、双层守卫与协同中心：`src/services/externalAgentLeaseState.ts`、`src/services/db.ts`、`src/services/notes.ts`、`src/services/journalLibrary.ts`、`src/components/SpectatorModeBanner.tsx`、`src/components/settings/ExternalAgentStatusPanel.tsx`、`src/components/settings/ExternalAgentHubModal.tsx`、`src/components/settings/clipboardUtils.ts`、`src/components/settings/UserOptionsAiTab.tsx`、`src/App.tsx`
-- 验证脚本与 5 客户端台账：`scripts/verify/external-agent-stage1-e2e.mjs`、`scripts/verify/external-agent-stage1-stress.mjs`、`docs/testing/external-agent-stage1-client-verification.md`
+- 验证脚本：`scripts/verify/external-agent-stage1-e2e.mjs`、`scripts/verify/external-agent-stage1-stress.mjs`
 
 搜索：
 

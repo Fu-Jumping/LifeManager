@@ -90,13 +90,13 @@ describe('db persistence round-trip with real normalizeStoredDBSnapshot and Sqli
     expect(initial.journals['2026-12-05']?.mood).toBe('充实');
     expect(initial.journals['2026-12-05']?.starred).toBe(true);
 
-    const store1 = SqliteStore.open(dbPath, initial);
+    const store1 = SqliteStore.open(dbPath);
     store1.data = initial;
     await store1.write();
     store1.close();
 
     // 模拟应用重启：重新打开 SQLite 库并再次执行启动归一化
-    const store2 = SqliteStore.open(dbPath, normalizeStoredDBSnapshot({}));
+    const store2 = SqliteStore.open(dbPath);
     const reloaded = normalizeStoredDBSnapshot(store2.data);
     store2.close();
 

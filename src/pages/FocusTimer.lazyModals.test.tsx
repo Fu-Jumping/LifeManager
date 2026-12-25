@@ -22,7 +22,7 @@ Object.defineProperty(window, 'matchMedia', {
 });
 
 if (!(globalThis as { ResizeObserver?: unknown }).ResizeObserver) {
-  (globalThis as { ResizeObserver: new () => { observe: () => void; unobserve: () => void; disconnect: () => void } }).ResizeObserver = class {
+  (globalThis as unknown as { ResizeObserver: new () => { observe: () => void; unobserve: () => void; disconnect: () => void } }).ResizeObserver = class {
     observe() {}
     unobserve() {}
     disconnect() {}
@@ -50,13 +50,13 @@ describe('FocusTimer lazy modal loading', () => {
       },
     };
 
-    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+    window.electronAPI = {
       dbRead: vi.fn(async () => db),
       dbUpdate: vi.fn(async (key: string, value: unknown) => {
         (db as Record<string, unknown>)[key] = value;
         return db;
       }),
-    };
+    } as unknown as Window['electronAPI'];
   });
 
   afterEach(() => {

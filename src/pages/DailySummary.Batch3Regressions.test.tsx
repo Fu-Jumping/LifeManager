@@ -90,11 +90,14 @@ const RealDate = Date;
 
 const setMockNow = (date: Date) => {
   class FixedDate extends RealDate {
-    constructor(...args: ConstructorParameters<typeof Date>) {
+    constructor(...args: unknown[]) {
       if (args.length === 0) {
-        return new RealDate(date.getTime());
+        super(date.getTime());
+      } else if (args.length === 1) {
+        super(args[0] as string | number | Date);
+      } else {
+        super(...(args as [number, number, number?, number?, number?, number?, number?]));
       }
-      return new RealDate(...args);
     }
 
     static now() {
@@ -112,21 +115,21 @@ describe('DailySummary Batch 3 regressions (T05-03, T05-05, T05-06, T05-09)', ()
     resetExternalAgentLeaseStateForTests();
     setMockNow(new RealDate(2026, 2, 18, 12, 0, 0));
     upsertEntryMock.mockResolvedValue({ success: true, journals: {} });
-    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+    window.electronAPI = {
       onPowerResume: vi.fn((cb: () => void) => {
         powerResumeCallback = cb;
         return () => {
           powerResumeCallback = null;
         };
       }),
-    };
+    } as unknown as Window['electronAPI'];
   });
 
   afterEach(() => {
     resetExternalAgentLeaseStateForTests();
     cleanup();
     globalThis.Date = RealDate;
-    delete (window as typeof window & { electronAPI?: unknown }).electronAPI;
+    delete (window as unknown as { electronAPI?: unknown }).electronAPI;
   });
 
   it('T05-03: syncs live currentDate and buildDailySummaryAIContextSummary via onAIContextStateChange across date switches', async () => {

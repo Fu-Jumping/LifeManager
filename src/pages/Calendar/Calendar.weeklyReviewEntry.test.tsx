@@ -108,11 +108,14 @@ describe('CalendarPage weekly review entry', () => {
 
   beforeEach(() => {
     class MockDate extends RealDate {
-      constructor(...args: ConstructorParameters<typeof Date>) {
+      constructor(...args: unknown[]) {
         if (args.length === 0) {
-          return new RealDate('2026-03-16T10:00:00.000Z');
+          super('2026-03-16T10:00:00.000Z');
+        } else if (args.length === 1) {
+          super(args[0] as string | number | Date);
+        } else {
+          super(...(args as [number, number, number?, number?, number?, number?, number?]));
         }
-        return new RealDate(...args);
       }
 
       static now() {

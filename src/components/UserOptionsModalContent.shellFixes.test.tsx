@@ -109,13 +109,13 @@ describe('UserOptionsModalContent shell fixes (SHELL-04/05/06/07)', () => {
   });
 
   it('SHELL-05: serializes AI API key writes without dropping updates and flushes pending key before connection validation', async () => {
-    let resolveFirstSave: ((value: unknown) => void) | null = null;
+    let resolveFirstSave: ((value: import('../shared/ai/providerTypes').AISecretStatus) => void) | null = null;
     const savedKeys: string[] = [];
 
     aiSecretSaveMock.mockImplementation((key: string) => {
       savedKeys.push(key);
       if (savedKeys.length === 1) {
-        return new Promise((resolve) => {
+        return new Promise<import('../shared/ai/providerTypes').AISecretStatus>((resolve) => {
           resolveFirstSave = resolve;
         });
       }
@@ -231,8 +231,8 @@ describe('UserOptionsModalContent shell fixes (SHELL-04/05/06/07)', () => {
     const backupRestorePackage = vi.fn(async () => {
       throw new Error('CORRUPT_ARCHIVE');
     });
-    (window as { electronAPI?: Record<string, unknown> }).electronAPI = {
-      ...(window as { electronAPI?: Record<string, unknown> }).electronAPI,
+    (window as unknown as { electronAPI?: Record<string, unknown> }).electronAPI = {
+      ...(window as unknown as { electronAPI?: Record<string, unknown> }).electronAPI,
       backupPickAndInspect,
       backupRestorePackage,
     };
@@ -281,8 +281,8 @@ describe('UserOptionsModalContent shell fixes (SHELL-04/05/06/07)', () => {
       warnings: [],
       summary: { tasks: 0, habits: 0, journals: 0, focusLogs: 0, memoryItems: 0, notesFiles: 0 },
     }));
-    (window as { electronAPI?: Record<string, unknown> }).electronAPI = {
-      ...(window as { electronAPI?: Record<string, unknown> }).electronAPI,
+    (window as unknown as { electronAPI?: Record<string, unknown> }).electronAPI = {
+      ...(window as unknown as { electronAPI?: Record<string, unknown> }).electronAPI,
       backupPickAndInspect,
       backupRestorePackage: vi.fn(async () => ({ ok: true })),
     };
@@ -332,7 +332,7 @@ describe('UserOptionsModalContent shell fixes (SHELL-04/05/06/07)', () => {
   });
 
   it('D-02: protects async validation hydration while aiSecretStatus is still loading', async () => {
-    let resolveSecretRead: ((value: unknown) => void) | null = null;
+    let resolveSecretRead: ((value: import('../shared/ai/providerTypes').AISecretValueSnapshot) => void) | null = null;
     const baseDbData = await getDBMock();
     getDBMock.mockResolvedValueOnce({
       ...baseDbData,
@@ -368,7 +368,7 @@ describe('UserOptionsModalContent shell fixes (SHELL-04/05/06/07)', () => {
       },
     });
     userOptionsAiSettingsMocks.aiSecretRead.mockImplementationOnce(
-      () => new Promise((resolve) => {
+      () => new Promise<import('../shared/ai/providerTypes').AISecretValueSnapshot>((resolve) => {
         resolveSecretRead = resolve;
       }),
     );

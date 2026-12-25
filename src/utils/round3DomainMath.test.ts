@@ -52,9 +52,9 @@ describe('round3 Slice D: domain math, recurring tasks & boundary dates', () => 
 
     const waterStats = buildWaterGoalStats(
       [
-        { id: 'w1', date: '2026-05-10', amount: 0, goal: 2000, createdAt: '2026-05-10T01:00:00Z', updatedAt: '2026-05-10T01:00:00Z' },
-        { id: 'w2', date: '2026-05-09', amount: 1200, goal: 2000, createdAt: '2026-05-09T01:00:00Z', updatedAt: '2026-05-09T01:00:00Z' },
-        { id: 'w3', date: '2026-05-09', amount: 2200, goal: 2000, createdAt: '2026-05-09T02:00:00Z', updatedAt: '2026-05-09T02:00:00Z' },
+        { id: 'w1', date: '2026-05-10', amount: 0, goal: 2000, goalUpdatedAt: '2026-05-10T01:00:00Z', intakes: [], createdAt: '2026-05-10T01:00:00Z', updatedAt: '2026-05-10T01:00:00Z' },
+        { id: 'w2', date: '2026-05-09', amount: 1200, goal: 2000, goalUpdatedAt: '2026-05-09T01:00:00Z', intakes: [], createdAt: '2026-05-09T01:00:00Z', updatedAt: '2026-05-09T01:00:00Z' },
+        { id: 'w3', date: '2026-05-09', amount: 2200, goal: 2000, goalUpdatedAt: '2026-05-09T02:00:00Z', intakes: [], createdAt: '2026-05-09T02:00:00Z', updatedAt: '2026-05-09T02:00:00Z' },
       ],
       ['2026-05-09', '2026-05-10'],
       2000,
@@ -207,6 +207,7 @@ describe('round3 Slice D: domain math, recurring tasks & boundary dates', () => 
       goal: 1,
       unit: '次',
       frequency: { type: 'custom', interval: 2 },
+      archived: false,
       createdAt: '2026-05-10',
       updatedAt: '2026-05-10',
     };

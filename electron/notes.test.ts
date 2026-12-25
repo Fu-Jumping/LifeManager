@@ -439,7 +439,10 @@ describe('electron notes handlers', () => {
     const mod = await import('./notes');
     mod.setupNotesHandlers();
 
-    let currentMeta = {
+    let currentMeta: {
+      version: number;
+      docs: Record<string, { tags: string[]; starred?: boolean }>;
+    } = {
       version: 1,
       docs: {
         'draft.md': { tags: ['重点'], starred: true },
@@ -551,7 +554,10 @@ describe('electron notes handlers', () => {
     const mod = await import('./notes');
     mod.setupNotesHandlers();
 
-    let currentMeta = {
+    let currentMeta: {
+      version: number;
+      docs: Record<string, { tags: string[]; starred?: boolean }>;
+    } = {
       version: 1,
       docs: {
         'note.md': { tags: ['重点'], starred: true },
@@ -1085,5 +1091,36 @@ describe('electron notes handlers', () => {
     );
     expect(nonMdImportRes.success).toBe(false);
     expect(nonMdImportRes.error).toMatch(/\.md/);
+  });
+
+  it('T10-11: notes:read-file decodes UTF-16 LE/BE BOM and UTF-8 BOM buffers cleanly', async () => {
+    const mod = await import('./notes');
+    mod.setupNotesHandlers();
+
+    fsMock.access.mockResolvedValue(undefined);
+    fsMock.stat.mockResolvedValue({ isFile: () => true, isDirectory: () => false, size: 128 });
+
+    const readHandler = handlers.get('notes:read-file')!;
+    const targetPath = 'C:\\Documents\\LifeManager\\Notes\\unicode.md';
+
+    // UTF-16 LE BOM (FF FE)
+    const utf16LeBody = Buffer.from('# 中文笔记 UTF16LE', 'utf16le');
+    fsMock.readFile.mockResolvedValueOnce(Buffer.concat([Buffer.from([0xff, 0xfe]), utf16LeBody]));
+    const leRes = await readHandler({}, targetPath);
+    expect(leRes).toEqual({ success: true, content: '# 中文笔记 UTF16LE' });
+
+    // UTF-16 BE BOM (FE FF)
+    const utf16BeBody = Buffer.from('# 中文笔记 UTF16BE', 'utf16le');
+    utf16BeBody.swap16();
+    fsMock.readFile.mockResolvedValueOnce(Buffer.concat([Buffer.from([0xfe, 0xff]), utf16BeBody]));
+    const beRes = await readHandler({}, targetPath);
+    expect(beRes).toEqual({ success: true, content: '# 中文笔记 UTF16BE' });
+
+    // UTF-8 BOM (EF BB BF)
+    fsMock.readFile.mockResolvedValueOnce(
+      Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('# 中文笔记 UTF8BOM', 'utf-8')]),
+    );
+    const utf8BomRes = await readHandler({}, targetPath);
+    expect(utf8BomRes).toEqual({ success: true, content: '# 中文笔记 UTF8BOM' });
   });
 });

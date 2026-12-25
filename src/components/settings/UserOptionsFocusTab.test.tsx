@@ -1,7 +1,7 @@
 import React from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { DEFAULT_SETTINGS } from '../../services/db';
 import { mergeSettingsWithBase } from '../../shared/settings';
 import { DEFAULT_POMODORO_SETTINGS } from '../../shared/pomodoroSettings';

@@ -211,13 +211,15 @@ export const useFileSystem = () => {
     return Boolean(nodes);
   }, [loadTreeNodes]);
 
+  const flushPendingSaveRef = useRef<(reason?: string) => Promise<boolean>>(async () => true);
+
   const scheduleSave = useCallback(
     (path: string, content: string) => {
       pendingSaveRef.current.set(normalizePathKey(path), { path, content });
       markRendererDirty('notes-editor', '本地笔记');
       clearSaveTimer();
       saveTimerRef.current = window.setTimeout(() => {
-        void flushPendingSave('debounce');
+        void flushPendingSaveRef.current('debounce');
       }, SAVE_DEBOUNCE_MS);
     },
     [clearSaveTimer],
@@ -1028,9 +1030,14 @@ export const useFileSystem = () => {
   }, [flushPendingSave]);
 
   useEffect(() => {
+    flushPendingSaveRef.current = flushPendingSave;
+  }, [flushPendingSave]);
+
+  useEffect(() => {
+    const pendingSaves = pendingSaveRef.current;
     return () => {
       const hasPendingWork =
-        pendingSaveRef.current.size > 0
+        pendingSaves.size > 0
         || currentWritePromiseRef.current !== null
         || saveTimerRef.current !== null;
       clearSaveTimer();
@@ -1040,7 +1047,7 @@ export const useFileSystem = () => {
       }
       void flushPromise.then(
         (flushed) => {
-          if (flushed && pendingSaveRef.current.size === 0) {
+          if (flushed && pendingSaves.size === 0) {
             clearRendererDirty('notes-editor');
           }
         },

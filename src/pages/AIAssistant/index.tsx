@@ -675,10 +675,11 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     };
   }, [isSurfaceActive, logicalToday]);
 
-  const welcomeConfig = useMemo(
-    () => getTimeAwareWelcomeConfig(new Date()),
-    [logicalToday, welcomeTimeKey],
-  );
+  const welcomeConfig = useMemo(() => {
+    void logicalToday;
+    void welcomeTimeKey;
+    return getTimeAwareWelcomeConfig(new Date());
+  }, [logicalToday, welcomeTimeKey]);
 
   const latestUserMessageId = useMemo(() => {
     for (let index = sessionStore.messages.length - 1; index >= 0; index -= 1) {

@@ -14,6 +14,7 @@ import {
   isDescendantPath,
   isSamePath,
   joinPath,
+  normalizeNoteFileName,
   normalizePathKey,
   rewritePathPrefix,
   validateNoteSegmentName,
@@ -246,7 +247,8 @@ const PrototypeFileTree: React.FC<PrototypeFileTreeProps> = ({
     }
     const node = findNodeInTree(treeData, path);
     const isDirectory = Boolean(node && !node.isLeaf);
-    const nextPath = joinPath(getDirname(path), nextName);
+    const targetName = isDirectory ? nextName : normalizeNoteFileName(nextName);
+    const nextPath = joinPath(getDirname(path), targetName);
     const commitResult = runPathOp([path, nextPath], () => onRenameCommit?.(path, nextName));
     if (commitResult === false) return;
     if (!isDirectory) return;

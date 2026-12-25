@@ -303,7 +303,7 @@ describe('ExternalAgentHubModal', () => {
               duration: 1500,
               startTime: '2026-12-18T08:40:00.000Z',
               endTime: '2026-12-18T09:05:00.000Z',
-              type: 'pomodoro',
+              tag: '深度阅读',
             },
           },
         ],
@@ -435,11 +435,11 @@ describe('ExternalAgentHubModal', () => {
   });
 
   it('rolls back client policy on failure, surfaces partial tray flush errors, and locks controls during rolling_back', async () => {
-    let rejectToggle: ((err: Error) => void) | null = null;
+    const toggleHolder: { reject: ((err: Error) => void) | null } = { reject: null };
     const updatePolicyMock = vi.fn(
       () =>
         new Promise<BridgeClientPolicy>((_resolve, reject) => {
-          rejectToggle = reject;
+          toggleHolder.reject = reject;
         }),
     );
     const flushTrayMock = vi.fn(async () => ({
@@ -472,7 +472,7 @@ describe('ExternalAgentHubModal', () => {
     expect(claudeSwitch).toBeDisabled();
     expect(within(claudeScopeList).getByRole('tab', { name: '只读' })).toBeDisabled();
 
-    rejectToggle?.(new Error('External agent bridge is not initialized'));
+    toggleHolder.reject?.(new Error('External agent bridge is not initialized'));
     await waitFor(() => {
       expect(claudeSwitch).toHaveAttribute('aria-checked', 'true');
       expect(screen.getByRole('alert')).toHaveTextContent('外部协作桥接服务尚未就绪');

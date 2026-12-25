@@ -11,15 +11,6 @@ export interface Block {
   alt?: string; // For image
 }
 
-// Helper to sanitize and process inline HTML
-// We only allow <b>, <strong>, <br>
-const sanitizeInlineHtml = (html: string): string => {
-  // In a real app we might use DOMPurify, but for this restricted requirement:
-  // We will assume the input from our editor is safe-ish, but when parsing markdown,
-  // we need to convert **text** to <strong>text</strong>.
-  return html;
-};
-
 export const parseMarkdown = (markdown: string): Block[] => {
   if (!markdown) return [{ id: uuidv4(), type: 'p', content: '' }];
 

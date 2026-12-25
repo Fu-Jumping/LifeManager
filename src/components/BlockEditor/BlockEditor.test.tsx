@@ -774,7 +774,7 @@ describe('BlockEditor Interaction', () => {
 
   it('HS-5: keeps contentEditable node mounted and retains focus + caret offset across toolbar p <-> ul/ol/checkbox toggles', async () => {
     const prevGetSelection = window.getSelection;
-    let lastAddedRange: Range | null = null;
+    const rangeRef: { current: Range | null } = { current: null };
 
     try {
       const { container } = render(<BlockEditor value="列表正文" onChange={vi.fn()} />);
@@ -789,10 +789,10 @@ describe('BlockEditor Interaction', () => {
       const selectionMock = {
         rangeCount: 1,
         isCollapsed: true,
-        getRangeAt: () => lastAddedRange ?? initialRange,
+        getRangeAt: () => rangeRef.current ?? initialRange,
         removeAllRanges: vi.fn(),
         addRange: vi.fn((r: Range) => {
-          lastAddedRange = r;
+          rangeRef.current = r;
         }),
       };
       window.getSelection = vi.fn(() => selectionMock as any);
@@ -810,7 +810,7 @@ describe('BlockEditor Interaction', () => {
       });
       expect(container.querySelector('[data-block-id]')).toBe(editable);
       expect(document.activeElement).toBe(editable);
-      expect(lastAddedRange?.startOffset).toBe(2);
+      expect(rangeRef.current?.startOffset).toBe(2);
 
       // Toggle UL -> Checkbox
       fireEvent.click(screen.getByRole('button', { name: '待办列表' }));
@@ -819,7 +819,7 @@ describe('BlockEditor Interaction', () => {
       });
       expect(container.querySelector('[data-block-id]')).toBe(editable);
       expect(document.activeElement).toBe(editable);
-      expect(lastAddedRange?.startOffset).toBe(2);
+      expect(rangeRef.current?.startOffset).toBe(2);
 
       // Toggle Checkbox -> P
       fireEvent.click(screen.getByRole('button', { name: '普通文本' }));
@@ -828,7 +828,7 @@ describe('BlockEditor Interaction', () => {
       });
       expect(container.querySelector('[data-block-id]')).toBe(editable);
       expect(document.activeElement).toBe(editable);
-      expect(lastAddedRange?.startOffset).toBe(2);
+      expect(rangeRef.current?.startOffset).toBe(2);
     } finally {
       window.getSelection = prevGetSelection;
     }

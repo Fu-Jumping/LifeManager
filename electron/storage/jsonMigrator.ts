@@ -74,10 +74,6 @@ export interface MigrationRecord {
   perCollectionCounts: Record<string, number>;
 }
 
-interface SchemaVersionRow {
-  value: string;
-}
-
 interface MetaRow {
   key: string;
   value: string;

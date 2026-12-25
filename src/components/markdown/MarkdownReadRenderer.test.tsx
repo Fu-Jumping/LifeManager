@@ -258,7 +258,7 @@ describe('NOTES-4 & NOTES-5: MarkdownReadRenderer and NotesExportApp hardening',
       notifyReady: notifyReadyMock,
       notifyError: notifyErrorMock,
     };
-    (window as Window & {
+    (window as unknown as {
       electronAPI?: { authorizeMediaPaths?: (paths: string[]) => Promise<string[]> };
     }).electronAPI = {
       authorizeMediaPaths: authorizeMediaPathsMock,
@@ -272,7 +272,7 @@ describe('NOTES-4 & NOTES-5: MarkdownReadRenderer and NotesExportApp hardening',
     delete (window as Window & {
       notesExportInternal?: { notifyReady: () => void; notifyError?: (message?: string) => void };
     }).notesExportInternal;
-    delete (window as Window & {
+    delete (window as unknown as {
       electronAPI?: { authorizeMediaPaths?: (paths: string[]) => Promise<string[]> };
     }).electronAPI;
   });
@@ -326,6 +326,16 @@ describe('NOTES-4 & NOTES-5: MarkdownReadRenderer and NotesExportApp hardening',
       expect(safeLink).toHaveAttribute('href', 'https://example.com');
       expect(safeLink).toHaveAttribute('target', '_blank');
       expect(screen.queryByRole('link', { name: '危险链接' })).not.toBeInTheDocument();
+    });
+
+    it('T10-12: keeps trailing # in fallback headings such as ## C# while stripping closing ATX # sequences', () => {
+      mockControl.mode = 'error-on-render';
+      const markdown = '<div>unclosed\n\n## C#\n\n### C# 基础 ###';
+
+      render(<MarkdownReadRenderer markdown={markdown} variant="export" />);
+
+      const headings = screen.getAllByRole('heading');
+      expect(headings.map((heading) => heading.textContent)).toEqual(['C#', 'C# 基础']);
     });
 
     it('detects silent empty MDX output (without onError) in export mode and switches to fallback before calling onRendered', async () => {

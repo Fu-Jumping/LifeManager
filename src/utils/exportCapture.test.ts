@@ -39,7 +39,7 @@ describe('captureElementToPngDataUrl', () => {
     window.requestAnimationFrame = originalRequestAnimationFrame;
 
     if (originalFonts === undefined) {
-      delete (document as Document & { fonts?: FontFaceSet }).fonts;
+      delete (document as unknown as { fonts?: FontFaceSet }).fonts;
     } else {
       Object.defineProperty(document, 'fonts', {
         configurable: true,

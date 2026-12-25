@@ -46,7 +46,7 @@ describe('App titlebar date formatting bootstrap', () => {
   beforeEach(() => {
     sessionStorage.setItem('splashShown', 'true');
     localStorage.setItem('sidebarCollapsed', 'false');
-    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+    (window as unknown as { electronAPI?: unknown }).electronAPI = {
       dbRead: vi.fn().mockResolvedValue({
         settings: {
           general: {
@@ -82,7 +82,7 @@ describe('App titlebar date formatting bootstrap', () => {
     sessionStorage.clear();
     localStorage.clear();
     document.body.innerHTML = '';
-    (window as typeof window & { electronAPI?: unknown }).electronAPI = undefined;
+    (window as unknown as { electronAPI?: unknown }).electronAPI = undefined;
   });
 
   it('renders the initial shell without importing the full timeUtils module', async () => {

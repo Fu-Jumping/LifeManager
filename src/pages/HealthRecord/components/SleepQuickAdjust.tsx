@@ -198,6 +198,9 @@ const SleepQuickAdjust: React.FC<SleepQuickAdjustProps> = ({
   const startHandleDrag = (kind: 'bed' | 'wake', event: React.PointerEvent<HTMLButtonElement>) => {
     if (isOutOfTrack || (typeof event.button === 'number' && event.button !== 0)) return;
     event.preventDefault();
+    if (typeof event.currentTarget.focus === 'function') {
+      event.currentTarget.focus({ preventScroll: true });
+    }
     const rect = railRef.current?.getBoundingClientRect();
     if (!rect || rect.width <= 0) return;
     dragCleanupRef.current?.();
@@ -249,6 +252,9 @@ const SleepQuickAdjust: React.FC<SleepQuickAdjustProps> = ({
     }
     event.preventDefault();
     event.stopPropagation();
+    if (dragRef.current) {
+      return;
+    }
     const step = event.shiftKey ? 15 : 5;
     const delta = (event.key === 'ArrowRight' || event.key === 'ArrowUp') ? step : -step;
     const base = kind === 'bed' ? bedMinutes : wakeMinutes;
@@ -399,6 +405,7 @@ const SleepQuickAdjust: React.FC<SleepQuickAdjustProps> = ({
         className={`sleep-track${isOutOfTrack ? ' is-readonly' : ''}`}
         data-testid="sleep-quick-track"
         data-readonly={isOutOfTrack ? 'true' : 'false'}
+        data-sleep-dragging={dragging ? 'true' : undefined}
       >
         <div className="sleep-track__ticks" aria-hidden="true">
           {TICKS.map(([left, label]) => (

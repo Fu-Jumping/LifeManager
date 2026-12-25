@@ -274,9 +274,17 @@ export const ModelSelect = ({
     return () => window.removeEventListener('keydown', handleCaptureEsc, true);
   }, [open]);
 
+  const filteredOptionsRef = useRef(filteredOptions);
+  const modelRef = useRef(model);
+  useEffect(() => {
+    filteredOptionsRef.current = filteredOptions;
+    modelRef.current = model;
+  }, [filteredOptions, model]);
+
   // 过滤变化后高亮回落到当前模型或第一项，避免停留在越界索引。
   useEffect(() => {
-    const nextIndex = filteredOptions.findIndex((option) => option.id === model);
+    void keyword;
+    const nextIndex = filteredOptionsRef.current.findIndex((option) => option.id === modelRef.current);
     setHighlightIndex(nextIndex >= 0 ? nextIndex : 0);
   }, [keyword]);
 

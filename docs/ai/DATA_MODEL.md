@@ -2,7 +2,7 @@
 
 适用范围：理解 DB 结构、主数据源和镜像层
 
-最后更新时间：2026-12-11
+最后更新时间：2026-12-25
 
 建议先读：`ARCHITECTURE.md`
 
@@ -43,23 +43,24 @@ export interface DBData {
 
 清单构成：24 个数组集合（含 `taskOccurrences`）、1 个日期键对象映射 `journals`、1 个设置对象 `settings`。AI 相关集合共 7 个（`aiMemoryCards` / `aiChatSessions` / `aiChatMessages` / `aiActionProposals` / `aiActionExecutions` / `aiAssistantProfiles` / `aiExternalToolConfigs`），另有周信集合 `reflectionLetters`，它们与 `taskOccurrences`、`progressRecords`、`dailyStats`、`dietFavorites` 一样是可缺省键。
 
-### 1.1 存储形态（2026-10-18 SQLite 迁移后）
+### 1.1 存储形态（SQLite v2，2026-12-25 更新）
 
-主进程持久化引擎为单文件 SQLite（`%APPDATA%/lifemanager/lifemanager.db`，better-sqlite3 驱动，实现位于 `electron/storage/*`；SQLite 打开或迁移失败时回退 legacy JSON 路径）。类型结构与 IPC 契约不变，存储形态共 27 张表（定义见 `electron/storage/schema.ts`）：
+主进程持久化引擎为单文件 SQLite（`%APPDATA%/lifemanager/lifemanager.db`，better-sqlite3 驱动，实现位于 `electron/storage/*`；SQLite 打开或迁移失败仅在尚无可用数据库或确认重建时受控处理，若既有 `lifemanager.db` 因锁/只读打开失败则禁止静默退回新建空 `db.json`）。类型结构与 IPC 契约不变，当前 `SCHEMA_VERSION = 2` 共 36 张逻辑表（27 张 v1 核心表 + 6 张 v2 实体表 + 3 张 FTS5 虚拟表，定义见 `electron/storage/schema.ts`）：
 
 - `meta`：元数据键值表，持有 `schema_version` 与迁移审计记录 `migration_from_json`（源 md5、备份文件名、时间戳、应用版本、逐集合计数）。
 - `settings_kv`：`settings` 顶层字段逐键一行；`settings` 缺席时表为空、读回 undefined。
 - `journals`：唯一的日期键对象映射，以日期为主键一行一篇（`date TEXT PRIMARY KEY, payload`）。
 - 24 张实体表（数组集合每集合一张）：统一列为 `seq INTEGER PRIMARY KEY AUTOINCREMENT, ext_id TEXT, date TEXT, status TEXT, type TEXT, payload TEXT NOT NULL`，每张附 `ext_id` 唯一部分索引与 `date` / `status` 普通索引。
+- 6 张 v2 实体表与 3 张 FTS5 虚拟表：`user_profile_fields`、`profile_revision_proposals`、`memory_items`、`memory_provenance`、`memory_audit_log`、`agent_pending_runs`，以及 `memory_items_fts`、`fts_records`、`fts_notes`（另含自建幂等表 `agent_committed_idempotency`）。其中 `fts_records` 与 `fts_notes` 通过 `electron/storage/zhSegmenter.ts` 对标题与正文均做预分词写入（索引列 `segmented_title` / `segmented_text`，并保留原始 `title` 展示列）。
 
 关键原则：
 
-- **payload 是记录唯一真源**：每条记录以 JSON 文本整行存储，完整保真；`ext_id / date / status / type` 列由各集合的抽取配置（`COLLECTION_EXTRACTORS`）从 payload 字段路径提取，是派生的信息性索引列，缺字段存 NULL，不参与真源判定，仅服务未来按日期/状态/类型的查询。
-- 本轮明确不做 FTS5 全文检索，仅预留列化字段（迁移计划硬红线）。
-- 写入策略为单事务全量落库（各表 DELETE + 批量 INSERT）；契约是整集合替换，行级增量写留作后续优化。
+- **payload 是记录唯一真源**：每条记录以 JSON 文本整行存储，完整保真；`ext_id / date / status / type` 列由各集合的抽取配置（`COLLECTION_EXTRACTORS`）从 payload 字段路径提取，是派生的信息性索引列，缺字段存 NULL，不参与真源判定，仅服务按日期/状态/类型的查询。
+- **外键约束启用**：`SqliteStore.open` 在建表与升级完成后显式执行 `PRAGMA foreign_keys = ON`，保障 `memory_provenance` 等外键级联约束生效。
+- **脏表级原子落库**：`SqliteStore.write()`（`electron/storage/sqliteStore.ts`）对各集合序列化行做 SHA-256 摘要比对，仅在单个同步事务内重写发生变更的集合（`DELETE + 批量 INSERT`），未改动集合零 SQL 写入；任一步异常整体回滚。
 - **语义微差**：SQLite 路径下 `db:read` 返回的 DBData 恒为 26 键全集（空集合为空数组、`journals` 为 `{}`、`settings` 缺席时为 undefined）；JSON 回退路径下从未写入的可缺省键保持缺席。渲染端 `ensureArray` 补齐使两种形状对页面等价。
-- 机器级备份口径：SQLite 保持默认 DELETE journal 模式（不启用 WAL），应用关闭后数据库为单个自洽文件；应用内正式备份支持完整 `.zip` 备份包（`electron/backup/backupService.ts` 通过 `db.backup()` 生成热快照，附带 Notes 工作区、安全偏好与 `manifest.json` SHA-256 摘要）与 `.json` 整库快照。
-- 本地软删除与规范化语义：`deletedAt` / `updatedAt` 字段以及 `src/utils/syncFilters.ts`、`src/shared/expandedSyncNormalization.ts` 仅作为本地软删除过滤、回收与字段规范化工具使用。
+- 机器级备份口径：SQLite 保持默认 DELETE journal 模式（不启用 WAL），应用关闭后数据库为单个自洽文件；应用内正式备份支持完整 `.zip` 备份包（`electron/backup/backupService.ts` 通过 `db.backup()` 生成热快照，附带 Notes 工作区、`<userData>/media` 托管媒体 `media/*`、安全偏好与 `manifest.json` SHA-256 摘要）与 `.json` 整库快照。
+- 本地软删除与规范化语义：`deletedAt` / `updatedAt` 字段以及 `src/utils/syncFilters.ts`、`src/shared/expandedSyncNormalization.ts` 仅作为本地软删除过滤、回收与字段规范化工具使用（`normalizeDietRecord` 等同时负责卡路里等数值的非负整数归一化）。
 
 ## 2. 高频业务模型
 
@@ -171,11 +172,8 @@ Notes 仍然是纯文件工作区。标签保存在笔记根目录：
 
 ### 2.4 AI Memory
 
-`aiMemoryCards` 当前作为 AI 助手的已确认记忆集合，主要由 AI 候选确认链路维护：
-
-- 写入入口：`src/commands/aiMemory.ts`
-- 仓储入口：`src/repositories/aiMemoryRepository.ts`
-- 类型：`AIMemoryCard`
+- `aiMemoryCards` 为历史兼容记忆集合，仓储入口：`src/repositories/aiMemoryRepository.ts`（类型 `AIMemoryCard`）
+- 现行双层画像与记忆条目持久化在 SQLite v2 表 `user_profile_fields` / `memory_items`（`electron/storage/agentMemoryRepository.ts`、`electron/ai/memoryIpc.ts`）
 
 设置既影响 UI，也影响业务行为，比如：
 
@@ -217,6 +215,13 @@ Notes 仍然是纯文件工作区。标签保存在笔记根目录：
 
 - SQLite `memory_items` 表保持 `SCHEMA_VERSION = 2`，通过幂等 `PRAGMA table_info` 增量追加可空列 `deleted_at TEXT`（兼容既有 2.3.0 二进制与完整 `.zip` 备份恢复）。
 - AI 对话内 `memory.forget` 默认执行软遗忘（写 `deleted_at` 与 `invalid_at`、`status = 'invalidated'`）并返回可撤销凭证，聊天内「立即撤销」可原样恢复记忆条目；用户在「记忆与画像」中心手动删除仍为显式硬删。
+
+### 2.7 跨模块聚合、原子写入与日历安全约束（2026-12-25 Batch 1–4）
+
+- **睡眠与饮水聚合唯一真源**：`src/services/wellnessTrends.ts` 统一提供 `dedupeSleepRecordsByDate`、`isNapOnlySleepRecord`、`hasMainNightSleepRecord`、`resolveNetSleepDurationMinutes`、`resolveTotalNapDurationMinutes`、`resolveEffectiveSleepDurationMinutes` 与 `dedupeWaterRecordsByDate`，首页（`homeModel.ts`）、每日总结导出（`dailySummaryExport.ts`）、健康记录（`healthMetrics.ts` / `SleepHealthSection.tsx`）及数据统计（`statisticsMetrics.ts`）共用同一口径。饮水每日目标区间（`MIN_WATER_GOAL_ML = 500`、`MAX_WATER_GOAL_ML = 5000`）与原子调水命令 `setDailyWaterAmount` 收口在 `src/commands/waterModel.ts` 与 `src/commands/wellness.ts`。
+- **专注记录主进程原子变更**：桌面环境下 `src/commands/focus.ts` 通过 `window.electronAPI.focusLogMutate`（`focus-log:mutate` IPC → `electron/focusSessionCommandAdapter.ts` `executeFocusLogMutate`）在 `mutateMainDB` 单事务锁内一次性更新 `focusLogs`、`dailyStats`、`tasks`、`progressRecords` 与 `habitRecords`。
+- **DST 安全日历天数差**：`src/utils/logicalDate.ts` 导出 `parsePureCalendarDateParts` 与 `diffCalendarDaysUtc`（纯 `Date.UTC` 整天差），供循环任务、甘特图、倒计时（含 `Countdown.repeatYearly` 周年重复）、习惯与统计统一使用。
+- **托管图片存储**：桌面端饮食照片等受管文件经 `media:save-managed-file` 写入 `<userData>/media/...`，并随 `electron/backup/backupService.ts` 完整 `.zip` 备份包打包与恢复。
 
 ## 3. Source of truth 规则
 

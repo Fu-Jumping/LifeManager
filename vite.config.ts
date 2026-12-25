@@ -56,10 +56,6 @@ const resolveManualChunk = (id: string) => {
     return 'vendor-export-capture'
   }
 
-  if (normalizedId.includes('/lucide-react/')) {
-    return 'vendor-lucide'
-  }
-
   // uuid / dayjs 被应用与 mermaid 同时依赖：必须显式钉出 mermaid 动态大块，
   // 否则默认分块会把它们卷进 vendor-mermaid，App 主块会被迫静态加载整块
   // mermaid（gzip 1.4MB），破坏按需加载。并入 vendor-antd（antd 本就静态
@@ -71,10 +67,13 @@ const resolveManualChunk = (id: string) => {
     return 'vendor-antd'
   }
 
-  // 只圈 mermaid 自身的发布文件；其依赖（含与业务共享的 uuid/dayjs 等）
-  // 交给默认分块算法——否则共享模块会被卷进 vendor-mermaid，被迫首屏静态加载。
+  // 只圈 mermaid 入口 core；mermaid/dist/chunks 下的各图谱子块保留其原生动态拆包，
+  // 避免 5 MB 全量图谱被强行并成单块；共享的 uuid/dayjs 已钉入 vendor-antd。
   if (
-    normalizedId.includes('/node_modules/mermaid/')
+    (
+      normalizedId.includes('/node_modules/mermaid/')
+      && !normalizedId.includes('/node_modules/mermaid/dist/chunks/')
+    )
     || normalizedId.includes('/node_modules/@mermaid-js/')
   ) {
     return 'vendor-mermaid'

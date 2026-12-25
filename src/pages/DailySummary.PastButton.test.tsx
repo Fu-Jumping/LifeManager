@@ -174,11 +174,11 @@ describe('DailySummary 自选按钮', () => {
   }, 30000);
 
   it('首屏加载后切换日期不会重新进入全页 loading', async () => {
-    let resolveDeferredFetch: ((value: ReturnType<typeof createDbSnapshot>) => void) | null = null;
+    const deferred: { resolve: ((value: ReturnType<typeof createDbSnapshot>) => void) | null } = { resolve: null };
     (getDB as any)
       .mockResolvedValueOnce(createDbSnapshot())
       .mockImplementationOnce(() => new Promise((resolve) => {
-        resolveDeferredFetch = resolve;
+        deferred.resolve = resolve;
       }))
       .mockResolvedValue(createDbSnapshot());
 
@@ -195,7 +195,7 @@ describe('DailySummary 自选按钮', () => {
     fireEvent.click(screen.getByTestId('select-yesterday'));
 
     expect(screen.queryByTestId('page-loading-state')).not.toBeInTheDocument();
-    resolveDeferredFetch?.(createDbSnapshot());
+    deferred.resolve?.(createDbSnapshot());
   }, 30000);
 
   it('主滚动容器只在滚动期间显示滚动条样式', async () => {

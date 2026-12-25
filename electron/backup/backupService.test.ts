@@ -72,7 +72,7 @@ const createBaseDBData = (): DBData => ({
     {
       id: 'task-deleted',
       title: '已删除任务',
-      status: 'done',
+      status: 'completed',
       isDailyPlan: false,
       timeSpent: 10,
       createdAt: '2026-12-01T08:00:00.000Z',
@@ -139,7 +139,7 @@ const createBaseDBData = (): DBData => ({
     {
       id: 'chat-1',
       title: '复盘对话',
-      source: 'sidebar',
+      source: 'ai-assistant',
       createdAt: '2026-12-01T10:00:00.000Z',
       updatedAt: '2026-12-01T10:00:00.000Z',
       archivedAt: null,
@@ -1060,7 +1060,7 @@ describe('backupService', () => {
 
       const zipPath = path.join(rootDir, 'soft-forget-backup.zip');
       const exported = await service.exportBackupPackage({ targetPath: zipPath });
-      expect(exported.summary.memoryItems).toBe(1);
+      expect(exported.summary?.memoryItems).toBe(1);
     } finally {
       store.close();
     }
@@ -1114,7 +1114,7 @@ describe('backupService', () => {
 
       const legacyZip = path.join(legacyDir, 'legacy-v2.zip');
       const legacyExported = await legacyService.exportBackupPackage({ targetPath: legacyZip });
-      expect(legacyExported.summary.memoryItems).toBe(1);
+      expect(legacyExported.summary?.memoryItems).toBe(1);
     } finally {
       legacyDb.close();
     }
@@ -1621,9 +1621,9 @@ describe('backupService', () => {
         expect(reopened.data.focusLogs[0]?.id).toBe('99');
         expect(reopened.data.focusLogs[0]?.duration).toBe(25);
         expect(reopened.data.aiChatSessions).toHaveLength(1);
-        expect(reopened.data.aiChatSessions[0]?.title).toBe('new');
+        expect(reopened.data.aiChatSessions?.[0]?.title).toBe('new');
         expect(reopened.data.reflectionLetters).toHaveLength(1);
-        expect(reopened.data.reflectionLetters[0]?.encouragement).toBe('new');
+        expect(reopened.data.reflectionLetters?.[0]?.encouragement).toBe('new');
       } finally {
         reopened.close();
       }
@@ -1754,11 +1754,13 @@ describe('backupService', () => {
     let store: SqliteStore | null = SqliteStore.open(dbPath);
     store.data = createBaseDBData();
     await store.write();
-    let safePrefs: BackupSafeStorePrefs = { noteRoot: notesDir };
+    let safePrefs: BackupSafeStorePrefs = { aiWebSearchConfig: { enabled: false, provider: 'native' } };
 
     try {
-      const withDBLockSpy = vi.fn(async <T>(fn: () => Promise<T>) => fn());
-      const makeDeps = (extra: Partial<Parameters<typeof createBackupService>[0]> = {}) => ({
+      const withDBLockSpy = vi.fn(async (fn: () => Promise<unknown>) => fn());
+      const makeDeps = (
+        extra: Partial<Parameters<typeof createBackupService>[0]> = {},
+      ): Parameters<typeof createBackupService>[0] => ({
         getUserDataDir: () => userDataDir,
         getNotesRoot: () => notesDir,
         getAppVersion: () => '1.0.0',
@@ -1777,7 +1779,7 @@ describe('backupService', () => {
         writeSafeStorePrefs: (next: BackupSafeStorePrefs) => {
           safePrefs = next;
         },
-        withDBLock: withDBLockSpy,
+        withDBLock: <T>(task: () => Promise<T>) => withDBLockSpy(task) as Promise<T>,
         ...extra,
       });
 
@@ -1827,5 +1829,76 @@ describe('backupService', () => {
         // already closed by swap
       }
     }
+  });
+
+  it('T04-10: stores already-compressed media (.png/.mp4/.mp3) via STORED method and reserves manifest bytes within maxTotalBytes', async () => {
+    const rootDir = makeTempDir('lm-backup-t0410-');
+    const userDataDir = path.join(rootDir, 'userData');
+    const notesDir = path.join(rootDir, 'notes');
+    const mediaDir = path.join(userDataDir, 'media', 'diet');
+    fs.mkdirSync(notesDir, { recursive: true });
+    fs.mkdirSync(mediaDir, { recursive: true });
+
+    // Even highly compressible bytes with .png/.mp4/.mp3 extensions must use STORED (method=0) to avoid wasting deflate CPU
+    const fakePng = Buffer.alloc(4096, 0x41);
+    const fakeMp4 = Buffer.alloc(4096, 0x42);
+    const fakeMd = Buffer.from('# Note\n' + '重复文本行\n'.repeat(100), 'utf8');
+    fs.writeFileSync(path.join(notesDir, 'note.md'), fakeMd);
+    fs.writeFileSync(path.join(notesDir, 'clip.mp4'), fakeMp4);
+    fs.writeFileSync(path.join(mediaDir, 'meal.png'), fakePng);
+
+    const makeService = (maxTotalBytes: number) =>
+      createBackupService({
+        getUserDataDir: () => userDataDir,
+        getNotesRoot: () => notesDir,
+        getAppVersion: () => '2.3.0',
+        getSqliteDatabase: () => null,
+        getLegacySnapshot: () => createBaseDBData(),
+        normalizeSnapshot: normalizeTestSnapshot,
+        swapMainSqliteFile: async () => {},
+        replaceAllLegacySnapshot: async () => {},
+        reconcileJournalMirror: async () => {},
+        syncFtsAfterRestore: async () => {},
+        readSafeStorePrefs: () => ({}),
+        writeSafeStorePrefs: () => {},
+        zipLimits: { maxEntries: 100, maxTotalBytes },
+      });
+
+    const zipOut = path.join(rootDir, 'backup-t0410.zip');
+    await makeService(1024 * 1024).exportBackupPackage({ targetPath: zipOut });
+    const zipRaw = fs.readFileSync(zipOut);
+
+    const readCompressionMethod = (buf: Buffer, entryName: string): number => {
+      const eocdOffset = buf.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+      const cdOffset = buf.readUInt32LE(eocdOffset + 16);
+      const totalEntries = buf.readUInt16LE(eocdOffset + 10);
+      let pos = cdOffset;
+      for (let i = 0; i < totalEntries; i += 1) {
+        const method = buf.readUInt16LE(pos + 10);
+        const nameLen = buf.readUInt16LE(pos + 28);
+        const extraLen = buf.readUInt16LE(pos + 30);
+        const commentLen = buf.readUInt16LE(pos + 32);
+        const name = buf.subarray(pos + 46, pos + 46 + nameLen).toString('utf8');
+        if (name === entryName) return method;
+        pos += 46 + nameLen + extraLen + commentLen;
+      }
+      return -1;
+    };
+
+    expect(readCompressionMethod(zipRaw, 'media/diet/meal.png')).toBe(0); // STORED
+    expect(readCompressionMethod(zipRaw, 'notes/clip.mp4')).toBe(0); // STORED
+    expect(readCompressionMethod(zipRaw, 'notes/note.md')).toBe(8); // DEFLATE
+
+    // When maxTotalBytes leaves zero room for reserved manifest bytes, fail early during collection
+    const tightEntries = readZipBuffer(zipRaw);
+    let nonManifestBytes = 0;
+    for (const [name, data] of tightEntries.entries()) {
+      if (name !== 'manifest.json') nonManifestBytes += data.length;
+    }
+    const tightOut = path.join(rootDir, 'backup-tight.zip');
+    await expect(makeService(nonManifestBytes + 100).exportBackupPackage({ targetPath: tightOut })).rejects.toThrow(
+      /解压后总大小超过/,
+    );
+    expect(fs.existsSync(tightOut)).toBe(false);
   });
 });

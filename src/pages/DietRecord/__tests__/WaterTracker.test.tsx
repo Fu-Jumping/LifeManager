@@ -20,7 +20,7 @@ const {
   setDailyWaterAmountMock: vi.fn(),
   setWaterGoalMock: vi.fn(),
   softDeleteWaterIntakeMock: vi.fn(),
-  updateUserSettingsMock: vi.fn(async () => undefined),
+  updateUserSettingsMock: vi.fn<(patch: { diet: { dailyWaterGoal: number } }) => Promise<void>>(async () => undefined),
   getDBMock: vi.fn(),
 }));
 
@@ -72,7 +72,7 @@ const renderTracker = (date: string) => render(
   </App>,
 );
 
-const waitForHydrated = async (date: string) => {
+const waitForHydrated = async () => {
   await waitFor(() => {
     expect(screen.getByTestId('water-tracker')).toHaveAttribute('data-water-hydrated', 'true');
   });
@@ -121,7 +121,7 @@ describe('WaterTracker（原型水面板）', () => {
     });
 
     renderTracker(date);
-    const panel = await waitForHydrated(date);
+    const panel = await waitForHydrated();
 
     expect(panel).toHaveClass('diet-side-surface');
     expect(panel.textContent).toContain('今日饮水');
@@ -154,7 +154,7 @@ describe('WaterTracker（原型水面板）', () => {
     });
 
     renderTracker(date);
-    await waitForHydrated(date);
+    await waitForHydrated();
 
     fireEvent.click(screen.getByTestId('water-quick-200'));
     await waitFor(() => {
@@ -180,7 +180,7 @@ describe('WaterTracker（原型水面板）', () => {
     });
 
     renderTracker(date);
-    await waitForHydrated(date);
+    await waitForHydrated();
 
     // 点击第 5 杯：400 → 1000，经原子 setDailyWaterAmount 一次落库
     setDailyWaterAmountMock.mockResolvedValueOnce({
@@ -226,7 +226,7 @@ describe('WaterTracker（原型水面板）', () => {
     }));
 
     renderTracker(date);
-    await waitForHydrated(date);
+    await waitForHydrated();
 
     const scroll = screen.getByTestId('water-intake-scroll');
     expect(scroll).toHaveClass('transient-scrollbars');
@@ -266,7 +266,7 @@ describe('WaterTracker（原型水面板）', () => {
     });
 
     renderTracker(date);
-    await waitForHydrated(date);
+    await waitForHydrated();
 
     fireEvent.click(screen.getByTestId('water-goal-cycle'));
     await waitFor(() => {
@@ -297,7 +297,7 @@ describe('WaterTracker（原型水面板）', () => {
     });
 
     renderTracker(date);
-    await waitForHydrated(date);
+    await waitForHydrated();
 
     fireEvent.click(screen.getByTestId('water-goal-settings'));
 
@@ -325,7 +325,7 @@ describe('WaterTracker（原型水面板）', () => {
     });
 
     renderTracker(date);
-    await waitForHydrated(date);
+    await waitForHydrated();
 
     // 原型 32216-32221：水面板内条件渲染当日感受分布（其他日期不计入；dateFor(8) 非今天 → 「当日」）
     const digest = screen.getByTestId('diet-digest');
@@ -345,7 +345,7 @@ describe('WaterTracker（原型水面板）', () => {
     });
 
     renderTracker(date);
-    await waitForHydrated(date);
+    await waitForHydrated();
 
     expect(screen.queryByTestId('diet-digest')).not.toBeInTheDocument();
   });
@@ -358,7 +358,7 @@ describe('WaterTracker（原型水面板）', () => {
     });
 
     renderTracker(date);
-    const panel = await waitForHydrated(date);
+    const panel = await waitForHydrated();
 
     expect(panel).toHaveAttribute('data-water-percent-raw', '200');
     // 达标徽标按原型显示「已达标」；真实百分比保留在提示文案与面板数据属性里（既有合同）
@@ -404,7 +404,7 @@ describe('WaterTracker（原型水面板）', () => {
     });
 
     const { rerender } = renderTracker(date);
-    const panel = await waitForHydrated(date);
+    const panel = await waitForHydrated();
 
     // 4000 mL = 20 杯，保留 12 / 20 杯
     expect(panel.querySelectorAll('.water-cup')).toHaveLength(20);
@@ -424,7 +424,7 @@ describe('WaterTracker（原型水面板）', () => {
         </HealthToastProvider>
       </App>,
     );
-    const clampedPanel = await waitForHydrated(clampedHighDate);
+    const clampedPanel = await waitForHydrated();
     expect(clampedPanel.querySelectorAll('.water-cup')).toHaveLength(25);
     expect(clampedPanel.textContent).toContain('12 / 25 杯');
     expect(clampedPanel.textContent).toContain('/ 5000 mL');
@@ -442,7 +442,7 @@ describe('WaterTracker（原型水面板）', () => {
         </HealthToastProvider>
       </App>,
     );
-    const badPanel = await waitForHydrated(badGoalDate);
+    const badPanel = await waitForHydrated();
     expect(badPanel.textContent).toContain('/ 2000 mL');
   });
 
@@ -454,7 +454,7 @@ describe('WaterTracker（原型水面板）', () => {
     });
 
     renderTracker(date);
-    const panel = await waitForHydrated(date);
+    const panel = await waitForHydrated();
     expect(panel.textContent).toContain('/ 2000 mL');
 
     getDBMock.mockResolvedValue({
@@ -505,7 +505,7 @@ describe('WaterTracker（原型水面板）', () => {
       settings: { diet: { dailyWaterGoal: 2000 } },
       waterRecords: [waterRecord(dateB, { amount: 800, intakes: [intake({ intakeId: 'b1', amount: 800 })] })],
     });
-    await waitForHydrated(dateB);
+    await waitForHydrated();
     expect(screen.getByTestId('water-tracker').textContent).toContain('800');
 
     // 较旧的 dateA 延迟返回，不能覆盖 dateB
@@ -558,7 +558,7 @@ describe('WaterTracker（原型水面板）', () => {
         </HealthToastProvider>
       </App>,
     );
-    await waitForHydrated(dateC);
+    await waitForHydrated();
 
     fireEvent.click(screen.getByTestId('water-quick-200'));
     fireEvent.click(screen.getByTestId('water-quick-200'));
@@ -598,7 +598,7 @@ describe('WaterTracker（原型水面板）', () => {
     });
 
     const { rerender } = renderTracker('2026-05-09');
-    const todayPanel = await waitForHydrated('2026-05-09');
+    const todayPanel = await waitForHydrated();
     expect(todayPanel.textContent).toContain('今日饮水');
     expect(screen.getByText('今日饮水记录')).toBeInTheDocument();
     expect(screen.getByText('今天还没有记录饮水，先喝第一口吧。')).toBeInTheDocument();
@@ -610,7 +610,7 @@ describe('WaterTracker（原型水面板）', () => {
         </HealthToastProvider>
       </App>,
     );
-    const historyPanel = await waitForHydrated('2026-05-08');
+    const historyPanel = await waitForHydrated();
     expect(historyPanel.textContent).toContain('当日饮水');
     expect(screen.getByText('当日饮水记录')).toBeInTheDocument();
     expect(screen.getByText('当天还没有记录饮水，先喝第一口吧。')).toBeInTheDocument();
@@ -628,7 +628,7 @@ describe('WaterTracker（原型水面板）', () => {
     });
 
     renderTracker(date);
-    await waitForHydrated(date);
+    await waitForHydrated();
 
     const progress = screen.getByRole('progressbar', { name: '饮水进度' });
     expect(progress).toHaveAttribute('aria-valuemin', '0');
@@ -700,7 +700,7 @@ describe('WaterTracker（原型水面板）', () => {
     });
 
     const { rerender } = renderTracker(dateA);
-    await waitForHydrated(dateA);
+    await waitForHydrated();
     expect(screen.getByTestId('water-tracker').textContent).toContain('400');
 
     let resolveDateB: (value: unknown) => void = () => {};
@@ -772,7 +772,7 @@ describe('WaterTracker（原型水面板）', () => {
 
     resolveDateB(dbStateB);
 
-    await waitForHydrated(dateB);
+    await waitForHydrated();
     expect(panel).toHaveAttribute('aria-busy', 'false');
     expect(panel.textContent).toContain('1400');
     expect(panel.textContent).toContain('/ 3000 mL');
@@ -810,7 +810,7 @@ describe('WaterTracker（原型水面板）', () => {
     });
 
     const { rerender } = renderTracker(dateA);
-    await waitForHydrated(dateA);
+    await waitForHydrated();
 
     let resolveEmptyDate: (value: unknown) => void = () => {};
     getDBMock.mockImplementationOnce(() => new Promise((resolve) => {
@@ -846,7 +846,7 @@ describe('WaterTracker（原型水面板）', () => {
     });
 
     resolveEmptyDate(emptyDateDb);
-    await waitForHydrated(dateEmpty);
+    await waitForHydrated();
 
     expect(screen.getByTestId('water-tracker').textContent).toContain('/ 3000 mL');
     expect(screen.getByTestId('water-quick-200')).toBeEnabled();
@@ -874,7 +874,7 @@ describe('WaterTracker（原型水面板）', () => {
     });
 
     const { rerender } = renderTracker(dateD);
-    await waitForHydrated(dateD);
+    await waitForHydrated();
 
     let resolveRefresh: (value: unknown) => void = () => {};
     getDBMock.mockImplementationOnce(() => new Promise((resolve) => {
@@ -895,7 +895,7 @@ describe('WaterTracker（原型水面板）', () => {
       waterRecords: [waterRecord(dateD, { amount: 1400, goal: 3000 })],
     });
 
-    await waitForHydrated(dateD);
+    await waitForHydrated();
     expect(screen.getByTestId('water-tracker').textContent).toContain('1400');
     expect(screen.getByTestId('water-tracker').textContent).toContain('/ 3000 mL');
 
@@ -922,7 +922,7 @@ describe('WaterTracker（原型水面板）', () => {
       });
 
       fireEvent.click(screen.getByTestId('water-load-retry'));
-      await waitForHydrated(dateE);
+      await waitForHydrated();
       expect(screen.getByTestId('water-tracker').textContent).toContain('600');
       expect(screen.getByTestId('water-tracker').textContent).toContain('/ 2500 mL');
       expect(screen.getByTestId('water-quick-200')).toBeEnabled();
@@ -958,7 +958,7 @@ describe('WaterTracker（原型水面板）', () => {
       waterRecords: [waterRecord(fastDate, { amount: 600, goal: 2500, intakes: [intake({ intakeId: 'fast-1', amount: 600 })] })],
     };
     resolveFast(fastDb);
-    await waitForHydrated(fastDate);
+    await waitForHydrated();
 
     // 较早日期延迟返回不能覆盖新日期，也不能篡改后续点击目标
     resolveSlow({
@@ -999,7 +999,7 @@ describe('WaterTracker（原型水面板）', () => {
     });
 
     renderTracker(date);
-    await waitForHydrated(date);
+    await waitForHydrated();
 
     fireEvent.click(screen.getByTestId('water-goal-settings'));
     const modal = await screen.findByTestId('water-goal-paper-modal');
@@ -1033,7 +1033,7 @@ describe('WaterTracker（原型水面板）', () => {
         </HealthToastProvider>
       </App>,
     );
-    const panel = await waitForHydrated(targetDate);
+    const panel = await waitForHydrated();
     expect(panel.textContent).toContain('当日饮水');
 
     rerender(

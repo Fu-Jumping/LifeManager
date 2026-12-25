@@ -1,5 +1,4 @@
-import React from 'react';
-import { Upload } from 'antd';
+import React, { useRef } from 'react';
 import type { UploadProps } from 'antd';
 import { normalizeExportDir } from '../../utils/exportPath';
 import type { AppSettings } from '../../types';
@@ -45,6 +44,7 @@ const UserOptionsDataTab: React.FC<UserOptionsDataTabProps> = ({
   onImport,
   onClearData,
 }) => {
+  const importInputRef = useRef<HTMLInputElement | null>(null);
   const normalizedExportPath = normalizeExportDir(settings.general.exportPath);
   const overviewText = dataCounts
     ? `任务 ${dataCounts.tasks} 项 · 习惯 ${dataCounts.habits} 项 · 日记 ${dataCounts.journals} 篇 · 专注 ${dataCounts.focusLogs} 条`
@@ -157,11 +157,40 @@ const UserOptionsDataTab: React.FC<UserOptionsDataTabProps> = ({
               选择备份文件
             </DSButton>
           ) : (
-            <Upload beforeUpload={onImport} showUploadList={false} accept=".json" disabled={backupBusy}>
-              <DSButton intent="solid" mode="outlined" icon="upload" disabled={backupBusy}>
+            <>
+              <input
+                ref={importInputRef}
+                type="file"
+                accept=".json"
+                disabled={backupBusy}
+                aria-hidden="true"
+                tabIndex={-1}
+                style={{ display: 'none' }}
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  event.target.value = '';
+                  if (!file || !onImport || backupBusy) return;
+                  const rcFile = file as Parameters<NonNullable<UploadProps['beforeUpload']>>[0];
+                  if (!rcFile.uid) {
+                    try {
+                      rcFile.uid = `import-${Date.now()}`;
+                    } catch {
+                      // Ignore if File instance is non-extensible in test mocks
+                    }
+                  }
+                  void onImport(rcFile, [rcFile]);
+                }}
+              />
+              <DSButton
+                intent="solid"
+                mode="outlined"
+                icon="upload"
+                disabled={backupBusy}
+                onClick={() => importInputRef.current?.click()}
+              >
                 选择文件
               </DSButton>
-            </Upload>
+            </>
           )}
         />
       </SettingsGroup>

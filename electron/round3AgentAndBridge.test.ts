@@ -95,7 +95,10 @@ describe('Round 3 Slice B — AI privacy, undo, bridge auth, MCP SSE & XML filte
       writeHead: () => res,
       setHeader: () => {},
       write: (chunk: string | Buffer) => { body += String(chunk); return true; },
-      end: (chunk?: string | Buffer) => { if (chunk) body += String(chunk); res.writableEnded = true; },
+      end: (chunk?: string | Buffer) => {
+        if (chunk) body += String(chunk);
+        (res as unknown as { writableEnded: boolean }).writableEnded = true;
+      },
     }) as unknown as ServerResponse;
 
     const handlePromise = mcp.handleHttpRequest(req, res, {
@@ -192,7 +195,7 @@ describe('Round 3 Slice B — AI privacy, undo, bridge auth, MCP SSE & XML filte
     }
 
     // R-10: sleep.batch_upsert rejects duplicate dates
-    const dupSleep = byName('sleep.batch_upsert').validateArgs({
+    const dupSleep = byName('sleep.batch_upsert').validateArgs!({
       records: [
         { date: '2026-04-01', bedTime: '23:00', wakeTime: '07:00' },
         { date: '2026-04-01', bedTime: '23:30', wakeTime: '07:30' },
@@ -236,7 +239,7 @@ describe('Round 3 Slice B — AI privacy, undo, bridge auth, MCP SSE & XML filte
       const memTools = createMemoryTools({
         memoryRepo: repo,
         getSnapshot: () => store.data,
-        isBarnumStatement: () => ({ matched: false }),
+        isBarnumStatement: () => false,
       });
       const forgetTool = memTools.find((t) => t.definition.name === 'memory.forget')!;
       const forgetRes = await forgetTool.execute(

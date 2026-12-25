@@ -20,12 +20,12 @@ const { saveSemesterConfigMock, setCurrentSemesterMock, softDeleteSemesterMock }
     },
     semesters: [],
   })),
-  setCurrentSemesterMock: vi.fn(async (semesterId: string) => ({
+  setCurrentSemesterMock: vi.fn<(semesterId: string) => Promise<{ changed: boolean; semester: Record<string, unknown>; semesters: Array<Record<string, unknown>> }>>(async (semesterId: string) => ({
     changed: true,
     semester: { id: semesterId, isCurrent: true },
     semesters: [],
   })),
-  softDeleteSemesterMock: vi.fn(async (semesterId: string) => ({
+  softDeleteSemesterMock: vi.fn<(semesterId: string) => Promise<{ changed: boolean; semester: Record<string, unknown>; semesters: Array<Record<string, unknown>> }>>(async (semesterId: string) => ({
     changed: true,
     semester: { id: semesterId, deletedAt: '2026-04-16T08:00:00.000Z' },
     semesters: [],

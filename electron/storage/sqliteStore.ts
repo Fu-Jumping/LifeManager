@@ -15,6 +15,7 @@
  * - 驱动（better-sqlite3）的全部调用隔离在本文件内；本文件不 import lowdb
  *   （lowdb 引用继续只收敛在 electron/db.ts）。
  */
+import crypto from 'node:crypto';
 import Database from 'better-sqlite3';
 import type { DBData } from '../../src/types';
 import { ARRAY_COLLECTIONS, ensureSchema, type ArrayCollection } from './schema';
@@ -25,6 +26,9 @@ import {
   encodeEntityRows,
   encodeJournals,
   encodeSettings,
+  type EntityRow,
+  type JournalRow,
+  type SettingsKvRow,
 } from './collectionCodec';
 
 /**
@@ -77,7 +81,7 @@ const createStatements = (db: Database.Database): StoreStatements => {
         db,
         collection,
         ['ext_id', 'date', 'status', 'type', 'payload'],
-        `SELECT seq, payload FROM ${quoteTable(collection)} ORDER BY seq`,
+        `SELECT seq, ext_id, date, status, type, payload FROM ${quoteTable(collection)} ORDER BY seq`,
       ),
     );
   }
@@ -113,6 +117,10 @@ const getEntityStatements = (
 
 interface EntityPayloadRow {
   seq: number;
+  ext_id: string | null;
+  date: string | null;
+  status: string | null;
+  type: string | null;
   payload: string;
 }
 
@@ -121,28 +129,72 @@ interface JournalPayloadRow {
   payload: string;
 }
 
-interface SettingsKvRow {
-  key: string;
-  value: string;
-}
+const updateHashField = (hash: crypto.Hash, value: string | null | undefined): void => {
+  if (value === null || value === undefined) {
+    hash.update('\0N\0');
+  } else {
+    hash.update(`\0S${value.length}:${value}`);
+  }
+};
+
+const hashEntityRows = (rows: readonly EntityRow[]): string => {
+  const hash = crypto.createHash('sha256');
+  for (const row of rows) {
+    updateHashField(hash, row.ext_id);
+    updateHashField(hash, row.date);
+    updateHashField(hash, row.status);
+    updateHashField(hash, row.type);
+    updateHashField(hash, row.payload);
+  }
+  return hash.digest('hex');
+};
+
+const hashJournalRows = (rows: readonly JournalRow[]): string => {
+  const sorted = [...rows].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  const hash = crypto.createHash('sha256');
+  for (const row of sorted) {
+    updateHashField(hash, row.date);
+    updateHashField(hash, row.payload);
+  }
+  return hash.digest('hex');
+};
+
+const hashSettingsRows = (rows: readonly SettingsKvRow[]): string => {
+  const sorted = [...rows].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+  const hash = crypto.createHash('sha256');
+  for (const row of sorted) {
+    updateHashField(hash, row.key);
+    updateHashField(hash, row.value);
+  }
+  return hash.digest('hex');
+};
 
 /** 打开库后从磁盘全量加载 26 键 DBData 快照（空集合为空数组、journals 为 {}、settings 可为 undefined）。 */
-const loadSnapshot = (statements: StoreStatements): DBData => {
+const loadSnapshot = (
+  statements: StoreStatements,
+): { data: DBData; tableHashes: Map<string, string> } => {
   const snapshot: Record<string, unknown> = {};
+  const tableHashes = new Map<string, string>();
 
   for (const collection of ARRAY_COLLECTIONS) {
     const rows = getEntityStatements(statements, collection).selectAll.all() as EntityPayloadRow[];
+    tableHashes.set(collection, hashEntityRows(rows));
     snapshot[collection] = decodeEntityRows(rows);
   }
 
   const journalRows = statements.journals.selectAll.all() as unknown as JournalPayloadRow[];
+  tableHashes.set('journals', hashJournalRows(journalRows));
   snapshot.journals = decodeJournals(journalRows);
 
   const settingRows = statements.settingsKv.selectAll.all() as unknown as SettingsKvRow[];
+  tableHashes.set('settings_kv', hashSettingsRows(settingRows));
   snapshot.settings = decodeSettings(settingRows);
 
   // 存储边界处的受控断言：快照逐键写入时已保证 26 键形状（数组集合空缺补空数组）
-  return snapshot as unknown as DBData;
+  return {
+    data: snapshot as unknown as DBData,
+    tableHashes,
+  };
 };
 
 export class SqliteStore implements StoreHandle {
@@ -153,10 +205,14 @@ export class SqliteStore implements StoreHandle {
 
   private readonly statements: StoreStatements;
 
+  private tableHashes: Map<string, string>;
+
   private constructor(db: Database.Database, statements: StoreStatements) {
     this.db = db;
     this.statements = statements;
-    this.data = loadSnapshot(statements);
+    const loaded = loadSnapshot(statements);
+    this.data = loaded.data;
+    this.tableHashes = loaded.tableHashes;
   }
 
   /**
@@ -181,36 +237,67 @@ export class SqliteStore implements StoreHandle {
   }
 
   /**
-   * 全量落库：单同步事务内重写全部集合（DELETE + 批量 INSERT）。
-   * 任一记录不可序列化（如循环引用）时事务整体回滚、库内容不变，错误以 rejected promise 抛出。
+   * 脏表级原子落库：仅对序列化摘要发生变更的集合在单同步事务内执行 DELETE + 批量 INSERT，
+   * 未变动集合零 SQL 写入；任一记录不可序列化（如循环引用）时事务不落盘、库内容与缓存摘要均不变。
    */
   async write(): Promise<void> {
-    const persist = this.db.transaction(() => {
-      for (const collection of ARRAY_COLLECTIONS) {
-        const tableStatements = getEntityStatements(this.statements, collection);
-        const records = this.data[collection];
-        const rows = encodeEntityRows(collection, Array.isArray(records) ? records : []);
+    if (!this.db.open) {
+      throw new Error('SqliteStore is closed');
+    }
 
+    const nextHashes = new Map<string, string>();
+    const dirtyEntities: Array<{ collection: ArrayCollection; rows: EntityRow[] }> = [];
+
+    for (const collection of ARRAY_COLLECTIONS) {
+      const records = this.data[collection];
+      const rows = encodeEntityRows(collection, Array.isArray(records) ? records : []);
+      const nextHash = hashEntityRows(rows);
+      nextHashes.set(collection, nextHash);
+      if (nextHash !== this.tableHashes.get(collection)) {
+        dirtyEntities.push({ collection, rows });
+      }
+    }
+
+    const journalRows = encodeJournals(this.data.journals);
+    const nextJournalsHash = hashJournalRows(journalRows);
+    nextHashes.set('journals', nextJournalsHash);
+    const journalsDirty = nextJournalsHash !== this.tableHashes.get('journals');
+
+    const settingRows = encodeSettings(this.data.settings);
+    const nextSettingsHash = hashSettingsRows(settingRows);
+    nextHashes.set('settings_kv', nextSettingsHash);
+    const settingsDirty = nextSettingsHash !== this.tableHashes.get('settings_kv');
+
+    if (dirtyEntities.length === 0 && !journalsDirty && !settingsDirty) {
+      return;
+    }
+
+    const persist = this.db.transaction(() => {
+      for (const { collection, rows } of dirtyEntities) {
+        const tableStatements = getEntityStatements(this.statements, collection);
         tableStatements.deleteAll.run();
         for (const row of rows) {
           tableStatements.insert.run(row.ext_id, row.date, row.status, row.type, row.payload);
         }
       }
 
-      const journalRows = encodeJournals(this.data.journals);
-      this.statements.journals.deleteAll.run();
-      for (const row of journalRows) {
-        this.statements.journals.insert.run(row.date, row.payload);
+      if (journalsDirty) {
+        this.statements.journals.deleteAll.run();
+        for (const row of journalRows) {
+          this.statements.journals.insert.run(row.date, row.payload);
+        }
       }
 
-      const settingRows = encodeSettings(this.data.settings);
-      this.statements.settingsKv.deleteAll.run();
-      for (const row of settingRows) {
-        this.statements.settingsKv.insert.run(row.key, row.value);
+      if (settingsDirty) {
+        this.statements.settingsKv.deleteAll.run();
+        for (const row of settingRows) {
+          this.statements.settingsKv.insert.run(row.key, row.value);
+        }
       }
     });
 
     persist();
+    this.tableHashes = nextHashes;
   }
 
   /** 获取底层数据库连接，供 v2 扩展仓库共用同库事务；若已关闭则抛错。 */

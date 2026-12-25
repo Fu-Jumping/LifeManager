@@ -149,11 +149,14 @@ describe('JournalLibraryWorkspace', () => {
   beforeEach(() => {
     const fixed = new RealDate(2026, 2, 18, 12, 0, 0);
     class MockDate extends RealDate {
-      constructor(...args: ConstructorParameters<typeof Date>) {
+      constructor(...args: unknown[]) {
         if (args.length === 0) {
-          return fixed;
+          super(fixed.getTime());
+        } else if (args.length === 1) {
+          super(args[0] as string | number | Date);
+        } else {
+          super(...(args as [number, number, number?, number?, number?, number?, number?]));
         }
-        return new RealDate(...args);
       }
 
       static now() {
@@ -795,9 +798,14 @@ describe('JournalLibraryWorkspace', () => {
     // 凌晨 02:00，dayStartHour = 4 => 逻辑今天应为 2026-03-17
     const earlyMorning = new RealDate(2026, 2, 18, 2, 0, 0);
     class EarlyDate extends RealDate {
-      constructor(...args: ConstructorParameters<typeof Date>) {
-        if (args.length === 0) return earlyMorning;
-        return new RealDate(...args);
+      constructor(...args: unknown[]) {
+        if (args.length === 0) {
+          super(earlyMorning.getTime());
+        } else if (args.length === 1) {
+          super(args[0] as string | number | Date);
+        } else {
+          super(...(args as [number, number, number?, number?, number?, number?, number?]));
+        }
       }
       static now() {
         return earlyMorning.getTime();
@@ -1116,7 +1124,7 @@ describe('JournalLibraryWorkspace', () => {
     renderWorkspace();
     await screen.findByRole('button', { name: /打开今日日记/ });
 
-    readSettingsSpy.mockResolvedValue(mergeSettings({ dayStartHour: 6 }));
+    readSettingsSpy.mockResolvedValue(mergeSettings({ schedule: { dayStartHour: 6 } }));
     await act(async () => {
       window.dispatchEvent(new CustomEvent(DB_UPDATED_EVENT, { detail: { table: 'settings' } }));
       await Promise.resolve();

@@ -90,7 +90,7 @@ describe('round3 Slice E: shortcuts, IME, nested PaperModal & a11y', () => {
       render(
         <ModelSelect
           model="gpt-4o"
-          options={[{ id: 'gpt-4o', label: 'GPT-4o', providerId: 'openai', providerLabel: 'OpenAI' }]}
+          options={[{ id: 'gpt-4o', label: 'GPT-4o', isCurrent: true }]}
           loading={false}
           error={null}
           notConfigured={false}

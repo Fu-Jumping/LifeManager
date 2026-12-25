@@ -22,10 +22,10 @@ const buildMinimalDb = (): DBData => ({
   habits: [],
   habitRecords: [],
   focusLogs: [],
-  journals: [],
+  journals: {},
   sleepRecords: [],
-  dietLogs: [],
-  waterIntakes: [],
+  dietRecords: [],
+  waterRecords: [],
   courses: [],
   courseExceptions: [],
   semesters: [],
@@ -36,18 +36,25 @@ const buildMinimalDb = (): DBData => ({
     schedule: { startOfWeek: 1, startHour: 8, endHour: 22, timeFormat: '24h', dayStartHour: 0 },
     focus: { defaultDuration: 25, breakDuration: 5, longBreakDuration: 15, sessionsBeforeLongBreak: 4, autoStartBreak: false, autoStartFocus: false, whiteNoiseEnabled: false, whiteNoiseType: 'rain', whiteNoiseVolume: 0.5, completionSoundEnabled: true, completionSoundVolume: 0.8 },
     notifications: { enabled: true, focusEnd: true, taskReminder: true, habitReminder: true, waterReminder: false, waterInterval: 60 },
-  } as DBData['settings'],
-  diaryNotes: [],
-  diaryTags: [],
+  } as unknown as DBData['settings'],
 });
 
 describe('Round 4 Slice C — Calendar & Countdown Integrity', () => {
   it('C-05: isCourseVisibleInSemester hides courses belonging to soft-deleted semesters', () => {
     const activeSem = { id: 's-1', name: '当前学期', startDate: '2026-09-07', totalWeeks: 20, isCurrent: true, createdAt: '', updatedAt: '' };
     const deletedSem = { id: 's-old', name: '旧学期', startDate: '2026-02-23', totalWeeks: 16, isCurrent: false, deletedAt: '2026-08-01T00:00:00.000Z', createdAt: '', updatedAt: '' };
-    expect(isCourseVisibleInSemester({ semesterId: 's-1' }, activeSem, [activeSem, deletedSem])).toBe(true);
-    expect(isCourseVisibleInSemester({ semesterId: 's-old' }, activeSem, [activeSem, deletedSem])).toBe(false);
-    expect(isCourseVisibleInSemester({ semesterId: 's-old' }, undefined, [deletedSem])).toBe(false);
+    const makeCourse = (semesterId: string) => ({
+      id: `course-${semesterId}`,
+      name: '课程',
+      color: '#1677ff',
+      schedule: [],
+      semesterId,
+      createdAt: '',
+      updatedAt: '',
+    });
+    expect(isCourseVisibleInSemester(makeCourse('s-1'), activeSem, [activeSem, deletedSem])).toBe(true);
+    expect(isCourseVisibleInSemester(makeCourse('s-old'), activeSem, [activeSem, deletedSem])).toBe(false);
+    expect(isCourseVisibleInSemester(makeCourse('s-old'), undefined, [deletedSem])).toBe(false);
   });
 
   it('C-06: getSemesterWeek delegates to resolveSemesterWeekNumber and summary hides non-positive week numbers', () => {

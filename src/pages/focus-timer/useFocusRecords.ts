@@ -158,9 +158,13 @@ export const useFocusRecords = (dayStartHourOverride?: number): UseFocusRecordsR
         setFocusLogs(value as FocusLog[]);
         return;
       }
-      if (key === 'settings' && value && typeof value === 'object') {
+      if (key === 'settings') {
         settingsSeqRef.current += 1;
-        setDayStartHour((value as AppSettings).schedule?.dayStartHour ?? 0);
+        setDayStartHour(
+          value && typeof value === 'object'
+            ? ((value as AppSettings).schedule?.dayStartHour ?? 0)
+            : 0,
+        );
         return;
       }
       if (!key || key === 'all' || key === 'focusLogs') {
@@ -174,13 +178,9 @@ export const useFocusRecords = (dayStartHourOverride?: number): UseFocusRecordsR
     };
 
     window.addEventListener(DB_UPDATED_EVENT, handler);
-    const unsubscribeIpc = window.electronAPI?.dbSubscribeUpdated?.((payload) => {
-      applyFocusLogsUpdate(payload?.key, payload?.value);
-    });
 
     return () => {
       window.removeEventListener(DB_UPDATED_EVENT, handler);
-      unsubscribeIpc?.();
     };
   }, [refreshFocusRecords]);
 

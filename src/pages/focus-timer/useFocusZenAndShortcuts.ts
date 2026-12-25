@@ -187,7 +187,7 @@ export const useFocusZenAndShortcuts = (
     if (next !== current.railWake) {
       setRailWake(next);
     }
-  }, []);
+  }, [railEl, shellEl]);
 
   const handleShellPointerLeave = React.useCallback(() => {
     if (!stateRef.current.railWake) return;
@@ -279,6 +279,7 @@ export const useFocusZenAndShortcuts = (
     onToggleImmersive,
     onToggleMute,
     onToggleRun,
+    shellEl,
     syncCollapse,
   ]);
 

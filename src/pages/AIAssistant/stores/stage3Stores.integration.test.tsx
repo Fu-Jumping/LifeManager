@@ -104,7 +104,7 @@ describe('Stage 3 — 3-Store Unidirectional Architecture Integration', () => {
   });
 
   afterEach(() => {
-    delete (window as typeof window & { electronAPI?: unknown }).electronAPI;
+    delete (window as unknown as { electronAPI?: unknown }).electronAPI;
   });
 
   it('streams live deltas during approval resume, enforces single chatBusy mutex, and cancels resume via aiCancelRun', async () => {
@@ -192,14 +192,14 @@ describe('Stage 3 — 3-Store Unidirectional Architecture Integration', () => {
       }),
       aiAgentRun: aiAgentRunMock,
       aiAgentResume: aiAgentResumeMock,
-      aiAgentReject: vi.fn(async () => ({ ok: true, runId: 'r', status: 'rejected', message: 'ok' })),
+      aiAgentReject: vi.fn(async () => ({ ok: true, runId: 'r', status: 'rejected' as const, message: 'ok' })),
       aiAgentListPending: vi.fn(async () => [...pendingRunsStore]),
       aiCancelRun: aiCancelRunMock,
       aiStreamSubscribe: vi.fn((runId: string, cb: (event: AIChatStreamEvent) => void) => {
         subscribers.set(runId, cb);
         return () => subscribers.delete(runId);
       }),
-    };
+    } as unknown as Window['electronAPI'];
 
     renderPage();
     const textbox = await screen.findByRole('textbox', { name: 'AI 输入' });
@@ -321,10 +321,10 @@ describe('Stage 3 — 3-Store Unidirectional Architecture Integration', () => {
       }),
       aiAgentRun: aiAgentRunMock,
       aiAgentResume: aiAgentResumeMock,
-      aiAgentReject: vi.fn(async () => ({ ok: true, runId: 'r', status: 'rejected', message: 'ok' })),
+      aiAgentReject: vi.fn(async () => ({ ok: true, runId: 'r', status: 'rejected' as const, message: 'ok' })),
       aiAgentListPending: vi.fn(async () => [...pendingRunsStore]),
       aiStreamSubscribe: vi.fn(() => () => undefined),
-    };
+    } as unknown as Window['electronAPI'];
 
     renderPage();
     const textbox = await screen.findByRole('textbox', { name: 'AI 输入' });
@@ -414,7 +414,7 @@ describe('Stage 3 — 3-Store Unidirectional Architecture Integration', () => {
         return { ok: true, message: '已撤销' };
       }),
       aiStreamSubscribe: vi.fn(() => () => undefined),
-    };
+    } as unknown as Window['electronAPI'];
 
     renderPage();
     const textbox = await screen.findByRole('textbox', { name: 'AI 输入' });
@@ -457,7 +457,7 @@ describe('Stage 3 — 3-Store Unidirectional Architecture Integration', () => {
     const aiAgentRejectMock = vi.fn(async (input: { runId: string }) => ({
       ok: true,
       runId: input.runId,
-      status: 'rejected',
+      status: 'rejected' as const,
       message: 'ok',
     }));
 
@@ -505,7 +505,7 @@ describe('Stage 3 — 3-Store Unidirectional Architecture Integration', () => {
       aiAgentReject: aiAgentRejectMock,
       aiAgentListPending: vi.fn(async () => []),
       aiStreamSubscribe: vi.fn(() => () => undefined),
-    };
+    } as unknown as Window['electronAPI'];
 
     renderPage();
     // 1. 正常模式写下未发送草稿并落盘

@@ -116,13 +116,13 @@ describe('Round 4 Slice D — Focus Runtime, Floating Window, Notifications & Co
   it('F-10/F-13/F-15: allows setIdlePreview from completed, resets break idle duration to focus seconds, and emits one-shot onPhaseChanged', async () => {
     let wall = 1_700_000_000_000;
     let mono = 0;
-    let tickFn: (() => void) | null = null;
+    const tickHolder: { fn: (() => void) | null } = { fn: null };
     const onPhaseChanged = vi.fn();
     const runtime = createFocusSessionRuntime({
       now: () => wall,
       monotonicNow: () => mono,
       setInterval: ((fn: () => void) => {
-        tickFn = fn;
+        tickHolder.fn = fn;
         return 1 as unknown as ReturnType<typeof setInterval>;
       }) as typeof setInterval,
       clearInterval: vi.fn() as unknown as typeof clearInterval,
@@ -140,7 +140,7 @@ describe('Round 4 Slice D — Focus Runtime, Floating Window, Notifications & Co
     });
     wall += 1500_000;
     mono += 1500_000;
-    tickFn?.();
+    tickHolder.fn?.();
     await new Promise<void>((resolve) => setImmediate(resolve));
     expect(onPhaseChanged).toHaveBeenCalledTimes(1);
     expect(runtime.getSnapshot().cycle?.phase).toBe('shortBreak');

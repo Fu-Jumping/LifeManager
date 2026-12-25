@@ -3,7 +3,6 @@ import { App } from 'antd';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import dayjs from 'dayjs';
 import type { DietFavorite, DietRecord } from '../../../types';
 import { DB_UPDATED_EVENT } from '../../../services/db';
 import DietQuickEntryCard from './DietQuickEntryCard';
@@ -29,8 +28,8 @@ const {
   })),
   softDeleteDietFavoriteMock: vi.fn(async () => ({ changed: true })),
   markDietFavoriteUsedMock: vi.fn(async () => ({ changed: true })),
-  authorizedMediaUrlMock: vi.fn(() => undefined),
-  getDBMock: vi.fn(async () => ({ dietFavorites: [] })),
+  authorizedMediaUrlMock: vi.fn<(src?: string | null) => string | undefined>(() => undefined),
+  getDBMock: vi.fn<() => Promise<{ dietFavorites: DietFavorite[] }>>(async () => ({ dietFavorites: [] })),
 }));
 
 vi.mock('../../../commands/wellness', async (importOriginal) => {
@@ -425,7 +424,7 @@ describe('DietQuickEntryCard（原型 composer 录入条）', () => {
       const fillRectMock = vi.fn();
       const clearRectMock = vi.fn();
       const toDataUrlMock = vi.fn(() => 'data:image/jpeg;base64,compressedJpegPayload');
-      const createElementSpy = vi.spyOn(document, 'createElement').mockImplementation((tagName: string) => {
+      const createElementSpy = vi.spyOn(document, 'createElement').mockImplementation(((tagName: string) => {
         const el = originalCreateElement(tagName);
         if (tagName.toLowerCase() === 'input') {
           fileInput = el as HTMLInputElement;
@@ -441,7 +440,7 @@ describe('DietQuickEntryCard（原型 composer 录入条）', () => {
           vi.spyOn(canvas, 'toDataURL').mockImplementation(toDataUrlMock);
         }
         return el;
-      });
+      }) as unknown as typeof document.createElement);
 
       const origCreateImageBitmap = globalThis.createImageBitmap;
       const bitmapCloseMock = vi.fn();
@@ -982,5 +981,53 @@ describe('DietQuickEntryCard（原型 composer 录入条）', () => {
         expect.any(String),
       );
     });
+  });
+
+  it('T11-16: auto-collapses icon picker when switching editingRecord', async () => {
+    const recordA: DietRecord = {
+      id: 'diet-switch-a',
+      date: '2026-03-01',
+      time: '08:00',
+      type: 'breakfast',
+      name: '早餐A',
+      icons: ['FaBreadSlice'],
+      tags: [],
+      createdAt: '2026-03-01T00:00:00.000Z',
+      updatedAt: '2026-03-01T00:00:00.000Z',
+      deletedAt: null,
+    };
+    const recordB: DietRecord = {
+      id: 'diet-switch-b',
+      date: '2026-03-01',
+      time: '12:00',
+      type: 'lunch',
+      name: '午餐B',
+      icons: ['FaBowlRice'],
+      tags: [],
+      createdAt: '2026-03-01T00:00:00.000Z',
+      updatedAt: '2026-03-01T00:00:00.000Z',
+      deletedAt: null,
+    };
+
+    const { rerender } = renderCard({ editingRecord: recordA });
+    await screen.findByDisplayValue('早餐A');
+
+    // 在编辑 A 时展开餐盘图标选择器
+    fireEvent.click(screen.getByTestId('diet-icon-picker-toggle'));
+    expect(screen.getByTestId('diet-icon-picker-scroll-container')).toBeInTheDocument();
+    expect(screen.getByTestId('diet-icon-picker-toggle')).toHaveAttribute('aria-expanded', 'true');
+
+    // 直接切换到编辑 B，餐盘图标选择器必须自动收起
+    rerender(
+      <App>
+        <HealthToastProvider>
+          <DietQuickEntryCard date="2026-03-01" editingRecord={recordB} />
+        </HealthToastProvider>
+      </App>,
+    );
+
+    await screen.findByDisplayValue('午餐B');
+    expect(screen.queryByTestId('diet-icon-picker-scroll-container')).not.toBeInTheDocument();
+    expect(screen.getByTestId('diet-icon-picker-toggle')).toHaveAttribute('aria-expanded', 'false');
   });
 });

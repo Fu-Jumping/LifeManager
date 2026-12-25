@@ -76,10 +76,48 @@ export interface BackupService {
 
 const CORE_SQLITE_TABLES = ['meta', 'tasks', 'habits', 'journals', 'settings_kv'] as const;
 const MAX_BACKUP_FILE_BYTES = 512 * 1024 * 1024;
+const MANIFEST_BASE_RESERVE_BYTES = 1024;
+const MANIFEST_PER_ENTRY_RESERVE_BYTES = 140;
 const SKIPPED_NOTE_NAMES = new Set(['.git', 'node_modules', '.DS_Store', 'Thumbs.db']);
 const NOTES_META_DIR = '.lifemanager';
 const NOTES_META_FILE = 'note-meta.json';
 const NOTES_META_POSIX_PATH = `${NOTES_META_DIR}/${NOTES_META_FILE}`;
+
+const ALREADY_COMPRESSED_MEDIA_EXTENSIONS = new Set([
+  '.png',
+  '.jpg',
+  '.jpeg',
+  '.webp',
+  '.gif',
+  '.avif',
+  '.mp4',
+  '.mov',
+  '.webm',
+  '.mkv',
+  '.avi',
+  '.mp3',
+  '.m4a',
+  '.aac',
+  '.ogg',
+  '.opus',
+  '.flac',
+  '.zip',
+  '.gz',
+  '.7z',
+  '.rar',
+  '.bz2',
+  '.xz',
+  '.pdf',
+  '.woff2',
+]);
+
+const resolveBackupEntryCompressOption = (entryName: string): boolean | undefined => {
+  const ext = path.extname(entryName).toLowerCase();
+  return ALREADY_COMPRESSED_MEDIA_EXTENSIONS.has(ext) ? false : undefined;
+};
+
+const estimateManifestEntryBytes = (entryName: string): number =>
+  Buffer.byteLength(entryName, 'utf8') + MANIFEST_PER_ENTRY_RESERVE_BYTES;
 
 const RENDERER_PREF_KEYS: readonly (keyof BackupRendererPrefs)[] = [
   'dailyJournalTemplate',
@@ -382,9 +420,10 @@ const collectNotesEntries = async (
         `备份内容条目数量超过安全上限（最大 ${maxEntries} 个文件，maxEntries），请精简笔记附件或拆分目录后重试`,
       );
     }
+    const reservedIncomingBytes = incomingBytes + estimateManifestEntryBytes(entryName);
     if (
       maxTotalBytes !== undefined &&
-      (incomingBytes > maxTotalBytes || usedBytes + incomingBytes > maxTotalBytes)
+      (incomingBytes > maxTotalBytes || usedBytes + reservedIncomingBytes > maxTotalBytes)
     ) {
       throw new ZipLimitError(
         'maxTotalBytes',
@@ -397,11 +436,11 @@ const collectNotesEntries = async (
     assertWithinBudgetAndUnique(entryName, data.length);
     seenLowerNames.set(entryName.toLowerCase(), entryName);
     usedEntries += 1;
-    usedBytes += data.length;
+    usedBytes += data.length + estimateManifestEntryBytes(entryName);
     entries.push({
       name: entryName,
       data,
-      compress: true,
+      compress: resolveBackupEntryCompressOption(entryName),
     });
   };
 
@@ -527,7 +566,8 @@ const collectMediaEntries = async (
     }
     if (
       maxTotalBytes !== undefined &&
-      (incomingBytes > maxTotalBytes || usedBytes + incomingBytes > maxTotalBytes)
+      (incomingBytes > maxTotalBytes ||
+        usedBytes + incomingBytes + estimateManifestEntryBytes(entryName) > maxTotalBytes)
     ) {
       throw new ZipLimitError(
         'maxTotalBytes',
@@ -565,10 +605,11 @@ const collectMediaEntries = async (
         const data = await fs.readFile(fullPath);
         seenLowerNames.set(entryName.toLowerCase(), entryName);
         usedEntries += 1;
-        usedBytes += data.length;
+        usedBytes += data.length + estimateManifestEntryBytes(entryName);
         entries.push({
           name: entryName,
           data,
+          compress: resolveBackupEntryCompressOption(entryName),
         });
       }
     }
@@ -1101,7 +1142,11 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
         renderer: sanitizeRendererPrefs(options.rendererPrefs),
       };
       const prefsBuffer = Buffer.from(JSON.stringify(prefsPayload, null, 2), 'utf-8');
-      const baseBytes = (captured.dbEntry?.data.length ?? 0) + prefsBuffer.length;
+      const reservedManifestBytes =
+        MANIFEST_BASE_RESERVE_BYTES +
+        (captured.dbEntry ? estimateManifestEntryBytes(captured.dbEntry.name) : 0) +
+        estimateManifestEntryBytes('backup-prefs.json');
+      const baseBytes = (captured.dbEntry?.data.length ?? 0) + prefsBuffer.length + reservedManifestBytes;
       // Reserve entry slots for dbEntry + backup-prefs.json + manifest.json
       const reservedEntriesCount = zipEntries.length + 2;
 
@@ -1115,7 +1160,10 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
       });
       zipEntries.push(...collectedNotes.entries);
 
-      const notesBytes = collectedNotes.entries.reduce((sum, entry) => sum + entry.data.length, 0);
+      const notesBytes = collectedNotes.entries.reduce(
+        (sum, entry) => sum + entry.data.length + estimateManifestEntryBytes(entry.name),
+        0,
+      );
       const collectedMedia = await collectMediaEntries(rawUserDataDir, {
         includeMedia: options.includeMedia ?? options.notesMode !== 'none',
         maxEntries: zipLimits.maxEntries,

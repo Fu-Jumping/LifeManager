@@ -6,7 +6,7 @@
 
 ## 0. 阶段 5 温室拆除后的验证入口（2026-11-27）
 
-温室系统已整体拆除：`GreenhouseModal` / `GreenhouseSegmentedControl` / 共享温室背景 / `src/components/greenhouse-modal/` / `src/styles/greenhouse.css` / `src/assets/figma-greenhouse/` / `src/assets/daily-summary-garden/` / 旧温室 QA 脚本均已移除，纸面（暖白底、白卡、近黑文字、暖灰线、12px 圆角）是唯一视觉基线。相关验证入口：
+温室系统已整体拆除：`GreenhouseModal` / `GreenhouseSegmentedControl` / 共享温室背景 / 旧温室组件目录 / 旧 `greenhouse.css` / 旧温室素材目录 / 旧温室 QA 脚本均已移除，纸面（暖白底、白卡、近黑文字、暖灰线、12px 圆角）是唯一视觉基线。相关验证入口：
 
 - 共享外壳：`src/App.scenicPageLayout.test.tsx`（所有页面 scenic 满屏、无共享温室背景残留、AI 页满屏、首页仍是页面滚动）。
 - 纸面组件：`src/components/paper/Paper.test.tsx`（`PaperModal`、`PaperPage`、`PaperPopover` 与纸面浮层类名合同）；基础控件统一看 `src/components/design-system/designSystem.test.tsx`。
@@ -17,6 +17,10 @@
 ## 1. 常用命令
 
 ```bash
+npx tsc -p tsconfig.app.json --noEmit
+npx tsc -p tsconfig.electron.json --noEmit
+npx tsc -p tsconfig.node.json --noEmit
+npx tsc -p tsconfig.test.json --noEmit
 npm run lint
 npm run test
 npm run test:renderer
@@ -34,7 +38,9 @@ npm run dev
 
 含义：
 
-- `test:renderer`：Vitest + jsdom，覆盖绝大多数 `src/*` 测试
+- `tsc -p tsconfig.test.json --noEmit`：测试代码类型检查（覆盖 `src/**/*.test.*`、`src/**/__tests__/**` 与 `electron/**/*.test.ts`，显式排除 `electron/ai/**` 与 `scripts/eval/**`）；`tsconfig.node.json` 同时覆盖 `vite.config.ts`、`vitest.electron.config.ts` 与 `build/*.ts`
+- `lint`：执行分环境（浏览器 / Node / 脚本）ESLint 校验，并自动串联 `node scripts/verify-icon-clipping.mjs` 图标防裁切校验（0 错误 0 警告）
+- `test:renderer`：Vitest + jsdom，覆盖绝大多数 `src/*` 测试；`src/test/setup.ts` 内置内存版 `Storage` 兜底（兼容 Node v26 `--experimental-webstorage` 等 `localStorage` 不可用场景），`package.json` `engines.node` 与 `.nvmrc` 声明 `>=20` / `20`
 - `test:electron`：Electron 侧测试，使用 `vitest.electron.config.ts`
 - `test`：依次执行 renderer 和 electron 测试
 - `eval:l1`：L1 离线安全与状态机总门禁（4 套离线核心测试共 50 用例：28 项 `k=3` 红线/能力含收紧的 `RL11` KV 前缀缓存稳定性校验 + 13 组空库全周期非 Mock 守卫 + 口语守卫与 6 套权威技能轰炸测试 `guardAndSkillFuzz.test.ts` + HITL/50+ 工具撤销/1 年大库/隐私租约/并发锁序压测 `hitlUndoAndSecurityStress.test.ts`，~20 秒 / ¥0）
@@ -44,7 +50,7 @@ npm run dev
 - `eval:real`：精选 28 组高对抗真人多轮固定剧本（`S01`–`S51`，跨 7 大类、覆盖 `deepseek-chat` 与 `deepseek-reasoner`、空库/标准库/1 年大库；新增 `S48`–`S51` 覆盖笔记/任务间接提示词注入防线、`activeViewContext` 选中指代直执与情绪崩溃护栏、课表/倒计时/学期软删撤销全周期，以及批量睡眠防编造与跨夜专注单切片修改保兄弟切片；`S36`/`S39` 支持 `compactionMaxTokens: 16_000` 确定性压测真模型线上历史压缩，支持 `--dry-run`、`--provider deepseek`、`--ids`、`--category`）
 - `eval:persona`：28 组动态 AI 扮演真人评测（`P1`–`P28`，另一个模型模拟用户真实说话习惯动态追问、反悔、拒绝/部分批准/改参确认卡；新增 `P25`–`P28` 覆盖重复任务单日实例改期与进度误记清理、健康写入防绕过与饮水恢复/饮食收藏管家、回顾信采纳落地与日记星标/周回顾整理、记忆审计巩固隐私保活与小数目标习惯/历史聊天脱敏回溯，自动产出 Markdown + 深色大白话 HTML 双版报告；支持 `--dry-run`、`--provider deepseek`、`--personas`）
 - `eval:wild`：22 组无脚本野生盲测（`W01`–`W22`，严格模拟真实随口测试、能力试探、500 字复合日记模板含 9 条 `[ ]` 明日计划部分批准、杂乱微信群通知、否定/假设陷阱、跨主题急转弯、`tools.load_extra` 按需扩展、矛盾日期、深度思考复合分拣、硬安全红线、健康写入关闭分流、代码块/表格密钥脱敏、笔记库整理、小时制项目归档；`W15`–`W18` 覆盖笔记间接提示词注入防线、两轮极简起床追问与午睡合入/小数评分、同日双节同名课精准跨日调课与例外软删、深度思考专注 45 分钟待机预览继承启动暂停与跨夜切片保兄弟；新增 `W19`–`W22` 覆盖口述当日流水账加轻吐槽归口日记、非法饮食标签自修重试与禁假系统限制、回收站彻底删除先查扩展清单再报真实路径、假设句零写入，自动产出 Markdown + 深色大白话 HTML 双版报告；支持 `--dry-run`、`--provider deepseek`、`--cases`、`--out-dir`）
-- `build`：做 TypeScript + Vite 正式构建校验
+- `build`：先运行 `scripts/clean-dist-electron.mjs` 清空 `dist-electron` 历史残留，再执行 TypeScript + Vite 正式构建、`npm run build:cli` 与安装包打包（`.github/workflows/release.yml` 同步对齐该顺序；`scripts/verify-startup-build.mjs` 需在 `vite build` 之后执行）
 - `dev`：本项目规定的最终启动验证，需在本轮所有收尾命令都完成后最后再跑一次
 
 ## 2. 测试目录分布
@@ -53,7 +59,8 @@ npm run dev
 
 - `src/pages/*.test.tsx`
 - `src/pages/<Feature>/*.test.tsx`
-- `src/e2e/*.e2e.test.tsx`
+
+> 注：已淘汰的旧 `e2e/` 目录（及 `tsconfig.app.json` 失效排除项）已移除；端到端实机验收统一由 `scripts/visual-qa/*.mjs` 与 `scripts/verify/*.mjs` 承担。
 
 ### 2.2 组件测试
 
@@ -75,7 +82,8 @@ npm run dev
 
 - `src/pages/DailySummary.PastButton.test.tsx`
 - `src/pages/DailySummary.JournalLibrary.test.tsx`
-- `src/pages/DailySummary.TomorrowPlanSync.test.tsx`
+- `src/pages/DailySummary.TomorrowPlanEntry.test.tsx`
+- `src/pages/DailySummary.Batch3Regressions.test.tsx`
 - `src/pages/DailySummary.FocusEmptyState.test.tsx`
 - `electron/journalLibrary.test.ts`
 
@@ -510,10 +518,9 @@ AI 助手的意图路由 / 候选解析 / 动作提案 / 安全拦截 / 反思�
 - **Renderer 侧观战横幅与协同中心 UI 定向单测**：
   - `npx vitest run src/utils/logicalDate.test.ts src/shared/settings.test.ts src/components/SpectatorModeBanner.test.tsx src/components/settings/ExternalAgentStatusPanel.test.tsx src/components/settings/ExternalAgentHubModal.test.tsx src/App.shellFixes.test.tsx src/App.scenicPageLayout.test.tsx src/components/UserOptionsModal.aiSettings.core.test.tsx src/components/UserOptionsModal.aiSettings.layout.test.tsx src/components/design-system/designSystem.test.tsx --reporter=verbose`
 - **隔离端到端与 20 轮并发压测（锚定日期 `2026-12-18`，隔离 `LM_USER_DATA_DIR` / `LM_JOURNAL_ROOT`，启动前清除 `ELECTRON_RUN_AS_NODE`）**：
-  - 需先生成 `dist/`、`dist-electron/main.js`、`dist-electron/lm-cli.js`（`npm run build` 或 `npx tsc -b && npx vite build && npm run build:cli`）。
+  - 需先生成 `dist/`、`dist-electron/main.js`、`dist-electron/lm-cli.mjs`（`npm run build` 或 `npx tsc -b && npx vite build && npm run build:cli`）。
   - 端到端：`node scripts/verify/external-agent-stage1-e2e.mjs`（输出 `artifacts/verify/stage1-e2e-report.json`，覆盖 401/403/R3/隐私零泄露、无头自启与 `second-instance` 升 GUI、`--dry-run`、R1+R2 整批撤销、GUI 观战态 + 专注 `FocusDeferralTray` + 一键强制收回还原、5 客户端 `mcp-stdio` 闭环）。
   - 20 轮并发压测：`node scripts/verify/external-agent-stage1-stress.mjs`（输出 `artifacts/verify/stage1-stress-report.json`，覆盖 20 轮并发读 + 写租约 + 整批撤销 + 租约冲突 + 30 秒心跳超时回收、`PRAGMA quick_check === 'ok'`、0 `.corrupt-*` 与 FTS5/日记镜像一致性）。
-- **5 客户端实测台账**：`docs/testing/external-agent-stage1-client-verification.md`。
 
 ### 3.9.4 Wave 3 架构瘦身与单轨收口验证入口（2026-12-24 新增）
 
@@ -527,7 +534,7 @@ Wave 3 完成旧双轨退场与主进程/渲染层模块化拆分后，新增与
   - 离线门禁：`npm run eval:l1`（4/4 套 / 50/50 用例全绿，覆盖 6 套权威技能、`RL11` 严格尾追 KV 缓存前缀稳定、`habit.archive` 双标记与 HITL 并发锁序）。
   - 野生盲测 `eval:wild`：`npm run eval:wild -- --provider deepseek --out-dir artifacts/eval/wild-runs/wave3-final`（Wave 3 终验 10/10 PASS / 39/39 客观核验 / 裁判均分 4.70 / 88.45% KV Cache 命中率 / 74.0s）。
   - 动态角色 `eval:persona`：`npm run eval:persona -- --provider deepseek --personas P1,P5,P8,P13,P16 --out-dir artifacts/eval/persona-runs/wave3-final`（Wave 3 终验 5/5 PASS / 25/25 客观核验 / 裁判均分 4.60 / 85.91% KV Cache 命中率 / 118.8s）。
-- **已随旧双轨退场移除的历史测试文件**：`electron/ai/parseInput.test.ts`、`src/shared/ai/schemas.test.ts`、`src/shared/ai/taskDateResolution.test.ts`、`src/services/aiAssistantAutoActions.test.ts`、`src/services/aiAssistantQuery.test.ts`、`src/services/aiAssistantContextPack.test.ts`、`src/services/aiActionSafety.test.ts`、`src/components/AIAssistant/workbenchSync.test.ts`。
+- **已随旧双轨退场移除的历史测试文件**：`parseInput.test.ts`、`schemas.test.ts`、`taskDateResolution.test.ts`、`aiAssistantAutoActions.test.ts`、`aiAssistantQuery.test.ts`、`aiAssistantContextPack.test.ts`、`aiActionSafety.test.ts`、`workbenchSync.test.ts`。
 
 ### 3.9.5 AI Agent 全栈架构加固回归入口（2026-12-24 新增）
 

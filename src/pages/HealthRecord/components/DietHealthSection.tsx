@@ -75,10 +75,10 @@ const DietHealthSection: React.FC<DietHealthSectionProps> = ({
   const waterAndSettingsFetchSeqRef = useRef(0);
   const effectiveDayStartHour = dayStartHourProp ?? dbDayStartHour;
   const hookTodayText = useLogicalToday(effectiveDayStartHour, { enabled: !todayTextProp });
-  const computedTodayText = useMemo(
-    () => formatLogicalDate(undefined, effectiveDayStartHour),
-    [effectiveDayStartHour, hookTodayText],
-  );
+  const computedTodayText = useMemo(() => {
+    void hookTodayText;
+    return formatLogicalDate(undefined, effectiveDayStartHour);
+  }, [effectiveDayStartHour, hookTodayText]);
   const resolvedTodayText = todayTextProp ?? computedTodayText;
   const selectedDateText = selectedDate.format('YYYY-MM-DD');
   const isToday = selectedDateText === resolvedTodayText;

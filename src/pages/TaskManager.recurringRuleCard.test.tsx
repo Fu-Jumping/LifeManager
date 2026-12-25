@@ -18,7 +18,7 @@ const saveTaskMock = vi.fn(async (task: any) => ({
 }));
 
 vi.mock('../commands/tasks', () => ({
-  saveTask: (...args: any[]) => saveTaskMock(...args),
+  saveTask: (task: any) => saveTaskMock(task),
   softDeleteTask: vi.fn(async () => ({ tasks: [] })),
 }));
 

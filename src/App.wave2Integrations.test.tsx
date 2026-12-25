@@ -444,10 +444,10 @@ describe('App Wave 2C-2 integrations', () => {
           initialTimeSeconds: 1500,
           remainingSeconds: 0,
           elapsedSeconds: 1500,
-          selection: { kind: 'free' },
+          selection: { type: 'custom', label: '自由专注' },
           cycle: null,
           lastStopSaved: false,
-        },
+        } as unknown as import('./shared/focusSessionTypes').FocusSessionSnapshot,
       });
     });
 
@@ -605,8 +605,8 @@ describe('App Wave 2C-2 integrations', () => {
       errorCode: 'POST_BATCH_CONFLICT',
     });
 
-    const existingApi = (window as { electronAPI?: Record<string, unknown> }).electronAPI ?? {};
-    (window as { electronAPI?: Record<string, unknown> }).electronAPI = {
+    const existingApi = (window as unknown as { electronAPI?: Record<string, unknown> }).electronAPI ?? {};
+    (window as unknown as { electronAPI?: Record<string, unknown> }).electronAPI = {
       ...existingApi,
       externalAgentGetLeaseState: vi.fn(async () => ({
         mode: 'active_write_lease',

@@ -120,11 +120,11 @@ const BlockEditor: React.FC<BlockEditorProps> = ({
     blocksRef.current = blocks;
   }, [blocks]);
 
-  const isEditableElement = (el: HTMLElement) => {
-    return (el as any).isContentEditable === true || el.getAttribute('contenteditable') === 'true';
-  };
+  const isEditableElement = useCallback((el: HTMLElement) => {
+    return el.isContentEditable === true || el.getAttribute('contenteditable') === 'true';
+  }, []);
 
-  const applyCaret = (el: HTMLElement, caret: 'start' | 'end', textOffset: number | null) => {
+  const applyCaret = useCallback((el: HTMLElement, caret: 'start' | 'end', textOffset: number | null) => {
     if (!isEditableElement(el)) return;
     const selection = window.getSelection();
     if (!selection) return;
@@ -154,8 +154,8 @@ const BlockEditor: React.FC<BlockEditorProps> = ({
     }
 
     try {
-      if (typeof (selection as any).removeAllRanges === 'function') {
-        (selection as any).removeAllRanges();
+      if (typeof selection.removeAllRanges === 'function') {
+        selection.removeAllRanges();
       }
       if (typeof selection.addRange === 'function') {
         selection.addRange(range);
@@ -163,7 +163,7 @@ const BlockEditor: React.FC<BlockEditorProps> = ({
     } catch {
       void 0;
     }
-  };
+  }, [isEditableElement]);
 
   const requestProgrammaticFocus = (id: string, caret: 'start' | 'end' = 'end', textOffset: number | null = null) => {
     pendingFocusIdRef.current = id;
@@ -205,7 +205,7 @@ const BlockEditor: React.FC<BlockEditorProps> = ({
     const off = pendingTextOffsetRef.current;
     pendingTextOffsetRef.current = null;
     applyCaret(el, pendingCaretRef.current, off);
-  }, [focusedBlockId, blocks]);
+  }, [applyCaret, focusedBlockId, blocks]);
 
   const emitChange = useCallback((newBlocks: Block[]) => {
     const markdown = serializeMarkdown(newBlocks);
@@ -494,12 +494,15 @@ const BlockEditor: React.FC<BlockEditorProps> = ({
   const currentBlock = blocks.find(b => b.id === focusedBlockId);
 
   const getCaretRangeFromPoint = (x: number, y: number) => {
-    const anyDoc = document as any;
-    if (typeof anyDoc.caretRangeFromPoint === 'function') {
-      return anyDoc.caretRangeFromPoint(x, y) as Range | null;
+    const caretDoc = document as Document & {
+      caretRangeFromPoint?: (x: number, y: number) => Range | null;
+      caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node; offset: number } | null;
+    };
+    if (typeof caretDoc.caretRangeFromPoint === 'function') {
+      return caretDoc.caretRangeFromPoint(x, y);
     }
-    if (typeof anyDoc.caretPositionFromPoint === 'function') {
-      const pos = anyDoc.caretPositionFromPoint(x, y) as { offsetNode: Node; offset: number } | null;
+    if (typeof caretDoc.caretPositionFromPoint === 'function') {
+      const pos = caretDoc.caretPositionFromPoint(x, y);
       if (!pos?.offsetNode) return null;
       const r = document.createRange();
       r.setStart(pos.offsetNode, pos.offset);
@@ -805,7 +808,7 @@ const BlockEditor: React.FC<BlockEditorProps> = ({
         const sel = window.getSelection();
         if (r && sel) {
           try {
-            if (typeof (sel as any).removeAllRanges === 'function') (sel as any).removeAllRanges();
+            if (typeof sel.removeAllRanges === 'function') sel.removeAllRanges();
             if (typeof sel.addRange === 'function') sel.addRange(r);
           } catch {
             void 0;
@@ -887,7 +890,7 @@ const BlockEditor: React.FC<BlockEditorProps> = ({
       }
 
       try {
-        if (typeof (sel as any).removeAllRanges === 'function') (sel as any).removeAllRanges();
+        if (typeof sel.removeAllRanges === 'function') sel.removeAllRanges();
         if (typeof sel.addRange === 'function') sel.addRange(r);
       } catch {
         void 0;
@@ -920,7 +923,7 @@ const BlockEditor: React.FC<BlockEditorProps> = ({
         const sel = window.getSelection();
         if (sel) {
           try {
-            if (typeof (sel as any).removeAllRanges === 'function') (sel as any).removeAllRanges();
+            if (typeof sel.removeAllRanges === 'function') sel.removeAllRanges();
             if (typeof sel.addRange === 'function') sel.addRange(lastCrossBlockRangeRef.current);
           } catch {
             void 0;

@@ -28,16 +28,12 @@ type MigrationResult = {
   taskOccurrences: TaskOccurrenceRecord[];
 };
 
-const NULLISH_DELETED = [undefined, null] as const;
-
 const ACTIVE_TASK_STATUSES: TaskStatus[] = ['todo', 'completed', 'blocked', 'in_review'];
 
 export const buildTaskOccurrenceRecordId = (
   taskId: string,
   occurrenceDate: string,
 ): string => `${taskId}:${occurrenceDate}`;
-
-const isDeleted = (value?: string | null): boolean => !NULLISH_DELETED.includes(value as never);
 
 const normalizeOccurrenceRecords = (
   taskOccurrences?: TaskOccurrenceRecord[],

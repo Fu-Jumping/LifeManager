@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   App,
   Form,
@@ -297,7 +297,7 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
     || Boolean(imagePath)
     || selectedIcons.length > 0;
 
-  const applyCreateDefaults = () => {
+  const applyCreateDefaults = useCallback(() => {
     hasUserChangedTimeRef.current = false;
     hasAutoMealTimeRef.current = false;
     hasUserChangedTypeRef.current = false;
@@ -318,7 +318,7 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
     setSelectedIcons([]);
     setIconPickerExpanded(false);
     setPrefillActive(false);
-  };
+  }, [form]);
 
   useEffect(() => {
     if (editingRecord) {
@@ -328,6 +328,11 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
       hasUserChangedTypeRef.current = true;
       hasPrefilledSlotRef.current = false;
       skipNextFavoriteHydrateIdRef.current = null;
+      setTimePickerOpen(false);
+      setTagsSelectOpen(false);
+      setFavPopoverOpen(false);
+      setTimeEdited(false);
+      setIconPickerExpanded(false);
       setPrefillActive(false);
       setInternalActiveFavorite(null);
       form.setFieldsValue({
@@ -359,6 +364,11 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
         skipNextFavoriteHydrateIdRef.current = null;
         return;
       }
+      setTimePickerOpen(false);
+      setTagsSelectOpen(false);
+      setFavPopoverOpen(false);
+      setTimeEdited(false);
+      setIconPickerExpanded(false);
       const keepTime = hasPrefilledSlotRef.current || hasUserChangedTimeRef.current || hasAutoMealTimeRef.current;
       const keepType = hasPrefilledSlotRef.current || hasUserChangedTypeRef.current;
       const currentTime = form.getFieldValue('time');
@@ -386,22 +396,42 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
 
     wasEditingRef.current = false;
     applyCreateDefaults();
-  }, [date, editingRecord, effectiveActiveFavorite, form]);
+  }, [applyCreateDefaults, date, editingRecord, effectiveActiveFavorite, form]);
+
+  const prefilledSlotRef = useRef(prefilledSlot);
+  prefilledSlotRef.current = prefilledSlot;
+  const prefilledNonce = prefilledSlot?.nonce;
 
   // 骨架行点击：预填缺失餐次与默认时间并聚焦（原型 JS 32413-32425）。
   useEffect(() => {
-    if (!prefilledSlot) return;
+    const slot = prefilledSlotRef.current;
+    if (!slot || prefilledNonce === undefined) return;
     hasPrefilledSlotRef.current = true;
     hasUserChangedTypeRef.current = true;
     hasUserChangedTimeRef.current = true;
     form.setFieldsValue({
-      type: prefilledSlot.mealType,
-      time: resolveTimeValue(prefilledSlot.time),
+      type: slot.mealType,
+      time: resolveTimeValue(slot.time),
     });
     setPrefillActive(true);
     setIconPickerExpanded(false);
     inputRef.current?.focus();
-  }, [prefilledSlot?.nonce]);
+  }, [form, prefilledNonce]);
+
+  const handleToggleIcon = useCallback((iconId: string) => {
+    setSelectedIcons((previous) => {
+      if (previous.includes(iconId)) {
+        return previous.filter((item) => item !== iconId);
+      }
+
+      if (previous.length >= 5) {
+        message.warning('最多选择 5 个餐盘图标');
+        return previous;
+      }
+
+      return [...previous, iconId];
+    });
+  }, [message]);
 
   const selectedIconPreview = useMemo(() => (
     <div className="composer-selected-icons">
@@ -431,22 +461,7 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
         <span className="composer-icon-empty">暂未选择可视化食物</span>
       )}
     </div>
-  ), [selectedIcons]);
-
-  const handleToggleIcon = (iconId: string) => {
-    setSelectedIcons((previous) => {
-      if (previous.includes(iconId)) {
-        return previous.filter((item) => item !== iconId);
-      }
-
-      if (previous.length >= 5) {
-        message.warning('最多选择 5 个餐盘图标');
-        return previous;
-      }
-
-      return [...previous, iconId];
-    });
-  };
+  ), [handleToggleIcon, selectedIcons]);
 
   const handleSelectImage = async () => {
     if (selectingImageRef.current) return;

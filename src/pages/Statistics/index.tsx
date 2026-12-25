@@ -25,7 +25,7 @@ import {
 import { resolveDailyStatsForDisplay } from '../../commands/focusDerived';
 import { isActiveFocusLog, isActiveHabit, isActiveSyncEntity } from '../../utils/syncFilters';
 import { useLogicalToday } from '../../hooks/useLogicalToday';
-import { useTheme } from '../../context/ThemeContext';
+import { useTheme, type ThemeMode } from '../../context/ThemeContext';
 import { SLEEP_FACTOR_META } from '../../constants/sleepFactors';
 import type { DBData } from '../../types';
 import { DSButton } from '../../components/design-system';
@@ -447,7 +447,7 @@ const HiddenExportArea: React.FC<{
   weeklySummaryExportComponent: WeeklySummaryExportComponentType | null;
   monthlySummaryExportComponent: MonthlySummaryExportComponentType | null;
   rangeSummaryExportComponent: RangeSummaryExportComponentType | null;
-  theme: unknown;
+  theme: ThemeMode;
   dayStartHour: number;
   logicalToday: string;
 }> = ({
@@ -692,7 +692,7 @@ const HiddenExportArea: React.FC<{
         <DailySummaryExportComponent
           {...exportData}
           dayStartHour={resolvedDayStartHour}
-          theme={theme as any}
+          theme={theme}
         />
       );
     }
@@ -705,7 +705,7 @@ const HiddenExportArea: React.FC<{
       }
 
       const MonthlySummaryExportComponent = monthlySummaryExportComponent;
-      return <MonthlySummaryExportComponent {...exportProps as any} />;
+      return <MonthlySummaryExportComponent {...exportProps} />;
     }
 
     if (activeExportRequest.exportTemplate === 'range') {
@@ -714,7 +714,7 @@ const HiddenExportArea: React.FC<{
       }
 
       const RangeSummaryExportComponent = rangeSummaryExportComponent;
-      return <RangeSummaryExportComponent {...exportProps as any} logicalToday={logicalToday} />;
+      return <RangeSummaryExportComponent {...exportProps} logicalToday={logicalToday} />;
     }
 
     if (!weeklySummaryExportComponent) {
@@ -722,7 +722,7 @@ const HiddenExportArea: React.FC<{
     }
 
     const WeeklySummaryExportComponent = weeklySummaryExportComponent;
-    return <WeeklySummaryExportComponent {...exportProps as any} />;
+    return <WeeklySummaryExportComponent {...exportProps} />;
   };
 
   return (

@@ -417,4 +417,37 @@ describe('SleepCsvImportModal（CSV 弹窗化，决策 H-3）', () => {
     });
     expect(await screen.findByText(/导入完成：新增 1，更新 0，跳过 1/)).toBeInTheDocument();
   });
+
+  it('T11-16: resets preview, filename, and report state when open closes and reopens externally', async () => {
+    const onClose = vi.fn();
+    const { rerender } = render(
+      <App>
+        <SleepCsvImportModal open onClose={onClose} />
+      </App>,
+    );
+
+    await screen.findByText('导入手表 / 手环睡眠 CSV');
+    await loadCsv(HUAWEI_CSV);
+    expect(await screen.findByTestId('sleep-csv-import-preview')).toBeInTheDocument();
+    expect(screen.getByText('sleep.csv')).toBeInTheDocument();
+    expect(screen.getByTestId('sleep-csv-import-confirm')).not.toBeDisabled();
+
+    // 外部直接把 open 设为 false 再重新打开
+    rerender(
+      <App>
+        <SleepCsvImportModal open={false} onClose={onClose} />
+      </App>,
+    );
+    rerender(
+      <App>
+        <SleepCsvImportModal open onClose={onClose} />
+      </App>,
+    );
+
+    await screen.findByText('导入手表 / 手环睡眠 CSV');
+    expect(screen.queryByTestId('sleep-csv-import-preview')).not.toBeInTheDocument();
+    expect(screen.queryByText('sleep.csv')).not.toBeInTheDocument();
+    expect(screen.getByText('未选择任何文件')).toBeInTheDocument();
+    expect(screen.getByTestId('sleep-csv-import-confirm')).toBeDisabled();
+  });
 });

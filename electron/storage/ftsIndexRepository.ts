@@ -739,7 +739,7 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
 
   const searchRecords = (options: FtsRecordSearchOptions): FtsRecordSearchResult[] => {
     const limit = clampLimit(options.limit);
-    const ftsQuery = buildFtsMatchQuery(options.query);
+    const ftsQuery = buildFtsMatchQuery(options.query, { termOperator: 'AND' });
     const fallbackTerms = extractFallbackSearchTerms(options.query);
 
     if (ftsQuery === null && fallbackTerms.length === 0) {
@@ -842,7 +842,7 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
 
   const searchNotes = (options: FtsNoteSearchOptions): FtsNoteSearchResult[] => {
     const limit = clampLimit(options.limit);
-    const ftsQuery = buildFtsMatchQuery(options.query);
+    const ftsQuery = buildFtsMatchQuery(options.query, { termOperator: 'AND' });
     const fallbackTerms = extractFallbackSearchTerms(options.query);
 
     if (ftsQuery === null && fallbackTerms.length === 0) {

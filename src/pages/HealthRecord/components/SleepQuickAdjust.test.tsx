@@ -442,4 +442,53 @@ describe('SleepQuickAdjust（当晚睡眠快速调节）', () => {
     expect(screen.getByTestId('sleep-chip-error')).toHaveTextContent('至少需 1 小时');
     expect(screen.getByTestId('health-toast')).toHaveTextContent('至少需 1 小时');
   });
+
+  it('T11-15: focuses the slider thumb on drag start, marks dragging state, and blocks ArrowUp/ArrowDown from committing or bubbling mid-drag', () => {
+    const onCommit = vi.fn();
+    const docKeyDownSpy = vi.fn();
+    document.addEventListener('keydown', docKeyDownSpy);
+    try {
+      renderAdjust(baseRecord({ bedTime: '23:20', wakeTime: '07:00' }), null, onCommit);
+
+      const rail = document.querySelector('.sleep-track__rail') as HTMLDivElement;
+      vi.spyOn(rail, 'getBoundingClientRect').mockReturnValue({
+        left: 0,
+        top: 0,
+        width: 320,
+        height: 18,
+        right: 320,
+        bottom: 18,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      });
+
+      const bedHandle = screen.getByTestId('sleep-handle-bed');
+      const track = screen.getByTestId('sleep-quick-track');
+
+      fireEvent.pointerDown(bedHandle, { button: 0 });
+      expect(document.activeElement).toBe(bedHandle);
+      expect(bedHandle).toHaveClass('is-dragging');
+      expect(track).toHaveAttribute('data-sleep-dragging', 'true');
+
+      // 拖拽期间按 ArrowUp / ArrowDown 既不冒泡给页面翻日，也不提前打断提交
+      fireEvent.keyDown(bedHandle, { key: 'ArrowUp' });
+      fireEvent.keyDown(bedHandle, { key: 'ArrowDown' });
+      expect(docKeyDownSpy).not.toHaveBeenCalled();
+      expect(onCommit).not.toHaveBeenCalled();
+
+      // 拖到新位置并松手，正常提交拖拽结果并清除拖拽标记
+      fireEvent.pointerMove(window, { clientX: 40 }); // 20:00 + 2h = 22:00
+      fireEvent.pointerUp(window);
+
+      expect(track).not.toHaveAttribute('data-sleep-dragging');
+      expect(bedHandle).not.toHaveClass('is-dragging');
+      expect(onCommit).toHaveBeenCalledTimes(1);
+      expect(onCommit).toHaveBeenLastCalledWith(
+        expect.objectContaining({ bedTime: '22:00', wakeTime: '07:00' }),
+      );
+    } finally {
+      document.removeEventListener('keydown', docKeyDownSpy);
+    }
+  });
 });

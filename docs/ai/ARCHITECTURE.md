@@ -2,7 +2,7 @@
 
 适用范围：理解进程边界、IPC、持久化和页面层关系
 
-最后更新时间：2026-12-11
+最后更新时间：2026-12-25
 
 建议先读：`PROJECT_OVERVIEW.md`
 
@@ -20,12 +20,12 @@ LifeManager 是纯本地桌面端 Electron 应用，采用标准 Electron 三层
 
 `electron/main.ts` 负责：
 
-- 创建主窗口
-- 注册窗口控制 IPC
+- 创建主窗口（基准最小尺寸 `960×680`，默认 `1200×800`，按主屏 `workAreaSize` 动态夹紧）
+- 注册窗口控制 IPC（含 `assertMainWindowSender` + `isMainFrame` 发件人校验与 `windowNavigationGuard.ts` 辅助窗锁定）
 - 注册更新相关事件
-- 注册媒体授权与图片保存相关能力
-- 注册 AI 解析与 provider 校验相关 IPC
-- 注册专注会话运行态与专注悬浮窗 IPC
+- 注册媒体授权（临时单文件会话白名单）与托管图片保存（`media:save-managed-file` 至 `<userData>/media`）能力
+- 注册 AI Agent 运行时与 provider 校验相关 IPC
+- 注册专注会话运行态、专注原子写入（`focus-log:mutate`）与专注悬浮窗 IPC
 - 注册本地完整备份与恢复 IPC（`backup:*`）
 - 初始化 DB
 - 连接 Notes 和 JournalLibrary handler
@@ -54,14 +54,13 @@ LifeManager 是纯本地桌面端 Electron 应用，采用标准 Electron 三层
 - `dbUpdate`
 - `dbReplaceAll`
 - `dbClearAll`
+- `focusLogMutate`（`focus-log:mutate`，主进程单事务原子增删改专注记录及衍生汇总）
 - 本地备份与恢复：`backupExportPackage`（`backup:export-package`）、`backupExportJson`（`backup:export-json`）、`backupPickAndInspect`（`backup:pick-and-inspect`）、`backupRestorePackage`（`backup:restore-package`）
-- `ai:parse-input`
-- `ai:validate-connection`
-- `ai:discover-models`
+- `ai:agent-run` / `ai:agent-resume` / `ai:agent-reject` / `ai:validate-connection` / `ai:discover-models`
 - 窗口控制
 - 专注会话与专注悬浮窗控制
 - 更新相关事件
-- 媒体选择、授权、保存图片
+- 媒体选择、授权、保存图片与托管媒体保存（`media:save-managed-file`）
 
 ### 3.2 `window.notesAPI`
 
@@ -173,24 +172,24 @@ LifeManager 是纯本地桌面端 Electron 应用，采用标准 Electron 三层
    - `backup:restore-package`（执行强制应急备份并恢复）
 3. 归档底层 `electron/backup/zipArchive.ts` 提供零依赖 PKZIP 2.0 读写（基于 `node:zlib`，支持 STORED/DEFLATE、UTF-8 文件名、Zip-Slip 路径校验、CRC32 与资源上限防护）
 4. 业务编排 `electron/backup/backupService.ts`：
-   - 导出 `.zip` 时通过 `db.backup()` 截取 SQLite v2 在线热快照 `lifemanager.db`（设 `journal_mode = DELETE` 并过期挂起的 `agent_pending_runs`；JSON 回退模式写 `db-snapshot.json`），打包 Notes 工作区与 `.lifemanager/note-meta.json`、安全 `electron-store` 与渲染层 `localStorage` 偏好（`backup-prefs.json`），并写入含逐项 SHA-256 摘要的 `manifest.json`（`secretsExcluded: true`）
-   - 恢复前强制在 `<userData>/backups/pre-restore-*.zip` 生成应急备份；校验 `manifest.json` 与 SHA-256 后，通过 `swapMainSqliteFile`（`electron/db.ts`）原子替换主库（或回退写回 JSON 快照）、恢复 Notes 与安全偏好、调用 `reconcileJournalLibraryMirror` 对账日记库镜像，并触发 FTS5 索引重建（`syncFtsAfterRestore`）
+   - 导出 `.zip` 时通过 `db.backup()` 截取 SQLite v2 在线热快照 `lifemanager.db`（设 `journal_mode = DELETE` 并过期挂起的 `agent_pending_runs`；JSON 回退模式写 `db-snapshot.json`），打包 Notes 工作区与 `.lifemanager/note-meta.json`、`<userData>/media` 托管媒体文件（`media/*`）、安全 `electron-store` 与渲染层 `localStorage` 偏好（`backup-prefs.json`），并写入含逐项 SHA-256 摘要的 `manifest.json`（`secretsExcluded: true`）
+   - 恢复前强制在 `<userData>/backups/pre-restore-*.zip` 生成应急备份；校验 `manifest.json` 与 SHA-256 后，通过 `swapMainSqliteFile`（`electron/db.ts`）原子替换主库（或回退写回 JSON 快照）、恢复 Notes、`<userData>/media`（含 Zip-Slip 路径校验与失败分阶段回滚）与安全偏好、调用 `reconcileJournalLibraryMirror` 对账日记库镜像，并触发 FTS5 索引重建（`syncFtsAfterRestore`）
 5. `safeStorage` 加密的 AI 与联网搜索 API Key（`electron/ai/secretStore.ts`）永远不写入备份包，恢复后提示用户重新核对/填写密钥（`apiKeysExcludedNotice: true`）
 
-### 5.5 AI 解析流
+### 5.5 AI 对话与 Agent 运行时流
 
-典型路径：
+典型路径（2026-12-24 Wave 3 单轨收口后）：
 
-1. `src/pages/AIAssistant/index.tsx` 发起解析请求
-2. `src/services/aiClient.ts` 调用 `window.electronAPI` 的 AI IPC
-3. `electron/ai/parseInput.ts` 负责 provider 调用、schema 规范化、日期规则补全
-4. `src/shared/ai/schemas.ts` / `src/shared/ai/taskDateResolution.ts` 提供共享规范化与日期解析
+1. `src/pages/AIAssistant/index.tsx` 经 `useAIChatSessionStore` / `useAgentTurnRunner` / `useAgentApprovalAndUndo` 发起对话与审批
+2. `src/services/aiAgentBridge.ts` 调用 `window.electronAPI` 的 Agent IPC（`ai:agent-run` / `ai:agent-resume` / `ai:agent-reject`）与记忆 IPC
+3. 主进程 `electron/ai/agentIpc.ts` 与 `electron/ai/agentRuntimeService.ts` 负责原生工具调用、风险分级（Tier A/B/C）、OCC 版本防撞校验与可撤销凭证生成
+4. 跨进程接口契约统一收口在 `src/types/electronApi.ts`、`src/types/aiAgent.ts` 与 `src/shared/ai/reflectionContract.ts`
 
 ### 5.6 专注会话与悬浮窗流
 
 典型路径：
 
-1. `src/pages/FocusTimer.tsx` 或 `src/focus-floating/FocusFloatingWindowApp.tsx` 调用 `window.electronAPI.focusSession*`
+1. `src/pages/FocusTimer.tsx` 或 `src/focus-floating/FocusFloatingWindowApp.tsx` 调用 `window.electronAPI.focusSession*`；历史专注记录的增删改恢复优先经 `src/commands/focus.ts` 调用主进程原子通道 `focus-log:mutate`（`electron/focusSessionCommandAdapter.ts` `executeFocusLogMutate`，在 `mutateMainDB` 单事务写锁内一次性同步更新 `focusLogs`、`dailyStats`、`tasks`、`progressRecords` 与 `habitRecords`，杜绝多进程交错覆写）
 2. `electron/preload.ts` 将 start/pause/resume/stop/getSnapshot/subscribe 暴露给 renderer
 3. `electron/main.ts` 把 IPC 转发给 `electron/focusSessionRuntime.ts`
 4. `focusSessionRuntime` 负责 tick、暂停恢复、完成只触发一次、状态 snapshot 广播
@@ -215,10 +214,12 @@ LifeManager 是纯本地桌面端 Electron 应用，采用标准 Electron 三层
 
 主进程业务数据库的持久化引擎与迁移规则（实施计划见 `docs/plans/2026-10-18-storage-sqlite-migration-plan.md`，实现位于 `electron/storage/*`）：
 
-- 存储引擎：单文件 SQLite 数据库（better-sqlite3 驱动，落点 `%APPDATA%/lifemanager/lifemanager.db`）。业务真源仍是内存 `DBData` 快照与 IPC「整库快照进出」契约；SQLite 中每条记录的真源是其 `payload` JSON 文本列，`ext_id / date / status / type` 只是派生的信息性索引列。27 张表与集合的映射见 `DATA_MODEL.md`「存储形态」。
+- 存储引擎：单文件 SQLite 数据库（better-sqlite3 驱动，落点 `%APPDATA%/lifemanager/lifemanager.db`）。业务真源仍是内存 `DBData` 快照与 IPC「整库快照进出」契约；SQLite 中每条记录的真源是其 `payload` JSON 文本列，`ext_id / date / status / type` 只是派生的信息性索引列。打开库时启用 `busy_timeout = 5000`、`journal_mode = DELETE` 与 `PRAGMA foreign_keys = ON`。表结构与集合映射见 `DATA_MODEL.md`「存储形态」。
+- 脏表级原子写入：`SqliteStore.write()`（`electron/storage/sqliteStore.ts`）按表对序列化行做 SHA-256 摘要比对，仅在单个同步事务内重写发生变更的集合（`DELETE + 批量 INSERT`），未改动集合零 SQL 写入。
+- FTS5 中文全文检索：`electron/storage/schema.ts` 与 `electron/storage/ftsIndexRepository.ts` 维护 `fts_records` 与 `fts_notes` 虚拟表，通过 `electron/storage/zhSegmenter.ts` 对正文及标题同时进行预分词写入（标题索引列为 `segmented_title`，同时保留原始展示列 `title`）；`setupDB` 完成迁移与过期清理后自动同步 `fts_records`，`journalLibrary` 亦在 `runSerializedDBWrite` 锁内通过 `getSharedFtsIndexRepository` 同步。
 - 兼容壳：`electron/db.ts` 的 `getMainDB()` 返回与 lowdb 句柄结构兼容的 `{ data, write }`（`electron/storage/sqliteStore.ts` 的 `StoreHandle`），`main.ts` / `journalLibrary.ts` / `focusSessionCommandAdapter.ts` 等旁路消费方零改动。
-- backend 选择（`setupDB` 三分支，任何 SQLite 打开或迁移失败统一回退 legacy JSON 路径并 `console.error` 详情）：
-  1. `lifemanager.db` 存在 → 直接打开；打开失败（损坏 / 占用）→ 归档为 `lifemanager.db.corrupt-<时间戳>` 后建新空库并明确提示（含从 `db.json.pre-sqlite-<时间戳>` 恢复的指引），不静默、不回退 JSON（此时已无 JSON 源）。
+- backend 选择（`setupDB` 三分支）：
+  1. `lifemanager.db` 存在 → 直接打开；若因文件锁占用、只读或权限拒绝打开失败（`T03-01`），**严禁**静默回退到新建空 `db.json`，改为弹出系统提示对话框（提供重试或定位数据目录）阻止双写分裂；确认损坏时归档为 `lifemanager.db.corrupt-<时间戳>` 后再按恢复优先级重建。
   2. 仅 `db.json` 存在 → 首启自动迁移（`electron/storage/jsonMigrator.ts`）。
   3. 都不存在（全新安装）→ 新建库并种入 26 键空库 + 三个 starter habits（对齐旧 JSON 路径的初始数据）。
 - 首启自动迁移：只认 `db.json` 本体（目录内 `db.json.import-backup-*` 旧快照与仓库内评测快照一律不作为迁移基线）；迁移前复制备份 `db.json.pre-sqlite-<时间戳>` 并写同名 `.md5`；单事务写库后做「内存比对 + 重连读回比对」双层校验，通过后删除原 `db.json`（其逐字节备份即唯一备份）；任一步失败删除半成品库并回退 JSON 路径，全程幂等（已有可用库时直接跳过，不重复导入）。
@@ -244,16 +245,20 @@ LifeManager 是纯本地桌面端 Electron 应用，采用标准 Electron 三层
 - 样式变量主要落在 `src/styles/themes.css`
 - 页面与组件再通过 CSS 变量消费
 
-### 6.4 本地备份与密钥隔离边界
+### 6.4 本地备份、安全边界与跨域计算真源
 
 - 云同步客户端与同步服务端已退役，桌面端运行与备份恢复均纯本地完成，不连接外部同步服务端
-- 本地完整备份包（`.zip`）涵盖 SQLite 主库热快照、Notes 工作区（含 `.lifemanager/note-meta.json`）以及安全偏好（`backup-prefs.json`），并通过 `manifest.json` 的逐文件 SHA-256 校验完整性
+- 本地完整备份包（`.zip`）涵盖 SQLite 主库热快照、Notes 工作区（含 `.lifemanager/note-meta.json`）、`<userData>/media` 托管媒体文件（`media/*`）以及安全偏好（`backup-prefs.json`），并通过 `manifest.json` 的逐文件 SHA-256 校验完整性
 - `safeStorage` 加密存储的 AI 接口密钥与联网搜索密钥（`electron/ai/secretStore.ts`）严格排除在任何备份导出之外（`secretsExcluded: true`、`apiKeysExcludedNotice: true`）
 - `src/utils/syncFilters.ts`、`src/shared/expandedSyncNormalization.ts`、`deletedAt` 与 `updatedAt` 仅承担本地软删除过滤、回收与记录规范化职责
+- 纯公历日期差真源：`src/utils/logicalDate.ts` 导出 `parsePureCalendarDateParts` 与 `diffCalendarDaysUtc`（基于 `Date.UTC` 精确整天差），全站任务循环、甘特、倒计时、习惯与统计统一消费，消除夏令时 23h/25h 偏移
+- 睡眠与饮水聚合唯一真源：`src/services/wellnessTrends.ts` 统一提供 `dedupeSleepRecordsByDate`、`isNapOnlySleepRecord`、`resolveNetSleepDurationMinutes`、`resolveTotalNapDurationMinutes`、`resolveEffectiveSleepDurationMinutes` 与 `dedupeWaterRecordsByDate`，首页、每日总结导出、健康记录顶部/左栏/洞察与统计页全部对齐该口径；饮水目标区间（`MIN_WATER_GOAL_ML = 500`、`MAX_WATER_GOAL_ML = 5000`）与原子调水命令 `setDailyWaterAmount` 收口在 `src/commands/waterModel.ts` / `src/commands/wellness.ts`
+- XSS 与富文本安全边界：`src/utils/htmlSanitize.ts` 对 Notes Markdown 编辑态（`NotesEditableMdxSurface.tsx`）、只读阅读与导出态（`MarkdownReadRenderer.tsx`）以及 Mermaid SVG（`ChatMermaidBlock.tsx`）执行统一白名单 HTML/属性/协议净化
+- 媒体与托管文件边界：`media:save-managed-file` 将桌面端饮食照片等受管媒体写入 `<userData>/media`；`electron/mediaAccess.ts` 对自动预授权仅授单文件内存会话白名单（不自动永久写入整父目录或自动放行 SVG）
 
 ### 6.5 本地专属能力边界
 
 - `window.notesAPI` 对应本地文件系统工作区，其 Markdown 文件与 `.lifemanager/note-meta.json` 随完整 `.zip` 本地备份打包与恢复
 - `window.electronAPI.selectMedia / authorizeMediaPaths / getPathForFile` 对应本地桌面文件能力
 - `JournalLibrary` 仍然是 `journals` 的本地镜像桥，恢复后通过 `reconcileJournalLibraryMirror` 对账，不是独立主数据源
-- 本地媒体素材、窗口大小/位置（`focusFloatingWindow.bounds`）与加密密钥继续保持设备本机状态
+- 本地媒体素材（除写入 `<userData>/media` 的托管附件外）、窗口大小/位置（`focusFloatingWindow.bounds`）与加密密钥继续保持设备本机状态

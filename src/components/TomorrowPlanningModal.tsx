@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useCallback, useState, useEffect, useMemo, useRef } from 'react';
 import { App, Form, Space, Empty, Select, DatePicker } from 'antd';
 import {
   DragDropContext,
@@ -97,7 +97,10 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
     [tomorrow],
   );
 
-  const fetchTasks = async () => {
+  const messageRef = useRef(message);
+  messageRef.current = message;
+
+  const fetchTasks = useCallback(async () => {
     const requestId = ++fetchRequestIdRef.current;
     try {
       const dbData = await getDB();
@@ -115,9 +118,9 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
         return;
       }
       console.error('Failed to fetch tomorrow planning tasks:', error);
-      message.error?.('加载任务失败，请重试');
+      messageRef.current.error?.('加载任务失败，请重试');
     }
-  };
+  }, []);
 
   useEffect(() => {
     if (visible) {
@@ -128,7 +131,7 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
       addTaskDiscardConfirmRef.current = null;
       addTaskDirtyRef.current = false;
     }
-  }, [visible]);
+  }, [fetchTasks, visible]);
 
   useEffect(() => () => {
     fetchRequestIdRef.current += 1;
@@ -183,7 +186,7 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
       readonlyTomorrowTasks: readonlyList,
       tomorrowCount: unifiedTomorrow.length,
     };
-  }, [planAnchorDate, taskOccurrences, tasks, tomorrow]);
+  }, [planAnchorDate, startOfWeek, taskOccurrences, tasks, tomorrow]);
 
   const handleDragEnd = async (result: DropResult) => {
     const { source, destination, draggableId } = result;

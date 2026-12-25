@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { App as AntdApp } from 'antd';
@@ -226,11 +226,11 @@ describe('AIAssistantPage integration', () => {
       }),
       aiAgentRun: aiAgentRunMock,
       aiAgentResume: aiAgentResumeMock,
-      aiAgentReject: vi.fn(async () => ({ ok: true, runId: 'r', status: 'rejected', message: 'ok' })),
+      aiAgentReject: vi.fn(async () => ({ ok: true, runId: 'r', status: 'rejected' as const, message: 'ok' })),
       aiAgentListPending: vi.fn(async () => [...pendingRunsStore]),
       aiAgentUndo: vi.fn(async () => ({ ok: true, message: '已撤销' })),
       aiStreamSubscribe: vi.fn(() => () => undefined),
-    };
+    } as unknown as Window['electronAPI'];
 
     renderPage();
 
@@ -272,7 +272,7 @@ describe('AIAssistantPage integration', () => {
     (window as typeof window & { electronAPI?: unknown }).electronAPI = {
       dbRead: vi.fn(async () => snapshot),
       dbUpdate: vi.fn(async () => snapshot),
-    };
+    } as unknown as Window['electronAPI'];
 
     renderPage();
 

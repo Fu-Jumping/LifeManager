@@ -965,11 +965,15 @@ describe('WeekView prototype layout', () => {
       id: 'est-overnight',
       title: '无结束跨夜估算',
       status: 'todo' as const,
+      isDailyPlan: false,
+      timeSpent: 0,
       dateMode: 'single' as const,
       startDate: '2026-05-05',
       planDate: '2026-05-05',
       startTime: '23:30',
       estimatedTime: 90,
+      createdAt: '2026-05-05T00:00:00.000Z',
+      updatedAt: '2026-05-05T00:00:00.000Z',
     };
     expect(resolveTaskIntervalsOnDate(estOvernightTask, '2026-05-05', '2026-05-04')).toEqual([[1410, 1440]]);
     expect(resolveTaskIntervalsOnDate(estOvernightTask, '2026-05-06', '2026-05-05')).toEqual([[0, 60]]);
@@ -1186,5 +1190,67 @@ describe('WeekView prototype layout', () => {
     // 点击收起恢复
     fireEvent.click(earlyToggle);
     expect(screen.queryByText('清晨锻炼')).not.toBeInTheDocument();
+  });
+
+  it('T09-10: marks selected all-day pills with is-selected, uses minHeight on inline composer, and keeps subtle header dividers in CSS', async () => {
+    const data = buildData();
+    data.tasks = [
+      {
+        id: 'allday-selected',
+        title: '选中的全天事项',
+        status: 'todo',
+        dateMode: 'single',
+        startDate: '2026-05-04',
+        planDate: '2026-05-04',
+      },
+      {
+        id: 'allday-other',
+        title: '未选中的全天事项',
+        status: 'todo',
+        dateMode: 'single',
+        startDate: '2026-05-04',
+        planDate: '2026-05-04',
+      },
+    ];
+
+    const { container } = render(
+      <WeekView
+        date={dayjs('2026-05-04')}
+        data={data}
+        selected={{ type: 'task', id: 'allday-selected' }}
+        onTaskCheck={vi.fn()}
+        onTaskClick={vi.fn()}
+        onCourseClick={vi.fn()}
+        onTaskDrop={vi.fn()}
+        onQuickCreate={vi.fn()}
+      />,
+    );
+
+    const pills = container.querySelectorAll<HTMLButtonElement>('.cal-allpill');
+    expect(pills).toHaveLength(2);
+    expect(pills[0]).toHaveClass('is-selected');
+    expect(pills[1]).not.toHaveClass('is-selected');
+
+    // 窄列 15 分钟拖选触发内联快建框时使用 minHeight 而非固定 height 避免提示溢出
+    const lane = container.querySelector<HTMLElement>('.cal-day-lane[data-date="2026-05-06"]')!;
+    lane.getBoundingClientRect = () => ({
+      x: 0, y: 0, top: 0, left: 0, right: 0, bottom: 780, width: 80, height: 780,
+      toJSON: () => ({}),
+    });
+    pointerDownAt(lane, 104);
+    pointerMoveAt(117);
+    pointerUpAt(117);
+
+    await screen.findByRole('textbox', { name: '日程标题' });
+    const composer = container.querySelector<HTMLElement>('.cal-composer');
+    expect(composer).not.toBeNull();
+    expect(composer?.style.height).toBe('');
+    expect(composer?.style.minHeight).toBe('46px');
+
+    const css = nodeFs.readFileSync('src/pages/Calendar/calendar-prototype.css', 'utf8');
+    expect(css).toContain('#page-calendar .cal-day-col-head');
+    expect(css).toContain('border-inline-end: 1px solid var(--cal-line-soft)');
+    expect(css).toContain('#page-calendar .cal-allpill.is-selected');
+    expect(css).toContain('overflow-wrap: anywhere');
   });
 });

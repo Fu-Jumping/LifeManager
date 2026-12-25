@@ -319,7 +319,7 @@ describe('migrateJsonToSqlite 八步迁移流程', () => {
       }
       probe.close();
     } finally {
-      store.close();
+      closeIfPossible(store);
     }
   });
 
@@ -330,7 +330,7 @@ describe('migrateJsonToSqlite 八步迁移流程', () => {
     writeFileSync(jsonPath, JSON.stringify(buildSourceData()), 'utf8');
 
     const firstStore = await migrateJsonToSqlite(jsonPath, sqlitePath);
-    firstStore.close();
+    closeIfPossible(firstStore);
 
     // 二次调用前放一份内容不同的 db.json，验证不会被再次导入
     writeFileSync(
@@ -346,7 +346,7 @@ describe('migrateJsonToSqlite 八步迁移流程', () => {
         'task-2',
       ]);
     } finally {
-      secondStore.close();
+      closeIfPossible(secondStore);
     }
 
     const probe = new Database(sqlitePath, { readonly: true });
@@ -419,7 +419,7 @@ describe('migrateJsonToSqlite 八步迁移流程', () => {
       expect(existsSync(jsonPath)).toBe(false);
       expect(listBackups(dir)).toHaveLength(1);
     } finally {
-      store.close();
+      closeIfPossible(store);
     }
 
     // 重开 SQLite 与二次调用迁移均幂等，且备份文件保持唯一一份
@@ -432,7 +432,7 @@ describe('migrateJsonToSqlite 八步迁移流程', () => {
     }
 
     const secondStore = await migrateJsonToSqlite(jsonPath, sqlitePath, { appVersion: '2.3.0' });
-    secondStore.close();
+    closeIfPossible(secondStore);
     expect(listBackups(dir)).toHaveLength(1);
   });
 
@@ -483,7 +483,7 @@ describe('migrateJsonToSqlite 八步迁移流程', () => {
       expect(() => verifyMigration(source, store)).not.toThrow();
 
       for (const collection of ARRAY_COLLECTIONS) {
-        const items = store.data[collection] as Array<Record<string, unknown>>;
+        const items = store.data[collection] as unknown as Array<Record<string, unknown>>;
         if (!COLLECTION_EXTRACTORS[collection].extId) {
           expect(items).toHaveLength(2);
           continue;
@@ -496,7 +496,7 @@ describe('migrateJsonToSqlite 八步迁移流程', () => {
         });
       }
     } finally {
-      store.close();
+      closeIfPossible(store);
     }
 
     // 重开后磁盘落库结果一致
@@ -505,7 +505,7 @@ describe('migrateJsonToSqlite 八步迁移流程', () => {
       expect(reopened.data.tasks).toHaveLength(2);
       expect((reopened.data.tasks[0] as unknown as Record<string, unknown>).id).toBe('101');
       expect((reopened.data.focusLogs[0] as unknown as Record<string, unknown>).id).toBe('101');
-      expect((reopened.data.reflectionLetters[0] as unknown as Record<string, unknown>).id).toBe('101');
+      expect((reopened.data.reflectionLetters?.[0] as unknown as Record<string, unknown> | undefined)?.id).toBe('101');
     } finally {
       reopened.close();
     }

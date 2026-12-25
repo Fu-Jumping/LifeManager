@@ -329,7 +329,7 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
   journal,
   tomorrowTasks,
   theme = 'emerald',
-  username = '用户',
+  username: _username = '用户',
   sleep,
   dietRecords,
   waterRecord,

@@ -453,4 +453,18 @@ describe('Figma design system library', () => {
     expect(container.querySelector('[data-figma-icon="non-existent-icon"]')).toBeNull();
     expect(FIGMA_ICON_REGISTRY.checkmark.inner).not.toContain('fill-opacity="0.7"');
   });
+
+  it('T13-11: sets overflow: visible on .lm-ds-icon and .lm-ds-icon svg so 3px-half-stroke arc icons are not clipped', () => {
+    const css = RAW_SOURCES['/src/components/design-system/design-system.css']
+      ?? (
+        process as unknown as {
+          getBuiltinModule: (moduleName: 'fs') => {
+            readFileSync: (path: string, encoding: 'utf8') => string;
+          };
+        }
+      ).getBuiltinModule('fs').readFileSync('src/components/design-system/design-system.css', 'utf8');
+
+    expect(css).toMatch(/\.lm-ds-icon\s*\{[^}]*overflow:\s*visible\s*;/);
+    expect(css).toMatch(/\.lm-ds-icon\s+svg\s*\{[^}]*overflow:\s*visible\s*;/);
+  });
 });

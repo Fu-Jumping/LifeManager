@@ -5,13 +5,13 @@ import { describe, expect, it, vi, beforeEach } from 'vitest';
 import type { Task } from '../../../types';
 import ProjectQuickEditModal from './ProjectQuickEditModal';
 
-const saveTask = vi.fn(async () => undefined);
+const saveTask = vi.fn<(task: Task, ...args: unknown[]) => Promise<void>>(async () => undefined);
 const softDeleteTask = vi.fn(async () => ({ changed: true }));
 const softDeleteTaskProgressRecords = vi.fn(async () => ({ changed: true, removedCount: 1, progressRecords: [] }));
 const findTaskById = vi.fn(async (): Promise<Task | undefined> => undefined);
 
 vi.mock('../../../commands/tasks', () => ({
-  saveTask: (...args: unknown[]) => saveTask(...(args as [])),
+  saveTask: (...args: unknown[]) => saveTask(...(args as [Task, ...unknown[]])),
   softDeleteTask: (...args: unknown[]) => softDeleteTask(...(args as [])),
 }));
 
@@ -232,7 +232,7 @@ describe('ProjectQuickEditModal（原型 #new-project-dialog）', () => {
   });
 
   it('rejects whitespace-only title, trims valid title, converts time units sensibly, and guards delete double-click', async () => {
-    const { onDeleted } = renderModal(null);
+    renderModal(null);
 
     fireEvent.change(screen.getByLabelText('名称'), { target: { value: '   ' } });
     fireEvent.click(screen.getByRole('button', { name: '保存' }));

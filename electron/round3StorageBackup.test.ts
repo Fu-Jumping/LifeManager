@@ -281,7 +281,7 @@ describe('Round 3 Slice A — storage, backup, FTS, and lease hardening', () => 
           await liveStore.write();
         },
       });
-      await snapshotSvc.captureSnapshot({ batchId: 'b1', toolName: 'test', riskLevel: 'r1' });
+      await snapshotSvc.captureSnapshot({ batchId: 'b1', clientId: 'codex', capturedAt: '2026-12-24T00:00:00.000Z' });
 
       // Mutate and restore via fallback path (no swapMainSqliteFile)
       liveDb.prepare('DELETE FROM memory_items').run();
@@ -337,20 +337,18 @@ describe('Round 3 Slice A — storage, backup, FTS, and lease hardening', () => 
       mutateDB: async (mutator) => mutator(snapshot).result,
       executeToolCall: async () => ({
         kind: 'ok',
+        data: {},
         summary: 'wrote',
         mutatedCollections: ['tasks'],
       }),
-      isRendererDirty: () => false,
     });
 
     const response = await manager.executeTool({
       toolName: 'task.create',
       args: { title: 'Test' },
-      riskLevel: 'r1',
       context: {
         clientId: 'codex',
         scope: 'write_r1',
-        tokenType: 'scoped',
       },
     });
     expect(response).toMatchObject({ ok: false, undoAvailable: false, errorCode: 'COMMIT_FAILED' });

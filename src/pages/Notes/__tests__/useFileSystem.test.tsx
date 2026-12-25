@@ -9,8 +9,8 @@ import {
 } from '../../../services/externalAgentLeaseState';
 
 const readFileMock = vi.fn();
-const readDirMock = vi.fn(async () => ({ success: true, data: [], rootPath: 'C:\\notes' }));
-const writeFileMock = vi.fn(async () => ({ success: true }));
+const readDirMock = vi.fn<() => Promise<{ success: boolean; data: Array<Record<string, unknown>>; rootPath: string }>>(async () => ({ success: true, data: [], rootPath: 'C:\\notes' }));
+const writeFileMock = vi.fn<() => Promise<{ success: boolean; code?: string; error?: string; mtimeMs?: number }>>(async () => ({ success: true }));
 const createMock = vi.fn(async () => ({ success: true }));
 const renameMock = vi.fn(async () => ({ success: true }));
 const deleteMock = vi.fn(async () => ({ success: true }));
@@ -370,7 +370,7 @@ describe('useFileSystem', () => {
     writeFileMock.mockClear();
 
     // Begin switching from a.md to b.md (readFile('b.md') is now in flight)
-    let openBPromise!: Promise<void>;
+    let openBPromise!: Promise<boolean>;
     act(() => {
       openBPromise = result.current.openFile('C:\\notes\\b.md');
     });

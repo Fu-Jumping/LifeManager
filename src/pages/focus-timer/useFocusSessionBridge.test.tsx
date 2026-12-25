@@ -47,19 +47,19 @@ const runningSnapshot: FocusSessionSnapshot = {
 
 describe('useFocusSessionBridge', () => {
   let snapshotListener: ((snapshot: FocusSessionSnapshot) => void) | null = null;
-  let unsubscribe: ReturnType<typeof vi.fn>;
+  let unsubscribe: ReturnType<typeof vi.fn<() => void>>;
 
   beforeEach(() => {
-    unsubscribe = vi.fn();
+    unsubscribe = vi.fn<() => void>();
     snapshotListener = null;
-    (window as typeof window & { electronAPI?: Partial<Window['electronAPI']> }).electronAPI = {
+    (window as unknown as { electronAPI?: Partial<Window['electronAPI']> }).electronAPI = {
       focusSessionGetSnapshot: vi.fn(async () => idleSnapshot),
       focusSessionSubscribe: vi.fn((callback) => {
         snapshotListener = callback;
         return unsubscribe;
       }),
       focusSessionStart: vi.fn(async () => runningSnapshot),
-      focusSessionPause: vi.fn(async () => ({ ...runningSnapshot, status: 'paused', isActive: false })),
+      focusSessionPause: vi.fn(async () => ({ ...runningSnapshot, status: 'paused' as const, isActive: false })),
       focusSessionResume: vi.fn(async () => runningSnapshot),
       focusSessionStop: vi.fn(async () => idleSnapshot),
       focusFloatingShow: vi.fn(async () => true),
@@ -68,7 +68,7 @@ describe('useFocusSessionBridge', () => {
   });
 
   afterEach(() => {
-    delete (window as typeof window & { electronAPI?: Partial<Window['electronAPI']> }).electronAPI;
+    delete (window as unknown as { electronAPI?: unknown }).electronAPI;
     vi.restoreAllMocks();
   });
 
@@ -141,7 +141,7 @@ describe('useFocusSessionBridge', () => {
     const initialPromise = new Promise<FocusSessionSnapshot>((resolve) => {
       resolveInitial = resolve;
     });
-    (window as typeof window & { electronAPI?: Partial<Window['electronAPI']> }).electronAPI = {
+    (window as unknown as { electronAPI?: Partial<Window['electronAPI']> }).electronAPI = {
       focusSessionGetSnapshot: vi.fn(() => initialPromise),
       focusSessionSubscribe: vi.fn((callback) => {
         snapshotListener = callback;

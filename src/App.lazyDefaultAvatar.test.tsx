@@ -47,7 +47,7 @@ describe('App default avatar bootstrap', () => {
     vi.resetModules();
     sessionStorage.setItem('splashShown', 'true');
     localStorage.setItem('sidebarCollapsed', 'false');
-    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+    (window as unknown as { electronAPI?: unknown }).electronAPI = {
       dbRead: vi.fn().mockResolvedValue({
         settings: {
           general: {
@@ -83,13 +83,19 @@ describe('App default avatar bootstrap', () => {
     sessionStorage.clear();
     localStorage.clear();
     document.body.innerHTML = '';
-    (window as typeof window & { electronAPI?: unknown }).electronAPI = undefined;
+    (window as unknown as { electronAPI?: unknown }).electronAPI = undefined;
   });
 
   it('renders the initial shell without importing task constants for the default avatar', async () => {
     mockAppDependencies();
 
-    const { default: App } = await import('./App');
+    const [{ default: App }, { DEFAULT_AVATAR }] = await Promise.all([
+      import('./App'),
+      import('./constants/assets'),
+    ]);
+
+    expect(DEFAULT_AVATAR).toBeTruthy();
+    expect(DEFAULT_AVATAR).not.toContain('Four-leaf clover.jpg');
 
     render(<App />);
 

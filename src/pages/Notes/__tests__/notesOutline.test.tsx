@@ -45,6 +45,22 @@ describe('notes outline parser', () => {
     expect(parseNotesOutline('普通正文\n\n- 列表')).toEqual([]);
   });
 
+  it('T10-12: preserves trailing # in heading titles like ## C# while stripping closing ATX # sequences', () => {
+    const markdown = [
+      '# F#',
+      '## C#',
+      '### C# 语法 ###',
+      '#### 标题###',
+    ].join('\n');
+
+    expect(parseNotesOutline(markdown)).toEqual([
+      { level: 1, text: 'F#', occurrenceIndex: 0 },
+      { level: 2, text: 'C#', occurrenceIndex: 0 },
+      { level: 3, text: 'C# 语法', occurrenceIndex: 0 },
+      { level: 4, text: '标题###', occurrenceIndex: 0 },
+    ]);
+  });
+
   it('counts visible characters without whitespace', () => {
     expect(countNotesCharacters('你好 世界\n第二行')).toBe(7);
     expect(countNotesCharacters('')).toBe(0);

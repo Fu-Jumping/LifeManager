@@ -28,7 +28,7 @@ describe('ThemeProvider startup theme bootstrap', () => {
     document.body.style.backgroundColor = '';
     document.body.style.colorScheme = '';
 
-    window.electronAPI = {
+    (window as unknown as { electronAPI?: unknown }).electronAPI = {
       dbRead: vi.fn(() => new Promise(() => {})),
       dbWrite: vi.fn(),
       dbUpdate: vi.fn(),
@@ -57,7 +57,7 @@ describe('ThemeProvider startup theme bootstrap', () => {
     document.documentElement.removeAttribute('data-theme');
     document.documentElement.style.backgroundColor = '';
     document.documentElement.style.colorScheme = '';
-    delete (window as Window & { electronAPI?: Window['electronAPI'] }).electronAPI;
+    delete (window as unknown as { electronAPI?: unknown }).electronAPI;
   });
 
   it('syncs the startup theme snapshot onto documentElement and body', async () => {
@@ -81,7 +81,7 @@ describe('ThemeProvider startup theme bootstrap', () => {
   });
 
   it('syncs dark warm charcoal startup snapshot (#161513) onto documentElement and body', async () => {
-    window.electronAPI = {
+    (window as unknown as { electronAPI?: unknown }).electronAPI = {
       ...window.electronAPI!,
       getStartupSnapshot: vi.fn(() => ({
         userTheme: 'soil',
@@ -129,7 +129,7 @@ describe('ThemeProvider startup theme bootstrap', () => {
     }));
 
     try {
-      window.electronAPI = {
+      (window as unknown as { electronAPI?: unknown }).electronAPI = {
         ...window.electronAPI!,
         getStartupSnapshot: vi.fn(() => ({
           userTheme: 'emerald',
@@ -168,7 +168,7 @@ describe('ThemeProvider startup theme bootstrap', () => {
 
       vi.useFakeTimers();
       vi.setSystemTime(new Date('2026-04-23T12:00:00'));
-      window.electronAPI = {
+      (window as unknown as { electronAPI?: unknown }).electronAPI = {
         ...window.electronAPI!,
         getStartupSnapshot: vi.fn(() => ({
           userTheme: 'emerald',
@@ -238,7 +238,7 @@ describe('ThemeProvider startup theme bootstrap', () => {
 
     try {
       vi.setSystemTime(new Date('2026-04-23T12:00:00'));
-      window.electronAPI = {
+      (window as unknown as { electronAPI?: unknown }).electronAPI = {
         ...window.electronAPI!,
         getStartupSnapshot: vi.fn(() => ({
           userTheme: 'emerald',
@@ -302,7 +302,7 @@ describe('ThemeProvider startup theme bootstrap', () => {
 
     try {
       vi.setSystemTime(new Date('2026-04-23T02:30:00'));
-      window.electronAPI = {
+      (window as unknown as { electronAPI?: unknown }).electronAPI = {
         ...window.electronAPI!,
         getStartupSnapshot: vi.fn(() => ({
           userTheme: 'emerald',
@@ -369,7 +369,7 @@ describe('ThemeProvider startup theme bootstrap', () => {
     act(() => {
       dispatchDBUpdated('settings', {
         schedule: { startOfWeek: 0 },
-      });
+      } as unknown as import('../types').AppSettings);
     });
 
     await waitFor(() => {

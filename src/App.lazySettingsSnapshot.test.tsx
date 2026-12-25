@@ -46,7 +46,7 @@ describe('App settings snapshot bootstrap', () => {
   beforeEach(() => {
     sessionStorage.setItem('splashShown', 'true');
     localStorage.setItem('sidebarCollapsed', 'false');
-    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+    (window as unknown as { electronAPI?: unknown }).electronAPI = {
       dbRead: vi.fn().mockResolvedValue({
         settings: {
           general: {
@@ -88,7 +88,7 @@ describe('App settings snapshot bootstrap', () => {
     sessionStorage.clear();
     localStorage.clear();
     document.body.innerHTML = '';
-    (window as typeof window & { electronAPI?: unknown }).electronAPI = undefined;
+    (window as unknown as { electronAPI?: unknown }).electronAPI = undefined;
   });
 
   it('renders the initial shell without importing the full db service module', async () => {
@@ -105,7 +105,7 @@ describe('App settings snapshot bootstrap', () => {
   it('keeps the startup theme snapshot before the async settings read resolves', async () => {
     mockAppDependencies();
 
-    (window as typeof window & { electronAPI?: Window['electronAPI'] }).electronAPI = {
+    (window as unknown as { electronAPI?: unknown }).electronAPI = {
       ...(window as typeof window & { electronAPI?: Window['electronAPI'] }).electronAPI,
       dbRead: vi.fn(() => new Promise(() => {})),
       getStartupThemeSnapshot: vi.fn(() => ({

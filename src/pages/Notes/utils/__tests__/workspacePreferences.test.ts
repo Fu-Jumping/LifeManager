@@ -73,8 +73,9 @@ describe('workspacePreferences', () => {
         title: 'notes',
         key: 'C:\\vault\\notes',
         isLeaf: false,
+        type: 'directory' as const,
         children: [
-          { title: 'plan.md', key: 'C:\\vault\\notes\\plan.md', isLeaf: true },
+          { title: 'plan.md', key: 'C:\\vault\\notes\\plan.md', isLeaf: true, type: 'file' as const },
         ],
       },
     ];

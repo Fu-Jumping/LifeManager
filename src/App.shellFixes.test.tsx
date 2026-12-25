@@ -23,8 +23,8 @@ const nodeFs = (
 const statisticsConsumedCallbacks: Array<(() => void) | undefined> = [];
 let healthRecordContextTrigger: ((state: { selectedDate: string; activeSection: 'sleep' | 'diet' }) => void) | undefined;
 let latestAIAssistantEntry: any = null;
-const isWeeklyReflectionDueMock = vi.fn(() => false);
-const markWeeklyReflectionPromptedMock = vi.fn((schedule: unknown) => schedule);
+const isWeeklyReflectionDueMock = vi.fn<(...args: unknown[]) => boolean>(() => false);
+const markWeeklyReflectionPromptedMock = vi.fn<(...args: unknown[]) => unknown>((schedule: unknown) => schedule);
 
 vi.mock('./pages/DailySummary', () => ({
   default: () => <div data-testid="daily-summary-page">DailySummary</div>,
@@ -484,8 +484,8 @@ describe('App shell bug fixes', () => {
       ),
     }));
 
-    const existingApi = (window as { electronAPI?: Record<string, unknown> }).electronAPI ?? {};
-    (window as { electronAPI?: Record<string, unknown> }).electronAPI = {
+    const existingApi = (window as unknown as { electronAPI?: Record<string, unknown> }).electronAPI ?? {};
+    (window as unknown as { electronAPI?: Record<string, unknown> }).electronAPI = {
       ...existingApi,
       externalAgentGetLeaseState: getLeaseStateMock,
       externalAgentSubscribeLeaseState: vi.fn((cb: (state: ExternalAgentLeaseState) => void) => {
@@ -602,8 +602,8 @@ describe('App shell bug fixes', () => {
       ...overrides,
     });
 
-    const existingApi = (window as { electronAPI?: Record<string, unknown> }).electronAPI ?? {};
-    (window as { electronAPI?: Record<string, unknown> }).electronAPI = {
+    const existingApi = (window as unknown as { electronAPI?: Record<string, unknown> }).electronAPI ?? {};
+    (window as unknown as { electronAPI?: Record<string, unknown> }).electronAPI = {
       ...existingApi,
       externalAgentGetLeaseState: vi.fn(
         () =>
@@ -700,8 +700,8 @@ describe('App shell bug fixes', () => {
   it('PR1-9: guards Ctrl+, against defaultPrevented, splash screen, and visible overlays', async () => {
     // 1. Blocked while splash screen is visible
     sessionStorage.removeItem('splashShown');
-    const existingApi = (window as { electronAPI?: Record<string, unknown> }).electronAPI ?? {};
-    (window as { electronAPI?: Record<string, unknown> }).electronAPI = {
+    const existingApi = (window as unknown as { electronAPI?: Record<string, unknown> }).electronAPI ?? {};
+    (window as unknown as { electronAPI?: Record<string, unknown> }).electronAPI = {
       ...existingApi,
       dbRead: vi.fn(async () => ({
         settings: {
@@ -728,7 +728,7 @@ describe('App shell bug fixes', () => {
 
     // 2. Blocked when another dialog/overlay is visible or event.defaultPrevented is true
     sessionStorage.setItem('splashShown', 'true');
-    (window as { electronAPI?: Record<string, unknown> }).electronAPI = {
+    (window as unknown as { electronAPI?: Record<string, unknown> }).electronAPI = {
       ...existingApi,
       getStartupSnapshot: vi.fn(() => ({
         userTheme: 'emerald',
@@ -767,8 +767,8 @@ describe('App shell bug fixes', () => {
   it('HS-10: restores auto-collapsed sidebar when exiting AI Workbench via Return To Source, Journal Library (key 10), or onOpenPage', async () => {
     let openPageCb: ((page: 'daily-summary' | 'focus-timer') => void) | undefined;
     localStorage.setItem('sidebarCollapsed', 'false');
-    const existingApi = (window as { electronAPI?: Record<string, unknown> }).electronAPI ?? {};
-    (window as { electronAPI?: Record<string, unknown> }).electronAPI = {
+    const existingApi = (window as unknown as { electronAPI?: Record<string, unknown> }).electronAPI ?? {};
+    (window as unknown as { electronAPI?: Record<string, unknown> }).electronAPI = {
       ...existingApi,
       onOpenPage: vi.fn((cb: (page: 'daily-summary' | 'focus-timer') => void) => {
         openPageCb = cb;
@@ -835,8 +835,8 @@ describe('App shell bug fixes', () => {
       lastError: null,
     };
 
-    const existingApi = (window as { electronAPI?: Record<string, unknown> }).electronAPI ?? {};
-    (window as { electronAPI?: Record<string, unknown> }).electronAPI = {
+    const existingApi = (window as unknown as { electronAPI?: Record<string, unknown> }).electronAPI ?? {};
+    (window as unknown as { electronAPI?: Record<string, unknown> }).electronAPI = {
       ...existingApi,
       externalAgentGetLeaseState: vi.fn(async () => idleWithDeferred),
       externalAgentSubscribeLeaseState: vi.fn(() => () => undefined),
@@ -910,8 +910,8 @@ describe('App shell bug fixes', () => {
         batchId: 'batch-app-conflict',
       });
 
-    const existingApi = (window as { electronAPI?: Record<string, unknown> }).electronAPI ?? {};
-    (window as { electronAPI?: Record<string, unknown> }).electronAPI = {
+    const existingApi = (window as unknown as { electronAPI?: Record<string, unknown> }).electronAPI ?? {};
+    (window as unknown as { electronAPI?: Record<string, unknown> }).electronAPI = {
       ...existingApi,
       externalAgentGetLeaseState: vi.fn(async () => ({
         mode: 'active_write_lease',
@@ -990,5 +990,134 @@ describe('App shell bug fixes', () => {
       expect(screen.queryByTestId('spectator-banner-force-undo-modal')).not.toBeInTheDocument();
       expect(screen.queryByTestId('spectator-mode-banner')).not.toBeInTheDocument();
     });
+  });
+
+  it('T01-11: reads isFocusActive via ref without rebinding global focus start listeners and skips orphaned 5s undo failure timer after unmount', async () => {
+    const addListenerSpy = vi.spyOn(window, 'addEventListener');
+    const removeListenerSpy = vi.spyOn(window, 'removeEventListener');
+    const setTimeoutSpy = vi.spyOn(globalThis, 'setTimeout');
+
+    let leaseCallback: ((state: ExternalAgentLeaseState) => void) | undefined;
+    let rejectUndo!: (error: Error) => void;
+    const undoBatchMock = vi.fn(
+      () =>
+        new Promise((_, reject) => {
+          rejectUndo = reject;
+        }),
+    );
+
+    const existingApi = (window as unknown as { electronAPI?: Record<string, unknown> }).electronAPI ?? {};
+    (window as unknown as { electronAPI?: Record<string, unknown> }).electronAPI = {
+      ...existingApi,
+      externalAgentGetLeaseState: vi.fn(async () => ({
+        mode: 'active_write_lease',
+        leaseId: 'lease-t01-11',
+        batchId: 'batch-t01-11',
+        clientId: 'codex',
+        clientDisplayName: 'OpenAI Codex',
+        currentActionSummary: '更新任务',
+        startedAt: '2026-12-25T10:00:00.000Z',
+        lastHeartbeatAt: '2026-12-25T10:00:00.000Z',
+        expiresAt: '2026-12-25T10:05:00.000Z',
+        readCountActive: 0,
+        deferredFocusCount: 0,
+        deferredFocusItems: [],
+        dirtySourceIds: [],
+        lastError: null,
+      })),
+      externalAgentSubscribeLeaseState: vi.fn((cb: (state: ExternalAgentLeaseState) => void) => {
+        leaseCallback = cb;
+        return () => undefined;
+      }),
+      externalAgentSubscribeHubUpdated: vi.fn(() => () => undefined),
+      externalAgentListAuditBatches: vi.fn(async () => [
+        {
+          batchId: 'batch-t01-11',
+          clientId: 'codex',
+          scope: 'write_r2_trusted_snapshot',
+          status: 'committed',
+          startedAt: '2026-12-25T10:00:00.000Z',
+          committedAt: '2026-12-25T10:00:02.000Z',
+          summary: '更新任务',
+          hasFullSnapshot: true,
+          entries: [{ seq: 1 }],
+          affectedCollections: ['tasks'],
+          affectedPaths: [],
+          undoAvailable: true,
+        },
+      ]),
+      externalAgentUndoBatch: undoBatchMock,
+    };
+
+    const { unmount } = render(<App />);
+    await screen.findByTestId('daily-summary-page');
+    await screen.findByTestId('spectator-mode-banner');
+
+    const countFocusStartRegistrations = () =>
+      addListenerSpy.mock.calls.filter(
+        ([eventName]) => eventName === 'start-focus-task' || eventName === 'start-focus-habit',
+      ).length;
+    const countFocusStartRemovals = () =>
+      removeListenerSpy.mock.calls.filter(
+        ([eventName]) => eventName === 'start-focus-task' || eventName === 'start-focus-habit',
+      ).length;
+
+    expect(countFocusStartRegistrations()).toBe(2);
+    expect(countFocusStartRemovals()).toBe(0);
+
+    // Toggle focus active true -> false -> true: listeners must NOT rebind
+    act(() => {
+      window.dispatchEvent(new CustomEvent('focus-timer-status', { detail: { isActive: true } }));
+    });
+    act(() => {
+      window.dispatchEvent(new CustomEvent('start-focus-task', { detail: { id: 'blocked-task', title: 'Blocked' } }));
+    });
+    expect(localStorage.getItem('pendingFocusTaskId')).toBeNull();
+    expect(countFocusStartRegistrations()).toBe(2);
+    expect(countFocusStartRemovals()).toBe(0);
+
+    act(() => {
+      window.dispatchEvent(new CustomEvent('focus-timer-status', { detail: { isActive: false } }));
+    });
+    act(() => {
+      window.dispatchEvent(new CustomEvent('start-focus-task', { detail: { id: 'allowed-task', title: 'Allowed' } }));
+    });
+    expect(localStorage.getItem('pendingFocusTaskId')).toBe('allowed-task');
+    expect(countFocusStartRegistrations()).toBe(2);
+    expect(countFocusStartRemovals()).toBe(0);
+
+    // Transition lease to idle -> receipt banner appears -> click undo -> unmount before reject
+    await act(async () => {
+      leaseCallback?.({
+        mode: 'idle',
+        leaseId: null,
+        batchId: null,
+        clientId: null,
+        clientDisplayName: null,
+        currentActionSummary: null,
+        startedAt: null,
+        lastHeartbeatAt: null,
+        expiresAt: null,
+        readCountActive: 0,
+        deferredFocusCount: 0,
+        deferredFocusItems: [],
+        dirtySourceIds: [],
+        lastError: null,
+      });
+    });
+
+    fireEvent.click(await screen.findByTestId('spectator-banner-undo-receipt'));
+    const timerCountBeforeUnmount = setTimeoutSpy.mock.calls.filter(([, delay]) => delay === 5_000).length;
+
+    unmount();
+
+    await act(async () => {
+      rejectUndo(new Error('network error after unmount'));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const timerCountAfterReject = setTimeoutSpy.mock.calls.filter(([, delay]) => delay === 5_000).length;
+    expect(timerCountAfterReject).toBe(timerCountBeforeUnmount);
   });
 });

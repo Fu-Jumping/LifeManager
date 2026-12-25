@@ -67,11 +67,16 @@ const HealthRecordScene: React.FC<HealthRecordSceneProps> = ({
       );
     };
 
+    const hasActiveSliderDrag = (): boolean =>
+      typeof document !== 'undefined'
+      && document.querySelector('[data-sleep-dragging="true"], .sleep-handle.is-dragging') !== null;
+
     const handler = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.repeat || isImeComposingEvent(event) || event.metaKey || event.ctrlKey || event.altKey) return;
       const target = event.target as (HTMLElement & { isContentEditable?: boolean }) | null;
       if (
         isInteractiveTarget(target)
+        || hasActiveSliderDrag()
         || hasVisibleAntdOverlay(
           '.ant-modal-wrap, .ant-modal, .ant-drawer, .ant-popover, .ant-select-dropdown, .ant-picker-dropdown, .ant-dropdown, [role="dialog"], [role="listbox"], [role="menu"]',
         )

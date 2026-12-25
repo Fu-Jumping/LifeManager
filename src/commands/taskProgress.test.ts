@@ -468,7 +468,7 @@ describe('task progress commands', () => {
           settings: {
             schedule: { startOfWeek: 1, dayStartHour: 4 },
           } as never,
-        }),
+        }) as unknown as Awaited<ReturnType<import('../repositories/appRepository').AppRepository['readSnapshot']>>,
       },
     });
 

@@ -2,9 +2,9 @@
 
 适用范围：修改强调色系统、固定浅色视觉基底、设置保存、用户选项分组与 AI 连接配置
 
-最后更新时间：2026-12-24
+最后更新时间：2026-12-25
 
-> **Figma 组件库全面对齐（2026-12-04）**：当前已落地统一 Figma 设计系统（`src/styles/figma-tokens.css` + `src/assets/figma-icons/` + `src/components/design-system/` 共 18 个组件/子组件及 `<FigmaIcon />`）。Light + Emerald 1:1 匹配 Figma 变量真源，并与 4 档外观模式（`light`/`dark`/`schedule`/`system`，含深色暖炭）× 6 套主题强调色（含 `soil` 沃土）实时衔接。`src/styles/greenhouse.css` 等历史温室资产已整体拆除。
+> **Figma 组件库全面对齐（2026-12-04）**：当前已落地统一 Figma 设计系统（`src/styles/figma-tokens.css` + `src/assets/figma-icons/` + `src/components/design-system/` 共 18 个组件/子组件及 `<FigmaIcon />`）。Light + Emerald 1:1 匹配 Figma 变量真源，并与 4 档外观模式（`light`/`dark`/`schedule`/`system`，含深色暖炭）× 6 套主题强调色（含 `soil` 沃土）实时衔接。历史 `greenhouse.css` 等温室资产已整体拆除。
 
 
 ## 1. 模块角色
@@ -96,11 +96,11 @@ Tooltip 使用单一连续表面：主体取消独立阴影与描边，隐藏 An
 
 ### 3.4 AI 配置与连接结果
 
-AI 设置通过 `UserOptionsAiTab`：
-
-- provider/baseUrl/model/apiKey
-- 连接测试四态结果（成功/警告/失败/未验证）
-- 运行时能力判断依赖最近验证结果，不只看 preset
+- AI 设置通过 `UserOptionsAiTab`（`src/components/settings/UserOptionsAiTab.tsx`）：
+  - provider/baseUrl/model/apiKey
+  - 连接测试四态结果（成功/警告/失败/未验证）
+  - 运行时能力判断依赖最近验证结果，不只看 preset
+  - **显式清除 API Key 与草稿隔离（`T14-09`）**：清空输入框不会自动抹除本机安全存储密钥，必须点击「清除」触发基于 `PaperModal` 的显式确认弹窗（`dataTestId="ai-settings-clear-api-key-modal"`）确认后才清除；关闭设置弹窗时立即清空内存密钥草稿，顶部保存状态同步展示 API Key 保存/报错反馈（`T13-02`）；空模型名按当前服务商推荐填充或阻断无效回退。
 
 ### 3.5 外观策略
 
@@ -143,6 +143,12 @@ AI 设置通过 `UserOptionsAiTab`：
 - `src/components/settings/UserOptionsDisplayTab.tsx` 提供 4 张独立内联 SVG 外观模式预览卡、单行 6 色「一日天色滑轨」（`DaylightThemeRail`，带 0px 偏移同心滑动环）以及左减右加界面缩放步进器（`50%–200%`，步进 `10%`，非 `110%` 时显示 `恢复默认`），与快捷键双向同步。
 - 每日总结显示板块已从 2 列拖拽板改为紧凑的 2×4 全格可点开关网格（保留 `sectionOrder` 数据不变），标题行右侧显示纯文字 `已显示 X / 8` 与条件 `全部显示` 按钮。
 - `专注与提醒` 内的 `每周复盘提醒` 直接接入 `settings.ai.weeklyReflectionSchedule`（周五/周六/周日/周一），切换时保留 `lastPromptedDate` 不丢失。
+
+### 3.8 Batch 1–4 层级、自动保存与组件加固（2026-12-25 更新）
+
+- **自动保存失败挽留与偏好清理（`T13-01`、`T13-02`、`T04-04`、`T04-07`）**：`useSettingsAutosave.ts` 的 `flushPendingSaves()` 在落盘未全部成功或处于 `error` 时真实返回 `false` 触发关窗挽留；音量滑块与其它控件在关窗前完成冲洗；备份导出先预检默认目录可写性并在不可用时回退另存为框，恢复携带偏好包时同步清理本机多余 `localStorage` 偏好，`<userData>/media` 随完整 `.zip` 备份打包恢复。
+- **确定性 `z-index` 层级与浮层修复（`T13-03`、`T13-05`、`T13-09`、`T13-13`）**：`src/styles/overlay-scrollbars.css`、`src/styles/shell.css` 与 `src/index.css` 统一锁定 `950`（页面悬浮滚动条）< `960`（顶部标题栏）< `1000`（弹窗遮罩）< `1005`（弹窗内悬浮滚动条）< `1050+`（下拉/气泡浮层）；`GlobalOverlayScrollbars.tsx` 启用 `requestAnimationFrame` 节流、单轮双轴测量与断开节点即时清理，`.settings-nav` 标记 `data-overlay-scrollbar="none"`；`src/styles/paper-overlays.css` 补充 AntD 6 `.ant-modal-container` 匹配；`PaperModal.tsx` 通过 `PaperModalZIndexContext` 自动派生嵌套 `stackLevel` 并扩大子树内容监听。
+- **图标、对比度与设置搜索补全（`T13-04`、`T13-06`、`T13-07`、`T13-10`、`T13-11`、`T13-12`）**：`scripts/sync-figma-icons.mjs` 补齐 `sidebar-left-filled` / `sidebar-right-filled`；`.lm-ds-icon` 设 `overflow: visible` 通过 `verify-icon-clipping.mjs` 校验；`startupTheme.ts` / `figma-tokens.css` 提升浅色强调按钮文字对比度；`settings-paper.css` 修复禁用危险按钮置灰态；`settingsSearch.ts` 与 `UserOptionsModalContent.tsx` 补全搜索词条与 `rovingTabKey` 对齐；`useTransientScrollbar.ts` 清理无用 `--lm-scrollbar-thumb-*` 内联写入（完整保留 `src/hooks/useScrollEdgeFade.ts`）。
 
 ## 4. 高频修改场景
 

@@ -105,12 +105,13 @@
 .stat-shell .wb-left-rail[hidden] { display: none; }
 
 .stat-shell .wb-center-stage {
+  --stat-fab-clearance: 96px;
   min-inline-size: 0;
   min-block-size: 0;
   background: var(--lm-paper-surface);
-  /* 底部内距比原型多出一段，为全站 AI 悬浮球（right/bottom 32px）预留区域，
-     避免滚动到底时热力图末行与图例被压住。 */
-  padding: 18px 26px 84px;
+  /* 底部内距比原型多出一段，为全站 AI 悬浮球（right/bottom 32px）预留安全避让区域，
+     避免滚动到底时末行卡片与图例被压住。 */
+  padding: 18px 26px calc(var(--stat-fab-clearance) + env(safe-area-inset-bottom, 0px));
   overflow-y: auto;
   display: flex;
   flex-direction: column;
@@ -565,18 +566,31 @@
   outline-offset: 2px;
 }
 .stat-shell .stat-bars.stat-bars--dense {
-  gap: 4px;
+  gap: 3px;
 }
 .stat-shell .stat-bars.stat-bars--dense .stat-bar-col {
   padding-inline: 1px;
   min-inline-size: 0;
 }
+.stat-shell .stat-bars.stat-bars--dense .stat-bar-track {
+  min-inline-size: 0;
+}
 .stat-shell .stat-bars.stat-bars--dense .stat-bar-fill {
-  max-inline-size: 20px;
+  max-inline-size: 18px;
 }
 .stat-shell .stat-bars.stat-bars--dense .stat-bar-val {
-  font-size: 9.5px;
-  padding-inline: 2px;
+  font-size: 9px;
+  line-height: 1.1;
+  letter-spacing: -0.03em;
+  padding-inline: 1px;
+  max-inline-size: 100%;
+  overflow: hidden;
+  text-overflow: clip;
+}
+.stat-shell .stat-bars.stat-bars--dense .stat-bar-col:hover .stat-bar-val,
+.stat-shell .stat-bars.stat-bars--dense .stat-bar-col:focus-visible .stat-bar-val {
+  z-index: 5;
+  overflow: visible;
 }
 .stat-shell .stat-bars.stat-bars--dense .stat-bar-label {
   font-size: 10px;
@@ -762,6 +776,11 @@
   outline-offset: 1px;
 }
 .stat-habit-cell.is-on { background: var(--lm-paper-accent); }
+.stat-habit-cell.is-missed { background: var(--lm-paper-line); }
+.stat-habit-cell.is-rest {
+  background: color-mix(in oklab, var(--lm-paper-line) 26%, var(--lm-paper-surface));
+  border: 1px dashed var(--lm-paper-line-strong);
+}
 .stat-habit-legend { display: flex; justify-content: space-between; font-size: 11px; color: var(--lm-paper-text-tertiary); }
 
 /* ===== 迷你列表（第二轮 7133-7137） ===== */
@@ -1062,6 +1081,29 @@
   }
 }
 @container stat-stage (inline-size < 1100px) {
+  .stat-shell .wb-topbar {
+    gap: 8px 10px;
+    padding: 10px var(--lm-win-controls-inset) 9px 14px;
+  }
+  .stat-shell .wb-topbar__left {
+    flex-wrap: nowrap;
+    min-inline-size: 0;
+    max-inline-size: 100%;
+  }
+  .stat-shell .wb-topbar__left > .tm-tablist {
+    max-inline-size: calc(100cqi - 160px);
+    overflow-x: auto;
+  }
+  .stat-shell .wb-topbar .tm-tablist .tm-tab {
+    padding: 5px 9px;
+    gap: 5px;
+  }
+  .stat-shell .wb-topbar__left > .cal-semester-note {
+    min-inline-size: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
   .stat-shell .wb-workbench {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -1070,7 +1112,11 @@
     inset-block: 0;
     inset-inline-start: 0;
     z-index: 8;
+    padding-block-end: calc(24px + env(safe-area-inset-bottom, 0px));
     box-shadow: var(--lm-shadow-float);
+  }
+  .stat-shell .wb-center-stage {
+    padding: 16px 18px calc(var(--stat-fab-clearance, 96px) + env(safe-area-inset-bottom, 0px));
   }
   .stat-shell .stat-kpi-strip {
     grid-template-columns: repeat(2, minmax(0, 1fr));

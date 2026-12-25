@@ -128,11 +128,11 @@ describe('Round 3 R-03 — incognito skips aiChatRepository persistence on agent
       dbUpdate: vi.fn(async () => ({ settings: {} })),
       aiAgentRun: aiAgentRunMock,
       aiAgentResume: aiAgentResumeMock,
-      aiAgentReject: vi.fn(async () => ({ ok: true, runId: 'r', status: 'rejected', message: 'ok' })),
+      aiAgentReject: vi.fn(async () => ({ ok: true, runId: 'r', status: 'rejected' as const, message: 'ok' })),
       aiAgentListPending: vi.fn(async () => []),
       aiAgentUndo: vi.fn(async () => ({ ok: true, message: '已撤销' })),
       aiStreamSubscribe: vi.fn(() => () => undefined),
-    };
+    } as unknown as Window['electronAPI'];
 
     render(
       <AntdApp>
@@ -268,7 +268,7 @@ describe('Round 3 R-03 — incognito skips aiChatRepository persistence on agent
     const aiAgentRejectMock = vi.fn(async (input: { runId: string }) => ({
       ok: true,
       runId: input.runId,
-      status: 'rejected',
+      status: 'rejected' as const,
       message: 'ok',
     }));
     let runCounter = 0;
@@ -334,7 +334,7 @@ describe('Round 3 R-03 — incognito skips aiChatRepository persistence on agent
         readFromChatCollections(dbSnapshot, req)),
       dbChatMutate: dbChatMutateMock,
       aiAgentRun: aiAgentRunMock,
-      aiAgentResume: vi.fn(async () => ({ ok: true, status: 'completed' })),
+      aiAgentResume: vi.fn(async () => ({ ok: true, status: 'completed' as const })),
       aiAgentReject: aiAgentRejectMock,
       // 刻意同时返回正常与无痕审批单，验证前端 useAgentApprovalAndUndo 严格按作用域过滤
       aiAgentListPending: vi.fn(async (sessionId?: string) => (
@@ -344,7 +344,7 @@ describe('Round 3 R-03 — incognito skips aiChatRepository persistence on agent
       )),
       aiAgentUndo: vi.fn(async () => ({ ok: true, message: '已撤销' })),
       aiStreamSubscribe: vi.fn(() => () => undefined),
-    };
+    } as unknown as Window['electronAPI'];
 
     render(
       <AntdApp>

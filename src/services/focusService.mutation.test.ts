@@ -324,7 +324,7 @@ describe('STOR-3: focus commands multi-collection locking and stale-read protect
               } as Task,
             ],
             progressRecords: [
-              ...draft.progressRecords,
+              ...(draft.progressRecords ?? []),
               {
                 id: 'manual-progress-1',
                 taskId: 'task-1',
@@ -384,7 +384,7 @@ describe('STOR-3: focus commands multi-collection locking and stale-read protect
     });
     expect(finalState.tasks.find((item) => item.id === 'task-ai-new')?.title).toBe('AI Created Task');
     // 2) AI 并发写入的手动进度记录与专注天数记录同时存在
-    expect(finalState.progressRecords.map((item) => item.id).sort()).toEqual([
+    expect((finalState.progressRecords ?? []).map((item) => item.id).sort()).toEqual([
       'manual-progress-1',
       'task-1:2026-04-17:focus-day',
     ]);

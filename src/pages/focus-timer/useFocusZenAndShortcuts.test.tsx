@@ -12,8 +12,7 @@ type HarnessProps = {
   immersive?: boolean;
   isPopoverOpen?: boolean;
   narrowViewport?: boolean;
-  leftOpenInitial?: boolean;
-  onToggleRun?: ReturnType<typeof vi.fn>;
+  onToggleRun?: () => void;
 };
 
 const Harness: React.FC<HarnessProps> = ({
@@ -24,8 +23,7 @@ const Harness: React.FC<HarnessProps> = ({
   immersive = false,
   isPopoverOpen = false,
   narrowViewport = false,
-  leftOpenInitial = true,
-  onToggleRun = vi.fn(),
+  onToggleRun = vi.fn<() => void>(),
 }) => {
   const shellEl = React.useRef<HTMLDivElement | null>(null);
   const railEl = React.useRef<HTMLDivElement | null>(null);

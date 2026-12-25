@@ -1354,7 +1354,7 @@ const main = async () => {
         if (modeEnabled('light') && sizeEnabled(SIZES[0])) {
           for (const theme of THEMES_SPOT) {
             await setColorMode(page, 'light', theme);
-            for (const [pageKey, stateDefList] of Object.entries(routineStates)) {
+            for (const [_pageKey, stateDefList] of Object.entries(routineStates)) {
               for (const stateDef of stateDefList) {
                 await runAppState({ page, stateDef, viewport: SIZES[0], mode: 'light', theme, sizeLabel: SIZES[0].label });
               }

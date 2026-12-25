@@ -489,7 +489,7 @@ const inspectPage = (page) => page.evaluate(() => {
   };
 });
 
-const assertBase = (inspection, scope, viewport) => {
+const assertBase = (inspection, scope, _viewport) => {
   recordCheck(`${scope}: 暖白纸面`, inspection.bodyBackground === 'rgb(251, 249, 246)'
     && inspection.scene.backgroundSource === 'paper' && inspection.scene.backgroundColor === 'rgb(251, 249, 246)', inspection.scene);
   recordCheck(`${scope}: 中性 token`, inspection.tokens.background === '#FBF9F6'
@@ -1364,7 +1364,7 @@ try {
             })),
           nonTextFonts: [...element.querySelectorAll('*')]
             .filter((descendant) => !descendant.matches('input, textarea, select')
-              && (!Boolean(descendant.textContent?.trim()) || descendant.closest('svg')))
+              && (!descendant.textContent?.trim() || descendant.closest('svg')))
             .map((descendant) => getComputedStyle(descendant).fontFamily),
         };
       });

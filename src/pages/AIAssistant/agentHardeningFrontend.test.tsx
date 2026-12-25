@@ -28,7 +28,11 @@ import type {
   AIChatSession,
   AIClarificationState,
 } from '../../types/ai';
-import type { AgentPendingRunSummary, AgentRunResult } from '../../types/aiAgent';
+import type {
+  AgentPendingRunSummary,
+  AgentRefreshPendingResult,
+  AgentRunResult,
+} from '../../types/aiAgent';
 import type { AIChatStreamEvent } from '../../types/aiStream';
 import { useAIAssistantInspectorContent } from './hooks/useAIAssistantInspectorContent';
 import {
@@ -107,6 +111,7 @@ describe('Frontend AI Workbench Hardening Regressions (Phase 4)', () => {
           summary: '更新 2026-12-20 睡眠',
           args: { date: '2026-12-20', duration: 420, memo: '睡得还行' },
           expectedVersions: [],
+          idempotencyKey: 'idem-sleep',
         },
       ],
     };
@@ -184,6 +189,7 @@ describe('Frontend AI Workbench Hardening Regressions (Phase 4)', () => {
           summary: '确认删除旧任务',
           args: { taskId: 't-old' },
           expectedVersions: [],
+          idempotencyKey: 'idem-orphan',
         },
       ],
     };
@@ -194,6 +200,8 @@ describe('Frontend AI Workbench Hardening Regressions (Phase 4)', () => {
         executions={[]}
         runtimeMode="standard"
         onInspect={vi.fn()}
+        onUndoExecution={vi.fn()}
+        onAnswerClarification={vi.fn()}
         pendingAgentRuns={[orphanRun]}
       />,
     );
@@ -422,7 +430,7 @@ describe('Frontend AI Workbench Hardening Regressions (Phase 4)', () => {
       <ComposerBar
         value=""
         model="gpt-4.1-mini"
-        modelOptions={[{ id: 'gpt-4.1-mini', label: 'gpt-4.1-mini' }]}
+        modelOptions={[{ id: 'gpt-4.1-mini', label: 'gpt-4.1-mini', isCurrent: true }]}
         modelOptionsLoading={false}
         modelOptionsError={null}
         modelOptionsNotConfigured={false}
@@ -459,8 +467,8 @@ describe('Frontend AI Workbench Hardening Regressions (Phase 4)', () => {
       <ModelSelect
         model="gpt-4.1-mini"
         options={[
-          { id: 'gpt-4.1-mini', label: 'gpt-4.1-mini' },
-          { id: 'gpt-4.1', label: 'gpt-4.1' },
+          { id: 'gpt-4.1-mini', label: 'gpt-4.1-mini', isCurrent: true },
+          { id: 'gpt-4.1', label: 'gpt-4.1', isCurrent: false },
         ]}
         loading={false}
         error={null}
@@ -648,12 +656,12 @@ describe('Store Lifecycle, Incognito, Approval, Undo & Turn Runner Hardening Reg
   beforeEach(() => {
     vi.restoreAllMocks();
     window.localStorage.clear();
-    delete (window as typeof window & { electronAPI?: unknown }).electronAPI;
+    delete (window as unknown as { electronAPI?: unknown }).electronAPI;
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
-    delete (window as typeof window & { electronAPI?: unknown }).electronAPI;
+    delete (window as unknown as { electronAPI?: unknown }).electronAPI;
   });
 
   it('detects archived session in syncCurrentSurfaceSession and switches to fallback or fresh transient session (#68 #1 P0)', async () => {
@@ -938,14 +946,14 @@ describe('Store Lifecycle, Incognito, Approval, Undo & Turn Runner Hardening Reg
   });
 
   it('discards stale refreshPendingAgentRun responses across session switch and selects newly appearing toolCallIds (#68 #9 P1)', async () => {
-    let resolveRefresh!: (res: { ok: boolean; runId: string; status: string; pendingRun?: AgentPendingRunSummary }) => void;
+    let resolveRefresh!: (res: AgentRefreshPendingResult) => void;
     const refreshMock = vi.fn(
-      () => new Promise<{ ok: boolean; runId: string; status: string; pendingRun?: AgentPendingRunSummary }>((resolve) => {
+      () => new Promise<AgentRefreshPendingResult>((resolve) => {
         resolveRefresh = resolve;
       }),
     );
 
-    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+    (window as unknown as { electronAPI?: unknown }).electronAPI = {
       aiAgentRun: vi.fn(),
       aiAgentListPending: vi.fn(async () => []),
       aiAgentRefreshPending: refreshMock,
@@ -980,7 +988,8 @@ describe('Store Lifecycle, Incognito, Approval, Undo & Turn Runner Hardening Reg
       resolveRefresh({
         ok: true,
         runId: 'run-1',
-        status: 'awaiting_approval',
+        status: 'refreshed',
+        message: '已刷新',
         pendingRun: makePendingRun('run-1', 'sess-a', ['tc-1', 'tc-2', 'tc-3']),
       });
       await refreshPromise;
@@ -999,7 +1008,8 @@ describe('Store Lifecycle, Incognito, Approval, Undo & Turn Runner Hardening Reg
       resolveRefresh({
         ok: true,
         runId: 'run-1',
-        status: 'awaiting_approval',
+        status: 'refreshed',
+        message: '已刷新',
         pendingRun: makePendingRun('run-1', 'sess-a', ['tc-1']),
       });
       await refreshPromise;
@@ -1025,13 +1035,13 @@ describe('Store Lifecycle, Incognito, Approval, Undo & Turn Runner Hardening Reg
         return { ok: true, message: 'ok' };
       }
       if (input.undoToken === 'tok-2' && !input.force) {
-        return { ok: false, conflict: true, conflictMessage: '手动修改冲突' };
+        return { ok: false, conflict: true, conflictMessage: '手动修改冲突', message: '手动修改冲突' };
       }
       return { ok: true, message: 'ok' };
     });
 
     vi.spyOn(aiChatRepository, 'saveExecution').mockResolvedValue([]);
-    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+    (window as unknown as { electronAPI?: unknown }).electronAPI = {
       aiAgentUndo: undoMock,
     };
 
@@ -1110,7 +1120,7 @@ describe('Store Lifecycle, Incognito, Approval, Undo & Turn Runner Hardening Reg
     const onSync = (e: Event) => syncEvents.push(e);
     window.addEventListener(AI_SURFACE_SYNC_EVENT, onSync);
 
-    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+    (window as unknown as { electronAPI?: unknown }).electronAPI = {
       aiAgentRun: vi.fn(
         () => new Promise<AgentRunResult>((resolve) => {
           resolveRun = resolve;
@@ -1119,7 +1129,7 @@ describe('Store Lifecycle, Incognito, Approval, Undo & Turn Runner Hardening Reg
       aiAgentListPending: vi.fn(async () => []),
       aiCancelRun: cancelSpy,
       aiStreamSubscribe: vi.fn(() => () => undefined),
-    };
+    } as unknown as Window['electronAPI'];
 
     const { result, unmount } = renderHook(() => {
       const sessionStore = useAIChatSessionStore({
@@ -1191,6 +1201,7 @@ describe('Store Lifecycle, Incognito, Approval, Undo & Turn Runner Hardening Reg
             step: 0,
             riskTier: 'tier_a',
             status: 'succeeded',
+            argumentSummary: 'amount=300',
             resultSummary: '已记录饮水 300ml',
             undoToken: 'tok-unmount-1',
             durationMs: 5,
@@ -1297,7 +1308,7 @@ describe('Store Lifecycle, Incognito, Approval, Undo & Turn Runner Hardening Reg
     const rejectSpy = vi.fn(async (input: { runId: string }) => ({
       ok: true,
       runId: input.runId,
-      status: 'rejected',
+      status: 'rejected' as const,
       message: 'ok',
     }));
     const listPendingSpy = vi.fn(async () => [] as AgentPendingRunSummary[]);
@@ -1317,7 +1328,7 @@ describe('Store Lifecycle, Incognito, Approval, Undo & Turn Runner Hardening Reg
       error: { code: 'missing-api-key', message: '缺少 API Key', retryable: false },
     });
 
-    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+    (window as unknown as { electronAPI?: unknown }).electronAPI = {
       aiAgentRun: vi.fn(
         () => new Promise<AgentRunResult>((resolve) => {
           resolveRun = resolve;
@@ -1438,6 +1449,7 @@ describe('Store Lifecycle, Incognito, Approval, Undo & Turn Runner Hardening Reg
             step: 0,
             riskTier: 'tier_a',
             status: 'succeeded',
+            argumentSummary: 'amount=200',
             resultSummary: '已记录饮水 200ml',
             undoToken: 'tok-late-commit',
             durationMs: 4,
@@ -1565,12 +1577,13 @@ describe('Store Lifecycle, Incognito, Approval, Undo & Turn Runner Hardening Reg
       relatedProposalIds: [],
       relatedCandidatePaths: [],
       status: 'pending',
+      allowFreeform: true,
     };
     act(() => {
       result.current.sessionStore.applyClarifications([clarifyState]);
     });
     releaseClarifyPersist = () => undefined;
-    let answerPromise!: Promise<void>;
+    let answerPromise!: Promise<boolean>;
     act(() => {
       answerPromise = result.current.turnRunner.handleAnswerClarification({
         questionId: 'q-1',
@@ -1662,12 +1675,12 @@ describe('Store Lifecycle, Incognito, Approval, Undo & Turn Runner Hardening Reg
       .mockResolvedValueOnce({ ok: true });
     const undoMock = vi.fn(async (input: { undoToken: string; force?: boolean }) => {
       if (input.undoToken === 'tok-2' && !input.force) {
-        return { ok: false, conflict: true, conflictMessage: '手动编辑冲突' };
+        return { ok: false, conflict: true, conflictMessage: '手动编辑冲突', message: '手动编辑冲突' };
       }
       return { ok: true, message: 'ok' };
     });
 
-    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+    (window as unknown as { electronAPI?: unknown }).electronAPI = {
       aiAgentReject: rejectMock,
       aiAgentUndo: undoMock,
       aiAgentListPending: vi.fn(async () => []),
@@ -1759,7 +1772,7 @@ describe('Store Lifecycle, Incognito, Approval, Undo & Turn Runner Hardening Reg
     vi.spyOn(aiChatRepository, 'saveExecution').mockResolvedValue([]);
 
     let rejectRun: ((err: Error) => void) | null = null;
-    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+    (window as unknown as { electronAPI?: unknown }).electronAPI = {
       aiAgentRun: vi.fn(
         () => new Promise<AgentRunResult>((_resolve, reject) => {
           rejectRun = reject;
@@ -1768,7 +1781,7 @@ describe('Store Lifecycle, Incognito, Approval, Undo & Turn Runner Hardening Reg
       aiAgentListPending: vi.fn(async () => []),
       aiCancelRun: vi.fn(async () => true),
       aiStreamSubscribe: vi.fn(() => () => undefined),
-    };
+    } as unknown as Window['electronAPI'];
 
     const { result } = renderHook(() => {
       const sessionStore = useAIChatSessionStore({
@@ -1827,6 +1840,7 @@ describe('Store Lifecycle, Incognito, Approval, Undo & Turn Runner Hardening Reg
       relatedProposalIds: [],
       relatedCandidatePaths: [],
       status: 'pending',
+      allowFreeform: true,
     };
     act(() => {
       result.current.sessionStore.applyClarifications([clarify]);

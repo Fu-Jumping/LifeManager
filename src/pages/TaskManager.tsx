@@ -101,7 +101,8 @@ const TaskManager: React.FC<TaskManagerProps> = ({
       staticMessage.error(text);
     }
   }, [message]);
-  const handleSilentRefresh = useCallback(() => data.fetchTasks({ silent: true }), [data.fetchTasks]);
+  const { fetchTasks } = data;
+  const handleSilentRefresh = useCallback(() => fetchTasks({ silent: true }), [fetchTasks]);
   const actions = useTaskManagerActions({
     tasks: data.tasks,
     setTasks: data.setTasks,

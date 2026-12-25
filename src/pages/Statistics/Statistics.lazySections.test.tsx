@@ -7,7 +7,7 @@ import dayjs from 'dayjs';
 import type { DBData } from '../../types';
 
 if (!(globalThis as { ResizeObserver?: unknown }).ResizeObserver) {
-  (globalThis as { ResizeObserver: new () => { observe: () => void; unobserve: () => void; disconnect: () => void } }).ResizeObserver = class {
+  (globalThis as unknown as { ResizeObserver: new () => { observe: () => void; unobserve: () => void; disconnect: () => void } }).ResizeObserver = class {
     observe() {}
     unobserve() {}
     disconnect() {}
@@ -36,9 +36,9 @@ const buildTestDb = (): DBData => ({
       status: 'todo',
       isDailyPlan: false,
       timeSpent: 0,
-      scene: 'project',
+      scene: 'project' as unknown as DBData['tasks'][number]['scene'],
       dateMode: 'progress',
-      progressConfig: { type: 'count', target: 10, unit: '次' },
+      progressConfig: { type: 'count', total: 10, unit: '次' },
       createdAt: '2026-05-01T08:00:00.000Z',
       updatedAt: '2026-05-01T08:00:00.000Z',
     },
@@ -76,7 +76,7 @@ const buildTestDb = (): DBData => ({
     notifications: {},
     interface: {},
     diet: {},
-  },
+  } as unknown as DBData['settings'],
 });
 
 describe('Statistics Figma scene sections', () => {
@@ -84,13 +84,13 @@ describe('Statistics Figma scene sections', () => {
     const db = buildTestDb();
 
     (window as typeof window & { __test_db__?: unknown; electronAPI?: unknown }).__test_db__ = db;
-    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+    window.electronAPI = {
       dbRead: vi.fn(async () => db),
       dbUpdate: vi.fn(async (key: string, value: unknown) => {
-        (db as Record<string, unknown>)[key] = value;
+        (db as unknown as Record<string, unknown>)[key] = value;
         return db;
       }),
-    };
+    } as unknown as Window['electronAPI'];
   });
 
   afterEach(() => {
@@ -102,10 +102,10 @@ describe('Statistics Figma scene sections', () => {
   });
 
   it('shows a passive paper workspace shell while the initial database load is pending', async () => {
-    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+    window.electronAPI = {
       dbRead: vi.fn(() => new Promise(() => undefined)),
       dbUpdate: vi.fn(),
-    };
+    } as unknown as Window['electronAPI'];
 
     const { default: Statistics } = await import('./index');
 
@@ -127,13 +127,13 @@ describe('Statistics Figma scene sections', () => {
       tasks: [],
       progressRecords: [],
     };
-    const dbReadMock = vi.fn()
+    const dbReadMock = vi.fn<() => Promise<DBData>>()
       .mockRejectedValueOnce(new Error('sqlite failed'))
       .mockResolvedValueOnce(db);
 
-    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+    window.electronAPI = {
       dbRead: dbReadMock,
-    };
+    } as unknown as Window['electronAPI'];
 
     const { default: Statistics } = await import('./index');
 
@@ -242,9 +242,9 @@ describe('Statistics Figma scene sections', () => {
         resolveRead = resolve;
       }),
     );
-    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+    window.electronAPI = {
       dbRead: dbReadMock,
-    };
+    } as unknown as Window['electronAPI'];
 
     const { default: Statistics } = await import('./index');
     const onConsumed = vi.fn();

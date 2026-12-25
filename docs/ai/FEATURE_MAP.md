@@ -2,9 +2,9 @@
 
 适用范围：按功能定位页面、服务、主进程文件和测试
 
-最后更新时间：2026-12-19
+最后更新时间：2026-12-25
 
-> **温室拆除标注（2026-11-27）**：温室系统（`GreenhouseModal` / `GreenhouseSegmentedControl` / 共享温室背景 / `src/components/greenhouse-modal/` / `src/styles/greenhouse.css` / `src/assets/figma-greenhouse/` / `src/assets/daily-summary-garden/` / 旧温室 QA 脚本）已整体拆除，纸面（暖白底 `#FBF9F6`、白卡、近黑文字、暖灰线、12px 圆角）是唯一视觉基线；主弹窗统一用 `PaperModal`（`src/components/paper/PaperModal.tsx`），互斥切换统一用 `DSSegmented`，浮层类名用 `paperFloatingPanelClassNames` / `paperModalCompatClassNames`。下文残留的「温室」字样分两类：带日期的历史收口点保留原叙述；旧 `*-greenhouse-*` 类名与测试 id 已于 2026-11-28 收口为 paper 命名（如 `task-edit-paper-modal`），不代表温室视觉还在。已拆除的组件、素材与脚本路径不得再引用。
+> **温室拆除标注（2026-11-27）**：温室系统（`GreenhouseModal` / `GreenhouseSegmentedControl` / 共享温室背景 / 旧温室组件与样式目录 / 旧温室素材与 QA 脚本）已整体拆除，纸面（暖白底 `#FBF9F6`、白卡、近黑文字、暖灰线、12px 圆角）是唯一视觉基线；主弹窗统一用 `PaperModal`（`src/components/paper/PaperModal.tsx`），互斥切换统一用 `DSSegmented`，浮层类名用 `paperFloatingPanelClassNames` / `paperModalCompatClassNames`。下文残留的「温室」字样分两类：带日期的历史收口点保留原叙述；旧 `*-greenhouse-*` 类名与测试 id 已于 2026-11-28 收口为 paper 命名（如 `task-edit-paper-modal`），不代表温室视觉还在。已拆除的组件、素材与脚本路径不得再引用。
 
 建议先读：`LOCATIONS.md`
 
@@ -12,19 +12,22 @@
 
 - 页面入口：
   - `src/pages/DailySummary.tsx`
+  - `src/pages/home/HomeDailySummaryPage.tsx`、`src/pages/home/homeModel.ts`
 - 相关服务：
   - `src/services/db.ts`
   - `src/services/journalLibrary.ts`
   - `src/services/projectCollections.ts`
+  - `src/services/wellnessTrends.ts`（睡眠/饮水统一聚合真源）
   - `src/shared/ai/entryContextSummary.ts`
 - 近期收口点：
-  - 三态日期胶囊（`今日 / 昨日 / 自选`）统一滑块
-  - 首屏后切日期不再回到整页 loading
-  - 页面滚动容器接入 transient scrollbar
+  - 三态日期胶囊（`今日 / 昨日 / 自选`）统一滑块；接入 `useLogicalToday` 在 `dayStartHour` 跨日自动刷新并冲洗草稿
+  - 首屏后切日期不再回到整页 loading；切页时先等待草稿队列落盘成功再清理 `clearRendererDirty`
+  - 页面滚动容器接入 transient scrollbar；历史日期通过 `onAIContextStateChange` 实时同步给全局 AI 入口
 - 典型测试：
   - `src/pages/DailySummary.PastButton.test.tsx`
   - `src/pages/DailySummary.JournalLibrary.test.tsx`
-  - `src/pages/DailySummary.TomorrowPlanSync.test.tsx`
+  - `src/pages/DailySummary.TomorrowPlanEntry.test.tsx`
+  - `src/pages/DailySummary.Batch3Regressions.test.tsx`
 - 适合搜索的关键词：
   - `daily-summary-date-slider`
   - `viewMode`
@@ -92,7 +95,7 @@
   - `src/components/RecycleBinModal.tsx`
   - `src/components/TaskDateConfigModal.tsx`
   - `src/components/ProgressTaskItem.tsx`
-- Figma 运行时资产：已拆除（`src/assets/figma-greenhouse/` 整体删除，任务管理不再使用温室素材）
+- Figma 运行时资产：已拆除（旧 `figma-greenhouse` 整体删除，任务管理不再使用温室素材）
 - 相关命令与服务：
   - `src/commands/taskProgress.ts`
   - `src/repositories/progressRepository.ts`
@@ -400,8 +403,8 @@
   - `src/pages/Statistics/components/StatExportModal.tsx`（导出弹窗，仅 PNG 通道）
   - `src/pages/Statistics/statisticsScrollContracts.ts`（白名单只剩 `statistics-heatmap-scroll`）
   - `src/constants/sleepFactors.ts`（睡眠影响因素常量，2026-12-06 从旧组件目录迁出）
-- 旧统计子模块：已删除（`components/Focus|Progress|Sleep|Diet`、`CustomPieLabel`、`progressChart`、`src/components/Heatmap/GitHubHeatmap` 于 2026-12-06 Batch C 随翻页舞台退役清理）
-- Figma 运行时资产：已拆除（`src/assets/figma-greenhouse/` 整体删除，统计页不再使用温室素材）
+- 旧统计子模块：已删除（`components/Focus|Progress|Sleep|Diet`、`CustomPieLabel`、`progressChart`、`GitHubHeatmap` 于 2026-12-06 Batch C 随翻页舞台退役清理）
+- Figma 运行时资产：已拆除（旧 `figma-greenhouse` 整体删除，统计页不再使用温室素材）
 - 近期收口点：
   - 2026-12-06 Batch C：横向分页舞台与分类短文案胶囊退役（决策 S-1/S-4），改为左维度目录（7 项全名 + 实时徽标 + 速览三行）+ 同页多图；顶栏四页签 today/week/month/year + 日历图标钮开 RangePicker（自定义区间保留，决策 S-2）
   - 热力图默认近 60 天原型形态（20 列 60 格、末格今天、点选读数条），区头三档窗口切换「近 60 天 / 近半年 / 近一年」（决策 S-5），长视图为 `statistics-heatmap-scroll` 横滚长条
@@ -409,7 +412,7 @@
   - 健康记录页「前往数据统计」会带初始分类 `diet` 进入统计页，再次手动进入回落 `全部总览`
   - `lmVisualPage=statistics` 可直接进入统计视觉预览；视觉 QA 会检查纸面背景、顶部栏对称与溢出、7 维目录徽标、热力图双形态与窗口切换、读数气泡、白名单滚动容器瞬态滚动条、无温室装饰与温室素材请求
   - 周/月/本年/自定义导出继续复用既有导出模板和数据映射（本年与自定义走 range 模板）；今日导出继续复用每日总结导出合同；导出统一从 `StatExportModal` 弹窗确认触发
-  - 2026-12-07 收尾轮：「全部总览」卡序为 今日/本周/本月「趋势图 → 占比 → 热力图 → 迷你指标 → 各维度目标达成」、全年「通栏趋势图 → 通栏热力图 → 环形图与目标达成并排 → 迷你指标」；顶栏区间文字 今日「2026.12.07（今天）」/ 本周「2026.12.07 - 12.13」/ 本月「2026 年 12 月」/ 全年「2026 全年」（`statisticsRange.ts`）；今日专注柱状按 2 小时一档（核心 08–22 点，向两侧自动扩展）、入睡分布三档 23:00 前 / 23:00–24:00 / 00:00 后（`statisticsMetrics.ts`）；环形图图例最多 5 行、超出合并「其他」；窄版分界由 980 上移到 1100（原型分界基于其自身宽导航栏，见 `stat-prototype.css` 注释），热力图底部右侧为 AI 悬浮球留空；叫法照原型改为「喝水达标」「平均睡眠」（睡眠分类页 KPI）、「导出报告」（顶栏按钮，取代 S-8 旧口径）
+  - 2026-12-25 收尾对齐：读数气泡 `stat-tooltip` 改经 `createPortal(..., document.body)` 挂载避免父容器 `transform` 偏移与裁切；今日时段柱状图与全统计对齐 `dayStartHour` 排序，待办统计扣除 `skipped`，饮水/睡眠聚合统一消费 `src/services/wellnessTrends.ts`（按日去重且仅用有效净睡眠计均值）；本年/自定义导出按 `min(endDate, logicalToday)` 评估项目进度并将实际导出范围与受限提示展示在 `StatExportModal` 中
 - 典型测试：
   - `src/pages/Statistics/StatisticsScene.test.tsx`
   - `src/pages/Statistics/StatisticsScene.categories.test.tsx`
@@ -439,10 +442,12 @@
   - `src/pages/DietRecord/components/DietFavoritesPanel.tsx`
   - `src/pages/DietRecord/components/DietTimeline.tsx`
   - `src/pages/DietRecord/components/WaterTracker.tsx`
-- Figma 运行时资产：已拆除（`src/assets/figma-greenhouse/health/*` 随温室素材整体删除）
+- Figma 运行时资产：已拆除（旧 `figma-greenhouse/health` 随温室素材整体删除）
 - 相关命令：
-  - `src/commands/wellness.ts`
+  - `src/commands/wellness.ts`（含 `setDailyWaterAmount` 原子调水与 CSV 导入锁内合并）
+  - `src/commands/waterModel.ts`（统一饮水目标 `500..5000` ml 区间）
   - `src/commands/settings.ts`
+  - `src/services/wellnessTrends.ts`（睡眠与饮水聚合唯一真源）
 - 近期收口点：
   - 2026-07-26 后健康记录纳入沉浸式工作台（历史为温室稿；2026-11-27 起为纸面稿），页面 key `8` 是 scenic/full-bleed。
   - `lmVisualPage=health-sleep` 与 `lmVisualPage=health-diet` 可直接进入健康视觉预览（纸面视觉，无专属背景图）。
@@ -452,7 +457,7 @@
   - 新增与编辑统一走左侧录入卡，图片改为时间线卡片内展示，`icons` 继续兼容旧 `icon`
   - 业务滚动白名单包括睡眠历史、睡眠导入预览、饮食时间线、饮食录入、饮食右栏、常吃列表和餐盘图标选择；这些容器必须使用 transient scrollbar。
   - 2026-07-27 细节打磨收口：睡眠历史条目可点击切换日期，选中项带右缘箭头；睡眠与饮食左栏 `查看全部记录` 可在"最近窗口 / 全部或最近 14 天"间切换；`编辑睡眠` 按钮位于床图卡底部；趋势卡藤蔓在左、植物在右；饮水卡蓝色笔触对齐进度环盒。排查与计划见 `docs/plans/2026-07-27-health-record-greenhouse-polish-audit.md` 与 `docs/plans/2026-07-27-health-record-greenhouse-polish-fix-plan.md`。
-  - 2026-12-07 去卡片化收尾：逐笔饮水记录改为一行横向小胶囊（`.water-intake-panel`）；睡眠 CSV 导入弹窗文件选择改为「选择文件｜已选文件名 / 未选择任何文件」组合控件，解析预览后主按钮显示「导入 N 条记录」；睡眠质量 / 晨间精力五档显示文字照原型为 很差 / 较差 / 一般 / 较好 / 很好 与 极差 / 疲惫 / 一般 / 恢复 / 充沛（`src/components/Sleep/constants.ts`，记录仍存 1～5，AI 别名表 `src/shared/ai/schemas.ts` 已补新词并保留旧词）；餐后感受与睡眠影响因素标签去掉表情小图标；健康页五个弹窗（睡眠 CSV 导入 / 睡眠记录 / 饮食录入 / 饮水目标 / 餐盘图标）当时在弹窗范围内补的 `box-sizing: border-box` 与内容区 `position: relative` 临时补丁，已于 2026-12-07 被全站统一修复取代（改在 `PaperModal.css` 公共样式统一处理，`HealthRecordScene.css` 里的逐弹窗补丁已删，紧凑设计规则保留，见任务管理条目同日收口点）。
+  - 2026-12-07 去卡片化收尾：逐笔饮水记录改为一行横向小胶囊（`.water-intake-panel`）；睡眠 CSV 导入弹窗文件选择改为「选择文件｜已选文件名 / 未选择任何文件」组合控件，解析预览后主按钮显示「导入 N 条记录」；睡眠质量 / 晨间精力五档显示文字照原型为 很差 / 较差 / 一般 / 较好 / 很好 与 极差 / 疲惫 / 一般 / 恢复 / 充沛（`src/components/Sleep/constants.ts`，记录仍存 1～5）；餐后感受与睡眠影响因素标签去掉表情小图标；健康页五个弹窗（睡眠 CSV 导入 / 睡眠记录 / 饮食录入 / 饮水目标 / 餐盘图标）当时在弹窗范围内补的 `box-sizing: border-box` 与内容区 `position: relative` 临时补丁，已于 2026-12-07 被全站统一修复取代（改在 `PaperModal.css` 公共样式统一处理，`HealthRecordScene.css` 里的逐弹窗补丁已删，紧凑设计规则保留，见任务管理条目同日收口点）。
 - 典型测试：
   - `src/App.scenicPageLayout.test.tsx`
   - `src/pages/HealthRecord/HealthRecordScene.test.tsx`
@@ -499,7 +504,7 @@
   - 外观区采用 4 张高精内联 SVG 模式预览卡、单行 6 色「一日天色滑轨」与左减右加缩放步进器；每日总结板块改为 2×4 全格开关网格；专注与提醒并入每日总结/专注久坐/每周复盘提醒
   - AI 连接测试结果采用图标 + 紧凑扁平状态行（无带色胶囊）；外部桌面 AI 协同标题与状态点移到卡片外，卡片内原生折叠预览客户端配置
   - tooltip 与 passive popover 统一纸面圆角气泡；页面级滚动容器统一 transient scrollbar（thumb-only）
-  - 「专注与提醒」保留「番茄钟循环」分组（触觉步进器 + 动态单位 + 实时中文节律总结），整组写入 `settings.focus.pomodoro`，非法值由 `normalizePomodoroSettings` clamp
+  - 2026-12-25 收尾加固：新增 `UserOptionsAiTab.tsx` API Key 显式「清除密钥」确认弹窗（`PaperModal`，关闭设置窗即清空内存草稿）；`useSettingsAutosave` 在 `flushPendingSaves()` 失败时真实返回 `false` 阻断关窗丢数；全局悬浮滚动条按页面 `950` / 标题栏 `960` / 弹窗遮罩 `1000` / 弹窗滚动条 `1005` / 浮层 `1050+` 确定性分层；`paper-overlays.css` 补齐 AntD 6 `.ant-modal-container` 匹配
 - 典型测试：
   - `src/components/UserOptionsModal.*.test.tsx`
   - `src/components/UserOptionsModal.redesign.test.tsx`
@@ -517,102 +522,39 @@
   - `ant-tooltip`
   - `ant-popover:not(.ant-popconfirm)`
 
-## 11. AI 助手与解析链路
+## 11. AI 助手、Agent 主进程运行时与周复盘（2026-12-24 Wave 3 单轨收口更新）
 
-- 页面与组件：
-  - `src/pages/AIAssistant/index.tsx`
-  - `src/components/AIAssistant/*`
-  - `src/App.tsx` 中的全局 AI 抽屉
-- 解析与提示词：
-  - `electron/ai/parseInput.ts`
-  - `electron/ai/freeformChat.ts`（空提取时的自由对话兜底面，IPC `ai:freeform-chat`）
-  - `src/shared/ai/prompts.ts`
-  - `src/shared/ai/freeformChatPrompt.ts`
-  - `src/shared/ai/schemas.ts`
-  - `src/shared/ai/taskDateResolution.ts`
-- 近期收口点：
-  - 候选卡内部 Select 下拉与相关提示统一走 `paperFloatingPanelClassNames`（原 `greenhouseModalFloatingPanelClassNames` 已拆除改名）
-  - `dailySummaryDraft.appendText` 在 parse 阶段会规范成 markdown（优先 `## 学习情况 / ## 今日生活`，否则 `## 今日记录` + 列表）
-- Provider 与连接：
-  - `electron/ai/providerRegistry.ts`
-  - `electron/ai/providers/*`
-  - `electron/ai/providerValidation.ts`
-  - `src/services/aiConnectionValidation.ts`
-- 典型测试：
-  - `electron/ai/parseInput.test.ts`
-  - `src/shared/ai/schemas.test.ts`
-  - `src/shared/ai/taskDateResolution.test.ts`
-  - `src/pages/AIAssistant/index.test.tsx`
-- 适合搜索的关键词：
-  - `ai:parse-input`
-  - `AI_ASSISTANT_PARSE_JSON_SCHEMA`
-  - `parseExplicitSections`
-  - `formatDailySummaryAppendTextAsMarkdown`
-  - `applyAIAssistantTaskPlanDateResolution`
-  - `applyAIAssistantCandidateDateResolution`
+> Wave 3 已完成单轨收口：旧版前端编排与解析桩（`parseInput.ts`、`schemas.ts`、`taskDateResolution.ts`、`prompts.ts`、`aiChatOrchestrator.ts`、`ReflectionConsentModal.tsx`、`CandidateCards.tsx`、`ActionProposalCards.tsx`、`actionRegistry.ts`、`aiActionProposalBuilder.ts`、`aiActionRiskPolicy.ts`、`aiActionExecutor.ts`、`aiAssistantQuery.ts`、`aiPendingMemoryReminder.ts`、`workbenchSync.ts`）均已正式退场。完整现行文件索引见 `LOCATIONS.md` 第 11–13 节与 `docs/ai/MODULES/ai-assistant.md`。
 
-### 11.1 周复盘（对话式）WeeklyReflection（2026-10-10 新增；2026-10-11 接入操作层闭环；2026-10-11 完成入口与形态转型）
+- 前端页面、三套单向 Store 与核心组件：
+  - `src/pages/AIAssistant/index.tsx`、`src/pages/AIAssistant/stores/useAIChatSessionStore.ts`、`useAgentTurnRunner.ts`、`useAgentApprovalAndUndo.ts`
+  - `src/components/AIAssistant/ChatShell.tsx`、`ComposerBar.tsx`、`ChatMessageList.tsx`、`InspectorPanel.tsx`、`AgentPendingApprovalCard.tsx`、`MemoryCenterModal.tsx`、`ProfileAndMemoryPanel.tsx`、`StartupDotMatrixBackground.tsx`、`ModelSelect.tsx`、`ClarificationDock.tsx`
+  - `src/components/AIAssistant/chatMarkdown.tsx`、`ChatCodeBlock.tsx`、`ChatMermaidBlock.tsx`、`ChatMiniChartBlock.tsx`
+  - `src/App.tsx` 中的全局 AI 抽屉（与独立工作台来源分离，支持从首页/任务管理/健康/周历实时同步 `activeViewContext`，抽屉与工作台返回按钮统一支持所有页面键）
+- 渲染层桥接与共享契约：
+  - `src/services/aiAgentBridge.ts`、`src/services/aiClient.ts`、`src/services/aiConnectionValidation.ts`、`src/services/aiModelDiscovery.ts`、`src/services/aiSecretStore.ts`、`src/services/aiAssistantDraftStorage.ts`
+  - `src/shared/ai/quickTaskModes.ts`、`src/shared/ai/reflectionContract.ts`、`src/shared/ai/entryContextSummary.ts`、`src/shared/ai/entrySourceUi.ts`、`src/types/electronApi.ts`、`src/types/aiAgent.ts`、`src/types/aiMemory.ts`
+- 近期收口点（Batch 1–4 前端加固）：
+  - 单条消息/迷你图/Mermaid/代码块均包裹 `ErrorBoundary`；`ChatMermaidBlock.tsx` SVG 注入前二次清洗且切换深浅外观不再关闭大图弹窗
+  - `AgentPendingApprovalCard.tsx` 补齐跨字段时间顺序、正数下限、日期主键只读锁与同步点击锁；`UserOptionsAiTab.tsx` 新增 API Key 显式清除确认弹窗（`PaperModal`），且关闭设置窗即清空内存密钥草稿
+  - 浮动提示与下拉统一走 `paperFloatingPanelClassNames`
 
-- 定位：方案 A 合并主线「阶段一切片 1」——AI 基于最近 7 天行为数据生成带证据引用的复盘信（S1 本地数据，永不进同步），行动确认写回任务域，下次生成自动对账上一份复盘。2026-10-11 形态转型：**复盘从独立页面转为智能体能力，本质是一次 AI 复盘对话**；侧边栏「周反思信」独立导航（原 key='13'）已移除，`src/pages/WeeklyReflection` 页面已删除。产品定义见 `docs/plans/2026-10-10-personal-ai-product-definition-and-data-classification.md`；本批实施计划见 `docs/plans/2026-10-11-weekly-reflection-entry-conversation-transformation-plan.md`。
-- 两个入口（本质都是发起一次 AI 复盘对话）：
-  - 周历面板「本周总结」→ 周复盘中心弹层：`src/pages/Calendar/components/WeeklyReflectionLauncherModal.tsx`（发起对话 / 历史信件回看与行动继续操作 / 定时提醒设置 / 手写周回顾次入口）；周历按钮接线在 `src/pages/Calendar/index.tsx`（`data-testid="calendar-open-weekly-review"` 保留）
-  - AI 对话快捷指令「本周复盘」：`src/pages/AIAssistant/index.tsx`（quickPhrases 含「本周复盘」；`initialIntent: 'weekly-reflection'` 入口意图，入口上下文经 `src/shared/ai/entrySourceUi.ts` 的 `buildAIAssistantLaunchRequest`）
-- 对话化核心链路：
-  - 编排器分支：`src/services/aiChatOrchestrator.ts` 的 `handleWeeklyReflection`（文本匹配 `/本周复盘|周复盘|生成反思信/`，规范指令文本 `WEEKLY_REFLECTION_COMMAND_TEXT='帮我做本周复盘'` 定义在 `src/services/reflectionWindow.ts` 并由编排器重导出）；结果扩展 `reflectionLetter`（落库输入，页面持久化）与 `reflectionOptions.includeJournalExcerpts`（外发确认选择）
-  - 外发确认弹层：`src/components/AIAssistant/ReflectionConsentModal.tsx`（覆盖率清单 + 日记摘要默认关 + 上周行动提示；同会话确认一次后沿用）
-  - 消息块：`AIChatBlock` 新增 `reflection-letter`（只存 letterId）；渲染在 `src/components/AIAssistant/ChatMessageList.tsx`（信件只读正文卡）
-  - 确认链路回写：`src/pages/AIAssistant/index.tsx` 的 `onConfirmProposal/onRejectProposal/onUndoExecution` 按提案 id 前缀 `reflection-action:{letterId}`（协议在 `src/services/reflectionActionBridge.ts`）反查信件并回写状态——聊天卡片随消息淘汰消失后，信是唯一账本
-- 窗口语义（2026-10-11 起滚动窗口）：
-  - `src/services/reflectionWindow.ts`：`resolveReflectionWindow(anchor)`（锚点往前 7 天闭区间）、`resolveCalendarReflectionAnchor`（周历锚点 = min(查看周周日, 今天)：过去周恰为自然周、本周为滚动窗）、`findPreviousReflectionLetter`（上一份复盘 = `weekEnd < 当前窗口起点` 的最近一封，对自然周存量信与旧判定等价）
-  - `ReflectionLetter.weekStart/weekEnd` 字段语义升级为「窗口起止」，存量数据零迁移
-- 共享组件：`src/components/reflection-letter/`（`ReflectionLetterView` 信件全文视图含行动区、`ReflectionLetterBody` 只读正文（聊天卡复用）、`WeeklyReflectionScene.css` 信笺样式、`letterLabels.ts`、`coverageRows.ts`）
-- 数据与命令（S1 本地域，不在 SYNC_DOMAINS 白名单内，有合同测试锁死）：
-  - 类型：`ReflectionLetter` 系列在 `src/types/index.ts`（含 `suggestedAction.actionExecutionId` 撤销句柄与 `aiOperationDigest` 操作周记快照）；`SaveReflectionLetterInput.id` 支持对话式生成的预分配 id（窗口 upsert 优先）
-  - 仓库/命令：`src/repositories/reflectionLetterRepository.ts`、`src/commands/reflectionLetters.ts`
-- 聚合与 AI 链路：
-  - `src/services/weeklyReflectionPack.ts`：窗口聚合器（`lastWeek.audit` 承载对账：确认数/完成数/未完成清单/AI 撤销清单，AI 撤销按 undone create-rollback 载荷精确归因）
-  - `src/services/aiOperationDigest.ts`：AI 操作周记聚合（不进模型 prompt、永不外发）
-  - `src/shared/ai/prompts.ts`：`buildReflectionSystemPrompt/buildReflectionUserPrompt`；`src/shared/ai/schemas.ts`：schema + normalize（coverage<0.6 强制降级 limited）；`electron/ai/reflection.ts`：IPC `ai:generate-reflection-letter`；渲染层 `src/services/aiClient.ts` 的 `runReflection`
-- 行动落地走统一动作总线：构造 `task.create` 提案（稳定 id `reflection-action:{letterId}`）→ `decideAIActionExecutionMode` 本地裁决 → `executeAIActionProposal(executor:'user-confirmed')` 执行并持久化 → 信回写 `actionExecutionId`；撤销走 `undoAIActionExecution` 并把信状态回退待确认；聊天与周复盘中心共用 `src/services/reflectionActionBridge.ts`（聊天确认=按提案原样确认，改写标题在周复盘中心）。
-- 定时提醒（可选，默认关）：`src/services/weeklyReflectionSchedule.ts`（仅周五/六/日/一可选；`isWeeklyReflectionDue`=启用+设定星期+当日未提示+当周窗口无信；每周最多一次）；配置存 `AppSettings.ai.weeklyReflectionSchedule`（设备级不进同步）；到点检查在 `src/App.tsx`（挂载+每 30 分钟），应用内固定悬浮轻提示（不做系统通知、不后台监录）。
-- 隐私硬约束（产品定义 §3.6 落地）：
-  - `reflectionLetters` 与 `ai*` 集合仅作为本地数据持久化，不向外发送明文隐私
-  - 外发默认最小化：日记正文不出聚合器，发起前有一次性确认弹层；任务写回仅行为语义；AI 操作周记纯本地聚合渲染
+### 11.1 周复盘（对话式）WeeklyReflection（2026-10-10 新增；2026-10-11 入口转型；2026-12-21/24 接入新版 Agent）
+
+- 定位：AI 基于最近 7 天行为数据生成带证据引用的复盘信（仅本地持久化），行动确认写回任务域，下次生成自动对账上一份复盘。2026-10-11 形态转型后独立页面已移除，统一作为一次 AI 复盘对话运行；2026-12-21 起「本周复盘」直接走新版主进程 Agent 运行时（`reflection-and-insights` 权威技能），移除冗余外发确认弹窗。
+- 两个入口：
+  - 周历面板「本周总结」→ 周复盘中心弹层：`src/pages/Calendar/components/WeeklyReflectionLauncherModal.tsx`（发起对话 / 历史信件回看与行动操作 / 定时提醒设置 / 手写周回顾次入口）；周历按钮接线在 `src/pages/Calendar/index.tsx`（`data-testid="calendar-open-weekly-review"`）
+  - AI 对话快捷模式「本周复盘」：`src/shared/ai/quickTaskModes.ts`、`src/pages/AIAssistant/index.tsx`、`src/shared/ai/entrySourceUi.ts`（`buildAIAssistantLaunchRequest`）
+- 窗口语义、共享组件与行动桥接：
+  - `src/services/reflectionWindow.ts`（`resolveReflectionWindow`、`resolveCalendarReflectionAnchor`、`findPreviousReflectionLetter`）
+  - `src/components/reflection-letter/`（`ReflectionLetterView`、`ReflectionLetterBody`、`WeeklyReflectionScene.css`、`letterLabels.ts`、`coverageRows.ts`）
+  - `src/repositories/reflectionLetterRepository.ts`、`src/commands/reflectionLetters.ts`、`src/services/reflectionActionBridge.ts`（支持 `dayStartHour` 透传与撤销前修改冲突检测）、`src/services/weeklyReflectionPack.ts`、`src/services/aiOperationDigest.ts`
+- 定时提醒（可选，默认关）：`src/services/weeklyReflectionSchedule.ts`（仅周五/六/日/一可选），到点检查在 `src/App.tsx`
 - 典型测试：
   - `src/commands/reflectionLetters.test.ts`、`src/services/reflectionWindow.test.ts`、`src/services/reflectionActionBridge.test.ts`、`src/services/weeklyReflectionSchedule.test.ts`
-  - `src/services/weeklyReflectionPack.test.ts`（含滚动窗口与重叠窗口信排除）
-  - `src/services/aiOperationDigest.test.ts`、`src/shared/ai/prompts.reflection.test.ts`、`src/shared/ai/chatTypes.test.ts`（含 reflection-letter 块）
-  - `electron/ai/reflection.test.ts`（含降级与外发内容断言）
-  - `src/pages/AIAssistant/AIAssistant.weeklyReflectionChat.test.tsx`（快捷指令→确认弹层→自动发送→落信→提案确认回写）
-  - `src/pages/Calendar/Calendar.weeklyReflectionLauncher.test.tsx`（入口/窗口口径/历史信件行动/定时设置）
-
-### 11.2 智能体全功能操作层（2026-10-10 新增）
-
-- 定位：AI 助手对各功能数据的读/建/改/删统一走「注册表 → 提案 → 风险裁决 → 执行 → 撤销」动作总线。实施计划见 `docs/plans/2026-10-10-agent-full-operation-layer-implementation-plan.md`。
-- 动作框架四件套：
-  - 注册表：`src/shared/ai/actionRegistry.ts`（33 项；`riskDefault` 声明风险；`validateArguments` 承载本地工具合同校验）
-  - 提案生成：`src/services/aiActionProposalBuilder.ts`（正则+实体匹配，覆盖任务/睡眠/饮食/饮水/习惯/专注/日记/周回顾/课程/学期/倒计时/进度的修改与删除措辞；新建类仍走 parse 候选卡）
-  - 执行器：`src/services/aiActionExecutor.ts`（经 commands 层落库；undoPayload 分 `task.updateFields` / `journal.appendDailySummary` / `weeklyReview.append` / `snapshot-restore` / `create-rollback` 五类）
-  - 风险策略：`src/services/aiActionRiskPolicy.ts`（显式注册制：未注册或 `riskDefault:'blocked'` 或命中 harddelete/permanently/clear/bulk/sync/account/apikey/setting 关键词即阻断；low+confidence≥0.85 且可撤销才自动执行）
-- 聊天确认闭环：`src/pages/AIAssistant/index.tsx` 的 `onConfirmProposal/onRejectProposal/onUndoExecution` 接入执行器与撤销器，并经 `src/repositories/aiChatRepository.ts` 持久化提案状态与执行记录。
-- 只读查询：`src/services/aiAssistantQuery.ts`（`resolveAIAssistantQuery`，承接“今天有什么任务/昨天睡了多久/今天吃了什么/喝了多少水”类事实型问句，只回文本不写库，advice/recall 问句主动让路）。
-- 本轮新增撤销支撑命令：`wellness.restoreWaterIntake`、`habits.softDeleteHabitRecord`、`focus.restoreFocusSessions`、`calendar.softDeleteSemester`、`taskProgress.softDeleteProgressRecord`。
-- 硬边界（测试锁死）：硬删/批量/同步/账号/Key/设置关键词永久阻断；心理域数据（反思信/AI 记忆卡正文/聊天会话）无任何 AI 删除修改动作；倒计时因无软删字段不提供 AI 删除。
-- 典型测试：
-  - `src/services/aiActionSafety.test.ts`、`aiActionRiskPolicy.test.ts`、`aiActionExecutor.test.ts`、`aiActionProposalBuilder.test.ts`
-  - `src/services/aiAssistantQuery.test.ts`、`src/services/aiChatOrchestrator.test.ts`、`src/services/aiIntentRouting.test.ts`、`src/services/aiChat/turnContext.test.ts`
-  - `electron/ai/coach.test.ts`、`src/components/AIAssistant/useAIChatController.test.tsx`
-  - `src/pages/AIAssistant/index.test.tsx`（确认→撤销→拒绝链路持久化、多轮意图延续与陪跑历史断言）
-
-### 11.3 第 4 批多轮意图上下文与陪跑历史（2026-12-09 新增）
-
-- 定位：在保留 `AI_ROUTE_ORDER` 显式路由与 `handleFollowupInherit` 优先顺序不变的前提下，接通会话路由记忆（`lastRouteId` + `deriveTurnContext`）、`shouldContinuePreviousIntent` 保守多轮续接（`advice` / `writing` / `emotional-support`）与 `coach` 多轮历史注入。
-- 关键文件：
-  - `src/types/ai.ts`（`AIChatSession.lastRouteId`、`AIAssistantCoachInput.history`）
-  - `src/components/AIAssistant/useAIChatController.ts`（`lastRouteId` 运行态生命周期：恢复/更新/清零）
-  - `src/pages/AIAssistant/hooks/useAIAssistantTurnOrchestration.ts`（`deriveTurnContext` 注入与取消竞态保护回写）
-  - `src/services/aiChat/intentVocabulary.ts`、`src/services/aiIntentRouting.ts`、`src/services/aiChatOrchestrator.ts`、`electron/ai/coach.ts`
-- 硬边界：显式记录/任务/饮食/睡眠/习惯/饮水/反思/动作词一律走显式路由或 `capture`；省略 `history` 与缺省 `turnContext` 保持 100% 向后兼容；`run-eval.mjs` 契约与本地持久化边界不变。
+  - `src/services/weeklyReflectionPack.test.ts`、`src/services/aiOperationDigest.test.ts`、`src/shared/ai/reflectionContract.test.ts`
+  - `src/pages/AIAssistant/AIAssistant.weeklyReflectionChat.test.tsx`、`src/pages/Calendar/Calendar.weeklyReflectionLauncher.test.tsx`
+  - `src/pages/AIAssistant/index.test.tsx`、`src/pages/AIAssistant/stores/useAIChatSessionStore.test.ts`、`src/pages/AIAssistant/stores/stage3Stores.integration.test.tsx`、`src/pages/AIAssistant/agentHardeningFrontend.test.tsx`
 
 ### 11.4 智能体主进程运行时、工具总线与 14 项内置技能（Phase A–C1，2026-12-11 更新）
 
@@ -635,34 +577,36 @@
 
 - 双层画像与双时态记忆守护：
   - `electron/ai/memory/memoryGuards.ts`（防巴纳姆与行为锚点校验 `hasConcreteBehavioralAnchor` / `isBarnumOrVagueStatement` / `buildMemoryTailContext`）、`inlineMemoryExtractor.ts`（`extractAndPersistInlineMemories`）、`sleepTimeConsolidator.ts`（`consolidateOfflineMemories`）、`softCommitments.ts`（`listSoftCommitmentSummaries` / `formatSoftCommitmentsForContext`）
-  - `electron/ai/memoryIpc.ts`（`AI_MEMORY_IPC_CHANNELS`：`ai:memory-snapshot` / `ai:profile-upsert` / `ai:profile-set-lock` / `ai:profile-resolve-proposal` / `ai:memory-update` / `ai:memory-forget` / `ai:memory-consolidate`）、`src/services/aiPendingMemoryReminder.ts`、`src/types/aiMemory.ts`
+  - `electron/ai/memoryIpc.ts`（`AI_MEMORY_IPC_CHANNELS`：`ai:memory-snapshot` / `ai:profile-upsert` / `ai:profile-set-lock` / `ai:profile-resolve-proposal` / `ai:memory-update` / `ai:memory-forget` / `ai:memory-consolidate`）、`src/types/aiMemory.ts`
 - 无痕模式、前端桥接与工作台 UI：
   - 无痕隔离贯穿 `agentIpc.ts` / `agentLoop.ts` / `readTools.ts` / `memoryTools.ts` / `inlineMemoryExtractor.ts`，前端入口为 `ComposerBar.tsx` 可选开关（`ai-composer-incognito-toggle`）与 `ProfileAndMemoryPanel.tsx` 无痕徽标/横幅（`ai-memory-incognito-badge` / `ai-memory-incognito-banner`）
   - 桥接与 Hook：`src/services/aiAgentBridge.ts`（`runAgentTurnThroughBridge` / `mapAgentRunResultToChatTurn` / `resumeAgentRun` / `rejectAgentRun` / `getMemoryCenterSnapshot` 等）与 `src/pages/AIAssistant/hooks/useAIMemoryCenter.ts`（`useAIMemoryCenter`）
-  - 富文本与审批/工作台组件：`chatMarkdown.tsx`（表格 / `<details>` / KaTeX / 围栏分派）、`ChatCodeBlock.tsx`、`ChatMermaidBlock.tsx`、`ChatMiniChartBlock.tsx`、`AgentPendingApprovalCard.tsx`、`ProfileAndMemoryPanel.tsx`、`InspectorPanel.tsx`、`workbenchSync.ts`、`ChatMessageList.tsx`（含 `ai-msg-save-to-note` 一键存入笔记按钮）
+  - 富文本与审批/工作台组件：`chatMarkdown.tsx`（表格 / `<details>` / KaTeX / 围栏分派）、`ChatCodeBlock.tsx`、`ChatMermaidBlock.tsx`、`ChatMiniChartBlock.tsx`、`AgentPendingApprovalCard.tsx`、`ProfileAndMemoryPanel.tsx`、`InspectorPanel.tsx`、`ChatMessageList.tsx`（含 `ai-msg-save-to-note` 一键存入笔记按钮）
 - 分层评测基建：
-  - `electron/ai/eval/agentEvalTypes.ts`、`electron/ai/eval/agentEvalSuite.ts`（`AGENT_EVAL_SUITE`）、`electron/ai/eval/agentEvalRunner.ts`（`computePassAtK` / `computePassPowK` / `runAgentEvalSuite` / `formatEvalScorecardMarkdown`，支持 `regression_redline` 的 `pass^k` 与 `capability` 的 `pass@k`）、`scripts/eval/run-agent-eval.mjs` 与既有 `scripts/eval/run-eval.mjs`
+  - `electron/ai/eval/agentEvalTypes.ts`、`electron/ai/eval/agentEvalSuite.ts`（`AGENT_EVAL_SUITE`）、`electron/ai/eval/agentEvalRunner.ts`（`computePassAtK` / `computePassPowK` / `runAgentEvalSuite` / `formatEvalScorecardMarkdown`，支持 `regression_redline` 的 `pass^k` 与 `capability` 的 `pass@k`）、`scripts/eval/run-agent-eval.mjs`
 - 典型测试补充：
   - `electron/ai/providers/agentStep.test.ts`、`electron/ai/toolSchemaFreeze.test.ts`、`electron/ai/xmlReactFallback.test.ts`、`electron/storage/zhSegmenter.test.ts`、`electron/storage/ftsIndexRepository.test.ts`、`electron/storage/agentMemoryRepository.test.ts`、`electron/storage/agentPendingRunRepository.test.ts`、`electron/ai/agent/agentLoop.test.ts`、`electron/ai/agentIpc.test.ts`、`electron/ai/tools/*.test.ts`、`electron/ai/skills/*.test.ts`、`electron/ai/memory/*.test.ts`、`electron/ai/memoryIpc.test.ts`、`electron/ai/eval/agentEvalRunner.test.ts`
-  - `src/components/AIAssistant/ProfileAndMemoryPanel.test.tsx`、`AgentPendingApprovalCard.test.tsx`、`ChatMiniChartBlock.test.tsx`、`ChatMermaidBlock.test.tsx`、`ChatCodeBlock.test.tsx`、`workbenchSync.test.ts`、`ComposerBar.test.tsx`、`ChatMessageList.test.tsx`、`InspectorPanel.test.tsx`、`src/services/aiAgentBridge.test.ts`、`src/pages/AIAssistant/hooks/useAIMemoryCenter.test.ts`
+  - `src/components/AIAssistant/ProfileAndMemoryPanel.test.tsx`、`AgentPendingApprovalCard.test.tsx`、`ChatMiniChartBlock.test.tsx`、`ChatMermaidBlock.test.tsx`、`ChatCodeBlock.test.tsx`、`ComposerBar.test.tsx`、`ChatMessageList.test.tsx`、`InspectorPanel.test.tsx`、`src/services/aiAgentBridge.test.ts`、`src/pages/AIAssistant/hooks/useAIMemoryCenter.test.ts`
 
 ## 12. DB 与跨页面公共入口
 
 - DB 入口：
-  - `src/services/db.ts`
-  - `electron/db.ts`（含 `enqueueMainDBWrite` 串行写入队列与 `broadcastDBUpdated` 跨窗口实时广播）
-  - `electron/storage/schema.ts`（SQLite Schema v2：27 张 v1 表 + 6 张 AI 画像/记忆/挂起运行表 + 3 张 FTS5 虚拟表）
-  - `electron/storage/zhSegmenter.ts`、`electron/storage/ftsIndexRepository.ts`、`electron/storage/agentMemoryRepository.ts`、`electron/storage/agentPendingRunRepository.ts`
+  - `src/services/db.ts`、`src/services/dbSnapshot.ts`（写前立即失效缓存，补全 26 键与空 `settings` 默认回退）
+  - `electron/db.ts`（含 `enqueueMainDBWrite` 串行写入队列、按集合代次防护与 `broadcastDBUpdated` 跨窗口实时广播）
+  - `electron/storage/sqliteStore.ts`（`PRAGMA foreign_keys = ON` 与 SHA-256 脏表级事务写入）、`electron/storage/schema.ts`（SQLite Schema v2：27 张 v1 表 + 6 张 AI 画像/记忆/挂起运行表 + 3 张 FTS5 虚拟表）
+  - `electron/storage/zhSegmenter.ts`、`electron/storage/ftsIndexRepository.ts`（含标题预分词 `segmented_title`）、`electron/storage/agentMemoryRepository.ts`、`electron/storage/agentPendingRunRepository.ts`
 - 跨页面公共规则与队列：
-  - `src/utils/logicalDate.ts`（统一全应用 `dayStartHour`“新的一天”逻辑日计算与专注跨零点/跨切换点拆分边界）
+  - `src/utils/logicalDate.ts`（统一全应用 `dayStartHour` 逻辑日计算、`diffCalendarDaysUtc` DST 安全整天差与严格公历校验）
   - `src/utils/commandQueue.ts`（渲染进程写命令串行队列，避免连续读写冲突）
+  - `src/components/ErrorBoundary.tsx`（全站页面级与局部轻量错误边界）
 - 类型定义：
   - `src/types/index.ts`
 - 应用导航：
   - `src/App.tsx`（含多窗口 `dbSubscribeUpdated` 监听转发及 `lifemanager:ai-surface-sync` 同步）
 - 近期收口点：
   - 侧边栏用户卡片新增用户选项入口提示图标
-  - 默认头像 fallback 统一 `DEFAULT_AVATAR`
+  - 默认头像 fallback 统一 `DEFAULT_AVATAR`（`src/constants/assets.ts` → `src/assets/default-avatar.jpg`）
+  - 桌面端主窗口基准最小尺寸下调至 `960×680` 并按 `workAreaSize` 动态夹紧（`electron/main.ts`）
 
 ## 13. 本地完整备份与恢复 / 软删除过滤
 
@@ -728,18 +672,17 @@
 - 核心链路：
   - 受保护本地回环桥接：`electron/external/bridgeServer.ts`（仅绑 `127.0.0.1`、Host/Origin 防 DNS Rebinding 403、256-bit Bearer 鉴权 401、`bridge-discovery.json` 0o600 原子写入）与 `electron/external/headlessLifecycle.ts`（`--headless-bridge` 按需无头自启 + `second-instance` 无缝升 GUI + 空闲退出）。
   - R0–R3 风险引擎、全量快照与整批撤销：`electron/external/riskEngine.ts`（R3 永久硬阻断）、`snapshotService.ts`（DB + Notes + Journals + Memory 操作前热备）、`batchUndoManager.ts`（`BatchUndoRecord` 一键整批还原并同步 FTS5/日记镜像）、`focusDeferralTray.ts`（外写租约期间缓冲专注完成记录，解锁自动冲刷入库）、`leaseManager.ts`（只读不锁、Clean-Slate 预检、独占写租约、心跳 TTL 回收与强制收回还原）。
-  - 协议入口与客户端适配：`electron/external/toolNaming.ts`（MCP 工具名统一 `.`→`_` 且调用双向兼容）、`cliPaths.ts`（模块相对路径与打包 `app.asar.unpacked` 解析）、`mcpServer.ts`（Streamable HTTP `2025-11-25`，按域分组 `all|core|notes|wellness|focus|memory|system`，新增 `batch_begin` / `batch_commit` / `batch_undo` 与 `_batchId` / `_dryRun`）、`mcpStdioProxy.ts`（跨目录冷启动 + 互斥锁 + 冷却防僵尸进程）、`dryRunPlanner.ts`（`【预演·未落盘】` 文案）、`clientConfigs.ts`（5 客户端真实路径与 Z Code `mcp.servers` 结构）、`lmCli.ts`（支持 `--args-file` / `--args-base64`）+ `bin/lm.mjs` + `dist-electron/lm-cli.js`。
+  - 协议入口与客户端适配：`electron/external/toolNaming.ts`（MCP 工具名统一 `.`→`_` 且调用双向兼容）、`cliPaths.ts`（模块相对路径与打包 `app.asar.unpacked` 解析）、`mcpServer.ts`（Streamable HTTP `2025-11-25`，按域分组 `all|core|notes|wellness|focus|memory|system`，新增 `batch_begin` / `batch_commit` / `batch_undo` 与 `_batchId` / `_dryRun`）、`mcpStdioProxy.ts`（跨目录冷启动 + 互斥锁 + 冷却防僵尸进程）、`dryRunPlanner.ts`（`【预演·未落盘】` 文案）、`clientConfigs.ts`（5 客户端真实路径与 Z Code `mcp.servers` 结构）、`lmCli.ts`（支持 `--args-file` / `--args-base64`）+ `bin/lm.mjs` + `dist-electron/lm-cli.mjs`。
   - 只读观战 UI 与协同中心：`src/services/externalAgentLeaseState.ts` + 双层编辑守卫（`src/services/{db,notes,journalLibrary}.ts` + 主进程 `assertNoExternalWriteLease`）、`src/components/SpectatorModeBanner.tsx`（非阻塞横幅 + 一键强制收回并还原）、`src/components/settings/ExternalAgentStatusPanel.tsx`（AI 设置页内嵌配置面板）、`src/components/settings/ExternalAgentHubModal.tsx`（`PaperModal` 协同中心：作用域策略、观战态与批次撤销）。
 - 全仓数据不变量加固：`dayStartHour` 统一收口 `0..12`（`src/utils/logicalDate.ts` / `src/shared/settings.ts` / `electron/journalLibrary.ts` / `electron/ai/tools/writeTools.ts`）；`SqliteStore.open` 启用 `busy_timeout = 5000` 并识别 `SQLITE_BUSY`/`SQLITE_LOCKED` 防止误归档 `.corrupt-*`（`electron/storage/sqliteErrors.ts` / `electron/db.ts` / `electron/storage/jsonMigrator.ts`）；`electron/shared/notesFsCore.ts` 抽离纯 Node 笔记核心。
 - 典型测试与实测脚本：
   - Electron：`electron/external/*.test.ts`、`electron/ai/tools/{readTools,notesTools,writeTools,memoryTools,focusControlTools,toolRegistry,agentUndo}.test.ts`、`electron/shared/notesFsCore.test.ts`、`electron/journalLibrary.dayStartHour.test.ts`、`electron/db.locking.test.ts`、`electron/singleInstance.test.ts`、`electron/main.test.ts`
   - Renderer：`src/components/SpectatorModeBanner.test.tsx`、`src/components/settings/ExternalAgentStatusPanel.test.tsx`、`src/components/settings/ExternalAgentHubModal.test.tsx`
-  - 隔离 E2E / 压测与 5 客户端台账：`scripts/verify/external-agent-stage1-e2e.mjs`、`scripts/verify/external-agent-stage1-stress.mjs`、`docs/testing/external-agent-stage1-client-verification.md`
+  - 隔离 E2E / 压测脚本：`scripts/verify/external-agent-stage1-e2e.mjs`、`scripts/verify/external-agent-stage1-stress.mjs`
 
-## 17. 全仓时间与日期计算基座收口（2026-12-19）
+## 17. 全仓时间与日期计算基座收口（2026-12-19；2026-12-25 Batch 2–4 补充）
 
-- 统一时间基座：`src/utils/logicalDate.ts` 统一承载本地日期/钟点转换、严格公历校验、`dateKind` 物理/逻辑时刻还原、逻辑日内分钟排序与 24 小时环形统计；`src/hooks/useLogicalToday.ts` 提供跨 `dayStartHour` 边界与窗口聚焦自动刷新。
-- 唯一习惯与重复排期：`src/utils/habitSchedule.ts` 统一全站习惯到期判定与连续天数（月末吸附、休息日禁点、逻辑日归零）；`src/services/recurringTasks.ts` 与 `recurringTaskRangeSummary.ts` 对齐 `startOfWeek` 算隔周差、月末/闰年吸附、区间重叠与跳过复核。
+- 统一时间基座：`src/utils/logicalDate.ts` 统一承载本地日期/钟点转换、严格公历校验（`isValidCalendarDate` / `parsePureCalendarDateParts`）、纯公历整天差（`diffCalendarDaysUtc` 消除夏令时偏移）、`dateKind` 物理/逻辑时刻还原、逻辑日内分钟排序与 24 小时环形统计；`src/hooks/useLogicalToday.ts` 提供跨 `dayStartHour` 边界、窗口聚焦与电源恢复自动刷新（支持 `enabled` 控流与 `onBeforeDateChange` 预冲回调）。
+- 唯一习惯与重复排期：`src/utils/habitSchedule.ts` 统一全站习惯到期判定与连续天数（月末吸附、休息日禁点、逻辑日归零）；`src/services/recurringTasks.ts` 与 `recurringTaskRangeSummary.ts` 对齐 `startOfWeek` 算隔周差、月末/闰年吸附、区间重叠与跳过复核（并采用 `diffCalendarDaysUtc`）。
 - 全站展示与设置：`src/utils/dateFormatting.ts` 固定 `12h` 输出 `AM / PM` 并修复 `DD.MM.YYYY` 短日期；`src/context/ThemeProvider.tsx` 动态同步 `startOfWeek` 至 `dayjs` / AntD；`src/shared/settings.ts` 归一化提醒/作息配置并保留 `lastPromptedDate`。
-- 核心运行态与域口径：专注运行态分离墙钟与单调时钟、维护活跃分段、休眠到点封顶、跨轮累计久坐提醒与暂停态落库切换；`FocusLog` 拆分/冲突/未来校验显式区分 `dateKind: 'physical' | 'logical'`；重要日子新增可选 `isAllDay`；回收站启用超 7 天启动清理与精确剩余天数；统计进行中周期截断至逻辑今天；首页睡眠卡改标「近 7 天平均」；明日计划三处统一复用 `getTomorrowPlanTasks`；AI 主进程与工具链全面打通本地时间与 `dayStartHour`（中文口语「本周/下周/上周」保持周一至周日习惯）。
-- 实施计划：`docs/plans/2026-12-19-time-calculation-audit-remediation-plan.md`；规则台账见 `docs/ai/GUARDRAILS.md`（2026-12-19 条目）。
+- 核心运行态与域口径：专注运行态分离墙钟与单调时钟、维护活跃分段、休眠到点封顶、跨轮累计久坐提醒与暂停态落库切换；`FocusLog` 拆分/冲突/未来校验显式区分 `dateKind: 'physical' | 'logical'`；重要日子新增可选 `isAllDay` 与 `repeatYearly`；回收站启用超 7 天启动清理与精确剩余天数；统计进行中周期截断至逻辑今天，今日时段柱状图与各页面对齐 `dayStartHour`；首页睡眠卡改标「近 7 天平均」并与导出、健康记录、统计统一消费 `src/services/wellnessTrends.ts`；明日计划三处统一复用 `getTomorrowPlanTasks`；规则台账见 `docs/ai/GUARDRAILS.md`（2026-12-19 及 2026-12-25 条目）。

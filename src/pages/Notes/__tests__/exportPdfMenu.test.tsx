@@ -4,7 +4,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import NotesPage from '../index';
 
-const exportPDFMock = vi.fn(async () => ({ success: true, filePath: 'C:\\exports\\note.pdf' }));
+const exportPDFMock = vi.fn<() => Promise<{ success: boolean; filePath?: string }>>(async () => ({ success: true, filePath: 'C:\\exports\\note.pdf' }));
 const flushPendingSaveMock = vi.fn(async () => true);
 
 const hookState = {

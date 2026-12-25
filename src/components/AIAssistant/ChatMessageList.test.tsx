@@ -309,7 +309,7 @@ describe('ChatMessageList 渲染性能（流式#6 memo 治理）', () => {
       }
 
       const articleCreations = createElementSpy.mock.calls.filter(
-        ([tagName]) => tagName === 'article',
+        (call) => (call[0] as string) === 'article',
       ).length;
       expect(articleCreations).toBe(0);
       expect(document.querySelectorAll('article')).toHaveLength(2);

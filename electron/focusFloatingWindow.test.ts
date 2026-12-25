@@ -14,7 +14,7 @@ type Bounds = { x: number; y: number; width: number; height: number };
 const browserWindowInstances: BrowserWindowMock[] = [];
 const storeGetMock = vi.fn();
 const storeSetMock = vi.fn();
-const loadWindowUrlMock = vi.fn(async () => {});
+const loadWindowUrlMock = vi.fn(async (_win: unknown) => {});
 const revealMainWindowMock = vi.fn();
 
 class BrowserWindowMock {

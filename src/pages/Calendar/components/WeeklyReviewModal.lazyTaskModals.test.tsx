@@ -34,13 +34,13 @@ describe('WeeklyReviewModal lazy task dialogs', () => {
       settings: undefined,
     };
 
-    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+    window.electronAPI = {
       dbRead: vi.fn(async () => db),
       dbUpdate: vi.fn(async (key: string, value: unknown) => {
         (db as Record<string, unknown>)[key] = value;
         return db;
       }),
-    };
+    } as unknown as Window['electronAPI'];
   });
 
   afterEach(() => {

@@ -35,7 +35,7 @@ describe('App project companion navigation', () => {
     sessionStorage.setItem('splashShown', 'true');
     localStorage.setItem('sidebarCollapsed', 'false');
     localStorage.removeItem('sidebarOrder');
-    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+    (window as unknown as { electronAPI?: unknown }).electronAPI = {
       dbRead: vi.fn().mockResolvedValue({ settings: { general: { theme: 'sunset' } } }),
       minimize: vi.fn(),
       toggleMaximize: vi.fn(),

@@ -1,15 +1,29 @@
 import { describe, expect, it } from 'vitest';
 import { getGreetingMessage } from './timeUtils';
+import { mergeSettings } from '../shared/settings';
 import type { AppSettings } from '../types';
 
-const buildSettings = (overrides: Partial<AppSettings> = {}): AppSettings => ({
+const baseSettings = mergeSettings();
+
+const buildSettings = (overrides: {
+  general?: Partial<AppSettings['general']>;
+  companion?: Partial<AppSettings['companion']>;
+  schedule?: Partial<AppSettings['schedule']>;
+  focus?: Partial<AppSettings['focus']>;
+  notifications?: Partial<AppSettings['notifications']>;
+  interface?: Partial<AppSettings['interface']>;
+  diet?: Partial<AppSettings['diet']>;
+} = {}): AppSettings => ({
+  ...baseSettings,
   general: {
+    ...baseSettings.general,
     username: '小满',
     theme: 'auto',
     signature: 'to be better',
     ...overrides.general,
   },
   companion: {
+    ...baseSettings.companion,
     useCustomName: false,
     customName: '',
     tone: 'gentle',
@@ -19,6 +33,7 @@ const buildSettings = (overrides: Partial<AppSettings> = {}): AppSettings => ({
     ...overrides.companion,
   },
   schedule: {
+    ...baseSettings.schedule,
     startHour: 7,
     endHour: 23,
     startOfWeek: 1,
@@ -29,6 +44,7 @@ const buildSettings = (overrides: Partial<AppSettings> = {}): AppSettings => ({
     ...overrides.schedule,
   },
   focus: {
+    ...baseSettings.focus,
     defaultDuration: 25,
     allowManualEntry: true,
     sounds: {
@@ -38,6 +54,7 @@ const buildSettings = (overrides: Partial<AppSettings> = {}): AppSettings => ({
     ...overrides.focus,
   },
   notifications: {
+    ...baseSettings.notifications,
     dailySummary: {
       enabled: true,
       time: '21:00',
@@ -49,11 +66,13 @@ const buildSettings = (overrides: Partial<AppSettings> = {}): AppSettings => ({
     ...overrides.notifications,
   },
   interface: {
+    ...baseSettings.interface,
     showSplashScreen: true,
     buttonSfxEnabled: true,
     ...overrides.interface,
   },
   diet: {
+    ...baseSettings.diet,
     dailyWaterGoal: 2000,
     ...overrides.diet,
   },

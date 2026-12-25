@@ -1,7 +1,8 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { App as AntdApp } from 'antd';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AIModelDiscoveryResult } from '../shared/ai/providerTypes';
 import {
   LAZY_TAB_TIMEOUT_MS,
   SLOW_AI_SETTINGS_TEST_TIMEOUT_MS,
@@ -373,13 +374,13 @@ describe('UserOptionsModal AI settings - 模型自动发现与重开刷新', () 
 
     aiListModelsMock.mockClear();
 
-    let resolveFirst: ((value: unknown) => void) | undefined;
-    let resolveSecond: ((value: unknown) => void) | undefined;
+    let resolveFirst: ((value: AIModelDiscoveryResult) => void) | undefined;
+    let resolveSecond: ((value: AIModelDiscoveryResult) => void) | undefined;
     aiListModelsMock
-      .mockImplementationOnce(() => new Promise((resolve) => {
+      .mockImplementationOnce(() => new Promise<AIModelDiscoveryResult>((resolve) => {
         resolveFirst = resolve;
       }))
-      .mockImplementationOnce(() => new Promise((resolve) => {
+      .mockImplementationOnce(() => new Promise<AIModelDiscoveryResult>((resolve) => {
         resolveSecond = resolve;
       }));
 

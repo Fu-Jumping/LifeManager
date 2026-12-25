@@ -65,7 +65,7 @@ describe('Round 3 Slice A — domain hardening (M-03, M-08, M-10, M-11, M-12, Q-
       { id: 'p-del', taskId: 'task-del', date: '2026-04-01', unitType: 'count', delta: 1, createdAt: '2026-04-01T00:00:00.000Z' },
     ];
     db.taskOccurrences = [
-      { id: 'task-del:2026-04-01', taskId: 'task-del', occurrenceDate: '2026-04-01', updatedAt: '2026-04-01T00:00:00.000Z' },
+      { id: 'task-del:2026-04-01', taskId: 'task-del', occurrenceDate: '2026-04-01', createdAt: '2026-04-01T00:00:00.000Z', updatedAt: '2026-04-01T00:00:00.000Z' },
     ];
     db.courses = [
       {
@@ -129,7 +129,7 @@ describe('Round 3 Slice A — domain hardening (M-03, M-08, M-10, M-11, M-12, Q-
 
     await Promise.all([
       taskCommands.permanentlyDeleteTask('task-del'),
-      progressCommands.applyTaskProgress({ taskId: 'task-keep', date: '2026-04-03', delta: 1 }, '2026-04-03T10:00:00.000Z'),
+      progressCommands.applyTaskProgress({ taskId: 'task-keep', date: '2026-04-03', mode: 'delta', value: 1, source: 'manual' }, '2026-04-03T10:00:00.000Z'),
       focusCommands.addFocusSession({
         taskId: 'task-keep',
         date: '2026-04-03',
@@ -223,6 +223,7 @@ describe('Round 3 Slice A — domain hardening (M-03, M-08, M-10, M-11, M-12, Q-
         db.tasks = structuredClone(tasks);
         return db.tasks;
       },
+      findById: async (id: string) => structuredClone(db.tasks.find((t) => t.id === id)),
     };
     const focusRepo = {
       writeAll: async (logs: DBData['focusLogs']) => {
@@ -269,7 +270,7 @@ describe('Round 3 Slice A — domain hardening (M-03, M-08, M-10, M-11, M-12, Q-
         { id: '2', taskId: 'gone', date: '2026-04-01', unitType: 'count', delta: 1, createdAt: '2026-04-01T00:00:00.000Z' },
       ],
       taskOccurrences: [
-        { id: 'gone:2026-04-01', taskId: 'gone', occurrenceDate: '2026-04-01', updatedAt: '2026-04-01T00:00:00.000Z' },
+        { id: 'gone:2026-04-01', taskId: 'gone', occurrenceDate: '2026-04-01', createdAt: '2026-04-01T00:00:00.000Z', updatedAt: '2026-04-01T00:00:00.000Z' },
       ],
       courses: [
         { id: 'c1', name: 'C', color: '#000', schedule: [], semesterId: 's1', linkedTaskIds: ['keep', 'gone'], createdAt: '', updatedAt: '' },
@@ -298,7 +299,7 @@ describe('Round 3 Slice A — domain hardening (M-03, M-08, M-10, M-11, M-12, Q-
           total: 5,
           unit: '次',
           currentCount: 1,
-          logs: [{ timestamp: 'not-a-timestamp' as any, value: 1, date: '2026-04-01' }],
+          logs: [{ timestamp: 'not-a-timestamp' as any, value: 1, absoluteValue: 1, date: '2026-04-01' }],
         },
       },
     ];

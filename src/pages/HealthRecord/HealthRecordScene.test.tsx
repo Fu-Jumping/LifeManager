@@ -31,7 +31,7 @@ const healthRecordSceneSource = readWorkspaceText('src/pages/HealthRecord/compon
 const sharedPrototypeCss = readWorkspaceText('src/styles/paper-prototype-shared.css');
 
 if (!(globalThis as { ResizeObserver?: unknown }).ResizeObserver) {
-  (globalThis as {
+  (globalThis as unknown as {
     ResizeObserver: new () => { observe: () => void; unobserve: () => void; disconnect: () => void };
   }).ResizeObserver = class {
     observe() {}
@@ -256,6 +256,15 @@ describe('HealthRecordScene（原型三段壳合同）', () => {
     fireEvent.keyDown(document.body, { key: 'ArrowDown' });
     expect(onSelectedDateChange).toHaveBeenCalledTimes(2);
     dialog.remove();
+
+    // T11-15: 睡眠滑块拖拽进行中，即使事件落在 document.body 上也豁免 ArrowUp / ArrowDown 翻日
+    const activeDragTrack = document.createElement('div');
+    activeDragTrack.setAttribute('data-sleep-dragging', 'true');
+    container.appendChild(activeDragTrack);
+    fireEvent.keyDown(document.body, { key: 'ArrowUp' });
+    fireEvent.keyDown(document.body, { key: 'ArrowDown' });
+    expect(onSelectedDateChange).toHaveBeenCalledTimes(2);
+    activeDragTrack.remove();
   });
 
   it('toggles the date-picker cleanly without reopening on second click and sets tabIndex=-1 on hidden anchor', () => {

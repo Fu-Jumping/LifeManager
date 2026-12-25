@@ -184,7 +184,7 @@ vi.mock('./components/SidebarMenuDnd', () => ({
 }));
 
 const setupElectronApi = () => {
-  (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+  (window as unknown as { electronAPI?: unknown }).electronAPI = {
     dbRead: vi.fn(async () => ({
       settings: {
         general: {
@@ -577,6 +577,8 @@ describe('App full-bleed page layout', () => {
     expect(appSource).toContain("if (visualPage === 'project-companion-habits') return 'habits';");
     expect(appSource).toContain("if (visualPage === 'project-companion-countdowns') return 'countdowns';");
     expect(appSource).toContain("const FULL_BLEED_PAGE_KEYS = new Set(['1', '2', '3', '4', '7', '8', '9', '10', '11', '12'])");
+    expect(appSource).not.toContain('isPageScrollPage');
+    expect(appSource).not.toContain('const initialItems');
     // AI 助手页（key '11'）保留满屏工作台处理；共享温室背景集合已拆除。
     expect(appSource).not.toContain('SHARED_GREENHOUSE_BACKGROUND_PAGE_KEYS');
     expect(appSource).toContain('scheduleStartupPreload(loadPage, {');

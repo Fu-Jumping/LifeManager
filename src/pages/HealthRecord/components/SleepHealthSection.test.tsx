@@ -8,6 +8,10 @@ import SleepHealthSection from './SleepHealthSection';
 import { HealthToastProvider } from './HealthToast';
 import { HealthCsvProvider } from './HealthPageChrome';
 import { DB_UPDATED_EVENT } from '../../../services/db';
+import {
+  getDirtyRendererState,
+  resetExternalAgentLeaseStateForTests,
+} from '../../../services/externalAgentLeaseState';
 import { resolveSleepWindow } from './healthMetrics';
 
 const { getDBMock, saveSleepRecordMock } = vi.hoisted(() => ({
@@ -74,6 +78,7 @@ const renderSection = () => render(
 describe('SleepHealthSection refresh behavior', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    resetExternalAgentLeaseStateForTests();
   });
 
   it('applies sleep record updates directly from DB_UPDATED_EVENT detail value', async () => {
@@ -579,5 +584,74 @@ describe('SleepHealthSection refresh behavior', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('T11-16: marks sleep-health dirty while quickRecordSleep is saving and clears dirty guard on completion and failure', async () => {
+    const emptyDate = dayjs('2026-05-11');
+    getDBMock.mockResolvedValue({ sleepRecords: [] });
+
+    let resolveFirst: (() => void) | null = null;
+    saveSleepRecordMock.mockImplementationOnce(
+      (record: SleepRecord) => new Promise((resolve) => {
+        resolveFirst = () => resolve({ record, records: [record], created: true });
+      }),
+    );
+
+    render(
+      <App>
+        <HealthToastProvider>
+          <HealthCsvProvider>
+            <SleepHealthSection selectedDate={emptyDate} todayText="2026-05-11" />
+          </HealthCsvProvider>
+        </HealthToastProvider>
+      </App>,
+    );
+
+    const quickBtn = await screen.findByTestId('sleep-quick-record');
+    expect(getDirtyRendererState().isDirty).toBe(false);
+
+    fireEvent.click(quickBtn);
+    await waitFor(() => {
+      expect(saveSleepRecordMock).toHaveBeenCalledTimes(1);
+    });
+    expect(getDirtyRendererState()).toMatchObject({
+      isDirty: true,
+      dirtySourceIds: ['sleep-health'],
+    });
+
+    await act(async () => {
+      resolveFirst?.();
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(getDirtyRendererState()).toMatchObject({
+        isDirty: false,
+        dirtySourceIds: [],
+      });
+    });
+
+    // 保存失败时同样清理脏标记，避免永久阻塞退出或外部协同
+    let rejectSecond: ((err: Error) => void) | null = null;
+    saveSleepRecordMock.mockImplementationOnce(
+      () => new Promise((_, reject) => {
+        rejectSecond = reject;
+      }),
+    );
+    fireEvent.click(quickBtn);
+    await waitFor(() => {
+      expect(saveSleepRecordMock).toHaveBeenCalledTimes(2);
+    });
+    expect(getDirtyRendererState().isDirty).toBe(true);
+
+    await act(async () => {
+      rejectSecond?.(new Error('disk error'));
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(getDirtyRendererState()).toMatchObject({
+        isDirty: false,
+        dirtySourceIds: [],
+      });
+    });
   });
 });

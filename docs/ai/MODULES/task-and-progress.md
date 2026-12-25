@@ -2,7 +2,7 @@
 
 适用范围：修改任务管理、项目型任务、进度记录、甘特/日历/看板交互、DailySummary 任务可见性
 
-最后更新时间：2026-12-22
+最后更新时间：2026-12-25
 
 ## 1. 模块角色
 
@@ -137,7 +137,8 @@
 `项目陪跑` 是项目进度、习惯打卡和重要日子的统一入口，导航稳定 key 为 `12`，默认展示进度任务。页面通过三段互斥切换进入：
 
 - `src/pages/ProjectCompanion/index.tsx`
-- `src/pages/ProjectCompanion/components/ProjectCompanionSectionSwitch.tsx`
+- `src/pages/ProjectCompanion/components/ProjectCompanionSceneHeader.tsx`
+- `src/pages/ProjectCompanion/components/ProjectCompanionSections.ts`
 - `src/pages/ProjectCompanion/components/ProjectCompanionProgressPanel.tsx`
 
 项目陪跑直接读取 `tasks` 与 `progressRecords`，只筛选 `isProjectTask`，并使用项目陪跑专属 `ProjectCompanionProgressView` 承载摘要、项目卡和记录流。项目进度写入来源沿用已有 `manager`，不增加同步协议值。
@@ -146,12 +147,20 @@
 
 ## 8. AI 助手对进度型任务的写入与查询支持（ISS-060）
 
-- `electron/ai/tools/writeTools.ts` 中的 `task.create`、`task.updateFields`、`tasks.batch_update` 统一支持 `dateMode: 'progress'`、`progressConfig`（`count` / `time`、目标总量、单位、初始进度）与 `projectKind`（`stage` / `continuous`），并复用 `syncProjectTask` 归一化 `projectMeta` 与完成状态。
-- `task.create` 严禁在缺少合法 `progressConfig` 或误传 `taskType` 别名时静默退化创建普通任务；`task.updateFields` / `tasks.batch_update` 修改 `progressConfig` 或 `projectKind` 归入 Tier B 确认卡，支持原地升级、修改目标时保留既有 `currentCount` 与 `logs`、切回普通模式时同步清理项目字段、以及通过 `agentUndo` 完整撤销恢复。
-- `electron/ai/tools/readTools.ts` 在按日期区间查询与判断逾期时，将阶段型 `progress` 任务的 `endDate` 纳入跨度计算，且不对无截止日期的持续型进度任务误判逾期。
+- 主进程工具集中的 `task.create`、`task.updateFields`、`tasks.batch_update` 统一支持 `dateMode: 'progress'`、`progressConfig`（`count` / `time`、目标总量、单位、初始进度）与 `projectKind`（`stage` / `continuous`），并复用 `syncProjectTask` 归一化 `projectMeta` 与完成状态。
+- `task.create` 严禁在缺少合法 `progressConfig` 或误传 `taskType` 别名时静默退化创建普通任务；修改 `progressConfig` 或 `projectKind` 归入 Tier B 确认卡，支持原地升级、修改目标时保留既有 `currentCount` 与 `logs`、切回普通模式时同步清理项目字段、以及完整撤销恢复。
+- 只读查询在按日期区间查询与判断逾期时，将阶段型 `progress` 任务的 `endDate` 纳入跨度计算，且不对无截止日期的持续型进度任务误判逾期。
 
 ## 9. 项目陪跑进度步进交互升级（2026-12-22，H-05 / RC-7）
 
 - `src/pages/ProjectCompanion/components/ProjectCompanionProgressView.tsx` 详情栏移除易与当前进度混淆的 `- [1] +` 步长选择器（`.pc-stepper`），改为直接推进按钮（计数型 `+1 / +5`，时长型 `+15 分钟 / +30 分钟`，全部采用 `DSButton`）与独立自定义增量输入。
 - 推进备注改为选填，空备注直接允许一键推进落库，避免用户每次记进度都被迫填写说明。
-- `electron/db.ts` 与 `electron/ai/tools/readTools.ts` 同步规范化 `progressConfig.total: NaN` 与孤儿 `progressRecords`，防止脏库记录污染进度统计与展示。
+- `electron/db.ts` 同步规范化 `progressConfig.total: NaN` 与孤儿 `progressRecords`，防止脏库记录污染进度统计与展示。
+
+## 10. Batch 1–4 稳定性、日期与规则修复（2026-12-25 更新）
+
+- **含冒号任务 ID 与实例拆分解耦（`T06-01`、`T06-02`）**：`src/commands/tasks.ts` 废弃 `includes(':')` 粗判，改为先查普通任务 `id` 存在性，再按严格末尾 `:YYYY-MM-DD` 正则 + `isValidCalendarDate` + 母任务为 `recurring` 判定循环实例；退出 `recurring` 模式保存时同步软删名下 `taskOccurrences`。
+- **DST 安全日差与范围统计（`T06-03`、`T06-06`、`T06-10`）**：`src/services/recurringTasks.ts` 与 `src/pages/task-manager/components/TaskManagerGanttView.tsx` 统一消费 `src/utils/logicalDate.ts` 的 `diffCalendarDaysUtc` 纯 `Date.UTC` 整天差；`recurringTaskRangeSummary.ts` 补齐持续型项目与单 `endDate` 判定并预建母任务 `Map` 索引。
+- **筛选、清理、列表与弹窗懒挂载（`T06-04`、`T06-05`、`T06-07`、`T06-08`、`T06-09`）**：`src/pages/taskManagerFilters.ts` 的 `if (project)` 分支同步响应 `showCompleted`；`src/shared/taskCleanup.ts` 彻底删任务时解绑 `focusLogs[].taskId` 与子任务，恢复时保留非专注投入；`TaskManagerTaskTableView.tsx` 支持双击重置列宽与表头双向滚动同步；`TaskManager.tsx` 按首次打开懒挂载弹窗后保持挂载并用 `visible` 控制显隐；`TaskEditModal.tsx` / `TaskDateConfigModal.tsx` 补全时间序校验、IME 防误触与 `paperFloatingPanelClassNames` 透传。
+- **项目进度不归零、封顶与校验（`T07-02`~`T07-06`、`T07-09`、`T07-10`）**：`src/services/projectRules.ts` 的被动 `syncProjectTask` 在 `date < startDate` 时仅做展示/状态裁剪，严禁清零已累计的 `progressConfig.currentCount`；`src/services/taskProgressMetrics.ts` 在 `currentBase < totalBase` 时进度百分比封顶 `99%`；`ProjectCompanionProgressView.tsx`、`ProgressTaskItem.tsx` 与 `ProgressTaskInfoModal.tsx` 严拒负数、`0`、超天数与非法小数输入（小时制支持 `0.5` 精度），未开始计数/时长项目禁止推进并将「解除搁置 + 记推进」合并为原子命令；变更进度单位软删旧流水时同步归零 `timeSpent`。
+- **多学期与时间/统计关联对齐（`T09-02`、`T14-04`）**：`src/shared/courseVisibility.ts`（`resolveSemesterForWeek`、`doSemesterDateRangesOverlap`）与 `SemesterConfigModal.tsx` 补齐多学期新建/切换/软删、日期重叠校验与按浏览周自动匹配学期（保留「未配置学期时默认课程每周生效」规则）；`TaskManager.tsx` 通过 `onAIContextStateChange` 向全局 AI 入口同步当前视图与日期上下文（保留页内不显示 AI 入口按钮的规则）。

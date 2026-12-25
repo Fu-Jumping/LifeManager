@@ -1,4 +1,3 @@
-import React from 'react';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -17,7 +16,7 @@ describe('T03-05: snapshot invalidation before writes, 26-key normalization, and
   beforeEach(() => {
     resetRawDbSnapshotForTests();
     delete window.__lmRawDbSnapshotPromise;
-    (window as typeof window & { electronAPI?: unknown }).electronAPI = undefined;
+    (window as unknown as { electronAPI?: unknown }).electronAPI = undefined;
   });
 
   afterEach(() => {

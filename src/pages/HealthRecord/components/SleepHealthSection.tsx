@@ -472,6 +472,7 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
       updatedAt: nowIso,
       deletedAt: null,
     };
+    markRendererDirty('sleep-health', '睡眠记录');
     window.clearTimeout(saveTimerRef.current);
     inFlightCountRef.current += 1;
     setSaveState('saving');
@@ -490,15 +491,18 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
       } finally {
         quickRecordingRef.current = false;
         inFlightCountRef.current = Math.max(0, inFlightCountRef.current - 1);
-        if (inFlightCountRef.current === 0 && mountedRef.current) {
-          window.clearTimeout(saveTimerRef.current);
-          if (hasBatchErrorRef.current) {
-            hasBatchErrorRef.current = false;
-            setSaveState('error');
-          } else {
-            saveTimerRef.current = window.setTimeout(() => {
-              if (mountedRef.current) setSaveState('saved');
-            }, 400);
+        if (inFlightCountRef.current === 0) {
+          clearRendererDirty('sleep-health');
+          if (mountedRef.current) {
+            window.clearTimeout(saveTimerRef.current);
+            if (hasBatchErrorRef.current) {
+              hasBatchErrorRef.current = false;
+              setSaveState('error');
+            } else {
+              saveTimerRef.current = window.setTimeout(() => {
+                if (mountedRef.current) setSaveState('saved');
+              }, 400);
+            }
           }
         }
       }

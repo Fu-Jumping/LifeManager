@@ -25,7 +25,6 @@ import type {
   DietRecord,
   FocusLog,
   Habit,
-  HabitRecord,
   SleepRecord,
   Task,
 } from '../../types';

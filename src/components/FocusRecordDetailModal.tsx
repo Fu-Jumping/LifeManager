@@ -110,6 +110,8 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
       staticMessage[type](text);
     }
   };
+  const notifyMessageRef = useRef(notifyMessage);
+  notifyMessageRef.current = notifyMessage;
   const [confirmLoading, setConfirmLoading] = useState(false);
   const submittingRef = useRef(false);
   const [form] = Form.useForm();
@@ -184,7 +186,7 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
         if (!cancelled) {
           setOptionsLoaded(true);
           console.error('Failed to load focus record options:', error);
-          notifyMessage('error', toAppUserFriendlyError(error, '加载选项失败，请重试'));
+          notifyMessageRef.current('error', toAppUserFriendlyError(error, '加载选项失败，请重试'));
         }
       }
     };
@@ -219,7 +221,16 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
     };
   }, [visible, record, form]);
 
-  const onValuesChange = (changedValues: any, allValues: any) => {
+  const onValuesChange = (
+    changedValues: Record<string, unknown>,
+    allValues: {
+      date?: dayjs.Dayjs;
+      startTime?: dayjs.Dayjs;
+      endTime?: dayjs.Dayjs;
+      duration?: number;
+      allowCrossMidnight?: boolean;
+    },
+  ) => {
     formDirtyRef.current = true;
     const { startTime, endTime, duration } = allValues;
 
@@ -355,9 +366,10 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
 
       notifyMessage('success', '记录已更新');
       onSuccess();
-    } catch (error: any) {
-      if (error?.errorFields) {
-        const firstFieldError = error.errorFields?.[0]?.errors?.[0];
+    } catch (error: unknown) {
+      const formErr = error as { errorFields?: Array<{ errors?: string[] }> } | null;
+      if (formErr?.errorFields) {
+        const firstFieldError = formErr.errorFields?.[0]?.errors?.[0];
         notifyMessage('error', firstFieldError || '请填写完整信息');
       } else {
         console.error('Update failed:', error);

@@ -50,11 +50,11 @@ const {
   softDeleteTaskMock,
   updateDeviceSettingsMock,
 } = vi.hoisted(() => ({
-  listActiveReflectionLettersMock: vi.fn(async () => []),
+  listActiveReflectionLettersMock: vi.fn<() => Promise<ReflectionLetter[]>>(async () => []),
   updateReflectionLetterActionMock: vi.fn(async () => ({ changed: true })),
   saveTaskMock: vi.fn(),
   softDeleteTaskMock: vi.fn(async () => ({ changed: true })),
-  updateDeviceSettingsMock: vi.fn(async () => ({})),
+  updateDeviceSettingsMock: vi.fn<(patch: { ai?: { weeklyReflectionSchedule?: { enabled?: boolean; weekday?: string; lastPromptedDate?: string } } }) => Promise<Record<string, unknown>>>(async () => ({})),
 }));
 
 const RealDate = Date;
@@ -122,11 +122,14 @@ const openWeeklyReflection = async () => {
 describe('CalendarPage weekly reflection launcher', () => {
   beforeEach(() => {
     class MockDate extends RealDate {
-      constructor(...args: ConstructorParameters<typeof Date>) {
+      constructor(...args: unknown[]) {
         if (args.length === 0) {
-          return new RealDate('2026-03-16T10:00:00.000Z');
+          super('2026-03-16T10:00:00.000Z');
+        } else if (args.length === 1) {
+          super(args[0] as string | number | Date);
+        } else {
+          super(...(args as [number, number, number?, number?, number?, number?, number?]));
         }
-        return new RealDate(...args);
       }
 
       static now() {
@@ -160,7 +163,7 @@ describe('CalendarPage weekly reflection launcher', () => {
     // 查看周为 03-16~03-22，锚点 = min(03-22, 今天03-16) = 03-16 → 窗口 03-10 ~ 03-16。
     expect(launcher.textContent).toContain('2026-03-10 至 2026-03-16');
     expect(screen.getByTestId('weekly-reflection-launch-conversation')).toBeEnabled();
-    const footer = launcher.querySelector('.paper-modal__footer');
+    const footer = launcher.querySelector<HTMLElement>('.paper-modal__footer');
     expect(footer).not.toBeNull();
     expect(within(footer!).getByTestId('weekly-reflection-launch-conversation')).toBeEnabled();
     expect(within(footer!).getByTestId('weekly-reflection-open-handwritten')).toBeInTheDocument();
@@ -220,7 +223,7 @@ describe('CalendarPage weekly reflection launcher', () => {
     fireEvent.click(screen.getByTestId('weekly-reflection-letter-confirm-letter-1'));
 
     const actionModal = await screen.findByTestId('weekly-reflection-launcher-action-modal');
-    const actionFooter = actionModal.querySelector('.paper-modal__footer');
+    const actionFooter = actionModal.querySelector<HTMLElement>('.paper-modal__footer');
     expect(actionFooter).not.toBeNull();
     expect(within(actionFooter!).getByTestId('weekly-reflection-launcher-reject-action')).toBeInTheDocument();
     expect(within(actionFooter!).getByTestId('weekly-reflection-launcher-confirm-action')).toBeInTheDocument();
@@ -278,11 +281,14 @@ describe('CalendarPage weekly reflection launcher', () => {
 
   it('CAL-06: uses logical date with dayStartHour instead of UTC slice in WeeklyReflectionLauncherModal', async () => {
     class EarlyMorningDate extends RealDate {
-      constructor(...args: ConstructorParameters<typeof Date>) {
+      constructor(...args: unknown[]) {
         if (args.length === 0) {
-          return new RealDate(2026, 2, 16, 2, 30, 0); // 本地 2026-03-16 02:30 -> dayStartHour=4 时逻辑今天为 2026-03-15
+          super(2026, 2, 16, 2, 30, 0); // 本地 2026-03-16 02:30 -> dayStartHour=4 时逻辑今天为 2026-03-15
+        } else if (args.length === 1) {
+          super(args[0] as string | number | Date);
+        } else {
+          super(...(args as [number, number, number?, number?, number?, number?, number?]));
         }
-        return new RealDate(...args);
       }
 
       static now() {
@@ -393,7 +399,8 @@ describe('CalendarPage weekly reflection launcher', () => {
       });
     });
     const patchArg = updateDeviceSettingsMock.mock.calls[0]?.[0];
-    expect('lastPromptedDate' in patchArg.ai.weeklyReflectionSchedule).toBe(false);
+    expect(patchArg).toBeDefined();
+    expect('lastPromptedDate' in (patchArg?.ai?.weeklyReflectionSchedule ?? {})).toBe(false);
   });
 
   it('CAL-4: ignores stale rewrittenTitle when opening confirm modal for a suggested letter', async () => {
@@ -424,11 +431,14 @@ describe('CalendarPage weekly reflection launcher', () => {
 
   it('CAL-05: uses logical today rather than selected weekday when opening weekly reflection', async () => {
     class WednesdayDate extends RealDate {
-      constructor(...args: ConstructorParameters<typeof Date>) {
+      constructor(...args: unknown[]) {
         if (args.length === 0) {
-          return new RealDate(2026, 2, 18, 12, 0, 0); // 周三
+          super(2026, 2, 18, 12, 0, 0); // 周三
+        } else if (args.length === 1) {
+          super(args[0] as string | number | Date);
+        } else {
+          super(...(args as [number, number, number?, number?, number?, number?, number?]));
         }
-        return new RealDate(...args);
       }
 
       static now() {
@@ -466,7 +476,7 @@ describe('CalendarPage weekly reflection launcher', () => {
     fireEvent.click(await screen.findByTestId('weekly-reflection-letter-view-letter-1'));
     fireEvent.click(screen.getByTestId('weekly-reflection-letter-confirm-letter-1'));
     const actionModal = await screen.findByTestId('weekly-reflection-launcher-action-modal');
-    const actionFooter = actionModal.querySelector('.paper-modal__footer')!;
+    const actionFooter = actionModal.querySelector<HTMLElement>('.paper-modal__footer')!;
 
     // 模拟在弹窗打开期间后台软删该复盘信
     currentLetters = [];

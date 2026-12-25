@@ -3101,7 +3101,7 @@ if (acquiredSingleInstanceLock) {
             }
           }
           // If nativeImage failed, fall through to serve original
-        } catch (thumbErr) {
+        } catch {
           // Fall through to serve original file
         }
       }
@@ -3128,7 +3128,7 @@ if (acquiredSingleInstanceLock) {
         const chunksize = (end - start) + 1;
         const stream = fs.createReadStream(realResolved, { start, end });
 
-        return new Response(Readable.toWeb(stream) as any, {
+        return new Response(Readable.toWeb(stream) as unknown as BodyInit, {
           status: 206,
           headers: withCorsHeaders({
             'Content-Range': `bytes ${start}-${end}/${size}`,
@@ -3141,7 +3141,7 @@ if (acquiredSingleInstanceLock) {
       } else {
         const stream = fs.createReadStream(realResolved);
         const isImage = contentType.startsWith('image/');
-        return new Response(Readable.toWeb(stream) as any, {
+        return new Response(Readable.toWeb(stream) as unknown as BodyInit, {
           status: 200,
           headers: withCorsHeaders({
             'Content-Length': String(size),

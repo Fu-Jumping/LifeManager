@@ -472,11 +472,11 @@ describe('task commands', () => {
       createdAt: '2026-05-01T09:00:00.000Z',
       updatedAt: '2026-05-01T09:00:00.000Z',
     };
-    const writeCollection = vi.fn(async (_key, value) => value);
+    const writeCollection = vi.fn(async (_key: string, value: unknown) => value);
     const commands = createTaskCommands({
       taskRepo: {
         readAll: async () => [recurringTask],
-        writeAll: async (tasks) => tasks,
+        writeAll: async (tasks: Task[]) => tasks,
         findById: async () => undefined,
       },
       appRepo: {
@@ -536,11 +536,11 @@ describe('task commands', () => {
       createdAt: '2026-05-01T09:00:00.000Z',
       updatedAt: '2026-05-01T09:00:00.000Z',
     };
-    const writeCollection = vi.fn(async (_key, value) => value);
+    const writeCollection = vi.fn(async (_key: string, value: unknown) => value);
     const commands = createTaskCommands({
       taskRepo: {
         readAll: async () => [recurringTask],
-        writeAll: async (tasks) => tasks,
+        writeAll: async (tasks: Task[]) => tasks,
         findById: async () => undefined,
       },
       appRepo: {
@@ -598,11 +598,11 @@ describe('task commands', () => {
       createdAt: '2026-05-01T09:00:00.000Z',
       updatedAt: '2026-05-01T09:00:00.000Z',
     };
-    const writeCollection = vi.fn(async (_key, value) => value);
+    const writeCollection = vi.fn(async (_key: string, value: unknown) => value);
     const commands = createTaskCommands({
       taskRepo: {
         readAll: async () => [recurringTask],
-        writeAll: async (tasks) => tasks,
+        writeAll: async (tasks: Task[]) => tasks,
         findById: async () => undefined,
       },
       appRepo: {
@@ -685,11 +685,11 @@ describe('task commands', () => {
       createdAt: '2026-05-01T09:00:00.000Z',
       updatedAt: '2026-05-01T09:00:00.000Z',
     };
-    const writeCollection = vi.fn(async (_key, value) => value);
+    const writeCollection = vi.fn(async (_key: string, value: unknown) => value);
     const commands = createTaskCommands({
       taskRepo: {
         readAll: async () => [recurringTask],
-        writeAll: async (tasks) => tasks,
+        writeAll: async (tasks: Task[]) => tasks,
         findById: async () => undefined,
       },
       appRepo: {
@@ -762,7 +762,7 @@ describe('task commands', () => {
     const commands = createTaskCommands({
       taskRepo: {
         readAll: async () => [recurringTask],
-        writeAll: async (tasks) => tasks,
+        writeAll: async (tasks: Task[]) => tasks,
         findById: async () => undefined,
       },
       appRepo: {
@@ -771,7 +771,7 @@ describe('task commands', () => {
           taskOccurrences,
         }),
         readCollection: async () => taskOccurrences,
-        writeCollection: async (_key, value) => {
+        writeCollection: async (_key: string, value: unknown) => {
           taskOccurrences = value as typeof taskOccurrences;
           return { tasks: [recurringTask], taskOccurrences };
         },
@@ -1361,13 +1361,22 @@ describe('task commands', () => {
       createdAt: '2026-06-01T08:00:00.000Z',
       updatedAt: '2026-06-01T08:00:00.000Z',
     };
-    let occurrences = [
+    let occurrences: Array<{
+      id: string;
+      taskId: string;
+      occurrenceDate: string;
+      titleOverride?: string;
+      statusOverride?: import('../types').TaskStatus;
+      createdAt: string;
+      updatedAt: string;
+      deletedAt?: string;
+    }> = [
       {
         id: 'rec-tomb:2026-06-20',
         taskId: 'rec-tomb',
         occurrenceDate: '2026-06-20',
         titleOverride: '旧墓碑标题',
-        statusOverride: 'blocked' as const,
+        statusOverride: 'blocked',
         createdAt: '2026-06-10T08:00:00.000Z',
         updatedAt: '2026-06-11T08:00:00.000Z',
         deletedAt: '2026-06-12T08:00:00.000Z',

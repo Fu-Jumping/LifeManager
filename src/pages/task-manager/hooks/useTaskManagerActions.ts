@@ -45,7 +45,10 @@ export function useTaskManagerActions({
 }: UseTaskManagerActionsOptions) {
   const updatingTaskIdsRef = useRef<Set<string>>(new Set());
   const normalizedDayStartHour = normalizeDayStartHour(dayStartHour);
-  const resolveToday = () => logicalDate || formatLogicalDate(undefined, normalizedDayStartHour);
+  const resolveToday = useCallback(
+    () => logicalDate || formatLogicalDate(undefined, normalizedDayStartHour),
+    [logicalDate, normalizedDayStartHour],
+  );
 
   const handleTaskUpdate = useCallback(async (task: Task): Promise<boolean> => {
     if (task.dateMode === 'recurring') {
@@ -127,7 +130,7 @@ export function useTaskManagerActions({
     } finally {
       updatingTaskIdsRef.current.delete(task.id);
     }
-  }, [logicalDate, normalizedDayStartHour, onError, onRefreshData, onWarning, setTasks, tasks]);
+  }, [normalizedDayStartHour, onError, onRefreshData, onWarning, resolveToday, setTasks, tasks]);
 
   const handleDelete = useCallback(async (task: Task): Promise<boolean> => {
     try {
@@ -252,7 +255,7 @@ export function useTaskManagerActions({
     } finally {
       updatingTaskIdsRef.current.delete(draggableId);
     }
-  }, [kanbanGroupBy, logicalDate, normalizedDayStartHour, onError, onRefreshData, onWarning, setTasks, tasks]);
+  }, [kanbanGroupBy, normalizedDayStartHour, onError, onRefreshData, onWarning, resolveToday, setTasks, tasks]);
 
   const onQuadrantDragEnd = useCallback(async (result: DropResult) => {
     if (!result.destination) return;

@@ -176,11 +176,11 @@ describe('Round 2 Slice B hardening', () => {
     const commands = createTaskProgressCommands({
       taskRepo: {
         readAll: async () => tasks,
-        writeAll: async (next) => { tasks = next; },
+        writeAll: async (next: Task[]) => { tasks = next; },
       } as never,
       progressRepo: {
         readAll: async () => records,
-        writeAll: async (next) => { records = next; },
+        writeAll: async (next: ProgressRecord[]) => { records = next; },
       } as never,
       appRepo: {
         readSnapshot: async () => ({ ...createBaseSnapshot(), tasks, progressRecords: records }),
@@ -216,12 +216,12 @@ describe('Round 2 Slice B hardening', () => {
     let habits: Habit[] = [deletedHabit];
     let habitRecords: HabitRecord[] = [];
     const commands = createHabitCommands({
-      habitRepo: {
+      habitRepository: {
         readHabits: async () => habits,
-        writeHabits: async (next) => { habits = next; },
+        writeHabits: async (next: Habit[]) => { habits = next; return next; },
         readHabitRecords: async () => habitRecords,
-        writeHabitRecords: async (next) => { habitRecords = next; },
-      } as never,
+        writeHabitRecords: async (next: HabitRecord[]) => { habitRecords = next; return next; },
+      },
     });
 
     await expect(
@@ -235,7 +235,6 @@ describe('Round 2 Slice B hardening', () => {
         habitId: 'h-active',
         date: '2026-12-10',
         value: Number.POSITIVE_INFINITY,
-        completed: true,
       }),
     ).rejects.toThrow('习惯记录数值无效');
     expect(habitRecords).toHaveLength(0);
@@ -258,14 +257,14 @@ describe('Round 2 Slice B hardening', () => {
       {
         id: 'h-arch',
         title: '已归档习惯',
-        type: 'duration',
+        type: 'duration' as unknown as Habit['type'],
         goal: 30,
         unit: '分钟',
         archived: true,
         frequency: { type: 'daily' },
         color: '#10b981',
         createdAt: '2026-12-01T00:00:00.000Z',
-      } as Habit,
+      } as unknown as Habit,
     ];
     const log: FocusLog = {
       id: 'fl-1',

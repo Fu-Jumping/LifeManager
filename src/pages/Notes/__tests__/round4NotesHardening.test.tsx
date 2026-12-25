@@ -449,7 +449,7 @@ describe('Round 4 Slice E — Notes Editor, Outline & Path Hardening', () => {
         />,
       );
 
-      const callback = mdxState.linkDialogParams?.onClickLinkCallback;
+      const callback = (mdxState.linkDialogParams as { onClickLinkCallback?: (url: string) => void } | undefined)?.onClickLinkCallback;
       expect(typeof callback).toBe('function');
 
       callback?.('https://example.com/docs');

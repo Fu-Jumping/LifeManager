@@ -49,7 +49,7 @@ describe('getJournalLibraryAPI', () => {
 
   it('uses the deterministic Figma journal fixture in dev visual preview even when the Electron API exists', async () => {
     window.history.pushState({}, '', '/?lmVisualPage=journals');
-    (window as Window & { journalLibraryAPI?: unknown }).journalLibraryAPI = {
+    (window as unknown as { journalLibraryAPI?: unknown }).journalLibraryAPI = {
       readDir: vi.fn(async () => ({ success: true, data: [] })),
     };
 

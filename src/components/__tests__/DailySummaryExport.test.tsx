@@ -262,13 +262,16 @@ describe('DailySummaryExport', () => {
     const propsWithSleep = {
       ...mockProps,
       sleep: {
+        id: 'sleep-1',
         date: '2023-10-25',
         bedTime: '23:00',
         wakeTime: '07:00',
         duration: 480,
-        quality: 4,
+        quality: 4 as const,
         tags: ['caffeine', 'reading'],
         remark: '',
+        createdAt: '2023-10-25T07:00:00.000Z',
+        updatedAt: '2023-10-25T07:00:00.000Z',
       },
     };
     render(<DailySummaryExport {...propsWithSleep} />);

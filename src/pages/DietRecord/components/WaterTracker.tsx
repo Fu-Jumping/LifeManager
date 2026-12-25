@@ -115,10 +115,10 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({
 
   const effectiveDayStartHour = dayStartHourProp ?? dbDayStartHour;
   const hookTodayText = useLogicalToday(effectiveDayStartHour, { enabled: !todayTextProp });
-  const computedTodayText = React.useMemo(
-    () => formatLogicalDate(undefined, effectiveDayStartHour),
-    [effectiveDayStartHour, hookTodayText],
-  );
+  const computedTodayText = React.useMemo(() => {
+    void hookTodayText;
+    return formatLogicalDate(undefined, effectiveDayStartHour);
+  }, [effectiveDayStartHour, hookTodayText]);
   const resolvedTodayText = todayTextProp ?? computedTodayText;
   const resolvedTodayTextRef = useRef(resolvedTodayText);
   resolvedTodayTextRef.current = resolvedTodayText;

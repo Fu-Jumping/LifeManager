@@ -1,6 +1,6 @@
 import { v4 as uuidv4 } from 'uuid';
 import type { Habit, HabitRecord } from '../types';
-import type { AppRepository } from '../repositories/appRepository';
+import { appRepository, type AppRepository } from '../repositories/appRepository';
 import { habitRepository, type HabitRepository } from '../repositories/habitRepository';
 import { invalidateRawDbSnapshot } from '../services/dbSnapshot';
 import { enqueueCollectionOp, enqueueCollectionsOp } from '../utils/commandQueue';
@@ -78,7 +78,6 @@ export const createHabitCommands = (
     if (deps.habitRepository) {
       return 0;
     }
-    const { appRepository } = await import('../repositories/appRepository');
     const snapshot = await appRepository.readSnapshot().catch(() => undefined);
     return normalizeDayStartHour(snapshot?.settings?.schedule?.dayStartHour);
   };
@@ -100,6 +99,9 @@ export const createHabitCommands = (
   return {
     upsertHabitRecord: (input, nowIso = new Date().toISOString()) =>
       enqueueCollectionOp('habitRecords', async () => {
+        if (!deps.habitRepository) {
+          invalidateRawDbSnapshot();
+        }
         if (typeof input.value !== 'number' || !Number.isFinite(input.value)) {
           throw new Error('习惯记录数值无效');
         }
@@ -227,6 +229,9 @@ export const createHabitCommands = (
       }),
     softDeleteHabitRecord: (recordId, nowIso = new Date().toISOString()) =>
       enqueueCollectionOp('habitRecords', async () => {
+        if (!deps.habitRepository) {
+          invalidateRawDbSnapshot();
+        }
         const records = await repository.readHabitRecords();
         let changed = false;
         let deletedRecord: HabitRecord | undefined;
@@ -329,6 +334,9 @@ export const createHabitCommands = (
       }),
     archiveHabit: (habitId, nowIso = new Date().toISOString()) =>
       enqueueCollectionOp('habits', async () => {
+        if (!deps.habitRepository) {
+          invalidateRawDbSnapshot();
+        }
         const habits = await repository.readHabits();
         let changed = false;
         let archivedHabit: Habit | undefined;

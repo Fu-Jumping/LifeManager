@@ -156,7 +156,7 @@ const readNoteRawFallbackSync = (
     if (!existsSync(absPath)) {
       return null;
     }
-    const content = readFileSync(absPath, 'utf-8');
+    const content = decodeMarkdownBuffer(readFileSync(absPath));
     let tags: string[] = [];
     const metaPath = path.join(root, NOTES_META_DIR, NOTES_META_FILE);
     if (existsSync(metaPath)) {
@@ -316,7 +316,7 @@ export const collectNotesForFts = async (notesRoot: string): Promise<FtsNoteInde
           console.warn(`[notes] Skipping oversized note for FTS (${fullPath}): ${stat.size} bytes`);
           continue;
         }
-        const content = await fs.readFile(fullPath, 'utf-8');
+        const content = decodeMarkdownBuffer(await fs.readFile(fullPath));
         const relPosix = toPosixRelativeNotePath(notesRoot, fullPath);
         collected.push({
           notePath: relPosix,
@@ -346,7 +346,7 @@ const syncSingleNoteFtsBestEffort = async (
     const relPosix = toPosixRelativeNotePath(root, absFilePath);
     const content = contentOverride !== undefined
       ? contentOverride
-      : await fs.readFile(absFilePath, 'utf-8');
+      : decodeMarkdownBuffer(await fs.readFile(absFilePath));
     const tags = await readNoteTagsFromRoot(root, relPosix);
     ftsRepo.upsertNoteIndex({
       notePath: relPosix,
@@ -1070,7 +1070,8 @@ export const setupNotesHandlers = () => {
         if (typeof stat?.size === 'number' && stat.size > MAX_NOTE_OPEN_BYTES) {
           throw createNotesError('INVALID_PATH', '笔记文件过大（超过 20 MB），暂不支持在应用内打开');
         }
-        return fs.readFile(safePath, 'utf-8');
+        const rawContent = await fs.readFile(safePath);
+        return decodeMarkdownBuffer(rawContent);
       });
       return { success: true, content };
     } catch (error) {

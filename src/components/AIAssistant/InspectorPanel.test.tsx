@@ -310,12 +310,14 @@ describe('InspectorPanel 依据页签视图切换与画像记忆集成（Phase D
       excerpt: '固定睡眠窗口有助于恢复。',
     };
 
+    const legacyMemoryProps: Record<string, unknown> = { memorySnapshot };
+
     const { rerender } = render(
       <InspectorPanel
         open
         selection={{ tab: 'evidence' }}
         evidenceContent={<p>本轮备用证据</p>}
-        memorySnapshot={memorySnapshot}
+        {...legacyMemoryProps}
       />,
     );
 
@@ -329,7 +331,7 @@ describe('InspectorPanel 依据页签视图切换与画像记忆集成（Phase D
         open
         selection={{ tab: 'evidence', citationId: 'cit-1' }}
         citations={[webCitation]}
-        memorySnapshot={memorySnapshot}
+        {...legacyMemoryProps}
       />,
     );
 

@@ -5,13 +5,21 @@ import dayjs from 'dayjs';
 
 import type { DBData } from '../../types';
 import type { StatisticsRangeType } from './exportLogic';
-import { hasVisibleAntdOverlay } from '../focus-timer/useFocusZenAndShortcuts';
+import { hasVisibleAntdOverlay, isOverlayElementVisible } from '../../utils/overlayVisibility';
 import { PaperPage, paperFloatingPanelClassNames } from '../../components/paper';
 import { DSButton, DSGhostButton, DSSegmented, FigmaIcon, getSidebarToggleIconName } from '../../components/design-system';
 import { useTransientScrollbar } from '../../hooks/useTransientScrollbar';
 import { formatLogicalDate, isValidCalendarDate } from '../../utils/logicalDate';
 import { buildStatisticsViewModel } from './statisticsMetrics';
-import type { StatisticsViewModel, DistributionPoint, HeatmapCell, StatHeatWindow, StatBucket } from './statisticsMetrics';
+import type {
+  StatisticsViewModel,
+  DistributionPoint,
+  HeatmapCell,
+  HabitMatrixCell,
+  HabitMatrixRow,
+  StatHeatWindow,
+  StatBucket,
+} from './statisticsMetrics';
 import {
   getStatisticsCategory,
   STATISTICS_CATEGORIES,
@@ -120,6 +128,17 @@ const toSafeNonNegative = (value: unknown, fallback = 0): number => {
   return finite > 0 ? finite : 0;
 };
 
+const formatDenseBarValue = (value: number, unit: string): string => {
+  if (value <= 0) return '';
+  if (unit === 'mL') {
+    return value >= 1000 ? `${Number((value / 1000).toFixed(1))}L` : String(value);
+  }
+  if (unit === '分' || unit === '项') {
+    return String(value);
+  }
+  return `${value}${unit}`;
+};
+
 const allocatePercentagesLargestRemainder = (values: number[]): number[] => {
   const safeValues = values.map((value) => toSafeNonNegative(value));
   const total = safeValues.reduce((sum, value) => sum + value, 0);
@@ -226,6 +245,7 @@ const BarChartSection: React.FC<{
   const targetRatio = safeTarget !== null ? Math.min(0.95, safeTarget / yMax) : null;
   const targetLinePx = targetRatio !== null ? Math.round(targetRatio * 102) : null;
   const highlightIdx = safeVals.reduce((best, value, idx, arr) => (value >= arr[best] ? idx : best), 0);
+  const isDense = safeVals.length > 8;
   const rightMeta = safeTarget !== null && targetLabel
     ? (
       <span>
@@ -239,7 +259,7 @@ const BarChartSection: React.FC<{
     <ChartSection title={title} note={rightMeta} wide={wide}>
       <div className="stat-bars-wrap">
         <div
-          className={`stat-bars${safeVals.length > 8 ? ' stat-bars--dense' : ''}`}
+          className={`stat-bars${isDense ? ' stat-bars--dense' : ''}`}
           style={{ ['--cols' as string]: String(safeVals.length) }}
         >
           {targetLinePx !== null ? (
@@ -258,6 +278,7 @@ const BarChartSection: React.FC<{
                 barPx = rawPx;
               }
             }
+            const displayValue = isDense ? formatDenseBarValue(value, unit) : `${value}${unit}`;
             const tipBody = safeTarget !== null
               ? `数值：${value}${unit}（${value >= safeTarget ? '已达目标' : `距目标差 ${(safeTarget - value).toFixed(unit === 'h' ? 1 : 0)}${unit}`}）`
               : `数值：${value}${unit}`;
@@ -273,7 +294,7 @@ const BarChartSection: React.FC<{
                 onBlur={tip.offTip}
               >
                 <div className="stat-bar-track">
-                  <span className="stat-bar-val">{value}{unit}</span>
+                  {displayValue ? <span className="stat-bar-val">{displayValue}</span> : null}
                   <div
                     className={`stat-bar-fill${index === highlightIdx ? '' : ' is-muted'}${value <= 0 ? ' is-zero' : ''}`}
                     style={{ blockSize: barPx } as React.CSSProperties}
@@ -467,9 +488,15 @@ const QuadrantSection: React.FC<{ title: string; cells: Array<{ name: string; va
   );
 };
 
+const HABIT_MATRIX_STATUS_LABELS: Record<HabitMatrixCell['status'], string> = {
+  done: '已完成打卡',
+  missed: '未打卡',
+  not_due: '休息日（无需打卡）',
+};
+
 const HabitMatrixSection: React.FC<{
   title: string;
-  rows: Array<{ id: string; name: string; week: boolean[] }>;
+  rows: HabitMatrixRow[];
   note: string;
   wide?: boolean;
   tip: StatTipHandlers;
@@ -487,24 +514,38 @@ const HabitMatrixSection: React.FC<{
   return (
     <ChartSection title={title} note={note} wide={wide}>
       <div className="stat-habit-block">
-        {rows.map((row) => (
-          <div className="stat-habit-row" key={row.id}>
-            <span>{row.name}</span>
-            {row.week.map((done, idx) => (
-              <button
-                type="button"
-                className={`stat-habit-cell${done ? ' is-on' : ''}`}
-                key={`${row.id}-${idx}`}
-                aria-label={`${row.name} 第 ${idx + 1} 天 ${done ? '已完成打卡' : '未打卡'}`}
-                aria-pressed={done}
-                onMouseEnter={(event) => tip.onTip(event.currentTarget, `${row.name} · 第 ${idx + 1} 天`, done ? '已完成打卡' : '未打卡')}
-                onFocus={(event) => tip.onTip(event.currentTarget, `${row.name} · 第 ${idx + 1} 天`, done ? '已完成打卡' : '未打卡')}
-                onMouseLeave={tip.offTip}
-                onBlur={tip.offTip}
-              />
-            ))}
-          </div>
-        ))}
+        {rows.map((row) => {
+          const cells: HabitMatrixCell[] = row.cells?.length
+            ? row.cells
+            : row.week.map((done, idx) => ({ date: `第 ${idx + 1} 天`, status: done ? 'done' : 'missed' }));
+          return (
+            <div className="stat-habit-row" key={row.id}>
+              <span>{row.name}</span>
+              {cells.map((cell, idx) => {
+                const statusLabel = HABIT_MATRIX_STATUS_LABELS[cell.status];
+                const stateClass = cell.status === 'done'
+                  ? ' is-on'
+                  : cell.status === 'not_due'
+                    ? ' is-rest'
+                    : ' is-missed';
+                return (
+                  <button
+                    type="button"
+                    className={`stat-habit-cell${stateClass}`}
+                    data-status={cell.status}
+                    key={`${row.id}-${cell.date}-${idx}`}
+                    aria-label={`${row.name} ${cell.date} ${statusLabel}`}
+                    aria-pressed={cell.status === 'done'}
+                    onMouseEnter={(event) => tip.onTip(event.currentTarget, `${row.name} · ${cell.date}`, statusLabel)}
+                    onFocus={(event) => tip.onTip(event.currentTarget, `${row.name} · ${cell.date}`, statusLabel)}
+                    onMouseLeave={tip.offTip}
+                    onBlur={tip.offTip}
+                  />
+                );
+              })}
+            </div>
+          );
+        })}
         <div className="stat-habit-legend"><span>6 天前</span><span>今天</span></div>
       </div>
     </ChartSection>
@@ -1346,11 +1387,16 @@ const StatisticsScene: React.FC<StatisticsSceneProps> = ({
   const [tip, setTip] = useState<StatTipState>(null);
   const shellRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
+  const railRef = useRef<HTMLElement>(null);
+  const backdropRef = useRef<HTMLButtonElement>(null);
+  const toggleLeftBtnRef = useRef<HTMLButtonElement>(null);
   const tablistRef = useRef<HTMLDivElement>(null);
   const tooltipRef = useRef<HTMLDivElement>(null);
   const customRangeBtnRef = useRef<HTMLButtonElement>(null);
   const suppressNextToggleClickRef = useRef(false);
   const prevNarrowRef = useRef<boolean | null>(null);
+  const wasNarrowDrawerOpenRef = useRef(false);
+  const drawerReturnFocusRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     if (initialCategoryKey) {
@@ -1473,13 +1519,13 @@ const StatisticsScene: React.FC<StatisticsSceneProps> = ({
     };
   }, [syncThumb]);
 
-  // 窄屏容器断点（原型 isStatNarrow：<980 折单列、左栏变抽屉；宽窄跨越时自动开合，与 setIsNarrow 解耦）。
-  useEffect(() => {
+  // 窄屏容器断点（与 stat-prototype.css `@container stat-stage (inline-size < 1100px)` 严格同步；
+  // 使用 useLayoutEffect 在首帧绘制前完成同步判定，避免窄屏初始闪现左栏再收起）。
+  useLayoutEffect(() => {
     const shell = shellRef.current;
     if (!shell) return;
-    const syncNarrow = () => {
-      const width = shell.clientWidth;
-      if (!width) {
+    const applyWidth = (width: number) => {
+      if (!width || width <= 0) {
         setIsNarrow(false);
         return;
       }
@@ -1490,26 +1536,120 @@ const StatisticsScene: React.FC<StatisticsSceneProps> = ({
         setLeftOpen(!nowNarrow);
       }
     };
-    syncNarrow();
-    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(syncNarrow);
-    if (observer) observer.observe(shell);
-    return () => observer?.disconnect();
+    const readShellWidth = () => {
+      const rectWidth = shell.getBoundingClientRect().width;
+      return rectWidth > 0 ? rectWidth : shell.clientWidth;
+    };
+    applyWidth(readShellWidth());
+    if (typeof ResizeObserver !== 'undefined') {
+      const observer = new ResizeObserver((entries) => {
+        const entry = entries[0];
+        const entryWidth = entry?.borderBoxSize?.[0]?.inlineSize ?? entry?.contentRect?.width;
+        const nextWidth = typeof entryWidth === 'number' && entryWidth > 0
+          ? entryWidth
+          : readShellWidth();
+        applyWidth(nextWidth);
+      });
+      observer.observe(shell);
+      return () => observer.disconnect();
+    }
+    const onResize = () => applyWidth(readShellWidth());
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
   }, []);
 
-  // Esc 隐藏气泡并收起窄屏抽屉
+  const narrowDrawerOpen = isNarrow && leftOpen;
+
+  const hasExternalBlockingOverlay = useCallback(() => {
+    if (document.querySelector('.ant-drawer-open')) return true;
+    if (!hasVisibleAntdOverlay()) return false;
+    const candidates = document.querySelectorAll(
+      '.ant-modal-wrap, .ant-modal, .ant-drawer, .ant-popover, .ant-select-dropdown, .ant-picker-dropdown, .ant-dropdown, .ant-popconfirm, .paper-modal, .paper-modal__shell, .paper-modal--stack-top, .paper-modal-backdrop, .modal-backdrop, .fullscreen-overlay, .lm-fullscreen-overlay, dialog[open], [aria-modal="true"]',
+    );
+    return Array.from(candidates).some(
+      (element) => element !== railRef.current && !railRef.current?.contains(element) && isOverlayElementVisible(element),
+    );
+  }, []);
+
+  // 窄屏抽屉打开时切入焦点并记录返回锚点；收起时把焦点还给触发展开按钮。
+  useEffect(() => {
+    const wasOpen = wasNarrowDrawerOpenRef.current;
+    wasNarrowDrawerOpenRef.current = narrowDrawerOpen;
+    if (!wasOpen && narrowDrawerOpen) {
+      const activeEl = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      drawerReturnFocusRef.current = activeEl && activeEl !== document.body && !railRef.current?.contains(activeEl)
+        ? activeEl
+        : toggleLeftBtnRef.current;
+      const target = railRef.current?.querySelector<HTMLElement>('.tm-rail-item[aria-pressed="true"]')
+        ?? railRef.current?.querySelector<HTMLElement>('button:not([disabled])');
+      target?.focus();
+      return;
+    }
+    if (wasOpen && !narrowDrawerOpen && isNarrow) {
+      const activeEl = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      const lostFocusInsideDrawer = !activeEl
+        || activeEl === document.body
+        || Boolean(railRef.current?.contains(activeEl))
+        || activeEl === backdropRef.current;
+      if (lostFocusInsideDrawer) {
+        const fallback = drawerReturnFocusRef.current?.isConnected
+          ? drawerReturnFocusRef.current
+          : toggleLeftBtnRef.current;
+        fallback?.focus();
+      }
+      drawerReturnFocusRef.current = null;
+    } else if (!narrowDrawerOpen) {
+      drawerReturnFocusRef.current = null;
+    }
+  }, [isNarrow, narrowDrawerOpen]);
+
+  // Esc 隐藏气泡并收起窄屏抽屉；窄屏抽屉打开时 Tab 焦点循环锁在抽屉内。
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.repeat || event.defaultPrevented || event.isComposing) return;
-      if (event.key !== 'Escape') return;
-      if (hasVisibleAntdOverlay() || document.querySelector('.ant-drawer-open')) return;
+      if (event.defaultPrevented || event.isComposing) return;
+      if (event.key === 'Tab' && narrowDrawerOpen && railRef.current) {
+        if (hasExternalBlockingOverlay()) return;
+        const focusables = Array.from(
+          railRef.current.querySelectorAll<HTMLElement>(
+            'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+          ),
+        ).filter((element) => !element.hasAttribute('hidden'));
+        if (!focusables.length) {
+          event.preventDefault();
+          return;
+        }
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        const active = document.activeElement as HTMLElement | null;
+        if (!active || !railRef.current.contains(active)) {
+          event.preventDefault();
+          (event.shiftKey ? last : first).focus();
+          return;
+        }
+        if (event.shiftKey && active === first) {
+          event.preventDefault();
+          last.focus();
+          return;
+        }
+        if (!event.shiftKey && active === last) {
+          event.preventDefault();
+          first.focus();
+          return;
+        }
+        return;
+      }
+      if (event.repeat || event.key !== 'Escape') return;
+      if (hasExternalBlockingOverlay()) return;
       setTip((prev) => (prev && prev.visible ? { ...prev, visible: false } : prev));
-      if (isNarrow && leftOpen) {
+      if (narrowDrawerOpen) {
+        event.preventDefault();
+        event.stopPropagation();
         setLeftOpen(false);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isNarrow, leftOpen]);
+  }, [hasExternalBlockingOverlay, narrowDrawerOpen]);
 
   // 切维度 / 区间 / 热力窗口 / 数据更新：隐藏气泡；切维度滚动归顶（原型 resetScroll）
   useEffect(() => {
@@ -1639,6 +1779,7 @@ const StatisticsScene: React.FC<StatisticsSceneProps> = ({
         <header className="wb-topbar" data-testid="stat-topbar">
           <div className="wb-topbar__left">
             <DSGhostButton
+              ref={toggleLeftBtnRef}
               size="sm"
               iconOnly
               icon={getSidebarToggleIconName(leftOpen)}
@@ -1646,6 +1787,7 @@ const StatisticsScene: React.FC<StatisticsSceneProps> = ({
               data-testid="stat-toggle-left-btn"
               data-side="left"
               aria-expanded={leftOpen}
+              aria-controls="stat-left-rail"
               aria-label="切换统计维度栏"
               title="切换统计维度栏"
               onClick={() => setLeftOpen((open) => !open)}
@@ -1720,17 +1862,22 @@ const StatisticsScene: React.FC<StatisticsSceneProps> = ({
 
         <div className="wb-workbench" data-testid="stat-workbench">
           <button
+            ref={backdropRef}
             type="button"
             className="stat-rail-backdrop"
             data-testid="stat-rail-backdrop"
             aria-label="收起统计维度栏"
-            hidden={!isNarrow || !leftOpen}
+            hidden={!narrowDrawerOpen}
             onClick={() => setLeftOpen(false)}
           />
           <aside
+            ref={railRef}
+            id="stat-left-rail"
             className="wb-left-rail scroll-hint-y"
             data-testid="stat-left-rail"
             aria-label="统计维度导航"
+            role={isNarrow ? 'dialog' : undefined}
+            aria-modal={narrowDrawerOpen ? true : undefined}
             hidden={!leftOpen}
           >
             <nav aria-label="统计类别" className="tm-rail-group">

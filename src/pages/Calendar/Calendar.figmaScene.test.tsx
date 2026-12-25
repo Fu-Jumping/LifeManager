@@ -363,4 +363,50 @@ describe('CalendarPage prototype workbench', () => {
     expect(railFoot).toHaveTextContent('1 节课');
     expect(railFoot).toHaveTextContent('0/1 完成');
   });
+
+  it('T09-10: lists active CourseExceptions in course list modal and allows restoring them', async () => {
+    const db = buildVisualCalendarDb();
+    db.courseExceptions = [
+      {
+        id: 'exc-skipped-1',
+        courseId: db.courses[0].id,
+        originalDate: '2026-05-04',
+        originalStartTime: '08:00',
+        type: 'cancel',
+        reason: '本周调休',
+        createdAt: '2026-05-01T00:00:00.000Z',
+        updatedAt: '2026-05-01T00:00:00.000Z',
+        deletedAt: null,
+      },
+    ];
+    (window as any).electronAPI.dbRead = vi.fn(async () => db);
+
+    render(
+      <AntdApp>
+        <CalendarPage restoreState={{ viewedDate: VISUAL_FIXTURE_DATE }} />
+      </AntdApp>,
+    );
+
+    await screen.findByTestId('calendar-paper-scene');
+    fireEvent.click(screen.getByRole('button', { name: '课程表管理' }));
+
+    const exceptionsSection = await screen.findByTestId('course-list-exceptions-section');
+    expect(exceptionsSection).toHaveTextContent('调休与调课记录');
+    expect(exceptionsSection).toHaveTextContent(db.courses[0].name);
+    expect(exceptionsSection).toHaveTextContent('已调休');
+
+    fireEvent.click(screen.getByTestId('course-list-restore-exception-exc-skipped-1'));
+
+    await waitFor(() => {
+      expect((window as any).electronAPI.dbUpdate).toHaveBeenCalledWith(
+        'courseExceptions',
+        expect.arrayContaining([
+          expect.objectContaining({
+            id: 'exc-skipped-1',
+            deletedAt: expect.any(String),
+          }),
+        ]),
+      );
+    });
+  });
 });

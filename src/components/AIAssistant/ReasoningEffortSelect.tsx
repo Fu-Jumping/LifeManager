@@ -31,10 +31,14 @@ export const ReasoningEffortSelect = ({
   const listboxId = useId();
 
   const currentIndex = REASONING_EFFORT_OPTIONS.findIndex((option) => option.value === value);
+  const currentIndexRef = useRef(currentIndex);
+  useEffect(() => {
+    currentIndexRef.current = currentIndex;
+  }, [currentIndex]);
 
   useEffect(() => {
     if (open) {
-      setHighlightIndex(currentIndex >= 0 ? currentIndex : 0);
+      setHighlightIndex(currentIndexRef.current >= 0 ? currentIndexRef.current : 0);
       menuRef.current?.focus();
     } else {
       setAlignEnd(false);

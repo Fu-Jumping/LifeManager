@@ -13,7 +13,6 @@ import {
   ClipboardIcon,
   LightbulbIcon,
   MessageQuestionIcon,
-  MoonIcon,
 } from './aiWorkbenchIcons';
 import {
   buildCandidateSummaryRows,

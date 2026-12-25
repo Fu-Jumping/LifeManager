@@ -20,7 +20,9 @@ import {
 import { appRepository } from '../../../repositories/appRepository';
 import { calendarRepository } from '../../../repositories/calendarRepository';
 import {
+  formatCalendarTime,
   hasCourseScheduleMigrationCandidate,
+  normalizeSemesterTotalWeeks,
   planCourseExceptionReconciliation,
 } from '../utils';
 import type { Course, CourseException, CourseSchedule, Semester } from '../../../types';
@@ -29,6 +31,7 @@ import {
   DSButton,
   DSInput,
   DSSegmented,
+  DSTag,
   FigmaIcon,
 } from '../../../components/design-system';
 
@@ -41,6 +44,9 @@ interface CourseEditModalProps {
   onCancel: () => void;
   onSuccess: () => void;
   course?: Course | null;
+  courseExceptions?: CourseException[];
+  semesters?: Semester[];
+  onExceptionChanged?: () => void;
   timeFormat?: '12h' | '24h';
 }
 
@@ -115,6 +121,9 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
   onCancel,
   onSuccess,
   course,
+  courseExceptions: courseExceptionsProp,
+  semesters: semestersProp,
+  onExceptionChanged,
   timeFormat,
 }) => {
   const is12Hours = timeFormat === '12h';
@@ -128,9 +137,45 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
   const discardConfirmRef = useRef<ReturnType<typeof modal.confirm> | null>(null);
   const [snapshotCourse, setSnapshotCourse] = useState<Course | null>(course ?? null);
   const [currentSemesterId, setCurrentSemesterId] = useState('default');
+  const [hasConfiguredSemester, setHasConfiguredSemester] = useState(false);
   const [currentSemesterTotalWeeks, setCurrentSemesterTotalWeeks] = useState(DEFAULT_COURSE_END_WEEK);
+  const [activeCourseExceptions, setActiveCourseExceptions] = useState<CourseException[]>([]);
+  const restoringExceptionIdsRef = useRef<Set<string>>(new Set());
+  const [restoringExceptionIds, setRestoringExceptionIds] = useState<Set<string>>(() => new Set());
   const maxExistingEndWeek = Math.max(0, ...(course?.schedule ?? []).map((item) => item.endWeek || 0));
   const maxScheduleWeek = Math.max(currentSemesterTotalWeeks, 20, maxExistingEndWeek);
+
+  const filterRestorableCourseExceptions = (
+    list: readonly CourseException[],
+    targetCourseId: string,
+  ): CourseException[] =>
+    list
+      .filter((item) => (
+        !item.deletedAt
+        && item.courseId === targetCourseId
+        && (item.type === 'cancel' || item.type === 'modify')
+      ))
+      .sort((left, right) => {
+        const dateCmp = String(left.originalDate ?? '').localeCompare(String(right.originalDate ?? ''));
+        if (dateCmp !== 0) return dateCmp;
+        return String(left.originalStartTime ?? '').localeCompare(String(right.originalStartTime ?? ''));
+      });
+
+  useEffect(() => {
+    if (!visible || !course || !Array.isArray(courseExceptionsProp)) {
+      return;
+    }
+    setActiveCourseExceptions(filterRestorableCourseExceptions(courseExceptionsProp, course.id));
+  }, [course, courseExceptionsProp, visible]);
+
+  const messageRef = useRef(message);
+  const semestersPropRef = useRef(semestersProp);
+  const courseExceptionsPropRef = useRef(courseExceptionsProp);
+  useEffect(() => {
+    messageRef.current = message;
+    semestersPropRef.current = semestersProp;
+    courseExceptionsPropRef.current = courseExceptionsProp;
+  }, [courseExceptionsProp, message, semestersProp]);
 
   useEffect(() => {
     let alive = true;
@@ -145,24 +190,54 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
       initialFormSnapshotRef.current = null;
       setLoading(false);
       setSnapshotCourse(course ?? null);
+      setActiveCourseExceptions([]);
 
-      let currentSemester: Awaited<ReturnType<typeof getCurrentSemester>> = undefined;
-      try {
-        currentSemester = await getCurrentSemester();
-      } catch (error) {
-        console.error('Failed to load current semester:', error);
-        if (alive) {
-          message.error('加载学期信息失败，已使用默认配置');
+      const latestSemestersProp = semestersPropRef.current;
+      const matchedCourseSemester = course?.semesterId && Array.isArray(latestSemestersProp)
+        ? latestSemestersProp.find((item) => !item.deletedAt && item.id === course.semesterId)
+        : undefined;
+
+      let currentSemester: Awaited<ReturnType<typeof getCurrentSemester>> = matchedCourseSemester;
+      if (!currentSemester) {
+        try {
+          currentSemester = await getCurrentSemester();
+        } catch (error) {
+          console.error('Failed to load current semester:', error);
+          if (alive) {
+            messageRef.current.error('加载学期信息失败，已使用默认配置');
+          }
         }
       }
       if (!alive) {
         return;
       }
 
-      currentSemesterRef.current = currentSemester;
-      setCurrentSemesterTotalWeeks(currentSemester?.totalWeeks || DEFAULT_COURSE_END_WEEK);
+      const activeSemester = currentSemester && !currentSemester.deletedAt ? currentSemester : undefined;
+      currentSemesterRef.current = activeSemester;
+      setHasConfiguredSemester(Boolean(activeSemester));
+      setCurrentSemesterTotalWeeks(
+        activeSemester ? normalizeSemesterTotalWeeks(activeSemester.totalWeeks) : DEFAULT_COURSE_END_WEEK,
+      );
 
       if (course) {
+        const latestCourseExceptionsProp = courseExceptionsPropRef.current;
+        if (Array.isArray(latestCourseExceptionsProp)) {
+          setActiveCourseExceptions(filterRestorableCourseExceptions(latestCourseExceptionsProp, course.id));
+        } else {
+          try {
+            const loadedExceptions = await calendarRepository.readCourseExceptions();
+            if (alive && Array.isArray(loadedExceptions)) {
+              setActiveCourseExceptions(filterRestorableCourseExceptions(loadedExceptions, course.id));
+            }
+          } catch {
+            if (alive) {
+              setActiveCourseExceptions([]);
+            }
+          }
+        }
+        if (!alive) {
+          return;
+        }
         const normalizedSchedules = course.schedule.map((schedule) => ({
           ...schedule,
           id: schedule.id || uuidv4(),
@@ -206,7 +281,7 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
       }
 
       form.resetFields();
-      setCurrentSemesterId(currentSemester?.id || 'default');
+      setCurrentSemesterId(activeSemester?.id || 'default');
       const defaultValues = {
         color: '#10B981',
         schedule: [
@@ -214,7 +289,7 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
             dayOfWeek: 1,
             weekType: 'all',
             startWeek: DEFAULT_COURSE_START_WEEK,
-            endWeek: currentSemester?.totalWeeks || DEFAULT_COURSE_END_WEEK,
+            endWeek: activeSemester ? normalizeSemesterTotalWeeks(activeSemester.totalWeeks) : DEFAULT_COURSE_END_WEEK,
           },
         ],
       };
@@ -367,6 +442,28 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
         submittingRef.current = false;
         setLoading(false);
       }
+    }
+  };
+
+  const handleRestoreException = async (exception: CourseException) => {
+    if (!visible || restoringExceptionIdsRef.current.has(exception.id)) {
+      return;
+    }
+    restoringExceptionIdsRef.current.add(exception.id);
+    setRestoringExceptionIds(new Set(restoringExceptionIdsRef.current));
+    try {
+      const result = await softDeleteCourseException(exception.id);
+      setActiveCourseExceptions((prev) => prev.filter((item) => item.id !== exception.id));
+      if (result.changed) {
+        message.success('已恢复该节行课');
+        onExceptionChanged?.();
+      }
+    } catch (error) {
+      console.error(error);
+      message.error('恢复失败');
+    } finally {
+      restoringExceptionIdsRef.current.delete(exception.id);
+      setRestoringExceptionIds(new Set(restoringExceptionIdsRef.current));
     }
   };
 
@@ -717,6 +814,45 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
                           />
                         </Form.Item>
                       </div>
+
+                      {hasConfiguredSemester ? (
+                        <Form.Item
+                          noStyle
+                          shouldUpdate={(prevValues, curValues) => {
+                            const prevSlot = prevValues?.schedule?.[name];
+                            const curSlot = curValues?.schedule?.[name];
+                            return prevSlot?.startWeek !== curSlot?.startWeek || prevSlot?.endWeek !== curSlot?.endWeek;
+                          }}
+                        >
+                          {({ getFieldValue }) => {
+                            const slotStartWeek = getFieldValue(['schedule', name, 'startWeek']);
+                            const slotEndWeek = getFieldValue(['schedule', name, 'endWeek']);
+                            const startNum = typeof slotStartWeek === 'number' ? slotStartWeek : Number(slotStartWeek);
+                            const endNum = typeof slotEndWeek === 'number' ? slotEndWeek : Number(slotEndWeek);
+                            if (!Number.isFinite(endNum) || endNum <= currentSemesterTotalWeeks) {
+                              return null;
+                            }
+                            const overflowFrom = Number.isFinite(startNum) && startNum > currentSemesterTotalWeeks
+                              ? startNum
+                              : currentSemesterTotalWeeks + 1;
+                            const overflowLabel = overflowFrom >= endNum
+                              ? `第 ${endNum} 周`
+                              : `第 ${overflowFrom}–${endNum} 周`;
+                            return (
+                              <div
+                                className="course-edit-week-warning"
+                                role="status"
+                                data-testid={`course-edit-week-overflow-warning-${name}`}
+                              >
+                                <FigmaIcon name="warning" size={13} />
+                                <span>
+                                  当前学期共 {currentSemesterTotalWeeks} 周，{overflowLabel}超出学期总周数，不会在周历显示
+                                </span>
+                              </div>
+                            );
+                          }}
+                        </Form.Item>
+                      ) : null}
                     </div>
                   ))}
                   <Form.ErrorList errors={errors} />
@@ -740,6 +876,61 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
               )}
             </Form.List>
           </section>
+
+          {course && activeCourseExceptions.length > 0 ? (
+            <section className="paper-section-card" data-testid="course-edit-exceptions-section">
+              <div className="course-edit-exceptions-head">
+                <span className="course-edit-exceptions-title">调休与调课记录</span>
+                <span className="course-edit-exceptions-count">{activeCourseExceptions.length} 条</span>
+              </div>
+              <ul className="course-edit-exception-list">
+                {activeCourseExceptions.map((ex) => {
+                  const originDateText = ex.originalDate.slice(5).replace('-', '/');
+                  const originTimeText = ex.originalStartTime
+                    ? ` ${formatCalendarTime(ex.originalStartTime, timeFormat)}`
+                    : '';
+                  const detailText = ex.type === 'modify'
+                    ? `改至 ${(ex.newDate || ex.originalDate).slice(5).replace('-', '/')}${
+                        ex.newStartTime && ex.newEndTime
+                          ? ` ${formatCalendarTime(ex.newStartTime, timeFormat)}–${formatCalendarTime(ex.newEndTime, timeFormat)}`
+                          : ''
+                      }${ex.newLocation ? ` · ${ex.newLocation}` : ''}`
+                    : (ex.reason && ex.reason !== '本周调休' ? ex.reason : '暂停行课');
+                  const restoring = restoringExceptionIds.has(ex.id);
+                  return (
+                    <li
+                      key={ex.id}
+                      className="course-edit-exception-row"
+                      data-testid={`course-edit-exception-row-${ex.id}`}
+                    >
+                      <div className="course-edit-exception-main">
+                        <div className="course-edit-exception-top">
+                          <DSTag color={ex.type === 'cancel' ? 'yellow' : 'blue'} size="sm">
+                            {ex.type === 'cancel' ? '已调休' : '已调课'}
+                          </DSTag>
+                          <span className="course-edit-exception-date">
+                            {originDateText}{originTimeText}
+                          </span>
+                        </div>
+                        <span className="course-edit-exception-detail">{detailText}</span>
+                      </div>
+                      <DSButton
+                        size="sm"
+                        mode="outlined"
+                        icon={<FigmaIcon name="undo" size={12} />}
+                        loading={restoring}
+                        disabled={loading || restoring}
+                        data-testid={`course-edit-restore-exception-${ex.id}`}
+                        onClick={() => void handleRestoreException(ex)}
+                      >
+                        恢复行课
+                      </DSButton>
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          ) : null}
         </Form>
       </PaperModal>
     </>

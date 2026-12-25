@@ -43,7 +43,7 @@ const multiState: AIClarificationState = {
 
 const getDockOption = (label: string) => screen.getByRole('button', { name: label });
 const getSubmitButton = () => screen.getByTestId('ai-chat-dock-submit');
-const getFreeformInput = () => screen.getByTestId('ai-chat-dock-freeform');
+const getFreeformInput = () => screen.getByTestId('ai-chat-dock-freeform') as HTMLInputElement;
 
 describe('ClarificationDock', () => {
   it('renders pending questions with header, count badge, and per-question zones', () => {

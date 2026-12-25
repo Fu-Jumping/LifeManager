@@ -246,7 +246,7 @@ describe('waterModel', () => {
         { intakeId: 'legacy-9am', time: '09:00', amount: 200 },
         { intakeId: 'later-10am', time: '10:00', amount: 200, createdAt: new Date(2026, 2, 1, 10, 0, 0).toISOString() },
       ],
-    });
+    } as unknown as Parameters<typeof mod.normalizeDailyWaterRecord>[0]);
     expect(legacy.intakes.map((item) => item.intakeId)).toEqual(['legacy-9am', 'later-10am']);
   });
 

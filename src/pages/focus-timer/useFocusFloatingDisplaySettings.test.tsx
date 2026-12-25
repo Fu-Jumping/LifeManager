@@ -22,21 +22,21 @@ const createDeferred = <T,>() => {
 describe('useFocusFloatingDisplaySettings', () => {
   let displayListener: ((settings: FocusFloatingDisplaySettings) => void) | null = null;
   let currentSettings: FocusFloatingDisplaySettings;
-  let unsubscribe: ReturnType<typeof vi.fn>;
+  let unsubscribe: ReturnType<typeof vi.fn<() => void>>;
 
   beforeEach(() => {
     currentSettings = { ...DEFAULT_FOCUS_FLOATING_DISPLAY_SETTINGS };
     displayListener = null;
-    unsubscribe = vi.fn();
+    unsubscribe = vi.fn<() => void>();
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
-    delete (window as typeof window & { electronAPI?: Partial<Window['electronAPI']> }).electronAPI;
+    delete (window as unknown as { electronAPI?: unknown }).electronAPI;
   });
 
   it('falls back to default settings when the floating display IPC is unavailable', () => {
-    delete (window as typeof window & { electronAPI?: Partial<Window['electronAPI']> }).electronAPI;
+    delete (window as unknown as { electronAPI?: unknown }).electronAPI;
 
     const { result } = renderHook(() => useFocusFloatingDisplaySettings());
 
@@ -57,7 +57,7 @@ describe('useFocusFloatingDisplaySettings', () => {
       layoutPreset: 'compact',
       showTargetName: false,
     });
-    (window as typeof window & { electronAPI?: Partial<Window['electronAPI']> }).electronAPI = {
+    (window as unknown as { electronAPI?: Partial<Window['electronAPI']> }).electronAPI = {
       focusFloatingGetDisplaySettings: vi.fn(async () => currentSettings),
       focusFloatingSubscribeDisplaySettings: vi.fn((callback) => {
         displayListener = callback;
@@ -96,7 +96,7 @@ describe('useFocusFloatingDisplaySettings', () => {
   });
 
   it('persists layout preset and target visibility updates through floating display IPC', async () => {
-    (window as typeof window & { electronAPI?: Partial<Window['electronAPI']> }).electronAPI = {
+    (window as unknown as { electronAPI?: Partial<Window['electronAPI']> }).electronAPI = {
       focusFloatingGetDisplaySettings: vi.fn(async () => currentSettings),
       focusFloatingUpdateDisplaySettings: vi.fn(async (patch) => {
         currentSettings = normalizeFocusFloatingDisplaySettings({
@@ -178,7 +178,7 @@ describe('useFocusFloatingDisplaySettings', () => {
       ...DEFAULT_FOCUS_FLOATING_DISPLAY_SETTINGS,
       width: 220,
     });
-    (window as typeof window & { electronAPI?: Partial<Window['electronAPI']> }).electronAPI = {
+    (window as unknown as { electronAPI?: Partial<Window['electronAPI']> }).electronAPI = {
       focusFloatingGetDisplaySettings: vi.fn(async () => currentSettings),
       focusFloatingUpdateDisplaySettings: vi.fn((patch) => {
         const next = mergeFocusFloatingDisplaySettings(currentSettings, patch);
@@ -234,7 +234,7 @@ describe('useFocusFloatingDisplaySettings', () => {
       width: 220,
       height: 72,
     });
-    (window as typeof window & { electronAPI?: Partial<Window['electronAPI']> }).electronAPI = {
+    (window as unknown as { electronAPI?: Partial<Window['electronAPI']> }).electronAPI = {
       focusFloatingGetDisplaySettings: vi.fn(() => initialLoad.promise),
       focusFloatingUpdateDisplaySettings: vi.fn(async (patch) => {
         currentSettings = mergeFocusFloatingDisplaySettings(currentSettings, patch);
@@ -284,7 +284,7 @@ describe('useFocusFloatingDisplaySettings', () => {
       ...DEFAULT_FOCUS_FLOATING_DISPLAY_SETTINGS,
       width: 220,
     });
-    (window as typeof window & { electronAPI?: Partial<Window['electronAPI']> }).electronAPI = {
+    (window as unknown as { electronAPI?: Partial<Window['electronAPI']> }).electronAPI = {
       focusFloatingGetDisplaySettings: vi.fn(async () => currentSettings),
       focusFloatingUpdateDisplaySettings: vi.fn((patch) => {
         currentSettings = mergeFocusFloatingDisplaySettings(currentSettings, patch);
@@ -337,7 +337,7 @@ describe('useFocusFloatingDisplaySettings', () => {
   });
 
   it('allows width and height to move down after larger optimistic values', async () => {
-    (window as typeof window & { electronAPI?: Partial<Window['electronAPI']> }).electronAPI = {
+    (window as unknown as { electronAPI?: Partial<Window['electronAPI']> }).electronAPI = {
       focusFloatingGetDisplaySettings: vi.fn(async () => currentSettings),
       focusFloatingUpdateDisplaySettings: vi.fn(async (patch) => {
         currentSettings = mergeFocusFloatingDisplaySettings(currentSettings, patch);

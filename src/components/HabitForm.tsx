@@ -111,7 +111,17 @@ const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initia
         if (!visible || submittingRef.current) return;
         submittingRef.current = true;
         setSubmitting(true);
-        let values: Record<string, any>;
+        let values: {
+            title: string;
+            type: Habit['type'];
+            goal?: number;
+            unit?: string;
+            frequencyType: Habit['frequency']['type'];
+            frequencyDays?: number[];
+            frequencyInterval?: number;
+            timeOfDay?: Habit['timeOfDay'];
+            color?: string | { toHexString?: () => string };
+        };
         try {
             values = await form.validateFields();
         } catch {
@@ -124,9 +134,9 @@ const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initia
             const frequencyType = values.frequencyType as Habit['frequency']['type'];
             const targetHabit = initialValues ?? snapshotHabit;
             const habitData = {
-                title: typeof values.title === 'string' ? values.title.trim() : values.title,
+                title: typeof values.title === 'string' ? values.title.trim() : '',
                 type: values.type,
-                goal: values.type === 'boolean' ? 1 : values.goal,
+                goal: values.type === 'boolean' ? 1 : (values.goal ?? 1),
                 unit: typeof values.unit === 'string' ? values.unit.trim() : (values.unit ?? ''),
                 frequency: {
                     type: frequencyType,

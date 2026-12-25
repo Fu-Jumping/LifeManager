@@ -139,6 +139,8 @@ const ROTATE_OPTIONS: Array<{ value: number | 'off' | 'custom'; label: string }>
  * 专注背景浮层内容（原型 #focus-bg-pop 24300-24336 + 11009-11112）。
  * 轮播沿用 bgMode 语义映射（static=关闭，random_timer=间隔档）；清除背景回「纸面光影」链路保留。
  */
+const KNOWN_ROTATE_INTERVALS = [0.5, 1, 5, 10];
+
 const FocusTimerBackgroundPanel: React.FC<FocusTimerBackgroundPanelProps> = ({
   backgrounds,
   currentBg,
@@ -153,20 +155,19 @@ const FocusTimerBackgroundPanel: React.FC<FocusTimerBackgroundPanelProps> = ({
   onSelectBackground,
   onRemoveBackground,
 }) => {
-  const knownIntervals = [0.5, 1, 5, 10];
   const [customRotateSelected, setCustomRotateSelected] = React.useState(
-    () => bgMode === 'random_timer' && !knownIntervals.includes(bgTimerInterval),
+    () => bgMode === 'random_timer' && !KNOWN_ROTATE_INTERVALS.includes(bgTimerInterval),
   );
 
   React.useEffect(() => {
     if (bgMode === 'static') {
       setCustomRotateSelected(false);
-    } else if (!knownIntervals.includes(bgTimerInterval)) {
+    } else if (!KNOWN_ROTATE_INTERVALS.includes(bgTimerInterval)) {
       setCustomRotateSelected(true);
     }
   }, [bgMode, bgTimerInterval]);
 
-  const isCustomRotate = bgMode === 'random_timer' && (customRotateSelected || !knownIntervals.includes(bgTimerInterval));
+  const isCustomRotate = bgMode === 'random_timer' && (customRotateSelected || !KNOWN_ROTATE_INTERVALS.includes(bgTimerInterval));
 
   const handleRotateChange = (value: number | 'off' | 'custom') => {
     if (value === 'off') {

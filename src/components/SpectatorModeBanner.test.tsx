@@ -9,7 +9,7 @@ import {
   EXTERNAL_CLIENT_META,
   type ExternalAgentLeaseState,
 } from '../shared/externalAgentTypes';
-import { registerGlobalToastHandler } from '../services/globalToast';
+import { registerGlobalToastHandler, type GlobalToastPayload } from '../services/globalToast';
 import {
   clearRendererDirty,
   getDirtyRendererState,
@@ -56,18 +56,18 @@ const buildLeaseState = (
 });
 
 describe('Wave 3 Track E1: externalAgentLeaseState & write guards & SpectatorModeBanner', () => {
-  let toastHandler: ReturnType<typeof vi.fn>;
+  let toastHandler: ReturnType<typeof vi.fn<(payload: GlobalToastPayload) => void>>;
   let disposeToast: (() => void) | null = null;
 
   beforeEach(() => {
     resetExternalAgentLeaseStateForTests();
     resetRawDbSnapshotForTests();
     delete window.__lmRawDbSnapshotPromise;
-    toastHandler = vi.fn();
+    toastHandler = vi.fn<(payload: GlobalToastPayload) => void>();
     disposeToast = registerGlobalToastHandler(toastHandler);
-    (window as typeof window & { electronAPI?: unknown }).electronAPI = undefined;
-    delete (window as typeof window & { notesAPI?: unknown }).notesAPI;
-    delete (window as typeof window & { journalLibraryAPI?: unknown }).journalLibraryAPI;
+    (window as unknown as { electronAPI?: unknown }).electronAPI = undefined;
+    delete (window as unknown as { notesAPI?: unknown }).notesAPI;
+    delete (window as unknown as { journalLibraryAPI?: unknown }).journalLibraryAPI;
   });
 
   afterEach(() => {
@@ -76,9 +76,9 @@ describe('Wave 3 Track E1: externalAgentLeaseState & write guards & SpectatorMod
     resetExternalAgentLeaseStateForTests();
     resetRawDbSnapshotForTests();
     vi.restoreAllMocks();
-    (window as typeof window & { electronAPI?: unknown }).electronAPI = undefined;
-    delete (window as typeof window & { notesAPI?: unknown }).notesAPI;
-    delete (window as typeof window & { journalLibraryAPI?: unknown }).journalLibraryAPI;
+    (window as unknown as { electronAPI?: unknown }).electronAPI = undefined;
+    delete (window as unknown as { notesAPI?: unknown }).notesAPI;
+    delete (window as unknown as { journalLibraryAPI?: unknown }).journalLibraryAPI;
   });
 
   describe('externalAgentLeaseState mirror & dirty draft tracker', () => {
@@ -116,7 +116,7 @@ describe('Wave 3 Track E1: externalAgentLeaseState & write guards & SpectatorMod
 
     it('tracks dirty renderer sources and reports to window.electronAPI.externalAgentReportDirtyState', () => {
       const reportSpy = vi.fn(async () => undefined);
-      (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+      (window as unknown as { electronAPI?: unknown }).electronAPI = {
         externalAgentReportDirtyState: reportSpy,
       };
 
@@ -167,7 +167,7 @@ describe('Wave 3 Track E1: externalAgentLeaseState & write guards & SpectatorMod
         weeklyReviews: [],
       }));
 
-      (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+      (window as unknown as { electronAPI?: unknown }).electronAPI = {
         dbRead,
         dbUpdate,
         dbReplaceAll,
@@ -204,7 +204,7 @@ describe('Wave 3 Track E1: externalAgentLeaseState & write guards & SpectatorMod
     });
 
     it('blocks notes write APIs during active_write_lease and wires onChanged refresh', async () => {
-      let registeredNotesChanged: (() => void) | null = null;
+      const notesChangedHolder: { fn: (() => void) | null } = { fn: null };
       const underlyingNotesAPI = {
         readDir: vi.fn(async () => ({ success: true, data: [] })),
         readFile: vi.fn(async () => ({ success: true, content: '# Note' })),
@@ -223,13 +223,13 @@ describe('Wave 3 Track E1: externalAgentLeaseState & write guards & SpectatorMod
         readMeta: vi.fn(async () => ({ success: true, meta: { version: 1 as const, docs: {} } })),
         writeMeta: vi.fn(async () => ({ success: true })),
         onChanged: vi.fn((cb: () => void) => {
-          registeredNotesChanged = cb;
+          notesChangedHolder.fn = cb;
           return () => {
-            registeredNotesChanged = null;
+            notesChangedHolder.fn = null;
           };
         }),
       };
-      (window as typeof window & { notesAPI?: unknown }).notesAPI = underlyingNotesAPI;
+      (window as unknown as { notesAPI?: unknown }).notesAPI = underlyingNotesAPI;
 
       setExternalAgentLeaseState(
         buildLeaseState({
@@ -289,14 +289,14 @@ describe('Wave 3 Track E1: externalAgentLeaseState & write guards & SpectatorMod
 
       const onChangedSpy = vi.fn();
       const unsub = subscribeNotesChanged(onChangedSpy);
-      registeredNotesChanged?.();
+      notesChangedHolder.fn?.();
       dispatchNotesChanged();
       expect(onChangedSpy).toHaveBeenCalledTimes(2);
       unsub();
     });
 
     it('blocks journalLibrary write APIs during rolling_back and wires onChanged refresh', async () => {
-      let registeredJournalChanged: (() => void) | null = null;
+      const journalChangedHolder: { fn: (() => void) | null } = { fn: null };
       const underlyingJournalAPI = {
         readDir: vi.fn(async () => ({ success: true, data: [] })),
         readFile: vi.fn(async () => ({ success: true, content: '# 2026-12-18' })),
@@ -310,13 +310,13 @@ describe('Wave 3 Track E1: externalAgentLeaseState & write guards & SpectatorMod
         getMeta: vi.fn(async () => ({ success: true, meta: {} })),
         updateMeta: vi.fn(async () => ({ success: true })),
         onChanged: vi.fn((cb: () => void) => {
-          registeredJournalChanged = cb;
+          journalChangedHolder.fn = cb;
           return () => {
-            registeredJournalChanged = null;
+            journalChangedHolder.fn = null;
           };
         }),
       };
-      (window as typeof window & { journalLibraryAPI?: unknown }).journalLibraryAPI = underlyingJournalAPI;
+      (window as unknown as { journalLibraryAPI?: unknown }).journalLibraryAPI = underlyingJournalAPI;
 
       setExternalAgentLeaseState(
         buildLeaseState({
@@ -358,7 +358,7 @@ describe('Wave 3 Track E1: externalAgentLeaseState & write guards & SpectatorMod
 
       const onChangedSpy = vi.fn();
       const unsub = subscribeJournalLibraryChanged(onChangedSpy);
-      registeredJournalChanged?.();
+      journalChangedHolder.fn?.();
       dispatchJournalLibraryChanged();
       expect(onChangedSpy).toHaveBeenCalledTimes(2);
       unsub();
@@ -496,14 +496,14 @@ describe('Wave 3 Track E1: externalAgentLeaseState & write guards & SpectatorMod
     });
 
     it('separates approve/defer busy states, omits empty meta in deferred_focus_active, and catches standalone errors', async () => {
-      let resolveDefer: ((val: { ok: boolean }) => void) | undefined;
+      let resolveDefer: ((val: { ok: boolean; batchId: string }) => void) | undefined;
       const approveMock = vi.fn(
         () =>
-          new Promise<{ ok: boolean }>((resolve) => {
+          new Promise<{ ok: boolean; batchId: string }>((resolve) => {
             resolveDefer = resolve;
           }),
       );
-      (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+      (window as unknown as { electronAPI?: unknown }).electronAPI = {
         externalAgentApproveDeferredWrite: approveMock,
       };
 
@@ -531,7 +531,7 @@ describe('Wave 3 Track E1: externalAgentLeaseState & write guards & SpectatorMod
       expect(approveButton).toBeDisabled();
       expect(deferButton).toBeDisabled();
 
-      resolveDefer?.({ ok: false });
+      resolveDefer?.({ ok: false, batchId: 'b-defer' });
       await waitFor(() => {
         expect(approveButton).not.toBeDisabled();
         expect(deferButton).not.toBeDisabled();
@@ -585,7 +585,7 @@ describe('Wave 3 Track E1: externalAgentLeaseState & write guards & SpectatorMod
           ok: true,
           batchId: 'b-1',
         });
-      (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+      (window as unknown as { electronAPI?: unknown }).electronAPI = {
         externalAgentUndoBatch: undoBatchSpy,
       };
       const dismissSpy = vi.fn();
@@ -644,7 +644,7 @@ describe('Wave 3 Track E1: externalAgentLeaseState & write guards & SpectatorMod
         .mockResolvedValueOnce(buildLeaseState({ mode: 'idle', deferredFocusCount: 1 }))
         .mockResolvedValueOnce(buildLeaseState({ mode: 'idle', deferredFocusCount: 0 }));
 
-      (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+      (window as unknown as { electronAPI?: unknown }).electronAPI = {
         externalAgentFlushFocusTray: flushSpy,
         externalAgentGetLeaseState: getLeaseSpy,
       };
@@ -737,7 +737,7 @@ describe('Wave 3 Track E1: externalAgentLeaseState & write guards & SpectatorMod
           ok: true,
           batchId: 'b-conflict',
         });
-      (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+      (window as unknown as { electronAPI?: unknown }).electronAPI = {
         externalAgentUndoBatch: undoBatchSpy,
       };
       const dismissSpy = vi.fn();

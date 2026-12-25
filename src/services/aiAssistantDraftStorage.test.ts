@@ -69,7 +69,7 @@ describe('aiAssistantDraftStorage', () => {
       activeDate: '2026-05-05',
       sourceState: {
         selectedDate: '2026-05-05',
-      },
+      } as unknown as import('../types/ai').AIAssistantHealthRecordSourceState,
     };
 
     localStorage.setItem(
@@ -151,7 +151,7 @@ describe('aiAssistantDraftStorage', () => {
       activeDate: '2026-05-05',
       sourceState: {
         selectedDate: '2026-05-05',
-      },
+      } as unknown as import('../types/ai').AIAssistantHealthRecordSourceState,
     })).toBe('source:health-record|activeSection:sleep|selectedDate:2026-05-05');
   });
 
@@ -491,7 +491,7 @@ describe('aiAssistantDraftStorage', () => {
                 isDailyPlan: false,
               },
               {
-                title: 123,
+                title: 123 as unknown as string,
                 isDailyPlan: false,
               },
             ],
@@ -501,7 +501,7 @@ describe('aiAssistantDraftStorage', () => {
                 title: 'updated title',
               },
               {
-                targetHint: 123,
+                targetHint: 123 as unknown as string,
               },
             ],
             memoryDrafts: [
@@ -564,11 +564,11 @@ describe('aiAssistantDraftStorage', () => {
   });
 
   it('scopes drafts per entryContext + sessionId via getLocalAIAssistantSessionDraftScopeKey (T14-02)', () => {
-    const context: AIAssistantEntryContext = {
+    const context = {
       currentPage: 'calendar',
       activeDate: '2026-12-25',
       requestId: 'req-1',
-    };
+    } as unknown as AIAssistantEntryContext;
     const key1 = getLocalAIAssistantSessionDraftScopeKey(context, 'session-1');
     const key2 = getLocalAIAssistantSessionDraftScopeKey(context, 'session-2');
     expect(key1).not.toBe(key2);

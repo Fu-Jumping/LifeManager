@@ -31,7 +31,7 @@ import {
   extractColumnValue,
   readFieldPath,
 } from './collectionCodec';
-import { SqliteStore, type StoreHandle } from './sqliteStore';
+import { SqliteStore } from './sqliteStore';
 import {
   SqliteSchemaVersionTooNewError,
   isSqliteCorruptError,
@@ -1207,5 +1207,72 @@ describe('SqliteStore', () => {
     } finally {
       store.close();
     }
+  });
+
+  it('T03-12: SqliteStore.write 仅重写脏集合，未变动集合零 DELETE/INSERT 且 seq 保持不变', async () => {
+    const dbPath = makeTempDbPath();
+    const store = SqliteStore.open(dbPath);
+    try {
+      store.data = buildFixtureData();
+      await store.write();
+
+      const rawDb = store.getDatabase();
+      const getTotalChanges = () =>
+        (rawDb.prepare('SELECT total_changes() AS c').get() as { c: number }).c;
+
+      const seqBefore = (
+        rawDb.prepare('SELECT seq FROM tasks ORDER BY seq').all() as Array<{ seq: number }>
+      ).map((r) => r.seq);
+
+      // 1. 无任何改动再次 write()：零 SQL 行变更
+      const changesBeforeNoop = getTotalChanges();
+      await store.write();
+      expect(getTotalChanges()).toBe(changesBeforeNoop);
+
+      // 2. 仅修改 journals：只重写 journals 的 2 行（DELETE 2 + INSERT 2 = 4），tasks 等其余 25 表不动
+      store.data.journals['2026-10-18'] = {
+        date: '2026-10-18',
+        lifeLog: '只改了日记，任务和其他表都不应被删插。',
+        updatedAt: ISO,
+      };
+      const changesBeforeJournalWrite = getTotalChanges();
+      await store.write();
+      const journalDelta = getTotalChanges() - changesBeforeJournalWrite;
+      expect(journalDelta).toBe(4);
+
+      const seqAfter = (
+        rawDb.prepare('SELECT seq FROM tasks ORDER BY seq').all() as Array<{ seq: number }>
+      ).map((r) => r.seq);
+      expect(seqAfter).toEqual(seqBefore);
+
+      // 3. 发生序列化异常时事务不落盘且不污染脏表摘要缓存
+      store.data.habits.push({
+        id: 'habit-rollback-dirty',
+        title: '回滚习惯',
+        type: 'boolean',
+        goal: 1,
+        unit: '次',
+        frequency: { type: 'daily' },
+        archived: false,
+        createdAt: ISO,
+        updatedAt: ISO,
+        deletedAt: null,
+      });
+      const circular: Record<string, unknown> = { id: 'bad-rec' };
+      circular.self = circular;
+      store.data.waterRecords = [circular as unknown as DBData['waterRecords'][number]];
+      await expect(store.write()).rejects.toThrow(/circular/i);
+
+      // 还原 waterRecords 并验证 habits 的有效改动仍能被检测落盘
+      store.data.waterRecords = buildFixtureData().waterRecords;
+      await store.write();
+    } finally {
+      store.close();
+    }
+
+    const reopened = SqliteStore.open(dbPath);
+    expect(reopened.data.journals['2026-10-18']?.lifeLog).toBe('只改了日记，任务和其他表都不应被删插。');
+    expect(reopened.data.habits.map((h) => h.id)).toContain('habit-rollback-dirty');
+    reopened.close();
   });
 });

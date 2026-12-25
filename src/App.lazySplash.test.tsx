@@ -69,7 +69,7 @@ describe('App lazy splash loading', () => {
     sessionStorage.clear();
     localStorage.clear();
     document.body.innerHTML = '';
-    (window as typeof window & { electronAPI?: unknown }).electronAPI = undefined;
+    (window as unknown as { electronAPI?: unknown }).electronAPI = undefined;
   });
 
   it('does not import SplashScreen when the splash has already been shown in this session', async () => {
@@ -80,7 +80,7 @@ describe('App lazy splash loading', () => {
       throw new Error('SplashScreen should not be imported after the session already showed it');
     });
 
-    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+    (window as unknown as { electronAPI?: unknown }).electronAPI = {
       minimize: vi.fn(),
       toggleMaximize: vi.fn(),
       close: vi.fn(),
@@ -106,7 +106,7 @@ describe('App lazy splash loading', () => {
       throw new Error('SplashScreen should not be imported when the startup snapshot disabled it');
     });
 
-    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+    (window as unknown as { electronAPI?: unknown }).electronAPI = {
       minimize: vi.fn(),
       toggleMaximize: vi.fn(),
       close: vi.fn(),
@@ -139,7 +139,7 @@ describe('App lazy splash loading', () => {
       default: () => <div data-testid="app-splash-screen">SplashScreen</div>,
     }));
 
-    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+    (window as unknown as { electronAPI?: unknown }).electronAPI = {
       minimize: vi.fn(),
       toggleMaximize: vi.fn(),
       close: vi.fn(),

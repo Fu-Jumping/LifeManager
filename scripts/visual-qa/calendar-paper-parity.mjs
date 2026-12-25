@@ -184,7 +184,6 @@ const inspectCalendar = (page) => page.evaluate(() => {
   }[key]))]));
   const toolbar = document.querySelector('[data-testid="calendar-paper-toolbar"]');
   const toolbarButtons = toolbar ? [...toolbar.querySelectorAll('button')].filter(visible).map((button) => {
-    const rect = button.getBoundingClientRect();
     return { label: button.getAttribute('aria-label') || button.textContent.trim(), ...describe(button) };
   }) : [];
   const title = toolbar?.querySelector('.calendar-paper-toolbar__title');

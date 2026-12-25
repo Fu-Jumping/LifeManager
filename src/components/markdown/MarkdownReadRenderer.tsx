@@ -797,7 +797,7 @@ const renderSafeMarkdownBlocks = (
     }
 
     // 标题
-    const headingMatch = /^(#{1,6})\s+(.+?)\s*#*$/.exec(trimmed);
+    const headingMatch = /^(#{1,6})\s+(.+?)(?:\s+#+)?\s*$/.exec(trimmed);
     if (headingMatch) {
       const level = headingMatch[1]!.length;
       const content = renderSafeInlineNodes(headingMatch[2]!, `fb-h-${blockKey}`, isExportMode, 0, mediaResolveOptions);

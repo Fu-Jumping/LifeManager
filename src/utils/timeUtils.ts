@@ -2,7 +2,7 @@
 import dayjs from 'dayjs';
 import type { GeneratedIconName } from '../assets/generated-icons/generatedIconManifest';
 import type { AppSettings } from '../types';
-import { formatDate, formatDateRange, formatMonthDay, formatMonthTitle, formatTime } from './dateFormatting';
+import { formatTime } from './dateFormatting';
 import { normalizeDayStartHour, parseHourMinute } from './logicalDate';
 export { formatDate, formatDateRange, formatMonthDay, formatMonthTitle, formatTime } from './dateFormatting';
 

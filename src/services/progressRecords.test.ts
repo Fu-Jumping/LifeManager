@@ -54,18 +54,18 @@ describe('progressRecords core', () => {
     };
 
     const once = migrateLegacyTaskLogsToRecords(db);
-    const recMinute = once.progressRecords.find((r: any) => r.taskId === 't-minute');
-    const recHour = once.progressRecords.find((r: any) => r.taskId === 't-hour');
-    const recDay = once.progressRecords.find((r: any) => r.taskId === 't-day');
+    const recMinute = once.progressRecords?.find((r: any) => r.taskId === 't-minute');
+    const recHour = once.progressRecords?.find((r: any) => r.taskId === 't-hour');
+    const recDay = once.progressRecords?.find((r: any) => r.taskId === 't-day');
 
-    expect(recMinute.unitType).toBe('minute');
-    expect(recMinute.delta).toBe(30);
+    expect(recMinute?.unitType).toBe('minute');
+    expect(recMinute?.delta).toBe(30);
 
-    expect(recHour.unitType).toBe('minute');
-    expect(recHour.delta).toBe(60);
+    expect(recHour?.unitType).toBe('minute');
+    expect(recHour?.delta).toBe(60);
 
-    expect(recDay.unitType).toBe('day');
-    expect(recDay.delta).toBe(2);
+    expect(recDay?.unitType).toBe('day');
+    expect(recDay?.delta).toBe(2);
 
     const twice = migrateLegacyTaskLogsToRecords(once);
     expect(twice.progressRecords).toHaveLength(3);
@@ -116,10 +116,10 @@ describe('progressRecords core', () => {
 
     const migrated = migrateLegacyTaskLogsToRecords(db);
     expect(migrated.progressRecords).toHaveLength(3);
-    expect(migrated.progressRecords.find((r: any) => r.id === `t-dup-ts:${sharedTs}:0`)?.delta).toBe(9);
-    expect(migrated.progressRecords.find((r: any) => r.id === `t-dup-ts:${sharedTs}:1`)?.delta).toBe(20);
+    expect(migrated.progressRecords?.find((r: any) => r.id === `t-dup-ts:${sharedTs}:0`)?.delta).toBe(9);
+    expect(migrated.progressRecords?.find((r: any) => r.id === `t-dup-ts:${sharedTs}:1`)?.delta).toBe(20);
     // 旧版无索引 ID 对应的第 0 条不重复迁移
-    expect(migrated.progressRecords.filter((r: any) => r.taskId === 't-legacy')).toHaveLength(1);
+    expect(migrated.progressRecords?.filter((r: any) => r.taskId === 't-legacy')).toHaveLength(1);
 
     const reMigrated = migrateLegacyTaskLogsToRecords(migrated);
     expect(reMigrated.progressRecords).toHaveLength(3);

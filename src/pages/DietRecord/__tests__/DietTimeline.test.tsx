@@ -208,7 +208,7 @@ describe('DietTimeline（行式时间线）', () => {
 
     // 模拟图片加载失败触发 AntD Image fallback
     const originalCreateElement = document.createElement.bind(document);
-    const createElementSpy = vi.spyOn(document, 'createElement').mockImplementation((tagName: string) => {
+    const createElementSpy = vi.spyOn(document, 'createElement').mockImplementation(((tagName: string) => {
       const el = originalCreateElement(tagName);
       if (tagName.toLowerCase() === 'img') {
         queueMicrotask(() => {
@@ -216,7 +216,7 @@ describe('DietTimeline（行式时间线）', () => {
         });
       }
       return el;
-    });
+    }) as unknown as typeof document.createElement);
 
     try {
       render(

@@ -190,9 +190,14 @@ describe('Statistics daily summary export section visibility', () => {
   it('uses the same logical date and merged focus session range as the daily summary page when exporting today', async () => {
     const fixed = new RealDate('2026-04-13T02:30:00');
     class MockDate extends RealDate {
-      constructor(...args: ConstructorParameters<typeof Date>) {
-        if (args.length === 0) return fixed;
-        return new RealDate(...args);
+      constructor(...args: unknown[]) {
+        if (args.length === 0) {
+          super(fixed.getTime());
+        } else if (args.length === 1) {
+          super(args[0] as string | number | Date);
+        } else {
+          super(...(args as [number, number, number?, number?, number?, number?, number?]));
+        }
       }
       static now() {
         return fixed.getTime();

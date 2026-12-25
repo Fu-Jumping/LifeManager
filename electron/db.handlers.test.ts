@@ -35,7 +35,7 @@ class BrowserWindowMock {
 }
 
 const appMock = {
-  getPath: vi.fn((name: string) => {
+  getPath: vi.fn<(name: string) => string>((name: string) => {
     if (name === 'userData') {
       return 'C:\\Users\\sky\\AppData\\Roaming\\lifemanager';
     }

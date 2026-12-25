@@ -4,7 +4,12 @@ import dayjs from 'dayjs';
 import type { DateMode, ProjectStatus, Task } from '../types';
 import { getProjectStatus } from '../services/projectRules';
 import { resolveLogicalDate } from '../utils/logicalDate';
-import { toMinutes } from '../utils/progressTime';
+import {
+  MAX_SAFE_PROGRESS_VALUE,
+  fromMinutes,
+  getMaxProgressInputValue,
+  toMinutes,
+} from '../utils/progressTime';
 import { PaperModal, paperFloatingPanelClassNames } from './paper';
 import { DSButton, DSInput, DSSegmented, type DSSegmentedOption } from './design-system';
 
@@ -325,17 +330,33 @@ function fromFormValues(
     && previousProgress?.type === 'time'
     && previousProgress.unit !== DAY_UNIT;
 
+  const isCountOrDay = nextProgressType === 'count' || nextProgressUnit === DAY_UNIT;
+  const maxTotal = getMaxProgressInputValue(
+    nextProgressUnit,
+    nextProgressType === 'time' && !isCountOrDay,
+  );
+  const rawTotal = typeof values.progressTotal === 'number' && Number.isFinite(values.progressTotal)
+    ? values.progressTotal
+    : 1;
+  const normalizedTotal = isCountOrDay || nextProgressUnit === MINUTE_UNIT
+    ? Math.min(maxTotal, Math.max(1, Math.round(rawTotal)))
+    : Math.min(maxTotal, Math.max(0.1, Number(rawTotal.toFixed(2))));
+  const rawCurrent = typeof values.progressCurrent === 'number' && Number.isFinite(values.progressCurrent)
+    ? values.progressCurrent
+    : 0;
+  const normalizedCurrent = Math.min(MAX_SAFE_PROGRESS_VALUE, Math.max(0, Math.round(rawCurrent)));
+
   return {
     dateMode: 'progress',
     startDate: dateStr(values.progressStart),
     endDate: values.projectKind === 'stage' ? dateStr(values.progressEnd) : undefined,
     progressConfig: {
       type: nextProgressType,
-      total: values.progressTotal || 0,
+      total: normalizedTotal,
       unit: nextProgressUnit,
       currentCount:
         nextProgressType === 'count' || nextProgressUnit === DAY_UNIT
-          ? values.progressCurrent || 0
+          ? normalizedCurrent
           : stayingTimeMinute && typeof previousProgress?.currentCount === 'number'
             ? previousProgress.currentCount
             : 0,
@@ -384,6 +405,8 @@ const TaskDateConfigModal: React.FC<Props> = ({
   const [form] = Form.useForm<FormValues>();
   const savingRef = useRef(false);
   const prevIsTimeMinuteRef = useRef(false);
+  const prevProgressTypeRef = useRef<'count' | 'time'>('count');
+  const prevProgressUnitRef = useRef<string>(DEFAULT_COUNT_UNIT);
   const todayDayjs = useMemo(
     () => resolveTodayDayjs(logicalToday, dayStartHour),
     [dayStartHour, logicalToday],
@@ -409,13 +432,19 @@ const TaskDateConfigModal: React.FC<Props> = ({
     }
   };
 
+  const valueRef = useRef(value);
+  valueRef.current = value;
+  const byDayKey = value?.recurringRule?.byDay?.join(',');
+
   useEffect(() => {
     if (!open) return;
-    const nextFormValues = toFormValues(value, todayDayjsRef.current, dayStartHourRef.current);
+    const nextFormValues = toFormValues(valueRef.current, todayDayjsRef.current, dayStartHourRef.current);
     prevIsTimeMinuteRef.current =
       nextFormValues.dateMode === 'progress'
       && nextFormValues.progressType === 'time'
       && nextFormValues.progressUnit !== DAY_UNIT;
+    prevProgressTypeRef.current = nextFormValues.progressType || 'count';
+    prevProgressUnitRef.current = nextFormValues.progressUnit || DEFAULT_COUNT_UNIT;
     form.setFieldsValue(nextFormValues);
   }, [
     form,
@@ -425,7 +454,7 @@ const TaskDateConfigModal: React.FC<Props> = ({
     value?.endDate,
     value?.recurringRule?.frequency,
     value?.recurringRule?.interval,
-    value?.recurringRule?.byDay?.join(','),
+    byDayKey,
     value?.recurringRule?.until,
     value?.progressConfig?.type,
     value?.progressConfig?.total,
@@ -478,9 +507,45 @@ const TaskDateConfigModal: React.FC<Props> = ({
           }
 
           let resolvedUnit = allValues.progressUnit;
+          let resolvedTotal = allValues.progressTotal;
           if (changedValues.progressType !== undefined) {
             resolvedUnit = changedValues.progressType === 'time' ? MINUTE_UNIT : DEFAULT_COUNT_UNIT;
             form.setFieldValue('progressUnit', resolvedUnit);
+            if (
+              changedValues.progressType === 'count'
+              && typeof resolvedTotal === 'number'
+              && Number.isFinite(resolvedTotal)
+              && !Number.isInteger(resolvedTotal)
+            ) {
+              resolvedTotal = Math.min(MAX_SAFE_PROGRESS_VALUE, Math.max(1, Math.round(resolvedTotal)));
+              form.setFieldValue('progressTotal', resolvedTotal);
+            }
+            prevProgressTypeRef.current = changedValues.progressType;
+            prevProgressUnitRef.current = resolvedUnit;
+          } else if (changedValues.progressUnit !== undefined) {
+            const prevUnit = prevProgressUnitRef.current;
+            const nextUnit = changedValues.progressUnit;
+            prevProgressUnitRef.current = nextUnit;
+            if ((allValues.progressType || 'count') === 'time' && prevUnit !== nextUnit) {
+              if (typeof resolvedTotal === 'number' && Number.isFinite(resolvedTotal) && resolvedTotal > 0) {
+                if (prevUnit === MINUTE_UNIT && nextUnit === HOUR_UNIT) {
+                  resolvedTotal = Math.min(
+                    getMaxProgressInputValue(HOUR_UNIT, true),
+                    Math.max(0.1, fromMinutes(resolvedTotal, HOUR_UNIT)),
+                  );
+                  form.setFieldValue('progressTotal', resolvedTotal);
+                } else if (prevUnit === HOUR_UNIT && nextUnit === MINUTE_UNIT) {
+                  const convertedMinutes = toMinutes(resolvedTotal, HOUR_UNIT);
+                  resolvedTotal = Number.isFinite(convertedMinutes)
+                    ? Math.min(MAX_SAFE_PROGRESS_VALUE, Math.max(1, convertedMinutes))
+                    : 600;
+                  form.setFieldValue('progressTotal', resolvedTotal);
+                } else if ((nextUnit === DAY_UNIT || nextUnit === MINUTE_UNIT) && !Number.isInteger(resolvedTotal)) {
+                  resolvedTotal = Math.min(MAX_SAFE_PROGRESS_VALUE, Math.max(1, Math.round(resolvedTotal)));
+                  form.setFieldValue('progressTotal', resolvedTotal);
+                }
+              }
+            }
           }
 
           let resolvedStart = allValues.progressStart;
@@ -507,7 +572,10 @@ const TaskDateConfigModal: React.FC<Props> = ({
               }
               if (!allValues.projectKind) form.setFieldValue('projectKind', 'stage');
               if (!allValues.progressType) form.setFieldValue('progressType', 'count');
-              if (allValues.progressTotal === undefined) form.setFieldValue('progressTotal', 10);
+              if (allValues.progressTotal === undefined) {
+                resolvedTotal = 10;
+                form.setFieldValue('progressTotal', 10);
+              }
               if (!resolvedUnit) {
                 resolvedUnit = DEFAULT_COUNT_UNIT;
                 form.setFieldValue('progressUnit', resolvedUnit);
@@ -516,6 +584,8 @@ const TaskDateConfigModal: React.FC<Props> = ({
                 resolvedCurrent = 0;
                 form.setFieldValue('progressCurrent', 0);
               }
+              prevProgressTypeRef.current = allValues.progressType || 'count';
+              prevProgressUnitRef.current = resolvedUnit;
             }
           }
 
@@ -555,6 +625,7 @@ const TaskDateConfigModal: React.FC<Props> = ({
               deriveProjectStatusFromForm(
                 {
                   ...allValues,
+                  progressTotal: resolvedTotal,
                   progressUnit: resolvedUnit,
                   progressCurrent: resolvedCurrent,
                   progressStart: resolvedStart,
@@ -719,6 +790,13 @@ const TaskDateConfigModal: React.FC<Props> = ({
 
             const projectKind = (getFieldValue('projectKind') as FormValues['projectKind']) || 'stage';
             const progressType = (getFieldValue('progressType') as FormValues['progressType']) || 'count';
+            const progressUnit = (getFieldValue('progressUnit') as string | undefined)
+              || (progressType === 'time' ? MINUTE_UNIT : DEFAULT_COUNT_UNIT);
+            const isHourUnit = progressType === 'time' && progressUnit === HOUR_UNIT;
+            const totalMax = getMaxProgressInputValue(
+              progressUnit,
+              progressType === 'time' && progressUnit !== DAY_UNIT,
+            );
 
             return (
               <div className="task-date-config-paper__section">
@@ -806,7 +884,13 @@ const TaskDateConfigModal: React.FC<Props> = ({
 
                     <div className="task-date-config-paper__field-row">
                       <Form.Item name="progressTotal" label="总目标" rules={[{ required: true, message: '请输入总目标' }]}>
-                        <InputNumber min={1} style={{ width: '100%' }} />
+                        <InputNumber
+                          min={isHourUnit ? 0.1 : 1}
+                          max={totalMax}
+                          precision={isHourUnit ? undefined : 0}
+                          step={1}
+                          style={{ width: '100%' }}
+                        />
                       </Form.Item>
                       <Form.Item name="progressUnit" label="单位" rules={[{ required: true, message: '请输入单位' }]}>
                         {progressType === 'time' ? (
@@ -852,7 +936,7 @@ const TaskDateConfigModal: React.FC<Props> = ({
                       }),
                     ]}
                   >
-                    <InputNumber min={0} style={{ width: '100%' }} />
+                    <InputNumber min={0} max={MAX_SAFE_PROGRESS_VALUE} precision={0} step={1} style={{ width: '100%' }} />
                   </Form.Item>
                 )}
 

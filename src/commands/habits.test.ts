@@ -1,6 +1,15 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Habit, HabitRecord } from '../types';
-import { createHabitCommands } from './habits';
+import * as dbSnapshot from '../services/dbSnapshot';
+import { habitRepository } from '../repositories/habitRepository';
+import {
+  archiveHabit,
+  createHabitCommands,
+  incrementHabitRecord,
+  saveHabit,
+  softDeleteHabitRecord,
+  upsertHabitRecord,
+} from './habits';
 
 describe('habit commands', () => {
   it('saves a habit by id and refreshes its updatedAt metadata', async () => {
@@ -372,7 +381,7 @@ describe('habit commands', () => {
           journals: {},
           dailyStats: [],
           settings: { schedule: { startOfWeek: 1, dayStartHour: 4 } } as never,
-        }),
+        }) as unknown as Awaited<ReturnType<import('../repositories/appRepository').AppRepository['readSnapshot']>>,
       },
     });
 
@@ -516,5 +525,57 @@ describe('habit commands', () => {
       '2026-05-10T10:00:00.000Z',
     );
     expect(updated.record.note).toBe('更新后的备注');
+  });
+
+  it('T07-15: invalidates raw db snapshot consistently across all default habit mutations', async () => {
+    const habit: Habit = {
+      id: 'habit-inv-1',
+      title: '喝水',
+      type: 'count',
+      goal: 3,
+      unit: '杯',
+      frequency: { type: 'daily' },
+      archived: false,
+      createdAt: '2026-05-01T08:00:00.000Z',
+      updatedAt: '2026-05-01T08:00:00.000Z',
+      deletedAt: null,
+    };
+    let habitsStore: Habit[] = [habit];
+    let recordsStore: HabitRecord[] = [];
+
+    const invalidateSpy = vi.spyOn(dbSnapshot, 'invalidateRawDbSnapshot');
+    const readHabitsSpy = vi.spyOn(habitRepository, 'readHabits').mockImplementation(async () => habitsStore);
+    const writeHabitsSpy = vi.spyOn(habitRepository, 'writeHabits').mockImplementation(async (next) => {
+      habitsStore = next;
+      return next;
+    });
+    const readRecordsSpy = vi.spyOn(habitRepository, 'readHabitRecords').mockImplementation(async () => recordsStore);
+    const writeRecordsSpy = vi.spyOn(habitRepository, 'writeHabitRecords').mockImplementation(async (next) => {
+      recordsStore = next;
+      return next;
+    });
+
+    try {
+      await upsertHabitRecord({ habitId: habit.id, date: '2026-05-10', value: 1 }, '2026-05-10T08:00:00.000Z');
+      expect(invalidateSpy).toHaveBeenCalledTimes(1);
+
+      await incrementHabitRecord({ habitId: habit.id, date: '2026-05-10', delta: 1 }, '2026-05-10T08:05:00.000Z');
+      expect(invalidateSpy).toHaveBeenCalledTimes(2);
+
+      await softDeleteHabitRecord(recordsStore[0].id, '2026-05-10T08:10:00.000Z');
+      expect(invalidateSpy).toHaveBeenCalledTimes(3);
+
+      await saveHabit({ ...habit, title: '多喝温水' }, '2026-05-10T08:15:00.000Z');
+      expect(invalidateSpy).toHaveBeenCalledTimes(4);
+
+      await archiveHabit(habit.id, '2026-05-10T08:20:00.000Z');
+      expect(invalidateSpy).toHaveBeenCalledTimes(5);
+    } finally {
+      invalidateSpy.mockRestore();
+      readHabitsSpy.mockRestore();
+      writeHabitsSpy.mockRestore();
+      readRecordsSpy.mockRestore();
+      writeRecordsSpy.mockRestore();
+    }
   });
 });

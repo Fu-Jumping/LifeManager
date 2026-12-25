@@ -11,7 +11,7 @@ import {
 import UserOptionsModal from './UserOptionsModal';
 
 const { saveSettingsMock, settingsFixture } = vi.hoisted(() => {
-  const settings = {
+  const settings: import('../types').AppSettings = {
     general: {
       username: '小满',
       theme: 'emerald',
@@ -48,6 +48,13 @@ const { saveSettingsMock, settingsFixture } = vi.hoisted(() => {
         autoStartNext: true,
       },
       sounds: { enabled: true, volume: 50 },
+      display: {
+        clockMode: 'timer',
+        clockHourCycle: '24h',
+        showClockSeconds: false,
+        fontFamily: "'JetBrains Mono', 'Roboto Mono', monospace",
+        timeSize: 'normal',
+      },
     },
     notifications: {
       dailySummary: { enabled: true, time: '21:00' },
@@ -91,9 +98,9 @@ const { saveSettingsMock, settingsFixture } = vi.hoisted(() => {
       },
     },
   };
-  const state = { current: settings };
+  const state: { current: import('../types').AppSettings } = { current: settings };
   return {
-    saveSettingsMock: vi.fn(),
+    saveSettingsMock: vi.fn<(patch: import('../types').AppSettingsPatch) => Promise<ReturnType<typeof normalizeSettings>>>(),
     settingsFixture: state,
   };
 });
@@ -134,7 +141,7 @@ vi.mock('../services/db', () => ({
   DB_UPDATED_EVENT: 'lifemanager:db-updated',
 }));
 
-const cloneBaseSettings = () => ({
+const cloneBaseSettings = (): import('../types').AppSettings => ({
   general: {
     username: '小满',
     theme: 'emerald' as const,
@@ -171,6 +178,13 @@ const cloneBaseSettings = () => ({
       autoStartNext: true,
     },
     sounds: { enabled: true, volume: 50 },
+    display: {
+      clockMode: 'timer',
+      clockHourCycle: '24h',
+      showClockSeconds: false,
+      fontFamily: "'JetBrains Mono', 'Roboto Mono', monospace",
+      timeSize: 'normal',
+    },
   },
   notifications: {
     dailySummary: { enabled: true, time: '21:00' },
@@ -344,7 +358,7 @@ describe('UserOptionsModal redesign behaviors', () => {
       });
     }, { timeout: 2500 });
     expect(settingsFixture.current.interface.uiZoomFactor).toBe(1.1);
-    expect(settingsFixture.current.ai.weeklyReflectionSchedule.lastPromptedDate).toBe('2026-12-20');
+    expect(settingsFixture.current.ai.weeklyReflectionSchedule?.lastPromptedDate).toBe('2026-12-20');
   });
 
   it('persists cleared ai model and empty custom provider baseUrl cleanly through mergeSettingsWithBase and JSON round-trip (PR1-2)', async () => {

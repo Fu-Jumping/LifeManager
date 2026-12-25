@@ -13,7 +13,7 @@ describe('task defaults scene inference', () => {
   });
 
   it('normalizes legacy dark settings to the default accent task color', () => {
-    expect(getDefaultTaskColorFromSettings({ general: { theme: 'dark' } })).toBe('#10b981');
+    expect(getDefaultTaskColorFromSettings({ general: { username: '测试用户', theme: 'dark' } })).toBe('#10b981');
   });
 
   it('maps the AI-only habit scene onto self growth for write-time usage', () => {

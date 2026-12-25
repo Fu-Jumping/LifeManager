@@ -348,4 +348,65 @@ describe('zipArchive', () => {
 
     expect(() => readZipBuffer(linuxStyleZip)).toThrow(/case-insensitive path conflict/i);
   });
+
+  it('T04-10: decodes legacy ZIP entry filenames without UTF-8 flag (GB18030 fallback and UTF-8 strict)', () => {
+    const buildNonUtf8FlagZip = (nameBytes: Buffer, content: Buffer): Buffer => {
+      const crc = zlib.crc32(content) >>> 0;
+      const localLen = 30 + nameBytes.length + content.length;
+      const cdLen = 46 + nameBytes.length;
+      const out = Buffer.alloc(localLen + cdLen + 22);
+
+      out.writeUInt32LE(0x04034b50, 0);
+      out.writeUInt16LE(20, 4);
+      out.writeUInt16LE(0x0000, 6); // no UTF-8 flag
+      out.writeUInt16LE(0, 8);
+      out.writeUInt32LE(crc, 14);
+      out.writeUInt32LE(content.length, 18);
+      out.writeUInt32LE(content.length, 22);
+      out.writeUInt16LE(nameBytes.length, 26);
+      nameBytes.copy(out, 30);
+      content.copy(out, 30 + nameBytes.length);
+
+      const cdPos = localLen;
+      out.writeUInt32LE(0x02014b50, cdPos);
+      out.writeUInt16LE((3 << 8) | 20, cdPos + 4);
+      out.writeUInt16LE(20, cdPos + 6);
+      out.writeUInt16LE(0x0000, cdPos + 8); // no UTF-8 flag
+      out.writeUInt16LE(0, cdPos + 10);
+      out.writeUInt32LE(crc, cdPos + 16);
+      out.writeUInt32LE(content.length, cdPos + 20);
+      out.writeUInt32LE(content.length, cdPos + 24);
+      out.writeUInt16LE(nameBytes.length, cdPos + 28);
+      out.writeUInt32LE(0, cdPos + 42);
+      nameBytes.copy(out, cdPos + 46);
+
+      const eocdPos = localLen + cdLen;
+      out.writeUInt32LE(0x06054b50, eocdPos);
+      out.writeUInt16LE(1, eocdPos + 8);
+      out.writeUInt16LE(1, eocdPos + 10);
+      out.writeUInt32LE(cdLen, eocdPos + 12);
+      out.writeUInt32LE(cdPos, eocdPos + 16);
+
+      return out;
+    };
+
+    // GB18030 bytes for "notes/中文笔记.md": "中文笔记" = D6 D0 CE C4 B1 CA BC C7
+    const gbNameBytes = Buffer.from([
+      ...Buffer.from('notes/', 'ascii'),
+      0xd6, 0xd0, 0xce, 0xc4, 0xb1, 0xca, 0xbc, 0xc7,
+      ...Buffer.from('.md', 'ascii'),
+    ]);
+    const gbZip = buildNonUtf8FlagZip(gbNameBytes, Buffer.from('gb18030 content'));
+    const extractedGb = readZipBuffer(gbZip);
+    expect([...extractedGb.keys()]).toEqual(['notes/中文笔记.md']);
+    expect(extractedGb.get('notes/中文笔记.md')?.toString('utf8')).toBe('gb18030 content');
+
+    // Valid UTF-8 bytes without bit-11 flag still decode as UTF-8
+    const utf8NoFlagZip = buildNonUtf8FlagZip(
+      Buffer.from('notes/总结.md', 'utf8'),
+      Buffer.from('utf8 no flag'),
+    );
+    const extractedUtf8 = readZipBuffer(utf8NoFlagZip);
+    expect([...extractedUtf8.keys()]).toEqual(['notes/总结.md']);
+  });
 });

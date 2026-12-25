@@ -61,10 +61,12 @@ const getCssSectionAfter = (cssText: string, afterText: string, startText: strin
   return cssText.slice(startIndex, endIndex);
 };
 
-const buildViewState = () => ({
-  activeTab: 'table' as const,
+type SceneViewState = React.ComponentProps<typeof TaskManagerScene>['viewState'];
+
+const buildViewState = (overrides: Partial<SceneViewState> = {}): SceneViewState => ({
+  activeTab: 'table',
   setActiveTab: vi.fn(),
-  timeScopeFilter: 'all' as const,
+  timeScopeFilter: 'all',
   setTimeScopeFilter: vi.fn(),
   leftRailOpen: true,
   setLeftRailOpen: vi.fn(),
@@ -75,7 +77,7 @@ const buildViewState = () => ({
   setQuadrantFilter: vi.fn(),
   regularStatusFilter: null,
   setRegularStatusFilter: vi.fn(),
-  objectTypeFilter: 'all' as const,
+  objectTypeFilter: 'all',
   setObjectTypeFilter: vi.fn(),
   projectKindFilter: null,
   setProjectKindFilter: vi.fn(),
@@ -83,14 +85,19 @@ const buildViewState = () => ({
   setProjectStatusFilter: vi.fn(),
   showCompleted: false,
   setShowCompleted: vi.fn(),
-  kanbanGroupBy: 'status' as const,
+  kanbanGroupBy: 'status',
   setKanbanGroupBy: vi.fn(),
   logicalDate: '2026-06-20',
   setLogicalDate: vi.fn(),
+  calendarPanelDate: '2026-06-20',
+  setCalendarPanelDate: vi.fn(),
+  calendarPanelMode: 'month',
+  setCalendarPanelMode: vi.fn(),
   enabledFilterCount: 0,
+  ...overrides,
 });
 
-const renderSceneWithState = (tasks: Task[] = [], viewStateOverrides: Partial<ReturnType<typeof buildViewState>> = {}) => {
+const renderSceneWithState = (tasks: Task[] = [], viewStateOverrides: Partial<SceneViewState> = {}) => {
   const viewState = {
     ...buildViewState(),
     ...viewStateOverrides,
@@ -130,6 +137,7 @@ const renderSceneWithProps = (
 ) => render(
   <TaskManagerScene
     loading={false}
+    loadError={false}
     viewState={buildViewState()}
     filteredTasks={tasks}
     activeTasks={tasks}
@@ -160,14 +168,6 @@ const buildTask = (overrides: Partial<Task> & Pick<Task, 'id' | 'title'>): Task 
   updatedAt: '2026-06-20T08:00:00.000Z',
   ...overrides,
 });
-
-const figmaListDecorAssetNames = [
-  'mq4ok10q-mudwp3s.png',
-  'mq4ok10q-lxa2a5n.png',
-  'mq4ok10q-4p7fht7.png',
-  'mq4ok10q-8ue51ig.png',
-  'mq4ok10q-5ebztwh.png',
-] as const;
 
 const forbiddenStatusStripLabels = ['全部任务', '未开始', '进行中', '待办', '已完成', '已暂停'] as const;
 
@@ -489,7 +489,7 @@ describe('TaskManagerScene paper workbench contract', () => {
     expect(viewSwitchSource).not.toContain('figmaGreenhouse');
     expect(todayProgressSource).not.toContain('figmaGreenhouse');
     expect(toolbarSource).toContain('PaperPopover');
-    expect(screen.getByRole('button', { name: '新建任务', exact: true })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^新建任务$/ })).toBeInTheDocument();
   });
 
   it('keeps one whole-board empty-state identity in the quadrant view', () => {

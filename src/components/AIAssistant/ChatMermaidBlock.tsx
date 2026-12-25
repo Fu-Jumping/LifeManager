@@ -340,6 +340,7 @@ const ChatMermaidBlockInner = ({
   const zoomButtonRef = useRef<HTMLButtonElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const wasModalOpenRef = useRef(false);
+  const prevSourceRef = useRef(source);
 
   useLayoutEffect(() => {
     const element = rootRef.current;
@@ -396,6 +397,12 @@ const ChatMermaidBlockInner = ({
 
   useEffect(() => {
     setModalOpen(false);
+  }, [source, closed]);
+
+  useEffect(() => {
+    const sourceChanged = prevSourceRef.current !== source;
+    prevSourceRef.current = source;
+
     if (closed === false) {
       setSvg(null);
       setError(null);
@@ -406,7 +413,9 @@ const ChatMermaidBlockInner = ({
     }
 
     let active = true;
-    setSvg(null);
+    if (sourceChanged) {
+      setSvg(null);
+    }
     setError(null);
     const renderId = `ai-chat-mermaid-svg-${(mermaidRenderSeq += 1)}`;
 

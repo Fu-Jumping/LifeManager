@@ -41,7 +41,17 @@ const Harness: React.FC<{ initialZoomFactor?: number }> = ({ initialZoomFactor =
     <UserOptionsDisplayTab
       settings={settings}
       search={computeSettingsSearchState('')}
-      onCommit={(mutate) => setSettings((prev) => mutate(prev))}
+      onCommit={(patch) => {
+        if (patch?.interface) {
+          setSettings((prev) => ({
+            ...prev,
+            interface: {
+              ...prev.interface,
+              ...patch.interface,
+            },
+          }));
+        }
+      }}
       onExternalZoomChange={(factor) => setSettings((prev) => ({
         ...prev,
         interface: { ...prev.interface, uiZoomFactor: factor },

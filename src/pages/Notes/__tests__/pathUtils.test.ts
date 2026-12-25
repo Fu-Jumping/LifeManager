@@ -70,7 +70,7 @@ describe('notes path utils', () => {
     expect(canMovePath('C:\\notes\\folder\\a.md', 'C:\\notes\\archive')).toBe(true);
   });
 
-  it('validates single-segment note and folder names against empty, slashes, dot prefixes and illegal chars', () => {
+  it('validates single-segment note and folder names against empty, slashes, dot prefixes, trailing dots/spaces, reserved device names and illegal chars', () => {
     expect(validateNoteSegmentName('')).not.toBeNull();
     expect(validateNoteSegmentName('   ')).not.toBeNull();
     expect(validateNoteSegmentName('.')).not.toBeNull();
@@ -84,6 +84,21 @@ describe('notes path utils', () => {
     expect(validateNoteSegmentName('bad"name')).not.toBeNull();
     expect(validateNoteSegmentName('bad<name>')).not.toBeNull();
     expect(validateNoteSegmentName('bad|name')).not.toBeNull();
+    expect(validateNoteSegmentName('bad\x7fname')).not.toBeNull();
+    expect(validateNoteSegmentName('test.')).not.toBeNull();
+    expect(validateNoteSegmentName('test ')).not.toBeNull();
+    expect(validateNoteSegmentName('test. ')).not.toBeNull();
+    expect(validateNoteSegmentName('CON')).not.toBeNull();
+    expect(validateNoteSegmentName('con.md')).not.toBeNull();
+    expect(validateNoteSegmentName('PRN')).not.toBeNull();
+    expect(validateNoteSegmentName('AUX')).not.toBeNull();
+    expect(validateNoteSegmentName('NUL.md')).not.toBeNull();
+    expect(validateNoteSegmentName('COM1')).not.toBeNull();
+    expect(validateNoteSegmentName('com9.md')).not.toBeNull();
+    expect(validateNoteSegmentName('LPT1')).not.toBeNull();
+    expect(validateNoteSegmentName('lpt9.md')).not.toBeNull();
+    expect(validateNoteSegmentName('com0')).toBeNull();
+    expect(validateNoteSegmentName('console')).toBeNull();
     expect(validateNoteSegmentName('合法笔记.md')).toBeNull();
     expect(validateNoteSegmentName('日常文件夹')).toBeNull();
   });

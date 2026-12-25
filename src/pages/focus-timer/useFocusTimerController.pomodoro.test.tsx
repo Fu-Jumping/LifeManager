@@ -132,9 +132,9 @@ describe('focus timer controller - pomodoro wiring', () => {
   it('T08-06: exits completed state and syncs idle preview immediately when defaultDurationMinutes changes', () => {
     window.localStorage.setItem('focusTimerLastMode', 'pomodoro');
     const focusSessionSetIdlePreview = vi.fn(async () => focusSessionFallbackSnapshot);
-    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+    window.electronAPI = {
       focusSessionSetIdlePreview,
-    };
+    } as unknown as Window['electronAPI'];
 
     bridgeSnapshot = {
       ...focusSessionFallbackSnapshot,
@@ -203,9 +203,9 @@ describe('focus timer controller - pomodoro wiring', () => {
   it('T08-06: does not dismiss completed overlay on initial settings hydration matching completed duration', () => {
     window.localStorage.setItem('focusTimerLastMode', 'pomodoro');
     const focusSessionSetIdlePreview = vi.fn(async () => focusSessionFallbackSnapshot);
-    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+    window.electronAPI = {
       focusSessionSetIdlePreview,
-    };
+    } as unknown as Window['electronAPI'];
 
     bridgeSnapshot = {
       ...focusSessionFallbackSnapshot,

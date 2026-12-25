@@ -15,7 +15,6 @@ import {
   getSemesterWeek,
   getWeekRange,
   isOvernightTimeRange,
-  parseTimeToMinutes,
   resolveActiveCourseSessionsForWeek,
   resolveEffectiveTimeRange,
   taskMatchesDate,
@@ -34,7 +33,6 @@ dayjs.extend(isoWeek);
 const HOUR_HEIGHT = 52;
 const MIN_BLOCK_HEIGHT_PX = 20;
 const MIN_VISUAL_DURATION_MIN = Math.ceil((MIN_BLOCK_HEIGHT_PX / HOUR_HEIGHT) * 60);
-const GUTTER_WIDTH = 56;
 const SNAP_MINUTES = 15;
 const END_OF_DAY_MINUTES = (24 * 60) - 1;
 const PROTOTYPE_START_HOUR = 8;
@@ -54,8 +52,6 @@ type QuickComposer = {
   startMin?: number;
   endMin?: number;
 };
-
-type LayeredTask = Task & { layerKey: CalendarLayerKey };
 
 interface WeekViewProps {
   date: dayjs.Dayjs;
@@ -110,7 +106,6 @@ type BlockItem = {
   sessionDate?: string;
 };
 
-const parseMinutes = parseTimeToMinutes;
 const formatMinutes = formatMinutesToHHMM;
 const formatEdgeMinutes = (value: number): string => (value === 24 * 60 ? '24:00' : formatMinutes(value));
 
@@ -909,47 +904,56 @@ const WeekView: React.FC<WeekViewProps> = ({
                   }
                 }}
               >
-                {visibleTasks.map((task) => (
-                  <button
-                    key={task.id}
-                    type="button"
-                    draggable
-                    className={`cal-allpill${task.status === 'completed' ? ' is-completed' : ''}`}
-                    style={{ '--ev-color': sceneColor(task) } as React.CSSProperties}
-                    title={task.title}
-                    onClick={() => onTaskClick(task)}
-                    onDoubleClick={() => onTaskEdit?.(task)}
-                    onDragStart={(event) => {
-                      const duration = clamp(
-                        snapMinutes(
-                          typeof task.estimatedTime === 'number' && task.estimatedTime > 0
-                            ? task.estimatedTime
-                            : DEFAULT_CALENDAR_TASK_MINUTES,
-                        ),
-                        15,
-                        (24 * 60) - 15,
-                      );
-                      const dragPayload = {
-                        taskId: task.id,
-                        duration,
-                        title: task.title,
-                      };
-                      setActiveTaskDragPayload(dragPayload);
-                      event.dataTransfer.effectAllowed = 'move';
-                      event.dataTransfer.setData(TASK_DRAG_MIME, JSON.stringify(dragPayload));
-                      event.dataTransfer.setData('text/plain', task.id);
-                      event.currentTarget.classList.add('is-dragging-ev');
-                      document.body.classList.add('is-cal-dragging');
-                    }}
-                    onDragEnd={(event) => {
-                      clearActiveTaskDragPayload();
-                      event.currentTarget.classList.remove('is-dragging-ev');
-                      document.body.classList.remove('is-cal-dragging');
-                    }}
-                  >
-                    <span>{task.title}</span>
-                  </button>
-                ))}
+                {visibleTasks.map((task) => {
+                  const isAllDaySelected = Boolean(
+                    selected && selected.type === 'task' && selected.id === task.id,
+                  );
+                  return (
+                    <button
+                      key={task.id}
+                      type="button"
+                      draggable
+                      className={[
+                        'cal-allpill',
+                        task.status === 'completed' ? 'is-completed' : '',
+                        isAllDaySelected ? 'is-selected' : '',
+                      ].filter(Boolean).join(' ')}
+                      style={{ '--ev-color': sceneColor(task) } as React.CSSProperties}
+                      title={task.title}
+                      onClick={() => onTaskClick(task)}
+                      onDoubleClick={() => onTaskEdit?.(task)}
+                      onDragStart={(event) => {
+                        const duration = clamp(
+                          snapMinutes(
+                            typeof task.estimatedTime === 'number' && task.estimatedTime > 0
+                              ? task.estimatedTime
+                              : DEFAULT_CALENDAR_TASK_MINUTES,
+                          ),
+                          15,
+                          (24 * 60) - 15,
+                        );
+                        const dragPayload = {
+                          taskId: task.id,
+                          duration,
+                          title: task.title,
+                        };
+                        setActiveTaskDragPayload(dragPayload);
+                        event.dataTransfer.effectAllowed = 'move';
+                        event.dataTransfer.setData(TASK_DRAG_MIME, JSON.stringify(dragPayload));
+                        event.dataTransfer.setData('text/plain', task.id);
+                        event.currentTarget.classList.add('is-dragging-ev');
+                        document.body.classList.add('is-cal-dragging');
+                      }}
+                      onDragEnd={(event) => {
+                        clearActiveTaskDragPayload();
+                        event.currentTarget.classList.remove('is-dragging-ev');
+                        document.body.classList.remove('is-cal-dragging');
+                      }}
+                    >
+                      <span>{task.title}</span>
+                    </button>
+                  );
+                })}
                 {tasks.length > 2 ? (
                   <button
                     type="button"
@@ -1283,7 +1287,7 @@ const WeekView: React.FC<WeekViewProps> = ({
                       className="cal-composer"
                       style={{
                         top: composerTop,
-                        height: composerHeight,
+                        minHeight: composerHeight,
                       }}
                     >
                       <input
@@ -1309,7 +1313,7 @@ const WeekView: React.FC<WeekViewProps> = ({
                         }}
                       />
                       <span className="cal-composer__hint">
-                        {formatCalendarTime(formatMinutes(composer.startMin ?? 0), timeFormat)} – {formatCalendarTime(formatMinutes(composer.endMin ?? 0), timeFormat)} · 回车添加 · Esc 取消
+                        {formatCalendarTime(formatMinutes(composer.startMin ?? 0), timeFormat)}–{formatCalendarTime(formatMinutes(composer.endMin ?? 0), timeFormat)} · 回车保存 · Esc 取消
                       </span>
                     </div>
                   );

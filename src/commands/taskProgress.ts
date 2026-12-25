@@ -1,7 +1,7 @@
 import dayjs from 'dayjs';
 import { v4 as uuidv4 } from 'uuid';
 import type { ProgressRecord, ProgressUnitType, Task } from '../types';
-import type { AppRepository } from '../repositories/appRepository';
+import { appRepository, type AppRepository } from '../repositories/appRepository';
 import { progressRepository, type ProgressRepository } from '../repositories/progressRepository';
 import { taskRepository, type TaskRepository } from '../repositories/taskRepository';
 import {
@@ -213,7 +213,6 @@ export const createTaskProgressCommands = (
     if (deps.taskRepo || deps.progressRepo) {
       return 0;
     }
-    const { appRepository } = await import('../repositories/appRepository');
     const snapshot = await appRepository.readSnapshot().catch(() => undefined);
     return normalizeDayStartHour(snapshot?.settings?.schedule?.dayStartHour);
   };

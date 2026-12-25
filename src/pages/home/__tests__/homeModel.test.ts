@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import dayjs from 'dayjs';
 
 import { buildHomeV1FixtureDb } from '../../../test/homeV1Fixture';
@@ -219,7 +219,7 @@ describe('homeModel', () => {
         isDailyPlan: false,
         dateMode: 'progress',
         planDate: tomorrowStr,
-        progressConfig: { type: 'count', total: 10, current: 1, unit: '章' },
+        progressConfig: { type: 'count', total: 10, currentCount: 1, unit: '章' },
         timeSpent: 0,
         createdAt: '2026-03-18T00:00:00.000Z',
         updatedAt: '2026-03-18T00:00:00.000Z',
@@ -257,6 +257,7 @@ describe('homeModel', () => {
         time: '01:00',
         type: 'snack',
         name: '夜宵',
+        tags: [],
         createdAt: '2026-04-11T01:00:00',
         updatedAt: '2026-04-11T01:00:00',
       },
@@ -266,6 +267,7 @@ describe('homeModel', () => {
         time: '09:00',
         type: 'breakfast',
         name: '早餐',
+        tags: [],
         createdAt: '2026-04-10T09:00:00',
         updatedAt: '2026-04-10T09:00:00',
       },

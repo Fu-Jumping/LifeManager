@@ -212,7 +212,10 @@ const buildHanziRunClause = (run: string): { clause: string; isCompoundOr: boole
   };
 };
 
-const buildChunkClause = (chunk: string): { clause: string; isCompoundOr: boolean } | null => {
+const buildChunkClause = (
+  chunk: string,
+  termOperator: FtsTermOperator,
+): { clause: string; isCompoundOr: boolean } | null => {
   if (!chunk || FTS5_BOOLEAN_OPERATOR_REGEX.test(chunk)) {
     return null;
   }
@@ -251,31 +254,43 @@ const buildChunkClause = (chunk: string): { clause: string; isCompoundOr: boolea
   if (subClauses.length === 1) {
     return subClauses[0]!;
   }
+  const joiner = termOperator === 'AND' ? ' AND ' : ' OR ';
   return {
     clause: subClauses
-      .map((item) => (item.isCompoundOr ? `(${item.clause})` : item.clause))
-      .join(' AND '),
-    isCompoundOr: false,
+      .map((item) => (termOperator === 'AND' && item.isCompoundOr ? `(${item.clause})` : item.clause))
+      .join(joiner),
+    isCompoundOr: termOperator === 'OR',
   };
 };
 
+export type FtsTermOperator = 'AND' | 'OR';
+
+export interface BuildFtsMatchQueryOptions {
+  termOperator?: FtsTermOperator;
+}
+
 /**
  * 将用户输入安全转换为 SQLite FTS5 `MATCH` 表达式；
- * 对空格分隔的多个核心词组使用组间 `AND` 约束（连续汉字词组内部保留滑窗 `OR` 召回），
- * 并保留充足词元预算避免核心查询词被低阈值静默截断；空查询、纯标点或纯 FTS5 运算符返回 `null`。
+ * 默认使用组间 `OR` 供自然语言整句召回并由 BM25 排序；显式搜索可传入 `{ termOperator: 'AND' }`
+ * 对空格分隔词组启用组间 `AND` 约束（连续汉字词组内部保留滑窗 `OR` 召回）；
+ * 空查询、纯标点或纯 FTS5 运算符返回 `null`。
  */
-export const buildFtsMatchQuery = (rawQuery: string): string | null => {
+export const buildFtsMatchQuery = (
+  rawQuery: string,
+  options?: BuildFtsMatchQueryOptions,
+): string | null => {
   if (typeof rawQuery !== 'string') return null;
 
   const sanitized = stripReservedFromRaw(rawQuery);
   if (sanitized.trim().length === 0) return null;
 
+  const termOperator: FtsTermOperator = options?.termOperator === 'AND' ? 'AND' : 'OR';
   const groupClauses: Array<{ clause: string; isCompoundOr: boolean }> = [];
   const seenGroups = new Set<string>();
 
   for (const chunk of sanitized.split(/\s+/)) {
     if (groupClauses.length >= MAX_QUERY_TERMS) break;
-    const parsed = buildChunkClause(chunk);
+    const parsed = buildChunkClause(chunk, termOperator);
     if (!parsed || seenGroups.has(parsed.clause)) continue;
     seenGroups.add(parsed.clause);
     groupClauses.push(parsed);
@@ -300,7 +315,8 @@ export const buildFtsMatchQuery = (rawQuery: string): string | null => {
     return groupClauses[0]!.clause;
   }
 
+  const joiner = termOperator === 'AND' ? ' AND ' : ' OR ';
   return groupClauses
-    .map((item) => (item.isCompoundOr ? `(${item.clause})` : item.clause))
-    .join(' AND ');
+    .map((item) => (termOperator === 'AND' && item.isCompoundOr ? `(${item.clause})` : item.clause))
+    .join(joiner);
 };

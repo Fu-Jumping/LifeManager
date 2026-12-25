@@ -100,6 +100,9 @@ const SemesterConfigModal: React.FC<SemesterConfigModalProps> = ({
     });
   };
 
+  const fillFormForSemesterRef = useRef(fillFormForSemester);
+  fillFormForSemesterRef.current = fillFormForSemester;
+
   useEffect(() => {
     const nextActive = resolveActiveSemesters(semesters, currentSemester);
     setLocalSemesters(nextActive);
@@ -119,7 +122,7 @@ const SemesterConfigModal: React.FC<SemesterConfigModalProps> = ({
         ?? (currentSemester && nextActive.find((item) => item.id === currentSemester.id))
         ?? nextActive.find((item) => item.isCurrent)
         ?? nextActive[0];
-      fillFormForSemester(initialTarget);
+      fillFormForSemesterRef.current(initialTarget);
     }
   }, [visible, semesters, currentSemester, viewedSemester, startOfWeek, dayStartHour]);
 

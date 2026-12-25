@@ -29,7 +29,7 @@ const capture = async (page, name) => {
   report.screenshots.push(filePath);
 };
 
-pageLoop: {
+{
   const app = await electron.launch({
     args: [path.resolve('.')],
     env: { ...process.env, LM_USER_DATA_DIR: userDataDir, LM_JOURNAL_ROOT: journalRoot, NODE_ENV: 'production' },

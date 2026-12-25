@@ -180,9 +180,124 @@ const MULTI_LINE_MATH_OPEN_PATTERN = /^\s*\$\$(?!.*\$\$)/;
 const MULTI_LINE_MATH_CLOSE_PATTERN = /\$\$\s*$/;
 
 const DETAILS_OPEN_PATTERN = /^\s*<details(\s[^>]*)?>/i;
-const DETAILS_CLOSE_LINE_PATTERN = /<\/details>\s*$/i;
-const DETAILS_EXTRACT_PATTERN = /^\s*<details([^>]*)>([\s\S]*)<\/details>\s*$/i;
-const SUMMARY_EXTRACT_PATTERN = /<summary(?:\s[^>]*)?>([\s\S]*?)<\/summary>/i;
+const DETAILS_OPEN_TAG_AT_START = /^<details(?:\s[^>]*)?>/i;
+const DETAILS_CLOSE_TAG_AT_START = /^<\/details\s*>/i;
+const DETAILS_EXTRACT_PATTERN = /^\s*<details((?:\s[^>]*)?)>([\s\S]*)<\/details>\s*$/i;
+const SUMMARY_EXTRACT_PATTERN = /^\s*<summary(?:\s[^>]*)?>([\s\S]*?)<\/summary>/i;
+
+interface DetailsLineScanResult {
+  depth: number;
+  closedAtEnd: boolean;
+  sawCloseTag: boolean;
+}
+
+/**
+ * 逐字符扫描单行内的 `<details>` / `</details>` 开闭标签深度，
+ * 跳过行内反引号代码片段（如 `` `<details>` ``），防止代码字面量干扰层级配对。
+ */
+const scanDetailsTagsOnLine = (
+  line: string,
+  initialDepth: number,
+): DetailsLineScanResult => {
+  let depth = initialDepth;
+  let sawCloseTag = false;
+  let i = 0;
+
+  while (i < line.length) {
+    const ch = line[i];
+    if (ch === '`') {
+      let tickCount = 1;
+      while (i + tickCount < line.length && line[i + tickCount] === '`') {
+        tickCount += 1;
+      }
+      const fenceToken = '`'.repeat(tickCount);
+      const closeTickIdx = line.indexOf(fenceToken, i + tickCount);
+      if (closeTickIdx !== -1) {
+        i = closeTickIdx + tickCount;
+        continue;
+      }
+      i += tickCount;
+      continue;
+    }
+
+    if (ch === '<') {
+      const rest = line.slice(i);
+      const openMatch = rest.match(DETAILS_OPEN_TAG_AT_START);
+      if (openMatch) {
+        depth += 1;
+        i += openMatch[0].length;
+        continue;
+      }
+      const closeMatch = rest.match(DETAILS_CLOSE_TAG_AT_START);
+      if (closeMatch) {
+        sawCloseTag = true;
+        depth -= 1;
+        i += closeMatch[0].length;
+        if (depth <= 0) {
+          const closedAtEnd = depth === 0 && line.slice(i).trim() === '';
+          return {
+            depth,
+            closedAtEnd,
+            sawCloseTag,
+          };
+        }
+        continue;
+      }
+    }
+
+    i += 1;
+  }
+
+  return {
+    depth,
+    closedAtEnd: false,
+    sawCloseTag,
+  };
+};
+
+/**
+ * 从 `startIndex`（已匹配 `DETAILS_OPEN_PATTERN`）向下计数 `<details>`/`</details>` 嵌套深度，
+ * 忽略围栏代码块与行内代码中的字面量标签；返回完整闭合行下标，未闭合或尾随非空白返回 `-1`。
+ */
+const findDetailsBlockEnd = (
+  lines: string[],
+  startIndex: number,
+): { endIndex: number; sawCloseTag: boolean } => {
+  let depth = 0;
+  let sawCloseTag = false;
+  let activeFenceLength = 0;
+
+  for (let idx = startIndex; idx < lines.length; idx += 1) {
+    const currentLine = lines[idx];
+    if (idx > startIndex) {
+      if (activeFenceLength > 0) {
+        if (isFenceCloseLine(currentLine, activeFenceLength)) {
+          activeFenceLength = 0;
+        }
+        continue;
+      }
+      const fenceOpenLength = getFenceOpenLength(currentLine);
+      if (fenceOpenLength > 0) {
+        activeFenceLength = fenceOpenLength;
+        continue;
+      }
+    }
+
+    const scan = scanDetailsTagsOnLine(currentLine, depth);
+    depth = scan.depth;
+    if (scan.sawCloseTag) {
+      sawCloseTag = true;
+    }
+    if (scan.closedAtEnd) {
+      return { endIndex: idx, sawCloseTag };
+    }
+    if (depth <= 0) {
+      return { endIndex: -1, sawCloseTag };
+    }
+  }
+
+  return { endIndex: -1, sawCloseTag };
+};
 
 const TABLE_SEPARATOR_CELL_PATTERN = /^:?-{1,}:?$/;
 
@@ -622,6 +737,7 @@ const splitLinesIntoChunkArrays = (lines: string[], depth = 0): string[][] => {
   const chunkLinesList: string[][] = [];
   let pendingEmptyLines: string[] = [];
   let cursor = 0;
+  let noMoreDetailsClose = false;
 
   while (cursor < lines.length) {
     const line = lines[cursor];
@@ -634,6 +750,17 @@ const splitLinesIntoChunkArrays = (lines: string[], depth = 0): string[][] => {
 
     let currentChunkLines: string[];
     const fenceOpenLength = getFenceOpenLength(line);
+    const detailsScan =
+      fenceOpenLength === 0
+      && !noMoreDetailsClose
+      && depth < MAX_NESTED_BLOCK_DEPTH
+      && DETAILS_OPEN_PATTERN.test(line)
+        ? findDetailsBlockEnd(lines, cursor)
+        : null;
+    if (detailsScan && !detailsScan.sawCloseTag) {
+      noMoreDetailsClose = true;
+    }
+
     if (fenceOpenLength > 0) {
       currentChunkLines = pendingEmptyLines;
       pendingEmptyLines = [];
@@ -660,21 +787,13 @@ const splitLinesIntoChunkArrays = (lines: string[], depth = 0): string[][] => {
           break;
         }
       }
-    } else if (depth < MAX_NESTED_BLOCK_DEPTH && DETAILS_OPEN_PATTERN.test(line)) {
+    } else if (detailsScan && detailsScan.endIndex !== -1) {
       currentChunkLines = pendingEmptyLines;
       pendingEmptyLines = [];
-      currentChunkLines.push(line);
-      cursor += 1;
-      if (!DETAILS_CLOSE_LINE_PATTERN.test(line)) {
-        while (cursor < lines.length) {
-          const detailLine = lines[cursor];
-          currentChunkLines.push(detailLine);
-          cursor += 1;
-          if (DETAILS_CLOSE_LINE_PATTERN.test(detailLine)) {
-            break;
-          }
-        }
+      for (let i = cursor; i <= detailsScan.endIndex; i += 1) {
+        currentChunkLines.push(lines[i]);
       }
+      cursor = detailsScan.endIndex + 1;
     } else {
       const previousChunk = chunkLinesList[chunkLinesList.length - 1];
       if (previousChunk) {
@@ -720,6 +839,8 @@ const splitLinesIntoChunkArrays = (lines: string[], depth = 0): string[][] => {
             cursor += 1;
           }
         } else {
+          currentChunkLines.push(lines[cursor]);
+          cursor += 1;
           while (
             cursor < lines.length
             && !isBlockBoundary(lines, cursor, depth)
@@ -981,55 +1102,46 @@ const parseChatChunkUncached = (
     }
 
     if (depth < MAX_NESTED_BLOCK_DEPTH && DETAILS_OPEN_PATTERN.test(line)) {
-      const detailLines: string[] = [line];
-      cursor += 1;
-      let closed = DETAILS_CLOSE_LINE_PATTERN.test(line);
-      if (!closed) {
-        while (cursor < lines.length) {
-          const nextLine = lines[cursor];
-          detailLines.push(nextLine);
-          cursor += 1;
-          if (DETAILS_CLOSE_LINE_PATTERN.test(nextLine)) {
-            closed = true;
-            break;
-          }
+      const detailsScan = findDetailsBlockEnd(lines, cursor);
+      if (detailsScan.endIndex !== -1) {
+        const detailLines = lines.slice(cursor, detailsScan.endIndex + 1);
+        cursor = detailsScan.endIndex + 1;
+        const rawDetailBlock = detailLines.join('\n');
+        const extracted = rawDetailBlock.match(DETAILS_EXTRACT_PATTERN);
+        if (!extracted) {
+          return (
+            <p key="md-c" className="aiwb-msg__text aiwb-md__p">
+              {parseParagraphLines(detailLines, 'md-c')}
+            </p>
+          );
         }
-      }
-      const rawDetailBlock = detailLines.join('\n');
-      const extracted = closed ? rawDetailBlock.match(DETAILS_EXTRACT_PATTERN) : null;
-      if (!extracted) {
+
+        const openAttrs = extracted[1] ?? '';
+        const isOpen = /\bopen\b/i.test(openAttrs);
+        const innerRaw = extracted[2] ?? '';
+        const summaryMatch = innerRaw.match(SUMMARY_EXTRACT_PATTERN);
+        const summaryText = (summaryMatch?.[1] ?? '详细信息').trim() || '详细信息';
+        const bodyRaw = stripBlankOuterLines(
+          summaryMatch ? innerRaw.replace(summaryMatch[0], '') : innerRaw,
+        );
+
         return (
-          <p key="md-c" className="aiwb-msg__text aiwb-md__p">
-            {parseParagraphLines(detailLines, 'md-c')}
-          </p>
+          <details
+            key="md-c"
+            className="aiwb-md__details"
+            open={isOpen || undefined}
+          >
+            <summary className="aiwb-md__summary">
+              {parseInlineTokens(summaryText, 'md-c-sum')}
+            </summary>
+            {bodyRaw ? (
+              <div className="aiwb-md__details-body">
+                {parseInnerMarkdownBlocks(bodyRaw, 'md-c-body', depth + 1)}
+              </div>
+            ) : null}
+          </details>
         );
       }
-
-      const openAttrs = extracted[1] ?? '';
-      const isOpen = /\bopen\b/i.test(openAttrs);
-      const innerRaw = extracted[2] ?? '';
-      const summaryMatch = innerRaw.match(SUMMARY_EXTRACT_PATTERN);
-      const summaryText = (summaryMatch?.[1] ?? '详细信息').trim() || '详细信息';
-      const bodyRaw = stripBlankOuterLines(
-        summaryMatch ? innerRaw.replace(summaryMatch[0], '') : innerRaw,
-      );
-
-      return (
-        <details
-          key="md-c"
-          className="aiwb-md__details"
-          open={isOpen || undefined}
-        >
-          <summary className="aiwb-md__summary">
-            {parseInlineTokens(summaryText, 'md-c-sum')}
-          </summary>
-          {bodyRaw ? (
-            <div className="aiwb-md__details-body">
-              {parseInnerMarkdownBlocks(bodyRaw, 'md-c-body', depth + 1)}
-            </div>
-          ) : null}
-        </details>
-      );
     }
 
     const heading = line.match(HEADING_PATTERN);
@@ -1148,18 +1260,17 @@ const parseChatChunkUncached = (
       return renderListNode(tree, 'md-c', false);
     }
 
-    const paragraphLines: string[] = [];
+    const paragraphLines: string[] = [lines[cursor]];
+    cursor += 1;
     while (cursor < lines.length && !isBlockBoundary(lines, cursor, depth)) {
       paragraphLines.push(lines[cursor]);
       cursor += 1;
     }
-    if (paragraphLines.length > 0) {
-      return (
-        <p key="md-c" className="aiwb-msg__text aiwb-md__p">
-          {parseParagraphLines(paragraphLines, 'md-c')}
-        </p>
-      );
-    }
+    return (
+      <p key="md-c" className="aiwb-msg__text aiwb-md__p">
+        {parseParagraphLines(paragraphLines, 'md-c')}
+      </p>
+    );
   }
   return null;
 };

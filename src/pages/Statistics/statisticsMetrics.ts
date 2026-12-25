@@ -28,6 +28,7 @@ import { isHabitDueOnDate } from '../../utils/habitSchedule';
 import {
   computeCircularMeanMinutes,
   computeCircularStdDevMinutes,
+  diffCalendarDaysUtc,
   isValidCalendarDate,
   normalizeDayStartHour,
   parseHourMinute,
@@ -96,10 +97,18 @@ export type ProgressRecentRecord = {
   deltaText: string;
 };
 
+export type HabitMatrixCellStatus = 'done' | 'missed' | 'not_due';
+
+export type HabitMatrixCell = {
+  date: string;
+  status: HabitMatrixCellStatus;
+};
+
 export type HabitMatrixRow = {
   id: string;
   name: string;
   week: boolean[];
+  cells: HabitMatrixCell[];
 };
 
 export type TaskOverdueItem = {
@@ -205,6 +214,18 @@ const formatDuration = (minutes: number): string => {
   if (hours <= 0) return `${rest}m`;
   if (rest <= 0) return `${hours}h`;
   return `${hours}h ${rest}m`;
+};
+
+const normalizeTaskEffectiveDates = (task: Task): { startDate: string; endDate: string } => {
+  const rawStart = task.startDate || task.planDate || '';
+  const rawEnd = task.endDate || '';
+  if (rawStart && rawEnd) {
+    return rawStart <= rawEnd
+      ? { startDate: rawStart, endDate: rawEnd }
+      : { startDate: rawEnd, endDate: rawStart };
+  }
+  const single = rawStart || rawEnd;
+  return { startDate: single, endDate: single };
 };
 
 const inRange = (date: string, startStr: string, endStr: string): boolean => date >= startStr && date <= endStr;
@@ -1033,24 +1054,24 @@ export const buildStatisticsViewModel = ({
   const taskTypeCounts = new Map<string, number>();
   const overdueItems: TaskOverdueItem[] = [];
   rangeTaskViews.forEach((task) => {
-    const taskDate = task.startDate || task.planDate || '';
+    const normalizedDates = normalizeTaskEffectiveDates(task);
+    const taskDate = normalizedDates.startDate;
     if (!taskDate) return;
     if (task.status === 'completed') {
       let bucketDate = taskDate;
       if (bucketDate < startStr || bucketDate > endStr) {
-        if (task.endDate && task.endDate >= startStr && task.endDate <= endStr) {
-          bucketDate = task.endDate;
+        if (normalizedDates.endDate && normalizedDates.endDate >= startStr && normalizedDates.endDate <= endStr) {
+          bucketDate = normalizedDates.endDate;
         } else {
           bucketDate = bucketDate < startStr ? startStr : endStr;
         }
       }
       taskCompletedByDate.set(bucketDate, (taskCompletedByDate.get(bucketDate) ?? 0) + 1);
     } else {
-      const overdueAnchor = ((task.dateMode === 'range' || Boolean(task.endDate)) && task.endDate)
-        ? task.endDate
-        : taskDate;
+      const overdueAnchor = normalizedDates.endDate || taskDate;
       if (overdueAnchor < todayStr) {
-        const overdueDays = Math.max(1, todayRef.diff(dayjs(overdueAnchor).startOf('day'), 'day'));
+        const diffDays = diffCalendarDaysUtc(overdueAnchor, todayStr);
+        const overdueDays = Math.max(1, diffDays ?? todayRef.diff(dayjs(overdueAnchor).startOf('day'), 'day'));
         overdueItems.push({ title: task.title, meta: `已逾期 ${overdueDays} 天` });
       }
     }
@@ -1071,13 +1092,15 @@ export const buildStatisticsViewModel = ({
   const upcomingItems: TaskOverdueItem[] = rangeTaskViews
     .filter((task) => {
       if (task.status === 'completed') return false;
-      const overdueAnchor = ((task.dateMode === 'range' || Boolean(task.endDate)) && task.endDate)
-        ? task.endDate
-        : (task.startDate || task.planDate || '');
-      return overdueAnchor >= todayStr;
+      const normalizedDates = normalizeTaskEffectiveDates(task);
+      const overdueAnchor = normalizedDates.endDate || normalizedDates.startDate;
+      return Boolean(overdueAnchor) && overdueAnchor >= todayStr;
     })
     .slice(0, 3)
-    .map((task) => ({ title: task.title, meta: task.startDate || task.planDate || '未排期' }));
+    .map((task) => ({
+      title: task.title,
+      meta: normalizeTaskEffectiveDates(task).startDate || '未排期',
+    }));
   const taskOverdueItems = [...overdueItems.slice(0, 3), ...upcomingItems].slice(0, 4);
 
   // ---- 项目推进 ----
@@ -1136,11 +1159,22 @@ export const buildStatisticsViewModel = ({
     .sort((a, b) => b.percent - a.percent);
   const matrixDates = Array.from({ length: 7 }, (_, index) =>
     todayRef.subtract(6 - index, 'day').format('YYYY-MM-DD'));
-  const habitMatrix: HabitMatrixRow[] = activeHabits.slice(0, 8).map((habit) => ({
-    id: habit.id,
-    name: habit.title,
-    week: matrixDates.map((date) => Boolean(activeHabitRecordMap.get(`${habit.id}\u0000${date}`)?.completed)),
-  }));
+  const habitMatrix: HabitMatrixRow[] = activeHabits.slice(0, 8).map((habit) => {
+    const cells: HabitMatrixCell[] = matrixDates.map((date) => {
+      const done = Boolean(activeHabitRecordMap.get(`${habit.id}\u0000${date}`)?.completed);
+      if (done) {
+        return { date, status: 'done' };
+      }
+      const due = isHabitDueOnDate(habit, date, dayStartHour);
+      return { date, status: due ? 'missed' : 'not_due' };
+    });
+    return {
+      id: habit.id,
+      name: habit.title,
+      week: cells.map((cell) => cell.status === 'done'),
+      cells,
+    };
+  });
 
   // ---- 睡眠 ----
   const sleepMinutesByDate = new Map<string, { totalMinutes: number; count: number }>();

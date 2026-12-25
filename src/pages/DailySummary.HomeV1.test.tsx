@@ -6,13 +6,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import dayjs from 'dayjs';
 
 import DailySummary from './DailySummary';
-import { DB_UPDATED_EVENT, getDB } from '../services/db';
+import { DB_UPDATED_EVENT } from '../services/db';
 import { buildHomeV1FixtureDb } from '../test/homeV1Fixture';
 
 const upsertEntryMock = vi.fn();
 const updateDbMock = vi.fn();
 const getDbMock = vi.fn();
-const setTaskCompletedMock = vi.fn(async () => ({ changed: true }));
+const setTaskCompletedMock = vi.fn<(...args: unknown[]) => Promise<{ changed: boolean }>>(async () => ({ changed: true }));
 const capturedTomorrowModalProps: Array<Record<string, unknown>> = [];
 const RealDate = Date;
 let currentDb = buildHomeV1FixtureDb();
@@ -84,7 +84,7 @@ const yesterday = () => dayjs().subtract(1, 'day').format('YYYY-MM-DD');
 
 const renderHome = () => render(
   <AntdApp>
-    <DailySummary layout="home" />
+    <DailySummary />
   </AntdApp>,
 );
 
@@ -113,11 +113,14 @@ describe('DailySummary home v1 layout', () => {
 
     const fixed = new RealDate(2026, 2, 18, 12, 0, 0);
     class MockDate extends RealDate {
-      constructor(...args: ConstructorParameters<typeof Date>) {
+      constructor(...args: unknown[]) {
         if (args.length === 0) {
-          return fixed;
+          super(fixed.getTime());
+        } else if (args.length === 1) {
+          super(args[0] as string | number | Date);
+        } else {
+          super(...(args as [number, number, number?, number?, number?, number?, number?]));
         }
-        return new RealDate(...args);
       }
 
       static now() {
@@ -391,9 +394,14 @@ describe('DailySummary home v1 layout', () => {
   it('passes logical tomorrow targetDate to TomorrowPlanningModal during pre-dawn dayStartHour window', async () => {
     const preDawn = new RealDate(2026, 2, 18, 2, 0, 0);
     class PreDawnDate extends RealDate {
-      constructor(...args: ConstructorParameters<typeof Date>) {
-        if (args.length === 0) return preDawn;
-        return new RealDate(...args);
+      constructor(...args: unknown[]) {
+        if (args.length === 0) {
+          super(preDawn.getTime());
+        } else if (args.length === 1) {
+          super(args[0] as string | number | Date);
+        } else {
+          super(...(args as [number, number, number?, number?, number?, number?, number?]));
+        }
       }
       static now() {
         return preDawn.getTime();
@@ -559,7 +567,7 @@ describe('DailySummary home v1 layout', () => {
     };
 
     const dbUpdateSpy = vi.fn(async (key: string, value: unknown) => {
-      (currentDb as Record<string, unknown>)[key] = value;
+      (currentDb as unknown as Record<string, unknown>)[key] = value;
       return currentDb;
     });
     (window as unknown as { electronAPI?: unknown }).electronAPI = {
@@ -580,9 +588,14 @@ describe('DailySummary home v1 layout', () => {
   it('NOTES-10: flushes pending journal before dayStartHour rollover and pins opened date inside HomeJournalModal', async () => {
     let currentTime = new RealDate(2026, 2, 18, 3, 59, 30);
     class MutableClockDate extends RealDate {
-      constructor(...args: ConstructorParameters<typeof Date>) {
-        if (args.length === 0) return new RealDate(currentTime.getTime());
-        return new RealDate(...args);
+      constructor(...args: unknown[]) {
+        if (args.length === 0) {
+          super(currentTime.getTime());
+        } else if (args.length === 1) {
+          super(args[0] as string | number | Date);
+        } else {
+          super(...(args as [number, number, number?, number?, number?, number?, number?]));
+        }
       }
       static now() {
         return currentTime.getTime();

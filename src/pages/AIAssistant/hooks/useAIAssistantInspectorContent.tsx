@@ -152,7 +152,12 @@ export function useAIAssistantInspectorContent({
   const inspectorCitationsKey = nextInspectorCitations
     .map((citation) => getObjectIdentityId(citation))
     .join(',');
-  const inspectorCitations = useMemo(() => nextInspectorCitations, [inspectorCitationsKey]);
+  const nextInspectorCitationsRef = useRef(nextInspectorCitations);
+  nextInspectorCitationsRef.current = nextInspectorCitations;
+  const inspectorCitations = useMemo(() => {
+    void inspectorCitationsKey;
+    return nextInspectorCitationsRef.current;
+  }, [inspectorCitationsKey]);
 
   const evidenceInspectorContent = useMemo(() => (
     <Card title="本地检索">

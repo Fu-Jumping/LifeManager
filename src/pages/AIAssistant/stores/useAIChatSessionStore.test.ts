@@ -364,7 +364,7 @@ describe('useAIChatSessionStore (Stage 3 Store 1)', () => {
   });
 
   it('saves and restores drafts across entryContext changes and session switches without wiping (T14-02)', async () => {
-    const taskTopicKey = 'source:task-manager|activeView:|activeDate:2026-12-25';
+    const taskTopicKey = 'source:task-manager|activeView:table|activeDate:2026-12-25';
     const sessionA = makeSession({ id: 'sess-draft-a', title: '会话A', topicKey: taskTopicKey });
     const sessionB = makeSession({ id: 'sess-draft-b', title: '会话B', topicKey: taskTopicKey });
     vi.spyOn(aiChatRepository, 'readActiveSessions').mockResolvedValue([sessionA, sessionB]);
@@ -372,11 +372,18 @@ describe('useAIChatSessionStore (Stage 3 Store 1)', () => {
     vi.spyOn(aiChatRepository, 'readExecutions').mockResolvedValue([]);
     vi.spyOn(aiChatRepository, 'readAllExecutions').mockResolvedValue([]);
 
-    let currentEntry: AIAssistantEntryContext | null = {
+    let currentEntry = {
       source: 'task-manager',
+      currentPage: 'task-manager',
+      sourceLabel: '任务管理',
+      description: '从任务管理进入',
       activeDate: '2026-12-25',
+      sourceState: {
+        activeView: 'table',
+        activeDate: '2026-12-25',
+      },
       requestId: 'req-tasks',
-    };
+    } as AIAssistantEntryContext | null;
 
     const { result, rerender } = renderHook(
       ({ entryContext }: { entryContext: AIAssistantEntryContext | null }) => useAIChatSessionStore({
@@ -417,13 +424,34 @@ describe('useAIChatSessionStore (Stage 3 Store 1)', () => {
     expect(result.current.composerText).toBe('任务页会话A草稿');
 
     // 切换到另一入口上下文再切回原入口上下文，草稿应保留并自动恢复
-    currentEntry = { source: 'calendar', activeDate: '2026-12-25', requestId: 'req-notes' };
+    currentEntry = {
+      source: 'calendar',
+      currentPage: 'calendar',
+      sourceLabel: '日历',
+      description: '从日历进入',
+      activeDate: '2026-12-25',
+      sourceState: {
+        viewedDate: '2026-12-25',
+      },
+      requestId: 'req-notes',
+    };
     rerender({ entryContext: currentEntry });
     await waitFor(() => {
       expect(result.current.composerText).toBe('');
     });
 
-    currentEntry = { source: 'task-manager', activeDate: '2026-12-25', requestId: 'req-tasks-back' };
+    currentEntry = {
+      source: 'task-manager',
+      currentPage: 'task-manager',
+      sourceLabel: '任务管理',
+      description: '从任务管理进入',
+      activeDate: '2026-12-25',
+      sourceState: {
+        activeView: 'table',
+        activeDate: '2026-12-25',
+      },
+      requestId: 'req-tasks-back',
+    };
     rerender({ entryContext: currentEntry });
     await waitFor(() => {
       expect(result.current.composerText).toBe('任务页会话A草稿');

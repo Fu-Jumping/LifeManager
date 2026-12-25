@@ -953,4 +953,59 @@ describe('CalendarInspector', () => {
     // 今天周一已满，但周三计划日空闲 -> 按钮应推荐周三 05/06
     expect(screen.getByRole('button', { name: /排入 05\/06 08:00–08:30/ })).toBeInTheDocument();
   });
+
+  it('T09-10: uses all-day copy ("设为全天" / "全天事项") for recurring and progress tasks instead of backlog wording', () => {
+    const onTaskUnslot = vi.fn();
+    const timedProgressTask = {
+      id: 'progress-timed',
+      title: '论文推进',
+      status: 'todo',
+      dateMode: 'progress',
+      startDate: '2026-05-04',
+      endDate: '2026-05-20',
+      startTime: '09:00',
+      endTime: '10:00',
+      scene: 'study',
+    } as Task;
+    const alldayRecurringTask = {
+      id: 'rec-1:2026-05-04',
+      title: '每日背单词',
+      status: 'todo',
+      dateMode: 'single',
+      startDate: '2026-05-04',
+      planDate: '2026-05-04',
+      scene: 'study',
+      occurrenceMeta: {
+        taskId: 'rec-1',
+        occurrenceDate: '2026-05-04',
+        effectiveDate: '2026-05-04',
+        source: 'resolved-recurring-occurrence',
+      },
+    } as Task;
+
+    const { rerender } = renderInspector({
+      selected: { type: 'task', id: 'progress-timed' },
+      weekTasks: [timedProgressTask],
+      allTasks: [timedProgressTask],
+      onTaskUnslot,
+    });
+
+    const unslotProgressBtn = screen.getByRole('button', { name: '设为全天' });
+    expect(screen.queryByRole('button', { name: '移回待排' })).not.toBeInTheDocument();
+    fireEvent.click(unslotProgressBtn);
+    expect(onTaskUnslot).toHaveBeenCalledWith(timedProgressTask);
+
+    rerender(<CalendarInspector {...buildProps({
+      selected: { type: 'task', id: 'rec-1:2026-05-04' },
+      weekTasks: [alldayRecurringTask],
+      allTasks: [alldayRecurringTask],
+    })} />);
+    expect(document.querySelector('#cal-insp-kind')).toHaveTextContent('全天事项');
+
+    // 普通单日已排任务仍显示“移回待排”
+    rerender(<CalendarInspector {...buildProps({
+      selected: { type: 'task', id: 'task-1' },
+    })} />);
+    expect(screen.getByRole('button', { name: '移回待排' })).toBeInTheDocument();
+  });
 });

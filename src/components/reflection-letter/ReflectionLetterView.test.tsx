@@ -20,22 +20,26 @@ const createSampleLetter = (overrides: Partial<ReflectionLetter> = {}): Reflecti
     {
       dimension: 'sleep',
       text: '睡眠记录略少，仅供参考。',
-      dataStatus: 'insufficient',
+      dataStatus: 'limited',
       evidence: [],
     },
   ],
   lastWeekReview: {
+    lastLetterId: 'letter-0',
     actionTitle: '每天提前 15 分钟休息',
     taskStatus: 'partial',
     comment: '工作日执行较好，周末略有波动。',
   },
   aiOperationDigest: {
+    weekStart: '2026-04-13',
+    weekEnd: '2026-04-19',
     summary: '本周 AI 协助记录 2 次。',
     items: [
       {
         executedAt: '2026-04-15T09:00:00.000Z',
         commandLabel: '创建任务',
         resultSummary: '已创建「整理周报」',
+        executor: 'auto',
         undone: true,
       },
     ],

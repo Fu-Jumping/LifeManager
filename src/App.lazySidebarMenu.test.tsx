@@ -62,7 +62,7 @@ describe('App lazy sidebar drag menu loading', () => {
     vi.useFakeTimers();
     sessionStorage.setItem('splashShown', 'true');
     localStorage.setItem('sidebarCollapsed', 'false');
-    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+    (window as unknown as { electronAPI?: unknown }).electronAPI = {
       minimize: vi.fn(),
       toggleMaximize: vi.fn(),
       close: vi.fn(),
@@ -82,7 +82,7 @@ describe('App lazy sidebar drag menu loading', () => {
     sessionStorage.clear();
     localStorage.clear();
     document.body.innerHTML = '';
-    (window as typeof window & { electronAPI?: unknown }).electronAPI = undefined;
+    (window as unknown as { electronAPI?: unknown }).electronAPI = undefined;
   });
 
   it('renders the initial shell without importing the draggable sidebar menu module', async () => {

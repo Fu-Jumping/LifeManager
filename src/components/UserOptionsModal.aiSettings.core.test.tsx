@@ -149,8 +149,8 @@ describe('UserOptionsModal AI settings - 基础读写与自动保存', () => {
   }, SLOW_AI_SETTINGS_TEST_TIMEOUT_MS);
 
   it('mounts ExternalAgentStatusPanel with external heading and lazily opens ExternalAgentHubModal', async () => {
-    const existingApi = (window as { electronAPI?: Record<string, unknown> }).electronAPI ?? {};
-    (window as { electronAPI?: Record<string, unknown> }).electronAPI = {
+    const existingApi = (window as unknown as { electronAPI?: Record<string, unknown> }).electronAPI ?? {};
+    (window as unknown as { electronAPI?: Record<string, unknown> }).electronAPI = {
       ...existingApi,
       externalAgentGetStatus: vi.fn(async () => ({
         running: true,

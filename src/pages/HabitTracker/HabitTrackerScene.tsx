@@ -14,7 +14,6 @@ import { isImeComposingEvent } from '../../utils/interactionGuards';
 import PaperEmptyState from '../ProjectCompanion/components/PaperEmptyState';
 import { useTransientScrollbar } from '../../hooks/useTransientScrollbar';
 import {
-  PcAllGlyph,
   PcFeedRow,
   PcRailEmptyLine,
   PcRailGroup,

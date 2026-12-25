@@ -462,28 +462,28 @@ describe('useAIChatController', () => {
         text: '正式回复全文',
         blocks: [{ kind: 'text', text: '正式回复全文' }],
       };
-      let capturedStream: { runId: string; onDelta: (event: { kind: string; payload: string }) => void } | undefined;
+      let capturedStream: { runId: string; onDelta?: (event: import('../../types/aiStream').AIChatStreamEvent) => void } | undefined;
       const { result } = renderHook(() => useAIChatController({
         initialSession: session,
         runtimeSettings,
         toolState: { localRecords: true, webSearch: false, knowledgeBase: false, mcp: false },
         streamingEnabled: true,
-        onSendMessage: vi.fn(async (text: string, stream?: { runId: string; onDelta: (event: { kind: string; payload: string }) => void }) => {
+        onSendMessage: vi.fn(async (text: string, stream?: { runId: string; onDelta?: (event: import('../../types/aiStream').AIChatStreamEvent) => void }) => {
           capturedStream = stream;
-          stream?.onDelta({ kind: 'status', payload: '正在整理你的请求…' } as never);
-          stream?.onDelta({ kind: 'reasoning-delta', payload: '先思考' } as never);
-          stream?.onDelta({ kind: 'text-delta', payload: '分段一' } as never);
-          stream?.onDelta({ kind: 'text-delta', payload: '分段二' } as never);
+          stream?.onDelta?.({ kind: 'status', payload: '正在整理你的请求…' } as never);
+          stream?.onDelta?.({ kind: 'reasoning-delta', payload: '先思考' } as never);
+          stream?.onDelta?.({ kind: 'text-delta', payload: '分段一' } as never);
+          stream?.onDelta?.({ kind: 'text-delta', payload: '分段二' } as never);
           await flushTimers();
           return {
             userMessage: {
               id: 'user-final',
               sessionId: session.id,
-              role: 'user',
+              role: 'user' as const,
               createdAt: NOW,
-              status: 'complete',
+              status: 'complete' as const,
               text,
-              blocks: [{ kind: 'text', text }],
+              blocks: [{ kind: 'text' as const, text }],
             },
             assistantMessage: finalAssistant,
           };
@@ -507,7 +507,7 @@ describe('useAIChatController', () => {
     });
 
     it('shows the streaming placeholder with deltas while the turn is in flight', async () => {
-      let releaseTurn: (() => void) | null = null;
+      let releaseTurn: () => void = () => {};
       const gate = new Promise<void>((resolve) => {
         releaseTurn = resolve;
       });
@@ -516,28 +516,28 @@ describe('useAIChatController', () => {
         runtimeSettings,
         toolState: { localRecords: true, webSearch: false, knowledgeBase: false, mcp: false },
         streamingEnabled: true,
-        onSendMessage: vi.fn(async (_text: string, stream?: { runId: string; onDelta: (event: { kind: string; payload: string }) => void }) => {
-          stream?.onDelta({ kind: 'text-delta', payload: '增量' } as never);
+        onSendMessage: vi.fn(async (_text: string, stream?: { runId: string; onDelta?: (event: import('../../types/aiStream').AIChatStreamEvent) => void }) => {
+          stream?.onDelta?.({ kind: 'text-delta', payload: '增量' } as never);
           await flushTimers();
           await gate;
           return {
             userMessage: {
               id: 'user-late',
               sessionId: session.id,
-              role: 'user',
+              role: 'user' as const,
               createdAt: NOW,
-              status: 'complete',
+              status: 'complete' as const,
               text: 'q',
-              blocks: [{ kind: 'text', text: 'q' }],
+              blocks: [{ kind: 'text' as const, text: 'q' }],
             },
             assistantMessage: {
               id: 'assistant-late',
               sessionId: session.id,
-              role: 'assistant',
+              role: 'assistant' as const,
               createdAt: NOW,
-              status: 'complete',
+              status: 'complete' as const,
               text: 'done',
-              blocks: [{ kind: 'text', text: 'done' }],
+              blocks: [{ kind: 'text' as const, text: 'done' }],
             },
           };
         }),
@@ -569,8 +569,8 @@ describe('useAIChatController', () => {
         runtimeSettings,
         toolState: { localRecords: true, webSearch: false, knowledgeBase: false, mcp: false },
         streamingEnabled: true,
-        onSendMessage: vi.fn(async (_text: string, stream?: { runId: string; onDelta: (event: { kind: string; payload: string }) => void }) => {
-          stream?.onDelta({ kind: 'text-delta', payload: '半截' } as never);
+        onSendMessage: vi.fn(async (_text: string, stream?: { runId: string; onDelta?: (event: import('../../types/aiStream').AIChatStreamEvent) => void }) => {
+          stream?.onDelta?.({ kind: 'text-delta', payload: '半截' } as never);
           await flushTimers();
           throw new Error('轮次失败');
         }),
@@ -626,7 +626,7 @@ describe('useAIChatController', () => {
     });
 
     it('flushes the first delta immediately (leading edge) without waiting for the throttle window', async () => {
-      let capturedStream: { runId: string; onDelta: (event: { kind: string; payload: string }) => void } | undefined;
+      let capturedStream: { runId: string; onDelta?: (event: import('../../types/aiStream').AIChatStreamEvent) => void } | undefined;
       const gate = new Promise<void>((resolve) => {
         setTimeout(resolve, 0);
       });
@@ -635,27 +635,27 @@ describe('useAIChatController', () => {
         runtimeSettings,
         toolState: { localRecords: true, webSearch: false, knowledgeBase: false, mcp: false },
         streamingEnabled: true,
-        onSendMessage: vi.fn(async (_text: string, stream?: { runId: string; onDelta: (event: { kind: string; payload: string }) => void }) => {
+        onSendMessage: vi.fn(async (_text: string, stream?: { runId: string; onDelta?: (event: import('../../types/aiStream').AIChatStreamEvent) => void }) => {
           capturedStream = stream;
           await gate;
           return {
             userMessage: {
               id: 'user-first-frame',
               sessionId: session.id,
-              role: 'user',
+              role: 'user' as const,
               createdAt: NOW,
-              status: 'complete',
+              status: 'complete' as const,
               text: 'q',
-              blocks: [{ kind: 'text', text: 'q' }],
+              blocks: [{ kind: 'text' as const, text: 'q' }],
             },
             assistantMessage: {
               id: 'assistant-first-frame',
               sessionId: session.id,
-              role: 'assistant',
+              role: 'assistant' as const,
               createdAt: NOW,
-              status: 'complete',
+              status: 'complete' as const,
               text: 'done',
-              blocks: [{ kind: 'text', text: 'done' }],
+              blocks: [{ kind: 'text' as const, text: 'done' }],
             },
           };
         }),
@@ -669,7 +669,7 @@ describe('useAIChatController', () => {
 
       // 首个 delta 到达：不等 100ms 节流窗口，立即 flush 上屏。
       act(() => {
-        capturedStream?.onDelta({ kind: 'text-delta', payload: '首帧' } as never);
+        capturedStream?.onDelta?.({ kind: 'text-delta', payload: '首帧' } as never);
       });
 
       const streamingMessage = result.current.messages.find((item) => item.status === 'streaming');
@@ -686,8 +686,8 @@ describe('useAIChatController', () => {
     });
 
     it('short-circuits pending flushes after unmount without throwing (流式#5)', async () => {
-      let capturedStream: { runId: string; onDelta: (event: { kind: string; payload: string }) => void } | undefined;
-      let releaseTurn: (() => void) | null = null;
+      let capturedStream: { runId: string; onDelta?: (event: import('../../types/aiStream').AIChatStreamEvent) => void } | undefined;
+      let releaseTurn: () => void = () => {};
       const gate = new Promise<void>((resolve) => {
         releaseTurn = resolve;
       });
@@ -696,27 +696,27 @@ describe('useAIChatController', () => {
         runtimeSettings,
         toolState: { localRecords: true, webSearch: false, knowledgeBase: false, mcp: false },
         streamingEnabled: true,
-        onSendMessage: vi.fn(async (_text: string, stream?: { runId: string; onDelta: (event: { kind: string; payload: string }) => void }) => {
+        onSendMessage: vi.fn(async (_text: string, stream?: { runId: string; onDelta?: (event: import('../../types/aiStream').AIChatStreamEvent) => void }) => {
           capturedStream = stream;
           await gate;
           return {
             userMessage: {
               id: 'user-unmount',
               sessionId: session.id,
-              role: 'user',
+              role: 'user' as const,
               createdAt: NOW,
-              status: 'complete',
+              status: 'complete' as const,
               text: 'q',
-              blocks: [{ kind: 'text', text: 'q' }],
+              blocks: [{ kind: 'text' as const, text: 'q' }],
             },
             assistantMessage: {
               id: 'assistant-unmount',
               sessionId: session.id,
-              role: 'assistant',
+              role: 'assistant' as const,
               createdAt: NOW,
-              status: 'complete',
+              status: 'complete' as const,
               text: 'done',
-              blocks: [{ kind: 'text', text: 'done' }],
+              blocks: [{ kind: 'text' as const, text: 'done' }],
             },
           };
         }),
@@ -729,10 +729,10 @@ describe('useAIChatController', () => {
 
       // 首帧 flush（leading edge）后卸载；随后 delta 只会进入 100ms 定时器路径。
       act(() => {
-        capturedStream?.onDelta({ kind: 'text-delta', payload: '首帧' } as never);
+        capturedStream?.onDelta?.({ kind: 'text-delta', payload: '首帧' } as never);
       });
       act(() => {
-        capturedStream?.onDelta({ kind: 'text-delta', payload: '后续' } as never);
+        capturedStream?.onDelta?.({ kind: 'text-delta', payload: '后续' } as never);
       });
       const versionAtUnmount = result.current.streamVersion;
       unmount();
@@ -750,7 +750,7 @@ describe('useAIChatController', () => {
 
     it('占位消息与正式 assistant 消息共用同一 id：in-flight 与完成后该 id 只出现一次且状态从 streaming 变 complete', async () => {
       let sharedId = '';
-      let releaseTurn: (() => void) | null = null;
+      let releaseTurn: () => void = () => {};
       const gate = new Promise<void>((resolve) => {
         releaseTurn = resolve;
       });
@@ -759,28 +759,28 @@ describe('useAIChatController', () => {
         runtimeSettings,
         toolState: { localRecords: true, webSearch: false, knowledgeBase: false, mcp: false },
         streamingEnabled: true,
-        onSendMessage: vi.fn(async (_text: string, stream?: { runId: string; assistantMessageId: string; onDelta: (event: { kind: string; payload: string }) => void }) => {
+        onSendMessage: vi.fn(async (_text: string, stream?: { runId: string; assistantMessageId: string; onDelta?: (event: import('../../types/aiStream').AIChatStreamEvent) => void }) => {
           sharedId = stream?.assistantMessageId ?? '';
           await gate;
           return {
             userMessage: {
               id: 'user-same-id',
               sessionId: session.id,
-              role: 'user',
+              role: 'user' as const,
               createdAt: NOW,
-              status: 'complete',
+              status: 'complete' as const,
               text: '问题',
-              blocks: [{ kind: 'text', text: '问题' }],
+              blocks: [{ kind: 'text' as const, text: '问题' }],
             },
             // 正式 assistant 消息 id 与占位一致（编排器 assistantMessageId 预指定语义）。
             assistantMessage: {
               id: sharedId,
               sessionId: session.id,
-              role: 'assistant',
+              role: 'assistant' as const,
               createdAt: NOW,
-              status: 'complete',
+              status: 'complete' as const,
               text: '正式回复',
-              blocks: [{ kind: 'text', text: '正式回复' }],
+              blocks: [{ kind: 'text' as const, text: '正式回复' }],
             },
           };
         }),
@@ -812,8 +812,8 @@ describe('useAIChatController', () => {
     });
 
     it('reset 事件清空已累积的正文、思考与过程状态并重置步序，支持后续从 step 0 重新流式输出 (T14-10)', async () => {
-      let capturedStream: { runId: string; onDelta: (event: { kind: string; payload: string; stepIndex?: number }) => void } | undefined;
-      let releaseTurn: (() => void) | null = null;
+      let capturedStream: { runId: string; onDelta?: (event: import('../../types/aiStream').AIChatStreamEvent) => void } | undefined;
+      let releaseTurn: () => void = () => {};
       const gate = new Promise<void>((resolve) => {
         releaseTurn = resolve;
       });
@@ -822,27 +822,27 @@ describe('useAIChatController', () => {
         runtimeSettings,
         toolState: { localRecords: true, webSearch: false, knowledgeBase: false, mcp: false },
         streamingEnabled: true,
-        onSendMessage: vi.fn(async (_text: string, stream?: { runId: string; onDelta: (event: { kind: string; payload: string; stepIndex?: number }) => void }) => {
+        onSendMessage: vi.fn(async (_text: string, stream?: { runId: string; onDelta?: (event: import('../../types/aiStream').AIChatStreamEvent) => void }) => {
           capturedStream = stream;
           await gate;
           return {
             userMessage: {
               id: 'user-reset',
               sessionId: session.id,
-              role: 'user',
+              role: 'user' as const,
               createdAt: NOW,
-              status: 'complete',
+              status: 'complete' as const,
               text: '问题',
-              blocks: [{ kind: 'text', text: '问题' }],
+              blocks: [{ kind: 'text' as const, text: '问题' }],
             },
             assistantMessage: {
               id: 'assistant-reset',
               sessionId: session.id,
-              role: 'assistant',
+              role: 'assistant' as const,
               createdAt: NOW,
-              status: 'complete',
+              status: 'complete' as const,
               text: '重试后的回复',
-              blocks: [{ kind: 'text', text: '重试后的回复' }],
+              blocks: [{ kind: 'text' as const, text: '重试后的回复' }],
             },
           };
         }),
@@ -855,9 +855,9 @@ describe('useAIChatController', () => {
 
       // 先积累正文/思考/状态并等节流 flush 落地。
       act(() => {
-        capturedStream?.onDelta({ kind: 'status', payload: '正在检索本地记录…', stepIndex: 2 } as never);
-        capturedStream?.onDelta({ kind: 'text-delta', payload: '半截正文', stepIndex: 2 } as never);
-        capturedStream?.onDelta({ kind: 'reasoning-delta', payload: '思考片段', stepIndex: 2 } as never);
+        capturedStream?.onDelta?.({ kind: 'status', payload: '正在检索本地记录…', stepIndex: 2 } as never);
+        capturedStream?.onDelta?.({ kind: 'text-delta', payload: '半截正文', stepIndex: 2 } as never);
+        capturedStream?.onDelta?.({ kind: 'reasoning-delta', payload: '思考片段', stepIndex: 2 } as never);
       });
       await flushTimers();
 
@@ -868,7 +868,7 @@ describe('useAIChatController', () => {
 
       // 主进程重试前重置：正文、思考与 statusText 均清空，activeStepIndex 重置。
       act(() => {
-        capturedStream?.onDelta({ kind: 'reset', payload: '' } as never);
+        capturedStream?.onDelta?.({ kind: 'reset', payload: '' } as never);
       });
       const resetStreaming = result.current.messages.find((item) => item.status === 'streaming');
       expect(resetStreaming?.text).toBe('');
@@ -877,7 +877,7 @@ describe('useAIChatController', () => {
 
       // 重置后以 stepIndex: 0 推送新内容也能正常上屏
       act(() => {
-        capturedStream?.onDelta({ kind: 'text-delta', payload: '重跑首帧', stepIndex: 0 } as never);
+        capturedStream?.onDelta?.({ kind: 'text-delta', payload: '重跑首帧', stepIndex: 0 } as never);
       });
       expect(result.current.messages.find((item) => item.status === 'streaming')?.text).toBe('重跑首帧');
 
@@ -890,8 +890,8 @@ describe('useAIChatController', () => {
     });
 
     it('status 事件把过程状态写入占位消息 streamStatus，正式消息不携带', async () => {
-      let capturedStream: { runId: string; onDelta: (event: { kind: string; payload: string }) => void } | undefined;
-      let releaseTurn: (() => void) | null = null;
+      let capturedStream: { runId: string; onDelta?: (event: import('../../types/aiStream').AIChatStreamEvent) => void } | undefined;
+      let releaseTurn: () => void = () => {};
       const gate = new Promise<void>((resolve) => {
         releaseTurn = resolve;
       });
@@ -900,27 +900,27 @@ describe('useAIChatController', () => {
         runtimeSettings,
         toolState: { localRecords: true, webSearch: false, knowledgeBase: false, mcp: false },
         streamingEnabled: true,
-        onSendMessage: vi.fn(async (_text: string, stream?: { runId: string; onDelta: (event: { kind: string; payload: string }) => void }) => {
+        onSendMessage: vi.fn(async (_text: string, stream?: { runId: string; onDelta?: (event: import('../../types/aiStream').AIChatStreamEvent) => void }) => {
           capturedStream = stream;
           await gate;
           return {
             userMessage: {
               id: 'user-status',
               sessionId: session.id,
-              role: 'user',
+              role: 'user' as const,
               createdAt: NOW,
-              status: 'complete',
+              status: 'complete' as const,
               text: '问题',
-              blocks: [{ kind: 'text', text: '问题' }],
+              blocks: [{ kind: 'text' as const, text: '问题' }],
             },
             assistantMessage: {
               id: 'assistant-status',
               sessionId: session.id,
-              role: 'assistant',
+              role: 'assistant' as const,
               createdAt: NOW,
-              status: 'complete',
+              status: 'complete' as const,
               text: '回复',
-              blocks: [{ kind: 'text', text: '回复' }],
+              blocks: [{ kind: 'text' as const, text: '回复' }],
             },
           };
         }),
@@ -932,7 +932,7 @@ describe('useAIChatController', () => {
       });
 
       act(() => {
-        capturedStream?.onDelta({ kind: 'status', payload: '正在整理你的请求…' } as never);
+        capturedStream?.onDelta?.({ kind: 'status', payload: '正在整理你的请求…' } as never);
       });
       await flushTimers();
 
@@ -948,8 +948,8 @@ describe('useAIChatController', () => {
     });
 
     it('思考增量超过 20000 字符软上限后停止追加（终态由编排器 8000 截断收口）', async () => {
-      let capturedStream: { runId: string; onDelta: (event: { kind: string; payload: string }) => void } | undefined;
-      let releaseTurn: (() => void) | null = null;
+      let capturedStream: { runId: string; onDelta?: (event: import('../../types/aiStream').AIChatStreamEvent) => void } | undefined;
+      let releaseTurn: () => void = () => {};
       const gate = new Promise<void>((resolve) => {
         releaseTurn = resolve;
       });
@@ -958,27 +958,27 @@ describe('useAIChatController', () => {
         runtimeSettings,
         toolState: { localRecords: true, webSearch: false, knowledgeBase: false, mcp: false },
         streamingEnabled: true,
-        onSendMessage: vi.fn(async (_text: string, stream?: { runId: string; onDelta: (event: { kind: string; payload: string }) => void }) => {
+        onSendMessage: vi.fn(async (_text: string, stream?: { runId: string; onDelta?: (event: import('../../types/aiStream').AIChatStreamEvent) => void }) => {
           capturedStream = stream;
           await gate;
           return {
             userMessage: {
               id: 'user-cap',
               sessionId: session.id,
-              role: 'user',
+              role: 'user' as const,
               createdAt: NOW,
-              status: 'complete',
+              status: 'complete' as const,
               text: '问题',
-              blocks: [{ kind: 'text', text: '问题' }],
+              blocks: [{ kind: 'text' as const, text: '问题' }],
             },
             assistantMessage: {
               id: 'assistant-cap',
               sessionId: session.id,
-              role: 'assistant',
+              role: 'assistant' as const,
               createdAt: NOW,
-              status: 'complete',
+              status: 'complete' as const,
               text: '回复',
-              blocks: [{ kind: 'text', text: '回复' }],
+              blocks: [{ kind: 'text' as const, text: '回复' }],
             },
           };
         }),
@@ -991,8 +991,8 @@ describe('useAIChatController', () => {
 
       // 单个增量超上限：slice 收口到 20000；上限后再来增量：不再增长。
       act(() => {
-        capturedStream?.onDelta({ kind: 'reasoning-delta', payload: '思'.repeat(25000) } as never);
-        capturedStream?.onDelta({ kind: 'reasoning-delta', payload: '新增思考' } as never);
+        capturedStream?.onDelta?.({ kind: 'reasoning-delta', payload: '思'.repeat(25000) } as never);
+        capturedStream?.onDelta?.({ kind: 'reasoning-delta', payload: '新增思考' } as never);
       });
       await flushTimers();
 
@@ -1018,7 +1018,7 @@ describe('useAIChatController 中断与竞态收口（M1 / A-01 / RC-3）', () =
     it('case (a): 流式有未 flush 的局部正文时立即定格正文、附加停顿提醒并忽略晚到返回与执行记录', async () => {
       const cancelRunSpy = vi.spyOn(aiClientService, 'cancelRun').mockResolvedValue(true);
       const onCancelTurn = vi.fn(async () => undefined);
-      let releaseTurn: (() => void) | null = null;
+      let releaseTurn: () => void = () => {};
       const gate = new Promise<void>((resolve) => {
         releaseTurn = resolve;
       });
@@ -1026,7 +1026,7 @@ describe('useAIChatController 中断与竞态收口（M1 / A-01 / RC-3）', () =
         runId: string;
         assistantMessageId: string;
         isCancelled: () => boolean;
-        onDelta?: (event: { kind: string; payload: string }) => void;
+        onDelta?: (event: import('../../types/aiStream').AIChatStreamEvent) => void;
       } | undefined;
 
       const { result } = renderHook(() => useAIChatController({
@@ -1114,7 +1114,7 @@ describe('useAIChatController 中断与竞态收口（M1 / A-01 / RC-3）', () =
     it('case (b): 尚未输出正文时保留用户消息并显示固定提示，同时保留忙碌期预输入草稿且忽略晚到报错', async () => {
       const cancelRunSpy = vi.spyOn(aiClientService, 'cancelRun').mockResolvedValue(true);
       const onCancelTurn = vi.fn(async () => undefined);
-      let rejectTurn: ((error: Error) => void) | null = null;
+      let rejectTurn: (error: Error) => void = () => {};
       const gate = new Promise<never>((_resolve, reject) => {
         rejectTurn = reject;
       });
@@ -1173,8 +1173,8 @@ describe('useAIChatController 中断与竞态收口（M1 / A-01 / RC-3）', () =
 
     it('取消第 1 轮后立即发送第 2 轮时，第 1 轮晚到完成不会错误解除第 2 轮忙碌态', async () => {
       vi.spyOn(aiClientService, 'cancelRun').mockResolvedValue(true);
-      let releaseRun1: (() => void) | null = null;
-      let releaseRun2: (() => void) | null = null;
+      let releaseRun1: () => void = () => {};
+      let releaseRun2: () => void = () => {};
       let callCount = 0;
 
       const { result } = renderHook(() => useAIChatController({
@@ -1245,7 +1245,7 @@ describe('useAIChatController 中断与竞态收口（M1 / A-01 / RC-3）', () =
 
     it('preserves multi-step thinking and tool-call blocks on cancel while marking running tools blocked (#70 #19)', async () => {
       vi.spyOn(aiClientService, 'cancelRun').mockResolvedValue(true);
-      let releaseTurn: (() => void) | null = null;
+      let releaseTurn: () => void = () => {};
       const gate = new Promise<void>((resolve) => {
         releaseTurn = resolve;
       });
@@ -1342,7 +1342,7 @@ describe('useAIChatController 中断与竞态收口（M1 / A-01 / RC-3）', () =
     });
 
     it('blocks clearContext while a turn is in flight (AI-09)', async () => {
-      let releaseTurn: (() => void) | null = null;
+      let releaseTurn: () => void = () => {};
       const onClearContext = vi.fn(async () => undefined);
       const { result } = renderHook(() => useAIChatController({
         initialSession: session,
@@ -1410,7 +1410,7 @@ describe('useAIChatController 中断与竞态收口（M1 / A-01 / RC-3）', () =
     });
 
     it('drops same-frame duplicate sendMessage calls synchronously (A-01)', async () => {
-      let releaseTurn: (() => void) | null = null;
+      let releaseTurn: () => void = () => {};
       const onSendMessage = vi.fn(async () => {
         await new Promise<void>((resolve) => {
           releaseTurn = resolve;
@@ -1484,7 +1484,7 @@ describe('useAIChatController 中断与竞态收口（M1 / A-01 / RC-3）', () =
         assistantMessageId: string;
         onDelta?: (event: { runId: string; kind: string; payload: string; at: string; stepIndex?: number }) => void;
       } | undefined;
-      let releaseTurn: (() => void) | null = null;
+      let releaseTurn: () => void = () => {};
       const gate = new Promise<void>((resolve) => {
         releaseTurn = resolve;
       });
@@ -1595,7 +1595,7 @@ describe('useAIChatController 中断与竞态收口（M1 / A-01 / RC-3）', () =
         runId: string;
         onDelta?: (event: { runId: string; kind: string; payload: string; at: string }) => void;
       } | undefined;
-      let releaseTurn: (() => void) | null = null;
+      let releaseTurn: () => void = () => {};
 
       const { result } = renderHook(() => useAIChatController({
         initialSession: session,

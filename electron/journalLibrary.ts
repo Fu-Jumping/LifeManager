@@ -495,7 +495,7 @@ const syncJournalMirrorUnlocked = async (
   sharedMetaContext?: MirrorMetaContext,
 ): Promise<{ filePath: string; conflict?: JournalMirrorConflict }> => {
   const safeLifeLog = typeof lifeLog === 'string' ? lifeLog : '';
-  const filePath = getJournalMirrorPath(rootPath, date);
+  const filePath = await resolvePathInRoot(getJournalMirrorPath(rootPath, date), rootPath);
   const relPosix = toPosixRelativePath(rootPath, filePath);
   const trimmedContent = safeLifeLog.trim();
   const keepVisibleWhenEmpty = options.showInLibrary === true;
@@ -874,7 +874,46 @@ const isPathWithinRoot = (targetPath: string, rootPath: string): boolean => {
   );
 };
 
-const resolvePathInRoot = (inputPath: string, rootPath: string): string => {
+const findDeepestExistingRealPath = async (
+  targetPath: string,
+  stopAtRoot: string,
+): Promise<string | null> => {
+  if (typeof fs.realpath !== 'function') {
+    return null;
+  }
+  let cursor = path.resolve(targetPath);
+  const normalizedStop = path.resolve(stopAtRoot);
+  while (true) {
+    try {
+      const resolved = await fs.realpath(cursor);
+      if (typeof resolved === 'string' && resolved.length > 0) {
+        return resolved;
+      }
+      return null;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException | null)?.code;
+      if (code && code !== 'ENOENT' && code !== 'ENOTDIR') {
+        throw createJournalLibraryError('INVALID_PATH', 'Path is outside journal root');
+      }
+      if (typeof fs.lstat === 'function') {
+        const lstat = await fs.lstat(cursor).catch(() => null);
+        if (lstat && typeof lstat.isSymbolicLink === 'function' && lstat.isSymbolicLink()) {
+          throw createJournalLibraryError('INVALID_PATH', 'Path is outside journal root');
+        }
+      }
+      if (cursor === normalizedStop) {
+        return null;
+      }
+      const parent = path.dirname(cursor);
+      if (parent === cursor || !isPathWithinRoot(parent, normalizedStop)) {
+        return null;
+      }
+      cursor = parent;
+    }
+  }
+};
+
+export const resolvePathInRoot = async (inputPath: string, rootPath: string): Promise<string> => {
   const resolvedRoot = path.resolve(rootPath);
   const candidate = path.isAbsolute(inputPath)
     ? path.resolve(inputPath)
@@ -884,11 +923,33 @@ const resolvePathInRoot = (inputPath: string, rootPath: string): string => {
     throw createJournalLibraryError('INVALID_PATH', 'Path is outside journal root');
   }
 
+  if (typeof fs.realpath === 'function') {
+    let realRoot: string | null = null;
+    try {
+      const resolved = await fs.realpath(resolvedRoot);
+      if (typeof resolved === 'string' && resolved.length > 0) {
+        realRoot = resolved;
+      }
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException | null)?.code;
+      if (code && code !== 'ENOENT' && code !== 'ENOTDIR') {
+        throw createJournalLibraryError('INVALID_PATH', 'Path is outside journal root');
+      }
+    }
+
+    if (realRoot) {
+      const realTargetAncestor = await findDeepestExistingRealPath(candidate, resolvedRoot);
+      if (realTargetAncestor && !isPathWithinRoot(realTargetAncestor, realRoot)) {
+        throw createJournalLibraryError('INVALID_PATH', 'Path is outside journal root');
+      }
+    }
+  }
+
   return candidate;
 };
 
-const getJournalDateFromPath = (filePath: string, rootPath: string): string => {
-  const safePath = resolvePathInRoot(filePath, rootPath);
+const getJournalDateFromPath = async (filePath: string, rootPath: string): Promise<string> => {
+  const safePath = await resolvePathInRoot(filePath, rootPath);
   const fileName = path.basename(safePath);
   const date = fileName.replace(/\.md$/i, '');
   return normalizeDate(date);
@@ -946,7 +1007,7 @@ export const setupJournalLibraryHandlers = () => {
   registerHandle('journal-library:read-file', async (_event, filePath: string) => {
     try {
       const root = getJournalRoot();
-      const date = getJournalDateFromPath(filePath, root);
+      const date = await getJournalDateFromPath(filePath, root);
       const entry = getJournalEntryByDate(date);
       if (!isJournalVisibleInLibrary(entry)) {
         throw createJournalLibraryError('ENTRY_NOT_FOUND', 'Journal entry not found');
@@ -979,7 +1040,7 @@ export const setupJournalLibraryHandlers = () => {
       assertNoExternalWriteLease('journal-library:write-file');
       assertNoBackupInFlight();
       const root = getJournalRoot();
-      const date = getJournalDateFromPath(filePath, root);
+      const date = await getJournalDateFromPath(filePath, root);
       const showInLibrary = true;
       const nowIso = new Date().toISOString();
       const { mirrorPromise } = await runSerializedDBWrite(async () => {
@@ -1247,7 +1308,7 @@ export const setupJournalLibraryHandlers = () => {
     try {
       assertMainWindowSender(event, 'journal-library:open-path');
       const root = await ensureJournalRootExists();
-      const safePath = resolvePathInRoot(targetPath, root);
+      const safePath = await resolvePathInRoot(targetPath, root);
       const realRoot = await fs.realpath(root).catch(() => path.resolve(root));
       const realTarget = await fs.realpath(safePath).catch(() => safePath);
       if (!isPathWithinRoot(realTarget, realRoot)) {
@@ -1270,7 +1331,7 @@ export const setupJournalLibraryHandlers = () => {
   registerHandle('journal-library:reveal', async (_event, filePath: string) => {
     try {
       const root = getJournalRoot();
-      const date = getJournalDateFromPath(filePath, root);
+      const date = await getJournalDateFromPath(filePath, root);
       const entry = getJournalEntryByDate(date);
       const syncOutcome = await ensureMirrorForEntry(root, date, entry);
       const safePath = getJournalMirrorPath(root, date);

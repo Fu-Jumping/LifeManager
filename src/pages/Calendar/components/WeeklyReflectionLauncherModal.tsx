@@ -76,7 +76,7 @@ const formatLocalGeneratedDate = (generatedAt: string): string => {
 export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherModalProps> = ({
     visible,
     onClose,
-    viewedWeekStart,
+    viewedWeekStart: _viewedWeekStart,
     viewedWeekEnd,
     viewedDate,
     dayStartHour,
