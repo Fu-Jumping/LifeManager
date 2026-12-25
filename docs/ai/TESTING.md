@@ -518,7 +518,7 @@ AI 助手的意图路由 / 候选解析 / 动作提案 / 安全拦截 / 反思�
 - **Renderer 侧观战横幅与协同中心 UI 定向单测**：
   - `npx vitest run src/utils/logicalDate.test.ts src/shared/settings.test.ts src/components/SpectatorModeBanner.test.tsx src/components/settings/ExternalAgentStatusPanel.test.tsx src/components/settings/ExternalAgentHubModal.test.tsx src/App.shellFixes.test.tsx src/App.scenicPageLayout.test.tsx src/components/UserOptionsModal.aiSettings.core.test.tsx src/components/UserOptionsModal.aiSettings.layout.test.tsx src/components/design-system/designSystem.test.tsx --reporter=verbose`
 - **隔离端到端与 20 轮并发压测（锚定日期 `2026-12-18`，隔离 `LM_USER_DATA_DIR` / `LM_JOURNAL_ROOT`，启动前清除 `ELECTRON_RUN_AS_NODE`）**：
-  - 需先生成 `dist/`、`dist-electron/main.js`、`dist-electron/lm-cli.mjs`（`npm run build` 或 `npx tsc -b && npx vite build && npm run build:cli`）。
+  - 需先生成 `dist/`、`dist-electron/main.js`、`dist-cli/lm-cli.mjs`（`npm run build` 或 `npx tsc -b && npx vite build && npm run build:cli`）。
   - 端到端：`node scripts/verify/external-agent-stage1-e2e.mjs`（输出 `artifacts/verify/stage1-e2e-report.json`，覆盖 401/403/R3/隐私零泄露、无头自启与 `second-instance` 升 GUI、`--dry-run`、R1+R2 整批撤销、GUI 观战态 + 专注 `FocusDeferralTray` + 一键强制收回还原、5 客户端 `mcp-stdio` 闭环）。
   - 20 轮并发压测：`node scripts/verify/external-agent-stage1-stress.mjs`（输出 `artifacts/verify/stage1-stress-report.json`，覆盖 20 轮并发读 + 写租约 + 整批撤销 + 租约冲突 + 30 秒心跳超时回收、`PRAGMA quick_check === 'ok'`、0 `.corrupt-*` 与 FTS5/日记镜像一致性）。
 

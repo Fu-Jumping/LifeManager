@@ -5,7 +5,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const bundlePath = path.resolve(__dirname, '..', 'dist-electron', 'lm-cli.mjs');
+const bundlePath = path.resolve(__dirname, '..', 'dist-cli', 'lm-cli.mjs');
 
 if (!fs.existsSync(bundlePath)) {
   process.stderr.write(

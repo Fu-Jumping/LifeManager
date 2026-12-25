@@ -18,6 +18,7 @@ dist
 .dist-stale-quarantined/
 dist-ssr
 dist-electron/
+dist-cli/
 release/
 lifemanager/
 /.tmp/

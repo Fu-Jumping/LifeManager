@@ -2064,8 +2064,10 @@ describe('MCP 2025-11-25 Server, stdio proxy & lmCli', () => {
   it('EXT-1: ships ESM lm-cli.mjs and runs packaged app.asar.unpacked/bin/lm.mjs --help from typeless tmpdir with zero stderr warnings', async () => {
     const repoRoot = resolvePackageRoot(import.meta.url);
     const pkgRaw = await fs.readFile(path.join(repoRoot, 'package.json'), 'utf8');
-    const pkg = JSON.parse(pkgRaw) as { build?: { asarUnpack?: string[] } };
-    expect(pkg.build?.asarUnpack).toContain('dist-electron/lm-cli.mjs');
+    const pkg = JSON.parse(pkgRaw) as { build?: { files?: string[]; asarUnpack?: string[] } };
+    expect(pkg.build?.files).toContain('dist-cli/**/*');
+    expect(pkg.build?.asarUnpack).toContain('dist-cli/**/*');
+    expect(pkg.build?.asarUnpack?.some((entry) => entry.startsWith('dist-electron/'))).toBe(false);
     expect(pkg.build?.asarUnpack).not.toContain('dist-electron/lm-cli.js');
 
     const buildScriptSrc = await fs.readFile(path.join(repoRoot, 'scripts', 'build-cli.mjs'), 'utf8');
@@ -2073,7 +2075,7 @@ describe('MCP 2025-11-25 Server, stdio proxy & lmCli', () => {
     expect(buildScriptSrc).toContain('lm-cli.mjs');
     expect(binSrc).toContain('lm-cli.mjs');
 
-    const builtBundlePath = path.join(repoRoot, 'dist-electron', 'lm-cli.mjs');
+    const builtBundlePath = path.join(repoRoot, 'dist-cli', 'lm-cli.mjs');
     const hasBundle = await fs
       .access(builtBundlePath)
       .then(() => true)
@@ -2090,9 +2092,9 @@ describe('MCP 2025-11-25 Server, stdio proxy & lmCli', () => {
     tempDirs.push(tmpRoot);
     const unpackedDir = path.join(tmpRoot, 'app.asar.unpacked');
     await fs.mkdir(path.join(unpackedDir, 'bin'), { recursive: true });
-    await fs.mkdir(path.join(unpackedDir, 'dist-electron'), { recursive: true });
+    await fs.mkdir(path.join(unpackedDir, 'dist-cli'), { recursive: true });
     await fs.copyFile(path.join(repoRoot, 'bin', 'lm.mjs'), path.join(unpackedDir, 'bin', 'lm.mjs'));
-    await fs.copyFile(builtBundlePath, path.join(unpackedDir, 'dist-electron', 'lm-cli.mjs'));
+    await fs.copyFile(builtBundlePath, path.join(unpackedDir, 'dist-cli', 'lm-cli.mjs'));
 
     const runRes = spawnSync(
       process.execPath,

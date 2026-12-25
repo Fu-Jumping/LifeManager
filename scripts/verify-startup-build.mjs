@@ -7,6 +7,8 @@ const distDir = path.join(repoRoot, 'dist');
 const indexHtmlPath = path.join(distDir, 'index.html');
 const artifactsDir = path.join(repoRoot, 'artifacts', 'startup');
 const summaryPath = path.join(artifactsDir, 'build-summary.json');
+const requireUnpacked = process.argv.includes('--require-unpacked');
+const skipUnpacked = process.argv.includes('--skip-unpacked');
 
 const failures = [];
 
@@ -110,6 +112,29 @@ const collectRelativeFiles = (rootDir, predicate, currentRel = '') => {
 };
 
 const packageJson = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8'));
+const buildFiles = Array.isArray(packageJson.build?.files) ? packageJson.build.files : [];
+const asarUnpack = Array.isArray(packageJson.build?.asarUnpack) ? packageJson.build.asarUnpack : [];
+const hasDistCliFile = buildFiles.includes('dist-cli/**/*');
+const hasDistCliUnpack =
+  asarUnpack.includes('dist-cli/**/*') || asarUnpack.includes('dist-cli/lm-cli.mjs');
+const badDistElectronUnpack = asarUnpack.filter(
+  (item) => typeof item === 'string' && item.startsWith('dist-electron/'),
+);
+const asarConfigOk =
+  hasDistCliFile && hasDistCliUnpack && badDistElectronUnpack.length === 0;
+
+if (!hasDistCliFile) {
+  failures.push('package.json build.files 缺少 dist-cli/**/* 配置');
+}
+if (!hasDistCliUnpack) {
+  failures.push('package.json build.asarUnpack 缺少 dist-cli/**/* 配置');
+}
+if (badDistElectronUnpack.length > 0) {
+  failures.push(
+    `package.json build.asarUnpack 严禁包含 dist-electron/ 子路径（会触发父目录 unpacked 传播 bug）: ${badDistElectronUnpack.join(', ')}`,
+  );
+}
+
 const extraResources = packageJson.build?.extraResources ?? [];
 const hasSkillsExtraResource = extraResources.some(
   (item) =>
@@ -127,13 +152,74 @@ const sourceSkillsDir = path.join(repoRoot, 'electron', 'ai', 'skills');
 const expectedSkillMdFiles = collectRelativeFiles(sourceSkillsDir, (rel) =>
   rel.toLowerCase().endsWith('.md'),
 );
-const unpackedDir = path.join(repoRoot, 'release', String(packageJson.version ?? ''), 'win-unpacked');
-const unpackedSkillsDir = path.join(unpackedDir, 'resources', 'skills');
+const releaseVersionDir = path.join(repoRoot, 'release', String(packageJson.version ?? ''));
+const findUnpackedResourcesDir = () => {
+  const winResources = path.join(releaseVersionDir, 'win-unpacked', 'resources');
+  if (fs.existsSync(winResources)) return winResources;
+  const linuxResources = path.join(releaseVersionDir, 'linux-unpacked', 'resources');
+  if (fs.existsSync(linuxResources)) return linuxResources;
+  if (fs.existsSync(releaseVersionDir)) {
+    for (const entry of fs.readdirSync(releaseVersionDir, { withFileTypes: true })) {
+      if (!entry.isDirectory() || !entry.name.startsWith('mac')) continue;
+      const macResources = path.join(
+        releaseVersionDir,
+        entry.name,
+        `${packageJson.build?.productName ?? 'LifeManager'}.app`,
+        'Contents',
+        'Resources',
+      );
+      if (fs.existsSync(macResources)) return macResources;
+    }
+  }
+  return null;
+};
+
+const readAsarHeader = (asarPath) => {
+  const fd = fs.openSync(asarPath, 'r');
+  try {
+    const sizeBuf = Buffer.alloc(16);
+    const headerMetaRead = fs.readSync(fd, sizeBuf, 0, 16, 0);
+    if (headerMetaRead !== 16) {
+      throw new Error('app.asar 头部长度不足 16 字节');
+    }
+    const headerSize = sizeBuf.readUInt32LE(12);
+    const headerBuf = Buffer.alloc(headerSize);
+    const headerRead = fs.readSync(fd, headerBuf, 0, headerSize, 16);
+    if (headerRead !== headerSize) {
+      throw new Error('app.asar JSON 头部读取不完整');
+    }
+    return JSON.parse(headerBuf.toString('utf8'));
+  } finally {
+    fs.closeSync(fd);
+  }
+};
+
+const getAsarEntry = (header, relPath) => {
+  let current = header;
+  for (const segment of relPath.split('/')) {
+    if (!current || !current.files || !Object.prototype.hasOwnProperty.call(current.files, segment)) {
+      return null;
+    }
+    current = current.files[segment];
+  }
+  return current;
+};
+
+const unpackedResourcesDir = skipUnpacked ? null : findUnpackedResourcesDir();
+const unpackedSkillsDir = unpackedResourcesDir ? path.join(unpackedResourcesDir, 'skills') : null;
 let packagedSkillsStatus = 'skipped_no_unpacked';
 let packagedSkillMdCount = 0;
 let packagedSkillLeakedTsFiles = [];
+let packagedAsarStatus = 'skipped_no_unpacked';
+let packagedAsarDetails = {};
 
-if (fs.existsSync(unpackedDir)) {
+if (!unpackedResourcesDir) {
+  if (requireUnpacked) {
+    packagedSkillsStatus = 'missing_unpacked';
+    packagedAsarStatus = 'missing_unpacked';
+    failures.push(`未找到已解包的打包产物目录（${path.relative(repoRoot, releaseVersionDir)}）`);
+  }
+} else {
   if (!fs.existsSync(unpackedSkillsDir)) {
     packagedSkillsStatus = 'missing_dir';
     failures.push(`打包产物缺少内置技能目录: ${path.relative(repoRoot, unpackedSkillsDir)}`);
@@ -158,6 +244,53 @@ if (fs.existsSync(unpackedDir)) {
       packagedSkillsStatus = 'ok';
     }
   }
+
+  const asarPath = path.join(unpackedResourcesDir, 'app.asar');
+  const unpackedCliBin = path.join(unpackedResourcesDir, 'app.asar.unpacked', 'bin', 'lm.mjs');
+  const unpackedCliBundle = path.join(
+    unpackedResourcesDir,
+    'app.asar.unpacked',
+    'dist-cli',
+    'lm-cli.mjs',
+  );
+  if (!fs.existsSync(asarPath)) {
+    packagedAsarStatus = 'missing_asar';
+    failures.push(`打包产物缺少 app.asar: ${path.relative(repoRoot, asarPath)}`);
+  } else {
+    const header = readAsarHeader(asarPath);
+    const mainEntry = getAsarEntry(header, 'dist-electron/main.js');
+    const preloadEntry = getAsarEntry(header, 'dist-electron/preload.mjs');
+    const mainPackedOk = Boolean(mainEntry && !mainEntry.unpacked && typeof mainEntry.offset === 'string');
+    const preloadPackedOk = Boolean(
+      preloadEntry && !preloadEntry.unpacked && typeof preloadEntry.offset === 'string',
+    );
+    const cliBinExists = fs.existsSync(unpackedCliBin);
+    const cliBundleExists = fs.existsSync(unpackedCliBundle);
+    packagedAsarDetails = {
+      mainPackedOk,
+      preloadPackedOk,
+      cliBinExists,
+      cliBundleExists,
+    };
+
+    if (!mainPackedOk) {
+      failures.push('app.asar 头部中的 dist-electron/main.js 缺失或被误标为 unpacked');
+    }
+    if (!preloadPackedOk) {
+      failures.push('app.asar 头部中的 dist-electron/preload.mjs 缺失或被误标为 unpacked');
+    }
+    if (!cliBinExists) {
+      failures.push(`打包产物缺少 app.asar.unpacked/bin/lm.mjs: ${path.relative(repoRoot, unpackedCliBin)}`);
+    }
+    if (!cliBundleExists) {
+      failures.push(
+        `打包产物缺少 app.asar.unpacked/dist-cli/lm-cli.mjs: ${path.relative(repoRoot, unpackedCliBundle)}`,
+      );
+    }
+
+    packagedAsarStatus =
+      mainPackedOk && preloadPackedOk && cliBinExists && cliBundleExists ? 'ok' : 'invalid';
+  }
 }
 
 const summary = {
@@ -166,6 +299,11 @@ const summary = {
   rawDbReadPrewarm: !failures.some((failure) => failure.includes('raw dbRead')),
   mdxEditorEntryPreloadAbsent: !failures.some((failure) => failure.includes('vendor-mdxeditor')),
   staticChunkGraphAcyclic: !failures.some((failure) => failure.includes('循环依赖')),
+  packagedAsar: {
+    configOk: asarConfigOk,
+    status: packagedAsarStatus,
+    ...packagedAsarDetails,
+  },
   packagedSkills: {
     extraResourceConfigured: hasSkillsExtraResource,
     status: packagedSkillsStatus,
@@ -190,6 +328,9 @@ console.log(`- boot splash: ${summary.bootSplash ? 'ok' : 'missing'}`);
 console.log(`- raw dbRead prewarm: ${summary.rawDbReadPrewarm ? 'ok' : 'missing'}`);
 console.log(`- mdxeditor entry preload absent: ${summary.mdxEditorEntryPreloadAbsent ? 'ok' : 'present'}`);
 console.log(`- static chunk graph acyclic: ${summary.staticChunkGraphAcyclic ? 'ok' : 'cyclic'}`);
+console.log(
+  `- packaged asar: ${summary.packagedAsar.status} (config=${summary.packagedAsar.configOk ? 'ok' : 'invalid'})`,
+);
 console.log(
   `- packaged skills: ${summary.packagedSkills.status} (${summary.packagedSkills.packagedMarkdownCount}/${summary.packagedSkills.expectedMarkdownCount} md, config=${summary.packagedSkills.extraResourceConfigured ? 'ok' : 'missing'})`,
 );

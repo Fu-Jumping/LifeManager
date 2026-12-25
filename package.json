@@ -14,7 +14,7 @@
   },
   "scripts": {
     "dev": "vite",
-    "build": "node scripts/clean-dist-electron.mjs && tsc -b && vite build && npm run build:cli && node scripts/verify-startup-build.mjs && electron-builder",
+    "build": "node scripts/clean-dist-electron.mjs && tsc -b && vite build && npm run build:cli && node scripts/verify-startup-build.mjs --skip-unpacked && electron-builder && node scripts/verify-startup-build.mjs --require-unpacked",
     "build:cli": "node scripts/build-cli.mjs",
     "lint": "eslint . && node scripts/verify-icon-clipping.mjs",
     "migrate": "node scripts/migrate-db.cjs",
@@ -87,13 +87,14 @@
     "afterExtract": "./scripts/electronBuilder.afterExtract.cjs",
     "files": [
       "dist-electron/**/*",
+      "dist-cli/**/*",
       "dist/**/*",
       "bin/**/*"
     ],
     "asarUnpack": [
       "**/node_modules/better-sqlite3/**",
       "bin/**/*",
-      "dist-electron/lm-cli.mjs"
+      "dist-cli/**/*"
     ],
     "extraResources": [
       {
