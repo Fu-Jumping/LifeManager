@@ -13,15 +13,37 @@ const MEDIA_FILE_EXTENSIONS: Record<MediaSelectionKind, Set<string>> = {
   background: new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp']),
   audio: new Set(['.mp3', '.wav', '.ogg', '.m4a', '.flac', '.aac']),
 };
-const ALL_LIFEMANAGER_MEDIA_EXTENSIONS = new Set([
+const AUTO_ALLOWED_MEDIA_EXTENSIONS = new Set([
   ...MEDIA_FILE_EXTENSIONS.background,
-  '.svg',
   ...MEDIA_FILE_EXTENSIONS.audio,
 ]);
+const ALL_LIFEMANAGER_MEDIA_EXTENSIONS = new Set([
+  ...AUTO_ALLOWED_MEDIA_EXTENSIONS,
+  '.svg',
+]);
 const UNC_HOST_SENTINEL = '__unc__';
+const MAX_SESSION_AUTHORIZED_MEDIA_FILES = 10_000;
 
-export const isAllowedLifemanagerMediaExtension = (filePath: string): boolean =>
-  ALL_LIFEMANAGER_MEDIA_EXTENSIONS.has(path.extname(filePath).toLowerCase());
+interface SessionAuthorizedMediaEntry {
+  realPath: string;
+  allowSvg: boolean;
+}
+
+const sessionAuthorizedMediaFiles = new Map<string, SessionAuthorizedMediaEntry>();
+
+export const isAllowedAutoMediaExtension = (filePath: string): boolean =>
+  AUTO_ALLOWED_MEDIA_EXTENSIONS.has(path.extname(filePath).toLowerCase());
+
+export const isAllowedLifemanagerMediaExtension = (
+  filePath: string,
+  options?: { allowSvg?: boolean },
+): boolean => {
+  const ext = path.extname(filePath).toLowerCase();
+  if (options?.allowSvg === false) {
+    return AUTO_ALLOWED_MEDIA_EXTENSIONS.has(ext);
+  }
+  return ALL_LIFEMANAGER_MEDIA_EXTENSIONS.has(ext);
+};
 
 const safeDecodePathname = (pathname: string): string =>
   pathname.split('/').map(safeDecodeURIComponent).join('/');
@@ -338,23 +360,270 @@ export const listMediaFilesRecursive = async (
   return files.sort((left, right) => left.localeCompare(right));
 };
 
-const isFilesystemRootPath = (dirPath: string): boolean => {
-  const normalized = path.resolve(dirPath);
-  const parsed = path.parse(normalized);
-  return parsed.root === normalized;
+const isFilesystemRootPath = (
+  dirPath: string,
+  platform: NodeJS.Platform = process.platform,
+): boolean => {
+  const pathImpl = getPathImpl(platform);
+  const normalized = pathImpl.resolve(dirPath);
+  const parsed = pathImpl.parse(normalized);
+  return normalizeFilePathForCompare(parsed.root, platform) === normalizeFilePathForCompare(normalized, platform);
 };
 
-export const collectAuthorizedMediaRoots = (selection: { filePaths: string[]; baseDir: string | null }) => {
+const isPathEqualOrWithinDir = (
+  targetPath: string,
+  dirPath: string,
+  platform: NodeJS.Platform = process.platform,
+): boolean => {
+  const pathImpl = getPathImpl(platform);
+  const normTarget = normalizeFilePathForCompare(targetPath, platform);
+  const normDir = normalizeFilePathForCompare(dirPath, platform).replace(/[\\/]+$/, '');
+  if (!normDir) {
+    return false;
+  }
+  if (normTarget === normDir) {
+    return true;
+  }
+  const sep = pathImpl.sep;
+  return normTarget.startsWith(`${normDir}${sep}`);
+};
+
+export interface SensitiveMediaPathOptions {
+  userDataDir?: string | null;
+  platform?: NodeJS.Platform;
+  /** 是否允许 userData/media 固定目录通过检查（默认 true；写入 media-roots.json 时传 false）。 */
+  allowUserDataMediaSubdir?: boolean;
+}
+
+const getSystemSensitiveDirectories = (platform: NodeJS.Platform): {
+  exactOnly: string[];
+  recursive: string[];
+} => {
+  if (platform === 'win32') {
+    const winDir = process.env.SystemRoot || process.env.WINDIR || 'C:\\Windows';
+    const programFiles = process.env.ProgramFiles || 'C:\\Program Files';
+    const programFilesX86 = process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
+    const programData = process.env.ProgramData || 'C:\\ProgramData';
+    const driveRoot = path.win32.parse(winDir).root || 'C:\\';
+    return {
+      exactOnly: [path.win32.join(driveRoot, 'Users')],
+      recursive: [winDir, programFiles, programFilesX86, programData],
+    };
+  }
+  if (platform === 'darwin') {
+    return {
+      exactOnly: ['/Users'],
+      recursive: [
+        '/System',
+        '/Library',
+        '/Applications',
+        '/bin',
+        '/sbin',
+        '/usr',
+        '/etc',
+        '/var',
+        '/dev',
+        '/private/etc',
+        '/private/var',
+      ],
+    };
+  }
+  return {
+    exactOnly: ['/home'],
+    recursive: [
+      '/etc',
+      '/var',
+      '/bin',
+      '/sbin',
+      '/usr',
+      '/proc',
+      '/sys',
+      '/dev',
+      '/boot',
+      '/lib',
+      '/lib64',
+      '/root',
+      '/run',
+    ],
+  };
+};
+
+export const isSensitiveMediaPath = (
+  targetPath: string,
+  options: SensitiveMediaPathOptions = {},
+): boolean => {
+  if (typeof targetPath !== 'string' || targetPath.trim().length === 0 || targetPath.includes('\0')) {
+    return true;
+  }
+  const platform = options.platform ?? process.platform;
+  const pathImpl = getPathImpl(platform);
+  const resolved = normalizeFsPath(targetPath, platform);
+  if (isFilesystemRootPath(resolved, platform)) {
+    return true;
+  }
+
+  const compareTarget = normalizeFilePathForCompare(resolved, platform);
+  const { exactOnly, recursive } = getSystemSensitiveDirectories(platform);
+  for (const exactDir of exactOnly) {
+    if (compareTarget === normalizeFilePathForCompare(exactDir, platform)) {
+      return true;
+    }
+  }
+  for (const sysDir of recursive) {
+    if (isPathEqualOrWithinDir(resolved, sysDir, platform)) {
+      return true;
+    }
+  }
+
+  if (typeof options.userDataDir === 'string' && options.userDataDir.trim().length > 0) {
+    const userDataMediaDir = pathImpl.join(options.userDataDir, 'media');
+    if (isPathEqualOrWithinDir(resolved, options.userDataDir, platform)) {
+      if (options.allowUserDataMediaSubdir === false) {
+        return true;
+      }
+      if (!isPathEqualOrWithinDir(resolved, userDataMediaDir, platform)) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+};
+
+export interface AuthorizeSessionMediaOptions extends SensitiveMediaPathOptions {
+  /** 是否显式允许授权 `.svg` 文件；自动预授权场景必须保持 `false`。 */
+  allowSvg?: boolean;
+}
+
+/**
+ * 仅在当前进程内存中授权具体、真实存在的非敏感媒体文件，不向 `media-roots.json` 持久化目录。
+ */
+export const authorizeMediaFilesForSession = (
+  filePaths: readonly string[],
+  options: AuthorizeSessionMediaOptions = {},
+): string[] => {
+  if (!Array.isArray(filePaths) || filePaths.length === 0) {
+    return [];
+  }
+  const platform = options.platform ?? process.platform;
+  const allowSvg = options.allowSvg === true;
+  const authorized: string[] = [];
+  const seenInCall = new Set<string>();
+
+  for (const rawPath of filePaths) {
+    if (typeof rawPath !== 'string' || rawPath.trim().length === 0 || rawPath.includes('\0')) {
+      continue;
+    }
+    const normalized = normalizeFsPath(rawPath, platform);
+    if (!isAllowedLifemanagerMediaExtension(normalized, { allowSvg })) {
+      continue;
+    }
+    if (isSensitiveMediaPath(normalized, options)) {
+      continue;
+    }
+
+    let realPath: string;
+    try {
+      const stat = fs.statSync(normalized);
+      if (!stat.isFile()) {
+        continue;
+      }
+      realPath = normalizeFsPath(fs.realpathSync(normalized), platform);
+    } catch {
+      continue;
+    }
+
+    if (!isAllowedLifemanagerMediaExtension(realPath, { allowSvg })) {
+      continue;
+    }
+    if (isSensitiveMediaPath(realPath, options)) {
+      continue;
+    }
+
+    const compareKey = normalizeFilePathForCompare(realPath, platform);
+    const existing = sessionAuthorizedMediaFiles.get(compareKey);
+    if (existing) {
+      if (allowSvg && !existing.allowSvg) {
+        existing.allowSvg = true;
+      }
+    } else {
+      if (sessionAuthorizedMediaFiles.size >= MAX_SESSION_AUTHORIZED_MEDIA_FILES) {
+        const oldestKey = sessionAuthorizedMediaFiles.keys().next().value;
+        if (oldestKey !== undefined) {
+          sessionAuthorizedMediaFiles.delete(oldestKey);
+        }
+      }
+      sessionAuthorizedMediaFiles.set(compareKey, { realPath, allowSvg });
+    }
+
+    if (!seenInCall.has(compareKey)) {
+      seenInCall.add(compareKey);
+      authorized.push(realPath);
+    }
+  }
+
+  return authorized;
+};
+
+export const isMediaFileAuthorizedForSession = (
+  targetPath: string,
+  platform: NodeJS.Platform = process.platform,
+): boolean => {
+  if (typeof targetPath !== 'string' || targetPath.trim().length === 0 || targetPath.includes('\0')) {
+    return false;
+  }
+  const normalized = normalizeFsPath(targetPath, platform);
+  const directKey = normalizeFilePathForCompare(normalized, platform);
+  let entry = sessionAuthorizedMediaFiles.get(directKey);
+  if (!entry) {
+    try {
+      const realPath = normalizeFsPath(fs.realpathSync(normalized), platform);
+      const realKey = normalizeFilePathForCompare(realPath, platform);
+      entry = sessionAuthorizedMediaFiles.get(realKey);
+    } catch {
+      return false;
+    }
+  }
+  if (!entry) {
+    return false;
+  }
+  return isAllowedLifemanagerMediaExtension(normalized, { allowSvg: entry.allowSvg });
+};
+
+export const getSessionAuthorizedMediaFiles = (): string[] =>
+  Array.from(sessionAuthorizedMediaFiles.values(), (entry) => entry.realPath);
+
+export const clearSessionAuthorizedMediaFiles = (): void => {
+  sessionAuthorizedMediaFiles.clear();
+};
+
+export const collectAuthorizedMediaRoots = (
+  selection: { filePaths: string[]; baseDir: string | null },
+  options: AuthorizeSessionMediaOptions = {},
+) => {
+  const platform = options.platform ?? process.platform;
+  const pathImpl = getPathImpl(platform);
+  const allowSvg = options.allowSvg === true;
+  const sensitiveCheckOptions: SensitiveMediaPathOptions = {
+    ...options,
+    platform,
+    allowUserDataMediaSubdir: false,
+  };
+
   if (selection.baseDir) {
-    const normalizedBase = normalizeFsPath(selection.baseDir);
-    return isFilesystemRootPath(normalizedBase) ? [] : [normalizedBase];
+    const normalizedBase = normalizeFsPath(selection.baseDir, platform);
+    if (isSensitiveMediaPath(normalizedBase, sensitiveCheckOptions)) {
+      return [];
+    }
+    return [normalizedBase];
   }
 
   return normalizeRootList(
     selection.filePaths
-      .filter((filePath) => isAllowedLifemanagerMediaExtension(filePath))
-      .map((filePath) => path.dirname(filePath))
-      .filter((dir) => !isFilesystemRootPath(dir)),
+      .filter((filePath) => isAllowedLifemanagerMediaExtension(filePath, { allowSvg }))
+      .map((filePath) => pathImpl.dirname(normalizeFsPath(filePath, platform)))
+      .filter((dir) => !isSensitiveMediaPath(dir, sensitiveCheckOptions)),
+    platform,
   );
 };
 
@@ -523,4 +792,33 @@ export const isPathAllowedByRoots = (
 
     return false;
   });
+};
+
+export interface MediaRequestAuthorizationOptions extends SensitiveMediaPathOptions {
+  roots: readonly string[];
+  allowSessionFiles?: boolean;
+  allowSvgFromRoots?: boolean;
+}
+
+export const isMediaRequestAuthorized = (
+  targetPath: string,
+  options: MediaRequestAuthorizationOptions,
+): boolean => {
+  const platform = options.platform ?? process.platform;
+  if (isSensitiveMediaPath(targetPath, { userDataDir: options.userDataDir, platform })) {
+    return false;
+  }
+
+  if (options.allowSessionFiles !== false && isMediaFileAuthorizedForSession(targetPath, platform)) {
+    return true;
+  }
+
+  if (
+    isPathAllowedByRoots(targetPath, [...options.roots], platform)
+    && isAllowedLifemanagerMediaExtension(targetPath, { allowSvg: options.allowSvgFromRoots ?? true })
+  ) {
+    return true;
+  }
+
+  return false;
 };

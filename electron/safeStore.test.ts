@@ -150,4 +150,50 @@ describe('createSafeElectronStore (CORE-5)', () => {
     relRecovered.set('ok', 1);
     expect(relRecovered.get('ok')).toBe(1);
   });
+
+  it('T02-03: retries transient EBUSY/EPERM/EAGAIN/EACCES lock errors and never backs up or deletes valid config.json', async () => {
+    const configPath = path.join(currentUserDataDir, 'config.json');
+    const validPayload = JSON.stringify({ notesRootPath: 'E:\\ImportantNotes' });
+    fs.writeFileSync(configPath, validPayload, 'utf8');
+
+    let attempts = 0;
+    const RealStore = (await import('electron-store')).default;
+
+    vi.doMock('electron-store', () => ({
+      default: class FlakyLockStore extends RealStore {
+        constructor(options: Record<string, unknown> = {}) {
+          attempts += 1;
+          if (attempts <= 2) {
+            throw Object.assign(new Error('resource busy or locked'), {
+              code: attempts === 1 ? 'EBUSY' : 'EPERM',
+            });
+          }
+          super(options);
+        }
+      },
+    }));
+
+    const { createSafeElectronStore } = await import('./safeStore');
+    const store = createSafeElectronStore({ cwd: currentUserDataDir });
+
+    expect(attempts).toBe(3);
+    expect(store.get('notesRootPath')).toBe('E:\\ImportantNotes');
+    expect(fs.readdirSync(currentUserDataDir).filter((f) => f.includes('.corrupt.'))).toEqual([]);
+    expect(fs.readFileSync(configPath, 'utf8')).toBe(validPayload);
+
+    // Exhausted persistent EACCES lock must throw instead of deleting config.json
+    vi.resetModules();
+    vi.doMock('electron-store', () => ({
+      default: class AlwaysLockedStore {
+        constructor() {
+          throw Object.assign(new Error('permission denied'), { code: 'EACCES' });
+        }
+      },
+    }));
+
+    const { createSafeElectronStore: createLockedStore } = await import('./safeStore');
+    expect(() => createLockedStore({ cwd: currentUserDataDir })).toThrow(/permission denied/);
+    expect(fs.readdirSync(currentUserDataDir).filter((f) => f.includes('.corrupt.'))).toEqual([]);
+    expect(fs.readFileSync(configPath, 'utf8')).toBe(validPayload);
+  });
 });

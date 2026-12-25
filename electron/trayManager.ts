@@ -49,7 +49,8 @@ export const createTrayManager = (options: TrayManagerOptions) => {
   const quitApp = () => {
     isQuitting = true;
     shouldRestoreTrayOnCancel = Boolean(tray);
-    disposeTray();
+    // T02-04 / T08-02: 退出确认或 before-quit 拦截完成前不得提前销毁托盘，
+    // 仅在不可逆退出时通过 destroyTray() / dispose() 释放，取消退出时托盘保持存活可用。
     options.quitApp();
   };
 
@@ -197,6 +198,10 @@ export const createTrayManager = (options: TrayManagerOptions) => {
     disposeTray();
   };
 
+  const destroyTray = () => {
+    dispose();
+  };
+
   return {
     attachWindow,
     handleWindowClose,
@@ -206,6 +211,7 @@ export const createTrayManager = (options: TrayManagerOptions) => {
     markQuitting,
     cancelQuit,
     setExternalAgentNotice,
+    destroyTray,
     dispose,
     isQuitting: () => isQuitting,
   };

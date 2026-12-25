@@ -928,22 +928,21 @@ describe('TaskEditModal project mode', () => {
     expect(resolveEffectiveTimeRange(saved.startTime, saved.endTime)?.isOvernight).toBe(false);
   });
 
-  it('TASKS-12: prompts unsaved-changes confirmation when only description is edited, and skips prompt when untouched or reverted', async () => {
-    const existingTask = {
-      id: 'desc-dirty-task',
-      title: '仅改描述脏检查测试',
-      description: '原始描述内容',
-      status: 'todo' as const,
-      isDailyPlan: false,
-      timeSpent: 0,
-      dateMode: 'single' as const,
-      startDate: '2026-05-04',
-      planDate: '2026-05-04',
-      createdAt: '2026-05-04T08:00:00.000Z',
-      updatedAt: '2026-05-04T08:00:00.000Z',
-    };
+  const createDirtyCheckTask = () => ({
+    id: 'desc-dirty-task',
+    title: '仅改描述脏检查测试',
+    description: '原始描述内容',
+    status: 'todo' as const,
+    isDailyPlan: false,
+    timeSpent: 0,
+    dateMode: 'single' as const,
+    startDate: '2026-05-04',
+    planDate: '2026-05-04',
+    createdAt: '2026-05-04T08:00:00.000Z',
+    updatedAt: '2026-05-04T08:00:00.000Z',
+  });
 
-    // 1. 未修改任何字段：点击取消直接关闭，不弹确认框
+  it('TASKS-12 (1/4): closes directly on cancel without confirmation when task is untouched', () => {
     const onCancelUntouched = vi.fn();
     render(
       <AntdApp>
@@ -951,17 +950,17 @@ describe('TaskEditModal project mode', () => {
           visible
           onCancel={onCancelUntouched}
           onSuccess={vi.fn()}
-          task={existingTask}
+          task={createDirtyCheckTask()}
         />
       </AntdApp>,
     );
+
     fireEvent.click(screen.getByRole('button', { name: '取消' }));
     expect(onCancelUntouched).toHaveBeenCalledTimes(1);
     expect(screen.queryByText('尚未保存修改，是否直接关闭？')).not.toBeInTheDocument();
+  });
 
-    cleanup();
-
-    // 2. 仅编辑任务描述：点击取消或关闭按钮应弹出未保存确认框
+  it('TASKS-12 (2/4): prompts unsaved confirmation when only description is edited, keeps draft on continue, and skips prompt after reverting', async () => {
     const onCancelDirty = vi.fn();
     render(
       <AntdApp>
@@ -969,7 +968,7 @@ describe('TaskEditModal project mode', () => {
           visible
           onCancel={onCancelDirty}
           onSuccess={vi.fn()}
-          task={existingTask}
+          task={createDirtyCheckTask()}
         />
       </AntdApp>,
     );
@@ -990,10 +989,9 @@ describe('TaskEditModal project mode', () => {
     fireEvent.change(editor, { target: { value: '原始描述内容' } });
     fireEvent.click(screen.getByRole('button', { name: '取消' }));
     expect(onCancelDirty).toHaveBeenCalledTimes(1);
+  });
 
-    cleanup();
-
-    // 3. 修改描述后通过右上角关闭按钮确认「直接关闭」可正常退出
+  it('TASKS-12 (3/4): prompts unsaved confirmation from close button when description is edited and closes after confirmation', async () => {
     const onCancelConfirmClose = vi.fn();
     render(
       <AntdApp>
@@ -1001,10 +999,11 @@ describe('TaskEditModal project mode', () => {
           visible
           onCancel={onCancelConfirmClose}
           onSuccess={vi.fn()}
-          task={existingTask}
+          task={createDirtyCheckTask()}
         />
       </AntdApp>,
     );
+
     fireEvent.change(screen.getByLabelText('markdown-editor'), { target: { value: '待放弃的新描述' } });
     fireEvent.click(screen.getByRole('button', { name: '关闭任务编辑' }));
     expect((await screen.findAllByText('尚未保存修改，是否直接关闭？')).length).toBeGreaterThan(0);
@@ -1014,10 +1013,9 @@ describe('TaskEditModal project mode', () => {
     await waitFor(() => {
       expect(onCancelConfirmClose).toHaveBeenCalledTimes(1);
     });
+  });
 
-    cleanup();
-
-    // 4. 修改常规表单项（如任务名称）同样可靠弹出未保存确认框
+  it('TASKS-12 (4/4): prompts unsaved confirmation on cancel when regular form fields like title are edited', async () => {
     const onCancelTitleDirty = vi.fn();
     render(
       <AntdApp>
@@ -1025,10 +1023,11 @@ describe('TaskEditModal project mode', () => {
           visible
           onCancel={onCancelTitleDirty}
           onSuccess={vi.fn()}
-          task={existingTask}
+          task={createDirtyCheckTask()}
         />
       </AntdApp>,
     );
+
     fireEvent.change(screen.getByRole('textbox', { name: /任务名称/ }), { target: { value: '改了标题未保存' } });
     fireEvent.click(screen.getByRole('button', { name: '取消' }));
     expect((await screen.findAllByText('尚未保存修改，是否直接关闭？')).length).toBeGreaterThan(0);

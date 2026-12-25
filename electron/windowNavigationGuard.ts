@@ -3,6 +3,7 @@ import path from 'node:path';
 import type { BrowserWindow as ElectronBrowserWindow } from 'electron';
 
 const SAFE_EXTERNAL_PROTOCOLS = new Set(['http:', 'https:', 'mailto:']);
+const AUXILIARY_QUERY_KEYS = ['notes-export', 'focusFloating'] as const;
 
 export interface WindowNavigationGuardOptions {
   /** 允许在应用窗口内直接导航的源站（例如开发服务器 origin）。 */
@@ -11,6 +12,8 @@ export interface WindowNavigationGuardOptions {
   allowedFilePaths?: readonly string[];
   /** 是否把安全的外部链接转交给系统默认浏览器打开。 */
   allowExternalOpen?: boolean;
+  /** 辅助窗口必须保持的查询参数（例如 `{ 'notes-export': '1' }` 或 `{ focusFloating: '1' }`）。 */
+  requiredQueryParams?: Readonly<Record<string, string>>;
 }
 
 const isAllowedExternalUrl = (rawUrl: string): boolean => {
@@ -29,10 +32,57 @@ const normalizeFilePathForCompare = (filePath: string): string => {
     : resolved;
 };
 
+const extractAuxiliaryQueryParams = (rawUrl: string): Record<string, string> | undefined => {
+  if (!rawUrl || rawUrl.includes('\0')) {
+    return undefined;
+  }
+  try {
+    const parsed = new URL(rawUrl);
+    for (const key of AUXILIARY_QUERY_KEYS) {
+      const values = parsed.searchParams.getAll(key);
+      if (values.length === 1 && values[0] === '1') {
+        return { [key]: '1' };
+      }
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+};
+
+const matchesRequiredQueryParams = (
+  parsed: URL,
+  requiredQueryParams?: Readonly<Record<string, string>>,
+): boolean => {
+  if (!requiredQueryParams) {
+    return true;
+  }
+  const entries = Object.entries(requiredQueryParams);
+  if (entries.length === 0) {
+    return true;
+  }
+  for (const [key, expectedValue] of entries) {
+    const values = parsed.searchParams.getAll(key);
+    if (values.length !== 1 || values[0] !== expectedValue) {
+      return false;
+    }
+  }
+  // 禁止同时携带其他辅助窗口标记参数，防止跨辅助模式切换。
+  for (const auxKey of AUXILIARY_QUERY_KEYS) {
+    if (!Object.prototype.hasOwnProperty.call(requiredQueryParams, auxKey)) {
+      if (parsed.searchParams.has(auxKey)) {
+        return false;
+      }
+    }
+  }
+  return true;
+};
+
 export const isAllowedAppNavigation = (
   rawUrl: string,
   allowedOrigins: ReadonlySet<string>,
   allowedFilePaths: ReadonlySet<string>,
+  requiredQueryParams?: Readonly<Record<string, string>>,
 ): boolean => {
   if (!rawUrl || rawUrl.includes('\0')) {
     return false;
@@ -40,6 +90,9 @@ export const isAllowedAppNavigation = (
 
   try {
     const parsed = new URL(rawUrl);
+    if (!matchesRequiredQueryParams(parsed, requiredQueryParams)) {
+      return false;
+    }
     if (allowedOrigins.size > 0 && allowedOrigins.has(parsed.origin)) {
       return true;
     }
@@ -133,6 +186,19 @@ export const attachWindowNavigationGuards = (
 
   const { allowedOrigins, allowedFilePaths } = resolveDefaultAllowedNavigationTargets(options);
   const allowExternalOpen = options.allowExternalOpen ?? true;
+  let latchedRequiredQueryParams: Readonly<Record<string, string>> | undefined = options.requiredQueryParams;
+
+  const resolveRequiredQueryParams = (): Readonly<Record<string, string>> | undefined => {
+    if (latchedRequiredQueryParams) {
+      return latchedRequiredQueryParams;
+    }
+    const currentUrl = typeof webContents.getURL === 'function' ? webContents.getURL() : '';
+    const detected = extractAuxiliaryQueryParams(currentUrl);
+    if (detected) {
+      latchedRequiredQueryParams = detected;
+    }
+    return latchedRequiredQueryParams;
+  };
 
   if (typeof webContents.setWindowOpenHandler === 'function') {
     webContents.setWindowOpenHandler(({ url }) => {
@@ -144,8 +210,16 @@ export const attachWindowNavigationGuards = (
   }
 
   if (typeof webContents.on === 'function') {
+    webContents.on('did-navigate', (_event: unknown, url?: string) => {
+      if (!latchedRequiredQueryParams && typeof url === 'string') {
+        const detected = extractAuxiliaryQueryParams(url);
+        if (detected) {
+          latchedRequiredQueryParams = detected;
+        }
+      }
+    });
     const handleNavigation = (event: { preventDefault: () => void }, url: string) => {
-      if (isAllowedAppNavigation(url, allowedOrigins, allowedFilePaths)) {
+      if (isAllowedAppNavigation(url, allowedOrigins, allowedFilePaths, resolveRequiredQueryParams())) {
         return;
       }
       event.preventDefault();

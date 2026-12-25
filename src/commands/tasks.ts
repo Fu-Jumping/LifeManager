@@ -11,7 +11,7 @@ import { enqueueCollectionOp, enqueueCollectionOps } from '../utils/commandQueue
 import { buildFocusDayRecords, resolveFocusTaskTargetId } from './focus';
 import { resolveProjectStartDate, syncProjectTask } from '../services/projectRules';
 import { clampDaysCount } from '../utils/dayCountProgress';
-import { formatLogicalDate, normalizeDayStartHour } from '../utils/logicalDate';
+import { formatLogicalDate, isValidCalendarDate, normalizeDayStartHour } from '../utils/logicalDate';
 import { MAX_SAFE_PROGRESS_VALUE } from '../utils/progressTime';
 import { isActiveFocusLog } from '../utils/syncFilters';
 
@@ -82,6 +82,28 @@ export interface TaskCommands {
   purgeExpiredDeletedTasks: (retentionDays?: number, now?: Date | string | number) => Promise<DeleteTasksResult>;
 }
 
+const RECURRING_TASK_OCCURRENCE_ID_REGEX = /^(.+):(\d{4}-\d{2}-\d{2})$/;
+
+const parseRecurringOccurrenceId = (
+  taskId: string,
+): { baseTaskId: string; occurrenceDate: string } | null => {
+  const match = RECURRING_TASK_OCCURRENCE_ID_REGEX.exec(taskId);
+  if (!match) {
+    return null;
+  }
+
+  const baseTaskId = match[1];
+  const occurrenceDate = match[2];
+  if (!baseTaskId || !isValidCalendarDate(occurrenceDate)) {
+    return null;
+  }
+
+  return {
+    baseTaskId,
+    occurrenceDate,
+  };
+};
+
 export const createTaskCommands = (
   deps: { taskRepo?: TaskRepository; appRepo?: AppRepository } = {},
 ): TaskCommands => {
@@ -99,13 +121,22 @@ export const createTaskCommands = (
     snapshot: Pick<DBData, 'tasks' | 'taskOccurrences'> & { settings?: DBData['settings'] },
     taskId: string,
   ): Task | undefined => {
-    const [baseTaskId, occurrenceDate] = taskId.split(':');
-    if (!baseTaskId || !occurrenceDate) {
+    if (snapshot.tasks.some((task) => task.id === taskId)) {
+      return undefined;
+    }
+
+    const parsed = parseRecurringOccurrenceId(taskId);
+    if (!parsed || !findBaseRecurringTask(snapshot.tasks, parsed.baseTaskId)) {
       return undefined;
     }
 
     const startOfWeek: 0 | 1 = snapshot.settings?.schedule?.startOfWeek === 0 ? 0 : 1;
-    return resolveRecurringOccurrenceTask(snapshot, baseTaskId, occurrenceDate, { startOfWeek });
+    return resolveRecurringOccurrenceTask(
+      snapshot,
+      parsed.baseTaskId,
+      parsed.occurrenceDate,
+      { startOfWeek },
+    );
   };
 
   const readAppCollection = async <K extends 'focusLogs' | 'progressRecords' | 'taskOccurrences' | 'courses'>(
@@ -201,8 +232,10 @@ export const createTaskCommands = (
     (task) => task.id === taskId && task.dateMode === 'recurring' && task.recurringRule && !task.deletedAt,
   );
 
-  const updateRecurringOccurrence = (
-    occurrenceTaskId: string,
+  const applyRecurringOccurrenceUpdateUnlocked = async (
+    snapshot: Pick<DBData, 'tasks' | 'taskOccurrences'> & { settings?: DBData['settings'] },
+    baseTask: Task,
+    currentOccurrenceTask: Task,
     updater: (
       baseTask: Task,
       currentOccurrenceTask: Task,
@@ -210,27 +243,7 @@ export const createTaskCommands = (
     ) => TaskOccurrenceRecord | null,
     nowIso: string,
     options?: { replace?: boolean },
-  ): Promise<UpdateTaskResult> => enqueueCollectionOp('taskOccurrences', async () => {
-    if (!deps.appRepo) invalidateRawDbSnapshot();
-    const snapshot = await appRepo.readSnapshot();
-    const currentOccurrenceTask = resolveOccurrenceFromSnapshot(snapshot, occurrenceTaskId);
-    if (!currentOccurrenceTask?.occurrenceMeta) {
-      return {
-        changed: false,
-        task: undefined,
-        tasks: snapshot.tasks,
-      };
-    }
-
-    const baseTask = findBaseRecurringTask(snapshot.tasks, currentOccurrenceTask.occurrenceMeta.taskId);
-    if (!baseTask) {
-      return {
-        changed: false,
-        task: undefined,
-        tasks: snapshot.tasks,
-      };
-    }
-
+  ): Promise<UpdateTaskResult> => {
     const existingRecord = (snapshot.taskOccurrences ?? []).find(
       (item) => item.id === currentOccurrenceTask.id && !item.deletedAt,
     );
@@ -250,8 +263,8 @@ export const createTaskCommands = (
         taskOccurrences: nextRecords,
         settings: snapshot.settings,
       },
-      currentOccurrenceTask.occurrenceMeta.taskId,
-      currentOccurrenceTask.occurrenceMeta.occurrenceDate,
+      currentOccurrenceTask.occurrenceMeta!.taskId,
+      currentOccurrenceTask.occurrenceMeta!.occurrenceDate,
       { startOfWeek },
     )
       ?? {
@@ -264,7 +277,55 @@ export const createTaskCommands = (
       task: nextResolvedTask,
       tasks: snapshot.tasks,
     };
-  });
+  };
+
+  type ResolvedTaskTarget =
+    | { kind: 'regular' }
+    | {
+        kind: 'recurring';
+        snapshot: DBData;
+        baseTask: Task;
+        currentOccurrenceTask: Task;
+      }
+    | { kind: 'missing'; tasks: Task[] };
+
+  const resolveTaskTargetUnlocked = async (
+    taskId: string,
+    parsedOccurrenceId: { baseTaskId: string; occurrenceDate: string },
+  ): Promise<ResolvedTaskTarget> => {
+    if (deps.taskRepo && !deps.appRepo) {
+      const tasks = await taskRepo.readAll();
+      if (tasks.some((task) => task.id === taskId)) {
+        return { kind: 'regular' };
+      }
+      if (!findBaseRecurringTask(tasks, parsedOccurrenceId.baseTaskId)) {
+        return { kind: 'missing', tasks };
+      }
+    }
+
+    if (!deps.appRepo) invalidateRawDbSnapshot();
+    const snapshot = await appRepo.readSnapshot();
+    if (snapshot.tasks.some((task) => task.id === taskId)) {
+      return { kind: 'regular' };
+    }
+
+    const baseTask = findBaseRecurringTask(snapshot.tasks, parsedOccurrenceId.baseTaskId);
+    if (!baseTask) {
+      return { kind: 'missing', tasks: snapshot.tasks };
+    }
+
+    const currentOccurrenceTask = resolveOccurrenceFromSnapshot(snapshot, taskId);
+    if (!currentOccurrenceTask?.occurrenceMeta) {
+      return { kind: 'missing', tasks: snapshot.tasks };
+    }
+
+    return {
+      kind: 'recurring',
+      snapshot,
+      baseTask,
+      currentOccurrenceTask,
+    };
+  };
 
   const normalizeTaskForSave = (
     task: Task,
@@ -296,94 +357,107 @@ export const createTaskCommands = (
     return normalizedTask;
   };
 
+  const setTaskCompletedRegularUnlocked = async (
+    taskId: string,
+    completed: boolean,
+    nowIso: string,
+  ): Promise<SetTaskCompletedResult> => {
+    invalidateDefaultSnapshot();
+    const tasks = await taskRepo.readAll();
+    let changed = false;
+    let updatedTask: Task | undefined;
+
+    const nextTasks = tasks.map((task) => {
+      if (task.id !== taskId || task.deletedAt || task.dateMode === 'recurring') {
+        return task;
+      }
+
+      const nextStatus = completed ? 'completed' : 'todo';
+      const needsUpdate = task.status !== nextStatus;
+      if (!needsUpdate) {
+        updatedTask = task;
+        return task;
+      }
+
+      changed = true;
+      updatedTask = {
+        ...task,
+        status: nextStatus,
+        updatedAt: nowIso,
+      };
+      return updatedTask;
+    });
+
+    if (changed) {
+      await taskRepo.writeAll(nextTasks);
+    }
+
+    return {
+      changed,
+      task: updatedTask,
+    };
+  };
+
   const setTaskCompleted = async (
     taskId: string,
     completed: boolean,
     nowIso = new Date().toISOString(),
   ): Promise<SetTaskCompletedResult> => {
-    if (taskId.includes(':')) {
-      const nextStatus = completed ? 'completed' : 'todo';
-      return enqueueCollectionOp('taskOccurrences', async () => {
-        if (!deps.appRepo) invalidateRawDbSnapshot();
-        const snapshot = await appRepo.readSnapshot();
-        const currentOccurrenceTask = resolveOccurrenceFromSnapshot(snapshot, taskId);
-        if (!currentOccurrenceTask?.occurrenceMeta) {
-          return {
-            changed: false,
-            task: undefined,
-          };
-        }
-        if (currentOccurrenceTask.status === nextStatus) {
-          return {
-            changed: false,
-            task: currentOccurrenceTask,
-          };
-        }
-        const existingRecord = (snapshot.taskOccurrences ?? []).find(
-          (item) => item.id === currentOccurrenceTask.id && !item.deletedAt,
-        );
-        const nextRecord: TaskOccurrenceRecord = {
-          ...buildOccurrenceRecordBase(currentOccurrenceTask, nowIso, existingRecord),
-          statusOverride: nextStatus,
-        };
-        const nextRecords = await upsertTaskOccurrenceRecord(nextRecord);
-        const startOfWeek: 0 | 1 = snapshot.settings?.schedule?.startOfWeek === 0 ? 0 : 1;
-        const nextResolvedTask = resolveRecurringOccurrenceTask(
-          {
-            tasks: snapshot.tasks,
-            taskOccurrences: nextRecords,
-            settings: snapshot.settings,
-          },
-          currentOccurrenceTask.occurrenceMeta.taskId,
-          currentOccurrenceTask.occurrenceMeta.occurrenceDate,
-          { startOfWeek },
-        ) ?? {
-          ...currentOccurrenceTask,
-          status: nextStatus,
-          updatedAt: nowIso,
-        };
-
-        return {
-          changed: true,
-          task: nextResolvedTask,
-        };
-      });
+    const parsedOccurrenceId = parseRecurringOccurrenceId(taskId);
+    if (!parsedOccurrenceId) {
+      return enqueueCollectionOp('tasks', () =>
+        setTaskCompletedRegularUnlocked(taskId, completed, nowIso),
+      );
     }
 
-    return enqueueCollectionOp('tasks', async () => {
-      invalidateDefaultSnapshot();
-      const tasks = await taskRepo.readAll();
-      let changed = false;
-      let updatedTask: Task | undefined;
-
-      const nextTasks = tasks.map((task) => {
-        if (task.id !== taskId || task.deletedAt || task.dateMode === 'recurring') {
-          return task;
-        }
-
-        const nextStatus = completed ? 'completed' : 'todo';
-        const needsUpdate = task.status !== nextStatus;
-        if (!needsUpdate) {
-          updatedTask = task;
-          return task;
-        }
-
-        changed = true;
-        updatedTask = {
-          ...task,
-          status: nextStatus,
-          updatedAt: nowIso,
+    return enqueueCollectionOps(['taskOccurrences', 'tasks'], async () => {
+      const target = await resolveTaskTargetUnlocked(taskId, parsedOccurrenceId);
+      if (target.kind === 'regular') {
+        return setTaskCompletedRegularUnlocked(taskId, completed, nowIso);
+      }
+      if (target.kind === 'missing') {
+        return {
+          changed: false,
+          task: undefined,
         };
-        return updatedTask;
-      });
-
-      if (changed) {
-        await taskRepo.writeAll(nextTasks);
       }
 
+      const nextStatus = completed ? 'completed' : 'todo';
+      const { snapshot, currentOccurrenceTask } = target;
+      if (currentOccurrenceTask.status === nextStatus) {
+        return {
+          changed: false,
+          task: currentOccurrenceTask,
+        };
+      }
+
+      const existingRecord = (snapshot.taskOccurrences ?? []).find(
+        (item) => item.id === currentOccurrenceTask.id && !item.deletedAt,
+      );
+      const nextRecord: TaskOccurrenceRecord = {
+        ...buildOccurrenceRecordBase(currentOccurrenceTask, nowIso, existingRecord),
+        statusOverride: nextStatus,
+      };
+      const nextRecords = await upsertTaskOccurrenceRecord(nextRecord);
+      const startOfWeek: 0 | 1 = snapshot.settings?.schedule?.startOfWeek === 0 ? 0 : 1;
+      const nextResolvedTask = resolveRecurringOccurrenceTask(
+        {
+          tasks: snapshot.tasks,
+          taskOccurrences: nextRecords,
+          settings: snapshot.settings,
+        },
+        currentOccurrenceTask.occurrenceMeta!.taskId,
+        currentOccurrenceTask.occurrenceMeta!.occurrenceDate,
+        { startOfWeek },
+      ) ?? {
+        ...currentOccurrenceTask,
+        status: nextStatus,
+        updatedAt: nowIso,
+      };
+
       return {
-        changed,
-        task: updatedTask,
+        changed: true,
+        task: nextResolvedTask,
       };
     });
   };
@@ -557,14 +631,67 @@ export const createTaskCommands = (
     };
   };
 
+  const patchTaskRegularUnlocked = async (
+    taskId: string,
+    updater: (latest: Task) => Task | null,
+    nowIso: string,
+  ): Promise<UpdateTaskResult> => {
+    invalidateDefaultSnapshot();
+    const existingTask = await taskRepo.findById(taskId);
+    if (!existingTask || existingTask.deletedAt) {
+      return {
+        changed: false,
+        task: undefined,
+        tasks: await taskRepo.readAll(),
+      };
+    }
+
+    const nextTask = updater(existingTask);
+    if (!nextTask) {
+      return {
+        changed: false,
+        task: existingTask,
+        tasks: await taskRepo.readAll(),
+      };
+    }
+
+    const result = await saveTaskUnlocked(nextTask, nowIso);
+    return {
+      changed: true,
+      task: result.task,
+      tasks: result.tasks,
+    };
+  };
+
   const patchTask = (
     taskId: string,
     updater: (latest: Task) => Task | null,
     nowIso = new Date().toISOString(),
   ): Promise<UpdateTaskResult> => {
-    if (taskId.includes(':')) {
-      return updateRecurringOccurrence(
-        taskId,
+    const parsedOccurrenceId = parseRecurringOccurrenceId(taskId);
+    if (!parsedOccurrenceId) {
+      return enqueueCollectionOp('tasks', () =>
+        patchTaskRegularUnlocked(taskId, updater, nowIso),
+      );
+    }
+
+    return enqueueCollectionOps(['taskOccurrences', 'tasks'], async () => {
+      const target = await resolveTaskTargetUnlocked(taskId, parsedOccurrenceId);
+      if (target.kind === 'regular') {
+        return patchTaskRegularUnlocked(taskId, updater, nowIso);
+      }
+      if (target.kind === 'missing') {
+        return {
+          changed: false,
+          task: undefined,
+          tasks: target.tasks,
+        };
+      }
+
+      return applyRecurringOccurrenceUpdateUnlocked(
+        target.snapshot,
+        target.baseTask,
+        target.currentOccurrenceTask,
         (baseTask, currentOccurrenceTask, existingRecord) => {
           const updated = updater(currentOccurrenceTask);
           if (!updated) {
@@ -575,34 +702,6 @@ export const createTaskCommands = (
         nowIso,
         { replace: true },
       );
-    }
-
-    return enqueueCollectionOp('tasks', async () => {
-      invalidateDefaultSnapshot();
-      const existingTask = await taskRepo.findById(taskId);
-      if (!existingTask || existingTask.deletedAt) {
-        return {
-          changed: false,
-          task: undefined,
-          tasks: await taskRepo.readAll(),
-        };
-      }
-
-      const nextTask = updater(existingTask);
-      if (!nextTask) {
-        return {
-          changed: false,
-          task: existingTask,
-          tasks: await taskRepo.readAll(),
-        };
-      }
-
-      const result = await saveTaskUnlocked(nextTask, nowIso);
-      return {
-        changed: true,
-        task: result.task,
-        tasks: result.tasks,
-      };
     });
   };
 
@@ -650,102 +749,199 @@ export const createTaskCommands = (
     return { nextTask, changed };
   };
 
+  const updateTaskFieldsRegularUnlocked = async (
+    taskId: string,
+    patch: UpdateTaskFieldsPatch,
+    nowIso: string,
+  ): Promise<UpdateTaskResult> => {
+    invalidateDefaultSnapshot();
+    const existingTask = await taskRepo.findById(taskId);
+
+    if (!existingTask || existingTask.deletedAt) {
+      return {
+        changed: false,
+        task: undefined,
+        tasks: await taskRepo.readAll(),
+      };
+    }
+
+    const { nextTask, changed } = applyTaskFieldsPatch(existingTask, patch);
+
+    if (!changed) {
+      return {
+        changed: false,
+        task: existingTask,
+        tasks: await taskRepo.readAll(),
+      };
+    }
+
+    const result = await saveTaskUnlocked(nextTask, nowIso);
+
+    return {
+      changed: true,
+      task: result.task,
+      tasks: result.tasks,
+    };
+  };
+
   const updateTaskFields = (
     taskId: string,
     patch: UpdateTaskFieldsPatch,
     nowIso = new Date().toISOString(),
   ): Promise<UpdateTaskResult> => {
-    if (taskId.includes(':')) {
-      return patchTask(
-        taskId,
-        (currentOccurrenceTask) => {
-          const { nextTask, changed } = applyTaskFieldsPatch(currentOccurrenceTask, patch);
-          return changed ? nextTask : null;
-        },
-        nowIso,
+    const parsedOccurrenceId = parseRecurringOccurrenceId(taskId);
+    if (!parsedOccurrenceId) {
+      return enqueueCollectionOp('tasks', () =>
+        updateTaskFieldsRegularUnlocked(taskId, patch, nowIso),
       );
     }
 
-    return enqueueCollectionOp('tasks', async () => {
-      invalidateDefaultSnapshot();
-      const existingTask = await taskRepo.findById(taskId);
-
-      if (!existingTask || existingTask.deletedAt) {
+    return enqueueCollectionOps(['taskOccurrences', 'tasks'], async () => {
+      const target = await resolveTaskTargetUnlocked(taskId, parsedOccurrenceId);
+      if (target.kind === 'regular') {
+        return updateTaskFieldsRegularUnlocked(taskId, patch, nowIso);
+      }
+      if (target.kind === 'missing') {
         return {
           changed: false,
           task: undefined,
-          tasks: await taskRepo.readAll(),
+          tasks: target.tasks,
         };
       }
 
-      const { nextTask, changed } = applyTaskFieldsPatch(existingTask, patch);
-
-      if (!changed) {
-        return {
-          changed: false,
-          task: existingTask,
-          tasks: await taskRepo.readAll(),
-        };
-      }
-
-      const result = await saveTaskUnlocked(nextTask, nowIso);
-
-      return {
-        changed: true,
-        task: result.task,
-        tasks: result.tasks,
-      };
+      return applyRecurringOccurrenceUpdateUnlocked(
+        target.snapshot,
+        target.baseTask,
+        target.currentOccurrenceTask,
+        (baseTask, currentOccurrenceTask, existingRecord) => {
+          const { nextTask, changed } = applyTaskFieldsPatch(currentOccurrenceTask, patch);
+          return changed
+            ? buildOccurrencePatchRecord(baseTask, nextTask, nowIso, existingRecord)
+            : null;
+        },
+        nowIso,
+        { replace: true },
+      );
     });
+  };
+
+  const softDeleteTaskRegularUnlocked = async (
+    taskId: string,
+    nowIso: string,
+  ): Promise<SoftDeleteTaskResult> => {
+    invalidateDefaultSnapshot();
+    const tasks = await taskRepo.readAll();
+    let changed = false;
+    let updatedTask: Task | undefined;
+
+    const nextTasks = tasks.map((task) => {
+      if (task.id !== taskId) {
+        return task;
+      }
+
+      updatedTask = task.deletedAt
+        ? task
+        : {
+            ...task,
+            updatedAt: nowIso,
+            deletedAt: nowIso,
+          };
+
+      changed = !task.deletedAt;
+      return updatedTask;
+    });
+
+    if (changed) {
+      await taskRepo.writeAll(nextTasks);
+    }
+
+    return {
+      changed,
+      task: updatedTask,
+      tasks: changed ? nextTasks : tasks,
+    };
   };
 
   const softDeleteTask = (
     taskId: string,
     nowIso = new Date().toISOString(),
   ): Promise<SoftDeleteTaskResult> => {
-    if (taskId.includes(':')) {
-      return updateRecurringOccurrence(
-        taskId,
+    const parsedOccurrenceId = parseRecurringOccurrenceId(taskId);
+    if (!parsedOccurrenceId) {
+      return enqueueCollectionOp('tasks', () =>
+        softDeleteTaskRegularUnlocked(taskId, nowIso),
+      );
+    }
+
+    return enqueueCollectionOps(['taskOccurrences', 'tasks'], async () => {
+      const target = await resolveTaskTargetUnlocked(taskId, parsedOccurrenceId);
+      if (target.kind === 'regular') {
+        return softDeleteTaskRegularUnlocked(taskId, nowIso);
+      }
+      if (target.kind === 'missing') {
+        return {
+          changed: false,
+          task: undefined,
+          tasks: target.tasks,
+        };
+      }
+
+      return applyRecurringOccurrenceUpdateUnlocked(
+        target.snapshot,
+        target.baseTask,
+        target.currentOccurrenceTask,
         (_baseTask, occurrenceTask, existingRecord) => ({
           ...buildOccurrenceRecordBase(occurrenceTask, nowIso, existingRecord),
           statusOverride: 'skipped',
         }),
         nowIso,
       );
-    }
+    });
+  };
 
-    return enqueueCollectionOp('tasks', async () => {
-      invalidateDefaultSnapshot();
-      const tasks = await taskRepo.readAll();
-      let changed = false;
-      let updatedTask: Task | undefined;
+  const setTaskPlanDateRegularUnlocked = async (
+    taskId: string,
+    planDate: string | undefined,
+    nowIso: string,
+  ): Promise<UpdateTaskResult> => {
+    invalidateDefaultSnapshot();
+    const tasks = await taskRepo.readAll();
+    let changed = false;
+    let updatedTask: Task | undefined;
 
-      const nextTasks = tasks.map((task) => {
-        if (task.id !== taskId) {
-          return task;
-        }
-
-        updatedTask = task.deletedAt
-          ? task
-          : {
-              ...task,
-              updatedAt: nowIso,
-              deletedAt: nowIso,
-            };
-
-        changed = !task.deletedAt;
-        return updatedTask;
-      });
-
-      if (changed) {
-        await taskRepo.writeAll(nextTasks);
+    const nextTasks = tasks.map((task) => {
+      if (task.id !== taskId || task.deletedAt || task.dateMode === 'recurring') {
+        return task;
       }
 
-      return {
-        changed,
-        task: updatedTask,
-        tasks: changed ? nextTasks : tasks,
+      const isSingleDayTask = task.dateMode === undefined || task.dateMode === 'single';
+      const shouldSyncStartDate = isSingleDayTask && task.startDate !== planDate;
+
+      const needsUpdate = task.planDate !== planDate || shouldSyncStartDate;
+      if (!needsUpdate) {
+        updatedTask = task;
+        return task;
+      }
+
+      changed = true;
+      updatedTask = {
+        ...task,
+        planDate,
+        ...(isSingleDayTask ? { startDate: planDate } : {}),
+        updatedAt: nowIso,
       };
+      return updatedTask;
     });
+
+    if (changed) {
+      await taskRepo.writeAll(nextTasks);
+    }
+
+    return {
+      changed,
+      task: updatedTask,
+      tasks: changed ? nextTasks : tasks,
+    };
   };
 
   const setTaskPlanDate = (
@@ -753,9 +949,30 @@ export const createTaskCommands = (
     planDate?: string,
     nowIso = new Date().toISOString(),
   ): Promise<UpdateTaskResult> => {
-    if (taskId.includes(':')) {
-      return updateRecurringOccurrence(
-        taskId,
+    const parsedOccurrenceId = parseRecurringOccurrenceId(taskId);
+    if (!parsedOccurrenceId) {
+      return enqueueCollectionOp('tasks', () =>
+        setTaskPlanDateRegularUnlocked(taskId, planDate, nowIso),
+      );
+    }
+
+    return enqueueCollectionOps(['taskOccurrences', 'tasks'], async () => {
+      const target = await resolveTaskTargetUnlocked(taskId, parsedOccurrenceId);
+      if (target.kind === 'regular') {
+        return setTaskPlanDateRegularUnlocked(taskId, planDate, nowIso);
+      }
+      if (target.kind === 'missing') {
+        return {
+          changed: false,
+          task: undefined,
+          tasks: target.tasks,
+        };
+      }
+
+      return applyRecurringOccurrenceUpdateUnlocked(
+        target.snapshot,
+        target.baseTask,
+        target.currentOccurrenceTask,
         (_baseTask, occurrenceTask, existingRecord) => {
           const { effectiveDate: _removed, ...restExisting } = existingRecord ?? {};
           const nextEffectiveDate =
@@ -771,47 +988,6 @@ export const createTaskCommands = (
         nowIso,
         { replace: true },
       );
-    }
-
-    return enqueueCollectionOp('tasks', async () => {
-      invalidateDefaultSnapshot();
-      const tasks = await taskRepo.readAll();
-      let changed = false;
-      let updatedTask: Task | undefined;
-
-      const nextTasks = tasks.map((task) => {
-        if (task.id !== taskId || task.deletedAt || task.dateMode === 'recurring') {
-          return task;
-        }
-
-        const isSingleDayTask = task.dateMode === undefined || task.dateMode === 'single';
-        const shouldSyncStartDate = isSingleDayTask && task.startDate !== planDate;
-
-        const needsUpdate = task.planDate !== planDate || shouldSyncStartDate;
-        if (!needsUpdate) {
-          updatedTask = task;
-          return task;
-        }
-
-        changed = true;
-        updatedTask = {
-          ...task,
-          planDate,
-          ...(isSingleDayTask ? { startDate: planDate } : {}),
-          updatedAt: nowIso,
-        };
-        return updatedTask;
-      });
-
-      if (changed) {
-        await taskRepo.writeAll(nextTasks);
-      }
-
-      return {
-        changed,
-        task: updatedTask,
-        tasks: changed ? nextTasks : tasks,
-      };
     });
   };
 

@@ -2,6 +2,10 @@
 // 渲染进程全局桥接声明：统一从 src/types/electronApi.ts 单一类型真源消费。
 import type { DBData } from './types';
 import type {
+  DBGenerationSnapshot,
+  DBUpdateOptions,
+  DBWriteConflictMode,
+  DBWriteOptions,
   ElectronAPI,
   ElectronUpdateInfo,
   ExternalAgentApproveDeferredWriteResult,
@@ -10,6 +14,9 @@ import type {
   ExternalAgentFlushFocusTrayResult,
   ExternalAgentForceAbortResult,
   FileNode,
+  FocusLogMutateRequest,
+  FocusLogMutateResult,
+  FocusLogWriteOptions,
   FocusSessionIdlePreview,
   JournalLibraryAPI,
   JournalMetaEntry,
@@ -21,6 +28,10 @@ import type {
 } from './types/electronApi';
 
 export type {
+  DBGenerationSnapshot,
+  DBUpdateOptions,
+  DBWriteConflictMode,
+  DBWriteOptions,
   ElectronAPI,
   ElectronUpdateInfo,
   ExternalAgentApproveDeferredWriteResult,
@@ -29,6 +40,9 @@ export type {
   ExternalAgentFlushFocusTrayResult,
   ExternalAgentForceAbortResult,
   FileNode,
+  FocusLogMutateRequest,
+  FocusLogMutateResult,
+  FocusLogWriteOptions,
   FocusSessionIdlePreview,
   JournalLibraryAPI,
   JournalMetaEntry,

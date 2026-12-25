@@ -6,10 +6,16 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import {
   addAuthorizedMediaRoots,
+  authorizeMediaFilesForSession,
   clampThumbnailSize,
+  clearSessionAuthorizedMediaFiles,
   collectAuthorizedMediaRoots,
   createMediaThumbnailCacheKey,
   getFixedMediaRoots,
+  getSessionAuthorizedMediaFiles,
+  isMediaFileAuthorizedForSession,
+  isMediaRequestAuthorized,
+  isSensitiveMediaPath,
   isSupportedMediaFilePath,
   isPathAllowedByRoots,
   isTrustedMediaSender,
@@ -370,5 +376,81 @@ describe('media access helpers', () => {
 
     const countLimited = await listMediaFilesRecursive(tempDir, 'background', { maxFiles: 2 });
     expect(countLimited).toHaveLength(2);
+  });
+
+  it('T02-02: authorizes only existing non-SVG files in memory for session without persisting parent dirs, and blocks sensitive dirs', () => {
+    clearSessionAuthorizedMediaFiles();
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lifemanager-media-session-'));
+    tempDirs.push(tempDir);
+
+    const userDataDir = path.join(tempDir, 'userData');
+    const userDataMediaDir = path.join(userDataDir, 'media');
+    const userDataSecretDir = path.join(userDataDir, 'secrets');
+    const picturesDir = path.join(tempDir, 'Pictures');
+    fs.mkdirSync(userDataMediaDir, { recursive: true });
+    fs.mkdirSync(userDataSecretDir, { recursive: true });
+    fs.mkdirSync(picturesDir, { recursive: true });
+
+    const validPng = path.join(picturesDir, 'cover.png');
+    const siblingPng = path.join(picturesDir, 'sibling-not-authorized.png');
+    const svgFile = path.join(picturesDir, 'vector.svg');
+    const missingPng = path.join(picturesDir, 'missing.png');
+    const userDataSecretPng = path.join(userDataSecretDir, 'leak.png');
+    fs.writeFileSync(validPng, 'png');
+    fs.writeFileSync(siblingPng, 'png');
+    fs.writeFileSync(svgFile, '<svg></svg>');
+    fs.writeFileSync(userDataSecretPng, 'png');
+
+    const authorized = authorizeMediaFilesForSession(
+      [validPng, svgFile, missingPng, userDataSecretPng, picturesDir],
+      { userDataDir },
+    );
+
+    expect(authorized).toEqual([fs.realpathSync(validPng)]);
+    expect(getSessionAuthorizedMediaFiles()).toEqual([fs.realpathSync(validPng)]);
+    expect(isMediaFileAuthorizedForSession(validPng)).toBe(true);
+    // Sibling file in the same directory must NOT be authorized automatically!
+    expect(isMediaFileAuthorizedForSession(siblingPng)).toBe(false);
+    // Non-existent, directory, SVG, and userData secret paths must be rejected
+    expect(isMediaFileAuthorizedForSession(svgFile)).toBe(false);
+    expect(isMediaFileAuthorizedForSession(missingPng)).toBe(false);
+    expect(isMediaFileAuthorizedForSession(userDataSecretPng)).toBe(false);
+
+    // Explicitly selected SVG can be authorized only when allowSvg: true
+    expect(authorizeMediaFilesForSession([svgFile], { userDataDir, allowSvg: true })).toEqual([
+      fs.realpathSync(svgFile),
+    ]);
+    expect(isMediaFileAuthorizedForSession(svgFile)).toBe(true);
+
+    // isSensitiveMediaPath blocks OS system dirs and userData internals (while permitting userData/media)
+    expect(isSensitiveMediaPath('C:\\Windows\\System32\\a.png', { platform: 'win32' })).toBe(true);
+    expect(isSensitiveMediaPath('/etc/passwd', { platform: 'linux' })).toBe(true);
+    expect(isSensitiveMediaPath(userDataSecretPng, { userDataDir })).toBe(true);
+    expect(isSensitiveMediaPath(path.join(userDataMediaDir, 'ok.png'), { userDataDir })).toBe(false);
+
+    // collectAuthorizedMediaRoots blocks SVG by default and blocks userDataDir & OS system dirs
+    expect(
+      collectAuthorizedMediaRoots(
+        { filePaths: [svgFile, validPng, userDataSecretPng], baseDir: null },
+        { userDataDir },
+      ),
+    ).toEqual([path.resolve(picturesDir)]);
+    expect(
+      collectAuthorizedMediaRoots(
+        { filePaths: [], baseDir: userDataDir },
+        { userDataDir },
+      ),
+    ).toEqual([]);
+
+    // isMediaRequestAuthorized validates combined roots + session files
+    expect(
+      isMediaRequestAuthorized(validPng, { roots: [], userDataDir }),
+    ).toBe(true);
+    expect(
+      isMediaRequestAuthorized(siblingPng, { roots: [], userDataDir }),
+    ).toBe(false);
+
+    clearSessionAuthorizedMediaFiles();
+    expect(isMediaFileAuthorizedForSession(validPng)).toBe(false);
   });
 });

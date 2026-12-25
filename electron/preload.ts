@@ -31,8 +31,12 @@ import type {
 } from '../src/shared/focusSessionTypes';
 import type { AIChatStreamEvent } from '../src/types/aiStream';
 import type {
+  DBUpdateOptions,
+  DBWriteOptions,
   ElectronAPI,
   ElectronUpdateInfo,
+  FocusLogMutateRequest,
+  FocusLogMutateResult,
   JournalLibraryAPI,
   NotesAPI,
 } from '../src/types/electronApi';
@@ -88,10 +92,22 @@ const { contextBridge, ipcRenderer, webUtils } = electron;
 const preloadSearchParams = new URLSearchParams(
   typeof window !== 'undefined' && window.location ? window.location.search : '',
 );
-const isNotesExportPreload = preloadSearchParams.get('notes-export') === '1';
-const isFocusFloatingPreload = preloadSearchParams.get('focusFloating') === '1';
+const notesExportParams = preloadSearchParams.getAll('notes-export');
+const focusFloatingParams = preloadSearchParams.getAll('focusFloating');
+const hasAnyAuxParam = notesExportParams.length > 0 || focusFloatingParams.length > 0;
+const isNotesExportPreload =
+  notesExportParams.length === 1
+  && notesExportParams[0] === '1'
+  && focusFloatingParams.length === 0;
+const isFocusFloatingPreload =
+  focusFloatingParams.length === 1
+  && focusFloatingParams[0] === '1'
+  && notesExportParams.length === 0;
+const isTamperedAuxPreload = hasAnyAuxParam && !isNotesExportPreload && !isFocusFloatingPreload;
 
-if (isNotesExportPreload) {
+if (isTamperedAuxPreload) {
+  // 辅助窗口查询参数异常时拒绝暴露任何特权桥接接口。
+} else if (isNotesExportPreload) {
   contextBridge.exposeInMainWorld('electronAPI', {
     authorizeMediaPaths: (filePaths: string[]) => ipcRenderer.invoke('media:authorize-paths', filePaths),
   });
@@ -192,8 +208,11 @@ const mainElectronAPI: ElectronAPI = {
   getStartupSnapshot: (): StartupSnapshot | null =>
     ipcRenderer.sendSync('app:get-startup-snapshot'),
   dbRead: () => ipcRenderer.invoke('db:read'),
-  dbWrite: (data: Partial<DBData>) => ipcRenderer.invoke('db:write', data),
-  dbUpdate: (key: keyof DBData, value: unknown) => ipcRenderer.invoke('db:update', key, value),
+  dbWrite: (data: Partial<DBData>, options?: DBWriteOptions) =>
+    ipcRenderer.invoke('db:write', data, options),
+  dbUpdate: (key: keyof DBData, value: unknown, options?: DBUpdateOptions) =>
+    ipcRenderer.invoke('db:update', key, value, options),
+  dbGetGenerations: () => ipcRenderer.invoke('db:get-generations'),
   dbChatRead: <T extends ChatCollectionReadRequest>(
     request: T,
   ): Promise<ChatCollectionReadResult<T>> =>
@@ -355,6 +374,8 @@ const mainElectronAPI: ElectronAPI = {
     ipcRenderer.invoke('focus-session:resume'),
   focusSessionStop: (options: FocusSessionStopOptions): Promise<FocusSessionSnapshot> =>
     ipcRenderer.invoke('focus-session:stop', options),
+  focusLogMutate: (request: FocusLogMutateRequest): Promise<FocusLogMutateResult> =>
+    ipcRenderer.invoke('focus-log:mutate', request),
   focusFloatingShow: (): Promise<boolean> => ipcRenderer.invoke('focus-floating:show'),
   focusFloatingHide: (): Promise<boolean> => ipcRenderer.invoke('focus-floating:hide'),
   focusFloatingToggle: (): Promise<boolean> => ipcRenderer.invoke('focus-floating:toggle'),

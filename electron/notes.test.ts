@@ -92,6 +92,7 @@ vi.mock('electron', () => {
 });
 
 const addAuthorizedMediaRootsMock = vi.fn((_rootsPath: string, roots: string[]) => roots);
+const authorizeMediaFilesForSessionMock = vi.fn((filePaths: string[]) => filePaths);
 const storeState = new Map<string, unknown>();
 
 vi.mock('./mediaAccess', async (importOriginal) => {
@@ -99,6 +100,7 @@ vi.mock('./mediaAccess', async (importOriginal) => {
   return {
     ...actual,
     addAuthorizedMediaRoots: (...args: [string, string[]]) => addAuthorizedMediaRootsMock(...args),
+    authorizeMediaFilesForSession: (...args: [string[]]) => authorizeMediaFilesForSessionMock(...args),
   };
 });
 
@@ -124,6 +126,7 @@ describe('electron notes handlers', () => {
     browserWindowInstances.length = 0;
     storeState.clear();
     addAuthorizedMediaRootsMock.mockClear();
+    authorizeMediaFilesForSessionMock.mockClear();
     ipcMainMock.handle.mockClear();
     ipcMainMock.removeHandler.mockClear();
     ipcMainMock.on.mockClear();
@@ -858,12 +861,13 @@ describe('electron notes handlers', () => {
       success: true,
       filePath: 'C:\\exports\\resized.pdf',
     });
-    expect(addAuthorizedMediaRootsMock).toHaveBeenCalledTimes(1);
-    const authorizedRoots = addAuthorizedMediaRootsMock.mock.calls[0]?.[1] ?? [];
-    expect(authorizedRoots).toEqual(
+    expect(addAuthorizedMediaRootsMock).not.toHaveBeenCalled();
+    expect(authorizeMediaFilesForSessionMock).toHaveBeenCalledTimes(1);
+    const authorizedFiles = authorizeMediaFilesForSessionMock.mock.calls[0]?.[0] ?? [];
+    expect(authorizedFiles.map((p: string) => p.replace(/\\/g, '/'))).toEqual(
       expect.arrayContaining([
-        'C:\\Users\\demo\\Pictures\\resized',
-        'D:\\Media\\gallery',
+        'C:/Users/demo/Pictures/resized/hero.png',
+        'D:/Media/gallery/photo.webp',
       ]),
     );
   });

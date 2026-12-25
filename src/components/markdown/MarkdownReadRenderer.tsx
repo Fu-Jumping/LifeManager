@@ -1,9 +1,15 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import * as mdxEditorModule from '@mdxeditor/editor';
 import { MDXEditor, type MDXEditorMethods } from '@mdxeditor/editor';
 import '@mdxeditor/editor/style.css';
 import './MarkdownReadRenderer.css';
 import { useTheme } from '../../context/ThemeContext';
 import { ensureLocalMediaAuthorized } from '../../services/mediaAuthorization';
+import {
+  createSafeMdxHtmlPlugin,
+  sanitizeHtmlDomTree,
+  sanitizeMarkdownHtml,
+} from '../../utils/htmlSanitize';
 import {
   isSafeExternalLinkUrl,
   isSafeImageSrc,
@@ -56,8 +62,6 @@ const MEANINGFUL_CONTENT_SELECTOR = [
   '[data-image-placeholder="true"]',
 ].join(', ');
 
-const MDX_BROKEN_IMAGE_MARKER = 'imgLoadError';
-
 const parseMarkdownResourceUrl = (rawValue: string): URL | null => {
   const trimmed = rawValue.trim();
   if (!trimmed) return null;
@@ -70,11 +74,6 @@ const parseMarkdownResourceUrl = (rawValue: string): URL | null => {
 };
 
 const isSafeLinkHref = (rawValue: string): boolean => isSafeExternalLinkUrl(rawValue);
-
-const isMdxBrokenImageDataUri = (rawSrc: string): boolean => {
-  const trimmed = rawSrc.trim();
-  return trimmed.startsWith('data:image/svg+xml') && trimmed.includes(MDX_BROKEN_IMAGE_MARKER);
-};
 
 const isWhitespaceChar = (ch: string): boolean => (
   ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r' || ch === '\f' || ch === '\v'
@@ -1036,10 +1035,17 @@ const MarkdownReadRenderer: React.FC<MarkdownReadRendererProps> = ({
   testId = 'markdown-read-renderer',
   onRendered,
 }) => {
-  const plugins = useMemo(() => createMarkdownReadPlugins(), []);
+  const plugins = useMemo(() => {
+    const base = createMarkdownReadPlugins();
+    const safeHtmlPlugin = createSafeMdxHtmlPlugin(mdxEditorModule);
+    return safeHtmlPlugin
+      ? [...base, safeHtmlPlugin as ReturnType<typeof createMarkdownReadPlugins>[number]]
+      : base;
+  }, []);
+  const sanitizedMdxMarkdown = useMemo(() => sanitizeMarkdownHtml(markdown), [markdown]);
   const rootRef = useRef<HTMLElement | null>(null);
   const mdxEditorRef = useRef<MDXEditorMethods | null>(null);
-  const lastSyncedMarkdownRef = useRef(markdown);
+  const lastSyncedMarkdownRef = useRef(sanitizedMdxMarkdown);
   const committedMarkdownRef = useRef<string | null>(null);
   const unmountedRef = useRef(false);
   const mdxErrorRef = useRef<FallbackState | null>(null);
@@ -1047,8 +1053,8 @@ const MarkdownReadRenderer: React.FC<MarkdownReadRendererProps> = ({
 
   const isFallbackActive = fallbackState !== null && fallbackState.markdown === markdown;
   const expectedSafeImageCount = useMemo(
-    () => extractExpectedSafeImageSources(markdown).length,
-    [markdown],
+    () => extractExpectedSafeImageSources(isFallbackActive ? markdown : sanitizedMdxMarkdown).length,
+    [isFallbackActive, markdown, sanitizedMdxMarkdown],
   );
   const hasNonEmptyMarkdown = markdown.trim().length > 0;
 
@@ -1110,7 +1116,10 @@ const MarkdownReadRenderer: React.FC<MarkdownReadRendererProps> = ({
     if (mdxErrorRef.current && mdxErrorRef.current.markdown === markdown && !isFallbackActive) {
       setFallbackState(mdxErrorRef.current);
     }
-  }, [isFallbackActive, markdown]);
+    if (rootRef.current) {
+      sanitizeHtmlDomTree(rootRef.current, { isExportMode });
+    }
+  }, [isExportMode, isFallbackActive, markdown]);
 
   useEffect(() => {
     if (mdxErrorRef.current && mdxErrorRef.current.markdown !== markdown) {
@@ -1118,15 +1127,15 @@ const MarkdownReadRenderer: React.FC<MarkdownReadRendererProps> = ({
     }
 
     if (isFallbackActive) {
-      lastSyncedMarkdownRef.current = markdown;
+      lastSyncedMarkdownRef.current = sanitizedMdxMarkdown;
       return;
     }
 
-    if (markdown !== lastSyncedMarkdownRef.current) {
-      mdxEditorRef.current?.setMarkdown?.(markdown);
-      lastSyncedMarkdownRef.current = markdown;
+    if (sanitizedMdxMarkdown !== lastSyncedMarkdownRef.current) {
+      mdxEditorRef.current?.setMarkdown?.(sanitizedMdxMarkdown);
+      lastSyncedMarkdownRef.current = sanitizedMdxMarkdown;
     }
-  }, [isFallbackActive, markdown]);
+  }, [isFallbackActive, markdown, sanitizedMdxMarkdown]);
 
   useEffect(() => {
     const root = rootRef.current;
@@ -1134,50 +1143,21 @@ const MarkdownReadRenderer: React.FC<MarkdownReadRendererProps> = ({
 
     let cancelled = false;
     let notifiedRendered = false;
+    let isSanitizingDom = false;
+    let activeObserver: MutationObserver | null = null;
 
     const sanitizeDom = (): HTMLImageElement[] => {
-      root.querySelectorAll<HTMLAnchorElement>('a[href]').forEach((anchor) => {
-        const href = anchor.getAttribute('href') || '';
-        if (!isSafeLinkHref(href)) {
-          anchor.removeAttribute('href');
-          anchor.removeAttribute('target');
-          anchor.removeAttribute('rel');
-          return;
-        }
-
-        const parsed = parseMarkdownResourceUrl(href);
-        if (parsed?.protocol === 'http:' || parsed?.protocol === 'https:') {
-          anchor.setAttribute('target', '_blank');
-          anchor.setAttribute('rel', 'noopener noreferrer');
-        }
-      });
-
-      const images: HTMLImageElement[] = [];
-      root.querySelectorAll<HTMLImageElement>('img[src]').forEach((image) => {
-        const rawSrc = image.getAttribute('src') || '';
-        if (isMdxBrokenImageDataUri(rawSrc)) {
-          image.removeAttribute('src');
-          image.setAttribute('data-lm-image-broken', 'true');
-          return;
-        }
-        const resolvedSrc = resolveLocalMediaDisplayUrl(rawSrc);
-        if (!isSafeImageSrc(resolvedSrc)) {
-          image.removeAttribute('src');
-          return;
-        }
-        if (resolvedSrc !== rawSrc) {
-          image.setAttribute('src', resolvedSrc);
-        }
-
-        if (isExportMode) {
-          image.setAttribute('loading', 'eager');
-        } else {
-          image.setAttribute('loading', 'lazy');
-        }
-        image.setAttribute('referrerpolicy', 'no-referrer');
-        images.push(image);
-      });
-      return images;
+      if (isSanitizingDom) {
+        return Array.from(root.querySelectorAll<HTMLImageElement>('img[src]'));
+      }
+      isSanitizingDom = true;
+      try {
+        const images = sanitizeHtmlDomTree(root, { isExportMode });
+        activeObserver?.takeRecords();
+        return images;
+      } finally {
+        isSanitizingDom = false;
+      }
     };
 
     const handleClick = (event: MouseEvent) => {
@@ -1223,13 +1203,14 @@ const MarkdownReadRenderer: React.FC<MarkdownReadRendererProps> = ({
 
       const observer = typeof MutationObserver !== 'undefined'
         ? new MutationObserver(() => {
-          if (!cancelled) {
+          if (!cancelled && !isSanitizingDom) {
             sanitizeDom();
             checkEmptyProse();
           }
         })
         : null;
-      observer?.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['href', 'src'] });
+      activeObserver = observer;
+      observer?.observe(root, { childList: true, subtree: true, attributes: true });
 
       checkEmptyProse();
       const waitingForFallback = !isFallbackActive && mdxErrorRef.current?.markdown === markdown;
@@ -1395,17 +1376,17 @@ const MarkdownReadRenderer: React.FC<MarkdownReadRendererProps> = ({
     scheduleEmptyProseCheck();
     const observer = typeof MutationObserver !== 'undefined'
       ? new MutationObserver(() => {
-        if (cancelled) return;
+        if (cancelled || isSanitizingDom) return;
         trackImages(sanitizeDom());
         scheduleEmptyProseCheck();
         scheduleSettleCheck();
       })
       : null;
+    activeObserver = observer;
     observer?.observe(root, {
       childList: true,
       subtree: true,
       attributes: true,
-      attributeFilter: ['href', 'src', 'class', 'data-md-image-pending', 'data-image-placeholder'],
     });
 
     maxWaitTimer = setTimeout(() => {
@@ -1462,7 +1443,7 @@ const MarkdownReadRenderer: React.FC<MarkdownReadRendererProps> = ({
       ) : (
         <MDXEditor
           ref={mdxEditorRef}
-          markdown={markdown}
+          markdown={sanitizedMdxMarkdown}
           readOnly
           onError={handleMdxError}
           className={mdxClassName}

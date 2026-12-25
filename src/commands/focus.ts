@@ -17,7 +17,12 @@ import { clampDaysCount } from '../utils/dayCountProgress';
 import { enqueueCollectionsOp } from '../utils/commandQueue';
 import { splitFocusSpanAcrossMidnight } from '../utils/focusLogSplit';
 import { invalidateRawDbSnapshot } from '../services/dbSnapshot';
+import {
+  getExternalAgentWriteBlockedMessage,
+  isExternalAgentWriteBlocked,
+} from '../services/externalAgentLeaseState';
 import { formatLogicalDate, normalizeDayStartHour } from '../utils/logicalDate';
+import type { ElectronAPI } from '../types/electronApi';
 import { findActiveHabitRecord, isActiveFocusLog } from '../utils/syncFilters';
 import { sumTaskProgress } from '../services/progressRecords';
 import { syncProjectTask } from '../services/projectRules';
@@ -505,6 +510,26 @@ export const createFocusCommands = (
   const habitRepo = deps.habitRepo ?? habitRepository;
   const createId = deps.createId ?? uuidv4;
   const now = deps.now ?? (() => new Date().toISOString());
+  const hasCustomRepos = Boolean(
+    deps.appRepo || deps.focusRepo || deps.taskRepo || deps.progressRepo || deps.habitRepo,
+  );
+
+  const getDesktopFocusMutate = (): NonNullable<ElectronAPI['focusLogMutate']> | null => {
+    if (hasCustomRepos || typeof window === 'undefined') {
+      return null;
+    }
+    const fn = window.electronAPI?.focusLogMutate;
+    return typeof fn === 'function' ? fn : null;
+  };
+
+  const assertDesktopFocusWriteAllowed = (): void => {
+    if (!isExternalAgentWriteBlocked()) {
+      return;
+    }
+    const error = new Error(getExternalAgentWriteBlockedMessage()) as Error & { code?: string };
+    error.code = 'EXTERNAL_WRITE_LEASE_ACTIVE';
+    throw error;
+  };
 
   const readFreshSnapshot = async (): Promise<DBData> => {
     if (!deps.appRepo) {
@@ -586,6 +611,18 @@ export const createFocusCommands = (
 
   return {
     addFocusSession: (log, options) => enqueueCollectionsOp(FOCUS_LOCK_KEYS, async () => {
+      const focusMutate = getDesktopFocusMutate();
+      if (focusMutate) {
+        assertDesktopFocusWriteAllowed();
+        invalidateRawDbSnapshot();
+        try {
+          await focusMutate({ action: 'add', log, options });
+        } finally {
+          invalidateRawDbSnapshot();
+        }
+        return;
+      }
+
       const snapshot = await readFreshSnapshot();
       const nowIso = now();
       const dayStartHour = normalizeDayStartHour(snapshot.settings?.schedule?.dayStartHour);
@@ -599,6 +636,18 @@ export const createFocusCommands = (
       await persistFocusMutation(updatedLogs, snapshot.focusLogs, snapshot);
     }),
     replaceFocusSession: (recordId, log, options) => enqueueCollectionsOp(FOCUS_LOCK_KEYS, async () => {
+      const focusMutate = getDesktopFocusMutate();
+      if (focusMutate) {
+        assertDesktopFocusWriteAllowed();
+        invalidateRawDbSnapshot();
+        try {
+          const result = await focusMutate({ action: 'replace', recordId, log, options });
+          return { changed: result.action === 'replace' ? result.changed : false };
+        } finally {
+          invalidateRawDbSnapshot();
+        }
+      }
+
       const snapshot = await readFreshSnapshot();
       const existingRecord = snapshot.focusLogs.find((item) => item.id === recordId && !item.deletedAt);
       if (!existingRecord) {
@@ -633,6 +682,18 @@ export const createFocusCommands = (
       return { changed: true };
     }),
     deleteFocusSession: (recordId) => enqueueCollectionsOp(FOCUS_LOCK_KEYS, async () => {
+      const focusMutate = getDesktopFocusMutate();
+      if (focusMutate) {
+        assertDesktopFocusWriteAllowed();
+        invalidateRawDbSnapshot();
+        try {
+          await focusMutate({ action: 'delete', recordId });
+        } finally {
+          invalidateRawDbSnapshot();
+        }
+        return;
+      }
+
       const snapshot = await readFreshSnapshot();
       const existingRecord = snapshot.focusLogs.find((item) => item.id === recordId && !item.deletedAt);
       if (!existingRecord) {
@@ -643,6 +704,18 @@ export const createFocusCommands = (
     }),
     restoreFocusSessions: (logs) => enqueueCollectionsOp(FOCUS_LOCK_KEYS, async () => {
       if (logs.length === 0) {
+        return;
+      }
+
+      const focusMutate = getDesktopFocusMutate();
+      if (focusMutate) {
+        assertDesktopFocusWriteAllowed();
+        invalidateRawDbSnapshot();
+        try {
+          await focusMutate({ action: 'restore', logs });
+        } finally {
+          invalidateRawDbSnapshot();
+        }
         return;
       }
 

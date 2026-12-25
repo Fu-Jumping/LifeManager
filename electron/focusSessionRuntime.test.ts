@@ -1,6 +1,10 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createFocusSessionRuntime } from './focusSessionRuntime';
+import {
+  createFocusSessionRuntime,
+  createStoreBackedRecoveryDraftStore,
+  type FocusSessionRecoveryDraft,
+} from './focusSessionRuntime';
 
 describe('focus session runtime', () => {
   beforeEach(() => {
@@ -833,5 +837,114 @@ describe('focus session runtime', () => {
     expect(runtime.getSnapshot().status).toBe('idle');
     expect(emitSnapshot).toHaveBeenCalledTimes(1);
     runtime.dispose();
+  });
+
+  it('T08-02: periodically saves recovery draft every ~15s, updates on pause/phase change, clears on normal stop, and recovers on startup/shutdown', async () => {
+    const backingMap = new Map<string, unknown>();
+    const recoveryStore = createStoreBackedRecoveryDraftStore({
+      get: (k) => backingMap.get(k),
+      set: (k, v) => backingMap.set(k, v),
+      delete: (k) => backingMap.delete(k),
+    });
+
+    const addFocusSession = vi.fn(async () => {});
+    const runtime1 = createFocusSessionRuntime({
+      addFocusSession,
+      recoveryDraftStore: recoveryStore,
+      recoveryIntervalMs: 15_000,
+      now: () => Date.now(),
+      setInterval: global.setInterval,
+      clearInterval: global.clearInterval,
+    });
+
+    await runtime1.start({
+      mode: 'stopwatch',
+      customMinutes: 25,
+      initialTimeSeconds: 0,
+      selection: { type: 'task', taskId: 't-rec-1', label: '恢复草稿测试' },
+      soundsEnabled: false,
+    });
+
+    // Initial draft written on start
+    expect(recoveryStore.read()).toMatchObject({
+      version: 1,
+      status: 'running',
+      elapsedMs: 0,
+      selection: { type: 'task', taskId: 't-rec-1', label: '恢复草稿测试' },
+    });
+
+    // Advance 16s -> periodic 15s tick updates draft on disk with active running segment
+    await vi.advanceTimersByTimeAsync(16_000);
+    const periodicDraft = recoveryStore.read() as FocusSessionRecoveryDraft;
+    expect(periodicDraft.elapsedMs).toBeGreaterThanOrEqual(15_000);
+    expect(periodicDraft.segments).toHaveLength(1);
+
+    // Pause updates draft immediately
+    await vi.advanceTimersByTimeAsync(50_000);
+    runtime1.pause();
+    const pausedDraft = recoveryStore.read() as FocusSessionRecoveryDraft;
+    expect(pausedDraft.status).toBe('paused');
+    expect(pausedDraft.elapsedMs).toBe(66_000);
+
+    // Simulate abrupt process crash (dispose without stop) -> startup recovery persists 1-minute focus log and clears draft
+    runtime1.dispose();
+    expect(recoveryStore.read()).toBeTruthy();
+
+    const addFocusSession2 = vi.fn(async () => {});
+    const runtime2 = createFocusSessionRuntime({
+      addFocusSession: addFocusSession2,
+      recoveryDraftStore: recoveryStore,
+      now: () => Date.now(),
+      setInterval: global.setInterval,
+      clearInterval: global.clearInterval,
+    });
+
+    const startupOutcome = await runtime2.restoreOrFlushRecoveryOnStartup();
+    expect(startupOutcome).toMatchObject({ recovered: true, persisted: true, deferred: false });
+    expect(addFocusSession2).toHaveBeenCalledTimes(1);
+    expect(addFocusSession2).toHaveBeenCalledWith(expect.objectContaining({
+      duration: 1,
+      tag: '恢复草稿测试',
+      taskId: 't-rec-1',
+    }));
+    expect(recoveryStore.read()).toBeNull();
+
+    // Shutdown flush saves active session >= 1 min cleanly and clears recovery draft
+    await runtime2.start({
+      mode: 'stopwatch',
+      customMinutes: 25,
+      initialTimeSeconds: 0,
+      selection: { type: 'custom', label: '关机抢救' },
+      soundsEnabled: false,
+    });
+    await vi.advanceTimersByTimeAsync(125_000);
+    const shutdownRes = await runtime2.flushForShutdown();
+    expect(shutdownRes).toMatchObject({
+      savedDraft: true,
+      persisted: true,
+      deferred: false,
+    });
+    expect(addFocusSession2).toHaveBeenCalledTimes(2);
+    expect(addFocusSession2).toHaveBeenLastCalledWith(expect.objectContaining({
+      duration: 2,
+      tag: '关机抢救',
+    }));
+    expect(runtime2.getSnapshot().status).toBe('idle');
+    expect(recoveryStore.read()).toBeNull();
+
+    // Normal stop discards draft cleanly
+    await runtime2.start({
+      mode: 'stopwatch',
+      customMinutes: 25,
+      initialTimeSeconds: 0,
+      selection: { type: 'custom', label: '正常停止' },
+      soundsEnabled: false,
+    });
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(runtime2.getRecoveryDraft()).not.toBeNull();
+    await runtime2.stop({ save: false });
+    expect(recoveryStore.read()).toBeNull();
+    expect(runtime2.getRecoveryDraft()).toBeNull();
+    runtime2.dispose();
   });
 });

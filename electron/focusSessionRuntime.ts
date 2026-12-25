@@ -17,6 +17,67 @@ export type FocusSessionPersistInput = Omit<FocusLog, 'id'> & {
   segments?: FocusActiveSegment[];
 };
 
+export const FOCUS_SESSION_RECOVERY_DRAFT_KEY = 'focusSession.recoveryDraft';
+export const DEFAULT_FOCUS_RECOVERY_INTERVAL_MS = 15_000;
+
+export interface FocusSessionRecoveryDraft {
+  version: 1;
+  savedAtMs: number;
+  mode: FocusSessionSnapshot['mode'];
+  customMinutes: number;
+  initialTimeSeconds: number;
+  selection: FocusSessionSnapshot['selection'];
+  status: 'running' | 'paused';
+  startedAtMs: number;
+  startedDate: string;
+  startedTime: string;
+  elapsedMs: number;
+  cumulativeFocusMs: number;
+  cycle: FocusCycleState | null;
+  segments: FocusActiveSegment[];
+}
+
+export interface FocusSessionRecoveryStore {
+  read: () => FocusSessionRecoveryDraft | null | undefined;
+  write: (draft: FocusSessionRecoveryDraft) => void;
+  clear: () => void;
+}
+
+export interface FocusRecoveryOutcome {
+  recovered: boolean;
+  persisted: boolean;
+  deferred?: boolean;
+  draft: FocusSessionRecoveryDraft | null;
+}
+
+export interface FocusShutdownFlushResult {
+  savedDraft: boolean;
+  persisted: boolean;
+  deferred: boolean;
+  flushedPendingCount: number;
+  draft: FocusSessionRecoveryDraft | null;
+}
+
+export const createStoreBackedRecoveryDraftStore = (
+  store: {
+    get: (key: string) => unknown;
+    set: (key: string, value: unknown) => void;
+    delete: (key: string) => void;
+  },
+  key: string = FOCUS_SESSION_RECOVERY_DRAFT_KEY,
+): FocusSessionRecoveryStore => ({
+  read: () => {
+    const raw = store.get(key);
+    return raw && typeof raw === 'object' ? (raw as FocusSessionRecoveryDraft) : null;
+  },
+  write: (draft) => {
+    store.set(key, draft);
+  },
+  clear: () => {
+    store.delete(key);
+  },
+});
+
 export interface FocusSessionRuntimeDeps {
   addFocusSession: (log: FocusSessionPersistInput) => Promise<void>;
   onPersistFailed?: (
@@ -26,6 +87,10 @@ export interface FocusSessionRuntimeDeps {
   onPersistError?: (error: unknown, snapshot: FocusSessionSnapshot) => void;
   emitSnapshot?: (snapshot: FocusSessionSnapshot) => void;
   onPhaseChanged?: (snapshot: FocusSessionSnapshot) => void;
+  /** 可选恢复草稿存储回调（用于周期存档及断电/崩溃/关机重启恢复）。 */
+  recoveryDraftStore?: FocusSessionRecoveryStore;
+  /** 周期保存恢复草稿间隔（毫秒），默认 15000ms。 */
+  recoveryIntervalMs?: number;
   /** 可选初始状态快照（供 Dry-Run 沙箱同步真实运行/暂停态）。 */
   initialSnapshot?: FocusSessionSnapshot | null;
   now?: () => number;
@@ -53,6 +118,9 @@ export interface FocusSessionRuntime {
   abortForDatabaseChange: () => Promise<FocusSessionSnapshot>;
   flushPendingPersistence: () => Promise<number>;
   getPendingPersistenceCount: () => number;
+  getRecoveryDraft: () => FocusSessionRecoveryDraft | null;
+  restoreOrFlushRecoveryOnStartup: () => Promise<FocusRecoveryOutcome>;
+  flushForShutdown: () => Promise<FocusShutdownFlushResult>;
   onPowerSuspend: () => void;
   onPowerResume: () => void;
   dispose: () => void;
@@ -221,6 +289,8 @@ export const createFocusSessionRuntime = ({
   onPersistError,
   emitSnapshot,
   onPhaseChanged,
+  recoveryDraftStore,
+  recoveryIntervalMs = DEFAULT_FOCUS_RECOVERY_INTERVAL_MS,
   initialSnapshot,
   now,
   monotonicNow,
@@ -267,6 +337,10 @@ export const createFocusSessionRuntime = ({
   let isPersistingPhase = false;
   let currentPhaseToken: object = {};
   let pendingPersistFailures: FocusSessionPersistInput[] = [];
+  let lastRecoveryWriteMonoMs: number | null = null;
+  const effectiveRecoveryIntervalMs = Number.isFinite(recoveryIntervalMs) && recoveryIntervalMs > 0
+    ? Math.max(1000, Math.floor(recoveryIntervalMs))
+    : DEFAULT_FOCUS_RECOVERY_INTERVAL_MS;
   const listeners = new Set<(next: FocusSessionSnapshot) => void>();
 
   const isSameSelection = (
@@ -500,6 +574,152 @@ export const createFocusSessionRuntime = ({
     };
   };
 
+  const normalizeRecoveryDraft = (raw: unknown): FocusSessionRecoveryDraft | null => {
+    if (!raw || typeof raw !== 'object') return null;
+    const candidate = raw as Partial<FocusSessionRecoveryDraft>;
+    if (
+      candidate.version !== 1
+      || (candidate.mode !== 'pomodoro' && candidate.mode !== 'custom' && candidate.mode !== 'stopwatch')
+      || (candidate.status !== 'running' && candidate.status !== 'paused')
+      || !candidate.selection
+      || typeof candidate.selection.label !== 'string'
+      || typeof candidate.startedDate !== 'string'
+      || typeof candidate.startedTime !== 'string'
+      || !Number.isFinite(candidate.elapsedMs)
+      || Number(candidate.elapsedMs) < 0
+      || !Number.isFinite(candidate.initialTimeSeconds)
+    ) {
+      return null;
+    }
+    const safeSegments = Array.isArray(candidate.segments)
+      ? candidate.segments.filter(
+          (seg): seg is FocusActiveSegment =>
+            Boolean(seg)
+            && Number.isFinite(seg.startMs)
+            && Number.isFinite(seg.endMs)
+            && seg.endMs > seg.startMs,
+        )
+      : [];
+    return {
+      version: 1,
+      savedAtMs: Number.isFinite(candidate.savedAtMs) ? Number(candidate.savedAtMs) : wallNow(),
+      mode: candidate.mode,
+      customMinutes: Number.isFinite(candidate.customMinutes) ? Math.max(1, Math.floor(Number(candidate.customMinutes))) : 25,
+      initialTimeSeconds: Math.max(0, Math.floor(Number(candidate.initialTimeSeconds))),
+      selection: structuredClone(candidate.selection),
+      status: candidate.status,
+      startedAtMs: Number.isFinite(candidate.startedAtMs) ? Number(candidate.startedAtMs) : wallNow(),
+      startedDate: candidate.startedDate,
+      startedTime: candidate.startedTime,
+      elapsedMs: Math.max(0, Number(candidate.elapsedMs)),
+      cumulativeFocusMs: Number.isFinite(candidate.cumulativeFocusMs) ? Math.max(0, Number(candidate.cumulativeFocusMs)) : 0,
+      cycle: candidate.cycle ? structuredClone(candidate.cycle) : null,
+      segments: safeSegments.map((seg) => ({ startMs: seg.startMs, endMs: seg.endMs })),
+    };
+  };
+
+  const buildLiveRecoveryDraft = (): FocusSessionRecoveryDraft | null => {
+    if (snapshot.status !== 'running' && snapshot.status !== 'paused') return null;
+    if (currentPhasePersisted) return null;
+    if (snapshot.cycle && snapshot.cycle.phase !== 'focus') return null;
+    if (!snapshot.selection || !snapshot.startedDate || !snapshot.startedTime) return null;
+
+    const currentMonoMs = monoNow();
+    const currentWallMs = wallNow();
+    const currentElapsedMs = getElapsedMsAt(currentMonoMs);
+    const segmentsToSave = activeSegments
+      .filter((seg) => seg.endMs > seg.startMs)
+      .map((seg) => ({ startMs: seg.startMs, endMs: seg.endMs }));
+
+    if (snapshot.status === 'running' && activeSegmentStartWallMs !== null && activeSegmentStartMonoMs !== null) {
+      const rawMonoDelta = Math.max(0, currentMonoMs - activeSegmentStartMonoMs);
+      const clampedDelta = Number.isFinite(activeSegmentRemainingMs)
+        ? Math.min(rawMonoDelta, activeSegmentRemainingMs)
+        : rawMonoDelta;
+      if (clampedDelta > 0) {
+        segmentsToSave.push({
+          startMs: activeSegmentStartWallMs,
+          endMs: activeSegmentStartWallMs + clampedDelta,
+        });
+      }
+    }
+
+    return {
+      version: 1,
+      savedAtMs: currentWallMs,
+      mode: snapshot.mode,
+      customMinutes: snapshot.customMinutes,
+      initialTimeSeconds: snapshot.initialTimeSeconds,
+      selection: structuredClone(snapshot.selection),
+      status: snapshot.status,
+      startedAtMs: snapshot.startedAtMs ?? currentWallMs,
+      startedDate: snapshot.startedDate,
+      startedTime: snapshot.startedTime,
+      elapsedMs: currentElapsedMs,
+      cumulativeFocusMs,
+      cycle: snapshot.cycle ? structuredClone(snapshot.cycle) : null,
+      segments: segmentsToSave,
+    };
+  };
+
+  const writeRecoveryDraftNow = (): FocusSessionRecoveryDraft | null => {
+    const draft = buildLiveRecoveryDraft();
+    if (!draft) return null;
+    lastRecoveryWriteMonoMs = monoNow();
+    if (recoveryDraftStore) {
+      try {
+        recoveryDraftStore.write(draft);
+      } catch (error) {
+        console.warn('[focusSessionRuntime] Failed to write recovery draft:', error);
+      }
+    }
+    return draft;
+  };
+
+  const clearRecoveryDraftNow = (): void => {
+    lastRecoveryWriteMonoMs = null;
+    if (recoveryDraftStore) {
+      try {
+        recoveryDraftStore.clear();
+      } catch (error) {
+        console.warn('[focusSessionRuntime] Failed to clear recovery draft:', error);
+      }
+    }
+  };
+
+  const buildPersistPayloadFromRecoveryDraft = (
+    draft: FocusSessionRecoveryDraft,
+  ): FocusSessionPersistInput | null => {
+    if (draft.cycle && draft.cycle.phase !== 'focus') return null;
+    if (!draft.selection || !draft.startedDate || !draft.startedTime) return null;
+
+    const clampedElapsedMs = draft.mode !== 'stopwatch' && draft.initialTimeSeconds > 0
+      ? Math.min(draft.elapsedMs, draft.initialTimeSeconds * 1000)
+      : draft.elapsedMs;
+    const elapsedSeconds = Math.max(0, Math.floor(clampedElapsedMs / 1000));
+    const duration = Math.floor(elapsedSeconds / 60);
+    if (duration < 1) return null;
+
+    const segments = draft.segments.filter((seg) => seg.endMs > seg.startMs);
+    const firstStartMs = segments[0]?.startMs ?? draft.startedAtMs;
+    const lastEndMs = segments[segments.length - 1]?.endMs ?? (draft.startedAtMs + clampedElapsedMs);
+    const date = segments.length > 0 ? dayjs(firstStartMs).format('YYYY-MM-DD') : draft.startedDate;
+    const startTime = segments.length > 0 ? dayjs(firstStartMs).format('HH:mm') : draft.startedTime;
+    const endTime = dayjs(lastEndMs).format('HH:mm');
+    const attachSegments = shouldAttachSegmentsForPersist(segments);
+
+    return {
+      date,
+      startTime,
+      endTime,
+      duration: Math.max(1, duration),
+      tag: draft.selection.label.trim() || '专注',
+      taskId: draft.selection.type === 'task' ? draft.selection.taskId : undefined,
+      habitId: draft.selection.type === 'habit' ? draft.selection.habitId : undefined,
+      ...(attachSegments ? { segments: segments.map((seg) => ({ ...seg })) } : {}),
+    };
+  };
+
   const flushPendingPersistence = async (): Promise<number> => {
     let flushed = 0;
     while (pendingPersistFailures.length > 0) {
@@ -589,6 +809,11 @@ export const createFocusSessionRuntime = ({
     if (autoStart) {
       openActiveSegment(phaseStartedWallMs, phaseStartedMonoMs);
       ensureTimer();
+    }
+    if (nextCycle.phase === 'focus') {
+      writeRecoveryDraftNow();
+    } else {
+      clearRecoveryDraftNow();
     }
     const published = publish(snapshot);
     if (options.notifyPhaseChanged !== false) {
@@ -792,6 +1017,7 @@ export const createFocusSessionRuntime = ({
           lastEvent: 'paused',
         };
         const pausedPublished = publish(snapshot);
+        writeRecoveryDraftNow();
         onPersistError?.(persistError, pausedPublished);
         return;
       }
@@ -801,13 +1027,15 @@ export const createFocusSessionRuntime = ({
       cycleConfig = null;
       focusSecondsForCycle = 0;
       cumulativeFocusMs = 0;
+      clearRecoveryDraftNow();
       publish(completedSnapshot);
     }
   };
 
   const tick = () => {
     if (snapshot.status !== 'running') return;
-    const preview = buildSnapshot(monoNow());
+    const currentMonoMs = monoNow();
+    const preview = buildSnapshot(currentMonoMs);
     if (
       preview.mode !== 'stopwatch' &&
       preview.initialTimeSeconds > 0 &&
@@ -818,6 +1046,12 @@ export const createFocusSessionRuntime = ({
         console.error('[focusSessionRuntime] finishCountdown failed unexpectedly:', error);
       });
       return;
+    }
+    if (
+      recoveryDraftStore
+      && (lastRecoveryWriteMonoMs === null || currentMonoMs - lastRecoveryWriteMonoMs >= effectiveRecoveryIntervalMs)
+    ) {
+      writeRecoveryDraftNow();
     }
     publish(preview);
   };
@@ -973,6 +1207,7 @@ export const createFocusSessionRuntime = ({
       };
       openActiveSegment(startedWallMs, startedMonoMs);
       ensureTimer();
+      writeRecoveryDraftNow();
       return publish(snapshot);
     },
     pause: () => {
@@ -995,7 +1230,9 @@ export const createFocusSessionRuntime = ({
         elapsedMs: elapsedMsSnapshot,
         isActive: false,
       };
-      return publishComputed('paused');
+      const pausedSnapshot = publishComputed('paused');
+      writeRecoveryDraftNow();
+      return pausedSnapshot;
     },
     resume: () => {
       if (inFlightStopPromise) return snapshot;
@@ -1019,7 +1256,9 @@ export const createFocusSessionRuntime = ({
       };
       openActiveSegment(resumedWallMs, resumedMonoMs);
       ensureTimer();
-      return publishComputed('resumed');
+      const resumedSnapshot = publishComputed('resumed');
+      writeRecoveryDraftNow();
+      return resumedSnapshot;
     },
     stop: (options) => {
       if (inFlightStopPromise) {
@@ -1082,6 +1321,7 @@ export const createFocusSessionRuntime = ({
                 lastEvent: 'paused',
               };
               publish(snapshot);
+              writeRecoveryDraftNow();
             }
             throw error;
           }
@@ -1118,9 +1358,11 @@ export const createFocusSessionRuntime = ({
           currentPhaseToken = {};
           currentPhasePersisted = false;
           isPersistingPhase = false;
+          clearRecoveryDraftNow();
           return publish(completedSnapshot);
         }
 
+        clearRecoveryDraftNow();
         return resetToIdle('stopped', { lastStoppedElapsedMs: stoppedElapsedMs, lastStopSaved });
       })();
 
@@ -1147,27 +1389,169 @@ export const createFocusSessionRuntime = ({
         await inFlightCompletionPromise.catch(() => undefined);
       }
       pendingPersistFailures = [];
+      clearRecoveryDraftNow();
       return resetToIdle('stopped');
     },
     flushPendingPersistence,
     getPendingPersistenceCount: () => pendingPersistFailures.length,
-    onPowerSuspend: () => {
-      if (snapshot.status !== 'running') return;
-      suspendedAtWallMs = wallNow();
-      suspendedAtMonoMs = rawMonoNow();
-      if (snapshot.mode === 'stopwatch') {
-        closeActiveSegment(suspendedAtWallMs, monoNow());
-        elapsedMsSnapshot = getElapsedMsAt(monoNow());
-        runningSinceMonoMs = null;
-        clearTimer();
-        snapshot = {
-          ...snapshot,
-          status: 'paused',
-          elapsedMs: elapsedMsSnapshot,
-          isActive: false,
-        };
-        publishComputed('paused');
+    getRecoveryDraft: () => {
+      const liveDraft = buildLiveRecoveryDraft();
+      if (liveDraft) {
+        return liveDraft;
       }
+      if (!recoveryDraftStore) {
+        return null;
+      }
+      try {
+        return normalizeRecoveryDraft(recoveryDraftStore.read());
+      } catch {
+        return null;
+      }
+    },
+    restoreOrFlushRecoveryOnStartup: async () => {
+      if (snapshot.status === 'running' || snapshot.status === 'paused' || !recoveryDraftStore) {
+        return { recovered: false, persisted: false, deferred: false, draft: null };
+      }
+
+      let rawDraft: unknown;
+      try {
+        rawDraft = recoveryDraftStore.read();
+      } catch (error) {
+        console.warn('[focusSessionRuntime] Failed to read recovery draft on startup:', error);
+        return { recovered: false, persisted: false, deferred: false, draft: null };
+      }
+
+      const draft = normalizeRecoveryDraft(rawDraft);
+      if (!draft) {
+        if (rawDraft != null) {
+          clearRecoveryDraftNow();
+        }
+        return { recovered: false, persisted: false, deferred: false, draft: null };
+      }
+
+      const payload = buildPersistPayloadFromRecoveryDraft(draft);
+      if (!payload) {
+        clearRecoveryDraftNow();
+        return { recovered: false, persisted: false, deferred: false, draft: null };
+      }
+
+      try {
+        await addFocusSession(payload);
+        clearRecoveryDraftNow();
+        return { recovered: true, persisted: true, deferred: false, draft };
+      } catch (error) {
+        if (onPersistFailed) {
+          try {
+            const handled = await onPersistFailed(payload, error);
+            if (handled !== false) {
+              clearRecoveryDraftNow();
+              return { recovered: true, persisted: false, deferred: true, draft };
+            }
+          } catch (deferError) {
+            console.error('[focusSessionRuntime] onPersistFailed threw during startup recovery:', deferError);
+          }
+        }
+        console.warn('[focusSessionRuntime] Startup focus recovery persistence failed, keeping draft:', error);
+        return { recovered: true, persisted: false, deferred: false, draft };
+      }
+    },
+    flushForShutdown: async () => {
+      const draft = writeRecoveryDraftNow();
+      let persisted = false;
+      let deferred = false;
+
+      if (snapshot.status === 'running' || snapshot.status === 'paused') {
+        try {
+          const stopped = await (async () => {
+            if (inFlightStopPromise) {
+              return inFlightStopPromise;
+            }
+            // Reuse runtime.stop({ save: true }) semantics through the internal stop path:
+            sessionGeneration += 1;
+            const stopGeneration = sessionGeneration;
+            if (isCompletingPhase) {
+              userActionDuringCompletion = 'stop-save';
+            }
+            const stopWallMs = wallNow();
+            const stopMonoMs = monoNow();
+            closeActiveSegment(stopWallMs, stopMonoMs);
+            const rawElapsedMs = getElapsedMsAt(stopMonoMs);
+            elapsedMsSnapshot = snapshot.mode !== 'stopwatch' && snapshot.initialTimeSeconds > 0
+              ? Math.min(rawElapsedMs, snapshot.initialTimeSeconds * 1000)
+              : rawElapsedMs;
+            const stoppedElapsedMs = elapsedMsSnapshot;
+            runningSinceMonoMs = null;
+            const stopSnapshot = buildSnapshot(stopMonoMs, 'stopped');
+            snapshot = stopSnapshot;
+            clearTimer();
+
+            if (inFlightCompletionPromise) {
+              await inFlightCompletionPromise.catch(() => undefined);
+            }
+            if (stopGeneration !== sessionGeneration) {
+              return snapshot;
+            }
+            const isFocusPhase = !stopSnapshot.cycle || stopSnapshot.cycle.phase === 'focus';
+            let lastStopSaved = isFocusPhase && currentPhasePersisted;
+            if (isFocusPhase && !currentPhasePersisted) {
+              lastStopSaved = await persistCurrentSession(false);
+            }
+            clearRecoveryDraftNow();
+            return resetToIdle('stopped', { lastStoppedElapsedMs: stoppedElapsedMs, lastStopSaved });
+          })();
+          persisted = Boolean(stopped.lastStopSaved);
+        } catch (error) {
+          const payload = draft ? buildPersistPayloadFromRecoveryDraft(draft) : null;
+          if (payload && onPersistFailed) {
+            try {
+              const handled = await onPersistFailed(payload, error);
+              if (handled !== false) {
+                deferred = true;
+                clearRecoveryDraftNow();
+              }
+            } catch (deferError) {
+              console.error('[focusSessionRuntime] onPersistFailed threw during shutdown flush:', deferError);
+            }
+          }
+          if (!deferred && draft) {
+            try {
+              recoveryDraftStore?.write(draft);
+            } catch {
+              // ignore
+            }
+          }
+        }
+      }
+
+      const flushedPendingCount = await flushPendingPersistence().catch(() => 0);
+      return {
+        savedDraft: Boolean(draft),
+        persisted,
+        deferred,
+        flushedPendingCount,
+        draft,
+      };
+    },
+    onPowerSuspend: () => {
+      if (snapshot.status !== 'running' && snapshot.status !== 'paused') return;
+      if (snapshot.status === 'running') {
+        suspendedAtWallMs = wallNow();
+        suspendedAtMonoMs = rawMonoNow();
+        if (snapshot.mode === 'stopwatch') {
+          closeActiveSegment(suspendedAtWallMs, monoNow());
+          elapsedMsSnapshot = getElapsedMsAt(monoNow());
+          runningSinceMonoMs = null;
+          clearTimer();
+          snapshot = {
+            ...snapshot,
+            status: 'paused',
+            elapsedMs: elapsedMsSnapshot,
+            isActive: false,
+          };
+          publishComputed('paused');
+        }
+      }
+      writeRecoveryDraftNow();
     },
     onPowerResume: () => {
       if (suspendedAtWallMs !== null && suspendedAtMonoMs !== null) {

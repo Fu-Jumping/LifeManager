@@ -7,7 +7,7 @@
 // setupDB 在 mock 缝上走 SQLite 后端分支，不再依赖统一回退分支。
 // vi.mock('lowdb/node') 仅作为统一回退分支的护栏保留（意外落入回退时写入命中 mock
 // 而非真实文件系统），并由断言证明主流程不再触发它。
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -42,6 +42,7 @@ const appMock = {
 
     return 'C:\\Users\\sky';
   }),
+  getVersion: vi.fn(() => '2.3.0-test'),
 };
 
 // SQLite 存储缝（S3 主缝）：SqliteStore.open 直接返回内存 fake store，
@@ -99,12 +100,19 @@ describe('electron db IPC handlers', () => {
     browserWindowInstances.length = 0;
     BrowserWindowMock.getAllWindows.mockClear();
     ipcMainMock.handle.mockClear();
-    appMock.getPath.mockClear();
+    appMock.getPath.mockReset();
+    appMock.getPath.mockImplementation((name: string) =>
+      name === 'userData' ? 'C:\\Users\\sky\\AppData\\Roaming\\lifemanager' : 'C:\\Users\\sky',
+    );
+    appMock.getVersion.mockClear();
     fakeStore.data = undefined;
-    fakeStore.write.mockClear();
-    sqliteOpenMock.mockClear();
+    fakeStore.write.mockReset();
+    fakeStore.write.mockImplementation(async () => undefined);
+    sqliteOpenMock.mockReset();
+    sqliteOpenMock.mockImplementation(() => fakeStore);
     fakeDb.data = undefined;
-    fakeDb.write.mockClear();
+    fakeDb.write.mockReset();
+    fakeDb.write.mockImplementation(async () => undefined);
     jsonFilePresetMock.mockClear();
   });
 
@@ -877,6 +885,216 @@ describe('electron db IPC handlers', () => {
       senderGuard.resetIpcSenderRegistryForTests();
       if (prevDevUrl === undefined) delete process.env.VITE_DEV_SERVER_URL;
       else process.env.VITE_DEV_SERVER_URL = prevDevUrl;
+    }
+  });
+
+  it('T03-01: refuses to fall back to blank db.json when existing lifemanager.db fails with lock or permission/readonly errors', async () => {
+    for (const openErr of [
+      Object.assign(new Error('SQLITE_BUSY: database is locked'), { code: 'SQLITE_BUSY' }),
+      Object.assign(new Error('SQLITE_READONLY: attempt to write a readonly database'), { code: 'SQLITE_READONLY' }),
+      Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' }),
+    ]) {
+      vi.resetModules();
+      handlers.clear();
+      jsonFilePresetMock.mockClear();
+
+      const dir = mkdtempSync(path.join(tmpdir(), 'lm-t0301-no-fallback-'));
+      tempDirs.push(dir);
+      const sqlitePath = path.join(dir, 'lifemanager.db');
+      const jsonPath = path.join(dir, 'db.json');
+      writeFileSync(sqlitePath, 'existing-sqlite-bytes', 'utf8');
+
+      appMock.getPath.mockImplementation((name: string) =>
+        name === 'userData' ? dir : path.dirname(dir),
+      );
+      sqliteOpenMock.mockImplementation(() => {
+        throw openErr;
+      });
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+      try {
+        const mod = await import('./db');
+        await expect(mod.setupDB()).rejects.toThrow();
+        expect(jsonFilePresetMock).not.toHaveBeenCalled();
+        expect(existsSync(jsonPath)).toBe(false);
+        expect(readdirSync(dir).filter((f) => f.includes('corrupt-'))).toEqual([]);
+      } finally {
+        sqliteOpenMock.mockImplementation(() => fakeStore);
+        appMock.getPath.mockImplementation((name: string) =>
+          name === 'userData' ? 'C:\\Users\\sky\\AppData\\Roaming\\lifemanager' : 'C:\\Users\\sky',
+        );
+        errorSpy.mockRestore();
+      }
+    }
+  });
+
+  it('T03-01: attempts re-migration from existing db.json when corrupted lifemanager.db is archived', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'lm-t0301-remigrate-'));
+    tempDirs.push(dir);
+    const sqlitePath = path.join(dir, 'lifemanager.db');
+    const jsonPath = path.join(dir, 'db.json');
+    writeFileSync(sqlitePath, 'corrupt-db-bytes', 'utf8');
+    writeFileSync(jsonPath, JSON.stringify({ tasks: [], habits: [] }), 'utf8');
+
+    appMock.getPath.mockImplementation((name: string) =>
+      name === 'userData' ? dir : path.dirname(dir),
+    );
+    sqliteOpenMock.mockImplementationOnce(() => {
+      throw Object.assign(new Error('SQLITE_NOTADB: file is not a database'), { code: 'SQLITE_NOTADB' });
+    });
+
+    const migrateMock = vi.fn(async () => {
+      fakeStore.data = { tasks: [{ id: 'recovered-from-json', title: 'Recovered', status: 'todo', isDailyPlan: false, timeSpent: 0, createdAt: '2026-12-25T00:00:00.000Z', updatedAt: '2026-12-25T00:00:00.000Z' }], habits: [], journals: {} };
+      return fakeStore;
+    });
+    const archiveMock = vi.fn((target: string) => `${target}.corrupt-mock`);
+    vi.doMock('./storage/jsonMigrator', () => ({
+      migrateJsonToSqlite: migrateMock,
+      archiveCorruptSqliteFile: archiveMock,
+    }));
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    try {
+      const mod = await import('./db');
+      await mod.setupDB();
+      expect(archiveMock).toHaveBeenCalledWith(sqlitePath);
+      expect(migrateMock).toHaveBeenCalledWith(jsonPath, sqlitePath, expect.any(Object));
+      expect(fakeStore.data.tasks.map((t: { id: string }) => t.id)).toEqual(['recovered-from-json']);
+    } finally {
+      vi.doUnmock('./storage/jsonMigrator');
+      errorSpy.mockRestore();
+    }
+  });
+
+  it('T03-02: db:write merges settings patch, tracks monotonic per-collection generations, and guards stale writes', async () => {
+    const mod = await import('./db');
+    await mod.setupDB();
+
+    const writeHandler = handlers.get('db:write')!;
+    const updateHandler = handlers.get('db:update')!;
+    const getGenerationsHandler = handlers.get('db:get-generations')!;
+
+    expect(mod.getCollectionGeneration('settings')).toBe(0);
+    expect(mod.getCollectionGeneration('tasks')).toBe(0);
+
+    // 1) db:write on settings merges via mergeSettingsPatch instead of blind overwrite
+    await updateHandler({}, 'settings', {
+      general: { username: 'Sky', theme: 'soil' },
+      schedule: { dayStartHour: 4 },
+    });
+    expect(mod.getCollectionGeneration('settings')).toBe(1);
+    expect(mod.getCollectionGeneration('tasks')).toBe(0);
+
+    const afterPatch = await writeHandler({}, {
+      settings: { general: { username: 'SkyUpdated' } } as any,
+    });
+    expect(afterPatch.settings.general.username).toBe('SkyUpdated');
+    expect(afterPatch.settings.general.theme).toBe('soil');
+    expect(afterPatch.settings.schedule.dayStartHour).toBe(4);
+    expect(mod.getCollectionGeneration('settings')).toBe(2);
+
+    // 2) Stale expectedGeneration rejects with DB_GENERATION_CONFLICT
+    const gensBeforeTasks = await getGenerationsHandler();
+    expect(gensBeforeTasks.collectionGenerations.settings).toBe(2);
+    expect(gensBeforeTasks.collectionGenerations.tasks).toBe(0);
+
+    const iso1 = '2026-12-25T08:00:00.000Z';
+    const iso2 = '2026-12-25T09:00:00.000Z';
+    await updateHandler(
+      {},
+      'tasks',
+      [{ id: 't-concurrent', title: '并发新增', status: 'todo', isDailyPlan: false, timeSpent: 0, createdAt: iso1, updatedAt: iso1 }],
+      { expectedGeneration: 0 },
+    );
+    expect(mod.getCollectionGeneration('tasks')).toBe(1);
+
+    await expect(
+      updateHandler(
+        {},
+        'tasks',
+        [{ id: 't-stale', title: '过期覆写', status: 'todo', isDailyPlan: false, timeSpent: 0, createdAt: iso2, updatedAt: iso2 }],
+        { expectedGeneration: 0 },
+      ),
+    ).rejects.toThrow(/并发更新冲突/);
+
+    // 3) conflictMode: 'merge-by-id' merges concurrent additions instead of dropping them
+    const merged = await updateHandler(
+      {},
+      'tasks',
+      [{ id: 't-stale', title: '合并新增', status: 'todo', isDailyPlan: false, timeSpent: 0, createdAt: iso2, updatedAt: iso2 }],
+      { expectedGeneration: 0, conflictMode: 'merge-by-id' },
+    );
+    expect(merged.tasks.map((t: { id: string }) => t.id)).toEqual(['t-concurrent', 't-stale']);
+    expect(mod.getCollectionGeneration('tasks')).toBe(2);
+  });
+
+  it('T03-04: serializes prepareForDestructiveChange inside enqueueDBWrite and continues post-clear hooks if clearV2Tables throws', async () => {
+    const mod = await import('./db');
+    await mod.setupDB();
+
+    const clearAllHandler = handlers.get('db:clear-all')!;
+    const replaceAllHandler = handlers.get('db:replace-all')!;
+    const events: string[] = [];
+
+    const reconcileJournalMirror = vi.fn(async () => {
+      events.push('reconcile');
+    });
+    const purgeExternalUndoHistory = vi.fn(async () => {
+      events.push('purgeUndo');
+    });
+    const clearFocusDeferralTray = vi.fn(() => {
+      events.push('clearTray');
+    });
+    const onDatabaseCleared = vi.fn(() => {
+      events.push('onDatabaseCleared');
+    });
+    const prepareForDestructiveChange = vi.fn(async (reason: string) => {
+      events.push(`prepare:${reason}`);
+    });
+
+    mod.setDbLifecycleHooks({
+      prepareForDestructiveChange,
+      reconcileJournalMirror,
+      purgeExternalUndoHistory,
+      clearFocusDeferralTray,
+      onDatabaseCleared,
+    });
+
+    // Attach fake sqliteDb whose pragma throws inside clearV2Tables
+    (fakeStore as any).getDatabase = () => ({
+      open: true,
+      pragma: () => {
+        throw new Error('simulated v2 pragma error');
+      },
+      prepare: () => ({ all: () => [] }),
+    });
+
+    // Enqueue a prior write so we prove prepareForDestructiveChange waits for the DB write lock
+    const priorWrite = mod.enqueueMainDBWrite(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      events.push('priorWriteDone');
+    });
+    const clearPromise = clearAllHandler({}, { keepSettings: true });
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    try {
+      await Promise.all([priorWrite, clearPromise]);
+      expect(events.indexOf('priorWriteDone')).toBeLessThan(events.indexOf('prepare:clear-all'));
+      expect(reconcileJournalMirror).toHaveBeenCalledTimes(1);
+      expect(purgeExternalUndoHistory).toHaveBeenCalledTimes(1);
+      expect(clearFocusDeferralTray).toHaveBeenCalledTimes(1);
+      expect(onDatabaseCleared).toHaveBeenCalledTimes(1);
+
+      events.length = 0;
+      await replaceAllHandler({}, { tasks: [], habits: [] });
+      expect(events).toContain('prepare:replace-all');
+      expect(reconcileJournalMirror).toHaveBeenCalledTimes(2);
+      expect(purgeExternalUndoHistory).toHaveBeenCalledTimes(2);
+      expect(clearFocusDeferralTray).toHaveBeenCalledTimes(2);
+      expect(onDatabaseCleared).toHaveBeenCalledTimes(2);
+    } finally {
+      delete (fakeStore as any).getDatabase;
+      errorSpy.mockRestore();
     }
   });
 });

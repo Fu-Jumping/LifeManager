@@ -7,6 +7,7 @@ import {
   removeFocusSessionLogs,
   replaceFocusSessionLogs,
   type FocusCommands,
+  type FocusSessionWriteOptions,
 } from '../src/commands/focus';
 import type { AppRepository } from '../src/repositories/appRepository';
 import type { FocusRepository } from '../src/repositories/focusRepository';
@@ -27,7 +28,10 @@ export type MainProcessFocusPersistInput = Omit<FocusLog, 'id'> & {
 };
 
 export interface MainProcessFocusSessionCommands extends Omit<FocusCommands, 'addFocusSession'> {
-  addFocusSession: (log: MainProcessFocusPersistInput) => Promise<void>;
+  addFocusSession: (
+    log: MainProcessFocusPersistInput,
+    writeOptions?: FocusSessionWriteOptions,
+  ) => Promise<void>;
 }
 
 export interface MainProcessFocusCommandOptions {
@@ -36,7 +40,35 @@ export interface MainProcessFocusCommandOptions {
   getDayStartHour?: () => number;
   deferFocusPersistence?: boolean | (() => boolean);
   onDeferFocusSession?: (log: MainProcessFocusPersistInput) => Promise<void> | void;
+  assertCanMutate?: (channel: string) => void;
 }
+
+export type FocusLogMutateRequest =
+  | {
+      action: 'add';
+      log: MainProcessFocusPersistInput;
+      options?: FocusSessionWriteOptions;
+    }
+  | {
+      action: 'replace';
+      recordId: string;
+      log: Omit<FocusLog, 'id'>;
+      options?: FocusSessionWriteOptions;
+    }
+  | {
+      action: 'delete';
+      recordId: string;
+    }
+  | {
+      action: 'restore';
+      logs: FocusLog[];
+    };
+
+export type FocusLogMutateResult =
+  | { action: 'add'; ok: true }
+  | { action: 'replace'; ok: true; changed: boolean }
+  | { action: 'delete'; ok: true }
+  | { action: 'restore'; ok: true };
 
 const MS_PER_MINUTE = 60 * 1000;
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
@@ -451,7 +483,7 @@ export const createMainProcessFocusSessionCommands = (
 
   return {
     ...commands,
-    addFocusSession: async (log: MainProcessFocusPersistInput) => {
+    addFocusSession: async (log: MainProcessFocusPersistInput, writeOptions?: FocusSessionWriteOptions) => {
       if (options.onDeferFocusSession && shouldDeferPersistence()) {
         await options.onDeferFocusSession(cloneDBValue(log));
         return;
@@ -478,9 +510,12 @@ export const createMainProcessFocusSessionCommands = (
         );
         const previousLogs = draft.focusLogs ?? [];
         const logsToInsert: FocusLog[] = [];
+        const dateKind = writeOptions?.dateKind ?? 'physical';
 
         if (!shouldSplitSegments) {
           const singleSeg = sortedSegments.length === 1 ? sortedSegments[0] : undefined;
+          const startAtMs = singleSeg ? singleSeg.startMs : writeOptions?.startAtMs;
+          const endAtMs = singleSeg ? singleSeg.endMs : writeOptions?.endAtMs;
           logsToInsert.push(
             ...materializeFocusLogs(
               baseLog,
@@ -488,8 +523,9 @@ export const createMainProcessFocusSessionCommands = (
               createId,
               {
                 dayStartHour,
-                dateKind: 'physical',
-                ...(singleSeg ? { startAtMs: singleSeg.startMs, endAtMs: singleSeg.endMs } : {}),
+                dateKind,
+                ...(startAtMs !== undefined ? { startAtMs } : {}),
+                ...(endAtMs !== undefined ? { endAtMs } : {}),
               },
             ),
           );
@@ -503,7 +539,7 @@ export const createMainProcessFocusSessionCommands = (
             logsToInsert.push(
               ...materializeFocusLogs(baseLog, nowIso, createId, {
                 dayStartHour,
-                dateKind: 'physical',
+                dateKind,
               }),
             );
           } else {
@@ -585,6 +621,9 @@ export const createMainProcessFocusSessionCommands = (
       await runMainProcessMutation((draft) => {
         const previousLogs = draft.focusLogs ?? [];
         const existingRecord = previousLogs.find((item) => item.id === recordId && !item.deletedAt);
+        if (!existingRecord) {
+          return { changedKeys: [], result: undefined };
+        }
         const nowIso = now();
         const nextFocusLogs = removeFocusSessionLogs(previousLogs, existingRecord, recordId, nowIso);
         const mutation = computeFocusMutationDraft(draft, nextFocusLogs, previousLogs, nowIso, createId);
@@ -620,4 +659,155 @@ export const createMainProcessFocusSessionCommands = (
       });
     },
   };
+};
+
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const assertValidWriteOptions = (raw: unknown): FocusSessionWriteOptions | undefined => {
+  if (raw === undefined) return undefined;
+  if (!isPlainObject(raw)) {
+    throw new Error('专注写入选项格式无效');
+  }
+  if (raw.dateKind !== undefined && raw.dateKind !== 'physical' && raw.dateKind !== 'logical') {
+    throw new Error('专注写入日期类型无效');
+  }
+  if (raw.startAtMs !== undefined && !Number.isFinite(raw.startAtMs)) {
+    throw new Error('专注开始时间戳无效');
+  }
+  if (raw.endAtMs !== undefined && !Number.isFinite(raw.endAtMs)) {
+    throw new Error('专注结束时间戳无效');
+  }
+  return raw as FocusSessionWriteOptions;
+};
+
+const assertValidFocusLogPayload = (raw: unknown): MainProcessFocusPersistInput => {
+  if (!isPlainObject(raw)) {
+    throw new Error('专注记录参数无效');
+  }
+  if (typeof raw.date !== 'string' || !raw.date.trim()) {
+    throw new Error('专注记录日期无效');
+  }
+  if (typeof raw.startTime !== 'string' || !raw.startTime.trim()) {
+    throw new Error('专注开始时间无效');
+  }
+  if (typeof raw.endTime !== 'string' || !raw.endTime.trim()) {
+    throw new Error('专注结束时间无效');
+  }
+  if (typeof raw.duration !== 'number' || !Number.isFinite(raw.duration) || raw.duration < 0) {
+    throw new Error('专注时长无效');
+  }
+  if (typeof raw.tag !== 'string') {
+    throw new Error('专注标签无效');
+  }
+  return raw as unknown as MainProcessFocusPersistInput;
+};
+
+export const validateFocusLogMutateRequest = (raw: unknown): FocusLogMutateRequest => {
+  if (!isPlainObject(raw) || typeof raw.action !== 'string') {
+    throw new Error('focus-log:mutate 请求格式无效');
+  }
+
+  switch (raw.action) {
+    case 'add':
+      return {
+        action: 'add',
+        log: assertValidFocusLogPayload(raw.log),
+        options: assertValidWriteOptions(raw.options),
+      };
+    case 'replace':
+      if (typeof raw.recordId !== 'string' || !raw.recordId.trim()) {
+        throw new Error('replace 操作缺少有效的 recordId');
+      }
+      return {
+        action: 'replace',
+        recordId: raw.recordId,
+        log: assertValidFocusLogPayload(raw.log),
+        options: assertValidWriteOptions(raw.options),
+      };
+    case 'delete':
+      if (typeof raw.recordId !== 'string' || !raw.recordId.trim()) {
+        throw new Error('delete 操作缺少有效的 recordId');
+      }
+      return {
+        action: 'delete',
+        recordId: raw.recordId,
+      };
+    case 'restore':
+      if (!Array.isArray(raw.logs)) {
+        throw new Error('restore 操作缺少有效的 logs 数组');
+      }
+      for (const item of raw.logs) {
+        if (!isPlainObject(item) || typeof item.id !== 'string' || !item.id.trim()) {
+          throw new Error('restore 操作包含无效的专注记录项');
+        }
+        assertValidFocusLogPayload(item);
+      }
+      return {
+        action: 'restore',
+        logs: raw.logs as FocusLog[],
+      };
+    default:
+      throw new Error(`未知的 focus-log:mutate 操作类型：${String(raw.action)}`);
+  }
+};
+
+export const executeFocusLogMutate = async (
+  rawRequest: FocusLogMutateRequest,
+  options: MainProcessFocusCommandOptions = {},
+): Promise<FocusLogMutateResult> => {
+  const request = validateFocusLogMutateRequest(rawRequest);
+  options.assertCanMutate?.('focus-log:mutate');
+  const commands = createMainProcessFocusSessionCommands(options);
+
+  switch (request.action) {
+    case 'add':
+      await commands.addFocusSession(request.log, request.options);
+      return { action: 'add', ok: true };
+    case 'replace': {
+      const outcome = await commands.replaceFocusSession(request.recordId, request.log, request.options);
+      return { action: 'replace', ok: true, changed: outcome.changed };
+    }
+    case 'delete':
+      await commands.deleteFocusSession(request.recordId);
+      return { action: 'delete', ok: true };
+    case 'restore':
+      await commands.restoreFocusSessions(request.logs);
+      return { action: 'restore', ok: true };
+  }
+};
+
+export const addFocusSessionAtomic = async (
+  log: MainProcessFocusPersistInput,
+  writeOptions?: FocusSessionWriteOptions,
+  options: MainProcessFocusCommandOptions = {},
+): Promise<void> => {
+  options.assertCanMutate?.('focus-log:mutate');
+  await createMainProcessFocusSessionCommands(options).addFocusSession(log, writeOptions);
+};
+
+export const replaceFocusSessionAtomic = async (
+  recordId: string,
+  log: Omit<FocusLog, 'id'>,
+  writeOptions?: FocusSessionWriteOptions,
+  options: MainProcessFocusCommandOptions = {},
+): Promise<{ changed: boolean }> => {
+  options.assertCanMutate?.('focus-log:mutate');
+  return createMainProcessFocusSessionCommands(options).replaceFocusSession(recordId, log, writeOptions);
+};
+
+export const deleteFocusSessionAtomic = async (
+  recordId: string,
+  options: MainProcessFocusCommandOptions = {},
+): Promise<void> => {
+  options.assertCanMutate?.('focus-log:mutate');
+  await createMainProcessFocusSessionCommands(options).deleteFocusSession(recordId);
+};
+
+export const restoreFocusSessionsAtomic = async (
+  logs: FocusLog[],
+  options: MainProcessFocusCommandOptions = {},
+): Promise<void> => {
+  options.assertCanMutate?.('focus-log:mutate');
+  await createMainProcessFocusSessionCommands(options).restoreFocusSessions(logs);
 };

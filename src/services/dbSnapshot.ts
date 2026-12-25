@@ -6,6 +6,7 @@ type DbSubscribeUpdatedFn = NonNullable<
 >;
 
 let inflightRawDbSnapshotPromise: Promise<Partial<DBData> | undefined> | null = null;
+let snapshotInvalidationEpoch = 0;
 let subscribedDbUpdatedFn: DbSubscribeUpdatedFn | null = null;
 let unsubscribeDbUpdated: (() => void) | null = null;
 
@@ -72,13 +73,19 @@ export const readRawDbSnapshot = async (): Promise<Partial<DBData> | undefined> 
     return inflightRawDbSnapshotPromise;
   }
 
+  const readEpoch = snapshotInvalidationEpoch;
   const inlinePromise = readInlineRawDbSnapshotPromise();
   const snapshotPromise = Promise.resolve(
     inlinePromise ?? window.electronAPI.dbRead(),
   );
 
   const trackedPromise = snapshotPromise
-    .then((snapshot) => snapshot as Partial<DBData> | undefined)
+    .then((snapshot) => {
+      if (snapshotInvalidationEpoch !== readEpoch && inflightRawDbSnapshotPromise === trackedPromise) {
+        inflightRawDbSnapshotPromise = null;
+      }
+      return snapshot as Partial<DBData> | undefined;
+    })
     .catch((error) => {
       if (inlinePromise) {
         clearInlineRawDbSnapshotPromise(inlinePromise);
@@ -99,6 +106,7 @@ export const prewarmRawDbSnapshot = async (): Promise<void> => {
 };
 
 export const invalidateRawDbSnapshot = (): void => {
+  snapshotInvalidationEpoch += 1;
   inflightRawDbSnapshotPromise = null;
   clearInlineRawDbSnapshotPromise();
 };

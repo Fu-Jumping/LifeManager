@@ -5,7 +5,13 @@ import type { Low } from 'lowdb';
 import fs from 'fs';
 import path from 'path';
 import type { WebContents as ElectronWebContents } from 'electron';
-import type { AppSettings, DailyJournal, DBData, FocusLog, Habit, HabitRecord, Task } from '../src/types';
+import type { AppSettings, AppSettingsPatch, DailyJournal, DBData, FocusLog, Habit, HabitRecord, Task } from '../src/types';
+import type {
+  DBGenerationSnapshot,
+  DBUpdateOptions,
+  DBWriteConflictMode,
+  DBWriteOptions,
+} from '../src/types/electronApi';
 import {
   mergeSettings,
   mergeSettingsPatch,
@@ -564,8 +570,174 @@ export const getMainSqliteDatabase = (): Database.Database | null => {
 };
 
 let mainDBGeneration = 0;
+const collectionGenerations = new Map<keyof DBData, number>();
 
 export const getMainDBGeneration = (): number => mainDBGeneration;
+
+export const getCollectionGeneration = (key: keyof DBData): number =>
+  collectionGenerations.get(key) ?? 0;
+
+export const getAllCollectionGenerations = (): Partial<Record<keyof DBData, number>> => {
+  const result: Partial<Record<keyof DBData, number>> = {};
+  for (const key of DB_COLLECTIONS) {
+    result[key] = collectionGenerations.get(key) ?? 0;
+  }
+  return result;
+};
+
+export const getDBGenerationSnapshot = (): DBGenerationSnapshot => ({
+  mainDBGeneration,
+  collectionGenerations: getAllCollectionGenerations(),
+});
+
+const bumpCollectionGenerations = (keys: Iterable<keyof DBData>): void => {
+  let anyBumped = false;
+  for (const key of keys) {
+    collectionGenerations.set(key, (collectionGenerations.get(key) ?? 0) + 1);
+    anyBumped = true;
+  }
+  if (anyBumped) {
+    mainDBGeneration += 1;
+  }
+};
+
+export class DBGenerationConflictError extends Error {
+  readonly code = 'DB_GENERATION_CONFLICT';
+  readonly collectionKey: keyof DBData;
+  readonly expectedGeneration: number;
+  readonly actualGeneration: number;
+
+  constructor(collectionKey: keyof DBData, expectedGeneration: number, actualGeneration: number) {
+    super(
+      `集合 ${String(collectionKey)} 存在并发更新冲突（期望版本 ${expectedGeneration}，当前版本 ${actualGeneration}），请刷新后重试`,
+    );
+    this.name = 'DBGenerationConflictError';
+    this.collectionKey = collectionKey;
+    this.expectedGeneration = expectedGeneration;
+    this.actualGeneration = actualGeneration;
+  }
+}
+
+const compareTimestampDesc = (incoming: unknown, existing: unknown): boolean => {
+  const incomingTime = typeof incoming === 'string' ? Date.parse(incoming) : Number.NaN;
+  const existingTime = typeof existing === 'string' ? Date.parse(existing) : Number.NaN;
+  if (Number.isFinite(incomingTime) && Number.isFinite(existingTime)) {
+    return incomingTime >= existingTime;
+  }
+  if (Number.isFinite(existingTime) && !Number.isFinite(incomingTime)) {
+    return false;
+  }
+  return true;
+};
+
+const mergeCollectionValueOnConflict = <K extends keyof DBData>(
+  key: K,
+  existingValue: DBData[K],
+  incomingValue: unknown,
+  draft: DBData,
+  expectedGeneration: number,
+  actualGeneration: number,
+): DBData[K] => {
+  if (key === 'settings') {
+    return mergeSettingsPatch(
+      draft.settings ?? mergeSettings(),
+      (isPlainObject(incomingValue) ? incomingValue : undefined) as AppSettingsPatch | undefined,
+    ) as DBData[K];
+  }
+
+  if (key === 'journals') {
+    const existingMap: DBData['journals'] = isJournalMap(existingValue) ? existingValue : {};
+    const incomingMap = isPlainObject(incomingValue) ? incomingValue : {};
+    const merged: DBData['journals'] = { ...existingMap };
+    for (const [dateKey, entry] of Object.entries(incomingMap)) {
+      if (!isPlainObject(entry)) continue;
+      const existingEntry = existingMap[dateKey];
+      if (!existingEntry || compareTimestampDesc(entry.updatedAt, existingEntry.updatedAt)) {
+        merged[dateKey] = entry as unknown as DailyJournal;
+      }
+    }
+    return merged as unknown as DBData[K];
+  }
+
+  if (key === 'dailyStats') {
+    const existingList = Array.isArray(existingValue) ? existingValue : [];
+    const incomingList = Array.isArray(incomingValue) ? incomingValue : [];
+    const byDate = new Map<string, Record<string, unknown>>();
+    for (const item of existingList) {
+      if (isPlainObject(item) && typeof item.date === 'string') {
+        byDate.set(item.date, item);
+      }
+    }
+    for (const item of incomingList) {
+      if (isPlainObject(item) && typeof item.date === 'string') {
+        byDate.set(item.date, item);
+      }
+    }
+    return [...byDate.values()] as unknown as DBData[K];
+  }
+
+  if (Array.isArray(existingValue) && Array.isArray(incomingValue)) {
+    const byId = new Map<string, Record<string, unknown>>();
+    const order: string[] = [];
+    for (const item of existingValue) {
+      if (!isPlainObject(item) || typeof item.id !== 'string' || !item.id) {
+        throw new DBGenerationConflictError(key, expectedGeneration, actualGeneration);
+      }
+      if (!byId.has(item.id)) {
+        order.push(item.id);
+      }
+      byId.set(item.id, item);
+    }
+    for (const item of incomingValue) {
+      if (!isPlainObject(item) || typeof item.id !== 'string' || !item.id) {
+        throw new DBGenerationConflictError(key, expectedGeneration, actualGeneration);
+      }
+      const existingItem = byId.get(item.id);
+      if (!existingItem) {
+        order.push(item.id);
+        byId.set(item.id, item);
+      } else if (compareTimestampDesc(item.updatedAt, existingItem.updatedAt)) {
+        byId.set(item.id, item);
+      }
+    }
+    return order.map((id) => byId.get(id)!) as unknown as DBData[K];
+  }
+
+  throw new DBGenerationConflictError(key, expectedGeneration, actualGeneration);
+};
+
+const resolveCollectionWriteValue = <K extends keyof DBData>(
+  key: K,
+  incomingValue: unknown,
+  draft: DBData,
+  options?: { expectedGeneration?: number; conflictMode?: DBWriteConflictMode },
+): DBData[K] => {
+  if (typeof options?.expectedGeneration === 'number' && Number.isFinite(options.expectedGeneration)) {
+    const actualGeneration = getCollectionGeneration(key);
+    if (actualGeneration !== options.expectedGeneration) {
+      if (options.conflictMode === 'merge-by-id') {
+        return mergeCollectionValueOnConflict(
+          key,
+          draft[key],
+          incomingValue,
+          draft,
+          options.expectedGeneration,
+          actualGeneration,
+        );
+      }
+      throw new DBGenerationConflictError(key, options.expectedGeneration, actualGeneration);
+    }
+  }
+
+  if (key === 'settings') {
+    return mergeSettingsPatch(
+      draft.settings ?? mergeSettings(),
+      (isPlainObject(incomingValue) ? incomingValue : undefined) as AppSettingsPatch | undefined,
+    ) as DBData[K];
+  }
+
+  return incomingValue as DBData[K];
+};
 
 let backupOperationInFlight = false;
 
@@ -614,6 +786,7 @@ export const mutateMainDB = async <T>(
     });
 
     const uniqueKeys = [...new Set(changedKeys)];
+    bumpCollectionGenerations(uniqueKeys);
     for (const key of uniqueKeys) {
       broadcastDBUpdated(null, key, cloneDBValue(activeDb.data[key]));
     }
@@ -661,6 +834,7 @@ export const updateMainDBUiZoomFactor = async (
       });
     });
     const persistedSettings = activeDb.data.settings ? cloneDBValue(activeDb.data.settings) : null;
+    bumpCollectionGenerations(['settings']);
     broadcastDBUpdated(null, 'settings', persistedSettings ?? undefined);
     return persistedSettings;
   });
@@ -681,7 +855,7 @@ export const replaceAllDBData = async (
 
   try {
     await targetDb.write();
-    mainDBGeneration += 1;
+    bumpCollectionGenerations(DB_COLLECTIONS);
     return cloneDBData(targetDb.data);
   } catch (error) {
     targetDb.data = previous;
@@ -852,7 +1026,7 @@ export const swapMainSqliteFile = async (sourceDbPath: string): Promise<void> =>
       // Post-commit cleanup (.swap-prev) and hooks run outside this try/catch
       // so transient Windows locks never trigger a split-brain rollback.
       nextStore = null;
-      mainDBGeneration += 1;
+      bumpCollectionGenerations(DB_COLLECTIONS);
     } catch (error) {
       if (nextStore && db === nextStore) {
         db = null;
@@ -963,18 +1137,21 @@ export const openSqliteWithBusyRetry = async (
 
 /**
  * backend 选择（SQLite 迁移计划 §6 三分支，docs/plans/2026-10-18-storage-sqlite-migration-plan.md）：
- * ① lifemanager.db 存在 → openSqliteWithBusyRetry；若为锁占用直接抛错走回退不归档；
- *    仅真实损坏（isSqliteCorruptError）归档 .corrupt-<ts> 后建新空库继续启动并 console.error 明确提示。
+ * ① lifemanager.db 存在 → openSqliteWithBusyRetry；若为锁占用/只读/权限等非损坏错误，严禁静默新建空白 db.json，
+ *    直接抛出启动致命错误交由主进程弹窗提示重试或恢复指引，避免双写分叉；
+ *    仅真实损坏（isSqliteCorruptError）归档 .corrupt-<ts>，若同目录仍有 db.json 则优先尝试重新迁移，
+ *    否则建新空库继续启动并输出 db.json.pre-sqlite-* 恢复指引。
  * ② db.json 存在 → migrateJsonToSqlite 首启自动迁移（内部自带备份/校验/回滚，见 jsonMigrator）。
  * ③ 两者都不存在（全新安装）→ 新建库并种入 createInitialData()（26 键空库 + 三个 starter habits）。
- * 三分支中任何 SqliteStore.open 或迁移失败一律经下方同一 try/catch 回退 legacy JSONFilePreset 路径。
  */
 const selectBackend = async (
   jsonPath: string,
   sqlitePath: string,
 ): Promise<Pick<Low<DBData>, 'data' | 'write'>> => {
+  let preventBlankJsonFallback = false;
   try {
     if (fs.existsSync(sqlitePath)) {
+      preventBlankJsonFallback = true;
       try {
         return await openSqliteWithBusyRetry(sqlitePath);
       } catch (openError) {
@@ -986,14 +1163,28 @@ const selectBackend = async (
         }
         if (isSqliteBusyOrLockedError(openError)) {
           console.error(
-            `[DB Backend] Existing SQLite database is locked (${(openError as Error).message}); skipping .corrupt archive and falling back.`,
+            `[DB Backend] Existing SQLite database is locked (${(openError as Error).message}); refusing to archive or fall back to legacy JSON.`,
           );
           throw openError;
         }
         if (!isSqliteCorruptError(openError)) {
+          console.error(
+            `[DB Backend] Existing SQLite database failed to open (${(openError as Error).message}); refusing to fall back to legacy JSON.`,
+          );
           throw openError;
         }
+
         const archivedTo = archiveCorruptSqliteFile(sqlitePath);
+        if (fs.existsSync(jsonPath)) {
+          console.error(
+            `[DB Backend] Existing SQLite database failed to open (corrupted): ${(openError as Error).message}. ` +
+              `Archived to ${archivedTo}; attempting recovery migration from existing ${jsonPath}.`,
+          );
+          preventBlankJsonFallback = false;
+          const appVersion = typeof app.getVersion === 'function' ? app.getVersion() : 'unknown';
+          return await migrateJsonToSqlite(jsonPath, sqlitePath, { appVersion });
+        }
+
         console.error(
           `[DB Backend] Existing SQLite database failed to open (corrupted): ${(openError as Error).message}. ` +
             `Archived to ${archivedTo}; starting with a NEW EMPTY database. ` +
@@ -1004,7 +1195,8 @@ const selectBackend = async (
     }
 
     if (fs.existsSync(jsonPath)) {
-      return await migrateJsonToSqlite(jsonPath, sqlitePath, { appVersion: app.getVersion() });
+      const appVersion = typeof app.getVersion === 'function' ? app.getVersion() : 'unknown';
+      return await migrateJsonToSqlite(jsonPath, sqlitePath, { appVersion });
     }
 
     const store = SqliteStore.open(sqlitePath);
@@ -1023,7 +1215,7 @@ const selectBackend = async (
       throw writeError;
     }
   } catch (error) {
-    if (isSqliteSchemaVersionTooNewError(error)) {
+    if (isSqliteSchemaVersionTooNewError(error) || preventBlankJsonFallback || fs.existsSync(sqlitePath)) {
       throw error;
     }
     console.error('[DB Backend] SQLite backend unavailable, falling back to legacy JSON store:', error);
@@ -1052,6 +1244,8 @@ const selectBackend = async (
 
 export const setupDB = async () => {
   enqueueDBWrite = createSerialWriteQueue();
+  mainDBGeneration = 0;
+  collectionGenerations.clear();
   const userDataPath = app.getPath('userData');
   const dbPath = path.join(userDataPath, 'db.json');
   const sqlitePath = path.join(userDataPath, SQLITE_DB_FILE_NAME);
@@ -1099,6 +1293,9 @@ export const setupDB = async () => {
     );
   }
 
+  // T03-03: 启动规范化、迁移与过期回收站清理完成后同步 fts_records 索引。
+  syncFtsForChangedKeys([...FTS_SYNCED_COLLECTION_KEYS]);
+
   const chatCollections = createChatCollectionsStore({
     getDb: () => getMainDB(),
     enqueueWrite: (task) =>
@@ -1110,6 +1307,7 @@ export const setupDB = async () => {
   });
 
   ipcMain.handle('db:read', () => cloneDBData(getMainDB().data));
+  ipcMain.handle('db:get-generations', () => getDBGenerationSnapshot());
 
   ipcMain.handle('db:chat-read', async (_event, request: ChatCollectionReadRequest) =>
     chatCollections.read(request),
@@ -1120,6 +1318,9 @@ export const setupDB = async () => {
     assertNoExternalWriteLease('db:chat-mutate');
     assertNoBackupInFlight();
     const result = await chatCollections.mutate(mutation);
+    if (result.changedKeys.length > 0) {
+      bumpCollectionGenerations(result.changedKeys);
+    }
     for (const key of result.changedKeys) {
       broadcastDBUpdated(event?.sender ?? null, key, result.collections[key]);
     }
@@ -1134,7 +1335,7 @@ export const setupDB = async () => {
     } satisfies ChatCollectionMutateResult;
   });
 
-  ipcMain.handle('db:write', async (event, data: Partial<DBData>) => {
+  ipcMain.handle('db:write', async (event, data: Partial<DBData>, options?: DBWriteOptions) => {
     assertMainWindowSender(event, 'db:write');
     if (!data || typeof data !== 'object' || Array.isArray(data)) {
       throw new Error('Invalid DB payload for db:write: expected a plain object');
@@ -1152,9 +1353,23 @@ export const setupDB = async () => {
       assertNoExternalWriteLease('db:write');
       assertNoBackupInFlight();
       const activeDb = getMainDB();
-      await commitDBDataWithRollback(activeDb, (draft) =>
-        normalizeStoredDBSnapshot({ ...draft, ...sanitizedPatch }),
-      );
+      await commitDBDataWithRollback(activeDb, (draft) => {
+        const resolvedPatch: Partial<DBData> = {};
+        for (const key of updatedKeys) {
+          const resolved = resolveCollectionWriteValue(
+            key,
+            (sanitizedPatch as Record<string, unknown>)[key],
+            draft,
+            {
+              expectedGeneration: options?.expectedGenerations?.[key],
+              conflictMode: options?.conflictMode,
+            },
+          );
+          (resolvedPatch as Record<string, unknown>)[key] = resolved;
+        }
+        return normalizeStoredDBSnapshot({ ...draft, ...resolvedPatch });
+      });
+      bumpCollectionGenerations(updatedKeys);
       syncFtsForChangedKeys(updatedKeys);
       const nextSnapshot = cloneDBData(activeDb.data);
       for (const key of updatedKeys) {
@@ -1164,7 +1379,7 @@ export const setupDB = async () => {
     });
   });
 
-  ipcMain.handle('db:update', async (event, key: keyof DBData, value: any) => {
+  ipcMain.handle('db:update', async (event, key: keyof DBData, value: any, options?: DBUpdateOptions) => {
     assertMainWindowSender(event, 'db:update');
     const validKey = assertValidDBCollectionKey(key, 'db:update');
     assertNoExternalWriteLease('db:update');
@@ -1173,15 +1388,14 @@ export const setupDB = async () => {
       assertNoExternalWriteLease('db:update');
       assertNoBackupInFlight();
       const activeDb = getMainDB();
-      await commitDBDataWithRollback(activeDb, (draft) =>
-        normalizeStoredDBSnapshot({
+      await commitDBDataWithRollback(activeDb, (draft) => {
+        const nextValue = resolveCollectionWriteValue(validKey, value, draft, options);
+        return normalizeStoredDBSnapshot({
           ...draft,
-          [validKey]:
-            validKey === 'settings'
-              ? mergeSettingsPatch(draft.settings ?? mergeSettings(), value)
-              : value,
-        }),
-      );
+          [validKey]: nextValue,
+        });
+      });
+      bumpCollectionGenerations([validKey]);
       syncFtsForChangedKeys([validKey]);
       const nextSnapshot = cloneDBData(activeDb.data);
       broadcastDBUpdated(event?.sender ?? null, validKey, nextSnapshot[validKey]);
@@ -1193,11 +1407,13 @@ export const setupDB = async () => {
     assertMainWindowSender(event, 'db:replace-all');
     assertNoExternalWriteLease('db:replace-all');
     assertNoBackupInFlight();
-    cancelAllAIRuns();
-    if (dbLifecycleHooks.prepareForDestructiveChange) {
-      await dbLifecycleHooks.prepareForDestructiveChange('replace-all');
-    }
     return enqueueDBWrite(async () => {
+      assertNoExternalWriteLease('db:replace-all');
+      assertNoBackupInFlight();
+      cancelAllAIRuns();
+      if (dbLifecycleHooks.prepareForDestructiveChange) {
+        await dbLifecycleHooks.prepareForDestructiveChange('replace-all');
+      }
       assertNoExternalWriteLease('db:replace-all');
       assertNoBackupInFlight();
       const activeDb = getMainDB();
@@ -1242,11 +1458,13 @@ export const setupDB = async () => {
     assertMainWindowSender(event, 'db:clear-all');
     assertNoExternalWriteLease('db:clear-all');
     assertNoBackupInFlight();
-    cancelAllAIRuns();
-    if (dbLifecycleHooks.prepareForDestructiveChange) {
-      await dbLifecycleHooks.prepareForDestructiveChange('clear-all');
-    }
     return enqueueDBWrite(async () => {
+      assertNoExternalWriteLease('db:clear-all');
+      assertNoBackupInFlight();
+      cancelAllAIRuns();
+      if (dbLifecycleHooks.prepareForDestructiveChange) {
+        await dbLifecycleHooks.prepareForDestructiveChange('clear-all');
+      }
       assertNoExternalWriteLease('db:clear-all');
       assertNoBackupInFlight();
       const activeDb = getMainDB();
@@ -1262,10 +1480,14 @@ export const setupDB = async () => {
 
         return nextData;
       });
-      mainDBGeneration += 1;
+      bumpCollectionGenerations(DB_COLLECTIONS);
       const sqliteDb = getMainSqliteDatabase();
       if (sqliteDb && sqliteDb.open) {
-        clearV2Tables(sqliteDb);
+        try {
+          clearV2Tables(sqliteDb);
+        } catch (clearError) {
+          console.error('[DB Clear All] Failed to clear v2 tables:', clearError);
+        }
       }
       syncFtsForChangedKeys([...FTS_SYNCED_COLLECTION_KEYS]);
       if (dbLifecycleHooks.reconcileJournalMirror) {

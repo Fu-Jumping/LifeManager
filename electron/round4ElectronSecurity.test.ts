@@ -16,7 +16,7 @@ import {
   registerMainWindowSender,
   resetIpcSenderRegistryForTests,
 } from './ipcSenderGuard';
-import { isAllowedAppNavigation } from './windowNavigationGuard';
+import { attachWindowNavigationGuards, isAllowedAppNavigation } from './windowNavigationGuard';
 import { hasExplicitTierCFlagDeep } from './external/riskEngine';
 import { createBridgeAuthManager } from './external/bridgeAuth';
 import { createExternalBridgeServer } from './external/bridgeServer';
@@ -38,6 +38,57 @@ describe('Round 4 Slice A — Electron security & bridge hardening', () => {
     expect(isAllowedAppNavigation('file://attacker/C:/dist/index.html', allowedOrigins, allowedFiles)).toBe(false);
     expect(isAllowedAppNavigation('file:///C:/dist/index.html\0.txt', allowedOrigins, allowedFiles)).toBe(false);
     expect(isAllowedAppNavigation('http://localhost:5173/?focusFloating=1', allowedOrigins, allowedFiles)).toBe(true);
+
+    // T02-01: auxiliary windows locked to requiredQueryParams cannot drop or swap their query param
+    expect(
+      isAllowedAppNavigation('http://localhost:5173/?notes-export=1&filePath=a.md', allowedOrigins, allowedFiles, {
+        'notes-export': '1',
+      }),
+    ).toBe(true);
+    expect(
+      isAllowedAppNavigation('http://localhost:5173/', allowedOrigins, allowedFiles, {
+        'notes-export': '1',
+      }),
+    ).toBe(false);
+    expect(
+      isAllowedAppNavigation('http://localhost:5173/?notes-export=1&focusFloating=1', allowedOrigins, allowedFiles, {
+        'notes-export': '1',
+      }),
+    ).toBe(false);
+    expect(
+      isAllowedAppNavigation('http://localhost:5173/?focusFloating=1&focusFloating=0', allowedOrigins, allowedFiles, {
+        focusFloating: '1',
+      }),
+    ).toBe(false);
+
+    // Auto-detected auxiliary window URL from webContents.getURL() also blocks leaving focusFloating=1
+    let willNavigate: ((event: { preventDefault: () => void }, url: string) => void) | null = null;
+    let willRedirect: ((event: { preventDefault: () => void }, url: string) => void) | null = null;
+    const mockAuxWin = {
+      webContents: {
+        getURL: () => 'http://localhost:5173/?focusFloating=1',
+        setWindowOpenHandler: vi.fn(),
+        on: vi.fn((eventName: string, fn: any) => {
+          if (eventName === 'will-navigate') willNavigate = fn;
+          if (eventName === 'will-redirect') willRedirect = fn;
+        }),
+      },
+    };
+    attachWindowNavigationGuards(mockAuxWin as any, {
+      allowedOrigins: ['http://localhost:5173'],
+      allowExternalOpen: false,
+    });
+    const escalateEvent = { preventDefault: vi.fn() };
+    willNavigate?.(escalateEvent, 'http://localhost:5173/');
+    expect(escalateEvent.preventDefault).toHaveBeenCalledTimes(1);
+
+    const redirectEscalateEvent = { preventDefault: vi.fn() };
+    willRedirect?.(redirectEscalateEvent, 'http://localhost:5173/?notes-export=1');
+    expect(redirectEscalateEvent.preventDefault).toHaveBeenCalledTimes(1);
+
+    const sameAuxEvent = { preventDefault: vi.fn() };
+    willNavigate?.(sameAuxEvent, 'http://localhost:5173/?focusFloating=1');
+    expect(sameAuxEvent.preventDefault).not.toHaveBeenCalled();
   });
 
   it('E-02: blocks auxiliary or foreign senders on privileged IPC guard', () => {

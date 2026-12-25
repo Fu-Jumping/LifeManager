@@ -30,6 +30,9 @@ jobs:
       - name: Build Vite (renderer)
         run: npx vite build
 
+      - name: Build CLI bundle
+        run: npm run build:cli
+
       - name: Build & Publish Electron app (Windows)
         env:
           GH_TOKEN: ${{ secrets.GH_TOKEN }}
@@ -59,6 +62,9 @@ jobs:
 
       - name: Build Vite (renderer)
         run: npx vite build
+
+      - name: Build CLI bundle
+        run: npm run build:cli
 
       - name: Build Electron app (macOS)
         env:

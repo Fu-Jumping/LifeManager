@@ -119,12 +119,12 @@ import fs from 'fs';
 import { Readable } from 'stream';
 import {
   addAuthorizedMediaRoots,
+  authorizeMediaFilesForSession,
   clampThumbnailSize,
   collectAuthorizedMediaRoots,
   createMediaThumbnailCacheKey,
   getFixedMediaRoots,
-  isAllowedLifemanagerMediaExtension,
-  isPathAllowedByRoots,
+  isMediaRequestAuthorized,
   listMediaFilesRecursive,
   isTrustedMediaSender,
   MEDIA_THUMBNAIL_FAILURE_TTL_MS,
@@ -144,10 +144,15 @@ import { installSafeMainProcessLogging } from './safeMainProcessLogging';
 import { registerSingleInstanceGuard } from './singleInstance';
 import {
   createFocusSessionRuntime,
+  createStoreBackedRecoveryDraftStore,
   type FocusSessionIdlePreviewInput,
   type FocusSessionRuntime,
 } from './focusSessionRuntime';
-import { createMainProcessFocusSessionCommands } from './focusSessionCommandAdapter';
+import {
+  createMainProcessFocusSessionCommands,
+  executeFocusLogMutate,
+  type FocusLogMutateRequest,
+} from './focusSessionCommandAdapter';
 import {
   createFocusFloatingWindowManager,
   type FocusFloatingWindowManager,
@@ -199,14 +204,6 @@ const markMainStartupTrace = (mark: string, detail?: string) => {
   }
 };
 
-const store = getSharedConfigStore('lifemanager');
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-
-if (UPDATES_ENABLED) {
-  autoUpdater.autoDownload = true;
-  autoUpdater.autoInstallOnAppQuit = true;
-}
-
 const isHeadlessBridgeMode = hasHeadlessBridgeFlag(process.argv);
 const EXTERNAL_CLIENT_POLICIES_STORE_KEY = 'externalAgent.clientPolicies';
 const LAST_MEMORY_CONSOLIDATED_DATE_KEY = 'ai.lastMemoryConsolidatedDate';
@@ -224,6 +221,7 @@ let externalAgentIpcRegistered = false;
 let guiShellInitialized = false;
 let appReadyCompleted = false;
 let isAppQuitting = false;
+let isInstallingUpdate = false;
 let pendingPromoteToGuiFromSecondInstance = false;
 let pendingRevealGuiFromSecondInstance = false;
 let mainWindow: ElectronBrowserWindow | null = null;
@@ -240,6 +238,40 @@ let mcpHttpHandler: McpHttpHandler | null = null;
 let externalBridgeServer: ExternalBridgeServer | null = null;
 let headlessLifecycle: HeadlessBridgeLifecycle | null = null;
 let bridgeStartedAt: string | null = null;
+
+// T02-03: 必须先拿到单实例锁再初始化 electron-store 读取 config.json，防止第二个实例与主实例并发读写破坏配置。
+const acquiredSingleInstanceLock = registerSingleInstanceGuard(app, (commandLine, workingDirectory) => {
+  const safeCommandLine = Array.isArray(commandLine) ? commandLine : [];
+  if (!appReadyCompleted) {
+    if (!hasHeadlessBridgeFlag(safeCommandLine)) {
+      pendingPromoteToGuiFromSecondInstance = true;
+      pendingRevealGuiFromSecondInstance = true;
+    }
+    return;
+  }
+  if (headlessLifecycle) {
+    void headlessLifecycle.handleSecondInstance(safeCommandLine, workingDirectory).catch((error) => {
+      console.error('[ExternalBridge] Failed to handle second-instance:', error);
+    });
+    return;
+  }
+  if (!hasHeadlessBridgeFlag(safeCommandLine)) {
+    pendingPromoteToGuiFromSecondInstance = true;
+    if (!isHeadlessBridgeMode) {
+      revealMainWindow();
+    }
+  }
+});
+
+const store = acquiredSingleInstanceLock
+  ? getSharedConfigStore('lifemanager')
+  : (null as unknown as ReturnType<typeof getSharedConfigStore>);
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+if (UPDATES_ENABLED) {
+  autoUpdater.autoDownload = true;
+  autoUpdater.autoInstallOnAppQuit = true;
+}
 let activeBackupOpPromise: Promise<unknown> | null = null;
 let backupShutdownDrained = false;
 let backupShutdownDrainInFlight = false;
@@ -281,6 +313,10 @@ const safeWebContentsSend = (
 
 const showMessageBoxForMain = (options: Electron.MessageBoxOptions) => {
   if (mainWindow && !mainWindow.isDestroyed()) {
+    const isMinimized = typeof mainWindow.isMinimized === 'function' && mainWindow.isMinimized();
+    if (!mainWindow.isVisible() || isMinimized) {
+      return dialog.showMessageBox(options);
+    }
     return dialog.showMessageBox(mainWindow, options);
   }
   return dialog.showMessageBox(options);
@@ -288,6 +324,30 @@ const showMessageBoxForMain = (options: Electron.MessageBoxOptions) => {
 
 const handlePowerSuspend = () => {
   focusSessionRuntime?.onPowerSuspend();
+};
+
+const handlePowerShutdown = (event?: { preventDefault?: () => void }) => {
+  const runtime = focusSessionRuntime;
+  if (!runtime) {
+    return;
+  }
+  const snap = runtime.getSnapshot();
+  const needsFlush =
+    snap.status === 'running'
+    || snap.status === 'paused'
+    || runtime.getPendingPersistenceCount() > 0;
+  if (!needsFlush) {
+    return;
+  }
+  event?.preventDefault?.();
+  void runtime.flushForShutdown()
+    .catch((error) => {
+      console.error('[powerMonitor:shutdown] Failed to flush focus session:', error);
+    })
+    .finally(() => {
+      focusQuitConfirmed = true;
+      app.quit();
+    });
 };
 
 const handlePowerResume = () => {
@@ -499,6 +559,7 @@ function registerWindowIpc () {
   });
 
   ipcMain.handle('window-control:set-fullscreen', (event, enabled?: boolean) => {
+    assertMainWindowSender(event, 'window-control:set-fullscreen');
     const window = BrowserWindow.fromWebContents(event.sender);
     if (!window || window.isDestroyed()) {
       return false;
@@ -845,6 +906,7 @@ const setupFocusSessionRuntime = () => {
   });
   focusSessionRuntime = createFocusSessionRuntime({
     addFocusSession: focusCommands.addFocusSession,
+    recoveryDraftStore: createStoreBackedRecoveryDraftStore(store),
     onPersistFailed: (log) => {
       if (!focusDeferralTray) {
         return false;
@@ -875,14 +937,27 @@ function registerFocusIpc () {
   focusIpcRegistered = true;
 
   ipcMain.handle('focus-session:get-snapshot', () => focusSessionRuntime?.getSnapshot() ?? null);
-  ipcMain.handle('focus-session:set-idle-preview', (_event, preview: FocusSessionIdlePreviewInput) =>
-    focusSessionRuntime?.setIdlePreview(preview) ?? null);
-  ipcMain.handle('focus-session:start', async (_event, input: FocusSessionStartInput) =>
-    focusSessionRuntime?.start(input));
+  ipcMain.handle('focus-session:set-idle-preview', (event, preview: FocusSessionIdlePreviewInput) => {
+    assertMainWindowSender(event, 'focus-session:set-idle-preview');
+    return focusSessionRuntime?.setIdlePreview(preview) ?? null;
+  });
+  ipcMain.handle('focus-session:start', async (event, input: FocusSessionStartInput) => {
+    assertMainWindowSender(event, 'focus-session:start');
+    return focusSessionRuntime?.start(input);
+  });
   ipcMain.handle('focus-session:pause', () => focusSessionRuntime?.pause());
   ipcMain.handle('focus-session:resume', () => focusSessionRuntime?.resume());
   ipcMain.handle('focus-session:stop', async (_event, options: FocusSessionStopOptions) =>
     focusSessionRuntime?.stop(options));
+  ipcMain.handle('focus-log:mutate', async (event, payload: FocusLogMutateRequest) => {
+    assertMainWindowSender(event, 'focus-log:mutate');
+    assertNoBackupInFlight();
+    return executeFocusLogMutate(payload, {
+      assertCanMutate: (channel) => {
+        leaseManager?.assertCanHumanEdit(channel);
+      },
+    });
+  });
   ipcMain.handle('focus-floating:show', async () => {
     await focusFloatingWindowManager?.show();
     return focusFloatingWindowManager?.isVisible() ?? false;
@@ -1269,29 +1344,6 @@ function createWindow () {
   return win;
 }
 
-const acquiredSingleInstanceLock = registerSingleInstanceGuard(app, (commandLine, workingDirectory) => {
-  const safeCommandLine = Array.isArray(commandLine) ? commandLine : [];
-  if (!appReadyCompleted) {
-    if (!hasHeadlessBridgeFlag(safeCommandLine)) {
-      pendingPromoteToGuiFromSecondInstance = true;
-      pendingRevealGuiFromSecondInstance = true;
-    }
-    return;
-  }
-  if (headlessLifecycle) {
-    void headlessLifecycle.handleSecondInstance(safeCommandLine, workingDirectory).catch((error) => {
-      console.error('[ExternalBridge] Failed to handle second-instance:', error);
-    });
-    return;
-  }
-  if (!hasHeadlessBridgeFlag(safeCommandLine)) {
-    pendingPromoteToGuiFromSecondInstance = true;
-    if (!isHeadlessBridgeMode) {
-      revealMainWindow();
-    }
-  }
-});
-
 const buildAIAgentService = (): AIAgentService | null => {
   const service = setupAIAgent({
     getLiveFocusSnapshot: () => focusSessionRuntime?.getSnapshot() ?? null,
@@ -1371,6 +1423,7 @@ const ensureGuiShellInitialized = () => {
   if (!powerResumeListenerRegistered && powerMonitor && typeof powerMonitor.on === 'function') {
     powerMonitor.on('suspend', handlePowerSuspend);
     powerMonitor.on('resume', handlePowerResume);
+    powerMonitor.on('shutdown', handlePowerShutdown);
     powerResumeListenerRegistered = true;
   }
 
@@ -1917,23 +1970,57 @@ const setupExternalAgentRuntime = () => {
 if (acquiredSingleInstanceLock) {
   app.whenReady().then(async () => {
   markMainStartupTrace('lm:main:app-ready');
-  try {
-    await setupDB();
-  } catch (error) {
-    console.error('[Startup] Fatal database initialization error:', error);
+  // T03-01: 当已有数据库因占用/只读/权限异常无法打开时，严禁静默降级创建空白 db.json；
+  // 通过弹窗引导用户重试、打开数据目录排查或退出。
+  while (true) {
     try {
-      await dialog.showMessageBox({
-        type: 'error',
-        title: '数据库初始化失败',
-        message: '应用数据库无法正常打开，请检查磁盘空间或数据目录权限后重试。',
-        detail: error instanceof Error ? error.message : String(error),
-        buttons: ['退出'],
-      });
-    } catch {
-      // 忽略测试或无界面环境下对话框报错
+      await setupDB();
+      break;
+    } catch (error) {
+      console.error('[Startup] Fatal database initialization error:', error);
+      const userDataPath = app.getPath('userData');
+      const errorDetail = error instanceof Error ? error.message : String(error);
+      let actionResponse: number | undefined;
+      try {
+        const res = await dialog.showMessageBox({
+          type: 'error',
+          title: '数据库初始化失败',
+          message: '应用数据库当前无法正常打开，为避免数据分叉或丢失，已暂停启动。',
+          detail:
+            `可能原因：数据库文件被其他程序占用、处于只读状态、权限不足或已损坏。\n`
+            + `数据目录：${userDataPath}\n`
+            + `如先前发生过数据损坏，可在关闭应用后尝试用该目录下最新的 db.json.pre-sqlite-* 备份文件恢复。\n\n`
+            + `错误详情：${errorDetail}`,
+          buttons: ['重试', '打开数据目录并退出', '退出'],
+          defaultId: 0,
+          cancelId: 2,
+          noLink: true,
+        });
+        actionResponse = res?.response;
+      } catch {
+        try {
+          dialog.showErrorBox?.(
+            '数据库初始化失败',
+            `应用数据库无法打开，已停止启动以避免数据丢失。\n数据目录：${userDataPath}\n详情：${errorDetail}`,
+          );
+        } catch {
+          // 忽略测试或无界面环境下对话框报错
+        }
+      }
+
+      if (actionResponse === 0) {
+        continue;
+      }
+      if (actionResponse === 1) {
+        try {
+          await electron.shell?.openPath?.(userDataPath);
+        } catch {
+          // 忽略打开目录失败
+        }
+      }
+      app.quit();
+      return;
     }
-    app.quit();
-    return;
   }
   markMainStartupTrace('lm:main:db-ready');
 
@@ -1967,6 +2054,9 @@ if (acquiredSingleInstanceLock) {
   setupFocusSessionRuntime();
   agentService = buildAIAgentService();
   setupExternalAgentRuntime();
+  void focusSessionRuntime?.restoreOrFlushRecoveryOnStartup().catch((error) => {
+    console.error('[FocusRecovery] Failed to restore or flush recovery draft on startup:', error);
+  });
 
   let dialogInFlight = false;
   const runExclusiveDialog = async <T>(
@@ -1992,6 +2082,9 @@ if (acquiredSingleInstanceLock) {
   };
 
   ipcMain.handle('dialog:select-directory', async (event, opts?: { defaultPath?: string; title?: string }) => {
+    if (event.senderFrame?.parent) {
+      throw new Error('Unauthorized directory selection subframe sender');
+    }
     const senderWindow = BrowserWindow.fromWebContents(event.sender);
     if (!isTrustedMediaSender(senderWindow?.id, mainWindow?.id)) {
       throw new Error('Unauthorized directory selection sender');
@@ -2015,6 +2108,9 @@ if (acquiredSingleInstanceLock) {
   });
 
   ipcMain.handle('media:select', async (event, opts?: { kind?: 'background' | 'audio'; mode?: 'files' | 'folder'; defaultPath?: string }) => {
+    if (event.senderFrame?.parent) {
+      throw new Error('Unauthorized media selection subframe sender');
+    }
     const senderWindow = BrowserWindow.fromWebContents(event.sender);
     if (!isTrustedMediaSender(senderWindow?.id, mainWindow?.id)) {
       throw new Error('Unauthorized media selection sender');
@@ -2038,7 +2134,12 @@ if (acquiredSingleInstanceLock) {
       }
       const baseDir = res.filePaths[0];
       const filePaths = await listMediaFilesRecursive(baseDir, kind);
-      addExtraRoots(collectAuthorizedMediaRoots({ filePaths, baseDir }));
+      addExtraRoots(
+        collectAuthorizedMediaRoots(
+          { filePaths, baseDir },
+          { userDataDir: app.getPath('userData'), allowSvg: false },
+        ),
+      );
       return { canceled: false, filePaths, baseDir };
     }
 
@@ -2063,7 +2164,12 @@ if (acquiredSingleInstanceLock) {
     if (res.canceled || res.filePaths.length === 0) {
       return { canceled: true, filePaths: [], baseDir: null as string | null };
     }
-    addExtraRoots(collectAuthorizedMediaRoots({ filePaths: res.filePaths, baseDir: null }));
+    addExtraRoots(
+      collectAuthorizedMediaRoots(
+        { filePaths: res.filePaths, baseDir: null },
+        { userDataDir: app.getPath('userData'), allowSvg: true },
+      ),
+    );
     return { canceled: false, filePaths: res.filePaths, baseDir: null as string | null };
   });
 
@@ -2084,10 +2190,10 @@ if (acquiredSingleInstanceLock) {
       : [];
 
     if (paths.length === 0) {
-      return readExtraRoots();
+      return [];
     }
 
-    return addExtraRoots(collectAuthorizedMediaRoots({ filePaths: paths, baseDir: null }));
+    return authorizeMediaFilesForSession(paths, { userDataDir: app.getPath('userData') });
   });
 
   ipcMain.handle('dialog:save-image', async (event, payload: { data?: unknown; fileName?: unknown; defaultPath?: unknown } | undefined) => {
@@ -2163,7 +2269,8 @@ if (acquiredSingleInstanceLock) {
 
   ipcMain.handle(
     'app:set-zoom-factor',
-    async (_event, factor: unknown, options?: { silent?: boolean }) => {
+    async (event, factor: unknown, options?: { silent?: boolean }) => {
+      assertMainWindowSender(event, 'app:set-zoom-factor');
       const target = typeof factor === 'number' ? factor : DEFAULT_ZOOM_FACTOR;
       return persistUiZoomFactor(mainWindow, target, options);
     },
@@ -2173,7 +2280,8 @@ if (acquiredSingleInstanceLock) {
   let updateCheckInFlight: Promise<unknown> | null = null;
   let quitAndInstallInFlight = false;
 
-  ipcMain.handle('update:check', async () => {
+  ipcMain.handle('update:check', async (event) => {
+    assertMainWindowSender(event, 'update:check');
     if (!UPDATES_ENABLED) return { ok: false, disabled: true };
     if (!updateCheckInFlight) {
       updateCheckInFlight = Promise.resolve(autoUpdater.checkForUpdates()).finally(() => {
@@ -2183,20 +2291,85 @@ if (acquiredSingleInstanceLock) {
     return updateCheckInFlight;
   });
 
-  ipcMain.handle('update:quit-and-install', () => {
+  ipcMain.handle('update:quit-and-install', async (event) => {
+    assertMainWindowSender(event, 'update:quit-and-install');
     if (!UPDATES_ENABLED) return { ok: false, disabled: true };
     if (quitAndInstallInFlight) return { ok: true, pending: true };
     quitAndInstallInFlight = true;
-    setTimeout(() => {
-      if (!trayManager?.isQuitting()) {
-        quitAndInstallInFlight = false;
+    isInstallingUpdate = true;
+
+    try {
+      if (activeBackupOpPromise && !backupShutdownDrained) {
+        let timeoutId: ReturnType<typeof setTimeout> | null = null;
+        await Promise.race([
+          activeBackupOpPromise.then(() => undefined, () => undefined),
+          new Promise<void>((resolve) => {
+            timeoutId = setTimeout(resolve, BACKUP_QUIT_WAIT_TIMEOUT_MS);
+            timeoutId.unref?.();
+          }),
+        ]).finally(() => {
+          if (timeoutId !== null) clearTimeout(timeoutId);
+        });
+        backupShutdownDrained = true;
       }
-    }, 5000).unref?.();
-    autoUpdater.quitAndInstall();
-    return { ok: true };
+
+      if (focusSessionRuntime) {
+        const snap = focusSessionRuntime.getSnapshot();
+        if (snap.status === 'running' || snap.status === 'paused' || focusSessionRuntime.getPendingPersistenceCount() > 0) {
+          await focusSessionRuntime.flushForShutdown().catch((error) => {
+            console.error('[update:quit-and-install] Failed to flush focus session:', error);
+          });
+        }
+      }
+      focusQuitConfirmed = true;
+
+      if (leaseManager?.isWriteLeaseActive()) {
+        await leaseManager.forceAbortAndRestore('应用即将安装更新并重启，自动收回未提交外部写入并还原快照').catch((error) => {
+          console.error('[update:quit-and-install] Failed to abort write lease:', error);
+        });
+      }
+      if ((focusDeferralTray?.getPendingCount() ?? 0) > 0) {
+        await focusDeferralTray?.flushPendingFocusCompletions().catch((error) => {
+          console.error('[update:quit-and-install] Failed to flush focus deferral tray:', error);
+        });
+      }
+      externalShutdownDrained = true;
+
+      const mainWinForFlush =
+        mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents?.isDestroyed?.()
+          ? mainWindow
+          : null;
+      if (!rendererShutdownFlushed && mainWinForFlush) {
+        await flushRendererBeforeQuit(mainWinForFlush, RENDERER_QUIT_FLUSH_TIMEOUT_MS).catch((error) => {
+          console.error('[update:quit-and-install] Failed to flush renderer drafts:', error);
+        });
+        rendererShutdownFlushed = true;
+      }
+
+      if (!zoomShutdownFlushed) {
+        await flushPendingZoomSave().catch((error) => {
+          console.error('[update:quit-and-install] Failed to flush zoom factor:', error);
+        });
+        zoomShutdownFlushed = true;
+      }
+
+      trayManager?.markQuitting();
+      autoUpdater.quitAndInstall();
+      return { ok: true };
+    } catch (error) {
+      isInstallingUpdate = false;
+      quitAndInstallInFlight = false;
+      trayManager?.cancelQuit();
+      throw error;
+    }
   });
 
-  ipcMain.on('lifemanager:focus-reminder-sync', (_event, payload: FocusReminderStatePayload) => {
+  ipcMain.on('lifemanager:focus-reminder-sync', (event, payload: FocusReminderStatePayload) => {
+    try {
+      assertMainWindowSender(event, 'lifemanager:focus-reminder-sync');
+    } catch {
+      return;
+    }
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
       return;
     }
@@ -2538,12 +2711,13 @@ if (acquiredSingleInstanceLock) {
       const u = new URL(request.url);
       const resolved = resolveLifemanagerRequestPath(request.url);
       
+      const userDataDir = app.getPath('userData');
       const allowedRoots = [
-        ...getFixedMediaRoots({ userData: app.getPath('userData') }),
+        ...getFixedMediaRoots({ userData: userDataDir }),
         ...readExtraRootsForProtocol(),
       ];
 
-      if (!isPathAllowedByRoots(resolved, allowedRoots) || !isAllowedLifemanagerMediaExtension(resolved)) {
+      if (!isMediaRequestAuthorized(resolved, { roots: allowedRoots, userDataDir })) {
         console.error('Access denied or file not found:', resolved);
         return new Response('Access Denied', { status: 403, headers: withCorsHeaders({}) });
       }
@@ -2581,8 +2755,7 @@ if (acquiredSingleInstanceLock) {
         }),
       );
       if (
-        !isAllowedLifemanagerMediaExtension(realResolved)
-        || !isPathAllowedByRoots(realResolved, realAllowedRoots)
+        !isMediaRequestAuthorized(realResolved, { roots: realAllowedRoots, userDataDir })
       ) {
         console.error('Access denied after realpath check:', realResolved);
         return new Response('Access Denied', { status: 403, headers: withCorsHeaders({}) });
@@ -2852,13 +3025,13 @@ app.on('before-quit', (event) => {
   const hasRunningFocusSession = focusSnapshot?.status === 'running' || focusSnapshot?.status === 'paused';
 
   if (hasRunningFocusSession && !focusQuitConfirmed) {
-    if (headlessLifecycle?.isHeadless()) {
+    if (headlessLifecycle?.isHeadless() || isInstallingUpdate) {
       event.preventDefault();
       if (focusQuitConfirmInFlight) return;
       focusQuitConfirmInFlight = true;
       void focusSessionRuntime?.stop({ save: true })
         .catch((error) => {
-          console.error('[before-quit] Failed to save focus session in headless mode:', error);
+          console.error('[before-quit] Failed to save focus session without interactive prompt:', error);
         })
         .finally(() => {
           focusQuitConfirmed = true;
@@ -3060,9 +3233,11 @@ app.on('before-quit', (event) => {
     if (typeof powerMonitor.off === 'function') {
       powerMonitor.off('suspend', handlePowerSuspend);
       powerMonitor.off('resume', handlePowerResume);
+      powerMonitor.off('shutdown', handlePowerShutdown);
     } else if (typeof powerMonitor.removeListener === 'function') {
       powerMonitor.removeListener('suspend', handlePowerSuspend);
       powerMonitor.removeListener('resume', handlePowerResume);
+      powerMonitor.removeListener('shutdown', handlePowerShutdown);
     }
     powerResumeListenerRegistered = false;
   }
@@ -3072,6 +3247,19 @@ app.on('before-quit', (event) => {
   focusSessionRuntime = null;
   focusFloatingWindowManager?.dispose();
   focusFloatingWindowManager = null;
-  trayManager?.dispose();
+  if (typeof trayManager?.destroyTray === 'function') {
+    trayManager.destroyTray();
+  } else {
+    trayManager?.dispose();
+  }
+  trayManager = null;
+});
+
+app.on('will-quit', () => {
+  if (typeof trayManager?.destroyTray === 'function') {
+    trayManager.destroyTray();
+  } else {
+    trayManager?.dispose();
+  }
   trayManager = null;
 });

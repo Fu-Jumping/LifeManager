@@ -10,6 +10,7 @@ import { isHabitDueOnDate } from '../../utils/habitSchedule';
 import { isRegularTaskVisibleOnDate } from '../../utils/taskDateVisibility';
 import { findActiveHabitRecord, isActiveHabit } from '../../utils/syncFilters';
 import { formatLogicalDate } from '../../utils/logicalDate';
+import { mergeSettings } from '../../shared/settings';
 import { toAppUserFriendlyError } from '../../shared/userFacingErrors';
 import type { AppSettings, DBData, Habit, HabitRecord, Task } from '../../types';
 import type {
@@ -209,10 +210,14 @@ export const useFocusTargets = ({
           void refreshTargets();
         }
       }
-      if (key === 'settings' && value && typeof value === 'object') {
+      if (key === 'settings') {
+        const nextSettings =
+          value && typeof value === 'object'
+            ? (value as AppSettings)
+            : mergeSettings();
         settingsSeqRef.current += 1;
-        setDayStartHour((value as AppSettings).schedule?.dayStartHour ?? 0);
-        setStartOfWeek((value as AppSettings).schedule?.startOfWeek === 0 ? 0 : 1);
+        setDayStartHour(nextSettings.schedule?.dayStartHour ?? 0);
+        setStartOfWeek(nextSettings.schedule?.startOfWeek === 0 ? 0 : 1);
       }
     };
 

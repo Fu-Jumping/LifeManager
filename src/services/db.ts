@@ -198,7 +198,7 @@ const resolveSettingsDispatchValue = (
   return normalizeSettings(fallbackSettings).settings;
 };
 
-const normalizeRawDBShape = (raw: Partial<DBData>): DBData => ({
+export const normalizeRawDBShape = (raw: Partial<DBData>): DBData => ({
   ...raw,
   settings: normalizeSettings(raw.settings).settings,
   tasks: ensureArray(raw.tasks),
@@ -208,7 +208,10 @@ const normalizeRawDBShape = (raw: Partial<DBData>): DBData => ({
   focusLogs: ensureArray(raw.focusLogs),
   progressRecords: ensureArray(raw.progressRecords),
   countdowns: ensureArray(raw.countdowns),
-  journals: raw.journals && typeof raw.journals === 'object' ? raw.journals : {},
+  journals:
+    raw.journals && typeof raw.journals === 'object' && !Array.isArray(raw.journals)
+      ? raw.journals
+      : {},
   dailyStats: ensureArray(raw.dailyStats),
   courses: ensureArray(raw.courses),
   courseExceptions: ensureArray(raw.courseExceptions),
@@ -218,6 +221,8 @@ const normalizeRawDBShape = (raw: Partial<DBData>): DBData => ({
   dietRecords: ensureArray(raw.dietRecords),
   dietFavorites: ensureArray(raw.dietFavorites),
   waterRecords: ensureArray(raw.waterRecords),
+  reflectionLetters: ensureArray(raw.reflectionLetters),
+  aiMemoryCards: ensureArray(raw.aiMemoryCards),
   aiChatSessions: ensureArray(raw.aiChatSessions),
   aiChatMessages: ensureArray(raw.aiChatMessages),
   aiActionProposals: ensureArray(raw.aiActionProposals),
@@ -256,6 +261,8 @@ export const getDB = async (): Promise<DBData> => {
         dietRecords: [],
         dietFavorites: [],
         waterRecords: [],
+        reflectionLetters: [],
+        aiMemoryCards: [],
         aiChatSessions: [],
         aiChatMessages: [],
         aiActionProposals: [],
@@ -283,8 +290,13 @@ export const getDB = async (): Promise<DBData> => {
     value: DBData[K],
     fallbackDispatchedValue?: DBData[K],
   ): Promise<DBData[K]> => {
-    const result = await window.electronAPI.dbUpdate(key, value);
     invalidateRawDbSnapshot();
+    let result: DBData;
+    try {
+      result = await window.electronAPI.dbUpdate(key, value);
+    } finally {
+      invalidateRawDbSnapshot();
+    }
     const hasReturnedValue =
       result
       && typeof result === 'object'
@@ -546,8 +558,13 @@ export const updateDB = async (
   assertExternalAgentWriteAllowed();
 
   if (window.electronAPI?.dbUpdate) {
-    const result = await window.electronAPI.dbUpdate(key, value);
     invalidateRawDbSnapshot();
+    let result: DBData;
+    try {
+      result = await window.electronAPI.dbUpdate(key, value);
+    } finally {
+      invalidateRawDbSnapshot();
+    }
     const hasReturnedValue =
       result
       && typeof result === 'object'
@@ -572,8 +589,13 @@ export const replaceAllData = async (snapshot: Partial<DBData>): Promise<DBData>
     throw new Error('dbReplaceAll is unavailable');
   }
 
-  const result = await window.electronAPI.dbReplaceAll(snapshot);
   invalidateRawDbSnapshot();
+  let result: DBData;
+  try {
+    result = await window.electronAPI.dbReplaceAll(snapshot);
+  } finally {
+    invalidateRawDbSnapshot();
+  }
   dispatchAllDBUpdated(result);
   return result;
 };
@@ -584,8 +606,13 @@ export const clearAllData = async (opts?: { keepSettings?: boolean }): Promise<D
   const keepSettings = opts?.keepSettings !== false;
 
   if (window.electronAPI?.dbClearAll) {
-    const result = await window.electronAPI.dbClearAll({ keepSettings });
     invalidateRawDbSnapshot();
+    let result: DBData;
+    try {
+      result = await window.electronAPI.dbClearAll({ keepSettings });
+    } finally {
+      invalidateRawDbSnapshot();
+    }
     dispatchAllDBUpdated(result);
     return result;
   }
@@ -596,6 +623,7 @@ export const clearAllData = async (opts?: { keepSettings?: boolean }): Promise<D
     habits: [],
     habitRecords: [],
     focusLogs: [],
+    progressRecords: [],
     countdowns: [],
     journals: {},
     dailyStats: [],
@@ -607,13 +635,15 @@ export const clearAllData = async (opts?: { keepSettings?: boolean }): Promise<D
     dietRecords: [],
     dietFavorites: [],
     waterRecords: [],
+    reflectionLetters: [],
+    aiMemoryCards: [],
     aiChatSessions: [],
     aiChatMessages: [],
     aiActionProposals: [],
     aiActionExecutions: [],
     aiAssistantProfiles: [],
     aiExternalToolConfigs: [],
-    ...(keepSettings ? { settings: DEFAULT_SETTINGS } : {}),
+    ...(keepSettings ? { settings: DEFAULT_SETTINGS } : { settings: undefined }),
   };
 
   invalidateRawDbSnapshot();

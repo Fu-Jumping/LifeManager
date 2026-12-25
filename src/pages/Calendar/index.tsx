@@ -46,6 +46,7 @@ import {
   resolveQuickSlotMinStartMinutes,
 } from './utils';
 import { formatLogicalDate, isValidCalendarDate, resolveLogicalDate } from '../../utils/logicalDate';
+import { mergeSettings } from '../../shared/settings';
 import { safeLocalStorageSetItem } from '../../utils/storage';
 import { useLogicalToday } from '../../hooks/useLogicalToday';
 import PageLoadingState from '../../components/PageLoadingState';
@@ -232,9 +233,14 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
       const detail = (event as CustomEvent).detail as { key?: keyof DBData; value?: unknown } | undefined;
       if (!detail?.key) return;
       if (!hasLoadedOnceRef.current) return;
-      if (detail.key === 'settings' && detail.value) {
+      if (detail.key === 'settings') {
         fetchSeqRef.current += 1;
-        setData((prev) => (prev ? { ...prev, settings: detail.value as DBData['settings'] } : prev));
+        const nextSettings = (
+          detail.value && typeof detail.value === 'object'
+            ? detail.value
+            : mergeSettings()
+        ) as DBData['settings'];
+        setData((prev) => (prev ? { ...prev, settings: nextSettings } : prev));
       }
       if (detail.key === 'tasks' && Array.isArray(detail.value)) {
         fetchSeqRef.current += 1;

@@ -58,6 +58,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.resetModules();
   vi.doUnmock('./storage/sqliteStore');
+  vi.doUnmock('./storage/jsonMigrator');
   handlers.clear();
   browserWindowInstances.length = 0;
   currentUserData = '';
@@ -194,10 +195,11 @@ describe('SQLite error classification, busy retry, and external write lease guar
     expect(delays).toEqual([150, 300, 600]);
   });
 
-  it('never calls archiveCorruptSqliteFile or creates .corrupt-* when SQLITE_BUSY/LOCKED persists in setupDB', async () => {
+  it('T03-01: rejects setupDB without archiveCorruptSqliteFile, .corrupt-*, or db.json fallback when SQLITE_BUSY/LOCKED persists', async () => {
     const dir = makeTempDir();
     currentUserData = dir;
     const sqlitePath = path.join(dir, 'lifemanager.db');
+    const jsonPath = path.join(dir, 'db.json');
 
     const seed = SqliteStore.open(sqlitePath);
     seed.data.tasks.push({
@@ -221,6 +223,14 @@ describe('SQLite error classification, busy retry, and external write lease guar
         }),
       },
     }));
+    const archiveSpy = vi.fn();
+    vi.doMock('./storage/jsonMigrator', async (importOriginal) => {
+      const actual = await importOriginal<typeof import('./storage/jsonMigrator')>();
+      return {
+        ...actual,
+        archiveCorruptSqliteFile: archiveSpy,
+      };
+    });
 
     const originalSetTimeout = globalThis.setTimeout;
     vi.spyOn(globalThis, 'setTimeout').mockImplementation(((fn: (...args: any[]) => void) => {
@@ -229,13 +239,15 @@ describe('SQLite error classification, busy retry, and external write lease guar
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
 
     const mod = await import('./db');
-    await mod.setupDB();
+    await expect(mod.setupDB()).rejects.toThrow(/SQLITE_BUSY/);
 
     const dirFiles = fs.readdirSync(dir);
+    expect(archiveSpy).not.toHaveBeenCalled();
     expect(dirFiles.filter((file) => file.includes('corrupt-'))).toEqual([]);
+    expect(fs.existsSync(jsonPath)).toBe(false);
     expect(fs.existsSync(sqlitePath)).toBe(true);
     expect(fs.readFileSync(sqlitePath)).toEqual(originalBytes);
-    expect(errorSpy.mock.calls.flat().map(String).join('\n')).toContain('falling back');
+    expect(errorSpy.mock.calls.flat().map(String).join('\n')).toContain('refusing to archive or fall back to legacy JSON');
   });
 
   it('archives truly corrupted SQLite bytes to .corrupt-* and creates a fresh empty database', async () => {

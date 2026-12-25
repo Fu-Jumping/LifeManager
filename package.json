@@ -9,9 +9,12 @@
   "type": "module",
   "author": "Claude Code",
   "description": "A personal growth and life management system",
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build && npm run build:cli && electron-builder",
+    "build": "node scripts/clean-dist-electron.mjs && tsc -b && vite build && npm run build:cli && electron-builder",
     "build:cli": "node scripts/build-cli.mjs",
     "lint": "eslint .",
     "migrate": "node scripts/migrate-db.cjs",

@@ -23,7 +23,7 @@ import { runExportWithDefaultPath } from '../utils/defaultExportPathFlow';
 import { buildExportHtml2CanvasOptions, captureElementToPngDataUrl, ExportTooLargeError } from '../utils/exportCapture';
 import { waitForExportContainerReady } from '../utils/exportRender';
 import { buildDailySummaryExportData } from '../utils/dailySummaryExport';
-import { DEFAULT_DAILY_SUMMARY_SECTIONS } from '../shared/settings';
+import { DEFAULT_DAILY_SUMMARY_SECTIONS, mergeSettings } from '../shared/settings';
 import HomeDailySummaryPage from './home/HomeDailySummaryPage';
 import { formatLogicalDate, resolveLogicalDate, toLogicalDayMinutes } from '../utils/logicalDate';
 import type {
@@ -761,8 +761,12 @@ const DailySummary: React.FC<DailySummaryProps> = ({
         const nextSleepRecords = detail.value as SleepRecord[];
         patchData((prev) => ({ ...prev, sleepRecords: nextSleepRecords }));
       }
-      if (detail.key === 'settings' && detail.value) {
-        const nextSettings = detail.value as DBData['settings'];
+      if (detail.key === 'settings') {
+        const nextSettings = (
+          detail.value && typeof detail.value === 'object'
+            ? detail.value
+            : mergeSettings()
+        ) as DBData['settings'];
         patchData((prev) => ({ ...prev, settings: nextSettings }));
       }
       if (detail.key === 'dietRecords' && Array.isArray(detail.value)) {

@@ -209,7 +209,7 @@ describe('tray manager close behavior', () => {
     expect(trayCtorMock).toHaveBeenCalledTimes(2);
   });
 
-  it('destroys the tray before quitting from the tray menu', async () => {
+  it('defers tray destruction on tray-menu quit until destroyTray() on irreversible exit', async () => {
     const { createTrayManager } = await import('./trayManager');
 
     const quitApp = vi.fn();
@@ -236,8 +236,12 @@ describe('tray manager close behavior', () => {
 
     quitMenuItem?.click?.();
 
-    expect(firstTray?.destroy).toHaveBeenCalledTimes(1);
+    expect(firstTray?.destroy).not.toHaveBeenCalled();
     expect(quitApp).toHaveBeenCalledTimes(1);
+    expect(manager.isQuitting()).toBe(true);
+
+    manager.destroyTray();
+    expect(firstTray?.destroy).toHaveBeenCalledTimes(1);
   });
 
   it('can cancel a pending quit so the next close is intercepted again', async () => {
@@ -273,10 +277,11 @@ describe('tray manager close behavior', () => {
     expect(quitApp).toHaveBeenCalledTimes(2);
   });
 
-  it('restores the tray entry when a tray-menu quit is cancelled', async () => {
+  it('keeps the existing tray entry alive and functional when a tray-menu quit is cancelled', async () => {
     const { createTrayManager } = await import('./trayManager');
 
     const quitApp = vi.fn();
+    const restoreMainWindow = vi.fn();
     const win = {
       hide: vi.fn(),
       isDestroyed: () => false,
@@ -286,7 +291,7 @@ describe('tray manager close behavior', () => {
       saveCloseAction: vi.fn(),
       confirmCloseAction: vi.fn(),
       quitApp,
-      restoreMainWindow: vi.fn(),
+      restoreMainWindow,
       iconPath: 'build/icon.ico',
     });
 
@@ -295,16 +300,22 @@ describe('tray manager close behavior', () => {
     const firstTray = trayInstances[0];
     const menuTemplate = buildMenuMock.mock.calls[0]?.[0] as TrayMenuItem[] | undefined;
     const quitMenuItem = menuTemplate?.find((item) => item.label === '退出');
+    const openMenuItem = menuTemplate?.find((item) => item.label === '打开 LifeManager');
 
     quitMenuItem?.click?.();
-    expect(firstTray?.destroy).toHaveBeenCalledTimes(1);
+    expect(firstTray?.destroy).not.toHaveBeenCalled();
     expect(quitApp).toHaveBeenCalledTimes(1);
 
     manager.cancelQuit();
 
     expect(manager.isQuitting()).toBe(false);
-    expect(trayCtorMock).toHaveBeenCalledTimes(2);
-    expect(trayInstances).toHaveLength(2);
+    expect(firstTray?.destroy).not.toHaveBeenCalled();
+    expect(trayCtorMock).toHaveBeenCalledTimes(1);
+    expect(trayInstances).toHaveLength(1);
+
+    openMenuItem?.click?.();
+    expect(restoreMainWindow).toHaveBeenCalledTimes(1);
+    expect(firstTray?.destroy).toHaveBeenCalledTimes(1);
   });
 
   it('allows dispose to be called repeatedly and rebuilds a fresh tray afterward', async () => {

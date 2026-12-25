@@ -1,4 +1,5 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import * as mdxEditorModule from '@mdxeditor/editor';
 import {
   AdmonitionDirectiveDescriptor,
   BoldItalicUnderlineToggles,
@@ -33,6 +34,11 @@ import { CLEAR_HISTORY_COMMAND, type LexicalEditor } from 'lexical';
 import { markdownCodeBlockLanguages } from '../../../../components/markdown/markdownRendererPlugins';
 import { localImagePreviewHandler } from '../../../../components/markdown/localImagePreview';
 import { isSafeExternalLinkUrl } from '../../../../utils/urlUtils';
+import {
+  createSafeMdxHtmlPlugin,
+  sanitizeHtmlDomTree,
+  sanitizeMarkdownHtml,
+} from '../../../../utils/htmlSanitize';
 import { NotesBlockTypeControls } from './NotesBlockTypeControls';
 import { notesCodeMirrorExtensions } from './notesCodeMirrorExtensions';
 import type { NotesEditorDisplayMode } from './notesEditorDisplayMode';
@@ -91,13 +97,15 @@ const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
   onSwitchToSourceMode,
 }) => {
   const effectiveSessionKey = sessionKey ?? fileName ?? 'notes-empty-editor';
+  const sanitizedMarkdown = useMemo(() => sanitizeMarkdownHtml(markdown), [markdown]);
+  const safeHtmlPlugin = useMemo(() => createSafeMdxHtmlPlugin(mdxEditorModule), []);
   const [parseError, setParseError] = useState<string | null>(null);
   const [editorInstanceKey, setEditorInstanceKey] = useState(0);
   const parseErrorRef = useRef<string | null>(null);
   const parseErrorSourceRef = useRef<string | null>(null);
   const activePasteInsertRef = useRef<PasteInsertSession | null>(null);
   const activeEditorRef = useRef<LexicalEditor | null>(null);
-  const lastSyncedMarkdownRef = useRef(markdown);
+  const lastSyncedMarkdownRef = useRef(sanitizedMarkdown);
   const lastSessionKeyRef = useRef(effectiveSessionKey);
   const surfaceInnerRef = useRef<HTMLDivElement | null>(null);
   const savedScrollTopRef = useRef(0);
@@ -139,8 +147,13 @@ const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
       return false;
     }
 
+    const sanitizedSnippet = sanitizeMarkdownHtml(markdownToInsert);
+    if (!sanitizedSnippet && markdownToInsert.trim().length > 0) {
+      return true;
+    }
+
     const session: PasteInsertSession = {
-      snippet: markdownToInsert,
+      snippet: sanitizedSnippet,
       prePasteMarkdown: lastSyncedMarkdownRef.current,
       failed: false,
       deferredChanges: [],
@@ -148,7 +161,7 @@ const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
     activePasteInsertRef.current = session;
 
     try {
-      editor.insertMarkdown(markdownToInsert);
+      editor.insertMarkdown(sanitizedSnippet);
     } catch {
       session.failed = true;
     } finally {
@@ -156,7 +169,7 @@ const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
     }
 
     if (session.failed) {
-      lastSyncedMarkdownRef.current = markdown;
+      lastSyncedMarkdownRef.current = sanitizedMarkdown;
       parseErrorRef.current = null;
       parseErrorSourceRef.current = null;
       setParseError(null);
@@ -206,9 +219,46 @@ const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
   }, []);
 
   useLayoutEffect(() => {
+    const surface = surfaceInnerRef.current;
+    if (!surface) return;
+
+    let isSanitizing = false;
+    let observer: MutationObserver | null = null;
+
+    const runDomSanitize = () => {
+      if (isSanitizing) return;
+      isSanitizing = true;
+      try {
+        const editableTarget = surface.querySelector<HTMLElement>('.mdxeditor-root-contenteditable') ?? surface;
+        sanitizeHtmlDomTree(editableTarget, { normalizeMediaAndLinks: true });
+        observer?.takeRecords();
+      } finally {
+        isSanitizing = false;
+      }
+    };
+
+    runDomSanitize();
+
+    if (typeof MutationObserver !== 'undefined') {
+      observer = new MutationObserver(() => {
+        runDomSanitize();
+      });
+      observer.observe(surface, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+      });
+    }
+
+    return () => {
+      observer?.disconnect();
+    };
+  }, [effectiveSessionKey, editorInstanceKey, hidden]);
+
+  useLayoutEffect(() => {
     if (lastSessionKeyRef.current !== effectiveSessionKey) {
       lastSessionKeyRef.current = effectiveSessionKey;
-      lastSyncedMarkdownRef.current = markdown;
+      lastSyncedMarkdownRef.current = sanitizedMarkdown;
       savedScrollTopRef.current = 0;
       parseErrorRef.current = null;
       parseErrorSourceRef.current = null;
@@ -220,15 +270,15 @@ const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
     if (wasHiddenRef.current && !hidden) {
       // NOTES-6: @mdxeditor/editor 的 setMarkdown$ 会忽略 trim() 相同的仅空白改动；
       // 处于语法错误态时仅空白变更不得清除错误横幅，非空白恢复则强制干净重挂编辑器实例以重置内部错误态。
-      if (hasEffectiveMarkdownChange(markdown, lastSyncedMarkdownRef.current)) {
-        lastSyncedMarkdownRef.current = markdown;
+      if (hasEffectiveMarkdownChange(sanitizedMarkdown, lastSyncedMarkdownRef.current)) {
+        lastSyncedMarkdownRef.current = sanitizedMarkdown;
         if (parseErrorRef.current !== null) {
           parseErrorRef.current = null;
           parseErrorSourceRef.current = null;
           setParseError(null);
           setEditorInstanceKey((prev) => prev + 1);
         } else {
-          editorRef.current?.setMarkdown?.(markdown);
+          editorRef.current?.setMarkdown?.(sanitizedMarkdown);
           clearUndoHistory();
         }
       }
@@ -240,12 +290,12 @@ const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
       }
     }
     wasHiddenRef.current = hidden;
-  }, [editorRef, effectiveSessionKey, hidden, markdown]);
+  }, [editorRef, effectiveSessionKey, hidden, sanitizedMarkdown]);
 
   useEffect(() => {
     if (lastSessionKeyRef.current !== effectiveSessionKey) {
       lastSessionKeyRef.current = effectiveSessionKey;
-      lastSyncedMarkdownRef.current = markdown;
+      lastSyncedMarkdownRef.current = sanitizedMarkdown;
       savedScrollTopRef.current = 0;
       parseErrorRef.current = null;
       parseErrorSourceRef.current = null;
@@ -258,22 +308,22 @@ const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
       return;
     }
 
-    if (hasEffectiveMarkdownChange(markdown, lastSyncedMarkdownRef.current)) {
-      lastSyncedMarkdownRef.current = markdown;
+    if (hasEffectiveMarkdownChange(sanitizedMarkdown, lastSyncedMarkdownRef.current)) {
+      lastSyncedMarkdownRef.current = sanitizedMarkdown;
       if (parseErrorRef.current !== null) {
         parseErrorRef.current = null;
         parseErrorSourceRef.current = null;
         setParseError(null);
         setEditorInstanceKey((prev) => prev + 1);
       } else {
-        editorRef.current?.setMarkdown?.(markdown);
+        editorRef.current?.setMarkdown?.(sanitizedMarkdown);
         // N-07: 外部刷新后清空 Lexical 撤销栈，防止 Ctrl+Z 覆盖外部修改。
         if (!wasHiddenRef.current) {
           clearUndoHistory();
         }
       }
     }
-  }, [editorRef, effectiveSessionKey, hidden, markdown]);
+  }, [editorRef, effectiveSessionKey, hidden, sanitizedMarkdown]);
 
   return (
     <div
@@ -343,7 +393,7 @@ const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
       <MDXEditor
         ref={editorRef}
         key={`${effectiveSessionKey}::${editorInstanceKey}`}
-        markdown={markdown}
+        markdown={sanitizedMarkdown}
         onError={(payload) => {
           if (activePasteInsertRef.current) {
             activePasteInsertRef.current.failed = true;
@@ -389,6 +439,7 @@ const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
         }),
         directivesPlugin({ directiveDescriptors: [AdmonitionDirectiveDescriptor] }),
         markdownShortcutPlugin(),
+        ...(safeHtmlPlugin ? [safeHtmlPlugin as never] : []),
         toolbarPlugin({
           toolbarContents: () => (
             <NotesHistoryStateProvider activeEditorRef={activeEditorRef}>

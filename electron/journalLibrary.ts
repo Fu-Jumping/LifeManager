@@ -606,8 +606,9 @@ export const setupJournalLibraryHandlers = () => {
     }
   });
 
-  registerHandle('journal-library:write-file', async (_event, filePath: string, content: string) => {
+  registerHandle('journal-library:write-file', async (event, filePath: string, content: string) => {
     try {
+      assertMainWindowSender(event, 'journal-library:write-file');
       assertNoExternalWriteLease('journal-library:write-file');
       assertNoBackupInFlight();
       const root = getJournalRoot();
@@ -663,7 +664,7 @@ export const setupJournalLibraryHandlers = () => {
   registerHandle(
     'journal-library:upsert-entry',
     async (
-      _event,
+      event,
       payload: {
         date?: string;
         lifeLog: string;
@@ -674,6 +675,7 @@ export const setupJournalLibraryHandlers = () => {
       },
     ) => {
     try {
+      assertMainWindowSender(event, 'journal-library:upsert-entry');
       assertNoExternalWriteLease('journal-library:upsert-entry');
       assertNoBackupInFlight();
       const root = getJournalRoot();
@@ -767,8 +769,9 @@ export const setupJournalLibraryHandlers = () => {
 
   registerHandle(
     'journal-library:update-meta',
-    async (_event, payload: { date?: string; mood?: string; starred?: boolean }) => {
+    async (event, payload: { date?: string; mood?: string; starred?: boolean }) => {
       try {
+        assertMainWindowSender(event, 'journal-library:update-meta');
         assertNoExternalWriteLease('journal-library:update-meta');
         assertNoBackupInFlight();
         const date = resolveTargetJournalDate(payload?.date);

@@ -49,7 +49,7 @@ vi.mock('electron', () => ({
   },
   dialog: { showOpenDialog: vi.fn() },
   shell: shellMock,
-  BrowserWindow: { getAllWindows: () => [] },
+  BrowserWindow: { getAllWindows: () => [], fromWebContents: () => null },
 }));
 vi.mock('fs/promises', () => ({ default: fsMock, ...fsMock }));
 vi.mock('fs', async () => {
@@ -67,8 +67,13 @@ vi.mock('./db', () => ({
 vi.mock('./external/ipcGuard', () => ({
   assertNoExternalWriteLease: vi.fn(),
 }));
+const { assertMainWindowSenderMock } = vi.hoisted(() => ({
+  assertMainWindowSenderMock: vi.fn(),
+}));
 vi.mock('./ipcSenderGuard', () => ({
-  assertMainWindowSender: vi.fn(),
+  assertMainWindowSender: assertMainWindowSenderMock,
+  registerAuxiliaryWindowSender: vi.fn(),
+  unregisterAuxiliaryWindowSender: vi.fn(),
 }));
 
 import { normalizeNotesMeta } from './shared/notesFsCore';
@@ -166,5 +171,71 @@ describe('Round 4 Slice E — Notes & Journal Library Main Process Hardening', (
       'C:\\img\\two.jpg',
       'D:\\img\\three.webp',
     ]);
+  });
+
+  it('T02-01: enforces assertMainWindowSender on all mutating/export notes & journal IPC handlers while keeping notes:read-file open for export', async () => {
+    const notesMod = await import('./notes');
+    const journalMod = await import('./journalLibrary');
+    notesMod.setupNotesHandlers();
+    journalMod.setupJournalLibraryHandlers();
+
+    const fakeEvent = { sender: { id: 99 } };
+
+    // Notes write/delete/rename/move/create/meta/export handlers all enforce assertMainWindowSender
+    await handlers.get('notes:write-meta')!(fakeEvent, { version: 1, docs: {} });
+    await handlers.get('notes:write-file')!(fakeEvent, path.join(notesMod.getNotesRoot(), 'a.md'), 'hi');
+    await handlers.get('notes:create')!(fakeEvent, path.join(notesMod.getNotesRoot(), 'b.md'), 'file');
+    await handlers.get('notes:rename')!(fakeEvent, path.join(notesMod.getNotesRoot(), 'a.md'), path.join(notesMod.getNotesRoot(), 'c.md'));
+    await handlers.get('notes:delete')!(fakeEvent, path.join(notesMod.getNotesRoot(), 'a.md'));
+    await handlers.get('notes:move')!(fakeEvent, path.join(notesMod.getNotesRoot(), 'a.md'), path.join(notesMod.getNotesRoot(), 'sub', 'a.md'));
+    await handlers.get('notes:export-pdf')!(fakeEvent, { filePath: path.join(notesMod.getNotesRoot(), 'a.md') });
+
+    // Journal mutating handlers all enforce assertMainWindowSender
+    await handlers.get('journal-library:write-file')!(
+      fakeEvent,
+      path.join(journalMod.getJournalRoot(), '2026', '2026-12', '2026-12-20.md'),
+      'x',
+    );
+    await handlers.get('journal-library:upsert-entry')!(fakeEvent, { date: '2026-12-20', lifeLog: 'x' });
+    await handlers.get('journal-library:update-meta')!(fakeEvent, { date: '2026-12-20', mood: '平静' });
+
+    const calledChannels = assertMainWindowSenderMock.mock.calls.map((c) => c[1]);
+    expect(calledChannels).toEqual(
+      expect.arrayContaining([
+        'notes:write-meta',
+        'notes:write-file',
+        'notes:create',
+        'notes:rename',
+        'notes:delete',
+        'notes:move',
+        'notes:export-pdf',
+        'journal-library:write-file',
+        'journal-library:upsert-entry',
+        'journal-library:update-meta',
+      ]),
+    );
+
+    // notes:read-file must remain callable by auxiliary notes-export=1 window
+    assertMainWindowSenderMock.mockClear();
+    fsMock.readFile.mockResolvedValueOnce('export content');
+    const readRes = await handlers.get('notes:read-file')!(
+      fakeEvent,
+      path.join(notesMod.getNotesRoot(), 'a.md'),
+    ) as { success: boolean; content?: string };
+    expect(readRes).toEqual({ success: true, content: 'export content' });
+    expect(assertMainWindowSenderMock).not.toHaveBeenCalled();
+
+    // When assertMainWindowSender rejects an unauthorized sender, write handler aborts with success: false
+    shellMock.trashItem.mockClear();
+    assertMainWindowSenderMock.mockImplementationOnce(() => {
+      throw new Error('未授权的窗口尝试调用主窗口接口：notes:delete');
+    });
+    const blockedRes = await handlers.get('notes:delete')!(fakeEvent, path.join(notesMod.getNotesRoot(), 'a.md')) as {
+      success: boolean;
+      error?: string;
+    };
+    expect(blockedRes.success).toBe(false);
+    expect(blockedRes.error).toContain('未授权');
+    expect(shellMock.trashItem).not.toHaveBeenCalled();
   });
 });

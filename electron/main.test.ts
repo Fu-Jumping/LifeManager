@@ -30,6 +30,9 @@ const trayManagerInstance = {
   markQuitting: vi.fn(),
   cancelQuit: vi.fn(),
   setExternalAgentNotice: vi.fn(),
+  destroyTray: vi.fn(() => {
+    trayManagerInstance.dispose();
+  }),
   dispose: vi.fn(),
 };
 
@@ -81,8 +84,14 @@ const protocolMock = {
 
 const dialogMock = {
   showMessageBox: vi.fn(),
+  showErrorBox: vi.fn(),
   showSaveDialog: vi.fn(),
   showOpenDialog: vi.fn(),
+};
+
+const shellMock = {
+  openPath: vi.fn(async () => ''),
+  openExternal: vi.fn(async () => {}),
 };
 
 const nativeImageMock = {
@@ -204,6 +213,7 @@ vi.mock('electron', () => {
       shouldUseDarkColors: false,
     },
     dialog: dialogMock,
+    shell: shellMock,
     screen: screenMock,
     powerMonitor: powerMonitorMock,
   };
@@ -485,11 +495,13 @@ vi.mock('../src/shared/startupTheme', async (importOriginal) => {
 
 vi.mock('./mediaAccess', () => ({
   addAuthorizedMediaRoots: vi.fn(() => []),
+  authorizeMediaFilesForSession: vi.fn((paths: string[]) => paths),
   clampThumbnailSize: vi.fn((size: number) => size),
   collectAuthorizedMediaRoots: vi.fn(() => []),
   createMediaThumbnailCacheKey: vi.fn(() => 'thumb-key'),
   getFixedMediaRoots: vi.fn(() => []),
   isAllowedLifemanagerMediaExtension: vi.fn(() => true),
+  isMediaRequestAuthorized: vi.fn(() => true),
   isPathAllowedByRoots: vi.fn(() => true),
   listMediaFilesRecursive: vi.fn(async () => []),
   isTrustedMediaSender: vi.fn(() => true),
@@ -2795,5 +2807,340 @@ describe('main window bootstrap', () => {
     // Retry with { force: true } succeeds
     const forcedRes = await undoHandler!(senderEvent, beginJson.batchId, { force: true });
     expect(forcedRes.ok).toBe(true);
+  });
+
+  it('T02-01 & T08-01: enforces assertMainWindowSender on privileged handlers and executes focus-log:mutate atomically', async () => {
+    await import('./main');
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const mainWin = browserWindowInstances[0]!;
+    const floatingShowHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'focus-floating:show')?.[1] as
+      | (() => Promise<unknown>)
+      | undefined;
+    await floatingShowHandler?.();
+    const floatingWin = browserWindowInstances[1]!;
+
+    const setZoomHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'app:set-zoom-factor')?.[1] as
+      | ((event: unknown, factor: number) => Promise<number>)
+      | undefined;
+    const updateCheckHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'update:check')?.[1] as
+      | ((event: unknown) => Promise<unknown>)
+      | undefined;
+    const updateInstallHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'update:quit-and-install')?.[1] as
+      | ((event: unknown) => Promise<unknown>)
+      | undefined;
+    const focusStartHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'focus-session:start')?.[1] as
+      | ((event: unknown, input: unknown) => Promise<unknown>)
+      | undefined;
+    const focusPreviewHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'focus-session:set-idle-preview')?.[1] as
+      | ((event: unknown, preview: unknown) => unknown)
+      | undefined;
+    const focusMutateHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'focus-log:mutate')?.[1] as
+      | ((event: unknown, req: unknown) => Promise<unknown>)
+      | undefined;
+    const selectDirHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'dialog:select-directory')?.[1] as
+      | ((event: unknown, opts?: unknown) => Promise<unknown>)
+      | undefined;
+    const mediaSelectHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'media:select')?.[1] as
+      | ((event: unknown, opts?: unknown) => Promise<unknown>)
+      | undefined;
+
+    const auxEvent = { sender: floatingWin.webContents, senderFrame: { parent: null } };
+    const subframeEvent = { sender: mainWin.webContents, senderFrame: { parent: {} } };
+
+    for (const badEvent of [auxEvent, subframeEvent]) {
+      await expect(setZoomHandler!(badEvent, 1.2)).rejects.toThrow(/未授权|子框架/);
+      await expect(updateCheckHandler!(badEvent)).rejects.toThrow(/未授权|子框架/);
+      await expect(updateInstallHandler!(badEvent)).rejects.toThrow(/未授权|子框架/);
+      await expect(
+        focusStartHandler!(badEvent, { mode: 'stopwatch', customMinutes: 25, initialTimeSeconds: 0, selection: { type: 'custom', label: 'x' }, soundsEnabled: false }),
+      ).rejects.toThrow(/未授权|子框架/);
+      expect(() => focusPreviewHandler!(badEvent, { mode: 'stopwatch' })).toThrow(/未授权|子框架/);
+      await expect(
+        focusMutateHandler!(badEvent, { action: 'delete', recordId: 'f1' }),
+      ).rejects.toThrow(/未授权|子框架/);
+    }
+
+    await expect(selectDirHandler!(subframeEvent, {})).rejects.toThrow(/subframe/);
+    await expect(mediaSelectHandler!(subframeEvent, {})).rejects.toThrow(/subframe/);
+
+    // Authorized main window call to focus-log:mutate atomically writes focusLogs + dailyStats
+    mutateMainDBMock.mockClear();
+    const res = await focusMutateHandler!(
+      { sender: mainWin.webContents, senderFrame: { parent: null } },
+      {
+        action: 'add',
+        log: {
+          date: '2026-12-25',
+          startTime: '09:00',
+          endTime: '09:25',
+          duration: 25,
+          tag: '原子专注写入',
+        },
+      },
+    );
+    expect(res).toEqual({ action: 'add', ok: true });
+    expect(mutateMainDBMock).toHaveBeenCalledTimes(1);
+    expect(defaultMainDb.data.focusLogs).toHaveLength(1);
+    expect(defaultMainDb.data.dailyStats).toEqual([{ date: '2026-12-25', focusDuration: 25 }]);
+  });
+
+  it('T02-02: media:authorize-paths uses session-only authorization without writing media-roots.json and protocol validates with isMediaRequestAuthorized', async () => {
+    const mediaMod = await import('./mediaAccess');
+    const authSessionMock = vi.mocked(mediaMod.authorizeMediaFilesForSession);
+    const addRootsMock = vi.mocked(mediaMod.addAuthorizedMediaRoots);
+    const isAuthorizedReqMock = vi.mocked(mediaMod.isMediaRequestAuthorized);
+
+    await import('./main');
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const mainWin = browserWindowInstances[0]!;
+    const authorizeHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'media:authorize-paths')?.[1] as
+      | ((event: { sender: unknown }, paths?: string[]) => Promise<string[]>)
+      | undefined;
+
+    addRootsMock.mockClear();
+    authSessionMock.mockClear();
+    const authorized = await authorizeHandler!({ sender: mainWin.webContents }, ['D:\\Photos\\cover.png']);
+    expect(authSessionMock).toHaveBeenCalledWith(['D:\\Photos\\cover.png'], {
+      userDataDir: currentUserDataDir,
+    });
+    expect(addRootsMock).not.toHaveBeenCalled();
+    expect(authorized).toEqual(['D:\\Photos\\cover.png']);
+
+    const protocolHandler = protocolMock.handle.mock.calls.find(([scheme]) => scheme === 'lifemanager-file')?.[1] as
+      | ((req: { url: string; headers: Headers }) => Promise<Response>)
+      | undefined;
+    expect(protocolHandler).toBeTypeOf('function');
+
+    isAuthorizedReqMock.mockReturnValueOnce(false);
+    const denied = await protocolHandler!({
+      url: 'lifemanager-file:///C:/Users/secret.db',
+      headers: new Headers(),
+    });
+    expect(denied.status).toBe(403);
+    expect(isAuthorizedReqMock).toHaveBeenCalled();
+  });
+
+  it('T02-03: does not initialize config store when registerSingleInstanceGuard fails to acquire lock', async () => {
+    registerSingleInstanceGuardMock.mockReturnValueOnce(false);
+    const storeSpy = vi.spyOn(await import('./safeStore'), 'getSharedConfigStore');
+
+    await import('./main');
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(registerSingleInstanceGuardMock).toHaveBeenCalledTimes(1);
+    expect(storeSpy).not.toHaveBeenCalled();
+    expect(browserWindowInstances).toHaveLength(0);
+  });
+
+  it('T02-04: update:quit-and-install flushes focus/renderer/zoom, marks tray quitting without interactive loops, and calls autoUpdater.quitAndInstall', async () => {
+    vi.doMock('./features', () => ({ UPDATES_ENABLED: true }));
+    const updaterMod = await import('electron-updater');
+    const dbMod = await import('./db');
+    const zoomMod = await import('./zoom');
+    vi.mocked(zoomMod.getZoomAction).mockReturnValueOnce('in');
+    vi.mocked(zoomMod.nextZoomFactor).mockReturnValueOnce(1.3);
+
+    await import('./main');
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const mainWin = browserWindowInstances[0]!;
+    const subListener = ipcMainMock.on.mock.calls.find(([c]) => c === 'app:before-quit-flush-subscription')?.[1] as
+      | ((e: { sender: unknown }, subscribed: boolean) => void)
+      | undefined;
+    const doneListener = ipcMainMock.on.mock.calls.find(([c]) => c === 'app:before-quit-flush-done')?.[1] as
+      | ((e: { sender: unknown }, requestId: string) => void)
+      | undefined;
+    const startHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'focus-session:start')?.[1] as
+      | ((e: unknown, input: unknown) => Promise<unknown>)
+      | undefined;
+    const beforeInputListener = mainWin.webContents.on.mock.calls.find(([e]) => e === 'before-input-event')?.[1] as
+      | ((e: { preventDefault: () => void }, input: Record<string, unknown>) => void)
+      | undefined;
+    const quitAndInstallHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'update:quit-and-install')?.[1] as
+      | ((e: unknown) => Promise<{ ok: boolean }>)
+      | undefined;
+
+    subListener!({ sender: mainWin.webContents }, true);
+    await startHandler!({ sender: mainWin.webContents }, {
+      mode: 'custom',
+      customMinutes: 25,
+      initialTimeSeconds: 1500,
+      selection: { type: 'custom', label: '更新前专注' },
+      soundsEnabled: false,
+    });
+    beforeInputListener!({ preventDefault: vi.fn() }, {
+      type: 'keyDown',
+      key: '=',
+      code: 'Equal',
+      control: true,
+      meta: false,
+      shift: false,
+      isAutoRepeat: false,
+    });
+
+    mainWin.webContents.send.mockImplementation((channel: string, reqId: unknown) => {
+      if (channel === 'app:before-quit-flush-request' && typeof reqId === 'string') {
+        queueMicrotask(() => doneListener!({ sender: mainWin.webContents }, reqId));
+      }
+    });
+
+    dialogMock.showMessageBox.mockClear();
+    const res = await quitAndInstallHandler!({ sender: mainWin.webContents });
+
+    expect(res).toEqual({ ok: true });
+    expect(dialogMock.showMessageBox).not.toHaveBeenCalled();
+    expect(vi.mocked(dbMod.updateMainDBUiZoomFactor)).toHaveBeenCalledWith(1.3);
+    expect(trayManagerInstance.markQuitting).toHaveBeenCalledTimes(1);
+    expect(updaterMod.autoUpdater.quitAndInstall).toHaveBeenCalledTimes(1);
+  });
+
+  it('T03-01: offers retry and open-data-dir dialog when setupDB fails on startup instead of falling back', async () => {
+    const dbMod = await import('./db');
+    const setupDbMock = vi.mocked(dbMod.setupDB);
+    setupDbMock
+      .mockRejectedValueOnce(Object.assign(new Error('SQLITE_BUSY: locked'), { code: 'SQLITE_BUSY' }))
+      .mockResolvedValueOnce(undefined);
+
+    dialogMock.showMessageBox.mockResolvedValueOnce({ response: 0 }); // Retry -> succeeds on 2nd try
+
+    await import('./main');
+    await vi.waitFor(() => {
+      expect(setupDbMock).toHaveBeenCalledTimes(2);
+    });
+    expect(browserWindowInstances).toHaveLength(1);
+    expect(appMock.quit).not.toHaveBeenCalled();
+
+    // Now verify "Open data dir & quit" (response: 1) when persistent error occurs
+    vi.resetModules();
+    browserWindowInstances.length = 0;
+    appMock.quit.mockClear();
+    shellMock.openPath.mockClear();
+    const dbMod2 = await import('./db');
+    vi.mocked(dbMod2.setupDB).mockRejectedValueOnce(new Error('EACCES: permission denied'));
+    dialogMock.showMessageBox.mockResolvedValueOnce({ response: 1 });
+
+    await import('./main');
+    await vi.waitFor(() => {
+      expect(shellMock.openPath).toHaveBeenCalledWith(currentUserDataDir);
+      expect(appMock.quit).toHaveBeenCalledTimes(1);
+    });
+    expect(browserWindowInstances).toHaveLength(0);
+  });
+
+  it('T08-02: recovers leftover focusSession.recoveryDraft on startup, flushes on powerMonitor shutdown, avoids hidden parent dialog, and keeps tray alive until final quit', async () => {
+    // 1) Seed leftover recoveryDraft in electron-store before startup
+    mockStoreData.set('focusSession.recoveryDraft', {
+      version: 1,
+      savedAtMs: Date.parse('2026-12-25T08:25:00.000Z'),
+      mode: 'custom',
+      customMinutes: 25,
+      initialTimeSeconds: 1500,
+      selection: { type: 'custom', label: '断电恢复专注' },
+      status: 'running',
+      startedAtMs: Date.parse('2026-12-25T08:00:00.000Z'),
+      startedDate: '2026-12-25',
+      startedTime: '08:00',
+      elapsedMs: 15 * 60_000,
+      cumulativeFocusMs: 0,
+      cycle: null,
+      segments: [
+        {
+          startMs: Date.parse('2026-12-25T08:00:00.000Z'),
+          endMs: Date.parse('2026-12-25T08:15:00.000Z'),
+        },
+      ],
+    });
+
+    await import('./main');
+    await vi.waitFor(() => {
+      expect(defaultMainDb.data.focusLogs).toHaveLength(1);
+    });
+    expect(defaultMainDb.data.focusLogs[0]).toEqual(
+      expect.objectContaining({
+        date: '2026-12-25',
+        duration: 15,
+        tag: '断电恢复专注',
+      }),
+    );
+    expect(mockStoreData.has('focusSession.recoveryDraft')).toBe(false);
+
+    // 2) Hidden mainWindow uses top-level dialog.showMessageBox(options) without hidden parent
+    const mainWin = browserWindowInstances[0]!;
+    mainWin.isVisible.mockReturnValue(false);
+    const startHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'focus-session:start')?.[1] as
+      | ((e: unknown, input: unknown) => Promise<unknown>)
+      | undefined;
+    const beforeQuitListener = appMock.on.mock.calls.find(([e]) => e === 'before-quit')?.[1] as
+      | ((e: { preventDefault: () => void }) => void)
+      | undefined;
+
+    await startHandler!({ sender: mainWin.webContents }, {
+      mode: 'stopwatch',
+      customMinutes: 25,
+      initialTimeSeconds: 0,
+      selection: { type: 'custom', label: '托盘隐藏时专注' },
+      soundsEnabled: false,
+    });
+    dialogMock.showMessageBox.mockResolvedValueOnce({ response: 1 }); // Cancel
+    const cancelEvent = { preventDefault: vi.fn() };
+    beforeQuitListener!(cancelEvent);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(dialogMock.showMessageBox).toHaveBeenCalledWith(
+      expect.objectContaining({ title: '退出 LifeManager' }),
+    );
+    // Must NOT pass hidden mainWin as first argument!
+    expect(dialogMock.showMessageBox.mock.calls[0]?.[0]).not.toBe(mainWin);
+    expect(trayManagerInstance.cancelQuit).toHaveBeenCalledTimes(1);
+    expect(trayManagerInstance.destroyTray).not.toHaveBeenCalled();
+
+    // 3) powerMonitor shutdown flushes active session cleanly
+    const shutdownCall = powerMonitorMock.on.mock.calls.find(([e]) => e === 'shutdown');
+    expect(shutdownCall).toBeTruthy();
+    const shutdownHandler = shutdownCall?.[1] as ((e?: { preventDefault?: () => void }) => void) | undefined;
+    const stopHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'focus-session:stop')?.[1] as
+      | ((e: unknown, opts: { save: boolean }) => Promise<unknown>)
+      | undefined;
+    await stopHandler!({ sender: mainWin.webContents }, { save: false });
+
+    let fakeWallMs = Date.parse('2026-12-25T10:00:00.000Z');
+    let fakePerfMs = 10_000;
+    const dateNowSpy = vi.spyOn(Date, 'now').mockImplementation(() => fakeWallMs);
+    const perfNowSpy = vi.spyOn(performance, 'now').mockImplementation(() => fakePerfMs);
+    try {
+      await startHandler!({ sender: mainWin.webContents }, {
+        mode: 'stopwatch',
+        customMinutes: 25,
+        initialTimeSeconds: 0,
+        selection: { type: 'custom', label: '关机前自动落库专注' },
+        soundsEnabled: false,
+      });
+      fakeWallMs += 125_000;
+      fakePerfMs += 125_000;
+      const shutdownPrevent = vi.fn();
+      appMock.quit.mockClear();
+      shutdownHandler?.({ preventDefault: shutdownPrevent });
+      expect(shutdownPrevent).toHaveBeenCalledTimes(1);
+      await vi.waitFor(() => {
+        expect(defaultMainDb.data.focusLogs).toHaveLength(2);
+        expect(appMock.quit).toHaveBeenCalledTimes(1);
+      });
+      expect(defaultMainDb.data.focusLogs[1]).toEqual(
+        expect.objectContaining({
+          tag: '关机前自动落库专注',
+          duration: 2,
+        }),
+      );
+    } finally {
+      dateNowSpy.mockRestore();
+      perfNowSpy.mockRestore();
+    }
   });
 });

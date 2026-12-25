@@ -1,0 +1,561 @@
+import '@testing-library/jest-dom';
+import React from 'react';
+import { act, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  createSafeMdxHtmlPlugin,
+  isSafeSanitizedHref,
+  isSafeSanitizedMediaSrc,
+  sanitizeHtmlDomTree,
+  sanitizeInlineStyle,
+  sanitizeMarkdownHtml,
+} from './htmlSanitize';
+
+const mdxSurfaceCapture = vi.hoisted(() => ({
+  latestProps: null as null | Record<string, unknown>,
+  setMarkdown: vi.fn(),
+  insertMarkdown: vi.fn(),
+  injectDangerIntoDom: false,
+}));
+
+vi.mock('@mdxeditor/editor', async () => {
+  const ReactMod = await import('react');
+  const noopPlugin = () => ({});
+  const Stub = () => null;
+
+  const MDXEditor = ReactMod.forwardRef((props: Record<string, unknown>, ref: React.ForwardedRef<unknown>) => {
+    mdxSurfaceCapture.latestProps = props;
+    ReactMod.useImperativeHandle(ref, () => ({
+      setMarkdown: mdxSurfaceCapture.setMarkdown,
+      insertMarkdown: mdxSurfaceCapture.insertMarkdown,
+      focus: vi.fn(),
+      getMarkdown: () => String(props.markdown ?? ''),
+    }));
+
+    return ReactMod.createElement(
+      'div',
+      { className: 'mdxeditor', 'data-testid': 'sanitize-mock-mdx' },
+      ReactMod.createElement(
+        'div',
+        { className: 'mdxeditor-toolbar' },
+        ReactMod.createElement('button', { type: 'button' }, 'Bold'),
+      ),
+      ReactMod.createElement('div', {
+        className: 'mdxeditor-root-contenteditable',
+        ref: (el: HTMLDivElement | null) => {
+          if (!el || !mdxSurfaceCapture.injectDangerIntoDom) return;
+          el.innerHTML = [
+            '<div class="markdown-read-prose">',
+            '<input autofocus onfocus="window.__xssFocus = true" />',
+            '<details open ontoggle="window.__xssToggle = true"><summary>详情</summary>正文</details>',
+            '<audio src="x" onerror="window.__xssAudio = true"></audio>',
+            '<img src="x" onerror="window.__xssImg = true" alt="bad" />',
+            '<img src="https://example.com/safe.png" alt="safe" />',
+            '<a href="javascript:alert(1)">bad link</a>',
+            '<a href="https://example.com">safe link</a>',
+            '<script>window.__xss = 1</script>',
+            '<iframe src="https://evil.example"></iframe>',
+            '</div>',
+          ].join('');
+        },
+        children: mdxSurfaceCapture.injectDangerIntoDom ? undefined : String(props.markdown ?? ''),
+      }),
+    );
+  });
+
+  return {
+    MDXEditor,
+    AdmonitionDirectiveDescriptor: {},
+    BoldItalicUnderlineToggles: Stub,
+    ChangeCodeMirrorLanguage: Stub,
+    codeBlockPlugin: noopPlugin,
+    codeMirrorPlugin: noopPlugin,
+    CodeToggle: Stub,
+    ConditionalContents: Stub,
+    CreateLink: Stub,
+    directivesPlugin: noopPlugin,
+    frontmatterPlugin: noopPlugin,
+    headingsPlugin: noopPlugin,
+    imagePlugin: noopPlugin,
+    InsertAdmonition: Stub,
+    InsertCodeBlock: Stub,
+    InsertImage: Stub,
+    InsertTable: Stub,
+    InsertThematicBreak: Stub,
+    linkDialogPlugin: noopPlugin,
+    linkPlugin: noopPlugin,
+    listsPlugin: noopPlugin,
+    ListsToggle: Stub,
+    markdownShortcutPlugin: noopPlugin,
+    quotePlugin: noopPlugin,
+    tablePlugin: noopPlugin,
+    thematicBreakPlugin: noopPlugin,
+    toolbarPlugin: noopPlugin,
+  };
+});
+
+import MarkdownReadRenderer from '../components/markdown/MarkdownReadRenderer';
+import NotesEditableMdxSurface from '../pages/Notes/components/Editor/NotesEditableMdxSurface';
+
+describe('T10-01 htmlSanitize XSS hardening', () => {
+  beforeEach(() => {
+    mdxSurfaceCapture.latestProps = null;
+    mdxSurfaceCapture.setMarkdown.mockReset();
+    mdxSurfaceCapture.insertMarkdown.mockReset();
+    mdxSurfaceCapture.injectDangerIntoDom = false;
+  });
+
+  afterEach(() => {
+    vi.clearAllMocks();
+  });
+
+  describe('URL and style validators', () => {
+    it('blocks javascript:, vbscript:, data:, file: and entity-obfuscated hrefs while keeping safe links', () => {
+      expect(isSafeSanitizedHref('https://example.com/docs')).toBe(true);
+      expect(isSafeSanitizedHref('http://example.com')).toBe(true);
+      expect(isSafeSanitizedHref('mailto:hi@example.com')).toBe(true);
+      expect(isSafeSanitizedHref('#section-1')).toBe(true);
+
+      expect(isSafeSanitizedHref('javascript:alert(1)')).toBe(false);
+      expect(isSafeSanitizedHref('JaVaScRiPt:alert(1)')).toBe(false);
+      expect(isSafeSanitizedHref('&#106;&#97;&#118;&#97;&#115;&#99;&#114;&#105;&#112;&#116;:alert(1)')).toBe(false);
+      expect(isSafeSanitizedHref('java&#x09;script:alert(1)')).toBe(false);
+      expect(isSafeSanitizedHref('vbscript:msgbox(1)')).toBe(false);
+      expect(isSafeSanitizedHref('data:text/html,<script>alert(1)</script>')).toBe(false);
+      expect(isSafeSanitizedHref('file:///C:/Windows/win.ini')).toBe(false);
+    });
+
+    it('allows safe local/http/data:image media sources and blocks script/svg data URIs', () => {
+      expect(isSafeSanitizedMediaSrc('https://example.com/a.png')).toBe(true);
+      expect(isSafeSanitizedMediaSrc('C:\\Users\\alice\\pic.png')).toBe(true);
+      expect(isSafeSanitizedMediaSrc('lifemanager-file://C/Users/alice/pic.png')).toBe(true);
+      expect(isSafeSanitizedMediaSrc('data:image/png;base64,iVBORw0KGgo=')).toBe(true);
+
+      expect(isSafeSanitizedMediaSrc('x')).toBe(false);
+      expect(isSafeSanitizedMediaSrc('javascript:alert(1)')).toBe(false);
+      expect(isSafeSanitizedMediaSrc('vbscript:msgbox(1)')).toBe(false);
+      expect(isSafeSanitizedMediaSrc('data:text/html,<script>alert(1)</script>')).toBe(false);
+      expect(isSafeSanitizedMediaSrc('data:image/svg+xml,<svg onload=alert(1)>')).toBe(false);
+    });
+
+    it('sanitizes inline CSS and strips url()/expression()/position', () => {
+      expect(sanitizeInlineStyle('color: #111; font-weight: bold')).toBe('color: #111; font-weight: bold');
+      expect(sanitizeInlineStyle('background: url(javascript:alert(1)); color: red')).toBeNull();
+      expect(sanitizeInlineStyle('width: expression(alert(1))')).toBeNull();
+      expect(sanitizeInlineStyle('position: fixed; z-index: 9999; color: red')).toBe('color: red');
+    });
+  });
+
+  describe('sanitizeMarkdownHtml', () => {
+    it('strips dangerous interactive and executable tags and inline event handlers', () => {
+      const malicious = [
+        '<input autofocus onfocus="alert(1)">',
+        '<details open ontoggle="alert(1)"><summary>展开</summary>内容</details>',
+        '<audio src="x" onerror="alert(1)">',
+        '<img src="x" onerror="alert(1)">',
+        '<script>window.__xss = true</script>',
+        '<iframe src="https://evil.example"></iframe>',
+        '<object data="https://evil.example/a.swf"></object>',
+        '<embed src="https://evil.example/a.swf">',
+        '<applet code="Evil.class"></applet>',
+        '<base href="https://evil.example/">',
+        '<meta http-equiv="refresh" content="0;url=javascript:alert(1)">',
+        '<link rel="stylesheet" href="https://evil.example/a.css">',
+        '<style>body { background: url(javascript:alert(1)); }</style>',
+        '<form action="https://evil.example"><textarea>x</textarea><select><option>1</option></select><button formaction="javascript:alert(1)">提交</button></form>',
+      ].join('\n');
+
+      const sanitized = sanitizeMarkdownHtml(malicious);
+
+      expect(sanitized).not.toMatch(/<script\b/i);
+      expect(sanitized).not.toMatch(/<iframe\b/i);
+      expect(sanitized).not.toMatch(/<object\b/i);
+      expect(sanitized).not.toMatch(/<embed\b/i);
+      expect(sanitized).not.toMatch(/<applet\b/i);
+      expect(sanitized).not.toMatch(/<base\b/i);
+      expect(sanitized).not.toMatch(/<meta\b/i);
+      expect(sanitized).not.toMatch(/<link\b/i);
+      expect(sanitized).not.toMatch(/<style\b/i);
+      expect(sanitized).not.toMatch(/<form\b/i);
+      expect(sanitized).not.toMatch(/<input\b/i);
+      expect(sanitized).not.toMatch(/<textarea\b/i);
+      expect(sanitized).not.toMatch(/<select\b/i);
+      expect(sanitized).not.toMatch(/<button\b/i);
+      expect(sanitized).not.toMatch(/\bon(?:error|focus|toggle|load|click)\b/i);
+      expect(sanitized).not.toMatch(/\bautofocus\b/i);
+      expect(sanitized).not.toMatch(/\bformaction\b/i);
+      expect(sanitized).not.toContain('window.__xss');
+      expect(sanitized).toContain('<details open><summary>展开</summary>内容</details>');
+      expect(sanitized).not.toMatch(/<img\b/i);
+    });
+
+    it('neutralizes nested script obfuscation, SVG foreignObject/events, JSX expressions, and unsafe links', () => {
+      const payloads = [
+        '<scr<script>ipt>alert(1)</scr</script>ipt>',
+        '<svg onload="alert(1)"><foreignObject><script>alert(2)</script></foreignObject><animate onbegin="alert(3)" /><circle cx="5" cy="5" r="4" onclick="alert(4)" /></svg>',
+        '<div onClick={() => alert(1)} style="background: url(javascript:alert(1))">安全正文</div>',
+        '<a href="&#106;avascript:alert(1)" xlink:href="vbscript:msgbox(1)">坏链接</a>',
+        '[恶意链接](javascript:alert(1))',
+        '[实体链接](&#106;avascript:alert(1))',
+        '![恶意图片](data:text/html,<script>alert(1)</script>)',
+        '<javascript:alert(1)>',
+      ].join('\n');
+
+      const sanitized = sanitizeMarkdownHtml(payloads);
+
+      expect(sanitized).not.toMatch(/<script\b/i);
+      expect(sanitized).not.toMatch(/<foreignobject\b/i);
+      expect(sanitized).not.toMatch(/<animate\b/i);
+      expect(sanitized).not.toMatch(/javascript:/i);
+      expect(sanitized).not.toMatch(/vbscript:/i);
+      expect(sanitized).not.toMatch(/\bonload\b|\bonclick\b|\bonbegin\b/i);
+      expect(sanitized).toContain('安全正文');
+      expect(sanitized).toContain('恶意链接');
+      expect(sanitized).toContain('实体链接');
+    });
+
+    it('preserves code blocks, inline code, safe images, tables, details, and TypeScript generics', () => {
+      const safeDoc = [
+        '# 笔记标题',
+        '',
+        '返回值类型为 Array<string>，请填写 <姓名> 后提交。',
+        '',
+        '```html',
+        '<script>alert("code sample")</script>',
+        '<input autofocus onfocus="alert(1)">',
+        '```',
+        '',
+        '行内示例：`<img src=x onerror=alert(1)>`',
+        '',
+        '<img src="https://example.com/photo.png" width="320" alt="示例图" onerror="alert(1)" />',
+        '<img src="C:\\Users\\alice\\local.png" alt="本地图" />',
+        '<img src="data:image/png;base64,iVBORw0KGgo=" alt="内联图" />',
+        '',
+        '<table><thead><tr><th>列1</th></tr></thead><tbody><tr><td>值1</td></tr></tbody></table>',
+        '<details open><summary>折叠标题</summary>安全详情</details>',
+      ].join('\n');
+
+      const sanitized = sanitizeMarkdownHtml(safeDoc);
+
+      expect(sanitized).toContain('Array<string>');
+      expect(sanitized).toContain('<姓名>');
+      expect(sanitized).toContain('<script>alert("code sample")</script>');
+      expect(sanitized).toContain('<input autofocus onfocus="alert(1)">');
+      expect(sanitized).toContain('`<img src=x onerror=alert(1)>`');
+      expect(sanitized).toContain('<img src="https://example.com/photo.png" width="320" alt="示例图" />');
+      expect(sanitized).toContain('<img src="C:\\Users\\alice\\local.png" alt="本地图" />');
+      expect(sanitized).toContain('<img src="data:image/png;base64,iVBORw0KGgo=" alt="内联图" />');
+      expect(sanitized).not.toMatch(/示例图"[^>]*onerror/i);
+      expect(sanitized).toContain('<table><thead><tr><th>列1</th></tr></thead><tbody><tr><td>值1</td></tr></tbody></table>');
+      expect(sanitized).toContain('<details open><summary>折叠标题</summary>安全详情</details>');
+    });
+  });
+
+  describe('sanitizeHtmlDomTree', () => {
+    it('strips dangerous DOM tags, on* attributes, autofocus, unsafe URIs, and SVG foreignObject while preserving editor UI & task checkboxes', () => {
+      const container = document.createElement('div');
+      container.innerHTML = `
+        <div class="mdxeditor-toolbar"><button type="button" onclick="alert(1)">Bold</button></div>
+        <div class="mdxeditor-root-contenteditable">
+          <input autofocus onfocus="alert(1)" />
+          <details open ontoggle="alert(1)"><summary>Summary</summary><p>Body</p></details>
+          <audio src="x" onerror="alert(1)"></audio>
+          <img src="x" onerror="alert(1)" alt="bad" />
+          <img src="https://example.com/ok.png" onload="alert(1)" alt="ok" />
+          <a href="javascript:alert(1)" onclick="alert(1)">Bad</a>
+          <a href="https://example.com">Good</a>
+          <form action="https://evil.com"><button formaction="javascript:alert(1)">Send</button></form>
+          <script>window.__xss = 1</script>
+          <iframe src="https://evil.com"></iframe>
+          <object data="https://evil.com"></object>
+          <embed src="https://evil.com" />
+          <style>body{display:none}</style>
+          <svg onload="alert(1)">
+            <foreignObject><script>alert(1)</script></foreignObject>
+            <use xlink:href="javascript:alert(1)"></use>
+            <circle cx="10" cy="10" r="5" onclick="alert(1)"></circle>
+          </svg>
+          <ul><li class="task-list-item"><input type="checkbox" disabled checked />Done</li></ul>
+        </div>
+      `;
+
+      const images = sanitizeHtmlDomTree(container, { isExportMode: true });
+
+      expect(container.querySelector('.mdxeditor-toolbar button')).toBeTruthy();
+      expect(container.querySelector('.mdxeditor-toolbar button')).not.toHaveAttribute('onclick');
+      expect(container.querySelector('li.task-list-item input[type="checkbox"][disabled]')).toBeTruthy();
+
+      const editable = container.querySelector('.mdxeditor-root-contenteditable')!;
+      expect(editable.querySelector('script, iframe, object, embed, style, form, button, foreignObject')).toBeNull();
+      expect(editable.querySelector('input:not([type="checkbox"])')).toBeNull();
+
+      const details = editable.querySelector('details');
+      expect(details).toBeTruthy();
+      expect(details).toHaveAttribute('open');
+      expect(details).not.toHaveAttribute('ontoggle');
+
+      const audio = editable.querySelector('audio');
+      expect(audio).not.toHaveAttribute('onerror');
+      expect(audio).not.toHaveAttribute('src');
+
+      const imgs = editable.querySelectorAll('img');
+      expect(imgs[0]).not.toHaveAttribute('src');
+      expect(imgs[0]).not.toHaveAttribute('onerror');
+      expect(imgs[1]).toHaveAttribute('src', 'https://example.com/ok.png');
+      expect(imgs[1]).toHaveAttribute('loading', 'eager');
+      expect(imgs[1]).not.toHaveAttribute('onload');
+      expect(images).toHaveLength(1);
+
+      const links = editable.querySelectorAll('a');
+      expect(links[0]).not.toHaveAttribute('href');
+      expect(links[0]).not.toHaveAttribute('onclick');
+      expect(links[1]).toHaveAttribute('href', 'https://example.com');
+      expect(links[1]).toHaveAttribute('target', '_blank');
+      expect(links[1]).toHaveAttribute('rel', 'noopener noreferrer');
+
+      const svg = editable.querySelector('svg');
+      expect(svg).not.toHaveAttribute('onload');
+      expect(svg?.querySelector('use')).not.toHaveAttribute('xlink:href');
+      expect(svg?.querySelector('circle')).not.toHaveAttribute('onclick');
+    });
+  });
+
+  describe('createSafeMdxHtmlPlugin', () => {
+    it('returns null gracefully for minimal mocked modules and wires visitor + node transforms', () => {
+      expect(createSafeMdxHtmlPlugin({})).toBeNull();
+
+      const addImportVisitor$ = Symbol('addImportVisitor$');
+      const rootEditor$ = Symbol('rootEditor$');
+      class FakeGenericHTMLNode {}
+      class FakeImageNode {}
+
+      const fakeMdxModule = {
+        realmPlugin: (spec: { init: (realm: unknown) => void }) => () => spec,
+        addImportVisitor$,
+        rootEditor$,
+        GenericHTMLNode: FakeGenericHTMLNode,
+        ImageNode: FakeImageNode,
+      };
+
+      const plugin = createSafeMdxHtmlPlugin(fakeMdxModule) as { init?: (realm: unknown) => void } | null;
+      expect(plugin).toBeTruthy();
+      expect(typeof plugin?.init).toBe('function');
+
+      const published: Array<{ cell: unknown; value: unknown }> = [];
+      const registeredTransforms: Array<{ klass: unknown; cb: (node: unknown) => void }> = [];
+      const mockEditor = {
+        registerNodeTransform: (klass: unknown, cb: (node: unknown) => void) => {
+          registeredTransforms.push({ klass, cb });
+          return () => undefined;
+        },
+      };
+
+      const fakeRealm = {
+        pub: (cell: unknown, value: unknown) => {
+          published.push({ cell, value });
+        },
+        getValue: (cell: unknown) => (cell === rootEditor$ ? mockEditor : null),
+        sub: () => undefined,
+      };
+
+      plugin?.init?.(fakeRealm);
+
+      const visitorEntry = published.find((item) => item.cell === addImportVisitor$);
+      expect(visitorEntry).toBeTruthy();
+      const visitor = visitorEntry!.value as {
+        testNode: (node: { type: string }) => boolean;
+        visitNode: (ctx: { mdastNode: Record<string, unknown>; actions: { nextVisitor: () => void } }) => void;
+      };
+
+      const nextVisitorSpy = vi.fn();
+      visitor.visitNode({
+        mdastNode: { type: 'mdxJsxFlowElement', name: 'input', attributes: [] },
+        actions: { nextVisitor: nextVisitorSpy },
+      });
+      expect(nextVisitorSpy).not.toHaveBeenCalled();
+
+      const detailsNode: Record<string, unknown> = {
+        type: 'mdxJsxFlowElement',
+        name: 'details',
+        attributes: [
+          { type: 'mdxJsxAttribute', name: 'open', value: null },
+          { type: 'mdxJsxAttribute', name: 'ontoggle', value: 'alert(1)' },
+        ],
+      };
+      visitor.visitNode({
+        mdastNode: detailsNode,
+        actions: { nextVisitor: nextVisitorSpy },
+      });
+      expect(nextVisitorSpy).toHaveBeenCalledTimes(1);
+      expect(detailsNode.attributes).toEqual([
+        { type: 'mdxJsxAttribute', name: 'open', value: null },
+      ]);
+
+      expect(registeredTransforms.length).toBe(2);
+      const htmlTransform = registeredTransforms.find((t) => t.klass === FakeGenericHTMLNode)!;
+      const removeSpy = vi.fn();
+      htmlTransform.cb({ getTag: () => 'input', remove: removeSpy });
+      expect(removeSpy).toHaveBeenCalledTimes(1);
+
+      const updateAttrsSpy = vi.fn();
+      htmlTransform.cb({
+        getTag: () => 'details',
+        getAttributes: () => [
+          { type: 'mdxJsxAttribute', name: 'open', value: null },
+          { type: 'mdxJsxAttribute', name: 'ontoggle', value: 'alert(1)' },
+        ],
+        updateAttributes: updateAttrsSpy,
+      });
+      expect(updateAttrsSpy).toHaveBeenCalledWith([
+        { type: 'mdxJsxAttribute', name: 'open', value: null },
+      ]);
+
+      const imgTransform = registeredTransforms.find((t) => t.klass === FakeImageNode)!;
+      const removeImgSpy = vi.fn();
+      imgTransform.cb({ getSrc: () => 'javascript:alert(1)', remove: removeImgSpy });
+      expect(removeImgSpy).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('NotesEditableMdxSurface and MarkdownReadRenderer integration', () => {
+    it('sanitizes markdown before MDXEditor mount, setMarkdown, and paste insertMarkdown in NotesEditableMdxSurface', () => {
+      const ref = React.createRef<never>();
+      const safeInsertRef: React.MutableRefObject<((md: string) => boolean) | null> = { current: null };
+      const xssMarkdown = [
+        '# 标题',
+        '<input autofocus onfocus="alert(1)">',
+        '<details open ontoggle="alert(1)"><summary>点我</summary>正文</details>',
+        '<audio src="x" onerror="alert(1)">',
+        '<img src="x" onerror="alert(1)">',
+        '<script>alert(1)</script>',
+        '[点击](javascript:alert(1))',
+      ].join('\n');
+
+      const { rerender } = render(
+        React.createElement(NotesEditableMdxSurface, {
+          markdown: xssMarkdown,
+          fileName: 'C:\\notes\\xss.md',
+          hidden: false,
+          displayMode: 'narrow',
+          isDarkMode: false,
+          editorRef: ref,
+          safeInsertMarkdownRef: safeInsertRef,
+          onPasteCapture: vi.fn(),
+          onChange: vi.fn(),
+        }),
+      );
+
+      const passedInitial = String(mdxSurfaceCapture.latestProps?.markdown ?? '');
+      expect(passedInitial).not.toMatch(/<input\b|<script\b|ontoggle|onfocus|onerror|autofocus|javascript:/i);
+      expect(passedInitial).toContain('<details open><summary>点我</summary>正文</details>');
+
+      act(() => {
+        safeInsertRef.current?.('新增 <img src="x" onerror="alert(2)"> 与 <details open ontoggle="alert(3)"><summary>S</summary>D</details>');
+      });
+      expect(mdxSurfaceCapture.insertMarkdown).toHaveBeenCalledWith(
+        '新增  与 <details open><summary>S</summary>D</details>',
+      );
+
+      rerender(
+        React.createElement(NotesEditableMdxSurface, {
+          markdown: '更新正文 <input autofocus onfocus="alert(9)">',
+          fileName: 'C:\\notes\\xss.md',
+          hidden: false,
+          displayMode: 'narrow',
+          isDarkMode: false,
+          editorRef: ref,
+          safeInsertMarkdownRef: safeInsertRef,
+          onPasteCapture: vi.fn(),
+          onChange: vi.fn(),
+        }),
+      );
+      expect(mdxSurfaceCapture.setMarkdown).toHaveBeenCalledWith('更新正文 ');
+    });
+
+    it('strips injected dangerous DOM elements and attributes inside NotesEditableMdxSurface', async () => {
+      mdxSurfaceCapture.injectDangerIntoDom = true;
+      const ref = React.createRef<never>();
+
+      const { container } = render(
+        React.createElement(NotesEditableMdxSurface, {
+          markdown: '正文',
+          fileName: 'C:\\notes\\dom-guard.md',
+          hidden: false,
+          displayMode: 'narrow',
+          isDarkMode: false,
+          editorRef: ref,
+          onPasteCapture: vi.fn(),
+          onChange: vi.fn(),
+        }),
+      );
+
+      const editable = container.querySelector('.mdxeditor-root-contenteditable')!;
+      expect(editable.querySelector('script, iframe, input')).toBeNull();
+      expect(editable.querySelector('details')).not.toHaveAttribute('ontoggle');
+      expect(editable.querySelector('audio')).not.toHaveAttribute('onerror');
+      expect(editable.querySelector('img[alt="bad"]')).not.toHaveAttribute('src');
+      expect(editable.querySelector('img[alt="safe"]')).toHaveAttribute('src', 'https://example.com/safe.png');
+      expect(screen.getByText('bad link')).not.toHaveAttribute('href');
+      expect(screen.getByText('safe link')).toHaveAttribute('href', 'https://example.com');
+
+      // 模拟运行期动态注入新节点或属性
+      act(() => {
+        const dynamicBtn = document.createElement('button');
+        dynamicBtn.setAttribute('onclick', 'alert(1)');
+        dynamicBtn.textContent = 'evil';
+        editable.appendChild(dynamicBtn);
+      });
+
+      await waitFor(() => {
+        expect(editable.querySelector('button')).toBeNull();
+      });
+    });
+
+    it('sanitizes markdown before MDXEditor mount and strips DOM payloads in MarkdownReadRenderer export mode', () => {
+      mdxSurfaceCapture.injectDangerIntoDom = true;
+      const xssMarkdown = [
+        '<input autofocus onfocus="alert(1)">',
+        '<details open ontoggle="alert(1)"><summary>详情</summary>正文</details>',
+        '<audio src="x" onerror="alert(1)">',
+        '<img src="x" onerror="alert(1)">',
+        '<script>window.__xss=1</script>',
+      ].join('\n');
+
+      const { container } = render(
+        React.createElement(MarkdownReadRenderer, {
+          markdown: xssMarkdown,
+          variant: 'export',
+        }),
+      );
+
+      const passedMarkdown = String(mdxSurfaceCapture.latestProps?.markdown ?? '');
+      expect(passedMarkdown).not.toMatch(/<input\b|<script\b|ontoggle|onfocus|onerror|autofocus/i);
+      expect(passedMarkdown).toContain('<details open><summary>详情</summary>正文</details>');
+
+      const editable = container.querySelector('.mdxeditor-root-contenteditable')!;
+      expect(editable.querySelector('script, iframe, input')).toBeNull();
+      expect(editable.querySelector('details')).not.toHaveAttribute('ontoggle');
+      expect(editable.querySelector('audio')).not.toHaveAttribute('onerror');
+      expect(editable.querySelector('img[alt="bad"]')).not.toHaveAttribute('src');
+      expect(editable.querySelector('img[alt="safe"]')).toHaveAttribute('loading', 'eager');
+    });
+
+    it('tightens index.html CSP without unsafe-eval and enforces script-src self for notes-export=1', async () => {
+      const fsSpecifier = ['node', 'fs'].join(':');
+      const { readFileSync } = await import(/* @vite-ignore */ fsSpecifier);
+      const html = readFileSync('index.html', 'utf8');
+
+      const cspMatch = html.match(/<meta\s+http-equiv="Content-Security-Policy"\s+content="([^"]+)"/i);
+      expect(cspMatch).toBeTruthy();
+      const cspContent = cspMatch![1]!;
+
+      expect(cspContent).toContain("default-src 'self'");
+      expect(cspContent).toContain("object-src 'none'");
+      expect(cspContent).toContain("frame-src 'none'");
+      expect(cspContent).toContain("base-uri 'self'");
+      expect(cspContent).toContain("form-action 'none'");
+      expect(cspContent).not.toContain('unsafe-eval');
+      expect(html).toContain("default-src 'self'; script-src 'self'; object-src 'none'; frame-src 'none'; base-uri 'self'; form-action 'none';");
+    });
+  });
+});

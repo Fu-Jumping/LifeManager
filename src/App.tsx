@@ -64,6 +64,7 @@ import type { SidebarDragResult } from './components/sidebarMenuTypes';
 import { DSAvatar, DSButton, DSGhostButton, FigmaIcon } from './components/design-system';
 import { paperModalCompatClassNames } from './components/paper';
 import { toAppUserFriendlyError } from './shared/userFacingErrors';
+import { mergeSettings } from './shared/settings';
 
 const loadTaskManagerPage = () => import('./pages/TaskManager');
 const loadFocusTimerPage = () => import('./pages/FocusTimer');
@@ -862,8 +863,12 @@ const AppInner: React.FC = () => {
 
     const handleDbUpdate = (e: Event) => {
       const detail = (e as CustomEvent).detail as { key?: string; value?: AppSettings } | undefined;
-      if (detail?.key === 'settings' && detail.value) {
-        setUserSettings(detail.value);
+      if (detail?.key === 'settings') {
+        setUserSettings(
+          detail.value && typeof detail.value === 'object'
+            ? detail.value
+            : mergeSettings(),
+        );
       }
     };
     window.addEventListener(DB_UPDATED_EVENT, handleDbUpdate);

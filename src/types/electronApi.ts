@@ -9,6 +9,7 @@ import type {
   FocusFloatingDisplaySettings,
   FocusFloatingWindowDelta,
   FocusFloatingWindowResizeDelta,
+  FocusLog,
   StartupSnapshot,
   StartupThemeSnapshot,
 } from './index';
@@ -58,6 +59,7 @@ import type {
   AIWebSearchSettingsConfig,
 } from './aiStream';
 import type {
+  FocusActiveSegment,
   FocusSessionMode,
   FocusSessionSelection,
   FocusSessionSnapshot,
@@ -217,13 +219,64 @@ export interface ElectronUpdateInfo {
   [key: string]: unknown;
 }
 
+export type DBWriteConflictMode = 'reject' | 'merge-by-id';
+
+export interface DBUpdateOptions {
+  expectedGeneration?: number;
+  conflictMode?: DBWriteConflictMode;
+}
+
+export interface DBWriteOptions {
+  expectedGenerations?: Partial<Record<keyof DBData, number>>;
+  conflictMode?: DBWriteConflictMode;
+}
+
+export interface DBGenerationSnapshot {
+  mainDBGeneration: number;
+  collectionGenerations: Partial<Record<keyof DBData, number>>;
+}
+
+export interface FocusLogWriteOptions {
+  dateKind?: 'physical' | 'logical';
+  startAtMs?: number;
+  endAtMs?: number;
+}
+
+export type FocusLogMutateRequest =
+  | {
+      action: 'add';
+      log: Omit<FocusLog, 'id'> & { segments?: FocusActiveSegment[] };
+      options?: FocusLogWriteOptions;
+    }
+  | {
+      action: 'replace';
+      recordId: string;
+      log: Omit<FocusLog, 'id'>;
+      options?: FocusLogWriteOptions;
+    }
+  | {
+      action: 'delete';
+      recordId: string;
+    }
+  | {
+      action: 'restore';
+      logs: FocusLog[];
+    };
+
+export type FocusLogMutateResult =
+  | { action: 'add'; ok: true }
+  | { action: 'replace'; ok: true; changed: boolean }
+  | { action: 'delete'; ok: true }
+  | { action: 'restore'; ok: true };
+
 /**
  * 主窗口暴露的完整 `window.electronAPI` 强类型契约（唯一真源）。
  */
 export interface ElectronAPI {
   dbRead: () => Promise<DBData>;
-  dbWrite: (data: Partial<DBData>) => Promise<DBData>;
-  dbUpdate: (key: keyof DBData, value: unknown) => Promise<DBData>;
+  dbWrite: (data: Partial<DBData>, options?: DBWriteOptions) => Promise<DBData>;
+  dbUpdate: (key: keyof DBData, value: unknown, options?: DBUpdateOptions) => Promise<DBData>;
+  dbGetGenerations?: () => Promise<DBGenerationSnapshot>;
   dbChatRead?: <T extends ChatCollectionReadRequest>(
     request: T,
   ) => Promise<ChatCollectionReadResult<T>>;
@@ -326,6 +379,7 @@ export interface ElectronAPI {
   focusSessionPause?: () => Promise<FocusSessionSnapshot>;
   focusSessionResume?: () => Promise<FocusSessionSnapshot>;
   focusSessionStop?: (options: FocusSessionStopOptions) => Promise<FocusSessionSnapshot>;
+  focusLogMutate?: (request: FocusLogMutateRequest) => Promise<FocusLogMutateResult>;
   focusFloatingShow?: () => Promise<boolean>;
   focusFloatingHide?: () => Promise<boolean>;
   focusFloatingToggle?: () => Promise<boolean>;

@@ -18,7 +18,7 @@ import { toAppUserFriendlyError } from '../src/shared/userFacingErrors';
 import { extractMarkdownImageSources } from '../src/utils/markdownUtils';
 import { localMediaSourceToFilePath } from '../src/utils/urlUtils';
 import * as dbModule from './db';
-import { addAuthorizedMediaRoots, collectAuthorizedMediaRoots } from './mediaAccess';
+import { authorizeMediaFilesForSession } from './mediaAccess';
 import { atomicWriteFileSafe } from './external/atomicFile';
 import type { ExternalWriteLeaseGuard } from './external/bridgeContract';
 import { attachWindowNavigationGuards } from './windowNavigationGuard';
@@ -485,7 +485,10 @@ const createNotesExportWindow = (sourceWindow?: ElectronBrowserWindow | null) =>
     unregisterAuxiliaryWindowSender(exportWebContents);
     activeExportWindows.delete(exportWin);
   });
-  attachWindowNavigationGuards(exportWin, { allowExternalOpen: false });
+  attachWindowNavigationGuards(exportWin, {
+    allowExternalOpen: false,
+    requiredQueryParams: { 'notes-export': '1' },
+  });
   return exportWin;
 };
 
@@ -917,11 +920,12 @@ export const setupNotesHandlers = () => {
   registerHandle(
     'notes:write-meta',
     async (
-      _event,
+      event,
       meta: NotesLibraryMeta & { expectedRootPath?: string },
       expectedRootPathArg?: string,
     ) => {
       try {
+        assertMainWindowSender(event, 'notes:write-meta');
         assertNoExternalWriteLease('notes:write-meta');
         assertNoBackupInFlight();
         const rawExpectedRoot =
@@ -997,8 +1001,9 @@ export const setupNotesHandlers = () => {
     }
   });
 
-  registerHandle('notes:write-file', async (_event, filePath: string, content: string) => {
+  registerHandle('notes:write-file', async (event, filePath: string, content: string) => {
     try {
+      assertMainWindowSender(event, 'notes:write-file');
       assertNoExternalWriteLease('notes:write-file');
       assertNoBackupInFlight();
       const root = await ensureRootExists();
@@ -1017,8 +1022,9 @@ export const setupNotesHandlers = () => {
     }
   });
 
-  registerHandle('notes:create', async (_event, targetPath: string, type: 'file' | 'directory') => {
+  registerHandle('notes:create', async (event, targetPath: string, type: 'file' | 'directory') => {
     try {
+      assertMainWindowSender(event, 'notes:create');
       assertNoExternalWriteLease('notes:create');
       assertNoBackupInFlight();
       const root = await ensureRootExists();
@@ -1047,8 +1053,9 @@ export const setupNotesHandlers = () => {
     }
   });
 
-  registerHandle('notes:rename', async (_event, oldPath: string, newPath: string) => {
+  registerHandle('notes:rename', async (event, oldPath: string, newPath: string) => {
     try {
+      assertMainWindowSender(event, 'notes:rename');
       assertNoExternalWriteLease('notes:rename');
       assertNoBackupInFlight();
       const root = await ensureRootExists();
@@ -1079,8 +1086,9 @@ export const setupNotesHandlers = () => {
     }
   });
 
-  registerHandle('notes:delete', async (_event, filePath: string) => {
+  registerHandle('notes:delete', async (event, filePath: string) => {
     try {
+      assertMainWindowSender(event, 'notes:delete');
       assertNoExternalWriteLease('notes:delete');
       assertNoBackupInFlight();
     } catch (error) {
@@ -1137,8 +1145,9 @@ export const setupNotesHandlers = () => {
     }
   });
 
-  registerHandle('notes:move', async (_event, sourcePath: string, targetPath: string) => {
+  registerHandle('notes:move', async (event, sourcePath: string, targetPath: string) => {
     try {
+      assertMainWindowSender(event, 'notes:move');
       assertNoExternalWriteLease('notes:move');
       assertNoBackupInFlight();
       const root = await ensureRootExists();
@@ -1258,6 +1267,12 @@ export const setupNotesHandlers = () => {
   });
 
   registerHandle('notes:export-pdf', async (event, options: { filePath: string }) => {
+    try {
+      assertMainWindowSender(event, 'notes:export-pdf');
+    } catch (error) {
+      return toErrorResult(error, 'Failed to export PDF');
+    }
+
     const win = BrowserWindow.fromWebContents(event.sender);
     if (!win) {
       return toErrorResult(
@@ -1305,8 +1320,9 @@ export const setupNotesHandlers = () => {
           ),
         );
         if (localFilePaths.length > 0) {
-          const mediaRootsPath = path.join(app.getPath('userData'), 'media-roots.json');
-          addAuthorizedMediaRoots(mediaRootsPath, collectAuthorizedMediaRoots({ filePaths: localFilePaths, baseDir: null }));
+          authorizeMediaFilesForSession(localFilePaths, {
+            userDataDir: app.getPath('userData'),
+          });
         }
       } catch {
         // Best-effort pre-authorization; export still proceeds for notes without readable local media.

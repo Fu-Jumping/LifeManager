@@ -908,4 +908,70 @@ describe('electron db replace-all helpers', () => {
       currentLive.close?.();
     }
   });
+
+  it('T03-03: setupDB syncs fts_records after startup normalization and expired-trash purge', async () => {
+    vi.resetModules();
+    const userDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lm-db-t0303-fts-'));
+    cleanupPaths.push(userDir);
+    mockUserDataDir = userDir;
+
+    const sqlitePath = path.join(userDir, 'lifemanager.db');
+    const seed = SqliteStore.open(sqlitePath);
+    const oldDeletedAt = new Date(Date.now() - 10 * 24 * 60 * 60 * 1000).toISOString();
+    const activeIso = '2026-12-25T08:00:00.000Z';
+    seed.data.tasks = [
+      {
+        id: 't0303-active',
+        title: '启动保留任务检索',
+        status: 'todo',
+        isDailyPlan: false,
+        timeSpent: 0,
+        createdAt: activeIso,
+        updatedAt: activeIso,
+        deletedAt: null,
+      },
+      {
+        id: 't0303-expired',
+        title: '过期应移除检索任务',
+        status: 'todo',
+        isDailyPlan: false,
+        timeSpent: 0,
+        createdAt: activeIso,
+        updatedAt: activeIso,
+        deletedAt: oldDeletedAt,
+      },
+    ];
+    seed.data.journals = {
+      '2026-12-25': {
+        date: '2026-12-25',
+        lifeLog: '启动同步全文索引日记',
+        updatedAt: activeIso,
+      },
+    };
+    await seed.write();
+    // Seed a stale FTS row for the expired task to ensure setupDB purge removes it
+    const { getSharedFtsIndexRepository } = await import('./storage/ftsIndexRepository');
+    getSharedFtsIndexRepository(seed.getDatabase()).syncRecordsFromSnapshot({
+      ...seed.data,
+      tasks: seed.data.tasks.map((t) => ({ ...t, deletedAt: null })),
+    });
+    seed.close();
+
+    const mod = await import('./db');
+    await mod.setupDB();
+
+    const liveSqlite = mod.getMainSqliteDatabase()!;
+    const ftsKeys = (
+      liveSqlite.prepare('SELECT record_key FROM "fts_records" ORDER BY record_key').all() as Array<{
+        record_key: string;
+      }>
+    ).map((r) => r.record_key);
+
+    expect(ftsKeys).toContain('task:t0303-active');
+    expect(ftsKeys).toContain('journal:2026-12-25');
+    expect(ftsKeys).not.toContain('task:t0303-expired');
+
+    const currentLive = mod.getMainDB() as unknown as { close?: () => void };
+    currentLive.close?.();
+  });
 });

@@ -38,6 +38,72 @@ const resolveConfigFilePath = (options: SafeStoreOptions): string | null => {
   return path.resolve(resolvedCwd, `${configName}.json`);
 };
 
+const TRANSIENT_LOCK_ERROR_CODES = new Set(['EBUSY', 'EAGAIN', 'EACCES', 'EPERM']);
+const TRANSIENT_RETRY_DELAYS_MS = [25, 50, 100, 150] as const;
+
+const sleepSyncBrief = (delayMs: number): void => {
+  try {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, delayMs);
+  } catch {
+    const deadline = Date.now() + delayMs;
+    while (Date.now() < deadline) {
+      // fallback brief wait when SharedArrayBuffer is unavailable
+    }
+  }
+};
+
+const getErrorCode = (error: unknown): string | undefined => {
+  if (typeof error === 'object' && error !== null && 'code' in error) {
+    const code = (error as { code?: unknown }).code;
+    return typeof code === 'string' ? code : undefined;
+  }
+  return undefined;
+};
+
+const isTransientStoreLockError = (error: unknown): boolean => {
+  const code = getErrorCode(error);
+  return Boolean(code && TRANSIENT_LOCK_ERROR_CODES.has(code));
+};
+
+const isSyntaxErrorLike = (error: unknown): boolean => {
+  if (error instanceof SyntaxError) {
+    return true;
+  }
+  if (typeof error === 'object' && error !== null) {
+    const candidate = error as { name?: unknown; cause?: unknown };
+    if (candidate.name === 'SyntaxError') {
+      return true;
+    }
+    if (candidate.cause && isSyntaxErrorLike(candidate.cause)) {
+      return true;
+    }
+  }
+  return false;
+};
+
+const isConfigFileMalformedJson = (error: unknown, options: SafeStoreOptions): boolean => {
+  if (isSyntaxErrorLike(error)) {
+    return true;
+  }
+  if (isTransientStoreLockError(error)) {
+    return false;
+  }
+  const filePath = resolveConfigFilePath(options);
+  if (!filePath || !fs.existsSync(filePath)) {
+    return false;
+  }
+  try {
+    const raw = fs.readFileSync(filePath, 'utf8');
+    JSON.parse(raw);
+    return false;
+  } catch (readOrParseError) {
+    if (isTransientStoreLockError(readOrParseError)) {
+      return false;
+    }
+    return isSyntaxErrorLike(readOrParseError);
+  }
+};
+
 const tryHardenStoreFilePermissions = (store: Store): void => {
   if (process.platform === 'win32') {
     return;
@@ -72,23 +138,39 @@ const backupCorruptedConfig = (options: SafeStoreOptions): void => {
 };
 
 /**
- * 安全构造 electron-store 实例：当本地 config.json 损坏时自动备份并重建，避免主进程启动崩溃；
- * 在 POSIX 环境下收紧文件权限至 0o600。
+ * 安全构造 electron-store 实例：
+ * - 遇到 EBUSY / EAGAIN / EACCES / EPERM 等暂态文件锁时做短时有限退避重试，绝不误删有效配置；
+ * - 仅当确认为 JSON 语法损坏（SyntaxError）时才备份并重建配置，避免主进程启动崩溃；
+ * - 在 POSIX 环境下收紧文件权限至 0o600。
  */
 export const createSafeElectronStore = (options: SafeStoreOptions = { projectName: 'lifemanager' }): Store => {
-  try {
-    const store = new Store(options);
-    tryHardenStoreFilePermissions(store);
-    return store;
-  } catch {
-    backupCorruptedConfig(options);
-    const recovered = new Store({
-      ...options,
-      clearInvalidConfig: true,
-    });
-    tryHardenStoreFilePermissions(recovered);
-    return recovered;
+  let lastError: unknown;
+  for (let attempt = 0; attempt <= TRANSIENT_RETRY_DELAYS_MS.length; attempt += 1) {
+    try {
+      const store = new Store(options);
+      tryHardenStoreFilePermissions(store);
+      return store;
+    } catch (error) {
+      lastError = error;
+      if (attempt < TRANSIENT_RETRY_DELAYS_MS.length && isTransientStoreLockError(error)) {
+        sleepSyncBrief(TRANSIENT_RETRY_DELAYS_MS[attempt]!);
+        continue;
+      }
+      break;
+    }
   }
+
+  if (!isConfigFileMalformedJson(lastError, options)) {
+    throw lastError;
+  }
+
+  backupCorruptedConfig(options);
+  const recovered = new Store({
+    ...options,
+    clearInvalidConfig: true,
+  });
+  tryHardenStoreFilePermissions(recovered);
+  return recovered;
 };
 
 export const getSharedConfigStore = (projectName = 'lifemanager'): Store => {

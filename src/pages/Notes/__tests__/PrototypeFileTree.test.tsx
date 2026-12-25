@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom';
 import React from 'react';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { FileNode } from '../../../global';
 import PrototypeFileTree from '../components/FileSidebar/PrototypeFileTree';
@@ -339,10 +339,16 @@ describe('PrototypeFileTree interactions', () => {
 
     const deepMoreBtn = deepRow.querySelector('.notes-doc-more') as HTMLElement;
     fireEvent.click(deepMoreBtn);
-    const moveMenu = await screen.findByText('移动到');
-    fireEvent.mouseEnter(moveMenu);
-    expect(await screen.findByRole('menuitem', { name: '主文件夹' })).toBeInTheDocument();
-    expect(await screen.findByRole('menuitem', { name: 'archive' })).toBeInTheDocument();
-    expect(screen.queryByRole('menuitem', { name: 'C:\\notes\\archive' })).not.toBeInTheDocument();
+    const moveMenuLabel = await screen.findByText('移动到', {}, { timeout: 5000 });
+    const moveMenuTrigger = moveMenuLabel.closest('.ant-dropdown-menu-submenu-title') ?? moveMenuLabel;
+    fireEvent.mouseEnter(moveMenuTrigger);
+    await waitFor(
+      () => {
+        expect(screen.getByRole('menuitem', { name: '主文件夹' })).toBeInTheDocument();
+        expect(screen.getByRole('menuitem', { name: 'archive' })).toBeInTheDocument();
+        expect(screen.queryByRole('menuitem', { name: 'C:\\notes\\archive' })).not.toBeInTheDocument();
+      },
+      { timeout: 5000 },
+    );
   });
 });

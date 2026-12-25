@@ -500,4 +500,124 @@ describe('focus session command adapter', () => {
       expect(resolved.ok).toBe(true);
     }
   });
+
+  it('T08-01: executes atomic add/replace/delete/restore via executeFocusLogMutate across focusLogs, dailyStats, tasks, progressRecords, and habitRecords', async () => {
+    vi.resetModules();
+    let seq = 0;
+    dbMock.data = {
+      ...createDbData(),
+      tasks: [
+        {
+          id: 'task-day-1',
+          title: '英语阅读',
+          status: 'todo',
+          priority: 'medium',
+          dateMode: 'progress',
+          startDate: '2026-06-05',
+          timeSpent: 0,
+          progressConfig: { unit: '天', totalCount: 10, currentCount: 0, mode: 'count' },
+        } as never,
+      ],
+      habits: [
+        {
+          id: 'habit-time-1',
+          name: '冥想练习',
+          type: 'time',
+          goal: 20,
+          unit: '分钟',
+          frequency: 'daily',
+          createdAt: '2026-06-01T00:00:00.000Z',
+        } as never,
+      ],
+    };
+
+    const { executeFocusLogMutate, validateFocusLogMutateRequest } = await import('./focusSessionCommandAdapter');
+    const opts = {
+      createId: () => `mut-${++seq}`,
+      now: () => '2026-06-05T12:00:00.000Z',
+    };
+
+    // 1. Add focus log linked to day-progress task
+    const addRes = await executeFocusLogMutate(
+      {
+        action: 'add',
+        log: {
+          date: '2026-06-05',
+          startTime: '10:00',
+          endTime: '10:30',
+          duration: 30,
+          tag: '英语阅读',
+          taskId: 'task-day-1',
+        },
+        options: { dateKind: 'logical' },
+      },
+      opts,
+    );
+    expect(addRes).toEqual({ action: 'add', ok: true });
+    expect(dbMock.data.focusLogs).toHaveLength(1);
+    const addedId = dbMock.data.focusLogs[0]!.id;
+    expect(dbMock.data.dailyStats).toEqual([{ date: '2026-06-05', focusDuration: 30 }]);
+    expect(dbMock.data.tasks[0]?.timeSpent).toBe(30);
+    expect(dbMock.data.tasks[0]?.progressConfig?.currentCount).toBe(1);
+    expect(dbMock.data.progressRecords).toHaveLength(1);
+
+    // 2. Replace focus log to link a timed habit instead and change duration
+    const replaceRes = await executeFocusLogMutate(
+      {
+        action: 'replace',
+        recordId: addedId,
+        log: {
+          date: '2026-06-05',
+          startTime: '11:00',
+          endTime: '11:25',
+          duration: 25,
+          tag: '冥想练习',
+          habitId: 'habit-time-1',
+        },
+      },
+      opts,
+    );
+    expect(replaceRes).toEqual({ action: 'replace', ok: true, changed: true });
+    expect(dbMock.data.dailyStats).toEqual([{ date: '2026-06-05', focusDuration: 25 }]);
+    expect(dbMock.data.tasks[0]?.timeSpent).toBe(0);
+    expect(dbMock.data.tasks[0]?.progressConfig?.currentCount).toBe(0);
+    expect(dbMock.data.habitRecords).toEqual([
+      expect.objectContaining({
+        habitId: 'habit-time-1',
+        date: '2026-06-05',
+        value: 25,
+        completed: true,
+        deletedAt: null,
+      }),
+    ]);
+
+    // 3. Delete focus log atomically rolls back dailyStats and habitRecords
+    const deleteRes = await executeFocusLogMutate(
+      { action: 'delete', recordId: addedId },
+      opts,
+    );
+    expect(deleteRes).toEqual({ action: 'delete', ok: true });
+    expect(dbMock.data.focusLogs[0]?.deletedAt).toBeTruthy();
+    expect(dbMock.data.dailyStats).toEqual([]);
+    expect(dbMock.data.habitRecords[0]?.deletedAt).toBeTruthy();
+
+    // 4. Restore focus log atomically restores dailyStats and habitRecords
+    const restoreRes = await executeFocusLogMutate(
+      { action: 'restore', logs: [dbMock.data.focusLogs[0]!] },
+      opts,
+    );
+    expect(restoreRes).toEqual({ action: 'restore', ok: true });
+    expect(dbMock.data.focusLogs[0]?.deletedAt).toBeNull();
+    expect(dbMock.data.dailyStats).toEqual([{ date: '2026-06-05', focusDuration: 25 }]);
+    expect(dbMock.data.habitRecords[0]).toMatchObject({
+      value: 25,
+      completed: true,
+      deletedAt: null,
+    });
+
+    // Validation rejects malformed requests
+    expect(() => validateFocusLogMutateRequest({ action: 'unknown' })).toThrow();
+    expect(() => validateFocusLogMutateRequest({ action: 'delete', recordId: '' })).toThrow();
+    expect(() => validateFocusLogMutateRequest({ action: 'add', log: { date: '' } })).toThrow();
+  });
 });
