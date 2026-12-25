@@ -215,6 +215,8 @@ describe('6-skill canonical trigger boundaries and guardrails', () => {
     expect(captureBody).toContain('journal.appendDailySummary');
     expect(captureBody).toContain('diet.create');
     expect(captureBody).toContain('想变成待办跟我说一声');
+    expect(captureBody).toContain('绝不擅自建待办');
+    expect(captureBody).toContain('假设或打算一律不记');
 
     const planningBody = catalog.byName.get('planning-and-study')!.body;
     expect(planningBody).toContain('planning.get_energy_budget');
