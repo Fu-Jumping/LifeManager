@@ -15,6 +15,7 @@ import TaskManagerDraggableTaskCard from '../components/TaskManagerDraggableTask
 import TaskManagerInspectorPanel from '../components/TaskManagerInspectorPanel';
 import TaskManagerQuadrantView from '../components/TaskManagerQuadrantView';
 import TaskManagerTaskTableView from '../components/TaskManagerTaskTableView';
+import TaskManagerTodayProgress from '../components/TaskManagerTodayProgress';
 
 vi.mock('../../../commands/tasks', () => ({
   saveTask: vi.fn(async (task: Task) => ({
@@ -824,5 +825,247 @@ describe('TaskManager Wave 1 regressions (TM-1..TM-19)', () => {
     expect(focusHandler).toHaveBeenCalledTimes(1);
 
     window.removeEventListener('start-focus-task', focusHandler);
+  });
+
+  it('T06-07: prevents progress/task overflow, expands columns cleanly when widening after narrow drag, resets on double-click, and syncs reverse header scroll', () => {
+    let mockFrameWidth = 760;
+    const resizeCallbacks: Array<() => void> = [];
+    const originalResizeObserver = (globalThis as any).ResizeObserver;
+    const originalClientWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth');
+
+    (globalThis as any).ResizeObserver = class {
+      constructor(cb: () => void) {
+        resizeCallbacks.push(cb);
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    };
+    Object.defineProperty(HTMLElement.prototype, 'clientWidth', {
+      configurable: true,
+      get() {
+        return this.getAttribute?.('data-testid') === 'task-manager-list-card' ? mockFrameWidth : 0;
+      },
+    });
+
+    try {
+      const projectTask = buildTask({
+        id: 'proj-overflow',
+        title: '超长项目标题用于测试列宽裁剪',
+        description: 'https://example.com/very-long-unbroken-segment-without-spaces-for-wrap-check',
+        dateMode: 'progress',
+        startDate: '2026-06-01',
+        progressConfig: { type: 'time', total: 300, unit: '分钟', currentCount: 120 },
+        timeSpent: 120,
+        projectMeta: { kind: 'continuous', status: 'in_progress' },
+      });
+
+      render(
+        <TaskManagerTaskTableView
+          tasks={[projectTask]}
+          logicalDate="2026-06-20"
+          onEdit={vi.fn()}
+          onView={vi.fn()}
+          onTaskUpdate={vi.fn()}
+          onDelete={vi.fn()}
+          onAddTask={vi.fn()}
+        />,
+      );
+
+      const row = screen.getByTestId('task-manager-table-row');
+      expect(row.querySelector('[data-column-key="task"]')).toHaveClass('task-manager-table-row__cell');
+      expect(row.querySelector('[data-column-key="progress"]')).toHaveClass('task-manager-table-row__cell');
+      expect(row.querySelector('.task-manager-table-row__progress-text')).toHaveTextContent('120 / 300 分钟');
+      expect(sceneCss).toContain('overflow-wrap: anywhere;');
+
+      const header = screen.getByTestId('task-manager-table-header');
+      const narrowCols = (header.getAttribute('data-column-template') ?? '')
+        .split(' ')
+        .map((v) => parseInt(v, 10));
+
+      const taskHandle = screen.getByRole('separator', { name: '调整任务列宽' });
+      act(() => {
+        fireEvent.pointerDown(taskHandle, { clientX: 100, pointerId: 2 });
+        fireEvent.pointerMove(window, { clientX: 140, pointerId: 2 });
+        fireEvent.pointerUp(window, { pointerId: 2 });
+      });
+
+      const draggedCols = (header.getAttribute('data-column-template') ?? '')
+        .split(' ')
+        .map((v) => parseInt(v, 10));
+      expect(draggedCols[0]).toBe(narrowCols[0] + 40);
+
+      // Widen viewport to 1400 -> un-edited columns recover to default widths and dragged column expands cleanly
+      mockFrameWidth = 1400;
+      act(() => {
+        resizeCallbacks.forEach((cb) => cb());
+      });
+
+      const widenedCols = (header.getAttribute('data-column-template') ?? '')
+        .split(' ')
+        .map((v) => parseInt(v, 10));
+      expect(widenedCols.slice(1)).toEqual([96, 88, 112, 124, 106, 104]);
+      expect(widenedCols[0]).toBe(348);
+
+      // Double-click divider resets column back to default width
+      act(() => {
+        fireEvent.doubleClick(taskHandle);
+      });
+      expect(header).toHaveAttribute('data-column-template', '308px 96px 88px 112px 124px 106px 104px');
+
+      // Reverse header scroll syncs body scrollLeft
+      const headerViewport = screen.getByTestId('task-manager-table-header-viewport');
+      const bodyScroll = screen.getByTestId('task-manager-table-scroll');
+      headerViewport.scrollLeft = 84;
+      fireEvent.scroll(headerViewport);
+      expect(bodyScroll.scrollLeft).toBe(84);
+    } finally {
+      (globalThis as any).ResizeObserver = originalResizeObserver;
+      if (originalClientWidth) {
+        Object.defineProperty(HTMLElement.prototype, 'clientWidth', originalClientWidth);
+      } else {
+        delete (HTMLElement.prototype as any).clientWidth;
+      }
+    }
+  });
+
+  it('T06-11: resolves recurring occurrences for today filter, clarifies today progress vs template count, checks active-month calendar empty overlay, supports inspector backdrop click, and chunks >200 table rows', () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date(2026, 5, 20, 10, 0, 0));
+    try {
+      const recurringTask = buildTask({
+        id: 'rec-today',
+        title: '每日阅读',
+        dateMode: 'recurring',
+        startDate: '2026-06-01',
+        recurringRule: { frequency: 'daily', interval: 1 },
+      });
+      const occurrences: TaskOccurrenceRecord[] = [
+        {
+          id: 'rec-today:2026-06-20',
+          taskId: 'rec-today',
+          occurrenceDate: '2026-06-20',
+          statusOverride: 'todo',
+          createdAt: '2026-06-20T08:00:00.000Z',
+          updatedAt: '2026-06-20T08:00:00.000Z',
+        },
+      ];
+
+      const { result } = renderHook(() => {
+        const viewState = useTaskManagerViewState({
+          restoreState: { activeView: 'table', activeDate: '2026-06-20' },
+        });
+        const derived = useTaskManagerDerivedData({
+          tasks: [recurringTask],
+          taskOccurrences: occurrences,
+          viewState,
+        });
+        return { viewState, derived };
+      });
+
+      act(() => {
+        result.current.viewState.setTimeScopeFilter('today');
+      });
+
+      expect(result.current.derived.filteredTasks).toHaveLength(1);
+      expect(result.current.derived.filteredTasks[0].id).toBe('rec-today:2026-06-20');
+      expect(result.current.derived.filteredTasks[0].occurrenceMeta?.source).toBe('resolved-recurring-occurrence');
+      expect(result.current.derived.scopeCounts.timeScopes.today).toBe(1);
+
+      render(
+        <TaskManagerTodayProgress
+          tasks={[recurringTask]}
+          logicalDate="2026-06-20"
+          taskOccurrences={occurrences}
+        />,
+      );
+      expect(screen.getByTestId('task-manager-today-progress')).toHaveAttribute(
+        'title',
+        expect.stringContaining('1 条今日重复日程'),
+      );
+      cleanup();
+
+      // Calendar empty overlay depends on active month tasks, not global tasks.length
+      const janTask = buildTask({ id: 'jan-1', title: '一月任务', planDate: '2026-01-05', startDate: '2026-01-05' });
+      const { rerender } = render(
+        <TaskManagerCalendarView
+          tasks={[janTask]}
+          logicalDate="2026-06-20"
+          panelDate="2026-06-20"
+          panelMode="month"
+          onView={vi.fn()}
+          onAddTask={vi.fn()}
+        />,
+      );
+      expect(screen.getByTestId('task-manager-empty-state-calendar')).toBeInTheDocument();
+
+      rerender(
+        <TaskManagerCalendarView
+          tasks={[janTask]}
+          logicalDate="2026-06-20"
+          panelDate="2026-01-10"
+          panelMode="month"
+          onView={vi.fn()}
+          onAddTask={vi.fn()}
+        />,
+      );
+      expect(screen.queryByTestId('task-manager-empty-state-calendar')).not.toBeInTheDocument();
+      cleanup();
+
+      // Floating inspector backdrop click closes inspector
+      const onCloseInspector = vi.fn();
+      render(
+        <TaskManagerScene
+          loading={false}
+          loadError={false}
+          viewState={buildViewState() as any}
+          filteredTasks={[janTask]}
+          activeTasks={[janTask]}
+          calendarViewTasks={[janTask]}
+          taskOccurrences={[]}
+          progressRecords={[]}
+          settings={null}
+          hasProjectTasks={false}
+          aiContextSummary="列表"
+          selectedTask={janTask}
+          onCloseInspector={onCloseInspector}
+          onAddTask={vi.fn()}
+          onEditTask={vi.fn()}
+          onViewTask={vi.fn()}
+          onTaskUpdate={vi.fn()}
+          onDeleteTask={vi.fn()}
+          onKanbanDragEnd={vi.fn()}
+          onQuadrantDragEnd={vi.fn()}
+          onOpenRecycleBin={vi.fn()}
+          onTaskRefresh={vi.fn()}
+        />,
+      );
+      fireEvent.click(screen.getByTestId('task-manager-inspector-backdrop'));
+      expect(onCloseInspector).toHaveBeenCalledTimes(1);
+      cleanup();
+
+      // Large list (>200 rows) chunks rendering while preserving row selectors
+      const manyTasks = Array.from({ length: 240 }, (_, index) => buildTask({
+        id: `bulk-${index}`,
+        title: `批量任务-${index}`,
+        planDate: '2026-06-20',
+      }));
+      render(
+        <TaskManagerTaskTableView
+          tasks={manyTasks}
+          logicalDate="2026-06-20"
+          onEdit={vi.fn()}
+          onView={vi.fn()}
+          onTaskUpdate={vi.fn()}
+          onDelete={vi.fn()}
+          onAddTask={vi.fn()}
+        />,
+      );
+      expect(screen.getAllByTestId('task-manager-table-row')).toHaveLength(60);
+      fireEvent.click(screen.getByRole('button', { name: /加载更多/ }));
+      expect(screen.getAllByTestId('task-manager-table-row')).toHaveLength(120);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -24,6 +24,7 @@ export interface FocusFullscreenSceneProps {
   pomodoroMinutes: number;
   pomodoroRounds: number;
   pomodoroBreakMinutes: number;
+  pomodoroEnabled?: boolean;
   onPomodoroMinutesChange?: (minutes: number) => void;
   onPomodoroRoundsChange?: (rounds: number) => void;
   onPomodoroBreakChange?: (minutes: number) => void;
@@ -53,6 +54,7 @@ export const FocusFullscreenScene: React.FC<FocusFullscreenSceneProps> = ({
   pomodoroMinutes,
   pomodoroRounds,
   pomodoroBreakMinutes,
+  pomodoroEnabled = true,
   onPomodoroMinutesChange,
   onPomodoroRoundsChange,
   onPomodoroBreakChange,
@@ -161,7 +163,7 @@ export const FocusFullscreenScene: React.FC<FocusFullscreenSceneProps> = ({
     ? (media.bgTimerInterval < 1 ? `${Math.round(media.bgTimerInterval * 60)}秒轮播` : `${media.bgTimerInterval} 分钟轮播`)
     : '';
   const timerText = state.mode === 'pomodoro'
-    ? `${pomodoroMinutes}m · ${pomodoroRounds} 轮`
+    ? (pomodoroEnabled ? `${pomodoroMinutes}m · ${pomodoroRounds} 轮` : `${pomodoroMinutes}m`)
     : state.mode === 'custom'
       ? `${state.customMinutes}m`
       : '自由计时';
@@ -192,7 +194,7 @@ export const FocusFullscreenScene: React.FC<FocusFullscreenSceneProps> = ({
                   ? `休息 · 第 ${state.cycle.roundInSet}/${state.cycle.roundsPerSet} 轮`
                   : `第 ${state.cycle.roundInSet}/${state.cycle.roundsPerSet} 轮`)
                 : state.mode === 'pomodoro'
-                  ? `第 1/${pomodoroRounds} 轮`
+                  ? (pomodoroEnabled ? `第 1/${pomodoroRounds} 轮` : '单轮倒计时')
                   : state.mode === 'custom' ? '倒计时' : '自由计时'}
             </span>
             <span className="focus-task-pill__label" title={selectionLabel}>{selectionLabel}</span>
@@ -320,6 +322,7 @@ export const FocusFullscreenScene: React.FC<FocusFullscreenSceneProps> = ({
             pomodoroMinutes={pomodoroMinutes}
             pomodoroRounds={pomodoroRounds}
             pomodoroBreakMinutes={pomodoroBreakMinutes}
+            pomodoroEnabled={pomodoroEnabled}
             setCustomMinutes={controller.setCustomMinutes}
             onPomodoroMinutesChange={onPomodoroMinutesChange}
             onPomodoroRoundsChange={onPomodoroRoundsChange}

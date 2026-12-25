@@ -73,6 +73,16 @@ const formatDuration = (minutes: number): string => fmtDur(minutes);
 const formatTrendRangeLabel = (startDate: string, endDate: string): string =>
   `${startDate.slice(5).replace('-', '/')} – ${endDate.slice(5).replace('-', '/')}`;
 
+const normalizeScore1To5 = (value: unknown): 1 | 2 | 3 | 4 | 5 | null => {
+  if (typeof value !== 'number' || !Number.isFinite(value) || !Number.isInteger(value)) {
+    return null;
+  }
+  if (value < 1 || value > 5) {
+    return null;
+  }
+  return value as 1 | 2 | 3 | 4 | 5;
+};
+
 const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
   selectedDate,
   todayText,
@@ -89,6 +99,10 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
   const [chartRange, setChartRange] = useState<7 | 14>(7);
   const [chartTip, setChartTip] = useState<{ date: string } | null>(null);
   const [memoDraft, setMemoDraft] = useState<string | null>(null);
+  const memoDraftRef = useRef<string | null>(null);
+  memoDraftRef.current = memoDraft;
+  const lastCommittedDraftRef = useRef<string | null>(null);
+  const lastCommittedEchoRef = useRef<{ recordId: string; memo: string | undefined } | null>(null);
   const saveTimerRef = useRef<number>(0);
   const mountedRef = useRef(true);
   useEffect(() => {
@@ -251,12 +265,28 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
   const commitSleepPatchRef = useRef(commitSleepPatch);
   commitSleepPatchRef.current = commitSleepPatch;
 
+  const prevMemoContextRef = useRef<{ date: string; id: string | undefined }>({
+    date: selectedDateText,
+    id: selectedRecord?.id,
+  });
+
   useEffect(() => {
+    const prev = prevMemoContextRef.current;
+    const nextId = selectedRecord?.id;
+    if (prev.date === selectedDateText && prev.id === nextId) {
+      return;
+    }
+    prevMemoContextRef.current = { date: selectedDateText, id: nextId };
     window.clearTimeout(memoTimerRef.current);
     memoTimerRef.current = 0;
     const pendingMemo = pendingMemoRef.current;
     pendingMemoRef.current = null;
-    if (pendingMemo && pendingMemo.record.date !== selectedDateText) {
+    lastCommittedDraftRef.current = null;
+    lastCommittedEchoRef.current = null;
+    if (
+      pendingMemo
+      && (pendingMemo.record.date !== selectedDateText || pendingMemo.record.id !== nextId)
+    ) {
       const nextMemo = pendingMemo.value.trim() || undefined;
       const base =
         pendingRecordRef.current
@@ -270,7 +300,24 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
       }
     }
     setMemoDraft(null);
-  }, [selectedDateText, selectedRecord?.id, selectedRecord?.memo]);
+  }, [selectedDateText, selectedRecord?.id]);
+
+  useEffect(() => {
+    if (pendingMemoRef.current !== null) {
+      return;
+    }
+    if (memoDraftRef.current !== null && memoDraftRef.current !== lastCommittedDraftRef.current) {
+      return;
+    }
+    const incomingMemo = selectedRecord?.memo?.trim() || undefined;
+    const echo = lastCommittedEchoRef.current;
+    if (echo && echo.recordId === selectedRecord?.id && echo.memo === incomingMemo) {
+      return;
+    }
+    lastCommittedDraftRef.current = null;
+    lastCommittedEchoRef.current = null;
+    setMemoDraft(null);
+  }, [selectedRecord?.id, selectedRecord?.memo]);
 
   const handleQuickAdjustCommit = useCallback((patch: SleepQuickAdjustPatch) => {
     commitSleepPatch(patch);
@@ -293,11 +340,12 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
           ? pendingRecordRef.current
           : pendingMemo.record;
       const prevMemo = base.memo?.trim() || undefined;
+      lastCommittedDraftRef.current = null;
+      lastCommittedEchoRef.current = null;
       if (nextMemo !== prevMemo) {
         commitSleepPatch({ memo: nextMemo }, base);
-      } else {
-        setMemoDraft(null);
       }
+      setMemoDraft(null);
     }
 
     if (inFlightCountRef.current === 0) {
@@ -365,10 +413,20 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
     : null;
 
   /** 备注：600ms 防抖自动保存（原型 input 直写 + 队列保存的等价表达）。 */
-  const commitMemo = useCallback((value: string, targetRecord?: SleepRecord) => {
+  const commitMemo = useCallback((value: string, targetRecord?: SleepRecord, clearDraft = false) => {
     pendingMemoRef.current = null;
-    commitSleepPatch({ memo: value.trim() || undefined }, targetRecord);
-  }, [commitSleepPatch]);
+    const base = targetRecord ?? selectedRecord;
+    const normalized = value.trim() || undefined;
+    if (clearDraft) {
+      lastCommittedDraftRef.current = null;
+      lastCommittedEchoRef.current = null;
+      setMemoDraft(null);
+    } else {
+      lastCommittedDraftRef.current = value;
+      lastCommittedEchoRef.current = base ? { recordId: base.id, memo: normalized } : null;
+    }
+    commitSleepPatch({ memo: normalized }, targetRecord);
+  }, [commitSleepPatch, selectedRecord]);
 
   const handleMemoChange = (value: string) => {
     setMemoDraft(value);
@@ -463,16 +521,9 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
   const record = selectedRecord;
   const recordIsNapOnly = record ? isNapOnlySleepRecord(record) : false;
   const recordNapMinutes = record ? resolveNapMinutes(record) : 0;
-  const hasRecordQuality = Boolean(
-    record
-    && typeof record.quality === 'number'
-    && Number.isFinite(record.quality)
-    && record.quality >= 1
-    && record.quality <= 5,
-  );
-  const safeRecordQuality = hasRecordQuality && record
-    ? Math.max(1, Math.min(5, Math.round(record.quality)))
-    : 0;
+  const normalizedRecordQuality = record ? normalizeScore1To5(record.quality) : null;
+  const hasRecordQuality = normalizedRecordQuality !== null;
+  const safeRecordQuality = normalizedRecordQuality ?? 0;
 
   return (
     <>
@@ -656,12 +707,13 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
             <div className="seg-field">
               <span className="seg-field__label">晨间精力</span>
               {(() => {
-                const hasWakeEnergy = typeof record.wakeEnergy === 'number';
+                const safeWakeEnergy = normalizeScore1To5(record.wakeEnergy);
+                const hasWakeEnergy = safeWakeEnergy !== null;
                 return (
                   <div
                     className="seg"
                     data-seg="energy"
-                    style={{ '--i': hasWakeEnergy ? Math.max(0, (record.wakeEnergy as number) - 1) : 0 } as React.CSSProperties}
+                    style={{ '--i': hasWakeEnergy ? safeWakeEnergy - 1 : 0 } as React.CSSProperties}
                     role="group"
                     aria-label="晨间精力"
                   >
@@ -670,11 +722,11 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
                       <button
                         key={option.value}
                         type="button"
-                        className={`seg__item${record.wakeEnergy === option.value ? ' is-on' : ''}`}
-                        aria-pressed={record.wakeEnergy === option.value}
+                        className={`seg__item${safeWakeEnergy === option.value ? ' is-on' : ''}`}
+                        aria-pressed={safeWakeEnergy === option.value}
                         data-testid={`sleep-energy-seg-${option.value}`}
                         onClick={() => {
-                          if (record.wakeEnergy !== option.value) commitSleepPatch({ wakeEnergy: option.value });
+                          if (safeWakeEnergy !== option.value) commitSleepPatch({ wakeEnergy: option.value });
                         }}
                       >
                         <b>{option.value}</b>
@@ -735,9 +787,10 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
                   const nextMemo = memoDraft.trim() || undefined;
                   const prevMemo = record.memo?.trim() || undefined;
                   if (nextMemo !== prevMemo) {
-                    commitMemo(memoDraft);
+                    commitMemo(memoDraft, undefined, true);
                   } else {
                     pendingMemoRef.current = null;
+                    lastCommittedDraftRef.current = null;
                     setMemoDraft(null);
                   }
                 }}
@@ -750,9 +803,10 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
                     const nextMemo = memoDraft.trim() || undefined;
                     const prevMemo = record.memo?.trim() || undefined;
                     if (nextMemo !== prevMemo) {
-                      commitMemo(memoDraft);
+                      commitMemo(memoDraft, undefined, true);
                     } else {
                       pendingMemoRef.current = null;
+                      lastCommittedDraftRef.current = null;
                       setMemoDraft(null);
                     }
                   }
@@ -953,9 +1007,10 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
                 && tipNormalizedWake > SLEEP_CHART_START
                 && tipNormalizedBed < SLEEP_CHART_END;
               const tipTop = tipInWindow ? sleepChartPct(tipNormalizedBed) : 50;
-              const tipQualityText = typeof tipRecord.quality === 'number' && Number.isFinite(tipRecord.quality)
-                ? tipRecord.quality
-                : '-';
+              const tipQuality = normalizeScore1To5(tipRecord.quality);
+              const tipWakeEnergy = normalizeScore1To5(tipRecord.wakeEnergy);
+              const tipQualityText = tipQuality !== null ? String(tipQuality) : '-';
+              const tipWakeEnergyText = tipWakeEnergy !== null ? String(tipWakeEnergy) : '-';
               const rawLeftPct = ((colIndex + 0.5) / colCount) * 100;
               let insetInlineStart = `${rawLeftPct}%`;
               let tipTranslateX = '-50%';
@@ -988,7 +1043,7 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
                     <>{tipRecord.bedTime} → {tipRecord.wakeTime} · <b>{fmtDur(tipNet)}</b></>
                   )}
                   <br />
-                  <em>质量 {tipQualityText}/5 · 精力 {tipRecord.wakeEnergy ?? '-'}/5</em>
+                  <em>质量 {tipQualityText}/5 · 精力 {tipWakeEnergyText}/5</em>
                 </div>
               );
             })() : null}

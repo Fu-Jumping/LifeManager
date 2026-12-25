@@ -434,7 +434,7 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
 
   const activeEntryContext = state.workingEntryContext ?? options.entryContext;
   const effectiveActiveDate = state.resolvedActiveDate;
-  const activeChatModel = state.chatModel || options.normalizedModel || 'gpt-4.1-mini';
+  const activeChatModel = (state.chatModel || options.normalizedModel || '').trim();
 
   const chatRuntimeSettings = useMemo<AIModelRuntimeSettings>(() => {
     const isSessionOverride = state.activeSession?.runtimeSettings?.modelSource === 'session-override';
@@ -665,15 +665,15 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
     lc.prevProviderPreset = options.providerPreset;
     lc.prevSettingsLoaded = options.settingsLoaded;
 
-    if (!options.normalizedModel) {
-      return;
-    }
-
-    const globalModelChanged = Boolean(prevGlobalModel && prevGlobalModel !== options.normalizedModel);
+    const globalModelChanged = prevGlobalModel !== options.normalizedModel;
     const globalProviderChanged = Boolean(
       prevProviderPreset && options.providerPreset && prevProviderPreset !== options.providerPreset,
     );
     const settingsJustLoaded = options.settingsLoaded && !prevSettingsLoaded;
+
+    if (!options.normalizedModel && !globalProviderChanged && !(prevGlobalModel && globalModelChanged)) {
+      return;
+    }
 
     const currentSession = latestRef.current.state.activeSession ?? latestRef.current.chatSession;
     const currentMessages = latestRef.current.state.messages;
@@ -694,7 +694,7 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
       );
       if (isCrossProvider || isFailedSession) {
         shouldSyncGlobalModel = true;
-      } else if (!lc.userSelectedModel) {
+      } else if (!lc.userSelectedModel && options.normalizedModel) {
         const resolved = resolveSessionEffectiveModel({
           session: currentSession,
           messages: currentMessages,
@@ -1090,17 +1090,25 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
         globalModel: latestGlobalModel,
         globalProviderPreset: latestProviderPreset,
       });
+      const isCrossProviderTarget = Boolean(
+        latestSettingsLoaded
+        && latestProviderPreset
+        && targetSession.runtimeSettings?.providerPreset
+        && targetSession.runtimeSettings.providerPreset !== latestProviderPreset,
+      );
+      const effectiveNonOverrideModel = isCrossProviderTarget
+        ? latestGlobalModel
+        : (modelResolution.model || latestGlobalModel);
       const resolvedSession: AIChatSession = (
         !modelResolution.isExplicitOverride
         && latestSettingsLoaded
-        && modelResolution.model
-        && modelResolution.model !== targetSession.runtimeSettings?.model
+        && effectiveNonOverrideModel !== targetSession.runtimeSettings?.model
       )
         ? {
             ...targetSession,
             runtimeSettings: {
               ...nextRuntimeSettings,
-              model: modelResolution.model,
+              model: effectiveNonOverrideModel,
               modelSource: 'global',
               ...(latestProviderPreset ? { providerPreset: latestProviderPreset } : {}),
             },
@@ -1112,10 +1120,10 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
         lc.hasExplicitSessionModel = true;
         lc.userSelectedModel = false;
         resolvedChatModel = modelResolution.model;
-      } else if (latestSettingsLoaded && (modelResolution.model || latestGlobalModel)) {
+      } else if (latestSettingsLoaded) {
         lc.hasExplicitSessionModel = false;
         lc.userSelectedModel = false;
-        resolvedChatModel = modelResolution.model || latestGlobalModel;
+        resolvedChatModel = effectiveNonOverrideModel;
       } else if (targetIsPersisted && nextRuntimeSettings.model) {
         resolvedChatModel = nextRuntimeSettings.model;
       }
@@ -1322,17 +1330,25 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
             globalModel: latestGlobalModel,
             globalProviderPreset: latestProviderPreset,
           });
+          const isCrossProviderSelected = Boolean(
+            latestSettingsLoaded
+            && latestProviderPreset
+            && selectedSession.runtimeSettings?.providerPreset
+            && selectedSession.runtimeSettings.providerPreset !== latestProviderPreset,
+          );
+          const effectiveNonOverrideModel = isCrossProviderSelected
+            ? latestGlobalModel
+            : (modelResolution.model || latestGlobalModel);
           const resolvedSession: AIChatSession = (
             !modelResolution.isExplicitOverride
             && latestSettingsLoaded
-            && modelResolution.model
-            && modelResolution.model !== selectedSession.runtimeSettings?.model
+            && effectiveNonOverrideModel !== selectedSession.runtimeSettings?.model
           )
             ? {
                 ...selectedSession,
                 runtimeSettings: {
                   ...nextRuntimeSettings,
-                  model: modelResolution.model,
+                  model: effectiveNonOverrideModel,
                   modelSource: 'global',
                   ...(latestProviderPreset ? { providerPreset: latestProviderPreset } : {}),
                 },
@@ -1343,9 +1359,9 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
           if (persistedSession && modelResolution.isExplicitOverride && modelResolution.model) {
             lc.hasExplicitSessionModel = true;
             resolvedChatModel = modelResolution.model;
-          } else if (latestSettingsLoaded && (modelResolution.model || latestGlobalModel)) {
+          } else if (latestSettingsLoaded) {
             lc.hasExplicitSessionModel = false;
-            resolvedChatModel = modelResolution.model || latestGlobalModel;
+            resolvedChatModel = effectiveNonOverrideModel;
           } else {
             lc.hasExplicitSessionModel = false;
             if (!lc.userSelectedModel) {
@@ -1753,10 +1769,17 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
         globalModel: latestGlobalModel,
         globalProviderPreset: latestProviderPreset,
       });
-      const effectiveModel = modelResolution.model || nextRuntimeSettings.model;
+      const isCrossProviderSession = Boolean(
+        latestSettingsLoaded
+        && latestProviderPreset
+        && session.runtimeSettings?.providerPreset
+        && session.runtimeSettings.providerPreset !== latestProviderPreset,
+      );
+      const effectiveModel = !modelResolution.isExplicitOverride && isCrossProviderSession
+        ? latestGlobalModel
+        : (modelResolution.model || latestGlobalModel || (latestSettingsLoaded ? '' : nextRuntimeSettings.model));
       const resolvedSession: AIChatSession = (
         !modelResolution.isExplicitOverride
-        && effectiveModel
         && effectiveModel !== session.runtimeSettings?.model
       )
         ? {

@@ -12,11 +12,13 @@ export function migrateTasksToProjectModel(
   let changed = false;
 
   const migratedTasks = tasks.map((task) => {
+    if (task.deletedAt || task.archived) return task;
     if (!isProjectTask(task)) return task;
     if (task.projectMeta) return task;
 
     changed = true;
     const isCompleted = task.status === 'completed';
+    const isPaused = task.status === 'blocked';
     const metrics = isCompleted
       ? resolveTaskProgressMetrics(task, effectiveToday, dayStartHour)
       : null;
@@ -29,8 +31,8 @@ export function migrateTasksToProjectModel(
         ...task,
         projectMeta: {
           kind: getProjectKind(task),
-          status: isCompleted ? 'completed' : 'not_started',
-          manualStatus: null,
+          status: isCompleted ? 'completed' : isPaused ? 'paused' : 'not_started',
+          manualStatus: isPaused ? 'paused' : null,
           ...(isCompleted
             ? {
                 completedAt:
@@ -69,7 +71,7 @@ export function syncProjectTasks(
   const autoCompletedTaskIds: string[] = [];
 
   const syncedTasks = tasks.map((task) => {
-    if (!isProjectTask(task) || task.deletedAt) return task;
+    if (!isProjectTask(task) || task.deletedAt || task.archived) return task;
     const result = syncProjectTask(task, effectiveToday, dayStartHour);
     if (result.changed) changed = true;
     if (result.reopened) reopenedTaskIds.push(task.id);

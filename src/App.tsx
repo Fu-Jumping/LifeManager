@@ -23,7 +23,7 @@ import {
   setExternalAgentLeaseState,
   subscribeExternalAgentLeaseState,
 } from './services/externalAgentLeaseState';
-import { hasVisibleAntdOverlay } from './utils/overlayVisibility';
+import { hasVisibleOverlay } from './utils/overlayVisibility';
 import { safeLocalStorageRemoveItem, safeLocalStorageSetItem } from './utils/storage';
 import { SpectatorModeBanner } from './components/SpectatorModeBanner';
 import { GlobalOverlayScrollbars } from './components/GlobalOverlayScrollbars';
@@ -595,7 +595,16 @@ const AppInner: React.FC = () => {
   const [aiWorkbenchEntry, setAiWorkbenchEntry] = useState<AIAssistantEntryContext | null>(null);
   const [isAIDrawerOpen, setIsAIDrawerOpen] = useState(false);
   const [dailySummaryRestoreState, setDailySummaryRestoreState] = useState<AIAssistantDailySummarySourceState | null>(null);
+  const [dailySummaryAIContextState, setDailySummaryAIContextState] = useState<{
+    date: string;
+    summary: string;
+  } | null>(null);
   const [taskManagerRestoreState, setTaskManagerRestoreState] = useState<AIAssistantTaskManagerSourceState | null>(null);
+  const [taskManagerAIContextState, setTaskManagerAIContextState] = useState<{
+    activeView: AIAssistantTaskManagerSourceState['activeView'];
+    activeDate: string;
+    contextSummary: string;
+  } | null>(null);
   const [calendarRestoreState, setCalendarRestoreState] = useState<AIAssistantCalendarSourceState | null>(() => (
     visualPage === 'calendar'
       ? { viewedDate: VISUAL_PREVIEW_FIXTURE_DATE }
@@ -1278,6 +1287,12 @@ const AppInner: React.FC = () => {
       restoreSidebarAfterAI();
       setAiWorkbenchEntry(null);
     }
+    if (currentKey !== '1') {
+      setDailySummaryAIContextState(null);
+    }
+    if (currentKey !== '2') {
+      setTaskManagerAIContextState(null);
+    }
   }, [currentKey, restoreSidebarAfterAI]);
 
   const handleNavigate = (key: string) => {
@@ -1394,6 +1409,36 @@ const AppInner: React.FC = () => {
       setCurrentKey('8');
       return;
     }
+
+    if (sourcePage === '10') {
+      setNotesEntryMode('journals');
+      setCurrentKey('9');
+      return;
+    }
+
+    if (sourcePage === 'focus-timer') {
+      setCurrentKey('3');
+      return;
+    }
+
+    if (sourcePage === 'statistics') {
+      setCurrentKey('4');
+      return;
+    }
+
+    if (sourcePage === 'notes') {
+      setCurrentKey('9');
+      return;
+    }
+
+    if (sourcePage === 'project-companion') {
+      setCurrentKey('12');
+      return;
+    }
+
+    if (sourcePage && sourcePage !== '11' && isVisibleSidebarKey(sourcePage)) {
+      setCurrentKey(sourcePage);
+    }
   };
 
   const openUserOptions = (initialTab: string = 'profile') => {
@@ -1411,7 +1456,7 @@ const AppInner: React.FC = () => {
       if (event.defaultPrevented || event.repeat || event.isComposing || event.keyCode === 229) return;
       if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key === ',') {
         if (showSplashRef.current || isUserOptionsVisibleRef.current) return;
-        if (hasVisibleAntdOverlay() || hasVisibleAntdOverlay('[role="dialog"]')) return;
+        if (hasVisibleOverlay()) return;
         event.preventDefault();
         openUserOptions('profile');
       }
@@ -1431,22 +1476,32 @@ const AppInner: React.FC = () => {
     const activeDate = formatCurrentDate();
 
     if (currentKey === '1') {
+      const resolvedDate = dailySummaryAIContextState?.date
+        ?? dailySummaryRestoreState?.activeDate
+        ?? activeDate;
       return createAIAssistantEntryContext(buildAIAssistantLaunchRequest('daily-summary', {
-        activeDate,
-        contextSummary: '已了解你当前在「每日总结」页面的内容。',
+        activeDate: resolvedDate,
+        contextSummary: dailySummaryAIContextState?.summary ?? '已了解你当前在「每日总结」页面的内容。',
         sourceState: {
-          activeDate: dailySummaryRestoreState?.activeDate ?? activeDate,
+          activeDate: resolvedDate,
         },
       }));
     }
 
     if (currentKey === '2') {
+      const resolvedView = taskManagerAIContextState?.activeView
+        ?? taskManagerRestoreState?.activeView
+        ?? DEFAULT_TASK_MANAGER_AI_SOURCE_STATE.activeView;
+      const resolvedDate = taskManagerAIContextState?.activeDate
+        ?? taskManagerRestoreState?.activeDate
+        ?? activeDate;
       return createAIAssistantEntryContext(buildAIAssistantLaunchRequest('task-manager', {
-        activeDate,
-        contextSummary: '已了解你当前在「任务管理」页面的内容。',
+        activeDate: resolvedDate,
+        suggestedInput: '请结合当前任务视图，帮我整理任务、分析优先级，或直接告诉我要调整哪条任务：\n\n',
+        contextSummary: taskManagerAIContextState?.contextSummary ?? '已了解你当前在「任务管理」页面的内容。',
         sourceState: {
-          ...DEFAULT_TASK_MANAGER_AI_SOURCE_STATE,
-          activeDate,
+          activeView: resolvedView,
+          activeDate: resolvedDate,
         },
       }));
     }
@@ -1647,6 +1702,16 @@ const AppInner: React.FC = () => {
     setRecentExternalReceipt(null);
   }, []);
 
+  const handleCancelForceUndo = useCallback(() => {
+    if (receiptTimerRef.current) {
+      clearTimeout(receiptTimerRef.current);
+      receiptTimerRef.current = null;
+    }
+    receiptTimerRef.current = setTimeout(() => {
+      handleDismissRecentExternalReceipt();
+    }, 5_000);
+  }, [handleDismissRecentExternalReceipt]);
+
   const handleUndoRecentExternalReceipt = useCallback(async (
     batchId: string,
     options?: { force?: boolean },
@@ -1756,6 +1821,7 @@ const AppInner: React.FC = () => {
           onNavigate={handleNavigate}
           onOpenAIAssistant={handleOpenAIAssistant}
           restoreState={dailySummaryRestoreState}
+          onAIContextStateChange={setDailySummaryAIContextState}
           onRestoreStateApplied={() => setDailySummaryRestoreState(null)}
         />
       );
@@ -1765,6 +1831,7 @@ const AppInner: React.FC = () => {
         <TaskManager
           onOpenAIAssistant={handleOpenAIAssistant}
           restoreState={taskManagerRestoreState}
+          onAIContextStateChange={setTaskManagerAIContextState}
           onRestoreStateApplied={() => setTaskManagerRestoreState(null)}
         />
       );
@@ -1918,7 +1985,7 @@ const AppInner: React.FC = () => {
             }}
           >
             <Suspense fallback={null}>
-              <UpdateNotification />
+              <UpdateNotification isFocusFullscreen={isFocusFullscreen} />
             </Suspense>
           </SectionErrorBoundary>
         ) : null}
@@ -2244,6 +2311,7 @@ const AppInner: React.FC = () => {
             onApproveDeferred={handleApproveDeferredExternalWrite}
             onUndoRecentReceipt={handleUndoRecentExternalReceipt}
             onDismissRecentReceipt={handleDismissRecentExternalReceipt}
+            onCancelForceUndo={handleCancelForceUndo}
           />
         </Layout>
       {weeklyReflectionDue ? (

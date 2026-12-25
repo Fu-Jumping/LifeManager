@@ -12,7 +12,7 @@ import {
 } from '../services/projectRules';
 import { resolveTaskProgressMetrics } from '../services/taskProgressMetrics';
 import { maxDaysInclusive } from '../utils/dayCountProgress';
-import { formatLogicalDate } from '../utils/logicalDate';
+import { useLogicalToday } from '../hooks/useLogicalToday';
 import {
   MAX_SAFE_PROGRESS_VALUE,
   getMaxProgressInputValue,
@@ -68,7 +68,7 @@ const ProgressTaskItem: React.FC<ProgressTaskItemProps> = ({
   const editorClassName = 'progress-task-inline-editor-paper';
 
   const config = task.progressConfig;
-  const today = formatLogicalDate(undefined, dayStartHour);
+  const today = useLogicalToday(dayStartHour);
   const metrics = resolveTaskProgressMetrics(task, today, dayStartHour);
   const projectStatus = getProjectStatus(task, today, dayStartHour);
   const projectKind = getProjectKind(task);

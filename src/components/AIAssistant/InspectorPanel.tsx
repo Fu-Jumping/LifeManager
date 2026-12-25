@@ -6,6 +6,7 @@ import {
   type AgentPendingApprovalEditedValues,
 } from './AgentPendingApprovalCard';
 import { ReflectionLetterBody } from '../reflection-letter/ReflectionLetterBody';
+import { DSTag, type DSTagColor } from '../design-system';
 import { aiAssistantRenderCounters } from './useAIChatController';
 import { EVIDENCE_SOURCE_TYPE_LABELS } from './chatCardUtils';
 import {
@@ -74,6 +75,13 @@ const EMPTY_HINTS: Record<VisibleInspectorTab, string> = {
   history: '暂无执行记录',
 };
 
+const REFLECTION_ACTION_STATUS_META: Record<string, { label: string; color: DSTagColor }> = {
+  suggested: { label: '待确认', color: 'yellow' },
+  confirmed: { label: '已写入任务', color: 'green' },
+  rewritten: { label: '已改写写入', color: 'blue' },
+  rejected: { label: '本周先不做', color: 'grey' },
+};
+
 const NOOP_APPROVE_AGENT_RUN = (): void => {};
 const NOOP_REJECT_AGENT_RUN = (): void => {};
 
@@ -124,6 +132,18 @@ export const InspectorPanel = memo(function InspectorPanel({
     (run) => run.status === 'awaiting_approval',
   );
 
+  const selectedLetterAction = selectedLetter?.suggestedAction;
+  const selectedLetterActionStatusMeta = selectedLetterAction?.status
+    ? (REFLECTION_ACTION_STATUS_META[selectedLetterAction.status] ?? {
+        label: selectedLetterAction.status,
+        color: 'grey' as DSTagColor,
+      })
+    : null;
+  const selectedLetterActionTitle =
+    selectedLetterAction?.status === 'rewritten' && selectedLetterAction.rewrittenTitle
+      ? selectedLetterAction.rewrittenTitle
+      : selectedLetterAction?.title;
+
   const evidenceTabContent: ReactNode = selectedLetter ? (
     <article
       className="weekly-reflection-letter ai-inspector-letter"
@@ -138,8 +158,45 @@ export const InspectorPanel = memo(function InspectorPanel({
       </header>
       <ReflectionLetterBody
         letter={selectedLetter}
+        showFooter={false}
         testIdPrefix={`ai-inspector-reflection-${selectedLetter.id}`}
       />
+      {selectedLetterAction ? (
+        <section
+          className="weekly-reflection-letter-section weekly-reflection-action"
+          data-testid={`ai-inspector-reflection-action-${selectedLetter.id}`}
+        >
+          <strong className="weekly-reflection-section-title">本周的一个小行动</strong>
+          <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+            <span
+              className="weekly-reflection-observation-text"
+              style={{ minWidth: 0, overflowWrap: 'anywhere' }}
+            >
+              {selectedLetterActionTitle}
+            </span>
+            {selectedLetterActionStatusMeta ? (
+              <DSTag
+                color={selectedLetterActionStatusMeta.color}
+                size="sm"
+                data-testid={`ai-inspector-reflection-action-status-${selectedLetter.id}`}
+              >
+                {selectedLetterActionStatusMeta.label}
+              </DSTag>
+            ) : null}
+          </div>
+          {selectedLetterAction.note ? (
+            <p className="weekly-reflection-observation-note">{selectedLetterAction.note}</p>
+          ) : null}
+        </section>
+      ) : null}
+      <footer className="weekly-reflection-letter-footer">
+        <p
+          className="weekly-reflection-encouragement"
+          data-testid={`ai-inspector-reflection-${selectedLetter.id}-encouragement`}
+        >
+          {selectedLetter.encouragement}
+        </p>
+      </footer>
       <p className="aiwb-empty" style={{ textAlign: 'left' }}>
         复盘内容仅保存在你的本机设备中，不会上传到云端。
       </p>

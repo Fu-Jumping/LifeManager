@@ -19,6 +19,7 @@ import { getTomorrowPlanTasks } from '../utils/dailySummaryExport';
 import { useLogicalToday } from '../hooks/useLogicalToday';
 import { saveTask, setTaskPlanDate } from '../commands/tasks';
 import { useTransientScrollbar } from '../hooks/useTransientScrollbar';
+import { isImeComposingEvent } from '../utils/interactionGuards';
 
 import { useTheme } from '../context/ThemeContext';
 import { getDefaultTaskColorForTheme } from '../shared/taskDefaults';
@@ -511,17 +512,33 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
     );
   };
 
+  const hasPendingMutation = pendingTaskIds.size > 0 || isSavingTask;
+
   return (
     <>
         <PaperModal
         title={`明日计划 (${tomorrow})`}
         open={visible}
         subtitle="整理明天任务池与计划"
+        closeDisabled={hasPendingMutation}
+        onBeforeClose={() => pendingTaskIdsRef.current.size === 0 && !isSavingTaskRef.current}
         onClose={onCancel}
         kind="detail"
         size="wide"
         footer={[
-            <DSButton key="close" intent="themed" mode="primary" onClick={onSuccess}>完成计划</DSButton>
+            <DSButton
+              key="close"
+              intent="themed"
+              mode="primary"
+              loading={pendingTaskIds.size > 0}
+              disabled={hasPendingMutation}
+              onClick={() => {
+                if (pendingTaskIdsRef.current.size > 0 || isSavingTaskRef.current) return;
+                onSuccess();
+              }}
+            >
+              完成计划
+            </DSButton>
         ]}
         width={showTaskPool ? 900 : 500}
         fixedFooter
@@ -758,7 +775,16 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
                 <section className="paper-section-card">
                 <div className="paper-form-row">
                     <Form.Item name="title" label="任务名称" rules={[{ required: true, whitespace: true, message: '请输入任务名称' }]} style={{ flex: 1 }}>
-                        <DSInput ref={titleInputRef} placeholder="请输入任务名称" autoFocus disabled={isSavingTask} onPressEnter={() => { void handleAddTask(); }} />
+                        <DSInput
+                          ref={titleInputRef}
+                          placeholder="请输入任务名称"
+                          autoFocus
+                          disabled={isSavingTask}
+                          onPressEnter={(e) => {
+                            if (isImeComposingEvent(e)) return;
+                            void handleAddTask();
+                          }}
+                        />
                     </Form.Item>
                     <Form.Item name="color" label="颜色">
                         <Select style={{ width: 120 }} popupMatchSelectWidth={false} classNames={selectClassNames}>
@@ -820,8 +846,24 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
                     </Select>
                 </Form.Item>
 
-                <Form.Item name="timeRange" label="任务时间">
-                    <RangePicker picker="time" format="HH:mm" style={{ width: '100%' }} classNames={datePickerClassNames} />
+                <Form.Item
+                    name="timeRange"
+                    label="任务时间"
+                    rules={[
+                        {
+                            validator: async (_, value?: [dayjs.Dayjs | null, dayjs.Dayjs | null] | null) => {
+                                if (!value || (!value[0] && !value[1])) {
+                                    return Promise.resolve();
+                                }
+                                if (!value[0] || !value[1]) {
+                                    return Promise.reject(new Error('请同时选择开始时间和结束时间'));
+                                }
+                                return Promise.resolve();
+                            },
+                        },
+                    ]}
+                >
+                    <RangePicker picker="time" format="HH:mm" allowEmpty={[true, true]} needConfirm={false} style={{ width: '100%' }} classNames={datePickerClassNames} />
                 </Form.Item>
                 <Form.Item name="description" label="任务描述">
                     <DSTextarea rows={4} placeholder="请输入任务描述" />

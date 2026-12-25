@@ -16,15 +16,56 @@ const mockFlags = vi.hoisted(() => ({
 }));
 
 vi.mock('./pages/DailySummary', () => ({
-  default: () => <div data-testid="daily-summary-page">DailySummary</div>,
+  default: ({
+    onAIContextStateChange,
+  }: {
+    onAIContextStateChange?: (ctx: { date: string; summary: string } | null) => void;
+  }) => (
+    <div data-testid="daily-summary-page">
+      DailySummary
+      <button
+        type="button"
+        data-testid="emit-daily-ai-context"
+        onClick={() => onAIContextStateChange?.({
+          date: '2026-03-17',
+          summary: '当前日期：2026-03-17；昨日复盘已写 12 字',
+        })}
+      >
+        Emit Daily Context
+      </button>
+    </div>
+  ),
 }));
 
 vi.mock('./pages/TaskManager', () => ({
-  default: () => {
+  default: ({
+    onAIContextStateChange,
+  }: {
+    onAIContextStateChange?: (ctx: {
+      activeView: 'table' | 'kanban' | 'quadrant' | 'calendar' | 'gantt' | 'progress';
+      activeDate: string;
+      contextSummary: string;
+    } | null) => void;
+  }) => {
     if (mockFlags.throwTaskManager) {
       throw new Error('task-manager-render-boom');
     }
-    return <div data-testid="task-manager-page">TaskManager</div>;
+    return (
+      <div data-testid="task-manager-page">
+        TaskManager
+        <button
+          type="button"
+          data-testid="emit-task-manager-ai-context"
+          onClick={() => onAIContextStateChange?.({
+            activeView: 'kanban',
+            activeDate: '2026-04-20',
+            contextSummary: '当前视图：看板视图；未完成任务 3 项',
+          })}
+        >
+          Emit Task Context
+        </button>
+      </div>
+    );
   },
 }));
 
@@ -86,6 +127,7 @@ vi.mock('./pages/AIAssistant', () => ({
   default: ({
     surfaceMode,
     entryContext,
+    onReturnToSource,
   }: {
     surfaceMode?: string;
     entryContext?: {
@@ -94,7 +136,10 @@ vi.mock('./pages/AIAssistant', () => ({
       initialIntent?: string;
       suggestedInput?: string;
       currentPage?: string;
+      contextSummary?: string;
+      activeDate?: string;
     } | null;
+    onReturnToSource?: (entryContext?: unknown) => void;
   }) => {
     if (surfaceMode === 'drawer' && mockFlags.throwAIDrawer) {
       throw new Error('ai-drawer-boom');
@@ -113,6 +158,19 @@ vi.mock('./pages/AIAssistant', () => ({
         <div data-testid={`ai-entry-page-${surfaceMode ?? 'workbench'}`}>
           {entryContext?.currentPage ?? 'none'}
         </div>
+        <div data-testid={`ai-entry-summary-${surfaceMode ?? 'workbench'}`}>
+          {entryContext?.contextSummary ?? ''}
+        </div>
+        <div data-testid={`ai-entry-active-date-${surfaceMode ?? 'workbench'}`}>
+          {entryContext?.activeDate ?? ''}
+        </div>
+        <button
+          type="button"
+          data-testid={`ai-return-source-${surfaceMode ?? 'workbench'}`}
+          onClick={() => onReturnToSource?.(entryContext)}
+        >
+          Return To Source
+        </button>
       </div>
     );
   },
@@ -128,11 +186,16 @@ vi.mock('./components/SplashScreen', () => ({
 }));
 
 vi.mock('./components/UpdateNotification', () => ({
-  default: () => {
+  default: ({ isFocusFullscreen }: { isFocusFullscreen?: boolean }) => {
     if (mockFlags.throwUpdateNotification) {
       throw new Error('update-notification-boom');
     }
-    return null;
+    return (
+      <div
+        data-testid="mock-update-notification"
+        data-focus-fullscreen={String(Boolean(isFocusFullscreen))}
+      />
+    );
   },
 }));
 
@@ -180,10 +243,6 @@ vi.mock('./components/SidebarMenuDnd', () => ({
       </div>
     );
   },
-}));
-
-vi.mock('./services/taskScheduler', () => ({
-  checkRecurringTasks: vi.fn().mockResolvedValue(undefined),
 }));
 
 vi.mock('./startup/startupPreload', async (importOriginal) => ({
@@ -471,5 +530,165 @@ describe('App Wave 2C-2 integrations', () => {
     fireEvent.click(screen.getByTestId('sidebar-nav-11'));
     await screen.findByTestId('ai-page-workbench');
     expect(screen.getByTestId('ai-entry-input-workbench')).not.toHaveTextContent('calendar coach custom seed');
+  });
+
+  it('T01-07: passes isFocusFullscreen to UpdateNotification', async () => {
+    render(<App />);
+    await screen.findByTestId('daily-summary-page');
+    const updatePill = await screen.findByTestId('mock-update-notification');
+    expect(updatePill).toHaveAttribute('data-focus-fullscreen', 'false');
+
+    fireEvent.click(screen.getByTestId('sidebar-nav-3'));
+    await screen.findByTestId('focus-page');
+    fireEvent.click(screen.getByTestId('enter-focus-fullscreen-btn'));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('mock-update-notification')).toHaveAttribute('data-focus-fullscreen', 'true');
+    });
+  });
+
+  it('T05-03 & T14-04: syncs live DailySummary and TaskManager AI context to global float button and returns from workbench to pages 3, 4, 9, 12', async () => {
+    render(<App />);
+    await screen.findByTestId('daily-summary-page');
+    await screen.findByTestId('sidebar-menu-dnd-root');
+
+    // DailySummary live context -> global AI float button
+    fireEvent.click(screen.getByTestId('emit-daily-ai-context'));
+    fireEvent.click(screen.getByTestId('global-ai-float-button'));
+    expect(await screen.findByTestId('ai-entry-active-date-drawer')).toHaveTextContent('2026-03-17');
+    expect(screen.getByTestId('ai-entry-summary-drawer')).toHaveTextContent('昨日复盘已写 12 字');
+
+    fireEvent.click(screen.getByTestId('ai-drawer-close-button'));
+    await waitFor(() => {
+      expect(document.querySelector('.ant-drawer-open')).toBeNull();
+    });
+
+    // TaskManager live context -> global AI float button
+    fireEvent.click(screen.getByTestId('sidebar-nav-2'));
+    await screen.findByTestId('task-manager-page');
+    fireEvent.click(screen.getByTestId('emit-task-manager-ai-context'));
+    fireEvent.click(screen.getByTestId('global-ai-float-button'));
+    expect(await screen.findByTestId('ai-entry-active-date-drawer')).toHaveTextContent('2026-04-20');
+    expect(screen.getByTestId('ai-entry-summary-drawer')).toHaveTextContent('当前视图：看板视图；未完成任务 3 项');
+
+    fireEvent.click(screen.getByTestId('ai-drawer-close-button'));
+    await waitFor(() => {
+      expect(document.querySelector('.ant-drawer-open')).toBeNull();
+    });
+
+    // Return from AI workbench to pages 3, 4, 9, 12
+    const pageCases: Array<{ navKey: string; expectedPageTestId: string }> = [
+      { navKey: '3', expectedPageTestId: 'focus-page' },
+      { navKey: '4', expectedPageTestId: 'statistics-page' },
+      { navKey: '9', expectedPageTestId: 'notes-page' },
+      { navKey: '12', expectedPageTestId: 'project-companion-page' },
+    ];
+
+    for (const { navKey, expectedPageTestId } of pageCases) {
+      fireEvent.click(screen.getByTestId(`sidebar-nav-${navKey}`));
+      await screen.findByTestId(expectedPageTestId);
+      fireEvent.click(screen.getByTestId('sidebar-nav-11'));
+      await screen.findByTestId('ai-page-workbench');
+      expect(screen.getByTestId('ai-entry-page-workbench')).toHaveTextContent(navKey);
+      fireEvent.click(screen.getByTestId('ai-return-source-workbench'));
+      expect(await screen.findByTestId(expectedPageTestId)).toBeInTheDocument();
+    }
+  });
+
+  it('T14-12: resumes 5s receipt auto-collapse timer when cancelling force-undo conflict modal in App', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let leaseCallback: ((state: any) => void) | undefined;
+    const undoBatchMock = vi.fn().mockResolvedValueOnce({
+      ok: false,
+      batchId: 'batch-cancel-app',
+      conflict: true,
+      errorCode: 'POST_BATCH_CONFLICT',
+    });
+
+    const existingApi = (window as { electronAPI?: Record<string, unknown> }).electronAPI ?? {};
+    (window as { electronAPI?: Record<string, unknown> }).electronAPI = {
+      ...existingApi,
+      externalAgentGetLeaseState: vi.fn(async () => ({
+        mode: 'active_write_lease',
+        leaseId: 'lease-cancel',
+        batchId: 'batch-cancel-app',
+        clientId: 'codex',
+        clientDisplayName: 'OpenAI Codex',
+        currentActionSummary: '更新任务',
+        startedAt: '2026-12-25T10:00:00.000Z',
+        lastHeartbeatAt: '2026-12-25T10:00:00.000Z',
+        expiresAt: '2026-12-25T10:05:00.000Z',
+        readCountActive: 0,
+        deferredFocusCount: 0,
+        deferredFocusItems: [],
+        dirtySourceIds: [],
+        lastError: null,
+      })),
+      externalAgentSubscribeLeaseState: vi.fn((cb: (state: any) => void) => {
+        leaseCallback = cb;
+        return () => undefined;
+      }),
+      externalAgentSubscribeHubUpdated: vi.fn(() => () => undefined),
+      externalAgentListAuditBatches: vi.fn(async () => [
+        {
+          batchId: 'batch-cancel-app',
+          clientId: 'codex',
+          scope: 'write_r2_trusted_snapshot',
+          status: 'committed',
+          startedAt: '2026-12-25T10:00:00.000Z',
+          committedAt: '2026-12-25T10:00:02.000Z',
+          summary: '更新任务',
+          hasFullSnapshot: true,
+          entries: [{ seq: 1 }],
+          affectedCollections: ['tasks'],
+          affectedPaths: [],
+          undoAvailable: true,
+        },
+      ]),
+      externalAgentUndoBatch: undoBatchMock,
+    };
+
+    try {
+      render(<App />);
+      await screen.findByTestId('spectator-mode-banner');
+
+      await act(async () => {
+        leaseCallback?.({
+          mode: 'idle',
+          leaseId: null,
+          batchId: null,
+          clientId: null,
+          clientDisplayName: null,
+          currentActionSummary: null,
+          startedAt: null,
+          lastHeartbeatAt: null,
+          expiresAt: null,
+          readCountActive: 0,
+          deferredFocusCount: 0,
+          deferredFocusItems: [],
+          dirtySourceIds: [],
+          lastError: null,
+        });
+      });
+
+      fireEvent.click(await screen.findByTestId('spectator-banner-undo-receipt'));
+      await screen.findByTestId('spectator-banner-force-undo-modal');
+
+      fireEvent.click(screen.getByRole('button', { name: '取消' }));
+      expect(screen.queryByTestId('spectator-banner-force-undo-modal')).toBeNull();
+      expect(screen.getByTestId('spectator-mode-banner')).toBeInTheDocument();
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(4000);
+      });
+      expect(screen.getByTestId('spectator-mode-banner')).toBeInTheDocument();
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1500);
+      });
+      expect(screen.queryByTestId('spectator-mode-banner')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

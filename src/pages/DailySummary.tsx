@@ -10,19 +10,31 @@ import { upsertJournalEntry } from '../commands/journals';
 import { incrementHabitRecord, upsertHabitRecord } from '../commands/habits';
 import { setTaskCompleted } from '../commands/tasks';
 import type { DBData, DailyJournal, Habit, Task, FocusLog, SleepRecord, DietRecord, DailyWater } from '../types';
-import { isProjectTask } from '../services/projectRules';
+import { isProjectTask, getProjectStatus } from '../services/projectRules';
+import { getDailyProjectCollections } from '../services/projectCollections';
+import { resolveTaskProgressMetrics } from '../services/taskProgressMetrics';
 import { resolveRecurringOccurrenceTask, resolveTasksForDate } from '../services/recurringTasks';
 import { authorizeLocalMarkdownMedia } from '../services/mediaAuthorization';
+import {
+  dedupeSleepRecordsByDate,
+  isNapOnlySleepRecord,
+  resolveNetSleepDurationMinutes,
+  resolveTotalNapDurationMinutes,
+} from '../services/wellnessTrends';
+import { QUALITY_OPTIONS } from '../components/Sleep/constants';
 import { isRegularTaskVisibleOnDate } from '../utils/taskDateVisibility';
 import { getGreetingMessage } from '../utils/timeUtils';
-import { isActiveFocusLog } from '../utils/syncFilters';
+import { findActiveHabitRecord, isActiveFocusLog, isActiveHabit, isActiveSyncEntity } from '../utils/syncFilters';
+import { isHabitDueOnDate } from '../utils/habitSchedule';
 import { useDailyQuote } from '../hooks/useAphorism';
+import { useLogicalToday } from '../hooks/useLogicalToday';
 import { useTransientScrollbar } from '../hooks/useTransientScrollbar';
 import { useTheme } from '../context/ThemeContext';
 import { runExportWithDefaultPath } from '../utils/defaultExportPathFlow';
 import { buildExportHtml2CanvasOptions, captureElementToPngDataUrl, ExportTooLargeError } from '../utils/exportCapture';
 import { waitForExportContainerReady } from '../utils/exportRender';
-import { buildDailySummaryExportData } from '../utils/dailySummaryExport';
+import { buildDailySummaryExportData, getTomorrowPlanTasks } from '../utils/dailySummaryExport';
+import { buildDailySummaryAIContextSummary } from '../shared/ai/entryContextSummary';
 import { DEFAULT_DAILY_SUMMARY_SECTIONS, mergeSettings } from '../shared/settings';
 import HomeDailySummaryPage from './home/HomeDailySummaryPage';
 import { formatLogicalDate, resolveLogicalDate, toLogicalDayMinutes } from '../utils/logicalDate';
@@ -120,6 +132,7 @@ interface DailySummaryProps {
     onOpenAIAssistant?: (request: AIAssistantLaunchRequest) => void;
     restoreState?: AIAssistantDailySummarySourceState | null;
     onRestoreStateApplied?: () => void;
+    onAIContextStateChange?: (ctx: { date: string; summary: string } | null) => void;
 }
 
 const normalizeDailySummarySnapshot = (snapshot: DBData): DBData => ({
@@ -238,18 +251,21 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   onOpenAIAssistant,
   restoreState,
   onRestoreStateApplied,
+  onAIContextStateChange,
 }) => {
   const { currentTheme } = useTheme();
   const { message, modal } = App.useApp();
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState<DBData | null>(null);
-  const [clockTick, setClockTick] = useState(() => Date.now());
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const allowManualFocusEntry = data?.settings?.focus?.allowManualEntry ?? true;
   const dayStartHour = data?.settings?.schedule?.dayStartHour ?? 0;
   const initialRestoreDate = restoreState?.activeDate;
   const [templateInitialContent, setTemplateInitialContent] = useState('');
   const templateDiscardConfirmRef = useRef<ReturnType<typeof modal.confirm> | null>(null);
-  const [, setExternalLeaseBlocked] = useState(() => isExternalAgentWriteBlocked());
+  const [externalLeaseBlocked, setExternalLeaseBlocked] = useState(() => isExternalAgentWriteBlocked());
+  const onAIContextStateChangeRef = useRef(onAIContextStateChange);
+  onAIContextStateChangeRef.current = onAIContextStateChange;
   
   type ViewMode = 'today' | 'yesterday' | 'past';
   const [viewMode, setViewMode] = useState<ViewMode>(() => resolveDailySummaryViewMode(initialRestoreDate, dayStartHour));
@@ -264,7 +280,6 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   const inFlightJournalSavesRef = useRef<Map<string, DailyJournal>>(new Map());
   const journalSaveQueueRef = useRef<Map<string, Promise<unknown>>>(new Map());
   const flushJournalSaveRef = useRef<() => Promise<void>>(async () => undefined);
-  const dayRolloverFlushingRef = useRef(false);
   const mountedRef = useRef(true);
   const fetchRequestIdRef = useRef(0);
   const isProcessingRef = useRef(false);
@@ -308,6 +323,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
       clearConfirmRef.current = null;
       templateDiscardConfirmRef.current?.destroy();
       templateDiscardConfirmRef.current = null;
+      onAIContextStateChangeRef.current?.(null);
     };
   }, []);
 
@@ -317,14 +333,18 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     });
   }, []);
 
-  const logicalToday = useMemo(
-    () => formatLogicalDate(clockTick, dayStartHour),
-    [clockTick, dayStartHour],
-  );
+  const logicalToday = useLogicalToday(dayStartHour, {
+    onBeforeDateChange: () => {
+      // NOTES-10: 跨逻辑日（含 dayStartHour 切换及休眠唤醒）前先冲洗待保存的日记草稿，再推进逻辑日期。
+      if (pendingJournalSaveRef.current.size > 0 || journalSaveQueueRef.current.size > 0) {
+        void flushJournalSaveRef.current().catch(() => undefined);
+      }
+    },
+  });
   const quote = useDailyQuote(logicalToday);
   const logicalYesterday = useMemo(
-    () => resolveLogicalDate(clockTick, dayStartHour).subtract(1, 'day').format('YYYY-MM-DD'),
-    [clockTick, dayStartHour],
+    () => dayjs(logicalToday).subtract(1, 'day').format('YYYY-MM-DD'),
+    [logicalToday],
   );
 
   const currentDate = useMemo(() => {
@@ -340,43 +360,21 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   }, [logicalToday, logicalYesterday, pastDate, viewMode]);
 
   useEffect(() => {
-    const checkMinuteOrLogicalDayTick = () => {
-      const nowMs = Date.now();
-      const crossedDay = formatLogicalDate(nowMs, dayStartHour) !== logicalToday;
-      const crossedMinute = Math.floor(nowMs / 60_000) !== Math.floor(clockTick / 60_000);
-      if (crossedDay) {
-        // NOTES-10: 跨逻辑日（含 dayStartHour 切换）前先冲洗待保存的日记草稿，再推进逻辑日期。
-        if (pendingJournalSaveRef.current.size > 0 || journalSaveQueueRef.current.size > 0) {
-          if (dayRolloverFlushingRef.current) return;
-          dayRolloverFlushingRef.current = true;
-          void flushJournalSaveRef.current()
-            .catch(() => undefined)
-            .finally(() => {
-              dayRolloverFlushingRef.current = false;
-              if (mountedRef.current) {
-                setClockTick(Math.max(nowMs, Date.now()));
-              }
-            });
-          return;
-        }
-        setClockTick(nowMs);
-        return;
-      }
-      if (crossedMinute) {
-        setClockTick(nowMs);
-      }
+    setNowMs(Date.now());
+  }, [logicalToday]);
+
+  useEffect(() => {
+    const refreshNow = () => {
+      if (document.visibilityState === 'hidden') return;
+      setNowMs(Date.now());
     };
-
-    const intervalId = window.setInterval(checkMinuteOrLogicalDayTick, 60_000);
-    window.addEventListener('focus', checkMinuteOrLogicalDayTick);
-    document.addEventListener('visibilitychange', checkMinuteOrLogicalDayTick);
-
+    window.addEventListener('focus', refreshNow);
+    document.addEventListener('visibilitychange', refreshNow);
     return () => {
-      window.clearInterval(intervalId);
-      window.removeEventListener('focus', checkMinuteOrLogicalDayTick);
-      document.removeEventListener('visibilitychange', checkMinuteOrLogicalDayTick);
+      window.removeEventListener('focus', refreshNow);
+      document.removeEventListener('visibilitychange', refreshNow);
     };
-  }, [clockTick, dayStartHour, logicalToday]);
+  }, []);
 
   useEffect(() => {
     const element = pageRef.current;
@@ -484,6 +482,13 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   };
 
   const handleClearContent = () => {
+      if (isExternalAgentWriteBlocked()) {
+        message.warning({
+          key: 'external-agent-write-blocked',
+          content: getExternalAgentWriteBlockedMessage(),
+        });
+        return;
+      }
       if (clearConfirmRef.current) return;
       const currentContent = dataRef.current?.journals[currentDate]?.lifeLog ?? '';
       if (!currentContent.trim()) {
@@ -1290,8 +1295,8 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   }, [data, currentDate]);
 
   const logicalTomorrowDate = useMemo(
-    () => dayjs(currentDate).add(1, 'day').format('YYYY-MM-DD'),
-    [currentDate],
+    () => dayjs(logicalToday).add(1, 'day').format('YYYY-MM-DD'),
+    [logicalToday],
   );
 
   const DailySummaryExportComponent = dailySummaryExportComponentRef.current;
@@ -1306,6 +1311,113 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   const totalFocusTime = useMemo(() => {
     return todayFocusLogs.reduce((acc, cur) => acc + cur.duration, 0);
   }, [todayFocusLogs]);
+
+  const aiContextSummary = useMemo(() => {
+    if (!data) return null;
+
+    const dedupedSleep = dedupeSleepRecordsByDate(
+      (data.sleepRecords ?? []).filter(isActiveSyncEntity),
+    );
+    const sleepRecord = dedupedSleep.find((item) => item.date === currentDate);
+    const sleepSummary = sleepRecord
+      ? isNapOnlySleepRecord(sleepRecord)
+        ? {
+            highlights: [
+              `午睡 ${(sleepRecord.naps ?? []).length} 次（${resolveTotalNapDurationMinutes(sleepRecord)} 分钟）`,
+            ],
+          }
+        : {
+            bedTime: sleepRecord.bedTime,
+            wakeTime: sleepRecord.wakeTime,
+            durationMinutes: resolveNetSleepDurationMinutes(sleepRecord),
+            qualityLabel: QUALITY_OPTIONS.find((q) => q.value === sleepRecord.quality)?.label ?? null,
+          }
+      : null;
+
+    const todayMeals = (data.dietRecords ?? [])
+      .filter((record) => record.date === currentDate && isActiveSyncEntity(record));
+    const dietSummary = todayMeals.length > 0
+      ? {
+          mealCount: todayMeals.length,
+          highlights: todayMeals.slice(0, 5).map((meal) => meal.name).filter(Boolean),
+        }
+      : null;
+
+    const waterRecord = (data.waterRecords ?? [])
+      .find((record) => record.date === currentDate && isActiveSyncEntity(record));
+    const waterSummary = waterRecord
+      ? {
+          totalAmount: waterRecord.amount,
+          goalAmount: waterRecord.goal,
+          intakeCount: waterRecord.intakes?.length ?? 0,
+        }
+      : null;
+
+    const focusSummary = todayFocusLogs.length > 0
+      ? {
+          totalMinutes: totalFocusTime,
+          sessionCount: todayFocusLogs.length,
+          highlights: Array.from(
+            new Set(todayFocusLogs.map((item) => item.tag?.trim()).filter((tag): tag is string => Boolean(tag))),
+          ).slice(0, 5),
+        }
+      : null;
+
+    const activeHabitRecords = (data.habitRecords ?? []).filter((record) => !record.deletedAt);
+    const dueHabits = (data.habits ?? [])
+      .filter(isActiveHabit)
+      .filter((habit) => isHabitDueOnDate(habit, currentDate, dayStartHour));
+    const completedHabits = dueHabits.filter((habit) => findActiveHabitRecord(activeHabitRecords, habit.id, currentDate)?.completed);
+    const pendingHabitTitles = dueHabits
+      .filter((habit) => !findActiveHabitRecord(activeHabitRecords, habit.id, currentDate)?.completed)
+      .map((habit) => habit.title);
+    const habitSummary = dueHabits.length > 0
+      ? {
+          completedCount: completedHabits.length,
+          dueCount: dueHabits.length,
+          pendingTitles: pendingHabitTitles.slice(0, 5),
+        }
+      : null;
+
+    const dailyProjects = getDailyProjectCollections(data.tasks, currentDate, dayStartHour)
+      .filter((task) => resolveTaskProgressMetrics(task, currentDate, dayStartHour) !== null);
+    const completedProjectCount = dailyProjects.filter(
+      (task) => getProjectStatus(task, currentDate, dayStartHour) === 'completed',
+    ).length;
+    const projectProgressSummary = dailyProjects.length > 0
+      ? {
+          activeCount: Math.max(0, dailyProjects.length - completedProjectCount),
+          completedCount: completedProjectCount,
+          highlights: dailyProjects.slice(0, 5).map((task) => task.title),
+        }
+      : null;
+
+    return buildDailySummaryAIContextSummary({
+      currentDate,
+      todayTaskTotal: displayRegularTasks.length,
+      todayTaskCompleted: displayRegularTasks.filter((task) => task.status === 'completed').length,
+      tomorrowTaskCount: getTomorrowPlanTasks(data, logicalToday).length,
+      sleepSummary,
+      dietSummary,
+      waterSummary,
+      focusSummary,
+      habitSummary,
+      projectProgressSummary,
+      lifeLogText: data.journals[currentDate]?.lifeLog ?? '',
+    });
+  }, [currentDate, data, dayStartHour, displayRegularTasks, logicalToday, todayFocusLogs, totalFocusTime]);
+
+  useEffect(() => {
+    if (!onAIContextStateChange) return;
+    if (loading || !data || aiContextSummary === null) {
+      onAIContextStateChange(null);
+      return;
+    }
+    onAIContextStateChange({
+      date: currentDate,
+      summary: aiContextSummary,
+    });
+  }, [aiContextSummary, currentDate, data, loading, onAIContextStateChange]);
 
   const dailySummaryExportData = useMemo(
     () => (
@@ -1348,7 +1460,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     formattedCompanionName || data.settings?.general.username,
     greetingSettings,
     {
-      now: new Date(clockTick),
+      now: new Date(nowMs),
       plannedCount: displayRegularTasks.length,
       focusMinutes: totalFocusTime,
     },
@@ -1374,13 +1486,14 @@ const DailySummary: React.FC<DailySummaryProps> = ({
       <HomeDailySummaryPage
           data={data}
           currentDate={currentDate}
-          nowMs={clockTick}
+          nowMs={nowMs}
           viewMode={viewMode}
           pastDate={pastDate}
           greetingTitle={heroGreetingTitle}
           quote={quote}
           sectionVisibility={sectionVisibility}
           allowManualFocusEntry={allowManualFocusEntry}
+          journalReadOnly={externalLeaseBlocked}
           onSelectToday={() => {
             pendingAlignRestoreDateRef.current = null;
             restoreViewAlignedRef.current = true;
@@ -1432,6 +1545,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
         {isManualModalVisible ? (
           <SupplementaryFocusModal
             visible={isManualModalVisible}
+            defaultDate={currentDate}
             onCancel={() => setIsManualModalVisible(false)}
             onSuccess={() => {
                 setIsManualModalVisible(false);

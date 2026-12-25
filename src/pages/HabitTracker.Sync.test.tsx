@@ -320,20 +320,25 @@ describe('HabitTracker 跨界面同步与核心逻辑修复', () => {
     });
     expect(focusBtn).not.toBeDisabled();
 
-    // 监听 dbSubscribeUpdated 更新 habitRecords 后界面立即反映已完成
+    // T07-12: 仅保留 DB_UPDATED_EVENT 监听，不重复挂载 dbSubscribeUpdated
+    expect((window as any).electronAPI.dbSubscribeUpdated).not.toHaveBeenCalled();
+
+    // 监听 DB_UPDATED_EVENT 更新 habitRecords 后界面立即反映已完成
     act(() => {
-      dbSubscriber?.({
-        key: 'habitRecords',
-        value: [
-          {
-            id: 'rec-logical',
-            habitId: 'h-focus',
-            date: '2026-12-16',
-            value: 25,
-            completed: true,
-          },
-        ],
-      });
+      window.dispatchEvent(new CustomEvent('lifemanager:db-updated', {
+        detail: {
+          key: 'habitRecords',
+          value: [
+            {
+              id: 'rec-logical',
+              habitId: 'h-focus',
+              date: '2026-12-16',
+              value: 25,
+              completed: true,
+            },
+          ],
+        },
+      }));
     });
     expect(screen.getByRole('button', { name: /取消深度阅读打卡/ })).toBeInTheDocument();
   });

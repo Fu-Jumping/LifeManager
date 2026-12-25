@@ -526,4 +526,71 @@ describe('CountdownTimer paper scene', () => {
     expect(focusCard).toHaveTextContent('2026 年 10 月 1 日');
     expect(screen.getByTestId('countdown-feature-days')).toHaveTextContent('26');
   });
+
+  it('T07-13: computes with live dayjs immediately on first frame when active flips back to true', () => {
+    vi.setSystemTime(new Date(2026, 7, 4, 10, 0, 0));
+    const timedItem: Countdown = {
+      id: 'timed-live',
+      title: '精准秒表节点',
+      targetDate: '2026-08-04 10:01:00',
+      category: 'Work',
+      createdAt: '2026-08-04 09:59:00',
+    };
+
+    const { rerender } = render(
+      <AntdApp>
+        <CountdownTimerScene
+          countdowns={[timedItem]}
+          filteredCountdowns={[timedItem]}
+          settings={null}
+          selectedCategory={ALL_COUNTDOWN_CATEGORY}
+          onCategoryChange={vi.fn()}
+          onAdd={vi.fn()}
+          onEdit={vi.fn()}
+          onDelete={vi.fn()}
+          active
+        />
+      </AntdApp>,
+    );
+
+    expect(screen.getByTestId('countdown-feature-days')).toHaveTextContent('1');
+
+    // 切走失活并推进时钟 45 秒（仅剩 15 秒）
+    rerender(
+      <AntdApp>
+        <CountdownTimerScene
+          countdowns={[timedItem]}
+          filteredCountdowns={[timedItem]}
+          settings={null}
+          selectedCategory={ALL_COUNTDOWN_CATEGORY}
+          onCategoryChange={vi.fn()}
+          onAdd={vi.fn()}
+          onEdit={vi.fn()}
+          onDelete={vi.fn()}
+          active={false}
+        />
+      </AntdApp>,
+    );
+
+    vi.setSystemTime(new Date(2026, 7, 4, 10, 0, 45));
+
+    // 切回 active=true 的首帧即刻显示 15 秒，不闪现离开前的 1 分钟
+    rerender(
+      <AntdApp>
+        <CountdownTimerScene
+          countdowns={[timedItem]}
+          filteredCountdowns={[timedItem]}
+          settings={null}
+          selectedCategory={ALL_COUNTDOWN_CATEGORY}
+          onCategoryChange={vi.fn()}
+          onAdd={vi.fn()}
+          onEdit={vi.fn()}
+          onDelete={vi.fn()}
+          active
+        />
+      </AntdApp>,
+    );
+
+    expect(screen.getByTestId('countdown-feature-days')).toHaveTextContent('15');
+  });
 });

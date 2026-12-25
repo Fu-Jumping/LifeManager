@@ -225,11 +225,12 @@ export const PaperModal: React.FC<PaperModalProps> = ({
   const [isHeightTransitionReady, setIsHeightTransitionReady] = useState(false);
 
   const resolvedWidth = width ?? SIZE_WIDTH[size];
-  const stackClass = stackLevel === 2 ? 'paper-modal--stack-top' : 'paper-modal--stack-base';
-  const baseZIndex = zIndex ?? (stackLevel === 2 ? 1020 : 1000);
+  const effectiveStackLevel: 1 | 2 = stackLevel === 2 || parentZIndex != null ? 2 : 1;
+  const stackClass = effectiveStackLevel === 2 ? 'paper-modal--stack-top' : 'paper-modal--stack-base';
+  const baseZIndex = zIndex ?? (effectiveStackLevel === 2 ? 1020 : 1000);
   const resolvedZIndex = parentZIndex != null
     ? Math.max(baseZIndex, parentZIndex + 100)
-    : (zIndex ?? (stackLevel === 2 ? 1020 : undefined));
+    : (zIndex ?? (effectiveStackLevel === 2 ? 1020 : undefined));
   const providedZIndex = resolvedZIndex ?? 1000;
 
   const clearCloseMotionFrame = useCallback(() => {
@@ -470,15 +471,11 @@ export const PaperModal: React.FC<PaperModalProps> = ({
       return undefined;
     }
 
-    const scheduleMeasure = () => {
-      clearMeasureFrame();
-      measureFrameRef.current = window.requestAnimationFrame(() => {
-        measureFrameRef.current = null;
-        measureShellHeight();
-      });
-    };
-
-    const observer = new ResizeObserver(scheduleMeasure);
+    let needsReobserve = false;
+    const observer = new ResizeObserver(() => {
+      if (isClosingRef.current) return;
+      scheduleMeasure();
+    });
     const observedElements = new WeakSet<Element>();
     const observeElement = (element: Element | null | undefined) => {
       if (!element || observedElements.has(element)) return;
@@ -494,14 +491,27 @@ export const PaperModal: React.FC<PaperModalProps> = ({
         }
       });
     };
+    const scheduleMeasure = () => {
+      if (isClosingRef.current || measureFrameRef.current != null) return;
+      measureFrameRef.current = window.requestAnimationFrame(() => {
+        measureFrameRef.current = null;
+        if (isClosingRef.current) return;
+        if (needsReobserve) {
+          needsReobserve = false;
+          observeBodyContents();
+        }
+        measureShellHeight();
+      });
+    };
     const mutationObserver = new MutationObserver(() => {
-      observeBodyContents();
+      if (isClosingRef.current) return;
+      needsReobserve = true;
       scheduleMeasure();
     });
 
     observeBodyContents();
     if (bodyRef.current) {
-      mutationObserver.observe(bodyRef.current, { childList: true });
+      mutationObserver.observe(bodyRef.current, { childList: true, subtree: true });
     }
     window.addEventListener('resize', scheduleMeasure);
     clearHeightTransitionReadyTimer();

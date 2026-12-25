@@ -26,6 +26,7 @@ export interface FocusTimerParamFieldsProps {
   pomodoroMinutes: number;
   pomodoroRounds: number;
   pomodoroBreakMinutes: number;
+  pomodoroEnabled?: boolean;
   setCustomMinutes: (minutes: number) => void;
   /** 未开始时可调整番茄钟参数（写真实设置源）；未提供时该项只读展示 */
   onPomodoroMinutesChange?: (minutes: number) => void;
@@ -43,6 +44,7 @@ export const FocusTimerParamFields: React.FC<FocusTimerParamFieldsProps> = ({
   pomodoroMinutes,
   pomodoroRounds,
   pomodoroBreakMinutes,
+  pomodoroEnabled = true,
   setCustomMinutes,
   onPomodoroMinutesChange,
   onPomodoroRoundsChange,
@@ -62,8 +64,8 @@ export const FocusTimerParamFields: React.FC<FocusTimerParamFieldsProps> = ({
 
       <div className="focus-param" data-focus-param="pomodoro" data-testid="focus-param-pomodoro" hidden={state.mode !== 'pomodoro'}>
         <div className="focus-field">
-          <span className="focus-field__label">单轮时长</span>
-          <div className="focus-chip-row" role="group" aria-label="单轮专注时长">
+          <span className="focus-field__label">{pomodoroEnabled ? '单轮时长' : '专注时长'}</span>
+          <div className="focus-chip-row" role="group" aria-label={pomodoroEnabled ? '单轮专注时长' : '专注时长'}>
             {POMODORO_PRESETS.map((preset) => (
               <button
                 key={preset}
@@ -115,60 +117,62 @@ export const FocusTimerParamFields: React.FC<FocusTimerParamFieldsProps> = ({
             </button>
           </div>
         </div>
-        <div className="focus-two-col">
-          <div className="focus-field">
-            <span className="focus-field__label">轮数</span>
-            <div className="focus-stepper">
-              <button
-                type="button"
-                className="focus-step-btn"
-                data-rounds-step="-1"
-                aria-label="减少一轮"
-                disabled={locked || pomodoroRounds <= POMODORO_ROUNDS_MIN}
-                onClick={() => onPomodoroRoundsChange?.(Math.max(POMODORO_ROUNDS_MIN, pomodoroRounds - 1))}
-              >
-                <FigmaIcon name="minus" size={11} className="i" aria-hidden={true} />
-              </button>
-              <output id="focus-rounds-val" aria-live="polite">{pomodoroRounds}</output>
-              <button
-                type="button"
-                className="focus-step-btn"
-                data-rounds-step="1"
-                aria-label="增加一轮"
-                disabled={locked || pomodoroRounds >= POMODORO_ROUNDS_MAX}
-                onClick={() => onPomodoroRoundsChange?.(Math.min(POMODORO_ROUNDS_MAX, pomodoroRounds + 1))}
-              >
-                <FigmaIcon name="plus" size={11} className="i" aria-hidden={true} />
-              </button>
+        {pomodoroEnabled ? (
+          <div className="focus-two-col">
+            <div className="focus-field">
+              <span className="focus-field__label">轮数</span>
+              <div className="focus-stepper">
+                <button
+                  type="button"
+                  className="focus-step-btn"
+                  data-rounds-step="-1"
+                  aria-label="减少一轮"
+                  disabled={locked || pomodoroRounds <= POMODORO_ROUNDS_MIN}
+                  onClick={() => onPomodoroRoundsChange?.(Math.max(POMODORO_ROUNDS_MIN, pomodoroRounds - 1))}
+                >
+                  <FigmaIcon name="minus" size={11} className="i" aria-hidden={true} />
+                </button>
+                <output id="focus-rounds-val" aria-live="polite">{pomodoroRounds}</output>
+                <button
+                  type="button"
+                  className="focus-step-btn"
+                  data-rounds-step="1"
+                  aria-label="增加一轮"
+                  disabled={locked || pomodoroRounds >= POMODORO_ROUNDS_MAX}
+                  onClick={() => onPomodoroRoundsChange?.(Math.min(POMODORO_ROUNDS_MAX, pomodoroRounds + 1))}
+                >
+                  <FigmaIcon name="plus" size={11} className="i" aria-hidden={true} />
+                </button>
+              </div>
+            </div>
+            <div className="focus-field">
+              <span className="focus-field__label">休息</span>
+              <div className="focus-stepper">
+                <button
+                  type="button"
+                  className="focus-step-btn"
+                  data-break-step="-1"
+                  aria-label="减少一分钟休息"
+                  disabled={locked || pomodoroBreakMinutes <= POMODORO_BREAK_MIN}
+                  onClick={() => onPomodoroBreakChange?.(Math.max(POMODORO_BREAK_MIN, pomodoroBreakMinutes - 1))}
+                >
+                  <FigmaIcon name="minus" size={11} className="i" aria-hidden={true} />
+                </button>
+                <output id="focus-break-val" aria-live="polite">{pomodoroBreakMinutes}m</output>
+                <button
+                  type="button"
+                  className="focus-step-btn"
+                  data-break-step="1"
+                  aria-label="增加一分钟休息"
+                  disabled={locked || pomodoroBreakMinutes >= POMODORO_BREAK_MAX}
+                  onClick={() => onPomodoroBreakChange?.(Math.min(POMODORO_BREAK_MAX, pomodoroBreakMinutes + 1))}
+                >
+                  <FigmaIcon name="plus" size={11} className="i" aria-hidden={true} />
+                </button>
+              </div>
             </div>
           </div>
-          <div className="focus-field">
-            <span className="focus-field__label">休息</span>
-            <div className="focus-stepper">
-              <button
-                type="button"
-                className="focus-step-btn"
-                data-break-step="-1"
-                aria-label="减少一分钟休息"
-                disabled={locked || pomodoroBreakMinutes <= POMODORO_BREAK_MIN}
-                onClick={() => onPomodoroBreakChange?.(Math.max(POMODORO_BREAK_MIN, pomodoroBreakMinutes - 1))}
-              >
-                <FigmaIcon name="minus" size={11} className="i" aria-hidden={true} />
-              </button>
-              <output id="focus-break-val" aria-live="polite">{pomodoroBreakMinutes}m</output>
-              <button
-                type="button"
-                className="focus-step-btn"
-                data-break-step="1"
-                aria-label="增加一分钟休息"
-                disabled={locked || pomodoroBreakMinutes >= POMODORO_BREAK_MAX}
-                onClick={() => onPomodoroBreakChange?.(Math.min(POMODORO_BREAK_MAX, pomodoroBreakMinutes + 1))}
-              >
-                <FigmaIcon name="plus" size={11} className="i" aria-hidden={true} />
-              </button>
-            </div>
-          </div>
-        </div>
+        ) : null}
       </div>
 
       <div className="focus-param" data-focus-param="custom" data-testid="focus-custom-duration" hidden={state.mode !== 'custom'}>

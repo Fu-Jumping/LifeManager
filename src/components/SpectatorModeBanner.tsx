@@ -17,6 +17,9 @@ import { DSButton, DSTag, FigmaIcon } from './design-system';
 import { PaperModal } from './paper';
 import './SpectatorModeBanner.css';
 
+export const EXTERNAL_AGENT_BATCH_UNDONE_EVENT = 'lifemanager:external-agent-batch-undone';
+const RECEIPT_AUTO_COLLAPSE_MS = 5_000;
+
 export interface SpectatorModeBannerProps {
   leaseState?: ExternalAgentLeaseState;
   mutatedCount?: number;
@@ -30,6 +33,7 @@ export interface SpectatorModeBannerProps {
     options?: { force?: boolean },
   ) => void | Promise<void | ExternalAgentBatchOperationResult>;
   onDismissRecentReceipt?: () => void;
+  onCancelForceUndo?: () => void;
   onFlushDeferredFocus?: () => void | Promise<void>;
   className?: string;
 }
@@ -87,6 +91,7 @@ export const SpectatorModeBanner: React.FC<SpectatorModeBannerProps> = ({
   onApproveDeferred,
   onUndoRecentReceipt,
   onDismissRecentReceipt,
+  onCancelForceUndo,
   onFlushDeferredFocus,
   className,
 }) => {
@@ -97,15 +102,58 @@ export const SpectatorModeBanner: React.FC<SpectatorModeBannerProps> = ({
     'abort' | 'approve' | 'defer' | 'undo-receipt' | 'flush-focus' | null
   >(null);
   const [pendingForceUndoBatchId, setPendingForceUndoBatchId] = useState<string | null>(null);
+  const [dismissedReceiptBatchId, setDismissedReceiptBatchId] = useState<string | null>(null);
   const busyActionRef = useRef<
     'abort' | 'approve' | 'defer' | 'undo-receipt' | 'flush-focus' | null
   >(null);
+  const cancelConflictTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const onDismissRecentReceiptRef = useRef(onDismissRecentReceipt);
+  onDismissRecentReceiptRef.current = onDismissRecentReceipt;
+  const recentReceiptBatchIdRef = useRef<string | null>(recentReceipt?.batchId ?? null);
+  recentReceiptBatchIdRef.current = recentReceipt?.batchId ?? null;
+
+  const clearCancelConflictTimer = () => {
+    if (cancelConflictTimerRef.current !== null) {
+      clearTimeout(cancelConflictTimerRef.current);
+      cancelConflictTimerRef.current = null;
+    }
+  };
 
   useEffect(() => {
+    clearCancelConflictTimer();
+    setDismissedReceiptBatchId(null);
     if (!recentReceipt?.batchId) {
       setPendingForceUndoBatchId(null);
     }
   }, [recentReceipt?.batchId]);
+
+  useEffect(() => () => {
+    clearCancelConflictTimer();
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return undefined;
+    }
+    const handleBatchUndone = (event: Event) => {
+      const batchId = (event as CustomEvent<{ batchId?: string } | undefined>).detail?.batchId;
+      const currentReceiptBatchId = recentReceiptBatchIdRef.current;
+      if (!currentReceiptBatchId) {
+        return;
+      }
+      if (batchId && batchId !== currentReceiptBatchId) {
+        return;
+      }
+      clearCancelConflictTimer();
+      setPendingForceUndoBatchId(null);
+      setDismissedReceiptBatchId(currentReceiptBatchId);
+      onDismissRecentReceiptRef.current?.();
+    };
+    window.addEventListener(EXTERNAL_AGENT_BATCH_UNDONE_EVENT, handleBatchUndone as EventListener);
+    return () => {
+      window.removeEventListener(EXTERNAL_AGENT_BATCH_UNDONE_EVENT, handleBatchUndone as EventListener);
+    };
+  }, []);
 
   useEffect(() => {
     if (controlledLeaseState !== undefined) {
@@ -117,6 +165,11 @@ export const SpectatorModeBanner: React.FC<SpectatorModeBannerProps> = ({
     });
   }, [controlledLeaseState]);
 
+  const effectiveRecentReceipt =
+    recentReceipt && dismissedReceiptBatchId !== recentReceipt.batchId
+      ? recentReceipt
+      : null;
+
   const activeState = controlledLeaseState ?? mirrorState;
   const numericDeferredFocusCount =
     typeof activeState.deferredFocusCount === 'number' && Number.isFinite(activeState.deferredFocusCount)
@@ -127,11 +180,13 @@ export const SpectatorModeBanner: React.FC<SpectatorModeBannerProps> = ({
     : 0;
   const deferredFocusCount = Math.max(numericDeferredFocusCount, itemDeferredFocusCount);
   const isFlushingFocus = busyAction === 'flush-focus';
+  const isAnyBusy = busyAction !== null;
 
   const handleFlushDeferredFocus = async () => {
-    if (busyActionRef.current === 'flush-focus') {
+    if (busyActionRef.current !== null) {
       return;
     }
+    clearCancelConflictTimer();
     busyActionRef.current = 'flush-focus';
     setBusyAction('flush-focus');
     try {
@@ -178,11 +233,11 @@ export const SpectatorModeBanner: React.FC<SpectatorModeBannerProps> = ({
   };
 
   if (activeState.mode === 'idle') {
-    if (!recentReceipt && deferredFocusCount === 0) {
+    if (!effectiveRecentReceipt && deferredFocusCount === 0) {
       return null;
     }
 
-    if (!recentReceipt) {
+    if (!effectiveRecentReceipt) {
       const pendingSummary = `有 ${deferredFocusCount} 条专注完成记录暂存在本地，尚未入库`;
       return (
         <div className="spectator-mode-banner-anchor">
@@ -228,7 +283,7 @@ export const SpectatorModeBanner: React.FC<SpectatorModeBannerProps> = ({
                 mode="primary"
                 icon="check-circle"
                 loading={isFlushingFocus}
-                disabled={isFlushingFocus}
+                disabled={isAnyBusy}
                 onClick={() => void handleFlushDeferredFocus()}
                 data-testid="spectator-banner-flush-focus"
               >
@@ -241,20 +296,39 @@ export const SpectatorModeBanner: React.FC<SpectatorModeBannerProps> = ({
     }
 
     const receiptClientLabel = resolveClientLabelFromIdentity(
-      recentReceipt.clientId,
-      recentReceipt.clientDisplayName,
+      effectiveRecentReceipt.clientId,
+      effectiveRecentReceipt.clientDisplayName,
     );
-    const receiptSummary = recentReceipt.actionSummary?.trim() || '已完成协同写入';
+    const receiptSummary = effectiveRecentReceipt.actionSummary?.trim() || '已完成协同写入';
     const receiptCount =
-      typeof recentReceipt.mutatedCount === 'number' && Number.isFinite(recentReceipt.mutatedCount)
-        ? Math.max(0, Math.floor(recentReceipt.mutatedCount))
+      typeof effectiveRecentReceipt.mutatedCount === 'number' && Number.isFinite(effectiveRecentReceipt.mutatedCount)
+        ? Math.max(0, Math.floor(effectiveRecentReceipt.mutatedCount))
         : 0;
     const isUndoingReceipt = busyAction === 'undo-receipt';
 
-    const executeUndoReceipt = async (batchId: string, force = false) => {
-      if (busyActionRef.current === 'undo-receipt' || !batchId) {
+    const handleCancelForceUndoModal = () => {
+      if (isUndoingReceipt) {
         return;
       }
+      setPendingForceUndoBatchId(null);
+      onCancelForceUndo?.();
+      clearCancelConflictTimer();
+      const targetBatchId = effectiveRecentReceipt.batchId;
+      cancelConflictTimerRef.current = setTimeout(() => {
+        cancelConflictTimerRef.current = null;
+        if (onDismissRecentReceiptRef.current) {
+          onDismissRecentReceiptRef.current();
+        } else {
+          setDismissedReceiptBatchId(targetBatchId);
+        }
+      }, RECEIPT_AUTO_COLLAPSE_MS);
+    };
+
+    const executeUndoReceipt = async (batchId: string, force = false) => {
+      if (busyActionRef.current !== null || !batchId) {
+        return;
+      }
+      clearCancelConflictTimer();
       busyActionRef.current = 'undo-receipt';
       setBusyAction('undo-receipt');
       try {
@@ -308,7 +382,7 @@ export const SpectatorModeBanner: React.FC<SpectatorModeBannerProps> = ({
     };
 
     const handleUndoReceipt = async () => {
-      await executeUndoReceipt(recentReceipt.batchId, false);
+      await executeUndoReceipt(effectiveRecentReceipt.batchId, false);
     };
 
     return (
@@ -364,7 +438,7 @@ export const SpectatorModeBanner: React.FC<SpectatorModeBannerProps> = ({
                 mode="primary"
                 icon="check-circle"
                 loading={isFlushingFocus}
-                disabled={isFlushingFocus || isUndoingReceipt}
+                disabled={isAnyBusy}
                 onClick={() => void handleFlushDeferredFocus()}
                 data-testid="spectator-banner-flush-focus"
               >
@@ -377,7 +451,7 @@ export const SpectatorModeBanner: React.FC<SpectatorModeBannerProps> = ({
               mode="outlined"
               icon="undo"
               loading={isUndoingReceipt}
-              disabled={isUndoingReceipt || isFlushingFocus}
+              disabled={isAnyBusy}
               onClick={() => void handleUndoReceipt()}
               data-testid="spectator-banner-undo-receipt"
             >
@@ -388,8 +462,15 @@ export const SpectatorModeBanner: React.FC<SpectatorModeBannerProps> = ({
               intent="solid"
               mode="outlined"
               icon="close-circle"
-              disabled={isUndoingReceipt || isFlushingFocus}
-              onClick={() => onDismissRecentReceipt?.()}
+              disabled={isAnyBusy}
+              onClick={() => {
+                clearCancelConflictTimer();
+                if (onDismissRecentReceipt) {
+                  onDismissRecentReceipt();
+                } else {
+                  setDismissedReceiptBatchId(effectiveRecentReceipt.batchId);
+                }
+              }}
               data-testid="spectator-banner-dismiss-receipt"
             >
               关闭
@@ -399,11 +480,7 @@ export const SpectatorModeBanner: React.FC<SpectatorModeBannerProps> = ({
         {pendingForceUndoBatchId ? (
           <PaperModal
             open
-            onClose={() => {
-              if (!isUndoingReceipt) {
-                setPendingForceUndoBatchId(null);
-              }
-            }}
+            onClose={handleCancelForceUndoModal}
             closeDisabled={isUndoingReceipt}
             kind="detail"
             size="compact"
@@ -419,7 +496,7 @@ export const SpectatorModeBanner: React.FC<SpectatorModeBannerProps> = ({
                   intent="solid"
                   mode="outlined"
                   disabled={isUndoingReceipt}
-                  onClick={() => setPendingForceUndoBatchId(null)}
+                  onClick={handleCancelForceUndoModal}
                 >
                   取消
                 </DSButton>
@@ -455,13 +532,13 @@ export const SpectatorModeBanner: React.FC<SpectatorModeBannerProps> = ({
 
   const isRollingBack = activeState.mode === 'rolling_back';
   const isDeferredPrompt = activeState.mode === 'deferred_focus_active';
-  const isAbortBusy = aborting || busyAction === 'abort';
+  const isAbortBusy = aborting || busyAction === 'abort' || isAnyBusy;
   const isApproveLoading = approving || busyAction === 'approve';
   const isDeferLoading = busyAction === 'defer';
-  const isDeferredActionBusy = approving || busyAction === 'approve' || busyAction === 'defer';
+  const isDeferredActionBusy = approving || isAnyBusy;
 
   const handleForceAbort = async () => {
-    if (isRollingBack || aborting || busyActionRef.current === 'abort') {
+    if (isRollingBack || aborting || busyActionRef.current !== null) {
       return;
     }
     busyActionRef.current = 'abort';
@@ -492,11 +569,7 @@ export const SpectatorModeBanner: React.FC<SpectatorModeBannerProps> = ({
   };
 
   const handleApproveDeferred = async (approve: boolean) => {
-    if (
-      approving
-      || busyActionRef.current === 'approve'
-      || busyActionRef.current === 'defer'
-    ) {
+    if (approving || busyActionRef.current !== null) {
       return;
     }
     const nextAction = approve ? 'approve' : 'defer';

@@ -991,4 +991,99 @@ describe('electron notes handlers', () => {
     expect(dirRes.code).toBe('NOTE_TARGET_NOT_FILE');
     expect(dialogMock.showSaveDialog).not.toHaveBeenCalled();
   });
+
+  it('T02-05 & T02-06: cleanupAllExportWindows 销毁导出窗口且 drainNotesRootQueue 排空目录写队列', async () => {
+    const mod = await import('./notes');
+    mod.setupNotesHandlers();
+
+    expect(typeof mod.cleanupAllExportWindows).toBe('function');
+    expect(typeof mod.drainNotesRootQueue).toBe('function');
+
+    // Calling cleanupAllExportWindows & drainNotesRootQueue on clean state resolves safely
+    mod.cleanupAllExportWindows();
+    await expect(mod.drainNotesRootQueue()).resolves.toBeUndefined();
+
+    // Enqueue serialized notes operations and ensure drainNotesRootQueue waits until all complete
+    let releaseFirstWrite!: () => void;
+    const firstWriteStarted = new Promise<void>((resolve) => {
+      fsMock.writeFile.mockImplementationOnce(
+        () =>
+          new Promise<void>((resolveWrite) => {
+            resolve();
+            releaseFirstWrite = resolveWrite;
+          }),
+      );
+    });
+
+    fsMock.stat.mockResolvedValueOnce({ isFile: () => true, isDirectory: () => false });
+    const writeHandler = handlers.get('notes:write-file')!;
+    const pendingWrite = writeHandler({}, 'C:\\Documents\\LifeManager\\Notes\\queued.md', '# Queued');
+    await firstWriteStarted;
+
+    let drained = false;
+    const drainPromise = mod.drainNotesRootQueue().then(() => {
+      drained = true;
+    });
+    await Promise.resolve();
+    expect(drained).toBe(false);
+
+    releaseFirstWrite();
+    await Promise.all([pendingWrite, drainPromise]);
+    expect(drained).toBe(true);
+  });
+
+  it('T10-08: extractNoteImageSources 解码 &amp;，resolveNoteImageFilePath 仅允许笔记根目录内的相对图片路径', async () => {
+    const mod = await import('./notes');
+    const sources = mod.extractNoteImageSources(
+      '![alt](assets/pic.png?w=100&amp;h=200)\n<img src="./sub/a&amp;b.jpg" />',
+    );
+    expect(sources).toEqual(['assets/pic.png?w=100&h=200', './sub/a&b.jpg']);
+
+    const notesRoot = 'C:\\Documents\\LifeManager\\Notes';
+    const noteFilePath = 'C:\\Documents\\LifeManager\\Notes\\folder\\note.md';
+    expect(mod.resolveNoteImageFilePath('./img/a.png?v=1', noteFilePath, notesRoot)).toBe(
+      'C:\\Documents\\LifeManager\\Notes\\folder\\img\\a.png',
+    );
+    expect(mod.resolveNoteImageFilePath('../shared.png#hash', noteFilePath, notesRoot)).toBe(
+      'C:\\Documents\\LifeManager\\Notes\\shared.png',
+    );
+    // Traversal outside notesRoot or targeting .lifemanager must return null
+    expect(mod.resolveNoteImageFilePath('../../secret.png', noteFilePath, notesRoot)).toBeNull();
+    expect(
+      mod.resolveNoteImageFilePath('../.lifemanager/secret.png', noteFilePath, notesRoot),
+    ).toBeNull();
+    expect(mod.resolveNoteImageFilePath('https://example.com/a.png', noteFilePath, notesRoot)).toBeNull();
+  });
+
+  it('T10-09: notes:import 拒绝目录（含 .md 后缀文件夹）与非 .md 文件并给出明确中文错误', async () => {
+    const mod = await import('./notes');
+    mod.setupNotesHandlers();
+
+    const importHandler = handlers.get('notes:import')!;
+    fsMock.stat.mockResolvedValueOnce({
+      isDirectory: () => true,
+      isFile: () => false,
+    });
+
+    const dirImportRes = await importHandler(
+      {},
+      'C:\\Temp\\fake.md',
+      'C:\\Documents\\LifeManager\\Notes',
+    );
+    expect(dirImportRes.success).toBe(false);
+    expect(dirImportRes.error).toMatch(/文件夹|目录|不支持/);
+
+    fsMock.stat.mockResolvedValueOnce({
+      isDirectory: () => false,
+      isFile: () => true,
+    });
+
+    const nonMdImportRes = await importHandler(
+      {},
+      'C:\\Temp\\readme.txt',
+      'C:\\Documents\\LifeManager\\Notes',
+    );
+    expect(nonMdImportRes.success).toBe(false);
+    expect(nonMdImportRes.error).toMatch(/\.md/);
+  });
 });

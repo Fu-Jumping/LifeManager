@@ -359,4 +359,21 @@ describe('SupplementaryFocusModal', () => {
       useAppSpy.mockRestore();
     }
   });
+
+  it('T05-09: initializes the date picker from defaultDate when provided', async () => {
+    render(
+      <AntdApp>
+        <SupplementaryFocusModal
+          visible
+          defaultDate="2026-04-10"
+          onCancel={vi.fn()}
+          onSuccess={vi.fn()}
+        />
+      </AntdApp>,
+    );
+
+    const modal = await screen.findByRole('dialog');
+    const dateInput = within(modal).getByDisplayValue('2026-04-10');
+    expect(dateInput).toBeInTheDocument();
+  });
 });

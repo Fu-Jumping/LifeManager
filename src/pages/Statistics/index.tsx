@@ -256,6 +256,7 @@ const Statistics: React.FC<StatisticsPageProps> = ({ initialCategoryKey, onIniti
 
     if (exportTarget.warningMessage) {
       message.warning(exportTarget.warningMessage);
+      setExportModalOpen(false);
       return;
     }
 
@@ -411,6 +412,9 @@ const Statistics: React.FC<StatisticsPageProps> = ({ initialCategoryKey, onIniti
       <StatExportModal
         open={exportModalOpen}
         rangeType={rangeType}
+        dateRange={dateRange}
+        startOfWeek={startOfWeek}
+        dayStartHour={dayStartHour}
         exporting={isExporting}
         onConfirm={handleExport}
         onClose={() => {

@@ -1,5 +1,5 @@
 import { App as AntdApp } from 'antd';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import dayjs from 'dayjs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -108,5 +108,36 @@ describe('WeeklyReviewModal legacy AI reminder cleanup', () => {
     expect(screen.queryByTestId('weekly-review-memory-reminder')).not.toBeInTheDocument();
     expect(screen.queryByTestId('weekly-review-memory-reminder-ai')).not.toBeInTheDocument();
     expect(screen.queryByText('早课前需要 20 分钟缓冲')).not.toBeInTheDocument();
+  });
+
+  it('T14-04: wires onOpenAIAssistant to continue weekly reflection cleanly and closes modal', async () => {
+    const onCancel = vi.fn();
+    const onOpenAIAssistant = vi.fn();
+
+    render(
+      <AntdApp>
+        <WeeklyReviewModal
+          visible
+          onCancel={onCancel}
+          startDate={dayjs('2026-04-13')}
+          endDate={dayjs('2026-04-19')}
+          onOpenAIAssistant={onOpenAIAssistant}
+        />
+      </AntdApp>,
+    );
+
+    const continueBtn = await screen.findByTestId('weekly-review-open-ai-button');
+    fireEvent.click(continueBtn);
+
+    expect(onOpenAIAssistant).toHaveBeenCalledWith(expect.objectContaining({
+      source: 'weekly-review',
+      currentPage: 'weekly-review',
+      activeDate: '2026-04-13',
+      sourceState: {
+        weekStartDate: '2026-04-13',
+      },
+      contextSummary: expect.stringContaining('2026-04-13 至 2026-04-19'),
+    }));
+    expect(onCancel).toHaveBeenCalledTimes(1);
   });
 });

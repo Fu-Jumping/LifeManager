@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { DSCheckbox, DSInput, DSTextarea } from '../design-system';
 import {
   CheckIcon,
@@ -95,7 +95,14 @@ const DATE_KEYED_LOCKED_TOOLS = new Set([
   'journal.replaceDay',
   'journal.update_meta',
   'sleep.upsert',
+  'sleep.batch_upsert',
   'sleep.softDelete',
+  'diet.update',
+  'diet.softDelete',
+  'habitRecord.soft_delete',
+  'taskOccurrence.upsert',
+  'focusLog.replace',
+  'course.setException',
   'water.setAmount',
   'water.set_goal',
   'water.softDeleteIntake',
@@ -134,7 +141,7 @@ const EDITABLE_FIELD_SCHEMA: readonly EditableFieldSchemaEntry[] = [
 ];
 
 const isFieldIdentityLockedForTool = (toolName: string, field: EditableFieldKey): boolean => {
-  if (field === 'date' && DATE_KEYED_LOCKED_TOOLS.has(toolName)) {
+  if ((field === 'date' || field === 'targetDate') && DATE_KEYED_LOCKED_TOOLS.has(toolName)) {
     return true;
   }
   if (
@@ -218,7 +225,17 @@ const STRICT_TIME_FIELDS = new Set<EditableFieldKey>([
   'time',
 ]);
 
+const MIN_POSITIVE_NUMERIC_FIELDS = new Set<EditableFieldKey>([
+  'estimatedTime',
+  'estimatedMinutes',
+  'duration',
+  'amount',
+]);
+
 const MAX_NUMERIC_FIELD_VALUE = 1_000_000_000;
+
+const getNumericLowerBound = (field: EditableFieldKey): number =>
+  (MIN_POSITIVE_NUMERIC_FIELDS.has(field) ? 1 : 0);
 
 const isValidStrictIsoDate = (value: string): boolean => {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
@@ -259,8 +276,12 @@ const validateEditedFieldValue = (spec: EditableFieldSpec, rawValue: string): st
       return `请输入有效的${spec.label}`;
     }
     const numeric = Number(trimmed);
+    const minValue = getNumericLowerBound(spec.field);
     if (!Number.isFinite(numeric) || numeric < 0) {
       return `${spec.label}必须是非负数字`;
+    }
+    if (numeric < minValue) {
+      return `${spec.label}不能小于 ${minValue}`;
     }
     if (numeric > MAX_NUMERIC_FIELD_VALUE) {
       return `${spec.label}不能超过 ${MAX_NUMERIC_FIELD_VALUE}`;
@@ -294,6 +315,72 @@ const validateEditedFieldValue = (spec: EditableFieldSpec, rawValue: string): st
   return null;
 };
 
+const validateFields = (
+  specs: readonly EditableFieldSpec[],
+  edited?: Partial<Record<EditableFieldKey, string>>,
+): Map<EditableFieldKey, string> => {
+  const errors = new Map<EditableFieldKey, string>();
+  const specByField = new Map<EditableFieldKey, EditableFieldSpec>();
+  const valueByField = new Map<EditableFieldKey, string>();
+
+  for (const spec of specs) {
+    specByField.set(spec.field, spec);
+    const currentValue = edited?.[spec.field] ?? spec.initialValue;
+    valueByField.set(spec.field, currentValue);
+    const err = validateEditedFieldValue(spec, currentValue);
+    if (err) {
+      errors.set(spec.field, err);
+    }
+  }
+
+  const startDateSpec = specByField.get('startDate');
+  const endDateSpec = specByField.get('endDate');
+  let hasMultiDaySpan = false;
+  if (startDateSpec && endDateSpec && (!startDateSpec.readOnly || !endDateSpec.readOnly)) {
+    const startDate = (valueByField.get('startDate') ?? '').trim();
+    const endDate = (valueByField.get('endDate') ?? '').trim();
+    if (
+      !errors.has('startDate')
+      && !errors.has('endDate')
+      && startDate
+      && endDate
+      && isValidStrictIsoDate(startDate)
+      && isValidStrictIsoDate(endDate)
+    ) {
+      if (endDate < startDate) {
+        errors.set(endDateSpec.readOnly ? 'startDate' : 'endDate', '结束日期不能早于开始日期');
+      } else if (endDate > startDate) {
+        hasMultiDaySpan = true;
+      }
+    }
+  }
+
+  const startTimeSpec = specByField.get('startTime');
+  const endTimeSpec = specByField.get('endTime');
+  if (
+    !hasMultiDaySpan
+    && startTimeSpec
+    && endTimeSpec
+    && (!startTimeSpec.readOnly || !endTimeSpec.readOnly)
+  ) {
+    const startTime = (valueByField.get('startTime') ?? '').trim();
+    const endTime = (valueByField.get('endTime') ?? '').trim();
+    if (
+      !errors.has('startTime')
+      && !errors.has('endTime')
+      && startTime
+      && endTime
+      && isValidStrictTime(startTime)
+      && isValidStrictTime(endTime)
+      && endTime <= startTime
+    ) {
+      errors.set(endTimeSpec.readOnly ? 'startTime' : 'endTime', '结束时间必须晚于开始时间');
+    }
+  }
+
+  return errors;
+};
+
 const serializeEditedFieldValue = (
   spec: EditableFieldSpec,
   rawValue: string,
@@ -304,7 +391,8 @@ const serializeEditedFieldValue = (
   if (spec.valueType === 'number') {
     const trimmed = rawValue.trim();
     const numeric = Number(trimmed);
-    if (!trimmed || !Number.isFinite(numeric) || numeric < 0 || numeric > MAX_NUMERIC_FIELD_VALUE) {
+    const minValue = getNumericLowerBound(spec.field);
+    if (!trimmed || !Number.isFinite(numeric) || numeric < minValue || numeric > MAX_NUMERIC_FIELD_VALUE) {
       return { ok: false };
     }
     return { ok: true, value: numeric };
@@ -339,6 +427,15 @@ export const AgentPendingApprovalCard = ({
   const actionSignature = buildActionSignature(pendingRun);
   const isSelectionControlled = controlledSelectedToolCallIds !== undefined;
   const isEditsControlled = controlledEditedValuesByToolCallId !== undefined;
+  const submittingRef = useRef(false);
+  const busyRef = useRef(busy);
+
+  useEffect(() => {
+    busyRef.current = busy;
+    if (!busy) {
+      submittingRef.current = false;
+    }
+  }, [busy, actionSignature, conflictMessage]);
 
   const [uncontrolledSelectedIds, setUncontrolledSelectedIds] = useState<string[]>(() =>
     pendingRun.pendingActions.map((action) => action.toolCallId));
@@ -379,12 +476,9 @@ export const AgentPendingApprovalCard = ({
       }
       const specs = editableFieldsByToolCallId.get(draft.toolCallId) ?? [];
       const edited = editedValuesByToolCallId[draft.toolCallId];
-      for (const spec of specs) {
-        const currentValue = edited?.[spec.field] ?? spec.initialValue;
-        const err = validateEditedFieldValue(spec, currentValue);
-        if (err) {
-          map.set(`${draft.toolCallId}:${spec.field}`, err);
-        }
+      const fieldErrors = validateFields(specs, edited);
+      for (const [field, err] of fieldErrors.entries()) {
+        map.set(`${draft.toolCallId}:${field}`, err);
       }
     }
     return map;
@@ -442,6 +536,10 @@ export const AgentPendingApprovalCard = ({
   };
 
   const handleApproveClick = () => {
+    if (busyRef.current || submittingRef.current) {
+      return;
+    }
+
     const approvedIds: string[] = [];
     const modifiedArgsByToolCallId: Record<string, Record<string, unknown>> = {};
 
@@ -453,6 +551,9 @@ export const AgentPendingApprovalCard = ({
 
       const specs = editableFieldsByToolCallId.get(draft.toolCallId) ?? [];
       const edited = editedValuesByToolCallId[draft.toolCallId];
+      if (validateFields(specs, edited).size > 0) {
+        return;
+      }
       if (!edited || specs.length === 0) {
         continue;
       }
@@ -492,11 +593,60 @@ export const AgentPendingApprovalCard = ({
       }
     }
 
-    onApprove({
-      runId: pendingRun.runId,
-      approvedToolCallIds: approvedIds,
-      modifiedArgsByToolCallId,
-    });
+    if (approvedIds.length === 0) {
+      return;
+    }
+
+    submittingRef.current = true;
+    try {
+      const maybePromise = onApprove({
+        runId: pendingRun.runId,
+        approvedToolCallIds: approvedIds,
+        modifiedArgsByToolCallId,
+      }) as unknown;
+      if (maybePromise && typeof (maybePromise as Promise<unknown>).finally === 'function') {
+        void (maybePromise as Promise<unknown>).finally(() => {
+          if (!busyRef.current) {
+            submittingRef.current = false;
+          }
+        });
+      } else {
+        queueMicrotask(() => {
+          if (!busyRef.current) {
+            submittingRef.current = false;
+          }
+        });
+      }
+    } catch (error) {
+      submittingRef.current = false;
+      throw error;
+    }
+  };
+
+  const handleRejectClick = () => {
+    if (busyRef.current || submittingRef.current) {
+      return;
+    }
+    submittingRef.current = true;
+    try {
+      const maybePromise = onReject(pendingRun.runId) as unknown;
+      if (maybePromise && typeof (maybePromise as Promise<unknown>).finally === 'function') {
+        void (maybePromise as Promise<unknown>).finally(() => {
+          if (!busyRef.current) {
+            submittingRef.current = false;
+          }
+        });
+      } else {
+        queueMicrotask(() => {
+          if (!busyRef.current) {
+            submittingRef.current = false;
+          }
+        });
+      }
+    } catch (error) {
+      submittingRef.current = false;
+      throw error;
+    }
   };
 
   const renderDraftRow = (draft: AgentPendingActionDraft) => {
@@ -714,7 +864,7 @@ export const AgentPendingApprovalCard = ({
             className="aiwb-btn aiwb-btn--soft"
             disabled={busy}
             style={{ border: '1px solid var(--awb-border-strong)' }}
-            onClick={() => onReject(pendingRun.runId)}
+            onClick={handleRejectClick}
           >
             <CloseIcon size={14} strokeWidth={2.2} />
             <span>取消操作</span>

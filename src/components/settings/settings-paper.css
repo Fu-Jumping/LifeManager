@@ -78,6 +78,13 @@ html[data-color-mode='dark'] .paper-modal__body.settings-paper.user-options-pape
   gap: 8px;
   overflow-y: auto;
   overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+
+.settings-nav::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
 }
 
 .settings-nav__group {
@@ -1597,10 +1604,27 @@ html[data-color-mode='dark'] .ai-provider-logo--mono {
   box-shadow: none !important;
 }
 
+.settings-paper-confirm-root .ant-modal-confirm-btns .ant-btn-primary:not(.ant-btn-dangerous) {
+  color: var(--lm-ds-theme-on-base, #FFFFFF) !important;
+  border-color: var(--lm-ds-theme-base, var(--lm-paper-accent)) !important;
+  background: var(--lm-ds-theme-base, var(--lm-paper-accent)) !important;
+}
+
 .settings-paper-confirm-root .ant-modal-confirm-btns .ant-btn-dangerous {
   color: var(--lm-paper-danger) !important;
   border-color: var(--lm-paper-danger) !important;
   background: var(--lm-paper-danger-soft) !important;
+}
+
+.settings-paper-confirm-root .ant-modal-confirm-btns .ant-btn:disabled,
+.settings-paper-confirm-root .ant-modal-confirm-btns .ant-btn.ant-btn-disabled,
+.settings-paper-confirm-root .ant-modal-confirm-btns .ant-btn-dangerous:disabled,
+.settings-paper-confirm-root .ant-modal-confirm-btns .ant-btn-dangerous.ant-btn-disabled {
+  opacity: 0.48 !important;
+  color: var(--lm-paper-text-tertiary) !important;
+  border-color: var(--lm-paper-line) !important;
+  background: var(--lm-paper-fill) !important;
+  cursor: not-allowed !important;
 }
 
 .settings-paper-confirm .ant-input {

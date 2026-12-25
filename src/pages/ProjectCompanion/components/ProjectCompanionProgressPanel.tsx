@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { App } from 'antd';
 import type { AppSettings, DBData, ProgressRecord, Task } from '../../../types';
 import { DB_UPDATED_EVENT, getDB } from '../../../services/db';
-import { normalizeDayStartHour } from '../../../utils/logicalDate';
+import { formatLogicalDate, normalizeDayStartHour } from '../../../utils/logicalDate';
 import { useLogicalToday } from '../../../hooks/useLogicalToday';
 import TaskEditModal from '../../../components/TaskEditModal';
 import ProgressTaskInfoModal from '../../../components/ProgressTaskInfoModal';
@@ -11,11 +11,13 @@ import ProjectQuickEditModal from './ProjectQuickEditModal';
 import { PROJECT_COMPANION_CREATE_EVENT, useProjectCompanionToast } from '../pcToastContext';
 
 interface ProjectCompanionProgressPanelProps {
+  active?: boolean;
   railNode?: HTMLElement | null;
   railVisible?: boolean;
 }
 
 const ProjectCompanionProgressPanel: React.FC<ProjectCompanionProgressPanelProps> = ({
+  active = true,
   railNode = null,
   railVisible = false,
 }) => {
@@ -32,7 +34,21 @@ const ProjectCompanionProgressPanel: React.FC<ProjectCompanionProgressPanelProps
   const [editingTask, setEditingTask] = useState<Task | null>(null);
   const [viewingTaskId, setViewingTaskId] = useState<string | null>(null);
   const [dayStartHour, setDayStartHour] = useState<number>(0);
-  const logicalToday = useLogicalToday(dayStartHour);
+  const hookLogicalToday = useLogicalToday(dayStartHour, { enabled: active });
+  const [activationToday, setActivationToday] = useState<{ hour: number; base: string; date: string } | null>(null);
+  const prevActiveRef = React.useRef(active);
+  useEffect(() => {
+    if (active && !prevActiveRef.current) {
+      const fresh = formatLogicalDate(undefined, dayStartHour);
+      if (fresh !== hookLogicalToday) {
+        setActivationToday({ hour: dayStartHour, base: hookLogicalToday, date: fresh });
+      }
+    }
+    prevActiveRef.current = active;
+  }, [active, dayStartHour, hookLogicalToday]);
+  const logicalToday = activationToday && activationToday.hour === dayStartHour && activationToday.base === hookLogicalToday
+    ? activationToday.date
+    : hookLogicalToday;
   // 弹窗「单步步长」为组件态（不落库），下传行内步进器沿用。
   const [stepOverrides, setStepOverrides] = useState<Record<string, number>>({});
   const [lastSavedStep, setLastSavedStep] = useState<{ taskId: string; step: number; seq: number } | null>(null);
@@ -160,6 +176,8 @@ const ProjectCompanionProgressPanel: React.FC<ProjectCompanionProgressPanelProps
         stepOverrides={stepOverrides}
         lastSavedStep={lastSavedStep}
         dayStartHour={dayStartHour}
+        logicalTodayStr={logicalToday}
+        active={active}
         railNode={railNode}
         railVisible={railVisible}
         progressSource="manager"

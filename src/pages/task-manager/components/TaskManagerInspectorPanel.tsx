@@ -524,7 +524,7 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
 
   const kindBadge = projectTask
     ? PROJECT_KIND_META[getProjectKind(task)].label
-    : (isRecurringTemplate ? '重复规则' : null);
+    : (isRecurringTemplate ? '重复规则' : (isRecurringOccurrence ? '重复日程' : null));
 
   return (
     <aside
@@ -541,6 +541,7 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
           ) : null}
         </div>
         <div className="task-manager-inspector__header-actions">
+          <span className="task-manager-inspector__collapse-hint">点空白处收起</span>
           <button
             type="button"
             className="task-manager-inspector__full-edit-btn"
@@ -555,7 +556,7 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
             className="task-manager-inspector__close-btn"
             data-testid="task-manager-inspector-close"
             aria-label="收起详情栏"
-            title="收起详情栏"
+            title="收起详情栏（点击空白处或按 Esc）"
             onClick={onClose}
           >
             <FigmaIcon name="close" size={14} />

@@ -239,4 +239,50 @@ describe('HomeSummaryScene layout', () => {
     expect(screen.getByTestId('home-habits-list')).toHaveClass('lm-scroll-fade-y');
     expect(sceneCss).not.toContain('min-height: 440px');
   });
+
+  it('T05-02 & T05-08: hides the 4th tomorrow metric when disabled and enforces 3-col flex/topline/@container rules', () => {
+    render(
+      <HomeHero
+        dateLabel="2026 年 12 月 25 日"
+        weekdayLabel="星期五"
+        weekLabel="第 52 周"
+        currentDate="2026-12-25"
+        pastDate="2026-12-24"
+        viewMode="today"
+        greetingTitle="早上好"
+        quote="专注当下"
+        metrics={{ focusMinutes: 0, completedTasks: 0, totalTasks: 1, journalChars: 0, planCount: 3 }}
+        showTomorrowPlan={false}
+        onSelectToday={vi.fn()}
+        onSelectYesterday={vi.fn()}
+        onSelectPast={vi.fn()}
+        onOpenWeek={vi.fn()}
+        onOpenTomorrowPlan={vi.fn()}
+        onExportSummary={vi.fn()}
+      />,
+    );
+
+    const metrics = screen.getByTestId('home-summary-metrics');
+    expect(metrics.querySelectorAll('.lm-home-metric')).toHaveLength(3);
+    expect(screen.queryByText('添加计划')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('home-hero-tomorrow-plan')).not.toBeInTheDocument();
+
+    const goalsHabitsBlock = getCssBlock(
+      sceneCss,
+      /\.lm-home-card--goals,\s*\.lm-home-card--habits,\s*\.lm-home-card--projects\s*\{([\s\S]*?)\n\}/,
+    );
+    expect(goalsHabitsBlock).toContain('flex: 0 0 auto');
+
+    const toplineBlock = getCssBlock(sceneCss, /\.lm-home-hero__topline\s*\{([\s\S]*?)\n\}/);
+    expect(toplineBlock).toContain('flex-wrap: wrap');
+
+    const weekChipBlock = getCssBlock(sceneCss, /\.lm-home-week-chip\s*\{([\s\S]*?)\n\}/);
+    expect(weekChipBlock).toContain('flex-shrink: 0');
+    expect(weekChipBlock).toContain('white-space: nowrap');
+
+    expect(sceneCss).toContain('container-type: inline-size');
+    expect(sceneCss).toContain('container-name: home-summary');
+    expect(sceneCss).toContain('@container home-summary (inline-size < 940px)');
+    expect(sceneCss).toContain('@container home-summary (inline-size < 620px)');
+  });
 });

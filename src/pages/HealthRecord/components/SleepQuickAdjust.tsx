@@ -1,7 +1,8 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import type { SleepRecord } from '../../../types';
 import { parseHourMinute } from '../../../utils/logicalDate';
 import { isImeComposingEvent } from '../../../utils/interactionGuards';
+import { HealthToastContext } from './HealthToastContext';
 import {
   SLEEP_TRACK_SPAN,
   SLEEP_TRACK_START,
@@ -94,6 +95,7 @@ const SleepQuickAdjust: React.FC<SleepQuickAdjustProps> = ({
   previousNet,
   onCommit,
 }) => {
+  const toast = useContext(HealthToastContext);
   const [bedMinutes, setBedMinutes] = useState(() => toTrackMinutes(record.bedTime));
   const [wakeMinutes, setWakeMinutes] = useState(() => toTrackMinutes(record.wakeTime));
   const [latency, setLatency] = useState(() => resolveRoundedLatency(record.sleepLatencyMinutes));
@@ -301,8 +303,22 @@ const SleepQuickAdjust: React.FC<SleepQuickAdjustProps> = ({
     }
     const inBed = wake - bed;
     const net = Math.max(0, inBed - latency);
-    if (inBed < 60 || inBed > 960 || net < 30) {
-      setChipError(null);
+    if (inBed < 60) {
+      const msg = '快捷微调在床时长至少需 1 小时，短时小睡请用「完整编辑」';
+      setChipError(msg);
+      toast?.showToast(msg);
+      return;
+    }
+    if (inBed > 960) {
+      const msg = '在床时长不能超过 16 小时，请检查起止时间';
+      setChipError(msg);
+      toast?.showToast(msg);
+      return;
+    }
+    if (net < 30) {
+      const msg = '净睡眠时长不能少于 30 分钟，请调整起止时间或入睡耗时';
+      setChipError(msg);
+      toast?.showToast(msg);
       return;
     }
     setChipError(null);
@@ -486,13 +502,15 @@ const SleepQuickAdjust: React.FC<SleepQuickAdjustProps> = ({
         ) : (
           <span className="sleep-compare__hint">没有前一晚数据可对比</span>
         )}
-        <span className="sleep-compare__hint" data-testid="sleep-compare-late">
-          {(() => {
-            const bedMin = hmToMin(activeBedTime);
-            const bedLate = (bedMin < 720 ? bedMin + 1440 : bedMin) - 23 * 60;
-            return `目标 23:00 入睡 · ${bedLate <= 0 ? '已达标' : `实际晚 ${fmtSpan(bedLate)}`}`;
-          })()}
-        </span>
+        {!isOutOfTrack ? (
+          <span className="sleep-compare__hint" data-testid="sleep-compare-late">
+            {(() => {
+              const bedMin = hmToMin(activeBedTime);
+              const bedLate = (bedMin < 720 ? bedMin + 1440 : bedMin) - 23 * 60;
+              return `目标 23:00 入睡 · ${bedLate <= 0 ? '已达标' : `实际晚 ${fmtSpan(bedLate)}`}`;
+            })()}
+          </span>
+        ) : null}
       </div>
     </>
   );

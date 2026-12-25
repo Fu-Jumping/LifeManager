@@ -14,6 +14,7 @@ import HomeHabitsCard from './HomeHabitsCard';
 import HomeHero from './HomeHero';
 import HomeJournalCard from './HomeJournalCard';
 import HomeJournalModal from './HomeJournalModal';
+import HomeProjectProgressCard from './HomeProjectProgressCard';
 import HomeSleepCard from './HomeSleepCard';
 import HomeSummaryScene from './HomeSummaryScene';
 import { buildHomeSummaryModel } from './homeModel';
@@ -56,6 +57,7 @@ type HomeDailySummaryPageProps = {
   onOpenJournalTemplate: () => void;
   onJournalChange: (value: string, targetDate?: string) => void;
   onFlushJournalSave: () => Promise<void>;
+  journalReadOnly?: boolean;
 };
 
 const HomeDailySummaryPage: React.FC<HomeDailySummaryPageProps> = ({
@@ -88,6 +90,7 @@ const HomeDailySummaryPage: React.FC<HomeDailySummaryPageProps> = ({
   onOpenJournalTemplate,
   onJournalChange,
   onFlushJournalSave,
+  journalReadOnly = false,
 }) => {
   const [journalModalOpen, setJournalModalOpen] = useState(false);
   const [journalModalDate, setJournalModalDate] = useState<string | null>(null);
@@ -165,16 +168,27 @@ const HomeDailySummaryPage: React.FC<HomeDailySummaryPageProps> = ({
           sleep: sectionVisibility.sleep ? (
             <HomeSleepCard view={model.sleep} onOpenHealth={openHealth} />
           ) : null,
-          goals: sectionVisibility.tasks ? (
-            <HomeGoalsCard
-              tasks={model.tasks}
-              onAdd={onAddTask}
-              onOpenTomorrowPlan={onOpenTomorrowPlan}
-              showTomorrowPlan={sectionVisibility.tomorrowTasks}
-              onToggle={onToggleTask}
-              pendingTaskIds={pendingTaskIds}
-              onOpenTask={onOpenTask}
-            />
+          goals: (sectionVisibility.tasks || (sectionVisibility.projectProgress && model.projects.length > 0)) ? (
+            <>
+              {sectionVisibility.tasks ? (
+                <HomeGoalsCard
+                  tasks={model.tasks}
+                  onAdd={onAddTask}
+                  onOpenTomorrowPlan={onOpenTomorrowPlan}
+                  showTomorrowPlan={sectionVisibility.tomorrowTasks}
+                  onToggle={onToggleTask}
+                  pendingTaskIds={pendingTaskIds}
+                  onOpenTask={onOpenTask}
+                />
+              ) : null}
+              {sectionVisibility.projectProgress && model.projects.length > 0 ? (
+                <HomeProjectProgressCard
+                  projects={model.projects}
+                  onOpenTask={onOpenTask}
+                  onManageProjects={onNavigate ? () => onNavigate('12') : undefined}
+                />
+              ) : null}
+            </>
           ) : null,
           diet: sectionVisibility.diet ? (
             <HomeDietCard view={model.diet} onOpenHealth={openHealth} />
@@ -206,6 +220,7 @@ const HomeDailySummaryPage: React.FC<HomeDailySummaryPageProps> = ({
             <HomeJournalCard
               view={model.journal}
               modalOpen={journalModalOpen}
+              readOnly={journalReadOnly}
               onChange={(value) => onJournalChange(value, currentDate)}
               onExpand={handleJournalExpand}
               onExport={onExportJournal}
@@ -222,6 +237,7 @@ const HomeDailySummaryPage: React.FC<HomeDailySummaryPageProps> = ({
         value={modalJournalValue}
         chars={modalJournalChars}
         saving={journalSaving}
+        readOnly={journalReadOnly}
         onChange={(value) => onJournalChange(value, modalTargetDate)}
         onClose={() => { void handleJournalClose(); }}
       />

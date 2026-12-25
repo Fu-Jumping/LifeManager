@@ -9,6 +9,7 @@ import SleepHealthSection from './SleepHealthSection';
 import { HealthToastProvider } from './HealthToast';
 import { HealthCsvProvider } from './HealthPageChrome';
 import { SLEEP_TAGS } from '../../../components/Sleep/constants';
+import { getSleepFactorMeta, SLEEP_FACTOR_LABELS } from '../../../constants/sleepFactors';
 
 const { getDBMock, saveSleepRecordMock } = vi.hoisted(() => ({
   getDBMock: vi.fn(),
@@ -586,6 +587,39 @@ describe('SleepHealthSection layout（原型睡眠主舞台）', () => {
     const tip = await screen.findByTestId('sleep-chart-tip');
     expect(tip.textContent).toContain('午睡 1 次');
     expect(tip.textContent).toContain('0h 35m');
+    expect(tip.textContent).not.toContain('NaN');
+  });
+
+  it('T11-12: clamps out-of-range/NaN quality & wakeEnergy scores and unifies alcohol factor naming as 饮酒', async () => {
+    const alcoholTag = SLEEP_TAGS.find((tag) => tag.value === 'alcohol');
+    expect(alcoholTag?.label).toBe('饮酒');
+    expect(SLEEP_FACTOR_LABELS.alcohol).toBe('饮酒');
+    expect(getSleepFactorMeta('酒精')?.id).toBe('alcohol');
+    expect(getSleepFactorMeta('饮酒')?.id).toBe('alcohol');
+
+    getDBMock.mockResolvedValue({
+      sleepRecords: [
+        createSleepRecord({
+          quality: 0 as unknown as SleepRecord['quality'],
+          wakeEnergy: Number.NaN as unknown as SleepRecord['wakeEnergy'],
+        }),
+      ],
+    });
+
+    renderSection();
+
+    const qualityGroup = await screen.findByRole('group', { name: '睡眠质量' });
+    const energyGroup = screen.getByRole('group', { name: '晨间精力' });
+    expect(qualityGroup.querySelector('.seg__thumb')).toBeNull();
+    expect(energyGroup.querySelector('.seg__thumb')).toBeNull();
+    expect(energyGroup.getAttribute('style')).toContain('--i: 0');
+    expect(screen.getByText('未评分')).toBeInTheDocument();
+
+    const cols = screen.getAllByTestId('sleep-chart-col');
+    fireEvent.pointerEnter(cols[cols.length - 1]);
+    const tip = await screen.findByTestId('sleep-chart-tip');
+    expect(tip.textContent).toContain('质量 -/5 · 精力 -/5');
+    expect(tip.textContent).not.toContain('0/5');
     expect(tip.textContent).not.toContain('NaN');
   });
 });

@@ -11,7 +11,7 @@ import { formatTime } from '../../../utils/dateFormatting';
 import { resolveLogicalDate } from '../../../utils/logicalDate';
 import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
 import { isImeComposingEvent } from '../../../utils/interactionGuards';
-import { hasVisibleAntdOverlay } from '../../../utils/overlayVisibility';
+import { hasVisibleOverlay } from '../../../utils/overlayVisibility';
 import TaskManagerDateTaskPopup from './TaskManagerDateTaskPopup';
 import TaskManagerEmptyState from './TaskManagerEmptyState';
 
@@ -194,6 +194,23 @@ const TaskManagerCalendarView: React.FC<TaskManagerCalendarViewProps> = ({
     return new Map(Array.from(counts.entries(), ([key, set]) => [key, set.size]));
   }, [currentPanelDate, currentPanelMode, tasks]);
 
+  const hasVisibleTasksInActiveView = useMemo(() => {
+    if (currentPanelMode === 'year') {
+      for (const count of tasksByMonth.values()) {
+        if (count > 0) return true;
+      }
+      return false;
+    }
+
+    const activeMonthPrefix = currentPanelDate.format('YYYY-MM');
+    for (const [dateKey, list] of tasksByDate.entries()) {
+      if (dateKey.startsWith(activeMonthPrefix) && list.length > 0) {
+        return true;
+      }
+    }
+    return false;
+  }, [currentPanelDate, currentPanelMode, tasksByDate, tasksByMonth]);
+
   useEffect(() => {
     if (!popupDate) return;
     const count = tasksByDate.get(popupDate)?.length ?? 0;
@@ -207,7 +224,9 @@ const TaskManagerCalendarView: React.FC<TaskManagerCalendarViewProps> = ({
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
       if (event.repeat || event.defaultPrevented || isImeComposingEvent(event)) return;
-      if (hasVisibleAntdOverlay()) return;
+      if (hasVisibleOverlay('.ant-modal-wrap, .ant-modal, .ant-drawer, .ant-select-dropdown, .ant-picker-dropdown, .ant-dropdown, .ant-popconfirm, .paper-modal, .paper-modal__shell, dialog[open], [aria-modal="true"]')) {
+        return;
+      }
       event.preventDefault();
       setPopupDate(null);
     };
@@ -432,15 +451,16 @@ const TaskManagerCalendarView: React.FC<TaskManagerCalendarViewProps> = ({
             );
           }}
         />
-        {tasks.length === 0 ? (
-          <TaskManagerEmptyState
-            view="calendar"
-            density="compact"
-            className="task-manager-calendar__empty-overlay"
-            onAddTask={onAddTask}
-          />
-        ) : null}
       </div>
+      {!hasVisibleTasksInActiveView ? (
+        <TaskManagerEmptyState
+          view="calendar"
+          density="compact"
+          description={currentPanelMode === 'year' ? '当前年份暂无任务' : '当前月份暂无任务'}
+          className="task-manager-calendar__empty-overlay"
+          onAddTask={onAddTask}
+        />
+      ) : null}
     </section>
   );
 };

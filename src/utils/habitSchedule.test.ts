@@ -43,7 +43,7 @@ describe('habitSchedule', () => {
     expect(isHabitDueOnDate(monthly31, '2024-02-28')).toBe(false);
   });
 
-  it('normalizes custom interval createdAt to logical day start and treats missing createdAt as due', () => {
+  it('normalizes custom interval createdAt to logical day start and uses stable fallback anchor when createdAt is missing', () => {
     const customEvening = makeHabit({
       frequency: { type: 'custom', interval: 2 },
       createdAt: new Date(2026, 3, 10, 18, 0, 0).toISOString(),
@@ -61,11 +61,22 @@ describe('habitSchedule', () => {
     expect(isHabitDueOnDate(customEarlyMorning, '2026-04-11', 4)).toBe(false);
     expect(isHabitDueOnDate(customEarlyMorning, '2026-04-12', 4)).toBe(true);
 
+    // T07-12: 缺少 createdAt 时不退化为每天到期，而是回退到稳定锚点（updatedAt 或 1970-01-01）按 interval=2 交替
     const noCreatedAt = makeHabit({
       frequency: { type: 'custom', interval: 2 },
       createdAt: '',
     });
-    expect(isHabitDueOnDate(noCreatedAt, '2026-04-12')).toBe(true);
+    expect(isHabitDueOnDate(noCreatedAt, '2026-04-12')).toBe(false);
+    expect(isHabitDueOnDate(noCreatedAt, '2026-04-13')).toBe(true);
+
+    const fallbackToUpdatedAt = makeHabit({
+      frequency: { type: 'custom', interval: 3 },
+      createdAt: '',
+      updatedAt: '2026-04-10T09:00:00.000Z',
+    });
+    expect(isHabitDueOnDate(fallbackToUpdatedAt, '2026-04-10')).toBe(true);
+    expect(isHabitDueOnDate(fallbackToUpdatedAt, '2026-04-11')).toBe(false);
+    expect(isHabitDueOnDate(fallbackToUpdatedAt, '2026-04-13')).toBe(true);
   });
 
   it('calculates habit streak skipping non-due days and preserving yesterday when today is incomplete', () => {

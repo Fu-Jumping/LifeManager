@@ -921,4 +921,36 @@ describe('CalendarInspector', () => {
     expect(screen.getByText(`${DEFAULT_CALENDAR_TASK_MINUTES} 分钟`)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /排入 05\/04 08:00–08:45/ })).toBeInTheDocument();
   });
+
+  it('T09-08: targets a regular backlog task planned future/current date within the active week before falling back to today', () => {
+    const plannedWedTask = {
+      id: 'task-wed-planned',
+      title: '周三待排',
+      status: 'todo',
+      dateMode: 'single',
+      planDate: '2026-05-06',
+      startDate: '2026-05-06',
+      estimatedTime: 30,
+      scene: 'study',
+    } as Task;
+    const mondayFullTask = {
+      ...task,
+      id: 'mon-full',
+      startDate: '2026-05-04',
+      startTime: '08:00',
+      endTime: '22:00',
+    } as Task;
+
+    renderInspector({
+      selected: { type: 'task', id: 'task-wed-planned' },
+      courses: [],
+      weekTasks: [mondayFullTask, plannedWedTask],
+      allTasks: [mondayFullTask, plannedWedTask],
+      logicalToday: dayjs('2026-05-04'),
+      now: dayjs('2026-05-04 09:00'),
+    });
+
+    // 今天周一已满，但周三计划日空闲 -> 按钮应推荐周三 05/06
+    expect(screen.getByRole('button', { name: /排入 05\/06 08:00–08:30/ })).toBeInTheDocument();
+  });
 });

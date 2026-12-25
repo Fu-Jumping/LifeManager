@@ -1738,4 +1738,94 @@ describe('backupService', () => {
       store.close();
     }
   });
+
+  it('T04-05, T04-06 & T11-04: exportJsonSnapshot 走 withDBLock，media 目录随备份导出与回滚恢复', async () => {
+    const rootDir = makeTempDir('lm-backup-wpb3-');
+    const userDataDir = path.join(rootDir, 'userData');
+    const notesDir = path.join(rootDir, 'notes');
+    const dbPath = path.join(userDataDir, 'lifemanager.db');
+    const mediaDir = path.join(userDataDir, 'media', 'diet');
+    fs.mkdirSync(notesDir, { recursive: true });
+    fs.mkdirSync(mediaDir, { recursive: true });
+    fs.writeFileSync(path.join(notesDir, 'hello.md'), '# Hello', 'utf8');
+    const mediaBytes = Buffer.from('fake-png-bytes-for-diet');
+    fs.writeFileSync(path.join(mediaDir, 'meal-1.png'), mediaBytes);
+
+    let store: SqliteStore | null = SqliteStore.open(dbPath);
+    store.data = createBaseDBData();
+    await store.write();
+    let safePrefs: BackupSafeStorePrefs = { noteRoot: notesDir };
+
+    try {
+      const withDBLockSpy = vi.fn(async <T>(fn: () => Promise<T>) => fn());
+      const makeDeps = (extra: Partial<Parameters<typeof createBackupService>[0]> = {}) => ({
+        getUserDataDir: () => userDataDir,
+        getNotesRoot: () => notesDir,
+        getAppVersion: () => '1.0.0',
+        getSqliteDatabase: () => store?.getDatabase() ?? null,
+        getLegacySnapshot: () => store?.data ?? createBaseDBData(),
+        normalizeSnapshot: (raw: unknown) => raw as DBData,
+        swapMainSqliteFile: async (stagedSqlitePath: string) => {
+          store?.close();
+          fs.copyFileSync(stagedSqlitePath, dbPath);
+          store = SqliteStore.open(dbPath);
+        },
+        replaceAllLegacySnapshot: async () => undefined,
+        reconcileJournalMirror: async () => undefined,
+        syncFtsAfterRestore: async () => undefined,
+        readSafeStorePrefs: () => safePrefs,
+        writeSafeStorePrefs: (next: BackupSafeStorePrefs) => {
+          safePrefs = next;
+        },
+        withDBLock: withDBLockSpy,
+        ...extra,
+      });
+
+      const service = createBackupService(makeDeps());
+
+      // T04-05: exportJsonSnapshot runs inside withDBLock
+      const jsonOut = path.join(rootDir, 'snapshot.json');
+      await service.exportJsonSnapshot({ targetPath: jsonOut });
+      expect(withDBLockSpy).toHaveBeenCalledTimes(1);
+      expect(fs.existsSync(jsonOut)).toBe(true);
+
+      // T11-04: backup includes media/diet/meal-1.png and restores it after local changes
+      const zipOut = path.join(rootDir, 'full-with-media.zip');
+      await service.exportBackupPackage({ targetPath: zipOut });
+      const inspectRes = await service.inspectBackupFile(zipOut);
+      expect(inspectRes.valid).toBe(true);
+
+      // Mutate local media & notes, then restore
+      fs.writeFileSync(path.join(mediaDir, 'meal-1.png'), Buffer.from('corrupted-local'));
+      fs.writeFileSync(path.join(mediaDir, 'extra.png'), Buffer.from('extra-local'));
+      fs.writeFileSync(path.join(notesDir, 'hello.md'), '# Modified');
+
+      await service.restoreBackupFile(zipOut);
+      expect(fs.readFileSync(path.join(mediaDir, 'meal-1.png'))).toEqual(mediaBytes);
+      expect(fs.readFileSync(path.join(mediaDir, 'extra.png'))).toEqual(Buffer.from('extra-local'));
+      expect(fs.readFileSync(path.join(notesDir, 'hello.md'), 'utf8')).toBe('# Hello');
+
+      // T04-06 rollback priority: simulate failure after notes & media overwrite;
+      // staged rollback files must be restored FIRST on catch rollback.
+      const extraNotePath = path.join(notesDir, 'extra-note.md');
+      fs.writeFileSync(extraNotePath, '# Extra');
+      const failingReconcileService = createBackupService(
+        makeDeps({
+          reconcileJournalMirror: async () => {
+            throw new Error('MIRROR_SYNC_BOOM');
+          },
+        }),
+      );
+
+      fs.writeFileSync(path.join(notesDir, 'hello.md'), '# Pre-Rollback Content');
+      await expect(failingReconcileService.restoreBackupFile(zipOut)).rejects.toThrow(/MIRROR_SYNC_BOOM/);
+      expect(fs.readFileSync(path.join(notesDir, 'hello.md'), 'utf8')).toBe('# Pre-Rollback Content');
+    } finally {
+      try {
+        store?.close();
+      } catch {
+        // already closed by swap
+      }
+    }
+  });
 });

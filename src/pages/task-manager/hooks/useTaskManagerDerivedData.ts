@@ -2,7 +2,7 @@ import { useCallback, useMemo } from 'react';
 import dayjs from 'dayjs';
 import type { DBData, Task } from '../../../types';
 import { getProjectKind, getProjectStatus, isProjectTask } from '../../../services/projectRules';
-import { resolveTasksForDateRange } from '../../../services/recurringTasks';
+import { resolveTasksForDate, resolveTasksForDateRange } from '../../../services/recurringTasks';
 import { buildTaskManagerAIContextSummary } from '../../../shared/ai/entryContextSummary';
 import { countTaskManagerScopes, filterTaskManagerTasks, matchesTaskTimeScope } from '../../taskManagerFilters';
 import { TASK_MANAGER_VIEW_LABELS, type TaskManagerViewKey } from '../taskManagerViewMeta';
@@ -25,43 +25,87 @@ export function useTaskManagerDerivedData({
   dayStartHour,
   startOfWeek,
 }: UseTaskManagerDerivedDataOptions) {
-  const filteredTasks = useMemo(() => (
-    filterTaskManagerTasks(tasks, {
-      activeTab: viewState.activeTab,
-      kanbanGroupBy: viewState.kanbanGroupBy,
-      showCompleted: viewState.showCompleted,
-      currentDate: viewState.logicalDate,
-      dayStartHour,
-      taskOccurrences,
-      startOfWeek,
-      timeScopeFilter: viewState.timeScopeFilter,
-      objectTypeFilter: viewState.objectTypeFilter,
-      projectKindFilter: viewState.projectKindFilter,
-      projectStatusFilter: viewState.projectStatusFilter,
-      regularStatusFilter: viewState.regularStatusFilter,
-      sceneFilter: viewState.sceneFilter,
-      quadrantFilter: viewState.quadrantFilter,
-    })
-  ), [
-    tasks,
+  const activeTasks = useMemo(() => tasks.filter((task) => !task.deletedAt), [tasks]);
+  const recurringTemplates = useMemo(
+    () => activeTasks.filter((task) => task.dateMode === 'recurring' && !task.occurrenceMeta),
+    [activeTasks],
+  );
+  const filterOptions = useMemo(() => ({
+    activeTab: viewState.activeTab,
+    kanbanGroupBy: viewState.kanbanGroupBy,
+    showCompleted: viewState.showCompleted,
+    currentDate: viewState.logicalDate,
+    dayStartHour,
     taskOccurrences,
+    startOfWeek,
+    timeScopeFilter: viewState.timeScopeFilter,
+    objectTypeFilter: viewState.objectTypeFilter,
+    projectKindFilter: viewState.projectKindFilter,
+    projectStatusFilter: viewState.projectStatusFilter,
+    regularStatusFilter: viewState.regularStatusFilter,
+    sceneFilter: viewState.sceneFilter,
+    quadrantFilter: viewState.quadrantFilter,
+  }), [
     dayStartHour,
     startOfWeek,
+    taskOccurrences,
     viewState.activeTab,
     viewState.kanbanGroupBy,
-    viewState.showCompleted,
     viewState.logicalDate,
-    viewState.timeScopeFilter,
     viewState.objectTypeFilter,
     viewState.projectKindFilter,
     viewState.projectStatusFilter,
+    viewState.quadrantFilter,
     viewState.regularStatusFilter,
     viewState.sceneFilter,
-    viewState.quadrantFilter,
+    viewState.showCompleted,
+    viewState.timeScopeFilter,
   ]);
 
-  const scopeCounts = useMemo(() => (
-    countTaskManagerScopes(tasks, {
+  const rawFilteredTasks = useMemo(
+    () => filterTaskManagerTasks(tasks, filterOptions),
+    [filterOptions, tasks],
+  );
+
+  const isDayScopedListOrBoard = (
+    (viewState.timeScopeFilter === 'today' || viewState.timeScopeFilter === 'tomorrow')
+    && viewState.activeTab !== 'calendar'
+    && viewState.activeTab !== 'gantt'
+    && viewState.activeTab !== 'progress'
+  );
+
+  const filteredTasks = useMemo(() => {
+    if (!isDayScopedListOrBoard || recurringTemplates.length === 0 || viewState.objectTypeFilter === 'project') {
+      return rawFilteredTasks;
+    }
+
+    const targetDate = viewState.timeScopeFilter === 'today'
+      ? viewState.logicalDate
+      : dayjs(viewState.logicalDate).add(1, 'day').format('YYYY-MM-DD');
+    const resolvedOccurrences = resolveTasksForDate(
+      { tasks: recurringTemplates, taskOccurrences },
+      targetDate,
+      { startOfWeek },
+    );
+    const filteredOccurrences = filterTaskManagerTasks(resolvedOccurrences, filterOptions);
+    const nonRecurring = rawFilteredTasks.filter(
+      (task) => task.dateMode !== 'recurring' || Boolean(task.occurrenceMeta),
+    );
+    return [...nonRecurring, ...filteredOccurrences];
+  }, [
+    filterOptions,
+    isDayScopedListOrBoard,
+    rawFilteredTasks,
+    recurringTemplates,
+    startOfWeek,
+    taskOccurrences,
+    viewState.logicalDate,
+    viewState.objectTypeFilter,
+    viewState.timeScopeFilter,
+  ]);
+
+  const scopeCounts = useMemo(() => {
+    const baseCounts = countTaskManagerScopes(tasks, {
       activeTab: viewState.activeTab,
       kanbanGroupBy: viewState.kanbanGroupBy,
       showCompleted: viewState.showCompleted,
@@ -74,24 +118,68 @@ export function useTaskManagerDerivedData({
       projectStatusFilter: viewState.projectStatusFilter,
       regularStatusFilter: viewState.regularStatusFilter,
       quadrantFilter: viewState.quadrantFilter,
-    })
-  ), [
-    tasks,
-    taskOccurrences,
+    });
+
+    if (
+      recurringTemplates.length === 0
+      || viewState.objectTypeFilter === 'project'
+      || viewState.activeTab === 'calendar'
+      || viewState.activeTab === 'gantt'
+      || viewState.activeTab === 'progress'
+    ) {
+      return baseCounts;
+    }
+
+    const baseNonRecurring = filterTaskManagerTasks(
+      activeTasks.filter((task) => task.dateMode !== 'recurring' || Boolean(task.occurrenceMeta)),
+      {
+        ...filterOptions,
+        timeScopeFilter: 'all',
+        sceneFilter: null,
+      },
+    );
+    const todayDate = viewState.logicalDate;
+    const tomorrowDate = dayjs(viewState.logicalDate).add(1, 'day').format('YYYY-MM-DD');
+    const todayRecurringCount = filterTaskManagerTasks(
+      resolveTasksForDate({ tasks: recurringTemplates, taskOccurrences }, todayDate, { startOfWeek }),
+      { ...filterOptions, timeScopeFilter: 'today', sceneFilter: null },
+    ).length;
+    const tomorrowRecurringCount = filterTaskManagerTasks(
+      resolveTasksForDate({ tasks: recurringTemplates, taskOccurrences }, tomorrowDate, { startOfWeek }),
+      { ...filterOptions, timeScopeFilter: 'tomorrow', sceneFilter: null },
+    ).length;
+
+    return {
+      ...baseCounts,
+      timeScopes: {
+        ...baseCounts.timeScopes,
+        today:
+          baseNonRecurring.filter((task) => matchesTaskTimeScope(task, 'today', todayDate, dayStartHour, taskOccurrences, startOfWeek)).length
+          + todayRecurringCount,
+        tomorrow:
+          baseNonRecurring.filter((task) => matchesTaskTimeScope(task, 'tomorrow', todayDate, dayStartHour, taskOccurrences, startOfWeek)).length
+          + tomorrowRecurringCount,
+      },
+    };
+  }, [
+    activeTasks,
     dayStartHour,
+    filterOptions,
+    recurringTemplates,
     startOfWeek,
+    taskOccurrences,
+    tasks,
     viewState.activeTab,
     viewState.kanbanGroupBy,
-    viewState.showCompleted,
     viewState.logicalDate,
     viewState.objectTypeFilter,
     viewState.projectKindFilter,
     viewState.projectStatusFilter,
-    viewState.regularStatusFilter,
     viewState.quadrantFilter,
+    viewState.regularStatusFilter,
+    viewState.showCompleted,
   ]);
 
-  const activeTasks = useMemo(() => tasks.filter((task) => !task.deletedAt), [tasks]);
   const hasProjectTasks = useMemo(() => activeTasks.some(isProjectTask), [activeTasks]);
 
   const isTaskOpenForAI = useCallback((task: Task) => {

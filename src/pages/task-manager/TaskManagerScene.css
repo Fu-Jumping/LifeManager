@@ -81,6 +81,7 @@
   align-items: center;
   gap: 12px;
   min-width: 0;
+  max-width: 100%;
   padding: 10px 18px;
   border: 0;
   border-bottom: 1px solid var(--lm-paper-line);
@@ -88,6 +89,7 @@
   box-sizing: border-box;
   background: var(--lm-paper-bg);
   box-shadow: none;
+  overflow: hidden;
 }
 
 .task-manager-view-panel {
@@ -333,6 +335,10 @@
   outline: none;
 }
 
+.task-manager-inspector-backdrop {
+  display: none;
+}
+
 .task-manager-right-inspector {
   position: relative;
   width: 328px;
@@ -344,6 +350,13 @@
   flex-direction: column;
   overflow: hidden;
   box-sizing: border-box;
+}
+
+.task-manager-inspector__collapse-hint {
+  display: none;
+  color: var(--lm-paper-text-tertiary);
+  font-size: 11px;
+  white-space: nowrap;
 }
 
 .task-manager-inspector__header {
@@ -881,6 +894,8 @@
   display: flex;
   align-items: center;
   gap: 10px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .task-manager-toolbar__rail-toggle {
@@ -1018,12 +1033,14 @@
   border: 0;
   border-radius: 7px;
   padding: 0 8px;
+  overflow: hidden;
   background: transparent;
   color: var(--lm-paper-text-secondary);
   font-family: var(--lm-paper-font);
   font-size: 12.5px;
   line-height: 18px;
   font-weight: 500;
+  text-overflow: ellipsis;
   cursor: pointer;
   white-space: nowrap;
   transition: color 160ms ease, background-color 160ms ease, box-shadow 160ms ease;
@@ -1254,6 +1271,7 @@
 .task-manager-table-header__cell {
   position: relative;
   min-width: 0;
+  overflow: hidden;
   padding-right: 10px;
 }
 
@@ -1267,12 +1285,21 @@
   align-items: center;
   gap: 6px;
   min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
   border: 0;
   padding: 0;
   background: transparent;
   color: inherit;
   font: inherit;
   text-align: left;
+}
+
+.task-manager-table-header__sort > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .task-manager-table-header__sort {
@@ -1366,6 +1393,9 @@
   align-items: center;
   gap: 10px;
   min-width: 0;
+  overflow: hidden;
+  padding-right: 8px;
+  box-sizing: border-box;
 }
 
 .task-manager-table-row__color {
@@ -1376,7 +1406,9 @@
 }
 
 .task-manager-table-row__copy {
+  flex: 1 1 auto;
   min-width: 0;
+  overflow: hidden;
 }
 
 .task-manager-table-row__cell {
@@ -1413,6 +1445,8 @@
   display: -webkit-box;
   margin: 3px 0 0;
   overflow: hidden;
+  overflow-wrap: anywhere;
+  word-break: break-word;
   color: var(--lm-paper-text-secondary);
   font-size: 12px;
   line-height: 16px;
@@ -1504,11 +1538,27 @@
 .task-manager-table-row__progress {
   display: grid;
   gap: 6px;
-  width: min(100%, 110px);
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
   color: var(--lm-paper-text);
   font-size: 12px;
   line-height: 14px;
   font-variant-numeric: tabular-nums;
+}
+
+.task-manager-table-row__progress-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.task-manager-table-view__load-more {
+  display: flex;
+  justify-content: center;
+  padding: 14px 24px 18px;
 }
 
 .task-manager-progress-bar {
@@ -1915,10 +1965,15 @@
 }
 
 .task-manager-quadrant__scroll {
+  --task-manager-scroll-feather: 8px;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 10px;
+  padding: 8px 10px;
+}
+
+.task-manager-calendar {
+  position: relative;
 }
 
 .task-manager-calendar__scroll {
@@ -2748,7 +2803,6 @@
 }
 
 .task-manager-table-view__empty.task-manager-empty-state--compact,
-.task-manager-calendar__empty-overlay,
 .task-manager-gantt__empty-overlay,
 .task-manager-kanban__empty-overlay,
 .task-manager-quadrant__empty-overlay {
@@ -2757,7 +2811,6 @@
   box-shadow: none;
 }
 
-.task-manager-calendar__empty-overlay,
 .task-manager-gantt__empty-overlay,
 .task-manager-kanban__empty-overlay,
 .task-manager-quadrant__empty-overlay {
@@ -2766,7 +2819,6 @@
   pointer-events: none;
 }
 
-.task-manager-calendar__empty-overlay .lm-ds-btn,
 .task-manager-gantt__empty-overlay .lm-ds-btn,
 .task-manager-kanban__empty-overlay .lm-ds-btn,
 .task-manager-quadrant__empty-overlay .lm-ds-btn {
@@ -2779,7 +2831,32 @@
 }
 
 .task-manager-calendar__empty-overlay {
-  inset: clamp(78px, 11vh, 112px) clamp(18px, 4vw, 64px) 20px;
+  position: absolute;
+  right: 20px;
+  bottom: 18px;
+  z-index: 7;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  width: auto;
+  height: auto;
+  min-height: 0;
+  padding: 10px 14px;
+  border: 1px solid var(--lm-paper-line);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--lm-paper-surface) 94%, transparent);
+  box-shadow: var(--lm-paper-shadow-float);
+  pointer-events: auto;
+}
+
+.task-manager-calendar__empty-overlay .task-manager-empty-state__icon {
+  width: 40px;
+  height: 40px;
+}
+
+.task-manager-calendar__empty-overlay .task-manager-empty-state__description {
+  font-size: 13px;
 }
 
 .task-manager-gantt__empty-overlay {
@@ -2811,7 +2888,8 @@
   .task-manager-toolbar__today {
     grid-column: 1;
     grid-row: 2;
-    width: 210px;
+    width: min(100%, 210px);
+    min-width: 0;
   }
 
   .task-manager-toolbar__actions {
@@ -2820,12 +2898,35 @@
     justify-self: end;
     align-self: center;
     flex-wrap: wrap;
+    max-width: 100%;
+    min-width: 0;
     margin-top: 0;
   }
 
   .task-manager-calendar__task em,
   .task-manager-calendar__task i {
     display: none;
+  }
+}
+
+@media (max-width: 680px) {
+  .task-manager-figma-scene__top-band {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto auto;
+    padding: 8px 12px;
+  }
+
+  .task-manager-toolbar__today {
+    grid-column: 1;
+    grid-row: 2;
+    width: 100%;
+  }
+
+  .task-manager-toolbar__actions {
+    grid-column: 1;
+    grid-row: 3;
+    justify-self: stretch;
+    justify-content: flex-end;
   }
 }
 
@@ -2847,6 +2948,7 @@
     bottom: 0;
     left: 0;
     z-index: 16;
+    max-width: calc(100% - 32px);
     box-shadow: var(--lm-paper-shadow-float);
   }
 }
@@ -2856,25 +2958,77 @@
     position: relative;
   }
 
+  .task-manager-inspector-backdrop {
+    display: block;
+    position: absolute;
+    inset: 0;
+    z-index: 17;
+    background: rgba(43, 37, 30, 0.14);
+    cursor: pointer;
+  }
+
+  html[data-color-mode='dark'] .task-manager-inspector-backdrop {
+    background: rgba(0, 0, 0, 0.28);
+  }
+
   .task-manager-right-inspector {
     position: absolute;
     top: 0;
     bottom: 0;
     right: 0;
-    z-index: 16;
+    z-index: 18;
+    width: min(328px, calc(100% - 32px));
+    min-width: 0;
+    max-width: 328px;
     box-shadow: var(--lm-paper-shadow-float);
+  }
+
+  .task-manager-inspector__collapse-hint {
+    display: inline-flex;
+    align-items: center;
   }
 }
 
 @media (max-width: 1240px) {
   .task-manager-quadrant {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    grid-template-rows: repeat(3, minmax(0, 1fr));
+    grid-template-rows: repeat(3, minmax(156px, 1fr));
+    gap: 8px;
+    padding: 10px 14px;
+    overflow-y: auto;
+    scrollbar-width: none;
+  }
+
+  .task-manager-quadrant__header {
+    min-height: 34px;
+    padding: 6px 10px;
+  }
+
+  .task-manager-quadrant__scroll {
+    --task-manager-scroll-feather: 4px;
+    padding: 6px 8px;
   }
 
   .task-manager-quadrant__cell[data-testid='task-manager-quadrant-someday'] {
     grid-row: auto;
     grid-column: 1 / -1;
+  }
+}
+
+@media (max-height: 760px) {
+  .task-manager-quadrant {
+    gap: 8px;
+    padding: 10px 14px;
+  }
+
+  .task-manager-quadrant__header {
+    min-height: 34px;
+    padding: 6px 10px;
+  }
+
+  .task-manager-quadrant__scroll {
+    --task-manager-scroll-feather: 4px;
+    padding: 6px 8px;
   }
 }
 

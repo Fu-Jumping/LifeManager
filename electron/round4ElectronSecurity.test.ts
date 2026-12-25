@@ -605,4 +605,90 @@ describe('Round 4 Slice A — Electron security & bridge hardening', () => {
       expect(input.find((m) => m.role === 'user')?.content[0]?.type).toBe('input_text');
     }
   });
+
+  it('T01-08 & T02-07: auxiliary preload branches expose trimmed typed bridges and focusFloating exposes theme-only getStartupSnapshot', async () => {
+    const exposedByKey = new Map<string, Record<string, unknown>>();
+    const sendSyncMock = vi.fn((channel: string) => {
+      if (channel === 'app:get-startup-theme-snapshot') {
+        return {
+          userTheme: 'soil',
+          theme: 'soil',
+          backgroundColor: '#161513',
+          colorScheme: 'dark',
+          colorMode: 'dark',
+          colorModePref: 'dark',
+          themePref: 'manual',
+          extraSensitiveField: 'should-not-leak',
+        };
+      }
+      return null;
+    });
+
+    const loadPreloadWithSearch = async (search: string) => {
+      exposedByKey.clear();
+      sendSyncMock.mockClear();
+      vi.resetModules();
+      vi.stubGlobal('window', { location: { search } });
+      vi.doMock('electron', () => ({
+        contextBridge: {
+          exposeInMainWorld: vi.fn((key: string, api: Record<string, unknown>) => {
+            exposedByKey.set(key, api);
+          }),
+        },
+        ipcRenderer: {
+          invoke: vi.fn(),
+          send: vi.fn(),
+          sendSync: sendSyncMock,
+          on: vi.fn(),
+          removeListener: vi.fn(),
+        },
+        webUtils: {
+          getPathForFile: vi.fn(() => ''),
+        },
+      }));
+      await import('./preload');
+    };
+
+    try {
+      // 1) focusFloating=1 branch: exposes trimmed FocusFloatingElectronAPI + readonly theme-only getStartupSnapshot
+      await loadPreloadWithSearch('?focusFloating=1');
+      expect(exposedByKey.has('notesAPI')).toBe(false);
+      expect(exposedByKey.has('journalLibraryAPI')).toBe(false);
+      const floatApi = exposedByKey.get('electronAPI')!;
+      expect(floatApi).toBeTruthy();
+      expect(typeof floatApi.getStartupSnapshot).toBe('function');
+      expect(floatApi).not.toHaveProperty('dbWrite');
+      expect(floatApi).not.toHaveProperty('dbUpdate');
+      expect(floatApi).not.toHaveProperty('aiSecretRead');
+      expect(floatApi).not.toHaveProperty('backupExportPackage');
+
+      const snap = (floatApi.getStartupSnapshot as () => Record<string, unknown>)();
+      expect(sendSyncMock).toHaveBeenCalledWith('app:get-startup-theme-snapshot');
+      expect(snap).toEqual({
+        userTheme: 'soil',
+        theme: 'soil',
+        backgroundColor: '#161513',
+        colorScheme: 'dark',
+        colorMode: 'dark',
+        colorModePref: 'dark',
+        themePref: 'manual',
+      });
+      expect(snap).not.toHaveProperty('extraSensitiveField');
+
+      // 2) notes-export=1 branch: exposes only authorizeMediaPaths + notesAPI.readFile + notesExportInternal
+      await loadPreloadWithSearch('?notes-export=1&filePath=a.md');
+      expect(Object.keys(exposedByKey.get('electronAPI')!)).toEqual(['authorizeMediaPaths']);
+      expect(Object.keys(exposedByKey.get('notesAPI')!)).toEqual(['readFile']);
+      expect(Object.keys(exposedByKey.get('notesExportInternal')!)).toEqual(['notifyReady', 'notifyError']);
+      expect(exposedByKey.has('journalLibraryAPI')).toBe(false);
+
+      // 3) tampered query params: exposes nothing at all
+      await loadPreloadWithSearch('?notes-export=1&focusFloating=1');
+      expect(exposedByKey.size).toBe(0);
+    } finally {
+      vi.doUnmock('electron');
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  });
 });

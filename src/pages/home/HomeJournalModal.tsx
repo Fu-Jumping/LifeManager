@@ -11,6 +11,7 @@ type HomeJournalModalProps = {
   value: string;
   chars: number;
   saving: boolean;
+  readOnly?: boolean;
   onChange: (value: string) => void;
   onClose: () => void;
 };
@@ -21,6 +22,7 @@ const HomeJournalModal: React.FC<HomeJournalModalProps> = ({
   value,
   chars,
   saving,
+  readOnly = false,
   onChange,
   onClose,
 }) => (
@@ -59,6 +61,7 @@ const HomeJournalModal: React.FC<HomeJournalModalProps> = ({
           placeholder="记录今天发生的趣事、感悟..."
           height={520}
           preview="live"
+          readOnly={readOnly}
           focusToEndOnContainerClick
         />
       </Suspense>

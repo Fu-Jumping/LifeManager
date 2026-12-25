@@ -70,4 +70,58 @@ describe('progressRecords core', () => {
     const twice = migrateLegacyTaskLogsToRecords(once);
     expect(twice.progressRecords).toHaveLength(3);
   });
+
+  it('T07-14: disambiguates same-timestamp logs with index suffix, rounds fractional hours, and keeps legacy unindexed IDs idempotent', () => {
+    const sharedTs = 1710000005000;
+    const db: any = {
+      tasks: [
+        {
+          id: 't-dup-ts',
+          title: 'dup',
+          dateMode: 'progress',
+          progressConfig: {
+            type: 'time',
+            unit: '小时',
+            total: 5,
+            logs: [
+              { date: '2026-03-07', value: 0.15, timestamp: sharedTs },
+              { date: '2026-03-07', value: 0.33, timestamp: sharedTs },
+            ],
+          },
+        },
+        {
+          id: 't-legacy',
+          title: 'legacy',
+          dateMode: 'progress',
+          progressConfig: {
+            type: 'count',
+            unit: '次',
+            total: 10,
+            logs: [{ date: '2026-03-07', value: 2, timestamp: 1710000009000 }],
+          },
+        },
+      ],
+      progressRecords: [
+        {
+          id: 't-legacy:1710000009000',
+          taskId: 't-legacy',
+          date: '2026-03-07',
+          unitType: 'count',
+          delta: 2,
+          source: 'import',
+          createdAt: '2024-03-09T16:00:09.000Z',
+        },
+      ],
+    };
+
+    const migrated = migrateLegacyTaskLogsToRecords(db);
+    expect(migrated.progressRecords).toHaveLength(3);
+    expect(migrated.progressRecords.find((r: any) => r.id === `t-dup-ts:${sharedTs}:0`)?.delta).toBe(9);
+    expect(migrated.progressRecords.find((r: any) => r.id === `t-dup-ts:${sharedTs}:1`)?.delta).toBe(20);
+    // 旧版无索引 ID 对应的第 0 条不重复迁移
+    expect(migrated.progressRecords.filter((r: any) => r.taskId === 't-legacy')).toHaveLength(1);
+
+    const reMigrated = migrateLegacyTaskLogsToRecords(migrated);
+    expect(reMigrated.progressRecords).toHaveLength(3);
+  });
 });

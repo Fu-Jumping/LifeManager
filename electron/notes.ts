@@ -36,14 +36,18 @@ import {
   cleanupNotesMetaOnDelete,
   createNotesError,
   isMarkdownFileName,
+  mergeNotesMeta,
   migrateNotesMetaOnPathChange,
   normalizeNotesMeta,
   pathExists,
+  pruneConfirmedMissingMetaDocs,
+  pruneStaleNotesMetaAfterScan,
   readNotesMetaFromRoot,
   resolveAndValidateTargetPath,
   resolvePathInRoot,
   searchNotes,
   validateNoteSegmentName,
+  writeMergedNotesMetaToRoot,
   writeNotesMetaToRoot,
   type FileNode,
   type NoteMetaEntry,
@@ -63,14 +67,18 @@ export {
   cleanupNotesMetaOnDelete,
   createNotesError,
   isMarkdownFileName,
+  mergeNotesMeta,
   migrateNotesMetaOnPathChange,
   normalizeNotesMeta,
   pathExists,
+  pruneConfirmedMissingMetaDocs,
+  pruneStaleNotesMetaAfterScan,
   readNotesMetaFromRoot,
   resolveAndValidateTargetPath,
   resolvePathInRoot,
   searchNotes,
   validateNoteSegmentName,
+  writeMergedNotesMetaToRoot,
   writeNotesMetaToRoot,
 };
 
@@ -439,29 +447,24 @@ const loadNotesExportWindow = async (exportWindow: ElectronBrowserWindow, noteFi
 const EXPORT_VIEW_TIMEOUT_MS = 15_000;
 const EXPORT_PDF_PRINT_TIMEOUT_MS = 30_000;
 const activeExportWindows = new Set<ElectronBrowserWindow>();
-let exportBeforeQuitRegistered = false;
 
-const ensureExportBeforeQuitCleanup = () => {
-  if (exportBeforeQuitRegistered || typeof app?.once !== 'function') {
-    return;
-  }
-  exportBeforeQuitRegistered = true;
-  app.once('before-quit', () => {
-    activeExportWindows.forEach((win) => {
-      try {
-        if (!win.isDestroyed?.()) {
-          win.destroy?.();
-        }
-      } catch {
-        // Ignore teardown failures during app shutdown.
+/**
+ * T02-05: 仅在主进程不可逆退出阶段调用，避免用户取消退出时误杀正在导出的窗口。
+ */
+export const cleanupAllExportWindows = (): void => {
+  for (const win of Array.from(activeExportWindows)) {
+    try {
+      if (!win.isDestroyed?.()) {
+        win.destroy?.();
       }
-    });
-    activeExportWindows.clear();
-  });
+    } catch {
+      // Ignore teardown failures during app shutdown.
+    }
+  }
+  activeExportWindows.clear();
 };
 
 const createNotesExportWindow = (sourceWindow?: ElectronBrowserWindow | null) => {
-  ensureExportBeforeQuitCleanup();
   const safeParent = sourceWindow && !(sourceWindow.isDestroyed?.()) ? sourceWindow : undefined;
   const exportWin = new BrowserWindow({
     width: 900,
@@ -701,13 +704,21 @@ const normalizeNotesRootKey = (root: string): string => {
 const isSameNotesRoot = (leftRoot: string, rightRoot: string): boolean =>
   normalizeNotesRootKey(leftRoot) === normalizeNotesRootKey(rightRoot);
 
+const HTML_ENTITY_DECODE_MAP: Record<string, string> = {
+  '&quot;': '"',
+  '&#39;': "'",
+  '&apos;': "'",
+  '&lt;': '<',
+  '&gt;': '>',
+  '&amp;': '&',
+  '&#38;': '&',
+  '&#x26;': '&',
+};
+
 const decodeBasicHtmlEntities = (value: string): string =>
-  value
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;|&apos;/gi, "'")
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
-    .replace(/&amp;/gi, '&');
+  value.replace(/&(?:quot|#39|apos|lt|gt|amp|#38|#x26);/gi, (entity) =>
+    HTML_ENTITY_DECODE_MAP[entity.toLowerCase()] ?? entity,
+  );
 
 /**
  * 线性扫描 Markdown/HTML 中的 `<img ... src="...">` / `<img ... src='...'>` / 无引号 `src=...`，
@@ -806,12 +817,66 @@ export const extractHtmlImgSources = (markdown: string): string[] => {
   return sources;
 };
 
+const URL_SCHEME_PREFIX_RE = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
+
+const safeDecodeUriPath = (value: string): string => {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+};
+
+/**
+ * T10-08: 解析笔记中的图片源（支持绝对本地路径、file/lifemanager-file URL 与相对路径），
+ * 其中相对路径相对于当前笔记所在目录解析，并严格校验不越出 notesRoot。
+ */
+export const resolveNoteImageFilePath = (
+  rawSrc: string,
+  noteFilePath: string,
+  notesRoot: string,
+): string | null => {
+  const decoded = decodeBasicHtmlEntities(String(rawSrc ?? '')).trim();
+  if (!decoded) {
+    return null;
+  }
+
+  const direct = localMediaSourceToFilePath(decoded);
+  if (direct) {
+    return direct;
+  }
+
+  if (
+    decoded.startsWith('#')
+    || decoded.startsWith('//')
+    || URL_SCHEME_PREFIX_RE.test(decoded)
+  ) {
+    return null;
+  }
+
+  const cleanRelative = decoded.split(/[?#]/)[0]?.trim() ?? '';
+  if (!cleanRelative) {
+    return null;
+  }
+
+  const decodedRelative = safeDecodeUriPath(cleanRelative);
+  const noteDir = path.dirname(path.resolve(noteFilePath));
+  const candidate = path.resolve(noteDir, decodedRelative);
+  try {
+    const safePath = resolvePathInRoot(candidate, notesRoot);
+    assertNotRootOrInternalNotePath(safePath, notesRoot);
+    return safePath;
+  } catch {
+    return null;
+  }
+};
+
 export const extractNoteImageSources = (markdown: string): string[] => {
   if (!markdown) {
     return [];
   }
   return Array.from(new Set([
-    ...extractMarkdownImageSources(markdown),
+    ...extractMarkdownImageSources(markdown).map((src) => decodeBasicHtmlEntities(src).trim()).filter(Boolean),
     ...extractHtmlImgSources(markdown),
   ]));
 };
@@ -830,11 +895,19 @@ const runInNotesRootQueue = <T>(root: string, task: () => Promise<T>): Promise<T
   return next;
 };
 
-export const drainNotesRootQueue = async (root: string = getNotesRoot()): Promise<void> => {
-  const key = normalizeNotesRootKey(root);
-  const pending = notesRootQueues.get(key);
-  if (pending) {
-    await pending.catch(() => undefined);
+export const drainNotesRootQueue = async (root?: string): Promise<void> => {
+  if (root !== undefined) {
+    const key = normalizeNotesRootKey(root);
+    while (notesRootQueues.has(key)) {
+      const pending = notesRootQueues.get(key);
+      if (!pending) break;
+      await pending.catch(() => undefined);
+    }
+    return;
+  }
+  while (notesRootQueues.size > 0) {
+    const pendingAll = Array.from(notesRootQueues.values());
+    await Promise.all(pendingAll.map((pending) => pending.catch(() => undefined)));
   }
 };
 
@@ -921,7 +994,7 @@ export const setupNotesHandlers = () => {
     'notes:write-meta',
     async (
       event,
-      meta: NotesLibraryMeta & { expectedRootPath?: string },
+      meta: NotesLibraryMeta & { expectedRootPath?: string; merge?: boolean },
       expectedRootPathArg?: string,
     ) => {
       try {
@@ -957,8 +1030,12 @@ export const setupNotesHandlers = () => {
             };
           }
           const prevMeta = await readNotesMetaFromRoot(root).catch(() => null);
-          await writeNotesMetaToRoot(root, meta);
-          if (haveNoteTagsChanged(prevMeta, meta)) {
+          const candidateMeta = meta?.merge === true
+            ? mergeNotesMeta(prevMeta, meta)
+            : normalizeNotesMeta(meta);
+          const prunedMeta = await pruneConfirmedMissingMetaDocs(root, candidateMeta);
+          await writeNotesMetaToRoot(root, prunedMeta);
+          if (haveNoteTagsChanged(prevMeta, prunedMeta)) {
             await syncAllNotesFtsBestEffort(root);
           }
           return { success: true as const };
@@ -1222,15 +1299,28 @@ export const setupNotesHandlers = () => {
       const root = await ensureRootExists();
       const resolvedTargetDir = resolvePathInRoot(targetDir || root, root);
       assertNotRootOrInternalNotePath(resolvedTargetDir, root, { allowRoot: true });
-      if (!isMarkdownFileName(sourcePath)) {
-        throw createNotesError('INVALID_PATH', 'Only .md files are supported');
+      if (typeof sourcePath !== 'string' || !sourcePath.trim()) {
+        throw createNotesError('INVALID_PATH', '请选择要导入的 Markdown (.md) 文件');
       }
 
       const resolvedSourcePath = path.resolve(sourcePath);
-      const baseName = validateNoteSegmentName(path.basename(resolvedSourcePath));
+      const sourceLstat = typeof fs.lstat === 'function'
+        ? await fs.lstat(resolvedSourcePath).catch(() => null)
+        : null;
+      if (sourceLstat && typeof sourceLstat.isSymbolicLink === 'function' && sourceLstat.isSymbolicLink()) {
+        throw createNotesError('INVALID_PATH', '不支持导入符号链接或快捷方式，请选择真实的 .md 文件');
+      }
       const sourceStat = await fs.stat(resolvedSourcePath).catch(() => null);
+      if (sourceStat && typeof sourceStat.isDirectory === 'function' && sourceStat.isDirectory()) {
+        throw createNotesError('INVALID_PATH', '暂不支持直接导入文件夹，请拖入或选择 .md 格式的笔记文件');
+      }
+      if (!isMarkdownFileName(sourcePath)) {
+        throw createNotesError('INVALID_PATH', '仅支持导入 Markdown (.md) 格式的文件，暂不支持文件夹或其他格式');
+      }
+
+      const baseName = validateNoteSegmentName(path.basename(resolvedSourcePath));
       if (sourceStat && typeof sourceStat.isFile === 'function' && !sourceStat.isFile()) {
-        throw createNotesError('INVALID_PATH', '仅支持导入 Markdown 文件');
+        throw createNotesError('INVALID_PATH', '仅支持导入有效的 Markdown (.md) 文件，暂不支持文件夹或其他格式');
       }
       if (typeof sourceStat?.size === 'number' && sourceStat.size > MAX_NOTE_OPEN_BYTES) {
         throw createNotesError('INVALID_PATH', '导入文件过大（超过 20 MB），暂不支持导入');
@@ -1315,7 +1405,7 @@ export const setupNotesHandlers = () => {
         const localFilePaths = Array.from(
           new Set(
             extractNoteImageSources(markdown)
-              .map((src) => localMediaSourceToFilePath(src))
+              .map((src) => resolveNoteImageFilePath(src, safeFilePath, root))
               .filter((p): p is string => Boolean(p)),
           ),
         );

@@ -268,14 +268,24 @@ const normalizeDietRecord = (record: Partial<DietRecord>): DietRecord => {
   });
 };
 
+export const resolveDietFavoriteIcons = (
+  favorite: Pick<Partial<DietFavorite>, 'icons'> & { icon?: unknown },
+): string[] => {
+  const icons = Array.isArray(favorite.icons) ? favorite.icons.filter(isNonEmptyString) : [];
+  if (icons.length > 0) {
+    return icons;
+  }
+  return isNonEmptyString(favorite.icon) ? [favorite.icon] : [];
+};
+
 const normalizeDietFavorite = (
-  favorite: Partial<DietFavorite>,
+  favorite: Partial<DietFavorite> & { icon?: unknown },
 ): DietFavorite => {
   const createdAt = favorite.createdAt ?? EPOCH_ISO;
   return omitUndefinedFields({
     id: favorite.id ?? '',
     name: favorite.name ?? '',
-    icons: Array.isArray(favorite.icons) ? favorite.icons.filter(isNonEmptyString) : [],
+    icons: resolveDietFavoriteIcons(favorite),
     tags: Array.isArray(favorite.tags) ? favorite.tags : [],
     feeling: favorite.feeling,
     createdAt,

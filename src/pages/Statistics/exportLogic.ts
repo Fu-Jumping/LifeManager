@@ -24,6 +24,8 @@ export type ResolveStatisticsExportTargetOptions = {
 export type StatisticsExportTarget = {
   effectiveRange: StatisticsRange;
   warningMessage?: string;
+  noticeMessage?: string;
+  restrictionHint?: string;
   exportTemplate: StatisticsExportTemplate;
   fileNameToken: string;
 };
@@ -151,6 +153,7 @@ export const resolveStatisticsExportTarget = ({
       return {
         effectiveRange: selectedRange,
         warningMessage: '未来周不可导出',
+        restrictionHint: '请选择已结束的历史周，或点击顶栏日历按钮使用自定义区间导出。',
         exportTemplate: 'weekly',
         fileNameToken: formatRangeToken(selectedRange),
       };
@@ -171,6 +174,7 @@ export const resolveStatisticsExportTarget = ({
       return {
         effectiveRange: previousWeek,
         warningMessage: undefined,
+        noticeMessage: '当前为本周第一天，将导出上周完整周期数据',
         exportTemplate: 'weekly',
         fileNameToken: formatRangeToken(previousWeek),
       };
@@ -180,6 +184,7 @@ export const resolveStatisticsExportTarget = ({
       return {
         effectiveRange: selectedRange,
         warningMessage: '当前周仅可在本周最后一天导出',
+        restrictionHint: '可点击顶栏日历按钮选择自定义区间导出已过日期。',
         exportTemplate: 'weekly',
         fileNameToken: formatRangeToken(selectedRange),
       };
@@ -203,6 +208,7 @@ export const resolveStatisticsExportTarget = ({
     return {
       effectiveRange: selectedMonth,
       warningMessage: '未来月不可导出',
+      restrictionHint: '请选择已结束的历史月份，或点击顶栏日历按钮使用自定义区间导出。',
       exportTemplate: 'monthly',
       fileNameToken: formatRangeToken(selectedMonth),
     };
@@ -227,6 +233,7 @@ export const resolveStatisticsExportTarget = ({
     return {
       effectiveRange: previousMonth,
       warningMessage: undefined,
+      noticeMessage: '当前为本月 1 日，将导出上月完整周期数据',
       exportTemplate: 'monthly',
       fileNameToken: formatRangeToken(previousMonth),
     };
@@ -239,6 +246,7 @@ export const resolveStatisticsExportTarget = ({
     return {
       effectiveRange: selectedMonth,
       warningMessage: '当前月仅可在月末最后 3 天或次月 1 日导出',
+      restrictionHint: '可点击顶栏日历按钮选择自定义区间导出已过日期。',
       exportTemplate: 'monthly',
       fileNameToken: formatRangeToken(selectedMonth),
     };

@@ -17,9 +17,25 @@ interface SupplementaryFocusModalProps {
   visible: boolean;
   onCancel: () => void;
   onSuccess: () => void;
+  defaultDate?: string;
 }
 
-const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visible, onCancel, onSuccess }) => {
+const resolveInitialModalDate = (defaultDate: string | undefined, dayStartHour: number): dayjs.Dayjs => {
+  if (defaultDate) {
+    const parsed = dayjs(defaultDate);
+    if (parsed.isValid()) {
+      return parsed;
+    }
+  }
+  return resolveLogicalDate(undefined, dayStartHour);
+};
+
+const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({
+  visible,
+  onCancel,
+  onSuccess,
+  defaultDate,
+}) => {
   const { message: messageApi, modal } = App.useApp();
   const discardConfirmRef = useRef<ReturnType<typeof modal.confirm> | null>(null);
   const formDirtyRef = useRef(false);
@@ -67,7 +83,7 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
     dateManuallyEditedRef.current = false;
     manualForm.resetFields();
     manualForm.setFieldsValue({
-      date: resolveLogicalDate(undefined, dayStartHourRef.current),
+      date: resolveInitialModalDate(defaultDate, dayStartHourRef.current),
       duration: 30,
       tag: '自主学习',
       isConcurrent: false,
@@ -88,7 +104,7 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
         setDayStartHour(nextDayStartHour);
         if (!dateManuallyEditedRef.current) {
           manualForm.setFieldsValue({
-            date: resolveLogicalDate(undefined, nextDayStartHour),
+            date: resolveInitialModalDate(defaultDate, nextDayStartHour),
           });
         }
         setExistingLogs(dbData.focusLogs || []);
@@ -106,7 +122,7 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
     return () => {
       cancelled = true;
     };
-  }, [visible, manualForm]);
+  }, [visible, manualForm, defaultDate]);
 
   const onValuesChange = (changedValues: any, allValues: any) => {
     formDirtyRef.current = true;
@@ -316,7 +332,7 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
           layout="vertical"
           disabled={confirmLoading}
           className="paper-form-stack supplementary-focus-paper-form"
-          initialValues={{ date: dayjs(), duration: 30, tag: '自主学习', isConcurrent: false, allowCrossMidnight: false }}
+          initialValues={{ date: resolveInitialModalDate(defaultDate, dayStartHour), duration: 30, tag: '自主学习', isConcurrent: false, allowCrossMidnight: false }}
           onValuesChange={onValuesChange}
         >
           <section className="paper-section-card">

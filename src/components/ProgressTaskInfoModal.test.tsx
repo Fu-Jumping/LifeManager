@@ -1,5 +1,5 @@
 import { App } from 'antd';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import dayjs from 'dayjs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -583,5 +583,46 @@ describe('ProgressTaskInfoModal', () => {
       expect(screen.getByText('扣减后累计进度不能小于 0')).toBeInTheDocument();
     });
     expect((window as any).electronAPI.dbUpdate).not.toHaveBeenCalled();
+  });
+
+  it('T07-12: refreshes day-progress lock across dayStartHour rollover via useLogicalToday when todayDate is omitted', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date(2026, 4, 10, 3, 59, 59));
+    try {
+      const dayTask = {
+        ...(window as any).__test_db__.tasks[0],
+        id: 'project-day-rollover',
+        startDate: '2026-05-09',
+        progressConfig: { type: 'count', total: 21, unit: '天', currentCount: 1 },
+        projectMeta: { kind: 'continuous', status: 'in_progress' },
+      };
+
+      render(
+        <App>
+          <ProgressTaskInfoModal
+            open
+            task={dayTask}
+            dayStartHour={4}
+            onClose={vi.fn()}
+            onEdit={vi.fn()}
+            onChanged={vi.fn()}
+          />
+        </App>,
+      );
+
+      const plusBtn = screen.getByRole('button', { name: '增加项目进度' });
+      expect(plusBtn).toBeDisabled();
+      expect(plusBtn).toHaveAttribute('title', '今日天数已记录');
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2000);
+      });
+
+      await waitFor(() => {
+        expect(screen.getByRole('button', { name: '增加项目进度' })).not.toBeDisabled();
+      });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

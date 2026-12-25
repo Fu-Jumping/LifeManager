@@ -407,32 +407,33 @@ export const createStreamDeltaPump = (params: {
     const rawStepIndex = (event as AIChatStreamEvent & { stepIndex?: unknown }).stepIndex;
     const hasFiniteStepIndex =
       typeof rawStepIndex === 'number' && Number.isFinite(rawStepIndex);
-    if (hasFiniteStepIndex) {
-      if (rawStepIndex < activeStepIndex) {
-        return;
-      }
-      if (rawStepIndex > activeStepIndex) {
-        activeStepIndex = rawStepIndex;
-      }
-    }
+    const isPriorStepUpdate = hasFiniteStepIndex && rawStepIndex < activeStepIndex;
 
     if (event.kind === 'reset') {
       clearTimer();
+      activeStepIndex = -1;
       state.targetText = '';
       state.displayedText = '';
-      if (hasFiniteStepIndex) {
-        targetReasoningByStep.delete(rawStepIndex);
-        displayedReasoningByStep.delete(rawStepIndex);
-        toolCallsByStep.delete(rawStepIndex);
-      } else {
-        targetReasoningByStep.clear();
-        displayedReasoningByStep.clear();
-        toolCallsByStep.clear();
-      }
+      state.statusText = '';
+      targetReasoningByStep.clear();
+      displayedReasoningByStep.clear();
+      toolCallsByStep.clear();
       leadingFlushDone = false;
       leadingTextFlushDone = false;
       state.dirty = false;
       params.onFlush(buildDisplayedSnapshot());
+      return;
+    }
+
+    if (hasFiniteStepIndex && rawStepIndex > activeStepIndex) {
+      activeStepIndex = rawStepIndex;
+    }
+
+    if (isPriorStepUpdate && (
+      event.kind === 'text-delta'
+      || event.kind === 'status'
+      || event.kind === 'replace-final-reply'
+    )) {
       return;
     }
 
@@ -451,10 +452,12 @@ export const createStreamDeltaPump = (params: {
     if (event.kind === 'tool-call-start' || event.kind === 'tool-call-result') {
       const step = hasFiniteStepIndex ? rawStepIndex : Math.max(0, activeStepIndex);
       const toolName = upsertToolCallTrace(step, event, event.kind);
-      state.statusText =
-        event.kind === 'tool-call-start'
-          ? formatToolProgressStatus(toolName)
-          : '正在整理结果…';
+      if (!isPriorStepUpdate) {
+        state.statusText =
+          event.kind === 'tool-call-start'
+            ? formatToolProgressStatus(toolName)
+            : '正在整理结果…';
+      }
       // 进入工具调用前本步思考已产出完毕，同步该步思考缓冲以保持时间线顺序整洁。
       const stepReasoning = targetReasoningByStep.get(step);
       if (stepReasoning !== undefined) {

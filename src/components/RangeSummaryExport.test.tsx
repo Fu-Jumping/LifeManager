@@ -301,4 +301,38 @@ describe('RangeSummaryExport', () => {
     // Mid-year day project starting 2026-06-01 evaluated at logicalToday 2026-06-15 has 15 days max, not 50
     expect(screen.getByText('15 / 100 天')).toBeInTheDocument();
   });
+
+  it('T12-09: enables dot on Line chart for single-day exports and disables dot when multiple points exist', () => {
+    const { rerender } = render(
+      <RangeSummaryExport
+        startDate="2026-04-01"
+        endDate="2026-04-01"
+        stats={{ totalFocus: 45, avgFocus: 45, completionRate: '100%' }}
+        dailyFocus={[{ date: '2026-04-01', value: 45, label: '2026-04-01' }]}
+        tagDistribution={[]}
+        habits={[]}
+        progressTasks={[]}
+      />,
+    );
+
+    expect(captured.lineProps.at(-1)?.dot).toBeTruthy();
+
+    captured.lineProps = [];
+    rerender(
+      <RangeSummaryExport
+        startDate="2026-04-01"
+        endDate="2026-04-02"
+        stats={{ totalFocus: 90, avgFocus: 45, completionRate: '100%' }}
+        dailyFocus={[
+          { date: '2026-04-01', value: 45, label: '2026-04-01' },
+          { date: '2026-04-02', value: 45, label: '2026-04-02' },
+        ]}
+        tagDistribution={[]}
+        habits={[]}
+        progressTasks={[]}
+      />,
+    );
+
+    expect(captured.lineProps.at(-1)?.dot).toBe(false);
+  });
 });

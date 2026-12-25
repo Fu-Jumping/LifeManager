@@ -151,10 +151,48 @@ export const useFocusTimerController = (
     }
   }, [mode]);
 
+  const prevDefaultDurationMinutesRef = React.useRef(defaultDurationMinutes);
+
   React.useEffect(() => {
-    if (isSessionLocked || hasEditedCustomMinutesRef.current) return;
-    setCustomMinutesState(defaultDurationMinutes);
-  }, [defaultDurationMinutes, isSessionLocked]);
+    const prevDuration = prevDefaultDurationMinutesRef.current;
+    prevDefaultDurationMinutesRef.current = defaultDurationMinutes;
+
+    if (!isSessionLocked && !hasEditedCustomMinutesRef.current) {
+      setCustomMinutesState(defaultDurationMinutes);
+    }
+
+    if (
+      prevDuration !== defaultDurationMinutes
+      && bridge.hydrated
+      && !isSessionLocked
+      && snapshot.status === 'completed'
+    ) {
+      const nextCustomMinutes = hasEditedCustomMinutesRef.current
+        ? customMinutes
+        : defaultDurationMinutes;
+      const isInitialPomodoroDurationHydration = (
+        snapshot.mode === 'pomodoro'
+        && snapshot.initialTimeSeconds === defaultDurationMinutes * 60
+      );
+      if (!isCompletedVisible) {
+        syncIdlePreviewIfEditable({ customMinutes: nextCustomMinutes });
+      } else if (completedKey !== null && !isInitialPomodoroDurationHydration) {
+        setDismissedCompletedKey(completedKey);
+        syncIdlePreviewIfEditable({ customMinutes: nextCustomMinutes });
+      }
+    }
+  }, [
+    bridge.hydrated,
+    completedKey,
+    customMinutes,
+    defaultDurationMinutes,
+    isCompletedVisible,
+    isSessionLocked,
+    snapshot.initialTimeSeconds,
+    snapshot.mode,
+    snapshot.status,
+    syncIdlePreviewIfEditable,
+  ]);
 
   const buildIdlePreviewPayload = React.useCallback(() => ({
     mode,

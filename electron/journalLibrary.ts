@@ -5,7 +5,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import * as dbModule from './db';
 import { broadcastDBUpdated, enqueueMainDBWrite, getMainDB } from './db';
-import { createFtsIndexRepository } from './storage/ftsIndexRepository';
+import { getSharedFtsIndexRepository } from './storage/ftsIndexRepository';
 import { atomicWriteFileSafe } from './external/atomicFile';
 import type { ExternalWriteLeaseGuard } from './external/bridgeContract';
 import { assertMainWindowSender } from './ipcSenderGuard';
@@ -144,10 +144,16 @@ const syncJournalsFtsSafely = (snapshot: ReturnType<typeof getMainDB>['data']): 
     return;
   }
   try {
-    createFtsIndexRepository(sqliteDb).syncRecordsFromSnapshot(snapshot);
+    getSharedFtsIndexRepository(sqliteDb).syncRecordsFromSnapshot(snapshot);
   } catch (ftsError) {
     console.warn('[journal-library] FTS sync failed after journal write:', ftsError);
   }
+};
+
+const normalizeJournalMood = (mood: unknown): string | undefined => {
+  if (typeof mood !== 'string') return undefined;
+  const trimmed = mood.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
 };
 
 let externalWriteLeaseGuard: ExternalWriteLeaseGuard | null = null;
@@ -976,22 +982,24 @@ export const setupJournalLibraryHandlers = () => {
       const date = getJournalDateFromPath(filePath, root);
       const showInLibrary = true;
       const nowIso = new Date().toISOString();
-      const { updatedJournals, mirrorPromise } = await runSerializedDBWrite(async () => {
+      const { mirrorPromise } = await runSerializedDBWrite(async () => {
         assertNoExternalWriteLease('journal-library:write-file');
         assertNoBackupInFlight();
         const db = getMainDB();
         const previous = db.data.journals?.[date];
         const previousJournals = db.data.journals;
+        const normalizedMood = normalizeJournalMood(previous?.mood);
+        const nextEntry: DailyJournal = {
+          date,
+          lifeLog: content,
+          showInLibrary,
+          ...(normalizedMood !== undefined ? { mood: normalizedMood } : {}),
+          starred: previous?.starred,
+          updatedAt: nowIso,
+        };
         const nextJournalsMap: JournalMap = {
           ...previousJournals,
-          [date]: {
-            date,
-            lifeLog: content,
-            showInLibrary,
-            mood: previous?.mood,
-            starred: previous?.starred,
-            updatedAt: nowIso,
-          },
+          [date]: nextEntry,
         };
         db.data.journals = nextJournalsMap;
         try {
@@ -1000,6 +1008,8 @@ export const setupJournalLibraryHandlers = () => {
           db.data.journals = previousJournals;
           throw error;
         }
+        notifyJournalsUpdated(nextJournalsMap);
+        syncJournalsFtsSafely(db.data);
         // NOTES-9: 在 DB 锁内顺序入队 mirrorQueue（不阻塞锁释放），并在队列内执行 mkdir 与重读最新主库记录，
         // 避免解锁后未串行化的 mkdir 间隙导致旧版本倒灌覆盖 .md 镜像。
         const queuedMirror = syncLatestJournalMirrorDetailed(root, date, {
@@ -1007,10 +1017,8 @@ export const setupJournalLibraryHandlers = () => {
           previousLifeLog: previous?.lifeLog,
         });
         queuedMirror.catch(() => undefined);
-        return { updatedJournals: nextJournalsMap, mirrorPromise: queuedMirror };
+        return { mirrorPromise: queuedMirror };
       });
-      notifyJournalsUpdated(updatedJournals);
-      syncJournalsFtsSafely(getMainDB().data);
       // 2026-11-12（D3）：主数据落库成功后，镜像文件失败不再作为整体失败上报——
       // 渲染层若收到失败会重试，导致同一段内容重复追加。镜像有自愈机制
       // （读树/搜索均以主数据为准、按需重写），失败仅记录警告。
@@ -1070,11 +1078,14 @@ export const setupJournalLibraryHandlers = () => {
 
         const showInLibrary = payload.showInLibrary ?? previous?.showInLibrary;
         const nowIso = new Date().toISOString();
+        const normalizedMood = payload.mood !== undefined
+          ? normalizeJournalMood(payload.mood)
+          : normalizeJournalMood(previous?.mood);
         const nextEntry: DailyJournal = {
           date,
           lifeLog: payload.lifeLog,
           showInLibrary,
-          mood: payload.mood ?? previous?.mood,
+          ...(normalizedMood !== undefined ? { mood: normalizedMood } : {}),
           starred: payload.starred ?? previous?.starred,
           updatedAt: nowIso,
         };
@@ -1090,6 +1101,8 @@ export const setupJournalLibraryHandlers = () => {
           db.data.journals = previousJournals;
           throw error;
         }
+        notifyJournalsUpdated(updatedJournals);
+        syncJournalsFtsSafely(db.data);
         const queuedMirror = syncLatestJournalMirrorDetailed(root, date, {
           skipIfBackupInFlight: true,
           previousLifeLog: previous?.lifeLog,
@@ -1102,11 +1115,6 @@ export const setupJournalLibraryHandlers = () => {
           mirrorPromise: queuedMirror,
         };
       });
-
-      if (outcome.mutated) {
-        notifyJournalsUpdated(outcome.journals);
-        syncJournalsFtsSafely(getMainDB().data);
-      }
       // 2026-11-12（D3）：镜像失败降级为警告（同 write-file 注释），主数据已落库
       // 即返回成功，避免渲染层把失败当「可重试」而重复追加日记内容。
       let filePath = '';
@@ -1163,12 +1171,19 @@ export const setupJournalLibraryHandlers = () => {
             return null;
           }
           const nowIso = new Date().toISOString();
+          const normalizedMood = payload.mood !== undefined
+            ? normalizeJournalMood(payload.mood)
+            : normalizeJournalMood(previous.mood);
           const next: DailyJournal = {
             ...previous,
-            mood: payload.mood !== undefined ? payload.mood : previous.mood,
             starred: payload.starred !== undefined ? payload.starred : previous.starred,
             updatedAt: nowIso,
           };
+          if (normalizedMood !== undefined) {
+            next.mood = normalizedMood;
+          } else {
+            delete next.mood;
+          }
           const previousJournals = db.data.journals;
           const updatedJournals: JournalMap = {
             ...previousJournals,
@@ -1181,9 +1196,10 @@ export const setupJournalLibraryHandlers = () => {
             db.data.journals = previousJournals;
             throw error;
           }
+          notifyJournalsUpdated(updatedJournals);
+          syncJournalsFtsSafely(db.data);
           return {
             journal: next,
-            journals: updatedJournals,
             updatedAt: nowIso,
           };
         });
@@ -1192,8 +1208,6 @@ export const setupJournalLibraryHandlers = () => {
           return { success: false, error: '日记不存在' };
         }
 
-        notifyJournalsUpdated(outcome.journals);
-        syncJournalsFtsSafely(getMainDB().data);
         return { success: true, journal: outcome.journal, updatedAt: outcome.updatedAt };
       } catch (error) {
         return toErrorResult(error, 'Failed to update journal metadata');

@@ -20,6 +20,7 @@ import {
   DSTextarea,
 } from '../design-system';
 import { PaperModal } from '../paper';
+import { EXTERNAL_AGENT_BATCH_UNDONE_EVENT } from '../SpectatorModeBanner';
 import { copyTextSafely } from './clipboardUtils';
 import './ExternalAgentHubModal.css';
 
@@ -570,6 +571,16 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
     try {
       const result = await api.externalAgentForceAbortLease();
       if (!mountedRef.current || !openRef.current) return;
+      if (result.ok && typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+        const abortedBatchId = (result as { batchId?: string }).batchId ?? status?.leaseState?.batchId;
+        if (abortedBatchId) {
+          window.dispatchEvent(
+            new CustomEvent(EXTERNAL_AGENT_BATCH_UNDONE_EVENT, {
+              detail: { batchId: abortedBatchId },
+            }),
+          );
+        }
+      }
       setFeedback({
         type: result.ok ? 'info' : 'error',
         text: result.ok
@@ -624,6 +635,18 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
       if (result.ok && result.record) {
         setBatches((prev) =>
           prev.map((item) => (item.batchId === batchId ? result.record! : item)),
+        );
+      }
+      if (
+        result.ok
+        && typeof window !== 'undefined'
+        && typeof window.dispatchEvent === 'function'
+        && typeof CustomEvent === 'function'
+      ) {
+        window.dispatchEvent(
+          new CustomEvent(EXTERNAL_AGENT_BATCH_UNDONE_EVENT, {
+            detail: { batchId },
+          }),
         );
       }
       setFeedback({

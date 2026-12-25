@@ -231,4 +231,20 @@ describe('RecycleBinModal command wiring', () => {
     expect(screen.getByText('今日过期')).toBeInTheDocument();
     expect(screen.getByText('已过期')).toBeInTheDocument();
   });
+
+  it('T06-09: notifies parent via onSuccess when opening recycle bin purges expired items', async () => {
+    const onSuccess = vi.fn();
+    purgeExpiredDeletedTasksMock.mockResolvedValueOnce({
+      changed: true,
+      tasks: [],
+      removedCount: 2,
+    });
+
+    renderRecycleBinModal({ onSuccess });
+
+    await waitFor(() => {
+      expect(purgeExpiredDeletedTasksMock).toHaveBeenCalledWith(7);
+      expect(onSuccess).toHaveBeenCalledTimes(1);
+    });
+  });
 });

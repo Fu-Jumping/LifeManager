@@ -27,7 +27,6 @@ vi.mock('./components/SidebarMenuDnd', () => ({
     </nav>
   ),
 }));
-vi.mock('./services/taskScheduler', () => ({ checkRecurringTasks: vi.fn().mockResolvedValue(undefined) }));
 
 import App from './App';
 

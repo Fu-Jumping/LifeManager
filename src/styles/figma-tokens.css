@@ -114,9 +114,9 @@
   --lm-ds-theme-7: #2A8851;
   --lm-ds-theme-8: #206D41;
 
-  --lm-ds-theme-base: var(--lm-ds-theme-6);
-  --lm-ds-theme-base-hover: var(--lm-ds-theme-5);
-  --lm-ds-theme-base-active: var(--lm-ds-theme-7);
+  --lm-ds-theme-base: #247D4A;
+  --lm-ds-theme-base-hover: #1E6B3F;
+  --lm-ds-theme-base-active: #1A5C36;
   --lm-ds-theme-base-disabled: var(--lm-ds-theme-3);
   --lm-ds-theme-bg: var(--lm-ds-theme-1);
   --lm-ds-theme-bg-hover: var(--lm-ds-theme-2);
@@ -249,6 +249,21 @@
   --lm-ds-theme-on-base: var(--lm-paper-on-accent, #FFFFFF);
   --lm-ds-theme-on-bg: var(--lm-paper-accent-strong);
   --lm-ds-theme-on-bg-disabled: var(--lm-paper-accent-line);
+}
+
+/* 浅色高对比度实心按钮调校（保证 Sunrise / Sky / Emerald >= 4.5:1 可读性，不影响暗色模式） */
+[data-theme='sunrise'] {
+  --lm-ds-theme-base: #D98B16;
+  --lm-ds-theme-base-hover: #E39B28;
+  --lm-ds-theme-base-active: #C47B0F;
+  --lm-ds-theme-on-base: #1A140C;
+}
+
+[data-theme='sky'] {
+  --lm-ds-theme-base: #1E6FB8;
+  --lm-ds-theme-base-hover: #1A5FA1;
+  --lm-ds-theme-base-active: #154F87;
+  --lm-ds-theme-on-base: #FFFFFF;
 }
 
 /* 深色暖炭模式（统一适配全部 6 套主题与全部 18 个组件） */

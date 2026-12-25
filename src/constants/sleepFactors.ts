@@ -43,5 +43,12 @@ export const SLEEP_FACTOR_LABELS: Record<string, string> = SLEEP_FACTOR_META.red
   {} as Record<string, string>,
 );
 
-export const getSleepFactorMeta = (id: string): SleepFactorMeta | undefined =>
-  SLEEP_FACTOR_META.find((factor) => factor.id === id);
+const SLEEP_FACTOR_ALIASES: Record<string, string> = {
+  酒精: 'alcohol',
+  饮酒: 'alcohol',
+};
+
+export const getSleepFactorMeta = (id: string): SleepFactorMeta | undefined => {
+  const canonicalId = SLEEP_FACTOR_ALIASES[id] ?? id;
+  return SLEEP_FACTOR_META.find((factor) => factor.id === canonicalId);
+};

@@ -34,13 +34,17 @@ html[data-color-mode='dark'] {
   box-shadow: none !important;
 }
 
-/* 悬浮滑条统一顶层（高于弹窗 1000 / 下拉 1050，低于窗口标题栏 5000 与提示消息 6000） */
+/* 悬浮滑条分级叠放：页面级 z-index: 950（低于标题栏 960 与弹窗遮罩 1000）；弹窗/抽屉级 z-index: 1005（高于弹窗 1000，严格低于 Popover/Dropdown/Tooltip/Select 1050+） */
 .lm-overlay-scrollbar-layer {
   position: fixed;
   inset: 0;
-  z-index: 4500;
+  z-index: 950;
   pointer-events: none;
   overflow: hidden;
+}
+
+.lm-overlay-scrollbar-layer--modal {
+  z-index: 1005;
 }
 
 .lm-overlay-scrollbar-track {

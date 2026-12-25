@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { constants as fsConstants } from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -478,6 +479,154 @@ const collectNotesEntries = async (
   return { entries, notesFiles };
 };
 
+const collectMediaEntries = async (
+  userDataDir: string,
+  options: {
+    includeMedia?: boolean;
+    maxEntries?: number;
+    maxTotalBytes?: number;
+    initialEntriesCount?: number;
+    initialTotalBytes?: number;
+  } = {},
+): Promise<ZipEntryInput[]> => {
+  if (options.includeMedia === false || !userDataDir.trim()) {
+    return [];
+  }
+
+  const mediaRoot = path.join(path.resolve(userDataDir), 'media');
+  let rootStat;
+  try {
+    rootStat = await fs.lstat(mediaRoot);
+  } catch {
+    return [];
+  }
+  if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) {
+    return [];
+  }
+
+  const maxEntries = options.maxEntries;
+  const maxTotalBytes = options.maxTotalBytes;
+  let usedEntries = options.initialEntriesCount ?? 0;
+  let usedBytes = options.initialTotalBytes ?? 0;
+  const seenLowerNames = new Map<string, string>();
+  const entries: ZipEntryInput[] = [];
+
+  const assertWithinBudgetAndUnique = (entryName: string, incomingBytes: number): void => {
+    const lowerKey = entryName.toLowerCase();
+    const conflict = seenLowerNames.get(lowerKey);
+    if (conflict !== undefined) {
+      throw new Error(
+        `媒体目录存在仅大小写不同的冲突路径（${conflict} 与 ${entryName}），在 Windows/macOS 上会导致文件覆盖，请先重命名后再导出`,
+      );
+    }
+    if (maxEntries !== undefined && usedEntries + 1 > maxEntries) {
+      throw new ZipLimitError(
+        'maxEntries',
+        `备份内容条目数量超过安全上限（最大 ${maxEntries} 个文件，maxEntries），请清理冗余附件后重试`,
+      );
+    }
+    if (
+      maxTotalBytes !== undefined &&
+      (incomingBytes > maxTotalBytes || usedBytes + incomingBytes > maxTotalBytes)
+    ) {
+      throw new ZipLimitError(
+        'maxTotalBytes',
+        `备份内容解压后总大小超过安全上限（最大 ${formatLimitBytesForNotice(maxTotalBytes)}，maxTotalBytes），请清理大体积媒体文件后重试`,
+      );
+    }
+  };
+
+  const walk = async (dirPath: string): Promise<void> => {
+    const names = await fs.readdir(dirPath);
+    names.sort((a, b) => a.localeCompare(b));
+
+    for (const name of names) {
+      if (SKIPPED_NOTE_NAMES.has(name) || name.startsWith('.')) continue;
+
+      const fullPath = path.join(dirPath, name);
+      let stat;
+      try {
+        stat = await fs.lstat(fullPath);
+      } catch {
+        continue;
+      }
+      if (stat.isSymbolicLink()) continue;
+
+      if (stat.isDirectory()) {
+        await walk(fullPath);
+        continue;
+      }
+
+      if (stat.isFile()) {
+        const relPath = path.relative(mediaRoot, fullPath);
+        const posixRel = relPath.split(path.sep).join('/');
+        const entryName = `media/${posixRel}`;
+        assertWithinBudgetAndUnique(entryName, stat.size);
+        const data = await fs.readFile(fullPath);
+        seenLowerNames.set(entryName.toLowerCase(), entryName);
+        usedEntries += 1;
+        usedBytes += data.length;
+        entries.push({
+          name: entryName,
+          data,
+        });
+      }
+    }
+  };
+
+  await walk(mediaRoot);
+  entries.sort((a, b) => a.name.localeCompare(b.name));
+  return entries;
+};
+
+const stageMediaFilesToDir = async (
+  mediaRoot: string,
+  stageDir: string,
+): Promise<string[]> => {
+  let rootStat;
+  try {
+    rootStat = await fs.lstat(mediaRoot);
+  } catch {
+    return [];
+  }
+  if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) {
+    return [];
+  }
+
+  const stagedRelPosixPaths: string[] = [];
+
+  const walk = async (dirPath: string): Promise<void> => {
+    const names = await fs.readdir(dirPath);
+    names.sort((a, b) => a.localeCompare(b));
+
+    for (const name of names) {
+      if (SKIPPED_NOTE_NAMES.has(name) || name.startsWith('.')) continue;
+      const fullPath = path.join(dirPath, name);
+      let stat;
+      try {
+        stat = await fs.lstat(fullPath);
+      } catch {
+        continue;
+      }
+      if (stat.isSymbolicLink()) continue;
+      if (stat.isDirectory()) {
+        await walk(fullPath);
+        continue;
+      }
+      if (stat.isFile()) {
+        const relPosix = path.relative(mediaRoot, fullPath).split(path.sep).join('/');
+        const destPath = path.join(stageDir, ...relPosix.split('/'));
+        await fs.mkdir(path.dirname(destPath), { recursive: true });
+        await fs.copyFile(fullPath, destPath);
+        stagedRelPosixPaths.push(relPosix);
+      }
+    }
+  };
+
+  await walk(mediaRoot);
+  return stagedRelPosixPaths;
+};
+
 const stageAffectedNotesToDir = async (
   notesRoot: string,
   stageDir: string,
@@ -610,6 +759,104 @@ const deleteExistingNotesFiles = async (notesRoot: string): Promise<void> => {
   await walkAndDelete(notesRoot);
 };
 
+const checkFileHandleWritable = async (filePath: string): Promise<void> => {
+  const handle = await fs.open(filePath, 'r+');
+  await handle.close();
+};
+
+/**
+ * T04-06: 在执行破坏性恢复前预检笔记目录与待删除/待覆盖文件的写删权限，
+ * 尽可能在修改数据库或删改任意笔记前拦截只读或被占用文件。
+ */
+const precheckNotesDirWritableForRestore = async (
+  notesRoot: string,
+  preparedWrites: ReadonlyArray<{ destPath: string; relPosix: string }>,
+): Promise<void> => {
+  let rootStat;
+  try {
+    rootStat = await fs.lstat(notesRoot);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException | null)?.code;
+    if (code === 'ENOENT') {
+      return;
+    }
+    throw error;
+  }
+  if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) {
+    throw new Error(`笔记根目录不可写或不是有效目录：${notesRoot}`);
+  }
+
+  try {
+    await fs.access(notesRoot, fsConstants.W_OK | fsConstants.R_OK);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    throw new Error(`笔记目录没有写入权限，已取消恢复：${message}`);
+  }
+
+  const checkedFiles = new Set<string>();
+  const verifyFileWritable = async (fullPath: string): Promise<void> => {
+    const key = path.resolve(fullPath);
+    if (checkedFiles.has(key)) return;
+    checkedFiles.add(key);
+    try {
+      await checkFileHandleWritable(key);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException | null)?.code;
+      if (code === 'ENOENT') return;
+      const message = error instanceof Error ? error.message : String(error);
+      throw new Error(`笔记文件被占用或为只读（${path.basename(key)}），已取消恢复：${message}`);
+    }
+  };
+
+  const walkCheck = async (dirPath: string): Promise<void> => {
+    await fs.access(dirPath, fsConstants.W_OK);
+    const names = await fs.readdir(dirPath);
+    for (const name of names) {
+      if (SKIPPED_NOTE_NAMES.has(name)) continue;
+      const fullPath = path.join(dirPath, name);
+      let stat;
+      try {
+        stat = await fs.lstat(fullPath);
+      } catch {
+        continue;
+      }
+      if (stat.isSymbolicLink()) continue;
+      if (stat.isDirectory()) {
+        if (name === NOTES_META_DIR) {
+          const metaPath = path.join(fullPath, NOTES_META_FILE);
+          try {
+            const metaStat = await fs.lstat(metaPath);
+            if (metaStat.isFile() && !metaStat.isSymbolicLink()) {
+              await fs.access(fullPath, fsConstants.W_OK);
+              await verifyFileWritable(metaPath);
+            }
+          } catch (error) {
+            const code = (error as NodeJS.ErrnoException | null)?.code;
+            if (code !== 'ENOENT') {
+              throw error;
+            }
+          }
+          continue;
+        }
+        if (name.startsWith('.')) continue;
+        await walkCheck(fullPath);
+        continue;
+      }
+      if (stat.isFile() && isMarkdownFileName(name)) {
+        await verifyFileWritable(fullPath);
+      }
+    }
+  };
+
+  await walkCheck(notesRoot);
+
+  for (const { destPath } of preparedWrites) {
+    if (await pathExists(destPath)) {
+      await verifyFileWritable(destPath);
+    }
+  }
+};
+
 const isPathWithinRoot = (targetPath: string, rootPath: string): boolean => {
   const resolvedRoot = path.resolve(rootPath);
   const resolvedTarget = path.resolve(targetPath);
@@ -661,6 +908,46 @@ const validateBackupNoteEntryPath = (entryName: string, notesRoot: string): stri
   const destPath = path.resolve(notesRoot, ...segments);
   if (!isPathWithinRoot(destPath, notesRoot)) {
     throw new Error(`非法笔记路径，已拒绝写入：${entryName}`);
+  }
+  return destPath;
+};
+
+const validateBackupMediaEntryPath = (entryName: string, mediaRoot: string): string => {
+  const relRaw = entryName.slice('media/'.length);
+  const normalizedPosix = relRaw.replace(/\\/g, '/');
+  if (
+    !normalizedPosix ||
+    normalizedPosix.startsWith('/') ||
+    normalizedPosix.endsWith('/') ||
+    /^[A-Za-z]:/.test(normalizedPosix)
+  ) {
+    throw new Error(`非法媒体路径，已拒绝写入：${entryName}`);
+  }
+  for (let i = 0; i < normalizedPosix.length; i += 1) {
+    const code = normalizedPosix.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) {
+      throw new Error(`非法媒体路径，已拒绝写入：${entryName}`);
+    }
+  }
+  const segments = normalizedPosix.split('/');
+  for (let i = 0; i < segments.length; i += 1) {
+    const seg = segments[i]!;
+    const deviceStem = seg.trim().split('.')[0].trim();
+    if (
+      !seg ||
+      seg === '.' ||
+      seg === '..' ||
+      seg.startsWith('.') ||
+      /[. ]$/.test(seg) ||
+      WINDOWS_ILLEGAL_BACKUP_NAME_RE.test(seg) ||
+      WINDOWS_RESERVED_BACKUP_STEM_RE.test(deviceStem)
+    ) {
+      throw new Error(`非法媒体路径，已拒绝写入：${entryName}`);
+    }
+  }
+  const destPath = path.resolve(mediaRoot, ...segments);
+  if (!isPathWithinRoot(destPath, mediaRoot)) {
+    throw new Error(`非法媒体路径，已拒绝写入：${entryName}`);
   }
   return destPath;
 };
@@ -736,12 +1023,14 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
   const exportBackupPackageInternal = async (
     options: ExportBackupPackageOptions & {
       notesMode?: CollectNotesMode;
+      includeMedia?: boolean;
       extraNoteRelativePosixLowerPaths?: ReadonlySet<string>;
     },
   ): Promise<BackupExportResult> => {
     const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'lm-backup-export-'));
     try {
       const notesRoot = path.resolve(await deps.getNotesRoot());
+      const rawUserDataDir = typeof deps.getUserDataDir === 'function' ? deps.getUserDataDir().trim() : '';
       const captureDb = async (): Promise<{
         legacySnapshot: DBData;
         dbEntry?: ZipEntryInput;
@@ -826,6 +1115,16 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
       });
       zipEntries.push(...collectedNotes.entries);
 
+      const notesBytes = collectedNotes.entries.reduce((sum, entry) => sum + entry.data.length, 0);
+      const collectedMedia = await collectMediaEntries(rawUserDataDir, {
+        includeMedia: options.includeMedia ?? options.notesMode !== 'none',
+        maxEntries: zipLimits.maxEntries,
+        maxTotalBytes: zipLimits.maxTotalBytes,
+        initialEntriesCount: reservedEntriesCount + collectedNotes.entries.length,
+        initialTotalBytes: baseBytes + notesBytes,
+      });
+      zipEntries.push(...collectedMedia);
+
       zipEntries.push({
         name: 'backup-prefs.json',
         data: prefsBuffer,
@@ -894,10 +1193,19 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
   const exportJsonSnapshot = async (
     options: ExportJsonSnapshotOptions,
   ): Promise<BackupExportResult> => {
-    const snapshot = normalizeAndDeduplicateSnapshot(deps.getLegacySnapshot());
-    const jsonBuffer = Buffer.from(JSON.stringify(snapshot, null, 2), 'utf-8');
+    const captureJson = async () => {
+      const snapshot = normalizeAndDeduplicateSnapshot(deps.getLegacySnapshot());
+      const jsonText = JSON.stringify(snapshot, null, 2);
+      const summary = buildSummaryFromSnapshot(snapshot);
+      return {
+        jsonBuffer: Buffer.from(jsonText, 'utf-8'),
+        summary,
+      };
+    };
+    const { jsonBuffer, summary } = deps.withDBLock
+      ? await deps.withDBLock(captureJson)
+      : await captureJson();
     const writtenPath = await atomicWriteFile(options.targetPath, jsonBuffer);
-    const summary = buildSummaryFromSnapshot(snapshot);
 
     return {
       canceled: false,
@@ -1460,6 +1768,46 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
           };
         }
       }
+      const rawUserDataDir = typeof deps.getUserDataDir === 'function' ? deps.getUserDataDir().trim() : '';
+      const mediaInspectRoot = path.join(path.resolve(rawUserDataDir || os.tmpdir()), 'media');
+      const seenMediaLowerPaths = new Map<string, string>();
+      for (const entryName of entries.keys()) {
+        if (!entryName.startsWith('media/')) continue;
+        const normalizedMediaLower = entryName.replace(/\\/g, '/').toLowerCase();
+        const conflict = seenMediaLowerPaths.get(normalizedMediaLower);
+        if (conflict !== undefined) {
+          return {
+            inspection: {
+              valid: false,
+              kind: 'zip',
+              filePath: resolvedPath,
+              error: `备份压缩包中存在仅大小写不同的冲突媒体路径（${conflict} 与 ${entryName}），在 Windows/macOS 上会导致文件覆盖，已拒绝恢复`,
+              includesNotes: false,
+              includesPrefs: false,
+              secretsExcluded: true,
+              warnings: [],
+            },
+          };
+        }
+        seenMediaLowerPaths.set(normalizedMediaLower, entryName);
+        try {
+          validateBackupMediaEntryPath(entryName, mediaInspectRoot);
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          return {
+            inspection: {
+              valid: false,
+              kind: 'zip',
+              filePath: resolvedPath,
+              error: message,
+              includesNotes: false,
+              includesPrefs: false,
+              secretsExcluded: true,
+              warnings: [],
+            },
+          };
+        }
+      }
       if (
         typeof manifest.sourceNotesRootHint === 'string' &&
         manifest.sourceNotesRootHint.trim().length > 0 &&
@@ -1504,7 +1852,8 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
     }
 
     const warnings = [...inspection.warnings];
-    const backupsDir = path.join(path.resolve(deps.getUserDataDir()), 'backups');
+    const rawUserDataDir = typeof deps.getUserDataDir === 'function' ? deps.getUserDataDir().trim() : '';
+    const backupsDir = path.join(path.resolve(rawUserDataDir || os.tmpdir()), 'backups');
     const preRestoreBackupPath = await resolveUniquePreRestorePath(backupsDir);
 
     const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'lm-backup-restore-'));
@@ -1512,16 +1861,22 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
     const previousSafeStorePrefs = sanitizeSafeStorePrefs(deps.readSafeStorePrefs());
     let dbSwapped = false;
     let notesMutated = false;
+    let mediaMutated = false;
     let prefsMutated = false;
     let notesRootForRollback: string | null = null;
+    let mediaRootForRollback: string | null = null;
     let stagedRollbackDbPath: string | null = null;
     let stagedRollbackLegacySnapshot: DBData | null = null;
     let stagedRollbackNotesDir: string | null = null;
     let stagedRollbackNoteRelPaths: string[] = [];
+    let stagedRollbackMediaDir: string | null = null;
+    let stagedRollbackMediaRelPaths: string[] = [];
     const newlyCreatedNonMdDestPaths: string[] = [];
+    const newlyCreatedMediaDestPaths: string[] = [];
 
     try {
       const preparedNoteWrites: Array<{ destPath: string; relPosix: string; payload: Buffer | string }> = [];
+      const preparedMediaWrites: Array<{ destPath: string; relPosix: string; payload: Buffer }> = [];
       const overwriteTargetRelLowerSet = new Set<string>();
       if (inspection.kind === 'zip') {
         const entries = inspected.entries!;
@@ -1548,6 +1903,33 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
           preparedNoteWrites.push({ destPath, relPosix, payload });
           overwriteTargetRelLowerSet.add(lowerRel);
         }
+
+        if (rawUserDataDir) {
+          const mediaEntries = [...entries.entries()].filter(([name]) =>
+            name.startsWith('media/'),
+          );
+          if (mediaEntries.length > 0) {
+            const mediaRoot = path.join(path.resolve(rawUserDataDir), 'media');
+            mediaRootForRollback = mediaRoot;
+            const seenPreparedMediaLower = new Map<string, string>();
+            for (const [entryName, data] of mediaEntries) {
+              const relPosix = entryName.slice('media/'.length).replace(/\\/g, '/');
+              const lowerRel = relPosix.toLowerCase();
+              const conflict = seenPreparedMediaLower.get(lowerRel);
+              if (conflict !== undefined) {
+                throw new Error(
+                  `备份压缩包中存在仅大小写不同的冲突媒体路径（${conflict} 与 ${entryName}），已中止恢复`,
+                );
+              }
+              seenPreparedMediaLower.set(lowerRel, entryName);
+              const destPath = validateBackupMediaEntryPath(entryName, mediaRoot);
+              preparedMediaWrites.push({ destPath, relPosix, payload: data });
+            }
+          }
+        }
+
+        // T04-06: 在破坏性写入前预检笔记目录写删权限，避免中途因文件锁定/只读进入撕裂状态。
+        await precheckNotesDirWritableForRestore(notesRoot, preparedNoteWrites);
       }
 
       // 创建持久化恢复前安全快照；当现有笔记目录过大超出 ZIP 容量上限时，降级保存数据库与受影响笔记而非阻塞恢复或产出不可读压缩包
@@ -1583,6 +1965,7 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
               targetPath: preRestoreBackupPath,
               rendererPrefs: {},
               notesMode: 'markdown-only',
+              includeMedia: false,
               extraNoteRelativePosixLowerPaths: overwriteTargetRelLowerSet,
             });
             warnings.push(
@@ -1678,6 +2061,19 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
           }
         }
 
+        if (mediaRootForRollback && preparedMediaWrites.length > 0) {
+          stagedRollbackMediaDir = path.join(tempDir, 'staged-rollback-media');
+          stagedRollbackMediaRelPaths = await stageMediaFilesToDir(
+            mediaRootForRollback,
+            stagedRollbackMediaDir,
+          );
+          for (const { destPath } of preparedMediaWrites) {
+            if (!(await pathExists(destPath))) {
+              newlyCreatedMediaDestPaths.push(destPath);
+            }
+          }
+        }
+
         if (entries.has('lifemanager.db')) {
           const tempDbPath = path.join(tempDir, 'restore.db');
           await fs.writeFile(tempDbPath, entries.get('lifemanager.db')!);
@@ -1720,6 +2116,15 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
           await atomicWriteFileSafe(destPath, payload);
         }
 
+        if (mediaRootForRollback && preparedMediaWrites.length > 0) {
+          await fs.mkdir(mediaRootForRollback, { recursive: true });
+          mediaMutated = true;
+          for (const { destPath, payload } of preparedMediaWrites) {
+            await fs.mkdir(path.dirname(destPath), { recursive: true });
+            await atomicWriteFileSafe(destPath, payload);
+          }
+        }
+
         const prefsBuf = entries.get('backup-prefs.json');
         if (prefsBuf) {
           const parsedPrefs = JSON.parse(
@@ -1748,7 +2153,34 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
 
       if (notesMutated && notesRootForRollback) {
         try {
-          await deleteExistingNotesFiles(notesRootForRollback);
+          // T04-06: 先还原 stagedRollbackNoteRelPaths 保障原有笔记优先回到原位，
+          // 再尽力清理本次新增/多余的笔记与附件，单文件清理受阻不影响已暂存原笔记写回。
+          const restoredNoteRelSet = new Set<string>(
+            stagedRollbackNoteRelPaths.map((rel) =>
+              process.platform === 'win32' || process.platform === 'darwin'
+                ? rel.replace(/\\/g, '/').toLowerCase()
+                : rel.replace(/\\/g, '/'),
+            ),
+          );
+          if (stagedRollbackNotesDir) {
+            for (const relPosix of stagedRollbackNoteRelPaths) {
+              try {
+                const srcPath = path.join(stagedRollbackNotesDir, ...relPosix.split('/'));
+                const destPath = path.resolve(notesRootForRollback, ...relPosix.split('/'));
+                if (!isPathWithinRoot(destPath, notesRootForRollback)) {
+                  throw new Error(`非法回滚笔记路径：${relPosix}`);
+                }
+                await fs.mkdir(path.dirname(destPath), { recursive: true });
+                const payload = await fs.readFile(srcPath);
+                await atomicWriteFileSafe(destPath, payload);
+              } catch (restoreFileErr) {
+                const restoreMsg =
+                  restoreFileErr instanceof Error ? restoreFileErr.message : String(restoreFileErr);
+                rollbackErrors.push(`还原原有笔记失败（${relPosix}）：${restoreMsg}`);
+              }
+            }
+          }
+
           for (const createdPath of newlyCreatedNonMdDestPaths) {
             try {
               if (await pathExists(createdPath)) {
@@ -1759,21 +2191,98 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
               rollbackErrors.push(`清理新增笔记附件失败（${path.basename(createdPath)}）：${unlinkMsg}`);
             }
           }
-          if (stagedRollbackNotesDir) {
-            for (const relPosix of stagedRollbackNoteRelPaths) {
-              const srcPath = path.join(stagedRollbackNotesDir, ...relPosix.split('/'));
-              const destPath = path.resolve(notesRootForRollback, ...relPosix.split('/'));
-              if (!isPathWithinRoot(destPath, notesRootForRollback)) {
-                throw new Error(`非法回滚笔记路径：${relPosix}`);
+
+          const cleanupExtraNotes = async (dirPath: string): Promise<void> => {
+            let names: string[];
+            try {
+              names = await fs.readdir(dirPath);
+            } catch {
+              return;
+            }
+            for (const name of names) {
+              if (SKIPPED_NOTE_NAMES.has(name)) continue;
+              const fullPath = path.join(dirPath, name);
+              let stat;
+              try {
+                stat = await fs.lstat(fullPath);
+              } catch {
+                continue;
+              }
+              if (stat.isSymbolicLink()) continue;
+              if (stat.isDirectory()) {
+                if (name === NOTES_META_DIR) {
+                  if (!restoredNoteRelSet.has(
+                    process.platform === 'win32' || process.platform === 'darwin'
+                      ? NOTES_META_POSIX_PATH.toLowerCase()
+                      : NOTES_META_POSIX_PATH,
+                  )) {
+                    const metaPath = path.join(fullPath, NOTES_META_FILE);
+                    try {
+                      if (await pathExists(metaPath)) {
+                        await fs.unlink(metaPath);
+                      }
+                    } catch (unlinkErr) {
+                      const msg = unlinkErr instanceof Error ? unlinkErr.message : String(unlinkErr);
+                      rollbackErrors.push(`清理多余元数据失败：${msg}`);
+                    }
+                  }
+                  continue;
+                }
+                if (name.startsWith('.')) continue;
+                await cleanupExtraNotes(fullPath);
+                continue;
+              }
+              if (stat.isFile() && isMarkdownFileName(name)) {
+                const relPosix = path.relative(notesRootForRollback!, fullPath).split(path.sep).join('/');
+                const relKey =
+                  process.platform === 'win32' || process.platform === 'darwin'
+                    ? relPosix.toLowerCase()
+                    : relPosix;
+                if (!restoredNoteRelSet.has(relKey)) {
+                  try {
+                    await fs.unlink(fullPath);
+                  } catch (unlinkErr) {
+                    const msg = unlinkErr instanceof Error ? unlinkErr.message : String(unlinkErr);
+                    rollbackErrors.push(`清理多余笔记失败（${relPosix}）：${msg}`);
+                  }
+                }
+              }
+            }
+          };
+          await cleanupExtraNotes(notesRootForRollback);
+        } catch (notesRollbackError) {
+          const notesMsg = notesRollbackError instanceof Error ? notesRollbackError.message : String(notesRollbackError);
+          rollbackErrors.push(`笔记回滚失败：${notesMsg}`);
+        }
+      }
+
+      if (mediaMutated && mediaRootForRollback) {
+        if (stagedRollbackMediaDir) {
+          for (const relPosix of stagedRollbackMediaRelPaths) {
+            try {
+              const srcPath = path.join(stagedRollbackMediaDir, ...relPosix.split('/'));
+              const destPath = path.resolve(mediaRootForRollback, ...relPosix.split('/'));
+              if (!isPathWithinRoot(destPath, mediaRootForRollback)) {
+                throw new Error(`非法回滚媒体路径：${relPosix}`);
               }
               await fs.mkdir(path.dirname(destPath), { recursive: true });
               const payload = await fs.readFile(srcPath);
               await atomicWriteFileSafe(destPath, payload);
+            } catch (mediaRestoreErr) {
+              const msg = mediaRestoreErr instanceof Error ? mediaRestoreErr.message : String(mediaRestoreErr);
+              rollbackErrors.push(`还原原有媒体失败（${relPosix}）：${msg}`);
             }
           }
-        } catch (notesRollbackError) {
-          const notesMsg = notesRollbackError instanceof Error ? notesRollbackError.message : String(notesRollbackError);
-          rollbackErrors.push(`笔记回滚失败：${notesMsg}`);
+        }
+        for (const createdMediaPath of newlyCreatedMediaDestPaths) {
+          try {
+            if (await pathExists(createdMediaPath)) {
+              await fs.unlink(createdMediaPath);
+            }
+          } catch (unlinkErr) {
+            const msg = unlinkErr instanceof Error ? unlinkErr.message : String(unlinkErr);
+            rollbackErrors.push(`清理新增媒体失败（${path.basename(createdMediaPath)}）：${msg}`);
+          }
         }
       }
 
@@ -1840,7 +2349,7 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
         }
       }
 
-      if (!dbSwapped && !notesMutated && !prefsMutated) {
+      if (!dbSwapped && !notesMutated && !mediaMutated && !prefsMutated) {
         throw error;
       }
 

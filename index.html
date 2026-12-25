@@ -14,7 +14,11 @@
       }
 
       html[data-color-mode='dark'],
-      html[data-color-mode='dark'] body {
+      html[data-color-mode='dark'] body,
+      html[data-theme='dark'],
+      html[data-theme='dark'] body,
+      html.lm-focus-floating-dark,
+      html.lm-focus-floating-dark body {
         background: #161513;
         color-scheme: dark;
       }
@@ -158,16 +162,31 @@
           if (!snapshot) return;
           const colorMode = snapshot.colorMode || (snapshot.colorScheme === 'dark' ? 'dark' : 'light');
           const root = document.documentElement;
-          root.setAttribute('data-theme', snapshot.theme);
+          const themeAttr = snapshot.theme || (colorMode === 'dark' ? 'dark' : '');
+          if (themeAttr) {
+            root.setAttribute('data-theme', themeAttr);
+          }
           root.setAttribute('data-color-mode', colorMode);
-          root.style.backgroundColor = snapshot.backgroundColor;
+          if (isFocusFloatingView && colorMode === 'dark') {
+            root.classList.add('lm-focus-floating-dark');
+          }
+          if (snapshot.backgroundColor) {
+            root.style.backgroundColor = snapshot.backgroundColor;
+          }
           root.style.colorScheme = snapshot.colorScheme || colorMode;
 
           const applyBodyTheme = () => {
             if (!document.body) return;
-            document.body.setAttribute('data-theme', snapshot.theme);
+            if (themeAttr) {
+              document.body.setAttribute('data-theme', themeAttr);
+            }
             document.body.setAttribute('data-color-mode', colorMode);
-            document.body.style.backgroundColor = snapshot.backgroundColor;
+            if (isFocusFloatingView && colorMode === 'dark') {
+              document.body.classList.add('lm-focus-floating-dark');
+            }
+            if (snapshot.backgroundColor) {
+              document.body.style.backgroundColor = snapshot.backgroundColor;
+            }
             document.body.style.colorScheme = snapshot.colorScheme || colorMode;
           };
 
@@ -178,10 +197,87 @@
           }
         };
 
+        const resolveFocusFloatingFallbackSnapshot = () => {
+          const parseCandidate = (raw) => {
+            if (!raw) return null;
+            if (typeof raw === 'string') {
+              const trimmed = raw.trim();
+              if (trimmed === 'dark' || trimmed === 'light') {
+                return {
+                  theme: trimmed === 'dark' ? 'dark' : 'emerald',
+                  colorMode: trimmed,
+                  colorScheme: trimmed,
+                  backgroundColor: trimmed === 'dark' ? '#161513' : '#FBF9F6',
+                };
+              }
+              if (trimmed.startsWith('{')) {
+                try {
+                  return parseCandidate(JSON.parse(trimmed));
+                } catch {
+                  return null;
+                }
+              }
+              return null;
+            }
+            if (typeof raw === 'object') {
+              const mode = raw.colorMode || raw.colorScheme || (raw.theme === 'dark' ? 'dark' : undefined);
+              if (mode === 'dark' || mode === 'light') {
+                return {
+                  theme: typeof raw.theme === 'string' && raw.theme ? raw.theme : (mode === 'dark' ? 'dark' : 'emerald'),
+                  colorMode: mode,
+                  colorScheme: mode,
+                  backgroundColor: raw.backgroundColor || (mode === 'dark' ? '#161513' : '#FBF9F6'),
+                };
+              }
+            }
+            return null;
+          };
+
+          const winTheme = parseCandidate(window.focusFloatingTheme);
+          if (winTheme) return winTheme;
+
+          const paramColorMode = params.get('colorMode');
+          const paramTheme = params.get('theme');
+          if (paramColorMode === 'dark' || paramColorMode === 'light' || paramTheme === 'dark') {
+            const mode = paramColorMode === 'dark' || paramTheme === 'dark' ? 'dark' : 'light';
+            return {
+              theme: paramTheme || (mode === 'dark' ? 'dark' : 'emerald'),
+              colorMode: mode,
+              colorScheme: mode,
+              backgroundColor: mode === 'dark' ? '#161513' : '#FBF9F6',
+            };
+          }
+
+          try {
+            const storageKeys = ['focusFloatingTheme', 'lm-color-mode', 'colorMode', 'theme'];
+            for (const key of storageKeys) {
+              const candidate = parseCandidate(window.localStorage?.getItem(key));
+              if (candidate) return candidate;
+            }
+          } catch {
+            // 忽略隐私模式或受限存储读取异常。
+          }
+
+          try {
+            if (window.matchMedia?.('(prefers-color-scheme: dark)')?.matches) {
+              return {
+                theme: 'dark',
+                colorMode: 'dark',
+                colorScheme: 'dark',
+                backgroundColor: '#161513',
+              };
+            }
+          } catch {
+            // 忽略 matchMedia 不可用异常。
+          }
+
+          return null;
+        };
+
         try {
           const snapshot = window.electronAPI?.getStartupSnapshot?.()
             ?? window.electronAPI?.getStartupThemeSnapshot?.()
-            ?? null;
+            ?? (isFocusFloatingView ? resolveFocusFloatingFallbackSnapshot() : null);
           applySnapshot(snapshot);
 
           if (

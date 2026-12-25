@@ -600,4 +600,35 @@ describe('TaskManager Stage 2A regressions', () => {
     expect(postponeBtn).toBeDisabled();
     expect(postponeBtn).toHaveAttribute('title', '任务日期晚于今天，无法推迟到明天');
   });
+
+  it('T06-09: keeps recycle bin mounted after first open so PaperModal plays exit animation and restores trigger focus on close', async () => {
+    (getDB as any).mockResolvedValue({
+      tasks: [],
+      taskOccurrences: [],
+      progressRecords: [],
+      settings: { schedule: { startOfWeek: 1, dayStartHour: 0 } },
+    });
+
+    render(
+      <AntdApp>
+        <TaskManager />
+      </AntdApp>,
+    );
+
+    const recycleBtn = await screen.findByRole('button', { name: '回收站' });
+    recycleBtn.focus();
+    fireEvent.click(recycleBtn);
+
+    const recycleModal = await screen.findByTestId('recycle-bin-paper-modal');
+    expect(recycleModal).toBeInTheDocument();
+
+    fireEvent.click(await screen.findByTestId('recycle-bin-close'));
+
+    await waitFor(() => {
+      const closingShell = document.querySelector('[data-testid="recycle-bin-paper-modal"]');
+      expect(closingShell).toBeInTheDocument();
+      expect(closingShell?.closest('.ant-modal')).toHaveClass('paper-modal--closing');
+      expect(document.activeElement).toBe(recycleBtn);
+    });
+  });
 });

@@ -1,6 +1,12 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useFileSystem } from '../hooks/useFileSystem';
+import {
+  getDirtyRendererState,
+  getInflightRendererFlushCount,
+  resetExternalAgentLeaseStateForTests,
+  waitForInflightRendererFlushes,
+} from '../../../services/externalAgentLeaseState';
 
 const readFileMock = vi.fn();
 const readDirMock = vi.fn(async () => ({ success: true, data: [], rootPath: 'C:\\notes' }));
@@ -45,6 +51,7 @@ vi.mock('../../../services/notes', () => ({
 
 describe('useFileSystem', () => {
   beforeEach(() => {
+    resetExternalAgentLeaseStateForTests();
     vi.useFakeTimers();
     window.history.pushState({}, '', '/');
     readDirMock.mockClear();
@@ -67,6 +74,7 @@ describe('useFileSystem', () => {
   });
 
   afterEach(() => {
+    resetExternalAgentLeaseStateForTests();
     vi.useRealTimers();
   });
 
@@ -1072,5 +1080,68 @@ describe('useFileSystem', () => {
 
     expect(result.current.activeFile).toBe('C:\\notes\\b.md');
     expect(result.current.draftContent).toBe('B-v2-during-failed-flush');
+  });
+
+  it('T10-10: keeps notes-editor dirty and tracks inflight unmount flush until writeFile succeeds', async () => {
+    vi.useRealTimers();
+    readFileMock.mockResolvedValue({ success: true, content: 'initial' });
+    let resolveUnmountWrite!: (res: { success: boolean }) => void;
+    writeFileMock.mockImplementationOnce(
+      () => new Promise((resolve) => {
+        resolveUnmountWrite = resolve;
+      }),
+    );
+
+    const registeredHandlers = new Set<() => Promise<void> | void>();
+    const prevElectronAPI = (window as { electronAPI?: unknown }).electronAPI;
+    (window as { electronAPI?: unknown }).electronAPI = {
+      onBeforeQuitFlush: vi.fn((cb: () => Promise<void> | void) => {
+        registeredHandlers.add(cb);
+        return () => {
+          registeredHandlers.delete(cb);
+        };
+      }),
+    };
+
+    try {
+      const { result, unmount } = renderHook(() => useFileSystem());
+      await act(async () => {
+        await result.current.openFile('C:\\notes\\a.md');
+      });
+
+      act(() => {
+        result.current.updateDraft('C:\\notes\\a.md', 'unmount-unsaved');
+      });
+      expect(getDirtyRendererState().dirtySourceIds).toContain('notes-editor');
+
+      // Leave Notes page -> unmount triggers flushPendingSave('unmount')
+      unmount();
+
+      // While writeFile is still in flight: dirty flag MUST NOT be cleared prematurely,
+      // and inflight flush tracker must keep an active before-quit flush subscriber!
+      expect(writeFileMock).toHaveBeenCalledWith('C:\\notes\\a.md', 'unmount-unsaved');
+      expect(getDirtyRendererState().dirtySourceIds).toContain('notes-editor');
+      expect(getInflightRendererFlushCount()).toBe(1);
+      expect(registeredHandlers.size).toBe(1);
+
+      let waitDone = false;
+      const waitPromise = waitForInflightRendererFlushes().then(() => {
+        waitDone = true;
+      });
+      await Promise.resolve();
+      expect(waitDone).toBe(false);
+
+      await act(async () => {
+        resolveUnmountWrite({ success: true });
+        await waitPromise;
+      });
+
+      expect(waitDone).toBe(true);
+      expect(getDirtyRendererState().dirtySourceIds).not.toContain('notes-editor');
+      expect(getInflightRendererFlushCount()).toBe(0);
+      expect(registeredHandlers.size).toBe(0);
+    } finally {
+      (window as { electronAPI?: unknown }).electronAPI = prevElectronAPI;
+    }
   });
 });

@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom';
-import { message } from 'antd';
+import { App as AntdApp, message } from 'antd';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import NotesPage from '../index';
@@ -43,8 +43,25 @@ const hookState = {
 };
 
 vi.mock('../components/Editor/MdxEditorWrapper', () => ({
-  default: ({ metaBar, sessionKey }: { metaBar?: React.ReactNode; sessionKey?: string | number }) => (
-    <div data-testid="mdx-editor" data-session-key={sessionKey}>{metaBar}</div>
+  default: ({
+    metaBar,
+    sessionKey,
+    baseDir,
+    rootDir,
+  }: {
+    metaBar?: React.ReactNode;
+    sessionKey?: string | number;
+    baseDir?: string | null;
+    rootDir?: string | null;
+  }) => (
+    <div
+      data-testid="mdx-editor"
+      data-session-key={sessionKey}
+      data-base-dir={baseDir ?? ''}
+      data-root-dir={rootDir ?? ''}
+    >
+      {metaBar}
+    </div>
   ),
 }));
 
@@ -131,7 +148,7 @@ describe('NotesPage UI', () => {
     expect(within(iconBar as HTMLElement).getByRole('button', { name: '仅看收藏星标' })).toBeInTheDocument();
     expect(within(iconBar as HTMLElement).getByRole('button', { name: '展开或收起搜索框' })).toBeInTheDocument();
 
-    const importZone = screen.getByRole('button', { name: '拖拽 .md 文件或目录到此处导入' });
+    const importZone = screen.getByRole('button', { name: '拖拽 .md 文件到此处导入' });
     expect(importZone.closest('.notes-import-bar')).toBeTruthy();
     expect(screen.queryByText('未选择笔记')).not.toBeInTheDocument();
   });
@@ -335,13 +352,13 @@ describe('NotesPage UI', () => {
   it('renders a bottom import zone in the sidebar for click and drag import affordance', () => {
     const { container } = render(<NotesPage />);
 
-    const importZone = screen.getByRole('button', { name: '拖拽 .md 文件或目录到此处导入' });
+    const importZone = screen.getByRole('button', { name: '拖拽 .md 文件到此处导入' });
     expect(importZone).toBeInTheDocument();
     expect(importZone.closest('.notes-import-bar')).toBeTruthy();
 
     const railTop = container.querySelector('.notes-rail-top');
     expect(railTop).toBeTruthy();
-    expect(within(railTop as HTMLElement).queryByRole('button', { name: '拖拽 .md 文件或目录到此处导入' })).not.toBeInTheDocument();
+    expect(within(railTop as HTMLElement).queryByRole('button', { name: '拖拽 .md 文件到此处导入' })).not.toBeInTheDocument();
   });
 
   it('persists note tags through the notes metadata sidecar', async () => {
@@ -907,5 +924,133 @@ describe('NotesPage UI', () => {
     hookState.activeFile = 'C:\\notes\\d.md';
     rerender(<NotesPage />);
     expect(screen.getByTestId('mdx-editor').getAttribute('data-session-key')).toBe(cSessionKey);
+  });
+
+  it('T10-06: drains pending metaQueueRef writes before deleteNode and renameNode to prevent resurrecting stale paths', async () => {
+    hookState.rootPath = 'C:\\notes';
+    hookState.activeFile = 'C:\\notes\\alpha.md';
+    hookState.fileTree = [
+      { key: 'C:\\notes\\alpha.md', title: 'alpha.md', isLeaf: true, type: 'file' },
+      { key: 'C:\\notes\\beta.md', title: 'beta.md', isLeaf: true, type: 'file' },
+    ];
+    hookState.deleteNode.mockReset();
+    hookState.deleteNode.mockResolvedValue(true);
+    hookState.renameNode.mockReset();
+    hookState.renameNode.mockResolvedValue(true);
+
+    let resolveStarWrite!: (res: { success: boolean }) => void;
+    writeMetaMock
+      .mockImplementationOnce(
+        () => new Promise((resolve) => {
+          resolveStarWrite = resolve;
+        }),
+      )
+      .mockResolvedValue({ success: true });
+
+    const { unmount } = render(<AntdApp><NotesPage /></AntdApp>);
+    await waitFor(() => {
+      expect(readMetaMock).toHaveBeenCalledTimes(1);
+    });
+
+    // 1) Star alpha.md (writeMeta #1 stays in flight)
+    fireEvent.click(screen.getByRole('button', { name: '收藏此文档' }));
+    await waitFor(() => {
+      expect(writeMetaMock).toHaveBeenCalledTimes(1);
+    });
+
+    // 2) Immediately confirm delete of alpha.md -> deleteNode MUST wait until writeMeta #1 drains!
+    fireEvent.click(screen.getByRole('button', { name: '更多排版与文档设置' }));
+    fireEvent.click(await screen.findByText('删除此文档'));
+    const dialogs = await screen.findAllByRole('dialog');
+    const activeDialog = dialogs[dialogs.length - 1];
+    const confirmDeleteBtn = within(activeDialog).getByRole('button', { name: /删\s*除/ });
+    fireEvent.click(confirmDeleteBtn);
+
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(hookState.deleteNode).not.toHaveBeenCalled();
+
+    await act(async () => {
+      resolveStarWrite({ success: true });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(hookState.deleteNode).toHaveBeenCalledWith('C:\\notes\\alpha.md');
+    });
+    await waitFor(() => {
+      expect(writeMetaMock).toHaveBeenLastCalledWith({
+        version: 1,
+        docs: {},
+        expectedRootPath: 'C:\\notes',
+      });
+    });
+    unmount();
+
+    // 3) Repeat for rename: queue a star write on beta.md, then immediately rename via title blur
+    writeMetaMock.mockReset();
+    readMetaMock.mockClear();
+    hookState.activeFile = 'C:\\notes\\beta.md';
+    let resolveRenameStarWrite!: (res: { success: boolean }) => void;
+    writeMetaMock
+      .mockImplementationOnce(
+        () => new Promise((resolve) => {
+          resolveRenameStarWrite = resolve;
+        }),
+      )
+      .mockResolvedValue({ success: true });
+
+    render(<NotesPage />);
+    await waitFor(() => {
+      expect(readMetaMock).toHaveBeenCalledTimes(1);
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '收藏此文档' }));
+    await waitFor(() => {
+      expect(writeMetaMock).toHaveBeenCalledTimes(1);
+    });
+
+    const titleInput = screen.getByLabelText('文档标题');
+    fireEvent.change(titleInput, { target: { value: 'beta-renamed' } });
+    fireEvent.blur(titleInput);
+
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(hookState.renameNode).not.toHaveBeenCalled();
+
+    await act(async () => {
+      resolveRenameStarWrite({ success: true });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(hookState.renameNode).toHaveBeenCalledWith('C:\\notes\\beta.md', 'C:\\notes\\beta-renamed.md');
+    });
+    await waitFor(() => {
+      expect(writeMetaMock).toHaveBeenLastCalledWith({
+        version: 1,
+        docs: { 'beta-renamed.md': { tags: [], starred: true } },
+        expectedRootPath: 'C:\\notes',
+      });
+    });
+  });
+
+  it('T10-08: passes active note baseDir and rootDir to MdxEditorWrapper', () => {
+    hookState.rootPath = 'C:\\notes';
+    hookState.activeFile = 'C:\\notes\\sub\\daily.md';
+    hookState.fileTree = [
+      { key: 'C:\\notes\\sub\\daily.md', title: 'daily.md', isLeaf: true, type: 'file' },
+    ];
+
+    render(<NotesPage />);
+    const editor = screen.getByTestId('mdx-editor');
+    expect(editor).toHaveAttribute('data-base-dir', 'C:\\notes\\sub');
+    expect(editor).toHaveAttribute('data-root-dir', 'C:\\notes');
   });
 });

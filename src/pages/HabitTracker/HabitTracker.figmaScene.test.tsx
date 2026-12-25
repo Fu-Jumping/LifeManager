@@ -580,4 +580,116 @@ describe('HabitTracker paper scene', () => {
     expect(partialDay).toHaveClass('is-partial');
     expect(partialDay).not.toHaveClass('has-record');
   });
+
+  it('T07-11 & T07-13: ignores Enter in numeric popover while pending check-in lock is active without closing, and dismisses popover when tab becomes inactive', async () => {
+    const numericHabit: Habit = {
+      id: 'habit-num-lock',
+      title: '背单词',
+      type: 'count',
+      goal: 50,
+      unit: '个',
+      frequency: { type: 'daily' },
+      archived: false,
+      createdAt: '2026-08-01T00:00:00.000Z',
+    };
+    const onCheckIn = vi.fn();
+
+    const { rerender } = render(
+      <AntdApp>
+        <HabitTrackerScene
+          habits={[numericHabit]}
+          records={[]}
+          selectedDate={dayjs('2026-08-17')}
+          activeTab="dashboard"
+          active
+          pendingCheckInKeys={new Set()}
+          onTabChange={vi.fn()}
+          onDateChange={vi.fn()}
+          onCheckIn={onCheckIn}
+          onViewStats={vi.fn()}
+          onStartFocus={vi.fn()}
+          onAddHabit={vi.fn()}
+          onEditHabit={vi.fn()}
+          onDeleteHabit={vi.fn()}
+          getRecord={() => undefined}
+          calculateStreak={() => 0}
+          isHabitDue={() => true}
+          focusActive={false}
+        />
+      </AntdApp>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '修改背单词进度' }));
+    const input = (await screen.findByRole('spinbutton', { name: '背单词数值' })) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: '30' } });
+
+    // 保存锁激活时：弹出框保持打开不丢输入，按 Enter 不提交也不关闭
+    rerender(
+      <AntdApp>
+        <HabitTrackerScene
+          habits={[numericHabit]}
+          records={[]}
+          selectedDate={dayjs('2026-08-17')}
+          activeTab="dashboard"
+          active
+          pendingCheckInKeys={new Set(['habit-num-lock::2026-08-17'])}
+          onTabChange={vi.fn()}
+          onDateChange={vi.fn()}
+          onCheckIn={onCheckIn}
+          onViewStats={vi.fn()}
+          onStartFocus={vi.fn()}
+          onAddHabit={vi.fn()}
+          onEditHabit={vi.fn()}
+          onDeleteHabit={vi.fn()}
+          getRecord={() => undefined}
+          calculateStreak={() => 0}
+          isHabitDue={() => true}
+          focusActive={false}
+        />
+      </AntdApp>,
+    );
+
+    expect(screen.getByRole('spinbutton', { name: '背单词数值' })).toBeDisabled();
+    expect(screen.getByRole('spinbutton', { name: '背单词数值' })).toHaveValue('30');
+    fireEvent.keyDown(screen.getByRole('spinbutton', { name: '背单词数值' }), { key: 'Enter', code: 'Enter', keyCode: 13 });
+    expect(onCheckIn).not.toHaveBeenCalled();
+    expect(screen.getByRole('spinbutton', { name: '背单词数值' })).toBeInTheDocument();
+
+    // T07-13: 切换工作台页签使 active=false 时自动关闭行内数值浮层
+    rerender(
+      <AntdApp>
+        <HabitTrackerScene
+          habits={[numericHabit]}
+          records={[]}
+          selectedDate={dayjs('2026-08-17')}
+          activeTab="dashboard"
+          active={false}
+          pendingCheckInKeys={new Set()}
+          onTabChange={vi.fn()}
+          onDateChange={vi.fn()}
+          onCheckIn={onCheckIn}
+          onViewStats={vi.fn()}
+          onStartFocus={vi.fn()}
+          onAddHabit={vi.fn()}
+          onEditHabit={vi.fn()}
+          onDeleteHabit={vi.fn()}
+          getRecord={() => undefined}
+          calculateStreak={() => 0}
+          isHabitDue={() => true}
+          focusActive={false}
+        />
+      </AntdApp>,
+    );
+
+    await waitFor(() => {
+      const triggerBtn = screen.getByRole('button', { name: '修改背单词进度' });
+      expect(triggerBtn).not.toHaveClass('ant-popover-open');
+      const popoverEl = screen.queryByRole('spinbutton', { name: '背单词数值' })?.closest('.ant-popover');
+      expect(
+        !popoverEl
+        || popoverEl.classList.contains('ant-popover-hidden')
+        || popoverEl.classList.contains('ant-zoom-big-leave'),
+      ).toBe(true);
+    });
+  });
 });

@@ -29,17 +29,20 @@ import type {
   FocusSessionStartInput,
   FocusSessionStopOptions,
 } from '../src/shared/focusSessionTypes';
-import type { AIChatStreamEvent } from '../src/types/aiStream';
+import type { AIChatStreamEvent, AIWebSearchSettingsConfig } from '../src/types/aiStream';
 import type {
   DBUpdateOptions,
   DBWriteOptions,
   ElectronAPI,
   ElectronUpdateInfo,
+  FocusFloatingElectronAPI,
   FocusLogMutateRequest,
   FocusLogMutateResult,
   FocusPersistErrorPayload,
   JournalLibraryAPI,
   NotesAPI,
+  NotesExportElectronAPI,
+  NotesLibraryMeta,
   SaveManagedMediaFileInput,
   SaveManagedMediaFileResult,
 } from '../src/types/electronApi';
@@ -88,7 +91,6 @@ import type {
   GeneratedClientConfigSnippet,
   McpToolDomainGroup,
 } from '../src/shared/externalAgentTypes';
-import type { AIWebSearchConfig } from './ai/webSearch';
 
 const { contextBridge, ipcRenderer, webUtils } = electron;
 
@@ -111,18 +113,36 @@ const isTamperedAuxPreload = hasAnyAuxParam && !isNotesExportPreload && !isFocus
 if (isTamperedAuxPreload) {
   // 辅助窗口查询参数异常时拒绝暴露任何特权桥接接口。
 } else if (isNotesExportPreload) {
-  contextBridge.exposeInMainWorld('electronAPI', {
+  const notesExportElectronAPI: NotesExportElectronAPI = {
     authorizeMediaPaths: (filePaths: string[]) => ipcRenderer.invoke('media:authorize-paths', filePaths),
-  });
-  contextBridge.exposeInMainWorld('notesAPI', {
+  };
+  const notesExportNotesAPI: Pick<NotesAPI, 'readFile'> = {
     readFile: (path: string) => ipcRenderer.invoke('notes:read-file', path),
-  });
-  contextBridge.exposeInMainWorld('notesExportInternal', {
+  };
+  const notesExportInternalAPI: NonNullable<Window['notesExportInternal']> = {
     notifyReady: () => ipcRenderer.send('notes:export-view-ready'),
     notifyError: (message?: string) => ipcRenderer.send('notes:export-view-error', message),
-  });
+  };
+  contextBridge.exposeInMainWorld('electronAPI', notesExportElectronAPI);
+  contextBridge.exposeInMainWorld('notesAPI', notesExportNotesAPI);
+  contextBridge.exposeInMainWorld('notesExportInternal', notesExportInternalAPI);
 } else if (isFocusFloatingPreload) {
-  contextBridge.exposeInMainWorld('electronAPI', {
+  const focusFloatingElectronAPI: FocusFloatingElectronAPI = {
+    getStartupSnapshot: (): StartupThemeSnapshot | null => {
+      const snapshot = ipcRenderer.sendSync('app:get-startup-theme-snapshot') as StartupThemeSnapshot | null;
+      if (!snapshot || typeof snapshot !== 'object') {
+        return null;
+      }
+      return {
+        userTheme: snapshot.userTheme,
+        theme: snapshot.theme,
+        backgroundColor: snapshot.backgroundColor,
+        colorScheme: snapshot.colorScheme,
+        colorMode: snapshot.colorMode,
+        ...(snapshot.colorModePref !== undefined ? { colorModePref: snapshot.colorModePref } : {}),
+        ...(snapshot.themePref !== undefined ? { themePref: snapshot.themePref } : {}),
+      };
+    },
     dbRead: () => ipcRenderer.invoke('db:read'),
     dbSubscribeUpdated: (
       callback: <K extends keyof DBData>(payload: { key: K; value: DBData[K] }) => void,
@@ -189,7 +209,8 @@ if (isTamperedAuxPreload) {
       ipcRenderer.on('focus-floating:display-settings', listener);
       return () => ipcRenderer.removeListener('focus-floating:display-settings', listener);
     },
-  });
+  };
+  contextBridge.exposeInMainWorld('electronAPI', focusFloatingElectronAPI);
 } else {
 
 const beforeQuitFlushHandlers = new Set<() => Promise<void> | void>();
@@ -331,9 +352,9 @@ const mainElectronAPI: ElectronAPI = {
     ipcRenderer.on('ai:stream-delta', listener);
     return () => ipcRenderer.removeListener('ai:stream-delta', listener);
   },
-  aiWebSearchReadConfig: (): Promise<AIWebSearchConfig | null> =>
+  aiWebSearchReadConfig: (): Promise<AIWebSearchSettingsConfig | null> =>
     ipcRenderer.invoke('ai:web-search-config:read'),
-  aiWebSearchSaveConfig: (config: AIWebSearchConfig): Promise<AIWebSearchConfig | null> =>
+  aiWebSearchSaveConfig: (config: AIWebSearchSettingsConfig): Promise<AIWebSearchSettingsConfig | null> =>
     ipcRenderer.invoke('ai:web-search-config:save', config),
   getAppVersion: () => ipcRenderer.invoke('app:get-version'),
   // Media selection and file authorization expose local desktop capabilities only.
@@ -571,7 +592,7 @@ const mainNotesAPI: NotesAPI = {
   exportPDF: (options: { filePath: string }) => ipcRenderer.invoke('notes:export-pdf', options),
   search: (query: string, options?: { limit?: number }) => ipcRenderer.invoke('notes:search', query, options),
   readMeta: () => ipcRenderer.invoke('notes:read-meta'),
-  writeMeta: (meta: unknown, expectedRootPath?: string) => ipcRenderer.invoke('notes:write-meta', meta, expectedRootPath),
+  writeMeta: (meta: NotesLibraryMeta, expectedRootPath?: string) => ipcRenderer.invoke('notes:write-meta', meta, expectedRootPath),
   onChanged: (callback: () => void) => {
     const listener = () => callback();
     ipcRenderer.on('notes:changed', listener);

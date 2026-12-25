@@ -153,4 +153,47 @@ describe('native boot splash', () => {
     expect(document.getElementById('lm-boot-splash')).toBeNull();
     expect(document.getElementById('lm-boot-fallback')).not.toBeNull();
   });
+
+  it('applies dark pre-paint theme and class for focusFloating=1 from focusFloatingTheme, localStorage, and prefers-color-scheme', () => {
+    const win = window as unknown as {
+      focusFloatingTheme?: unknown;
+      __lmMarkRendererMounted?: () => void;
+    };
+
+    const runCase = (setup: () => void) => {
+      document.documentElement.removeAttribute('data-color-mode');
+      document.documentElement.removeAttribute('data-theme');
+      document.documentElement.classList.remove('lm-focus-floating-dark');
+      document.documentElement.style.backgroundColor = '';
+      document.documentElement.style.colorScheme = '';
+      document.body.innerHTML = '<div id="lm-boot-splash"></div><div id="root"></div>';
+      window.history.pushState({}, '', '/?focusFloating=1');
+      setup();
+
+      const inlineScript = extractHeadInlineScript();
+      new Function(inlineScript)();
+      win.__lmMarkRendererMounted?.();
+
+      expect(document.documentElement.getAttribute('data-lm-boot-hidden')).toBe('true');
+      expect(document.documentElement.getAttribute('data-color-mode')).toBe('dark');
+      expect(document.documentElement.classList.contains('lm-focus-floating-dark')).toBe(true);
+      expect(document.documentElement.style.colorScheme).toBe('dark');
+      expect(document.documentElement.style.backgroundColor).toBe('rgb(22, 21, 19)');
+    };
+
+    runCase(() => {
+      win.focusFloatingTheme = 'dark';
+    });
+    expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
+    delete win.focusFloatingTheme;
+
+    runCase(() => {
+      localStorage.setItem('lm-color-mode', 'dark');
+    });
+    localStorage.removeItem('lm-color-mode');
+
+    runCase(() => {
+      vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: true })));
+    });
+  });
 });

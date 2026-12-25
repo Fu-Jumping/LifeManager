@@ -10,6 +10,7 @@ import {
 } from '../test/userOptionsAiSettingsMocks';
 import {
   flushAiKeyAutosave,
+  flushSettingsAutosave,
   openAiProviderDropdown,
   renderAiSettingsModal,
 } from '../test/userOptionsAiSettingsHarness';
@@ -320,6 +321,39 @@ describe('UserOptionsModal AI settings - 连接验证状态与失效清理', () 
           }),
         }),
       );
+    });
+  });
+
+  it('T14-09: keeps URL and model edits debounced even when invalidating prior validation state', async () => {
+    aiValidateConnectionMock.mockResolvedValueOnce(createValidationResult({
+      normalizedBaseUrl: 'https://api.openai.com/v1',
+      normalizedModel: 'gpt-4.1-mini',
+    }));
+
+    const { baseUrlInput, modelInput, validateConnectionButton } = await renderAiSettingsModal();
+
+    fireEvent.click(validateConnectionButton);
+    expect(await screen.findByText('连接成功')).toBeInTheDocument();
+
+    saveSettingsMock.mockClear();
+
+    // Rapid keystrokes must clear UI validation status immediately without firing immediate saves per character
+    fireEvent.change(baseUrlInput, { target: { value: 'https://api.openai.com/v1/a' } });
+    fireEvent.change(baseUrlInput, { target: { value: 'https://api.openai.com/v1/ab' } });
+    fireEvent.change(modelInput, { target: { value: 'gpt-4.1' } });
+    expect(saveSettingsMock).not.toHaveBeenCalled();
+
+    await flushSettingsAutosave();
+    await waitFor(() => {
+      expect(saveSettingsMock).toHaveBeenCalledTimes(1);
+      expect(saveSettingsMock).toHaveBeenCalledWith({
+        ai: {
+          baseUrl: 'https://api.openai.com/v1/ab',
+          model: 'gpt-4.1',
+          lastValidatedAt: null,
+          lastValidation: null,
+        },
+      });
     });
   });
 });

@@ -282,7 +282,7 @@ describe('HealthRecentRail（左栏最近记录）', () => {
     expect(allRows).toHaveLength(3);
   });
 
-  it('HLT-3: renders nap count and nap total duration instead of 00:00 -> 00:00 for normalized nap-only sleep records', async () => {
+  it('HLT-3 & T11-12 & T11-14: renders nap count without quality dots for nap-only records, guards invalid scores, and disables overlay scrollbar on rail list', async () => {
     getDBMock.mockResolvedValue({
       dietRecords: [],
       sleepRecords: [
@@ -292,10 +292,19 @@ describe('HealthRecentRail（左栏最近记录）', () => {
           bedTime: '00:00',
           wakeTime: '00:00',
           duration: 0,
+          quality: 3,
           naps: [
             { id: 'n1', startTime: '13:00', endTime: '13:30', duration: 30 },
             { id: 'n2', startTime: '16:00', endTime: '16:20', duration: 20 },
           ],
+        }),
+        sleepRecord({
+          id: 's-invalid-score',
+          date: '2026-05-09',
+          bedTime: '23:00',
+          wakeTime: '07:00',
+          duration: 480,
+          quality: 0 as unknown as SleepRecord['quality'],
         }),
       ],
       waterRecords: [],
@@ -304,10 +313,20 @@ describe('HealthRecentRail（左栏最近记录）', () => {
 
     renderRail('sleep');
 
+    const list = await screen.findByTestId('health-rail-list');
+    expect(list).toHaveAttribute('data-overlay-scrollbar', 'none');
+
     const rows = await screen.findAllByTestId('health-side-row');
-    expect(rows).toHaveLength(1);
+    expect(rows).toHaveLength(2);
     expect(rows[0].textContent).toContain('0h 50m');
     expect(rows[0].textContent).toContain('午睡 2 次');
     expect(rows[0].textContent).not.toContain('00:00 → 00:00');
+    // 纯午睡隐藏误导性的 3 颗质量圆点
+    expect(rows[0].querySelector('.ssr-stars')).toBeNull();
+
+    // 越界质量分 0 不得渲染 0 分圆点标签
+    const invalidStars = rows[1].querySelector('.ssr-stars');
+    expect(invalidStars).toHaveAttribute('aria-label', '睡眠质量未评分');
+    expect(rows[1].querySelectorAll('.ssr-stars i.is-on')).toHaveLength(0);
   });
 });

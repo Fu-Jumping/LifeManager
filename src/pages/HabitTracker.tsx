@@ -50,7 +50,7 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({
   const [startOfWeek, setStartOfWeek] = useState<0 | 1>(1);
   const [loading, setLoading] = useState(true);
   const hasUserChangedDateRef = useRef(false);
-  const hookLogicalToday = useLogicalToday(dayStartHour);
+  const hookLogicalToday = useLogicalToday(dayStartHour, { enabled: active });
   const [activationToday, setActivationToday] = useState<{ hour: number; base: string; date: string } | null>(null);
   const logicalTodayStr = useMemo(
     () => (
@@ -220,13 +220,9 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({
     };
 
     window.addEventListener(DB_UPDATED_EVENT, handler as EventListener);
-    const unsubscribeIpc = window.electronAPI?.dbSubscribeUpdated?.((payload) => {
-      applyDbUpdate(payload?.key, payload?.value);
-    });
 
     return () => {
       window.removeEventListener(DB_UPDATED_EVENT, handler as EventListener);
-      unsubscribeIpc?.();
     };
   }, [applyScheduleSettings, fetchData]);
 
@@ -422,8 +418,10 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({
         habits={visibleHabits}
         records={records}
         selectedDate={selectedDate}
+        logicalTodayStr={logicalTodayStr}
         dayStartHour={dayStartHour}
         startOfWeek={startOfWeek}
+        active={active}
         pendingCheckInKeys={pendingCheckInKeys}
         deletingHabitIds={deletingHabitIds}
         activeTab={activeTab}

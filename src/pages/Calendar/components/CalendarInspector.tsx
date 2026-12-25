@@ -321,14 +321,20 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
   ), [allTasks, course?.linkedTaskIds]);
 
   const quickTargetDate = useMemo(() => {
-    const occurrenceDateStr = task?.occurrenceMeta
+    const plannedDateStr = task?.occurrenceMeta
       ? (task.planDate || task.startDate || task.occurrenceMeta.effectiveDate || task.occurrenceMeta.occurrenceDate)
-      : undefined;
-    if (occurrenceDateStr && isValidCalendarDate(occurrenceDateStr) && weekDateStrSet.has(occurrenceDateStr)) {
-      return dayjs(occurrenceDateStr);
+      : (task ? (task.startDate || task.planDate) : undefined);
+    const canUsePlannedDate = Boolean(
+      plannedDateStr
+      && isValidCalendarDate(plannedDateStr)
+      && weekDateStrSet.has(plannedDateStr)
+      && (task?.occurrenceMeta || plannedDateStr >= logicalTodayStr),
+    );
+    if (canUsePlannedDate && plannedDateStr) {
+      return dayjs(plannedDateStr);
     }
     return weekDays.some((day) => day.isSame(logicalToday, 'day')) ? logicalToday : weekDays[0];
-  }, [logicalToday, task, weekDateStrSet, weekDays]);
+  }, [logicalToday, logicalTodayStr, task, weekDateStrSet, weekDays]);
   const quickTargetDateStr = quickTargetDate.format('YYYY-MM-DD');
   const isQuickTargetLogicalToday = quickTargetDateStr === logicalTodayStr;
 

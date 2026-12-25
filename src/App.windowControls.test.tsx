@@ -64,10 +64,6 @@ vi.mock('./components/UpdateNotification', () => ({
   default: () => null,
 }));
 
-vi.mock('./services/taskScheduler', () => ({
-  checkRecurringTasks: vi.fn().mockResolvedValue(undefined),
-}));
-
 vi.mock('./services/db', () => ({
   DB_UPDATED_EVENT: 'db-updated',
   getDB: vi.fn().mockResolvedValue({

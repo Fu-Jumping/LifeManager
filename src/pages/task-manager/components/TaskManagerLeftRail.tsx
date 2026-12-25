@@ -61,6 +61,13 @@ const TaskManagerLeftRail: React.FC<TaskManagerLeftRailProps> = ({
           const active = timeScopeFilter === item.key;
           const count = scopeCounts.timeScopes[item.key] ?? 0;
           const isOverdueHighlight = item.key === 'overdue' && count > 0;
+          const scopeTitle = item.key === 'all'
+            ? '全部任务与重复规则条目数'
+            : item.key === 'today'
+              ? '今日日程数（含今日重复日程）'
+              : item.key === 'tomorrow'
+                ? '明日日程数（含明日重复日程）'
+                : undefined;
 
           return (
             <button
@@ -72,6 +79,7 @@ const TaskManagerLeftRail: React.FC<TaskManagerLeftRailProps> = ({
               ].filter(Boolean).join(' ')}
               aria-pressed={active}
               data-testid={`task-manager-time-scope-${item.key}`}
+              title={scopeTitle}
               onClick={() => onTimeScopeChange(item.key)}
             >
               <span className="task-manager-left-rail__item-left">

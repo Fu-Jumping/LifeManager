@@ -406,7 +406,7 @@ describe('CourseEditModal command wiring', () => {
     expect(savedCourse.schedule[1].dayOfWeek).toBe(7);
   });
 
-  it('T09-01: closes without discard confirmation when untouched after setFieldsValue, and prompts only on real edits', async () => {
+  it('T09-01 (1/2): closes without discard confirmation when untouched after setFieldsValue in edit and create modes', async () => {
     const onCancel = vi.fn();
     const { rerender } = render(
       <AntdApp>
@@ -441,7 +441,7 @@ describe('CourseEditModal command wiring', () => {
       </AntdApp>,
     );
 
-    await screen.findByDisplayValue('Linear Algebra');
+    await screen.findByDisplayValue('Linear Algebra', {}, { timeout: 5000 });
     fireEvent.click(screen.getByRole('button', { name: /取\s*消/ }));
     expect(onCancel).toHaveBeenCalledTimes(1);
     expect(screen.queryByText('尚未保存修改，是否直接关闭？')).not.toBeInTheDocument();
@@ -457,18 +457,31 @@ describe('CourseEditModal command wiring', () => {
         />
       </AntdApp>,
     );
-    await screen.findByText('翡翠绿');
+    await screen.findByText('翡翠绿', {}, { timeout: 5000 });
     fireEvent.click(screen.getByRole('button', { name: /取\s*消/ }));
     expect(onCancel).toHaveBeenCalledTimes(1);
     expect(screen.queryByText('尚未保存修改，是否直接关闭？')).not.toBeInTheDocument();
+  });
+
+  it('T09-01 (2/2): prompts discard confirmation on real edits or adding slots and skips prompt after reverting', async () => {
+    const onCancel = vi.fn();
+    render(
+      <AntdApp>
+        <CourseEditModal
+          visible
+          onCancel={onCancel}
+          onSuccess={() => undefined}
+        />
+      </AntdApp>,
+    );
+    await screen.findByText('翡翠绿', {}, { timeout: 5000 });
 
     // 修改字段后再改回原值，视为无未保存修改
-    onCancel.mockClear();
     const nameInput = screen.getByPlaceholderText('例如：高等数学');
     fireEvent.change(nameInput, { target: { value: '概率论' } });
     fireEvent.click(screen.getByRole('button', { name: /取\s*消/ }));
     expect(onCancel).not.toHaveBeenCalled();
-    expect(await screen.findByRole('button', { name: '直接关闭' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: '直接关闭' }, { timeout: 5000 })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '继续编辑' }));
 
     fireEvent.change(nameInput, { target: { value: '' } });
@@ -480,7 +493,7 @@ describe('CourseEditModal command wiring', () => {
     fireEvent.click(screen.getByRole('button', { name: /新增上课时间/ }));
     fireEvent.click(screen.getByRole('button', { name: /取\s*消/ }));
     expect(onCancel).not.toHaveBeenCalled();
-    const confirmBtns = await screen.findAllByRole('button', { name: '直接关闭' });
+    const confirmBtns = await screen.findAllByRole('button', { name: '直接关闭' }, { timeout: 5000 });
     fireEvent.click(confirmBtns[confirmBtns.length - 1]);
     await waitFor(() => {
       expect(onCancel).toHaveBeenCalledTimes(1);

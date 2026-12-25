@@ -57,4 +57,22 @@ describe('resolveTaskProgressMetrics', () => {
 
     expect(resolveTaskProgressMetrics(task, '2026-03-11')).toBeNull();
   });
+
+  it('T07-09: caps display percentage at 99% whenever currentBase < totalBase', () => {
+    const countTask = buildProgressTask({
+      progressConfig: { type: 'count', total: 1000, unit: '次', currentCount: 996 },
+    });
+    expect(resolveTaskProgressMetrics(countTask, '2026-03-11')?.percent).toBe(99);
+
+    const exactDoneTask = buildProgressTask({
+      progressConfig: { type: 'count', total: 1000, unit: '次', currentCount: 1000 },
+    });
+    expect(resolveTaskProgressMetrics(exactDoneTask, '2026-03-11')?.percent).toBe(100);
+
+    const timeTask = buildProgressTask({
+      timeSpent: 598,
+      progressConfig: { type: 'time', total: 10, unit: '小时', currentCount: 0 },
+    });
+    expect(resolveTaskProgressMetrics(timeTask, '2026-03-11')?.percent).toBe(99);
+  });
 });

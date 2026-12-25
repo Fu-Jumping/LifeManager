@@ -353,9 +353,27 @@ export const useAIChatController = (
     };
   }, []);
 
-  const hydrate = useCallback((input: AIChatHydrationInput) => {
-    dispatch({ type: 'HYDRATE', input });
+  const invalidateActiveRun = useCallback(() => {
+    const rt = runtimeRef.current;
+    rt.runGeneration += 1;
+    const runState = rt.activeRun;
+    if (runState) {
+      runState.cancelled = true;
+      runState.settled = true;
+      runState.clearFlushTimer();
+      rt.activeRun = null;
+      void invokeCancelRun(runState.runId);
+    }
+    if (rt.chatBusy) {
+      rt.chatBusy = false;
+      dispatch({ type: 'SET_BUSY', busy: false });
+    }
   }, []);
+
+  const hydrate = useCallback((input: AIChatHydrationInput) => {
+    invalidateActiveRun();
+    dispatch({ type: 'HYDRATE', input });
+  }, [invalidateActiveRun]);
 
   const setComposerText = useCallback((value: string) => {
     dispatch({ type: 'SET_COMPOSER_TEXT', value });
@@ -442,7 +460,7 @@ export const useAIChatController = (
     };
 
     const pump = createStreamDeltaPump({
-      shouldIgnore: () => !rt.mounted || runState.cancelled,
+      shouldIgnore: () => !rt.mounted || runState.cancelled || rt.runGeneration !== generation,
       onFlush: (snapshot) => {
         dispatch({ type: 'STREAM_PATCH', assistantMessageId, snapshot });
       },
@@ -629,9 +647,14 @@ export const useAIChatController = (
   }, []);
 
   const clearMessages = useCallback(async () => {
+    invalidateActiveRun();
     await latestRef.current.options.onClearMessages?.();
+    if (!runtimeRef.current.mounted) {
+      return;
+    }
+    invalidateActiveRun();
     dispatch({ type: 'CLEAR_MESSAGES' });
-  }, []);
+  }, [invalidateActiveRun]);
 
   const clearContext = useCallback(async () => {
     const rt = runtimeRef.current;

@@ -18,6 +18,7 @@ import {
   softDeleteSleepRecord,
 } from '../../commands/wellness';
 import { getDB } from '../../services/db';
+import { isNapOnlySleepRecord } from '../../services/wellnessTrends';
 import { SLEEP_TAGS, QUALITY_OPTIONS, WAKE_ENERGY_OPTIONS } from './constants';
 import { isActiveSyncEntity } from '../../utils/syncFilters';
 import { useTransientScrollbar } from '../../hooks/useTransientScrollbar';
@@ -94,7 +95,11 @@ const resolveNapDurationMinutes = (
   if (!Number.isFinite(startMinutes) || !Number.isFinite(endMinutes)) {
     return null;
   }
-  return endMinutes - startMinutes;
+  let diff = endMinutes - startMinutes;
+  if (diff < 0) {
+    diff += 24 * 60;
+  }
+  return diff;
 };
 
 const normalizeOptionalNumber = (value: unknown): number | undefined => {
@@ -103,6 +108,16 @@ const normalizeOptionalNumber = (value: unknown): number | undefined => {
   }
   const numeric = typeof value === 'number' ? value : Number(value);
   return Number.isFinite(numeric) ? numeric : undefined;
+};
+
+const normalizeScore1To5 = (value: unknown): 1 | 2 | 3 | 4 | 5 | undefined => {
+  if (typeof value !== 'number' || !Number.isFinite(value) || !Number.isInteger(value)) {
+    return undefined;
+  }
+  if (value < 1 || value > 5) {
+    return undefined;
+  }
+  return value as 1 | 2 | 3 | 4 | 5;
 };
 
 const formatDurationLabel = (minutes: number | null | undefined): string => {
@@ -277,16 +292,17 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
         ));
 
         if (record) {
-          const bedTime = toTimeValue(record.bedTime);
-          const wakeTime = toTimeValue(record.wakeTime);
+          const napOnly = isNapOnlySleepRecord(record);
+          const bedTime = napOnly ? undefined : toTimeValue(record.bedTime);
+          const wakeTime = napOnly ? undefined : toTimeValue(record.wakeTime);
           const initialNaps = mapNapsToFormValues(record.naps);
           const initialTags = record.tags || [];
-          const initialQuality = normalizeOptionalNumber(record.quality) ?? 3;
+          const initialQuality = normalizeScore1To5(record.quality) ?? 3;
           const initialValues: SleepFormValues = {
             bedTime,
             wakeTime,
             quality: initialQuality,
-            wakeEnergy: record.wakeEnergy,
+            wakeEnergy: normalizeScore1To5(record.wakeEnergy),
             sleepLatencyMinutes: record.sleepLatencyMinutes,
             nightAwakenings: record.nightAwakenings,
             memo: record.memo,
@@ -378,40 +394,6 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
     setLoading(true);
     try {
       const values = await form.validateFields();
-      if (!isValidTimeDayjs(values.bedTime) || !isValidTimeDayjs(values.wakeTime)) {
-        safeMessage.error('请选择有效的入睡时间与起床时间');
-        return;
-      }
-
-      const bedTimeText = values.bedTime.format('HH:mm');
-      const wakeTimeText = values.wakeTime.format('HH:mm');
-      if (!HH_MM_PATTERN.test(bedTimeText) || !HH_MM_PATTERN.test(wakeTimeText)) {
-        safeMessage.error('请选择有效的入睡时间与起床时间');
-        return;
-      }
-      if (bedTimeText === wakeTimeText) {
-        safeMessage.error('入睡时间与起床时间不能相同');
-        return;
-      }
-
-      const durationMinutes = resolveMainSleepDurationMinutes(values.bedTime, values.wakeTime);
-      if (durationMinutes === null || !Number.isFinite(durationMinutes) || durationMinutes <= 0) {
-        safeMessage.error('在床总时长无效，请检查入睡与起床时间');
-        return;
-      }
-
-      const nowIso = new Date().toISOString();
-      const normalizedLatency = normalizeOptionalNumber(values.sleepLatencyMinutes);
-      if (normalizedLatency !== undefined) {
-        if (normalizedLatency < 0) {
-          safeMessage.error('入睡耗时不能为负数');
-          return;
-        }
-        if (normalizedLatency >= durationMinutes) {
-          safeMessage.error('入睡耗时必须小于在床总时长');
-          return;
-        }
-      }
       const storedNaps = (form.getFieldValue('naps') as NapFormValue[] | undefined) ?? [];
       const napValues: NapFormValue[] = (values.naps ?? []).map((nap, index) => ({
         ...nap,
@@ -434,18 +416,71 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
       }
       const naps = buildNapSessions(napValues);
 
+      const hasBed = values.bedTime !== undefined && values.bedTime !== null;
+      const hasWake = values.wakeTime !== undefined && values.wakeTime !== null;
+      const isSavingNapOnly = !hasBed && !hasWake && naps.length > 0;
+
+      if (!isSavingNapOnly) {
+        if (!isValidTimeDayjs(values.bedTime) || !isValidTimeDayjs(values.wakeTime)) {
+          safeMessage.error('请选择有效的入睡时间与起床时间');
+          return;
+        }
+      }
+
+      const bedTimeText = isSavingNapOnly ? '' : (values.bedTime as Dayjs).format('HH:mm');
+      const wakeTimeText = isSavingNapOnly ? '' : (values.wakeTime as Dayjs).format('HH:mm');
+      let durationMinutes = 0;
+
+      if (!isSavingNapOnly) {
+        if (!HH_MM_PATTERN.test(bedTimeText) || !HH_MM_PATTERN.test(wakeTimeText)) {
+          safeMessage.error('请选择有效的入睡时间与起床时间');
+          return;
+        }
+        if (bedTimeText === wakeTimeText) {
+          safeMessage.error('入睡时间与起床时间不能相同');
+          return;
+        }
+
+        const resolvedMinutes = resolveMainSleepDurationMinutes(values.bedTime, values.wakeTime);
+        if (resolvedMinutes === null || !Number.isFinite(resolvedMinutes) || resolvedMinutes <= 0) {
+          safeMessage.error('在床总时长无效，请检查入睡与起床时间');
+          return;
+        }
+        durationMinutes = resolvedMinutes;
+      }
+
+      const nowIso = new Date().toISOString();
+      const normalizedLatency = normalizeOptionalNumber(values.sleepLatencyMinutes);
+      if (normalizedLatency !== undefined) {
+        if (normalizedLatency < 0) {
+          safeMessage.error('入睡耗时不能为负数');
+          return;
+        }
+        if (isSavingNapOnly && normalizedLatency > 0) {
+          safeMessage.error('未填写夜间睡眠时，请清空入睡耗时');
+          return;
+        }
+        if (!isSavingNapOnly && normalizedLatency >= durationMinutes) {
+          safeMessage.error('入睡耗时必须小于在床总时长');
+          return;
+        }
+      }
+
+      const safeQuality = normalizeScore1To5(values.quality) ?? normalizeScore1To5(quality) ?? 3;
+      const safeWakeEnergy = normalizeScore1To5(normalizeOptionalNumber(values.wakeEnergy));
+
       const record: SleepRecord = {
         id: existingRecord?.id || uuidv4(),
         date: currentDate,
         bedTime: bedTimeText,
         wakeTime: wakeTimeText,
         duration: durationMinutes,
-        quality: (values.quality ?? quality ?? 3) as SleepRecord['quality'],
+        quality: safeQuality as SleepRecord['quality'],
         tags: selectedTags,
         memo: values.memo?.trim() || undefined,
         sleepLatencyMinutes: normalizedLatency,
         nightAwakenings: normalizeOptionalNumber(values.nightAwakenings),
-        wakeEnergy: normalizeOptionalNumber(values.wakeEnergy) as SleepRecord['wakeEnergy'],
+        wakeEnergy: safeWakeEnergy as SleepRecord['wakeEnergy'],
         naps,
         source: 'manual',
         sourceUpdatedAt: nowIso,
@@ -661,15 +696,24 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
               className="sleep-record-paper-form"
               onValuesChange={handleValuesChange}
             >
-            <Form.Item label="夜间睡眠时间" required className="sleep-record-paper-form__night-time" style={{ marginBottom: 0 }}>
+            <Form.Item label="夜间睡眠时间" className="sleep-record-paper-form__night-time" style={{ marginBottom: 0 }}>
               <Space align="baseline" className="sleep-record-paper-form__time-row">
                 <Form.Item
                   name="bedTime"
+                  dependencies={['wakeTime', 'naps']}
                   rules={[
-                    { required: true, message: '请选择入睡时间' },
                     {
                       validator: async (_, value: unknown) => {
-                        if (value === undefined || value === null) return;
+                        const wake = form.getFieldValue('wakeTime') as Dayjs | null | undefined;
+                        const naps = (form.getFieldValue('naps') as NapFormValue[] | undefined) ?? [];
+                        const hasBed = value !== undefined && value !== null;
+                        const hasWake = wake !== undefined && wake !== null;
+                        if (!hasBed && !hasWake && naps.length > 0) {
+                          return;
+                        }
+                        if (!hasBed) {
+                          throw new Error('请选择入睡时间');
+                        }
                         if (!isValidTimeDayjs(value)) {
                           throw new Error('请选择有效的入睡时间');
                         }
@@ -687,16 +731,23 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
                 <span className="sleep-record-paper-form__time-sep">至</span>
                 <Form.Item
                   name="wakeTime"
-                  dependencies={['bedTime']}
+                  dependencies={['bedTime', 'naps']}
                   rules={[
-                    { required: true, message: '请选择起床时间' },
                     {
                       validator: async (_, value: unknown) => {
-                        if (value === undefined || value === null) return;
+                        const bed = form.getFieldValue('bedTime') as Dayjs | null | undefined;
+                        const naps = (form.getFieldValue('naps') as NapFormValue[] | undefined) ?? [];
+                        const hasBed = bed !== undefined && bed !== null;
+                        const hasWake = value !== undefined && value !== null;
+                        if (!hasBed && !hasWake && naps.length > 0) {
+                          return;
+                        }
+                        if (!hasWake) {
+                          throw new Error('请选择起床时间');
+                        }
                         if (!isValidTimeDayjs(value)) {
                           throw new Error('请选择有效的起床时间');
                         }
-                        const bed = form.getFieldValue('bedTime') as Dayjs | null | undefined;
                         if (isValidTimeDayjs(bed) && bed.format('HH:mm') === value.format('HH:mm')) {
                           throw new Error('入睡时间与起床时间不能相同');
                         }
@@ -783,6 +834,11 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
                       }
                       const bed = form.getFieldValue('bedTime') as Dayjs | null | undefined;
                       const wake = form.getFieldValue('wakeTime') as Dayjs | null | undefined;
+                      const naps = (form.getFieldValue('naps') as NapFormValue[] | undefined) ?? [];
+                      const isNapOnlyForm = !bed && !wake && naps.length > 0;
+                      if (isNapOnlyForm && numeric > 0) {
+                        throw new Error('未填写夜间睡眠时，请清空入睡耗时');
+                      }
                       const inBedMinutes = resolveMainSleepDurationMinutes(bed, wake);
                       if (inBedMinutes !== null && inBedMinutes > 0 && numeric >= inBedMinutes) {
                         throw new Error('入睡耗时必须小于在床总时长');

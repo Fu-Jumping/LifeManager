@@ -171,6 +171,8 @@ export class SqliteStore implements StoreHandle {
       // 破坏「单文件自洽、复制即备份」口径，故每次打开都归位。
       db.pragma('journal_mode = DELETE');
       ensureSchema(db);
+      // T03-10: 建表与迁移完成后启用外键约束检查（保障 memory_provenance ON DELETE CASCADE 等外键约束）。
+      db.pragma('foreign_keys = ON');
       return new SqliteStore(db, createStatements(db));
     } catch (error) {
       db.close();

@@ -46,6 +46,7 @@ import {
   resolveQuickSlotMinStartMinutes,
 } from './utils';
 import { formatLogicalDate, isValidCalendarDate, resolveLogicalDate } from '../../utils/logicalDate';
+import { resolveSemesterForWeek } from '../../shared/courseVisibility';
 import { mergeSettings } from '../../shared/settings';
 import { safeLocalStorageSetItem } from '../../utils/storage';
 import { useLogicalToday } from '../../hooks/useLogicalToday';
@@ -362,9 +363,13 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
   const weekStart = weekRange.start;
   const weekEnd = weekRange.end;
   const weekDays = useMemo(() => Array.from({ length: 7 }, (_, index) => weekStart.add(index, 'day')), [weekStart]);
-  const currentSemester = useMemo(
+  const globalCurrentSemester = useMemo(
     () => pickActiveCurrentSemester(data?.semesters),
     [data?.semesters],
+  );
+  const currentSemester = useMemo(
+    () => resolveSemesterForWeek(data?.semesters, weekStart.format('YYYY-MM-DD'), weekStartDay),
+    [data?.semesters, weekStart, weekStartDay],
   );
   const weekNum = getSemesterWeek(weekStart, currentSemester, weekStartDay);
   const semesterWeeks = normalizeSemesterTotalWeeks(currentSemester?.totalWeeks);
@@ -885,6 +890,7 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
     if (!data) return [];
     const startStr = weekStart.format('YYYY-MM-DD');
     const endStr = weekEnd.format('YYYY-MM-DD');
+    const prevDayStr = weekStart.subtract(1, 'day').format('YYYY-MM-DD');
     const baseTasks = data.tasks.filter((task) => {
       if (task.deletedAt || task.dateMode === 'recurring') return false;
       const taskDate = task.startDate || task.planDate;
@@ -896,7 +902,26 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
       return false;
     });
     const recurring = resolveTasksForDateRange(data, { startDate: startStr, endDate: endStr, startOfWeek: weekStartDay });
-    return [...baseTasks, ...recurring];
+    const prevDayBase = data.tasks.filter((task) => {
+      if (task.deletedAt || task.dateMode === 'recurring' || !task.startTime) return false;
+      const matchesPrev = task.dateMode === 'range' && task.startDate && task.endDate
+        ? (prevDayStr >= task.startDate && prevDayStr <= task.endDate)
+        : ((task.startDate || task.planDate) === prevDayStr);
+      if (!matchesPrev) return false;
+      const range = resolveEffectiveTimeRange(task.startTime, task.endTime, task.estimatedTime);
+      return Boolean(range?.isOvernight && range.endMin > 0);
+    });
+    const prevDayRecurring = resolveTasksForDateRange(data, {
+      startDate: prevDayStr,
+      endDate: prevDayStr,
+      startOfWeek: weekStartDay,
+    }).filter((task) => {
+      if (!task.startTime) return false;
+      const range = resolveEffectiveTimeRange(task.startTime, task.endTime, task.estimatedTime);
+      return Boolean(range?.isOvernight && range.endMin > 0);
+    });
+    const combined = [...baseTasks, ...recurring, ...prevDayBase, ...prevDayRecurring];
+    return Array.from(new Map(combined.map((item) => [item.id, item])).values());
   }, [data, weekStart, weekEnd, weekStartDay]);
 
   const backlogTasks = useMemo(() => (
@@ -1062,11 +1087,18 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
         }
         if (latestTask.startTime) return;
         const weekDateSet = new Set(weekDays.map((day) => day.format('YYYY-MM-DD')));
-        const occurrenceDateStr = latestTask.occurrenceMeta
+        const currentLogicalTodayStr = logicalToday.format('YYYY-MM-DD');
+        const plannedDateStr = latestTask.occurrenceMeta
           ? (latestTask.planDate || latestTask.startDate || latestTask.occurrenceMeta.effectiveDate || latestTask.occurrenceMeta.occurrenceDate)
-          : undefined;
-        const targetDate = occurrenceDateStr && isValidCalendarDate(occurrenceDateStr) && weekDateSet.has(occurrenceDateStr)
-          ? dayjs(occurrenceDateStr)
+          : (latestTask.startDate || latestTask.planDate);
+        const canUsePlannedDate = Boolean(
+          plannedDateStr
+          && isValidCalendarDate(plannedDateStr)
+          && weekDateSet.has(plannedDateStr)
+          && (latestTask.occurrenceMeta || plannedDateStr >= currentLogicalTodayStr),
+        );
+        const targetDate = canUsePlannedDate && plannedDateStr
+          ? dayjs(plannedDateStr)
           : (weekDays.some((day) => day.isSame(logicalToday, 'day')) ? logicalToday : weekDays[0]);
         const duration = clampNumber(Math.round(latestTask.estimatedTime || DEFAULT_CALENDAR_TASK_MINUTES), 15, 180);
         const startHour = latestDb.settings?.schedule.startHour ?? 8;
@@ -1075,10 +1107,9 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
         const prevDateStr = targetDate.subtract(1, 'day').format('YYYY-MM-DD');
         const currentWeekStartStr = weekStart.format('YYYY-MM-DD');
         const currentWeekEndStr = weekEnd.format('YYYY-MM-DD');
-        const currentLogicalTodayStr = logicalToday.format('YYYY-MM-DD');
         const isTargetLogicalToday = dateStr === currentLogicalTodayStr;
 
-        const latestSemester = pickActiveCurrentSemester(latestDb.semesters);
+        const latestSemester = resolveSemesterForWeek(latestDb.semesters, currentWeekStartStr, latestWeekStartDay);
         const latestWeekNum = getSemesterWeek(weekStart, latestSemester, latestWeekStartDay);
         const latestCourses = (latestDb.courses ?? []).filter((course) => (
           isCourseVisibleInSemester(course, latestSemester, latestDb.semesters)
@@ -1350,6 +1381,7 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
           allTasks={data.tasks}
           taskOccurrences={data.taskOccurrences || []}
           currentSemester={currentSemester}
+          semesters={data.semesters}
           courseExceptions={data.courseExceptions || []}
           layers={layers}
           quickSchedulingTaskId={selection.type === 'task' ? selection.id : null}
@@ -1618,10 +1650,13 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
         {isSemesterConfigModalVisible ? (
           <SemesterConfigModal
             visible={isSemesterConfigModalVisible}
-            currentSemester={currentSemester}
+            currentSemester={globalCurrentSemester}
+            viewedSemester={currentSemester}
+            semesters={data.semesters}
             startOfWeek={weekStartDay}
             dayStartHour={dayStartHour}
             onCancel={() => setIsSemesterConfigModalVisible(false)}
+            onSemestersChanged={fetchData}
             onSuccess={() => {
               setIsSemesterConfigModalVisible(false);
               fetchData();

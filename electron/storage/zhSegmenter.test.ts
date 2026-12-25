@@ -66,7 +66,7 @@ describe('zhSegmenter', () => {
     expect(buildFtsMatchQuery('水')).toBe('"水"');
     expect(buildFtsMatchQuery('睡眠')).toBe('"睡眠"');
     expect(buildFtsMatchQuery('高数')).toBe('"高数" OR ("高" AND "数")');
-    expect(buildFtsMatchQuery('React 性能')).toBe('"react" OR "性能"');
+    expect(buildFtsMatchQuery('React 性能')).toBe('"react" AND "性能"');
 
     const sanitized = buildFtsMatchQuery('高数 (作业) -复习 OR *');
     expect(sanitized).not.toBeNull();
@@ -108,7 +108,9 @@ describe('zhSegmenter', () => {
         .prepare('SELECT id, bm25(docs) AS score FROM docs WHERE docs MATCH ? ORDER BY score')
         .all(ftsQuery!) as Array<{ id: string; score: number }>;
       expect(Array.isArray(rows)).toBe(true);
-      if (raw !== '"hello":^ -world*') {
+      if (raw === '"hello":^ -world*' || raw === '高数 (第3章) -OR *') {
+        expect(rows).toEqual([]);
+      } else {
         expect(rows[0]?.id).toBe('1');
       }
     }
@@ -122,12 +124,19 @@ describe('zhSegmenter', () => {
     db.close();
   });
 
-  it('buildFtsMatchQuery 对超长重复输入做词元预算上限保护', () => {
+  it('buildFtsMatchQuery 保留 >24 个核心检索词元并在超长输入下设合理安全上限', () => {
+    const thirtyTwoWords = Array.from({ length: 32 }, (_, index) => `word${index}`).join(' ');
+    const mediumQuery = buildFtsMatchQuery(thirtyTwoWords);
+    expect(mediumQuery).not.toBeNull();
+    const mediumParts = mediumQuery!.split(' AND ');
+    expect(mediumParts).toHaveLength(32);
+    expect(mediumParts).toContain('"word31"');
+
     const repeated = Array.from({ length: 80 }, (_, index) => `word${index}`).join(' ');
     const query = buildFtsMatchQuery(repeated);
     expect(query).not.toBeNull();
-    const parts = query!.split(' OR ');
-    expect(parts.length).toBeLessThanOrEqual(24);
+    const parts = query!.split(' AND ');
+    expect(parts.length).toBeLessThanOrEqual(64);
   });
 
   it('extractFallbackSearchTerms 提取干净的短词元用于 LIKE 降级', () => {

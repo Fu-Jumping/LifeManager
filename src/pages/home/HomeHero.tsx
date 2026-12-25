@@ -248,18 +248,7 @@ const HomeHero: React.FC<HomeHeroProps> = ({
               </span>
             </div>
           </button>
-        ) : (
-          <div className="lm-home-metric">
-            <img className="lm-home-metric__icon" src={homeV1Assets.metricPlans} alt="" />
-            <div className="lm-home-metric__copy">
-              <span className="lm-home-metric__label">添加计划</span>
-              <span className="lm-home-metric__value">
-                <span>{metrics.planCount}</span>
-                <span className="is-unit">个</span>
-              </span>
-            </div>
-          </div>
-        )}
+        ) : null}
       </div>
     </section>
   );

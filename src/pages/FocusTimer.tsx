@@ -797,6 +797,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
           pomodoroMinutes={effectivePomodoroMinutes}
           pomodoroRounds={pomodoroSettings.rounds}
           pomodoroBreakMinutes={pomodoroSettings.shortBreakMinutes}
+          pomodoroEnabled={pomodoroSettings.enabled}
           onPomodoroMinutesChange={changePomodoroMinutes}
           onPomodoroRoundsChange={changePomodoroRounds}
           onPomodoroBreakChange={changePomodoroBreak}
@@ -819,6 +820,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
           pomodoroMinutes={effectivePomodoroMinutes}
           pomodoroRounds={pomodoroSettings.rounds}
           pomodoroBreakMinutes={pomodoroSettings.shortBreakMinutes}
+          pomodoroEnabled={pomodoroSettings.enabled}
           onPomodoroMinutesChange={changePomodoroMinutes}
           onPomodoroRoundsChange={changePomodoroRounds}
           onPomodoroBreakChange={changePomodoroBreak}

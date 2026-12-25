@@ -263,14 +263,27 @@ const CountdownTimerScene: React.FC<CountdownTimerSceneProps> = ({
 
   useEffect(() => {
     if (!active || tick !== undefined) return undefined;
-    setInternalTick((prev) => prev + 1);
-    const timer = window.setInterval(() => setInternalTick((prev) => prev + 1), 1000);
-    return () => window.clearInterval(timer);
+    const bumpTick = () => setInternalTick((prev) => prev + 1);
+    const handleVisibilityChange = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        bumpTick();
+      }
+    };
+    const timer = window.setInterval(bumpTick, 1000);
+    window.addEventListener('focus', bumpTick);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    const unsubscribePowerResume = window.electronAPI?.onPowerResume?.(bumpTick);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', bumpTick);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      unsubscribePowerResume?.();
+    };
   }, [active, tick]);
 
   const effectiveTick = tick ?? internalTick;
   const dayStartHour = settings?.schedule?.dayStartHour;
-  const now = useMemo(() => dayjs(), [effectiveTick]);
+  const now = useMemo(() => dayjs(), [effectiveTick, active]);
   const timeSliceKey = `${effectiveTick}:${now.format('YYYY-MM-DD HH:mm:ss')}`;
 
   const categoryFor = (category: string) => COUNTDOWN_CATEGORIES.find((item) => item.value === category) || { label: category, value: 'Other', color: '#8d968b' };

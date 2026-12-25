@@ -67,6 +67,24 @@ describe('markdownUtils', () => {
       expect(blocks[0].src).toBe('http://example.com/img.png');
     });
 
+    it('T04-08: parses angle-bracketed paths with spaces, quoted titles, nested parens, and trailing whitespace', () => {
+      const input = [
+        '![图1](<C:\\my pic.png>)',
+        '![图2](C:\\a.png "note")',
+        "  ![图3](<C:\\dir name\\b.png> 'caption')  ",
+        '![图4](https://example.com/file_(1).png "t")',
+        '![图5](https://example.com/a.png) 后续文字',
+      ].join('\n');
+
+      const blocks = parseMarkdown(input);
+      expect(blocks).toHaveLength(5);
+      expect(blocks[0]).toMatchObject({ type: 'image', alt: '图1', src: 'C:\\my pic.png' });
+      expect(blocks[1]).toMatchObject({ type: 'image', alt: '图2', src: 'C:\\a.png' });
+      expect(blocks[2]).toMatchObject({ type: 'image', alt: '图3', src: 'C:\\dir name\\b.png' });
+      expect(blocks[3]).toMatchObject({ type: 'image', alt: '图4', src: 'https://example.com/file_(1).png' });
+      expect(blocks[4].type).toBe('p');
+    });
+
     it('parses bold text inline', () => {
       const input = 'Text with **bold** content';
       const blocks = parseMarkdown(input);

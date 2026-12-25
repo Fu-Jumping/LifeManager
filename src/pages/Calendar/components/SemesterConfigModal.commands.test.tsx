@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import SemesterConfigModal from './SemesterConfigModal';
 import { updateDB } from '../../../services/db';
 
-const { saveSemesterConfigMock } = vi.hoisted(() => ({
+const { saveSemesterConfigMock, setCurrentSemesterMock, softDeleteSemesterMock } = vi.hoisted(() => ({
   saveSemesterConfigMock: vi.fn(async () => ({
     created: false,
     semester: {
@@ -20,10 +20,22 @@ const { saveSemesterConfigMock } = vi.hoisted(() => ({
     },
     semesters: [],
   })),
+  setCurrentSemesterMock: vi.fn(async (semesterId: string) => ({
+    changed: true,
+    semester: { id: semesterId, isCurrent: true },
+    semesters: [],
+  })),
+  softDeleteSemesterMock: vi.fn(async (semesterId: string) => ({
+    changed: true,
+    semester: { id: semesterId, deletedAt: '2026-04-16T08:00:00.000Z' },
+    semesters: [],
+  })),
 }));
 
 vi.mock('../../../commands/calendar', () => ({
   saveSemesterConfig: saveSemesterConfigMock,
+  setCurrentSemester: setCurrentSemesterMock,
+  softDeleteSemester: softDeleteSemesterMock,
 }));
 
 vi.mock('../../../services/db', () => ({
@@ -125,5 +137,93 @@ describe('SemesterConfigModal command wiring', () => {
     expect(await screen.findByText('请输入学期名称')).toBeInTheDocument();
     expect(saveSemesterConfigMock).not.toHaveBeenCalled();
     expect(document.querySelector('.ant-message-error')).toBeNull();
+  });
+
+  it('T09-02: supports listing, creating, switching, soft-deleting multiple semesters and rejecting overlapping ranges', async () => {
+    const sem1 = {
+      id: 'sem-1',
+      name: '2025 秋',
+      startDate: '2025-09-01',
+      totalWeeks: 18,
+      isCurrent: false,
+      createdAt: '2025-09-01T00:00:00.000Z',
+      updatedAt: '2025-09-01T00:00:00.000Z',
+      deletedAt: null,
+    };
+    const sem2 = {
+      id: 'sem-2',
+      name: '2026 春',
+      startDate: '2026-02-23',
+      totalWeeks: 18,
+      isCurrent: true,
+      createdAt: '2026-02-01T00:00:00.000Z',
+      updatedAt: '2026-02-01T00:00:00.000Z',
+      deletedAt: null,
+    };
+    const onSemestersChanged = vi.fn();
+
+    render(
+      <AntdApp>
+        <SemesterConfigModal
+          visible
+          semesters={[sem1, sem2]}
+          currentSemester={sem2}
+          viewedSemester={sem1}
+          onSemestersChanged={onSemestersChanged}
+          onCancel={() => undefined}
+          onSuccess={() => undefined}
+        />
+      </AntdApp>,
+    );
+
+    expect(await screen.findByTestId('semester-row-sem-1')).toBeInTheDocument();
+    expect(screen.getByTestId('semester-row-sem-2')).toBeInTheDocument();
+    expect(screen.getByDisplayValue('2025 秋')).toBeInTheDocument();
+
+    // 切换当前学期
+    setCurrentSemesterMock.mockResolvedValueOnce({
+      changed: true,
+      semester: { ...sem1, isCurrent: true },
+      semesters: [
+        { ...sem1, isCurrent: true },
+        { ...sem2, isCurrent: false },
+      ],
+    });
+    fireEvent.click(screen.getByTestId('semester-set-current-sem-1'));
+    await waitFor(() => {
+      expect(setCurrentSemesterMock).toHaveBeenCalledWith('sem-1');
+    });
+    expect(onSemestersChanged).toHaveBeenCalled();
+
+    // 软删除旧学期
+    softDeleteSemesterMock.mockResolvedValueOnce({
+      changed: true,
+      semester: { ...sem1, deletedAt: '2026-04-16T08:00:00.000Z' },
+      semesters: [{ ...sem2, isCurrent: true }],
+    });
+    fireEvent.click(screen.getByTestId('semester-delete-sem-1'));
+    await waitFor(() => {
+      expect(document.body.querySelector('.ant-popconfirm-buttons .ant-btn-primary')).not.toBeNull();
+    });
+    const confirmDeleteBtn = document.body.querySelector('.ant-popconfirm-buttons .ant-btn-primary') as HTMLElement;
+    fireEvent.click(confirmDeleteBtn);
+    await waitFor(() => {
+      expect(softDeleteSemesterMock).toHaveBeenCalledWith('sem-1');
+    });
+
+    // 新建学期并校验与 sem-2 的日期重叠
+    await waitFor(() => {
+      expect(screen.getByTestId('semester-create-new-btn')).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByTestId('semester-create-new-btn'));
+    const nameInput = screen.getByPlaceholderText('例如：2025-2026 第一学期');
+    fireEvent.change(nameInput, { target: { value: '重叠测试学期' } });
+    const startInput = screen.getByPlaceholderText('请选择开始日期');
+    fireEvent.change(startInput, { target: { value: '2026-03-02' } });
+    fireEvent.keyDown(startInput, { key: 'Enter' });
+    fireEvent.click(screen.getByRole('button', { name: /保存新学期/ }));
+
+    expect(await screen.findByText(/重叠/)).toBeInTheDocument();
+    expect(saveSemesterConfigMock).not.toHaveBeenCalled();
   });
 });

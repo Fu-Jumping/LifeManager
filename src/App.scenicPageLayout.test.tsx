@@ -131,10 +131,6 @@ vi.mock('./components/UpdateNotification', () => ({
   default: () => null,
 }));
 
-vi.mock('./services/taskScheduler', () => ({
-  checkRecurringTasks: vi.fn().mockResolvedValue(undefined),
-}));
-
 vi.mock('./startup/startupPreload', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./startup/startupPreload')>()),
   // Vitest 4 deadlocks concurrent dynamic imports of the same mocked module; this suite tests navigation, not preloading.
@@ -379,11 +375,12 @@ describe('App full-bleed page layout', () => {
     expect(shellCss).not.toContain('.lm-content-surface::after');
     expect(shellCss).not.toContain('.lm-window-drag-band');
 
-    // 负向守卫：确认已删除的温室共享背景 CSS 与径向渐变不再出现在外壳样式区域。
-    const shellChromeCss = shellCss.split('.week-view-shell')[0];
+    // 负向守卫：确认已删除的温室共享背景 CSS 与废弃 .week-view-* 温室样式不再出现在 shell.css 中。
     expect(appCss).not.toContain('shared-greenhouse');
     expect(shellCss).not.toContain('shared-greenhouse');
-    expect(shellChromeCss).not.toContain('radial-gradient');
+    expect(shellCss).not.toContain('.week-view-');
+    expect(shellCss).not.toContain('backdrop-filter');
+    expect(shellCss).not.toContain('radial-gradient');
   });
 
   it('mounts full-width 38px L-chrome titlebar with brand + collapse toggle and dark-mode window controls', () => {
@@ -395,6 +392,7 @@ describe('App full-bleed page layout', () => {
     expect(titlebarBlock).toContain('top: 0');
     expect(titlebarBlock).toContain('left: 0');
     expect(titlebarBlock).toContain('right: 0');
+    expect(titlebarBlock).toContain('z-index: 960');
     expect(titlebarBlock).toContain('height: var(--lm-shell-titlebar-height, 38px)');
     expect(titlebarBlock).toContain('background: var(--lm-sidebar-bg) !important');
     expect(titlebarBlock).toContain('-webkit-app-region: drag');

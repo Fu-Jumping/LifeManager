@@ -1,7 +1,7 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { aiClientService } from '../../services/aiClient';
-import { useAIChatController } from './useAIChatController';
+import { createStreamDeltaPump, useAIChatController } from './useAIChatController';
 import type {
   AIActionExecution,
   AIChatMessage,
@@ -811,8 +811,8 @@ describe('useAIChatController', () => {
       expect(result.current.messages.find((item) => item.id === sharedId)?.status).toBe('complete');
     });
 
-    it('reset 事件清空已累积的正文与思考（保留过程状态）并立即上屏空态', async () => {
-      let capturedStream: { runId: string; onDelta: (event: { kind: string; payload: string }) => void } | undefined;
+    it('reset 事件清空已累积的正文、思考与过程状态并重置步序，支持后续从 step 0 重新流式输出 (T14-10)', async () => {
+      let capturedStream: { runId: string; onDelta: (event: { kind: string; payload: string; stepIndex?: number }) => void } | undefined;
       let releaseTurn: (() => void) | null = null;
       const gate = new Promise<void>((resolve) => {
         releaseTurn = resolve;
@@ -822,7 +822,7 @@ describe('useAIChatController', () => {
         runtimeSettings,
         toolState: { localRecords: true, webSearch: false, knowledgeBase: false, mcp: false },
         streamingEnabled: true,
-        onSendMessage: vi.fn(async (_text: string, stream?: { runId: string; onDelta: (event: { kind: string; payload: string }) => void }) => {
+        onSendMessage: vi.fn(async (_text: string, stream?: { runId: string; onDelta: (event: { kind: string; payload: string; stepIndex?: number }) => void }) => {
           capturedStream = stream;
           await gate;
           return {
@@ -855,9 +855,9 @@ describe('useAIChatController', () => {
 
       // 先积累正文/思考/状态并等节流 flush 落地。
       act(() => {
-        capturedStream?.onDelta({ kind: 'status', payload: '正在检索本地记录…' } as never);
-        capturedStream?.onDelta({ kind: 'text-delta', payload: '半截正文' } as never);
-        capturedStream?.onDelta({ kind: 'reasoning-delta', payload: '思考片段' } as never);
+        capturedStream?.onDelta({ kind: 'status', payload: '正在检索本地记录…', stepIndex: 2 } as never);
+        capturedStream?.onDelta({ kind: 'text-delta', payload: '半截正文', stepIndex: 2 } as never);
+        capturedStream?.onDelta({ kind: 'reasoning-delta', payload: '思考片段', stepIndex: 2 } as never);
       });
       await flushTimers();
 
@@ -866,14 +866,20 @@ describe('useAIChatController', () => {
       expect(streaming?.blocks.find((block) => block.kind === 'thinking')?.text).toBe('思考片段');
       expect(streaming?.streamStatus).toBe('正在检索本地记录…');
 
-      // 主进程重试前重置：正文与思考清空，statusText 保留；控制器侧立即 flush 上屏空态。
+      // 主进程重试前重置：正文、思考与 statusText 均清空，activeStepIndex 重置。
       act(() => {
         capturedStream?.onDelta({ kind: 'reset', payload: '' } as never);
       });
       const resetStreaming = result.current.messages.find((item) => item.status === 'streaming');
       expect(resetStreaming?.text).toBe('');
       expect(resetStreaming?.blocks.find((block) => block.kind === 'thinking')).toBeUndefined();
-      expect(resetStreaming?.streamStatus).toBe('正在检索本地记录…');
+      expect(resetStreaming?.streamStatus).toBeUndefined();
+
+      // 重置后以 stepIndex: 0 推送新内容也能正常上屏
+      act(() => {
+        capturedStream?.onDelta({ kind: 'text-delta', payload: '重跑首帧', stepIndex: 0 } as never);
+      });
+      expect(result.current.messages.find((item) => item.status === 'streaming')?.text).toBe('重跑首帧');
 
       await act(async () => {
         releaseTurn?.();
@@ -1581,6 +1587,154 @@ describe('useAIChatController 中断与竞态收口（M1 / A-01 / RC-3）', () =
       await act(async () => {
         await sendPromise;
       });
+    });
+
+    it('T14-10: invalidates in-flight activeRun on hydrate and clearMessages so trailing chunks never leak', async () => {
+      vi.spyOn(aiClientService, 'cancelRun').mockResolvedValue(true);
+      let capturedStream: {
+        runId: string;
+        onDelta?: (event: { runId: string; kind: string; payload: string; at: string }) => void;
+      } | undefined;
+      let releaseTurn: (() => void) | null = null;
+
+      const { result } = renderHook(() => useAIChatController({
+        initialSession: session,
+        runtimeSettings,
+        toolState: { localRecords: true, webSearch: false, knowledgeBase: false, mcp: false },
+        streamingEnabled: true,
+        onClearMessages: vi.fn(async () => undefined),
+        onSendMessage: vi.fn(async (_text: string, stream) => {
+          capturedStream = stream as typeof capturedStream;
+          await new Promise<void>((resolve) => {
+            releaseTurn = resolve;
+          });
+          return {
+            userMessage: { ...message, id: 'leak-u', role: 'user' as const, text: '旧会话问题' },
+            assistantMessage: { ...message, id: 'leak-a', text: '不应泄露的晚到回复' },
+          };
+        }),
+      }));
+
+      let p1!: Promise<void>;
+      act(() => {
+        p1 = result.current.sendMessage('旧会话问题');
+      });
+      await waitFor(() => expect(result.current.chatBusy).toBe(true));
+
+      // 切换会话调用 hydrate：立即作废在途 run 并释放 busy
+      act(() => {
+        result.current.hydrate({
+          session: { ...session, id: 'session-2' },
+          messages: [{ ...message, id: 'm-s2', sessionId: 'session-2', text: '新会话已有消息' }],
+        });
+      });
+      expect(result.current.chatBusy).toBe(false);
+
+      act(() => {
+        capturedStream?.onDelta?.({ runId: capturedStream.runId, kind: 'text-delta', payload: '泄露片段', at: NOW });
+      });
+      releaseTurn?.();
+      await act(async () => {
+        await p1;
+      });
+      expect(result.current.messages.map((item) => item.id)).toEqual(['m-s2']);
+
+      // 再次发起流式并在途中 clearMessages：同样不得泄露
+      let p2!: Promise<void>;
+      act(() => {
+        p2 = result.current.sendMessage('待清空问题');
+      });
+      await waitFor(() => expect(result.current.chatBusy).toBe(true));
+      await act(async () => {
+        await result.current.clearMessages();
+      });
+      expect(result.current.chatBusy).toBe(false);
+      expect(result.current.messages).toEqual([]);
+
+      act(() => {
+        capturedStream?.onDelta?.({ runId: capturedStream.runId, kind: 'text-delta', payload: '清空后泄露', at: NOW });
+      });
+      releaseTurn?.();
+      await act(async () => {
+        await p2;
+      });
+      expect(result.current.messages).toEqual([]);
+    });
+
+    it('T14-10: streamDeltaPump merges out-of-order prior-step tool-call-result and reasoning updates', () => {
+      const pump = createStreamDeltaPump({
+        shouldIgnore: () => false,
+        onFlush: () => {},
+      });
+
+      pump.handleEvent({
+        runId: 'r-ooo',
+        kind: 'tool-call-start',
+        payload: JSON.stringify({ toolCallId: 'tc-0', toolName: 'tasks.list' }),
+        at: NOW,
+        stepIndex: 0,
+      });
+      pump.handleEvent({
+        runId: 'r-ooo',
+        kind: 'status',
+        payload: '正在进入第 1 步…',
+        at: NOW,
+        stepIndex: 1,
+      });
+      pump.handleEvent({
+        runId: 'r-ooo',
+        kind: 'reasoning-delta',
+        payload: '第 1 步思考',
+        at: NOW,
+        stepIndex: 1,
+      });
+
+      // 第 0 步工具结果与思考补充晚于第 1 步到达 -> 合并进第 0 步而不覆盖第 1 步状态
+      pump.handleEvent({
+        runId: 'r-ooo',
+        kind: 'reasoning-delta',
+        payload: '第 0 步补充思考',
+        at: NOW,
+        stepIndex: 0,
+      });
+      pump.handleEvent({
+        runId: 'r-ooo',
+        kind: 'tool-call-result',
+        payload: JSON.stringify({
+          toolCallId: 'tc-0',
+          toolName: 'tasks.list',
+          status: 'succeeded',
+          summary: '读取了 3 条任务',
+        }),
+        at: NOW,
+        stepIndex: 0,
+      });
+
+      const snap = pump.getSnapshot();
+      expect(snap.statusText).toBe('正在进入第 1 步…');
+      const step0Tools = snap.blocks.find(
+        (b) => b.kind === 'tool-call' && b.step === 0,
+      );
+      expect(step0Tools).toMatchObject({
+        kind: 'tool-call',
+        step: 0,
+        toolCalls: [
+          expect.objectContaining({
+            id: 'tc-0',
+            status: 'succeeded',
+            resultSummary: '读取了 3 条任务',
+          }),
+        ],
+      });
+      const step0Thinking = snap.blocks.find(
+        (b) => b.kind === 'thinking' && b.step === 0,
+      );
+      expect(step0Thinking).toMatchObject({
+        kind: 'thinking',
+        step: 0,
+        text: '第 0 步补充思考',
+      });
+      pump.clearTimer();
     });
   });
 });

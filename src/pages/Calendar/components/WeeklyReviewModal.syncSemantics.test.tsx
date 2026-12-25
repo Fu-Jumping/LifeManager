@@ -1,8 +1,10 @@
 ﻿import { App as AntdApp } from 'antd';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import dayjs from 'dayjs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { DB_UPDATED_EVENT } from '../../../services/db';
+import { invalidateRawDbSnapshot } from '../../../services/dbSnapshot';
 import WeeklyReviewModal from './WeeklyReviewModal';
 
 const {
@@ -756,5 +758,207 @@ describe('WeeklyReviewModal sync semantics', () => {
 
     // 保存后补充说明输入框保持完整，不被 parseNextWeekPlanNotes 误删
     expect(screen.getByTestId('weekly-review-plan-notes')).toHaveValue(noteText);
+  });
+
+  it('T09-06: detaches deleted reviewId and preserves unsaved draft when externally deleted, saving as a new review without deadlock', async () => {
+    const existingThisWeek = {
+      id: 'review-current-bound',
+      startDate: '2026-03-09',
+      endDate: '2026-03-15',
+      content: 'Initial saved review',
+      nextWeekPlan: '',
+      createdAt: '2026-03-10T08:00:00.000Z',
+      updatedAt: '2026-03-10T08:00:00.000Z',
+      deletedAt: null,
+    };
+    const baseDb = await (window as any).electronAPI.dbRead();
+    (window as any).electronAPI.dbRead.mockResolvedValue({
+      ...baseDb,
+      weeklyReviews: [existingThisWeek],
+    });
+
+    render(
+      <AntdApp>
+        <WeeklyReviewModal
+          visible
+          onCancel={() => undefined}
+          startDate={dayjs('2026-03-09')}
+          endDate={dayjs('2026-03-15')}
+        />
+      </AntdApp>,
+    );
+
+    const editor = await screen.findByTestId('weekly-review-editor');
+    expect(editor).toHaveValue('Initial saved review');
+
+    fireEvent.change(editor, { target: { value: 'Unsaved important draft' } });
+
+    // 外部软删除当前绑定的周回顾并广播 DB_UPDATED_EVENT
+    act(() => {
+      window.dispatchEvent(new CustomEvent(DB_UPDATED_EVENT, {
+        detail: {
+          key: 'weeklyReviews',
+          value: [{ ...existingThisWeek, deletedAt: '2026-03-11T09:00:00.000Z' }],
+        },
+      }));
+    });
+
+    expect(await screen.findByText(/原周回顾记录已被外部删除，保存时将为您新建本周回顾/)).toBeInTheDocument();
+    expect(editor).toHaveValue('Unsaved important draft');
+
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+    await waitFor(() => {
+      expect(saveWeeklyReviewMock).toHaveBeenCalledTimes(1);
+    });
+    const [payload, , thirdArg] = saveWeeklyReviewMock.mock.calls[0];
+    expect(payload.id).toBeUndefined();
+    expect(payload.content).toBe('Unsaved important draft');
+    expect(thirdArg).toBeUndefined();
+  });
+
+  it('T09-06: retries creating a new review when save hits a concurrent deletion rejectIfDeleted error', async () => {
+    const existingThisWeek = {
+      id: 'review-race-deleted',
+      startDate: '2026-03-09',
+      endDate: '2026-03-15',
+      content: 'Before race',
+      nextWeekPlan: '',
+      createdAt: '2026-03-10T08:00:00.000Z',
+      updatedAt: '2026-03-10T08:00:00.000Z',
+      deletedAt: null,
+    };
+    const baseDb = await (window as any).electronAPI.dbRead();
+    (window as any).electronAPI.dbRead.mockResolvedValue({
+      ...baseDb,
+      weeklyReviews: [existingThisWeek],
+    });
+    saveWeeklyReviewMock
+      .mockRejectedValueOnce(new Error('该周回顾已被删除'))
+      .mockResolvedValueOnce({
+        review: {
+          id: 'review-recreated',
+          startDate: '2026-03-09',
+          endDate: '2026-03-15',
+          content: 'Draft saved on retry',
+          nextWeekPlan: '',
+          createdAt: '2026-03-11T10:00:00.000Z',
+          updatedAt: '2026-03-11T10:00:00.000Z',
+          deletedAt: null,
+        },
+        reviews: [],
+        created: true,
+      });
+
+    render(
+      <AntdApp>
+        <WeeklyReviewModal
+          visible
+          onCancel={() => undefined}
+          startDate={dayjs('2026-03-09')}
+          endDate={dayjs('2026-03-15')}
+        />
+      </AntdApp>,
+    );
+
+    const editor = await screen.findByTestId('weekly-review-editor');
+    fireEvent.change(editor, { target: { value: 'Draft saved on retry' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+
+    await waitFor(() => {
+      expect(saveWeeklyReviewMock).toHaveBeenCalledTimes(2);
+    });
+    expect(saveWeeklyReviewMock.mock.calls[0][0].id).toBe('review-race-deleted');
+    expect(saveWeeklyReviewMock.mock.calls[1][0].id).toBeUndefined();
+    expect(saveWeeklyReviewMock.mock.calls[1][0].content).toBe('Draft saved on retry');
+  });
+
+  it('T09-09: uses unified live calculation over stale snapshot when live records exist, and shows snapshot source label when live records are absent', async () => {
+    const baseDb = await (window as any).electronAPI.dbRead();
+    // 场景一：无原始日志/任务，回退快照并显示来源说明
+    const { unmount } = render(
+      <AntdApp>
+        <WeeklyReviewModal
+          visible
+          onCancel={() => undefined}
+          startDate={dayjs('2026-03-09')}
+          endDate={dayjs('2026-03-15')}
+        />
+      </AntdApp>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /查看上一周/ }));
+    expect(await screen.findByTestId('weekly-review-snapshot-source')).toHaveTextContent('统计来自历史保存快照');
+    expect(screen.getAllByText('90%').length).toBeGreaterThan(0);
+    unmount();
+
+    // 场景二：上周补录了真实专注日志（180分钟=3h）和任务（1/2=50%），预览不再沿用旧快照（8h/90%）
+    invalidateRawDbSnapshot();
+    (window as any).electronAPI.dbRead.mockResolvedValue({
+      ...baseDb,
+      focusLogs: [
+        {
+          id: 'last-week-log-1',
+          date: '2026-03-03',
+          startTime: '09:00',
+          duration: 120,
+          tag: '学习',
+          createdAt: '2026-03-03T09:00:00.000Z',
+          updatedAt: '2026-03-03T11:00:00.000Z',
+        },
+        {
+          id: 'last-week-log-2',
+          date: '2026-03-05',
+          startTime: '14:00',
+          duration: 60,
+          tag: '阅读',
+          createdAt: '2026-03-05T14:00:00.000Z',
+          updatedAt: '2026-03-05T15:00:00.000Z',
+        },
+      ],
+      tasks: [
+        {
+          id: 'lw-task-1',
+          title: '上周任务一',
+          status: 'completed',
+          isDailyPlan: false,
+          timeSpent: 0,
+          dateMode: 'single',
+          startDate: '2026-03-04',
+          planDate: '2026-03-04',
+          createdAt: '2026-03-02T00:00:00.000Z',
+          updatedAt: '2026-03-04T00:00:00.000Z',
+        },
+        {
+          id: 'lw-task-2',
+          title: '上周任务二',
+          status: 'todo',
+          isDailyPlan: false,
+          timeSpent: 0,
+          dateMode: 'single',
+          startDate: '2026-03-06',
+          planDate: '2026-03-06',
+          createdAt: '2026-03-02T00:00:00.000Z',
+          updatedAt: '2026-03-06T00:00:00.000Z',
+        },
+      ],
+    });
+
+    render(
+      <AntdApp>
+        <WeeklyReviewModal
+          visible
+          onCancel={() => undefined}
+          startDate={dayjs('2026-03-09')}
+          endDate={dayjs('2026-03-15')}
+        />
+      </AntdApp>,
+    );
+    fireEvent.click(await screen.findByRole('button', { name: /查看上一周/ }));
+    await screen.findByText('2026-03-02 - 2026-03-08');
+
+    await waitFor(() => {
+      expect(screen.queryByTestId('weekly-review-snapshot-source')).not.toBeInTheDocument();
+    });
+    expect(screen.getByText('3h')).toBeInTheDocument();
+    expect(screen.getByText('50%')).toBeInTheDocument();
   });
 });

@@ -362,7 +362,7 @@
   min-inline-size: 0;
   min-block-size: 0;
   background: var(--h-bg);
-  padding: 18px 26px 32px;
+  padding: 18px 26px 76px;
   display: flex;
   flex-direction: column;
 }
@@ -2492,7 +2492,7 @@ select.chip:focus {
   }
 
   .health-stage {
-    padding: 16px 14px 28px;
+    padding: 16px 14px 76px;
   }
 
   .tl-actions {
@@ -2509,12 +2509,6 @@ select.chip:focus {
     grid-row: 1 / -1;
   }
 
-  .tl-feel {
-    grid-column: 3;
-    grid-row: 2;
-    justify-self: start;
-  }
-
   .tl-trailing {
     grid-column: 3;
     grid-row: 2;
@@ -2528,7 +2522,7 @@ select.chip:focus {
 
 @container health-stage (inline-size < 560px) {
   .health-stage {
-    padding: 14px 12px 26px;
+    padding: 14px 12px 76px;
   }
 
   .health-topbar {
@@ -2589,6 +2583,10 @@ select.chip:focus {
 
   .chart-cols {
     gap: 3px;
+  }
+
+  .chart-body.is-dense .chart-col:nth-child(odd) .chart-x b {
+    display: none;
   }
 }
 

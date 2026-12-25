@@ -1,8 +1,10 @@
+import { App } from 'antd';
 import { fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SleepRecord } from '../../../types';
 import SleepQuickAdjust from './SleepQuickAdjust';
+import { HealthToastProvider } from './HealthToast';
 
 const baseRecord = (overrides: Partial<SleepRecord> = {}): SleepRecord => ({
   id: 'sleep-1',
@@ -398,5 +400,46 @@ describe('SleepQuickAdjust（当晚睡眠快速调节）', () => {
     fireEvent.keyDown(wakeInput, { key: 'Enter' });
     expect(onCommit).not.toHaveBeenCalled();
     expect(screen.getByTestId('sleep-chip-error')).toHaveTextContent('完整编辑');
+  });
+
+  it('T11-12: hides night 23:00 target badge on daytime sleep and shows explicit error + toast when < 1h chip edit is rejected', () => {
+    const onCommit = vi.fn();
+    const { rerender } = render(
+      <App>
+        <HealthToastProvider>
+          <SleepQuickAdjust
+            record={baseRecord({ bedTime: '13:00', wakeTime: '15:00', duration: 120 })}
+            previousNet={null}
+            onCommit={onCommit}
+          />
+        </HealthToastProvider>
+      </App>,
+    );
+
+    // 日间睡眠不显示误导性的「目标 23:00 入睡 · 已达标」
+    expect(screen.queryByTestId('sleep-compare-late')).not.toBeInTheDocument();
+
+    // 夜间记录尝试把在床时长改为 < 1h（06:50 入睡、07:00 起床）→ 给出明确错误提示与 toast
+    rerender(
+      <App>
+        <HealthToastProvider>
+          <SleepQuickAdjust
+            record={baseRecord({ bedTime: '23:20', wakeTime: '07:00', duration: 460 })}
+            previousNet={null}
+            onCommit={onCommit}
+          />
+        </HealthToastProvider>
+      </App>,
+    );
+    expect(screen.getByTestId('sleep-compare-late')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('sleep-bed-chip'));
+    const bedInput = document.querySelector('.sleep-times input.chip') as HTMLInputElement;
+    fireEvent.change(bedInput, { target: { value: '06:50' } });
+    fireEvent.keyDown(bedInput, { key: 'Enter' });
+
+    expect(onCommit).not.toHaveBeenCalled();
+    expect(screen.getByTestId('sleep-chip-error')).toHaveTextContent('至少需 1 小时');
+    expect(screen.getByTestId('health-toast')).toHaveTextContent('至少需 1 小时');
   });
 });

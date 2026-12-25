@@ -80,6 +80,7 @@ export interface FocusFloatingWindowManagerDeps {
   loadWindowUrl: (window: ElectronBrowserWindow, params: Record<string, string>) => Promise<void>;
   revealMainWindow: () => void;
   onDisplaySettingsChanged?: (settings: FocusFloatingDisplaySettings) => void;
+  getBackgroundColor?: () => string;
   iconPath: string;
   preloadPath: string;
 }
@@ -368,6 +369,7 @@ export const createFocusFloatingWindowManager = ({
   loadWindowUrl,
   revealMainWindow,
   onDisplaySettingsChanged,
+  getBackgroundColor,
   iconPath,
   preloadPath,
 }: FocusFloatingWindowManagerDeps): FocusFloatingWindowManager => {
@@ -819,7 +821,10 @@ export const createFocusFloatingWindowManager = ({
         useContentSize: true,
         frame: false,
         transparent: false,
-        backgroundColor: FOCUS_FLOATING_WINDOW_BACKGROUND_COLOR,
+        backgroundColor:
+          typeof getBackgroundColor === 'function'
+            ? (getBackgroundColor() || FOCUS_FLOATING_WINDOW_BACKGROUND_COLOR)
+            : FOCUS_FLOATING_WINDOW_BACKGROUND_COLOR,
         resizable: true,
         roundedCorners: true,
         thickFrame: true,
@@ -920,7 +925,7 @@ export const createFocusFloatingWindowManager = ({
   screen.on?.('display-removed', reconstrainWindow);
   screen.on?.('display-metrics-changed', reconstrainWindow);
 
-  const show = async () => {
+  const showInternal = async () => {
     if (isMainFullscreen) {
       return null;
     }
@@ -948,9 +953,21 @@ export const createFocusFloatingWindowManager = ({
 
     reconstrainWindow();
     broadcastDisplaySettings();
+    if (typeof getBackgroundColor === 'function' && typeof floatingWindow.setBackgroundColor === 'function') {
+      floatingWindow.setBackgroundColor(getBackgroundColor() || FOCUS_FLOATING_WINDOW_BACKGROUND_COLOR);
+    }
     floatingWindow.show();
     floatingWindow.focus();
     return floatingWindow;
+  };
+
+  const enqueueToggleOrShow = <T>(op: () => Promise<T>): Promise<T> => {
+    const next = toggleQueue.catch(() => undefined).then(op);
+    toggleQueue = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
   };
 
   const hide = () => {
@@ -967,31 +984,22 @@ export const createFocusFloatingWindowManager = ({
   );
 
   return {
-    show,
+    show: () => enqueueToggleOrShow(() => showInternal()),
     hide,
-    toggle: () => {
-      const runToggle = async () => {
-        if (creatingWindowPromise) {
-          await creatingWindowPromise.catch(() => null);
-        }
-        if (isVisible()) {
-          hide();
-          return false;
-        }
-        if (isMainFullscreen) {
-          return false;
-        }
-        await show();
-        return Boolean(userOpenedInThisRun && !isMainFullscreen && isVisible());
-      };
-
-      const next = toggleQueue.catch(() => undefined).then(() => runToggle());
-      toggleQueue = next.then(
-        () => undefined,
-        () => undefined,
-      );
-      return next;
-    },
+    toggle: () => enqueueToggleOrShow(async () => {
+      if (creatingWindowPromise) {
+        await creatingWindowPromise.catch(() => null);
+      }
+      if (isVisible()) {
+        hide();
+        return false;
+      }
+      if (isMainFullscreen) {
+        return false;
+      }
+      await showInternal();
+      return Boolean(userOpenedInThisRun && !isMainFullscreen && isVisible());
+    }),
     revealMainWindow,
     getDisplaySettings: () => ({ ...displaySettings }),
     reloadDisplaySettingsFromStore: () => {

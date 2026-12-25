@@ -34,7 +34,6 @@ export const parseMarkdown = (markdown: string): Block[] => {
     ul: /^[-*]\s+(.*)$/,
     ol: /^\d+\.\s+(.*)$/,
     checkbox: /^- \[([ xX])\]\s+(.*)$/,
-    image: /^!\[(.*?)\]\((.*?)\)$/
   };
 
   // Process inline styles (bold) -> <strong>
@@ -134,16 +133,19 @@ export const parseMarkdown = (markdown: string): Block[] => {
       continue;
     }
     
-    // Image
-    if ((match = line.match(patterns.image))) {
-      blocks.push({ 
-        id: uuidv4(), 
-        type: 'image', 
-        content: '', 
-        alt: match[1], 
-        src: match[2] 
-      });
-      continue;
+    // Image (reuse extractMarkdownImageSources target parsing for <...>, titles, nested parens, whitespace)
+    if (trimmed.startsWith('![')) {
+      const parsedImage = parseMarkdownImageAt(trimmed, 0);
+      if (parsedImage && parsedImage.closed && parsedImage.endIndex === trimmed.length) {
+        blocks.push({
+          id: uuidv4(),
+          type: 'image',
+          content: '',
+          alt: parsedImage.alt,
+          src: parsedImage.src,
+        });
+        continue;
+      }
     }
 
     // Default: Paragraph
@@ -277,6 +279,127 @@ export const serializeMarkdown = (blocks: Block[]): string => {
   }).join('\n');
 };
 
+interface ParsedMarkdownImage {
+  alt: string;
+  src: string;
+  endIndex: number;
+  closed: boolean;
+}
+
+const skipQuotedTitleToClosingParen = (markdown: string, quoteStartIndex: number): number => {
+  const quoteChar = markdown[quoteStartIndex];
+  let cursor = quoteStartIndex + 1;
+  while (cursor < markdown.length) {
+    const ch = markdown[cursor]!;
+    if (ch === '\\' && cursor + 1 < markdown.length) {
+      cursor += 2;
+      continue;
+    }
+    if (ch === quoteChar) {
+      cursor += 1;
+      break;
+    }
+    cursor += 1;
+  }
+  while (cursor < markdown.length && /\s/.test(markdown[cursor]!)) {
+    cursor += 1;
+  }
+  return markdown[cursor] === ')' ? cursor : -1;
+};
+
+const parseMarkdownImageAt = (markdown: string, bangIndex: number): ParsedMarkdownImage | null => {
+  if (!markdown.startsWith('![', bangIndex)) {
+    return null;
+  }
+  const closeBracket = markdown.indexOf('](', bangIndex + 2);
+  if (closeBracket < 0) {
+    return null;
+  }
+
+  const alt = markdown.slice(bangIndex + 2, closeBracket);
+  let pos = closeBracket + 2;
+  while (pos < markdown.length && /\s/.test(markdown[pos]!)) {
+    pos += 1;
+  }
+
+  if (markdown[pos] === '<') {
+    const closeAngle = markdown.indexOf('>', pos + 1);
+    if (closeAngle > pos) {
+      const angleSrc = markdown.slice(pos + 1, closeAngle).trim();
+      let afterAngle = closeAngle + 1;
+      while (afterAngle < markdown.length && /\s/.test(markdown[afterAngle]!)) {
+        afterAngle += 1;
+      }
+      let closeParen = -1;
+      if (markdown[afterAngle] === ')') {
+        closeParen = afterAngle;
+      } else if (markdown[afterAngle] === '"' || markdown[afterAngle] === "'") {
+        closeParen = skipQuotedTitleToClosingParen(markdown, afterAngle);
+      } else {
+        closeParen = markdown.indexOf(')', afterAngle);
+      }
+      return {
+        alt,
+        src: angleSrc,
+        endIndex: closeParen >= 0 ? closeParen + 1 : closeAngle + 1,
+        closed: closeParen >= 0,
+      };
+    }
+  }
+
+  let depth = 0;
+  let endPos = pos;
+  let hitCloseParen = false;
+  let titleQuoteStart = -1;
+
+  while (endPos < markdown.length) {
+    const ch = markdown[endPos]!;
+    if (ch === '(') {
+      depth += 1;
+    } else if (ch === ')') {
+      if (depth === 0) {
+        hitCloseParen = true;
+        break;
+      }
+      depth -= 1;
+    } else if ((ch === '"' || ch === "'") && endPos > pos && /\s/.test(markdown[endPos - 1]!)) {
+      titleQuoteStart = endPos;
+      break;
+    }
+    endPos += 1;
+  }
+
+  const rawCandidate = markdown.slice(pos, endPos).trim();
+  if (hitCloseParen) {
+    return {
+      alt,
+      src: rawCandidate,
+      endIndex: endPos + 1,
+      closed: true,
+    };
+  }
+
+  if (titleQuoteStart >= 0) {
+    const closeParen = skipQuotedTitleToClosingParen(markdown, titleQuoteStart);
+    if (closeParen >= 0) {
+      return {
+        alt,
+        src: rawCandidate,
+        endIndex: closeParen + 1,
+        closed: true,
+      };
+    }
+  }
+
+  const nextParen = markdown.indexOf(')', endPos);
+  return {
+    alt,
+    src: rawCandidate,
+    endIndex: nextParen >= 0 ? nextParen + 1 : endPos + 1,
+    closed: nextParen >= 0,
+  };
+};
+
 export const extractMarkdownImageSources = (markdown: string): string[] => {
   if (!markdown) {
     return [];
@@ -288,61 +411,12 @@ export const extractMarkdownImageSources = (markdown: string): string[] => {
   while (cursor < markdown.length) {
     const bangIndex = markdown.indexOf('![', cursor);
     if (bangIndex < 0) break;
-    const closeBracket = markdown.indexOf('](', bangIndex + 2);
-    if (closeBracket < 0) break;
-
-    let pos = closeBracket + 2;
-    while (pos < markdown.length && /\s/.test(markdown[pos]!)) {
-      pos += 1;
+    const parsed = parseMarkdownImageAt(markdown, bangIndex);
+    if (!parsed) break;
+    if (parsed.src) {
+      sources.push(parsed.src);
     }
-
-    if (markdown[pos] === '<') {
-      const closeAngle = markdown.indexOf('>', pos + 1);
-      if (closeAngle > pos + 1) {
-        const angleSrc = markdown.slice(pos + 1, closeAngle).trim();
-        if (angleSrc) {
-          sources.push(angleSrc);
-        }
-        const closeParen = markdown.indexOf(')', closeAngle + 1);
-        cursor = closeParen >= 0 ? closeParen + 1 : closeAngle + 1;
-        continue;
-      }
-    }
-
-    let depth = 0;
-    let endPos = pos;
-    let inTitleQuote: string | null = null;
-    while (endPos < markdown.length) {
-      const ch = markdown[endPos]!;
-      if (inTitleQuote) {
-        if (ch === '\\' && endPos + 1 < markdown.length) {
-          endPos += 2;
-          continue;
-        }
-        if (ch === inTitleQuote) {
-          inTitleQuote = null;
-        }
-        endPos += 1;
-        continue;
-      }
-      if (ch === '(') {
-        depth += 1;
-      } else if (ch === ')') {
-        if (depth === 0) break;
-        depth -= 1;
-      } else if ((ch === '"' || ch === "'") && endPos > pos && /\s/.test(markdown[endPos - 1]!)) {
-        inTitleQuote = ch;
-        break;
-      }
-      endPos += 1;
-    }
-
-    const rawCandidate = markdown.slice(pos, endPos).trim();
-    if (rawCandidate) {
-      sources.push(rawCandidate);
-    }
-    const nextParen = markdown.indexOf(')', endPos);
-    cursor = nextParen >= 0 ? nextParen + 1 : endPos + 1;
+    cursor = Math.max(parsed.endIndex, bangIndex + 2);
   }
 
   return sources;

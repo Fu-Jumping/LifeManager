@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from 'react';
-import { FigmaIcon } from '../design-system';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { UPDATES_ENABLED } from '../../constants/features';
+import { DSButton, FigmaIcon } from '../design-system';
 import { SettingsGroup, SettingsSection } from './SettingsControls';
 import type { SettingsSearchMatchState } from './settingsSearch';
 
@@ -11,13 +12,35 @@ interface UserOptionsAboutTabProps {
   sectionRef?: (node: HTMLElement | null) => void;
 }
 
-const SHORTCUT_ITEMS: ReadonlyArray<{ action: string; keys: string[] }> = [
-  { action: '打开设置中心', keys: ['Ctrl', ','] },
-  { action: '搜索设置项（设置内）', keys: ['/'] },
-  { action: '放大 / 缩小界面', keys: ['Ctrl', '+', '-'] },
-  { action: '恢复默认缩放（110%）', keys: ['Ctrl', '0'] },
-  { action: '关闭当前弹窗', keys: ['Esc'] },
-];
+interface UpdateCheckFeedback {
+  tone: 'info' | 'success' | 'danger';
+  text: string;
+}
+
+const normalizeVersion = (version?: string): string =>
+  typeof version === 'string' ? version.trim().replace(/^v/i, '') : '';
+
+const detectMacPlatform = (): boolean => {
+  if (typeof navigator === 'undefined') return false;
+  const nav = navigator as Navigator & { userAgentData?: { platform?: string } };
+  const platform = nav.userAgentData?.platform || navigator.platform || navigator.userAgent || '';
+  return /Mac|iPhone|iPad|iPod/i.test(platform);
+};
+
+const getShortcutItems = (isMac: boolean): ReadonlyArray<{ action: string; keys: string[] }> => {
+  const modKey = isMac ? 'Cmd' : 'Ctrl';
+  return [
+    { action: '打开设置中心', keys: [modKey, ','] },
+    { action: '搜索设置项（设置内）', keys: ['/'] },
+    { action: '放大 / 缩小界面', keys: [modKey, '+', '-'] },
+    { action: '恢复默认缩放（110%）', keys: [modKey, '0'] },
+    { action: '搜索笔记或日记（笔记 / 日记库）', keys: [modKey, 'F'] },
+    { action: '搜索历史对话（AI 助手）', keys: [modKey, 'K'] },
+    { action: '新建对话（AI 助手）', keys: [modKey, 'Shift', 'N'] },
+    { action: '开始 / 暂停专注（专注页面）', keys: ['Space'] },
+    { action: '关闭当前弹窗', keys: ['Esc'] },
+  ];
+};
 
 const UserOptionsAboutTab: React.FC<UserOptionsAboutTabProps> = ({
   appIconUrl,
@@ -28,13 +51,147 @@ const UserOptionsAboutTab: React.FC<UserOptionsAboutTabProps> = ({
 }) => {
   const [shortcutsExpanded, setShortcutsExpanded] = useState(false);
   const [expandedDuringSearch, setExpandedDuringSearch] = useState(true);
+  const [checkingUpdates, setCheckingUpdates] = useState(false);
+  const [updateFeedback, setUpdateFeedback] = useState<UpdateCheckFeedback | null>(null);
+  const isMountedRef = useRef(true);
+  const eventResolvedRef = useRef(false);
   const isForceExpanded = search.isSearching && search.matchesItem('about-shortcuts');
+  const shortcutItems = useMemo(() => getShortcutItems(detectMacPlatform()), []);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (isForceExpanded) {
       setExpandedDuringSearch(true);
     }
   }, [isForceExpanded]);
+
+  useEffect(() => {
+    if (!UPDATES_ENABLED) return;
+    const api = window.electronAPI;
+    if (!api) return;
+
+    const cleanupAvailable = api.onUpdateAvailable?.((info) => {
+      if (!isMountedRef.current) return;
+      eventResolvedRef.current = true;
+      setCheckingUpdates(false);
+      const cleanVersion = normalizeVersion(info?.version);
+      setUpdateFeedback({
+        tone: 'info',
+        text: cleanVersion ? `发现新版本 v${cleanVersion}，正在后台下载...` : '发现新版本，正在后台下载...',
+      });
+    });
+
+    const cleanupNotAvailable = api.onUpdateNotAvailable?.(() => {
+      if (!isMountedRef.current) return;
+      eventResolvedRef.current = true;
+      setCheckingUpdates(false);
+      setUpdateFeedback({
+        tone: 'success',
+        text: '当前已是最新版本',
+      });
+    });
+
+    const cleanupDownloaded = api.onUpdateDownloaded?.((info) => {
+      if (!isMountedRef.current) return;
+      eventResolvedRef.current = true;
+      setCheckingUpdates(false);
+      const cleanVersion = normalizeVersion(info?.version);
+      setUpdateFeedback({
+        tone: 'success',
+        text: cleanVersion ? `新版本 v${cleanVersion} 已就绪，请重启更新` : '新版本已就绪，请重启更新',
+      });
+    });
+
+    const cleanupError = api.onUpdateError?.(() => {
+      if (!isMountedRef.current) return;
+      eventResolvedRef.current = true;
+      setCheckingUpdates(false);
+      setUpdateFeedback({
+        tone: 'danger',
+        text: '检查更新失败，请检查网络连接后重试',
+      });
+    });
+
+    return () => {
+      cleanupAvailable?.();
+      cleanupNotAvailable?.();
+      cleanupDownloaded?.();
+      cleanupError?.();
+    };
+  }, []);
+
+  const handleCheckUpdates = useCallback(async () => {
+    if (checkingUpdates) return;
+    const checkForUpdates = window.electronAPI?.checkForUpdates;
+    if (!checkForUpdates) {
+      setUpdateFeedback({
+        tone: 'info',
+        text: '当前环境暂不支持在线检查更新',
+      });
+      return;
+    }
+
+    eventResolvedRef.current = false;
+    setCheckingUpdates(true);
+    setUpdateFeedback({
+      tone: 'info',
+      text: '正在检查更新...',
+    });
+
+    try {
+      const result = await checkForUpdates() as {
+        ok?: boolean;
+        disabled?: boolean;
+        updateInfo?: { version?: string };
+      } | null | undefined;
+      if (!isMountedRef.current) return;
+      if (result && result.disabled) {
+        setCheckingUpdates(false);
+        setUpdateFeedback({
+          tone: 'info',
+          text: '当前版本未开启在线更新',
+        });
+        return;
+      }
+      if (!eventResolvedRef.current) {
+        setCheckingUpdates(false);
+        const remoteVersion = normalizeVersion(result?.updateInfo?.version);
+        const currentVersion = normalizeVersion(appVersion);
+        if (remoteVersion && currentVersion && remoteVersion !== currentVersion) {
+          setUpdateFeedback({
+            tone: 'info',
+            text: `发现新版本 v${remoteVersion}，正在准备下载...`,
+          });
+        } else {
+          setUpdateFeedback({
+            tone: 'success',
+            text: '当前已是最新版本',
+          });
+        }
+      }
+    } catch {
+      if (!isMountedRef.current) return;
+      if (!eventResolvedRef.current) {
+        setCheckingUpdates(false);
+        setUpdateFeedback({
+          tone: 'danger',
+          text: '检查更新失败，请检查网络连接后重试',
+        });
+      }
+    }
+  }, [appVersion, checkingUpdates]);
+
+  const feedbackColor = updateFeedback?.tone === 'danger'
+    ? 'var(--lm-paper-danger)'
+    : updateFeedback?.tone === 'success'
+      ? 'var(--settings-success, var(--lm-paper-accent-strong))'
+      : 'var(--lm-paper-text-secondary)';
 
   return (
     <SettingsSection
@@ -59,6 +216,32 @@ const UserOptionsAboutTab: React.FC<UserOptionsAboutTabProps> = ({
 
           <div className="about-footer">
             <span>陪伴你的个人成长与日常记录 · © 2026 付jumping</span>
+            {UPDATES_ENABLED ? (
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                {updateFeedback ? (
+                  <span
+                    role="status"
+                    aria-live="polite"
+                    data-testid="about-update-feedback"
+                    style={{ fontSize: 12, fontWeight: 500, color: feedbackColor }}
+                  >
+                    {updateFeedback.text}
+                  </span>
+                ) : null}
+                <DSButton
+                  intent="solid"
+                  mode="outlined"
+                  size="sm"
+                  icon="refresh"
+                  loading={checkingUpdates}
+                  disabled={checkingUpdates}
+                  onClick={() => void handleCheckUpdates()}
+                  data-testid="about-check-updates-btn"
+                >
+                  检查更新
+                </DSButton>
+              </div>
+            ) : null}
           </div>
         </div>
       </SettingsGroup>
@@ -82,12 +265,12 @@ const UserOptionsAboutTab: React.FC<UserOptionsAboutTabProps> = ({
           </summary>
           <div className="set-disclosure__body">
             <dl className="shortcut-list">
-              {SHORTCUT_ITEMS.map((item) => (
+              {shortcutItems.map((item) => (
                 <div key={item.action} className="shortcut-row">
                   <dt>{item.action}</dt>
                   <dd>
                     {item.keys.map((keyLabel, idx) => (
-                      <React.Fragment key={`${item.action}-${keyLabel}`}>
+                      <React.Fragment key={`${item.action}-${keyLabel}-${idx}`}>
                         {idx > 0 ? (
                           <span>{keyLabel === '-' ? '/' : '+'}</span>
                         ) : null}

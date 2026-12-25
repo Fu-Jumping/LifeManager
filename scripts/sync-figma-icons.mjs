@@ -68,9 +68,11 @@ const FIGMA_ICON_SOURCES = {
   // Navigation & Window / Sidebar
   'home': { kind: 'figma-icon', file: '284-39.svg' },
   'sidebar-left': { kind: 'home-asset', file: 'imgSidebarLeft.svg' },
+  'sidebar-left-filled': { kind: 'home-asset', file: 'imgSidebarLeft.svg', filledVariant: 'sidebar-left' },
   'sidebar-open': { kind: 'home-asset', file: 'imgSidebarLeft.svg' },
   'sidebar-close': { kind: 'figma-icon', file: '265-60.svg' },
   'sidebar-right': { kind: 'figma-icon', file: '233-283.svg' },
+  'sidebar-right-filled': { kind: 'figma-icon', file: '233-283.svg', filledVariant: 'sidebar-right' },
   'sun': { kind: 'figma-icon', file: '156-245.svg' },
   'moon': { kind: 'figma-icon', file: '99-346.svg' },
   'settings': { kind: 'home-asset', file: 'imgSettings.svg' },
@@ -95,7 +97,7 @@ const FIGMA_ICON_SOURCES = {
   'minus': { kind: 'home-asset', file: 'imgMinus.svg' },
   'close': { kind: 'home-asset', file: 'imgCross.svg' },
   'check': { kind: 'figma-icon', file: '195-143.svg' },
-  'checkmark': { kind: 'home-asset', file: 'imgCheckboxCheckmark.svg' },
+  'checkmark': { kind: 'home-asset', file: 'imgCheckboxCheckmark.svg', stripFillOpacity: true },
   'search': { kind: 'figma-icon', file: '158-316.svg' },
   'refresh': { kind: 'figma-icon', file: '219-712.svg' },
   'copy': { kind: 'figma-icon', file: '216-204.svg' },
@@ -267,6 +269,11 @@ const CUSTOM_FALLBACK_ICONS = {
     viewBox: '0 0 96 96',
     inner: '<path d="M48 16L78 32L48 48L18 32L48 16Z" stroke="currentColor" stroke-width="6" stroke-linejoin="round" fill="none"/><path d="M18 48L48 64L78 48M18 64L48 80L78 64" stroke="currentColor" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>',
   },
+  'memory-stack-filled': {
+    viewBox: '0 0 96 96',
+    inner: '<path d="M48 16L78 32L48 48L18 32L48 16Z" stroke="currentColor" stroke-width="6" stroke-linejoin="round" fill="currentColor"/><path d="M18 48L48 64L78 48M18 64L48 80L78 64" stroke="currentColor" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>',
+    source: 'figma-matched-fallback#filled',
+  },
   'user': {
     viewBox: '0 0 96 96',
     inner: '<circle cx="48" cy="30" r="14" stroke="currentColor" stroke-width="6" fill="none"/><path d="M20 78C20 62 32 54 48 54C64 54 76 62 76 78" stroke="currentColor" stroke-width="6" stroke-linecap="round" fill="none"/>',
@@ -280,6 +287,11 @@ const CUSTOM_FALLBACK_ICONS = {
   'appstore': {
     viewBox: '0 0 96 96',
     inner: '<rect x="18" y="18" width="24" height="24" rx="6" stroke="currentColor" stroke-width="6" fill="none"/><rect x="54" y="18" width="24" height="24" rx="6" stroke="currentColor" stroke-width="6" fill="none"/><rect x="18" y="54" width="24" height="24" rx="6" stroke="currentColor" stroke-width="6" fill="none"/><rect x="54" y="54" width="24" height="24" rx="6" stroke="currentColor" stroke-width="6" fill="none"/>',
+  },
+  'appstore-filled': {
+    viewBox: '0 0 96 96',
+    inner: '<rect x="18" y="18" width="24" height="24" rx="6" stroke="currentColor" stroke-width="6" fill="currentColor"/><rect x="54" y="18" width="24" height="24" rx="6" stroke="currentColor" stroke-width="6" fill="currentColor"/><rect x="18" y="54" width="24" height="24" rx="6" stroke="currentColor" stroke-width="6" fill="currentColor"/><rect x="54" y="54" width="24" height="24" rx="6" stroke="currentColor" stroke-width="6" fill="currentColor"/>',
+    source: 'figma-matched-fallback#filled',
   },
   'bar-chart': {
     viewBox: '0 0 96 96',
@@ -462,7 +474,7 @@ const ANTD_ICON_TO_FIGMA = {
   UserOutlined: 'user',
 };
 
-function sanitizeSvg(rawSvg, { preserveOriginal = false } = {}) {
+function sanitizeSvg(rawSvg, { preserveOriginal = false, stripFillOpacity = false } = {}) {
   let svg = rawSvg.trim();
 
   // Strip XML declaration or comments if any
@@ -499,6 +511,9 @@ function sanitizeSvg(rawSvg, { preserveOriginal = false } = {}) {
       return `<path${next}>`;
     });
     inner = inner.replace(/\bfill="white"/gi, 'fill="none"').replace(/\bstroke="white"/gi, 'stroke="currentColor"');
+    if (stripFillOpacity) {
+      inner = inner.replace(/\s*\bfill-opacity="[^"]*"/gi, '');
+    }
   } else {
     inner = inner.replace(/var\(--fill-0,\s*(#[0-9A-Fa-f]{3,8})\)/g, '$1');
     inner = inner.replace(/var\(--stroke-0,\s*(#[0-9A-Fa-f]{3,8})\)/g, '$1');
@@ -506,6 +521,47 @@ function sanitizeSvg(rawSvg, { preserveOriginal = false } = {}) {
 
   inner = inner.replace(/\s+/g, ' ').trim();
   return { viewBox, inner, fullSvg: `<svg viewBox="${viewBox}" fill="none" xmlns="http://www.w3.org/2000/svg">${inner}</svg>` };
+}
+
+function applyFilledVariant(cleaned, variant) {
+  if (!variant) return cleaned;
+  let inner = cleaned.inner;
+  if (variant === 'sidebar-left') {
+    inner = inner
+      .replace('id="SidebarLeft"', 'id="SidebarLeftFilled"')
+      .replace(
+        /<path id="Union_2" d="([^"]+?)ZM7\.5 16\.25[\s\S]*?" fill-rule="evenodd" clip-rule="evenodd" fill="currentColor"\/>/,
+        '<path id="Union_2_Filled" d="$1Z" fill="currentColor"/>',
+      );
+  } else if (variant === 'sidebar-right') {
+    let idx = 0;
+    inner = inner.replace(/<path\b([^>]*?)\/>/g, (full, attrs) => {
+      idx += 1;
+      if (idx === 2 && !/\bfill=/.test(attrs)) {
+        return `<path${attrs} fill="currentColor"/>`;
+      }
+      return full;
+    });
+  }
+  return {
+    viewBox: cleaned.viewBox,
+    inner,
+    fullSvg: `<svg viewBox="${cleaned.viewBox}" fill="none" xmlns="http://www.w3.org/2000/svg">${inner}</svg>`,
+  };
+}
+
+function writeTextPreservingEol(filePath, content) {
+  let eol = process.platform === 'win32' ? '\r\n' : '\n';
+  if (fs.existsSync(filePath)) {
+    const existing = fs.readFileSync(filePath, 'utf8');
+    if (existing.includes('\r\n')) {
+      eol = '\r\n';
+    } else if (process.platform !== 'win32') {
+      eol = '\n';
+    }
+  }
+  const normalized = content.replace(/\r?\n/g, eol);
+  fs.writeFileSync(filePath, normalized, 'utf8');
 }
 
 function main() {
@@ -519,22 +575,28 @@ function main() {
       throw new Error(`Missing Figma icon source file for "${iconName}": ${srcPath}`);
     }
     const raw = fs.readFileSync(srcPath, 'utf8');
-    const cleaned = sanitizeSvg(raw, { preserveOriginal: Boolean(spec.preserveOriginal) });
-    fs.writeFileSync(path.join(OUT_SVG_DIR, `${iconName}.svg`), `${cleaned.fullSvg}\n`, 'utf8');
+    const cleaned = applyFilledVariant(
+      sanitizeSvg(raw, {
+        preserveOriginal: Boolean(spec.preserveOriginal),
+        stripFillOpacity: Boolean(spec.stripFillOpacity),
+      }),
+      spec.filledVariant,
+    );
+    writeTextPreservingEol(path.join(OUT_SVG_DIR, `${iconName}.svg`), `${cleaned.fullSvg}\n`);
     registryEntries[iconName] = {
       viewBox: cleaned.viewBox,
       inner: cleaned.inner,
-      source: `${spec.kind}:${spec.file}`,
+      source: spec.filledVariant ? `${spec.kind}:${spec.file}#filled` : `${spec.kind}:${spec.file}`,
     };
   }
 
   for (const [iconName, def] of Object.entries(CUSTOM_FALLBACK_ICONS)) {
     const fullSvg = `<svg viewBox="${def.viewBox}" fill="none" xmlns="http://www.w3.org/2000/svg">${def.inner}</svg>`;
-    fs.writeFileSync(path.join(OUT_SVG_DIR, `${iconName}.svg`), `${fullSvg}\n`, 'utf8');
+    writeTextPreservingEol(path.join(OUT_SVG_DIR, `${iconName}.svg`), `${fullSvg}\n`);
     registryEntries[iconName] = {
       viewBox: def.viewBox,
       inner: def.inner,
-      source: 'figma-matched-fallback',
+      source: def.source ?? 'figma-matched-fallback',
     };
   }
 
@@ -565,7 +627,7 @@ function main() {
     '',
   ];
 
-  fs.writeFileSync(OUT_REGISTRY_FILE, lines.join('\n'), 'utf8');
+  writeTextPreservingEol(OUT_REGISTRY_FILE, lines.join('\n'));
   console.log(`Design sources resolved from: ${DESIGN_DIR}`);
   console.log(`Synced ${Object.keys(registryEntries).length} Figma icons -> ${path.relative(ROOT, OUT_REGISTRY_FILE)}`);
   console.log(`Mapped ${Object.keys(ANTD_ICON_TO_FIGMA).length} @ant-design/icons names -> Figma icons`);

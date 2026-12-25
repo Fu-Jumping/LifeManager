@@ -12,6 +12,7 @@ import { updateDeviceSettings } from '../../../commands/settings';
 import { setProjectTaskStatus } from '../../../commands/taskProgress';
 import { setTaskCompleted, softDeleteTask } from '../../../commands/tasks';
 import { saveWeeklyReview } from '../../../commands/weeklyReviews';
+import { buildAIAssistantLaunchRequest } from '../../../shared/ai/entrySourceUi';
 import type { AIAssistantLaunchRequest } from '../../../types/ai';
 import type { DBData, WeeklyReview, Task, HabitRecord, FocusLog } from '../../../types';
 import { getWeeklyProjectCollections } from '../../../services/projectCollections';
@@ -31,6 +32,7 @@ import { runExportWithDefaultPath } from '../../../utils/defaultExportPathFlow';
 import { waitForExportContainerReady } from '../../../utils/exportRender';
 import { authorizeLocalMarkdownMedia } from '../../../services/mediaAuthorization';
 import { isActiveFocusLog, isActiveHabit, isActiveHabitRecord, isActiveSyncEntity } from '../../../utils/syncFilters';
+import { toAppUserFriendlyError } from '../../../shared/userFacingErrors';
 const CALENDAR_PAPER_FLOATING_PANEL_CLASS = 'paper-floating calendar-paper-floating-panel';
 
 const TaskEditModal = lazy(() => import('../../../components/TaskEditModal'));
@@ -162,6 +164,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
     endDate,
     dayStartHour,
     startOfWeek,
+    onOpenAIAssistant,
 }) => {
     const { currentTheme } = useTheme();
     const { message, modal } = App.useApp();
@@ -266,10 +269,12 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                 setData((prev) => (prev ? { ...prev, weeklyReviews: nextReviews } : prev));
                 const existing = findActiveWeeklyReview(nextReviews, startStr, endStr);
                 const nextReviewId = existing?.id ?? null;
+                const prevReviewId = reviewIdRef.current;
                 const isEditingDirty =
                     contentRef.current !== initialContentRef.current
                     || nextWeekPlanNotesRef.current !== initialNextWeekPlanNotesRef.current;
                 if (!isEditingDirty) {
+                    reviewIdRef.current = nextReviewId;
                     setReviewId(nextReviewId);
                     const nextContent = existing?.content ?? '';
                     const nextNotes = parseNextWeekPlanNotes(existing?.nextWeekPlan);
@@ -277,6 +282,14 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                     initialContentRef.current = nextContent;
                     setNextWeekPlanNotes(nextNotes);
                     initialNextWeekPlanNotesRef.current = nextNotes;
+                } else if (prevReviewId !== nextReviewId) {
+                    reviewIdRef.current = nextReviewId;
+                    setReviewId(nextReviewId);
+                    if (prevReviewId !== null && nextReviewId === null) {
+                        message.info('原周回顾记录已被外部删除，保存时将为您新建本周回顾');
+                    } else if (prevReviewId !== null && nextReviewId !== null) {
+                        message.info('本周回顾记录已更新，保存时将更新最新记录');
+                    }
                 }
                 return;
             }
@@ -311,16 +324,27 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
             // Check if review exists for current VIEW
             const existingReview = findActiveWeeklyReview(dbData.weeklyReviews, targetStartStr, targetEndStr);
             const nextReviewId = existingReview?.id ?? null;
-            const shouldPreserveContentDraft =
+            const prevReviewId = reviewIdRef.current;
+            const shouldPreserveContentDraft = Boolean(
                 options?.preserveDraft
-                && contentRef.current !== initialContentRef.current
-                && reviewIdRef.current === nextReviewId;
-            const shouldPreservePlanNotesDraft =
+                && contentRef.current !== initialContentRef.current,
+            );
+            const shouldPreservePlanNotesDraft = Boolean(
                 options?.preserveDraft
-                && nextWeekPlanNotesRef.current !== initialNextWeekPlanNotesRef.current
-                && reviewIdRef.current === nextReviewId;
+                && nextWeekPlanNotesRef.current !== initialNextWeekPlanNotesRef.current,
+            );
+            const hasAnyDraft = shouldPreserveContentDraft || shouldPreservePlanNotesDraft;
 
+            reviewIdRef.current = nextReviewId;
             setReviewId(nextReviewId);
+
+            if (hasAnyDraft && prevReviewId !== nextReviewId) {
+                if (prevReviewId !== null && nextReviewId === null) {
+                    message.info('原周回顾记录已被外部删除，保存时将为您新建本周回顾');
+                } else if (prevReviewId !== null && nextReviewId !== null) {
+                    message.info('本周回顾记录已更新，保存时将更新最新记录');
+                }
+            }
 
             if (!shouldPreserveContentDraft) {
                 const nextContent = existingReview?.content ?? '';
@@ -350,10 +374,12 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
             completedTasks: 0, 
             completionRate: 0, 
             habitCount: 0,
+            totalTasks: 0,
             avgFocus: 0,
             dailyFocus: [],
             tagDistribution: [],
-            habits: []
+            habits: [],
+            isUsingSnapshot: false,
         };
 
         // 1. Focus Time
@@ -441,9 +467,13 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
             .sort((a, b) => b.completedDays - a.completedDays); // Sort by most active
 
         const snapshot = isReadOnly ? currentViewReview?.statsSnapshot : undefined;
-        const resolvedFocusTime = snapshot?.totalFocusMinutes ?? focusTime;
-        const resolvedCompletedTasks = snapshot?.completedTasks ?? completedTasks;
-        const resolvedCompletionRate = snapshot?.completionRate ?? completionRate;
+        const hasLiveFocus = weekLogs.length > 0;
+        const hasLiveTasks = totalTasks > 0;
+        const isUsingFocusSnapshot = Boolean(snapshot && !hasLiveFocus && snapshot.totalFocusMinutes > 0);
+        const isUsingTaskSnapshot = Boolean(snapshot && !hasLiveTasks && (snapshot.completedTasks > 0 || snapshot.completionRate > 0));
+        const resolvedFocusTime = hasLiveFocus ? focusTime : (snapshot?.totalFocusMinutes ?? focusTime);
+        const resolvedCompletedTasks = hasLiveTasks ? completedTasks : (snapshot?.completedTasks ?? completedTasks);
+        const resolvedCompletionRate = hasLiveTasks ? completionRate : (snapshot?.completionRate ?? completionRate);
 
         return { 
             focusTime: resolvedFocusTime, 
@@ -455,6 +485,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
             dailyFocus,
             tagDistribution,
             habits,
+            isUsingSnapshot: isUsingFocusSnapshot || isUsingTaskSnapshot,
             sleepStats: {
                 avgDuration,
                 avgQuality,
@@ -469,11 +500,20 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
 
     const nextWeekTasks = useMemo(() => {
         if (!data?.tasks) return [];
+        const nextStartStr = nextWeekStart.format('YYYY-MM-DD');
+        const nextEndStr = nextWeekEnd.format('YYYY-MM-DD');
         return getTaskDateRangeViews(data, {
-            startDate: nextWeekStart.format('YYYY-MM-DD'),
-            endDate: nextWeekEnd.format('YYYY-MM-DD'),
+            startDate: nextStartStr,
+            endDate: nextEndStr,
             startOfWeek: resolvedStartOfWeek,
-        }).filter((task) => !task.deletedAt).sort((a, b) => {
+        }).filter((task) => {
+            if (task.deletedAt) return false;
+            if (isProjectTask(task)) {
+                const status = getProjectStatus(task, nextEndStr, resolvedDayStartHour);
+                if (status === 'paused') return false;
+            }
+            return true;
+        }).sort((a, b) => {
             const dateA = a.startDate || a.planDate || '';
             const dateB = b.startDate || b.planDate || '';
             if (dateA !== dateB) return dateA.localeCompare(dateB);
@@ -481,7 +521,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
             const completedB = b.status === 'completed' ? 1 : 0;
             return completedA - completedB;
         });
-    }, [data, nextWeekEnd, nextWeekStart, resolvedStartOfWeek]);
+    }, [data, nextWeekEnd, nextWeekStart, resolvedDayStartHour, resolvedStartOfWeek]);
 
     const nextWeekPlanDocument = useMemo(
         () => buildNextWeekPlanDocument(nextWeekTasks, nextWeekPlanNotes),
@@ -576,48 +616,59 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
             const now = new Date().toISOString();
             const targetStartStr = startStr;
             const targetEndStr = endStr;
-            const result = reviewId
-                ? await saveWeeklyReview({
-                    id: reviewId,
-                    startDate: targetStartStr,
-                    endDate: targetEndStr,
-                    content,
-                    nextWeekPlan: nextWeekPlanDocument,
-                    statsSnapshot: {
-                        totalFocusMinutes: stats.focusTime,
-                        completedTasks: stats.completedTasks,
-                        completionRate: stats.completionRate
+            const activeReviewId = reviewIdRef.current ?? reviewId;
+            const savePayload = {
+                startDate: targetStartStr,
+                endDate: targetEndStr,
+                content,
+                nextWeekPlan: nextWeekPlanDocument,
+                statsSnapshot: {
+                    totalFocusMinutes: stats.focusTime,
+                    completedTasks: stats.completedTasks,
+                    completionRate: stats.completionRate
+                }
+            };
+            let result;
+            let recreatedAfterDelete = false;
+            if (activeReviewId) {
+                try {
+                    result = await saveWeeklyReview(
+                        { id: activeReviewId, ...savePayload },
+                        now,
+                        { rejectIfDeleted: true },
+                    );
+                } catch (saveError) {
+                    const errMsg = saveError instanceof Error ? saveError.message : '';
+                    if (!errMsg.includes('已被删除')) {
+                        throw saveError;
                     }
-                }, now, { rejectIfDeleted: true })
-                : await saveWeeklyReview({
-                    startDate: targetStartStr,
-                    endDate: targetEndStr,
-                    content,
-                    nextWeekPlan: nextWeekPlanDocument,
-                    statsSnapshot: {
-                        totalFocusMinutes: stats.focusTime,
-                        completedTasks: stats.completedTasks,
-                        completionRate: stats.completionRate
-                    }
-                }, now);
+                    reviewIdRef.current = null;
+                    setReviewId(null);
+                    recreatedAfterDelete = true;
+                    result = await saveWeeklyReview(savePayload, now);
+                }
+            } else {
+                result = await saveWeeklyReview(savePayload, now);
+            }
 
             loadSeqRef.current += 1;
             setData(current => current ? {
                 ...current,
                 weeklyReviews: result.reviews,
             } : current);
+            reviewIdRef.current = result.review.id;
             setReviewId(result.review.id);
             const savedNotes = parseNextWeekPlanNotes(result.review.nextWeekPlan);
             setNextWeekPlanNotes(savedNotes);
             initialContentRef.current = result.review.content; // Update baseline to current content
             initialNextWeekPlanNotesRef.current = savedNotes;
-            message.success('保存成功');
+            message.success(recreatedAfterDelete ? '原记录已被外部删除，已为您新建本周回顾' : '保存成功');
             
             // Tasks are already saved via their own modal, no need to create from string anymore.
             return true;
         } catch (error) {
             console.error(error);
-            message.error('保存失败');
+            message.error(toAppUserFriendlyError(error, '保存失败，请稍后重试'));
             return false;
         } finally {
             savingRef.current = false;
@@ -845,8 +896,10 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
         const reviewContent = review?.content || '';
         const nextWeekPlanStr = review?.nextWeekPlan || ''; // Or regenerate? Usually use saved one.
         const snapshot = review?.statsSnapshot;
-        const resolvedFocusTime = snapshot?.totalFocusMinutes ?? focusTime;
-        const resolvedCompletionRate = snapshot?.completionRate ?? completionRate;
+        const hasLiveFocus = logs.length > 0;
+        const hasLiveTasks = taskSummary.total > 0;
+        const resolvedFocusTime = hasLiveFocus ? focusTime : (snapshot?.totalFocusMinutes ?? focusTime);
+        const resolvedCompletionRate = hasLiveTasks ? completionRate : (snapshot?.completionRate ?? completionRate);
         
         return {
             startDate: lastWeekStartStr,
@@ -971,6 +1024,32 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
     }, [isCurrentWeek, isEndOfWeek]);
     const weekTitle = isCurrentWeek ? '本周总结' : '该周总结';
 
+    const handleContinueInAIAssistant = async () => {
+        if (!onOpenAIAssistant || savingRef.current || exportingRef.current) {
+            return;
+        }
+        if (isDirty && !isReadOnly) {
+            const saved = await handleSave();
+            if (!saved) {
+                return;
+            }
+        }
+        const reviewSummary = content.trim()
+            ? `复盘正文已写 ${content.trim().length} 字`
+            : '复盘正文暂为空';
+        const planSummary = previewNextWeekPlanDocument
+            ? `下周计划已整理 ${nextWeekTasks.length} 项任务`
+            : '下周计划暂为空';
+        onOpenAIAssistant(buildAIAssistantLaunchRequest('weekly-review', {
+            activeDate: startStr,
+            contextSummary: `周回顾周期：${startStr} 至 ${endStr}；本周专注 ${formattedFocusTime}，任务完成率 ${stats.completionRate}%（${stats.completedTasks}/${stats.totalTasks}），习惯打卡 ${stats.habitCount} 次；${reviewSummary}；${planSummary}`,
+            sourceState: {
+                weekStartDate: startStr,
+            },
+        }));
+        onCancel();
+    };
+
     const WeeklySummaryExportComponent = weeklySummaryExportComponentRef.current;
 
     return (
@@ -1036,11 +1115,24 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
             <div className="calendar-paper-review-layout">
                 {/* Left: Content & Edit */}
                 <div className="calendar-paper-review-layout__content" style={{ padding: 24, overflowY: 'auto', display: 'flex', flexDirection: 'column' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 24 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 24, gap: 12, flexWrap: 'wrap' }}>
                         <div>
                             <Title level={3} style={{ margin: 0, color: 'var(--lm-ds-label-primary, var(--lm-paper-text))' }}>{weekTitle}</Title>
                             <Text style={{ color: 'var(--lm-ds-label-secondary, var(--lm-paper-text-secondary))' }}>{startStr} - {endStr}</Text>
                         </div>
+                        {onOpenAIAssistant ? (
+                            <DSButton
+                                intent="solid"
+                                mode="outlined"
+                                size="sm"
+                                icon="assistant"
+                                data-testid="weekly-review-open-ai-button"
+                                disabled={loading || saving || exporting}
+                                onClick={() => void handleContinueInAIAssistant()}
+                            >
+                                在 AI 助手中继续复盘
+                            </DSButton>
+                        ) : null}
                     </div>
 
                     <Tabs
@@ -1235,6 +1327,11 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                             <div style={{ fontSize: 12, color: 'var(--lm-ds-label-tertiary)', letterSpacing: 2, marginBottom: 4 }}>周度回顾</div>
                             <Title level={4} style={{ margin: 0, color: 'var(--lm-ds-label-primary)' }}>{weekTitle}</Title>
                             <Text style={{ color: 'var(--lm-ds-label-secondary)', fontSize: 12 }}>{currentViewStart.format('YYYY.MM.DD')} - {currentViewStart.add(6, 'day').format('MM.DD')}</Text>
+                            {stats.isUsingSnapshot ? (
+                                <div data-testid="weekly-review-snapshot-source" style={{ marginTop: 4, fontSize: 11, color: 'var(--lm-ds-label-tertiary)' }}>
+                                    统计来自历史保存快照
+                                </div>
+                            ) : null}
                         </div>
 
                         <Row gutter={[12, 12]} style={{ marginBottom: 24 }}>

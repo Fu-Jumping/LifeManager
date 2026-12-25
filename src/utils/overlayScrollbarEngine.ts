@@ -1,4 +1,10 @@
 export type ScrollAxis = 'x' | 'y';
+export type OverlayScrollbarLayer = 'page' | 'modal';
+
+export type ScrollableTargets = {
+  x: HTMLElement | null;
+  y: HTMLElement | null;
+};
 
 export type ThumbGeometry = {
   offset: number;
@@ -6,7 +12,7 @@ export type ThumbGeometry = {
 };
 
 export const IGNORED_SCROLLBAR_SELECTOR =
-  '[data-overlay-scrollbar="none"], .tm-tablist, .notes-format-bar, .notes-toolbar-row, .rc-virtual-list-holder';
+  '[data-overlay-scrollbar="none"], .tm-tablist, .notes-format-bar, .notes-toolbar-row, .rc-virtual-list-holder, .settings-nav, .health-rail__list';
 
 export const OVERLAY_SCROLLBAR_HIDE_DELAY_MS = 1200;
 export const OVERLAY_SCROLLBAR_TRACK_PADDING = 3;
@@ -118,11 +124,81 @@ export function getTopmostOverlayContainer(doc: Document = document): Element | 
   return best;
 }
 
+export function isModalOrDrawerScrollHost(element: Element | null): boolean {
+  if (!element || typeof element.closest !== 'function') {
+    return false;
+  }
+  return Boolean(element.closest('.ant-modal, .ant-modal-wrap, .ant-drawer, .paper-modal'));
+}
+
+export function getOverlayScrollbarLayer(element: Element | null): OverlayScrollbarLayer {
+  return isModalOrDrawerScrollHost(element) ? 'modal' : 'page';
+}
+
+export function getModalScrollHostCustomZIndex(element: Element | null): number | null {
+  if (!element || typeof element.closest !== 'function') {
+    return null;
+  }
+  const host = element.closest('.ant-modal-wrap, .ant-drawer');
+  if (!host) {
+    return null;
+  }
+  const effectiveZ = getEffectiveZIndex(host);
+  return effectiveZ > 1005 ? effectiveZ + 5 : null;
+}
+
+export function findScrollableTargets(
+  start: EventTarget | null,
+  doc: Document = document,
+): ScrollableTargets {
+  const result: ScrollableTargets = { x: null, y: null };
+  if (!start || typeof Node === 'undefined') {
+    return result;
+  }
+  let node: Element | null = null;
+  if (start instanceof Element) {
+    node = start;
+  } else if (start instanceof Node) {
+    node = start.parentElement;
+  }
+  if (!node) {
+    return result;
+  }
+
+  const topmostOverlay = getTopmostOverlayContainer(doc);
+  const restrictToOverlay = Boolean(topmostOverlay && topmostOverlay.contains(node));
+
+  let current: Element | null = node;
+  while (current && current !== doc.body && current !== doc.documentElement) {
+    if (current instanceof HTMLElement && !isExcludedScrollbarElement(current)) {
+      const style = window.getComputedStyle(current);
+      if (!result.y && isElementScrollableY(current, style)) {
+        result.y = current;
+      }
+      if (!result.x && isElementScrollableX(current, style)) {
+        result.x = current;
+      }
+      if (result.x && result.y) {
+        break;
+      }
+    }
+    if (restrictToOverlay && current === topmostOverlay) {
+      break;
+    }
+    current = current.parentElement;
+  }
+
+  return result;
+}
+
 export function findScrollableTarget(
   start: EventTarget | null,
   axis: ScrollAxis | 'any' = 'any',
   doc: Document = document,
 ): HTMLElement | null {
+  if (axis === 'x' || axis === 'y') {
+    return findScrollableTargets(start, doc)[axis];
+  }
   if (!start || typeof Node === 'undefined') {
     return null;
   }
@@ -141,11 +217,9 @@ export function findScrollableTarget(
 
   let current: Element | null = node;
   while (current && current !== doc.body && current !== doc.documentElement) {
-    if (current instanceof HTMLElement) {
+    if (current instanceof HTMLElement && !isExcludedScrollbarElement(current)) {
       const style = window.getComputedStyle(current);
-      const matchesY = (axis === 'y' || axis === 'any') && isElementScrollableY(current, style);
-      const matchesX = (axis === 'x' || axis === 'any') && isElementScrollableX(current, style);
-      if (matchesY || matchesX) {
+      if (isElementScrollableY(current, style) || isElementScrollableX(current, style)) {
         return current;
       }
     }

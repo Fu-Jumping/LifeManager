@@ -330,4 +330,40 @@ describe('Paper components', () => {
       vi.useRealTimers();
     }
   });
+
+  it('T13-05: styles AntD 6 .ant-modal-container alongside .ant-modal-content in paper-overlays.css', async () => {
+    const fsSpecifier = ['node', 'fs'].join(':');
+    const { readFileSync } = await import(/* @vite-ignore */ fsSpecifier);
+    const overlaysCss = readFileSync('src/styles/paper-overlays.css', 'utf8');
+
+    expect(overlaysCss).toContain('.paper-modal-compat.ant-modal .ant-modal-container');
+    expect(overlaysCss).toContain('.ant-modal .ant-modal-container');
+    expect(overlaysCss).toContain('.paper-modal-compat.ant-modal .ant-modal-content');
+    expect(overlaysCss).toContain('.ant-modal .ant-modal-content');
+  });
+
+  it('T13-09: automatically increments stackLevel and zIndex for nested PaperModal and observes deep subtree mutations', async () => {
+    const fsSpecifier = ['node', 'fs'].join(':');
+    const { readFileSync } = await import(/* @vite-ignore */ fsSpecifier);
+    const modalSource = readFileSync('src/components/paper/PaperModal.tsx', 'utf8');
+    expect(modalSource).toContain('mutationObserver.observe(bodyRef.current, { childList: true, subtree: true })');
+
+    render(
+      <PaperModal open title="外层弹窗" onClose={vi.fn()}>
+        <div>
+          外层内容
+          <PaperModal open title="内层嵌套弹窗" onClose={vi.fn()}>
+            <div>内层内容</div>
+          </PaperModal>
+        </div>
+      </PaperModal>,
+    );
+
+    const wraps = Array.from(document.querySelectorAll('.ant-modal-wrap'));
+    const dialogs = Array.from(document.querySelectorAll('.paper-modal'));
+    expect(wraps).toHaveLength(2);
+    expect(dialogs[0]).toHaveClass('paper-modal--stack-base');
+    expect(dialogs[1]).toHaveClass('paper-modal--stack-top');
+    expect(wraps[1]).toHaveStyle({ zIndex: '1100' });
+  });
 });

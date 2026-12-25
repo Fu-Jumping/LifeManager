@@ -2,7 +2,14 @@ import React, { useEffect, useMemo } from 'react';
 import dayjs from 'dayjs';
 import type { Course, CourseException, Semester, Task, TaskOccurrenceRecord } from '../../../types';
 import { type CalendarLayerKey, CAL_LAYERS, sceneColor, layerOfTask } from './calendarLayers';
-import { DEFAULT_CALENDAR_TASK_MINUTES, getSemesterWeek, resolveActiveCourseSessionsForWeek } from '../utils';
+import {
+  DEFAULT_CALENDAR_TASK_MINUTES,
+  getSemesterWeek,
+  isOvernightTimeRange,
+  parseTimeToMinutes,
+  resolveActiveCourseSessionsForWeek,
+} from '../utils';
+import { resolveSemesterForWeek } from '../../../shared/courseVisibility';
 import { clearActiveTaskDragPayload, setActiveTaskDragPayload } from '../utils/taskDragState';
 import { resolveTasksForDateRange } from '../../../services/recurringTasks';
 import { resolveLogicalDate } from '../../../utils/logicalDate';
@@ -23,6 +30,7 @@ type CalendarLeftRailProps = {
   allTasks?: Task[];
   taskOccurrences?: TaskOccurrenceRecord[];
   currentSemester?: Semester;
+  semesters?: Semester[];
   courseExceptions?: CourseException[];
   layers: Record<CalendarLayerKey, boolean>;
   quickSchedulingTaskId?: string | null;
@@ -59,6 +67,7 @@ const CalendarLeftRail: React.FC<CalendarLeftRailProps> = ({
   allTasks,
   taskOccurrences = [],
   currentSemester,
+  semesters,
   courseExceptions = [],
   layers,
   quickSchedulingTaskId,
@@ -109,29 +118,61 @@ const CalendarLeftRail: React.FC<CalendarLeftRailProps> = ({
     return [...base, ...recurring];
   }, [allTasks, rows, startOfWeek, taskOccurrences, weekTasks]);
 
-  const activeCourseSessions = useMemo(
-    () => resolveActiveCourseSessionsForWeek(courses, weekDays, weekNum, courseExceptions, activeSemester, undefined, startOfWeek),
-    [courses, weekDays, weekNum, courseExceptions, activeSemester, startOfWeek],
-  );
+  const activeCourseSessions = useMemo(() => {
+    const currentSessions = resolveActiveCourseSessionsForWeek(
+      courses,
+      weekDays,
+      weekNum,
+      courseExceptions,
+      activeSemester,
+      semesters,
+      startOfWeek,
+    );
+    const prevDateObj = weekDays[0]?.subtract(1, 'day');
+    if (!prevDateObj) {
+      return currentSessions;
+    }
+    const prevSemester = semesters
+      ? resolveSemesterForWeek(semesters, prevDateObj.format('YYYY-MM-DD'), startOfWeek)
+      : activeSemester;
+    const prevWeekNum = getSemesterWeek(prevDateObj, prevSemester, startOfWeek);
+    const prevOvernightSessions = resolveActiveCourseSessionsForWeek(
+      courses,
+      [prevDateObj],
+      prevWeekNum,
+      courseExceptions,
+      prevSemester,
+      semesters,
+      startOfWeek,
+    ).filter((session) => (
+      isOvernightTimeRange(session.startTime, session.endTime)
+      && parseTimeToMinutes(session.endTime) > 0
+    ));
+    return [...prevOvernightSessions, ...currentSessions];
+  }, [courses, weekDays, weekNum, courseExceptions, activeSemester, semesters, startOfWeek]);
 
   const miniCourseDates = useMemo(() => {
     const dates = new Set<string>();
     rows.forEach((row) => {
-      const rowWeekNum = activeSemester ? getSemesterWeek(row[0], activeSemester, startOfWeek) : 0;
+      const rowStartStr = row[0]?.format('YYYY-MM-DD');
+      const rowSemester = semesters && rowStartStr
+        ? resolveSemesterForWeek(semesters, rowStartStr, startOfWeek)
+        : activeSemester;
+      const rowWeekNum = rowSemester ? getSemesterWeek(row[0], rowSemester, startOfWeek) : 0;
       resolveActiveCourseSessionsForWeek(
         courses,
         row,
         rowWeekNum,
         courseExceptions,
-        activeSemester,
-        undefined,
+        rowSemester,
+        semesters,
         startOfWeek,
       ).forEach((session) => {
         dates.add(session.dateStr);
       });
     });
     return dates;
-  }, [activeSemester, courseExceptions, courses, rows, startOfWeek]);
+  }, [activeSemester, courseExceptions, courses, rows, semesters, startOfWeek]);
 
   const layerCounts = useMemo(() => {
     const counts: Record<CalendarLayerKey, number> = {

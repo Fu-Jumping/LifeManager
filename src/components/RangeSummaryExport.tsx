@@ -283,7 +283,7 @@ const RangeSummaryExport: React.FC<RangeSummaryExportProps> = ({
                       dataKey="value"
                       stroke="var(--lm-paper-accent)"
                       strokeWidth={2}
-                      dot={false}
+                      dot={dailyFocus.length <= 1 ? { r: 4, fill: 'var(--lm-paper-accent)', strokeWidth: 0 } : false}
                       activeDot={{ r: 6 }}
                       isAnimationActive={false}
                     />

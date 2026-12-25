@@ -420,6 +420,16 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
     [],
   );
 
+  const drainPendingMetaWrites = useCallback(async () => {
+    while (true) {
+      const currentQueue = metaQueueRef.current;
+      await currentQueue.catch(() => undefined);
+      if (currentQueue === metaQueueRef.current) {
+        break;
+      }
+    }
+  }, []);
+
   const persistNoteMeta = useCallback(
     async (
       nextTags: Record<string, string[]>,
@@ -1064,6 +1074,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
     lockPaths.forEach((p) => pendingPathOpsRef.current.add(p));
     const tracksMigration = affectsActiveFile(path);
     try {
+      await drainPendingMetaWrites();
       if (tracksMigration) {
         pendingPathMigrationRef.current = { from: path, to: nextPath };
       }
@@ -1095,6 +1106,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
     lockPaths.forEach((p) => pendingPathOpsRef.current.add(p));
     const tracksMigration = affectsActiveFile(source);
     try {
+      await drainPendingMetaWrites();
       if (tracksMigration) {
         pendingPathMigrationRef.current = { from: source, to: target };
       }
@@ -1174,6 +1186,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
         if (hasOverlappingPendingPath([path])) return;
         pendingPathOpsRef.current.add(path);
         try {
+          await drainPendingMetaWrites();
           const succeeded = await deleteNode(path);
           if (succeeded === false) return;
           migrateMetaForPathChange(path, null);
@@ -1456,12 +1469,38 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
     }
   };
 
-  const importMarkdownFiles = async (files: File[]) => {
-    const markdownFiles = files.filter((file) => file.name.toLowerCase().endsWith('.md'));
-    if (markdownFiles.length === 0) return;
+  const importMarkdownFiles = async (
+    files: File[],
+    options?: { hasDirectory?: boolean; directoryIndices?: Set<number> },
+  ) => {
+    const directoryIndices = options?.directoryIndices;
+    const markdownFiles = files.filter((file, index) => (
+      !(directoryIndices?.has(index)) && file.name.toLowerCase().endsWith('.md')
+    ));
+    const hasDirectory = Boolean(options?.hasDirectory);
+    const hasSkippedItems = hasDirectory || markdownFiles.length < files.length;
+
+    if (files.length === 0 && !hasDirectory) return;
+
+    if (markdownFiles.length === 0) {
+      messageApi.warning(
+        hasDirectory
+          ? '暂不支持导入文件夹，请拖入 .md 格式的笔记文件'
+          : '仅支持导入 .md 格式的 Markdown 笔记文件',
+      );
+      return;
+    }
+
+    if (hasSkippedItems) {
+      messageApi.warning(
+        hasDirectory
+          ? '已忽略文件夹与非 .md 文件，仅导入 .md 笔记'
+          : '已忽略非 .md 文件，仅导入 .md 笔记',
+      );
+    }
 
     if (!window.electronAPI?.getPathForFile) {
-      message.error('当前环境不支持导入');
+      messageApi.error('当前环境不支持导入');
       return;
     }
 
@@ -1472,15 +1511,15 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
           const sourcePath = window.electronAPI!.getPathForFile(file);
           const res = await notesAPI.importMarkdown(sourcePath, targetDir || undefined);
           if (!res.success || !res.importedPath) {
-            message.error(toAppUserFriendlyError(res.error, '导入失败'));
+            messageApi.error(toAppUserFriendlyError(res.error, '导入失败'));
             continue;
           }
 
           await loadTree();
           await openFile(res.importedPath);
-          message.success('导入成功');
+          messageApi.success('导入成功');
         } catch (error) {
-          message.error(toAppUserFriendlyError(error, '导入失败'));
+          messageApi.error(toAppUserFriendlyError(error, '导入失败'));
         }
       }
     };
@@ -1491,7 +1530,32 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
   const handleImportDrop: React.DragEventHandler<HTMLElement> = async (event) => {
     event.preventDefault();
     event.stopPropagation();
-    await importMarkdownFiles(Array.from(event.dataTransfer.files));
+    const isInternalDrag = Boolean(
+      internalTreeDragSourceRef.current
+      || event.dataTransfer?.types?.includes('application/x-lifemanager-note-path'),
+    );
+    const files = Array.from(event.dataTransfer?.files ?? []);
+    if (isInternalDrag && files.length === 0) {
+      return;
+    }
+
+    const items = Array.from(event.dataTransfer?.items ?? []);
+    const directoryIndices = new Set<number>();
+    let hasDirectory = false;
+    let fileItemIdx = 0;
+    for (const item of items) {
+      if (item.kind !== 'file') continue;
+      const entry = (
+        item as DataTransferItem & { webkitGetAsEntry?: () => { isDirectory?: boolean } | null }
+      ).webkitGetAsEntry?.();
+      if (entry?.isDirectory) {
+        hasDirectory = true;
+        directoryIndices.add(fileItemIdx);
+      }
+      fileItemIdx += 1;
+    }
+
+    await importMarkdownFiles(files, { hasDirectory, directoryIndices });
   };
 
   const handleImportDragOver: React.DragEventHandler<HTMLElement> = (event) => {
@@ -1618,6 +1682,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
     isRenamingTitleRef.current = true;
     lockPaths.forEach((p) => pendingPathOpsRef.current.add(p));
     try {
+      await drainPendingMetaWrites();
       pendingPathMigrationRef.current = { from: sourceFile, to: nextPath };
       const succeeded = await renameNode(sourceFile, nextPath);
       if (succeeded === false) {
@@ -2024,7 +2089,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
 
           <button type="button" className="notes-import-bar" id="notes-import-dropzone" onClick={handleImportClick} onDrop={handleImportDrop} onDragOver={handleImportDragOver}>
             <FigmaIcon name="file-up" size={13} className="i" />
-            <span>拖拽 .md 文件或目录到此处导入</span>
+            <span>拖拽 .md 文件到此处导入</span>
           </button>
 
           <div
@@ -2185,6 +2250,8 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
                   sessionKey={editorSessionKey}
                   markdown={draftContent}
                   fileName={activeFile}
+                  baseDir={getDirname(activeFile) || null}
+                  rootDir={rootPath || null}
                   relativePath={activeRelativePath}
                   onChange={(markdown) => {
                     updateDraft(activeFile, markdown);
@@ -2209,6 +2276,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
                     isRenamingTitleRef.current = true;
                     lockPaths.forEach((p) => pendingPathOpsRef.current.add(p));
                     try {
+                      await drainPendingMetaWrites();
                       pendingPathMigrationRef.current = { from: sourceFile, to: nextPath };
                       const succeeded = await renameNode(sourceFile, nextPath);
                       if (succeeded !== false) {

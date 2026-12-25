@@ -1179,4 +1179,33 @@ describe('SqliteStore', () => {
       store.close();
     }
   });
+
+  it('T03-10: SqliteStore.open 启用 PRAGMA foreign_keys = ON 并触发级联删除', () => {
+    const dbPath = makeTempDbPath();
+    const store = SqliteStore.open(dbPath);
+    try {
+      const db = store.getDatabase();
+      const fkEnabled = db.pragma('foreign_keys', { simple: true });
+      expect(fkEnabled).toBe(1);
+
+      const now = '2026-12-24T10:00:00.000Z';
+      db.prepare(`
+        INSERT INTO memory_items (
+          id, memory_type, domain, title, content, segmented_text, valid_from, created_at, last_confirmed_at
+        ) VALUES ('mem-fk-1', 'semantic', 'work', 'Title', 'Content', 'Title Content', ?, ?, ?)
+      `).run(now, now, now);
+      db.prepare(`
+        INSERT INTO memory_provenance (memory_id, source_type, source_id, source_date, source_excerpt, created_at)
+        VALUES ('mem-fk-1', 'journal', '2026-12-24', '2026-12-24', 'excerpt', ?)
+      `).run(now);
+
+      db.prepare('DELETE FROM memory_items WHERE id = ?').run('mem-fk-1');
+      const remaining = db
+        .prepare('SELECT COUNT(*) AS cnt FROM memory_provenance WHERE memory_id = ?')
+        .get('mem-fk-1') as { cnt: number };
+      expect(remaining.cnt).toBe(0);
+    } finally {
+      store.close();
+    }
+  });
 });

@@ -414,6 +414,14 @@ const TaskManagerScene: React.FC<TaskManagerSceneProps> = ({
                 {renderActiveView()}
               </div>
             </div>
+            {selectedTask ? (
+              <div
+                className="task-manager-inspector-backdrop"
+                data-testid="task-manager-inspector-backdrop"
+                aria-hidden="true"
+                onClick={() => onCloseInspector?.()}
+              />
+            ) : null}
             <TaskManagerInspectorPanel
               task={selectedTask}
               logicalDate={viewState.logicalDate}

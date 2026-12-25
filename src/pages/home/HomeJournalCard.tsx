@@ -34,6 +34,7 @@ const renderPreviewInline = (html: string): React.ReactNode => {
 type HomeJournalCardProps = {
   view: HomeJournalView;
   modalOpen: boolean;
+  readOnly?: boolean;
   onChange: (value: string) => void;
   onExpand: () => void;
   onExport: () => void;
@@ -44,6 +45,7 @@ type HomeJournalCardProps = {
 const HomeJournalCard: React.FC<HomeJournalCardProps> = ({
   view,
   modalOpen,
+  readOnly = false,
   onChange,
   onExpand,
   onExport,
@@ -190,6 +192,7 @@ const HomeJournalCard: React.FC<HomeJournalCardProps> = ({
               height="100%"
               preview="live"
               hideToolbar
+              readOnly={readOnly}
               focusToEndOnContainerClick
             />
           </Suspense>

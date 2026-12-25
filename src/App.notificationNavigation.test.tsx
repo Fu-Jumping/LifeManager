@@ -57,10 +57,6 @@ vi.mock('./components/UpdateNotification', () => ({
   default: () => null,
 }));
 
-vi.mock('./services/taskScheduler', () => ({
-  checkRecurringTasks: vi.fn().mockResolvedValue(undefined),
-}));
-
 vi.mock('./services/db', () => ({
   DB_UPDATED_EVENT: 'lifemanager:db-updated',
   updateDB: vi.fn(async (_key: string, value: unknown) => value),

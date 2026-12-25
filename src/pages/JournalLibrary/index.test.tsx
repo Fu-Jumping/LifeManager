@@ -1,8 +1,15 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useJournalLibrary } from './hooks/useJournalLibrary';
+import { DB_UPDATED_EVENT } from '../../services/dbEvents';
 import * as settingsSnapshot from '../../services/settingsSnapshot';
 import { DEFAULT_SETTINGS } from '../../shared/settings';
+import {
+  getDirtyRendererState,
+  getInflightRendererFlushCount,
+  resetExternalAgentLeaseStateForTests,
+  waitForInflightRendererFlushes,
+} from '../../services/externalAgentLeaseState';
 
 const readDirMock = vi.fn();
 const readFileMock = vi.fn();
@@ -30,6 +37,7 @@ vi.mock('../../services/journalLibrary', () => ({
 
 describe('useJournalLibrary NOTES-2 before-quit flush', () => {
   beforeEach(() => {
+    resetExternalAgentLeaseStateForTests();
     vi.useFakeTimers();
     localStorage.clear();
     readDirMock.mockReset();
@@ -58,6 +66,7 @@ describe('useJournalLibrary NOTES-2 before-quit flush', () => {
   });
 
   afterEach(() => {
+    resetExternalAgentLeaseStateForTests();
     vi.useRealTimers();
     vi.restoreAllMocks();
   });
@@ -263,5 +272,182 @@ describe('useJournalLibrary NOTES-2 before-quit flush', () => {
     });
     expect(result.current.lastMirrorConflict).toBeNull();
     expect(result.current.mirrorConflicts).toEqual([]);
+  });
+
+  it('T10-07: rejects stale/late DB_UPDATED_EVENT and getMeta broadcasts from reverting confirmed mood/starred edits', async () => {
+    vi.useRealTimers();
+    getMetaMock.mockResolvedValue({
+      success: true,
+      meta: {
+        '2026-03-18': { mood: '平静', starred: false, updatedAt: '2026-03-18T10:00:00.000Z' },
+      },
+    });
+    updateMetaMock.mockResolvedValueOnce({
+      success: true,
+      updatedAt: '2026-03-18T10:00:05.000Z',
+    });
+
+    const { result } = renderHook(() => useJournalLibrary());
+    await act(async () => {
+      await result.current.loadTree();
+    });
+    expect(result.current.metaByDate['2026-03-18']).toMatchObject({
+      mood: '平静',
+      starred: false,
+    });
+
+    await act(async () => {
+      const ok = await result.current.updateJournalMeta('2026-03-18', { mood: '开心', starred: true });
+      expect(ok).toBe(true);
+    });
+    expect(result.current.metaByDate['2026-03-18']).toMatchObject({
+      mood: '开心',
+      starred: true,
+      updatedAt: '2026-03-18T10:00:05.000Z',
+    });
+
+    // 1) Late DB_UPDATED_EVENT with older updatedAt (10:00:01 < 10:00:05) must NOT revert mood/starred
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent(DB_UPDATED_EVENT, {
+        detail: {
+          key: 'journals',
+          value: {
+            '2026-03-18': {
+              date: '2026-03-18',
+              lifeLog: '旧快照',
+              mood: '平静',
+              starred: false,
+              updatedAt: '2026-03-18T10:00:01.000Z',
+            },
+          },
+        },
+      }));
+    });
+    expect(result.current.metaByDate['2026-03-18']).toMatchObject({
+      mood: '开心',
+      starred: true,
+    });
+
+    // 2) Same-millisecond or unstamped DB_UPDATED_EVENT must NOT revert confirmed local edit
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent(DB_UPDATED_EVENT, {
+        detail: {
+          key: 'journals',
+          value: {
+            '2026-03-18': {
+              date: '2026-03-18',
+              lifeLog: '同毫秒旧快照',
+              mood: '低落',
+              starred: false,
+              updatedAt: '2026-03-18T10:00:05.000Z',
+            },
+          },
+        },
+      }));
+    });
+    expect(result.current.metaByDate['2026-03-18']).toMatchObject({
+      mood: '开心',
+      starred: true,
+    });
+
+    // 3) Late getMeta with older updatedAt must NOT revert confirmed local edit
+    getMetaMock.mockResolvedValueOnce({
+      success: true,
+      meta: {
+        '2026-03-18': { mood: '平静', starred: false, updatedAt: '2026-03-18T10:00:02.000Z' },
+      },
+    });
+    await act(async () => {
+      await result.current.loadTree();
+    });
+    expect(result.current.metaByDate['2026-03-18']).toMatchObject({
+      mood: '开心',
+      starred: true,
+    });
+
+    // 4) Strictly newer DB_UPDATED_EVENT (10:01:00 > 10:00:05) DOES apply and normalizes empty mood
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent(DB_UPDATED_EVENT, {
+        detail: {
+          key: 'journals',
+          value: {
+            '2026-03-18': {
+              date: '2026-03-18',
+              lifeLog: '新快照',
+              mood: '  ',
+              starred: false,
+              updatedAt: '2026-03-18T10:01:00.000Z',
+            },
+          },
+        },
+      }));
+    });
+    expect(result.current.metaByDate['2026-03-18']).toEqual({
+      mood: undefined,
+      starred: false,
+      updatedAt: '2026-03-18T10:01:00.000Z',
+    });
+  });
+
+  it('T10-10: keeps journal-library-editor dirty and tracks inflight unmount flush until writeFile succeeds', async () => {
+    vi.useRealTimers();
+    let resolveUnmountWrite!: (res: { success: boolean; updatedAt?: string }) => void;
+    writeFileMock.mockImplementationOnce(
+      () => new Promise((resolve) => {
+        resolveUnmountWrite = resolve;
+      }),
+    );
+
+    const registeredHandlers = new Set<() => Promise<void> | void>();
+    const prevElectronAPI = (window as { electronAPI?: unknown }).electronAPI;
+    (window as { electronAPI?: unknown }).electronAPI = {
+      onBeforeQuitFlush: vi.fn((cb: () => Promise<void> | void) => {
+        registeredHandlers.add(cb);
+        return () => {
+          registeredHandlers.delete(cb);
+        };
+      }),
+    };
+
+    try {
+      const { result, unmount } = renderHook(() => useJournalLibrary());
+      await act(async () => {
+        await result.current.openFile('C:\\Journals\\2026\\2026-03\\2026-03-18.md');
+      });
+
+      act(() => {
+        result.current.updateDraft('C:\\Journals\\2026\\2026-03\\2026-03-18.md', '离开前最后一刻写的日记');
+      });
+      expect(getDirtyRendererState().dirtySourceIds).toContain('journal-library-editor');
+
+      unmount();
+
+      expect(writeFileMock).toHaveBeenCalledWith(
+        'C:\\Journals\\2026\\2026-03\\2026-03-18.md',
+        '离开前最后一刻写的日记',
+      );
+      expect(getDirtyRendererState().dirtySourceIds).toContain('journal-library-editor');
+      expect(getInflightRendererFlushCount()).toBe(1);
+      expect(registeredHandlers.size).toBe(1);
+
+      let waitDone = false;
+      const waitPromise = waitForInflightRendererFlushes().then(() => {
+        waitDone = true;
+      });
+      await Promise.resolve();
+      expect(waitDone).toBe(false);
+
+      await act(async () => {
+        resolveUnmountWrite({ success: true, updatedAt: '2026-03-18T12:10:00.000Z' });
+        await waitPromise;
+      });
+
+      expect(waitDone).toBe(true);
+      expect(getDirtyRendererState().dirtySourceIds).not.toContain('journal-library-editor');
+      expect(getInflightRendererFlushCount()).toBe(0);
+      expect(registeredHandlers.size).toBe(0);
+    } finally {
+      (window as { electronAPI?: unknown }).electronAPI = prevElectronAPI;
+    }
   });
 });

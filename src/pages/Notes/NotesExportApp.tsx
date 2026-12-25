@@ -1,10 +1,17 @@
 import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getNotesAPI } from '../../services/notes';
 import { ensureLocalMediaAuthorized } from '../../services/mediaAuthorization';
-import { getBasename } from './utils/path';
+import { getBasename, getDirname } from './utils/path';
 import { toAppUserFriendlyError } from '../../shared/userFacingErrors';
 import { extractMarkdownImageSources } from '../../utils/markdownUtils';
-import { localMediaSourceToFilePath } from '../../utils/urlUtils';
+import {
+  decodeHtmlEntities,
+  sanitizeMarkdownHtml,
+} from '../../utils/htmlSanitize';
+import {
+  localMediaSourceToFilePath,
+  type LocalMediaResolveOptions,
+} from '../../utils/urlUtils';
 
 type ExportStatus = 'loading' | 'ready' | 'error';
 
@@ -32,23 +39,29 @@ const PAINTED_MEDIA_OR_BLOCK_SELECTOR = [
  * 轻量提取 Markdown 中可能引用本地图片的链接与 `<img src="...">` 路径，
  * 避免在缺少笔记路径时提前引入 MDXEditor 依赖。
  */
-const extractRawLocalImagePathsForPreauth = (markdown: string): string[] => {
+const extractRawLocalImagePathsForPreauth = (
+  markdown: string,
+  resolveOptions?: LocalMediaResolveOptions,
+): string[] => {
   if (!markdown) return [];
-  const candidates: string[] = [...extractMarkdownImageSources(markdown)];
+  const sanitizedMarkdown = sanitizeMarkdownHtml(markdown, resolveOptions);
+  const candidates: string[] = [...extractMarkdownImageSources(sanitizedMarkdown)];
 
   // HTML / JSX <img ... src="...">（MDXEditor 缩放图片序列化产物）
   const htmlImgRegex = /<img\b[^>]*\bsrc\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s"'=<>`]+))/gi;
-  let match: RegExpExecArray | null = htmlImgRegex.exec(markdown);
+  let match: RegExpExecArray | null = htmlImgRegex.exec(sanitizedMarkdown);
   while (match !== null) {
     const raw = (match[1] ?? match[2] ?? match[3] ?? '').trim();
     if (raw) candidates.push(raw);
-    match = htmlImgRegex.exec(markdown);
+    match = htmlImgRegex.exec(sanitizedMarkdown);
   }
 
   const seen = new Set<string>();
   const localPaths: string[] = [];
   for (const candidate of candidates) {
-    const filePath = localMediaSourceToFilePath(candidate);
+    const decodedCandidate = decodeHtmlEntities(candidate).trim();
+    if (!decodedCandidate) continue;
+    const filePath = localMediaSourceToFilePath(decodedCandidate, resolveOptions);
     if (!filePath || seen.has(filePath)) continue;
     seen.add(filePath);
     localPaths.push(filePath);
@@ -126,7 +139,11 @@ class ExportRenderErrorBoundary extends React.Component<
 }
 
 const NotesExportApp: React.FC = () => {
-  const filePath = useMemo(() => new URLSearchParams(window.location.search).get('filePath') || '', []);
+  const searchParams = useMemo(() => new URLSearchParams(window.location.search), []);
+  const filePath = useMemo(() => searchParams.get('filePath') || '', [searchParams]);
+  const queryRootDir = useMemo(() => searchParams.get('rootPath') || null, [searchParams]);
+  const baseDir = useMemo(() => (filePath ? getDirname(filePath) || null : null), [filePath]);
+  const [rootDir, setRootDir] = useState<string | null>(queryRootDir);
   const [status, setStatus] = useState<ExportStatus>('loading');
   const [markdown, setMarkdown] = useState('');
   const [error, setError] = useState('');
@@ -154,8 +171,18 @@ const NotesExportApp: React.FC = () => {
           return;
         }
 
-        // 在渲染前尽力完成导出窗口内本地图片（含 <img src="...">）路径授权，避免首屏请求返回 403。
-        const localPaths = extractRawLocalImagePathsForPreauth(res.content);
+        const resRootPath = (res as { rootPath?: unknown }).rootPath;
+        const resolvedRootDir =
+          typeof resRootPath === 'string' && resRootPath.trim()
+            ? resRootPath.trim()
+            : queryRootDir;
+        setRootDir(resolvedRootDir);
+
+        // 在渲染前尽力完成导出窗口内本地图片（含相对路径与 <img src="...">）路径授权，避免首屏请求返回 403。
+        const localPaths = extractRawLocalImagePathsForPreauth(res.content, {
+          baseDir,
+          rootDir: resolvedRootDir,
+        });
         if (localPaths.length > 0 && window.electronAPI?.authorizeMediaPaths) {
           let preauthTimer: ReturnType<typeof setTimeout> | null = null;
           try {
@@ -189,7 +216,7 @@ const NotesExportApp: React.FC = () => {
     return () => {
       disposed = true;
     };
-  }, [filePath]);
+  }, [baseDir, filePath, queryRootDir]);
 
   useEffect(() => {
     if (status !== 'ready') {
@@ -365,7 +392,12 @@ const NotesExportApp: React.FC = () => {
           <div ref={contentContainerRef} data-testid="notes-export-content-host">
             <ExportRenderErrorBoundary markdown={markdown} onFallbackRendered={handleRendererReady}>
               <Suspense fallback={exportRendererLoadingFallback}>
-                <NotesExportRenderer markdown={markdown} onRendered={handleRendererReady} />
+                <NotesExportRenderer
+                  markdown={markdown}
+                  baseDir={baseDir}
+                  rootDir={rootDir}
+                  onRendered={handleRendererReady}
+                />
               </Suspense>
             </ExportRenderErrorBoundary>
           </div>

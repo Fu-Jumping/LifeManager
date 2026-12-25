@@ -187,7 +187,7 @@ body.focus-floating-window-body #root {
   mix-blend-mode: overlay;
 }
 
-/* Ensure message and notification are above the custom TitleBar (z-index: 5000) */
+/* Ensure message and notification stay above page scrollbars (950), TitleBar (960), modals (1000), modal scrollbars (1005), and floating panels (1050+) */
 .ant-message, .ant-notification {
   z-index: 6000 !important;
 }

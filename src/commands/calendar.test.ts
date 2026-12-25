@@ -325,4 +325,68 @@ describe('calendar commands', () => {
     expect(state.courseExceptions[0]?.reason).toBeUndefined();
     expect(state.courseExceptions[0]?.note).toBeUndefined();
   });
+
+  it('T09-02: rejects overlapping active semester ranges, allows self-edit & deleted/adjacent ranges, and switches current semester', async () => {
+    const sem1: Semester = {
+      id: 'sem-1',
+      name: '2025 秋',
+      startDate: '2025-09-01',
+      totalWeeks: 16,
+      isCurrent: true,
+      createdAt: '2025-09-01T00:00:00.000Z',
+      updatedAt: '2025-09-01T00:00:00.000Z',
+      deletedAt: null,
+    };
+    const deletedSem: Semester = {
+      id: 'sem-deleted',
+      name: '已删旧学期',
+      startDate: '2025-10-01',
+      totalWeeks: 10,
+      isCurrent: false,
+      createdAt: '2025-09-01T00:00:00.000Z',
+      updatedAt: '2025-09-01T00:00:00.000Z',
+      deletedAt: '2025-09-05T00:00:00.000Z',
+    };
+    const { state, repo } = createInMemoryCalendarRepo({
+      courses: [],
+      courseExceptions: [],
+      semesters: [sem1, deletedSem],
+    });
+    const commands = createCalendarCommands({ calendarRepository: repo });
+
+    // 1. 重叠的新学期被拦截
+    await expect(
+      commands.saveSemesterConfig({
+        name: '冲突学期',
+        startDate: '2025-11-01',
+        totalWeeks: 12,
+      }, '2025-10-01T00:00:00.000Z'),
+    ).rejects.toThrow(/与「2025 秋」（2025-09-01 至 2025-12-21）重叠/);
+
+    // 2. 编辑自身不报错
+    const selfUpdated = await commands.saveSemesterConfig({
+      id: 'sem-1',
+      name: '2025 秋（更新）',
+      startDate: '2025-09-01',
+      totalWeeks: 16,
+    }, '2025-10-01T01:00:00.000Z');
+    expect(selfUpdated.semester.name).toBe('2025 秋（更新）');
+
+    // 3. 紧邻（2025-12-22 起）以及曾被软删学期的日期区间允许创建
+    const sem2 = await commands.saveSemesterConfig({
+      id: 'sem-2',
+      name: '2026 春',
+      startDate: '2025-12-22',
+      totalWeeks: 16,
+      isCurrent: false,
+    }, '2025-12-01T00:00:00.000Z');
+    expect(sem2.created).toBe(true);
+    expect(state.semesters.find((s) => s.id === 'sem-1')?.isCurrent).toBe(true);
+
+    // 4. setCurrentSemester 切换默认当前学期
+    const switched = await commands.setCurrentSemester('sem-2', '2026-01-01T00:00:00.000Z');
+    expect(switched.changed).toBe(true);
+    expect(state.semesters.find((s) => s.id === 'sem-2')?.isCurrent).toBe(true);
+    expect(state.semesters.find((s) => s.id === 'sem-1')?.isCurrent).toBe(false);
+  });
 });

@@ -964,38 +964,43 @@
   border-radius: 2px;
 }
 
-/* ===== 读数气泡（十四轮 17571-17599） ===== */
-.stat-shell .stat-tooltip {
+/* ===== 读数气泡（十四轮 17571-17599；Portal 到 document.body 后顶级生效） ===== */
+.stat-tooltip {
   position: fixed;
-  z-index: 40;
+  z-index: 955;
   pointer-events: none;
+  box-sizing: border-box;
   max-inline-size: 240px;
   padding: 7px 10px;
   border: 1px solid var(--lm-toast-border);
   border-radius: 7px;
   background: var(--lm-toast-bg);
   color: var(--lm-toast-text);
+  font-family: var(--lm-paper-font);
   font-size: 11.5px;
   line-height: 1.45;
   box-shadow: var(--lm-shadow-md);
   opacity: 0;
   transform: translate(-50%, calc(-100% - 10px));
   transition: opacity 120ms ease;
+  overflow-wrap: anywhere;
 }
-.stat-shell .stat-tooltip.is-visible {
+.stat-tooltip.is-visible {
   opacity: 1;
 }
-.stat-shell .stat-tooltip.is-bottom {
+.stat-tooltip.is-bottom {
   transform: translate(-50%, 10px);
 }
-.stat-shell .stat-tooltip strong {
+.stat-tooltip strong {
   display: block;
   font-size: 12px;
   font-weight: 600;
   margin-block-end: 2px;
+  overflow-wrap: anywhere;
 }
-.stat-shell .stat-tooltip span {
+.stat-tooltip span {
   font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
 
 /* ===== 空态卡内文（原型 emptyChartCard 内联样式落为类） ===== */
@@ -1144,6 +1149,65 @@
 .paper-modal.stat-export-modal .stat-export-modal__field .ant-select {
   min-block-size: 36px;
 }
+.paper-modal.stat-export-modal .stat-export-modal__meta {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-block-start: 12px;
+}
+.paper-modal.stat-export-modal .stat-export-modal__range {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 10px;
+  border-radius: 7px;
+  background: var(--lm-paper-surface-subtle);
+  border: 1px solid var(--lm-paper-line);
+  font-size: 12px;
+  color: var(--lm-paper-text-secondary);
+}
+.paper-modal.stat-export-modal .stat-export-modal__range strong {
+  color: var(--lm-paper-text);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.paper-modal.stat-export-modal .stat-export-modal__notice {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 10px;
+  border-radius: 7px;
+  background: var(--lm-paper-accent-soft);
+  border: 1px solid var(--lm-paper-accent-line);
+  color: var(--lm-paper-accent-strong);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.paper-modal.stat-export-modal .stat-export-modal__notice .lm-ds-icon,
+.paper-modal.stat-export-modal .stat-export-modal__warning .lm-ds-icon {
+  flex: none;
+}
+.paper-modal.stat-export-modal .stat-export-modal__warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 10px;
+  border-radius: 7px;
+  background: var(--lm-paper-warn-soft);
+  border: 1px solid color-mix(in oklab, var(--lm-paper-warn) 38%, transparent);
+  color: var(--lm-paper-warn-strong);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.paper-modal.stat-export-modal .stat-export-modal__warning-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.paper-modal.stat-export-modal .stat-export-modal__warning-text strong {
+  font-weight: 600;
+}
 .paper-modal.stat-export-modal .stat-export-modal__footer .lm-ds-btn--primary {
   display: inline-flex;
   align-items: center;
@@ -1226,7 +1290,7 @@
   .stat-shell .stat-stack span,
   .stat-shell .stat-heat-cell,
   .stat-shell .stat-heat-cell-long,
-  .stat-shell .stat-tooltip,
+  .stat-tooltip,
   .statistics-heatmap-scroll::before,
   .statistics-heatmap-scroll::after {
     transition: none;

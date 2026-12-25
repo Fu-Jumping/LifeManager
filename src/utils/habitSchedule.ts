@@ -5,6 +5,7 @@ import { isActiveHabit, isActiveHabitRecord } from './syncFilters';
 
 const MAX_STREAK_LOOKBACK_DAYS = 3650;
 const CALENDAR_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+const FALLBACK_CUSTOM_ANCHOR_YMD = '1970-01-01';
 
 function resolveTargetDay(
   targetDate: string | dayjs.Dayjs,
@@ -36,14 +37,21 @@ function resolveTargetDay(
   return parsed.startOf('day');
 }
 
-function resolveHabitCreatedDay(
-  createdAt: string | undefined,
+function resolveCustomAnchorDay(
+  habit: Habit,
   dayStartHour = 0,
-): { hasValue: boolean; day: dayjs.Dayjs | null } {
-  if (!createdAt || !createdAt.trim()) {
-    return { hasValue: false, day: null };
+): { valid: boolean; day: dayjs.Dayjs | null } {
+  if (habit.createdAt && habit.createdAt.trim()) {
+    const parsed = resolveTargetDay(habit.createdAt, dayStartHour);
+    return parsed ? { valid: true, day: parsed } : { valid: false, day: null };
   }
-  return { hasValue: true, day: resolveTargetDay(createdAt, dayStartHour) };
+  if (habit.updatedAt && habit.updatedAt.trim()) {
+    const parsed = resolveTargetDay(habit.updatedAt, dayStartHour);
+    if (parsed) {
+      return { valid: true, day: parsed };
+    }
+  }
+  return { valid: true, day: resolveTargetDay(FALLBACK_CUSTOM_ANCHOR_YMD, dayStartHour) };
 }
 
 export function isHabitDueOnDate(
@@ -102,15 +110,12 @@ export function isHabitDueOnDate(
     if (step < 1) {
       return false;
     }
-    const createdInfo = resolveHabitCreatedDay(habit.createdAt, dayStartHour);
-    if (!createdInfo.hasValue) {
-      return true;
-    }
-    if (!createdInfo.day) {
+    const anchorInfo = resolveCustomAnchorDay(habit, dayStartHour);
+    if (!anchorInfo.valid || !anchorInfo.day) {
       return false;
     }
     const diffDays = diffCalendarDaysUtc(
-      createdInfo.day.format('YYYY-MM-DD'),
+      anchorInfo.day.format('YYYY-MM-DD'),
       date.format('YYYY-MM-DD'),
     );
     return diffDays !== null && diffDays >= 0 && diffDays % step === 0;
@@ -134,11 +139,13 @@ export function calculateHabitStreak(
     return 0;
   }
 
-  const createdInfo = resolveHabitCreatedDay(habit.createdAt, dayStartHour);
-  if (habit.frequency.type === 'custom' && createdInfo.hasValue && !createdInfo.day) {
+  const anchorInfo = habit.frequency.type === 'custom'
+    ? resolveCustomAnchorDay(habit, dayStartHour)
+    : { valid: true, day: null as dayjs.Dayjs | null };
+  if (habit.frequency.type === 'custom' && (!anchorInfo.valid || !anchorInfo.day)) {
     return 0;
   }
-  if (habit.frequency.type === 'custom' && createdInfo.day && refDay.isBefore(createdInfo.day, 'day')) {
+  if (habit.frequency.type === 'custom' && anchorInfo.day && refDay.isBefore(anchorInfo.day, 'day')) {
     return 0;
   }
 
@@ -159,7 +166,7 @@ export function calculateHabitStreak(
   let streak = 0;
 
   for (let scanned = 0; scanned < MAX_STREAK_LOOKBACK_DAYS; scanned += 1) {
-    if (habit.frequency.type === 'custom' && createdInfo.day && current.isBefore(createdInfo.day, 'day')) {
+    if (habit.frequency.type === 'custom' && anchorInfo.day && current.isBefore(anchorInfo.day, 'day')) {
       break;
     }
     if (!isHabitDueOnDate(habit, current, dayStartHour)) {

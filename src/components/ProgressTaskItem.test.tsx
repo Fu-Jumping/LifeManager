@@ -1,5 +1,5 @@
 import { App } from 'antd';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import dayjs from 'dayjs';
@@ -412,5 +412,45 @@ describe('ProgressTaskItem', () => {
       expect(screen.getByText('次数或天数进度只能输入整数')).toBeInTheDocument();
     });
     expect(mockedApplyTaskProgress).not.toHaveBeenCalled();
+  });
+
+  it('T07-12: refreshes day-progress lock automatically across dayStartHour rollover via useLogicalToday', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date(2026, 4, 10, 3, 59, 59));
+    try {
+      const dayTask: any = {
+        id: 'pc-rollover',
+        title: 'Rollover Day Project',
+        status: 'todo',
+        isDailyPlan: false,
+        timeSpent: 0,
+        dateMode: 'progress',
+        startDate: '2026-05-09',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        progressConfig: { type: 'count', total: 21, unit: '天', currentCount: 1 },
+        projectMeta: { kind: 'continuous', status: 'in_progress' },
+      };
+
+      render(
+        <App>
+          <ProgressTaskItem task={dayTask} dayStartHour={4} onUpdate={vi.fn()} onStartFocus={vi.fn()} />
+        </App>,
+      );
+
+      const plusBtn = screen.getByRole('button', { name: '增加Rollover Day Project进度' });
+      expect(plusBtn).toBeDisabled();
+      expect(plusBtn).toHaveAttribute('title', '今日天数已记录');
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2000);
+      });
+
+      await waitFor(() => {
+        expect(screen.getByRole('button', { name: '增加Rollover Day Project进度' })).not.toBeDisabled();
+      });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

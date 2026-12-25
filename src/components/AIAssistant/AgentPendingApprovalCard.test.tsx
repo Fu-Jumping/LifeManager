@@ -651,4 +651,222 @@ describe('AgentPendingApprovalCard', () => {
       expect(summaryP.style.minWidth).toBe('0px');
     });
   });
+
+  describe('T14-08 cross-field validation, lower bounds, expanded date locks, and synchronous submittingRef lock', () => {
+    it('validates endDate >= startDate and endTime > startTime on same day while allowing overnight multi-day and sleep wakeTime', () => {
+      const onApprove = vi.fn();
+      const rangeRun = makePendingRun({
+        runId: 'run-cross-field',
+        pendingActions: [
+          {
+            toolCallId: 'tc-range-1',
+            toolName: 'task.update',
+            riskTier: 'tier_b',
+            label: '调整跨日与时段',
+            summary: '校验起止日期和起止时间',
+            args: {
+              startDate: '2026-12-20',
+              endDate: '2026-12-20',
+              startTime: '14:00',
+              endTime: '15:00',
+            },
+            expectedVersions: [],
+            idempotencyKey: 'idem-cross-1',
+          },
+        ],
+      });
+
+      render(
+        <AgentPendingApprovalCard
+          pendingRun={rangeRun}
+          presentation="full"
+          onApprove={onApprove}
+          onReject={vi.fn()}
+        />,
+      );
+
+      const group = screen.getByRole('group', { name: '调整跨日与时段' });
+      const approveBtn = screen.getByRole('button', { name: '确认执行' });
+
+      // 同日结束时间 <= 开始时间 -> 报错
+      fireEvent.change(within(group).getByLabelText('结束时间'), { target: { value: '14:00' } });
+      expect(screen.getByTestId('ai-agent-field-error-tc-range-1-endTime')).toHaveTextContent(
+        '结束时间必须晚于开始时间',
+      );
+      expect(approveBtn).toBeDisabled();
+
+      // 结束日期早于开始日期 -> 报错
+      fireEvent.change(within(group).getByLabelText('结束日期'), { target: { value: '2026-12-19' } });
+      expect(screen.getByTestId('ai-agent-field-error-tc-range-1-endDate')).toHaveTextContent(
+        '结束日期不能早于开始日期',
+      );
+      expect(approveBtn).toBeDisabled();
+
+      // 跨天（endDate > startDate）允许次日时间早于开始时间
+      fireEvent.change(within(group).getByLabelText('结束日期'), { target: { value: '2026-12-21' } });
+      expect(screen.queryByTestId('ai-agent-field-error-tc-range-1-endDate')).toBeNull();
+      expect(screen.queryByTestId('ai-agent-field-error-tc-range-1-endTime')).toBeNull();
+      expect(approveBtn).toBeEnabled();
+    });
+
+    it('enforces >= 1 lower bound on duration/amount while allowing 0 calories/cost', () => {
+      const boundRun = makePendingRun({
+        runId: 'run-bounds',
+        pendingActions: [
+          {
+            toolCallId: 'tc-bounds-1',
+            toolName: 'focusLog.create',
+            riskTier: 'tier_b',
+            label: '补记专注与饮食',
+            summary: '校验下限',
+            args: {
+              duration: 25,
+              amount: 300,
+              calories: 100,
+              cost: 10,
+            },
+            expectedVersions: [],
+            idempotencyKey: 'idem-bounds-1',
+          },
+        ],
+      });
+
+      render(
+        <AgentPendingApprovalCard
+          pendingRun={boundRun}
+          presentation="full"
+          onApprove={vi.fn()}
+          onReject={vi.fn()}
+        />,
+      );
+
+      const group = screen.getByRole('group', { name: '补记专注与饮食' });
+      const approveBtn = screen.getByRole('button', { name: '确认执行' });
+
+      fireEvent.change(within(group).getByLabelText('时长（分钟）'), { target: { value: '0' } });
+      expect(screen.getByTestId('ai-agent-field-error-tc-bounds-1-duration')).toHaveTextContent(
+        '不能小于 1',
+      );
+      expect(approveBtn).toBeDisabled();
+
+      fireEvent.change(within(group).getByLabelText('时长（分钟）'), { target: { value: '1' } });
+      fireEvent.change(within(group).getByLabelText('数量 / 毫升'), { target: { value: '0' } });
+      expect(screen.getByTestId('ai-agent-field-error-tc-bounds-1-amount')).toHaveTextContent(
+        '不能小于 1',
+      );
+      expect(approveBtn).toBeDisabled();
+
+      fireEvent.change(within(group).getByLabelText('数量 / 毫升'), { target: { value: '1' } });
+      fireEvent.change(within(group).getByLabelText('热量（千卡）'), { target: { value: '0' } });
+      fireEvent.change(within(group).getByLabelText('花费（元）'), { target: { value: '0' } });
+      expect(approveBtn).toBeEnabled();
+    });
+
+    it('locks date/targetDate for diet, sleep batch, habit record, focus replace, task occurrence, and course exception tools', () => {
+      const lockedRun = makePendingRun({
+        runId: 'run-locked-tools',
+        pendingActions: [
+          {
+            toolCallId: 'tc-diet',
+            toolName: 'diet.update',
+            riskTier: 'tier_b',
+            label: '修改饮食记录',
+            summary: '修改饮食日期锁定',
+            args: { date: '2026-12-20', calories: 400 },
+            expectedVersions: [],
+            idempotencyKey: 'idem-diet',
+          },
+          {
+            toolCallId: 'tc-sleep-batch',
+            toolName: 'sleep.batch_upsert',
+            riskTier: 'tier_b',
+            label: '批量睡眠写入',
+            summary: '批量睡眠日期锁定',
+            args: { date: '2026-12-20', duration: 420 },
+            expectedVersions: [],
+            idempotencyKey: 'idem-sleep-batch',
+          },
+          {
+            toolCallId: 'tc-course-exc',
+            toolName: 'course.setException',
+            riskTier: 'tier_b',
+            label: '调停课安排',
+            summary: '调停课日期锁定',
+            args: { targetDate: '2026-12-21', note: '调课' },
+            expectedVersions: [],
+            idempotencyKey: 'idem-course',
+          },
+        ],
+      });
+
+      render(
+        <AgentPendingApprovalCard
+          pendingRun={lockedRun}
+          presentation="full"
+          onApprove={vi.fn()}
+          onReject={vi.fn()}
+        />,
+      );
+
+      expect(within(screen.getByRole('group', { name: '修改饮食记录' })).getByLabelText('日期（不可更改）')).toBeDisabled();
+      expect(within(screen.getByRole('group', { name: '批量睡眠写入' })).getByLabelText('日期（不可更改）')).toBeDisabled();
+      expect(within(screen.getByRole('group', { name: '调停课安排' })).getByLabelText('目标日期（不可更改）')).toBeDisabled();
+    });
+
+    it('prevents synchronous double-invocation on Approve and Reject via submittingRef', async () => {
+      const syncApprove = vi.fn();
+      const syncReject = vi.fn();
+
+      const { unmount } = render(
+        <AgentPendingApprovalCard
+          pendingRun={makePendingRun({ runId: 'run-double-click-sync' })}
+          onApprove={syncApprove}
+          onReject={syncReject}
+        />,
+      );
+
+      const syncApproveBtn = screen.getByRole('button', { name: '确认执行' });
+      const syncRejectBtn = screen.getByRole('button', { name: '取消操作' });
+      // 同一帧内快速连点：在 React 重渲染前阻止重复提交或误触取消
+      syncApproveBtn.click();
+      syncApproveBtn.click();
+      syncRejectBtn.click();
+      expect(syncApprove).toHaveBeenCalledTimes(1);
+      expect(syncReject).not.toHaveBeenCalled();
+      unmount();
+
+      // 异步未完成前（即使父级尚未回传 busy=true）持续锁住审批/取消按钮
+      let resolvePending!: () => void;
+      const asyncApprove = vi.fn(
+        () => new Promise<void>((resolve) => {
+          resolvePending = resolve;
+        }),
+      );
+      const asyncReject = vi.fn();
+
+      render(
+        <AgentPendingApprovalCard
+          pendingRun={makePendingRun({ runId: 'run-double-click-async' })}
+          onApprove={asyncApprove}
+          onReject={asyncReject}
+        />,
+      );
+
+      const asyncApproveBtn = screen.getByRole('button', { name: '确认执行' });
+      const asyncRejectBtn = screen.getByRole('button', { name: '取消操作' });
+      fireEvent.click(asyncApproveBtn);
+      fireEvent.click(asyncApproveBtn);
+      fireEvent.click(asyncRejectBtn);
+
+      expect(asyncApprove).toHaveBeenCalledTimes(1);
+      expect(asyncReject).not.toHaveBeenCalled();
+
+      resolvePending();
+      await Promise.resolve();
+      await Promise.resolve();
+
+      fireEvent.click(asyncRejectBtn);
+      expect(asyncReject).toHaveBeenCalledTimes(1);
+    });
+  });
 });

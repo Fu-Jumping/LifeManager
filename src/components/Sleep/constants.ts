@@ -26,7 +26,7 @@ export const SLEEP_TAGS: SleepTagOption[] = [
   // Negative Factors
   { label: '咖啡因', value: 'caffeine', type: 'negative', iconName: 'sleep-factor-caffeine' },
   { label: '睡前屏幕', value: 'late_screen', type: 'negative', iconName: 'sleep-factor-late-screen' },
-  { label: '酒精', value: 'alcohol', type: 'negative', iconName: 'sleep-factor-alcohol' },
+  { label: '饮酒', value: 'alcohol', type: 'negative', iconName: 'sleep-factor-alcohol' },
   { label: '压力', value: 'stress', type: 'negative', iconName: 'sleep-factor-stress' },
   { label: '宵夜', value: 'late_snack', type: 'negative', iconName: 'sleep-factor-late-snack' },
   { label: '噪音', value: 'noise', type: 'negative', iconName: 'sleep-factor-noise' },

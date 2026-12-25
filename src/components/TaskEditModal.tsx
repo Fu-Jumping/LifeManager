@@ -421,18 +421,23 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
           effectiveDayStartHour,
           currentTask,
         );
-        await saveTask(nextTask, nowIso);
+        const isSwitchingProjectUnit = !isRecurringOccurrence && isProjectTask(currentTask);
+        const prevUnitType = isSwitchingProjectUnit ? getUnitTypeForTask(currentTask) : null;
+        const nextUnitType = isSwitchingProjectUnit && isProjectTask(nextTask)
+          ? getUnitTypeForTask(nextTask)
+          : null;
+        const shouldResetTimeSpent = prevUnitType === 'minute' && nextUnitType !== 'minute';
+        const taskToSave = shouldResetTimeSpent
+          ? { ...nextTask, timeSpent: 0 }
+          : nextTask;
+        await saveTask(taskToSave, nowIso);
 
-        if (!isRecurringOccurrence && isProjectTask(currentTask)) {
-          const prevUnitType = getUnitTypeForTask(currentTask);
-          const nextUnitType = isProjectTask(nextTask) ? getUnitTypeForTask(nextTask) : null;
-          if (prevUnitType !== nextUnitType) {
-            await softDeleteTaskProgressRecords(
-              currentTask.id,
-              nextUnitType ? { excludeUnitType: nextUnitType } : undefined,
-              nowIso,
-            );
-          }
+        if (isSwitchingProjectUnit && prevUnitType !== nextUnitType) {
+          await softDeleteTaskProgressRecords(
+            currentTask.id,
+            nextUnitType ? { excludeUnitType: nextUnitType } : undefined,
+            nowIso,
+          );
         }
       } else {
         const newTask = finalizeTaskForSave(

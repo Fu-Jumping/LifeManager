@@ -88,7 +88,6 @@ vi.mock('./components/UserOptionsModal', () => ({
     visible ? <div data-testid="mock-user-options-modal">{initialTab ?? 'profile'}</div> : null,
 }));
 vi.mock('./components/UpdateNotification', () => ({ default: () => null }));
-vi.mock('./services/taskScheduler', () => ({ checkRecurringTasks: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('./startup/startupPreload', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./startup/startupPreload')>()),
   scheduleStartupPreload: vi.fn(() => () => undefined),

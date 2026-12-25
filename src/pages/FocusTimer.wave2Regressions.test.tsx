@@ -268,4 +268,49 @@ describe('FocusTimer Wave 2 regressions (FOC-3 & FOC-15)', () => {
 
     expect(screen.getByTestId('focus-dock-timer')).toHaveTextContent('25m · 7 轮');
   });
+
+  it('T08-07: forwards pomodoro.enabled=false from settings to FocusCanvas and FocusTimerParamFields', async () => {
+    localStorage.setItem('focusTimerLastMode', 'pomodoro');
+
+    render(
+      <AntdApp>
+        <FocusTimer />
+      </AntdApp>,
+    );
+
+    await screen.findByTestId('focus-target-task');
+
+    act(() => {
+      window.dispatchEvent(new CustomEvent(DB_UPDATED_EVENT, {
+        detail: {
+          key: 'settings',
+          value: {
+            focus: {
+              defaultDuration: 25,
+              pomodoro: {
+                enabled: false,
+                rounds: 4,
+                shortBreakMinutes: 5,
+                longBreakMinutes: 15,
+                sets: 1,
+                autoStartNext: false,
+              },
+            },
+          },
+        },
+      }));
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('focus-task-pill')).toHaveTextContent('单轮倒计时');
+    });
+    expect(screen.getByTestId('focus-task-pill')).not.toHaveTextContent('第 1/4 轮');
+    expect(screen.getByTestId('focus-dock-timer')).toHaveTextContent('25m');
+    expect(screen.getByTestId('focus-dock-timer')).not.toHaveTextContent('4 轮');
+
+    fireEvent.click(screen.getByTestId('focus-dock-timer'));
+    const pop = await screen.findByTestId('focus-timer-pop');
+    expect(within(pop).queryByLabelText('增加一轮')).not.toBeInTheDocument();
+    expect(within(pop).queryByLabelText('增加一分钟休息')).not.toBeInTheDocument();
+  });
 });

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { DBData, Task } from '../types';
 import {
   buildTaskOccurrenceRecordId,
@@ -197,5 +197,71 @@ describe('recurringTaskRangeSummary', () => {
     expect(summary.tasks.map((task) => task.id)).toEqual(['spanning-range', 'inverted-range']);
     expect(summary.skipped).toBe(0);
     expect(summary.total).toBe(2);
+  });
+
+  it('T06-10: includes ongoing continuous projects without endDate and endDate-only tasks, and skips missing parents without fake objects', () => {
+    const snapshot = createSnapshot();
+    snapshot.tasks = [
+      createTask({
+        id: 'ongoing-project',
+        title: '持续型项目',
+        dateMode: 'progress',
+        startDate: '2026-04-01',
+        progressConfig: { type: 'count', total: 100, unit: '次', currentCount: 10 },
+        projectMeta: { kind: 'continuous', status: 'in_progress', manualStatus: null },
+      }),
+      createTask({
+        id: 'ended-continuous-project',
+        title: '已完结持续项目',
+        status: 'completed',
+        dateMode: 'progress',
+        startDate: '2026-04-01',
+        progressConfig: { type: 'count', total: 10, unit: '次', currentCount: 10 },
+        projectMeta: { kind: 'continuous', status: 'completed', manualStatus: null, completedAt: '2026-04-20' },
+      }),
+      createTask({
+        id: 'end-only-task',
+        title: '仅含截止日期任务',
+        endDate: '2026-05-08',
+      }),
+      createTask({
+        id: 'deleted-recurring',
+        title: '已删除重复规则',
+        dateMode: 'recurring',
+        startDate: '2026-05-01',
+        deletedAt: '2026-05-02T00:00:00.000Z',
+        recurringRule: { frequency: 'daily', interval: 1 },
+      }),
+    ];
+    snapshot.taskOccurrences = [
+      {
+        id: buildTaskOccurrenceRecordId('missing-parent', '2026-05-06'),
+        taskId: 'missing-parent',
+        occurrenceDate: '2026-05-06',
+        statusOverride: 'skipped',
+        createdAt: '2026-05-06T08:00:00.000Z',
+        updatedAt: '2026-05-06T08:00:00.000Z',
+      },
+      {
+        id: buildTaskOccurrenceRecordId('deleted-recurring', '2026-05-07'),
+        taskId: 'deleted-recurring',
+        occurrenceDate: '2026-05-07',
+        statusOverride: 'skipped',
+        createdAt: '2026-05-07T08:00:00.000Z',
+        updatedAt: '2026-05-07T08:00:00.000Z',
+      },
+    ];
+
+    const includeTaskSpy = vi.fn((task: Task) => Boolean(task.title));
+    const summary = buildTaskRangeSummary(
+      snapshot,
+      { startDate: '2026-05-04', endDate: '2026-05-10' },
+      { includeTask: includeTaskSpy },
+    );
+
+    expect(summary.tasks.map((task) => task.id)).toEqual(['ongoing-project', 'end-only-task']);
+    expect(summary.skipped).toBe(0);
+    expect(summary.total).toBe(2);
+    expect(includeTaskSpy.mock.calls.every(([task]) => task.title !== '')).toBe(true);
   });
 });

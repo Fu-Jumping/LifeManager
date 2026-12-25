@@ -18,9 +18,6 @@ const mockAppDependencies = (showSplashScreen = true) => {
   vi.doMock('./pages/ProjectCompanion', () => ({ default: () => <div>ProjectCompanion</div> }));
   vi.doMock('./components/UserOptionsModal', () => ({ default: () => null }));
   vi.doMock('./components/UpdateNotification', () => ({ default: () => null }));
-    vi.doMock('./services/taskScheduler', () => ({
-    checkRecurringTasks: vi.fn().mockResolvedValue(undefined),
-  }));
   vi.doMock('./services/db', () => ({
     DB_UPDATED_EVENT: 'lifemanager:db-updated',
     getDB: vi.fn().mockResolvedValue({

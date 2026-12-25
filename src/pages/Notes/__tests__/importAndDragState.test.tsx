@@ -1,5 +1,6 @@
 import '@testing-library/jest-dom';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { message } from 'antd';
 import { describe, expect, it, vi } from 'vitest';
 import NotesPage from '../index';
 
@@ -55,7 +56,7 @@ describe('导入区与拖拽状态', () => {
     const input = container.querySelector('input[type="file"]') as HTMLInputElement;
     const clickSpy = vi.spyOn(input, 'click');
 
-    fireEvent.click(screen.getByRole('button', { name: '拖拽 .md 文件或目录到此处导入' }));
+    fireEvent.click(screen.getByRole('button', { name: '拖拽 .md 文件到此处导入' }));
 
     expect(clickSpy).toHaveBeenCalled();
   });
@@ -69,7 +70,7 @@ describe('导入区与拖拽状态', () => {
     };
     try {
       render(<NotesPage />);
-      const dropBtn = screen.getByRole('button', { name: '拖拽 .md 文件或目录到此处导入' });
+      const dropBtn = screen.getByRole('button', { name: '拖拽 .md 文件到此处导入' });
       const file = new File(['# demo'], 'demo.md', { type: 'text/markdown' });
 
       fireEvent.drop(dropBtn, {
@@ -80,6 +81,59 @@ describe('导入区与拖拽状态', () => {
         expect(importMarkdownMock).toHaveBeenCalledTimes(1);
       });
     } finally {
+      window.electronAPI = originalElectronApi;
+    }
+  });
+
+  it('T10-09: 拖入文件夹或非 .md 文件时给出明确提示，不再静默忽略', async () => {
+    importMarkdownMock.mockClear();
+    const warningSpy = vi.spyOn(message, 'warning').mockImplementation(() => undefined as never);
+    const originalElectronApi = window.electronAPI;
+    window.electronAPI = {
+      ...(originalElectronApi as NonNullable<typeof originalElectronApi>),
+      getPathForFile: vi.fn((file: File) => `C:\\incoming\\${file.name}`),
+    };
+    try {
+      render(<NotesPage />);
+      const dropBtn = screen.getByRole('button', { name: '拖拽 .md 文件到此处导入' });
+
+      // 1) 拖入文件夹（通过 DataTransferItem.webkitGetAsEntry().isDirectory 标识）
+      const folderPlaceholder = new File([], 'notes-folder', { type: '' });
+      fireEvent.drop(dropBtn, {
+        dataTransfer: {
+          files: [folderPlaceholder],
+          items: [
+            {
+              kind: 'file',
+              webkitGetAsEntry: () => ({ isDirectory: true }),
+            },
+          ],
+        },
+      });
+      expect(warningSpy).toHaveBeenCalledWith('暂不支持导入文件夹，请拖入 .md 格式的笔记文件');
+      expect(importMarkdownMock).not.toHaveBeenCalled();
+
+      // 2) 拖入纯非 .md 文件
+      warningSpy.mockClear();
+      const txtFile = new File(['hello'], 'readme.txt', { type: 'text/plain' });
+      fireEvent.drop(dropBtn, {
+        dataTransfer: { files: [txtFile] },
+      });
+      expect(warningSpy).toHaveBeenCalledWith('仅支持导入 .md 格式的 Markdown 笔记文件');
+      expect(importMarkdownMock).not.toHaveBeenCalled();
+
+      // 3) 混合拖入 .md 与非 .md 文件时提示已忽略非 .md 文件并继续导入 .md
+      warningSpy.mockClear();
+      const mdFile = new File(['# ok'], 'ok.md', { type: 'text/markdown' });
+      fireEvent.drop(dropBtn, {
+        dataTransfer: { files: [mdFile, txtFile] },
+      });
+      expect(warningSpy).toHaveBeenCalledWith('已忽略非 .md 文件，仅导入 .md 笔记');
+      await waitFor(() => {
+        expect(importMarkdownMock).toHaveBeenCalledTimes(1);
+      });
+    } finally {
+      warningSpy.mockRestore();
       window.electronAPI = originalElectronApi;
     }
   });

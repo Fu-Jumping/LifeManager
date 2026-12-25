@@ -1085,6 +1085,35 @@ describe('FocusTimerParamFields 计时参数（原型 24209-24270）', () => {
     expect(within(dialog).getByRole('button', { name: '25m' })).toBeDisabled();
   });
 
+  it('T08-07: 关闭番茄钟循环时隐藏轮数与休息步进器，保留单轮时长选择', () => {
+    const onPomodoroMinutesChange = vi.fn();
+
+    render(
+      <div data-testid="focus-timer-pop">
+        <FocusTimerParamFields
+          state={createController({ mode: 'pomodoro' }).state}
+          pomodoroMinutes={25}
+          pomodoroRounds={4}
+          pomodoroBreakMinutes={5}
+          pomodoroEnabled={false}
+          setCustomMinutes={vi.fn()}
+          onPomodoroMinutesChange={onPomodoroMinutesChange}
+          onPomodoroRoundsChange={vi.fn()}
+          onPomodoroBreakChange={vi.fn()}
+        />
+      </div>,
+    );
+
+    const dialog = screen.getByTestId('focus-timer-pop');
+    expect(within(dialog).getByText('专注时长')).toBeInTheDocument();
+    expect(within(dialog).queryByLabelText('增加一轮')).not.toBeInTheDocument();
+    expect(within(dialog).queryByLabelText('减少一轮')).not.toBeInTheDocument();
+    expect(within(dialog).queryByLabelText('增加一分钟休息')).not.toBeInTheDocument();
+
+    fireEvent.click(within(dialog).getByRole('button', { name: '50m' }));
+    expect(onPomodoroMinutesChange).toHaveBeenCalledWith(50);
+  });
+
   it('FOC-6: displays completed status text instead of idle finish estimate on both canvas and fullscreen scenes', () => {
     const completedController = createController({
       mode: 'pomodoro',

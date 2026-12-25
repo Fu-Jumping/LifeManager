@@ -2,6 +2,7 @@ import {
   isSafeExternalLinkUrl,
   isSafeImageSrc,
   resolveLocalMediaDisplayUrl,
+  type LocalMediaResolveOptions,
 } from './urlUtils';
 
 const stripAsciiControlChars = (value: string, stripWhitespace = false): string => {
@@ -184,7 +185,10 @@ export const isSafeSanitizedHref = (rawHref?: string | null): boolean => {
   return isSafeExternalLinkUrl(normalized);
 };
 
-export const isSafeSanitizedMediaSrc = (rawSrc?: string | null): boolean => {
+export const isSafeSanitizedMediaSrc = (
+  rawSrc?: string | null,
+  mediaResolveOptions?: LocalMediaResolveOptions,
+): boolean => {
   const normalized = normalizeUrlForSafetyCheck(String(rawSrc ?? ''));
   if (!normalized) return false;
   const collapsed = stripAsciiControlChars(normalized, true);
@@ -194,7 +198,7 @@ export const isSafeSanitizedMediaSrc = (rawSrc?: string | null): boolean => {
   if (/^data:/i.test(collapsed)) {
     return isSafeImageSrc(collapsed);
   }
-  const resolved = resolveLocalMediaDisplayUrl(normalized);
+  const resolved = resolveLocalMediaDisplayUrl(normalized, mediaResolveOptions);
   return isSafeImageSrc(resolved);
 };
 
@@ -230,13 +234,16 @@ const isDangerousAttrName = (name: string): boolean => {
   return lower.startsWith('on') || DANGEROUS_ATTR_NAMES.has(lower);
 };
 
-const isSafeSrcsetValue = (rawValue: string): boolean => {
+const isSafeSrcsetValue = (
+  rawValue: string,
+  mediaResolveOptions?: LocalMediaResolveOptions,
+): boolean => {
   const candidates = rawValue
     .split(',')
     .map((entry) => entry.trim().split(/\s+/)[0] ?? '')
     .filter(Boolean);
   if (candidates.length === 0) return false;
-  return candidates.every((candidate) => isSafeSanitizedMediaSrc(candidate));
+  return candidates.every((candidate) => isSafeSanitizedMediaSrc(candidate, mediaResolveOptions));
 };
 
 interface ParsedTagAttribute {
@@ -478,6 +485,7 @@ const escapeAttributeValue = (value: string): string => (
 const sanitizeTagAttributes = (
   tagNameLower: string,
   attributes: ParsedTagAttribute[],
+  mediaResolveOptions?: LocalMediaResolveOptions,
 ): { changed: boolean; kept: ParsedTagAttribute[]; dropTag: boolean } => {
   let changed = false;
   const kept: ParsedTagAttribute[] = [];
@@ -517,7 +525,7 @@ const sanitizeTagAttributes = (
     if (attrLower === 'src' || attrLower === 'poster') {
       if (tagNameLower === 'img' && attrLower === 'src') {
         imgHadSrc = true;
-        if (!isSafeSanitizedMediaSrc(attrVal)) {
+        if (!isSafeSanitizedMediaSrc(attrVal, mediaResolveOptions)) {
           changed = true;
           continue;
         }
@@ -525,7 +533,7 @@ const sanitizeTagAttributes = (
         kept.push(attr);
         continue;
       }
-      if (!isSafeSanitizedMediaSrc(attrVal)) {
+      if (!isSafeSanitizedMediaSrc(attrVal, mediaResolveOptions)) {
         changed = true;
         continue;
       }
@@ -534,7 +542,7 @@ const sanitizeTagAttributes = (
     }
 
     if (attrLower === 'srcset') {
-      if (!isSafeSrcsetValue(attrVal)) {
+      if (!isSafeSrcsetValue(attrVal, mediaResolveOptions)) {
         changed = true;
         continue;
       }
@@ -707,7 +715,10 @@ const sanitizeMarkdownLinksAndAutolinks = (segment: string): string => {
   );
 };
 
-const sanitizeNonCodeMarkdownOnce = (segment: string): string => {
+const sanitizeNonCodeMarkdownOnce = (
+  segment: string,
+  mediaResolveOptions?: LocalMediaResolveOptions,
+): string => {
   const withSafeLinks = sanitizeMarkdownLinksAndAutolinks(segment);
   let out = '';
   let i = 0;
@@ -765,7 +776,7 @@ const sanitizeNonCodeMarkdownOnce = (segment: string): string => {
       continue;
     }
 
-    const { changed, kept, dropTag } = sanitizeTagAttributes(tagLower, parsed.attributes);
+    const { changed, kept, dropTag } = sanitizeTagAttributes(tagLower, parsed.attributes, mediaResolveOptions);
     if (dropTag) {
       i = parsed.endIndex;
       continue;
@@ -782,10 +793,13 @@ const sanitizeNonCodeMarkdownOnce = (segment: string): string => {
   return out;
 };
 
-const sanitizeNonCodeMarkdownSegment = (segment: string): string => {
+const sanitizeNonCodeMarkdownSegment = (
+  segment: string,
+  mediaResolveOptions?: LocalMediaResolveOptions,
+): string => {
   let current = segment;
   for (let pass = 0; pass < 5; pass += 1) {
-    const next = sanitizeNonCodeMarkdownOnce(current);
+    const next = sanitizeNonCodeMarkdownOnce(current, mediaResolveOptions);
     if (next === current) {
       return next;
     }
@@ -798,7 +812,10 @@ const sanitizeNonCodeMarkdownSegment = (segment: string): string => {
  * 清洗 Markdown 原文中的高危原始 HTML 标签、内联事件（`on*`）、`autofocus` 与危险 URI，
  * 同时完整保留围栏代码块（``` / ~~~）、行内代码（`...`）、普通文本尖括号及安全元素。
  */
-export const sanitizeMarkdownHtml = (markdown: string): string => {
+export const sanitizeMarkdownHtml = (
+  markdown: string,
+  mediaResolveOptions?: LocalMediaResolveOptions,
+): string => {
   if (!markdown) return markdown;
 
   const lines = markdown.split(/(\r?\n)/);
@@ -822,7 +839,7 @@ export const sanitizeMarkdownHtml = (markdown: string): string => {
         const closeIdx = plainBuffer.indexOf(delimiter, cursor + ticks);
         if (closeIdx >= 0) {
           if (nonCode) {
-            resultParts.push(sanitizeNonCodeMarkdownSegment(nonCode));
+            resultParts.push(sanitizeNonCodeMarkdownSegment(nonCode, mediaResolveOptions));
             nonCode = '';
           }
           resultParts.push(plainBuffer.slice(cursor, closeIdx + ticks));
@@ -834,7 +851,7 @@ export const sanitizeMarkdownHtml = (markdown: string): string => {
       cursor += 1;
     }
     if (nonCode) {
-      resultParts.push(sanitizeNonCodeMarkdownSegment(nonCode));
+      resultParts.push(sanitizeNonCodeMarkdownSegment(nonCode, mediaResolveOptions));
     }
     plainBuffer = '';
   };
@@ -882,6 +899,8 @@ export interface SanitizeDomOptions {
   preserveUiSelector?: string;
   /** 是否校验并规范化 img/a 等元素，默认为 true。 */
   normalizeMediaAndLinks?: boolean;
+  /** 解析相对路径本地图片所需的笔记目录与根目录边界。 */
+  mediaResolveOptions?: LocalMediaResolveOptions;
 }
 
 const ALL_DANGEROUS_DOM_TAGS = new Set<string>([
@@ -913,6 +932,7 @@ export const sanitizeHtmlDomTree = (
     isExportMode = false,
     preserveUiSelector = DEFAULT_PRESERVE_UI_SELECTOR,
     normalizeMediaAndLinks = true,
+    mediaResolveOptions,
   } = options;
 
   const elements = Array.from(root.querySelectorAll<HTMLElement>('*'));
@@ -990,7 +1010,7 @@ export const sanitizeHtmlDomTree = (
           img.setAttribute('data-lm-image-broken', 'true');
           continue;
         }
-        const resolvedSrc = resolveLocalMediaDisplayUrl(rawSrc);
+        const resolvedSrc = resolveLocalMediaDisplayUrl(rawSrc, mediaResolveOptions);
         if (!isSafeImageSrc(resolvedSrc)) {
           img.removeAttribute('src');
           img.removeAttribute('srcset');
@@ -1003,7 +1023,7 @@ export const sanitizeHtmlDomTree = (
         img.setAttribute('referrerpolicy', 'no-referrer');
         validImages.push(img);
       }
-      if (img.hasAttribute('srcset') && !isSafeSrcsetValue(img.getAttribute('srcset') || '')) {
+      if (img.hasAttribute('srcset') && !isSafeSrcsetValue(img.getAttribute('srcset') || '', mediaResolveOptions)) {
         img.removeAttribute('srcset');
       }
       continue;
@@ -1011,21 +1031,21 @@ export const sanitizeHtmlDomTree = (
 
     if (element.hasAttribute('src')) {
       const src = element.getAttribute('src') || '';
-      if (!isSafeSanitizedMediaSrc(src)) {
+      if (!isSafeSanitizedMediaSrc(src, mediaResolveOptions)) {
         element.removeAttribute('src');
       }
     }
 
     if (element.hasAttribute('poster')) {
       const poster = element.getAttribute('poster') || '';
-      if (!isSafeSanitizedMediaSrc(poster)) {
+      if (!isSafeSanitizedMediaSrc(poster, mediaResolveOptions)) {
         element.removeAttribute('poster');
       }
     }
 
     if (element.hasAttribute('srcset')) {
       const srcset = element.getAttribute('srcset') || '';
-      if (!isSafeSrcsetValue(srcset)) {
+      if (!isSafeSrcsetValue(srcset, mediaResolveOptions)) {
         element.removeAttribute('srcset');
       }
     }
@@ -1096,6 +1116,7 @@ interface LexicalEditorLike {
 const sanitizeMdxAttributes = (
   tagLower: string,
   attrs: MdxJsxAttributeLike[] | undefined,
+  mediaResolveOptions?: LocalMediaResolveOptions,
 ): { kept: MdxJsxAttributeLike[]; dropNode: boolean } => {
   if (!Array.isArray(attrs)) {
     return { kept: [], dropNode: false };
@@ -1131,20 +1152,20 @@ const sanitizeMdxAttributes = (
     if (attrLower === 'src' || attrLower === 'poster') {
       if (tagLower === 'img' && attrLower === 'src') {
         imgHadSrc = true;
-        if (strVal !== null && isSafeSanitizedMediaSrc(strVal)) {
+        if (strVal !== null && isSafeSanitizedMediaSrc(strVal, mediaResolveOptions)) {
           imgKeptSafeSrc = true;
           kept.push(attr);
         }
         continue;
       }
-      if (strVal !== null && isSafeSanitizedMediaSrc(strVal)) {
+      if (strVal !== null && isSafeSanitizedMediaSrc(strVal, mediaResolveOptions)) {
         kept.push(attr);
       }
       continue;
     }
 
     if (attrLower === 'srcset') {
-      if (strVal !== null && isSafeSrcsetValue(strVal)) {
+      if (strVal !== null && isSafeSrcsetValue(strVal, mediaResolveOptions)) {
         kept.push(attr);
       }
       continue;
@@ -1182,7 +1203,17 @@ const readOptionalModuleExport = <T = unknown>(mod: unknown, key: string): T | u
  * 在 MDAST 导入与 Lexical 节点变换两个阶段拦截高危 HTML 标签与 `on*` / 危险 URI 属性，
  * 防止 `GenericHTMLNode.createDOM()` 或 `MdastHtmlImageVisitor` 在挂载前创建危险节点。
  */
-export const createSafeMdxHtmlPlugin = (mdxModule: unknown): unknown | null => {
+export type MediaResolveOptionsInput =
+  | LocalMediaResolveOptions
+  | (() => LocalMediaResolveOptions | undefined);
+
+export const createSafeMdxHtmlPlugin = (
+  mdxModule: unknown,
+  mediaResolveOptions?: MediaResolveOptionsInput,
+): unknown | null => {
+  const getResolveOptions = () => (
+    typeof mediaResolveOptions === 'function' ? mediaResolveOptions() : mediaResolveOptions
+  );
   const realmPluginFn = readOptionalModuleExport<MdxPluginContextLike['realmPlugin']>(mdxModule, 'realmPlugin');
   const addImportVisitorCell = readOptionalModuleExport(mdxModule, 'addImportVisitor$');
   const rootEditorCell = readOptionalModuleExport(mdxModule, 'rootEditor$');
@@ -1212,10 +1243,11 @@ export const createSafeMdxHtmlPlugin = (mdxModule: unknown): unknown | null => {
           mdastNode: MdxNodeLike;
           actions: { nextVisitor: () => void };
         }) {
+          const resolveOptions = getResolveOptions();
           if (mdastNode.type === 'html') {
             const rawHtml = String(mdastNode.value ?? '').trim();
             if (!rawHtml) return;
-            const sanitized = sanitizeMarkdownHtml(rawHtml).trim();
+            const sanitized = sanitizeMarkdownHtml(rawHtml, resolveOptions).trim();
             if (!sanitized) {
               return;
             }
@@ -1229,7 +1261,7 @@ export const createSafeMdxHtmlPlugin = (mdxModule: unknown): unknown | null => {
             return;
           }
 
-          const { kept, dropNode } = sanitizeMdxAttributes(tagLower, mdastNode.attributes);
+          const { kept, dropNode } = sanitizeMdxAttributes(tagLower, mdastNode.attributes, resolveOptions);
           if (dropNode) {
             return;
           }
@@ -1247,13 +1279,14 @@ export const createSafeMdxHtmlPlugin = (mdxModule: unknown): unknown | null => {
 
           if (GenericHTMLNodeClass) {
             editor.registerNodeTransform(GenericHTMLNodeClass, (node) => {
+              const resolveOptions = getResolveOptions();
               const tagLower = String(node.getTag?.() ?? '').toLowerCase();
               if (ALL_DANGEROUS_DOM_TAGS.has(tagLower)) {
                 node.remove?.();
                 return;
               }
               const currentAttrs = node.getAttributes?.() ?? [];
-              const { kept, dropNode } = sanitizeMdxAttributes(tagLower, currentAttrs);
+              const { kept, dropNode } = sanitizeMdxAttributes(tagLower, currentAttrs, resolveOptions);
               if (dropNode) {
                 node.remove?.();
                 return;

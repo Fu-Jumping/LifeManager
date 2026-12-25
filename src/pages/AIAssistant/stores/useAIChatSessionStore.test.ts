@@ -475,4 +475,53 @@ describe('useAIChatSessionStore (Stage 3 Store 1)', () => {
       expect(result.current.activeSession?.id).toBe('sess-deferred');
     });
   });
+
+  it('does not silently fall back to gpt-4.1-mini when model is empty or switched across providers (T14-09)', async () => {
+    const openAiSession = makeSession({
+      id: 'sess-openai',
+      runtimeSettings: {
+        mode: 'standard',
+        model: 'gpt-4.1-mini',
+        modelSource: 'global',
+        providerPreset: 'openai',
+      },
+    });
+    vi.spyOn(aiChatRepository, 'readActiveSessions').mockResolvedValue([openAiSession]);
+    vi.spyOn(aiChatRepository, 'readMessages').mockResolvedValue([
+      makeMessage('user', 'complete', 'u1', 'sess-openai'),
+      makeMessage('assistant', 'complete', 'a1', 'sess-openai'),
+    ]);
+    vi.spyOn(aiChatRepository, 'readExecutions').mockResolvedValue([]);
+    vi.spyOn(aiChatRepository, 'readAllExecutions').mockResolvedValue([]);
+
+    const { hook } = setupStoreHarness({
+      settingsLoaded: true,
+      normalizedModel: '',
+      providerPreset: 'deepseek',
+    });
+
+    await waitFor(() => {
+      expect(hook.result.current.activeSession?.id).toBe('sess-openai');
+    });
+    expect(hook.result.current.activeChatModel).toBe('');
+
+    // 模型名被清空时同样不回退到 gpt-4.1-mini
+    hook.rerender({
+      settingsLoaded: true,
+      normalizedModel: 'deepseek-chat',
+      providerPreset: 'deepseek',
+    });
+    await waitFor(() => {
+      expect(hook.result.current.activeChatModel).toBe('deepseek-chat');
+    });
+
+    hook.rerender({
+      settingsLoaded: true,
+      normalizedModel: '',
+      providerPreset: 'deepseek',
+    });
+    await waitFor(() => {
+      expect(hook.result.current.activeChatModel).toBe('');
+    });
+  });
 });

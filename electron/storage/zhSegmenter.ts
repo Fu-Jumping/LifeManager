@@ -18,8 +18,11 @@ const HANZI_RUN_REGEX = /[\u3400-\u4dbf\u4e00-\u9fff]+/g;
 const FTS5_RESERVED_SYMBOLS_REGEX = /["*:()\-^]/g;
 const FTS5_BOOLEAN_OPERATOR_REGEX = /^(AND|OR|NOT|NEAR)$/;
 
-const MAX_QUERY_TERMS = 24;
+const MAX_QUERY_TERMS = 64;
+const MAX_FALLBACK_TERMS = 24;
 const MAX_RAW_QUERY_LENGTH = 2048;
+const MAX_SINGLE_NON_HANZI_TOKEN_LENGTH = 128;
+const MAX_BIGRAMS_PER_HANZI_RUN = 16;
 
 const isHanziRun = (text: string): boolean => {
   if (text.length === 0) return false;
@@ -167,12 +170,99 @@ export const extractFallbackSearchTerms = (rawQuery: string): string[] => {
     }
   }
 
-  return terms.slice(0, MAX_QUERY_TERMS);
+  return terms.slice(0, MAX_FALLBACK_TERMS);
+};
+
+const buildHanziRunClause = (run: string): { clause: string; isCompoundOr: boolean } | null => {
+  if (run.length === 0) return null;
+  if (run.length === 1) {
+    return { clause: quoteFtsToken(run), isCompoundOr: false };
+  }
+  if (run.length === 2) {
+    const segs = collectWordLikeSegments(run);
+    if (segs.length === 1 && segs[0] === run) {
+      return { clause: quoteFtsToken(run), isCompoundOr: false };
+    }
+    const combo = `(${quoteFtsToken(run[0]!)} AND ${quoteFtsToken(run[1]!)})`;
+    return { clause: `${quoteFtsToken(run)} OR ${combo}`, isCompoundOr: true };
+  }
+
+  const parts: string[] = [];
+  const seen = new Set<string>();
+  for (const seg of collectWordLikeSegments(run)) {
+    if (seg.length >= 2) {
+      addUnique(parts, seen, quoteFtsToken(seg));
+    }
+  }
+  let bigramCount = 0;
+  for (let index = 0; index <= run.length - 2; index += 1) {
+    if (bigramCount >= MAX_BIGRAMS_PER_HANZI_RUN) break;
+    const token = quoteFtsToken(run.slice(index, index + 2));
+    if (!seen.has(token)) {
+      seen.add(token);
+      parts.push(token);
+      bigramCount += 1;
+    }
+  }
+
+  if (parts.length === 0) return null;
+  return {
+    clause: parts.join(' OR '),
+    isCompoundOr: parts.length > 1,
+  };
+};
+
+const buildChunkClause = (chunk: string): { clause: string; isCompoundOr: boolean } | null => {
+  if (!chunk || FTS5_BOOLEAN_OPERATOR_REGEX.test(chunk)) {
+    return null;
+  }
+
+  const hanziMatches = [...chunk.matchAll(HANZI_RUN_REGEX)];
+  if (hanziMatches.length === 1 && hanziMatches[0]![0] === chunk) {
+    return buildHanziRunClause(chunk);
+  }
+
+  const subClauses: Array<{ clause: string; isCompoundOr: boolean }> = [];
+  const seenSubClauses = new Set<string>();
+  const pushSubClause = (item: { clause: string; isCompoundOr: boolean } | null): void => {
+    if (!item || seenSubClauses.has(item.clause)) return;
+    seenSubClauses.add(item.clause);
+    subClauses.push(item);
+  };
+
+  for (const part of wordSegmenter.segment(chunk)) {
+    if (!part.isWordLike) continue;
+    const rawSeg = part.segment.trim();
+    if (rawSeg.length === 0 || FTS5_BOOLEAN_OPERATOR_REGEX.test(rawSeg)) continue;
+    if (isHanziRun(rawSeg)) continue;
+
+    const cleaned = rawSeg.replace(FTS5_RESERVED_SYMBOLS_REGEX, '').toLowerCase();
+    if (cleaned.length === 0 || cleaned.length > MAX_SINGLE_NON_HANZI_TOKEN_LENGTH) continue;
+    pushSubClause({ clause: quoteFtsToken(cleaned), isCompoundOr: false });
+  }
+
+  for (const match of hanziMatches) {
+    pushSubClause(buildHanziRunClause(match[0]));
+  }
+
+  if (subClauses.length === 0) {
+    return null;
+  }
+  if (subClauses.length === 1) {
+    return subClauses[0]!;
+  }
+  return {
+    clause: subClauses
+      .map((item) => (item.isCompoundOr ? `(${item.clause})` : item.clause))
+      .join(' AND '),
+    isCompoundOr: false,
+  };
 };
 
 /**
  * 将用户输入安全转换为 SQLite FTS5 `MATCH` 表达式；
- * 空查询、纯标点或纯 FTS5 运算符返回 `null`。
+ * 对空格分隔的多个核心词组使用组间 `AND` 约束（连续汉字词组内部保留滑窗 `OR` 召回），
+ * 并保留充足词元预算避免核心查询词被低阈值静默截断；空查询、纯标点或纯 FTS5 运算符返回 `null`。
  */
 export const buildFtsMatchQuery = (rawQuery: string): string | null => {
   if (typeof rawQuery !== 'string') return null;
@@ -180,73 +270,37 @@ export const buildFtsMatchQuery = (rawQuery: string): string | null => {
   const sanitized = stripReservedFromRaw(rawQuery);
   if (sanitized.trim().length === 0) return null;
 
-  const clauses: string[] = [];
-  const seenClauses = new Set<string>();
-  let totalTokenBudget = 0;
+  const groupClauses: Array<{ clause: string; isCompoundOr: boolean }> = [];
+  const seenGroups = new Set<string>();
 
-  const pushClause = (clause: string, tokenCost = 1): void => {
-    if (totalTokenBudget >= MAX_QUERY_TERMS) return;
-    if (seenClauses.has(clause)) return;
-    seenClauses.add(clause);
-    clauses.push(clause);
-    totalTokenBudget += tokenCost;
-  };
-
-  for (const part of wordSegmenter.segment(sanitized)) {
-    if (!part.isWordLike) continue;
-    const rawSeg = part.segment.trim();
-    if (rawSeg.length === 0 || FTS5_BOOLEAN_OPERATOR_REGEX.test(rawSeg)) continue;
-
-    // 汉字部分由连续汉字块统一按完整词+二元组构造，避免 2+ 字词被拆碎成孤立单字误召回。
-    if (isHanziRun(rawSeg)) {
-      if (rawSeg.length >= 3) {
-        const cleaned = rawSeg.replace(FTS5_RESERVED_SYMBOLS_REGEX, '');
-        if (cleaned.length > 0) {
-          pushClause(quoteFtsToken(cleaned));
-        }
-      }
-      continue;
-    }
-
-    const cleaned = rawSeg.replace(FTS5_RESERVED_SYMBOLS_REGEX, '').toLowerCase();
-    if (cleaned.length > 0) {
-      pushClause(quoteFtsToken(cleaned));
-    }
+  for (const chunk of sanitized.split(/\s+/)) {
+    if (groupClauses.length >= MAX_QUERY_TERMS) break;
+    const parsed = buildChunkClause(chunk);
+    if (!parsed || seenGroups.has(parsed.clause)) continue;
+    seenGroups.add(parsed.clause);
+    groupClauses.push(parsed);
   }
 
-  for (const match of sanitized.matchAll(HANZI_RUN_REGEX)) {
-    const run = match[0];
-    if (run.length === 1) {
-      pushClause(quoteFtsToken(run));
-      continue;
-    }
-
-    if (run.length === 2) {
-      const segs = collectWordLikeSegments(run);
-      if (segs.length === 1 && segs[0] === run) {
-        pushClause(quoteFtsToken(run));
-      } else {
-        // 如「高数」被 Intl.Segmenter 拆为 ['高', '数']：优先匹配整词「高数」，并允许同句「高 AND 数」组合。
-        const combo = `(${quoteFtsToken(run[0]!)} AND ${quoteFtsToken(run[1]!)})`;
-        pushClause(`${quoteFtsToken(run)} OR ${combo}`, 2);
-      }
-      continue;
-    }
-
-    // 连续 ≥3 字汉字片段：保留 Intl.Segmenter 产生的多字词 + 全部 2 字滑窗词元（排除单字碎片噪音）。
-    for (const seg of collectWordLikeSegments(run)) {
-      if (seg.length >= 2) {
-        pushClause(quoteFtsToken(seg));
-      }
-    }
-    for (let index = 0; index <= run.length - 2; index += 1) {
-      pushClause(quoteFtsToken(run.slice(index, index + 2)));
-    }
+  if (groupClauses.length === 0) {
+    // 若全部输入均为超长无空格纯非汉字词（含有效 word-like 片段），截断首词保底；纯标点则返回 null。
+    const fallbackWord = sanitized
+      .split(/\s+/)
+      .find(
+        (chunk) =>
+          chunk.length > 0
+          && !FTS5_BOOLEAN_OPERATOR_REGEX.test(chunk)
+          && collectWordLikeSegments(chunk).length > 0,
+      );
+    if (!fallbackWord) return null;
+    const truncated = fallbackWord.slice(0, MAX_SINGLE_NON_HANZI_TOKEN_LENGTH).toLowerCase();
+    return truncated.length > 0 ? quoteFtsToken(truncated) : null;
   }
 
-  if (clauses.length === 0) {
-    return null;
+  if (groupClauses.length === 1) {
+    return groupClauses[0]!.clause;
   }
 
-  return clauses.join(' OR ');
+  return groupClauses
+    .map((item) => (item.isCompoundOr ? `(${item.clause})` : item.clause))
+    .join(' AND ');
 };

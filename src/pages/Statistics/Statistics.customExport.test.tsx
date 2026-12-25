@@ -697,4 +697,48 @@ describe('Statistics custom export', () => {
       vi.useRealTimers();
     }
   });
+
+  it('T12-09: wires dateRange, startOfWeek, and dayStartHour into StatExportModal so mid-week restrictions disable confirm and Monday surfaces last-week notice', async () => {
+    const RealDate = Date;
+    vi.useFakeTimers({ toFake: ['Date'] });
+
+    try {
+      // Mid-week Wednesday 2026-04-15 -> week export modal shows restriction warning & disables confirm
+      vi.setSystemTime(new RealDate(2026, 3, 15, 10, 0, 0));
+      const view1 = render(
+        <App>
+          <Statistics />
+        </App>,
+      );
+
+      await waitFor(() => {
+        expect(screen.getByTestId('statistics-figma-scene')).toBeInTheDocument();
+      });
+
+      fireEvent.click(screen.getByTestId('statistics-export-button'));
+      const warning = await screen.findByTestId('stat-export-warning');
+      expect(warning).toHaveTextContent('当前周仅可在本周最后一天导出');
+      expect(screen.getByTestId('stat-export-confirm')).toBeDisabled();
+      view1.unmount();
+
+      // Monday 2026-04-13 -> week export modal surfaces previous week range & notice
+      vi.setSystemTime(new RealDate(2026, 3, 13, 10, 0, 0));
+      render(
+        <App>
+          <Statistics />
+        </App>,
+      );
+
+      await waitFor(() => {
+        expect(screen.getByTestId('statistics-figma-scene')).toBeInTheDocument();
+      });
+
+      fireEvent.click(screen.getByTestId('statistics-export-button'));
+      expect(await screen.findByTestId('stat-export-range')).toHaveTextContent('2026.04.06 - 2026.04.12');
+      expect(screen.getByTestId('stat-export-notice')).toHaveTextContent('当前为本周第一天，将导出上周完整周期数据');
+      expect(screen.getByTestId('stat-export-confirm')).not.toBeDisabled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

@@ -34,6 +34,7 @@ import type { DietFavorite, DietFeeling, DietRecord, FoodSource, MealType } from
 import { isActiveSyncEntity } from '../../../utils/syncFilters';
 import { ICON_MAP } from '../../../utils/icons';
 import { isLogicalToday } from '../../../utils/logicalDate';
+import { resolveDietFavoriteIcons } from '../../../shared/expandedSyncNormalization';
 import { isEphemeralBlobUrl } from '../../../utils/urlUtils';
 import {
   compressMealImageFileToJpegDataUrl,
@@ -165,6 +166,7 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
   const editingRecordIdRef = useRef<string | null>(editingRecord?.id ?? null);
   editingRecordIdRef.current = editingRecord?.id ?? null;
   const hasUserChangedTimeRef = useRef(false);
+  const hasAutoMealTimeRef = useRef(false);
   const hasUserChangedTypeRef = useRef(false);
   const hasPrefilledSlotRef = useRef(false);
   const wasEditingRef = useRef(false);
@@ -214,6 +216,7 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
       skipNextFavoriteHydrateIdRef.current = null;
       if (editingRecord) {
         hasUserChangedTimeRef.current = false;
+        hasAutoMealTimeRef.current = false;
         hasUserChangedTypeRef.current = false;
         hasPrefilledSlotRef.current = false;
       }
@@ -229,7 +232,7 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
         feeling: favorite.feeling,
         cost: undefined,
       });
-      setSelectedIcons(favorite.icons ?? []);
+      setSelectedIcons(resolveDietFavoriteIcons(favorite));
       setImagePath(undefined);
       setIconPickerExpanded(false);
       inputRef.current?.focus();
@@ -260,7 +263,7 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
         const contentChanged =
           matched.name !== current.name
           || matched.feeling !== current.feeling
-          || JSON.stringify(matched.icons ?? []) !== JSON.stringify(current.icons ?? [])
+          || JSON.stringify(resolveDietFavoriteIcons(matched)) !== JSON.stringify(resolveDietFavoriteIcons(current))
           || JSON.stringify(matched.tags ?? []) !== JSON.stringify(current.tags ?? []);
         return contentChanged ? matched : current;
       });
@@ -296,6 +299,7 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
 
   const applyCreateDefaults = () => {
     hasUserChangedTimeRef.current = false;
+    hasAutoMealTimeRef.current = false;
     hasUserChangedTypeRef.current = false;
     hasPrefilledSlotRef.current = false;
     setTimePickerOpen(false);
@@ -320,6 +324,7 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
     if (editingRecord) {
       wasEditingRef.current = true;
       hasUserChangedTimeRef.current = true;
+      hasAutoMealTimeRef.current = false;
       hasUserChangedTypeRef.current = true;
       hasPrefilledSlotRef.current = false;
       skipNextFavoriteHydrateIdRef.current = null;
@@ -346,6 +351,7 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
       if (wasEditingRef.current) {
         wasEditingRef.current = false;
         hasUserChangedTimeRef.current = false;
+        hasAutoMealTimeRef.current = false;
         hasUserChangedTypeRef.current = false;
         hasPrefilledSlotRef.current = false;
       }
@@ -353,7 +359,7 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
         skipNextFavoriteHydrateIdRef.current = null;
         return;
       }
-      const keepTime = hasPrefilledSlotRef.current || hasUserChangedTimeRef.current;
+      const keepTime = hasPrefilledSlotRef.current || hasUserChangedTimeRef.current || hasAutoMealTimeRef.current;
       const keepType = hasPrefilledSlotRef.current || hasUserChangedTypeRef.current;
       const currentTime = form.getFieldValue('time');
       const currentType = form.getFieldValue('type');
@@ -372,7 +378,7 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
         feeling: effectiveActiveFavorite.feeling,
         cost: undefined,
       });
-      setSelectedIcons(effectiveActiveFavorite.icons ?? []);
+      setSelectedIcons(resolveDietFavoriteIcons(effectiveActiveFavorite));
       setImagePath(undefined);
       inputRef.current?.focus();
       return;
@@ -519,13 +525,13 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
 
   const handleMealTypeChange = (mealType: MealType) => {
     hasUserChangedTypeRef.current = true;
-    if (editingRecord) {
+    if (editingRecord || hasUserChangedTimeRef.current || hasPrefilledSlotRef.current) {
       return;
     }
     const defaultTime = DEFAULT_MEAL_TIMES[mealType];
     if (defaultTime) {
       form.setFieldValue('time', dayjs(defaultTime, 'HH:mm'));
-      hasUserChangedTimeRef.current = true;
+      hasAutoMealTimeRef.current = true;
     }
   };
 
@@ -550,7 +556,12 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
 
     const now = dayjs();
     const isToday = isLogicalToday(date, favoritesApi.dayStartHour, now);
-    const useLiveClock = !editingRecord && isToday && !hasPrefilledSlotRef.current && !hasUserChangedTimeRef.current;
+    const useLiveClock =
+      !editingRecord
+      && isToday
+      && !hasPrefilledSlotRef.current
+      && !hasUserChangedTimeRef.current
+      && !hasAutoMealTimeRef.current;
     const useLiveType = !editingRecord && isToday && !hasPrefilledSlotRef.current && !hasUserChangedTypeRef.current;
     const timeText = useLiveClock
       ? now.format('HH:mm')
@@ -673,7 +684,7 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
             && current.updatedAt === result.record.updatedAt
             && current.name === result.record.name
             && current.feeling === result.record.feeling
-            && JSON.stringify(current.icons ?? []) === JSON.stringify(result.record.icons ?? [])
+            && JSON.stringify(resolveDietFavoriteIcons(current)) === JSON.stringify(resolveDietFavoriteIcons(result.record))
             && JSON.stringify(current.tags ?? []) === JSON.stringify(result.record.tags ?? [])
           ) {
             return current;
@@ -803,6 +814,7 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
                   onOpenChange={setTimePickerOpen}
                   onChange={() => {
                     hasUserChangedTimeRef.current = true;
+                    hasAutoMealTimeRef.current = false;
                     setTimeEdited(true);
                   }}
                 />

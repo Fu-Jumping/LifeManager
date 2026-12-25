@@ -431,4 +431,42 @@ describe('ProjectQuickEditModal（原型 #new-project-dialog）', () => {
     expect(saved.progressConfig).toMatchObject({ type: 'time', unit: '小时', total: 1.5 });
     expect(onSaved).toHaveBeenCalledWith(0.5, saved.id);
   });
+
+  it('T07-10: resets timeSpent to 0 when switching from duration to count so switching back to duration does not resurrect stale timeSpent', async () => {
+    const durationTask: Task = {
+      ...projectTask,
+      id: 'proj-duration-reset',
+      timeSpent: 120,
+      progressConfig: { type: 'time', total: 300, unit: '分钟' },
+    };
+    findTaskById.mockResolvedValueOnce(durationTask);
+    renderModal(durationTask);
+
+    const kindInput = screen.getByLabelText('推进方式');
+    fireEvent.mouseDown(kindInput);
+    const countOption = await waitFor(() => {
+      const found = Array.from(document.querySelectorAll('.ant-select-item-option')).find(
+        (node) => node.textContent?.trim() === '计数推进',
+      );
+      expect(found).toBeTruthy();
+      return found as HTMLElement;
+    });
+    fireEvent.click(countOption);
+
+    await waitFor(() => {
+      expect((screen.getByLabelText('目标总量') as HTMLInputElement).value).toBe('10');
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+    await waitFor(() => expect(saveTask).toHaveBeenCalledTimes(1));
+
+    const saved = saveTask.mock.calls[0][0] as Task;
+    expect(saved.timeSpent).toBe(0);
+    expect(saved.progressConfig).toMatchObject({ type: 'count', unit: '套', total: 10, currentCount: 0 });
+    expect(softDeleteTaskProgressRecords).toHaveBeenCalledWith(
+      'proj-duration-reset',
+      { excludeUnitType: 'count' },
+      expect.any(String),
+    );
+  });
 });

@@ -1131,4 +1131,52 @@ describe('TaskEditModal project mode', () => {
     expect(saved.recurringRule).toBeUndefined();
     expect((window as any).__test_db__.taskOccurrences[0].deletedAt).toBeTruthy();
   });
+
+  it('T07-10: resets timeSpent to 0 when switching a duration project away from minute mode in TaskEditModal', async () => {
+    const durationProject = {
+      id: 'proj-duration-to-day',
+      title: '时长切天数项目',
+      status: 'todo' as const,
+      isDailyPlan: false,
+      timeSpent: 120,
+      dateMode: 'progress' as const,
+      startDate: '2026-05-01',
+      progressConfig: { type: 'time' as const, total: 300, unit: '分钟' },
+      projectMeta: { kind: 'continuous' as const, status: 'in_progress' as const, manualStatus: null },
+      createdAt: '2026-05-01T08:00:00.000Z',
+      updatedAt: '2026-05-01T08:00:00.000Z',
+    };
+    (window as any).__test_db__.tasks = [durationProject];
+    (window as any).__test_db__.progressRecords = [
+      {
+        id: 'old-min-rec',
+        taskId: 'proj-duration-to-day',
+        date: '2026-05-02',
+        unitType: 'minute',
+        delta: 120,
+        createdAt: '2026-05-02T08:00:00.000Z',
+      },
+    ];
+    const onSuccess = vi.fn();
+
+    render(
+      <TaskEditModal
+        visible
+        onCancel={vi.fn()}
+        onSuccess={onSuccess}
+        task={durationProject}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'mock-set-day-project' }));
+    fireEvent.click(screen.getByRole('button', { name: '保存任务' }));
+
+    await waitFor(() => {
+      expect(onSuccess).toHaveBeenCalledTimes(1);
+    });
+
+    const saved = (window as any).__test_db__.tasks[0];
+    expect(saved.timeSpent).toBe(0);
+    expect((window as any).__test_db__.progressRecords[0].deletedAt).toBeTruthy();
+  });
 });

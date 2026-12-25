@@ -43,9 +43,12 @@ const getTargetLabel = (selection: ReturnType<typeof useFocusSessionBridge>['sna
 };
 
 const getPrimaryButtonMeta = (
-  status: ReturnType<typeof useFocusSessionBridge>['snapshot']['status'],
+  snapshot: Pick<
+    ReturnType<typeof useFocusSessionBridge>['snapshot'],
+    'status' | 'cycle' | 'elapsedMs' | 'timeSeconds' | 'initialTimeSeconds'
+  >,
 ) => {
-  if (status === 'running') {
+  if (snapshot.status === 'running') {
     return {
       title: '暂停计时',
       icon: <FigmaIcon name="pause" aria-hidden={true} size={16} />,
@@ -53,9 +56,16 @@ const getPrimaryButtonMeta = (
     };
   }
 
-  if (status === 'paused') {
+  if (snapshot.status === 'paused') {
+    const phase = snapshot.cycle?.phase;
+    const isBreakPhase = phase === 'shortBreak' || phase === 'longBreak';
+    const isWaitingToStartBreak = isBreakPhase
+      && snapshot.elapsedMs <= 0
+      && snapshot.timeSeconds >= snapshot.initialTimeSeconds;
     return {
-      title: '继续专注',
+      title: isBreakPhase
+        ? (isWaitingToStartBreak ? '开始休息' : '继续休息')
+        : '继续专注',
       icon: <FigmaIcon name="play" aria-hidden={true} size={16} />,
       disabled: false,
     };
@@ -273,7 +283,7 @@ const FocusFloatingWindowApp: React.FC = () => {
   const { ref: targetRef, isOverflowing } = useOverflowMarquee(targetLabel, showTargetName);
   const progress = clampProgress(snapshot.progressPercent);
   const strokeOffset = RING_CIRCUMFERENCE * (1 - progress / 100);
-  const primary = getPrimaryButtonMeta(snapshot.status);
+  const primary = getPrimaryButtonMeta(snapshot);
   const timeDisplay = React.useMemo(
     () => buildFocusTimeDisplay(snapshot, displaySettings, currentTime),
     [snapshot, displaySettings, currentTime],

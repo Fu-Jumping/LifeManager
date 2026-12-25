@@ -4,7 +4,11 @@
 
 .aiwb-dock {
   box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
   width: 100%;
+  max-height: 100%;
+  min-height: 0;
   border: 0;
   border-radius: var(--awb-radius-panel);
   background: var(--awb-composer-bg);
@@ -78,6 +82,7 @@
 
 .aiwb-dock__head {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   column-gap: 8px;
   width: 100%;
@@ -111,13 +116,28 @@
 
 .aiwb-dock__list {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
   row-gap: 14px;
   width: 100%;
+  min-height: 0;
   margin-top: 12px;
-  max-height: min(42vh, 320px);
+  max-height: min(36vh, 280px);
   overflow-y: auto;
   overscroll-behavior: contain;
+}
+
+@media (max-height: 680px) {
+  .aiwb-dock {
+    padding: 10px 14px 12px;
+    margin-bottom: 8px;
+  }
+
+  .aiwb-dock__list {
+    row-gap: 10px;
+    margin-top: 8px;
+    max-height: min(28vh, 200px);
+  }
 }
 
 .aiwb-dock__question {

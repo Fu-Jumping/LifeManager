@@ -826,4 +826,50 @@ describe('ProjectCompanionProgressView', () => {
       '第三条同毫秒',
     ]);
   });
+
+  it('T07-13: dismisses open custom advance popover when active switches to false', async () => {
+    const speaking = task('speaking', '切换页签浮层关闭', 4);
+    const { rerender } = render(
+      <AntdApp>
+        <ProjectCompanionProgressView
+          tasks={[speaking]}
+          progressRecords={[]}
+          active
+          onTaskRefresh={vi.fn()}
+          onView={vi.fn()}
+          onCreateProject={vi.fn()}
+          onEditProject={vi.fn()}
+        />
+      </AntdApp>,
+    );
+
+    fireEvent.click(screen.getByTestId('project-companion-custom-advance-trigger-speaking'));
+    expect(await screen.findByTestId('project-companion-custom-advance-popover-speaking')).toBeInTheDocument();
+
+    rerender(
+      <AntdApp>
+        <ProjectCompanionProgressView
+          tasks={[speaking]}
+          progressRecords={[]}
+          active={false}
+          onTaskRefresh={vi.fn()}
+          onView={vi.fn()}
+          onCreateProject={vi.fn()}
+          onEditProject={vi.fn()}
+        />
+      </AntdApp>,
+    );
+
+    await waitFor(() => {
+      const triggerBtn = screen.getByTestId('project-companion-custom-advance-trigger-speaking');
+      expect(triggerBtn).not.toHaveClass('ant-popover-open');
+      const popoverEl = screen.queryByTestId('project-companion-custom-advance-popover-speaking');
+      const popoverRoot = popoverEl?.closest('.ant-popover');
+      expect(
+        !popoverEl
+        || popoverRoot?.classList.contains('ant-popover-hidden')
+        || popoverRoot?.classList.contains('ant-zoom-big-leave'),
+      ).toBe(true);
+    });
+  });
 });

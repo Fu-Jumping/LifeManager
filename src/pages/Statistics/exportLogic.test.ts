@@ -264,4 +264,33 @@ describe('statistics export logic', () => {
     });
     expect(jun28PreDawn.warningMessage).toBe('当前月仅可在月末最后 3 天或次月 1 日导出');
   });
+
+  it('T12-09: provides noticeMessage on Monday/1st period shifts and restrictionHint on blocked weekdays', () => {
+    const mondayShift = resolveStatisticsExportTarget({
+      rangeType: 'week',
+      dateRange: resolveWeekBounds(dayjs('2026-04-13'), 1),
+      now: dayjs('2026-04-13T09:00:00'),
+      startOfWeek: 1,
+    });
+    expect(mondayShift.warningMessage).toBeUndefined();
+    expect(mondayShift.noticeMessage).toBe('当前为本周第一天，将导出上周完整周期数据');
+
+    const firstDayShift = resolveStatisticsExportTarget({
+      rangeType: 'month',
+      dateRange: { start: dayjs('2026-05-01'), end: dayjs('2026-05-31') },
+      now: dayjs('2026-05-01T09:00:00'),
+      startOfWeek: 1,
+    });
+    expect(firstDayShift.warningMessage).toBeUndefined();
+    expect(firstDayShift.noticeMessage).toBe('当前为本月 1 日，将导出上月完整周期数据');
+
+    const midWeekBlocked = resolveStatisticsExportTarget({
+      rangeType: 'week',
+      dateRange: resolveWeekBounds(dayjs('2026-04-13'), 1),
+      now: dayjs('2026-04-15T09:00:00'),
+      startOfWeek: 1,
+    });
+    expect(midWeekBlocked.warningMessage).toBe('当前周仅可在本周最后一天导出');
+    expect(midWeekBlocked.restrictionHint).toContain('自定义区间');
+  });
 });

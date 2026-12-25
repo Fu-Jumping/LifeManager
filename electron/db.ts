@@ -349,6 +349,9 @@ const applyTaskMigrations = (
   return { tasks: nextTasks, changed };
 };
 
+const filterPlainObjects = <T>(value: unknown): T[] =>
+  Array.isArray(value) ? (value.filter(isPlainObject) as unknown as T[]) : [];
+
 const normalizeSnapshot = (
   rawSnapshot: Partial<DBData>,
   requireCoreArrays: boolean,
@@ -366,7 +369,7 @@ const normalizeSnapshot = (
   const settings = mergeSettings(snapshot.settings);
   const hasTasksArray = Array.isArray(snapshot.tasks);
   const migratedTasks = applyTaskMigrations(
-    hasTasksArray ? (snapshot.tasks!.filter(isPlainObject) as unknown as Task[]) : [],
+    filterPlainObjects<Task>(snapshot.tasks),
     settings.schedule?.dayStartHour,
   );
   const rawDietCaloriesById = new Map<string, number>();
@@ -395,8 +398,8 @@ const normalizeSnapshot = (
       })
     : expandedCollections.dietRecords;
 
-  let progressRecords = Array.isArray(snapshot.progressRecords) ? snapshot.progressRecords : [];
-  let taskOccurrences = Array.isArray(snapshot.taskOccurrences) ? snapshot.taskOccurrences : [];
+  let progressRecords = filterPlainObjects<NonNullable<DBData['progressRecords']>[number]>(snapshot.progressRecords);
+  let taskOccurrences = filterPlainObjects<NonNullable<DBData['taskOccurrences']>[number]>(snapshot.taskOccurrences);
   let courses = expandedCollections.courses;
 
   if (
@@ -427,18 +430,18 @@ const normalizeSnapshot = (
     dietRecords: normalizedDietRecords,
     courses,
     tasks: migratedTasks.tasks as DBData['tasks'],
-    habits: Array.isArray(snapshot.habits)
-      ? snapshot.habits.filter(isPlainObject).map((habit) => normalizeHabit(habit as unknown as Habit, metadataFallbackIso))
-      : [],
-    habitRecords: Array.isArray(snapshot.habitRecords)
-      ? snapshot.habitRecords.filter(isPlainObject).map((record) => normalizeHabitRecord(record as unknown as HabitRecord, metadataFallbackIso))
-      : [],
-    focusLogs: Array.isArray(snapshot.focusLogs)
-      ? snapshot.focusLogs.filter(isPlainObject).map((log) => normalizeFocusLog(log as unknown as FocusLog, metadataFallbackIso))
-      : [],
+    habits: filterPlainObjects<Habit>(snapshot.habits).map((habit) =>
+      normalizeHabit(habit, metadataFallbackIso),
+    ),
+    habitRecords: filterPlainObjects<HabitRecord>(snapshot.habitRecords).map((record) =>
+      normalizeHabitRecord(record, metadataFallbackIso),
+    ),
+    focusLogs: filterPlainObjects<FocusLog>(snapshot.focusLogs).map((log) =>
+      normalizeFocusLog(log, metadataFallbackIso),
+    ),
     progressRecords,
     taskOccurrences,
-    countdowns: Array.isArray(snapshot.countdowns) ? snapshot.countdowns : [],
+    countdowns: filterPlainObjects<DBData['countdowns'][number]>(snapshot.countdowns),
     journals: isJournalMap(snapshot.journals)
       ? Object.fromEntries(
           Object.entries(snapshot.journals)
@@ -446,15 +449,15 @@ const normalizeSnapshot = (
             .map(([date, journal]) => [date, normalizeJournal(date, journal as unknown as DailyJournal, metadataFallbackIso)]),
         )
       : {},
-    dailyStats: Array.isArray(snapshot.dailyStats) ? snapshot.dailyStats : [],
-    aiMemoryCards: Array.isArray(snapshot.aiMemoryCards) ? snapshot.aiMemoryCards : [],
-    aiChatSessions: Array.isArray(snapshot.aiChatSessions) ? snapshot.aiChatSessions : [],
-    aiChatMessages: Array.isArray(snapshot.aiChatMessages) ? snapshot.aiChatMessages : [],
-    aiActionProposals: Array.isArray(snapshot.aiActionProposals) ? snapshot.aiActionProposals : [],
-    aiActionExecutions: Array.isArray(snapshot.aiActionExecutions) ? snapshot.aiActionExecutions : [],
-    aiAssistantProfiles: Array.isArray(snapshot.aiAssistantProfiles) ? snapshot.aiAssistantProfiles : [],
-    aiExternalToolConfigs: Array.isArray(snapshot.aiExternalToolConfigs) ? snapshot.aiExternalToolConfigs : [],
-    reflectionLetters: Array.isArray(snapshot.reflectionLetters) ? snapshot.reflectionLetters : [],
+    dailyStats: filterPlainObjects<NonNullable<DBData['dailyStats']>[number]>(snapshot.dailyStats),
+    aiMemoryCards: filterPlainObjects<NonNullable<DBData['aiMemoryCards']>[number]>(snapshot.aiMemoryCards),
+    aiChatSessions: filterPlainObjects<NonNullable<DBData['aiChatSessions']>[number]>(snapshot.aiChatSessions),
+    aiChatMessages: filterPlainObjects<NonNullable<DBData['aiChatMessages']>[number]>(snapshot.aiChatMessages),
+    aiActionProposals: filterPlainObjects<NonNullable<DBData['aiActionProposals']>[number]>(snapshot.aiActionProposals),
+    aiActionExecutions: filterPlainObjects<NonNullable<DBData['aiActionExecutions']>[number]>(snapshot.aiActionExecutions),
+    aiAssistantProfiles: filterPlainObjects<NonNullable<DBData['aiAssistantProfiles']>[number]>(snapshot.aiAssistantProfiles),
+    aiExternalToolConfigs: filterPlainObjects<NonNullable<DBData['aiExternalToolConfigs']>[number]>(snapshot.aiExternalToolConfigs),
+    reflectionLetters: filterPlainObjects<NonNullable<DBData['reflectionLetters']>[number]>(snapshot.reflectionLetters),
     settings,
   };
 
@@ -464,7 +467,7 @@ const normalizeSnapshot = (
 };
 
 export const normalizeStoredDBSnapshot = (snapshot: Partial<DBData>): DBData =>
-  normalizeSnapshot(snapshot, false);
+  normalizeSnapshot(snapshot, false, { deduplicateAllEntityIds: true });
 
 export const normalizeImportedDBSnapshot = (snapshot: Partial<DBData>): DBData =>
   normalizeSnapshot(snapshot, true, { deduplicateAllEntityIds: true });

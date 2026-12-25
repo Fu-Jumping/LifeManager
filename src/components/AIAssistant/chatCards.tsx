@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { AIAssistantParsePayload } from '../../types/ai';
 import type { ReflectionLetter } from '../../types';
+import { DSTag, type DSTagColor } from '../design-system';
 import type { AIClarificationAnswerInput } from './useAIChatController';
 import type {
   AIActionExecution,
@@ -313,6 +314,13 @@ export const ExecutionCard = ({ execution, undoBusy = false, onUndo }: Execution
   );
 };
 
+const REFLECTION_ACTION_STATUS_META: Record<string, { label: string; color: DSTagColor }> = {
+  suggested: { label: '待确认', color: 'yellow' },
+  confirmed: { label: '已写入任务', color: 'green' },
+  rewritten: { label: '已改写写入', color: 'blue' },
+  rejected: { label: '本周先不做', color: 'grey' },
+};
+
 export interface ReflectionLetterSummaryCardProps {
   letter: ReflectionLetter;
   onInspect: (letterId: string) => void;
@@ -325,6 +333,15 @@ export const ReflectionLetterSummaryCard = ({
   const hasClueLevel = letter.observations.some(
     (observation) => observation.dataStatus !== 'sufficient',
   );
+  const suggestedAction = letter.suggestedAction;
+  const actionStatus = suggestedAction?.status;
+  const actionStatusMeta = actionStatus
+    ? (REFLECTION_ACTION_STATUS_META[actionStatus] ?? { label: actionStatus, color: 'grey' as DSTagColor })
+    : null;
+  const displayActionTitle =
+    actionStatus === 'rewritten' && suggestedAction?.rewrittenTitle
+      ? suggestedAction.rewrittenTitle
+      : suggestedAction?.title;
 
   return (
     <section
@@ -345,12 +362,30 @@ export const ReflectionLetterSummaryCard = ({
             ) : null}
           </p>
         </div>
+        {actionStatusMeta ? (
+          <DSTag
+            color={actionStatusMeta.color}
+            size="sm"
+            data-testid={`ai-chat-reflection-status-${letter.id}`}
+          >
+            {actionStatusMeta.label}
+          </DSTag>
+        ) : null}
       </div>
       <div className="aiwb-card__body">
         <p className="aiwb-card__subtitle" style={{ whiteSpace: 'normal' }}>
           {`${letter.weekStart} 至 ${letter.weekEnd}`}
           {letter.providerModel ? ` · 由 ${letter.providerModel} 生成` : ''}
         </p>
+        {displayActionTitle ? (
+          <p
+            className="aiwb-card__subtitle"
+            style={{ whiteSpace: 'normal', minWidth: 0, overflowWrap: 'anywhere' }}
+            data-testid={`ai-chat-reflection-action-${letter.id}`}
+          >
+            {`建议行动：${displayActionTitle}`}
+          </p>
+        ) : null}
         <div className="aiwb-card__actions aiwb-card__actions--footer">
           <button
             type="button"

@@ -18,6 +18,7 @@ import { toAppUserFriendlyError } from '../../../shared/userFacingErrors';
 import {
   clearRendererDirty,
   markRendererDirty,
+  trackInflightRendererFlush,
 } from '../../../services/externalAgentLeaseState';
 
 type NotesNavigationState = {
@@ -1028,9 +1029,23 @@ export const useFileSystem = () => {
 
   useEffect(() => {
     return () => {
+      const hasPendingWork =
+        pendingSaveRef.current.size > 0
+        || currentWritePromiseRef.current !== null
+        || saveTimerRef.current !== null;
       clearSaveTimer();
-      clearRendererDirty('notes-editor');
-      void flushPendingSave('unmount');
+      const flushPromise = flushPendingSave('unmount');
+      if (hasPendingWork) {
+        trackInflightRendererFlush('notes-editor', flushPromise);
+      }
+      void flushPromise.then(
+        (flushed) => {
+          if (flushed && pendingSaveRef.current.size === 0) {
+            clearRendererDirty('notes-editor');
+          }
+        },
+        () => undefined,
+      );
     };
   }, [clearSaveTimer, flushPendingSave]);
 

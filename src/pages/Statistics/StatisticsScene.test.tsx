@@ -676,6 +676,192 @@ describe('StatisticsScene paper contracts（原型 stat-shell 骨架）', () => 
     expect(screen.getByText('达标线 2000 mL')).toBeInTheDocument();
     expect(document.querySelector('.stat-target-line')).not.toBeNull();
   });
+
+  it('T12-01 & T12-10: portals stat-tooltip to document.body, unscopes .stat-tooltip CSS with overflow-wrap, and clamps flipped bottom Y', () => {
+    renderScene({ rangeType: 'week', dateRange: [today.startOf('week'), today.endOf('week')] });
+
+    // 样式规则必须脱离 .stat-shell 作用域且支持长字符串折行
+    expect(statCss).not.toContain('.stat-shell .stat-tooltip');
+    expect(statCss).toContain('.stat-tooltip {');
+    expect(statCss).toContain('overflow-wrap: anywhere');
+
+    const barCols = document.querySelectorAll('.stat-bar-col');
+    expect(barCols.length).toBeGreaterThan(0);
+
+    const originalInnerHeight = window.innerHeight;
+    const originalProtoRect = HTMLElement.prototype.getBoundingClientRect;
+    Object.defineProperty(window, 'innerHeight', { configurable: true, writable: true, value: 140 });
+    HTMLElement.prototype.getBoundingClientRect = function mockRect() {
+      if (this.getAttribute?.('data-testid') === 'stat-tooltip') {
+        return {
+          x: 0,
+          y: 0,
+          top: 0,
+          bottom: 80,
+          left: 0,
+          right: 200,
+          width: 200,
+          height: 80,
+          toJSON: () => ({}),
+        } as DOMRect;
+      }
+      return {
+        x: 50,
+        y: 20,
+        top: 20,
+        bottom: 110,
+        left: 50,
+        right: 90,
+        width: 40,
+        height: 90,
+        toJSON: () => ({}),
+      } as DOMRect;
+    };
+
+    try {
+      fireEvent.mouseEnter(barCols[0]);
+      const tooltip = screen.getByTestId('stat-tooltip');
+      expect(tooltip.parentElement).toBe(document.body);
+      expect(screen.getByTestId('stat-shell').contains(tooltip)).toBe(false);
+      expect(tooltip).toHaveAttribute('data-placement', 'bottom');
+      // 140 - 80 - 16 = 44（不会直接放到底部的 110 导致溢出）
+      expect(Number.parseFloat(tooltip.style.top)).toBeLessThanOrEqual(44);
+    } finally {
+      Object.defineProperty(window, 'innerHeight', { configurable: true, writable: true, value: originalInnerHeight });
+      HTMLElement.prototype.getBoundingClientRect = originalProtoRect;
+    }
+  });
+
+  it('T12-06 & T12-04: guards against NaN/negative/non-finite dirty data and aligns task chart notes & pending KPI with activeTotal/skipped', () => {
+    const db = createDb();
+    const weekStart = dayjs('2026-06-15');
+    const weekEnd = dayjs('2026-06-21');
+    db.focusLogs = [
+      { id: 'f-nan', date: '2026-06-16', startTime: '09:00', endTime: '09:30', duration: Number.NaN, tag: '学习', createdAt: '', updatedAt: '' },
+      { id: 'f-neg', date: '2026-06-17', startTime: '10:00', endTime: '10:20', duration: -20, tag: '学习', createdAt: '', updatedAt: '' },
+      { id: 'f-inf', date: '2026-06-18', startTime: '11:00', endTime: '11:30', duration: Number.POSITIVE_INFINITY, tag: '学习', createdAt: '', updatedAt: '' },
+    ];
+    db.waterRecords = [
+      { id: 'w-neg', date: '2026-06-16', amount: -100, goal: 2000, intakes: [], createdAt: '', updatedAt: '' },
+    ];
+    db.sleepRecords = [
+      { id: 's-nan', date: '2026-06-16', bedTime: '23:00', wakeTime: '07:00', duration: 480, quality: Number.NaN, nightAwakenings: Number.NaN, tags: [], createdAt: '', updatedAt: '' },
+    ];
+    db.tasks = [
+      {
+        id: 'rec-task',
+        title: '每日练习',
+        status: 'todo',
+        isDailyPlan: false,
+        dateMode: 'recurring',
+        startDate: '2026-06-15',
+        recurringRule: { frequency: 'daily', interval: 1 },
+        timeSpent: 0,
+        createdAt: '',
+        updatedAt: '',
+      },
+    ];
+    db.taskOccurrences = [
+      ...['2026-06-15', '2026-06-16', '2026-06-17', '2026-06-18', '2026-06-19'].map((date) => ({
+        id: `rec-task:${date}`,
+        taskId: 'rec-task',
+        occurrenceDate: date,
+        statusOverride: 'completed' as const,
+        createdAt: '',
+        updatedAt: '',
+      })),
+      ...['2026-06-20', '2026-06-21'].map((date) => ({
+        id: `rec-task:${date}`,
+        taskId: 'rec-task',
+        occurrenceDate: date,
+        statusOverride: 'skipped' as const,
+        createdAt: '',
+        updatedAt: '',
+      })),
+    ];
+
+    renderScene({
+      data: db,
+      rangeType: 'week',
+      dateRange: [weekStart, weekEnd],
+    });
+
+    const bodyText = document.body.textContent ?? '';
+    expect(bodyText).not.toContain('NaN');
+    expect(bodyText).not.toContain('-20分');
+    expect(bodyText).not.toContain('Infinity');
+    expect(screen.getByTestId('stat-badge-focus')).toHaveTextContent('0.0h');
+
+    // 任务维度：待办任务扣除 skipped 为 0 项，四象限与类型占比副标题显示有效 5 项
+    fireEvent.click(screen.getByRole('button', { name: /任务完成/ }));
+    expect(screen.getByTestId('stat-kpi-strip')).toHaveTextContent('待办任务0项');
+    expect(screen.getByTestId('stat-chart-grid')).toHaveTextContent('共 5 项（已排除 2 次跳过）');
+
+    // 睡眠维度：NaN 夜醒回落为 —，不显示 NaN
+    fireEvent.click(screen.getByRole('button', { name: /睡眠记录/ }));
+    expect(screen.getByTestId('stat-kpi-strip')).toHaveTextContent('平均夜醒—暂无夜醒记录');
+    expect(screen.getByTestId('stat-kpi-strip').textContent).not.toContain('NaN');
+  });
+
+  it('T12-08: disambiguates custom 其他 pie row, sums pie percentages to 100%, and keeps double-goal bars above target line on spike days', () => {
+    const db = createDb();
+    const weekStart = dayjs('2026-06-15');
+    const weekEnd = dayjs('2026-06-21');
+    db.focusLogs = [
+      { id: 'f1', date: '2026-06-15', startTime: '08:00', endTime: '09:00', duration: 51, tag: '核心', createdAt: '', updatedAt: '' },
+      { id: 'f2', date: '2026-06-15', startTime: '10:00', endTime: '10:17', duration: 17, tag: '其他', createdAt: '', updatedAt: '' },
+      { id: 'f3', date: '2026-06-15', startTime: '11:00', endTime: '11:17', duration: 17, tag: '复盘', createdAt: '', updatedAt: '' },
+      { id: 'f4', date: '2026-06-15', startTime: '12:00', endTime: '12:16', duration: 16, tag: '阅读', createdAt: '', updatedAt: '' },
+      { id: 'f5', date: '2026-06-15', startTime: '13:00', endTime: '13:01', duration: 1, tag: '沟通', createdAt: '', updatedAt: '' },
+      { id: 'f6', date: '2026-06-15', startTime: '14:00', endTime: '14:01', duration: 1, tag: '整理', createdAt: '', updatedAt: '' },
+    ];
+
+    const { rerender } = renderScene({ data: db, rangeType: 'week', dateRange: [weekStart, weekEnd] });
+
+    const legendLabels = Array.from(document.querySelectorAll('.stat-pie-legend-label')).map((el) => el.textContent);
+    expect(legendLabels.filter((name) => name === '其他')).toHaveLength(1);
+    expect(legendLabels).toContain('其余项');
+
+    // 极端偏斜占比：999 / 1 / 1 / 1 -> 最大余数法总和严格等于 100%（而非 103%）
+    const skewedDb = createDb();
+    skewedDb.focusLogs = [
+      { id: 's1', date: '2026-06-15', startTime: '08:00', endTime: '23:00', duration: 999, tag: '核心', createdAt: '', updatedAt: '' },
+      { id: 's2', date: '2026-06-16', startTime: '08:00', endTime: '08:01', duration: 1, tag: '沟通', createdAt: '', updatedAt: '' },
+      { id: 's3', date: '2026-06-17', startTime: '08:00', endTime: '08:01', duration: 1, tag: '整理', createdAt: '', updatedAt: '' },
+      { id: 's4', date: '2026-06-18', startTime: '08:00', endTime: '08:01', duration: 1, tag: '复盘', createdAt: '', updatedAt: '' },
+    ];
+    skewedDb.waterRecords = [
+      { id: 'w-spike', date: '2026-06-15', amount: 50000, goal: 2000, intakes: [], createdAt: '', updatedAt: '' },
+      { id: 'w-double', date: '2026-06-16', amount: 4000, goal: 2000, intakes: [], createdAt: '', updatedAt: '' },
+    ];
+    skewedDb.settings = { ...skewedDb.settings!, diet: { dailyWaterGoal: 2000 } };
+
+    rerender(
+      <StatisticsScene
+        data={skewedDb}
+        rangeType="week"
+        dateRange={[weekStart, weekEnd]}
+        onRangeTypeChange={vi.fn()}
+        onDateRangeChange={vi.fn()}
+        onExport={vi.fn()}
+        startOfWeek={1}
+      />,
+    );
+
+    const pctTotal = Array.from(document.querySelectorAll('.stat-pie-legend-row dd'))
+      .reduce((sum, el) => sum + Number.parseInt(el.textContent ?? '0', 10), 0);
+    expect(pctTotal).toBe(100);
+
+    // 极端峰值下双倍达标柱（4000mL > 2000mL 目标）高度须高于目标虚线
+    fireEvent.click(screen.getByRole('button', { name: /饮食与饮水/ }));
+    const targetLine = document.querySelector('.stat-target-line') as HTMLElement;
+    expect(targetLine).not.toBeNull();
+    const targetBottomMatch = /calc\(25px \+ (\d+)px\)/.exec(targetLine.style.insetBlockEnd);
+    const targetPx = Number(targetBottomMatch?.[1] ?? '0');
+    const barFills = document.querySelectorAll<HTMLElement>('.stat-bar-fill');
+    const doubleGoalBarPx = Number.parseInt(barFills[1].style.blockSize, 10);
+    expect(doubleGoalBarPx).toBeGreaterThan(targetPx);
+  });
 });
 
 function getCssBlock(cssText: string, selectorPattern: RegExp) {

@@ -24,6 +24,16 @@ import { MealPeriodIcon } from './healthPrototypeIcons';
    睡眠：记录行卡（星级 / 时长 / 时间段）+ 栏脚 7 晚均值统计 + 近14天/全部范围切换
    （既有功能回归，计划 §5.3/§5.5 第 17 条；默认近 14 天，与旧版历史列表一致）。全部接真实 db。 */
 
+const normalizeScore1To5 = (value: unknown): number | null => {
+  if (typeof value !== 'number' || !Number.isFinite(value) || !Number.isInteger(value)) {
+    return null;
+  }
+  if (value < 1 || value > 5) {
+    return null;
+  }
+  return value;
+};
+
 interface HealthRecentRailProps {
   activeSection: 'diet' | 'sleep';
   selectedDateText: string;
@@ -156,6 +166,7 @@ const HealthRecentRail: React.FC<HealthRecentRailProps> = ({
         <div
           ref={listRef}
           className={`health-rail__list ${listScrollbar.scrollbarClassName}`}
+          data-overlay-scrollbar="none"
           onScroll={listScrollbar.handleScroll}
           data-testid={listTestId}
         >
@@ -163,6 +174,7 @@ const HealthRecentRail: React.FC<HealthRecentRailProps> = ({
             const win = resolveSleepWindow(record);
             const weekday = record.date === effectiveTodayText ? '今天' : weekdayLabel(record.date);
             const isSelected = record.date === selectedDateText;
+            const safeQuality = normalizeScore1To5(record.quality);
             return (
               <button
                 key={record.id}
@@ -186,15 +198,17 @@ const HealthRecentRail: React.FC<HealthRecentRailProps> = ({
                       ? `午睡 ${(record.naps ?? []).length} 次`
                       : `${record.bedTime} → ${record.wakeTime}`}
                   </span>
-                  <span
-                    className="ssr-stars"
-                    role="img"
-                    aria-label={`睡眠质量 ${record.quality} 分（满分 5）`}
-                  >
-                    {[1, 2, 3, 4, 5].map((star) => (
-                      <i key={star} className={star <= record.quality ? 'is-on' : ''} />
-                    ))}
-                  </span>
+                  {!win.isNapOnly ? (
+                    <span
+                      className="ssr-stars"
+                      role="img"
+                      aria-label={safeQuality !== null ? `睡眠质量 ${safeQuality} 分（满分 5）` : '睡眠质量未评分'}
+                    >
+                      {[1, 2, 3, 4, 5].map((star) => (
+                        <i key={star} className={safeQuality !== null && star <= safeQuality ? 'is-on' : ''} />
+                      ))}
+                    </span>
+                  ) : null}
                 </span>
               </button>
             );
@@ -225,6 +239,7 @@ const HealthRecentRail: React.FC<HealthRecentRailProps> = ({
       <div
         ref={listRef}
         className={`health-rail__list ${listScrollbar.scrollbarClassName}`}
+        data-overlay-scrollbar="none"
         onScroll={listScrollbar.handleScroll}
         data-testid={listTestId}
       >

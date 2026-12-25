@@ -283,4 +283,84 @@ describe('CalendarPage prototype workbench', () => {
     expect(paperCss).toContain('padding-inline-end: 40px');
     expect(paperCss).toContain('@media (max-width: 820px)');
   });
+
+  it('T09-02 & T09-07: matches viewed past semester week numbers/courses and includes Sun->Mon overnight tasks in left rail counts', async () => {
+    const db = buildVisualCalendarDb();
+    db.semesters = [
+      {
+        id: 'sem-fall',
+        name: '2025 秋季学期',
+        startDate: '2025-09-01',
+        totalWeeks: 18,
+        isCurrent: false,
+        createdAt: '2025-08-01T00:00:00.000Z',
+        updatedAt: '2025-08-01T00:00:00.000Z',
+        deletedAt: null,
+      },
+      {
+        id: 'sem-spring',
+        name: '2026 春季学期',
+        startDate: '2026-03-02',
+        totalWeeks: 18,
+        isCurrent: true,
+        createdAt: '2026-02-01T00:00:00.000Z',
+        updatedAt: '2026-02-01T00:00:00.000Z',
+        deletedAt: null,
+      },
+    ];
+    db.courses = [
+      {
+        id: 'course-fall',
+        name: '操作系统',
+        color: '#5B8DEF',
+        semesterId: 'sem-fall',
+        schedule: [{ id: 'sf-1', dayOfWeek: 1, startTime: '08:00', endTime: '09:40', weekType: 'all', startWeek: 1, endWeek: 18 }],
+        createdAt: '',
+        updatedAt: '',
+        deletedAt: null,
+      },
+      {
+        id: 'course-spring',
+        name: '编译原理',
+        color: '#10B981',
+        semesterId: 'sem-spring',
+        schedule: [{ id: 'ss-1', dayOfWeek: 1, startTime: '10:00', endTime: '11:40', weekType: 'all', startWeek: 1, endWeek: 18 }],
+        createdAt: '',
+        updatedAt: '',
+        deletedAt: null,
+      },
+    ];
+    db.tasks = [
+      {
+        id: 'sun-mon-overnight',
+        title: '周日跨周一通宵任务',
+        status: 'todo',
+        isDailyPlan: false,
+        timeSpent: 0,
+        dateMode: 'single',
+        startDate: '2025-09-07',
+        planDate: '2025-09-07',
+        startTime: '22:30',
+        endTime: '02:00',
+        scene: 'study',
+        createdAt: '',
+        updatedAt: '',
+      },
+    ];
+    (window as any).electronAPI.dbRead = vi.fn(async () => db);
+
+    render(
+      <AntdApp>
+        <CalendarPage restoreState={{ viewedDate: '2025-09-08' }} />
+      </AntdApp>,
+    );
+
+    const toolbar = await screen.findByTestId('calendar-paper-toolbar');
+    expect(toolbar).toHaveTextContent('第 2 周');
+    expect(toolbar).toHaveTextContent('2025 秋季学期');
+    expect(screen.getByTestId('calendar-week-view')).toHaveTextContent('操作系统');
+    const railFoot = document.querySelector('#cal-rail-foot');
+    expect(railFoot).toHaveTextContent('1 节课');
+    expect(railFoot).toHaveTextContent('0/1 完成');
+  });
 });

@@ -313,14 +313,16 @@ const V2_SCHEMA_DDL: readonly string[] = [
   source_type UNINDEXED,
   record_date UNINDEXED,
   content_hash UNINDEXED,
-  title,
+  title UNINDEXED,
+  segmented_title,
   segmented_text,
   tokenize = 'unicode61 remove_diacritics 2'
 )`,
   `CREATE VIRTUAL TABLE IF NOT EXISTS "fts_notes" USING fts5(
   note_path UNINDEXED,
   content_hash UNINDEXED,
-  title,
+  title UNINDEXED,
+  segmented_title,
   segmented_text,
   tags_text,
   tokenize = 'unicode61 remove_diacritics 2'
@@ -650,6 +652,19 @@ export const ensureSchema = (db: Database.Database): void => {
   const needsUpgrade = existingVersion !== null && existingVersion < SCHEMA_VERSION;
 
   const apply = db.transaction(() => {
+    const ftsRecordsCols = db
+      .prepare('PRAGMA table_info("fts_records")')
+      .all() as Array<{ name: string }>;
+    if (ftsRecordsCols.length > 0 && !ftsRecordsCols.some((col) => col.name === 'segmented_title')) {
+      db.exec('DROP TABLE IF EXISTS "fts_records"');
+    }
+    const ftsNotesCols = db
+      .prepare('PRAGMA table_info("fts_notes")')
+      .all() as Array<{ name: string }>;
+    if (ftsNotesCols.length > 0 && !ftsNotesCols.some((col) => col.name === 'segmented_title')) {
+      db.exec('DROP TABLE IF EXISTS "fts_notes"');
+    }
+
     for (const ddl of SCHEMA_DDL) {
       db.exec(ddl);
     }

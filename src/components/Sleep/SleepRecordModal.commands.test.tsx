@@ -354,7 +354,7 @@ describe('SleepRecordModal command wiring', () => {
     expect(saveSleepRecordMock).not.toHaveBeenCalled();
   });
 
-  it('HLTH-04 & HLTH-06: rejects latency >= in-bed duration, previews net sleep and nap duration, and rejects inverted or >8h naps', async () => {
+  it('HLTH-04 & HLTH-06: rejects latency >= in-bed duration, previews net sleep and nap duration, and rejects 0-min or >8h naps', async () => {
     getDBMock.mockResolvedValueOnce({
       sleepRecords: [
         {
@@ -367,6 +367,7 @@ describe('SleepRecordModal command wiring', () => {
           sleepLatencyMinutes: 20,
           naps: [
             { id: 'nap-1', startTime: '14:00', endTime: '13:30', duration: 1410 },
+            { id: 'nap-2', startTime: '15:00', endTime: '15:00', duration: 0 },
           ],
           tags: [],
           createdAt: '2026-03-01T00:00:00.000Z',
@@ -379,11 +380,13 @@ describe('SleepRecordModal command wiring', () => {
     renderModal();
     await screen.findByText('2h 0m');
     expect(screen.getByTestId('sleep-record-net-duration')).toHaveTextContent('净睡眠 1h 40m');
-    expect(screen.getByTestId('sleep-nap-duration-0')).toHaveTextContent('时间无效');
+    expect(screen.getByTestId('sleep-nap-duration-0')).toHaveTextContent('超过 8 小时上限');
+    expect(screen.getByTestId('sleep-nap-duration-1')).toHaveTextContent('时间无效');
 
     const saveButton = screen.getByRole('button', { name: /保\s*存|OK/i });
     await waitForSystemValues();
     await clickWithAct(saveButton);
+    expect(await screen.findByText('午睡时长不能超过 8 小时，请检查起止时间')).toBeInTheDocument();
     expect(await screen.findByText('午睡结束时间必须晚于开始时间')).toBeInTheDocument();
     expect(saveSleepRecordMock).not.toHaveBeenCalled();
 
@@ -764,6 +767,72 @@ describe('SleepRecordModal command wiring', () => {
         expect.objectContaining({
           id: 'sleep-imported',
           source: 'manual',
+        }),
+        expect.any(String),
+        { rejectIfDeleted: true },
+      );
+    });
+    expect(onSuccess).toHaveBeenCalledTimes(1);
+  });
+
+  it('T11-11 & T11-12: leaves night pickers blank for normalized 00:00/00:00 nap-only records, allows saving cross-midnight nap-only edits, and clamps invalid scores', async () => {
+    const onSuccess = vi.fn();
+    getDBMock.mockResolvedValueOnce({
+      sleepRecords: [
+        {
+          id: 'sleep-nap-00',
+          date: '2026-03-01',
+          bedTime: '00:00',
+          wakeTime: '00:00',
+          duration: 0,
+          quality: 9,
+          wakeEnergy: 0,
+          naps: [
+            { id: 'nap-cross', startTime: '23:40', endTime: '00:10', duration: 30, note: '跨午夜小睡' },
+          ],
+          tags: [],
+          createdAt: '2026-03-01T13:45:00.000Z',
+          updatedAt: '2026-03-01T13:45:00.000Z',
+          deletedAt: null,
+        },
+      ],
+    });
+
+    renderModal({ onSuccess });
+
+    const napDuration = await screen.findByTestId('sleep-nap-duration-0');
+    expect(napDuration).toHaveTextContent('午睡时长 0h 30m');
+    await waitForSystemValues();
+
+    expect((screen.getByPlaceholderText('入睡时间') as HTMLInputElement).value).toBe('');
+    expect((screen.getByPlaceholderText('起床时间') as HTMLInputElement).value).toBe('');
+    expect(document.querySelector('.sleep-record-paper-form__duration')).toHaveTextContent('--');
+
+    // 修改备注直接保存纯午睡，不要求补写夜间时间
+    const memoBox = screen.getByPlaceholderText('例如：梦醒次数多，早起偏困。');
+    fireEvent.change(memoBox, { target: { value: '只记小睡备注' } });
+
+    const saveButton = screen.getByRole('button', { name: /保\s*存|OK/i });
+    await clickWithAct(saveButton);
+
+    await waitFor(() => {
+      expect(saveSleepRecordMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: 'sleep-nap-00',
+          bedTime: '',
+          wakeTime: '',
+          duration: 0,
+          quality: 3,
+          wakeEnergy: undefined,
+          memo: '只记小睡备注',
+          naps: [
+            expect.objectContaining({
+              id: 'nap-cross',
+              startTime: '23:40',
+              endTime: '00:10',
+              duration: 30,
+            }),
+          ],
         }),
         expect.any(String),
         { rejectIfDeleted: true },

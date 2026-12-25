@@ -148,4 +148,21 @@ describe('UserOptionsModal 纸面迁移合同', () => {
       expect(persistedSettings.general.theme).toBe('soil');
     });
   }, 60_000);
+
+  it('T13-07 & T13-10: 禁用态危险按钮具备灰态样式，设置搜索覆盖分区标题与常用词并排除 .settings-nav 悬浮滚动条', async () => {
+    const fsSpecifier = 'node:fs';
+    const { readFileSync } = await import(/* @vite-ignore */ fsSpecifier);
+    const css = readFileSync(PAPER_CSS_SOURCE, 'utf8');
+    const { computeSettingsSearchState } = await import('./settings/settingsSearch');
+    const { IGNORED_SCROLLBAR_SELECTOR } = await import('../utils/overlayScrollbarEngine');
+
+    expect(css).toMatch(/\.settings-paper-confirm-root\s+\.ant-modal-confirm-btns\s+\.ant-btn-dangerous:disabled[\s\S]*cursor:\s*not-allowed\s*!important/);
+    expect(css).toMatch(/\.settings-paper-confirm-root\s+\.ant-modal-confirm-btns\s+\.ant-btn-dangerous:disabled[\s\S]*opacity:\s*0\.48\s*!important/);
+    expect(IGNORED_SCROLLBAR_SELECTOR).toContain('.settings-nav');
+
+    for (const query of ['通用', '外观', '时间与日程', '专注与提醒', 'AI 助手', '数据与备份', '关于', '短休息', '深度求索', '200%', '50%', '110%', '拉取列表', '24小时制', '逗号', '/']) {
+      const result = computeSettingsSearchState(query);
+      expect(result.totalMatches, `搜索词 "${query}" 应命中设置项`).toBeGreaterThan(0);
+    }
+  });
 });

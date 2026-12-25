@@ -26,6 +26,7 @@ export interface FocusTimerPaperSceneProps {
   pomodoroMinutes: number;
   pomodoroRounds: number;
   pomodoroBreakMinutes: number;
+  pomodoroEnabled?: boolean;
   onPomodoroMinutesChange?: (minutes: number) => void;
   onPomodoroRoundsChange?: (rounds: number) => void;
   onPomodoroBreakChange?: (minutes: number) => void;
@@ -57,6 +58,7 @@ export const FocusTimerPaperScene: React.FC<FocusTimerPaperSceneProps> = ({
   pomodoroMinutes,
   pomodoroRounds,
   pomodoroBreakMinutes,
+  pomodoroEnabled = true,
   onPomodoroMinutesChange,
   onPomodoroRoundsChange,
   onPomodoroBreakChange,
@@ -176,6 +178,7 @@ export const FocusTimerPaperScene: React.FC<FocusTimerPaperSceneProps> = ({
         pomodoroMinutes={pomodoroMinutes}
         pomodoroRounds={pomodoroRounds}
         pomodoroBreakMinutes={pomodoroBreakMinutes}
+        pomodoroEnabled={pomodoroEnabled}
         onPomodoroMinutesChange={onPomodoroMinutesChange}
         onPomodoroRoundsChange={onPomodoroRoundsChange}
         onPomodoroBreakChange={onPomodoroBreakChange}

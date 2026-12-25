@@ -27,13 +27,19 @@ export function migrateLegacyTaskLogsToRecords(db: DBData): DBData {
 
     const unitType = getUnitTypeForTask(t);
     const cfg = t.progressConfig;
+    const seenTimestampCounts = new Map<string, number>();
     logs.forEach((log) => {
-      const id = `${t.id}:${log.timestamp}`;
+      const tsKey = String(log.timestamp);
+      const occIdx = seenTimestampCounts.get(tsKey) ?? 0;
+      seenTimestampCounts.set(tsKey, occIdx + 1);
+      const legacyId = `${t.id}:${tsKey}`;
+      const id = `${legacyId}:${occIdx}`;
+      if (occIdx === 0 && existingIds.has(legacyId)) return;
       if (existingIds.has(id)) return;
       existingIds.add(id);
       let delta = log.value;
       if (unitType === 'minute' && cfg?.type === 'time') {
-        if (cfg.unit === '小时') delta = log.value * 60;
+        if (cfg.unit === '小时') delta = Math.round(log.value * 60);
       }
       const parsedTimestamp = new Date(log.timestamp as string | number | Date).getTime();
       const safeCreatedAt = Number.isFinite(parsedTimestamp)

@@ -101,7 +101,7 @@ const createTimeDisplay = (cycle: FocusCycleState | null): FocusTimeDisplayState
   timeSize: 'normal',
 });
 
-const renderCanvas = (cycle: FocusCycleState | null) => render(
+const renderCanvas = (cycle: FocusCycleState | null, pomodoroEnabled = true) => render(
   <FocusCanvas
     state={createController(cycle).state}
     controller={createController(cycle)}
@@ -112,6 +112,7 @@ const renderCanvas = (cycle: FocusCycleState | null) => render(
     pomodoroMinutes={25}
     pomodoroRounds={4}
     pomodoroBreakMinutes={5}
+    pomodoroEnabled={pomodoroEnabled}
     tasks={[]}
     habits={[]}
     leftHidden={false}
@@ -126,7 +127,7 @@ const renderCanvas = (cycle: FocusCycleState | null) => render(
   />,
 );
 
-const renderFullscreen = (cycle: FocusCycleState | null) => render(
+const renderFullscreen = (cycle: FocusCycleState | null, pomodoroEnabled = true) => render(
   <FocusFullscreenScene
     controller={createController(cycle)}
     media={media}
@@ -134,6 +135,7 @@ const renderFullscreen = (cycle: FocusCycleState | null) => render(
     pomodoroMinutes={25}
     pomodoroRounds={4}
     pomodoroBreakMinutes={5}
+    pomodoroEnabled={pomodoroEnabled}
     activeSettingsPanel={null}
     onOpenAudioPanel={vi.fn()}
     onOpenBackgroundPanel={vi.fn()}
@@ -177,6 +179,21 @@ describe('番茄钟循环阶段在普通画布与沉浸场景的展示（原型 
 
     expect(screen.getByTestId('focus-fullscreen-scene'))
       .toHaveAttribute('data-focus-phase', 'none');
+  });
+
+  it('T08-07: 关闭番茄钟循环时画布与沉浸场景显示单轮文案而非多轮信息', () => {
+    const { unmount } = renderCanvas(null, false);
+    expect(screen.getByTestId('focus-task-pill')).toHaveTextContent('单轮倒计时');
+    expect(screen.getByTestId('focus-task-pill')).not.toHaveTextContent('第 1/4 轮');
+    expect(screen.getByTestId('focus-dock-timer')).toHaveTextContent('25m');
+    expect(screen.getByTestId('focus-dock-timer')).not.toHaveTextContent('4 轮');
+    unmount();
+
+    renderFullscreen(null, false);
+    expect(screen.getByTestId('focus-fullscreen-task-pill')).toHaveTextContent('单轮倒计时');
+    expect(screen.getByTestId('focus-fullscreen-task-pill')).not.toHaveTextContent('第 1/4 轮');
+    expect(screen.getByTestId('focus-dock-timer')).toHaveTextContent('25m');
+    expect(screen.getByTestId('focus-dock-timer')).not.toHaveTextContent('4 轮');
   });
 
   it('画布与沉浸样式表为纸面工作台提供原型基础形态且不引入暗色基底', async () => {

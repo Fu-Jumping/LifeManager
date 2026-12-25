@@ -1,6 +1,6 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { Popconfirm } from 'antd';
-import { DSGhostButton, FigmaIcon } from '../../../components/design-system';
+import { DSButton, DSGhostButton, FigmaIcon } from '../../../components/design-system';
 import dayjs from 'dayjs';
 import type { AppSettings, Task } from '../../../types';
 import { getProjectStatus, isProjectTask } from '../../../services/projectRules';
@@ -42,6 +42,12 @@ type SortState = {
 
 type TaskManagerTableColumnKey = (typeof TASK_MANAGER_TABLE_COLUMNS)[number]['key'];
 type ColumnWidthState = Record<TaskManagerTableColumnKey, number>;
+type ManualResizeState = {
+  widths: ColumnWidthState;
+  baselineWidths: ColumnWidthState;
+  editedKeys: TaskManagerTableColumnKey[];
+  anchorFrameWidth: number;
+};
 type ColumnResizeState = {
   key: TaskManagerTableColumnKey;
   startX: number;
@@ -49,6 +55,12 @@ type ColumnResizeState = {
   target?: HTMLElement;
   pointerId?: number;
 };
+
+const TABLE_HORIZONTAL_PADDING = 48;
+const TABLE_ROW_HEIGHT = 74;
+const LARGE_LIST_THRESHOLD = 200;
+const VIRTUAL_OVERSCAN = 8;
+const FALLBACK_CHUNK_SIZE = 60;
 
 const clampColumnWidth = (
   width: number,
@@ -59,6 +71,248 @@ const clampColumnWidth = (
 const buildDefaultColumnWidths = (): ColumnWidthState => Object.fromEntries(
   TASK_MANAGER_TABLE_COLUMNS.map((column) => [column.key, column.defaultWidth]),
 ) as ColumnWidthState;
+
+const DEFAULT_COLUMN_WIDTHS = buildDefaultColumnWidths();
+const DEFAULT_TABLE_MIN_WIDTH = TASK_MANAGER_TABLE_COLUMNS.reduce(
+  (total, column) => total + DEFAULT_COLUMN_WIDTHS[column.key],
+  TABLE_HORIZONTAL_PADDING,
+);
+
+const computeAutoFitColumnWidths = (availableWidth: number): ColumnWidthState => {
+  const scale = availableWidth < DEFAULT_TABLE_MIN_WIDTH
+    ? Math.max(
+        0.55,
+        (availableWidth - TABLE_HORIZONTAL_PADDING) / Math.max(1, DEFAULT_TABLE_MIN_WIDTH - TABLE_HORIZONTAL_PADDING),
+      )
+    : 1;
+  return Object.fromEntries(
+    TASK_MANAGER_TABLE_COLUMNS.map((column) => {
+      const fittedWidth = scale === 1
+        ? DEFAULT_COLUMN_WIDTHS[column.key]
+        : column.key === 'actions'
+          ? Math.max(100, Math.round(DEFAULT_COLUMN_WIDTHS[column.key] * scale))
+          : Math.max(44, Math.round(DEFAULT_COLUMN_WIDTHS[column.key] * scale));
+      return [column.key, fittedWidth];
+    }),
+  ) as ColumnWidthState;
+};
+
+type TaskManagerTaskTableRowProps = {
+  task: Task;
+  settings?: AppSettings | null;
+  effectiveDate: string;
+  resolvedDayStartHour: number;
+  columnTemplate: string;
+  isSelected: boolean;
+  onEdit: (task: Task) => void;
+  onView: (task: Task) => void;
+  onTaskUpdate: (task: Task) => boolean | void | Promise<boolean | void>;
+  onDelete: (task: Task) => boolean | void | Promise<boolean | void>;
+};
+
+const renderProgressContent = (
+  task: Task,
+  effectiveDate: string,
+  resolvedDayStartHour: number,
+) => {
+  if (!isProjectTask(task) || !task.progressConfig) {
+    return <span className="task-manager-table-row__muted">-</span>;
+  }
+
+  const metrics = resolveTaskProgressMetrics(task, effectiveDate, resolvedDayStartHour);
+  if (!metrics) return <span className="task-manager-table-row__muted">-</span>;
+
+  const progressText = `${metrics.currentDisplay} / ${metrics.totalDisplay} ${metrics.unit}`;
+  return (
+    <div className="task-manager-table-row__progress" title={progressText}>
+      <span
+        className="task-manager-progress-bar"
+        role="progressbar"
+        aria-valuenow={Math.round(metrics.percent)}
+        aria-valuemin={0}
+        aria-valuemax={100}
+      >
+        <span
+          className="task-manager-progress-bar__fill"
+          style={{ width: `${metrics.percent}%` }}
+        />
+      </span>
+      <span className="task-manager-table-row__progress-text">{progressText}</span>
+    </div>
+  );
+};
+
+const renderStatusContent = (
+  task: Task,
+  effectiveDate: string,
+  resolvedDayStartHour: number,
+) => {
+  const projectStatus = isProjectTask(task) ? getProjectStatus(task, effectiveDate, resolvedDayStartHour) : null;
+  const statusColor = projectStatus
+    ? getProjectStatusColor(projectStatus)
+    : getTaskStatusColor(task.status);
+  const statusLabel = getTaskStatusLabel(task, effectiveDate, resolvedDayStartHour);
+
+  return (
+    <span
+      className="task-manager-table-row__pill task-manager-table-row__pill--status"
+      style={{ '--pill-color': statusColor } as React.CSSProperties}
+      title={statusLabel}
+    >
+      <i className="task-manager-table-row__status-dot" aria-hidden="true" />
+      <span className="task-manager-table-row__pill-text">{statusLabel}</span>
+    </span>
+  );
+};
+
+const TaskManagerTaskTableRow = memo<TaskManagerTaskTableRowProps>(({
+  task,
+  settings,
+  effectiveDate,
+  resolvedDayStartHour,
+  columnTemplate,
+  isSelected,
+  onEdit,
+  onView,
+  onTaskUpdate,
+  onDelete,
+}) => {
+  const dateTime = formatTaskDateTime(task, settings);
+  const sceneColor = getTaskSceneTextColor(task.scene);
+  const sceneLabel = getTaskSceneLabel(task);
+  const quadrantColor = getTaskQuadrantTextColor(task.quadrant);
+  const quadrantLabel = getTaskQuadrantLabel(task);
+  const isCompleted = isProjectTask(task)
+    ? getProjectStatus(task, effectiveDate, resolvedDayStartHour) === 'completed'
+    : task.status === 'completed';
+  const isRecurringOccurrence = task.occurrenceMeta?.source === 'resolved-recurring-occurrence';
+
+  return (
+    <article
+      className={[
+        'task-manager-table-row',
+        isSelected ? 'task-manager-table-row--selected' : '',
+        isCompleted ? 'task-manager-table-row--completed' : '',
+      ].filter(Boolean).join(' ')}
+      data-testid="task-manager-table-row"
+      data-column-template={columnTemplate}
+      aria-current={isSelected ? 'true' : undefined}
+      onClick={() => onView(task)}
+      title={task.title}
+    >
+      <div className="task-manager-table-row__task task-manager-table-row__cell" data-column-key="task">
+        <span
+          className="task-manager-table-row__color"
+          style={{ backgroundColor: task.color || 'var(--lm-paper-accent)' }}
+          aria-hidden="true"
+        />
+        <div className="task-manager-table-row__copy">
+          <button
+            type="button"
+            className="task-manager-table-row__title"
+            onClick={(event) => {
+              event.stopPropagation();
+              onView(task);
+            }}
+          >
+            {task.title}
+          </button>
+          {task.description ? (
+            <p className="task-manager-table-row__description">{task.description}</p>
+          ) : null}
+        </div>
+      </div>
+      <div className="task-manager-table-row__cell" data-column-key="time">
+        <span
+          className="task-manager-table-row__pill task-manager-table-row__pill--time"
+          title={dateTime.time ? `${dateTime.date} ${dateTime.time}` : dateTime.date}
+        >
+          <FigmaIcon name="calendar" size={14} className="task-manager-table-row__meta-icon" aria-hidden="true" />
+          <span className="task-manager-table-row__pill-stack">
+            <span className="task-manager-table-row__pill-text">{dateTime.date}</span>
+            {dateTime.time ? <em>{dateTime.time}</em> : null}
+          </span>
+        </span>
+      </div>
+      <div className="task-manager-table-row__cell" data-column-key="progress">
+        {renderProgressContent(task, effectiveDate, resolvedDayStartHour)}
+      </div>
+      <div className="task-manager-table-row__cell" data-column-key="scene">
+        <span
+          className="task-manager-table-row__pill task-manager-table-row__pill--plain"
+          style={{ '--pill-color': sceneColor } as React.CSSProperties}
+          title={sceneLabel}
+        >
+          <FigmaIcon name="appstore" size={14} className="task-manager-table-row__meta-icon" aria-hidden="true" />
+          <span className="task-manager-table-row__pill-text">{sceneLabel}</span>
+        </span>
+      </div>
+      <div className="task-manager-table-row__cell" data-column-key="quadrant">
+        <span
+          className="task-manager-table-row__pill task-manager-table-row__pill--plain"
+          style={{ '--pill-color': quadrantColor } as React.CSSProperties}
+          title={quadrantLabel}
+        >
+          <FigmaIcon name="flag" size={14} className="task-manager-table-row__meta-icon" aria-hidden="true" />
+          <span className="task-manager-table-row__pill-text">{quadrantLabel}</span>
+        </span>
+      </div>
+      <div className="task-manager-table-row__cell" data-column-key="status">
+        {renderStatusContent(task, effectiveDate, resolvedDayStartHour)}
+      </div>
+      <div data-column-key="actions">
+        <div className="task-manager-table-row__actions" onClick={(event) => event.stopPropagation()}>
+          {task.dateMode !== 'recurring' ? (
+            <DSGhostButton
+              size="sm"
+              iconOnly
+              icon="check-circle"
+              className={isCompleted ? 'task-manager-action-completed' : undefined}
+              aria-pressed={isCompleted}
+              aria-label={isCompleted ? '标记为未完成' : '标记为完成'}
+              title={isCompleted ? '标记为未完成' : '标记为完成'}
+              onClick={() => {
+                const nextStatus = isCompleted ? 'todo' : 'completed';
+                void onTaskUpdate({ ...task, status: nextStatus });
+              }}
+            />
+          ) : null}
+          <DSGhostButton
+            size="sm"
+            iconOnly
+            icon="edit"
+            aria-label="编辑"
+            title="编辑"
+            onClick={() => onEdit(task)}
+          />
+          <Popconfirm
+            title={isRecurringOccurrence ? '确定跳过此次重复日程吗？' : '确定删除此任务吗？'}
+            onConfirm={(event) => {
+              event?.stopPropagation();
+              return onDelete(task);
+            }}
+            onCancel={(event) => event?.stopPropagation()}
+            okText={isRecurringOccurrence ? '跳过此次' : '删除'}
+            cancelText="取消"
+            okButtonProps={{ danger: true }}
+            classNames={{ root: 'task-manager-paper-popconfirm' }}
+          >
+            <DSGhostButton
+              size="sm"
+              iconOnly
+              icon="trash"
+              intent="danger"
+              aria-label={isRecurringOccurrence ? '跳过此次重复日程' : '删除'}
+              title={isRecurringOccurrence ? '跳过此次重复日程' : '删除'}
+            />
+          </Popconfirm>
+        </div>
+      </div>
+    </article>
+  );
+});
+
+TaskManagerTaskTableRow.displayName = 'TaskManagerTaskTableRow';
 
 const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
   tasks,
@@ -77,26 +331,29 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
   const tableScrollbar = useTransientScrollbar();
   const [sort, setSort] = useState<SortState>({ key: 'time', direction: 'ascend' });
   const headerViewportRef = useRef<HTMLDivElement | null>(null);
+  const bodyScrollRef = useRef<HTMLDivElement | null>(null);
   const frameRef = useRef<HTMLDivElement | null>(null);
   const [frameWidth, setFrameWidth] = useState(0);
+  const [scrollTop, setScrollTop] = useState(0);
+  const [viewportHeight, setViewportHeight] = useState(0);
+  const [fallbackVisibleCount, setFallbackVisibleCount] = useState(FALLBACK_CHUNK_SIZE);
   const resizeStateRef = useRef<ColumnResizeState | null>(null);
   const [resizingKey, setResizingKey] = useState<TaskManagerTableColumnKey | null>(null);
-  const [columnWidths, setColumnWidths] = useState<ColumnWidthState>(() => buildDefaultColumnWidths());
-  const [hasManualResize, setHasManualResize] = useState(false);
+  const [manualResize, setManualResize] = useState<ManualResizeState | null>(null);
   const sortedTasks = useMemo(
     () => sortTaskManagerTableTasks(tasks, sort.key, sort.direction, effectiveDate, resolvedDayStartHour),
     [effectiveDate, resolvedDayStartHour, sort.direction, sort.key, tasks],
   );
-  const tableMinWidth = useMemo(
-    () => TASK_MANAGER_TABLE_COLUMNS.reduce((total, column) => total + columnWidths[column.key], 48),
-    [columnWidths],
-  );
 
   useEffect(() => {
     const frame = frameRef.current;
-    if (!frame) return undefined;
+    const bodyScroll = bodyScrollRef.current;
+    if (!frame && !bodyScroll) return undefined;
 
-    const measure = () => setFrameWidth(frame.clientWidth);
+    const measure = () => {
+      if (frame) setFrameWidth(frame.clientWidth);
+      if (bodyScroll) setViewportHeight(bodyScroll.clientHeight);
+    };
     measure();
 
     if (typeof ResizeObserver === 'undefined') {
@@ -105,36 +362,52 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
     }
 
     const observer = new ResizeObserver(measure);
-    observer.observe(frame);
+    if (frame) observer.observe(frame);
+    if (bodyScroll) observer.observe(bodyScroll);
     return () => observer.disconnect();
   }, []);
 
-  // 窗口较窄时（1220 / 1180 内容区约 960 / 920），表格默认列宽合计会超过
-  // 实际卡片宽度，导致最后一列被场景裁切。按可用宽度等比压缩列宽，
-  // 让表头和表体一起收进卡片；用户手动拖拽后固定当前列宽，交由横向滚动承接。
+  useEffect(() => {
+    setFallbackVisibleCount(FALLBACK_CHUNK_SIZE);
+  }, [sort.direction, sort.key, sortedTasks.length]);
+
   const fittedTable = useMemo(() => {
-    const horizontalPadding = 48;
-    const naturalWidth = tableMinWidth;
-    const available = frameWidth > 0 ? frameWidth : naturalWidth;
-    const scale = !hasManualResize && available < naturalWidth
-      ? Math.max(0.55, (available - horizontalPadding) / Math.max(1, naturalWidth - horizontalPadding))
-      : 1;
-    const widthEntries = TASK_MANAGER_TABLE_COLUMNS.map((column) => {
-      const fittedWidth = scale === 1
-        ? columnWidths[column.key]
-        : column.key === 'actions'
-          ? Math.max(100, Math.round(columnWidths[column.key] * scale))
-          : Math.max(44, Math.round(columnWidths[column.key] * scale));
-      return [column.key, fittedWidth] as const;
-    });
-    const widthMap = Object.fromEntries(widthEntries) as ColumnWidthState;
-    const widths = widthEntries.map(([, width]) => width);
+    const available = frameWidth > 0 ? frameWidth : DEFAULT_TABLE_MIN_WIDTH;
+    const autoWidths = computeAutoFitColumnWidths(available);
+
+    let widthMap: ColumnWidthState;
+    if (!manualResize) {
+      widthMap = autoWidths;
+    } else if (available <= manualResize.anchorFrameWidth || manualResize.anchorFrameWidth === 0) {
+      widthMap = manualResize.widths;
+    } else {
+      const wasNarrowDrag = manualResize.anchorFrameWidth > 0 && manualResize.anchorFrameWidth < DEFAULT_TABLE_MIN_WIDTH;
+      widthMap = Object.fromEntries(
+        TASK_MANAGER_TABLE_COLUMNS.map((column) => {
+          if (!manualResize.editedKeys.includes(column.key)) {
+            return [column.key, Math.max(manualResize.widths[column.key], autoWidths[column.key])];
+          }
+          if (wasNarrowDrag) {
+            const delta = manualResize.widths[column.key] - manualResize.baselineWidths[column.key];
+            const expanded = clampColumnWidth(
+              autoWidths[column.key] + delta,
+              column,
+              Math.min(column.minWidth, manualResize.widths[column.key]),
+            );
+            return [column.key, expanded];
+          }
+          return [column.key, manualResize.widths[column.key]];
+        }),
+      ) as ColumnWidthState;
+    }
+
+    const widths = TASK_MANAGER_TABLE_COLUMNS.map((column) => widthMap[column.key]);
     return {
       widthMap,
       template: widths.map((width) => `${width}px`).join(' '),
-      minWidth: widths.reduce((total, width) => total + width, horizontalPadding),
+      minWidth: widths.reduce((total, width) => total + width, TABLE_HORIZONTAL_PADDING),
     };
-  }, [columnWidths, frameWidth, hasManualResize, tableMinWidth]);
+  }, [frameWidth, manualResize]);
 
   useEffect(() => {
     const handlePointerMove = (event: PointerEvent) => {
@@ -149,11 +422,15 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
         column,
         Math.min(column.minWidth, resizeState.startWidth),
       );
-      setColumnWidths((current) => (
-        current[resizeState.key] === nextWidth
-          ? current
-          : { ...current, [resizeState.key]: nextWidth }
-      ));
+      setManualResize((current) => {
+        if (!current || current.widths[resizeState.key] === nextWidth) {
+          return current;
+        }
+        return {
+          ...current,
+          widths: { ...current.widths, [resizeState.key]: nextWidth },
+        };
+      });
     };
 
     const stopResize = () => {
@@ -214,10 +491,34 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
     }
 
     const activeWidths = fittedTable.widthMap;
-    if (!hasManualResize) {
-      setColumnWidths(activeWidths);
-      setHasManualResize(true);
-    }
+    const available = frameWidth > 0 ? frameWidth : DEFAULT_TABLE_MIN_WIDTH;
+    const autoAtAvailable = computeAutoFitColumnWidths(available);
+
+    setManualResize((current) => {
+      if (!current) {
+        return {
+          widths: activeWidths,
+          baselineWidths: autoAtAvailable,
+          editedKeys: [column.key],
+          anchorFrameWidth: frameWidth > 0 ? frameWidth : 0,
+        };
+      }
+      const editedKeys = current.editedKeys.includes(column.key)
+        ? current.editedKeys
+        : [...current.editedKeys, column.key];
+      const preservedBaselines = Object.fromEntries(
+        current.editedKeys.map((key) => [key, current.baselineWidths[key]]),
+      );
+      return {
+        widths: activeWidths,
+        baselineWidths: {
+          ...autoAtAvailable,
+          ...preservedBaselines,
+        } as ColumnWidthState,
+        editedKeys,
+        anchorFrameWidth: frameWidth > 0 ? frameWidth : 0,
+      };
+    });
 
     resizeStateRef.current = {
       key: column.key,
@@ -230,12 +531,81 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
     tableScrollbar.showScrollbar();
   };
 
+  const handleResizeReset = (
+    column: (typeof TASK_MANAGER_TABLE_COLUMNS)[number],
+    event: React.MouseEvent<HTMLSpanElement>,
+  ) => {
+    if (column.resizable === false) return;
+    event.preventDefault();
+    event.stopPropagation();
+    setManualResize((current) => {
+      if (!current) return null;
+      const remainingEdited = current.editedKeys.filter((key) => key !== column.key);
+      if (remainingEdited.length === 0) {
+        return null;
+      }
+      const available = frameWidth > 0 ? frameWidth : DEFAULT_TABLE_MIN_WIDTH;
+      const autoAtAvailable = computeAutoFitColumnWidths(available);
+      return {
+        ...current,
+        widths: { ...current.widths, [column.key]: autoAtAvailable[column.key] },
+        baselineWidths: { ...current.baselineWidths, [column.key]: autoAtAvailable[column.key] },
+        editedKeys: remainingEdited,
+      };
+    });
+  };
+
   const handleTableScroll: React.UIEventHandler<HTMLDivElement> = (event) => {
     tableScrollbar.handleScroll(event);
-    if (headerViewportRef.current) {
-      headerViewportRef.current.scrollLeft = event.currentTarget.scrollLeft;
+    const nextScrollLeft = event.currentTarget.scrollLeft;
+    if (headerViewportRef.current && headerViewportRef.current.scrollLeft !== nextScrollLeft) {
+      headerViewportRef.current.scrollLeft = nextScrollLeft;
+    }
+    if (sortedTasks.length > LARGE_LIST_THRESHOLD) {
+      setScrollTop(event.currentTarget.scrollTop);
     }
   };
+
+  const handleHeaderScroll: React.UIEventHandler<HTMLDivElement> = (event) => {
+    const nextScrollLeft = event.currentTarget.scrollLeft;
+    if (bodyScrollRef.current && bodyScrollRef.current.scrollLeft !== nextScrollLeft) {
+      bodyScrollRef.current.scrollLeft = nextScrollLeft;
+    }
+  };
+
+  const windowSlice = useMemo(() => {
+    const total = sortedTasks.length;
+    if (total <= LARGE_LIST_THRESHOLD) {
+      return {
+        items: sortedTasks,
+        topPad: 0,
+        bottomPad: 0,
+        hasMoreFallback: false,
+      };
+    }
+
+    if (viewportHeight > 0) {
+      const startIndex = Math.max(0, Math.floor(scrollTop / TABLE_ROW_HEIGHT) - VIRTUAL_OVERSCAN);
+      const endIndex = Math.min(
+        total,
+        Math.ceil((scrollTop + viewportHeight) / TABLE_ROW_HEIGHT) + VIRTUAL_OVERSCAN,
+      );
+      return {
+        items: sortedTasks.slice(startIndex, endIndex),
+        topPad: startIndex * TABLE_ROW_HEIGHT,
+        bottomPad: (total - endIndex) * TABLE_ROW_HEIGHT,
+        hasMoreFallback: false,
+      };
+    }
+
+    const endIndex = Math.min(total, fallbackVisibleCount);
+    return {
+      items: sortedTasks.slice(0, endIndex),
+      topPad: 0,
+      bottomPad: 0,
+      hasMoreFallback: endIndex < total,
+    };
+  }, [fallbackVisibleCount, scrollTop, sortedTasks, viewportHeight]);
 
   const renderHeaderCell = (column: (typeof TASK_MANAGER_TABLE_COLUMNS)[number]) => {
     if (!column.sortable) {
@@ -258,96 +628,6 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
     );
   };
 
-  const renderProgress = (task: Task) => {
-    if (!isProjectTask(task) || !task.progressConfig) {
-      return <span className="task-manager-table-row__muted">-</span>;
-    }
-
-    const metrics = resolveTaskProgressMetrics(task, effectiveDate, resolvedDayStartHour);
-    if (!metrics) return <span className="task-manager-table-row__muted">-</span>;
-
-    return (
-      <div className="task-manager-table-row__progress">
-        <span
-          className="task-manager-progress-bar"
-          role="progressbar"
-          aria-valuenow={Math.round(metrics.percent)}
-          aria-valuemin={0}
-          aria-valuemax={100}
-        >
-          <span
-            className="task-manager-progress-bar__fill"
-            style={{ width: `${metrics.percent}%` }}
-          />
-        </span>
-        <span>{metrics.currentDisplay} / {metrics.totalDisplay} {metrics.unit}</span>
-      </div>
-    );
-  };
-
-  const renderStatus = (task: Task) => {
-    const projectStatus = isProjectTask(task) ? getProjectStatus(task, effectiveDate, resolvedDayStartHour) : null;
-    const statusColor = projectStatus
-      ? getProjectStatusColor(projectStatus)
-      : getTaskStatusColor(task.status);
-    const statusLabel = getTaskStatusLabel(task, effectiveDate, resolvedDayStartHour);
-
-    return (
-      <span
-        className="task-manager-table-row__pill task-manager-table-row__pill--status"
-        style={{ '--pill-color': statusColor } as React.CSSProperties}
-        title={statusLabel}
-      >
-        <i className="task-manager-table-row__status-dot" aria-hidden="true" />
-        <span className="task-manager-table-row__pill-text">{statusLabel}</span>
-      </span>
-    );
-  };
-
-  const renderActions = (task: Task, isCompleted: boolean) => {
-    return (
-      <div className="task-manager-table-row__actions" onClick={(event) => event.stopPropagation()}>
-        {task.dateMode !== 'recurring' ? (
-          <DSGhostButton
-            size="sm"
-            iconOnly
-            icon="check-circle"
-            className={isCompleted ? 'task-manager-action-completed' : undefined}
-            aria-pressed={isCompleted}
-            aria-label={isCompleted ? '标记为未完成' : '标记为完成'}
-            title={isCompleted ? '标记为未完成' : '标记为完成'}
-            onClick={() => {
-              const nextStatus = isCompleted ? 'todo' : 'completed';
-              void onTaskUpdate({ ...task, status: nextStatus });
-            }}
-          />
-        ) : null}
-        <DSGhostButton
-          size="sm"
-          iconOnly
-          icon="edit"
-          aria-label="编辑"
-          title="编辑"
-          onClick={() => onEdit(task)}
-        />
-        <Popconfirm
-          title="确定删除此任务吗？"
-          onConfirm={(event) => {
-            event?.stopPropagation();
-            return onDelete(task);
-          }}
-          onCancel={(event) => event?.stopPropagation()}
-          okText="删除"
-          cancelText="取消"
-          okButtonProps={{ danger: true }}
-          classNames={{ root: 'task-manager-paper-popconfirm' }}
-        >
-          <DSGhostButton size="sm" iconOnly icon="trash" intent="danger" aria-label="删除" title="删除" />
-        </Popconfirm>
-      </div>
-    );
-  };
-
   return (
     <section
       className="task-manager-table-view"
@@ -366,6 +646,7 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
           ref={headerViewportRef}
           className="task-manager-table-header-viewport"
           data-testid="task-manager-table-header-viewport"
+          onScroll={handleHeaderScroll}
         >
           <div
             className="task-manager-table-header"
@@ -395,8 +676,10 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
                       aria-valuenow={fittedTable.widthMap[column.key]}
                       aria-valuemin={column.minWidth}
                       aria-valuemax={column.maxWidth}
+                      title="拖拽调整列宽，双击恢复默认宽度"
                       tabIndex={-1}
                       onPointerDown={(event) => handleResizeStart(column, event)}
+                      onDoubleClick={(event) => handleResizeReset(column, event)}
                     />
                   ) : null}
                 </div>
@@ -405,107 +688,59 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
           </div>
         </div>
         <div
+          ref={bodyScrollRef}
           data-testid="task-manager-table-scroll"
           className={`task-manager-table-view__scroll task-manager-scroll-fade-y ${tableScrollbar.scrollbarClassName}`}
           onScroll={handleTableScroll}
         >
           <div className="task-manager-table-view__surface">
-          {sortedTasks.length > 0 ? (
-            <div className="task-manager-table-body">
-              {sortedTasks.map((task) => {
-                const dateTime = formatTaskDateTime(task, settings);
-                const sceneColor = getTaskSceneTextColor(task.scene);
-                const sceneLabel = getTaskSceneLabel(task);
-                const quadrantColor = getTaskQuadrantTextColor(task.quadrant);
-                const quadrantLabel = getTaskQuadrantLabel(task);
-                const isSelected = Boolean(selectedTaskId && selectedTaskId === task.id);
-                const isCompleted = isProjectTask(task)
-                  ? getProjectStatus(task, effectiveDate, resolvedDayStartHour) === 'completed'
-                  : task.status === 'completed';
-
-                return (
-                  <article
-                    key={task.id}
-                    className={[
-                      'task-manager-table-row',
-                      isSelected ? 'task-manager-table-row--selected' : '',
-                      isCompleted ? 'task-manager-table-row--completed' : '',
-                    ].filter(Boolean).join(' ')}
-                    data-testid="task-manager-table-row"
-                    data-column-template={fittedTable.template}
-                    aria-current={isSelected ? 'true' : undefined}
-                    onClick={() => onView(task)}
-                    title={task.title}
-                  >
-                    <div className="task-manager-table-row__task" data-column-key="task">
-                      <span
-                        className="task-manager-table-row__color"
-                        style={{ backgroundColor: task.color || 'var(--lm-paper-accent)' }}
-                        aria-hidden="true"
-                      />
-                      <div className="task-manager-table-row__copy">
-                        <button
-                          type="button"
-                          className="task-manager-table-row__title"
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            onView(task);
-                          }}
-                        >
-                          {task.title}
-                        </button>
-                        {task.description ? (
-                          <p className="task-manager-table-row__description">{task.description}</p>
-                        ) : null}
-                      </div>
-                    </div>
-                    <div className="task-manager-table-row__cell" data-column-key="time">
-                      <span
-                        className="task-manager-table-row__pill task-manager-table-row__pill--time"
-                        title={dateTime.time ? `${dateTime.date} ${dateTime.time}` : dateTime.date}
-                      >
-                        <FigmaIcon name="calendar" size={14} className="task-manager-table-row__meta-icon" aria-hidden="true" />
-                        <span className="task-manager-table-row__pill-stack">
-                          <span className="task-manager-table-row__pill-text">{dateTime.date}</span>
-                          {dateTime.time ? <em>{dateTime.time}</em> : null}
-                        </span>
-                      </span>
-                    </div>
-                    <div data-column-key="progress">{renderProgress(task)}</div>
-                    <div className="task-manager-table-row__cell" data-column-key="scene">
-                      <span
-                        className="task-manager-table-row__pill task-manager-table-row__pill--plain"
-                        style={{ '--pill-color': sceneColor } as React.CSSProperties}
-                        title={sceneLabel}
-                      >
-                        <FigmaIcon name="appstore" size={14} className="task-manager-table-row__meta-icon" aria-hidden="true" />
-                        <span className="task-manager-table-row__pill-text">{sceneLabel}</span>
-                      </span>
-                    </div>
-                    <div className="task-manager-table-row__cell" data-column-key="quadrant">
-                      <span
-                        className="task-manager-table-row__pill task-manager-table-row__pill--plain"
-                        style={{ '--pill-color': quadrantColor } as React.CSSProperties}
-                        title={quadrantLabel}
-                      >
-                        <FigmaIcon name="flag" size={14} className="task-manager-table-row__meta-icon" aria-hidden="true" />
-                        <span className="task-manager-table-row__pill-text">{quadrantLabel}</span>
-                      </span>
-                    </div>
-                    <div className="task-manager-table-row__cell" data-column-key="status">{renderStatus(task)}</div>
-                    <div data-column-key="actions">{renderActions(task, isCompleted)}</div>
-                  </article>
-                );
-              })}
-            </div>
-          ) : (
-            <TaskManagerEmptyState
-              view="table"
-              density="compact"
-              className="task-manager-table-view__empty"
-              onAddTask={onAddTask}
-            />
-          )}
+            {sortedTasks.length > 0 ? (
+              <>
+                <div
+                  className="task-manager-table-body"
+                  style={
+                    windowSlice.topPad > 0 || windowSlice.bottomPad > 0
+                      ? { paddingTop: windowSlice.topPad, paddingBottom: windowSlice.bottomPad }
+                      : undefined
+                  }
+                >
+                  {windowSlice.items.map((task) => (
+                    <TaskManagerTaskTableRow
+                      key={task.id}
+                      task={task}
+                      settings={settings}
+                      effectiveDate={effectiveDate}
+                      resolvedDayStartHour={resolvedDayStartHour}
+                      columnTemplate={fittedTable.template}
+                      isSelected={Boolean(selectedTaskId && selectedTaskId === task.id)}
+                      onEdit={onEdit}
+                      onView={onView}
+                      onTaskUpdate={onTaskUpdate}
+                      onDelete={onDelete}
+                    />
+                  ))}
+                </div>
+                {windowSlice.hasMoreFallback ? (
+                  <div className="task-manager-table-view__load-more">
+                    <DSButton
+                      size="sm"
+                      mode="outlined"
+                      intent="solid"
+                      onClick={() => setFallbackVisibleCount((count) => Math.min(sortedTasks.length, count + FALLBACK_CHUNK_SIZE))}
+                    >
+                      加载更多（剩余 {sortedTasks.length - windowSlice.items.length} 项）
+                    </DSButton>
+                  </div>
+                ) : null}
+              </>
+            ) : (
+              <TaskManagerEmptyState
+                view="table"
+                density="compact"
+                className="task-manager-table-view__empty"
+                onAddTask={onAddTask}
+              />
+            )}
           </div>
         </div>
       </div>

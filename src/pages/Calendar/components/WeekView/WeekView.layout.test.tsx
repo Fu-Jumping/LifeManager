@@ -1030,4 +1030,161 @@ describe('WeekView prototype layout', () => {
     expect(tueTask).toHaveAttribute('aria-label', expect.stringContaining('11:30 PM – 次日 12:00 AM'));
     expect(wedTask).toHaveTextContent('12:00 AM – 01:00 AM');
   });
+
+  it('T09-02: resolves semester matching the viewed week instead of forcing the global current semester', () => {
+    const data = buildData();
+    data.semesters = [
+      {
+        id: 'sem-fall',
+        name: '2025 秋',
+        startDate: '2025-09-01',
+        totalWeeks: 18,
+        isCurrent: false,
+        deletedAt: null,
+      },
+      {
+        id: 'sem-spring',
+        name: '2026 春',
+        startDate: '2026-03-02',
+        totalWeeks: 18,
+        isCurrent: true,
+        deletedAt: null,
+      },
+    ];
+    data.courses = [
+      {
+        id: 'course-fall',
+        name: '秋季专属课程',
+        color: '#3d6cb9',
+        semesterId: 'sem-fall',
+        schedule: [{ id: 's-fall', dayOfWeek: 1, startTime: '09:00', endTime: '11:00', weekType: 'all', startWeek: 1, endWeek: 18 }],
+      },
+      {
+        id: 'course-spring',
+        name: '春季专属课程',
+        color: '#10b981',
+        semesterId: 'sem-spring',
+        schedule: [{ id: 's-spring', dayOfWeek: 1, startTime: '14:00', endTime: '16:00', weekType: 'all', startWeek: 1, endWeek: 18 }],
+      },
+    ];
+
+    const { container } = render(
+      <WeekView
+        date={dayjs('2025-09-08')}
+        data={data}
+        onTaskCheck={vi.fn()}
+        onTaskClick={vi.fn()}
+        onCourseClick={vi.fn()}
+        onTaskDrop={vi.fn()}
+      />,
+    );
+
+    expect(container).toHaveTextContent('秋季专属课程');
+    expect(container).not.toHaveTextContent('春季专属课程');
+  });
+
+  it('T09-05: splits adjacent short (<24m) blocks into side-by-side columns instead of overlapping vertically', () => {
+    const data = buildData();
+    data.tasks = [
+      {
+        id: 'short-1',
+        title: '短日程一',
+        status: 'todo',
+        dateMode: 'single',
+        startDate: '2026-05-04',
+        planDate: '2026-05-04',
+        startTime: '09:00',
+        endTime: '09:15',
+      },
+      {
+        id: 'short-2',
+        title: '紧邻日程二',
+        status: 'todo',
+        dateMode: 'single',
+        startDate: '2026-05-04',
+        planDate: '2026-05-04',
+        startTime: '09:15',
+        endTime: '10:00',
+      },
+    ];
+
+    const { container } = render(
+      <WeekView
+        date={dayjs('2026-05-04')}
+        data={data}
+        startHour={8}
+        endHour={22}
+        onTaskCheck={vi.fn()}
+        onTaskClick={vi.fn()}
+        onCourseClick={vi.fn()}
+        onTaskDrop={vi.fn()}
+      />,
+    );
+
+    const blocks = container.querySelectorAll<HTMLElement>('.cal-day-lane[data-date="2026-05-04"] .cal-event-block');
+    expect(blocks).toHaveLength(2);
+    expect(blocks[0].style.width).toBe('calc(50% - 3px)');
+    expect(blocks[1].style.width).toBe('calc(50% - 3px)');
+    expect(blocks[0].style.left).toBe('calc(0% + 1.5px)');
+    expect(blocks[1].style.left).toBe('calc(50% + 1.5px)');
+  });
+
+  it('T09-07: shows clickable early/late indicators when out-of-hours events exist and expands visible hours on click', () => {
+    const data = buildData();
+    data.tasks = [
+      {
+        id: 'early-task',
+        title: '清晨锻炼',
+        status: 'todo',
+        dateMode: 'single',
+        startDate: '2026-05-04',
+        planDate: '2026-05-04',
+        startTime: '06:30',
+        endTime: '07:30',
+      },
+      {
+        id: 'late-task',
+        title: '深夜复盘',
+        status: 'todo',
+        dateMode: 'single',
+        startDate: '2026-05-05',
+        planDate: '2026-05-05',
+        startTime: '22:15',
+        endTime: '23:30',
+      },
+    ];
+
+    render(
+      <WeekView
+        date={dayjs('2026-05-04')}
+        data={data}
+        startHour={8}
+        endHour={22}
+        onTaskCheck={vi.fn()}
+        onTaskClick={vi.fn()}
+        onCourseClick={vi.fn()}
+        onTaskDrop={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByText('清晨锻炼')).not.toBeInTheDocument();
+    expect(screen.queryByText('深夜复盘')).not.toBeInTheDocument();
+
+    const earlyToggle = screen.getByTestId('week-view-early-hours-toggle');
+    const lateToggle = screen.getByTestId('week-view-late-hours-toggle');
+    expect(earlyToggle).toHaveTextContent('08:00 前另有 1 项日程');
+    expect(lateToggle).toHaveTextContent('22:00 后另有 1 项日程');
+
+    fireEvent.click(earlyToggle);
+    expect(screen.getByText('清晨锻炼')).toBeInTheDocument();
+    expect(earlyToggle).toHaveTextContent('已展开 08:00 前时段');
+
+    fireEvent.click(lateToggle);
+    expect(screen.getByText('深夜复盘')).toBeInTheDocument();
+    expect(lateToggle).toHaveTextContent('已展开 22:00 后时段');
+
+    // 点击收起恢复
+    fireEvent.click(earlyToggle);
+    expect(screen.queryByText('清晨锻炼')).not.toBeInTheDocument();
+  });
 });

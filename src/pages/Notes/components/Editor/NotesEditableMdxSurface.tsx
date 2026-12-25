@@ -32,13 +32,18 @@ import {
 import type { MDXEditorMethods } from '@mdxeditor/editor';
 import { CLEAR_HISTORY_COMMAND, type LexicalEditor } from 'lexical';
 import { markdownCodeBlockLanguages } from '../../../../components/markdown/markdownRendererPlugins';
-import { localImagePreviewHandler } from '../../../../components/markdown/localImagePreview';
-import { isSafeExternalLinkUrl } from '../../../../utils/urlUtils';
+import { createLocalImagePreviewHandler } from '../../../../components/markdown/localImagePreview';
+import {
+  isSafeExternalLinkUrl,
+  localMediaSourceToFilePath,
+  type LocalMediaResolveOptions,
+} from '../../../../utils/urlUtils';
 import {
   createSafeMdxHtmlPlugin,
   sanitizeHtmlDomTree,
   sanitizeMarkdownHtml,
 } from '../../../../utils/htmlSanitize';
+import { getDirname } from '../../utils/path';
 import { NotesBlockTypeControls } from './NotesBlockTypeControls';
 import { notesCodeMirrorExtensions } from './notesCodeMirrorExtensions';
 import type { NotesEditorDisplayMode } from './notesEditorDisplayMode';
@@ -49,6 +54,8 @@ import { NotesHistoryStateProvider } from './NotesUndoRedoContext';
 interface NotesEditableMdxSurfaceProps {
   markdown: string;
   fileName: string | null;
+  baseDir?: string | null;
+  rootDir?: string | null;
   sessionKey?: string | number;
   hidden?: boolean;
   displayMode: NotesEditorDisplayMode;
@@ -124,6 +131,8 @@ const handleNotesEditorLinkClick = (rawUrl: string): boolean => {
 const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
   markdown,
   fileName,
+  baseDir,
+  rootDir = null,
   sessionKey,
   hidden = false,
   displayMode,
@@ -135,8 +144,34 @@ const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
   onSwitchToSourceMode,
 }) => {
   const effectiveSessionKey = sessionKey ?? fileName ?? 'notes-empty-editor';
-  const sanitizedMarkdown = useMemo(() => sanitizeMarkdownHtml(markdown), [markdown]);
-  const safeHtmlPlugin = useMemo(() => createSafeMdxHtmlPlugin(mdxEditorModule), []);
+  const effectiveBaseDir = useMemo(() => {
+    if (baseDir !== undefined) {
+      return baseDir || null;
+    }
+    if (fileName && localMediaSourceToFilePath(fileName)) {
+      return getDirname(fileName) || null;
+    }
+    return null;
+  }, [baseDir, fileName]);
+  const mediaResolveOptions = useMemo<LocalMediaResolveOptions | undefined>(
+    () => (effectiveBaseDir ? { baseDir: effectiveBaseDir, rootDir } : undefined),
+    [effectiveBaseDir, rootDir],
+  );
+  const mediaResolveOptionsRef = useRef<LocalMediaResolveOptions | undefined>(mediaResolveOptions);
+  mediaResolveOptionsRef.current = mediaResolveOptions;
+
+  const sanitizedMarkdown = useMemo(
+    () => sanitizeMarkdownHtml(markdown, mediaResolveOptions),
+    [markdown, mediaResolveOptions],
+  );
+  const safeHtmlPlugin = useMemo(
+    () => createSafeMdxHtmlPlugin(mdxEditorModule, () => mediaResolveOptionsRef.current),
+    [],
+  );
+  const noteImagePreviewHandler = useMemo(
+    () => createLocalImagePreviewHandler(() => mediaResolveOptionsRef.current),
+    [],
+  );
   const [parseError, setParseError] = useState<string | null>(null);
   const [editorInstanceKey, setEditorInstanceKey] = useState(0);
   const parseErrorRef = useRef<string | null>(null);
@@ -185,7 +220,7 @@ const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
       return false;
     }
 
-    const sanitizedSnippet = sanitizeMarkdownHtml(markdownToInsert);
+    const sanitizedSnippet = sanitizeMarkdownHtml(markdownToInsert, mediaResolveOptionsRef.current);
     if (!sanitizedSnippet && markdownToInsert.trim().length > 0) {
       return true;
     }
@@ -268,7 +303,10 @@ const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
       isSanitizing = true;
       try {
         const editableTarget = surface.querySelector<HTMLElement>('.mdxeditor-root-contenteditable') ?? surface;
-        sanitizeHtmlDomTree(editableTarget, { normalizeMediaAndLinks: true });
+        sanitizeHtmlDomTree(editableTarget, {
+          normalizeMediaAndLinks: true,
+          mediaResolveOptions: mediaResolveOptionsRef.current,
+        });
         observer?.takeRecords();
       } finally {
         isSanitizing = false;
@@ -291,7 +329,7 @@ const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
     return () => {
       observer?.disconnect();
     };
-  }, [effectiveSessionKey, editorInstanceKey, hidden]);
+  }, [effectiveSessionKey, editorInstanceKey, hidden, mediaResolveOptions]);
 
   useLayoutEffect(() => {
     if (lastSessionKeyRef.current !== effectiveSessionKey) {
@@ -457,7 +495,7 @@ const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
             value={sanitizedMarkdown}
             spellCheck={false}
             onChange={(event) => {
-              const nextSanitized = sanitizeMarkdownHtml(event.target.value);
+              const nextSanitized = sanitizeMarkdownHtml(event.target.value, mediaResolveOptionsRef.current);
               lastSyncedMarkdownRef.current = nextSanitized;
               onChange(nextSanitized);
             }}
@@ -528,7 +566,7 @@ const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
             handleNotesEditorLinkClick(url);
           },
         }),
-        imagePlugin({ imagePreviewHandler: localImagePreviewHandler }),
+        imagePlugin({ imagePreviewHandler: noteImagePreviewHandler }),
         tablePlugin(),
         frontmatterPlugin(),
         codeBlockPlugin({ defaultCodeBlockLanguage: 'txt' }),

@@ -13,6 +13,7 @@ import {
 } from '../../../commands/wellness';
 import { DB_UPDATED_EVENT, getDB } from '../../../services/db';
 import { isLogicalToday, toLogicalDayMinutes } from '../../../utils/logicalDate';
+import { resolveDietFavoriteIcons } from '../../../shared/expandedSyncNormalization';
 import { isActiveSyncEntity } from '../../../utils/syncFilters';
 import type { HealthToastAction } from '../../HealthRecord/components/HealthToastContext';
 
@@ -266,7 +267,11 @@ export const useDietFavorites = ({
         return;
       }
 
-      await saveDietFavorite({ ...favorite, name: nextName });
+      await saveDietFavorite({
+        ...favorite,
+        icons: resolveDietFavoriteIcons(favorite),
+        name: nextName,
+      });
       message.success('常吃已重命名');
       setRenamingId(null);
       setRenameValue('');
@@ -320,14 +325,15 @@ export const useDietFavorites = ({
     ) ?? (isToday ? inferMealTypeByHour(dayjs().hour()) : 'lunch' as MealType);
     const time = isToday ? dayjs().format('HH:mm') : '12:30';
     const nowIso = new Date().toISOString();
+    const favoriteIcons = resolveDietFavoriteIcons(favorite);
     const record: DietRecord = {
       id: uuidv4(),
       date: quickLogDate,
       time,
       type: mealType,
       name: favorite.name,
-      icons: favorite.icons ?? [],
-      icon: favorite.icons?.[0],
+      icons: favoriteIcons,
+      icon: favoriteIcons[0],
       tags: (favorite.tags ?? []) as FoodSource[],
       feeling: favorite.feeling,
       createdAt: nowIso,

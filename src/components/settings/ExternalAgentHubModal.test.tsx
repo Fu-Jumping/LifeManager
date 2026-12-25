@@ -10,6 +10,7 @@ import type {
   GeneratedClientConfigSnippet,
 } from '../../shared/externalAgentTypes';
 import { ExternalAgentHubModal } from './ExternalAgentHubModal';
+import { EXTERNAL_AGENT_BATCH_UNDONE_EVENT } from '../SpectatorModeBanner';
 
 const createLeaseState = (
   overrides: Partial<ExternalAgentLeaseState> = {},
@@ -847,11 +848,24 @@ describe('ExternalAgentHubModal', () => {
     expect(undoBatchMock).toHaveBeenCalledWith('batch-ext4-16');
 
     // Confirm triggers force: true retry and updates batch to undone
-    fireEvent.click(screen.getByTestId('external-agent-force-undo-confirm'));
-    await waitFor(() => {
-      expect(undoBatchMock).toHaveBeenCalledWith('batch-ext4-16', { force: true });
-      expect(screen.queryByTestId('external-agent-force-undo-modal')).not.toBeInTheDocument();
-      expect(panel).toHaveTextContent('已撤销');
-    });
+    const undoneEvents: string[] = [];
+    const onBatchUndone = (event: Event) => {
+      const id = (event as CustomEvent<{ batchId?: string } | undefined>).detail?.batchId;
+      if (id) {
+        undoneEvents.push(id);
+      }
+    };
+    window.addEventListener(EXTERNAL_AGENT_BATCH_UNDONE_EVENT, onBatchUndone as EventListener);
+    try {
+      fireEvent.click(screen.getByTestId('external-agent-force-undo-confirm'));
+      await waitFor(() => {
+        expect(undoBatchMock).toHaveBeenCalledWith('batch-ext4-16', { force: true });
+        expect(screen.queryByTestId('external-agent-force-undo-modal')).not.toBeInTheDocument();
+        expect(panel).toHaveTextContent('已撤销');
+      });
+      expect(undoneEvents).toEqual(['batch-ext4-16']);
+    } finally {
+      window.removeEventListener(EXTERNAL_AGENT_BATCH_UNDONE_EVENT, onBatchUndone as EventListener);
+    }
   });
 });

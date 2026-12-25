@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { App, Form, InputNumber, Select } from 'antd';
 import type { Habit } from '../types';
+import { MAX_SAFE_PROGRESS_VALUE } from '../utils/progressTime';
 import PcColorSwatchField from './PcDialogControls';
 
 import { PaperModal, paperFloatingPanelClassNames, paperModalCompatClassNames } from './paper';
@@ -271,11 +272,14 @@ const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initia
                                                     if (typeof val !== 'number' || !Number.isFinite(val) || val <= 0) {
                                                         throw new Error('目标数值必须大于 0');
                                                     }
+                                                    if (val > MAX_SAFE_PROGRESS_VALUE) {
+                                                        throw new Error(`目标数值不能超过 ${MAX_SAFE_PROGRESS_VALUE}`);
+                                                    }
                                                 },
                                             },
                                         ] : undefined}
                                     >
-                                        <InputNumber min={0} style={{ width: '100%' }} disabled={!isNumericGoal} />
+                                        <InputNumber min={0} max={MAX_SAFE_PROGRESS_VALUE} style={{ width: '100%' }} disabled={!isNumericGoal} />
                                     </Form.Item>
                                 );
                             }}

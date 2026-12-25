@@ -1111,4 +1111,30 @@ describe('focus session runtime', () => {
     expect(runtime.getPendingPersistenceCount()).toBe(0);
     runtime.dispose();
   });
+
+  it('T08-06: resume() 在非暂停状态（idle/running）下直接返回当前 snapshot', async () => {
+    const addFocusSession = vi.fn().mockResolvedValue(undefined);
+    const runtime = createFocusSessionRuntime({
+      addFocusSession,
+      now: () => Date.now(),
+      setInterval: global.setInterval,
+      clearInterval: global.clearInterval,
+    });
+
+    const idleRes = runtime.resume();
+    expect(idleRes.status).toBe('idle');
+
+    await runtime.start({
+      mode: 'pomodoro',
+      customMinutes: 10,
+      initialTimeSeconds: 600,
+      selection: { type: 'custom', label: '非暂停恢复校验' },
+      soundsEnabled: false,
+    });
+
+    const runningRes = runtime.resume();
+    expect(runningRes.status).toBe('running');
+    expect(runningRes.selection.label).toBe('非暂停恢复校验');
+    runtime.dispose();
+  });
 });

@@ -7,6 +7,7 @@ import type { Task } from '../types';
 import type {
   AIAssistantLaunchRequest,
   AIAssistantTaskManagerSourceState,
+  AIAssistantTaskManagerView,
 } from '../types/ai';
 import { resolveRecurringOccurrenceTask } from '../services/recurringTasks';
 import { useTaskManagerData } from './task-manager/hooks/useTaskManagerData';
@@ -28,16 +29,24 @@ interface TaskManagerProps {
   onOpenAIAssistant?: (request: AIAssistantLaunchRequest) => void;
   restoreState?: AIAssistantTaskManagerSourceState | null;
   onRestoreStateApplied?: () => void;
+  onAIContextStateChange?: (ctx: {
+    activeView: AIAssistantTaskManagerView;
+    activeDate: string;
+    contextSummary: string;
+  } | null) => void;
 }
 
 const TaskManager: React.FC<TaskManagerProps> = ({
   onOpenAIAssistant,
   restoreState,
   onRestoreStateApplied,
+  onAIContextStateChange,
 }) => {
   const { message } = App.useApp();
   const [isTaskEditModalVisible, setIsTaskEditModalVisible] = useState(false);
+  const [hasOpenedTaskEditModal, setHasOpenedTaskEditModal] = useState(false);
   const [isRecycleBinVisible, setIsRecycleBinVisible] = useState(false);
+  const [hasOpenedRecycleBinModal, setHasOpenedRecycleBinModal] = useState(false);
   const [editingTask, setEditingTask] = useState<Task | null>(null);
   const [selectedTarget, setSelectedTarget] = useState<{
     id: string;
@@ -146,13 +155,20 @@ const TaskManager: React.FC<TaskManagerProps> = ({
   }, [data.taskOccurrences, data.tasks, selectedTarget, startOfWeek]);
 
   const handleAdd = useCallback(() => {
+    setHasOpenedTaskEditModal(true);
     setEditingTask(null);
     setIsTaskEditModalVisible(true);
   }, []);
 
   const handleEdit = useCallback((task: Task) => {
+    setHasOpenedTaskEditModal(true);
     setEditingTask(task);
     setIsTaskEditModalVisible(true);
+  }, []);
+
+  const handleOpenRecycleBin = useCallback(() => {
+    setHasOpenedRecycleBinModal(true);
+    setIsRecycleBinVisible(true);
   }, []);
 
   const handleViewDetail = useCallback((task: Task) => {
@@ -179,6 +195,29 @@ const TaskManager: React.FC<TaskManagerProps> = ({
     return () => window.removeEventListener('task-manager-open-ai-assistant', handleOpenTaskManagerAIAssistant);
   }, [aiLaunchRequest, onOpenAIAssistant]);
 
+  useEffect(() => {
+    if (!onAIContextStateChange) return;
+    if (data.loading) {
+      onAIContextStateChange(null);
+      return;
+    }
+    onAIContextStateChange({
+      activeView: viewState.activeTab,
+      activeDate: viewState.calendarPanelDate,
+      contextSummary: derived.taskManagerAIContextSummary,
+    });
+  }, [
+    data.loading,
+    derived.taskManagerAIContextSummary,
+    onAIContextStateChange,
+    viewState.activeTab,
+    viewState.calendarPanelDate,
+  ]);
+
+  useEffect(() => () => {
+    onAIContextStateChange?.(null);
+  }, [onAIContextStateChange]);
+
   return (
     <div className="task-manager-page-root">
       <TaskManagerScene
@@ -203,11 +242,11 @@ const TaskManager: React.FC<TaskManagerProps> = ({
         onDeleteTask={actions.handleDelete}
         onKanbanDragEnd={actions.onDragEnd}
         onQuadrantDragEnd={actions.onQuadrantDragEnd}
-        onOpenRecycleBin={() => setIsRecycleBinVisible(true)}
+        onOpenRecycleBin={handleOpenRecycleBin}
         onTaskRefresh={data.fetchTasks}
       />
 
-      {isTaskEditModalVisible ? (
+      {hasOpenedTaskEditModal ? (
         <Suspense fallback={dialogFallback}>
           <TaskEditModal
             visible={isTaskEditModalVisible}
@@ -216,18 +255,16 @@ const TaskManager: React.FC<TaskManagerProps> = ({
             dayStartHour={dayStartHour}
             onCancel={() => {
               setIsTaskEditModalVisible(false);
-              setEditingTask(null);
             }}
             onSuccess={() => {
               setIsTaskEditModalVisible(false);
-              setEditingTask(null);
               void data.fetchTasks();
             }}
           />
         </Suspense>
       ) : null}
 
-      {isRecycleBinVisible ? (
+      {hasOpenedRecycleBinModal ? (
         <Suspense fallback={dialogFallback}>
           <RecycleBinModal
             visible={isRecycleBinVisible}

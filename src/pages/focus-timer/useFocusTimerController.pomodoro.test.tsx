@@ -128,4 +128,125 @@ describe('focus timer controller - pomodoro wiring', () => {
     expect(playSfx).toHaveBeenCalledTimes(1);
     expect(playSfx).toHaveBeenCalledWith('break');
   });
+
+  it('T08-06: exits completed state and syncs idle preview immediately when defaultDurationMinutes changes', () => {
+    window.localStorage.setItem('focusTimerLastMode', 'pomodoro');
+    const focusSessionSetIdlePreview = vi.fn(async () => focusSessionFallbackSnapshot);
+    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+      focusSessionSetIdlePreview,
+    };
+
+    bridgeSnapshot = {
+      ...focusSessionFallbackSnapshot,
+      status: 'completed',
+      mode: 'pomodoro',
+      customMinutes: 25,
+      selection: { type: 'custom', label: '阅读' },
+      hasStarted: false,
+      isActive: false,
+      timeSeconds: 0,
+      initialTimeSeconds: 25 * 60,
+      elapsedMs: 25 * 60 * 1000,
+      startedAtMs: 1_700_000_000_000,
+      completedAtMs: 1_700_001_500_000,
+      displayTime: '25:00',
+      statusLabel: '已完成',
+      modeStatusLabel: '番茄钟 · 已完成',
+      lastEvent: 'completed',
+    };
+
+    const { result, rerender } = renderHook(
+      ({ defaultDurationMinutes }: { defaultDurationMinutes: number }) => useFocusTimerController({
+        defaultDurationMinutes,
+        pomodoroSettings: { ...DEFAULT_POMODORO_SETTINGS },
+        volume: 50,
+        soundsEnabled: true,
+        selection: { type: 'custom', label: '阅读' },
+        onSelectionChange: vi.fn(),
+        onInfo: vi.fn(),
+        onWarning: vi.fn(),
+        onSuccess: vi.fn(),
+        onError: vi.fn(),
+        confirmStop: vi.fn(),
+        playSfx: vi.fn(),
+      }),
+      { initialProps: { defaultDurationMinutes: 25 } },
+    );
+
+    expect(result.current.state.status).toBe('completed');
+    focusSessionSetIdlePreview.mockClear();
+
+    rerender({ defaultDurationMinutes: 15 });
+
+    expect(result.current.state.status).toBe('idle');
+    expect(result.current.state.timeSeconds).toBe(15 * 60);
+    expect(result.current.state.displayTime).toBe('15:00');
+    expect(focusSessionSetIdlePreview).toHaveBeenCalledWith(expect.objectContaining({
+      mode: 'pomodoro',
+      initialTimeSeconds: 15 * 60,
+      remainingSeconds: 15 * 60,
+    }));
+
+    // Subsequent adjustment while runtime snapshot is still catching up also refreshes preview
+    focusSessionSetIdlePreview.mockClear();
+    rerender({ defaultDurationMinutes: 50 });
+
+    expect(result.current.state.status).toBe('idle');
+    expect(result.current.state.displayTime).toBe('50:00');
+    expect(focusSessionSetIdlePreview).toHaveBeenCalledWith(expect.objectContaining({
+      mode: 'pomodoro',
+      initialTimeSeconds: 50 * 60,
+      remainingSeconds: 50 * 60,
+    }));
+  });
+
+  it('T08-06: does not dismiss completed overlay on initial settings hydration matching completed duration', () => {
+    window.localStorage.setItem('focusTimerLastMode', 'pomodoro');
+    const focusSessionSetIdlePreview = vi.fn(async () => focusSessionFallbackSnapshot);
+    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+      focusSessionSetIdlePreview,
+    };
+
+    bridgeSnapshot = {
+      ...focusSessionFallbackSnapshot,
+      status: 'completed',
+      mode: 'pomodoro',
+      customMinutes: 45,
+      selection: { type: 'custom', label: '深度阅读' },
+      hasStarted: false,
+      isActive: false,
+      timeSeconds: 0,
+      initialTimeSeconds: 45 * 60,
+      elapsedMs: 45 * 60 * 1000,
+      startedAtMs: 1_700_000_000_000,
+      completedAtMs: 1_700_002_700_000,
+      displayTime: '45:00',
+      statusLabel: '已完成',
+      modeStatusLabel: '番茄钟 · 已完成',
+      lastEvent: 'completed',
+    };
+
+    const { result, rerender } = renderHook(
+      ({ defaultDurationMinutes }: { defaultDurationMinutes: number }) => useFocusTimerController({
+        defaultDurationMinutes,
+        pomodoroSettings: { ...DEFAULT_POMODORO_SETTINGS },
+        volume: 50,
+        soundsEnabled: true,
+        selection: { type: 'custom', label: '深度阅读' },
+        onSelectionChange: vi.fn(),
+        onInfo: vi.fn(),
+        onWarning: vi.fn(),
+        onSuccess: vi.fn(),
+        onError: vi.fn(),
+        confirmStop: vi.fn(),
+        playSfx: vi.fn(),
+      }),
+      { initialProps: { defaultDurationMinutes: 25 } },
+    );
+
+    rerender({ defaultDurationMinutes: 45 });
+
+    expect(result.current.state.status).toBe('completed');
+    expect(focusSessionSetIdlePreview).not.toHaveBeenCalled();
+  });
 });

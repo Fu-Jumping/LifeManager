@@ -16,7 +16,7 @@ import type { AIWebSearchSettingsConfig } from '../../types/aiStream';
 import type { AppSettings, AppSettingsPatch } from '../../types';
 import type { AIReplyLength } from '../../types/aiChat';
 import { DSButton, DSGhostButton, DSInput, DSSwitch, FigmaIcon } from '../design-system';
-import { paperFloatingPanelClassNames } from '../paper';
+import { PaperModal, paperFloatingPanelClassNames } from '../paper';
 import ExternalAgentStatusPanel from './ExternalAgentStatusPanel';
 import {
   SettingsGroup,
@@ -297,6 +297,7 @@ const UserOptionsAiTab: React.FC<UserOptionsAiTabProps> = ({
   onClearWebSearchKey,
 }) => {
   const [showApiKey, setShowApiKey] = useState(false);
+  const [clearKeyConfirmOpen, setClearKeyConfirmOpen] = useState(false);
   const [hasOpenedExternalHub, setHasOpenedExternalHub] = useState(false);
   const [isExternalHubOpen, setIsExternalHubOpen] = useState(false);
 
@@ -462,13 +463,18 @@ const UserOptionsAiTab: React.FC<UserOptionsAiTabProps> = ({
                   拉取列表
                 </DSButton>
               </div>
+              {!modelValue.trim() ? (
+                <span className="field-hint field-hint--warn" data-testid="ai-model-empty-hint">
+                  当前尚未选择或填写模型名称，请先输入或点击「拉取列表」选择一个模型后再开始对话
+                </span>
+              ) : null}
               {modelDiscoveryLine ? (
                 <span className={`field-hint field-hint--${modelDiscoveryLine.tone}`}>
                   {modelDiscoveryLine.text}
                 </span>
-              ) : (
+              ) : modelValue.trim() ? (
                 <span className="field-hint">可直接输入模型名称，或点击拉取服务商可用模型</span>
-              )}
+              ) : null}
               {providerModelHint ? (
                 <span className="field-hint">{providerModelHint}</span>
               ) : null}
@@ -521,12 +527,17 @@ const UserOptionsAiTab: React.FC<UserOptionsAiTabProps> = ({
                   mode="outlined"
                   data-testid="ai-settings-clear-api-key"
                   disabled={aiSecretLoading}
-                  onClick={onAiKeyClearClick}
+                  onClick={() => setClearKeyConfirmOpen(true)}
                 >
                   清除
                 </DSButton>
               ) : null}
             </div>
+            {aiSecretStatus?.hasKey && !aiKeyDraft.trim() ? (
+              <span className="field-hint field-hint--warn" data-testid="ai-key-empty-draft-hint">
+                输入框已清空，不会自动删除本机密钥；如需彻底删除，请点击「清除」并确认。
+              </span>
+            ) : null}
             <span className={`field-hint field-hint--${secretStatusLine.tone}`}>
               {secretStatusLine.text}
             </span>
@@ -757,6 +768,49 @@ const UserOptionsAiTab: React.FC<UserOptionsAiTabProps> = ({
           />
         </Suspense>
       ) : null}
+
+      <PaperModal
+        open={clearKeyConfirmOpen}
+        onClose={() => setClearKeyConfirmOpen(false)}
+        closeDisabled={aiSecretLoading}
+        kind="form"
+        size="compact"
+        width={420}
+        stackLevel={2}
+        fixedFooter
+        destroyOnHidden
+        title="确认清除已保存的 API Key？"
+        dataTestId="ai-settings-clear-api-key-modal"
+        footer={(
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+            <DSButton
+              intent="solid"
+              mode="outlined"
+              disabled={aiSecretLoading}
+              onClick={() => setClearKeyConfirmOpen(false)}
+            >
+              取消
+            </DSButton>
+            <DSButton
+              intent="danger"
+              mode="primary"
+              loading={aiSecretLoading}
+              disabled={aiSecretLoading}
+              data-testid="ai-settings-clear-api-key-confirm"
+              onClick={() => {
+                setClearKeyConfirmOpen(false);
+                onAiKeyClearClick();
+              }}
+            >
+              确认清除
+            </DSButton>
+          </div>
+        )}
+      >
+        <div style={{ lineHeight: 1.6 }}>
+          清除后将从本机安全存储中移除当前 API Key，再次使用 AI 助手前需要重新填写并保存密钥。
+        </div>
+      </PaperModal>
     </SettingsSection>
   );
 };

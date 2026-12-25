@@ -4,7 +4,7 @@ import {
   matchesRecurringTaskOnDate,
   resolveTasksForDateRange,
 } from './recurringTasks';
-import { isProjectTask } from './projectRules';
+import { getProjectEffectiveRange, isProjectTask } from './projectRules';
 
 type SnapshotLike = Pick<DBData, 'tasks' | 'taskOccurrences'> & {
   settings?: DBData['settings'];
@@ -31,17 +31,28 @@ const isTaskInRange = (
     return false;
   }
 
-  if (
-    (task.dateMode === 'range' && task.startDate && task.endDate)
-    || (task.startDate && task.endDate && task.startDate !== task.endDate)
-  ) {
-    const [start, end] = task.startDate <= task.endDate
-      ? [task.startDate, task.endDate]
-      : [task.endDate, task.startDate];
+  if (isProjectTask(task)) {
+    const effectiveRange = getProjectEffectiveRange(task, options.endDate);
+    if (effectiveRange.startDate && effectiveRange.endDate) {
+      const [start, end] = effectiveRange.startDate <= effectiveRange.endDate
+        ? [effectiveRange.startDate, effectiveRange.endDate]
+        : [effectiveRange.endDate, effectiveRange.startDate];
+      return end >= options.startDate && start <= options.endDate;
+    }
+    const projectAnchor = effectiveRange.startDate || effectiveRange.endDate || task.endDate;
+    return Boolean(projectAnchor && projectAnchor >= options.startDate && projectAnchor <= options.endDate);
+  }
+
+  const startAnchor = task.startDate || task.planDate;
+  const endAnchor = task.endDate;
+  if (startAnchor && endAnchor) {
+    const [start, end] = startAnchor <= endAnchor
+      ? [startAnchor, endAnchor]
+      : [endAnchor, startAnchor];
     return end >= options.startDate && start <= options.endDate;
   }
 
-  const taskDate = task.startDate || task.planDate;
+  const taskDate = startAnchor || endAnchor;
   if (!taskDate) {
     return false;
   }
@@ -57,7 +68,7 @@ export const getTaskDateRangeViews = (
   const recurringTasks = resolveTasksForDateRange(snapshot, options);
 
   return [...directTasks, ...recurringTasks].sort((left, right) => (
-    (left.startDate || left.planDate || '').localeCompare(right.startDate || right.planDate || '')
+    (left.startDate || left.planDate || left.endDate || '').localeCompare(right.startDate || right.planDate || right.endDate || '')
     || (left.startTime ?? '').localeCompare(right.startTime ?? '')
     || left.title.localeCompare(right.title)
     || left.id.localeCompare(right.id)
@@ -76,36 +87,26 @@ export const buildTaskRangeSummary = (
     .filter((task) => includeTask(task));
   const visibleIds = new Set(visibleTasks.map((task) => task.id));
 
+  const validRecurringTasksById = new Map<string, Task>();
+  for (const task of snapshot.tasks) {
+    if (
+      task.dateMode === 'recurring'
+      && task.recurringRule
+      && !task.deletedAt
+    ) {
+      validRecurringTasksById.set(task.id, task);
+    }
+  }
+
   const resolvedStartOfWeek: 0 | 1 =
     (options.startOfWeek ?? snapshot.settings?.schedule?.startOfWeek) === 0 ? 0 : 1;
   const skippedRecurringCount = (snapshot.taskOccurrences ?? []).reduce((count, occurrence) => {
-    if (
-      occurrence.deletedAt
-      || occurrence.statusOverride !== 'skipped'
-      || !includeTask(
-        snapshot.tasks.find((task) => task.id === occurrence.taskId) ?? {
-          id: occurrence.taskId,
-          title: '',
-          status: 'todo',
-          isDailyPlan: false,
-          timeSpent: 0,
-          createdAt: occurrence.createdAt,
-          updatedAt: occurrence.updatedAt,
-          dateMode: 'recurring',
-        } as Task,
-      )
-    ) {
+    if (occurrence.deletedAt || occurrence.statusOverride !== 'skipped') {
       return count;
     }
 
-    const baseTask = snapshot.tasks.find(
-      (task) =>
-        task.id === occurrence.taskId
-        && task.dateMode === 'recurring'
-        && task.recurringRule
-        && !task.deletedAt,
-    );
-    if (!baseTask) {
+    const baseTask = validRecurringTasksById.get(occurrence.taskId);
+    if (!baseTask || !includeTask(baseTask)) {
       return count;
     }
 

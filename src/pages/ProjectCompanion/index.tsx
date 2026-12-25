@@ -288,7 +288,7 @@ const ProjectCompanion: React.FC<ProjectCompanionProps> = ({ initialSection = 'p
                     aria-hidden={activeSection !== 'progress'}
                     hidden={activeSection !== 'progress'}
                   >
-                    <ProjectCompanionProgressPanel railNode={railNode} railVisible={activeSection === 'progress'} />
+                    <ProjectCompanionProgressPanel active={activeSection === 'progress'} railNode={railNode} railVisible={activeSection === 'progress'} />
                   </div>
                   <section
                     id="project-companion-panel-habits"

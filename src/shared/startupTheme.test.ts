@@ -119,4 +119,37 @@ describe('resolveStartupAppearance & 4x6 dual-mode palette', () => {
     expect(html).toContain('#ECEAE6');
     expect(html).toContain("setAttribute('data-color-mode'");
   });
+
+  it('T13-06: guarantees >= 4.5:1 primary solid button contrast in light mode across all themes', async () => {
+    const { PAPER_ACCENT_TOKENS } = await import('./startupTheme');
+    const fsSpecifier = ['node', 'fs'].join(':');
+    const { readFileSync } = await import(/* @vite-ignore */ fsSpecifier);
+    const figmaTokensCss = readFileSync('src/styles/figma-tokens.css', 'utf8');
+
+    const luminance = (hex: string) => {
+      const [r, g, b] = hex
+        .slice(1)
+        .match(/../g)!
+        .map((part) => {
+          const channel = parseInt(part, 16) / 255;
+          return channel <= 0.03928 ? channel / 12.92 : Math.pow((channel + 0.055) / 1.055, 2.4);
+        });
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    const contrast = (fg: string, bg: string) => {
+      const l1 = luminance(fg);
+      const l2 = luminance(bg);
+      return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+    };
+
+    for (const themeName of ['mist', 'sunrise', 'sky', 'emerald', 'sunset', 'soil'] as const) {
+      const token = PAPER_ACCENT_TOKENS.light[themeName];
+      expect(contrast(token.onAccent, token.accent)).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(token.onAccent, token.hover)).toBeGreaterThanOrEqual(4.5);
+    }
+
+    expect(figmaTokensCss).toContain("[data-theme='sunrise']");
+    expect(figmaTokensCss).toContain("[data-theme='sky']");
+    expect(figmaTokensCss).toContain('--lm-ds-theme-on-base: #1A140C;');
+  });
 });

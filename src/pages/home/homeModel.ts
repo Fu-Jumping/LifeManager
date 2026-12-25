@@ -5,6 +5,9 @@ import { QUALITY_OPTIONS } from '../../components/Sleep/constants';
 import { MEAL_LABELS } from '../../constants/diet';
 import { homeV1Assets } from '../../assets/home-v1/homeV1AssetManifest';
 import { resolveTasksForDate } from '../../services/recurringTasks';
+import { getDailyProjectCollections } from '../../services/projectCollections';
+import { getProjectDateSummary, getProjectStatus } from '../../services/projectRules';
+import { resolveTaskProgressMetrics } from '../../services/taskProgressMetrics';
 import {
   computeSleepWindowKpis,
   dedupeSleepRecordsByDate,
@@ -110,6 +113,19 @@ export type HomeJournalView = {
   updatedLabel: string | null;
 };
 
+export type HomeProjectView = {
+  id: string;
+  title: string;
+  color: string;
+  percent: number;
+  currentDisplay: string;
+  totalDisplay: string;
+  unit: string;
+  dateSummary: string | null;
+  completed: boolean;
+  task: Task;
+};
+
 export type HomeMetrics = {
   focusMinutes: number;
   completedTasks: number;
@@ -127,6 +143,7 @@ export type HomeSummaryModel = {
   metrics: HomeMetrics;
   sleep: HomeSleepView;
   tasks: HomeTaskView[];
+  projects: HomeProjectView[];
   diet: HomeDietView;
   habits: HomeHabitView[];
   focus: HomeFocusView;
@@ -603,12 +620,42 @@ const resolveWeekNumber = (date: dayjs.Dayjs, startOfWeek: 0 | 1): number => {
   return Math.floor((currentWeekStartUtc - firstWeekStartUtc) / (7 * 86_400_000)) + 1;
 };
 
+const buildHomeProjects = (
+  data: DBData,
+  currentDate: string,
+): HomeProjectView[] => {
+  const dayStartHour = data.settings?.schedule?.dayStartHour ?? 0;
+  const projectTasks = getDailyProjectCollections(data.tasks, currentDate, dayStartHour);
+
+  return projectTasks
+    .map((task) => {
+      const metrics = resolveTaskProgressMetrics(task, currentDate, dayStartHour);
+      if (!metrics) return null;
+      const status = getProjectStatus(task, currentDate, dayStartHour);
+      const percent = Math.max(0, Math.min(100, metrics.percent));
+      return {
+        id: task.id,
+        title: task.title,
+        color: normalizeTaskColor(task.color),
+        percent,
+        currentDisplay: String(metrics.currentDisplay),
+        totalDisplay: String(metrics.totalDisplay),
+        unit: metrics.unit,
+        dateSummary: getProjectDateSummary(task, currentDate, dayStartHour) || null,
+        completed: status === 'completed' || percent >= 100,
+        task,
+      };
+    })
+    .filter((item): item is HomeProjectView => item !== null);
+};
+
 export const buildHomeSummaryModel = (
   data: DBData,
   currentDate: string,
   nowMs: number = Date.now(),
 ): HomeSummaryModel => {
   const tasks = buildHomeTasks(data, currentDate);
+  const projects = buildHomeProjects(data, currentDate);
   const focus = buildHomeFocus(data, currentDate, nowMs);
   const journal = buildHomeJournal(data, currentDate);
   const current = dayjs(currentDate);
@@ -632,6 +679,7 @@ export const buildHomeSummaryModel = (
     },
     sleep: buildSleepView(data, currentDate),
     tasks,
+    projects,
     diet: buildHomeDiet(data, currentDate),
     habits: buildHomeHabits(data, currentDate),
     focus,

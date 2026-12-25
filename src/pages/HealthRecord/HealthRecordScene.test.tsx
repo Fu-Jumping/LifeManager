@@ -117,6 +117,10 @@ describe('HealthRecordScene（原型三段壳合同）', () => {
     expect(healthPrototypeCss).toContain('box-sizing: border-box;');
     expect(healthPrototypeCss).toContain('var(--lm-paper-accent-hover)');
     expect(healthPrototypeCss).toContain('@container health-stage (inline-size < 860px)');
+    // T11-14：底部留白避让 AI 悬浮球、14 天窄屏隔列展示日期、移除失效 .tl-feel 网格规则
+    expect(healthPrototypeCss).toContain('padding: 18px 26px 76px;');
+    expect(healthPrototypeCss).toContain('.chart-body.is-dense .chart-col:nth-child(odd) .chart-x b');
+    expect(healthPrototypeCss).not.toMatch(/\.tl-feel\s*\{\s*grid-column:\s*3;/);
     expect(healthPrototypeCss).not.toContain('figma-greenhouse');
     expect(healthPrototypeCss).not.toContain('backdrop-filter: blur');
     expect(container.innerHTML).not.toContain('.figma');

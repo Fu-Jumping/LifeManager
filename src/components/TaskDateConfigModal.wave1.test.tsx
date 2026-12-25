@@ -149,7 +149,7 @@ describe('TaskDateConfigModal Wave 1 regressions (TM-12, TM-13, TM-17)', () => {
     fireEvent.click(screen.getByTestId('task-date-config-save'));
 
     expect(
-      await screen.findByText('进度已满，如需重新开启请先调低进度或调大目标'),
+      await screen.findByText('进度已满，如需重新开启请先调低进度或调大目标', {}, { timeout: 5000 }),
     ).toBeInTheDocument();
     expect(onChange).not.toHaveBeenCalled();
 
@@ -187,7 +187,7 @@ describe('TaskDateConfigModal Wave 1 regressions (TM-12, TM-13, TM-17)', () => {
     fireEvent.click(screen.getByTestId('task-date-config-save'));
 
     expect(
-      await screen.findByText('进度已满，如需重新开启请先调低进度或调大目标'),
+      await screen.findByText('进度已满，如需重新开启请先调低进度或调大目标', {}, { timeout: 5000 }),
     ).toBeInTheDocument();
     expect(onChange).not.toHaveBeenCalled();
   });
@@ -257,8 +257,10 @@ describe('TaskDateConfigModal Wave 1 regressions (TM-12, TM-13, TM-17)', () => {
 
     fireEvent.click(screen.getByTestId('task-date-config-save'));
 
-    expect(await screen.findByText('当前进度不能高于总目标')).toBeInTheDocument();
-    expect(await screen.findByText('开始日期晚于今天时，项目状态不能设为进行中')).toBeInTheDocument();
+    expect(await screen.findByText('当前进度不能高于总目标', {}, { timeout: 5000 })).toBeInTheDocument();
+    expect(
+      await screen.findByText('开始日期晚于今天时，项目状态不能设为进行中', {}, { timeout: 5000 }),
+    ).toBeInTheDocument();
     expect(onChange).not.toHaveBeenCalled();
   });
 });

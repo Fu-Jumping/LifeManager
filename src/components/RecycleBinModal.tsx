@@ -68,6 +68,8 @@ const RecycleBinModal: React.FC<RecycleBinModalProps> = ({
   const [loading, setLoading] = useState(false);
   const actingRef = useRef(false);
   const fetchSeqRef = useRef(0);
+  const onSuccessRef = useRef(onSuccess);
+  onSuccessRef.current = onSuccess;
   const [previewTask, setPreviewTask] = useState<Task | null>(null);
   const [openConfirmKey, setOpenConfirmKey] = useState<string | null>(null);
   const [confirmResetKey, setConfirmResetKey] = useState(0);
@@ -92,7 +94,11 @@ const RecycleBinModal: React.FC<RecycleBinModalProps> = ({
     try {
       setInitialLoading(true);
       if (options?.purgeExpired) {
-        await purgeExpiredDeletedTasks(RECYCLE_RETENTION_DAYS);
+        const purgeResult = await purgeExpiredDeletedTasks(RECYCLE_RETENTION_DAYS);
+        if (seq !== fetchSeqRef.current) return;
+        if (purgeResult?.changed || (purgeResult?.removedCount ?? 0) > 0) {
+          onSuccessRef.current?.();
+        }
       }
       const dbData = await getDB();
       if (seq !== fetchSeqRef.current) return;

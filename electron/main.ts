@@ -53,6 +53,7 @@ import {
   syncJournalMirror,
 } from './journalLibrary';
 import {
+  cleanupAllExportWindows,
   drainNotesRootQueue,
   getNotesRoot,
   resetNotesFtsInitialized,
@@ -160,6 +161,7 @@ import {
   createFocusFloatingWindowManager,
   type FocusFloatingWindowManager,
 } from './focusFloatingWindow';
+import { FOCUS_FLOATING_WINDOW_BACKGROUND_COLOR } from '../src/focus-floating/focusFloatingWindowChrome';
 import { DEFAULT_FOCUS_FLOATING_DISPLAY_SETTINGS } from '../src/focus-floating/focusFloatingDisplaySettings';
 import { resolveStartupAppearance } from '../src/shared/startupTheme';
 import { buildWeeklyReflectionPack } from '../src/services/weeklyReflectionPack';
@@ -182,7 +184,7 @@ import type {
   FocusFloatingWindowResizeDelta,
 } from '../src/types';
 
-const { app, BrowserWindow, ipcMain, protocol, nativeImage, dialog, screen, powerMonitor } = electron;
+const { app, BrowserWindow, ipcMain, protocol, nativeImage, dialog, screen, powerMonitor, session } = electron;
 
 // 隔离验收/自动化场景：在 app ready 之前把 userData 与 documents 重定向到临时目录。
 // 未设置 LM_USER_DATA_DIR 时保持正式路径；正式启动不受影响。
@@ -216,6 +218,7 @@ const STARTUP_FOCUS_TRAY_MAX_AUTO_RETRIES = 3;
 const BACKUP_QUIT_WAIT_TIMEOUT_MS = 30_000;
 const RENDERER_QUIT_FLUSH_TIMEOUT_MS = 2_000;
 const ZOOM_QUIT_FLUSH_TIMEOUT_MS = 3_000;
+const FINAL_QUIT_DRAIN_TIMEOUT_MS = 2_500;
 
 let windowIpcRegistered = false;
 let focusIpcRegistered = false;
@@ -224,6 +227,7 @@ let externalAgentIpcRegistered = false;
 let guiShellInitialized = false;
 let appReadyCompleted = false;
 let isAppQuitting = false;
+let isQuitPipelineInFlight = false;
 let isInstallingUpdate = false;
 let pendingPromoteToGuiFromSecondInstance = false;
 let pendingRevealGuiFromSecondInstance = false;
@@ -244,6 +248,9 @@ let bridgeStartedAt: string | null = null;
 
 // T02-03: 必须先拿到单实例锁再初始化 electron-store 读取 config.json，防止第二个实例与主实例并发读写破坏配置。
 const acquiredSingleInstanceLock = registerSingleInstanceGuard(app, (commandLine, workingDirectory) => {
+  if (isAppQuitting || isQuitPipelineInFlight) {
+    return;
+  }
   const safeCommandLine = Array.isArray(commandLine) ? commandLine : [];
   if (!appReadyCompleted) {
     if (!hasHeadlessBridgeFlag(safeCommandLine)) {
@@ -294,6 +301,8 @@ let focusPendingPersistenceDrained = false;
 let focusPendingPersistenceDrainInFlight = false;
 let externalShutdownDrained = false;
 let externalShutdownDrainInFlight = false;
+let finalTeardownDrained = false;
+let finalTeardownDrainInFlight = false;
 let pendingOpenPage: 'daily-summary' | 'focus-timer' | null = null;
 let lastFocusCompletionNotificationKey: string | null = null;
 let lastFocusPhaseChangedNotificationKey: string | null = null;
@@ -345,6 +354,7 @@ const handlePowerShutdown = (event?: { preventDefault?: () => void }) => {
   if (!needsFlush) {
     return;
   }
+  isQuitPipelineInFlight = true;
   event?.preventDefault?.();
   void runtime.flushForShutdown()
     .catch((error) => {
@@ -975,6 +985,16 @@ const setupFocusFloatingWindowManager = () => {
     loadWindowUrl: loadRendererWindowUrl,
     revealMainWindow: revealFocusTimerInMainWindow,
     onDisplaySettingsChanged: broadcastFocusFloatingDisplaySettings,
+    getBackgroundColor: () => {
+      try {
+        const snapshot = getStartupThemeSnapshot();
+        return snapshot.colorMode === 'dark' || snapshot.colorScheme === 'dark'
+          ? '#161513'
+          : FOCUS_FLOATING_WINDOW_BACKGROUND_COLOR;
+      } catch {
+        return FOCUS_FLOATING_WINDOW_BACKGROUND_COLOR;
+      }
+    },
     iconPath: getAppIconPath(),
     preloadPath: path.join(__dirname, 'preload.mjs'),
   });
@@ -1209,12 +1229,43 @@ function createWindow () {
   if (process.env.NODE_ENV === 'development') {
     process.env['ELECTRON_DISABLE_SECURITY_WARNINGS'] = 'true';
   }
-  
+
+  const DEFAULT_MAIN_WIDTH = 1200;
+  const DEFAULT_MAIN_HEIGHT = 800;
+  const BASE_MAIN_MIN_WIDTH = 960;
+  const BASE_MAIN_MIN_HEIGHT = 680;
+  const primaryDisplay = typeof screen?.getPrimaryDisplay === 'function'
+    ? screen.getPrimaryDisplay()
+    : null;
+  const rawWorkAreaSize =
+    (primaryDisplay as { workAreaSize?: { width?: number; height?: number } } | null)?.workAreaSize
+    ?? primaryDisplay?.workArea
+    ?? null;
+  const hasValidWorkArea = Boolean(
+    rawWorkAreaSize
+    && typeof rawWorkAreaSize.width === 'number'
+    && Number.isFinite(rawWorkAreaSize.width)
+    && rawWorkAreaSize.width > 0
+    && typeof rawWorkAreaSize.height === 'number'
+    && Number.isFinite(rawWorkAreaSize.height)
+    && rawWorkAreaSize.height > 0,
+  );
+  const maxWorkWidth = hasValidWorkArea
+    ? Math.max(1, Math.floor(rawWorkAreaSize!.width!))
+    : DEFAULT_MAIN_WIDTH;
+  const maxWorkHeight = hasValidWorkArea
+    ? Math.max(1, Math.floor(rawWorkAreaSize!.height!))
+    : DEFAULT_MAIN_HEIGHT;
+  const initialWidth = Math.min(DEFAULT_MAIN_WIDTH, maxWorkWidth);
+  const initialHeight = Math.min(DEFAULT_MAIN_HEIGHT, maxWorkHeight);
+  const minWidth = Math.min(BASE_MAIN_MIN_WIDTH, initialWidth);
+  const minHeight = Math.min(BASE_MAIN_MIN_HEIGHT, initialHeight);
+
   const win = new BrowserWindow({
-    width: 1200,
-    height: 800,
-    minWidth: 1180,
-    minHeight: 860,
+    width: initialWidth,
+    height: initialHeight,
+    minWidth,
+    minHeight,
     show: false,
     backgroundColor: startupThemeSnapshot.backgroundColor,
     hasShadow: true,
@@ -1250,6 +1301,10 @@ function createWindow () {
     if (!win.isDestroyed()) {
       win.show();
     }
+  });
+
+  win.on('hide', () => {
+    clearTimeout(fallbackShowTimer);
   });
 
   win.on('maximize', () => {
@@ -2079,6 +2134,11 @@ if (acquiredSingleInstanceLock) {
 
   registerStartupSnapshotIpc();
   setupLifemanagerFileProtocol(readExtraRoots);
+  if (typeof session?.defaultSession?.setPermissionRequestHandler === 'function') {
+    session.defaultSession.setPermissionRequestHandler((_webContents, _permission, callback) => {
+      callback(false);
+    });
+  }
   registerWindowIpc();
   registerFocusIpc();
   registerBackupIpc();
@@ -2422,6 +2482,7 @@ if (acquiredSingleInstanceLock) {
     if (quitAndInstallInFlight) return { ok: true, pending: true };
     quitAndInstallInFlight = true;
     isInstallingUpdate = true;
+    isQuitPipelineInFlight = true;
 
     try {
       if (activeBackupOpPromise && !backupShutdownDrained) {
@@ -2490,6 +2551,7 @@ if (acquiredSingleInstanceLock) {
     } catch (error) {
       isInstallingUpdate = false;
       quitAndInstallInFlight = false;
+      isQuitPipelineInFlight = false;
       trayManager?.cancelQuit();
       throw error;
     }
@@ -3097,6 +3159,9 @@ if (acquiredSingleInstanceLock) {
   }
 
   app.on('activate', () => {
+    if (isAppQuitting || isQuitPipelineInFlight) {
+      return;
+    }
     if (headlessLifecycle?.isHeadless()) {
       void headlessLifecycle.promoteHeadlessToGui().catch((error) => {
         console.error('[ExternalBridge] Failed to promote headless instance on activate:', error);
@@ -3111,7 +3176,13 @@ if (acquiredSingleInstanceLock) {
   });
 
   appReadyCompleted = true;
-  if (pendingRevealGuiFromSecondInstance && !headlessLifecycle?.isHeadless() && !isHeadlessBridgeMode) {
+  if (
+    pendingRevealGuiFromSecondInstance
+    && !isAppQuitting
+    && !isQuitPipelineInFlight
+    && !headlessLifecycle?.isHeadless()
+    && !isHeadlessBridgeMode
+  ) {
     pendingRevealGuiFromSecondInstance = false;
     pendingPromoteToGuiFromSecondInstance = false;
     revealMainWindow();
@@ -3201,6 +3272,7 @@ app.on('window-all-closed', () => {
 });
 
 app.on('before-quit', (event) => {
+  isQuitPipelineInFlight = true;
   // SHELL-5: 正在执行备份或恢复时阻止提前强杀进程，等待备份/恢复（或自动回滚）完成后再退出。
   if (activeBackupOpPromise && !backupShutdownDrained) {
     event?.preventDefault?.();
@@ -3261,6 +3333,7 @@ app.on('before-quit', (event) => {
       noLink: true,
     }).then(async (result) => {
       if (result.response !== 0) {
+        isQuitPipelineInFlight = false;
         backupShutdownDrained = false;
         focusPendingPersistenceDrained = false;
         rendererShutdownFlushed = false;
@@ -3284,6 +3357,7 @@ app.on('before-quit', (event) => {
           noLink: true,
         }).catch(() => ({ response: 1 }));
         if (retryResult.response !== 0) {
+          isQuitPipelineInFlight = false;
           backupShutdownDrained = false;
           focusPendingPersistenceDrained = false;
           rendererShutdownFlushed = false;
@@ -3296,6 +3370,7 @@ app.on('before-quit', (event) => {
       app.quit();
     }).catch((error) => {
       console.error('[before-quit] Focus quit confirmation failed:', error);
+      isQuitPipelineInFlight = false;
       backupShutdownDrained = false;
       focusPendingPersistenceDrained = false;
       rendererShutdownFlushed = false;
@@ -3428,6 +3503,9 @@ app.on('before-quit', (event) => {
   }
 
   isAppQuitting = true;
+  if (typeof cleanupAllExportWindows === 'function') {
+    cleanupAllExportWindows();
+  }
   rendererFlushSubscriberWebContents.clear();
   for (const [reqId, pending] of Array.from(pendingRendererFlushResolvers.entries())) {
     pendingRendererFlushResolvers.delete(reqId);
@@ -3443,9 +3521,11 @@ app.on('before-quit', (event) => {
     clearTimeout(uiZoomPersistTimer);
     uiZoomPersistTimer = null;
   }
-  void flushPendingZoomSave().catch((error) => {
-    console.error('Failed to flush pending uiZoomFactor on quit:', error);
-  });
+  if (!zoomShutdownFlushed) {
+    void flushPendingZoomSave().catch((error) => {
+      console.error('Failed to flush pending uiZoomFactor on quit:', error);
+    });
+  }
   setDBExternalWriteLeaseGuard(null);
   setNotesExternalWriteLeaseGuard(null);
   setJournalExternalWriteLeaseGuard(null);
@@ -3459,7 +3539,7 @@ app.on('before-quit', (event) => {
   focusDeferralTray = null;
   mcpHttpHandler?.close();
   mcpHttpHandler = null;
-  void externalBridgeServer?.stop();
+  const serverToStop = externalBridgeServer;
   externalBridgeServer = null;
   bridgeAuthManager = null;
   agentService = null;
@@ -3489,9 +3569,63 @@ app.on('before-quit', (event) => {
     trayManager?.dispose();
   }
   trayManager = null;
+
+  if (!finalTeardownDrained) {
+    if (finalTeardownDrainInFlight) {
+      event?.preventDefault?.();
+      return;
+    }
+    const drainTasks: Array<Promise<unknown>> = [];
+    const invokeDrainTask = (fn: () => unknown) => {
+      try {
+        drainTasks.push(Promise.resolve(fn()));
+      } catch (err) {
+        drainTasks.push(Promise.reject(err));
+      }
+    };
+    if (typeof drainNotesRootQueue === 'function') {
+      invokeDrainTask(() => drainNotesRootQueue());
+    }
+    if (typeof drainJournalMirrorQueue === 'function') {
+      invokeDrainTask(() => drainJournalMirrorQueue());
+    }
+    if (serverToStop && typeof serverToStop.stop === 'function') {
+      invokeDrainTask(() => serverToStop.stop());
+    }
+    if (drainTasks.length > 0 && event && typeof event.preventDefault === 'function') {
+      event.preventDefault();
+      finalTeardownDrainInFlight = true;
+      let timeoutId: ReturnType<typeof setTimeout> | null = null;
+      const timeoutPromise = new Promise<void>((resolve) => {
+        timeoutId = setTimeout(resolve, FINAL_QUIT_DRAIN_TIMEOUT_MS);
+        timeoutId.unref?.();
+      });
+      void Promise.race([
+        Promise.allSettled(drainTasks).then(() => undefined),
+        timeoutPromise,
+      ]).finally(() => {
+        if (timeoutId !== null) {
+          clearTimeout(timeoutId);
+        }
+        finalTeardownDrained = true;
+        finalTeardownDrainInFlight = false;
+        app.quit();
+      });
+      return;
+    }
+    if (drainTasks.length > 0) {
+      void Promise.allSettled(drainTasks);
+    }
+    finalTeardownDrained = true;
+  }
 });
 
 app.on('will-quit', () => {
+  isAppQuitting = true;
+  isQuitPipelineInFlight = false;
+  if (typeof cleanupAllExportWindows === 'function') {
+    cleanupAllExportWindows();
+  }
   if (typeof trayManager?.destroyTray === 'function') {
     trayManager.destroyTray();
   } else {

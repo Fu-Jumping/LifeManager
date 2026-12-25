@@ -180,6 +180,9 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
   const programmaticScrollTimeoutRef = useRef<number | null>(null);
   const programmaticScrollCleanupRef = useRef<(() => void) | null>(null);
   const scrollAnimationFrameRef = useRef<number | null>(null);
+  const initialAnchorCancelledRef = useRef(false);
+  const lastProgrammaticScrollTopRef = useRef<number | null>(null);
+  const programmaticScrollBehaviorRef = useRef<ScrollBehavior>('auto');
   const closeConfirmRef = useRef<ReturnType<typeof modal.confirm> | null>(null);
   const clearConfirmRef = useRef<ReturnType<typeof modal.confirm> | null>(null);
   const browserImportConfirmRef = useRef<ReturnType<typeof modal.confirm> | null>(null);
@@ -311,6 +314,11 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
       window.clearTimeout(closeResetTimerRef.current);
       closeResetTimerRef.current = null;
     }
+    aiKeyTouchedRef.current = false;
+    aiKeyPendingForceClearRef.current = false;
+    pendingAiKeyWriteRef.current = null;
+    aiKeyDraftRef.current = '';
+    aiCommittedKeyValueRef.current = null;
     closingInFlightRef.current = false;
   }, []);
 
@@ -479,6 +487,9 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
     cancelPendingAutosave();
     if (wasVisibleRef.current) {
       wasVisibleRef.current = false;
+      setAiKeyDraft('');
+      setAiKeySaveStatus('idle');
+      setAiKeySaveError(null);
       pendingVisualResetRef.current = true;
       if (prefersReducedMotion()) {
         pendingVisualResetRef.current = false;
@@ -570,7 +581,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
           lastValidatedAt: null,
           lastValidation: null,
         },
-      }, { immediate: true });
+      });
     }
   }, [commitSettings]);
 
@@ -711,7 +722,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
 
           try {
             const currentCommittedValue = aiCommittedKeyValueRef.current;
-            if (!req.forceClear && req.value === (currentCommittedValue ?? '')) {
+            if (!req.forceClear && (!req.value.trim() || req.value === (currentCommittedValue ?? ''))) {
               if (req.showSavedToast && visibleRef.current && req.value.trim()) {
                 message.info('当前 API Key 未变更');
               }
@@ -727,7 +738,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
             }
             didWriteSecret = true;
 
-            if (!req.value.trim() || req.forceClear) {
+            if (req.forceClear) {
               const nextStatus = await aiSecretStore.clear();
               aiKeyPendingForceClearRef.current = false;
               if (visibleRef.current) setAiSecretStatus(nextStatus);
@@ -782,7 +793,10 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
           setAiSecretLoading(false);
           if (lastAttemptSucceeded) {
             setAiKeySaveError(null);
-            if (aiKeyDraftRef.current !== (aiCommittedKeyValueRef.current ?? '')) {
+            if (
+              aiKeyDraftRef.current.trim().length > 0
+              && aiKeyDraftRef.current !== (aiCommittedKeyValueRef.current ?? '')
+            ) {
               setAiKeySaveStatus('pending');
             } else if (didWriteSecret) {
               clearAiKeyStatusResetTimer();
@@ -839,7 +853,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
     clearAiKeyStatusResetTimer();
     const matchesCommitted = value === (aiCommittedKeyValueRef.current ?? '');
     if (
-      matchesCommitted
+      (matchesCommitted || value.trim().length === 0)
       && !aiKeyPersistInFlightRef.current
       && !pendingAiKeyWriteRef.current
       && !aiKeyPendingForceClearRef.current
@@ -849,9 +863,13 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
       setAiKeySaveStatus('idle');
       return;
     }
-    if (value.trim().length > 0) {
-      aiKeyPendingForceClearRef.current = false;
+    if (value.trim().length === 0) {
+      clearAiKeyAutosaveTimer();
+      setAiKeySaveError(null);
+      setAiKeySaveStatus('idle');
+      return;
     }
+    aiKeyPendingForceClearRef.current = false;
     setAiKeySaveError(null);
     setAiKeySaveStatus('pending');
     scheduleAiApiKeyPersist();
@@ -1521,14 +1539,25 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
     setActiveTab((current) => (current === nextActiveSection ? current : nextActiveSection));
   }, []);
 
-  const scrollToOptionsSection = useCallback((sectionKey: UserOptionsSectionKey) => {
+  const scrollToOptionsSection = useCallback((
+    sectionKey: UserOptionsSectionKey,
+    options?: { behavior?: ScrollBehavior; isInitialRealign?: boolean },
+  ) => {
     setActiveTab(sectionKey);
     const navBtn = sectionTabRefs.current[sectionKey];
     navBtn?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
 
     const scrollContainer = pageScrollRef.current;
     const sectionNode = sectionRefs.current[sectionKey];
-    if (!scrollContainer || !sectionNode) return;
+    if (!scrollContainer || !sectionNode || sectionNode.hidden) return;
+
+    const containerRect = scrollContainer.getBoundingClientRect();
+    const sectionRect = sectionNode.getBoundingClientRect();
+    const nextTop = Math.max(0, scrollContainer.scrollTop + (sectionRect.top - containerRect.top) - 12);
+
+    if (options?.isInitialRealign && Math.abs(nextTop - scrollContainer.scrollTop) <= 2) {
+      return;
+    }
 
     if (programmaticScrollCleanupRef.current) {
       programmaticScrollCleanupRef.current();
@@ -1539,6 +1568,9 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
       programmaticScrollTimeoutRef.current = null;
     }
 
+    const behavior: ScrollBehavior = options?.behavior ?? (prefersReducedMotion() ? 'auto' : 'smooth');
+    programmaticScrollBehaviorRef.current = behavior;
+
     const finishProgrammaticScroll = () => {
       if (programmaticScrollCleanupRef.current) {
         programmaticScrollCleanupRef.current();
@@ -1548,6 +1580,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
         window.clearTimeout(programmaticScrollTimeoutRef.current);
         programmaticScrollTimeoutRef.current = null;
       }
+      lastProgrammaticScrollTopRef.current = null;
       updateActiveSectionFromScroll();
     };
 
@@ -1557,25 +1590,49 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
     };
     programmaticScrollTimeoutRef.current = window.setTimeout(
       finishProgrammaticScroll,
-      prefersReducedMotion() ? 80 : 650,
+      behavior === 'auto' ? 80 : 650,
     );
 
-    const containerRect = scrollContainer.getBoundingClientRect();
-    const sectionRect = sectionNode.getBoundingClientRect();
-    const nextTop = Math.max(0, scrollContainer.scrollTop + (sectionRect.top - containerRect.top) - 12);
     if (typeof scrollContainer.scrollTo === 'function') {
       scrollContainer.scrollTo({
         top: nextTop,
-        behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+        behavior,
       });
     } else {
       scrollContainer.scrollTop = nextTop;
     }
+    lastProgrammaticScrollTopRef.current = behavior === 'auto'
+      ? scrollContainer.scrollTop
+      : nextTop;
   }, [updateActiveSectionFromScroll]);
+
+  const markInitialAnchorUserInteracted = useCallback(() => {
+    initialAnchorCancelledRef.current = true;
+  }, []);
 
   const handleUserOptionsScroll: React.UIEventHandler<HTMLDivElement> = useCallback((event) => {
     contentScrollbar.handleScroll(event);
-    if (programmaticScrollTimeoutRef.current !== null) return;
+    const currentScrollTop = event.currentTarget.scrollTop;
+    if (programmaticScrollTimeoutRef.current !== null) {
+      if (
+        programmaticScrollBehaviorRef.current === 'auto'
+        && lastProgrammaticScrollTopRef.current !== null
+        && Math.abs(currentScrollTop - lastProgrammaticScrollTopRef.current) > 2
+      ) {
+        initialAnchorCancelledRef.current = true;
+        if (programmaticScrollCleanupRef.current) {
+          programmaticScrollCleanupRef.current();
+          programmaticScrollCleanupRef.current = null;
+        }
+        window.clearTimeout(programmaticScrollTimeoutRef.current);
+        programmaticScrollTimeoutRef.current = null;
+        lastProgrammaticScrollTopRef.current = null;
+      } else {
+        return;
+      }
+    } else {
+      initialAnchorCancelledRef.current = true;
+    }
     if (scrollAnimationFrameRef.current !== null) {
       window.cancelAnimationFrame(scrollAnimationFrameRef.current);
     }
@@ -1586,12 +1643,66 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
   }, [contentScrollbar, updateActiveSectionFromScroll]);
 
   useEffect(() => {
-    if (!visible) return;
+    if (!visible) return undefined;
+    initialAnchorCancelledRef.current = false;
+    let settleTimer: number | null = null;
+    let settleFrame: number | null = null;
+
     const frame = window.requestAnimationFrame(() => {
-      scrollToOptionsSection(normalizedInitialTab);
+      if (!visibleRef.current || initialAnchorCancelledRef.current || isSearchingRef.current) {
+        return;
+      }
+      scrollToOptionsSection(normalizedInitialTab, { behavior: 'auto' });
+      const settleDelayMs = prefersReducedMotion() ? 60 : 340;
+      settleTimer = window.setTimeout(() => {
+        settleTimer = null;
+        settleFrame = window.requestAnimationFrame(() => {
+          settleFrame = null;
+          if (!visibleRef.current || initialAnchorCancelledRef.current || isSearchingRef.current) {
+            return;
+          }
+          scrollToOptionsSection(normalizedInitialTab, {
+            behavior: 'auto',
+            isInitialRealign: true,
+          });
+        });
+      }, settleDelayMs);
+    });
+
+    return () => {
+      window.cancelAnimationFrame(frame);
+      if (settleTimer !== null) {
+        window.clearTimeout(settleTimer);
+      }
+      if (settleFrame !== null) {
+        window.cancelAnimationFrame(settleFrame);
+      }
+    };
+  }, [normalizedInitialTab, scrollToOptionsSection, visible]);
+
+  useEffect(() => {
+    if (!visible || initialAnchorCancelledRef.current || isSearchingRef.current) {
+      return undefined;
+    }
+    const frame = window.requestAnimationFrame(() => {
+      if (!visibleRef.current || initialAnchorCancelledRef.current || isSearchingRef.current) {
+        return;
+      }
+      scrollToOptionsSection(normalizedInitialTab, {
+        behavior: 'auto',
+        isInitialRealign: true,
+      });
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [normalizedInitialTab, scrollToOptionsSection, visible]);
+  }, [
+    aiSecretHydrated,
+    aiWebSearchKeyStatus,
+    dataCounts,
+    normalizedInitialTab,
+    scrollToOptionsSection,
+    settings,
+    visible,
+  ]);
 
   // 弹窗内快捷键：按 / 聚焦搜索框；搜索非空时按 Esc 优先清空搜索而不关闭弹窗
   useEffect(() => {
@@ -1646,7 +1757,10 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
     aiKeyTouchedRef.current
     && (
       aiKeySaveStatus === 'pending'
-      || aiKeyDraft !== (aiCommittedKeyValueRef.current ?? '')
+      || (
+        aiKeyDraft.trim().length > 0
+        && aiKeyDraft !== (aiCommittedKeyValueRef.current ?? '')
+      )
     ),
   );
 
@@ -1719,8 +1833,32 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
               autoCapitalize="none"
               spellCheck={false}
               value={searchQuery}
-              onChange={(event) => setSearchQuery(event.target.value)}
-              onClear={() => setSearchQuery('')}
+              onChange={(event) => {
+                initialAnchorCancelledRef.current = true;
+                setSearchQuery(event.target.value);
+              }}
+              onClear={() => {
+                initialAnchorCancelledRef.current = true;
+                setSearchQuery('');
+              }}
+              onKeyDown={(event) => {
+                if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+                if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+                const visibleKeys = USER_OPTIONS_SECTION_KEYS.filter((key) =>
+                  searchState.matchesSection(key),
+                );
+                if (visibleKeys.length === 0) return;
+                event.preventDefault();
+                initialAnchorCancelledRef.current = true;
+                const activeIndex = visibleKeys.indexOf(activeTab);
+                const nextKey = activeIndex === -1
+                  ? (event.key === 'ArrowDown'
+                    ? visibleKeys[0]
+                    : visibleKeys[visibleKeys.length - 1])
+                  : visibleKeys[activeIndex];
+                sectionTabRefs.current[nextKey]?.focus();
+                scrollToOptionsSection(nextKey);
+              }}
             />
           </div>
 
@@ -1734,12 +1872,20 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
                 searchState.matchesSection(key),
               );
               if (visibleKeys.length === 0) return;
-              const currentIndex = Math.max(0, visibleKeys.indexOf(activeTab));
+              const focusedIndex = visibleKeys.findIndex(
+                (key) => sectionTabRefs.current[key] === document.activeElement,
+              );
+              const activeIndex = visibleKeys.indexOf(activeTab);
+              const currentIndex = focusedIndex !== -1 ? focusedIndex : activeIndex;
               let nextIndex: number | null = null;
               if (event.key === 'ArrowDown' || event.key === 'ArrowRight') {
-                nextIndex = (currentIndex + 1) % visibleKeys.length;
+                nextIndex = currentIndex === -1
+                  ? 0
+                  : (currentIndex + 1) % visibleKeys.length;
               } else if (event.key === 'ArrowUp' || event.key === 'ArrowLeft') {
-                nextIndex = (currentIndex - 1 + visibleKeys.length) % visibleKeys.length;
+                nextIndex = currentIndex === -1
+                  ? visibleKeys.length - 1
+                  : (currentIndex - 1 + visibleKeys.length) % visibleKeys.length;
               } else if (event.key === 'Home') {
                 nextIndex = 0;
               } else if (event.key === 'End') {
@@ -1747,6 +1893,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
               }
               if (nextIndex === null) return;
               event.preventDefault();
+              initialAnchorCancelledRef.current = true;
               const nextKey = visibleKeys[nextIndex];
               sectionTabRefs.current[nextKey]?.focus();
               scrollToOptionsSection(nextKey);
@@ -1780,7 +1927,10 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
                           className={`user-options-paper__section-nav-item settings-nav__item${
                             isSelected ? ' is-active' : ''
                           }`}
-                          onClick={() => scrollToOptionsSection(item.key)}
+                          onClick={() => {
+                            initialAnchorCancelledRef.current = true;
+                            scrollToOptionsSection(item.key);
+                          }}
                         >
                           <FigmaIcon name={item.icon} size={15} />
                           <span>{item.label}</span>
@@ -1822,6 +1972,10 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
             ref={pageScrollRef}
             className={`${contentScrollbar.scrollbarClassName} user-options-paper__page-scroll settings-scroll`}
             onScroll={handleUserOptionsScroll}
+            onWheel={markInitialAnchorUserInteracted}
+            onTouchStart={markInitialAnchorUserInteracted}
+            onPointerDown={markInitialAnchorUserInteracted}
+            onKeyDown={markInitialAnchorUserInteracted}
             data-testid="user-options-continuous-scroll"
           >
             {searchState.isSearching ? (
@@ -1916,7 +2070,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
                     setAiKeyDraft('');
                     void flushAiApiKeyPersist({
                       showSavedToast: true,
-                      forceClear: Boolean(aiSecretStatus?.hasKey),
+                      forceClear: true,
                     });
                   }}
                   onAiKeyBlur={() => void flushAiApiKeyPersist()}

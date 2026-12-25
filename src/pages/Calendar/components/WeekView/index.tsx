@@ -16,22 +16,24 @@ import {
   getWeekRange,
   isOvernightTimeRange,
   parseTimeToMinutes,
-  pickActiveCurrentSemester,
   resolveActiveCourseSessionsForWeek,
   resolveEffectiveTimeRange,
   taskMatchesDate,
 } from '../../utils';
+import { resolveSemesterForWeek } from '../../../../shared/courseVisibility';
 import { type CalendarLayerKey, layerOfTask, sceneColor } from '../calendarLayers';
 import {
   clearActiveTaskDragPayload,
   getActiveTaskDragPayload,
   setActiveTaskDragPayload,
 } from '../../utils/taskDragState';
-import { FigmaIcon } from '../../../../components/design-system';
+import { DSGhostButton, FigmaIcon } from '../../../../components/design-system';
 
 dayjs.extend(isoWeek);
 
 const HOUR_HEIGHT = 52;
+const MIN_BLOCK_HEIGHT_PX = 20;
+const MIN_VISUAL_DURATION_MIN = Math.ceil((MIN_BLOCK_HEIGHT_PX / HOUR_HEIGHT) * 60);
 const GUTTER_WIDTH = 56;
 const SNAP_MINUTES = 15;
 const END_OF_DAY_MINUTES = (24 * 60) - 1;
@@ -121,7 +123,7 @@ const layoutItems = (items: BlockItem[]): BlockItem[] => {
   let cluster: { end: number; items: BlockItem[] } | null = null;
 
   sorted.forEach((item) => {
-    const effectiveEnd = Math.max(item.endMin, item.startMin + 1);
+    const effectiveEnd = Math.max(item.endMin, item.startMin + MIN_VISUAL_DURATION_MIN);
     if (!cluster || item.startMin >= cluster.end) {
       cluster = { end: effectiveEnd, items: [] };
       clusters.push(cluster);
@@ -133,7 +135,7 @@ const layoutItems = (items: BlockItem[]): BlockItem[] => {
   clusters.forEach((group) => {
     const columnEnds: number[] = [];
     group.items.forEach((item) => {
-      const effectiveEnd = Math.max(item.endMin, item.startMin + 1);
+      const effectiveEnd = Math.max(item.endMin, item.startMin + MIN_VISUAL_DURATION_MIN);
       let column = columnEnds.findIndex((end) => end <= item.startMin);
       if (column === -1) {
         columnEnds.push(effectiveEnd);
@@ -182,6 +184,8 @@ const WeekView: React.FC<WeekViewProps> = ({
   const [composerTitle, setComposerTitle] = useState('');
   const [isWeekEntering, setIsWeekEntering] = useState(false);
   const [resizingPreview, setResizingPreview] = useState<{ taskId: string; startMin: number; endMin: number } | null>(null);
+  const [expandBeforeHours, setExpandBeforeHours] = useState(false);
+  const [expandAfterHours, setExpandAfterHours] = useState(false);
   const composerClosingRef = useRef(false);
   const isResizingRef = useRef(false);
   const suppressNextClickRef = useRef(false);
@@ -259,10 +263,18 @@ const WeekView: React.FC<WeekViewProps> = ({
   }, [startOfWeekKey]);
 
   const currentSemester = useMemo(
-    () => pickActiveCurrentSemester(data.semesters),
-    [data.semesters],
+    () => resolveSemesterForWeek(data.semesters, startOfWeekKey, weekStartDay),
+    [data.semesters, startOfWeekKey, weekStartDay],
   );
   const weekNumber = useMemo(() => getSemesterWeek(startOfWeek, currentSemester, weekStartDay), [startOfWeek, currentSemester, weekStartDay]);
+
+  useEffect(() => {
+    setExpandBeforeHours(false);
+  }, [startHour]);
+
+  useEffect(() => {
+    setExpandAfterHours(false);
+  }, [endHour]);
 
   const visibleLayers = useMemo(() => new Set(
     (['courses', 'study', 'work', 'life'] as CalendarLayerKey[]).filter((key) => !hiddenLayers.includes(key)),
@@ -303,13 +315,14 @@ const WeekView: React.FC<WeekViewProps> = ({
       weekStartDay,
     );
     const prevDateObj = startOfWeek.subtract(1, 'day');
-    const prevWeekNumber = getSemesterWeek(prevDateObj, currentSemester, weekStartDay);
+    const prevSemester = resolveSemesterForWeek(data.semesters, prevDateObj.format('YYYY-MM-DD'), weekStartDay);
+    const prevWeekNumber = getSemesterWeek(prevDateObj, prevSemester, weekStartDay);
     const prevOvernightSessions = resolveActiveCourseSessionsForWeek(
       data.courses,
       [prevDateObj],
       prevWeekNumber,
       data.courseExceptions || [],
-      currentSemester,
+      prevSemester,
       data.semesters,
       weekStartDay,
     ).filter((session) => isOvernightTimeRange(session.startTime, session.endTime));
@@ -326,11 +339,213 @@ const WeekView: React.FC<WeekViewProps> = ({
     weekStartDay,
   ]);
 
+  const dayBlockItemsList = useMemo(() => {
+    return days.map((day) => {
+      const prevDate = day.dateObj.subtract(1, 'day');
+      const prevDateStr = prevDate.format('YYYY-MM-DD');
+      const items: BlockItem[] = [];
+
+      allWeekCourseSessions.forEach((session) => {
+        const { course, schedule } = session;
+        const courseRange = resolveEffectiveTimeRange(session.startTime, session.endTime);
+        if (!courseRange) return;
+        const sessionOriginDate = session.originalDate ?? session.dateStr;
+        const baseId = `${course.id}-${schedule.id || `${schedule.startTime}-${schedule.dayOfWeek}`}-${sessionOriginDate}${session.isRescheduledIn ? `-moved-${session.dateStr}` : ''}`;
+        const sub = session.location;
+        const weekTag = session.isRescheduledIn
+          ? '调课'
+          : (schedule.weekType === 'odd' ? '单周' : schedule.weekType === 'even' ? '双周' : '');
+
+        if (session.dateStr === day.dateStr) {
+          if (courseRange.isOvernight) {
+            const startDisplay = formatCalendarTime(session.startTime, timeFormat);
+            const endDisplay = formatCalendarTime(courseRange.endTimeDisplay, timeFormat);
+            const midnightDisplay = formatCalendarTime('24:00', timeFormat);
+            items.push({
+              kind: 'course',
+              id: `${baseId}::overnight-start::${day.dateStr}`,
+              title: course.name,
+              color: course.color || '#5B8DEF',
+              startMin: courseRange.startMin,
+              endMin: 24 * 60,
+              sub,
+              weekTag,
+              course,
+              schedule,
+              date: day.dateStr,
+              sessionDate: sessionOriginDate,
+              col: 0,
+              colCount: 1,
+              isOvernight: true,
+              overnightSegment: 'start',
+              displayTimeText: `${startDisplay} – ${midnightDisplay}`,
+              overnightLabel: `跨夜 ${startDisplay}–${endDisplay}`,
+            });
+            return;
+          }
+          items.push({
+            kind: 'course',
+            id: baseId,
+            title: course.name,
+            color: course.color || '#5B8DEF',
+            startMin: courseRange.startMin,
+            endMin: courseRange.endMin,
+            sub,
+            weekTag,
+            course,
+            schedule,
+            date: day.dateStr,
+            sessionDate: sessionOriginDate,
+            col: 0,
+            colCount: 1,
+          });
+          return;
+        }
+
+        if (session.dateStr === prevDateStr && courseRange.isOvernight && courseRange.endMin > 0) {
+          const startDisplay = formatCalendarTime(session.startTime, timeFormat);
+          const endDisplay = formatCalendarTime(courseRange.endTimeDisplay, timeFormat);
+          const zeroDisplay = formatCalendarTime('00:00', timeFormat);
+          items.push({
+            kind: 'course',
+            id: `${baseId}::overnight-end::${day.dateStr}`,
+            title: course.name,
+            color: course.color || '#5B8DEF',
+            startMin: 0,
+            endMin: courseRange.endMin,
+            sub,
+            weekTag,
+            course,
+            schedule,
+            date: day.dateStr,
+            sessionDate: sessionOriginDate,
+            col: 0,
+            colCount: 1,
+            isOvernight: true,
+            overnightSegment: 'end',
+            displayTimeText: `${zeroDisplay} – ${endDisplay}`,
+            overnightLabel: `跨夜 ${startDisplay}–${endDisplay}`,
+          });
+        }
+      });
+
+      timedTasks.forEach((task) => {
+        const range = resolveEffectiveTimeRange(task.startTime, task.endTime, task.estimatedTime);
+        if (range?.isOvernight) {
+          const startDisplay = formatCalendarTime(task.startTime || '00:00', timeFormat);
+          const endDisplay = formatCalendarTime(range.endTimeDisplay, timeFormat);
+          const midnightDisplay = formatCalendarTime('24:00', timeFormat);
+          const zeroDisplay = formatCalendarTime('00:00', timeFormat);
+          const overnightLabel = `跨夜 ${startDisplay}–${endDisplay}`;
+          if (taskMatchesDate(task, day.dateStr)) {
+            items.push({
+              kind: 'task',
+              id: `${task.id}::overnight-start::${day.dateStr}`,
+              title: task.title,
+              color: sceneColor(task),
+              startMin: range.startMin,
+              endMin: 24 * 60,
+              sub: '',
+              weekTag: '',
+              task,
+              date: day.dateStr,
+              col: 0,
+              colCount: 1,
+              isOvernight: true,
+              overnightSegment: 'start',
+              displayTimeText: `${startDisplay} – ${midnightDisplay}`,
+              overnightLabel,
+            });
+          }
+          if (taskMatchesDate(task, prevDateStr) && range.endMin > 0) {
+            items.push({
+              kind: 'task',
+              id: `${task.id}::overnight-end::${day.dateStr}`,
+              title: task.title,
+              color: sceneColor(task),
+              startMin: 0,
+              endMin: range.endMin,
+              sub: '',
+              weekTag: '',
+              task,
+              date: day.dateStr,
+              col: 0,
+              colCount: 1,
+              isOvernight: true,
+              overnightSegment: 'end',
+              displayTimeText: `${zeroDisplay} – ${endDisplay}`,
+              overnightLabel,
+            });
+          }
+          return;
+        }
+
+        if (!taskMatchesDate(task, day.dateStr)) return;
+        if (!range) return;
+        const isResizing = resizingPreview?.taskId === task.id;
+        const startMin = isResizing ? resizingPreview.startMin : range.startMin;
+        const endMin = isResizing ? resizingPreview.endMin : range.endMin;
+        items.push({
+          kind: 'task',
+          id: task.id,
+          title: task.title,
+          color: sceneColor(task),
+          startMin,
+          endMin,
+          sub: '',
+          weekTag: '',
+          task,
+          date: day.dateStr,
+          col: 0,
+          colCount: 1,
+        });
+      });
+
+      return { day, items };
+    });
+  }, [allWeekCourseSessions, days, resizingPreview, timeFormat, timedTasks]);
+
+  const outOfHoursSummary = useMemo(() => {
+    const baseGridStart = startHour * 60;
+    const baseGridEnd = endHour * 60;
+    let earlyCount = 0;
+    let lateCount = 0;
+    let minEarlyMin = baseGridStart;
+    let maxLateMin = baseGridEnd;
+
+    dayBlockItemsList.forEach(({ items }) => {
+      items.forEach((item) => {
+        if (item.endMin <= baseGridStart) {
+          earlyCount += 1;
+          minEarlyMin = Math.min(minEarlyMin, item.startMin);
+        }
+        if (item.startMin >= baseGridEnd) {
+          lateCount += 1;
+          maxLateMin = Math.max(maxLateMin, item.endMin);
+        }
+      });
+    });
+
+    return {
+      earlyCount,
+      lateCount,
+      minEarlyHour: Math.max(0, Math.floor(minEarlyMin / 60)),
+      maxLateHour: Math.min(24, Math.ceil(maxLateMin / 60)),
+    };
+  }, [dayBlockItemsList, endHour, startHour]);
+
+  const displayStartHour = expandBeforeHours && outOfHoursSummary.earlyCount > 0
+    ? Math.min(startHour, outOfHoursSummary.minEarlyHour)
+    : startHour;
+  const displayEndHour = expandAfterHours && outOfHoursSummary.lateCount > 0
+    ? Math.max(endHour, outOfHoursSummary.maxLateHour)
+    : endHour;
+
   const minutesFromY = (lane: HTMLElement, clientY: number): number => {
     const rect = lane.getBoundingClientRect();
     const safeClientY = Number.isFinite(clientY) ? clientY : rect.top;
     const y = clamp(safeClientY - rect.top, 0, rect.height);
-    return (startHour * 60) + ((y / HOUR_HEIGHT) * 60);
+    return (displayStartHour * 60) + ((y / HOUR_HEIGHT) * 60);
   };
 
   const handleLaneDrop = (event: React.DragEvent<HTMLDivElement>, dateStr: string) => {
@@ -355,8 +570,8 @@ const WeekView: React.FC<WeekViewProps> = ({
     if (!taskId) return;
     const duration = clamp(snapMinutes(Number(resolvedPayload?.duration) || DEFAULT_CALENDAR_TASK_MINUTES), 15, (24 * 60) - 15);
     const anchor = snapMinutes(minutesFromY(event.currentTarget, event.clientY));
-    const maxStart = Math.max(startHour * 60, (endHour * 60) - SNAP_MINUTES);
-    const start = clamp(anchor, startHour * 60, maxStart);
+    const maxStart = Math.max(displayStartHour * 60, (displayEndHour * 60) - SNAP_MINUTES);
+    const start = clamp(anchor, displayStartHour * 60, maxStart);
     const startText = formatMinutes(start);
     const endText = computeWrappedEndTime(startText, duration);
     if (onTaskMove) {
@@ -386,9 +601,9 @@ const WeekView: React.FC<WeekViewProps> = ({
       duration = clamp(snapMinutes(Number(duration) || DEFAULT_CALENDAR_TASK_MINUTES), 15, (24 * 60) - 15);
     }
     const anchor = snapMinutes(minutesFromY(event.currentTarget, event.clientY));
-    const maxStart = Math.max(startHour * 60, (endHour * 60) - SNAP_MINUTES);
-    const start = clamp(anchor, startHour * 60, maxStart);
-    const ghostEnd = Math.min(endHour * 60, start + duration);
+    const maxStart = Math.max(displayStartHour * 60, (displayEndHour * 60) - SNAP_MINUTES);
+    const start = clamp(anchor, displayStartHour * 60, maxStart);
+    const ghostEnd = Math.min(displayEndHour * 60, start + duration);
     const endLabel = computeWrappedEndTime(formatMinutes(start), duration);
     setDropGhost({ date: dateStr, start, end: ghostEnd, endLabel, title });
   };
@@ -409,8 +624,8 @@ const WeekView: React.FC<WeekViewProps> = ({
       if (!drafting && Math.abs(moveEvent.clientY - originY) < 6) return;
       drafting = true;
       const current = snapMinutes(minutesFromY(lane, moveEvent.clientY));
-      const start = clamp(Math.min(anchor, current), startHour * 60, (endHour * 60) - SNAP_MINUTES);
-      const end = clamp(Math.max(anchor, current), start + SNAP_MINUTES, endHour * 60);
+      const start = clamp(Math.min(anchor, current), displayStartHour * 60, (displayEndHour * 60) - SNAP_MINUTES);
+      const end = clamp(Math.max(anchor, current), start + SNAP_MINUTES, displayEndHour * 60);
       currentDraft = { start, end };
       setDraftGhost({ date: dateStr, start, end });
     };
@@ -532,8 +747,8 @@ const WeekView: React.FC<WeekViewProps> = ({
     const originScrollTop = scrollContainer?.scrollTop ?? 0;
     const start0 = range.startMin;
     const end0 = range.endMin;
-    const minBound = Math.max(0, Math.min(startHour * 60, start0));
-    const maxBound = Math.min(24 * 60, Math.max(endHour * 60, end0));
+    const minBound = Math.max(0, Math.min(displayStartHour * 60, start0));
+    const maxBound = Math.min(24 * 60, Math.max(displayEndHour * 60, end0));
     const effectiveEndForSnap = end0 >= END_OF_DAY_MINUTES ? 24 * 60 : end0;
     const topMax = Math.max(minBound, Math.min(end0, Math.max(start0, effectiveEndForSnap - SNAP_MINUTES)));
     const bottomMin = Math.min(maxBound, start0 + SNAP_MINUTES);
@@ -617,8 +832,8 @@ const WeekView: React.FC<WeekViewProps> = ({
 
   const nowMinutes = (now.hour() * 60) + now.minute();
   const hasWallTodayInWeek = days.some((day) => day.isWallToday);
-  const showNow = hasWallTodayInWeek && nowMinutes >= startHour * 60 && nowMinutes <= endHour * 60;
-  const nowTop = ((nowMinutes - (startHour * 60)) / 60) * HOUR_HEIGHT;
+  const showNow = hasWallTodayInWeek && nowMinutes >= displayStartHour * 60 && nowMinutes <= displayEndHour * 60;
+  const nowTop = ((nowMinutes - (displayStartHour * 60)) / 60) * HOUR_HEIGHT;
 
   return (
     <div
@@ -798,13 +1013,39 @@ const WeekView: React.FC<WeekViewProps> = ({
         </div>
       </div>
 
-      <div className="cal-time-body" style={{ height: (endHour - startHour) * HOUR_HEIGHT }}>
+      {outOfHoursSummary.earlyCount > 0 ? (
+        <div
+          data-testid="week-view-early-hours-bar"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '4px 8px',
+            borderBottom: '1px solid var(--cal-line, var(--lm-paper-line))',
+            background: 'var(--cal-subtle, var(--lm-paper-bg))',
+          }}
+        >
+          <DSGhostButton
+            size="sm"
+            icon={<FigmaIcon name={expandBeforeHours ? 'chevron-up' : 'chevron-down'} size={13} />}
+            data-testid="week-view-early-hours-toggle"
+            aria-expanded={expandBeforeHours}
+            onClick={() => setExpandBeforeHours((prev) => !prev)}
+          >
+            {expandBeforeHours
+              ? `已展开 ${formatCalendarHourTick(startHour, timeFormat)} 前时段（点击收起）`
+              : `${formatCalendarHourTick(startHour, timeFormat)} 前另有 ${outOfHoursSummary.earlyCount} 项日程（点击展开）`}
+          </DSGhostButton>
+        </div>
+      ) : null}
+
+      <div className="cal-time-body" style={{ height: (displayEndHour - displayStartHour) * HOUR_HEIGHT }}>
         <div className="cal-hours-col">
-          {Array.from({ length: endHour - startHour + 1 }, (_, index) => startHour + index).map((hour) => (
+          {Array.from({ length: displayEndHour - displayStartHour + 1 }, (_, index) => displayStartHour + index).map((hour) => (
             <span
               key={hour}
               className="cal-hour-label"
-              style={{ top: hour === endHour ? ((hour - startHour) * HOUR_HEIGHT) - 12 : ((hour - startHour) * HOUR_HEIGHT) + 5 }}
+              style={{ top: hour === displayEndHour ? ((hour - displayStartHour) * HOUR_HEIGHT) - 12 : ((hour - displayStartHour) * HOUR_HEIGHT) + 5 }}
             >
               {formatCalendarHourTick(hour, timeFormat)}
             </span>
@@ -815,169 +1056,9 @@ const WeekView: React.FC<WeekViewProps> = ({
         </div>
 
         <div className="cal-days-overlay" role="row">
-          {days.map((day) => {
-            const prevDate = day.dateObj.subtract(1, 'day');
-            const prevDateStr = prevDate.format('YYYY-MM-DD');
-            const items: BlockItem[] = [];
-
-            allWeekCourseSessions.forEach((session) => {
-              const { course, schedule } = session;
-              const courseRange = resolveEffectiveTimeRange(session.startTime, session.endTime);
-              if (!courseRange) return;
-              const sessionOriginDate = session.originalDate ?? session.dateStr;
-              const baseId = `${course.id}-${schedule.id || `${schedule.startTime}-${schedule.dayOfWeek}`}-${sessionOriginDate}${session.isRescheduledIn ? `-moved-${session.dateStr}` : ''}`;
-              const sub = session.location;
-              const weekTag = session.isRescheduledIn
-                ? '调课'
-                : (schedule.weekType === 'odd' ? '单周' : schedule.weekType === 'even' ? '双周' : '');
-
-              if (session.dateStr === day.dateStr) {
-                if (courseRange.isOvernight) {
-                  const startDisplay = formatCalendarTime(session.startTime, timeFormat);
-                  const endDisplay = formatCalendarTime(courseRange.endTimeDisplay, timeFormat);
-                  const midnightDisplay = formatCalendarTime('24:00', timeFormat);
-                  items.push({
-                    kind: 'course',
-                    id: `${baseId}::overnight-start::${day.dateStr}`,
-                    title: course.name,
-                    color: course.color || '#5B8DEF',
-                    startMin: courseRange.startMin,
-                    endMin: 24 * 60,
-                    sub,
-                    weekTag,
-                    course,
-                    schedule,
-                    date: day.dateStr,
-                    sessionDate: sessionOriginDate,
-                    col: 0,
-                    colCount: 1,
-                    isOvernight: true,
-                    overnightSegment: 'start',
-                    displayTimeText: `${startDisplay} – ${midnightDisplay}`,
-                    overnightLabel: `跨夜 ${startDisplay}–${endDisplay}`,
-                  });
-                  return;
-                }
-                items.push({
-                  kind: 'course',
-                  id: baseId,
-                  title: course.name,
-                  color: course.color || '#5B8DEF',
-                  startMin: courseRange.startMin,
-                  endMin: courseRange.endMin,
-                  sub,
-                  weekTag,
-                  course,
-                  schedule,
-                  date: day.dateStr,
-                  sessionDate: sessionOriginDate,
-                  col: 0,
-                  colCount: 1,
-                });
-                return;
-              }
-
-              if (session.dateStr === prevDateStr && courseRange.isOvernight && courseRange.endMin > 0) {
-                const startDisplay = formatCalendarTime(session.startTime, timeFormat);
-                const endDisplay = formatCalendarTime(courseRange.endTimeDisplay, timeFormat);
-                const zeroDisplay = formatCalendarTime('00:00', timeFormat);
-                items.push({
-                  kind: 'course',
-                  id: `${baseId}::overnight-end::${day.dateStr}`,
-                  title: course.name,
-                  color: course.color || '#5B8DEF',
-                  startMin: 0,
-                  endMin: courseRange.endMin,
-                  sub,
-                  weekTag,
-                  course,
-                  schedule,
-                  date: day.dateStr,
-                  sessionDate: sessionOriginDate,
-                  col: 0,
-                  colCount: 1,
-                  isOvernight: true,
-                  overnightSegment: 'end',
-                  displayTimeText: `${zeroDisplay} – ${endDisplay}`,
-                  overnightLabel: `跨夜 ${startDisplay}–${endDisplay}`,
-                });
-              }
-            });
-
-            timedTasks.forEach((task) => {
-              const range = resolveEffectiveTimeRange(task.startTime, task.endTime, task.estimatedTime);
-              if (range?.isOvernight) {
-                const startDisplay = formatCalendarTime(task.startTime || '00:00', timeFormat);
-                const endDisplay = formatCalendarTime(range.endTimeDisplay, timeFormat);
-                const midnightDisplay = formatCalendarTime('24:00', timeFormat);
-                const zeroDisplay = formatCalendarTime('00:00', timeFormat);
-                const overnightLabel = `跨夜 ${startDisplay}–${endDisplay}`;
-                if (taskMatchesDate(task, day.dateStr)) {
-                  items.push({
-                    kind: 'task',
-                    id: `${task.id}::overnight-start::${day.dateStr}`,
-                    title: task.title,
-                    color: sceneColor(task),
-                    startMin: range.startMin,
-                    endMin: 24 * 60,
-                    sub: '',
-                    weekTag: '',
-                    task,
-                    date: day.dateStr,
-                    col: 0,
-                    colCount: 1,
-                    isOvernight: true,
-                    overnightSegment: 'start',
-                    displayTimeText: `${startDisplay} – ${midnightDisplay}`,
-                    overnightLabel,
-                  });
-                }
-                if (taskMatchesDate(task, prevDateStr) && range.endMin > 0) {
-                  items.push({
-                    kind: 'task',
-                    id: `${task.id}::overnight-end::${day.dateStr}`,
-                    title: task.title,
-                    color: sceneColor(task),
-                    startMin: 0,
-                    endMin: range.endMin,
-                    sub: '',
-                    weekTag: '',
-                    task,
-                    date: day.dateStr,
-                    col: 0,
-                    colCount: 1,
-                    isOvernight: true,
-                    overnightSegment: 'end',
-                    displayTimeText: `${zeroDisplay} – ${endDisplay}`,
-                    overnightLabel,
-                  });
-                }
-                return;
-              }
-
-              if (!taskMatchesDate(task, day.dateStr)) return;
-              if (!range) return;
-              const isResizing = resizingPreview?.taskId === task.id;
-              const startMin = isResizing ? resizingPreview.startMin : range.startMin;
-              const endMin = isResizing ? resizingPreview.endMin : range.endMin;
-              items.push({
-                kind: 'task',
-                id: task.id,
-                title: task.title,
-                color: sceneColor(task),
-                startMin,
-                endMin,
-                sub: '',
-                weekTag: '',
-                task,
-                date: day.dateStr,
-                col: 0,
-                colCount: 1,
-              });
-            });
-
-            const gridStart = startHour * 60;
-            const gridEnd = endHour * 60;
+          {dayBlockItemsList.map(({ day, items }) => {
+            const gridStart = displayStartHour * 60;
+            const gridEnd = displayEndHour * 60;
             const visibleItems = items
               .filter((item) => item.endMin > gridStart && item.startMin < gridEnd)
               .map((item) => ({
@@ -1022,7 +1103,7 @@ const WeekView: React.FC<WeekViewProps> = ({
                   const completed = item.task?.status === 'completed';
                   const gap = item.colCount > 1 ? 3 : 4;
                   const style = {
-                    top: ((item.startMin - (startHour * 60)) / 60) * HOUR_HEIGHT,
+                    top: ((item.startMin - (displayStartHour * 60)) / 60) * HOUR_HEIGHT,
                     height,
                     '--ev-color': item.color,
                     left: `calc(${left}% + 1.5px)`,
@@ -1193,9 +1274,9 @@ const WeekView: React.FC<WeekViewProps> = ({
                 })}
 
                 {composer?.kind === 'timed' && composer.date === day.dateStr ? (() => {
-                  const gridHeight = (endHour - startHour) * HOUR_HEIGHT;
+                  const gridHeight = (displayEndHour - displayStartHour) * HOUR_HEIGHT;
                   const composerHeight = Math.max(46, (((composer.endMin ?? 0) - (composer.startMin ?? 0)) / 60) * HOUR_HEIGHT);
-                  const rawTop = (((composer.startMin ?? 0) - (startHour * 60)) / 60) * HOUR_HEIGHT;
+                  const rawTop = (((composer.startMin ?? 0) - (displayStartHour * 60)) / 60) * HOUR_HEIGHT;
                   const composerTop = clamp(rawTop, 0, Math.max(0, gridHeight - composerHeight));
                   return (
                     <div
@@ -1237,7 +1318,7 @@ const WeekView: React.FC<WeekViewProps> = ({
                   <div
                     className="cal-ghost is-draft"
                     style={{
-                      top: ((draftGhost.start - (startHour * 60)) / 60) * HOUR_HEIGHT,
+                      top: ((draftGhost.start - (displayStartHour * 60)) / 60) * HOUR_HEIGHT,
                       height: Math.max(18, ((draftGhost.end - draftGhost.start) / 60) * HOUR_HEIGHT),
                     }}
                   >
@@ -1249,7 +1330,7 @@ const WeekView: React.FC<WeekViewProps> = ({
                   <div
                     className="cal-ghost is-drop"
                     style={{
-                      top: ((dropGhost.start - (startHour * 60)) / 60) * HOUR_HEIGHT,
+                      top: ((dropGhost.start - (displayStartHour * 60)) / 60) * HOUR_HEIGHT,
                       height: Math.max(18, ((dropGhost.end - dropGhost.start) / 60) * HOUR_HEIGHT),
                     }}
                   >
@@ -1262,6 +1343,32 @@ const WeekView: React.FC<WeekViewProps> = ({
           })}
         </div>
       </div>
+
+      {outOfHoursSummary.lateCount > 0 ? (
+        <div
+          data-testid="week-view-late-hours-bar"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '4px 8px',
+            borderTop: '1px solid var(--cal-line, var(--lm-paper-line))',
+            background: 'var(--cal-subtle, var(--lm-paper-bg))',
+          }}
+        >
+          <DSGhostButton
+            size="sm"
+            icon={<FigmaIcon name={expandAfterHours ? 'chevron-up' : 'chevron-down'} size={13} />}
+            data-testid="week-view-late-hours-toggle"
+            aria-expanded={expandAfterHours}
+            onClick={() => setExpandAfterHours((prev) => !prev)}
+          >
+            {expandAfterHours
+              ? `已展开 ${formatCalendarHourTick(endHour, timeFormat)} 后时段（点击收起）`
+              : `${formatCalendarHourTick(endHour, timeFormat)} 后另有 ${outOfHoursSummary.lateCount} 项日程（点击展开）`}
+          </DSGhostButton>
+        </div>
+      ) : null}
     </div>
   );
 };

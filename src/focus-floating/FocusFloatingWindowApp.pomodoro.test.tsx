@@ -123,4 +123,65 @@ describe('FocusFloatingWindowApp 番茄钟循环阶段', () => {
     await waitFor(() => expect(root).toHaveAttribute('data-status', 'running'));
     expect(root).toHaveAttribute('data-focus-phase', 'none');
   });
+
+  it('T08-07: 暂停等待开始短休息或长休息时主按钮提示「开始休息」', async () => {
+    const { unmount } = mountFloatingApp(breakSnapshot({
+      status: 'paused',
+      isActive: false,
+      elapsedMs: 0,
+      timeSeconds: 300,
+      initialTimeSeconds: 300,
+      statusLabel: '暂停中',
+      modeStatusLabel: '番茄钟 · 短休息 · 暂停中',
+      cycle: shortBreakCycle,
+    }));
+
+    expect(await screen.findByTitle('开始休息')).toBeInTheDocument();
+    expect(screen.queryByTitle('继续专注')).not.toBeInTheDocument();
+    unmount();
+
+    mountFloatingApp(breakSnapshot({
+      status: 'paused',
+      isActive: false,
+      elapsedMs: 0,
+      timeSeconds: 900,
+      initialTimeSeconds: 900,
+      statusLabel: '暂停中',
+      modeStatusLabel: '番茄钟 · 长休息 · 暂停中',
+      cycle: { ...shortBreakCycle, phase: 'longBreak' },
+    }));
+
+    expect(await screen.findByTitle('开始休息')).toBeInTheDocument();
+  });
+
+  it('T08-07: 休息进行中暂停时主按钮提示「继续休息」，专注阶段暂停仍提示「继续专注」', async () => {
+    const { unmount } = mountFloatingApp(breakSnapshot({
+      status: 'paused',
+      isActive: false,
+      elapsedMs: 60_000,
+      timeSeconds: 240,
+      initialTimeSeconds: 300,
+      statusLabel: '暂停中',
+      modeStatusLabel: '番茄钟 · 短休息 · 暂停中',
+      cycle: shortBreakCycle,
+    }));
+
+    expect(await screen.findByTitle('继续休息')).toBeInTheDocument();
+    unmount();
+
+    mountFloatingApp(createFocusSessionSnapshot({
+      status: 'paused',
+      mode: 'pomodoro',
+      hasStarted: true,
+      isActive: false,
+      elapsedMs: 60_000,
+      timeSeconds: 1440,
+      initialTimeSeconds: 1500,
+      statusLabel: '暂停中',
+      modeStatusLabel: '番茄钟 · 暂停中',
+      cycle: { ...shortBreakCycle, phase: 'focus' },
+    }));
+
+    expect(await screen.findByTitle('继续专注')).toBeInTheDocument();
+  });
 });

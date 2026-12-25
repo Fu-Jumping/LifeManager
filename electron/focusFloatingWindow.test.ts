@@ -22,6 +22,7 @@ class BrowserWindowMock {
   webContents = { send: vi.fn() };
   setAlwaysOnTop = vi.fn();
   setSkipTaskbar = vi.fn();
+  setBackgroundColor = vi.fn();
   show = vi.fn(() => {
     this.visible = true;
   });
@@ -1356,6 +1357,66 @@ describe('focus floating window manager', () => {
       expect.anything(),
     );
     expect(win.setBounds).not.toHaveBeenCalled();
+    manager.dispose();
+  });
+
+  it('T08-06: 并发调用 show() 与 toggle() 时通过队列串行执行，避免双创建窗口或死锁', async () => {
+    let resolveLoad!: () => void;
+    loadWindowUrlMock.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveLoad = resolve;
+        }),
+    );
+
+    const manager = createFocusFloatingWindowManager({
+      BrowserWindowCtor: BrowserWindowMock as never,
+      screen: screenMock,
+      store: { get: storeGetMock, set: storeSetMock },
+      loadWindowUrl: loadWindowUrlMock,
+      revealMainWindow: revealMainWindowMock,
+      iconPath: 'C:\\icon.ico',
+      preloadPath: 'C:\\preload.mjs',
+    });
+
+    const pShow = manager.show();
+    const pToggle = manager.toggle();
+    await vi.waitFor(() => {
+      expect(browserWindowInstances).toHaveLength(1);
+    });
+
+    resolveLoad();
+    await Promise.all([pShow, pToggle]);
+
+    // show() opened the window first, then queued toggle() hid it cleanly without creating a second window
+    expect(browserWindowInstances).toHaveLength(1);
+    expect(browserWindowInstances[0]!.isVisible()).toBe(false);
+    manager.dispose();
+  });
+
+  it('T01-08: passes dark #161513 backgroundColor from getBackgroundColor on create and updates on re-show', async () => {
+    let dark = true;
+    const manager = createFocusFloatingWindowManager({
+      BrowserWindowCtor: BrowserWindowMock as never,
+      screen: screenMock,
+      store: { get: storeGetMock, set: storeSetMock },
+      loadWindowUrl: loadWindowUrlMock,
+      revealMainWindow: revealMainWindowMock,
+      getBackgroundColor: () => (dark ? '#161513' : FOCUS_FLOATING_WINDOW_BACKGROUND_COLOR),
+      iconPath: 'C:\\icon.ico',
+      preloadPath: 'C:\\preload.mjs',
+    });
+
+    await manager.show();
+    const win = browserWindowInstances[0]!;
+    expect(win.options).toEqual(expect.objectContaining({
+      backgroundColor: '#161513',
+    }));
+
+    manager.hide();
+    dark = false;
+    await manager.show();
+    expect(win.setBackgroundColor).toHaveBeenCalledWith(FOCUS_FLOATING_WINDOW_BACKGROUND_COLOR);
     manager.dispose();
   });
 });

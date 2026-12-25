@@ -152,6 +152,7 @@ const TaskManagerDraggableTaskCard = React.forwardRef<HTMLElement, TaskManagerDr
 
         <div className="task-manager-task-card__meta">
           {task.dateMode === 'recurring' ? <DSTag>重复规则</DSTag> : null}
+          {task.occurrenceMeta?.source === 'resolved-recurring-occurrence' ? <DSTag>重复日程</DSTag> : null}
           {sceneMeta ? (
             <DSTag
               variant="plain"

@@ -11,6 +11,10 @@ const nodeFs = (
   }
 ).getBuiltinModule('fs');
 const aiAssistantCss = nodeFs.readFileSync('src/pages/AIAssistant/index.css', 'utf8');
+const clarificationDockCss = nodeFs.readFileSync(
+  'src/components/AIAssistant/aiAssistantClarificationDock.css',
+  'utf8',
+);
 import {
   AI_CHAT_INSPECTOR_WIDTH_STORAGE_KEY,
   AI_CHAT_SIDEBAR_WIDTH_STORAGE_KEY,
@@ -840,5 +844,30 @@ describe('ChatShell 边界与极限加固（防抢滚动 / 内层滚动 / Resize
     fireEvent.click(screen.getByTestId('ai-sidebar-backdrop'));
     expect(onCloseSidebar).toHaveBeenCalledTimes(1);
     expect(container.querySelector('.aiwb-workspace__main')).not.toHaveAttribute('data-popover-open');
+  });
+
+  it('T14-07: bounds composer-zone height and enables inner scrolling for tall clarificationDock without clipping send button', () => {
+    const { container } = render(
+      <ChatShell
+        header={<div>Header</div>}
+        stream={<div>Stream</div>}
+        inspector={<div>Inspector</div>}
+        inspectorOpen={false}
+        clarificationDock={<div>Tall Dock</div>}
+        composer={<div>Composer</div>}
+      />,
+    );
+
+    expect(container.querySelector('.aiwb-dock-slot')).toHaveClass('aiwb-scroll');
+    expect(aiAssistantCss).toMatch(
+      /\.aiwb-composer-zone:not\(\.aiwb-composer-zone--startup\)\s*\{[^}]*display:\s*flex;[^}]*flex-direction:\s*column;[^}]*max-height:/s,
+    );
+    expect(aiAssistantCss).toMatch(
+      /\.aiwb-dock-slot\s*\{[^}]*flex:\s*0 1 auto;[^}]*min-height:\s*0;[^}]*overflow-y:\s*auto;/s,
+    );
+    expect(aiAssistantCss).toMatch(/\.aiwb-composer\s*\{[^}]*flex:\s*0 0 auto;/s);
+    expect(clarificationDockCss).toMatch(
+      /\.aiwb-dock__list\s*\{[^}]*min-height:\s*0;[^}]*overflow-y:\s*auto;/s,
+    );
   });
 });

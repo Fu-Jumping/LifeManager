@@ -269,7 +269,7 @@ describe('TomorrowPlanningModal command wiring', () => {
 
     await waitFor(() => {
       expect(screen.getByText('请输入任务名称')).toBeInTheDocument();
-    });
+    }, { timeout: 5000 });
     expect(saveTaskMock).not.toHaveBeenCalled();
 
     saveTaskMock.mockRejectedValueOnce(new Error('save failed'));
@@ -424,5 +424,61 @@ describe('TomorrowPlanningModal command wiring', () => {
     const source = readFileSync('src/components/TomorrowPlanningModal.tsx', 'utf8');
     const matches = source.match(/const renderReadonlyTomorrowTaskCard\s*=/g) ?? [];
     expect(matches).toHaveLength(1);
+  });
+
+  it('T05-09: blocks half-filled timeRange, ignores IME Enter composition, and prevents closing main modal during active save', async () => {
+    const onSuccess = vi.fn();
+    let resolveMove!: (value: { changed: boolean; tasks: any[] }) => void;
+    setTaskPlanDateMock.mockImplementationOnce(
+      () => new Promise((resolve) => {
+        resolveMove = resolve;
+      }),
+    );
+
+    renderModal(
+      <TomorrowPlanningModal
+        visible
+        onCancel={() => undefined}
+        onSuccess={onSuccess}
+      />,
+    );
+
+    // 1) Active task move disables "完成计划" until saved
+    fireEvent.click(await screen.findByTestId('tomorrow-plan-open-pool'));
+    fireEvent.click(await screen.findByTestId('tomorrow-plan-add-pool-task'));
+
+    const doneButton = screen.getByRole('button', { name: /完成计划/ });
+    await waitFor(() => {
+      expect(doneButton).toBeDisabled();
+    });
+    fireEvent.click(doneButton);
+    expect(onSuccess).not.toHaveBeenCalled();
+
+    resolveMove({ changed: true, tasks: [] });
+    await waitFor(() => {
+      expect(doneButton).not.toBeDisabled();
+    });
+
+    // 2) IME Enter on title input must not submit
+    fireEvent.click(screen.getByRole('button', { name: /添加新任务/i }));
+    const [titleInput] = await screen.findAllByRole('textbox');
+    fireEvent.change(titleInput, { target: { value: '输入法组字中' } });
+    fireEvent.keyDown(titleInput, { key: 'Enter', keyCode: 229, isComposing: true });
+    expect(saveTaskMock).not.toHaveBeenCalled();
+
+    // 3) Half-filled timeRange triggers validation error instead of silently dropping
+    const addModal = screen.getByTestId('tomorrow-add-task-paper-modal');
+    const timeInputs = Array.from(addModal.querySelectorAll('.ant-picker-input input')) as HTMLInputElement[];
+    expect(timeInputs.length).toBeGreaterThanOrEqual(2);
+    fireEvent.click(timeInputs[0]);
+    fireEvent.change(timeInputs[0], { target: { value: '09:00' } });
+    fireEvent.keyDown(timeInputs[0], { key: 'Enter', code: 'Enter' });
+    fireEvent.blur(timeInputs[0]);
+    fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }));
+
+    await waitFor(() => {
+      expect(screen.getByText('请同时选择开始时间和结束时间')).toBeInTheDocument();
+    }, { timeout: 5000 });
+    expect(saveTaskMock).not.toHaveBeenCalled();
   });
 });

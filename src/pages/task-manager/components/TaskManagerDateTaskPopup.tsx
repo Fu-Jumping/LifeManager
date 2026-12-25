@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { DSButton, DSTag, FigmaIcon, type DSTagColor } from '../../../components/design-system';
 import type { AppSettings, Task } from '../../../types';
 import { getProjectStatus, isProjectTask, PROJECT_STATUS_META } from '../../../services/projectRules';
@@ -6,7 +6,7 @@ import { TASK_STATUSES } from '../../../utils/constants';
 import { formatTime } from '../../../utils/dateFormatting';
 import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
 import { isImeComposingEvent } from '../../../utils/interactionGuards';
-import { hasVisibleAntdOverlay } from '../../../utils/overlayVisibility';
+import { isOverlayElementVisible } from '../../../utils/overlayVisibility';
 
 const STATUS_TAG_COLOR: Record<string, DSTagColor> = {
   default: 'grey',
@@ -36,6 +36,24 @@ const getTaskTime = (task: Task, settings?: AppSettings | null): string => {
   return '全天';
 };
 
+const hasExternalBlockingOverlay = (selfElement: HTMLElement | null): boolean => {
+  if (typeof document === 'undefined') {
+    return false;
+  }
+  const candidates = document.querySelectorAll(
+    '.ant-modal-wrap, .ant-modal, .ant-drawer, .ant-select-dropdown, .ant-picker-dropdown, .ant-dropdown, .ant-popconfirm, .paper-modal, .paper-modal__shell, dialog[open], [aria-modal="true"], [role="dialog"]',
+  );
+  for (const element of candidates) {
+    if (selfElement && (element === selfElement || element.contains(selfElement) || selfElement.contains(element))) {
+      continue;
+    }
+    if (isOverlayElementVisible(element)) {
+      return true;
+    }
+  }
+  return false;
+};
+
 const TaskManagerDateTaskPopup: React.FC<TaskManagerDateTaskPopupProps> = ({
   dateLabel,
   dateKey,
@@ -46,13 +64,14 @@ const TaskManagerDateTaskPopup: React.FC<TaskManagerDateTaskPopupProps> = ({
   onClose,
 }) => {
   const scrollbar = useTransientScrollbar();
+  const popupRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (!onClose) return undefined;
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
       if (event.repeat || event.defaultPrevented || isImeComposingEvent(event)) return;
-      if (hasVisibleAntdOverlay()) return;
+      if (hasExternalBlockingOverlay(popupRef.current)) return;
       event.preventDefault();
       event.stopPropagation();
       onClose();
@@ -62,7 +81,7 @@ const TaskManagerDateTaskPopup: React.FC<TaskManagerDateTaskPopupProps> = ({
   }, [onClose]);
 
   return (
-    <div className="task-manager-date-popup" role="dialog" aria-label={`${dateLabel}任务`}>
+    <div ref={popupRef} className="task-manager-date-popup" role="dialog" aria-label={`${dateLabel}任务`}>
       <div className="task-manager-date-popup__header">
         <span className="task-manager-date-popup__title">{dateLabel}任务</span>
         <DSButton

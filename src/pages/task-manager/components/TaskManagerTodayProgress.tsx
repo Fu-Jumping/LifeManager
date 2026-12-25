@@ -28,7 +28,7 @@ const TaskManagerTodayProgress: React.FC<TaskManagerTodayProgressProps> = ({
   taskOccurrences,
   startOfWeek,
 }) => {
-  const { completed, total } = useMemo(() => {
+  const { completed, total, recurringTodayCount } = useMemo(() => {
     const activeTasks = tasks.filter((task) => !task.deletedAt);
     const regularTodayTasks = activeTasks.filter(
       (task) =>
@@ -46,12 +46,19 @@ const TaskManagerTodayProgress: React.FC<TaskManagerTodayProgressProps> = ({
         )
       : [];
     const todayTasks = [...regularTodayTasks, ...recurringTodayTasks];
+    const resolvedRecurringCount =
+      recurringTodayTasks.length
+      + regularTodayTasks.filter((task) => Boolean(task.occurrenceMeta)).length;
     return {
       completed: todayTasks.filter((task) => isTaskComplete(task, logicalDate, dayStartHour)).length,
       total: todayTasks.length,
+      recurringTodayCount: resolvedRecurringCount,
     };
   }, [dayStartHour, logicalDate, startOfWeek, taskOccurrences, tasks]);
   const percent = total > 0 ? Math.min(100, Math.round((completed / total) * 100)) : 0;
+  const progressTitle = recurringTodayCount > 0
+    ? `今日日程 ${completed}/${total}（含 ${recurringTodayCount} 条今日重复日程；「全部任务」按规则条目统计）`
+    : `今日日程 ${completed}/${total}`;
 
   return (
     <aside
@@ -59,6 +66,7 @@ const TaskManagerTodayProgress: React.FC<TaskManagerTodayProgressProps> = ({
       data-testid="task-manager-today-progress"
       data-material="paper"
       aria-label={`今日任务进度 ${completed}/${total}`}
+      title={progressTitle}
     >
       <img src={homeV1Assets.metricTasks} alt="" aria-hidden="true" draggable={false} />
       <div className="task-manager-today-progress__copy">

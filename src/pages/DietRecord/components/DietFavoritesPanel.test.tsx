@@ -412,4 +412,42 @@ describe('DietFavoritesPanel（常吃快记带 + 管理 popover）', () => {
       );
     });
   });
+
+  it('T11-09: preserves legacy singular icon on quick-log and rename', async () => {
+    const legacyFav = {
+      ...favorite({ id: 'fav-legacy', name: '旧版面条', icons: [] }),
+      icon: 'FaBowlRice',
+    } as unknown as DietFavorite;
+    getDBMock.mockResolvedValue({ dietFavorites: [legacyFav] });
+
+    renderPanel();
+    await screen.findByTestId('diet-fav-band-rows');
+
+    fireEvent.click(screen.getByTestId('diet-fav-band-log-fav-legacy'));
+    await waitFor(() => {
+      expect(saveDietRecordMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          name: '旧版面条',
+          icons: ['FaBowlRice'],
+          icon: 'FaBowlRice',
+        }),
+      );
+    });
+
+    fireEvent.click(screen.getByTestId('fav-inline-manage'));
+    fireEvent.click(await screen.findByTestId('fav-rename-fav-legacy'));
+    const renameInput = await screen.findByDisplayValue('旧版面条');
+    fireEvent.change(renameInput, { target: { value: '新版面条' } });
+    fireEvent.keyDown(renameInput, { key: 'Enter' });
+
+    await waitFor(() => {
+      expect(saveDietFavoriteMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: 'fav-legacy',
+          name: '新版面条',
+          icons: ['FaBowlRice'],
+        }),
+      );
+    });
+  });
 });

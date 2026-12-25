@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   isEphemeralBlobUrl,
   isSafeImageSrc,
+  localMediaSourceToFilePath,
   resolveLocalMediaDisplayUrl,
   toLifeManagerThumbnailUrl,
 } from './urlUtils';
@@ -49,5 +50,43 @@ describe('local media url helpers', () => {
     expect(toLifeManagerThumbnailUrl('/assets/focustimerbackground-BGcMHM_E.png', 128)).toBe(
       '/assets/focustimerbackground-BGcMHM_E.png',
     );
+  });
+
+  it('T10-08: resolves relative note image paths within notesRoot and blocks root traversal', () => {
+    const winOptions = { baseDir: 'C:\\Notes\\Work\\Sub', rootDir: 'C:\\Notes' };
+    expect(localMediaSourceToFilePath('./images/a.png', winOptions)).toBe('C:/Notes/Work/Sub/images/a.png');
+    expect(resolveLocalMediaDisplayUrl('./images/a.png', winOptions)).toBe(
+      'lifemanager-file://C/Notes/Work/Sub/images/a.png',
+    );
+    expect(resolveLocalMediaDisplayUrl('pic%201.png?w=200#center', winOptions)).toBe(
+      'lifemanager-file://C/Notes/Work/Sub/pic%201.png',
+    );
+    expect(resolveLocalMediaDisplayUrl('../../shared/diagram.png', winOptions)).toBe(
+      'lifemanager-file://C/Notes/shared/diagram.png',
+    );
+
+    // Case-insensitive Windows root match
+    expect(localMediaSourceToFilePath('sub.png', { baseDir: 'c:\\notes\\daily', rootDir: 'C:\\NOTES' })).toBe(
+      'C:/notes/daily/sub.png',
+    );
+
+    // Traversal escaping rootDir must be rejected
+    expect(localMediaSourceToFilePath('../../../Windows/secret.png', winOptions)).toBeNull();
+    expect(resolveLocalMediaDisplayUrl('../../../Windows/secret.png', winOptions)).toBe('../../../Windows/secret.png');
+    expect(isSafeImageSrc(resolveLocalMediaDisplayUrl('../../../Windows/secret.png', winOptions))).toBe(false);
+
+    // POSIX relative resolution & traversal guard
+    const posixOptions = { baseDir: '/Users/alice/notes/journal', rootDir: '/Users/alice/notes' };
+    expect(localMediaSourceToFilePath('./img/photo.webp', posixOptions)).toBe('/Users/alice/notes/journal/img/photo.webp');
+    expect(resolveLocalMediaDisplayUrl('./img/photo.webp', posixOptions)).toBe(
+      'lifemanager-file:///Users/alice/notes/journal/img/photo.webp',
+    );
+    expect(localMediaSourceToFilePath('../../etc/passwd', posixOptions)).toBeNull();
+
+    // Non-relative schemes and non-media probes stay untouched
+    expect(localMediaSourceToFilePath('javascript:alert(1)', winOptions)).toBeNull();
+    expect(localMediaSourceToFilePath('https://example.com/a.png', winOptions)).toBeNull();
+    expect(localMediaSourceToFilePath('data:image/png;base64,AAAA', winOptions)).toBeNull();
+    expect(localMediaSourceToFilePath('x', winOptions)).toBeNull();
   });
 });

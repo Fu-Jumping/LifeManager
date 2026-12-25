@@ -111,6 +111,7 @@ export interface NotesLibraryMeta {
   version: 1;
   docs: Record<string, NoteMetaEntry>;
   expectedRootPath?: string;
+  merge?: boolean;
 }
 
 export interface NotesAPI {
@@ -285,6 +286,40 @@ export interface SaveManagedMediaFileInput {
 export interface SaveManagedMediaFileResult {
   filePath: string;
   url?: string;
+}
+
+export interface NotesExportElectronAPI {
+  authorizeMediaPaths: (filePaths: string[]) => Promise<string[]>;
+}
+
+export interface FocusFloatingElectronAPI {
+  getStartupSnapshot: () => StartupThemeSnapshot | null;
+  dbRead: () => Promise<DBData>;
+  dbSubscribeUpdated: (
+    callback: <K extends keyof DBData>(payload: { key: K; value: DBData[K] }) => void,
+  ) => (() => void);
+  focusSessionGetSnapshot: () => Promise<FocusSessionSnapshot | null>;
+  focusSessionSubscribe: (callback: (snapshot: FocusSessionSnapshot) => void) => (() => void);
+  focusSessionOnCompleted: (callback: (snapshot: FocusSessionSnapshot) => void) => (() => void);
+  focusSessionOnPhaseChanged: (callback: (snapshot: FocusSessionSnapshot) => void) => (() => void);
+  onFocusPersistError: (callback: (payload: FocusPersistErrorPayload) => void) => (() => void);
+  focusSessionPause: () => Promise<FocusSessionSnapshot>;
+  focusSessionResume: () => Promise<FocusSessionSnapshot>;
+  focusSessionStop: (options: FocusSessionStopOptions) => Promise<FocusSessionSnapshot>;
+  focusFloatingShow: () => Promise<boolean>;
+  focusFloatingHide: () => Promise<boolean>;
+  focusFloatingToggle: () => Promise<boolean>;
+  focusFloatingRevealMain: () => Promise<boolean>;
+  focusFloatingGetDisplaySettings: () => Promise<FocusFloatingDisplaySettings>;
+  focusFloatingGetDebugSnapshot: () => Promise<FocusFloatingDebugSnapshot>;
+  focusFloatingUpdateDisplaySettings: (
+    patch: Partial<FocusFloatingDisplaySettings>,
+  ) => Promise<FocusFloatingDisplaySettings>;
+  focusFloatingMoveByDelta: (delta: FocusFloatingWindowDelta) => Promise<boolean>;
+  focusFloatingResizeByDelta: (delta: FocusFloatingWindowResizeDelta) => Promise<boolean>;
+  focusFloatingSubscribeDisplaySettings: (
+    callback: (settings: FocusFloatingDisplaySettings) => void,
+  ) => (() => void);
 }
 
 /**

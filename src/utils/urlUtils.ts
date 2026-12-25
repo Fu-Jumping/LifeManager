@@ -1,6 +1,13 @@
 const WINDOWS_ABSOLUTE_PATH_RE = /^[a-zA-Z]:[\\/]/;
 const WINDOWS_UNC_PATH_RE = /^\/\/[^/]+\/[^/]+/;
+const EXPLICIT_URI_SCHEME_RE = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
+const RELATIVE_MEDIA_EXTENSION_RE = /\.(?:png|jpe?g|webp|gif|bmp|svg|avif|ico|tiff?|mp3|wav|ogg|m4a|flac|aac|mp4|webm)$/i;
 const UNC_HOST_SENTINEL = '__unc__';
+
+export interface LocalMediaResolveOptions {
+  baseDir?: string | null;
+  rootDir?: string | null;
+}
 
 const safeDecodeURIComponent = (value: string) => {
   try {
@@ -173,7 +180,142 @@ export const filePathToLifeManagerFileUrl = (filePath: string) => {
   return `file:///${encodePathSegments(stripped)}`;
 };
 
-export const localMediaSourceToFilePath = (source?: string | null) => {
+const stripQueryAndHash = (value: string): string => {
+  const qIdx = value.indexOf('?');
+  const hIdx = value.indexOf('#');
+  let cut = value.length;
+  if (qIdx >= 0 && qIdx < cut) cut = qIdx;
+  if (hIdx >= 0 && hIdx < cut) cut = hIdx;
+  return value.slice(0, cut);
+};
+
+interface ParsedAbsolutePath {
+  rootKey: string;
+  rootPrefix: string;
+  segments: string[];
+  caseInsensitive: boolean;
+}
+
+const parseAbsolutePathRootAndSegments = (rawDir: string): ParsedAbsolutePath | null => {
+  const normalized = normalizeSlashes(rawDir).trim();
+  if (!normalized || normalized.includes('\0')) return null;
+
+  let rootKey: string;
+  let rootPrefix: string;
+  let rest: string;
+  let caseInsensitive: boolean;
+
+  if (WINDOWS_UNC_PATH_RE.test(normalized)) {
+    const uncMatch = /^\/\/([^/]+)\/([^/]+)(?:\/(.*))?$/.exec(normalized);
+    if (!uncMatch) return null;
+    const host = uncMatch[1]!;
+    const share = uncMatch[2]!;
+    rootKey = `//${host.toLowerCase()}/${share.toLowerCase()}`;
+    rootPrefix = `//${host}/${share}`;
+    rest = uncMatch[3] ?? '';
+    caseInsensitive = true;
+  } else {
+    const driveMatch = /^([a-zA-Z]):(?:\/(.*))?$/.exec(normalized);
+    if (driveMatch) {
+      const drive = driveMatch[1]!;
+      rootKey = `${drive.toLowerCase()}:`;
+      rootPrefix = `${drive.toUpperCase()}:`;
+      rest = driveMatch[2] ?? '';
+      caseInsensitive = true;
+    } else if (normalized.startsWith('/') && !normalized.startsWith('//')) {
+      rootKey = '/';
+      rootPrefix = '';
+      rest = normalized.slice(1);
+      caseInsensitive = false;
+    } else {
+      return null;
+    }
+  }
+
+  const segments: string[] = [];
+  for (const part of rest.split('/')) {
+    if (!part || part === '.') continue;
+    if (part === '..') {
+      if (segments.length === 0) return null;
+      segments.pop();
+      continue;
+    }
+    segments.push(part);
+  }
+
+  return { rootKey, rootPrefix, segments, caseInsensitive };
+};
+
+const resolveRelativeLocalMediaPath = (
+  source: string,
+  options?: LocalMediaResolveOptions,
+): string | null => {
+  const baseDir = options?.baseDir?.trim();
+  if (!baseDir) return null;
+  if (!source || source.includes('\0')) return null;
+  if (source.startsWith('#') || source.startsWith('//') || source.startsWith('/') || source.startsWith('\\')) {
+    return null;
+  }
+  if (EXPLICIT_URI_SCHEME_RE.test(source)) {
+    return null;
+  }
+
+  const cleanRelative = stripQueryAndHash(source).trim();
+  if (!cleanRelative) return null;
+  const decodedRelative = safeDecodePathname(normalizeSlashes(cleanRelative));
+  if (!decodedRelative || decodedRelative.includes('\0')) return null;
+  if (!RELATIVE_MEDIA_EXTENSION_RE.test(decodedRelative)) {
+    return null;
+  }
+
+  const parsedBase = parseAbsolutePathRootAndSegments(baseDir);
+  if (!parsedBase) return null;
+
+  const stack = [...parsedBase.segments];
+  let hasFileSegment = false;
+  for (const part of decodedRelative.split('/')) {
+    if (!part || part === '.') continue;
+    if (part === '..') {
+      if (stack.length === 0) return null;
+      stack.pop();
+      hasFileSegment = false;
+      continue;
+    }
+    stack.push(part);
+    hasFileSegment = true;
+  }
+
+  if (!hasFileSegment || stack.length === 0) {
+    return null;
+  }
+
+  const rootDir = options?.rootDir?.trim();
+  if (rootDir) {
+    const parsedRoot = parseAbsolutePathRootAndSegments(rootDir);
+    if (!parsedRoot || parsedRoot.rootKey !== parsedBase.rootKey) {
+      return null;
+    }
+    if (stack.length <= parsedRoot.segments.length) {
+      return null;
+    }
+    for (let i = 0; i < parsedRoot.segments.length; i += 1) {
+      const left = parsedRoot.caseInsensitive ? stack[i]!.toLowerCase() : stack[i]!;
+      const right = parsedRoot.caseInsensitive ? parsedRoot.segments[i]!.toLowerCase() : parsedRoot.segments[i]!;
+      if (left !== right) {
+        return null;
+      }
+    }
+  }
+
+  return parsedBase.rootPrefix
+    ? `${parsedBase.rootPrefix}/${stack.join('/')}`
+    : `/${stack.join('/')}`;
+};
+
+export const localMediaSourceToFilePath = (
+  source?: string | null,
+  options?: LocalMediaResolveOptions,
+): string | null => {
   const value = String(source || '').trim();
   if (!value) return null;
   if (isBundledAppAssetUrl(value)) return null;
@@ -190,16 +332,23 @@ export const localMediaSourceToFilePath = (source?: string | null) => {
     return decoded ? normalizeSlashes(decoded) : null;
   }
 
-  return null;
+  return resolveRelativeLocalMediaPath(value, options);
 };
 
-export const resolveLocalMediaDisplayUrl = (source?: string | null) => {
-  const filePath = localMediaSourceToFilePath(source);
+export const resolveLocalMediaDisplayUrl = (
+  source?: string | null,
+  options?: LocalMediaResolveOptions,
+) => {
+  const filePath = localMediaSourceToFilePath(source, options);
   return filePath ? toCanonicalLifeManagerUrl(filePath) : String(source || '');
 };
 
-export const toLifeManagerThumbnailUrl = (source?: string | null, size = 128) => {
-  const displayUrl = resolveLocalMediaDisplayUrl(source);
+export const toLifeManagerThumbnailUrl = (
+  source?: string | null,
+  size = 128,
+  options?: LocalMediaResolveOptions,
+) => {
+  const displayUrl = resolveLocalMediaDisplayUrl(source, options);
   if (!displayUrl.startsWith('lifemanager-file://')) {
     return displayUrl;
   }

@@ -5,6 +5,7 @@ import {
   type CalendarRepository,
 } from '../repositories/calendarRepository';
 import { isValidCalendarDate } from '../utils/logicalDate';
+import { doSemesterDateRangesOverlap, getSemesterDateRange } from '../shared/courseVisibility';
 import { invalidateRawDbSnapshot } from '../services/dbSnapshot';
 import { enqueueCollectionOp } from '../utils/commandQueue';
 
@@ -47,6 +48,12 @@ export interface SoftDeleteSemesterResult {
   semesters?: Semester[];
 }
 
+export interface SetCurrentSemesterResult {
+  changed: boolean;
+  semester?: Semester;
+  semesters: Semester[];
+}
+
 export interface SoftDeleteCourseExceptionResult {
   changed: boolean;
   courseException?: CourseException;
@@ -69,6 +76,7 @@ export interface CalendarCommands {
   ) => Promise<PatchCourseResult>;
   softDeleteCourse: (courseId: string, nowIso?: string) => Promise<SoftDeleteCourseResult>;
   softDeleteSemester: (semesterId: string, nowIso?: string) => Promise<SoftDeleteSemesterResult>;
+  setCurrentSemester: (semesterId: string, nowIso?: string) => Promise<SetCurrentSemesterResult>;
   saveCourseException: (
     courseException: Omit<CourseException, 'createdAt' | 'updatedAt' | 'deletedAt'> &
       Partial<Pick<CourseException, 'createdAt' | 'updatedAt' | 'deletedAt'>>,
@@ -439,6 +447,26 @@ export const createCalendarCommands = (
       ? input.deletedAt
       : existingSemester?.deletedAt ?? null;
     const isSavedActive = nextDeletedAt == null;
+    if (isSavedActive) {
+      const conflictingSemester = semesters.find(
+        (semester) =>
+          semester.id !== targetId
+          && !semester.deletedAt
+          && doSemesterDateRangesOverlap(
+            { startDate: input.startDate, totalWeeks: input.totalWeeks },
+            semester,
+          ),
+      );
+      if (conflictingSemester) {
+        const conflictRange = getSemesterDateRange(
+          conflictingSemester.startDate,
+          conflictingSemester.totalWeeks,
+        );
+        throw new Error(
+          `学期时间范围与「${conflictingSemester.name}」${conflictRange ? `（${conflictRange.startDate} 至 ${conflictRange.endDate}）` : ''}重叠，请调整开始日期或总周数`,
+        );
+      }
+    }
     const shouldBeCurrent = isSavedActive && (input.isCurrent ?? true);
     const normalizedSemester: Semester = {
       ...(existingSemester ?? {}),
@@ -554,6 +582,51 @@ export const createCalendarCommands = (
     };
   });
 
+  const setCurrentSemester = (
+    semesterId: string,
+    nowIso = new Date().toISOString(),
+  ): Promise<SetCurrentSemesterResult> => enqueueCollectionOp('semesters', async () => {
+    if (!deps.calendarRepository) {
+      invalidateRawDbSnapshot();
+    }
+    const semesters = await repository.readSemesters();
+    const target = semesters.find((semester) => semester.id === semesterId && !semester.deletedAt);
+    if (!target) {
+      return { changed: false, semesters };
+    }
+    const hasOtherCurrent = semesters.some((semester) => semester.id !== semesterId && semester.isCurrent);
+    if (target.isCurrent && !hasOtherCurrent) {
+      return { changed: false, semester: target, semesters };
+    }
+
+    let updatedTarget: Semester = target;
+    const nextSemesters = semesters.map((semester) => {
+      if (semester.id === semesterId) {
+        updatedTarget = {
+          ...semester,
+          isCurrent: true,
+          updatedAt: nowIso,
+        };
+        return updatedTarget;
+      }
+      if (semester.isCurrent) {
+        return {
+          ...semester,
+          isCurrent: false,
+          updatedAt: nowIso,
+        };
+      }
+      return semester;
+    });
+
+    await repository.writeSemesters(nextSemesters);
+    return {
+      changed: true,
+      semester: updatedTarget,
+      semesters: nextSemesters,
+    };
+  });
+
   return {
     getCurrentSemester: async () => {
       const semesters = await repository.readSemesters();
@@ -563,6 +636,7 @@ export const createCalendarCommands = (
     patchCourse,
     softDeleteCourse,
     softDeleteSemester,
+    setCurrentSemester,
     saveCourseException,
     softDeleteCourseException,
     saveSemesterConfig,
@@ -576,6 +650,7 @@ export const saveCourse = defaultCalendarCommands.saveCourse;
 export const patchCourse = defaultCalendarCommands.patchCourse;
 export const softDeleteCourse = defaultCalendarCommands.softDeleteCourse;
 export const softDeleteSemester = defaultCalendarCommands.softDeleteSemester;
+export const setCurrentSemester = defaultCalendarCommands.setCurrentSemester;
 export const saveCourseException = defaultCalendarCommands.saveCourseException;
 export const softDeleteCourseException =
   defaultCalendarCommands.softDeleteCourseException;

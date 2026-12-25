@@ -438,4 +438,105 @@ describe('ftsIndexRepository', () => {
       db.close();
     }
   });
+
+  it('T03-07: 中文标题高权重命中优先于正文高频命中，并返回未分词的原始展示 title', () => {
+    const db = new Database(':memory:');
+    ensureSchema(db);
+    try {
+      const repo = createFtsIndexRepository(db);
+
+      repo.upsertNoteIndex({
+        notePath: 'notes/title-match.md',
+        title: '深度工作方法论',
+        content: '简短笔记。',
+        tags: [],
+      });
+      repo.upsertNoteIndex({
+        notePath: 'notes/body-match.md',
+        title: '杂谈随笔',
+        content: '深度工作 深度工作 深度工作 深度工作 深度工作 方法论复盘。',
+        tags: [],
+      });
+
+      const noteHits = repo.searchNotes({ query: '深度工作', limit: 10 });
+      expect(noteHits.length).toBe(2);
+      expect(noteHits[0]?.notePath).toBe('notes/title-match.md');
+      expect(noteHits[0]?.title).toBe('深度工作方法论');
+      expect(noteHits[0]?.matchSource).toBe('fts');
+
+      repo.syncRecordsFromSnapshot({
+        ...buildEmptyDbData(),
+        tasks: [
+          {
+            id: 'title-hit',
+            title: '番茄钟复盘计划',
+            description: '今日安排',
+            status: 'todo',
+            isDailyPlan: false,
+            timeSpent: 0,
+            createdAt: ISO,
+            updatedAt: ISO,
+          },
+          {
+            id: 'body-hit',
+            title: '常规日程',
+            description: '番茄钟复盘 番茄钟复盘 番茄钟复盘 番茄钟复盘 番茄钟复盘。',
+            status: 'todo',
+            isDailyPlan: false,
+            timeSpent: 0,
+            createdAt: ISO,
+            updatedAt: ISO,
+          },
+        ],
+      });
+
+      const recordHits = repo.searchRecords({ query: '番茄钟复盘', limit: 10 });
+      expect(recordHits.length).toBe(2);
+      expect(recordHits[0]?.recordKey).toBe('task:title-hit');
+      expect(recordHits[0]?.title).toBe('番茄钟复盘计划');
+      expect(recordHits[0]?.matchSource).toBe('fts');
+    } finally {
+      db.close();
+    }
+  });
+
+  it('T03-07: ensureSchema 会平滑重建缺少 segmented_title 列的旧版 FTS5 表', () => {
+    const db = new Database(':memory:');
+    try {
+      db.exec(`
+        CREATE VIRTUAL TABLE fts_records USING fts5(
+          record_key UNINDEXED,
+          source_type UNINDEXED,
+          record_date UNINDEXED,
+          content_hash UNINDEXED,
+          title,
+          segmented_text,
+          tokenize = 'unicode61 remove_diacritics 2'
+        );
+        CREATE VIRTUAL TABLE fts_notes USING fts5(
+          note_path UNINDEXED,
+          content_hash UNINDEXED,
+          title,
+          segmented_text,
+          tags_text,
+          tokenize = 'unicode61 remove_diacritics 2'
+        );
+        CREATE TABLE schema_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+        INSERT INTO schema_meta (key, value) VALUES ('schema_version', '2');
+      `);
+
+      ensureSchema(db);
+
+      const recordCols = (db.prepare('PRAGMA table_info("fts_records")').all() as Array<{ name: string }>).map(
+        (c) => c.name,
+      );
+      const noteCols = (db.prepare('PRAGMA table_info("fts_notes")').all() as Array<{ name: string }>).map(
+        (c) => c.name,
+      );
+      expect(recordCols).toContain('segmented_title');
+      expect(noteCols).toContain('segmented_title');
+    } finally {
+      db.close();
+    }
+  });
 });

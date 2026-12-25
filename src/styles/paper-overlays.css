@@ -103,9 +103,11 @@ body[data-color-mode='dark'] {
 }
 
 .paper-modal-root .paper-modal__shell,
+.paper-modal-compat.ant-modal .ant-modal-container,
 .paper-modal-compat.ant-modal .ant-modal-content,
 .paper-modal-drawer .ant-drawer-content,
 .paper-modal-drawer .ant-drawer-section,
+.ant-modal .ant-modal-container,
 .ant-modal .ant-modal-content,
 .ant-drawer .ant-drawer-content,
 .ant-drawer .ant-drawer-section {
@@ -149,6 +151,8 @@ body[data-color-mode='dark'] {
 .paper-modal-root .paper-modal__title,
 .paper-modal-root .paper-modal__subtitle,
 .paper-modal-compat.ant-modal .ant-modal-title,
+.ant-modal .ant-modal-confirm-title,
+.ant-modal .ant-modal-confirm-content,
 .paper-modal-drawer .ant-drawer-title,
 .paper-modal-root .task-edit-paper-form .ant-form-item-label > label,
 .paper-modal-root .task-date-config-paper .ant-form-item-label > label {

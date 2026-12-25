@@ -1033,4 +1033,65 @@ describe('journal library backend', () => {
       senderGuard.resetIpcSenderRegistryForTests();
     }
   });
+
+  it('T03-06 & T10-07: journal-library:update-meta 在串行 DB 锁内完成通知与共享 FTS 同步，并清理空白 mood', async () => {
+    const Database = (await import('better-sqlite3')).default;
+    const { ensureSchema } = await import('./storage/schema');
+    const { getSharedFtsIndexRepository } = await import('./storage/ftsIndexRepository');
+    const memDb = new Database(':memory:');
+    ensureSchema(memDb);
+    sqliteDbMock = memDb;
+
+    try {
+      journalsState.data.journals['2026-12-24'] = {
+        date: '2026-12-24',
+        lifeLog: '测试串行锁与心情清理',
+        mood: 'happy',
+        updatedAt: '2026-12-24T08:00:00.000Z',
+      };
+
+      const events: string[] = [];
+      enqueueMainDBWriteMock.mockImplementationOnce(async (task: () => Promise<unknown>) => {
+        events.push('lock:enter');
+        const result = await task();
+        events.push('lock:exit');
+        return result;
+      });
+      broadcastDBUpdatedMock.mockImplementationOnce(() => {
+        events.push('broadcast');
+      });
+
+      const mod = await import('./journalLibrary');
+      mod.setupJournalLibraryHandlers();
+
+      const updateMeta = handlers.get('journal-library:update-meta')!;
+      const res = (await updateMeta(null, { date: '2026-12-24', mood: '   ' })) as {
+        success: boolean;
+        journal?: { mood?: string };
+      };
+
+      expect(res.success).toBe(true);
+      expect(res.journal?.mood).toBeUndefined();
+      expect('mood' in journalsState.data.journals['2026-12-24']).toBe(false);
+      expect(events).toEqual(['lock:enter', 'broadcast', 'lock:exit']);
+
+      // Also verifies upsert-entry trims mood and shared FTS repository reads fresh state
+      const upsertEntry = handlers.get('journal-library:upsert-entry')!;
+      const res2 = (await upsertEntry(null, {
+        date: '2026-12-24',
+        lifeLog: '更新后的日记正文',
+        mood: '  calm  ',
+      })) as { success: boolean; journal?: { mood?: string } };
+      expect(res2.success).toBe(true);
+      expect(res2.journal?.mood).toBe('calm');
+      expect(journalsState.data.journals['2026-12-24'].mood).toBe('calm');
+
+      const sharedRepo = getSharedFtsIndexRepository(memDb);
+      const hits = sharedRepo.searchRecords({ query: '更新后的日记正文' });
+      expect(hits.some((h) => h.recordKey === 'journal:2026-12-24')).toBe(true);
+    } finally {
+      sqliteDbMock = null;
+      memDb.close();
+    }
+  });
 });

@@ -908,4 +908,79 @@ describe('DietQuickEntryCard（原型 composer 录入条）', () => {
       });
     }
   });
+
+  it('T11-08: preserves manually picked meal time when switching meal type chips, while still auto-updating untouched default times', async () => {
+    const view1 = renderCard();
+
+    // 先手动调时间为 08:35，再点「早餐」，不应被 08:00 覆盖
+    const timeInput = document.querySelector('.diet-time-picker input') as HTMLInputElement;
+    fireEvent.mouseDown(timeInput);
+    fireEvent.change(timeInput, { target: { value: '08:35' } });
+    fireEvent.keyDown(timeInput, { key: 'Enter', code: 'Enter' });
+    fireEvent.blur(timeInput);
+
+    fireEvent.click(screen.getByTestId('diet-type-chip-breakfast'));
+    expect((document.querySelector('.diet-time-picker input') as HTMLInputElement)?.value).toBe('08:35');
+
+    fireEvent.change(screen.getByLabelText('这一餐吃了什么'), { target: { value: '手选时间早饭' } });
+    fireEvent.click(screen.getByTestId('diet-submit-btn'));
+    await waitFor(() => {
+      expect(saveDietRecordMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({ type: 'breakfast', time: '08:35', name: '手选时间早饭' }),
+        expect.any(String),
+      );
+    });
+    view1.unmount();
+
+    // 未手改时间时，点「早餐」→「午餐」仍可跟随餐次默认时间切换并提交
+    const view2 = renderCard();
+    fireEvent.click(screen.getByTestId('diet-type-chip-breakfast'));
+    expect((document.querySelector('.diet-time-picker input') as HTMLInputElement)?.value).toBe('08:00');
+    fireEvent.click(screen.getByTestId('diet-type-chip-lunch'));
+    expect((document.querySelector('.diet-time-picker input') as HTMLInputElement)?.value).toBe('12:30');
+    fireEvent.change(screen.getByLabelText('这一餐吃了什么'), { target: { value: '切换餐次午饭' } });
+    fireEvent.click(screen.getByTestId('diet-submit-btn'));
+    await waitFor(() => {
+      expect(saveDietRecordMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({ type: 'lunch', time: '12:30', name: '切换餐次午饭' }),
+        expect.any(String),
+      );
+    });
+    view2.unmount();
+  });
+
+  it('T11-09: preserves legacy singular favorite.icon when applying and submitting from quick entry', async () => {
+    const legacyFavorite = {
+      id: 'fav-legacy-1',
+      name: '经典番茄鸡蛋面',
+      icons: [],
+      icon: 'FaBowlRice',
+      tags: ['homemade'],
+      feeling: 'perfect',
+      createdAt: '2026-03-01T00:00:00.000Z',
+      updatedAt: '2026-03-01T00:00:00.000Z',
+      deletedAt: null,
+      lastUsedAt: null,
+    } as unknown as DietFavorite;
+    getDBMock.mockResolvedValue({ dietFavorites: [legacyFavorite] });
+
+    renderCard();
+    fireEvent.click(screen.getByTestId('fav-manage-trigger'));
+    fireEvent.click(await screen.findByTitle('填入输入框'));
+
+    await screen.findByDisplayValue('经典番茄鸡蛋面');
+    expect(screen.getByRole('button', { name: /移除食物图标/ })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('diet-submit-btn'));
+    await waitFor(() => {
+      expect(saveDietRecordMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          name: '经典番茄鸡蛋面',
+          icons: ['FaBowlRice'],
+          icon: 'FaBowlRice',
+        }),
+        expect.any(String),
+      );
+    });
+  });
 });

@@ -32,6 +32,9 @@ export interface OrphanedTaskDependentsResult {
   anyChanged: boolean;
 }
 
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
 /**
  * 清理已被永久删除任务遗留的子记录（进度流水、周期实例覆盖、课程关联任务 ID、专注任务关联与遗留 parentTaskId）。
  */
@@ -52,22 +55,35 @@ export function cleanupOrphanedTaskDependentsInCollections(opts: {
     tasks = [],
   } = opts;
 
-  const nextProgressRecords = progressRecords.filter((record) =>
-    remainingTaskIds.has(record.taskId),
+  const safeProgressRecords = Array.isArray(progressRecords)
+    ? (progressRecords.filter(isPlainObject) as unknown as ProgressRecord[])
+    : [];
+  const nextProgressRecords = safeProgressRecords.filter((record) =>
+    typeof record.taskId === 'string' && remainingTaskIds.has(record.taskId),
   );
-  const progressRecordsChanged = nextProgressRecords.length !== progressRecords.length;
+  const progressRecordsChanged =
+    !Array.isArray(progressRecords) || nextProgressRecords.length !== progressRecords.length;
 
-  const nextTaskOccurrences = taskOccurrences.filter((record) =>
-    remainingTaskIds.has(record.taskId),
+  const safeTaskOccurrences = Array.isArray(taskOccurrences)
+    ? (taskOccurrences.filter(isPlainObject) as unknown as TaskOccurrenceRecord[])
+    : [];
+  const nextTaskOccurrences = safeTaskOccurrences.filter((record) =>
+    typeof record.taskId === 'string' && remainingTaskIds.has(record.taskId),
   );
-  const taskOccurrencesChanged = nextTaskOccurrences.length !== taskOccurrences.length;
+  const taskOccurrencesChanged =
+    !Array.isArray(taskOccurrences) || nextTaskOccurrences.length !== taskOccurrences.length;
 
-  let coursesChanged = false;
-  const nextCourses = courses.map((course) => {
+  const safeCourses = Array.isArray(courses)
+    ? (courses.filter(isPlainObject) as unknown as Course[])
+    : [];
+  let coursesChanged = !Array.isArray(courses) || safeCourses.length !== courses.length;
+  const nextCourses = safeCourses.map((course) => {
     if (!Array.isArray(course.linkedTaskIds) || course.linkedTaskIds.length === 0) {
       return course;
     }
-    const filtered = course.linkedTaskIds.filter((taskId) => remainingTaskIds.has(taskId));
+    const filtered = course.linkedTaskIds.filter(
+      (taskId) => typeof taskId === 'string' && remainingTaskIds.has(taskId),
+    );
     if (filtered.length !== course.linkedTaskIds.length) {
       coursesChanged = true;
       return { ...course, linkedTaskIds: filtered };
@@ -75,9 +91,15 @@ export function cleanupOrphanedTaskDependentsInCollections(opts: {
     return course;
   });
 
-  let focusLogsChanged = false;
-  const nextFocusLogs = focusLogs.map((log) => {
-    if (!log.taskId || isTaskOrOccurrenceRemaining(log.taskId, remainingTaskIds)) {
+  const safeFocusLogs = Array.isArray(focusLogs)
+    ? (focusLogs.filter(isPlainObject) as unknown as FocusLog[])
+    : [];
+  let focusLogsChanged = !Array.isArray(focusLogs) || safeFocusLogs.length !== focusLogs.length;
+  const nextFocusLogs = safeFocusLogs.map((log) => {
+    if (
+      !log.taskId
+      || (typeof log.taskId === 'string' && isTaskOrOccurrenceRemaining(log.taskId, remainingTaskIds))
+    ) {
       return log;
     }
     focusLogsChanged = true;
@@ -85,9 +107,15 @@ export function cleanupOrphanedTaskDependentsInCollections(opts: {
     return rest;
   });
 
-  let tasksChanged = false;
-  const nextTasks = tasks.map((task) => {
-    if (!task.parentTaskId || remainingTaskIds.has(task.parentTaskId)) {
+  const safeTasks = Array.isArray(tasks)
+    ? (tasks.filter(isPlainObject) as unknown as Task[])
+    : [];
+  let tasksChanged = !Array.isArray(tasks) || safeTasks.length !== tasks.length;
+  const nextTasks = safeTasks.map((task) => {
+    if (
+      !task.parentTaskId
+      || (typeof task.parentTaskId === 'string' && remainingTaskIds.has(task.parentTaskId))
+    ) {
       return task;
     }
     tasksChanged = true;

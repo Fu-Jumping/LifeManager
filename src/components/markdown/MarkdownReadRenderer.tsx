@@ -7,6 +7,7 @@ import { useTheme } from '../../context/ThemeContext';
 import { ensureLocalMediaAuthorized } from '../../services/mediaAuthorization';
 import {
   createSafeMdxHtmlPlugin,
+  decodeHtmlEntities,
   sanitizeHtmlDomTree,
   sanitizeMarkdownHtml,
 } from '../../utils/htmlSanitize';
@@ -15,6 +16,7 @@ import {
   isSafeImageSrc,
   localMediaSourceToFilePath,
   resolveLocalMediaDisplayUrl,
+  type LocalMediaResolveOptions,
 } from '../../utils/urlUtils';
 import { createMarkdownReadPlugins } from './markdownRendererPlugins';
 
@@ -23,6 +25,8 @@ export type MarkdownReadVariant = 'app' | 'export';
 
 interface MarkdownReadRendererProps {
   markdown: string;
+  baseDir?: string | null;
+  rootDir?: string | null;
   displayMode?: MarkdownReadDisplayMode;
   variant?: MarkdownReadVariant;
   disableLazyImages?: boolean;
@@ -379,7 +383,10 @@ const stripCodeFencesAndInlineCode = (markdown: string): { text: string; refDefs
  * 提取 Markdown 中预期渲染的安全图片地址列表（包含 `![alt](src)`、引用式图片与 HTML `<img src="...">`，
  * 自动排除围栏代码块、行内代码以及未通过安全校验的地址）。
  */
-const extractExpectedSafeImageSources = (markdown: string): string[] => {
+const extractExpectedSafeImageSources = (
+  markdown: string,
+  mediaResolveOptions?: LocalMediaResolveOptions,
+): string[] => {
   if (!markdown || !markdown.trim()) {
     return [];
   }
@@ -424,7 +431,7 @@ const extractExpectedSafeImageSources = (markdown: string): string[] => {
     if (ch === '<') {
       const imgTag = parseSafeHtmlImgTagAt(text, i);
       if (imgTag) {
-        rawSources.push(imgTag.src);
+        rawSources.push(decodeHtmlEntities(imgTag.src).trim());
         i = imgTag.end;
         continue;
       }
@@ -435,7 +442,7 @@ const extractExpectedSafeImageSources = (markdown: string): string[] => {
 
   const safeSources: string[] = [];
   for (const rawSrc of rawSources) {
-    const resolved = resolveLocalMediaDisplayUrl(rawSrc);
+    const resolved = resolveLocalMediaDisplayUrl(rawSrc, mediaResolveOptions);
     if (isSafeImageSrc(resolved)) {
       safeSources.push(resolved);
     }
@@ -450,6 +457,7 @@ interface FallbackMarkdownImageProps {
   width?: number;
   height?: number;
   isExportMode: boolean;
+  mediaResolveOptions?: LocalMediaResolveOptions;
 }
 
 const FallbackMarkdownImage: React.FC<FallbackMarkdownImageProps> = ({
@@ -459,10 +467,17 @@ const FallbackMarkdownImage: React.FC<FallbackMarkdownImageProps> = ({
   width,
   height,
   isExportMode,
+  mediaResolveOptions,
 }) => {
-  const resolvedSrc = useMemo(() => resolveLocalMediaDisplayUrl(src), [src]);
+  const resolvedSrc = useMemo(
+    () => resolveLocalMediaDisplayUrl(src, mediaResolveOptions),
+    [mediaResolveOptions, src],
+  );
   const safe = useMemo(() => isSafeImageSrc(resolvedSrc), [resolvedSrc]);
-  const localFilePath = useMemo(() => localMediaSourceToFilePath(src), [src]);
+  const localFilePath = useMemo(
+    () => localMediaSourceToFilePath(src, mediaResolveOptions),
+    [mediaResolveOptions, src],
+  );
   const needsAuth = Boolean(safe && localFilePath && typeof window !== 'undefined' && window.electronAPI?.authorizeMediaPaths);
   const [authorized, setAuthorized] = useState(!needsAuth);
 
@@ -474,7 +489,7 @@ const FallbackMarkdownImage: React.FC<FallbackMarkdownImageProps> = ({
 
     let disposed = false;
     setAuthorized(false);
-    void ensureLocalMediaAuthorized([src])
+    void ensureLocalMediaAuthorized([localFilePath ?? src])
       .catch(() => {
         // 授权失败时仍放行渲染，避免无限阻塞。
       })
@@ -487,7 +502,7 @@ const FallbackMarkdownImage: React.FC<FallbackMarkdownImageProps> = ({
     return () => {
       disposed = true;
     };
-  }, [needsAuth, src]);
+  }, [localFilePath, needsAuth, src]);
 
   if (!safe) {
     return <span>{alt || src}</span>;
@@ -528,6 +543,7 @@ const renderSafeInlineNodes = (
   keyPrefix: string,
   isExportMode: boolean,
   depth = 0,
+  mediaResolveOptions?: LocalMediaResolveOptions,
 ): React.ReactNode[] => {
   if (!text) return [];
 
@@ -582,6 +598,7 @@ const renderSafeInlineNodes = (
             alt={scanned.label}
             title={scanned.title}
             isExportMode={isExportMode}
+            mediaResolveOptions={mediaResolveOptions}
           />,
         );
         i = scanned.end;
@@ -593,18 +610,20 @@ const renderSafeInlineNodes = (
     if (ch === '<') {
       const imgTag = parseSafeHtmlImgTagAt(text, i);
       if (imgTag) {
-        const resolved = resolveLocalMediaDisplayUrl(imgTag.src);
+        const decodedSrc = decodeHtmlEntities(imgTag.src).trim();
+        const resolved = resolveLocalMediaDisplayUrl(decodedSrc, mediaResolveOptions);
         if (isSafeImageSrc(resolved)) {
           flushPlain();
           nodes.push(
             <FallbackMarkdownImage
               key={`${keyPrefix}-himg-${tokenIndex++}`}
-              src={imgTag.src}
+              src={decodedSrc}
               alt={imgTag.alt}
               title={imgTag.title}
               width={imgTag.width}
               height={imgTag.height}
               isExportMode={isExportMode}
+              mediaResolveOptions={mediaResolveOptions}
             />,
           );
           i = imgTag.end;
@@ -619,7 +638,7 @@ const renderSafeInlineNodes = (
       if (scanned && scanned.label.length > 0 && scanned.target.length > 0) {
         flushPlain();
         const labelNodes = depth < 2
-          ? renderSafeInlineNodes(scanned.label, `${keyPrefix}-lnk-${tokenIndex}`, isExportMode, depth + 1)
+          ? renderSafeInlineNodes(scanned.label, `${keyPrefix}-lnk-${tokenIndex}`, isExportMode, depth + 1, mediaResolveOptions)
           : [scanned.label];
         if (isSafeLinkHref(scanned.target)) {
           const parsed = parseMarkdownResourceUrl(scanned.target);
@@ -650,7 +669,7 @@ const renderSafeInlineNodes = (
         flushPlain();
         nodes.push(
           <strong key={`${keyPrefix}-b-${tokenIndex++}`}>
-            {renderSafeInlineNodes(text.slice(i + 2, closeIdx), `${keyPrefix}-b-${tokenIndex}`, isExportMode, depth + 1)}
+            {renderSafeInlineNodes(text.slice(i + 2, closeIdx), `${keyPrefix}-b-${tokenIndex}`, isExportMode, depth + 1, mediaResolveOptions)}
           </strong>,
         );
         i = closeIdx + 2;
@@ -665,7 +684,7 @@ const renderSafeInlineNodes = (
         flushPlain();
         nodes.push(
           <del key={`${keyPrefix}-del-${tokenIndex++}`}>
-            {renderSafeInlineNodes(text.slice(i + 2, closeIdx), `${keyPrefix}-del-${tokenIndex}`, isExportMode, depth + 1)}
+            {renderSafeInlineNodes(text.slice(i + 2, closeIdx), `${keyPrefix}-del-${tokenIndex}`, isExportMode, depth + 1, mediaResolveOptions)}
           </del>,
         );
         i = closeIdx + 2;
@@ -680,7 +699,7 @@ const renderSafeInlineNodes = (
         flushPlain();
         nodes.push(
           <em key={`${keyPrefix}-em-${tokenIndex++}`}>
-            {renderSafeInlineNodes(text.slice(i + 1, closeIdx), `${keyPrefix}-em-${tokenIndex}`, isExportMode, depth + 1)}
+            {renderSafeInlineNodes(text.slice(i + 1, closeIdx), `${keyPrefix}-em-${tokenIndex}`, isExportMode, depth + 1, mediaResolveOptions)}
           </em>,
         );
         i = closeIdx + 1;
@@ -734,7 +753,11 @@ const isBlockBoundaryLine = (line: string, nextLine?: string): boolean => {
   return false;
 };
 
-const renderSafeMarkdownBlocks = (markdown: string, isExportMode: boolean): React.ReactNode[] => {
+const renderSafeMarkdownBlocks = (
+  markdown: string,
+  isExportMode: boolean,
+  mediaResolveOptions?: LocalMediaResolveOptions,
+): React.ReactNode[] => {
   const normalized = markdown.replace(/\r\n?/g, '\n');
   const lines = normalized.split('\n');
   const blocks: React.ReactNode[] = [];
@@ -777,7 +800,7 @@ const renderSafeMarkdownBlocks = (markdown: string, isExportMode: boolean): Reac
     const headingMatch = /^(#{1,6})\s+(.+?)\s*#*$/.exec(trimmed);
     if (headingMatch) {
       const level = headingMatch[1]!.length;
-      const content = renderSafeInlineNodes(headingMatch[2]!, `fb-h-${blockKey}`, isExportMode);
+      const content = renderSafeInlineNodes(headingMatch[2]!, `fb-h-${blockKey}`, isExportMode, 0, mediaResolveOptions);
       const key = `fb-h-${blockKey++}`;
       if (level === 1) blocks.push(<h1 key={key}>{content}</h1>);
       else if (level === 2) blocks.push(<h2 key={key}>{content}</h2>);
@@ -808,7 +831,7 @@ const renderSafeMarkdownBlocks = (markdown: string, isExportMode: boolean): Reac
         <blockquote key={quoteKey}>
           {quoteLines.map((qLine, idx) => (
             <p key={`${quoteKey}-p-${idx}`} style={{ margin: idx === 0 ? '0 0 0.35em' : '0.35em 0' }}>
-              {renderSafeInlineNodes(qLine, `${quoteKey}-ln-${idx}`, isExportMode)}
+              {renderSafeInlineNodes(qLine, `${quoteKey}-ln-${idx}`, isExportMode, 0, mediaResolveOptions)}
             </p>
           ))}
         </blockquote>,
@@ -832,7 +855,7 @@ const renderSafeMarkdownBlocks = (markdown: string, isExportMode: boolean): Reac
             <tr>
               {headers.map((header, cellIdx) => (
                 <th key={`${tableKey}-th-${cellIdx}`}>
-                  {renderSafeInlineNodes(header, `${tableKey}-th-${cellIdx}`, isExportMode)}
+                  {renderSafeInlineNodes(header, `${tableKey}-th-${cellIdx}`, isExportMode, 0, mediaResolveOptions)}
                 </th>
               ))}
             </tr>
@@ -842,7 +865,7 @@ const renderSafeMarkdownBlocks = (markdown: string, isExportMode: boolean): Reac
               <tr key={`${tableKey}-tr-${rowIdx}`}>
                 {headers.map((_, cellIdx) => (
                   <td key={`${tableKey}-td-${rowIdx}-${cellIdx}`}>
-                    {renderSafeInlineNodes(row[cellIdx] ?? '', `${tableKey}-td-${rowIdx}-${cellIdx}`, isExportMode)}
+                    {renderSafeInlineNodes(row[cellIdx] ?? '', `${tableKey}-td-${rowIdx}-${cellIdx}`, isExportMode, 0, mediaResolveOptions)}
                   </td>
                 ))}
               </tr>
@@ -885,7 +908,7 @@ const renderSafeMarkdownBlocks = (markdown: string, isExportMode: boolean): Reac
                   style={{ marginRight: 8 }}
                 />
               ) : null}
-              {renderSafeInlineNodes(item.text, `${listKey}-li-${idx}`, isExportMode)}
+              {renderSafeInlineNodes(item.text, `${listKey}-li-${idx}`, isExportMode, 0, mediaResolveOptions)}
             </li>
           ))}
         </ul>,
@@ -905,7 +928,7 @@ const renderSafeMarkdownBlocks = (markdown: string, isExportMode: boolean): Reac
         <ol key={listKey}>
           {items.map((item, idx) => (
             <li key={`${listKey}-li-${idx}`}>
-              {renderSafeInlineNodes(item, `${listKey}-li-${idx}`, isExportMode)}
+              {renderSafeInlineNodes(item, `${listKey}-li-${idx}`, isExportMode, 0, mediaResolveOptions)}
             </li>
           ))}
         </ol>,
@@ -926,7 +949,7 @@ const renderSafeMarkdownBlocks = (markdown: string, isExportMode: boolean): Reac
         {paragraphLines.map((pLine, idx) => (
           <React.Fragment key={`${paraKey}-ln-${idx}`}>
             {idx > 0 ? <br /> : null}
-            {renderSafeInlineNodes(pLine, `${paraKey}-ln-${idx}`, isExportMode)}
+            {renderSafeInlineNodes(pLine, `${paraKey}-ln-${idx}`, isExportMode, 0, mediaResolveOptions)}
           </React.Fragment>
         ))}
       </p>,
@@ -941,6 +964,7 @@ interface SafeMarkdownFallbackProps {
   displayMode: MarkdownReadDisplayMode;
   variant: MarkdownReadVariant;
   isExportMode: boolean;
+  mediaResolveOptions?: LocalMediaResolveOptions;
 }
 
 const SafeMarkdownFallback: React.FC<SafeMarkdownFallbackProps> = ({
@@ -948,10 +972,11 @@ const SafeMarkdownFallback: React.FC<SafeMarkdownFallbackProps> = ({
   displayMode,
   variant,
   isExportMode,
+  mediaResolveOptions,
 }) => {
   const renderedBlocks = useMemo(
-    () => renderSafeMarkdownBlocks(markdown, isExportMode),
-    [isExportMode, markdown],
+    () => renderSafeMarkdownBlocks(markdown, isExportMode, mediaResolveOptions),
+    [isExportMode, markdown, mediaResolveOptions],
   );
 
   return (
@@ -1027,6 +1052,8 @@ const countSettledImagesInRoot = (
 
 const MarkdownReadRenderer: React.FC<MarkdownReadRendererProps> = ({
   markdown,
+  baseDir = null,
+  rootDir = null,
   displayMode = 'narrow',
   variant = 'app',
   disableLazyImages = false,
@@ -1035,14 +1062,24 @@ const MarkdownReadRenderer: React.FC<MarkdownReadRendererProps> = ({
   testId = 'markdown-read-renderer',
   onRendered,
 }) => {
+  const mediaResolveOptions = useMemo<LocalMediaResolveOptions | undefined>(
+    () => (baseDir ? { baseDir, rootDir } : undefined),
+    [baseDir, rootDir],
+  );
+  const mediaResolveOptionsRef = useRef<LocalMediaResolveOptions | undefined>(mediaResolveOptions);
+  mediaResolveOptionsRef.current = mediaResolveOptions;
+
   const plugins = useMemo(() => {
-    const base = createMarkdownReadPlugins();
-    const safeHtmlPlugin = createSafeMdxHtmlPlugin(mdxEditorModule);
+    const base = createMarkdownReadPlugins(() => mediaResolveOptionsRef.current);
+    const safeHtmlPlugin = createSafeMdxHtmlPlugin(mdxEditorModule, () => mediaResolveOptionsRef.current);
     return safeHtmlPlugin
       ? [...base, safeHtmlPlugin as ReturnType<typeof createMarkdownReadPlugins>[number]]
       : base;
   }, []);
-  const sanitizedMdxMarkdown = useMemo(() => sanitizeMarkdownHtml(markdown), [markdown]);
+  const sanitizedMdxMarkdown = useMemo(
+    () => sanitizeMarkdownHtml(markdown, mediaResolveOptions),
+    [markdown, mediaResolveOptions],
+  );
   const rootRef = useRef<HTMLElement | null>(null);
   const mdxEditorRef = useRef<MDXEditorMethods | null>(null);
   const lastSyncedMarkdownRef = useRef(sanitizedMdxMarkdown);
@@ -1053,8 +1090,8 @@ const MarkdownReadRenderer: React.FC<MarkdownReadRendererProps> = ({
 
   const isFallbackActive = fallbackState !== null && fallbackState.markdown === markdown;
   const expectedSafeImageCount = useMemo(
-    () => extractExpectedSafeImageSources(isFallbackActive ? markdown : sanitizedMdxMarkdown).length,
-    [isFallbackActive, markdown, sanitizedMdxMarkdown],
+    () => extractExpectedSafeImageSources(isFallbackActive ? markdown : sanitizedMdxMarkdown, mediaResolveOptions).length,
+    [isFallbackActive, markdown, mediaResolveOptions, sanitizedMdxMarkdown],
   );
   const hasNonEmptyMarkdown = markdown.trim().length > 0;
 
@@ -1117,9 +1154,9 @@ const MarkdownReadRenderer: React.FC<MarkdownReadRendererProps> = ({
       setFallbackState(mdxErrorRef.current);
     }
     if (rootRef.current) {
-      sanitizeHtmlDomTree(rootRef.current, { isExportMode });
+      sanitizeHtmlDomTree(rootRef.current, { isExportMode, mediaResolveOptions });
     }
-  }, [isExportMode, isFallbackActive, markdown]);
+  }, [isExportMode, isFallbackActive, markdown, mediaResolveOptions]);
 
   useEffect(() => {
     if (mdxErrorRef.current && mdxErrorRef.current.markdown !== markdown) {
@@ -1152,7 +1189,7 @@ const MarkdownReadRenderer: React.FC<MarkdownReadRendererProps> = ({
       }
       isSanitizingDom = true;
       try {
-        const images = sanitizeHtmlDomTree(root, { isExportMode });
+        const images = sanitizeHtmlDomTree(root, { isExportMode, mediaResolveOptions });
         activeObserver?.takeRecords();
         return images;
       } finally {
@@ -1421,6 +1458,7 @@ const MarkdownReadRenderer: React.FC<MarkdownReadRendererProps> = ({
     isExportMode,
     isFallbackActive,
     markdown,
+    mediaResolveOptions,
     onRendered,
     triggerFallback,
   ]);
@@ -1439,6 +1477,7 @@ const MarkdownReadRenderer: React.FC<MarkdownReadRendererProps> = ({
           displayMode={displayMode}
           variant={variant}
           isExportMode={isExportMode}
+          mediaResolveOptions={mediaResolveOptions}
         />
       ) : (
         <MDXEditor

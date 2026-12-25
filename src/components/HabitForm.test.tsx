@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { App as AntdApp } from 'antd';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Habit } from '../types';
+import { MAX_SAFE_PROGRESS_VALUE } from '../utils/progressTime';
 import HabitForm from './HabitForm';
 
 if (!window.matchMedia) {
@@ -338,6 +339,32 @@ describe('HabitForm validation, field reset, and submit lock (HAB-07)', () => {
     fireEvent.click(removeBtn!);
     await waitFor(() => {
       expect(screen.queryByText(/自动贴到当月最后一天触发/)).not.toBeInTheDocument();
+    });
+  });
+
+  it('T07-11: sets max=MAX_SAFE_PROGRESS_VALUE on numeric goal input and prevents saving oversized goals', async () => {
+    const onSave = vi.fn();
+    renderHabitForm({ onSave });
+
+    fireEvent.change(screen.getByPlaceholderText('例如：早起、阅读、喝水'), {
+      target: { value: '超大目标测试' },
+    });
+    const comboboxes = screen.getAllByRole('combobox');
+    await selectAntdOption(comboboxes[0], '计数 (次/个)');
+
+    const goalSpin = screen.getByRole('spinbutton') as HTMLInputElement;
+    expect(goalSpin).toHaveAttribute('aria-valuemax', String(MAX_SAFE_PROGRESS_VALUE));
+
+    fireEvent.change(goalSpin, { target: { value: String(MAX_SAFE_PROGRESS_VALUE + 1) } });
+    fireEvent.blur(goalSpin);
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+
+    await waitFor(() => {
+      expect(onSave).toHaveBeenCalledWith(
+        expect.objectContaining({
+          goal: MAX_SAFE_PROGRESS_VALUE,
+        }),
+      );
     });
   });
 });

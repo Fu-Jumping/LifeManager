@@ -47,9 +47,6 @@ const mockAppDependencies = () => {
     vi.doMock('./components/CustomLoading', () => ({
     default: () => <div data-testid="custom-loading">custom-loading</div>,
   }));
-  vi.doMock('./services/taskScheduler', () => ({
-    checkRecurringTasks: vi.fn().mockResolvedValue(undefined),
-  }));
   vi.doMock('@hello-pangea/dnd', () => ({
     DragDropContext: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
     Droppable: ({ children }: { children: (provided: any) => React.ReactNode }) =>

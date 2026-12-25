@@ -574,7 +574,7 @@ export const ChatShell = ({
       style={composerZoneStyle}
     >
       {clarificationDock ? (
-        <div ref={dockWrapRef} className="aiwb-dock-slot">
+        <div ref={dockWrapRef} className="aiwb-dock-slot aiwb-scroll">
           {clarificationDock}
         </div>
       ) : null}

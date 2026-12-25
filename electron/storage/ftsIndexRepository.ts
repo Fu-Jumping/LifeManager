@@ -76,6 +76,7 @@ interface PreparedRecordDoc {
   sourceType: FtsRecordSourceType;
   recordDate: string;
   title: string;
+  segmentedTitle: string;
   rawText: string;
   segmentedText: string;
   contentHash: string;
@@ -84,6 +85,7 @@ interface PreparedRecordDoc {
 interface PreparedNoteDoc {
   notePath: string;
   title: string;
+  segmentedTitle: string;
   content: string;
   tags: string[];
   segmentedText: string;
@@ -213,6 +215,7 @@ const collectRecordDocs = (data: Partial<DBData>): PreparedRecordDoc[] => {
       sourceType: 'journal',
       recordDate,
       title,
+      segmentedTitle: segmentForFtsIndex(title),
       rawText,
       segmentedText: segmentForFtsIndex(`${title}\n${rawText}`),
       contentHash: sha256(['journal', recordDate, title, rawText]),
@@ -230,6 +233,7 @@ const collectRecordDocs = (data: Partial<DBData>): PreparedRecordDoc[] => {
       sourceType: 'task',
       recordDate,
       title,
+      segmentedTitle: segmentForFtsIndex(title),
       rawText,
       segmentedText: segmentForFtsIndex(`${title}\n${rawText}`),
       contentHash: sha256(['task', recordDate, title, rawText]),
@@ -247,6 +251,7 @@ const collectRecordDocs = (data: Partial<DBData>): PreparedRecordDoc[] => {
       sourceType: 'weeklyReview',
       recordDate,
       title,
+      segmentedTitle: segmentForFtsIndex(title),
       rawText,
       segmentedText: segmentForFtsIndex(`${title}\n${rawText}`),
       contentHash: sha256(['weeklyReview', recordDate, title, rawText]),
@@ -264,6 +269,7 @@ const collectRecordDocs = (data: Partial<DBData>): PreparedRecordDoc[] => {
       sourceType: 'reflectionLetter',
       recordDate,
       title,
+      segmentedTitle: segmentForFtsIndex(title),
       rawText,
       segmentedText: segmentForFtsIndex(`${title}\n${rawText}`),
       contentHash: sha256(['reflectionLetter', recordDate, title, rawText]),
@@ -402,15 +408,56 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
   const noteRawCache = new Map<string, { content: string; tags: string[] }>();
   let noteRawFallbackReader: ((notePath: string) => FtsNoteRawFallback | null) | null = null;
 
+  const hasSegmentedTitleCol = (tableName: string): boolean => {
+    try {
+      const cols = db.prepare(`PRAGMA table_info("${tableName}")`).all() as Array<{ name: string }>;
+      return cols.some((col) => col.name === 'segmented_title');
+    } catch {
+      return false;
+    }
+  };
+  const recordsHasSegmentedTitle = hasSegmentedTitleCol('fts_records');
+  const notesHasSegmentedTitle = hasSegmentedTitleCol('fts_notes');
+
   const selectExistingRecordsStmt = db.prepare(
     'SELECT rowid, record_key, content_hash FROM "fts_records"',
   );
   const deleteRecordByRowIdStmt = db.prepare('DELETE FROM "fts_records" WHERE rowid = ?');
-  const insertRecordStmt = db.prepare(`
+  const insertRecordStmt = db.prepare(
+    recordsHasSegmentedTitle
+      ? `
+    INSERT INTO "fts_records" (
+      record_key, source_type, record_date, content_hash, title, segmented_title, segmented_text
+    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+  `
+      : `
     INSERT INTO "fts_records" (
       record_key, source_type, record_date, content_hash, title, segmented_text
     ) VALUES (?, ?, ?, ?, ?, ?)
-  `);
+  `,
+  );
+  const runInsertRecord = (doc: PreparedRecordDoc) => {
+    if (recordsHasSegmentedTitle) {
+      insertRecordStmt.run(
+        doc.recordKey,
+        doc.sourceType,
+        doc.recordDate,
+        doc.contentHash,
+        doc.title,
+        doc.segmentedTitle,
+        doc.segmentedText,
+      );
+      return;
+    }
+    insertRecordStmt.run(
+      doc.recordKey,
+      doc.sourceType,
+      doc.recordDate,
+      doc.contentHash,
+      doc.title,
+      doc.segmentedText,
+    );
+  };
 
   const selectExistingNotesStmt = db.prepare(
     'SELECT rowid, note_path, content_hash FROM "fts_notes"',
@@ -419,11 +466,39 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
     'SELECT rowid, content_hash FROM "fts_notes" WHERE note_path = ?',
   );
   const deleteNoteByRowIdStmt = db.prepare('DELETE FROM "fts_notes" WHERE rowid = ?');
-  const insertNoteStmt = db.prepare(`
+  const insertNoteStmt = db.prepare(
+    notesHasSegmentedTitle
+      ? `
+    INSERT INTO "fts_notes" (
+      note_path, content_hash, title, segmented_title, segmented_text, tags_text
+    ) VALUES (?, ?, ?, ?, ?, ?)
+  `
+      : `
     INSERT INTO "fts_notes" (
       note_path, content_hash, title, segmented_text, tags_text
     ) VALUES (?, ?, ?, ?, ?)
-  `);
+  `,
+  );
+  const runInsertNote = (doc: PreparedNoteDoc) => {
+    if (notesHasSegmentedTitle) {
+      insertNoteStmt.run(
+        doc.notePath,
+        doc.contentHash,
+        doc.title,
+        doc.segmentedTitle,
+        doc.segmentedText,
+        doc.tagsText,
+      );
+      return;
+    }
+    insertNoteStmt.run(
+      doc.notePath,
+      doc.contentHash,
+      doc.title,
+      doc.segmentedText,
+      doc.tagsText,
+    );
+  };
 
   const prepareNoteDoc = (input: FtsNoteIndexInput): PreparedNoteDoc => {
     const normalizedTags = (input.tags ?? [])
@@ -434,6 +509,7 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
     return {
       notePath: input.notePath,
       title,
+      segmentedTitle: segmentForFtsIndex(title),
       content,
       tags: normalizedTags,
       segmentedText: segmentForFtsIndex(`${title}\n${content}`),
@@ -480,24 +556,10 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
           for (const existingRow of existingList) {
             deleteRecordByRowIdStmt.run(existingRow.rowid);
           }
-          insertRecordStmt.run(
-            doc.recordKey,
-            doc.sourceType,
-            doc.recordDate,
-            doc.contentHash,
-            doc.title,
-            doc.segmentedText,
-          );
+          runInsertRecord(doc);
           updated += 1;
         } else {
-          insertRecordStmt.run(
-            doc.recordKey,
-            doc.sourceType,
-            doc.recordDate,
-            doc.contentHash,
-            doc.title,
-            doc.segmentedText,
-          );
+          runInsertRecord(doc);
           inserted += 1;
         }
       }
@@ -535,11 +597,11 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
         for (const row of existing) {
           deleteNoteByRowIdStmt.run(row.rowid);
         }
-        insertNoteStmt.run(doc.notePath, doc.contentHash, doc.title, doc.segmentedText, doc.tagsText);
+        runInsertNote(doc);
         return { action: 'updated' };
       }
 
-      insertNoteStmt.run(doc.notePath, doc.contentHash, doc.title, doc.segmentedText, doc.tagsText);
+      runInsertNote(doc);
       return { action: 'inserted' };
     });
 
@@ -598,22 +660,10 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
           for (const existingRow of existingList) {
             deleteNoteByRowIdStmt.run(existingRow.rowid);
           }
-          insertNoteStmt.run(
-            doc.notePath,
-            doc.contentHash,
-            doc.title,
-            doc.segmentedText,
-            doc.tagsText,
-          );
+          runInsertNote(doc);
           updated += 1;
         } else {
-          insertNoteStmt.run(
-            doc.notePath,
-            doc.contentHash,
-            doc.title,
-            doc.segmentedText,
-            doc.tagsText,
-          );
+          runInsertNote(doc);
           inserted += 1;
         }
       }
@@ -704,6 +754,9 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
     if (ftsQuery !== null) {
       try {
         const whereParts = ['fts_records MATCH ?', ...filterClauses];
+        const bm25Expr = recordsHasSegmentedTitle
+          ? 'bm25(fts_records, 0.0, 0.0, 0.0, 0.0, 0.0, 3.0, 1.0)'
+          : 'bm25(fts_records, 0.0, 0.0, 0.0, 0.0, 3.0, 1.0)';
         const sql = `
           SELECT
             record_key,
@@ -711,7 +764,7 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
             record_date,
             title,
             segmented_text,
-            bm25(fts_records, 0.0, 0.0, 0.0, 0.0, 3.0, 1.0) AS rank_score
+            ${bm25Expr} AS rank_score
           FROM "fts_records"
           WHERE ${whereParts.join(' AND ')}
           ORDER BY rank_score ASC, record_date DESC
@@ -802,13 +855,16 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
     let ftsFailed = false;
     if (ftsQuery !== null) {
       try {
+        const bm25Expr = notesHasSegmentedTitle
+          ? 'bm25(fts_notes, 0.0, 0.0, 0.0, 5.0, 1.0, 3.0)'
+          : 'bm25(fts_notes, 0.0, 0.0, 5.0, 1.0, 3.0)';
         const sql = `
           SELECT
             note_path,
             title,
             segmented_text,
             tags_text,
-            bm25(fts_notes, 0.0, 0.0, 5.0, 1.0, 3.0) AS rank_score
+            ${bm25Expr} AS rank_score
           FROM "fts_notes"
           WHERE fts_notes MATCH ?
           ORDER BY rank_score ASC

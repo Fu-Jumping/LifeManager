@@ -28,6 +28,8 @@ export const createInitialExternalAgentLeaseState = (): ExternalAgentLeaseState 
 let leaseState: ExternalAgentLeaseState = createInitialExternalAgentLeaseState();
 const leaseListeners = new Set<(state: ExternalAgentLeaseState) => void>();
 const dirtySources = new Map<string, string | undefined>();
+const inflightRendererFlushes = new Map<string, Set<Promise<void>>>();
+let inflightQuitFlushUnsubscribe: (() => void) | null = null;
 
 const cloneLeaseState = (state: ExternalAgentLeaseState): ExternalAgentLeaseState => ({
   ...state,
@@ -122,6 +124,91 @@ export const clearRendererDirty = (sourceId: string): DirtyRendererStateReport =
 export const getDirtyRendererState = (): DirtyRendererStateReport => buildDirtyReport();
 
 /**
+ * 等待所有已注册的跨组件卸载在途存盘（如离开笔记/日记页时发起的写盘）完成。
+ */
+export const waitForInflightRendererFlushes = async (): Promise<void> => {
+  while (true) {
+    const pending: Promise<void>[] = [];
+    for (const bucket of inflightRendererFlushes.values()) {
+      for (const promise of bucket) {
+        pending.push(promise);
+      }
+    }
+    if (pending.length === 0) {
+      break;
+    }
+    await Promise.allSettled(pending);
+  }
+};
+
+const syncInflightQuitFlushSubscription = (): void => {
+  if (inflightRendererFlushes.size > 0) {
+    if (!inflightQuitFlushUnsubscribe && typeof window !== 'undefined') {
+      const register = window.electronAPI?.onBeforeQuitFlush;
+      if (typeof register === 'function') {
+        inflightQuitFlushUnsubscribe = register(() => waitForInflightRendererFlushes());
+      }
+    }
+    return;
+  }
+
+  if (inflightQuitFlushUnsubscribe) {
+    const unsubscribe = inflightQuitFlushUnsubscribe;
+    inflightQuitFlushUnsubscribe = null;
+    try {
+      unsubscribe();
+    } catch {
+      // 忽略测试环境清理订阅时的瞬时异常
+    }
+  }
+};
+
+/**
+ * 登记组件卸载期间仍在进行的保存 Promise，确保应用关闭前等待其落盘完成。
+ */
+export const trackInflightRendererFlush = <T>(
+  sourceId: string,
+  promise: Promise<T>,
+): Promise<T> => {
+  const normalizedId = sourceId.trim() || 'default';
+  let bucket = inflightRendererFlushes.get(normalizedId);
+  if (!bucket) {
+    bucket = new Set();
+    inflightRendererFlushes.set(normalizedId, bucket);
+  }
+  const trackedPromise = promise.then(
+    () => undefined,
+    () => undefined,
+  );
+  bucket.add(trackedPromise);
+  syncInflightQuitFlushSubscription();
+
+  void trackedPromise.finally(() => {
+    const currentBucket = inflightRendererFlushes.get(normalizedId);
+    if (currentBucket) {
+      currentBucket.delete(trackedPromise);
+      if (currentBucket.size === 0) {
+        inflightRendererFlushes.delete(normalizedId);
+      }
+    }
+    syncInflightQuitFlushSubscription();
+  });
+
+  return promise;
+};
+
+/**
+ * 读取当前在途卸载存盘任务数（供测试与诊断使用）。
+ */
+export const getInflightRendererFlushCount = (): number => {
+  let count = 0;
+  for (const bucket of inflightRendererFlushes.values()) {
+    count += bucket.size;
+  }
+  return count;
+};
+
+/**
  * 判断当前是否处于外部写租约或回滚期间，需拦截渲染层本地写入。
  */
 export const isExternalAgentWriteBlocked = (): boolean =>
@@ -159,4 +246,14 @@ export const resetExternalAgentLeaseStateForTests = (): void => {
   leaseState = createInitialExternalAgentLeaseState();
   dirtySources.clear();
   leaseListeners.clear();
+  inflightRendererFlushes.clear();
+  if (inflightQuitFlushUnsubscribe) {
+    const unsubscribe = inflightQuitFlushUnsubscribe;
+    inflightQuitFlushUnsubscribe = null;
+    try {
+      unsubscribe();
+    } catch {
+      // 忽略测试重置时的异常
+    }
+  }
 };

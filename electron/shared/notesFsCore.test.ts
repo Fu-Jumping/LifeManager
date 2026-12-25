@@ -173,4 +173,40 @@ describe('pure node notesFsCore (zero electron mock)', () => {
       ).resolves.toBeUndefined();
     }
   });
+
+  it('T10-06: writeMergedNotesMetaToRoot 增量合并元数据并在扫描时温和清理已确认不存在的条目', async () => {
+    const rootDir = await fs.mkdtemp(path.join(tmpdir(), 'lm-notes-meta-merge-'));
+    try {
+      const keepFile = path.join(rootDir, 'keep.md');
+      const keepUnlisted = path.join(rootDir, 'other.md');
+      await fs.writeFile(keepFile, '# Keep', 'utf8');
+      await fs.writeFile(keepUnlisted, '# Other', 'utf8');
+
+      const { writeMergedNotesMetaToRoot } = await import('./notesFsCore');
+      await writeMergedNotesMetaToRoot(rootDir, {
+        docs: {
+          'keep.md': { tags: ['alpha'], pinned: true },
+          'deleted.md': { tags: ['stale'], pinned: false },
+        },
+      });
+      const merged = await writeMergedNotesMetaToRoot(rootDir, {
+        docs: {
+          'other.md': { tags: ['beta'] },
+        },
+      });
+      expect(merged.docs['keep.md']?.tags).toEqual(['alpha']);
+      expect(merged.docs['other.md']?.tags).toEqual(['beta']);
+      // writeMergedNotesMetaToRoot incrementally merges without deleting existing entries
+      expect(merged.docs['deleted.md']?.tags).toEqual(['stale']);
+
+      // buildFileTree gently prunes confirmed ENOENT entries while keeping existing files
+      await buildFileTree(rootDir);
+      const afterScan = await readNotesMetaFromRoot(rootDir);
+      expect(afterScan.docs['keep.md']?.tags).toEqual(['alpha']);
+      expect(afterScan.docs['other.md']?.tags).toEqual(['beta']);
+      expect(afterScan.docs['deleted.md']).toBeUndefined();
+    } finally {
+      await fs.rm(rootDir, { recursive: true, force: true });
+    }
+  });
 });

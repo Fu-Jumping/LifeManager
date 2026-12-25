@@ -1070,4 +1070,63 @@ describe('CalendarPage task command wiring', () => {
       errorSpy.mockRestore();
     }
   });
+
+  it('T09-08: handleQuickSchedule schedules regular backlog tasks onto their planned future/current date within the active week first', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      vi.setSystemTime(new Date(2026, 2, 16, 9, 0, 0)); // 周一 2026-03-16
+      const baseDb = await (window as any).electronAPI.dbRead();
+      (window as any).electronAPI.dbRead.mockResolvedValue({
+        ...baseDb,
+        tasks: [
+          {
+            id: 'monday-full-blocker',
+            title: '周一满档日程',
+            status: 'todo',
+            isDailyPlan: false,
+            timeSpent: 0,
+            dateMode: 'single',
+            startDate: '2026-03-16',
+            planDate: '2026-03-16',
+            startTime: '08:00',
+            endTime: '22:00',
+            createdAt: '2026-03-15T00:00:00.000Z',
+            updatedAt: '2026-03-15T00:00:00.000Z',
+          },
+          {
+            id: 'wed-planned-backlog',
+            title: '周三待排学习任务',
+            status: 'todo',
+            isDailyPlan: false,
+            timeSpent: 0,
+            dateMode: 'single',
+            planDate: '2026-03-18',
+            startDate: '2026-03-18',
+            estimatedTime: 45,
+            createdAt: '2026-03-15T00:00:00.000Z',
+            updatedAt: '2026-03-15T00:00:00.000Z',
+          },
+        ],
+      });
+
+      render(
+        <AntdApp>
+          <CalendarPage restoreState={{ viewedDate: '2026-03-16' }} />
+        </AntdApp>,
+      );
+
+      fireEvent.click(await screen.findByRole('button', { name: '快捷排入空档' }));
+      await waitFor(() => {
+        expect(saveTaskMock).toHaveBeenCalledWith(expect.objectContaining({
+          id: 'wed-planned-backlog',
+          startDate: '2026-03-18',
+          planDate: '2026-03-18',
+          startTime: '08:00',
+          endTime: '08:45',
+        }));
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

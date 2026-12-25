@@ -185,4 +185,85 @@ describe('WeeklyReviewModal project visibility', () => {
       }));
     });
   });
+
+  it('T09-09: aligns lastWeekExportData header metrics with dailyFocus sum when live records exist after snapshot', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date('2026-03-18T10:00:00.000Z')); // 当前真实本周 2026-03-16 ~ 2026-03-22（周三，导出按钮为导出上周总结）
+    try {
+      const db = await (window as any).electronAPI.dbRead();
+      db.weeklyReviews = [
+        {
+          id: 'lw-review',
+          startDate: '2026-03-09',
+          endDate: '2026-03-15',
+          content: '上周总结',
+          statsSnapshot: {
+            totalFocusMinutes: 60,
+            completedTasks: 0,
+            completionRate: 0,
+          },
+          createdAt: '2026-03-15T20:00:00.000Z',
+          updatedAt: '2026-03-15T20:00:00.000Z',
+          deletedAt: null,
+        },
+      ];
+      db.focusLogs = [
+        {
+          id: 'lw-log-1',
+          date: '2026-03-10',
+          startTime: '09:00',
+          duration: 60,
+          tag: '学习',
+        },
+        {
+          id: 'lw-log-2',
+          date: '2026-03-12',
+          startTime: '14:00',
+          duration: 90,
+          tag: '学习',
+        },
+      ];
+      db.tasks = [
+        {
+          id: 'lw-task-1',
+          title: '补标完成任务',
+          status: 'completed',
+          isDailyPlan: false,
+          timeSpent: 0,
+          dateMode: 'single',
+          startDate: '2026-03-11',
+          planDate: '2026-03-11',
+          createdAt: '2026-03-09T00:00:00.000Z',
+          updatedAt: '2026-03-12T00:00:00.000Z',
+        },
+      ];
+      (window as any).electronAPI.saveImage = vi.fn(async () => ({ canceled: false, filePath: 'out.png' }));
+
+      render(
+        <AntdApp>
+          <WeeklyReviewModal
+            visible
+            onCancel={() => undefined}
+            startDate={dayjs('2026-03-16')}
+            endDate={dayjs('2026-03-22')}
+          />
+        </AntdApp>,
+      );
+
+      const exportBtn = await screen.findByTestId('weekly-review-export-button');
+      expect(exportBtn).toHaveTextContent('导出上周总结');
+      fireEvent.click(exportBtn);
+
+      await waitFor(() => {
+        expect(exportPropsSpy).toHaveBeenCalled();
+      });
+      const exported = exportPropsSpy.mock.calls[0][0];
+      const dailySum = exported.dailyFocus.reduce((sum: number, item: { value: number }) => sum + item.value, 0);
+      expect(dailySum).toBe(150);
+      expect(exported.stats.totalFocus).toBe(150);
+      expect(exported.stats.completionRate).toBe('100%');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

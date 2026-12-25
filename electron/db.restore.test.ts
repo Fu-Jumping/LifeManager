@@ -487,23 +487,68 @@ describe('electron db replace-all helpers', () => {
       },
     ]);
 
-    // Duplicate task id hits real SQLite UNIQUE(ext_id) constraint
+    // T03-08: Duplicate task id is deduplicated cleanly during live normalization ('B' wins)
+    await updateHandler({}, 'tasks', [
+      { id: 'dup-task', title: 'A', status: 'todo', isDailyPlan: false, timeSpent: 0, createdAt: iso, updatedAt: iso },
+      { id: 'dup-task', title: 'B', status: 'todo', isDailyPlan: false, timeSpent: 0, createdAt: iso, updatedAt: iso },
+    ]);
+    const afterDedup = await readHandler({});
+    expect(afterDedup.tasks.map((t: { id: string; title: string }) => [t.id, t.title])).toEqual([
+      ['dup-task', 'B'],
+    ]);
+
+    // Real SQLite db:update write failure (BigInt fails JSON.stringify inside SqliteStore.write)
+    // rolls back in-memory db.data so subsequent saves succeed (STOR-1)
     await expect(
       updateHandler({}, 'tasks', [
-        { id: 'dup-task', title: 'A', status: 'todo', isDailyPlan: false, timeSpent: 0, createdAt: iso, updatedAt: iso },
-        { id: 'dup-task', title: 'B', status: 'todo', isDailyPlan: false, timeSpent: 0, createdAt: iso, updatedAt: iso },
+        {
+          id: 'bad-task',
+          title: '坏任务',
+          status: 'todo',
+          isDailyPlan: false,
+          timeSpent: 0,
+          createdAt: iso,
+          updatedAt: iso,
+          extraBad: 1n as unknown as string,
+        },
       ]),
-    ).rejects.toThrow(/UNIQUE constraint failed/i);
+    ).rejects.toThrow();
 
-    expect((await readHandler({})).tasks.map((t: { id: string }) => t.id)).toEqual(['task-valid-1']);
+    expect((await readHandler({})).tasks.map((t: { id: string }) => t.id)).toEqual(['dup-task']);
 
-    // Unrelated subsequent save must succeed cleanly instead of failing on poisoned duplicate tasks
+    // Unrelated subsequent save must succeed cleanly instead of failing on poisoned state
     await updateHandler({}, 'journals', {
       '2026-12-24': { date: '2026-12-24', lifeLog: '后续保存成功', updatedAt: iso },
     });
     const afterFollowup = await readHandler({});
-    expect(afterFollowup.tasks.map((t: { id: string }) => t.id)).toEqual(['task-valid-1']);
+    expect(afterFollowup.tasks.map((t: { id: string }) => t.id)).toEqual(['dup-task']);
     expect(afterFollowup.journals['2026-12-24']?.lifeLog).toBe('后续保存成功');
+
+    // T03-08: Filter non-plain-object elements (null/primitives) across collections and safely clean orphaned task dependents
+    const taskCleanupMod = await import('../src/shared/taskCleanup');
+    const cleaned = taskCleanupMod.cleanupOrphanedTaskDependentsInCollections({
+      remainingTaskIds: new Set(['t1']),
+      tasks: [null as unknown as never, 'bad' as unknown as never, { id: 't1', title: 'Keep', status: 'todo', isDailyPlan: false, timeSpent: 0, createdAt: iso, updatedAt: iso }],
+      focusLogs: [null as unknown as never, 123 as unknown as never, { id: 'f1', taskId: 'missing-task', startTime: iso, endTime: iso, duration: 10 }],
+      progressRecords: [null as unknown as never, { id: 'p1', taskId: 't1', date: '2026-12-24', createdAt: iso, updatedAt: iso }],
+      taskOccurrences: ['oops' as unknown as never, { id: 'o1', taskId: 'missing-task', date: '2026-12-24', status: 'todo', createdAt: iso, updatedAt: iso }],
+      courses: [],
+    });
+    expect(cleaned.focusLogs.map((l) => l.taskId)).toEqual([undefined]);
+    expect(cleaned.taskOccurrences).toEqual([]);
+    expect(cleaned.progressRecords.map((p) => p.id)).toEqual(['p1']);
+
+    await updateHandler({}, 'progressRecords', [null, 'bad', { id: 'pr-1', taskId: 'dup-task', date: '2026-12-24', content: 'ok', createdAt: iso, updatedAt: iso }, { id: 'pr-1', taskId: 'dup-task', date: '2026-12-24', content: 'ok-2', createdAt: iso, updatedAt: iso }]);
+    await updateHandler({}, 'taskOccurrences', [null, 'bad', { id: 'occ-1', taskId: 'dup-task', occurrenceDate: '2026-12-24', statusOverride: 'todo', updatedAt: iso }, { id: 'occ-1', taskId: 'dup-task', occurrenceDate: '2026-12-24', statusOverride: 'done', updatedAt: iso }]);
+    await updateHandler({}, 'countdowns', [null, 99, { id: 'cd-1', title: 'A', targetDate: '2026-12-31', createdAt: iso, updatedAt: iso }, { id: 'cd-1', title: 'B', targetDate: '2026-12-31', createdAt: iso, updatedAt: iso }]);
+    await updateHandler({}, 'dailyStats', [null, 42, { date: '2026-12-24', waterMl: 500, updatedAt: iso }]);
+    await updateHandler({}, 'reflectionLetters', [null, false, { id: 'rl-1', title: 'L1', content: 'c', createdAt: iso, updatedAt: iso }, { id: 'rl-1', title: 'L2', content: 'c2', createdAt: iso, updatedAt: iso }]);
+    const sanitized = await readHandler({});
+    expect(sanitized.progressRecords.map((r: { id: string; content?: string }) => [r.id, r.content])).toEqual([['pr-1', 'ok-2']]);
+    expect(sanitized.taskOccurrences.map((r: { id: string; statusOverride?: string }) => [r.id, r.statusOverride])).toEqual([['occ-1', 'done']]);
+    expect(sanitized.countdowns.map((r: { id: string; title?: string }) => [r.id, r.title])).toEqual([['cd-1', 'B']]);
+    expect(sanitized.dailyStats.map((r: { date: string; waterMl?: number }) => [r.date, r.waterMl])).toEqual([['2026-12-24', 500]]);
+    expect(sanitized.reflectionLetters.map((r: { id: string; title?: string }) => [r.id, r.title])).toEqual([['rl-1', 'L2']]);
 
     const liveHandle = mod.getMainDB() as unknown as { close?: () => void };
     liveHandle.close?.();

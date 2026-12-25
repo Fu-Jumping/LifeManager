@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Task } from '../types';
-import { migrateTasksToProjectModel } from './projectMigration';
+import { migrateTasksToProjectModel, syncProjectTasks } from './projectMigration';
 import { syncProjectTask } from './projectRules';
 
 function makeTask(partial: Partial<Task>): Task {
@@ -165,5 +165,48 @@ describe('projectMigration', () => {
     expect(reopenedAuto.reopened).toBe(true);
     expect(reopenedAuto.task.projectMeta?.status).toBe('in_progress');
     expect(reopenedAuto.task.status).toBe('todo');
+  });
+
+  it('T07-14: skips deletedAt and archived projects during backfill and sync, and maps legacy blocked status to paused', () => {
+    const deletedLegacy = makeTask({
+      id: 'deleted-legacy',
+      dateMode: 'progress',
+      deletedAt: '2026-05-09T00:00:00.000Z',
+      progressConfig: { type: 'count', total: 10, unit: '次', currentCount: 1 },
+    });
+    const archivedLegacy = makeTask({
+      id: 'archived-legacy',
+      dateMode: 'progress',
+      archived: true,
+      progressConfig: { type: 'count', total: 10, unit: '次', currentCount: 1 },
+    });
+    const blockedLegacy = makeTask({
+      id: 'blocked-legacy',
+      status: 'blocked',
+      dateMode: 'progress',
+      startDate: '2026-05-01',
+      progressConfig: { type: 'count', total: 10, unit: '次', currentCount: 2 },
+    });
+
+    const migrated = migrateTasksToProjectModel([deletedLegacy, archivedLegacy, blockedLegacy], '2026-05-10');
+    expect(migrated.changed).toBe(true);
+    expect(migrated.tasks[0].projectMeta).toBeUndefined();
+    expect(migrated.tasks[1].projectMeta).toBeUndefined();
+    expect(migrated.tasks[2].projectMeta).toMatchObject({
+      status: 'paused',
+      manualStatus: 'paused',
+    });
+
+    const archivedWithMeta = makeTask({
+      id: 'archived-with-meta',
+      dateMode: 'progress',
+      archived: true,
+      startDate: '2026-05-01',
+      progressConfig: { type: 'count', total: 10, unit: '次', currentCount: 10 },
+      projectMeta: { kind: 'continuous', status: 'in_progress' },
+    });
+    const synced = syncProjectTasks([archivedWithMeta], '2026-05-10');
+    expect(synced.changed).toBe(false);
+    expect(synced.tasks[0].projectMeta?.status).toBe('in_progress');
   });
 });

@@ -45,9 +45,12 @@ export const resolveTaskProgressMetrics = (
   const currentDisplay = isTime && !isDayProgress
     ? fromMinutes(currentBase, unit)
     : currentBase;
-  const percent = totalBase > 0 && Number.isFinite(totalBase)
+  const rawPercent = totalBase > 0 && Number.isFinite(totalBase)
     ? Math.max(0, Math.min(100, Math.round((currentBase / totalBase) * 100)))
     : 0;
+  const percent = totalBase > 0 && Number.isFinite(totalBase) && currentBase < totalBase
+    ? Math.min(99, rawPercent)
+    : rawPercent;
 
   return {
     unit,

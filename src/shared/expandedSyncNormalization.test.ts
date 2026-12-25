@@ -193,4 +193,48 @@ describe('expandedSyncNormalization optional field stability', () => {
     expect(normalized.dietRecords[0].createdAt).toBe('1970-01-01T00:00:00.000Z');
     expect(normalized.dietRecords[1].createdAt).toBe(new Date(2026, 3, 10, 20, 0, 0, 0).toISOString());
   });
+
+  it('T11-09: migrates legacy singular dietFavorite.icon into icons array when icons is missing or empty', () => {
+    const normalized = normalizeExpandedSyncCollections({
+      dietFavorites: [
+        {
+          id: 'fav-legacy-icon',
+          name: '经典番茄面',
+          icon: 'FaBowlFood',
+          tags: ['homemade'],
+          createdAt: '2026-03-01T00:00:00.000Z',
+          updatedAt: '2026-03-01T00:00:00.000Z',
+          deletedAt: null,
+          lastUsedAt: null,
+        },
+        {
+          id: 'fav-empty-icons-with-legacy',
+          name: '豆浆油条',
+          icons: [],
+          icon: 'FaMugHot',
+          tags: [],
+          createdAt: '2026-03-01T00:00:00.000Z',
+          updatedAt: '2026-03-01T00:00:00.000Z',
+          deletedAt: null,
+          lastUsedAt: null,
+        },
+        {
+          id: 'fav-modern-icons',
+          name: '牛油果沙拉',
+          icons: ['FaLeaf', 'FaSeedling'],
+          icon: 'FaBowlFood',
+          tags: [],
+          createdAt: '2026-03-01T00:00:00.000Z',
+          updatedAt: '2026-03-01T00:00:00.000Z',
+          deletedAt: null,
+          lastUsedAt: null,
+        },
+      ],
+    } as any);
+
+    expect(normalized.dietFavorites[0].icons).toEqual(['FaBowlFood']);
+    expect(normalized.dietFavorites[0]).not.toHaveProperty('icon');
+    expect(normalized.dietFavorites[1].icons).toEqual(['FaMugHot']);
+    expect(normalized.dietFavorites[2].icons).toEqual(['FaLeaf', 'FaSeedling']);
+  });
 });

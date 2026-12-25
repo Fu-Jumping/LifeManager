@@ -25,7 +25,7 @@ import {
 } from '../services/projectRules';
 import { resolveTaskProgressMetrics } from '../services/taskProgressMetrics';
 import { maxDaysInclusive } from '../utils/dayCountProgress';
-import { formatLogicalDate } from '../utils/logicalDate';
+import { useLogicalToday } from '../hooks/useLogicalToday';
 import {
   MAX_SAFE_PROGRESS_VALUE,
   getMaxProgressInputValue,
@@ -141,7 +141,8 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
   const [supplementValue, setSupplementValue] = useState<number | null>(0);
   const [countDraft, setCountDraft] = useState<number | null>(0);
 
-  const effectiveToday = todayDate || formatLogicalDate(undefined, dayStartHour);
+  const liveLogicalToday = useLogicalToday(dayStartHour, { enabled: open && !todayDate });
+  const effectiveToday = todayDate || liveLogicalToday;
 
   useEffect(() => {
     setCurrentTask(task);

@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const browserWindowInstances: BrowserWindowMock[] = [];
 let capturedSecondInstanceHandler: ((commandLine?: string[], workingDirectory?: string) => void) | null = null;
@@ -202,6 +202,13 @@ const powerMonitorMock = {
   removeListener: vi.fn(),
 };
 
+const sessionPermissionRequestHandlerMock = vi.fn();
+const sessionMock = {
+  defaultSession: {
+    setPermissionRequestHandler: sessionPermissionRequestHandlerMock,
+  },
+};
+
 vi.mock('electron', () => {
   const electronMock = {
     app: appMock,
@@ -216,6 +223,7 @@ vi.mock('electron', () => {
     shell: shellMock,
     screen: screenMock,
     powerMonitor: powerMonitorMock,
+    session: sessionMock,
   };
 
   return {
@@ -400,6 +408,7 @@ vi.mock('./journalLibrary', () => ({
 }));
 
 vi.mock('./notes', () => ({
+  cleanupAllExportWindows: vi.fn(),
   collectNotesForFts: vi.fn(async () => []),
   getNotesRoot: vi.fn(() => (currentUserDataDir ? path.join(currentUserDataDir, 'Notes') : 'C:\\Documents\\LifeManager\\Notes')),
   isMarkdownFileName: vi.fn((name: string) => name.toLowerCase().endsWith('.md')),
@@ -525,6 +534,28 @@ vi.mock('./saveImage', () => ({
 const originalArgv = [...process.argv];
 
 describe('main window bootstrap', () => {
+  beforeAll(async () => {
+    currentUserDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lm-main-warmup-'));
+    process.env.VITE_DEV_SERVER_URL = 'http://localhost:5173';
+    try {
+      await import('./main');
+      await Promise.resolve();
+      await Promise.resolve();
+    } finally {
+      const beforeQuitCalls = appMock.on.mock.calls.filter(([eventName]) => eventName === 'before-quit');
+      for (const [, listener] of beforeQuitCalls) {
+        if (typeof listener === 'function') {
+          (listener as (event: { preventDefault: () => void }) => void)({ preventDefault: vi.fn() });
+        }
+      }
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      if (currentUserDataDir) {
+        fs.rmSync(currentUserDataDir, { recursive: true, force: true });
+        currentUserDataDir = '';
+      }
+    }
+  }, 60_000);
+
   beforeEach(() => {
     browserWindowInstances.length = 0;
     vi.clearAllMocks();
@@ -578,8 +609,8 @@ describe('main window bootstrap', () => {
     expect(browserWindowInstances[0]?.options).toEqual(expect.objectContaining({
       width: 1200,
       height: 800,
-      minWidth: 1180,
-      minHeight: 860,
+      minWidth: 960,
+      minHeight: 680,
       show: false,
       hasShadow: true,
       roundedCorners: true,
@@ -589,7 +620,7 @@ describe('main window bootstrap', () => {
     }));
     expect(browserWindowInstances[0]?.options).not.toHaveProperty('transparent', true);
     expect(browserWindowInstances[0]?.options).not.toHaveProperty('backgroundMaterial', 'acrylic');
-  });
+  }, 60_000);
 
   it('reveals the hidden main window when ready-to-show fires', async () => {
     await import('./main');
@@ -3478,5 +3509,257 @@ describe('main window bootstrap', () => {
     } finally {
       fs.rmSync(sourceDir, { recursive: true, force: true });
     }
+  });
+
+  it('T01-05: clamps main window initial dimensions and minimum constraints to small/high-DPI workAreaSize', async () => {
+    const cases = [
+      { label: '1366x768 @ 100%', workAreaSize: { width: 1366, height: 728 }, expected: { width: 1200, height: 728, minWidth: 960, minHeight: 680 } },
+      { label: '1366x768 @ 125% DPI', workAreaSize: { width: 1092, height: 582 }, expected: { width: 1092, height: 582, minWidth: 960, minHeight: 582 } },
+      { label: '1366x768 @ 150% DPI', workAreaSize: { width: 910, height: 485 }, expected: { width: 910, height: 485, minWidth: 910, minHeight: 485 } },
+    ];
+
+    for (const testCase of cases) {
+      vi.resetModules();
+      browserWindowInstances.length = 0;
+      screenMock.getPrimaryDisplay.mockReturnValueOnce({
+        id: 1,
+        bounds: { x: 0, y: 0, width: testCase.workAreaSize.width, height: testCase.workAreaSize.height },
+        workArea: { x: 0, y: 0, ...testCase.workAreaSize },
+        workAreaSize: testCase.workAreaSize,
+      } as never);
+
+      await import('./main');
+      await Promise.resolve();
+      await Promise.resolve();
+
+      const opts = browserWindowInstances[0]?.options as Record<string, number>;
+      expect(opts, testCase.label).toEqual(expect.objectContaining(testCase.expected));
+      expect(opts.width).toBeLessThanOrEqual(testCase.workAreaSize.width);
+      expect(opts.height).toBeLessThanOrEqual(testCase.workAreaSize.height);
+      expect(opts.minWidth).toBeLessThanOrEqual(opts.width);
+      expect(opts.minHeight).toBeLessThanOrEqual(opts.height);
+
+      const beforeQuitListener = appMock.on.mock.calls.find(([e]) => e === 'before-quit')?.[1] as
+        | ((e: { preventDefault: () => void }) => void)
+        | undefined;
+      beforeQuitListener?.({ preventDefault: vi.fn() });
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+  });
+
+  it('T02-08: registers defaultSession permission request handler denying web permissions and clears 3s fallback timer on hide', async () => {
+    vi.useFakeTimers();
+    try {
+      await import('./main');
+      await Promise.resolve();
+      await Promise.resolve();
+
+      // 1) Permission handler denies unnecessary web permissions
+      expect(sessionPermissionRequestHandlerMock).toHaveBeenCalledTimes(1);
+      const handler = sessionPermissionRequestHandlerMock.mock.calls[0]?.[0] as
+        | ((wc: unknown, permission: string, callback: (granted: boolean) => void) => void)
+        | undefined;
+      expect(handler).toBeTypeOf('function');
+      for (const perm of ['media', 'geolocation', 'notifications', 'midi', 'openExternal']) {
+        const cb = vi.fn();
+        handler!({}, perm, cb);
+        expect(cb).toHaveBeenCalledWith(false);
+      }
+
+      // 2) Hiding main window before ready-to-show clears the 3s fallbackShowTimer
+      const win = browserWindowInstances[0]!;
+      win.isVisible.mockReturnValue(false);
+      win.show.mockClear();
+      const hideListener = win.on.mock.calls.find(([e]) => e === 'hide')?.[1] as (() => void) | undefined;
+      expect(hideListener).toBeTypeOf('function');
+      hideListener!();
+
+      await vi.advanceTimersByTimeAsync(3500);
+      expect(win.show).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('T01-08: creates focus floating window with dark #161513 backgroundColor when dark mode is active', async () => {
+    const dbMod = await import('./db');
+    const getMainDbMock = vi.mocked(dbMod.getMainDB);
+    const defaultDb = getMainDbMock();
+
+    getMainDbMock.mockReturnValue({
+      data: {
+        ...createDefaultMainDbData(),
+        settings: {
+          general: { theme: 'soil' },
+          interface: { colorModePref: 'dark', themeAccent: 'soil', showSplashScreen: true },
+        } as never,
+      },
+      write: vi.fn(async () => {}),
+    } as ReturnType<typeof dbMod.getMainDB>);
+
+    try {
+      await import('./main');
+      await Promise.resolve();
+      await Promise.resolve();
+
+      const showFloatingHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'focus-floating:show')?.[1] as
+        | (() => Promise<unknown>)
+        | undefined;
+      await showFloatingHandler?.();
+
+      const floatingWin = browserWindowInstances[1]!;
+      expect(floatingWin.options).toEqual(expect.objectContaining({
+        backgroundColor: '#161513',
+      }));
+    } finally {
+      getMainDbMock.mockReturnValue(defaultDb);
+    }
+  });
+
+  it('T02-05 & T02-06: blocks second-instance/activate mid-quit via isQuitPipelineInFlight, spares export windows on cancel, and drains queues on irreversible quit', async () => {
+    const notesMod = await import('./notes');
+    const journalMod = await import('./journalLibrary');
+    const cleanupExportMock = vi.mocked(notesMod.cleanupAllExportWindows);
+    const drainNotesMock = vi.mocked(notesMod.drainNotesRootQueue);
+    const drainJournalMock = vi.mocked(journalMod.drainJournalMirrorQueue);
+
+    await import('./main');
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const mainWin = browserWindowInstances[0]!;
+    const startHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'focus-session:start')?.[1] as
+      | ((_e: unknown, input: unknown) => Promise<unknown>)
+      | undefined;
+    const beforeQuitListener = appMock.on.mock.calls.find(([e]) => e === 'before-quit')?.[1] as
+      | ((e: { preventDefault: () => void }) => void)
+      | undefined;
+    const activateListener = appMock.on.mock.calls.find(([e]) => e === 'activate')?.[1] as
+      | (() => void)
+      | undefined;
+
+    await startHandler!({}, {
+      mode: 'stopwatch',
+      customMinutes: 25,
+      initialTimeSeconds: 0,
+      selection: { type: 'custom', label: '退出拦截测试' },
+      soundsEnabled: false,
+    });
+
+    // Simulate closed main window + pending quit dialog
+    mainWin.isDestroyed.mockReturnValue(true);
+    let resolveConfirm!: (res: { response: number }) => void;
+    dialogMock.showMessageBox.mockImplementationOnce(
+      () => new Promise((resolve) => {
+        resolveConfirm = resolve;
+      }),
+    );
+
+    cleanupExportMock.mockClear();
+    const cancelableQuitEvent = { preventDefault: vi.fn() };
+    beforeQuitListener!(cancelableQuitEvent);
+    expect(cancelableQuitEvent.preventDefault).toHaveBeenCalledTimes(1);
+
+    // While confirmation is in flight, export windows MUST NOT be cleaned up and second-instance/activate MUST NOT recreate windows
+    expect(cleanupExportMock).not.toHaveBeenCalled();
+    const windowCountBefore = browserWindowInstances.length;
+    capturedSecondInstanceHandler?.(['LifeManager.exe'], 'D:\\work');
+    activateListener?.();
+    expect(browserWindowInstances).toHaveLength(windowCountBefore);
+
+    // User cancels quit -> export windows still untouched, and quit pipeline guard clears
+    resolveConfirm({ response: 1 });
+    await vi.waitFor(() => {
+      expect(trayManagerInstance.cancelQuit).toHaveBeenCalledTimes(1);
+    });
+    expect(cleanupExportMock).not.toHaveBeenCalled();
+
+    // After cancel, activate can recreate window again
+    activateListener?.();
+    expect(browserWindowInstances.length).toBeGreaterThan(windowCountBefore);
+
+    // Stop focus session and trigger irreversible quit
+    const stopHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'focus-session:stop')?.[1] as
+      | ((_e: unknown, opts: { save: boolean }) => Promise<unknown>)
+      | undefined;
+    await stopHandler!({}, { save: false });
+
+    let resolveNotesDrain!: () => void;
+    let resolveJournalDrain!: () => void;
+    drainNotesMock.mockImplementationOnce(
+      () => new Promise<void>((resolve) => { resolveNotesDrain = resolve; }),
+    );
+    drainJournalMock.mockImplementationOnce(
+      () => new Promise<void>((resolve) => { resolveJournalDrain = resolve; }),
+    );
+
+    appMock.quit.mockClear();
+    const finalQuitEvent = { preventDefault: vi.fn() };
+    beforeQuitListener!(finalQuitEvent);
+
+    expect(finalQuitEvent.preventDefault).toHaveBeenCalledTimes(1);
+    expect(cleanupExportMock).toHaveBeenCalledTimes(1);
+    expect(drainNotesMock).toHaveBeenCalledTimes(1);
+    expect(drainJournalMock).toHaveBeenCalledTimes(1);
+
+    // Mid-final-drain: second-instance & activate remain blocked
+    const countDuringDrain = browserWindowInstances.length;
+    capturedSecondInstanceHandler?.(['LifeManager.exe'], 'D:\\work');
+    activateListener?.();
+    expect(browserWindowInstances).toHaveLength(countDuringDrain);
+
+    resolveNotesDrain();
+    resolveJournalDrain();
+    await vi.waitFor(() => {
+      expect(appMock.quit).toHaveBeenCalledTimes(1);
+    });
+
+    // will-quit also safely invokes cleanupAllExportWindows
+    const willQuitListener = appMock.on.mock.calls.find(([e]) => e === 'will-quit')?.[1] as
+      | (() => void)
+      | undefined;
+    willQuitListener?.();
+    expect(cleanupExportMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('T11-04: backup:export-package and backup:restore-package include <userData>/media via getUserDataDir', async () => {
+    await import('./main');
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const mainWin = browserWindowInstances[0]!;
+    const exportPkgHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'backup:export-package')?.[1] as
+      | ((event: { sender: unknown }, opts?: unknown) => Promise<{ canceled: boolean; filePath: string }>)
+      | undefined;
+    const pickInspectHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'backup:pick-and-inspect')?.[1] as
+      | ((event: { sender: unknown }) => Promise<{ valid: boolean }>)
+      | undefined;
+    const restorePkgHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'backup:restore-package')?.[1] as
+      | ((event: { sender: unknown }, payload: { filePath: string }) => Promise<{ ok: boolean }>)
+      | undefined;
+
+    const dietMediaDir = path.join(currentUserDataDir, 'media', 'diet');
+    fs.mkdirSync(dietMediaDir, { recursive: true });
+    const mealPhotoPath = path.join(dietMediaDir, 'meal-sample.jpg');
+    const photoBytes = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x11, 0x22, 0x33]);
+    fs.writeFileSync(mealPhotoPath, photoBytes);
+
+    const exportDir = path.join(currentUserDataDir, 'exports');
+    fs.mkdirSync(exportDir, { recursive: true });
+    const exported = await exportPkgHandler!({ sender: mainWin.webContents }, { defaultDir: exportDir });
+    expect(exported.canceled).toBe(false);
+
+    // Delete local media file and restore from backup package
+    fs.rmSync(mealPhotoPath, { force: true });
+    expect(fs.existsSync(mealPhotoPath)).toBe(false);
+
+    dialogMock.showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: [exported.filePath] });
+    const inspected = await pickInspectHandler!({ sender: mainWin.webContents });
+    expect(inspected.valid).toBe(true);
+
+    const restored = await restorePkgHandler!({ sender: mainWin.webContents }, { filePath: exported.filePath });
+    expect(restored.ok).toBe(true);
+    expect(fs.existsSync(mealPhotoPath)).toBe(true);
+    expect(fs.readFileSync(mealPhotoPath)).toEqual(photoBytes);
   });
 });

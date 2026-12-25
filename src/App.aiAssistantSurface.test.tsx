@@ -111,10 +111,6 @@ vi.mock('./components/UpdateNotification', () => ({
   default: () => null,
 }));
 
-vi.mock('./services/taskScheduler', () => ({
-  checkRecurringTasks: vi.fn().mockResolvedValue(undefined),
-}));
-
 vi.mock('./components/SidebarMenuStatic', () => ({
   default: ({
     items,

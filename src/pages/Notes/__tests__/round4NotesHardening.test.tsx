@@ -624,4 +624,32 @@ describe('Round 4 Slice E — Notes Editor, Outline & Path Hardening', () => {
     expect(screen.queryByRole('textbox', { name: '兼容纯文本编辑' })).not.toBeInTheDocument();
     expect(mdxState.mountCount).toBe(2);
   });
+
+  it('T10-08: preserves relative <img> tags within rootDir while stripping out-of-root traversal and XSS payloads in NotesEditableMdxSurface', () => {
+    const ref = React.createRef<never>();
+    render(
+      <NotesEditableMdxSurface
+        markdown={[
+          '<img src="./images/inside.png" width="200" onerror="alert(1)" />',
+          '<img src="../../outside.png" />',
+          '<script>alert(1)</script>',
+        ].join('\n')}
+        fileName="C:\\notes\\sub\\doc.md"
+        baseDir="C:\\notes\\sub"
+        rootDir="C:\\notes"
+        hidden={false}
+        displayMode="narrow"
+        isDarkMode={false}
+        editorRef={ref}
+        onPasteCapture={vi.fn()}
+        onChange={vi.fn()}
+      />,
+    );
+
+    const passedMarkdown = mdxState.lastProps?.markdown ?? '';
+    expect(passedMarkdown).toContain('./images/inside.png');
+    expect(passedMarkdown).not.toContain('onerror');
+    expect(passedMarkdown).not.toContain('outside.png');
+    expect(passedMarkdown).not.toContain('<script>');
+  });
 });

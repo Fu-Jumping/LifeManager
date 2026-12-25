@@ -379,7 +379,7 @@ const ProjectQuickEditModal: React.FC<ProjectQuickEditModalProps> = ({
           ...(prevKind === values.kind && prevConfig?.logs ? { logs: prevConfig.logs } : {}),
         };
 
-        const merged: Task = {
+        const candidateTask: Task = {
           ...dbTask,
           title: trimmedTitle,
           color: values.color,
@@ -391,19 +391,21 @@ const ProjectQuickEditModal: React.FC<ProjectQuickEditModalProps> = ({
           progressConfig: nextProgressConfig,
           updatedAt: nowIso,
         };
+        const prevUnitType = isProjectTask(dbTask) ? getUnitTypeForTask(dbTask) : null;
+        const nextUnitType = isProjectTask(candidateTask) ? getUnitTypeForTask(candidateTask) : null;
+        const shouldResetTimeSpent = prevUnitType === 'minute' && nextUnitType !== 'minute';
+        const merged: Task = shouldResetTimeSpent
+          ? { ...candidateTask, timeSpent: 0 }
+          : candidateTask;
         const synced = syncProjectTask(merged, logicalToday, dayStartHour).task;
         await saveTask(synced);
 
-        if (isProjectTask(dbTask) && isProjectTask(synced)) {
-          const prevUnitType = getUnitTypeForTask(dbTask);
-          const nextUnitType = getUnitTypeForTask(synced);
-          if (prevUnitType !== nextUnitType) {
-            await softDeleteTaskProgressRecords(
-              dbTask.id,
-              { excludeUnitType: nextUnitType },
-              nowIso,
-            );
-          }
+        if (prevUnitType !== null && nextUnitType !== null && prevUnitType !== nextUnitType) {
+          await softDeleteTaskProgressRecords(
+            dbTask.id,
+            { excludeUnitType: nextUnitType },
+            nowIso,
+          );
         }
         succeeded = true;
         formDirtyRef.current = false;

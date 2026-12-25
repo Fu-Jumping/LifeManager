@@ -623,5 +623,73 @@ describe('NOTES-4 & NOTES-5: MarkdownReadRenderer and NotesExportApp hardening',
       });
       expect(await screen.findByTestId('mdx-readonly')).toHaveTextContent('# 含缩放图');
     });
+
+    it('T10-08: resolves relative note images with baseDir/rootDir, decodes &amp; in NotesExportApp, and preserves T10-01 XSS filtering', async () => {
+      mockControl.mode = 'normal';
+      window.history.pushState(
+        {},
+        '',
+        '/?notes-export=1&filePath=C%3A%5Cnotes%5Csub%5Cdoc.md&rootPath=C%3A%5Cnotes',
+      );
+      notesReadFileMock.mockResolvedValue({
+        success: true,
+        content: [
+          '# 相对路径图片导出',
+          '',
+          '![相对图](./images/a.png)',
+          '<img src="./images/b&amp;c.png" width="240" onerror="alert(1)" />',
+          '<img src="../../outside/secret.png" />',
+          '<img src="javascript:alert(1)" />',
+          '<script>window.__xss=1</script>',
+        ].join('\n'),
+      });
+
+      render(<NotesExportApp />);
+
+      await waitFor(() => {
+        expect(authorizeMediaPathsMock).toHaveBeenCalledWith([
+          'C:/notes/sub/images/a.png',
+          'C:/notes/sub/images/b&c.png',
+        ]);
+      });
+
+      const mdx = await screen.findByTestId('mdx-readonly');
+      expect(mdx.textContent).not.toContain('onerror');
+      expect(mdx.textContent).not.toContain('javascript:');
+      expect(mdx.textContent).not.toContain('<script>');
+    });
+
+    it('T10-08: renders relative local images in MarkdownReadRenderer fallback mode when baseDir and rootDir are provided', async () => {
+      mockControl.mode = 'error-on-render';
+      const onRendered = vi.fn();
+
+      render(
+        <MarkdownReadRenderer
+          markdown={'请填写 <姓名>\n\n![相对图](./images/rel.png)\n\n<img src="./images/scaled&amp;1.png" width="200" alt="实体图" />\n\n![越权](../../secret.png)'}
+          baseDir="C:\\notes\\sub"
+          rootDir="C:\\notes"
+          variant="export"
+          onRendered={onRendered}
+        />,
+      );
+
+      const relImg = await screen.findByAltText('相对图');
+      expect(relImg).toHaveAttribute('src', 'lifemanager-file://C/notes/sub/images/rel.png');
+
+      const entityImg = await screen.findByAltText('实体图');
+      expect(entityImg).toHaveAttribute('src', 'lifemanager-file://C/notes/sub/images/scaled%261.png');
+      expect(authorizeMediaPathsMock).toHaveBeenCalledWith(['C:/notes/sub/images/rel.png']);
+      expect(authorizeMediaPathsMock).toHaveBeenCalledWith(['C:/notes/sub/images/scaled&1.png']);
+
+      // Path traversal outside rootDir is NOT rendered as <img>
+      expect(screen.queryByAltText('越权')).not.toBeInTheDocument();
+      expect(screen.getByText('越权')).toBeInTheDocument();
+
+      fireEvent.load(relImg);
+      fireEvent.load(entityImg);
+      await waitFor(() => {
+        expect(onRendered).toHaveBeenCalledTimes(1);
+      });
+    });
   });
 });

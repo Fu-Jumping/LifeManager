@@ -5,14 +5,20 @@ import {
   OVERLAY_SCROLLBAR_TRACK_PADDING,
   computeScrollPositionFromPointerDelta,
   computeThumbGeometry,
-  findScrollableTarget,
+  findScrollableTargets,
+  getModalScrollHostCustomZIndex,
+  getOverlayScrollbarLayer,
   isElementScrollableX,
   isElementScrollableY,
   isElementVisibleInLayout,
+  isExcludedScrollbarElement,
+  type OverlayScrollbarLayer,
   type ScrollAxis,
 } from '../utils/overlayScrollbarEngine';
 
-type AxisRuntime = {
+type AxisKey = `${OverlayScrollbarLayer}:${ScrollAxis}`;
+
+type AxisState = {
   target: HTMLElement | null;
   hideTimer: number | null;
   isHovered: boolean;
@@ -22,13 +28,12 @@ type AxisRuntime = {
   dragClientSize: number;
   dragScrollSize: number;
   lastScrollPos: number;
-  trackRef: React.RefObject<HTMLDivElement | null>;
-  thumbRef: React.RefObject<HTMLDivElement | null>;
 };
 
 const TRACK_THICKNESS = 12;
+const ALL_AXIS_KEYS: readonly AxisKey[] = ['page:y', 'page:x', 'modal:y', 'modal:x'];
 
-function createAxisRuntime(): Omit<AxisRuntime, 'trackRef' | 'thumbRef'> {
+function createAxisState(): AxisState {
   return {
     target: null,
     hideTimer: null,
@@ -55,26 +60,72 @@ function clearAxisTimer(axis: AxisState): void {
   }
 }
 
-type AxisState = Omit<AxisRuntime, 'trackRef' | 'thumbRef'>;
-
 export const GlobalOverlayScrollbars: React.FC = () => {
-  const trackYRef = useRef<HTMLDivElement | null>(null);
-  const thumbYRef = useRef<HTMLDivElement | null>(null);
-  const trackXRef = useRef<HTMLDivElement | null>(null);
-  const thumbXRef = useRef<HTMLDivElement | null>(null);
+  const pageLayerRef = useRef<HTMLDivElement | null>(null);
+  const modalLayerRef = useRef<HTMLDivElement | null>(null);
 
-  const axisYRef = useRef<AxisState>(createAxisRuntime());
-  const axisXRef = useRef<AxisState>(createAxisRuntime());
+  const trackPageYRef = useRef<HTMLDivElement | null>(null);
+  const thumbPageYRef = useRef<HTMLDivElement | null>(null);
+  const trackPageXRef = useRef<HTMLDivElement | null>(null);
+  const thumbPageXRef = useRef<HTMLDivElement | null>(null);
+
+  const trackModalYRef = useRef<HTMLDivElement | null>(null);
+  const thumbModalYRef = useRef<HTMLDivElement | null>(null);
+  const trackModalXRef = useRef<HTMLDivElement | null>(null);
+  const thumbModalXRef = useRef<HTMLDivElement | null>(null);
+
+  const axisPageYRef = useRef<AxisState>(createAxisState());
+  const axisPageXRef = useRef<AxisState>(createAxisState());
+  const axisModalYRef = useRef<AxisState>(createAxisState());
+  const axisModalXRef = useRef<AxisState>(createAxisState());
+
   const rafRef = useRef<number | null>(null);
+  const pointerMoveRafRef = useRef<number | null>(null);
+  const pendingPointerTargetRef = useRef<EventTarget | null>(null);
 
-  const getAxisElements = useCallback((axisName: ScrollAxis) => (
-    axisName === 'y'
-      ? { axis: axisYRef.current, track: trackYRef.current, thumb: thumbYRef.current }
-      : { axis: axisXRef.current, track: trackXRef.current, thumb: thumbXRef.current }
-  ), []);
+  const getAxisElements = useCallback((key: AxisKey) => {
+    switch (key) {
+      case 'page:y':
+        return { layer: 'page' as const, axisName: 'y' as const, axis: axisPageYRef.current, track: trackPageYRef.current, thumb: thumbPageYRef.current };
+      case 'page:x':
+        return { layer: 'page' as const, axisName: 'x' as const, axis: axisPageXRef.current, track: trackPageXRef.current, thumb: thumbPageXRef.current };
+      case 'modal:y':
+        return { layer: 'modal' as const, axisName: 'y' as const, axis: axisModalYRef.current, track: trackModalYRef.current, thumb: thumbModalYRef.current };
+      case 'modal:x':
+        return { layer: 'modal' as const, axisName: 'x' as const, axis: axisModalXRef.current, track: trackModalXRef.current, thumb: thumbModalXRef.current };
+    }
+  }, []);
 
-  const renderAxis = useCallback((axisName: ScrollAxis): boolean => {
-    const { axis, track, thumb } = getAxisElements(axisName);
+  const syncModalLayerZIndex = useCallback(() => {
+    const modalLayer = modalLayerRef.current;
+    if (!modalLayer) return;
+    const modalTarget = axisModalYRef.current.target ?? axisModalXRef.current.target;
+    if (!modalTarget || !modalTarget.isConnected) {
+      modalLayer.style.removeProperty('z-index');
+      return;
+    }
+    const customZ = getModalScrollHostCustomZIndex(modalTarget);
+    if (customZ !== null) {
+      modalLayer.style.zIndex = String(customZ);
+    } else {
+      modalLayer.style.removeProperty('z-index');
+    }
+  }, []);
+
+  const clearAxisState = useCallback((key: AxisKey) => {
+    const { layer, axis, track } = getAxisElements(key);
+    clearAxisTimer(axis);
+    axis.target = null;
+    axis.isHovered = false;
+    axis.isDragging = false;
+    hideTrack(track);
+    if (layer === 'modal') {
+      syncModalLayerZIndex();
+    }
+  }, [getAxisElements, syncModalLayerZIndex]);
+
+  const renderAxis = useCallback((key: AxisKey): boolean => {
+    const { layer, axisName, axis, track, thumb } = getAxisElements(key);
     const target = axis.target;
 
     if (!track || !thumb || !target) {
@@ -82,10 +133,13 @@ export const GlobalOverlayScrollbars: React.FC = () => {
       return false;
     }
 
-    if (!isElementVisibleInLayout(target)) {
-      axis.target = null;
-      hideTrack(track);
+    if (!target.isConnected || !isElementVisibleInLayout(target)) {
+      clearAxisState(key);
       return false;
+    }
+
+    if (layer === 'modal') {
+      syncModalLayerZIndex();
     }
 
     const rect = target.getBoundingClientRect();
@@ -142,26 +196,35 @@ export const GlobalOverlayScrollbars: React.FC = () => {
     thumb.style.transform = `translate3d(${Math.round(geom.offset)}px, 0, 0)`;
     axis.lastScrollPos = target.scrollLeft;
     return true;
-  }, [getAxisElements]);
+  }, [clearAxisState, getAxisElements, syncModalLayerZIndex]);
 
-  const scheduleHide = useCallback((axisName: ScrollAxis) => {
-    const { axis, track } = getAxisElements(axisName);
+  const scheduleHide = useCallback((key: AxisKey) => {
+    const { axis, track } = getAxisElements(key);
     clearAxisTimer(axis);
+    if (axis.target && !axis.target.isConnected) {
+      clearAxisState(key);
+      return;
+    }
     if (axis.isHovered || axis.isDragging) {
       return;
     }
     axis.hideTimer = window.setTimeout(() => {
       axis.hideTimer = null;
+      if (axis.target && !axis.target.isConnected) {
+        clearAxisState(key);
+        return;
+      }
       if (!axis.isHovered && !axis.isDragging) {
         hideTrack(track);
       }
     }, OVERLAY_SCROLLBAR_HIDE_DELAY_MS);
-  }, [getAxisElements]);
+  }, [clearAxisState, getAxisElements]);
 
   const flushFrame = useCallback(() => {
     rafRef.current = null;
-    renderAxis('y');
-    renderAxis('x');
+    for (const key of ALL_AXIS_KEYS) {
+      renderAxis(key);
+    }
   }, [renderAxis]);
 
   const scheduleRender = useCallback(() => {
@@ -171,24 +234,33 @@ export const GlobalOverlayScrollbars: React.FC = () => {
   }, [flushFrame]);
 
   const revealAxis = useCallback((axisName: ScrollAxis, target: HTMLElement) => {
-    const { axis, track } = getAxisElements(axisName);
+    if (!target.isConnected) {
+      return;
+    }
+    const layer = getOverlayScrollbarLayer(target);
+    const key: AxisKey = `${layer}:${axisName}`;
+    const { axis, track } = getAxisElements(key);
     if (axis.isDragging && axis.target && axis.target !== target) {
       return;
     }
     axis.target = target;
-    const visible = renderAxis(axisName);
+    const visible = renderAxis(key);
     if (visible) {
       track?.classList.add('is-visible');
-      scheduleHide(axisName);
+      scheduleHide(key);
     }
   }, [getAxisElements, renderAxis, scheduleHide]);
 
-  const handleThumbPointerDown = useCallback((axisName: ScrollAxis) => (
+  const handleThumbPointerDown = useCallback((key: AxisKey) => (
     event: React.PointerEvent<HTMLDivElement>,
   ) => {
-    const { axis, track } = getAxisElements(axisName);
+    const { axisName, axis, track } = getAxisElements(key);
     const target = axis.target;
     if (!target || event.button !== 0) {
+      return;
+    }
+    if (!target.isConnected) {
+      clearAxisState(key);
       return;
     }
     event.preventDefault();
@@ -202,14 +274,18 @@ export const GlobalOverlayScrollbars: React.FC = () => {
     clearAxisTimer(axis);
     track?.classList.add('is-visible', 'is-dragging');
     event.currentTarget.setPointerCapture?.(event.pointerId);
-  }, [getAxisElements]);
+  }, [clearAxisState, getAxisElements]);
 
-  const handleThumbPointerMove = useCallback((axisName: ScrollAxis) => (
+  const handleThumbPointerMove = useCallback((key: AxisKey) => (
     event: React.PointerEvent<HTMLDivElement>,
   ) => {
-    const { axis } = getAxisElements(axisName);
+    const { axisName, axis } = getAxisElements(key);
     const target = axis.target;
     if (!axis.isDragging || !target) {
+      return;
+    }
+    if (!target.isConnected) {
+      clearAxisState(key);
       return;
     }
     event.preventDefault();
@@ -227,40 +303,59 @@ export const GlobalOverlayScrollbars: React.FC = () => {
       target.scrollLeft = nextScroll;
     }
     scheduleRender();
-  }, [getAxisElements, scheduleRender]);
+  }, [clearAxisState, getAxisElements, scheduleRender]);
 
-  const handleThumbPointerEnd = useCallback((axisName: ScrollAxis) => (
+  const handleThumbPointerEnd = useCallback((key: AxisKey) => (
     event: React.PointerEvent<HTMLDivElement>,
   ) => {
-    const { axis, track } = getAxisElements(axisName);
+    const { axis, track } = getAxisElements(key);
     if (!axis.isDragging) {
       return;
     }
     axis.isDragging = false;
     track?.classList.remove('is-dragging');
     event.currentTarget.releasePointerCapture?.(event.pointerId);
-    scheduleHide(axisName);
+    scheduleHide(key);
   }, [getAxisElements, scheduleHide]);
 
-  const handleTrackMouseEnter = useCallback((axisName: ScrollAxis) => () => {
-    const { axis, track } = getAxisElements(axisName);
+  const handleTrackMouseEnter = useCallback((key: AxisKey) => () => {
+    const { axis, track } = getAxisElements(key);
+    if (axis.target && !axis.target.isConnected) {
+      clearAxisState(key);
+      return;
+    }
     axis.isHovered = true;
     clearAxisTimer(axis);
-    if (axis.target && renderAxis(axisName)) {
+    if (axis.target && renderAxis(key)) {
       track?.classList.add('is-visible');
     }
-  }, [getAxisElements, renderAxis]);
+  }, [clearAxisState, getAxisElements, renderAxis]);
 
-  const handleTrackMouseLeave = useCallback((axisName: ScrollAxis) => () => {
-    const { axis } = getAxisElements(axisName);
+  const handleTrackMouseLeave = useCallback((key: AxisKey) => () => {
+    const { axis } = getAxisElements(key);
     axis.isHovered = false;
-    scheduleHide(axisName);
+    scheduleHide(key);
   }, [getAxisElements, scheduleHide]);
 
   useEffect(() => {
+    const isAnyDragging = () =>
+      ALL_AXIS_KEYS.some((key) => getAxisElements(key).axis.isDragging);
+
+    const isNodeInsideAnyTrack = (node: Node) =>
+      ALL_AXIS_KEYS.some((key) => getAxisElements(key).track?.contains(node));
+
+    const clearDisconnectedAxes = () => {
+      for (const key of ALL_AXIS_KEYS) {
+        const { axis } = getAxisElements(key);
+        if (axis.target && !axis.target.isConnected) {
+          clearAxisState(key);
+        }
+      }
+    };
+
     const handleScroll = (event: Event) => {
       const target = event.target;
-      if (!(target instanceof HTMLElement)) {
+      if (!(target instanceof HTMLElement) || !target.isConnected || isExcludedScrollbarElement(target)) {
         return;
       }
       const style = window.getComputedStyle(target);
@@ -269,8 +364,9 @@ export const GlobalOverlayScrollbars: React.FC = () => {
       if (!canY && !canX) {
         return;
       }
-      const yAxis = axisYRef.current;
-      const xAxis = axisXRef.current;
+      const layer = getOverlayScrollbarLayer(target);
+      const yAxis = getAxisElements(`${layer}:y`).axis;
+      const xAxis = getAxisElements(`${layer}:x`).axis;
       const yMoved = canY && (yAxis.target !== target || Math.abs(target.scrollTop - yAxis.lastScrollPos) > 0.5);
       const xMoved = canX && (xAxis.target !== target || Math.abs(target.scrollLeft - xAxis.lastScrollPos) > 0.5);
 
@@ -284,52 +380,59 @@ export const GlobalOverlayScrollbars: React.FC = () => {
     };
 
     const handleWheel = (event: WheelEvent) => {
-      const axisHint: ScrollAxis | 'any' = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? 'x' : 'y';
-      const target = findScrollableTarget(event.target, axisHint);
-      if (target) {
-        revealAxis(axisHint, target);
+      const axisHint: ScrollAxis = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? 'x' : 'y';
+      const targets = findScrollableTargets(event.target);
+      const preferred = targets[axisHint];
+      if (preferred) {
+        revealAxis(axisHint, preferred);
       } else {
-        const fallback = findScrollableTarget(event.target, 'any');
+        const fallbackAxis: ScrollAxis = axisHint === 'y' ? 'x' : 'y';
+        const fallback = targets[fallbackAxis];
         if (fallback) {
-          const style = window.getComputedStyle(fallback);
-          if (isElementScrollableY(fallback, style)) revealAxis('y', fallback);
-          if (isElementScrollableX(fallback, style)) revealAxis('x', fallback);
+          revealAxis(fallbackAxis, fallback);
         }
       }
     };
 
+    const flushPointerMove = () => {
+      pointerMoveRafRef.current = null;
+      const targetNode = pendingPointerTargetRef.current;
+      pendingPointerTargetRef.current = null;
+      if (!targetNode || isAnyDragging()) {
+        return;
+      }
+      if (targetNode instanceof Node && (!targetNode.isConnected || isNodeInsideAnyTrack(targetNode))) {
+        return;
+      }
+      const targets = findScrollableTargets(targetNode);
+      if (targets.y) {
+        revealAxis('y', targets.y);
+      }
+      if (targets.x) {
+        revealAxis('x', targets.x);
+      }
+    };
+
     const handlePointerMove = (event: PointerEvent) => {
-      const yAxis = axisYRef.current;
-      const xAxis = axisXRef.current;
-      if (yAxis.isDragging || xAxis.isDragging) {
+      if (isAnyDragging()) {
         return;
       }
       const targetNode = event.target;
-      if (
-        targetNode instanceof Node
-        && (
-          trackYRef.current?.contains(targetNode)
-          || trackXRef.current?.contains(targetNode)
-        )
-      ) {
+      if (targetNode instanceof Node && isNodeInsideAnyTrack(targetNode)) {
         return;
       }
-      const yTarget = findScrollableTarget(event.target, 'y');
-      if (yTarget) {
-        revealAxis('y', yTarget);
-      }
-      const xTarget = findScrollableTarget(event.target, 'x');
-      if (xTarget) {
-        revealAxis('x', xTarget);
+      pendingPointerTargetRef.current = targetNode;
+      if (pointerMoveRafRef.current === null) {
+        pointerMoveRafRef.current = window.requestAnimationFrame(flushPointerMove);
       }
     };
 
     const handlePointerLeave = () => {
-      if (!axisYRef.current.isDragging && !axisYRef.current.isHovered) {
-        scheduleHide('y');
-      }
-      if (!axisXRef.current.isDragging && !axisXRef.current.isHovered) {
-        scheduleHide('x');
+      for (const key of ALL_AXIS_KEYS) {
+        const { axis } = getAxisElements(key);
+        if (!axis.isDragging && !axis.isHovered) {
+          scheduleHide(key);
+        }
       }
     };
 
@@ -341,6 +444,14 @@ export const GlobalOverlayScrollbars: React.FC = () => {
       scheduleRender();
     };
 
+    const mutationObserver = typeof MutationObserver !== 'undefined' && document.body
+      ? new MutationObserver(() => {
+        clearDisconnectedAxes();
+      })
+      : null;
+
+    mutationObserver?.observe(document.body, { childList: true, subtree: true });
+
     document.addEventListener('scroll', handleScroll, { capture: true, passive: true });
     document.addEventListener('wheel', handleWheel, { capture: true, passive: true });
     document.addEventListener('pointermove', handlePointerMove, { passive: true });
@@ -348,10 +459,8 @@ export const GlobalOverlayScrollbars: React.FC = () => {
     document.documentElement.addEventListener('pointerleave', handlePointerLeave);
     window.addEventListener('resize', handleResize);
 
-    const yAxis = axisYRef.current;
-    const xAxis = axisXRef.current;
-
     return () => {
+      mutationObserver?.disconnect();
       document.removeEventListener('scroll', handleScroll, { capture: true });
       document.removeEventListener('wheel', handleWheel, { capture: true });
       document.removeEventListener('pointermove', handlePointerMove);
@@ -362,52 +471,103 @@ export const GlobalOverlayScrollbars: React.FC = () => {
         window.cancelAnimationFrame(rafRef.current);
         rafRef.current = null;
       }
-      clearAxisTimer(yAxis);
-      clearAxisTimer(xAxis);
+      if (pointerMoveRafRef.current !== null) {
+        window.cancelAnimationFrame(pointerMoveRafRef.current);
+        pointerMoveRafRef.current = null;
+      }
+      pendingPointerTargetRef.current = null;
+      for (const key of ALL_AXIS_KEYS) {
+        clearAxisTimer(getAxisElements(key).axis);
+      }
     };
-  }, [revealAxis, scheduleHide, scheduleRender]);
+  }, [clearAxisState, getAxisElements, revealAxis, scheduleHide, scheduleRender]);
 
   return (
-    <div
-      className="lm-overlay-scrollbar-layer"
-      data-testid="global-overlay-scrollbar-layer"
-      aria-hidden="true"
-    >
+    <>
       <div
-        ref={trackYRef}
-        className="lm-overlay-scrollbar-track lm-overlay-scrollbar-track--y"
-        data-testid="overlay-scrollbar-track-y"
-        onPointerEnter={handleTrackMouseEnter('y')}
-        onPointerLeave={handleTrackMouseLeave('y')}
+        ref={pageLayerRef}
+        className="lm-overlay-scrollbar-layer"
+        data-testid="global-overlay-scrollbar-layer"
+        aria-hidden="true"
       >
         <div
-          ref={thumbYRef}
-          className="lm-overlay-scrollbar-thumb lm-overlay-scrollbar-thumb--y"
-          data-testid="overlay-scrollbar-thumb-y"
-          onPointerDown={handleThumbPointerDown('y')}
-          onPointerMove={handleThumbPointerMove('y')}
-          onPointerUp={handleThumbPointerEnd('y')}
-          onPointerCancel={handleThumbPointerEnd('y')}
-        />
+          ref={trackPageYRef}
+          className="lm-overlay-scrollbar-track lm-overlay-scrollbar-track--y"
+          data-testid="overlay-scrollbar-track-y"
+          onPointerEnter={handleTrackMouseEnter('page:y')}
+          onPointerLeave={handleTrackMouseLeave('page:y')}
+        >
+          <div
+            ref={thumbPageYRef}
+            className="lm-overlay-scrollbar-thumb lm-overlay-scrollbar-thumb--y"
+            data-testid="overlay-scrollbar-thumb-y"
+            onPointerDown={handleThumbPointerDown('page:y')}
+            onPointerMove={handleThumbPointerMove('page:y')}
+            onPointerUp={handleThumbPointerEnd('page:y')}
+            onPointerCancel={handleThumbPointerEnd('page:y')}
+          />
+        </div>
+        <div
+          ref={trackPageXRef}
+          className="lm-overlay-scrollbar-track lm-overlay-scrollbar-track--x"
+          data-testid="overlay-scrollbar-track-x"
+          onPointerEnter={handleTrackMouseEnter('page:x')}
+          onPointerLeave={handleTrackMouseLeave('page:x')}
+        >
+          <div
+            ref={thumbPageXRef}
+            className="lm-overlay-scrollbar-thumb lm-overlay-scrollbar-thumb--x"
+            data-testid="overlay-scrollbar-thumb-x"
+            onPointerDown={handleThumbPointerDown('page:x')}
+            onPointerMove={handleThumbPointerMove('page:x')}
+            onPointerUp={handleThumbPointerEnd('page:x')}
+            onPointerCancel={handleThumbPointerEnd('page:x')}
+          />
+        </div>
       </div>
+
       <div
-        ref={trackXRef}
-        className="lm-overlay-scrollbar-track lm-overlay-scrollbar-track--x"
-        data-testid="overlay-scrollbar-track-x"
-        onPointerEnter={handleTrackMouseEnter('x')}
-        onPointerLeave={handleTrackMouseLeave('x')}
+        ref={modalLayerRef}
+        className="lm-overlay-scrollbar-layer lm-overlay-scrollbar-layer--modal"
+        data-testid="global-overlay-scrollbar-layer-modal"
+        aria-hidden="true"
       >
         <div
-          ref={thumbXRef}
-          className="lm-overlay-scrollbar-thumb lm-overlay-scrollbar-thumb--x"
-          data-testid="overlay-scrollbar-thumb-x"
-          onPointerDown={handleThumbPointerDown('x')}
-          onPointerMove={handleThumbPointerMove('x')}
-          onPointerUp={handleThumbPointerEnd('x')}
-          onPointerCancel={handleThumbPointerEnd('x')}
-        />
+          ref={trackModalYRef}
+          className="lm-overlay-scrollbar-track lm-overlay-scrollbar-track--y"
+          data-testid="overlay-scrollbar-modal-track-y"
+          onPointerEnter={handleTrackMouseEnter('modal:y')}
+          onPointerLeave={handleTrackMouseLeave('modal:y')}
+        >
+          <div
+            ref={thumbModalYRef}
+            className="lm-overlay-scrollbar-thumb lm-overlay-scrollbar-thumb--y"
+            data-testid="overlay-scrollbar-modal-thumb-y"
+            onPointerDown={handleThumbPointerDown('modal:y')}
+            onPointerMove={handleThumbPointerMove('modal:y')}
+            onPointerUp={handleThumbPointerEnd('modal:y')}
+            onPointerCancel={handleThumbPointerEnd('modal:y')}
+          />
+        </div>
+        <div
+          ref={trackModalXRef}
+          className="lm-overlay-scrollbar-track lm-overlay-scrollbar-track--x"
+          data-testid="overlay-scrollbar-modal-track-x"
+          onPointerEnter={handleTrackMouseEnter('modal:x')}
+          onPointerLeave={handleTrackMouseLeave('modal:x')}
+        >
+          <div
+            ref={thumbModalXRef}
+            className="lm-overlay-scrollbar-thumb lm-overlay-scrollbar-thumb--x"
+            data-testid="overlay-scrollbar-modal-thumb-x"
+            onPointerDown={handleThumbPointerDown('modal:x')}
+            onPointerMove={handleThumbPointerMove('modal:x')}
+            onPointerUp={handleThumbPointerEnd('modal:x')}
+            onPointerCancel={handleThumbPointerEnd('modal:x')}
+          />
+        </div>
       </div>
-    </div>
+    </>
   );
 };
 

@@ -7,12 +7,22 @@ interface UpdateVersionInfo {
     version?: string;
 }
 
+export interface UpdateNotificationProps {
+    isFocusFullscreen?: boolean;
+}
+
+const UPDATE_AVAILABLE_NOTIFICATION_KEY = 'lm-update-available';
+const UPDATE_READY_NOTIFICATION_KEY = 'lm-update-ready';
+const UPDATE_ERROR_NOTIFICATION_KEY = 'lm-update-error';
+
 const normalizeVersionString = (version?: string): string => {
     if (typeof version !== 'string') return '';
     return version.trim().replace(/^v/i, '');
 };
 
-const UpdateNotification: React.FC = () => {
+const UpdateNotification: React.FC<UpdateNotificationProps> = ({
+    isFocusFullscreen = false,
+}) => {
     const { notification } = App.useApp();
     const [updateAvailable, setUpdateAvailable] = useState(false);
     const [updateDownloaded, setUpdateDownloaded] = useState(false);
@@ -23,6 +33,12 @@ const UpdateNotification: React.FC = () => {
     const restartingRef = useRef(false);
     const restartResetTimerRef = useRef<number | null>(null);
     const mountedRef = useRef(true);
+    const isFocusFullscreenRef = useRef(isFocusFullscreen);
+    const readyNotificationOpenRef = useRef(false);
+
+    useEffect(() => {
+        isFocusFullscreenRef.current = isFocusFullscreen;
+    }, [isFocusFullscreen]);
 
     const clearRestartResetTimer = useCallback(() => {
         if (restartResetTimerRef.current !== null) {
@@ -52,6 +68,7 @@ const UpdateNotification: React.FC = () => {
         const quitAndInstall = window.electronAPI?.quitAndInstall;
         if (!quitAndInstall) {
             notification.error({
+                key: UPDATE_ERROR_NOTIFICATION_KEY,
                 title: '暂时无法重启更新',
                 description: '未检测到桌面端更新入口，请稍后重试或手动重启软件。',
                 placement: 'bottomRight',
@@ -71,6 +88,7 @@ const UpdateNotification: React.FC = () => {
                 resetRestartLock();
                 if (mountedRef.current) {
                     notification.error({
+                        key: UPDATE_ERROR_NOTIFICATION_KEY,
                         title: '重启更新未启动',
                         description: '请确认当前没有阻塞退出的弹窗后再试。',
                         placement: 'bottomRight',
@@ -83,6 +101,7 @@ const UpdateNotification: React.FC = () => {
             resetRestartLock();
             if (mountedRef.current) {
                 notification.error({
+                    key: UPDATE_ERROR_NOTIFICATION_KEY,
                     title: '重启更新失败',
                     description: '请稍后重试，或手动关闭后重新打开软件。',
                     placement: 'bottomRight',
@@ -91,6 +110,47 @@ const UpdateNotification: React.FC = () => {
             }
         }
     }, [clearRestartResetTimer, notification, resetRestartLock]);
+
+    const showOrUpdateReadyNotification = useCallback((isRestarting: boolean) => {
+        if (isFocusFullscreenRef.current) return;
+        readyNotificationOpenRef.current = true;
+        notification.success({
+            key: UPDATE_READY_NOTIFICATION_KEY,
+            title: '更新已就绪',
+            description: '新版本已下载完成，重启软件即可安装。',
+            placement: 'bottomRight',
+            duration: 0,
+            onClose: () => {
+                readyNotificationOpenRef.current = false;
+            },
+            actions: (
+                <DSButton
+                    intent="themed"
+                    mode="primary"
+                    size="sm"
+                    disabled={isRestarting}
+                    loading={isRestarting}
+                    onClick={handleRestart}
+                    icon="refresh"
+                >
+                    立即重启更新
+                </DSButton>
+            ),
+        });
+    }, [handleRestart, notification]);
+
+    useEffect(() => {
+        if (!UPDATES_ENABLED) return;
+        if (isFocusFullscreen) {
+            readyNotificationOpenRef.current = false;
+            notification.destroy?.(UPDATE_AVAILABLE_NOTIFICATION_KEY);
+            notification.destroy?.(UPDATE_READY_NOTIFICATION_KEY);
+            return;
+        }
+        if (updateDownloaded && readyNotificationOpenRef.current) {
+            showOrUpdateReadyNotification(restarting);
+        }
+    }, [isFocusFullscreen, notification, restarting, showOrUpdateReadyNotification, updateDownloaded]);
 
     useEffect(() => {
         if (!UPDATES_ENABLED) return;
@@ -104,15 +164,20 @@ const UpdateNotification: React.FC = () => {
             setDownloadProgress(0);
             setVersionInfo(info ?? null);
             setDismissed(false);
-            const cleanVersion = normalizeVersionString(info?.version);
-            notification.info({
-                title: '发现新版本',
-                description: cleanVersion
-                    ? `发现新版本 v${cleanVersion}，正在后台下载...`
-                    : '发现新版本，正在后台下载...',
-                placement: 'bottomRight',
-                duration: 4.5,
-            });
+            readyNotificationOpenRef.current = false;
+            notification.destroy?.(UPDATE_READY_NOTIFICATION_KEY);
+            if (!isFocusFullscreenRef.current) {
+                const cleanVersion = normalizeVersionString(info?.version);
+                notification.info({
+                    key: UPDATE_AVAILABLE_NOTIFICATION_KEY,
+                    title: '发现新版本',
+                    description: cleanVersion
+                        ? `发现新版本 v${cleanVersion}，正在后台下载...`
+                        : '发现新版本，正在后台下载...',
+                    placement: 'bottomRight',
+                    duration: 4.5,
+                });
+            }
         });
 
         const cleanupProgress = api.onDownloadProgress?.((progress) => {
@@ -127,25 +192,7 @@ const UpdateNotification: React.FC = () => {
             setDownloadProgress(100);
             setVersionInfo(info ?? null);
             setDismissed(false);
-            notification.success({
-                title: '更新已就绪',
-                description: '新版本已下载完成，重启软件即可安装。',
-                placement: 'bottomRight',
-                duration: 0,
-                actions: (
-                    <DSButton
-                        intent="themed"
-                        mode="primary"
-                        size="sm"
-                        disabled={restarting}
-                        loading={restarting}
-                        onClick={handleRestart}
-                        icon="refresh"
-                    >
-                        立即重启更新
-                    </DSButton>
-                ),
-            });
+            showOrUpdateReadyNotification(restartingRef.current);
         });
 
         const cleanupError = api.onUpdateError((err) => {
@@ -153,12 +200,19 @@ const UpdateNotification: React.FC = () => {
             resetRestartLock();
             setDownloadProgress(null);
             setUpdateAvailable(false);
-            notification.error({
-                title: '检查或下载更新失败',
-                description: '请检查网络连接后稍后重试。',
-                placement: 'bottomRight',
-                duration: 4.5,
-            });
+            setUpdateDownloaded(false);
+            setVersionInfo(null);
+            readyNotificationOpenRef.current = false;
+            notification.destroy?.(UPDATE_READY_NOTIFICATION_KEY);
+            if (!isFocusFullscreenRef.current) {
+                notification.error({
+                    key: UPDATE_ERROR_NOTIFICATION_KEY,
+                    title: '检查或下载更新失败',
+                    description: '请检查网络连接后稍后重试。',
+                    placement: 'bottomRight',
+                    duration: 4.5,
+                });
+            }
         });
 
         return () => {
@@ -167,9 +221,9 @@ const UpdateNotification: React.FC = () => {
             cleanupDownloaded?.();
             cleanupError?.();
         };
-    }, [handleRestart, notification, resetRestartLock]);
+    }, [notification, resetRestartLock, showOrUpdateReadyNotification]);
 
-    if (!UPDATES_ENABLED || dismissed) return null;
+    if (!UPDATES_ENABLED || dismissed || isFocusFullscreen) return null;
     if (!updateDownloaded && !(updateAvailable && downloadProgress !== null)) return null;
 
     const cleanVersion = normalizeVersionString(versionInfo?.version);

@@ -66,6 +66,17 @@ html.focus-floating-window-html body,
   grid-template-columns: calc(var(--floating-ring-size) + var(--floating-gap)) minmax(0, 1fr);
 }
 
+html[data-color-mode='dark'] .focus-floating-window,
+html[data-theme='dark'] .focus-floating-window,
+html.lm-focus-floating-dark .focus-floating-window {
+  --floating-paper-bg: var(--lm-paper-bg, #161513);
+  --floating-paper-surface: var(--lm-paper-surface, #1E1C1A);
+  --floating-paper-text: var(--lm-paper-text, #ECEAE6);
+  --floating-paper-secondary: var(--lm-paper-text-secondary, rgba(236, 234, 230, 0.72));
+  --floating-paper-line: var(--lm-paper-line, rgba(244, 240, 234, 0.12));
+  --floating-paper-line-strong: var(--lm-paper-line-strong, rgba(244, 240, 234, 0.2));
+}
+
 .focus-floating-window *,
 .focus-floating-window *::before,
 .focus-floating-window *::after {

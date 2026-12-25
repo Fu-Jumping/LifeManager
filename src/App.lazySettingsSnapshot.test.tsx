@@ -19,9 +19,6 @@ const mockAppDependencies = () => {
   vi.doMock('./components/SplashScreen', () => ({ default: () => null }));
   vi.doMock('./components/UserOptionsModal', () => ({ default: () => null }));
   vi.doMock('./components/UpdateNotification', () => ({ default: () => null }));
-    vi.doMock('./services/taskScheduler', () => ({
-    checkRecurringTasks: vi.fn().mockResolvedValue(undefined),
-  }));
   vi.doMock('./services/db', () => {
     throw new Error('services/db should not be imported during initial App shell render');
   });

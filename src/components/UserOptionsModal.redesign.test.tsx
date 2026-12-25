@@ -469,6 +469,10 @@ describe('UserOptionsModal redesign behaviors', () => {
 
     const clearBtn = await screen.findByTestId('ai-settings-clear-api-key');
     fireEvent.click(clearBtn);
+    const clearConfirmModal = await screen.findByTestId('ai-settings-clear-api-key-modal');
+    expect(aiSecretClear).not.toHaveBeenCalled();
+
+    fireEvent.click(within(clearConfirmModal).getByTestId('ai-settings-clear-api-key-confirm'));
     await waitFor(() => {
       expect(aiSecretClear).toHaveBeenCalledTimes(1);
       expect(saveSettingsMock).toHaveBeenCalledWith({
@@ -926,5 +930,194 @@ describe('UserOptionsModal redesign behaviors', () => {
       });
     }, { timeout: 2500 });
     expect(settingsFixture.current.focus.sounds.volume).toBe(68);
+  });
+
+  it('T13-09: re-verifies initial section scroll alignment after entrance settle and skips if user manually scrolled', async () => {
+    const onClose = vi.fn();
+    const { rerender } = render(
+      <AntdApp>
+        <UserOptionsModal visible onClose={onClose} initialTab="data" />
+      </AntdApp>,
+    );
+
+    const scrollContainer = await screen.findByTestId('user-options-continuous-scroll');
+    const dataSection = scrollContainer.querySelector('[data-user-options-section="data"]') as HTMLElement;
+    expect(dataSection).not.toBeNull();
+
+    let settled = false;
+    let currentScrollTop = 0;
+    Object.defineProperty(scrollContainer, 'scrollTop', {
+      configurable: true,
+      get: () => currentScrollTop,
+      set: (val: number) => {
+        currentScrollTop = val;
+      },
+    });
+    const scrollToSpy = vi.fn((options?: ScrollToOptions | number) => {
+      if (typeof options === 'object' && options !== null && typeof options.top === 'number') {
+        currentScrollTop = options.top;
+      }
+    });
+    scrollContainer.scrollTo = scrollToSpy as unknown as typeof scrollContainer.scrollTo;
+    vi.spyOn(scrollContainer, 'getBoundingClientRect').mockReturnValue({
+      top: 100,
+      bottom: 700,
+      left: 0,
+      right: 600,
+      width: 600,
+      height: 600,
+      x: 0,
+      y: 100,
+      toJSON: () => ({}),
+    });
+    vi.spyOn(dataSection, 'getBoundingClientRect').mockImplementation(() => {
+      const naturalTop = settled ? 720 : 600;
+      return {
+        top: 100 + naturalTop - currentScrollTop,
+        bottom: 100 + naturalTop - currentScrollTop + 200,
+        left: 0,
+        right: 600,
+        width: 600,
+        height: 200,
+        x: 0,
+        y: 100 + naturalTop - currentScrollTop,
+        toJSON: () => ({}),
+      };
+    });
+
+    // Reopen to trigger initial anchor sequence with mocked geometry
+    rerender(
+      <AntdApp>
+        <UserOptionsModal visible={false} onClose={onClose} initialTab="data" />
+      </AntdApp>,
+    );
+    rerender(
+      <AntdApp>
+        <UserOptionsModal visible onClose={onClose} initialTab="data" />
+      </AntdApp>,
+    );
+
+    await waitFor(() => {
+      expect(scrollToSpy).toHaveBeenCalledWith(expect.objectContaining({ top: 588, behavior: 'auto' }));
+    });
+
+    // Simulate modal entrance settle shifting the section down by 120px
+    settled = true;
+    await waitFor(() => {
+      expect(scrollToSpy).toHaveBeenLastCalledWith(expect.objectContaining({ top: 708, behavior: 'auto' }));
+    }, { timeout: 2000 });
+
+    // Now reopen, let initial jump run, then simulate user manual scroll before settle
+    settled = false;
+    scrollToSpy.mockClear();
+    rerender(
+      <AntdApp>
+        <UserOptionsModal visible={false} onClose={onClose} initialTab="data" />
+      </AntdApp>,
+    );
+    rerender(
+      <AntdApp>
+        <UserOptionsModal visible onClose={onClose} initialTab="data" />
+      </AntdApp>,
+    );
+
+    await waitFor(() => {
+      expect(scrollToSpy).toHaveBeenCalledWith(expect.objectContaining({ top: 588, behavior: 'auto' }));
+    });
+    const callsAfterInitial = scrollToSpy.mock.calls.length;
+    currentScrollTop = 123;
+    fireEvent.wheel(scrollContainer);
+    fireEvent.scroll(scrollContainer);
+    settled = true;
+
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 450));
+    });
+    expect(scrollToSpy).toHaveBeenCalledTimes(callsAfterInitial);
+    expect(currentScrollTop).toBe(123);
+  });
+
+  it('T13-10: navigates to first/last matching visible item via Down/Up from search box or rail when active section is hidden', async () => {
+    render(
+      <AntdApp>
+        <UserOptionsModal visible onClose={() => undefined} initialTab="profile" />
+      </AntdApp>,
+    );
+
+    const searchInput = await screen.findByLabelText('搜索设置项');
+    const tablist = screen.getByRole('tablist', { name: '用户选项分区' });
+    const displayTab = screen.getByRole('tab', { name: /外观/ });
+    const aboutTab = screen.getByRole('tab', { name: /关于/ });
+
+    // Search '默认' hides 'profile' (group 0 has 'display' & 'focus', group 2 has 'data' & 'about')
+    fireEvent.change(searchInput, { target: { value: '默认' } });
+    expect(screen.queryByRole('tab', { name: /通用/ })).not.toBeInTheDocument();
+
+    // ArrowDown from search box lands on first visible item ('display')
+    searchInput.focus();
+    fireEvent.keyDown(searchInput, { key: 'ArrowDown' });
+    expect(displayTab).toHaveAttribute('aria-selected', 'true');
+    expect(document.activeElement).toBe(displayTab);
+
+    // Reset back to 'profile' (hidden again by search) and test ArrowUp from search box -> lands on last ('about')
+    fireEvent.change(searchInput, { target: { value: '' } });
+    fireEvent.click(screen.getByRole('tab', { name: /通用/ }));
+    fireEvent.change(searchInput, { target: { value: '默认' } });
+    searchInput.focus();
+    fireEvent.keyDown(searchInput, { key: 'ArrowUp' });
+    expect(aboutTab).toHaveAttribute('aria-selected', 'true');
+    expect(document.activeElement).toBe(aboutTab);
+
+    // Reset back to 'profile' (hidden again by search) and test ArrowDown / ArrowUp directly on rail
+    fireEvent.change(searchInput, { target: { value: '' } });
+    fireEvent.click(screen.getByRole('tab', { name: /通用/ }));
+    fireEvent.change(searchInput, { target: { value: '默认' } });
+    fireEvent.keyDown(tablist, { key: 'ArrowDown' });
+    expect(displayTab).toHaveAttribute('aria-selected', 'true');
+
+    fireEvent.change(searchInput, { target: { value: '' } });
+    fireEvent.click(screen.getByRole('tab', { name: /通用/ }));
+    fireEvent.change(searchInput, { target: { value: '默认' } });
+    fireEvent.keyDown(tablist, { key: 'ArrowUp' });
+    expect(aboutTab).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('T14-09: clears transient aiKeyDraft immediately in memory when closing the modal', async () => {
+    (window as { electronAPI?: unknown }).electronAPI = {
+      getAppVersion: vi.fn(async () => '2.3.0'),
+      aiSecretRead: vi.fn(async () => ({
+        apiKey: 'sk-transient-secret',
+        status: {
+          hasKey: true,
+          storageMode: 'safe-storage',
+          canPersist: true,
+          secretVersion: 1,
+        },
+      })),
+      aiSecretReadStatus: vi.fn(async () => ({
+        hasKey: true,
+        storageMode: 'safe-storage',
+        canPersist: true,
+        secretVersion: 1,
+      })),
+    };
+
+    const { rerender } = render(
+      <AntdApp>
+        <UserOptionsModal visible onClose={() => undefined} initialTab="ai" />
+      </AntdApp>,
+    );
+
+    const apiKeyInput = await screen.findByLabelText('API Key');
+    expect(apiKeyInput).toHaveValue('sk-transient-secret');
+
+    rerender(
+      <AntdApp>
+        <UserOptionsModal visible={false} onClose={() => undefined} initialTab="ai" />
+      </AntdApp>,
+    );
+
+    // Immediately on close (before 600ms fade-out reset), transient secret draft is wiped from memory
+    expect(screen.getByLabelText('API Key')).toHaveValue('');
   });
 });

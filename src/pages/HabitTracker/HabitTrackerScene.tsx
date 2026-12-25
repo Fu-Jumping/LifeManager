@@ -1,8 +1,8 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { App, DatePicker, InputNumber, Popconfirm } from 'antd';
 import zhCN from 'antd/locale/zh_CN';
 import { createPortal } from 'react-dom';
-import { type Dayjs } from 'dayjs';
+import dayjs, { type Dayjs } from 'dayjs';
 import 'dayjs/locale/zh-cn';
 import { DSButton, DSSegmented, FigmaIcon, type DSSegmentedOption } from '../../components/design-system';
 import { PaperPopover, paperFloatingPanelClassNames } from '../../components/paper';
@@ -28,8 +28,10 @@ interface HabitTrackerSceneProps {
   habits: Habit[];
   records: HabitRecord[];
   selectedDate: Dayjs;
+  logicalTodayStr?: string;
   dayStartHour?: number;
   startOfWeek?: 0 | 1;
+  active?: boolean;
   pendingCheckInKeys?: ReadonlySet<string>;
   deletingHabitIds?: ReadonlySet<string>;
   activeTab: HabitSceneTab;
@@ -70,8 +72,10 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
   habits,
   records,
   selectedDate,
+  logicalTodayStr,
   dayStartHour = 0,
   startOfWeek = 1,
+  active = true,
   pendingCheckInKeys,
   deletingHabitIds,
   activeTab,
@@ -98,6 +102,21 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
   const [valuePopoverInput, setValuePopoverInput] = useState<number | null>(null);
   const valuePopoverRawTextRef = useRef<string | null>(null);
 
+  useEffect(() => {
+    if (!active) {
+      valuePopoverRawTextRef.current = null;
+      setValuePopoverHabitId(null);
+    }
+  }, [active]);
+
+  const logicalToday = useMemo(
+    () => (logicalTodayStr ? dayjs(logicalTodayStr) : resolveLogicalDate(undefined, dayStartHour)),
+    [logicalTodayStr, dayStartHour],
+  );
+  const isSelectedToday = selectedDate.isSame(logicalToday, 'day');
+  const dayLabel = isSelectedToday ? '今日' : '当日';
+  const isSelectedFuture = selectedDate.startOf('day').isAfter(logicalToday, 'day');
+
   const warnInvalidValue = (text: string) => {
     if (typeof message?.warning === 'function') {
       message.warning(text);
@@ -105,6 +124,13 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
   };
 
   const handleSubmitValuePopover = (habit: Habit) => {
+    const selectedDateStr = selectedDate.format('YYYY-MM-DD');
+    const isMainPending = Boolean(pendingCheckInKeys?.has(`${habit.id}::${selectedDateStr}`));
+    const isDeleting = Boolean(deletingHabitIds?.has(habit.id));
+    if (isSelectedFuture || isMainPending || isDeleting) {
+      return;
+    }
+
     const rawText = valuePopoverRawTextRef.current?.trim() ?? null;
     let submittedValue: number;
 
@@ -139,10 +165,6 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
     setValuePopoverHabitId(null);
     void onCheckIn(habit, submittedValue);
   };
-  const logicalToday = resolveLogicalDate(undefined, dayStartHour);
-  const isSelectedToday = selectedDate.isSame(logicalToday, 'day');
-  const dayLabel = isSelectedToday ? '今日' : '当日';
-  const isSelectedFuture = selectedDate.startOf('day').isAfter(logicalToday, 'day');
 
   // 本周（遵循 startOfWeek，以选中日所在周为准）。
   const weekStart = useMemo(() => {
@@ -344,13 +366,13 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
               <PaperPopover
                 title={`记录${habit.title}`}
                 trigger="click"
-                open={isValuePopoverOpen && !isMainDisabled}
+                open={active && isValuePopoverOpen && !isSelectedFuture && !isDeleting}
                 onOpenChange={(nextOpen) => {
                   if (nextOpen && !isMainDisabled) {
                     valuePopoverRawTextRef.current = null;
                     setValuePopoverHabitId(habit.id);
                     setValuePopoverInput(currentValue);
-                  } else {
+                  } else if (!nextOpen && !isMainPending) {
                     valuePopoverRawTextRef.current = null;
                     setValuePopoverHabitId(null);
                   }
@@ -363,6 +385,7 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
                         max={MAX_SAFE_PROGRESS_VALUE}
                         changeOnBlur={false}
                         step={habit.type === 'time' ? 5 : 1}
+                        disabled={isMainDisabled}
                         aria-label={`${habit.title}数值`}
                         value={valuePopoverInput}
                         onInput={(text) => {
@@ -373,7 +396,7 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
                           valuePopoverRawTextRef.current = null;
                         }}
                         onPressEnter={(event) => {
-                          if (isImeComposingEvent(event)) return;
+                          if (isImeComposingEvent(event) || isMainDisabled) return;
                           handleSubmitValuePopover(habit);
                         }}
                       />
@@ -381,6 +404,8 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
                         intent="themed"
                         mode="primary"
                         size="sm"
+                        loading={isMainPending}
+                        disabled={isMainDisabled}
                         className="progress-task-inline-editor-paper__actions"
                         onClick={() => handleSubmitValuePopover(habit)}
                       >
@@ -739,7 +764,7 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
               mode="outlined"
               intent="solid"
               icon="calendar"
-              onClick={() => onDateChange(resolveLogicalDate(undefined, dayStartHour))}
+              onClick={() => onDateChange(logicalTodayStr ? dayjs(logicalTodayStr) : resolveLogicalDate(undefined, dayStartHour))}
             >
               今天
             </DSButton>

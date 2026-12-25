@@ -1,10 +1,13 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import { render, fireEvent, act } from '@testing-library/react';
 import {
+  IGNORED_SCROLLBAR_SELECTOR,
   OVERLAY_SCROLLBAR_HIDE_DELAY_MS,
   computeScrollPositionFromPointerDelta,
   computeThumbGeometry,
   findScrollableTarget,
+  findScrollableTargets,
+  getOverlayScrollbarLayer,
 } from '../utils/overlayScrollbarEngine';
 import { GlobalOverlayScrollbars } from './GlobalOverlayScrollbars';
 
@@ -80,16 +83,73 @@ describe('overlayScrollbarEngine', () => {
     expect(computeScrollPositionFromPointerDelta(700, 500, 200, 1000, 3, 28)).toBe(800);
   });
 
-  it('ignores excluded horizontal strips and virtual list holders', () => {
-    const host = document.createElement('div');
-    host.className = 'tm-tablist';
-    host.style.overflowX = 'auto';
-    const child = document.createElement('span');
-    host.appendChild(child);
-    document.body.appendChild(host);
-    mockBoxMetrics(host, { clientHeight: 40, scrollHeight: 40, clientWidth: 200, scrollWidth: 600 });
+  it('ignores excluded horizontal strips, settings-nav, health-rail__list, and data-overlay-scrollbar=none', () => {
+    for (const setup of [
+      (el: HTMLElement) => { el.className = 'tm-tablist'; },
+      (el: HTMLElement) => { el.className = 'settings-nav'; },
+      (el: HTMLElement) => { el.className = 'health-rail__list'; },
+      (el: HTMLElement) => { el.setAttribute('data-overlay-scrollbar', 'none'); },
+    ]) {
+      const host = document.createElement('div');
+      setup(host);
+      host.style.overflowX = 'auto';
+      host.style.overflowY = 'auto';
+      const child = document.createElement('span');
+      host.appendChild(child);
+      document.body.appendChild(host);
+      mockBoxMetrics(host, { clientHeight: 40, scrollHeight: 200, clientWidth: 200, scrollWidth: 600 });
 
-    expect(findScrollableTarget(child, 'x')).toBeNull();
+      expect(findScrollableTarget(child, 'x')).toBeNull();
+      expect(findScrollableTarget(child, 'y')).toBeNull();
+      expect(findScrollableTargets(child)).toEqual({ x: null, y: null });
+      host.remove();
+    }
+    expect(IGNORED_SCROLLBAR_SELECTOR).toContain('.settings-nav');
+    expect(IGNORED_SCROLLBAR_SELECTOR).toContain('.health-rail__list');
+  });
+
+  it('inspects both x and y axes in a single pass with one getComputedStyle per ancestor', () => {
+    const outerX = document.createElement('div');
+    outerX.style.overflowX = 'auto';
+    mockBoxMetrics(outerX, { clientHeight: 300, scrollHeight: 300, clientWidth: 200, scrollWidth: 800 });
+
+    const innerY = document.createElement('div');
+    innerY.style.overflowY = 'auto';
+    mockBoxMetrics(innerY, { clientHeight: 200, scrollHeight: 900, clientWidth: 200, scrollWidth: 200 });
+
+    const leaf = document.createElement('span');
+    innerY.appendChild(leaf);
+    outerX.appendChild(innerY);
+    document.body.appendChild(outerX);
+
+    const styleSpy = vi.spyOn(window, 'getComputedStyle');
+    const targets = findScrollableTargets(leaf);
+    expect(targets).toEqual({ x: outerX, y: innerY });
+    // leaf + innerY + outerX = 3 elements (plus any topmost overlay check)
+    expect(styleSpy).toHaveBeenCalledTimes(3);
+  });
+
+  it('classifies page vs modal/drawer scroll hosts accurately', () => {
+    const pageHost = document.createElement('div');
+    const modal = document.createElement('div');
+    modal.className = 'ant-modal';
+    const modalHost = document.createElement('div');
+    modal.appendChild(modalHost);
+
+    const drawer = document.createElement('div');
+    drawer.className = 'ant-drawer';
+    const drawerHost = document.createElement('div');
+    drawer.appendChild(drawerHost);
+
+    const paperModal = document.createElement('div');
+    paperModal.className = 'paper-modal';
+    const paperHost = document.createElement('div');
+    paperModal.appendChild(paperHost);
+
+    expect(getOverlayScrollbarLayer(pageHost)).toBe('page');
+    expect(getOverlayScrollbarLayer(modalHost)).toBe('modal');
+    expect(getOverlayScrollbarLayer(drawerHost)).toBe('modal');
+    expect(getOverlayScrollbarLayer(paperHost)).toBe('modal');
   });
 
   it('finds innermost scrollable target and restricts search inside topmost modal', () => {
@@ -186,5 +246,94 @@ describe('GlobalOverlayScrollbars', () => {
       vi.advanceTimersByTime(OVERLAY_SCROLLBAR_HIDE_DELAY_MS + 50);
     });
     expect(trackY).not.toHaveClass('is-visible');
+  });
+
+  it('routes modal scroll hosts to the modal scrollbar layer (z-index 1005) separate from page layer (z-index 950)', () => {
+    const { getByTestId } = render(
+      <>
+        <div data-testid="page-scroller" style={{ overflowY: 'auto' }} />
+        <div className="ant-modal-wrap" style={{ zIndex: 1000 }}>
+          <div className="ant-modal">
+            <div data-testid="modal-scroller" style={{ overflowY: 'auto' }} />
+          </div>
+        </div>
+        <GlobalOverlayScrollbars />
+      </>,
+    );
+
+    const pageScroller = getByTestId('page-scroller');
+    const modalScroller = getByTestId('modal-scroller');
+    mockBoxMetrics(pageScroller, { clientHeight: 300, scrollHeight: 900, scrollTop: 30 });
+    mockBoxMetrics(modalScroller, { clientHeight: 300, scrollHeight: 900, scrollTop: 50 });
+
+    act(() => {
+      fireEvent.scroll(pageScroller);
+      fireEvent.scroll(modalScroller);
+    });
+
+    expect(getByTestId('overlay-scrollbar-track-y')).toHaveClass('is-visible');
+    expect(getByTestId('overlay-scrollbar-modal-track-y')).toHaveClass('is-visible');
+    expect(getByTestId('global-overlay-scrollbar-layer')).not.toHaveClass('lm-overlay-scrollbar-layer--modal');
+    expect(getByTestId('global-overlay-scrollbar-layer-modal')).toHaveClass('lm-overlay-scrollbar-layer--modal');
+  });
+
+  it('throttles pointermove via requestAnimationFrame and clears disconnected targets immediately', async () => {
+    const { getByTestId, rerender } = render(
+      <>
+        <div data-testid="scroller" style={{ overflowY: 'auto' }}>
+          <span data-testid="child">content</span>
+        </div>
+        <GlobalOverlayScrollbars />
+      </>,
+    );
+
+    const scroller = getByTestId('scroller');
+    const child = getByTestId('child');
+    const trackY = getByTestId('overlay-scrollbar-track-y');
+    mockBoxMetrics(scroller, { clientHeight: 300, scrollHeight: 1000, scrollTop: 0 });
+
+    act(() => {
+      fireEvent.pointerMove(child);
+      fireEvent.pointerMove(child);
+    });
+    // Not yet shown before next animation frame
+    expect(trackY).not.toHaveClass('is-visible');
+
+    act(() => {
+      vi.advanceTimersByTime(20);
+    });
+    expect(trackY).toHaveClass('is-visible');
+
+    act(() => {
+      fireEvent.pointerEnter(trackY);
+    });
+    expect(trackY).toHaveClass('is-visible');
+
+    // Unmount scroller while hovered (keeping GlobalOverlayScrollbars mounted) — MutationObserver clears thumb immediately
+    rerender(
+      <>
+        {null}
+        <GlobalOverlayScrollbars />
+      </>,
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(trackY).not.toHaveClass('is-visible');
+  });
+
+  it('enforces unique deterministic z-index hierarchy across CSS files without stale 5000 comments', async () => {
+    const fsSpecifier = ['node', 'fs'].join(':');
+    const { readFileSync } = await import(/* @vite-ignore */ fsSpecifier);
+    const overlayCss = readFileSync('src/styles/overlay-scrollbars.css', 'utf8');
+    const shellCss = readFileSync('src/styles/shell.css', 'utf8');
+    const indexCss = readFileSync('src/index.css', 'utf8');
+
+    expect(overlayCss).toMatch(/\.lm-overlay-scrollbar-layer\s*\{[^}]*z-index:\s*950\s*;/);
+    expect(overlayCss).toMatch(/\.lm-overlay-scrollbar-layer--modal\s*\{[^}]*z-index:\s*1005\s*;/);
+    expect(shellCss).toMatch(/\.lm-shell-titlebar,\s*\r?\n\.lm-shell-titlebar\.ant-layout-header\s*\{[^}]*z-index:\s*960\s*;/);
+    expect(overlayCss).not.toContain('5000');
+    expect(shellCss).not.toContain('5000');
+    expect(indexCss).not.toContain('5000');
   });
 });

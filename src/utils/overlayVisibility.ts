@@ -1,12 +1,15 @@
 const HIDDEN_OVERLAY_ANCESTOR_SELECTOR = [
   '[hidden]',
   '[aria-hidden="true"]',
+  '[inert]',
   '.ant-popover-hidden',
   '.ant-select-dropdown-hidden',
   '.ant-picker-dropdown-hidden',
   '.ant-dropdown-hidden',
   '.ant-drawer-content-wrapper-hidden',
   '.ant-drawer:not(.ant-drawer-open)',
+  '.paper-modal--closing',
+  '.paper-modal__shell--closing',
 ].join(', ');
 
 const ANTD_OVERLAY_SELECTOR = [
@@ -17,10 +20,30 @@ const ANTD_OVERLAY_SELECTOR = [
   '.ant-select-dropdown',
   '.ant-picker-dropdown',
   '.ant-dropdown',
+  '.ant-popconfirm',
+  '.paper-modal',
+  '.paper-modal__shell',
+  '.paper-modal--stack-top',
+  '.paper-modal-backdrop',
+  '.modal-backdrop',
+  '.fullscreen-overlay',
+  '.lm-fullscreen-overlay',
+  'dialog[open]',
+  '[aria-modal="true"]',
+].join(', ');
+
+const DEFAULT_OVERLAY_SELECTOR = [
+  ANTD_OVERLAY_SELECTOR,
+  '.paper-floating-panel',
+  '[role="dialog"]',
 ].join(', ');
 
 const isElementSelfHidden = (element: Element): boolean => {
-  if (element.hasAttribute('hidden') || element.getAttribute('aria-hidden') === 'true') {
+  if (
+    element.hasAttribute('hidden')
+    || element.getAttribute('aria-hidden') === 'true'
+    || element.hasAttribute('inert')
+  ) {
     return true;
   }
   if (
@@ -29,6 +52,8 @@ const isElementSelfHidden = (element: Element): boolean => {
     || element.classList.contains('ant-picker-dropdown-hidden')
     || element.classList.contains('ant-dropdown-hidden')
     || element.classList.contains('ant-drawer-content-wrapper-hidden')
+    || element.classList.contains('paper-modal--closing')
+    || element.classList.contains('paper-modal__shell--closing')
   ) {
     return true;
   }
@@ -61,7 +86,11 @@ export const isOverlayElementVisible = (element: Element | null): boolean => {
     if (isElementSelfHidden(current)) {
       return false;
     }
-    if (current.classList.contains('ant-modal-wrap') || current.classList.contains('ant-drawer')) {
+    if (
+      current.classList.contains('ant-modal-wrap')
+      || current.classList.contains('ant-drawer')
+      || current.classList.contains('paper-modal-root')
+    ) {
       break;
     }
     current = current.parentElement;
@@ -69,7 +98,7 @@ export const isOverlayElementVisible = (element: Element | null): boolean => {
   return true;
 };
 
-export const hasVisibleAntdOverlay = (selector: string = ANTD_OVERLAY_SELECTOR): boolean => {
+export const hasVisibleOverlay = (selector: string = DEFAULT_OVERLAY_SELECTOR): boolean => {
   if (typeof document === 'undefined') {
     return false;
   }
@@ -81,3 +110,6 @@ export const hasVisibleAntdOverlay = (selector: string = ANTD_OVERLAY_SELECTOR):
   }
   return false;
 };
+
+export const hasVisibleAntdOverlay = (selector: string = ANTD_OVERLAY_SELECTOR): boolean =>
+  hasVisibleOverlay(selector);

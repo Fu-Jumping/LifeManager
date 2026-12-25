@@ -225,4 +225,51 @@ describe('TaskManager legacy AI entry cleanup', () => {
       contextSummary: expect.stringContaining('收尾统计页导出'),
     }));
   });
+
+  it('T14-04: syncs live activeView and contextSummary via onAIContextStateChange without adding an inline AI button', async () => {
+    const onAIContextStateChange = vi.fn();
+    (getDB as unknown as ReturnType<typeof vi.fn>).mockResolvedValue(
+      buildDB({
+        tasks: [
+          {
+            id: 'task-live-1',
+            title: '核对任务管理上下文',
+            status: 'todo',
+            createdAt: '2026-04-18T08:00:00.000Z',
+            updatedAt: '2026-04-18T08:00:00.000Z',
+            isDailyPlan: false,
+            timeSpent: 0,
+            startDate: '2026-04-18',
+            planDate: '2026-04-18',
+            scene: 'study',
+          },
+        ],
+      }),
+    );
+
+    render(
+      <AntdApp>
+        <TaskManager onAIContextStateChange={onAIContextStateChange} />
+      </AntdApp>,
+    );
+
+    await screen.findByRole('button', { name: /新建任务/ });
+    expect(screen.queryByTestId('task-manager-ai-chat-entry')).not.toBeInTheDocument();
+
+    await waitFor(() => {
+      expect(onAIContextStateChange).toHaveBeenLastCalledWith(expect.objectContaining({
+        activeView: 'table',
+        contextSummary: expect.stringContaining('核对任务管理上下文'),
+      }));
+    });
+
+    fireEvent.click(screen.getByRole('tab', { name: /看板/ }));
+
+    await waitFor(() => {
+      expect(onAIContextStateChange).toHaveBeenLastCalledWith(expect.objectContaining({
+        activeView: 'kanban',
+        contextSummary: expect.stringContaining('当前视图：看板视图'),
+      }));
+    });
+  });
 });

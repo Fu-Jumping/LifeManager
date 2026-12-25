@@ -18,9 +18,6 @@ const mockAppDependencies = () => {
   vi.doMock('./pages/ProjectCompanion', () => ({ default: () => <div>ProjectCompanion</div> }));
   vi.doMock('./components/SplashScreen', () => ({ default: () => null }));
   vi.doMock('./components/UserOptionsModal', () => ({ default: () => null }));
-    vi.doMock('./services/taskScheduler', () => ({
-    checkRecurringTasks: vi.fn().mockResolvedValue(undefined),
-  }));
   vi.doMock('@hello-pangea/dnd', () => ({
     DragDropContext: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
     Droppable: ({ children }: { children: (provided: any) => React.ReactNode }) =>

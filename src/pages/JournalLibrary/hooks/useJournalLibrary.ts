@@ -11,6 +11,7 @@ import { toAppUserFriendlyError } from '../../../shared/userFacingErrors';
 import {
   clearRendererDirty,
   markRendererDirty,
+  trackInflightRendererFlush,
 } from '../../../services/externalAgentLeaseState';
 import { formatLogicalDate } from '../../../utils/logicalDate';
 import { getBasename, isSamePath, normalizePathKey } from '../../Notes/utils/path';
@@ -87,6 +88,22 @@ const hasPathInTree = (tree: FileNode[], targetPath: string): boolean => {
   return listFilePaths(tree).some((path) => isSamePath(path, targetPath));
 };
 
+const parseMetaTimestampMs = (value?: string): number | null => {
+  if (typeof value !== 'string' || !value.trim()) {
+    return null;
+  }
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : null;
+};
+
+const normalizeJournalMoodValue = (mood?: string): string | undefined => {
+  if (typeof mood !== 'string') {
+    return undefined;
+  }
+  const trimmed = mood.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+};
+
 export const useJournalLibrary = () => {
   const api = useMemo(() => getJournalLibraryAPI(), []);
 
@@ -129,6 +146,7 @@ export const useJournalLibrary = () => {
   const metaByDateRef = useRef<Record<string, JournalMetaEntry>>({});
   const lastConfirmedMetaByDateRef = useRef<Record<string, JournalMetaEntry>>({});
   const metaRevisionByDateRef = useRef<Map<string, number>>(new Map());
+  const confirmedLocalMetaGenByDateRef = useRef<Map<string, number>>(new Map());
   const metaFieldRevisionRef = useRef<Map<string, number>>(new Map());
   const inFlightMetaCountRef = useRef<Map<string, number>>(new Map());
   const metaQueueByDateRef = useRef<Map<string, Promise<boolean>>>(new Map());
@@ -320,13 +338,45 @@ export const useJournalLibrary = () => {
         return;
       }
 
-      const incomingMeta = result.meta;
+      const incomingMeta: Record<string, JournalMetaEntry> = {};
+      for (const [date, entry] of Object.entries(result.meta)) {
+        if (!entry || typeof entry !== 'object') continue;
+        incomingMeta[date] = {
+          ...entry,
+          mood: normalizeJournalMoodValue(entry.mood),
+        };
+      }
+
+      const isEntryStaleOrGuarded = (date: string, incomingEntry: JournalMetaEntry): boolean => {
+        const rev = metaRevisionByDateRef.current.get(date) ?? 0;
+        const startedRev = startedRevisions.get(date) ?? 0;
+        const inFlight = (inFlightMetaCountRef.current.get(date) ?? 0) > 0;
+        if (rev !== startedRev || inFlight) {
+          return true;
+        }
+        const confirmedMs = parseMetaTimestampMs(lastConfirmedMetaByDateRef.current[date]?.updatedAt);
+        const incomingMs = parseMetaTimestampMs(incomingEntry.updatedAt);
+        return confirmedMs !== null && incomingMs !== null && incomingMs < confirmedMs;
+      };
+
       syncMetaByDate((previous) => {
         const next: Record<string, JournalMetaEntry> = { ...incomingMeta };
-        for (const [date, rev] of metaRevisionByDateRef.current.entries()) {
-          const startedRev = startedRevisions.get(date) ?? 0;
-          const inFlight = (inFlightMetaCountRef.current.get(date) ?? 0) > 0;
-          if ((rev !== startedRev || inFlight) && previous[date]) {
+        const candidateDates = new Set([
+          ...Object.keys(incomingMeta),
+          ...Array.from(metaRevisionByDateRef.current.keys()),
+        ]);
+        for (const date of candidateDates) {
+          const incomingEntry = incomingMeta[date];
+          if (!incomingEntry) {
+            const rev = metaRevisionByDateRef.current.get(date) ?? 0;
+            const startedRev = startedRevisions.get(date) ?? 0;
+            const inFlight = (inFlightMetaCountRef.current.get(date) ?? 0) > 0;
+            if ((rev !== startedRev || inFlight) && previous[date]) {
+              next[date] = previous[date];
+            }
+            continue;
+          }
+          if (isEntryStaleOrGuarded(date, incomingEntry) && previous[date]) {
             next[date] = previous[date];
           }
         }
@@ -334,10 +384,22 @@ export const useJournalLibrary = () => {
       });
 
       const nextConfirmed: Record<string, JournalMetaEntry> = { ...incomingMeta };
-      for (const [date, rev] of metaRevisionByDateRef.current.entries()) {
-        const startedRev = startedRevisions.get(date) ?? 0;
-        const inFlight = (inFlightMetaCountRef.current.get(date) ?? 0) > 0;
-        if ((rev !== startedRev || inFlight) && lastConfirmedMetaByDateRef.current[date]) {
+      const confirmedDates = new Set([
+        ...Object.keys(incomingMeta),
+        ...Array.from(metaRevisionByDateRef.current.keys()),
+      ]);
+      for (const date of confirmedDates) {
+        const incomingEntry = incomingMeta[date];
+        if (!incomingEntry) {
+          const rev = metaRevisionByDateRef.current.get(date) ?? 0;
+          const startedRev = startedRevisions.get(date) ?? 0;
+          const inFlight = (inFlightMetaCountRef.current.get(date) ?? 0) > 0;
+          if ((rev !== startedRev || inFlight) && lastConfirmedMetaByDateRef.current[date]) {
+            nextConfirmed[date] = lastConfirmedMetaByDateRef.current[date];
+          }
+          continue;
+        }
+        if (isEntryStaleOrGuarded(date, incomingEntry) && lastConfirmedMetaByDateRef.current[date]) {
           nextConfirmed[date] = lastConfirmedMetaByDateRef.current[date];
         }
       }
@@ -356,14 +418,46 @@ export const useJournalLibrary = () => {
         }
         const normalizedDate = typeof entry.date === 'string' && entry.date.trim() ? entry.date.trim() : dateKey;
         nextMetaFromEvent[normalizedDate] = {
-          mood: entry.mood,
+          mood: normalizeJournalMoodValue(entry.mood),
           starred: entry.starred,
           updatedAt: entry.updatedAt,
         };
       }
 
+      const shouldRejectIncomingEntry = (
+        date: string,
+        incomingEntry: JournalMetaEntry,
+        fallbackEntry?: JournalMetaEntry,
+      ): boolean => {
+        if ((inFlightMetaCountRef.current.get(date) ?? 0) > 0) {
+          return true;
+        }
+        const localEditGen = confirmedLocalMetaGenByDateRef.current.get(date) ?? 0;
+        const confirmedMs = parseMetaTimestampMs(
+          lastConfirmedMetaByDateRef.current[date]?.updatedAt ?? fallbackEntry?.updatedAt,
+        );
+        const incomingMs = parseMetaTimestampMs(incomingEntry.updatedAt);
+
+        if (localEditGen > 0) {
+          if (incomingMs === null) {
+            return true;
+          }
+          if (confirmedMs !== null && incomingMs <= confirmedMs) {
+            return true;
+          }
+          return false;
+        }
+
+        return confirmedMs !== null && incomingMs !== null && incomingMs < confirmedMs;
+      };
+
       syncMetaByDate((previous) => {
         const next: Record<string, JournalMetaEntry> = { ...nextMetaFromEvent };
+        for (const [date, incomingEntry] of Object.entries(nextMetaFromEvent)) {
+          if (shouldRejectIncomingEntry(date, incomingEntry, previous[date]) && previous[date]) {
+            next[date] = previous[date];
+          }
+        }
         for (const [date, inFlightCount] of inFlightMetaCountRef.current.entries()) {
           if (inFlightCount > 0 && previous[date]) {
             next[date] = previous[date];
@@ -373,6 +467,12 @@ export const useJournalLibrary = () => {
       });
 
       const nextConfirmed: Record<string, JournalMetaEntry> = { ...nextMetaFromEvent };
+      for (const [date, incomingEntry] of Object.entries(nextMetaFromEvent)) {
+        const existingConfirmed = lastConfirmedMetaByDateRef.current[date];
+        if (shouldRejectIncomingEntry(date, incomingEntry, existingConfirmed) && existingConfirmed) {
+          nextConfirmed[date] = existingConfirmed;
+        }
+      }
       for (const [date, inFlightCount] of inFlightMetaCountRef.current.entries()) {
         if (inFlightCount > 0 && lastConfirmedMetaByDateRef.current[date]) {
           nextConfirmed[date] = lastConfirmedMetaByDateRef.current[date];
@@ -939,7 +1039,11 @@ export const useJournalLibrary = () => {
         const currentDate = getJournalDateFromPath(currentPath);
         const incomingEntry = incomingJournals?.[currentDate];
         if (incomingEntry && typeof incomingEntry.lifeLog === 'string') {
+          const incomingMs = parseMetaTimestampMs(incomingEntry.updatedAt);
+          const confirmedMs = parseMetaTimestampMs(lastConfirmedMetaByDateRef.current[currentDate]?.updatedAt);
+          const isStaleLifeLog = confirmedMs !== null && incomingMs !== null && incomingMs < confirmedMs;
           if (
+            !isStaleLifeLog &&
             activeFileRef.current &&
             isSamePath(activeFileRef.current, currentPath) &&
             draftContentRef.current === persistedContentRef.current &&
@@ -1073,13 +1177,18 @@ export const useJournalLibrary = () => {
         metaFieldRevisionRef.current.set(`${date}:starred`, starredRev);
       }
 
+      const normalizedPatch: { mood?: string; starred?: boolean } = {
+        ...('mood' in patch ? { mood: normalizeJournalMoodValue(patch.mood) } : {}),
+        ...('starred' in patch ? { starred: patch.starred } : {}),
+      };
+
       const previousFallback = lastConfirmedMetaByDateRef.current[date] ?? metaByDateRef.current[date];
 
       syncMetaByDate((previous) => ({
         ...previous,
         [date]: {
           ...previous[date],
-          ...patch,
+          ...normalizedPatch,
         },
       }));
 
@@ -1106,11 +1215,15 @@ export const useJournalLibrary = () => {
           }
 
           invalidateRawDbSnapshot();
+          confirmedLocalMetaGenByDateRef.current.set(
+            date,
+            (confirmedLocalMetaGenByDateRef.current.get(date) ?? 0) + 1,
+          );
           const nextUpdatedAt = result.updatedAt ?? result.journal?.updatedAt;
           const baseConfirmed = lastConfirmedMetaByDateRef.current[date] ?? previousFallback;
           const nextConfirmedEntry: JournalMetaEntry = {
             ...baseConfirmed,
-            ...patch,
+            ...normalizedPatch,
             ...(nextUpdatedAt ? { updatedAt: nextUpdatedAt } : {}),
           };
           lastConfirmedMetaByDateRef.current = {
@@ -1121,10 +1234,10 @@ export const useJournalLibrary = () => {
           syncMetaByDate((previous) => {
             const nextEntry: JournalMetaEntry = { ...previous[date] };
             if (moodRev !== null && metaFieldRevisionRef.current.get(`${date}:mood`) === moodRev) {
-              nextEntry.mood = patch.mood;
+              nextEntry.mood = normalizedPatch.mood;
             }
             if (starredRev !== null && metaFieldRevisionRef.current.get(`${date}:starred`) === starredRev) {
-              nextEntry.starred = patch.starred;
+              nextEntry.starred = normalizedPatch.starred;
             }
             if (metaRevisionByDateRef.current.get(date) === nextRev && nextUpdatedAt) {
               nextEntry.updatedAt = nextUpdatedAt;
@@ -1221,9 +1334,30 @@ export const useJournalLibrary = () => {
 
   useEffect(() => {
     return () => {
+      const hasPendingWork =
+        pendingSaveRef.current.size > 0
+        || currentWritePromiseRef.current !== null
+        || saveTimerRef.current !== null
+        || metaQueueByDateRef.current.size > 0;
       clearSaveTimer();
-      clearRendererDirty('journal-library-editor');
-      void flushPendingSave('unmount');
+      const pendingMetaFlushes = Array.from(metaQueueByDateRef.current.values());
+      const flushPromise = flushPendingSave('unmount').then(async (flushed) => {
+        if (pendingMetaFlushes.length > 0) {
+          await Promise.allSettled(pendingMetaFlushes);
+        }
+        return flushed;
+      });
+      if (hasPendingWork) {
+        trackInflightRendererFlush('journal-library-editor', flushPromise);
+      }
+      void flushPromise.then(
+        (flushed) => {
+          if (flushed && pendingSaveRef.current.size === 0) {
+            clearRendererDirty('journal-library-editor');
+          }
+        },
+        () => undefined,
+      );
     };
   }, [clearSaveTimer, flushPendingSave]);
 

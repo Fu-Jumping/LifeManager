@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import { App as AntdApp } from 'antd';
 import '@testing-library/jest-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -147,8 +147,83 @@ describe('DailySummary section visibility', () => {
 
     expect(screen.queryByTestId('home-journal-card')).not.toBeInTheDocument();
     expect(screen.queryByText('明日计划')).not.toBeInTheDocument();
+    expect(within(screen.getByTestId('home-summary-metrics')).queryByText('添加计划')).not.toBeInTheDocument();
     expect(screen.queryByTestId('daily-summary-journal-header')).not.toBeInTheDocument();
     expect(screen.queryByTestId('daily-summary-tomorrow-header')).not.toBeInTheDocument();
+  });
+
+  it('T05-02: renders project progress section on Home when projectProgress is enabled and hides it when disabled', async () => {
+    const baseDb = await (getDB as any)();
+    const projectTask = {
+      id: 'proj-home-1',
+      title: '英语六级备考',
+      status: 'todo',
+      isDailyPlan: false,
+      dateMode: 'progress',
+      startDate: '2026-04-01',
+      endDate: '2026-04-30',
+      timeSpent: 0,
+      createdAt: '2026-04-01T08:00:00.000Z',
+      updatedAt: '2026-04-13T08:00:00.000Z',
+      progressConfig: {
+        type: 'count',
+        total: 20,
+        currentCount: 8,
+        unit: '套',
+      },
+      projectMeta: {
+        kind: 'stage',
+        status: 'in_progress',
+      },
+    };
+
+    (getDB as any).mockResolvedValueOnce({
+      ...baseDb,
+      tasks: [projectTask],
+      settings: {
+        ...baseDb.settings,
+        dailySummary: {
+          sections: {
+            ...baseDb.settings.dailySummary.sections,
+            projectProgress: true,
+          },
+        },
+      },
+    });
+
+    const first = render(
+      <AntdApp>
+        <DailySummary />
+      </AntdApp>,
+    );
+
+    const projectCard = await screen.findByTestId('home-project-progress-card');
+    expect(projectCard).toHaveTextContent('英语六级备考');
+    expect(projectCard).toHaveTextContent('8/20套');
+    first.unmount();
+
+    (getDB as any).mockResolvedValueOnce({
+      ...baseDb,
+      tasks: [projectTask],
+      settings: {
+        ...baseDb.settings,
+        dailySummary: {
+          sections: {
+            ...baseDb.settings.dailySummary.sections,
+            projectProgress: false,
+          },
+        },
+      },
+    });
+
+    render(
+      <AntdApp>
+        <DailySummary />
+      </AntdApp>,
+    );
+
+    await screen.findByTestId('home-goals-card');
+    expect(screen.queryByTestId('home-project-progress-card')).not.toBeInTheDocument();
   });
 
   it('hides sleep and diet cards when their display options are disabled', async () => {

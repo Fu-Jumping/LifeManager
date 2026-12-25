@@ -2,7 +2,9 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { InspectorPanel } from './InspectorPanel';
+import { ReflectionLetterSummaryCard } from './chatCards';
 import { aiAssistantRenderCounters } from './useAIChatController';
+import type { ReflectionLetter } from '../../types';
 import type { AgentPendingRunSummary } from '../../types/aiAgent';
 import type { AgentMemoryCenterSnapshot } from '../../types/aiMemory';
 
@@ -194,7 +196,7 @@ describe('InspectorPanel Agent 待审批操作与工作台双向同步', () => {
     ],
   };
 
-  it('renders pendingAgentRuns in actions tab without showing empty hint when proposals are empty', () => {
+  it('renders pendingAgentRuns in actions tab without showing empty hint when proposals are empty', async () => {
     const onApproveAgentRun = vi.fn();
     const onRejectAgentRun = vi.fn();
 
@@ -218,6 +220,8 @@ describe('InspectorPanel Agent 待审批操作与工作台双向同步', () => {
       approvedToolCallIds: ['tc-insp-1'],
       modifiedArgsByToolCallId: {},
     });
+
+    await Promise.resolve();
 
     fireEvent.click(screen.getByRole('button', { name: '取消操作' }));
     expect(onRejectAgentRun).toHaveBeenCalledWith('run-insp-1');
@@ -440,5 +444,84 @@ describe('InspectorPanel 依据页签视图切换与画像记忆集成（Phase D
     expect(excerpt.style.overflowWrap).toBe('anywhere');
     expect(excerpt.style.minWidth).toBe('0px');
     expect(link.style.overflowWrap).toBe('anywhere');
+  });
+});
+
+describe('T14-11 Reflection letter suggestedAction.status in summary card and InspectorPanel', () => {
+  const buildLetter = (
+    status: ReflectionLetter['suggestedAction']['status'],
+    rewrittenTitle?: string,
+  ): ReflectionLetter => ({
+    id: `letter-${status}`,
+    weekStart: '2026-12-14',
+    weekEnd: '2026-12-20',
+    generatedAt: '2026-12-20T10:00:00.000Z',
+    observations: [
+      {
+        dimension: 'task',
+        text: '本周推进稳定。',
+        dataStatus: 'sufficient',
+        evidence: ['完成 4 项任务'],
+      },
+    ],
+    suggestedAction: {
+      title: '每天 23:00 放下手机',
+      note: '保持固定睡前节奏',
+      status,
+      ...(rewrittenTitle ? { rewrittenTitle } : {}),
+    },
+    encouragement: '下周继续加油。',
+    privacyLevel: 'S1-local',
+    derivedFrom: ['tasks'],
+    createdAt: '2026-12-20T10:00:00.000Z',
+    updatedAt: '2026-12-20T10:00:00.000Z',
+    deletedAt: null,
+  });
+
+  it('displays status badge and action title across all statuses in ReflectionLetterSummaryCard and InspectorPanel', () => {
+    const cases: Array<{
+      status: ReflectionLetter['suggestedAction']['status'];
+      expectedLabel: string;
+      rewrittenTitle?: string;
+      expectedTitle: string;
+    }> = [
+      { status: 'suggested', expectedLabel: '待确认', expectedTitle: '每天 23:00 放下手机' },
+      { status: 'confirmed', expectedLabel: '已写入任务', expectedTitle: '每天 23:00 放下手机' },
+      {
+        status: 'rewritten',
+        expectedLabel: '已改写写入',
+        rewrittenTitle: '23:15 准时准备休息',
+        expectedTitle: '23:15 准时准备休息',
+      },
+      { status: 'rejected', expectedLabel: '本周先不做', expectedTitle: '每天 23:00 放下手机' },
+    ];
+
+    for (const item of cases) {
+      const letter = buildLetter(item.status, item.rewrittenTitle);
+      const { unmount } = render(
+        <>
+          <ReflectionLetterSummaryCard letter={letter} onInspect={vi.fn()} />
+          <InspectorPanel
+            open
+            selection={{ tab: 'evidence', citationId: letter.id }}
+            reflectionLetters={[letter]}
+          />
+        </>,
+      );
+
+      expect(screen.getByTestId(`ai-chat-reflection-status-${letter.id}`)).toHaveTextContent(
+        item.expectedLabel,
+      );
+      expect(screen.getByTestId(`ai-chat-reflection-action-${letter.id}`)).toHaveTextContent(
+        item.expectedTitle,
+      );
+      expect(screen.getByTestId(`ai-inspector-reflection-action-status-${letter.id}`)).toHaveTextContent(
+        item.expectedLabel,
+      );
+      expect(screen.getByTestId(`ai-inspector-reflection-action-${letter.id}`)).toHaveTextContent(
+        item.expectedTitle,
+      );
+      unmount();
+    }
   });
 });

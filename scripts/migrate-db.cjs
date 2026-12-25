@@ -98,8 +98,39 @@ const DB_COLLECTIONS = [
   'settings',
 ];
 
-/** 库内应有的物理表名全集（meta + settings_kv + journals + 24 张实体表）。 */
-const EXPECTED_TABLES = new Set([...ARRAY_COLLECTIONS, 'journals', 'settings_kv', 'meta']);
+/** v1 基础物理表名集合（meta + settings_kv + journals + 24 张实体表，共 27 张）。 */
+const V1_EXPECTED_TABLES = new Set([...ARRAY_COLLECTIONS, 'journals', 'settings_kv', 'meta']);
+
+/** v2 新增常规表与 FTS5 虚拟表（与 electron/storage/schema.ts 保持同步）。 */
+const V2_ENTITY_TABLES = [
+  'user_profile_fields',
+  'profile_revision_proposals',
+  'memory_items',
+  'memory_provenance',
+  'memory_audit_log',
+  'agent_pending_runs',
+];
+
+const V2_FTS_TABLES = [
+  'memory_items_fts',
+  'fts_records',
+  'fts_notes',
+];
+
+const V2_FTS_SHADOW_PREFIXES = [
+  'memory_items_fts_',
+  'fts_records_',
+  'fts_notes_',
+];
+
+const V2_OPTIONAL_TABLES = new Set(['agent_committed_idempotency']);
+
+/** 库内应有的逻辑物理表名全集（v1 27 张 + v2 9 张 = 36 张）。 */
+const EXPECTED_TABLES = new Set([
+  ...V1_EXPECTED_TABLES,
+  ...V2_ENTITY_TABLES,
+  ...V2_FTS_TABLES,
+]);
 
 const SQLITE_FILE = 'lifemanager.db';
 const JSON_FILE = 'db.json';
@@ -332,8 +363,27 @@ const inspectSqliteFile = (filePath) => {
       const actualTables = new Set(
         db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((r) => r.name),
       );
-      const missing = [...EXPECTED_TABLES].filter((t) => !actualTables.has(t));
-      const extra = [...actualTables].filter((t) => !EXPECTED_TABLES.has(t) && !t.startsWith('sqlite_'));
+      let schemaVer = null;
+      if (versionRow) {
+        try {
+          schemaVer = JSON.parse(versionRow.value);
+        } catch {
+          schemaVer = null;
+        }
+      }
+      const expectedSet = schemaVer === 1 ? V1_EXPECTED_TABLES : EXPECTED_TABLES;
+      const isAllowedV2ShadowOrOptional = (name) =>
+        schemaVer !== 1
+        && (V2_FTS_SHADOW_PREFIXES.some((prefix) => name.startsWith(prefix))
+          || V2_OPTIONAL_TABLES.has(name));
+
+      const missing = [...expectedSet].filter((t) => !actualTables.has(t));
+      const extra = [...actualTables].filter(
+        (t) =>
+          !expectedSet.has(t)
+          && !t.startsWith('sqlite_')
+          && !isAllowedV2ShadowOrOptional(t),
+      );
       if (missing.length > 0) {
         console.log(`      [警告] 缺少预期表: ${missing.join(', ')}`);
         hadError = 1;
@@ -342,7 +392,7 @@ const inspectSqliteFile = (filePath) => {
         console.log(`      [警告] 存在预期清单之外的表（若非有意为之需排查）: ${extra.join(', ')}`);
       }
       if (missing.length === 0 && extra.length === 0) {
-        console.log('      表清单核对: 27 张预期表全部齐备，无多余表。');
+        console.log(`      表清单核对: ${expectedSet.size} 张预期表全部齐备，无多余表。`);
       }
     } catch (error) {
       console.log(`      [错误] 表清单核对失败：${(error && error.message) || error}`);
@@ -452,21 +502,50 @@ const runStatus = () => {
 // --dump-json：从 lifemanager.db 只读导出备份格式 JSON
 // ---------------------------------------------------------------------------
 
-/** 组装 26 集合 DBData，装载口径与 electron/storage/sqliteStore.ts 的 loadSnapshot 完全一致。 */
+/** 组装 26 集合 DBData，装载口径与 electron/storage/sqliteStore.ts 的 loadSnapshot 一致，并具备单行损坏容错。 */
 const loadSnapshotReadonly = (db) => {
   const snapshot = {};
   for (const collection of ARRAY_COLLECTIONS) {
     const rows = db.prepare(`SELECT seq, payload FROM "${collection}" ORDER BY seq`).all();
-    snapshot[collection] = rows.map((row) => JSON.parse(row.payload));
+    const decoded = [];
+    for (const row of rows) {
+      try {
+        decoded.push(JSON.parse(row.payload));
+      } catch (error) {
+        console.warn(
+          `[警告] 跳过损坏行 ${collection} (seq=${row.seq ?? 'unknown'}): ${(error && error.message) || error}`,
+        );
+      }
+    }
+    snapshot[collection] = decoded;
   }
   snapshot.journals = {};
   for (const row of db.prepare('SELECT date, payload FROM "journals" ORDER BY date').all()) {
-    snapshot.journals[row.date] = JSON.parse(row.payload);
+    try {
+      const parsed = JSON.parse(row.payload);
+      if (isPlainObject(parsed)) {
+        snapshot.journals[row.date] = parsed;
+      } else {
+        console.warn(`[警告] 跳过非对象日记行 journals (date=${row.date})`);
+      }
+    } catch (error) {
+      console.warn(
+        `[警告] 跳过损坏日记行 journals (date=${row.date}): ${(error && error.message) || error}`,
+      );
+    }
   }
   const settingRows = db.prepare('SELECT key, value FROM "settings_kv" ORDER BY key').all();
   if (settingRows.length > 0) {
     snapshot.settings = {};
-    for (const row of settingRows) snapshot.settings[row.key] = JSON.parse(row.value);
+    for (const row of settingRows) {
+      try {
+        snapshot.settings[row.key] = JSON.parse(row.value);
+      } catch (error) {
+        console.warn(
+          `[警告] 跳过损坏设置键 settings_kv (key=${row.key}): ${(error && error.message) || error}`,
+        );
+      }
+    }
   }
   // settings 为空表时不写 settings 键：JSON.stringify 会省略 undefined，与「清空数据（不保留设置）」语义一致。
   return snapshot;

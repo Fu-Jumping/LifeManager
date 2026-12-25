@@ -520,4 +520,64 @@ describe('SleepHealthSection refresh behavior', () => {
     expect(topPct).toBeLessThanOrEqual(97);
     expect(topPct + sizePct).toBeLessThanOrEqual(100);
   });
+
+  it('T11-10: does not clobber continuous memo typing when debounced save echo or same-record DB update arrives', async () => {
+    try {
+      const initial = createSleepRecord({ id: 'sleep-memo-race', memo: '初始' });
+      getDBMock.mockResolvedValue({ sleepRecords: [initial] });
+
+      renderSection();
+      const noteInput = await screen.findByTestId('sleep-note-input') as HTMLInputElement;
+      expect(noteInput).toHaveValue('初始');
+
+      vi.useFakeTimers();
+
+      // 1. 输入第一段后等待 600ms 触发防抖保存
+      fireEvent.change(noteInput, { target: { value: '第一段' } });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(650);
+      });
+      expect(saveSleepRecordMock).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'sleep-memo-race', memo: '第一段' }),
+        expect.any(String),
+        { rejectIfDeleted: true },
+      );
+
+      // 2. 用户紧接着继续续打，同时收到上一轮保存回显 / 并发同步事件
+      fireEvent.change(noteInput, { target: { value: '第一段续打文字' } });
+      act(() => {
+        window.dispatchEvent(new CustomEvent(DB_UPDATED_EVENT, {
+          detail: {
+            key: 'sleepRecords',
+            value: [createSleepRecord({ id: 'sleep-memo-race', memo: '第一段' })],
+          },
+        }));
+      });
+
+      // 续打文字不得被回刷抹掉，再等 600ms 后完整保存第二段
+      expect(noteInput).toHaveValue('第一段续打文字');
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(650);
+      });
+      expect(saveSleepRecordMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({ id: 'sleep-memo-race', memo: '第一段续打文字' }),
+        expect.any(String),
+        { rejectIfDeleted: true },
+      );
+
+      // 3. 当用户停笔且未处于待提交草稿态时，外部修改同一条记录仍可正常同步
+      fireEvent.blur(noteInput);
+      act(() => {
+        window.dispatchEvent(new CustomEvent(DB_UPDATED_EVENT, {
+          detail: {
+            key: 'sleepRecords',
+            value: [createSleepRecord({ id: 'sleep-memo-race', memo: '外部更新内容' })],
+          },
+        }));
+      });
+      expect(noteInput).toHaveValue('外部更新内容');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

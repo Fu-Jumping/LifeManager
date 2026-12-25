@@ -121,4 +121,84 @@ describe('UpdateNotification', () => {
     });
     expect(screen.getByTestId('update-notification-pill')).toHaveTextContent('新版本 v2.5.0 已就绪');
   });
+
+  it('updates the ready notification action loading state live with fixed key, clears stale downloaded state on error, and hides during fullscreen focus', async () => {
+    let availableCb: ((info: { version?: string }) => void) | undefined;
+    let downloadedCb: ((info: { version?: string }) => void) | undefined;
+    let errorCb: ((err: string) => void) | undefined;
+    let resolveRestart: ((res: { ok?: boolean }) => void) | undefined;
+
+    const quitAndInstall = vi.fn(
+      () => new Promise<{ ok?: boolean }>((resolve) => {
+        resolveRestart = resolve;
+      }),
+    );
+
+    (window as { electronAPI?: unknown }).electronAPI = {
+      onUpdateAvailable: vi.fn((cb) => {
+        availableCb = cb;
+        return () => undefined;
+      }),
+      onDownloadProgress: vi.fn(() => () => undefined),
+      onUpdateDownloaded: vi.fn((cb) => {
+        downloadedCb = cb;
+        return () => undefined;
+      }),
+      onUpdateError: vi.fn((cb) => {
+        errorCb = cb;
+        return () => undefined;
+      }),
+      quitAndInstall,
+    };
+
+    const { rerender } = render(
+      <AntdApp>
+        <UpdateNotification isFocusFullscreen={false} />
+      </AntdApp>,
+    );
+
+    act(() => {
+      availableCb?.({ version: '2.6.0' });
+      downloadedCb?.({ version: '2.6.0' });
+    });
+
+    const notificationRestartBtn = await screen.findByRole('button', { name: '立即重启更新' });
+    expect(notificationRestartBtn).not.toBeDisabled();
+
+    fireEvent.click(notificationRestartBtn);
+    expect(quitAndInstall).toHaveBeenCalledTimes(1);
+
+    // Fixed notification key re-renders action button in place with loading/disabled immediately
+    const liveBtn = screen.getByRole('button', { name: '立即重启更新' });
+    expect(liveBtn).toBeDisabled();
+    expect(liveBtn).toHaveAttribute('aria-busy', 'true');
+
+    await act(async () => {
+      resolveRestart?.({ ok: false });
+      await Promise.resolve();
+    });
+
+    expect(screen.getByRole('button', { name: '立即重启更新' })).not.toBeDisabled();
+
+    // Hide pill during fullscreen focus, restore when leaving fullscreen
+    rerender(
+      <AntdApp>
+        <UpdateNotification isFocusFullscreen={true} />
+      </AntdApp>,
+    );
+    expect(screen.queryByTestId('update-notification-pill')).not.toBeInTheDocument();
+
+    rerender(
+      <AntdApp>
+        <UpdateNotification isFocusFullscreen={false} />
+      </AntdApp>,
+    );
+    expect(screen.getByTestId('update-notification-pill')).toHaveTextContent('新版本 v2.6.0 已就绪');
+
+    // Clear stale downloaded flag when update:error arrives
+    act(() => {
+      errorCb?.('network failed');
+    });
+    expect(screen.queryByTestId('update-notification-pill')).not.toBeInTheDocument();
+  });
 });

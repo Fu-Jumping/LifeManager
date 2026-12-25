@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { App, DatePicker } from 'antd';
 import dayjs from 'dayjs';
 
@@ -111,6 +112,36 @@ type StatTipHandlers = {
   offTip: () => void;
 };
 
+const toSafeFinite = (value: unknown, fallback = 0): number =>
+  typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+
+const toSafeNonNegative = (value: unknown, fallback = 0): number => {
+  const finite = toSafeFinite(value, fallback);
+  return finite > 0 ? finite : 0;
+};
+
+const allocatePercentagesLargestRemainder = (values: number[]): number[] => {
+  const safeValues = values.map((value) => toSafeNonNegative(value));
+  const total = safeValues.reduce((sum, value) => sum + value, 0);
+  if (total <= 0) return safeValues.map(() => 0);
+
+  const exact = safeValues.map((value) => (value / total) * 100);
+  const floors = exact.map((pct) => Math.floor(pct));
+  let remainderCount = Math.max(0, 100 - floors.reduce((sum, pct) => sum + pct, 0));
+
+  const rankedIndices = exact
+    .map((pct, index) => ({ index, remainder: pct - floors[index], value: safeValues[index] }))
+    .filter((entry) => entry.value > 0)
+    .sort((a, b) => b.remainder - a.remainder || a.index - b.index);
+
+  for (let i = 0; i < rankedIndices.length && remainderCount > 0; i += 1) {
+    floors[rankedIndices[i].index] += 1;
+    remainderCount -= 1;
+  }
+
+  return floors;
+};
+
 const KpiUnit: React.FC<{ children: string }> = ({ children }) => <small>{children}</small>;
 
 type KpiCellSpec = {
@@ -183,15 +214,19 @@ const BarChartSection: React.FC<{
   wide?: boolean;
   tip: StatTipHandlers;
 }> = ({ title, vals, labels, note, unit = '', target = null, targetLabel, wide, tip }) => {
-  if (!vals.length || vals.every((value) => value <= 0)) {
+  const safeVals = vals.map((value) => toSafeNonNegative(value));
+  const safeTarget = target !== null && target !== undefined && Number.isFinite(target) && target > 0 ? target : null;
+
+  if (!safeVals.length || safeVals.every((value) => value <= 0)) {
     return <EmptyChartSection title={title} message="暂无数据，记录后将自动统计" note={note} wide={wide} />;
   }
 
-  const maxVal = Math.max(...vals, target ?? 0, 1);
+  const maxVal = Math.max(...safeVals, safeTarget ?? 0, 1);
   const yMax = maxVal * 1.1;
-  const targetRatio = target !== null ? Math.min(0.95, Math.max(0.08, target / yMax)) : null;
-  const highlightIdx = vals.reduce((best, value, idx, arr) => (value >= arr[best] ? idx : best), 0);
-  const rightMeta = target !== null && targetLabel
+  const targetRatio = safeTarget !== null ? Math.min(0.95, safeTarget / yMax) : null;
+  const targetLinePx = targetRatio !== null ? Math.round(targetRatio * 102) : null;
+  const highlightIdx = safeVals.reduce((best, value, idx, arr) => (value >= arr[best] ? idx : best), 0);
+  const rightMeta = safeTarget !== null && targetLabel
     ? (
       <span>
         <span className="stat-target-badge">{targetLabel}</span>
@@ -204,17 +239,27 @@ const BarChartSection: React.FC<{
     <ChartSection title={title} note={rightMeta} wide={wide}>
       <div className="stat-bars-wrap">
         <div
-          className={`stat-bars${vals.length > 8 ? ' stat-bars--dense' : ''}`}
-          style={{ ['--cols' as string]: String(vals.length) }}
+          className={`stat-bars${safeVals.length > 8 ? ' stat-bars--dense' : ''}`}
+          style={{ ['--cols' as string]: String(safeVals.length) }}
         >
-          {targetRatio !== null ? (
-            <div className="stat-target-line" style={{ insetBlockEnd: `calc(25px + ${Math.round(targetRatio * 102)}px)` }} />
+          {targetLinePx !== null ? (
+            <div className="stat-target-line" style={{ insetBlockEnd: `calc(25px + ${targetLinePx}px)` }} />
           ) : null}
-          {vals.map((value, index) => {
+          {safeVals.map((value, index) => {
             const label = labels[index] ?? '';
-            const barPx = value <= 0 ? 0 : Math.max(6, Math.round((value / yMax) * 102));
-            const tipBody = target !== null
-              ? `数值：${value}${unit}（${value >= target ? '已达目标' : `距目标差 ${(target - value).toFixed(unit === 'h' ? 1 : 0)}${unit}`}）`
+            let barPx = 0;
+            if (value > 0) {
+              const rawPx = Math.max(6, Math.round((value / yMax) * 102));
+              if (safeTarget !== null && targetLinePx !== null) {
+                barPx = value >= safeTarget
+                  ? Math.max(rawPx, targetLinePx)
+                  : (targetLinePx > 1 ? Math.min(rawPx, targetLinePx - 1) : 1);
+              } else {
+                barPx = rawPx;
+              }
+            }
+            const tipBody = safeTarget !== null
+              ? `数值：${value}${unit}（${value >= safeTarget ? '已达目标' : `距目标差 ${(safeTarget - value).toFixed(unit === 'h' ? 1 : 0)}${unit}`}）`
               : `数值：${value}${unit}`;
             return (
               <div
@@ -255,13 +300,15 @@ const RankChartSection: React.FC<{
     return <EmptyChartSection title={title} message="暂无数据，记录后将自动统计" note={note} />;
   }
 
-  const allPercent = rows.every((row) => (row.suffix ?? '%') === '%');
-  const maxVal = max ?? (allPercent ? 100 : Math.max(...rows.map((row) => row.value), 1));
+  const safeRows = rows.map((row) => ({ ...row, value: toSafeNonNegative(row.value) }));
+  const allPercent = safeRows.every((row) => (row.suffix ?? '%') === '%');
+  const safeMax = max !== undefined && Number.isFinite(max) && max > 0 ? max : undefined;
+  const maxVal = safeMax ?? (allPercent ? 100 : Math.max(...safeRows.map((row) => row.value), 1));
 
   return (
     <ChartSection title={title} note={note}>
       <div className="stat-rank-list">
-        {rows.map((row, index) => {
+        {safeRows.map((row, index) => {
           const rawPct = row.value <= 0 ? 0 : Math.min(100, Math.round((row.value / maxVal) * 100));
           const barWidthPct = row.value <= 0 ? 0 : Math.max(4, rawPct);
           const suffix = row.suffix ?? '%';
@@ -297,21 +344,34 @@ const PieChartSection: React.FC<{
   const [activeIndex, setActiveIndex] = useState(0);
   const legendScrollbar = useTransientScrollbar();
   const rows = useMemo(() => {
-    const positiveData = data.filter((item) => item.value > 0);
+    const positiveByName = new Map<string, number>();
+    data.forEach((item) => {
+      if (!Number.isFinite(item.value) || item.value <= 0) return;
+      positiveByName.set(item.name, (positiveByName.get(item.name) ?? 0) + item.value);
+    });
+    const positiveData = Array.from(positiveByName.entries()).map(([name, value]) => ({ name, value }));
     const total = positiveData.reduce((sum, item) => sum + item.value, 0);
     if (total <= 0) return [];
-    // 图例最多 5 行：前 4 项单列，其余合并为「其他」。
-    // 合并后环上每一段的弧长与标注百分比一致（原先末项弧长含全部尾巴、标注却只写自己），
-    // 图例也不会再多出一行被卡片底边裁掉。
+    // 图例最多 5 行：前 4 项单列，其余合并；若前 4 项已含「其他」，合并项改称「其余项」避免重名。
     const head = positiveData.length > PIE_MAX_LEGEND_ROWS ? positiveData.slice(0, PIE_MAX_LEGEND_ROWS - 1) : positiveData;
     const tail = positiveData.length > PIE_MAX_LEGEND_ROWS ? positiveData.slice(PIE_MAX_LEGEND_ROWS - 1) : [];
     const merged: DistributionPoint[] = head.map((item) => ({ name: item.name, value: item.value }));
-    if (tail.length === 1) merged.push({ name: tail[0].name, value: tail[0].value });
-    else if (tail.length > 1) merged.push({ name: '其他', value: tail.reduce((sum, item) => sum + item.value, 0) });
-    return merged.map((item) => ({
+    if (tail.length === 1) {
+      merged.push({ name: tail[0].name, value: tail[0].value });
+    } else if (tail.length > 1) {
+      const headNames = new Set(head.map((item) => item.name));
+      const overflowLabel = !headNames.has('其他')
+        ? '其他'
+        : !headNames.has('其余项')
+          ? '其余项'
+          : '其他（合并）';
+      merged.push({ name: overflowLabel, value: tail.reduce((sum, item) => sum + item.value, 0) });
+    }
+    const pcts = allocatePercentagesLargestRemainder(merged.map((item) => item.value));
+    return merged.map((item, index) => ({
       name: item.name,
       exactPct: (item.value / total) * 100,
-      pct: Math.max(1, Math.round((item.value / total) * 100)),
+      pct: pcts[index] ?? 0,
     }));
   }, [data]);
 
@@ -398,7 +458,7 @@ const QuadrantSection: React.FC<{ title: string; cells: Array<{ name: string; va
       <div className="stat-quadrant-grid">
         {cells.map((cell) => (
           <div className="stat-quadrant-cell" key={`${title}-${cell.name}`}>
-            <strong>{cell.value}</strong>
+            <strong>{toSafeNonNegative(cell.value)}</strong>
             <span>{cell.name}</span>
           </div>
         ))}
@@ -491,7 +551,7 @@ const ProgressListSection: React.FC<{
           <div className="stat-progress-row" key={row.id}>
             <div className="stat-progress-row__top"><strong>{row.name}</strong><span>{row.meta}</span></div>
             <div className="tm-progress-meter" style={{ width: '100%', height: 6, borderRadius: 4 }}>
-              <span style={{ width: `${Math.min(100, Math.max(0, row.percent))}%`, borderRadius: 4 }} />
+              <span style={{ width: `${Math.min(100, toSafeNonNegative(row.percent))}%`, borderRadius: 4 }} />
             </div>
           </div>
         ))}
@@ -507,17 +567,18 @@ const HourStripSection: React.FC<{
   wide?: boolean;
   tip: StatTipHandlers;
 }> = ({ title, slots, note, wide, tip }) => {
-  const activeSlots = slots.filter((slot) => slot.minutes > 0);
+  const safeSlots = slots.map((slot) => ({ ...slot, minutes: toSafeNonNegative(slot.minutes) }));
+  const activeSlots = safeSlots.filter((slot) => slot.minutes > 0);
   if (!activeSlots.length) {
     return <EmptyChartSection title={title} message="暂无专注记录，记录后将自动统计" note={note} wide={wide} />;
   }
 
-  const maxMinutes = Math.max(...slots.map((slot) => slot.minutes), 1);
+  const maxMinutes = Math.max(...safeSlots.map((slot) => slot.minutes), 1);
 
   return (
     <ChartSection title={title} note={note} wide={wide}>
       <div className="stat-hour-strip">
-        {slots.map((slot) => (
+        {safeSlots.map((slot) => (
           <div
             className="stat-hour-cell"
             key={`${title}-${slot.label}`}
@@ -547,7 +608,9 @@ const StackSection: React.FC<{
   wide?: boolean;
   tip: StatTipHandlers;
 }> = ({ title, rows, note, wide, tip }) => {
-  const activeRows = rows.filter((row) => row.value > 0);
+  const activeRows = rows
+    .map((row) => ({ ...row, value: toSafeNonNegative(row.value) }))
+    .filter((row) => row.value > 0);
   if (!activeRows.length) {
     return <EmptyChartSection title={title} message="暂无数据，记录后将自动统计" note={note} wide={wide} />;
   }
@@ -804,16 +867,18 @@ const buildDimensionCharts = (
   switch (categoryKey) {
     case 'focus': {
       const hourRows = model.focusHourDistribution
-        .filter((slot) => slot.minutes > 0)
+        .filter((slot) => Number.isFinite(slot.minutes) && slot.minutes > 0)
         .sort((a, b) => b.minutes - a.minutes)
-        .map((slot) => ({ name: slot.label, value: slot.minutes, suffix: ' 分' }));
+        .map((slot) => ({ name: slot.label, value: toSafeNonNegative(slot.minutes), suffix: ' 分' }));
+      const peakFocusBucket = Math.max(0, ...model.focusBucketSeries.map((v) => toSafeNonNegative(v)));
+      const peakFocusHour = Math.max(0, ...model.focusHourDistribution.map((slot) => toSafeNonNegative(slot.minutes)));
       return [
         <BarChartSection
           key="focus-trend"
           title={`${RANGE_SHORT_NAMES[model.rangeType].short}专注时长（分钟）`}
           vals={model.focusBucketSeries}
           labels={bucketLabels}
-          note={`峰值 ${Math.max(0, ...model.focusBucketSeries)} 分`}
+          note={`峰值 ${peakFocusBucket} 分`}
           unit="分"
           wide={isWideTrend}
           tip={tip}
@@ -822,7 +887,7 @@ const buildDimensionCharts = (
         <RankChartSection
           key="task-rank"
           title="专注任务排行"
-          rows={model.focusTaskRanking.map((row) => ({ name: row.name, value: row.minutes, suffix: ' 分' }))}
+          rows={model.focusTaskRanking.map((row) => ({ name: row.name, value: toSafeNonNegative(row.minutes), suffix: ' 分' }))}
           note="按累计分钟"
           tip={tip}
         />,
@@ -830,36 +895,44 @@ const buildDimensionCharts = (
           key="hour-strip"
           title="24 小时专注分布（分钟）"
           slots={model.focusHourDistribution}
-          note={`峰值 ${Math.max(0, ...model.focusHourDistribution.map((slot) => slot.minutes))} 分`}
+          note={`峰值 ${peakFocusHour} 分`}
           wide={isWideTrend}
           tip={tip}
         />,
       ];
     }
     case 'tasks': {
+      const taskCompleted = toSafeNonNegative(model.taskSummary.completed);
+      const taskSkipped = toSafeNonNegative(model.taskSummary.skipped);
+      const taskActiveTotal = toSafeNonNegative(
+        model.taskSummary.activeTotal ?? Math.max(0, toSafeNonNegative(model.taskSummary.total) - taskSkipped),
+      );
+      const taskActiveNote = taskSkipped > 0
+        ? `共 ${taskActiveTotal} 项（已排除 ${taskSkipped} 次跳过）`
+        : `共 ${taskActiveTotal} 项`;
       const taskTrend = (
         <BarChartSection
           key="task-trend"
           title={`${RANGE_SHORT_NAMES[model.rangeType].short}任务完成数`}
           vals={model.taskBucketCompleted}
           labels={dayBucketLabels}
-          note={`共 ${model.taskSummary.completed} 项`}
+          note={`共 ${taskCompleted} 项`}
           unit="项"
           wide={isWideTrend}
           tip={tip}
         />
       );
-      const quadrant = <QuadrantSection key="quadrant" title="四象限分布" cells={model.taskQuadrants} totalNote={`共 ${model.taskSummary.total} 项`} />;
+      const quadrant = <QuadrantSection key="quadrant" title="四象限分布" cells={model.taskQuadrants} totalNote={taskActiveNote} />;
       const overdue = (
         <MiniListSection
           key="overdue"
           title="逾期与临期任务"
           rows={model.taskOverdueItems.map((item) => ({ name: item.title, meta: item.meta }))}
-          note={`${model.taskOverdueCount} 项逾期`}
+          note={`${toSafeNonNegative(model.taskOverdueCount)} 项逾期`}
           wide={isWideTrend}
         />
       );
-      const taskTypePie = <PieChartSection key="task-type" title="任务类型占比" data={model.taskTypePie} totalNote={`共 ${model.taskSummary.total} 项`} tip={tip} />;
+      const taskTypePie = <PieChartSection key="task-type" title="任务类型占比" data={model.taskTypePie} totalNote={taskActiveNote} tip={tip} />;
       return isWideTrend
         ? [taskTrend, quadrant, taskTypePie, overdue]
         : [taskTrend, quadrant, overdue, taskTypePie];
@@ -910,7 +983,7 @@ const buildDimensionCharts = (
         <RankChartSection
           key="habit-rank"
           title="习惯完成率"
-          rows={model.habitRanking.map((row) => ({ name: row.name, value: row.percent }))}
+          rows={model.habitRanking.map((row) => ({ name: row.name, value: toSafeNonNegative(row.percent) }))}
           note={RANGE_SHORT_NAMES[model.rangeType].short}
           tip={tip}
         />
@@ -930,11 +1003,11 @@ const buildDimensionCharts = (
           key="habit-streak"
           title="连续记录"
           rows={model.habitStats.perHabit
-            .filter((row) => row.longestStreak > 0)
+            .filter((row) => Number.isFinite(row.longestStreak) && row.longestStreak > 0)
             .sort((a, b) => b.longestStreak - a.longestStreak)
             .slice(0, 5)
-            .map((row) => ({ id: row.habitId, name: row.title, meta: `连续 ${row.longestStreak} 天` }))}
-          note={`最长 ${model.habitStats.longestStreak} 天`}
+            .map((row) => ({ id: row.habitId, name: row.title, meta: `连续 ${toSafeNonNegative(row.longestStreak)} 天` }))}
+          note={`最长 ${toSafeNonNegative(model.habitStats.longestStreak)} 天`}
         />
       );
       const habitTrend = (
@@ -943,7 +1016,7 @@ const buildDimensionCharts = (
           title={`${RANGE_SHORT_NAMES[model.rangeType].short}习惯完成率（%）`}
           vals={model.habitBucketSeries}
           labels={dayBucketLabels}
-          note={`${RANGE_SHORT_NAMES[model.rangeType].short} ${model.habitStats.checkinCount} 次打卡`}
+          note={`${RANGE_SHORT_NAMES[model.rangeType].short} ${toSafeNonNegative(model.habitStats.checkinCount)} 次打卡`}
           unit="%"
           wide={isWideTrend}
           tip={tip}
@@ -954,21 +1027,30 @@ const buildDimensionCharts = (
         : [habitRank, habitMatrix, habitStreak, habitTrend];
     }
     case 'sleep': {
-      const bedTotal = model.sleepBedDistribution.reduce((sum, row) => sum + row.value, 0);
+      const bedTotal = model.sleepBedDistribution.reduce((sum, row) => sum + toSafeNonNegative(row.value), 0);
+      const bedPcts = bedTotal > 0
+        ? allocatePercentagesLargestRemainder(model.sleepBedDistribution.map((row) => row.value))
+        : [];
       const bedRows = bedTotal > 0
-        ? model.sleepBedDistribution.map((row) => ({ name: row.label, value: Math.round((row.value / bedTotal) * 100) }))
+        ? model.sleepBedDistribution.map((row, idx) => ({ name: row.label, value: bedPcts[idx] ?? 0 }))
         : [];
-      const qualityTotal = model.sleepQualityDistribution.reduce((sum, row) => sum + row.value, 0);
+      const positiveQuality = model.sleepQualityDistribution.filter((row) => Number.isFinite(row.value) && row.value > 0);
+      const qualityTotal = positiveQuality.reduce((sum, row) => sum + row.value, 0);
+      const qualityPcts = qualityTotal > 0
+        ? allocatePercentagesLargestRemainder(positiveQuality.map((row) => row.value))
+        : [];
       const qualityRows = qualityTotal > 0
-        ? model.sleepQualityDistribution.map((row) => ({ name: row.name, value: Math.max(1, Math.round((row.value / qualityTotal) * 100)) }))
+        ? positiveQuality.map((row, idx) => ({ name: row.name, value: qualityPcts[idx] ?? 0 }))
         : [];
+      const rawSleepQuality = model.sleepMetrics.find((metric) => metric.id === 'sleep-quality')?.value;
+      const safeSleepQuality = rawSleepQuality && Number.isFinite(Number(rawSleepQuality)) ? rawSleepQuality : '0.0';
       return [
         <BarChartSection
           key="sleep-trend"
           title={`${RANGE_SHORT_NAMES[model.rangeType].short}睡眠时长（小时）`}
           vals={model.sleepBucketSeries}
           labels={dayBucketLabels}
-          note={`平均 ${(model.sleepAvgDurationMinutes / 60).toFixed(1)}h`}
+          note={`平均 ${(toSafeNonNegative(model.sleepAvgDurationMinutes) / 60).toFixed(1)}h`}
           unit="h"
           // 作息达标口径（净睡眠 ≥ 7h）作为真实目标线，对应原型的「目标 7.5h」虚线。
           target={7}
@@ -980,17 +1062,23 @@ const buildDimensionCharts = (
         <MiniListSection
           key="sleep-tags"
           title="睡前标签频次"
-          rows={model.sleepTagFrequency.map((row) => ({ name: row.name, meta: `记录 ${row.count} 晚` }))}
-          note={`共 ${model.sleepQualityDistribution.reduce((sum, row) => sum + row.value, 0)} 晚`}
+          rows={model.sleepTagFrequency.map((row) => ({ name: row.name, meta: `记录 ${toSafeNonNegative(row.count)} 晚` }))}
+          note={`共 ${qualityTotal} 晚`}
         />,
-        <StackSection key="sleep-quality" title="睡眠质量分布" rows={qualityRows} note={`平均 ${(model.sleepMetrics.find((metric) => metric.id === 'sleep-quality')?.value ?? '0')}`} wide={isWideTrend} tip={tip} />,
+        <StackSection key="sleep-quality" title="睡眠质量分布" rows={qualityRows} note={`平均 ${safeSleepQuality}`} wide={isWideTrend} tip={tip} />,
       ];
     }
     case 'diet': {
-      const mealTotal = model.mealCountDistribution.reduce((sum, row) => sum + row.count, 0);
-      const mealRows = mealTotal > 0
-        ? model.mealCountDistribution.map((row) => ({ name: row.name, value: Math.round((row.count / mealTotal) * 100) }))
+      const mealTotal = model.mealCountDistribution.reduce((sum, row) => sum + toSafeNonNegative(row.count), 0);
+      const mealPcts = mealTotal > 0
+        ? allocatePercentagesLargestRemainder(model.mealCountDistribution.map((row) => row.count))
         : [];
+      const mealRows = mealTotal > 0
+        ? model.mealCountDistribution.map((row, idx) => ({ name: row.name, value: mealPcts[idx] ?? 0 }))
+        : [];
+      const safeWaterGoal = toSafeNonNegative(model.waterGoal, 2000) || 2000;
+      const safeTotalWaterMl = toSafeNonNegative(model.waterGoalStats.totalMl);
+      const safeAvgWaterPerDay = toSafeNonNegative(model.avgWaterPerDay);
       return [
         <BarChartSection
           key="water-trend"
@@ -998,12 +1086,12 @@ const buildDimensionCharts = (
           vals={model.waterBucketSeries}
           labels={bucketLabels}
           note={model.rangeType === 'today'
-            ? `今日累计 ${model.waterGoalStats.totalMl} / ${model.waterGoal} mL`
-            : `平均 ${model.avgWaterPerDay} mL`}
+            ? `今日累计 ${safeTotalWaterMl} / ${safeWaterGoal} mL`
+            : `平均 ${safeAvgWaterPerDay} mL`}
           unit="mL"
           // 今日视图柱子为 2 小时分段水量，不叠加全天达标线；其余区间柱子为日均水量，叠加真实日饮水目标线。
-          target={model.rangeType === 'today' ? null : model.waterGoal}
-          targetLabel={model.rangeType === 'today' ? undefined : `达标线 ${model.waterGoal} mL`}
+          target={model.rangeType === 'today' ? null : safeWaterGoal}
+          targetLabel={model.rangeType === 'today' ? undefined : `达标线 ${safeWaterGoal} mL`}
           wide={isWideTrend}
           tip={tip}
         />,
@@ -1018,11 +1106,17 @@ const buildDimensionCharts = (
       ];
     }
     default: {
+      const safeWaterGoalDays = toSafeNonNegative(model.waterGoalStats.goalDays);
+      const safeWaterRecordedDays = toSafeNonNegative(model.waterGoalStats.recordedDays);
+      const safeFocusTotal = toSafeNonNegative(model.focusTotalMinutes);
+      const safeFocusPrev = toSafeNonNegative(model.focusPrevMinutes);
+      const focusDelta = safeFocusTotal - safeFocusPrev;
+      const peakFocusBucket = Math.max(0, ...model.focusBucketSeries.map((v) => toSafeNonNegative(v)));
       const goalRows = [
-        { name: '任务计划完成', value: model.taskCompletionRate },
-        { name: '睡眠时长达标', value: model.sleepGoalRate },
-        { name: '每日饮水达标', value: model.waterGoalStats.recordedDays
-          ? Math.round((model.waterGoalStats.goalDays / model.waterGoalStats.recordedDays) * 100)
+        { name: '任务计划完成', value: toSafeNonNegative(model.taskCompletionRate) },
+        { name: '睡眠时长达标', value: toSafeNonNegative(model.sleepGoalRate) },
+        { name: '每日饮水达标', value: safeWaterRecordedDays > 0
+          ? Math.min(100, Math.round((safeWaterGoalDays / safeWaterRecordedDays) * 100))
           : 0 },
       ];
       const trendChart = (
@@ -1031,7 +1125,7 @@ const buildDimensionCharts = (
           title={`专注投入分布趋势（${RANGE_SHORT_NAMES[model.rangeType].short}）`}
           vals={model.focusBucketSeries}
           labels={bucketLabels}
-          note={`峰值 ${Math.max(0, ...model.focusBucketSeries)} 分`}
+          note={`峰值 ${peakFocusBucket} 分`}
           unit="分"
           wide={isWideTrend}
           tip={tip}
@@ -1042,7 +1136,7 @@ const buildDimensionCharts = (
           key="heatmap"
           title="近 60 天项目推进热力分布"
           cells={model.heatmapCells}
-          note={`连续保持 ${model.heatRecentStreakDays} 天`}
+          note={`连续保持 ${toSafeNonNegative(model.heatRecentStreakDays)} 天`}
           window={heatWindow}
           onWindowChange={onHeatWindowChange}
           tip={tip}
@@ -1058,17 +1152,17 @@ const buildDimensionCharts = (
           tip={tip}
         />
       );
-      const pieChart = <PieChartSection key="all-pie" title="时间与精力去向占比" data={model.focusDistribution} totalNote={`总计 ${model.focusTotalMinutes} 分钟`} tip={tip} />;
+      const pieChart = <PieChartSection key="all-pie" title="时间与精力去向占比" data={model.focusDistribution} totalNote={`总计 ${safeFocusTotal} 分钟`} tip={tip} />;
       const goalChart = <RankChartSection key="all-goal" title="各维度目标达成" rows={goalRows} note={RANGE_SHORT_NAMES[model.rangeType].short} tip={tip} />;
       const miniChart = (
         <MiniListSection
           key="all-mini"
           title={`${RANGE_SHORT_NAMES[model.rangeType].short}极值与达成`}
           rows={[
-            { name: `专注较${RANGE_SHORT_NAMES[model.rangeType].prev}`, meta: `${model.focusTotalMinutes - model.focusPrevMinutes >= 0 ? '+' : ''}${model.focusTotalMinutes - model.focusPrevMinutes} 分` },
-            { name: '喝水达标', meta: `${model.waterGoalStats.goalDays} / ${model.waterGoalStats.recordedDays} 天` },
-            { name: '任务完成率', meta: `${model.taskCompletionRate}%` },
-            { name: '最长单次专注', meta: `${model.focusLongestSession} 分钟` },
+            { name: `专注较${RANGE_SHORT_NAMES[model.rangeType].prev}`, meta: `${focusDelta >= 0 ? '+' : ''}${focusDelta} 分` },
+            { name: '喝水达标', meta: `${safeWaterGoalDays} / ${safeWaterRecordedDays} 天` },
+            { name: '任务完成率', meta: `${toSafeNonNegative(model.taskCompletionRate)}%` },
+            { name: '最长单次专注', meta: `${toSafeNonNegative(model.focusLongestSession)} 分钟` },
           ]}
           note="客观汇总"
           wide={isWideTrend}
@@ -1091,75 +1185,109 @@ const buildKpiCells = (
   heatWindow: StatHeatWindow,
 ): KpiCellSpec[] => {
   const { short, prev } = RANGE_SHORT_NAMES[model.rangeType];
-  const focusDelta = model.focusTotalMinutes - model.focusPrevMinutes;
-  const overduePct = model.taskSummary.total > 0
-    ? Math.round((model.taskOverdueCount / model.taskSummary.total) * 100)
+  const focusTotalMinutes = toSafeNonNegative(model.focusTotalMinutes);
+  const focusPrevMinutes = toSafeNonNegative(model.focusPrevMinutes);
+  const focusSessionCount = toSafeNonNegative(model.focusSessionCount);
+  const focusLongestSession = toSafeNonNegative(model.focusLongestSession);
+  const focusPeakMinutes = toSafeNonNegative(model.focusPeakDay.minutes);
+  const focusDelta = focusTotalMinutes - focusPrevMinutes;
+  const taskTotal = toSafeNonNegative(model.taskSummary.total);
+  const taskCompleted = toSafeNonNegative(model.taskSummary.completed);
+  const taskSkipped = toSafeNonNegative(model.taskSummary.skipped);
+  const taskPending = toSafeNonNegative(
+    model.taskSummary.pending ?? Math.max(0, taskTotal - taskCompleted - taskSkipped),
+  );
+  const taskOverdueCount = toSafeNonNegative(model.taskOverdueCount);
+  const taskCompletionRate = toSafeNonNegative(model.taskCompletionRate);
+  const overduePct = taskTotal > 0
+    ? Math.round((taskOverdueCount / taskTotal) * 100)
     : 0;
-  const habitSlots = model.habitStats.dueCount;
-  const avgFocusDaily = model.elapsedDaysCount > 0 ? Math.round(model.focusTotalMinutes / model.elapsedDaysCount) : 0;
-  const nightAwakeningNote = model.sleepAvgNightAwakenings === null
+  const habitCheckinCount = toSafeNonNegative(model.habitStats.checkinCount);
+  const habitSlots = toSafeNonNegative(model.habitStats.dueCount);
+  const habitLongestStreak = toSafeNonNegative(model.habitStats.longestStreak);
+  const validHabitTrend = model.habitTrend.filter((point) => Number.isFinite(point.value));
+  const habitAvgRate = validHabitTrend.length > 0
+    ? Math.round(validHabitTrend.reduce((sum, point) => sum + toSafeNonNegative(point.value), 0) / validHabitTrend.length)
+    : 0;
+  const elapsedDaysCount = toSafeNonNegative(model.elapsedDaysCount);
+  const avgFocusDaily = elapsedDaysCount > 0 ? Math.round(focusTotalMinutes / elapsedDaysCount) : 0;
+  const sleepRecordedNights = toSafeNonNegative(model.sleepRecordedNights);
+  const sleepAvgDurationMinutes = toSafeNonNegative(model.sleepAvgDurationMinutes);
+  const sleepGoalRate = toSafeNonNegative(model.sleepGoalRate);
+  const safeNightAwakenings = model.sleepAvgNightAwakenings !== null && Number.isFinite(model.sleepAvgNightAwakenings)
+    ? toSafeNonNegative(model.sleepAvgNightAwakenings)
+    : null;
+  const nightAwakeningNote = safeNightAwakenings === null
     ? '暂无夜醒记录'
-    : `${model.sleepRecordedNights} 晚记录样本`;
+    : `${sleepRecordedNights} 晚记录样本`;
+  const rawSleepQuality = model.sleepMetrics.find((metric) => metric.id === 'sleep-quality')?.value;
+  const safeSleepQuality = rawSleepQuality && Number.isFinite(Number(rawSleepQuality)) ? rawSleepQuality : '0.0';
+  const waterGoalDays = toSafeNonNegative(model.waterGoalStats.goalDays);
+  const waterRecordedDays = toSafeNonNegative(model.waterGoalStats.recordedDays);
+  const avgWaterPerDay = toSafeNonNegative(model.avgWaterPerDay);
+  const diningOutRate = toSafeNonNegative(model.diningOutRate);
+  const dietRecordCount = toSafeNonNegative(model.dietRecordCount);
+  const dietCostTotal = toSafeNonNegative(model.dietCostTotal);
 
   switch (categoryKey) {
     case 'focus':
       return [
-        { label: '累计专注时长', value: <>{model.focusTotalMinutes}<KpiUnit>分</KpiUnit></>, note: `日均 ${avgFocusDaily} 分钟` },
-        { label: '完成番茄数', value: <>{model.focusSessionCount}<KpiUnit>个</KpiUnit></>, note: `较${prev} ${focusDelta >= 0 ? '+' : ''}${focusDelta} 分` },
-        { label: '最长单次专注', value: <>{model.focusLongestSession}<KpiUnit>分</KpiUnit></>, note: model.focusSessionCount ? `场均 ${Math.round(model.focusTotalMinutes / model.focusSessionCount)} 分钟` : '暂无记录' },
-        { label: '峰值日专注', value: <>{model.focusPeakDay.minutes}<KpiUnit>分</KpiUnit></>, note: model.focusPeakDay.label },
+        { label: '累计专注时长', value: <>{focusTotalMinutes}<KpiUnit>分</KpiUnit></>, note: `日均 ${avgFocusDaily} 分钟` },
+        { label: '完成番茄数', value: <>{focusSessionCount}<KpiUnit>个</KpiUnit></>, note: `较${prev} ${focusDelta >= 0 ? '+' : ''}${focusDelta} 分` },
+        { label: '最长单次专注', value: <>{focusLongestSession}<KpiUnit>分</KpiUnit></>, note: focusSessionCount ? `场均 ${Math.round(focusTotalMinutes / focusSessionCount)} 分钟` : '暂无记录' },
+        { label: '峰值日专注', value: <>{focusPeakMinutes}<KpiUnit>分</KpiUnit></>, note: model.focusPeakDay.label },
       ];
     case 'tasks':
       return [
-        { label: '任务完成率', value: `${model.taskCompletionRate}%`, note: `完成 ${model.taskSummary.completed} 项` },
-        { label: '已逾期', value: <>{model.taskOverdueCount}<KpiUnit>项</KpiUnit></>, note: overduePct > 0 ? `占总计 ${overduePct}%` : '0 项逾期' },
-        { label: '区间任务', value: <>{model.taskSummary.total}<KpiUnit>项</KpiUnit></>, note: `跳过 ${model.taskSummary.skipped} 次` },
-        { label: '待办任务', value: <>{Math.max(0, model.taskSummary.total - model.taskSummary.completed)}<KpiUnit>项</KpiUnit></>, note: `${short}待收尾` },
+        { label: '任务完成率', value: `${taskCompletionRate}%`, note: `完成 ${taskCompleted} 项` },
+        { label: '已逾期', value: <>{taskOverdueCount}<KpiUnit>项</KpiUnit></>, note: overduePct > 0 ? `占总计 ${overduePct}%` : '0 项逾期' },
+        { label: '区间任务', value: <>{taskTotal}<KpiUnit>项</KpiUnit></>, note: `跳过 ${taskSkipped} 次` },
+        { label: '待办任务', value: <>{taskPending}<KpiUnit>项</KpiUnit></>, note: `${short}待收尾` },
       ];
     case 'progress': {
       const activeHeatDays = model.heatmapCells.filter((cell) => cell.level > 0).length;
       const heatWindowLabel = HEAT_WINDOW_OPTIONS.find((option) => option.value === heatWindow)?.label ?? '近 60 天';
       return [
-        { label: '进行中项目', value: <>{model.progressActiveCount}<KpiUnit>项</KpiUnit></>, note: `总体进度 ${model.projPercentAverage}%` },
-        { label: `${short}推进次数`, value: <>{model.progressPushCount}<KpiUnit>次</KpiUnit></>, note: `推进 ${model.progressMinutes} 分钟` },
-        { label: '连续推进天数', value: <>{model.heatRecentStreakDays}<KpiUnit>天</KpiUnit></>, note: `${heatWindowLabel}活跃 ${activeHeatDays} 天` },
-        { label: '已完成项目', value: <>{model.progressCompletedCount}<KpiUnit>项</KpiUnit></>, note: `共 ${model.progressTotalCount} 个项目` },
+        { label: '进行中项目', value: <>{toSafeNonNegative(model.progressActiveCount)}<KpiUnit>项</KpiUnit></>, note: `总体进度 ${toSafeNonNegative(model.projPercentAverage)}%` },
+        { label: `${short}推进次数`, value: <>{toSafeNonNegative(model.progressPushCount)}<KpiUnit>次</KpiUnit></>, note: `推进 ${toSafeNonNegative(model.progressMinutes)} 分钟` },
+        { label: '连续推进天数', value: <>{toSafeNonNegative(model.heatRecentStreakDays)}<KpiUnit>天</KpiUnit></>, note: `${heatWindowLabel}活跃 ${activeHeatDays} 天` },
+        { label: '已完成项目', value: <>{toSafeNonNegative(model.progressCompletedCount)}<KpiUnit>项</KpiUnit></>, note: `共 ${toSafeNonNegative(model.progressTotalCount)} 个项目` },
       ];
     }
     case 'habits':
       return [
-        { label: `${short}打卡`, value: <>{model.habitStats.checkinCount}<KpiUnit>次</KpiUnit></>, note: `完成率 ${model.habitStats.perHabit.length && habitSlots ? Math.round((model.habitStats.checkinCount / habitSlots) * 100) : 0}%` },
-        { label: '日均打卡率', value: `${model.habitTrend.length ? Math.round(model.habitTrend.reduce((sum, point) => sum + point.value, 0) / model.habitTrend.length) : 0}%`, note: '按日均值' },
-        { label: '最长连续', value: <>{model.habitStats.longestStreak}<KpiUnit>天</KpiUnit></>, note: model.habitStats.perHabit.length ? `习惯 ${model.habitStats.perHabit.length} 项` : '暂无习惯' },
-        { label: '未打卡次数', value: <>{Math.max(0, habitSlots - model.habitStats.checkinCount)}<KpiUnit>次</KpiUnit></>, note: `应打卡 ${habitSlots} 次` },
+        { label: `${short}打卡`, value: <>{habitCheckinCount}<KpiUnit>次</KpiUnit></>, note: `完成率 ${model.habitStats.perHabit.length && habitSlots ? Math.round((habitCheckinCount / habitSlots) * 100) : 0}%` },
+        { label: '日均打卡率', value: `${habitAvgRate}%`, note: '按日均值' },
+        { label: '最长连续', value: <>{habitLongestStreak}<KpiUnit>天</KpiUnit></>, note: model.habitStats.perHabit.length ? `习惯 ${model.habitStats.perHabit.length} 项` : '暂无习惯' },
+        { label: '未打卡次数', value: <>{Math.max(0, habitSlots - habitCheckinCount)}<KpiUnit>次</KpiUnit></>, note: `应打卡 ${habitSlots} 次` },
       ];
     case 'sleep':
       return [
-        { label: '平均睡眠', value: `${(model.sleepAvgDurationMinutes / 60).toFixed(1)}h`, note: `目标 7h` },
+        { label: '平均睡眠', value: `${(sleepAvgDurationMinutes / 60).toFixed(1)}h`, note: `目标 7h` },
         { label: '平均入睡', value: model.sleepAvgBedTimeText, note: `规律度 ${model.sleepRegularity.label}` },
         {
           label: '平均夜醒',
-          value: model.sleepAvgNightAwakenings === null ? '—' : <>{model.sleepAvgNightAwakenings}<KpiUnit>次</KpiUnit></>,
+          value: safeNightAwakenings === null ? '—' : <>{safeNightAwakenings}<KpiUnit>次</KpiUnit></>,
           note: nightAwakeningNote,
         },
-        { label: '睡眠评分', value: <>{(model.sleepMetrics.find((metric) => metric.id === 'sleep-quality')?.value ?? '0.0')}<KpiUnit>/ 5</KpiUnit></>, note: '主观评分均值' },
+        { label: '睡眠评分', value: <>{safeSleepQuality}<KpiUnit>/ 5</KpiUnit></>, note: '主观评分均值' },
       ];
     case 'diet': {
-      const snackCount = model.mealCountDistribution.find((row) => row.name === '加餐')?.count ?? 0;
-      const mealCount = model.mealCountDistribution.reduce((sum, row) => sum + row.count, 0);
+      const snackCount = toSafeNonNegative(model.mealCountDistribution.find((row) => row.name === '加餐')?.count);
+      const mealCount = model.mealCountDistribution.reduce((sum, row) => sum + toSafeNonNegative(row.count), 0);
       return [
-        { label: '日均饮水', value: <>{model.avgWaterPerDay}<KpiUnit>mL</KpiUnit></>, note: `达标 ${model.waterGoalStats.goalDays} / ${model.waterGoalStats.recordedDays} 天` },
-        { label: '日均餐次', value: <>{model.elapsedDaysCount > 0 ? Math.round((mealCount / model.elapsedDaysCount) * 10) / 10 : 0}<KpiUnit>餐</KpiUnit></>, note: `加餐 ${snackCount} 次` },
-        { label: '外食比例', value: `${model.diningOutRate}%`, note: `记录 ${model.dietRecordCount} 餐` },
-        { label: '饮食支出', value: <>{model.dietCostTotal}<KpiUnit>元</KpiUnit></>, note: `${short}合计` },
+        { label: '日均饮水', value: <>{avgWaterPerDay}<KpiUnit>mL</KpiUnit></>, note: `达标 ${waterGoalDays} / ${waterRecordedDays} 天` },
+        { label: '日均餐次', value: <>{elapsedDaysCount > 0 ? Math.round((mealCount / elapsedDaysCount) * 10) / 10 : 0}<KpiUnit>餐</KpiUnit></>, note: `加餐 ${snackCount} 次` },
+        { label: '外食比例', value: `${diningOutRate}%`, note: `记录 ${dietRecordCount} 餐` },
+        { label: '饮食支出', value: <>{dietCostTotal}<KpiUnit>元</KpiUnit></>, note: `${short}合计` },
       ];
     }
     default:
       return [
-        { label: '累计专注时长', value: <>{model.focusTotalMinutes}<KpiUnit>分</KpiUnit></>, note: `较${prev} ${focusDelta >= 0 ? '+' : ''}${focusDelta} 分` },
-        { label: '计划任务完成率', value: `${model.taskCompletionRate}%`, note: `已完成 ${model.taskSummary.completed} 项` },
-        { label: '平均睡眠时长', value: `${(model.sleepAvgDurationMinutes / 60).toFixed(1)}h`, note: `作息达标 ${model.sleepGoalRate}%` },
-        { label: '日均饮水达成', value: <>{model.avgWaterPerDay}<KpiUnit>mL</KpiUnit></>, note: `达标 ${model.waterGoalStats.goalDays} / ${model.waterGoalStats.recordedDays} 天` },
+        { label: '累计专注时长', value: <>{focusTotalMinutes}<KpiUnit>分</KpiUnit></>, note: `较${prev} ${focusDelta >= 0 ? '+' : ''}${focusDelta} 分` },
+        { label: '计划任务完成率', value: `${taskCompletionRate}%`, note: `已完成 ${taskCompleted} 项` },
+        { label: '平均睡眠时长', value: `${(sleepAvgDurationMinutes / 60).toFixed(1)}h`, note: `作息达标 ${sleepGoalRate}%` },
+        { label: '日均饮水达成', value: <>{avgWaterPerDay}<KpiUnit>mL</KpiUnit></>, note: `达标 ${waterGoalDays} / ${waterRecordedDays} 天` },
       ];
   }
 };
@@ -1177,17 +1305,20 @@ const DIMENSION_EMPTY: Record<StatisticsCategoryKey, { title: string; message: s
 const hasDimensionData = (categoryKey: StatisticsCategoryKey, model: StatisticsViewModel): boolean => {
   switch (categoryKey) {
     case 'focus':
-      return model.focusSessionCount > 0;
+      return toSafeNonNegative(model.focusSessionCount) > 0;
     case 'tasks':
-      return model.taskSummary.total > 0;
+      return toSafeNonNegative(model.taskSummary.total) > 0;
     case 'progress':
-      return model.progressProjects.length > 0 || model.progressPushCount > 0;
+      return model.progressProjects.length > 0 || toSafeNonNegative(model.progressPushCount) > 0;
     case 'habits':
       return model.habitStats.perHabit.length > 0;
-    case 'sleep':
-      return model.sleepMetrics.find((metric) => metric.id === 'sleep-records')?.value !== '0';
+    case 'sleep': {
+      const sleepRecordsValue = model.sleepMetrics.find((metric) => metric.id === 'sleep-records')?.value;
+      return toSafeNonNegative(model.sleepRecordedNights) > 0
+        || (sleepRecordsValue !== undefined && sleepRecordsValue !== '0' && toSafeNonNegative(Number(sleepRecordsValue)) > 0);
+    }
     case 'diet':
-      return model.dietRecordCount > 0 || model.waterGoalStats.totalMl > 0;
+      return toSafeNonNegative(model.dietRecordCount) > 0 || toSafeNonNegative(model.waterGoalStats.totalMl) > 0;
     default:
       return hasDimensionData('focus', model) || hasDimensionData('tasks', model)
         || hasDimensionData('progress', model) || hasDimensionData('habits', model)
@@ -1293,8 +1424,9 @@ const StatisticsScene: React.FC<StatisticsSceneProps> = ({
     const spaceAbove = tip.anchorRect.top;
     const spaceBelow = window.innerHeight - tip.anchorRect.bottom;
     const flipToBottom = spaceAbove < neededHeight && spaceBelow >= spaceAbove;
+    const maxBottomTop = Math.max(8, window.innerHeight - Math.ceil(tipRect.height) - 16);
     const nextTop = flipToBottom
-      ? Math.min(window.innerHeight - 24, tip.anchorRect.bottom)
+      ? Math.min(maxBottomTop, tip.anchorRect.bottom)
       : Math.max(neededHeight, tip.anchorRect.top);
     const nextPlacement: 'top' | 'bottom' = flipToBottom ? 'bottom' : 'top';
 
@@ -1424,19 +1556,22 @@ const StatisticsScene: React.FC<StatisticsSceneProps> = ({
 
   const dimBadges = useMemo(() => ({
     all: '总表',
-    focus: `${(model.focusTotalMinutes / 60).toFixed(1)}h`,
-    tasks: `${model.taskCompletionRate}%`,
-    progress: `${model.projPercentAverage}%`,
-    habits: `${model.habitStats.checkinCount} / ${model.habitStats.dueCount}`,
-    sleep: `${(model.sleepAvgDurationMinutes / 60).toFixed(1)}h`,
-    diet: `${(model.waterGoalStats.totalMl / 1000).toFixed(1)}L`,
+    focus: `${(toSafeNonNegative(model.focusTotalMinutes) / 60).toFixed(1)}h`,
+    tasks: `${toSafeNonNegative(model.taskCompletionRate)}%`,
+    progress: `${toSafeNonNegative(model.projPercentAverage)}%`,
+    habits: `${toSafeNonNegative(model.habitStats.checkinCount)} / ${toSafeNonNegative(model.habitStats.dueCount)}`,
+    sleep: `${(toSafeNonNegative(model.sleepAvgDurationMinutes) / 60).toFixed(1)}h`,
+    diet: `${(toSafeNonNegative(model.waterGoalStats.totalMl) / 1000).toFixed(1)}L`,
   }), [model]);
 
-  const highlights = useMemo(() => ([
-    { label: `专注较${rangeMeta.prev}`, value: `${model.focusTotalMinutes - model.focusPrevMinutes >= 0 ? '+' : ''}${model.focusTotalMinutes - model.focusPrevMinutes} 分` },
-    { label: '喝水达标', value: `${model.waterGoalStats.goalDays} / ${model.waterGoalStats.recordedDays} 天` },
-    { label: '任务完成率', value: `${model.taskCompletionRate}%` },
-  ]), [model, rangeMeta.prev]);
+  const highlights = useMemo(() => {
+    const focusDelta = toSafeNonNegative(model.focusTotalMinutes) - toSafeNonNegative(model.focusPrevMinutes);
+    return [
+      { label: `专注较${rangeMeta.prev}`, value: `${focusDelta >= 0 ? '+' : ''}${focusDelta} 分` },
+      { label: '喝水达标', value: `${toSafeNonNegative(model.waterGoalStats.goalDays)} / ${toSafeNonNegative(model.waterGoalStats.recordedDays)} 天` },
+      { label: '任务完成率', value: `${toSafeNonNegative(model.taskCompletionRate)}%` },
+    ];
+  }, [model, rangeMeta.prev]);
 
   const dimensionEmpty = !hasDimensionData(activeCategoryKey, model);
   const charts = dimensionEmpty
@@ -1476,6 +1611,21 @@ const StatisticsScene: React.FC<StatisticsSceneProps> = ({
     sleep: sleepGlyph,
     diet: dietGlyph,
   };
+
+  const tooltipNode = tip ? (
+    <div
+      ref={tooltipRef}
+      className={`stat-tooltip${tip.visible ? ' is-visible' : ''}${tip.placement === 'bottom' ? ' is-bottom' : ''}`}
+      data-testid="stat-tooltip"
+      data-placement={tip.placement}
+      role="tooltip"
+      aria-hidden={!tip.visible}
+      style={{ left: tip.left, top: tip.top }}
+    >
+      <strong>{tip.title}</strong>
+      <span>{tip.body}</span>
+    </div>
+  ) : null;
 
   return (
     <PaperPage
@@ -1634,24 +1784,8 @@ const StatisticsScene: React.FC<StatisticsSceneProps> = ({
             <div className="stat-chart-grid" data-testid="stat-chart-grid">{charts}</div>
           </div>
         </div>
-
-        <div
-          ref={tooltipRef}
-          className={`stat-tooltip${tip?.visible ? ' is-visible' : ''}${tip?.placement === 'bottom' ? ' is-bottom' : ''}`}
-          data-testid="stat-tooltip"
-          data-placement={tip?.placement ?? 'top'}
-          role="tooltip"
-          aria-hidden={!tip?.visible}
-          style={tip ? { left: tip.left, top: tip.top } : undefined}
-        >
-          {tip ? (
-            <>
-              <strong>{tip.title}</strong>
-              <span>{tip.body}</span>
-            </>
-          ) : null}
-        </div>
       </div>
+      {tooltipNode ? (typeof document !== 'undefined' ? createPortal(tooltipNode, document.body) : tooltipNode) : null}
     </PaperPage>
   );
 };

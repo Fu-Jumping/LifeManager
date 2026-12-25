@@ -351,4 +351,23 @@ describe('DailySummaryExport', () => {
     expect(chartData[9].value).toBe(20);
     expect(screen.getByText('深夜新建项目')).toBeInTheDocument();
   });
+
+  it('T04-08: renders markdown images with angle-bracketed spaces and quoted titles', () => {
+    render(
+      <DailySummaryExport
+        {...baseProps}
+        journal={[
+          '![太空图](<https://example.com/my pic.png>)',
+          '![标题图](https://example.com/with-title.png "说明文字")',
+        ].join('\n')}
+      />,
+    );
+
+    const imgs = Array.from(document.querySelectorAll('.daily-summary-export-markdown__image img')) as HTMLImageElement[];
+    expect(imgs).toHaveLength(2);
+    expect(imgs[0].getAttribute('src')).toBe('https://example.com/my pic.png');
+    expect(imgs[0].getAttribute('alt')).toBe('太空图');
+    expect(imgs[1].getAttribute('src')).toBe('https://example.com/with-title.png');
+    expect(imgs[1].getAttribute('alt')).toBe('标题图');
+  });
 });

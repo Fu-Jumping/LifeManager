@@ -33,7 +33,7 @@ import {
   getJournalLibraryAPI,
   subscribeJournalLibraryChanged,
 } from '../services/journalLibrary';
-import { SpectatorModeBanner } from './SpectatorModeBanner';
+import { EXTERNAL_AGENT_BATCH_UNDONE_EVENT, SpectatorModeBanner } from './SpectatorModeBanner';
 
 const buildLeaseState = (
   overrides: Partial<ExternalAgentLeaseState> = {},
@@ -769,6 +769,121 @@ describe('Wave 3 Track E1: externalAgentLeaseState & write guards & SpectatorMod
         expect(undoBatchSpy).toHaveBeenCalledWith('b-conflict', { force: true });
         expect(dismissSpy).toHaveBeenCalledTimes(1);
       });
+    });
+
+    it('T14-12: unifies busy lock across banner buttons, resumes 5s auto-collapse on force-undo cancel, and dismisses on EXTERNAL_AGENT_BATCH_UNDONE_EVENT', async () => {
+      // 1) 统一忙锁：立即入库进行中时，点击一键撤销不可并发触发
+      let resolveFlush: (() => void) | null = null;
+      const flushSpy = vi.fn(
+        () => new Promise<void>((resolve) => {
+          resolveFlush = resolve;
+        }),
+      );
+      const undoSpy = vi.fn(async () => undefined);
+      const dismissSpy = vi.fn();
+
+      const { rerender } = render(
+        <SpectatorModeBanner
+          leaseState={buildLeaseState({ mode: 'idle', deferredFocusCount: 1 })}
+          recentReceipt={{
+            batchId: 'batch-lock-1',
+            clientId: 'codex',
+            clientDisplayName: 'OpenAI Codex',
+            actionSummary: '协同更新任务',
+            mutatedCount: 1,
+            completedAt: '2026-12-25T05:00:00.000Z',
+          }}
+          onFlushDeferredFocus={flushSpy}
+          onUndoRecentReceipt={undoSpy}
+          onDismissRecentReceipt={dismissSpy}
+        />,
+      );
+
+      fireEvent.click(screen.getByTestId('spectator-banner-flush-focus'));
+      fireEvent.click(screen.getByTestId('spectator-banner-undo-receipt'));
+      expect(flushSpy).toHaveBeenCalledTimes(1);
+      expect(undoSpy).not.toHaveBeenCalled();
+
+      await act(async () => {
+        resolveFlush?.();
+      });
+
+      // 2) 取消强制撤销冲突弹窗后，恢复 5 秒自动收起计时器
+      vi.useFakeTimers();
+      try {
+        const conflictUndoSpy = vi.fn(async () => ({
+          ok: false,
+          batchId: 'batch-cancel-timer',
+          conflict: true,
+          errorCode: 'POST_BATCH_CONFLICT',
+        }));
+
+        rerender(
+          <SpectatorModeBanner
+            leaseState={buildLeaseState({ mode: 'idle' })}
+            recentReceipt={{
+              batchId: 'batch-cancel-timer',
+              clientId: 'codex',
+              clientDisplayName: 'OpenAI Codex',
+              actionSummary: '冲突回执',
+              mutatedCount: 1,
+              completedAt: '2026-12-25T05:00:00.000Z',
+            }}
+            onUndoRecentReceipt={conflictUndoSpy}
+            onDismissRecentReceipt={dismissSpy}
+          />,
+        );
+
+        await act(async () => {
+          fireEvent.click(screen.getByTestId('spectator-banner-undo-receipt'));
+        });
+        const modal = screen.getByTestId('spectator-banner-force-undo-modal');
+        expect(modal).toBeInTheDocument();
+
+        fireEvent.click(screen.getByRole('button', { name: '取消' }));
+        expect(screen.queryByTestId('spectator-banner-force-undo-modal')).toBeNull();
+        expect(dismissSpy).not.toHaveBeenCalled();
+
+        await act(async () => {
+          vi.advanceTimersByTime(4999);
+        });
+        expect(dismissSpy).not.toHaveBeenCalled();
+
+        await act(async () => {
+          vi.advanceTimersByTime(1);
+        });
+        expect(dismissSpy).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.useRealTimers();
+      }
+
+      // 3) 控制中心广播撤销事件后，同批次横幅立即自动收起
+      const broadcastDismissSpy = vi.fn();
+      rerender(
+        <SpectatorModeBanner
+          leaseState={buildLeaseState({ mode: 'idle' })}
+          recentReceipt={{
+            batchId: 'batch-sync-hub',
+            clientId: 'claude',
+            clientDisplayName: 'Claude',
+            actionSummary: '控制中心同步测试',
+            mutatedCount: 2,
+            completedAt: '2026-12-25T05:05:00.000Z',
+          }}
+          onDismissRecentReceipt={broadcastDismissSpy}
+        />,
+      );
+
+      expect(screen.getByTestId('spectator-mode-banner')).toBeInTheDocument();
+      act(() => {
+        window.dispatchEvent(
+          new CustomEvent(EXTERNAL_AGENT_BATCH_UNDONE_EVENT, {
+            detail: { batchId: 'batch-sync-hub' },
+          }),
+        );
+      });
+      expect(broadcastDismissSpy).toHaveBeenCalledTimes(1);
+      expect(screen.queryByTestId('spectator-mode-banner')).toBeNull();
     });
   });
 });

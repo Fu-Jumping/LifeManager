@@ -262,9 +262,68 @@ export const normalizeNotesMeta = (value: unknown): NotesLibraryMeta => {
   return { version: 1, docs };
 };
 
+const toNormalizedMetaKey = (rawKey: string): string => {
+  const posix = rawKey.replace(/[\\/]+/g, '/').replace(/^\/+/, '');
+  return isCaseInsensitivePlatform() ? posix.toLowerCase() : posix;
+};
+
+/**
+ * 增量合并笔记元数据：保留未在 patch 中提及的已有条目，更新或删除 patch 中显式指定的条目。
+ * 当 patch 中某条目的 tags 为空且 starred 不为 true（或值为 null）时，从结果中移除该条目。
+ */
+export const mergeNotesMeta = (
+  base: NotesLibraryMeta | null | undefined,
+  incoming: { version?: 1; docs?: Record<string, NoteMetaEntry | null | undefined> } | null | undefined,
+): NotesLibraryMeta => {
+  const normalizedBase = normalizeNotesMeta(base);
+  const nextDocs: Record<string, NoteMetaEntry> = { ...normalizedBase.docs };
+  const keyLookup = new Map<string, string>();
+  for (const existingKey of Object.keys(nextDocs)) {
+    keyLookup.set(toNormalizedMetaKey(existingKey), existingKey);
+  }
+
+  for (const [rawKey, entry] of Object.entries(incoming?.docs ?? {})) {
+    const lookupKey = toNormalizedMetaKey(rawKey);
+    const prevKey = keyLookup.get(lookupKey);
+    if (prevKey && prevKey !== rawKey) {
+      delete nextDocs[prevKey];
+      keyLookup.delete(lookupKey);
+    }
+
+    if (!entry || typeof entry !== 'object') {
+      delete nextDocs[rawKey];
+      keyLookup.delete(lookupKey);
+      continue;
+    }
+
+    const tags = Array.isArray(entry.tags)
+      ? entry.tags
+          .filter((tag): tag is string => typeof tag === 'string')
+          .map((tag) => tag.trim())
+          .filter(Boolean)
+          .slice(0, 20)
+      : [];
+    const starred = entry.starred === true;
+    if (tags.length === 0 && !starred) {
+      delete nextDocs[rawKey];
+      keyLookup.delete(lookupKey);
+      continue;
+    }
+
+    nextDocs[rawKey] = {
+      tags,
+      ...(starred ? { starred: true } : {}),
+    };
+    keyLookup.set(lookupKey, rawKey);
+  }
+
+  return normalizeNotesMeta({ version: 1, docs: nextDocs });
+};
+
 const readExistingNotesMeta = async (root: string): Promise<NotesLibraryMeta | null> => {
   try {
     const raw = await fs.readFile(getNotesMetaPath(root), 'utf-8');
+    if (typeof raw !== 'string') return null;
     return normalizeNotesMeta(JSON.parse(raw));
   } catch {
     return null;
@@ -274,6 +333,7 @@ const readExistingNotesMeta = async (root: string): Promise<NotesLibraryMeta | n
 export const readNotesMetaFromRoot = async (root: string): Promise<NotesLibraryMeta> => {
   try {
     const raw = await fs.readFile(getNotesMetaPath(root), 'utf-8');
+    if (typeof raw !== 'string') return { version: 1, docs: {} };
     return normalizeNotesMeta(JSON.parse(raw));
   } catch {
     return { version: 1, docs: {} };
@@ -288,6 +348,98 @@ export const writeNotesMetaToRoot = async (
     getNotesMetaPath(root),
     JSON.stringify(normalizeNotesMeta(meta), null, 2),
   );
+};
+
+export const writeMergedNotesMetaToRoot = async (
+  root: string,
+  patch: { version?: 1; docs?: Record<string, NoteMetaEntry | null | undefined> },
+): Promise<NotesLibraryMeta> => {
+  const existing = await readExistingNotesMeta(root);
+  const merged = mergeNotesMeta(existing, patch);
+  await atomicWriteFileSafe(getNotesMetaPath(root), JSON.stringify(merged, null, 2));
+  return merged;
+};
+
+const isConfirmedMissingFsError = (error: unknown): boolean => {
+  const code = (error as { code?: unknown } | null)?.code;
+  return code === 'ENOENT' || code === 'ENOTDIR';
+};
+
+const isConfirmedMissingNoteInRoot = async (root: string, relKey: string): Promise<boolean> => {
+  const segments = relKey.split(/[\\/]+/).filter(Boolean);
+  if (segments.length === 0) return true;
+  if (segments.some((seg) => seg === '.' || seg === '..' || seg.startsWith('.'))) {
+    return true;
+  }
+  const absPath = path.resolve(root, ...segments);
+  if (!isPathWithinRoot(absPath, root)) {
+    return true;
+  }
+  const statFn = typeof fs.lstat === 'function'
+    ? fs.lstat.bind(fs)
+    : typeof fs.stat === 'function'
+      ? fs.stat.bind(fs)
+      : null;
+  if (!statFn) {
+    return false;
+  }
+  try {
+    const stat = await statFn(absPath);
+    if (!stat || typeof stat !== 'object') {
+      return false;
+    }
+    return false;
+  } catch (error) {
+    return isConfirmedMissingFsError(error);
+  }
+};
+
+const collectFileRelKeysFromTree = (root: string, nodes: readonly FileNode[], out: Set<string>): void => {
+  for (const node of nodes) {
+    if (node.type === 'file') {
+      out.add(toNormalizedMetaKey(path.relative(root, node.key)));
+    } else if (Array.isArray(node.children)) {
+      collectFileRelKeysFromTree(root, node.children, out);
+    }
+  }
+};
+
+/**
+ * 在根目录完整扫描后，温和清理已确认在磁盘上不存在（ENOENT/ENOTDIR）的孤立元数据条目；
+ * 若遇到权限受限、文件被占用或扫描未涵盖深层目录等情况则保留，避免误删。
+ */
+export const pruneStaleNotesMetaAfterScan = async (
+  root: string,
+  scannedRelKeys: ReadonlySet<string>,
+): Promise<{ prunedKeys: string[] }> => {
+  const meta = await readExistingNotesMeta(root);
+  if (!meta) return { prunedKeys: [] };
+
+  const entries = Object.entries(meta.docs);
+  if (entries.length === 0) return { prunedKeys: [] };
+
+  const prunedKeys: string[] = [];
+  const nextDocs: Record<string, NoteMetaEntry> = {};
+
+  for (const [key, entry] of entries) {
+    const normalizedKey = toNormalizedMetaKey(key);
+    if (scannedRelKeys.has(normalizedKey)) {
+      nextDocs[key] = entry;
+      continue;
+    }
+    const confirmedMissing = await isConfirmedMissingNoteInRoot(root, key);
+    if (confirmedMissing) {
+      prunedKeys.push(key);
+    } else {
+      nextDocs[key] = entry;
+    }
+  }
+
+  if (prunedKeys.length > 0) {
+    await writeNotesMetaToRoot(root, { version: 1, docs: nextDocs });
+  }
+
+  return { prunedKeys };
 };
 
 export const migrateNotesMetaOnPathChange = async (
@@ -624,7 +776,36 @@ export const buildFileTree = async (
     nodes.push(node);
   }
 
+  if (depth === 0) {
+    try {
+      const scannedRelKeys = new Set<string>();
+      collectFileRelKeysFromTree(dirPath, nodes, scannedRelKeys);
+      await pruneStaleNotesMetaAfterScan(dirPath, scannedRelKeys);
+    } catch {
+      // Gentle metadata pruning must never fail directory tree scanning.
+    }
+  }
+
   return nodes;
+};
+
+/**
+ * 过滤元数据中已确认在根目录磁盘上不存在（ENOENT/ENOTDIR）的条目，
+ * 防止陈旧的 writeMeta 快照在删除/重命名后将已移除路径重新写回 note-meta.json。
+ */
+export const pruneConfirmedMissingMetaDocs = async (
+  root: string,
+  meta: NotesLibraryMeta,
+): Promise<NotesLibraryMeta> => {
+  const normalized = normalizeNotesMeta(meta);
+  const nextDocs: Record<string, NoteMetaEntry> = {};
+  for (const [key, entry] of Object.entries(normalized.docs)) {
+    const missing = await isConfirmedMissingNoteInRoot(root, key);
+    if (!missing) {
+      nextDocs[key] = entry;
+    }
+  }
+  return { version: 1, docs: nextDocs };
 };
 
 export const assertWritableNoteTarget = async (targetPath: string): Promise<void> => {

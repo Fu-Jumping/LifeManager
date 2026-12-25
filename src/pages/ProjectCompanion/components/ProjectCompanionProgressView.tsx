@@ -35,6 +35,8 @@ type ProjectCompanionProgressViewProps = {
   stepOverrides?: Record<string, number>;
   lastSavedStep?: { taskId: string; step: number; seq: number } | null;
   dayStartHour?: number;
+  logicalTodayStr?: string;
+  active?: boolean;
   railNode?: HTMLElement | null;
   railVisible?: boolean;
   progressSource?: NonNullable<ProgressRecord['source']>;
@@ -156,6 +158,8 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
   stepOverrides,
   lastSavedStep,
   dayStartHour,
+  logicalTodayStr,
+  active = true,
   railNode = null,
   railVisible = false,
   progressSource = 'manager',
@@ -171,7 +175,14 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
   const [noteValue, setNoteValue] = useState('');
   const [actingIds, setActingIds] = useState<Set<string>>(() => new Set());
   const actingIdsRef = useRef<Set<string>>(new Set());
-  const today = useLogicalToday(dayStartHour);
+  const hookLogicalToday = useLogicalToday(dayStartHour, { enabled: active && logicalTodayStr === undefined });
+  const today = logicalTodayStr ?? hookLogicalToday;
+
+  useEffect(() => {
+    if (!active) {
+      setCustomPopoverTaskId(null);
+    }
+  }, [active]);
 
   const projectTasks = useMemo(
     () => tasks.filter((task) => !task.deletedAt && !task.archived && isProjectTask(task)),
@@ -718,7 +729,7 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
                           trigger="click"
                           placement="bottomRight"
                           arrow={false}
-                          open={isCustomPopoverOpen && !rowControlsDisabled}
+                          open={active && isCustomPopoverOpen && !rowControlsDisabled}
                           onOpenChange={(nextOpen) => {
                             if (rowControlsDisabled) return;
                             if (nextOpen) {

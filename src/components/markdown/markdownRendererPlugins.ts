@@ -13,7 +13,8 @@ import {
   tablePlugin,
   thematicBreakPlugin,
 } from '@mdxeditor/editor';
-import { localImagePreviewHandler } from './localImagePreview';
+import { createLocalImagePreviewHandler } from './localImagePreview';
+import type { LocalMediaResolveOptions } from '../../utils/urlUtils';
 
 export const markdownCodeBlockLanguages: Record<string, string> = {
   txt: 'Plain text',
@@ -45,14 +46,16 @@ export const markdownCodeBlockLanguages: Record<string, string> = {
   zsh: 'Zsh',
 };
 
-export const createMarkdownReadPlugins = () => [
+export const createMarkdownReadPlugins = (
+  getResolveOptions?: () => LocalMediaResolveOptions | undefined,
+) => [
   headingsPlugin(),
   listsPlugin(),
   quotePlugin(),
   thematicBreakPlugin(),
   linkPlugin(),
   linkDialogPlugin(),
-  imagePlugin({ imagePreviewHandler: localImagePreviewHandler }),
+  imagePlugin({ imagePreviewHandler: createLocalImagePreviewHandler(getResolveOptions) }),
   tablePlugin(),
   frontmatterPlugin(),
   codeBlockPlugin({ defaultCodeBlockLanguage: 'txt' }),

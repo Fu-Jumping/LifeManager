@@ -8,9 +8,10 @@ import {
 } from '../../../../components/markdown/markdownPastePolicy';
 import { useTheme } from '../../../../context/ThemeContext';
 import { safeLocalStorageSetItem } from '../../../../utils/storage';
+import { localMediaSourceToFilePath } from '../../../../utils/urlUtils';
 import type { NotesSaveState } from '../../types';
 import { countNotesCharacters } from '../../utils/outline';
-import { getBasename, validateNoteSegmentName } from '../../utils/path';
+import { getBasename, getDirname, validateNoteSegmentName } from '../../utils/path';
 import NotesEditableMdxSurface from './NotesEditableMdxSurface';
 import {
   readStoredDisplayMode,
@@ -24,6 +25,8 @@ import NotesReaderSurface from './NotesReaderSurface';
 interface Props {
   markdown: string;
   fileName: string | null;
+  baseDir?: string | null;
+  rootDir?: string | null;
   relativePath?: string | null;
   sessionKey?: string | number;
   onChange: (markdown: string) => void;
@@ -45,6 +48,8 @@ const getDisplayTitle = (fileName: string | null): string => {
 const MdxEditorWrapper: React.FC<Props> = ({
   markdown,
   fileName,
+  baseDir,
+  rootDir = null,
   relativePath = null,
   sessionKey,
   onChange,
@@ -69,6 +74,15 @@ const MdxEditorWrapper: React.FC<Props> = ({
 
   const resolvedSaveState: NotesSaveState = saveState ?? (isSaving ? 'saving' : 'idle');
   const charCount = useMemo(() => countNotesCharacters(markdown), [markdown]);
+  const effectiveBaseDir = useMemo(() => {
+    if (baseDir !== undefined) {
+      return baseDir || null;
+    }
+    if (fileName && localMediaSourceToFilePath(fileName)) {
+      return getDirname(fileName) || null;
+    }
+    return null;
+  }, [baseDir, fileName]);
 
   const fileNameRef = useRef(fileName);
   const isRenamingRef = useRef(false);
@@ -245,6 +259,8 @@ const MdxEditorWrapper: React.FC<Props> = ({
         <NotesEditableMdxSurface
           markdown={markdown}
           fileName={fileName}
+          baseDir={effectiveBaseDir}
+          rootDir={rootDir}
           sessionKey={effectiveSessionKey}
           hidden={isSourceMode || isPreviewMode}
           displayMode={displayMode}
@@ -268,7 +284,12 @@ const MdxEditorWrapper: React.FC<Props> = ({
           />
         ) : null}
         {isPreviewMode ? (
-          <NotesReaderSurface markdown={markdown} displayMode={displayMode} />
+          <NotesReaderSurface
+            markdown={markdown}
+            baseDir={effectiveBaseDir}
+            rootDir={rootDir}
+            displayMode={displayMode}
+          />
         ) : null}
       </div>
 
