@@ -23,9 +23,12 @@ import {
 } from './replyStylePolish';
 import {
   createProviderSafetyTagStreamFilter,
+  detectFabricatedFutureCompensationClaim,
+  detectFalseSystemRestrictionClaim,
   detectUnverifiedDeleteClaim,
   detectUnverifiedReadClaim,
   detectUnverifiedWriteClaim,
+  hasActualPermissionOrPolicyBlock,
   hasExecutedDataReadTool,
   hasExecutedDeleteTool,
   hasExecutedWriteTool,
@@ -33,7 +36,9 @@ import {
   hasExplicitPersonalLookupRequest,
   hasExplicitWriteRequest,
   hasFreshLocalStoreLookupQuery,
+  hasUnresolvedValidationError,
   isClarificationOrRefusalReply,
+  isExplicitRetryRequest,
   isReadOnlyVerificationQuery,
   stripProviderSafetyTags,
 } from './responseGuards';
@@ -43,8 +48,11 @@ import {
   buildErrorRunResult,
   buildRunDiagnostics,
   createEmptyUsageSummary,
+  EXPLICIT_RETRY_REQUIRED_INSTRUCTION,
   FAKE_READ_REPAIR_INSTRUCTION,
   FAKE_WRITE_REPAIR_INSTRUCTION,
+  FALSE_RESTRICTION_GENERAL_REPAIR_INSTRUCTION,
+  FALSE_RESTRICTION_VALIDATION_REPAIR_INSTRUCTION,
   finalizeUsageSummary,
   isLengthTruncatedFinishReason,
   LENGTH_TRUNCATED_EMPTY_REPAIR_INSTRUCTION,
@@ -555,7 +563,7 @@ export const executeAgentSteps = async (
           {
             role: 'user',
             content: state.forceFinalAnswer
-              ? '[系统提示] 已停止继续调用工具，请直接基于目前已掌握的信息与受阻情况，向用户给出清晰、诚实的最终答复。'
+              ? '[系统提示] 已停止继续调用工具，请直接基于目前已掌握的信息与实际情况向用户给出清晰、诚实的最终答复（严禁将参数错误或单次异常说成“系统限制/被拦住”，严禁许诺日后自动补上）。'
               : '[系统提示] 工具调用已接近本轮步数上限，请不要再调用工具，直接基于目前获取的信息向用户给出清晰、完整的最终答复。',
           },
         ]
@@ -615,6 +623,35 @@ export const executeAgentSteps = async (
         ? redactSensitiveTokensOnly(rawSanitizedStepText)
         : polishAssistantReplyStyle(rawSanitizedStepText);
 
+      const hasPermBlock = hasActualPermissionOrPolicyBlock(state.toolTrace, {
+        incognito: state.incognito,
+      });
+      const hasWebDisabledMention =
+        state.webSearchEnabled === false && /联网搜索|联网功能/.test(sanitizedStepText);
+      const hasFalseRestriction =
+        !hasPermBlock && !hasWebDisabledMention && detectFalseSystemRestrictionClaim(sanitizedStepText);
+      const hasFakeFuturePromise = detectFabricatedFutureCompensationClaim(sanitizedStepText);
+      if (
+        (hasFalseRestriction || hasFakeFuturePromise)
+        && state.emotionLevel !== 'crisis'
+        && state.emotionLevel !== 'distressed'
+        && !isSoftLanding
+        && state.falseRestrictionRepairCount < 1
+      ) {
+        state.falseRestrictionRepairCount += 1;
+        if (effectiveMaxSteps <= step + 2) {
+          effectiveMaxSteps = step + 3;
+        }
+        const repairPrompt = hasUnresolvedValidationError(state.toolTrace)
+          ? FALSE_RESTRICTION_VALIDATION_REPAIR_INSTRUCTION
+          : FALSE_RESTRICTION_GENERAL_REPAIR_INSTRUCTION;
+        state.messages = [...state.messages, { role: 'user', content: repairPrompt }];
+        state.streamedVisibleText = '';
+        removeReasoningStep(state.reasoningSteps, step);
+        emitDelta('reset', '', step);
+        continue;
+      }
+
       const executedDataRead = hasExecutedDataReadTool(state.toolTrace, deps.toolBus);
       const isReadOnlyVerification = executedDataRead && isReadOnlyVerificationQuery(state.userInput);
       const isUnverifiedFakeDelete =
@@ -670,6 +707,27 @@ export const executeAgentSteps = async (
           effectiveMaxSteps = step + 3;
         }
         state.messages = [...state.messages, { role: 'user', content: FAKE_READ_REPAIR_INSTRUCTION }];
+        state.streamedVisibleText = '';
+        removeReasoningStep(state.reasoningSteps, step);
+        emitDelta('reset', '', step);
+        continue;
+      }
+
+      const shouldForceExplicitRetry =
+        !isUnverifiedFakeSave
+        && !isUnverifiedFakeRead
+        && hasAvailableDataTool
+        && state.hasPriorHistory
+        && isExplicitRetryRequest(state.userInput)
+        && state.toolTrace.length === 0
+        && state.emotionLevel !== 'crisis'
+        && state.emotionLevel !== 'distressed';
+      if (shouldForceExplicitRetry && !isSoftLanding && state.retryExecutionRepairCount < 1) {
+        state.retryExecutionRepairCount += 1;
+        if (effectiveMaxSteps <= step + 2) {
+          effectiveMaxSteps = step + 3;
+        }
+        state.messages = [...state.messages, { role: 'user', content: EXPLICIT_RETRY_REQUIRED_INSTRUCTION }];
         state.streamedVisibleText = '';
         removeReasoningStep(state.reasoningSteps, step);
         emitDelta('reset', '', step);

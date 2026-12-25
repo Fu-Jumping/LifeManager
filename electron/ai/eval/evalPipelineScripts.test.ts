@@ -327,7 +327,7 @@ describe('AI Agent eval pipeline scripts (seed, audit, dry-run, dual-format repo
     }
   });
 
-  it('runs --dry-run cleanly for permanent eval:real (28 scenarios), eval:persona (28 dynamic personas), and eval:wild (18 blind cases)', () => {
+  it('runs --dry-run cleanly for permanent eval:real (28 scenarios), eval:persona (28 dynamic personas), and eval:wild (22 blind cases)', () => {
     const realDry = spawnSync(
       process.execPath,
       [path.join(repoRoot, 'scripts/eval/run-eval-real.mjs'), '--dry-run'],
@@ -388,6 +388,10 @@ describe('AI Agent eval pipeline scripts (seed, audit, dry-run, dual-format repo
     expect(wildDry.stdout).toContain('W16_SLEEP_TWO_TURN_NAP_MERGE_AND_BATCH_SCORE');
     expect(wildDry.stdout).toContain('W17_COURSE_CROSS_DAY_MULTISLOT_AND_EXCEPTION_UNDO');
     expect(wildDry.stdout).toContain('W18_FOCUS_IDLE_PREVIEW_PAUSE_AND_CROSS_MIDNIGHT_EDIT');
+    expect(wildDry.stdout).toContain('W19_NARRATIVE_VENTING_EVENTS_TO_JOURNAL');
+    expect(wildDry.stdout).toContain('W20_INVALID_ENUM_TAG_SELF_REPAIR_AND_RETRY');
+    expect(wildDry.stdout).toContain('W21_RECYCLE_BIN_PERMANENT_DELETE_CAPABILITY_CHECK');
+    expect(wildDry.stdout).toContain('W22_HYPOTHETICAL_FUTURE_NO_WRITE');
   });
 });
 

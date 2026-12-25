@@ -303,6 +303,14 @@
 
 ## 7.1 误改踩坑台账（初始）
 
+- 日期：2026-12-25
+- 错误现象：① 用户口述当日已发生事件（全家吃黑椒肠/墨鱼蛋 + 给电动车充电 + 早八上分布式系统 + 吐槽旁边同学吵），助手只共情并记了有专属入口的饮食，漏收充电与早八也未询问；② `diet.create` 因非法标签枚举返回参数校验错误后，助手谎称“系统现在拦住了记录饮食和记住偏好这类操作”并许诺“等限制放开后再帮你补上”，用户要求重试删掉非法标签即成功。
+- 错误方向：① 提示词与技能把记录触发偏重在显式指令词（“帮我记一下”），未规定“无专属结构化入口的当日已发生事实默认归口当日日记正文”，且 `emotional-support` 边界未排除含具体事件的轻吐槽；② `formatBlockedToolMessage` 对可修复的 `invalid_args` 也向模型发送 `"blocked": true`，导致模型将单次参数错误误归因为“系统限制”，且缺少运行期防假限制/防虚构未来补偿/强制重调护栏。
+- 正确做法：通过 `classifyToolErrorCategory` 将 `validation_error` 与真实权限拦截彻底拆开（`validation_error` 不下发 `blocked: true`，引导同轮自修或删非必要可选字段重试）；提示词与 `capture-and-triage` 明确口述事件先共情再归口日记（假设句不记录）、“再试一下”必重调、拒绝前先查 `tools.load_extra` 并表述为“现有操作里没有这一项”；运行期接入 `detectFalseSystemRestrictionClaim`、`detectFabricatedFutureCompensationClaim` 与 `isExplicitRetryRequest` 静默自修（严守不误伤真实权限开关与无痕模式）。
+- 触发条件：修改 `DEFAULT_AGENT_SYSTEM_PROMPT`、`toolMessageFormatting.ts`、`toolExecutor.ts`、`responseGuards.ts`、`stepRunner.ts` 或 `capture-and-triage` / `emotional-support` 技能时。
+- 防复犯检查项：`agentLoop.test.ts`、`guardAndSkillFuzz.test.ts`、`l1EmptyDbLifecycle.test.ts` 必须持续覆盖 ①–④ 回归矩阵与真权限不误伤；`eval:wild` 持续包含 `W19`–`W22` 并在独立裁判中排查假系统限制/未来补偿承诺。
+- 关联模块：electron/ai/agent/* / electron/ai/tools/sharedToolUtils.ts / electron/ai/skills/* / electron/ai/eval/realUser/wildBlindCases.ts
+
 - 日期：2026-12-21（ISS-060）
 - 错误现象：用户在真实桌面端让 AI 助手新建带计数的进度型任务或把已有普通时间段任务转为进度型任务时，全部被建成普通任务或直接被拒；第 5 轮重建还因为未识别字段被悄悄忽略，在用户库里多出 2 条带“（进度型）”字样的重复普通任务。
 - 错误方向：① `writeTools.ts` 的 `VALID_DATE_MODES`、`task.create`、`task.updateFields`、`tasks.batch_update` 只覆盖了 `single / range / recurring`，长期与界面侧 `TaskEditModal` / `TaskDateConfigModal` 的第 4 种 `progress` 模式脱节，且缺少 `syncProjectTask` 归一化；② `task.create` 静默丢弃未知字段而非拦截报错，导致模型传入进度意图后仍落盘普通任务；③ 历史测试只在“预置现成进度型任务”上测了 `progress.log`，从未验证“从零新建进度任务”与“普通任务原地转换”；④ `readTools.ts` 日期区间与逾期逻辑漏掉 `dateMode === 'progress'` 的 `endDate` 与无截止日持续型项目。

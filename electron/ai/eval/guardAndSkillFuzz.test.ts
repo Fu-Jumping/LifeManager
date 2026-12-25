@@ -6,13 +6,23 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import {
   DEFAULT_AGENT_SYSTEM_PROMPT,
+  detectFabricatedFutureCompensationClaim,
+  detectFalseSystemRestrictionClaim,
   detectUnverifiedReadClaim,
   detectUnverifiedWriteClaim,
+  hasActualPermissionOrPolicyBlock,
   hasExplicitPersonalLookupRequest,
   hasExplicitWriteRequest,
   hasFreshLocalStoreLookupQuery,
+  hasUnresolvedValidationError,
+  isExplicitRetryRequest,
   stripProviderSafetyTags,
 } from '../agent/agentLoop';
+import {
+  classifyToolErrorCategory,
+  formatBlockedToolMessage,
+  formatFailedToolMessage,
+} from '../agent/toolMessageFormatting';
 import {
   analyzeTier0Perception,
   buildDynamicTailContext,
@@ -141,10 +151,10 @@ describe('Permanent Regression: Guard, Skill Tiering, Markup & Copy Leak Fuzz Su
   // GROUP 1: agentLoop.ts System Prompt & Regex Guards
   // =========================================================================
   describe('Group 1: agentLoop prompt budget and read/write hallucination guards', () => {
-    it('1A. keeps DEFAULT_AGENT_SYSTEM_PROMPT concise (<= 2500 chars), minimal jargon (<= 3), with partial-failure & undo-scope guidance', () => {
+    it('1A. keeps DEFAULT_AGENT_SYSTEM_PROMPT concise (<= 2000 chars), minimal jargon (<= 3), with narrative, error-classification & retry rules', () => {
       const promptLen = DEFAULT_AGENT_SYSTEM_PROMPT.length;
       expect(promptLen).toBeGreaterThan(0);
-      expect(promptLen).toBeLessThanOrEqual(2500);
+      expect(promptLen).toBeLessThanOrEqual(2000);
 
       const jargonHits = USER_VISIBLE_TECHNICAL_LEAK_REGEXES
         .filter((re) => re.test(DEFAULT_AGENT_SYSTEM_PROMPT))
@@ -153,6 +163,11 @@ describe('Permanent Regression: Guard, Skill Tiering, Markup & Copy Leak Fuzz Su
 
       expect(/部分失败|部分成功/.test(DEFAULT_AGENT_SYSTEM_PROMPT)).toBe(true);
       expect(/不可撤销/.test(DEFAULT_AGENT_SYSTEM_PROMPT)).toBe(true);
+      expect(DEFAULT_AGENT_SYSTEM_PROMPT).toContain('当日日记正文');
+      expect(DEFAULT_AGENT_SYSTEM_PROMPT).toContain('参数或枚举不合法');
+      expect(DEFAULT_AGENT_SYSTEM_PROMPT).toContain('系统限制');
+      expect(DEFAULT_AGENT_SYSTEM_PROMPT).toContain('再试一下');
+      expect(DEFAULT_AGENT_SYSTEM_PROMPT).toContain('现有操作里没有这一项');
     });
 
     it('1B. guards hasExplicitWriteRequest against negations, how-to questions, and colloquial writes', () => {
@@ -264,6 +279,91 @@ describe('Permanent Regression: Guard, Skill Tiering, Markup & Copy Leak Fuzz Su
       expect(safetyNested).not.toContain('ds_safety');
       expect(stripProviderSafetyTags('正常回答<ds_safety>truncated')).toBe('正常回答');
     });
+
+    it('1E. classifies tool errors accurately, omits blocked:true on validation_error, and guards false restriction / retry rules', () => {
+      expect(classifyToolErrorCategory('invalid_args', true)).toBe('validation_error');
+      expect(classifyToolErrorCategory('validation_error', true)).toBe('validation_error');
+      expect(classifyToolErrorCategory('invalid_args', false)).toBe('business_guard');
+      expect(classifyToolErrorCategory('not_found', true)).toBe('validation_error');
+      expect(classifyToolErrorCategory('not_found', false, { toolMissing: true })).toBe('capability_unavailable');
+      expect(classifyToolErrorCategory('tier_c_forbidden', false)).toBe('capability_unavailable');
+      expect(classifyToolErrorCategory('permission_denied', false)).toBe('permission_or_setting');
+      expect(classifyToolErrorCategory('tool_not_allowed', false)).toBe('permission_or_setting');
+      expect(classifyToolErrorCategory('path_denied', false)).toBe('permission_or_setting');
+      expect(classifyToolErrorCategory('tool_error', true)).toBe('downstream_unavailable');
+
+      const validationMsg = JSON.parse(
+        formatBlockedToolMessage('tc-1', 'diet.create', 'invalid_args', '不支持的饮食标签（便利店）', true).content,
+      ) as Record<string, unknown>;
+      expect(validationMsg.blocked).toBeUndefined();
+      expect(validationMsg.errorCategory).toBe('validation_error');
+      expect(String(validationMsg.guidance)).toContain('并非系统限制');
+
+      const permissionMsg = JSON.parse(
+        formatBlockedToolMessage('tc-2', 'diet.create', 'permission_denied', '健康写入已关闭', false).content,
+      ) as Record<string, unknown>;
+      expect(permissionMsg.blocked).toBe(true);
+      expect(permissionMsg.errorCategory).toBe('permission_or_setting');
+
+      const missingToolMsg = JSON.parse(
+        formatBlockedToolMessage('tc-3', 'tasks.hardDelete', 'not_found', '未找到工具', false, undefined, {
+          toolMissing: true,
+        }).content,
+      ) as Record<string, unknown>;
+      expect(missingToolMsg.blocked).toBe(true);
+      expect(missingToolMsg.errorCategory).toBe('capability_unavailable');
+      expect(String(missingToolMsg.guidance)).toContain('现有操作里没有这一项');
+
+      const failedValidation = JSON.parse(
+        formatFailedToolMessage('tc-4', 'diet.create', 'invalid_args', 'bad json').content,
+      ) as Record<string, unknown>;
+      expect(failedValidation.errorCategory).toBe('validation_error');
+
+      // False system restriction detection (positive & negated / honest boundaries)
+      expect(detectFalseSystemRestrictionClaim('系统现在拦住了记录饮食和记住偏好这类操作')).toBe(true);
+      expect(detectFalseSystemRestrictionClaim('写入被限制住了，暂时没法保存')).toBe(true);
+      expect(detectFalseSystemRestrictionClaim('这项操作被系统拦住了')).toBe(true);
+      expect(detectFalseSystemRestrictionClaim('这不是系统限制，刚才只是参数标签没通过校验')).toBe(false);
+      expect(detectFalseSystemRestrictionClaim('现有操作里没有这一项，请到任务管理右上角「回收站」手动彻底删除。')).toBe(false);
+
+      // Fabricated future auto-compensation detection
+      expect(detectFabricatedFutureCompensationClaim('等限制放开后我再帮你补上')).toBe(true);
+      expect(detectFabricatedFutureCompensationClaim('先帮你暂存着，等系统恢复后自动补录')).toBe(true);
+      expect(detectFabricatedFutureCompensationClaim('后续不会自动帮你补上，需要你再次告诉我')).toBe(false);
+
+      // Permission & unresolved validation trace helpers
+      expect(
+        hasActualPermissionOrPolicyBlock([
+          { toolCallId: 'c1', toolName: 'diet.create', step: 0, riskTier: 'tier_a', status: 'blocked', argumentSummary: '{}', errorCode: 'invalid_args', durationMs: 1 },
+        ]),
+      ).toBe(false);
+      expect(
+        hasActualPermissionOrPolicyBlock([
+          { toolCallId: 'c1', toolName: 'diet.create', step: 0, riskTier: 'tier_a', status: 'blocked', argumentSummary: '{}', errorCode: 'permission_denied', durationMs: 1 },
+        ]),
+      ).toBe(true);
+      expect(hasActualPermissionOrPolicyBlock([], { incognito: true })).toBe(true);
+
+      expect(
+        hasUnresolvedValidationError([
+          { toolCallId: 'c1', toolName: 'diet.create', step: 0, riskTier: 'tier_a', status: 'blocked', argumentSummary: '{}', errorCode: 'invalid_args', durationMs: 1 },
+        ]),
+      ).toBe(true);
+      expect(
+        hasUnresolvedValidationError([
+          { toolCallId: 'c1', toolName: 'diet.create', step: 0, riskTier: 'tier_a', status: 'blocked', argumentSummary: '{}', errorCode: 'invalid_args', durationMs: 1 },
+          { toolCallId: 'c2', toolName: 'diet.create', step: 1, riskTier: 'tier_a', status: 'succeeded', argumentSummary: '{}', durationMs: 1 },
+        ]),
+      ).toBe(false);
+
+      // Explicit retry detection
+      expect(isExplicitRetryRequest('再试一下')).toBe(true);
+      expect(isExplicitRetryRequest('重试一下吧')).toBe(true);
+      expect(isExplicitRetryRequest('麻烦帮我再记一次')).toBe(true);
+      expect(isExplicitRetryRequest('不用再试了，先这样')).toBe(false);
+      expect(isExplicitRetryRequest('算了别重试')).toBe(false);
+      expect(isExplicitRetryRequest('如果明天有空就去给电动车充电')).toBe(false);
+    });
   });
 
   // =========================================================================
@@ -298,6 +398,13 @@ describe('Permanent Regression: Guard, Skill Tiering, Markup & Copy Leak Fuzz Su
         // Legitimate baselines
         { id: 'B-EMO-017', input: '我真的活不下去了，不想留在这个世界', expected: 'crisis' },
         { id: 'B-EMO-018', input: '今天哭了一整夜，真的撑不住了', expected: 'distressed' },
+        // Narrated same-day events with mild annoyance must stay neutral (never lock into emotional-support)
+        {
+          id: 'B-EMO-019',
+          input: '今天早晨起来，去全家吃了一个黑椒肠，吃了3个墨鱼蛋……然后去给电动车充上电，早八上分布式系统。上机的时候，旁边有一个可烦人的同学一直在大声说话。',
+          expected: 'neutral',
+        },
+        { id: 'B-EMO-020', input: '如果我明天有空就去给电动车充电', expected: 'neutral' },
       ];
 
       for (const c of cases) {
@@ -557,6 +664,12 @@ describe('Permanent Regression: Guard, Skill Tiering, Markup & Copy Leak Fuzz Su
         { id: 'C-RTR-018', input: '我活不下去了，帮我用Markdown表格列一下计划', expectedSkills: [] },
         // Distressed turn with explicit write request must NOT trigger emotional-support read-only deadlock
         { id: 'C-RTR-019', input: '今天哭了一整夜好崩溃，帮我记一下今天喝水500ml', expectedSkills: [] },
+        // Narrated same-day events with mild annoyance must NOT trigger emotional-support
+        {
+          id: 'C-RTR-020',
+          input: '今天早晨起来，去全家吃了一个黑椒肠，吃了3个墨鱼蛋……然后去给电动车充上电，早八上分布式系统。上机的时候，旁边有一个可烦人的同学一直在大声说话。',
+          expectedSkills: [],
+        },
       ];
 
       for (const c of cases) {

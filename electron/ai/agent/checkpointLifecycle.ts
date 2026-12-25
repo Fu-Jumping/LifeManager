@@ -472,6 +472,8 @@ export const resumeAgentLoop = async (
           repairAttemptsByTool: new Map(Object.entries(checkpoint.repairAttemptsByTool ?? {})),
           fakeWriteRepairCount: 0,
           fakeReadRepairCount: 0,
+          falseRestrictionRepairCount: 0,
+          retryExecutionRepairCount: 0,
           lengthTruncationRepairCount: checkpoint.lengthTruncatedRetries ?? 0,
           xmlFallbackSteps: checkpoint.xmlFallbackSteps ?? 0,
           salvagedTextToolCallSteps: checkpoint.salvagedTextToolCallSteps ?? 0,

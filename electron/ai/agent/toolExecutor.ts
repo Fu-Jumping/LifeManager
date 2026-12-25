@@ -417,8 +417,8 @@ export const executeToolCallBatch = async (params: {
         durationMs: 0,
       });
       const guidance = attempts <= MAX_ARG_REPAIR_RETRIES
-        ? '参数 JSON 解析失败，请检查字段名称、类型与引号格式后重新调用该工具。'
-        : '该工具参数解析重试次数已达上限，请停止重试并直接向用户说明情况。';
+        ? '参数 JSON 格式校验未通过（非系统限制），请修正字段名、类型或引号格式后重新调用该工具（在本轮立即重试）。'
+        : '该工具参数格式修正重试已达上限，请停止重试，向用户如实说明本次未能整理出有效参数并提供换种说法重试的选项；严禁说成“系统限制/被拦住”或承诺日后自动补上。';
       if (attempts > MAX_ARG_REPAIR_RETRIES || state.consecutiveFailureCount >= MAX_CONSECUTIVE_TOOL_FAILURES) {
         state.forceFinalAnswer = true;
       }
@@ -452,7 +452,15 @@ export const executeToolCallBatch = async (params: {
       emitDelta('tool-call-result', JSON.stringify({ toolCallId: call.id, toolName: call.name, status: 'blocked', code: 'not_found', error: userFacing }), step);
       toolMessageByIndex.set(
         callIndex,
-        formatBlockedToolMessage(call.id, call.name, 'not_found', errMsg, false, '该工具不存在或未加载；若为低频工具请先调用 tools.load_extra，否则请勿编造工具名。'),
+        formatBlockedToolMessage(
+          call.id,
+          call.name,
+          'not_found',
+          errMsg,
+          false,
+          '该工具不存在或尚未加载。请先调用 tools.load_extra 核对扩展工具包；若确认现有操作里没有这一项，请如实表述为“现有操作里没有这一项”并给出真实手动路径，切勿编造工具名或说成“系统限制”。',
+          { toolMissing: true },
+        ),
       );
       return;
     }
@@ -543,15 +551,18 @@ export const executeToolCallBatch = async (params: {
       deps,
       effectiveSignal,
       emitDelta,
-      onBlockedGuidance: (_code, message, recoverable) => {
+      onBlockedGuidance: (code, message, recoverable) => {
         if (!recoverable) return undefined;
         const attempts = (state.repairAttemptsByTool.get(call.name) ?? 0) + 1;
         state.repairAttemptsByTool.set(call.name, attempts);
         if (attempts <= MAX_ARG_REPAIR_RETRIES) {
-          return `参数或前置条件校验未通过（${message}），请修正参数后在下一步重试。`;
+          if (code === 'invalid_args' || code === 'validation_error') {
+            return `这是参数或枚举校验未通过（${message}），并非系统限制。请立刻修正参数（换合法枚举值或删掉非必要可选字段）并在本轮下一步重试；严禁向用户说成“系统限制/被拦住”或承诺“等放开后再补上”。`;
+          }
+          return `前置校验未通过（${message}），请核对并修正参数后在下一步重试；严禁说成“系统限制/被拦住”。`;
         }
         state.forceFinalAnswer = true;
-        return `该工具参数自修复已达 ${MAX_ARG_REPAIR_RETRIES} 次上限，请停止重试并直接向用户说明限制。`;
+        return `该工具参数修正重试已达 ${MAX_ARG_REPAIR_RETRIES} 次上限，请停止重试，向用户如实说明原因并提供换方式重来的选项；严禁说成“系统限制/被拦住”或承诺“等放开后再补上”。`;
       },
     });
 

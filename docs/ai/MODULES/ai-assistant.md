@@ -1553,3 +1553,12 @@ UI 实现注意：
 - **`+` 与 `/` 菜单去重**：`ComposerBar.tsx` 的 `+` 菜单仅保留会话级控制（`联网增强`、`无痕模式`、`清空上下文`），不再重复放置快捷模式/短语；`/` 菜单仅保留快捷模式/短语（去除重复的 `/清空上下文`）。
 - **菜单上下自动避让与限高滚动**：新增 `src/components/AIAssistant/usePopoverPlacement.ts` 接入 `+`、`/` 与 `ModelSelect.tsx`；移除启动页强制向下展开覆写，统一按视口上下可用空间动态切换 `data-placement="top" | "bottom"` 并夹紧 `--aiwb-popover-max-height` 防止裁切。
 - **对话列表行按钮去底色**：`ConversationSidebar.tsx` 每条记录的三个悬浮操作按钮（重命名、置顶/取消置顶、删除）在浅/深色常驻、悬停与置顶态均去掉背景底色与边框，仅保留图标颜色反馈。
+
+### 口述事件归口日记、工具错误三分类自修与防假“系统限制”加固（2026-12-25，当前生效形态）
+
+实施计划：`docs/plans/2026-12-25-ai-agent-narrative-error-and-eval-optimization-plan.md`。针对本地手工复现的两类核心体验缺陷完成双层架构加固并扩展评测集：
+
+- **工具错误语义三分类（`toolMessageFormatting.ts` / `toolExecutor.ts` / `sharedToolUtils.ts`）**：新增 `classifyToolErrorCategory` 单一分类函数（`validation_error` / `permission_or_setting` / `capability_unavailable` / `downstream_unavailable` / `business_guard`）。可自修复的参数/枚举校验错误（`validation_error`）不再向模型下发 `"blocked": true`，并附带修正参数或省略非必要可选字段（如 `tags`）的同轮重试指引；`normalizeFoodSourceTags` 明确提示 `tags` 为可选字段；工具缺失（`{ toolMissing: true }`）指引模型先调 `tools.load_extra` 核对后再答“现有操作里没有这一项”及真实手动路径。
+- **提示词与技能规程升级（`runPreflight.ts` / `capture-and-triage/SKILL.md` / `emotional-support/SKILL.md`）**：明确不把记录触发绑死在“帮我记一下”等指令词上——口述中出现当日已发生事件（时间+行为）且夹带轻吐槽时先简短共情，有专属入口的项直接记录，无专属入口的事实默认归口当日日记正文（追加并告知可一键撤销，或做轻量询问），绝不擅自建待办；明确假设/条件句不记录；明确报错三分类自修、禁说“系统限制/被拦住”、禁许诺未来自动补上、用户说“再试一下”必须重调、声明“做不到”前先查 `tools.load_extra`。
+- **运行期防假“系统限制”与强制重调护栏（`responseGuards.ts` / `stepRunner.ts` / `agentLoop.ts` / `checkpointLifecycle.ts`）**：新增 `hasActualPermissionOrPolicyBlock`、`hasUnresolvedValidationError`、`detectFalseSystemRestrictionClaim`、`detectFabricatedFutureCompensationClaim`、`isExplicitRetryRequest`；在非真实权限拦截且非联网关闭提示场景下，自动拦截并静默自修“系统限制/写入被拦/等放开后补上”与“再试一下却 0 工具调用”回复。
+- **离线回归与口语化盲测扩容（`eval:wild` 18 → 22 组）**：新增 `W19`（复现黑椒肠/墨鱼蛋+充电+早八+烦人同学）、`W20`（非法饮食标签诱导自修与禁假系统限制）、`W21`（回收站彻底删除先查 `tools.load_extra` 再给任务管理右上角「回收站」路径）、`W22`（假设句零写入）；独立评委同步纳入假系统限制/漏收口述事件检查。

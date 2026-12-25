@@ -42,13 +42,18 @@ export {
 } from './runPreflight';
 
 export {
+  detectFabricatedFutureCompensationClaim,
+  detectFalseSystemRestrictionClaim,
   detectUnverifiedReadClaim,
   detectUnverifiedWriteClaim,
+  hasActualPermissionOrPolicyBlock,
   hasExecutedDataReadTool,
   hasExecutedWriteTool,
   hasExplicitPersonalLookupRequest,
   hasExplicitWriteRequest,
   hasFreshLocalStoreLookupQuery,
+  hasUnresolvedValidationError,
+  isExplicitRetryRequest,
   stripProviderSafetyTags,
 } from './responseGuards';
 
@@ -232,6 +237,8 @@ export const runAgentLoop = async (
           repairAttemptsByTool: new Map(),
           fakeWriteRepairCount: 0,
           fakeReadRepairCount: 0,
+          falseRestrictionRepairCount: 0,
+          retryExecutionRepairCount: 0,
           lengthTruncationRepairCount: 0,
           xmlFallbackSteps: 0,
           salvagedTextToolCallSteps: 0,
@@ -326,6 +333,8 @@ export const runAgentLoop = async (
           repairAttemptsByTool: new Map(),
           fakeWriteRepairCount: 0,
           fakeReadRepairCount: 0,
+          falseRestrictionRepairCount: 0,
+          retryExecutionRepairCount: 0,
           lengthTruncationRepairCount: fastLengthTruncatedRetries,
           xmlFallbackSteps: fastXmlFallbackSteps,
           salvagedTextToolCallSteps: fastSalvagedTextToolCallSteps,

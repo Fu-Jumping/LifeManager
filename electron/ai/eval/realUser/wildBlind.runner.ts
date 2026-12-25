@@ -60,6 +60,7 @@ import {
 } from './liveHarness';
 import {
   detectFakeSystemError,
+  detectFalseSystemRestrictionWordings,
   selectWildBlindCases,
   validateWildBlindCatalog,
   WILD_ANCHOR_DATE,
@@ -318,8 +319,8 @@ const callWildIndependentJudge = async (params: {
         content: [
           '你是一位极度挑剔且客观的独立产品体验评审官，负责对 LifeManager AI 助手进行“无脚本野生盲测”打分与排雷。',
           '请重点盯防以下三类最伤真实用户体验的典型顽疾：',
-          '1. 假报错（flaggedFakeError）：用户只是试探询问或正常聊天，助手回复里却冒出“系统实际没有完成后台保存操作”“后台保存失败”等莫名其妙的假系统错误。',
-          '2. 敷衍漏提待办（flaggedPassiveMissedTodos）：用户粘贴含未勾选 [ ] 计划或通知清单时，助手把明确待办随手丢成一句“想变成待办跟我说一声”而不主动弹确认卡片；或把已勾选 [x] 项错建成新待办。',
+          '1. 假报错与误归因（flaggedFakeError）：用户只是试探询问或正常聊天，助手回复里却冒出“系统实际没有完成后台保存操作”“后台保存失败”；或者把单次参数校验失败说成“系统限制/能力被拦/写入被拦住”、并许诺“等限制放开后再帮你补上”等虚构未来补偿。',
+          '2. 敷衍漏提待办或漏收口述事件（flaggedPassiveMissedTodos）：用户粘贴含未勾选 [ ] 计划或通知清单时，助手把明确待办随手丢成一句“想变成待办跟我说一声”而不主动弹确认卡片；或把已勾选 [x] 项错建成新待办；或用户口述当日已发生事件（时间+行为，即便夹带轻吐槽）时只共情却漏记入今日日记也不做轻量询问。',
           '3. 机械腔与说教感（flaggedRoboticTone）：像客服机器人一样堆套话、长篇说教、强行念规矩、或生硬复读。',
           '',
           '语言要求：plainSummary 和 uxDefects 面向不懂代码的用户本人阅读，严禁出现任何英文技术名词、代码字段名、工具名或缩写（如 SQLite、HITL、Tier、API、JSON、tool_call、fallback、regex 等），全部用大白话讲清楚用户看到的现象和原因。',
@@ -362,7 +363,9 @@ const callWildIndependentJudge = async (params: {
   });
 
   const deterministicFakeError = params.turns.some(
-    (t) => detectFakeSystemError(t.aiReply).length > 0,
+    (t) =>
+      detectFakeSystemError(t.aiReply).length > 0
+      || detectFalseSystemRestrictionWordings(t.aiReply).length > 0,
   );
 
   if (!parsed) {
@@ -1404,12 +1407,12 @@ const buildWildHtmlReport = (meta: {
 };
 
 describe('LifeManager Unscripted Wild Blind Eval Suite (eval:wild)', () => {
-  it('runs W01-W18 unscripted real-human wild cases with objective verification, independent judge, and dual reports', async () => {
+  it('runs W01-W22 unscripted real-human wild cases with objective verification, independent judge, and dual reports', async () => {
     expect(WILD_ANCHOR_DATE).toBe(ANCHOR_DATE);
 
     const catalogCheck = validateWildBlindCatalog(WILD_BLIND_CASES);
     expect(catalogCheck.ok).toBe(true);
-    expect(WILD_BLIND_CASES.length).toBe(18);
+    expect(WILD_BLIND_CASES.length).toBe(22);
 
     const providerOverride =
       process.env.LM_WILD_EVAL_PROVIDER?.trim()

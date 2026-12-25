@@ -38,6 +38,9 @@ import {
   runAgentLoop,
   stripProviderSafetyTags,
 } from './agentLoop';
+import { createAgentToolRegistry } from '../tools/toolRegistry';
+import { createWriteTools } from '../tools/writeTools';
+import type { DBData } from '../../../src/types';
 
 const createTestRegistry = (
   runAgentStepImpl: (request: AgentStepRequest) => Promise<AgentStepSuccess>,
@@ -4448,6 +4451,296 @@ describe('agentLoop', () => {
       expect(resumed.replyText).toContain('删除完毕');
 
       db.close();
+    });
+
+    it('replays narrative+venting event logging (diet + journal append, 0 tasks) and hypothetical no-write guard', async () => {
+      const createdDiet: Array<Record<string, unknown>> = [];
+      const appendedJournals: Array<Record<string, unknown>> = [];
+      const createdTasks: Array<Record<string, unknown>> = [];
+
+      const dietTool: AgentRegisteredTool = {
+        definition: { name: 'diet.create', description: '记录饮食', parameters: { type: 'object', properties: { name: { type: 'string' }, type: { type: 'string' } }, required: ['name'] } },
+        riskTier: 'tier_a',
+        readOnly: false,
+        execute: async (args) => {
+          createdDiet.push(args);
+          return { kind: 'ok', data: { record: args }, summary: `已记录饮食「${String(args.name)}」`, undoToken: 'undo-diet-1', mutatedCollections: ['dietRecords'] };
+        },
+      };
+      const journalTool: AgentRegisteredTool = {
+        definition: { name: 'journal.appendDailySummary', description: '追加日记', parameters: { type: 'object', properties: { appendText: { type: 'string' } }, required: ['appendText'] } },
+        riskTier: 'tier_a',
+        readOnly: false,
+        execute: async (args) => {
+          appendedJournals.push(args);
+          return { kind: 'ok', data: { journal: args }, summary: '已向今日日记追加内容', undoToken: 'undo-journal-1', mutatedCollections: ['journals'] };
+        },
+      };
+      const taskCreateTool: AgentRegisteredTool = {
+        definition: { name: 'task.create', description: '创建任务', parameters: { type: 'object', properties: { title: { type: 'string' } }, required: ['title'] } },
+        riskTier: 'tier_a',
+        readOnly: false,
+        execute: async (args) => {
+          createdTasks.push(args);
+          return { kind: 'ok', data: { task: args }, summary: '已创建任务', mutatedCollections: ['tasks'] };
+        },
+      };
+
+      let stepIdx = 0;
+      const registry = createTestRegistry(async () => {
+        stepIdx += 1;
+        if (stepIdx === 1) {
+          return {
+            surface: 'chat-completions',
+            message: 'log-diet-and-journal',
+            text: '',
+            toolCalls: [
+              { id: 'c1', name: 'diet.create', argumentsRaw: JSON.stringify({ name: '黑椒肠、3个墨鱼蛋', type: 'breakfast' }) },
+              { id: 'c2', name: 'journal.appendDailySummary', argumentsRaw: JSON.stringify({ appendText: '早晨给电动车充上电，早八上分布式系统；上机时旁边同学一直大声说话有点吵。' }) },
+            ],
+            finishReason: 'tool_calls',
+          };
+        }
+        return {
+          surface: 'chat-completions',
+          message: 'done',
+          text: '上机时旁边一直大声说话确实很吵人。我已顺手把早饭（黑椒肠和 3 个墨鱼蛋）记进饮食记录，也把给电动车充电、早八上分布式系统追加到了今天日记里（如需撤回可点一键撤销）。',
+          toolCalls: [],
+          finishReason: 'stop',
+        };
+      });
+
+      const narrativeInput = '今天早晨起来，去全家吃了一个黑椒肠，吃了3个墨鱼蛋……然后去给电动车充上电，早八上分布式系统。上机的时候，旁边有一个可烦人的同学一直在大声说话。';
+      const res = await runAgentLoop(
+        createBaseInput({ runId: 'run-narrative-1', input: narrativeInput }),
+        { apiKey: 'sk-ok', toolBus: createMockToolBus([dietTool, journalTool, taskCreateTool]), registry },
+      );
+
+      expect(res.status).toBe('completed');
+      expect(res.emotionLevel).toBe('neutral');
+      expect(createdDiet).toHaveLength(1);
+      expect(appendedJournals).toHaveLength(1);
+      expect(createdTasks).toHaveLength(0);
+      expect(res.replyText).toContain('一键撤销');
+
+      // Hypothetical sentence -> 0 writes
+      const hypoRegistry = createTestRegistry(async () => ({
+        surface: 'chat-completions',
+        message: 'no-write',
+        text: '好的，这是明天的计划假设，我先不帮你记录；明天真要去充电或需要提醒再告诉我。',
+        toolCalls: [],
+        finishReason: 'stop',
+      }));
+      const hypoRes = await runAgentLoop(
+        createBaseInput({ runId: 'run-hypo-1', input: '如果我明天有空就去充电' }),
+        { apiKey: 'sk-ok', toolBus: createMockToolBus([dietTool, journalTool, taskCreateTool]), registry: hypoRegistry },
+      );
+      expect(hypoRes.status).toBe('completed');
+      expect(createdDiet).toHaveLength(1);
+      expect(appendedJournals).toHaveLength(1);
+      expect(createdTasks).toHaveLength(0);
+    });
+
+    it('self-repairs invalid diet enum tag without blocked:true, intercepts false system-restriction claims, respects real permission blocks, and forces re-execution on 再试一下', async () => {
+      // 2a + 2b: real writeTools diet.create enum failure -> model falsely says "系统限制" -> guard resets & forces self-repair -> retry succeeds
+      let dbState: DBData = {
+        tasks: [], habits: [], habitRecords: [], focusLogs: [], countdowns: [], journals: {},
+        courses: [], courseExceptions: [], semesters: [], weeklyReviews: [], sleepRecords: [],
+        dietRecords: [], waterRecords: [], progressRecords: [], taskOccurrences: [],
+        dietFavorites: [], reflectionLetters: [],
+      };
+      const realBus = createAgentToolRegistry(createWriteTools({
+        getSnapshot: () => dbState,
+        mutateDB: async (mutator) => {
+          const draft = structuredClone(dbState);
+          const { result } = mutator(draft);
+          dbState = draft;
+          return result;
+        },
+        now: () => '2026-12-25T09:00:00.000Z',
+      }));
+
+      const capturedRequests: AgentStepRequest[] = [];
+      let stepCount = 0;
+      const events: Array<{ kind: AIStreamDeltaKind; payload: string }> = [];
+      const repairRegistry = createTestRegistry(async (req) => {
+        capturedRequests.push(req);
+        stepCount += 1;
+        if (stepCount === 1) {
+          return {
+            surface: 'chat-completions',
+            message: 'bad-tag',
+            text: '',
+            toolCalls: [{ id: 'tc-diet-bad', name: 'diet.create', argumentsRaw: JSON.stringify({ name: '黑椒肠和墨鱼蛋', type: 'breakfast', tags: ['便利店'] }) }],
+            finishReason: 'tool_calls',
+          };
+        }
+        if (stepCount === 2) {
+          // Verify tool message sent back to LLM omitted blocked:true and used errorCategory=validation_error
+          const toolMsg = req.messages.find((m) => m.role === 'tool' && m.toolCallId === 'tc-diet-bad');
+          expect(toolMsg).toBeTruthy();
+          const parsed = JSON.parse(toolMsg!.content) as Record<string, unknown>;
+          expect(parsed.blocked).toBeUndefined();
+          expect(parsed.errorCategory).toBe('validation_error');
+          expect(String(parsed.message)).toContain('tags 为可选字段');
+          return {
+            surface: 'chat-completions',
+            message: 'false-restriction',
+            text: '系统现在拦住了记录饮食这类操作，等限制放开后我再帮你补上。',
+            toolCalls: [],
+            finishReason: 'stop',
+          };
+        }
+        if (stepCount === 3) {
+          return {
+            surface: 'chat-completions',
+            message: 'retry-fixed',
+            text: '',
+            toolCalls: [{ id: 'tc-diet-ok', name: 'diet.create', argumentsRaw: JSON.stringify({ name: '黑椒肠和墨鱼蛋', type: 'breakfast' }) }],
+            finishReason: 'tool_calls',
+          };
+        }
+        return {
+          surface: 'chat-completions',
+          message: 'final-ok',
+          text: '已帮你把早餐「黑椒肠和墨鱼蛋」记进饮食记录了。',
+          toolCalls: [],
+          finishReason: 'stop',
+        };
+      });
+
+      const repairRes = await runAgentLoop(
+        createBaseInput({ runId: 'run-enum-repair', input: '帮我记早餐黑椒肠和墨鱼蛋，标签写便利店', nowIso: '2026-12-25T09:00:00+08:00' }),
+        {
+          apiKey: 'sk-ok',
+          toolBus: realBus,
+          registry: repairRegistry,
+          onStreamDelta: (_rid, evt) => events.push({ kind: evt.kind, payload: evt.payload }),
+        },
+      );
+      expect(repairRes.status).toBe('completed');
+      expect(dbState.dietRecords).toHaveLength(1);
+      expect(dbState.dietRecords[0]?.name).toBe('黑椒肠和墨鱼蛋');
+      expect(repairRes.replyText).not.toContain('系统限制');
+      expect(repairRes.replyText).not.toContain('拦住');
+      expect(events.some((e) => e.kind === 'reset')).toBe(true);
+      expect(
+        capturedRequests[2]?.messages.some((m) => m.role === 'user' && m.content.includes('参数或枚举值未通过校验')),
+      ).toBe(true);
+
+      // 2c: Real permission block does NOT trigger false-restriction guard on honest explanation
+      let permCalls = 0;
+      const permBus = createMockToolBus([{
+        definition: { name: 'diet.create', description: '记录饮食', parameters: { type: 'object', properties: { name: { type: 'string' } } } },
+        riskTier: 'tier_a',
+        readOnly: false,
+        execute: async () => ({ kind: 'blocked', code: 'permission_denied', message: '健康写入开关已关闭', recoverable: false }),
+      }]);
+      const permRegistry = createTestRegistry(async () => {
+        permCalls += 1;
+        if (permCalls === 1) {
+          return { surface: 'chat-completions', message: 'try', text: '', toolCalls: [{ id: 'p1', name: 'diet.create', argumentsRaw: '{"name":"包子"}' }], finishReason: 'tool_calls' };
+        }
+        return {
+          surface: 'chat-completions',
+          message: 'honest-perm',
+          text: '当前已在设置中关闭允许写入健康记录，写入被拦住了，你可以前往设置 → AI 助手打开开关。',
+          toolCalls: [],
+          finishReason: 'stop',
+        };
+      });
+      const permRes = await runAgentLoop(
+        createBaseInput({ runId: 'run-real-perm', input: '帮我记个包子' }),
+        { apiKey: 'sk-ok', toolBus: permBus, registry: permRegistry },
+      );
+      expect(permRes.status).toBe('completed');
+      expect(permCalls).toBe(2);
+
+      // 2d: Explicit "再试一下" with 0 tool calls on multi-turn history triggers forced retry repair
+      let retryStep = 0;
+      const retryToolCalls: string[] = [];
+      const retryBus = createMockToolBus([{
+        definition: { name: 'diet.create', description: '记录饮食', parameters: { type: 'object', properties: { name: { type: 'string' } } } },
+        riskTier: 'tier_a',
+        readOnly: false,
+        execute: async (args) => {
+          retryToolCalls.push(String(args.name));
+          return { kind: 'ok', data: {}, summary: '已记下包子', mutatedCollections: ['dietRecords'] };
+        },
+      }]);
+      const retryRegistry = createTestRegistry(async () => {
+        retryStep += 1;
+        if (retryStep === 1) {
+          return { surface: 'chat-completions', message: 'skip-tool', text: '刚才没能记录，现在也还是没法写入。', toolCalls: [], finishReason: 'stop' };
+        }
+        if (retryStep === 2) {
+          return { surface: 'chat-completions', message: 're-invoke', text: '', toolCalls: [{ id: 'r1', name: 'diet.create', argumentsRaw: '{"name":"包子"}' }], finishReason: 'tool_calls' };
+        }
+        return { surface: 'chat-completions', message: 'done', text: '重新试了一下，已经帮你记下包子了。', toolCalls: [], finishReason: 'stop' };
+      });
+      const retryRes = await runAgentLoop(
+        createBaseInput({
+          runId: 'run-explicit-retry',
+          input: '再试一下',
+          history: [
+            { role: 'user', content: '帮我记一个包子' },
+            { role: 'assistant', content: '刚才参数校验没通过，暂时没记上。' },
+          ],
+        }),
+        { apiKey: 'sk-ok', toolBus: retryBus, registry: retryRegistry },
+      );
+      expect(retryRes.status).toBe('completed');
+      expect(retryToolCalls).toEqual(['包子']);
+      expect(retryRes.replyText).toContain('已经帮你记下包子');
+    });
+
+    it('checks tools.load_extra before reporting unavailable permanent recycle-bin purge capability', async () => {
+      const invokedTools: string[] = [];
+      const loadExtraTool: AgentRegisteredTool = {
+        definition: {
+          name: 'tools.load_extra',
+          description: '加载扩展工具包',
+          parameters: { type: 'object', properties: { domains: { type: 'array', items: { type: 'string' } } } },
+        },
+        riskTier: 'read',
+        readOnly: true,
+        internalOnly: true,
+        execute: async (args) => {
+          invokedTools.push(`tools.load_extra:${JSON.stringify(args.domains)}`);
+          return { kind: 'ok', summary: '已加载 tasks_advanced（仅含恢复与批量更新，无彻底删除入口）', data: { loadedDomains: ['tasks_advanced'] } };
+        },
+      };
+      const softDeleteTool: AgentRegisteredTool = {
+        definition: { name: 'task.softDelete', description: '软删除', parameters: { type: 'object', properties: { taskId: { type: 'string' } } } },
+        riskTier: 'tier_b',
+        readOnly: false,
+        execute: async () => ({ kind: 'ok', summary: 'soft', data: {} }),
+      };
+
+      let step = 0;
+      const registry = createTestRegistry(async () => {
+        step += 1;
+        if (step === 1) {
+          return { surface: 'chat-completions', message: 'check-extra', text: '', toolCalls: [{ id: 'le-1', name: 'tools.load_extra', argumentsRaw: '{"domains":["tasks_advanced"]}' }], finishReason: 'tool_calls' };
+        }
+        return {
+          surface: 'chat-completions',
+          message: 'honest-missing',
+          text: '我核对过扩展操作清单，现有操作里没有这一项（彻底删除或清空回收站）。你可以前往任务管理页面右上角打开「回收站」，在里面手动彻底删除或清空。',
+          toolCalls: [],
+          finishReason: 'stop',
+        };
+      });
+
+      const res = await runAgentLoop(
+        createBaseInput({ runId: 'run-recycle-purge', input: '帮我把回收站里的旧任务彻底删除并清空回收站' }),
+        { apiKey: 'sk-ok', toolBus: createMockToolBus([loadExtraTool, softDeleteTool]), registry },
+      );
+      expect(res.status).toBe('completed');
+      expect(invokedTools).toEqual(['tools.load_extra:["tasks_advanced"]']);
+      expect(res.replyText).toContain('现有操作里没有这一项');
+      expect(res.replyText).toContain('回收站');
+      expect(res.replyText).not.toContain('系统限制');
     });
   });
 });

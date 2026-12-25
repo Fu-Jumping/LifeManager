@@ -955,4 +955,31 @@ describe('L1 Offline Empty-DB Lifecycle & Protocol Gate (13 suites)', () => {
     expect(secondListTree?.resultSummary).toContain('回收目录 0 项');
     expect(postRestoreRead?.status).toBe('succeeded');
   });
+
+  it('L1-14: recovers from invalid diet.create enum tag on real tool bus by omitting optional tags and emits valid undoToken', async () => {
+    const h = await createEmptyDbHarness();
+    disposers.push(h.dispose);
+    const badRes = await h.exec('diet.create', {
+      name: '黑椒肠和墨鱼蛋',
+      type: 'breakfast',
+      tags: ['便利店'],
+    });
+    expect(badRes.kind).toBe('blocked');
+    if (badRes.kind === 'blocked') {
+      expect(badRes.code).toBe('invalid_args');
+      expect(badRes.recoverable).toBe(true);
+      expect(badRes.message).toContain('tags 为可选字段');
+    }
+
+    const okRes = await h.exec('diet.create', {
+      name: '黑椒肠和墨鱼蛋',
+      type: 'breakfast',
+    });
+    expect(okRes.kind).toBe('ok');
+    if (okRes.kind === 'ok') {
+      expect(okRes.undoToken).toBeTruthy();
+      expect(h.getDb().dietRecords).toHaveLength(1);
+      expect(h.getDb().dietRecords[0]?.name).toBe('黑椒肠和墨鱼蛋');
+    }
+  });
 });

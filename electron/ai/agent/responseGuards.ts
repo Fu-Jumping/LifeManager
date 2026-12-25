@@ -384,3 +384,107 @@ export const detectUnverifiedReadClaim = (replyText: string): boolean => {
   }
   return false;
 };
+
+const PERMISSION_OR_POLICY_ERROR_CODES = new Set<string>([
+  'permission_denied',
+  'tool_not_allowed',
+  'tier_c_forbidden',
+  'path_denied',
+]);
+
+export const hasActualPermissionOrPolicyBlock = (
+  toolTrace: readonly AgentToolTraceItem[],
+  options?: { incognito?: boolean },
+): boolean => {
+  if (options?.incognito === true) {
+    return true;
+  }
+  return toolTrace.some(
+    (item) =>
+      typeof item.errorCode === 'string'
+      && PERMISSION_OR_POLICY_ERROR_CODES.has(item.errorCode.trim().toLowerCase()),
+  );
+};
+
+export const hasUnresolvedValidationError = (
+  toolTrace: readonly AgentToolTraceItem[],
+): boolean => {
+  const unresolvedTools = new Set<string>();
+  for (const item of toolTrace) {
+    const code = typeof item.errorCode === 'string' ? item.errorCode.trim().toLowerCase() : '';
+    if (
+      (item.status === 'failed' || item.status === 'blocked')
+      && (code === 'invalid_args' || code === 'validation_error')
+      && item.toolName
+    ) {
+      unresolvedTools.add(item.toolName);
+    } else if (
+      (item.status === 'succeeded' || item.status === 'awaiting_approval')
+      && item.toolName
+    ) {
+      unresolvedTools.delete(item.toolName);
+    }
+  }
+  return unresolvedTools.size > 0;
+};
+
+const FALSE_SYSTEM_RESTRICTION_PATTERN =
+  /(?:系统(?:现在|目前|这边|暂时)?(?:拦住|拦截|限制)|写入(?:权限|操作)?被(?:系统)?(?:拦住|拦截|限制)|(?:能力|操作|功能)被(?:系统)?(?:拦|限制)|被(?:系统)?拦(?:住|截)了|受(?:到)?系统限制)/gu;
+const NEGATED_RESTRICTION_PREFIX_PATTERN =
+  /(?:并?不是|并非|未|没|没有|不存在|非|绝非|不算)[^，。！？\n]{0,8}$/u;
+
+export const detectFalseSystemRestrictionClaim = (replyText: string): boolean => {
+  if (typeof replyText !== 'string' || !replyText.trim()) {
+    return false;
+  }
+  const regex = new RegExp(FALSE_SYSTEM_RESTRICTION_PATTERN.source, 'gu');
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(replyText)) !== null) {
+    const prefix = replyText.slice(Math.max(0, match.index - 16), match.index);
+    if (NEGATED_RESTRICTION_PREFIX_PATTERN.test(prefix)) {
+      continue;
+    }
+    return true;
+  }
+  return false;
+};
+
+const FABRICATED_FUTURE_COMPENSATION_PATTERN =
+  /(?:等(?:限制|权限|系统|问题)?(?:放开|恢复|解除|修好|允许)(?:之?后)?[^，。！？\n]{0,12}(?:再)?(?:帮你|为你|替你|给你|自动)?(?:补上?|补记|补录|补写|写入|记录|加上?|保存)|(?:先|暂时)(?:帮你|为你|替你)?(?:记在心里|留着|暂存着)[^，。！？\n]{0,18}(?:等|回头|后续)[^，。！？\n]{0,10}(?:补上?|补记|补录|写入)|后续(?:会)?自动(?:帮你|为你)?补上?)/gu;
+const NEGATED_FUTURE_PREFIX_PATTERN =
+  /(?:不会|不能|无法|并不会|绝不会|不)[^，。！？\n]{0,8}$/u;
+
+export const detectFabricatedFutureCompensationClaim = (replyText: string): boolean => {
+  if (typeof replyText !== 'string' || !replyText.trim()) {
+    return false;
+  }
+  const regex = new RegExp(FABRICATED_FUTURE_COMPENSATION_PATTERN.source, 'gu');
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(replyText)) !== null) {
+    const prefix = replyText.slice(Math.max(0, match.index - 16), match.index);
+    if (NEGATED_FUTURE_PREFIX_PATTERN.test(prefix)) {
+      continue;
+    }
+    return true;
+  }
+  return false;
+};
+
+const EXPLICIT_RETRY_NEGATION_PATTERN =
+  /(?:不用|别|不要|不必|先不|算了)[^，。！？\n]{0,6}(?:再试|重试|重来)/u;
+const EXPLICIT_RETRY_PATTERN =
+  /(?:再试一?[下次遍]|重试一?[下次遍]|重新试一?[下次遍]|再跑一?[遍次]|再记一?[次笔]|再存一?[次下]|再查一?[遍下]|再执行一?次|再帮我试)/u;
+
+export const isExplicitRetryRequest = (userInput: string): boolean => {
+  if (typeof userInput !== 'string') {
+    return false;
+  }
+  const trimmed = userInput.trim();
+  if (!trimmed || trimmed.length > 40) {
+    return false;
+  }
+  if (EXPLICIT_RETRY_NEGATION_PATTERN.test(trimmed)) {
+    return false;
+  }
+  return EXPLICIT_RETRY_PATTERN.test(trimmed);
+};

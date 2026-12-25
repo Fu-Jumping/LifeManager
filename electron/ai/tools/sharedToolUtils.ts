@@ -361,7 +361,7 @@ export const normalizeFoodSourceTags = (
   if (invalid.length > 0) {
     return {
       ok: false,
-      error: `${toolName} 包含不受支持的饮食标签（${invalid.join('、')}），受支持标签：${VALID_FOOD_SOURCES.join(' / ')}`,
+      error: `${toolName} 包含不受支持的饮食标签（${invalid.join('、')}）；tags 为可选字段，可省略不传或改用受支持标签：${VALID_FOOD_SOURCES.join(' / ')}`,
     };
   }
   return { ok: true, tags: normalized };

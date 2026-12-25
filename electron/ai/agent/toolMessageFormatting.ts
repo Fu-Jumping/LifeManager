@@ -188,6 +188,60 @@ export const formatOkToolMessage = (
   };
 };
 
+export type ToolErrorCategory =
+  | 'validation_error'
+  | 'permission_or_setting'
+  | 'capability_unavailable'
+  | 'downstream_unavailable'
+  | 'business_guard';
+
+/**
+ * 统一将工具失败/拦截错误码归类为面向大模型决策的语义分类，
+ * 避免把参数校验错误混同为“权限或系统限制被拦住”。
+ */
+export const classifyToolErrorCategory = (
+  code: string,
+  recoverable: boolean,
+  options?: { toolMissing?: boolean },
+): ToolErrorCategory => {
+  const normalizedCode = typeof code === 'string' ? code.trim().toLowerCase() : '';
+  if (options?.toolMissing === true || normalizedCode === 'tier_c_forbidden') {
+    return 'capability_unavailable';
+  }
+  if (
+    normalizedCode === 'permission_denied'
+    || normalizedCode === 'tool_not_allowed'
+    || normalizedCode === 'path_denied'
+  ) {
+    return 'permission_or_setting';
+  }
+  if (normalizedCode === 'invalid_args' || normalizedCode === 'validation_error') {
+    return recoverable ? 'validation_error' : 'business_guard';
+  }
+  if (normalizedCode === 'not_found') {
+    return recoverable ? 'validation_error' : 'capability_unavailable';
+  }
+  if (normalizedCode === 'error' || normalizedCode === 'tool_error') {
+    return 'downstream_unavailable';
+  }
+  return 'business_guard';
+};
+
+const buildDefaultErrorGuidance = (errorCategory: ToolErrorCategory): string | undefined => {
+  switch (errorCategory) {
+    case 'validation_error':
+      return '这是参数或枚举值未通过校验导致的单次调用失败，并非系统限制或权限被拦。请自行修正参数（换成合法枚举值，或删掉非必要可选字段如 tags）并在本轮立即重试一次；严禁表述为“系统限制/被拦住”或承诺“等放开后再补上”。';
+    case 'permission_or_setting':
+      return '这是权限、当前模式或开关导致的真实限制。请如实向用户说明具体原因并指明对应的设置路径；严禁许诺“等放开后再自动帮你补上”。';
+    case 'capability_unavailable':
+      return '请先核对扩展工具清单（必要时调用 tools.load_extra）；确认确实没有该入口后，表述为“现有操作里没有这一项”并给出真实手动路径，严禁编造已完成或说成“系统限制”。';
+    case 'downstream_unavailable':
+      return '本次操作因服务或执行异常暂时未能完成，并非系统限制或权限被拦。请如实向用户说明并提供换种方式或稍后重试的选项，严禁许诺未来自动补录。';
+    default:
+      return undefined;
+  }
+};
+
 export const formatBlockedToolMessage = (
   toolCallId: string,
   toolName: string,
@@ -195,22 +249,28 @@ export const formatBlockedToolMessage = (
   message: string,
   recoverable: boolean,
   guidance?: string,
-): Extract<AgentMessage, { role: 'tool' }> => ({
-  role: 'tool',
-  toolCallId,
-  toolName,
-  content: truncateToolResultOnPush(
+  options?: { toolMissing?: boolean },
+): Extract<AgentMessage, { role: 'tool' }> => {
+  const errorCategory = classifyToolErrorCategory(code, recoverable, options);
+  const resolvedGuidance = guidance ?? buildDefaultErrorGuidance(errorCategory);
+  return {
+    role: 'tool',
+    toolCallId,
     toolName,
-    JSON.stringify({
-      ok: false,
-      blocked: true,
-      code,
-      message,
-      recoverable,
-      ...(guidance ? { guidance } : {}),
-    }),
-  ),
-});
+    content: truncateToolResultOnPush(
+      toolName,
+      JSON.stringify({
+        ok: false,
+        ...(errorCategory === 'validation_error' ? {} : { blocked: true }),
+        errorCategory,
+        code,
+        message,
+        recoverable,
+        ...(resolvedGuidance ? { guidance: resolvedGuidance } : {}),
+      }),
+    ),
+  };
+};
 
 export const formatFailedToolMessage = (
   toolCallId: string,
@@ -218,20 +278,29 @@ export const formatFailedToolMessage = (
   errorCode: string,
   message: string,
   guidance?: string,
-): Extract<AgentMessage, { role: 'tool' }> => ({
-  role: 'tool',
-  toolCallId,
-  toolName,
-  content: truncateToolResultOnPush(
+): Extract<AgentMessage, { role: 'tool' }> => {
+  const normalizedCode = typeof errorCode === 'string' ? errorCode.trim().toLowerCase() : '';
+  const errorCategory: ToolErrorCategory =
+    normalizedCode === 'invalid_args' || normalizedCode === 'validation_error'
+      ? 'validation_error'
+      : 'downstream_unavailable';
+  const resolvedGuidance = guidance ?? buildDefaultErrorGuidance(errorCategory);
+  return {
+    role: 'tool',
+    toolCallId,
     toolName,
-    JSON.stringify({
-      ok: false,
-      error: errorCode,
-      message,
-      ...(guidance ? { guidance } : {}),
-    }),
-  ),
-});
+    content: truncateToolResultOnPush(
+      toolName,
+      JSON.stringify({
+        ok: false,
+        errorCategory,
+        error: errorCode,
+        message,
+        ...(resolvedGuidance ? { guidance: resolvedGuidance } : {}),
+      }),
+    ),
+  };
+};
 
 export const upsertToolTraceItem = (
   toolTrace: AgentToolTraceItem[],
