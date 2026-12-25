@@ -426,10 +426,15 @@ describe('ftsIndexRepository', () => {
 
     try {
       // 3+ terms query forces fallbackTerms.length > 2 so fallback only triggers via ftsFailed.
-      const recordHits = repo.searchRecords({ query: '高数 睡眠 复盘' });
+      const recordHits = repo.searchRecords({ query: '图书馆 睡眠 复盘' });
       expect(recordHits.length).toBeGreaterThan(0);
       expect(recordHits.every((r) => r.matchSource === 'like')).toBe(true);
-      expect(repo.searchRecords({ query: '图书馆 睡眠 复盘' })).toEqual([]);
+
+      // requireAllTerms: true enforces strict AND even in LIKE fallback
+      const strictRecordHits = repo.searchRecords({ query: '高数 睡眠 复盘', requireAllTerms: true });
+      expect(strictRecordHits.length).toBeGreaterThan(0);
+      expect(strictRecordHits.every((r) => r.matchSource === 'like')).toBe(true);
+      expect(repo.searchRecords({ query: '图书馆 睡眠 复盘', requireAllTerms: true })).toEqual([]);
 
       const noteHits = repo.searchNotes({ query: '图书馆 错题 复盘' });
       expect(noteHits.length).toBeGreaterThan(0);
@@ -663,9 +668,141 @@ describe('ftsIndexRepository', () => {
         },
       ]);
 
-      expect(repo.searchRecords({ query: 'React 性能' })).toEqual([]);
-      expect(repo.searchNotes({ query: 'React 性能' })).toEqual([]);
-      expect(repo.searchNotes({ query: 'React 性能 不存在的词' })).toEqual([]);
+      expect(repo.searchRecords({ query: 'React 性能', requireAllTerms: true })).toEqual([]);
+      expect(repo.searchNotes({ query: 'React 性能', requireAllTerms: true })).toEqual([]);
+      expect(
+        repo.searchNotes({ query: 'React 性能 不存在的词', requireAllTerms: true }),
+      ).toEqual([]);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('Gate 1 回归：requireAllTerms: true 下多词子串查询走 AND-LIKE 命中合集笔记且不漏出单边笔记', () => {
+    const db = new Database(':memory:');
+    ensureSchema(db);
+    try {
+      const repo = createFtsIndexRepository(db);
+      repo.syncNotesBatch([
+        {
+          notePath: 'notes/substrings-both.md',
+          title: '性能优化清单',
+          content: '排查 ReactRouter 与 useMemoization 渲染耗时问题。',
+          tags: ['前端'],
+        },
+        {
+          notePath: 'notes/substrings-react-only.md',
+          title: '路由笔记',
+          content: '只提到了 ReactRouter 配置。',
+          tags: ['前端'],
+        },
+        {
+          notePath: 'notes/substrings-memo-only.md',
+          title: '缓存笔记',
+          content: '只提到了 useMemoization 原理。',
+          tags: ['前端'],
+        },
+      ]);
+
+      // 'Router Memo' 在 unicode61 FTS5 下不是完整词元（ReactRouter / useMemoization 不会整词命中 MATCH），
+      // 必须通过 AND-LIKE 保底命中 substrings-both.md，且不会漏出只含单边的两篇笔记。
+      const hits = repo.searchNotes({ query: 'Router Memo', requireAllTerms: true });
+      expect(hits).toHaveLength(1);
+      expect(hits[0]).toMatchObject({
+        notePath: 'notes/substrings-both.md',
+        matchSource: 'like',
+      });
+
+      // 当不存在同时包含所有词组的笔记时返回 []
+      expect(
+        repo.searchNotes({ query: 'Router Memo NonExistentToken', requireAllTerms: true }),
+      ).toEqual([]);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('默认（未传 requireAllTerms）：FTS5 命中全词时仅返回交集文档，FTS5 为 0 时平滑降级 OR-LIKE 兼容历史调用方', () => {
+    const db = new Database(':memory:');
+    ensureSchema(db);
+    try {
+      const repo = createFtsIndexRepository(db);
+      repo.syncRecordsFromSnapshot({
+        ...buildEmptyDbData(),
+        tasks: [
+          {
+            id: 'task-both',
+            title: 'React 性能优化实战',
+            description: '同时包含 React 与性能',
+            status: 'todo',
+            isDailyPlan: false,
+            timeSpent: 0,
+            createdAt: ISO,
+            updatedAt: ISO,
+          },
+          {
+            id: 'task-react-only',
+            title: 'React 组件拆分',
+            description: '仅涉及前端框架',
+            status: 'todo',
+            isDailyPlan: false,
+            timeSpent: 0,
+            createdAt: ISO,
+            updatedAt: ISO,
+          },
+          {
+            id: 'task-perf-only',
+            title: '数据库性能调优',
+            description: '仅涉及存储索引',
+            status: 'todo',
+            isDailyPlan: false,
+            timeSpent: 0,
+            createdAt: ISO,
+            updatedAt: ISO,
+          },
+        ],
+      });
+      repo.syncNotesBatch([
+        {
+          notePath: 'notes/both.md',
+          title: 'React 性能清单',
+          content: '记录 React 渲染性能优化要点。',
+          tags: ['前端'],
+        },
+        {
+          notePath: 'notes/react-only.md',
+          title: 'React 路由手册',
+          content: '介绍基础路由配置。',
+          tags: ['前端'],
+        },
+        {
+          notePath: 'notes/perf-only.md',
+          title: '磁盘性能手册',
+          content: '介绍 SQLite 写入性能分析。',
+          tags: ['存储'],
+        },
+      ]);
+
+      // 1. 当 FTS5 AND 命中全词文档时，仅返回交集文档，不触发 OR-LIKE 污染
+      const exactRecords = repo.searchRecords({ query: 'React 性能' });
+      expect(exactRecords.map((r) => r.recordKey)).toEqual(['task:task-both']);
+      expect(exactRecords[0]?.matchSource).toBe('fts');
+
+      const exactNotes = repo.searchNotes({ query: 'React 性能' });
+      expect(exactNotes.map((n) => n.notePath)).toEqual(['notes/both.md']);
+      expect(exactNotes[0]?.matchSource).toBe('fts');
+
+      // 2. 当多词查询在 FTS5 下未命中（如部分词缺失），默认保留 OR-LIKE 兼容降级（如 notesTools.ts）
+      const compatNoteHits = repo.searchNotes({ query: 'React 不存在的词' });
+      expect(compatNoteHits.length).toBeGreaterThan(0);
+      expect(compatNoteHits.every((n) => n.matchSource === 'like')).toBe(true);
+      expect(compatNoteHits.map((n) => n.notePath)).toEqual(
+        expect.arrayContaining(['notes/both.md', 'notes/react-only.md']),
+      );
+
+      const compatRecordHits = repo.searchRecords({ query: 'React 词' });
+      expect(compatRecordHits.length).toBeGreaterThan(0);
+      expect(compatRecordHits.every((r) => r.matchSource === 'like')).toBe(true);
     } finally {
       db.close();
     }
