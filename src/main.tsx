@@ -1,7 +1,11 @@
 import { StrictMode, Suspense, lazy, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import './index.css'
+import { ErrorBoundary, ErrorFallbackView } from './components/ErrorBoundary';
+import { toAppUserFriendlyError } from './shared/userFacingErrors';
 import { markStartupTrace } from './services/startupTrace';
+import { releaseBootSplash } from './startup/bootSplashBridge';
+import { registerPendingStartupReadiness } from './startup/startupReadiness';
 
 markStartupTrace('lm:renderer:entry-start');
 
@@ -28,8 +32,14 @@ if (isFocusFloatingView && !isNotesExportView) {
   document.body.classList.add('focus-floating-window-body');
 }
 
+const markRendererMounted = () => {
+  const win = window as Window & { __lmMarkRendererMounted?: () => void };
+  win.__lmMarkRendererMounted?.();
+};
+
 const root = createRoot(document.getElementById('root')!);
 const renderRoot = (node: ReactNode) => {
+  markRendererMounted();
   root.render(
     <StrictMode>
       {node}
@@ -39,23 +49,86 @@ const renderRoot = (node: ReactNode) => {
 
 if (isNotesExportView) {
   renderRoot(
+    <ErrorBoundary
+      title="导出页面加载失败"
+      description="准备导出内容时遇到问题，请关闭后重试。"
+      retryLabel="重试导出"
+      onError={(error) => {
+        releaseBootSplash();
+        window.notesExportInternal?.notifyError?.(
+          toAppUserFriendlyError(error, '导出页面加载失败'),
+        );
+      }}
+    >
       <Suspense fallback={<div style={{ padding: '48px 56px', color: '#6b7280' }}>正在准备导出…</div>}>
         <NotesExportApp />
-      </Suspense>,
+      </Suspense>
+    </ErrorBoundary>,
   );
 } else if (isFocusFloatingView) {
   renderRoot(
+    <ErrorBoundary
+      variant="section"
+      title="悬浮窗暂时无法显示"
+      description="专注悬浮窗加载时遇到问题，请点重试恢复。"
+      retryLabel="重试"
+      onError={(error) => {
+        releaseBootSplash();
+        console.error('[LifeManager] 专注悬浮窗渲染异常：', error);
+      }}
+    >
       <Suspense fallback={null}>
         <FocusFloatingWindowApp />
-      </Suspense>,
+      </Suspense>
+    </ErrorBoundary>,
   );
 } else {
-  void import('./services/startupWarmup').then(({ beginStartupWarmup }) => {
-    beginStartupWarmup();
-  });
+  const releasePendingReadiness = registerPendingStartupReadiness();
+  void import('./services/startupWarmup')
+    .then(({ beginStartupWarmup }) => {
+      beginStartupWarmup();
+    })
+    .catch((error) => {
+      console.warn('[startup-warmup] module import failed', error);
+    })
+    .finally(() => {
+      releasePendingReadiness();
+    });
 
   markStartupTrace('lm:renderer:app-import-start');
-  const { default: MainApp } = await import('./App.tsx');
-  markStartupTrace('lm:renderer:app-import-ready');
-  renderRoot(<MainApp />);
+  try {
+    const { default: MainApp } = await import('./App.tsx');
+    markStartupTrace('lm:renderer:app-import-ready');
+    renderRoot(
+      <ErrorBoundary
+        title="应用界面暂时无法显示"
+        description="界面遇到意外问题，可以点击重新加载，或刷新整个窗口。"
+        retryLabel="重新加载"
+        secondaryActionLabel="刷新窗口"
+        onSecondaryAction={() => {
+          window.location.reload();
+        }}
+        onError={(error) => {
+          releaseBootSplash();
+          console.error('[LifeManager] 应用界面渲染异常：', error);
+        }}
+      >
+        <MainApp />
+      </ErrorBoundary>,
+    );
+  } catch (error) {
+    releaseBootSplash();
+    console.error('[LifeManager] 主界面模块加载失败：', error);
+    renderRoot(
+      <ErrorFallbackView
+        testId="lm-startup-import-error"
+        title="应用启动失败"
+        description="主界面文件未能正常加载，请点击重新加载重试。"
+        retryLabel="重新加载"
+        onRetry={() => {
+          window.location.reload();
+        }}
+      />,
+    );
+  }
 }

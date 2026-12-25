@@ -229,6 +229,7 @@ vi.mock('electron-updater', () => ({
     autoDownload: false,
     autoInstallOnAppQuit: false,
     on: vi.fn(),
+    removeListener: vi.fn(),
     checkForUpdatesAndNotify: vi.fn(),
     checkForUpdates: vi.fn(),
     quitAndInstall: vi.fn(),
@@ -493,23 +494,28 @@ vi.mock('../src/shared/startupTheme', async (importOriginal) => {
   };
 });
 
-vi.mock('./mediaAccess', () => ({
-  addAuthorizedMediaRoots: vi.fn(() => []),
-  authorizeMediaFilesForSession: vi.fn((paths: string[]) => paths),
-  clampThumbnailSize: vi.fn((size: number) => size),
-  collectAuthorizedMediaRoots: vi.fn(() => []),
-  createMediaThumbnailCacheKey: vi.fn(() => 'thumb-key'),
-  getFixedMediaRoots: vi.fn(() => []),
-  isAllowedLifemanagerMediaExtension: vi.fn(() => true),
-  isMediaRequestAuthorized: vi.fn(() => true),
-  isPathAllowedByRoots: vi.fn(() => true),
-  listMediaFilesRecursive: vi.fn(async () => []),
-  isTrustedMediaSender: vi.fn(() => true),
-  MEDIA_THUMBNAIL_FAILURE_TTL_MS: 1000,
-  parseHttpByteRange: vi.fn(() => null),
-  readAuthorizedMediaRoots: vi.fn(() => []),
-  resolveLifemanagerRequestPath: vi.fn(() => 'C:\\file.png'),
-}));
+vi.mock('./mediaAccess', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./mediaAccess')>();
+  return {
+    addAuthorizedMediaRoots: vi.fn(() => []),
+    authorizeMediaFilesForSession: vi.fn((paths: string[]) => paths),
+    clampThumbnailSize: vi.fn((size: number) => size),
+    collectAuthorizedMediaRoots: vi.fn(() => []),
+    createMediaThumbnailCacheKey: vi.fn(() => 'thumb-key'),
+    getFixedMediaRoots: vi.fn(() => []),
+    isAllowedLifemanagerMediaExtension: vi.fn(() => true),
+    isMediaRequestAuthorized: vi.fn(() => true),
+    isPathAllowedByRoots: vi.fn(() => true),
+    isSensitiveMediaPath: actual.isSensitiveMediaPath,
+    isSupportedMediaFilePath: actual.isSupportedMediaFilePath,
+    listMediaFilesRecursive: vi.fn(async () => []),
+    isTrustedMediaSender: vi.fn(() => true),
+    MEDIA_THUMBNAIL_FAILURE_TTL_MS: 1000,
+    parseHttpByteRange: vi.fn(() => null),
+    readAuthorizedMediaRoots: vi.fn(() => []),
+    resolveLifemanagerRequestPath: vi.fn(() => 'C:\\file.png'),
+  };
+});
 
 vi.mock('./saveImage', () => ({
   saveImageToDefaultPath: vi.fn(),
@@ -2939,65 +2945,69 @@ describe('main window bootstrap', () => {
 
   it('T02-04: update:quit-and-install flushes focus/renderer/zoom, marks tray quitting without interactive loops, and calls autoUpdater.quitAndInstall', async () => {
     vi.doMock('./features', () => ({ UPDATES_ENABLED: true }));
-    const updaterMod = await import('electron-updater');
-    const dbMod = await import('./db');
-    const zoomMod = await import('./zoom');
-    vi.mocked(zoomMod.getZoomAction).mockReturnValueOnce('in');
-    vi.mocked(zoomMod.nextZoomFactor).mockReturnValueOnce(1.3);
+    try {
+      const updaterMod = await import('electron-updater');
+      const dbMod = await import('./db');
+      const zoomMod = await import('./zoom');
+      vi.mocked(zoomMod.getZoomAction).mockReturnValueOnce('in');
+      vi.mocked(zoomMod.nextZoomFactor).mockReturnValueOnce(1.3);
 
-    await import('./main');
-    await Promise.resolve();
-    await Promise.resolve();
+      await import('./main');
+      await Promise.resolve();
+      await Promise.resolve();
 
-    const mainWin = browserWindowInstances[0]!;
-    const subListener = ipcMainMock.on.mock.calls.find(([c]) => c === 'app:before-quit-flush-subscription')?.[1] as
-      | ((e: { sender: unknown }, subscribed: boolean) => void)
-      | undefined;
-    const doneListener = ipcMainMock.on.mock.calls.find(([c]) => c === 'app:before-quit-flush-done')?.[1] as
-      | ((e: { sender: unknown }, requestId: string) => void)
-      | undefined;
-    const startHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'focus-session:start')?.[1] as
-      | ((e: unknown, input: unknown) => Promise<unknown>)
-      | undefined;
-    const beforeInputListener = mainWin.webContents.on.mock.calls.find(([e]) => e === 'before-input-event')?.[1] as
-      | ((e: { preventDefault: () => void }, input: Record<string, unknown>) => void)
-      | undefined;
-    const quitAndInstallHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'update:quit-and-install')?.[1] as
-      | ((e: unknown) => Promise<{ ok: boolean }>)
-      | undefined;
+      const mainWin = browserWindowInstances[0]!;
+      const subListener = ipcMainMock.on.mock.calls.find(([c]) => c === 'app:before-quit-flush-subscription')?.[1] as
+        | ((e: { sender: unknown }, subscribed: boolean) => void)
+        | undefined;
+      const doneListener = ipcMainMock.on.mock.calls.find(([c]) => c === 'app:before-quit-flush-done')?.[1] as
+        | ((e: { sender: unknown }, requestId: string) => void)
+        | undefined;
+      const startHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'focus-session:start')?.[1] as
+        | ((e: unknown, input: unknown) => Promise<unknown>)
+        | undefined;
+      const beforeInputListener = mainWin.webContents.on.mock.calls.find(([e]) => e === 'before-input-event')?.[1] as
+        | ((e: { preventDefault: () => void }, input: Record<string, unknown>) => void)
+        | undefined;
+      const quitAndInstallHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'update:quit-and-install')?.[1] as
+        | ((e: unknown) => Promise<{ ok: boolean }>)
+        | undefined;
 
-    subListener!({ sender: mainWin.webContents }, true);
-    await startHandler!({ sender: mainWin.webContents }, {
-      mode: 'custom',
-      customMinutes: 25,
-      initialTimeSeconds: 1500,
-      selection: { type: 'custom', label: '更新前专注' },
-      soundsEnabled: false,
-    });
-    beforeInputListener!({ preventDefault: vi.fn() }, {
-      type: 'keyDown',
-      key: '=',
-      code: 'Equal',
-      control: true,
-      meta: false,
-      shift: false,
-      isAutoRepeat: false,
-    });
+      subListener!({ sender: mainWin.webContents }, true);
+      await startHandler!({ sender: mainWin.webContents }, {
+        mode: 'custom',
+        customMinutes: 25,
+        initialTimeSeconds: 1500,
+        selection: { type: 'custom', label: '更新前专注' },
+        soundsEnabled: false,
+      });
+      beforeInputListener!({ preventDefault: vi.fn() }, {
+        type: 'keyDown',
+        key: '=',
+        code: 'Equal',
+        control: true,
+        meta: false,
+        shift: false,
+        isAutoRepeat: false,
+      });
 
-    mainWin.webContents.send.mockImplementation((channel: string, reqId: unknown) => {
-      if (channel === 'app:before-quit-flush-request' && typeof reqId === 'string') {
-        queueMicrotask(() => doneListener!({ sender: mainWin.webContents }, reqId));
-      }
-    });
+      mainWin.webContents.send.mockImplementation((channel: string, reqId: unknown) => {
+        if (channel === 'app:before-quit-flush-request' && typeof reqId === 'string') {
+          queueMicrotask(() => doneListener!({ sender: mainWin.webContents }, reqId));
+        }
+      });
 
-    dialogMock.showMessageBox.mockClear();
-    const res = await quitAndInstallHandler!({ sender: mainWin.webContents });
+      dialogMock.showMessageBox.mockClear();
+      const res = await quitAndInstallHandler!({ sender: mainWin.webContents });
 
-    expect(res).toEqual({ ok: true });
-    expect(dialogMock.showMessageBox).not.toHaveBeenCalled();
-    expect(vi.mocked(dbMod.updateMainDBUiZoomFactor)).toHaveBeenCalledWith(1.3);
-    expect(trayManagerInstance.markQuitting).toHaveBeenCalledTimes(1);
-    expect(updaterMod.autoUpdater.quitAndInstall).toHaveBeenCalledTimes(1);
+      expect(res).toEqual({ ok: true });
+      expect(dialogMock.showMessageBox).not.toHaveBeenCalled();
+      expect(vi.mocked(dbMod.updateMainDBUiZoomFactor)).toHaveBeenCalledWith(1.3);
+      expect(trayManagerInstance.markQuitting).toHaveBeenCalledTimes(1);
+      expect(updaterMod.autoUpdater.quitAndInstall).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.doMock('./features', () => ({ UPDATES_ENABLED: false }));
+    }
   });
 
   it('T03-01: offers retry and open-data-dir dialog when setupDB fails on startup instead of falling back', async () => {
@@ -3141,6 +3151,332 @@ describe('main window bootstrap', () => {
     } finally {
       dateNowSpy.mockRestore();
       perfNowSpy.mockRestore();
+    }
+  });
+
+  it('T01-04: stores pendingOpenPage on window recreation/loading and consumes+clears it via app:consume-pending-open-page', async () => {
+    await import('./main');
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const firstWindow = browserWindowInstances[0]!;
+    const consumeHandler = ipcMainMock.handle.mock.calls.find(
+      ([c]) => c === 'app:consume-pending-open-page',
+    )?.[1] as ((event: { sender: unknown; senderFrame?: { parent?: unknown } }) => string | null) | undefined;
+    expect(consumeHandler).toBeTypeOf('function');
+
+    // Initially null
+    expect(consumeHandler!({ sender: firstWindow.webContents, senderFrame: { parent: null } })).toBeNull();
+
+    // Non-main-window or subframe sender is rejected
+    const floatingShowHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'focus-floating:show')?.[1] as
+      | (() => Promise<unknown>)
+      | undefined;
+    await floatingShowHandler?.();
+    const floatingWin = browserWindowInstances[1]!;
+    expect(() => consumeHandler!({ sender: floatingWin.webContents, senderFrame: { parent: null } })).toThrow(/未授权/);
+    expect(() => consumeHandler!({ sender: firstWindow.webContents, senderFrame: { parent: {} } })).toThrow(/子框架/);
+
+    // Close main window and trigger focus-floating:reveal-main
+    const closedListener = firstWindow.on.mock.calls.find(([e]) => e === 'closed')?.[1] as (() => void) | undefined;
+    closedListener?.();
+
+    const revealHandler = ipcMainMock.handle.mock.calls.find(
+      ([c]) => c === 'focus-floating:reveal-main',
+    )?.[1] as (() => boolean) | undefined;
+    revealHandler?.();
+
+    const recreated = browserWindowInstances[2]!;
+    expect(recreated).toBeTruthy();
+
+    // Even before did-finish-load, renderer mounting late can consume pendingOpenPage once and clear it
+    expect(consumeHandler!({ sender: recreated.webContents, senderFrame: { parent: null } })).toBe('focus-timer');
+    expect(consumeHandler!({ sender: recreated.webContents, senderFrame: { parent: null } })).toBeNull();
+  });
+
+  it('T04-01: lifemanager-file protocol always includes Vary: Origin regardless of Origin header', async () => {
+    const mediaMod = await import('./mediaAccess');
+    const sampleImg = path.join(currentUserDataDir, 'sample.png');
+    fs.writeFileSync(sampleImg, Buffer.from([137, 80, 78, 71]));
+    vi.mocked(mediaMod.resolveLifemanagerRequestPath).mockReturnValue(sampleImg);
+    vi.mocked(mediaMod.isMediaRequestAuthorized).mockReturnValue(true);
+
+    await import('./main');
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const protocolHandler = protocolMock.handle.mock.calls.find(([s]) => s === 'lifemanager-file')?.[1] as
+      | ((req: { url: string; headers: Headers }) => Promise<Response>)
+      | undefined;
+    expect(protocolHandler).toBeTypeOf('function');
+
+    // 1. No Origin header -> still includes Vary: Origin, no Access-Control-Allow-Origin
+    const noOriginRes = await protocolHandler!({
+      url: 'lifemanager-file:///sample.png',
+      headers: new Headers(),
+    });
+    expect(noOriginRes.status).toBe(200);
+    expect(noOriginRes.headers.get('Vary')).toBe('Origin');
+    expect(noOriginRes.headers.get('Access-Control-Allow-Origin')).toBeNull();
+
+    // 2. Allowed Origin header -> includes both Vary: Origin and Access-Control-Allow-Origin
+    const corsRes = await protocolHandler!({
+      url: 'lifemanager-file:///sample.png',
+      headers: new Headers({ Origin: 'http://localhost:5173' }),
+    });
+    expect(corsRes.status).toBe(200);
+    expect(corsRes.headers.get('Vary')).toBe('Origin');
+    expect(corsRes.headers.get('Access-Control-Allow-Origin')).toBe('http://localhost:5173');
+
+    // 3. Disallowed Origin on 403 -> still includes Vary: Origin without ACAO
+    vi.mocked(mediaMod.isMediaRequestAuthorized).mockReturnValueOnce(false);
+    const deniedRes = await protocolHandler!({
+      url: 'lifemanager-file:///secret.png',
+      headers: new Headers({ Origin: 'https://evil.example' }),
+    });
+    expect(deniedRes.status).toBe(403);
+    expect(deniedRes.headers.get('Vary')).toBe('Origin');
+    expect(deniedRes.headers.get('Access-Control-Allow-Origin')).toBeNull();
+  });
+
+  it('T04-04: validates backup defaultDir before packaging and falls back to Save-As when missing, non-dir, or unwritable', async () => {
+    const dbMod = await import('./db');
+    const runWithLockMock = vi.mocked(dbMod.runWithMainDBWriteLock);
+
+    await import('./main');
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const mainWin = browserWindowInstances[0]!;
+    const exportPkgHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'backup:export-package')?.[1] as
+      | ((event: { sender: unknown }, opts?: { defaultDir?: string }) => Promise<{ canceled: boolean; filePath?: string }>)
+      | undefined;
+    const exportJsonHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'backup:export-json')?.[1] as
+      | ((event: { sender: unknown }, opts?: { defaultDir?: string }) => Promise<{ canceled: boolean; filePath?: string }>)
+      | undefined;
+
+    // 1. Missing defaultDir -> prompts, does NOT package before Save-As, falls back to Save-As when accepted
+    const missingDir = path.join(currentUserDataDir, 'does-not-exist');
+    const fallbackZipPath = path.join(currentUserDataDir, 'manual-fallback.zip');
+    runWithLockMock.mockClear();
+    dialogMock.showMessageBox.mockResolvedValueOnce({ response: 0 });
+    dialogMock.showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: fallbackZipPath });
+
+    const missingRes = await exportPkgHandler!({ sender: mainWin.webContents }, { defaultDir: missingDir });
+    expect(dialogMock.showMessageBox).toHaveBeenCalledTimes(1);
+    expect(dialogMock.showSaveDialog).toHaveBeenCalledTimes(1);
+    expect(missingRes.canceled).toBe(false);
+    expect(missingRes.filePath).toBe(fallbackZipPath);
+    expect(fs.existsSync(missingDir)).toBe(false);
+
+    // 2. User cancels prompt when defaultDir is a file -> cancels immediately without packaging or Save-As
+    const fileInsteadOfDir = path.join(currentUserDataDir, 'not-a-dir.txt');
+    fs.writeFileSync(fileInsteadOfDir, 'x', 'utf-8');
+    runWithLockMock.mockClear();
+    dialogMock.showMessageBox.mockClear();
+    dialogMock.showSaveDialog.mockClear();
+    dialogMock.showMessageBox.mockResolvedValueOnce({ response: 1 });
+
+    const cancelledRes = await exportJsonHandler!({ sender: mainWin.webContents }, { defaultDir: fileInsteadOfDir });
+    expect(cancelledRes.canceled).toBe(true);
+    expect(dialogMock.showSaveDialog).not.toHaveBeenCalled();
+    expect(runWithLockMock).not.toHaveBeenCalled();
+
+    // 3. Unwritable directory (probe open fails with EACCES) -> prompts & falls back to Save-As
+    const unwritableDir = path.join(currentUserDataDir, 'acl-readonly-dir');
+    fs.mkdirSync(unwritableDir, { recursive: true });
+    const fallbackJsonPath = path.join(currentUserDataDir, 'manual-fallback.json');
+    const openSpy = vi.spyOn(fs.promises, 'open').mockRejectedValueOnce(
+      Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' }),
+    );
+    dialogMock.showMessageBox.mockResolvedValueOnce({ response: 0 });
+    dialogMock.showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: fallbackJsonPath });
+
+    try {
+      const unwritableRes = await exportJsonHandler!({ sender: mainWin.webContents }, { defaultDir: unwritableDir });
+      expect(dialogMock.showSaveDialog).toHaveBeenCalledTimes(1);
+      expect(unwritableRes.canceled).toBe(false);
+      expect(unwritableRes.filePath).toBe(fallbackJsonPath);
+    } finally {
+      openSpy.mockRestore();
+    }
+
+    // 4. Valid writable directory -> cleans up probe file and exports directly without dialogs
+    const validDir = path.join(currentUserDataDir, 'valid-backup-dir');
+    fs.mkdirSync(validDir, { recursive: true });
+    dialogMock.showMessageBox.mockClear();
+    dialogMock.showSaveDialog.mockClear();
+    const okRes = await exportPkgHandler!({ sender: mainWin.webContents }, { defaultDir: validDir });
+    expect(okRes.canceled).toBe(false);
+    expect(dialogMock.showMessageBox).not.toHaveBeenCalled();
+    expect(dialogMock.showSaveDialog).not.toHaveBeenCalled();
+    expect(fs.readdirSync(validDir).some((n) => n.startsWith('.lm-write-probe-'))).toBe(false);
+  });
+
+  it('T08-05: broadcasts lifemanager:focus-persist-error on unhandled persist failure and flushes pending persistence on resume & before-quit', async () => {
+    vi.resetModules();
+    let runtimeDepsCaptured: {
+      onPersistError?: (error: unknown, snapshot: unknown) => void;
+      flushPendingPersistence?: () => Promise<number>;
+    } | null = null;
+    const flushPendingMock = vi.fn(async () => 1);
+    let pendingCount = 0;
+
+    vi.doMock('./focusSessionRuntime', async (importOriginal) => {
+      const actual = await importOriginal<typeof import('./focusSessionRuntime')>();
+      return {
+        ...actual,
+        createFocusSessionRuntime: vi.fn((deps) => {
+          runtimeDepsCaptured = deps;
+          const real = actual.createFocusSessionRuntime(deps);
+          return {
+            ...real,
+            flushPendingPersistence: async () => {
+              pendingCount = 0;
+              return flushPendingMock();
+            },
+            getPendingPersistenceCount: () => pendingCount,
+          };
+        }),
+      };
+    });
+
+    try {
+      await import('./main');
+      await Promise.resolve();
+      await Promise.resolve();
+
+      const mainWin = browserWindowInstances[0]!;
+      const showFloatingHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'focus-floating:show')?.[1] as
+        | (() => Promise<unknown>)
+        | undefined;
+      await showFloatingHandler?.();
+      const floatingWin = browserWindowInstances[1]!;
+
+      mainWin.webContents.send.mockClear();
+      floatingWin.webContents.send.mockClear();
+
+      // 1. onPersistError broadcasts to main and floating windows
+      const fakeSnap = { status: 'paused', mode: 'pomodoro' };
+      runtimeDepsCaptured?.onPersistError?.(new Error('SQLITE_FULL: disk full'), fakeSnap);
+      expect(mainWin.webContents.send).toHaveBeenCalledWith(
+        'lifemanager:focus-persist-error',
+        expect.objectContaining({
+          message: 'SQLITE_FULL: disk full',
+          snapshot: fakeSnap,
+        }),
+      );
+      expect(floatingWin.webContents.send).toHaveBeenCalledWith(
+        'lifemanager:focus-persist-error',
+        expect.objectContaining({
+          message: 'SQLITE_FULL: disk full',
+          snapshot: fakeSnap,
+        }),
+      );
+
+      // 2. powerMonitor resume flushes pending persistence
+      const resumeCall = powerMonitorMock.on.mock.calls.find(([e]) => e === 'resume');
+      expect(resumeCall).toBeTruthy();
+      const resumeHandler = resumeCall?.[1] as (() => void) | undefined;
+      pendingCount = 1;
+      resumeHandler?.();
+      await vi.waitFor(() => {
+        expect(flushPendingMock).toHaveBeenCalledTimes(1);
+      });
+
+      // 3. before-quit flushes pending persistence before calling app.quit()
+      flushPendingMock.mockClear();
+      pendingCount = 1;
+      const beforeQuitListener = appMock.on.mock.calls.find(([e]) => e === 'before-quit')?.[1] as
+        | ((e: { preventDefault: () => void }) => void)
+        | undefined;
+      const preventDefault = vi.fn();
+      appMock.quit.mockClear();
+      beforeQuitListener!({ preventDefault });
+      expect(preventDefault).toHaveBeenCalledTimes(1);
+      await vi.waitFor(() => {
+        expect(flushPendingMock).toHaveBeenCalledTimes(1);
+        expect(appMock.quit).toHaveBeenCalledTimes(1);
+      });
+    } finally {
+      vi.doUndo?.();
+    }
+  });
+
+  it('T11-04: media:save-managed-file validates non-SVG safe image, copies atomically to userData/media/diet, authorizes session, and rejects invalid/sensitive inputs', async () => {
+    const mediaMod = await import('./mediaAccess');
+    const authSessionMock = vi.mocked(mediaMod.authorizeMediaFilesForSession);
+
+    await import('./main');
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const mainWin = browserWindowInstances[0]!;
+    const floatingShowHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'focus-floating:show')?.[1] as
+      | (() => Promise<unknown>)
+      | undefined;
+    await floatingShowHandler?.();
+    const floatingWin = browserWindowInstances[1]!;
+
+    const saveManagedHandler = ipcMainMock.handle.mock.calls.find(
+      ([c]) => c === 'media:save-managed-file',
+    )?.[1] as
+      | ((event: { sender: unknown; senderFrame?: { parent?: unknown } }, input: unknown) => Promise<{ filePath: string; url: string }>)
+      | undefined;
+    expect(saveManagedHandler).toBeTypeOf('function');
+
+    const sourceDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lm-diet-src-'));
+    try {
+      const validJpg = path.join(sourceDir, 'lunch.jpg');
+      fs.writeFileSync(validJpg, Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]));
+
+      const svgFile = path.join(sourceDir, 'vector.svg');
+      fs.writeFileSync(svgFile, '<svg xmlns="http://www.w3.org/2000/svg"></svg>', 'utf-8');
+
+      const sensitiveImg = path.join(currentUserDataDir, 'secrets.png');
+      fs.writeFileSync(sensitiveImg, Buffer.from([137, 80, 78, 71]));
+
+      // Rejects non-main-window & subframe senders
+      await expect(
+        saveManagedHandler!({ sender: floatingWin.webContents, senderFrame: { parent: null } }, { sourcePath: validJpg, category: 'diet' }),
+      ).rejects.toThrow(/未授权/);
+      await expect(
+        saveManagedHandler!({ sender: mainWin.webContents, senderFrame: { parent: {} } }, { sourcePath: validJpg, category: 'diet' }),
+      ).rejects.toThrow(/子框架/);
+
+      // Rejects SVG, missing, unsupported category, and sensitive userData paths
+      await expect(
+        saveManagedHandler!({ sender: mainWin.webContents, senderFrame: { parent: null } }, { sourcePath: svgFile, category: 'diet' }),
+      ).rejects.toThrow(/PNG\/JPG/);
+      await expect(
+        saveManagedHandler!({ sender: mainWin.webContents, senderFrame: { parent: null } }, { sourcePath: path.join(sourceDir, 'missing.png'), category: 'diet' }),
+      ).rejects.toThrow(/不存在/);
+      await expect(
+        saveManagedHandler!({ sender: mainWin.webContents, senderFrame: { parent: null } }, { sourcePath: validJpg, category: 'avatar' }),
+      ).rejects.toThrow(/分类/);
+      await expect(
+        saveManagedHandler!({ sender: mainWin.webContents, senderFrame: { parent: null } }, { sourcePath: sensitiveImg, category: 'diet' }),
+      ).rejects.toThrow(/敏感/);
+
+      // Valid image copies into <userData>/media/diet/<hash>.jpg, authorizes session, and returns file:/// URL
+      authSessionMock.mockClear();
+      const res = await saveManagedHandler!(
+        { sender: mainWin.webContents, senderFrame: { parent: null } },
+        { sourcePath: validJpg, category: 'diet', maxDimension: 1600, quality: 0.85 },
+      );
+
+      const expectedDietDir = path.join(currentUserDataDir, 'media', 'diet');
+      expect(path.dirname(res.filePath)).toBe(expectedDietDir);
+      expect(path.extname(res.filePath)).toBe('.jpg');
+      expect(fs.existsSync(res.filePath)).toBe(true);
+      expect(fs.readFileSync(res.filePath)).toEqual(fs.readFileSync(validJpg));
+      expect(res.url).toMatch(/^file:\/\/\//);
+      expect(authSessionMock).toHaveBeenCalledWith(
+        [res.filePath],
+        { userDataDir: currentUserDataDir, allowSvg: false },
+      );
+    } finally {
+      fs.rmSync(sourceDir, { recursive: true, force: true });
     }
   });
 });

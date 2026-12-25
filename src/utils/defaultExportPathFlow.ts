@@ -3,8 +3,11 @@ import { toAppUserFriendlyError } from '../shared/userFacingErrors';
 
 export type SaveImageResult = {
   canceled: boolean;
+  success?: boolean;
   filePath?: string;
   error?: string;
+  errorCode?: string;
+  errorMessage?: string;
   normalizedDir?: string;
 };
 
@@ -23,6 +26,19 @@ export type ConfirmConfig = {
 
 export type ConfirmFn = (config: ConfirmConfig) => { destroy: () => void };
 
+const resolveSaveImageErrorMessage = (result: SaveImageResult): string | undefined => {
+  if (result.error) {
+    return result.error;
+  }
+  if (result.errorMessage) {
+    return result.errorMessage;
+  }
+  if (result.success === false) {
+    return '默认导出路径当前不可用，请重新设置后重试';
+  }
+  return undefined;
+};
+
 const notifySaveImageResult = ({
   result,
   successMessage,
@@ -32,8 +48,9 @@ const notifySaveImageResult = ({
   successMessage: string;
   notify: (type: 'success' | 'error' | 'info', message: string) => void;
 }) => {
-  if (result.error) {
-    notify('error', result.error);
+  const errorMessage = resolveSaveImageErrorMessage(result);
+  if (errorMessage) {
+    notify('error', errorMessage);
     return false;
   }
 
@@ -65,16 +82,35 @@ export async function runExportWithDefaultPath(opts: {
   const normalized = normalizeExportDir(opts.exportPath);
 
   if (normalized && normalized !== opts.exportPath) {
-    await opts.persistExportPath(normalized);
+    try {
+      await opts.persistExportPath(normalized);
+    } catch (error) {
+      console.warn('Failed to persist normalized export path:', error);
+    }
   }
 
   if (normalized) {
-    const result = await opts.saveImage(opts.dataUrl, opts.fileName, normalized);
-    if (result.normalizedDir && result.normalizedDir !== normalized) {
-      await opts.persistExportPath(result.normalizedDir);
+    let result: SaveImageResult;
+    try {
+      result = await opts.saveImage(opts.dataUrl, opts.fileName, normalized);
+    } catch (error) {
+      result = {
+        canceled: true,
+        success: false,
+        error: toAppUserFriendlyError(error, '默认导出路径当前不可用，请重新设置后重试'),
+      };
     }
 
-    if (!result.error) {
+    if (result.normalizedDir && result.normalizedDir !== normalized) {
+      try {
+        await opts.persistExportPath(result.normalizedDir);
+      } catch (error) {
+        console.warn('Failed to persist normalized dir returned from saveImage:', error);
+      }
+    }
+
+    const errorMessage = resolveSaveImageErrorMessage(result);
+    if (!errorMessage) {
       notifySaveImageResult({
         result,
         successMessage: '已导出到默认路径',
@@ -83,10 +119,10 @@ export async function runExportWithDefaultPath(opts: {
       return;
     }
 
-    // The default path failed (deleted / unwritable / not a folder). Surface the
-    // reason, then fall through to the setup flow so the user can recover without
+    // The default path failed (deleted / unwritable / permission denied / IPC rejected).
+    // Surface the reason, then fall through to the setup flow so the user can recover without
     // leaving the export flow.
-    opts.notify('error', result.error);
+    opts.notify('error', errorMessage);
   }
 
   let confirmRef: { destroy: () => void } | null = null;

@@ -19,7 +19,7 @@ describe('Round 4 Slice E — BlockEditor & Markdown Security/Integrity', () => 
     expect(output).not.toContain('****');
   });
 
-  it('N-01: markdown prefix shortcut escapes HTML so angle brackets are preserved instead of executing XSS', () => {
+  it('N-01: markdown prefix shortcut preserves safe angle-bracket escaping instead of decoding raw <tag', () => {
     const onChange = vi.fn();
     const { container } = render(<BlockEditor value="普通文字" onChange={onChange} />);
     const editable = container.querySelector('.block-content-editable') as HTMLDivElement;
@@ -30,11 +30,11 @@ describe('Round 4 Slice E — BlockEditor & Markdown Security/Integrity', () => 
 
     expect(onChange).toHaveBeenCalled();
     const lastMd = onChange.mock.calls[onChange.mock.calls.length - 1][0] as string;
-    expect(lastMd).toContain('# Array<string>');
+    expect(lastMd).toBe('# Array&lt;string&gt;');
     expect(editable.querySelector('string')).toBeNull();
   });
 
-  it('N-02: plain-text multi-line paste splits into blocks and blocks raw HTML injection', () => {
+  it('N-02: plain-text multi-line paste splits into blocks, blocks raw HTML injection, and preserves safe escaping', () => {
     const onChange = vi.fn();
     const { container } = render(<BlockEditor value="" onChange={onChange} />);
     const editable = container.querySelector('.block-content-editable') as HTMLDivElement;
@@ -53,8 +53,24 @@ describe('Round 4 Slice E — BlockEditor & Markdown Security/Integrity', () => 
     expect(onChange).toHaveBeenCalled();
     const lastMd = onChange.mock.calls[onChange.mock.calls.length - 1][0] as string;
     expect(lastMd.split('\n')).toHaveLength(3);
-    expect(lastMd).toContain('第一行<img src=x onerror=alert(1)>');
+    expect(lastMd).toContain('第一行&lt;img src=x onerror=alert(1)&gt;');
     expect(container.querySelectorAll('img')).toHaveLength(0);
+  });
+
+  it('T10-05: preserves inline italic and bold formatting across shortcut and input edits', () => {
+    const onChange = vi.fn();
+    const { container } = render(<BlockEditor value="段落" onChange={onChange} />);
+    const editable = container.querySelector('.block-content-editable') as HTMLDivElement;
+    expect(editable).toBeTruthy();
+
+    editable.innerHTML = '包含<em>斜体</em>和<code>code</code>';
+    fireEvent.input(editable);
+
+    expect(onChange).toHaveBeenLastCalledWith('包含*斜体*和`code`');
+
+    editable.innerHTML = '# <strong>加粗标题</strong>';
+    fireEvent.input(editable);
+    expect(onChange).toHaveBeenLastCalledWith('# **加粗标题**');
   });
 
   it('N-09/N-16: blocks unsafe image src and ignores toolbar block-type toggle on focused image block', () => {

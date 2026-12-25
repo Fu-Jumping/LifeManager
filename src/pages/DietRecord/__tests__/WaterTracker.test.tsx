@@ -10,12 +10,14 @@ import { HealthToastProvider } from '../../HealthRecord/components/HealthToast';
 
 const {
   addWaterIntakeMock,
+  setDailyWaterAmountMock,
   setWaterGoalMock,
   softDeleteWaterIntakeMock,
   updateUserSettingsMock,
   getDBMock,
 } = vi.hoisted(() => ({
   addWaterIntakeMock: vi.fn(),
+  setDailyWaterAmountMock: vi.fn(),
   setWaterGoalMock: vi.fn(),
   softDeleteWaterIntakeMock: vi.fn(),
   updateUserSettingsMock: vi.fn(async () => undefined),
@@ -24,6 +26,7 @@ const {
 
 vi.mock('../../../commands/wellness', () => ({
   addWaterIntake: addWaterIntakeMock,
+  setDailyWaterAmount: setDailyWaterAmountMock,
   setWaterGoal: setWaterGoalMock,
   softDeleteWaterIntake: softDeleteWaterIntakeMock,
 }));
@@ -96,6 +99,13 @@ describe('WaterTracker（原型水面板）', () => {
     setWaterGoalMock.mockImplementation(async ({ goal }: { goal: number }) => {
       const record = waterRecord(dateFor(0), { goal });
       return { record, records: [record] };
+    });
+    setDailyWaterAmountMock.mockImplementation(async (date: string, targetAmountMl: number) => {
+      const record = waterRecord(date, {
+        amount: targetAmountMl,
+        intakes: targetAmountMl > 0 ? [intake({ intakeId: `set-${targetAmountMl}`, amount: targetAmountMl })] : [],
+      });
+      return { changed: true, record, records: [record], deletedIntakes: [] };
     });
   });
 
@@ -172,17 +182,20 @@ describe('WaterTracker（原型水面板）', () => {
     renderTracker(date);
     await waitForHydrated(date);
 
-    // 点击第 5 杯：400 → 1000，净差 600 一次入账
-    addWaterIntakeMock.mockResolvedValue({
-      record: waterRecord(date, { amount: 1000, intakes: [intake({ intakeId: 'i2', amount: 600 })] }),
+    // 点击第 5 杯：400 → 1000，经原子 setDailyWaterAmount 一次落库
+    setDailyWaterAmountMock.mockResolvedValueOnce({
+      changed: true,
+      record: waterRecord(date, { amount: 1000, intakes: [intake({ intakeId: 'i2', amount: 1000 })] }),
       records: [],
+      deletedIntakes: [],
     });
     const cups = screen.getAllByTestId('water-cups')[0];
     fireEvent.click(cups.querySelectorAll('.water-cup')[4]);
     await waitFor(() => {
-      expect(addWaterIntakeMock).toHaveBeenCalledWith(
-        expect.objectContaining({ amount: 600 }),
-        expect.anything(),
+      expect(setDailyWaterAmountMock).toHaveBeenCalledWith(
+        date,
+        1000,
+        expect.objectContaining({ defaultGoal: 2000 }),
       );
     });
     await waitFor(() => {
@@ -383,20 +396,38 @@ describe('WaterTracker（原型水面板）', () => {
     expect(screen.getByTestId('water-undo')).toBeDisabled();
   });
 
-  it('DIET-05: caps rendered cup icons while keeping numeric progress and positive goal fallback', async () => {
+  it('DIET-05: caps rendered cup icons for high valid goals (4000 mL), clamps out-of-range goals to 500..5000, and falls back non-positive goals', async () => {
     const date = dateFor(10);
     getDBMock.mockResolvedValue({
-      settings: { diet: { dailyWaterGoal: 12000 } },
-      waterRecords: [waterRecord(date, { amount: 2400, goal: 12000, intakes: [intake({ amount: 2400 })] })],
+      settings: { diet: { dailyWaterGoal: 4000 } },
+      waterRecords: [waterRecord(date, { amount: 2400, goal: 4000, intakes: [intake({ amount: 2400 })] })],
     });
 
     const { rerender } = renderTracker(date);
     const panel = await waitForHydrated(date);
 
-    // 12000 mL = 60 杯，网格最多渲染 30 个水杯图标，数字进度保留 12 / 60 杯
-    expect(panel.querySelectorAll('.water-cup')).toHaveLength(30);
-    expect(panel.textContent).toContain('12 / 60 杯');
-    expect(panel.textContent).toContain('/ 12000 mL');
+    // 4000 mL = 20 杯，保留 12 / 20 杯
+    expect(panel.querySelectorAll('.water-cup')).toHaveLength(20);
+    expect(panel.textContent).toContain('12 / 20 杯');
+    expect(panel.textContent).toContain('/ 4000 mL');
+
+    // 超出 500..5000 上限的 12000 统一钳位到 5000 mL（25 杯）
+    const clampedHighDate = dateFor(100);
+    getDBMock.mockResolvedValue({
+      settings: { diet: { dailyWaterGoal: 12000 } },
+      waterRecords: [waterRecord(clampedHighDate, { amount: 2400, goal: 12000, intakes: [intake({ amount: 2400 })] })],
+    });
+    rerender(
+      <App>
+        <HealthToastProvider>
+          <WaterTracker date={clampedHighDate} />
+        </HealthToastProvider>
+      </App>,
+    );
+    const clampedPanel = await waitForHydrated(clampedHighDate);
+    expect(clampedPanel.querySelectorAll('.water-cup')).toHaveLength(25);
+    expect(clampedPanel.textContent).toContain('12 / 25 杯');
+    expect(clampedPanel.textContent).toContain('/ 5000 mL');
 
     // 异常非正目标（0 或负数）自动回落正数目标 2000
     const badGoalDate = dateFor(11);
@@ -604,29 +635,33 @@ describe('WaterTracker（原型水面板）', () => {
     expect(progress).toHaveAttribute('aria-valuemax', '2000');
     expect(progress).toHaveAttribute('aria-valuenow', '200');
 
-    // 点击第 1 杯可切换回 0 mL
+    // 点击第 1 杯可经原子命令切换回 0 mL
+    setDailyWaterAmountMock.mockResolvedValueOnce({
+      changed: true,
+      record: waterRecord(date, { amount: 0, intakes: [] }),
+      records: [],
+      deletedIntakes: [],
+    });
     const cups = screen.getAllByTestId('water-cups')[0];
     fireEvent.click(cups.querySelectorAll('.water-cup')[0]);
     await waitFor(() => {
-      expect(softDeleteWaterIntakeMock).toHaveBeenCalledWith({ date, intakeId: 'cup-1' });
+      expect(setDailyWaterAmountMock).toHaveBeenCalledWith(date, 0, expect.anything());
     });
     await waitFor(() => {
       expect(screen.getByTestId('water-tracker').textContent).toContain('0 / 10 杯');
     });
 
-    // 智能回退：单笔 500 mL 点第 2 杯 (400 mL) → 删 500 并补回 400
+    // 智能回退：单笔 500 mL 点第 2 杯 (400 mL) → 单次 setDailyWaterAmount(400)
     const date2 = dateFor(17);
     getDBMock.mockResolvedValue({
       settings: { diet: { dailyWaterGoal: 2000 } },
       waterRecords: [waterRecord(date2, { amount: 500, intakes: [intake({ intakeId: 'big-1', amount: 500 })] })],
     });
-    softDeleteWaterIntakeMock.mockResolvedValueOnce({
+    setDailyWaterAmountMock.mockResolvedValueOnce({
       changed: true,
-      record: waterRecord(date2, { amount: 0, intakes: [] }),
-    });
-    addWaterIntakeMock.mockResolvedValueOnce({
       record: waterRecord(date2, { amount: 400, intakes: [intake({ intakeId: 'adj-400', amount: 400 })] }),
       records: [],
+      deletedIntakes: [],
     });
 
     const { unmount } = renderTracker(date2);
@@ -636,9 +671,9 @@ describe('WaterTracker（原型水面板）', () => {
     const cups2 = screen.getAllByTestId('water-cups').at(-1)!;
     fireEvent.click(cups2.querySelectorAll('.water-cup')[1]);
     await waitFor(() => {
-      expect(softDeleteWaterIntakeMock).toHaveBeenLastCalledWith({ date: date2, intakeId: 'big-1' });
-      expect(addWaterIntakeMock).toHaveBeenLastCalledWith(
-        expect.objectContaining({ date: date2, amount: 400 }),
+      expect(setDailyWaterAmountMock).toHaveBeenLastCalledWith(
+        date2,
+        400,
         expect.anything(),
       );
     });
@@ -724,17 +759,15 @@ describe('WaterTracker（原型水面板）', () => {
 
     // 加载完成后，真实 1400mL / 3000mL 目标到位，点击第 5 杯（1000mL）必须从 1400 回退到 1000 且保留 3000mL 目标
     getDBMock.mockResolvedValue(dbStateB);
-    softDeleteWaterIntakeMock.mockResolvedValueOnce({
+    setDailyWaterAmountMock.mockResolvedValueOnce({
       changed: true,
-      record: waterRecord(dateB, { amount: 0, goal: 3000, intakes: [] }),
-    });
-    addWaterIntakeMock.mockResolvedValueOnce({
       record: waterRecord(dateB, {
         amount: 1000,
         goal: 3000,
         intakes: [intake({ intakeId: 'b-adj-1000', amount: 1000 })],
       }),
       records: [],
+      deletedIntakes: [],
     });
 
     resolveDateB(dbStateB);
@@ -753,11 +786,9 @@ describe('WaterTracker（原型水面板）', () => {
     fireEvent.click(loadedCup5);
 
     await waitFor(() => {
-      expect(softDeleteWaterIntakeMock).toHaveBeenCalledWith({ date: dateB, intakeId: 'b-initial' });
-    });
-    await waitFor(() => {
-      expect(addWaterIntakeMock).toHaveBeenCalledWith(
-        expect.objectContaining({ date: dateB, amount: 1000 }),
+      expect(setDailyWaterAmountMock).toHaveBeenCalledWith(
+        dateB,
+        1000,
         expect.objectContaining({ defaultGoal: 3000 }),
       );
     });
@@ -958,5 +989,60 @@ describe('WaterTracker（原型水面板）', () => {
         expect.objectContaining({ defaultGoal: 2500 }),
       );
     });
+  });
+
+  it('T11-05: shows inline validation error inside the custom goal PaperModal when goal is empty or out of 500..5000', async () => {
+    const date = dateFor(26);
+    getDBMock.mockResolvedValue({
+      settings: { diet: { dailyWaterGoal: 2000 } },
+      waterRecords: [waterRecord(date, { goal: 2000 })],
+    });
+
+    renderTracker(date);
+    await waitForHydrated(date);
+
+    fireEvent.click(screen.getByTestId('water-goal-settings'));
+    const modal = await screen.findByTestId('water-goal-paper-modal');
+    expect(modal).toBeInTheDocument();
+
+    const goalInput = screen.getByLabelText('每日饮水目标（mL）');
+    fireEvent.change(goalInput, { target: { value: '100' } });
+    fireEvent.click(screen.getByText(/保\s*存/));
+
+    const errorEl = await screen.findByTestId('water-goal-error');
+    expect(errorEl).toHaveTextContent('请输入 500 ~ 5000 mL 之间的饮水目标');
+    expect(modal).toContainElement(errorEl);
+    expect(updateUserSettingsMock).not.toHaveBeenCalled();
+
+    // 改为合法数值后错误提示立即清除并可保存关闭
+    fireEvent.change(goalInput, { target: { value: '2500' } });
+    expect(screen.queryByTestId('water-goal-error')).not.toBeInTheDocument();
+  });
+
+  it('T11-13: updates 今日 vs 当日 copy immediately when todayText prop rolls over', async () => {
+    const targetDate = '2026-05-11';
+    getDBMock.mockResolvedValue({
+      settings: { diet: { dailyWaterGoal: 2000 }, schedule: { dayStartHour: 0 } },
+      waterRecords: [],
+    });
+
+    const { rerender } = render(
+      <App>
+        <HealthToastProvider>
+          <WaterTracker date={targetDate} todayText="2026-05-10" dayStartHour={0} />
+        </HealthToastProvider>
+      </App>,
+    );
+    const panel = await waitForHydrated(targetDate);
+    expect(panel.textContent).toContain('当日饮水');
+
+    rerender(
+      <App>
+        <HealthToastProvider>
+          <WaterTracker date={targetDate} todayText="2026-05-11" dayStartHour={0} />
+        </HealthToastProvider>
+      </App>,
+    );
+    expect(panel.textContent).toContain('今日饮水');
   });
 });

@@ -1,16 +1,21 @@
-import { act, cleanup, render } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import React from 'react';
 import SplashScreen from './SplashScreen';
 
 const readiness = vi.hoisted(() => {
   let current: Promise<void> = Promise.resolve();
+  let resolveCurrent: (() => void) | undefined;
   return {
     resolve: () => {
+      resolveCurrent?.();
+      resolveCurrent = undefined;
       current = Promise.resolve();
     },
     pend: () => {
-      current = new Promise<void>(() => undefined);
+      current = new Promise<void>((resolve) => {
+        resolveCurrent = resolve;
+      });
     },
     get: () => current,
   };
@@ -132,5 +137,77 @@ describe('SplashScreen startup readiness gate', () => {
 
     expect(firstOnFinish).not.toHaveBeenCalled();
     expect(latestOnFinish).toHaveBeenCalledTimes(1);
+  });
+
+  it('skips immediately when clicked after readiness has settled without waiting 4.5s', async () => {
+    const onFinish = vi.fn();
+    render(<SplashScreen onFinish={onFinish} />);
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    act(() => {
+      fireEvent.click(screen.getByTestId('lm-splash-screen'));
+    });
+
+    expect(onFinish).not.toHaveBeenCalled();
+
+    act(() => {
+      vi.advanceTimersByTime(249);
+    });
+    expect(onFinish).not.toHaveBeenCalled();
+
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(onFinish).toHaveBeenCalledTimes(1);
+  });
+
+  it('skips when Escape is pressed and respects pending readiness before exiting', async () => {
+    readiness.pend();
+    const onFinish = vi.fn();
+    render(<SplashScreen onFinish={onFinish} />);
+
+    act(() => {
+      fireEvent.keyDown(window, { key: 'Escape' });
+    });
+
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(onFinish).not.toHaveBeenCalled();
+    expect(screen.getByTestId('lm-splash-skip-button')).toBeDisabled();
+
+    await act(async () => {
+      readiness.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    act(() => {
+      vi.advanceTimersByTime(250);
+    });
+    expect(onFinish).toHaveBeenCalledTimes(1);
+  });
+
+  it('handles repeated click and Escape skip attempts idempotently', async () => {
+    const onFinish = vi.fn();
+    render(<SplashScreen onFinish={onFinish} />);
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    act(() => {
+      fireEvent.click(screen.getByTestId('lm-splash-skip-button'));
+      fireEvent.keyDown(window, { key: 'Escape' });
+      fireEvent.click(screen.getByTestId('lm-splash-screen'));
+    });
+
+    act(() => {
+      vi.advanceTimersByTime(2000);
+    });
+    expect(onFinish).toHaveBeenCalledTimes(1);
   });
 });

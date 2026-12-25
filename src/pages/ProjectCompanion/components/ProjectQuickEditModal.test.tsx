@@ -239,7 +239,7 @@ describe('ProjectQuickEditModal（原型 #new-project-dialog）', () => {
     expect(await screen.findByText('请输入名称', undefined, { timeout: 5000 })).toBeInTheDocument();
     expect(saveTask).not.toHaveBeenCalled();
 
-    // 切到时长累计，再从分钟切到小时：600 分钟/步长30 -> 10 小时/步长1
+    // 切到时长累计，再从分钟切到小时：600 分钟/步长30 -> 10 小时/步长0.5
     const kindInput = screen.getByLabelText('推进方式');
     fireEvent.focus(kindInput);
     fireEvent.keyDown(kindInput, { key: 'ArrowDown', keyCode: 40 });
@@ -263,7 +263,7 @@ describe('ProjectQuickEditModal（原型 #new-project-dialog）', () => {
 
     await waitFor(() => {
       expect((screen.getByLabelText('目标总量') as HTMLInputElement).value).toBe('10');
-      expect((screen.getByLabelText('单步步长') as HTMLInputElement).value).toBe('1');
+      expect((screen.getByLabelText('单步步长') as HTMLInputElement).value).toBe('0.5');
     });
 
     fireEvent.change(screen.getByLabelText('名称'), { target: { value: '  剪辑练习  ' } });
@@ -388,5 +388,47 @@ describe('ProjectQuickEditModal（原型 #new-project-dialog）', () => {
     ).toBeInTheDocument();
     expect(saveTask).not.toHaveBeenCalled();
     expect(softDeleteTaskProgressRecords).not.toHaveBeenCalled();
+  });
+
+  it('T07-03: preserves decimal hours (0.5 / 1.5) in quick edit modal and converts 90 minutes accurately', async () => {
+    const { onSaved } = renderModal(null);
+
+    fireEvent.change(screen.getByLabelText('名称'), { target: { value: '精听训练' } });
+    const kindInput = screen.getByLabelText('推进方式');
+    fireEvent.focus(kindInput);
+    fireEvent.keyDown(kindInput, { key: 'ArrowDown', keyCode: 40 });
+    fireEvent.keyDown(kindInput, { key: 'ArrowDown', keyCode: 40 });
+    fireEvent.keyDown(kindInput, { key: 'Enter', keyCode: 13 });
+
+    await waitFor(() => {
+      expect((screen.getByLabelText('目标总量') as HTMLInputElement).value).toBe('600');
+    });
+
+    // 90 分钟切到小时应精确转为 1.5 小时（而非四舍五入为 2）
+    const totalInput = screen.getByLabelText('目标总量') as HTMLInputElement;
+    fireEvent.change(totalInput, { target: { value: '90' } });
+    fireEvent.blur(totalInput);
+
+    const unitSelect = screen.getByRole('combobox', { name: '单位' });
+    fireEvent.mouseDown(unitSelect);
+    const hourOption = await waitFor(() => {
+      const found = Array.from(document.querySelectorAll('.ant-select-item-option')).find(
+        (n) => n.textContent?.trim() === '小时',
+      );
+      expect(found).toBeTruthy();
+      return found!;
+    });
+    fireEvent.click(hourOption);
+
+    await waitFor(() => {
+      expect((screen.getByLabelText('目标总量') as HTMLInputElement).value).toBe('1.5');
+      expect((screen.getByLabelText('单步步长') as HTMLInputElement).value).toBe('0.5');
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+    await waitFor(() => expect(saveTask).toHaveBeenCalledTimes(1));
+    const saved = saveTask.mock.calls[0][0] as Task;
+    expect(saved.progressConfig).toMatchObject({ type: 'time', unit: '小时', total: 1.5 });
+    expect(onSaved).toHaveBeenCalledWith(0.5, saved.id);
   });
 });

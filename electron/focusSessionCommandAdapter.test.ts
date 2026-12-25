@@ -620,4 +620,66 @@ describe('focus session command adapter', () => {
     expect(() => validateFocusLogMutateRequest({ action: 'delete', recordId: '' })).toThrow();
     expect(() => validateFocusLogMutateRequest({ action: 'add', log: { date: '' } })).toThrow();
   });
+
+  it('T08-03: preserves sibling cross-midnight slice per guardrail §7.3 #7 on single-slice or moved-date replace without duplicate IDs', async () => {
+    vi.resetModules();
+    let seq = 0;
+    dbMock.data = {
+      ...createDbData(),
+      focusLogs: [
+        {
+          id: 'cross-1',
+          sessionId: 'sess-cross',
+          date: '2026-06-05',
+          startTime: '23:30',
+          endTime: '00:00',
+          duration: 30,
+          tag: '跨夜专注',
+        },
+        {
+          id: 'cross-2',
+          sessionId: 'sess-cross',
+          date: '2026-06-06',
+          startTime: '00:00',
+          endTime: '00:30',
+          duration: 30,
+          tag: '跨夜专注',
+        },
+      ],
+    };
+
+    const { executeFocusLogMutate } = await import('./focusSessionCommandAdapter');
+    const opts = {
+      createId: () => `moved-${++seq}`,
+      now: () => '2026-06-07T01:00:00.000Z',
+    };
+
+    // Moving cross-1 to 2026-06-07 23:30-00:30 creates 2026-06-07 + 2026-06-08 without deleting cross-2 on 2026-06-06
+    const res = await executeFocusLogMutate(
+      {
+        action: 'replace',
+        recordId: 'cross-1',
+        log: {
+          sessionId: 'sess-cross',
+          date: '2026-06-07',
+          startTime: '23:30',
+          endTime: '00:30',
+          duration: 60,
+          tag: '改期跨夜',
+        },
+        options: { dateKind: 'logical' },
+      },
+      opts,
+    );
+
+    expect(res).toEqual({ action: 'replace', ok: true, changed: true });
+    expect(dbMock.data.focusLogs).toHaveLength(3);
+    expect(new Set(dbMock.data.focusLogs.map((item) => item.id)).size).toBe(3);
+    expect(dbMock.data.focusLogs.find((item) => item.id === 'cross-2')?.deletedAt).toBeUndefined();
+    expect(dbMock.data.dailyStats).toEqual([
+      { date: '2026-06-06', focusDuration: 30 },
+      { date: '2026-06-07', focusDuration: 30 },
+      { date: '2026-06-08', focusDuration: 30 },
+    ]);
+  });
 });

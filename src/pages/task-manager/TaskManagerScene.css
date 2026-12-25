@@ -2225,6 +2225,8 @@
 }
 
 .task-manager-gantt__scroll {
+  display: flex;
+  flex-direction: column;
   flex: 1;
   min-height: 0;
   border: 1px solid var(--lm-paper-line);
@@ -2238,7 +2240,7 @@
   position: relative;
   min-width: 100%;
   min-height: 100%;
-  flex-shrink: 0;
+  flex: 1 0 auto;
 }
 
 .task-manager-gantt__grid-bg {
@@ -2446,6 +2448,12 @@
   cursor: pointer;
   box-shadow: inset 3px 0 0 var(--gantt-bar-accent), 0 1px 3px rgba(43, 37, 30, 0.08);
   transition: border-color var(--lm-paper-motion-fast), background-color var(--lm-paper-motion-fast);
+}
+
+.task-manager-gantt__segment--compact {
+  padding: 0 3px 0 6px;
+  font-size: 11px;
+  text-overflow: clip;
 }
 
 .task-manager-gantt__segment:hover {
@@ -2775,7 +2783,7 @@
 }
 
 .task-manager-gantt__empty-overlay {
-  inset: 72px 18px 18px max(18px, calc(var(--task-manager-gantt-label-width, 200px) + 18px));
+  inset: 72px 18px 18px clamp(18px, calc(var(--task-manager-gantt-label-width, 200px) + 18px), max(18px, calc(100% - 240px)));
 }
 
 @media (max-width: 1300px) {
@@ -3011,7 +3019,13 @@ html[data-color-mode='dark'] .task-manager-gantt__segment {
   box-shadow: inset 3px 0 0 var(--gantt-bar-accent), 0 2px 6px rgba(0, 0, 0, 0.34);
 }
 
-html[data-color-mode='dark'] .task-manager-gantt__segment:hover {
+html[data-color-mode='dark'] .task-manager-gantt__segment--compact {
+  padding: 0 3px 0 6px;
+  font-size: 11px;
+  text-overflow: clip;
+}
+
+.task-manager-gantt__segment:hover {
   background-color: color-mix(in srgb, var(--gantt-bar-accent) 32%, var(--lm-paper-surface-elevated));
 }
 

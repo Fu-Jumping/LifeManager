@@ -56,16 +56,16 @@ describe('healthMetrics resolveSleepWindow (HLTH-01)', () => {
 describe('healthMetrics circular stats (HLTH-02)', () => {
   it('computes circular mean and std dev across midnight and noon boundaries', () => {
     const kpis = computeSleepKpis([
-      makeSleep({ id: 's1', date: '2026-05-10', bedTime: '23:30', wakeTime: '23:30' }),
-      makeSleep({ id: 's2', date: '2026-05-09', bedTime: '00:30', wakeTime: '00:30' }),
+      makeSleep({ id: 's1', date: '2026-05-10', bedTime: '23:30', wakeTime: '07:30' }),
+      makeSleep({ id: 's2', date: '2026-05-09', bedTime: '00:30', wakeTime: '06:30' }),
     ], '2026-05-10');
     expect(kpis.avgBedMin).toBe(0);
-    expect(kpis.avgWakeMin).toBe(0);
+    expect(kpis.avgWakeMin).toBe(420);
     expect(kpis.reg.sd).toBe(30);
 
     const noonReg = sleepRegularity([
-      makeSleep({ id: 'n1', bedTime: '11:30', wakeTime: '14:00' }),
-      makeSleep({ id: 'n2', bedTime: '12:30', wakeTime: '15:00' }),
+      makeSleep({ id: 'n1', date: '2026-05-10', bedTime: '11:30', wakeTime: '14:00' }),
+      makeSleep({ id: 'n2', date: '2026-05-09', bedTime: '12:30', wakeTime: '15:00' }),
     ]);
     expect(noonReg.sd).toBe(30);
     expect(noonReg.label).toBe('较稳定');
@@ -135,9 +135,9 @@ describe('healthMetrics nap-only sleep records (RC-6)', () => {
     });
 
     const kpis = computeSleepKpis([napOnly], '2026-12-22');
-    expect(kpis.count).toBe(1);
-    expect(kpis.avgNet).toBe(55);
-    expect(kpis.avgInBed).toBe(55);
+    expect(kpis.count).toBe(0);
+    expect(kpis.avgNet).toBe(0);
+    expect(kpis.avgInBed).toBe(0);
     expect(kpis.avgBedMin).toBeNull();
     expect(kpis.avgWakeMin).toBeNull();
     expect(kpis.goal).toBe(0);
@@ -148,7 +148,7 @@ describe('healthMetrics nap-only sleep records (RC-6)', () => {
     expect(minToHm(Number.NaN)).toBe('00:00');
   });
 
-  it('HLTHSTAT-10: aligns resolveSleepWindow and KPI stats with isNapOnlySleepRecord for normalized 00:00/00:00 nap-only records', () => {
+  it('T11-06 & HLTHSTAT-10: aligns resolveSleepWindow and KPI stats with wellnessTrends for normalized nap-only records and deduped dates', () => {
     const normalizedNapOnly = makeSleep({
       id: 'nap-normalized-1',
       date: '2026-12-22',
@@ -173,21 +173,39 @@ describe('healthMetrics nap-only sleep records (RC-6)', () => {
     });
 
     const singleNapKpis = computeSleepKpis([normalizedNapOnly], '2026-12-22');
-    expect(singleNapKpis.count).toBe(1);
-    expect(singleNapKpis.avgNet).toBe(55);
-    expect(singleNapKpis.avgInBed).toBe(55);
+    expect(singleNapKpis.count).toBe(0);
+    expect(singleNapKpis.avgNet).toBe(0);
+    expect(singleNapKpis.avgInBed).toBe(0);
     expect(singleNapKpis.avgBedMin).toBeNull();
     expect(singleNapKpis.avgWakeMin).toBeNull();
     expect(singleNapKpis.reg).toEqual({ sd: 0, label: '样本不足' });
 
+    // 纯午睡日不拉低近 7 晚主睡眠均值；同日多条记录按最新 updatedAt 去重
     const mixedKpis = computeSleepKpis([
-      makeSleep({ id: 'night-1', date: '2026-12-21', bedTime: '23:00', wakeTime: '07:00', duration: 480 }),
+      makeSleep({
+        id: 'night-stale',
+        date: '2026-12-21',
+        bedTime: '22:00',
+        wakeTime: '04:00',
+        duration: 360,
+        updatedAt: '2026-12-21T05:00:00.000Z',
+      }),
+      makeSleep({
+        id: 'night-1',
+        date: '2026-12-21',
+        bedTime: '23:00',
+        wakeTime: '07:00',
+        duration: 480,
+        updatedAt: '2026-12-21T08:00:00.000Z',
+      }),
       normalizedNapOnly,
     ], '2026-12-22');
-    expect(mixedKpis.count).toBe(2);
-    expect(mixedKpis.avgNet).toBe(Math.round((480 + 55) / 2));
+    expect(mixedKpis.count).toBe(1);
+    expect(mixedKpis.avgNet).toBe(480);
+    expect(mixedKpis.avgInBed).toBe(480);
     expect(mixedKpis.avgBedMin).toBe(23 * 60);
     expect(mixedKpis.avgWakeMin).toBe(7 * 60);
+    expect(mixedKpis.goal).toBe(100);
     expect(mixedKpis.reg).toEqual({ sd: 0, label: '样本不足' });
 
     // 等时且无午睡的归一化 00:00/00:00 记录仍返回 0 且不误判为纯午睡

@@ -1,4 +1,5 @@
 // @vitest-environment node
+import crypto from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import path from 'node:path';
 
@@ -437,6 +438,25 @@ describe('journal library backend', () => {
         }
       }
 
+      fsMock.access.mockImplementation(async (targetPath: string) => {
+        const resolved = path.resolve(targetPath);
+        if (!files.has(resolved) && !dirs.has(resolved)) {
+          const err = new Error('ENOENT') as Error & { code?: string };
+          err.code = 'ENOENT';
+          throw err;
+        }
+      });
+
+      fsMock.readFile.mockImplementation(async (filePath: string) => {
+        const resolved = path.resolve(filePath);
+        if (!files.has(resolved)) {
+          const err = new Error('ENOENT') as Error & { code?: string };
+          err.code = 'ENOENT';
+          throw err;
+        }
+        return files.get(resolved)!;
+      });
+
       fsMock.mkdir.mockImplementation(async (dirPath: string) => {
         let cur = path.resolve(dirPath);
         while (cur) {
@@ -522,12 +542,23 @@ describe('journal library backend', () => {
       return { files, dirs };
     };
 
+    const sha256 = (text: string) => crypto.createHash('sha256').update(text, 'utf8').digest('hex');
+
     it('removes stale mirror files, prunes empty month/year dirs, and writes expected visible entries', async () => {
       const mod = await import('./journalLibrary');
       const root = path.resolve('C:\\Documents\\LifeManager\\Journals');
 
       const vfs = createVirtualFs(
         {
+          [path.join(root, '.lifemanager-mirror-meta.json')]: JSON.stringify({
+            version: 1,
+            files: {
+              '2025/2025-01/2025-01-01.md': { sha256: sha256('stale 2025'), updatedAt: '2026-01-01T00:00:00.000Z' },
+              '2026/2026-02/2026-02-10.md': { sha256: sha256('stale feb'), updatedAt: '2026-02-10T00:00:00.000Z' },
+              '2026/2026-03/2026-03-18.md': { sha256: sha256('old content'), updatedAt: '2026-03-18T00:00:00.000Z' },
+              '2026/2026-03/2026-03-19.md': { sha256: sha256('should remove whitespace entry'), updatedAt: '2026-03-19T00:00:00.000Z' },
+            },
+          }),
           [path.join(root, '2025', '2025-01', '2025-01-01.md')]: 'stale 2025',
           [path.join(root, '2026', '2026-02', '2026-02-10.md')]: 'stale feb',
           [path.join(root, '2026', '2026-03', '2026-03-18.md')]: 'old content',
@@ -594,10 +625,197 @@ describe('journal library backend', () => {
         '2026-02-31': { date: '2026-02-31', lifeLog: 'should be ignored' },
       });
 
-      expect(result).toEqual({ removedFiles: 2, writtenFiles: 1 });
+      expect(result).toMatchObject({ removedFiles: 2, writtenFiles: 1 });
       expect(vfs.files.has(path.join(root, '2026', '2026-03', '2026-04-01.md'))).toBe(false);
       expect(vfs.files.has(path.join(root, '2026', '2026-02', '2026-02-31.md'))).toBe(false);
       expect(vfs.files.get(path.join(root, '2026', '2026-04', '2026-04-01.md'))).toBe('real april entry');
+    });
+
+    it('T10-04: backs up externally modified mirror file on read-file without silently losing external edits', async () => {
+      const mod = await import('./journalLibrary');
+      mod.setupJournalLibraryHandlers();
+      const root = path.resolve('C:\\Documents\\LifeManager\\Journals');
+      const mirrorPath = path.join(root, '2026', '2026-03', '2026-03-18.md');
+      const vfs = createVirtualFs({}, [root]);
+
+      journalsState.data.journals = {
+        '2026-03-18': { date: '2026-03-18', lifeLog: '数据库里的版本', showInLibrary: true },
+      };
+
+      // Initial write via IPC records hash in .lifemanager-mirror-meta.json
+      const readHandler = handlers.get('journal-library:read-file')!;
+      const firstRead = await readHandler({}, mirrorPath);
+      expect(firstRead).toEqual({ success: true, content: '数据库里的版本' });
+      expect(vfs.files.get(mirrorPath)).toBe('数据库里的版本');
+
+      const metaRaw = vfs.files.get(path.join(root, '.lifemanager-mirror-meta.json'));
+      expect(metaRaw).toBeTruthy();
+      expect(JSON.parse(metaRaw!).files['2026/2026-03/2026-03-18.md'].sha256).toBe(sha256('数据库里的版本'));
+
+      // External editor modifies the mirror .md file directly on disk
+      vfs.files.set(mirrorPath, '用户在 VS Code 里手动追加的内容');
+
+      const secondRead = await readHandler({}, mirrorPath);
+      expect(secondRead.success).toBe(true);
+      expect(secondRead.content).toBe('数据库里的版本');
+      expect(secondRead.conflict).toMatchObject({
+        kind: 'external-modified',
+        date: '2026-03-18',
+        filePath: mirrorPath,
+        backupPath: expect.stringContaining(path.join(root, '.conflicts', '2026-03-18.conflict-')),
+      });
+
+      // External content is preserved in the conflict backup, while mirror stays synced to DB SoT
+      expect(vfs.files.get(path.resolve(secondRead.conflict.backupPath))).toBe('用户在 VS Code 里手动追加的内容');
+      expect(vfs.files.get(mirrorPath)).toBe('数据库里的版本');
+    });
+
+    it('T10-04: backs up externally modified mirror and untracked date .md, and preserves non-date external .md files during reconcile', async () => {
+      const mod = await import('./journalLibrary');
+      mod.setupJournalLibraryHandlers();
+      const root = path.resolve('C:\\Documents\\LifeManager\\Journals');
+      const existingMirror = path.join(root, '2026', '2026-03', '2026-03-18.md');
+      const untrackedDateFile = path.join(root, '2026', '2026-03', '2026-03-25.md');
+      const externalTopNote = path.join(root, 'external-diary.md');
+      const externalSubNote = path.join(root, '2026', '2026-03', 'scratchpad.md');
+
+      const vfs = createVirtualFs(
+        {
+          [path.join(root, '.lifemanager-mirror-meta.json')]: JSON.stringify({
+            version: 1,
+            files: {
+              '2026/2026-03/2026-03-18.md': { sha256: sha256('旧数据库正文'), updatedAt: '2026-03-18T00:00:00.000Z' },
+            },
+          }),
+          [existingMirror]: '外部修改过的正文',
+          [untrackedDateFile]: '手动新建的 03-25 日记',
+          [externalTopNote]: '外部独立随笔',
+          [externalSubNote]: '月份目录里的草稿',
+        },
+        [root],
+      );
+
+      journalsState.data.journals = {
+        '2026-03-18': { date: '2026-03-18', lifeLog: '新数据库正文', showInLibrary: true },
+        '2026-03-21': { date: '2026-03-21', lifeLog: '', showInLibrary: true },
+      };
+
+      // read-dir detects unrecognized .md files without modifying or deleting them
+      const readDirHandler = handlers.get('journal-library:read-dir')!;
+      const dirRes = await readDirHandler({});
+      expect(dirRes.success).toBe(true);
+      expect(dirRes.conflicts).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ kind: 'unrecognized-file', date: '2026-03-25', filePath: untrackedDateFile }),
+          expect.objectContaining({ kind: 'unrecognized-file', filePath: externalTopNote }),
+          expect.objectContaining({ kind: 'unrecognized-file', filePath: externalSubNote }),
+        ]),
+      );
+      expect(vfs.files.get(untrackedDateFile)).toBe('手动新建的 03-25 日记');
+
+      // reconcile backs up externally modified/untracked date files and keeps non-date external files untouched
+      const reconcileRes = await mod.reconcileJournalLibraryMirror(root, journalsState.data.journals);
+      expect(reconcileRes.removedFiles).toBe(1);
+      expect(reconcileRes.writtenFiles).toBe(2);
+      expect(reconcileRes.conflicts).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            kind: 'external-modified',
+            date: '2026-03-18',
+            filePath: existingMirror,
+            backupPath: expect.stringContaining('.conflicts'),
+          }),
+          expect.objectContaining({
+            kind: 'unrecognized-file',
+            date: '2026-03-25',
+            filePath: untrackedDateFile,
+            backupPath: expect.stringContaining('.conflicts'),
+          }),
+          expect.objectContaining({ kind: 'unrecognized-file', filePath: externalTopNote }),
+          expect.objectContaining({ kind: 'unrecognized-file', filePath: externalSubNote }),
+        ]),
+      );
+
+      const modConflict = reconcileRes.conflicts!.find((c) => c.filePath === existingMirror)!;
+      const newDateConflict = reconcileRes.conflicts!.find((c) => c.filePath === untrackedDateFile)!;
+      expect(vfs.files.get(path.resolve(modConflict.backupPath!))).toBe('外部修改过的正文');
+      expect(vfs.files.get(path.resolve(newDateConflict.backupPath!))).toBe('手动新建的 03-25 日记');
+
+      // Non-date external .md files remain intact in place
+      expect(vfs.files.get(externalTopNote)).toBe('外部独立随笔');
+      expect(vfs.files.get(externalSubNote)).toBe('月份目录里的草稿');
+
+      // Mirror matches DB SoT including showInLibrary empty journal
+      expect(vfs.files.get(existingMirror)).toBe('新数据库正文');
+      expect(vfs.files.get(path.join(root, '2026', '2026-03', '2026-03-21.md'))).toBe('');
+    });
+
+    it('T10-04: avoids false conflicts when upgrading from pre-meta mirrors whose disk content matches DB and preserves showInLibrary', async () => {
+      const mod = await import('./journalLibrary');
+      const root = path.resolve('C:\\Documents\\LifeManager\\Journals');
+      const mirror18 = path.join(root, '2026', '2026-03', '2026-03-18.md');
+      const mirror21 = path.join(root, '2026', '2026-03', '2026-03-21.md');
+
+      const vfs = createVirtualFs(
+        {
+          [mirror18]: '与数据库完全一致的历史镜像',
+          [mirror21]: '',
+        },
+        [root],
+      );
+
+      const result = await mod.reconcileJournalLibraryMirror(root, {
+        '2026-03-18': { date: '2026-03-18', lifeLog: '与数据库完全一致的历史镜像' },
+        '2026-03-21': { date: '2026-03-21', lifeLog: '', showInLibrary: true },
+      });
+
+      expect(result).toEqual({ removedFiles: 0, writtenFiles: 2 });
+      expect([...vfs.files.keys()].some((k) => k.includes('.conflicts'))).toBe(false);
+      const meta = JSON.parse(vfs.files.get(path.join(root, '.lifemanager-mirror-meta.json'))!);
+      expect(meta.files['2026/2026-03/2026-03-18.md'].sha256).toBe(sha256('与数据库完全一致的历史镜像'));
+      expect(meta.files['2026/2026-03/2026-03-21.md'].sha256).toBe(sha256(''));
+    });
+
+    it('T10-04: surfaces conflict backup on reveal and write-file when mirror was externally edited', async () => {
+      const mod = await import('./journalLibrary');
+      mod.setupJournalLibraryHandlers();
+      const root = path.resolve('C:\\Documents\\LifeManager\\Journals');
+      const mirrorPath = path.join(root, '2026', '2026-03', '2026-03-18.md');
+      const vfs = createVirtualFs(
+        {
+          [path.join(root, '.lifemanager-mirror-meta.json')]: JSON.stringify({
+            version: 1,
+            files: {
+              '2026/2026-03/2026-03-18.md': { sha256: sha256('原始正文'), updatedAt: '2026-03-18T00:00:00.000Z' },
+            },
+          }),
+          [mirrorPath]: '外部在资源管理器前编辑的内容',
+        },
+        [root],
+      );
+
+      journalsState.data.journals = {
+        '2026-03-18': { date: '2026-03-18', lifeLog: '原始正文', showInLibrary: true },
+      };
+
+      const revealRes = await handlers.get('journal-library:reveal')!({}, mirrorPath);
+      expect(revealRes.success).toBe(true);
+      expect(revealRes.conflict).toMatchObject({
+        kind: 'external-modified',
+        date: '2026-03-18',
+      });
+      expect(vfs.files.get(path.resolve(revealRes.conflict.backupPath))).toBe('外部在资源管理器前编辑的内容');
+
+      // Another external edit before write-file from app
+      vfs.files.set(mirrorPath, '保存前外部再次修改');
+      const writeRes = await handlers.get('journal-library:write-file')!({}, mirrorPath, '应用内新保存正文');
+      expect(writeRes.success).toBe(true);
+      expect(writeRes.conflict).toMatchObject({
+        kind: 'external-modified',
+        date: '2026-03-18',
+      });
+      expect(vfs.files.get(path.resolve(writeRes.conflict.backupPath))).toBe('保存前外部再次修改');
+      expect(vfs.files.get(mirrorPath)).toBe('应用内新保存正文');
     });
   });
 

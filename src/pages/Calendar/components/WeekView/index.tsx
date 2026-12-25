@@ -212,7 +212,11 @@ const WeekView: React.FC<WeekViewProps> = ({
       });
     };
     window.addEventListener('dragend', clearDragVisuals);
-    return () => window.removeEventListener('dragend', clearDragVisuals);
+    window.addEventListener('drop', clearDragVisuals);
+    return () => {
+      window.removeEventListener('dragend', clearDragVisuals);
+      window.removeEventListener('drop', clearDragVisuals);
+    };
   }, []);
 
   useEffect(() => {
@@ -333,6 +337,7 @@ const WeekView: React.FC<WeekViewProps> = ({
     event.preventDefault();
     setDropGhost(null);
     event.currentTarget.classList.remove('is-drop-target');
+    document.body.classList.remove('is-cal-dragging');
     const activePayload = getActiveTaskDragPayload();
     const raw = event.dataTransfer.getData(TASK_DRAG_MIME);
     clearActiveTaskDragPayload();
@@ -667,6 +672,7 @@ const WeekView: React.FC<WeekViewProps> = ({
                 }}
                 onDrop={(event) => {
                   event.currentTarget.classList.remove('is-drop-target');
+                  document.body.classList.remove('is-cal-dragging');
                   const activePayload = getActiveTaskDragPayload();
                   const raw = event.dataTransfer.getData(TASK_DRAG_MIME);
                   clearActiveTaskDragPayload();
@@ -1088,10 +1094,12 @@ const WeekView: React.FC<WeekViewProps> = ({
                         event.dataTransfer.setData(TASK_DRAG_MIME, JSON.stringify(dragPayload));
                         event.dataTransfer.setData('text/plain', item.task.id);
                         event.currentTarget.classList.add('is-dragging-ev');
+                        document.body.classList.add('is-cal-dragging');
                       }}
                       onDragEnd={(event) => {
                         clearActiveTaskDragPayload();
                         event.currentTarget.classList.remove('is-dragging-ev');
+                        document.body.classList.remove('is-cal-dragging');
                       }}
                       onClick={handleBlockClick}
                       onDoubleClick={() => {

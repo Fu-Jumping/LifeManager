@@ -4,7 +4,7 @@ import type { AppSettings, Countdown, DBData } from '../types';
 import { DB_UPDATED_EVENT, getDB } from '../services/db';
 import { countdownRepository } from '../repositories/countdownRepository';
 import { deleteCountdown, saveCountdown, type CountdownSaveInput } from '../commands/countdowns';
-import { parseCountdownTarget } from '../services/countdownMetrics';
+import { resolveCountdownNextTarget } from '../services/countdownMetrics';
 import { isActiveSyncEntity } from '../utils/syncFilters';
 import CountdownFormModal from '../components/countdown/CountdownFormModal';
 import CountdownTimerScene, {
@@ -21,9 +21,17 @@ interface CountdownTimerProps {
   railVisible?: boolean;
 }
 
-const sortCountdowns = (items: Countdown[]) => items.filter(isActiveSyncEntity).sort((left, right) => {
-  const leftMs = parseCountdownTarget(left.targetDate).valueOf();
-  const rightMs = parseCountdownTarget(right.targetDate).valueOf();
+const sortCountdowns = (items: Countdown[], dayStartHour?: number) => items.filter(isActiveSyncEntity).sort((left, right) => {
+  const leftMs = resolveCountdownNextTarget(left.targetDate, {
+    isAllDay: left.isAllDay,
+    dayStartHour,
+    repeatYearly: left.repeatYearly,
+  }).valueOf();
+  const rightMs = resolveCountdownNextTarget(right.targetDate, {
+    isAllDay: right.isAllDay,
+    dayStartHour,
+    repeatYearly: right.repeatYearly,
+  }).valueOf();
   const leftValid = Number.isFinite(leftMs);
   const rightValid = Number.isFinite(rightMs);
   if (leftValid !== rightValid) return leftValid ? -1 : 1;
@@ -52,11 +60,11 @@ const CountdownTimer: React.FC<CountdownTimerProps> = ({
     const sSeq = ++settingsSeqRef.current;
     try {
       const [items, db] = await Promise.all([countdownRepository.readAll(), getDB()]);
-      if (cSeq === countdownsSeqRef.current) {
-        setCountdowns(sortCountdowns(items));
-      }
       if (sSeq === settingsSeqRef.current && db.settings) {
         setSettings(db.settings);
+      }
+      if (cSeq === countdownsSeqRef.current) {
+        setCountdowns(sortCountdowns(items, db.settings?.schedule?.dayStartHour));
       }
     } catch (error) {
       if (cSeq === countdownsSeqRef.current) {
@@ -81,7 +89,7 @@ const CountdownTimer: React.FC<CountdownTimerProps> = ({
       if (detail.key === 'countdowns' && Array.isArray(detail.value)) {
         countdownsSeqRef.current += 1;
         const activeItems = (detail.value as Countdown[]).filter(isActiveSyncEntity);
-        const nextItems = sortCountdowns(activeItems);
+        const nextItems = sortCountdowns(activeItems, settings?.schedule?.dayStartHour);
         setCountdowns(nextItems);
         setEditingCountdown((prev) => {
           if (prev && !nextItems.some((item) => item.id === prev.id)) {
@@ -131,7 +139,7 @@ const CountdownTimer: React.FC<CountdownTimerProps> = ({
       const result = await deleteCountdown(id);
       if (!result.changed) return;
       countdownsSeqRef.current += 1;
-      setCountdowns(sortCountdowns(result.countdowns));
+      setCountdowns(sortCountdowns(result.countdowns, settings?.schedule?.dayStartHour));
       setEditingCountdown((prev) => {
         if (prev?.id === id) {
           setIsModalVisible(false);
@@ -152,7 +160,7 @@ const CountdownTimer: React.FC<CountdownTimerProps> = ({
         rejectIfDeleted: Boolean(input.id),
       });
       countdownsSeqRef.current += 1;
-      setCountdowns(sortCountdowns(result.countdowns));
+      setCountdowns(sortCountdowns(result.countdowns, settings?.schedule?.dayStartHour));
       if (result.created) {
         setSelectedCategory((prev) => (
           prev !== ALL_COUNTDOWN_CATEGORY && result.countdown.category !== prev ? ALL_COUNTDOWN_CATEGORY : prev

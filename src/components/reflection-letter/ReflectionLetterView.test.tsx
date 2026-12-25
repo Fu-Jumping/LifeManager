@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom';
 import { render, screen } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ReflectionLetter } from '../../types';
 import ReflectionLetterView from './ReflectionLetterView';
 
@@ -165,5 +165,33 @@ describe('ReflectionLetterView and WeeklyReflectionScene tokens', () => {
     );
 
     expect(screen.getByText('每天 23:30 关电脑')).toBeInTheDocument();
+  });
+
+  describe('dayStartHour logical date boundary', () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('T14-11: renders plan date label using configured dayStartHour across early-morning hours', () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date(2026, 3, 21, 1, 30, 0));
+
+      render(
+        <ReflectionLetterView
+          letter={createSampleLetter({
+            weekEnd: '',
+            suggestedAction: {
+              title: '每天提前 15 分钟休息',
+              status: 'suggested',
+            },
+          })}
+          dayStartHour={5}
+          onOpenActionModal={vi.fn()}
+          onUndoAction={vi.fn()}
+        />,
+      );
+
+      expect(screen.getByText(/计划日期 2026-04-21/)).toBeInTheDocument();
+    });
   });
 });

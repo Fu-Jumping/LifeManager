@@ -1227,4 +1227,135 @@ describe('focus floating window manager', () => {
     expect(win.show).toHaveBeenCalledTimes(2);
     manager.dispose();
   });
+
+  it('T08-04: matches the display with largest intersection area when window straddles displays or center is in dead-zone', async () => {
+    const displayListeners = new Map<string, Array<() => void>>();
+    const multiScreenMock = {
+      getAllDisplays: vi.fn(() => [
+        {
+          id: 1,
+          bounds: { x: 0, y: 0, width: 1920, height: 1080 },
+          workArea: { x: 0, y: 0, width: 1920, height: 1040 },
+        },
+        {
+          id: 2,
+          bounds: { x: 1920, y: 360, width: 1280, height: 720 },
+          workArea: { x: 1920, y: 360, width: 1280, height: 680 },
+        },
+      ]),
+      getPrimaryDisplay: vi.fn(() => ({
+        id: 1,
+        bounds: { x: 0, y: 0, width: 1920, height: 1080 },
+        workArea: { x: 0, y: 0, width: 1920, height: 1040 },
+      })),
+      on: vi.fn((ev: string, cb: () => void) => {
+        const list = displayListeners.get(ev) ?? [];
+        list.push(cb);
+        displayListeners.set(ev, list);
+      }),
+      off: vi.fn(),
+    };
+
+    // Window positioned on secondary display (x=1960, y=420) but extending past right edge or straddling dead-zone (x=1850, y=100 -> center 1980,164 is in dead-zone above display 2!)
+    storeGetMock.mockImplementation((key: string) => {
+      if (key === FOCUS_FLOATING_WINDOW_BOUNDS_KEY) {
+        return { x: 1850, y: 100, width: 260, height: 128 };
+      }
+      return undefined;
+    });
+
+    const manager = createFocusFloatingWindowManager({
+      BrowserWindowCtor: BrowserWindowMock as never,
+      screen: multiScreenMock,
+      store: { get: storeGetMock, set: storeSetMock },
+      loadWindowUrl: loadWindowUrlMock,
+      revealMainWindow: revealMainWindowMock,
+      iconPath: 'C:\\icon.ico',
+      preloadPath: 'C:\\preload.mjs',
+    });
+
+    await manager.show();
+    // Overlaps display 1 (70x128) while center is outside both displays -> clamps into display 1 right edge (1660, 100), NOT bottom-right fallback (1636, 888)
+    expect(browserWindowInstances[0]?.options).toEqual(expect.objectContaining({
+      x: 1660,
+      y: 100,
+    }));
+
+    // Straddling displays 1 & 2 with majority on display 2 (center 2050, 500) -> stays on display 2
+    const win = browserWindowInstances[0]!;
+    win.bounds = { x: 1900, y: 500, width: 260, height: 128 };
+    win.contentBounds = { x: 1900, y: 500, width: 260, height: 128 };
+    storeSetMock.mockClear();
+    win.emit('resized');
+    expect(storeSetMock).toHaveBeenCalledWith(FOCUS_FLOATING_WINDOW_BOUNDS_KEY, {
+      x: 1920,
+      y: 500,
+      width: 260,
+      height: 128,
+    });
+    manager.dispose();
+  });
+
+  it('T08-04: ignores 1px Windows DPI rounding drift on reconstrain/resized and never overwrites configured display size or falls back to setBounds', async () => {
+    const displayListeners = new Map<string, Array<() => void>>();
+    const screenWithEvents = {
+      ...screenMock,
+      on: vi.fn((ev: string, cb: () => void) => {
+        const list = displayListeners.get(ev) ?? [];
+        list.push(cb);
+        displayListeners.set(ev, list);
+      }),
+      off: vi.fn(),
+    };
+
+    storeGetMock.mockImplementation((key: string) => {
+      if (key === FOCUS_FLOATING_WINDOW_DISPLAY_KEY) {
+        return { layoutPreset: 'bar', showTargetName: true, width: 320, height: 72 };
+      }
+      if (key === FOCUS_FLOATING_WINDOW_BOUNDS_KEY) {
+        return { x: 1400, y: 760, width: 320, height: 72 };
+      }
+      return undefined;
+    });
+
+    const manager = createFocusFloatingWindowManager({
+      BrowserWindowCtor: BrowserWindowMock as never,
+      screen: screenWithEvents,
+      store: { get: storeGetMock, set: storeSetMock },
+      loadWindowUrl: loadWindowUrlMock,
+      revealMainWindow: revealMainWindowMock,
+      iconPath: 'C:\\icon.ico',
+      preloadPath: 'C:\\preload.mjs',
+    });
+
+    await manager.show();
+    const win = browserWindowInstances[0]!;
+    win.setBounds.mockClear();
+    win.setContentBounds.mockClear();
+    storeSetMock.mockClear();
+    win.webContents.send.mockClear();
+
+    // Simulate display-metrics-changed triggering reconstrainWindow followed by 1px DPI rounding native resized event
+    displayListeners.get('display-metrics-changed')?.forEach((cb) => cb());
+    win.bounds = { x: 1400, y: 760, width: 319, height: 73 };
+    win.contentBounds = { x: 1400, y: 760, width: 319, height: 73 };
+    win.emit('resized');
+
+    expect(manager.getDisplaySettings()).toEqual({
+      layoutPreset: 'bar',
+      showTargetName: true,
+      width: 320,
+      height: 72,
+    });
+    expect(storeSetMock).not.toHaveBeenCalledWith(
+      FOCUS_FLOATING_WINDOW_DISPLAY_KEY,
+      expect.anything(),
+    );
+    expect(win.webContents.send).not.toHaveBeenCalledWith(
+      'focus-floating:display-settings',
+      expect.anything(),
+    );
+    expect(win.setBounds).not.toHaveBeenCalled();
+    manager.dispose();
+  });
 });

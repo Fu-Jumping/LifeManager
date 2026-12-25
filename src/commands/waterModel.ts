@@ -19,28 +19,50 @@ const normalizeTime = (value: string | undefined): string => {
   return `${String(parsed.hour).padStart(2, '0')}:${String(parsed.minute).padStart(2, '0')}`;
 };
 
-const MIN_WATER_GOAL = 100;
-const MAX_WATER_GOAL = 20000;
-const FALLBACK_WATER_GOAL = 2000;
+export const MIN_WATER_GOAL_ML = 500;
+export const MAX_WATER_GOAL_ML = 5000;
+export const DEFAULT_WATER_GOAL_ML = 2000;
 
-const normalizeNumber = (value: unknown, fallback: number): number =>
-  typeof value === 'number' && Number.isFinite(value) ? value : fallback;
-
-const normalizeWaterGoal = (value: unknown, fallback = FALLBACK_WATER_GOAL): number => {
+export const normalizeWaterAmount = (value: unknown, fallback = 0): number => {
   const safeFallback =
-    typeof fallback === 'number'
-    && Number.isFinite(fallback)
-    && fallback >= MIN_WATER_GOAL
-    && fallback <= MAX_WATER_GOAL
-      ? fallback
-      : FALLBACK_WATER_GOAL;
+    typeof fallback === 'number' && Number.isFinite(fallback) && fallback >= 0
+      ? Math.round(fallback)
+      : 0;
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+    return safeFallback;
+  }
+  return Math.round(value);
+};
 
-  return typeof value === 'number'
-    && Number.isFinite(value)
-    && value >= MIN_WATER_GOAL
-    && value <= MAX_WATER_GOAL
-    ? value
+export const normalizeWaterGoal = (
+  value: unknown,
+  fallback = DEFAULT_WATER_GOAL_ML,
+): number => {
+  const roundedFallback =
+    typeof fallback === 'number' && Number.isFinite(fallback) ? Math.round(fallback) : Number.NaN;
+  const safeFallback =
+    roundedFallback >= MIN_WATER_GOAL_ML && roundedFallback <= MAX_WATER_GOAL_ML
+      ? roundedFallback
+      : DEFAULT_WATER_GOAL_ML;
+
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return safeFallback;
+  }
+  const roundedValue = Math.round(value);
+  return roundedValue >= MIN_WATER_GOAL_ML && roundedValue <= MAX_WATER_GOAL_ML
+    ? roundedValue
     : safeFallback;
+};
+
+export const clampWaterGoal = (
+  value: unknown,
+  fallback = DEFAULT_WATER_GOAL_ML,
+): number => {
+  const safeFallback = normalizeWaterGoal(fallback, DEFAULT_WATER_GOAL_ML);
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return safeFallback;
+  }
+  return Math.min(MAX_WATER_GOAL_ML, Math.max(MIN_WATER_GOAL_ML, Math.round(value)));
 };
 
 const toDayStartIso = (date: string | undefined): string => {
@@ -119,10 +141,10 @@ const normalizeWaterIntake = (
         date: context.date,
         index: context.index,
         time: intake.time,
-        amount: normalizeNumber(intake.amount, 0),
+        amount: normalizeWaterAmount(intake.amount, 0),
       }),
     time: normalizeTime(intake.time),
-    amount: normalizeNumber(intake.amount, 0),
+    amount: normalizeWaterAmount(intake.amount, 0),
     createdAt,
     updatedAt,
     deletedAt: intake.deletedAt ?? null,
@@ -137,9 +159,11 @@ const sortIntakes = (intakes: WaterIntake[]): WaterIntake[] =>
   );
 
 const sumActiveIntakes = (intakes: WaterIntake[]): number =>
-  intakes
-    .filter((intake) => !intake.deletedAt)
-    .reduce((total, intake) => total + normalizeNumber(intake.amount, 0), 0);
+  Math.round(
+    intakes
+      .filter((intake) => !intake.deletedAt)
+      .reduce((total, intake) => total + normalizeWaterAmount(intake.amount, 0), 0),
+  );
 
 const resolveRecordDeletedAt = (
   left: DailyWater,
@@ -194,19 +218,20 @@ export const normalizeDailyWaterRecord = (
     amount?: number;
     intakes?: Array<Partial<WaterIntake> & { amount?: number; time?: string }>;
   },
-  defaultGoal = 2000,
+  defaultGoal = DEFAULT_WATER_GOAL_ML,
 ): DailyWater => {
   const date = isNonEmptyString(record.date) ? record.date.trim() : '1970-01-01';
   const createdAt =
     record.createdAt ?? record.updatedAt ?? toDayStartIso(date);
+  const legacyAmount = normalizeWaterAmount(record.amount, 0);
   const sourceIntakes =
     Array.isArray(record.intakes) && record.intakes.length > 0
       ? record.intakes
-      : normalizeNumber(record.amount, 0) > 0
+      : legacyAmount > 0
         ? [
             {
               time: '00:00',
-              amount: normalizeNumber(record.amount, 0),
+              amount: legacyAmount,
             },
           ]
         : [];
@@ -353,7 +378,7 @@ export const addWaterIntakeToRecords = (
   const intake: WaterIntake = {
     intakeId: input.intakeId ?? createRuntimeWaterIntakeId(input.date, nowIso),
     time: normalizeTime(input.time ?? formatLocalClockTime(nowIso)),
-    amount: normalizeNumber(input.amount, 0),
+    amount: normalizeWaterAmount(input.amount, 0),
     createdAt: nowIso,
     updatedAt: nowIso,
     deletedAt: null,
@@ -555,5 +580,146 @@ export const restoreWaterIntakeToRecords = (
     record,
     records: changed ? replaceWaterRecord(records, record) : records,
     intake: restoredIntake,
+  };
+};
+
+export interface SetDailyWaterAmountInput {
+  date: string;
+  targetAmount: number;
+  time?: string;
+  intakeId?: string;
+}
+
+export interface SetDailyWaterAmountResult {
+  changed: boolean;
+  records: DailyWater[];
+  record: DailyWater;
+  deletedIntakes: WaterIntake[];
+  addedIntake?: WaterIntake;
+}
+
+export const buildSetDailyWaterAmountRecords = (
+  records: DailyWater[],
+  input: SetDailyWaterAmountInput,
+  options?: { defaultGoal?: number; nowIso?: string },
+): SetDailyWaterAmountResult => {
+  const nowIso = options?.nowIso ?? new Date().toISOString();
+  const defaultGoal = options?.defaultGoal ?? DEFAULT_WATER_GOAL_ML;
+  const targetAmount = normalizeWaterAmount(input.targetAmount, 0);
+  const existing = records.find((record) => record.date === input.date);
+  const base = existing
+    ? normalizeDailyWaterRecord(existing, defaultGoal)
+    : normalizeDailyWaterRecord(
+        {
+          date: input.date,
+          goal: defaultGoal,
+          goalUpdatedAt: nowIso,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+          intakes: [],
+        },
+        defaultGoal,
+      );
+
+  const currentAmount = base.amount;
+  if (currentAmount === targetAmount) {
+    return {
+      changed: false,
+      records,
+      record: base,
+      deletedIntakes: [],
+    };
+  }
+
+  const clockTime = normalizeTime(input.time ?? formatLocalClockTime(nowIso));
+
+  if (currentAmount < targetAmount) {
+    const addedIntake: WaterIntake = {
+      intakeId: input.intakeId ?? createRuntimeWaterIntakeId(input.date, nowIso),
+      time: clockTime,
+      amount: targetAmount - currentAmount,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      deletedAt: null,
+    };
+    const record = normalizeDailyWaterRecord(
+      {
+        ...base,
+        deletedAt: null,
+        updatedAt: nowIso,
+        intakes: [...base.intakes, addedIntake],
+      },
+      defaultGoal,
+    );
+    return {
+      changed: true,
+      records: replaceWaterRecord(records, record),
+      record,
+      deletedIntakes: [],
+      addedIntake,
+    };
+  }
+
+  const activeDeletionOrder = base.intakes
+    .filter((intake) => !intake.deletedAt)
+    .sort(
+      (left, right) =>
+        right.createdAt.localeCompare(left.createdAt)
+        || right.intakeId.localeCompare(left.intakeId),
+    );
+
+  const idsToDelete = new Set<string>();
+  let remainingAmount = currentAmount;
+  for (const intake of activeDeletionOrder) {
+    if (remainingAmount <= targetAmount) {
+      break;
+    }
+    idsToDelete.add(intake.intakeId);
+    remainingAmount -= intake.amount;
+  }
+
+  const deletedIntakes: WaterIntake[] = [];
+  const nextIntakes = base.intakes.map((intake) => {
+    if (!idsToDelete.has(intake.intakeId)) {
+      return intake;
+    }
+    const deleted: WaterIntake = {
+      ...intake,
+      updatedAt: nowIso,
+      deletedAt: nowIso,
+    };
+    deletedIntakes.push(deleted);
+    return deleted;
+  });
+
+  let addedIntake: WaterIntake | undefined;
+  if (remainingAmount < targetAmount) {
+    addedIntake = {
+      intakeId: input.intakeId ?? createRuntimeWaterIntakeId(input.date, nowIso),
+      time: clockTime,
+      amount: targetAmount - remainingAmount,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      deletedAt: null,
+    };
+    nextIntakes.push(addedIntake);
+  }
+
+  const record = normalizeDailyWaterRecord(
+    {
+      ...base,
+      deletedAt: null,
+      updatedAt: nowIso,
+      intakes: nextIntakes,
+    },
+    defaultGoal,
+  );
+
+  return {
+    changed: true,
+    records: replaceWaterRecord(records, record),
+    record,
+    deletedIntakes,
+    addedIntake,
   };
 };

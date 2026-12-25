@@ -23,8 +23,22 @@ vi.mock('./components/SleepHealthSection', () => ({
 }));
 
 vi.mock('./components/DietHealthSection', () => ({
-  default: ({ selectedDate }: { selectedDate: { format: (fmt: string) => string } }) => (
-    <div data-testid="mock-diet-section">{selectedDate.format('YYYY-MM-DD')}</div>
+  default: ({
+    selectedDate,
+    todayText,
+    dayStartHour,
+  }: {
+    selectedDate: { format: (fmt: string) => string };
+    todayText?: string;
+    dayStartHour?: number;
+  }) => (
+    <div
+      data-testid="mock-diet-section"
+      data-today-text={todayText ?? ''}
+      data-day-start-hour={dayStartHour ?? ''}
+    >
+      {selectedDate.format('YYYY-MM-DD')}
+    </div>
   ),
 }));
 
@@ -111,5 +125,45 @@ describe('HealthRecordPage dayStartHour logical today', () => {
       expect(screen.getByTestId('health-record-restore-selected-date')).toHaveTextContent('2026-05-10');
     });
     expect(screen.getByTestId('health-date-text')).toHaveTextContent('今天 · 05/10');
+  });
+
+  it('T11-13: forwards rolled todayText and dayStartHour down to DietHealthSection', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date(2026, 4, 10, 3, 55, 0));
+
+    getDBMock.mockResolvedValue({
+      dietRecords: [],
+      sleepRecords: [],
+      waterRecords: [],
+      settings: {
+        diet: { dailyWaterGoal: 2000 },
+        schedule: { dayStartHour: 4 },
+      },
+    });
+
+    render(
+      <App>
+        <HealthRecordPage />
+      </App>,
+    );
+
+    fireEvent.click(screen.getByTestId('health-tab-diet'));
+    const dietSection = await screen.findByTestId('mock-diet-section');
+    await waitFor(() => {
+      expect(dietSection).toHaveAttribute('data-today-text', '2026-05-09');
+      expect(dietSection).toHaveAttribute('data-day-start-hour', '4');
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    act(() => {
+      vi.setSystemTime(new Date(2026, 4, 10, 4, 5, 0));
+      window.dispatchEvent(new Event('focus'));
+    });
+
+    await waitFor(() => {
+      expect(dietSection).toHaveAttribute('data-today-text', '2026-05-10');
+    });
   });
 });

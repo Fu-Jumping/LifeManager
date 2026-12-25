@@ -147,4 +147,20 @@ describe('ChatCodeBlock 语法高亮（highlight.js 异步加载）', () => {
       vi.resetModules();
     }
   });
+
+  it('skips automatic syntax highlighting for oversized or giant single-line blocks and allows opt-in highlight (T14-06)', async () => {
+    const giantLine = `const x = "${'a'.repeat(2100)}";`;
+    const { container } = render(<ChatCodeBlock code={giantLine} language="typescript" />);
+
+    expect(container.querySelector('code')?.textContent).toBe(giantLine);
+    expect(container.querySelector('[class*="hljs-"]')).toBeNull();
+
+    const optInBtn = container.querySelector('[data-testid="ai-codeblock-enable-highlight"]');
+    expect(optInBtn).not.toBeNull();
+    fireEvent.click(optInBtn!);
+
+    await waitFor(() => {
+      expect(container.querySelector('.hljs-keyword')).not.toBeNull();
+    });
+  });
 });

@@ -225,4 +225,40 @@ describe('TaskDateConfigModal Wave 1 regressions (TM-12, TM-13, TM-17)', () => {
     expect(Number.isInteger(onChange.mock.calls[0][0].recurringRule?.interval)).toBe(true);
     expect(onChange.mock.calls[0][0].recurringRule?.interval).toBeGreaterThanOrEqual(1);
   });
+
+  it('T06-08: blocks progressCurrent > progressTotal, blocks in_progress with future startDate even when locked, and passes elevated paperFloatingPanelClassNames popups', async () => {
+    const onChange = vi.fn();
+
+    render(
+      <TaskDateConfigModal
+        open
+        logicalToday="2026-06-20"
+        value={{
+          dateMode: 'progress',
+          startDate: '2026-06-25',
+          endDate: '2026-06-30',
+          progressConfig: { type: 'count', total: 10, unit: '次', currentCount: 12 },
+          projectMeta: { kind: 'stage', status: 'in_progress', manualStatus: null },
+          projectStatusLocked: true,
+        }}
+        onCancel={vi.fn()}
+        onChange={onChange}
+      />,
+    );
+
+    // Select popup carries paper-floating-panel and elevated z-index
+    const statusSelect = await screen.findByLabelText('项目状态');
+    fireEvent.mouseDown(statusSelect);
+    await waitFor(() => {
+      const dropdown = document.querySelector('.ant-select-dropdown.paper-floating-panel') as HTMLElement | null;
+      expect(dropdown).toBeInTheDocument();
+      expect(dropdown?.style.zIndex).toBe('1200');
+    });
+
+    fireEvent.click(screen.getByTestId('task-date-config-save'));
+
+    expect(await screen.findByText('当前进度不能高于总目标')).toBeInTheDocument();
+    expect(await screen.findByText('开始日期晚于今天时，项目状态不能设为进行中')).toBeInTheDocument();
+    expect(onChange).not.toHaveBeenCalled();
+  });
 });

@@ -1334,4 +1334,37 @@ describe('TaskManagerScene paper workbench contract', () => {
     fireEvent.click(screen.getByTestId('task-manager-filter-clear'));
     expect(onSceneFilterChange).toHaveBeenCalledWith(null);
   });
+
+  it('T06-04: clears completed projectStatusFilter and hides completed project option when showCompleted turns false', async () => {
+    const onShowCompletedChange = vi.fn();
+    const onProjectStatusFilterChange = vi.fn();
+
+    render(
+      <TaskManagerFilterPanel
+        activeView="table"
+        enabledFilterCount={1}
+        hasProjectTasks
+        showCompleted
+        onShowCompletedChange={onShowCompletedChange}
+        kanbanGroupBy="status"
+        onKanbanGroupByChange={vi.fn()}
+        sceneFilter={null}
+        onSceneFilterChange={vi.fn()}
+        quadrantFilter={null}
+        onQuadrantFilterChange={vi.fn()}
+        regularStatusFilter={null}
+        onRegularStatusFilterChange={vi.fn()}
+        objectTypeFilter="all"
+        onObjectTypeFilterChange={vi.fn()}
+        projectKindFilter={null}
+        onProjectKindFilterChange={vi.fn()}
+        projectStatusFilter="completed"
+        onProjectStatusFilterChange={onProjectStatusFilterChange}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('tab', { name: '隐藏已完成' }));
+    expect(onShowCompletedChange).toHaveBeenCalledWith(false);
+    expect(onProjectStatusFilterChange).toHaveBeenCalledWith(null);
+  });
 });

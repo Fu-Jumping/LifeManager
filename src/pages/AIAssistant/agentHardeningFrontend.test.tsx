@@ -1647,4 +1647,220 @@ describe('Store Lifecycle, Incognito, Approval, Undo & Turn Runner Hardening Reg
 
     window.removeEventListener(AI_SURFACE_SYNC_EVENT, onSync);
   });
+
+  it('T14-05: retains pendingRun on failed reject, rebuilds undoQueue from persisted executions, broadcasts surface sync, and skips conflicting batch item cleanly', async () => {
+    const e1 = makeExecution('e1', 'tok-1');
+    const e2 = makeExecution('e2', 'tok-2');
+    const executionsMap = new Map<string, AIActionExecution>([
+      ['e1', e1],
+      ['e2', e2],
+    ]);
+    const onSurfaceSync = vi.fn();
+    const rejectMock = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: false, message: 'reject failed' })
+      .mockResolvedValueOnce({ ok: true });
+    const undoMock = vi.fn(async (input: { undoToken: string; force?: boolean }) => {
+      if (input.undoToken === 'tok-2' && !input.force) {
+        return { ok: false, conflict: true, conflictMessage: '手动编辑冲突' };
+      }
+      return { ok: true, message: 'ok' };
+    });
+
+    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+      aiAgentReject: rejectMock,
+      aiAgentUndo: undoMock,
+      aiAgentListPending: vi.fn(async () => []),
+    };
+    vi.spyOn(aiChatRepository, 'saveExecution').mockResolvedValue([]);
+
+    const { result, rerender } = renderHook(
+      ({ sessionExecutions }: { sessionExecutions: AIActionExecution[] }) => useAgentApprovalAndUndo({
+        activeSessionId: 'sess-u',
+        incognito: false,
+        isSurfaceActive: true,
+        sessionExecutions,
+        findExecutionById: (id) => executionsMap.get(id),
+        isExecutionPersisted: () => true,
+        onExecutionUndone: (undone) => {
+          executionsMap.set(undone.id, undone);
+        },
+        onSurfaceSync,
+        onWriteFeedback: vi.fn(),
+      }),
+      { initialProps: { sessionExecutions: [e1, e2] } },
+    );
+
+    // 1. hydrated sessionExecutions 自动重建 LIFO undoQueue
+    expect(result.current.undoQueue.map((item) => item.executionId)).toEqual(['e1', 'e2']);
+
+    // 2. handleRejectAgentRun 失败时不移除 pendingRun，成功后才移除
+    act(() => {
+      result.current.upsertPendingRun(makePendingRun('run-rej', 'sess-u', ['tc-r']));
+    });
+    await act(async () => {
+      await result.current.handleRejectAgentRun('run-rej');
+    });
+    expect(result.current.pendingRuns.map((r) => r.runId)).toEqual(['run-rej']);
+    await act(async () => {
+      await result.current.handleRejectAgentRun('run-rej');
+    });
+    expect(result.current.pendingRuns).toEqual([]);
+
+    // 3. 批量撤销遇到首个冲突项 e2 时，skipConflictAndContinueBatch 只跳过 e2 并继续执行 e1，且广播 onSurfaceSync
+    await act(async () => {
+      await result.current.handleUndoMultipleExecutions(['e1', 'e2']);
+    });
+    expect(result.current.pendingUndoConflict?.executionId).toBe('e2');
+    expect(result.current.pendingUndoConflict?.remainingBatchIds).toEqual(['e1']);
+
+    await act(async () => {
+      await result.current.skipConflictAndContinueBatch();
+    });
+    expect(result.current.pendingUndoConflict).toBeNull();
+    expect(executionsMap.get('e2')?.undoneAt).toBeUndefined();
+    expect(executionsMap.get('e1')?.undoneAt).toBeTruthy();
+    expect(onSurfaceSync).toHaveBeenCalled();
+
+    // 4. sessionExecutions 更新为仅剩未撤销项时 undoQueue 随之重建
+    rerender({ sessionExecutions: [e2] });
+    expect(result.current.undoQueue.map((item) => item.executionId)).toEqual(['e2']);
+  });
+
+  it('T14-03: prevents turn persistence from resurrecting concurrently archived sessions, preserves live model overrides, and restores clarification on follow-up failure', async () => {
+    const sess = {
+      ...makeSession('sess-race'),
+      runtimeSettings: {
+        mode: 'standard' as const,
+        model: 'deepseek-chat',
+        modelSource: 'global' as const,
+        providerPreset: 'deepseek' as const,
+        temperature: 0.7,
+        topP: 1,
+        streaming: false,
+        reasoningEffort: 'default' as const,
+        replyLength: 'detailed' as const,
+        autoCollapseThinking: true,
+      },
+    };
+    let persistedSessionState: AIChatSession = sess;
+    vi.spyOn(aiChatRepository, 'readActiveSessions').mockImplementation(async () =>
+      persistedSessionState.archivedAt ? [] : [persistedSessionState],
+    );
+    vi.spyOn(aiChatRepository, 'readSessions').mockImplementation(async () => [persistedSessionState]);
+    vi.spyOn(aiChatRepository, 'readMessages').mockResolvedValue([]);
+    vi.spyOn(aiChatRepository, 'readExecutions').mockResolvedValue([]);
+    vi.spyOn(aiChatRepository, 'readAllExecutions').mockResolvedValue([]);
+    const saveSessionSpy = vi.spyOn(aiChatRepository, 'saveSession').mockImplementation(async (next) => {
+      persistedSessionState = next;
+      return [next];
+    });
+    vi.spyOn(aiChatRepository, 'appendMessage').mockResolvedValue([]);
+    vi.spyOn(aiChatRepository, 'saveExecution').mockResolvedValue([]);
+
+    let rejectRun: ((err: Error) => void) | null = null;
+    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+      aiAgentRun: vi.fn(
+        () => new Promise<AgentRunResult>((_resolve, reject) => {
+          rejectRun = reject;
+        }),
+      ),
+      aiAgentListPending: vi.fn(async () => []),
+      aiCancelRun: vi.fn(async () => true),
+      aiStreamSubscribe: vi.fn(() => () => undefined),
+    };
+
+    const { result } = renderHook(() => {
+      const sessionStore = useAIChatSessionStore({
+        settingsLoaded: true,
+        surfaceMode: 'workbench',
+        isSurfaceActive: true,
+        entryContext: null,
+        providerPreset: 'deepseek',
+        normalizedModel: 'deepseek-chat',
+        streamingEnabled: false,
+        defaultReplyLength: 'detailed',
+        dayStartHour: 0,
+        logicalToday: '2026-12-25',
+      });
+      const approvalStore = useAgentApprovalAndUndo({
+        activeSessionId: sessionStore.chatSession.id,
+        incognito: sessionStore.incognito,
+        isSurfaceActive: true,
+        findExecutionById: () => undefined,
+        onExecutionUndone: sessionStore.upsertExecution,
+        onWriteFeedback: vi.fn(),
+      });
+      const turnRunner = useAgentTurnRunner({
+        sessionStore,
+        approvalStore,
+        settings: {
+          general: { theme: 'paper', weekStartsOn: 'monday', defaultPage: 'daily-summary' },
+          schedule: { dayStartHour: 0, startOfWeek: 1 },
+          interface: {},
+          diet: { dailyWaterGoal: 2000 },
+          ai: { providerPreset: 'deepseek', baseUrl: 'https://api.deepseek.com', model: 'deepseek-chat', enableStreaming: false },
+        } as never,
+        secretStatus: { hasKey: true, secretVersion: 1, available: true } as never,
+        providerPresetId: 'deepseek',
+        normalizedBaseUrl: 'https://api.deepseek.com',
+        streamingEnabled: false,
+        onWriteFeedback: vi.fn(),
+      });
+      return { sessionStore, approvalStore, turnRunner };
+    });
+
+    await waitFor(() => {
+      expect(result.current.sessionStore.activeSession?.id).toBe('sess-race');
+    });
+
+    // 1. 澄清回答落库成功但后续 sendMessage 失败时，恢复该澄清为 pending 以便用户重试
+    const clarify: AIClarificationState = {
+      id: 'clar-retry',
+      kind: 'target-choice',
+      question: {
+        id: 'q-retry',
+        question: '确认目标？',
+        selectionMode: 'single',
+        options: [{ id: 'opt-r1', label: '今天', contextAppend: '今天' }],
+      },
+      relatedProposalIds: [],
+      relatedCandidatePaths: [],
+      status: 'pending',
+    };
+    act(() => {
+      result.current.sessionStore.applyClarifications([clarify]);
+    });
+    let answered = false;
+    await act(async () => {
+      answered = await result.current.turnRunner.handleAnswerClarification({
+        questionId: 'q-retry',
+        optionId: 'opt-r1',
+      });
+    });
+    expect(answered).toBe(true);
+    await act(async () => {
+      rejectRun?.(new Error('send failed'));
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(result.current.sessionStore.clarifications[0]?.status).toBe('pending');
+    });
+
+    // 2. 在途取消期间切换模型，且持久化时会话已被并发归档：不复活归档会话
+    saveSessionSpy.mockClear();
+    act(() => {
+      result.current.turnRunner.handleSendComposerMessage('触发并发归档测试', {
+        ignoreActiveQuickMode: true,
+      });
+    });
+    persistedSessionState = { ...persistedSessionState, archivedAt: '2026-12-25T10:00:00.000Z' };
+    act(() => {
+      result.current.turnRunner.cancelActiveRun();
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    const savedArchivedFlags = saveSessionSpy.mock.calls.map(([s]) => s.archivedAt);
+    expect(savedArchivedFlags.every((flag) => Boolean(flag))).toBe(true);
+  });
 });

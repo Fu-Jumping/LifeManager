@@ -947,4 +947,130 @@ describe('useFileSystem', () => {
     });
     expect(writeFileMock).toHaveBeenCalledWith('C:\\notes\\moved\\c.md', 'C-typed-after-move');
   });
+
+  it('T10-02: preserves unsaved draft and aborts openFile when flushPendingSave is blocked by external write lease', async () => {
+    vi.useRealTimers();
+    readFileMock.mockImplementation(async (filePath: string) => ({
+      success: true,
+      content: filePath.endsWith('b.md') ? 'B-body' : 'A-body',
+    }));
+
+    const { result } = renderHook(() => useFileSystem());
+
+    await act(async () => {
+      await result.current.openFile('C:\\notes\\a.md');
+    });
+
+    act(() => {
+      result.current.updateDraft('C:\\notes\\a.md', 'A-unsaved-draft');
+    });
+
+    writeFileMock.mockResolvedValueOnce({
+      success: false,
+      code: 'EXTERNAL_WRITE_LEASE_ACTIVE',
+      error: 'EXTERNAL_WRITE_LEASE_ACTIVE',
+    });
+    readFileMock.mockClear();
+
+    await act(async () => {
+      const switched = await result.current.openFile('C:\\notes\\b.md');
+      expect(switched).toBe(false);
+    });
+
+    expect(readFileMock).not.toHaveBeenCalled();
+    expect(result.current.activeFile).toBe('C:\\notes\\a.md');
+    expect(result.current.draftContent).toBe('A-unsaved-draft');
+    expect(result.current.saveState).toBe('error');
+
+    // Once external write lease ends, switching retries the preserved draft and succeeds
+    writeFileMock.mockResolvedValueOnce({ success: true });
+    await act(async () => {
+      const switched = await result.current.openFile('C:\\notes\\b.md');
+      expect(switched).toBe(true);
+    });
+
+    expect(writeFileMock).toHaveBeenLastCalledWith('C:\\notes\\a.md', 'A-unsaved-draft');
+    expect(result.current.activeFile).toBe('C:\\notes\\b.md');
+    expect(result.current.draftContent).toBe('B-body');
+  });
+
+  it('T10-03: preserves keystrokes typed into A while openFile(B) is still flushing A', async () => {
+    vi.useRealTimers();
+    readFileMock.mockImplementation(async (filePath: string) => ({
+      success: true,
+      content: filePath.endsWith('b.md') ? 'B-disk' : 'A-init',
+    }));
+
+    let resolveFlushA!: (res: { success: boolean; error?: string }) => void;
+    writeFileMock
+      .mockImplementationOnce(() => new Promise((resolve) => {
+        resolveFlushA = resolve;
+      }))
+      .mockResolvedValueOnce({ success: true });
+
+    const { result } = renderHook(() => useFileSystem());
+
+    await act(async () => {
+      await result.current.openFile('C:\\notes\\a.md');
+    });
+
+    act(() => {
+      result.current.updateDraft('C:\\notes\\a.md', 'A-v1');
+    });
+
+    let openBPromise!: Promise<boolean>;
+    act(() => {
+      openBPromise = result.current.openFile('C:\\notes\\b.md');
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    // User keeps typing in A while A-v1 is flushing -> must NOT be discarded by openingTargetPathRef
+    act(() => {
+      result.current.updateDraft('C:\\notes\\a.md', 'A-v2-while-flushing');
+    });
+
+    await act(async () => {
+      resolveFlushA({ success: true });
+      const opened = await openBPromise;
+      expect(opened).toBe(true);
+    });
+
+    expect(writeFileMock).toHaveBeenNthCalledWith(1, 'C:\\notes\\a.md', 'A-v1');
+    expect(writeFileMock).toHaveBeenNthCalledWith(2, 'C:\\notes\\a.md', 'A-v2-while-flushing');
+    expect(result.current.activeFile).toBe('C:\\notes\\b.md');
+
+    // If flushing A fails, keystrokes typed during flush remain on A
+    writeFileMock.mockReset();
+    let resolveFailFlush!: (res: { success: boolean; error?: string }) => void;
+    writeFileMock.mockImplementationOnce(() => new Promise((resolve) => {
+      resolveFailFlush = resolve;
+    }));
+
+    act(() => {
+      result.current.updateDraft('C:\\notes\\b.md', 'B-v1');
+    });
+
+    let openAPromise!: Promise<boolean>;
+    act(() => {
+      openAPromise = result.current.openFile('C:\\notes\\a.md');
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    act(() => {
+      result.current.updateDraft('C:\\notes\\b.md', 'B-v2-during-failed-flush');
+    });
+
+    await act(async () => {
+      resolveFailFlush({ success: false, error: 'disk busy' });
+      const opened = await openAPromise;
+      expect(opened).toBe(false);
+    });
+
+    expect(result.current.activeFile).toBe('C:\\notes\\b.md');
+    expect(result.current.draftContent).toBe('B-v2-during-failed-flush');
+  });
 });

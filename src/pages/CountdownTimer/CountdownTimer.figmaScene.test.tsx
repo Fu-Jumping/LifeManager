@@ -32,7 +32,7 @@ describe('CountdownTimer paper scene', () => {
     vi.useRealTimers();
   });
 
-  it('renders the focus card and the full record list with working actions', () => {
+  it('renders the focus card and the full record list with working actions', async () => {
     const onEdit = vi.fn();
     const onDelete = vi.fn();
     const onAdd = vi.fn();
@@ -77,7 +77,11 @@ describe('CountdownTimer paper scene', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '编辑妈妈生日' }));
     expect(onEdit).toHaveBeenCalledWith(countdowns[1]);
+    // T07-08：点击删除图标只弹出确认框，不直接删除；点确认后才调用 onDelete
     fireEvent.click(screen.getByRole('button', { name: '删除研究生入学报到' }));
+    expect(onDelete).not.toHaveBeenCalled();
+    const confirmDeleteBtn = await screen.findByRole('button', { name: /^删\s*除$/ });
+    fireEvent.click(confirmDeleteBtn);
     expect(onDelete).toHaveBeenCalledWith(countdown.id);
 
     // 行点击切聚焦卡（点击已过期的 2026-08-29 研究生入学报到，核对已过去徽标）。
@@ -300,9 +304,12 @@ describe('CountdownTimer paper scene', () => {
       expect(host.textContent).toContain('日期无效');
       expect(host.textContent).not.toContain('NaN');
 
-      // CTD-08：删除在途防重入，连续点击仅触发一次且按钮禁用，完成后恢复。
+      // CTD-08 & T07-08：删除需经气泡确认，在途防重入期间按钮禁用，完成后恢复。
       const deleteButton = screen.getByRole('button', { name: '删除损坏日期项' });
       fireEvent.click(deleteButton);
+      expect(onDelete).not.toHaveBeenCalled();
+      const confirmDeleteBtn = await screen.findByRole('button', { name: /^删\s*除$/ });
+      fireEvent.click(confirmDeleteBtn);
       expect(deleteButton).toBeDisabled();
       fireEvent.click(deleteButton);
       expect(onDelete).toHaveBeenCalledTimes(1);
@@ -479,10 +486,44 @@ describe('CountdownTimer paper scene', () => {
       // 在自定义 "All" 筛选下点击左栏中的 "Life" 节点，切回全部日子哨兵而非字符串 'All'
       onCategoryChange.mockClear();
       const railFeed = host.querySelector('[data-testid="countdown-timer-rail-feed"]') as HTMLElement;
+      expect(within(railFeed).getByText('普通生活事项')).toBeInTheDocument();
       fireEvent.click(within(railFeed).getByText('普通生活事项'));
       expect(onCategoryChange).toHaveBeenCalledWith(ALL_COUNTDOWN_CATEGORY);
     } finally {
       document.body.removeChild(host);
     }
+  });
+
+  it('T07-07: renders 每年重复 tag and next occurrence target for yearly repeating countdowns', () => {
+    const yearlyBirthday: Countdown = {
+      id: 'yearly-bday',
+      title: '周年纪念日',
+      targetDate: '2020-10-01',
+      isAllDay: true,
+      repeatYearly: true,
+      category: 'Memorial',
+      createdAt: '2020-01-01T00:00:00.000Z',
+    };
+
+    render(
+      <AntdApp>
+        <CountdownTimerScene
+          countdowns={[yearlyBirthday]}
+          filteredCountdowns={[yearlyBirthday]}
+          settings={null}
+          selectedCategory={ALL_COUNTDOWN_CATEGORY}
+          onCategoryChange={vi.fn()}
+          onAdd={vi.fn()}
+          onEdit={vi.fn()}
+          onDelete={vi.fn()}
+        />
+      </AntdApp>,
+    );
+
+    const focusCard = screen.getByTestId('countdown-feature-card');
+    expect(focusCard).toHaveTextContent('每年重复');
+    expect(focusCard).toHaveTextContent('倒计时');
+    expect(focusCard).toHaveTextContent('2026 年 10 月 1 日');
+    expect(screen.getByTestId('countdown-feature-days')).toHaveTextContent('26');
   });
 });

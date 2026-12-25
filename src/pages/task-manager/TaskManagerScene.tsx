@@ -182,6 +182,25 @@ const TaskManagerScene: React.FC<TaskManagerSceneProps> = ({
     viewState.timeScopeFilter,
   ]);
 
+  const ganttFilterFocusKey = useMemo(() => [
+    viewState.timeScopeFilter ?? 'all',
+    viewState.sceneFilter ?? '',
+    viewState.quadrantFilter ?? '',
+    viewState.regularStatusFilter ?? '',
+    viewState.objectTypeFilter ?? 'all',
+    viewState.projectKindFilter ?? '',
+    viewState.projectStatusFilter ?? '',
+    String(viewState.showCompleted),
+  ].join('|'), [
+    viewState.objectTypeFilter,
+    viewState.projectKindFilter,
+    viewState.projectStatusFilter,
+    viewState.quadrantFilter,
+    viewState.regularStatusFilter,
+    viewState.sceneFilter,
+    viewState.showCompleted,
+    viewState.timeScopeFilter,
+  ]);
   const handleToggleLeftRail = () => {
     if (viewState.toggleLeftRail) {
       viewState.toggleLeftRail();
@@ -275,6 +294,7 @@ const TaskManagerScene: React.FC<TaskManagerSceneProps> = ({
           tasks={filteredTasks}
           recurringTemplates={ganttRecurringTemplates}
           filterRecurringOccurrences={filterGanttRecurringOccurrences}
+          filterFocusKey={ganttFilterFocusKey}
           taskOccurrences={taskOccurrences}
           settings={settings}
           logicalDate={viewState.logicalDate}

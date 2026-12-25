@@ -34,6 +34,8 @@ import type {
 import { PaperModal } from '../components/paper';
 import PageLoadingState from '../components/PageLoadingState';
 import { safeLocalStorageSetItem } from '../utils/storage';
+import { showGlobalToast } from '../services/globalToast';
+import { toAppUserFriendlyError } from '../shared/userFacingErrors';
 import {
   clearRendererDirty,
   getExternalAgentWriteBlockedMessage,
@@ -41,6 +43,56 @@ import {
   markRendererDirty,
   subscribeExternalAgentLeaseState,
 } from '../services/externalAgentLeaseState';
+
+const DAILY_SUMMARY_UNSAVED_DRAFTS_KEY = 'lifemanager:daily-summary-unsaved-journal-drafts';
+
+const readUnsavedJournalDrafts = (): Record<string, DailyJournal> => {
+  try {
+    const raw = localStorage.getItem(DAILY_SUMMARY_UNSAVED_DRAFTS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const result: Record<string, DailyJournal> = {};
+    Object.entries(parsed as Record<string, unknown>).forEach(([date, value]) => {
+      if (
+        value
+        && typeof value === 'object'
+        && typeof (value as DailyJournal).date === 'string'
+        && typeof (value as DailyJournal).lifeLog === 'string'
+      ) {
+        result[date] = value as DailyJournal;
+      }
+    });
+    return result;
+  } catch {
+    return {};
+  }
+};
+
+const writeUnsavedJournalDrafts = (drafts: Record<string, DailyJournal>) => {
+  if (Object.keys(drafts).length === 0) {
+    try {
+      localStorage.removeItem(DAILY_SUMMARY_UNSAVED_DRAFTS_KEY);
+    } catch {
+      // ignore storage failure
+    }
+    return;
+  }
+  safeLocalStorageSetItem(DAILY_SUMMARY_UNSAVED_DRAFTS_KEY, JSON.stringify(drafts));
+};
+
+const saveUnsavedJournalDraft = (journal: DailyJournal) => {
+  const drafts = readUnsavedJournalDrafts();
+  drafts[journal.date] = journal;
+  writeUnsavedJournalDrafts(drafts);
+};
+
+const removeUnsavedJournalDraft = (date: string) => {
+  const drafts = readUnsavedJournalDrafts();
+  if (!Object.prototype.hasOwnProperty.call(drafts, date)) return;
+  delete drafts[date];
+  writeUnsavedJournalDrafts(drafts);
+};
 
 const isExternalWriteLeaseError = (error: unknown): boolean => {
   if (!error || typeof error !== 'object') return false;
@@ -256,7 +308,6 @@ const DailySummary: React.FC<DailySummaryProps> = ({
       clearConfirmRef.current = null;
       templateDiscardConfirmRef.current?.destroy();
       templateDiscardConfirmRef.current = null;
-      clearRendererDirty('daily-summary-journal');
     };
   }, []);
 
@@ -487,6 +538,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     const task = previous
       .catch(() => undefined)
       .then(async () => {
+        let saveSucceeded = false;
         try {
           const result = await upsertJournalEntry({
             date: journal.date,
@@ -498,12 +550,19 @@ const DailySummary: React.FC<DailySummaryProps> = ({
             throw new Error(result.error || 'Failed to save journal entry');
           }
 
+          saveSucceeded = true;
+          removeUnsavedJournalDraft(journal.date);
           return result;
         } finally {
           if (inFlightJournalSavesRef.current.get(journal.date) === journal) {
             inFlightJournalSavesRef.current.delete(journal.date);
           }
-          if (pendingJournalSaveRef.current.size === 0 && inFlightJournalSavesRef.current.size === 0) {
+          if (
+            saveSucceeded
+            && pendingJournalSaveRef.current.size === 0
+            && inFlightJournalSavesRef.current.size === 0
+            && Object.keys(readUnsavedJournalDrafts()).length === 0
+          ) {
             clearRendererDirty('daily-summary-journal');
           }
         }
@@ -556,9 +615,17 @@ const DailySummary: React.FC<DailySummaryProps> = ({
         const failedJournal = journalsToFlush[index];
         if (isExternalWriteLeaseError(item.reason) || isExternalAgentWriteBlocked()) {
           pendingJournalSaveRef.current.delete(failedJournal.date);
-          clearRendererDirty('daily-summary-journal');
+          removeUnsavedJournalDraft(failedJournal.date);
+          if (
+            pendingJournalSaveRef.current.size === 0
+            && inFlightJournalSavesRef.current.size === 0
+            && Object.keys(readUnsavedJournalDrafts()).length === 0
+          ) {
+            clearRendererDirty('daily-summary-journal');
+          }
         } else if (!pendingJournalSaveRef.current.has(failedJournal.date)) {
           pendingJournalSaveRef.current.set(failedJournal.date, { journal: failedJournal });
+          saveUnsavedJournalDraft(failedJournal);
           markRendererDirty('daily-summary-journal', '今日记录');
         }
       }
@@ -644,6 +711,19 @@ const DailySummary: React.FC<DailySummaryProps> = ({
       if (requestId !== fetchRequestIdRef.current) {
         return;
       }
+
+      const recoverableDrafts = readUnsavedJournalDrafts();
+      Object.values(recoverableDrafts).forEach((draft) => {
+        if (rawSnapshot.journals[draft.date]?.lifeLog === draft.lifeLog) {
+          removeUnsavedJournalDraft(draft.date);
+        } else if (
+          !pendingJournalSaveRef.current.has(draft.date)
+          && !inFlightJournalSavesRef.current.has(draft.date)
+        ) {
+          pendingJournalSaveRef.current.set(draft.date, { journal: draft });
+          markRendererDirty('daily-summary-journal', '今日记录');
+        }
+      });
 
       const dbData: DBData = {
         ...rawSnapshot,
@@ -920,21 +1000,87 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   useEffect(() => {
     return () => {
       const pendingEntries = Array.from(pendingJournalSaveRef.current.values());
-      if (pendingEntries.length === 0) return;
-      pendingJournalSaveRef.current.clear();
+      const inFlightEntries = Array.from(inFlightJournalSavesRef.current.values());
+      const activeQueues = Array.from(journalSaveQueueRef.current.entries());
+
+      if (pendingEntries.length === 0 && inFlightEntries.length === 0 && activeQueues.length === 0) {
+        if (Object.keys(readUnsavedJournalDrafts()).length === 0) {
+          clearRendererDirty('daily-summary-journal');
+        }
+        return;
+      }
+
       if (isExternalAgentWriteBlocked()) {
         pendingEntries.forEach((entry) => {
           if (entry.timer) clearTimeout(entry.timer);
+          removeUnsavedJournalDraft(entry.journal.date);
         });
+        inFlightEntries.forEach((journal) => {
+          removeUnsavedJournalDraft(journal.date);
+        });
+        pendingJournalSaveRef.current.clear();
         clearRendererDirty('daily-summary-journal');
         return;
       }
+
+      pendingJournalSaveRef.current.clear();
+
+      const handleUnmountPersistFailure = (journal: DailyJournal, error: unknown) => {
+        if (isExternalWriteLeaseError(error) || isExternalAgentWriteBlocked()) {
+          pendingJournalSaveRef.current.delete(journal.date);
+          removeUnsavedJournalDraft(journal.date);
+          if (
+            pendingJournalSaveRef.current.size === 0
+            && inFlightJournalSavesRef.current.size === 0
+            && Object.keys(readUnsavedJournalDrafts()).length === 0
+          ) {
+            clearRendererDirty('daily-summary-journal');
+          }
+          showGlobalToast({
+            type: 'warning',
+            key: 'external-agent-write-blocked',
+            content: getExternalAgentWriteBlockedMessage(),
+          });
+          return;
+        }
+
+        console.error('Failed to persist journals on unmount', error);
+        if (!pendingJournalSaveRef.current.has(journal.date)) {
+          pendingJournalSaveRef.current.set(journal.date, { journal });
+        }
+        saveUnsavedJournalDraft(journal);
+        markRendererDirty('daily-summary-journal', '今日记录');
+        showGlobalToast({
+          type: 'warning',
+          key: 'daily-summary-unmount-save-failed',
+          content: '今日记录保存失败，已暂存草稿，请返回「每日总结」页面检查并重试保存',
+          duration: 5,
+        });
+      };
+
+      const flushedDates = new Set<string>();
       pendingEntries.forEach((entry) => {
         if (entry.timer) {
           clearTimeout(entry.timer);
         }
-        void persistJournalEntry(entry.journal).catch((e) => {
-          console.error('Failed to persist journals on unmount', e);
+        flushedDates.add(entry.journal.date);
+        saveUnsavedJournalDraft(entry.journal);
+        void persistJournalEntry(entry.journal).catch((error) => {
+          handleUnmountPersistFailure(entry.journal, error);
+        });
+      });
+
+      activeQueues.forEach(([date, promise]) => {
+        if (flushedDates.has(date)) {
+          return;
+        }
+        const inFlightJournal = inFlightJournalSavesRef.current.get(date);
+        if (!inFlightJournal) {
+          return;
+        }
+        saveUnsavedJournalDraft(inFlightJournal);
+        void promise.catch((error) => {
+          handleUnmountPersistFailure(inFlightJournal, error);
         });
       });
     };
@@ -968,6 +1114,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
       } catch (error) {
         if (isExternalWriteLeaseError(error) || isExternalAgentWriteBlocked()) {
           pendingJournalSaveRef.current.delete(journal.date);
+          removeUnsavedJournalDraft(journal.date);
           clearRendererDirty('daily-summary-journal');
           message.warning({
             key: 'external-agent-write-blocked',
@@ -977,6 +1124,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
         }
         if (!pendingJournalSaveRef.current.has(journal.date)) {
           pendingJournalSaveRef.current.set(journal.date, { journal: entry.journal });
+          saveUnsavedJournalDraft(entry.journal);
           markRendererDirty('daily-summary-journal', '今日记录');
         }
         console.error('Failed to update journals:', error);
@@ -1116,7 +1264,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
       if (err instanceof ExportTooLargeError) {
         message.error(err.message);
       } else {
-        message.error('导出失败');
+        message.error(toAppUserFriendlyError(err, '导出失败'));
       }
     } finally {
       isProcessingRef.current = false;

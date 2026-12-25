@@ -1,6 +1,6 @@
 import dayjs from 'dayjs';
 import { clampDaysCount } from '../utils/dayCountProgress';
-import { formatLocalDateFromIso, formatLogicalDate } from '../utils/logicalDate';
+import { diffCalendarDaysUtc, formatLocalDateFromIso, formatLogicalDate } from '../utils/logicalDate';
 import { toMinutes } from '../utils/progressTime';
 import type {
   ProjectKind,
@@ -64,6 +64,17 @@ function getProjectStartDate(task: Task, dayStartHour = 0): string | undefined {
   return resolveProjectStartDate(task, dayStartHour);
 }
 
+function isCalendarDateBefore(targetDate: string, startDate?: string): boolean {
+  if (!startDate) return false;
+  const diff = diffCalendarDaysUtc(startDate, targetDate);
+  if (diff !== null) {
+    return diff < 0;
+  }
+  const target = dayjs(targetDate);
+  const start = dayjs(startDate);
+  return target.isValid() && start.isValid() && target.isBefore(start, 'day');
+}
+
 function getProjectTargetSnapshot(task: Task, date: string, dayStartHour = 0) {
   const cfg = task.progressConfig;
   if (!cfg) {
@@ -76,11 +87,15 @@ function getProjectTargetSnapshot(task: Task, date: string, dayStartHour = 0) {
 
   if (cfg.type === 'time') {
     if (cfg.unit === DAY_UNIT) {
-      const currentBase = clampDaysCount(cfg.currentCount || 0, getProjectStartDate(task, dayStartHour), date);
+      const startDate = getProjectStartDate(task, dayStartHour);
+      const beforeStart = isCalendarDateBefore(date, startDate);
+      const currentBase = beforeStart
+        ? 0
+        : clampDaysCount(cfg.currentCount || 0, startDate, date);
       return {
         currentBase,
         totalBase: cfg.total || 0,
-        normalizedCurrentCount: currentBase,
+        normalizedCurrentCount: beforeStart ? cfg.currentCount : currentBase,
       };
     }
 
@@ -92,11 +107,15 @@ function getProjectTargetSnapshot(task: Task, date: string, dayStartHour = 0) {
   }
 
   if (cfg.unit === DAY_UNIT) {
-    const currentBase = clampDaysCount(cfg.currentCount || 0, getProjectStartDate(task, dayStartHour), date);
+    const startDate = getProjectStartDate(task, dayStartHour);
+    const beforeStart = isCalendarDateBefore(date, startDate);
+    const currentBase = beforeStart
+      ? 0
+      : clampDaysCount(cfg.currentCount || 0, startDate, date);
     return {
       currentBase,
       totalBase: cfg.total || 0,
-      normalizedCurrentCount: currentBase,
+      normalizedCurrentCount: beforeStart ? cfg.currentCount : currentBase,
     };
   }
 
@@ -146,7 +165,7 @@ export function getProjectStatus(
   if (manualStatus) return manualStatus;
 
   const startDate = getProjectStartDate(task, dayStartHour);
-  if (startDate && dayjs(effectiveDate).isBefore(dayjs(startDate), 'day')) {
+  if (isCalendarDateBefore(effectiveDate, startDate)) {
     return 'not_started';
   }
 

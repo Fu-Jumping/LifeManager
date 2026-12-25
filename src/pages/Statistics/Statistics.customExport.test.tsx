@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import * as dbService from '../../services/db';
 import Statistics from './index';
 
 const {
@@ -564,6 +565,134 @@ describe('Statistics custom export', () => {
           completedDays: 2,
         }),
       ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('T04-09, T12-04, T12-05 & T12-07: annual export dedupes water, clamps task completion to logicalToday, excludes skipped occurrences, keeps paused/not_started projects, and passes logicalToday', async () => {
+    const RealDate = Date;
+    // 2026-06-22 01:30 under dayStartHour=4 -> logicalToday is 2026-06-21
+    const fixed = new RealDate(2026, 5, 22, 1, 30, 0);
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(fixed);
+
+    try {
+      const dbReadMock = (window as any).electronAPI.dbRead;
+      const baseDb = await dbReadMock();
+      baseDb.settings.schedule = { startOfWeek: 1, dayStartHour: 4 };
+      baseDb.taskOccurrences = [
+        {
+          id: 't-rec:2026-06-20',
+          taskId: 't-rec',
+          occurrenceDate: '2026-06-20',
+          statusOverride: 'completed',
+          createdAt: '',
+          updatedAt: '',
+        },
+        {
+          id: 't-rec:2026-06-21',
+          taskId: 't-rec',
+          occurrenceDate: '2026-06-21',
+          statusOverride: 'skipped',
+          createdAt: '',
+          updatedAt: '',
+        },
+      ];
+      baseDb.tasks = [
+        {
+          id: 't-rec',
+          title: '每日任务',
+          status: 'todo',
+          isDailyPlan: false,
+          dateMode: 'recurring',
+          startDate: '2026-06-20',
+          recurringRule: { frequency: 'daily', interval: 1 },
+          timeSpent: 0,
+          createdAt: '',
+          updatedAt: '',
+        },
+        {
+          id: 't-future',
+          title: '下半年计划任务',
+          status: 'todo',
+          isDailyPlan: false,
+          dateMode: 'single',
+          planDate: '2026-10-01',
+          startDate: '2026-10-01',
+          timeSpent: 0,
+          createdAt: '',
+          updatedAt: '',
+        },
+        {
+          id: 'proj-paused',
+          title: '搁置项目',
+          status: 'todo',
+          isDailyPlan: false,
+          dateMode: 'progress',
+          startDate: '2026-03-01',
+          progressConfig: { type: 'count', total: 10, currentCount: 3, unit: '次' },
+          projectMeta: { kind: 'continuous', status: 'paused', manualStatus: 'paused' },
+          timeSpent: 0,
+          createdAt: '2026-03-01T08:00:00.000Z',
+          updatedAt: '2026-03-01T08:00:00.000Z',
+        },
+        {
+          id: 'proj-not-started',
+          title: '未开始项目',
+          status: 'todo',
+          isDailyPlan: false,
+          dateMode: 'progress',
+          startDate: '2026-09-01',
+          endDate: '2026-11-01',
+          progressConfig: { type: 'count', total: 5, currentCount: 0, unit: '章' },
+          projectMeta: { kind: 'stage', status: 'not_started' },
+          timeSpent: 0,
+          createdAt: '2026-06-01T08:00:00.000Z',
+          updatedAt: '2026-06-01T08:00:00.000Z',
+        },
+      ];
+      baseDb.waterRecords = [
+        { id: 'w-old', date: '2026-06-20', amount: 1200, goal: 2000, createdAt: '', updatedAt: '2026-06-20T08:00:00Z' },
+        { id: 'w-new', date: '2026-06-20', amount: 2400, goal: 2000, createdAt: '', updatedAt: '2026-06-20T18:00:00Z' },
+      ];
+
+      // Bypass getDB normalization so data.waterRecords reaches Statistics with unmerged duplicate rows
+      const getDbSpy = vi.spyOn(dbService, 'getDB').mockResolvedValue(baseDb);
+
+      try {
+        render(
+          <App>
+            <Statistics />
+          </App>,
+        );
+
+        await waitFor(() => {
+          expect(screen.getByTestId('statistics-figma-scene')).toBeInTheDocument();
+        });
+
+        fireEvent.click(screen.getByRole('button', { name: /本年/ }));
+        fireEvent.click(screen.getByTestId('statistics-export-button'));
+        fireEvent.click(await screen.findByTestId('stat-export-confirm'));
+
+        await waitFor(() => {
+          expect(runExportWithDefaultPathMock).toHaveBeenCalledTimes(1);
+          expect(capturedRangeProps.length).toBeGreaterThan(0);
+        });
+
+        const lastRangeProps = capturedRangeProps.at(-1)!;
+        // 2026-06-20 completed, 2026-06-21 skipped, 2026-10-01 excluded by logicalToday (2026-06-21) -> 1/1 = 100%
+        expect(lastRangeProps.stats.completionRate).toBe('100%');
+        // Duplicate water on 2026-06-20 deduplicated to 2400
+        expect(lastRangeProps.dietStats.totalWater).toBe(2400);
+        // Both paused and not_started projects are retained for range export, and logicalToday is forwarded
+        expect(lastRangeProps.progressTasks.map((t: { id: string }) => t.id)).toEqual(
+          expect.arrayContaining(['proj-paused', 'proj-not-started']),
+        );
+        expect(lastRangeProps.logicalToday).toBe('2026-06-21');
+      } finally {
+        getDbSpy.mockRestore();
+      }
     } finally {
       vi.useRealTimers();
     }

@@ -167,11 +167,16 @@ const useOverflowMarquee = (text: string, enabled: boolean) => {
   return { ref, isOverflowing };
 };
 
+const VIEWPORT_DPI_TOLERANCE_PX = 2;
+
+const clampViewportDimension = (value: number, min: number, max: number): number =>
+  Math.max(min, Math.min(value, max));
+
 const isSupportedFloatingViewportSize = (width: number, height: number): boolean => (
-  width >= FOCUS_FLOATING_SIZE_LIMITS.minWidth &&
-  width <= FOCUS_FLOATING_SIZE_LIMITS.maxWidth &&
-  height >= FOCUS_FLOATING_SIZE_LIMITS.minHeight &&
-  height <= FOCUS_FLOATING_SIZE_LIMITS.maxHeight
+  width >= FOCUS_FLOATING_SIZE_LIMITS.minWidth - VIEWPORT_DPI_TOLERANCE_PX &&
+  width <= FOCUS_FLOATING_SIZE_LIMITS.maxWidth + VIEWPORT_DPI_TOLERANCE_PX &&
+  height >= FOCUS_FLOATING_SIZE_LIMITS.minHeight - VIEWPORT_DPI_TOLERANCE_PX &&
+  height <= FOCUS_FLOATING_SIZE_LIMITS.maxHeight + VIEWPORT_DPI_TOLERANCE_PX
 );
 
 const readFloatingViewportSize = (
@@ -181,7 +186,18 @@ const readFloatingViewportSize = (
   const height = Math.round(window.innerHeight);
 
   if (Number.isFinite(width) && Number.isFinite(height) && isSupportedFloatingViewportSize(width, height)) {
-    return { width, height };
+    return {
+      width: clampViewportDimension(
+        width,
+        FOCUS_FLOATING_SIZE_LIMITS.minWidth,
+        FOCUS_FLOATING_SIZE_LIMITS.maxWidth,
+      ),
+      height: clampViewportDimension(
+        height,
+        FOCUS_FLOATING_SIZE_LIMITS.minHeight,
+        FOCUS_FLOATING_SIZE_LIMITS.maxHeight,
+      ),
+    };
   }
 
   return {

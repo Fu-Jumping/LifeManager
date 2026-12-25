@@ -13,9 +13,17 @@ import { v4 as uuidv4 } from 'uuid';
 import {
   getCurrentSemester,
   saveCourse,
+  saveCourseException,
   softDeleteCourse,
+  softDeleteCourseException,
 } from '../../../commands/calendar';
-import type { Course, CourseSchedule } from '../../../types';
+import { appRepository } from '../../../repositories/appRepository';
+import { calendarRepository } from '../../../repositories/calendarRepository';
+import {
+  hasCourseScheduleMigrationCandidate,
+  planCourseExceptionReconciliation,
+} from '../utils';
+import type { Course, CourseException, CourseSchedule, Semester } from '../../../types';
 import { PaperModal } from '../../../components/paper';
 import {
   DSButton,
@@ -72,6 +80,36 @@ const DEFAULT_COURSE_END_WEEK = 16;
 
 const HiddenScheduleIdField: React.FC<{ value?: string }> = () => null;
 
+const serializeCourseFormValues = (values: Record<string, unknown>): string => {
+  const rawSchedule = Array.isArray(values.schedule) ? values.schedule : [];
+  const normalizedSchedule = rawSchedule.map((item) => {
+    const slot = (item ?? {}) as Record<string, unknown>;
+    const timeRange = Array.isArray(slot.timeRange) ? slot.timeRange : [];
+    const startVal = timeRange[0];
+    const endVal = timeRange[1];
+    const startText = dayjs.isDayjs(startVal) && startVal.isValid() ? startVal.format('HH:mm') : '';
+    const endText = dayjs.isDayjs(endVal) && endVal.isValid() ? endVal.format('HH:mm') : '';
+    return {
+      id: typeof slot.id === 'string' ? slot.id : '',
+      dayOfWeek: slot.dayOfWeek === 0 ? 7 : (slot.dayOfWeek ?? null),
+      startTime: startText,
+      endTime: endText,
+      locationBuilding: typeof slot.locationBuilding === 'string' ? slot.locationBuilding : '',
+      locationRoom: typeof slot.locationRoom === 'string' ? slot.locationRoom : '',
+      weekType: typeof slot.weekType === 'string' ? slot.weekType : 'all',
+      startWeek: slot.startWeek ?? null,
+      endWeek: slot.endWeek ?? null,
+    };
+  });
+  return JSON.stringify({
+    name: typeof values.name === 'string' ? values.name : '',
+    teacher: typeof values.teacher === 'string' ? values.teacher : '',
+    color: typeof values.color === 'string' ? values.color : '',
+    defaultLocation: typeof values.defaultLocation === 'string' ? values.defaultLocation : '',
+    schedule: normalizedSchedule,
+  });
+};
+
 const CourseEditModal: React.FC<CourseEditModalProps> = ({
   visible,
   onCancel,
@@ -85,6 +123,8 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
   const [loading, setLoading] = useState(false);
   const submittingRef = useRef(false);
   const dirtyRef = useRef(false);
+  const initialFormSnapshotRef = useRef<string | null>(null);
+  const currentSemesterRef = useRef<Semester | undefined>(undefined);
   const discardConfirmRef = useRef<ReturnType<typeof modal.confirm> | null>(null);
   const [snapshotCourse, setSnapshotCourse] = useState<Course | null>(course ?? null);
   const [currentSemesterId, setCurrentSemesterId] = useState('default');
@@ -102,6 +142,7 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
 
       submittingRef.current = false;
       dirtyRef.current = false;
+      initialFormSnapshotRef.current = null;
       setLoading(false);
       setSnapshotCourse(course ?? null);
 
@@ -118,16 +159,26 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
         return;
       }
 
+      currentSemesterRef.current = currentSemester;
       setCurrentSemesterTotalWeeks(currentSemester?.totalWeeks || DEFAULT_COURSE_END_WEEK);
 
       if (course) {
+        const normalizedSchedules = course.schedule.map((schedule) => ({
+          ...schedule,
+          id: schedule.id || uuidv4(),
+        }));
+        const normalizedCourse: Course = {
+          ...course,
+          schedule: normalizedSchedules,
+        };
+        setSnapshotCourse(normalizedCourse);
         setCurrentSemesterId(course.semesterId);
-        form.setFieldsValue({
+        const initialValues = {
           name: course.name,
           teacher: course.teacher,
           color: course.color,
           defaultLocation: course.defaultLocation,
-          schedule: course.schedule.map((schedule) => {
+          schedule: normalizedSchedules.map((schedule) => {
             const parts = (schedule.location || '').split(' ');
             let locationBuilding = '';
             let locationRoom = schedule.location || '';
@@ -147,13 +198,16 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
               locationRoom,
             };
           }),
-        });
+        };
+        form.setFieldsValue(initialValues);
+        dirtyRef.current = false;
+        initialFormSnapshotRef.current = serializeCourseFormValues(initialValues);
         return;
       }
 
       form.resetFields();
       setCurrentSemesterId(currentSemester?.id || 'default');
-      form.setFieldsValue({
+      const defaultValues = {
         color: '#10B981',
         schedule: [
           {
@@ -163,7 +217,10 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
             endWeek: currentSemester?.totalWeeks || DEFAULT_COURSE_END_WEEK,
           },
         ],
-      });
+      };
+      form.setFieldsValue(defaultValues);
+      dirtyRef.current = false;
+      initialFormSnapshotRef.current = serializeCourseFormValues(defaultValues);
     };
 
     void initForm();
@@ -221,7 +278,7 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
       });
 
       const nowIso = new Date().toISOString();
-      const targetCourse = course ?? snapshotCourse;
+      const targetCourse = snapshotCourse ?? course;
 
       if (targetCourse) {
         await saveCourse({
@@ -232,6 +289,52 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
           defaultLocation: values.defaultLocation,
           schedule: schedules,
         }, nowIso, { rejectIfDeleted: true });
+
+        const oldSchedules = targetCourse.schedule ?? [];
+        if (hasCourseScheduleMigrationCandidate(oldSchedules, schedules)) {
+          let existingExceptions: CourseException[] = [];
+          try {
+            const read = await calendarRepository.readCourseExceptions();
+            if (Array.isArray(read)) {
+              existingExceptions = read;
+            }
+          } catch {
+            existingExceptions = [];
+          }
+          if (existingExceptions.some((item) => !item.deletedAt && item.courseId === targetCourse.id)) {
+            let startOfWeek: 0 | 1 = 1;
+            try {
+              const settings = await appRepository.readCollection('settings');
+              if (settings?.schedule?.startOfWeek === 0 || settings?.schedule?.startOfWeek === 1) {
+                startOfWeek = settings.schedule.startOfWeek;
+              }
+            } catch {
+              startOfWeek = 1;
+            }
+            const loadedSemester = currentSemesterRef.current;
+            const applicableSemester =
+              loadedSemester
+              && !loadedSemester.deletedAt
+              && (!targetCourse.semesterId || targetCourse.semesterId === 'default' || targetCourse.semesterId === loadedSemester.id)
+                ? loadedSemester
+                : undefined;
+            const { updates, deleteIds } = planCourseExceptionReconciliation({
+              courseId: targetCourse.id,
+              oldSchedules,
+              newSchedules: schedules,
+              courseExceptions: existingExceptions,
+              semester: applicableSemester,
+              startOfWeek,
+            });
+            for (const updatedException of updates) {
+              await saveCourseException(updatedException, nowIso);
+            }
+            for (const deleteId of deleteIds) {
+              await softDeleteCourseException(deleteId, nowIso);
+            }
+          }
+        }
+
         message.success('课程已更新');
       } else {
         await saveCourse({
@@ -251,6 +354,7 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
 
       succeeded = true;
       dirtyRef.current = false;
+      initialFormSnapshotRef.current = null;
       onSuccess();
     } catch (error) {
       if ((error as { errorFields?: unknown[] } | null)?.errorFields) {
@@ -298,6 +402,7 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
       discardConfirmRef.current?.destroy();
       discardConfirmRef.current = null;
       dirtyRef.current = false;
+      initialFormSnapshotRef.current = null;
     }
   }, [visible]);
 
@@ -306,9 +411,17 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
     discardConfirmRef.current = null;
   }, []);
 
+  // AntD 6 的 form.setFieldsValue 回填初值会自动把字段标为 touched，
+  // 因此不能依赖 form.isFieldsTouched()，改用显式修改标记与初始快照比对。
+  const hasUnsavedChanges = () => {
+    if (!dirtyRef.current) return false;
+    if (initialFormSnapshotRef.current === null) return true;
+    return serializeCourseFormValues(form.getFieldsValue(true)) !== initialFormSnapshotRef.current;
+  };
+
   const confirmBeforeClose = () => {
     if (submittingRef.current) return false;
-    if (!dirtyRef.current && !form.isFieldsTouched()) return true;
+    if (!hasUnsavedChanges()) return true;
     if (!discardConfirmRef.current) {
       discardConfirmRef.current = modal.confirm({
         title: '尚未保存修改，是否直接关闭？',
@@ -319,6 +432,7 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
         onOk: () => {
           discardConfirmRef.current = null;
           dirtyRef.current = false;
+          initialFormSnapshotRef.current = null;
           onCancel();
         },
         onCancel: () => {
@@ -461,7 +575,10 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
                           icon={<FigmaIcon name="minus-circle" size={14} />}
                           aria-label="删除这条上课时间"
                           data-testid={`course-edit-remove-schedule-${name}`}
-                          onClick={() => remove(name)}
+                          onClick={() => {
+                            dirtyRef.current = true;
+                            remove(name);
+                          }}
                         />
                       ) : null}
 
@@ -607,14 +724,15 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
                     mode="outlined"
                     className="course-edit-add-schedule"
                     icon={<FigmaIcon name="plus" size={14} />}
-                    onClick={() =>
+                    onClick={() => {
+                      dirtyRef.current = true;
                       add({
                         dayOfWeek: 1,
                         weekType: 'all',
                         startWeek: DEFAULT_COURSE_START_WEEK,
                         endWeek: currentSemesterTotalWeeks,
-                      })
-                    }
+                      });
+                    }}
                   >
                     新增上课时间
                   </DSButton>

@@ -21,6 +21,11 @@ const containerVariants: Variants = {
     filter: 'blur(4px)',
     transition: { duration: 1.2, ease: 'easeInOut' },
   },
+  skipExit: {
+    opacity: 0,
+    scale: 1.01,
+    transition: { duration: 0.25, ease: 'easeOut' },
+  },
 };
 
 const treeContainerVariants: Variants = {
@@ -89,11 +94,17 @@ const textItemVariants: Variants = {
 const MIN_SPLASH_MS = 4500;
 const MAX_SPLASH_MS = 8000;
 const EXIT_MS = 1200;
+const SKIP_EXIT_MS = 250;
 
 const SplashScreen: React.FC<SplashScreenProps> = ({ onFinish }) => {
   const coreSpirit = useCoreSpirit();
   const [isExiting, setIsExiting] = useState(false);
+  const [exitMode, setExitMode] = useState<'normal' | 'skip'>('normal');
+  const [isSkipWaitingReadiness, setIsSkipWaitingReadiness] = useState(false);
+  const [isSkipHovered, setIsSkipHovered] = useState(false);
+  const [isSkipFocused, setIsSkipFocused] = useState(false);
   const onFinishRef = useRef(onFinish);
+  const triggerSkipRef = useRef<() => void>(() => undefined);
   const prefersReducedMotion =
     typeof window !== 'undefined'
     && typeof window.matchMedia === 'function'
@@ -110,13 +121,17 @@ const SplashScreen: React.FC<SplashScreenProps> = ({ onFinish }) => {
     let exitTimer: number | undefined;
     let minReached = false;
     let readinessSettled = false;
+    let skipRequested = false;
     let finished = false;
-    const exitDelay = prefersReducedMotion ? 0 : EXIT_MS;
 
-    const beginExit = () => {
+    const beginExit = (skipped = false) => {
       if (finished || exitTimer !== undefined) return;
+      const exitDelay = prefersReducedMotion
+        ? 0
+        : (skipped ? SKIP_EXIT_MS : EXIT_MS);
 
       markStartupTrace('lm:renderer:splash-exit-start');
+      setExitMode(skipped ? 'skip' : 'normal');
       setIsExiting(true);
       exitTimer = window.setTimeout(() => {
         if (finished) return;
@@ -126,31 +141,57 @@ const SplashScreen: React.FC<SplashScreenProps> = ({ onFinish }) => {
       }, exitDelay);
     };
 
+    const requestSkip = () => {
+      if (finished || exitTimer !== undefined || skipRequested) return;
+      skipRequested = true;
+      if (readinessSettled) {
+        beginExit(true);
+      } else {
+        setIsSkipWaitingReadiness(true);
+      }
+    };
+
+    triggerSkipRef.current = requestSkip;
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      requestSkip();
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+
     const minTimer = window.setTimeout(() => {
       minReached = true;
       if (readinessSettled) {
-        beginExit();
+        beginExit(skipRequested);
       }
     }, MIN_SPLASH_MS);
 
     const maxTimer = window.setTimeout(() => {
-      beginExit();
+      beginExit(skipRequested);
     }, MAX_SPLASH_MS);
 
     void Promise.resolve(getStartupReadiness()).then(() => {
       readinessSettled = true;
-      if (minReached) {
-        beginExit();
+      if (skipRequested) {
+        beginExit(true);
+      } else if (minReached) {
+        beginExit(false);
       }
     }, () => {
       readinessSettled = true;
-      if (minReached) {
-        beginExit();
+      if (skipRequested) {
+        beginExit(true);
+      } else if (minReached) {
+        beginExit(false);
       }
     });
 
     return () => {
       finished = true;
+      triggerSkipRef.current = () => undefined;
+      window.removeEventListener('keydown', handleKeyDown);
       window.clearTimeout(minTimer);
       window.clearTimeout(maxTimer);
       if (exitTimer !== undefined) {
@@ -159,8 +200,16 @@ const SplashScreen: React.FC<SplashScreenProps> = ({ onFinish }) => {
     };
   }, [prefersReducedMotion]);
 
+  const handleRequestSkip = () => {
+    triggerSkipRef.current();
+  };
+
   const rootVariants: Variants = prefersReducedMotion
-    ? { hidden: { opacity: 1 }, exit: { opacity: 0, transition: { duration: 0.01 } } }
+    ? {
+        hidden: { opacity: 1 },
+        exit: { opacity: 0, transition: { duration: 0.01 } },
+        skipExit: { opacity: 0, transition: { duration: 0.01 } },
+      }
     : containerVariants;
   const resolvedTreeContainerVariants: Variants = prefersReducedMotion
     ? { hidden: {}, visible: {} }
@@ -186,9 +235,11 @@ const SplashScreen: React.FC<SplashScreenProps> = ({ onFinish }) => {
 
   return (
     <motion.div
+      data-testid="lm-splash-screen"
       variants={rootVariants}
       initial={prefersReducedMotion ? false : 'hidden'}
-      animate={isExiting ? 'exit' : 'hidden'}
+      animate={isExiting ? (exitMode === 'skip' ? 'skipExit' : 'exit') : 'hidden'}
+      onClick={handleRequestSkip}
       style={{
         position: 'fixed',
         top: 0,
@@ -202,6 +253,7 @@ const SplashScreen: React.FC<SplashScreenProps> = ({ onFinish }) => {
         alignItems: 'center',
         justifyContent: 'center',
         pointerEvents: isExiting ? 'none' : 'auto',
+        cursor: isExiting ? 'default' : 'pointer',
         willChange: 'opacity, transform, filter',
       }}
     >
@@ -358,6 +410,63 @@ const SplashScreen: React.FC<SplashScreenProps> = ({ onFinish }) => {
           </Title>
         </motion.div>
       </motion.div>
+
+      <button
+        type="button"
+        data-testid="lm-splash-skip-button"
+        aria-label="跳过启动动画"
+        aria-busy={isSkipWaitingReadiness || undefined}
+        disabled={isExiting || isSkipWaitingReadiness}
+        onClick={(event) => {
+          event.stopPropagation();
+          handleRequestSkip();
+        }}
+        onMouseEnter={() => setIsSkipHovered(true)}
+        onMouseLeave={() => setIsSkipHovered(false)}
+        onFocus={() => setIsSkipFocused(true)}
+        onBlur={() => setIsSkipFocused(false)}
+        style={{
+          position: 'absolute',
+          right: 28,
+          bottom: 24,
+          display: 'inline-flex',
+          alignItems: 'center',
+          gap: 6,
+          height: 32,
+          padding: '0 12px',
+          borderRadius: 999,
+          border: '1px solid var(--lm-paper-line-strong, rgba(27, 28, 26, 0.18))',
+          backgroundColor: isSkipHovered
+            ? 'var(--lm-paper-surface-hover, #F1EDE7)'
+            : 'var(--lm-paper-surface, #FFFFFF)',
+          color: 'var(--lm-paper-text-secondary, rgba(27, 28, 26, 0.70))',
+          fontSize: 13,
+          fontWeight: 500,
+          cursor: isExiting || isSkipWaitingReadiness ? 'default' : 'pointer',
+          outline: isSkipFocused ? '2px solid var(--lm-paper-accent, #2A8851)' : 'none',
+          outlineOffset: isSkipFocused ? 2 : 0,
+          boxShadow: 'var(--lm-paper-shadow-card, 0 1px 2px rgba(43, 37, 30, 0.04))',
+          transition: 'background-color 140ms ease, border-color 140ms ease',
+        }}
+      >
+        <span>{isSkipWaitingReadiness ? '正在进入' : '跳过'}</span>
+        <svg
+          width="14"
+          height="14"
+          viewBox="0 0 16 16"
+          fill="none"
+          xmlns="http://www.w3.org/2000/svg"
+          aria-hidden="true"
+        >
+          <path
+            d="M4 3.5L9.5 8L4 12.5M11.5 3.5V12.5"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      </button>
     </motion.div>
   );
 };

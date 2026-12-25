@@ -3,35 +3,51 @@ import '@testing-library/jest-dom';
 import { App as AntdApp } from 'antd';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import CourseEditModal from './CourseEditModal';
-import { updateDB } from '../../../services/db';
+import { getDB, updateDB } from '../../../services/db';
 
-const { getCurrentSemesterMock, saveCourseMock, softDeleteCourseMock } =
-  vi.hoisted(() => ({
-    getCurrentSemesterMock: vi.fn(async () => ({
-      id: 'semester-1',
-      name: '2025-2026 First',
-      startDate: '2025-09-01',
-      totalWeeks: 20,
-      isCurrent: true,
-      createdAt: '2025-09-01T00:00:00.000Z',
-      updatedAt: '2025-09-01T00:00:00.000Z',
-      deletedAt: null,
-    })),
-    saveCourseMock: vi.fn(async (course) => ({
-      created: false,
-      course,
-      courses: [course],
-    })),
-    softDeleteCourseMock: vi.fn(async () => ({
-      changed: true,
-      courses: [],
-    })),
-  }));
+const {
+  getCurrentSemesterMock,
+  saveCourseMock,
+  softDeleteCourseMock,
+  saveCourseExceptionMock,
+  softDeleteCourseExceptionMock,
+} = vi.hoisted(() => ({
+  getCurrentSemesterMock: vi.fn(async () => ({
+    id: 'semester-1',
+    name: '2025-2026 First',
+    startDate: '2025-09-01',
+    totalWeeks: 20,
+    isCurrent: true,
+    createdAt: '2025-09-01T00:00:00.000Z',
+    updatedAt: '2025-09-01T00:00:00.000Z',
+    deletedAt: null,
+  })),
+  saveCourseMock: vi.fn(async (course) => ({
+    created: false,
+    course,
+    courses: [course],
+  })),
+  softDeleteCourseMock: vi.fn(async () => ({
+    changed: true,
+    courses: [],
+  })),
+  saveCourseExceptionMock: vi.fn(async (courseException) => ({
+    created: false,
+    courseException,
+    courseExceptions: [courseException],
+  })),
+  softDeleteCourseExceptionMock: vi.fn(async () => ({
+    changed: true,
+    courseExceptions: [],
+  })),
+}));
 
 vi.mock('../../../commands/calendar', () => ({
   getCurrentSemester: getCurrentSemesterMock,
   saveCourse: saveCourseMock,
   softDeleteCourse: softDeleteCourseMock,
+  saveCourseException: saveCourseExceptionMock,
+  softDeleteCourseException: softDeleteCourseExceptionMock,
 }));
 
 vi.mock('../../../services/db', () => ({
@@ -388,5 +404,246 @@ describe('CourseEditModal command wiring', () => {
     expect(savedCourse.schedule[0].id).toBe('schedule-1');
     expect(savedCourse.schedule[1].id).toBe('schedule-sun');
     expect(savedCourse.schedule[1].dayOfWeek).toBe(7);
+  });
+
+  it('T09-01: closes without discard confirmation when untouched after setFieldsValue, and prompts only on real edits', async () => {
+    const onCancel = vi.fn();
+    const { rerender } = render(
+      <AntdApp>
+        <CourseEditModal
+          visible
+          onCancel={onCancel}
+          onSuccess={() => undefined}
+          course={{
+            id: 'course-untouched',
+            name: 'Linear Algebra',
+            teacher: 'Prof. Li',
+            color: '#1677ff',
+            defaultLocation: 'A101',
+            semesterId: 'semester-1',
+            schedule: [
+              {
+                id: 'schedule-1',
+                dayOfWeek: 1,
+                startTime: '09:00',
+                endTime: '10:00',
+                location: 'A101',
+                weekType: 'all',
+                startWeek: 1,
+                endWeek: 20,
+              },
+            ],
+            createdAt: '2026-03-01T00:00:00.000Z',
+            updatedAt: '2026-03-01T00:00:00.000Z',
+            deletedAt: null,
+          }}
+        />
+      </AntdApp>,
+    );
+
+    await screen.findByDisplayValue('Linear Algebra');
+    fireEvent.click(screen.getByRole('button', { name: /取\s*消/ }));
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText('尚未保存修改，是否直接关闭？')).not.toBeInTheDocument();
+
+    // 新建模式下未修改直接关闭，同样不弹确认框
+    onCancel.mockClear();
+    rerender(
+      <AntdApp>
+        <CourseEditModal
+          visible
+          onCancel={onCancel}
+          onSuccess={() => undefined}
+        />
+      </AntdApp>,
+    );
+    await screen.findByText('翡翠绿');
+    fireEvent.click(screen.getByRole('button', { name: /取\s*消/ }));
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText('尚未保存修改，是否直接关闭？')).not.toBeInTheDocument();
+
+    // 修改字段后再改回原值，视为无未保存修改
+    onCancel.mockClear();
+    const nameInput = screen.getByPlaceholderText('例如：高等数学');
+    fireEvent.change(nameInput, { target: { value: '概率论' } });
+    fireEvent.click(screen.getByRole('button', { name: /取\s*消/ }));
+    expect(onCancel).not.toHaveBeenCalled();
+    expect(await screen.findByRole('button', { name: '直接关闭' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '继续编辑' }));
+
+    fireEvent.change(nameInput, { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: /取\s*消/ }));
+    expect(onCancel).toHaveBeenCalledTimes(1);
+
+    // 仅点击“新增上课时间”也触发未保存确认
+    onCancel.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: /新增上课时间/ }));
+    fireEvent.click(screen.getByRole('button', { name: /取\s*消/ }));
+    expect(onCancel).not.toHaveBeenCalled();
+    const confirmBtns = await screen.findAllByRole('button', { name: '直接关闭' });
+    fireEvent.click(confirmBtns[confirmBtns.length - 1]);
+    await waitFor(() => {
+      expect(onCancel).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('T09-04: migrates matching CourseExceptions when slot startTime changes and soft-deletes orphaned exceptions when slot is removed', async () => {
+    getCurrentSemesterMock.mockResolvedValue({
+      id: 'semester-1',
+      name: '2026 春',
+      startDate: '2026-05-04',
+      totalWeeks: 16,
+      isCurrent: true,
+      createdAt: '2026-05-01T00:00:00.000Z',
+      updatedAt: '2026-05-01T00:00:00.000Z',
+      deletedAt: null,
+    });
+    vi.mocked(getDB).mockResolvedValue({
+      courseExceptions: [
+        {
+          id: 'exc-am',
+          courseId: 'course-1',
+          originalDate: '2026-05-04',
+          originalStartTime: '08:00',
+          type: 'cancel',
+          reason: '早课停课',
+          createdAt: '2026-05-01T00:00:00.000Z',
+          updatedAt: '2026-05-01T00:00:00.000Z',
+          deletedAt: null,
+        },
+        {
+          id: 'exc-pm-mod',
+          courseId: 'course-1',
+          originalDate: '2026-05-04',
+          originalStartTime: '14:00',
+          type: 'modify',
+          newDate: '2026-05-05',
+          newStartTime: '10:00',
+          newEndTime: '11:40',
+          createdAt: '2026-05-01T00:00:00.000Z',
+          updatedAt: '2026-05-01T00:00:00.000Z',
+          deletedAt: null,
+        },
+        {
+          id: 'exc-pm-note',
+          courseId: 'course-1',
+          originalDate: '2026-05-04',
+          originalStartTime: '14:00',
+          type: 'note',
+          note: '带习题册',
+          createdAt: '2026-05-01T00:00:00.000Z',
+          updatedAt: '2026-05-01T00:00:00.000Z',
+          deletedAt: null,
+        },
+      ],
+      settings: { schedule: { startOfWeek: 1 } },
+    } as any);
+
+    const course = {
+      id: 'course-1',
+      name: '高等数学',
+      teacher: 'Prof. Li',
+      color: '#1677ff',
+      defaultLocation: 'A101',
+      semesterId: 'semester-1',
+      schedule: [
+        {
+          id: 'slot-am',
+          dayOfWeek: 1,
+          startTime: '08:00',
+          endTime: '09:40',
+          location: 'A101',
+          weekType: 'all' as const,
+          startWeek: 1,
+          endWeek: 16,
+        },
+        {
+          id: 'slot-pm',
+          dayOfWeek: 1,
+          startTime: '14:00',
+          endTime: '15:40',
+          location: 'A102',
+          weekType: 'all' as const,
+          startWeek: 1,
+          endWeek: 16,
+        },
+      ],
+      createdAt: '2026-05-01T00:00:00.000Z',
+      updatedAt: '2026-05-01T00:00:00.000Z',
+      deletedAt: null,
+    };
+
+    const { rerender } = render(
+      <AntdApp>
+        <CourseEditModal
+          visible
+          onCancel={() => undefined}
+          onSuccess={() => undefined}
+          course={course}
+        />
+      </AntdApp>,
+    );
+
+    await screen.findByDisplayValue('高等数学');
+    const startInputs = screen.getAllByPlaceholderText('开始时间');
+    const endInputs = screen.getAllByPlaceholderText('结束时间');
+    fireEvent.click(startInputs[1]);
+    fireEvent.change(startInputs[1], { target: { value: '14:30' } });
+    fireEvent.keyDown(startInputs[1], { key: 'Enter', code: 'Enter' });
+    fireEvent.keyDown(endInputs[1], { key: 'Enter', code: 'Enter' });
+    const okBtn = document.querySelector<HTMLButtonElement>('.ant-picker-ok button');
+    if (okBtn) {
+      fireEvent.click(okBtn);
+    }
+
+    fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }));
+
+    await waitFor(() => {
+      expect(saveCourseMock).toHaveBeenCalledTimes(1);
+      expect(saveCourseExceptionMock).toHaveBeenCalledTimes(2);
+    });
+    expect(saveCourseExceptionMock).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'exc-pm-mod', originalStartTime: '14:30' }),
+      expect.any(String),
+    );
+    expect(saveCourseExceptionMock).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'exc-pm-note', originalStartTime: '14:30' }),
+      expect.any(String),
+    );
+    expect(softDeleteCourseExceptionMock).not.toHaveBeenCalled();
+
+    // 删除下午时段时，自动软删对应的调课与备注，保留早课调休
+    vi.clearAllMocks();
+    rerender(
+      <AntdApp>
+        <CourseEditModal
+          visible={false}
+          onCancel={() => undefined}
+          onSuccess={() => undefined}
+          course={course}
+        />
+      </AntdApp>,
+    );
+    rerender(
+      <AntdApp>
+        <CourseEditModal
+          visible
+          onCancel={() => undefined}
+          onSuccess={() => undefined}
+          course={course}
+        />
+      </AntdApp>,
+    );
+
+    await screen.findByDisplayValue('高等数学');
+    fireEvent.click(screen.getByTestId('course-edit-remove-schedule-1'));
+    fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }));
+
+    await waitFor(() => {
+      expect(softDeleteCourseExceptionMock).toHaveBeenCalledTimes(2);
+    });
+    expect(softDeleteCourseExceptionMock).toHaveBeenCalledWith('exc-pm-mod', expect.any(String));
+    expect(softDeleteCourseExceptionMock).toHaveBeenCalledWith('exc-pm-note', expect.any(String));
+    expect(softDeleteCourseExceptionMock).not.toHaveBeenCalledWith('exc-am', expect.any(String));
   });
 });

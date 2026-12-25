@@ -19,6 +19,7 @@ import {
   buildStatBuckets,
   buildStatisticsViewModel,
   buildTakeoutRate,
+  buildTodayBuckets,
   buildWaterGoalStats,
 } from './statisticsMetrics';
 import {
@@ -1095,5 +1096,195 @@ describe('buildStatisticsViewModel（独立核对修复的集成口径）', () =
     expect(model.dietFavorites).toEqual([
       { name: 'Coffee Latte', meta: '记录 2 次' },
     ]);
+  });
+
+  it('T12-02: strips :YYYY-MM-DD suffixes from recurring focus taskIds and merges all free-focus entries into one row', () => {
+    const model = buildStatisticsViewModel({
+      data: baseDb({
+        tasks: [
+          {
+            id: 'rec-vocab',
+            title: '每日背单词',
+            status: 'todo',
+            isDailyPlan: false,
+            dateMode: 'recurring',
+            startDate: '2026-06-15',
+            recurringRule: { frequency: 'daily', interval: 1 },
+            timeSpent: 0,
+            createdAt: '',
+            updatedAt: '',
+          },
+          {
+            id: 'import:v1',
+            title: '含冒号常规任务',
+            status: 'todo',
+            isDailyPlan: false,
+            dateMode: 'single',
+            planDate: '2026-06-16',
+            timeSpent: 0,
+            createdAt: '',
+            updatedAt: '',
+          },
+        ],
+        focusLogs: [
+          { id: 'f1', taskId: 'rec-vocab:2026-06-15', date: '2026-06-15', startTime: '09:00', endTime: '09:30', duration: 30, tag: '学习', createdAt: '', updatedAt: '' },
+          { id: 'f2', taskId: 'rec-vocab:2026-06-16', date: '2026-06-16', startTime: '09:00', endTime: '09:45', duration: 45, tag: '学习', createdAt: '', updatedAt: '' },
+          { id: 'f3', taskId: 'import:v1', date: '2026-06-16', startTime: '10:00', endTime: '10:25', duration: 25, tag: '工作', createdAt: '', updatedAt: '' },
+          { id: 'f4', date: '2026-06-17', startTime: '11:00', endTime: '11:20', duration: 20, tag: '自由', createdAt: '', updatedAt: '' },
+          { id: 'f5', taskId: 'purged-task-1', date: '2026-06-17', startTime: '14:00', endTime: '14:15', duration: 15, tag: '自由', createdAt: '', updatedAt: '' },
+          { id: 'f6', taskId: 'purged-rec:2026-06-18', date: '2026-06-18', startTime: '15:00', endTime: '15:10', duration: 10, tag: '自由', createdAt: '', updatedAt: '' },
+          { id: 'f7', habitId: 'purged-habit', date: '2026-06-18', startTime: '16:00', endTime: '16:05', duration: 5, tag: '自由', createdAt: '', updatedAt: '' },
+        ],
+      }),
+      dateRange: [dayjs('2026-06-15'), dayjs('2026-06-21')],
+      rangeLabel: '2026.06.15 - 06.21',
+      rangeType: 'week',
+      today: dayjs('2026-06-21'),
+    });
+
+    expect(model.focusTaskRanking).toEqual([
+      { name: '每日背单词', minutes: 75 },
+      { name: '自由专注', minutes: 50 },
+      { name: '含冒号常规任务', minutes: 25 },
+    ]);
+  });
+
+  it('T12-03: maps post-midnight hours (< dayStartHour) to the right end of Today buckets without pre-08 empty bars or double counting', () => {
+    const logicalBuckets = buildTodayBuckets([1], 4);
+    expect(logicalBuckets.map((bucket) => bucket.label)).toEqual([
+      '08时', '10时', '12时', '14时', '16时', '18时', '20时', '22时', '00时',
+    ]);
+    expect(logicalBuckets.at(-1)).toMatchObject({ label: '00时', hourFrom: 24, hourTo: 26 });
+
+    // Odd dayStartHour = 5: 04:00 (end of logical day -> hour 28) and 05:00 (start of logical day -> hour 5) must stay distinct
+    const oddModel = buildStatisticsViewModel({
+      data: baseDb({
+        settings: {
+          general: {},
+          schedule: { startOfWeek: 1, dayStartHour: 5 },
+          focus: {},
+          notifications: {},
+          interface: {},
+          diet: {},
+        },
+        focusLogs: [
+          { id: 'f-morning', date: '2026-06-21', startTime: '05:10', endTime: '05:30', duration: 20, tag: '学习', createdAt: '', updatedAt: '' },
+          { id: 'f-late', date: '2026-06-21', startTime: '04:10', endTime: '04:40', duration: 30, tag: '夜学', createdAt: '', updatedAt: '' },
+        ],
+        waterRecords: [
+          {
+            id: 'w-today',
+            date: '2026-06-21',
+            amount: 500,
+            goal: 2000,
+            intakes: [
+              { intakeId: 'i1', time: '04:20', amount: 200, createdAt: '', updatedAt: '' },
+              { intakeId: 'i2', time: '10:00', amount: 300, createdAt: '', updatedAt: '' },
+            ],
+            createdAt: '',
+            updatedAt: '',
+          },
+        ],
+      }),
+      dateRange: [dayjs('2026-06-21'), dayjs('2026-06-21').endOf('day')],
+      rangeLabel: '2026.06.21（今天）',
+      rangeType: 'today',
+      today: dayjs('2026-06-21'),
+    });
+
+    expect(oddModel.buckets[0]).toMatchObject({ label: '04时', hourFrom: 4, hourTo: 6 });
+    expect(oddModel.buckets.at(-1)).toMatchObject({ label: '04时', hourFrom: 28, hourTo: 30 });
+    expect(oddModel.focusBucketSeries[0]).toBe(20);
+    expect(oddModel.focusBucketSeries.at(-1)).toBe(30);
+    expect(oddModel.focusBucketSeries.reduce((sum, v) => sum + v, 0)).toBe(50);
+    expect(oddModel.waterBucketSeries.at(-1)).toBe(200);
+    expect(oddModel.waterBucketSeries.reduce((sum, v) => sum + v, 0)).toBe(500);
+  });
+
+  it('T12-04: excludes skipped recurring task occurrences from pending count, activeTotal, and completionRate denominator', () => {
+    const model = buildStatisticsViewModel({
+      data: baseDb({
+        tasks: [
+          {
+            id: 'rec-habit',
+            title: '每日练习',
+            status: 'todo',
+            isDailyPlan: false,
+            dateMode: 'recurring',
+            startDate: '2026-06-15',
+            recurringRule: { frequency: 'daily', interval: 1 },
+            timeSpent: 0,
+            createdAt: '',
+            updatedAt: '',
+          },
+        ],
+        taskOccurrences: [
+          ...['2026-06-15', '2026-06-16', '2026-06-17', '2026-06-18', '2026-06-19'].map((date) => ({
+            id: `rec-habit:${date}`,
+            taskId: 'rec-habit',
+            occurrenceDate: date,
+            statusOverride: 'completed' as const,
+            createdAt: '',
+            updatedAt: '',
+          })),
+          ...['2026-06-20', '2026-06-21'].map((date) => ({
+            id: `rec-habit:${date}`,
+            taskId: 'rec-habit',
+            occurrenceDate: date,
+            statusOverride: 'skipped' as const,
+            createdAt: '',
+            updatedAt: '',
+          })),
+        ],
+      }),
+      dateRange: [dayjs('2026-06-15'), dayjs('2026-06-21')],
+      rangeLabel: '2026.06.15 - 06.21',
+      rangeType: 'week',
+      today: dayjs('2026-06-21'),
+    });
+
+    expect(model.taskSummary).toEqual({
+      total: 7,
+      activeTotal: 5,
+      completed: 5,
+      skipped: 2,
+      pending: 0,
+    });
+    expect(model.taskCompletionRate).toBe(100);
+    expect(model.focusMetrics.find((m) => m.id === 'tasks-completed')?.value).toBe('5/5');
+    expect(model.taskDistribution).toEqual([
+      { name: '已完成', value: 5 },
+      { name: '已跳过', value: 2 },
+    ]);
+  });
+
+  it('T12-07: deduplicates same-day waterRecords across all views and excludes zero-net-sleep nights from both recordedNights and avgSleepDurationMinutes', () => {
+    const model = buildStatisticsViewModel({
+      data: baseDb({
+        waterRecords: [
+          { id: 'w-old', date: '2026-06-18', amount: 1200, goal: 2000, intakes: [], createdAt: '', updatedAt: '2026-06-18T08:00:00Z' },
+          { id: 'w-new', date: '2026-06-18', amount: 2100, goal: 2000, intakes: [], createdAt: '', updatedAt: '2026-06-18T20:00:00Z' },
+        ],
+        sleepRecords: [
+          { id: 's-valid', date: '2026-06-17', bedTime: '23:00', wakeTime: '07:00', duration: 480, sleepLatencyMinutes: 0, quality: 5, tags: [], createdAt: '', updatedAt: '' },
+          { id: 's-zero-net', date: '2026-06-18', bedTime: '23:00', wakeTime: '23:30', duration: 30, sleepLatencyMinutes: 30, quality: 2, tags: [], createdAt: '', updatedAt: '' },
+        ],
+      }),
+      dateRange: [dayjs('2026-06-15'), dayjs('2026-06-21')],
+      rangeLabel: '2026.06.15 - 06.21',
+      rangeType: 'week',
+      today: dayjs('2026-06-21'),
+    });
+
+    expect(model.waterGoalStats).toEqual({ goalDays: 1, recordedDays: 1, totalMl: 2100 });
+    expect(model.dietMetrics.find((m) => m.id === 'water-total')?.value).toBe('2100');
+    expect(model.waterTrend.find((p) => p.date === '2026-06-18')?.value).toBe(2100);
+    expect(model.waterBucketSeries[3]).toBe(2100);
+    expect(model.avgWaterPerDay).toBe(300);
+
+    expect(model.sleepRecordedNights).toBe(1);
+    expect(model.sleepAvgDurationMinutes).toBe(480);
+    expect(model.sleepMetrics.find((m) => m.id === 'sleep-records')?.value).toBe('1');
+    expect(model.sleepMetrics.find((m) => m.id === 'sleep-duration')?.value).toBe('8h');
   });
 });

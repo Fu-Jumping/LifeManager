@@ -1,5 +1,5 @@
 import dayjs, { type Dayjs } from 'dayjs';
-import { isValidCalendarDate, normalizeDayStartHour, resolveLogicalDate } from '../utils/logicalDate';
+import { diffCalendarDaysUtc, isValidCalendarDate, normalizeDayStartHour, resolveLogicalDate } from '../utils/logicalDate';
 
 export interface CountdownMetrics {
   days: number;
@@ -18,6 +18,14 @@ export interface CountdownProgressOptions {
   now?: Dayjs | string | Date;
   isAllDay?: boolean;
   dayStartHour?: number;
+  repeatYearly?: boolean;
+}
+
+export interface CountdownOccurrenceOptions {
+  now?: Dayjs | string | Date;
+  isAllDay?: boolean;
+  dayStartHour?: number;
+  repeatYearly?: boolean;
 }
 
 export interface CountdownProgressSummary {
@@ -62,6 +70,27 @@ export const parseCountdownTarget = (value: Dayjs | string | Date | undefined): 
 };
 
 const resolveDayjs = parseCountdownTarget;
+
+const MS_PER_DAY = 86_400_000;
+
+const buildYearlyCandidate = (
+  year: number,
+  monthZeroBased: number,
+  dayOfMonth: number,
+  hour = 0,
+  minute = 0,
+  second = 0,
+  millisecond = 0,
+): Dayjs => {
+  const daysInTargetMonth = new Date(year, monthZeroBased + 1, 0).getDate();
+  const clampedDay = Math.min(dayOfMonth, daysInTargetMonth);
+  return dayjs(new Date(year, monthZeroBased, clampedDay, hour, minute, second, millisecond));
+};
+
+export const normalizeAllDayTargetDate = (value: Dayjs | string | Date): string => {
+  const parsed = parseCountdownTarget(value);
+  return parsed.isValid() ? parsed.format('YYYY-MM-DD') : '';
+};
 
 export const isCountdownAllDay = (
   targetDate: string | Dayjs | Date,
@@ -112,9 +141,90 @@ const INVALID_COUNTDOWN_METRICS: CountdownMetrics = {
   isWithin24Hours: false,
 };
 
+export const resolveCountdownNextTarget = (
+  targetDate: string | Dayjs | Date,
+  options?: CountdownOccurrenceOptions,
+): Dayjs => {
+  const baseTarget = resolveDayjs(targetDate);
+  if (!baseTarget.isValid() || !options?.repeatYearly) {
+    return baseTarget;
+  }
+
+  const parsedNow = resolveDayjs(options.now);
+  const now = parsedNow.isValid() ? parsedNow : dayjs();
+  const isAllDay = isCountdownAllDay(targetDate, options.isAllDay);
+  const normalizedHour = normalizeDayStartHour(options.dayStartHour);
+
+  if (isAllDay) {
+    const effectiveNowDay = resolveLogicalDate(now, normalizedHour);
+    const nowYmd = effectiveNowDay.format('YYYY-MM-DD');
+    const baseYmd = baseTarget.format('YYYY-MM-DD');
+    const diffFromBase = diffCalendarDaysUtc(nowYmd, baseYmd);
+    if (diffFromBase !== null && diffFromBase >= 0) {
+      return baseTarget.startOf('day');
+    }
+
+    let year = Math.max(baseTarget.year(), effectiveNowDay.year());
+    let candidate = buildYearlyCandidate(year, baseTarget.month(), baseTarget.date());
+    const diffCandidate = diffCalendarDaysUtc(nowYmd, candidate.format('YYYY-MM-DD'));
+    if (diffCandidate === null || diffCandidate < 0) {
+      year += 1;
+      candidate = buildYearlyCandidate(year, baseTarget.month(), baseTarget.date());
+    }
+    return candidate;
+  }
+
+  if (baseTarget.isAfter(now)) {
+    return baseTarget;
+  }
+
+  let year = Math.max(baseTarget.year(), now.year());
+  let candidate = buildYearlyCandidate(
+    year,
+    baseTarget.month(),
+    baseTarget.date(),
+    baseTarget.hour(),
+    baseTarget.minute(),
+    baseTarget.second(),
+    baseTarget.millisecond(),
+  );
+  if (!candidate.isAfter(now)) {
+    year += 1;
+    candidate = buildYearlyCandidate(
+      year,
+      baseTarget.month(),
+      baseTarget.date(),
+      baseTarget.hour(),
+      baseTarget.minute(),
+      baseTarget.second(),
+      baseTarget.millisecond(),
+    );
+  }
+  return candidate;
+};
+
+const resolvePreviousYearlyOccurrence = (
+  baseTarget: Dayjs,
+  nextTarget: Dayjs,
+  isAllDay: boolean,
+): Dayjs => {
+  const prevYear = nextTarget.year() - 1;
+  return isAllDay
+    ? buildYearlyCandidate(prevYear, baseTarget.month(), baseTarget.date())
+    : buildYearlyCandidate(
+      prevYear,
+      baseTarget.month(),
+      baseTarget.date(),
+      baseTarget.hour(),
+      baseTarget.minute(),
+      baseTarget.second(),
+      baseTarget.millisecond(),
+    );
+};
+
 /**
  * Resolves the display duration:
- * all-day countdowns use calendar startOf('day') differences,
+ * all-day countdowns use UTC calendar-day differences,
  * while timed countdowns use exact timestamps and expose hours/minutes when under 24h.
  */
 export const getCountdownMetrics = (
@@ -122,17 +232,26 @@ export const getCountdownMetrics = (
   nowValue?: Dayjs | string | Date,
   explicitIsAllDay?: boolean,
   dayStartHour = 0,
+  repeatYearly = false,
 ): CountdownMetrics => {
   const parsedNow = resolveDayjs(nowValue);
   const now = parsedNow.isValid() ? parsedNow : dayjs();
-  const target = resolveDayjs(targetDate);
+  const rawTarget = resolveDayjs(targetDate);
 
-  if (!target.isValid()) {
+  if (!rawTarget.isValid()) {
     return INVALID_COUNTDOWN_METRICS;
   }
 
   const isAllDay = isCountdownAllDay(targetDate, explicitIsAllDay);
   const normalizedHour = normalizeDayStartHour(dayStartHour);
+  const target = repeatYearly
+    ? resolveCountdownNextTarget(targetDate, {
+      now,
+      isAllDay,
+      dayStartHour: normalizedHour,
+      repeatYearly: true,
+    })
+    : rawTarget;
   const effectiveNowDay = resolveLogicalDate(now, normalizedHour);
   const isToday = isAllDay
     ? target.startOf('day').isSame(effectiveNowDay, 'day')
@@ -141,7 +260,10 @@ export const getCountdownMetrics = (
   if (isAllDay) {
     const targetDay = target.startOf('day');
     const nowDay = effectiveNowDay;
-    const calendarDayDiff = targetDay.diff(nowDay, 'day');
+    const calendarDayDiff = diffCalendarDaysUtc(
+      nowDay.format('YYYY-MM-DD'),
+      targetDay.format('YYYY-MM-DD'),
+    ) ?? 0;
 
     if (calendarDayDiff === 0) {
       const diffMs = Math.max(0, now.diff(targetDay));
@@ -158,7 +280,7 @@ export const getCountdownMetrics = (
     }
 
     if (calendarDayDiff > 0) {
-      const diffMs = Math.max(0, targetDay.diff(nowDay));
+      const diffMs = calendarDayDiff * MS_PER_DAY;
       return {
         days: calendarDayDiff,
         hours: 0,
@@ -216,7 +338,9 @@ export const getCountdownProgressSummary = (
   const parsedNow = resolveDayjs(options?.now);
   const now = parsedNow.isValid() ? parsedNow : dayjs();
   const resolvedIsAllDay = explicitIsAllDay ?? options?.isAllDay;
-  const metrics = getCountdownMetrics(targetDate, now, resolvedIsAllDay, options?.dayStartHour ?? 0);
+  const repeatYearly = Boolean(options?.repeatYearly);
+  const normalizedHour = normalizeDayStartHour(options?.dayStartHour);
+  const metrics = getCountdownMetrics(targetDate, now, resolvedIsAllDay, normalizedHour, repeatYearly);
 
   if (!metrics.isValid) {
     return {
@@ -227,11 +351,24 @@ export const getCountdownProgressSummary = (
     };
   }
 
+  const rawEnd = resolveDayjs(targetDate);
+  const end = repeatYearly
+    ? resolveCountdownNextTarget(targetDate, {
+      now,
+      isAllDay: metrics.isAllDay,
+      dayStartHour: normalizedHour,
+      repeatYearly: true,
+    })
+    : rawEnd;
+  const rolledYearly = repeatYearly && end.valueOf() > rawEnd.valueOf();
+
   const parsedStart = resolveDayjs(createdAt);
-  const start = parsedStart.isValid() ? parsedStart : now;
-  const end = resolveDayjs(targetDate);
-  const normalizedHour = normalizeDayStartHour(options?.dayStartHour);
-  const startIsAllDay = parsedStart.isValid() && isCountdownAllDay(createdAt);
+  const start = rolledYearly
+    ? resolvePreviousYearlyOccurrence(rawEnd, end, metrics.isAllDay)
+    : (parsedStart.isValid() ? parsedStart : now);
+  const startIsAllDay = rolledYearly
+    ? metrics.isAllDay
+    : (parsedStart.isValid() && isCountdownAllDay(createdAt));
 
   const effectiveStartDay = metrics.isAllDay
     ? (startIsAllDay ? start.startOf('day') : resolveLogicalDate(start, normalizedHour))
@@ -241,10 +378,18 @@ export const getCountdownProgressSummary = (
     ? resolveLogicalDate(now, normalizedHour)
     : now.startOf('day');
 
-  const totalDays = Math.max(1, effectiveEndDay.diff(effectiveStartDay, 'day'));
+  const totalSpan = diffCalendarDaysUtc(
+    effectiveStartDay.format('YYYY-MM-DD'),
+    effectiveEndDay.format('YYYY-MM-DD'),
+  ) ?? 0;
+  const totalDays = Math.max(1, totalSpan);
+  const elapsedSpan = diffCalendarDaysUtc(
+    effectiveStartDay.format('YYYY-MM-DD'),
+    effectiveNowDay.format('YYYY-MM-DD'),
+  ) ?? 0;
   const elapsedDays = metrics.isPast
     ? totalDays
-    : Math.min(totalDays, Math.max(0, effectiveNowDay.diff(effectiveStartDay, 'day')));
+    : Math.min(totalDays, Math.max(0, elapsedSpan));
 
   const effectiveStart = metrics.isAllDay
     ? (startIsAllDay ? start.startOf('day') : start.subtract(normalizedHour, 'hour'))

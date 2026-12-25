@@ -4,7 +4,11 @@ import {
   countdownRepository,
   type CountdownRepository,
 } from '../repositories/countdownRepository';
-import { parseCountdownTarget } from '../services/countdownMetrics';
+import {
+  isCountdownAllDay,
+  normalizeAllDayTargetDate,
+  parseCountdownTarget,
+} from '../services/countdownMetrics';
 import { invalidateRawDbSnapshot } from '../services/dbSnapshot';
 import { enqueueCollectionOp } from '../utils/commandQueue';
 import { isActiveSyncEntity } from '../utils/syncFilters';
@@ -77,8 +81,19 @@ export const createCountdownCommands = (
     if (options?.rejectIfDeleted && existingCountdown?.deletedAt) {
       throw new Error('该倒数日已被删除');
     }
+    const resolvedIsAllDay = isCountdownAllDay(input.targetDate, input.isAllDay);
+    const normalizedTargetDate = resolvedIsAllDay
+      ? normalizeAllDayTargetDate(input.targetDate)
+      : input.targetDate;
+    const resolvedRepeatYearly = input.repeatYearly !== undefined
+      ? Boolean(input.repeatYearly)
+      : Boolean(existingCountdown?.repeatYearly);
+
     const normalizedInput: CountdownSaveInput = {
       ...input,
+      targetDate: normalizedTargetDate,
+      ...(typeof input.isAllDay === 'boolean' ? { isAllDay: input.isAllDay } : {}),
+      ...(resolvedRepeatYearly ? { repeatYearly: true } : { repeatYearly: undefined }),
       title: trimmedTitle,
       category: trimmedCategory,
       // 决策 P-2：一句话备忘为本地可选字段，空串统一归一为缺省，避免落库残留空值。

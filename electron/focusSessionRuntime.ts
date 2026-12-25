@@ -151,6 +151,8 @@ const clampProgressPercent = (value: number): number => Math.max(0, Math.min(100
 
 const PAUSE_SPLIT_GAP_MS = 60_000;
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
+const WALL_CLOCK_JUMP_THRESHOLD_MS = 10_000;
+const MAX_WALL_JUMP_COMPENSATION_MS = 24 * 60 * 60 * 1000;
 
 const createIdleSnapshot = (): FocusSessionSnapshot => ({
   status: 'idle',
@@ -302,6 +304,8 @@ export const createFocusSessionRuntime = ({
   let monoSleepOffsetMs = 0;
   let suspendedAtWallMs: number | null = null;
   let suspendedAtMonoMs: number | null = null;
+  let lastTickWallMs: number | null = null;
+  let lastTickRawMonoMs: number | null = null;
   const monoNow = () => rawMonoNow() + monoSleepOffsetMs;
 
   let snapshot = initialSnapshot ? structuredClone(initialSnapshot) : createIdleSnapshot();
@@ -337,6 +341,7 @@ export const createFocusSessionRuntime = ({
   let isPersistingPhase = false;
   let currentPhaseToken: object = {};
   let pendingPersistFailures: FocusSessionPersistInput[] = [];
+  let inFlightFlushPromise: Promise<number> | null = null;
   let lastRecoveryWriteMonoMs: number | null = null;
   const effectiveRecoveryIntervalMs = Number.isFinite(recoveryIntervalMs) && recoveryIntervalMs > 0
     ? Math.max(1000, Math.floor(recoveryIntervalMs))
@@ -525,6 +530,8 @@ export const createFocusSessionRuntime = ({
     didComplete = false;
     cycleConfig = null;
     focusSecondsForCycle = 0;
+    lastTickWallMs = null;
+    lastTickRawMonoMs = null;
     resetActiveSegments();
     clearTimer();
     snapshot = {
@@ -721,14 +728,27 @@ export const createFocusSessionRuntime = ({
   };
 
   const flushPendingPersistence = async (): Promise<number> => {
-    let flushed = 0;
-    while (pendingPersistFailures.length > 0) {
-      const head = pendingPersistFailures[0]!;
-      await addFocusSession(head);
-      pendingPersistFailures.shift();
-      flushed += 1;
+    if (inFlightFlushPromise) {
+      return inFlightFlushPromise;
     }
-    return flushed;
+    const task = (async () => {
+      let flushed = 0;
+      while (pendingPersistFailures.length > 0) {
+        const head = pendingPersistFailures[0]!;
+        await addFocusSession(head);
+        pendingPersistFailures.shift();
+        flushed += 1;
+      }
+      return flushed;
+    })();
+    inFlightFlushPromise = task;
+    try {
+      return await task;
+    } finally {
+      if (inFlightFlushPromise === task) {
+        inFlightFlushPromise = null;
+      }
+    }
   };
 
   const persistPayload = async (payload: FocusSessionPersistInput): Promise<boolean> => {
@@ -768,7 +788,8 @@ export const createFocusSessionRuntime = ({
 
     const seconds = phaseDurationSeconds(nextCycle, config, focusSecondsForCycle);
     const phaseStartedWallMs = wallNow();
-    const phaseStartedMonoMs = monoNow();
+    const phaseStartedRawMonoMs = rawMonoNow();
+    const phaseStartedMonoMs = phaseStartedRawMonoMs + monoSleepOffsetMs;
     const statusLabel: FocusSessionSnapshot['statusLabel'] = autoStart
       ? (nextCycle.phase === 'focus' ? '专注中' : '休息中')
       : '暂停中';
@@ -778,6 +799,8 @@ export const createFocusSessionRuntime = ({
     isPersistingPhase = false;
     elapsedMsSnapshot = 0;
     runningSinceMonoMs = autoStart ? phaseStartedMonoMs : null;
+    lastTickWallMs = autoStart ? phaseStartedWallMs : null;
+    lastTickRawMonoMs = autoStart ? phaseStartedRawMonoMs : null;
     didComplete = false;
     resetActiveSegments();
     clearTimer();
@@ -837,6 +860,8 @@ export const createFocusSessionRuntime = ({
       ? activeSegments[activeSegments.length - 1]!.endMs
       : endedWallMs;
     runningSinceMonoMs = null;
+    lastTickWallMs = null;
+    lastTickRawMonoMs = null;
     clearTimer();
 
     // 先把结束瞬间的计时值写入内存态并立刻退出 'running'，防止异步落库期间发生状态竞争。
@@ -1034,7 +1059,39 @@ export const createFocusSessionRuntime = ({
 
   const tick = () => {
     if (snapshot.status !== 'running') return;
-    const currentMonoMs = monoNow();
+    const currentWallMs = wallNow();
+    const currentRawMonoMs = rawMonoNow();
+    if (lastTickWallMs !== null && lastTickRawMonoMs !== null) {
+      const wallDelta = currentWallMs - lastTickWallMs;
+      const monoDelta = currentRawMonoMs - lastTickRawMonoMs;
+      const jumpGapMs = wallDelta - monoDelta;
+      if (jumpGapMs >= WALL_CLOCK_JUMP_THRESHOLD_MS && jumpGapMs <= MAX_WALL_JUMP_COMPENSATION_MS) {
+        if (snapshot.mode !== 'stopwatch') {
+          monoSleepOffsetMs += jumpGapMs;
+        } else {
+          const preStandbyMonoMs = lastTickRawMonoMs + monoSleepOffsetMs;
+          closeActiveSegment(lastTickWallMs, preStandbyMonoMs);
+          elapsedMsSnapshot = getElapsedMsAt(preStandbyMonoMs);
+          runningSinceMonoMs = null;
+          lastTickWallMs = null;
+          lastTickRawMonoMs = null;
+          clearTimer();
+          snapshot = {
+            ...snapshot,
+            status: 'paused',
+            elapsedMs: elapsedMsSnapshot,
+            isActive: false,
+          };
+          publishComputed('paused');
+          writeRecoveryDraftNow();
+          return;
+        }
+      }
+    }
+    lastTickWallMs = currentWallMs;
+    lastTickRawMonoMs = currentRawMonoMs;
+
+    const currentMonoMs = currentRawMonoMs + monoSleepOffsetMs;
     const preview = buildSnapshot(currentMonoMs);
     if (
       preview.mode !== 'stopwatch' &&
@@ -1176,10 +1233,13 @@ export const createFocusSessionRuntime = ({
         ? phaseDurationSeconds(cycle, config, focusSecondsForCycle)
         : input.initialTimeSeconds;
       const startedWallMs = wallNow();
-      const startedMonoMs = monoNow();
+      const startedRawMonoMs = rawMonoNow();
+      const startedMonoMs = startedRawMonoMs + monoSleepOffsetMs;
       const statusLabel: FocusSessionSnapshot['statusLabel'] = '专注中';
 
       runningSinceMonoMs = startedMonoMs;
+      lastTickWallMs = startedWallMs;
+      lastTickRawMonoMs = startedRawMonoMs;
       elapsedMsSnapshot = 0;
       didComplete = false;
       snapshot = {
@@ -1223,6 +1283,8 @@ export const createFocusSessionRuntime = ({
       closeActiveSegment(pauseWallMs, pauseMonoMs);
       elapsedMsSnapshot = getElapsedMsAt(pauseMonoMs);
       runningSinceMonoMs = null;
+      lastTickWallMs = null;
+      lastTickRawMonoMs = null;
       clearTimer();
       snapshot = {
         ...snapshot,
@@ -1238,7 +1300,8 @@ export const createFocusSessionRuntime = ({
       if (inFlightStopPromise) return snapshot;
       if (snapshot.status !== 'paused' || isCompletingPhase) return snapshot;
       const resumedWallMs = wallNow();
-      const resumedMonoMs = monoNow();
+      const resumedRawMonoMs = rawMonoNow();
+      const resumedMonoMs = resumedRawMonoMs + monoSleepOffsetMs;
       // 手动衔接：阶段切换后等待用户确认的时间不应算进专注开始时间。
       if (snapshot.lastEvent === 'phase-changed' && snapshot.elapsedMs === 0) {
         snapshot = {
@@ -1249,6 +1312,8 @@ export const createFocusSessionRuntime = ({
         };
       }
       runningSinceMonoMs = resumedMonoMs;
+      lastTickWallMs = resumedWallMs;
+      lastTickRawMonoMs = resumedRawMonoMs;
       snapshot = {
         ...snapshot,
         status: 'running',
@@ -1283,6 +1348,8 @@ export const createFocusSessionRuntime = ({
         : rawElapsedMs;
       const stoppedElapsedMs = elapsedMsSnapshot;
       runningSinceMonoMs = null;
+      lastTickWallMs = null;
+      lastTickRawMonoMs = null;
       const stopSnapshot = buildSnapshot(stopMonoMs, options.completed ? 'completed' : 'stopped');
       snapshot = stopSnapshot;
       clearTimer();
@@ -1537,6 +1604,8 @@ export const createFocusSessionRuntime = ({
       if (snapshot.status === 'running') {
         suspendedAtWallMs = wallNow();
         suspendedAtMonoMs = rawMonoNow();
+        lastTickWallMs = null;
+        lastTickRawMonoMs = null;
         if (snapshot.mode === 'stopwatch') {
           closeActiveSegment(suspendedAtWallMs, monoNow());
           elapsedMsSnapshot = getElapsedMsAt(monoNow());
@@ -1554,14 +1623,26 @@ export const createFocusSessionRuntime = ({
       writeRecoveryDraftNow();
     },
     onPowerResume: () => {
+      const currentWallMs = wallNow();
+      const currentRawMonoMs = rawMonoNow();
       if (suspendedAtWallMs !== null && suspendedAtMonoMs !== null) {
-        const wallDelta = Math.max(0, wallNow() - suspendedAtWallMs);
-        const monoDelta = Math.max(0, rawMonoNow() - suspendedAtMonoMs);
-        if (snapshot.status === 'running' && snapshot.mode !== 'stopwatch' && wallDelta > monoDelta) {
-          monoSleepOffsetMs += wallDelta - monoDelta;
+        const wallDelta = Math.max(0, currentWallMs - suspendedAtWallMs);
+        const monoDelta = Math.max(0, currentRawMonoMs - suspendedAtMonoMs);
+        const jumpGapMs = wallDelta - monoDelta;
+        if (
+          snapshot.status === 'running'
+          && snapshot.mode !== 'stopwatch'
+          && jumpGapMs > 0
+          && jumpGapMs <= MAX_WALL_JUMP_COMPENSATION_MS
+        ) {
+          monoSleepOffsetMs += jumpGapMs;
         }
         suspendedAtWallMs = null;
         suspendedAtMonoMs = null;
+        if (snapshot.status === 'running') {
+          lastTickWallMs = currentWallMs;
+          lastTickRawMonoMs = currentRawMonoMs;
+        }
       }
       if (snapshot.status === 'running') {
         tick();
@@ -1572,6 +1653,8 @@ export const createFocusSessionRuntime = ({
       currentPhaseToken = {};
       currentPhasePersisted = false;
       isPersistingPhase = false;
+      lastTickWallMs = null;
+      lastTickRawMonoMs = null;
       pendingPersistFailures = [];
       resetActiveSegments();
       clearTimer();

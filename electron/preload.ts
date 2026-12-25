@@ -37,8 +37,11 @@ import type {
   ElectronUpdateInfo,
   FocusLogMutateRequest,
   FocusLogMutateResult,
+  FocusPersistErrorPayload,
   JournalLibraryAPI,
   NotesAPI,
+  SaveManagedMediaFileInput,
+  SaveManagedMediaFileResult,
 } from '../src/types/electronApi';
 import type {
   AgentPendingRunSummary,
@@ -147,6 +150,11 @@ if (isTamperedAuxPreload) {
       const listener = (_event: unknown, snapshot: FocusSessionSnapshot) => callback(snapshot);
       ipcRenderer.on('focus-session:phase-changed', listener);
       return () => ipcRenderer.removeListener('focus-session:phase-changed', listener);
+    },
+    onFocusPersistError: (callback: (payload: FocusPersistErrorPayload) => void) => {
+      const listener = (_event: unknown, payload: FocusPersistErrorPayload) => callback(payload);
+      ipcRenderer.on('lifemanager:focus-persist-error', listener);
+      return () => ipcRenderer.removeListener('lifemanager:focus-persist-error', listener);
     },
     focusSessionPause: (): Promise<FocusSessionSnapshot> =>
       ipcRenderer.invoke('focus-session:pause'),
@@ -332,6 +340,8 @@ const mainElectronAPI: ElectronAPI = {
   selectDirectory: (opts?: { defaultPath?: string; title?: string }) => ipcRenderer.invoke('dialog:select-directory', opts),
   selectMedia: (opts: { kind?: 'background' | 'audio'; mode?: 'files' | 'folder'; defaultPath?: string }) => ipcRenderer.invoke('media:select', opts),
   authorizeMediaPaths: (filePaths: string[]) => ipcRenderer.invoke('media:authorize-paths', filePaths),
+  saveManagedMediaFile: (input: SaveManagedMediaFileInput): Promise<SaveManagedMediaFileResult> =>
+    ipcRenderer.invoke('media:save-managed-file', input),
   saveImage: (data: string, fileName: string, defaultPath?: string) => ipcRenderer.invoke('dialog:save-image', { data, fileName, defaultPath }),
   getPathForFile: (file: File) => webUtils.getPathForFile(file),
   minimize: () => ipcRenderer.send('window-control:minimize'),
@@ -365,6 +375,11 @@ const mainElectronAPI: ElectronAPI = {
     const listener = (_event: unknown, snapshot: FocusSessionSnapshot) => callback(snapshot);
     ipcRenderer.on('focus-session:phase-changed', listener);
     return () => ipcRenderer.removeListener('focus-session:phase-changed', listener);
+  },
+  onFocusPersistError: (callback: (payload: FocusPersistErrorPayload) => void) => {
+    const listener = (_event: unknown, payload: FocusPersistErrorPayload) => callback(payload);
+    ipcRenderer.on('lifemanager:focus-persist-error', listener);
+    return () => ipcRenderer.removeListener('lifemanager:focus-persist-error', listener);
   },
   focusSessionStart: (input: FocusSessionStartInput): Promise<FocusSessionSnapshot> =>
     ipcRenderer.invoke('focus-session:start', input),
@@ -434,6 +449,8 @@ const mainElectronAPI: ElectronAPI = {
     ipcRenderer.on('lifemanager:open-page', listener);
     return () => ipcRenderer.removeListener('lifemanager:open-page', listener);
   },
+  consumePendingOpenPage: (): Promise<string | null> =>
+    ipcRenderer.invoke('app:consume-pending-open-page'),
   externalAgentGetStatus: (): Promise<ExternalBridgeStatusSnapshot> =>
     ipcRenderer.invoke('external-agent:get-status'),
   externalAgentGetLeaseState: (): Promise<ExternalAgentLeaseState> =>

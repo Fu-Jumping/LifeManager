@@ -178,7 +178,12 @@ const HealthRecordPage: React.FC<HealthRecordPageProps> = ({
           onSelectDate={handleSelectedDateChange}
         />
       ) : (
-        <DietHealthSection selectedDate={selectedDate} onNavigateToStatistics={onNavigateToStatistics} />
+        <DietHealthSection
+          selectedDate={selectedDate}
+          todayText={todayText}
+          dayStartHour={dayStartHour}
+          onNavigateToStatistics={onNavigateToStatistics}
+        />
       )}
     </HealthRecordScene>
   );

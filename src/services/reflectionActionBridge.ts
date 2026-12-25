@@ -9,6 +9,8 @@ import {
   type UpdateReflectionLetterActionResult,
 } from '../commands/reflectionLetters';
 import { saveTask, softDeleteTask } from '../commands/tasks';
+import { readRawDbSnapshot } from './dbSnapshot';
+import { readSettingsSnapshot } from './settingsSnapshot';
 
 /**
  * 反思信行动 × 统一动作总线的桥接层。
@@ -32,9 +34,12 @@ export const parseReflectionLetterId = (proposalId: string): string | undefined 
   return letterId || undefined;
 };
 
-export const getReflectionActionPlanDate = (letter: ReflectionLetter): string => {
+export const getReflectionActionPlanDate = (
+  letter: ReflectionLetter,
+  dayStartHour?: number,
+): string => {
   const parsed = isValidCalendarDate(letter.weekEnd) ? dayjs(letter.weekEnd) : dayjs(NaN);
-  const base = parsed.isValid() ? parsed : dayjs(formatLogicalDate());
+  const base = parsed.isValid() ? parsed : dayjs(formatLogicalDate(undefined, dayStartHour));
   return base.add(1, 'day').format('YYYY-MM-DD');
 };
 
@@ -42,6 +47,7 @@ export interface ReflectionProposalBuildContext {
   sessionId: string;
   messageId: string;
   nowIso: string;
+  dayStartHour?: number;
 }
 
 export const buildReflectionLetterProposal = (
@@ -49,7 +55,7 @@ export const buildReflectionLetterProposal = (
   finalTitle: string,
   context: ReflectionProposalBuildContext,
 ): AIActionProposal => {
-  const planDate = getReflectionActionPlanDate(letter);
+  const planDate = getReflectionActionPlanDate(letter, context.dayStartHour);
   return {
     id: `${REFLECTION_ACTION_PROPOSAL_PREFIX}${letter.id}`,
     sessionId: context.sessionId,
@@ -170,6 +176,7 @@ export const applyReflectionProposalUndone = async (
 export interface ConfirmReflectionLetterActionResult {
   ok: boolean;
   reason?: string;
+  conflict?: boolean;
   taskId?: string;
   execution?: AIActionExecution;
 }
@@ -225,8 +232,14 @@ export const confirmReflectionLetterAction = async (
       }
     }
 
+    let resolvedDayStartHour = context.dayStartHour;
+    if (resolvedDayStartHour === undefined && typeof window !== 'undefined') {
+      const settings = await readSettingsSnapshot().catch(() => undefined);
+      resolvedDayStartHour = settings?.schedule?.dayStartHour;
+    }
+
     const isRewritten = trimmedTitle !== letter.suggestedAction.title.trim();
-    const planDate = getReflectionActionPlanDate(letter);
+    const planDate = getReflectionActionPlanDate(letter, resolvedDayStartHour);
     const taskId = createReflectionTaskId();
     const saved = await saveTask(
       {
@@ -283,10 +296,11 @@ export const confirmReflectionLetterAction = async (
   }
 };
 
-/** 周复盘中心的完整撤销流程：先校验最新信件未删未替换，再原子回退信件状态并软删关联任务。 */
+/** 周复盘中心的完整撤销流程：先校验最新信件未删未替换及任务未遭后续手改，再原子回退信件状态并软删关联任务。 */
 export const undoReflectionLetterAction = async (
   letter: ReflectionLetter,
   nowIso?: string,
+  options?: { force?: boolean; dayStartHour?: number },
 ): Promise<ConfirmReflectionLetterActionResult> => {
   if (inFlightLetterActionIds.has(letter.id)) {
     return { ok: false, reason: '正在处理这份复盘的行动，请稍候' };
@@ -324,6 +338,38 @@ export const undoReflectionLetterAction = async (
       }
       if (latestLetter.updatedAt !== letter.updatedAt) {
         return { ok: false, reason: '这份复盘状态已变化，请刷新后再操作' };
+      }
+    }
+
+    if (!options?.force && typeof window !== 'undefined') {
+      const snapshot = await readRawDbSnapshot().catch(() => undefined);
+      const targetTask = Array.isArray(snapshot?.tasks)
+        ? snapshot.tasks.find((task) => task.id === confirmedTaskId && !task.deletedAt)
+        : undefined;
+      if (targetTask) {
+        const expectedTitle = (
+          letter.suggestedAction.status === 'rewritten' && letter.suggestedAction.rewrittenTitle
+            ? letter.suggestedAction.rewrittenTitle
+            : letter.suggestedAction.title
+        ).trim();
+        let resolvedDayStartHour = options?.dayStartHour;
+        if (resolvedDayStartHour === undefined) {
+          const settings = await readSettingsSnapshot().catch(() => undefined);
+          resolvedDayStartHour = settings?.schedule?.dayStartHour;
+        }
+        const expectedPlanDate = getReflectionActionPlanDate(letter, resolvedDayStartHour);
+        const modifiedByUser =
+          targetTask.title.trim() !== expectedTitle
+          || targetTask.status !== 'todo'
+          || (Boolean(targetTask.planDate) && targetTask.planDate !== expectedPlanDate)
+          || (Boolean(targetTask.updatedAt) && Boolean(letter.updatedAt) && targetTask.updatedAt > letter.updatedAt);
+        if (modifiedByUser) {
+          return {
+            ok: false,
+            conflict: true,
+            reason: '这条任务在创建后你又手动修改过，请确认后再撤销',
+          };
+        }
       }
     }
 

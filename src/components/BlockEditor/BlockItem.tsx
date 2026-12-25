@@ -215,15 +215,46 @@ const BlockItem: React.FC<BlockItemProps> = ({
         }
 
         const nextCaretOffset = Math.max(0, caretOffset - shortcut.prefixLength);
-        const escapedContent = escapeHtml(shortcut.content);
+        const hasInlineChildren = target.querySelector('strong, b, em, i, del, s, strike, code, a') !== null;
+        let nextHtmlContent: string;
+        if (hasInlineChildren) {
+          const clone = target.cloneNode(true) as HTMLElement;
+          let remaining = shortcut.prefixLength;
+          const walker = document.createTreeWalker(clone, NodeFilter.SHOW_TEXT);
+          const toRemove: Text[] = [];
+          let currentNode = walker.nextNode() as Text | null;
+          while (currentNode && remaining > 0) {
+            const textValue = currentNode.nodeValue ?? '';
+            if (textValue.length <= remaining) {
+              remaining -= textValue.length;
+              toRemove.push(currentNode);
+            } else {
+              currentNode.nodeValue = textValue.slice(remaining);
+              remaining = 0;
+            }
+            currentNode = walker.nextNode() as Text | null;
+          }
+          for (const emptyTextNode of toRemove) {
+            emptyTextNode.parentNode?.removeChild(emptyTextNode);
+          }
+          for (const inlineEl of Array.from(clone.querySelectorAll('strong, b, em, i, del, s, strike, code, a'))) {
+            if (!inlineEl.textContent) {
+              inlineEl.parentNode?.removeChild(inlineEl);
+            }
+          }
+          nextHtmlContent = clone.innerHTML;
+          target.innerHTML = nextHtmlContent;
+        } else {
+          nextHtmlContent = escapeHtml(shortcut.content);
+          target.textContent = shortcut.content;
+        }
         pendingShortcutCaretRef.current = nextCaretOffset;
-        target.textContent = shortcut.content;
         target.setAttribute('data-empty', shortcut.content.trim() === '' ? 'true' : 'false');
         placeCaretAtOffset(target, nextCaretOffset);
 
         updateBlock(block.id, {
           type: shortcut.type,
-          content: escapedContent,
+          content: nextHtmlContent,
           ...(shortcut.checked !== undefined ? { checked: shortcut.checked } : {}),
         });
         return;

@@ -508,4 +508,80 @@ describe('ProgressTaskInfoModal', () => {
     });
     expect((window as any).electronAPI.dbUpdate).not.toHaveBeenCalled();
   });
+
+  it('T07-02: rejects negative numbers and unrounded decimals in detail count input and supplement without resetting progress to 0', async () => {
+    const countTask = {
+      ...(window as any).__test_db__.tasks[0],
+      id: 'project-count-neg',
+      progressConfig: { type: 'count', total: 100, unit: '次', currentCount: 40 },
+    };
+    const timeTask = {
+      ...(window as any).__test_db__.tasks[0],
+      id: 'project-time-neg',
+      timeSpent: 30,
+      progressConfig: { type: 'time', total: 120, unit: '分钟' },
+      projectMeta: { kind: 'continuous', status: 'in_progress' },
+    };
+    (window as any).__test_db__.tasks = [countTask, timeTask];
+
+    const { rerender } = render(
+      <App>
+        <ProgressTaskInfoModal
+          open
+          task={countTask}
+          todayDate={dayjs().format('YYYY-MM-DD')}
+          onClose={vi.fn()}
+          onEdit={vi.fn()}
+          onChanged={vi.fn()}
+        />
+      </App>,
+    );
+
+    const countInput = screen.getByRole('spinbutton', { name: '当前进度数值' }) as HTMLInputElement;
+    fireEvent.change(countInput, { target: { value: '-5' } });
+    fireEvent.keyDown(countInput, { key: 'Enter', code: 'Enter', keyCode: 13 });
+    await waitFor(() => {
+      expect(screen.getByText('进度数值不能为负数')).toBeInTheDocument();
+    });
+    expect((window as any).__test_db__.tasks[0].progressConfig.currentCount).toBe(40);
+    expect((window as any).electronAPI.dbUpdate).not.toHaveBeenCalled();
+
+    fireEvent.change(countInput, { target: { value: '2.6' } });
+    fireEvent.keyDown(countInput, { key: 'Enter', code: 'Enter', keyCode: 13 });
+    await waitFor(() => {
+      expect(screen.getByText('次数或天数进度只能输入整数')).toBeInTheDocument();
+    });
+    expect((window as any).electronAPI.dbUpdate).not.toHaveBeenCalled();
+
+    // 时长补录：修改累计输入 -5 拦截；添加增量输入 -50（30 - 50 < 0）拦截
+    rerender(
+      <App>
+        <ProgressTaskInfoModal
+          open
+          task={timeTask}
+          todayDate={dayjs().format('YYYY-MM-DD')}
+          onClose={vi.fn()}
+          onEdit={vi.fn()}
+          onChanged={vi.fn()}
+        />
+      </App>,
+    );
+
+    fireEvent.click(screen.getByTestId('project-detail-supplement-trigger'));
+    const absInput = (await screen.findByLabelText('新的累计')) as HTMLInputElement;
+    fireEvent.change(absInput, { target: { value: '-5' } });
+    fireEvent.click(screen.getByTestId('progress-task-supplement-confirm'));
+    await waitFor(() => {
+      expect(screen.getAllByText('进度数值不能为负数').length).toBeGreaterThanOrEqual(2);
+    });
+
+    fireEvent.click(screen.getByRole('tab', { name: '添加增量' }));
+    const deltaInput = (await screen.findByLabelText('增加')) as HTMLInputElement;
+    fireEvent.change(deltaInput, { target: { value: '-50' } });
+    fireEvent.click(screen.getByTestId('progress-task-supplement-confirm'));
+    await waitFor(() => {
+      expect(screen.getByText('扣减后累计进度不能小于 0')).toBeInTheDocument();
+    });
+    expect((window as any).electronAPI.dbUpdate).not.toHaveBeenCalled();
+  });
 });

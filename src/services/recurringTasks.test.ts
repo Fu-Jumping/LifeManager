@@ -423,4 +423,123 @@ describe('recurringTasks', () => {
       { id: 'legacy-done-rec:2026-05-03', status: 'todo' },
     ]);
   });
+
+  it('T06-03: keeps every-N-days and weekly intervals aligned across DST transitions', () => {
+    const originalTz = process.env.TZ;
+    process.env.TZ = 'America/New_York';
+    try {
+      // 2026-03-08 is US spring-forward (23-hour day)
+      const everyTwoDays = createTask({
+        id: 'dst-daily-2',
+        dateMode: 'recurring',
+        startDate: '2026-03-07',
+        recurringRule: { frequency: 'daily', interval: 2 },
+      });
+
+      expect(matchesRecurringTaskOnDate(everyTwoDays, '2026-03-07')).toBe(true);
+      expect(matchesRecurringTaskOnDate(everyTwoDays, '2026-03-08')).toBe(false);
+      expect(matchesRecurringTaskOnDate(everyTwoDays, '2026-03-09')).toBe(true);
+      expect(matchesRecurringTaskOnDate(everyTwoDays, '2026-03-10')).toBe(false);
+      expect(matchesRecurringTaskOnDate(everyTwoDays, '2026-03-11')).toBe(true);
+
+      // 2026-11-01 is US fall-back (25-hour day)
+      const fallEveryTwoDays = createTask({
+        id: 'dst-fall-daily-2',
+        dateMode: 'recurring',
+        startDate: '2026-10-31',
+        recurringRule: { frequency: 'daily', interval: 2 },
+      });
+      expect(matchesRecurringTaskOnDate(fallEveryTwoDays, '2026-11-01')).toBe(false);
+      expect(matchesRecurringTaskOnDate(fallEveryTwoDays, '2026-11-02')).toBe(true);
+
+      // Biweekly across spring-forward
+      const biweeklyDst = createTask({
+        id: 'dst-weekly-2',
+        dateMode: 'recurring',
+        startDate: '2026-03-02', // Monday
+        recurringRule: { frequency: 'weekly', interval: 2, byDay: [1] },
+      });
+      expect(matchesRecurringTaskOnDate(biweeklyDst, '2026-03-09', { startOfWeek: 1 })).toBe(false);
+      expect(matchesRecurringTaskOnDate(biweeklyDst, '2026-03-16', { startOfWeek: 1 })).toBe(true);
+    } finally {
+      if (originalTz === undefined) {
+        delete process.env.TZ;
+      } else {
+        process.env.TZ = originalTz;
+      }
+    }
+  });
+
+  it('T06-03: keeps postponed occurrence visibility consistent between range and detail resolution after rule edits and guards invalid dates', () => {
+    // Task originally occurred on Wed 2026-05-13, postponed to Fri 2026-05-15,
+    // and then parent rule was changed to Monday-only ([1]).
+    const editedParent = createTask({
+      id: 'rule-changed',
+      title: 'Rule changed task',
+      dateMode: 'recurring',
+      startDate: '2026-05-04', // Monday
+      recurringRule: {
+        frequency: 'weekly',
+        interval: 1,
+        byDay: [1],
+      },
+    });
+
+    const snapshot: Pick<DBData, 'tasks' | 'taskOccurrences'> = {
+      tasks: [editedParent],
+      taskOccurrences: [
+        {
+          id: buildTaskOccurrenceRecordId('rule-changed', '2026-05-13'),
+          taskId: 'rule-changed',
+          occurrenceDate: '2026-05-13',
+          effectiveDate: '2026-05-15',
+          createdAt: '2026-05-13T08:00:00.000Z',
+          updatedAt: '2026-05-13T09:00:00.000Z',
+        },
+        {
+          // Without effectiveDate: must obey current rule and stay hidden
+          id: buildTaskOccurrenceRecordId('rule-changed', '2026-05-14'),
+          taskId: 'rule-changed',
+          occurrenceDate: '2026-05-14',
+          statusOverride: 'completed',
+          createdAt: '2026-05-14T08:00:00.000Z',
+          updatedAt: '2026-05-14T09:00:00.000Z',
+        },
+        {
+          // Invalid effectiveDate: must be safely ignored
+          id: buildTaskOccurrenceRecordId('rule-changed', '2026-05-12'),
+          taskId: 'rule-changed',
+          occurrenceDate: '2026-05-12',
+          effectiveDate: '2026-02-30',
+          createdAt: '2026-05-12T08:00:00.000Z',
+          updatedAt: '2026-05-12T09:00:00.000Z',
+        },
+      ],
+    };
+
+    const rangeResolved = resolveTasksForDateRange(snapshot, {
+      startDate: '2026-05-11',
+      endDate: '2026-05-17',
+    });
+    expect(rangeResolved.map((item) => ({ id: item.id, planDate: item.planDate }))).toEqual([
+      { id: 'rule-changed:2026-05-11', planDate: '2026-05-11' },
+      { id: 'rule-changed:2026-05-13', planDate: '2026-05-15' },
+    ]);
+
+    const detailResolved = resolveRecurringOccurrenceTask(snapshot, 'rule-changed', '2026-05-13');
+    expect(detailResolved).toMatchObject({
+      id: 'rule-changed:2026-05-13',
+      planDate: '2026-05-15',
+    });
+    expect(resolveRecurringOccurrenceTask(snapshot, 'rule-changed', '2026-05-14')).toBeUndefined();
+    expect(resolveRecurringOccurrenceTask(snapshot, 'rule-changed', '2026-05-12')).toBeUndefined();
+    expect(resolveRecurringOccurrenceTask(snapshot, 'rule-changed', '2026-02-30')).toBeUndefined();
+
+    expect(
+      resolveTasksForDateRange(snapshot, {
+        startDate: '2026-02-30',
+        endDate: '2026-05-17',
+      }),
+    ).toEqual([]);
+  });
 });

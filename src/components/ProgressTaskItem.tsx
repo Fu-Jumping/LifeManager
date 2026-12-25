@@ -21,6 +21,7 @@ import {
 } from '../utils/progressTime';
 import { PaperPopover } from './paper/Paper';
 import { DSButton, DSSegmented, DSTag, FigmaIcon, type DSTagColor } from './design-system';
+import { isImeComposingEvent } from '../utils/interactionGuards';
 import './ProgressTaskItem.css';
 
 const STATUS_TAG_COLOR_MAP: Record<string, DSTagColor> = {
@@ -162,30 +163,65 @@ const ProgressTaskItem: React.FC<ProgressTaskItemProps> = ({
   const handleConfirmInlineEdit = async () => {
     if (actingRef.current) return;
     const submittedMode = editMode;
-    const maxInput = isTimeUnitProgress ? maxInlineTimeInput : MAX_SAFE_PROGRESS_VALUE;
-    const rawText = editRawTextRef.current?.trim() ?? '';
-    let submittedValue = editValue ?? 0;
+    const maxInput = isTimeUnitProgress ? maxInlineTimeInput : maxInlineCountInput;
+    const rawText = editRawTextRef.current;
+    let submittedValue: number;
 
-    if (rawText.length > 0) {
-      const parsedRaw = Number(rawText);
-      if (!Number.isFinite(parsedRaw) || Math.abs(parsedRaw) > maxInput) {
-        message.warning(TEXT.progressValueOverflow);
+    if (rawText !== null) {
+      const trimmed = rawText.trim();
+      if (trimmed.length === 0) {
+        message.warning('请输入有效的进度数值');
+        return;
+      }
+      const parsedRaw = Number(trimmed);
+      if (!Number.isFinite(parsedRaw)) {
+        message.warning(/^[+-]?\d/.test(trimmed) ? TEXT.progressValueOverflow : '请输入有效的进度数值');
         return;
       }
       submittedValue = parsedRaw;
+    } else if (typeof editValue === 'number' && Number.isFinite(editValue)) {
+      submittedValue = editValue;
+    } else {
+      message.warning('请输入有效的进度数值');
+      return;
     }
 
-    if (!Number.isFinite(submittedValue) || Math.abs(submittedValue) > maxInput) {
+    if ((submittedMode === 'absolute' || !isTimeUnitProgress) && submittedValue < 0) {
+      message.warning('进度数值不能为负数');
+      return;
+    }
+
+    if (!isTimeUnitProgress && !Number.isInteger(submittedValue)) {
+      message.warning('次数或天数进度只能输入整数');
+      return;
+    }
+
+    if (isDayProgress) {
+      if (isDayBlocked && submittedValue > currentBase) {
+        message.info(dayBlockedMessage);
+        return;
+      }
+      if (Number.isFinite(maxInlineCountInput) && submittedValue > maxInlineCountInput) {
+        message.warning(`不能超过当前累计天数上限（${maxInlineCountInput} 天）`);
+        return;
+      }
+    }
+
+    if (Math.abs(submittedValue) > maxInput) {
       message.warning(TEXT.progressValueOverflow);
       return;
     }
 
     const convertedValue = isTimeUnitProgress
       ? toMinutes(submittedValue, unit)
-      : Math.round(submittedValue);
+      : submittedValue;
     const projectedBase = submittedMode === 'absolute'
       ? convertedValue
       : currentBase + convertedValue;
+    if (projectedBase < 0) {
+      message.warning('扣减后累计进度不能小于 0');
+      return;
+    }
     if (
       !isSafeProgressValue(convertedValue)
       || !Number.isFinite(projectedBase)
@@ -289,6 +325,10 @@ const ProgressTaskItem: React.FC<ProgressTaskItemProps> = ({
                       onStep={() => {
                         editRawTextRef.current = null;
                       }}
+                      onPressEnter={(event) => {
+                        if (isImeComposingEvent(event)) return;
+                        void handleConfirmInlineEdit();
+                      }}
                       style={{ width: '100%' }}
                     />
                   </div>
@@ -338,6 +378,10 @@ const ProgressTaskItem: React.FC<ProgressTaskItemProps> = ({
                       onChange={(value) => setEditValue(typeof value === 'number' && Number.isFinite(value) ? value : null)}
                       onStep={() => {
                         editRawTextRef.current = null;
+                      }}
+                      onPressEnter={(event) => {
+                        if (isImeComposingEvent(event)) return;
+                        void handleConfirmInlineEdit();
                       }}
                     />
                     <DSButton

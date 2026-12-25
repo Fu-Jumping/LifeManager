@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   computeCircularMeanMinutes,
   computeCircularStdDevMinutes,
+  diffCalendarDaysUtc,
   formatLocalClockTime,
   formatLocalDateFromIso,
   formatLogicalDate,
@@ -10,6 +11,7 @@ import {
   isValidCalendarDate,
   normalizeDayStartHour,
   parseHourMinute,
+  parsePureCalendarDateParts,
   resolveLogicalDate,
   resolveLogicalDateTime,
   toLogicalDayMinutes,
@@ -109,5 +111,40 @@ describe('logicalDate', () => {
 
     expect(computeCircularStdDevMinutes([60])).toBeNull();
     expect(computeCircularMeanMinutes([])).toBeNull();
+  });
+
+  it('parses valid calendar date parts and rejects invalid dates', () => {
+    expect(parsePureCalendarDateParts('2026-04-10')).toEqual({
+      year: 2026,
+      month: 4,
+      day: 10,
+    });
+    expect(parsePureCalendarDateParts('2024-02-29')).toEqual({
+      year: 2024,
+      month: 2,
+      day: 29,
+    });
+    expect(parsePureCalendarDateParts('2025-02-29')).toBeNull();
+    expect(parsePureCalendarDateParts('2026-02-30')).toBeNull();
+    expect(parsePureCalendarDateParts('2026-13-01')).toBeNull();
+    expect(parsePureCalendarDateParts('2026-4-10')).toBeNull();
+    expect(parsePureCalendarDateParts(' 2026-04-10')).toBeNull();
+    expect(parsePureCalendarDateParts('')).toBeNull();
+  });
+
+  it('computes exact UTC calendar day differences immune to leap years and DST dates', () => {
+    expect(diffCalendarDaysUtc('2026-04-10', '2026-04-10')).toBe(0);
+    expect(diffCalendarDaysUtc('2026-04-10', '2026-04-15')).toBe(5);
+    expect(diffCalendarDaysUtc('2026-04-15', '2026-04-10')).toBe(-5);
+    // Leap vs non-leap February transitions
+    expect(diffCalendarDaysUtc('2024-02-28', '2024-03-01')).toBe(2);
+    expect(diffCalendarDaysUtc('2025-02-28', '2025-03-01')).toBe(1);
+    // US & EU DST spring-forward / fall-back boundaries
+    expect(diffCalendarDaysUtc('2026-03-07', '2026-03-09')).toBe(2);
+    expect(diffCalendarDaysUtc('2026-10-31', '2026-11-02')).toBe(2);
+    expect(diffCalendarDaysUtc('2026-03-28', '2026-03-30')).toBe(2);
+    // Invalid dates return null
+    expect(diffCalendarDaysUtc('2026-02-30', '2026-03-01')).toBeNull();
+    expect(diffCalendarDaysUtc('2026-03-01', 'bad')).toBeNull();
   });
 });

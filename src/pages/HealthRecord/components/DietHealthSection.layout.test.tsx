@@ -43,7 +43,15 @@ vi.mock('./HealthRecentRail', () => ({
 }));
 
 vi.mock('../../DietRecord/components/WaterTracker', () => ({
-  default: ({ date }: { date: string }) => <div data-testid="water-tracker">{date}</div>,
+  default: ({ date, todayText, dayStartHour }: { date: string; todayText?: string; dayStartHour?: number }) => (
+    <div
+      data-testid="water-tracker"
+      data-today-text={todayText ?? ''}
+      data-day-start-hour={dayStartHour ?? ''}
+    >
+      {date}
+    </div>
+  ),
 }));
 
 vi.mock('../../DietRecord/components/DietQuickEntryCard', () => ({
@@ -541,5 +549,33 @@ describe('DietHealthSection layout（原型饮食主舞台）', () => {
       );
     });
     expect(screen.getByTestId('health-toast')).toHaveTextContent('常吃已更新');
+  });
+
+  it('T11-13: updates 今日 vs 当日 labels immediately when todayText prop rolls over and forwards todayText/dayStartHour to WaterTracker', async () => {
+    const targetDate = dayjs('2026-05-11');
+    const { rerender } = render(
+      <App>
+        <HealthToastProvider>
+          <DietHealthSection selectedDate={targetDate} todayText="2026-05-10" dayStartHour={0} />
+        </HealthToastProvider>
+      </App>,
+    );
+
+    const strip = await screen.findByTestId('health-kpi-strip');
+    expect(strip.textContent).toContain('当日餐次');
+    expect(screen.getByTestId('water-tracker')).toHaveAttribute('data-today-text', '2026-05-10');
+    expect(screen.getByTestId('water-tracker')).toHaveAttribute('data-day-start-hour', '0');
+
+    rerender(
+      <App>
+        <HealthToastProvider>
+          <DietHealthSection selectedDate={targetDate} todayText="2026-05-11" dayStartHour={4} />
+        </HealthToastProvider>
+      </App>,
+    );
+
+    expect(strip.textContent).toContain('今日餐次');
+    expect(screen.getByTestId('water-tracker')).toHaveAttribute('data-today-text', '2026-05-11');
+    expect(screen.getByTestId('water-tracker')).toHaveAttribute('data-day-start-hour', '4');
   });
 });

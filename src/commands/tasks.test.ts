@@ -1577,4 +1577,237 @@ describe('task commands', () => {
     expect(clearRes.task?.scene).toBeUndefined();
     expect(occurrences[0].sceneOverride).toBeNull();
   });
+
+  it('T06-02: soft-deletes orphaned taskOccurrences and clears stale recurringRule/projectMeta when switching modes or editing recurring schedule', async () => {
+    let tasks: Task[] = [
+      {
+        id: 'rec-switch',
+        title: '每周训练',
+        status: 'todo',
+        isDailyPlan: false,
+        timeSpent: 0,
+        dateMode: 'recurring',
+        startDate: '2026-06-01',
+        recurringRule: { frequency: 'weekly', interval: 1, byDay: [1, 3] },
+        createdAt: '2026-06-01T08:00:00.000Z',
+        updatedAt: '2026-06-01T08:00:00.000Z',
+      },
+    ];
+    let taskOccurrences: any[] = [
+      {
+        id: 'rec-switch:2026-06-01',
+        taskId: 'rec-switch',
+        occurrenceDate: '2026-06-01', // Monday
+        statusOverride: 'completed',
+        createdAt: '2026-06-01T09:00:00.000Z',
+        updatedAt: '2026-06-01T09:00:00.000Z',
+      },
+      {
+        id: 'rec-switch:2026-06-03',
+        taskId: 'rec-switch',
+        occurrenceDate: '2026-06-03', // Wednesday (will stop matching when byDay becomes [1])
+        statusOverride: 'skipped',
+        createdAt: '2026-06-03T09:00:00.000Z',
+        updatedAt: '2026-06-03T09:00:00.000Z',
+      },
+      {
+        id: 'rec-switch:2026-06-10',
+        taskId: 'rec-switch',
+        occurrenceDate: '2026-06-10', // Wednesday, rescheduled to Friday -> preserved across schedule edit
+        effectiveDate: '2026-06-12',
+        createdAt: '2026-06-10T09:00:00.000Z',
+        updatedAt: '2026-06-10T09:00:00.000Z',
+      },
+      {
+        id: 'other-rec:2026-06-01',
+        taskId: 'other-rec',
+        occurrenceDate: '2026-06-01',
+        statusOverride: 'completed',
+        createdAt: '2026-06-01T09:00:00.000Z',
+        updatedAt: '2026-06-01T09:00:00.000Z',
+      },
+    ];
+    const commands = createTaskCommands({
+      taskRepo: {
+        readAll: async () => tasks,
+        writeAll: async (next) => {
+          tasks = next;
+          return next;
+        },
+        findById: async (id) => tasks.find((t) => t.id === id),
+      },
+      appRepo: {
+        readSnapshot: async () => ({
+          tasks,
+          taskOccurrences,
+          settings: { schedule: { startOfWeek: 1 } },
+        }),
+        readCollection: async (key: string) => (key === 'taskOccurrences' ? taskOccurrences : []),
+        writeCollection: async (key: string, value: unknown) => {
+          if (key === 'taskOccurrences') taskOccurrences = value as any[];
+          return { tasks, taskOccurrences };
+        },
+      } as any,
+    });
+
+    // 1. Editing recurring schedule (byDay [1,3] -> [1]) soft-deletes non-matching non-rescheduled occurrence only
+    await commands.saveTask(
+      {
+        ...tasks[0],
+        recurringRule: { frequency: 'weekly', interval: 1, byDay: [1] },
+      },
+      '2026-06-11T10:00:00.000Z',
+    );
+    expect(taskOccurrences.find((o) => o.id === 'rec-switch:2026-06-01')?.deletedAt).toBeUndefined();
+    expect(taskOccurrences.find((o) => o.id === 'rec-switch:2026-06-03')?.deletedAt).toBe('2026-06-11T10:00:00.000Z');
+    expect(taskOccurrences.find((o) => o.id === 'rec-switch:2026-06-10')?.deletedAt).toBeUndefined();
+    expect(taskOccurrences.find((o) => o.id === 'other-rec:2026-06-01')?.deletedAt).toBeUndefined();
+
+    // 2. Switching away from recurring -> single clears recurringRule & soft-deletes all remaining occurrences for rec-switch
+    const switchedToSingle = await commands.saveTask(
+      {
+        ...tasks[0],
+        dateMode: 'single',
+        startDate: '2026-06-15',
+        planDate: '2026-06-15',
+        recurringRule: { frequency: 'weekly', interval: 1, byDay: [1] },
+      },
+      '2026-06-12T10:00:00.000Z',
+    );
+    expect(switchedToSingle.task.recurringRule).toBeUndefined();
+    expect(taskOccurrences.find((o) => o.id === 'rec-switch:2026-06-01')?.deletedAt).toBe('2026-06-12T10:00:00.000Z');
+    expect(taskOccurrences.find((o) => o.id === 'rec-switch:2026-06-10')?.deletedAt).toBe('2026-06-12T10:00:00.000Z');
+    expect(taskOccurrences.find((o) => o.id === 'other-rec:2026-06-01')?.deletedAt).toBeUndefined();
+  });
+
+  it('T06-05: clears focusLogs.taskId and orphaned parentTaskId on permanent deletion and preserves manual timeSpent on restore', async () => {
+    let tasks: Task[] = [
+      {
+        id: 'parent-del',
+        title: '被彻底删除的父任务',
+        status: 'todo',
+        isDailyPlan: false,
+        timeSpent: 0,
+        createdAt: '2026-06-01T08:00:00.000Z',
+        updatedAt: '2026-06-01T08:00:00.000Z',
+        deletedAt: '2026-06-02T08:00:00.000Z',
+      },
+      {
+        id: 'child-orphan',
+        title: '遗留子任务',
+        parentTaskId: 'parent-del',
+        status: 'todo',
+        isDailyPlan: false,
+        timeSpent: 0,
+        createdAt: '2026-06-01T08:00:00.000Z',
+        updatedAt: '2026-06-01T08:00:00.000Z',
+      },
+      {
+        id: 'todo:2026-06-01',
+        title: '冒号保留任务',
+        status: 'todo',
+        isDailyPlan: false,
+        timeSpent: 0,
+        createdAt: '2026-06-01T08:00:00.000Z',
+        updatedAt: '2026-06-01T08:00:00.000Z',
+      },
+      {
+        id: 'manual-restore',
+        title: '含手动时长的恢复任务',
+        status: 'todo',
+        isDailyPlan: false,
+        timeSpent: 55,
+        createdAt: '2026-06-01T08:00:00.000Z',
+        updatedAt: '2026-06-03T08:00:00.000Z',
+        deletedAt: '2026-06-03T09:00:00.000Z',
+      },
+    ];
+    let focusLogs: any[] = [
+      {
+        id: 'fl-del-direct',
+        taskId: 'parent-del',
+        date: '2026-06-01',
+        startTime: '09:00',
+        endTime: '09:20',
+        duration: 20,
+        tag: '专注',
+      },
+      {
+        id: 'fl-del-occ',
+        taskId: 'parent-del:2026-06-02',
+        date: '2026-06-02',
+        startTime: '09:00',
+        endTime: '09:15',
+        duration: 15,
+        tag: '专注',
+      },
+      {
+        id: 'fl-colon-keep',
+        taskId: 'todo:2026-06-01',
+        date: '2026-06-01',
+        startTime: '10:00',
+        endTime: '10:20',
+        duration: 20,
+        tag: '专注',
+      },
+      {
+        id: 'fl-manual-restore',
+        taskId: 'manual-restore',
+        date: '2026-06-02',
+        startTime: '14:00',
+        endTime: '14:30',
+        duration: 30,
+        tag: '专注',
+        createdAt: '2026-06-02T14:30:00.000Z',
+      },
+    ];
+
+    const commands = createTaskCommands({
+      taskRepo: {
+        readAll: async () => tasks,
+        writeAll: async (next) => {
+          tasks = next;
+          return next;
+        },
+        findById: async (id) => tasks.find((t) => t.id === id),
+      },
+      appRepo: {
+        readSnapshot: async () => ({
+          tasks,
+          focusLogs,
+          progressRecords: [],
+          taskOccurrences: [],
+          courses: [],
+          settings: { schedule: { dayStartHour: 0 } },
+        }),
+        readCollection: async (key: string) => {
+          if (key === 'focusLogs') return focusLogs;
+          return [];
+        },
+        writeCollection: async (key: string, value: unknown) => {
+          if (key === 'focusLogs') focusLogs = value as any[];
+          return { tasks, focusLogs };
+        },
+      } as any,
+    });
+
+    const restored = await commands.restoreDeletedTask('manual-restore', '2026-06-04T10:00:00.000Z');
+    expect(restored.changed).toBe(true);
+    expect(restored.task?.timeSpent).toBe(55);
+
+    await commands.softDeleteTask('manual-restore', '2026-06-05T08:00:00.000Z');
+    focusLogs = focusLogs.map((log) =>
+      log.id === 'fl-manual-restore' ? { ...log, deletedAt: '2026-06-05T09:00:00.000Z' } : log,
+    );
+    const restoredAfterFocusDel = await commands.restoreDeletedTask('manual-restore', '2026-06-05T10:00:00.000Z');
+    expect(restoredAfterFocusDel.changed).toBe(true);
+    expect(restoredAfterFocusDel.task?.timeSpent).toBe(25);
+
+    await commands.permanentlyDeleteTask('parent-del');
+    expect(focusLogs.find((l) => l.id === 'fl-del-direct')).toMatchObject({ id: 'fl-del-direct', duration: 20 });
+    expect(focusLogs.find((l) => l.id === 'fl-del-direct')?.taskId).toBeUndefined();
+    expect(focusLogs.find((l) => l.id === 'fl-del-occ')?.taskId).toBeUndefined();
+    expect(focusLogs.find((l) => l.id === 'fl-colon-keep')?.taskId).toBe('todo:2026-06-01');
+    expect(tasks.find((t) => t.id === 'child-orphan')?.parentTaskId).toBeUndefined();
+  });
 });

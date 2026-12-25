@@ -373,4 +373,44 @@ describe('ProgressTaskItem', () => {
     fireEvent.click(screen.getByRole('button', { name: '确认' }));
     expect(mockedApplyTaskProgress).not.toHaveBeenCalled();
   });
+
+  it('T07-02: rejects negative numbers and unrounded decimals in inline edit without wiping progress', async () => {
+    const mockedApplyTaskProgress = vi.mocked(applyTaskProgress);
+    const countTask: any = {
+      id: 'pc-validate',
+      title: 'Count Validation',
+      status: 'todo',
+      isDailyPlan: false,
+      timeSpent: 0,
+      dateMode: 'progress',
+      startDate: dayjs().format('YYYY-MM-DD'),
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      progressConfig: { type: 'count', total: 100, unit: '次', currentCount: 25 },
+      projectMeta: { kind: 'continuous', status: 'in_progress' },
+    };
+
+    render(
+      <App>
+        <ProgressTaskItem task={countTask} onUpdate={vi.fn()} onStartFocus={vi.fn()} />
+      </App>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '修改Count Validation进度' }));
+    const input = (await screen.findByRole('spinbutton', { name: '修改Count Validation进度数值' })) as HTMLInputElement;
+
+    fireEvent.change(input, { target: { value: '-5' } });
+    fireEvent.click(screen.getByRole('button', { name: '确认' }));
+    await waitFor(() => {
+      expect(screen.getByText('进度数值不能为负数')).toBeInTheDocument();
+    });
+    expect(mockedApplyTaskProgress).not.toHaveBeenCalled();
+
+    fireEvent.change(input, { target: { value: '2.6' } });
+    fireEvent.click(screen.getByRole('button', { name: '确认' }));
+    await waitFor(() => {
+      expect(screen.getByText('次数或天数进度只能输入整数')).toBeInTheDocument();
+    });
+    expect(mockedApplyTaskProgress).not.toHaveBeenCalled();
+  });
 });

@@ -285,4 +285,32 @@ describe('ClarificationDock', () => {
       text: '回答2草稿',
     });
   });
+
+  it('preserves freeform draft when async onAnswer resolves false or rejects, clearing only on success (T14-03)', async () => {
+    const onAnswer = vi
+      .fn()
+      .mockResolvedValueOnce(false)
+      .mockRejectedValueOnce(new Error('network error'))
+      .mockResolvedValueOnce(true);
+
+    render(<ClarificationDock states={[singleState]} onAnswer={onAnswer} />);
+
+    const input = getFreeformInput() as HTMLInputElement;
+    fireEvent.change(input, { target: { value: '需要保留的澄清草稿' } });
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('ai-chat-dock-submit'));
+    });
+    expect(getFreeformInput().value).toBe('需要保留的澄清草稿');
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('ai-chat-dock-submit'));
+    });
+    expect(getFreeformInput().value).toBe('需要保留的澄清草稿');
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('ai-chat-dock-submit'));
+    });
+    expect(getFreeformInput().value).toBe('');
+  });
 });

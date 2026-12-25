@@ -72,6 +72,7 @@ const UserOptionsGeneralTab: React.FC<UserOptionsGeneralTabProps> = ({
   );
   const [isSlidingVolume, setIsSlidingVolume] = useState(false);
   const volumeCommittedRef = useRef<number>(Math.round(settings.focus.sounds.volume ?? 50));
+  const hasPendingSliderCommitRef = useRef(false);
   const [greetingPreview, setGreetingPreview] = useState<{
     greeting: string;
     supportingText: string;
@@ -86,7 +87,9 @@ const UserOptionsGeneralTab: React.FC<UserOptionsGeneralTabProps> = ({
     if (!isSlidingVolume) {
       const nextVol = Math.round(settings.focus.sounds.volume ?? 50);
       setVolumeDraft(nextVol);
-      volumeCommittedRef.current = nextVol;
+      if (!hasPendingSliderCommitRef.current) {
+        volumeCommittedRef.current = nextVol;
+      }
     }
   }, [isSlidingVolume, settings.focus.sounds.volume]);
 
@@ -154,15 +157,24 @@ const UserOptionsGeneralTab: React.FC<UserOptionsGeneralTabProps> = ({
 
   const commitVolume = (nextValue: number) => {
     const clamped = Math.max(0, Math.min(100, Math.round(nextValue)));
-    if (volumeCommittedRef.current === clamped) {
+    if (!hasPendingSliderCommitRef.current && volumeCommittedRef.current === clamped) {
       return;
     }
+    hasPendingSliderCommitRef.current = false;
     volumeCommittedRef.current = clamped;
     onCommit({
       focus: {
         sounds: { volume: clamped },
       },
-    }, { immediate: true });
+    }, {
+      immediate: true,
+      onError: (reverted) => {
+        hasPendingSliderCommitRef.current = false;
+        const revertedVol = Math.round(reverted.focus.sounds.volume ?? 50);
+        volumeCommittedRef.current = revertedVol;
+        setVolumeDraft(revertedVol);
+      },
+    });
   };
 
   const handlePreviewSound = () => {
@@ -440,7 +452,24 @@ const UserOptionsGeneralTab: React.FC<UserOptionsGeneralTabProps> = ({
                 style={{ '--control-value': String(volumeDraft) } as React.CSSProperties}
                 onPointerDown={() => setIsSlidingVolume(true)}
                 onChange={(event) => {
-                  setVolumeDraft(Number(event.target.value));
+                  const clamped = Math.max(0, Math.min(100, Math.round(Number(event.target.value))));
+                  const shouldAttachErrorRollback = !hasPendingSliderCommitRef.current;
+                  hasPendingSliderCommitRef.current = true;
+                  setVolumeDraft(clamped);
+                  onCommit({
+                    focus: {
+                      sounds: { volume: clamped },
+                    },
+                  }, shouldAttachErrorRollback
+                    ? {
+                        onError: (reverted) => {
+                          hasPendingSliderCommitRef.current = false;
+                          const revertedVol = Math.round(reverted.focus.sounds.volume ?? 50);
+                          volumeCommittedRef.current = revertedVol;
+                          setVolumeDraft(revertedVol);
+                        },
+                      }
+                    : undefined);
                 }}
                 onPointerUp={(event) => {
                   setIsSlidingVolume(false);

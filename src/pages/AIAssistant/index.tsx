@@ -16,6 +16,7 @@ import {
   WorkbenchIcon,
 } from '../../components/AIAssistant/aiWorkbenchIcons';
 import { DSButton, FigmaIcon } from '../../components/design-system';
+import { SectionErrorBoundary } from '../../components/ErrorBoundary';
 import { PaperModal } from '../../components/paper/PaperModal';
 import {
   AI_QUICK_TASK_MODES,
@@ -365,11 +366,13 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     activeSessionId: sessionStore.chatSession.id,
     incognito: sessionStore.incognito,
     isSurfaceActive,
+    sessionExecutions: sessionStore.executions,
     findExecutionById,
     isExecutionPersisted,
     onExecutionUndone: sessionStore.upsertExecution,
     onWriteFeedback: handleWriteFeedback,
     onMemoryChanged: memoryCenter.refreshMemory,
+    onSurfaceSync: sessionStore.emitSurfaceSync,
   });
 
   // Store 3: 统一 run + resume + cancel 流式执行与单一 chatBusy 互斥锁
@@ -439,13 +442,16 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     [chatModelOptionsState.models, sessionStore.activeChatModel],
   );
 
+  const turnRunnerIsBusy = turnRunner.isBusy;
+  const turnRunnerSendMessage = turnRunner.sendMessage;
+
   const handleSaveToNote = useCallback((payload: { messageId: string; content: string }) => {
     const trimmed = payload.content.trim();
     if (!trimmed) {
       return;
     }
     if (isAgentRuntimeAvailable()) {
-      if (turnRunner.isBusy()) {
+      if (turnRunnerIsBusy()) {
         return;
       }
       const wasTruncated = trimmed.length > SAVE_TO_NOTE_MAX_CHARS;
@@ -459,7 +465,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
           duration: 3.5,
         });
       }
-      void turnRunner.sendMessage(
+      void turnRunnerSendMessage(
         `请将以下内容整理并存成一篇本地笔记，直接发起保存确认卡片：\n\n${snippet}`,
         { fromComposer: false, preserveComposerDraft: true, ignoreActiveQuickMode: true },
       );
@@ -499,7 +505,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       return;
     }
     handleWriteFeedback({ type: 'error', text: '当前运行环境暂不支持直接写入本地笔记' });
-  }, [handleWriteFeedback, turnRunner]);
+  }, [handleWriteFeedback, turnRunnerIsBusy, turnRunnerSendMessage]);
 
   const handleRequestExpandDock = useCallback(() => {
     dispatchChrome({ type: 'COLLAPSE_POPOVERS' });
@@ -519,7 +525,6 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
 
   const memoryCenterAvailable = memoryCenter.available;
   const refreshMemoryCenter = memoryCenter.refreshMemory;
-  const turnRunnerIsBusy = turnRunner.isBusy;
   const canNavigateToExecutionTarget = useCallback((target: CompletedActionTarget): boolean => {
     if (target.kind === 'memory') {
       return true;
@@ -929,34 +934,42 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
           </div>
         )}
         stream={(
-          <ChatMessageList
-            messages={sessionStore.messages}
-            executions={sessionStore.executions}
-            reflectionLetters={sessionStore.reflectionLetters}
-            runtimeMode={sessionStore.chatRuntimeSettings.mode}
-            onInspect={sessionStore.openInspector}
-            onUndoExecution={approvalStore.handleUndoExecution}
-            onUndoMultipleExecutions={approvalStore.handleUndoMultipleExecutions}
-            onNavigateToExecutionTarget={handleNavigateToExecutionTarget}
-            canNavigateToExecutionTarget={canNavigateToExecutionTarget}
-            onAnswerClarification={turnRunner.handleAnswerClarification}
-            clarificationStatusByQuestionId={sessionStore.clarificationStatusByQuestionId}
-            onRetry={turnRunner.handleRetryChatMessage}
-            onEditUserMessage={sessionStore.handleEditUserMessage}
-            onSaveToNote={handleSaveToNote}
-            pendingAgentRuns={approvalStore.pendingRuns}
-            pendingApprovalDraftByRunId={approvalStore.pendingApprovalDraftsByRunId}
-            onPendingApprovalSelectionChange={approvalStore.handlePendingApprovalSelectionChange}
-            onPendingApprovalEditsChange={approvalStore.handlePendingApprovalEditsChange}
-            busyAgentRunIds={approvalStore.busyRunIds}
-            busyExecutionIds={approvalStore.busyExecutionIds}
-            onApproveAgentRun={turnRunner.handleApproveAgentRun}
-            onRejectAgentRun={approvalStore.handleRejectAgentRun}
-            agentConflictByRunId={approvalStore.conflictByRunId}
-            onRefreshAgentConflict={approvalStore.handleRefreshAgentConflict}
-            busy={turnRunner.chatBusy}
-            savingNoteMessageIds={chrome.savingNoteMessageIds}
-          />
+          <SectionErrorBoundary
+            resetKey={sessionStore.chatSession.id}
+            title="消息列表暂时无法显示"
+            description="这段对话显示时出了点问题，点击重新加载试一下。"
+            retryLabel="重新加载"
+            testId="ai-chat-stream-error-boundary"
+          >
+            <ChatMessageList
+              messages={sessionStore.messages}
+              executions={sessionStore.executions}
+              reflectionLetters={sessionStore.reflectionLetters}
+              runtimeMode={sessionStore.chatRuntimeSettings.mode}
+              onInspect={sessionStore.openInspector}
+              onUndoExecution={approvalStore.handleUndoExecution}
+              onUndoMultipleExecutions={approvalStore.handleUndoMultipleExecutions}
+              onNavigateToExecutionTarget={handleNavigateToExecutionTarget}
+              canNavigateToExecutionTarget={canNavigateToExecutionTarget}
+              onAnswerClarification={turnRunner.handleAnswerClarification}
+              clarificationStatusByQuestionId={sessionStore.clarificationStatusByQuestionId}
+              onRetry={turnRunner.handleRetryChatMessage}
+              onEditUserMessage={sessionStore.handleEditUserMessage}
+              onSaveToNote={handleSaveToNote}
+              pendingAgentRuns={approvalStore.pendingRuns}
+              pendingApprovalDraftByRunId={approvalStore.pendingApprovalDraftsByRunId}
+              onPendingApprovalSelectionChange={approvalStore.handlePendingApprovalSelectionChange}
+              onPendingApprovalEditsChange={approvalStore.handlePendingApprovalEditsChange}
+              busyAgentRunIds={approvalStore.busyRunIds}
+              busyExecutionIds={approvalStore.busyExecutionIds}
+              onApproveAgentRun={turnRunner.handleApproveAgentRun}
+              onRejectAgentRun={approvalStore.handleRejectAgentRun}
+              agentConflictByRunId={approvalStore.conflictByRunId}
+              onRefreshAgentConflict={approvalStore.handleRefreshAgentConflict}
+              busy={turnRunner.chatBusy}
+              savingNoteMessageIds={chrome.savingNoteMessageIds}
+            />
+          </SectionErrorBoundary>
         )}
         inspector={(
           <InspectorPanel
@@ -1060,6 +1073,19 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             >
               保留我的修改
             </DSButton>
+            {(approvalStore.pendingUndoConflict?.remainingBatchIds?.length ?? 0) > 0 ? (
+              <DSButton
+                intent="solid"
+                mode="secondary"
+                disabled={Boolean(approvalStore.pendingUndoConflict?.busy)}
+                data-testid="ai-undo-conflict-skip-continue"
+                onClick={() => {
+                  void approvalStore.skipConflictAndContinueBatch();
+                }}
+              >
+                {`跳过此项并继续 (${approvalStore.pendingUndoConflict?.remainingBatchIds?.length ?? 0})`}
+              </DSButton>
+            ) : null}
             <DSButton
               intent="danger"
               mode="primary"
@@ -1080,6 +1106,9 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             <FigmaIcon name="warning" size={20} style={{ flexShrink: 0, marginTop: 2 }} />
             <div style={{ fontSize: 14, lineHeight: 1.6, color: 'var(--lm-paper-text)' }}>
               {approvalStore.pendingUndoConflict?.message ?? '这条记录在助手修改后你又手动编辑过，继续撤销会覆盖你的最新修改。'}
+              {(approvalStore.pendingUndoConflict?.remainingBatchIds?.length ?? 0) > 0
+                ? `（还有 ${approvalStore.pendingUndoConflict?.remainingBatchIds?.length ?? 0} 项未受影响的撤销操作等待继续）`
+                : ''}
             </div>
           </div>
           {approvalStore.pendingUndoConflict?.errorMessage ? (

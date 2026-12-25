@@ -2,6 +2,13 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildWellnessTrendWindow,
+  calculateSleepTrendMetricsFromRecords,
+  computeSleepWindowKpis,
+  dedupeSleepRecordsByDate,
+  dedupeWaterRecordsByDate,
+  hasMainNightSleepRecord,
+  resolveEffectiveSleepDurationMinutes,
+  resolveNetSleepDurationMinutes,
   resolveWellnessActiveDate,
   summarizeSleepTrend,
   summarizeWaterTrend,
@@ -273,5 +280,88 @@ describe('包3 G9：日期兜底统一为本地时区 ISO', () => {
     expect(summary.totalNightMinutes).toBe(960);
     expect(summary.totalNapMinutes).toBe(45);
     expect(summary.summary).toContain('凌晨 0 点后入睡 0 天');
+  });
+});
+
+describe('T12-07 / T05-04 / T11-06: unified sleep validity & water deduplication', () => {
+  it('excludes zero-net-sleep nights uniformly from recordedNights, averageDurationMinutes, and computeSleepWindowKpis', () => {
+    const validNight = {
+      ...sleep('s-valid', '2026-05-09', '23:00', 4, 480),
+      sleepLatencyMinutes: 0,
+    };
+    const zeroNetNight = {
+      ...sleep('s-zero-net', '2026-05-10', '23:30', 3, 30),
+      sleepLatencyMinutes: 45,
+    };
+
+    expect(resolveNetSleepDurationMinutes(zeroNetNight)).toBe(0);
+    expect(hasMainNightSleepRecord(zeroNetNight)).toBe(false);
+    expect(hasMainNightSleepRecord(validNight)).toBe(true);
+
+    const metrics = calculateSleepTrendMetricsFromRecords([validNight, zeroNetNight]);
+    expect(metrics.recordedNights).toBe(1);
+    expect(metrics.averageDurationMinutes).toBe(480);
+    expect(metrics.shortSleepCount).toBe(0);
+
+    const summary = summarizeSleepTrend([validNight, zeroNetNight], '2026-05-10');
+    expect(summary.recordedNights).toBe(1);
+    expect(summary.averageDurationMinutes).toBe(480);
+
+    const kpis = computeSleepWindowKpis([validNight, zeroNetNight], '2026-05-10');
+    expect(kpis.recordedNights).toBe(1);
+    expect(kpis.avgNetMinutes).toBe(480);
+    expect(kpis.goalRate).toBe(100);
+  });
+
+  it('dedupeSleepRecordsByDate ignores soft-deleted records and prefers valid records over empty ones', () => {
+    const deleted: SleepRecord = {
+      ...sleep('s-del', '2026-05-10', '23:00', 5, 500),
+      deletedAt: '2026-05-10T10:00:00.000Z',
+    };
+    const empty = sleep('s-empty', '2026-05-09', '00:00', 3, 0);
+    const valid = sleep('s-ok', '2026-05-09', '23:00', 4, 420);
+    const napOnly: SleepRecord = {
+      ...sleep('s-nap', '2026-05-08', '00:00', 3, 0),
+      wakeTime: '00:00',
+      naps: [{ id: 'n1', startTime: '13:00', endTime: '13:40', duration: 40 }],
+    };
+
+    const deduped = dedupeSleepRecordsByDate([deleted, empty, valid, napOnly]);
+    expect(deduped.map((r) => r.id)).toEqual(['s-ok', 's-nap']);
+    expect(resolveEffectiveSleepDurationMinutes(valid)).toBe(420);
+    expect(resolveEffectiveSleepDurationMinutes(napOnly)).toBe(40);
+  });
+
+  it('dedupeWaterRecordsByDate keeps latest valid updatedAt per date and ignores deleted/negative/NaN/zero entries', () => {
+    const makeWater = (overrides: Partial<DailyWater>): DailyWater => ({
+      id: 'w-default',
+      date: '2026-05-10',
+      amount: 1000,
+      goal: 2000,
+      goalUpdatedAt: '2026-05-10T08:00:00.000Z',
+      intakes: [],
+      createdAt: '2026-05-10T08:00:00.000Z',
+      updatedAt: '2026-05-10T08:00:00.000Z',
+      deletedAt: null,
+      ...overrides,
+    });
+
+    const records: DailyWater[] = [
+      makeWater({ id: 'd10-old', date: '2026-05-10', amount: 1000, updatedAt: '2026-05-10T08:00:00.000Z' }),
+      makeWater({ id: 'd10-new', date: '2026-05-10', amount: 1800, updatedAt: '2026-05-10T12:00:00.000Z' }),
+      makeWater({ id: 'd10-nan', date: '2026-05-10', amount: Number.NaN, updatedAt: '2026-05-10T15:00:00.000Z' }),
+      makeWater({ id: 'd10-neg', date: '2026-05-10', amount: -200, updatedAt: '2026-05-10T16:00:00.000Z' }),
+      makeWater({ id: 'd10-del', date: '2026-05-10', amount: 3000, updatedAt: '2026-05-10T18:00:00.000Z', deletedAt: '2026-05-10T18:00:00.000Z' }),
+      // 较新的 0 量记录应覆盖同日较旧正数，并最终从有效饮水天数中剔除
+      makeWater({ id: 'd09-old', date: '2026-05-09', amount: 900, updatedAt: '2026-05-09T08:00:00.000Z' }),
+      makeWater({ id: 'd09-cleared', date: '2026-05-09', amount: 0, updatedAt: '2026-05-09T11:00:00.000Z' }),
+      makeWater({ id: 'd08-ok', date: '2026-05-08', amount: 2200, updatedAt: '2026-05-08T19:00:00.000Z' }),
+    ];
+
+    const deduped = dedupeWaterRecordsByDate(records);
+    expect(deduped.map((r) => ({ id: r.id, date: r.date, amount: r.amount }))).toEqual([
+      { id: 'd10-new', date: '2026-05-10', amount: 1800 },
+      { id: 'd08-ok', date: '2026-05-08', amount: 2200 },
+    ]);
   });
 });

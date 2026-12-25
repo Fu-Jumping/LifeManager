@@ -23,9 +23,48 @@ import { toUserFriendlyErrorMessage } from '../../../shared/ai/userFacingCopy';
 import type { AIActionExecution } from '../../../types/ai';
 import type { AgentPendingRunSummary } from '../../../types/aiAgent';
 import type { AIAssistantUndoableAgentAction } from '../utils/aiAssistantPageHelpers';
+import { AI_SURFACE_SYNC_EVENT } from './useAIChatSessionStore';
 
 const EMPTY_PENDING_APPROVAL_DRAFTS: Readonly<Record<string, AgentPendingApprovalDraftState>> = {};
 const MAX_UNDO_QUEUE_SIZE = 10;
+
+const emitUndoSurfaceSync = (onSurfaceSync?: () => void): void => {
+  if (onSurfaceSync) {
+    onSurfaceSync();
+    return;
+  }
+  if (
+    typeof window !== 'undefined'
+    && typeof window.dispatchEvent === 'function'
+    && typeof CustomEvent === 'function'
+  ) {
+    window.dispatchEvent(new CustomEvent(AI_SURFACE_SYNC_EVENT));
+  }
+};
+
+const toUndoableActionFromExecution = (
+  execution: AIActionExecution,
+): AIAssistantUndoableAgentAction | null => {
+  if (!execution.undoAvailable || execution.undoneAt) {
+    return null;
+  }
+  const payload = execution.undoPayload as
+    | { kind?: string; undoToken?: string; toolName?: string }
+    | undefined;
+  const undoToken = typeof payload?.undoToken === 'string' ? payload.undoToken.trim() : '';
+  if (payload?.kind !== 'agent.undoToken' || !undoToken) {
+    return null;
+  }
+  return {
+    id: execution.id,
+    kind: 'agent-undo-token',
+    label: execution.resultSummary,
+    executionId: execution.id,
+    toolName: payload.toolName || execution.commandName,
+    undoToken,
+    executedAt: execution.executedAt,
+  };
+};
 
 export type UndoExecutionOutcome = 'undone' | 'conflict' | 'failed' | 'skipped';
 
@@ -38,7 +77,7 @@ export interface PendingUndoConflictState {
   message: string;
   errorMessage?: string | null;
   busy: boolean;
-  /** 批量撤销中途命中冲突时暂存剩余的 LIFO 队列，供「强制撤销」后继续执行。 */
+  /** 批量撤销中途命中冲突时暂存剩余的 LIFO 队列，供「强制撤销」或「跳过继续」后继续执行。 */
   remainingBatchIds?: string[];
 }
 
@@ -46,11 +85,13 @@ export interface UseAgentApprovalAndUndoOptions {
   activeSessionId: string;
   incognito: boolean;
   isSurfaceActive: boolean;
+  sessionExecutions?: readonly AIActionExecution[];
   findExecutionById: (executionId: string) => AIActionExecution | undefined;
   isExecutionPersisted?: (executionId: string) => boolean;
   onExecutionUndone: (execution: AIActionExecution, persisted: boolean) => void;
   onWriteFeedback: (feedback: { type: 'success' | 'error'; text: string } | null) => void;
   onMemoryChanged?: () => void;
+  onSurfaceSync?: () => void;
 }
 
 interface ApprovalAndUndoState {
@@ -79,6 +120,7 @@ type ApprovalAndUndoAction =
   | { type: 'SET_CONFLICT'; runId: string; message: string }
   | { type: 'CLEAR_CONFLICT'; runId: string }
   | { type: 'ENQUEUE_UNDO_ACTIONS'; actions: AIAssistantUndoableAgentAction[] }
+  | { type: 'SYNC_UNDO_QUEUE_FROM_EXECUTIONS'; executions: readonly AIActionExecution[] }
   | { type: 'REMOVE_UNDO_ACTION'; executionId: string }
   | { type: 'SET_UNDO_CONFLICT'; conflict: PendingUndoConflictState | null }
   | { type: 'SET_UNDO_CONFLICT_BUSY'; busy: boolean; errorMessage?: string | null }
@@ -296,6 +338,44 @@ const approvalAndUndoReducer = (
       ].slice(0, MAX_UNDO_QUEUE_SIZE);
       return { ...state, undoQueue: merged };
     }
+    case 'SYNC_UNDO_QUEUE_FROM_EXECUTIONS': {
+      const undoableMap = new Map<string, AIAssistantUndoableAgentAction>();
+      const hydratedList: AIAssistantUndoableAgentAction[] = [];
+      for (const exec of action.executions) {
+        const mapped = toUndoableActionFromExecution(exec);
+        if (mapped && !undoableMap.has(mapped.executionId)) {
+          undoableMap.set(mapped.executionId, mapped);
+          hydratedList.push(mapped);
+        }
+      }
+      hydratedList.sort((left, right) => right.executedAt.localeCompare(left.executedAt));
+
+      // 保留仍在当前会话可撤销集合内的已有队列顺序（维护同毫秒多写 LIFO），再补入水合新发现的可撤销项。
+      const keptExisting: AIAssistantUndoableAgentAction[] = [];
+      const seenIds = new Set<string>();
+      for (const existing of state.undoQueue) {
+        const fresh = undoableMap.get(existing.executionId);
+        if (fresh) {
+          keptExisting.push(fresh);
+          seenIds.add(existing.executionId);
+        }
+      }
+      const newlyHydrated = hydratedList.filter((item) => !seenIds.has(item.executionId));
+      const nextQueue = [...keptExisting, ...newlyHydrated]
+        .sort((left, right) => right.executedAt.localeCompare(left.executedAt))
+        .slice(0, MAX_UNDO_QUEUE_SIZE);
+
+      if (
+        nextQueue.length === state.undoQueue.length
+        && nextQueue.every((item, idx) => (
+          item.executionId === state.undoQueue[idx]?.executionId
+          && item.undoToken === state.undoQueue[idx]?.undoToken
+        ))
+      ) {
+        return state;
+      }
+      return { ...state, undoQueue: nextQueue };
+    }
     case 'REMOVE_UNDO_ACTION':
       return {
         ...state,
@@ -402,6 +482,16 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
   useEffect(() => {
     locksRef.current.contextGeneration += 1;
   }, [options.activeSessionId, options.incognito]);
+
+  useEffect(() => {
+    if (options.sessionExecutions === undefined) {
+      return;
+    }
+    dispatch({
+      type: 'SYNC_UNDO_QUEUE_FROM_EXECUTIONS',
+      executions: options.sessionExecutions,
+    });
+  }, [options.activeSessionId, options.sessionExecutions]);
 
   /** 严格按无痕作用域与当前会话过滤待审批列表，防止无痕与常规会话审批单互串。 */
   const filterPendingRunsForScope = useCallback((
@@ -608,8 +698,8 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
     }
     try {
       const res = await rejectAgentRun({ runId });
-      removePendingRun(runId);
       if (res.ok) {
+        removePendingRun(runId);
         latestRef.current.options.onWriteFeedback({
           type: 'success',
           text: '已拒绝并取消该待确认操作',
@@ -765,6 +855,7 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
         text: undoRes.message || '已撤销该动作',
       });
       if (persist) {
+        emitUndoSurfaceSync(latestRef.current.options.onSurfaceSync);
         latestRef.current.options.onMemoryChanged?.();
       }
       return 'undone';
@@ -902,11 +993,37 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
   }, [handleUndoExecution]);
 
   const cancelForceUndo = useCallback(() => {
-    if (latestRef.current.state.pendingUndoConflict?.busy) {
+    const target = latestRef.current.state.pendingUndoConflict;
+    if (target?.busy) {
       return;
     }
+    const remainingCount = target?.remainingBatchIds?.length ?? 0;
     dispatch({ type: 'SET_UNDO_CONFLICT', conflict: null });
+    if (remainingCount > 0) {
+      latestRef.current.options.onWriteFeedback({
+        type: 'error',
+        text: `已保留你的修改并取消批量撤销，另有 ${remainingCount} 项未撤销`,
+      });
+    }
   }, []);
+
+  const skipConflictAndContinueBatch = useCallback(async () => {
+    const target = latestRef.current.state.pendingUndoConflict;
+    if (!target || target.busy || locksRef.current.batchUndoing) {
+      return;
+    }
+    const remainingBatchIds = target.remainingBatchIds ? [...target.remainingBatchIds] : [];
+    const expectedContextGen = locksRef.current.contextGeneration;
+    dispatch({ type: 'SET_UNDO_CONFLICT', conflict: null });
+    if (
+      remainingBatchIds.length === 0
+      || locksRef.current.contextGeneration !== expectedContextGen
+    ) {
+      return;
+    }
+    locksRef.current.batchUndoing = true;
+    await runOrderedLifoBatch(remainingBatchIds, true);
+  }, [runOrderedLifoBatch]);
 
   const confirmForceUndo = useCallback(async () => {
     const target = latestRef.current.state.pendingUndoConflict;
@@ -964,6 +1081,7 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
         text: undoRes.message || '已强制撤销并还原该动作',
       });
       if (persist) {
+        emitUndoSurfaceSync(latestRef.current.options.onSurfaceSync);
         latestRef.current.options.onMemoryChanged?.();
       }
       if (turnKey) {
@@ -1031,6 +1149,7 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
     handleUndoLatestAgentAction,
     confirmForceUndo,
     cancelForceUndo,
+    skipConflictAndContinueBatch,
     resetTransientState,
   };
 }

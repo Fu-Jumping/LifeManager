@@ -34,7 +34,11 @@ import type { DietFavorite, DietFeeling, DietRecord, FoodSource, MealType } from
 import { isActiveSyncEntity } from '../../../utils/syncFilters';
 import { ICON_MAP } from '../../../utils/icons';
 import { isLogicalToday } from '../../../utils/logicalDate';
-import { filePathToLifeManagerFileUrl } from '../../../utils/urlUtils';
+import { isEphemeralBlobUrl } from '../../../utils/urlUtils';
+import {
+  compressMealImageFileToJpegDataUrl,
+  saveManagedMealImage,
+} from '../../../services/mediaStorage';
 import { useHealthToast } from '../../HealthRecord/components/HealthToastContext';
 import { FavoritePopoverContent } from './DietFavoriteViews';
 import useDietFavorites, { inferMealTypeByHour } from './useDietFavorites';
@@ -156,6 +160,10 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
   const selectingImageRef = useRef(false);
   const [selectingImage, setSelectingImage] = useState(false);
   const skipNextFavoriteHydrateIdRef = useRef<string | null>(null);
+  const activeDateRef = useRef(date);
+  activeDateRef.current = date;
+  const editingRecordIdRef = useRef<string | null>(editingRecord?.id ?? null);
+  editingRecordIdRef.current = editingRecord?.id ?? null;
   const hasUserChangedTimeRef = useRef(false);
   const hasUserChangedTypeRef = useRef(false);
   const hasPrefilledSlotRef = useRef(false);
@@ -203,6 +211,7 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
     quickLogDate: date,
     onApplyFavorite: (favorite) => {
       setFavPopoverOpen(false);
+      skipNextFavoriteHydrateIdRef.current = null;
       if (editingRecord) {
         hasUserChangedTimeRef.current = false;
         hasUserChangedTypeRef.current = false;
@@ -435,20 +444,38 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
 
   const handleSelectImage = async () => {
     if (selectingImageRef.current) return;
+    const capturedDate = date;
+    const capturedEditingId = editingRecord?.id ?? null;
+    const isSameEntryContext = () =>
+      mountedRef.current
+      && activeDateRef.current === capturedDate
+      && editingRecordIdRef.current === capturedEditingId;
+
     if (window.electronAPI?.selectMedia) {
       selectingImageRef.current = true;
       setSelectingImage(true);
       try {
         const result = await window.electronAPI.selectMedia({ kind: 'background' });
+        if (!isSameEntryContext()) return;
         if (!result.canceled && result.filePaths.length > 0) {
-          setImagePath(filePathToLifeManagerFileUrl(result.filePaths[0]));
+          const persistedUrl = await saveManagedMealImage(result.filePaths[0]);
+          if (!isSameEntryContext()) return;
+          if (!persistedUrl || isEphemeralBlobUrl(persistedUrl)) {
+            message.error('图片地址无效，无法保存');
+            return;
+          }
+          setImagePath(persistedUrl);
         }
       } catch (error) {
         console.error('Failed to select image:', error);
-        message.error('选择图片失败');
+        if (mountedRef.current) {
+          message.error('选择图片失败');
+        }
       } finally {
         selectingImageRef.current = false;
-        setSelectingImage(false);
+        if (mountedRef.current) {
+          setSelectingImage(false);
+        }
       }
       return;
     }
@@ -456,31 +483,28 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
     const input = document.createElement('input');
     input.type = 'file';
     input.accept = 'image/*';
-    input.onchange = (event) => {
-      if (!mountedRef.current) return;
+    input.onchange = async (event) => {
+      if (!isSameEntryContext()) return;
       const file = (event.target as HTMLInputElement).files?.[0];
       if (!file) return;
-      if (file.size <= 2 * 1024 * 1024 && typeof FileReader !== 'undefined') {
-        const reader = new FileReader();
-        reader.onload = () => {
-          if (!mountedRef.current || typeof reader.result !== 'string') return;
-          revokeActiveBlobUrl();
-          setImagePath(reader.result);
-        };
-        reader.onerror = () => {
-          if (!mountedRef.current) return;
-          const objectUrl = URL.createObjectURL(file);
-          revokeActiveBlobUrl(objectUrl);
-          activeBlobUrlRef.current = objectUrl;
-          setImagePath(objectUrl);
-        };
-        reader.readAsDataURL(file);
-        return;
+      selectingImageRef.current = true;
+      setSelectingImage(true);
+      try {
+        const dataUrl = await compressMealImageFileToJpegDataUrl(file);
+        if (!isSameEntryContext() || isEphemeralBlobUrl(dataUrl)) return;
+        revokeActiveBlobUrl();
+        setImagePath(dataUrl);
+      } catch (error) {
+        console.error('Failed to process browser meal image:', error);
+        if (mountedRef.current) {
+          message.error(error instanceof Error ? error.message : '图片处理失败');
+        }
+      } finally {
+        selectingImageRef.current = false;
+        if (mountedRef.current) {
+          setSelectingImage(false);
+        }
       }
-      const objectUrl = URL.createObjectURL(file);
-      revokeActiveBlobUrl(objectUrl);
-      activeBlobUrlRef.current = objectUrl;
-      setImagePath(objectUrl);
     };
     input.click();
   };
@@ -544,13 +568,14 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
     setSavingRecord(true);
     try {
       const nowIso = new Date().toISOString();
+      const persistedImage = imagePath && !isEphemeralBlobUrl(imagePath) ? imagePath : undefined;
       const record: DietRecord = {
         id: editingRecord?.id ?? uuidv4(),
         date: editingRecord?.date ?? date,
         time: timeText,
         type: mealType,
         name: trimmedName,
-        image: imagePath,
+        image: persistedImage,
         icons: selectedIcons,
         icon: selectedIcons[0],
         tags: values.tags ?? [],
@@ -564,9 +589,6 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
       const result = editingRecord
         ? await saveDietRecord(record, nowIso, { rejectIfDeleted: true })
         : await saveDietRecord(record, nowIso);
-      if (imagePath && imagePath.startsWith('blob:') && activeBlobUrlRef.current === imagePath) {
-        activeBlobUrlRef.current = null;
-      }
       showToast(editingRecord ? '已更新这条饮食记录' : `已记入${MEAL_LABELS[mealType] || mealType} · ${record.time}`);
       resetCreateFlow();
       onSaved?.(result.record);
@@ -631,16 +653,37 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
         lastUsedAt: effectiveActiveFavorite?.lastUsedAt ?? null,
       };
 
+      const isUpdatingExistingFavorite = Boolean(effectiveActiveFavorite?.id);
+      if (effectiveActiveFavorite?.id) {
+        skipNextFavoriteHydrateIdRef.current = effectiveActiveFavorite.id;
+      }
+
       const result = effectiveActiveFavorite
         ? await saveDietFavorite(favorite, nowIso, { rejectIfDeleted: true, rejectIfDuplicateName: true })
         : await saveDietFavorite(favorite, nowIso, { rejectIfDuplicateName: true });
       message.success(effectiveActiveFavorite ? '常吃已更新' : '已保存到常吃');
-      skipNextFavoriteHydrateIdRef.current = result.record.id;
+      if (!isUpdatingExistingFavorite) {
+        skipNextFavoriteHydrateIdRef.current = result.record.id;
+      }
       if (!onFavoriteSaved) {
-        setInternalActiveFavorite(result.record);
+        setInternalActiveFavorite((current) => {
+          if (
+            current
+            && current.id === result.record.id
+            && current.updatedAt === result.record.updatedAt
+            && current.name === result.record.name
+            && current.feeling === result.record.feeling
+            && JSON.stringify(current.icons ?? []) === JSON.stringify(result.record.icons ?? [])
+            && JSON.stringify(current.tags ?? []) === JSON.stringify(result.record.tags ?? [])
+          ) {
+            return current;
+          }
+          return result.record;
+        });
       }
       onFavoriteSaved?.(result.record);
     } catch (error) {
+      skipNextFavoriteHydrateIdRef.current = null;
       if (isDietFavoriteDuplicateNameError(error)) {
         showToast('这道菜已经在常吃列表里了');
         return;

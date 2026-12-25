@@ -16,8 +16,9 @@ import {
 } from '../../../services/projectRules';
 import { resolveTaskProgressMetrics } from '../../../services/taskProgressMetrics';
 import { maxDaysInclusive } from '../../../utils/dayCountProgress';
+import { diffCalendarDaysUtc } from '../../../utils/logicalDate';
 import { useLogicalToday } from '../../../hooks/useLogicalToday';
-import { fromMinutes } from '../../../utils/progressTime';
+import { MAX_SAFE_PROGRESS_VALUE, fromMinutes, toMinutes } from '../../../utils/progressTime';
 import { useProjectCompanionToast } from '../pcToastContext';
 import { PcAllGlyph, PcFeedRow, PcRailEmptyLine, PcRailGroup, PcRailItem } from './ProjectCompanionLeftRail';
 import projectGlyph from '../../../assets/decarding/project.png';
@@ -104,14 +105,37 @@ const stepDeltaFor = (task: Task): number => {
 
 /** 自定义推进浮层快捷档位：按目标上限过滤并去重。 */
 const quickAdvancePresetsFor = (task: Task): number[] => {
+  if (isHourProject(task)) {
+    const totalHours = task.progressConfig?.total || 1;
+    const totalMinutes = Math.max(1, toMinutes(totalHours, '小时'));
+    const base = [0.5, 1, 1.5, 2];
+    const filtered = base.filter((value) => toMinutes(value, '小时') <= totalMinutes);
+    return filtered.length > 0 ? filtered : [fromMinutes(totalMinutes, '小时')];
+  }
   const total = Math.max(1, Math.round(task.progressConfig?.total || 1));
   const base = task.progressConfig?.unit === '分钟' ? [15, 30, 45, 60] : [1, 2, 3, 5];
   const filtered = base.filter((value) => value <= total);
   return filtered.length > 0 ? filtered : [1];
 };
 
-/** 详情区直点快捷推进档位：计数/天数默认 +1/+5，分钟默认 +15/+30；按总量裁剪并合并自定义步长去重。 */
+/** 详情区直点快捷推进档位：小时默认 +0.5/+1，分钟默认 +15/+30，计数/天数默认 +1/+5；按总量裁剪并合并自定义步长去重。 */
 const detailQuickAdvanceAmountsFor = (task: Task, customStep?: number): number[] => {
+  if (isHourProject(task)) {
+    const totalHours = task.progressConfig?.total || 1;
+    const totalMinutes = Math.max(1, toMinutes(totalHours, '小时'));
+    const base = [0.5, 1];
+    const candidates = customStep !== undefined ? [...base, customStep] : base;
+    const dedupedMinutes = Array.from(
+      new Set(
+        candidates
+          .map((value) => toMinutes(value, '小时'))
+          .filter((minutes) => Number.isFinite(minutes))
+          .map((minutes) => Math.min(totalMinutes, Math.max(1, minutes))),
+      ),
+    ).sort((left, right) => left - right);
+    const resolved = dedupedMinutes.map((minutes) => fromMinutes(minutes, '小时'));
+    return resolved.length > 0 ? resolved : [fromMinutes(Math.min(totalMinutes, 30), '小时')];
+  }
   const isMinute = task.progressConfig?.unit === '分钟';
   const base = isMinute ? [15, 30] : [1, 5];
   const total = Math.max(1, Math.round(task.progressConfig?.total || 1));
@@ -230,8 +254,13 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
   };
 
   const getDayBlockMessage = (task: Task): string | null => {
-    if (task.progressConfig?.unit !== '天') return null;
     const startDate = resolveProjectStartDate(task, dayStartHour);
+    const startDiff = startDate ? diffCalendarDaysUtc(today, startDate) : null;
+    const isFutureStart = startDiff !== null
+      ? startDiff > 0
+      : Boolean(startDate && dayjs(today).isBefore(dayjs(startDate), 'day'));
+    if (isFutureStart) return '项目尚未开始';
+    if (task.progressConfig?.unit !== '天') return null;
     const maxDays = maxDaysInclusive(startDate, today);
     if (maxDays === 0) return '项目尚未开始';
     const metrics = resolveTaskProgressMetrics(task, today, dayStartHour);
@@ -303,9 +332,7 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
       const step = overrideStep !== undefined
         ? clampStepFor(task, overrideStep)
         : getStep(task);
-      if (status === 'paused' || status === 'not_started') {
-        await setProjectTaskStatus({ taskId: task.id, date: today, status: 'in_progress' });
-      }
+      const shouldResumeManualStatus = status === 'paused' || status === 'not_started';
       const result = await applyTaskProgress({
         taskId: task.id,
         date: today,
@@ -313,6 +340,7 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
         value: step,
         source: progressSource,
         deltaNote: '快捷推进',
+        ...(shouldResumeManualStatus ? { clearManualStatus: true } : {}),
       });
       if (!result.changed) {
         if (task.progressConfig?.unit === '天') showPcToast(getDayBlockMessage(task) ?? '今日天数已记录');
@@ -350,11 +378,59 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
 
   const handleCustomAdvanceSubmit = (task: Task) => {
     const trimmed = customAmountDraft.trim();
-    const parsed = isHourProject(task)
-      ? Number.parseFloat(trimmed)
-      : Number.parseInt(trimmed, 10);
-    const amount = !Number.isFinite(parsed) ? getStep(task) : clampStepFor(task, parsed);
-    void handleAdvance(task, amount);
+    if (trimmed.length === 0) {
+      message.warning('请输入有效的推进数量');
+      return;
+    }
+    const parsed = Number(trimmed);
+    if (!Number.isFinite(parsed)) {
+      message.warning('请输入有效的推进数量');
+      return;
+    }
+    if (parsed <= 0) {
+      message.warning('推进数量必须大于 0');
+      return;
+    }
+
+    if (isHourProject(task)) {
+      const requestedMinutes = toMinutes(parsed, '小时');
+      if (!Number.isFinite(requestedMinutes) || requestedMinutes <= 0) {
+        message.warning('请输入有效的推进小时数（至少 1 分钟）');
+        return;
+      }
+      const totalHours = task.progressConfig?.total || 1;
+      const maxMinutes = Math.max(1, toMinutes(totalHours, '小时'));
+      if (!Number.isFinite(maxMinutes) || requestedMinutes > maxMinutes || parsed > MAX_SAFE_PROGRESS_VALUE) {
+        message.warning(`单次推进数量不能超过目标总量（${totalHours} 小时）`);
+        return;
+      }
+      void handleAdvance(task, parsed);
+      return;
+    }
+
+    if (!Number.isInteger(parsed)) {
+      message.warning('当前项目只能输入整数推进数量');
+      return;
+    }
+
+    const maxTotal = Math.max(1, Math.round(task.progressConfig?.total || 1));
+    const unitLabel = task.progressConfig?.unit || '次';
+    if (parsed > maxTotal || parsed > MAX_SAFE_PROGRESS_VALUE) {
+      message.warning(`单次推进数量不能超过目标总量（${maxTotal} ${unitLabel}）`);
+      return;
+    }
+
+    if (task.progressConfig?.unit === '天') {
+      const startDate = resolveProjectStartDate(task, dayStartHour);
+      const maxDays = maxDaysInclusive(startDate, today);
+      const currentBase = resolveTaskProgressMetrics(task, today, dayStartHour)?.currentBase ?? 0;
+      if (Number.isFinite(maxDays) && currentBase + parsed > maxDays) {
+        message.warning('超出截至今日可累计的天数上限');
+        return;
+      }
+    }
+
+    void handleAdvance(task, parsed);
   };
 
   const handleNoteSubmit = async (task: Task) => {
@@ -370,9 +446,7 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
     const previousManualStatus = task.projectMeta?.manualStatus ?? null;
     try {
       const step = getStep(task);
-      if (status === 'paused' || status === 'not_started') {
-        await setProjectTaskStatus({ taskId: task.id, date: today, status: 'in_progress' });
-      }
+      const shouldResumeManualStatus = status === 'paused' || status === 'not_started';
       const result = await applyTaskProgress({
         taskId: task.id,
         date: today,
@@ -380,6 +454,7 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
         value: step,
         source: progressSource,
         deltaNote: note || '快捷推进',
+        ...(shouldResumeManualStatus ? { clearManualStatus: true } : {}),
       });
       if (!result.changed) {
         if (task.progressConfig?.unit === '天') showPcToast(getDayBlockMessage(task) ?? '今日天数已记录');
@@ -696,7 +771,7 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
                                     className="pc-stepper__input"
                                     min={isHourProject(task) ? 0.5 : 1}
                                     step={isHourProject(task) ? '0.5' : '1'}
-                                    max={Math.max(1, task.progressConfig?.total || 1)}
+                                    max={Math.max(isHourProject(task) ? 0.5 : 1, task.progressConfig?.total || 1)}
                                     value={customAmountDraft}
                                     disabled={rowControlsDisabled}
                                     aria-label={`自定义推进数量 ${task.title}`}

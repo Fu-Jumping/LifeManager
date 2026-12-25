@@ -4,6 +4,7 @@ import type { DBData, FocusLog, Task } from '../types';
 import { getDailyProjectCollections } from '../services/projectCollections';
 import { isProjectTask } from '../services/projectRules';
 import { resolveTasksForDate } from '../services/recurringTasks';
+import { dedupeSleepRecordsByDate } from '../services/wellnessTrends';
 import { isActiveFocusLog, isActiveSyncEntity } from './syncFilters';
 import { resolveLogicalDate, toLogicalDayMinutes } from './logicalDate';
 import { isRegularTaskVisibleOnDate } from './taskDateVisibility';
@@ -147,13 +148,18 @@ export function buildDailySummaryExportData(
     ...data.tasks.filter(
       (task) =>
         task.dateMode !== 'recurring'
+        && (task.status as string) !== 'skipped'
         && isRegularTaskVisibleOnDate(task, targetDate),
     ),
-    ...resolveTasksForDate(data, targetDate, { startOfWeek }),
+    ...resolveTasksForDate(data, targetDate, { startOfWeek })
+      .filter((task) => (task.status as string) !== 'skipped'),
   ];
   const displayProjects = getDailyProjectCollections(data.tasks, targetDate, resolvedDayStartHour);
   const displayTasks = [...displayRegularTasks, ...displayProjects];
-  const tomorrowTasks = getTomorrowPlanTasks(data, targetDate);
+  const tomorrowTasks = getTomorrowPlanTasks(data, targetDate, { startOfWeek });
+  const dedupedSleepRecords = dedupeSleepRecordsByDate(
+    (data.sleepRecords || []).filter(isActiveSyncEntity),
+  );
 
   const activeTodayFocusLogs = data.focusLogs.filter((log) => log.date === targetDate && isActiveFocusLog(log));
   const totalFocusTime = activeTodayFocusLogs.reduce((acc, cur) => acc + cur.duration, 0);
@@ -178,7 +184,7 @@ export function buildDailySummaryExportData(
     journal: data.journals[targetDate]?.lifeLog || '',
     tomorrowTasks,
     username: data.settings?.general?.username || '用户',
-    sleep: data.sleepRecords?.find((record) => record.date === targetDate && isActiveSyncEntity(record)),
+    sleep: dedupedSleepRecords.find((record) => record.date === targetDate),
     dietRecords: data.dietRecords || [],
     waterRecord: data.waterRecords?.find((record) => record.date === targetDate && isActiveSyncEntity(record)),
     sectionVisibility,

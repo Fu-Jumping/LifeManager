@@ -1,10 +1,11 @@
 import React from 'react';
 import { App } from 'antd';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import dayjs from 'dayjs';
 import type { DietFavorite, DietRecord } from '../../../types';
+import { DB_UPDATED_EVENT } from '../../../services/db';
 import DietQuickEntryCard from './DietQuickEntryCard';
 import { HealthToastProvider } from '../../HealthRecord/components/HealthToast';
 
@@ -382,10 +383,8 @@ describe('DietQuickEntryCard（原型 composer 录入条）', () => {
     expect(saveDietFavoriteMock).not.toHaveBeenCalled();
   });
 
-  it('DIET-09: revokes browser objectURL on remove/replace/reset/unmount, skips empty src, and renders fallback on error', async () => {
-    const createUrlSpy = vi.fn()
-      .mockReturnValueOnce('blob:diet-1')
-      .mockReturnValueOnce('blob:diet-2');
+  it('DIET-09 & T11-04: never persists blob urls, compresses browser images to jpeg data url, uses saveManagedMediaFile in desktop mode, and guards context switches during picker', async () => {
+    const createUrlSpy = vi.fn().mockReturnValue('blob:temp-decode');
     const revokeUrlSpy = vi.fn();
     const origCreate = URL.createObjectURL;
     const origRevoke = URL.revokeObjectURL;
@@ -393,7 +392,7 @@ describe('DietQuickEntryCard（原型 composer 录入条）', () => {
     URL.revokeObjectURL = revokeUrlSpy;
 
     try {
-      // 授权返回空串时不传 src=""
+      // 1) 授权返回空串时不传 src=""，加载失败走 SVG fallback
       authorizedMediaUrlMock.mockReturnValue('');
       const editingWithImage: DietRecord = {
         id: 'diet-img',
@@ -412,52 +411,154 @@ describe('DietQuickEntryCard（原型 composer 录入条）', () => {
       const imgEl = await screen.findByAltText('餐食照片预览');
       expect(imgEl.getAttribute('src')).not.toBe('');
 
-      // 真实加载失败触发 fallback
       fireEvent.error(imgEl);
       await waitFor(() => {
         expect(imgEl.getAttribute('src')).toContain('data:image/svg+xml');
       });
       firstView.unmount();
 
-      // 浏览器文件回退：createObjectURL -> 移除照片 -> 释放
+      // 2) 浏览器文件回退：大图通过 canvas 压缩为 data:image/jpeg;base64,...，绝不把 blob: 写入数据库
       authorizedMediaUrlMock.mockImplementation((src?: string | null) => src || '');
       const originalCreateElement = document.createElement.bind(document);
       let fileInput: HTMLInputElement | null = null;
+      const drawImageMock = vi.fn();
+      const fillRectMock = vi.fn();
+      const clearRectMock = vi.fn();
+      const toDataUrlMock = vi.fn(() => 'data:image/jpeg;base64,compressedJpegPayload');
       const createElementSpy = vi.spyOn(document, 'createElement').mockImplementation((tagName: string) => {
         const el = originalCreateElement(tagName);
         if (tagName.toLowerCase() === 'input') {
           fileInput = el as HTMLInputElement;
           vi.spyOn(fileInput, 'click').mockImplementation(() => {});
+        } else if (tagName.toLowerCase() === 'canvas') {
+          const canvas = el as HTMLCanvasElement;
+          vi.spyOn(canvas, 'getContext').mockReturnValue({
+            clearRect: clearRectMock,
+            fillRect: fillRectMock,
+            drawImage: drawImageMock,
+            fillStyle: '#ffffff',
+          } as unknown as CanvasRenderingContext2D);
+          vi.spyOn(canvas, 'toDataURL').mockImplementation(toDataUrlMock);
         }
         return el;
       });
 
-      const view = renderCard();
-      fireEvent.change(screen.getByLabelText('这一餐吃了什么'), { target: { value: '照片测试' } });
-      fireEvent.click(screen.getByTestId('diet-photo-select'));
-
-      const file1 = new File([new Uint8Array(2 * 1024 * 1024 + 1)], 'a.png', { type: 'image/png' });
-      Object.defineProperty(fileInput!, 'files', { value: [file1], configurable: true });
-      fireEvent.change(fileInput!);
-      await screen.findByAltText('餐食照片预览');
-      expect(createUrlSpy).toHaveBeenCalledTimes(1);
-
-      // 移除照片 → revoke
-      fireEvent.click(screen.getByRole('button', { name: '移除照片' }));
-      await waitFor(() => {
-        expect(revokeUrlSpy).toHaveBeenCalledWith('blob:diet-1');
+      const origCreateImageBitmap = globalThis.createImageBitmap;
+      const bitmapCloseMock = vi.fn();
+      Object.defineProperty(globalThis, 'createImageBitmap', {
+        configurable: true,
+        value: vi.fn(async () => ({ width: 2560, height: 1920, close: bitmapCloseMock })),
       });
 
-      // 再次选图然后清空重置 → revoke
-      fireEvent.click(screen.getByTestId('diet-photo-select'));
-      const file2 = new File([new Uint8Array(2 * 1024 * 1024 + 1)], 'b.png', { type: 'image/png' });
-      Object.defineProperty(fileInput!, 'files', { value: [file2], configurable: true });
-      fireEvent.change(fileInput!);
-      await screen.findByAltText('餐食照片预览');
+      try {
+        const view = renderCard();
+        fireEvent.change(screen.getByLabelText('这一餐吃了什么'), { target: { value: '照片测试' } });
+        fireEvent.click(screen.getByTestId('diet-photo-select'));
 
-      view.unmount();
-      expect(revokeUrlSpy).toHaveBeenCalledWith('blob:diet-2');
-      createElementSpy.mockRestore();
+        const largeFile = new File([new Uint8Array(2 * 1024 * 1024 + 1)], 'meal.png', { type: 'image/png' });
+        Object.defineProperty(fileInput!, 'files', { value: [largeFile], configurable: true });
+        fireEvent.change(fileInput!);
+
+        const previewImg = await screen.findByAltText('餐食照片预览');
+        expect(previewImg.getAttribute('src')).toBe('data:image/jpeg;base64,compressedJpegPayload');
+        expect(previewImg.getAttribute('src')).not.toMatch(/^blob:/);
+        expect(bitmapCloseMock).toHaveBeenCalledTimes(1);
+
+        fireEvent.click(screen.getByTestId('diet-submit-btn'));
+        await waitFor(() => {
+          expect(saveDietRecordMock).toHaveBeenCalledWith(
+            expect.objectContaining({
+              name: '照片测试',
+              image: 'data:image/jpeg;base64,compressedJpegPayload',
+            }),
+            expect.any(String),
+          );
+        });
+
+        // 超过体积上限的超大文件在浏览器模式被干净拒绝，绝不回退 blob:
+        fireEvent.change(screen.getByLabelText('这一餐吃了什么'), { target: { value: '超大拒绝测试' } });
+        fireEvent.click(screen.getByTestId('diet-photo-select'));
+        const hugeFile = new File(['x'], 'huge.png', { type: 'image/png' });
+        Object.defineProperty(hugeFile, 'size', { value: 13 * 1024 * 1024 });
+        Object.defineProperty(fileInput!, 'files', { value: [hugeFile], configurable: true });
+        fireEvent.change(fileInput!);
+        await waitFor(() => {
+          expect(screen.queryByAltText('餐食照片预览')).not.toBeInTheDocument();
+        });
+        expect(createUrlSpy).not.toHaveBeenCalled();
+
+        view.unmount();
+      } finally {
+        if (origCreateImageBitmap === undefined) {
+          delete (globalThis as { createImageBitmap?: unknown }).createImageBitmap;
+        } else {
+          Object.defineProperty(globalThis, 'createImageBitmap', {
+            configurable: true,
+            value: origCreateImageBitmap,
+          });
+        }
+        createElementSpy.mockRestore();
+      }
+
+      // 3) 桌面端：调用 saveManagedMediaFile（若已挂载），且选图等待期间切换日期时不误填到新日期
+      const origElectronApi = window.electronAPI;
+      let resolveSelect: (val: { canceled: boolean; filePaths: string[]; baseDir: string | null }) => void = () => {};
+      const selectMediaMock = vi
+        .fn()
+        .mockImplementationOnce(() => Promise.resolve({ canceled: false, filePaths: ['C:\\Users\\sky\\meal.jpg'], baseDir: null }))
+        .mockImplementationOnce(() => new Promise((resolve) => { resolveSelect = resolve; }));
+      const saveManagedMediaFileMock = vi.fn(async () => ({
+        filePath: 'C:\\AppData\\LifeManager\\media\\diet\\managed-meal.jpg',
+        url: 'lifemanager-file://C/AppData/LifeManager/media/diet/managed-meal.jpg',
+      }));
+      Object.defineProperty(window, 'electronAPI', {
+        configurable: true,
+        value: {
+          ...(origElectronApi ?? {}),
+          selectMedia: selectMediaMock,
+          saveManagedMediaFile: saveManagedMediaFileMock,
+        },
+      });
+
+      try {
+        const desktopView = renderCard({ date: '2026-03-01' });
+        fireEvent.click(screen.getByTestId('diet-photo-select'));
+        await waitFor(() => {
+          expect(saveManagedMediaFileMock).toHaveBeenCalledWith(
+            expect.objectContaining({
+              sourcePath: 'C:\\Users\\sky\\meal.jpg',
+              category: 'diet',
+            }),
+          );
+        });
+        const managedPreview = await screen.findByAltText('餐食照片预览');
+        expect(managedPreview.getAttribute('src')).toBe(
+          'lifemanager-file://C/AppData/LifeManager/media/diet/managed-meal.jpg',
+        );
+
+        // 移除照片，然后再次打开系统选图器并在返回前切换 date
+        fireEvent.click(screen.getByRole('button', { name: '移除照片' }));
+        fireEvent.click(screen.getByTestId('diet-photo-select'));
+        desktopView.rerender(
+          <App>
+            <HealthToastProvider>
+              <DietQuickEntryCard date="2026-03-02" />
+            </HealthToastProvider>
+          </App>,
+        );
+        await act(async () => {
+          resolveSelect({ canceled: false, filePaths: ['C:\\Users\\sky\\late.jpg'], baseDir: null });
+          await Promise.resolve();
+        });
+        expect(screen.queryByAltText('餐食照片预览')).not.toBeInTheDocument();
+        expect(saveManagedMediaFileMock).toHaveBeenCalledTimes(1);
+        desktopView.unmount();
+      } finally {
+        Object.defineProperty(window, 'electronAPI', {
+          configurable: true,
+          value: origElectronApi,
+        });
+      }
     } finally {
       URL.createObjectURL = origCreate;
       URL.revokeObjectURL = origRevoke;
@@ -726,5 +827,85 @@ describe('DietQuickEntryCard（原型 composer 录入条）', () => {
     await waitFor(() => {
       expect(composer).toHaveClass('is-open');
     });
+  });
+
+  it('T11-01: sets skipNextFavoriteHydrateIdRef before saveDietFavorite so DB_UPDATED_EVENT during save never wipes cost, image, or time', async () => {
+    const initialFav: DietFavorite = {
+      id: 'fav-live-1',
+      name: '香煎鸡胸肉',
+      icons: ['FaLeaf'],
+      tags: ['homemade'],
+      feeling: 'light',
+      createdAt: '2026-03-01T00:00:00.000Z',
+      updatedAt: '2026-03-01T00:00:00.000Z',
+      deletedAt: null,
+      lastUsedAt: null,
+    };
+    getDBMock.mockResolvedValue({ dietFavorites: [initialFav] });
+    authorizedMediaUrlMock.mockImplementation((src?: string | null) => src || '');
+
+    // 模拟桌面端先选好一张图片
+    const origElectronApi = window.electronAPI;
+    Object.defineProperty(window, 'electronAPI', {
+      configurable: true,
+      value: {
+        ...(origElectronApi ?? {}),
+        selectMedia: vi.fn(async () => ({ canceled: false, filePaths: ['C:\\meal.jpg'], baseDir: null })),
+      },
+    });
+
+    try {
+      const view = renderCard();
+      fireEvent.click(screen.getByTestId('fav-manage-trigger'));
+      fireEvent.click(await screen.findByTitle('填入输入框'));
+
+      await screen.findByDisplayValue('香煎鸡胸肉');
+      fireEvent.change(screen.getByLabelText('花费'), { target: { value: '32' } });
+      fireEvent.click(screen.getByTestId('diet-type-chip-breakfast'));
+      fireEvent.click(screen.getByTestId('diet-photo-select'));
+      await screen.findByAltText('餐食照片预览');
+
+      // 改名后点「更新常吃」，并在 saveDietFavorite await 期间派发 DB_UPDATED_EVENT
+      fireEvent.change(screen.getByLabelText('这一餐吃了什么'), { target: { value: '香煎鸡胸肉Pro' } });
+
+      let resolveSave: (value: { record: DietFavorite; records: DietFavorite[]; created: boolean }) => void = () => {};
+      saveDietFavoriteMock.mockImplementationOnce(
+        () => new Promise((resolve) => {
+          resolveSave = resolve;
+        }),
+      );
+
+      fireEvent.click(screen.getByTestId('diet-save-fav'));
+      await waitFor(() => {
+        expect(saveDietFavoriteMock).toHaveBeenCalledTimes(1);
+      });
+
+      const updatedFav: DietFavorite = {
+        ...initialFav,
+        name: '香煎鸡胸肉Pro',
+        updatedAt: '2026-03-01T12:00:00.000Z',
+      };
+      act(() => {
+        window.dispatchEvent(new CustomEvent(DB_UPDATED_EVENT, {
+          detail: { key: 'dietFavorites', value: [updatedFav] },
+        }));
+      });
+
+      await act(async () => {
+        resolveSave({ record: updatedFav, records: [updatedFav], created: false });
+        await Promise.resolve();
+      });
+
+      // 花费、图片与早餐时间（08:00）全部保留，不被清空或重置
+      expect(screen.getByLabelText('花费')).toHaveValue('32.00');
+      expect(screen.getByAltText('餐食照片预览')).toBeInTheDocument();
+      expect((document.querySelector('.diet-time-picker input') as HTMLInputElement)?.value).toBe('08:00');
+      view.unmount();
+    } finally {
+      Object.defineProperty(window, 'electronAPI', {
+        configurable: true,
+        value: origElectronApi,
+      });
+    }
   });
 });

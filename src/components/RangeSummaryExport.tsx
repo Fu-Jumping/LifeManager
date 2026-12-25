@@ -20,14 +20,13 @@ import {
   CartesianGrid,
 } from 'recharts';
 
-import { getProjectDateSummary, getProjectStatus } from '../services/projectRules';
+import { getProjectDateSummary, getProjectStatus, shouldShowProjectInStats } from '../services/projectRules';
 import { resolveTaskProgressMetrics } from '../services/taskProgressMetrics';
 import { formatDuration } from '../utils/timeUtils';
+import { formatLogicalDate, isValidCalendarDate } from '../utils/logicalDate';
 import { useTheme, type ThemeMode } from '../context/ThemeContext';
 import type { Task } from '../types';
 import { QUALITY_OPTIONS } from './Sleep/constants';
-
-import appIconUrl from '../assets/logo.ico';
 
 export interface RangeSummaryExportProps {
   startDate: string;
@@ -67,6 +66,7 @@ export interface RangeSummaryExportProps {
   theme?: ThemeMode;
   username?: string;
   dayStartHour?: number;
+  logicalToday?: string;
 }
 
 // 图表调色属于数据可视化预设，保留固定色值以保证导出长图跨主题一致。
@@ -85,6 +85,7 @@ const RangeSummaryExport: React.FC<RangeSummaryExportProps> = ({
   theme = 'emerald',
   username = '用户',
   dayStartHour = 0,
+  logicalToday,
 }) => {
   const { isDarkMode } = useTheme();
   const isDark = isDarkMode || (typeof document !== 'undefined' && document.documentElement.getAttribute('data-color-mode') === 'dark');
@@ -155,6 +156,11 @@ const RangeSummaryExport: React.FC<RangeSummaryExportProps> = ({
     .sort((a, b) => b.value - a.value);
   const totalTagMinutes = sortedTagDistribution.reduce((sum, item) => sum + item.value, 0);
   const formattedDietCost = dietStats ? Math.round(dietStats.totalCost * 100) / 100 : 0;
+  const resolvedLogicalToday = logicalToday && isValidCalendarDate(logicalToday)
+    ? logicalToday
+    : formatLogicalDate(undefined, dayStartHour);
+  const progressAsOfDate = endDate > resolvedLogicalToday ? resolvedLogicalToday : endDate;
+  const visibleProgressTasks = (progressTasks ?? []).filter((task) => shouldShowProjectInStats(task));
 
   return (
     <div
@@ -477,25 +483,27 @@ const RangeSummaryExport: React.FC<RangeSummaryExportProps> = ({
         </div>
       )}
 
-      {progressTasks && progressTasks.length > 0 && (
+      {visibleProgressTasks.length > 0 && (
         <div style={{ marginBottom: '20px' }}>
           <div style={sectionHeaderStyle}>
             <FigmaIcon name="bar-chart" size={16} style={{ color: 'var(--lm-paper-accent)' }} />
             项目进度
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: '16px' }}>
-            {progressTasks.map((task) => {
-              const metrics = resolveTaskProgressMetrics(task, endDate, dayStartHour);
+            {visibleProgressTasks.map((task) => {
+              const metrics = resolveTaskProgressMetrics(task, progressAsOfDate, dayStartHour);
               if (!metrics) {
                 return null;
               }
               const percent = metrics.percent;
-              const isCompleted = getProjectStatus(task, endDate, dayStartHour) === 'completed' || percent >= 100;
-              const dateSummary = getProjectDateSummary(task, endDate, dayStartHour);
+              const projectStatus = getProjectStatus(task, progressAsOfDate, dayStartHour);
+              const isCompleted = projectStatus === 'completed' || percent >= 100;
+              const dateSummary = getProjectDateSummary(task, progressAsOfDate, dayStartHour);
 
               return (
                 <div
                   key={task.id}
+                  data-project-status={projectStatus}
                   style={{
                     padding: '16px',
                     backgroundColor: 'var(--lm-paper-bg)',
@@ -564,12 +572,21 @@ const RangeSummaryExport: React.FC<RangeSummaryExportProps> = ({
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <img
-            src={appIconUrl}
-            alt="LifeManager"
-            style={{ width: '24px', height: '24px', borderRadius: '6px', display: 'block' }}
-            crossOrigin="anonymous"
-          />
+          <svg
+            width="24"
+            height="24"
+            viewBox="0 0 24 24"
+            fill="none"
+            aria-hidden="true"
+            data-testid="range-summary-export-brand-icon"
+            style={{ width: '24px', height: '24px', borderRadius: '6px', display: 'block', flexShrink: 0 }}
+          >
+            <rect width="24" height="24" rx="6" fill="var(--lm-paper-accent)" />
+            <path
+              d="M12.2 6.2C8.9 6.6 6.8 9.2 7 12.6C7.1 14.5 8.1 16.2 9.7 17.2C10.9 14.7 12.6 12.5 15.1 11.1C13.3 13 12 15.1 11.2 17.7C14.4 17.9 17.2 15.6 17.4 12.1C17.6 9.1 15.5 6.4 12.2 6.2Z"
+              fill="#FFFFFF"
+            />
+          </svg>
           <Text style={{ fontSize: '12px', color: 'var(--lm-paper-text-secondary)', fontWeight: 500 }}>
             LifeManager
           </Text>

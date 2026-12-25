@@ -20,6 +20,14 @@ import {
   writeLastActiveFile,
 } from '../../Notes/utils/workspacePreferences';
 
+export interface JournalMirrorConflict {
+  kind: 'external-modified' | 'unrecognized-file';
+  date?: string;
+  filePath: string;
+  backupPath?: string;
+  detectedAt: string;
+}
+
 type NotesNavigationState = {
   stack: string[];
   index: number;
@@ -93,6 +101,8 @@ export const useJournalLibrary = () => {
   const [metaByDate, setMetaByDate] = useState<Record<string, JournalMetaEntry>>({});
   const [dayStartHour, setDayStartHour] = useState(0);
   const [serverTodayDate, setServerTodayDate] = useState<string | null>(null);
+  const [mirrorConflicts, setMirrorConflicts] = useState<JournalMirrorConflict[]>([]);
+  const [lastMirrorConflict, setLastMirrorConflict] = useState<JournalMirrorConflict | null>(null);
 
   const activeFileRef = useRef<string | null>(null);
   const draftContentRef = useRef('');
@@ -106,7 +116,7 @@ export const useJournalLibrary = () => {
   const pendingSaveRef = useRef<Map<string, PendingSave>>(new Map());
   const currentWritePromiseRef = useRef<Promise<boolean> | null>(null);
   const currentWriteRef = useRef<PendingSave | null>(null);
-  const lastWriteLeaseBlockedRef = useRef(false);
+  const notifiedConflictKeysRef = useRef<Set<string>>(new Set());
   const openFileRef = useRef<(path: string, pushHistory?: boolean) => Promise<boolean>>(async () => false);
   const dayStartHourRef = useRef(0);
   const dayStartHourLoadedRef = useRef(false);
@@ -215,6 +225,54 @@ export const useJournalLibrary = () => {
     }
   }, []);
 
+  const recordMirrorConflict = useCallback((conflict: JournalMirrorConflict | undefined) => {
+    if (!conflict || typeof conflict !== 'object' || !conflict.filePath) {
+      return;
+    }
+    setLastMirrorConflict(conflict);
+    const dedupeKey = `${conflict.kind}:${conflict.filePath}:${conflict.backupPath ?? conflict.detectedAt}`;
+    if (notifiedConflictKeysRef.current.has(dedupeKey)) {
+      return;
+    }
+    notifiedConflictKeysRef.current.add(dedupeKey);
+    const backupName = conflict.backupPath ? getBasename(conflict.backupPath) : null;
+    message.warning({
+      content: backupName
+        ? `检测到外部修改了日记文件，已备份为 ${backupName}，当前以应用内记录为准。`
+        : '检测到外部修改了日记文件，当前仍以应用内记录为准。',
+      key: 'journal-mirror-external-conflict',
+      duration: 5,
+    });
+  }, []);
+
+  const syncUnrecognizedConflicts = useCallback((conflicts: JournalMirrorConflict[] | undefined) => {
+    if (!Array.isArray(conflicts)) {
+      return;
+    }
+    setMirrorConflicts(conflicts);
+    if (conflicts.length === 0) {
+      return;
+    }
+    const batchKey = conflicts
+      .map((item) => `${item.filePath}:${item.detectedAt}`)
+      .sort()
+      .join('|');
+    if (notifiedConflictKeysRef.current.has(`unrecognized:${batchKey}`)) {
+      return;
+    }
+    notifiedConflictKeysRef.current.add(`unrecognized:${batchKey}`);
+    message.warning({
+      content: `检测到日记文件夹中有 ${conflicts.length} 个未受管 .md 文件，已保持原样未删除（应用仅以内置记录为准）。`,
+      key: 'journal-mirror-unrecognized-conflict',
+      duration: 5,
+    });
+  }, []);
+
+  const dismissMirrorConflict = useCallback(() => {
+    setLastMirrorConflict(null);
+    setMirrorConflicts([]);
+  }, []);
+
   const syncTreeState = useCallback(async () => {
     const seq = ++treeLoadSeqRef.current;
     const result = await api.readDir();
@@ -224,6 +282,11 @@ export const useJournalLibrary = () => {
     if (!result.success) {
       message.error(toAppUserFriendlyError(result.error, '加载日记库失败'));
       return null;
+    }
+
+    const conflicts = (result as { conflicts?: JournalMirrorConflict[] }).conflicts;
+    if (Array.isArray(conflicts)) {
+      syncUnrecognizedConflicts(conflicts);
     }
 
     if (typeof result.todayDate === 'string' && JOURNAL_DATE_RE.test(result.todayDate)) {
@@ -238,7 +301,7 @@ export const useJournalLibrary = () => {
     setFileTree(nextTree);
     setRootPath(result.rootPath || '');
     return nextTree;
-  }, [api]);
+  }, [api, syncUnrecognizedConflicts]);
 
   const refreshMeta = useCallback(async () => {
     if (!api.getMeta) {
@@ -337,6 +400,7 @@ export const useJournalLibrary = () => {
           break;
         }
         const [pathKey, nextSave] = nextEntry;
+        clearSaveTimer();
         pendingSaveRef.current.delete(pathKey);
         currentWriteRef.current = nextSave;
         setSaveState('saving');
@@ -348,15 +412,31 @@ export const useJournalLibrary = () => {
               const isLeaseBlocked =
                 result.code === 'EXTERNAL_WRITE_LEASE_ACTIVE'
                 || String(result.error || '').includes('EXTERNAL_WRITE_LEASE_ACTIVE');
-              lastWriteLeaseBlockedRef.current = isLeaseBlocked;
-              if (!isLeaseBlocked && !pendingSaveRef.current.has(pathKey)) {
+              // T10-02: 写锁拦截或写盘失败时均保留待存草稿，防止切换文件或解锁后丢失编辑内容。
+              if (!pendingSaveRef.current.has(pathKey)) {
                 pendingSaveRef.current.set(pathKey, nextSave);
               }
+              if (isLeaseBlocked) {
+                markRendererDirty('journal-library-editor', '日记库');
+              }
               setSaveState('error');
-              message.error(toAppUserFriendlyError(result.error, '保存日记失败'));
+              if (isLeaseBlocked) {
+                message.warning(
+                  toAppUserFriendlyError(
+                    result.error,
+                    '当前处于只读观战模式，未保存日记已保留，请等待外部整理完成后再试',
+                  ),
+                );
+              } else {
+                message.error(toAppUserFriendlyError(result.error, '保存日记失败'));
+              }
               return false;
             }
-            lastWriteLeaseBlockedRef.current = false;
+
+            const writeConflict = (result as { conflict?: JournalMirrorConflict }).conflict;
+            if (writeConflict) {
+              recordMirrorConflict(writeConflict);
+            }
 
             if (activeFileRef.current && isSamePath(activeFileRef.current, nextSave.path)) {
               syncPersistedContent(nextSave.content);
@@ -440,7 +520,7 @@ export const useJournalLibrary = () => {
 
       return true;
     },
-    [api, clearActiveSelection, clearSaveTimer, syncMetaByDate, syncPersistedContent, syncTreeState],
+    [api, clearActiveSelection, clearSaveTimer, recordMirrorConflict, syncMetaByDate, syncPersistedContent, syncTreeState],
   );
 
   const openFile = useCallback(
@@ -459,7 +539,8 @@ export const useJournalLibrary = () => {
 
       const requestId = openRequestIdRef.current + 1;
       openRequestIdRef.current = requestId;
-      openingTargetPathRef.current = path;
+      // T10-03: 冲洗旧日记期间不提前设置 openingTargetPathRef，避免等待落盘时用户输入被静默丢弃。
+      openingTargetPathRef.current = null;
 
       try {
         if (switchingFiles) {
@@ -467,11 +548,12 @@ export const useJournalLibrary = () => {
           if (requestId !== openRequestIdRef.current) {
             return false;
           }
-          if (!flushed && !lastWriteLeaseBlockedRef.current) {
+          if (!flushed) {
             return false;
           }
         }
 
+        openingTargetPathRef.current = path;
         const result = await api.readFile(path);
         if (requestId !== openRequestIdRef.current) {
           return false;
@@ -480,6 +562,11 @@ export const useJournalLibrary = () => {
         if (!result || !result.success || typeof result.content !== 'string') {
           message.error(toAppUserFriendlyError(result?.error, '读取日记失败'));
           return false;
+        }
+
+        const readConflict = (result as { conflict?: JournalMirrorConflict }).conflict;
+        if (readConflict) {
+          recordMirrorConflict(readConflict);
         }
 
         syncActiveFile(path);
@@ -513,17 +600,18 @@ export const useJournalLibrary = () => {
         message.error(toAppUserFriendlyError(error, '读取日记失败'));
         return false;
       } finally {
-        if (requestId === openRequestIdRef.current && openingTargetPathRef.current && isSamePath(openingTargetPathRef.current, path)) {
+        if (requestId === openRequestIdRef.current) {
           openingTargetPathRef.current = null;
         }
       }
     },
-    [api, flushPendingSave, syncActiveFile, syncDraftContent, syncPersistedContent, updateNavigation],
+    [api, flushPendingSave, recordMirrorConflict, syncActiveFile, syncDraftContent, syncPersistedContent, updateNavigation],
   );
 
   openFileRef.current = openFile;
 
   const loadTree = useCallback(async () => {
+    const openSeqAtStart = openRequestIdRef.current;
     setIsLoading(true);
 
     try {
@@ -542,6 +630,9 @@ export const useJournalLibrary = () => {
       }
 
       if (!currentPath) {
+        if (openSeqAtStart !== openRequestIdRef.current || openingTargetPathRef.current) {
+          return true;
+        }
         const remembered = readLastActiveFile('journals');
         const matched = findMatchingLeafPath(nextTree, remembered);
         if (matched) {
@@ -669,6 +760,11 @@ export const useJournalLibrary = () => {
           return false;
         }
 
+        const upsertConflict = (result as { conflict?: JournalMirrorConflict }).conflict;
+        if (upsertConflict) {
+          recordMirrorConflict(upsertConflict);
+        }
+
         invalidateRawDbSnapshot();
         if (result.journal?.date) {
           const entryDate = result.journal.date;
@@ -715,7 +811,7 @@ export const useJournalLibrary = () => {
       createTodayLockRef.current = task;
       return task;
     },
-    [api, resolveCurrentTodayDate, syncMetaByDate, syncTreeState],
+    [api, recordMirrorConflict, resolveCurrentTodayDate, syncMetaByDate, syncTreeState],
   );
 
   const canBack = nav.index > 0;
@@ -1131,6 +1227,18 @@ export const useJournalLibrary = () => {
     };
   }, [clearSaveTimer, flushPendingSave]);
 
+  const reveal = useCallback(
+    async (filePath: string) => {
+      const result = await api.reveal(filePath);
+      const revealConflict = (result as { conflict?: JournalMirrorConflict } | undefined)?.conflict;
+      if (revealConflict) {
+        recordMirrorConflict(revealConflict);
+      }
+      return result;
+    },
+    [api, recordMirrorConflict],
+  );
+
   const todayDate = serverTodayDate ?? formatLogicalDate(new Date(), dayStartHour);
 
   return {
@@ -1143,6 +1251,9 @@ export const useJournalLibrary = () => {
     isLoading,
     saveState,
     metaByDate,
+    mirrorConflicts,
+    lastMirrorConflict,
+    dismissMirrorConflict,
     updateJournalMeta,
     loadTree,
     openFile,
@@ -1157,6 +1268,6 @@ export const useJournalLibrary = () => {
     forward,
     openRoot: api.openRoot,
     openPath: api.openPath,
-    reveal: api.reveal,
+    reveal,
   };
 };

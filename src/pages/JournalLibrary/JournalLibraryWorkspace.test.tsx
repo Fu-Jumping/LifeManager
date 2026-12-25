@@ -1126,4 +1126,59 @@ describe('JournalLibraryWorkspace', () => {
       expect(readSettingsSpy.mock.calls.length).toBeGreaterThanOrEqual(2);
     });
   });
+
+  it('T10-04: shows subtle read-only mirror notice on open-root and renders dismissible conflict backup banner', async () => {
+    readDirMock.mockResolvedValue({
+      success: true,
+      rootPath: 'C:\\Journals',
+      conflicts: [
+        {
+          kind: 'unrecognized-file',
+          filePath: 'C:\\Journals\\2026\\2026-03\\2026-03-19.md',
+          detectedAt: '2026-03-18T12:00:00.000Z',
+        },
+      ],
+      data: treeData,
+    });
+    readFileMock.mockResolvedValue({
+      success: true,
+      content: 'DB 主库日记内容',
+      conflict: {
+        kind: 'external-modified',
+        date: '2026-03-18',
+        filePath: 'C:\\Journals\\2026\\2026-03\\2026-03-18.md',
+        backupPath: 'C:\\Journals\\.conflicts\\2026-03-18.conflict-999.md',
+        detectedAt: '2026-03-18T12:01:00.000Z',
+      },
+    });
+
+    const { container } = renderWorkspace();
+
+    const conflictBanner = await screen.findByTestId('journal-mirror-conflict-banner');
+    expect(conflictBanner).toHaveTextContent('未受管 .md 文件');
+    expect(container.querySelector('.notes-journal-notice')).toBeNull();
+    expect(screen.queryByRole('note')).not.toBeInTheDocument();
+
+    await clickOpenToday();
+
+    const backupBanner = await screen.findByTestId('journal-mirror-conflict-banner');
+    expect(backupBanner).toHaveTextContent('2026-03-18.conflict-999.md');
+    expect(screen.getByRole('textbox', { name: 'journal-editor' })).toHaveValue('DB 主库日记内容');
+
+    fireEvent.click(within(backupBanner).getByRole('button', { name: '查看冲突备份' }));
+    await waitFor(() => {
+      expect(openPathMock).toHaveBeenCalledWith('C:\\Journals\\.conflicts');
+    });
+
+    fireEvent.click(within(backupBanner).getByRole('button', { name: '知道了' }));
+    expect(screen.queryByTestId('journal-mirror-conflict-banner')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '更多排版与文档设置' }));
+    expect(await screen.findByText('文件与工作区（只读镜像）')).toBeInTheDocument();
+    fireEvent.click(await screen.findByText('打开日记主文件夹'));
+    await waitFor(() => {
+      expect(openRootMock).toHaveBeenCalled();
+    });
+    expect(await screen.findByText(/本地日记文件夹仅为只读镜像/)).toBeInTheDocument();
+  });
 });

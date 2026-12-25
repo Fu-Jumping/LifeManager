@@ -5,7 +5,7 @@ import type { HabitRepository } from '../repositories/habitRepository';
 import type { ProgressRepository } from '../repositories/progressRepository';
 import type { TaskRepository } from '../repositories/taskRepository';
 import type { DBData, FocusLog, Habit, HabitRecord, ProgressRecord, Task } from '../types';
-import { createFocusCommands } from './focus';
+import { createFocusCommands, replaceFocusSessionLogs } from './focus';
 
 const createBaseDeps = (snapshot: DBData) => {
   const appRepo = {
@@ -872,5 +872,66 @@ describe('focus commands', () => {
         completed: true,
       }),
     ]));
+  });
+
+  it('T08-03: handles moved-date multi-slice cross-midnight replacements without duplicate IDs or dropping slices', () => {
+    const existingLogs: FocusLog[] = [
+      {
+        id: 'focus-2',
+        sessionId: 'sess-move',
+        date: '2026-03-20',
+        startTime: '00:00',
+        endTime: '00:30',
+        duration: 30,
+        tag: '原次日段',
+      },
+      {
+        id: 'focus-1',
+        sessionId: 'sess-move',
+        date: '2026-03-19',
+        startTime: '23:30',
+        endTime: '00:00',
+        duration: 30,
+        tag: '原首日段',
+      },
+    ];
+
+    // Moved date produces 2 slices with a colliding ID on the second slice -> must deduplicate ID and keep sibling independent
+    const movedReplacements: FocusLog[] = [
+      {
+        id: 'focus-1',
+        sessionId: 'sess-move',
+        date: '2026-03-21',
+        startTime: '23:30',
+        endTime: '00:00',
+        duration: 30,
+        tag: '改期跨夜',
+      },
+      {
+        id: 'focus-2',
+        sessionId: 'sess-move',
+        date: '2026-03-22',
+        startTime: '00:00',
+        endTime: '00:30',
+        duration: 30,
+        tag: '改期跨夜',
+      },
+    ];
+
+    const result = replaceFocusSessionLogs(existingLogs, 'focus-1', movedReplacements, 'sess-move');
+    expect(result).toHaveLength(3);
+    const ids = result.map((item) => item.id);
+    expect(new Set(ids).size).toBe(3);
+    expect(result.find((item) => item.date === '2026-03-20')).toMatchObject({
+      id: 'focus-2',
+      tag: '原次日段',
+    });
+    expect(result.find((item) => item.date === '2026-03-21')).toMatchObject({
+      id: 'focus-1',
+      tag: '改期跨夜',
+    });
+    expect(result.find((item) => item.date === '2026-03-22')).toMatchObject({
+      tag: '改期跨夜',
+    });
   });
 });

@@ -8,6 +8,7 @@ import {
 import type { AIProviderPreset } from '../../../shared/ai/providerTypes';
 import type {
   AIAssistantDefaultToolState,
+  AIAssistantEntryContext,
   AIChatMessage,
   AIChatSession,
 } from '../../../types/ai';
@@ -360,5 +361,118 @@ describe('useAIChatSessionStore (Stage 3 Store 1)', () => {
     });
     hook.unmount();
     expect(cleanupIncognitoPendingRuns).toHaveBeenCalledTimes(2);
+  });
+
+  it('saves and restores drafts across entryContext changes and session switches without wiping (T14-02)', async () => {
+    const taskTopicKey = 'source:task-manager|activeView:|activeDate:2026-12-25';
+    const sessionA = makeSession({ id: 'sess-draft-a', title: '会话A', topicKey: taskTopicKey });
+    const sessionB = makeSession({ id: 'sess-draft-b', title: '会话B', topicKey: taskTopicKey });
+    vi.spyOn(aiChatRepository, 'readActiveSessions').mockResolvedValue([sessionA, sessionB]);
+    vi.spyOn(aiChatRepository, 'readMessages').mockResolvedValue([]);
+    vi.spyOn(aiChatRepository, 'readExecutions').mockResolvedValue([]);
+    vi.spyOn(aiChatRepository, 'readAllExecutions').mockResolvedValue([]);
+
+    let currentEntry: AIAssistantEntryContext | null = {
+      source: 'task-manager',
+      activeDate: '2026-12-25',
+      requestId: 'req-tasks',
+    };
+
+    const { result, rerender } = renderHook(
+      ({ entryContext }: { entryContext: AIAssistantEntryContext | null }) => useAIChatSessionStore({
+        settingsLoaded: true,
+        surfaceMode: 'workbench',
+        isSurfaceActive: true,
+        entryContext,
+        providerPreset: 'deepseek',
+        normalizedModel: 'deepseek-chat',
+        streamingEnabled: false,
+        defaultReplyLength: 'detailed',
+        dayStartHour: 0,
+        logicalToday: '2026-12-25',
+      }),
+      { initialProps: { entryContext: currentEntry } },
+    );
+
+    await waitFor(() => {
+      expect(result.current.activeSession?.id).toBe('sess-draft-a');
+    });
+
+    // 在上下文 A / 会话 A 写入草稿
+    act(() => {
+      result.current.setComposerText('任务页会话A草稿');
+    });
+
+    // 切换到会话 B 写新草稿，再切回会话 A 恢复原草稿
+    await act(async () => {
+      await result.current.handleSelectConversation(sessionB);
+    });
+    expect(result.current.composerText).toBe('');
+    act(() => {
+      result.current.setComposerText('任务页会话B草稿');
+    });
+    await act(async () => {
+      await result.current.handleSelectConversation(sessionA);
+    });
+    expect(result.current.composerText).toBe('任务页会话A草稿');
+
+    // 切换到另一入口上下文再切回原入口上下文，草稿应保留并自动恢复
+    currentEntry = { source: 'calendar', activeDate: '2026-12-25', requestId: 'req-notes' };
+    rerender({ entryContext: currentEntry });
+    await waitFor(() => {
+      expect(result.current.composerText).toBe('');
+    });
+
+    currentEntry = { source: 'task-manager', activeDate: '2026-12-25', requestId: 'req-tasks-back' };
+    rerender({ entryContext: currentEntry });
+    await waitFor(() => {
+      expect(result.current.composerText).toBe('任务页会话A草稿');
+    });
+  });
+
+  it('queues pending hydration when skipped due to isTurnBusy and hydrates cleanly after onTurnSettled (T14-02)', async () => {
+    const persisted = makeSession({ id: 'sess-deferred', title: '延迟水合会话' });
+    vi.spyOn(aiChatRepository, 'readActiveSessions').mockResolvedValue([persisted]);
+    vi.spyOn(aiChatRepository, 'readMessages').mockResolvedValue([]);
+    vi.spyOn(aiChatRepository, 'readExecutions').mockResolvedValue([]);
+    vi.spyOn(aiChatRepository, 'readAllExecutions').mockResolvedValue([]);
+
+    let busy = true;
+    const bridgeRef = {
+      current: {
+        isTurnBusy: () => busy,
+        setPendingRuns: vi.fn(),
+        resetTransientState: vi.fn(),
+        cleanupIncognitoPendingRuns: vi.fn(),
+      },
+    };
+
+    const { result } = renderHook(() => useAIChatSessionStore({
+      settingsLoaded: true,
+      surfaceMode: 'workbench',
+      isSurfaceActive: true,
+      entryContext: null,
+      providerPreset: 'deepseek',
+      normalizedModel: 'deepseek-chat',
+      streamingEnabled: false,
+      defaultReplyLength: 'detailed',
+      dayStartHour: 0,
+      logicalToday: '2026-12-25',
+      bridgeCallbacksRef: bridgeRef,
+    }));
+
+    // 初始 busy=true 时跳过持久化会话水合
+    await Promise.resolve();
+    expect(result.current.activeSession).toBeNull();
+
+    // 回合结束后调用 onTurnSettled 自动补水合
+    busy = false;
+    act(() => {
+      result.current.onTurnSettled();
+    });
+
+    await waitFor(() => {
+      expect(result.current.activeSession?.id).toBe('sess-deferred');
+    });
   });
 });

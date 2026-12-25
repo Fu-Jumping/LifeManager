@@ -269,6 +269,24 @@ export type FocusLogMutateResult =
   | { action: 'delete'; ok: true }
   | { action: 'restore'; ok: true };
 
+export interface FocusPersistErrorPayload {
+  message: string;
+  snapshot: FocusSessionSnapshot;
+  timestamp: string;
+}
+
+export interface SaveManagedMediaFileInput {
+  sourcePath: string;
+  category: 'diet';
+  maxDimension?: number;
+  quality?: number;
+}
+
+export interface SaveManagedMediaFileResult {
+  filePath: string;
+  url?: string;
+}
+
 /**
  * 主窗口暴露的完整 `window.electronAPI` 强类型契约（唯一真源）。
  */
@@ -356,6 +374,7 @@ export interface ElectronAPI {
     defaultPath?: string;
   }) => Promise<{ canceled: boolean; filePaths: string[]; baseDir: string | null }>;
   authorizeMediaPaths?: (filePaths: string[]) => Promise<string[]>;
+  saveManagedMediaFile?: (input: SaveManagedMediaFileInput) => Promise<SaveManagedMediaFileResult>;
   saveImage?: (
     data: string,
     fileName: string,
@@ -375,6 +394,7 @@ export interface ElectronAPI {
   focusSessionSubscribe?: (callback: (snapshot: FocusSessionSnapshot) => void) => (() => void);
   focusSessionOnCompleted?: (callback: (snapshot: FocusSessionSnapshot) => void) => (() => void);
   focusSessionOnPhaseChanged?: (callback: (snapshot: FocusSessionSnapshot) => void) => (() => void);
+  onFocusPersistError?: (callback: (payload: FocusPersistErrorPayload) => void) => (() => void);
   focusSessionStart?: (input: FocusSessionStartInput) => Promise<FocusSessionSnapshot>;
   focusSessionPause?: () => Promise<FocusSessionSnapshot>;
   focusSessionResume?: () => Promise<FocusSessionSnapshot>;
@@ -410,6 +430,7 @@ export interface ElectronAPI {
     callback: (payload: { factor: number; percent: number; silent?: boolean }) => void,
   ) => (() => void) | void;
   onOpenPage?: (callback: (page: 'daily-summary' | 'focus-timer') => void) => (() => void) | void;
+  consumePendingOpenPage?: () => Promise<string | null>;
 
   // 外部代理桥接
   externalAgentGetStatus?: () => Promise<ExternalBridgeStatusSnapshot>;

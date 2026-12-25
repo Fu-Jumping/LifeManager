@@ -129,6 +129,8 @@ describe('CountdownTimer', () => {
       expect(screen.queryByTestId('countdown-record-c-other')).toBeNull();
 
       fireEvent.click(screen.getByRole('button', { name: '删除朋友生日' }));
+      const confirmBirthdayDelete = await screen.findByRole('button', { name: /^删\s*除$/ });
+      fireEvent.click(confirmBirthdayDelete);
 
       await waitFor(() => {
         expect(within(filterGroup).getByRole('button', { name: /全部日子/ })).toHaveAttribute('aria-pressed', 'true');
@@ -379,8 +381,10 @@ describe('CountdownTimer', () => {
     expect(screen.queryByTestId('countdown-record-c-ai-deleted')).toBeNull();
     expect(screen.queryByTestId('countdown-record-c-live-2')).toBeNull();
 
-    // 3. 在 UI 中删除 c-live-1：以软删方式保存且保留既有墓碑
+    // 3. 在 UI 中删除 c-live-1：经 Popconfirm 确认后以软删方式保存且保留既有墓碑
     fireEvent.click(screen.getByRole('button', { name: '删除答辩节点' }));
+    const confirmLive1Delete = await screen.findByRole('button', { name: /^删\s*除$/ });
+    fireEvent.click(confirmLive1Delete);
 
     await waitFor(() => {
       expect(screen.queryByTestId('countdown-record-c-live-1')).toBeNull();

@@ -61,10 +61,22 @@ const TaskManagerFilterPanel: React.FC<TaskManagerFilterPanelProps> = ({
     (activeView === 'kanban' && kanbanGroupBy === 'scene');
 
   useEffect(() => {
-    if (showCompletedApplies && !showCompleted && regularStatusFilter === 'completed') {
-      onRegularStatusFilterChange(null);
+    if (showCompletedApplies && !showCompleted) {
+      if (regularStatusFilter === 'completed') {
+        onRegularStatusFilterChange(null);
+      }
+      if (projectStatusFilter === 'completed') {
+        onProjectStatusFilterChange(null);
+      }
     }
-  }, [onRegularStatusFilterChange, regularStatusFilter, showCompleted, showCompletedApplies]);
+  }, [
+    onProjectStatusFilterChange,
+    onRegularStatusFilterChange,
+    projectStatusFilter,
+    regularStatusFilter,
+    showCompleted,
+    showCompletedApplies,
+  ]);
 
   const handleClearAll = () => {
     onSceneFilterChange(null);
@@ -110,8 +122,13 @@ const TaskManagerFilterPanel: React.FC<TaskManagerFilterPanelProps> = ({
             onChange={(value) => {
               const nextShowCompleted = value === 'true';
               onShowCompletedChange(nextShowCompleted);
-              if (showCompletedApplies && !nextShowCompleted && regularStatusFilter === 'completed') {
-                onRegularStatusFilterChange(null);
+              if (showCompletedApplies && !nextShowCompleted) {
+                if (regularStatusFilter === 'completed') {
+                  onRegularStatusFilterChange(null);
+                }
+                if (projectStatusFilter === 'completed') {
+                  onProjectStatusFilterChange(null);
+                }
               }
             }}
             aria-label="完成任务显示"
@@ -220,12 +237,14 @@ const TaskManagerFilterPanel: React.FC<TaskManagerFilterPanelProps> = ({
             aria-label="项目状态"
             disabled={projectDisabled}
             placeholder="全部"
-            value={projectStatusFilter}
+            value={showCompletedApplies && !showCompleted && projectStatusFilter === 'completed' ? null : projectStatusFilter}
             onChange={(value) => onProjectStatusFilterChange(value ?? null)}
-            options={Object.entries(PROJECT_STATUS_META).map(([key, info]) => ({
-              value: key,
-              label: info.label,
-            }))}
+            options={Object.entries(PROJECT_STATUS_META)
+              .filter(([key]) => (showCompleted || !showCompletedApplies ? true : key !== 'completed'))
+              .map(([key, info]) => ({
+                value: key,
+                label: info.label,
+              }))}
           />
         </div>
       </div>

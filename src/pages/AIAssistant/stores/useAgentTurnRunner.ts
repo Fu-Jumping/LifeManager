@@ -2,6 +2,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useReducer,
   useRef,
 } from 'react';
@@ -486,6 +487,15 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
     };
   }, [invalidateCancelResumeRefresh]);
 
+  const prevChatBusyRef = useRef(state.chatBusy);
+  useEffect(() => {
+    const wasBusy = prevChatBusyRef.current;
+    prevChatBusyRef.current = state.chatBusy;
+    if (wasBusy && !state.chatBusy) {
+      latestRef.current.sessionStore.onTurnSettled?.();
+    }
+  }, [state.chatBusy]);
+
   const syncPersistWarningState = useCallback(() => {
     const rt = runtimeRef.current;
     if (rt.mounted) {
@@ -556,85 +566,136 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
     }
 
     const cur = latestRef.current;
-    const autoTitle = shouldDeriveConversationTitle(entry.session)
-      ? deriveConversationTitle(userMessage.text ?? '')
-      : undefined;
-    const persistFailures: string[] = [];
-    const describeError = (error: unknown): string =>
-      error instanceof Error && error.message.trim() ? error.message : '未知原因';
-
-    for (const execution of executions) {
-      try {
-        await aiChatRepository.saveExecution(execution);
-      } catch (error) {
-        persistFailures.push(`执行记录「${execution.resultSummary}」保存失败：${describeError(error)}`);
-      }
-    }
-    try {
-      await aiChatRepository.appendMessage(userMessage);
-      await aiChatRepository.appendMessage(cleanAssistantMessage);
-    } catch (error) {
-      persistFailures.push(`对话消息保存失败：${describeError(error)}`);
-    }
-    try {
-      const persistedRuntimeSettings: AIModelRuntimeSettings =
-        cleanAssistantMessage.status === 'failed'
-        && entry.runtimeSettings.modelSource !== 'session-override'
-          ? {
-              ...entry.runtimeSettings,
-              modelSource: 'global',
-              providerPreset: entry.providerPresetId,
-            }
-          : entry.runtimeSettings;
-      await cur.sessionStore.persistSessionPatch({
-        ...(autoTitle ? { title: autoTitle } : {}),
-        runtimeSettings: persistedRuntimeSettings,
-        toolState: entry.toolState,
-        activeDate: entry.activeDate,
-        ...(entry.clarifications && entry.clarifications.length > 0
-          ? { clarifications: entry.clarifications }
-          : {}),
-      }, { baseSession: entry.session, allowCrossSessionPersist: true });
-    } catch (error) {
-      persistFailures.push(`会话状态保存失败：${describeError(error)}`);
-    }
-
-    const rt = runtimeRef.current;
-    if (rt.mounted) {
-      cur.sessionStore.emitSurfaceSync();
-    } else {
-      notifyOtherAiSurfaces();
-    }
-
-    if (persistFailures.length > 0) {
-      if (rt.mounted) {
-        enqueuePersistRetry({
-          ...entry,
+    return cur.sessionStore.runSerializedSessionWrite(entry.targetSessionId, async () => {
+      const rt = runtimeRef.current;
+      if (cur.sessionStore.isSessionDeletingOrDeleted(entry.targetSessionId)) {
+        removePersistRetry(entry.targetSessionId, entry.id);
+        return {
           userMessage,
           assistantMessage: cleanAssistantMessage,
           executions,
+        };
+      }
+
+      let persistedSession: AIChatSession | undefined;
+      if (typeof aiChatRepository.readSessions === 'function') {
+        const allSessions = await aiChatRepository.readSessions().catch(() => [] as AIChatSession[]);
+        persistedSession = Array.isArray(allSessions)
+          ? allSessions.find((item) => item.id === entry.targetSessionId)
+          : undefined;
+      }
+
+      if (persistedSession?.archivedAt) {
+        removePersistRetry(entry.targetSessionId, entry.id);
+        return {
+          userMessage,
+          assistantMessage: cleanAssistantMessage,
+          executions,
+        };
+      }
+
+      const liveClearedAt =
+        cur.sessionStore.getSnapshot().state.activeSession?.id === entry.targetSessionId
+          ? cur.sessionStore.getSnapshot().state.activeSession?.contextClearedAt
+          : undefined;
+      const latestClearedAt = [persistedSession?.contextClearedAt, liveClearedAt]
+        .filter((item): item is string => typeof item === 'string' && item.length > 0)
+        .sort()
+        .pop();
+      const shouldMarkExcluded = Boolean(
+        latestClearedAt && latestClearedAt >= userMessage.createdAt,
+      );
+      const effectiveUserMessage: AIChatMessage = shouldMarkExcluded
+        ? { ...userMessage, contextExcluded: true }
+        : userMessage;
+      const effectiveAssistantMessage: AIChatMessage = shouldMarkExcluded
+        ? { ...cleanAssistantMessage, contextExcluded: true }
+        : cleanAssistantMessage;
+
+      const autoTitle = shouldDeriveConversationTitle(persistedSession ?? entry.session)
+        ? deriveConversationTitle(effectiveUserMessage.text ?? '')
+        : undefined;
+      const persistFailures: string[] = [];
+      const describeError = (error: unknown): string =>
+        error instanceof Error && error.message.trim() ? error.message : '未知原因';
+
+      for (const execution of executions) {
+        try {
+          await aiChatRepository.saveExecution(execution);
+        } catch (error) {
+          persistFailures.push(`执行记录「${execution.resultSummary}」保存失败：${describeError(error)}`);
+        }
+      }
+      try {
+        await aiChatRepository.appendMessage(effectiveUserMessage);
+        await aiChatRepository.appendMessage(effectiveAssistantMessage);
+      } catch (error) {
+        persistFailures.push(`对话消息保存失败：${describeError(error)}`);
+      }
+      try {
+        const persistedRuntimeSettings: AIModelRuntimeSettings =
+          effectiveAssistantMessage.status === 'failed'
+          && entry.runtimeSettings.modelSource !== 'session-override'
+            ? {
+                ...entry.runtimeSettings,
+                modelSource: 'global',
+                providerPreset: entry.providerPresetId,
+              }
+            : entry.runtimeSettings;
+        await cur.sessionStore.persistSessionPatch({
+          ...(autoTitle ? { title: autoTitle } : {}),
+          runtimeSettings: persistedRuntimeSettings,
+          toolState: entry.toolState,
+          activeDate: entry.activeDate,
+          ...(entry.clarifications && entry.clarifications.length > 0
+            ? { clarifications: entry.clarifications }
+            : {}),
+        }, {
+          baseSession: persistedSession ?? entry.session,
+          allowCrossSessionPersist: true,
+          alreadySerialized: true,
+          preferLiveSettings: true,
         });
+      } catch (error) {
+        persistFailures.push(`会话状态保存失败：${describeError(error)}`);
+      }
+
+      if (rt.mounted) {
+        cur.sessionStore.emitSurfaceSync();
+      } else {
+        notifyOtherAiSurfaces();
+      }
+
+      if (persistFailures.length > 0) {
+        if (rt.mounted) {
+          enqueuePersistRetry({
+            ...entry,
+            userMessage: effectiveUserMessage,
+            assistantMessage: effectiveAssistantMessage,
+            executions,
+          });
+        }
+        return {
+          userMessage: effectiveUserMessage,
+          assistantMessage: {
+            ...effectiveAssistantMessage,
+            blocks: appendPersistWarningBlock(cleanAssistantBlocks),
+          },
+          executions,
+          persistFailures,
+        };
+      }
+
+      removePersistRetry(entry.targetSessionId, entry.id);
+      if (rt.mounted) {
+        void cur.sessionStore.refreshSessionsAndExecutions();
       }
       return {
-        userMessage,
-        assistantMessage: {
-          ...cleanAssistantMessage,
-          blocks: appendPersistWarningBlock(cleanAssistantBlocks),
-        },
+        userMessage: effectiveUserMessage,
+        assistantMessage: effectiveAssistantMessage,
         executions,
-        persistFailures,
       };
-    }
-
-    removePersistRetry(entry.targetSessionId, entry.id);
-    if (rt.mounted) {
-      void cur.sessionStore.refreshSessionsAndExecutions();
-    }
-    return {
-      userMessage,
-      assistantMessage: cleanAssistantMessage,
-      executions,
-    };
+    });
   }, [enqueuePersistRetry, removePersistRetry]);
 
   const persistResumePatchEntry = useCallback(async (entry: ResumePersistRetryEntry) => {
@@ -659,84 +720,115 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
     }
 
     const cur = latestRef.current;
-    const persistFailures: string[] = [];
-    const describeError = (error: unknown): string =>
-      error instanceof Error && error.message.trim() ? error.message : '未知原因';
-
-    // 优先持久化可撤销执行记录（即使消息补丁暂时失败也不丢失撤销令牌）。
-    for (const execution of executions) {
-      try {
-        await aiChatRepository.saveExecution(execution);
-      } catch (error) {
-        persistFailures.push(`执行记录「${execution.resultSummary}」保存失败：${describeError(error)}`);
-      }
-    }
-
-    if (entry.writeMode === 'patch') {
-      try {
-        await aiChatRepository.patchMessage(cleanAssistantMessage.id, {
-          text: cleanAssistantMessage.text,
-          blocks: cleanAssistantMessage.blocks,
-          status: cleanAssistantMessage.status,
-          ...(cleanAssistantMessage.errorMessage
-            ? { errorMessage: cleanAssistantMessage.errorMessage }
-            : {}),
-        });
-      } catch (error) {
-        persistFailures.push(`审批回复更新失败：${describeError(error)}`);
-      }
-    } else {
-      try {
-        await aiChatRepository.appendMessage(cleanAssistantMessage);
-      } catch (error) {
-        persistFailures.push(`审批回复保存失败：${describeError(error)}`);
-      }
-    }
-
-    if (entry.clarifications && entry.clarifications.length > 0 && entry.session) {
-      try {
-        await cur.sessionStore.persistSessionPatch(
-          { clarifications: entry.clarifications },
-          { baseSession: entry.session, allowCrossSessionPersist: true },
-        );
-      } catch (error) {
-        persistFailures.push(`澄清状态保存失败：${describeError(error)}`);
-      }
-    }
-
-    const rt = runtimeRef.current;
-    if (rt.mounted) {
-      cur.sessionStore.emitSurfaceSync();
-    } else {
-      notifyOtherAiSurfaces();
-    }
-    if (persistFailures.length > 0) {
-      if (rt.mounted) {
-        enqueuePersistRetry({
-          ...entry,
+    return cur.sessionStore.runSerializedSessionWrite(entry.targetSessionId, async () => {
+      const rt = runtimeRef.current;
+      if (cur.sessionStore.isSessionDeletingOrDeleted(entry.targetSessionId)) {
+        removePersistRetry(entry.targetSessionId, entry.id);
+        return {
           assistantMessage: cleanAssistantMessage,
           executions,
-        });
+          persistFailures: [] as string[],
+        };
+      }
+
+      if (typeof aiChatRepository.readSessions === 'function') {
+        const allSessions = await aiChatRepository.readSessions().catch(() => [] as AIChatSession[]);
+        const persistedSession = Array.isArray(allSessions)
+          ? allSessions.find((item) => item.id === entry.targetSessionId)
+          : undefined;
+        if (persistedSession?.archivedAt) {
+          removePersistRetry(entry.targetSessionId, entry.id);
+          return {
+            assistantMessage: cleanAssistantMessage,
+            executions,
+            persistFailures: [] as string[],
+          };
+        }
+      }
+
+      const persistFailures: string[] = [];
+      const describeError = (error: unknown): string =>
+        error instanceof Error && error.message.trim() ? error.message : '未知原因';
+
+      // 优先持久化可撤销执行记录（即使消息补丁暂时失败也不丢失撤销令牌）。
+      for (const execution of executions) {
+        try {
+          await aiChatRepository.saveExecution(execution);
+        } catch (error) {
+          persistFailures.push(`执行记录「${execution.resultSummary}」保存失败：${describeError(error)}`);
+        }
+      }
+
+      if (entry.writeMode === 'patch') {
+        try {
+          await aiChatRepository.patchMessage(cleanAssistantMessage.id, {
+            text: cleanAssistantMessage.text,
+            blocks: cleanAssistantMessage.blocks,
+            status: cleanAssistantMessage.status,
+            ...(cleanAssistantMessage.errorMessage
+              ? { errorMessage: cleanAssistantMessage.errorMessage }
+              : {}),
+          });
+        } catch (error) {
+          persistFailures.push(`审批回复更新失败：${describeError(error)}`);
+        }
+      } else {
+        try {
+          await aiChatRepository.appendMessage(cleanAssistantMessage);
+        } catch (error) {
+          persistFailures.push(`审批回复保存失败：${describeError(error)}`);
+        }
+      }
+
+      if (entry.clarifications && entry.clarifications.length > 0 && entry.session) {
+        try {
+          await cur.sessionStore.persistSessionPatch(
+            { clarifications: entry.clarifications },
+            {
+              baseSession: entry.session,
+              allowCrossSessionPersist: true,
+              alreadySerialized: true,
+              preferLiveSettings: true,
+            },
+          );
+        } catch (error) {
+          persistFailures.push(`澄清状态保存失败：${describeError(error)}`);
+        }
+      }
+
+      if (rt.mounted) {
+        cur.sessionStore.emitSurfaceSync();
+      } else {
+        notifyOtherAiSurfaces();
+      }
+      if (persistFailures.length > 0) {
+        if (rt.mounted) {
+          enqueuePersistRetry({
+            ...entry,
+            assistantMessage: cleanAssistantMessage,
+            executions,
+          });
+        }
+        return {
+          assistantMessage: {
+            ...cleanAssistantMessage,
+            blocks: appendPersistWarningBlock(cleanAssistantBlocks),
+          },
+          executions,
+          persistFailures,
+        };
+      }
+
+      removePersistRetry(entry.targetSessionId, entry.id);
+      if (rt.mounted) {
+        void cur.sessionStore.refreshSessionsAndExecutions();
       }
       return {
-        assistantMessage: {
-          ...cleanAssistantMessage,
-          blocks: appendPersistWarningBlock(cleanAssistantBlocks),
-        },
+        assistantMessage: cleanAssistantMessage,
         executions,
         persistFailures,
       };
-    }
-
-    removePersistRetry(entry.targetSessionId, entry.id);
-    if (rt.mounted) {
-      void cur.sessionStore.refreshSessionsAndExecutions();
-    }
-    return {
-      assistantMessage: cleanAssistantMessage,
-      executions,
-      persistFailures,
-    };
+    });
   }, [enqueuePersistRetry, removePersistRetry]);
 
   const persistChatTurnResult = useCallback(async (
@@ -850,6 +942,7 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
       fromComposer?: boolean;
       preserveComposerDraft?: boolean;
       ignoreActiveQuickMode?: boolean;
+      onFollowUpOutcome?: (outcome: 'completed' | 'failed' | 'cancelled') => void;
     },
   ) => {
     const rt = runtimeRef.current;
@@ -858,8 +951,21 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
     const rawText = typeof overrideText === 'string' ? overrideText : snap.state.composerText;
     const text = rawText.trim();
     if (!text || rt.chatBusy || rt.activeExecution) {
+      if (text) {
+        sendOptions?.onFollowUpOutcome?.('failed');
+      }
       return;
     }
+
+    let followUpOutcome: 'completed' | 'failed' | 'cancelled' = 'completed';
+    let outcomeNotified = false;
+    const notifyFollowUpOutcome = (outcome: 'completed' | 'failed' | 'cancelled') => {
+      if (outcomeNotified) {
+        return;
+      }
+      outcomeNotified = true;
+      sendOptions?.onFollowUpOutcome?.(outcome);
+    };
 
     rt.chatBusy = true;
     cancelPendingCancelResumeRefresh();
@@ -953,6 +1059,8 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
     executionHandle.clearFlushTimer = pump.clearTimer;
     executionHandle.onCancel = () => {
       pump.clearTimer();
+      followUpOutcome = 'cancelled';
+      notifyFollowUpOutcome('cancelled');
       const stoppedAtIso = new Date().toISOString();
       const snapshot = pump.getSnapshot();
       const hasPartialText = snapshot.text.trim().length > 0;
@@ -1099,6 +1207,7 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
       }
 
       if (!cur.settings || !cur.secretStatus) {
+        followUpOutcome = 'failed';
         const failedTurn = createFailedChatTurn(
           activeChatId,
           text,
@@ -1180,8 +1289,10 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
         });
       } catch (error) {
         if (executionHandle.cancelled || rt.generation !== generation) {
+          followUpOutcome = 'cancelled';
           return;
         }
+        followUpOutcome = 'failed';
         if (isIncognitoTurn && !rt.mounted) {
           return;
         }
@@ -1294,6 +1405,7 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
       const undoBundle = buildUndoBundleForTurn();
 
       if (bridgeOut.cancelled) {
+        followUpOutcome = 'cancelled';
         const cancelledTurn = buildBackendCancelledTurn(
           bridgeOut.userMessage,
           bridgeOut.assistantMessage,
@@ -1379,12 +1491,18 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
         settleTurn(persisted);
         if (bridgeOut.result.status !== 'error') {
           cur.onMemoryChanged?.();
+        } else {
+          followUpOutcome = 'failed';
         }
+      } else if (bridgeOut.result.status === 'error') {
+        followUpOutcome = 'failed';
       }
     } catch (error) {
       if (executionHandle.cancelled || rt.generation !== generation || !rt.mounted) {
+        followUpOutcome = executionHandle.cancelled ? 'cancelled' : 'failed';
         return;
       }
+      followUpOutcome = 'failed';
       executionHandle.settled = true;
       cur.sessionStore.updateMessages((current) =>
         current.filter((m) => m.id !== optimisticId && m.id !== assistantMessageId));
@@ -1404,6 +1522,7 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
           dispatch({ type: 'SET_BUSY', busy: false });
         }
       }
+      notifyFollowUpOutcome(executionHandle.cancelled ? 'cancelled' : followUpOutcome);
     }
   }, [cancelPendingCancelResumeRefresh, persistChatTurnResult]);
 
@@ -2034,9 +2153,15 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
     const cur = latestRef.current;
     try {
       const snap = cur.sessionStore.getSnapshot();
+      const targetSessionId = snap.chatSession.id;
       const clearedAt = new Date().toISOString();
       if (!snap.state.incognito) {
-        await aiChatRepository.markContextCleared(snap.chatSession.id, clearedAt);
+        await cur.sessionStore.runSerializedSessionWrite(targetSessionId, async () => {
+          if (cur.sessionStore.isSessionDeletingOrDeleted(targetSessionId)) {
+            return;
+          }
+          await aiChatRepository.markContextCleared(targetSessionId, clearedAt);
+        });
         cur.sessionStore.emitSurfaceSync();
       }
       cur.sessionStore.markContextExcluded(clearedAt);
@@ -2051,15 +2176,18 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
     }
   }, []);
 
-  const handleAnswerClarification = useCallback(async (input: AIClarificationAnswerInput) => {
+  const handleAnswerClarification = useCallback(async (
+    input: AIClarificationAnswerInput,
+  ): Promise<boolean> => {
     const rt = runtimeRef.current;
     if (rt.clarificationSubmitting || rt.chatBusy) {
-      return;
+      return false;
     }
     rt.clarificationSubmitting = true;
     dispatch({ type: 'SET_CLARIFICATION_BUSY', busy: true });
     const cur = latestRef.current;
     const snap = cur.sessionStore.getSnapshot();
+    const originSessionId = snap.chatSession.id;
     const prevClarifications = snap.state.clarifications;
     try {
       const answeredAt = new Date().toISOString();
@@ -2078,10 +2206,10 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
         };
       });
       if (!matched) {
-        return;
+        return false;
       }
-      cur.sessionStore.applyClarifications(nextStates);
       await cur.sessionStore.persistSessionPatch({ clarifications: nextStates });
+      cur.sessionStore.applyClarifications(nextStates);
       if (!snap.state.incognito) {
         cur.sessionStore.emitSurfaceSync();
       }
@@ -2091,14 +2219,44 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
         || matchedState.question.options.find((opt) => opt.id === input.optionId)?.label?.trim()
         || '';
       if (replyText) {
-        void sendMessage(replyText);
+        void sendMessage(replyText, {
+          onFollowUpOutcome: (outcome) => {
+            if (outcome !== 'failed' && outcome !== 'cancelled') {
+              return;
+            }
+            const liveSnap = latestRef.current.sessionStore.getSnapshot();
+            if (
+              liveSnap.state.incognito
+              || liveSnap.chatSession.id !== originSessionId
+              || latestRef.current.sessionStore.isSessionDeletingOrDeleted(originSessionId)
+            ) {
+              return;
+            }
+            const restoredClarifications = liveSnap.state.clarifications.map((item) => (
+              item.id === matchedState.id && item.status === 'answered'
+                ? { ...matchedState, status: 'pending' as const }
+                : item
+            ));
+            latestRef.current.sessionStore.applyClarifications(restoredClarifications);
+            void latestRef.current.sessionStore.persistSessionPatch(
+              { clarifications: restoredClarifications },
+              { baseSession: liveSnap.state.activeSession ?? liveSnap.chatSession },
+            ).catch(() => undefined);
+            latestRef.current.onWriteFeedback({
+              type: 'error',
+              text: '澄清回答尚未成功送出，已恢复该提问，你可以重试或重新提交',
+            });
+          },
+        });
       }
+      return true;
     } catch (error) {
       cur.sessionStore.applyClarifications(prevClarifications);
       cur.onWriteFeedback({
         type: 'error',
         text: toUserFriendlyErrorMessage(error, '保存回答失败，请重试'),
       });
+      return false;
     } finally {
       rt.clarificationSubmitting = false;
       if (rt.mounted) {
@@ -2164,12 +2322,13 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
   }, [sendMessage]);
 
   const isBusy = useCallback(() => runtimeRef.current.chatBusy, []);
+  const chatPersistWarning = state.chatPersistWarning && !options.sessionStore.incognito;
 
-  return {
+  return useMemo(() => ({
     chatBusy: state.chatBusy,
     clarificationBusy: state.clarificationBusy,
     isBusy,
-    chatPersistWarning: state.chatPersistWarning && !options.sessionStore.incognito,
+    chatPersistWarning,
     retryingPersist: state.retryingPersist,
     sendMessage,
     handleSendComposerMessage,
@@ -2181,7 +2340,23 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
     retryChatPersist,
     clearPersistRetryForSession,
     invalidateCancelResumeRefresh,
-  };
+  }), [
+    cancelActiveRun,
+    chatPersistWarning,
+    clearPersistRetryForSession,
+    handleAnswerClarification,
+    handleApproveAgentRun,
+    handleClearContext,
+    handleRetryChatMessage,
+    handleSendComposerMessage,
+    invalidateCancelResumeRefresh,
+    isBusy,
+    retryChatPersist,
+    sendMessage,
+    state.chatBusy,
+    state.clarificationBusy,
+    state.retryingPersist,
+  ]);
 }
 
 export type AgentTurnRunner = ReturnType<typeof useAgentTurnRunner>;

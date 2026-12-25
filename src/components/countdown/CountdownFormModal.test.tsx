@@ -252,4 +252,58 @@ describe('CountdownFormModal', () => {
       }));
     });
   });
+
+  it('T07-07: toggles repeatYearly on create and edit', async () => {
+    const onSave = vi.fn().mockResolvedValue(undefined);
+    const { rerender } = render(
+      <AntdApp>
+        <CountdownFormModal open countdown={null} onClose={vi.fn()} onSave={onSave} />
+      </AntdApp>,
+    );
+
+    fireEvent.change(screen.getByPlaceholderText('例如：期末考试、纪念日'), { target: { value: '生日' } });
+    const repeatCheckbox = screen.getByRole('checkbox', { name: /每年重复/ });
+    expect(repeatCheckbox).not.toBeChecked();
+    fireEvent.click(repeatCheckbox);
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+
+    await waitFor(() => {
+      expect(onSave).toHaveBeenCalledWith(expect.objectContaining({
+        title: '生日',
+        repeatYearly: true,
+      }));
+    });
+
+    // 编辑已开启每年重复的记录时默认勾选，取消勾选后传 repeatYearly: false 清除
+    rerender(
+      <AntdApp>
+        <CountdownFormModal
+          open
+          countdown={{
+            id: 'cd-yearly',
+            title: '生日',
+            targetDate: '2026-09-10',
+            isAllDay: true,
+            repeatYearly: true,
+            category: 'Birthday',
+            createdAt: '2026-08-01',
+          }}
+          onClose={vi.fn()}
+          onSave={onSave}
+        />
+      </AntdApp>,
+    );
+
+    const editRepeatCheckbox = screen.getByRole('checkbox', { name: /每年重复/ });
+    expect(editRepeatCheckbox).toBeChecked();
+    fireEvent.click(editRepeatCheckbox);
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+
+    await waitFor(() => {
+      expect(onSave).toHaveBeenLastCalledWith(expect.objectContaining({
+        id: 'cd-yearly',
+        repeatYearly: false,
+      }));
+    });
+  });
 });

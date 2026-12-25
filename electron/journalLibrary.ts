@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import * as electron from 'electron';
 import dayjs from 'dayjs';
 import fs from 'node:fs/promises';
@@ -38,9 +39,37 @@ export type DailyJournal = {
   updatedAt?: string;
 };
 
+export const JOURNAL_MIRROR_META_FILE = '.lifemanager-mirror-meta.json';
+export const JOURNAL_CONFLICTS_DIR = '.conflicts';
+
+export interface JournalMirrorConflict {
+  kind: 'external-modified' | 'unrecognized-file';
+  date?: string;
+  filePath: string;
+  backupPath?: string;
+  detectedAt: string;
+}
+
+export interface JournalMirrorMetaEntry {
+  sha256: string;
+  updatedAt: string;
+}
+
+export interface JournalMirrorMetaFile {
+  version: 1;
+  files: Record<string, JournalMirrorMetaEntry>;
+}
+
+export interface ReconcileJournalMirrorResult {
+  removedFiles: number;
+  writtenFiles: number;
+  conflicts?: JournalMirrorConflict[];
+}
+
 type JournalMap = Record<string, DailyJournal>;
 type JournalMirrorOptions = {
   showInLibrary?: boolean;
+  previousLifeLog?: string;
 };
 
 type JournalLibraryErrorCode =
@@ -277,48 +306,110 @@ const mirrorQueue = (() => {
   };
 })();
 
-const syncJournalMirrorUnlocked = async (
-  rootPath: string,
-  date: string,
-  lifeLog: string,
-  options: JournalMirrorOptions = {},
-): Promise<string> => {
-  const safeLifeLog = typeof lifeLog === 'string' ? lifeLog : '';
-  const filePath = getJournalMirrorPath(rootPath, date);
-  const trimmedContent = safeLifeLog.trim();
-  const keepVisibleWhenEmpty = options.showInLibrary === true;
+interface MirrorMetaContext {
+  meta: JournalMirrorMetaFile;
+  existed: boolean;
+  dirty: boolean;
+}
 
-  if (!trimmedContent && !keepVisibleWhenEmpty) {
-    try {
-      await fs.unlink(filePath);
-    } catch {
-      return filePath;
+const computeMirrorSha256 = (content: string): string =>
+  crypto.createHash('sha256').update(content, 'utf8').digest('hex');
+
+const toPosixRelativePath = (rootPath: string, targetPath: string): string =>
+  path.relative(path.resolve(rootPath), path.resolve(targetPath)).replace(/\\/g, '/');
+
+const getMirrorMetaPath = (rootPath: string): string =>
+  path.join(rootPath, JOURNAL_MIRROR_META_FILE);
+
+const readMirrorMeta = async (rootPath: string): Promise<{ meta: JournalMirrorMetaFile; existed: boolean }> => {
+  const metaPath = getMirrorMetaPath(rootPath);
+  try {
+    const raw = await fs.readFile(metaPath, 'utf-8');
+    if (typeof raw !== 'string') {
+      return { meta: { version: 1, files: {} }, existed: false };
     }
-
-    await pruneEmptyParents(rootPath, date);
-    return filePath;
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { meta: { version: 1, files: {} }, existed: false };
+    }
+    const candidate = parsed as { version?: unknown; files?: unknown };
+    if (candidate.version !== 1 || !candidate.files || typeof candidate.files !== 'object' || Array.isArray(candidate.files)) {
+      return { meta: { version: 1, files: {} }, existed: false };
+    }
+    const files: Record<string, JournalMirrorMetaEntry> = {};
+    for (const [key, value] of Object.entries(candidate.files as Record<string, unknown>)) {
+      if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
+      const entry = value as { sha256?: unknown; updatedAt?: unknown };
+      if (typeof entry.sha256 === 'string' && entry.sha256.length > 0) {
+        files[key] = {
+          sha256: entry.sha256,
+          updatedAt: typeof entry.updatedAt === 'string' ? entry.updatedAt : '',
+        };
+      }
+    }
+    return { meta: { version: 1, files }, existed: true };
+  } catch {
+    return { meta: { version: 1, files: {} }, existed: false };
   }
-
-  await atomicWriteFileSafe(filePath, trimmedContent ? safeLifeLog : '');
-  return filePath;
 };
 
-export const syncJournalMirror = (
+const writeMirrorMetaIfDirty = async (
   rootPath: string,
-  date: string,
-  lifeLog: string,
-  options: JournalMirrorOptions = {},
-): Promise<string> => mirrorQueue(() => syncJournalMirrorUnlocked(rootPath, date, lifeLog, options));
+  meta: JournalMirrorMetaFile,
+  dirty: boolean,
+  existed: boolean,
+): Promise<void> => {
+  if (!dirty) return;
+  if (Object.keys(meta.files).length === 0 && !existed) {
+    return;
+  }
+  await atomicWriteFileSafe(getMirrorMetaPath(rootPath), JSON.stringify(meta, null, 2));
+};
 
-export const drainJournalMirrorQueue = (): Promise<void> =>
-  mirrorQueue(async () => undefined);
+const readDiskTextIfExists = async (filePath: string): Promise<string | null> => {
+  try {
+    const raw: unknown = await fs.readFile(filePath, 'utf-8');
+    if (typeof raw === 'string') {
+      return raw;
+    }
+    if (Buffer.isBuffer(raw)) {
+      return raw.toString('utf-8');
+    }
+    return null;
+  } catch {
+    return null;
+  }
+};
 
-export const reconcileJournalLibraryMirror = (
-  root: string,
-  journals: Record<string, DailyJournal>,
-): Promise<{ removedFiles: number; writtenFiles: number }> => mirrorQueue(async () => {
-  await fs.mkdir(root, { recursive: true });
+const createConflictBackup = async (
+  rootPath: string,
+  sourceFilePath: string,
+  content: string,
+): Promise<string> => {
+  const conflictsDir = path.join(rootPath, JOURNAL_CONFLICTS_DIR);
+  const rawExt = path.extname(sourceFilePath);
+  const stem = path.basename(sourceFilePath, rawExt) || 'journal';
+  const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
 
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    const suffix = attempt === 0 ? '' : `-${attempt}`;
+    const candidate = path.join(conflictsDir, `${stem}.conflict-${timestamp}${suffix}.md`);
+    const existing = await readDiskTextIfExists(candidate);
+    if (existing === null) {
+      await atomicWriteFileSafe(candidate, content);
+      return candidate;
+    }
+  }
+
+  const fallback = path.join(
+    conflictsDir,
+    `${stem}.conflict-${timestamp}-${crypto.randomBytes(3).toString('hex')}.md`,
+  );
+  await atomicWriteFileSafe(fallback, content);
+  return fallback;
+};
+
+const buildExpectedJournalMap = (journals: Record<string, DailyJournal>): Map<string, DailyJournal> => {
   const expectedEntries = new Map<string, DailyJournal>();
   for (const [key, entry] of Object.entries(journals || {})) {
     if (!entry || typeof entry !== 'object') continue;
@@ -332,9 +423,207 @@ export const reconcileJournalLibraryMirror = (
       lifeLog: typeof entry.lifeLog === 'string' ? entry.lifeLog : '',
     });
   }
+  return expectedEntries;
+};
+
+const scanUnrecognizedMarkdownFiles = async (
+  rootPath: string,
+  expectedEntries: Map<string, DailyJournal>,
+): Promise<JournalMirrorConflict[]> => {
+  const conflicts: JournalMirrorConflict[] = [];
+  const detectedAt = new Date().toISOString();
+
+  const walk = async (dirPath: string, depth: number): Promise<void> => {
+    if (depth > 8) return;
+    let dirEntries;
+    try {
+      dirEntries = await fs.readdir(dirPath, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    if (!Array.isArray(dirEntries)) return;
+
+    const sorted = [...dirEntries].sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of sorted) {
+      if (!entry.name || entry.name.startsWith('.')) continue;
+      if (typeof entry.isSymbolicLink === 'function' && entry.isSymbolicLink()) continue;
+
+      const fullPath = path.join(dirPath, entry.name);
+      if (entry.isDirectory()) {
+        await walk(fullPath, depth + 1);
+        continue;
+      }
+      if (!entry.isFile() || !entry.name.toLowerCase().endsWith('.md')) continue;
+
+      const relPosix = toPosixRelativePath(rootPath, fullPath);
+      const mirrorMatch = /^(\d{4})\/(\d{4}-\d{2})\/(\d{4}-\d{2}-\d{2})\.md$/i.exec(relPosix);
+      if (
+        mirrorMatch
+        && mirrorMatch[1] === mirrorMatch[3].slice(0, 4)
+        && mirrorMatch[2] === mirrorMatch[3].slice(0, 7)
+        && expectedEntries.has(mirrorMatch[3])
+      ) {
+        continue;
+      }
+
+      const nameDateMatch = /^(\d{4}-\d{2}-\d{2})\.md$/i.exec(entry.name);
+      const parsedDate = nameDateMatch && isValidCalendarDate(nameDateMatch[1]) ? nameDateMatch[1] : undefined;
+      conflicts.push({
+        kind: 'unrecognized-file',
+        ...(parsedDate ? { date: parsedDate } : {}),
+        filePath: fullPath,
+        detectedAt,
+      });
+    }
+  };
+
+  await walk(rootPath, 0);
+  return conflicts;
+};
+
+const syncJournalMirrorUnlocked = async (
+  rootPath: string,
+  date: string,
+  lifeLog: string,
+  options: JournalMirrorOptions = {},
+  sharedMetaContext?: MirrorMetaContext,
+): Promise<{ filePath: string; conflict?: JournalMirrorConflict }> => {
+  const safeLifeLog = typeof lifeLog === 'string' ? lifeLog : '';
+  const filePath = getJournalMirrorPath(rootPath, date);
+  const relPosix = toPosixRelativePath(rootPath, filePath);
+  const trimmedContent = safeLifeLog.trim();
+  const keepVisibleWhenEmpty = options.showInLibrary === true;
+  const metaCtx = sharedMetaContext ?? await (async () => {
+    const loaded = await readMirrorMeta(rootPath);
+    return { meta: loaded.meta, existed: loaded.existed, dirty: false };
+  })();
+
+  const diskContent = await readDiskTextIfExists(filePath);
+  let conflict: JournalMirrorConflict | undefined;
+
+  if (!trimmedContent && !keepVisibleWhenEmpty) {
+    if (diskContent !== null) {
+      const diskHash = computeMirrorSha256(diskContent);
+      const recordedHash = metaCtx.meta.files[relPosix]?.sha256;
+      const prevHash =
+        typeof options.previousLifeLog === 'string' && options.previousLifeLog.trim().length > 0
+          ? computeMirrorSha256(options.previousLifeLog)
+          : null;
+      const matchesMeta = recordedHash !== undefined && recordedHash === diskHash;
+      const matchesPrevious = prevHash !== null && prevHash === diskHash;
+      if (!matchesMeta && !matchesPrevious && diskContent.length > 0) {
+        const backupPath = await createConflictBackup(rootPath, filePath, diskContent);
+        conflict = {
+          kind: 'external-modified',
+          date,
+          filePath,
+          backupPath,
+          detectedAt: new Date().toISOString(),
+        };
+      }
+    }
+
+    let deleted = false;
+    try {
+      await fs.unlink(filePath);
+      deleted = true;
+    } catch {
+      deleted = false;
+    }
+
+    if (Object.prototype.hasOwnProperty.call(metaCtx.meta.files, relPosix)) {
+      delete metaCtx.meta.files[relPosix];
+      metaCtx.dirty = true;
+    }
+    if (!sharedMetaContext) {
+      await writeMirrorMetaIfDirty(rootPath, metaCtx.meta, metaCtx.dirty, metaCtx.existed);
+    }
+    if (deleted) {
+      await pruneEmptyParents(rootPath, date);
+    }
+    return { filePath, ...(conflict ? { conflict } : {}) };
+  }
+
+  const targetContent = trimmedContent ? safeLifeLog : '';
+  const expectedHash = computeMirrorSha256(targetContent);
+  const recordedEntry = metaCtx.meta.files[relPosix];
+
+  if (diskContent !== null) {
+    const diskHash = computeMirrorSha256(diskContent);
+    if (diskHash === expectedHash) {
+      if (!recordedEntry || recordedEntry.sha256 !== expectedHash) {
+        metaCtx.meta.files[relPosix] = {
+          sha256: expectedHash,
+          updatedAt: new Date().toISOString(),
+        };
+        metaCtx.dirty = true;
+        if (!sharedMetaContext) {
+          await writeMirrorMetaIfDirty(rootPath, metaCtx.meta, metaCtx.dirty, metaCtx.existed);
+        }
+      }
+      return { filePath };
+    }
+
+    const prevHash =
+      typeof options.previousLifeLog === 'string'
+        ? computeMirrorSha256(options.previousLifeLog)
+        : null;
+    const matchesMeta = recordedEntry !== undefined && recordedEntry.sha256 === diskHash;
+    const matchesPrevious = prevHash !== null && prevHash === diskHash;
+    if (!matchesMeta && !matchesPrevious) {
+      const backupPath = await createConflictBackup(rootPath, filePath, diskContent);
+      conflict = {
+        kind: 'external-modified',
+        date,
+        filePath,
+        backupPath,
+        detectedAt: new Date().toISOString(),
+      };
+    }
+  }
+
+  await atomicWriteFileSafe(filePath, targetContent);
+  metaCtx.meta.files[relPosix] = {
+    sha256: expectedHash,
+    updatedAt: new Date().toISOString(),
+  };
+  metaCtx.dirty = true;
+  if (!sharedMetaContext) {
+    await writeMirrorMetaIfDirty(rootPath, metaCtx.meta, metaCtx.dirty, metaCtx.existed);
+  }
+  return { filePath, ...(conflict ? { conflict } : {}) };
+};
+
+export const syncJournalMirror = (
+  rootPath: string,
+  date: string,
+  lifeLog: string,
+  options: JournalMirrorOptions = {},
+): Promise<string> => mirrorQueue(async () => {
+  const result = await syncJournalMirrorUnlocked(rootPath, date, lifeLog, options);
+  return result.filePath;
+});
+
+export const drainJournalMirrorQueue = (): Promise<void> =>
+  mirrorQueue(async () => undefined);
+
+export const reconcileJournalLibraryMirror = (
+  root: string,
+  journals: Record<string, DailyJournal>,
+): Promise<ReconcileJournalMirrorResult> => mirrorQueue(async () => {
+  await fs.mkdir(root, { recursive: true });
+
+  const expectedEntries = buildExpectedJournalMap(journals || {});
+  const loadedMeta = await readMirrorMeta(root);
+  const metaCtx: MirrorMetaContext = {
+    meta: loadedMeta.meta,
+    existed: loadedMeta.existed,
+    dirty: false,
+  };
 
   let removedFiles = 0;
   let writtenFiles = 0;
+  const conflicts: JournalMirrorConflict[] = [];
 
   const yearEntries = await fs.readdir(root, { withFileTypes: true });
   for (const yearEntry of yearEntries) {
@@ -364,9 +653,31 @@ export const reconcileJournalLibraryMirror = (
         const fileDate = match[1];
         const isMisplaced = yearEntry.name !== fileDate.slice(0, 4) || monthEntry.name !== fileDate.slice(0, 7);
         if (!expectedEntries.has(fileDate) || isMisplaced) {
+          const fullFilePath = path.join(monthDir, dayEntry.name);
+          const relPosix = toPosixRelativePath(root, fullFilePath);
+          const diskContent = await readDiskTextIfExists(fullFilePath);
+          const recordedEntry = metaCtx.meta.files[relPosix];
+          if (diskContent !== null) {
+            const diskHash = computeMirrorSha256(diskContent);
+            const matchesRecorded = recordedEntry !== undefined && recordedEntry.sha256 === diskHash;
+            if (!matchesRecorded) {
+              const backupPath = await createConflictBackup(root, fullFilePath, diskContent);
+              conflicts.push({
+                kind: recordedEntry ? 'external-modified' : 'unrecognized-file',
+                ...(!isMisplaced && isValidCalendarDate(fileDate) ? { date: fileDate } : {}),
+                filePath: fullFilePath,
+                backupPath,
+                detectedAt: new Date().toISOString(),
+              });
+            }
+          }
           try {
-            await fs.unlink(path.join(monthDir, dayEntry.name));
+            await fs.unlink(fullFilePath);
             removedFiles += 1;
+            if (Object.prototype.hasOwnProperty.call(metaCtx.meta.files, relPosix)) {
+              delete metaCtx.meta.files[relPosix];
+              metaCtx.dirty = true;
+            }
           } catch {
             // ignore missing file race
           }
@@ -387,14 +698,46 @@ export const reconcileJournalLibraryMirror = (
     }
   }
 
+  // Prune any leftover metadata keys whose mirror files are no longer expected
+  for (const existingRel of Object.keys(metaCtx.meta.files)) {
+    const mirrorMatch = /^(\d{4})\/(\d{4}-\d{2})\/(\d{4}-\d{2}-\d{2})\.md$/i.exec(existingRel);
+    const matchesExpected =
+      mirrorMatch
+      && mirrorMatch[1] === mirrorMatch[3].slice(0, 4)
+      && mirrorMatch[2] === mirrorMatch[3].slice(0, 7)
+      && expectedEntries.has(mirrorMatch[3]);
+    if (!matchesExpected) {
+      delete metaCtx.meta.files[existingRel];
+      metaCtx.dirty = true;
+    }
+  }
+
+  const unrecognizedFiles = await scanUnrecognizedMarkdownFiles(root, expectedEntries);
+  if (unrecognizedFiles.length > 0) {
+    conflicts.push(...unrecognizedFiles);
+  }
+
   const sortedDates = [...expectedEntries.keys()].sort((left, right) => left.localeCompare(right));
   for (const date of sortedDates) {
     const entry = expectedEntries.get(date)!;
-    await syncJournalMirrorUnlocked(root, date, entry.lifeLog, { showInLibrary: entry.showInLibrary });
+    const outcome = await syncJournalMirrorUnlocked(
+      root,
+      date,
+      entry.lifeLog,
+      { showInLibrary: entry.showInLibrary },
+      metaCtx,
+    );
+    if (outcome.conflict) {
+      conflicts.push(outcome.conflict);
+    }
     writtenFiles += 1;
   }
 
-  return { removedFiles, writtenFiles };
+  await writeMirrorMetaIfDirty(root, metaCtx.meta, metaCtx.dirty, metaCtx.existed);
+
+  return conflicts.length > 0
+    ? { removedFiles, writtenFiles, conflicts }
+    : { removedFiles, writtenFiles };
 });
 
 const getJournalEntries = (journals: JournalMap) => {
@@ -550,19 +893,20 @@ const getJournalEntryByDate = (date: string): DailyJournal | undefined => {
   return db.data.journals?.[date];
 };
 
-const syncLatestJournalMirror = (
+const syncLatestJournalMirrorDetailed = (
   rootPath: string,
   date: string,
-  options?: { skipIfBackupInFlight?: boolean },
-): Promise<string> => mirrorQueue(async () => {
+  options?: { skipIfBackupInFlight?: boolean; previousLifeLog?: string },
+): Promise<{ filePath: string; conflict?: JournalMirrorConflict }> => mirrorQueue(async () => {
   if (options?.skipIfBackupInFlight && isBackupOperationInFlightSafe()) {
-    return getJournalMirrorPath(rootPath, date);
+    return { filePath: getJournalMirrorPath(rootPath, date) };
   }
   await fs.mkdir(rootPath, { recursive: true });
   const latest = getJournalEntryByDate(date);
   const safeLifeLog = typeof latest?.lifeLog === 'string' ? latest.lifeLog : '';
   return syncJournalMirrorUnlocked(rootPath, date, safeLifeLog, {
     showInLibrary: latest?.showInLibrary,
+    previousLifeLog: options?.previousLifeLog,
   });
 });
 
@@ -570,15 +914,24 @@ const ensureMirrorForEntry = async (rootPath: string, date: string, entry: Daily
   if (!isJournalVisibleInLibrary(entry)) {
     throw createJournalLibraryError('ENTRY_NOT_FOUND', 'Journal entry not found');
   }
-  await syncLatestJournalMirror(rootPath, date);
+  return syncLatestJournalMirrorDetailed(rootPath, date);
 };
 
 export const setupJournalLibraryHandlers = () => {
   registerHandle('journal-library:read-dir', async () => {
     try {
       const root = getJournalRoot();
-      const tree = buildJournalTree(getMainDB().data.journals || {}, root);
-      return { success: true, rootPath: root, data: tree, todayDate: resolveLogicalTodayDate() };
+      const journals = getMainDB().data.journals || {};
+      const tree = buildJournalTree(journals, root);
+      const expectedEntries = buildExpectedJournalMap(journals);
+      const unrecognized = await scanUnrecognizedMarkdownFiles(root, expectedEntries);
+      return {
+        success: true,
+        rootPath: root,
+        data: tree,
+        todayDate: resolveLogicalTodayDate(),
+        ...(unrecognized.length > 0 ? { conflicts: unrecognized } : {}),
+      };
     } catch (error) {
       return toErrorResult(error, 'Failed to read journal library');
     }
@@ -593,14 +946,22 @@ export const setupJournalLibraryHandlers = () => {
         throw createJournalLibraryError('ENTRY_NOT_FOUND', 'Journal entry not found');
       }
       const safeLifeLog = typeof entry.lifeLog === 'string' ? entry.lifeLog : '';
+      let conflict: JournalMirrorConflict | undefined;
       if (!isBackupOperationInFlightSafe()) {
         try {
-          await syncLatestJournalMirror(root, date, { skipIfBackupInFlight: true });
+          const syncOutcome = await syncLatestJournalMirrorDetailed(root, date, {
+            skipIfBackupInFlight: true,
+          });
+          conflict = syncOutcome.conflict;
         } catch (mirrorError) {
           console.warn('[journal-library] read-file mirror sync failed:', mirrorError);
         }
       }
-      return { success: true, content: safeLifeLog };
+      return {
+        success: true,
+        content: safeLifeLog,
+        ...(conflict ? { conflict } : {}),
+      };
     } catch (error) {
       return toErrorResult(error, 'Failed to read journal');
     }
@@ -641,7 +1002,10 @@ export const setupJournalLibraryHandlers = () => {
         }
         // NOTES-9: 在 DB 锁内顺序入队 mirrorQueue（不阻塞锁释放），并在队列内执行 mkdir 与重读最新主库记录，
         // 避免解锁后未串行化的 mkdir 间隙导致旧版本倒灌覆盖 .md 镜像。
-        const queuedMirror = syncLatestJournalMirror(root, date, { skipIfBackupInFlight: true });
+        const queuedMirror = syncLatestJournalMirrorDetailed(root, date, {
+          skipIfBackupInFlight: true,
+          previousLifeLog: previous?.lifeLog,
+        });
         queuedMirror.catch(() => undefined);
         return { updatedJournals: nextJournalsMap, mirrorPromise: queuedMirror };
       });
@@ -650,12 +1014,18 @@ export const setupJournalLibraryHandlers = () => {
       // 2026-11-12（D3）：主数据落库成功后，镜像文件失败不再作为整体失败上报——
       // 渲染层若收到失败会重试，导致同一段内容重复追加。镜像有自愈机制
       // （读树/搜索均以主数据为准、按需重写），失败仅记录警告。
+      let conflict: JournalMirrorConflict | undefined;
       try {
-        await mirrorPromise;
+        const mirrorOutcome = await mirrorPromise;
+        conflict = mirrorOutcome.conflict;
       } catch (mirrorError) {
         console.warn('[journal-library] journal mirror sync failed:', mirrorError);
       }
-      return { success: true, updatedAt: nowIso };
+      return {
+        success: true,
+        updatedAt: nowIso,
+        ...(conflict ? { conflict } : {}),
+      };
     } catch (error) {
       return toErrorResult(error, 'Failed to write journal');
     }
@@ -686,7 +1056,9 @@ export const setupJournalLibraryHandlers = () => {
         const db = getMainDB();
         const previous = db.data.journals?.[date];
         if (payload?.createIfMissing === true && hasVisibleJournalEntry(previous)) {
-          const queuedMirror = syncLatestJournalMirror(root, date, { skipIfBackupInFlight: true });
+          const queuedMirror = syncLatestJournalMirrorDetailed(root, date, {
+            skipIfBackupInFlight: true,
+          });
           queuedMirror.catch(() => undefined);
           return {
             mutated: false as const,
@@ -718,7 +1090,10 @@ export const setupJournalLibraryHandlers = () => {
           db.data.journals = previousJournals;
           throw error;
         }
-        const queuedMirror = syncLatestJournalMirror(root, date, { skipIfBackupInFlight: true });
+        const queuedMirror = syncLatestJournalMirrorDetailed(root, date, {
+          skipIfBackupInFlight: true,
+          previousLifeLog: previous?.lifeLog,
+        });
         queuedMirror.catch(() => undefined);
         return {
           mutated: true as const,
@@ -735,8 +1110,11 @@ export const setupJournalLibraryHandlers = () => {
       // 2026-11-12（D3）：镜像失败降级为警告（同 write-file 注释），主数据已落库
       // 即返回成功，避免渲染层把失败当「可重试」而重复追加日记内容。
       let filePath = '';
+      let conflict: JournalMirrorConflict | undefined;
       try {
-        filePath = await outcome.mirrorPromise;
+        const mirrorOutcome = await outcome.mirrorPromise;
+        filePath = mirrorOutcome.filePath;
+        conflict = mirrorOutcome.conflict;
       } catch (mirrorError) {
         console.warn('[journal-library] journal mirror sync failed:', mirrorError);
       }
@@ -745,6 +1123,7 @@ export const setupJournalLibraryHandlers = () => {
         journal: outcome.journal,
         filePath,
         journals: JSON.parse(JSON.stringify(outcome.journals)),
+        ...(conflict ? { conflict } : {}),
       };
     } catch (error) {
       return toErrorResult(error, 'Failed to save journal entry');
@@ -879,10 +1258,13 @@ export const setupJournalLibraryHandlers = () => {
       const root = getJournalRoot();
       const date = getJournalDateFromPath(filePath, root);
       const entry = getJournalEntryByDate(date);
-      await ensureMirrorForEntry(root, date, entry);
+      const syncOutcome = await ensureMirrorForEntry(root, date, entry);
       const safePath = getJournalMirrorPath(root, date);
       shell.showItemInFolder(safePath);
-      return { success: true };
+      return {
+        success: true,
+        ...(syncOutcome.conflict ? { conflict: syncOutcome.conflict } : {}),
+      };
     } catch (error) {
       return toErrorResult(error, 'Failed to reveal journal');
     }

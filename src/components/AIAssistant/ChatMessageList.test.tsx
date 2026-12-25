@@ -2298,4 +2298,69 @@ describe('ChatMessageList 边界与极限加固（单调计时 / 流式渐入 / 
     expect(regenBtn).toHaveClass('aiwb-msg__action--regenerate');
     expect(regenBtn).not.toHaveClass('aiwb-btn--outline');
   });
+
+  it('isolates a crashing message via per-message SectionErrorBoundary without crashing sibling messages (T14-01)', () => {
+    const consoleErrSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const brokenMsg = {
+        id: 'msg-broken',
+        sessionId: 'session-1',
+        role: 'assistant',
+        createdAt: '2026-12-24T10:00:00.000Z',
+        status: 'complete',
+        text: '坏消息',
+        blocks: null,
+      } as unknown as AIChatMessage;
+      const healthyMsg: AIChatMessage = {
+        id: 'msg-healthy',
+        sessionId: 'session-1',
+        role: 'assistant',
+        createdAt: '2026-12-24T10:01:00.000Z',
+        status: 'complete',
+        text: '正常消息仍可读',
+        blocks: [{ kind: 'text', text: '正常消息仍可读' }],
+      };
+
+      render(
+        <ChatMessageList
+          {...baseProps}
+          messages={[brokenMsg, healthyMsg]}
+          onInspect={vi.fn()}
+        />,
+      );
+
+      expect(screen.getByTestId('ai-chat-message-error-msg-broken')).toBeInTheDocument();
+      expect(screen.getByText('正常消息仍可读')).toBeInTheDocument();
+    } finally {
+      consoleErrSpy.mockRestore();
+    }
+  });
+
+  it('windows long conversations (>50 messages) and loads earlier messages on demand (T14-01)', () => {
+    const messages: AIChatMessage[] = Array.from({ length: 65 }, (_, idx) => ({
+      id: `msg-long-${idx}`,
+      sessionId: 'session-long',
+      role: idx % 2 === 0 ? 'user' : 'assistant',
+      createdAt: `2026-12-24T10:${String(idx).padStart(2, '0')}:00.000Z`,
+      status: 'complete',
+      text: `长对话第 ${idx} 条`,
+      blocks: [{ kind: 'text', text: `长对话第 ${idx} 条` }],
+    }));
+
+    render(
+      <ChatMessageList
+        {...baseProps}
+        messages={messages}
+        onInspect={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByTestId('ai-chat-load-earlier')).toBeInTheDocument();
+    expect(screen.queryByText('长对话第 0 条')).not.toBeInTheDocument();
+    expect(screen.getByText('长对话第 64 条')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('ai-chat-load-earlier'));
+    expect(screen.getByText('长对话第 0 条')).toBeInTheDocument();
+    expect(screen.queryByTestId('ai-chat-load-earlier')).not.toBeInTheDocument();
+  });
 });

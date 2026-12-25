@@ -287,4 +287,30 @@ describe('countdown commands', () => {
     expect(await repo.findById('cd-live')).toMatchObject({ id: 'cd-live' });
     expect(await repo.findById('cd-tombstone')).toBeUndefined();
   });
+
+  it('T07-07: normalizes all-day targetDate to pure YYYY-MM-DD and persists/clears repeatYearly', async () => {
+    const { repository } = createFakeRepository();
+    const commands = createCountdownCommands({ countdownRepo: repository });
+
+    const created = await commands.saveCountdown({
+      title: '妈妈生日',
+      targetDate: '2026-09-12T00:00:00.000Z',
+      isAllDay: true,
+      repeatYearly: true,
+      category: 'Birthday',
+    });
+
+    expect(created.countdown.targetDate).toBe('2026-09-12');
+    expect(created.countdown.repeatYearly).toBe(true);
+
+    const updated = await commands.saveCountdown({
+      id: created.countdown.id,
+      title: '妈妈生日',
+      targetDate: '2026-09-12',
+      isAllDay: true,
+      repeatYearly: false,
+      category: 'Birthday',
+    });
+    expect(updated.countdown.repeatYearly).toBeUndefined();
+  });
 });

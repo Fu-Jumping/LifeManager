@@ -4,6 +4,11 @@ import { App as AntdApp } from 'antd';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import DailySummary from './DailySummary';
 import { DB_UPDATED_EVENT, getDB, updateDB } from '../services/db';
+import { registerGlobalToastHandler } from '../services/globalToast';
+import {
+  getDirtyRendererState,
+  resetExternalAgentLeaseStateForTests,
+} from '../services/externalAgentLeaseState';
 
 const upsertEntryMock = vi.fn();
 const RealDate = Date;
@@ -102,6 +107,7 @@ describe('DailySummary journal library integration', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     localStorage.clear();
+    resetExternalAgentLeaseStateForTests();
 
     const fixed = new RealDate(2026, 2, 18, 12, 0, 0);
     class MockDate extends RealDate {
@@ -531,5 +537,93 @@ describe('DailySummary journal library integration', () => {
         lifeLog: '用户抢先输入的新日记',
       });
     });
+  });
+
+  it('T05-01: keeps dirty state until unmount flush succeeds, and preserves draft + notifies on unmount failure', async () => {
+    let resolveFlush!: (res: {
+      success: boolean;
+      journal: { date: string; lifeLog: string };
+      journals: Record<string, { date: string; lifeLog: string }>;
+      filePath: string;
+    }) => void;
+    upsertEntryMock.mockImplementationOnce(
+      () => new Promise((resolve) => {
+        resolveFlush = resolve;
+      }),
+    );
+
+    const view1 = render(
+      <AntdApp>
+        <DailySummary />
+      </AntdApp>,
+    );
+
+    const editor1 = await getPrimaryEditor();
+    fireEvent.change(editor1, { target: { value: '切页前待冲洗内容' } });
+    expect(getDirtyRendererState().isDirty).toBe(true);
+    expect(getDirtyRendererState().dirtySourceIds).toContain('daily-summary-journal');
+
+    // Unmount before 400ms debounce fires: dirty state MUST NOT be cleared synchronously
+    view1.unmount();
+    expect(getDirtyRendererState().isDirty).toBe(true);
+    await waitFor(() => {
+      expect(upsertEntryMock).toHaveBeenCalledWith({
+        date: '2026-03-18',
+        lifeLog: '切页前待冲洗内容',
+      });
+    });
+    expect(getDirtyRendererState().isDirty).toBe(true);
+
+    // Only after flush save confirms success should dirty state clear
+    await act(async () => {
+      resolveFlush({
+        success: true,
+        journal: { date: '2026-03-18', lifeLog: '切页前待冲洗内容' },
+        journals: { '2026-03-18': { date: '2026-03-18', lifeLog: '切页前待冲洗内容' } },
+        filePath: 'C:\\Journals\\2026\\2026-03\\2026-03-18.md',
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(getDirtyRendererState().isDirty).toBe(false);
+
+    // Case 2: unmount flush fails -> keep dirty, surface global toast, preserve draft across remount
+    const toastSpy = vi.fn();
+    const unregisterToast = registerGlobalToastHandler(toastSpy);
+    try {
+      upsertEntryMock.mockRejectedValueOnce(new Error('disk full'));
+      const view2 = render(
+        <AntdApp>
+          <DailySummary />
+        </AntdApp>,
+      );
+
+      const editor2 = await getPrimaryEditor();
+      fireEvent.change(editor2, { target: { value: '切页失败不能丢的草稿' } });
+
+      view2.unmount();
+
+      await waitFor(() => {
+        expect(toastSpy).toHaveBeenCalledWith(
+          expect.objectContaining({
+            type: 'warning',
+            content: expect.stringContaining('草稿'),
+          }),
+        );
+      });
+      expect(getDirtyRendererState().isDirty).toBe(true);
+
+      // Remounting DailySummary recovers the unsaved draft instead of reverting to old DB content
+      const view3 = render(
+        <AntdApp>
+          <DailySummary />
+        </AntdApp>,
+      );
+      const editor3 = await getPrimaryEditor();
+      expect(editor3).toHaveValue('切页失败不能丢的草稿');
+      view3.unmount();
+    } finally {
+      unregisterToast();
+    }
   });
 });

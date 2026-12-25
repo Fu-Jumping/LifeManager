@@ -287,7 +287,7 @@ const MarkdownExportContent: React.FC<{ markdown: string }> = ({ markdown }) => 
       }
       elements.push(
         <figure className="daily-summary-export-markdown__image" key={block.id}>
-          <img src={resolvedSrc} alt={block.alt || ''} />
+          <img src={resolvedSrc} alt={block.alt || ''} crossOrigin="anonymous" />
           {block.alt ? <figcaption>{block.alt}</figcaption> : null}
         </figure>,
       );

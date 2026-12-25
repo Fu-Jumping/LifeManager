@@ -4,6 +4,7 @@ import {
   AI_ASSISTANT_DRAFT_STORAGE_KEY,
   clearLocalAIAssistantDraft,
   getLocalAIAssistantDraftScopeKey,
+  getLocalAIAssistantSessionDraftScopeKey,
   readLocalAIAssistantDraft,
   writeLocalAIAssistantDraft,
   type AIAssistantLocalDraftSnapshot,
@@ -560,5 +561,22 @@ describe('aiAssistantDraftStorage', () => {
         title: 'valid memory',
       }),
     ]);
+  });
+
+  it('scopes drafts per entryContext + sessionId via getLocalAIAssistantSessionDraftScopeKey (T14-02)', () => {
+    const context: AIAssistantEntryContext = {
+      currentPage: 'calendar',
+      activeDate: '2026-12-25',
+      requestId: 'req-1',
+    };
+    const key1 = getLocalAIAssistantSessionDraftScopeKey(context, 'session-1');
+    const key2 = getLocalAIAssistantSessionDraftScopeKey(context, 'session-2');
+    expect(key1).not.toBe(key2);
+
+    writeLocalAIAssistantDraft(createSnapshot({ input: '会话1草稿', chatComposerText: '会话1草稿' }), key1);
+    writeLocalAIAssistantDraft(createSnapshot({ input: '会话2草稿', chatComposerText: '会话2草稿' }), key2);
+
+    expect(readLocalAIAssistantDraft(key1)?.chatComposerText).toBe('会话1草稿');
+    expect(readLocalAIAssistantDraft(key2)?.chatComposerText).toBe('会话2草稿');
   });
 });

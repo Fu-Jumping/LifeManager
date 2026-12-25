@@ -67,6 +67,44 @@ interface PasteInsertSession {
   deferredChanges: Array<{ nextMarkdown: string; initialMarkdownNormalize?: boolean }>;
 }
 
+interface MdxSurfaceErrorBoundaryProps {
+  resetKey: string;
+  onRenderError: (message: string) => void;
+  children: React.ReactNode;
+}
+
+interface MdxSurfaceErrorBoundaryState {
+  hasError: boolean;
+}
+
+class MdxSurfaceErrorBoundary extends React.Component<
+  MdxSurfaceErrorBoundaryProps,
+  MdxSurfaceErrorBoundaryState
+> {
+  state: MdxSurfaceErrorBoundaryState = { hasError: false };
+
+  static getDerivedStateFromError(): MdxSurfaceErrorBoundaryState {
+    return { hasError: true };
+  }
+
+  componentDidUpdate(prevProps: MdxSurfaceErrorBoundaryProps) {
+    if (this.state.hasError && prevProps.resetKey !== this.props.resetKey) {
+      this.setState({ hasError: false });
+    }
+  }
+
+  componentDidCatch(error: Error) {
+    this.props.onRenderError(error?.message || 'Markdown 编辑器渲染失败');
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return null;
+    }
+    return this.props.children;
+  }
+}
+
 const hasEffectiveMarkdownChange = (nextMarkdown: string, prevMarkdown: string): boolean => (
   nextMarkdown.trim() !== prevMarkdown.trim()
 );
@@ -353,71 +391,133 @@ const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
       }}
     >
       {parseError ? (
-        <div
-          role="alert"
-          className="notes-editor-parse-error"
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 12,
-            padding: '8px 12px',
-            marginBottom: 8,
-            borderRadius: 6,
-            border: '1px solid var(--lm-paper-danger)',
-            background: 'var(--lm-paper-danger-soft)',
-            color: 'var(--lm-ds-label-primary)',
-            fontSize: 13,
+        <>
+          <div
+            role="alert"
+            className="notes-editor-parse-error"
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 12,
+              padding: '8px 12px',
+              marginBottom: 8,
+              borderRadius: 6,
+              border: '1px solid var(--lm-paper-danger)',
+              background: 'var(--lm-paper-danger-soft)',
+              color: 'var(--lm-ds-label-primary)',
+              fontSize: 13,
+            }}
+          >
+            <span>当前文档包含无法可视化解析的语法，已自动切换为纯文本兼容编辑（支持自动保存）：{parseError}</span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+              <button
+                type="button"
+                onClick={() => {
+                  parseErrorRef.current = null;
+                  parseErrorSourceRef.current = null;
+                  setParseError(null);
+                  lastSyncedMarkdownRef.current = sanitizedMarkdown;
+                  setEditorInstanceKey((prev) => prev + 1);
+                }}
+                style={{
+                  flexShrink: 0,
+                  padding: '4px 10px',
+                  borderRadius: 6,
+                  border: '1px solid var(--lm-ds-border-separator)',
+                  background: 'var(--lm-ds-bg-primary, transparent)',
+                  color: 'inherit',
+                  cursor: 'pointer',
+                }}
+              >
+                重试可视化编辑
+              </button>
+              {onSwitchToSourceMode ? (
+                <button
+                  type="button"
+                  onClick={onSwitchToSourceMode}
+                  style={{
+                    flexShrink: 0,
+                    padding: '4px 10px',
+                    borderRadius: 6,
+                    border: '1px solid var(--lm-ds-border-separator)',
+                    background: 'var(--lm-ds-bg-primary, transparent)',
+                    color: 'inherit',
+                    cursor: 'pointer',
+                  }}
+                >
+                  切换至源码模式
+                </button>
+              ) : null}
+            </div>
+          </div>
+          <textarea
+            className="notes-editor-source notes-editor-fallback-source"
+            aria-label="兼容纯文本编辑"
+            value={sanitizedMarkdown}
+            spellCheck={false}
+            onChange={(event) => {
+              const nextSanitized = sanitizeMarkdownHtml(event.target.value);
+              lastSyncedMarkdownRef.current = nextSanitized;
+              onChange(nextSanitized);
+            }}
+            style={{
+              flex: '1 1 auto',
+              minHeight: 0,
+            }}
+          />
+        </>
+      ) : null}
+      <div
+        hidden={Boolean(parseError)}
+        style={parseError
+          ? { display: 'none' }
+          : {
+              flex: '1 1 auto',
+              minWidth: 0,
+              minHeight: 0,
+              width: '100%',
+              height: '100%',
+              display: 'flex',
+              flexDirection: 'column',
+            }}
+      >
+        <MdxSurfaceErrorBoundary
+          resetKey={`${effectiveSessionKey}::${editorInstanceKey}`}
+          onRenderError={(errorMsg) => {
+            parseErrorRef.current = errorMsg;
+            parseErrorSourceRef.current = sanitizedMarkdown;
+            setParseError(errorMsg);
           }}
         >
-          <span>当前文档包含无法直接解析的语法，继续编辑可能不会自动保存：{parseError}</span>
-          {onSwitchToSourceMode ? (
-            <button
-              type="button"
-              onClick={onSwitchToSourceMode}
-              style={{
-                flexShrink: 0,
-                padding: '4px 10px',
-                borderRadius: 6,
-                border: '1px solid var(--lm-ds-border-separator)',
-                background: 'var(--lm-ds-bg-primary, transparent)',
-                color: 'inherit',
-                cursor: 'pointer',
-              }}
-            >
-              切换至源码模式
-            </button>
-          ) : null}
-        </div>
-      ) : null}
-      <MDXEditor
-        ref={editorRef}
-        key={`${effectiveSessionKey}::${editorInstanceKey}`}
-        markdown={sanitizedMarkdown}
-        onError={(payload) => {
-          if (activePasteInsertRef.current) {
-            activePasteInsertRef.current.failed = true;
-            return;
-          }
-          const nextError = payload?.error || 'Markdown 解析失败';
-          parseErrorRef.current = nextError;
-          parseErrorSourceRef.current = typeof payload?.source === 'string' ? payload.source : null;
-          setParseError(nextError);
-        }}
-        onChange={(nextMarkdown, initialMarkdownNormalize) => {
-          if (activePasteInsertRef.current) {
-            activePasteInsertRef.current.deferredChanges.push({
-              nextMarkdown,
-              initialMarkdownNormalize,
-            });
-            return;
-          }
-          applyMdxChange(nextMarkdown, initialMarkdownNormalize);
-        }}
-        className={`notes-mdxeditor ${isDarkMode ? 'dark-theme' : ''}`}
-        contentEditableClassName={`mdxeditor-content-editable notes-editor-content-body notes-editor-content-body--${displayMode}`}
-        translation={notesEditorTranslation}
-      plugins={[
+          <MDXEditor
+            ref={editorRef}
+            key={`${effectiveSessionKey}::${editorInstanceKey}`}
+            markdown={sanitizedMarkdown}
+            onError={(payload) => {
+              if (activePasteInsertRef.current) {
+                activePasteInsertRef.current.failed = true;
+                return;
+              }
+              const nextError = payload?.error || 'Markdown 解析失败';
+              parseErrorRef.current = nextError;
+              parseErrorSourceRef.current = typeof payload?.source === 'string' ? payload.source : null;
+              setParseError(nextError);
+            }}
+            onChange={(nextMarkdown, initialMarkdownNormalize) => {
+              if (activePasteInsertRef.current) {
+                activePasteInsertRef.current.deferredChanges.push({
+                  nextMarkdown,
+                  initialMarkdownNormalize,
+                });
+                return;
+              }
+              applyMdxChange(nextMarkdown, initialMarkdownNormalize);
+            }}
+            className={`notes-mdxeditor ${isDarkMode ? 'dark-theme' : ''}`}
+            contentEditableClassName={`mdxeditor-content-editable notes-editor-content-body notes-editor-content-body--${displayMode}`}
+            translation={notesEditorTranslation}
+          plugins={[
         headingsPlugin(),
         listsPlugin(),
         quotePlugin(),
@@ -505,8 +605,10 @@ const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
             </NotesHistoryStateProvider>
           ),
         }),
-      ]}
-      />
+          ]}
+          />
+        </MdxSurfaceErrorBoundary>
+      </div>
     </div>
   );
 };

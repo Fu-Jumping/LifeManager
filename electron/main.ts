@@ -114,7 +114,7 @@ import {
   nextZoomFactor,
   normalizeZoomFactor,
 } from './zoom';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import fs from 'fs';
 import { Readable } from 'stream';
 import {
@@ -125,6 +125,8 @@ import {
   createMediaThumbnailCacheKey,
   getFixedMediaRoots,
   isMediaRequestAuthorized,
+  isSensitiveMediaPath,
+  isSupportedMediaFilePath,
   listMediaFilesRecursive,
   isTrustedMediaSender,
   MEDIA_THUMBNAIL_FAILURE_TTL_MS,
@@ -132,6 +134,7 @@ import {
   readAuthorizedMediaRoots,
   resolveLifemanagerRequestPath,
 } from './mediaAccess';
+import { filePathToLifeManagerFileUrl } from '../src/utils/urlUtils';
 import {
   MAX_SAVE_IMAGE_BASE64_LENGTH,
   normalizeSavedImageExtension,
@@ -287,8 +290,11 @@ let zoomShutdownFlushInFlight = false;
 let activeZoomFlushPromise: Promise<void> | null = null;
 let focusQuitConfirmInFlight = false;
 let focusQuitConfirmed = false;
+let focusPendingPersistenceDrained = false;
+let focusPendingPersistenceDrainInFlight = false;
 let externalShutdownDrained = false;
 let externalShutdownDrainInFlight = false;
+let pendingOpenPage: 'daily-summary' | 'focus-timer' | null = null;
 let lastFocusCompletionNotificationKey: string | null = null;
 let lastFocusPhaseChangedNotificationKey: string | null = null;
 let powerResumeListenerRegistered = false;
@@ -352,6 +358,16 @@ const handlePowerShutdown = (event?: { preventDefault?: () => void }) => {
 
 const handlePowerResume = () => {
   focusSessionRuntime?.onPowerResume();
+  if (
+    focusSessionRuntime
+    && focusSessionRuntime.getPendingPersistenceCount() > 0
+    && !leaseManager?.isWriteLeaseActive()
+    && !isBackupInFlightSafe()
+  ) {
+    void focusSessionRuntime.flushPendingPersistence().catch((error) => {
+      console.error('[powerMonitor:resume] Failed to flush pending focus persistence:', error);
+    });
+  }
   notificationManager?.tickDailySummaryReminder();
   sendToAllRendererWindows('power:resume');
 };
@@ -474,10 +490,14 @@ const revealPageInMainWindow = (page: NotificationTargetPage) => {
     || Boolean(targetWindow.webContents?.isLoading?.());
 
   if (recreated || isLoading) {
+    // T01-04: 主窗体重建或尚未加载完渲染层监听时暂存目标页，供渲染层挂载后主动消费；
+    // 同时保留 did-finish-load 推送以兼容已提前挂载监听的窗口。
+    pendingOpenPage = page;
     targetWindow.webContents.once('did-finish-load', openPage);
     return;
   }
 
+  pendingOpenPage = null;
   openPage();
 };
 
@@ -571,6 +591,13 @@ function registerWindowIpc () {
       focusFloatingWindowManager?.setMainFullscreen(nextFullscreen);
     }
     return window.isFullScreen();
+  });
+
+  ipcMain.handle('app:consume-pending-open-page', (event) => {
+    assertMainWindowSender(event, 'app:consume-pending-open-page');
+    const page = pendingOpenPage;
+    pendingOpenPage = null;
+    return page;
   });
 
   ipcMain.on('app:before-quit-flush-subscription', (event, subscribed: unknown) => {
@@ -913,6 +940,27 @@ const setupFocusSessionRuntime = () => {
       }
       focusDeferralTray.enqueueFocusCompletion(log, log.tag || '专注完成');
       return true;
+    },
+    onPersistError: (error, snapshot) => {
+      const message = error instanceof Error ? error.message : String(error);
+      console.error('[focusSessionRuntime] Focus session persistence failed:', error);
+      const payload = {
+        message,
+        snapshot,
+        timestamp: new Date().toISOString(),
+      };
+      const targets = [
+        mainWindow,
+        focusFloatingWindowManager?.getWindow() ?? null,
+      ];
+      const sentWindowIds = new Set<number>();
+      targets.forEach((targetWindow) => {
+        if (!targetWindow || targetWindow.isDestroyed() || sentWindowIds.has(targetWindow.id)) {
+          return;
+        }
+        sentWindowIds.add(targetWindow.id);
+        safeWebContentsSend(targetWindow, 'lifemanager:focus-persist-error', payload);
+      });
     },
     emitSnapshot: broadcastFocusSessionSnapshot,
     onPhaseChanged: notifyFocusPhaseChanged,
@@ -1331,6 +1379,7 @@ function createWindow () {
     }
     if (mainWindow === win) {
       mainWindow = null;
+      pendingOpenPage = null;
     }
   });
 
@@ -2196,6 +2245,82 @@ if (acquiredSingleInstanceLock) {
     return authorizeMediaFilesForSession(paths, { userDataDir: app.getPath('userData') });
   });
 
+  const MAX_MANAGED_MEDIA_FILE_BYTES = 20 * 1024 * 1024;
+  ipcMain.handle(
+    'media:save-managed-file',
+    async (
+      event,
+      input: { sourcePath?: unknown; category?: unknown; maxDimension?: unknown; quality?: unknown } | undefined,
+    ) => {
+      assertMainWindowSender(event, 'media:save-managed-file');
+      if (!input || typeof input !== 'object' || Array.isArray(input)) {
+        throw new Error('保存托管图片参数无效');
+      }
+      if (input.category !== 'diet') {
+        throw new Error('不支持的托管媒体分类');
+      }
+      const rawSourcePath = typeof input.sourcePath === 'string' ? input.sourcePath.trim() : '';
+      if (!rawSourcePath || rawSourcePath.includes('\0')) {
+        throw new Error('无效的图片路径');
+      }
+
+      const userDataDir = app.getPath('userData');
+      const normalizedSource = path.resolve(rawSourcePath);
+      if (!isSupportedMediaFilePath(normalizedSource, 'background')) {
+        throw new Error('仅支持 PNG/JPG/WEBP/GIF/BMP 格式图片');
+      }
+
+      let lstat: fs.Stats;
+      try {
+        lstat = await fs.promises.lstat(normalizedSource);
+      } catch {
+        throw new Error('图片文件不存在或无法访问');
+      }
+      if (lstat.isSymbolicLink() || !lstat.isFile()) {
+        throw new Error('图片路径必须是有效的本地文件');
+      }
+      if (lstat.size <= 0 || lstat.size > MAX_MANAGED_MEDIA_FILE_BYTES) {
+        throw new Error('图片体积无效或超过 20 MB 上限');
+      }
+
+      let realSource: string;
+      let realStat: fs.Stats;
+      try {
+        realSource = await fs.promises.realpath(normalizedSource);
+        realStat = await fs.promises.stat(realSource);
+      } catch {
+        throw new Error('无法解析图片真实路径');
+      }
+      if (!realStat.isFile() || realStat.size <= 0 || realStat.size > MAX_MANAGED_MEDIA_FILE_BYTES) {
+        throw new Error('图片体积无效或超过 20 MB 上限');
+      }
+      if (!isSupportedMediaFilePath(realSource, 'background')) {
+        throw new Error('仅支持 PNG/JPG/WEBP/GIF/BMP 格式图片');
+      }
+      if (isSensitiveMediaPath(realSource, { userDataDir })) {
+        throw new Error('不允许从受保护或系统敏感目录导入图片');
+      }
+
+      const buffer = await fs.promises.readFile(realSource);
+      if (buffer.byteLength <= 0 || buffer.byteLength > MAX_MANAGED_MEDIA_FILE_BYTES) {
+        throw new Error('图片体积无效或超过 20 MB 上限');
+      }
+
+      const hash = createHash('sha256').update(buffer).digest('hex').slice(0, 24);
+      const ext = path.extname(realSource).toLowerCase();
+      const destDir = path.join(userDataDir, 'media', 'diet');
+      const destPath = path.join(destDir, `${hash}${ext}`);
+
+      await atomicWriteFileSafe(destPath, buffer);
+      authorizeMediaFilesForSession([destPath], { userDataDir, allowSvg: false });
+
+      return {
+        filePath: destPath,
+        url: filePathToLifeManagerFileUrl(destPath),
+      };
+    },
+  );
+
   ipcMain.handle('dialog:save-image', async (event, payload: { data?: unknown; fileName?: unknown; defaultPath?: unknown } | undefined) => {
     try {
       assertMainWindowSender(event, 'dialog:save-image');
@@ -2333,6 +2458,12 @@ if (acquiredSingleInstanceLock) {
           console.error('[update:quit-and-install] Failed to flush focus deferral tray:', error);
         });
       }
+      if ((focusSessionRuntime?.getPendingPersistenceCount() ?? 0) > 0) {
+        await focusSessionRuntime?.flushPendingPersistence().catch((error) => {
+          console.error('[update:quit-and-install] Failed to flush pending focus persistence:', error);
+        });
+      }
+      focusPendingPersistenceDrained = true;
       externalShutdownDrained = true;
 
       const mainWinForFlush =
@@ -2502,6 +2633,52 @@ if (acquiredSingleInstanceLock) {
       return path.join(dir, `${baseName}-${randomUUID().slice(0, 8)}.${extension}`);
     };
 
+    const validateBackupExportDir = async (
+      dirPath: string,
+    ): Promise<{ valid: true; resolvedDir: string } | { valid: false; resolvedDir: string; reason: string }> => {
+      const resolvedDir = path.resolve(dirPath);
+      let stat: fs.Stats;
+      try {
+        stat = await fs.promises.stat(resolvedDir);
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException)?.code;
+        return {
+          valid: false,
+          resolvedDir,
+          reason: code === 'ENOENT' ? '默认导出目录不存在（可能已被删除或移动）。' : '默认导出目录当前不可访问。',
+        };
+      }
+      if (!stat.isDirectory()) {
+        return {
+          valid: false,
+          resolvedDir,
+          reason: '配置的默认导出路径不是文件夹。',
+        };
+      }
+
+      // Windows 下 fs.constants.W_OK 对 NTFS ACL 不可靠，通过实际创建并清理临时探测文件验证可写性。
+      const probePath = path.join(resolvedDir, `.lm-write-probe-${process.pid}-${randomUUID()}.tmp`);
+      let handle: fs.promises.FileHandle | null = null;
+      try {
+        handle = await fs.promises.open(probePath, 'wx');
+        await handle.close();
+        handle = null;
+        return { valid: true, resolvedDir };
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException)?.code;
+        const reason =
+          code === 'EACCES' || code === 'EPERM' || code === 'EROFS'
+            ? '默认导出目录没有写入权限（或位于受保护/只读位置）。'
+            : '无法向默认导出目录写入文件。';
+        return { valid: false, resolvedDir, reason };
+      } finally {
+        if (handle) {
+          await handle.close().catch(() => undefined);
+        }
+        await fs.promises.unlink(probePath).catch(() => undefined);
+      }
+    };
+
     const resolveTargetBackupPath = async (
       senderWebContents: electron.WebContents | null | undefined,
       defaultDir: string | undefined,
@@ -2510,15 +2687,42 @@ if (acquiredSingleInstanceLock) {
       const baseName = `lifemanager-backup-${formatBackupTimestamp()}`;
       const fileName = `${baseName}.${extension}`;
       const normalizedDefaultDir = typeof defaultDir === 'string' ? defaultDir.trim() : '';
+      let invalidDefaultDir: string | null = null;
+
       if (normalizedDefaultDir) {
-        return resolveAvailableBackupFilePath(path.resolve(normalizedDefaultDir), baseName, extension);
+        const check = await validateBackupExportDir(normalizedDefaultDir);
+        if (check.valid) {
+          return resolveAvailableBackupFilePath(check.resolvedDir, baseName, extension);
+        }
+
+        invalidDefaultDir = check.resolvedDir;
+        const promptResult = await showMessageBoxForMain({
+          type: 'warning',
+          buttons: ['另存为', '取消'],
+          defaultId: 0,
+          cancelId: 1,
+          title: '默认导出目录不可用',
+          message: '设置的默认导出目录当前不可用，无法直接保存备份。',
+          detail: `${check.reason}\n\n目录路径：${check.resolvedDir}\n\n你可以改用“另存为”手动选择保存位置。`,
+          noLink: true,
+        }).catch(() => undefined);
+
+        if (promptResult && promptResult.response !== 0) {
+          return null;
+        }
       }
 
       const lastPath = store.get('lastExportPath');
-      const defaultDialogPath =
+      const normalizedLastPath =
         typeof lastPath === 'string' && lastPath.trim()
-          ? path.join(lastPath, fileName)
-          : fileName;
+          ? path.resolve(lastPath.trim())
+          : '';
+      const canUseLastPath =
+        Boolean(normalizedLastPath)
+        && (!invalidDefaultDir || normalizeBackupPathKey(normalizedLastPath) !== normalizeBackupPathKey(invalidDefaultDir));
+      const defaultDialogPath = canUseLastPath
+        ? path.join(normalizedLastPath, fileName)
+        : fileName;
       const filterName = extension === 'zip' ? 'LifeManager 完整备份包' : 'JSON 备份文件';
       const { canceled, filePath: dialogPath } = await runExclusiveDialog(
         senderWebContents,
@@ -2701,9 +2905,10 @@ if (acquiredSingleInstanceLock) {
 
       const withCorsHeaders = (headers: Record<string, string>) => {
         const origin = request.headers.get('origin');
+        // T04-01: 始终返回 Vary: Origin，避免无 Origin 预览响应被强缓存后污染后续带 Origin 的 CORS 导出请求。
+        headers['Vary'] = 'Origin';
         if (isAllowedCorsOrigin(origin)) {
           headers['Access-Control-Allow-Origin'] = origin as string;
-          headers['Vary'] = 'Origin';
         }
         return headers;
       };
@@ -3057,6 +3262,7 @@ app.on('before-quit', (event) => {
     }).then(async (result) => {
       if (result.response !== 0) {
         backupShutdownDrained = false;
+        focusPendingPersistenceDrained = false;
         rendererShutdownFlushed = false;
         zoomShutdownFlushed = false;
         trayManager?.cancelQuit();
@@ -3079,6 +3285,7 @@ app.on('before-quit', (event) => {
         }).catch(() => ({ response: 1 }));
         if (retryResult.response !== 0) {
           backupShutdownDrained = false;
+          focusPendingPersistenceDrained = false;
           rendererShutdownFlushed = false;
           zoomShutdownFlushed = false;
           trayManager?.cancelQuit();
@@ -3090,6 +3297,7 @@ app.on('before-quit', (event) => {
     }).catch((error) => {
       console.error('[before-quit] Focus quit confirmation failed:', error);
       backupShutdownDrained = false;
+      focusPendingPersistenceDrained = false;
       rendererShutdownFlushed = false;
       zoomShutdownFlushed = false;
       trayManager?.cancelQuit();
@@ -3131,6 +3339,34 @@ app.on('before-quit', (event) => {
         externalShutdownDrainInFlight = false;
         app.quit();
       });
+    return;
+  }
+
+  const hasPendingFocusPersistence =
+    !focusPendingPersistenceDrained
+    && (focusSessionRuntime?.getPendingPersistenceCount() ?? 0) > 0;
+  if (hasPendingFocusPersistence) {
+    event?.preventDefault?.();
+    if (focusPendingPersistenceDrainInFlight) return;
+    focusPendingPersistenceDrainInFlight = true;
+    let timeoutId: ReturnType<typeof setTimeout> | null = null;
+    const timeoutPromise = new Promise<void>((resolve) => {
+      timeoutId = setTimeout(resolve, 5_000);
+      timeoutId.unref?.();
+    });
+    void Promise.race([
+      (focusSessionRuntime?.flushPendingPersistence() ?? Promise.resolve(0)).then(() => undefined, (err) => {
+        console.error('[before-quit] Failed to flush pending focus persistence:', err);
+      }),
+      timeoutPromise,
+    ]).finally(() => {
+      if (timeoutId !== null) {
+        clearTimeout(timeoutId);
+      }
+      focusPendingPersistenceDrained = true;
+      focusPendingPersistenceDrainInFlight = false;
+      app.quit();
+    });
     return;
   }
 

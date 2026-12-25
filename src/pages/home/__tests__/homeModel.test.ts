@@ -393,4 +393,85 @@ describe('homeModel', () => {
     const fridayModel = buildHomeSummaryModel(data, '2026-04-10');
     expect(fridayModel.habits.find((h) => h.id === 'h-mwf')?.streak).toBe(3);
   });
+
+  it('T05-04: aligns Home sleep card with wellnessTrends (net duration minus latency, dedupe by date, nap-only handling, and 7-day average)', () => {
+    const data = buildHomeV1FixtureDb();
+    data.sleepRecords = [
+      // Duplicate stale record for today with 0 duration -> dedupeSleepRecordsByDate must pick the valid one
+      {
+        id: 'sleep-today-stale',
+        date: '2026-04-10',
+        bedTime: '00:00',
+        wakeTime: '00:00',
+        duration: 0,
+        quality: 1,
+        tags: [],
+        createdAt: '2026-04-10T01:00:00.000Z',
+        updatedAt: '2026-04-10T01:00:00.000Z',
+      },
+      // Valid night sleep: 480 in-bed - 30 latency = 450 net minutes
+      {
+        id: 'sleep-today-valid',
+        date: '2026-04-10',
+        bedTime: '23:00',
+        wakeTime: '07:00',
+        duration: 480,
+        sleepLatencyMinutes: 30,
+        quality: 4,
+        tags: [],
+        createdAt: '2026-04-10T07:00:00.000Z',
+        updatedAt: '2026-04-10T07:05:00.000Z',
+      },
+      // Yesterday: 330 in-bed - 40 latency = 290 net minutes (< 300 -> low energy if viewed directly)
+      {
+        id: 'sleep-yesterday',
+        date: '2026-04-09',
+        bedTime: '00:30',
+        wakeTime: '06:00',
+        duration: 330,
+        sleepLatencyMinutes: 40,
+        quality: 3,
+        tags: [],
+        createdAt: '2026-04-09T06:00:00.000Z',
+        updatedAt: '2026-04-09T06:00:00.000Z',
+      },
+      // Nap-only day on 2026-04-08 -> must be excluded from 7-day night average
+      {
+        id: 'sleep-nap-only',
+        date: '2026-04-08',
+        bedTime: '00:00',
+        wakeTime: '00:00',
+        duration: 0,
+        quality: 3,
+        tags: [],
+        naps: [{ id: 'nap-1', startTime: '13:00', endTime: '13:45', duration: 45 }],
+        createdAt: '2026-04-08T14:00:00.000Z',
+        updatedAt: '2026-04-08T14:00:00.000Z',
+      },
+    ];
+
+    const todayModel = buildHomeSummaryModel(data, '2026-04-10');
+    expect(todayModel.sleep.record?.id).toBe('sleep-today-valid');
+    expect(todayModel.sleep.duration.minutes).toBe(450);
+    expect(todayModel.sleep.duration.text).toBe('7h30min');
+    expect(todayModel.sleep.yesterdayDeltaMinutes).toBe(160); // 450 - 290
+    expect(todayModel.sleep.weekAverageMinutes).toBe(370); // (450 + 290) / 2, excluding nap-only
+
+    // Viewing yesterday: raw duration 330 >= 300, net duration 290 < 300 -> triggers warning
+    const yesterdayModel = buildHomeSummaryModel(data, '2026-04-09');
+    expect(yesterdayModel.sleep.duration.minutes).toBe(290);
+    expect(yesterdayModel.sleep.warning).toContain('精力较低');
+    // Yesterday's previous day (2026-04-08) is nap-only, so delta against night sleep is null
+    expect(yesterdayModel.sleep.yesterdayDeltaMinutes).toBeNull();
+
+    // Viewing nap-only day: shows nap total (45min), nap summary, NO false low-energy warning, NO 00:00-00:00
+    const napModel = buildHomeSummaryModel(data, '2026-04-08');
+    expect(napModel.sleep.duration.minutes).toBe(45);
+    expect(napModel.sleep.duration.text).toBe('45min');
+    expect(napModel.sleep.rangeLabel).toBe('13:00-13:45');
+    expect(napModel.sleep.bedTime).toBe('');
+    expect(napModel.sleep.wakeTime).toBe('');
+    expect(napModel.sleep.qualityLabel).toBe('午睡 1 次');
+    expect(napModel.sleep.warning).toBeNull();
+  });
 });

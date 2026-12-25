@@ -148,11 +148,42 @@ describe('markdownUtils', () => {
       expect(serializeMarkdown(blocks)).toBe('Text **bold**\nText **bold**');
     });
 
-    it('decodes HTML entities', () => {
+    it('preserves escaped literal <tag angle brackets while decoding plain-text entities', () => {
       const blocks: Block[] = [
-        { id: '1', type: 'p', content: '&lt;script&gt;alert(1)&lt;/script&gt;' }
+        { id: '1', type: 'p', content: '&lt;script&gt;alert(1)&lt;/script&gt;' },
+        { id: '2', type: 'p', content: 'Array&lt;string&gt; and &lt;div' },
+        { id: '3', type: 'p', content: '1 &lt; 2 and &quot;AT&amp;T&quot; &#039;ok&#039;' },
+        { id: '4', type: 'p', content: '&gt; [!NOTE]' },
       ];
-      expect(serializeMarkdown(blocks)).toBe('<script>alert(1)</script>');
+      expect(serializeMarkdown(blocks)).toBe([
+        '&lt;script&gt;alert(1)&lt;/script&gt;',
+        'Array&lt;string&gt; and &lt;div',
+        '1 < 2 and "AT&T" \'ok\'',
+        '> [!NOTE]',
+      ].join('\n'));
+    });
+
+    it('T10-05: preserves inline italic, strikethrough, code, safe links, and avoids double-escaping on round-trip', () => {
+      const blocks: Block[] = [
+        {
+          id: '1',
+          type: 'p',
+          content: '<em>斜体</em> <i style="x:1">i</i> <del>删</del> <code>fn()</code> <a href="https://example.com">官网</a> <a href="javascript:alert(1)">坏链</a> <span style="font-style: italic">样式斜体</span>',
+        },
+        {
+          id: '2',
+          type: 'p',
+          content: '<strong><em>粗斜</em></strong>',
+        },
+      ];
+      expect(serializeMarkdown(blocks)).toBe([
+        '*斜体* *i* ~~删~~ `fn()` [官网](https://example.com) 坏链 *样式斜体*',
+        '***粗斜***',
+      ].join('\n'));
+
+      const roundTripped = parseMarkdown('Array&lt;string&gt; &amp; Array\\<number>');
+      expect(roundTripped[0]?.content).toBe('Array&lt;string&gt; &amp; Array&lt;number&gt;');
+      expect(serializeMarkdown(roundTripped)).toBe('Array&lt;string&gt; & Array&lt;number&gt;');
     });
   });
 

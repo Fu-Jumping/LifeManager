@@ -35,7 +35,7 @@ function makeProject(partial: Partial<Task> = {}): Task {
 }
 
 describe('filterTaskManagerTasks', () => {
-  it('keeps project filtering separate from regular showCompleted/status filtering', () => {
+  it('applies showCompleted consistently to both regular tasks and completed projects (T06-04)', () => {
     const regularCompleted = makeTask({
       id: 'regular-completed',
       title: 'Regular Completed',
@@ -78,7 +78,43 @@ describe('filterTaskManagerTasks', () => {
         showCompleted: false,
         currentDate: '2026-03-12',
       }).map((task) => task.id),
-    ).toEqual(['project-paused', 'project-completed']);
+    ).toEqual(['project-paused']);
+
+    expect(
+      filterTaskManagerTasks([regularCompleted, projectPaused, projectCompleted], {
+        activeTab: 'gantt',
+        kanbanGroupBy: 'status',
+        showCompleted: false,
+        currentDate: '2026-03-12',
+      }).map((task) => task.id),
+    ).toEqual(['project-paused']);
+
+    expect(
+      filterTaskManagerTasks([regularCompleted, projectPaused, projectCompleted], {
+        activeTab: 'quadrant',
+        kanbanGroupBy: 'status',
+        showCompleted: false,
+        currentDate: '2026-03-12',
+      }).map((task) => task.id),
+    ).toEqual(['project-paused']);
+
+    expect(
+      filterTaskManagerTasks([regularCompleted, projectPaused, projectCompleted], {
+        activeTab: 'kanban',
+        kanbanGroupBy: 'scene',
+        showCompleted: false,
+        currentDate: '2026-03-12',
+      }).map((task) => task.id),
+    ).toEqual(['project-paused']);
+
+    expect(
+      filterTaskManagerTasks([regularCompleted, projectPaused, projectCompleted], {
+        activeTab: 'table',
+        kanbanGroupBy: 'status',
+        showCompleted: true,
+        currentDate: '2026-03-12',
+      }).map((task) => task.id),
+    ).toEqual(['regular-completed', 'project-paused', 'project-completed']);
 
     expect(
       filterTaskManagerTasks([regularCompleted, projectPaused, projectCompleted], {
@@ -89,6 +125,23 @@ describe('filterTaskManagerTasks', () => {
         currentDate: '2026-03-12',
       }).map((task) => task.id),
     ).toEqual(['project-paused']);
+
+    const countsHidden = countTaskManagerScopes([regularCompleted, projectPaused, projectCompleted], {
+      activeTab: 'table',
+      kanbanGroupBy: 'status',
+      showCompleted: false,
+      currentDate: '2026-03-12',
+    });
+    expect(countsHidden.timeScopes.all).toBe(1);
+    expect(countsHidden.timeScopes.today).toBe(1);
+
+    const countsShown = countTaskManagerScopes([regularCompleted, projectPaused, projectCompleted], {
+      activeTab: 'table',
+      kanbanGroupBy: 'status',
+      showCompleted: true,
+      currentDate: '2026-03-12',
+    });
+    expect(countsShown.timeScopes.all).toBe(3);
   });
 
   it('supports object type and project kind filters, and progress tab only keeps projects', () => {

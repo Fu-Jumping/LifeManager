@@ -2,8 +2,9 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import * as atomicFileModule from './external/atomicFile';
 import { resolveAvailableImagePath, sanitizeExportFileName, saveImageToDefaultPath } from './saveImage';
 
 describe('saveImageToDefaultPath', () => {
@@ -148,5 +149,35 @@ describe('saveImageToDefaultPath', () => {
     await fs.promises.writeFile(path.join(exportDir, 'cap.png'), Buffer.from('1'));
     await fs.promises.writeFile(path.join(exportDir, 'cap (2).png'), Buffer.from('2'));
     await expect(resolveAvailableImagePath(exportDir, 'cap.png', 2)).rejects.toThrow(/同名导出图片过多/);
+  });
+
+  it('T04-03: catches write permission errors (EACCES/EPERM) instead of rejecting and returns structured error result', async () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lifemanager-save-image-eacces-'));
+    tempDirs.push(tempDir);
+    const exportDir = path.join(tempDir, 'protected');
+    fs.mkdirSync(exportDir, { recursive: true });
+
+    const writeSpy = vi.spyOn(atomicFileModule, 'atomicWriteFileSafe').mockRejectedValueOnce(
+      Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' }),
+    );
+
+    try {
+      const result = await saveImageToDefaultPath({
+        data: 'data:image/png;base64,AAAA',
+        fileName: 'summary.png',
+        defaultPath: exportDir,
+      });
+
+      expect(result).toEqual({
+        canceled: true,
+        success: false,
+        errorCode: 'EACCES',
+        errorMessage: '导出路径没有写入权限，请重新设置后重试',
+        error: '导出路径没有写入权限，请重新设置后重试',
+        normalizedDir: exportDir,
+      });
+    } finally {
+      writeSpy.mockRestore();
+    }
   });
 });

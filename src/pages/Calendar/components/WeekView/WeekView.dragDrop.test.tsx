@@ -507,4 +507,151 @@ describe('WeekView native drag contracts', () => {
       errorSpy.mockRestore();
     }
   });
+
+  it('T09-03: clears body.is-cal-dragging on all onDrop paths even when dragged source unmounts before dragend and on global window drop', () => {
+    const data = buildData();
+    data.tasks = [
+      {
+        id: 'allday-unmount-task',
+        title: '全天待拖入时段',
+        status: 'todo',
+        dateMode: 'single',
+        startDate: '2026-05-04',
+        planDate: '2026-05-04',
+        estimatedTime: 60,
+      },
+    ];
+
+    const onTaskMove = vi.fn();
+    const onTaskDrop = vi.fn();
+    const { container, rerender } = render(
+      <WeekView
+        date={dayjs('2026-05-04')}
+        data={data}
+        onTaskCheck={vi.fn()}
+        onTaskClick={vi.fn()}
+        onCourseClick={vi.fn()}
+        onTaskDrop={onTaskDrop}
+        onTaskMove={(taskId, dateStr, startTime, endTime) => {
+          onTaskMove(taskId, dateStr, startTime, endTime);
+          // 模拟拖拽投放后源全天卡片立即卸载，浏览器不再触发 dragend
+          rerender(
+            <WeekView
+              date={dayjs('2026-05-04')}
+              data={{
+                ...data,
+                tasks: [{ ...data.tasks[0], startDate: dateStr, planDate: dateStr, startTime, endTime }],
+              }}
+              onTaskCheck={vi.fn()}
+              onTaskClick={vi.fn()}
+              onCourseClick={vi.fn()}
+              onTaskDrop={onTaskDrop}
+              onTaskMove={onTaskMove}
+            />,
+          );
+        }}
+      />,
+    );
+
+    const pill = container.querySelector<HTMLElement>('.cal-allday-col[data-date="2026-05-04"] .cal-allpill')!;
+    const store = new Map<string, string>();
+    fireEvent.dragStart(pill, {
+      dataTransfer: {
+        effectAllowed: '',
+        setData: (type: string, value: string) => store.set(type, value),
+      },
+    });
+    expect(document.body).toHaveClass('is-cal-dragging');
+
+    const lane = container.querySelector<HTMLElement>('.cal-day-lane[data-date="2026-05-04"]')!;
+    lane.getBoundingClientRect = () => ({
+      x: 0, y: 0, top: 0, left: 0, right: 0, bottom: 780, width: 100, height: 780,
+      toJSON: () => ({}),
+    });
+
+    dropAt(lane, 104, {
+      types: [TASK_MIME, 'text/plain'],
+      getData: (type: string) => store.get(type) ?? '',
+    });
+    expect(onTaskMove).toHaveBeenCalledTimes(1);
+    expect(document.body).not.toHaveClass('is-cal-dragging');
+
+    // 全天格 drop 空载荷与有效载荷路径也必须移除 is-cal-dragging
+    const allDayTarget = container.querySelector<HTMLElement>('.cal-allday-col[data-date="2026-05-05"]')!;
+    document.body.classList.add('is-cal-dragging');
+    fireEvent.drop(allDayTarget, {
+      dataTransfer: { types: [], getData: () => '' },
+    });
+    expect(document.body).not.toHaveClass('is-cal-dragging');
+
+    // 落在非目标区域触发全局 window drop 时同样兜底清理
+    document.body.classList.add('is-cal-dragging');
+    fireEvent(window, new Event('drop'));
+    expect(document.body).not.toHaveClass('is-cal-dragging');
+  });
+
+  it('T09-04: does not synthesize orphaned ghost makeup sessions when a regular course slot was moved or removed', () => {
+    const semester = {
+      id: 'sem-1',
+      name: '2026 春',
+      startDate: '2026-05-04',
+      totalWeeks: 16,
+      isCurrent: true,
+      createdAt: '',
+      updatedAt: '',
+      deletedAt: null,
+    };
+    const staleException = {
+      id: 'exc-stale',
+      courseId: 'course-1',
+      originalDate: '2026-05-04',
+      originalStartTime: '14:00',
+      type: 'modify' as const,
+      newDate: '2026-05-05',
+      newStartTime: '10:00',
+      newEndTime: '11:40',
+      createdAt: '',
+      updatedAt: '',
+      deletedAt: null,
+    };
+    const week1Days = Array.from({ length: 7 }, (_, i) => dayjs('2026-05-04').add(i, 'day'));
+
+    // 1. 常规时段已从 14:00 改到 14:30 -> 周一显示 14:30，周二不再合成 10:00 幽灵补课
+    const editedTimeCourse = {
+      id: 'course-1',
+      name: '高等数学',
+      color: '#3d6cb9',
+      semesterId: 'sem-1',
+      schedule: [
+        { id: 'slot-pm', dayOfWeek: 1, startTime: '14:30', endTime: '16:10', weekType: 'all' as const, startWeek: 1, endWeek: 16 },
+      ],
+      createdAt: '',
+      updatedAt: '',
+      deletedAt: null,
+    };
+    const editedSessions = resolveActiveCourseSessionsForWeek([editedTimeCourse] as any, week1Days, 1, [staleException] as any, semester as any);
+    expect(editedSessions).toHaveLength(1);
+    expect(editedSessions[0]).toMatchObject({ dateStr: '2026-05-04', startTime: '14:30', isRescheduledIn: false });
+
+    // 2. 周一时段被删，仅保留周三时段 -> 不再把周一调课错挂到周三或合成幽灵课
+    const movedDayCourse = {
+      ...editedTimeCourse,
+      schedule: [
+        { id: 'slot-wed', dayOfWeek: 3, startTime: '14:00', endTime: '15:40', weekType: 'all' as const, startWeek: 1, endWeek: 16 },
+      ],
+    };
+    const movedSessions = resolveActiveCourseSessionsForWeek([movedDayCourse] as any, week1Days, 1, [staleException] as any, semester as any);
+    expect(movedSessions).toHaveLength(1);
+    expect(movedSessions[0]).toMatchObject({ dateStr: '2026-05-06', startTime: '14:00', isRescheduledIn: false });
+
+    // 3. 常规时段被改为周次不包含第 1 周 -> 第 1 周原调课不合成幽灵课
+    const narrowedWeekCourse = {
+      ...editedTimeCourse,
+      schedule: [
+        { id: 'slot-pm', dayOfWeek: 1, startTime: '14:00', endTime: '15:40', weekType: 'all' as const, startWeek: 3, endWeek: 16 },
+      ],
+    };
+    const narrowedSessions = resolveActiveCourseSessionsForWeek([narrowedWeekCourse] as any, week1Days, 1, [staleException] as any, semester as any);
+    expect(narrowedSessions).toHaveLength(0);
+  });
 });

@@ -1,5 +1,5 @@
 // src/App.tsx
-import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   Alert,
   Layout,
@@ -14,6 +14,7 @@ import './index.css';
 import './styles/overlay-scrollbars.css';
 import { homeV1Assets } from './assets/home-v1/homeV1AssetManifest';
 import PageLoadingState from './components/PageLoadingState';
+import { PageErrorBoundary, SectionErrorBoundary } from './components/ErrorBoundary';
 import SidebarMenuStatic from './components/SidebarMenuStatic';
 import DailySummary from './pages/DailySummary';
 import { DB_UPDATED_EVENT, dispatchDBUpdated } from './services/dbEvents';
@@ -556,6 +557,26 @@ const hasDeferredFocusPending = (state: ExternalAgentLeaseState): boolean => {
 const isLeaseBannerVisible = (state: ExternalAgentLeaseState): boolean =>
   state.mode !== 'idle' || hasDeferredFocusPending(state);
 
+const extractSidebarItemKey = (element: Element | null): string | null => {
+  const itemEl = element?.closest?.('[data-sidebar-key], [data-testid^="sidebar-nav-"]');
+  if (!itemEl) return null;
+  const explicitKey = itemEl.getAttribute('data-sidebar-key');
+  if (explicitKey) return explicitKey;
+  const testId = itemEl.getAttribute('data-testid');
+  if (testId && testId.startsWith('sidebar-nav-')) {
+    return testId.slice('sidebar-nav-'.length);
+  }
+  return null;
+};
+
+const SidebarMenuMountNotifier: React.FC<{ onMounted: () => void }> = ({ onMounted }) => {
+  useLayoutEffect(() => {
+    onMounted();
+  }, [onMounted]);
+
+  return null;
+};
+
 const AppInner: React.FC = () => {
   const visualPage = readVisualPreviewPage();
   const visualPreview = readVisualPreviewKind();
@@ -570,7 +591,8 @@ const AppInner: React.FC = () => {
   });
 
   const [currentKey, setCurrentKey] = useState(() => resolveInitialPageKey(visualPage));
-  const [aiAssistantEntry, setAiAssistantEntry] = useState<AIAssistantEntryContext | null>(null);
+  const [aiDrawerEntry, setAiDrawerEntry] = useState<AIAssistantEntryContext | null>(null);
+  const [aiWorkbenchEntry, setAiWorkbenchEntry] = useState<AIAssistantEntryContext | null>(null);
   const [isAIDrawerOpen, setIsAIDrawerOpen] = useState(false);
   const [dailySummaryRestoreState, setDailySummaryRestoreState] = useState<AIAssistantDailySummarySourceState | null>(null);
   const [taskManagerRestoreState, setTaskManagerRestoreState] = useState<AIAssistantTaskManagerSourceState | null>(null);
@@ -854,6 +876,7 @@ const AppInner: React.FC = () => {
         setUserSettings(settings);
         if (settings.interface?.showSplashScreen === false) {
           setShowSplash(false);
+          sessionStorage.setItem('splashShown', 'true');
         }
       } catch {
         // 忽略初始化设置读取异常，保留默认界面配置。
@@ -882,6 +905,61 @@ const AppInner: React.FC = () => {
     buttonSfxEnabledRef.current = userSettings?.interface?.buttonSfxEnabled ?? true;
     sfxVolumeRef.current = clampAudioVolume(userSettings?.focus?.sounds?.volume, 50);
   }, [userSettings]);
+
+  const sidebarMenuScrollRef = useRef<HTMLDivElement | null>(null);
+  const focusedSidebarKeyRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    const handleFocusIn = (event: FocusEvent) => {
+      const target = event.target as Element | null;
+      const container = sidebarMenuScrollRef.current;
+      if (!target || !container || !container.contains(target)) {
+        focusedSidebarKeyRef.current = null;
+        return;
+      }
+      focusedSidebarKeyRef.current = extractSidebarItemKey(target);
+    };
+
+    const handleFocusOut = (event: FocusEvent) => {
+      const container = sidebarMenuScrollRef.current;
+      const target = event.target as Element | null;
+      if (!container || !target || !container.contains(target)) {
+        return;
+      }
+      const nextTarget = event.relatedTarget as Element | null;
+      if (!nextTarget || !container.contains(nextTarget)) {
+        focusedSidebarKeyRef.current = null;
+      }
+    };
+
+    document.addEventListener('focusin', handleFocusIn);
+    document.addEventListener('focusout', handleFocusOut);
+    return () => {
+      document.removeEventListener('focusin', handleFocusIn);
+      document.removeEventListener('focusout', handleFocusOut);
+    };
+  }, []);
+
+  const restoreSidebarFocusAfterSwap = useCallback(() => {
+    const key = focusedSidebarKeyRef.current;
+    const container = sidebarMenuScrollRef.current;
+    if (!key || !container) return;
+
+    const activeEl = document.activeElement;
+    if (activeEl && activeEl !== document.body && container.contains(activeEl)) {
+      return;
+    }
+
+    const items = container.querySelectorAll<HTMLElement>(
+      '[data-sidebar-key], [data-testid^="sidebar-nav-"]',
+    );
+    for (const item of Array.from(items)) {
+      if (extractSidebarItemKey(item) === key) {
+        item.focus({ preventScroll: true });
+        break;
+      }
+    }
+  }, []);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -987,7 +1065,9 @@ const AppInner: React.FC = () => {
         const customEvent = e as CustomEvent;
         const task = customEvent.detail;
         if (task) {
-            setCurrentKey('3');
+            setIsAIDrawerOpen(false);
+            setAiDrawerEntry(null);
+            handleNavigateRef.current('3');
             if (task.id) {
                 safeLocalStorageSetItem('pendingFocusTaskId', String(task.id));
             }
@@ -1011,7 +1091,9 @@ const AppInner: React.FC = () => {
         const customEvent = e as CustomEvent;
         const habit = customEvent.detail;
         if (habit) {
-            setCurrentKey('3');
+            setIsAIDrawerOpen(false);
+            setAiDrawerEntry(null);
+            handleNavigateRef.current('3');
             if (habit.id) {
                 safeLocalStorageSetItem('pendingFocusHabitId', String(habit.id));
             }
@@ -1055,27 +1137,90 @@ const AppInner: React.FC = () => {
       }
     }
 
+    if (api?.onFocusPersistError) {
+      const cleanup = api.onFocusPersistError((payload) => {
+        const detail = toAppUserFriendlyError(
+          payload?.message,
+          '刚才完成的专注记录暂未写入本地数据，请稍后到专注页检查。',
+        );
+        void messageApi.open({
+          key: 'focus-persist-error',
+          type: 'warning',
+          content: `后台专注保存失败：${detail}`,
+          duration: 5,
+        });
+      });
+      if (cleanup) {
+        cleanups.push(cleanup);
+      }
+    }
+
     return () => {
       cleanups.forEach((cleanup) => cleanup());
     };
   }, [messageApi]);
 
   useEffect(() => {
-    const api = (window as unknown as { electronAPI?: Window['electronAPI'] }).electronAPI;
-    if (!api?.onOpenPage) return;
+    if (currentKey !== '3' && isFocusFullscreen) {
+      setIsFocusFullscreen(false);
+    }
+  }, [currentKey, isFocusFullscreen]);
 
-    const cleanup = api.onOpenPage((page) => {
+  useEffect(() => {
+    if (isFocusFullscreen) {
+      setIsAIDrawerOpen(false);
+      setAiDrawerEntry(null);
+      setIsUserOptionsVisible(false);
+    }
+  }, [isFocusFullscreen]);
+
+  useEffect(() => {
+    const api = (window as unknown as { electronAPI?: Window['electronAPI'] }).electronAPI;
+    if (!api) return;
+
+    let cancelled = false;
+    let receivedLiveOpenPage = false;
+
+    const applyOpenPageTarget = (page: string | null | undefined) => {
+      if (!page || cancelled) return;
       if (page === 'daily-summary') {
-        setCurrentKey('1');
+        setIsAIDrawerOpen(false);
+        setAiDrawerEntry(null);
+        handleNavigateRef.current('1');
         return;
       }
 
       if (page === 'focus-timer') {
-        setCurrentKey('3');
+        setIsAIDrawerOpen(false);
+        setAiDrawerEntry(null);
+        handleNavigateRef.current('3');
+        return;
       }
+
+      if (isVisibleSidebarKey(page)) {
+        setIsAIDrawerOpen(false);
+        setAiDrawerEntry(null);
+        handleNavigateRef.current(page);
+      }
+    };
+
+    const cleanup = api.onOpenPage?.((page) => {
+      receivedLiveOpenPage = true;
+      applyOpenPageTarget(page);
     });
 
+    if (api.consumePendingOpenPage) {
+      void api.consumePendingOpenPage()
+        .then((pendingPage) => {
+          if (!cancelled && !receivedLiveOpenPage && pendingPage) {
+            applyOpenPageTarget(pendingPage);
+          }
+        })
+        .catch(() => undefined);
+    }
+
     return () => {
+      cancelled = true;
       if (cleanup) cleanup();
     };
   }, []);
@@ -1099,7 +1244,15 @@ const AppInner: React.FC = () => {
   };
 
   const onDragEnd = (result: SidebarDragResult) => {
-    if (!result.destination) return;
+    if (!result.destination || result.destination.index === result.source.index) return;
+    if (
+      result.source.index < 0
+      || result.source.index >= menuItems.length
+      || result.destination.index < 0
+      || result.destination.index >= menuItems.length
+    ) {
+      return;
+    }
 
     const items = Array.from(menuItems);
     const [reorderedItem] = items.splice(result.source.index, 1);
@@ -1123,6 +1276,7 @@ const AppInner: React.FC = () => {
     prevCurrentKeyRef.current = currentKey;
     if (prevKey === '11' && currentKey !== '11') {
       restoreSidebarAfterAI();
+      setAiWorkbenchEntry(null);
     }
   }, [currentKey, restoreSidebarAfterAI]);
 
@@ -1130,6 +1284,7 @@ const AppInner: React.FC = () => {
     if (key === '10') {
       if (currentKey === '11') {
         restoreSidebarAfterAI();
+        setAiWorkbenchEntry(null);
       }
       setNotesEntryMode('journals');
       setCurrentKey('9');
@@ -1145,10 +1300,11 @@ const AppInner: React.FC = () => {
     }
 
     if (key === '11') {
-      if (!aiAssistantEntry) {
-        setAiAssistantEntry(buildAutomaticAIAssistantEntry());
+      if (currentKey !== '11' || !aiWorkbenchEntry) {
+        setAiWorkbenchEntry(buildAutomaticAIAssistantEntry());
       }
       setIsAIDrawerOpen(false);
+      setAiDrawerEntry(null);
       // 进入 AI 工作台时自动收窄主导航为图标轨，把横向空间让给对话主舞台
       if (currentKey !== '11' && !collapsed) {
         prevCollapsedBeforeAIRef.current = false;
@@ -1156,13 +1312,16 @@ const AppInner: React.FC = () => {
       }
     } else if (currentKey === '11') {
       restoreSidebarAfterAI();
+      setAiWorkbenchEntry(null);
     }
 
     setCurrentKey(key);
   };
+  const handleNavigateRef = useRef(handleNavigate);
+  handleNavigateRef.current = handleNavigate;
 
   const handleOpenAIAssistant = (request: AIAssistantLaunchRequest) => {
-    setAiAssistantEntry(createAIAssistantEntryContext(request));
+    setAiDrawerEntry(createAIAssistantEntryContext(request));
     setIsAIDrawerOpen(true);
   };
 
@@ -1176,7 +1335,8 @@ const AppInner: React.FC = () => {
   const handleReturnFromAIAssistant = (entryContext?: AIAssistantEntryContext | null) => {
     const sourcePage = entryContext?.currentPage;
     clearRestoreStates();
-    setAiAssistantEntry(null);
+    setAiDrawerEntry(null);
+    setAiWorkbenchEntry(null);
     setIsAIDrawerOpen(false);
 
     if (sourcePage === 'daily-summary') {
@@ -1354,36 +1514,36 @@ const AppInner: React.FC = () => {
     };
   };
 
-  const ensureAIAssistantEntry = (): AIAssistantEntryContext => {
+  const ensureAIDrawerEntry = (): AIAssistantEntryContext => {
     const automatic = buildAutomaticAIAssistantEntry();
-    if (!aiAssistantEntry || aiAssistantEntry.currentPage !== automatic.currentPage) {
+    if (!aiDrawerEntry || aiDrawerEntry.currentPage !== automatic.currentPage) {
       return automatic;
     }
-    if ((aiAssistantEntry.activeDate ?? undefined) !== (automatic.activeDate ?? undefined)) {
+    if ((aiDrawerEntry.activeDate ?? undefined) !== (automatic.activeDate ?? undefined)) {
       return automatic;
     }
-    const currentSourceState = 'sourceState' in aiAssistantEntry ? aiAssistantEntry.sourceState : undefined;
+    const currentSourceState = 'sourceState' in aiDrawerEntry ? aiDrawerEntry.sourceState : undefined;
     const automaticSourceState = 'sourceState' in automatic ? automatic.sourceState : undefined;
     if (!areEntryValuesEqual(currentSourceState, automaticSourceState)) {
       return automatic;
     }
-    return aiAssistantEntry;
+    return aiDrawerEntry;
   };
 
   const handleOpenGlobalAIDrawer = () => {
     if (isAIDrawerOpen) {
       return;
     }
-    const nextEntry = ensureAIAssistantEntry();
-    setAiAssistantEntry(nextEntry);
+    const nextEntry = ensureAIDrawerEntry();
+    setAiDrawerEntry(nextEntry);
     setIsAIDrawerOpen(true);
   };
 
   // 等 React 提交 isSurfaceActive=true 后再派发 AI 表面同步事件，彻底消除先派发后提交导致的事件丢弃竞态。
   const activeAISurfaceKey = isAIDrawerOpen
-    ? `drawer:${aiAssistantEntry?.requestId ?? 'default'}`
+    ? `drawer:${aiDrawerEntry?.requestId ?? 'default'}`
     : currentKey === '11'
-      ? `workbench:${aiAssistantEntry?.requestId ?? 'default'}`
+      ? `workbench:${aiWorkbenchEntry?.requestId ?? 'default'}`
       : null;
   const prevActiveAISurfaceKeyRef = useRef<string | null>(null);
 
@@ -1462,7 +1622,7 @@ const AppInner: React.FC = () => {
     const activeDate = weeklyReflectionDueDateRef.current;
     weeklyReflectionDueDateRef.current = null;
     setWeeklyReflectionDue(false);
-    setAiAssistantEntry(createAIAssistantEntryContext({
+    setAiDrawerEntry(createAIAssistantEntryContext({
       source: 'ai-assistant',
       currentPage: 'ai-assistant',
       sourceLabel: 'AI 助手',
@@ -1579,12 +1739,13 @@ const AppInner: React.FC = () => {
     }
   }, [messageApi]);
 
-  const handleCloseAIDrawer = () => {
+  const handleCloseAIDrawer = useCallback(() => {
     setIsAIDrawerOpen(false);
-  };
+    setAiDrawerEntry(null);
+  }, []);
 
   const handleOpenAIDrawerSettings = () => {
-    setIsAIDrawerOpen(false);
+    handleCloseAIDrawer();
     openUserOptions('ai');
   };
 
@@ -1650,7 +1811,7 @@ const AppInner: React.FC = () => {
         <AIAssistantPage
           surfaceMode="workbench"
           isSurfaceActive={!isAIDrawerOpen}
-          entryContext={aiAssistantEntry}
+          entryContext={aiWorkbenchEntry}
           onOpenSettings={() => openUserOptions('ai')}
           onReturnToSource={handleReturnFromAIAssistant}
           onNavigateToPage={handleNavigate}
@@ -1666,7 +1827,7 @@ const AppInner: React.FC = () => {
 
   const isFullBleedPage = !isFocusFullscreen && FULL_BLEED_PAGE_KEYS.has(currentKey);
   const isPageScrollPage = false;
-  const aiSurfaceSourceUi = getAIAssistantEntrySourceUi(aiAssistantEntry?.source ?? 'ai-assistant');
+  const aiDrawerSourceUi = getAIAssistantEntrySourceUi(aiDrawerEntry?.source ?? 'ai-assistant');
   const showGlobalAIFloat = !isFocusFullscreen
     && currentKey !== '11'
     && !PAGE_KEYS_WITH_CONTEXTUAL_AI_ENTRY.has(currentKey);
@@ -1723,10 +1884,10 @@ const AppInner: React.FC = () => {
     });
   };
 
-  const handleSplashFinish = () => {
+  const handleSplashFinish = useCallback(() => {
       setShowSplash(false);
       sessionStorage.setItem('splashShown', 'true');
-  };
+  }, []);
 
   if (visualPreview === 'daily-summary-export') {
     return <DailySummaryExportVisualPreview />;
@@ -1735,14 +1896,31 @@ const AppInner: React.FC = () => {
   return (
       <>
         {showSplash ? (
-          <Suspense fallback={null}>
-            <SplashScreen onFinish={handleSplashFinish} />
-          </Suspense>
+          <SectionErrorBoundary
+            fallback={null}
+            onError={(error) => {
+              console.error('[LifeManager] 开屏动画异常，已跳过：', error);
+              releaseBootSplash();
+              setShowSplash(false);
+              sessionStorage.setItem('splashShown', 'true');
+            }}
+          >
+            <Suspense fallback={null}>
+              <SplashScreen onFinish={handleSplashFinish} />
+            </Suspense>
+          </SectionErrorBoundary>
         ) : null}
         {sidebarMenuInteractive ? (
-          <Suspense fallback={null}>
-            <UpdateNotification />
-          </Suspense>
+          <SectionErrorBoundary
+            fallback={null}
+            onError={(error) => {
+              console.error('[LifeManager] 更新提示组件异常：', error);
+            }}
+          >
+            <Suspense fallback={null}>
+              <UpdateNotification />
+            </Suspense>
+          </SectionErrorBoundary>
         ) : null}
         <Layout
           className={`lm-app-shell lm-app-shell--ambient-chrome${isMaximized ? ' lm-app-shell--maximized' : ''}${isFocusFullscreen ? ' lm-app-shell--fullscreen' : (collapsed ? ' lm-app-shell--sidebar-collapsed' : ' lm-app-shell--sidebar-expanded')}`}
@@ -1787,9 +1965,21 @@ const AppInner: React.FC = () => {
                   data-testid="lm-page-transition-layer"
                   data-page-key={currentKey}
                 >
-                  <Suspense fallback={scenicPageLoadingFallback}>
-                    {renderContent(currentKey)}
-                  </Suspense>
+                  <PageErrorBoundary
+                    resetKey={currentKey}
+                    secondaryActionLabel={currentKey !== '1' ? '返回每日总结' : undefined}
+                    onSecondaryAction={currentKey !== '1' ? () => handleNavigate('1') : undefined}
+                    onError={(error) => {
+                      console.error('[LifeManager] 页面渲染异常：', error);
+                      if (currentKey === '3') {
+                        setIsFocusFullscreen(false);
+                      }
+                    }}
+                  >
+                    <Suspense fallback={scenicPageLoadingFallback}>
+                      {renderContent(currentKey)}
+                    </Suspense>
+                  </PageErrorBoundary>
                 </div>
               </div>
             </Content>
@@ -1815,8 +2005,15 @@ const AppInner: React.FC = () => {
                 <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
                   {/* Menu Area - Flex Grow to take available space */}
                   <div
+                    ref={sidebarMenuScrollRef}
                     className="lm-sidebar-menu-scroll"
                     data-testid="lm-sidebar-menu-scroll"
+                    onFocusCapture={(event) => {
+                      const key = extractSidebarItemKey(event.target as Element | null);
+                      if (key) {
+                        focusedSidebarKeyRef.current = key;
+                      }
+                    }}
                     style={{
                       flex: 1,
                       overflowY: 'auto',
@@ -1825,15 +2022,23 @@ const AppInner: React.FC = () => {
                     } as React.CSSProperties}
                   >
                     {sidebarMenuInteractive ? (
-                      <Suspense fallback={sidebarMenuFallback}>
-                        <SidebarMenuDnd
-                          items={menuItems}
-                          currentKey={currentKey}
-                          collapsed={collapsed}
-                          onNavigate={handleNavigate}
-                          onDragEnd={onDragEnd}
-                        />
-                      </Suspense>
+                      <SectionErrorBoundary
+                        fallback={sidebarMenuFallback}
+                        onError={(error) => {
+                          console.error('[LifeManager] 可拖拽侧边栏异常，已回退静态导航：', error);
+                        }}
+                      >
+                        <Suspense fallback={sidebarMenuFallback}>
+                          <SidebarMenuDnd
+                            items={menuItems}
+                            currentKey={currentKey}
+                            collapsed={collapsed}
+                            onNavigate={handleNavigate}
+                            onDragEnd={onDragEnd}
+                          />
+                          <SidebarMenuMountNotifier onMounted={restoreSidebarFocusAfterSwap} />
+                        </Suspense>
+                      </SectionErrorBoundary>
                     ) : sidebarMenuFallback}
                   </div>
 
@@ -2092,13 +2297,31 @@ const AppInner: React.FC = () => {
           />
         </div>
       ) : null}
-      <Suspense fallback={null}>
-        <UserOptionsModal
-          visible={isUserOptionsVisible}
-          onClose={() => setIsUserOptionsVisible(false)}
-          initialTab={userOptionsInitialTab}
-        />
-      </Suspense>
+      <SectionErrorBoundary
+        resetKeys={[isUserOptionsVisible, userOptionsInitialTab]}
+        title="设置面板暂时无法显示"
+        description="设置窗口加载时出了点问题，点击重新加载试一下。"
+        secondaryActionLabel="关闭"
+        onSecondaryAction={() => setIsUserOptionsVisible(false)}
+        style={{
+          position: 'fixed',
+          bottom: 24,
+          right: 24,
+          width: 360,
+          zIndex: 1300,
+        }}
+        onError={(error) => {
+          console.error('[LifeManager] 设置弹窗渲染异常：', error);
+        }}
+      >
+        <Suspense fallback={null}>
+          <UserOptionsModal
+            visible={isUserOptionsVisible}
+            onClose={() => setIsUserOptionsVisible(false)}
+            initialTab={userOptionsInitialTab}
+          />
+        </Suspense>
+      </SectionErrorBoundary>
       {showGlobalAIFloat ? (
         <FloatButton
           className="lm-global-ai-float"
@@ -2111,7 +2334,7 @@ const AppInner: React.FC = () => {
         />
       ) : null}
       <Drawer
-        title={aiSurfaceSourceUi.sourceLabel || 'AI 助手'}
+        title={aiDrawerSourceUi.sourceLabel || 'AI 助手'}
         placement="right"
         size={AI_DRAWER_WIDTH}
         open={isAIDrawerOpen}
@@ -2140,19 +2363,29 @@ const AppInner: React.FC = () => {
           },
         }}
       >
-        <Suspense fallback={pageLoadingFallback}>
-          <AIAssistantPage
-            surfaceMode="drawer"
-            isSurfaceActive={isAIDrawerOpen}
-            entryContext={aiAssistantEntry}
-            onOpenSettings={handleOpenAIDrawerSettings}
-            onReturnToSource={handleReturnFromAIAssistant}
-            onNavigateToPage={(pageKey) => {
-              handleCloseAIDrawer();
-              handleNavigate(pageKey);
-            }}
-          />
-        </Suspense>
+        <SectionErrorBoundary
+          resetKeys={[isAIDrawerOpen, aiDrawerEntry?.requestId]}
+          title="AI 助手暂时无法显示"
+          description="右侧 AI 对话加载时出了点问题，点击重新加载试一下。"
+          style={{ margin: 16, width: 'calc(100% - 32px)' }}
+          onError={(error) => {
+            console.error('[LifeManager] AI 抽屉渲染异常：', error);
+          }}
+        >
+          <Suspense fallback={pageLoadingFallback}>
+            <AIAssistantPage
+              surfaceMode="drawer"
+              isSurfaceActive={isAIDrawerOpen}
+              entryContext={aiDrawerEntry}
+              onOpenSettings={handleOpenAIDrawerSettings}
+              onReturnToSource={handleReturnFromAIAssistant}
+              onNavigateToPage={(pageKey) => {
+                handleCloseAIDrawer();
+                handleNavigate(pageKey);
+              }}
+            />
+          </Suspense>
+        </SectionErrorBoundary>
       </Drawer>
       </>
   );

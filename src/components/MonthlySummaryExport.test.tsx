@@ -216,7 +216,9 @@ describe('MonthlySummaryExport', () => {
     expect(screen.queryByText(/LifeManager Botanical/)).not.toBeInTheDocument();
     expect(screen.getByText(/生成于/)).toBeInTheDocument();
     expect(screen.queryByText(/Generated on/)).not.toBeInTheDocument();
-    expect(screen.getByAltText('LifeManager')).toHaveAttribute('crossorigin', 'anonymous');
+    const brandIcon = screen.getByTestId('monthly-summary-export-brand-icon');
+    expect(brandIcon.tagName.toLowerCase()).toBe('svg');
+    expect(document.getElementById('monthly-summary-export')?.querySelector('img[crossorigin]')).toBeNull();
 
     captured.pieProps = [];
     captured.lineProps = [];

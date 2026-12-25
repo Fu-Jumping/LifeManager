@@ -1,8 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
+  decodeCsvBuffer,
+  MAX_SLEEP_NIGHT_AWAKENINGS,
   mergeSleepImportBatch,
   parseCsvTable,
   parseMappedSleepCsv,
+  parseMappedSleepCsvWithStats,
+  parseVendorSleepCsvWithStats,
 } from './sleepImport';
 
 describe('sleepImport', () => {
@@ -139,7 +143,7 @@ describe('sleepImport', () => {
       wakeEnergy: undefined,
     });
 
-    // 同日先有 8h 主睡眠再有一行 30m 午睡，保留 8h 主睡眠不被午睡覆盖
+    // 同日先有 8h 主睡眠再有一行 30m 午睡，保留 8h 主睡眠并把午睡收入 naps（不把午睡备注混入主睡眠）
     const batch = mergeSleepImportBatch(
       [],
       [
@@ -155,8 +159,16 @@ describe('sleepImport', () => {
       wakeTime: '07:00',
       duration: 480,
       quality: 4,
-      memo: '午睡',
+      memo: undefined,
     });
+    expect(batch.records[0].naps).toEqual([
+      expect.objectContaining({
+        startTime: '13:00',
+        endTime: '13:30',
+        duration: 30,
+        note: '午睡',
+      }),
+    ]);
   });
 
   it('HLTHSTAT-4: treats unquoted mid-field quotes literally without swallowing subsequent rows', () => {
@@ -213,5 +225,71 @@ describe('sleepImport', () => {
     expect(table2.rows).toHaveLength(2);
     expect(table2.rows[1]['日期']).toBe('2026-05-02');
     expect(table2.rows[1]['备注']).toBe('正常带逗号,备注');
+  });
+
+  it('T11-02: decodes UTF-8, BOM, and GB18030 Chinese Excel/watch CSV buffers without mojibake', () => {
+    const utf8Text = '日期,入睡时间,起床时间,备注\n2026-05-09,23:20,06:50,深睡';
+    const utf8Buf = new TextEncoder().encode(utf8Text).buffer;
+    expect(decodeCsvBuffer(utf8Buf)).toEqual({ text: utf8Text, encoding: 'utf-8' });
+
+    // 构造 GB18030 / GBK 字节流："日期,入睡时间,起床时间,备注\n2026-05-09,23:20,06:50,早睡"
+    const gbkBytes = new Uint8Array([
+      0xc8, 0xd5, 0xc6, 0xda, 0x2c, // 日期,
+      0xc8, 0xeb, 0xcb, 0xaf, 0xca, 0xb1, 0xbc, 0xe4, 0x2c, // 入睡时间,
+      0xc6, 0xf0, 0xb4, 0xb2, 0xca, 0xb1, 0xbc, 0xe4, 0x2c, // 起床时间,
+      0xb1, 0xb8, 0xd7, 0xa2, 0x0a, // 备注\n
+      0x32, 0x30, 0x32, 0x36, 0x2d, 0x30, 0x35, 0x2d, 0x30, 0x39, 0x2c, // 2026-05-09,
+      0x32, 0x33, 0x3a, 0x32, 0x30, 0x2c, // 23:20,
+      0x30, 0x36, 0x3a, 0x35, 0x30, 0x2c, // 06:50,
+      0xd4, 0xe7, 0xcb, 0xaf, // 早睡
+    ]);
+    const decodedGbk = decodeCsvBuffer(gbkBytes.buffer);
+    expect(decodedGbk.encoding).toBe('gb18030');
+    expect(decodedGbk.text).toBe('日期,入睡时间,起床时间,备注\n2026-05-09,23:20,06:50,早睡');
+
+    const table = parseCsvTable(decodedGbk.text);
+    const parsed = parseVendorSleepCsvWithStats('huawei', table);
+    expect(parsed?.drafts).toHaveLength(1);
+    expect(parsed?.drafts[0]).toMatchObject({
+      date: '2026-05-09',
+      bedTime: '23:20',
+      wakeTime: '06:50',
+      memo: '早睡',
+    });
+  });
+
+  it('T11-03: handles leading whitespace before quoted CSV fields, parses ms/offset datetimes, tracks skipped counts, and clamps awakenings', () => {
+    const csv = [
+      '日期,入睡时间,起床时间,夜醒次数,备注',
+      '2026-05-09, 2026-05-09 23:20:00.000, 2026-05-10 07:05:00+08:00, 99, "梦多, 早醒"',
+      '2026-02-30, 23:00, 07:00, 1, 无效日期',
+      '2026-05-10, 23:00, 23:00, 0, 同刻零时长',
+      '2099-01-01, 23:00, 07:00, 0, 未来日期',
+    ].join('\n');
+
+    const table = parseCsvTable(csv);
+    expect(table.rows[0]['备注']).toBe('梦多, 早醒');
+
+    const parsed = parseMappedSleepCsvWithStats(table, {
+      date: '日期',
+      bedTime: '入睡时间',
+      wakeTime: '起床时间',
+      nightAwakenings: '夜醒次数',
+      memo: '备注',
+    });
+
+    expect(parsed.drafts).toHaveLength(1);
+    expect(parsed.drafts[0]).toMatchObject({
+      date: '2026-05-09',
+      bedTime: '23:20',
+      nightAwakenings: MAX_SLEEP_NIGHT_AWAKENINGS,
+      memo: '梦多, 早醒',
+    });
+    expect(parsed.skippedCount).toBe(3);
+    expect(parsed.invalidRowCount).toBe(1);
+    expect(parsed.zeroDurationCount).toBe(1);
+    expect(parsed.futureRowCount).toBe(1);
+    expect(parsed.skippedRowNumbers).toEqual([3, 4, 5]);
+    expect(parsed.warnings[0]).toContain('已过滤 3 行');
   });
 });

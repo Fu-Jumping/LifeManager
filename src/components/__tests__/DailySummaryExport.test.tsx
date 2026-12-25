@@ -446,6 +446,7 @@ describe('DailySummaryExport', () => {
     const img = container.querySelector('.daily-summary-export-markdown__image img') as HTMLImageElement;
     expect(img).toBeTruthy();
     expect(img.getAttribute('src')).toBe('lifemanager-file://C/Users/test/photo.png');
+    expect(img).toHaveAttribute('crossorigin', 'anonymous');
 
     expect(screen.getByText('隔日习惯-到期')).toBeInTheDocument();
     expect(screen.queryByText('隔日习惯-未到期')).not.toBeInTheDocument();

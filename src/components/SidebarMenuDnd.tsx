@@ -25,8 +25,15 @@ const SidebarMenuDnd: React.FC<SidebarMenuDndProps> = ({
 }) => {
   const sidebarStateClass = collapsed ? 'sidebar-item--collapsed' : 'sidebar-item--expanded';
 
+  const handleDragEnd = (result: SidebarDragResult) => {
+    if (!result.destination || result.destination.index === result.source.index) {
+      return;
+    }
+    onDragEnd(result);
+  };
+
   return (
-    <DragDropContext onDragEnd={onDragEnd}>
+    <DragDropContext onDragEnd={handleDragEnd}>
       <Droppable droppableId="sidebar-menu">
         {(provided) => (
           <div
@@ -43,6 +50,12 @@ const SidebarMenuDnd: React.FC<SidebarMenuDndProps> = ({
                     cursor: 'pointer',
                     WebkitAppRegion: 'no-drag',
                   };
+                  const dragHandleKeyDown = (
+                    dragProvided.dragHandleProps as
+                      | { onKeyDown?: React.KeyboardEventHandler<HTMLDivElement> }
+                      | null
+                      | undefined
+                  )?.onKeyDown;
                   const dragHandleClassName = `sidebar-item__drag-handle${!collapsed && snapshot.isDragging ? ' sidebar-item__drag-handle--visible' : ''}`;
 
                   return (
@@ -56,11 +69,13 @@ const SidebarMenuDnd: React.FC<SidebarMenuDndProps> = ({
                         ref={dragProvided.innerRef}
                         {...dragProvided.draggableProps}
                         {...dragProvided.dragHandleProps}
+                        data-sidebar-key={item.key}
                         role="button"
                         tabIndex={dragProvided.dragHandleProps?.tabIndex ?? 0}
                         aria-current={currentKey === item.key ? 'page' : undefined}
                         onClick={() => onNavigate(item.key)}
                         onKeyDown={(event) => {
+                          dragHandleKeyDown?.(event);
                           if (event.repeat) return;
                           if (!event.defaultPrevented && event.key === 'Enter') {
                             event.preventDefault();

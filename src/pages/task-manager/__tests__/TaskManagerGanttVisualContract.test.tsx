@@ -241,4 +241,104 @@ describe('TaskManagerGanttView visual contract', () => {
     expect(ganttSceneCss).not.toContain('border-left: 2px solid');
     expect(ganttSceneCss).not.toContain('#52c41a');
   });
+
+  it('T06-06: fills min-height 100% on <4 tasks, avoids DST drift, auto-focuses recurring tasks, re-focuses on filter changes, clamps empty overlay, and warns on recurring rule delete', async () => {
+    // 1. <4 tasks sets height: 100% (not locked to 260px), compact single-day segment class, and clamped empty overlay CSS
+    const singleDayTask: Task = {
+      id: 'single-1',
+      title: '单日短条',
+      status: 'todo',
+      isDailyPlan: false,
+      timeSpent: 0,
+      startDate: '2026-06-20',
+      endDate: '2026-06-20',
+      createdAt: '2026-06-01T08:00:00.000Z',
+      updatedAt: '2026-06-01T08:00:00.000Z',
+    };
+    const { rerender } = render(
+      <TaskManagerGanttView tasks={[singleDayTask]} logicalDate="2026-06-20" onView={vi.fn()} />,
+    );
+    const content = await screen.findByTestId('task-gantt-content');
+    expect(content).toHaveStyle({ height: '100%' });
+    expect(screen.getByTestId('task-gantt-segment-single-1')).toHaveClass('task-manager-gantt__segment--compact');
+    expect(ganttSceneCss).toContain('flex: 1 0 auto;');
+    expect(ganttSceneCss).toContain('clamp(18px, calc(var(--task-manager-gantt-label-width, 200px) + 18px), max(18px, calc(100% - 240px)))');
+
+    // 2. DST 1-day drift check under America/New_York across spring-forward (2026-03-08)
+    const originalTz = process.env.TZ;
+    process.env.TZ = 'America/New_York';
+    try {
+      const dstTask: Task = {
+        id: 'dst-span',
+        title: '跨夏令时任务',
+        status: 'todo',
+        isDailyPlan: false,
+        timeSpent: 0,
+        startDate: '2026-03-08',
+        endDate: '2026-03-10',
+        createdAt: '2026-03-01T08:00:00.000Z',
+        updatedAt: '2026-03-01T08:00:00.000Z',
+      };
+      rerender(
+        <TaskManagerGanttView tasks={[dstTask]} logicalDate="2026-03-07" onView={vi.fn()} />,
+      );
+      const dstSeg = await screen.findByTestId('task-gantt-segment-dst-span');
+      // startDate is 2026-03-06, dstTask starts 2026-03-08 (offset=2 -> 200 + 2*40 + 4 = 284px), 3 days -> 112px
+      expect(dstSeg.style.left).toBe('284px');
+      expect(dstSeg.style.width).toBe('112px');
+    } finally {
+      if (originalTz === undefined) {
+        delete process.env.TZ;
+      } else {
+        process.env.TZ = originalTz;
+      }
+    }
+
+    // 3. Auto-focuses future recurring tasks and re-focuses when filterFocusKey changes after manual navigation
+    const futureRecurring: Task = {
+      id: 'rec-future',
+      title: '未来周期规则',
+      status: 'todo',
+      isDailyPlan: false,
+      timeSpent: 0,
+      dateMode: 'recurring',
+      startDate: '2026-09-10',
+      recurringRule: { frequency: 'daily', interval: 1 },
+      createdAt: '2026-06-01T08:00:00.000Z',
+      updatedAt: '2026-06-01T08:00:00.000Z',
+    };
+    rerender(
+      <TaskManagerGanttView
+        tasks={[futureRecurring]}
+        recurringTemplates={[futureRecurring]}
+        filterFocusKey="all"
+        logicalDate="2026-06-20"
+        onView={vi.fn()}
+        onDelete={vi.fn()}
+      />,
+    );
+    expect(await screen.findByTestId('task-gantt-content')).toHaveAttribute('data-range-start', '2026-09-09');
+
+    // User clicks 前30天 manually, then filterFocusKey changes -> re-focuses cleanly
+    fireEvent.click(screen.getByRole('button', { name: /前30天/ }));
+    expect(screen.getByTestId('task-gantt-content')).toHaveAttribute('data-range-start', '2026-08-10');
+
+    rerender(
+      <TaskManagerGanttView
+        tasks={[futureRecurring]}
+        recurringTemplates={[futureRecurring]}
+        filterFocusKey="week"
+        logicalDate="2026-06-20"
+        onView={vi.fn()}
+        onDelete={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId('task-gantt-content')).toHaveAttribute('data-range-start', '2026-09-09');
+
+    // 4. Recurring row delete Popconfirm warns clearly about deleting the whole recurring rule
+    const deleteRuleBtn = screen.getByRole('button', { name: '删除重复规则' });
+    fireEvent.click(deleteRuleBtn);
+    expect(await screen.findByText('确定删除整条重复任务规则吗？')).toBeInTheDocument();
+    expect(screen.getByText(/将移入回收站并隐藏全部未来重复日程/)).toBeInTheDocument();
+  });
 });

@@ -77,12 +77,16 @@ const CalendarLeftRail: React.FC<CalendarLeftRailProps> = ({
     const clearBodyDragging = () => {
       clearActiveTaskDragPayload();
       document.body.classList.remove('is-cal-dragging');
+      document.querySelectorAll('.cal-backlog-card.is-dragging').forEach((el) => {
+        el.classList.remove('is-dragging');
+      });
     };
     window.addEventListener('dragend', clearBodyDragging);
+    window.addEventListener('drop', clearBodyDragging);
     return () => {
       window.removeEventListener('dragend', clearBodyDragging);
-      clearActiveTaskDragPayload();
-      document.body.classList.remove('is-cal-dragging');
+      window.removeEventListener('drop', clearBodyDragging);
+      clearBodyDragging();
     };
   }, []);
   const rows = useMemo(() => buildMiniRows(month, startOfWeek), [month, startOfWeek]);

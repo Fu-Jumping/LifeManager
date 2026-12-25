@@ -100,13 +100,13 @@ describe('SleepHealthSection layout（原型睡眠主舞台）', () => {
     renderSection();
 
     const strip = await screen.findByTestId('health-kpi-strip');
-    // 近 7 晚均值：净睡眠 (445 + 470 + 400) / 3 = 438 → 7h 18m（00:20 入睡晚于起床阈值前的口径与原型一致）
-    expect(strip.textContent).toContain('7h 18m');
-    expect(strip.textContent).toContain('在床 7h 33m');
+    // T11-06：顶部 KPI 与底部洞察统一委托 wellnessTrends.ts（净睡眠 (445 + 450 + 440) / 3 = 445 → 7h 25m）
+    expect(strip.textContent).toContain('7h 25m');
+    expect(strip.textContent).toContain('在床 7h 40m');
     // 平均质量 (4+5+3)/3 = 4.0
     expect(strip.textContent).toContain('4.0');
-    // 作息达标率：净睡眠 ≥7h 的两晚 / 3 → 67%
-    expect(strip.textContent).toContain('67%');
+    // 作息达标率：净睡眠 ≥7h 的三晚 / 3 → 100%
+    expect(strip.textContent).toContain('100%');
     expect(strip.textContent).toContain('入睡规律度');
     expect(screen.getByTitle('净睡眠达到 7 小时及以上的天数占比')).toBeInTheDocument();
   });
@@ -320,6 +320,50 @@ describe('SleepHealthSection layout（原型睡眠主舞台）', () => {
     expect(empty.textContent).toContain('还没有睡眠记录');
     expect(empty.textContent).toMatch(/近 \d+ 晚平均/);
     expect(screen.getByTestId('sleep-quick-record')).toHaveTextContent('按均值快速记录');
+  });
+
+  it('T11-06: aligns top KPIs, chart/workspace deduped record, and bottom trend insight when duplicate dates and nap-only records exist', async () => {
+    const todayStr = today.format('YYYY-MM-DD');
+    const yesterdayStr = today.subtract(1, 'day').format('YYYY-MM-DD');
+    getDBMock.mockResolvedValue({
+      sleepRecords: [
+        createSleepRecord({
+          id: 'sleep-stale',
+          date: todayStr,
+          bedTime: '01:00',
+          wakeTime: '07:00',
+          duration: 360,
+          sleepLatencyMinutes: 0,
+          updatedAt: '2026-05-10T06:00:00.000Z',
+        }),
+        createSleepRecord({
+          id: 'sleep-latest',
+          date: todayStr,
+          bedTime: '23:00',
+          wakeTime: '07:00',
+          duration: 480,
+          sleepLatencyMinutes: 0,
+          updatedAt: '2026-05-10T09:00:00.000Z',
+        }),
+        createSleepRecord({
+          id: 'sleep-nap-only',
+          date: yesterdayStr,
+          bedTime: '00:00',
+          wakeTime: '00:00',
+          duration: 0,
+          naps: [{ id: 'n1', startTime: '13:00', endTime: '13:35', duration: 35 }],
+        }),
+      ],
+    });
+
+    renderSection();
+
+    const strip = await screen.findByTestId('health-kpi-strip');
+    const trendPanel = await screen.findByTestId('health-sleep-trend-panel');
+    expect(strip.textContent).toContain('8h 00m');
+    expect(screen.getByTestId('sleep-trend-duration')).toHaveTextContent('8h 00m');
+    expect(trendPanel.textContent).toContain('夜间 8.0h');
+    expect(screen.getByTestId('sleep-bed-chip')).toHaveTextContent('入睡 23:00');
   });
 
   it('SLP-05 & SLP-06: renders 20:30 early bedtime rhythm bar from top 0% and keeps chart-tip em high-contrast', async () => {

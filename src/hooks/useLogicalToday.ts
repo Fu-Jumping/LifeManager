@@ -1,9 +1,14 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { formatLogicalDate, normalizeDayStartHour } from '../utils/logicalDate';
 
 const MAX_TIMEOUT_MS = 2_147_483_647;
 const MIN_TIMEOUT_MS = 1_000;
 const BOUNDARY_GUARD_MS = 50;
+
+export interface UseLogicalTodayOptions {
+  enabled?: boolean;
+  onBeforeDateChange?: (prevDate: string, nextDate: string) => void | Promise<void>;
+}
 
 function computeMsUntilNextBoundary(now: Date, dayStartHour: number): number {
   const normalizedHour = normalizeDayStartHour(dayStartHour);
@@ -23,13 +28,27 @@ function computeMsUntilNextBoundary(now: Date, dayStartHour: number): number {
   return Math.min(MAX_TIMEOUT_MS, Math.max(MIN_TIMEOUT_MS, rawDelay));
 }
 
-export function useLogicalToday(dayStartHour = 0): string {
+export function useLogicalToday(
+  dayStartHour = 0,
+  options?: UseLogicalTodayOptions,
+): string {
   const normalizedHour = normalizeDayStartHour(dayStartHour);
+  const enabled = options?.enabled !== false;
+  const onBeforeDateChangeRef = useRef(options?.onBeforeDateChange);
+  useEffect(() => {
+    onBeforeDateChangeRef.current = options?.onBeforeDateChange;
+  }, [options?.onBeforeDateChange]);
+
   const [logicalToday, setLogicalToday] = useState<string>(() =>
     formatLogicalDate(undefined, normalizedHour),
   );
+  const logicalTodayRef = useRef<string>(logicalToday);
 
   useEffect(() => {
+    if (!enabled) {
+      return undefined;
+    }
+
     let timerId: ReturnType<typeof setTimeout> | undefined;
 
     const clearScheduled = () => {
@@ -41,7 +60,21 @@ export function useLogicalToday(dayStartHour = 0): string {
 
     const syncLogicalToday = () => {
       const next = formatLogicalDate(undefined, normalizedHour);
-      setLogicalToday((prev) => (prev === next ? prev : next));
+      const prev = logicalTodayRef.current;
+      if (prev !== next) {
+        logicalTodayRef.current = next;
+        try {
+          const maybePromise = onBeforeDateChangeRef.current?.(prev, next);
+          if (maybePromise && typeof (maybePromise as Promise<void>).then === 'function') {
+            void (maybePromise as Promise<void>).catch((error) => {
+              console.error('useLogicalToday onBeforeDateChange failed:', error);
+            });
+          }
+        } catch (error) {
+          console.error('useLogicalToday onBeforeDateChange failed:', error);
+        }
+        setLogicalToday(next);
+      }
     };
 
     const scheduleNext = () => {
@@ -97,7 +130,7 @@ export function useLogicalToday(dayStartHour = 0): string {
         document.removeEventListener('visibilitychange', handleVisibilityChange);
       }
     };
-  }, [normalizedHour]);
+  }, [normalizedHour, enabled]);
 
   return logicalToday;
 }

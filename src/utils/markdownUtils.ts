@@ -39,17 +39,45 @@ export const parseMarkdown = (markdown: string): Block[] => {
 
   // Process inline styles (bold) -> <strong>
   const processInline = (text: string): string => {
-    // Escape HTML first to prevent XSS and ensure correct rendering
-    let processed = text
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;")
-      .replace(/'/g, "&#039;");
+    // Escape HTML first to prevent XSS and ensure correct rendering,
+    // while preserving already-escaped basic HTML entities and decoding Markdown \< \> escapes
+    // so literal angle-bracket text does not double-escape across round-trips.
+    let processed = text.replace(
+      /\\+([<>])|&(lt|gt|amp|quot|#0?39);|[&<>"']/g,
+      (match, escapedBracket: string | undefined, entity: string | undefined) => {
+        if (escapedBracket) {
+          const slashes = match.slice(0, -1);
+          const remainingSlashes = slashes.length % 2 === 1 ? slashes.slice(0, -1) : slashes;
+          return `${remainingSlashes}${escapedBracket === '<' ? '&lt;' : '&gt;'}`;
+        }
+        if (entity) {
+          const lower = entity.toLowerCase();
+          if (lower === 'lt') return '&lt;';
+          if (lower === 'gt') return '&gt;';
+          if (lower === 'amp') return '&amp;';
+          if (lower === 'quot') return '&quot;';
+          return '&#039;';
+        }
+        switch (match) {
+          case '&':
+            return '&amp;';
+          case '<':
+            return '&lt;';
+          case '>':
+            return '&gt;';
+          case '"':
+            return '&quot;';
+          case "'":
+            return '&#039;';
+          default:
+            return match;
+        }
+      },
+    );
 
     // Replace **text** with <strong>text</strong>
     processed = processed.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>');
-    
+
     return processed;
   };
 
@@ -125,15 +153,88 @@ export const parseMarkdown = (markdown: string): Block[] => {
   return blocks.length > 0 ? blocks : [{ id: uuidv4(), type: 'p', content: '' }];
 };
 
+const isSafeInlineLinkHref = (rawHref: string): boolean => (
+  /^(?:https?:\/\/|mailto:|lifemanager-file:\/\/)/i.test(rawHref.trim())
+);
+
+const decodeSerializedEntitiesPreservingAngleTags = (value: string): string => {
+  const result = value.replace(/&nbsp;/g, ' ');
+  let openEscapedTag = false;
+
+  return result.replace(
+    /&(lt|gt|quot|#0?39|amp);/gi,
+    (full, entityName: string, offset: number, source: string) => {
+      const lower = entityName.toLowerCase();
+      if (lower === 'lt') {
+        const nextChar = source[offset + full.length] ?? '';
+        if (nextChar && !/\s/.test(nextChar)) {
+          openEscapedTag = true;
+          return '&lt;';
+        }
+        return '<';
+      }
+      if (lower === 'gt') {
+        if (openEscapedTag) {
+          openEscapedTag = false;
+          return '&gt;';
+        }
+        return '>';
+      }
+      if (lower === 'quot') return '"';
+      if (lower === '#039' || lower === '#39') return "'";
+      if (lower === 'amp') {
+        const after = source.slice(offset + full.length);
+        if (/^(?:lt|gt|quot|amp|#0?39);/i.test(after)) {
+          return '&amp;';
+        }
+        return '&';
+      }
+      return full;
+    },
+  );
+};
+
 export const serializeMarkdown = (blocks: Block[]): string => {
   return blocks.map(block => {
     // Process inline HTML -> Markdown
-    // <strong>text</strong> -> **text**
-    // <b>text</b> -> **text**
     let content = block.content || '';
-    
-    // Replace <b> / <strong> (with optional attributes) with **, dropping empty bold tags.
-    content = content.replace(/<span\b[^>]*style\s*=\s*(["'])[^"']*font-weight\s*:\s*(?:bold|[6-9]00)\b[^"']*\1[^>]*>([\s\S]*?)<\/span>/gi, '<strong>$2</strong>');
+
+    // Normalize styled <span> elements produced by contentEditable into semantic inline tags.
+    content = content.replace(
+      /<span\b[^>]*style\s*=\s*(["'])[^"']*font-weight\s*:\s*(?:bold|[6-9]00)\b[^"']*\1[^>]*>([\s\S]*?)<\/span>/gi,
+      '<strong>$2</strong>',
+    );
+    content = content.replace(
+      /<span\b[^>]*style\s*=\s*(["'])[^"']*font-style\s*:\s*italic\b[^"']*\1[^>]*>([\s\S]*?)<\/span>/gi,
+      '<em>$2</em>',
+    );
+    content = content.replace(
+      /<span\b[^>]*style\s*=\s*(["'])[^"']*text-decoration(?:-line)?\s*:\s*[^"']*line-through[^"']*\1[^>]*>([\s\S]*?)<\/span>/gi,
+      '<del>$2</del>',
+    );
+
+    // Preserve inline code, safe links, strikethrough, italic, and bold cleanly.
+    content = content.replace(/<code(?:\s[^>]*)?>([\s\S]*?)<\/code>/gi, (_match, inner: string) => {
+      const cleaned = inner.replace(/<br\s*\/?>/gi, '');
+      return cleaned.trim() ? `\`${cleaned}\`` : '';
+    });
+    content = content.replace(
+      /<a\b[^>]*\bhref\s*=\s*(["'])(.*?)\1[^>]*>([\s\S]*?)<\/a>/gi,
+      (_match, _quote: string, rawHref: string, inner: string) => {
+        const cleaned = inner.replace(/<br\s*\/?>/gi, '').trim();
+        if (!cleaned) return '';
+        const href = rawHref.trim();
+        return isSafeInlineLinkHref(href) ? `[${cleaned}](${href})` : cleaned;
+      },
+    );
+    content = content.replace(/<(?:del|s|strike)(?:\s[^>]*)?>([\s\S]*?)<\/(?:del|s|strike)>/gi, (_match, inner: string) => {
+      const cleaned = inner.replace(/<br\s*\/?>/gi, '');
+      return cleaned.trim() ? `~~${cleaned}~~` : '';
+    });
+    content = content.replace(/<(?:em|i)(?:\s[^>]*)?>([\s\S]*?)<\/(?:em|i)>/gi, (_match, inner: string) => {
+      const cleaned = inner.replace(/<br\s*\/?>/gi, '');
+      return cleaned.trim() ? `*${cleaned}*` : '';
+    });
     content = content.replace(/<(?:strong|b)(?:\s[^>]*)?>([\s\S]*?)<\/(?:strong|b)>/gi, (_match, inner: string) => {
       const cleaned = inner.replace(/<br\s*\/?>/gi, '');
       return cleaned.trim() ? `**${cleaned}**` : '';
@@ -143,18 +244,12 @@ export const serializeMarkdown = (blocks: Block[]): string => {
     content = content.replace(/(?:<br\s*\/?>\s*)+$/gi, '');
     content = content.replace(/<br\s*\/?>/gi, ' ');
 
-    // Remove other HTML tags with a proper tag-name boundary so <br>, <blockquote>, etc. cannot leak.
-    content = content.replace(/<(?!\/?(?:strong|b)(?=[\s/>]))[^>]+>/gi, '');
+    // Strip any remaining unsupported HTML tags.
+    content = content.replace(/<[^>]+>/g, '');
 
-    // Replace &nbsp; -> space and decode entities.
-    content = content.replace(/&nbsp;/g, ' ');
-    content = content
-      .replace(/&lt;/g, "<")
-      .replace(/&gt;/g, ">")
-      .replace(/&quot;/g, '"')
-      .replace(/&#039;/g, "'")
-      .replace(/&amp;/g, "&");
-    
+    // Preserve safe escaping of literal <tag angle-bracket text while decoding plain-text entities.
+    content = decodeSerializedEntitiesPreservingAngleTags(content);
+
     const normalized = content.trim().toLowerCase();
     if (normalized === '<br>' || normalized === '<br/>' || normalized === '<br />') {
       content = '';

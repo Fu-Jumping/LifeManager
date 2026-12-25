@@ -5,6 +5,13 @@ import { QUALITY_OPTIONS } from '../../components/Sleep/constants';
 import { MEAL_LABELS } from '../../constants/diet';
 import { homeV1Assets } from '../../assets/home-v1/homeV1AssetManifest';
 import { resolveTasksForDate } from '../../services/recurringTasks';
+import {
+  computeSleepWindowKpis,
+  dedupeSleepRecordsByDate,
+  isNapOnlySleepRecord,
+  resolveNetSleepDurationMinutes,
+  resolveTotalNapDurationMinutes,
+} from '../../services/wellnessTrends';
 import { isActiveSyncEntity, findActiveHabitRecord, isActiveFocusLog } from '../../utils/syncFilters';
 import { isLogicalToday, parseHourMinute, toLogicalDayMinutes } from '../../utils/logicalDate';
 import { calculateHabitStreak, isHabitDueOnDate as isHabitDueOnDateShared } from '../../utils/habitSchedule';
@@ -276,23 +283,73 @@ const buildHomeTasks = (data: DBData, currentDate: string): HomeTaskView[] => {
 };
 
 const buildSleepView = (data: DBData, currentDate: string): HomeSleepView => {
-  const records = data.sleepRecords.filter(isActiveSyncEntity);
-  const record = records.find((item) => item.date === currentDate) ?? null;
-  const yesterday = records.find(
+  const dayStartHour = data.settings?.schedule?.dayStartHour ?? 0;
+  const dedupedRecords = dedupeSleepRecordsByDate(
+    data.sleepRecords.filter(isActiveSyncEntity),
+  );
+  const record = dedupedRecords.find((item) => item.date === currentDate) ?? null;
+  const yesterday = dedupedRecords.find(
     (item) => item.date === dayjs(currentDate).subtract(1, 'day').format('YYYY-MM-DD'),
   ) ?? null;
 
-  const weekStart = dayjs(currentDate).subtract(6, 'day').format('YYYY-MM-DD');
-  const weekRecords = records.filter(
-    (item) => item.date >= weekStart && item.date <= currentDate,
-  );
-  const weekAverageMinutes = weekRecords.length > 0
-    ? Math.round(weekRecords.reduce((sum, item) => sum + item.duration, 0) / weekRecords.length)
-    : null;
+  const weekKpis = computeSleepWindowKpis(dedupedRecords, currentDate, {
+    windowDays: 7,
+    dayStartHour,
+  });
+  const weekAverageMinutes = weekKpis.averageDurationMinutes === null
+    ? null
+    : weekKpis.avgNetMinutes;
+  const weekAverageDuration = weekAverageMinutes === null
+    ? null
+    : buildHomeDuration(weekAverageMinutes);
 
-  const quality = record
-    ? QUALITY_OPTIONS.find((option) => option.value === record.quality) ?? null
+  if (!record) {
+    return {
+      record: null,
+      duration: buildHomeDuration(0),
+      rangeLabel: '--:--',
+      bedTime: '',
+      wakeTime: '',
+      qualityLabel: null,
+      qualityTone: 'neutral',
+      showQualitySmiley: false,
+      yesterdayDeltaMinutes: null,
+      weekAverageMinutes,
+      weekAverageDuration,
+      warning: null,
+    };
+  }
+
+  if (isNapOnlySleepRecord(record)) {
+    const napMinutes = resolveTotalNapDurationMinutes(record);
+    const naps = record.naps ?? [];
+    const napRanges = naps
+      .filter((nap) => nap.startTime && nap.endTime)
+      .map((nap) => `${nap.startTime}-${nap.endTime}`)
+      .join(' · ');
+    const napSummary = `午睡 ${naps.length} 次`;
+
+    return {
+      record,
+      duration: buildHomeDuration(napMinutes),
+      rangeLabel: napRanges || napSummary,
+      bedTime: '',
+      wakeTime: '',
+      qualityLabel: naps.length > 0 ? napSummary : null,
+      qualityTone: 'neutral',
+      showQualitySmiley: false,
+      yesterdayDeltaMinutes: null,
+      weekAverageMinutes,
+      weekAverageDuration,
+      warning: null,
+    };
+  }
+
+  const netMinutes = resolveNetSleepDurationMinutes(record);
+  const yesterdayNetMinutes = yesterday && !isNapOnlySleepRecord(yesterday)
+    ? resolveNetSleepDurationMinutes(yesterday)
     : null;
+  const quality = QUALITY_OPTIONS.find((option) => option.value === record.quality) ?? null;
   const qualityTone: HomeSleepView['qualityTone'] = !quality
     ? 'neutral'
     : quality.value >= 5
@@ -302,22 +359,22 @@ const buildSleepView = (data: DBData, currentDate: string): HomeSleepView => {
         : quality.value >= 3
           ? 'neutral'
           : 'bad';
-  const warning = record && (record.duration < 300 || (quality?.value ?? 5) <= 2)
+  const warning = (netMinutes < 300 || (quality?.value ?? 5) <= 2)
     ? HOME_SLEEP_WARNING
     : null;
 
   return {
     record,
-    duration: buildHomeDuration(record?.duration ?? 0),
-    rangeLabel: record ? `${record.bedTime}-${record.wakeTime}` : '--:--',
-    bedTime: record?.bedTime ?? '',
-    wakeTime: record?.wakeTime ?? '',
+    duration: buildHomeDuration(netMinutes),
+    rangeLabel: `${record.bedTime}-${record.wakeTime}`,
+    bedTime: record.bedTime ?? '',
+    wakeTime: record.wakeTime ?? '',
     qualityLabel: quality?.label ?? null,
     qualityTone,
     showQualitySmiley: quality?.value === 5,
-    yesterdayDeltaMinutes: record && yesterday ? record.duration - yesterday.duration : null,
+    yesterdayDeltaMinutes: yesterdayNetMinutes !== null ? netMinutes - yesterdayNetMinutes : null,
     weekAverageMinutes,
-    weekAverageDuration: weekAverageMinutes === null ? null : buildHomeDuration(weekAverageMinutes),
+    weekAverageDuration,
     warning,
   };
 };

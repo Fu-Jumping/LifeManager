@@ -52,6 +52,7 @@ interface UserOptionsModalProps {
 }
 
 const AI_API_KEY_AUTOSAVE_DELAY_MS = 450;
+const AI_KEY_JUST_SAVED_RESET_MS = 2200;
 const CLOSE_RESET_DELAY_MS = 600;
 const NON_TEXT_INPUT_TYPES = new Set([
   'radio',
@@ -207,16 +208,22 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
   const [aiValidationResult, setAiValidationResult] = useState<AIConnectionValidationResult | null>(null);
   const [aiModelDiscoveryLoading, setAiModelDiscoveryLoading] = useState(false);
   const [aiModelDiscoveryResult, setAiModelDiscoveryResult] = useState<AIModelDiscoveryResult | null>(null);
+  const [aiKeySaveStatus, setAiKeySaveStatus] = useState<
+    'idle' | 'pending' | 'saving' | 'just-saved' | 'error'
+  >('idle');
+  const [aiKeySaveError, setAiKeySaveError] = useState<string | null>(null);
 
   const aiModelDiscoveryRequestIdRef = useRef(0);
   const aiModelDiscoveryHandledKeyRef = useRef<string | null>(null);
   const aiModelDiscoverySkipNextEffectRef = useRef(false);
   const aiModelDiscoveryTimerRef = useRef<number | null>(null);
   const aiKeyAutosaveTimerRef = useRef<number | null>(null);
+  const aiKeyStatusResetTimerRef = useRef<number | null>(null);
   const aiKeyDraftRef = useRef('');
   const aiCommittedKeyValueRef = useRef<string | null>(null);
   const aiSecretLoadingRef = useRef(false);
   const aiKeyTouchedRef = useRef(false);
+  const aiKeyPendingForceClearRef = useRef(false);
   const aiKeyPersistInFlightRef = useRef<Promise<boolean> | null>(null);
   const pendingAiKeyWriteRef = useRef<PendingAiKeyWriteRequest | null>(null);
   const lastAiKeyPersistOkRef = useRef(true);
@@ -296,6 +303,10 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
       window.clearTimeout(aiKeyAutosaveTimerRef.current);
       aiKeyAutosaveTimerRef.current = null;
     }
+    if (aiKeyStatusResetTimerRef.current !== null) {
+      window.clearTimeout(aiKeyStatusResetTimerRef.current);
+      aiKeyStatusResetTimerRef.current = null;
+    }
     if (closeResetTimerRef.current !== null) {
       window.clearTimeout(closeResetTimerRef.current);
       closeResetTimerRef.current = null;
@@ -317,11 +328,14 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
     setAiSecretHydrated(false);
     aiSecretLoadingRef.current = false;
     aiKeyTouchedRef.current = false;
+    aiKeyPendingForceClearRef.current = false;
     pendingAiKeyWriteRef.current = null;
     lastAiKeyPersistOkRef.current = true;
     aiKeyDraftRef.current = '';
     aiCommittedKeyValueRef.current = null;
     setAiKeyDraft('');
+    setAiKeySaveStatus('idle');
+    setAiKeySaveError(null);
     setAiWebSearchKeyStatus(null);
     setAiWebSearchKeyDraft('');
     setAiWebSearchKeySaving(false);
@@ -371,6 +385,9 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
       aiCommittedKeyValueRef.current = snapshot.apiKey;
       aiKeyDraftRef.current = snapshot.apiKey ?? '';
       setAiKeyDraft(snapshot.apiKey ?? '');
+      aiKeyPendingForceClearRef.current = false;
+      setAiKeySaveError(null);
+      setAiKeySaveStatus('idle');
     } catch (error) {
       console.error('Failed to load AI secret status', error);
       if (!visibleRef.current || aiKeyTouchedRef.current || aiKeyPersistInFlightRef.current) {
@@ -533,6 +550,13 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
     }
   }, []);
 
+  const clearAiKeyStatusResetTimer = useCallback(() => {
+    if (aiKeyStatusResetTimerRef.current !== null) {
+      window.clearTimeout(aiKeyStatusResetTimerRef.current);
+      aiKeyStatusResetTimerRef.current = null;
+    }
+  }, []);
+
   const invalidateAiValidationState = useCallback((options?: { cancelInFlight?: boolean; persistNull?: boolean }) => {
     if (options?.cancelInFlight) {
       aiValidationRequestIdRef.current += 1;
@@ -642,10 +666,17 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
       options?.showSavedToast
       || (prevPending?.showSavedToast && prevPending.value === requestedValue),
     );
-    const mergedForceClear = Boolean(
+    const effectiveForceClear = Boolean(
       options?.forceClear
+      || (!requestedValue.trim() && aiKeyPendingForceClearRef.current),
+    );
+    const mergedForceClear = Boolean(
+      effectiveForceClear
       || (prevPending?.forceClear && prevPending.value === requestedValue),
     );
+    if (mergedForceClear) {
+      aiKeyPendingForceClearRef.current = true;
+    }
     pendingAiKeyWriteRef.current = {
       value: requestedValue,
       showSavedToast: mergedShowToast,
@@ -667,8 +698,11 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
     let finished = false;
     const runPersistQueue = async (): Promise<boolean> => {
       let lastAttemptSucceeded = true;
+      let didWriteSecret = false;
       aiSecretLoadingRef.current = true;
-      if (visibleRef.current) setAiSecretLoading(true);
+      if (visibleRef.current) {
+        setAiSecretLoading(true);
+      }
 
       try {
         while (pendingAiKeyWriteRef.current) {
@@ -686,9 +720,16 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
             }
 
             clearAiKeyAutosaveTimer();
+            clearAiKeyStatusResetTimer();
+            if (visibleRef.current) {
+              setAiKeySaveError(null);
+              setAiKeySaveStatus('saving');
+            }
+            didWriteSecret = true;
 
             if (!req.value.trim() || req.forceClear) {
               const nextStatus = await aiSecretStore.clear();
+              aiKeyPendingForceClearRef.current = false;
               if (visibleRef.current) setAiSecretStatus(nextStatus);
               aiCommittedKeyValueRef.current = null;
               if (aiKeyDraftRef.current === req.value && visibleRef.current) {
@@ -707,6 +748,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
             }
 
             const nextStatus = await aiSecretStore.save(req.value);
+            aiKeyPendingForceClearRef.current = false;
             if (visibleRef.current) setAiSecretStatus(nextStatus);
             aiCommittedKeyValueRef.current = req.value;
             if (visibleRef.current) {
@@ -723,8 +765,11 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
           } catch (error) {
             lastAttemptSucceeded = false;
             console.error('Failed to persist AI API key', error);
+            const friendly = toAppUserFriendlyError(error, 'AI API Key 保存失败');
             if (visibleRef.current) {
-              message.error(toAppUserFriendlyError(error, 'AI API Key 保存失败'));
+              setAiKeySaveError(friendly);
+              setAiKeySaveStatus('error');
+              message.error(friendly);
             }
           }
         }
@@ -733,7 +778,26 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
         lastAiKeyPersistOkRef.current = lastAttemptSucceeded;
         aiKeyPersistInFlightRef.current = null;
         aiSecretLoadingRef.current = false;
-        if (visibleRef.current) setAiSecretLoading(false);
+        if (visibleRef.current) {
+          setAiSecretLoading(false);
+          if (lastAttemptSucceeded) {
+            setAiKeySaveError(null);
+            if (aiKeyDraftRef.current !== (aiCommittedKeyValueRef.current ?? '')) {
+              setAiKeySaveStatus('pending');
+            } else if (didWriteSecret) {
+              clearAiKeyStatusResetTimer();
+              setAiKeySaveStatus('just-saved');
+              aiKeyStatusResetTimerRef.current = window.setTimeout(() => {
+                aiKeyStatusResetTimerRef.current = null;
+                if (visibleRef.current) {
+                  setAiKeySaveStatus((current) => (current === 'just-saved' ? 'idle' : current));
+                }
+              }, AI_KEY_JUST_SAVED_RESET_MS);
+            } else {
+              setAiKeySaveStatus((current) => (current === 'just-saved' ? current : 'idle'));
+            }
+          }
+        }
       }
 
       return lastAttemptSucceeded;
@@ -744,7 +808,14 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
       aiKeyPersistInFlightRef.current = queuePromise;
     }
     return queuePromise;
-  }, [clearAiKeyAutosaveTimer, discoverAiModels, invalidateAiValidationState, message, resetAiModelDiscoveryState]);
+  }, [
+    clearAiKeyAutosaveTimer,
+    clearAiKeyStatusResetTimer,
+    discoverAiModels,
+    invalidateAiValidationState,
+    message,
+    resetAiModelDiscoveryState,
+  ]);
 
   const scheduleAiApiKeyPersist = useCallback(() => {
     clearAiKeyAutosaveTimer();
@@ -765,6 +836,24 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
     aiKeyTouchedRef.current = true;
     aiKeyDraftRef.current = value;
     setAiKeyDraft(value);
+    clearAiKeyStatusResetTimer();
+    const matchesCommitted = value === (aiCommittedKeyValueRef.current ?? '');
+    if (
+      matchesCommitted
+      && !aiKeyPersistInFlightRef.current
+      && !pendingAiKeyWriteRef.current
+      && !aiKeyPendingForceClearRef.current
+    ) {
+      clearAiKeyAutosaveTimer();
+      setAiKeySaveError(null);
+      setAiKeySaveStatus('idle');
+      return;
+    }
+    if (value.trim().length > 0) {
+      aiKeyPendingForceClearRef.current = false;
+    }
+    setAiKeySaveError(null);
+    setAiKeySaveStatus('pending');
     scheduleAiApiKeyPersist();
   };
 
@@ -1553,17 +1642,28 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown, true);
   }, [searchQuery, visible]);
 
+  const hasUnsavedAiKeyDraft = Boolean(
+    aiKeyTouchedRef.current
+    && (
+      aiKeySaveStatus === 'pending'
+      || aiKeyDraft !== (aiCommittedKeyValueRef.current ?? '')
+    ),
+  );
+
   const effectiveSaveStatus = (() => {
-    if (aiWebSearchKeyDraft.trim().length > 0) {
-      return { state: 'warn' as const, label: '密钥有未保存更改' };
-    }
     if (saveStatus === 'error') {
       return { state: 'warn' as const, label: saveError || '保存失败，请重试' };
     }
-    if (saveStatus === 'saving') {
+    if (aiKeySaveStatus === 'error') {
+      return { state: 'warn' as const, label: aiKeySaveError || 'AI API Key 保存失败' };
+    }
+    if (aiKeySaveStatus === 'saving' || saveStatus === 'saving') {
       return { state: 'flash' as const, label: '正在保存...' };
     }
-    if (saveStatus === 'just-saved') {
+    if (aiWebSearchKeyDraft.trim().length > 0 || hasUnsavedAiKeyDraft) {
+      return { state: 'warn' as const, label: '密钥有未保存更改' };
+    }
+    if (saveStatus === 'just-saved' || aiKeySaveStatus === 'just-saved') {
       return { state: 'flash' as const, label: '已保存 · 刚刚' };
     }
     return { state: 'saved' as const, label: '已自动保存' };

@@ -1,3 +1,4 @@
+import dayjs from 'dayjs';
 import { v4 as uuidv4 } from 'uuid';
 import type { ProgressRecord, ProgressUnitType, Task } from '../types';
 import type { AppRepository } from '../repositories/appRepository';
@@ -12,7 +13,7 @@ import {
 } from '../services/projectRules';
 import { clampDaysCount } from '../utils/dayCountProgress';
 import { enqueueCollectionOp, enqueueCollectionOps } from '../utils/commandQueue';
-import { formatLogicalDate, normalizeDayStartHour } from '../utils/logicalDate';
+import { diffCalendarDaysUtc, formatLogicalDate, normalizeDayStartHour } from '../utils/logicalDate';
 import { MAX_SAFE_PROGRESS_VALUE, isSafeProgressValue, toMinutes } from '../utils/progressTime';
 import { getUnitTypeForTask } from '../services/progressRecords';
 import { invalidateRawDbSnapshot } from '../services/dbSnapshot';
@@ -29,6 +30,8 @@ export interface ApplyTaskProgressInput {
   source: NonNullable<ProgressRecord['source']>;
   absoluteNote?: string;
   deltaNote?: string;
+  /** 原子清除手动搁置/未开始标记后同步推进（避免两步写盘不一致）。 */
+  clearManualStatus?: boolean;
 }
 
 export interface ApplyTaskProgressResult {
@@ -273,6 +276,26 @@ export const createTaskProgressCommands = (
         };
       }
 
+      if (input.mode === 'absolute' && input.value < 0) {
+        return {
+          changed: false,
+          task,
+          tasks,
+          progressRecords,
+          reopened: false,
+        };
+      }
+
+      if ((snapshot.isDayProgress || !snapshot.isTime) && !Number.isInteger(input.value)) {
+        return {
+          changed: false,
+          task,
+          tasks,
+          progressRecords,
+          reopened: false,
+        };
+      }
+
       const nextValueBase = normalizeInputValue(task, input.value, snapshot);
       if (!isSafeProgressValue(nextValueBase)) {
         return {
@@ -288,7 +311,22 @@ export const createTaskProgressCommands = (
         input.mode === 'absolute'
           ? nextValueBase
           : snapshot.currentBase + nextValueBase;
-      if (!Number.isFinite(rawNextBase) || rawNextBase > MAX_SAFE_PROGRESS_VALUE) {
+      if (!Number.isFinite(rawNextBase) || rawNextBase < 0 || rawNextBase > MAX_SAFE_PROGRESS_VALUE) {
+        return {
+          changed: false,
+          task,
+          tasks,
+          progressRecords,
+          reopened: false,
+        };
+      }
+
+      const startDate = resolveProjectStartDate(task, dayStartHour);
+      const startDiff = startDate ? diffCalendarDaysUtc(clampDate, startDate) : null;
+      const isBeforeStart = startDiff !== null
+        ? startDiff > 0
+        : Boolean(startDate && dayjs(clampDate).isBefore(dayjs(startDate), 'day'));
+      if (isBeforeStart && (rawNextBase > snapshot.currentBase || (input.mode === 'delta' && input.value > 0))) {
         return {
           changed: false,
           task,
@@ -299,7 +337,7 @@ export const createTaskProgressCommands = (
       }
 
       const nextBase = snapshot.isDayProgress
-        ? clampDaysCount(Math.max(0, rawNextBase), resolveProjectStartDate(task, dayStartHour), clampDate)
+        ? clampDaysCount(Math.max(0, rawNextBase), startDate, clampDate)
         : Math.max(0, rawNextBase);
       const delta = nextBase - snapshot.currentBase;
       if (!isSafeProgressValue(nextBase) || !isSafeProgressValue(delta)) {
@@ -324,8 +362,18 @@ export const createTaskProgressCommands = (
         };
       }
 
+      const taskForProgress: Task = input.clearManualStatus && task.projectMeta?.manualStatus
+        ? {
+            ...task,
+            projectMeta: {
+              ...task.projectMeta,
+              manualStatus: null,
+            },
+          }
+        : task;
+
       const { task: nextTask, reopened } = buildNextTaskForProgress(
-        task,
+        taskForProgress,
         delta === 0 ? snapshot.currentBase : nextBase,
         snapshot.totalBase,
         clampDate,
@@ -356,7 +404,12 @@ export const createTaskProgressCommands = (
         createdAt: nowIso,
       };
       const nextProgressRecords = [...progressRecords, record];
-      await progressRepo.writeAll(nextProgressRecords);
+      try {
+        await progressRepo.writeAll(nextProgressRecords);
+      } catch (error) {
+        await taskRepo.writeAll(tasks).catch(() => undefined);
+        throw error;
+      }
 
         return {
           changed: true,

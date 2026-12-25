@@ -5,6 +5,7 @@ describe('main entry lazy export app loading', () => {
   afterEach(() => {
     vi.resetModules();
     vi.unstubAllGlobals();
+    vi.restoreAllMocks();
     window.history.pushState({}, '', '/');
     document.documentElement.classList.remove('focus-floating-window-html');
     document.body.classList.remove('focus-floating-window-body');
@@ -148,5 +149,162 @@ describe('main entry lazy export app loading', () => {
 
     await expect(import('./main.tsx')).resolves.toBeDefined();
     expect(await screen.findByTestId('notes-export-app')).toBeInTheDocument();
+  });
+
+  it('catches NotesExportApp errors via ErrorBoundary and notifies Electron export waiter immediately', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    document.body.innerHTML = '<div id="root"></div>';
+    window.history.pushState({}, '', '/?notes-export=1');
+
+    const notifyError = vi.fn();
+    vi.stubGlobal('notesExportInternal', {
+      notifyReady: vi.fn(),
+      notifyError,
+    });
+
+    const renderMock = vi.fn((node) => {
+      render(node);
+    });
+
+    vi.doMock('./pages/Notes/NotesExportApp.tsx', () => ({
+      default: () => {
+        throw new Error('Failed to load data');
+      },
+    }));
+
+    vi.doMock('./focus-floating/FocusFloatingWindowApp.tsx', () => {
+      throw new Error('FocusFloatingWindowApp should not be imported');
+    });
+
+    vi.doMock('react-dom/client', () => ({
+      createRoot: vi.fn(() => ({
+        render: renderMock,
+      })),
+    }));
+
+    await expect(import('./main.tsx')).resolves.toBeDefined();
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    expect(notifyError).toHaveBeenCalledTimes(1);
+    expect(notifyError).toHaveBeenCalledWith('加载数据失败，请稍后重试。');
+  });
+
+  it('catches FocusFloatingWindowApp errors via ErrorBoundary', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    document.body.innerHTML = '<div id="root"></div>';
+    window.history.pushState({}, '', '/?focusFloating=1');
+
+    const renderMock = vi.fn((node) => {
+      render(node);
+    });
+
+    vi.doMock('./focus-floating/FocusFloatingWindowApp.tsx', () => ({
+      default: () => {
+        throw new Error('floating-crash');
+      },
+    }));
+
+    vi.doMock('./pages/Notes/NotesExportApp.tsx', () => {
+      throw new Error('NotesExportApp should not be imported');
+    });
+
+    vi.doMock('react-dom/client', () => ({
+      createRoot: vi.fn(() => ({
+        render: renderMock,
+      })),
+    }));
+
+    await expect(import('./main.tsx')).resolves.toBeDefined();
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    expect(screen.getByText('悬浮窗暂时无法显示')).toBeInTheDocument();
+  });
+
+  it('releases boot splash and renders fallback when App module import fails', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    document.body.innerHTML = '<div id="root"></div>';
+
+    const releaseBootSplash = vi.fn();
+    vi.doMock('./startup/bootSplashBridge', () => ({
+      releaseBootSplash,
+    }));
+
+    const renderMock = vi.fn((node) => {
+      render(node);
+    });
+
+    vi.doMock('./services/startupWarmup', () => ({
+      beginStartupWarmup: vi.fn(),
+    }));
+
+    vi.doMock('./App.tsx', () => {
+      throw new Error('chunk-import-boom');
+    });
+
+    vi.doMock('react-dom/client', () => ({
+      createRoot: vi.fn(() => ({
+        render: renderMock,
+      })),
+    }));
+
+    await expect(import('./main.tsx')).resolves.toBeDefined();
+    expect(releaseBootSplash).toHaveBeenCalledTimes(1);
+    expect(await screen.findByTestId('lm-startup-import-error')).toBeInTheDocument();
+  });
+
+  it('registers a pending startup readiness gate synchronously before App resolves faster than startupWarmup', async () => {
+    document.body.innerHTML = '<div id="root"></div>';
+
+    const { getStartupReadiness, resetStartupReadinessForTests } = await import('./startup/startupReadiness');
+    resetStartupReadinessForTests();
+
+    let readinessResolvedBeforeAppMounted = false;
+    let resolveWarmupImport: ((mod: { beginStartupWarmup: () => void }) => void) | undefined;
+
+    vi.doMock('./services/startupWarmup', () => new Promise<{ beginStartupWarmup: () => void }>((resolve) => {
+      resolveWarmupImport = resolve;
+    }));
+
+    vi.doMock('./App.tsx', () => ({
+      default: () => {
+        void getStartupReadiness().then(() => {
+          readinessResolvedBeforeAppMounted = true;
+        });
+        return <div data-testid="main-app">main</div>;
+      },
+    }));
+
+    vi.doMock('react-dom/client', () => ({
+      createRoot: vi.fn(() => ({
+        render: (node: React.ReactNode) => {
+          render(node);
+        },
+      })),
+    }));
+
+    await expect(import('./main.tsx')).resolves.toBeDefined();
+    expect(await screen.findByTestId('main-app')).toBeInTheDocument();
+
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(readinessResolvedBeforeAppMounted).toBe(false);
+
+    let resolveWarmupData: (() => void) | undefined;
+    const { registerStartupReadiness } = await import('./startup/startupReadiness');
+    resolveWarmupImport?.({
+      beginStartupWarmup: () => {
+        registerStartupReadiness(new Promise<void>((resolve) => {
+          resolveWarmupData = resolve;
+        }));
+      },
+    });
+
+    await vi.waitFor(() => {
+      expect(resolveWarmupData).toBeDefined();
+    });
+    expect(readinessResolvedBeforeAppMounted).toBe(false);
+
+    resolveWarmupData?.();
+    await vi.waitFor(() => {
+      expect(readinessResolvedBeforeAppMounted).toBe(true);
+    });
   });
 });

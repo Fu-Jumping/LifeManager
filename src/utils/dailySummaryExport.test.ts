@@ -289,4 +289,94 @@ describe('dailySummaryExport', () => {
     const resultWithZeroDayStart = buildDailySummaryExportData(dbData, '2026-12-17', 0);
     expect(resultWithZeroDayStart.tasks.map((task) => task.id)).not.toContain('proj-late-night');
   });
+
+  it('T05-04 & T12-04: deduplicates sleep records by date and excludes skipped recurring occurrences from tasks and completion', () => {
+    const dbData: DBData = {
+      tasks: [
+        {
+          id: 'rec-done',
+          title: '每日打卡',
+          status: 'todo',
+          isDailyPlan: false,
+          dateMode: 'recurring',
+          startDate: '2026-12-10',
+          recurringRule: { frequency: 'daily', interval: 1 },
+          timeSpent: 0,
+          createdAt: '2026-12-10T08:00:00.000Z',
+          updatedAt: '2026-12-10T08:00:00.000Z',
+        },
+        {
+          id: 'rec-skip',
+          title: '今日跳过项',
+          status: 'todo',
+          isDailyPlan: false,
+          dateMode: 'recurring',
+          startDate: '2026-12-10',
+          recurringRule: { frequency: 'daily', interval: 1 },
+          timeSpent: 0,
+          createdAt: '2026-12-10T08:00:00.000Z',
+          updatedAt: '2026-12-10T08:00:00.000Z',
+        },
+      ],
+      taskOccurrences: [
+        {
+          id: 'rec-done:2026-12-17',
+          taskId: 'rec-done',
+          occurrenceDate: '2026-12-17',
+          statusOverride: 'completed',
+          createdAt: '2026-12-17T08:00:00.000Z',
+          updatedAt: '2026-12-17T08:00:00.000Z',
+        },
+        {
+          id: 'rec-skip:2026-12-17',
+          taskId: 'rec-skip',
+          occurrenceDate: '2026-12-17',
+          statusOverride: 'skipped',
+          createdAt: '2026-12-17T08:00:00.000Z',
+          updatedAt: '2026-12-17T08:00:00.000Z',
+        },
+      ],
+      habits: [],
+      habitRecords: [],
+      focusLogs: [],
+      countdowns: [],
+      journals: {},
+      courses: [],
+      courseExceptions: [],
+      semesters: [],
+      weeklyReviews: [],
+      dietRecords: [],
+      sleepRecords: [
+        {
+          id: 'sleep-old-zero',
+          date: '2026-12-17',
+          bedTime: '00:00',
+          wakeTime: '00:00',
+          duration: 0,
+          quality: 1,
+          tags: [],
+          createdAt: '2026-12-17T01:00:00.000Z',
+          updatedAt: '2026-12-17T01:00:00.000Z',
+        },
+        {
+          id: 'sleep-valid',
+          date: '2026-12-17',
+          bedTime: '23:00',
+          wakeTime: '07:00',
+          duration: 480,
+          sleepLatencyMinutes: 20,
+          quality: 5,
+          tags: [],
+          createdAt: '2026-12-17T07:00:00.000Z',
+          updatedAt: '2026-12-17T07:10:00.000Z',
+        },
+      ],
+      waterRecords: [],
+    };
+
+    const result = buildDailySummaryExportData(dbData, '2026-12-17');
+    expect(result.sleep?.id).toBe('sleep-valid');
+    expect(result.tasks.map((t) => t.id)).toEqual(['rec-done:2026-12-17']);
+    expect(result.stats.completion).toBe('1/1');
+  });
 });

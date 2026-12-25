@@ -1,4 +1,4 @@
-import { useId } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import {
   Bar,
   BarChart,
@@ -11,11 +11,40 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
+import { SectionErrorBoundary } from '../ErrorBoundary';
 import type {
   AgentMiniChartSeries,
   AgentMiniChartSpec,
 } from '../../types/aiWorkbench';
 import './chatRichContent.css';
+
+const MAX_MINI_CHART_SERIES = 12;
+const MAX_MINI_CHART_DATA_POINTS = 500;
+
+const isElementExplicitlyHidden = (element: HTMLElement): boolean => {
+  if (
+    element.hasAttribute('hidden')
+    || element.getAttribute('aria-hidden') === 'true'
+    || element.style.display === 'none'
+    || element.style.visibility === 'hidden'
+  ) {
+    return true;
+  }
+  if (element.closest('[hidden], [aria-hidden="true"], .ant-drawer-content-wrapper-hidden')) {
+    return true;
+  }
+  const drawerRoot = element.closest('.ant-drawer');
+  if (drawerRoot && !drawerRoot.classList.contains('ant-drawer-open')) {
+    return true;
+  }
+  if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+    const computed = window.getComputedStyle(element);
+    if (computed.display === 'none' || computed.visibility === 'hidden') {
+      return true;
+    }
+  }
+  return false;
+};
 
 /** AI 对话内置迷你图表卡片默认色板，沿用纸面主题 --chart-c1..c6。 */
 const DEFAULT_SERIES_COLORS = [
@@ -172,22 +201,27 @@ export const parseAgentMiniChartSpec = (
     return null;
   }
 
-  if (!Array.isArray(parsed.series) || parsed.series.length === 0) {
+  if (
+    !Array.isArray(parsed.series)
+    || parsed.series.length === 0
+    || parsed.series.length > MAX_MINI_CHART_SERIES
+  ) {
     return null;
   }
 
+  const trimmedXKey = parsed.xKey.trim();
   const series: AgentMiniChartSeries[] = [];
   const seriesKeys = new Set<string>();
   for (const rawSeries of parsed.series) {
     const validSeries = parseSeriesItem(rawSeries);
-    if (!validSeries || seriesKeys.has(validSeries.key)) {
+    if (!validSeries || validSeries.key === trimmedXKey || seriesKeys.has(validSeries.key)) {
       return null;
     }
     seriesKeys.add(validSeries.key);
     series.push(validSeries);
   }
 
-  if (!Array.isArray(parsed.data)) {
+  if (!Array.isArray(parsed.data) || parsed.data.length > MAX_MINI_CHART_DATA_POINTS) {
     return null;
   }
 
@@ -203,7 +237,7 @@ export const parseAgentMiniChartSpec = (
   const spec: AgentMiniChartSpec = {
     title: parsed.title.trim(),
     kind: parsed.kind,
-    xKey: parsed.xKey.trim(),
+    xKey: trimmedXKey,
     series,
     data,
   };
@@ -219,23 +253,73 @@ export const parseAgentMiniChartSpec = (
   return spec;
 };
 
-/**
- * AI 对话内置 Recharts 迷你图表卡片：支持折线/柱状图、副标题、样本天数徽标与空数据兜底。
- */
-export const ChatMiniChartBlock = ({ spec }: { spec: AgentMiniChartSpec }) => {
+const ChatMiniChartBlockInner = ({ spec }: { spec: AgentMiniChartSpec }) => {
   const titleId = useId();
+  const canvasRef = useRef<HTMLDivElement>(null);
+  const [canRenderChart, setCanRenderChart] = useState(true);
+
+  const safeSeries = Array.isArray(spec.series) ? spec.series : [];
+  const safeData = Array.isArray(spec.data) ? spec.data : [];
+
   const unitByKey = new Map<string, string>();
-  for (const item of spec.series) {
+  for (const item of safeSeries) {
     if (item.unit) {
       unitByKey.set(item.key, item.unit);
     }
   }
-  const hasFiniteSeriesValue = spec.data.some((row) =>
-    spec.series.some((seriesItem) => {
+  const hasFiniteSeriesValue = safeData.some((row) =>
+    safeSeries.some((seriesItem) => {
       const rawValue = row[seriesItem.key];
       return typeof rawValue === 'number' && Number.isFinite(rawValue);
     }),
   );
+
+  useLayoutEffect(() => {
+    if (!hasFiniteSeriesValue) {
+      return undefined;
+    }
+    const element = canvasRef.current;
+    if (!element) {
+      return undefined;
+    }
+
+    const syncVisibilityAndSize = () => {
+      if (isElementExplicitlyHidden(element)) {
+        setCanRenderChart(false);
+        return;
+      }
+      const rect = element.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        setCanRenderChart(true);
+        return;
+      }
+      // 无真实排版引擎的测试环境（document.body 宽为 0）保持可渲染，
+      // 真实浏览器中 0 尺寸容器（例如收起的右侧抽屉）则暂缓挂载 ResponsiveContainer。
+      const isHeadlessLayout = typeof document !== 'undefined' && document.body.getBoundingClientRect().width === 0;
+      setCanRenderChart(isHeadlessLayout);
+    };
+
+    syncVisibilityAndSize();
+
+    if (typeof ResizeObserver === 'undefined') {
+      return undefined;
+    }
+
+    const observer = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      if (!entry) {
+        return;
+      }
+      if (isElementExplicitlyHidden(element)) {
+        setCanRenderChart(false);
+        return;
+      }
+      const { width, height } = entry.contentRect;
+      setCanRenderChart(width > 0 && height > 0);
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [hasFiniteSeriesValue]);
 
   const formatTooltipValue = (
     value: unknown,
@@ -321,71 +405,87 @@ export const ChatMiniChartBlock = ({ spec }: { spec: AgentMiniChartSpec }) => {
           暂无可视化数据
         </p>
       ) : (
-        <div className="aiwb-minichart__canvas">
-          <ResponsiveContainer width="100%" height={220}>
-            {spec.kind === 'line' ? (
-              <LineChart
-                data={spec.data}
-                margin={{ top: 8, right: 12, left: 0, bottom: 0 }}
-              >
-                {sharedChildren}
-                {spec.series.map((seriesItem, index) => {
-                  const color =
-                    seriesItem.color
-                    ?? DEFAULT_SERIES_COLORS[index % DEFAULT_SERIES_COLORS.length];
-                  const displayName = seriesItem.unit
-                    ? `${seriesItem.label} (${seriesItem.unit})`
-                    : seriesItem.label;
-                  return (
-                    <Line
-                      key={seriesItem.key}
-                      type="monotone"
-                      dataKey={seriesItem.key}
-                      name={displayName}
-                      stroke={color}
-                      strokeWidth={2.5}
-                      dot={{
-                        r: 3,
-                        fill: 'var(--awb-surface, var(--lm-paper-surface, #ffffff))',
-                        stroke: color,
-                        strokeWidth: 2,
-                      }}
-                      activeDot={{ r: 5 }}
-                      connectNulls
-                      isAnimationActive={false}
-                    />
-                  );
-                })}
-              </LineChart>
-            ) : (
-              <BarChart
-                data={spec.data}
-                margin={{ top: 8, right: 12, left: 0, bottom: 0 }}
-              >
-                {sharedChildren}
-                {spec.series.map((seriesItem, index) => {
-                  const color =
-                    seriesItem.color
-                    ?? DEFAULT_SERIES_COLORS[index % DEFAULT_SERIES_COLORS.length];
-                  const displayName = seriesItem.unit
-                    ? `${seriesItem.label} (${seriesItem.unit})`
-                    : seriesItem.label;
-                  return (
-                    <Bar
-                      key={seriesItem.key}
-                      dataKey={seriesItem.key}
-                      name={displayName}
-                      fill={color}
-                      radius={[4, 4, 0, 0]}
-                      isAnimationActive={false}
-                    />
-                  );
-                })}
-              </BarChart>
-            )}
-          </ResponsiveContainer>
+        <div ref={canvasRef} className="aiwb-minichart__canvas">
+          {canRenderChart ? (
+            <ResponsiveContainer width="100%" height={220}>
+              {spec.kind === 'line' ? (
+                <LineChart
+                  data={safeData}
+                  margin={{ top: 8, right: 12, left: 0, bottom: 0 }}
+                >
+                  {sharedChildren}
+                  {safeSeries.map((seriesItem, index) => {
+                    const color =
+                      seriesItem.color
+                      ?? DEFAULT_SERIES_COLORS[index % DEFAULT_SERIES_COLORS.length];
+                    const displayName = seriesItem.unit
+                      ? `${seriesItem.label} (${seriesItem.unit})`
+                      : seriesItem.label;
+                    return (
+                      <Line
+                        key={seriesItem.key}
+                        type="monotone"
+                        dataKey={seriesItem.key}
+                        name={displayName}
+                        stroke={color}
+                        strokeWidth={2.5}
+                        dot={{
+                          r: 3,
+                          fill: 'var(--awb-surface, var(--lm-paper-surface, #ffffff))',
+                          stroke: color,
+                          strokeWidth: 2,
+                        }}
+                        activeDot={{ r: 5 }}
+                        connectNulls
+                        isAnimationActive={false}
+                      />
+                    );
+                  })}
+                </LineChart>
+              ) : (
+                <BarChart
+                  data={safeData}
+                  margin={{ top: 8, right: 12, left: 0, bottom: 0 }}
+                >
+                  {sharedChildren}
+                  {safeSeries.map((seriesItem, index) => {
+                    const color =
+                      seriesItem.color
+                      ?? DEFAULT_SERIES_COLORS[index % DEFAULT_SERIES_COLORS.length];
+                    const displayName = seriesItem.unit
+                      ? `${seriesItem.label} (${seriesItem.unit})`
+                      : seriesItem.label;
+                    return (
+                      <Bar
+                        key={seriesItem.key}
+                        dataKey={seriesItem.key}
+                        name={displayName}
+                        fill={color}
+                        radius={[4, 4, 0, 0]}
+                        isAnimationActive={false}
+                      />
+                    );
+                  })}
+                </BarChart>
+              )}
+            </ResponsiveContainer>
+          ) : null}
         </div>
       )}
     </figure>
   );
 };
+
+/**
+ * AI 对话内置 Recharts 迷你图表卡片：支持折线/柱状图、副标题、样本天数徽标、空数据兜底与异常隔离。
+ */
+export const ChatMiniChartBlock = ({ spec }: { spec: AgentMiniChartSpec }) => (
+  <SectionErrorBoundary
+    resetKeys={[spec]}
+    title="图表暂时无法显示"
+    description="这份图表数据格式有异常，暂时无法画出来。"
+    retryLabel="重新加载"
+  >
+    <ChatMiniChartBlockInner spec={spec} />
+  </SectionErrorBoundary>
+);

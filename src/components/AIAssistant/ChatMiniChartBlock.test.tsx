@@ -357,4 +357,38 @@ describe('ChatMiniChartBlock', () => {
     expect(screen.getByRole('status')).toHaveTextContent('暂无可视化数据');
     expect(screen.queryByTestId('recharts-responsive')).toBeNull();
   });
+
+  it('rejects specs exceeding series/point limits or colliding xKey with series keys (T14-06)', () => {
+    const tooManySeries = Array.from({ length: 13 }, (_, idx) => ({
+      key: `s${idx}`,
+      label: `系列${idx}`,
+    }));
+    expect(parseAgentMiniChartSpec(JSON.stringify({
+      title: '超限系列',
+      kind: 'line',
+      xKey: 'day',
+      series: tooManySeries,
+      data: [{ day: '01', s0: 1 }],
+    }))).toBeNull();
+
+    const tooManyPoints = Array.from({ length: 501 }, (_, idx) => ({
+      day: `d${idx}`,
+      focus: idx,
+    }));
+    expect(parseAgentMiniChartSpec(JSON.stringify({
+      title: '超限点数',
+      kind: 'line',
+      xKey: 'day',
+      series: [{ key: 'focus', label: '专注' }],
+      data: tooManyPoints,
+    }))).toBeNull();
+
+    expect(parseAgentMiniChartSpec(JSON.stringify({
+      title: '字段冲突',
+      kind: 'bar',
+      xKey: 'day',
+      series: [{ key: 'day', label: '同键冲突' }],
+      data: [{ day: '01' }],
+    }))).toBeNull();
+  });
 });

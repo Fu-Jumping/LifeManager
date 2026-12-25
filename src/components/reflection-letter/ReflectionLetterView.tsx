@@ -1,7 +1,9 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { DSButton, DSTag } from '../design-system';
 import dayjs from 'dayjs';
 import isoWeek from 'dayjs/plugin/isoWeek';
+import { DB_UPDATED_EVENT } from '../../services/dbEvents';
+import { readSettingsSnapshot } from '../../services/settingsSnapshot';
 import type { ReflectionLetter } from '../../types';
 import { formatLogicalDate, isValidCalendarDate } from '../../utils/logicalDate';
 import { ReflectionLetterBody } from './ReflectionLetterBody';
@@ -13,6 +15,7 @@ interface ReflectionLetterViewProps {
   onOpenActionModal: () => void;
   onUndoAction: () => void;
   undoLoading?: boolean;
+  dayStartHour?: number;
 }
 
 const ReflectionLetterView: React.FC<ReflectionLetterViewProps> = ({
@@ -20,9 +23,50 @@ const ReflectionLetterView: React.FC<ReflectionLetterViewProps> = ({
   onOpenActionModal,
   onUndoAction,
   undoLoading = false,
+  dayStartHour,
 }) => {
+  const [settingsDayStartHour, setSettingsDayStartHour] = useState<number>(0);
+
+  useEffect(() => {
+    if (dayStartHour !== undefined) {
+      return undefined;
+    }
+    let cancelled = false;
+    const syncDayStartHour = () => {
+      void readSettingsSnapshot()
+        .then((settings) => {
+          if (!cancelled) {
+            setSettingsDayStartHour(settings.schedule?.dayStartHour ?? 0);
+          }
+        })
+        .catch(() => undefined);
+    };
+    syncDayStartHour();
+
+    const handleDbUpdated = (event: Event) => {
+      const detail = (event as CustomEvent<{ key?: string } | undefined>).detail;
+      if (!detail?.key || detail.key === 'settings' || detail.key === 'all') {
+        syncDayStartHour();
+      }
+    };
+    if (typeof window !== 'undefined') {
+      window.addEventListener(DB_UPDATED_EVENT, handleDbUpdated as EventListener);
+    }
+    return () => {
+      cancelled = true;
+      if (typeof window !== 'undefined') {
+        window.removeEventListener(DB_UPDATED_EVENT, handleDbUpdated as EventListener);
+      }
+    };
+  }, [dayStartHour]);
+
+  const effectiveDayStartHour = dayStartHour ?? settingsDayStartHour;
   const parsedWeekEnd = isValidCalendarDate(letter.weekEnd) ? dayjs(letter.weekEnd) : dayjs(NaN);
-  const actionPlanDate = (parsedWeekEnd.isValid() ? parsedWeekEnd : dayjs(formatLogicalDate()))
+  const actionPlanDate = (
+    parsedWeekEnd.isValid()
+      ? parsedWeekEnd
+      : dayjs(formatLogicalDate(undefined, effectiveDayStartHour))
+  )
     .add(1, 'day')
     .format('YYYY-MM-DD');
   const parsedGeneratedAt = dayjs(letter.generatedAt);

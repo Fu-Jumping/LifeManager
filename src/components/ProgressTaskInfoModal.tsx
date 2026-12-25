@@ -296,28 +296,63 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
   const handleSubmitSupplement = async () => {
     if (!isSupplementOpen || !currentTask?.progressConfig || actingRef.current) return;
 
-    const rawText = supplementRawTextRef.current?.trim() ?? '';
-    let submittedValue = supplementValue ?? 0;
-    if (rawText.length > 0) {
-      const parsedRaw = Number(rawText);
-      if (!Number.isFinite(parsedRaw) || Math.abs(parsedRaw) > maxSupplementInput) {
-        message.warning(TEXT.progressValueOverflow);
+    const rawText = supplementRawTextRef.current;
+    let submittedValue: number;
+    if (rawText !== null) {
+      const trimmed = rawText.trim();
+      if (trimmed.length === 0) {
+        message.warning('请输入有效的进度数值');
+        return;
+      }
+      const parsedRaw = Number(trimmed);
+      if (!Number.isFinite(parsedRaw)) {
+        message.warning(/^[+-]?\d/.test(trimmed) ? TEXT.progressValueOverflow : '请输入有效的进度数值');
         return;
       }
       submittedValue = parsedRaw;
+    } else if (typeof supplementValue === 'number' && Number.isFinite(supplementValue)) {
+      submittedValue = supplementValue;
+    } else {
+      message.warning('请输入有效的进度数值');
+      return;
     }
 
-    if (!Number.isFinite(submittedValue) || Math.abs(submittedValue) > maxSupplementInput) {
+    const isTimeDuration = isTime && !isDayProgress;
+    if ((supplementMode === 'absolute' || !isTimeDuration) && submittedValue < 0) {
+      message.warning('进度数值不能为负数');
+      return;
+    }
+
+    if (!isTimeDuration && !Number.isInteger(submittedValue)) {
+      message.warning('次数或天数进度只能输入整数');
+      return;
+    }
+
+    if (Math.abs(submittedValue) > maxSupplementInput) {
       message.warning(TEXT.progressValueOverflow);
       return;
     }
 
-    const convertedValue = isTime && !isDayProgress
+    const convertedValue = isTimeDuration
       ? toMinutes(submittedValue, unit)
-      : Math.round(submittedValue);
+      : submittedValue;
     const projectedBase = supplementMode === 'absolute'
       ? convertedValue
       : currentBase + convertedValue;
+    if (projectedBase < 0) {
+      message.warning('扣减后累计进度不能小于 0');
+      return;
+    }
+    if (isDayProgress) {
+      if (isDayBlocked && projectedBase > currentBase) {
+        message.info(dayBlockedMessage);
+        return;
+      }
+      if (Number.isFinite(maxDays) && projectedBase > maxDays) {
+        message.warning(`不能超过当前累计天数上限（${maxDays} 天）`);
+        return;
+      }
+    }
     if (
       !isSafeProgressValue(convertedValue)
       || !Number.isFinite(projectedBase)
@@ -369,15 +404,50 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
     if (!currentTask?.progressConfig || actingRef.current) return;
     if (readonly) return;
 
-    if (typeof nextCount !== 'number' || !Number.isFinite(nextCount) || nextCount > MAX_SAFE_PROGRESS_VALUE) {
-      message.warning(TEXT.progressValueOverflow);
+    const resetDraft = () => {
       setCountDraft(currentBase);
       lastSubmittedCountRef.current = currentBase;
       countRawTextRef.current = null;
+    };
+
+    if (typeof nextCount !== 'number' || !Number.isFinite(nextCount)) {
+      message.warning('请输入有效的进度数值');
+      resetDraft();
       return;
     }
 
-    const normalizedNext = Math.max(0, Math.round(nextCount));
+    if (nextCount < 0) {
+      message.warning('进度数值不能为负数');
+      resetDraft();
+      return;
+    }
+
+    if (!Number.isInteger(nextCount)) {
+      message.warning('次数或天数进度只能输入整数');
+      resetDraft();
+      return;
+    }
+
+    if (isDayProgress) {
+      if (isDayBlocked && nextCount > currentBase) {
+        message.info(dayBlockedMessage);
+        resetDraft();
+        return;
+      }
+      if (Number.isFinite(maxDays) && nextCount > maxDays) {
+        message.warning(`不能超过当前累计天数上限（${maxDays} 天）`);
+        resetDraft();
+        return;
+      }
+    }
+
+    if (nextCount > MAX_SAFE_PROGRESS_VALUE) {
+      message.warning(TEXT.progressValueOverflow);
+      resetDraft();
+      return;
+    }
+
+    const normalizedNext = nextCount;
     lastSubmittedCountRef.current = normalizedNext;
     countRawTextRef.current = null;
     actingRef.current = true;
@@ -419,36 +489,76 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
 
   const commitCountDraft = async () => {
     if (actingRef.current) return;
-    const rawText = countRawTextRef.current?.trim() ?? '';
-    if (rawText.length > 0) {
-      const parsedRaw = Number(rawText);
-      if (!Number.isFinite(parsedRaw) || parsedRaw > MAX_SAFE_PROGRESS_VALUE) {
-        message.warning(TEXT.progressValueOverflow);
+    const rawText = countRawTextRef.current;
+    let candidate: number | null;
+    if (rawText !== null) {
+      const trimmed = rawText.trim();
+      if (trimmed.length === 0) {
+        setCountDraft(currentBase);
+        countRawTextRef.current = null;
+        return;
+      }
+      const parsedRaw = Number(trimmed);
+      if (!Number.isFinite(parsedRaw)) {
+        message.warning(/^[+-]?\d/.test(trimmed) ? TEXT.progressValueOverflow : '请输入有效的进度数值');
         setCountDraft(currentBase);
         lastSubmittedCountRef.current = currentBase;
         countRawTextRef.current = null;
         return;
       }
-      if (isDayProgress && isDayBlocked && Math.round(parsedRaw) > currentBase) {
+      candidate = parsedRaw;
+    } else {
+      candidate = countDraft;
+    }
+
+    if (candidate === null) {
+      setCountDraft(currentBase);
+      countRawTextRef.current = null;
+      return;
+    }
+    if (candidate < 0) {
+      message.warning('进度数值不能为负数');
+      setCountDraft(currentBase);
+      lastSubmittedCountRef.current = currentBase;
+      countRawTextRef.current = null;
+      return;
+    }
+    if (!Number.isInteger(candidate)) {
+      message.warning('次数或天数进度只能输入整数');
+      setCountDraft(currentBase);
+      lastSubmittedCountRef.current = currentBase;
+      countRawTextRef.current = null;
+      return;
+    }
+    if (isDayProgress) {
+      if (isDayBlocked && candidate > currentBase) {
         message.info(dayBlockedMessage);
         setCountDraft(currentBase);
         lastSubmittedCountRef.current = currentBase;
         countRawTextRef.current = null;
         return;
       }
+      if (Number.isFinite(maxDays) && candidate > maxDays) {
+        message.warning(`不能超过当前累计天数上限（${maxDays} 天）`);
+        setCountDraft(currentBase);
+        lastSubmittedCountRef.current = currentBase;
+        countRawTextRef.current = null;
+        return;
+      }
     }
-    if (countDraft === null) {
+    if (candidate > MAX_SAFE_PROGRESS_VALUE) {
+      message.warning(TEXT.progressValueOverflow);
       setCountDraft(currentBase);
+      lastSubmittedCountRef.current = currentBase;
       countRawTextRef.current = null;
       return;
     }
-    const nextCount = Math.max(0, Math.round(countDraft));
-    if (nextCount === currentBase || nextCount === lastSubmittedCountRef.current) {
+    if (candidate === currentBase || candidate === lastSubmittedCountRef.current) {
       setCountDraft(lastSubmittedCountRef.current ?? currentBase);
       countRawTextRef.current = null;
       return;
     }
-    await handleCountQuickChange(nextCount);
+    await handleCountQuickChange(candidate);
   };
 
   if (!currentTask || !config) return null;

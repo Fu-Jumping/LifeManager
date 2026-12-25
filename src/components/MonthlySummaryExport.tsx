@@ -17,7 +17,6 @@ import { formatDuration } from '../utils/timeUtils';
 import { useTheme, type ThemeMode } from '../context/ThemeContext';
 import type { Task } from '../types';
 import { QUALITY_OPTIONS } from './Sleep/constants';
-import appIconUrl from '../assets/logo.ico';
 
 export interface MonthlySummaryExportProps {
   startDate: string;
@@ -541,12 +540,21 @@ const MonthlySummaryExport: React.FC<MonthlySummaryExportProps> = ({
         alignItems: 'center' 
       }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <img 
-              src={appIconUrl} 
-              alt="LifeManager" 
-              style={{ width: '24px', height: '24px', borderRadius: '6px', display: 'block' }} 
-              crossOrigin="anonymous"
-            />
+            <svg
+              width="24"
+              height="24"
+              viewBox="0 0 24 24"
+              fill="none"
+              aria-hidden="true"
+              data-testid="monthly-summary-export-brand-icon"
+              style={{ width: '24px', height: '24px', borderRadius: '6px', display: 'block', flexShrink: 0 }}
+            >
+              <rect width="24" height="24" rx="6" fill="var(--lm-paper-accent)" />
+              <path
+                d="M12.2 6.2C8.9 6.6 6.8 9.2 7 12.6C7.1 14.5 8.1 16.2 9.7 17.2C10.9 14.7 12.6 12.5 15.1 11.1C13.3 13 12 15.1 11.2 17.7C14.4 17.9 17.2 15.6 17.4 12.1C17.6 9.1 15.5 6.4 12.2 6.2Z"
+                fill="#FFFFFF"
+              />
+            </svg>
             <Text style={{ fontSize: '12px', color: 'var(--lm-paper-text-secondary)', fontWeight: 500 }}>
               LifeManager
             </Text>

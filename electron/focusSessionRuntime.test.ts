@@ -947,4 +947,168 @@ describe('focus session runtime', () => {
     expect(runtime2.getRecoveryDraft()).toBeNull();
     runtime2.dispose();
   });
+
+  it('T08-05: compensates countdown elapsed time on wall-clock standby jump in tick() without powerMonitor suspend and rejects >24h clock jumps', async () => {
+    let wallMs = new Date('2026-06-05T09:00:00').getTime();
+    let monoMs = 1_000;
+    const addFocusSession = vi.fn(async () => {});
+    const runtime = createFocusSessionRuntime({
+      addFocusSession,
+      now: () => wallMs,
+      monotonicNow: () => monoMs,
+      setInterval: global.setInterval,
+      clearInterval: global.clearInterval,
+    });
+
+    await runtime.start({
+      mode: 'custom',
+      customMinutes: 25,
+      initialTimeSeconds: 25 * 60,
+      selection: { type: 'custom', label: '现代待机补偿' },
+      soundsEnabled: false,
+    });
+
+    // Normal 1s tick
+    wallMs += 1_000;
+    monoMs += 1_000;
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(runtime.getSnapshot().elapsedMs).toBe(1_000);
+
+    // Modern Standby for 10 minutes without onPowerSuspend: wall advances 10m, mono advances only 1s
+    wallMs += 10 * 60_000;
+    monoMs += 1_000;
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(runtime.getSnapshot().status).toBe('running');
+    expect(runtime.getSnapshot().elapsedMs).toBe(10 * 60_000 + 1_000);
+    expect(runtime.getSnapshot().timeSeconds).toBe(15 * 60 - 1);
+
+    // Remaining 15m standby finishes countdown accurately at theoretical end time
+    wallMs += 15 * 60_000;
+    monoMs += 1_000;
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(runtime.getSnapshot().status).toBe('completed');
+    expect(addFocusSession).toHaveBeenCalledTimes(1);
+    expect(addFocusSession).toHaveBeenCalledWith(expect.objectContaining({
+      startTime: '09:00',
+      endTime: '09:25',
+      duration: 25,
+    }));
+    runtime.dispose();
+
+    // Absurd >24h NTP/clock jump during suspend is ignored by onPowerResume
+    let jumpWallMs = new Date('2026-06-05T10:00:00').getTime();
+    let jumpMonoMs = 1_000;
+    const jumpAdd = vi.fn(async () => {});
+    const jumpRuntime = createFocusSessionRuntime({
+      addFocusSession: jumpAdd,
+      now: () => jumpWallMs,
+      monotonicNow: () => jumpMonoMs,
+      setInterval: global.setInterval,
+      clearInterval: global.clearInterval,
+    });
+    await jumpRuntime.start({
+      mode: 'custom',
+      customMinutes: 25,
+      initialTimeSeconds: 25 * 60,
+      selection: { type: 'custom', label: '防时钟大跳' },
+      soundsEnabled: false,
+    });
+    jumpRuntime.onPowerSuspend();
+    jumpWallMs += 48 * 60 * 60_000;
+    jumpMonoMs += 5_000;
+    jumpRuntime.onPowerResume();
+    await Promise.resolve();
+    expect(jumpRuntime.getSnapshot().status).toBe('running');
+    expect(jumpAdd).not.toHaveBeenCalled();
+    jumpRuntime.dispose();
+  });
+
+  it('T08-05: pauses stopwatch cleanly without inflating elapsed focus time on modern standby jump in tick()', async () => {
+    let wallMs = new Date('2026-06-05T09:00:00').getTime();
+    let monoMs = 1_000;
+    const addFocusSession = vi.fn(async () => {});
+    const runtime = createFocusSessionRuntime({
+      addFocusSession,
+      now: () => wallMs,
+      monotonicNow: () => monoMs,
+      setInterval: global.setInterval,
+      clearInterval: global.clearInterval,
+    });
+
+    await runtime.start({
+      mode: 'stopwatch',
+      customMinutes: 25,
+      initialTimeSeconds: 0,
+      selection: { type: 'custom', label: '正计时待机保护' },
+      soundsEnabled: false,
+    });
+
+    wallMs += 5 * 60_000;
+    monoMs += 5 * 60_000;
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(runtime.getSnapshot().elapsedMs).toBe(5 * 60_000);
+
+    // Standby for 30 minutes without onPowerSuspend: stopwatch pauses at 5 minutes, does NOT add 30 minutes
+    wallMs += 30 * 60_000;
+    monoMs += 1_000;
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(runtime.getSnapshot().status).toBe('paused');
+    expect(runtime.getSnapshot().elapsedMs).toBe(5 * 60_000);
+
+    await runtime.stop({ save: true });
+    expect(addFocusSession).toHaveBeenCalledWith(expect.objectContaining({
+      startTime: '09:00',
+      endTime: '09:05',
+      duration: 5,
+    }));
+    runtime.dispose();
+  });
+
+  it('T08-05: deduplicates concurrent flushPendingPersistence calls and invokes onPersistError on unhandled cycle failure', async () => {
+    let resolveRetry!: () => void;
+    const addFocusSession = vi.fn()
+      .mockRejectedValueOnce(new Error('SQLITE_BUSY'))
+      .mockImplementationOnce(() => new Promise<void>((resolve) => {
+        resolveRetry = resolve;
+      }));
+    const onPersistError = vi.fn();
+    const runtime = createFocusSessionRuntime({
+      addFocusSession,
+      onPersistError,
+      now: () => Date.now(),
+      setInterval: global.setInterval,
+      clearInterval: global.clearInterval,
+    });
+
+    await runtime.start({
+      mode: 'pomodoro',
+      customMinutes: 1,
+      initialTimeSeconds: 60,
+      selection: { type: 'custom', label: '并发冲洗去重' },
+      soundsEnabled: false,
+      cycle: {
+        enabled: true,
+        rounds: 2,
+        sets: 1,
+        shortBreakMinutes: 1,
+        longBreakMinutes: 0,
+        autoStartNext: true,
+      },
+    });
+    await vi.advanceTimersByTimeAsync(61_000);
+
+    expect(onPersistError).toHaveBeenCalledTimes(1);
+    expect(runtime.getPendingPersistenceCount()).toBe(1);
+
+    const p1 = runtime.flushPendingPersistence();
+    const p2 = runtime.flushPendingPersistence();
+    resolveRetry();
+    const [r1, r2] = await Promise.all([p1, p2]);
+
+    expect(r1).toBe(1);
+    expect(r2).toBe(1);
+    expect(addFocusSession).toHaveBeenCalledTimes(2);
+    expect(runtime.getPendingPersistenceCount()).toBe(0);
+    runtime.dispose();
+  });
 });

@@ -2,6 +2,7 @@ import { Fragment, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo
 import type { ComponentType, ReactNode } from 'react';
 import { getQuickTaskModeById } from '../../shared/ai/quickTaskModes';
 import { tryCopyTextSafely } from '../../utils/clipboard';
+import { SectionErrorBoundary } from '../ErrorBoundary';
 import {
   CalendarIcon,
   CheckIcon,
@@ -943,57 +944,65 @@ const AssistantMarkdownBlock = memo(
       streaming: boolean;
       prevText: string;
       cuts: number[];
-    }>(() => {
-      if (!streaming || normalizedText.length === 0) {
-        return { streaming, prevText: normalizedText, cuts: [] };
-      }
-      const initialLen = renderChatMarkdownStreaming(normalizedText).visibleLength;
-      return {
-        streaming: true,
-        prevText: normalizedText,
-        cuts: initialLen > 0 ? [initialLen] : [],
-      };
-    });
+    }>({ streaming: false, prevText: '', cuts: [] });
 
-    if (!streaming) {
-      if (streamTracker.streaming || streamTracker.cuts.length > 0) {
-        setStreamTracker({ streaming: false, prevText: '', cuts: [] });
+    const computed = useMemo(() => {
+      if (!streaming) {
+        return {
+          content: renderChatMarkdown(text),
+          nextTracker: { streaming: false, prevText: '', cuts: [] as number[] },
+        };
       }
-      return (
-        <div className="aiwb-msg__rich">
-          {renderChatMarkdown(text)}
-        </div>
+      const isExactSameFrame =
+        streamTracker.streaming && normalizedText === streamTracker.prevText;
+      const isContinuation = Boolean(
+        streamTracker.streaming
+        && normalizedText.startsWith(streamTracker.prevText)
+        && normalizedText.length > streamTracker.prevText.length,
       );
-    }
-
-    const isContinuation =
-      streamTracker.streaming
-      && normalizedText.startsWith(streamTracker.prevText)
-      && normalizedText.length > streamTracker.prevText.length;
-    const renderCuts =
-      normalizedText === streamTracker.prevText && streamTracker.streaming
+      const renderCuts = isExactSameFrame
         ? streamTracker.cuts
         : isContinuation
           ? streamTracker.cuts
           : undefined;
+      const { blocks, visibleLength } = renderChatMarkdownStreaming(normalizedText, renderCuts);
+      const nextTracker = isExactSameFrame
+        ? streamTracker
+        : (() => {
+            const priorCuts = isContinuation
+              ? streamTracker.cuts.filter((cut) => cut < visibleLength)
+              : [];
+            const nextCuts = visibleLength > 0 ? [...priorCuts, visibleLength].slice(-24) : [];
+            return {
+              streaming: true,
+              prevText: normalizedText,
+              cuts: nextCuts,
+            };
+          })();
+      return {
+        content: blocks,
+        nextTracker,
+      };
+    }, [normalizedText, streamTracker, streaming, text]);
 
-    const { blocks, visibleLength } = renderChatMarkdownStreaming(normalizedText, renderCuts);
-
-    if (!streamTracker.streaming || normalizedText !== streamTracker.prevText) {
-      const priorCuts = isContinuation
-        ? streamTracker.cuts.filter((cut) => cut < visibleLength)
-        : [];
-      const nextCuts = visibleLength > 0 ? [...priorCuts, visibleLength].slice(-24) : [];
-      setStreamTracker({
-        streaming: true,
-        prevText: normalizedText,
-        cuts: nextCuts,
+    useLayoutEffect(() => {
+      const next = computed.nextTracker;
+      setStreamTracker((prev) => {
+        if (
+          prev.streaming === next.streaming
+          && prev.prevText === next.prevText
+          && prev.cuts.length === next.cuts.length
+          && prev.cuts.every((val, idx) => val === next.cuts[idx])
+        ) {
+          return prev;
+        }
+        return next;
       });
-    }
+    }, [computed.nextTracker]);
 
     return (
       <div className="aiwb-msg__rich">
-        {blocks}
+        {computed.content}
       </div>
     );
   },
@@ -1435,6 +1444,9 @@ export const ChatMessageItem = memo(function ChatMessageItem (item: {
   ));
 });
 
+const LONG_CONVERSATION_WINDOW_SIZE = 50;
+const LONG_CONVERSATION_LOAD_STEP = 40;
+
 /**
  * 消息流——用户右对齐胶囊气泡，AI 无头像内容列（工作过程/正文/卡片/操作）。
  * memo 化（流式#1）：页面侧回调 useCallback 化后，流式 flush 引发的页面重渲染
@@ -1606,9 +1618,67 @@ export const ChatMessageList = memo(function ChatMessageList (props: ChatMessage
     return orphans;
   }, [pendingRunsByMessageId, props.messages]);
 
+  const activeSessionKey = props.messages[0]?.sessionId ?? '';
+  const defaultStartIndex = useMemo(() => {
+    if (props.messages.length <= LONG_CONVERSATION_WINDOW_SIZE) {
+      return 0;
+    }
+    let candidate = props.messages.length - LONG_CONVERSATION_WINDOW_SIZE;
+    if (pendingRunsByMessageId.size > 0) {
+      const firstPendingIdx = props.messages.findIndex((m) => pendingRunsByMessageId.has(m.id));
+      if (firstPendingIdx >= 0 && firstPendingIdx < candidate) {
+        candidate = firstPendingIdx;
+      }
+    }
+    return candidate;
+  }, [pendingRunsByMessageId, props.messages]);
+
+  const [expandedWindow, setExpandedWindow] = useState<{
+    sessionKey: string;
+    startIndex: number;
+  }>(() => ({ sessionKey: activeSessionKey, startIndex: defaultStartIndex }));
+
+  useEffect(() => {
+    setExpandedWindow((prev) => (
+      prev.sessionKey === activeSessionKey
+        ? prev
+        : { sessionKey: activeSessionKey, startIndex: defaultStartIndex }
+    ));
+  }, [activeSessionKey, defaultStartIndex]);
+
+  const visibleStartIndex = expandedWindow.sessionKey === activeSessionKey
+    ? Math.min(expandedWindow.startIndex, Math.max(0, props.messages.length - 1))
+    : defaultStartIndex;
+  const hiddenCount = props.messages.length > 0 ? Math.max(0, visibleStartIndex) : 0;
+  const visibleMessages = useMemo(
+    () => (hiddenCount > 0 ? props.messages.slice(hiddenCount) : props.messages),
+    [hiddenCount, props.messages],
+  );
+
   return (
     <div className="aiwb-thread">
-      {props.messages.map((message, index) => {
+      {hiddenCount > 0 ? (
+        <div
+          style={{ display: 'flex', justifyContent: 'center', padding: '4px 0 8px' }}
+          data-testid="ai-chat-history-window-bar"
+        >
+          <button
+            type="button"
+            className="aiwb-btn aiwb-btn--secondary"
+            data-testid="ai-chat-load-earlier"
+            onClick={() => {
+              setExpandedWindow({
+                sessionKey: activeSessionKey,
+                startIndex: Math.max(0, visibleStartIndex - LONG_CONVERSATION_LOAD_STEP),
+              });
+            }}
+          >
+            {`显示更早的 ${Math.min(hiddenCount, LONG_CONVERSATION_LOAD_STEP)} 条消息（共隐藏 ${hiddenCount} 条）`}
+          </button>
+        </div>
+      ) : null}
+      {visibleMessages.map((message, offset) => {
+        const index = hiddenCount + offset;
         const isLatestAssistant = message.role === 'assistant' && message.id === latestAssistantId;
         const retryTurn =
           message.role === 'assistant' && (message.status === 'failed' || (isLatestAssistant && message.status === 'complete'))
@@ -1616,33 +1686,41 @@ export const ChatMessageList = memo(function ChatMessageList (props: ChatMessage
             : { text: '' };
         return (
         <Fragment key={message.id}>
-          <ChatMessageItem
-            message={message}
-            isLatest={isLatestAssistant}
-            retryText={retryTurn.text}
-            retryQuickMode={retryTurn.quickMode}
-            messageExecutions={
-              message.role === 'assistant'
-                ? executionsByMessageId.get(message.id)
-                : undefined
-            }
-            pendingRuns={
-              message.role === 'assistant'
-                ? pendingRunsByMessageId.get(message.id)
-                : undefined
-            }
-            pendingApprovalDraftByRunId={
-              message.role === 'assistant'
-                ? pendingApprovalDraftsByMessageId.get(message.id)
-                : undefined
-            }
-            conflictByRunId={
-              message.role === 'assistant'
-                ? conflictsByMessageId.get(message.id)
-                : undefined
-            }
-            shared={shared}
-          />
+          <SectionErrorBoundary
+            resetKey={`${message.id}:${message.status}:${message.blocks?.length ?? 0}:${message.text?.length ?? 0}`}
+            title="这条消息暂时无法显示"
+            description="消息内容加载时出了点问题，你可以重试显示或继续对话。"
+            retryLabel="重试显示"
+            testId={`ai-chat-message-error-${message.id}`}
+          >
+            <ChatMessageItem
+              message={message}
+              isLatest={isLatestAssistant}
+              retryText={retryTurn.text}
+              retryQuickMode={retryTurn.quickMode}
+              messageExecutions={
+                message.role === 'assistant'
+                  ? executionsByMessageId.get(message.id)
+                  : undefined
+              }
+              pendingRuns={
+                message.role === 'assistant'
+                  ? pendingRunsByMessageId.get(message.id)
+                  : undefined
+              }
+              pendingApprovalDraftByRunId={
+                message.role === 'assistant'
+                  ? pendingApprovalDraftsByMessageId.get(message.id)
+                  : undefined
+              }
+              conflictByRunId={
+                message.role === 'assistant'
+                  ? conflictsByMessageId.get(message.id)
+                  : undefined
+              }
+              shared={shared}
+            />
+          </SectionErrorBoundary>
           {index === lastContextExcludedIndex ? (
             <div
               className="aiwb-context-divider"

@@ -199,27 +199,35 @@ export const replaceFocusSessionLogs = (
   replacements: FocusLog[],
   existingSessionId?: string,
 ): FocusLog[] => {
-  const replacementById = new Map(replacements.map((item) => [item.id, item]));
+  if (replacements.length === 0) {
+    return logs;
+  }
+
+  const consumedIndices = new Set<number>();
   const isMultiSliceReplace = replacements.length > 1 && Boolean(existingSessionId);
-  const extraSlicesByDate = new Map<string, FocusLog[]>();
+  const extraSlicesByDate = new Map<string, number[]>();
 
   if (isMultiSliceReplace) {
-    for (const item of replacements) {
-      if (item.id === recordId) {
-        continue;
+    replacements.forEach((item, index) => {
+      if (index === 0) {
+        return;
       }
       const list = extraSlicesByDate.get(item.date) ?? [];
-      list.push(item);
+      list.push(index);
       extraSlicesByDate.set(item.date, list);
-    }
+    });
   }
 
   const nextLogs = logs.map((item) => {
     if (item.id === recordId) {
-      const replacement = replacementById.get(item.id);
-      if (replacement) {
-        replacementById.delete(item.id);
-        return replacement;
+      const firstReplacement = replacements[0];
+      if (firstReplacement) {
+        consumedIndices.add(0);
+        return {
+          ...firstReplacement,
+          id: recordId,
+          createdAt: item.createdAt || firstReplacement.createdAt,
+        };
       }
       return item;
     }
@@ -230,21 +238,42 @@ export const replaceFocusSessionLogs = (
       && !item.deletedAt
     ) {
       const dateQueue = extraSlicesByDate.get(item.date);
-      const matched = dateQueue?.shift();
-      if (matched) {
-        replacementById.delete(matched.id);
-        return {
-          ...matched,
-          id: item.id,
-          createdAt: item.createdAt || matched.createdAt,
-        };
+      const matchedIndex = dateQueue?.shift();
+      if (matchedIndex !== undefined) {
+        const matched = replacements[matchedIndex];
+        if (matched) {
+          consumedIndices.add(matchedIndex);
+          return {
+            ...matched,
+            id: item.id,
+            createdAt: item.createdAt || matched.createdAt,
+          };
+        }
       }
     }
 
     return item;
   });
 
-  return [...nextLogs, ...replacementById.values()];
+  const existingIds = new Set(nextLogs.map((item) => item.id));
+  const extraAppends: FocusLog[] = [];
+  replacements.forEach((slice, index) => {
+    if (consumedIndices.has(index)) {
+      return;
+    }
+    let nextId = slice.id;
+    if (!nextId || existingIds.has(nextId)) {
+      let suffix = 1;
+      do {
+        nextId = `${slice.id || recordId}-slice-${index}-${suffix}`;
+        suffix += 1;
+      } while (existingIds.has(nextId));
+    }
+    existingIds.add(nextId);
+    extraAppends.push(nextId === slice.id ? slice : { ...slice, id: nextId });
+  });
+
+  return [...nextLogs, ...extraAppends];
 };
 
 export interface FocusMutationDraftResult {

@@ -819,4 +819,112 @@ describe('UserOptionsModal redesign behaviors', () => {
     });
     expect(screen.queryByText('部分设置保存失败，是否仍要关闭？')).not.toBeInTheDocument();
   });
+
+  it('T13-01: prompts confirmation instead of silently closing when a prior autosave failed', async () => {
+    saveSettingsMock.mockRejectedValue(new Error('disk write failed'));
+
+    const onClose = vi.fn();
+    render(
+      <AntdApp>
+        <UserOptionsModal visible onClose={onClose} initialTab="profile" />
+      </AntdApp>,
+    );
+
+    const usernameInput = await screen.findByLabelText('昵称');
+    fireEvent.change(usernameInput, { target: { value: '保存失败昵称' } });
+
+    // Wait for debounced autosave to fail and enter error state
+    await waitFor(() => {
+      expect(saveSettingsMock).toHaveBeenCalledWith({ general: { username: '保存失败昵称' } });
+      expect(screen.getByTestId('settings-save-status')).toHaveAttribute('data-state', 'warn');
+    }, { timeout: 2500 });
+
+    // Clicking close while in error state must NOT silently close; it must ask confirmation
+    fireEvent.click(screen.getByRole('button', { name: '关闭弹窗' }));
+    const stayBtn = await screen.findByRole('button', { name: '留下查看' });
+    expect(stayBtn).toBeInTheDocument();
+    expect(screen.getAllByText('部分设置保存失败，是否仍要关闭？').length).toBeGreaterThan(0);
+    expect(onClose).not.toHaveBeenCalled();
+
+    // Choosing "留下查看" keeps modal open
+    fireEvent.click(stayBtn);
+    await waitFor(() => {
+      expect(onClose).not.toHaveBeenCalled();
+      expect(screen.getByLabelText('昵称')).toBeInTheDocument();
+    });
+  });
+
+  it('T13-01: prompts confirmation when flushPendingSaves fails on close and closes only after confirming', async () => {
+    saveSettingsMock.mockRejectedValue(new Error('disk write failed'));
+
+    const onClose = vi.fn();
+    render(
+      <AntdApp>
+        <UserOptionsModal visible onClose={onClose} initialTab="profile" />
+      </AntdApp>,
+    );
+
+    const usernameInput = await screen.findByLabelText('昵称');
+    fireEvent.change(usernameInput, { target: { value: '关闭前仍失败' } });
+    fireEvent.click(screen.getByRole('button', { name: '关闭弹窗' }));
+
+    const forceCloseBtn = await screen.findByRole('button', { name: '直接关闭' });
+    expect(forceCloseBtn).toBeInTheDocument();
+    expect(screen.getAllByText('部分设置保存失败，是否仍要关闭？').length).toBeGreaterThan(0);
+    expect(onClose).not.toHaveBeenCalled();
+
+    // Choosing "直接关闭" closes modal
+    fireEvent.click(forceCloseBtn);
+    await waitFor(() => {
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('T13-02: flushes sound volume slider draft when pressing Esc before pointerUp/blur and autosaves via debounce', async () => {
+    const onClose = vi.fn();
+    render(
+      <AntdApp>
+        <UserOptionsModal visible onClose={onClose} initialTab="profile" />
+      </AntdApp>,
+    );
+
+    const volumeRange = await screen.findByLabelText('提示音音量');
+    expect(volumeRange).toHaveValue('50');
+
+    // Change slider without pointerUp/keyUp/blur, then immediately press Esc
+    fireEvent.change(volumeRange, { target: { value: '82' } });
+    expect(volumeRange).toHaveValue('82');
+
+    fireEvent.keyDown(volumeRange, { key: 'Escape' });
+
+    await waitFor(() => {
+      expect(saveSettingsMock).toHaveBeenCalledWith({
+        focus: {
+          sounds: { volume: 82 },
+        },
+      });
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+    expect(settingsFixture.current.focus.sounds.volume).toBe(82);
+  });
+
+  it('T13-02: debounced autosave persists sound volume slider onChange even without release/blur', async () => {
+    render(
+      <AntdApp>
+        <UserOptionsModal visible onClose={() => undefined} initialTab="profile" />
+      </AntdApp>,
+    );
+
+    const volumeRange = await screen.findByLabelText('提示音音量');
+    fireEvent.change(volumeRange, { target: { value: '68' } });
+
+    await waitFor(() => {
+      expect(saveSettingsMock).toHaveBeenCalledWith({
+        focus: {
+          sounds: { volume: 68 },
+        },
+      });
+    }, { timeout: 2500 });
+    expect(settingsFixture.current.focus.sounds.volume).toBe(68);
+  });
 });

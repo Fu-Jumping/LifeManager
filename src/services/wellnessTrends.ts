@@ -1,5 +1,6 @@
 import type { DailyWater, DietRecord, SleepRecord } from '../types';
 import {
+  computeCircularMeanMinutes,
   computeCircularStdDevMinutes,
   formatLogicalDate,
   isValidCalendarDate,
@@ -79,14 +80,24 @@ export const isNapOnlySleepRecord = (record: SleepRecord): boolean =>
 
 export const hasMainNightSleepRecord = (record: SleepRecord): boolean =>
   !isNapOnlySleepRecord(record)
-  && Number.isFinite(record.duration)
-  && record.duration > 0
-  && hasMainNightSleepTime(record);
+  && hasMainNightSleepTime(record)
+  && resolveNetSleepDurationMinutes(record) > 0;
+
+export const resolveInBedDurationMinutes = (record: SleepRecord): number => {
+  if (isNapOnlySleepRecord(record)) {
+    return resolveTotalNapDurationMinutes(record);
+  }
+  if (!Number.isFinite(record.duration) || record.duration <= 0) {
+    return 0;
+  }
+  return Math.round(record.duration);
+};
 
 export const resolveNetSleepDurationMinutes = (record: SleepRecord): number => {
   if (!Number.isFinite(record.duration) || record.duration <= 0) {
     return 0;
   }
+  const totalMinutes = Math.round(record.duration);
   const latency = (
     typeof record.sleepLatencyMinutes === 'number'
     && Number.isFinite(record.sleepLatencyMinutes)
@@ -94,20 +105,41 @@ export const resolveNetSleepDurationMinutes = (record: SleepRecord): number => {
   )
     ? Math.round(record.sleepLatencyMinutes)
     : 0;
-  return Math.max(0, record.duration - latency);
+  return Math.max(0, totalMinutes - latency);
 };
+
+export const resolveEffectiveSleepDurationMinutes = (record: SleepRecord): number => (
+  isNapOnlySleepRecord(record)
+    ? resolveTotalNapDurationMinutes(record)
+    : resolveNetSleepDurationMinutes(record)
+);
 
 export const dedupeSleepRecordsByDate = (records: SleepRecord[]): SleepRecord[] => {
   const byDate = new Map<string, SleepRecord>();
   for (const record of records) {
+    if (!record || record.deletedAt || !record.date) {
+      continue;
+    }
     const existing = byDate.get(record.date);
     if (!existing) {
       byDate.set(record.date, record);
       continue;
     }
 
-    const recordValid = Number.isFinite(record.duration) && record.duration > 0;
-    const existingValid = Number.isFinite(existing.duration) && existing.duration > 0;
+    const recordEffective = resolveEffectiveSleepDurationMinutes(record) > 0;
+    const existingEffective = resolveEffectiveSleepDurationMinutes(existing) > 0;
+    if (recordEffective && !existingEffective) {
+      byDate.set(record.date, record);
+      continue;
+    }
+    if (!recordEffective && existingEffective) {
+      continue;
+    }
+
+    const recordValid = (Number.isFinite(record.duration) && record.duration > 0)
+      || resolveTotalNapDurationMinutes(record) > 0;
+    const existingValid = (Number.isFinite(existing.duration) && existing.duration > 0)
+      || resolveTotalNapDurationMinutes(existing) > 0;
     if (recordValid && !existingValid) {
       byDate.set(record.date, record);
       continue;
@@ -122,7 +154,10 @@ export const dedupeSleepRecordsByDate = (records: SleepRecord[]): SleepRecord[] 
       byDate.set(record.date, record);
       continue;
     }
-    if (recordUpdated === existingUpdated && record.duration >= existing.duration) {
+    if (
+      recordUpdated === existingUpdated
+      && resolveEffectiveSleepDurationMinutes(record) >= resolveEffectiveSleepDurationMinutes(existing)
+    ) {
       byDate.set(record.date, record);
     }
   }
@@ -130,18 +165,33 @@ export const dedupeSleepRecordsByDate = (records: SleepRecord[]): SleepRecord[] 
   return [...byDate.values()].sort((left, right) => right.date.localeCompare(left.date));
 };
 
-const dedupeWaterRecordsByDate = (records: DailyWater[]): DailyWater[] => {
+export const dedupeWaterRecordsByDate = (records: DailyWater[]): DailyWater[] => {
   const byDate = new Map<string, DailyWater>();
   for (const record of records) {
-    if (!Number.isFinite(record.amount) || record.amount <= 0) {
+    if (!record || record.deletedAt || !record.date) {
+      continue;
+    }
+    if (!Number.isFinite(record.amount) || record.amount < 0) {
       continue;
     }
     const existing = byDate.get(record.date);
-    if (!existing || (record.updatedAt ?? '') >= (existing.updatedAt ?? '')) {
+    if (!existing) {
+      byDate.set(record.date, record);
+      continue;
+    }
+
+    const recordUpdated = record.updatedAt ?? '';
+    const existingUpdated = existing.updatedAt ?? '';
+    if (
+      recordUpdated > existingUpdated
+      || (recordUpdated === existingUpdated && record.amount >= existing.amount)
+    ) {
       byDate.set(record.date, record);
     }
   }
-  return [...byDate.values()].sort((left, right) => right.date.localeCompare(left.date));
+  return [...byDate.values()]
+    .filter((record) => Number.isFinite(record.amount) && record.amount > 0)
+    .sort((left, right) => right.date.localeCompare(left.date));
 };
 
 const resolveSafeWaterGoal = (goal: number): number => (
@@ -216,6 +266,7 @@ export interface SleepTrendSummary extends WellnessTrendSummaryBase {
   title: '近期睡眠趋势';
   sourceId: 'wellness-sleep-trend';
   recordCount: number;
+  recordedNights: number;
   averageDurationMinutes: number | null;
   averageQuality: number | null;
   bedTimeRegularityDeltaMinutes: number | null;
@@ -233,6 +284,7 @@ export interface SleepTrendMetrics {
   window: WellnessTrendWindow;
   records: SleepRecord[];
   recordCount: number;
+  recordedNights: number;
   averageDurationMinutes: number | null;
   averageQuality: number | null;
   bedTimeRegularityDeltaMinutes: number | null;
@@ -245,6 +297,31 @@ export interface SleepTrendMetrics {
 }
 
 export type SleepTrendAggregateMetrics = Omit<SleepTrendMetrics, 'window' | 'records'>;
+
+export interface SleepRegularitySummary {
+  sd: number;
+  label: '样本不足' | '很稳定' | '较稳定' | '略波动' | '波动大';
+}
+
+export interface SleepWindowKpis {
+  startDate: string;
+  endDate: string;
+  recordedNights: number;
+  totalRecordCount: number;
+  averageDurationMinutes: number | null;
+  avgNetMinutes: number;
+  avgInBedMinutes: number;
+  avgBedMin: number | null;
+  avgWakeMin: number | null;
+  averageQuality: number | null;
+  avgQuality: number;
+  goalRate: number;
+  regularity: SleepRegularitySummary;
+  totalNightMinutes: number;
+  totalNapMinutes: number;
+  lateBedtimeCount: number;
+  shortSleepCount: number;
+}
 
 export interface WaterTrendSummary extends WellnessTrendSummaryBase {
   title: '近期饮水趋势';
@@ -311,6 +388,7 @@ export const summarizeSleepTrend = (
   const { window, records: relevantRecords } = metrics;
   const {
     recordCount,
+    recordedNights,
     averageDurationMinutes,
     averageQuality,
     bedTimeRegularityDeltaMinutes,
@@ -375,6 +453,7 @@ export const summarizeSleepTrend = (
     excerpt: `${window.startDate} ~ ${window.endDate}`,
     window,
     recordCount,
+    recordedNights,
     averageDurationMinutes,
     averageQuality,
     bedTimeRegularityDeltaMinutes,
@@ -454,6 +533,7 @@ export const calculateSleepTrendMetricsFromRecords = (
 
   return {
     recordCount: relevantRecords.length,
+    recordedNights: mainNightRecords.length,
     averageDurationMinutes,
     averageQuality,
     bedTimeRegularityDeltaMinutes,
@@ -463,6 +543,97 @@ export const calculateSleepTrendMetricsFromRecords = (
     totalNapMinutes,
     lateBedtimeCount,
     shortSleepCount,
+  };
+};
+
+export const computeSleepRegularity = (records: SleepRecord[]): SleepRegularitySummary => {
+  const bedValues = dedupeSleepRecordsByDate(records)
+    .filter(hasMainNightSleepRecord)
+    .map((record) => parseTimeToMinutes(record.bedTime))
+    .filter((value): value is number => value !== null);
+  if (bedValues.length < 2) {
+    return { sd: 0, label: '样本不足' };
+  }
+  const rawSd = computeCircularStdDevMinutes(bedValues);
+  if (rawSd === null) {
+    return { sd: 360, label: '波动大' };
+  }
+  const sd = Math.round(rawSd);
+  const label: SleepRegularitySummary['label'] = sd <= 20
+    ? '很稳定'
+    : sd <= 35
+      ? '较稳定'
+      : sd <= 55
+        ? '略波动'
+        : '波动大';
+  return { sd, label };
+};
+
+export const computeSleepWindowKpis = (
+  records: SleepRecord[],
+  activeDate?: string,
+  options?: {
+    windowDays?: number;
+    fallbackDate?: string;
+    dayStartHour?: number;
+  },
+): SleepWindowKpis => {
+  const windowDays = Math.max(1, Math.round(options?.windowDays ?? 7));
+  const endDate = resolveWellnessActiveDate(
+    activeDate,
+    options?.fallbackDate,
+    options?.dayStartHour,
+  );
+  const startDate = shiftDate(endDate, -(windowDays - 1));
+  const windowRecords = dedupeSleepRecordsByDate(
+    takeWindowRecords(records, startDate, endDate),
+  );
+  const aggregate = calculateSleepTrendMetricsFromRecords(windowRecords);
+  const mainNightRecords = windowRecords.filter(hasMainNightSleepRecord);
+  const bedValues = mainNightRecords
+    .map((record) => parseTimeToMinutes(record.bedTime))
+    .filter((value): value is number => value !== null);
+  const wakeValues = mainNightRecords
+    .map((record) => parseTimeToMinutes(record.wakeTime))
+    .filter((value): value is number => value !== null);
+  const circularBedMean = computeCircularMeanMinutes(bedValues);
+  const circularWakeMean = computeCircularMeanMinutes(wakeValues);
+  const avgBedMin = circularBedMean === null ? null : Math.round(circularBedMean) % 1440;
+  const avgWakeMin = circularWakeMean === null ? null : Math.round(circularWakeMean) % 1440;
+  const avgInBedMinutes = mainNightRecords.length > 0
+    ? Math.round(
+      mainNightRecords.reduce((sum, record) => sum + resolveInBedDurationMinutes(record), 0)
+      / mainNightRecords.length,
+    )
+    : 0;
+  const avgNetMinutes = aggregate.averageDurationMinutes === null
+    ? 0
+    : Math.round(aggregate.averageDurationMinutes);
+  const goalRate = mainNightRecords.length > 0
+    ? Math.round(
+      (mainNightRecords.filter((record) => resolveNetSleepDurationMinutes(record) >= 420).length
+      / mainNightRecords.length) * 100,
+    )
+    : 0;
+
+  return {
+    startDate,
+    endDate,
+    recordedNights: aggregate.recordedNights,
+    totalRecordCount: aggregate.recordCount,
+    averageDurationMinutes: aggregate.averageDurationMinutes,
+    avgNetMinutes,
+    avgInBedMinutes,
+    avgBedMin,
+    avgWakeMin,
+    averageQuality: aggregate.averageQuality,
+    avgQuality: aggregate.averageQuality ?? 0,
+    goalRate,
+    regularity: computeSleepRegularity(mainNightRecords),
+    totalNightMinutes: aggregate.totalNightMinutes,
+    totalNapMinutes: aggregate.totalNapMinutes,
+    lateBedtimeCount: aggregate.lateBedtimeCount,
+    shortSleepCount: aggregate.shortSleepCount,
   };
 };
 

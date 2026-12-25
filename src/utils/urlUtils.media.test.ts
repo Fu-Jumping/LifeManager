@@ -1,10 +1,23 @@
 import { describe, expect, it } from 'vitest';
 import {
+  isEphemeralBlobUrl,
+  isSafeImageSrc,
   resolveLocalMediaDisplayUrl,
   toLifeManagerThumbnailUrl,
 } from './urlUtils';
 
 describe('local media url helpers', () => {
+  it('T11-04: rejects ephemeral blob urls in isSafeImageSrc while permitting persistable image sources', () => {
+    expect(isEphemeralBlobUrl('blob:https://app.local/123')).toBe(true);
+    expect(isEphemeralBlobUrl('  BLOB:null/abc ')).toBe(true);
+    expect(isEphemeralBlobUrl('data:image/jpeg;base64,/9j/4AAQ')).toBe(false);
+
+    expect(isSafeImageSrc('blob:https://app.local/123')).toBe(false);
+    expect(isSafeImageSrc('data:image/jpeg;base64,/9j/4AAQ')).toBe(true);
+    expect(isSafeImageSrc('lifemanager-file://C/Users/sky/Photos/meal.jpg')).toBe(true);
+    expect(isSafeImageSrc('https://example.com/meal.png')).toBe(true);
+  });
+
   it('converts absolute Windows paths into lifemanager-file display urls', () => {
     expect(resolveLocalMediaDisplayUrl('C:\\Users\\sky\\Pictures\\focus bg.png')).toBe(
       'lifemanager-file://C/Users/sky/Pictures/focus%20bg.png',

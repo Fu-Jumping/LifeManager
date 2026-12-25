@@ -430,24 +430,7 @@ export const resolveActiveCourseSessionsForWeek = (
         if (!course) return;
 
         const origWeekday = getIsoWeekdayFromDateStr(ex.originalDate);
-        const origDaySlots = (course.schedule ?? []).filter((slot) => {
-            if (origWeekday !== null && !weekdayMatchesSchedule(slot.dayOfWeek, origWeekday)) {
-                return false;
-            }
-            return courseExceptionMatchesSlot(ex, slot.startTime);
-        });
-        const origWeekNum = semester && isValidCalendarDate(ex.originalDate)
-            ? getSemesterWeek(dayjs(ex.originalDate), semester, startOfWeek)
-            : 0;
-        const activeOrigDaySlots = semester && origDaySlots.length > 1
-            ? origDaySlots.filter((slot) => isCourseScheduleActiveInSemesterWeek(slot, origWeekNum, semester))
-            : origDaySlots;
-        const matchedOriginSlots = activeOrigDaySlots.length > 0 ? activeOrigDaySlots : origDaySlots;
-        const fallbackSlots = matchedOriginSlots.length > 0
-            ? matchedOriginSlots
-            : (course.schedule ?? []).filter((slot) => courseExceptionMatchesSlot(ex, slot.startTime)).slice(0, 1);
-
-        if (fallbackSlots.length === 0) {
+        if ((course.schedule ?? []).length === 0) {
             const resolvedFallback = resolveCourseExceptionsForDate(
                 activeExceptions,
                 course.id,
@@ -486,7 +469,27 @@ export const resolveActiveCourseSessionsForWeek = (
             return;
         }
 
-        fallbackSlots.forEach((matchedSlot) => {
+        if (origWeekday === null) {
+            return;
+        }
+        const origDaySlots = (course.schedule ?? []).filter((slot) => {
+            if (!weekdayMatchesSchedule(slot.dayOfWeek, origWeekday)) {
+                return false;
+            }
+            return courseExceptionMatchesSlot(ex, slot.startTime);
+        });
+        const origWeekNum = semester && isValidCalendarDate(ex.originalDate)
+            ? getSemesterWeek(dayjs(ex.originalDate), semester, startOfWeek)
+            : 0;
+        const matchedOriginSlots = semester
+            ? origDaySlots.filter((slot) => isCourseScheduleActiveInSemesterWeek(slot, origWeekNum, semester))
+            : origDaySlots;
+
+        if (matchedOriginSlots.length === 0) {
+            return;
+        }
+
+        matchedOriginSlots.forEach((matchedSlot) => {
             const resolvedSlot = resolveCourseExceptionsForDate(
                 activeExceptions,
                 course.id,
@@ -606,10 +609,125 @@ export const resolveCourseSessionAnchorForWeek = (params: {
         && (session.schedule.id === schedule.id || session.schedule.startTime === schedule.startTime)
     ));
     if (incoming?.originalDate && isValidCalendarDate(incoming.originalDate)) {
-        return { schedule, sessionDate: dayjs(incoming.originalDate) };
+        return { schedule, sessionDate: incoming.originalDate ? dayjs(incoming.originalDate) : undefined };
     }
 
     return { schedule, sessionDate: regularDay };
+};
+
+const normalizeScheduleDayOfWeek = (dayOfWeek: number): number => (dayOfWeek === 0 ? 7 : dayOfWeek);
+
+const scheduleSlotMatchesOrigin = (
+    slot: CourseSchedule,
+    origWeekday: number,
+    origWeekNum: number,
+    originalStartTime: string | undefined,
+    semester?: Semester | null,
+): boolean => {
+    if (!weekdayMatchesSchedule(slot.dayOfWeek, origWeekday)) {
+        return false;
+    }
+    if (semester && !isCourseScheduleActiveInSemesterWeek(slot, origWeekNum, semester)) {
+        return false;
+    }
+    return courseExceptionMatchesSlot({ originalStartTime }, slot.startTime);
+};
+
+export const hasCourseScheduleMigrationCandidate = (
+    oldSchedules: readonly CourseSchedule[],
+    newSchedules: readonly CourseSchedule[],
+): boolean => {
+    const newById = new Map(newSchedules.map((slot) => [slot.id, slot] as const));
+    return oldSchedules.some((oldSlot) => {
+        const nextSlot = oldSlot.id ? newById.get(oldSlot.id) : undefined;
+        if (!nextSlot) {
+            return true;
+        }
+        return (
+            normalizeScheduleDayOfWeek(oldSlot.dayOfWeek) !== normalizeScheduleDayOfWeek(nextSlot.dayOfWeek)
+            || oldSlot.startTime !== nextSlot.startTime
+            || oldSlot.weekType !== nextSlot.weekType
+            || oldSlot.startWeek !== nextSlot.startWeek
+            || oldSlot.endWeek !== nextSlot.endWeek
+        );
+    });
+};
+
+export interface CourseExceptionReconciliationPlan {
+    updates: CourseException[];
+    deleteIds: string[];
+}
+
+export const planCourseExceptionReconciliation = (params: {
+    courseId: string;
+    oldSchedules: readonly CourseSchedule[];
+    newSchedules: readonly CourseSchedule[];
+    courseExceptions: readonly CourseException[];
+    semester?: Semester | null;
+    startOfWeek?: 0 | 1;
+}): CourseExceptionReconciliationPlan => {
+    const {
+        courseId,
+        oldSchedules,
+        newSchedules,
+        courseExceptions,
+        semester,
+        startOfWeek = 1,
+    } = params;
+    if (oldSchedules.length === 0) {
+        return { updates: [], deleteIds: [] };
+    }
+
+    const newById = new Map(newSchedules.map((slot) => [slot.id, slot] as const));
+    const updates: CourseException[] = [];
+    const deleteIds: string[] = [];
+
+    for (const ex of courseExceptions) {
+        if (ex.deletedAt || ex.courseId !== courseId) {
+            continue;
+        }
+        const origWeekday = getIsoWeekdayFromDateStr(ex.originalDate);
+        if (origWeekday === null) {
+            continue;
+        }
+        const origWeekNum = semester && isValidCalendarDate(ex.originalDate)
+            ? getSemesterWeek(dayjs(ex.originalDate), semester, startOfWeek)
+            : 0;
+        const matchingOldSlots = oldSchedules.filter((slot) =>
+            scheduleSlotMatchesOrigin(slot, origWeekday, origWeekNum, ex.originalStartTime, semester),
+        );
+        if (matchingOldSlots.length === 0) {
+            continue;
+        }
+
+        const primaryOldSlot = matchingOldSlots[0];
+        const migratedNewSlot = primaryOldSlot.id ? newById.get(primaryOldSlot.id) : undefined;
+        const migratedStillActiveOnOrigDate = Boolean(
+            migratedNewSlot
+            && weekdayMatchesSchedule(migratedNewSlot.dayOfWeek, origWeekday)
+            && (!semester || isCourseScheduleActiveInSemesterWeek(migratedNewSlot, origWeekNum, semester)),
+        );
+
+        if (migratedNewSlot && migratedStillActiveOnOrigDate) {
+            const existingStart = typeof ex.originalStartTime === 'string' ? ex.originalStartTime.trim() : '';
+            if (existingStart && existingStart !== migratedNewSlot.startTime) {
+                updates.push({
+                    ...ex,
+                    originalStartTime: migratedNewSlot.startTime,
+                });
+            }
+            continue;
+        }
+
+        const stillBackedByAnotherNewSlot = newSchedules.some((slot) =>
+            scheduleSlotMatchesOrigin(slot, origWeekday, origWeekNum, ex.originalStartTime, semester),
+        );
+        if (!stillBackedByAnotherNewSlot) {
+            deleteIds.push(ex.id);
+        }
+    }
+
+    return { updates, deleteIds };
 };
 
 export const buildCalendarTaskScheduleUpdate = (

@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   getStartupReadiness,
+  registerPendingStartupReadiness,
   registerStartupReadiness,
   resetStartupReadinessForTests,
 } from './startupReadiness';
@@ -48,5 +49,51 @@ describe('startupReadiness', () => {
     await vi.waitFor(() => {
       expect(settled).toBe(false);
     }, { timeout: 10 });
+  });
+
+  it('keeps an early getStartupReadiness caller waiting until the adopted warmup promise settles', async () => {
+    const releasePending = registerPendingStartupReadiness();
+    const earlyPromise = getStartupReadiness();
+
+    let earlySettled = false;
+    void earlyPromise.then(() => {
+      earlySettled = true;
+    });
+
+    await Promise.resolve();
+    expect(earlySettled).toBe(false);
+
+    let resolveWarmup: (() => void) | undefined;
+    const warmupPromise = new Promise<void>((resolve) => {
+      resolveWarmup = resolve;
+    });
+    registerStartupReadiness(warmupPromise);
+
+    // Calling the fallback release after adoption must not prematurely resolve the warmup gate.
+    releasePending();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(earlySettled).toBe(false);
+
+    resolveWarmup?.();
+    await expect(earlyPromise).resolves.toBeUndefined();
+    expect(earlySettled).toBe(true);
+  });
+
+  it('resolves the pending placeholder if fallback release is called before registerStartupReadiness', async () => {
+    const releasePending = registerPendingStartupReadiness();
+    const earlyPromise = getStartupReadiness();
+
+    let settled = false;
+    void earlyPromise.then(() => {
+      settled = true;
+    });
+
+    await Promise.resolve();
+    expect(settled).toBe(false);
+
+    releasePending();
+    await expect(earlyPromise).resolves.toBeUndefined();
+    expect(settled).toBe(true);
   });
 });

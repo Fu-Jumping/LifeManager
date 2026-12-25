@@ -17,6 +17,7 @@ import type {
   FocusLogMutateRequest,
   FocusLogMutateResult,
   FocusLogWriteOptions,
+  FocusPersistErrorPayload,
   FocusSessionIdlePreview,
   JournalLibraryAPI,
   JournalMetaEntry,
@@ -25,6 +26,8 @@ import type {
   NoteSearchResult,
   NotesAPI,
   NotesLibraryMeta,
+  SaveManagedMediaFileInput,
+  SaveManagedMediaFileResult,
 } from './types/electronApi';
 
 export type {
@@ -43,6 +46,7 @@ export type {
   FocusLogMutateRequest,
   FocusLogMutateResult,
   FocusLogWriteOptions,
+  FocusPersistErrorPayload,
   FocusSessionIdlePreview,
   JournalLibraryAPI,
   JournalMetaEntry,
@@ -51,6 +55,8 @@ export type {
   NoteSearchResult,
   NotesAPI,
   NotesLibraryMeta,
+  SaveManagedMediaFileInput,
+  SaveManagedMediaFileResult,
 };
 
 declare module '*.ico' {

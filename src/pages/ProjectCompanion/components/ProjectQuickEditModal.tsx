@@ -12,6 +12,7 @@ import { saveTask, softDeleteTask } from '../../../commands/tasks';
 import { softDeleteTaskProgressRecords } from '../../../commands/taskProgress';
 import { taskRepository } from '../../../repositories/taskRepository';
 import { formatLogicalDate } from '../../../utils/logicalDate';
+import { fromMinutes, toMinutes } from '../../../utils/progressTime';
 import { useLogicalToday } from '../../../hooks/useLogicalToday';
 import type { ProjectKind, Task } from '../../../types';
 import { PaperModal, paperFloatingPanelClassNames } from '../../../components/paper';
@@ -51,11 +52,27 @@ interface QuickFormValues {
 type NumberFieldName = 'total' | 'step';
 
 const MIN_STEPPER_VALUE = 1;
+const MIN_HOUR_STEPPER_VALUE = 0.5;
 const MAX_STEPPER_VALUE = 99999;
 
-const clampNumber = (value: number, min: number, max: number) => (
-  Math.min(max, Math.max(min, Math.round(value)))
-);
+const normalizeHourStepperValue = (value: number): number => {
+  const mins = toMinutes(value, '小时');
+  if (!Number.isFinite(mins) || mins <= 0) return MIN_HOUR_STEPPER_VALUE;
+  return fromMinutes(mins, '小时');
+};
+
+const clampNumber = (
+  value: number,
+  min: number,
+  max: number,
+  allowDecimal = false,
+) => {
+  if (!allowDecimal) {
+    return Math.min(max, Math.max(min, Math.round(value)));
+  }
+  const clamped = Math.min(max, Math.max(min, value));
+  return Math.min(max, Math.max(min, normalizeHourStepperValue(clamped)));
+};
 
 interface QuickEditStepperProps {
   name: NumberFieldName;
@@ -64,6 +81,7 @@ interface QuickEditStepperProps {
   min?: number;
   max?: number;
   delta?: number;
+  allowDecimal?: boolean;
   ariaLabel: string;
   onStepDelta: (name: NumberFieldName, delta: number, min: number, max: number) => void;
   onDraftChange: (name: NumberFieldName, nextDraft: string) => void;
@@ -77,6 +95,7 @@ const QuickEditStepper: React.FC<QuickEditStepperProps> = ({
   min = MIN_STEPPER_VALUE,
   max = MAX_STEPPER_VALUE,
   delta = 1,
+  allowDecimal = false,
   ariaLabel,
   onStepDelta,
   onDraftChange,
@@ -96,6 +115,7 @@ const QuickEditStepper: React.FC<QuickEditStepperProps> = ({
       className="pc-stepper__input"
       min={min}
       max={max}
+      step={allowDecimal ? 'any' : '1'}
       value={draft ?? (value !== undefined && value !== null ? String(value) : '')}
       aria-label={ariaLabel}
       onChange={(event) => onDraftChange(name, event.target.value)}
@@ -222,37 +242,47 @@ const ProjectQuickEditModal: React.FC<ProjectQuickEditModalProps> = ({
     const rawTotal = Number(form.getFieldValue('total'));
     const rawStep = Number(form.getFieldValue('step'));
     if (nextUnit === '小时') {
-      const nextTotal = Number.isFinite(rawTotal) && rawTotal > 0
-        ? clampNumber(Math.max(1, Math.round(rawTotal / 60)), MIN_STEPPER_VALUE, MAX_STEPPER_VALUE)
-        : 10;
-      const nextStep = Number.isFinite(rawStep) && rawStep > 0
-        ? clampNumber(Math.max(1, Math.round(rawStep / 60)), MIN_STEPPER_VALUE, nextTotal)
-        : 1;
+      const totalMinutes = Number.isFinite(rawTotal) && rawTotal > 0 ? Math.round(rawTotal) : 600;
+      const stepMinutes = Number.isFinite(rawStep) && rawStep > 0 ? Math.round(rawStep) : 30;
+      const nextTotal = clampNumber(fromMinutes(totalMinutes, '小时'), MIN_HOUR_STEPPER_VALUE, MAX_STEPPER_VALUE, true);
+      const nextStep = clampNumber(fromMinutes(stepMinutes, '小时'), MIN_HOUR_STEPPER_VALUE, nextTotal, true);
       form.setFieldsValue({ unit: nextUnit, total: nextTotal, step: nextStep });
     } else {
-      const nextTotal = Number.isFinite(rawTotal) && rawTotal > 0
-        ? clampNumber(rawTotal * 60, MIN_STEPPER_VALUE, MAX_STEPPER_VALUE)
-        : 600;
-      const nextStep = Number.isFinite(rawStep) && rawStep > 0
-        ? clampNumber(rawStep === 1 ? 30 : rawStep * 60, MIN_STEPPER_VALUE, nextTotal)
-        : 30;
+      const totalMinutes = Number.isFinite(rawTotal) && rawTotal > 0 ? toMinutes(rawTotal, '小时') : 600;
+      const stepMinutes = Number.isFinite(rawStep) && rawStep > 0 ? toMinutes(rawStep, '小时') : 30;
+      const nextTotal = clampNumber(Number.isFinite(totalMinutes) ? totalMinutes : 600, MIN_STEPPER_VALUE, MAX_STEPPER_VALUE, false);
+      const nextStep = clampNumber(Number.isFinite(stepMinutes) ? stepMinutes : 30, MIN_STEPPER_VALUE, nextTotal, false);
       form.setFieldsValue({ unit: nextUnit, total: nextTotal, step: nextStep });
     }
   };
 
   const currentKind = Form.useWatch('kind', form) as ProjectAdvanceKind | undefined;
   const currentUnit = Form.useWatch('unit', form) as string | undefined;
+  const isHourUnit = currentKind === '时长累计' && currentUnit === '小时';
+  const minStepperValue = isHourUnit ? MIN_HOUR_STEPPER_VALUE : MIN_STEPPER_VALUE;
   const totalDec = currentKind === '时长累计' ? (currentUnit === '小时' ? 1 : 60) : 1;
+  const stepDec = isHourUnit ? 0.5 : 1;
   const currentTotal = Form.useWatch('total', form) as number | undefined;
   const currentStep = Form.useWatch('step', form) as number | undefined;
 
+  const isFormHourUnit = () => (
+    form.getFieldValue('kind') === '时长累计' && form.getFieldValue('unit') === '小时'
+  );
+
+  const parseDraftNumber = (raw: string, allowDecimal: boolean): number => {
+    const trimmed = raw.trim();
+    if (!trimmed) return Number.NaN;
+    return allowDecimal ? Number(trimmed) : Number.parseInt(trimmed, 10);
+  };
+
   const commitNumberDraft = (name: NumberFieldName, min: number, max: number): number => {
+    const allowDecimal = isFormHourUnit();
     const rawDraft = numberDrafts[name];
     const currentVal = form.getFieldValue(name) as number | undefined;
     let committed: number;
     if (rawDraft !== undefined) {
-      const parsed = Number.parseInt(rawDraft, 10);
-      committed = Number.isNaN(parsed) ? min : clampNumber(parsed, min, max);
+      const parsed = parseDraftNumber(rawDraft, allowDecimal);
+      committed = !Number.isFinite(parsed) ? min : clampNumber(parsed, min, max, allowDecimal);
       setNumberDrafts((prev) => {
         if (!(name in prev)) return prev;
         const next = { ...prev };
@@ -261,7 +291,7 @@ const ProjectQuickEditModal: React.FC<ProjectQuickEditModalProps> = ({
       });
     } else {
       committed = typeof currentVal === 'number' && Number.isFinite(currentVal)
-        ? clampNumber(currentVal, min, max)
+        ? clampNumber(currentVal, min, max, allowDecimal)
         : min;
     }
     form.setFieldValue(name, committed);
@@ -269,13 +299,14 @@ const ProjectQuickEditModal: React.FC<ProjectQuickEditModalProps> = ({
   };
 
   const handleStepDelta = (name: NumberFieldName, delta: number, min: number, max: number) => {
+    const allowDecimal = isFormHourUnit();
     const rawDraft = numberDrafts[name];
-    const baseFromDraft = rawDraft !== undefined ? Number.parseInt(rawDraft, 10) : Number.NaN;
+    const baseFromDraft = rawDraft !== undefined ? parseDraftNumber(rawDraft, allowDecimal) : Number.NaN;
     const rawCurrent = form.getFieldValue(name) as number | undefined;
-    const base = !Number.isNaN(baseFromDraft)
+    const base = Number.isFinite(baseFromDraft)
       ? baseFromDraft
       : (typeof rawCurrent === 'number' && Number.isFinite(rawCurrent) ? rawCurrent : min);
-    const next = clampNumber(base + delta, min, max);
+    const next = clampNumber(base + delta, min, max, allowDecimal);
     if (next !== rawCurrent || rawDraft !== undefined) {
       formDirtyRef.current = true;
     }
@@ -299,15 +330,19 @@ const ProjectQuickEditModal: React.FC<ProjectQuickEditModalProps> = ({
     setSaving(true);
     let succeeded = false;
     try {
-      commitNumberDraft('total', MIN_STEPPER_VALUE, MAX_STEPPER_VALUE);
-      commitNumberDraft('step', MIN_STEPPER_VALUE, MAX_STEPPER_VALUE);
+      const formHourUnit = isFormHourUnit();
+      const formMin = formHourUnit ? MIN_HOUR_STEPPER_VALUE : MIN_STEPPER_VALUE;
+      commitNumberDraft('total', formMin, MAX_STEPPER_VALUE);
+      commitNumberDraft('step', formMin, MAX_STEPPER_VALUE);
       const values = (await form.validateFields()) as QuickFormValues;
       const trimmedTitle = values.title.trim();
       const endDate = values.endDate ? values.endDate.format('YYYY-MM-DD') : undefined;
       const nowIso = new Date().toISOString();
       const logicalToday = formatLogicalDate(nowIso, dayStartHour);
-      const clampedTotal = clampNumber(values.total, MIN_STEPPER_VALUE, MAX_STEPPER_VALUE);
-      const clampedStep = clampNumber(values.step, MIN_STEPPER_VALUE, clampedTotal);
+      const saveHourUnit = values.kind === '时长累计' && normalizeTimeUnit(values.unit) === '小时';
+      const saveMin = saveHourUnit ? MIN_HOUR_STEPPER_VALUE : MIN_STEPPER_VALUE;
+      const clampedTotal = clampNumber(values.total, saveMin, MAX_STEPPER_VALUE, saveHourUnit);
+      const clampedStep = clampNumber(values.step, saveMin, clampedTotal, saveHourUnit);
       const nextKind: ProjectKind = endDate ? 'stage' : 'continuous';
       const targetTask = task ?? snapshotTask;
 
@@ -572,7 +607,9 @@ const ProjectQuickEditModal: React.FC<ProjectQuickEditModalProps> = ({
               name="total"
               value={currentTotal}
               draft={numberDrafts.total}
+              min={minStepperValue}
               delta={totalDec}
+              allowDecimal={isHourUnit}
               ariaLabel="目标总量"
               onStepDelta={handleStepDelta}
               onDraftChange={handleDraftChange}
@@ -584,6 +621,9 @@ const ProjectQuickEditModal: React.FC<ProjectQuickEditModalProps> = ({
               name="step"
               value={currentStep}
               draft={numberDrafts.step}
+              min={minStepperValue}
+              delta={stepDec}
+              allowDecimal={isHourUnit}
               ariaLabel="单步步长"
               onStepDelta={handleStepDelta}
               onDraftChange={handleDraftChange}

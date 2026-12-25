@@ -1,7 +1,14 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { Mermaid } from 'mermaid';
 import { FigmaIcon } from '../design-system';
+import { SectionErrorBoundary } from '../ErrorBoundary';
+import {
+  DANGEROUS_DROP_ELEMENT_TAGS,
+  DANGEROUS_STRIP_TAG_ONLY,
+  isSafeSanitizedHref,
+  isSafeSanitizedMediaSrc,
+} from '../../utils/htmlSanitize';
 import { CloseIcon } from './aiWorkbenchIcons';
 import { ChatCodeBlock } from './ChatCodeBlock';
 import './chatRichContent.css';
@@ -134,7 +141,7 @@ const rewriteSvgIds = (svgMarkup: string, prefix: string): string => {
   }
   let next = svgMarkup.replace(/\bid="([^"]+)"/g, (_full, id: string) => `id="${prefix}${id}"`);
   next = next.replace(
-    /url\(\s*(['"]?)#([^)'"\s]+)\1\s*\)/g,
+    /url\(\s*(&quot;|&#39;|['"]?)#((?:(?!&quot;|&#39;|[)'"\s]).)+)\1\s*\)/g,
     (full, quote: string, id: string) => (
       ids.has(id) ? `url(${quote}#${prefix}${id}${quote})` : full
     ),
@@ -160,7 +167,162 @@ const rewriteSvgIds = (svgMarkup: string, prefix: string): string => {
   return next;
 };
 
-export const ChatMermaidBlock = ({
+const DANGEROUS_SVG_ATTR_NAMES = new Set<string>([
+  'autofocus',
+  'formaction',
+  'action',
+  'srcdoc',
+  'ping',
+  'dynsrc',
+  'lowsrc',
+  'background',
+  'fscommand',
+  'seeksegmenttime',
+]);
+
+const DANGEROUS_CSS_PATTERN = /@import|expression\s*\(|-moz-binding|behavior\s*:|javascript\s*:|vbscript\s*:/i;
+
+const sanitizeCssUrlCalls = (cssText: string): string =>
+  cssText.replace(/url\s*\(([^)]*)\)/gi, (full, rawInner: string) => {
+    const trimmed = rawInner.trim().replace(/^['"]|['"]$/g, '').trim();
+    if (trimmed.startsWith('#')) {
+      return full;
+    }
+    return 'none';
+  });
+
+const sanitizeMermaidCssText = (cssText: string): string => {
+  const withoutDangerous = cssText
+    .replace(/@import[^;]*(?:;|$)/gi, '')
+    .replace(/\/\*[\s\S]*?\*\//g, '');
+  if (DANGEROUS_CSS_PATTERN.test(withoutDangerous)) {
+    return withoutDangerous
+      .split(';')
+      .filter((part) => !DANGEROUS_CSS_PATTERN.test(part))
+      .map((part) => sanitizeCssUrlCalls(part))
+      .join(';');
+  }
+  return sanitizeCssUrlCalls(withoutDangerous);
+};
+
+/**
+ * 在注入 DOM 前对 Mermaid 生成的 SVG 做二次 DOM 白名单清洗，
+ * 拦截 script / foreignObject / SMIL 动画脚本 / 事件属性 / 危险协议与外部 url(...)。
+ */
+const sanitizeMermaidSvgMarkup = (rawSvg: string): string => {
+  if (typeof rawSvg !== 'string' || !rawSvg.trim()) {
+    return '';
+  }
+  if (typeof DOMParser === 'undefined' || typeof document === 'undefined') {
+    return rawSvg;
+  }
+
+  const parsedDoc = new DOMParser().parseFromString(rawSvg, 'text/html');
+  const rootSvgs = Array.from(parsedDoc.body.children).filter(
+    (child) => child.tagName.toLowerCase() === 'svg',
+  );
+  if (rootSvgs.length === 0) {
+    return '';
+  }
+
+  for (const svgRoot of rootSvgs) {
+    const descendants = [svgRoot, ...Array.from(svgRoot.querySelectorAll('*'))];
+    for (const element of descendants) {
+      if (!element.parentNode) {
+        continue;
+      }
+      const tagLower = element.tagName.toLowerCase();
+      if (tagLower === 'style') {
+        element.textContent = sanitizeMermaidCssText(element.textContent ?? '');
+        for (const attrName of Array.from(element.getAttributeNames())) {
+          const lower = attrName.toLowerCase();
+          if (lower.startsWith('on') || DANGEROUS_SVG_ATTR_NAMES.has(lower)) {
+            element.removeAttribute(attrName);
+          }
+        }
+        continue;
+      }
+
+      if (DANGEROUS_DROP_ELEMENT_TAGS.has(tagLower) || DANGEROUS_STRIP_TAG_ONLY.has(tagLower)) {
+        element.remove();
+        continue;
+      }
+
+      for (const attrName of Array.from(element.getAttributeNames())) {
+        const lower = attrName.toLowerCase();
+        if (lower.startsWith('on') || DANGEROUS_SVG_ATTR_NAMES.has(lower)) {
+          element.removeAttribute(attrName);
+        }
+      }
+
+      if (element.hasAttribute('href')) {
+        const href = element.getAttribute('href') ?? '';
+        if (
+          !isSafeSanitizedHref(href)
+          || (tagLower === 'use' && !href.trim().startsWith('#'))
+        ) {
+          element.removeAttribute('href');
+        }
+      }
+
+      if (element.hasAttribute('xlink:href')) {
+        const xlinkHref = element.getAttribute('xlink:href') ?? '';
+        if (
+          !isSafeSanitizedHref(xlinkHref)
+          || (tagLower === 'use' && !xlinkHref.trim().startsWith('#'))
+        ) {
+          element.removeAttribute('xlink:href');
+        }
+      }
+
+      if (element.hasAttribute('src')) {
+        const src = element.getAttribute('src') ?? '';
+        if (!isSafeSanitizedMediaSrc(src)) {
+          element.removeAttribute('src');
+        }
+      }
+
+      if (element.hasAttribute('style')) {
+        const rawStyle = element.getAttribute('style') ?? '';
+        const cleanedStyle = sanitizeMermaidCssText(rawStyle).trim();
+        if (!cleanedStyle) {
+          element.removeAttribute('style');
+        } else if (cleanedStyle !== rawStyle) {
+          element.setAttribute('style', cleanedStyle);
+        }
+      }
+    }
+  }
+
+  return rootSvgs.map((el) => el.outerHTML).join('');
+};
+
+const isMermaidContainerHidden = (element: HTMLElement): boolean => {
+  if (
+    element.hasAttribute('hidden')
+    || element.getAttribute('aria-hidden') === 'true'
+    || element.style.display === 'none'
+    || element.style.visibility === 'hidden'
+  ) {
+    return true;
+  }
+  if (element.closest('[hidden], [aria-hidden="true"], .ant-drawer-content-wrapper-hidden')) {
+    return true;
+  }
+  const drawerRoot = element.closest('.ant-drawer');
+  if (drawerRoot && !drawerRoot.classList.contains('ant-drawer-open')) {
+    return true;
+  }
+  if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+    const computed = window.getComputedStyle(element);
+    if (computed.display === 'none' || computed.visibility === 'hidden') {
+      return true;
+    }
+  }
+  return false;
+};
+
+const ChatMermaidBlockInner = ({
   source,
   closed = true,
 }: {
@@ -172,10 +334,50 @@ export const ChatMermaidBlock = ({
   const [error, setError] = useState<string | null>(null);
   const [colorMode, setColorMode] = useState<ColorMode>(getDocumentColorMode);
   const [modalOpen, setModalOpen] = useState(false);
+  const [containerVisible, setContainerVisible] = useState(true);
 
+  const rootRef = useRef<HTMLElement>(null);
   const zoomButtonRef = useRef<HTMLButtonElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const wasModalOpenRef = useRef(false);
+
+  useLayoutEffect(() => {
+    const element = rootRef.current;
+    if (!element) {
+      return undefined;
+    }
+    const syncVisibility = () => {
+      if (isMermaidContainerHidden(element)) {
+        setContainerVisible(false);
+        return;
+      }
+      const rect = element.getBoundingClientRect();
+      if (rect.width > 0) {
+        setContainerVisible(true);
+        return;
+      }
+      const isHeadlessLayout = typeof document !== 'undefined' && document.body.getBoundingClientRect().width === 0;
+      setContainerVisible(isHeadlessLayout);
+    };
+    syncVisibility();
+
+    if (typeof ResizeObserver === 'undefined') {
+      return undefined;
+    }
+    const observer = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      if (!entry) {
+        return;
+      }
+      if (isMermaidContainerHidden(element)) {
+        setContainerVisible(false);
+        return;
+      }
+      setContainerVisible(entry.contentRect.width > 0);
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
 
   useEffect(() => {
     if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') {
@@ -197,6 +399,9 @@ export const ChatMermaidBlock = ({
     if (closed === false) {
       setSvg(null);
       setError(null);
+      return;
+    }
+    if (!containerVisible) {
       return;
     }
 
@@ -232,7 +437,7 @@ export const ChatMermaidBlock = ({
       }
       try {
         const result = await mermaid.render(renderId, source);
-        return result.svg;
+        return sanitizeMermaidSvgMarkup(result.svg);
       } finally {
         cleanupMermaidTempElements(renderId);
       }
@@ -242,6 +447,11 @@ export const ChatMermaidBlock = ({
       .then((renderedSvg) => {
         if (!active || renderedSvg === null) {
           // 卸载或源码已变化的过期结果直接丢弃（代际守卫）。
+          return;
+        }
+        if (!renderedSvg) {
+          setSvg(null);
+          setError('图表内容不可显示');
           return;
         }
         setSvg(renderedSvg);
@@ -259,7 +469,7 @@ export const ChatMermaidBlock = ({
       active = false;
       cleanupMermaidTempElements(renderId);
     };
-  }, [source, closed, colorMode]);
+  }, [source, closed, colorMode, containerVisible]);
 
   useEffect(() => {
     if (modalOpen) {
@@ -291,6 +501,7 @@ export const ChatMermaidBlock = ({
   if (closed === false) {
     return (
       <section
+        ref={rootRef}
         className="aiwb-mermaid aiwb-mermaid--pending"
         data-testid="ai-chat-mermaid"
       >
@@ -302,6 +513,7 @@ export const ChatMermaidBlock = ({
   if (error !== null) {
     return (
       <section
+        ref={rootRef}
         className="aiwb-mermaid aiwb-mermaid--error"
         data-testid="ai-chat-mermaid"
       >
@@ -316,7 +528,7 @@ export const ChatMermaidBlock = ({
 
   if (svg !== null) {
     return (
-      <section className="aiwb-mermaid" data-testid="ai-chat-mermaid">
+      <section ref={rootRef} className="aiwb-mermaid" data-testid="ai-chat-mermaid">
         <div className="aiwb-mermaid__actions">
           <button
             ref={zoomButtonRef}
@@ -374,8 +586,31 @@ export const ChatMermaidBlock = ({
   }
 
   return (
-    <section className="aiwb-mermaid" data-testid="ai-chat-mermaid">
+    <section ref={rootRef} className="aiwb-mermaid" data-testid="ai-chat-mermaid">
       <p className="aiwb-mermaid__loading">正在渲染图表…</p>
     </section>
   );
 };
+
+export const ChatMermaidBlock = ({
+  source,
+  closed = true,
+}: {
+  source: string;
+  closed?: boolean;
+}) => (
+  <SectionErrorBoundary
+    resetKeys={[source, closed]}
+    fallback={(
+      <section className="aiwb-mermaid aiwb-mermaid--error" data-testid="ai-chat-mermaid">
+        <p className="aiwb-mermaid__error">图表渲染失败</p>
+        <p className="aiwb-mermaid__errdetail">
+          这张图表的格式有误，暂时无法画出来。你可以让 AI 重新生成一次。
+        </p>
+        <ChatCodeBlock code={source} language="mermaid" />
+      </section>
+    )}
+  >
+    <ChatMermaidBlockInner source={source} closed={closed} />
+  </SectionErrorBoundary>
+);

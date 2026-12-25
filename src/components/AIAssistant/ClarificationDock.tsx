@@ -137,13 +137,33 @@ export const ClarificationDock = ({
     }
 
     submittingRef.current = true;
-    // 提交后清空该题本地草稿；状态移除由页面驱动（pending→answered 后 dock 不再渲染该题）。
-    setDrafts((current) => ({
-      ...current,
-      [state.id]: { ...EMPTY_DRAFT },
-    }));
+    const clearSubmittedDraft = () => {
+      if (!mountedRef.current) {
+        return;
+      }
+      setDrafts((current) => ({
+        ...current,
+        [state.id]: { ...EMPTY_DRAFT },
+      }));
+    };
+    const isSuccessResult = (result: unknown): boolean => (
+      result !== false
+      && !(
+        result
+        && typeof result === 'object'
+        && 'ok' in result
+        && (result as { ok?: unknown }).ok === false
+      )
+    );
 
-    const maybePromise = onAnswer(payload);
+    let maybePromise: unknown;
+    try {
+      maybePromise = onAnswer(payload);
+    } catch {
+      submittingRef.current = false;
+      return;
+    }
+
     if (maybePromise && typeof (maybePromise as Promise<unknown>).then === 'function') {
       setLocalSubmitting(true);
       const release = () => {
@@ -152,8 +172,21 @@ export const ClarificationDock = ({
           setLocalSubmitting(false);
         }
       };
-      Promise.resolve(maybePromise).then(release, release);
+      Promise.resolve(maybePromise).then(
+        (result) => {
+          if (isSuccessResult(result)) {
+            clearSubmittedDraft();
+          }
+          release();
+        },
+        () => {
+          release();
+        },
+      );
     } else {
+      if (isSuccessResult(maybePromise)) {
+        clearSubmittedDraft();
+      }
       // 同步回调不一定会翻转 busy：在当前同步帧拦截连点后于微任务释放，避免永久死锁。
       queueMicrotask(() => {
         submittingRef.current = false;

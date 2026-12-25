@@ -1,13 +1,15 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { Popconfirm } from 'antd';
 import dayjs from 'dayjs';
 import { DSButton, FigmaIcon } from '../../components/design-system';
+import { paperFloatingPanelClassNames } from '../../components/paper';
 import type { AppSettings, Countdown } from '../../types';
 import { formatTime } from '../../utils/dateFormatting';
 import {
   getCountdownMetrics,
   getCountdownProgressSummary,
-  parseCountdownTarget,
+  resolveCountdownNextTarget,
   type CountdownMetrics,
   type CountdownProgressSummary,
 } from '../../services/countdownMetrics';
@@ -50,8 +52,13 @@ const sortCountdownsForDisplay = (items: Countdown[], now: dayjs.Dayjs, dayStart
   items
     .map((item) => ({
       item,
-      metrics: getCountdownMetrics(item.targetDate, now, item.isAllDay, dayStartHour ?? 0),
-      targetMs: parseCountdownTarget(item.targetDate).valueOf(),
+      metrics: getCountdownMetrics(item.targetDate, now, item.isAllDay, dayStartHour ?? 0, item.repeatYearly),
+      targetMs: resolveCountdownNextTarget(item.targetDate, {
+        now,
+        isAllDay: item.isAllDay,
+        dayStartHour,
+        repeatYearly: item.repeatYearly,
+      }).valueOf(),
     }))
     .sort((left, right) => {
       if (left.metrics.isValid !== right.metrics.isValid) {
@@ -268,7 +275,12 @@ const CountdownTimerScene: React.FC<CountdownTimerSceneProps> = ({
 
   const categoryFor = (category: string) => COUNTDOWN_CATEGORIES.find((item) => item.value === category) || { label: category, value: 'Other', color: '#8d968b' };
   const targetLabel = (item: Countdown, metrics: CountdownMetrics) => {
-    const target = parseCountdownTarget(item.targetDate);
+    const target = resolveCountdownNextTarget(item.targetDate, {
+      now,
+      isAllDay: item.isAllDay,
+      dayStartHour,
+      repeatYearly: item.repeatYearly,
+    });
     if (!metrics.isValid || !target.isValid()) return '日期无效';
     const date = formatSceneLongDate(target);
     return metrics.isAllDay ? date : `${date} ${formatTime(target.format('HH:mm'), settings || undefined)}`;
@@ -291,6 +303,7 @@ const CountdownTimerScene: React.FC<CountdownTimerSceneProps> = ({
   );
   useEffect(() => {
     if (selected && selected.id !== selectedId) setSelectedId(selected.id);
+    if (!selected && selectedId) setSelectedId(null);
   }, [selected, selectedId]);
 
   const handleDeleteClick = async (id: string) => {
@@ -317,7 +330,12 @@ const CountdownTimerScene: React.FC<CountdownTimerSceneProps> = ({
   };
 
   const selectedSummary = selected
-    ? getCountdownProgressSummary(selected.createdAt || now, selected.targetDate, { now, isAllDay: selected.isAllDay, dayStartHour })
+    ? getCountdownProgressSummary(selected.createdAt || now, selected.targetDate, {
+      now,
+      isAllDay: selected.isAllDay,
+      dayStartHour,
+      repeatYearly: selected.repeatYearly,
+    })
     : null;
   const selectedMetrics = selectedSummary?.metrics ?? null;
   const selectedCategoryMeta = selected ? categoryFor(selected.category) : null;
@@ -351,7 +369,7 @@ const CountdownTimerScene: React.FC<CountdownTimerSceneProps> = ({
             {orderedAll.length === 0 ? (
               <PcRailEmptyLine text="暂无节点" />
             ) : orderedAll.map((item) => {
-              const metrics = getCountdownMetrics(item.targetDate, now, item.isAllDay, dayStartHour ?? 0);
+              const metrics = getCountdownMetrics(item.targetDate, now, item.isAllDay, dayStartHour ?? 0, item.repeatYearly);
               return (
                 <PcFeedRow
                   key={item.id}
@@ -392,6 +410,7 @@ const CountdownTimerScene: React.FC<CountdownTimerSceneProps> = ({
                 {!selectedMetrics.isValid ? '日期无效' : selectedMetrics.isPast ? '已过去' : '倒计时'}
               </span>
               <span className="pc-cd-tag">{selectedCategoryMeta?.label || selected.category}</span>
+              {selected.repeatYearly ? <span className="pc-cd-tag">每年重复</span> : null}
             </div>
             <div className="pc-cd-focus__title">{selected.title}</div>
             <div className="pc-cd-focus__meta">
@@ -457,7 +476,12 @@ const CountdownTimerScene: React.FC<CountdownTimerSceneProps> = ({
             {ordered.length === 0 ? (
               <div className="pc-empty">当前分类下没有重要日子，点击右上角「新建重要日子」添加</div>
             ) : ordered.map((item) => {
-              const summary = getCountdownProgressSummary(item.createdAt || now, item.targetDate, { now, isAllDay: item.isAllDay, dayStartHour });
+              const summary = getCountdownProgressSummary(item.createdAt || now, item.targetDate, {
+                now,
+                isAllDay: item.isAllDay,
+                dayStartHour,
+                repeatYearly: item.repeatYearly,
+              });
               const { metrics, progress } = summary;
               const category = categoryFor(item.category);
               const isDeleting = deletingIds.has(item.id);
@@ -487,6 +511,7 @@ const CountdownTimerScene: React.FC<CountdownTimerSceneProps> = ({
                     <div className="pc-cd-row__top">
                       {!metrics.isValid ? <span className="pc-cd-tag is-danger">日期无效</span> : null}
                       <span className="pc-cd-tag">{category.label}</span>
+                      {item.repeatYearly ? <span className="pc-cd-tag">每年重复</span> : null}
                       <span className="pc-cd-row__title">{item.title}</span>
                     </div>
                     <div className="pc-cd-row__motto">{targetLabel(item, metrics)}{item.motto ? ` · ${item.motto}` : ''}</div>
@@ -513,20 +538,33 @@ const CountdownTimerScene: React.FC<CountdownTimerSceneProps> = ({
                     >
                       <FigmaIcon name="edit" size={13} aria-hidden />
                     </button>
-                    <button
-                      type="button"
-                      className="pc-icon-btn pc-icon-btn--danger"
-                      title="删除"
-                      aria-label={`删除${item.title}`}
-                      disabled={isDeleting}
-                      aria-busy={isDeleting || undefined}
-                      onClick={(event) => {
-                        event.stopPropagation();
+                    <Popconfirm
+                      title="删除重要日子"
+                      description={`确定删除「${item.title}」吗？`}
+                      okText="删除"
+                      cancelText="取消"
+                      okButtonProps={{ danger: true, loading: isDeleting, disabled: isDeleting }}
+                      classNames={{ root: paperFloatingPanelClassNames.popconfirm }}
+                      onConfirm={(event) => {
+                        event?.stopPropagation();
                         void handleDeleteClick(item.id);
                       }}
+                      onCancel={(event) => event?.stopPropagation()}
                     >
-                      <FigmaIcon name="trash" size={13} aria-hidden />
-                    </button>
+                      <button
+                        type="button"
+                        className="pc-icon-btn pc-icon-btn--danger"
+                        title="删除"
+                        aria-label={`删除${item.title}`}
+                        disabled={isDeleting}
+                        aria-busy={isDeleting || undefined}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                        }}
+                      >
+                        <FigmaIcon name="trash" size={13} aria-hidden />
+                      </button>
+                    </Popconfirm>
                   </div>
                 </article>
               );

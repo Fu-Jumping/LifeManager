@@ -3,6 +3,7 @@ import { appRepository, type AppRepository } from '../repositories/appRepository
 import { taskRepository, type TaskRepository } from '../repositories/taskRepository';
 import {
   buildTaskOccurrenceRecordId,
+  matchesRecurringTaskOnDate,
   resolveRecurringOccurrenceTask,
 } from '../services/recurringTasks';
 import { invalidateRawDbSnapshot } from '../services/dbSnapshot';
@@ -109,6 +110,7 @@ export const createTaskCommands = (
 ): TaskCommands => {
   const taskRepo = deps.taskRepo ?? taskRepository;
   const appRepo = deps.appRepo ?? appRepository;
+  const canAccessAppRepo = Boolean(deps.appRepo) || !deps.taskRepo;
 
   const isResolvedRecurringOccurrenceTask = (task: Task): boolean =>
     task.occurrenceMeta?.source === 'resolved-recurring-occurrence'
@@ -159,21 +161,23 @@ export const createTaskCommands = (
   };
 
   const cleanupOrphanedTaskDependentsDirect = async (remainingTaskIds: Set<string>): Promise<void> => {
-    if (typeof appRepo.writeCollection !== 'function') {
+    if (!canAccessAppRepo || typeof appRepo.writeCollection !== 'function') {
       return;
     }
 
     if (!deps.appRepo) invalidateRawDbSnapshot();
-    const [progressRecords, taskOccurrences, courses] = await Promise.all([
+    const [progressRecords, taskOccurrences, courses, focusLogs] = await Promise.all([
       readAppCollection('progressRecords'),
       readAppCollection('taskOccurrences'),
       readAppCollection('courses'),
+      readAppCollection('focusLogs'),
     ]);
     const cleaned = cleanupOrphanedTaskDependentsInCollections({
       remainingTaskIds,
       progressRecords,
       taskOccurrences,
       courses,
+      focusLogs,
     });
 
     if (cleaned.progressRecordsChanged) {
@@ -184,6 +188,103 @@ export const createTaskCommands = (
     }
     if (cleaned.coursesChanged) {
       await appRepo.writeCollection('courses', cleaned.courses);
+    }
+    if (cleaned.focusLogsChanged) {
+      await appRepo.writeCollection('focusLogs', cleaned.focusLogs);
+    }
+  };
+
+  const normalizeByDaySignature = (byDay?: number[]): string => (
+    Array.isArray(byDay)
+      ? [...new Set(byDay.map((day) => (day === 7 ? 0 : day)))].sort((a, b) => a - b).join(',')
+      : ''
+  );
+
+  const hasRecurringScheduleChanged = (prev: Task, next: Task): boolean => (
+    (prev.startDate || prev.planDate || '') !== (next.startDate || next.planDate || '')
+    || prev.recurringRule?.frequency !== next.recurringRule?.frequency
+    || Math.max(1, Math.floor(prev.recurringRule?.interval || 1))
+      !== Math.max(1, Math.floor(next.recurringRule?.interval || 1))
+    || (prev.recurringRule?.until ?? '') !== (next.recurringRule?.until ?? '')
+    || normalizeByDaySignature(prev.recurringRule?.byDay)
+      !== normalizeByDaySignature(next.recurringRule?.byDay)
+  );
+
+  const cleanupTaskOccurrencesForUpdatedTemplatesUnlocked = async (
+    updatedPairs: Array<{ existingTask?: Task; normalizedTask: Task }>,
+    nowIso: string,
+  ): Promise<void> => {
+    if (!canAccessAppRepo || typeof appRepo.writeCollection !== 'function') {
+      return;
+    }
+
+    const relevantTemplates = updatedPairs.filter(({ existingTask, normalizedTask }) => (
+      existingTask?.dateMode === 'recurring'
+      && !existingTask.occurrenceMeta
+      && !normalizedTask.occurrenceMeta
+      && (
+        normalizedTask.dateMode !== 'recurring'
+        || hasRecurringScheduleChanged(existingTask, normalizedTask)
+      )
+    ));
+
+    if (relevantTemplates.length === 0) {
+      return;
+    }
+
+    const existingOccurrences = await readAppCollection('taskOccurrences');
+    if (existingOccurrences.length === 0) {
+      return;
+    }
+
+    const templateById = new Map(
+      relevantTemplates.map(({ normalizedTask }) => [normalizedTask.id, normalizedTask] as const),
+    );
+    const needsStartOfWeek = relevantTemplates.some(
+      ({ normalizedTask }) => normalizedTask.dateMode === 'recurring',
+    );
+    let startOfWeek: 0 | 1 = 1;
+    if (needsStartOfWeek && typeof appRepo.readSnapshot === 'function') {
+      const snapshot = await appRepo.readSnapshot().catch(() => undefined);
+      startOfWeek = snapshot?.settings?.schedule?.startOfWeek === 0 ? 0 : 1;
+    }
+
+    let occurrencesChanged = false;
+    const nextOccurrences = existingOccurrences.map((record) => {
+      if (record.deletedAt) {
+        return record;
+      }
+      const nextTemplate = templateById.get(record.taskId);
+      if (!nextTemplate) {
+        return record;
+      }
+
+      if (nextTemplate.dateMode !== 'recurring') {
+        occurrencesChanged = true;
+        return {
+          ...record,
+          updatedAt: nowIso,
+          deletedAt: nowIso,
+        };
+      }
+
+      if (
+        !record.effectiveDate
+        && !matchesRecurringTaskOnDate(nextTemplate, record.occurrenceDate, { startOfWeek })
+      ) {
+        occurrencesChanged = true;
+        return {
+          ...record,
+          updatedAt: nowIso,
+          deletedAt: nowIso,
+        };
+      }
+
+      return record;
+    });
+
+    if (occurrencesChanged) {
+      await appRepo.writeCollection('taskOccurrences', nextOccurrences);
     }
   };
 
@@ -346,6 +447,12 @@ export const createTaskCommands = (
       if ('completedAt' in normalizedTask) {
         delete (normalizedTask as Task & { completedAt?: unknown }).completedAt;
       }
+    } else if (!normalizedTask.occurrenceMeta) {
+      normalizedTask.recurringRule = undefined;
+      if (normalizedTask.dateMode !== 'progress') {
+        normalizedTask.projectMeta = undefined;
+        normalizedTask.progressConfig = undefined;
+      }
     }
 
     if (task.deletedAt !== undefined) {
@@ -475,6 +582,10 @@ export const createTaskCommands = (
       : [...tasks, normalizedTask];
 
     await taskRepo.writeAll(nextTasks);
+    await cleanupTaskOccurrencesForUpdatedTemplatesUnlocked(
+      [{ existingTask, normalizedTask }],
+      nowIso,
+    );
 
     return {
       task: normalizedTask,
@@ -555,7 +666,7 @@ export const createTaskCommands = (
       });
     }
 
-    return enqueueCollectionOp('tasks', () => {
+    return enqueueCollectionOps(['taskOccurrences', 'tasks'], () => {
       invalidateDefaultSnapshot();
       return saveTaskUnlocked(task, nowIso);
     });
@@ -564,17 +675,19 @@ export const createTaskCommands = (
   const saveTasks = (
     tasksToSave: Task[],
     nowIso = new Date().toISOString(),
-  ): Promise<SaveTasksResult> => enqueueCollectionOp('tasks', async () => {
+  ): Promise<SaveTasksResult> => enqueueCollectionOps(['taskOccurrences', 'tasks'], async () => {
     invalidateDefaultSnapshot();
     const existingTasks = await taskRepo.readAll();
     const nextTasks = [...existingTasks];
     const savedTasks: Task[] = [];
+    const updatedPairs: Array<{ existingTask?: Task; normalizedTask: Task }> = [];
 
     tasksToSave.forEach((task) => {
       const existingIndex = nextTasks.findIndex((item) => item.id === task.id);
       const existingTask = existingIndex >= 0 ? nextTasks[existingIndex] : undefined;
       const normalizedTask = normalizeTaskForSave(task, nowIso, existingTask);
       savedTasks.push(normalizedTask);
+      updatedPairs.push({ existingTask, normalizedTask });
 
       if (existingIndex >= 0) {
         nextTasks[existingIndex] = normalizedTask;
@@ -585,6 +698,7 @@ export const createTaskCommands = (
     });
 
     await taskRepo.writeAll(nextTasks);
+    await cleanupTaskOccurrencesForUpdatedTemplatesUnlocked(updatedPairs, nowIso);
 
     return {
       tasks: nextTasks,
@@ -670,7 +784,7 @@ export const createTaskCommands = (
   ): Promise<UpdateTaskResult> => {
     const parsedOccurrenceId = parseRecurringOccurrenceId(taskId);
     if (!parsedOccurrenceId) {
-      return enqueueCollectionOp('tasks', () =>
+      return enqueueCollectionOps(['taskOccurrences', 'tasks'], () =>
         patchTaskRegularUnlocked(taskId, updater, nowIso),
       );
     }
@@ -1041,6 +1155,30 @@ export const createTaskCommands = (
           && Number(log.duration) > 0
         ))
         .reduce((sum, log) => sum + Number(log.duration || 0), 0);
+      const focusDurationAtDelete = focusLogs
+        .filter((log) => {
+          if (resolveFocusTaskTargetId(log.taskId, taskMap) !== taskId || !(Number(log.duration) > 0)) {
+            return false;
+          }
+          const createdMs = log.createdAt ? Date.parse(log.createdAt) : Number.NaN;
+          if (Number.isFinite(deletedAtMs) && Number.isFinite(createdMs) && createdMs > deletedAtMs) {
+            return false;
+          }
+          if (isActiveFocusLog(log)) {
+            return true;
+          }
+          const logDeletedMs = log.deletedAt ? Date.parse(log.deletedAt) : Number.NaN;
+          return Number.isFinite(deletedAtMs) && Number.isFinite(logDeletedMs) && logDeletedMs > deletedAtMs;
+        })
+        .reduce((sum, log) => sum + Number(log.duration || 0), 0);
+      const manualTimeSpentBaseline = Math.max(
+        0,
+        Math.round(Number(candidate.timeSpent || 0)) - Math.round(focusDurationAtDelete),
+      );
+      const reconciledNonTimeProjectMinutes = Math.min(
+        MAX_SAFE_PROGRESS_VALUE,
+        Math.max(0, manualTimeSpentBaseline + Math.round(activeFocusDuration)),
+      );
       const hasTaskFocusLogs = focusLogs.some(
         (log) => resolveFocusTaskTargetId(log.taskId, taskMap) === taskId,
       );
@@ -1112,14 +1250,8 @@ export const createTaskCommands = (
             logicalToday,
           );
 
-          if (hasTaskFocusLogs) {
-            const safeFocusMinutes = Math.min(
-              MAX_SAFE_PROGRESS_VALUE,
-              Math.max(0, Math.round(activeFocusDuration)),
-            );
-            if (safeFocusMinutes !== Number(candidate.timeSpent || 0)) {
-              candidate = { ...candidate, timeSpent: safeFocusMinutes };
-            }
+          if (hasTaskFocusLogs && reconciledNonTimeProjectMinutes !== Number(candidate.timeSpent || 0)) {
+            candidate = { ...candidate, timeSpent: reconciledNonTimeProjectMinutes };
           }
 
           if (progressConfig.currentCount !== nextCount) {
@@ -1158,25 +1290,13 @@ export const createTaskCommands = (
           }
           candidate = syncProjectTask(candidate, logicalToday, dayStartHour).task;
         } else {
-          if (hasTaskFocusLogs) {
-            const safeFocusMinutes = Math.min(
-              MAX_SAFE_PROGRESS_VALUE,
-              Math.max(0, Math.round(activeFocusDuration)),
-            );
-            if (safeFocusMinutes !== Number(candidate.timeSpent || 0)) {
-              candidate = { ...candidate, timeSpent: safeFocusMinutes };
-            }
+          if (hasTaskFocusLogs && reconciledNonTimeProjectMinutes !== Number(candidate.timeSpent || 0)) {
+            candidate = { ...candidate, timeSpent: reconciledNonTimeProjectMinutes };
           }
           candidate = syncProjectTask(candidate, logicalToday, dayStartHour).task;
         }
-      } else if (hasTaskFocusLogs) {
-        const safeFocusMinutes = Math.min(
-          MAX_SAFE_PROGRESS_VALUE,
-          Math.max(0, Math.round(activeFocusDuration)),
-        );
-        if (safeFocusMinutes !== Number(candidate.timeSpent || 0)) {
-          candidate = { ...candidate, timeSpent: safeFocusMinutes };
-        }
+      } else if (hasTaskFocusLogs && reconciledNonTimeProjectMinutes !== Number(candidate.timeSpent || 0)) {
+        candidate = { ...candidate, timeSpent: reconciledNonTimeProjectMinutes };
       }
 
       updatedTask = candidate;
@@ -1197,41 +1317,52 @@ export const createTaskCommands = (
     };
   });
 
+  const finalizePermanentTaskDeletionUnlocked = async (
+    nextTasks: Task[],
+  ): Promise<Task[]> => {
+    const remainingTaskIds = new Set(nextTasks.map((task) => task.id));
+    const cleanedTasksResult = cleanupOrphanedTaskDependentsInCollections({
+      remainingTaskIds,
+      progressRecords: [],
+      taskOccurrences: [],
+      courses: [],
+      tasks: nextTasks,
+    });
+    const finalTasks = cleanedTasksResult.tasksChanged ? cleanedTasksResult.tasks : nextTasks;
+    await taskRepo.writeAll(finalTasks);
+    await cleanupOrphanedTaskDependentsDirect(remainingTaskIds);
+    return finalTasks;
+  };
+
   const permanentlyDeleteTask = (
     taskId: string,
-  ): Promise<DeleteTasksResult> => enqueueCollectionOps(['courses', 'progressRecords', 'taskOccurrences', 'tasks'], async () => {
+  ): Promise<DeleteTasksResult> => enqueueCollectionOps(['courses', 'focusLogs', 'progressRecords', 'taskOccurrences', 'tasks'], async () => {
     invalidateDefaultSnapshot();
     const tasks = await taskRepo.readAll();
     const nextTasks = tasks.filter((task) => task.id !== taskId);
     const changed = nextTasks.length !== tasks.length;
 
-    if (changed) {
-      await taskRepo.writeAll(nextTasks);
-      await cleanupOrphanedTaskDependentsDirect(new Set(nextTasks.map((task) => task.id)));
-    }
+    const finalTasks = changed ? await finalizePermanentTaskDeletionUnlocked(nextTasks) : tasks;
 
     return {
       changed,
-      tasks: changed ? nextTasks : tasks,
+      tasks: finalTasks,
       removedCount: changed ? tasks.length - nextTasks.length : 0,
     };
   });
 
-  const clearDeletedTasks = (): Promise<DeleteTasksResult> => enqueueCollectionOps(['courses', 'progressRecords', 'taskOccurrences', 'tasks'], async () => {
+  const clearDeletedTasks = (): Promise<DeleteTasksResult> => enqueueCollectionOps(['courses', 'focusLogs', 'progressRecords', 'taskOccurrences', 'tasks'], async () => {
     invalidateDefaultSnapshot();
     const tasks = await taskRepo.readAll();
     const nextTasks = tasks.filter((task) => !task.deletedAt);
     const removedCount = tasks.length - nextTasks.length;
     const changed = removedCount > 0;
 
-    if (changed) {
-      await taskRepo.writeAll(nextTasks);
-      await cleanupOrphanedTaskDependentsDirect(new Set(nextTasks.map((task) => task.id)));
-    }
+    const finalTasks = changed ? await finalizePermanentTaskDeletionUnlocked(nextTasks) : tasks;
 
     return {
       changed,
-      tasks: changed ? nextTasks : tasks,
+      tasks: finalTasks,
       removedCount,
     };
   });
@@ -1239,7 +1370,7 @@ export const createTaskCommands = (
   const purgeExpiredDeletedTasks = (
     retentionDays = 7,
     now: Date | string | number = Date.now(),
-  ): Promise<DeleteTasksResult> => enqueueCollectionOps(['courses', 'progressRecords', 'taskOccurrences', 'tasks'], async () => {
+  ): Promise<DeleteTasksResult> => enqueueCollectionOps(['courses', 'focusLogs', 'progressRecords', 'taskOccurrences', 'tasks'], async () => {
     invalidateDefaultSnapshot();
     const tasks = await taskRepo.readAll();
     const safeDays =
@@ -1276,14 +1407,11 @@ export const createTaskCommands = (
     const removedCount = tasks.length - nextTasks.length;
     const changed = removedCount > 0;
 
-    if (changed) {
-      await taskRepo.writeAll(nextTasks);
-      await cleanupOrphanedTaskDependentsDirect(new Set(nextTasks.map((task) => task.id)));
-    }
+    const finalTasks = changed ? await finalizePermanentTaskDeletionUnlocked(nextTasks) : tasks;
 
     return {
       changed,
-      tasks: changed ? nextTasks : tasks,
+      tasks: finalTasks,
       removedCount,
     };
   });

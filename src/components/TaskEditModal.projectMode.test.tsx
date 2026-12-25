@@ -1033,4 +1033,102 @@ describe('TaskEditModal project mode', () => {
     expect((await screen.findAllByText('尚未保存修改，是否直接关闭？')).length).toBeGreaterThan(0);
     expect(onCancelTitleDirty).not.toHaveBeenCalled();
   });
+
+  it('T06-08: enforces start < end timeRange validation, guards IME composition Enter, and resets mirrored project status when exiting project mode', async () => {
+    const pausedProjectTask = {
+      id: 'proj-paused-to-single',
+      title: '搁置项目转单日',
+      status: 'todo' as const,
+      isDailyPlan: false,
+      timeSpent: 0,
+      dateMode: 'progress' as const,
+      startDate: '2026-05-01',
+      startTime: '14:00',
+      endTime: '13:00',
+      progressConfig: { type: 'count' as const, total: 10, unit: '次', currentCount: 2 },
+      projectMeta: { kind: 'continuous' as const, status: 'paused' as const, manualStatus: 'paused' as const },
+      createdAt: '2026-05-01T08:00:00.000Z',
+      updatedAt: '2026-05-01T08:00:00.000Z',
+    };
+    (window as any).__test_db__.tasks = [pausedProjectTask];
+    const onSuccess = vi.fn();
+
+    render(
+      <AntdApp>
+        <TaskEditModal
+          visible
+          onCancel={vi.fn()}
+          onSuccess={onSuccess}
+          task={pausedProjectTask}
+        />
+      </AntdApp>,
+    );
+
+    // 1. In project mode, status was mirrored to blocked; exiting project mode back to single resets status to todo
+    expect(document.querySelector('.task-edit-paper-form__side .ant-select-content-value')?.textContent).toContain('阻塞');
+    fireEvent.click(screen.getByRole('button', { name: 'mock-move-single-date' }));
+    await waitFor(() => {
+      expect(document.querySelector('.task-edit-paper-form__side .ant-select-content-value')?.textContent).toContain('待办');
+    });
+
+    // 2. IME composition Enter on title input must not submit
+    const titleInput = screen.getByRole('textbox', { name: /任务名称/ });
+    fireEvent.keyDown(titleInput, { key: 'Enter', isComposing: true, keyCode: 229 });
+    expect((window as any).electronAPI.dbUpdate).not.toHaveBeenCalled();
+
+    // 3. Invalid end <= start time range blocks save with explicit error
+    fireEvent.click(screen.getByRole('button', { name: '保存任务' }));
+    expect(await screen.findByText('结束时间必须晚于开始时间', {}, { timeout: 5000 })).toBeInTheDocument();
+    expect(onSuccess).not.toHaveBeenCalled();
+  });
+
+  it('T06-02: switching a recurring task to single mode in TaskEditModal clears recurringRule and soft-deletes taskOccurrences', async () => {
+    const recurringTask = {
+      id: 'rec-to-single',
+      title: '每日运动',
+      status: 'todo' as const,
+      isDailyPlan: false,
+      timeSpent: 0,
+      dateMode: 'recurring' as const,
+      startDate: '2026-05-01',
+      recurringRule: { frequency: 'daily' as const, interval: 1 },
+      createdAt: '2026-05-01T08:00:00.000Z',
+      updatedAt: '2026-05-01T08:00:00.000Z',
+    };
+    (window as any).__test_db__.tasks = [recurringTask];
+    (window as any).__test_db__.taskOccurrences = [
+      {
+        id: 'rec-to-single:2026-05-02',
+        taskId: 'rec-to-single',
+        occurrenceDate: '2026-05-02',
+        statusOverride: 'completed',
+        createdAt: '2026-05-02T08:00:00.000Z',
+        updatedAt: '2026-05-02T08:00:00.000Z',
+      },
+    ];
+    const onSuccess = vi.fn();
+
+    render(
+      <AntdApp>
+        <TaskEditModal
+          visible
+          onCancel={vi.fn()}
+          onSuccess={onSuccess}
+          task={recurringTask}
+        />
+      </AntdApp>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'mock-move-single-date' }));
+    fireEvent.click(screen.getByRole('button', { name: '保存任务' }));
+
+    await waitFor(() => {
+      expect(onSuccess).toHaveBeenCalledTimes(1);
+    });
+
+    const saved = (window as any).__test_db__.tasks[0];
+    expect(saved.dateMode).toBe('single');
+    expect(saved.recurringRule).toBeUndefined();
+    expect((window as any).__test_db__.taskOccurrences[0].deletedAt).toBeTruthy();
+  });
 });

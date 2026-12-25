@@ -482,19 +482,23 @@ describe('ProjectCompanionProgressView', () => {
     expect(screen.getAllByText('搁置').length).toBeGreaterThanOrEqual(2);
     expect(screen.getAllByText('未开始').length).toBeGreaterThanOrEqual(2);
 
-    // 点击搁置项目的快捷推进按钮：先清除 manualStatus: 'paused' 再推进
+    // 点击搁置项目的快捷推进按钮：单条原子命令传入 clearManualStatus: true，不拆成两次写盘
     fireEvent.click(screen.getByTestId('project-companion-quick-advance-paused-1'));
 
     await waitFor(() => {
-      expect(setProjectTaskStatus).toHaveBeenCalledWith(expect.objectContaining({
-        taskId: 'paused-1',
-        status: 'in_progress',
-      }));
+      expect(setProjectTaskStatus).not.toHaveBeenCalled();
       expect(applyTaskProgress).toHaveBeenCalledWith(expect.objectContaining({
         taskId: 'paused-1',
         mode: 'delta',
+        clearManualStatus: true,
       }));
     });
+
+    // T07-06：未开始（未来开始日期）的次数项目应禁用推进控件并提示「项目尚未开始」
+    const futureQuickBtn = screen.getByTestId('project-companion-quick-advance-future-1');
+    expect(futureQuickBtn).toBeDisabled();
+    expect(futureQuickBtn).toHaveAttribute('title', '项目尚未开始');
+    expect(screen.getByTestId('project-companion-custom-advance-trigger-future-1')).toBeDisabled();
   });
 
   it('PRJ-08: disables detail stepper/note for completed projects and blocks day-limit projects', () => {
@@ -665,12 +669,13 @@ describe('ProjectCompanionProgressView', () => {
     fireEvent.keyDown(rows[1], { key: 'Enter' });
     expect(screen.getByTestId('project-companion-progress-detail')).toHaveTextContent('每日阅读天数');
 
-    // 推进未开始项目时清除 manualStatus: 'not_started'
+    // 推进未开始项目时通过单条原子命令传 clearManualStatus: true
     fireEvent.click(screen.getByTestId('project-companion-quick-advance-ns-1'));
     await waitFor(() => {
-      expect(setProjectTaskStatus).toHaveBeenCalledWith(expect.objectContaining({
+      expect(setProjectTaskStatus).not.toHaveBeenCalled();
+      expect(applyTaskProgress).toHaveBeenCalledWith(expect.objectContaining({
         taskId: 'ns-1',
-        status: 'in_progress',
+        clearManualStatus: true,
       }));
     });
 
@@ -720,14 +725,19 @@ describe('ProjectCompanionProgressView', () => {
     expect(setProjectTaskStatus).not.toHaveBeenCalled();
   });
 
-  it('PC-12: supports fractional hours (0.5 / 1.5) and > total clamping consistently via both 确认推进 button and Enter key', async () => {
+  it('PC-12 & T07-03 & T07-04: supports fractional hours (0.5 / 1.5), distinct 0.5h pills, and rejects <= 0 or over-max custom inputs', async () => {
     const hourTask: Task = {
       ...task('hour-1', '专业课精听', 0),
       timeSpent: 60,
       progressConfig: { type: 'time', total: 10, currentCount: 60, unit: '小时' },
     };
 
-    renderView([hourTask]);
+    renderView([hourTask], [], { 'hour-1': 0.5 });
+
+    // T07-03：0.5 小时快捷推进按钮保持 +0.5 小时，不被四舍五入进位成 +1 小时
+    const quickGroup = screen.getByTestId('project-companion-detail-quick-advance-group');
+    expect(within(quickGroup).getByTestId('project-companion-detail-quick-advance-0.5')).toHaveTextContent('+0.5 小时');
+    expect(within(quickGroup).getByTestId('project-companion-detail-quick-advance-1')).toHaveTextContent('+1 小时');
 
     // 1. 点击「确认推进」按钮提交 0.5 小时（form 带 noValidate，不被原生整数校验拦截）
     fireEvent.click(screen.getByTestId('project-companion-custom-advance-trigger-hour-1'));
@@ -763,20 +773,39 @@ describe('ProjectCompanionProgressView', () => {
       }));
     });
 
-    // 3. 输入超过 total (20 > 10) 点击「确认推进」：夹取到 10 正常推进
+    // 3. T07-04：输入超过 total (20 > 10)、0 或负数：弹出明确警告且不调用 applyTaskProgress
+    vi.mocked(applyTaskProgress).mockClear();
     fireEvent.click(screen.getByTestId('project-companion-custom-advance-trigger-hour-1'));
     const popover3 = await screen.findByTestId('project-companion-custom-advance-popover-hour-1');
     const input3 = within(popover3).getByLabelText('自定义推进数量 专业课精听') as HTMLInputElement;
+
     fireEvent.change(input3, { target: { value: '20' } });
     fireEvent.click(within(popover3).getByRole('button', { name: '确认推进' }));
+    expect(await screen.findByText('单次推进数量不能超过目标总量（10 小时）')).toBeInTheDocument();
+    expect(applyTaskProgress).not.toHaveBeenCalled();
 
-    await waitFor(() => {
-      expect(applyTaskProgress).toHaveBeenCalledWith(expect.objectContaining({
-        taskId: 'hour-1',
-        mode: 'delta',
-        value: 10,
-      }));
-    });
+    fireEvent.change(input3, { target: { value: '0' } });
+    fireEvent.click(within(popover3).getByRole('button', { name: '确认推进' }));
+    expect(await screen.findByText('推进数量必须大于 0')).toBeInTheDocument();
+    expect(applyTaskProgress).not.toHaveBeenCalled();
+
+    fireEvent.change(input3, { target: { value: '-5' } });
+    fireEvent.click(within(popover3).getByRole('button', { name: '确认推进' }));
+    expect(applyTaskProgress).not.toHaveBeenCalled();
+  });
+
+  it('T07-04: rejects fractional custom advance on count projects instead of truncating to integer', async () => {
+    const countTask = task('count-1', '刷题计划', 2);
+    renderView([countTask]);
+
+    fireEvent.click(screen.getByTestId('project-companion-custom-advance-trigger-count-1'));
+    const popover = await screen.findByTestId('project-companion-custom-advance-popover-count-1');
+    const input = within(popover).getByLabelText('自定义推进数量 刷题计划') as HTMLInputElement;
+    fireEvent.change(input, { target: { value: '1.8' } });
+    fireEvent.click(within(popover).getByRole('button', { name: '确认推进' }));
+
+    expect(await screen.findByText('当前项目只能输入整数推进数量')).toBeInTheDocument();
+    expect(applyTaskProgress).not.toHaveBeenCalled();
   });
 
   it('PC-16: keeps stable order for progress records sharing the exact same createdAt timestamp', () => {

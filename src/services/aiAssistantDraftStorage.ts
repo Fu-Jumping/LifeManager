@@ -1,3 +1,4 @@
+import { isIncognitoChatSessionId } from '../shared/ai/chatCollections';
 import { getAIProviderPreset } from '../shared/ai/providerPresets';
 import { safeLocalStorageRemoveItem, safeLocalStorageSetItem } from '../utils/storage';
 import type {
@@ -659,6 +660,22 @@ export const getLocalAIAssistantDraftScopeKey = (
     default:
       return AI_ASSISTANT_ROOT_DRAFT_SCOPE;
   }
+};
+
+export const getLocalAIAssistantSessionDraftScopeKey = (
+  entryContext?: AIAssistantEntryContext | null,
+  sessionId?: string | null,
+): string => {
+  const baseScopeKey = getLocalAIAssistantDraftScopeKey(entryContext);
+  const trimmedSessionId = typeof sessionId === 'string' ? sessionId.trim() : '';
+  if (
+    !trimmedSessionId
+    || isIncognitoChatSessionId(trimmedSessionId)
+    || trimmedSessionId.startsWith('ai-chat-session:')
+  ) {
+    return baseScopeKey;
+  }
+  return `${baseScopeKey}|session:${trimmedSessionId}`;
 };
 
 const resolveDraftScopeKey = (scopeInput?: AIAssistantDraftScopeInput): string =>

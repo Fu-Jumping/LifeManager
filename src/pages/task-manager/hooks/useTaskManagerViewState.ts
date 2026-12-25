@@ -40,6 +40,7 @@ export function useTaskManagerViewState({
     setShowCompletedState(nextShowCompleted);
     if (!nextShowCompleted) {
       setRegularStatusFilter((prev) => (prev === 'completed' ? null : prev));
+      setProjectStatusFilter((prev) => (prev === 'completed' ? null : prev));
     }
   }, []);
 

@@ -10,6 +10,7 @@ const DEFAULT_FRAME_COUNT = 2;
 const EXPORT_CAPTURE_HOST_ATTR = 'data-export-capture-host';
 const EXPORT_CAPTURE_HOST_ACTIVE_ATTR = 'data-export-capture-host-active';
 const EXPORT_CAPTURE_TARGET_ATTR = 'data-export-capture-target';
+const EXPORT_IMAGE_FAILED_ATTR = 'data-export-image-failed';
 
 // Chrome 会把 color-mix() 的计算值序列化为 CSS Color 4 的 color(srgb …)；
 // html2canvas 的颜色解析器只认 rgba/hsl 等经典函数，遇到 color(…) 直接抛错。
@@ -296,9 +297,34 @@ const waitForDocumentFonts = async () => {
   }
 };
 
-const waitForImageReady = async (image: HTMLImageElement) => {
-  if (!image.src || image.complete) {
-    return;
+const waitForImageReady = async (image: HTMLImageElement): Promise<boolean> => {
+  if (!image.src) {
+    return true;
+  }
+
+  if (image.complete) {
+    if (image.naturalWidth > 0) {
+      return true;
+    }
+    if (typeof image.decode === 'function') {
+      let decodeTimer: ReturnType<typeof setTimeout> | null = null;
+      try {
+        await Promise.race([
+          image.decode(),
+          new Promise<never>((_, reject) => {
+            decodeTimer = setTimeout(() => reject(new Error('decode-timeout')), EXPORT_IMAGE_TIMEOUT_MS);
+          }),
+        ]);
+        return true;
+      } catch {
+        return false;
+      } finally {
+        if (decodeTimer !== null) {
+          clearTimeout(decodeTimer);
+        }
+      }
+    }
+    return true;
   }
 
   try {
@@ -316,10 +342,10 @@ const waitForImageReady = async (image: HTMLImageElement) => {
           decodeTimer = setTimeout(() => reject(new Error('decode-timeout')), EXPORT_IMAGE_TIMEOUT_MS);
         }),
       ]);
-      return;
+      return true;
     } catch {
       if (image.complete) {
-        return;
+        return image.naturalWidth > 0;
       }
       // Fall back to load/error listeners when decode rejects before complete flips.
     } finally {
@@ -330,42 +356,88 @@ const waitForImageReady = async (image: HTMLImageElement) => {
   }
 
   if (image.complete) {
-    return;
+    return image.naturalWidth > 0;
   }
 
-  await new Promise<void>((resolve) => {
+  return new Promise<boolean>((resolve) => {
     let settled = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
-    const finish = () => {
+    const finish = (ok: boolean) => {
       if (settled) return;
       settled = true;
       if (timer !== null) {
         clearTimeout(timer);
         timer = null;
       }
-      image.removeEventListener('load', finish);
-      image.removeEventListener('error', finish);
-      resolve();
+      image.removeEventListener('load', onLoad);
+      image.removeEventListener('error', onError);
+      resolve(ok);
     };
-    timer = setTimeout(finish, EXPORT_IMAGE_TIMEOUT_MS);
-    image.addEventListener('load', finish, { once: true });
-    image.addEventListener('error', finish, { once: true });
+    const onLoad = () => finish(image.naturalWidth > 0 || typeof image.decode !== 'function');
+    const onError = () => finish(false);
+    timer = setTimeout(() => finish(false), EXPORT_IMAGE_TIMEOUT_MS);
+    image.addEventListener('load', onLoad, { once: true });
+    image.addEventListener('error', onError, { once: true });
     if (image.complete) {
-      finish();
+      finish(image.naturalWidth > 0);
     }
   });
+};
+
+const prepareExportCaptureReady = async (
+  element: HTMLElement,
+  frameCount = DEFAULT_FRAME_COUNT,
+): Promise<Set<HTMLImageElement>> => {
+  await waitForDocumentFonts();
+  const images = Array.from(element.querySelectorAll('img'));
+  const results = await Promise.all(images.map(waitForImageReady));
+  const failedImages = new Set<HTMLImageElement>();
+  images.forEach((image, index) => {
+    if (!results[index]) {
+      failedImages.add(image);
+    }
+  });
+
+  for (let index = 0; index < Math.max(1, frameCount); index += 1) {
+    await nextAnimationFrame();
+  }
+
+  return failedImages;
 };
 
 export const waitForExportCaptureReady = async (
   element: HTMLElement,
   frameCount = DEFAULT_FRAME_COUNT,
 ) => {
-  await waitForDocumentFonts();
-  await Promise.all(Array.from(element.querySelectorAll('img')).map(waitForImageReady));
+  await prepareExportCaptureReady(element, frameCount);
+};
 
-  for (let index = 0; index < Math.max(1, frameCount); index += 1) {
-    await nextAnimationFrame();
+const sanitizeFailedExportImagesInClone = (
+  root: HTMLElement,
+  options?: { stripAllNonDataImages?: boolean },
+) => {
+  root.querySelectorAll<HTMLImageElement>('img').forEach((img) => {
+    const isMarkedFailed = img.getAttribute(EXPORT_IMAGE_FAILED_ATTR) === '1';
+    const src = img.getAttribute('src') ?? '';
+    const isNonDataImage = Boolean(src && !src.startsWith('data:'));
+    if (isMarkedFailed || (options?.stripAllNonDataImages && isNonDataImage)) {
+      img.removeAttribute('src');
+      img.removeAttribute('srcset');
+      img.style.visibility = 'hidden';
+    }
+  });
+};
+
+const isImageOrTaintExportError = (error: unknown): boolean => {
+  if (!error || typeof error !== 'object') {
+    return false;
   }
+  const err = error as { name?: unknown; message?: unknown };
+  if (err.name === 'SecurityError') {
+    return true;
+  }
+  const message = typeof err.message === 'string' ? err.message : '';
+  return /tainted|cross-origin|failed to load image|error loading image/i.test(message);
 };
 
 export const captureElementToPngDataUrl = (
@@ -387,7 +459,7 @@ export const captureElementToPngDataUrl = (
     : 0;
 
   // Wait for fonts & images BEFORE measuring scrollHeight/scale (X-05).
-  await waitForExportCaptureReady(element, frameCount);
+  const failedImages = await prepareExportCaptureReady(element, frameCount);
 
   const measuredRect = element.getBoundingClientRect();
   const captureWidth = Number(html2canvasOptions.width)
@@ -399,7 +471,8 @@ export const captureElementToPngDataUrl = (
   const safeScale = resolveExportScale(captureWidth, captureHeight, requestedScale);
 
   let captureId: string | null = null;
-  let nextHtml2canvasOptions: Html2CanvasOptions = {
+  const markedFailedImages: HTMLImageElement[] = [];
+  const baseHtml2canvasOptions: Html2CanvasOptions = {
     ...html2canvasOptions,
     ...(captureHeight > 0 && (html2canvasOptions.height !== undefined || dynamicHeight > 0)
       ? {
@@ -411,89 +484,115 @@ export const captureElementToPngDataUrl = (
   };
   const hasSvg = element.tagName.toLowerCase() === 'svg' || Boolean(element.querySelector('svg'));
 
-  const restoreDocumentBackground = freezeDocumentBackground();
-  try {
-    if (exportHost || userOnclone || hasSvg) {
-      if (exportHost) {
-        captureId = `capture-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-        element.setAttribute(EXPORT_CAPTURE_TARGET_ATTR, captureId);
-        exportHost.setAttribute(EXPORT_CAPTURE_HOST_ACTIVE_ATTR, captureId);
-      }
+  const buildCaptureOptions = (stripAllNonDataImages: boolean): Html2CanvasOptions => {
+    const needsOnclone = Boolean(exportHost || userOnclone || hasSvg || failedImages.size > 0 || stripAllNonDataImages);
+    if (!needsOnclone) {
+      return baseHtml2canvasOptions;
+    }
 
-      nextHtml2canvasOptions = {
-        ...nextHtml2canvasOptions,
-        onclone: async (clonedDocument, clonedElement) => {
-          const targetElement =
-            (clonedElement as HTMLElement | null | undefined)
-            ?? (captureId
-              ? clonedDocument.querySelector<HTMLElement>(`[${EXPORT_CAPTURE_TARGET_ATTR}="${captureId}"]`)
-              : null)
-            ?? (captureId
-              ? clonedDocument.querySelector<HTMLElement>(`[${EXPORT_CAPTURE_HOST_ACTIVE_ATTR}="${captureId}"]`)
-              : null)
-            ?? clonedDocument.body;
+    return {
+      ...baseHtml2canvasOptions,
+      onclone: async (clonedDocument, clonedElement) => {
+        const targetElement =
+          (clonedElement as HTMLElement | null | undefined)
+          ?? (captureId
+            ? clonedDocument.querySelector<HTMLElement>(`[${EXPORT_CAPTURE_TARGET_ATTR}="${captureId}"]`)
+            : null)
+          ?? (captureId
+            ? clonedDocument.querySelector<HTMLElement>(`[${EXPORT_CAPTURE_HOST_ACTIVE_ATTR}="${captureId}"]`)
+            : null)
+          ?? clonedDocument.body;
 
-          if (targetElement) {
-            inlineSvgComputedColors(targetElement, clonedDocument);
-          }
+        if (targetElement) {
+          sanitizeFailedExportImagesInClone(targetElement, { stripAllNonDataImages });
+          inlineSvgComputedColors(targetElement, clonedDocument);
+        }
 
-          if (captureId) {
-            const clonedHost = clonedDocument.querySelector<HTMLElement>(
-              `[${EXPORT_CAPTURE_HOST_ACTIVE_ATTR}="${captureId}"]`,
-            );
+        if (captureId) {
+          const clonedHost = clonedDocument.querySelector<HTMLElement>(
+            `[${EXPORT_CAPTURE_HOST_ACTIVE_ATTR}="${captureId}"]`,
+          );
 
-            if (clonedHost) {
-              clonedDocument.body.appendChild(clonedHost);
-              Array.from(clonedDocument.body.children).forEach((child) => {
-                if (child !== clonedHost) child.remove();
-              });
-              clonedDocument.documentElement.className = '';
-              clonedDocument.body.className = '';
-              const resolvedDocBg = typeof nextHtml2canvasOptions.backgroundColor === 'string' && nextHtml2canvasOptions.backgroundColor
-                ? neutralizeCssColorFunctions(nextHtml2canvasOptions.backgroundColor)
-                : '#ffffff';
-              clonedDocument.documentElement.style.setProperty('background-color', resolvedDocBg, 'important');
-              clonedDocument.documentElement.style.setProperty('transition', 'none', 'important');
-              clonedDocument.body.style.setProperty('background-color', 'transparent', 'important');
-              clonedDocument.body.style.setProperty('transition', 'none', 'important');
-              neutralizeCssColorFunctionsInRoot(clonedDocument.documentElement);
-              neutralizeCssColorFunctionsInRoot(clonedDocument.body);
-              if (clonedElement) {
-                neutralizeElementInlineColors(clonedElement as HTMLElement);
-              }
+          if (clonedHost) {
+            clonedDocument.body.appendChild(clonedHost);
+            Array.from(clonedDocument.body.children).forEach((child) => {
+              if (child !== clonedHost) child.remove();
+            });
+            clonedDocument.documentElement.className = '';
+            clonedDocument.body.className = '';
+            const resolvedDocBg = typeof baseHtml2canvasOptions.backgroundColor === 'string' && baseHtml2canvasOptions.backgroundColor
+              ? neutralizeCssColorFunctions(baseHtml2canvasOptions.backgroundColor)
+              : '#ffffff';
+            clonedDocument.documentElement.style.setProperty('background-color', resolvedDocBg, 'important');
+            clonedDocument.documentElement.style.setProperty('transition', 'none', 'important');
+            clonedDocument.body.style.setProperty('background-color', 'transparent', 'important');
+            clonedDocument.body.style.setProperty('transition', 'none', 'important');
+            neutralizeCssColorFunctionsInRoot(clonedDocument.documentElement);
+            neutralizeCssColorFunctionsInRoot(clonedDocument.body);
+            if (clonedElement) {
+              neutralizeElementInlineColors(clonedElement as HTMLElement);
+            }
 
-              clonedHost.style.position = 'fixed';
-              clonedHost.style.top = '0';
-              clonedHost.style.left = '0';
-              clonedHost.style.right = 'auto';
-              clonedHost.style.bottom = 'auto';
-              clonedHost.style.zIndex = '0';
-              clonedHost.style.transform = 'none';
-              clonedHost.style.margin = '0';
-              clonedHost.style.overflow = 'visible';
-              if (exportHostWidth > 0) {
-                clonedHost.style.width = `${exportHostWidth}px`;
-              }
+            clonedHost.style.position = 'fixed';
+            clonedHost.style.top = '0';
+            clonedHost.style.left = '0';
+            clonedHost.style.right = 'auto';
+            clonedHost.style.bottom = 'auto';
+            clonedHost.style.zIndex = '0';
+            clonedHost.style.transform = 'none';
+            clonedHost.style.margin = '0';
+            clonedHost.style.overflow = 'visible';
+            if (exportHostWidth > 0) {
+              clonedHost.style.width = `${exportHostWidth}px`;
             }
           }
+        }
 
-          await userOnclone?.(clonedDocument, clonedElement);
-        },
-      };
+        await userOnclone?.(clonedDocument, clonedElement);
+      },
+    };
+  };
+
+  const restoreDocumentBackground = freezeDocumentBackground();
+  try {
+    if (exportHost) {
+      captureId = `capture-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      element.setAttribute(EXPORT_CAPTURE_TARGET_ATTR, captureId);
+      exportHost.setAttribute(EXPORT_CAPTURE_HOST_ACTIVE_ATTR, captureId);
     }
+
+    failedImages.forEach((image) => {
+      image.setAttribute(EXPORT_IMAGE_FAILED_ATTR, '1');
+      markedFailedImages.push(image);
+    });
 
     const { default: html2canvas } = await import('html2canvas');
-    const canvas = await html2canvas(element, nextHtml2canvasOptions);
-    if (!canvas || canvas.width <= 0 || canvas.height <= 0) {
-      throw new ExportTooLargeError();
+    const renderCanvasToPng = async (stripAllNonDataImages: boolean): Promise<string> => {
+      const canvas = await html2canvas(element, buildCaptureOptions(stripAllNonDataImages));
+      if (!canvas || canvas.width <= 0 || canvas.height <= 0) {
+        throw new ExportTooLargeError();
+      }
+      const dataUrl = canvas.toDataURL('image/png');
+      if (!dataUrl || !dataUrl.startsWith('data:image/png;base64,') || dataUrl.length <= 'data:image/png;base64,'.length) {
+        throw new ExportTooLargeError();
+      }
+      return dataUrl;
+    };
+
+    try {
+      return await renderCanvasToPng(false);
+    } catch (error) {
+      if (isImageOrTaintExportError(error) && element.querySelector('img')) {
+        console.warn('Export image load or CORS taint encountered; retrying without external images:', error);
+        return await renderCanvasToPng(true);
+      }
+      throw error;
     }
-    const dataUrl = canvas.toDataURL('image/png');
-    if (!dataUrl || !dataUrl.startsWith('data:image/png;base64,') || dataUrl.length <= 'data:image/png;base64,'.length) {
-      throw new ExportTooLargeError();
-    }
-    return dataUrl;
   } finally {
     restoreDocumentBackground();
+    markedFailedImages.forEach((image) => {
+      image.removeAttribute(EXPORT_IMAGE_FAILED_ATTR);
+    });
     if (captureId) {
       element.removeAttribute(EXPORT_CAPTURE_TARGET_ATTR);
       exportHost?.removeAttribute(EXPORT_CAPTURE_HOST_ACTIVE_ATTR);

@@ -293,10 +293,10 @@ describe('task progress commands', () => {
     expect(result.task).toEqual(task);
   });
 
-  it('rounds fractional count progress values to integers before persisting', async () => {
+  it('T07-02: rejects fractional count/day and negative progress values without wiping or mutating progress', async () => {
     const task: Task = {
       id: 'task-round',
-      title: 'Count rounding',
+      title: 'Count validation',
       status: 'todo',
       isDailyPlan: false,
       timeSpent: 0,
@@ -331,7 +331,7 @@ describe('task progress commands', () => {
       },
     });
 
-    const result = await commands.applyTaskProgress(
+    const fractionalResult = await commands.applyTaskProgress(
       {
         taskId: 'task-round',
         date: '2026-04-17',
@@ -343,9 +343,35 @@ describe('task progress commands', () => {
       '2026-04-17T12:00:00.000Z',
     );
 
-    expect(result.changed).toBe(true);
-    expect(result.task?.progressConfig?.currentCount).toBe(5);
-    expect(result.record?.delta).toBe(3);
+    expect(fractionalResult.changed).toBe(false);
+    expect(writeTasks).not.toHaveBeenCalled();
+    expect(writeProgressRecords).not.toHaveBeenCalled();
+
+    const negativeAbsResult = await commands.applyTaskProgress(
+      {
+        taskId: 'task-round',
+        date: '2026-04-17',
+        mode: 'absolute',
+        value: -5,
+        source: 'detail',
+      },
+      '2026-04-17T12:01:00.000Z',
+    );
+    expect(negativeAbsResult.changed).toBe(false);
+
+    const underflowDeltaResult = await commands.applyTaskProgress(
+      {
+        taskId: 'task-round',
+        date: '2026-04-17',
+        mode: 'delta',
+        value: -5,
+        source: 'detail',
+      },
+      '2026-04-17T12:02:00.000Z',
+    );
+    expect(underflowDeltaResult.changed).toBe(false);
+    expect(writeTasks).not.toHaveBeenCalled();
+    expect(writeProgressRecords).not.toHaveBeenCalled();
   });
 
   it('blocks switching a reached-target completed project back to paused or not_started', async () => {
@@ -1081,5 +1107,105 @@ describe('task progress commands', () => {
     );
     expect(secondTry.changed).toBe(false);
     expect(writeTasks).toHaveBeenCalledTimes(1);
+  });
+
+  it('T07-06: blocks advancing future-start count/time projects and rolls back manualStatus when progress write fails', async () => {
+    let tasks: Task[] = [
+      {
+        id: 'future-count',
+        title: '未来开始计数项目',
+        status: 'todo',
+        isDailyPlan: false,
+        timeSpent: 0,
+        dateMode: 'progress',
+        startDate: '2026-06-01',
+        createdAt: '2026-05-01T00:00:00.000Z',
+        updatedAt: '2026-05-01T00:00:00.000Z',
+        progressConfig: { type: 'count', total: 10, unit: '次', currentCount: 0 },
+        projectMeta: { kind: 'continuous', status: 'not_started' },
+      },
+      {
+        id: 'paused-atomic',
+        title: '搁置原子恢复项目',
+        status: 'todo',
+        isDailyPlan: false,
+        timeSpent: 0,
+        dateMode: 'progress',
+        startDate: '2026-05-01',
+        createdAt: '2026-05-01T00:00:00.000Z',
+        updatedAt: '2026-05-01T00:00:00.000Z',
+        progressConfig: { type: 'count', total: 10, unit: '次', currentCount: 2 },
+        projectMeta: { kind: 'continuous', status: 'paused', manualStatus: 'paused' },
+      },
+    ];
+    let records: ProgressRecord[] = [];
+    let failProgressWrite = false;
+
+    const commands = createTaskProgressCommands({
+      taskRepo: {
+        readAll: async () => tasks,
+        writeAll: async (next) => {
+          tasks = next;
+          return next;
+        },
+        findById: async (id) => tasks.find((item) => item.id === id),
+      },
+      progressRepo: {
+        readAll: async () => records,
+        writeAll: async (next) => {
+          if (failProgressWrite) {
+            throw new Error('disk write failed');
+          }
+          records = next;
+          return next;
+        },
+      },
+    });
+
+    // 1. 未来开始项目禁止推进
+    const futureRes = await commands.applyTaskProgress(
+      { taskId: 'future-count', date: '2026-05-10', mode: 'delta', value: 1, source: 'manager' },
+      '2026-05-10T10:00:00.000Z',
+    );
+    expect(futureRes.changed).toBe(false);
+    expect(tasks[0].progressConfig?.currentCount).toBe(0);
+
+    // 2. 第二步写流水失败时，tasks 必须回滚，不得残留已清除的 manualStatus
+    failProgressWrite = true;
+    await expect(
+      commands.applyTaskProgress(
+        {
+          taskId: 'paused-atomic',
+          date: '2026-05-10',
+          mode: 'delta',
+          value: 1,
+          source: 'manager',
+          clearManualStatus: true,
+        },
+        '2026-05-10T10:01:00.000Z',
+      ),
+    ).rejects.toThrow('disk write failed');
+    expect(tasks[1].projectMeta?.manualStatus).toBe('paused');
+    expect(tasks[1].projectMeta?.status).toBe('paused');
+    expect(tasks[1].progressConfig?.currentCount).toBe(2);
+
+    // 3. 写盘恢复后，单条原子命令一次清除搁置并推进
+    failProgressWrite = false;
+    const okRes = await commands.applyTaskProgress(
+      {
+        taskId: 'paused-atomic',
+        date: '2026-05-10',
+        mode: 'delta',
+        value: 1,
+        source: 'manager',
+        clearManualStatus: true,
+      },
+      '2026-05-10T10:02:00.000Z',
+    );
+    expect(okRes.changed).toBe(true);
+    expect(tasks[1].projectMeta?.manualStatus).toBeNull();
+    expect(tasks[1].projectMeta?.status).toBe('in_progress');
+    expect(tasks[1].progressConfig?.currentCount).toBe(3);
+    expect(records).toHaveLength(1);
   });
 });

@@ -213,8 +213,154 @@
           }
         }
 
+        const BOOT_SPLASH_FAILSAFE_MS = 12000;
+        let bootFailsafeHandled = false;
+
+        const dismissBootSplashCleanly = () => {
+          document.documentElement.setAttribute('data-lm-boot-hidden', 'true');
+          const splashEl = document.getElementById('lm-boot-splash');
+          if (splashEl) {
+            splashEl.remove();
+          }
+        };
+
+        const renderBootFallbackIfNeeded = (titleText, detailText) => {
+          const rootEl = document.getElementById('root');
+          if (!rootEl || rootEl.childElementCount > 0 || window.__lmRendererMounted) {
+            return;
+          }
+          const isDark = document.documentElement.getAttribute('data-color-mode') === 'dark';
+          const bg = isDark ? '#161513' : '#FBF9F6';
+          const cardBg = isDark ? '#1E1C1A' : '#FFFFFF';
+          const textColor = isDark ? '#ECEAE6' : '#1B1C1A';
+          const subColor = isDark ? 'rgba(236, 234, 230, 0.72)' : 'rgba(27, 28, 26, 0.70)';
+          const borderColor = isDark ? 'rgba(244, 240, 234, 0.12)' : 'rgba(27, 28, 26, 0.10)';
+          const accentColor = isDark ? '#2E8C54' : '#2A8851';
+
+          const wrapper = document.createElement('div');
+          wrapper.id = 'lm-boot-fallback';
+          wrapper.setAttribute('role', 'alert');
+          wrapper.style.minHeight = '100vh';
+          wrapper.style.display = 'flex';
+          wrapper.style.alignItems = 'center';
+          wrapper.style.justifyContent = 'center';
+          wrapper.style.padding = '24px';
+          wrapper.style.boxSizing = 'border-box';
+          wrapper.style.backgroundColor = bg;
+          wrapper.style.color = textColor;
+          wrapper.style.fontFamily = "-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif";
+
+          const card = document.createElement('div');
+          card.style.width = '100%';
+          card.style.maxWidth = '420px';
+          card.style.padding = '24px';
+          card.style.boxSizing = 'border-box';
+          card.style.borderRadius = '16px';
+          card.style.backgroundColor = cardBg;
+          card.style.border = `1px solid ${borderColor}`;
+          card.style.display = 'flex';
+          card.style.flexDirection = 'column';
+          card.style.gap = '14px';
+
+          const heading = document.createElement('div');
+          heading.textContent = titleText;
+          heading.style.fontSize = '17px';
+          heading.style.fontWeight = '700';
+          heading.style.lineHeight = '1.35';
+
+          const desc = document.createElement('div');
+          desc.textContent = detailText;
+          desc.style.fontSize = '13.5px';
+          desc.style.lineHeight = '1.6';
+          desc.style.color = subColor;
+
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.textContent = '重新加载';
+          btn.style.alignSelf = 'flex-start';
+          btn.style.height = '36px';
+          btn.style.padding = '0 16px';
+          btn.style.borderRadius = '8px';
+          btn.style.border = `1px solid ${accentColor}`;
+          btn.style.backgroundColor = accentColor;
+          btn.style.color = '#FFFFFF';
+          btn.style.fontSize = '14px';
+          btn.style.fontWeight = '600';
+          btn.style.cursor = 'pointer';
+          btn.addEventListener('click', () => {
+            window.location.reload();
+          });
+
+          card.appendChild(heading);
+          card.appendChild(desc);
+          card.appendChild(btn);
+          wrapper.appendChild(card);
+          rootEl.appendChild(wrapper);
+        };
+
+        const handleEarlyBootError = (event) => {
+          if (window.__lmRendererMounted) {
+            window.removeEventListener('error', handleEarlyBootError, true);
+            return;
+          }
+          const target = event && event.target;
+          const isScriptFailure = Boolean(target && target.tagName === 'SCRIPT');
+          const isWindowScriptError = Boolean(
+            target === window
+            || (event && target === event.currentTarget)
+            || (typeof ErrorEvent !== 'undefined' && event instanceof ErrorEvent)
+          );
+          if (!isScriptFailure && !isWindowScriptError) return;
+          triggerBootFailsafe('界面启动失败', '启动过程中遇到加载错误，请点击重新加载重试。');
+        };
+
+        const bootFailsafeTimer = window.setTimeout(() => {
+          const splashEl = document.getElementById('lm-boot-splash');
+          const splashStillVisible = Boolean(
+            splashEl
+            && !splashEl.classList.contains('lm-boot-splash--hiding')
+            && !document.documentElement.hasAttribute('data-lm-boot-hidden')
+          );
+          if (!window.__lmRendererMounted || splashStillVisible) {
+            triggerBootFailsafe('启动等待超时', '界面加载时间过长，已自动退出启动遮罩，请点击重新加载重试。');
+          } else {
+            window.removeEventListener('error', handleEarlyBootError, true);
+          }
+        }, BOOT_SPLASH_FAILSAFE_MS);
+
+        function triggerBootFailsafe(titleText, detailText) {
+          if (bootFailsafeHandled) return;
+          bootFailsafeHandled = true;
+          window.clearTimeout(bootFailsafeTimer);
+          window.removeEventListener('error', handleEarlyBootError, true);
+          if (isNotesExportView) {
+            window.notesExportInternal?.notifyError?.(titleText);
+          }
+          dismissBootSplashCleanly();
+          if (document.body) {
+            renderBootFallbackIfNeeded(titleText, detailText);
+          } else {
+            document.addEventListener(
+              'DOMContentLoaded',
+              () => renderBootFallbackIfNeeded(titleText, detailText),
+              { once: true },
+            );
+          }
+        }
+
+        window.addEventListener('error', handleEarlyBootError, true);
+        window.__lmMarkRendererMounted = () => {
+          window.__lmRendererMounted = true;
+          window.clearTimeout(bootFailsafeTimer);
+          window.removeEventListener('error', handleEarlyBootError, true);
+        };
+
         if (!isStandaloneRendererEntry && typeof window.electronAPI?.dbRead === 'function') {
-          window.__lmRawDbSnapshotPromise = window.electronAPI.dbRead();
+          window.__lmRawDbSnapshotError = undefined;
+          window.__lmRawDbSnapshotPromise = window.electronAPI.dbRead().catch((err) => {
+            window.__lmRawDbSnapshotError = err;
+            return undefined;
+          });
         }
       })();
     </script>

@@ -1,14 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, App, Select, Space, Table } from 'antd';
-import { saveSleepRecordsBatch } from '../../../commands/wellness';
+import { importSleepCsvBatch } from '../../../commands/wellness';
 import { PaperModal, paperFloatingPanelClassNames } from '../../../components/paper';
 import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
 import { DB_UPDATED_EVENT, getDB } from '../../../services/db';
 import {
-  mergeSleepImportBatch,
+  decodeCsvBuffer,
   parseCsvTable,
-  parseMappedSleepCsv,
-  parseVendorSleepCsv,
+  parseMappedSleepCsvWithStats,
+  parseVendorSleepCsvWithStats,
   type ParsedCsvTable,
   type SleepImportColumnMapping,
 } from '../../../services/sleepImport';
@@ -65,6 +65,7 @@ const SleepCsvImportModal: React.FC<SleepCsvImportModalProps> = ({ open, onClose
   vendorRef.current = importVendor;
   const [importReport, setImportReport] = useState<string>('');
   const [parseWarnings, setParseWarnings] = useState<string[]>([]);
+  const [parseSkippedCount, setParseSkippedCount] = useState(0);
   const [pickedFileName, setPickedFileName] = useState<string>('');
   const mappingScrollbar = useTransientScrollbar();
   const previewScrollbar = useTransientScrollbar();
@@ -110,6 +111,7 @@ const SleepCsvImportModal: React.FC<SleepCsvImportModalProps> = ({ open, onClose
     setColumnMapping({ date: '', bedTime: '', wakeTime: '' });
     setImportReport('');
     setParseWarnings([]);
+    setParseSkippedCount(0);
     setPickedFileName('');
   };
 
@@ -126,9 +128,19 @@ const SleepCsvImportModal: React.FC<SleepCsvImportModalProps> = ({ open, onClose
     setPendingDrafts([]);
     setMappingMode(false);
     setParseWarnings([]);
+    setParseSkippedCount(0);
     setImportReport('正在读取 CSV 文件…');
     try {
-      const text = await file.text();
+      let text: string;
+      let encoding: 'utf-8' | 'utf-16le' | 'utf-16be' | 'gb18030' = 'utf-8';
+      if (typeof file.arrayBuffer === 'function') {
+        const buffer = await file.arrayBuffer();
+        const decoded = decodeCsvBuffer(buffer);
+        text = decoded.text;
+        encoding = decoded.encoding;
+      } else {
+        text = await file.text();
+      }
       if (!isOpenRef.current || seq !== fileLoadSeqRef.current) return;
       const table = parseCsvTable(text);
       if (table.headers.length === 0 || table.rows.length === 0) {
@@ -139,21 +151,32 @@ const SleepCsvImportModal: React.FC<SleepCsvImportModalProps> = ({ open, onClose
 
       const activeVendor = vendorRef.current;
       setParsedTable(table);
-      setParseWarnings(table.warnings ?? []);
       setColumnMapping(buildInitialMapping(table.headers));
-      const vendorDrafts = activeVendor === 'mapped'
-        ? []
-        : parseVendorSleepCsv(activeVendor, table);
-      if (vendorDrafts && vendorDrafts.length > 0) {
-        setPendingDrafts(vendorDrafts);
+      const encodingNote = encoding !== 'utf-8'
+        ? `（已自动按 ${encoding.toUpperCase()} 编码解码）`
+        : '';
+      const vendorResult = activeVendor === 'mapped'
+        ? null
+        : parseVendorSleepCsvWithStats(activeVendor, table);
+      if (vendorResult && vendorResult.drafts.length > 0) {
+        setPendingDrafts(vendorResult.drafts);
         setMappingMode(false);
-        setImportReport(`已按${activeVendor === 'huawei' ? '华为' : '小米'}格式自动识别出 ${vendorDrafts.length} 条记录。`);
+        setParseSkippedCount(vendorResult.skippedCount);
+        setParseWarnings([...(table.warnings ?? []), ...vendorResult.warnings]);
+        const skippedSummary = vendorResult.skippedCount > 0
+          ? `，已跳过 ${vendorResult.skippedCount} 行无效或未来日期记录`
+          : '';
+        setImportReport(
+          `已按${activeVendor === 'huawei' ? '华为' : '小米'}格式自动识别出 ${vendorResult.drafts.length} 条记录${skippedSummary}。${encodingNote}`,
+        );
         return;
       }
 
       setPendingDrafts([]);
+      setParseSkippedCount(0);
+      setParseWarnings(table.warnings ?? []);
       setMappingMode(true);
-      setImportReport('未能自动识别格式，请手动对应各列后生成预览。');
+      setImportReport(`未能自动识别格式，请手动对应各列后生成预览。${encodingNote}`);
     } catch (error) {
       if (!isOpenRef.current || seq !== fileLoadSeqRef.current) return;
       console.error('Failed to read sleep csv file', error);
@@ -172,6 +195,8 @@ const SleepCsvImportModal: React.FC<SleepCsvImportModalProps> = ({ open, onClose
   ) => {
     setColumnMapping((current) => ({ ...current, [key]: value }));
     setPendingDrafts([]);
+    setParseSkippedCount(0);
+    setParseWarnings(parsedTable?.warnings ?? []);
     if (pendingDrafts.length > 0) {
       setImportReport('列对应已修改，请重新点击「生成预览」后再导入。');
     }
@@ -184,22 +209,33 @@ const SleepCsvImportModal: React.FC<SleepCsvImportModalProps> = ({ open, onClose
 
     if (!columnMapping.date || !columnMapping.bedTime || !columnMapping.wakeTime) {
       setPendingDrafts([]);
+      setParseSkippedCount(0);
       setImportReport('请先完成日期、入睡时间、起床时间列的对应后再生成预览。');
       message.warning('请先完成日期、入睡时间、起床时间列的对应');
       return;
     }
 
-    const drafts = parseMappedSleepCsv(parsedTable, columnMapping);
-    if (drafts.length === 0) {
+    const mappedResult = parseMappedSleepCsvWithStats(parsedTable, columnMapping);
+    setParseWarnings([...(parsedTable.warnings ?? []), ...mappedResult.warnings]);
+    if (mappedResult.drafts.length === 0) {
       setPendingDrafts([]);
-      setImportReport('按当前列对应没有识别到有效睡眠记录，请调整列对应后重试。');
+      setParseSkippedCount(mappedResult.skippedCount);
+      setImportReport(
+        mappedResult.skippedCount > 0
+          ? `按当前列对应没有识别到有效睡眠记录（已过滤 ${mappedResult.skippedCount} 行无效数据），请调整列对应后重试。`
+          : '按当前列对应没有识别到有效睡眠记录，请调整列对应后重试。',
+      );
       message.warning('按当前列对应没有识别到有效睡眠记录');
       return;
     }
 
-    setPendingDrafts(drafts);
+    setPendingDrafts(mappedResult.drafts);
+    setParseSkippedCount(mappedResult.skippedCount);
     setMappingMode(true);
-    setImportReport(`已按手动对应生成 ${drafts.length} 条预览记录。`);
+    const skippedSummary = mappedResult.skippedCount > 0
+      ? `（已过滤 ${mappedResult.skippedCount} 行无效或未来日期记录）`
+      : '';
+    setImportReport(`已按手动对应生成 ${mappedResult.drafts.length} 条预览记录${skippedSummary}。`);
   };
 
   const handleConfirmImport = async () => {
@@ -212,20 +248,21 @@ const SleepCsvImportModal: React.FC<SleepCsvImportModalProps> = ({ open, onClose
     importingRef.current = true;
     try {
       setImporting(true);
-      const db = await getDB();
-      const latestRecords = (db.sleepRecords ?? []).filter(isActiveSyncEntity);
-      setRecords(latestRecords);
       const nowIso = new Date().toISOString();
-      const { records: toSave, result } = mergeSleepImportBatch(latestRecords, pendingDrafts, nowIso);
+      const { savedRecords, result } = await importSleepCsvBatch(pendingDrafts, nowIso);
+      const totalSkipped = parseSkippedCount + result.skipped;
 
-      if (toSave.length === 0) {
-        message.warning('没有可导入的新睡眠记录');
+      if (savedRecords.length === 0 && result.created === 0 && result.updated === 0) {
+        message.warning(
+          totalSkipped > 0
+            ? `没有可导入的新睡眠记录（已跳过 ${totalSkipped} 条无效或无需变更的记录）`
+            : '没有可导入的新睡眠记录',
+        );
         return;
       }
 
-      await saveSleepRecordsBatch(toSave, nowIso);
       const conflictNote = result.conflicts.length > 0 ? `（冲突合并 ${result.conflicts.length} 条）` : '';
-      const skippedNote = result.skipped > 0 ? `，跳过 ${result.skipped}` : '';
+      const skippedNote = totalSkipped > 0 ? `，跳过 ${totalSkipped}` : '';
       message.success(`导入完成：新增 ${result.created}，更新 ${result.updated}${skippedNote}${conflictNote}`);
       clearImportSession();
       await fetchRecords();

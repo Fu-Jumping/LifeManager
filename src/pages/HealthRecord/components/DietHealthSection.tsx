@@ -3,9 +3,14 @@ import { App } from 'antd';
 import { type Dayjs } from 'dayjs';
 import { v4 as uuidv4 } from 'uuid';
 import type { DailyWater, DietFavorite, DietRecord, MealType } from '../../../types';
-import { normalizeFavoriteNameKey, saveDietFavorite } from '../../../commands/wellness';
+import {
+  normalizeFavoriteNameKey,
+  saveDietFavorite,
+} from '../../../commands/wellness';
+import { clampWaterGoal, DEFAULT_WATER_GOAL_ML } from '../../../commands/waterModel';
+import { useLogicalToday } from '../../../hooks/useLogicalToday';
 import { DB_UPDATED_EVENT, getDB } from '../../../services/db';
-import { isLogicalToday } from '../../../utils/logicalDate';
+import { formatLogicalDate } from '../../../utils/logicalDate';
 import { isActiveSyncEntity } from '../../../utils/syncFilters';
 import { CORE_MEAL_TYPES } from './healthMetrics';
 import { HEALTH_RECORD_SCROLL_TOP_EVENT } from './HealthRecordScene';
@@ -25,6 +30,8 @@ import { useHealthToast } from './HealthToastContext';
 
 interface DietHealthSectionProps {
   selectedDate: Dayjs;
+  todayText?: string;
+  dayStartHour?: number;
   onNavigateToStatistics?: () => void;
 }
 
@@ -34,21 +41,22 @@ interface PrefilledSlot {
   nonce: number;
 }
 
-const FALLBACK_WATER_GOAL = 2000;
-
-const resolvePositiveWaterGoal = (value: unknown, fallback = FALLBACK_WATER_GOAL): number => {
+const resolvePositiveWaterGoal = (value: unknown, fallback = DEFAULT_WATER_GOAL_ML): number => {
   const safeFallback =
     typeof fallback === 'number' && Number.isFinite(fallback) && fallback > 0
-      ? fallback
-      : FALLBACK_WATER_GOAL;
+      ? clampWaterGoal(fallback, DEFAULT_WATER_GOAL_ML)
+      : DEFAULT_WATER_GOAL_ML;
 
-  return typeof value === 'number' && Number.isFinite(value) && value > 0
-    ? value
-    : safeFallback;
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
+    return safeFallback;
+  }
+  return clampWaterGoal(value, safeFallback);
 };
 
 const DietHealthSection: React.FC<DietHealthSectionProps> = ({
   selectedDate,
+  todayText: todayTextProp,
+  dayStartHour: dayStartHourProp,
   onNavigateToStatistics,
 }) => {
   const { message } = App.useApp();
@@ -60,13 +68,20 @@ const DietHealthSection: React.FC<DietHealthSectionProps> = ({
   const [dayDietRecords, setDayDietRecords] = useState<DietRecord[]>([]);
   const [dietRecordsLoaded, setDietRecordsLoaded] = useState(false);
   const [dayWaterRecord, setDayWaterRecord] = useState<DailyWater | null>(null);
-  const [waterGoalSetting, setWaterGoalSetting] = useState(FALLBACK_WATER_GOAL);
-  const [dayStartHour, setDayStartHour] = useState(0);
+  const [waterGoalSetting, setWaterGoalSetting] = useState(DEFAULT_WATER_GOAL_ML);
+  const [dbDayStartHour, setDbDayStartHour] = useState(0);
   const [prefilledSlot, setPrefilledSlot] = useState<PrefilledSlot | null>(null);
   const dietFetchSeqRef = useRef(0);
   const waterAndSettingsFetchSeqRef = useRef(0);
+  const effectiveDayStartHour = dayStartHourProp ?? dbDayStartHour;
+  const hookTodayText = useLogicalToday(effectiveDayStartHour, { enabled: !todayTextProp });
+  const computedTodayText = useMemo(
+    () => formatLogicalDate(undefined, effectiveDayStartHour),
+    [effectiveDayStartHour, hookTodayText],
+  );
+  const resolvedTodayText = todayTextProp ?? computedTodayText;
   const selectedDateText = selectedDate.format('YYYY-MM-DD');
-  const isToday = isLogicalToday(selectedDateText, dayStartHour);
+  const isToday = selectedDateText === resolvedTodayText;
 
   const fetchDietData = useCallback(async () => {
     const requestId = ++dietFetchSeqRef.current;
@@ -100,7 +115,7 @@ const DietHealthSection: React.FC<DietHealthSectionProps> = ({
         (db.waterRecords ?? []).find((record) => record.date === selectedDateText && isActiveSyncEntity(record)) ?? null,
       );
       setWaterGoalSetting(resolvePositiveWaterGoal(db.settings?.diet?.dailyWaterGoal));
-      setDayStartHour(db.settings?.schedule?.dayStartHour ?? 0);
+      setDbDayStartHour(db.settings?.schedule?.dayStartHour ?? 0);
     } catch (error) {
       if (waterAndSettingsFetchSeqRef.current === requestId) {
         console.error('Failed to fetch water and settings data:', error);
@@ -322,7 +337,20 @@ const DietHealthSection: React.FC<DietHealthSectionProps> = ({
               setPrefilledSlot(null);
             }}
             onFavoriteSaved={(favorite) => {
-              setActiveFavorite(favorite);
+              setActiveFavorite((current) => {
+                if (
+                  current
+                  && current.id === favorite.id
+                  && current.updatedAt === favorite.updatedAt
+                  && current.name === favorite.name
+                  && current.feeling === favorite.feeling
+                  && JSON.stringify(current.icons ?? []) === JSON.stringify(favorite.icons ?? [])
+                  && JSON.stringify(current.tags ?? []) === JSON.stringify(favorite.tags ?? [])
+                ) {
+                  return current;
+                }
+                return favorite;
+              });
             }}
             onApplyFavorite={(favorite) => {
               setActiveFavorite({ ...favorite });
@@ -419,7 +447,11 @@ const DietHealthSection: React.FC<DietHealthSectionProps> = ({
           </section>
         </div>
 
-        <WaterTracker date={selectedDateText} />
+        <WaterTracker
+          date={selectedDateText}
+          todayText={resolvedTodayText}
+          dayStartHour={effectiveDayStartHour}
+        />
       </div>
 
       <div className="diet-lower-band">

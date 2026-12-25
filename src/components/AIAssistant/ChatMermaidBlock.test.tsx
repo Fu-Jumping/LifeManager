@@ -354,4 +354,36 @@ describe('ChatMermaidBlock', () => {
       vi.resetModules();
     }
   });
+
+  it('sanitizes dangerous scripts, foreignObject, inline event handlers, and external CSS url/@import from SVG output (T14-06)', async () => {
+    mermaidRender.mockResolvedValueOnce({
+      svg: [
+        '<svg data-testid="sanitized-mermaid-svg" onload="alert(1)">',
+        '<style>@import url("https://evil.test/a.css"); .node { fill: url(#safe-grad); background: url("https://evil.test/bg.png"); }</style>',
+        '<script>window.__xss = true;</script>',
+        '<foreignObject><div xmlns="http://www.w3.org/1999/xhtml">html</div></foreignObject>',
+        '<a href="javascript:alert(2)" onclick="alert(3)"><rect id="safe-grad" width="10" height="10" /></a>',
+        '</svg>',
+      ].join(''),
+      bindFunctions: undefined,
+    });
+
+    const { container } = render(<ChatMermaidBlock source={'graph TD\nA-->B'} />);
+
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="sanitized-mermaid-svg"]')).not.toBeNull();
+    });
+
+    const svgEl = container.querySelector('[data-testid="sanitized-mermaid-svg"]')!;
+    expect(svgEl.getAttribute('onload')).toBeNull();
+    expect(svgEl.querySelector('script')).toBeNull();
+    expect(svgEl.querySelector('foreignObject')).toBeNull();
+    const anchor = svgEl.querySelector('a');
+    expect(anchor?.getAttribute('href')).toBeNull();
+    expect(anchor?.getAttribute('onclick')).toBeNull();
+    const styleText = svgEl.querySelector('style')?.textContent ?? '';
+    expect(styleText).not.toContain('@import');
+    expect(styleText).not.toContain('evil.test');
+    expect(styleText).toContain('url(#');
+  });
 });

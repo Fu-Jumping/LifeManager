@@ -5,7 +5,7 @@ import type { DateMode, ProjectStatus, Task } from '../types';
 import { getProjectStatus } from '../services/projectRules';
 import { resolveLogicalDate } from '../utils/logicalDate';
 import { toMinutes } from '../utils/progressTime';
-import { PaperModal } from './paper/Paper';
+import { PaperModal, paperFloatingPanelClassNames } from './paper';
 import { DSButton, DSInput, DSSegmented, type DSSegmentedOption } from './design-system';
 
 const { Option } = Select;
@@ -75,6 +75,21 @@ const HOUR_UNIT = '小时';
 const MINUTE_UNIT = '分钟';
 const DEFAULT_COUNT_UNIT = '次';
 const PROJECT_PROGRESS_FULL_BLOCK_MESSAGE = '进度已满，如需重新开启请先调低进度或调大目标';
+const PROJECT_FUTURE_START_STATUS_CONFLICT_MESSAGE = '开始日期晚于今天时，项目状态不能设为进行中';
+const PROJECT_CURRENT_EXCEEDS_TOTAL_MESSAGE = '当前进度不能高于总目标';
+const NESTED_POPUP_Z_INDEX = 1200;
+const DATE_PICKER_POPUP_CLASS_NAMES = {
+  popup: { root: paperFloatingPanelClassNames.datePicker },
+} as const;
+const DATE_PICKER_POPUP_STYLES = {
+  popup: { root: { zIndex: NESTED_POPUP_Z_INDEX } },
+} as const;
+const SELECT_POPUP_CLASS_NAMES = {
+  popup: { root: paperFloatingPanelClassNames.select },
+} as const;
+const SELECT_POPUP_STYLES = {
+  popup: { root: { zIndex: NESTED_POPUP_Z_INDEX } },
+} as const;
 
 function resolveTodayDayjs(logicalToday?: string, dayStartHour?: number): dayjs.Dayjs {
   if (logicalToday && dayjs(logicalToday).isValid()) {
@@ -516,7 +531,14 @@ const TaskDateConfigModal: React.FC<Props> = ({
           }
           prevIsTimeMinuteRef.current = nextIsTimeMinute;
 
-          if (allValues.dateMode !== 'progress' || allValues.projectStatusLocked) {
+          if (allValues.dateMode !== 'progress') {
+            return;
+          }
+
+          if (allValues.projectStatusLocked) {
+            if (changedValues.progressStart !== undefined) {
+              void form.validateFields(['projectStatus']).catch(() => undefined);
+            }
             return;
           }
 
@@ -567,7 +589,11 @@ const TaskDateConfigModal: React.FC<Props> = ({
               return (
                 <div className="task-date-config-paper__section">
                   <Form.Item name="singleDate" label="日期" rules={[{ required: true, message: '请选择日期' }]}>
-                    <DatePicker style={{ width: '100%' }} />
+                    <DatePicker
+                      style={{ width: '100%' }}
+                      classNames={DATE_PICKER_POPUP_CLASS_NAMES}
+                      styles={DATE_PICKER_POPUP_STYLES}
+                    />
                   </Form.Item>
                 </div>
               );
@@ -577,7 +603,11 @@ const TaskDateConfigModal: React.FC<Props> = ({
               return (
                 <div className="task-date-config-paper__section task-date-config-paper__grid">
                   <Form.Item name="rangeStart" label="开始" rules={[{ required: true, message: '请选择开始日期' }]}>
-                    <DatePicker style={{ width: '100%' }} />
+                    <DatePicker
+                      style={{ width: '100%' }}
+                      classNames={DATE_PICKER_POPUP_CLASS_NAMES}
+                      styles={DATE_PICKER_POPUP_STYLES}
+                    />
                   </Form.Item>
                   <Form.Item
                     name="rangeEnd"
@@ -598,6 +628,8 @@ const TaskDateConfigModal: React.FC<Props> = ({
                   >
                     <DatePicker
                       style={{ width: '100%' }}
+                      classNames={DATE_PICKER_POPUP_CLASS_NAMES}
+                      styles={DATE_PICKER_POPUP_STYLES}
                       disabledDate={(current) => {
                         const start = getFieldValue('rangeStart') as dayjs.Dayjs | undefined;
                         return !!start && current.isBefore(start, 'day');
@@ -619,7 +651,10 @@ const TaskDateConfigModal: React.FC<Props> = ({
                       <InputNumber min={1} step={1} precision={0} style={{ width: '100%' }} />
                     </Form.Item>
                     <Form.Item name="recurringFrequency" label="单位" rules={[{ required: true, message: '请选择重复单位' }]}>
-                      <Select>
+                      <Select
+                        classNames={SELECT_POPUP_CLASS_NAMES}
+                        styles={SELECT_POPUP_STYLES}
+                      >
                         <Option value="daily">天</Option>
                         <Option value="weekly">周</Option>
                         <Option value="monthly">月</Option>
@@ -628,12 +663,18 @@ const TaskDateConfigModal: React.FC<Props> = ({
                     </Form.Item>
                   </div>
                   <Form.Item name="recurringStart" label="开始于" rules={[{ required: true, message: '请选择开始日期' }]}>
-                    <DatePicker style={{ width: '100%' }} />
+                    <DatePicker
+                      style={{ width: '100%' }}
+                      classNames={DATE_PICKER_POPUP_CLASS_NAMES}
+                      styles={DATE_PICKER_POPUP_STYLES}
+                    />
                   </Form.Item>
                   {recurringFrequency === 'weekly' && (
                     <Form.Item name="recurringByDay" label="重复星期">
                       <Select
                         mode="multiple"
+                        classNames={SELECT_POPUP_CLASS_NAMES}
+                        styles={SELECT_POPUP_STYLES}
                         options={[
                           { label: '周日', value: 0 },
                           { label: '周一', value: 1 },
@@ -664,6 +705,8 @@ const TaskDateConfigModal: React.FC<Props> = ({
                   >
                     <DatePicker
                       style={{ width: '100%' }}
+                      classNames={DATE_PICKER_POPUP_CLASS_NAMES}
+                      styles={DATE_PICKER_POPUP_STYLES}
                       disabledDate={(current) => {
                         const start = getFieldValue('recurringStart') as dayjs.Dayjs | undefined;
                         return !!start && current.isBefore(start, 'day');
@@ -702,7 +745,7 @@ const TaskDateConfigModal: React.FC<Props> = ({
                     <Form.Item
                       name="projectStatus"
                       label="项目状态"
-                      dependencies={['progressType', 'progressTotal', 'progressUnit', 'progressCurrent']}
+                      dependencies={['progressStart', 'progressType', 'progressTotal', 'progressUnit', 'progressCurrent']}
                       rules={[
                         { required: true, message: '请选择项目状态' },
                         ({ getFieldsValue }) => ({
@@ -713,6 +756,13 @@ const TaskDateConfigModal: React.FC<Props> = ({
                             const currentValues = getFieldsValue();
                             if (currentValues.dateMode !== 'progress') {
                               return Promise.resolve();
+                            }
+                            if (
+                              statusValue === 'in_progress'
+                              && currentValues.progressStart
+                              && todayDayjs.isBefore(currentValues.progressStart, 'day')
+                            ) {
+                              return Promise.reject(new Error(PROJECT_FUTURE_START_STATUS_CONFLICT_MESSAGE));
                             }
                             const { currentBase, totalBase } = resolveFormProgressMetrics(currentValues, value);
                             if (totalBase > 0 && currentBase >= totalBase) {
@@ -726,6 +776,8 @@ const TaskDateConfigModal: React.FC<Props> = ({
                       <Select
                         aria-label="项目状态"
                         data-testid="project-status-select"
+                        classNames={SELECT_POPUP_CLASS_NAMES}
+                        styles={SELECT_POPUP_STYLES}
                         onChange={() => {
                           setFieldValue('projectStatusLocked', true);
                         }}
@@ -759,6 +811,8 @@ const TaskDateConfigModal: React.FC<Props> = ({
                       <Form.Item name="progressUnit" label="单位" rules={[{ required: true, message: '请输入单位' }]}>
                         {progressType === 'time' ? (
                           <Select
+                            classNames={SELECT_POPUP_CLASS_NAMES}
+                            styles={SELECT_POPUP_STYLES}
                             options={[
                               { label: MINUTE_UNIT, value: MINUTE_UNIT },
                               { label: HOUR_UNIT, value: HOUR_UNIT },
@@ -774,14 +828,41 @@ const TaskDateConfigModal: React.FC<Props> = ({
                 </div>
 
                 {(progressType === 'count' || getFieldValue('progressUnit') === DAY_UNIT) && (
-                  <Form.Item name="progressCurrent" label="当前进度" rules={[{ required: true, message: '请输入当前进度' }]}>
+                  <Form.Item
+                    name="progressCurrent"
+                    label="当前进度"
+                    dependencies={['progressTotal', 'progressType', 'progressUnit']}
+                    rules={[
+                      { required: true, message: '请输入当前进度' },
+                      ({ getFieldValue }) => ({
+                        validator(_, currentValue: number | undefined) {
+                          const totalValue = getFieldValue('progressTotal') as number | undefined;
+                          if (
+                            typeof currentValue === 'number'
+                            && typeof totalValue === 'number'
+                            && Number.isFinite(currentValue)
+                            && Number.isFinite(totalValue)
+                            && totalValue > 0
+                            && currentValue > totalValue
+                          ) {
+                            return Promise.reject(new Error(PROJECT_CURRENT_EXCEEDS_TOTAL_MESSAGE));
+                          }
+                          return Promise.resolve();
+                        },
+                      }),
+                    ]}
+                  >
                     <InputNumber min={0} style={{ width: '100%' }} />
                   </Form.Item>
                 )}
 
                 <div className="task-date-config-paper__grid">
                   <Form.Item name="progressStart" label="开始" rules={[{ required: true, message: '请选择开始日期' }]}>
-                    <DatePicker style={{ width: '100%' }} />
+                    <DatePicker
+                      style={{ width: '100%' }}
+                      classNames={DATE_PICKER_POPUP_CLASS_NAMES}
+                      styles={DATE_PICKER_POPUP_STYLES}
+                    />
                   </Form.Item>
                   {projectKind === 'stage' && (
                     <Form.Item
@@ -803,6 +884,8 @@ const TaskDateConfigModal: React.FC<Props> = ({
                     >
                       <DatePicker
                         style={{ width: '100%' }}
+                        classNames={DATE_PICKER_POPUP_CLASS_NAMES}
+                        styles={DATE_PICKER_POPUP_STYLES}
                         disabledDate={(current) => {
                           const start = getFieldValue('progressStart') as dayjs.Dayjs | undefined;
                           return !!start && current.isBefore(start, 'day');

@@ -588,4 +588,40 @@ describe('Round 4 Slice E — Notes Editor, Outline & Path Hardening', () => {
     );
     expect(mdxState.dispatchCommand).not.toHaveBeenCalled();
   });
+
+  it('T10-05: falls back to editable sanitized plain-text editor on parse error and keeps autosaving', () => {
+    mdxState.mountCount = 0;
+    const onChange = vi.fn();
+    const ref = React.createRef<never>();
+
+    render(
+      <NotesEditableMdxSurface
+        markdown={'<script>alert(1)</script>Hello <foo>'}
+        fileName="C:\\notes\\fallback.md"
+        hidden={false}
+        displayMode="narrow"
+        isDarkMode={false}
+        editorRef={ref}
+        onPasteCapture={vi.fn()}
+        onChange={onChange}
+      />,
+    );
+
+    act(() => {
+      mdxState.lastProps?.onError?.({ error: 'Unexpected EOF', source: 'Hello <foo>' });
+    });
+
+    expect(screen.getByRole('alert')).toHaveTextContent('Unexpected EOF');
+    const fallbackEditor = screen.getByRole('textbox', { name: '兼容纯文本编辑' }) as HTMLTextAreaElement;
+    expect(fallbackEditor.value).toBe('Hello <foo>');
+    expect(fallbackEditor.value).not.toContain('<script>');
+
+    fireEvent.change(fallbackEditor, { target: { value: 'Hello <foo> fixed\n<script>bad()</script>' } });
+    expect(onChange).toHaveBeenCalledWith('Hello <foo> fixed\n');
+    expect(mdxState.mountCount).toBe(1);
+
+    fireEvent.click(screen.getByRole('button', { name: '重试可视化编辑' }));
+    expect(screen.queryByRole('textbox', { name: '兼容纯文本编辑' })).not.toBeInTheDocument();
+    expect(mdxState.mountCount).toBe(2);
+  });
 });

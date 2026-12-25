@@ -183,7 +183,7 @@ describe('RangeSummaryExport', () => {
     expect(screen.getByText('-8.3%').style.color).toBe('var(--lm-paper-danger)');
   });
 
-  it('copy-sorts tagDistribution, handles zero/empty series fallbacks, and uses LifeManager footer with crossOrigin', () => {
+  it('copy-sorts tagDistribution, handles zero/empty series fallbacks, and uses inline SVG LifeManager footer without crossOrigin img', () => {
     const originalTags = [
       { name: '短标签', value: 20 },
       { name: '长标签', value: 80 },
@@ -208,7 +208,9 @@ describe('RangeSummaryExport', () => {
     expect(screen.queryByText(/LifeManager Botanical/)).not.toBeInTheDocument();
     expect(screen.getByText(/生成于/)).toBeInTheDocument();
     expect(screen.queryByText(/Generated on/)).not.toBeInTheDocument();
-    expect(screen.getByAltText('LifeManager')).toHaveAttribute('crossorigin', 'anonymous');
+    const brandIcon = screen.getByTestId('range-summary-export-brand-icon');
+    expect(brandIcon.tagName.toLowerCase()).toBe('svg');
+    expect(screen.getByTestId('range-summary-export').querySelector('img[crossorigin]')).toBeNull();
 
     captured.pieProps = [];
     captured.lineProps = [];
@@ -228,5 +230,75 @@ describe('RangeSummaryExport', () => {
     expect(captured.pieProps).toHaveLength(0);
     expect(screen.getByText('暂无趋势数据')).toBeInTheDocument();
     expect(screen.getByText('暂无数据')).toBeInTheDocument();
+  });
+
+  it('T12-05: renders paused and not_started projects and clamps day-progress calculation to min(endDate, logicalToday)', () => {
+    render(
+      <RangeSummaryExport
+        startDate="2026-01-01"
+        endDate="2026-12-31"
+        logicalToday="2026-06-15"
+        stats={{ totalFocus: 0, avgFocus: 0, completionRate: '0%' }}
+        dailyFocus={[]}
+        tagDistribution={[]}
+        habits={[]}
+        progressTasks={[
+          {
+            id: 'proj-paused',
+            title: '搁置中项目',
+            status: 'todo',
+            isDailyPlan: false,
+            timeSpent: 0,
+            dateMode: 'progress',
+            startDate: '2026-01-01',
+            endDate: '2026-12-31',
+            createdAt: '2026-01-01T00:00:00.000Z',
+            updatedAt: '2026-03-01T00:00:00.000Z',
+            progressConfig: { type: 'count', total: 10, unit: '章', currentCount: 3 },
+            projectMeta: { kind: 'stage', status: 'paused', manualStatus: 'paused' },
+          },
+          {
+            id: 'proj-future-day',
+            title: '下半年按天项目',
+            status: 'todo',
+            isDailyPlan: false,
+            timeSpent: 0,
+            dateMode: 'progress',
+            startDate: '2026-09-01',
+            endDate: '2026-12-31',
+            createdAt: '2026-01-01T00:00:00.000Z',
+            updatedAt: '2026-01-01T00:00:00.000Z',
+            progressConfig: { type: 'count', total: 100, unit: '天', currentCount: 120 },
+            projectMeta: { kind: 'stage', status: 'not_started' },
+          },
+          {
+            id: 'proj-midyear-day',
+            title: '全年按天打卡',
+            status: 'todo',
+            isDailyPlan: false,
+            timeSpent: 0,
+            dateMode: 'progress',
+            startDate: '2026-06-01',
+            endDate: '2026-12-31',
+            createdAt: '2026-06-01T00:00:00.000Z',
+            updatedAt: '2026-06-15T00:00:00.000Z',
+            progressConfig: { type: 'count', total: 100, unit: '天', currentCount: 50 },
+            projectMeta: { kind: 'stage', status: 'in_progress' },
+          },
+        ]}
+      />,
+    );
+
+    const pausedCard = screen.getByText('搁置中项目').closest('[data-project-status]');
+    expect(pausedCard).toHaveAttribute('data-project-status', 'paused');
+    expect(screen.getByText('3 / 10 章')).toBeInTheDocument();
+
+    // Future project relative to logicalToday 2026-06-15 must stay at 0% (not clamped to 2026-12-31)
+    const futureCard = screen.getByText('下半年按天项目').closest('[data-project-status]');
+    expect(futureCard).toHaveAttribute('data-project-status', 'not_started');
+    expect(screen.getByText('0 / 100 天')).toBeInTheDocument();
+
+    // Mid-year day project starting 2026-06-01 evaluated at logicalToday 2026-06-15 has 15 days max, not 50
+    expect(screen.getByText('15 / 100 天')).toBeInTheDocument();
   });
 });

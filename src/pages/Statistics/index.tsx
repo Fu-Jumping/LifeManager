@@ -12,12 +12,14 @@ import { authorizeLocalMarkdownMedia } from '../../services/mediaAuthorization';
 import { getDB, DB_UPDATED_EVENT } from '../../services/db';
 import {
   getProjectTasksForMonthExport,
+  getProjectTasksForStats,
   getWeeklyProjectCollections,
 } from '../../services/projectCollections';
 import { buildNonProjectTaskRangeSummary } from '../../services/recurringTaskRangeSummary';
 import {
   calculateSleepTrendMetricsFromRecords,
   dedupeSleepRecordsByDate,
+  dedupeWaterRecordsByDate,
   hasMainNightSleepRecord,
 } from '../../services/wellnessTrends';
 import { resolveDailyStatsForDisplay } from '../../commands/focusDerived';
@@ -482,11 +484,12 @@ const HiddenExportArea: React.FC<{
     const avgFocus = elapsedDaysCount > 0 ? Math.round(focusTime / elapsedDaysCount) : 0;
     const taskSummary = buildNonProjectTaskRangeSummary(data, {
       startDate: startStr,
-      endDate: endStr,
+      endDate: effectiveEndStr,
       startOfWeek: (data.settings?.schedule?.startOfWeek ?? 1) as 0 | 1,
     });
-    const completionRate = taskSummary.total > 0
-      ? Math.round((taskSummary.completed / taskSummary.total) * 100)
+    const activeTaskTotal = Math.max(0, taskSummary.total - taskSummary.skipped);
+    const completionRate = activeTaskTotal > 0
+      ? Math.round((taskSummary.completed / activeTaskTotal) * 100)
       : 0;
 
     const elapsedDates = effectiveEndStr < startStr
@@ -562,7 +565,9 @@ const HiddenExportArea: React.FC<{
 
     const progressTasks = (targetType === 'month'
       ? getProjectTasksForMonthExport(data.tasks || [])
-      : getWeeklyProjectCollections(data.tasks || [], startStr, endStr, dayStartHour))
+      : targetType === 'year' || targetType === 'custom'
+        ? getProjectTasksForStats(data.tasks || [])
+        : getWeeklyProjectCollections(data.tasks || [], startStr, endStr, dayStartHour))
       .map((task) => {
         const countTrend = task.progressConfig?.type === 'time'
           ? null
@@ -615,8 +620,10 @@ const HiddenExportArea: React.FC<{
     const relevantMeals = (data.dietRecords || []).filter(
       (record) => record.date >= startStr && record.date <= endStr && isActiveSyncEntity(record),
     );
-    const relevantWater = (data.waterRecords || []).filter(
-      (record) => record.date >= startStr && record.date <= endStr && isActiveSyncEntity(record),
+    const relevantWater = dedupeWaterRecordsByDate(
+      (data.waterRecords || []).filter(
+        (record) => record.date >= startStr && record.date <= endStr && isActiveSyncEntity(record),
+      ),
     );
     const totalWater = relevantWater.reduce((acc, cur) => acc + cur.amount, 0);
     const avgWater = elapsedDaysCount > 0 ? Math.round(totalWater / elapsedDaysCount) : 0;
@@ -703,7 +710,7 @@ const HiddenExportArea: React.FC<{
       }
 
       const RangeSummaryExportComponent = rangeSummaryExportComponent;
-      return <RangeSummaryExportComponent {...exportProps as any} />;
+      return <RangeSummaryExportComponent {...exportProps as any} logicalToday={logicalToday} />;
     }
 
     if (!weeklySummaryExportComponent) {

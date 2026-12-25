@@ -79,6 +79,7 @@ const CountdownFormModal: React.FC<CountdownFormModalProps> = ({
         date: target,
         time: target,
         isAllDay: nextIsAllDay,
+        repeatYearly: Boolean(countdown.repeatYearly),
         category: isStandardCategory ? countdown.category : 'Other',
         customCategory: isStandardCategory ? '' : countdown.category,
         motto: countdown.motto ?? '',
@@ -91,6 +92,7 @@ const CountdownFormModal: React.FC<CountdownFormModalProps> = ({
       date: resolveLogicalDate(undefined, dayStartHour).add(1, 'day').startOf('day'),
       time: dayjs().hour(9).minute(0).second(0).millisecond(0),
       isAllDay: true,
+      repeatYearly: false,
       category: 'Life',
       customCategory: '',
     });
@@ -125,11 +127,13 @@ const CountdownFormModal: React.FC<CountdownFormModalProps> = ({
         : values.category;
 
       const targetCountdown = countdown ?? snapshotCountdown;
+      const repeatYearly = Boolean(values.repeatYearly);
       const input: CountdownSaveInput = {
         id: targetCountdown?.id,
         title: trimmedTitle,
         targetDate: formattedTargetDate,
         isAllDay,
+        ...(repeatYearly ? { repeatYearly: true } : targetCountdown?.repeatYearly ? { repeatYearly: false } : {}),
         category: finalCategory,
         motto: typeof values.motto === 'string' ? values.motto.trim() || undefined : undefined,
       };
@@ -248,6 +252,11 @@ const CountdownFormModal: React.FC<CountdownFormModalProps> = ({
               }}
             >
               全天（按自然日计算天数）
+            </DSCheckbox>
+          </Form.Item>
+          <Form.Item name="repeatYearly" valuePropName="checked" style={{ marginTop: 8, marginBottom: 0 }}>
+            <DSCheckbox>
+              每年重复（按周年顺延）
             </DSCheckbox>
           </Form.Item>
         </Form.Item>

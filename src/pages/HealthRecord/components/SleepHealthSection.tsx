@@ -5,7 +5,11 @@ import { saveSleepRecord } from '../../../commands/wellness';
 import { isImeComposingEvent } from '../../../utils/interactionGuards';
 import { DSButton, FigmaIcon } from '../../../components/design-system';
 import { DB_UPDATED_EVENT, getDB } from '../../../services/db';
-import { summarizeSleepTrend } from '../../../services/wellnessTrends';
+import {
+  dedupeSleepRecordsByDate,
+  resolveNetSleepDurationMinutes,
+  summarizeSleepTrend,
+} from '../../../services/wellnessTrends';
 import { QUALITY_OPTIONS, WAKE_ENERGY_OPTIONS, SLEEP_TAGS } from '../../../components/Sleep/constants';
 import SleepRecordModal from '../../../components/Sleep/SleepRecordModal';
 import type { SleepRecord } from '../../../types';
@@ -177,9 +181,11 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
     }
   }, []);
 
+  const dedupedRecords = useMemo(() => dedupeSleepRecordsByDate(records), [records]);
+
   const selectedRecord = useMemo(
-    () => records.find((item) => item.date === selectedDateText) ?? null,
-    [records, selectedDateText],
+    () => dedupedRecords.find((item) => item.date === selectedDateText) ?? null,
+    [dedupedRecords, selectedDateText],
   );
 
   /** 统一保存通道：合并补丁 → 串行队列 saveSleepRecord → 400ms 后置「已自动保存」（原型 queueSleepSave 节奏）。 */
@@ -326,18 +332,21 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
     }
   }, [selectedRecord]);
 
-  const kpis = useMemo(() => computeSleepKpis(records, resolvedTodayText), [records, resolvedTodayText]);
+  const kpis = useMemo(
+    () => computeSleepKpis(dedupedRecords, resolvedTodayText),
+    [dedupedRecords, resolvedTodayText],
+  );
   const regular = kpis.reg;
 
-  // 近七天睡眠趋势洞察（既有功能回归：计划 §5.5 保留清单第 19 条；窗口口径走 wellnessTrends 既有实现）
+  // 近七天睡眠趋势洞察（与顶部 KPI 保持同一去重集合与最近 7 天窗口口径）
   const trend = useMemo(
-    () => summarizeSleepTrend(records, selectedDateText),
-    [records, selectedDateText],
+    () => summarizeSleepTrend(dedupedRecords, resolvedTodayText),
+    [dedupedRecords, resolvedTodayText],
   );
 
   const previousRecord = useMemo(
-    () => records.find((item) => item.date === dayjs(selectedDateText).subtract(1, 'day').format('YYYY-MM-DD')) ?? null,
-    [records, selectedDateText],
+    () => dedupedRecords.find((item) => item.date === dayjs(selectedDateText).subtract(1, 'day').format('YYYY-MM-DD')) ?? null,
+    [dedupedRecords, selectedDateText],
   );
   const previousOvernightRecord = useMemo(() => {
     if (!previousRecord || !previousRecord.bedTime || !previousRecord.wakeTime) {
@@ -350,7 +359,9 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
     ? previousOvernightRecord.date.slice(5).replace('-', '/')
     : null;
   const previousNet = previousRecord && hasMainNightSleep(previousRecord)
-    ? resolveSleepWindow(previousRecord).net
+    ? (previousRecord.duration > 0
+      ? resolveNetSleepDurationMinutes(previousRecord)
+      : resolveSleepWindow(previousRecord).net)
     : null;
 
   /** 备注：600ms 防抖自动保存（原型 input 直写 + 队列保存的等价表达）。 */
@@ -443,10 +454,10 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
     const days: Array<{ date: string; record: SleepRecord | null }> = [];
     for (let index = chartRange - 1; index >= 0; index -= 1) {
       const date = today.subtract(index, 'day').format('YYYY-MM-DD');
-      days.push({ date, record: records.find((item) => item.date === date) ?? null });
+      days.push({ date, record: dedupedRecords.find((item) => item.date === date) ?? null });
     }
     return days;
-  }, [chartRange, records, resolvedTodayText]);
+  }, [chartRange, dedupedRecords, resolvedTodayText]);
 
   // 节律图 tooltip 定位用列中心百分比 + CSS translate(-50%,-118%)，随容器缩放保持对齐。
   const record = selectedRecord;
@@ -869,8 +880,13 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
                   : 0;
                 const dayLabel = day.date.slice(5).replace('-', '/');
                 const weekday = day.date === resolvedTodayText ? '今天' : weekdayLabel(day.date);
+                const colNet = day.record && win
+                  ? (win.isNapOnly
+                    ? win.net
+                    : (day.record.duration > 0 ? resolveNetSleepDurationMinutes(day.record) : win.net))
+                  : 0;
                 const colSummaryLabel = win
-                  ? (win.isNapOnly ? `，午睡 ${fmtDur(win.net)}` : `，净睡眠 ${fmtDur(win.net)}`)
+                  ? (win.isNapOnly ? `，午睡 ${fmtDur(colNet)}` : `，净睡眠 ${fmtDur(colNet)}`)
                   : '，暂无记录';
                 return (
                   <div
@@ -922,9 +938,12 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
               })}
             </div>
             {chartTip ? (() => {
-              const tipRecord = records.find((item) => item.date === chartTip.date);
+              const tipRecord = dedupedRecords.find((item) => item.date === chartTip.date);
               if (!tipRecord) return null;
               const tipWin = resolveSleepWindow(tipRecord);
+              const tipNet = tipWin.isNapOnly
+                ? tipWin.net
+                : (tipRecord.duration > 0 ? resolveNetSleepDurationMinutes(tipRecord) : tipWin.net);
               const colIndex = chartDays.findIndex((day) => day.date === chartTip.date);
               const colCount = chartDays.length || 1;
               const tipNormalizedBed = tipWin.bed < 720 ? tipWin.bed + 1440 : tipWin.bed;
@@ -964,9 +983,9 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
                   <b>{chartTip.date.slice(5).replace('-', '/')} {weekdayLabel(chartTip.date)}</b>
                   <br />
                   {tipWin.isNapOnly ? (
-                    <>午睡 {(tipRecord.naps ?? []).length} 次 · <b>{fmtDur(tipWin.net)}</b></>
+                    <>午睡 {(tipRecord.naps ?? []).length} 次 · <b>{fmtDur(tipNet)}</b></>
                   ) : (
-                    <>{tipRecord.bedTime} → {tipRecord.wakeTime} · <b>{fmtDur(tipWin.net)}</b></>
+                    <>{tipRecord.bedTime} → {tipRecord.wakeTime} · <b>{fmtDur(tipNet)}</b></>
                   )}
                   <br />
                   <em>质量 {tipQualityText}/5 · 精力 {tipRecord.wakeEnergy ?? '-'}/5</em>

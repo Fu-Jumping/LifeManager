@@ -98,6 +98,25 @@ const loadHljs = (): Promise<HljsCore> => {
   return hljsPromise;
 };
 
+const MAX_AUTO_HIGHLIGHT_CHARS = 20_000;
+const MAX_AUTO_HIGHLIGHT_LINE_CHARS = 2_000;
+
+const exceedsAutoHighlightThreshold = (code: string): boolean => {
+  if (code.length > MAX_AUTO_HIGHLIGHT_CHARS) {
+    return true;
+  }
+  let lineStart = 0;
+  for (let i = 0; i < code.length; i += 1) {
+    if (code.charCodeAt(i) === 10) {
+      if (i - lineStart > MAX_AUTO_HIGHLIGHT_LINE_CHARS) {
+        return true;
+      }
+      lineStart = i + 1;
+    }
+  }
+  return code.length - lineStart > MAX_AUTO_HIGHLIGHT_LINE_CHARS;
+};
+
 /**
  * 高亮注入的安全论证：hljs.highlight 的输出里所有文本 token 均经其内部
  * HTML 转义，输入仅为代码文本（不含调用方可控的富语义），因此这里是
@@ -114,8 +133,14 @@ export const ChatCodeBlock = ({
   closed?: boolean;
 }) => {
   const [highlightedHtml, setHighlightedHtml] = useState<string | null>(null);
+  const [forceHighlight, setForceHighlight] = useState(false);
   const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'failed'>('idle');
   const copied = copyStatus === 'copied';
+  const isOverHighlightLimit = exceedsAutoHighlightThreshold(code);
+
+  useEffect(() => {
+    setForceHighlight(false);
+  }, [code, language]);
 
   useEffect(() => {
     if (copyStatus === 'idle') {
@@ -126,7 +151,7 @@ export const ChatCodeBlock = ({
   }, [copyStatus]);
 
   useEffect(() => {
-    if (!language || closed === false) {
+    if (!language || closed === false || (isOverHighlightLimit && !forceHighlight)) {
       setHighlightedHtml(null);
       return;
     }
@@ -155,7 +180,7 @@ export const ChatCodeBlock = ({
     return () => {
       cancelled = true;
     };
-  }, [code, language, closed]);
+  }, [code, forceHighlight, isOverHighlightLimit, language, closed]);
 
   const handleCopy = async () => {
     if (!code) {
@@ -174,16 +199,29 @@ export const ChatCodeBlock = ({
     <figure className="aiwb-codeblock">
       <div className="aiwb-codeblock__head">
         <span className="aiwb-codeblock__lang">{badgeLabel}</span>
-        <button
-          type="button"
-          className="aiwb-codeblock__copy"
-          aria-label="复制代码"
-          data-copied={copied || undefined}
-          onClick={() => void handleCopy()}
-        >
-          {copied ? <CheckIcon size={12} strokeWidth={2.2} /> : <CopyIcon size={12} strokeWidth={2.1} />}
-          <span>{copyStatus === 'copied' ? '已复制' : copyStatus === 'failed' ? '复制失败' : '复制'}</span>
-        </button>
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+          {language && closed !== false && isOverHighlightLimit && !forceHighlight ? (
+            <button
+              type="button"
+              className="aiwb-codeblock__copy"
+              aria-label="启用语法高亮"
+              data-testid="ai-codeblock-enable-highlight"
+              onClick={() => setForceHighlight(true)}
+            >
+              <span>启用高亮</span>
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className="aiwb-codeblock__copy"
+            aria-label="复制代码"
+            data-copied={copied || undefined}
+            onClick={() => void handleCopy()}
+          >
+            {copied ? <CheckIcon size={12} strokeWidth={2.2} /> : <CopyIcon size={12} strokeWidth={2.1} />}
+            <span>{copyStatus === 'copied' ? '已复制' : copyStatus === 'failed' ? '复制失败' : '复制'}</span>
+          </button>
+        </div>
       </div>
       <pre className="aiwb-codeblock__pre aiwb-scroll">
         {highlightedHtml ? (

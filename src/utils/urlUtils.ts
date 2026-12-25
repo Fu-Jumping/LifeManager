@@ -129,11 +129,17 @@ export const isSafeExternalLinkUrl = (rawHref?: string | null): boolean => {
 };
 
 /**
+ * 判断图片地址是否为仅在当前页面会话有效的临时 blob: URL（禁止持久化进数据库）。
+ */
+export const isEphemeralBlobUrl = (rawSrc?: string | null): boolean =>
+  String(rawSrc ?? '').trim().toLowerCase().startsWith('blob:');
+
+/**
  * 校验导出/渲染的图片 src 白名单：仅允许 http:/https:/lifemanager-file: 或安全 base64 图片数据。
  */
 export const isSafeImageSrc = (rawSrc?: string | null): boolean => {
   const trimmed = String(rawSrc ?? '').trim();
-  if (!trimmed) return false;
+  if (!trimmed || isEphemeralBlobUrl(trimmed)) return false;
   if (SAFE_DATA_IMAGE_RE.test(trimmed)) return true;
   try {
     const parsed = new URL(trimmed);

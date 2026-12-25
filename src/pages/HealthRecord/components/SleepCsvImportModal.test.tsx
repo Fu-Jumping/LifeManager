@@ -2,19 +2,46 @@ import { App } from 'antd';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { SleepRecord } from '../../../types';
+import type { SleepImportRowDraft, SleepRecord } from '../../../types';
 import SleepCsvImportModal from './SleepCsvImportModal';
 
-const { getDBMock, saveSleepRecordsBatchMock } = vi.hoisted(() => ({
+const { getDBMock, importSleepCsvBatchMock } = vi.hoisted(() => ({
   getDBMock: vi.fn(),
-  saveSleepRecordsBatchMock: vi.fn(async (records: SleepRecord[]) => ({
-    savedRecords: records,
-    records,
-  })),
+  importSleepCsvBatchMock: vi.fn(async (drafts: SleepImportRowDraft[], nowIso = new Date().toISOString()) => {
+    const savedRecords: SleepRecord[] = drafts.map((draft, index) => ({
+      id: `imported-${index + 1}`,
+      date: draft.date,
+      bedTime: draft.bedTime,
+      wakeTime: draft.wakeTime,
+      duration: 450,
+      quality: draft.quality ?? 3,
+      tags: [],
+      memo: draft.memo,
+      sleepLatencyMinutes: draft.sleepLatencyMinutes,
+      nightAwakenings: draft.nightAwakenings,
+      wakeEnergy: draft.wakeEnergy,
+      naps: [],
+      source: draft.source ?? 'import-mapped',
+      sourceUpdatedAt: nowIso,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      deletedAt: null,
+    }));
+    return {
+      savedRecords,
+      records: savedRecords,
+      result: {
+        created: savedRecords.length,
+        updated: 0,
+        skipped: 0,
+        conflicts: [],
+      },
+    };
+  }),
 }));
 
 vi.mock('../../../commands/wellness', () => ({
-  saveSleepRecordsBatch: saveSleepRecordsBatchMock,
+  importSleepCsvBatch: importSleepCsvBatchMock,
 }));
 
 vi.mock('../../../services/db', () => ({
@@ -102,10 +129,10 @@ describe('SleepCsvImportModal（CSV 弹窗化，决策 H-3）', () => {
     fireEvent.click(confirm);
 
     await waitFor(() => {
-      expect(saveSleepRecordsBatchMock).toHaveBeenCalledTimes(1);
+      expect(importSleepCsvBatchMock).toHaveBeenCalledTimes(1);
     });
-    expect(saveSleepRecordsBatchMock.mock.calls[0][0]).toHaveLength(2);
-    expect(saveSleepRecordsBatchMock.mock.calls[0][0][0]).toEqual(
+    expect(importSleepCsvBatchMock.mock.calls[0][0]).toHaveLength(2);
+    expect(importSleepCsvBatchMock.mock.calls[0][0][0]).toEqual(
       expect.objectContaining({
         date: '2026-05-09',
         bedTime: '23:20',
@@ -180,9 +207,9 @@ describe('SleepCsvImportModal（CSV 弹窗化，决策 H-3）', () => {
 
     fireEvent.click(screen.getByTestId('sleep-csv-import-confirm'));
     await waitFor(() => {
-      expect(saveSleepRecordsBatchMock).toHaveBeenCalledTimes(1);
+      expect(importSleepCsvBatchMock).toHaveBeenCalledTimes(1);
     });
-    expect(saveSleepRecordsBatchMock.mock.calls[0][0][0]).toEqual(
+    expect(importSleepCsvBatchMock.mock.calls[0][0][0]).toEqual(
       expect.objectContaining({
         date: '2026-05-09',
         bedTime: '23:00',
@@ -214,21 +241,22 @@ describe('SleepCsvImportModal（CSV 弹窗化，决策 H-3）', () => {
 
     // 文件读取异常不崩且清空状态
     const brokenFile = new File(['bad'], 'broken.csv', { type: 'text/csv' });
+    Object.defineProperty(brokenFile, 'arrayBuffer', {
+      value: vi.fn().mockRejectedValue(new Error('read error')),
+    });
     Object.defineProperty(brokenFile, 'text', {
       value: vi.fn().mockRejectedValue(new Error('read error')),
     });
     fireEvent.change(fileInput, { target: { files: [brokenFile] } });
     expect(await screen.findByText('读取 CSV 文件失败')).toBeInTheDocument();
 
-    // 正常加载后，导入确认时再读一次最新 getDB 合并
+    // 正常加载后，导入确认时调用原子 importSleepCsvBatch 命令
     await loadCsv(HUAWEI_CSV);
     await screen.findByTestId('sleep-csv-import-preview');
-    const callsBeforeConfirm = getDBMock.mock.calls.length;
     fireEvent.click(screen.getByTestId('sleep-csv-import-confirm'));
     await waitFor(() => {
-      expect(saveSleepRecordsBatchMock).toHaveBeenCalledTimes(1);
+      expect(importSleepCsvBatchMock).toHaveBeenCalledTimes(1);
     });
-    expect(getDBMock.mock.calls.length).toBeGreaterThan(callsBeforeConfirm);
   });
 
   it('HLTHSTAT-4: parses mid-field quotes without row loss and surfaces warning banner on unclosed quotes', async () => {
@@ -345,6 +373,48 @@ describe('SleepCsvImportModal（CSV 弹窗化，决策 H-3）', () => {
     expect(await screen.findByText('请先完成日期、入睡时间、起床时间列的对应')).toBeInTheDocument();
     expect(screen.queryByTestId('sleep-csv-import-preview')).not.toBeInTheDocument();
     expect(screen.getByTestId('sleep-csv-import-confirm')).toBeDisabled();
-    expect(saveSleepRecordsBatchMock).not.toHaveBeenCalled();
+    expect(importSleepCsvBatchMock).not.toHaveBeenCalled();
+  });
+
+  it('T11-02 & T11-03: decodes GB18030 Chinese CSVs, handles space-before-quote, and reports skipped row counts', async () => {
+    render(
+      <App>
+        <SleepCsvImportModal open onClose={vi.fn()} />
+      </App>,
+    );
+
+    await screen.findByText('导入手表 / 手环睡眠 CSV');
+
+    // GB18030 编码的华为格式 CSV（含有效行 + 1 条无效日期行）
+    const gbkBytes = new Uint8Array([
+      0xc8, 0xd5, 0xc6, 0xda, 0x2c, // 日期,
+      0xc8, 0xeb, 0xcb, 0xaf, 0xca, 0xb1, 0xbc, 0xe4, 0x2c, // 入睡时间,
+      0xc6, 0xf0, 0xb4, 0xb2, 0xca, 0xb1, 0xbc, 0xe4, 0x2c, // 起床时间,
+      0xb1, 0xb8, 0xd7, 0xa2, 0x0a, // 备注\n
+      0x32, 0x30, 0x32, 0x36, 0x2d, 0x30, 0x35, 0x2d, 0x30, 0x39, 0x2c, 0x20, // 2026-05-09, 
+      0x32, 0x33, 0x3a, 0x32, 0x30, 0x2c, // 23:20,
+      0x30, 0x36, 0x3a, 0x35, 0x30, 0x2c, 0x20, // 06:50, 
+      0x22, 0xd4, 0xe7, 0xcb, 0xaf, 0x2c, 0x20, 0xc3, 0xce, 0xb6, 0xe0, 0x22, 0x0a, // "早睡, 梦多"\n
+      0x32, 0x30, 0x32, 0x36, 0x2d, 0x30, 0x32, 0x2d, 0x33, 0x30, 0x2c, // 2026-02-30,
+      0x32, 0x33, 0x3a, 0x30, 0x30, 0x2c, 0x30, 0x37, 0x3a, 0x30, 0x30, 0x2c, 0x62, 0x61, 0x64,
+    ]);
+    const gbkFile = new File([gbkBytes], 'huawei-gbk.csv', { type: 'text/csv' });
+    const uploadInput = document.querySelector('input[type="file"]') as HTMLInputElement;
+    fireEvent.change(uploadInput, { target: { files: [gbkFile] } });
+
+    expect(await screen.findByText(/已按华为格式自动识别出 1 条记录，已跳过 1 行无效或未来日期记录.*GB18030/)).toBeInTheDocument();
+    expect(await screen.findByTestId('sleep-csv-parse-warning')).toHaveTextContent('已过滤 1 行');
+
+    fireEvent.click(screen.getByTestId('sleep-csv-import-confirm'));
+    await waitFor(() => {
+      expect(importSleepCsvBatchMock).toHaveBeenCalledTimes(1);
+    });
+    expect(importSleepCsvBatchMock.mock.calls[0][0][0]).toMatchObject({
+      date: '2026-05-09',
+      bedTime: '23:20',
+      wakeTime: '06:50',
+      memo: '早睡, 梦多',
+    });
+    expect(await screen.findByText(/导入完成：新增 1，更新 0，跳过 1/)).toBeInTheDocument();
   });
 });

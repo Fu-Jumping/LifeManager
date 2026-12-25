@@ -306,4 +306,106 @@ describe('waterModel', () => {
       updatedAt: '2026-03-01T11:00:00.000Z',
     });
   });
+
+  it('T11-07: exports unified 500..5000 goal constants, clamps goals cleanly, and eliminates float drift and negative amounts', async () => {
+    const mod = await import('./waterModel');
+
+    expect(mod.MIN_WATER_GOAL_ML).toBe(500);
+    expect(mod.MAX_WATER_GOAL_ML).toBe(5000);
+    expect(mod.DEFAULT_WATER_GOAL_ML).toBe(2000);
+
+    expect(mod.normalizeDailyWaterRecord({ date: '2026-03-01', goal: 499 }, 2000).goal).toBe(2000);
+    expect(mod.normalizeDailyWaterRecord({ date: '2026-03-01', goal: 500 }, 2000).goal).toBe(500);
+    expect(mod.normalizeDailyWaterRecord({ date: '2026-03-01', goal: 5000 }, 2000).goal).toBe(5000);
+    expect(mod.normalizeDailyWaterRecord({ date: '2026-03-01', goal: 5001 }, 2000).goal).toBe(2000);
+
+    expect(mod.clampWaterGoal(120)).toBe(500);
+    expect(mod.clampWaterGoal(8000)).toBe(5000);
+    expect(mod.clampWaterGoal(2499.6)).toBe(2500);
+    expect(mod.clampWaterGoal(Number.NaN, 1800)).toBe(1800);
+
+    const addedFloat = mod.addWaterIntakeToRecords(
+      [],
+      { date: '2026-03-01', amount: 250.00000000000003, time: '09:00' },
+      { nowIso: '2026-03-01T09:00:00.000Z' },
+    );
+    expect(addedFloat.intake.amount).toBe(250);
+    expect(addedFloat.record.amount).toBe(250);
+
+    const addedMoreFloat = mod.addWaterIntakeToRecords(
+      addedFloat.records,
+      { date: '2026-03-01', amount: 300.2, time: '10:00' },
+      { nowIso: '2026-03-01T10:00:00.000Z' },
+    );
+    expect(addedMoreFloat.intake.amount).toBe(300);
+    expect(addedMoreFloat.record.amount).toBe(550);
+
+    const negativeIntake = mod.addWaterIntakeToRecords(
+      [],
+      { date: '2026-03-02', amount: -150, time: '10:00' },
+      { nowIso: '2026-03-02T10:00:00.000Z' },
+    );
+    expect(negativeIntake.intake.amount).toBe(0);
+    expect(negativeIntake.record.amount).toBe(0);
+  });
+
+  it('T11-07: buildSetDailyWaterAmountRecords adjusts >50 intakes to exact target in a single batch', async () => {
+    const mod = await import('./waterModel');
+
+    const manyIntakes = Array.from({ length: 65 }, (_, index) => ({
+      intakeId: `intake-${String(index).padStart(2, '0')}`,
+      time: '09:00',
+      amount: 20,
+      createdAt: `2026-03-01T09:${String(Math.floor(index / 60)).padStart(2, '0')}:${String(index % 60).padStart(2, '0')}.000Z`,
+      updatedAt: `2026-03-01T09:${String(Math.floor(index / 60)).padStart(2, '0')}:${String(index % 60).padStart(2, '0')}.000Z`,
+      deletedAt: null,
+    }));
+
+    const initial = mod.normalizeDailyWaterRecord({
+      id: 'water:2026-03-01',
+      date: '2026-03-01',
+      goal: 2000,
+      intakes: manyIntakes,
+    });
+    expect(initial.amount).toBe(1300);
+
+    // Reduce 1300 mL (65 x 20 mL) down to 450 mL in a single batch (deletes 43 intakes, adds 10 mL remainder)
+    const reduced = mod.buildSetDailyWaterAmountRecords(
+      [initial],
+      { date: '2026-03-01', targetAmount: 450, time: '12:00' },
+      { nowIso: '2026-03-01T12:00:00.000Z' },
+    );
+    expect(reduced.changed).toBe(true);
+    expect(reduced.record.amount).toBe(450);
+    expect(reduced.deletedIntakes).toHaveLength(43);
+    expect(reduced.addedIntake?.amount).toBe(10);
+
+    // No-op when already at target
+    const noop = mod.buildSetDailyWaterAmountRecords(
+      reduced.records,
+      { date: '2026-03-01', targetAmount: 450 },
+      { nowIso: '2026-03-01T12:05:00.000Z' },
+    );
+    expect(noop.changed).toBe(false);
+
+    // Increase up to 800 mL
+    const increased = mod.buildSetDailyWaterAmountRecords(
+      reduced.records,
+      { date: '2026-03-01', targetAmount: 800, time: '13:00' },
+      { nowIso: '2026-03-01T13:00:00.000Z' },
+    );
+    expect(increased.changed).toBe(true);
+    expect(increased.record.amount).toBe(800);
+    expect(increased.addedIntake?.amount).toBe(350);
+
+    // Clear down to 0 mL
+    const cleared = mod.buildSetDailyWaterAmountRecords(
+      increased.records,
+      { date: '2026-03-01', targetAmount: 0 },
+      { nowIso: '2026-03-01T14:00:00.000Z' },
+    );
+    expect(cleared.changed).toBe(true);
+    expect(cleared.record.amount).toBe(0);
+    expect(cleared.record.intakes.every((item) => item.deletedAt !== null)).toBe(true);
+  });
 });

@@ -4,11 +4,71 @@ import type {
   SleepImportConflict,
   SleepImportRowDraft,
   SleepImportVendor,
+  SleepNapSession,
   SleepQuality,
   SleepRecord,
   SleepRecordSource,
 } from '../types';
 import { formatLogicalDate, isValidCalendarDate, parseHourMinute } from '../utils/logicalDate';
+
+export const MAX_SLEEP_NIGHT_AWAKENINGS = 20;
+
+export interface DecodedCsvText {
+  text: string;
+  encoding: 'utf-8' | 'utf-16le' | 'utf-16be' | 'gb18030';
+}
+
+export const decodeCsvBuffer = (buffer: ArrayBuffer): DecodedCsvText => {
+  const bytes = new Uint8Array(buffer);
+  if (bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) {
+    return {
+      text: new TextDecoder('utf-8').decode(bytes),
+      encoding: 'utf-8',
+    };
+  }
+  if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) {
+    return {
+      text: new TextDecoder('utf-16le').decode(bytes),
+      encoding: 'utf-16le',
+    };
+  }
+  if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
+    return {
+      text: new TextDecoder('utf-16be').decode(bytes),
+      encoding: 'utf-16be',
+    };
+  }
+
+  try {
+    return {
+      text: new TextDecoder('utf-8', { fatal: true }).decode(bytes),
+      encoding: 'utf-8',
+    };
+  } catch {
+    try {
+      return {
+        text: new TextDecoder('gb18030').decode(bytes),
+        encoding: 'gb18030',
+      };
+    } catch {
+      return {
+        text: new TextDecoder('utf-8').decode(bytes),
+        encoding: 'utf-8',
+      };
+    }
+  }
+};
+
+export interface SleepCsvParseResult {
+  drafts: SleepImportRowDraft[];
+  totalRowCount: number;
+  skippedCount: number;
+  invalidRowCount: number;
+  futureRowCount: number;
+  zeroDurationCount: number;
+  skippedRowNumbers: number[];
+  warnings: string[];
+}
 
 export interface ParsedCsvTable {
   headers: string[];
@@ -140,6 +200,7 @@ const parseCsvRecords = (csvText: string): { records: string[][]; warnings: stri
 
     if (char === '"') {
       if (atFieldStart) {
+        currentField = '';
         inQuotes = true;
         atFieldStart = false;
         quoteStartIndex = index;
@@ -166,6 +227,12 @@ const parseCsvRecords = (csvText: string): { records: string[][]; warnings: stri
       currentLine += 1;
       pushField();
       pushRowIfNonEmpty();
+      index += 1;
+      continue;
+    }
+
+    if ((char === ' ' || char === '\t') && atFieldStart) {
+      currentField += char;
       index += 1;
       continue;
     }
@@ -242,7 +309,7 @@ const parseUnixTimestampToLocalDate = (trimmed: string): Date | null => {
 };
 
 const parseIsoWithOffset = (trimmed: string): Date | null => {
-  const isoMatch = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,6})?)?(?:Z|[+-]\d{2}:?\d{2})$/i.exec(trimmed);
+  const isoMatch = /^(\d{4})-(\d{2})-(\d{2})[T\s](\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,6})?)?(?:Z|[+-]\d{2}:?\d{2})$/i.exec(trimmed);
   if (!isoMatch) {
     return null;
   }
@@ -256,7 +323,8 @@ const parseIsoWithOffset = (trimmed: string): Date | null => {
   if (hour > 23 || minute > 59 || second > 59) {
     return null;
   }
-  const parsedMs = Date.parse(trimmed);
+  const isoNormalized = trimmed.includes(' ') ? trimmed.replace(' ', 'T') : trimmed;
+  const parsedMs = Date.parse(isoNormalized);
   if (!Number.isFinite(parsedMs)) {
     return null;
   }
@@ -291,7 +359,7 @@ const normalizeDate = (value?: string): string | null => {
     return formatLocalDate(isoDate);
   }
 
-  const sepDateTimeMatch = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:[T\s]+(\d{1,2}:\d{2}(?::\d{2})?))?$/.exec(trimmed);
+  const sepDateTimeMatch = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:[T\s]+(\d{1,2}:\d{2}(?::\d{2})?)(?:\.\d{1,6})?)?$/.exec(trimmed);
   if (sepDateTimeMatch) {
     const normalized = normalizeDateParts(
       Number(sepDateTimeMatch[1]),
@@ -307,7 +375,7 @@ const normalizeDate = (value?: string): string | null => {
     return normalized;
   }
 
-  const cnDateTimeMatch = /^(\d{4})年(\d{1,2})月(\d{1,2})日(?:\s*(\d{1,2}:\d{2}(?::\d{2})?))?$/.exec(trimmed);
+  const cnDateTimeMatch = /^(\d{4})年(\d{1,2})月(\d{1,2})日(?:\s*(\d{1,2}:\d{2}(?::\d{2})?)(?:\.\d{1,6})?)?$/.exec(trimmed);
   if (cnDateTimeMatch) {
     const normalized = normalizeDateParts(
       Number(cnDateTimeMatch[1]),
@@ -346,7 +414,7 @@ const normalizeTime = (value?: string): string | null => {
     return formatLocalTime(isoDate);
   }
 
-  const dateTimeSepMatch = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})[T\s]+(\d{1,2}:\d{2}(?::\d{2})?)$/.exec(trimmed);
+  const dateTimeSepMatch = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})[T\s]+(\d{1,2}:\d{2}(?::\d{2})?)(?:\.\d{1,6})?$/.exec(trimmed);
   if (dateTimeSepMatch) {
     if (!normalizeDateParts(Number(dateTimeSepMatch[1]), Number(dateTimeSepMatch[2]), Number(dateTimeSepMatch[3]))) {
       return null;
@@ -355,7 +423,7 @@ const normalizeTime = (value?: string): string | null => {
     return parsed ? `${pad2(parsed.hour)}:${pad2(parsed.minute)}` : null;
   }
 
-  const dateTimeCnMatch = /^(\d{4})年(\d{1,2})月(\d{1,2})日\s*(\d{1,2}:\d{2}(?::\d{2})?)$/.exec(trimmed);
+  const dateTimeCnMatch = /^(\d{4})年(\d{1,2})月(\d{1,2})日\s*(\d{1,2}:\d{2}(?::\d{2})?)(?:\.\d{1,6})?$/.exec(trimmed);
   if (dateTimeCnMatch) {
     if (!normalizeDateParts(Number(dateTimeCnMatch[1]), Number(dateTimeCnMatch[2]), Number(dateTimeCnMatch[3]))) {
       return null;
@@ -394,8 +462,33 @@ const sanitizeNonNegativeInt = (number: number | undefined): number | undefined 
   return Math.round(number);
 };
 
-const parseOptionalNonNegativeInt = (value?: string): number | undefined =>
-  sanitizeNonNegativeInt(parseOptionalNumber(value));
+const sanitizeNightAwakenings = (number: number | undefined): number | undefined => {
+  const sanitized = sanitizeNonNegativeInt(number);
+  if (sanitized === undefined) {
+    return undefined;
+  }
+  return Math.min(MAX_SLEEP_NIGHT_AWAKENINGS, sanitized);
+};
+
+const parseOptionalNightAwakenings = (value?: string): number | undefined =>
+  sanitizeNightAwakenings(parseOptionalNumber(value));
+
+const isDaytimeNapDraft = (draft: SleepImportRowDraft, durationMinutes: number): boolean => {
+  if (!Number.isFinite(durationMinutes) || durationMinutes <= 0 || durationMinutes >= 240) {
+    return false;
+  }
+  const bedParsed = parseHourMinute(draft.bedTime, { allow24: false });
+  const wakeParsed = parseHourMinute(draft.wakeTime, { allow24: false });
+  if (!bedParsed || !wakeParsed) {
+    return false;
+  }
+  return (
+    bedParsed.totalMinutes >= 9 * 60
+    && bedParsed.totalMinutes <= 20 * 60
+    && wakeParsed.totalMinutes > bedParsed.totalMinutes
+    && wakeParsed.totalMinutes <= 21 * 60
+  );
+};
 
 const MIN_SLEEP_IMPORT_DATE = '2000-01-01';
 
@@ -470,52 +563,88 @@ const vendorMappings: Record<
   },
 };
 
-const parseDraftRows = (
+const parseDraftRowsWithStats = (
   rows: Record<string, string>[],
   mapping: SleepImportColumnMapping,
   source: SleepRecordSource,
-): SleepImportRowDraft[] => rows.flatMap((row) => {
-  const date = normalizeDate(row[mapping.date]);
-  const bedTime = normalizeTime(row[mapping.bedTime]);
-  const wakeTime = normalizeTime(row[mapping.wakeTime]);
-  if (!date || !bedTime || !wakeTime) {
-    return [];
+): SleepCsvParseResult => {
+  const drafts: SleepImportRowDraft[] = [];
+  const skippedRowNumbers: number[] = [];
+  let invalidRowCount = 0;
+  let futureRowCount = 0;
+  let zeroDurationCount = 0;
+  const maxDate = formatLogicalDate(undefined, 0);
+
+  rows.forEach((row, index) => {
+    const rowNumber = index + 2;
+    const date = normalizeDate(row[mapping.date]);
+    const bedTime = normalizeTime(row[mapping.bedTime]);
+    const wakeTime = normalizeTime(row[mapping.wakeTime]);
+    if (!date || !bedTime || !wakeTime || date < MIN_SLEEP_IMPORT_DATE) {
+      invalidRowCount += 1;
+      skippedRowNumbers.push(rowNumber);
+      return;
+    }
+    if (date > maxDate) {
+      futureRowCount += 1;
+      skippedRowNumbers.push(rowNumber);
+      return;
+    }
+    const durationMinutes = resolveDurationMinutes(bedTime, wakeTime);
+    if (!Number.isFinite(durationMinutes) || bedTime === wakeTime || durationMinutes <= 0) {
+      zeroDurationCount += 1;
+      skippedRowNumbers.push(rowNumber);
+      return;
+    }
+
+    const quality = parseOptionalScaleValue(mapping.quality ? row[mapping.quality] : undefined) as SleepQuality | undefined;
+    const rawLatency = sanitizeNonNegativeInt(parseOptionalNumber(
+      mapping.sleepLatencyMinutes ? row[mapping.sleepLatencyMinutes] : undefined,
+    ));
+
+    drafts.push({
+      date,
+      bedTime,
+      wakeTime,
+      quality,
+      memo: mapping.memo ? row[mapping.memo]?.trim() || undefined : undefined,
+      sleepLatencyMinutes: sanitizeSleepLatency(rawLatency, durationMinutes),
+      nightAwakenings: parseOptionalNightAwakenings(
+        mapping.nightAwakenings ? row[mapping.nightAwakenings] : undefined,
+      ),
+      wakeEnergy: parseOptionalScaleValue(mapping.wakeEnergy ? row[mapping.wakeEnergy] : undefined),
+      source,
+    });
+  });
+
+  const skippedCount = skippedRowNumbers.length;
+  const warnings: string[] = [];
+  if (skippedCount > 0) {
+    const reasons: string[] = [];
+    if (invalidRowCount > 0) reasons.push(`日期或时间无效 ${invalidRowCount} 行`);
+    if (futureRowCount > 0) reasons.push(`未来日期 ${futureRowCount} 行`);
+    if (zeroDurationCount > 0) reasons.push(`起止同刻/零时长 ${zeroDurationCount} 行`);
+    const sampleLines = skippedRowNumbers.slice(0, 5).join('、');
+    const moreLines = skippedRowNumbers.length > 5 ? ` 等 ${skippedRowNumbers.length} 行` : ' 行';
+    warnings.push(`已过滤 ${skippedCount} 行无法导入的数据（${reasons.join('，')}；第 ${sampleLines}${moreLines}）`);
   }
-  const durationMinutes = resolveDurationMinutes(bedTime, wakeTime);
-  if (
-    !Number.isFinite(durationMinutes)
-    || bedTime === wakeTime
-    || durationMinutes <= 0
-    || date < MIN_SLEEP_IMPORT_DATE
-    || date > formatLogicalDate(undefined, 0)
-  ) {
-    return [];
-  }
 
-  const quality = parseOptionalScaleValue(mapping.quality ? row[mapping.quality] : undefined) as SleepQuality | undefined;
-  const rawLatency = parseOptionalNonNegativeInt(
-    mapping.sleepLatencyMinutes ? row[mapping.sleepLatencyMinutes] : undefined,
-  );
+  return {
+    drafts,
+    totalRowCount: rows.length,
+    skippedCount,
+    invalidRowCount,
+    futureRowCount,
+    zeroDurationCount,
+    skippedRowNumbers,
+    warnings,
+  };
+};
 
-  return [{
-    date,
-    bedTime,
-    wakeTime,
-    quality,
-    memo: mapping.memo ? row[mapping.memo]?.trim() || undefined : undefined,
-    sleepLatencyMinutes: sanitizeSleepLatency(rawLatency, durationMinutes),
-    nightAwakenings: parseOptionalNonNegativeInt(
-      mapping.nightAwakenings ? row[mapping.nightAwakenings] : undefined,
-    ),
-    wakeEnergy: parseOptionalScaleValue(mapping.wakeEnergy ? row[mapping.wakeEnergy] : undefined),
-    source,
-  }];
-});
-
-export const parseVendorSleepCsv = (
+export const parseVendorSleepCsvWithStats = (
   vendor: Exclude<SleepImportVendor, 'mapped'>,
   table: ParsedCsvTable,
-): SleepImportRowDraft[] | null => {
+): SleepCsvParseResult | null => {
   const mappingConfig = vendorMappings[vendor];
   const mapping: SleepImportColumnMapping = {
     date: findColumn(table.headers, mappingConfig.date) ?? '',
@@ -533,14 +662,27 @@ export const parseVendorSleepCsv = (
   }
 
   const source = vendor === 'huawei' ? 'import-huawei' : 'import-xiaomi';
-  const drafts = parseDraftRows(table.rows, mapping, source);
-  return drafts.length > 0 ? drafts : null;
+  const result = parseDraftRowsWithStats(table.rows, mapping, source);
+  return result.drafts.length > 0 ? result : null;
 };
+
+export const parseVendorSleepCsv = (
+  vendor: Exclude<SleepImportVendor, 'mapped'>,
+  table: ParsedCsvTable,
+): SleepImportRowDraft[] | null => {
+  const result = parseVendorSleepCsvWithStats(vendor, table);
+  return result ? result.drafts : null;
+};
+
+export const parseMappedSleepCsvWithStats = (
+  table: ParsedCsvTable,
+  mapping: SleepImportColumnMapping,
+): SleepCsvParseResult => parseDraftRowsWithStats(table.rows, mapping, 'import-mapped');
 
 export const parseMappedSleepCsv = (
   table: ParsedCsvTable,
   mapping: SleepImportColumnMapping,
-): SleepImportRowDraft[] => parseDraftRows(table.rows, mapping, 'import-mapped');
+): SleepImportRowDraft[] => parseMappedSleepCsvWithStats(table, mapping).drafts;
 
 export const mergeSleepImportBatch = (
   existingRecords: SleepRecord[],
@@ -556,7 +698,13 @@ export const mergeSleepImportBatch = (
   const parsedNowMs = Date.parse(nowIso);
   const maxImportDate = formatLogicalDate(Number.isFinite(parsedNowMs) ? parsedNowMs : undefined, 0);
 
-  const dedupedDraftsByDate = new Map<string, SleepImportRowDraft>();
+  interface GroupedImportDay {
+    primary: SleepImportRowDraft;
+    duration: number;
+    naps: SleepNapSession[];
+  }
+
+  const groupedByDate = new Map<string, GroupedImportDay>();
   drafts.forEach((rawDraft) => {
     if (
       !rawDraft
@@ -579,41 +727,84 @@ export const mergeSleepImportBatch = (
 
     const draft: SleepImportRowDraft = {
       ...rawDraft,
+      memo: rawDraft.memo?.trim() || undefined,
       quality: sanitizeScaleValue(rawDraft.quality) as SleepQuality | undefined,
       sleepLatencyMinutes: sanitizeSleepLatency(rawDraft.sleepLatencyMinutes, draftDuration),
-      nightAwakenings: sanitizeNonNegativeInt(rawDraft.nightAwakenings),
+      nightAwakenings: sanitizeNightAwakenings(rawDraft.nightAwakenings),
       wakeEnergy: sanitizeScaleValue(rawDraft.wakeEnergy),
     };
 
-    const previous = dedupedDraftsByDate.get(draft.date);
-    if (!previous) {
-      dedupedDraftsByDate.set(draft.date, draft);
+    const existingGroup = groupedByDate.get(draft.date);
+    if (!existingGroup) {
+      groupedByDate.set(draft.date, {
+        primary: draft,
+        duration: draftDuration,
+        naps: [],
+      });
+      return;
+    }
+
+    if (draftDuration >= existingGroup.duration) {
+      if (isDaytimeNapDraft(existingGroup.primary, existingGroup.duration)) {
+        existingGroup.naps.push({
+          id: uuidv4(),
+          startTime: existingGroup.primary.bedTime,
+          endTime: existingGroup.primary.wakeTime,
+          duration: existingGroup.duration,
+          note: existingGroup.primary.memo,
+          source: existingGroup.primary.source,
+        });
+        existingGroup.primary = draft;
+        existingGroup.duration = draftDuration;
+      } else {
+        skipped += 1;
+        existingGroup.primary = {
+          ...existingGroup.primary,
+          ...draft,
+          quality: draft.quality ?? existingGroup.primary.quality,
+          memo: draft.memo ?? existingGroup.primary.memo,
+          sleepLatencyMinutes: sanitizeSleepLatency(
+            draft.sleepLatencyMinutes ?? existingGroup.primary.sleepLatencyMinutes,
+            draftDuration,
+          ),
+          nightAwakenings: draft.nightAwakenings ?? existingGroup.primary.nightAwakenings,
+          wakeEnergy: draft.wakeEnergy ?? existingGroup.primary.wakeEnergy,
+          source: draft.source ?? existingGroup.primary.source,
+        };
+        existingGroup.duration = draftDuration;
+      }
+      return;
+    }
+
+    if (isDaytimeNapDraft(draft, draftDuration)) {
+      existingGroup.naps.push({
+        id: uuidv4(),
+        startTime: draft.bedTime,
+        endTime: draft.wakeTime,
+        duration: draftDuration,
+        note: draft.memo,
+        source: draft.source,
+      });
       return;
     }
 
     skipped += 1;
-    const prevDuration = resolveDurationMinutes(previous.bedTime, previous.wakeTime);
-    // 保留时长最长段为主睡眠（相同时取后行），并用另一行的可选元数据补齐缺项。
-    const [primary, secondary] = draftDuration >= prevDuration
-      ? [draft, previous]
-      : [previous, draft];
-    const primaryDuration = Math.max(draftDuration, prevDuration);
-    dedupedDraftsByDate.set(draft.date, {
-      ...secondary,
-      ...primary,
-      quality: primary.quality ?? secondary.quality,
-      memo: primary.memo ?? secondary.memo,
+    existingGroup.primary = {
+      ...draft,
+      ...existingGroup.primary,
+      quality: existingGroup.primary.quality ?? draft.quality,
+      memo: existingGroup.primary.memo ?? draft.memo,
       sleepLatencyMinutes: sanitizeSleepLatency(
-        primary.sleepLatencyMinutes ?? secondary.sleepLatencyMinutes,
-        primaryDuration,
+        existingGroup.primary.sleepLatencyMinutes ?? draft.sleepLatencyMinutes,
+        existingGroup.duration,
       ),
-      nightAwakenings: primary.nightAwakenings ?? secondary.nightAwakenings,
-      wakeEnergy: primary.wakeEnergy ?? secondary.wakeEnergy,
-      source: primary.source ?? secondary.source,
-    });
+      nightAwakenings: existingGroup.primary.nightAwakenings ?? draft.nightAwakenings,
+      wakeEnergy: existingGroup.primary.wakeEnergy ?? draft.wakeEnergy,
+      source: existingGroup.primary.source ?? draft.source,
+    };
   });
 
-  dedupedDraftsByDate.forEach((draft) => {
+  groupedByDate.forEach(({ primary: draft, duration, naps: draftNaps }) => {
     const existing = existingRecords.find((record) => (
       !record.deletedAt && record.date === draft.date
     ));
@@ -624,14 +815,14 @@ export const mergeSleepImportBatch = (
         date: draft.date,
         bedTime: draft.bedTime,
         wakeTime: draft.wakeTime,
-        duration: resolveDurationMinutes(draft.bedTime, draft.wakeTime),
+        duration,
         quality: draft.quality ?? 3,
         tags: [],
         memo: draft.memo,
         sleepLatencyMinutes: draft.sleepLatencyMinutes,
         nightAwakenings: draft.nightAwakenings,
         wakeEnergy: draft.wakeEnergy,
-        naps: [],
+        naps: draftNaps,
         source: draft.source ?? 'import-mapped',
         sourceUpdatedAt: nowIso,
         createdAt: nowIso,
@@ -647,15 +838,44 @@ export const mergeSleepImportBatch = (
       const existingDuration = Number.isFinite(existing.duration) && existing.duration > 0
         ? existing.duration
         : resolveDurationMinutes(existing.bedTime, existing.wakeTime);
+      const existingLatency = existing.sleepLatencyMinutes;
+      const nextLatency = sanitizeSleepLatency(
+        existingLatency ?? draft.sleepLatencyMinutes,
+        existingDuration,
+      );
+      const existingAwakenings = existing.nightAwakenings;
+      const nextAwakenings = existingAwakenings !== undefined
+        ? sanitizeNightAwakenings(existingAwakenings)
+        : draft.nightAwakenings;
+      const existingWakeEnergy = existing.wakeEnergy;
+      const nextWakeEnergy = existingWakeEnergy ?? draft.wakeEnergy;
+      const existingMemo = existing.memo;
+      const nextMemo = (existingMemo && existingMemo.trim().length > 0)
+        ? existingMemo
+        : (draft.memo ?? existingMemo);
+      const existingNaps = existing.naps ?? [];
+      const nextNaps = existingNaps.length > 0
+        ? existingNaps
+        : (draftNaps.length > 0 ? draftNaps : existing.naps);
+
+      const hasFieldChange = nextLatency !== existingLatency
+        || nextAwakenings !== existingAwakenings
+        || nextWakeEnergy !== existingWakeEnergy
+        || nextMemo !== existingMemo
+        || (nextNaps?.length ?? 0) !== existingNaps.length;
+
+      if (!hasFieldChange) {
+        skipped += 1;
+        return;
+      }
+
       const merged: SleepRecord = {
         ...existing,
-        sleepLatencyMinutes: sanitizeSleepLatency(
-          existing.sleepLatencyMinutes ?? draft.sleepLatencyMinutes,
-          existingDuration,
-        ),
-        nightAwakenings: existing.nightAwakenings ?? draft.nightAwakenings,
-        wakeEnergy: existing.wakeEnergy ?? draft.wakeEnergy,
-        memo: existing.memo ?? draft.memo,
+        sleepLatencyMinutes: nextLatency,
+        nightAwakenings: nextAwakenings,
+        wakeEnergy: nextWakeEnergy,
+        memo: nextMemo,
+        naps: nextNaps,
         source: 'manual',
         sourceUpdatedAt: existing.sourceUpdatedAt ?? existing.updatedAt,
         updatedAt: nowIso,
@@ -670,20 +890,23 @@ export const mergeSleepImportBatch = (
       return;
     }
 
-    const nextDuration = resolveDurationMinutes(draft.bedTime, draft.wakeTime);
+    const nextNaps = (existing.naps && existing.naps.length > 0 && draftNaps.length === 0)
+      ? existing.naps
+      : (draftNaps.length > 0 ? draftNaps : (existing.naps ?? []));
     const next: SleepRecord = {
       ...existing,
       bedTime: draft.bedTime,
       wakeTime: draft.wakeTime,
-      duration: nextDuration,
+      duration,
       quality: draft.quality ?? existing.quality,
       memo: draft.memo ?? existing.memo,
       sleepLatencyMinutes: sanitizeSleepLatency(
         draft.sleepLatencyMinutes ?? existing.sleepLatencyMinutes,
-        nextDuration,
+        duration,
       ),
-      nightAwakenings: draft.nightAwakenings ?? existing.nightAwakenings,
+      nightAwakenings: draft.nightAwakenings ?? sanitizeNightAwakenings(existing.nightAwakenings),
       wakeEnergy: draft.wakeEnergy ?? existing.wakeEnergy,
+      naps: nextNaps,
       source: draft.source ?? existing.source ?? 'import-mapped',
       sourceUpdatedAt: nowIso,
       updatedAt: nowIso,

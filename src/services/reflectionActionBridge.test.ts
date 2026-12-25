@@ -7,6 +7,8 @@ const saveTaskMock = vi.hoisted(() => vi.fn());
 const softDeleteTaskMock = vi.hoisted(() => vi.fn());
 const updateReflectionLetterActionMock = vi.hoisted(() => vi.fn());
 const listActiveReflectionLettersMock = vi.hoisted(() => vi.fn());
+const readRawDbSnapshotMock = vi.hoisted(() => vi.fn(async (): Promise<unknown> => null));
+const readSettingsSnapshotMock = vi.hoisted(() => vi.fn(async (): Promise<unknown> => null));
 
 vi.mock('../commands/reflectionLetters', () => ({
   updateReflectionLetterAction: updateReflectionLetterActionMock,
@@ -16,6 +18,14 @@ vi.mock('../commands/reflectionLetters', () => ({
 vi.mock('../commands/tasks', () => ({
   saveTask: saveTaskMock,
   softDeleteTask: softDeleteTaskMock,
+}));
+
+vi.mock('./dbSnapshot', () => ({
+  readRawDbSnapshot: readRawDbSnapshotMock,
+}));
+
+vi.mock('./settingsSnapshot', () => ({
+  readSettingsSnapshot: readSettingsSnapshotMock,
 }));
 
 import {
@@ -566,5 +576,72 @@ describe('commands/reflectionLetters expected precondition guard (AIFE-7)', () =
     );
     expect(stored[0]?.suggestedAction.status).toBe('confirmed');
     expect(stored[0]?.suggestedAction.rewrittenTitle).toBeUndefined();
+  });
+
+  it('T14-11: respects configured dayStartHour in getReflectionActionPlanDate and buildReflectionLetterProposal', () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date(2026, 2, 16, 1, 30, 0));
+      const fallbackLetter = createLetter({ weekEnd: '' });
+
+      // 凌晨 1:30 在 dayStartHour=5 下逻辑今天为 2026-03-15，+1 天即 2026-03-16；dayStartHour=0 下为 2026-03-17
+      expect(getReflectionActionPlanDate(fallbackLetter, 5)).toBe('2026-03-16');
+      expect(getReflectionActionPlanDate(fallbackLetter, 0)).toBe('2026-03-17');
+
+      const proposal = buildReflectionLetterProposal(fallbackLetter, '早睡测试', {
+        sessionId: 'sess-1',
+        messageId: 'msg-1',
+        nowIso: '2026-03-16T01:30:00.000Z',
+        dayStartHour: 5,
+      });
+      expect(proposal.summary).toContain('计划日期 2026-03-16');
+      expect(proposal.arguments).toMatchObject({ planDate: '2026-03-16' });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('T14-11: detects manual task edits on undoReflectionLetterAction unless force is passed', async () => {
+    vi.stubGlobal('window', {});
+    try {
+      const letter = createLetter({
+        suggestedAction: {
+          title: '每天 23:00 前放下手机',
+          status: 'confirmed',
+          confirmedTaskId: 'task-edited',
+          appliedAt: '2026-03-15T20:00:00.000Z',
+        },
+      });
+      listActiveReflectionLettersMock.mockResolvedValue([letter]);
+      readRawDbSnapshotMock.mockResolvedValue({
+        tasks: [
+          {
+            id: 'task-edited',
+            title: '用户已手动修改过标题',
+            updatedAt: '2026-03-15T21:00:00.000Z',
+            deletedAt: null,
+          },
+        ],
+      });
+
+      const blocked = await undoReflectionLetterAction(letter, '2026-03-15T22:00:00.000Z');
+      expect(blocked).toMatchObject({ ok: false, conflict: true });
+      expect(softDeleteTaskMock).not.toHaveBeenCalled();
+
+      softDeleteTaskMock.mockResolvedValueOnce(undefined);
+      updateReflectionLetterActionMock.mockResolvedValueOnce({
+        changed: true,
+        letter: { ...letter, suggestedAction: { ...letter.suggestedAction, status: 'suggested' } },
+      });
+      const forced = await undoReflectionLetterAction(
+        letter,
+        '2026-03-15T22:00:00.000Z',
+        { force: true },
+      );
+      expect(forced.ok).toBe(true);
+      expect(softDeleteTaskMock).toHaveBeenCalledWith('task-edited', expect.any(String));
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

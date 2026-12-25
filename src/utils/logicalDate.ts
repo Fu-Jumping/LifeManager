@@ -14,6 +14,14 @@ export interface ParsedHourMinute {
   totalMinutes: number;
 }
 
+export interface ParsedCalendarDateParts {
+  year: number;
+  month: number;
+  day: number;
+}
+
+const MS_PER_DAY = 86_400_000;
+
 export function normalizeDayStartHour(hour?: number): number {
   if (typeof hour !== 'number' || !Number.isFinite(hour)) {
     return MIN_DAY_START_HOUR;
@@ -23,28 +31,49 @@ export function normalizeDayStartHour(hour?: number): number {
   return clamped === 0 ? 0 : clamped;
 }
 
-export function isValidCalendarDate(ymd: string): boolean {
+export function parsePureCalendarDateParts(ymd: string): ParsedCalendarDateParts | null {
   if (typeof ymd !== 'string') {
-    return false;
+    return null;
   }
 
   const match = CALENDAR_DATE_PATTERN.exec(ymd);
   if (!match) {
-    return false;
+    return null;
   }
 
   const year = Number(match[1]);
   const month = Number(match[2]);
   const day = Number(match[3]);
   if (month < 1 || month > 12 || day < 1 || day > 31) {
-    return false;
+    return null;
   }
 
   const utcDate = new Date(Date.UTC(year, month - 1, day));
+  if (
+    utcDate.getUTCFullYear() !== year
+    || utcDate.getUTCMonth() !== month - 1
+    || utcDate.getUTCDate() !== day
+  ) {
+    return null;
+  }
+
+  return { year, month, day };
+}
+
+export function isValidCalendarDate(ymd: string): boolean {
+  return parsePureCalendarDateParts(ymd) !== null;
+}
+
+export function diffCalendarDaysUtc(fromYmd: string, toYmd: string): number | null {
+  const from = parsePureCalendarDateParts(fromYmd);
+  const to = parsePureCalendarDateParts(toYmd);
+  if (!from || !to) {
+    return null;
+  }
+
   return (
-    utcDate.getUTCFullYear() === year
-    && utcDate.getUTCMonth() === month - 1
-    && utcDate.getUTCDate() === day
+    (Date.UTC(to.year, to.month - 1, to.day) - Date.UTC(from.year, from.month - 1, from.day))
+    / MS_PER_DAY
   );
 }
 

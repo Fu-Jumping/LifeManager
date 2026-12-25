@@ -575,11 +575,14 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
               const active = date.isSame(selectedDate, 'day');
               const isToday = date.isSame(logicalToday, 'day');
               const isFutureDay = date.isAfter(logicalToday, 'day');
-              const dayRecords = activeHabits
+              const dueHabitsOnDate = activeHabits.filter((habit) => isHabitDue(habit, date));
+              const dueRecords = dueHabitsOnDate
                 .map((habit) => getRecord(habit.id, date))
                 .filter((record): record is HabitRecord => Boolean(record && !record.deletedAt));
-              const hasRecord = dayRecords.some((record) => record.completed);
-              const partial = !hasRecord && dayRecords.some((record) => !record.completed && record.value > 0);
+              const completedDueCount = dueRecords.filter((record) => record.completed).length;
+              const hasPartialDueProgress = dueRecords.some((record) => record.completed || record.value > 0);
+              const hasRecord = dueHabitsOnDate.length > 0 && completedDueCount === dueHabitsOnDate.length;
+              const partial = !hasRecord && hasPartialDueProgress;
               return (
                 <button
                   type="button"

@@ -307,6 +307,15 @@ describe('CalendarLeftRail', () => {
       const card = container.querySelector('.cal-backlog-card')!;
       fireEvent.dragStart(card, { dataTransfer: { effectAllowed: '', setData: vi.fn() } });
       expect(document.body).toHaveClass('is-cal-dragging');
+      expect(card).toHaveClass('is-dragging');
+
+      // 全局 window drop 兜底清理拖拽样式（模拟卡片投放后立即卸载未触发 dragend）
+      fireEvent(window, new Event('drop'));
+      expect(document.body).not.toHaveClass('is-cal-dragging');
+      expect(card).not.toHaveClass('is-dragging');
+
+      fireEvent.dragStart(card, { dataTransfer: { effectAllowed: '', setData: vi.fn() } });
+      expect(document.body).toHaveClass('is-cal-dragging');
       unmount();
       expect(document.body).not.toHaveClass('is-cal-dragging');
     } finally {

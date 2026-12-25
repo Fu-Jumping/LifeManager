@@ -136,6 +136,9 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
     isLoading,
     saveState,
     metaByDate = {},
+    mirrorConflicts = [],
+    lastMirrorConflict = null,
+    dismissMirrorConflict = () => undefined,
     updateJournalMeta = async () => false,
     openFile,
     updateDraft,
@@ -144,6 +147,7 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
     createTodayJournal,
     loadTree,
     openRoot,
+    openPath = async () => ({ success: true }),
     reveal,
   } = useJournalLibrary();
 
@@ -628,9 +632,30 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
       const result = await openRoot();
       if (!result.success) {
         messageApi.error(toAppUserFriendlyError(result.error, '打开失败'));
+      } else {
+        messageApi.info({
+          content: '本地日记文件夹仅为只读镜像，外部改动不会导入主库',
+          key: 'journal-mirror-readonly-notice',
+          duration: 4,
+        });
       }
     } catch (error) {
       messageApi.error(toAppUserFriendlyError(error, '打开失败'));
+    }
+  };
+
+  const handleOpenConflictPath = async (targetPath?: string) => {
+    if (!targetPath) {
+      await handleOpenRoot();
+      return;
+    }
+    try {
+      const result = await openPath(targetPath);
+      if (!result.success) {
+        await handleOpenRoot();
+      }
+    } catch {
+      await handleOpenRoot();
     }
   };
 
@@ -707,6 +732,12 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
         const result = await reveal(activeFile);
         if (!result.success) {
           messageApi.error(toAppUserFriendlyError(result.error, '打开失败'));
+        } else {
+          messageApi.info({
+            content: '本地日记文件夹仅为只读镜像，外部改动不会导入主库',
+            key: 'journal-mirror-readonly-notice',
+            duration: 4,
+          });
         }
       } catch (error) {
         messageApi.error(toAppUserFriendlyError(error, '打开失败'));
@@ -728,6 +759,60 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
 
   const showOutlineRail = Boolean(activeFile && isOutlineOpen);
   const showNarrowBackdrop = isNarrowStage && (!isSidebarCollapsed || showOutlineRail);
+  const showConflictBanner = Boolean(lastMirrorConflict || mirrorConflicts.length > 0);
+  const readonlyMirrorTooltip = rootPath
+    ? `${rootPath}（本地日记文件夹仅为只读镜像，数据以应用内记录为准）`
+    : '本地日记文件夹仅为只读镜像，数据以应用内记录为准';
+  const conflictBannerNode = showConflictBanner ? (
+    <div
+      role="alert"
+      data-testid="journal-mirror-conflict-banner"
+      style={{
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: 12,
+        padding: '8px 16px',
+        borderBottom: '1px solid var(--lm-paper-line-strong)',
+        background: 'var(--lm-paper-surface-subtle)',
+        color: 'var(--lm-paper-text)',
+        fontSize: 13,
+        flexShrink: 0,
+      }}
+    >
+      <span>
+        {lastMirrorConflict?.kind === 'external-modified'
+          ? `检测到外部修改了本地日记镜像文件，已备份为 ${lastMirrorConflict.backupPath ? getBasename(lastMirrorConflict.backupPath) : '冲突副本'}，当前仍以应用内记录为准。`
+          : `检测到日记镜像文件夹中有 ${mirrorConflicts.length} 个未受管 .md 文件，已保持原样未删除（应用仅以内置记录为准）。`}
+      </span>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+        <DSButton
+          htmlType="button"
+          mode="secondary"
+          size="sm"
+          onClick={() => {
+            void handleOpenConflictPath(
+              lastMirrorConflict?.backupPath
+                ? getDirname(lastMirrorConflict.backupPath) || lastMirrorConflict.backupPath
+                : mirrorConflicts[0]?.filePath
+                  ? getDirname(mirrorConflicts[0].filePath)
+                  : undefined,
+            );
+          }}
+        >
+          {lastMirrorConflict?.backupPath ? '查看冲突备份' : '打开文件夹'}
+        </DSButton>
+        <DSButton
+          htmlType="button"
+          mode="secondary"
+          size="sm"
+          onClick={dismissMirrorConflict}
+        >
+          知道了
+        </DSButton>
+      </div>
+    </div>
+  ) : null;
   const moreMenuItems: MenuProps['items'] = [
     {
       type: 'group',
@@ -755,7 +840,7 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
     { type: 'divider' },
     {
       type: 'group',
-      label: '文件与工作区',
+      label: '文件与工作区（只读镜像）',
       children: [
         { key: 'open-in-explorer', label: '在资源管理器中打开', disabled: !activeFile },
         { key: 'refresh', label: '刷新' },
@@ -962,7 +1047,10 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
           />
         </aside>
 
-        <div className={`wb-center-stage notes-center-stage${activeFile ? '' : ' is-empty'}`} id="notes-center-stage">
+        <div
+          className={`wb-center-stage notes-center-stage${activeFile ? '' : ' is-empty'}${activeFile && showConflictBanner ? ' has-missing-target-banner' : ''}`}
+          id="notes-center-stage"
+        >
           {activeFile ? (
             <>
               <header className="notes-stage-head">
@@ -980,7 +1068,7 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
                   >
                     <FigmaIcon name={getSidebarToggleIconName(!isSidebarCollapsed)} size={16} className="i" />
                   </button>
-                  <span className="notes-head-path" title={rootPath || ''}>
+                  <span className="notes-head-path" title={readonlyMirrorTooltip}>
                     {formatJournalHeaderPath(activeRelativePath)}
                   </span>
                   <span className="notes-head-sep" aria-hidden="true">/</span>
@@ -1088,6 +1176,8 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
                 </div>
               </header>
 
+              {conflictBannerNode}
+
               <Suspense fallback={journalEditorLoadingFallback}>
                 <MdxEditorWrapper
                   key={activeFile}
@@ -1132,10 +1222,11 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
                   >
                     <FigmaIcon name={getSidebarToggleIconName(!isSidebarCollapsed)} size={16} className="i" />
                   </button>
-                  <span className="notes-head-path">日记库</span>
+                  <span className="notes-head-path" title={readonlyMirrorTooltip}>日记库</span>
                 </div>
               </header>
               <div className="notes-empty-stage">
+                {conflictBannerNode}
                 <span className="notes-empty-stage__icon" aria-hidden="true">
                   <FigmaIcon name="book" size={22} className="i" />
                 </span>

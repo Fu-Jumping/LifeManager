@@ -4,8 +4,11 @@ import { atomicWriteFileSafe } from './external/atomicFile';
 
 export type SaveImageResult = {
   canceled: boolean;
+  success?: boolean;
   filePath?: string;
   error?: string;
+  errorCode?: string;
+  errorMessage?: string;
   normalizedDir?: string;
 };
 
@@ -166,7 +169,31 @@ export const saveImageToDefaultPath = ({
     return { canceled: true, error: '导出路径不可写，请重新设置后重试', normalizedDir: dir };
   }
 
-  const filePath = await resolveAvailableImagePath(dir, fileName);
-  await writeBase64ImageFile(filePath, data);
-  return { canceled: false, filePath, normalizedDir: dir };
+  try {
+    const filePath = await resolveAvailableImagePath(dir, fileName);
+    await writeBase64ImageFile(filePath, data);
+    return { canceled: false, filePath, normalizedDir: dir };
+  } catch (error) {
+    const err = error as NodeJS.ErrnoException;
+    const errorCode = typeof err?.code === 'string' && err.code ? err.code : 'SAVE_IMAGE_FAILED';
+    let errorMessage = '导出图片写入失败，请重新设置导出路径后重试';
+    if (errorCode === 'EACCES' || errorCode === 'EPERM' || errorCode === 'EROFS') {
+      errorMessage = '导出路径没有写入权限，请重新设置后重试';
+    } else if (errorCode === 'ENOSPC') {
+      errorMessage = '目标磁盘空间不足，请更换导出路径后重试';
+    } else if (errorCode === 'ENOENT') {
+      errorMessage = '导出路径不存在，请重新设置后重试';
+    } else if (error instanceof Error && error.message.trim()) {
+      errorMessage = error.message;
+    }
+
+    return {
+      canceled: true,
+      success: false,
+      error: errorMessage,
+      errorCode,
+      errorMessage,
+      normalizedDir: dir,
+    };
+  }
 });

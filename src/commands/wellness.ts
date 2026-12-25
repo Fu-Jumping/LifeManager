@@ -1,16 +1,48 @@
+import { v4 as uuidv4 } from 'uuid';
 import {
   addWaterIntakeToRecords,
+  buildSetDailyWaterAmountRecords,
+  clampWaterGoal,
+  DEFAULT_WATER_GOAL_ML,
+  MAX_WATER_GOAL_ML,
+  MIN_WATER_GOAL_ML,
+  normalizeWaterAmount,
   restoreWaterIntakeToRecords,
   softDeleteWaterIntakeFromRecords,
   setWaterGoalOnRecords,
 } from './waterModel';
-import type { DailyWater, DietRecord, SleepRecord, WaterIntake } from '../types';
+import type {
+  DailyWater,
+  DietFavorite,
+  DietRecord,
+  SleepImportBatchResult,
+  SleepImportConflict,
+  SleepImportRowDraft,
+  SleepNapSession,
+  SleepQuality,
+  SleepRecord,
+  WaterIntake,
+} from '../types';
 import {
   wellnessRepository,
   type WellnessRepository,
 } from '../repositories/wellnessRepository';
-import type { DietFavorite } from '../types';
 import { enqueueCollectionOp } from '../utils/commandQueue';
+import {
+  formatLogicalDate,
+  isValidCalendarDate,
+  parseHourMinute,
+} from '../utils/logicalDate';
+
+export { DEFAULT_WATER_GOAL_ML, MAX_WATER_GOAL_ML, MIN_WATER_GOAL_ML };
+export const MAX_SLEEP_NIGHT_AWAKENINGS = 20;
+
+export const roundWaterMl = (value: number): number => normalizeWaterAmount(value, 0);
+
+export const clampWaterGoalMl = (
+  goal: unknown,
+  fallback = DEFAULT_WATER_GOAL_ML,
+): number => clampWaterGoal(goal, fallback);
 
 export interface SaveSleepRecordResult {
   record: SleepRecord;
@@ -52,6 +84,27 @@ export interface SetWaterGoalResult {
   records: DailyWater[];
 }
 
+export interface SetDailyWaterAmountOptions {
+  defaultGoal?: number;
+  nowIso?: string;
+  time?: string;
+  intakeId?: string;
+}
+
+export interface SetDailyWaterAmountResult {
+  changed: boolean;
+  record: DailyWater;
+  records: DailyWater[];
+  deletedIntakes: WaterIntake[];
+  addedIntake?: WaterIntake;
+}
+
+export interface ImportSleepCsvBatchResult {
+  savedRecords: SleepRecord[];
+  records: SleepRecord[];
+  result: SleepImportBatchResult;
+}
+
 export interface SoftDeleteWaterIntakeResult {
   changed: boolean;
   intake?: WaterIntake;
@@ -69,6 +122,10 @@ export interface WellnessCommands {
     records: SleepRecord[],
     nowIso?: string,
   ) => Promise<SaveSleepRecordsBatchResult>;
+  importSleepCsvBatch: (
+    drafts: SleepImportRowDraft[],
+    nowIso?: string,
+  ) => Promise<ImportSleepCsvBatchResult>;
   softDeleteSleepRecord: (
     recordId: string,
     nowIso?: string,
@@ -103,6 +160,11 @@ export interface WellnessCommands {
     input: { date: string; goal: number },
     options?: { defaultGoal?: number; nowIso?: string },
   ) => Promise<SetWaterGoalResult>;
+  setDailyWaterAmount: (
+    date: string,
+    targetAmountMl: number,
+    options?: SetDailyWaterAmountOptions,
+  ) => Promise<SetDailyWaterAmountResult>;
   softDeleteWaterIntake: (
     input: { date: string; intakeId: string },
     options?: { defaultGoal?: number; nowIso?: string },
@@ -143,11 +205,69 @@ export const isDietFavoriteDuplicateNameError = (error: unknown): boolean =>
 export const normalizeFavoriteNameKey = (name: string): string =>
   name.trim().replace(/\s+/g, ' ').toLowerCase();
 
+const clampNightAwakenings = (value: unknown): number | undefined => {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+    return undefined;
+  }
+  return Math.min(MAX_SLEEP_NIGHT_AWAKENINGS, Math.round(value));
+};
+
+const sanitizeScaleInt = (value: unknown): 1 | 2 | 3 | 4 | 5 | undefined => {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > 5) {
+    return undefined;
+  }
+  return value as 1 | 2 | 3 | 4 | 5;
+};
+
+const sanitizeSleepLatencyForDuration = (
+  value: unknown,
+  durationMinutes: number,
+): number | undefined => {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+    return undefined;
+  }
+  if (!Number.isFinite(durationMinutes) || durationMinutes <= 0) {
+    return undefined;
+  }
+  const rounded = Math.round(value);
+  return rounded < durationMinutes ? rounded : Math.max(0, Math.round(durationMinutes) - 1);
+};
+
+const resolveSleepClockDurationMinutes = (bedTime: string, wakeTime: string): number => {
+  const bedParsed = parseHourMinute(bedTime, { allow24: false });
+  const wakeParsed = parseHourMinute(wakeTime, { allow24: false });
+  if (!bedParsed || !wakeParsed) {
+    return Number.NaN;
+  }
+  const diff = wakeParsed.totalMinutes - bedParsed.totalMinutes;
+  return diff < 0 ? diff + 24 * 60 : diff;
+};
+
+const isDaytimeNapDraft = (draft: SleepImportRowDraft, durationMinutes: number): boolean => {
+  if (!Number.isFinite(durationMinutes) || durationMinutes <= 0 || durationMinutes >= 240) {
+    return false;
+  }
+  const bedParsed = parseHourMinute(draft.bedTime, { allow24: false });
+  const wakeParsed = parseHourMinute(draft.wakeTime, { allow24: false });
+  if (!bedParsed || !wakeParsed) {
+    return false;
+  }
+  return (
+    bedParsed.totalMinutes >= 9 * 60
+    && bedParsed.totalMinutes <= 20 * 60
+    && wakeParsed.totalMinutes > bedParsed.totalMinutes
+    && wakeParsed.totalMinutes <= 21 * 60
+  );
+};
+
 const normalizeSleepRecord = (
   record: SleepRecord,
   nowIso: string,
   existing?: SleepRecord,
 ): SleepRecord => {
+  const rawAwakenings = 'nightAwakenings' in record
+    ? record.nightAwakenings
+    : existing?.nightAwakenings;
   const normalized: SleepRecord = {
     ...(existing ?? {}),
     ...record,
@@ -160,9 +280,9 @@ const normalizeSleepRecord = (
     sleepLatencyMinutes: 'sleepLatencyMinutes' in record
       ? (record.sleepLatencyMinutes ?? undefined)
       : existing?.sleepLatencyMinutes,
-    nightAwakenings: 'nightAwakenings' in record
-      ? (record.nightAwakenings ?? undefined)
-      : existing?.nightAwakenings,
+    nightAwakenings: rawAwakenings === undefined
+      ? undefined
+      : clampNightAwakenings(rawAwakenings),
     wakeEnergy: 'wakeEnergy' in record
       ? (record.wakeEnergy ?? undefined)
       : existing?.wakeEnergy,
@@ -301,12 +421,22 @@ export const createWellnessCommands = (
 
     const nextRecords = [...existingRecords];
     const savedRecords: SleepRecord[] = [];
+    let mutated = false;
 
     recordsToSave.forEach((record) => {
-      const existingIndex = resolveExistingSleepIndex(nextRecords, record);
+      const byIdIndex = nextRecords.findIndex((item) => item.id === record.id);
+      if (byIdIndex >= 0 && nextRecords[byIdIndex].deletedAt && !record.deletedAt) {
+        // 严禁通过批量保存复活并发软删除的睡眠记录。
+        return;
+      }
+
+      const existingIndex = byIdIndex >= 0
+        ? byIdIndex
+        : nextRecords.findIndex((item) => item.date === record.date && !item.deletedAt);
       const existingRecord = existingIndex >= 0 ? nextRecords[existingIndex] : undefined;
       const normalizedRecord = normalizeSleepRecord(record, nowIso, existingRecord);
       savedRecords.push(normalizedRecord);
+      mutated = true;
 
       if (existingIndex >= 0) {
         nextRecords[existingIndex] = normalizedRecord;
@@ -315,11 +445,281 @@ export const createWellnessCommands = (
       }
     });
 
-    await wellnessRepo.writeSleepRecords(nextRecords);
+    if (mutated) {
+      await wellnessRepo.writeSleepRecords(nextRecords);
+    }
 
     return {
       savedRecords,
       records: nextRecords,
+    };
+  });
+
+  const importSleepCsvBatch = (
+    drafts: SleepImportRowDraft[],
+    nowIso = new Date().toISOString(),
+  ): Promise<ImportSleepCsvBatchResult> => enqueueCollectionOp('sleepRecords', async () => {
+    const existingRecords = await wellnessRepo.readSleepRecords();
+    const nextRecords = [...existingRecords];
+    const savedRecords: SleepRecord[] = [];
+    const conflicts: SleepImportConflict[] = [];
+    let created = 0;
+    let updated = 0;
+    let skipped = 0;
+
+    if (drafts.length === 0) {
+      return {
+        savedRecords,
+        records: nextRecords,
+        result: { created, updated, skipped: 1, conflicts },
+      };
+    }
+
+    const parsedNowMs = Date.parse(nowIso);
+    const maxImportDate = formatLogicalDate(
+      Number.isFinite(parsedNowMs) ? parsedNowMs : undefined,
+      0,
+    );
+
+    interface GroupedCsvDay {
+      primary: SleepImportRowDraft;
+      duration: number;
+      naps: SleepNapSession[];
+    }
+
+    const byDate = new Map<string, GroupedCsvDay>();
+
+    drafts.forEach((rawDraft) => {
+      if (
+        !rawDraft
+        || !isValidCalendarDate(rawDraft.date)
+        || rawDraft.date < '2000-01-01'
+        || rawDraft.date > maxImportDate
+      ) {
+        skipped += 1;
+        return;
+      }
+      const duration = resolveSleepClockDurationMinutes(rawDraft.bedTime, rawDraft.wakeTime);
+      if (
+        !Number.isFinite(duration)
+        || rawDraft.bedTime === rawDraft.wakeTime
+        || duration <= 0
+      ) {
+        skipped += 1;
+        return;
+      }
+
+      const sanitizedDraft: SleepImportRowDraft = {
+        ...rawDraft,
+        memo: rawDraft.memo?.trim() || undefined,
+        quality: sanitizeScaleInt(rawDraft.quality) as SleepQuality | undefined,
+        sleepLatencyMinutes: sanitizeSleepLatencyForDuration(rawDraft.sleepLatencyMinutes, duration),
+        nightAwakenings: clampNightAwakenings(rawDraft.nightAwakenings),
+        wakeEnergy: sanitizeScaleInt(rawDraft.wakeEnergy),
+      };
+
+      const existingGroup = byDate.get(sanitizedDraft.date);
+      if (!existingGroup) {
+        byDate.set(sanitizedDraft.date, {
+          primary: sanitizedDraft,
+          duration,
+          naps: [],
+        });
+        return;
+      }
+
+      if (duration >= existingGroup.duration) {
+        const previousAsNap = isDaytimeNapDraft(existingGroup.primary, existingGroup.duration);
+        if (previousAsNap) {
+          existingGroup.naps.push({
+            id: uuidv4(),
+            startTime: existingGroup.primary.bedTime,
+            endTime: existingGroup.primary.wakeTime,
+            duration: existingGroup.duration,
+            note: existingGroup.primary.memo,
+            source: existingGroup.primary.source,
+          });
+          existingGroup.primary = sanitizedDraft;
+          existingGroup.duration = duration;
+        } else {
+          skipped += 1;
+          existingGroup.primary = {
+            ...existingGroup.primary,
+            ...sanitizedDraft,
+            quality: sanitizedDraft.quality ?? existingGroup.primary.quality,
+            memo: sanitizedDraft.memo ?? existingGroup.primary.memo,
+            sleepLatencyMinutes: sanitizeSleepLatencyForDuration(
+              sanitizedDraft.sleepLatencyMinutes ?? existingGroup.primary.sleepLatencyMinutes,
+              duration,
+            ),
+            nightAwakenings: sanitizedDraft.nightAwakenings ?? existingGroup.primary.nightAwakenings,
+            wakeEnergy: sanitizedDraft.wakeEnergy ?? existingGroup.primary.wakeEnergy,
+            source: sanitizedDraft.source ?? existingGroup.primary.source,
+          };
+          existingGroup.duration = duration;
+        }
+        return;
+      }
+
+      if (isDaytimeNapDraft(sanitizedDraft, duration)) {
+        existingGroup.naps.push({
+          id: uuidv4(),
+          startTime: sanitizedDraft.bedTime,
+          endTime: sanitizedDraft.wakeTime,
+          duration,
+          note: sanitizedDraft.memo,
+          source: sanitizedDraft.source,
+        });
+        return;
+      }
+
+      skipped += 1;
+      existingGroup.primary = {
+        ...sanitizedDraft,
+        ...existingGroup.primary,
+        quality: existingGroup.primary.quality ?? sanitizedDraft.quality,
+        memo: existingGroup.primary.memo ?? sanitizedDraft.memo,
+        sleepLatencyMinutes: sanitizeSleepLatencyForDuration(
+          existingGroup.primary.sleepLatencyMinutes ?? sanitizedDraft.sleepLatencyMinutes,
+          existingGroup.duration,
+        ),
+        nightAwakenings: existingGroup.primary.nightAwakenings ?? sanitizedDraft.nightAwakenings,
+        wakeEnergy: existingGroup.primary.wakeEnergy ?? sanitizedDraft.wakeEnergy,
+        source: existingGroup.primary.source ?? sanitizedDraft.source,
+      };
+    });
+
+    byDate.forEach(({ primary: draft, duration, naps: draftNaps }) => {
+      // 锁内仅基于活跃记录匹配，绝不匹配或复活已软删除（deletedAt）记录。
+      const activeIndex = nextRecords.findIndex(
+        (record) => !record.deletedAt && record.date === draft.date,
+      );
+
+      if (activeIndex < 0) {
+        const createdRecord: SleepRecord = {
+          id: uuidv4(),
+          date: draft.date,
+          bedTime: draft.bedTime,
+          wakeTime: draft.wakeTime,
+          duration,
+          quality: draft.quality ?? 3,
+          tags: [],
+          memo: draft.memo,
+          sleepLatencyMinutes: draft.sleepLatencyMinutes,
+          nightAwakenings: draft.nightAwakenings,
+          wakeEnergy: draft.wakeEnergy,
+          naps: draftNaps,
+          source: draft.source ?? 'import-mapped',
+          sourceUpdatedAt: nowIso,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+          deletedAt: null,
+        };
+        nextRecords.push(createdRecord);
+        savedRecords.push(createdRecord);
+        created += 1;
+        return;
+      }
+
+      const existing = nextRecords[activeIndex];
+      const isManual = (existing.source ?? 'manual') === 'manual';
+      if (isManual) {
+        const existingDuration = Number.isFinite(existing.duration) && existing.duration > 0
+          ? existing.duration
+          : resolveSleepClockDurationMinutes(existing.bedTime, existing.wakeTime);
+        const existingLatency = existing.sleepLatencyMinutes;
+        const nextLatency = sanitizeSleepLatencyForDuration(
+          existingLatency ?? draft.sleepLatencyMinutes,
+          existingDuration,
+        );
+        const existingAwakenings = existing.nightAwakenings;
+        const nextAwakenings = existingAwakenings !== undefined
+          ? clampNightAwakenings(existingAwakenings)
+          : draft.nightAwakenings;
+        const existingWakeEnergy = existing.wakeEnergy;
+        const nextWakeEnergy = existingWakeEnergy ?? draft.wakeEnergy;
+        const existingMemo = existing.memo;
+        const nextMemo = (existingMemo && existingMemo.trim().length > 0)
+          ? existingMemo
+          : (draft.memo ?? existingMemo);
+        const existingNaps = existing.naps ?? [];
+        const nextNaps = existingNaps.length > 0
+          ? existingNaps
+          : (draftNaps.length > 0 ? draftNaps : existing.naps);
+
+        const hasFieldChange = nextLatency !== existingLatency
+          || nextAwakenings !== existingAwakenings
+          || nextWakeEnergy !== existingWakeEnergy
+          || nextMemo !== existingMemo
+          || (nextNaps?.length ?? 0) !== existingNaps.length;
+
+        if (!hasFieldChange) {
+          // 已有手动记录无实质字段补齐或变化时，不改写且不虚报冲突。
+          skipped += 1;
+          return;
+        }
+
+        const mergedManual: SleepRecord = {
+          ...existing,
+          sleepLatencyMinutes: nextLatency,
+          nightAwakenings: nextAwakenings,
+          wakeEnergy: nextWakeEnergy,
+          memo: nextMemo,
+          naps: nextNaps,
+          source: 'manual',
+          sourceUpdatedAt: existing.sourceUpdatedAt ?? existing.updatedAt,
+          updatedAt: nowIso,
+        };
+        nextRecords[activeIndex] = mergedManual;
+        savedRecords.push(mergedManual);
+        conflicts.push({
+          date: draft.date,
+          existingRecordId: existing.id,
+          reason: 'manual-priority-merge',
+        });
+        updated += 1;
+        return;
+      }
+
+      const nextNaps = (existing.naps && existing.naps.length > 0 && draftNaps.length === 0)
+        ? existing.naps
+        : (draftNaps.length > 0 ? draftNaps : (existing.naps ?? []));
+      const updatedRecord: SleepRecord = {
+        ...existing,
+        bedTime: draft.bedTime,
+        wakeTime: draft.wakeTime,
+        duration,
+        quality: draft.quality ?? existing.quality,
+        memo: draft.memo ?? existing.memo,
+        sleepLatencyMinutes: sanitizeSleepLatencyForDuration(
+          draft.sleepLatencyMinutes ?? existing.sleepLatencyMinutes,
+          duration,
+        ),
+        nightAwakenings: draft.nightAwakenings ?? clampNightAwakenings(existing.nightAwakenings),
+        wakeEnergy: draft.wakeEnergy ?? existing.wakeEnergy,
+        naps: nextNaps,
+        source: draft.source ?? existing.source ?? 'import-mapped',
+        sourceUpdatedAt: nowIso,
+        updatedAt: nowIso,
+      };
+      nextRecords[activeIndex] = updatedRecord;
+      savedRecords.push(updatedRecord);
+      updated += 1;
+    });
+
+    if (savedRecords.length > 0) {
+      await wellnessRepo.writeSleepRecords(nextRecords);
+    }
+
+    return {
+      savedRecords,
+      records: nextRecords,
+      result: {
+        created,
+        updated,
+        skipped,
+        conflicts,
+      },
     };
   });
 
@@ -547,8 +947,14 @@ export const createWellnessCommands = (
     input: { date: string; amount: number; time?: string; intakeId?: string },
     options?: { defaultGoal?: number; nowIso?: string },
   ): Promise<AddWaterIntakeResult> => enqueueCollectionOp('waterRecords', async () => {
+    const safeDefaultGoal = clampWaterGoal(options?.defaultGoal);
+    const safeAmount = normalizeWaterAmount(input.amount, 0);
     const records = await wellnessRepo.readWaterRecords();
-    const result = addWaterIntakeToRecords(records, input, options);
+    const result = addWaterIntakeToRecords(
+      records,
+      { ...input, amount: safeAmount },
+      { ...options, defaultGoal: safeDefaultGoal },
+    );
     await wellnessRepo.writeWaterRecords(result.records);
     return result;
   });
@@ -557,9 +963,48 @@ export const createWellnessCommands = (
     input: { date: string; goal: number },
     options?: { defaultGoal?: number; nowIso?: string },
   ): Promise<SetWaterGoalResult> => enqueueCollectionOp('waterRecords', async () => {
+    if (!Number.isFinite(input.goal) || input.goal <= 0) {
+      throw new Error('饮水目标需在 500 ~ 5000 mL 之间');
+    }
+    const safeGoal = clampWaterGoal(input.goal);
+    const safeDefaultGoal = clampWaterGoal(options?.defaultGoal, safeGoal);
     const records = await wellnessRepo.readWaterRecords();
-    const result = setWaterGoalOnRecords(records, input, options);
+    const result = setWaterGoalOnRecords(
+      records,
+      { ...input, goal: safeGoal },
+      { ...options, defaultGoal: safeDefaultGoal },
+    );
     await wellnessRepo.writeWaterRecords(result.records);
+    return result;
+  });
+
+  const setDailyWaterAmount = (
+    date: string,
+    targetAmountMl: number,
+    options?: SetDailyWaterAmountOptions,
+  ): Promise<SetDailyWaterAmountResult> => enqueueCollectionOp('waterRecords', async () => {
+    if (!Number.isFinite(targetAmountMl)) {
+      throw new Error('饮水量必须为有效数字');
+    }
+    const safeDefaultGoal = clampWaterGoal(options?.defaultGoal);
+    const safeTarget = normalizeWaterAmount(targetAmountMl, 0);
+    const records = await wellnessRepo.readWaterRecords();
+    const result = buildSetDailyWaterAmountRecords(
+      records,
+      {
+        date,
+        targetAmount: safeTarget,
+        time: options?.time,
+        intakeId: options?.intakeId,
+      },
+      {
+        defaultGoal: safeDefaultGoal,
+        nowIso: options?.nowIso,
+      },
+    );
+    if (result.changed) {
+      await wellnessRepo.writeWaterRecords(result.records);
+    }
     return result;
   });
 
@@ -567,8 +1012,13 @@ export const createWellnessCommands = (
     input: { date: string; intakeId: string },
     options?: { defaultGoal?: number; nowIso?: string },
   ): Promise<SoftDeleteWaterIntakeResult> => enqueueCollectionOp('waterRecords', async () => {
+    const safeDefaultGoal = clampWaterGoal(options?.defaultGoal);
     const records = await wellnessRepo.readWaterRecords();
-    const result = softDeleteWaterIntakeFromRecords(records, input, options);
+    const result = softDeleteWaterIntakeFromRecords(
+      records,
+      input,
+      { ...options, defaultGoal: safeDefaultGoal },
+    );
     if (result.changed) {
       await wellnessRepo.writeWaterRecords(result.records);
     }
@@ -580,8 +1030,17 @@ export const createWellnessCommands = (
     input: { date: string; intake: WaterIntake },
     options?: { defaultGoal?: number; nowIso?: string },
   ): Promise<SoftDeleteWaterIntakeResult> => enqueueCollectionOp('waterRecords', async () => {
+    const safeDefaultGoal = clampWaterGoal(options?.defaultGoal);
+    const safeIntake: WaterIntake = {
+      ...input.intake,
+      amount: normalizeWaterAmount(input.intake.amount, 0),
+    };
     const records = await wellnessRepo.readWaterRecords();
-    const result = restoreWaterIntakeToRecords(records, input, options);
+    const result = restoreWaterIntakeToRecords(
+      records,
+      { ...input, intake: safeIntake },
+      { ...options, defaultGoal: safeDefaultGoal },
+    );
     if (result.changed) {
       await wellnessRepo.writeWaterRecords(result.records);
     }
@@ -592,6 +1051,7 @@ export const createWellnessCommands = (
   return {
     saveSleepRecord,
     saveSleepRecordsBatch,
+    importSleepCsvBatch,
     softDeleteSleepRecord,
     saveDietRecord,
     saveDietFavorite,
@@ -600,6 +1060,7 @@ export const createWellnessCommands = (
     softDeleteDietRecord,
     addWaterIntake,
     setWaterGoal,
+    setDailyWaterAmount,
     softDeleteWaterIntake,
     restoreWaterIntake,
   };
@@ -609,6 +1070,7 @@ const defaultWellnessCommands = createWellnessCommands();
 
 export const saveSleepRecord = defaultWellnessCommands.saveSleepRecord;
 export const saveSleepRecordsBatch = defaultWellnessCommands.saveSleepRecordsBatch;
+export const importSleepCsvBatch = defaultWellnessCommands.importSleepCsvBatch;
 export const softDeleteSleepRecord = defaultWellnessCommands.softDeleteSleepRecord;
 export const saveDietRecord = defaultWellnessCommands.saveDietRecord;
 export const saveDietFavorite = defaultWellnessCommands.saveDietFavorite;
@@ -617,5 +1079,6 @@ export const markDietFavoriteUsed = defaultWellnessCommands.markDietFavoriteUsed
 export const softDeleteDietRecord = defaultWellnessCommands.softDeleteDietRecord;
 export const addWaterIntake = defaultWellnessCommands.addWaterIntake;
 export const setWaterGoal = defaultWellnessCommands.setWaterGoal;
+export const setDailyWaterAmount = defaultWellnessCommands.setDailyWaterAmount;
 export const softDeleteWaterIntake = defaultWellnessCommands.softDeleteWaterIntake;
 export const restoreWaterIntake = defaultWellnessCommands.restoreWaterIntake;

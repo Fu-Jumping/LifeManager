@@ -1,12 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Popconfirm } from 'antd';
 import { DSButton, DSGhostButton, DSTag } from '../../../components/design-system';
+import { paperFloatingPanelClassNames } from '../../../components/paper';
 import dayjs from 'dayjs';
 import type { AppSettings, DBData, Task } from '../../../types';
 import { getProjectEffectiveRange, getProjectStatus, isProjectTask } from '../../../services/projectRules';
-import { resolveTasksForDateRange } from '../../../services/recurringTasks';
+import { matchesRecurringTaskOnDate, resolveTasksForDateRange } from '../../../services/recurringTasks';
 import { formatDateRange } from '../../../utils/dateFormatting';
-import { formatLogicalDate } from '../../../utils/logicalDate';
+import { diffCalendarDaysUtc, formatLogicalDate, isValidCalendarDate } from '../../../utils/logicalDate';
 import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
 import TaskManagerEmptyState from './TaskManagerEmptyState';
 
@@ -14,6 +15,7 @@ type TaskManagerGanttViewProps = {
   tasks: Task[];
   recurringTemplates?: Task[];
   filterRecurringOccurrences?: (occurrences: Task[]) => Task[];
+  filterFocusKey?: string;
   taskOccurrences?: NonNullable<DBData['taskOccurrences']>;
   settings?: AppSettings | null;
   logicalDate?: string;
@@ -74,6 +76,15 @@ const overlapsRange = (
   rangeEnd: dayjs.Dayjs,
 ) => !bounds.end.isBefore(rangeStart, 'day') && !bounds.start.isAfter(rangeEnd, 'day');
 
+const addCalendarDaysYmd = (ymd: string, deltaDays: number): string => {
+  const [year, month, day] = ymd.split('-').map(Number);
+  const utc = new Date(Date.UTC(year, month - 1, day + deltaDays));
+  const y = String(utc.getUTCFullYear()).padStart(4, '0');
+  const m = String(utc.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(utc.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+};
+
 const getInitialGanttStartDate = (
   tasks: Task[],
   recurringTemplates: Task[],
@@ -86,6 +97,8 @@ const getInitialGanttStartDate = (
   const todayDate = dayjs(todayKey).startOf('day');
   const defaultStart = getDefaultGanttStartDate(todayDate);
   const defaultEnd = defaultStart.add(GANTT_VISIBLE_DAY_OFFSETS, 'day');
+  const defaultStartKey = defaultStart.format('YYYY-MM-DD');
+  const defaultEndKey = defaultEnd.format('YYYY-MM-DD');
   const activeTasks = tasks.filter((task) => !task.deletedAt);
   const datedBounds = activeTasks
     .filter((task) => task.dateMode !== 'recurring')
@@ -99,8 +112,8 @@ const getInitialGanttStartDate = (
       taskOccurrences,
     },
     {
-      startDate: defaultStart.format('YYYY-MM-DD'),
-      endDate: defaultEnd.format('YYYY-MM-DD'),
+      startDate: defaultStartKey,
+      endDate: defaultEndKey,
       startOfWeek,
     },
   );
@@ -113,20 +126,125 @@ const getInitialGanttStartDate = (
     return defaultStart;
   }
 
-  const latestPastEnd = datedBounds
-    .filter((bounds) => bounds.end.isBefore(defaultStart, 'day'))
-    .reduce<dayjs.Dayjs | null>((latest, bounds) => (
-      !latest || bounds.end.isAfter(latest, 'day') ? bounds.end : latest
-    ), null);
-  const earliestFutureStart = datedBounds
-    .filter((bounds) => bounds.start.isAfter(defaultEnd, 'day'))
-    .reduce<dayjs.Dayjs | null>((earliest, bounds) => (
-      !earliest || bounds.start.isBefore(earliest, 'day') ? bounds.start : earliest
-    ), null);
+  const recurringPastEnds: dayjs.Dayjs[] = [];
+  const recurringFutureStarts: dayjs.Dayjs[] = [];
+  const recurringTemplateById = new Map(recurringTemplates.map((template) => [template.id, template] as const));
+
+  for (const occurrence of taskOccurrences) {
+    if (
+      occurrence.deletedAt
+      || occurrence.statusOverride === 'skipped'
+      || !occurrence.effectiveDate
+      || !isValidCalendarDate(occurrence.effectiveDate)
+    ) {
+      continue;
+    }
+    const template = recurringTemplateById.get(occurrence.taskId);
+    if (!template) {
+      continue;
+    }
+    if (occurrence.effectiveDate >= defaultStartKey && occurrence.effectiveDate <= defaultEndKey) {
+      continue;
+    }
+    const resolved = resolveTasksForDateRange(
+      { tasks: [template], taskOccurrences: [occurrence] },
+      { startDate: occurrence.effectiveDate, endDate: occurrence.effectiveDate, startOfWeek },
+    );
+    const visible = filterRecurringOccurrences ? filterRecurringOccurrences(resolved) : resolved;
+    if (visible.length === 0) {
+      continue;
+    }
+    const occDate = dayjs(occurrence.effectiveDate).startOf('day');
+    if (occurrence.effectiveDate < defaultStartKey) {
+      recurringPastEnds.push(occDate);
+    } else if (occurrence.effectiveDate > defaultEndKey) {
+      recurringFutureStarts.push(occDate);
+    }
+  }
+
+  const dayAfterDefaultEnd = addCalendarDaysYmd(defaultEndKey, 1);
+  const dayBeforeDefaultStart = addCalendarDaysYmd(defaultStartKey, -1);
+
+  for (const template of recurringTemplates) {
+    const anchorStart = template.startDate || template.planDate;
+    if (!anchorStart || !isValidCalendarDate(anchorStart)) {
+      continue;
+    }
+    const rawUntil = template.recurringRule?.until;
+    const until = rawUntil && isValidCalendarDate(rawUntil) ? rawUntil : undefined;
+    const interval = Math.max(1, Math.floor(template.recurringRule?.interval || 1));
+
+    if (!until || until > defaultEndKey) {
+      const searchStartKey = anchorStart > dayAfterDefaultEnd ? anchorStart : dayAfterDefaultEnd;
+      const maxHorizonDays = template.recurringRule?.frequency === 'yearly'
+        ? Math.min(interval * 366 + 2, 1500)
+        : Math.min(Math.max(400, interval * 31 + 35), 730);
+      for (let offset = 0; offset <= maxHorizonDays; offset += 1) {
+        const dateKey = addCalendarDaysYmd(searchStartKey, offset);
+        if (until && dateKey > until) {
+          break;
+        }
+        if (!matchesRecurringTaskOnDate(template, dateKey, { startOfWeek })) {
+          continue;
+        }
+        const resolved = resolveTasksForDateRange(
+          { tasks: [template], taskOccurrences },
+          { startDate: dateKey, endDate: dateKey, startOfWeek },
+        );
+        const visible = filterRecurringOccurrences ? filterRecurringOccurrences(resolved) : resolved;
+        if (visible.length > 0) {
+          const hitDateKey = visible[0].startDate || visible[0].planDate || dateKey;
+          recurringFutureStarts.push(dayjs(hitDateKey).startOf('day'));
+          break;
+        }
+      }
+    }
+
+    if (anchorStart < defaultStartKey) {
+      const searchEndKey = until && until < dayBeforeDefaultStart ? until : dayBeforeDefaultStart;
+      const totalPastSpan = diffCalendarDaysUtc(anchorStart, searchEndKey);
+      if (totalPastSpan !== null && totalPastSpan >= 0) {
+        const maxPastLookback = Math.min(400, totalPastSpan);
+        for (let offset = 0; offset <= maxPastLookback; offset += 1) {
+          const dateKey = addCalendarDaysYmd(searchEndKey, -offset);
+          if (dateKey < anchorStart) {
+            break;
+          }
+          if (!matchesRecurringTaskOnDate(template, dateKey, { startOfWeek })) {
+            continue;
+          }
+          const resolved = resolveTasksForDateRange(
+            { tasks: [template], taskOccurrences },
+            { startDate: dateKey, endDate: dateKey, startOfWeek },
+          );
+          const visible = filterRecurringOccurrences ? filterRecurringOccurrences(resolved) : resolved;
+          if (visible.length > 0) {
+            const hitDateKey = visible[0].startDate || visible[0].planDate || dateKey;
+            recurringPastEnds.push(dayjs(hitDateKey).startOf('day'));
+            break;
+          }
+        }
+      }
+    }
+  }
+
+  const latestPastEnd = [
+    ...datedBounds.filter((bounds) => bounds.end.isBefore(defaultStart, 'day')).map((bounds) => bounds.end),
+    ...recurringPastEnds,
+  ].reduce<dayjs.Dayjs | null>((latest, candidate) => (
+    !latest || candidate.isAfter(latest, 'day') ? candidate : latest
+  ), null);
+
+  const earliestFutureStart = [
+    ...datedBounds.filter((bounds) => bounds.start.isAfter(defaultEnd, 'day')).map((bounds) => bounds.start),
+    ...recurringFutureStarts,
+  ].reduce<dayjs.Dayjs | null>((earliest, candidate) => (
+    !earliest || candidate.isBefore(earliest, 'day') ? candidate : earliest
+  ), null);
 
   if (latestPastEnd && earliestFutureStart) {
-    const pastGap = defaultStart.diff(latestPastEnd, 'day');
-    const futureGap = earliestFutureStart.diff(defaultEnd, 'day');
+    const pastGap = diffCalendarDaysUtc(latestPastEnd.format('YYYY-MM-DD'), defaultStartKey) ?? 0;
+    const futureGap = diffCalendarDaysUtc(defaultEndKey, earliestFutureStart.format('YYYY-MM-DD')) ?? 0;
 
     if (futureGap < pastGap) {
       return earliestFutureStart.subtract(GANTT_DAYS_BEFORE_TODAY, 'day').startOf('day');
@@ -160,6 +278,7 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
   tasks,
   recurringTemplates,
   filterRecurringOccurrences,
+  filterFocusKey,
   taskOccurrences = [],
   settings,
   logicalDate,
@@ -170,9 +289,12 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
   onDelete,
 }) => {
   const ganttScrollbar = useTransientScrollbar();
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const [viewportHeight, setViewportHeight] = useState(0);
   const [labelColumnWidth, setLabelColumnWidth] = useState(DEFAULT_GANTT_LABEL_COLUMN_WIDTH);
   const [isResizing, setIsResizing] = useState(false);
   const hasUserChangedRangeRef = useRef(false);
+  const prevFilterFocusKeyRef = useRef(filterFocusKey);
   const resolvedDayStartHour = dayStartHour ?? settings?.schedule?.dayStartHour;
   const startOfWeek = settings?.schedule?.startOfWeek;
   const todayKey = logicalDate || formatLogicalDate(undefined, resolvedDayStartHour);
@@ -214,12 +336,38 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
   const weekDayLabels = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
 
   useEffect(() => {
+    const container = scrollContainerRef.current;
+    if (!container) return;
+
+    const updateHeight = () => {
+      const nextHeight = container.clientHeight;
+      setViewportHeight((prev) => (prev === nextHeight ? prev : nextHeight));
+    };
+
+    updateHeight();
+
+    if (typeof ResizeObserver !== 'function') {
+      return;
+    }
+    const observer = new ResizeObserver(updateHeight);
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    if (filterFocusKey !== prevFilterFocusKeyRef.current) {
+      prevFilterFocusKeyRef.current = filterFocusKey;
+      hasUserChangedRangeRef.current = false;
+      setStartDate(dayjs(initialStartDateKey));
+      return;
+    }
+
     if (hasUserChangedRangeRef.current || startDate.format('YYYY-MM-DD') === initialStartDateKey) {
       return;
     }
 
     setStartDate(dayjs(initialStartDateKey));
-  }, [initialStartDateKey, startDate]);
+  }, [filterFocusKey, initialStartDateKey, startDate]);
 
   const setUserStartDate = (nextStartDate: dayjs.Dayjs | ((current: dayjs.Dayjs) => dayjs.Dayjs)) => {
     hasUserChangedRangeRef.current = true;
@@ -280,8 +428,11 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
       const clippedRight = taskEnd.isAfter(viewEnd, 'day');
       const visibleStart = clippedLeft ? startDate : taskStart;
       const visibleEnd = clippedRight ? viewEnd : taskEnd;
-      const startOffset = visibleStart.diff(startDate, 'day');
-      const durationDays = Math.max(1, visibleEnd.diff(visibleStart, 'day') + 1);
+      const startDateKey = startDate.format('YYYY-MM-DD');
+      const visibleStartKey = visibleStart.format('YYYY-MM-DD');
+      const visibleEndKey = visibleEnd.format('YYYY-MM-DD');
+      const startOffset = Math.max(0, diffCalendarDaysUtc(startDateKey, visibleStartKey) ?? 0);
+      const durationDays = Math.max(1, (diffCalendarDaysUtc(visibleStartKey, visibleEndKey) ?? 0) + 1);
       const normalizedStartValue = taskStart.format('YYYY-MM-DD');
 
       return {
@@ -484,6 +635,7 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
         <span className="task-manager-gantt__range-label">{formatDateRange(startDate, viewEnd, settings || undefined)}</span>
       </div>
       <div
+        ref={scrollContainerRef}
         data-testid="task-manager-gantt-scroll-container"
         className={`task-manager-gantt__scroll ${ganttScrollbar.scrollbarClassName}`}
         onScroll={ganttScrollbar.handleScroll}
@@ -496,7 +648,8 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
           data-visible-day-count={allDates.length}
           style={{
             width: gridWidth,
-            height: contentHeight,
+            minHeight: Math.max(contentHeight, viewportHeight),
+            height: rowsHeight > 220 && contentHeight >= viewportHeight ? contentHeight : '100%',
           }}
         >
           <div
@@ -612,18 +765,30 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
                       ) : null}
                       {onDelete ? (
                         <Popconfirm
-                          title="确定删除此任务吗？"
+                          title={row.isRecurring ? '确定删除整条重复任务规则吗？' : '确定删除此任务吗？'}
+                          description={
+                            row.isRecurring
+                              ? '将移入回收站并隐藏全部未来重复日程；若仅跳过某一天，请点击右侧对应日期条操作。'
+                              : undefined
+                          }
                           onConfirm={(event) => {
                             event?.stopPropagation();
                             return onDelete(row.task);
                           }}
                           onCancel={(event) => event?.stopPropagation()}
-                          okText="删除"
+                          okText={row.isRecurring ? '删除规则' : '删除'}
                           cancelText="取消"
                           okButtonProps={{ danger: true }}
-                          classNames={{ root: 'task-manager-paper-popconfirm' }}
+                          classNames={{ root: `${paperFloatingPanelClassNames.popconfirm} task-manager-paper-popconfirm` }}
                         >
-                          <DSGhostButton size="sm" iconOnly icon="trash" intent="danger" title="删除" aria-label="删除" />
+                          <DSGhostButton
+                            size="sm"
+                            iconOnly
+                            icon="trash"
+                            intent="danger"
+                            title={row.isRecurring ? '删除重复规则' : '删除'}
+                            aria-label={row.isRecurring ? '删除重复规则' : '删除'}
+                          />
                         </Popconfirm>
                       ) : null}
                     </div>
@@ -643,6 +808,7 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
                         data-testid={`task-gantt-segment-${row.task.id}`}
                         className={[
                           'task-manager-gantt__segment',
+                          segment.width <= 40 ? 'task-manager-gantt__segment--compact' : '',
                           segmentCompleted ? 'task-manager-gantt__segment--completed' : '',
                           segment.clippedLeft ? 'task-manager-gantt__segment--clipped-left' : '',
                           segment.clippedRight ? 'task-manager-gantt__segment--clipped-right' : '',

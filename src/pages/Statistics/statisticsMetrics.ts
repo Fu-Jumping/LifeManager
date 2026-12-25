@@ -1,6 +1,7 @@
 import dayjs from 'dayjs';
 import type { DBData, DailyWater, DietRecord, FocusLog, Habit, HabitRecord, ProgressRecord, SleepRecord, Task } from '../../types';
 import { buildNonProjectTaskRangeSummary, getTaskDateRangeViews } from '../../services/recurringTaskRangeSummary';
+import { resolveFocusTaskTargetId } from '../../commands/focus';
 import { getProjectTasksForStats } from '../../services/projectCollections';
 import { getProjectKind, getProjectStatus, isProjectTask, PROJECT_KIND_META, PROJECT_STATUS_META } from '../../services/projectRules';
 import { getQuadrantLabel } from '../../utils/constants';
@@ -8,7 +9,9 @@ import { resolveTaskProgressMetrics } from '../../services/taskProgressMetrics';
 import {
   calculateSleepTrendMetricsFromRecords,
   dedupeSleepRecordsByDate,
+  dedupeWaterRecordsByDate,
   hasMainNightSleepRecord,
+  isNapOnlySleepRecord,
   resolveNetSleepDurationMinutes,
 } from '../../services/wellnessTrends';
 import { normalizeFavoriteNameKey } from '../../commands/wellness';
@@ -25,6 +28,8 @@ import { isHabitDueOnDate } from '../../utils/habitSchedule';
 import {
   computeCircularMeanMinutes,
   computeCircularStdDevMinutes,
+  isValidCalendarDate,
+  normalizeDayStartHour,
   parseHourMinute,
 } from '../../utils/logicalDate';
 import type { StatisticsDateRange } from './statisticsRange';
@@ -140,7 +145,7 @@ export type StatisticsViewModel = {
   focusHourDistribution: Array<{ label: string; minutes: number }>;
   focusTaskRanking: Array<{ name: string; minutes: number }>;
   focusPrevMinutes: number;
-  taskSummary: { total: number; completed: number; skipped: number };
+  taskSummary: { total: number; activeTotal: number; completed: number; skipped: number; pending: number };
   taskCompletionRate: number;
   taskOverdueCount: number;
   taskBucketCompleted: number[];
@@ -392,13 +397,27 @@ const TODAY_SLOT_HOURS = 2;
 const TODAY_CORE_FROM = 8;
 const TODAY_CORE_TO = 22;
 
-const buildTodayBuckets = (hourHints: number[]): StatBucket[] => {
+export const buildTodayBuckets = (hourHints: number[], dayStartHour = 0): StatBucket[] => {
+  const normalizedDayStartHour = normalizeDayStartHour(dayStartHour);
   const validHours = hourHints.filter((hour) => Number.isInteger(hour) && hour >= 0 && hour < 24);
-  const from = Math.min(TODAY_CORE_FROM, ...validHours.map((hour) => hour - (hour % TODAY_SLOT_HOURS)));
-  const to = Math.max(TODAY_CORE_TO, ...validHours.map((hour) => hour - (hour % TODAY_SLOT_HOURS) + TODAY_SLOT_HOURS));
+  const logicalHours = validHours.map((hour) => (hour < normalizedDayStartHour ? hour + 24 : hour));
+  const maxLogicalHour = normalizedDayStartHour + 24;
+  const coreFrom = Math.max(
+    TODAY_CORE_FROM,
+    normalizedDayStartHour - (normalizedDayStartHour % TODAY_SLOT_HOURS),
+  );
+  const from = Math.min(coreFrom, ...logicalHours.map((hour) => hour - (hour % TODAY_SLOT_HOURS)));
+  const to = Math.max(
+    TODAY_CORE_TO,
+    ...logicalHours.map((hour) => hour - (hour % TODAY_SLOT_HOURS) + TODAY_SLOT_HOURS),
+  );
   const buckets: StatBucket[] = [];
-  for (let hour = Math.max(0, from); hour < Math.min(24, to); hour += TODAY_SLOT_HOURS) {
-    buckets.push({ label: `${String(hour).padStart(2, '0')}时`, hourFrom: hour, hourTo: hour + TODAY_SLOT_HOURS });
+  for (let hour = Math.max(0, from); hour < Math.min(maxLogicalHour, to); hour += TODAY_SLOT_HOURS) {
+    buckets.push({
+      label: `${String(hour % 24).padStart(2, '0')}时`,
+      hourFrom: hour,
+      hourTo: hour + TODAY_SLOT_HOURS,
+    });
   }
   return buckets;
 };
@@ -468,9 +487,10 @@ export const buildStatBuckets = (
   rangeType: StatisticsRangeType,
   dateRange: StatisticsDateRange,
   hourHints: number[] = [],
+  dayStartHour = 0,
 ): StatBucket[] => {
   if (rangeType === 'today') {
-    return buildTodayBuckets(hourHints);
+    return buildTodayBuckets(hourHints, dayStartHour);
   }
 
   return buildDateRangeBuckets(rangeType, dateRange);
@@ -481,12 +501,25 @@ export const sumByStatBuckets = (
   buckets: StatBucket[],
   byDate: Map<string, number>,
   byHour?: Map<number, number>,
-): number[] =>
-  buckets.map((bucket) => {
+  dayStartHour = 0,
+): number[] => {
+  const normalizedDayStartHour = normalizeDayStartHour(dayStartHour);
+  return buckets.map((bucket) => {
     if (byHour && bucket.hourFrom !== undefined) {
       let sum = 0;
       for (let hour = bucket.hourFrom; hour < (bucket.hourTo ?? bucket.hourFrom + 1); hour += 1) {
-        sum += byHour.get(hour) ?? 0;
+        if (hour >= 24) {
+          if (byHour.has(hour)) {
+            sum += byHour.get(hour) ?? 0;
+          } else {
+            const physHour = hour - 24;
+            if (physHour < normalizedDayStartHour) {
+              sum += byHour.get(physHour) ?? 0;
+            }
+          }
+        } else if (hour >= normalizedDayStartHour) {
+          sum += byHour.get(hour) ?? 0;
+        }
       }
       return sum;
     }
@@ -495,6 +528,7 @@ export const sumByStatBuckets = (
     }
     return 0;
   });
+};
 
 // 按天粒度桶（任务 / 习惯 / 睡眠等只有日期的序列）：今日退单桶，其余与 slot 版一致。
 export const buildDayBuckets = (rangeType: StatisticsRangeType, dateRange: StatisticsDateRange): StatBucket[] => {
@@ -721,25 +755,20 @@ export const buildWaterGoalStats = (
   fallbackGoal: number,
 ): { goalDays: number; recordedDays: number; totalMl: number } => {
   const dateSet = new Set(dates);
-  const byDate = new Map<string, DailyWater>();
-  records.filter(isActiveSyncEntity).forEach((record) => {
-    if (!dateSet.has(record.date)) return;
-    const existing = byDate.get(record.date);
-    if (!existing || (record.updatedAt ?? '') >= (existing.updatedAt ?? '')) {
-      byDate.set(record.date, record);
-    }
-  });
+  const dedupedRecords = dedupeWaterRecordsByDate(
+    records.filter((record) => isActiveSyncEntity(record) && dateSet.has(record.date)),
+  );
   let goalDays = 0;
   let recordedDays = 0;
   let totalMl = 0;
 
-  byDate.forEach((record) => {
+  dedupedRecords.forEach((record) => {
     const amount = Number.isFinite(record.amount) && record.amount > 0 ? record.amount : 0;
     if (amount > 0) {
       recordedDays += 1;
     }
     totalMl += amount;
-    const goal = record.goal > 0 ? record.goal : fallbackGoal;
+    const goal = Number.isFinite(record.goal) && record.goal > 0 ? record.goal : fallbackGoal;
     if (goal > 0 && amount >= goal) goalDays += 1;
   });
 
@@ -858,6 +887,7 @@ export const buildStatisticsViewModel = ({
   rangeType,
   heatWindow = '60',
   today,
+  dayStartHour: explicitDayStartHour,
 }: {
   data: DBData;
   dateRange: StatisticsDateRange;
@@ -865,10 +895,11 @@ export const buildStatisticsViewModel = ({
   rangeType: StatisticsRangeType;
   heatWindow?: StatHeatWindow;
   today?: dayjs.Dayjs;
+  dayStartHour?: number;
 }): StatisticsViewModel => {
   const todayRef = (today ?? dayjs()).startOf('day');
   const todayStr = todayRef.format('YYYY-MM-DD');
-  const dayStartHour = data.settings?.schedule?.dayStartHour ?? 0;
+  const dayStartHour = normalizeDayStartHour(explicitDayStartHour ?? data.settings?.schedule?.dayStartHour);
   const startOfWeek = (data.settings?.schedule?.startOfWeek ?? 1) as 0 | 1;
   const rawStartStr = dateRange[0].format('YYYY-MM-DD');
   const rawEndStr = dateRange[1].format('YYYY-MM-DD');
@@ -882,14 +913,23 @@ export const buildStatisticsViewModel = ({
   const activeHabits = (data.habits || []).filter(isActiveHabit);
   const activeHabitRecords = (data.habitRecords || []).filter(isActiveHabitRecord);
   const activeHabitRecordMap = buildActiveHabitRecordMap(activeHabitRecords);
-  const taskSummary = buildNonProjectTaskRangeSummary(data, {
+  const rawTaskSummary = buildNonProjectTaskRangeSummary(data, {
     startDate: startStr,
     endDate: endStr,
     startOfWeek,
   });
+  const activeTaskTotal = Math.max(0, rawTaskSummary.total - rawTaskSummary.skipped);
+  const pendingTaskCount = Math.max(0, rawTaskSummary.total - rawTaskSummary.completed - rawTaskSummary.skipped);
+  const taskSummary = {
+    total: rawTaskSummary.total,
+    activeTotal: activeTaskTotal,
+    completed: rawTaskSummary.completed,
+    skipped: rawTaskSummary.skipped,
+    pending: pendingTaskCount,
+  };
   const totalFocusMinutes = activeFocusLogs.reduce((sum, log) => sum + log.duration, 0);
   const averageFocusMinutes = elapsedDaysCount > 0 ? Math.round(totalFocusMinutes / elapsedDaysCount) : 0;
-  const completionRate = taskSummary.total > 0 ? Math.round((taskSummary.completed / taskSummary.total) * 100) : 0;
+  const completionRate = activeTaskTotal > 0 ? Math.round((taskSummary.completed / activeTaskTotal) * 100) : 0;
   const habitRate = getAverageHabitRate(activeHabits, activeHabitRecords, elapsedDates, dayStartHour);
   const projectTasks = getProjectTasksForStats(data.tasks || []);
   const activeProjectTaskIds = new Set(projectTasks.map((task) => task.id));
@@ -900,10 +940,14 @@ export const buildStatisticsViewModel = ({
     (record) => !record.deletedAt && activeProjectTaskIds.has(record.taskId),
   );
   const activeSleepRecords = getActiveSleepRecords(data.sleepRecords || [], startStr, endStr);
-  const mainNightSleepRecords = activeSleepRecords.filter(hasMainNightSleepRecord);
+  const mainNightSleepRecords = activeSleepRecords.filter(
+    (record) => !isNapOnlySleepRecord(record) && hasMainNightSleepRecord(record) && resolveNetSleepDurationMinutes(record) > 0,
+  );
   const sleepMetrics = calculateSleepTrendMetricsFromRecords(mainNightSleepRecords);
   const activeDietRecords = getActiveDietRecords(data.dietRecords || [], startStr, endStr);
-  const activeWaterRecords = (data.waterRecords || []).filter((record) => isActiveSyncEntity(record) && inRange(record.date, startStr, endStr));
+  const activeWaterRecords = dedupeWaterRecordsByDate(
+    (data.waterRecords || []).filter((record) => isActiveSyncEntity(record) && inRange(record.date, startStr, endStr)),
+  );
   const totalWater = activeWaterRecords.reduce((sum, record) => sum + record.amount, 0);
   const avgWater = elapsedDaysCount > 0 ? Math.round(totalWater / elapsedDaysCount) : 0;
   const waterGoalSetting = data.settings?.diet?.dailyWaterGoal ?? 2000;
@@ -925,10 +969,10 @@ export const buildStatisticsViewModel = ({
           .filter((hour): hour is number => hour !== undefined)),
       ]
     : [];
-  const buckets = buildStatBuckets(rangeType, dateRange, todayHourHints);
+  const buckets = buildStatBuckets(rangeType, dateRange, todayHourHints, dayStartHour);
   const dayBuckets = buildDayBuckets(rangeType, dateRange);
   const focusBucketSeries = rangeType === 'today'
-    ? sumByStatBuckets(buckets, focusByDate, focusByHour)
+    ? sumByStatBuckets(buckets, focusByDate, focusByHour, dayStartHour)
     : sumByStatBuckets(buckets, focusByDate);
   const focusSessionCount = activeFocusLogs.length;
   const focusLongestSession = activeFocusLogs.reduce((max, log) => Math.max(max, log.duration), 0);
@@ -936,18 +980,47 @@ export const buildStatisticsViewModel = ({
   const peakDayDate = Array.from(focusByDate.entries()).find(([, value]) => value === peakDayMinutes)?.[0];
   // 时段分布与排行：区间内记录按发生小时落入固定 6 时段桶（不依赖顶栏区间桶粒度）。
   const focusHourDistribution = buildFocusHourSlotDistribution(activeFocusLogs);
-  const focusByTask = new Map<string, number>();
+  const taskById = new Map((data.tasks || []).map((task) => [task.id, task]));
+  const habitById = new Map((data.habits || []).map((habit) => [habit.id, habit]));
+  const focusByTarget = new Map<string, { name: string; minutes: number }>();
   activeFocusLogs.forEach((log) => {
-    const key = log.taskId || log.habitId || '自由专注';
-    focusByTask.set(key, (focusByTask.get(key) ?? 0) + log.duration);
+    const duration = Number.isFinite(log.duration) && log.duration > 0 ? log.duration : 0;
+    let groupKey = '__free_focus__';
+    let displayName = '自由专注';
+
+    if (log.taskId) {
+      const exactTask = taskById.get(log.taskId);
+      const occurrenceMatch = !exactTask
+        ? /^(.+):(\d{4}-\d{2}-\d{2})$/.exec(log.taskId)
+        : null;
+      const resolvedTaskId = exactTask
+        ? exactTask.id
+        : occurrenceMatch && isValidCalendarDate(occurrenceMatch[2])
+          ? resolveFocusTaskTargetId(log.taskId, taskById)
+          : log.taskId;
+      const matchedTask = resolvedTaskId ? taskById.get(resolvedTaskId) : undefined;
+      const title = matchedTask?.title?.trim();
+      if (matchedTask && title && title !== '自由专注') {
+        groupKey = `task:${matchedTask.id}`;
+        displayName = matchedTask.title;
+      }
+    } else if (log.habitId) {
+      const matchedHabit = habitById.get(log.habitId);
+      const title = matchedHabit?.title?.trim();
+      if (matchedHabit && title && title !== '自由专注') {
+        groupKey = `habit:${matchedHabit.id}`;
+        displayName = matchedHabit.title;
+      }
+    }
+
+    const existing = focusByTarget.get(groupKey);
+    if (existing) {
+      existing.minutes += duration;
+    } else {
+      focusByTarget.set(groupKey, { name: displayName, minutes: duration });
+    }
   });
-  const taskTitleById = new Map((data.tasks || []).map((task) => [task.id, task.title]));
-  const habitTitleById = new Map((data.habits || []).map((habit) => [habit.id, habit.title]));
-  const focusTaskRanking = Array.from(focusByTask.entries())
-    .map(([id, minutes]) => ({
-      name: taskTitleById.get(id) || habitTitleById.get(id) || '自由专注',
-      minutes,
-    }))
+  const focusTaskRanking = Array.from(focusByTarget.values())
     .sort((a, b) => b.minutes - a.minutes)
     .slice(0, 6);
   const prevFocus = buildPrevRangeFocusMinutes({ data, rangeType, dateRange });
@@ -1110,7 +1183,10 @@ export const buildStatisticsViewModel = ({
     ? '—'
     : `${String(Math.floor(avgBedMinutes / 60)).padStart(2, '0')}:${String(avgBedMinutes % 60).padStart(2, '0')}`;
   const nightAwakeningSamples = mainNightSleepRecords
-    .filter((record) => typeof record.nightAwakenings === 'number');
+    .filter((record) => typeof record.nightAwakenings === 'number' && Number.isFinite(record.nightAwakenings));
+  const avgSleepDurationMinutes = validSleepDurations.length > 0
+    ? Math.round(validSleepDurations.reduce((sum, minutes) => sum + minutes, 0) / validSleepDurations.length)
+    : 0;
   const avgNightAwakenings = nightAwakeningSamples.length
     ? Number((nightAwakeningSamples.reduce((sum, record) => sum + (record.nightAwakenings ?? 0), 0) / nightAwakeningSamples.length).toFixed(1))
     : null;
@@ -1143,7 +1219,7 @@ export const buildStatisticsViewModel = ({
     }
   });
   const waterBucketSeries = rangeType === 'today'
-    ? sumByStatBuckets(buckets, waterByDate, waterByHour)
+    ? sumByStatBuckets(buckets, waterByDate, waterByHour, dayStartHour)
     : buckets.map((bucket) => {
         const effectiveBucketDates = (bucket.dates ?? []).filter((date) => date <= elapsedEnd);
         if (!effectiveBucketDates.length) return 0;
@@ -1265,7 +1341,8 @@ export const buildStatisticsViewModel = ({
   const focusDistribution = buildFocusTagDistribution(activeFocusLogs);
   const taskDistribution: DistributionPoint[] = [
     { name: '已完成', value: taskSummary.completed },
-    { name: '待办', value: Math.max(0, taskSummary.total - taskSummary.completed) },
+    { name: '待办', value: taskSummary.pending },
+    ...(taskSummary.skipped > 0 ? [{ name: '已跳过', value: taskSummary.skipped }] : []),
   ].filter((item) => item.value > 0);
 
   const averageSleepQuality = sleepMetrics.averageQuality ?? 0;
@@ -1313,7 +1390,7 @@ export const buildStatisticsViewModel = ({
     overviewMetrics,
     focusMetrics: [
       { id: 'focus-total', label: '区间专注时长', value: formatMinutes(totalFocusMinutes), unit: totalFocusMinutes >= 60 ? '' : '分钟', icon: 'focusDuration', tone: 'green' },
-      { id: 'tasks-completed', label: '已完成任务', value: `${taskSummary.completed}/${taskSummary.total}`, icon: 'completedTasks', tone: 'blue' },
+      { id: 'tasks-completed', label: '已完成任务', value: `${taskSummary.completed}/${activeTaskTotal}`, icon: 'completedTasks', tone: 'blue' },
       { id: 'habit-rate', label: '平均习惯打卡率', value: String(habitRate), unit: '%', icon: 'habitRate', tone: 'yellow' },
       { id: 'daily-focus', label: '日均专注', value: String(averageFocusMinutes), unit: '分钟', icon: 'dailyFocus', tone: 'green' },
     ],
@@ -1330,7 +1407,7 @@ export const buildStatisticsViewModel = ({
     progressRecords: activeProgressRecords.slice(0, 18),
     heatmapCells,
     sleepMetrics: [
-      { id: 'sleep-duration', label: '平均睡眠时长', value: formatDuration(Math.round(sleepMetrics.averageDurationMinutes ?? 0)), icon: 'progressDuration', tone: 'blue' },
+      { id: 'sleep-duration', label: '平均睡眠时长', value: formatDuration(avgSleepDurationMinutes), icon: 'progressDuration', tone: 'blue' },
       { id: 'sleep-quality', label: '平均睡眠质量', value: averageSleepQuality.toFixed(1), unit: '/5', icon: 'habitRate', tone: 'yellow' },
       { id: 'sleep-records', label: '记录天数', value: String(validSleepDurations.length), unit: '天', icon: 'progressDays', tone: 'green' },
     ],
@@ -1379,7 +1456,7 @@ export const buildStatisticsViewModel = ({
     sleepQualityDistribution,
     sleepRegularity,
     sleepGoalRate,
-    sleepAvgDurationMinutes: Math.round(sleepMetrics.averageDurationMinutes ?? 0),
+    sleepAvgDurationMinutes: avgSleepDurationMinutes,
     sleepAvgBedTimeText: avgBedTimeText,
     sleepAvgNightAwakenings: avgNightAwakenings,
     sleepRecordedNights: validSleepDurations.length,

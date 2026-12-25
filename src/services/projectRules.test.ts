@@ -404,4 +404,53 @@ describe('projectRules', () => {
       vi.useRealTimers();
     }
   });
+
+  it('T07-05: preserves persisted currentCount when startDate is moved to the future and restores progress when moved back', () => {
+    const countDayProject = makeProjectTask({
+      startDate: '2026-05-01',
+      progressConfig: {
+        type: 'count',
+        total: 21,
+        unit: '天',
+        currentCount: 3,
+      },
+    });
+    const timeDayProject = makeProjectTask({
+      id: 'project-time-day',
+      startDate: '2026-05-01',
+      progressConfig: {
+        type: 'time',
+        total: 21,
+        unit: '天',
+        currentCount: 4,
+      },
+    });
+
+    // Moving startDate into the future relative to 2026-05-10
+    const futureCountProject = { ...countDayProject, startDate: '2026-05-20' };
+    const futureTimeProject = { ...timeDayProject, startDate: '2026-05-20' };
+
+    const syncedCountFuture = syncProjectTask(futureCountProject, '2026-05-10');
+    expect(syncedCountFuture.task.projectMeta?.status).toBe('not_started');
+    expect(syncedCountFuture.task.status).toBe('todo');
+    expect(syncedCountFuture.task.progressConfig?.currentCount).toBe(3);
+
+    const syncedTimeFuture = syncProjectTask(futureTimeProject, '2026-05-10');
+    expect(syncedTimeFuture.task.projectMeta?.status).toBe('not_started');
+    expect(syncedTimeFuture.task.status).toBe('todo');
+    expect(syncedTimeFuture.task.progressConfig?.currentCount).toBe(4);
+
+    // Second sync remains idempotent and preserves currentCount
+    const syncedAgain = syncProjectTask(syncedCountFuture.task, '2026-05-10');
+    expect(syncedAgain.changed).toBe(false);
+    expect(syncedAgain.task.progressConfig?.currentCount).toBe(3);
+
+    // Moving startDate back to the original past date restores accumulated days
+    const restoredCountProject = syncProjectTask(
+      { ...syncedCountFuture.task, startDate: '2026-05-01' },
+      '2026-05-10',
+    );
+    expect(restoredCountProject.task.projectMeta?.status).toBe('in_progress');
+    expect(restoredCountProject.task.progressConfig?.currentCount).toBe(3);
+  });
 });

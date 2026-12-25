@@ -353,4 +353,83 @@ describe('captureElementToPngDataUrl', () => {
 
     await expect(captureElementToPngDataUrl(element)).resolves.toBe('data:image/png;base64,svg-inlined');
   });
+
+  it('T04-01: gracefully handles failed image decode/error without throwing and strips failed image in clone', async () => {
+    window.requestAnimationFrame = vi.fn((callback: FrameRequestCallback) => {
+      callback(16);
+      return 1;
+    });
+
+    const element = document.createElement('div');
+    const brokenImg = document.createElement('img');
+    brokenImg.src = 'lifemanager-file://C/missing.png';
+    Object.defineProperty(brokenImg, 'complete', {
+      configurable: true,
+      get: () => false,
+    });
+    (brokenImg as HTMLImageElement & { decode: () => Promise<void> }).decode = vi.fn(
+      () => Promise.reject(new Error('EncodingError: cannot decode')),
+    );
+    element.appendChild(brokenImg);
+
+    setTimeout(() => {
+      brokenImg.dispatchEvent(new Event('error'));
+    }, 0);
+
+    html2canvasMock.mockImplementation(async (_el: HTMLElement, opts?: { onclone?: (doc: Document, clonedEl?: HTMLElement) => void | Promise<void> }) => {
+      const clonedDocument = document.implementation.createHTMLDocument('clone');
+      clonedDocument.body.innerHTML = element.outerHTML;
+      const clonedEl = clonedDocument.body.firstElementChild as HTMLElement;
+
+      await opts?.onclone?.(clonedDocument, clonedEl);
+
+      const clonedImg = clonedEl.querySelector('img')!;
+      expect(clonedImg.hasAttribute('src')).toBe(false);
+      expect(clonedImg.style.visibility).toBe('hidden');
+
+      return { toDataURL: () => 'data:image/png;base64,ok-without-broken-img' };
+    });
+
+    await expect(captureElementToPngDataUrl(element, { frameCount: 1 })).resolves.toBe('data:image/png;base64,ok-without-broken-img');
+    expect(brokenImg.hasAttribute('data-export-image-failed')).toBe(false);
+  });
+
+  it('T04-01: retries without non-data images when html2canvas/toDataURL hits a CORS SecurityError', async () => {
+    window.requestAnimationFrame = vi.fn((callback: FrameRequestCallback) => {
+      callback(16);
+      return 1;
+    });
+
+    const element = document.createElement('div');
+    const img = document.createElement('img');
+    img.src = 'https://example.com/no-cors.png';
+    Object.defineProperty(img, 'complete', { configurable: true, get: () => true });
+    Object.defineProperty(img, 'naturalWidth', { configurable: true, get: () => 100 });
+    (img as HTMLImageElement & { decode: () => Promise<void> }).decode = vi.fn(() => Promise.resolve());
+    element.appendChild(img);
+
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    html2canvasMock
+      .mockImplementationOnce(async () => ({
+        toDataURL: () => {
+          const err = new Error('Tainted canvases may not be exported.');
+          err.name = 'SecurityError';
+          throw err;
+        },
+      }))
+      .mockImplementationOnce(async (_el: HTMLElement, opts?: { onclone?: (doc: Document, clonedEl?: HTMLElement) => void | Promise<void> }) => {
+        const clonedDocument = document.implementation.createHTMLDocument('clone');
+        clonedDocument.body.innerHTML = element.outerHTML;
+        const clonedEl = clonedDocument.body.firstElementChild as HTMLElement;
+        await opts?.onclone?.(clonedDocument, clonedEl);
+        expect(clonedEl.querySelector('img')?.hasAttribute('src')).toBe(false);
+        return { toDataURL: () => 'data:image/png;base64,fallback-clean' };
+      });
+
+    await expect(captureElementToPngDataUrl(element, { frameCount: 1 })).resolves.toBe('data:image/png;base64,fallback-clean');
+    expect(html2canvasMock).toHaveBeenCalledTimes(2);
+
+    warnSpy.mockRestore();
+  });
 });

@@ -1,6 +1,11 @@
 import dayjs from 'dayjs';
 import type { DBData, Task, TaskOccurrenceRecord, TaskStatus } from '../types';
-import { isValidCalendarDate } from '../utils/logicalDate';
+import {
+  diffCalendarDaysUtc,
+  isValidCalendarDate,
+  parsePureCalendarDateParts,
+  type ParsedCalendarDateParts,
+} from '../utils/logicalDate';
 
 type SnapshotLike = Pick<DBData, 'tasks' | 'taskOccurrences'> & {
   settings?: DBData['settings'];
@@ -111,9 +116,52 @@ const compareTaskViews = (left: Task, right: Task): number =>
   || (left.occurrenceMeta?.occurrenceDate ?? '').localeCompare(right.occurrenceMeta?.occurrenceDate ?? '')
   || left.id.localeCompare(right.id);
 
-const getWeekStart = (date: dayjs.Dayjs, startOfWeek: 0 | 1): dayjs.Dayjs => {
-  const offset = (date.day() - startOfWeek + 7) % 7;
-  return date.subtract(offset, 'day').startOf('day');
+const formatUtcPartsYmd = (utcDate: Date): string => {
+  const year = String(utcDate.getUTCFullYear()).padStart(4, '0');
+  const month = String(utcDate.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(utcDate.getUTCDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+};
+
+const resolveCalendarParts = (
+  input: string,
+): { ymd: string; parts: ParsedCalendarDateParts } | null => {
+  if (typeof input !== 'string') {
+    return null;
+  }
+
+  if (/^\d{4}-\d{2}-\d{2}$/.test(input)) {
+    const parts = parsePureCalendarDateParts(input);
+    return parts ? { ymd: input, parts } : null;
+  }
+
+  const parsed = dayjs(input);
+  if (!parsed.isValid()) {
+    return null;
+  }
+  const ymd = parsed.format('YYYY-MM-DD');
+  const parts = parsePureCalendarDateParts(ymd);
+  return parts ? { ymd, parts } : null;
+};
+
+const addUtcCalendarDays = (parts: ParsedCalendarDateParts, days: number): string => {
+  const utcDate = new Date(Date.UTC(parts.year, parts.month - 1, parts.day + days));
+  return formatUtcPartsYmd(utcDate);
+};
+
+const getUtcDayOfWeek = (parts: ParsedCalendarDateParts): number =>
+  new Date(Date.UTC(parts.year, parts.month - 1, parts.day)).getUTCDay();
+
+const getUtcDaysInMonth = (year: number, month: number): number =>
+  new Date(Date.UTC(year, month, 0)).getUTCDate();
+
+const getUtcWeekStartYmd = (
+  parts: ParsedCalendarDateParts,
+  startOfWeek: 0 | 1,
+): string => {
+  const dayOfWeek = getUtcDayOfWeek(parts);
+  const offset = (dayOfWeek - startOfWeek + 7) % 7;
+  return addUtcCalendarDays(parts, -offset);
 };
 
 export const matchesRecurringTaskOnDate = (
@@ -127,16 +175,14 @@ export const matchesRecurringTaskOnDate = (
     return false;
   }
 
-  if (/^\d{4}-\d{2}-\d{2}$/.test(date) && !isValidCalendarDate(date)) {
-    return false;
-  }
-  if (/^\d{4}-\d{2}-\d{2}$/.test(anchorStart) && !isValidCalendarDate(anchorStart)) {
+  const targetResolved = resolveCalendarParts(date);
+  const startResolved = resolveCalendarParts(anchorStart);
+  if (!targetResolved || !startResolved) {
     return false;
   }
 
-  const target = dayjs(date).startOf('day');
-  const start = dayjs(anchorStart).startOf('day');
-  if (!target.isValid() || !start.isValid() || target.isBefore(start, 'day')) {
+  const diffDays = diffCalendarDaysUtc(startResolved.ymd, targetResolved.ymd);
+  if (diffDays === null || diffDays < 0) {
     return false;
   }
 
@@ -144,8 +190,8 @@ export const matchesRecurringTaskOnDate = (
     if (!isValidCalendarDate(recurringRule.until)) {
       return false;
     }
-    const until = dayjs(recurringRule.until).startOf('day');
-    if (target.isAfter(until, 'day')) {
+    const untilDiff = diffCalendarDaysUtc(targetResolved.ymd, recurringRule.until);
+    if (untilDiff === null || untilDiff < 0) {
       return false;
     }
   }
@@ -153,43 +199,56 @@ export const matchesRecurringTaskOnDate = (
   const interval = Math.max(1, Math.floor(recurringRule.interval || 1));
 
   if (recurringRule.frequency === 'daily') {
-    return target.diff(start, 'day') % interval === 0;
+    return diffDays % interval === 0;
   }
 
   if (recurringRule.frequency === 'weekly') {
     const startOfWeek: 0 | 1 = options?.startOfWeek === 0 ? 0 : 1;
-    const diffWeeks = Math.round(
-      getWeekStart(target, startOfWeek).diff(getWeekStart(start, startOfWeek), 'day') / 7,
-    );
+    const startWeekYmd = getUtcWeekStartYmd(startResolved.parts, startOfWeek);
+    const targetWeekYmd = getUtcWeekStartYmd(targetResolved.parts, startOfWeek);
+    const weekDayDiff = diffCalendarDaysUtc(startWeekYmd, targetWeekYmd);
+    const diffWeeks = weekDayDiff === null ? -1 : Math.round(weekDayDiff / 7);
     if (diffWeeks < 0 || diffWeeks % interval !== 0) {
       return false;
     }
 
+    const targetDayOfWeek = getUtcDayOfWeek(targetResolved.parts);
     if (recurringRule.byDay?.length) {
       const normalizedDays = recurringRule.byDay.map((day) => (day === 7 ? 0 : day));
-      return normalizedDays.includes(target.day());
+      return normalizedDays.includes(targetDayOfWeek);
     }
 
-    return target.day() === start.day();
+    return targetDayOfWeek === getUtcDayOfWeek(startResolved.parts);
   }
 
   if (recurringRule.frequency === 'monthly') {
     const diffMonths =
-      (target.year() - start.year()) * 12 + (target.month() - start.month());
+      (targetResolved.parts.year - startResolved.parts.year) * 12
+      + (targetResolved.parts.month - startResolved.parts.month);
     if (diffMonths < 0 || diffMonths % interval !== 0) {
       return false;
     }
-    return target.date() === Math.min(start.date(), target.daysInMonth());
+    return (
+      targetResolved.parts.day
+      === Math.min(
+        startResolved.parts.day,
+        getUtcDaysInMonth(targetResolved.parts.year, targetResolved.parts.month),
+      )
+    );
   }
 
   if (recurringRule.frequency === 'yearly') {
-    const diffYears = target.year() - start.year();
+    const diffYears = targetResolved.parts.year - startResolved.parts.year;
     if (diffYears < 0 || diffYears % interval !== 0) {
       return false;
     }
     return (
-      target.month() === start.month()
-      && target.date() === Math.min(start.date(), target.daysInMonth())
+      targetResolved.parts.month === startResolved.parts.month
+      && targetResolved.parts.day
+        === Math.min(
+          startResolved.parts.day,
+          getUtcDaysInMonth(targetResolved.parts.year, targetResolved.parts.month),
+        )
     );
   }
 
@@ -200,64 +259,72 @@ export const resolveTasksForDateRange = (
   snapshot: SnapshotLike,
   options: ResolveTasksForDateRangeOptions,
 ): Task[] => {
+  const startResolved = resolveCalendarParts(options.startDate);
+  const endResolved = resolveCalendarParts(options.endDate);
+  if (!startResolved || !endResolved) {
+    return [];
+  }
+
+  const totalRangeDays = diffCalendarDaysUtc(startResolved.ymd, endResolved.ymd);
+  if (totalRangeDays === null || totalRangeDays < 0) {
+    return [];
+  }
+
   const normalizedOccurrences = normalizeOccurrenceRecords(snapshot.taskOccurrences)
     .filter((record) => !record.deletedAt);
   const occurrencesById = new Map(
-    normalizedOccurrences
-      .filter((record) => !record.deletedAt)
-      .map((record) => [record.id, record] as const),
+    normalizedOccurrences.map((record) => [record.id, record] as const),
+  );
+  const recurringTasks = snapshot.tasks.filter(
+    (task) => task.dateMode === 'recurring' && task.recurringRule && !task.deletedAt,
+  );
+  const recurringTaskById = new Map(
+    recurringTasks.map((task) => [task.id, task] as const),
   );
   const resolved: Task[] = [];
-  const start = dayjs(options.startDate);
-  const end = dayjs(options.endDate);
+  const emittedIds = new Set<string>();
 
   const resolvedStartOfWeek = resolveSnapshotStartOfWeek(snapshot, options.startOfWeek);
-  snapshot.tasks
-    .filter((task) => task.dateMode === 'recurring' && task.recurringRule && !task.deletedAt)
-    .forEach((task) => {
-      let cursor = start.clone();
-      while (cursor.isBefore(end, 'day') || cursor.isSame(end, 'day')) {
-        const occurrenceDate = cursor.format('YYYY-MM-DD');
-        if (matchesRecurringTaskOnDate(task, occurrenceDate, { startOfWeek: resolvedStartOfWeek })) {
-          const occurrence = occurrencesById.get(
-            buildTaskOccurrenceRecordId(task.id, occurrenceDate),
-          );
-          const status = resolveOccurrenceStatus(task.status, occurrence);
-          const effectiveDate = resolveOccurrenceEffectiveDate(occurrenceDate, occurrence);
-          if (
-            status !== 'skipped'
-            && effectiveDate >= options.startDate
-            && effectiveDate <= options.endDate
-          ) {
-            resolved.push(buildOccurrenceTaskView(task, occurrenceDate, occurrence));
+  recurringTasks.forEach((task) => {
+    for (let offset = 0; offset <= totalRangeDays; offset += 1) {
+      const occurrenceDate = addUtcCalendarDays(startResolved.parts, offset);
+      if (matchesRecurringTaskOnDate(task, occurrenceDate, { startOfWeek: resolvedStartOfWeek })) {
+        const occurrence = occurrencesById.get(
+          buildTaskOccurrenceRecordId(task.id, occurrenceDate),
+        );
+        const status = resolveOccurrenceStatus(task.status, occurrence);
+        const effectiveDate = resolveOccurrenceEffectiveDate(occurrenceDate, occurrence);
+        if (
+          status !== 'skipped'
+          && isValidCalendarDate(effectiveDate)
+          && effectiveDate >= startResolved.ymd
+          && effectiveDate <= endResolved.ymd
+        ) {
+          const view = buildOccurrenceTaskView(task, occurrenceDate, occurrence);
+          if (!emittedIds.has(view.id)) {
+            emittedIds.add(view.id);
+            resolved.push(view);
           }
         }
-        cursor = cursor.add(1, 'day');
       }
-    });
+    }
+  });
 
   normalizedOccurrences.forEach((occurrence) => {
-    if (!occurrence.effectiveDate) {
+    if (!occurrence.effectiveDate || !isValidCalendarDate(occurrence.effectiveDate)) {
       return;
     }
 
-    if (occurrence.effectiveDate < options.startDate || occurrence.effectiveDate > options.endDate) {
+    if (!isValidCalendarDate(occurrence.occurrenceDate)) {
       return;
     }
 
-    const task = snapshot.tasks.find(
-      (item) =>
-        item.id === occurrence.taskId
-        && item.dateMode === 'recurring'
-        && item.recurringRule
-        && !item.deletedAt,
-    );
+    if (occurrence.effectiveDate < startResolved.ymd || occurrence.effectiveDate > endResolved.ymd) {
+      return;
+    }
 
+    const task = recurringTaskById.get(occurrence.taskId);
     if (!task) {
-      return;
-    }
-
-    if (!matchesRecurringTaskOnDate(task, occurrence.occurrenceDate, { startOfWeek: resolvedStartOfWeek })) {
       return;
     }
 
@@ -267,10 +334,11 @@ export const resolveTasksForDateRange = (
     }
 
     const occurrenceId = buildTaskOccurrenceRecordId(task.id, occurrence.occurrenceDate);
-    if (resolved.some((item) => item.id === occurrenceId)) {
+    if (emittedIds.has(occurrenceId)) {
       return;
     }
 
+    emittedIds.add(occurrenceId);
     resolved.push(buildOccurrenceTaskView(task, occurrence.occurrenceDate, occurrence));
   });
 
@@ -293,6 +361,10 @@ export const resolveRecurringOccurrenceTask = (
   occurrenceDate: string,
   options?: { startOfWeek?: 0 | 1 },
 ): Task | undefined => {
+  if (!isValidCalendarDate(occurrenceDate)) {
+    return undefined;
+  }
+
   const task = snapshot.tasks.find(
     (item) =>
       item.id === taskId
@@ -309,6 +381,10 @@ export const resolveRecurringOccurrenceTask = (
   );
 
   if (occurrence?.statusOverride === 'skipped') {
+    return undefined;
+  }
+
+  if (occurrence?.effectiveDate && !isValidCalendarDate(occurrence.effectiveDate)) {
     return undefined;
   }
 

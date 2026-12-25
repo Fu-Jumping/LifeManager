@@ -203,6 +203,7 @@ export function filterTaskManagerTasks(
     if (options.quadrantFilter && task.quadrant !== options.quadrantFilter) return false;
 
     if (project) {
+      if (shouldCheckCompleted && !options.showCompleted && getProjectStatus(task, resolvedDate, options.dayStartHour) === 'completed') return false;
       if (options.projectKindFilter && getProjectKind(task) !== options.projectKindFilter) return false;
       if (options.projectStatusFilter && getProjectStatus(task, resolvedDate, options.dayStartHour) !== options.projectStatusFilter) return false;
     } else {

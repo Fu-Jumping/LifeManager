@@ -203,21 +203,37 @@ const sameBoundsPosition = (left: Pick<Bounds, 'x' | 'y'>, right: Pick<Bounds, '
 
 const buildContentCalibrationBounds = (
   target: Bounds,
-  actualContent: Pick<Bounds, 'width' | 'height'>,
+  actualContent: Pick<Bounds, 'x' | 'y' | 'width' | 'height'>,
+  actualOuter?: Pick<Bounds, 'x' | 'y'>,
 ): Bounds | null => {
   const widthDelta = actualContent.width - target.width;
   const heightDelta = actualContent.height - target.height;
-  if (widthDelta === 0 && heightDelta === 0) {
+  const frameOffsetX = actualOuter ? actualContent.x - actualOuter.x : 0;
+  const frameOffsetY = actualOuter ? actualContent.y - actualOuter.y : 0;
+  const posDiffers = actualOuter
+    ? (actualOuter.x !== target.x || actualOuter.y !== target.y)
+    : false;
+
+  if (widthDelta === 0 && heightDelta === 0 && !posDiffers) {
     return null;
   }
 
   return {
-    x: target.x,
-    y: target.y,
+    x: target.x + frameOffsetX,
+    y: target.y + frameOffsetY,
     width: Math.max(1, target.width - widthDelta),
     height: Math.max(1, target.height - heightDelta),
   };
 };
+
+const isWithinDpiRoundingTolerance = (
+  left: Pick<Bounds, 'width' | 'height'>,
+  right: Pick<Bounds, 'width' | 'height'>,
+  maxDelta = 1,
+): boolean => (
+  Math.abs(left.width - right.width) <= maxDelta
+  && Math.abs(left.height - right.height) <= maxDelta
+);
 
 const boundsFromContentSize = (
   windowBounds: Pick<Bounds, 'x' | 'y'>,
@@ -240,12 +256,45 @@ const containsPoint = (
   y <= display.bounds.y + display.bounds.height
 );
 
+const getIntersectionArea = (
+  a: Pick<Bounds, 'x' | 'y' | 'width' | 'height'>,
+  b: Pick<Bounds, 'x' | 'y' | 'width' | 'height'>,
+): number => {
+  const overlapX = Math.max(0, Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x));
+  const overlapY = Math.max(0, Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y));
+  return overlapX * overlapY;
+};
+
 const findDisplayForBounds = (
   bounds: Bounds,
   displays: Array<Pick<Display, 'bounds' | 'workArea'>>,
 ) => {
   const centerX = bounds.x + bounds.width / 2;
   const centerY = bounds.y + bounds.height / 2;
+  let bestDisplay: Pick<Display, 'bounds' | 'workArea'> | undefined;
+  let bestArea = 0;
+  let bestContainsCenter = false;
+
+  for (const item of displays) {
+    const area = getIntersectionArea(bounds, item.bounds);
+    if (area <= 0) {
+      continue;
+    }
+    const hasCenter = containsPoint(item, centerX, centerY);
+    if (
+      area > bestArea
+      || (area === bestArea && hasCenter && !bestContainsCenter)
+    ) {
+      bestDisplay = item;
+      bestArea = area;
+      bestContainsCenter = hasCenter;
+    }
+  }
+
+  if (bestDisplay) {
+    return bestDisplay;
+  }
+
   return displays.find((item) => containsPoint(item, centerX, centerY));
 };
 
@@ -329,6 +378,8 @@ export const createFocusFloatingWindowManager = ({
   let creatingWindowPromise: Promise<ElectronBrowserWindow | null> | null = null;
   let toggleQueue: Promise<unknown> = Promise.resolve();
   let pendingProgrammaticResize: { bounds: Bounds; expiresAtMs: number } | null = null;
+  let pendingReconstrainGuard: { size: Pick<Bounds, 'width' | 'height'>; expiresAtMs: number } | null = null;
+  let isApplyingProgrammaticBounds = false;
   let nativeResizeCommitTimer: ReturnType<typeof setTimeout> | null = null;
   let displaySettings = normalizeFocusFloatingDisplaySettings(
     store.get(FOCUS_FLOATING_WINDOW_DISPLAY_KEY),
@@ -423,79 +474,74 @@ export const createFocusFloatingWindowManager = ({
   const applyWindowBounds = (bounds: Bounds) => {
     if (!floatingWindow || floatingWindow.isDestroyed()) return null;
 
-    return withProgrammaticSizeLimitsRelaxed(bounds, () => {
-      if (!floatingWindow || floatingWindow.isDestroyed()) return null;
+    isApplyingProgrammaticBounds = true;
+    try {
+      return withProgrammaticSizeLimitsRelaxed(bounds, () => {
+        if (!floatingWindow || floatingWindow.isDestroyed()) return null;
 
-      if (typeof floatingWindow.setContentBounds === 'function') {
-        floatingWindow.setContentBounds(bounds);
-      } else if (typeof floatingWindow.setBounds === 'function') {
-        floatingWindow.setBounds(bounds);
-      } else {
-        floatingWindow.setSize(bounds.width, bounds.height);
-        floatingWindow.setPosition(bounds.x, bounds.y);
-        return bounds;
-      }
+        if (typeof floatingWindow.setContentBounds === 'function') {
+          floatingWindow.setContentBounds(bounds);
+        } else if (typeof floatingWindow.setBounds === 'function') {
+          floatingWindow.setBounds(bounds);
+          return bounds;
+        } else {
+          floatingWindow.setSize(bounds.width, bounds.height);
+          floatingWindow.setPosition(bounds.x, bounds.y);
+          return bounds;
+        }
 
-      const afterSetBounds = floatingWindow.getBounds();
-      const afterSetContentBounds = typeof floatingWindow.getContentBounds === 'function'
-        ? floatingWindow.getContentBounds()
-        : afterSetBounds;
-      if (
-        sameBoundsSize(afterSetContentBounds, bounds) &&
-        sameBoundsPosition(afterSetBounds, bounds)
-      ) {
-        return bounds;
-      }
-
-      const calibratedBounds = typeof floatingWindow.setContentBounds === 'function'
-        ? buildContentCalibrationBounds(bounds, afterSetContentBounds)
-        : null;
-      if (calibratedBounds) {
-        floatingWindow.setContentBounds(calibratedBounds);
-
-        const afterCalibration = floatingWindow.getBounds();
-        const afterCalibrationContentBounds = typeof floatingWindow.getContentBounds === 'function'
+        const afterSetBounds = floatingWindow.getBounds();
+        const afterSetContentBounds = typeof floatingWindow.getContentBounds === 'function'
           ? floatingWindow.getContentBounds()
-          : afterCalibration;
+          : afterSetBounds;
         if (
-          sameBoundsSize(afterCalibrationContentBounds, bounds) &&
-          sameBoundsPosition(afterCalibration, bounds)
+          sameBoundsSize(afterSetContentBounds, bounds) &&
+          sameBoundsPosition(afterSetBounds, bounds)
         ) {
           return bounds;
         }
-      }
 
-      if (typeof floatingWindow.setContentBounds === 'function') {
-        floatingWindow.setContentBounds(calibratedBounds ?? bounds);
-      } else if (typeof floatingWindow.setContentSize === 'function') {
-        floatingWindow.setContentSize(bounds.width, bounds.height);
-      } else if (typeof floatingWindow.setSize === 'function') {
-        floatingWindow.setSize(bounds.width, bounds.height);
-      }
-      if (typeof floatingWindow.setPosition === 'function') {
-        floatingWindow.setPosition(bounds.x, bounds.y);
-      }
+        const calibratedBounds = buildContentCalibrationBounds(
+          bounds,
+          afterSetContentBounds,
+          afterSetBounds,
+        );
+        if (calibratedBounds) {
+          floatingWindow.setContentBounds(calibratedBounds);
 
-      const afterFallback = floatingWindow.getBounds();
-      const afterFallbackContentBounds = typeof floatingWindow.getContentBounds === 'function'
-        ? floatingWindow.getContentBounds()
-        : afterFallback;
-      if (
-        sameBoundsSize(afterFallbackContentBounds, bounds) &&
-        sameBoundsPosition(afterFallback, bounds)
-      ) {
+          const afterCalibration = floatingWindow.getBounds();
+          const afterCalibrationContentBounds = typeof floatingWindow.getContentBounds === 'function'
+            ? floatingWindow.getContentBounds()
+            : afterCalibration;
+          if (
+            sameBoundsSize(afterCalibrationContentBounds, bounds) &&
+            sameBoundsPosition(afterCalibration, bounds)
+          ) {
+            return bounds;
+          }
+        }
+
+        const currentBounds = floatingWindow.getBounds();
+        const currentContentBounds = typeof floatingWindow.getContentBounds === 'function'
+          ? floatingWindow.getContentBounds()
+          : currentBounds;
+        if (!sameBoundsPosition(currentBounds, bounds) && typeof floatingWindow.setPosition === 'function') {
+          floatingWindow.setPosition(bounds.x, bounds.y);
+        }
+
+        // setContentBounds 已调用时绝不再回退到 setBounds(bounds)，避免将内容尺寸误当成外框尺寸覆盖。
+        if (!isWithinDpiRoundingTolerance(currentContentBounds, bounds, 1) && !calibratedBounds) {
+          floatingWindow.setContentBounds(bounds);
+        }
         return bounds;
-      }
-
-      if (typeof floatingWindow.setBounds === 'function') {
-        floatingWindow.setBounds(bounds);
-      }
-      return bounds;
-    });
+      });
+    } finally {
+      isApplyingProgrammaticBounds = false;
+    }
   };
 
   const persistBounds = () => {
-    if (!floatingWindow || floatingWindow.isDestroyed()) return;
+    if (isApplyingProgrammaticBounds || !floatingWindow || floatingWindow.isDestroyed()) return;
     const bounds = floatingWindow.getBounds();
     const size = getCurrentSize();
     store.set(FOCUS_FLOATING_WINDOW_BOUNDS_KEY, {
@@ -526,8 +572,17 @@ export const createFocusFloatingWindowManager = ({
     notifyDisplaySettingsChanged();
   };
 
+  const getActiveReconstrainGuard = () => {
+    if (!pendingReconstrainGuard) return null;
+    if (pendingReconstrainGuard.expiresAtMs <= Date.now()) {
+      pendingReconstrainGuard = null;
+      return null;
+    }
+    return pendingReconstrainGuard;
+  };
+
   const persistResizedWindowState = () => {
-    if (!floatingWindow || floatingWindow.isDestroyed()) return;
+    if (isApplyingProgrammaticBounds || !floatingWindow || floatingWindow.isDestroyed()) return;
     const bounds = floatingWindow.getBounds();
     const contentBounds = typeof floatingWindow.getContentBounds === 'function'
       ? floatingWindow.getContentBounds()
@@ -541,6 +596,16 @@ export const createFocusFloatingWindowManager = ({
         effectiveBounds.height !== pendingResize.bounds.height
       )
     ) {
+      if (isWithinDpiRoundingTolerance(effectiveBounds, pendingResize.bounds, 1)) {
+        pendingProgrammaticResize = null;
+        store.set(FOCUS_FLOATING_WINDOW_BOUNDS_KEY, {
+          x: effectiveBounds.x,
+          y: effectiveBounds.y,
+          width: pendingResize.bounds.width,
+          height: pendingResize.bounds.height,
+        });
+        return;
+      }
       applyWindowBounds(pendingResize.bounds);
       store.set(FOCUS_FLOATING_WINDOW_BOUNDS_KEY, pendingResize.bounds);
       notifyDisplaySettingsChanged();
@@ -555,7 +620,49 @@ export const createFocusFloatingWindowManager = ({
       pendingProgrammaticResize = null;
     }
 
-    const size = clampSize(effectiveBounds.width, effectiveBounds.height);
+    const configuredSize = getCurrentSize();
+    const clampedNativeSize = clampSize(effectiveBounds.width, effectiveBounds.height);
+    const reconstrainGuard = getActiveReconstrainGuard();
+    const isReconstrainDpiDrift = Boolean(
+      reconstrainGuard
+      && isWithinDpiRoundingTolerance(clampedNativeSize, reconstrainGuard.size, 2),
+    );
+    const isOnePixelDpiDrift =
+      !sameBoundsSize(clampedNativeSize, configuredSize)
+      && isWithinDpiRoundingTolerance(clampedNativeSize, configuredSize, 1);
+
+    if (isReconstrainDpiDrift || isOnePixelDpiDrift) {
+      const preservedSize = isReconstrainDpiDrift && reconstrainGuard
+        ? reconstrainGuard.size
+        : configuredSize;
+      pendingReconstrainGuard = null;
+      const clampedBounds = constrainBoundsToDisplay(
+        {
+          x: effectiveBounds.x,
+          y: effectiveBounds.y,
+          width: preservedSize.width,
+          height: preservedSize.height,
+        },
+        screen.getAllDisplays(),
+        screen.getPrimaryDisplay(),
+        preservedSize,
+      );
+      if (clampedBounds.x !== effectiveBounds.x || clampedBounds.y !== effectiveBounds.y) {
+        isApplyingProgrammaticBounds = true;
+        try {
+          if (typeof floatingWindow.setPosition === 'function') {
+            floatingWindow.setPosition(clampedBounds.x, clampedBounds.y);
+          }
+        } finally {
+          isApplyingProgrammaticBounds = false;
+        }
+      }
+      store.set(FOCUS_FLOATING_WINDOW_BOUNDS_KEY, clampedBounds);
+      return;
+    }
+
+    pendingReconstrainGuard = null;
+    const size = clampedNativeSize;
     const nextBounds = constrainBoundsToDisplay(
       {
         x: effectiveBounds.x,
@@ -588,6 +695,7 @@ export const createFocusFloatingWindowManager = ({
   };
 
   const scheduleNativeResizeCommit = () => {
+    if (isApplyingProgrammaticBounds) return;
     clearNativeResizeCommitTimer();
     nativeResizeCommitTimer = setTimeout(() => {
       nativeResizeCommitTimer = null;
@@ -596,6 +704,7 @@ export const createFocusFloatingWindowManager = ({
   };
 
   const commitNativeResizeState = () => {
+    if (isApplyingProgrammaticBounds) return;
     clearNativeResizeCommitTimer();
     persistResizedWindowState();
   };
@@ -670,10 +779,15 @@ export const createFocusFloatingWindowManager = ({
       height: currentSize.height,
     };
 
-    if (typeof floatingWindow.setPosition === 'function') {
-      floatingWindow.setPosition(nextBounds.x, nextBounds.y);
-    } else {
-      floatingWindow.setBounds(nextBounds);
+    isApplyingProgrammaticBounds = true;
+    try {
+      if (typeof floatingWindow.setPosition === 'function') {
+        floatingWindow.setPosition(nextBounds.x, nextBounds.y);
+      } else {
+        floatingWindow.setBounds(nextBounds);
+      }
+    } finally {
+      isApplyingProgrammaticBounds = false;
     }
 
     store.set(FOCUS_FLOATING_WINDOW_BOUNDS_KEY, storedBounds);
@@ -756,6 +870,10 @@ export const createFocusFloatingWindowManager = ({
           }
           return null;
         }
+        pendingReconstrainGuard = {
+          size: getCurrentSize(),
+          expiresAtMs: Date.now() + PROGRAMMATIC_RESIZE_GUARD_MS,
+        };
         applyWindowSizeAndBounds({ guardProgrammaticResize: false });
         return win;
       } catch (error) {
@@ -793,6 +911,10 @@ export const createFocusFloatingWindowManager = ({
 
   const reconstrainWindow = () => {
     if (!floatingWindow || floatingWindow.isDestroyed()) return;
+    pendingReconstrainGuard = {
+      size: getCurrentSize(),
+      expiresAtMs: Date.now() + PROGRAMMATIC_RESIZE_GUARD_MS,
+    };
     applyWindowSizeAndBounds({ guardProgrammaticResize: false });
   };
   screen.on?.('display-removed', reconstrainWindow);
@@ -878,6 +1000,10 @@ export const createFocusFloatingWindowManager = ({
       displaySettings = normalizeFocusFloatingDisplaySettings(
         store.get(FOCUS_FLOATING_WINDOW_DISPLAY_KEY),
       );
+      pendingReconstrainGuard = {
+        size: getCurrentSize(),
+        expiresAtMs: Date.now() + PROGRAMMATIC_RESIZE_GUARD_MS,
+      };
       notifyDisplaySettingsChanged();
       applyWindowSizeAndBounds({ guardProgrammaticResize: false });
       return { ...displaySettings };
@@ -1006,6 +1132,7 @@ export const createFocusFloatingWindowManager = ({
       hiddenForMainFullscreen = false;
       clearNativeResizeCommitTimer();
       pendingProgrammaticResize = null;
+      pendingReconstrainGuard = null;
       if (target && !target.isDestroyed()) {
         target.hide();
         target.destroy?.();

@@ -101,11 +101,11 @@ export const useFileSystem = () => {
   const treeLoadSeqRef = useRef(0);
   const externalRefreshSeqRef = useRef(0);
   const openingTargetPathRef = useRef<string | null>(null);
+  const pendingSwitchTargetRef = useRef<{ requestId: number; path: string } | null>(null);
   const saveTimerRef = useRef<number | null>(null);
   const pendingSaveRef = useRef<Map<string, PendingSave>>(new Map());
   const currentWritePromiseRef = useRef<Promise<WriteStepOutcome> | null>(null);
   const currentWriteRef = useRef<PendingSave | null>(null);
-  const lastWriteLeaseBlockedRef = useRef(false);
   const switchingRootRef = useRef(false);
 
   const syncMissingTarget = useCallback((nextMissing: MissingTargetDraft | null) => {
@@ -148,6 +148,7 @@ export const useFileSystem = () => {
 
   const loadTreeNodes = useCallback(async (): Promise<FileNode[] | null> => {
     const seq = ++treeLoadSeqRef.current;
+    const openSeqAtStart = openRequestIdRef.current;
     setIsLoading(true);
     try {
       const res = await api.readDir();
@@ -160,7 +161,12 @@ export const useFileSystem = () => {
         if (res.rootPath) {
           setRootPath(res.rootPath);
         }
-        if (!activeFileRef.current && !openingTargetPathRef.current) {
+        if (
+          !activeFileRef.current
+          && !openingTargetPathRef.current
+          && !pendingSwitchTargetRef.current
+          && openSeqAtStart === openRequestIdRef.current
+        ) {
           const previewDefault = isFigmaNotesPreview()
             ? getFigmaNotesPreviewDefaultFile(res.data)
             : null;
@@ -172,7 +178,13 @@ export const useFileSystem = () => {
             if (seq !== treeLoadSeqRef.current || openSeq !== openRequestIdRef.current) {
               return null;
             }
-            if (fileRes.success && typeof fileRes.content === 'string' && !activeFileRef.current && !openingTargetPathRef.current) {
+            if (
+              fileRes.success
+              && typeof fileRes.content === 'string'
+              && !activeFileRef.current
+              && !openingTargetPathRef.current
+              && !pendingSwitchTargetRef.current
+            ) {
               syncActiveFile(targetDefaultFile);
               syncDraftContent(fileRes.content);
               syncPersistedContent(fileRes.content);
@@ -229,6 +241,7 @@ export const useFileSystem = () => {
           break;
         }
         const [pathKey, nextSave] = nextEntry;
+        clearSaveTimer();
         pendingSaveRef.current.delete(pathKey);
         setSaveState('saving');
 
@@ -245,7 +258,6 @@ export const useFileSystem = () => {
               const isLeaseBlocked =
                 res.code === 'EXTERNAL_WRITE_LEASE_ACTIVE'
                 || String(res.error || '').includes('EXTERNAL_WRITE_LEASE_ACTIVE');
-              lastWriteLeaseBlockedRef.current = isLeaseBlocked;
 
               // NOTES-1 Path B: 写盘在途期间应用内重命名/移动了文件或父目录，自动迁到新路径重试，不报错不死锁。
               if (wasRelocatedInFlight && !isLeaseBlocked && relocatedRetries < MAX_RELOCATED_WRITE_RETRIES) {
@@ -274,17 +286,29 @@ export const useFileSystem = () => {
                 return 'failed';
               }
 
-              if (!isLeaseBlocked && !pendingSaveRef.current.has(effectivePathKey)) {
+              // T10-02: 无论是写锁拦截还是普通写盘失败，均保留尚未落盘的草稿，避免切文件或解锁后丢失。
+              if (!pendingSaveRef.current.has(effectivePathKey)) {
                 pendingSaveRef.current.set(effectivePathKey, {
                   path: effectivePath,
                   content: nextSave.content,
                 });
               }
+              if (isLeaseBlocked) {
+                markRendererDirty('notes-editor', '本地笔记');
+              }
               setSaveState('error');
-              message.error(toAppUserFriendlyError(res.error, '保存文件失败'));
+              if (isLeaseBlocked) {
+                message.warning(
+                  toAppUserFriendlyError(
+                    res.error,
+                    '当前处于只读观战模式，未保存草稿已保留，请等待外部整理完成后再试',
+                  ),
+                );
+              } else {
+                message.error(toAppUserFriendlyError(res.error, '保存文件失败'));
+              }
               return 'failed';
             }
-            lastWriteLeaseBlockedRef.current = false;
 
             if (
               missingTargetRef.current
@@ -421,6 +445,13 @@ export const useFileSystem = () => {
 
       if (openingTargetPathRef.current && isWithinPrefix(openingTargetPathRef.current, oldPrefix)) {
         openingTargetPathRef.current = rewritePathPrefix(openingTargetPathRef.current, oldPrefix, newPrefix);
+      }
+
+      if (pendingSwitchTargetRef.current && isWithinPrefix(pendingSwitchTargetRef.current.path, oldPrefix)) {
+        pendingSwitchTargetRef.current = {
+          ...pendingSwitchTargetRef.current,
+          path: rewritePathPrefix(pendingSwitchTargetRef.current.path, oldPrefix, newPrefix),
+        };
       }
 
       if (currentWriteRef.current && isWithinPrefix(currentWriteRef.current.path, oldPrefix)) {
@@ -575,7 +606,10 @@ export const useFileSystem = () => {
 
       const requestId = openRequestIdRef.current + 1;
       openRequestIdRef.current = requestId;
-      openingTargetPathRef.current = path;
+      // T10-03: 冲洗旧文件期间尚未开始读取新文件，绝不提前把 openingTargetPathRef 设为目标路径 B，
+      // 确保旧文件 A 在写盘等待期间的新输入不会被 updateDraft 静默丢弃。
+      openingTargetPathRef.current = null;
+      pendingSwitchTargetRef.current = { requestId, path };
 
       try {
         if (switchingFiles) {
@@ -583,14 +617,23 @@ export const useFileSystem = () => {
           if (requestId !== openRequestIdRef.current) {
             return false;
           }
-          if (!flushed && !lastWriteLeaseBlockedRef.current) {
+          if (!flushed) {
             return false;
           }
         }
 
+        const targetAfterFlush =
+          pendingSwitchTargetRef.current?.requestId === requestId
+            ? pendingSwitchTargetRef.current.path
+            : path;
+        if (pendingSwitchTargetRef.current?.requestId === requestId) {
+          pendingSwitchTargetRef.current = null;
+        }
+        openingTargetPathRef.current = targetAfterFlush;
+
         // NOTES-8: 若在途期间发生了 renameNode/moveNode，openingTargetPathRef 会同步改写为新路径；
         // 读取与落态均以当前追踪路径为准，并在失败时沿新路径重试，finally 仅校验 requestId 以彻底防止锁死。
-        let currentTargetPath = openingTargetPathRef.current ?? path;
+        let currentTargetPath = openingTargetPathRef.current ?? targetAfterFlush;
         let res = await api.readFile(currentTargetPath);
         let relocateReadRetries = 0;
         while (
@@ -647,6 +690,9 @@ export const useFileSystem = () => {
         message.error(toAppUserFriendlyError(error, '读取笔记内容失败'));
         return false;
       } finally {
+        if (pendingSwitchTargetRef.current?.requestId === requestId) {
+          pendingSwitchTargetRef.current = null;
+        }
         if (requestId === openRequestIdRef.current) {
           openingTargetPathRef.current = null;
         }
@@ -797,6 +843,7 @@ export const useFileSystem = () => {
       cancelPendingSaveForPrefix(path);
       openRequestIdRef.current += 1;
       openingTargetPathRef.current = null;
+      pendingSwitchTargetRef.current = null;
       clearSelectionForPrefix(path);
       const nextTree = await loadTreeNodes();
       if (wasActiveAffected && nextTree) {
@@ -852,6 +899,7 @@ export const useFileSystem = () => {
         clearRendererDirty('notes-editor');
         openRequestIdRef.current += 1;
         openingTargetPathRef.current = null;
+        pendingSwitchTargetRef.current = null;
         clearSaveTimer();
         setRootPath(res.rootPath || nextRoot);
         syncActiveFile(null);

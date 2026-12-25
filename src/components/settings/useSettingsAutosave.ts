@@ -314,7 +314,7 @@ export const useSettingsAutosave = ({ onError }: UseSettingsAutosaveOptions = {}
 
     const runLoop = async (): Promise<boolean> => {
       let allSucceeded = true;
-      const hasUnrevertedFailure = false;
+      let hasUnrevertedFailure = false;
       let latestErrorMessage: string | null = null;
       markDirty();
       clearStatusResetTimer();
@@ -378,6 +378,9 @@ export const useSettingsAutosave = ({ onError }: UseSettingsAutosaveOptions = {}
               return !hasUnrevertedFailure;
             }
             allSucceeded = false;
+            if (!isExternalWriteLeaseError(error)) {
+              hasUnrevertedFailure = true;
+            }
             latestErrorMessage = '联网搜索配置保存失败';
             const revertedWebSearch = buildDisplayedWebSearch(lastCommittedWebSearchRef.current);
             webSearchRef.current = revertedWebSearch;
@@ -424,6 +427,9 @@ export const useSettingsAutosave = ({ onError }: UseSettingsAutosaveOptions = {}
               return !hasUnrevertedFailure;
             }
             allSucceeded = false;
+            if (!isExternalWriteLeaseError(error)) {
+              hasUnrevertedFailure = true;
+            }
             const friendly = toAppUserFriendlyError(error, '设置保存失败，请稍后重试');
             latestErrorMessage = friendly;
             const reverted = buildDisplayedSettings(lastCommittedSettingsRef.current);
@@ -445,14 +451,16 @@ export const useSettingsAutosave = ({ onError }: UseSettingsAutosaveOptions = {}
         return !hasUnrevertedFailure;
       }
 
-      hasUnrevertedFailureRef.current = hasUnrevertedFailure;
+      hasUnrevertedFailureRef.current = allSucceeded
+        ? false
+        : (hasUnrevertedFailureRef.current || hasUnrevertedFailure);
       if (allSucceeded) {
         markJustSaved();
       } else if (mountedRef.current) {
         setSaveError(latestErrorMessage ?? '设置保存失败，请稍后重试');
         setSaveStatus('error');
       }
-      return !hasUnrevertedFailure;
+      return !hasUnrevertedFailureRef.current;
     };
 
     const promise = runLoop();

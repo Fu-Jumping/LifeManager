@@ -217,4 +217,29 @@ describe('countdown metrics', () => {
     });
     expect(pastTarget.progress).toBe(100);
   });
+
+  it('T07-07: rolls yearly repeating countdowns to the next valid occurrence including Feb 29 clamping', () => {
+    // 1. 过去日期的周年纪念日自动顺延到下一年
+    const metrics = getCountdownMetrics('2020-05-20', dayjs('2026-09-05 10:00:00'), true, 0, true);
+    expect(metrics).toMatchObject({
+      days: 257,
+      isPast: false,
+      isToday: false,
+      isAllDay: true,
+      isValid: true,
+    });
+
+    // 2. 周期进度按上一周年 (2026-05-20) -> 下一周年 (2027-05-20) 计算
+    const summary = getCountdownProgressSummary('2020-05-20', '2020-05-20', {
+      now: dayjs('2026-09-05 10:00:00'),
+      isAllDay: true,
+      repeatYearly: true,
+    });
+    expect(summary.totalDays).toBe(365);
+    expect(summary.elapsedDays).toBe(108);
+
+    // 3. 闰年 2 月 29 日在平年夹紧为 2 月 28 日
+    const leapClamp = getCountdownMetrics('2024-02-29', dayjs('2026-02-28 10:00:00'), true, 0, true);
+    expect(leapClamp).toMatchObject({ days: 0, isToday: true, isPast: false });
+  });
 });

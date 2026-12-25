@@ -21,7 +21,8 @@ import { resolveRecurringOccurrenceTask } from '../services/recurringTasks';
 import { formatLocalDateFromIso, formatLogicalDate, normalizeDayStartHour, parseHourMinute } from '../utils/logicalDate';
 import { useTheme } from '../context/ThemeContext';
 import { getDefaultTaskColorForTheme } from '../shared/taskDefaults';
-import { PaperModal } from './paper/Paper';
+import { PaperModal, paperFloatingPanelClassNames } from './paper';
+import { isImeComposingEvent } from '../utils/interactionGuards';
 import { IconLabel } from './generated-icons/IconLabel';
 import PcColorSwatchField from './PcDialogControls';
 import { DSButton, DSInput, DSSegmented, DSTag } from './design-system';
@@ -101,6 +102,7 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
   const { currentTheme } = useTheme();
   const hasUserChangedColorRef = useRef(false);
   const hasUserChangedDateRef = useRef(false);
+  const prevDateModeRef = useRef<Task['dateMode'] | undefined>(undefined);
   const initializedKeyRef = useRef<string | null>(null);
   const currentThemeRef = useRef(currentTheme);
   currentThemeRef.current = currentTheme;
@@ -158,6 +160,7 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
       timeModeRef.current = 'all_day';
       hasUserChangedColorRef.current = false;
       hasUserChangedDateRef.current = false;
+      prevDateModeRef.current = undefined;
       initializedKeyRef.current = null;
       return;
     }
@@ -171,6 +174,7 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
     hasUserChangedColorRef.current = false;
     hasUserChangedDateRef.current = false;
     if (task) {
+      prevDateModeRef.current = task.dateMode || 'single';
       form.resetFields();
       const initialDesc = task.description || '';
       initialDescriptionRef.current = initialDesc;
@@ -209,6 +213,7 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
         },
       });
     } else {
+      prevDateModeRef.current = 'single';
       form.resetFields();
       initialDescriptionRef.current = '';
       descriptionRef.current = '';
@@ -274,12 +279,17 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
       }
       return {
         ...candidate,
+        recurringRule: undefined,
+        progressConfig: undefined,
         projectMeta: undefined,
       };
     }
 
     const progressConfig = candidate.progressConfig;
-    let preparedCandidate: Task = candidate;
+    let preparedCandidate: Task = {
+      ...candidate,
+      recurringRule: undefined,
+    };
     if (
       progressConfig.type === 'time'
       && progressConfig.unit !== '天'
@@ -560,6 +570,7 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
               okText={isRecurringOccurrence ? '跳过此次' : '删除'}
               cancelText="取消"
               okButtonProps={{ danger: true, loading: isSaving, disabled: isSaving }}
+              classNames={{ root: paperFloatingPanelClassNames.popconfirm }}
             >
               <DSButton intent="danger" mode="secondary" icon="trash" disabled={isSaving} className="task-edit-paper-form__delete">
                 {isRecurringOccurrence ? '跳过此次' : '删除'}
@@ -585,18 +596,22 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
             }
             if ('dateConfig' in changedValues) {
               hasUserChangedDateRef.current = true;
-            }
-            if (changedValues.dateConfig?.dateMode === 'progress') {
-              const mirroredStatus = resolveMirroredProjectStatus(changedValues.dateConfig.projectMeta?.status);
-              if (form.getFieldValue('status') !== mirroredStatus) {
-                form.setFieldValue('status', mirroredStatus);
+              const prevDateMode = prevDateModeRef.current;
+              const nextDateMode = changedValues.dateConfig?.dateMode;
+              prevDateModeRef.current = nextDateMode;
+
+              if (nextDateMode === 'progress') {
+                const mirroredStatus = resolveMirroredProjectStatus(changedValues.dateConfig.projectMeta?.status);
+                if (form.getFieldValue('status') !== mirroredStatus) {
+                  form.setFieldValue('status', mirroredStatus);
+                }
+              } else if (nextDateMode === 'recurring' && !isRecurringOccurrence) {
+                if (form.getFieldValue('status') !== 'todo') {
+                  form.setFieldValue('status', 'todo');
+                }
+              } else if (prevDateMode === 'progress' && form.getFieldValue('status') !== 'todo') {
+                form.setFieldValue('status', 'todo');
               }
-            } else if (
-              changedValues.dateConfig?.dateMode === 'recurring'
-              && !isRecurringOccurrence
-              && form.getFieldValue('status') !== 'todo'
-            ) {
-              form.setFieldValue('status', 'todo');
             }
           }}
         >
@@ -607,7 +622,14 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
                 label="任务名称"
                 rules={[{ required: true, whitespace: true, message: '请输入任务名称' }]}
               >
-                <DSInput placeholder="请输入任务名称" disabled={isSaving} onPressEnter={() => void handleOk()} />
+                <DSInput
+                  placeholder="请输入任务名称"
+                  disabled={isSaving}
+                  onPressEnter={(event) => {
+                    if (isImeComposingEvent(event)) return;
+                    void handleOk();
+                  }}
+                />
               </Form.Item>
 
               <Form.Item label="任务描述" className="task-edit-paper-form__description">
@@ -649,7 +671,10 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
                               : undefined
                         }
                       >
-                        <Select disabled={statusControlled}>
+                        <Select
+                          disabled={statusControlled}
+                          classNames={{ popup: { root: paperFloatingPanelClassNames.select } }}
+                        >
                           {Object.entries(TASK_STATUSES).map(([key, { label, iconName }]) => (
                             <Option key={key} value={key}>
                               <span style={{ color: 'var(--lm-ds-label-primary, var(--lm-paper-text))' }}>
@@ -663,7 +688,7 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
                   }}
                 </Form.Item>
                 <Form.Item name="quadrant" label="四象限">
-                  <Select>
+                  <Select classNames={{ popup: { root: paperFloatingPanelClassNames.select } }}>
                     {Object.entries(TASK_QUADRANTS).map(([key, { label, iconName }]) => (
                       <Option key={key} value={key}>
                         <DSTag
@@ -681,7 +706,7 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
 
               <div className="task-edit-paper-form__compact-row pc-dlg-grid">
                 <Form.Item name="scene" label="场景">
-                  <Select allowClear>
+                  <Select allowClear classNames={{ popup: { root: paperFloatingPanelClassNames.select } }}>
                     {Object.entries(TASK_SCENES).map(([key, { label, iconName }]) => (
                       <Option key={key} value={key}>
                         <DSTag
@@ -724,8 +749,30 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
                 />
 
                 {timeMode === 'time' && (
-                  <Form.Item name="timeRange" rules={[{ required: true, message: '请选择起止时间' }]}>
-                    <RangePicker picker="time" format="HH:mm" />
+                  <Form.Item
+                    name="timeRange"
+                    rules={[
+                      { required: true, message: '请选择起止时间' },
+                      {
+                        validator(_, rangeValue: [dayjs.Dayjs | null, dayjs.Dayjs | null] | undefined) {
+                          if (!rangeValue || !rangeValue[0] || !rangeValue[1]) {
+                            return Promise.resolve();
+                          }
+                          const startMinutes = rangeValue[0].hour() * 60 + rangeValue[0].minute();
+                          const endMinutes = rangeValue[1].hour() * 60 + rangeValue[1].minute();
+                          if (endMinutes <= startMinutes) {
+                            return Promise.reject(new Error('结束时间必须晚于开始时间'));
+                          }
+                          return Promise.resolve();
+                        },
+                      },
+                    ]}
+                  >
+                    <RangePicker
+                      picker="time"
+                      format="HH:mm"
+                      classNames={{ popup: { root: paperFloatingPanelClassNames.datePicker } }}
+                    />
                   </Form.Item>
                 )}
               </Form.Item>

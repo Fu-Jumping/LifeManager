@@ -121,6 +121,7 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
   const [allHabits, setAllHabits] = useState<Habit[]>([]);
   const [allCourses, setAllCourses] = useState<Course[]>([]);
   const [optionsLoaded, setOptionsLoaded] = useState(false);
+  const [hasCrossMidnightSibling, setHasCrossMidnightSibling] = useState(false);
   const [dayStartHour, setDayStartHour] = useState(0);
   const dayStartHourRef = useRef(0);
   const crossMidnightTouchedRef = useRef(false);
@@ -137,6 +138,7 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
       setConfirmLoading(false);
       crossMidnightTouchedRef.current = false;
       setOptionsLoaded(false);
+      setHasCrossMidnightSibling(false);
       return;
     }
 
@@ -146,6 +148,7 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
     formDirtyRef.current = false;
     crossMidnightTouchedRef.current = false;
     setOptionsLoaded(false);
+    setHasCrossMidnightSibling(false);
 
     let cancelled = false;
     const fetchOptions = async () => {
@@ -164,6 +167,16 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
         setHabits(rawHabits.filter(isActiveHabit));
         setAllCourses(rawCourses);
         setOptionsLoaded(true);
+        const rawLogs = dbData.focusLogs || [];
+        setHasCrossMidnightSibling(Boolean(
+          record?.sessionId
+          && rawLogs.some((item) => (
+            item.id !== record.id
+            && !item.deletedAt
+            && item.sessionId === record.sessionId
+            && item.date !== record.date
+          )),
+        ));
         if (record && !crossMidnightTouchedRef.current) {
           form.setFieldValue('allowCrossMidnight', isFocusLogCrossMidnight(record.startTime, record.endTime, nextDayStartHour));
         }
@@ -571,6 +584,23 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
           <Form.Item name="allowCrossMidnight" valuePropName="checked" style={{ marginTop: 8, marginBottom: 0 }}>
             <DSCheckbox disabled={confirmLoading}>跨午夜（次日结束）</DSCheckbox>
           </Form.Item>
+          {hasCrossMidnightSibling ? (
+            <div
+              role="note"
+              style={{
+                marginTop: 8,
+                padding: '6px 10px',
+                borderRadius: 6,
+                fontSize: 12,
+                lineHeight: 1.5,
+                color: 'var(--lm-paper-text-secondary)',
+                background: 'var(--lm-paper-surface-subtle)',
+                border: '1px solid var(--lm-paper-line)',
+              }}
+            >
+              仅修改当前时段，另一跨夜段保持独立
+            </div>
+          ) : null}
           </section>
 
           <section className="paper-section-card">

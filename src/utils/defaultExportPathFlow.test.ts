@@ -207,5 +207,61 @@ describe('runExportWithDefaultPath', () => {
     expect(saveImage).toHaveBeenCalledWith('data:image/png;base64,AAAA', 'x.png');
     expect(notify).toHaveBeenCalledWith('success', '导出成功！');
   });
+
+  it('T04-03: triggers path-recovery modal when saveImage rejects or returns { success: false, errorCode, errorMessage }', async () => {
+    const destroy = vi.fn();
+    let capturedCfg: any;
+    const confirm = vi.fn((cfg: any) => {
+      capturedCfg = cfg;
+      return { destroy };
+    });
+    const notify = vi.fn();
+    const saveImageRejecting = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('EACCES: permission denied'))
+      .mockResolvedValueOnce({ canceled: false, filePath: 'D:\\Temp\\x.png' });
+
+    await runExportWithDefaultPath({
+      exportPath: 'C:\\Program Files\\Protected',
+      confirm,
+      selectFolder: vi.fn(),
+      persistExportPath: vi.fn(async () => {}),
+      saveImage: saveImageRejecting,
+      notify,
+      dataUrl: 'data:image/png;base64,AAAA',
+      fileName: 'x.png',
+    });
+
+    expect(notify).toHaveBeenCalledWith('error', '没有权限访问该位置，请检查文件夹权限后重试。');
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(capturedCfg.okText).toBe('设置路径');
+    expect(capturedCfg.cancelText).toBe('本次仅导出');
+
+    await capturedCfg.onCancel();
+    expect(saveImageRejecting).toHaveBeenCalledTimes(2);
+    expect(notify).toHaveBeenCalledWith('success', '导出成功！');
+
+    // Structured errorMessage / success: false without legacy error field also opens recovery modal
+    const confirm2 = vi.fn(() => ({ destroy: vi.fn() }));
+    const notify2 = vi.fn();
+    await runExportWithDefaultPath({
+      exportPath: 'C:\\Program Files\\Protected',
+      confirm: confirm2,
+      selectFolder: vi.fn(),
+      persistExportPath: vi.fn(async () => {}),
+      saveImage: vi.fn(async () => ({
+        canceled: true,
+        success: false,
+        errorCode: 'EPERM',
+        errorMessage: '导出路径没有写入权限，请重新设置后重试',
+      })),
+      notify: notify2,
+      dataUrl: 'data:image/png;base64,AAAA',
+      fileName: 'x.png',
+    });
+
+    expect(notify2).toHaveBeenCalledWith('error', '导出路径没有写入权限，请重新设置后重试');
+    expect(confirm2).toHaveBeenCalledTimes(1);
+  });
 });
 

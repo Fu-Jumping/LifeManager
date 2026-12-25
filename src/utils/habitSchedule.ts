@@ -1,6 +1,6 @@
 import dayjs from 'dayjs';
 import type { Habit, HabitRecord } from '../types';
-import { isValidCalendarDate, resolveLogicalDate } from './logicalDate';
+import { diffCalendarDaysUtc, isValidCalendarDate, resolveLogicalDate } from './logicalDate';
 import { isActiveHabit, isActiveHabitRecord } from './syncFilters';
 
 const MAX_STREAK_LOOKBACK_DAYS = 3650;
@@ -109,8 +109,11 @@ export function isHabitDueOnDate(
     if (!createdInfo.day) {
       return false;
     }
-    const diffDays = date.diff(createdInfo.day, 'day');
-    return diffDays >= 0 && diffDays % step === 0;
+    const diffDays = diffCalendarDaysUtc(
+      createdInfo.day.format('YYYY-MM-DD'),
+      date.format('YYYY-MM-DD'),
+    );
+    return diffDays !== null && diffDays >= 0 && diffDays % step === 0;
   }
 
   return false;

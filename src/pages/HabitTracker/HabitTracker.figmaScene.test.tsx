@@ -297,8 +297,9 @@ describe('HabitTracker paper scene', () => {
     );
 
     const calDay17 = screen.getByRole('button', { name: '8月17日' });
-    expect(calDay17).toHaveClass('has-record');
-    expect(calDay17).not.toHaveClass('is-partial');
+    // T07-01：2 个应打卡习惯仅完成 1 个，应标为部分完成（is-partial）而非全部完成（has-record）
+    expect(calDay17).toHaveClass('is-partial');
+    expect(calDay17).not.toHaveClass('has-record');
 
     const calDay18 = screen.getByRole('button', { name: '8月18日' });
     expect(calDay18).toHaveClass('is-partial');
@@ -528,5 +529,55 @@ describe('HabitTracker paper scene', () => {
     fireEvent.click(screen.getByRole('button', { name: '确定' }));
     expect(onCheckIn).toHaveBeenCalledTimes(1);
     expect(onCheckIn).toHaveBeenCalledWith(numericHabit, 0);
+  });
+
+  it('T07-01: applies has-record only when all due habits on that day are completed, and is-partial for partial completion', () => {
+    const habit3: Habit = {
+      id: 'habit-3',
+      title: '夜间拉伸',
+      type: 'boolean',
+      goal: 1,
+      unit: '次',
+      frequency: { type: 'daily' },
+      archived: false,
+      createdAt: '2026-08-01T00:00:00.000Z',
+    };
+    const recordsList: HabitRecord[] = [
+      // 8月16日：3 项应打卡习惯全部完成 -> has-record
+      { id: 'full-1', habitId: habit.id, date: '2026-08-16', value: 1, completed: true },
+      { id: 'full-2', habitId: habit2.id, date: '2026-08-16', value: 2, completed: true },
+      { id: 'full-3', habitId: habit3.id, date: '2026-08-16', value: 1, completed: true },
+      // 8月17日：3 项仅完成 1 项 -> is-partial
+      { id: 'part-1', habitId: habit.id, date: '2026-08-17', value: 1, completed: true },
+    ];
+
+    render(
+      <HabitTrackerScene
+        habits={[habit, habit2, habit3]}
+        records={recordsList}
+        selectedDate={dayjs('2026-08-17')}
+        activeTab="dashboard"
+        onTabChange={vi.fn()}
+        onDateChange={vi.fn()}
+        onCheckIn={vi.fn()}
+        onViewStats={vi.fn()}
+        onStartFocus={vi.fn()}
+        onAddHabit={vi.fn()}
+        onEditHabit={vi.fn()}
+        onDeleteHabit={vi.fn()}
+        getRecord={(habitId, date) => recordsList.find((r) => r.habitId === habitId && r.date === date.format('YYYY-MM-DD'))}
+        calculateStreak={() => 0}
+        isHabitDue={() => true}
+        focusActive={false}
+      />,
+    );
+
+    const fullDay = screen.getByRole('button', { name: '8月16日' });
+    expect(fullDay).toHaveClass('has-record');
+    expect(fullDay).not.toHaveClass('is-partial');
+
+    const partialDay = screen.getByRole('button', { name: '8月17日' });
+    expect(partialDay).toHaveClass('is-partial');
+    expect(partialDay).not.toHaveClass('has-record');
   });
 });

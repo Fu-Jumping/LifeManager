@@ -757,4 +757,86 @@ describe('FocusRecordDetailModal', () => {
       useAppSpy.mockRestore();
     }
   });
+
+  it('T08-03: shows cross-midnight single-slice notice when editing a split cross-midnight slice while hiding it for same-day splits', async () => {
+    const sliceMain = {
+      id: 'slice-main',
+      sessionId: 'sess-night',
+      date: '2026-03-19',
+      startTime: '23:30',
+      endTime: '00:00',
+      duration: 30,
+      tag: '夜间专注',
+    };
+    const sliceNext = {
+      id: 'slice-next',
+      sessionId: 'sess-night',
+      date: '2026-03-20',
+      startTime: '00:00',
+      endTime: '00:30',
+      duration: 30,
+      tag: '夜间专注',
+    };
+    (getDB as any).mockResolvedValue({
+      tasks: [],
+      habits: [],
+      focusLogs: [sliceMain, sliceNext],
+    });
+
+    const { rerender } = render(
+      <AntdApp>
+        <FocusRecordDetailModal
+          visible
+          onCancel={vi.fn()}
+          onSuccess={vi.fn()}
+          record={sliceMain}
+        />
+      </AntdApp>,
+    );
+
+    const modal = await screen.findByRole('dialog');
+    await waitFor(() => {
+      expect(within(modal).getByText('仅修改当前时段，另一跨夜段保持独立')).toBeInTheDocument();
+    });
+
+    // Same-day pause-split sibling should NOT display cross-midnight notice
+    const seg1 = {
+      id: 'seg-1',
+      sessionId: 'sess-day',
+      date: '2026-03-19',
+      startTime: '10:00',
+      endTime: '10:15',
+      duration: 15,
+      tag: '日间专注',
+    };
+    const seg2 = {
+      id: 'seg-2',
+      sessionId: 'sess-day',
+      date: '2026-03-19',
+      startTime: '10:20',
+      endTime: '10:40',
+      duration: 20,
+      tag: '日间专注',
+    };
+    (getDB as any).mockResolvedValue({
+      tasks: [],
+      habits: [],
+      focusLogs: [seg1, seg2],
+    });
+
+    rerender(
+      <AntdApp>
+        <FocusRecordDetailModal
+          visible
+          onCancel={vi.fn()}
+          onSuccess={vi.fn()}
+          record={seg1}
+        />
+      </AntdApp>,
+    );
+
+    const dayModal = await screen.findByRole('dialog');
+    await waitFor(() => expect(getDB).toHaveBeenCalledTimes(2));
+    expect(within(dayModal).queryByText('仅修改当前时段，另一跨夜段保持独立')).not.toBeInTheDocument();
+  });
 });
