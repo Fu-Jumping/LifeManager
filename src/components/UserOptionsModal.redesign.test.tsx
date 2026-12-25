@@ -286,8 +286,8 @@ describe('UserOptionsModal redesign behaviors', () => {
     const sample = await screen.findByTestId('date-sample-text');
     expect(sample).toHaveTextContent('示例：2026-12-24 · 21:30');
 
-    const slashRadio = screen.getByRole('radio', { name: '/' });
-    fireEvent.click(slashRadio);
+    const slashTab = screen.getByRole('tab', { name: '/' });
+    fireEvent.click(slashTab);
     await waitFor(() => {
       expect(sample).toHaveTextContent('示例：2026/12/24 · 21:30');
     });
@@ -296,7 +296,7 @@ describe('UserOptionsModal redesign behaviors', () => {
     fireEvent.click(chineseTile);
     await waitFor(() => {
       expect(sample).toHaveTextContent('示例：2026年12月24日 · 21:30');
-      expect(screen.getByRole('radio', { name: '/' })).toBeDisabled();
+      expect(screen.getByRole('tab', { name: '/' })).toBeDisabled();
       expect(screen.getByText('中文年月日格式固定使用「年月日」，无需分隔符')).toBeInTheDocument();
     });
   });
@@ -542,8 +542,8 @@ describe('UserOptionsModal redesign behaviors', () => {
     const stage = await screen.findByTestId('greeting-preview-stage');
     expect(within(stage).getByText(/小满/)).toBeInTheDocument();
 
-    const calmRadio = screen.getByRole('radio', { name: '克制' });
-    fireEvent.click(calmRadio);
+    const calmTab = screen.getByRole('tab', { name: '克制' });
+    fireEvent.click(calmTab);
 
     await waitFor(() => {
       expect(saveSettingsMock).toHaveBeenCalledWith(
@@ -731,7 +731,7 @@ describe('UserOptionsModal redesign behaviors', () => {
     );
 
     const searchInput = await screen.findByLabelText('搜索设置项');
-    const calmRadio = screen.getByRole('radio', { name: '克制' });
+    const calmRadio = screen.getByRole('tab', { name: '克制' });
     calmRadio.focus();
     fireEvent.keyDown(calmRadio, { key: '/' });
     expect(document.activeElement).toBe(searchInput);

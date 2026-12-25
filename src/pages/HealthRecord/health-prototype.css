@@ -201,11 +201,6 @@
   padding-inline-end: 6px;
   overflow-y: auto;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
-}
-
-.health-rail__list:not(.transient-scrollbars) {
-  scrollbar-color: var(--lm-paper-line-strong) transparent;
 }
 
 .health-rail__foot {
@@ -1353,8 +1348,6 @@ select.chip:focus {
   max-block-size: 220px;
   overflow-y: auto;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
-  scrollbar-color: var(--lm-paper-line-strong) transparent;
 }
 
 .fav-row {
@@ -2830,11 +2823,6 @@ select.chip:focus {
   max-block-size: 240px;
   overflow-y: auto;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
-}
-
-.composer-icon-scroll:not(.transient-scrollbars) {
-  scrollbar-color: var(--lm-paper-line-strong) transparent;
 }
 
 .composer-selected-icons {
@@ -2984,11 +2972,6 @@ select.chip:focus {
   max-block-size: 84px;
   overflow-y: auto;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
-}
-
-.water-intake-scroll:not(.transient-scrollbars) {
-  scrollbar-color: var(--lm-paper-line-strong) transparent;
 }
 
 .water-intake-list {

@@ -1,6 +1,7 @@
 import React from 'react';
 
 import { homeV1Assets } from '../../assets/home-v1/homeV1AssetManifest';
+import { useScrollEdgeFade } from '../../hooks/useScrollEdgeFade';
 import type { Task } from '../../types';
 import HomeCardShell from './HomeCardShell';
 import type { HomeTaskView } from './homeModel';
@@ -24,7 +25,10 @@ const HomeGoalsCard: React.FC<HomeGoalsCardProps> = ({
   onToggle,
   pendingTaskIds,
   onOpenTask,
-}) => (
+}) => {
+  const { ref: listRef, onScroll: handleListScroll } = useScrollEdgeFade<HTMLDivElement>([tasks.length]);
+
+  return (
   <HomeCardShell
     title="目标计划"
     icon={homeV1Assets.cardGoals}
@@ -59,7 +63,12 @@ const HomeGoalsCard: React.FC<HomeGoalsCardProps> = ({
     </div>
 
     {tasks.length > 0 ? (
-      <div className="lm-home-goals__list" data-testid="home-goals-list">
+      <div
+        ref={listRef}
+        onScroll={handleListScroll}
+        className="lm-home-goals__list lm-scroll-fade-y"
+        data-testid="home-goals-list"
+      >
         {tasks.map((task) => (
           <div
             key={task.id}
@@ -100,6 +109,7 @@ const HomeGoalsCard: React.FC<HomeGoalsCardProps> = ({
       />
     )}
   </HomeCardShell>
-);
+  );
+};
 
 export default HomeGoalsCard;

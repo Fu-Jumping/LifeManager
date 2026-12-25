@@ -73,28 +73,6 @@
   --awb-motion-fast: 120ms;
   --awb-motion-enter: 200ms;
   --awb-focus-ring: 0 0 0 3px var(--lm-paper-accent-soft);
-
-  scrollbar-width: thin;
-  scrollbar-color: var(--awb-scrollbar-thumb) transparent;
-}
-
-.aiwb-root .aiwb-scroll {
-  scrollbar-width: thin;
-  scrollbar-color: var(--awb-scrollbar-thumb) transparent;
-}
-
-.aiwb-root .aiwb-scroll::-webkit-scrollbar {
-  width: var(--awb-scrollbar-size);
-  height: var(--awb-scrollbar-size);
-}
-
-.aiwb-root .aiwb-scroll::-webkit-scrollbar-thumb {
-  border-radius: var(--awb-radius-pill);
-  background: var(--awb-scrollbar-thumb);
-}
-
-.aiwb-root .aiwb-scroll::-webkit-scrollbar-track {
-  background: transparent;
 }
 
 html[data-color-mode='dark'] .aiwb-root {

@@ -305,6 +305,10 @@ describe('TaskManagerScene paper workbench contract', () => {
     expect(descriptionBlock).toContain('-webkit-line-clamp: 2');
     expect(pillBlock).toContain('font-size: 12px');
     expect(pillBlock).toContain('border: 1px solid var(--pill-color)');
+    const plainPillBlock = getCssBlock(sceneCss, /\.task-manager-table-row__pill--plain\s*\{([\s\S]*?)\n\}/);
+    expect(plainPillBlock).toContain('border-color: transparent');
+    expect(plainPillBlock).toContain('background: transparent');
+    expect(plainPillBlock).toContain('color: var(--pill-color)');
   });
 
   it('keeps narrow calendar task chips shrinkable without horizontal overflow', () => {

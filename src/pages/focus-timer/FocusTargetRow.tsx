@@ -1,6 +1,6 @@
 import React from 'react';
-import { FigmaIcon } from '../../components/design-system';
-import { DSTodoCheck } from '../../components/design-system';
+import { FigmaIcon, DSTodoCheck } from '../../components/design-system';
+import { getSceneLabel, TASK_SCENES } from '../../utils/constants';
 import type { FocusHabitView, FocusTaskView } from './types';
 
 export interface FocusTargetRowProps {
@@ -31,9 +31,14 @@ export const FocusTargetRow: React.FC<FocusTargetRowProps> = ({
   const completed = task ? task.completed : Boolean(habit?.completed);
   const title = task?.title ?? habit?.title ?? '';
   // 原型 30771：副行 = `${scene} · 预估 ${estMinutes ?? 25} 分钟`
+  const sceneLabel = task?.scene
+    ? (Object.prototype.hasOwnProperty.call(TASK_SCENES, task.scene)
+        ? getSceneLabel(task.scene)
+        : task.scene)
+    : undefined;
   const sceneMeta = task
     ? [
-      task.scene,
+      sceneLabel,
       `预估 ${task.estimatedMinutes ?? 25} 分钟`,
     ].filter(Boolean).join(' · ')
     : undefined;

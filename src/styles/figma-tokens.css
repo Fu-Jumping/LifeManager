@@ -213,6 +213,14 @@
   --lm-ds-tag-grey-fg: #5E5E5C;
   --lm-ds-tag-grey-border: rgba(27, 28, 26, 0.14);
 
+  /* 8.1 任务场景纯文字色板（Light：高对比度且 6 场景可区分） */
+  --lm-task-scene-life: #2A8851;
+  --lm-task-scene-study: #0C54DB;
+  --lm-task-scene-internship: #0F766E;
+  --lm-task-scene-club: #C56906;
+  --lm-task-scene-self-growth: #7B55D9;
+  --lm-task-scene-finance: #A16207;
+
   /* 9. 阴影样式（Figma EFFECT styles） */
   --lm-ds-shadow-comp-sm: 0 1px 2px rgba(0, 0, 0, 0.05);
   --lm-ds-shadow-comp-md: 0 2px 8px rgba(43, 37, 30, 0.08);
@@ -350,6 +358,13 @@ body[data-color-mode='dark'] {
   --lm-ds-tag-grey-bg: rgba(244, 240, 234, 0.10);
   --lm-ds-tag-grey-fg: rgba(236, 234, 230, 0.78);
   --lm-ds-tag-grey-border: rgba(244, 240, 234, 0.16);
+
+  --lm-task-scene-life: #7FD9A2;
+  --lm-task-scene-study: #9FD0FC;
+  --lm-task-scene-internship: #5EEAD4;
+  --lm-task-scene-club: #F2BF66;
+  --lm-task-scene-self-growth: #CBB7FA;
+  --lm-task-scene-finance: #FCD34D;
 
   --lm-ds-shadow-comp-sm: 0 1px 2px rgba(0, 0, 0, 0.38);
   --lm-ds-shadow-comp-md: 0 2px 8px rgba(0, 0, 0, 0.42);

@@ -11,7 +11,8 @@ import {
 import { v4 as uuidv4 } from 'uuid';
 import dayjs from 'dayjs';
 import type { DBData, Task } from '../types';
-import { TASK_SCENES, TASK_QUADRANTS, TASK_STATUSES } from '../utils/constants';
+import { TASK_SCENES, TASK_QUADRANTS, TASK_STATUSES, type TaskScene } from '../utils/constants';
+import { getTaskSceneDSTagColor, getTaskSceneTextColor } from '../utils/taskTagColors';
 import { getDB } from '../services/db';
 import { isProjectTask } from '../services/projectRules';
 import { getTomorrowPlanTasks } from '../utils/dailySummaryExport';
@@ -43,15 +44,6 @@ const isMultiDayRangeTask = (task: Task): boolean => Boolean(
   task.dateMode === 'range'
   || (task.startDate && task.endDate && task.startDate !== task.endDate),
 );
-
-const TAG_COLOR_MAP: Record<string, DSTagColor> = {
-  green: 'green',
-  cyan: 'blue',
-  geekblue: 'blue',
-  orange: 'yellow',
-  purple: 'purple',
-  gold: 'yellow',
-};
 
 const { Option } = Select;
 const { RangePicker } = DatePicker;
@@ -797,10 +789,14 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
 
                 <Form.Item name="scene" label="场景分类">
                     <Select placeholder="选择任务场景" allowClear classNames={selectClassNames}>
-                        {Object.entries(TASK_SCENES).map(([key, { label, iconName, color }]) => (
+                        {Object.entries(TASK_SCENES).map(([key, { label, iconName }]) => (
                             <Option key={key} value={key}>
                                 <Space>
-                                    <DSTag color={TAG_COLOR_MAP[color] ?? 'grey'}>
+                                    <DSTag
+                                        variant="plain"
+                                        color={getTaskSceneDSTagColor(key as TaskScene)}
+                                        style={{ color: getTaskSceneTextColor(key as TaskScene) }}
+                                    >
                                         <IconLabel name={iconName} label={label} size={14} />
                                     </DSTag>
                                 </Space>

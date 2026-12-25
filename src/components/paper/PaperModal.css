@@ -227,10 +227,10 @@
   height: 34px;
   padding: 0;
   overflow: hidden;
-  color: var(--paper-modal-text);
-  border: 1px solid var(--paper-modal-line-strong);
+  color: var(--paper-modal-text-secondary);
+  border: 1px solid transparent;
   border-radius: var(--paper-modal-radius-sm);
-  background: var(--paper-modal-surface);
+  background: transparent;
   box-shadow: none;
 }
 
@@ -238,17 +238,17 @@
 .paper-modal__header-action.ant-btn:focus-visible,
 .paper-modal__header-action.lm-ds-ghost-btn:not(:disabled):hover,
 .paper-modal__header-action.lm-ds-ghost-btn:focus-visible {
-  color: var(--paper-modal-accent);
-  border-color: var(--paper-modal-accent);
-  background: var(--paper-modal-accent-soft);
+  color: var(--paper-modal-text);
+  border-color: transparent;
+  background: var(--lm-paper-surface-hover);
   box-shadow: none;
 }
 
 .paper-modal__header-action--danger.ant-btn,
 .paper-modal__header-action--danger.lm-ds-ghost-btn {
   color: var(--paper-modal-danger);
-  border-color: var(--paper-modal-danger);
-  background: var(--paper-modal-danger-soft);
+  border-color: transparent;
+  background: transparent;
 }
 
 .paper-modal__header-action--danger.ant-btn:hover,
@@ -256,8 +256,8 @@
 .paper-modal__header-action--danger.lm-ds-ghost-btn:not(:disabled):hover,
 .paper-modal__header-action--danger.lm-ds-ghost-btn:focus-visible {
   color: var(--lm-paper-danger-strong, var(--paper-modal-danger));
-  border-color: var(--lm-paper-danger-strong, var(--paper-modal-danger));
-  background: color-mix(in srgb, var(--paper-modal-danger) 16%, transparent);
+  border-color: transparent;
+  background: color-mix(in srgb, var(--paper-modal-danger) 12%, transparent);
   box-shadow: none;
 }
 
@@ -450,19 +450,56 @@
   box-shadow: none !important;
 }
 
-.paper-modal__shell .ant-select .ant-select-content {
+.paper-modal__shell .ant-select:not(.ant-select-customize-input):not(.ant-select-customize) .ant-select-content {
   flex: 1 1 auto;
   width: 100%;
   min-width: 0;
   min-height: 30px;
 }
 
-.paper-modal__shell .ant-select .ant-select-content-value {
+.paper-modal__shell .ant-select:not(.ant-select-customize-input):not(.ant-select-customize) .ant-select-content-value {
   display: inline-flex;
   width: 100%;
   max-width: 100%;
   min-width: 0;
   align-items: center;
+}
+
+.paper-modal__shell .ant-select.ant-select-customize,
+.paper-modal__shell .ant-select.ant-select-customize-input {
+  width: 100%;
+  min-width: 0;
+  border: 0 !important;
+  padding: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+.paper-modal__shell .ant-select.ant-select-customize .ant-select-content-value,
+.paper-modal__shell .ant-select.ant-select-customize .ant-select-placeholder {
+  display: none !important;
+}
+
+.paper-modal__shell .ant-select.ant-select-customize .ant-select-selector {
+  border: 0 !important;
+  padding: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+.paper-modal__shell .ant-select.ant-select-customize .ant-select-content {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 0;
+  line-height: 1;
+  padding-inline-end: 0 !important;
+}
+
+.paper-modal__shell .ant-select.ant-select-customize .ant-select-content::before,
+.paper-modal__shell .ant-select.ant-select-customize .ant-select-content::after {
+  display: none !important;
+  content: none !important;
 }
 
 .paper-modal__shell .ant-select .ant-select-suffix,
@@ -491,7 +528,7 @@
 }
 
 .paper-modal__shell .ant-select:not(.ant-select-allow-clear):not(.ant-select-customize-input):not(.ant-select-customize) .ant-select-content {
-  padding-inline-end: 26px !important;
+  padding-inline-end: 20px !important;
 }
 
 .paper-modal__shell .ant-select:not(.ant-select-allow-clear) .ant-select-selector {
@@ -562,7 +599,7 @@
   color: var(--paper-modal-text-secondary);
 }
 
-.paper-modal__shell .ant-btn:not(.paper-modal__header-action):not(.ant-btn-primary):not(.ant-btn-dangerous):not(.task-edit-paper-form__delete),
+.paper-modal__shell .ant-btn:not(.paper-modal__header-action):not(.ant-btn-primary):not(.ant-btn-dangerous):not(.task-edit-paper-form__delete):not(.ant-btn-text):not(.ant-btn-link):not(.ant-btn-icon-only),
 .paper-modal__shell .ant-radio-button-wrapper {
   color: var(--paper-modal-text);
   border-color: var(--paper-modal-line-strong);
@@ -571,8 +608,8 @@
   box-shadow: none !important;
 }
 
-.paper-modal__shell .ant-btn:not(.paper-modal__header-action):not(.ant-btn-primary):not(.ant-btn-dangerous):not(.task-edit-paper-form__delete):hover,
-.paper-modal__shell .ant-btn:not(.paper-modal__header-action):not(.ant-btn-primary):not(.ant-btn-dangerous):not(.task-edit-paper-form__delete):focus-visible,
+.paper-modal__shell .ant-btn:not(.paper-modal__header-action):not(.ant-btn-primary):not(.ant-btn-dangerous):not(.task-edit-paper-form__delete):not(.ant-btn-text):not(.ant-btn-link):not(.ant-btn-icon-only):hover,
+.paper-modal__shell .ant-btn:not(.paper-modal__header-action):not(.ant-btn-primary):not(.ant-btn-dangerous):not(.task-edit-paper-form__delete):not(.ant-btn-text):not(.ant-btn-link):not(.ant-btn-icon-only):focus-visible,
 .paper-modal__shell .ant-radio-button-wrapper:hover {
   color: var(--paper-modal-accent);
   border-color: var(--paper-modal-accent);

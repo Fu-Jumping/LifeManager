@@ -85,14 +85,14 @@ describe('ComposerBar', () => {
     expect(handlers.onReasoningEffortChange).toHaveBeenCalledWith('low');
   });
 
-  it('exposes capabilities inside the + tools menu and no legacy entries', () => {
+  it('keeps tools menu focused on session switches and clear-context without duplicating slash items', () => {
     renderComposer();
 
     fireEvent.click(screen.getByTestId('ai-composer-tools-trigger'));
     expect(screen.getByRole('menuitemcheckbox', { name: '联网增强' })).toBeInTheDocument();
     expect(screen.queryByRole('menuitemcheckbox', { name: '本地知识库与日志' })).not.toBeInTheDocument();
-    expect(screen.getByRole('menuitem', { name: '本周复盘' })).toBeInTheDocument();
-    expect(screen.getByRole('menuitem', { name: '学业陪跑' })).toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: '本周复盘' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: '学业陪跑' })).not.toBeInTheDocument();
     expect(screen.getByRole('menuitem', { name: '清空上下文' })).toBeInTheDocument();
     expect(screen.queryByRole('menuitem', { name: 'MCP' })).not.toBeInTheDocument();
     expect(screen.queryByText(/tokens/)).not.toBeInTheDocument();
@@ -149,11 +149,11 @@ describe('ComposerBar', () => {
     fireEvent.click(screen.getAllByTestId('ai-chat-model-option')[1]);
     fireEvent.click(screen.getByTestId('ai-composer-tools-trigger'));
     fireEvent.click(screen.getByRole('menuitemcheckbox', { name: '联网增强' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: '本周复盘' }));
-    fireEvent.click(screen.getByTestId('ai-composer-tools-trigger'));
-    fireEvent.click(screen.getByRole('menuitem', { name: '学业陪跑' }));
-    fireEvent.click(screen.getByTestId('ai-composer-tools-trigger'));
     fireEvent.click(screen.getByRole('menuitem', { name: '清空上下文' }));
+    fireEvent.click(screen.getByTestId('ai-composer-slash-trigger'));
+    fireEvent.click(screen.getByRole('menuitem', { name: '本周复盘' }));
+    fireEvent.click(screen.getByTestId('ai-composer-slash-trigger'));
+    fireEvent.click(screen.getByRole('menuitem', { name: '学业陪跑' }));
 
     expect(handlers.onModelChange).toHaveBeenCalledWith('qwen-test');
     expect(handlers.onToolStateChange).toHaveBeenCalledWith({
@@ -555,11 +555,13 @@ describe('ComposerBar', () => {
       expect(onSelectQuickMode).toHaveBeenCalledTimes(1);
       expect(onSelectQuickMode).toHaveBeenCalledWith(AI_QUICK_TASK_MODES[2]);
 
-      // 再次输入 `/` 后按 End 跳至末尾「清空上下文」并回车触发
+      // 再次输入 `/` 后按 End 跳至末尾快捷模式并回车触发（不含清空上下文）
       fireEvent.change(input, { target: { value: '/' } });
+      expect(screen.queryByRole('menuitem', { name: /清空上下文/ })).not.toBeInTheDocument();
       fireEvent.keyDown(input, { key: 'End' });
       fireEvent.keyDown(input, { key: 'Enter' });
-      expect(onClearContext).toHaveBeenCalledTimes(1);
+      expect(onClearContext).not.toHaveBeenCalled();
+      expect(onSelectQuickMode).toHaveBeenLastCalledWith(AI_QUICK_TASK_MODES[AI_QUICK_TASK_MODES.length - 1]);
     });
   });
 
@@ -745,6 +747,52 @@ describe('ComposerBar', () => {
         expect(screen.queryByTestId('ai-composer-tools-menu')).not.toBeInTheDocument();
       } finally {
         window.removeEventListener('keydown', externalEscSpy);
+      }
+    });
+
+    it('flips composer popover placement between top and bottom based on available viewport height', () => {
+      renderComposer({
+        value: '',
+        slashModes: AI_QUICK_TASK_MODES,
+        onSelectQuickMode: vi.fn(),
+        onClearQuickMode: vi.fn(),
+      });
+      const trigger = screen.getByTestId('ai-composer-slash-trigger');
+      const rectSpy = vi.spyOn(trigger, 'getBoundingClientRect').mockReturnValue({
+        top: 60,
+        bottom: 92,
+        left: 100,
+        right: 132,
+        width: 32,
+        height: 32,
+        x: 100,
+        y: 60,
+        toJSON: () => ({}),
+      });
+
+      try {
+        fireEvent.click(trigger);
+        const menuDown = screen.getByTestId('ai-composer-slash-menu');
+        expect(menuDown).toHaveAttribute('data-placement', 'bottom');
+        expect(menuDown.style.getPropertyValue('--aiwb-popover-max-height')).toMatch(/^\d+px$/);
+
+        fireEvent.click(trigger);
+        rectSpy.mockReturnValue({
+          top: window.innerHeight - 64,
+          bottom: window.innerHeight - 32,
+          left: 100,
+          right: 132,
+          width: 32,
+          height: 32,
+          x: 100,
+          y: window.innerHeight - 64,
+          toJSON: () => ({}),
+        });
+        fireEvent.click(trigger);
+        const menuUp = screen.getByTestId('ai-composer-slash-menu');
+        expect(menuUp).toHaveAttribute('data-placement', 'top');
+      } finally {
+        rectSpy.mockRestore();
       }
     });
   });

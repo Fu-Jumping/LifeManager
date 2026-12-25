@@ -11,6 +11,7 @@ import {
 import { ThemeProvider } from './context/ThemeProvider';
 import { useTheme } from './context/ThemeContext';
 import './index.css';
+import './styles/overlay-scrollbars.css';
 import { homeV1Assets } from './assets/home-v1/homeV1AssetManifest';
 import PageLoadingState from './components/PageLoadingState';
 import SidebarMenuStatic from './components/SidebarMenuStatic';
@@ -24,6 +25,7 @@ import {
 import { hasVisibleAntdOverlay } from './utils/overlayVisibility';
 import { safeLocalStorageRemoveItem, safeLocalStorageSetItem } from './utils/storage';
 import { SpectatorModeBanner } from './components/SpectatorModeBanner';
+import { GlobalOverlayScrollbars } from './components/GlobalOverlayScrollbars';
 import { registerGlobalToastHandler } from './services/globalToast';
 import { subscribeFocusCompletionReminder } from './services/focusCompletionReminder';
 import { readSettingsSnapshot } from './services/settingsSnapshot';
@@ -1658,7 +1660,7 @@ const AppInner: React.FC = () => {
   };
 
   const isFullBleedPage = !isFocusFullscreen && FULL_BLEED_PAGE_KEYS.has(currentKey);
-  const isPageScrollPage = !isFocusFullscreen && currentKey === '1';
+  const isPageScrollPage = false;
   const aiSurfaceSourceUi = getAIAssistantEntrySourceUi(aiAssistantEntry?.source ?? 'ai-assistant');
   const showGlobalAIFloat = !isFocusFullscreen
     && currentKey !== '11'
@@ -2157,6 +2159,7 @@ const App: React.FC = () => {
       <AntdApp>
         <div className="app-texture-overlay" />
         <AppInner />
+        <GlobalOverlayScrollbars />
       </AntdApp>
     </ThemeProvider>
   );

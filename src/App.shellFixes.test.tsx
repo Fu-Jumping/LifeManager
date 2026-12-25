@@ -382,13 +382,17 @@ describe('App shell bug fixes', () => {
     }
   });
 
-  it('SLP-12 & NOTE-09: enforces transient scrollbar theme adaptability and print/export viewport unlock CSS', () => {
+  it('SLP-12 & NOTE-09: enforces zero-width overlay scrollbar policy and print/export viewport unlock CSS', () => {
     const sharedCss = nodeFs.readFileSync('src/styles/paper-prototype-shared.css', 'utf8');
     const indexCss = nodeFs.readFileSync('src/index.css', 'utf8');
+    const overlayCss = nodeFs.readFileSync('src/styles/overlay-scrollbars.css', 'utf8');
 
-    expect(sharedCss).toContain('.scroll-hint-y:not(.transient-scrollbars)');
+    expect(sharedCss).not.toContain('scrollbar-gutter: stable');
     expect(indexCss).toContain('--lm-scrollbar-thumb: var(--lm-paper-line-strong);');
     expect(indexCss).not.toContain('rgba(15, 23, 42, 0.34)');
+    expect(overlayCss).toContain('scrollbar-width: none !important;');
+    expect(overlayCss).toContain('--lm-overlay-scrollbar-thumb');
+    expect(overlayCss).toContain('.lm-overlay-scrollbar-layer');
     expect(indexCss).toContain('@media print');
     expect(indexCss).toContain('[data-testid="notes-export-root"]');
     expect(indexCss).toContain('overflow: visible !important;');

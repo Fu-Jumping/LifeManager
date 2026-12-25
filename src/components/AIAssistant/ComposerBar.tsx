@@ -1,5 +1,5 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
+import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent } from 'react';
 import {
   filterQuickTaskModes,
   type AIQuickTaskModeDefinition,
@@ -22,6 +22,7 @@ import {
   StopIcon,
 } from './aiWorkbenchIcons';
 import { ModelSelect } from './ModelSelect';
+import { usePopoverPlacement } from './usePopoverPlacement';
 import { aiAssistantRenderCounters } from './useAIChatController';
 import type { ResolvedAIModelOption } from './modelSelectUtils';
 import { isImeComposingEvent } from '../../utils/interactionGuards';
@@ -176,7 +177,7 @@ export const ComposerBar = memo(function ComposerBar({
   replyLength = 'detailed',
   toolState,
   quickPhrases,
-  quickModes,
+  quickModes: _quickModes,
   slashModes,
   activeQuickMode,
   busy,
@@ -204,11 +205,14 @@ export const ComposerBar = memo(function ComposerBar({
   useEffect(() => {
     aiAssistantRenderCounters.composerBar += 1;
   });
+  void _quickModes;
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const composerRef = useRef<HTMLElement | null>(null);
   const toolsTriggerRef = useRef<HTMLButtonElement | null>(null);
   const slashTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const toolsMenuRef = useRef<HTMLDivElement | null>(null);
+  const slashMenuRef = useRef<HTMLDivElement | null>(null);
   const slashItemRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const [draft, setDraft] = useState(value);
   const [activeMenu, setActiveMenu] = useState<'tools' | 'slash' | null>(null);
@@ -349,16 +353,25 @@ export const ComposerBar = memo(function ComposerBar({
   const canSubmit = !busy && (Boolean(draft.trim()) || Boolean(activeQuickMode?.allowEmptySend));
   const effectivePlaceholder = activeQuickMode?.placeholder ?? placeholder;
   const slashQuery = SINGLE_TOKEN_SLASH_PATTERN.test(draft) ? draft : '';
-  const slashFilterKeyword = slashQuery.replace(/^\/+/, '').trim().toLowerCase();
   const filteredSlashModes = useMemo(
     () => (slashModes ? filterQuickTaskModes(slashQuery, slashModes) : []),
     [slashModes, slashQuery],
   );
-  const showClearContextInSlash =
-    !slashFilterKeyword || '清空上下文'.toLowerCase().includes(slashFilterKeyword);
-  const slashItemCount = slashModes
-    ? filteredSlashModes.length + (showClearContextInSlash ? 1 : 0)
-    : quickPhrases.length + 1;
+  const slashItemCount = slashModes ? filteredSlashModes.length : quickPhrases.length;
+  const toolsPlacement = usePopoverPlacement({
+    open: activeMenu === 'tools',
+    triggerRef: toolsTriggerRef,
+    menuRef: toolsMenuRef,
+    preferredPlacement: 'top',
+    maxPreferredHeight: 360,
+  });
+  const slashPlacement = usePopoverPlacement({
+    open: activeMenu === 'slash',
+    triggerRef: slashTriggerRef,
+    menuRef: slashMenuRef,
+    preferredPlacement: 'top',
+    maxPreferredHeight: 380,
+  });
   const clampedSlashIndex = slashItemCount > 0
     ? Math.min(Math.max(slashActiveIndex, 0), slashItemCount - 1)
     : 0;
@@ -475,18 +488,12 @@ export const ComposerBar = memo(function ComposerBar({
     if (slashModes) {
       if (clampedSlashIndex < filteredSlashModes.length) {
         handleQuickModeSelect(filteredSlashModes[clampedSlashIndex]);
-        return;
-      }
-      if (showClearContextInSlash) {
-        handleClearContextSelect();
       }
       return;
     }
     if (clampedSlashIndex < quickPhrases.length) {
       handleQuickPhraseSelect(quickPhrases[clampedSlashIndex]);
-      return;
     }
-    handleClearContextSelect();
   };
 
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
@@ -647,8 +654,11 @@ export const ComposerBar = memo(function ComposerBar({
             </button>
             {activeMenu === 'tools' ? (
               <div
+                ref={toolsMenuRef}
                 className="aiwb-composer-menu aiwb-composer-menu--left"
                 data-testid="ai-composer-tools-menu"
+                data-placement={toolsPlacement.placement}
+                style={{ '--aiwb-popover-max-height': `${toolsPlacement.maxHeight}px` } as CSSProperties}
                 role="menu"
                 aria-label="工具与选项"
               >
@@ -697,59 +707,6 @@ export const ComposerBar = memo(function ComposerBar({
                       {incognito ? '已开' : '已关'}
                     </span>
                   </button>
-                ) : null}
-                {quickModes && quickModes.length > 0 ? (
-                  <>
-                    <div className="aiwb-composer-menu__sep" />
-                    {quickModes.map((mode) => {
-                      const isModeActive = activeQuickMode?.id === mode.id;
-                      return (
-                        <button
-                          key={mode.id}
-                          type="button"
-                          className="aiwb-composer-menu__item"
-                          role="menuitem"
-                          aria-label={mode.label}
-                          data-mode-id={mode.id}
-                          data-active={isModeActive || undefined}
-                          disabled={busy}
-                          onMouseDown={(event) => {
-                            event.preventDefault();
-                          }}
-                          onClick={() => handleQuickModeSelect(mode)}
-                        >
-                          <span className="aiwb-composer-menu__lead">
-                            <QuickModeIcon icon={mode.icon} size={14} />
-                            <span>{mode.label}</span>
-                          </span>
-                          {isModeActive ? <CheckIcon size={13} strokeWidth={2.2} /> : null}
-                        </button>
-                      );
-                    })}
-                  </>
-                ) : quickPhrases.length > 0 ? (
-                  <>
-                    <div className="aiwb-composer-menu__sep" />
-                    {quickPhrases.map((phrase) => (
-                      <button
-                        key={phrase}
-                        type="button"
-                        className="aiwb-composer-menu__item"
-                        role="menuitem"
-                        aria-label={phrase}
-                        disabled={busy}
-                        onMouseDown={(event) => {
-                          event.preventDefault();
-                        }}
-                        onClick={() => handleQuickPhraseSelect(phrase)}
-                      >
-                        <span className="aiwb-composer-menu__lead">
-                          <SparkleIcon size={14} strokeWidth={2.1} />
-                          <span>{phrase}</span>
-                        </span>
-                      </button>
-                    ))}
-                  </>
                 ) : null}
                 <div className="aiwb-composer-menu__sep" />
                 <button
@@ -802,8 +759,11 @@ export const ComposerBar = memo(function ComposerBar({
             </button>
             {activeMenu === 'slash' ? (
               <div
+                ref={slashMenuRef}
                 className="aiwb-composer-menu aiwb-composer-menu--left aiwb-composer-menu--slash"
                 data-testid="ai-composer-slash-menu"
+                data-placement={slashPlacement.placement}
+                style={{ '--aiwb-popover-max-height': `${slashPlacement.maxHeight}px` } as CSSProperties}
                 role="menu"
                 aria-label="快捷指令"
               >
@@ -839,33 +799,8 @@ export const ComposerBar = memo(function ComposerBar({
                         </button>
                       );
                     })}
-                    {filteredSlashModes.length === 0 && !showClearContextInSlash ? (
+                    {filteredSlashModes.length === 0 ? (
                       <div className="aiwb-composer-menu__empty">未找到匹配的快捷模式</div>
-                    ) : null}
-                    {showClearContextInSlash ? (
-                      <>
-                        {filteredSlashModes.length > 0 ? <div className="aiwb-composer-menu__sep" /> : null}
-                        <button
-                          ref={(el) => {
-                            slashItemRefs.current[filteredSlashModes.length] = el;
-                          }}
-                          type="button"
-                          className="aiwb-composer-menu__item aiwb-composer-menu__item--danger"
-                          role="menuitem"
-                          data-highlighted={filteredSlashModes.length === clampedSlashIndex ? 'true' : undefined}
-                          disabled={busy}
-                          onMouseDown={(event) => {
-                            event.preventDefault();
-                          }}
-                          onMouseEnter={() => setSlashActiveIndex(filteredSlashModes.length)}
-                          onClick={handleClearContextSelect}
-                        >
-                          <span className="aiwb-composer-menu__lead">
-                            <BroomIcon size={14} strokeWidth={2.1} />
-                            <span>/清空上下文</span>
-                          </span>
-                        </button>
-                      </>
                     ) : null}
                   </>
                 ) : (
@@ -879,6 +814,7 @@ export const ComposerBar = memo(function ComposerBar({
                         type="button"
                         className="aiwb-composer-menu__item"
                         role="menuitem"
+                        aria-label={phrase}
                         data-highlighted={idx === clampedSlashIndex ? 'true' : undefined}
                         disabled={busy}
                         onMouseDown={(event) => {
@@ -893,27 +829,6 @@ export const ComposerBar = memo(function ComposerBar({
                         </span>
                       </button>
                     ))}
-                    <div className="aiwb-composer-menu__sep" />
-                    <button
-                      ref={(el) => {
-                        slashItemRefs.current[quickPhrases.length] = el;
-                      }}
-                      type="button"
-                      className="aiwb-composer-menu__item aiwb-composer-menu__item--danger"
-                      role="menuitem"
-                      data-highlighted={quickPhrases.length === clampedSlashIndex ? 'true' : undefined}
-                      disabled={busy}
-                      onMouseDown={(event) => {
-                        event.preventDefault();
-                      }}
-                      onMouseEnter={() => setSlashActiveIndex(quickPhrases.length)}
-                      onClick={handleClearContextSelect}
-                    >
-                      <span className="aiwb-composer-menu__lead">
-                        <BroomIcon size={14} strokeWidth={2.1} />
-                        <span>/清空上下文</span>
-                      </span>
-                    </button>
                   </>
                 )}
               </div>

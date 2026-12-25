@@ -3,7 +3,7 @@ import { Select } from 'antd';
 import { normalizePomodoroSettings } from '../../shared/pomodoroSettings';
 import { REFLECTION_SCHEDULE_DEFAULT } from '../../services/weeklyReflectionSchedule';
 import type { AppSettings, AppSettingsPatch, ReflectionScheduleWeekday } from '../../types';
-import { DSSwitch } from '../design-system';
+import { DSInput, DSSwitch } from '../design-system';
 import { paperFloatingPanelClassNames } from '../paper';
 import {
   SettingsGroup,
@@ -300,9 +300,10 @@ const UserOptionsFocusTab: React.FC<UserOptionsFocusTabProps> = ({
           control={(
             <>
               {dailySummaryNotify.enabled ? (
-                <input
+                <DSInput
                   type="time"
-                  className="ds-input ds-input--time"
+                  size="md"
+                  wrapperClassName="settings-time-input-wrap"
                   aria-label="提醒时间"
                   value={/^([01]\d|2[0-3]):[0-5]\d$/.test(dailySummaryNotify.time) ? dailySummaryNotify.time : '21:00'}
                   onChange={(event) => {
@@ -408,7 +409,7 @@ const UserOptionsFocusTab: React.FC<UserOptionsFocusTabProps> = ({
                   value={weeklySchedule.weekday}
                   options={[...WEEKLY_DAY_OPTIONS]}
                   classNames={selectPopupClassNames}
-                  style={{ width: 96 }}
+                  style={{ width: 116, minWidth: 116 }}
                   onChange={(weekday) => onCommit({
                     ai: {
                       weeklyReflectionSchedule: {

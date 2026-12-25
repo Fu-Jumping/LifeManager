@@ -107,7 +107,7 @@ const UserOptionsScheduleTab: React.FC<UserOptionsScheduleTabProps> = ({
                 value={schedule.startHour}
                 options={START_HOUR_OPTIONS}
                 classNames={selectPopupClassNames}
-                style={{ width: 92 }}
+                style={{ width: 114, minWidth: 114 }}
                 onChange={(nextStart) => onCommit({
                   schedule: {
                     startHour: nextStart,
@@ -123,7 +123,7 @@ const UserOptionsScheduleTab: React.FC<UserOptionsScheduleTabProps> = ({
                 value={schedule.endHour}
                 options={endHourOptions}
                 classNames={selectPopupClassNames}
-                style={{ width: 92 }}
+                style={{ width: 114, minWidth: 114 }}
                 onChange={(nextEnd) => onCommit({
                   schedule: { endHour: nextEnd },
                 }, { immediate: true })}
@@ -159,7 +159,7 @@ const UserOptionsScheduleTab: React.FC<UserOptionsScheduleTabProps> = ({
               value={schedule.dayStartHour}
               options={DAY_START_OPTIONS}
               classNames={selectPopupClassNames}
-              style={{ width: 96 }}
+              style={{ width: 114, minWidth: 114 }}
               onChange={(dayStartHour) => onCommit({
                 schedule: { dayStartHour },
               }, { immediate: true })}

@@ -3,7 +3,7 @@ import { Calendar, Popover } from 'antd';
 import dayjs from 'dayjs';
 
 import { homeV1Assets } from '../../assets/home-v1/homeV1AssetManifest';
-import { DSCalendarWeek, DSWeeklySummaryCard } from '../../components/design-system';
+import { DSButton, DSCalendarWeek } from '../../components/design-system';
 import { paperFloatingPanelClassNames } from '../../components/paper';
 import { buildHomeDuration } from './homeModel';
 import type { HomeMetrics } from './homeModel';
@@ -20,11 +20,13 @@ type HomeHeroProps = {
   quote: string;
   metrics: HomeMetrics;
   showTomorrowPlan?: boolean;
+  exporting?: boolean;
   onSelectToday: () => void;
   onSelectYesterday: () => void;
   onSelectPast: (date: string) => void;
   onOpenWeek: () => void;
   onOpenTomorrowPlan?: () => void;
+  onExportSummary?: () => void;
 };
 
 const normalizeGreetingTitle = (value: string): string => (
@@ -42,11 +44,13 @@ const HomeHero: React.FC<HomeHeroProps> = ({
   quote,
   metrics,
   showTomorrowPlan = false,
+  exporting = false,
   onSelectToday,
   onSelectYesterday,
   onSelectPast,
   onOpenWeek,
   onOpenTomorrowPlan,
+  onExportSummary,
 }) => {
   const [datePickerOpen, setDatePickerOpen] = useState(false);
   const [calendarValue, setCalendarValue] = useState(() => dayjs(viewMode === 'past' ? pastDate : currentDate));
@@ -165,14 +169,21 @@ const HomeHero: React.FC<HomeHeroProps> = ({
             <DSCalendarWeek label={weekLabel} size={16} tone="muted" />
           </button>
 
-          <DSWeeklySummaryCard
-            title="本周总结"
-            size={16}
-            className="lm-home-week-summary"
-            aria-label="打开周历写下本周总结"
-            data-testid="home-week-review-entry"
-            onClick={onOpenWeek}
-          />
+          <DSButton
+            size="sm"
+            intent="solid"
+            mode="outlined"
+            icon="download"
+            className="lm-home-export-btn"
+            loading={Boolean(exporting)}
+            disabled={Boolean(exporting) || !onExportSummary}
+            data-testid="home-export-summary-image"
+            aria-label="导出总结图"
+            title="导出当日总结长图"
+            onClick={onExportSummary}
+          >
+            导出总结图
+          </DSButton>
         </div>
 
         <h1 className="lm-home-hero__title">

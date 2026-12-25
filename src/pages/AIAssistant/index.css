@@ -401,13 +401,12 @@
   width: 24px;
   height: 24px;
   padding: 0;
-  border: 1px solid var(--awb-border);
+  border: 0;
   border-radius: 6px;
-  background: var(--awb-surface);
+  background: transparent;
   color: var(--awb-text-muted);
   cursor: pointer;
-  transition: background-color 140ms ease-out, border-color 140ms ease-out,
-    color 140ms ease-out, transform 150ms ease-out;
+  transition: color 140ms ease-out, transform 150ms ease-out;
 }
 
 .aiwb-sidebar__action-btn svg {
@@ -416,20 +415,20 @@
 
 .aiwb-sidebar__action-btn--rename:not(:disabled):hover,
 .aiwb-sidebar__action-btn--pin:not(:disabled):hover {
-  border-color: var(--awb-accent-line);
-  background: var(--awb-accent-soft);
+  border-color: transparent;
+  background: transparent;
   color: var(--awb-accent-strong);
 }
 
 .aiwb-sidebar__action-btn--pin[data-pinned="true"] {
-  border-color: var(--awb-accent-line);
-  background: var(--awb-accent-soft);
+  border-color: transparent;
+  background: transparent;
   color: var(--awb-accent-strong);
 }
 
 .aiwb-sidebar__action-btn--delete:not(:disabled):hover {
-  border-color: color-mix(in srgb, var(--awb-danger) 40%, var(--awb-border));
-  background: var(--awb-danger-soft);
+  border-color: transparent;
+  background: transparent;
   color: var(--awb-danger-strong);
 }
 
@@ -1658,22 +1657,6 @@ button.aiwb-trace__steprow:focus-visible {
   max-height: 480px;
   overflow-y: auto;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
-  scrollbar-color: var(--awb-scrollbar-thumb) transparent;
-}
-
-.aiwb-trace__thinking--expanded::-webkit-scrollbar {
-  width: var(--awb-scrollbar-size);
-  height: var(--awb-scrollbar-size);
-}
-
-.aiwb-trace__thinking--expanded::-webkit-scrollbar-thumb {
-  border-radius: var(--awb-radius-pill);
-  background: var(--awb-scrollbar-thumb);
-}
-
-.aiwb-trace__thinking--expanded::-webkit-scrollbar-track {
-  background: transparent;
 }
 
 /* 思考超长截断尾注：独立弱化行，位于滚动内容区（thinking）之外，不参与滚动语义 */
@@ -1994,20 +1977,20 @@ html[data-color-mode='dark'] .aiwb-sidebar__action-btn {
 
 html[data-color-mode='dark'] .aiwb-sidebar__action-btn--rename:not(:disabled):hover,
 html[data-color-mode='dark'] .aiwb-sidebar__action-btn--pin:not(:disabled):hover {
-  border-color: var(--awb-accent-line);
-  background: var(--awb-accent-soft);
+  border-color: transparent;
+  background: transparent;
   color: var(--awb-accent-strong);
 }
 
 html[data-color-mode='dark'] .aiwb-sidebar__action-btn--pin[data-pinned="true"] {
-  border-color: var(--awb-accent-line);
-  background: var(--awb-accent-soft);
+  border-color: transparent;
+  background: transparent;
   color: var(--awb-accent-strong);
 }
 
 html[data-color-mode='dark'] .aiwb-sidebar__action-btn--delete:not(:disabled):hover {
-  border-color: color-mix(in srgb, var(--awb-danger) 45%, var(--awb-border));
-  background: var(--awb-danger-soft);
+  border-color: transparent;
+  background: transparent;
   color: var(--awb-danger-strong);
 }
 
@@ -2638,11 +2621,15 @@ html[data-color-mode='dark'] .aiwb-sidebar__rename-input {
 .aiwb-composer-menu {
   position: absolute;
   bottom: calc(100% + 8px);
+  top: auto;
   z-index: 45;
   display: flex;
   flex-direction: column;
   gap: 2px;
   width: min(264px, calc(100cqi - 56px));
+  max-height: min(var(--aiwb-popover-max-height, 360px), 60vh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   border: 0;
   border-radius: var(--awb-radius-panel);
   background: var(--awb-surface-elevated);
@@ -2652,13 +2639,20 @@ html[data-color-mode='dark'] .aiwb-sidebar__rename-input {
   animation: awb-popover-up 150ms cubic-bezier(0.2, 0, 0, 1) both;
 }
 
+.aiwb-composer-menu[data-placement="bottom"] {
+  top: calc(100% + 8px);
+  bottom: auto;
+  transform-origin: top left;
+  animation-name: awb-popover-down;
+}
+
 .aiwb-composer-menu--left {
   left: 0;
 }
 
 .aiwb-composer-menu--slash {
   width: min(276px, calc(100cqi - 56px));
-  max-height: min(380px, 60vh);
+  max-height: min(var(--aiwb-popover-max-height, 380px), 60vh);
   overflow-y: auto;
 }
 
@@ -2806,17 +2800,20 @@ html[data-color-mode='dark'] .aiwb-sidebar__rename-input {
   box-shadow: var(--awb-focus-ring);
 }
 
-/* 模型选择弹层：直接贴在模型按钮正上方展开，并按边界夹紧水平位置。 */
+/* 模型选择弹层：按视口上下空间自动翻转并夹紧水平与最大高度。 */
 .aiwb-model-menu {
   position: absolute;
   bottom: calc(100% + 8px);
+  top: auto;
   right: calc(0px - var(--aiwb-model-menu-shift-x, 0px));
   left: auto;
   z-index: 45;
   display: flex;
   width: min(300px, calc(100cqi - 16px));
   max-width: calc(100vw - 36px);
+  max-height: min(var(--aiwb-popover-max-height, 440px), calc(100vh - 32px));
   flex-direction: column;
+  overflow: hidden;
   border: 0;
   border-radius: var(--awb-radius-panel);
   background: var(--awb-surface-elevated);
@@ -2825,6 +2822,13 @@ html[data-color-mode='dark'] .aiwb-sidebar__rename-input {
   gap: 8px;
   transform-origin: bottom right;
   animation: awb-popover-up 150ms cubic-bezier(0.2, 0, 0, 1) both;
+}
+
+.aiwb-model-menu[data-placement="bottom"] {
+  top: calc(100% + 8px);
+  bottom: auto;
+  transform-origin: top right;
+  animation-name: awb-popover-down;
 }
 
 .aiwb-model-menu__tuning {
@@ -3090,7 +3094,10 @@ html[data-color-mode='dark'] .aiwb-sidebar__rename-input {
 }
 
 .aiwb-model-menu__list {
+  flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
   max-height: 200px;
   margin-top: 6px;
 }
@@ -3569,7 +3576,6 @@ html[data-color-mode='dark'] .aiwb-sidebar__rename-input {
   z-index: 0;
 }
 
-.aiwb-startup-shell .aiwb-composer-menu,
 .aiwb-startup-shell .aiwb-effort-menu {
   top: calc(100% + 8px);
   bottom: auto;
@@ -3579,13 +3585,6 @@ html[data-color-mode='dark'] .aiwb-sidebar__rename-input {
 
 .aiwb-startup-shell .aiwb-effort-menu[data-align="end"] {
   transform-origin: top right;
-}
-
-.aiwb-startup-shell .aiwb-model-menu {
-  top: calc(100% + 8px);
-  bottom: auto;
-  transform-origin: top right;
-  animation-name: awb-popover-down;
 }
 
 .aiwb-startup-stage {
@@ -3624,39 +3623,8 @@ html[data-color-mode='dark'] .aiwb-sidebar__rename-input {
   letter-spacing: -0.01em;
 }
 
-.paper-modal-root .aiwb-memory-modal .paper-modal__header-action.ant-btn,
-.paper-modal-root .aiwb-memory-modal .paper-modal__header-action.lm-ds-ghost-btn {
-  width: 30px;
-  height: 30px;
-  border: 0 !important;
-  border-radius: 8px;
-  background: transparent !important;
-  color: var(--paper-modal-text-secondary);
-  box-shadow: none !important;
-}
-
-.paper-modal-root .aiwb-memory-modal .paper-modal__header-action.ant-btn:hover,
-.paper-modal-root .aiwb-memory-modal .paper-modal__header-action.lm-ds-ghost-btn:not(:disabled):hover,
-.paper-modal-root .aiwb-memory-modal .paper-modal__header-action.lm-ds-ghost-btn:focus-visible {
-  border: 0 !important;
-  background: var(--lm-paper-surface-hover) !important;
-  color: var(--paper-modal-text);
-  box-shadow: none !important;
-}
-
 .paper-modal__body.aiwb-memory-modal-scroll {
   padding: 0 24px 24px;
-  scrollbar-width: thin;
-  scrollbar-color: var(--lm-paper-line-strong) transparent;
-}
-
-.paper-modal__body.aiwb-memory-modal-scroll::-webkit-scrollbar {
-  width: 6px;
-}
-
-.paper-modal__body.aiwb-memory-modal-scroll::-webkit-scrollbar-thumb {
-  border-radius: 9999px;
-  background: var(--lm-paper-line-strong);
 }
 
 .aiwb-root.aiwb-memory-modal-body {
@@ -5553,9 +5521,9 @@ html[data-color-mode='dark'] .aiwb-effort-slider__thumb {
   }
 }
 
-/* ---------- 窄窗自适应（≤ 1160px 左右侧栏转为遮罩浮层，主对话区保持宽敞） ---------- */
+/* ---------- 窄窗自适应（≤ 760px 左右侧栏转为遮罩浮层，非全屏常规窗口维持并排布局） ---------- */
 
-@media (max-width: 1160px) {
+@media (max-width: 760px) {
   .aiwb-workbench-body {
     position: relative;
   }

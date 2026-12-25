@@ -163,12 +163,8 @@
 .scroll-hint-y {
   overflow-y: auto;
   overscroll-behavior: contain;
-  scrollbar-gutter: stable;
-  scrollbar-width: thin;
+  scrollbar-width: none;
   container-type: scroll-state;
-}
-.scroll-hint-y:not(.transient-scrollbars) {
-  scrollbar-color: var(--lm-paper-line-strong) transparent;
 }
 .scroll-hint-y::before,
 .scroll-hint-y::after {
@@ -211,6 +207,53 @@
 }
 @keyframes reveal-scroll-shadow {
   to { opacity: 1; }
+}
+
+/* ---------------- 可滚区域上下边缘平滑羽化（@property + mask-image） ---------------- */
+@property --lm-scroll-fade-top {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --lm-scroll-fade-bottom {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
+.lm-scroll-fade-y {
+  --lm-scroll-fade-top: 0px;
+  --lm-scroll-fade-bottom: 0px;
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    #000 var(--lm-scroll-fade-top),
+    #000 calc(100% - var(--lm-scroll-fade-bottom)),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    #000 var(--lm-scroll-fade-top),
+    #000 calc(100% - var(--lm-scroll-fade-bottom)),
+    transparent 100%
+  );
+  transition: --lm-scroll-fade-top 140ms ease, --lm-scroll-fade-bottom 140ms ease;
+}
+
+.lm-scroll-fade-y[data-fade-top='true'] {
+  --lm-scroll-fade-top: 20px;
+}
+
+.lm-scroll-fade-y[data-fade-bottom='true'] {
+  --lm-scroll-fade-bottom: 20px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lm-scroll-fade-y {
+    transition: none;
+  }
 }
 
 /* ---------------- 纸面滑杆（原型 4658-4742） ---------------- */

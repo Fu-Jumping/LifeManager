@@ -4,10 +4,12 @@ import './design-system.css';
 
 export type DSTagColor = 'red' | 'green' | 'yellow' | 'blue' | 'purple' | 'grey' | 'themed';
 export type DSTagSize = 'sm' | 'md';
+export type DSTagVariant = 'tinted' | 'plain';
 
 export interface DSTagProps extends React.HTMLAttributes<HTMLSpanElement> {
   color?: DSTagColor;
   size?: DSTagSize;
+  variant?: DSTagVariant;
   icon?: React.ReactNode | FigmaIconName;
   /** 显示删除按钮；命中区保持 >= 16px 以满足可点击尺寸要求 */
   closable?: boolean;
@@ -18,6 +20,7 @@ export interface DSTagProps extends React.HTMLAttributes<HTMLSpanElement> {
 export const DSTag: React.FC<DSTagProps> = ({
   color = 'themed',
   size = 'md',
+  variant = 'tinted',
   icon,
   closable = false,
   onClose,
@@ -35,7 +38,13 @@ export const DSTag: React.FC<DSTagProps> = ({
 
   return (
     <span
-      className={['lm-ds-tag', `lm-ds-tag--${color}`, `lm-ds-tag--${size}`, className]
+      className={[
+        'lm-ds-tag',
+        `lm-ds-tag--${color}`,
+        `lm-ds-tag--${size}`,
+        variant === 'plain' ? 'lm-ds-tag--plain' : '',
+        className,
+      ]
         .filter(Boolean)
         .join(' ')}
       {...rest}

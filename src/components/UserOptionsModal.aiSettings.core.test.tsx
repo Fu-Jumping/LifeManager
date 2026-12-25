@@ -92,8 +92,8 @@ describe('UserOptionsModal AI settings - 基础读写与自动保存', () => {
     const replyLengthGroup = screen.getByTestId('ai-settings-reply-length');
     expect(replyLengthGroup).toBeInTheDocument();
 
-    const conciseRadio = within(replyLengthGroup).getByRole('radio', { name: '简洁' });
-    fireEvent.click(conciseRadio);
+    const conciseTab = within(replyLengthGroup).getByRole('tab', { name: '简洁' });
+    fireEvent.click(conciseTab);
 
     await waitFor(() => {
       expect(saveSettingsMock).toHaveBeenCalledWith(

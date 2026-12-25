@@ -178,8 +178,6 @@
   padding: 2px 6px 2px 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
-  scrollbar-color: var(--lm-paper-line-strong) transparent;
 }
 
 .focus-target-flat-row {
@@ -371,7 +369,6 @@
   flex: 1 1 auto;
   min-block-size: 0;
   overflow-y: auto;
-  scrollbar-width: thin;
 }
 
 .focus-recent-flat-row {
@@ -538,8 +535,6 @@
   overscroll-behavior: contain;
   padding: 12px 24px 72px;
   background: transparent;
-  scrollbar-width: thin;
-  scrollbar-color: var(--lm-paper-line-strong) transparent;
 }
 
 .focus-stage__inner {
@@ -1392,8 +1387,6 @@ progress.focus-progress-ring::-moz-progress-bar {
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 0 4px 2px 2px;
-  scrollbar-width: thin;
-  scrollbar-color: var(--lm-paper-line-strong) transparent;
 }
 .focus-track-row {
   display: flex;
@@ -1880,11 +1873,6 @@ progress.focus-progress-ring::-moz-progress-bar {
 /* ==================================================================
    bridge: keep real AntD/DS controls while matching the prototype paper
    ================================================================== */
-
-/* 页内瞬态滚动条（业务滚动容器统一挂 transient-scrollbars） */
-.focus-shell .transient-scrollbars {
-  scrollbar-width: thin;
-}
 
 /* 锚定设置面板容器（focus-timer-panel：机制沿用 activeSettingsPanel，外观对齐原型 .focus-pop） */
 .focus-timer-panel {

@@ -9,7 +9,13 @@ import {
 import dayjs from 'dayjs';
 import { saveTask, softDeleteTask } from '../commands/tasks';
 import type { Task } from '../types';
-import { TASK_QUADRANTS, TASK_SCENES, TASK_STATUSES } from '../utils/constants';
+import { TASK_QUADRANTS, TASK_SCENES, TASK_STATUSES, type TaskQuadrant, type TaskScene } from '../utils/constants';
+import {
+  getTaskQuadrantDSTagColor,
+  getTaskQuadrantTextColor,
+  getTaskSceneDSTagColor,
+  getTaskSceneTextColor,
+} from '../utils/taskTagColors';
 import MarkdownEditor from './MarkdownEditor';
 import { PaperModal } from './paper/Paper';
 import type { PaperModalAction } from './paper';
@@ -319,7 +325,11 @@ const TaskInfoModal: React.FC<Props> = ({
                           />
                         </DSTag>
                         {sceneMeta && (
-                          <DSTag color={toDSTagColor(sceneMeta.color)}>
+                          <DSTag
+                            variant="plain"
+                            color={getTaskSceneDSTagColor(currentTask.scene as TaskScene)}
+                            style={{ color: getTaskSceneTextColor(currentTask.scene as TaskScene) }}
+                          >
                             <IconLabel
                               name={sceneMeta.iconName}
                               label={sceneMeta.label}
@@ -328,7 +338,11 @@ const TaskInfoModal: React.FC<Props> = ({
                           </DSTag>
                         )}
                         {quadrantMeta && (
-                          <DSTag color={toDSTagColor(quadrantMeta.color)}>
+                          <DSTag
+                            variant="plain"
+                            color={getTaskQuadrantDSTagColor(currentTask.quadrant as TaskQuadrant)}
+                            style={{ color: getTaskQuadrantTextColor(currentTask.quadrant as TaskQuadrant) }}
+                          >
                             <IconLabel
                               name={quadrantMeta.iconName}
                               label={quadrantMeta.label}

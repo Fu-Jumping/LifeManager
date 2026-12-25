@@ -51,6 +51,7 @@ type HomeDailySummaryPageProps = {
   onStartHabitFocus: (habit: Habit) => void;
   onOpenFocusRecord: () => void;
   onExportJournal: () => void;
+  exporting?: boolean;
   onClearJournal: () => void;
   onOpenJournalTemplate: () => void;
   onJournalChange: (value: string, targetDate?: string) => void;
@@ -82,6 +83,7 @@ const HomeDailySummaryPage: React.FC<HomeDailySummaryPageProps> = ({
   onStartHabitFocus,
   onOpenFocusRecord,
   onExportJournal,
+  exporting = false,
   onClearJournal,
   onOpenJournalTemplate,
   onJournalChange,
@@ -150,11 +152,13 @@ const HomeDailySummaryPage: React.FC<HomeDailySummaryPageProps> = ({
             quote={quote}
             metrics={model.metrics}
             showTomorrowPlan={sectionVisibility.tomorrowTasks}
+            exporting={exporting}
             onSelectToday={onSelectToday}
             onSelectYesterday={onSelectYesterday}
             onSelectPast={onSelectPast}
             onOpenWeek={() => onNavigate?.('7')}
             onOpenTomorrowPlan={onOpenTomorrowPlan}
+            onExportSummary={onExportJournal}
           />
         )}
         cards={{

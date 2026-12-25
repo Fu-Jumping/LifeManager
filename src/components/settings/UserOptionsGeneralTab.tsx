@@ -436,8 +436,8 @@ const UserOptionsGeneralTab: React.FC<UserOptionsGeneralTabProps> = ({
                 value={volumeDraft}
                 disabled={isVolumeDisabled}
                 aria-label="提示音音量"
-                className="ds-range"
-                style={{ '--range-pct': `${volumeDraft}%` } as React.CSSProperties}
+                className="paper-slider settings-volume-slider"
+                style={{ '--control-value': String(volumeDraft) } as React.CSSProperties}
                 onPointerDown={() => setIsSlidingVolume(true)}
                 onChange={(event) => {
                   setVolumeDraft(Number(event.target.value));

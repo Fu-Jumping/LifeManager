@@ -15,7 +15,7 @@ import { toAppUserFriendlyError, toSettingsUserFriendlyWarning } from '../../sha
 import type { AIWebSearchSettingsConfig } from '../../types/aiStream';
 import type { AppSettings, AppSettingsPatch } from '../../types';
 import type { AIReplyLength } from '../../types/aiChat';
-import { DSButton, DSInput, DSSwitch, FigmaIcon } from '../design-system';
+import { DSButton, DSGhostButton, DSInput, DSSwitch, FigmaIcon } from '../design-system';
 import { paperFloatingPanelClassNames } from '../paper';
 import ExternalAgentStatusPanel from './ExternalAgentStatusPanel';
 import {
@@ -398,6 +398,9 @@ const UserOptionsAiTab: React.FC<UserOptionsAiTabProps> = ({
               <DSInput
                 id="settings-ai-baseurl"
                 aria-label="AI Base URL"
+                spellCheck={false}
+                autoCorrect="off"
+                autoCapitalize="none"
                 value={baseUrlValue}
                 placeholder={selectedPreset?.defaultBaseUrl ?? 'https://api.example.com/v1'}
                 onChange={(event) => {
@@ -442,6 +445,9 @@ const UserOptionsAiTab: React.FC<UserOptionsAiTabProps> = ({
                     <DSInput
                       id="settings-ai-model"
                       aria-label="AI Model"
+                      spellCheck={false}
+                      autoCorrect="off"
+                      autoCapitalize="none"
                       placeholder={selectedPreset?.modelPlaceholder ?? '输入模型名称'}
                     />
                   </AutoComplete>
@@ -486,15 +492,16 @@ const UserOptionsAiTab: React.FC<UserOptionsAiTabProps> = ({
                   onBlur={onAiKeyBlur}
                   onPressEnter={onAiKeyPressEnter}
                   suffix={(
-                    <button
-                      type="button"
+                    <DSGhostButton
+                      size="sm"
+                      shape="rounded"
+                      iconOnly
                       className="eye-btn"
                       aria-label={showApiKey ? '隐藏 API Key' : '显示 API Key'}
                       aria-pressed={showApiKey}
+                      icon={<FigmaIcon name={showApiKey ? 'eye-off' : 'eye'} size={14} />}
                       onClick={() => setShowApiKey((prev) => !prev)}
-                    >
-                      <FigmaIcon name={showApiKey ? 'eye-off' : 'eye'} size={14} />
-                    </button>
+                    />
                   )}
                 />
               </div>
@@ -661,6 +668,9 @@ const UserOptionsAiTab: React.FC<UserOptionsAiTabProps> = ({
                 <DSInput
                   id="settings-tavily-url"
                   aria-label="Tavily 接口地址"
+                  spellCheck={false}
+                  autoCorrect="off"
+                  autoCapitalize="none"
                   placeholder="https://api.tavily.com/search（留空用默认）"
                   value={webSearchConfig.endpoint ?? ''}
                   allowClear
@@ -684,15 +694,16 @@ const UserOptionsAiTab: React.FC<UserOptionsAiTabProps> = ({
                       placeholder={aiWebSearchKeyStatus ? '已保存（输入新值可更换）' : '输入 Tavily API Key'}
                       autoComplete="new-password"
                       suffix={(
-                        <button
-                          type="button"
+                        <DSGhostButton
+                          size="sm"
+                          shape="rounded"
+                          iconOnly
                           className="eye-btn"
                           aria-label={showWebSearchKey ? '隐藏 Tavily API Key' : '显示 Tavily API Key'}
                           aria-pressed={showWebSearchKey}
+                          icon={<FigmaIcon name={showWebSearchKey ? 'eye-off' : 'eye'} size={14} />}
                           onClick={onToggleShowWebSearchKey}
-                        >
-                          <FigmaIcon name={showWebSearchKey ? 'eye-off' : 'eye'} size={14} />
-                        </button>
+                        />
                       )}
                     />
                   </div>

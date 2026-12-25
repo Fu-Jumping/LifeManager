@@ -355,7 +355,7 @@ describe('ChatShell clarificationDock 插槽（输入框上方提问卡片）', 
     fireEvent.click(sendButton);
     expect(onSend).toHaveBeenCalledTimes(1);
 
-    // 布局合同：主栏最小宽度 + 容器查询 + 单行工具栏 + 1160px 窄窗浮层收口，共同防止发送钮被右栏挤挡且抽屉不被误伤。
+    // 布局合同：主栏最小宽度 + 容器查询 + 单行工具栏 + 760px 窄窗浮层收口，共同防止发送钮被右栏挤挡且非全屏窗口不误弹遮罩抽屉。
     expect(aiAssistantCss).toMatch(
       /\.aiwb-workspace__main\s*\{[^}]*min-width:\s*min\(340px,\s*40vw\)[^}]*container-type:\s*inline-size/s,
     );
@@ -366,11 +366,49 @@ describe('ChatShell clarificationDock 插槽（输入框上方提问卡片）', 
       /\.aiwb-composer__pills\s*\{[^}]*flex-wrap:\s*nowrap/s,
     );
     expect(aiAssistantCss).toMatch(
-      /@media \(max-width: 1160px\)[\s\S]*\.aiwb-workspace:not\(\[data-surface-mode="drawer"\]\)\s*\.aiwb-panel\[data-open="true"\],\s*\n\s*\.aiwb-workspace:not\(\[data-surface-mode="drawer"\]\)\s*\.aiwb-panel__inner\s*\{[^}]*width:\s*min\(400px,\s*calc\(100vw - 88px\)\)/,
+      /@media \(max-width: 760px\)[\s\S]*\.aiwb-workspace:not\(\[data-surface-mode="drawer"\]\)\s*\.aiwb-panel\[data-open="true"\],\s*\n\s*\.aiwb-workspace:not\(\[data-surface-mode="drawer"\]\)\s*\.aiwb-panel__inner\s*\{[^}]*width:\s*min\(400px,\s*calc\(100vw - 88px\)\)/,
     );
     expect(aiAssistantCss).toMatch(/\.aiwb-send\s*\{[^}]*flex:\s*none/s);
 
     window.innerWidth = originalWidth;
+  });
+
+  it('keeps sidebar inline without overlay backdrop at 1090px non-fullscreen width', () => {
+    const originalMatchMedia = window.matchMedia;
+    const matchMediaSpy = vi.fn((query: string) => ({
+      matches: false,
+      media: query,
+      onchange: null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }));
+    window.matchMedia = matchMediaSpy as unknown as typeof window.matchMedia;
+
+    try {
+      render(
+        <ChatShell
+          header={<div>Header</div>}
+          sidebar={<div data-testid="inline-sidebar">Sidebar</div>}
+          sidebarOpen
+          onCloseSidebar={vi.fn()}
+          stream={<div>Stream</div>}
+          inspector={<div>Inspector</div>}
+          composer={<div>Composer</div>}
+          inspectorOpen={false}
+        />,
+      );
+
+      expect(matchMediaSpy).toHaveBeenCalledWith('(max-width: 760px)');
+      expect(screen.getByTestId('inline-sidebar')).toBeInTheDocument();
+      expect(screen.getByTestId('ai-sidebar-resizer')).toHaveAttribute('data-visible', 'true');
+      expect(aiAssistantCss).toMatch(/\.aiwb-pane-backdrop\s*\{[^}]*display:\s*none;/s);
+      expect(aiAssistantCss).not.toContain('@media (max-width: 1160px)');
+    } finally {
+      window.matchMedia = originalMatchMedia;
+    }
   });
 
   it('toggles bottom-edge feathering data-fade-bottom when scrolled up and keeps CSS mask contract', () => {

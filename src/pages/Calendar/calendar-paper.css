@@ -414,7 +414,6 @@
   gap: 1px;
   max-height: 132px;
   overflow-y: auto;
-  scrollbar-width: thin;
 }
 
 .calendar-paper-layer-row.lm-ds-checkbox {
@@ -680,7 +679,6 @@
 .calendar-paper-week-board .week-view-all-day-cell__scroll,
 .calendar-paper-week-board .week-view-time-grid-scroll {
   overscroll-behavior: contain;
-  scrollbar-gutter: stable;
 }
 
 .calendar-paper-week-board .week-view-all-day-task {
@@ -1318,10 +1316,10 @@ html[data-color-mode='dark'] .calendar-paper-inspector__review {
 
 .calendar-paper-review-modal .ant-btn-icon-only.ant-btn,
 .calendar-paper-review-modal .ant-modal-close {
-  border-color: var(--lm-paper-line, #e8e2da) !important;
+  border-color: transparent !important;
   border-radius: 8px !important;
-  background: var(--lm-paper-surface, #fff) !important;
-  color: var(--lm-paper-text, #1b1c1a) !important;
+  background: transparent !important;
+  color: var(--lm-paper-text-secondary, #5f5b55) !important;
   box-shadow: none !important;
 }
 
@@ -1329,9 +1327,9 @@ html[data-color-mode='dark'] .calendar-paper-inspector__review {
 .calendar-paper-review-modal .ant-btn-icon-only.ant-btn:focus-visible,
 .calendar-paper-review-modal .ant-modal-close:hover,
 .calendar-paper-review-modal .ant-modal-close:focus-visible {
-  border-color: var(--lm-paper-accent, #4f6f52) !important;
-  background: var(--lm-paper-surface, #fff) !important;
-  color: var(--lm-paper-accent, #4f6f52) !important;
+  border-color: transparent !important;
+  background: var(--lm-paper-surface-hover) !important;
+  color: var(--lm-paper-text, #1b1c1a) !important;
 }
 
 .calendar-paper-floating-panel.ant-select-dropdown,

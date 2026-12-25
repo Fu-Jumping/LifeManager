@@ -669,13 +669,13 @@ describe('App full-bleed page layout', () => {
     expect(shellCss).not.toContain('shared-greenhouse');
   });
 
-  it('keeps the home page as the only scroll container and other pages full-bleed', async () => {
+  it('locks the home page viewport to internal card scrolling and keeps other pages full-bleed', async () => {
     render(<App />);
 
     await screen.findByTestId('daily-summary-page');
-    expect(screen.getByTestId('lm-page-viewport')).toHaveClass('lm-page-viewport--page-scroll');
-    expect(screen.getByTestId('lm-page-transition-layer')).toHaveClass('lm-page-transition-layer--page-scroll');
-    expect(screen.getByTestId('lm-page-viewport')).toHaveStyle({ overflowY: 'auto' });
+    expect(screen.getByTestId('lm-page-viewport')).not.toHaveClass('lm-page-viewport--page-scroll');
+    expect(screen.getByTestId('lm-page-transition-layer')).not.toHaveClass('lm-page-transition-layer--page-scroll');
+    expect(screen.getByTestId('lm-page-viewport')).toHaveStyle({ overflowY: 'hidden' });
 
     // 侧边栏挂载后会由静态列表整体替换为可拖拽列表（两套按钮 testid 相同、DOM 整树替换）。
     // 全量并发负载下，点击可能落在已被替换掉的旧节点上而被 React 事件系统丢弃，导航静默失败。

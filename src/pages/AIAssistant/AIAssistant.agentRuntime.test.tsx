@@ -1247,7 +1247,7 @@ describe('AIAssistantPage — Phase E Agent Runtime Integration', () => {
       expect(aiAgentRunMock).toHaveBeenCalledTimes(3);
     });
 
-    fireEvent.click(screen.getByTestId('ai-composer-tools-trigger'));
+    fireEvent.click(screen.getByTestId('ai-composer-slash-trigger'));
     fireEvent.click(screen.getByRole('menuitem', { name: '本周复盘' }));
     expect(await screen.findByTestId('ai-composer-active-mode')).toHaveTextContent('本周复盘');
     expect(screen.queryByTestId('reflection-consent-modal')).not.toBeInTheDocument();

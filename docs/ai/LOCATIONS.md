@@ -24,7 +24,13 @@
 看：
 
 - `src/pages/DailySummary.tsx`
+- `src/components/GlobalOverlayScrollbars.tsx`
+- `src/utils/overlayScrollbarEngine.ts`
+- `src/styles/overlay-scrollbars.css`
+- `src/hooks/useScrollEdgeFade.ts`
 - `src/hooks/useTransientScrollbar.ts`
+- `src/utils/taskTagColors.ts`（任务场景与四象限纯文字着色）
+- `src/components/AIAssistant/usePopoverPlacement.ts`（AI 输入区弹层上下避让）
 - `src/index.css`
 - `docs/ai/MODULES/daily-summary.md`
 

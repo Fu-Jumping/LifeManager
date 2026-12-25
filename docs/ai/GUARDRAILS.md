@@ -2553,3 +2553,14 @@
   3. `UserOptionsGeneralTab` 严禁静态导入 `src/utils/timeUtils.ts`（须动态 `import` 守住 `lazyTimeUtils.test.tsx`）。
   4. `settings-paper.css` 仅引用 `src/styles/paper.css` 已定义的 `--lm-paper-*` 变量（局部辅助变量统一 `--settings-*`），深色暖炭下对 OpenAI 单色图标应用反色提亮。
 - 关联模块：设置中心 / `PaperModal` / `src/components/UserOptionsModalContent.tsx` / `src/components/settings/*` / `src/App.tsx` / `docs/plans/2026-12-24-settings-center-redesign-plan.md`
+
+- 日期：2026-12-25
+- 对话类型：关键修改 / 关键偏好 / 误改踩坑回填（全局零宽度悬浮滚动条、设置页组件规范与 AntD 6 坑位、任务纯文字标签、每日总结内部滚动羽化与 AI 助手交互打磨）
+- 落地动作与当前权威规范：
+  1. **全局零宽度自动隐藏悬浮滚动条**：全站统一隐藏原生滚动条（`src/styles/overlay-scrollbars.css`），由顶层 `GlobalOverlayScrollbars.tsx` + `overlayScrollbarEngine.ts` 在 `z-index: 4500` 渲染单一半透明圆角滑条（停动 `1200ms` 自动隐藏，悬停加宽可拖拽，横向标签条与 `rc-virtual-list-holder` 排除防双条），严禁局部 CSS 再写 `scrollbar-gutter: stable` 或 `scrollbar-width: thin` 占宽。
+  2. **弹窗辅助按钮去框线**：`PaperModal` 关闭叉号及标题栏辅助图标按钮（含 danger 图标钮）与兼容弹窗关闭钮平时均为透明无框无底，悬停/聚焦显露柔和底色；保留 `HomePaperOverlays.test.tsx` HS-12 锁定的选择器名称。
+  3. **设置页标准组件对齐与 AntD 6 `AutoComplete` 坑位**：`SettingsSegmentedRadio` 包裹 `DSSegmented`，搜索与提醒时间用 `DSInput`，显隐与步进器按钮用 `DSGhostButton`，音量滑杆复用 `.paper-slider`；周历/换日/复盘日 `Select` 宽度放宽至 `114–116px`。AntD 6 `AutoComplete` 根类名变为 `.ant-select-customize`（而非旧 `.ant-select-customize-input`），弹窗全局规则必须排除该类且将 `.ant-select-customize .ant-select-content` 设为 `display: flex; align-items: center; min-height: 0; line-height: 1;` 并隐藏 `::before/::after`，避免双框、右偏及顶部 `21px` 空白错位；模型名称与地址输入关闭拼写检查波浪线。
+  4. **任务场景与四象限标签纯文字着色**：通过 `src/utils/taskTagColors.ts`、`figma-tokens.css` 的 6 组浅/深色 `--lm-task-scene-*` 变量与 `DSTag` 新增 `variant="plain"` 统一渲染无背景底色、无彩色边框的纯文字着色标签；专注行 `FocusTargetRow.tsx` 将英文枚举键转中文并兼容已本地化标签。
+  5. **每日总结内部滚动羽化与导出入口**：桌面 2/3 列锁定视口高度（极窄单列与超矮屏保底整页滚），目标/习惯/日记列表接入 `useScrollEdgeFade` + `.lm-scroll-fade-y` 平滑上下羽化；顶栏移除重复「本周总结」，新增「导出总结图」按钮。
+  6. **AI 助手窄屏阈值、菜单去重避让与列表按钮去底色**：窄屏抽屉阈值从 `1160px` 调整为 `760px`；`+`（联网/无痕/清空上下文）与 `/`（快捷模式/短语）彻底去重；`usePopoverPlacement` 驱动 `+`、`/`、`ModelSelect` 上下自动避让与限高滚动；对话列表行 3 个操作按钮浅/深色全状态无底色无边框。
+- 关联模块：App Shell / 全局滚动条 / 设置中心 / 任务管理 / 每日总结 / AI 助手 / `docs/plans/2026-12-25-ui-polish-scrollbars-settings-home-ai-plan.md`

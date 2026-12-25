@@ -532,42 +532,6 @@ html[data-color-mode='dark'] .aiwb-md__table tbody tr:hover td {
   background: var(--awb-surface-hover, var(--lm-paper-surface-hover, #2e2b27));
 }
 
-/* 富内容局部滚动区统一 6px 细滚动条 */
-.aiwb-codeblock__pre,
-.aiwb-md__table-wrap,
-.aiwb-md__math-block,
-.aiwb-mermaid__canvas,
-.aiwb-mermaid__modal-body {
-  scrollbar-width: thin;
-  scrollbar-color: var(--awb-scrollbar-thumb, var(--lm-paper-line-strong, rgba(27, 28, 26, 0.18))) transparent;
-}
-
-.aiwb-codeblock__pre::-webkit-scrollbar,
-.aiwb-md__table-wrap::-webkit-scrollbar,
-.aiwb-md__math-block::-webkit-scrollbar,
-.aiwb-mermaid__canvas::-webkit-scrollbar,
-.aiwb-mermaid__modal-body::-webkit-scrollbar {
-  width: var(--awb-scrollbar-size, 6px);
-  height: var(--awb-scrollbar-size, 6px);
-}
-
-.aiwb-codeblock__pre::-webkit-scrollbar-thumb,
-.aiwb-md__table-wrap::-webkit-scrollbar-thumb,
-.aiwb-md__math-block::-webkit-scrollbar-thumb,
-.aiwb-mermaid__canvas::-webkit-scrollbar-thumb,
-.aiwb-mermaid__modal-body::-webkit-scrollbar-thumb {
-  border-radius: var(--awb-radius-pill, 9999px);
-  background: var(--awb-scrollbar-thumb, var(--lm-paper-line-strong, rgba(27, 28, 26, 0.18)));
-}
-
-.aiwb-codeblock__pre::-webkit-scrollbar-track,
-.aiwb-md__table-wrap::-webkit-scrollbar-track,
-.aiwb-md__math-block::-webkit-scrollbar-track,
-.aiwb-mermaid__canvas::-webkit-scrollbar-track,
-.aiwb-mermaid__modal-body::-webkit-scrollbar-track {
-  background: transparent;
-}
-
 @media (prefers-reduced-motion: reduce) {
   .aiwb-mermaid__zoom,
   .aiwb-codeblock__copy {

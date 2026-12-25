@@ -1603,37 +1603,25 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
       <div className="user-options-tabs user-options-paper__layout">
         <aside className="settings-sidebar" aria-label="设置搜索与分区目录">
           <div className="settings-search-landmark" role="search">
-            <div className="settings-search-box">
-              <span className="settings-search-box__icon" aria-hidden="true">
-                <FigmaIcon name="search" size={14} />
-              </span>
-              <input
-                ref={searchInputRef}
-                type="search"
-                className="settings-search-box__input"
-                placeholder="搜索设置...（按 /）"
-                aria-label="搜索设置项"
-                autoComplete="off"
-                autoCorrect="off"
-                autoCapitalize="none"
-                spellCheck={false}
-                value={searchQuery}
-                onChange={(event) => setSearchQuery(event.target.value)}
-              />
-              {searchQuery ? (
-                <button
-                  type="button"
-                  className="settings-search-box__clear"
-                  aria-label="清除搜索关键词"
-                  onClick={() => {
-                    setSearchQuery('');
-                    searchInputRef.current?.focus();
-                  }}
-                >
-                  <FigmaIcon name="close" size={11} />
-                </button>
-              ) : null}
-            </div>
+            <DSInput
+              ref={(node) => {
+                searchInputRef.current = node;
+              }}
+              type="search"
+              size="md"
+              wrapperClassName="settings-search-box"
+              prefix={<FigmaIcon name="search" size={14} />}
+              allowClear
+              placeholder="搜索设置...（按 /）"
+              aria-label="搜索设置项"
+              autoComplete="off"
+              autoCorrect="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              value={searchQuery}
+              onChange={(event) => setSearchQuery(event.target.value)}
+              onClear={() => setSearchQuery('')}
+            />
           </div>
 
           <nav

@@ -11,6 +11,7 @@ import {
 import { filterAIModelOptions, type ResolvedAIModelOption } from './modelSelectUtils';
 import { REASONING_EFFORT_OPTIONS } from './reasoningEffortOptions';
 import { REPLY_LENGTH_OPTIONS } from './replyLengthOptions';
+import { usePopoverPlacement } from './usePopoverPlacement';
 import { isImeComposingEvent } from '../../utils/interactionGuards';
 
 export interface ModelSelectProps {
@@ -134,6 +135,13 @@ export const ModelSelect = ({
   const listRef = useRef<HTMLDivElement | null>(null);
   const listboxId = useId();
   const onOpenChangeRef = useRef(onOpenChange);
+  const modelPlacement = usePopoverPlacement({
+    open,
+    triggerRef,
+    menuRef,
+    preferredPlacement: 'top',
+    maxPreferredHeight: 440,
+  });
 
   useEffect(() => {
     onOpenChangeRef.current = onOpenChange;
@@ -380,11 +388,11 @@ export const ModelSelect = ({
           tabIndex={-1}
           className="aiwb-model-menu"
           data-testid="ai-chat-model-menu"
-          style={
-            menuShiftX !== 0
-              ? ({ '--aiwb-model-menu-shift-x': `${menuShiftX}px` } as CSSProperties)
-              : undefined
-          }
+          data-placement={modelPlacement.placement}
+          style={{
+            '--aiwb-popover-max-height': `${modelPlacement.maxHeight}px`,
+            ...(menuShiftX !== 0 ? { '--aiwb-model-menu-shift-x': `${menuShiftX}px` } : {}),
+          } as CSSProperties}
           role="dialog"
           aria-label="选择模型"
           onKeyDown={handleMenuKeyDown}

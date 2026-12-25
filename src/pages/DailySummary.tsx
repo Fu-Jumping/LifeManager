@@ -1210,10 +1210,11 @@ const DailySummary: React.FC<DailySummaryProps> = ({
       className={pageScrollbar.scrollbarClassName}
       onScroll={pageScrollbar.handleScroll}
       style={{
-        minHeight: '100%',
-        height: 'auto',
-        display: 'block',
-        overflow: 'visible',
+        height: '100%',
+        minHeight: 0,
+        display: 'flex',
+        flexDirection: 'column',
+        overflow: 'hidden',
         padding: 0,
         boxSizing: 'border-box',
       }}
@@ -1268,6 +1269,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
           onStartHabitFocus={handleStartHabitFocus}
           onOpenFocusRecord={() => setIsManualModalVisible(true)}
           onExportJournal={() => { void handleExport(); }}
+          exporting={Boolean(exportingDate)}
           onClearJournal={handleClearContent}
           onOpenJournalTemplate={handleOpenTemplateModal}
           onJournalChange={handleLifeLogChange}

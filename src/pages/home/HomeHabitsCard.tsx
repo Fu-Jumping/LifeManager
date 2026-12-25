@@ -1,6 +1,7 @@
 import React from 'react';
 
 import { homeV1Assets } from '../../assets/home-v1/homeV1AssetManifest';
+import { useScrollEdgeFade } from '../../hooks/useScrollEdgeFade';
 import type { Habit } from '../../types';
 import HomeCardShell from './HomeCardShell';
 import type { HomeHabitView } from './homeModel';
@@ -22,7 +23,10 @@ const HomeHabitsCard: React.FC<HomeHabitsCardProps> = ({
   pendingHabitIds,
   onStartFocus,
   onManageHabits,
-}) => (
+}) => {
+  const { ref: listRef, onScroll: handleListScroll } = useScrollEdgeFade<HTMLDivElement>([habits.length]);
+
+  return (
   <HomeCardShell
     title="习惯打卡"
     icon={homeV1Assets.cardHabits}
@@ -31,7 +35,12 @@ const HomeHabitsCard: React.FC<HomeHabitsCardProps> = ({
     className="lm-home-card--habits"
   >
     {habits.length > 0 ? (
-      <div className="lm-home-habits__list" data-testid="home-habits-list">
+      <div
+        ref={listRef}
+        onScroll={handleListScroll}
+        className="lm-home-habits__list lm-scroll-fade-y"
+        data-testid="home-habits-list"
+      >
         {habits.map((habit) => (
           <div
             key={habit.id}
@@ -93,6 +102,7 @@ const HomeHabitsCard: React.FC<HomeHabitsCardProps> = ({
       />
     )}
   </HomeCardShell>
-);
+  );
+};
 
 export default HomeHabitsCard;

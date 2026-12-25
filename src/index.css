@@ -399,20 +399,16 @@ body.focus-floating-window-body #root {
 
 .transient-scrollbars {
   --lm-scrollbar-thumb: transparent;
-  --lm-scrollbar-size: 10px;
-  scrollbar-width: thin;
+  --lm-scrollbar-size: 0px;
+  scrollbar-width: none;
   scrollbar-color: transparent transparent;
 }
 
-.transient-scrollbars::-webkit-scrollbar {
-  width: var(--lm-scrollbar-size);
-  height: var(--lm-scrollbar-size);
-  background: transparent;
-}
-
+.transient-scrollbars::-webkit-scrollbar,
 .transient-scrollbars::-webkit-scrollbar-track,
 .transient-scrollbars::-webkit-scrollbar-track-piece,
 .transient-scrollbars::-webkit-scrollbar-corner,
+.transient-scrollbars::-webkit-scrollbar-thumb,
 .transient-scrollbars::-webkit-scrollbar-button,
 .transient-scrollbars::-webkit-scrollbar-button:single-button,
 .transient-scrollbars::-webkit-scrollbar-button:double-button {
@@ -421,25 +417,11 @@ body.focus-floating-window-body #root {
   box-shadow: none;
   width: 0;
   height: 0;
-}
-
-.transient-scrollbars::-webkit-scrollbar-thumb {
-  background: var(--lm-scrollbar-thumb);
-  background-clip: content-box;
-  border: 2px solid transparent;
-  border-radius: 999px;
-  min-height: 40px;
-  min-width: 40px;
-  transition: background-color 180ms ease, border-color 180ms ease;
+  display: none;
 }
 
 .transient-scrollbars.is-scrolling {
   --lm-scrollbar-thumb: var(--lm-paper-line-strong);
-  scrollbar-color: var(--lm-scrollbar-thumb) transparent;
-}
-
-.transient-scrollbars.is-scrolling::-webkit-scrollbar-thumb:hover {
-  --lm-scrollbar-thumb: var(--lm-paper-ink-strong, var(--lm-paper-line-strong));
 }
 
 /* Markdown Editor Customization */

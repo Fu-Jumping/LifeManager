@@ -150,7 +150,7 @@ describe('AIAssistantPage weekly reflection conversation (Agent Runtime)', () =>
 
     renderPage();
 
-    fireEvent.click(await screen.findByTestId('ai-composer-tools-trigger'));
+    fireEvent.click(await screen.findByTestId('ai-composer-slash-trigger'));
     fireEvent.click(await screen.findByRole('menuitem', { name: '本周复盘' }));
 
     expect(screen.queryByTestId('reflection-consent-modal')).not.toBeInTheDocument();
@@ -179,7 +179,7 @@ describe('AIAssistantPage weekly reflection conversation (Agent Runtime)', () =>
     expect(screen.queryByTestId('ai-composer-active-mode')).not.toBeInTheDocument();
 
     // 二次触发并补充要求：带 hasUserSupplement=true 原样送入 Agent 运行时
-    fireEvent.click(screen.getByTestId('ai-composer-tools-trigger'));
+    fireEvent.click(screen.getByTestId('ai-composer-slash-trigger'));
     fireEvent.click(screen.getByRole('menuitem', { name: '本周复盘' }));
     const textbox = screen.getByRole('textbox', { name: 'AI 输入' });
     await act(async () => {
@@ -234,7 +234,7 @@ describe('AIAssistantPage weekly reflection conversation (Agent Runtime)', () =>
 
     renderPage();
 
-    fireEvent.click(await screen.findByTestId('ai-composer-tools-trigger'));
+    fireEvent.click(await screen.findByTestId('ai-composer-slash-trigger'));
     fireEvent.click(await screen.findByRole('menuitem', { name: '本周复盘' }));
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: '发送' }));

@@ -5,12 +5,11 @@ import dayjs from 'dayjs';
 import type { AppSettings, Task } from '../../../types';
 import { getProjectStatus, isProjectTask } from '../../../services/projectRules';
 import { resolveTaskProgressMetrics } from '../../../services/taskProgressMetrics';
-import { TASK_QUADRANTS } from '../../../utils/constants';
+import { getTaskQuadrantTextColor, getTaskSceneTextColor } from '../../../utils/taskTagColors';
 import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
 import TaskManagerEmptyState from './TaskManagerEmptyState';
 import {
   getProjectStatusColor,
-  getTaskSceneColor,
   getTaskStatusColor,
 } from '../taskManagerViewMeta';
 import {
@@ -415,9 +414,9 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
             <div className="task-manager-table-body">
               {sortedTasks.map((task) => {
                 const dateTime = formatTaskDateTime(task, settings);
-                const sceneColor = getTaskSceneColor(task.scene);
+                const sceneColor = getTaskSceneTextColor(task.scene);
                 const sceneLabel = getTaskSceneLabel(task);
-                const quadrantColor = task.quadrant ? TASK_QUADRANTS[task.quadrant]?.color : 'var(--lm-paper-line-strong)';
+                const quadrantColor = getTaskQuadrantTextColor(task.quadrant);
                 const quadrantLabel = getTaskQuadrantLabel(task);
                 const isSelected = Boolean(selectedTaskId && selectedTaskId === task.id);
                 const isCompleted = isProjectTask(task)
@@ -475,7 +474,7 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
                     <div data-column-key="progress">{renderProgress(task)}</div>
                     <div className="task-manager-table-row__cell" data-column-key="scene">
                       <span
-                        className="task-manager-table-row__pill"
+                        className="task-manager-table-row__pill task-manager-table-row__pill--plain"
                         style={{ '--pill-color': sceneColor } as React.CSSProperties}
                         title={sceneLabel}
                       >
@@ -485,8 +484,8 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
                     </div>
                     <div className="task-manager-table-row__cell" data-column-key="quadrant">
                       <span
-                        className="task-manager-table-row__pill"
-                        style={{ '--pill-color': quadrantColor || 'var(--lm-paper-line-strong)' } as React.CSSProperties}
+                        className="task-manager-table-row__pill task-manager-table-row__pill--plain"
+                        style={{ '--pill-color': quadrantColor } as React.CSSProperties}
                         title={quadrantLabel}
                       >
                         <FigmaIcon name="flag" size={14} className="task-manager-table-row__meta-icon" aria-hidden="true" />

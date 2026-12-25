@@ -1546,3 +1546,10 @@ UI 实现注意：
 - **富文本解析、流式渲染与滚动壳层**：`chatMarkdown.tsx` 消除未闭合链接正则指数级回溯（P0）、支持 4+ 反引号嵌套围栏与防 LRU 抖动缓存，新增 `renderChatMarkdownStreaming` 对齐 CRLF/行内语法/列表/多段引用偏移；`ChatMermaidBlock.tsx` 序列化初始化/渲染并重写 `<style>` 内 SVG ID 选择器与禁止错误节点污染 DOM；`ChatCodeBlock.tsx` 补齐语言别名映射与加载失败重置；`ChatMiniChartBlock.tsx` 拦截重复 key 与非数值数据并展示空态；`ChatShell.tsx` + `workbenchPaneResize.ts` 修复触控板微滚抢底、按容器宽度动态钳制左右双栏宽度防裁剪输入区、合并单遮罩层并隔离 `.aiwb-startup-scroll` 消除点阵 2 倍滚动漂移；`ChatMessageList.tsx` 切换 `ActivityTrace` 计时器至单调时钟 `performance.now()`，排除已清空上下文的「重新生成」与前驱查找，统一 UTF-16 代理对安全截断。
 - **主页面控件、快捷键与审批/成果卡**：`index.tsx` 为 `Ctrl/Cmd+K` 与 `Ctrl/Cmd+Shift+N` 补齐 IME/重复键/外部弹窗/行内重命名/非主输入框守卫并在触发前收起输入区弹层，新增 60s 定时器与 `visibilitychange` 实时刷新跨时段问候语；`ComposerBar.tsx` 与 `ModelSelect.tsx` 修复单 token `/` 触发、0 匹配回车阻断误发、外点/失焦收起与列表缩窄高亮越界；`ClarificationDock.tsx` 按会话 key 隔离草稿、合并选项与补充文本并防并发双击；`AgentPendingApprovalCard.tsx` 强化必填/日期/时间/数值范围校验与内联错误提示；`CompletedActionsCard.tsx` 按宿主能力（`canNavigateToTarget`）隐藏不可达入口并在 `busy` 态禁用页面跳转（无 `onNavigateToPage` 时 `memory.*` 仍可打开记忆中心弹窗）；`ConversationSidebar.tsx` 修复行内重命名与点击切换/按钮的失焦竞争；`MemoryCenterModal.tsx` 与弹窗统一在抽屉态提升 `stackLevel={2}`。
 - **布局、深色模式与无障碍视觉修复**：`index.css`、`ai-workbench-tokens.css`、`aiAssistantClarificationDock.css`、`chatRichContent.css` 统一 `.aiwb-root` `box-sizing: border-box` 与长文本/消息块/审批卡防溢出换行；修复启动页与紧凑澄清坞上方的弹层方向及避让间隙；补全深色模式澄清坞、操作按钮、侧栏悬浮按钮、模型菜单与滚动浮标对比度；完整保留 `ChatShell.test.tsx` 全部 10 条 CSS 契约并补齐 `:focus-visible` 与 `prefers-reduced-motion` 覆盖。
+
+### 桌面端交互打磨（2026-12-25，当前生效形态）
+
+- **非全屏侧边栏并排保持**：`ChatShell.tsx` 的 `NARROW_OVERLAY_MEDIA_QUERY` 与 `src/pages/AIAssistant/index.css` 窄屏遮罩抽屉断点从 `1160px` 调整为 `760px`，确保默认非全屏窗口（约 `1072–1090px` CSS 宽度）下左侧对话列表保持并排布局，不再误弹遮罩抽屉。
+- **`+` 与 `/` 菜单去重**：`ComposerBar.tsx` 的 `+` 菜单仅保留会话级控制（`联网增强`、`无痕模式`、`清空上下文`），不再重复放置快捷模式/短语；`/` 菜单仅保留快捷模式/短语（去除重复的 `/清空上下文`）。
+- **菜单上下自动避让与限高滚动**：新增 `src/components/AIAssistant/usePopoverPlacement.ts` 接入 `+`、`/` 与 `ModelSelect.tsx`；移除启动页强制向下展开覆写，统一按视口上下可用空间动态切换 `data-placement="top" | "bottom"` 并夹紧 `--aiwb-popover-max-height` 防止裁切。
+- **对话列表行按钮去底色**：`ConversationSidebar.tsx` 每条记录的三个悬浮操作按钮（重命名、置顶/取消置顶、删除）在浅/深色常驻、悬停与置顶态均去掉背景底色与边框，仅保留图标颜色反馈。

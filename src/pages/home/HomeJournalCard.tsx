@@ -4,6 +4,7 @@ import { Dropdown } from 'antd';
 import { homeV1Assets } from '../../assets/home-v1/homeV1AssetManifest';
 import { FigmaIcon } from '../../components/design-system';
 import { paperFloatingPanelClassNames } from '../../components/paper';
+import { useScrollEdgeFade } from '../../hooks/useScrollEdgeFade';
 import { parseMarkdown } from '../../utils/markdownUtils';
 import HomeCardShell from './HomeCardShell';
 import type { HomeJournalView } from './homeModel';
@@ -58,6 +59,10 @@ const HomeJournalCard: React.FC<HomeJournalCardProps> = ({
   const previewBlocks = useMemo(
     () => (modalOpen && view.value.trim() ? parseMarkdown(view.value) : []),
     [modalOpen, view.value],
+  );
+  const { ref: editorRef } = useScrollEdgeFade<HTMLDivElement>(
+    [modalOpen, view.value],
+    { targetSelector: modalOpen ? '.lm-home-journal__preview' : '.block-editor-content' },
   );
 
   return (
@@ -123,7 +128,11 @@ const HomeJournalCard: React.FC<HomeJournalCardProps> = ({
         </>
       )}
     >
-      <div className="lm-home-journal__editor" data-testid="home-journal-editor">
+      <div
+        ref={editorRef}
+        className="lm-home-journal__editor"
+        data-testid="home-journal-editor"
+      >
         {modalOpen ? (
           <div className="lm-home-journal__preview" data-testid="home-journal-preview">
             {previewBlocks.length > 0 ? (

@@ -77,13 +77,13 @@
 
 ### 2.5 页面滚动与导出联动
 
-- 页面主滚动区接入 transient scrollbar
-- 当前桌面皮肤优先保证整页不继续向下滚；Hero 和六卡舞台在内容区内一次排完
-- 允许内部滚动的区域主要是：
-  - `journal` 编辑区
-  - `goals` 长列表
-  - `tomorrow` 长列表
-  - `focus` 记录列表
+- 全站滚动条已统一收敛为 `src/components/GlobalOverlayScrollbars.tsx` + `src/styles/overlay-scrollbars.css` 的零宽度悬浮自动隐藏滑条（彻底消除非全屏宽度下背景叶影图右侧白缝）。
+- 桌面端 2/3 列下锁定 `DailySummary` 视口高度（`isPageScrollPage = false`），不再随列表增多而整页加长；极窄单列（`data-column-count='1'`）或超矮视口（`max-height: 580px`）保留舞台级滚动保底。
+- 易长内容区域启用内部滚动与平滑上下边缘羽化（`src/hooks/useScrollEdgeFade.ts` + `.lm-scroll-fade-y`）：
+  - `journal` 编辑/预览区（移除旧硬编码 `min-height: 440px`）
+  - `goals` 目标计划列表
+  - `habits` 习惯打卡列表
+- 顶栏已移除与周历入口重复的「本周总结」，新增「导出总结图」按钮（`home-export-summary-image`，复用现有导出流程，日记卡隐藏时同样可导出）；日记卡内「更多 → 导出图片」保留兼容。
 - 导出图数据由 `buildDailySummaryExportData` 统一组织
 - 当前导出图采用 `.figma/35_508` 的独立 botanical long poster：运行时根宽固定 `1600px`，高度必须由内容撑开，截图时读取 `scrollHeight/windowHeight`
 - 该导出长图只影响 `DailySummaryExport` 与导出捕获宿主，不得反向改应用内 `DailySummaryGardenScene` 六卡舞台

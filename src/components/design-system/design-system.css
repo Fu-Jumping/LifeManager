@@ -991,6 +991,12 @@ body[data-color-mode='dark'] .lm-ds-segmented-item--selected {
   border-color: var(--lm-ds-tag-grey-border, rgba(27, 28, 26, 0.14));
 }
 
+.lm-ds-tag--plain {
+  background: transparent;
+  border-color: transparent;
+  padding-inline: 2px;
+}
+
 /* 删除按钮命中区固定 16×16，保证小尺寸标签下仍满足可点击尺寸 */
 .lm-ds-tag__close {
   display: inline-flex;

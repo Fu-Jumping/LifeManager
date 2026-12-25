@@ -10,6 +10,12 @@ import type { Task } from '../../../types';
 import { getProjectStatus, isProjectTask, PROJECT_STATUS_META } from '../../../services/projectRules';
 import { resolveTaskProgressMetrics } from '../../../services/taskProgressMetrics';
 import { TASK_QUADRANTS, TASK_SCENES, TASK_STATUSES } from '../../../utils/constants';
+import {
+  getTaskQuadrantDSTagColor,
+  getTaskQuadrantTextColor,
+  getTaskSceneDSTagColor,
+  getTaskSceneTextColor,
+} from '../../../utils/taskTagColors';
 import { IconLabel } from '../../../components/generated-icons/IconLabel';
 
 type MaybePromise<T> = T | Promise<T>;
@@ -147,7 +153,11 @@ const TaskManagerDraggableTaskCard = React.forwardRef<HTMLElement, TaskManagerDr
         <div className="task-manager-task-card__meta">
           {task.dateMode === 'recurring' ? <DSTag>重复规则</DSTag> : null}
           {sceneMeta ? (
-            <DSTag>
+            <DSTag
+              variant="plain"
+              color={getTaskSceneDSTagColor(task.scene)}
+              style={{ color: getTaskSceneTextColor(task.scene) }}
+            >
               <IconLabel
                 name={sceneMeta.iconName}
                 label={sceneMeta.label}
@@ -156,7 +166,11 @@ const TaskManagerDraggableTaskCard = React.forwardRef<HTMLElement, TaskManagerDr
             </DSTag>
           ) : null}
           {quadrantMeta && !compact ? (
-            <DSTag>
+            <DSTag
+              variant="plain"
+              color={getTaskQuadrantDSTagColor(task.quadrant)}
+              style={{ color: getTaskQuadrantTextColor(task.quadrant) }}
+            >
               <IconLabel
                 name={quadrantMeta.iconName}
                 label={quadrantMeta.label}

@@ -1,0 +1,208 @@
+export type ScrollAxis = 'x' | 'y';
+
+export type ThumbGeometry = {
+  offset: number;
+  size: number;
+};
+
+export const IGNORED_SCROLLBAR_SELECTOR =
+  '[data-overlay-scrollbar="none"], .tm-tablist, .notes-format-bar, .notes-toolbar-row, .rc-virtual-list-holder';
+
+export const OVERLAY_SCROLLBAR_HIDE_DELAY_MS = 1200;
+export const OVERLAY_SCROLLBAR_TRACK_PADDING = 3;
+export const OVERLAY_SCROLLBAR_MIN_THUMB_SIZE = 28;
+
+export function isOverflowScrollableValue(value: string | null | undefined): boolean {
+  if (!value) {
+    return false;
+  }
+  const normalized = value.trim().toLowerCase();
+  return normalized === 'auto' || normalized === 'scroll' || normalized === 'overlay';
+}
+
+export function isExcludedScrollbarElement(element: Element): boolean {
+  if (typeof element.matches !== 'function') {
+    return false;
+  }
+  try {
+    return element.matches(IGNORED_SCROLLBAR_SELECTOR);
+  } catch {
+    return false;
+  }
+}
+
+export function isElementScrollableY(
+  element: Element,
+  computed?: CSSStyleDeclaration,
+): boolean {
+  if (!(element instanceof HTMLElement)) {
+    return false;
+  }
+  if (isExcludedScrollbarElement(element)) {
+    return false;
+  }
+  const style = computed ?? window.getComputedStyle(element);
+  if (style.display === 'none' || style.visibility === 'hidden') {
+    return false;
+  }
+  if (!isOverflowScrollableValue(style.overflowY)) {
+    return false;
+  }
+  return element.scrollHeight > element.clientHeight + 1;
+}
+
+export function isElementScrollableX(
+  element: Element,
+  computed?: CSSStyleDeclaration,
+): boolean {
+  if (!(element instanceof HTMLElement)) {
+    return false;
+  }
+  if (isExcludedScrollbarElement(element)) {
+    return false;
+  }
+  const style = computed ?? window.getComputedStyle(element);
+  if (style.display === 'none' || style.visibility === 'hidden') {
+    return false;
+  }
+  if (!isOverflowScrollableValue(style.overflowX)) {
+    return false;
+  }
+  return element.scrollWidth > element.clientWidth + 1;
+}
+
+export function isElementVisibleInLayout(element: HTMLElement): boolean {
+  if (!element.isConnected) {
+    return false;
+  }
+  const rect = element.getBoundingClientRect();
+  return rect.width > 0 && rect.height > 0;
+}
+
+function getEffectiveZIndex(element: Element): number {
+  let current: Element | null = element;
+  while (current) {
+    const raw = window.getComputedStyle(current).zIndex;
+    const parsed = Number.parseInt(raw, 10);
+    if (Number.isFinite(parsed)) {
+      return parsed;
+    }
+    current = current.parentElement;
+  }
+  return 0;
+}
+
+export function getTopmostOverlayContainer(doc: Document = document): Element | null {
+  const candidates = doc.querySelectorAll('.ant-modal-wrap, .ant-drawer-open');
+  let best: Element | null = null;
+  let bestZ = Number.NEGATIVE_INFINITY;
+
+  candidates.forEach((candidate) => {
+    const style = window.getComputedStyle(candidate);
+    if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') {
+      return;
+    }
+    if (candidate instanceof HTMLElement) {
+      const rect = candidate.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) {
+        return;
+      }
+    }
+    const z = getEffectiveZIndex(candidate);
+    if (z >= bestZ) {
+      best = candidate;
+      bestZ = z;
+    }
+  });
+
+  return best;
+}
+
+export function findScrollableTarget(
+  start: EventTarget | null,
+  axis: ScrollAxis | 'any' = 'any',
+  doc: Document = document,
+): HTMLElement | null {
+  if (!start || typeof Node === 'undefined') {
+    return null;
+  }
+  let node: Element | null = null;
+  if (start instanceof Element) {
+    node = start;
+  } else if (start instanceof Node) {
+    node = start.parentElement;
+  }
+  if (!node) {
+    return null;
+  }
+
+  const topmostOverlay = getTopmostOverlayContainer(doc);
+  const restrictToOverlay = Boolean(topmostOverlay && topmostOverlay.contains(node));
+
+  let current: Element | null = node;
+  while (current && current !== doc.body && current !== doc.documentElement) {
+    if (current instanceof HTMLElement) {
+      const style = window.getComputedStyle(current);
+      const matchesY = (axis === 'y' || axis === 'any') && isElementScrollableY(current, style);
+      const matchesX = (axis === 'x' || axis === 'any') && isElementScrollableX(current, style);
+      if (matchesY || matchesX) {
+        return current;
+      }
+    }
+    if (restrictToOverlay && current === topmostOverlay) {
+      break;
+    }
+    current = current.parentElement;
+  }
+
+  return null;
+}
+
+export function computeThumbGeometry(
+  scrollPos: number,
+  clientSize: number,
+  scrollSize: number,
+  trackPadding = OVERLAY_SCROLLBAR_TRACK_PADDING,
+  minThumbSize = OVERLAY_SCROLLBAR_MIN_THUMB_SIZE,
+): ThumbGeometry | null {
+  if (
+    !Number.isFinite(scrollPos)
+    || !Number.isFinite(clientSize)
+    || !Number.isFinite(scrollSize)
+    || scrollSize <= clientSize + 1
+    || clientSize <= trackPadding * 2
+  ) {
+    return null;
+  }
+
+  const trackSize = clientSize - trackPadding * 2;
+  const rawSize = Math.round((clientSize / scrollSize) * trackSize);
+  const size = Math.min(trackSize, Math.max(minThumbSize, rawSize));
+  const maxOffset = Math.max(0, trackSize - size);
+  const maxScroll = Math.max(1, scrollSize - clientSize);
+  const ratio = Math.min(1, Math.max(0, scrollPos / maxScroll));
+
+  return {
+    offset: trackPadding + ratio * maxOffset,
+    size,
+  };
+}
+
+export function computeScrollPositionFromPointerDelta(
+  startScrollPos: number,
+  deltaPx: number,
+  clientSize: number,
+  scrollSize: number,
+  trackPadding = OVERLAY_SCROLLBAR_TRACK_PADDING,
+  minThumbSize = OVERLAY_SCROLLBAR_MIN_THUMB_SIZE,
+): number {
+  const geometry = computeThumbGeometry(0, clientSize, scrollSize, trackPadding, minThumbSize);
+  if (!geometry) {
+    return 0;
+  }
+  const trackSize = clientSize - trackPadding * 2;
+  const maxOffset = Math.max(1, trackSize - geometry.size);
+  const maxScroll = Math.max(0, scrollSize - clientSize);
+  const next = startScrollPos + (deltaPx / maxOffset) * maxScroll;
+  return Math.min(maxScroll, Math.max(0, next));
+}

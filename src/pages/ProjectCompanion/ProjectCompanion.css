@@ -275,7 +275,7 @@
   background: var(--lm-paper-bg) !important;
 }
 
-.paper-modal.habit-form-paper-modal .ant-select.ant-select-outlined:not(.ant-select-customize-input):not(.ant-select-multiple) {
+.paper-modal.habit-form-paper-modal .ant-select.ant-select-outlined:not(.ant-select-customize-input):not(.ant-select-customize):not(.ant-select-multiple) {
   padding-block: 0;
   min-height: 32px;
 }

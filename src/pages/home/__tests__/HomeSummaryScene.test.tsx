@@ -2,6 +2,9 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { describe, expect, it, vi } from 'vitest';
 
+import HomeGoalsCard from '../HomeGoalsCard';
+import HomeHabitsCard from '../HomeHabitsCard';
+import HomeHero from '../HomeHero';
 import HomeSummaryScene from '../HomeSummaryScene';
 import {
   HOME_CARD_COLUMN_GROUPS_THREE,
@@ -162,5 +165,78 @@ describe('HomeSummaryScene layout', () => {
     expect(sceneCss).toContain("html[data-color-mode='dark'][data-theme='mist'] .lm-home-check.is-checked img");
     expect(sceneCss).toContain("html[data-color-mode='dark'][data-theme='sky'] .lm-home-check.is-checked img");
     expect(sceneCss).toContain("html[data-color-mode='dark'][data-theme='soil'] .lm-home-check.is-checked img");
+  });
+
+  it('renders topbar 导出总结图 button without 本周总结 even when journal card is hidden, and marks goals/habits lists with scroll edge fade', () => {
+    const onExportSummary = vi.fn();
+    render(
+      <HomeSummaryScene
+        hero={(
+          <HomeHero
+            dateLabel="2026年12月25日"
+            weekdayLabel="星期五"
+            weekLabel="第 52 周"
+            currentDate="2026-12-25"
+            pastDate="2026-12-24"
+            viewMode="today"
+            greetingTitle="早上好"
+            quote="专注当下"
+            metrics={{ focusMinutes: 0, completedTasks: 0, totalTasks: 1, journalChars: 0, tomorrowTasks: 0 }}
+            onSelectToday={vi.fn()}
+            onSelectYesterday={vi.fn()}
+            onSelectPast={vi.fn()}
+            onOpenWeek={vi.fn()}
+            onExportSummary={onExportSummary}
+          />
+        )}
+        cards={{
+          goals: (
+            <HomeGoalsCard
+              tasks={[{
+                id: 't1',
+                title: '整理周报',
+                color: '#2A8851',
+                completed: false,
+                recurring: false,
+                dateLabel: '今天',
+                dateTone: 'normal',
+                task: { id: 't1', title: '整理周报', status: 'todo' } as never,
+              }]}
+              onAdd={vi.fn()}
+              onOpenTomorrowPlan={vi.fn()}
+              onToggle={vi.fn()}
+              onOpenTask={vi.fn()}
+            />
+          ),
+          habits: (
+            <HomeHabitsCard
+              habits={[{
+                id: 'h1',
+                title: '早起喝水',
+                completed: false,
+                streak: 3,
+                secondaryLabel: '每天',
+                type: 'boolean',
+                value: 0,
+                habit: { id: 'h1', title: '早起喝水', type: 'boolean', goal: 1 } as never,
+              }]}
+              onToggle={vi.fn()}
+              onIncrement={vi.fn()}
+              onStartFocus={vi.fn()}
+            />
+          ),
+        }}
+      />,
+    );
+
+    expect(screen.queryByTestId('home-week-review-entry')).not.toBeInTheDocument();
+    const exportBtn = screen.getByTestId('home-export-summary-image');
+    expect(exportBtn).toHaveTextContent('导出总结图');
+    fireEvent.click(exportBtn);
+    expect(onExportSummary).toHaveBeenCalledTimes(1);
+
+    expect(screen.getByTestId('home-goals-list')).toHaveClass('lm-scroll-fade-y');
+    expect(screen.getByTestId('home-habits-list')).toHaveClass('lm-scroll-fade-y');
+    expect(sceneCss).not.toContain('min-height: 440px');
   });
 });

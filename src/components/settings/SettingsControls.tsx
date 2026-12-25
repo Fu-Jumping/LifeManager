@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useState } from 'react';
-import { FigmaIcon } from '../design-system';
+import { DSGhostButton, DSSegmented, FigmaIcon } from '../design-system';
 import type { ColorModePreference, ResolvedThemeMode } from '../../types';
 import type { UserOptionsSectionKey } from './settingsSearch';
 
@@ -154,7 +154,7 @@ export interface SettingsSegmentedRadioProps<T extends string | number> {
 }
 
 export function SettingsSegmentedRadio<T extends string | number>({
-  name,
+  name: _name,
   ariaLabel,
   options,
   value,
@@ -164,35 +164,33 @@ export function SettingsSegmentedRadio<T extends string | number>({
   disabled = false,
   testId,
 }: SettingsSegmentedRadioProps<T>) {
+  void _name;
   return (
-    <div
-      className={[
-        'segmented',
-        mono ? 'segmented--mono' : '',
-        tabular ? 'segmented--tabular' : '',
-      ].filter(Boolean).join(' ')}
-      role="radiogroup"
+    <DSSegmented
+      size="sm"
+      shape="rounded"
       aria-label={ariaLabel}
       data-testid={testId}
-    >
-      {options.map((option) => (
-        <label key={String(option.value)} className="segmented__opt">
-          <input
-            type="radio"
-            name={name}
-            value={String(option.value)}
-            checked={option.value === value}
-            disabled={disabled}
-            onChange={() => {
-              if (!disabled && option.value !== value) {
-                onChange(option.value);
-              }
-            }}
-          />
-          <span>{option.label}</span>
-        </label>
-      ))}
-    </div>
+      disabled={disabled}
+      value={String(value)}
+      className={[
+        'settings-segmented',
+        mono ? 'settings-segmented--mono' : '',
+        tabular ? 'settings-segmented--tabular' : '',
+      ].filter(Boolean).join(' ')}
+      options={options.map((option) => ({
+        value: String(option.value),
+        label: option.label,
+        disabled,
+      }))}
+      onChange={(nextValue) => {
+        if (disabled) return;
+        const matched = options.find((option) => String(option.value) === nextValue);
+        if (matched && matched.value !== value) {
+          onChange(matched.value);
+        }
+      }}
+    />
   );
 }
 
@@ -252,15 +250,15 @@ export const SettingsStepper: React.FC<SettingsStepperProps> = ({
   return (
     <div className="unit-input">
       <div className={`ds-stepper${disabled ? ' is-disabled' : ''}`}>
-        <button
-          type="button"
+        <DSGhostButton
+          size="sm"
+          iconOnly
           className="ds-stepper__btn"
           aria-label={decreaseLabel}
           disabled={disabled || value <= min}
+          icon={<FigmaIcon name="minus" size={12} />}
           onClick={() => handleStep(-step)}
-        >
-          <FigmaIcon name="minus" size={12} />
-        </button>
+        />
         <input
           id={id}
           type="text"
@@ -301,15 +299,15 @@ export const SettingsStepper: React.FC<SettingsStepperProps> = ({
             }
           }}
         />
-        <button
-          type="button"
+        <DSGhostButton
+          size="sm"
+          iconOnly
           className="ds-stepper__btn"
           aria-label={increaseLabel}
           disabled={disabled || value >= max}
+          icon={<FigmaIcon name="plus" size={12} />}
           onClick={() => handleStep(step)}
-        >
-          <FigmaIcon name="plus" size={12} />
-        </button>
+        />
       </div>
       {unit ? <span className="unit-input__unit">{unit}</span> : null}
     </div>

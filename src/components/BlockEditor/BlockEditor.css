@@ -21,21 +21,6 @@
   min-height: 100px; /* Ensure a reasonable minimum height */
 }
 
-/* Scrollbar styling for webkit */
-.block-editor-content::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
-}
-
-.block-editor-content::-webkit-scrollbar-thumb {
-  background-color: rgba(0, 0, 0, 0.2);
-  border-radius: 3px;
-}
-
-.block-editor-content::-webkit-scrollbar-track {
-  background-color: transparent;
-}
-
 .block-item {
   position: relative;
   padding: 2px 0;
@@ -171,7 +156,3 @@
 }
 
 /* Multi-select overlay logic would go here if implemented via absolute overlay */
-
-html[data-color-mode='dark'] .block-editor-content::-webkit-scrollbar-thumb {
-  background-color: rgba(255, 255, 255, 0.2);
-}

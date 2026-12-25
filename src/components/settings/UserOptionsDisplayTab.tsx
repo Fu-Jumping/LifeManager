@@ -3,7 +3,7 @@ import { useTheme } from '../../context/ThemeContext';
 import { isExternalAgentWriteBlocked } from '../../services/externalAgentLeaseState';
 import { DEFAULT_UI_ZOOM_FACTOR, normalizeUiZoomFactor } from '../../shared/settings';
 import type { AppSettings, AppSettingsPatch, ColorModePreference, ResolvedThemeMode } from '../../types';
-import { DSButton, DSSwitch, FigmaIcon } from '../design-system';
+import { DSButton, DSGhostButton, DSSwitch, FigmaIcon } from '../design-system';
 import {
   AppearanceModePreviewSvg,
   DaylightThemeRail,
@@ -345,15 +345,15 @@ const UserOptionsDisplayTab: React.FC<UserOptionsDisplayTabProps> = ({
                 </DSButton>
               ) : null}
               <div className="zoom-stepper" role="group" aria-label="界面缩放调节">
-                <button
-                  type="button"
+                <DSGhostButton
+                  size="sm"
+                  iconOnly
                   className="zoom-stepper__btn"
                   aria-label="缩小界面"
                   disabled={liveZoomFactor <= MIN_ZOOM_FACTOR + 0.005}
+                  icon={<FigmaIcon name="minus" size={12} />}
                   onClick={() => applyZoomFactor(liveZoomFactor - ZOOM_STEP)}
-                >
-                  <FigmaIcon name="minus" size={12} />
-                </button>
+                />
                 <span
                   className="zoom-stepper__value"
                   aria-live="polite"
@@ -361,15 +361,15 @@ const UserOptionsDisplayTab: React.FC<UserOptionsDisplayTabProps> = ({
                 >
                   {activeZoomPercent}%
                 </span>
-                <button
-                  type="button"
+                <DSGhostButton
+                  size="sm"
+                  iconOnly
                   className="zoom-stepper__btn"
                   aria-label="放大界面"
                   disabled={liveZoomFactor >= MAX_ZOOM_FACTOR - 0.005}
+                  icon={<FigmaIcon name="plus" size={12} />}
                   onClick={() => applyZoomFactor(liveZoomFactor + ZOOM_STEP)}
-                >
-                  <FigmaIcon name="plus" size={12} />
-                </button>
+                />
               </div>
             </>
           )}

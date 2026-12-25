@@ -93,8 +93,8 @@ describe('UserOptionsModal closeAction and auto-save close behavior', () => {
 
     expect(await screen.findByRole('tab', { name: /外观/ })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('tab', { name: /通用/ }));
-    const trayRadio = await screen.findByRole('radio', { name: '隐藏到托盘' });
-    fireEvent.click(trayRadio);
+    const trayTab = await screen.findByRole('tab', { name: '隐藏到托盘' });
+    fireEvent.click(trayTab);
 
     await waitFor(() => {
       expect(saveSettingsMock).toHaveBeenCalledWith({

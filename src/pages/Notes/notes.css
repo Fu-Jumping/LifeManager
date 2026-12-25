@@ -2494,61 +2494,6 @@ body.notes-mdxeditor-dark-mode .notes-toolbar-tooltip {
   outline: none;
 }
 
-#page-notes .notes-mdxeditor [class*='rootContentEditableWrapper'],
-#page-notes .notes-tree-scroll,
-#page-notes .notes-outline-list,
-.notes-paper-scene .notes-mdxeditor [class*='rootContentEditableWrapper'],
-.notes-paper-scene .notes-tree,
-.notes-outline-rail__scroll {
-  scrollbar-width: thin;
-  scrollbar-color: color-mix(in srgb, var(--lm-paper-line-strong) 72%, transparent) transparent;
-}
-
-#page-notes .notes-mdxeditor [class*='rootContentEditableWrapper']::-webkit-scrollbar,
-#page-notes .notes-tree-scroll::-webkit-scrollbar,
-#page-notes .notes-outline-list::-webkit-scrollbar,
-.notes-paper-scene .notes-mdxeditor [class*='rootContentEditableWrapper']::-webkit-scrollbar,
-.notes-paper-scene .notes-tree::-webkit-scrollbar,
-.notes-outline-rail__scroll::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
-  background: transparent;
-}
-
-#page-notes .notes-mdxeditor [class*='rootContentEditableWrapper']::-webkit-scrollbar-track,
-#page-notes .notes-mdxeditor [class*='rootContentEditableWrapper']::-webkit-scrollbar-track-piece,
-#page-notes .notes-mdxeditor [class*='rootContentEditableWrapper']::-webkit-scrollbar-corner,
-#page-notes .notes-tree-scroll::-webkit-scrollbar-track,
-#page-notes .notes-tree-scroll::-webkit-scrollbar-track-piece,
-#page-notes .notes-tree-scroll::-webkit-scrollbar-corner,
-#page-notes .notes-outline-list::-webkit-scrollbar-track,
-#page-notes .notes-outline-list::-webkit-scrollbar-track-piece,
-#page-notes .notes-outline-list::-webkit-scrollbar-corner,
-.notes-paper-scene .notes-mdxeditor [class*='rootContentEditableWrapper']::-webkit-scrollbar-track,
-.notes-paper-scene .notes-mdxeditor [class*='rootContentEditableWrapper']::-webkit-scrollbar-track-piece,
-.notes-paper-scene .notes-mdxeditor [class*='rootContentEditableWrapper']::-webkit-scrollbar-corner,
-.notes-paper-scene .notes-tree::-webkit-scrollbar-track,
-.notes-paper-scene .notes-tree::-webkit-scrollbar-track-piece,
-.notes-paper-scene .notes-tree::-webkit-scrollbar-corner,
-.notes-outline-rail__scroll::-webkit-scrollbar-track,
-.notes-outline-rail__scroll::-webkit-scrollbar-track-piece,
-.notes-outline-rail__scroll::-webkit-scrollbar-corner {
-  background: transparent;
-  border: 0;
-}
-
-#page-notes .notes-mdxeditor [class*='rootContentEditableWrapper']::-webkit-scrollbar-thumb,
-#page-notes .notes-tree-scroll::-webkit-scrollbar-thumb,
-#page-notes .notes-outline-list::-webkit-scrollbar-thumb,
-.notes-paper-scene .notes-mdxeditor [class*='rootContentEditableWrapper']::-webkit-scrollbar-thumb,
-.notes-paper-scene .notes-tree::-webkit-scrollbar-thumb,
-.notes-outline-rail__scroll::-webkit-scrollbar-thumb {
-  border: 2px solid transparent;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--lm-paper-line-strong) 72%, transparent);
-  background-clip: content-box;
-}
-
 .notes-paper-scene .notes-mdxeditor .mdxeditor-toolbar,
 .notes-paper-scene .notes-mdxeditor [class*='toolbarRoot'] {
   border-bottom-color: var(--notes-line);
@@ -2778,33 +2723,6 @@ html[data-color-mode='dark'] #page-notes .notes-mdxeditor [class*='toolbarRoot']
 
 html[data-color-mode='dark'] #page-notes .notes-mdxeditor [class*='rootContentEditableWrapper'] {
   background: var(--lm-paper-surface);
-}
-
-html[data-color-mode='dark'] .transient-scrollbars.is-scrolling {
-  --lm-scrollbar-thumb: rgba(244, 240, 234, 0.34);
-  scrollbar-color: var(--lm-scrollbar-thumb) transparent;
-}
-
-html[data-color-mode='dark'] .transient-scrollbars.is-scrolling::-webkit-scrollbar-thumb {
-  background: var(--lm-scrollbar-thumb);
-}
-
-html[data-color-mode='dark'] #page-notes .notes-mdxeditor [class*='rootContentEditableWrapper']::-webkit-scrollbar,
-html[data-color-mode='dark'] #page-notes .notes-tree-scroll::-webkit-scrollbar,
-html[data-color-mode='dark'] #page-notes .notes-outline-list::-webkit-scrollbar,
-html[data-color-mode='dark'] .notes-outline-rail__scroll::-webkit-scrollbar {
-  width: 8px;
-  background: transparent;
-}
-
-html[data-color-mode='dark'] #page-notes .notes-mdxeditor [class*='rootContentEditableWrapper']::-webkit-scrollbar-thumb,
-html[data-color-mode='dark'] #page-notes .notes-tree-scroll::-webkit-scrollbar-thumb,
-html[data-color-mode='dark'] #page-notes .notes-outline-list::-webkit-scrollbar-thumb,
-html[data-color-mode='dark'] .notes-outline-rail__scroll::-webkit-scrollbar-thumb {
-  border: 2px solid transparent;
-  background: rgba(244, 240, 234, 0.24);
-  background-clip: content-box;
-  border-radius: 999px;
 }
 
 .notes-more-dropdown .ant-dropdown-menu {

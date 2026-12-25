@@ -165,11 +165,30 @@ body[data-color-mode='dark'] {
 
 .paper-modal-root .paper-modal__header-action.ant-btn,
 .paper-modal-root .paper-modal__header-action.lm-ds-ghost-btn,
+.paper-modal-compat.ant-modal .ant-modal-close {
+  color: var(--lm-paper-text-secondary) !important;
+  border-color: transparent !important;
+  border-radius: var(--lm-paper-radius-sm);
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+.paper-modal-root .paper-modal__header-action:not(.paper-modal__header-action--danger).ant-btn:hover,
+.paper-modal-root .paper-modal__header-action:not(.paper-modal__header-action--danger).ant-btn:focus-visible,
+.paper-modal-root .paper-modal__header-action:not(.paper-modal__header-action--danger).lm-ds-ghost-btn:hover,
+.paper-modal-root .paper-modal__header-action:not(.paper-modal__header-action--danger).lm-ds-ghost-btn:focus-visible,
+.paper-modal-compat.ant-modal .ant-modal-close:hover,
+.paper-modal-compat.ant-modal .ant-modal-close:focus-visible {
+  color: var(--lm-paper-text) !important;
+  border-color: transparent !important;
+  background: var(--lm-paper-surface-hover) !important;
+  box-shadow: none !important;
+}
+
 .paper-modal-root .paper-modal__footer .ant-btn-default,
-.paper-modal-compat.ant-modal .ant-modal-close,
 .paper-modal-compat.ant-modal .ant-modal-footer .ant-btn-default,
 .paper-modal-drawer .ant-btn-default,
-.paper-modal-root .paper-modal__shell .ant-btn:not(.ant-btn-primary):not(.ant-btn-dangerous):not(.task-edit-paper-form__delete),
+.paper-modal-root .paper-modal__shell .ant-btn:not(.paper-modal__header-action):not(.ant-btn-primary):not(.ant-btn-dangerous):not(.task-edit-paper-form__delete):not(.ant-btn-text):not(.ant-btn-link):not(.ant-btn-icon-only),
 .paper-modal-root .paper-modal__shell .ant-radio-button-wrapper {
   color: var(--lm-paper-text) !important;
   border-color: var(--lm-paper-line-strong) !important;
@@ -178,18 +197,12 @@ body[data-color-mode='dark'] {
   box-shadow: none !important;
 }
 
-.paper-modal-root .paper-modal__header-action:not(.paper-modal__header-action--danger).ant-btn:hover,
-.paper-modal-root .paper-modal__header-action:not(.paper-modal__header-action--danger).ant-btn:focus-visible,
-.paper-modal-root .paper-modal__header-action:not(.paper-modal__header-action--danger).lm-ds-ghost-btn:hover,
-.paper-modal-root .paper-modal__header-action:not(.paper-modal__header-action--danger).lm-ds-ghost-btn:focus-visible,
 .paper-modal-root .paper-modal__footer .ant-btn-default:hover,
 .paper-modal-root .paper-modal__footer .ant-btn-default:focus-visible,
-.paper-modal-compat.ant-modal .ant-modal-close:hover,
-.paper-modal-compat.ant-modal .ant-modal-close:focus-visible,
 .paper-modal-compat.ant-modal .ant-modal-footer .ant-btn-default:hover,
 .paper-modal-drawer .ant-btn-default:hover,
-.paper-modal-root .paper-modal__shell .ant-btn:not(.ant-btn-primary):not(.ant-btn-dangerous):not(.task-edit-paper-form__delete):hover,
-.paper-modal-root .paper-modal__shell .ant-btn:not(.ant-btn-primary):not(.ant-btn-dangerous):not(.task-edit-paper-form__delete):focus-visible,
+.paper-modal-root .paper-modal__shell .ant-btn:not(.paper-modal__header-action):not(.ant-btn-primary):not(.ant-btn-dangerous):not(.task-edit-paper-form__delete):not(.ant-btn-text):not(.ant-btn-link):not(.ant-btn-icon-only):hover,
+.paper-modal-root .paper-modal__shell .ant-btn:not(.paper-modal__header-action):not(.ant-btn-primary):not(.ant-btn-dangerous):not(.task-edit-paper-form__delete):not(.ant-btn-text):not(.ant-btn-link):not(.ant-btn-icon-only):focus-visible,
 .paper-modal-root .paper-modal__shell .ant-radio-button-wrapper:hover {
   color: var(--lm-paper-accent) !important;
   border-color: var(--lm-paper-accent) !important;
@@ -211,7 +224,13 @@ body[data-color-mode='dark'] {
 }
 
 .paper-modal-root .paper-modal__header-action--danger.ant-btn,
-.paper-modal-root .paper-modal__header-action--danger.lm-ds-ghost-btn,
+.paper-modal-root .paper-modal__header-action--danger.lm-ds-ghost-btn {
+  color: var(--lm-paper-danger) !important;
+  border-color: transparent !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
 .paper-modal-root .paper-modal__footer .ant-btn-dangerous,
 .paper-modal-root .paper-modal__footer .task-edit-paper-form__delete.ant-btn {
   color: var(--lm-paper-danger) !important;
@@ -225,8 +244,8 @@ body[data-color-mode='dark'] {
 .paper-modal-root .paper-modal__header-action--danger.lm-ds-ghost-btn:not(:disabled):hover,
 .paper-modal-root .paper-modal__header-action--danger.lm-ds-ghost-btn:focus-visible {
   color: var(--lm-paper-danger-strong) !important;
-  border-color: var(--lm-paper-danger-strong) !important;
-  background: color-mix(in srgb, var(--lm-paper-danger) 16%, transparent) !important;
+  border-color: transparent !important;
+  background: color-mix(in srgb, var(--lm-paper-danger) 12%, transparent) !important;
   box-shadow: none !important;
 }
 
@@ -244,7 +263,7 @@ body[data-color-mode='dark'] {
 .paper-modal-root .paper-modal__shell textarea.ant-input,
 .paper-modal-root .paper-modal__shell .ant-picker,
 .paper-modal-root .paper-modal__shell .ant-input-number,
-.paper-modal-root .paper-modal__shell .ant-select:not(.ant-select-customize-input),
+.paper-modal-root .paper-modal__shell .ant-select:not(.ant-select-customize-input):not(.ant-select-customize),
 .paper-modal-root .paper-modal__shell .ant-select-selector,
 .paper-modal-root .paper-modal__shell .markdown-editor-container,
 .paper-modal-root .progress-task-inline-editor-paper .ant-input-number {
@@ -260,7 +279,7 @@ body[data-color-mode='dark'] {
 .paper-modal-root .paper-modal__shell .ant-input:focus-within,
 .paper-modal-root .paper-modal__shell .ant-picker-focused,
 .paper-modal-root .paper-modal__shell .ant-input-number-focused,
-.paper-modal-root .paper-modal__shell .ant-select-focused:not(.ant-select-customize-input),
+.paper-modal-root .paper-modal__shell .ant-select-focused:not(.ant-select-customize-input):not(.ant-select-customize),
 .paper-modal-root .paper-modal__shell .ant-select-focused .ant-select-selector,
 .paper-modal-root .paper-modal__shell .markdown-editor-container:focus-within {
   border-color: var(--lm-paper-accent) !important;
@@ -807,7 +826,7 @@ body:has(.task-manager-page-root) .ant-message-error .anticon {
 
 /* 同一行控件等高（沿用全站 32px，与输入框、日期框一致）：
    AntD 下拉框自带上下各 4px 内边距，比输入框高 8px；步进器放大版是 36px 内容 + 边框。 */
-.paper-modal.pc-quick-modal .ant-select.ant-select-outlined:not(.ant-select-customize-input) {
+.paper-modal.pc-quick-modal .ant-select.ant-select-outlined:not(.ant-select-customize-input):not(.ant-select-customize) {
   padding-block: 0;
 }
 .pc-quick-modal .pc-dlg-stepper.pc-stepper {

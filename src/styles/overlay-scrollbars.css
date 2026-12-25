@@ -1,0 +1,150 @@
+/* 全局零宽度自动隐藏悬浮滚动条：隐藏所有原生滚动条占位，统一由 GlobalOverlayScrollbars 渲染悬浮滑条 */
+
+:root {
+  --lm-overlay-scrollbar-thumb: rgba(27, 28, 26, 0.28);
+  --lm-overlay-scrollbar-thumb-hover: rgba(27, 28, 26, 0.48);
+}
+
+html[data-color-mode='dark'] {
+  --lm-overlay-scrollbar-thumb: rgba(244, 240, 234, 0.30);
+  --lm-overlay-scrollbar-thumb-hover: rgba(244, 240, 234, 0.52);
+}
+
+*,
+*::before,
+*::after {
+  scrollbar-width: none !important;
+  scrollbar-gutter: auto !important;
+  -ms-overflow-style: none !important;
+}
+
+*::-webkit-scrollbar,
+*::-webkit-scrollbar-track,
+*::-webkit-scrollbar-track-piece,
+*::-webkit-scrollbar-thumb,
+*::-webkit-scrollbar-corner,
+*::-webkit-scrollbar-button,
+*::-webkit-scrollbar-button:single-button,
+*::-webkit-scrollbar-button:double-button {
+  width: 0 !important;
+  height: 0 !important;
+  display: none !important;
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+}
+
+/* 悬浮滑条统一顶层（高于弹窗 1000 / 下拉 1050，低于窗口标题栏 5000 与提示消息 6000） */
+.lm-overlay-scrollbar-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 4500;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.lm-overlay-scrollbar-track {
+  position: fixed;
+  pointer-events: none;
+  background: transparent;
+  opacity: 0;
+  transition: opacity 240ms ease;
+  touch-action: none;
+}
+
+.lm-overlay-scrollbar-track.is-visible {
+  opacity: 1;
+}
+
+.lm-overlay-scrollbar-track--y {
+  width: 12px;
+}
+
+.lm-overlay-scrollbar-track--x {
+  height: 12px;
+}
+
+.lm-overlay-scrollbar-thumb {
+  position: absolute;
+  border-radius: 999px;
+  background: var(--lm-overlay-scrollbar-thumb);
+  pointer-events: none;
+  cursor: pointer;
+  transition: width 140ms ease, height 140ms ease, background-color 140ms ease;
+}
+
+.lm-overlay-scrollbar-track.is-visible .lm-overlay-scrollbar-thumb {
+  pointer-events: auto;
+}
+
+.lm-overlay-scrollbar-thumb::after {
+  content: '';
+  position: absolute;
+  inset: -3px;
+}
+
+.lm-overlay-scrollbar-thumb--y {
+  top: 0;
+  right: 3px;
+  width: 5px;
+}
+
+.lm-overlay-scrollbar-thumb--x {
+  left: 0;
+  bottom: 3px;
+  height: 5px;
+}
+
+.lm-overlay-scrollbar-track--y:hover .lm-overlay-scrollbar-thumb--y,
+.lm-overlay-scrollbar-track--y.is-dragging .lm-overlay-scrollbar-thumb--y {
+  width: 6px;
+  background: var(--lm-overlay-scrollbar-thumb-hover);
+}
+
+.lm-overlay-scrollbar-track--x:hover .lm-overlay-scrollbar-thumb--x,
+.lm-overlay-scrollbar-track--x.is-dragging .lm-overlay-scrollbar-thumb--x {
+  height: 6px;
+  background: var(--lm-overlay-scrollbar-thumb-hover);
+}
+
+/* AntD rc-virtual-list 自带悬浮滑条：统一视觉 */
+.rc-virtual-list-scrollbar {
+  width: 10px !important;
+  background: transparent !important;
+}
+
+.rc-virtual-list-scrollbar-thumb {
+  width: 5px !important;
+  margin-inline-start: auto !important;
+  border-radius: 999px !important;
+  background: var(--lm-overlay-scrollbar-thumb) !important;
+  transition: opacity 240ms ease, width 140ms ease, background-color 140ms ease !important;
+}
+
+.rc-virtual-list-scrollbar-thumb:hover {
+  width: 6px !important;
+  background: var(--lm-overlay-scrollbar-thumb-hover) !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lm-overlay-scrollbar-track,
+  .lm-overlay-scrollbar-thumb,
+  .rc-virtual-list-scrollbar-thumb {
+    transition: none !important;
+  }
+}
+
+@media print {
+  .lm-overlay-scrollbar-layer {
+    display: none !important;
+  }
+}
+
+html:has(
+    [data-testid="notes-export-root"],
+    [data-testid="notes-export-read-renderer"],
+    .notes-export-markdown-renderer,
+    [data-testid="daily-summary-export-preview"]
+  ) .lm-overlay-scrollbar-layer {
+  display: none !important;
+}

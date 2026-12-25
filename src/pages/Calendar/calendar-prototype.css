@@ -2060,9 +2060,9 @@ button.cal-prop:hover { background: var(--cal-subtle); }
 }
 
 #page-calendar .cal-scene-chip.is-on {
-  border-color: color-mix(in srgb, var(--chip-color, var(--cal-accent)) 45%, var(--cal-bg));
-  background: color-mix(in srgb, var(--chip-color, var(--cal-accent)) 12%, var(--cal-bg));
-  color: color-mix(in srgb, var(--chip-color, var(--cal-accent)) 60%, var(--lm-paper-text));
+  border-color: var(--cal-line);
+  background: transparent;
+  color: var(--chip-color, var(--cal-accent));
   font-weight: 600;
 }
 
@@ -2622,28 +2622,6 @@ button.cal-prop:hover { background: var(--cal-subtle); }
   #page-calendar .cal-month { font-size: 16px; }
 }
 
-/* 滚动条：纤细悬浮 */
-#page-calendar *::-webkit-scrollbar {
-  inline-size: 9px;
-  block-size: 9px;
-}
-
-#page-calendar *::-webkit-scrollbar-track { background: transparent; }
-
-#page-calendar *::-webkit-scrollbar-thumb {
-  border: 2.5px solid transparent;
-  border-radius: 999px;
-  background: var(--lm-paper-ink-mid);
-  background-clip: content-box;
-}
-
-#page-calendar *::-webkit-scrollbar-thumb:hover {
-  background: var(--lm-paper-ink-strong);
-  background-clip: content-box;
-}
-
-#page-calendar *::-webkit-scrollbar-corner { background: transparent; }
-
 /* 焦点可达性：所有自定义交互元素保持统一 2px 主题轮廓 */
 #page-calendar .cal-week-badge:focus-visible,
 #page-calendar .cal-nav-btn:focus-visible,
@@ -2749,9 +2727,9 @@ html[data-color-mode='dark'] #page-calendar .cal-now-pill {
 }
 
 html[data-color-mode='dark'] #page-calendar .cal-scene-chip.is-on {
-  border-color: color-mix(in srgb, var(--chip-color, var(--cal-accent)) 58%, var(--cal-bg));
-  background: color-mix(in srgb, var(--chip-color, var(--cal-accent)) 22%, var(--cal-bg));
-  color: var(--lm-paper-text);
+  border-color: var(--cal-line);
+  background: transparent;
+  color: var(--chip-color, var(--cal-accent));
 }
 
 html[data-color-mode='dark'] #page-calendar .cal-course-task-add select {

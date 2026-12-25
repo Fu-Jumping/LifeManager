@@ -560,13 +560,13 @@ describe('BlockEditor Interaction', () => {
     expect(mouseDownEvt.defaultPrevented).toBe(true);
   });
 
-  it('scopes focus styles and dark scrollbar selector in BlockEditor.css', async () => {
+  it('scopes focus styles and defers scrollbars to global overlay layer in BlockEditor.css', async () => {
     const fsSpecifier = ['node', 'fs'].join(':');
     const { readFileSync } = await import(/* @vite-ignore */ fsSpecifier);
     const blockEditorCss = readFileSync('src/components/BlockEditor/BlockEditor.css', 'utf8');
     expect(blockEditorCss).not.toMatch(/^\s*\[contenteditable\]:focus/m);
     expect(blockEditorCss).toContain('.block-editor-container .block-content-editable:focus');
-    expect(blockEditorCss).toContain("html[data-color-mode='dark'] .block-editor-content::-webkit-scrollbar-thumb");
+    expect(blockEditorCss).not.toContain('::-webkit-scrollbar');
     expect(blockEditorCss).not.toContain("[data-theme='dark']");
     expect(blockEditorCss).toMatch(/\.block-content-editable\[data-empty="true"\]:before[\s\S]*var\(--lm-paper-text-tertiary\)/);
   });

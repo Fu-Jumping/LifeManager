@@ -6,7 +6,13 @@ import { getDB } from '../services/db';
 import { saveTask, softDeleteTask } from '../commands/tasks';
 import { softDeleteTaskProgressRecords } from '../commands/taskProgress';
 import type { Task } from '../types';
-import { TASK_SCENES, TASK_QUADRANTS, TASK_STATUSES } from '../utils/constants';
+import { TASK_SCENES, TASK_QUADRANTS, TASK_STATUSES, type TaskQuadrant, type TaskScene } from '../utils/constants';
+import {
+  getTaskQuadrantDSTagColor,
+  getTaskQuadrantTextColor,
+  getTaskSceneDSTagColor,
+  getTaskSceneTextColor,
+} from '../utils/taskTagColors';
 import TaskDatePicker from './TaskDatePicker';
 import MarkdownEditor from './MarkdownEditor';
 import { applyManualProjectStatus, isProjectTask, syncProjectTask } from '../services/projectRules';
@@ -18,28 +24,7 @@ import { getDefaultTaskColorForTheme } from '../shared/taskDefaults';
 import { PaperModal } from './paper/Paper';
 import { IconLabel } from './generated-icons/IconLabel';
 import PcColorSwatchField from './PcDialogControls';
-import { DSButton, DSInput, DSSegmented, DSTag, type DSTagColor } from './design-system';
-
-const TAG_COLOR_MAP: Record<string, DSTagColor> = {
-  green: 'green',
-  success: 'green',
-  '#10b981': 'green',
-  red: 'red',
-  error: 'red',
-  '#ef4444': 'red',
-  orange: 'yellow',
-  gold: 'yellow',
-  warning: 'yellow',
-  '#f59e0b': 'yellow',
-  blue: 'blue',
-  cyan: 'blue',
-  geekblue: 'blue',
-  processing: 'blue',
-  '#3b82f6': 'blue',
-  purple: 'purple',
-};
-
-const toDSTagColor = (raw?: string): DSTagColor => (raw ? TAG_COLOR_MAP[raw] ?? 'grey' : 'grey');
+import { DSButton, DSInput, DSSegmented, DSTag } from './design-system';
 
 const { Option } = Select;
 const { RangePicker } = DatePicker;
@@ -679,9 +664,13 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
                 </Form.Item>
                 <Form.Item name="quadrant" label="四象限">
                   <Select>
-                    {Object.entries(TASK_QUADRANTS).map(([key, { label, iconName, color }]) => (
+                    {Object.entries(TASK_QUADRANTS).map(([key, { label, iconName }]) => (
                       <Option key={key} value={key}>
-                        <DSTag color={toDSTagColor(color)}>
+                        <DSTag
+                          variant="plain"
+                          color={getTaskQuadrantDSTagColor(key as TaskQuadrant)}
+                          style={{ color: getTaskQuadrantTextColor(key as TaskQuadrant) }}
+                        >
                           <IconLabel name={iconName} label={label} size={14} />
                         </DSTag>
                       </Option>
@@ -693,9 +682,13 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
               <div className="task-edit-paper-form__compact-row pc-dlg-grid">
                 <Form.Item name="scene" label="场景">
                   <Select allowClear>
-                    {Object.entries(TASK_SCENES).map(([key, { label, iconName, color }]) => (
+                    {Object.entries(TASK_SCENES).map(([key, { label, iconName }]) => (
                       <Option key={key} value={key}>
-                        <DSTag color={toDSTagColor(color)}>
+                        <DSTag
+                          variant="plain"
+                          color={getTaskSceneDSTagColor(key as TaskScene)}
+                          style={{ color: getTaskSceneTextColor(key as TaskScene) }}
+                        >
                           <IconLabel name={iconName} label={label} size={14} />
                         </DSTag>
                       </Option>

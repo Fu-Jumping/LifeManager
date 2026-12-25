@@ -118,21 +118,6 @@
   max-height: min(42vh, 320px);
   overflow-y: auto;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
-  scrollbar-color: var(--awb-scrollbar-thumb) transparent;
-}
-
-.aiwb-dock__list::-webkit-scrollbar {
-  width: var(--awb-scrollbar-size, 6px);
-}
-
-.aiwb-dock__list::-webkit-scrollbar-thumb {
-  border-radius: var(--awb-radius-pill);
-  background: var(--awb-scrollbar-thumb);
-}
-
-.aiwb-dock__list::-webkit-scrollbar-track {
-  background: transparent;
 }
 
 .aiwb-dock__question {
