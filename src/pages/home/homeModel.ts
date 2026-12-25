@@ -11,10 +11,12 @@ import { resolveTaskProgressMetrics } from '../../services/taskProgressMetrics';
 import {
   computeSleepWindowKpis,
   dedupeSleepRecordsByDate,
+  findWaterRecordForDate,
   isNapOnlySleepRecord,
   resolveNetSleepDurationMinutes,
   resolveTotalNapDurationMinutes,
 } from '../../services/wellnessTrends';
+import { resolvePositiveWaterGoal } from '../../commands/waterModel';
 import { isActiveSyncEntity, findActiveHabitRecord, isActiveFocusLog } from '../../utils/syncFilters';
 import { isLogicalToday, parseHourMinute, toLogicalDayMinutes } from '../../utils/logicalDate';
 import { calculateHabitStreak, isHabitDueOnDate as isHabitDueOnDateShared } from '../../utils/habitSchedule';
@@ -410,12 +412,10 @@ const mealIconSetForType = (
 
 const buildHomeDiet = (data: DBData, currentDate: string): HomeDietView => {
   const dayStartHour = data.settings?.schedule?.dayStartHour ?? 0;
-  const water = data.waterRecords.find(
-    (record) => record.date === currentDate && isActiveSyncEntity(record),
-  ) ?? null;
+  const water = findWaterRecordForDate(data.waterRecords, currentDate) ?? null;
   const waterAmount = water?.amount ?? 0;
-  const waterGoal = water?.goal ?? data.settings?.diet?.dailyWaterGoal ?? 2000;
-  const safeGoal = waterGoal > 0 ? waterGoal : 0;
+  const fallbackGoal = resolvePositiveWaterGoal(data.settings?.diet?.dailyWaterGoal);
+  const safeGoal = resolvePositiveWaterGoal(water?.goal, fallbackGoal);
   const waterPercent = safeGoal > 0 ? Math.min(100, Math.round((waterAmount / safeGoal) * 100)) : 0;
   const cupCount = 10;
   const filledCups = safeGoal > 0

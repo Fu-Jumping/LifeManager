@@ -6,6 +6,7 @@ import {
   computeSleepWindowKpis,
   dedupeSleepRecordsByDate,
   dedupeWaterRecordsByDate,
+  findWaterRecordForDate,
   hasMainNightSleepRecord,
   resolveEffectiveSleepDurationMinutes,
   resolveNetSleepDurationMinutes,
@@ -363,5 +364,10 @@ describe('T12-07 / T05-04 / T11-06: unified sleep validity & water deduplication
       { id: 'd10-new', date: '2026-05-10', amount: 1800 },
       { id: 'd08-ok', date: '2026-05-08', amount: 2200 },
     ]);
+
+    // findWaterRecordForDate uses identical latest-updatedAt rule while preserving zero-amount records (e.g. goal-only / cleared)
+    expect(findWaterRecordForDate(records, '2026-05-10')?.id).toBe('d10-new');
+    expect(findWaterRecordForDate(records, '2026-05-09')?.id).toBe('d09-cleared');
+    expect(findWaterRecordForDate(records, '2026-05-07')).toBeUndefined();
   });
 });

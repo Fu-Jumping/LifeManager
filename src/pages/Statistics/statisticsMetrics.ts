@@ -2,6 +2,7 @@ import dayjs from 'dayjs';
 import type { DBData, DailyWater, DietRecord, FocusLog, Habit, HabitRecord, ProgressRecord, SleepRecord, Task } from '../../types';
 import { buildNonProjectTaskRangeSummary, getTaskDateRangeViews } from '../../services/recurringTaskRangeSummary';
 import { resolveFocusTaskTargetId } from '../../commands/focus';
+import { resolvePositiveWaterGoal } from '../../commands/waterModel';
 import { getProjectTasksForStats } from '../../services/projectCollections';
 import { getProjectKind, getProjectStatus, isProjectTask, PROJECT_KIND_META, PROJECT_STATUS_META } from '../../services/projectRules';
 import { getQuadrantLabel } from '../../utils/constants';
@@ -971,7 +972,7 @@ export const buildStatisticsViewModel = ({
   );
   const totalWater = activeWaterRecords.reduce((sum, record) => sum + record.amount, 0);
   const avgWater = elapsedDaysCount > 0 ? Math.round(totalWater / elapsedDaysCount) : 0;
-  const waterGoalSetting = data.settings?.diet?.dailyWaterGoal ?? 2000;
+  const waterGoalSetting = resolvePositiveWaterGoal(data.settings?.diet?.dailyWaterGoal);
 
   // ---- 专注 ----
   const focusByDate = new Map<string, number>();

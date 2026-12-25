@@ -476,4 +476,51 @@ describe('homeModel', () => {
     expect(napModel.sleep.qualityLabel).toBe('午睡 1 次');
     expect(napModel.sleep.warning).toBeNull();
   });
+
+  it('T12-07 & T11-07: picks latest updatedAt among duplicate waterRecords and clamps dailyWaterGoal reads to 500..5000', () => {
+    const dupData = buildHomeV1FixtureDb();
+    dupData.waterRecords = [
+      {
+        id: 'water-old',
+        date: today(),
+        amount: 600,
+        goal: 2000,
+        goalUpdatedAt: '2026-04-10T08:00:00.000Z',
+        intakes: [],
+        createdAt: '2026-04-10T08:00:00.000Z',
+        updatedAt: '2026-04-10T08:00:00.000Z',
+        deletedAt: null,
+      },
+      {
+        id: 'water-latest',
+        date: today(),
+        amount: 1500,
+        goal: 2000,
+        goalUpdatedAt: '2026-04-10T18:00:00.000Z',
+        intakes: [],
+        createdAt: '2026-04-10T08:00:00.000Z',
+        updatedAt: '2026-04-10T18:00:00.000Z',
+        deletedAt: null,
+      },
+    ];
+    const dupModel = buildHomeSummaryModel(dupData, today());
+    expect(dupModel.diet.waterAmount).toBe(1500);
+    expect(dupModel.diet.waterPercent).toBe(75);
+
+    const highGoalData = buildHomeV1FixtureDb();
+    highGoalData.waterRecords = [];
+    highGoalData.settings = {
+      ...highGoalData.settings!,
+      diet: { dailyWaterGoal: 9000 },
+    };
+    expect(buildHomeSummaryModel(highGoalData, today()).diet.waterGoal).toBe(5000);
+
+    const lowGoalData = buildHomeV1FixtureDb();
+    lowGoalData.waterRecords = [];
+    lowGoalData.settings = {
+      ...lowGoalData.settings!,
+      diet: { dailyWaterGoal: 100 },
+    };
+    expect(buildHomeSummaryModel(lowGoalData, today()).diet.waterGoal).toBe(500);
+  });
 });

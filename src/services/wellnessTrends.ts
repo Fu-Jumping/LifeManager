@@ -165,7 +165,7 @@ export const dedupeSleepRecordsByDate = (records: SleepRecord[]): SleepRecord[] 
   return [...byDate.values()].sort((left, right) => right.date.localeCompare(left.date));
 };
 
-export const dedupeWaterRecordsByDate = (records: DailyWater[]): DailyWater[] => {
+const dedupeLatestWaterRecordsByDate = (records: DailyWater[]): DailyWater[] => {
   const byDate = new Map<string, DailyWater>();
   for (const record of records) {
     if (!record || record.deletedAt || !record.date) {
@@ -189,9 +189,42 @@ export const dedupeWaterRecordsByDate = (records: DailyWater[]): DailyWater[] =>
       byDate.set(record.date, record);
     }
   }
-  return [...byDate.values()]
-    .filter((record) => Number.isFinite(record.amount) && record.amount > 0)
-    .sort((left, right) => right.date.localeCompare(left.date));
+  return [...byDate.values()].sort((left, right) => right.date.localeCompare(left.date));
+};
+
+export const dedupeWaterRecordsByDate = (records: DailyWater[]): DailyWater[] =>
+  dedupeLatestWaterRecordsByDate(records)
+    .filter((record) => Number.isFinite(record.amount) && record.amount > 0);
+
+export const findWaterRecordForDate = (
+  records: DailyWater[] | undefined,
+  date: string,
+): DailyWater | undefined => {
+  if (!Array.isArray(records) || !date) {
+    return undefined;
+  }
+  let best: DailyWater | undefined;
+  for (const record of records) {
+    if (!record || record.deletedAt || record.date !== date) {
+      continue;
+    }
+    if (!Number.isFinite(record.amount) || record.amount < 0) {
+      continue;
+    }
+    if (!best) {
+      best = record;
+      continue;
+    }
+    const recordUpdated = record.updatedAt ?? '';
+    const bestUpdated = best.updatedAt ?? '';
+    if (
+      recordUpdated > bestUpdated
+      || (recordUpdated === bestUpdated && record.amount >= best.amount)
+    ) {
+      best = record;
+    }
+  }
+  return best;
 };
 
 const resolveSafeWaterGoal = (goal: number): number => (

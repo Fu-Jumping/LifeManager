@@ -3,11 +3,13 @@ import type { DietRecord, DailyWater, MealType, SleepRecord } from '../../../typ
 import {
   computeSleepRegularity,
   computeSleepWindowKpis,
+  findWaterRecordForDate,
   hasMainNightSleepTime,
   isNapOnlySleepRecord as trendIsNapOnlySleepRecord,
   resolveSingleNapDurationMinutes,
   resolveTotalNapDurationMinutes,
 } from '../../../services/wellnessTrends';
+import { resolvePositiveWaterGoal } from '../../../commands/waterModel';
 import { parseHourMinute } from '../../../utils/logicalDate';
 
 /* 原型健康页派生函数的 TypeScript 版本（JS 31604-31799）。
@@ -177,18 +179,13 @@ export const computeDietWeekStats = (
 ): DietWeekStats => {
   const today = dayjs(todayText);
   const days: DietDayStats[] = [];
-  const fallbackGoal = typeof goalMl === 'number' && Number.isFinite(goalMl) && goalMl > 0
-    ? goalMl
-    : 2000;
+  const fallbackGoal = resolvePositiveWaterGoal(goalMl);
   for (let index = 0; index < 7; index += 1) {
     const date = today.subtract(index, 'day').format('YYYY-MM-DD');
     const meals = dietRecords.filter((record) => record.date === date && !record.deletedAt);
-    const waterRecord = waterRecords.find((record) => record.date === date && !record.deletedAt);
+    const waterRecord = findWaterRecordForDate(waterRecords, date);
     const water = waterRecord?.amount ?? 0;
-    const recordGoal = waterRecord?.goal;
-    const effectiveGoal = typeof recordGoal === 'number' && Number.isFinite(recordGoal) && recordGoal > 0
-      ? recordGoal
-      : fallbackGoal;
+    const effectiveGoal = resolvePositiveWaterGoal(waterRecord?.goal, fallbackGoal);
     const coreCount = CORE_MEAL_TYPES.filter((type) => meals.some((meal) => meal.type === type)).length;
     days.push({
       date,

@@ -16,6 +16,7 @@ import { resolveRecurringOccurrenceTask, resolveTasksForDate } from '../services
 import { authorizeLocalMarkdownMedia } from '../services/mediaAuthorization';
 import {
   dedupeSleepRecordsByDate,
+  findWaterRecordForDate,
   isNapOnlySleepRecord,
   resolveNetSleepDurationMinutes,
   resolveTotalNapDurationMinutes,
@@ -1363,8 +1364,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
         }
       : null;
 
-    const waterRecord = (data.waterRecords ?? [])
-      .find((record) => record.date === currentDate && isActiveSyncEntity(record));
+    const waterRecord = findWaterRecordForDate(data.waterRecords, currentDate);
     const waterSummary = waterRecord
       ? {
           totalAmount: waterRecord.amount,

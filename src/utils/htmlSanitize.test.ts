@@ -555,7 +555,26 @@ describe('T10-01 htmlSanitize XSS hardening', () => {
       expect(cspContent).toContain("base-uri 'self'");
       expect(cspContent).toContain("form-action 'none'");
       expect(cspContent).not.toContain('unsafe-eval');
-      expect(html).toContain("default-src 'self'; script-src 'self'; object-src 'none'; frame-src 'none'; base-uri 'self'; form-action 'none';");
+      expect(html).toContain(
+        "default-src 'self'; script-src 'self'; object-src 'none'; frame-src 'none'; base-uri 'self'; form-action 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: file: lifemanager-file:; font-src 'self' data:;",
+      );
+    });
+
+    it('Gate 2 regression: notes-export=1 strict CSP must preserve img-src and style-src so CSP intersection does not block local/data images and styles', async () => {
+      const fsSpecifier = ['node', 'fs'].join(':');
+      const { readFileSync } = await import(/* @vite-ignore */ fsSpecifier);
+      const html = readFileSync('index.html', 'utf8');
+
+      const strictMetaMatch = html.match(/strictMeta\.content\s*=\s*"([^"]+)"/);
+      expect(strictMetaMatch).toBeTruthy();
+      const strictCsp = strictMetaMatch![1]!;
+
+      expect(strictCsp).toContain("script-src 'self'");
+      expect(strictCsp).not.toMatch(/script-src[^;]*'unsafe-inline'/);
+      expect(strictCsp).toMatch(/img-src[^;]*lifemanager-file:/);
+      expect(strictCsp).toMatch(/img-src[^;]*file:/);
+      expect(strictCsp).toMatch(/img-src[^;]*data:/);
+      expect(strictCsp).toMatch(/style-src[^;]*'unsafe-inline'/);
     });
   });
 });

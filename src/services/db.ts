@@ -233,12 +233,16 @@ export const normalizeRawDBShape = (raw: Partial<DBData>): DBData => ({
 export const getDB = async (): Promise<DBData> => {
   let rawData: Partial<DBData>;
   const visualFixtureDb = await getVisualFixtureDb();
+  const hasElectronRead =
+    typeof window !== 'undefined' && typeof window.electronAPI?.dbRead === 'function';
   if (visualFixtureDb) {
     rawData = visualFixtureDb;
   } else {
     const rawSnapshot = await readRawDbSnapshot();
-    if (rawSnapshot) {
+    if (rawSnapshot && typeof rawSnapshot === 'object' && !Array.isArray(rawSnapshot)) {
       rawData = rawSnapshot;
+    } else if (hasElectronRead) {
+      throw new Error('Failed to load data');
     } else {
       // Fallback for development in browser (mock data)
       console.warn('Electron API not found, using mock data');

@@ -65,6 +65,21 @@ export const clampWaterGoal = (
   return Math.min(MAX_WATER_GOAL_ML, Math.max(MIN_WATER_GOAL_ML, Math.round(value)));
 };
 
+export const resolvePositiveWaterGoal = (
+  value: unknown,
+  fallback = DEFAULT_WATER_GOAL_ML,
+): number => {
+  const safeFallback =
+    typeof fallback === 'number' && Number.isFinite(fallback) && fallback > 0
+      ? clampWaterGoal(fallback, DEFAULT_WATER_GOAL_ML)
+      : DEFAULT_WATER_GOAL_ML;
+
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
+    return safeFallback;
+  }
+  return clampWaterGoal(value, safeFallback);
+};
+
 const toDayStartIso = (date: string | undefined): string => {
   if (!isNonEmptyString(date) || !isValidCalendarDate(date.trim())) {
     return EPOCH_ISO;

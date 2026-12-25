@@ -426,13 +426,19 @@ describe('ftsIndexRepository', () => {
 
     try {
       // 3+ terms query forces fallbackTerms.length > 2 so fallback only triggers via ftsFailed.
-      const recordHits = repo.searchRecords({ query: '图书馆 睡眠 复盘' });
+      const recordHits = repo.searchRecords({ query: '高数 睡眠 复盘' });
       expect(recordHits.length).toBeGreaterThan(0);
       expect(recordHits.every((r) => r.matchSource === 'like')).toBe(true);
+      expect(repo.searchRecords({ query: '图书馆 睡眠 复盘' })).toEqual([]);
 
       const noteHits = repo.searchNotes({ query: '图书馆 错题 复盘' });
       expect(noteHits.length).toBeGreaterThan(0);
       expect(noteHits.every((r) => r.matchSource === 'like')).toBe(true);
+
+      // 单词组降级（如 '水' / '高数' / '图书馆'）仍正常工作
+      expect(repo.searchRecords({ query: '水' }).some((r) => r.matchSource === 'like')).toBe(true);
+      expect(repo.searchRecords({ query: '高数' }).some((r) => r.matchSource === 'like')).toBe(true);
+      expect(repo.searchNotes({ query: '图书馆' }).some((n) => n.matchSource === 'like')).toBe(true);
     } finally {
       prepareSpy.mockRestore();
       db.close();
@@ -607,6 +613,59 @@ describe('ftsIndexRepository', () => {
 
       const noteHits = repo.searchNotes({ query: 'React 性能' });
       expect(noteHits.map((n) => n.notePath)).toEqual(['notes/both.md']);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('Gate 2 回归：无文档同时命中所有空格分隔词时，searchRecords 与 searchNotes 不得退化为 OR-LIKE 漏出单边结果', () => {
+    const db = new Database(':memory:');
+    ensureSchema(db);
+    try {
+      const repo = createFtsIndexRepository(db);
+      repo.syncRecordsFromSnapshot({
+        ...buildEmptyDbData(),
+        tasks: [
+          {
+            id: 'task-react-only',
+            title: 'React 组件拆分',
+            description: '仅涉及前端框架',
+            status: 'todo',
+            isDailyPlan: false,
+            timeSpent: 0,
+            createdAt: ISO,
+            updatedAt: ISO,
+          },
+          {
+            id: 'task-perf-only',
+            title: '数据库性能调优',
+            description: '仅涉及存储索引',
+            status: 'todo',
+            isDailyPlan: false,
+            timeSpent: 0,
+            createdAt: ISO,
+            updatedAt: ISO,
+          },
+        ],
+      });
+      repo.syncNotesBatch([
+        {
+          notePath: 'notes/react-only.md',
+          title: 'React 路由手册',
+          content: '介绍基础路由配置。',
+          tags: ['前端'],
+        },
+        {
+          notePath: 'notes/perf-only.md',
+          title: '磁盘性能手册',
+          content: '介绍 SQLite 写入性能分析。',
+          tags: ['存储'],
+        },
+      ]);
+
+      expect(repo.searchRecords({ query: 'React 性能' })).toEqual([]);
+      expect(repo.searchNotes({ query: 'React 性能' })).toEqual([]);
+      expect(repo.searchNotes({ query: 'React 性能 不存在的词' })).toEqual([]);
     } finally {
       db.close();
     }

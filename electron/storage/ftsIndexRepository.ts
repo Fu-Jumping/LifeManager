@@ -21,6 +21,7 @@ import {
   buildFtsMatchQuery,
   extractFallbackSearchTerms,
   segmentForFtsIndex,
+  tokenizeForSearch,
 } from './zhSegmenter';
 
 export type FtsRecordSourceType = 'journal' | 'task' | 'weeklyReview' | 'reflectionLetter';
@@ -128,6 +129,9 @@ const LIKE_FALLBACK_SCORE = 0.01;
 const SINGLE_HANZI_REGEX = /^[\u3400-\u4dbf\u4e00-\u9fff]$/;
 const SHORT_QUERY_MAX_LEN = 2;
 const PURE_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const FTS5_RESERVED_SYMBOLS_REGEX = /["*:()\-^]/g;
+const FTS5_BOOLEAN_OPERATOR_REGEX = /^(AND|OR|NOT|NEAR)$/;
+const MAX_LIKE_CHUNKS = 16;
 
 const toLocalDateKey = (value: string | undefined): string => {
   if (typeof value !== 'string') return '';
@@ -327,6 +331,66 @@ const pickLikeTerms = (terms: readonly string[]): string[] => {
   const longer = terms.filter((term) => term.length >= 2);
   if (longer.length > 0) return longer.slice(0, 6);
   return terms.slice(0, 4);
+};
+
+const extractLikeChunkTermGroups = (rawQuery: string): string[][] => {
+  if (typeof rawQuery !== 'string') return [];
+  const sanitized = rawQuery
+    .slice(0, 2048)
+    .replaceAll('\0', ' ')
+    .replace(FTS5_RESERVED_SYMBOLS_REGEX, ' ');
+
+  const groups: string[][] = [];
+  for (const rawChunk of sanitized.split(/\s+/)) {
+    if (groups.length >= MAX_LIKE_CHUNKS) break;
+    const chunk = rawChunk.trim();
+    if (!chunk || FTS5_BOOLEAN_OPERATOR_REGEX.test(chunk)) {
+      continue;
+    }
+
+    const extracted = extractFallbackSearchTerms(chunk);
+    const terms = extracted.length > 0 ? extracted : tokenizeForSearch(chunk);
+    if (terms.length === 0) {
+      continue;
+    }
+
+    const picked = pickLikeTerms(terms);
+    if (picked.length > 0) {
+      groups.push(picked);
+    }
+  }
+
+  return groups;
+};
+
+const buildAndLikeWhereClause = (
+  chunkGroups: readonly (readonly string[])[],
+  columns: readonly string[],
+): { clause: string; params: string[] } | null => {
+  if (chunkGroups.length === 0 || columns.length === 0) return null;
+  const andParts: string[] = [];
+  const params: string[] = [];
+
+  for (const groupTerms of chunkGroups) {
+    const orParts: string[] = [];
+    for (const term of groupTerms) {
+      const pattern = `%${escapeLikePattern(term)}%`;
+      const colChecks = columns.map((col) => `${col} LIKE ? ESCAPE '\\'`).join(' OR ');
+      orParts.push(`(${colChecks})`);
+      for (let i = 0; i < columns.length; i += 1) {
+        params.push(pattern);
+      }
+    }
+    if (orParts.length > 0) {
+      andParts.push(orParts.length === 1 ? orParts[0]! : `(${orParts.join(' OR ')})`);
+    }
+  }
+
+  if (andParts.length === 0) return null;
+  return {
+    clause: andParts.length === 1 ? andParts[0]! : `(${andParts.join(' AND ')})`,
+    params,
+  };
 };
 
 const normalizeFtsRankScore = (rankScore: number | undefined): number => {
@@ -741,8 +805,9 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
     const limit = clampLimit(options.limit);
     const ftsQuery = buildFtsMatchQuery(options.query, { termOperator: 'AND' });
     const fallbackTerms = extractFallbackSearchTerms(options.query);
+    const likeChunkGroups = extractLikeChunkTermGroups(options.query);
 
-    if (ftsQuery === null && fallbackTerms.length === 0) {
+    if (ftsQuery === null && fallbackTerms.length === 0 && likeChunkGroups.length === 0) {
       return [];
     }
 
@@ -792,23 +857,15 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
     }
 
     const shouldRunLikeFallback =
-      fallbackTerms.length > 0 &&
+      likeChunkGroups.length > 0 &&
       (ftsFailed ||
-        (results.length === 0 && (isShortExactQuery(options.query) || ftsQuery === null || fallbackTerms.length <= 2)) ||
+        (results.length === 0 && (isShortExactQuery(options.query) || ftsQuery === null || likeChunkGroups.length === 1)) ||
         (isSingleCharacterChineseQuery(options.query) && results.length < limit));
 
     if (shouldRunLikeFallback) {
-      const likeTerms = pickLikeTerms(fallbackTerms);
-      if (likeTerms.length > 0) {
-        const likeOrParts: string[] = [];
-        const likeParams: unknown[] = [];
-        for (const term of likeTerms) {
-          const pattern = `%${escapeLikePattern(term)}%`;
-          likeOrParts.push(`(title LIKE ? ESCAPE '\\' OR segmented_text LIKE ? ESCAPE '\\')`);
-          likeParams.push(pattern, pattern);
-        }
-
-        const whereParts = [`(${likeOrParts.join(' OR ')})`, ...filterClauses];
+      const likeWhere = buildAndLikeWhereClause(likeChunkGroups, ['title', 'segmented_text']);
+      if (likeWhere) {
+        const whereParts = [likeWhere.clause, ...filterClauses];
         const sql = `
           SELECT record_key, source_type, record_date, title, segmented_text
           FROM "fts_records"
@@ -818,7 +875,7 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
         `;
         const likeRows = db
           .prepare(sql)
-          .all(...likeParams, ...filterParams, limit) as FtsRecordQueryRow[];
+          .all(...likeWhere.params, ...filterParams, limit) as FtsRecordQueryRow[];
 
         for (const row of likeRows) {
           if (seenKeys.has(row.record_key)) continue;
@@ -844,8 +901,9 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
     const limit = clampLimit(options.limit);
     const ftsQuery = buildFtsMatchQuery(options.query, { termOperator: 'AND' });
     const fallbackTerms = extractFallbackSearchTerms(options.query);
+    const likeChunkGroups = extractLikeChunkTermGroups(options.query);
 
-    if (ftsQuery === null && fallbackTerms.length === 0) {
+    if (ftsQuery === null && fallbackTerms.length === 0 && likeChunkGroups.length === 0) {
       return [];
     }
 
@@ -890,31 +948,25 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
     }
 
     const shouldRunLikeFallback =
-      fallbackTerms.length > 0 &&
+      likeChunkGroups.length > 0 &&
       (ftsFailed ||
-        (results.length === 0 && (isShortExactQuery(options.query) || ftsQuery === null || fallbackTerms.length >= 1)) ||
+        (results.length === 0 && (isShortExactQuery(options.query) || ftsQuery === null || likeChunkGroups.length === 1)) ||
         (isSingleCharacterChineseQuery(options.query) && results.length < limit));
 
     if (shouldRunLikeFallback) {
-      const likeTerms = pickLikeTerms(fallbackTerms);
-      if (likeTerms.length > 0) {
-        const likeOrParts: string[] = [];
-        const likeParams: unknown[] = [];
-        for (const term of likeTerms) {
-          const pattern = `%${escapeLikePattern(term)}%`;
-          likeOrParts.push(
-            `(title LIKE ? ESCAPE '\\' OR segmented_text LIKE ? ESCAPE '\\' OR tags_text LIKE ? ESCAPE '\\')`,
-          );
-          likeParams.push(pattern, pattern, pattern);
-        }
-
+      const likeWhere = buildAndLikeWhereClause(likeChunkGroups, [
+        'title',
+        'segmented_text',
+        'tags_text',
+      ]);
+      if (likeWhere) {
         const sql = `
           SELECT note_path, title, segmented_text, tags_text
           FROM "fts_notes"
-          WHERE ${likeOrParts.join(' OR ')}
+          WHERE ${likeWhere.clause}
           LIMIT ?
         `;
-        const likeRows = db.prepare(sql).all(...likeParams, limit) as FtsNoteQueryRow[];
+        const likeRows = db.prepare(sql).all(...likeWhere.params, limit) as FtsNoteQueryRow[];
 
         for (const row of likeRows) {
           if (seenPaths.has(row.note_path)) continue;

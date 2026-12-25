@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import dayjs from 'dayjs';
 import { MEAL_LABELS } from '../../../constants/diet';
+import { resolvePositiveWaterGoal } from '../../../commands/waterModel';
 import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
 import type { DailyWater, DietRecord, SleepRecord } from '../../../types';
 import { DB_UPDATED_EVENT, getDB } from '../../../services/db';
@@ -67,7 +68,7 @@ const HealthRecentRail: React.FC<HealthRecentRailProps> = ({
       setDietRecords((db.dietRecords ?? []).filter(isActiveSyncEntity));
       setSleepRecords((db.sleepRecords ?? []).filter(isActiveSyncEntity));
       setWaterRecords((db.waterRecords ?? []).filter(isActiveSyncEntity));
-      setWaterGoal(db.settings?.diet?.dailyWaterGoal || 2000);
+      setWaterGoal(resolvePositiveWaterGoal(db.settings?.diet?.dailyWaterGoal));
       setDayStartHour(
         typeof db.settings?.schedule?.dayStartHour === 'number'
           ? db.settings.schedule.dayStartHour
@@ -89,7 +90,7 @@ const HealthRecentRail: React.FC<HealthRecentRailProps> = ({
             schedule?: { dayStartHour?: number };
           };
           if (typeof nextSettings.diet?.dailyWaterGoal === 'number') {
-            setWaterGoal(nextSettings.diet.dailyWaterGoal || 2000);
+            setWaterGoal(resolvePositiveWaterGoal(nextSettings.diet.dailyWaterGoal));
           }
           if (typeof nextSettings.schedule?.dayStartHour === 'number') {
             setDayStartHour(nextSettings.schedule.dayStartHour);

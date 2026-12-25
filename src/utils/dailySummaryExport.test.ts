@@ -379,4 +379,49 @@ describe('dailySummaryExport', () => {
     expect(result.tasks.map((t) => t.id)).toEqual(['rec-done:2026-12-17']);
     expect(result.stats.completion).toBe('1/1');
   });
+
+  it('T12-07: picks latest updatedAt among duplicate active waterRecords for targetDate', () => {
+    const dbData: DBData = {
+      tasks: [],
+      habits: [],
+      habitRecords: [],
+      focusLogs: [],
+      countdowns: [],
+      journals: {},
+      courses: [],
+      courseExceptions: [],
+      semesters: [],
+      weeklyReviews: [],
+      dietRecords: [],
+      sleepRecords: [],
+      waterRecords: [
+        {
+          id: 'w-old',
+          date: '2026-12-17',
+          amount: 400,
+          goal: 2000,
+          goalUpdatedAt: '2026-12-17T08:00:00.000Z',
+          intakes: [],
+          createdAt: '2026-12-17T08:00:00.000Z',
+          updatedAt: '2026-12-17T08:00:00.000Z',
+          deletedAt: null,
+        },
+        {
+          id: 'w-new',
+          date: '2026-12-17',
+          amount: 1600,
+          goal: 2000,
+          goalUpdatedAt: '2026-12-17T19:00:00.000Z',
+          intakes: [],
+          createdAt: '2026-12-17T08:00:00.000Z',
+          updatedAt: '2026-12-17T19:00:00.000Z',
+          deletedAt: null,
+        },
+      ],
+    };
+
+    const result = buildDailySummaryExportData(dbData, '2026-12-17');
+    expect(result.waterRecord?.id).toBe('w-new');
+    expect(result.waterRecord?.amount).toBe(1600);
+  });
 });

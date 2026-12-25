@@ -4,7 +4,7 @@ import type { DBData, FocusLog, Task } from '../types';
 import { getDailyProjectCollections } from '../services/projectCollections';
 import { isProjectTask } from '../services/projectRules';
 import { resolveTasksForDate } from '../services/recurringTasks';
-import { dedupeSleepRecordsByDate } from '../services/wellnessTrends';
+import { dedupeSleepRecordsByDate, findWaterRecordForDate } from '../services/wellnessTrends';
 import { isActiveFocusLog, isActiveSyncEntity } from './syncFilters';
 import { resolveLogicalDate, toLogicalDayMinutes } from './logicalDate';
 import { isRegularTaskVisibleOnDate } from './taskDateVisibility';
@@ -186,7 +186,7 @@ export function buildDailySummaryExportData(
     username: data.settings?.general?.username || '用户',
     sleep: dedupedSleepRecords.find((record) => record.date === targetDate),
     dietRecords: data.dietRecords || [],
-    waterRecord: data.waterRecords?.find((record) => record.date === targetDate && isActiveSyncEntity(record)),
+    waterRecord: findWaterRecordForDate(data.waterRecords, targetDate),
     sectionVisibility,
   };
 }

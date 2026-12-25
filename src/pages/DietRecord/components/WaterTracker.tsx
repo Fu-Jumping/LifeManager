@@ -9,19 +9,19 @@ import {
   softDeleteWaterIntake,
 } from '../../../commands/wellness';
 import {
-  clampWaterGoal,
   DEFAULT_WATER_GOAL_ML,
   MAX_WATER_GOAL_ML,
   MIN_WATER_GOAL_ML,
   normalizeDailyWaterRecord,
   normalizeWaterAmount,
+  resolvePositiveWaterGoal,
 } from '../../../commands/waterModel';
 import { formatLogicalDate } from '../../../utils/logicalDate';
 import { updateUserSettings } from '../../../commands/settings';
 import { useLogicalToday } from '../../../hooks/useLogicalToday';
 import { DB_UPDATED_EVENT, getDB } from '../../../services/db';
+import { findWaterRecordForDate } from '../../../services/wellnessTrends';
 import type { DailyWater, DietRecord } from '../../../types';
-import { isActiveSyncEntity } from '../../../utils/syncFilters';
 import { FEELING_LABELS } from '../../../constants/diet';
 import { PaperModal } from '../../../components/paper';
 import { DSButton } from '../../../components/design-system';
@@ -38,18 +38,6 @@ import waterCupAsset from '../../../assets/home-v1/cards/imgImageDszeNxMpTIq2ALr
 const WATER_CUP_ML = 200;
 const WATER_GOAL_PRESETS = [1500, 2000, 2500, 3000];
 const MAX_WATER_CUPS_DISPLAY = 30;
-
-const resolvePositiveWaterGoal = (value: unknown, fallback = DEFAULT_WATER_GOAL_ML): number => {
-  const safeFallback =
-    typeof fallback === 'number' && Number.isFinite(fallback) && fallback > 0
-      ? clampWaterGoal(fallback, DEFAULT_WATER_GOAL_ML)
-      : DEFAULT_WATER_GOAL_ML;
-
-  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
-    return safeFallback;
-  }
-  return clampWaterGoal(value, safeFallback);
-};
 
 interface WaterTrackerProps {
   date: string;
@@ -71,9 +59,7 @@ const resolveDbWaterState = (
   targetDate: string,
 ) => {
   const settingGoal = resolvePositiveWaterGoal(db.settings?.diet?.dailyWaterGoal);
-  const recordInDb = (db.waterRecords ?? []).find(
-    (record) => record.date === targetDate && isActiveSyncEntity(record),
-  );
+  const recordInDb = findWaterRecordForDate(db.waterRecords, targetDate);
   const record = recordInDb
     ? normalizeDailyWaterRecord(recordInDb, settingGoal)
     : buildEmptyWaterRecord(targetDate, settingGoal);

@@ -105,6 +105,14 @@ describe('healthMetrics computeDietWeekStats (HLTH-12)', () => {
     expect(day09?.waterDone).toBe(true);
     expect(day10?.waterDone).toBe(false);
     expect(stats.waterDoneDays).toBe(1);
+
+    // T12-07 & T11-07: picks latest updatedAt on duplicate date and clamps fallback goal
+    const dupWater: DailyWater[] = [
+      { ...waterRecords[0], id: 'w1-old', amount: 400, updatedAt: '2026-05-09T08:00:00.000Z' },
+      { ...waterRecords[0], id: 'w1-new', amount: 1800, updatedAt: '2026-05-09T20:00:00.000Z' },
+    ];
+    const dupStats = computeDietWeekStats([], dupWater, 12000, '2026-05-10');
+    expect(dupStats.days.find((d) => d.date === '2026-05-09')?.water).toBe(1800);
   });
 });
 

@@ -16,6 +16,7 @@ describe('T03-05: snapshot invalidation before writes, 26-key normalization, and
   beforeEach(() => {
     resetRawDbSnapshotForTests();
     delete window.__lmRawDbSnapshotPromise;
+    delete (window as Window & { __lmRawDbSnapshotError?: unknown }).__lmRawDbSnapshotError;
     (window as unknown as { electronAPI?: unknown }).electronAPI = undefined;
   });
 
@@ -23,6 +24,7 @@ describe('T03-05: snapshot invalidation before writes, 26-key normalization, and
     vi.restoreAllMocks();
     resetRawDbSnapshotForTests();
     delete window.__lmRawDbSnapshotPromise;
+    delete (window as Window & { __lmRawDbSnapshotError?: unknown }).__lmRawDbSnapshotError;
     delete (window as any).electronAPI;
   });
 
@@ -245,5 +247,30 @@ describe('T03-05: snapshot invalidation before writes, 26-key normalization, and
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('Gate2-R2: getDB throws instead of falling back to mock data when Electron dbRead fails or returns invalid snapshot, and recovers on retry', async () => {
+    const win = window as Window & { __lmRawDbSnapshotError?: unknown };
+    const bootError = new Error('boot dbRead failed');
+    win.__lmRawDbSnapshotError = bootError;
+    window.__lmRawDbSnapshotPromise = Promise.resolve(undefined) as unknown as Promise<import('../types').DBData>;
+
+    const dbRead = vi.fn()
+      .mockResolvedValueOnce(undefined)
+      .mockResolvedValueOnce({ tasks: [{ id: 'real-task' }], settings: DEFAULT_SETTINGS });
+    const dbUpdate = vi.fn();
+    (window as any).electronAPI = { dbRead, dbUpdate };
+
+    await expect(getDB()).rejects.toThrow('boot dbRead failed');
+    expect(dbUpdate).not.toHaveBeenCalled();
+
+    // Non-object / empty snapshot when electronAPI.dbRead exists must also reject instead of mock fallback
+    await expect(getDB()).rejects.toThrow('Failed to load data');
+    expect(dbUpdate).not.toHaveBeenCalled();
+
+    // Subsequent retry succeeds once dbRead returns valid data
+    resetRawDbSnapshotForTests();
+    const recovered = await getDB();
+    expect(recovered.tasks).toEqual([{ id: 'real-task' }]);
   });
 });

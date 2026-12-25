@@ -5,6 +5,10 @@ type DbSubscribeUpdatedFn = NonNullable<
   NonNullable<typeof window.electronAPI>['dbSubscribeUpdated']
 >;
 
+type BootSnapshotWindow = Window & {
+  __lmRawDbSnapshotError?: unknown;
+};
+
 let inflightRawDbSnapshotPromise: Promise<Partial<DBData> | undefined> | null = null;
 let snapshotInvalidationEpoch = 0;
 let subscribedDbUpdatedFn: DbSubscribeUpdatedFn | null = null;
@@ -13,6 +17,29 @@ let unsubscribeDbUpdated: (() => void) | null = null;
 const readInlineRawDbSnapshotPromise = (): Promise<Partial<DBData> | undefined> | null => {
   if (typeof window === 'undefined') return null;
   return window.__lmRawDbSnapshotPromise ?? null;
+};
+
+const readInlineRawDbSnapshotError = (): unknown => {
+  if (typeof window === 'undefined') return undefined;
+  return (window as BootSnapshotWindow).__lmRawDbSnapshotError;
+};
+
+const clearInlineRawDbSnapshotError = (...expectedArgs: [unknown?]): void => {
+  if (typeof window === 'undefined') return;
+  const win = window as BootSnapshotWindow;
+  if (expectedArgs.length > 0 && win.__lmRawDbSnapshotError !== expectedArgs[0]) {
+    return;
+  }
+  try {
+    win.__lmRawDbSnapshotError = undefined;
+  } catch {
+    // Ignore non-writable window property in constrained test setups.
+  }
+  try {
+    delete win.__lmRawDbSnapshotError;
+  } catch {
+    // The inline boot error may already be non-configurable in some test setups.
+  }
 };
 
 const clearInlineRawDbSnapshotPromise = (
@@ -75,12 +102,38 @@ export const readRawDbSnapshot = async (): Promise<Partial<DBData> | undefined> 
 
   const readEpoch = snapshotInvalidationEpoch;
   const inlinePromise = readInlineRawDbSnapshotPromise();
+  const initialInlineError = readInlineRawDbSnapshotError();
+
+  if (initialInlineError !== undefined) {
+    if (inlinePromise) {
+      clearInlineRawDbSnapshotPromise(inlinePromise);
+    }
+    clearInlineRawDbSnapshotError(initialInlineError);
+    throw initialInlineError;
+  }
+
   const snapshotPromise = Promise.resolve(
     inlinePromise ?? window.electronAPI.dbRead(),
   );
 
   const trackedPromise = snapshotPromise
     .then((snapshot) => {
+      const inlineError = inlinePromise ? readInlineRawDbSnapshotError() : undefined;
+      if (inlineError !== undefined) {
+        if (inlinePromise) {
+          clearInlineRawDbSnapshotPromise(inlinePromise);
+        }
+        clearInlineRawDbSnapshotError(inlineError);
+        if (inflightRawDbSnapshotPromise === trackedPromise) {
+          inflightRawDbSnapshotPromise = null;
+        }
+        throw inlineError;
+      }
+
+      if (inlinePromise && snapshotInvalidationEpoch === readEpoch) {
+        clearInlineRawDbSnapshotPromise(inlinePromise);
+        clearInlineRawDbSnapshotError();
+      }
       if (snapshotInvalidationEpoch !== readEpoch && inflightRawDbSnapshotPromise === trackedPromise) {
         inflightRawDbSnapshotPromise = null;
       }
@@ -89,6 +142,9 @@ export const readRawDbSnapshot = async (): Promise<Partial<DBData> | undefined> 
     .catch((error) => {
       if (inlinePromise) {
         clearInlineRawDbSnapshotPromise(inlinePromise);
+        if (snapshotInvalidationEpoch === readEpoch) {
+          clearInlineRawDbSnapshotError();
+        }
       }
       if (inflightRawDbSnapshotPromise === trackedPromise) {
         inflightRawDbSnapshotPromise = null;
@@ -109,6 +165,7 @@ export const invalidateRawDbSnapshot = (): void => {
   snapshotInvalidationEpoch += 1;
   inflightRawDbSnapshotPromise = null;
   clearInlineRawDbSnapshotPromise();
+  clearInlineRawDbSnapshotError();
 };
 
 export const resetRawDbSnapshotForTests = (): void => {

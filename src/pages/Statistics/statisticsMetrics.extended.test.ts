@@ -1285,6 +1285,43 @@ describe('buildStatisticsViewModel（独立核对修复的集成口径）', () =
     expect(model.sleepAvgDurationMinutes).toBe(480);
     expect(model.sleepMetrics.find((m) => m.id === 'sleep-records')?.value).toBe('1');
     expect(model.sleepMetrics.find((m) => m.id === 'sleep-duration')?.value).toBe('8h');
+
+    // T11-07: settings.diet.dailyWaterGoal clamped to 500..5000 in Statistics view model
+    const highGoalModel = buildStatisticsViewModel({
+      data: baseDb({
+        settings: {
+          general: {},
+          schedule: { startOfWeek: 1 },
+          focus: {},
+          notifications: {},
+          interface: {},
+          diet: { dailyWaterGoal: 12000 },
+        } as unknown as DBData['settings'],
+      }),
+      dateRange: [dayjs('2026-06-15'), dayjs('2026-06-21')],
+      rangeLabel: '2026.06.15 - 06.21',
+      rangeType: 'week',
+      today: dayjs('2026-06-21'),
+    });
+    expect(highGoalModel.waterGoal).toBe(5000);
+
+    const lowGoalModel = buildStatisticsViewModel({
+      data: baseDb({
+        settings: {
+          general: {},
+          schedule: { startOfWeek: 1 },
+          focus: {},
+          notifications: {},
+          interface: {},
+          diet: { dailyWaterGoal: 100 },
+        } as unknown as DBData['settings'],
+      }),
+      dateRange: [dayjs('2026-06-15'), dayjs('2026-06-21')],
+      rangeLabel: '2026.06.15 - 06.21',
+      rangeType: 'week',
+      today: dayjs('2026-06-21'),
+    });
+    expect(lowGoalModel.waterGoal).toBe(500);
   });
 
   it('T12-12: normalizes swapped task startDate/endDate before overdue evaluation and tracks not_due vs missed in 7-day habitMatrix', () => {

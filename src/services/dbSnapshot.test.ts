@@ -12,12 +12,14 @@ describe('dbSnapshot single-flight', () => {
   beforeEach(() => {
     resetRawDbSnapshotForTests();
     delete window.__lmRawDbSnapshotPromise;
+    delete (window as Window & { __lmRawDbSnapshotError?: unknown }).__lmRawDbSnapshotError;
     (window as unknown as { electronAPI?: unknown }).electronAPI = undefined;
   });
 
   afterEach(() => {
     vi.clearAllMocks();
     delete window.__lmRawDbSnapshotPromise;
+    delete (window as Window & { __lmRawDbSnapshotError?: unknown }).__lmRawDbSnapshotError;
     (window as unknown as { electronAPI?: unknown }).electronAPI = undefined;
   });
 
@@ -146,15 +148,68 @@ describe('dbSnapshot single-flight', () => {
     const staleCall = readRawDbSnapshot();
     resetRawDbSnapshotForTests();
 
-    const newerInline = Promise.resolve({ settings: { recovered: true } }) as unknown as Promise<import('../types').DBData>;
+    let resolveNewerInline!: (value: Record<string, unknown>) => void;
+    const newerInline = new Promise<Record<string, unknown>>((resolve) => {
+      resolveNewerInline = resolve;
+    }) as unknown as Promise<import('../types').DBData>;
     window.__lmRawDbSnapshotPromise = newerInline;
     const freshCall = readRawDbSnapshot();
 
     rejectOldInline(new Error('old boot failed'));
     await expect(staleCall).rejects.toThrow('old boot failed');
-    await expect(freshCall).resolves.toEqual({ settings: { recovered: true } });
     expect(window.__lmRawDbSnapshotPromise).toBe(newerInline);
+
+    resolveNewerInline({ settings: { recovered: true } });
+    await expect(freshCall).resolves.toEqual({ settings: { recovered: true } });
+    expect(window.__lmRawDbSnapshotPromise).toBeUndefined();
     expect(dbRead).not.toHaveBeenCalled();
+  });
+
+  it('Gate2-R2: throws __lmRawDbSnapshotError (both pre-settled and in-flight) when index.html boot dbRead catches and resolves undefined, and recovers on retry', async () => {
+    const bootError = new Error('sqlite open failed on boot');
+    const win = window as Window & { __lmRawDbSnapshotError?: unknown };
+
+    // Case A: boot promise already rejected & resolved to undefined before readRawDbSnapshot() runs
+    win.__lmRawDbSnapshotError = bootError;
+    window.__lmRawDbSnapshotPromise = Promise.resolve(undefined) as unknown as Promise<import('../types').DBData>;
+    const dbRead = vi.fn<() => Promise<Record<string, unknown>>>()
+      .mockResolvedValueOnce({ tasks: [{ id: 'retried-1' }] });
+    (window as unknown as { electronAPI?: unknown }).electronAPI = { dbRead };
+
+    await expect(readRawDbSnapshot()).rejects.toThrow('sqlite open failed on boot');
+    expect(window.__lmRawDbSnapshotPromise).toBeUndefined();
+    expect(win.__lmRawDbSnapshotError).toBeUndefined();
+
+    await expect(readRawDbSnapshot()).resolves.toEqual({ tasks: [{ id: 'retried-1' }] });
+    expect(dbRead).toHaveBeenCalledTimes(1);
+
+    // Case B: boot promise settles asynchronously (index.html catch pattern) while readRawDbSnapshot() is awaiting
+    resetRawDbSnapshotForTests();
+    let rejectPendingBoot!: (err: Error) => void;
+    const rawBootPromise = new Promise<Record<string, unknown>>((_, reject) => {
+      rejectPendingBoot = reject;
+    });
+    win.__lmRawDbSnapshotError = undefined;
+    window.__lmRawDbSnapshotPromise = rawBootPromise.catch((err) => {
+      win.__lmRawDbSnapshotError = err;
+      return undefined;
+    }) as unknown as Promise<import('../types').DBData>;
+
+    const dbReadRetry = vi.fn<() => Promise<Record<string, unknown>>>()
+      .mockResolvedValueOnce({ tasks: [{ id: 'retried-2' }] });
+    (window as unknown as { electronAPI?: unknown }).electronAPI = { dbRead: dbReadRetry };
+
+    const firstInflight = readRawDbSnapshot();
+    const secondInflight = readRawDbSnapshot();
+    rejectPendingBoot(new Error('async boot dbRead error'));
+
+    await expect(firstInflight).rejects.toThrow('async boot dbRead error');
+    await expect(secondInflight).rejects.toThrow('async boot dbRead error');
+    expect(window.__lmRawDbSnapshotPromise).toBeUndefined();
+    expect(win.__lmRawDbSnapshotError).toBeUndefined();
+
+    await expect(readRawDbSnapshot()).resolves.toEqual({ tasks: [{ id: 'retried-2' }] });
+    expect(dbReadRetry).toHaveBeenCalledTimes(1);
   });
 
   it('CORE-6: subscribes to window.electronAPI.dbSubscribeUpdated at module load (real preload order) and invalidates cached snapshot on IPC updates', async () => {

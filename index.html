@@ -298,7 +298,7 @@
             const strictMeta = document.createElement('meta');
             strictMeta.setAttribute('data-lm-export-csp', 'true');
             strictMeta.httpEquiv = 'Content-Security-Policy';
-            strictMeta.content = "default-src 'self'; script-src 'self'; object-src 'none'; frame-src 'none'; base-uri 'self'; form-action 'none';";
+            strictMeta.content = "default-src 'self'; script-src 'self'; object-src 'none'; frame-src 'none'; base-uri 'self'; form-action 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: file: lifemanager-file:; font-src 'self' data:;";
             document.head.appendChild(strictMeta);
           };
 
@@ -454,7 +454,9 @@
         if (!isStandaloneRendererEntry && typeof window.electronAPI?.dbRead === 'function') {
           window.__lmRawDbSnapshotError = undefined;
           window.__lmRawDbSnapshotPromise = window.electronAPI.dbRead().catch((err) => {
-            window.__lmRawDbSnapshotError = err;
+            window.__lmRawDbSnapshotError = err !== undefined
+              ? err
+              : new Error('Failed to read database snapshot during boot');
             return undefined;
           });
         }
