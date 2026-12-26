@@ -5,27 +5,6 @@ import { describe, expect, it, vi } from 'vitest';
 import DailySummaryExport from './DailySummaryExport';
 import type { Task } from '../types';
 
-const captured = {
-  lineProps: [] as Array<Record<string, unknown>>,
-};
-
-vi.mock('recharts', () => ({
-  ResponsiveContainer: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
-  PieChart: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
-  Pie: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
-  Cell: () => <div />,
-  Tooltip: () => <div />,
-  LineChart: ({ data, children }: { data?: unknown[]; children?: React.ReactNode }) => {
-    captured.lineProps.push({ data });
-    return <div>{children}</div>;
-  },
-  Line: () => <div />,
-  XAxis: () => <div />,
-  YAxis: () => <div />,
-  CartesianGrid: () => <div />,
-  ReferenceLine: () => <div />,
-}));
-
 vi.mock('../hooks/useAphorism', () => ({
   useDailyQuote: () => '保持专注与热爱',
 }));
@@ -47,7 +26,7 @@ const baseProps = {
 };
 
 describe('DailySummaryExport', () => {
-  it('formats Chinese weekday standalone via zh-cn locale and uses mL unit', () => {
+  it('formats Chinese weekday standalone via zh-cn locale and renders 10-cup water progress in ml', () => {
     render(
       <DailySummaryExport
         {...baseProps}
@@ -64,12 +43,15 @@ describe('DailySummaryExport', () => {
       />,
     );
 
-    expect(screen.getByText('星期三')).toBeInTheDocument();
-    expect(screen.getByText('1200/2000 mL')).toBeInTheDocument();
+    expect(screen.getAllByText('星期三').length).toBeGreaterThanOrEqual(1);
+    const dietSection = document.querySelector('[data-section-id="diet"]') as HTMLElement;
+    expect(dietSection.textContent).toContain('1,200');
+    expect(dietSection.textContent).toContain('2,000 ml');
+    expect(dietSection.textContent).toContain('60%');
+    expect(dietSection.querySelectorAll('.lm-export-water-cups img')).toHaveLength(10);
   });
 
-  it('clamps hourly focus buckets to 60 and handles post-midnight focus logs defensively', () => {
-    captured.lineProps = [];
+  it('renders focus ribbon and donut charts for valid focus logs including cross-midnight and defensive times', () => {
     render(
       <DailySummaryExport
         {...baseProps}
@@ -83,16 +65,6 @@ describe('DailySummaryExport', () => {
             tag: '学习',
             createdAt: '2026-03-18T09:00:00.000Z',
             updatedAt: '2026-03-18T10:00:00.000Z',
-          },
-          {
-            id: 'f-overlap-2',
-            date: '2026-03-18',
-            startTime: '09:15',
-            endTime: '09:45',
-            duration: 30,
-            tag: '学习',
-            createdAt: '2026-03-18T09:15:00.000Z',
-            updatedAt: '2026-03-18T09:45:00.000Z',
           },
           {
             id: 'f-midnight',
@@ -118,11 +90,10 @@ describe('DailySummaryExport', () => {
       />,
     );
 
-    const chartData = captured.lineProps.at(-1)?.data as Array<{ hour: number; value: number }>;
-    expect(chartData).toHaveLength(24);
-    expect(chartData[9].value).toBe(60);
-    expect(chartData[23].value).toBe(30);
-    expect(chartData[0].value).toBe(30);
+    expect(screen.getByTestId('daily-summary-export-focus-ribbon')).toBeInTheDocument();
+    const legend = screen.getByTestId('daily-summary-export-focus-legend');
+    expect(legend.textContent).toContain('学习');
+    expect(legend.textContent).toContain('夜读');
   });
 
   it('guards whitespace journal and empty images, and renders h4/blockquote/code/italic/strike/safe links', () => {
@@ -149,12 +120,12 @@ describe('DailySummaryExport', () => {
     expect(screen.getByRole('heading', { level: 4, name: '四级标题' })).toBeInTheDocument();
     expect(document.querySelector('blockquote')).toHaveTextContent('引用内容');
     expect(document.querySelector('code')).toHaveTextContent('inlineCode');
-    expect(document.querySelector('.daily-summary-export-markdown em')).toHaveTextContent('斜体');
+    expect(document.querySelector('.lm-export-md em')).toHaveTextContent('斜体');
     expect(document.querySelector('del')).toHaveTextContent('删除线');
     const safeLink = screen.getByRole('link', { name: '安全链接' });
     expect(safeLink).toHaveAttribute('href', 'https://example.com');
     expect(screen.queryByRole('link', { name: '危险' })).not.toBeInTheDocument();
-    expect(document.querySelector('.daily-summary-export-markdown__image')).toBeNull();
+    expect(document.querySelector('.lm-export-md__image')).toBeNull();
   });
 
   it('renders empty state when all progress tasks resolve to null metrics and clamps percent to 100%', () => {
@@ -172,6 +143,16 @@ describe('DailySummaryExport', () => {
     const { rerender } = render(
       <DailySummaryExport
         {...baseProps}
+        sectionVisibility={{
+          sleep: false,
+          focus: false,
+          diet: false,
+          journal: false,
+          tasks: false,
+          projectProgress: true,
+          habits: false,
+          tomorrowTasks: false,
+        }}
         tasks={[invalidProjectTask]}
       />,
     );
@@ -199,38 +180,48 @@ describe('DailySummaryExport', () => {
     rerender(
       <DailySummaryExport
         {...baseProps}
+        sectionVisibility={{
+          sleep: false,
+          focus: false,
+          diet: false,
+          journal: false,
+          tasks: false,
+          projectProgress: true,
+          habits: false,
+          tomorrowTasks: false,
+        }}
         tasks={[over100Project]}
       />,
     );
-    const bar = document.querySelector('.daily-summary-export-progress i') as HTMLElement;
+    const bar = document.querySelector('.lm-export-progress-fill') as HTMLElement;
     expect(bar.style.width).toBe('100%');
   });
 
-  it('STAT-04 & STAT-07: scales unsplit paused spans to duration, keeps shards on their own hour, and honors dayStartHour for custom habits', () => {
-    captured.lineProps = [];
+  it('honors dayStartHour for custom habits and late-night created project tasks', () => {
+    const lateNightCreatedAt = new Date(2026, 3, 11, 1, 30, 0).toISOString();
     render(
       <DailySummaryExport
         {...baseProps}
         date="2026-04-10"
         dayStartHour={4}
+        sectionVisibility={{
+          sleep: true,
+          focus: true,
+          diet: true,
+          journal: true,
+          tasks: true,
+          projectProgress: true,
+          habits: true,
+          tomorrowTasks: true,
+        }}
         focusLogs={[
           {
-            id: 'shard-day1',
+            id: 'same-minute-log',
             date: '2026-04-10',
-            startTime: '23:30',
-            endTime: '00:00',
-            duration: 30,
-            tag: '跨夜分片',
-            createdAt: '',
-            updatedAt: '',
-          },
-          {
-            id: 'paused-cross',
-            date: '2026-04-10',
-            startTime: '09:00',
-            endTime: '11:00',
-            duration: 60,
-            tag: '暂停缩放',
+            startTime: '09:05',
+            endTime: '09:05',
+            duration: 20,
+            tag: '速记专注',
             createdAt: '',
             updatedAt: '',
           },
@@ -247,18 +238,28 @@ describe('DailySummaryExport', () => {
             createdAt: new Date(2026, 3, 11, 2, 0, 0).toISOString(),
           },
         ]}
+        tasks={[
+          {
+            id: 'proj-late-night',
+            title: '深夜新建项目',
+            status: 'todo',
+            isDailyPlan: false,
+            dateMode: 'progress',
+            progressConfig: { type: 'count', total: 10, currentCount: 3, unit: '章' },
+            projectMeta: { kind: 'continuous', status: 'in_progress' },
+            timeSpent: 0,
+            createdAt: lateNightCreatedAt,
+            updatedAt: lateNightCreatedAt,
+          },
+        ]}
       />,
     );
 
-    const chartData = captured.lineProps.at(-1)?.data as Array<{ hour: number; value: number }>;
-    expect(chartData[23].value).toBe(30);
-    expect(chartData[0].value).toBe(0);
-    expect(chartData[9].value).toBe(30);
-    expect(chartData[10].value).toBe(30);
     expect(screen.getByText('凌晨隔日习惯')).toBeInTheDocument();
+    expect(screen.getByText('深夜新建项目')).toBeInTheDocument();
   });
 
-  it('HLT-3 & HLT-7: renders net sleep duration (minus latency) for night sleep and nap summary for normalized nap-only sleep', () => {
+  it('HLT-3 & HLT-7: renders net sleep duration (minus latency), hides empty yesterday diff, and handles nap-only sleep', () => {
     const { rerender } = render(
       <DailySummaryExport
         {...baseProps}
@@ -278,9 +279,39 @@ describe('DailySummaryExport', () => {
     );
 
     const sleepSection = document.querySelector('[data-section-id="sleep"]') as HTMLElement;
-    expect(sleepSection.textContent).toContain('7h 30min');
-    expect(sleepSection.textContent).not.toContain('8h');
-    expect(sleepSection.textContent).toContain('23:00-07:00');
+    expect(sleepSection.textContent).toContain('7h30min');
+    expect(sleepSection.textContent).toContain('23:00 — 07:00');
+    expect(sleepSection.textContent).not.toContain('较昨日');
+
+    rerender(
+      <DailySummaryExport
+        {...baseProps}
+        sleep={{
+          id: 'sleep-net',
+          date: '2026-03-18',
+          bedTime: '23:00',
+          wakeTime: '07:00',
+          duration: 480,
+          sleepLatencyMinutes: 30,
+          quality: 4,
+          tags: [],
+          createdAt: '',
+          updatedAt: '',
+        }}
+        previousSleep={{
+          id: 'sleep-prev',
+          date: '2026-03-17',
+          bedTime: '23:30',
+          wakeTime: '07:00',
+          duration: 420,
+          quality: 3,
+          tags: [],
+          createdAt: '',
+          updatedAt: '',
+        }}
+      />,
+    );
+    expect(document.querySelector('[data-section-id="sleep"]')?.textContent).toContain('较昨日 +30min');
 
     rerender(
       <DailySummaryExport
@@ -306,50 +337,7 @@ describe('DailySummaryExport', () => {
     expect(napSection.textContent).toContain('35min');
     expect(napSection.textContent).toContain('午睡 1 次');
     expect(napSection.textContent).toContain('13:10-13:45');
-    expect(napSection.textContent).not.toContain('00:00-00:00');
-    expect(napSection.textContent).not.toContain('0min');
-  });
-
-  it('HLT-12: forwards dayStartHour to getDailyProjectCollections and keeps same-minute startTime===endTime focus logs in timeline', () => {
-    captured.lineProps = [];
-    const lateNightCreatedAt = new Date(2026, 3, 11, 1, 30, 0).toISOString();
-    render(
-      <DailySummaryExport
-        {...baseProps}
-        date="2026-04-10"
-        dayStartHour={4}
-        focusLogs={[
-          {
-            id: 'same-minute-log',
-            date: '2026-04-10',
-            startTime: '09:05',
-            endTime: '09:05',
-            duration: 20,
-            tag: '速记专注',
-            createdAt: '',
-            updatedAt: '',
-          },
-        ]}
-        tasks={[
-          {
-            id: 'proj-late-night',
-            title: '深夜新建项目',
-            status: 'todo',
-            isDailyPlan: false,
-            dateMode: 'progress',
-            progressConfig: { type: 'count', total: 10, currentCount: 3, unit: '章' },
-            projectMeta: { kind: 'continuous', status: 'in_progress' },
-            timeSpent: 0,
-            createdAt: lateNightCreatedAt,
-            updatedAt: lateNightCreatedAt,
-          },
-        ]}
-      />,
-    );
-
-    const chartData = captured.lineProps.at(-1)?.data as Array<{ hour: number; value: number }>;
-    expect(chartData[9].value).toBe(20);
-    expect(screen.getByText('深夜新建项目')).toBeInTheDocument();
+    expect(napSection.textContent).not.toContain('00:00 — 00:00');
   });
 
   it('T04-08: renders markdown images with angle-bracketed spaces and quoted titles', () => {
@@ -363,7 +351,7 @@ describe('DailySummaryExport', () => {
       />,
     );
 
-    const imgs = Array.from(document.querySelectorAll('.daily-summary-export-markdown__image img')) as HTMLImageElement[];
+    const imgs = Array.from(document.querySelectorAll('.lm-export-md__image img')) as HTMLImageElement[];
     expect(imgs).toHaveLength(2);
     expect(imgs[0].getAttribute('src')).toBe('https://example.com/my pic.png');
     expect(imgs[0].getAttribute('alt')).toBe('太空图');

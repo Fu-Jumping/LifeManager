@@ -1,0 +1,1596 @@
+/*
+ * 四类总结导出长图统一样式表（1:1 对齐 docs/design/2026-12-01-summary-export-prototype.html）
+ * - 固定 1080px 宽，高度随内容自然拉伸，零固定高度裁切
+ * - 全部颜色消费由 exportThemeTokens.ts 预计算注入的 --lm-export-* 纯 hex/rgba 变量
+ * - 严禁使用 CSS Color 4 混合函数、图层混合模式、滤镜反白或毛玻璃模糊，保证 html2canvas 离线导出稳定
+ */
+
+@font-face {
+  font-family: 'ChillJinshuSong Compact';
+  src: url('../../assets/home-v1/fonts/ChillJinshuSong_CompactRegular.otf') format('opentype');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+.lm-export-poster {
+  --lm-export-ui-font: 'OPPO Sans 4.0', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', system-ui, sans-serif;
+  --lm-export-title-font: 'ChillJinshuSong Compact', 'Songti SC', 'Noto Serif SC', serif;
+  --lm-export-bg: #FBF9F6;
+  --lm-export-surface: #FFFFFF;
+  --lm-export-surface-subtle: #F4F1EC;
+  --lm-export-surface-elevated: #FFFFFF;
+  --lm-export-fill: rgba(27, 28, 26, 0.06);
+  --lm-export-text: #1B1C1A;
+  --lm-export-text-secondary: rgba(27, 28, 26, 0.68);
+  --lm-export-text-tertiary: rgba(27, 28, 26, 0.44);
+  --lm-export-line: rgba(27, 28, 26, 0.09);
+  --lm-export-line-strong: rgba(27, 28, 26, 0.16);
+  --lm-export-accent: #2A8851;
+  --lm-export-accent-strong: #1E6B3F;
+  --lm-export-accent-soft: #EAF6EE;
+  --lm-export-accent-line: #9FDAB3;
+  --lm-export-on-accent: #FFFFFF;
+  --lm-export-hero-glow-start: rgba(42, 136, 81, 0.09);
+  --lm-export-hero-glow-mid: rgba(42, 136, 81, 0.028);
+  --lm-export-hero-date-color: #2A8851;
+  --lm-export-sleep-duration-color: #2A8851;
+  --lm-export-sleep-unit-color: #3A7E56;
+  --lm-export-heat-out-bg: rgba(27, 28, 26, 0.025);
+  --lm-export-danger: #C64538;
+  --lm-export-danger-soft: #FDF0EE;
+  --lm-export-danger-line: rgba(198, 69, 56, 0.28);
+  --lm-export-palm-opacity: 0.16;
+
+  position: relative;
+  width: 1080px;
+  height: auto;
+  box-sizing: border-box;
+  padding: 56px 64px 52px;
+  isolation: isolate;
+  overflow: hidden;
+  background-color: var(--lm-export-bg);
+  color: var(--lm-export-text);
+  font-family: var(--lm-export-ui-font);
+  font-size: 14px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+.lm-export-poster,
+.lm-export-poster *,
+.lm-export-poster *::before,
+.lm-export-poster *::after {
+  box-sizing: border-box;
+}
+
+.lm-export-poster h1,
+.lm-export-poster h2,
+.lm-export-poster h3,
+.lm-export-poster h4,
+.lm-export-poster p,
+.lm-export-poster ul,
+.lm-export-poster ol,
+.lm-export-poster figure {
+  margin: 0;
+}
+
+.lm-export-poster__glow {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 760px;
+  height: 320px;
+  pointer-events: none;
+  z-index: 0;
+  background: radial-gradient(
+    ellipse 80% 74% at 86% 6%,
+    var(--lm-export-hero-glow-start) 0%,
+    var(--lm-export-hero-glow-mid) 50%,
+    rgba(0, 0, 0, 0) 78%
+  );
+}
+
+.lm-export-poster__palm-shadow {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 680px;
+  height: auto;
+  transform: scaleX(-1);
+  opacity: var(--lm-export-palm-opacity);
+  pointer-events: none;
+  user-select: none;
+  z-index: 0;
+}
+
+.lm-export-content {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+}
+
+/* ---------------- 刊头区 ---------------- */
+.lm-export-hero {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 32px;
+  padding-bottom: 22px;
+  border-bottom: 1px solid var(--lm-export-line);
+}
+
+.lm-export-hero__left {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.lm-export-issue-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.lm-export-issue-badge {
+  color: var(--lm-export-accent-strong);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  line-height: 1.3;
+}
+
+.lm-export-issue-sep {
+  color: var(--lm-export-text-tertiary);
+  font-size: 13px;
+  line-height: 1;
+}
+
+.lm-export-issue-meta {
+  font-size: 13.5px;
+  color: var(--lm-export-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.lm-export-title {
+  font-family: var(--lm-export-title-font);
+  font-size: 40px;
+  line-height: 1.16;
+  font-weight: 400;
+  color: var(--lm-export-text);
+  letter-spacing: 0.01em;
+}
+
+.lm-export-quote {
+  font-size: 14.5px;
+  line-height: 1.55;
+  color: var(--lm-export-text-secondary);
+  max-width: 620px;
+  overflow-wrap: anywhere;
+}
+
+.lm-export-hero__date {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  flex: 0 0 auto;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.lm-export-hero__date-sub {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--lm-export-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.lm-export-hero__date-day {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  color: var(--lm-export-hero-date-color);
+  font-family: var(--lm-export-title-font);
+  font-size: 54px;
+  line-height: 0.96;
+  font-variant-numeric: tabular-nums;
+}
+
+.lm-export-hero__date-day span {
+  font-family: var(--lm-export-ui-font);
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--lm-export-text);
+}
+
+.lm-export-hero__range-big {
+  font-family: var(--lm-export-title-font);
+  font-size: 30px;
+  line-height: 1.15;
+  color: var(--lm-export-hero-date-color);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------------- 顶部 4 格扁平指标带 ---------------- */
+.lm-export-kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  border-top: 1px solid var(--lm-export-line);
+  border-bottom: 1px solid var(--lm-export-line);
+}
+
+.lm-export-kpi-cell {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 18px;
+  border-right: 1px solid var(--lm-export-line);
+  min-width: 0;
+}
+
+.lm-export-kpi-cell:first-child {
+  padding-left: 2px;
+}
+
+.lm-export-kpi-cell:last-child {
+  border-right: 0;
+  padding-right: 2px;
+}
+
+.lm-export-kpi-cell__icon {
+  width: 34px;
+  height: 34px;
+  object-fit: contain;
+  flex: 0 0 34px;
+}
+
+.lm-export-kpi-cell__copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.lm-export-kpi-cell__label {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--lm-export-text-secondary);
+  line-height: 1.2;
+}
+
+.lm-export-kpi-cell__value {
+  font-family: var(--lm-export-title-font);
+  font-size: 27px;
+  line-height: 1.1;
+  color: var(--lm-export-text);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.lm-export-unit {
+  font-family: var(--lm-export-ui-font);
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--lm-export-text-secondary);
+  margin: 0 2px;
+}
+
+.lm-export-kpi-cell__sub {
+  font-size: 12px;
+  color: var(--lm-export-text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------------- 通用章节抬头与无框统计块 ---------------- */
+.lm-export-section {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.lm-export-section--ruled {
+  padding-top: 22px;
+  border-top: 1px solid var(--lm-export-line);
+}
+
+.lm-export-sec-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 26px;
+}
+
+.lm-export-sec-head__left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.lm-export-sec-head__img {
+  width: 22px;
+  height: 22px;
+  object-fit: contain;
+  flex: 0 0 22px;
+}
+
+.lm-export-sec-head__svg {
+  width: 17px;
+  height: 17px;
+  flex: 0 0 17px;
+}
+
+.lm-export-sec-head__title {
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--lm-export-text);
+  letter-spacing: -0.01em;
+}
+
+.lm-export-sec-head__meta {
+  font-size: 13px;
+  color: var(--lm-export-text-tertiary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.lm-export-tint-block {
+  background: var(--lm-export-surface-subtle);
+  border: 0;
+  border-radius: 8px;
+  padding: 20px 22px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.lm-export-tint-block__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.lm-export-tint-block__title {
+  font-size: 15.5px;
+  font-weight: 650;
+  color: var(--lm-export-text);
+}
+
+.lm-export-tint-block__meta {
+  font-size: 12.5px;
+  color: var(--lm-export-text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.lm-export-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 76px;
+  color: var(--lm-export-text-tertiary);
+  font-size: 13.5px;
+}
+
+/* ---------------- 每日健康横带（睡眠 / 饮食） ---------------- */
+.lm-export-health-bands {
+  display: flex;
+  flex-direction: column;
+}
+
+.lm-export-sleep-band {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px 24px;
+  flex-wrap: wrap;
+  padding: 4px 0 18px;
+  border-bottom: 1px solid var(--lm-export-line);
+}
+
+.lm-export-sleep-band__left {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.lm-export-sleep-band__duration {
+  font-family: var(--lm-export-title-font);
+  font-size: 27px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--lm-export-sleep-duration-color);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.lm-export-sleep-band__duration .lm-export-unit {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--lm-export-sleep-unit-color);
+}
+
+.lm-export-sleep-band__facts {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 13.5px;
+  color: var(--lm-export-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.lm-export-sleep-band__right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.lm-export-sleep-quality {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  background: var(--lm-export-surface-subtle);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--lm-export-text);
+}
+
+.lm-export-sleep-quality img {
+  width: 20px;
+  height: 20px;
+  object-fit: contain;
+}
+
+.lm-export-sq-tag {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 2px 8px;
+  border-radius: 5px;
+  background: var(--lm-export-surface-subtle);
+  border: 1px solid var(--lm-export-line);
+  color: var(--lm-export-text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.lm-export-sq-tag--accent {
+  background: var(--lm-export-accent-soft);
+  border-color: var(--lm-export-accent-line);
+  color: var(--lm-export-accent-strong);
+}
+
+.lm-export-sq-tag--warn {
+  background: var(--lm-export-danger-soft);
+  border-color: var(--lm-export-danger-line);
+  color: var(--lm-export-danger);
+}
+
+.lm-export-diet-band {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px 0 22px;
+  border-bottom: 1px solid var(--lm-export-line);
+}
+
+.lm-export-diet-band__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.lm-export-water-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13.5px;
+  color: var(--lm-export-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.lm-export-water-inline strong {
+  font-weight: 650;
+  color: var(--lm-export-accent-strong);
+}
+
+.lm-export-water-cups {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.lm-export-water-cups img {
+  width: 17px;
+  height: 17px;
+  object-fit: contain;
+  display: block;
+}
+
+.lm-export-water-cups img.is-empty {
+  opacity: 0.22;
+}
+
+.lm-export-meals-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.lm-export-meals-grid.is-two-col {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.lm-export-meal-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 14px;
+  border-radius: 7px;
+  background: var(--lm-export-surface-subtle);
+  min-width: 0;
+}
+
+.lm-export-meal-card__main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.lm-export-meal-card__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.lm-export-meal-card__top-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.lm-export-meal-card__period {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--lm-export-accent-strong);
+  font-size: 12.5px;
+  font-weight: 650;
+  line-height: 1.2;
+}
+
+.lm-export-meal-card__time {
+  font-size: 12.5px;
+  color: var(--lm-export-text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.lm-export-meal-card__meta {
+  font-size: 12px;
+  color: var(--lm-export-text-tertiary);
+  white-space: nowrap;
+}
+
+.lm-export-meal-card__name {
+  font-size: 14px;
+  font-weight: 550;
+  color: var(--lm-export-text);
+  line-height: 1.42;
+  overflow-wrap: anywhere;
+}
+
+.lm-export-meal-card__thumb {
+  width: 46px;
+  height: 46px;
+  border-radius: 6px;
+  overflow: hidden;
+  border: 1px solid var(--lm-export-line);
+  flex: 0 0 46px;
+  background: var(--lm-export-surface);
+}
+
+.lm-export-meal-card__thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* ---------------- 双栏图表区与环形图 ---------------- */
+.lm-export-charts-two-col {
+  display: grid;
+  grid-template-columns: minmax(0, 1.46fr) minmax(0, 1fr);
+  gap: 18px;
+  align-items: stretch;
+}
+
+.lm-export-donut-layout {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex: 1 1 auto;
+}
+
+.lm-export-donut-wrap {
+  position: relative;
+  width: 132px;
+  height: 132px;
+  flex: 0 0 132px;
+}
+
+.lm-export-donut-center {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  pointer-events: none;
+}
+
+.lm-export-donut-center strong {
+  font-family: var(--lm-export-title-font);
+  font-size: 20px;
+  line-height: 1.1;
+  color: var(--lm-export-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.lm-export-donut-center span {
+  font-size: 11px;
+  color: var(--lm-export-text-tertiary);
+  margin-top: 2px;
+}
+
+.lm-export-donut-legend {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.lm-export-donut-legend__row {
+  display: grid;
+  grid-template-columns: 9px minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+}
+
+.lm-export-donut-legend__swatch {
+  display: block;
+  width: 9px;
+  height: 9px;
+  border-radius: 3px;
+}
+
+.lm-export-donut-legend__name {
+  color: var(--lm-export-text);
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.lm-export-donut-legend__pct {
+  color: var(--lm-export-text-secondary);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.lm-export-donut-legend__dur {
+  color: var(--lm-export-text-tertiary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.lm-export-period-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--lm-export-line);
+}
+
+.lm-export-period-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.lm-export-period-cell__label {
+  font-size: 11.5px;
+  color: var(--lm-export-text-tertiary);
+}
+
+.lm-export-period-cell__val {
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--lm-export-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.lm-export-period-cell__val small {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--lm-export-text-tertiary);
+  margin-left: 4px;
+}
+
+/* ---------------- 每日总结主区（三档自适应） ---------------- */
+.lm-export-daily-lower {
+  display: flex;
+  flex-direction: column;
+  gap: 26px;
+  min-width: 0;
+}
+
+.lm-export-daily-spread {
+  display: grid;
+  grid-template-columns: minmax(0, 0.94fr) minmax(0, 1.06fr);
+  gap: 36px;
+  align-items: start;
+  padding-top: 24px;
+  border-top: 1px solid var(--lm-export-line);
+}
+
+.lm-export-daily-spread.is-single {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.lm-export-daily-meta-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+  gap: 36px;
+  align-items: start;
+  padding-top: 24px;
+  border-top: 1px solid var(--lm-export-line);
+}
+
+.lm-export-daily-meta-row.is-single {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.lm-export-daily-col {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  min-width: 0;
+}
+
+.lm-export-task-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.lm-export-task-list--two-col,
+.lm-export-habit-list--two-col {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 32px;
+}
+
+.lm-export-task-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 2px;
+  border-bottom: 1px solid var(--lm-export-line);
+  font-size: 14.5px;
+  line-height: 1.48;
+}
+
+.lm-export-task-row:last-child {
+  border-bottom: 0;
+}
+
+.lm-export-task-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 17px;
+  height: 17px;
+  margin-top: 2px;
+  border-radius: 4px;
+  border: 1.5px solid var(--lm-export-line-strong);
+  background: var(--lm-export-surface);
+  flex: 0 0 17px;
+}
+
+.lm-export-task-check.is-done {
+  border-color: var(--lm-export-accent);
+  background: var(--lm-export-accent);
+}
+
+.lm-export-task-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 2px;
+  margin-top: 8px;
+  flex: 0 0 6px;
+}
+
+.lm-export-task-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--lm-export-text);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.lm-export-task-row.is-done .lm-export-task-title {
+  color: var(--lm-export-text-secondary);
+}
+
+.lm-export-task-date {
+  font-size: 12px;
+  color: var(--lm-export-text-tertiary);
+  white-space: nowrap;
+  margin-top: 2px;
+}
+
+.lm-export-habit-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 2px;
+  border-bottom: 1px solid var(--lm-export-line);
+}
+
+.lm-export-habit-row:last-child {
+  border-bottom: 0;
+}
+
+.lm-export-habit-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.lm-export-habit-title {
+  font-size: 14.5px;
+  font-weight: 550;
+  color: var(--lm-export-text);
+  overflow-wrap: anywhere;
+}
+
+.lm-export-habit-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--lm-export-text-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.lm-export-habit-streak {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 12px;
+  color: var(--lm-export-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.lm-export-habit-streak img {
+  width: 13px;
+  height: 13px;
+}
+
+/* ---------------- 今日记录白底/暖炭底唯一信纸面 ---------------- */
+.lm-export-journal-sheet {
+  background: var(--lm-export-surface);
+  border: 1px solid var(--lm-export-line);
+  border-radius: 10px;
+  padding: 24px 28px 26px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.lm-export-journal-sheet--wide {
+  padding: 26px 32px 28px;
+}
+
+.lm-export-journal-sheet--wide .lm-export-md__image {
+  max-width: 640px;
+}
+
+.lm-export-journal-sheet--compact {
+  padding: 20px 26px 22px;
+}
+
+/* 静态 Markdown 排版 */
+.lm-export-md {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  font-size: 15.5px;
+  line-height: 1.78;
+  color: var(--lm-export-text);
+}
+
+.lm-export-md h1 {
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.35;
+  color: var(--lm-export-text);
+  margin-top: 6px;
+}
+
+.lm-export-md h2 {
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.38;
+  color: var(--lm-export-text);
+  margin-top: 6px;
+}
+
+.lm-export-md h3 {
+  font-size: 16.5px;
+  font-weight: 680;
+  line-height: 1.4;
+  color: var(--lm-export-text);
+  margin-top: 6px;
+}
+
+.lm-export-md h4 {
+  font-size: 15.5px;
+  font-weight: 650;
+  line-height: 1.42;
+  color: var(--lm-export-text);
+  margin-top: 4px;
+}
+
+.lm-export-md h1:first-child,
+.lm-export-md h2:first-child,
+.lm-export-md h3:first-child,
+.lm-export-md h4:first-child {
+  margin-top: 0;
+}
+
+.lm-export-md p,
+.lm-export-md li {
+  overflow-wrap: anywhere;
+}
+
+.lm-export-md strong {
+  font-weight: 700;
+  color: var(--lm-export-text);
+}
+
+.lm-export-md code {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--lm-export-fill);
+  font-family: 'Cascadia Mono', 'Consolas', monospace;
+  font-size: 0.9em;
+}
+
+.lm-export-md a {
+  color: var(--lm-export-accent-strong);
+  text-decoration: underline;
+  word-break: break-all;
+}
+
+.lm-export-md del {
+  color: var(--lm-export-text-tertiary);
+  text-decoration: line-through;
+}
+
+.lm-export-md__list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-left: 20px;
+}
+
+ul.lm-export-md__list {
+  list-style: disc;
+}
+
+ol.lm-export-md__list {
+  list-style: decimal;
+}
+
+.lm-export-md__task {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 7px 10px;
+  border-radius: 6px;
+  background: var(--lm-export-surface-subtle);
+  font-size: 14.5px;
+  line-height: 1.55;
+}
+
+.lm-export-md__task.is-done p {
+  color: var(--lm-export-text-secondary);
+}
+
+.lm-export-md__task p {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.lm-export-md blockquote {
+  padding: 12px 16px;
+  border-radius: 8px;
+  background: var(--lm-export-surface-subtle);
+  border: 1px solid var(--lm-export-line);
+  color: var(--lm-export-text-secondary);
+  font-size: 14.5px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+.lm-export-md__image {
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid var(--lm-export-line);
+  background: var(--lm-export-surface-subtle);
+}
+
+.lm-export-md__image img {
+  display: block;
+  width: 100%;
+  max-height: 520px;
+  object-fit: cover;
+}
+
+.lm-export-md__image figcaption {
+  padding: 8px 12px;
+  font-size: 12.5px;
+  color: var(--lm-export-text-tertiary);
+}
+
+.lm-export-md__spacer {
+  min-height: 6px;
+}
+
+/* ---------------- 明日计划 ---------------- */
+.lm-export-tomorrow-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px 20px;
+}
+
+.lm-export-tomorrow-grid.is-two-col {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.lm-export-tomorrow-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.lm-export-tomorrow-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 7px;
+  background: var(--lm-export-surface-subtle);
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--lm-export-text);
+  overflow-wrap: anywhere;
+}
+
+.lm-export-tomorrow-item__num {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--lm-export-accent-strong);
+  font-variant-numeric: tabular-nums;
+  margin-top: 1px;
+  flex: 0 0 auto;
+}
+
+/* ---------------- 周总结 & 区间总结：习惯打卡矩阵 ---------------- */
+.lm-export-habit-matrix {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+
+.lm-export-habit-matrix th {
+  padding: 0 6px 10px;
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--lm-export-text-tertiary);
+  text-align: center;
+  border-bottom: 1px solid var(--lm-export-line);
+}
+
+.lm-export-habit-matrix th:first-child {
+  text-align: left;
+  padding-left: 2px;
+}
+
+.lm-export-habit-matrix th:last-child {
+  text-align: right;
+  padding-right: 2px;
+}
+
+.lm-export-habit-matrix td {
+  padding: 10px 6px;
+  border-bottom: 1px solid var(--lm-export-line);
+  text-align: center;
+  vertical-align: middle;
+}
+
+.lm-export-habit-matrix tr:last-child td {
+  border-bottom: 0;
+}
+
+.lm-export-habit-matrix td:first-child {
+  text-align: left;
+  padding-left: 2px;
+  font-weight: 560;
+  color: var(--lm-export-text);
+}
+
+.lm-export-habit-matrix td:last-child {
+  text-align: right;
+  padding-right: 2px;
+  font-weight: 650;
+  color: var(--lm-export-accent-strong);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.lm-export-habit-matrix__sub {
+  display: block;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--lm-export-text-tertiary);
+  margin-top: 1px;
+}
+
+.lm-export-matrix-cell {
+  position: relative;
+  display: inline-block;
+  box-sizing: border-box;
+  width: 24px;
+  height: 24px;
+  vertical-align: middle;
+  border-radius: 5px;
+  border: 1px solid var(--lm-export-line-strong);
+  background: var(--lm-export-surface);
+  font-size: 0;
+  line-height: 0;
+}
+
+.lm-export-matrix-cell img,
+.lm-export-matrix-cell svg {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  width: 14px;
+  height: 14px;
+  display: block;
+}
+
+.lm-export-matrix-cell.is-done {
+  border-color: var(--lm-export-accent);
+  background: var(--lm-export-accent);
+}
+
+/* ---------------- 项目推进双列网格（无左彩条） ---------------- */
+.lm-export-projects-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.lm-export-projects-grid.is-single {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.lm-export-project-card {
+  background: var(--lm-export-surface-subtle);
+  border-radius: 8px;
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.lm-export-project-card__top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.lm-export-project-card__title {
+  font-size: 15px;
+  font-weight: 650;
+  color: var(--lm-export-text);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.lm-export-project-card__title.is-done {
+  color: var(--lm-export-text-secondary);
+}
+
+.lm-export-project-card__date {
+  font-size: 12px;
+  color: var(--lm-export-text-tertiary);
+  margin-top: 2px;
+}
+
+.lm-export-project-card__pct {
+  font-family: var(--lm-export-title-font);
+  font-size: 20px;
+  line-height: 1;
+  color: var(--lm-export-accent-strong);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.lm-export-progress-track {
+  height: 6px;
+  border-radius: 4px;
+  background: var(--lm-export-line);
+  overflow: hidden;
+}
+
+.lm-export-progress-fill {
+  height: 100%;
+  border-radius: 4px;
+  background: var(--lm-export-accent);
+}
+
+.lm-export-project-card__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12.5px;
+  color: var(--lm-export-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------------- 睡眠关联与饮食 4 格汇总 ---------------- */
+.lm-export-health-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.lm-export-health-summary-grid.is-single {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.lm-export-sleep-factors {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.lm-export-sleep-factor-col h4 {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--lm-export-text-secondary);
+  margin-bottom: 8px;
+}
+
+.lm-export-sleep-factor-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--lm-export-line);
+  font-size: 13.5px;
+}
+
+.lm-export-sleep-factor-row:last-child {
+  border-bottom: 0;
+}
+
+.lm-export-diet-mini {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 18px;
+}
+
+.lm-export-diet-mini__item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--lm-export-line);
+}
+
+.lm-export-diet-mini__item span {
+  font-size: 12px;
+  color: var(--lm-export-text-tertiary);
+}
+
+.lm-export-diet-mini__item strong {
+  font-size: 18px;
+  font-weight: 680;
+  color: var(--lm-export-text);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------------- 周总结复盘与下周计划 ---------------- */
+.lm-export-review-two-col {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 24px;
+}
+
+.lm-export-review-pane {
+  background: var(--lm-export-surface);
+  border: 1px solid var(--lm-export-line);
+  border-radius: 10px;
+  padding: 20px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.lm-export-review-pane__title {
+  font-size: 15.5px;
+  font-weight: 680;
+  color: var(--lm-export-text);
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--lm-export-line);
+}
+
+.lm-export-review-pane .lm-export-md {
+  font-size: 14.5px;
+  line-height: 1.72;
+}
+
+/* ---------------- 可选 AI 周复盘摘要 ---------------- */
+.lm-export-ai-box {
+  background: var(--lm-export-surface-subtle);
+  border: 1px solid var(--lm-export-accent-line);
+  border-radius: 10px;
+  padding: 20px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.lm-export-ai-obs-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.lm-export-ai-obs-item {
+  background: var(--lm-export-surface);
+  border: 1px solid var(--lm-export-line);
+  border-radius: 8px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.lm-export-ai-obs-item__meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.lm-export-ai-obs-item__text {
+  font-size: 14px;
+  line-height: 1.62;
+  color: var(--lm-export-text);
+}
+
+.lm-export-ai-obs-item__ev {
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--lm-export-text-secondary);
+  padding-top: 6px;
+  border-top: 1px dashed var(--lm-export-line);
+}
+
+.lm-export-ai-action-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 12px 16px;
+  background: var(--lm-export-surface);
+  border: 1px solid var(--lm-export-line);
+  border-radius: 8px;
+  font-size: 14px;
+}
+
+/* ---------------- 月总结 & 区间总结：热力图 ---------------- */
+.lm-export-heat-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  color: var(--lm-export-text-tertiary);
+}
+
+.lm-export-heat-legend__box {
+  width: 11px;
+  height: 11px;
+  border-radius: 3px;
+  border: 1px solid var(--lm-export-line);
+}
+
+.lm-export-cal-weekdays {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 6px;
+  text-align: center;
+  font-size: 11.5px;
+  color: var(--lm-export-text-tertiary);
+}
+
+.lm-export-cal-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.lm-export-cal-cell {
+  height: 46px;
+  border-radius: 6px;
+  padding: 5px 7px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  font-variant-numeric: tabular-nums;
+  background: var(--lm-export-surface);
+  border: 1px solid var(--lm-export-line);
+}
+
+.lm-export-cal-cell.is-empty {
+  background: transparent;
+  border-color: transparent;
+}
+
+.lm-export-cal-cell.is-out {
+  border-style: dashed;
+  opacity: 0.55;
+}
+
+.lm-export-month-heat-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.lm-export-month-heat-cell {
+  height: 54px;
+  border-radius: 6px;
+  padding: 7px 10px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  font-variant-numeric: tabular-nums;
+  border: 1px solid var(--lm-export-line);
+}
+
+.lm-export-cal-heat-cell__day {
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1;
+  opacity: 0.85;
+}
+
+.lm-export-cal-heat-cell__val {
+  font-size: 11px;
+  font-weight: 650;
+  line-height: 1;
+  align-self: flex-end;
+}
+
+/* ---------------- 月度习惯坚持度双列 ---------------- */
+.lm-export-monthly-habits-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px 28px;
+}
+
+.lm-export-monthly-habit-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--lm-export-line);
+}
+
+.lm-export-monthly-habit-item__top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 14.5px;
+}
+
+.lm-export-monthly-habit-item__top strong {
+  font-weight: 600;
+  color: var(--lm-export-text);
+  overflow-wrap: anywhere;
+}
+
+.lm-export-monthly-habit-item__top span {
+  font-size: 13px;
+  color: var(--lm-export-accent-strong);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* ---------------- 统一页脚 ---------------- */
+.lm-export-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: 12px;
+  padding-top: 22px;
+  border-top: 1px solid var(--lm-export-line);
+}
+
+.lm-export-footer__brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 14.5px;
+  font-weight: 680;
+  color: var(--lm-export-text);
+  letter-spacing: 0.02em;
+}
+
+.lm-export-footer__brand img {
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+  display: block;
+}
+
+.lm-export-footer__time {
+  font-size: 13.5px;
+  color: var(--lm-export-text-tertiary);
+  font-variant-numeric: tabular-nums;
+}

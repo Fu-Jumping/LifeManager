@@ -1,0 +1,919 @@
+import React from 'react';
+import dayjs from 'dayjs';
+import type { FocusLog } from '../../types';
+import type { ExportPalette } from './exportThemeTokens';
+import {
+  computeInclusiveDayCount,
+  formatExportClockHHMM,
+  formatExportDurationPlain,
+  formatShortDayTick,
+} from './exportFormatters';
+import {
+  buildNormalizedFocusSegments,
+  computeCroppedFocusAxis,
+  computeDayPeriodTotals,
+} from './exportFocusMath';
+
+export type ExportSectionIconKind =
+  | 'chart'
+  | 'habit'
+  | 'project'
+  | 'health'
+  | 'review'
+  | 'spark'
+  | 'cal'
+  | 'clock';
+
+export type MealIconKind = 'breakfast' | 'lunch' | 'dinner' | 'snack';
+
+export const ExportCheckmarkSvg: React.FC<{
+  color: string;
+  size?: number;
+  strokeWidth?: number;
+  className?: string;
+  style?: React.CSSProperties;
+}> = ({
+  color,
+  size = 11,
+  strokeWidth = 3,
+  className,
+  style,
+}) => {
+  const svgMarkup = `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="${strokeWidth}" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5L20 7"/></svg>`;
+  const src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgMarkup)}`;
+  return (
+    <img
+      src={src}
+      width={size}
+      height={size}
+      alt=""
+      aria-hidden="true"
+      className={className}
+      style={{ display: 'block', flexShrink: 0, width: size, height: size, ...style }}
+    />
+  );
+};
+
+export const ExportSectionIcon: React.FC<{ kind: ExportSectionIconKind; color: string; size?: number }> = ({
+  kind,
+  color,
+  size = 17,
+}) => {
+  const common = {
+    className: 'lm-export-sec-head__svg',
+    width: size,
+    height: size,
+    viewBox: '0 0 24 24',
+    fill: 'none',
+    stroke: color,
+    strokeWidth: 2,
+    strokeLinecap: 'round' as const,
+    strokeLinejoin: 'round' as const,
+    'aria-hidden': true as const,
+  };
+
+  switch (kind) {
+    case 'habit':
+      return (
+        <svg {...common}>
+          <rect x="3" y="4" width="18" height="17" rx="3" />
+          <path d="M8 2v4M16 2v4M3 10h18M9 15l2 2 4-4" />
+        </svg>
+      );
+    case 'project':
+      return (
+        <svg {...common}>
+          <path d="M4 17l5-5 4 4 7-7" />
+          <path d="M15 9h5v5" />
+        </svg>
+      );
+    case 'health':
+      return (
+        <svg {...common}>
+          <path d="M12 20s-7-4.5-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.5-7 10-7 10z" />
+        </svg>
+      );
+    case 'review':
+      return (
+        <svg {...common}>
+          <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
+          <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
+        </svg>
+      );
+    case 'spark':
+      return (
+        <svg {...common}>
+          <path d="M12 3l2.1 5.9L20 11l-5.9 2.1L12 19l-2.1-5.9L4 11l5.9-2.1z" />
+        </svg>
+      );
+    case 'cal':
+      return (
+        <svg {...common}>
+          <rect x="3" y="5" width="18" height="16" rx="3" />
+          <path d="M3 10h18M8 3v4M16 3v4" />
+        </svg>
+      );
+    case 'clock':
+      return (
+        <svg {...common}>
+          <circle cx="12" cy="12" r="9" />
+          <path d="M12 7v5l3 2" />
+        </svg>
+      );
+    case 'chart':
+    default:
+      return (
+        <svg {...common}>
+          <path d="M4 19h16" />
+          <path d="M7 15v-5" />
+          <path d="M12 15V7" />
+          <path d="M17 15v-8" />
+        </svg>
+      );
+  }
+};
+
+export const MealPeriodIcon: React.FC<{ kind: MealIconKind; color: string }> = ({ kind, color }) => {
+  const common = {
+    width: 14,
+    height: 14,
+    viewBox: '0 0 24 24',
+    fill: 'none',
+    stroke: color,
+    strokeWidth: 2,
+    strokeLinecap: 'round' as const,
+    strokeLinejoin: 'round' as const,
+    'aria-hidden': true as const,
+  };
+  if (kind === 'breakfast') {
+    return (
+      <svg {...common}>
+        <path d="M12 3v3M5.6 6.6l2.1 2.1M18.4 6.6l-2.1 2.1M3 15h18M7 15a5 5 0 0 1 10 0" />
+      </svg>
+    );
+  }
+  if (kind === 'lunch') {
+    return (
+      <svg {...common}>
+        <circle cx="12" cy="12" r="4" />
+        <path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" />
+      </svg>
+    );
+  }
+  if (kind === 'dinner') {
+    return (
+      <svg {...common}>
+        <path d="M20 14.5A8 8 0 0 1 9.5 4a7 7 0 1 0 10.5 10.5z" />
+      </svg>
+    );
+  }
+  return (
+    <svg {...common}>
+      <path d="M12 4l1.8 5.2L19 11l-5.2 1.8L12 18l-1.8-5.2L5 11l5.2-1.8z" />
+    </svg>
+  );
+};
+
+export const FocusRibbonChart: React.FC<{
+  logs: FocusLog[];
+  palette: ExportPalette;
+}> = ({ logs, palette }) => {
+  const { segments } = buildNormalizedFocusSegments(logs);
+  const axis = computeCroppedFocusAxis(segments);
+  const periods = computeDayPeriodTotals(segments);
+  const spanLabel = `${formatExportClockHHMM(axis.axisStart)} — ${formatExportClockHHMM(axis.axisEnd)}`;
+
+  const W = 520;
+  const H = 104;
+  const padL = 26;
+  const padR = 26;
+  const plotW = W - padL - padR;
+  const trackY = 30;
+  const trackH = 34;
+  const span = Math.max(60, axis.axisEnd - axis.axisStart);
+  const xAt = (mins: number) =>
+    padL + ((Math.min(axis.axisEnd, Math.max(axis.axisStart, mins)) - axis.axisStart) / span) * plotW;
+
+  const periodRanges = [
+    { label: '上午', start: 0, end: 720 },
+    { label: '下午', start: 720, end: 1080 },
+    { label: '晚间', start: 1080, end: 1440 },
+  ];
+
+  const startHr = Math.round(axis.axisStart / 60);
+  const endHr = Math.round(axis.axisEnd / 60);
+  const spanHrs = endHr - startHr;
+  const stepHr = spanHrs <= 6 ? 1 : spanHrs <= 12 ? 2 : spanHrs <= 18 ? 3 : 4;
+  const tickHrs: number[] = [];
+  for (let hr = startHr; hr <= endHr; hr += stepHr) {
+    tickHrs.push(hr);
+  }
+  if (tickHrs[tickHrs.length - 1] !== endHr) {
+    if (tickHrs.length > 1 && endHr - tickHrs[tickHrs.length - 1] < Math.ceil(stepHr * 0.6)) {
+      tickHrs.pop();
+    }
+    tickHrs.push(endHr);
+  }
+
+  return (
+    <div className="lm-export-tint-block" data-testid="daily-summary-export-focus-ribbon">
+      <div className="lm-export-tint-block__head">
+        <span className="lm-export-tint-block__title">专注时间轴</span>
+        <span className="lm-export-tint-block__meta">{spanLabel}</span>
+      </div>
+      <svg viewBox={`0 0 ${W} ${H}`} width="100%" height={H} aria-label="专注时间轴" role="img">
+        <defs>
+          <clipPath id="lm-export-ribbon-clip">
+            <rect x={padL} y={trackY} width={plotW} height={trackH} rx="6" />
+          </clipPath>
+        </defs>
+        {periodRanges.map((pr) => {
+          const s = Math.max(axis.axisStart, pr.start);
+          const e = Math.min(axis.axisEnd, pr.end);
+          if (e <= s) return null;
+          const pxW = ((e - s) / span) * plotW;
+          if (pxW < 52) return null;
+          const cx = (xAt(s) + xAt(e)) / 2;
+          return (
+            <text
+              key={pr.label}
+              x={cx.toFixed(1)}
+              y="18"
+              textAnchor="middle"
+              fontSize="11"
+              fill={palette.textTertiary}
+            >
+              {pr.label}
+            </text>
+          );
+        })}
+        {[720, 1080]
+          .filter((m) => m > axis.axisStart && m < axis.axisEnd)
+          .map((m) => {
+            const x = xAt(m);
+            return (
+              <line
+                key={m}
+                x1={x.toFixed(1)}
+                y1="24"
+                x2={x.toFixed(1)}
+                y2={trackY + trackH + 4}
+                stroke={palette.line}
+                strokeDasharray="3 3"
+              />
+            );
+          })}
+        <rect x={padL} y={trackY} width={plotW} height={trackH} rx="6" fill={palette.fill} />
+        <g clipPath="url(#lm-export-ribbon-clip)">
+          {segments.map((seg, idx) => {
+            const sx = xAt(seg.start);
+            const ex = xAt(Math.min(axis.axisEnd, Math.max(seg.start, seg.end)));
+            const w = Math.max(3, ex - sx);
+            const fill = palette.chartColors[seg.colorIdx % palette.chartColors.length];
+            return (
+              <rect
+                key={`${seg.tag}-${seg.start}-${idx}`}
+                x={sx.toFixed(1)}
+                y={trackY}
+                width={w.toFixed(1)}
+                height={trackH}
+                rx="2.5"
+                fill={fill}
+              />
+            );
+          })}
+        </g>
+        {tickHrs.map((hr) => {
+          const tx = xAt(hr * 60);
+          return (
+            <g key={hr}>
+              <line
+                x1={tx.toFixed(1)}
+                y1={trackY + trackH}
+                x2={tx.toFixed(1)}
+                y2={trackY + trackH + 5}
+                stroke={palette.lineStrong}
+              />
+              <text
+                x={tx.toFixed(1)}
+                y={H - 6}
+                textAnchor="middle"
+                fontSize="11"
+                fill={palette.textTertiary}
+              >
+                {hr}:00
+              </text>
+            </g>
+          );
+        })}
+      </svg>
+      <div className="lm-export-period-strip">
+        <div className="lm-export-period-cell">
+          <span className="lm-export-period-cell__label">上午 00–12</span>
+          <span className="lm-export-period-cell__val">
+            {periods.morning.mins > 0 ? (
+              <>
+                {formatExportDurationPlain(periods.morning.mins)}
+                <small>{periods.morning.count}段</small>
+              </>
+            ) : '—'}
+          </span>
+        </div>
+        <div className="lm-export-period-cell">
+          <span className="lm-export-period-cell__label">下午 12–18</span>
+          <span className="lm-export-period-cell__val">
+            {periods.afternoon.mins > 0 ? (
+              <>
+                {formatExportDurationPlain(periods.afternoon.mins)}
+                <small>{periods.afternoon.count}段</small>
+              </>
+            ) : '—'}
+          </span>
+        </div>
+        <div className="lm-export-period-cell">
+          <span className="lm-export-period-cell__label">晚间 18–24</span>
+          <span className="lm-export-period-cell__val">
+            {periods.evening.mins > 0 ? (
+              <>
+                {formatExportDurationPlain(periods.evening.mins)}
+                <small>{periods.evening.count}段</small>
+              </>
+            ) : '—'}
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export interface DonutChartItem {
+  name: string;
+  value: number;
+}
+
+export const FocusDonutChart: React.FC<{
+  items: DonutChartItem[];
+  totalMinutes: number;
+  palette: ExportPalette;
+  legendTestId?: string;
+}> = ({ items, totalMinutes, palette, legendTestId }) => {
+  const safeItems = items
+    .filter((item) => Number.isFinite(item.value) && item.value > 0)
+    .slice()
+    .sort((a, b) => b.value - a.value);
+  const resolvedTotal = totalMinutes > 0
+    ? totalMinutes
+    : safeItems.reduce((sum, item) => sum + item.value, 0);
+
+  if (!safeItems.length || resolvedTotal <= 0) {
+    return <div className="lm-export-empty">暂无数据</div>;
+  }
+
+  const r = 52;
+  const cx = 74;
+  const cy = 74;
+  const circumference = 2 * Math.PI * r;
+  const slices = safeItems.reduce<Array<{ item: DonutChartItem; color: string; dash: number; offset: number }>>(
+    (acc, item, idx) => {
+      const prev = acc[acc.length - 1];
+      const nextOffset = prev ? prev.offset + ((prev.item.value / resolvedTotal) * circumference) : 0;
+      const ratio = item.value / resolvedTotal;
+      const dash = Math.max(0, ratio * circumference - (safeItems.length > 1 ? 2.5 : 0));
+      acc.push({
+        item,
+        color: palette.chartColors[idx % palette.chartColors.length],
+        dash,
+        offset: nextOffset,
+      });
+      return acc;
+    },
+    [],
+  );
+
+  return (
+    <div className="lm-export-donut-layout">
+      <div className="lm-export-donut-wrap">
+        <svg viewBox="0 0 148 148" width="132" height="132" role="img" aria-label="专注分布环形图">
+          <circle
+            cx={cx}
+            cy={cy}
+            r={r}
+            fill="none"
+            stroke={palette.fill}
+            strokeWidth="18"
+          />
+          {slices.map(({ item, color, dash, offset }, idx) => (
+            <circle
+              key={`${item.name}-${idx}`}
+              cx={cx}
+              cy={cy}
+              r={r}
+              fill="none"
+              stroke={color}
+              strokeWidth="18"
+              strokeDasharray={`${dash.toFixed(2)} ${circumference.toFixed(2)}`}
+              strokeDashoffset={(-offset).toFixed(2)}
+              transform={`rotate(-90 ${cx} ${cy})`}
+              data-chart-fill={color}
+            />
+          ))}
+        </svg>
+        <div className="lm-export-donut-center">
+          <strong>{formatExportDurationPlain(resolvedTotal)}</strong>
+          <span>总专注</span>
+        </div>
+      </div>
+      <div className="lm-export-donut-legend" data-testid={legendTestId}>
+        {safeItems.slice(0, 6).map((item, idx) => {
+          const color = palette.chartColors[idx % palette.chartColors.length];
+          const pct = Math.max(0, Math.min(100, Math.round((item.value / resolvedTotal) * 100)));
+          return (
+            <div className="lm-export-donut-legend__row" key={`${item.name}-${idx}`}>
+              <i className="lm-export-donut-legend__swatch" style={{ background: color }} />
+              <span className="lm-export-donut-legend__name">{item.name}</span>
+              <span className="lm-export-donut-legend__pct">{pct}%</span>
+              <span className="lm-export-donut-legend__dur">{formatExportDurationPlain(item.value)}</span>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+};
+
+export interface TrendDayPoint {
+  date: string;
+  value: number;
+  label: string;
+}
+
+export const DailyBarTrendChart: React.FC<{
+  days: TrendDayPoint[];
+  avgMinutes: number;
+  palette: ExportPalette;
+}> = ({ days, avgMinutes, palette }) => {
+  const hasPositive = days.some((day) => Number.isFinite(day.value) && day.value > 0);
+  if (!days.length || !hasPositive) {
+    return <div className="lm-export-empty">暂无趋势数据</div>;
+  }
+
+  const W = 510;
+  const H = 196;
+  const padL = 38;
+  const padR = 12;
+  const padT = 26;
+  const padB = 28;
+  const plotW = W - padL - padR;
+  const plotH = H - padT - padB;
+  const rawMax = Math.max(60, ...days.map((d) => Math.max(0, Number(d.value) || 0)));
+  const maxVal = Math.ceil(rawMax / 60) * 60;
+  const step = plotW / days.length;
+  const barW = Math.min(34, Math.max(12, step * 0.54));
+  const avgY = padT + plotH - (Math.min(Math.max(0, avgMinutes), maxVal) / maxVal) * plotH;
+  const showValueOnAll = days.length <= 10;
+
+  return (
+    <svg viewBox={`0 0 ${W} ${H}`} width="100%" height={H} role="img" aria-label="专注柱状节奏图">
+      {[0, maxVal / 2, maxVal].map((v) => {
+        const y = padT + plotH - (v / maxVal) * plotH;
+        const lbl = v >= 60 ? `${(v / 60).toFixed(v % 60 === 0 ? 0 : 1)}h` : `${Math.round(v)}m`;
+        return (
+          <g key={v}>
+            <line
+              x1={padL}
+              y1={y}
+              x2={W - padR}
+              y2={y}
+              stroke={palette.line}
+              strokeDasharray={v > 0 ? '4 4' : undefined}
+            />
+            <text x={padL - 8} y={y + 4} textAnchor="end" fontSize="11" fill={palette.textTertiary}>
+              {lbl}
+            </text>
+          </g>
+        );
+      })}
+      <line
+        x1={padL}
+        y1={avgY.toFixed(1)}
+        x2={W - padR}
+        y2={avgY.toFixed(1)}
+        stroke={palette.accent}
+        strokeWidth="1.3"
+        strokeDasharray="5 4"
+        opacity={palette.avgLineOpacity}
+      />
+      {days.map((d, i) => {
+        const val = Math.max(0, Number(d.value) || 0);
+        const h = val > 0 ? Math.max(4, (val / maxVal) * plotH) : 0;
+        const x = padL + i * step + (step - barW) / 2;
+        const y = padT + plotH - h;
+        const isHigh = val >= avgMinutes && val > 0;
+        const fill = isHigh ? palette.accent : palette.barLowFill;
+        const valText = val >= 60 ? `${(val / 60).toFixed(1)}h` : (val > 0 ? `${Math.round(val)}m` : '0');
+        const tickLabel = formatShortDayTick(d.label, d.date);
+        const showLabel = days.length <= 10 || i === 0 || i === days.length - 1 || i % 2 === 0;
+        return (
+          <g key={`${d.date}-${i}`}>
+            <rect
+              x={x.toFixed(1)}
+              y={y.toFixed(1)}
+              width={barW.toFixed(1)}
+              height={h.toFixed(1)}
+              rx="4"
+              fill={fill}
+            />
+            {showValueOnAll ? (
+              <text
+                x={(x + barW / 2).toFixed(1)}
+                y={Math.max(12, y - 6).toFixed(1)}
+                textAnchor="middle"
+                fontSize="11"
+                fontWeight="600"
+                fill={palette.textSecondary}
+                stroke={palette.surfaceSubtle}
+                strokeWidth="4"
+                paintOrder="stroke"
+              >
+                {valText}
+              </text>
+            ) : null}
+            {showLabel ? (
+              <text
+                x={(x + barW / 2).toFixed(1)}
+                y={H - 7}
+                textAnchor="middle"
+                fontSize="11"
+                fill={palette.textSecondary}
+              >
+                {tickLabel}
+              </text>
+            ) : null}
+          </g>
+        );
+      })}
+    </svg>
+  );
+};
+
+export const AreaTrendChart: React.FC<{
+  days: TrendDayPoint[];
+  palette: ExportPalette;
+  gradientId?: string;
+}> = ({ days, palette, gradientId = 'lm-export-area-fill' }) => {
+  const hasPositive = days.some((day) => Number.isFinite(day.value) && day.value > 0);
+  if (!days.length || !hasPositive) {
+    return <div className="lm-export-empty">暂无趋势数据</div>;
+  }
+
+  const W = 908;
+  const H = 176;
+  const padL = 40;
+  const padR = 24;
+  const padT = 22;
+  const padB = 28;
+  const plotW = W - padL - padR;
+  const plotH = H - padT - padB;
+  const safeDays = days.map((d) => ({ ...d, value: Math.max(0, Number(d.value) || 0) }));
+  const rawMax = Math.max(60, ...safeDays.map((d) => d.value));
+  const maxVal = Math.ceil(rawMax / 60) * 60;
+  const avg = safeDays.reduce((s, d) => s + d.value, 0) / Math.max(1, safeDays.length);
+
+  const pts = safeDays.map((d, i) => ({
+    ...d,
+    x: padL + (safeDays.length > 1 ? (i / (safeDays.length - 1)) * plotW : plotW / 2),
+    y: padT + plotH - (d.value / maxVal) * plotH,
+  }));
+
+  const isSinglePoint = pts.length === 1;
+  const linePath = pts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ');
+  const areaPath = isSinglePoint
+    ? ''
+    : `${linePath} L ${pts[pts.length - 1].x.toFixed(1)} ${padT + plotH} L ${pts[0].x.toFixed(1)} ${padT + plotH} Z`;
+
+  let peak = pts[0];
+  pts.forEach((p) => {
+    if (p.value > peak.value) peak = p;
+  });
+
+  const avgY = padT + plotH - (Math.min(avg, maxVal) / maxVal) * plotH;
+  const stepTick = Math.max(1, Math.round((safeDays.length - 1) / 5));
+
+  return (
+    <svg
+      viewBox={`0 0 ${W} ${H}`}
+      width="100%"
+      height={H}
+      role="img"
+      aria-label="专注趋势面积图"
+      data-single-point={isSinglePoint ? 'true' : 'false'}
+    >
+      <defs>
+        <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor={palette.accent} stopOpacity="0.22" />
+          <stop offset="100%" stopColor={palette.accent} stopOpacity="0.01" />
+        </linearGradient>
+      </defs>
+      {[0, maxVal / 2, maxVal].map((v) => {
+        const y = padT + plotH - (v / maxVal) * plotH;
+        const lbl = v >= 60 ? `${(v / 60).toFixed(0)}h` : `${Math.round(v)}m`;
+        return (
+          <g key={v}>
+            <line
+              x1={padL}
+              y1={y}
+              x2={W - padR}
+              y2={y}
+              stroke={palette.line}
+              strokeDasharray={v > 0 ? '4 4' : undefined}
+            />
+            <text x={padL - 8} y={y + 4} textAnchor="end" fontSize="11" fill={palette.textTertiary}>
+              {lbl}
+            </text>
+          </g>
+        );
+      })}
+      <line
+        x1={padL}
+        y1={avgY.toFixed(1)}
+        x2={W - padR}
+        y2={avgY.toFixed(1)}
+        stroke={palette.accent}
+        strokeWidth="1.2"
+        strokeDasharray="5 4"
+        opacity={palette.avgLineOpacity}
+      />
+      {!isSinglePoint ? (
+        <>
+          <path d={areaPath} fill={`url(#${gradientId})`} />
+          <path
+            d={linePath}
+            fill="none"
+            stroke={palette.accent}
+            strokeWidth="2.4"
+            strokeLinejoin="round"
+            strokeLinecap="round"
+          />
+        </>
+      ) : null}
+      {peak.value > 0 ? (
+        <g data-testid="export-area-peak-dot">
+          <circle
+            cx={peak.x.toFixed(1)}
+            cy={peak.y.toFixed(1)}
+            r={isSinglePoint ? '6' : '4.5'}
+            fill={palette.surface}
+            stroke={palette.accent}
+            strokeWidth="2.5"
+          />
+          <text
+            x={Math.min(W - 86, Math.max(padL + 66, peak.x)).toFixed(1)}
+            y={Math.max(14, peak.y - 10).toFixed(1)}
+            textAnchor="middle"
+            fontSize="11.5"
+            fontWeight="650"
+            fill={palette.accentStrong}
+          >
+            峰值 {formatShortDayTick(peak.label, peak.date)} · {formatExportDurationPlain(peak.value)}
+          </text>
+        </g>
+      ) : null}
+      {pts
+        .filter((_, i) => i === 0 || i === pts.length - 1 || (i % stepTick === 0 && pts.length - 1 - i >= Math.ceil(stepTick * 0.65)))
+        .map((p, idx) => (
+          <text
+            key={`${p.date}-${idx}`}
+            x={p.x.toFixed(1)}
+            y={H - 7}
+            textAnchor="middle"
+            fontSize="11"
+            fill={palette.textTertiary}
+          >
+            {formatShortDayTick(p.label, p.date)}
+          </text>
+        ))}
+    </svg>
+  );
+};
+
+export const ProjectSparkline: React.FC<{
+  values?: number[];
+  palette: ExportPalette;
+}> = ({ values, palette }) => {
+  if (!values || !values.length) return null;
+  const W = 92;
+  const H = 24;
+  const max = Math.max(1, ...values.map((v) => Math.max(0, Number(v) || 0)));
+  if (values.length === 1) {
+    const val = Math.max(0, Number(values[0]) || 0);
+    const y = H - 3 - (val / max) * (H - 6);
+    return (
+      <svg viewBox={`0 0 ${W} ${H}`} width={W} height={H} aria-hidden="true">
+        <circle cx={W / 2} cy={y.toFixed(1)} r="3" fill={palette.accent} />
+      </svg>
+    );
+  }
+  const pts = values
+    .map((v, i) => {
+      const safeV = Math.max(0, Number(v) || 0);
+      const x = 3 + (i / (values.length - 1)) * (W - 6);
+      const y = H - 3 - (safeV / max) * (H - 6);
+      return `${x.toFixed(1)},${y.toFixed(1)}`;
+    })
+    .join(' ');
+  return (
+    <svg viewBox={`0 0 ${W} ${H}`} width={W} height={H} aria-hidden="true">
+      <polyline
+        points={pts}
+        fill="none"
+        stroke={palette.accent}
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+};
+
+const getHeatLevel = (value: number, maxPositive: number): 0 | 1 | 2 | 3 | 4 => {
+  if (!Number.isFinite(value) || value <= 0 || maxPositive <= 0) return 0;
+  const ratio = value / maxPositive;
+  if (ratio >= 0.78) return 4;
+  if (ratio >= 0.52) return 3;
+  if (ratio >= 0.28) return 2;
+  return 1;
+};
+
+export const CalendarHeatmap: React.FC<{
+  startDate: string;
+  endDate: string;
+  dailyFocus: TrendDayPoint[];
+  startOfWeek?: 0 | 1;
+  palette: ExportPalette;
+}> = ({ startDate, endDate, dailyFocus, startOfWeek = 1, palette }) => {
+  const dayCount = computeInclusiveDayCount(startDate, endDate);
+  const start = dayjs(startDate).startOf('day');
+  const end = dayjs(endDate).startOf('day');
+  const valueByDate = new Map<string, number>();
+  dailyFocus.forEach((d) => {
+    valueByDate.set(d.date, Math.max(0, Number(d.value) || 0));
+  });
+
+  const legend = (
+    <span className="lm-export-heat-legend">
+      <span>少</span>
+      {([0, 1, 2, 3, 4] as const).map((lvl) => (
+        <span
+          key={lvl}
+          className="lm-export-heat-legend__box"
+          style={{
+            background: palette.heatBg[lvl],
+            borderColor: palette.heatBorder[lvl],
+          }}
+        />
+      ))}
+      <span>多</span>
+    </span>
+  );
+
+  // 超长区间（如全年导出 > 42 天）自动切为 12 格按月聚合热力卡，防止 365 格把长图撑爆
+  if (dayCount > 42) {
+    const monthTotals = new Map<string, { label: string; value: number }>();
+    let cur = start.startOf('month');
+    const lastMonth = end.startOf('month');
+    let guard = 0;
+    while ((cur.isBefore(lastMonth) || cur.isSame(lastMonth, 'month')) && guard < 36) {
+      const key = cur.format('YYYY-MM');
+      monthTotals.set(key, { label: cur.format('M月'), value: 0 });
+      cur = cur.add(1, 'month');
+      guard += 1;
+    }
+    dailyFocus.forEach((d) => {
+      const key = d.date.slice(0, 7);
+      const entry = monthTotals.get(key);
+      if (entry) {
+        entry.value += Math.max(0, Number(d.value) || 0);
+      }
+    });
+    const months = Array.from(monthTotals.entries());
+    const maxMonth = Math.max(0, ...months.map(([, m]) => m.value));
+
+    return (
+      <div className="lm-export-tint-block" data-testid="export-monthly-heatmap">
+        <div className="lm-export-tint-block__head">
+          <span className="lm-export-tint-block__title">月度专注热力图</span>
+          {legend}
+        </div>
+        <div className="lm-export-month-heat-grid">
+          {months.map(([key, m]) => {
+            const lvl = getHeatLevel(m.value, maxMonth);
+            const valStr = m.value > 0 ? formatExportDurationPlain(m.value) : '—';
+            return (
+              <div
+                key={key}
+                className="lm-export-month-heat-cell"
+                data-level={lvl}
+                style={{
+                  background: palette.heatBg[lvl],
+                  borderColor: palette.heatBorder[lvl],
+                  color: palette.heatText[lvl],
+                }}
+              >
+                <span className="lm-export-cal-heat-cell__day">{m.label}</span>
+                <span className="lm-export-cal-heat-cell__val">{valStr}</span>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    );
+  }
+
+  // 月历/区间日历热力图（<= 42 天）
+  const calStart = start.startOf('month');
+  const calEnd = end.endOf('month');
+  const sameMonth = start.isSame(end, 'month');
+  const gridStart = sameMonth ? calStart : start;
+  const gridEnd = sameMonth ? calEnd : end;
+
+  const firstDayOfWeek = gridStart.day(); // 0=Sun..6=Sat
+  const leadingEmpty = startOfWeek === 1 ? (firstDayOfWeek + 6) % 7 : firstDayOfWeek;
+  const weekdays = startOfWeek === 1
+    ? ['一', '二', '三', '四', '五', '六', '日']
+    : ['日', '一', '二', '三', '四', '五', '六'];
+
+  const maxDaily = Math.max(0, ...dailyFocus.map((d) => Math.max(0, Number(d.value) || 0)));
+  const cells: Array<{ key: string; dayLabel?: string; value?: number; kind: 'empty' | 'out' | 'in' }> = [];
+
+  for (let i = 0; i < leadingEmpty; i += 1) {
+    cells.push({ key: `lead-${i}`, kind: 'empty' });
+  }
+
+  let cursor = gridStart.clone();
+  while (cursor.isBefore(gridEnd) || cursor.isSame(gridEnd, 'day')) {
+    const dateKey = cursor.format('YYYY-MM-DD');
+    const inRange = (cursor.isAfter(start, 'day') || cursor.isSame(start, 'day'))
+      && (cursor.isBefore(end, 'day') || cursor.isSame(end, 'day'));
+    if (!inRange) {
+      cells.push({ key: dateKey, dayLabel: String(cursor.date()), kind: 'out' });
+    } else {
+      cells.push({
+        key: dateKey,
+        dayLabel: sameMonth ? String(cursor.date()) : cursor.format('M/D'),
+        value: valueByDate.get(dateKey) || 0,
+        kind: 'in',
+      });
+    }
+    cursor = cursor.add(1, 'day');
+  }
+
+  return (
+    <div className="lm-export-tint-block" data-testid="export-calendar-heatmap">
+      <div className="lm-export-tint-block__head">
+        <span className="lm-export-tint-block__title">专注日历热力图</span>
+        {legend}
+      </div>
+      <div className="lm-export-cal-weekdays">
+        {weekdays.map((w) => (
+          <span key={w}>{w}</span>
+        ))}
+      </div>
+      <div className="lm-export-cal-grid">
+        {cells.map((cell) => {
+          if (cell.kind === 'empty') {
+            return <div key={cell.key} className="lm-export-cal-cell is-empty" />;
+          }
+          if (cell.kind === 'out') {
+            return (
+              <div
+                key={cell.key}
+                className="lm-export-cal-cell is-out"
+                style={{ background: palette.heatOutBg, borderColor: palette.line }}
+              >
+                <span className="lm-export-cal-heat-cell__day">{cell.dayLabel}</span>
+              </div>
+            );
+          }
+          const val = cell.value || 0;
+          const lvl = getHeatLevel(val, maxDaily);
+          const valStr = val > 0 ? (val >= 60 ? `${(val / 60).toFixed(1)}h` : `${Math.round(val)}m`) : '';
+          return (
+            <div
+              key={cell.key}
+              className="lm-export-cal-cell"
+              data-level={lvl}
+              style={{
+                background: palette.heatBg[lvl],
+                borderColor: palette.heatBorder[lvl],
+                color: palette.heatText[lvl],
+              }}
+            >
+              <span className="lm-export-cal-heat-cell__day">{cell.dayLabel}</span>
+              {valStr ? <span className="lm-export-cal-heat-cell__val">{valStr}</span> : null}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+};

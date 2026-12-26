@@ -5,7 +5,8 @@ import { getDailyProjectCollections } from '../services/projectCollections';
 import { isProjectTask } from '../services/projectRules';
 import { resolveTasksForDate } from '../services/recurringTasks';
 import { dedupeSleepRecordsByDate, findWaterRecordForDate } from '../services/wellnessTrends';
-import { isActiveFocusLog, isActiveSyncEntity } from './syncFilters';
+import { isActiveFocusLog, isActiveHabit, isActiveSyncEntity } from './syncFilters';
+import { calculateHabitStreak } from './habitSchedule';
 import { resolveLogicalDate, toLogicalDayMinutes } from './logicalDate';
 import { isRegularTaskVisibleOnDate } from './taskDateVisibility';
 import { formatDuration } from './timeUtils';
@@ -160,6 +161,11 @@ export function buildDailySummaryExportData(
   const dedupedSleepRecords = dedupeSleepRecordsByDate(
     (data.sleepRecords || []).filter(isActiveSyncEntity),
   );
+  const previousDate = dayjs(targetDate).subtract(1, 'day').format('YYYY-MM-DD');
+  const habitStreaks: Record<string, number> = {};
+  (data.habits || []).filter(isActiveHabit).forEach((habit) => {
+    habitStreaks[habit.id] = calculateHabitStreak(habit, data.habitRecords || [], targetDate, resolvedDayStartHour);
+  });
 
   const activeTodayFocusLogs = data.focusLogs.filter((log) => log.date === targetDate && isActiveFocusLog(log));
   const totalFocusTime = activeTodayFocusLogs.reduce((acc, cur) => acc + cur.duration, 0);
@@ -181,10 +187,12 @@ export function buildDailySummaryExportData(
     tasks: displayTasks,
     habits: data.habits,
     habitRecords: data.habitRecords,
+    habitStreaks,
     journal: data.journals[targetDate]?.lifeLog || '',
     tomorrowTasks,
     username: data.settings?.general?.username || '用户',
     sleep: dedupedSleepRecords.find((record) => record.date === targetDate),
+    previousSleep: dedupedSleepRecords.find((record) => record.date === previousDate),
     dietRecords: data.dietRecords || [],
     waterRecord: findWaterRecordForDate(data.waterRecords, targetDate),
     sectionVisibility,

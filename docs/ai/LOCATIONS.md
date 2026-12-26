@@ -224,8 +224,11 @@
 - `src/pages/Statistics/statisticsScrollContracts.ts`
 - `src/pages/Statistics/exportLogic.ts`（today/week/month/year/custom 导出目标）
 - `src/pages/Statistics/components/StatExportModal.tsx`（导出弹窗，仅 PNG 通道）
+- `src/components/summary-export/*`（2026-12-25 v2 导出共享内核：`exportThemeTokens.ts`、`exportFormatters.ts`、`exportFocusMath.ts`、`exportSvgCharts.tsx`、`ExportMarkdownContent.tsx`、`ExportPosterShell.tsx`、`SummaryExport.css`）
+- `src/components/DailySummaryExport.tsx`、`src/components/WeeklySummaryExport.tsx`、`src/components/MonthlySummaryExport.tsx`、`src/components/RangeSummaryExport.tsx`（统一 1080px 双态 6 主题长图；旧 `SummaryExportPrimitives.tsx` 已删除）
+- `src/utils/dailySummaryExport.ts`、`src/utils/exportCapture.ts`、`src/utils/exportRender.ts`（捕获宿主默认宽度已统一为 `1080`）
 - `src/constants/sleepFactors.ts`（睡眠影响因素常量，导出链与派生共用）
-- 视觉 QA：`scripts/visual-qa/statistics-decarding-electron-check.mjs`、`scripts/visual-qa/decarding-batch-c-electron-check.mjs`（温室素材已拆除，不再有 Figma 资产清单）
+- 视觉 QA：`scripts/visual-qa/statistics-decarding-electron-check.mjs`、`scripts/visual-qa/decarding-batch-c-electron-check.mjs`、`scripts/visual-qa/summary-export-v2-check.mjs`（4 套导出长图双态 6 主题实机 `html2canvas` 验收，锚定 `2026-12-25`）（温室素材已拆除，不再有 Figma 资产清单）
 
 搜索：
 

@@ -3,25 +3,6 @@ import { render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-const mockRecharts = () => {
-  vi.doMock('recharts', () => ({
-    ResponsiveContainer: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
-    PieChart: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
-    Pie: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
-    Cell: () => <div />,
-    Tooltip: () => <div />,
-    Legend: () => <div />,
-    LineChart: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
-    Line: () => <div />,
-    XAxis: () => <div />,
-    YAxis: () => <div />,
-    CartesianGrid: () => <div />,
-    BarChart: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
-    Bar: () => <div />,
-    ReferenceLine: () => <div />,
-  }));
-};
-
 describe('summary export lazy local imports', () => {
   afterEach(() => {
     vi.resetModules();
@@ -29,12 +10,7 @@ describe('summary export lazy local imports', () => {
     document.body.innerHTML = '';
   });
 
-  it('renders WeeklySummaryExport standalone without the retired legend chart', async () => {
-    mockRecharts();
-    vi.doMock('./MarkdownEditor', () => ({
-      default: ({ value }: { value?: string }) => <div>{value || ''}</div>,
-    }));
-
+  it('renders WeeklySummaryExport standalone without MarkdownEditor or recharts', async () => {
     const { default: WeeklySummaryExport } = await import('./WeeklySummaryExport');
 
     render(
@@ -53,9 +29,7 @@ describe('summary export lazy local imports', () => {
     expect(screen.getByText('本周总结')).toBeInTheDocument();
   });
 
-  it('renders MonthlySummaryExport standalone without the retired legend chart', async () => {
-    mockRecharts();
-
+  it('renders MonthlySummaryExport standalone without recharts', async () => {
     const { default: MonthlySummaryExport } = await import('./MonthlySummaryExport');
 
     render(

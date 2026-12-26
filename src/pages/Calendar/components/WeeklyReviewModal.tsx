@@ -31,6 +31,7 @@ import { buildExportHtml2CanvasOptions, captureElementToPngDataUrl, ExportTooLar
 import { runExportWithDefaultPath } from '../../../utils/defaultExportPathFlow';
 import { waitForExportContainerReady } from '../../../utils/exportRender';
 import { authorizeLocalMarkdownMedia } from '../../../services/mediaAuthorization';
+import { dedupeSleepRecordsByDate, dedupeWaterRecordsByDate } from '../../../services/wellnessTrends';
 import { isActiveFocusLog, isActiveHabit, isActiveHabitRecord, isActiveSyncEntity } from '../../../utils/syncFilters';
 import { toAppUserFriendlyError } from '../../../shared/userFacingErrors';
 const CALENDAR_PAPER_FLOATING_PANEL_CLASS = 'paper-floating calendar-paper-floating-panel';
@@ -166,7 +167,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
     startOfWeek,
     onOpenAIAssistant,
 }) => {
-    const { currentTheme } = useTheme();
+    const { currentTheme, resolvedColorMode } = useTheme();
     const { message, modal } = App.useApp();
     const [data, setData] = useState<DBData | null>(null);
     const [content, setContent] = useState('');
@@ -451,25 +452,57 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
             : 0;
 
         // Detailed Habit Stats
+        const weekDates = dailyFocus.map((d) => d.date);
         const habits = activeHabits
             .map(h => {
-                const completedDays = data.habitRecords.filter(r => 
-                    r.habitId === h.id && 
-                    r.date >= startStr && 
-                    r.date <= endStr && 
-                    r.completed &&
-                    isActiveHabitRecord(r)
-                ).length;
+                const doneDates = new Set(
+                    data.habitRecords
+                        .filter(r =>
+                            r.habitId === h.id &&
+                            r.date >= startStr &&
+                            r.date <= endStr &&
+                            r.completed &&
+                            isActiveHabitRecord(r)
+                        )
+                        .map(r => r.date),
+                );
+                const completedDays = doneDates.size;
                 return {
                     id: h.id,
                     title: h.title,
                     completedDays,
                     goal: h.goal,
                     unit: h.unit,
-                    color: h.color
+                    color: h.color,
+                    dailyChecks: weekDates.map((d) => doneDates.has(d)),
                 };
             })
             .sort((a, b) => b.completedDays - a.completedDays); // Sort by most active
+
+        // 5. Diet Stats
+        const weekMeals = (data.dietRecords || []).filter(
+            (r) => r.date >= startStr && r.date <= endStr && isActiveSyncEntity(r),
+        );
+        const weekWater = dedupeWaterRecordsByDate(
+            (data.waterRecords || []).filter(
+                (r) => r.date >= startStr && r.date <= endStr && isActiveSyncEntity(r),
+            ),
+        );
+        const totalWater = weekWater.reduce((acc, cur) => acc + (Number.isFinite(cur.amount) ? cur.amount : 0), 0);
+        const totalCost = Math.round(weekMeals.reduce((acc, cur) => acc + (cur.cost || 0), 0) * 100) / 100;
+        const validBaseMeals = weekMeals.filter((r) =>
+            r.tags?.some((tag) => ['canteen', 'takeout', 'homemade', 'restaurant'].includes(tag)),
+        );
+        const takeoutCount = validBaseMeals.filter((r) => r.tags?.includes('takeout')).length;
+        const dietStats = weekMeals.length > 0 || totalWater > 0
+            ? {
+                totalWater,
+                avgWater: Math.round(totalWater / 7),
+                totalMeals: weekMeals.length,
+                takeoutRate: validBaseMeals.length > 0 ? Math.round((takeoutCount / validBaseMeals.length) * 100) : 0,
+                totalCost,
+            }
+            : undefined;
 
         const snapshot = isReadOnly ? currentViewReview?.statsSnapshot : undefined;
         const hasLiveFocus = weekLogs.length > 0;
@@ -495,7 +528,8 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                 avgDuration,
                 avgQuality,
                 totalRecords: totalSleepRecords
-            }
+            },
+            dietStats,
         };
     }, [currentViewReview, currentViewStart, data, endStr, isReadOnly, resolvedStartOfWeek, startStr]);
 
@@ -872,29 +906,68 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
         const completionRate = taskSummary.total > 0 ? Math.round((completedTasks / taskSummary.total) * 100) : 0;
         
         // Habits
+        const lastWeekDates = dailyFocus.map((d) => d.date);
         const habits = data.habits.filter(isActiveHabit).map(h => {
-            const completedDays = data.habitRecords.filter(r => 
-                r.habitId === h.id && 
-                r.date >= lastWeekStartStr && 
-                r.date <= lastWeekEndStr && 
-                r.completed &&
-                isActiveHabitRecord(r)
-            ).length;
+            const doneDates = new Set(
+                data.habitRecords
+                    .filter(r =>
+                        r.habitId === h.id &&
+                        r.date >= lastWeekStartStr &&
+                        r.date <= lastWeekEndStr &&
+                        r.completed &&
+                        isActiveHabitRecord(r)
+                    )
+                    .map(r => r.date),
+            );
+            const completedDays = doneDates.size;
             return {
-                id: h.id, title: h.title, completedDays, goal: h.goal, unit: h.unit, color: h.color
+                id: h.id,
+                title: h.title,
+                completedDays,
+                goal: h.goal,
+                unit: h.unit,
+                color: h.color,
+                dailyChecks: lastWeekDates.map((d) => doneDates.has(d)),
             };
         }).sort((a, b) => b.completedDays - a.completedDays);
-        
-        // Sleep
-        const sleepRecords = data.sleepRecords?.filter(
-            (r) => r.date >= lastWeekStartStr && r.date <= lastWeekEndStr && isActiveSyncEntity(r),
-        ) || [];
+
+        // Sleep (deduped by date)
+        const sleepRecords = dedupeSleepRecordsByDate(
+            (data.sleepRecords || []).filter(
+                (r) => r.date >= lastWeekStartStr && r.date <= lastWeekEndStr && isActiveSyncEntity(r),
+            ),
+        );
         const avgSleepDuration = sleepRecords.length > 0 
             ? Math.round(sleepRecords.reduce((acc, cur) => acc + (Number.isFinite(cur.duration) ? cur.duration : 0), 0) / sleepRecords.length) 
             : 0;
         const avgSleepQuality = sleepRecords.length > 0
             ? sleepRecords.reduce((acc, cur) => acc + (Number.isFinite(cur.quality) ? cur.quality : 0), 0) / sleepRecords.length
             : 0;
+
+        // Diet
+        const lastWeekMeals = (data.dietRecords || []).filter(
+            (r) => r.date >= lastWeekStartStr && r.date <= lastWeekEndStr && isActiveSyncEntity(r),
+        );
+        const lastWeekWater = dedupeWaterRecordsByDate(
+            (data.waterRecords || []).filter(
+                (r) => r.date >= lastWeekStartStr && r.date <= lastWeekEndStr && isActiveSyncEntity(r),
+            ),
+        );
+        const totalWater = lastWeekWater.reduce((acc, cur) => acc + (Number.isFinite(cur.amount) ? cur.amount : 0), 0);
+        const totalCost = Math.round(lastWeekMeals.reduce((acc, cur) => acc + (cur.cost || 0), 0) * 100) / 100;
+        const validBaseMeals = lastWeekMeals.filter((r) =>
+            r.tags?.some((tag) => ['canteen', 'takeout', 'homemade', 'restaurant'].includes(tag)),
+        );
+        const takeoutCount = validBaseMeals.filter((r) => r.tags?.includes('takeout')).length;
+        const dietStats = lastWeekMeals.length > 0 || totalWater > 0
+            ? {
+                totalWater,
+                avgWater: Math.round(totalWater / 7),
+                totalMeals: lastWeekMeals.length,
+                takeoutRate: validBaseMeals.length > 0 ? Math.round((takeoutCount / validBaseMeals.length) * 100) : 0,
+                totalCost,
+            }
+            : undefined;
             
         // Content
         const review = findActiveWeeklyReview(data.weeklyReviews, lastWeekStartStr, lastWeekEndStr);
@@ -913,11 +986,13 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                 totalFocus: resolvedFocusTime,
                 avgFocus: Math.round(resolvedFocusTime / 7),
                 completionRate: `${resolvedCompletionRate}%`,
+                completionDetail: `${completedTasks}/${taskSummary.total} 项`,
             },
             dailyFocus,
             tagDistribution,
             habits,
             sleepStats: { avgDuration: avgSleepDuration, avgQuality: avgSleepQuality, totalRecords: sleepRecords.length },
+            dietStats,
             reviewContent,
             nextWeekPlan: nextWeekPlanStr,
             progressTasks: getWeeklyProjectCollections(data.tasks || [], lastWeekStartStr, lastWeekEndStr, resolvedDayStartHour)
@@ -1453,13 +1528,14 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
             {activeExportMode && WeeklySummaryExportComponent && (
                 <div
                     data-export-capture-host="true"
-                    style={{ position: 'absolute', top: -9999, left: -9999, width: 900 }}
+                    style={{ position: 'absolute', top: -9999, left: -9999, width: 1080 }}
                 >
                     <div ref={exportRef}>
                         {activeExportMode === 'last-week' && lastWeekExportData ? (
                             <WeeklySummaryExportComponent
                                 {...lastWeekExportData}
                                 theme={currentTheme}
+                                colorMode={resolvedColorMode}
                                 username={data?.settings?.general?.username || '用户'}
                                 dayStartHour={resolvedDayStartHour}
                             />
@@ -1470,16 +1546,19 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                                 stats={{
                                     totalFocus: stats.focusTime,
                                     avgFocus: stats.avgFocus,
-                                    completionRate: `${stats.completionRate}%`
+                                    completionRate: `${stats.completionRate}%`,
+                                    completionDetail: `${stats.completedTasks}/${stats.totalTasks} 项`,
                                 }}
                                 dailyFocus={stats.dailyFocus}
                                 tagDistribution={stats.tagDistribution}
                                 habits={stats.habits}
                                 sleepStats={stats.sleepStats}
+                                dietStats={stats.dietStats}
                                 reviewContent={content}
                                 nextWeekPlan={previewNextWeekPlanDocument}
                                 progressTasks={weeklyProjects}
                                 theme={currentTheme}
+                                colorMode={resolvedColorMode}
                                 username={data?.settings?.general?.username || '用户'}
                                 dayStartHour={resolvedDayStartHour}
                             />

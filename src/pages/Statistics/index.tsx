@@ -70,7 +70,7 @@ interface StatisticsPageProps {
 }
 
 const Statistics: React.FC<StatisticsPageProps> = ({ initialCategoryKey, onInitialCategoryConsumed }) => {
-  const { currentTheme } = useTheme();
+  const { currentTheme, resolvedColorMode } = useTheme();
   const { message, modal } = App.useApp();
   const [data, setData] = useState<DBData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -432,6 +432,8 @@ const Statistics: React.FC<StatisticsPageProps> = ({ initialCategoryKey, onIniti
         monthlySummaryExportComponent={monthlySummaryExportComponentRef.current}
         rangeSummaryExportComponent={rangeSummaryExportComponentRef.current}
         theme={currentTheme}
+        colorMode={resolvedColorMode}
+        startOfWeek={startOfWeek}
         dayStartHour={dayStartHour}
         logicalToday={logicalToday}
       />
@@ -448,6 +450,8 @@ const HiddenExportArea: React.FC<{
   monthlySummaryExportComponent: MonthlySummaryExportComponentType | null;
   rangeSummaryExportComponent: RangeSummaryExportComponentType | null;
   theme: ThemeMode;
+  colorMode: 'light' | 'dark';
+  startOfWeek: 0 | 1;
   dayStartHour: number;
   logicalToday: string;
 }> = ({
@@ -459,6 +463,8 @@ const HiddenExportArea: React.FC<{
   monthlySummaryExportComponent,
   rangeSummaryExportComponent,
   theme,
+  colorMode,
+  startOfWeek,
   dayStartHour,
   logicalToday,
 }) => {
@@ -505,10 +511,34 @@ const HiddenExportArea: React.FC<{
       elapsedDates,
       dayStartHour,
     );
+    const dailyFocus: Array<{ date: string; value: number; label: string }> = [];
+    let current = rangeStart.clone();
+    while (current.isBefore(rangeEnd) || current.isSame(rangeEnd, 'day')) {
+      const currentDateStr = current.format('YYYY-MM-DD');
+      const currentDayLogs = logs.filter((log) => log.date === currentDateStr);
+      dailyFocus.push({
+        date: currentDateStr,
+        value: currentDayLogs.reduce((acc, cur) => acc + cur.duration, 0),
+        label: targetType === 'week' ? current.format('dddd') : currentDateStr,
+      });
+      current = current.add(1, 'day');
+    }
+
     const activeHabitById = new Map((data.habits || []).filter(isActiveHabit).map((habit) => [habit.id, habit]));
+    const activeHabitRecordsForRange = (data.habitRecords || []).filter(
+      (record) => !record.deletedAt && record.completed && record.date >= startStr && record.date <= endStr,
+    );
+    const habitCompletedDatesMap = new Map<string, Set<string>>();
+    activeHabitRecordsForRange.forEach((record) => {
+      const set = habitCompletedDatesMap.get(record.habitId) ?? new Set<string>();
+      set.add(record.date);
+      habitCompletedDatesMap.set(record.habitId, set);
+    });
+    const totalRangeHabitDays = Math.max(1, elapsedDaysCount || dailyFocus.length);
     const habitStats = habitRangeStats.perHabit
       .map((stat) => {
         const habit = activeHabitById.get(stat.habitId)!;
+        const doneDates = habitCompletedDatesMap.get(habit.id);
         return {
           id: habit.id,
           title: habit.title,
@@ -516,10 +546,11 @@ const HiddenExportArea: React.FC<{
           goal: habit.goal,
           unit: habit.unit,
           color: habit.color,
+          totalDays: totalRangeHabitDays,
+          dailyChecks: dailyFocus.map((day) => Boolean(doneDates?.has(day.date))),
         };
       })
       .sort((a, b) => b.completedDays - a.completedDays);
-
     const dedupedSleepRecords = dedupeSleepRecordsByDate(
       (data.sleepRecords || []).filter(
         (record) => record.date >= startStr && record.date <= endStr && isActiveSyncEntity(record),
@@ -599,19 +630,6 @@ const HiddenExportArea: React.FC<{
         return { ...task, trend };
       });
 
-    const dailyFocus = [];
-    let current = rangeStart.clone();
-    while (current.isBefore(rangeEnd) || current.isSame(rangeEnd, 'day')) {
-      const currentDateStr = current.format('YYYY-MM-DD');
-      const currentDayLogs = logs.filter((log) => log.date === currentDateStr);
-      dailyFocus.push({
-        date: currentDateStr,
-        value: currentDayLogs.reduce((acc, cur) => acc + cur.duration, 0),
-        label: targetType === 'week' ? current.format('dddd') : currentDateStr,
-      });
-      current = current.add(1, 'day');
-    }
-
     const tagMap: Record<string, number> = {};
     logs.forEach((log) => {
       const tag = log.tag || '无标签';
@@ -657,7 +675,12 @@ const HiddenExportArea: React.FC<{
       startDate: startStr,
       endDate: endStr,
       dayStartHour,
-      stats: { totalFocus: focusTime, avgFocus, completionRate: `${completionRate}%` },
+      stats: {
+        totalFocus: focusTime,
+        avgFocus,
+        completionRate: `${completionRate}%`,
+        completionDetail: `${taskSummary.completed}/${activeTaskTotal} 项`,
+      },
       dailyFocus,
       tagDistribution,
       habits: habitStats,
@@ -673,6 +696,8 @@ const HiddenExportArea: React.FC<{
       reviewContent: matchingWeeklyReview?.content || '',
       nextWeekPlan: matchingWeeklyReview?.nextWeekPlan || '',
       theme,
+      colorMode,
+      startOfWeek,
       username: data.settings?.general?.username || '用户',
     };
   };
@@ -693,6 +718,7 @@ const HiddenExportArea: React.FC<{
           {...exportData}
           dayStartHour={resolvedDayStartHour}
           theme={theme}
+          colorMode={colorMode}
         />
       );
     }
@@ -728,7 +754,7 @@ const HiddenExportArea: React.FC<{
   return (
     <div
       data-export-capture-host="true"
-      style={{ position: 'fixed', top: 0, left: -9999, zIndex: -1, width: targetRangeType === 'today' ? 1600 : 900 }}
+      style={{ position: 'fixed', top: 0, left: -9999, zIndex: -1, width: 1080 }}
     >
       <div ref={exportRef}>
         {renderExportContent()}

@@ -376,24 +376,63 @@ const readStartupSnapshotSplashPreference = (): boolean => {
   }
 };
 
-const DailySummaryExportVisualPreview: React.FC = () => {
+const SummaryExportVisualPreview: React.FC<{ kind: string }> = ({ kind }) => {
   const [previewNode, setPreviewNode] = useState<React.ReactNode>(null);
+  const hostRef = useRef<HTMLDivElement | null>(null);
+  const params = React.useMemo(() => new URLSearchParams(window.location.search), []);
+  const colorMode = params.get('mode') === 'dark' ? 'dark' : 'light';
+  const rawTheme = params.get('theme') ?? 'emerald';
+  const validThemes = ['mist', 'sunrise', 'sky', 'emerald', 'sunset', 'soil'] as const;
+  const resolvedTheme = (validThemes as readonly string[]).includes(rawTheme)
+    ? (rawTheme as (typeof validThemes)[number])
+    : 'emerald';
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-color-mode', colorMode);
+    document.documentElement.setAttribute('data-theme', resolvedTheme);
+  }, [colorMode, resolvedTheme]);
 
   useEffect(() => {
     let cancelled = false;
 
     const loadPreview = async () => {
-      const [{ default: DailySummaryExport }, fixtures] = await Promise.all([
-        import('./components/DailySummaryExport'),
-        import('./test/visualFixtures'),
-      ]);
-      const params = new URLSearchParams(window.location.search);
+      const fixtures = await import('./test/visualFixtures');
       const longParam = params.get('long');
       const fixtureMode = longParam === '2' ? 'ultra' : longParam === '1';
-      const props = fixtures.buildVisualExportProps(fixtureMode);
+      const spanParam = Number(params.get('span'));
+      const rangeSpan = spanParam === 365 ? 365 : spanParam === 20 ? 20 : 8;
 
+      if (kind === 'weekly-summary-export') {
+        const { default: WeeklySummaryExport } = await import('./components/WeeklySummaryExport');
+        const props = fixtures.buildVisualWeeklyExportProps();
+        if (!cancelled) {
+          setPreviewNode(<WeeklySummaryExport {...props} theme={resolvedTheme} colorMode={colorMode} />);
+        }
+        return;
+      }
+
+      if (kind === 'monthly-summary-export') {
+        const { default: MonthlySummaryExport } = await import('./components/MonthlySummaryExport');
+        const props = fixtures.buildVisualMonthlyExportProps();
+        if (!cancelled) {
+          setPreviewNode(<MonthlySummaryExport {...props} theme={resolvedTheme} colorMode={colorMode} />);
+        }
+        return;
+      }
+
+      if (kind === 'range-summary-export') {
+        const { default: RangeSummaryExport } = await import('./components/RangeSummaryExport');
+        const props = fixtures.buildVisualRangeExportProps(rangeSpan);
+        if (!cancelled) {
+          setPreviewNode(<RangeSummaryExport {...props} theme={resolvedTheme} colorMode={colorMode} />);
+        }
+        return;
+      }
+
+      const { default: DailySummaryExport } = await import('./components/DailySummaryExport');
+      const props = fixtures.buildVisualExportProps(fixtureMode);
       if (!cancelled) {
-        setPreviewNode(<DailySummaryExport {...props} />);
+        setPreviewNode(<DailySummaryExport {...props} theme={resolvedTheme} colorMode={colorMode} />);
       }
     };
 
@@ -402,12 +441,44 @@ const DailySummaryExportVisualPreview: React.FC = () => {
     return () => {
       cancelled = true;
     };
+  }, [colorMode, kind, params, resolvedTheme]);
+
+  useEffect(() => {
+    const win = window as unknown as {
+      __lmCaptureExportPreviewPng?: () => Promise<{ dataUrl: string; width: number; height: number }>;
+    };
+    win.__lmCaptureExportPreviewPng = async () => {
+      const target = hostRef.current?.querySelector<HTMLElement>('.lm-export-poster');
+      if (!target) {
+        throw new Error('export poster not mounted');
+      }
+      const { buildExportHtml2CanvasOptions, captureElementToPngDataUrl } = await import('./utils/exportCapture');
+      const options = buildExportHtml2CanvasOptions(target);
+      const dataUrl = await captureElementToPngDataUrl(target, { html2canvas: options });
+      return {
+        dataUrl,
+        width: Math.ceil(target.getBoundingClientRect().width),
+        height: Math.ceil(target.scrollHeight),
+      };
+    };
+    return () => {
+      delete win.__lmCaptureExportPreviewPng;
+    };
   }, []);
 
   return (
     <div
+      ref={hostRef}
       data-testid="daily-summary-export-preview"
-      style={{ minHeight: '100vh', background: '#fff', padding: 0, overflow: 'visible' }}
+      data-export-capture-host="true"
+      style={{
+        minHeight: '100vh',
+        background: colorMode === 'dark' ? '#161513' : '#FBF9F6',
+        padding: 0,
+        margin: 0,
+        overflow: 'visible',
+        width: 1080,
+      }}
     >
       {previewNode || <PageLoadingState size={48} />}
     </div>
@@ -1946,8 +2017,13 @@ const AppInner: React.FC = () => {
       sessionStorage.setItem('splashShown', 'true');
   }, []);
 
-  if (visualPreview === 'daily-summary-export') {
-    return <DailySummaryExportVisualPreview />;
+  if (
+    visualPreview === 'daily-summary-export'
+    || visualPreview === 'weekly-summary-export'
+    || visualPreview === 'monthly-summary-export'
+    || visualPreview === 'range-summary-export'
+  ) {
+    return <SummaryExportVisualPreview kind={visualPreview} />;
   }
 
   return (

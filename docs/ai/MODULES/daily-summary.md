@@ -82,15 +82,17 @@
   - `habits` 习惯打卡列表
 - 顶栏已移除与周历入口重复的「本周总结」，新增「导出总结图」按钮（`home-export-summary-image`，复用现有导出流程，日记卡隐藏时同样可导出）；日记卡内「更多 → 导出图片」保留兼容。
 - 导出图数据由 `buildDailySummaryExportData` 统一组织
-- 当前导出图采用 `.figma/35_508` 的独立 botanical long poster：运行时根宽固定 `1600px`，高度必须由内容撑开，截图时读取 `scrollHeight/windowHeight`
-- 该导出长图只影响 `DailySummaryExport` 与导出捕获宿主，不得反向改应用内 `DailySummaryGardenScene` 六卡舞台
-- `DailySummaryExport` 对本地图片启用 `crossOrigin="anonymous"` 且主进程自定义协议始终返回 `Vary: Origin`，确保画布截图与导出稳定性
-- `DailySummaryExport` 当前信息结构：
-  - 睡眠 / 饮食作为独立健康行，不参与主内容列平衡。
-  - 专注区在主内容之前：`时段分布` 左侧宽卡，`专注分布` 右侧窄卡；`专注记录` 不再渲染单独图例 chips，只保留带时段和时长的记录列表，并以两列排版承载。
-  - 主内容列初始规则固定为左列 `待办清单 / 习惯打卡 / 项目进度 / 明日计划`，右列 `今日记录`；当右列较短时，只从左列底部开始按估算高度移动卡片到右列。
-  - `今日记录` 导出使用静态 Markdown 渲染，不能复用可交互编辑器，也不能退回纯文本输出。
-  - 导出页脚显示 `LifeManager` 和中文 `导出时间 YYYY-MM-DD HH:mm`，不显示英文 `Generated on`。
+- 2026-12-25 起全部 4 套导出长图（每日、每周、本月、区间）统一按 `docs/design/2026-12-01-summary-export-prototype.html` 重构为 `1080px` 固定宽、内容驱动高度的 v2 纸面长图，共享内核位于 `src/components/summary-export/*`；运行时根宽固定 `1080px`，截图时读取 `scrollHeight/windowHeight`
+- 自动跟随软件当前的浅色/深色模式与 6 套主题色（`mist` / `sunrise` / `sky` / `emerald` / `sunset` / `soil`）；所有色值均预计算为纯 hex/rgba 令牌（禁用 `color-mix()` / `mix-blend-mode` / `backdrop-filter`），避免 `html2canvas` 渲染崩溃
+- 该导出长图只影响 `DailySummaryExport` / `WeeklySummaryExport` / `MonthlySummaryExport` / `RangeSummaryExport` 与导出捕获宿主，不得反向改应用内页面舞台
+- `DailySummaryExport` 对本地图片启用 `crossOrigin="anonymous"` 且主进程自定义协议始终返回 `Vary: Origin`，对勾图标使用内联 SVG data-URI `<img>` 以避开 `html2canvas` 在表格单元格内的 SVG 偏移，确保画布截图与导出稳定性
+- `DailySummaryExport` 当前信息结构（彻底移除 `recharts` 与 `MarkdownEditor` 导出依赖）：
+  - 顶栏含日期角标、主标题、当日金句与右上大号日数字，背景配柔和主题光晕、细微 SVG 纸纹与可选叶影（深浅双态自动切换）。
+  - 4 格核心 KPI 带：第 3 格在存在习惯数据时显示 `习惯打卡`，无习惯时自动切换为 `明日计划`。
+  - 睡眠 / 饮食独立成行：睡眠显示净睡眠时长、质量、入睡起床时间、可选 `previousSleep` 较昨日差值及午睡汇总；饮食显示 10 杯水杯进度条与 3 列/2 列餐次卡片（支持可选餐次缩略图）。
+  - 专注区采用纯内联 SVG：左侧 `专注时间轴`（含上午/下午/晚间小计），右侧 `专注分布` 环形图与图例。
+  - 主内容区支持三档自适应布局（单栏/双栏/超长自动切换）并经 `useLayoutEffect` 精调；`今日记录` 使用静态 `ExportMarkdownContent` 渲染，不得复用可交互编辑器，也不得退回纯文本输出。
+  - 导出页脚显示 `LifeManager` Logo 和中文 `导出时间 YYYY-MM-DD HH:mm`，不显示英文 `Generated on`。
 
 ### 2.6 DailySummary 到 AI 的上下文摘要
 
@@ -236,16 +238,23 @@ DailySummary 页面固定使用拟真浅色材质，不参与全局强调色背�
 
 先看：
 
+- `src/components/summary-export/*`（`exportThemeTokens.ts`、`exportFormatters.ts`、`exportFocusMath.ts`、`exportSvgCharts.tsx`、`ExportMarkdownContent.tsx`、`ExportPosterShell.tsx`、`SummaryExport.css`）
 - `src/components/DailySummaryExport.tsx`
 - `src/components/DailySummaryExport.css`
+- `src/components/WeeklySummaryExport.tsx`
+- `src/components/MonthlySummaryExport.tsx`
+- `src/components/RangeSummaryExport.tsx`
 - `src/utils/dailySummaryExport.ts`
+- `src/utils/exportCapture.ts`
 - `src/utils/exportRender.ts`
+- `scripts/visual-qa/summary-export-v2-check.mjs`
 
 注意：
 
-- `DailySummary.tsx` 与 `Statistics/index.tsx` 的 daily hidden export host 宽度应保持 `1600`
-- daily export 捕获必须继续使用内容驱动高度，不要恢复 `800px` 旧图或固定高度
-- 修改 `DailySummaryExport` 时必须同步检查原竖图背景 `ExportedImageBackground.png`、顶端贴图 `mpjtpwxv-l35etev.svg`、底端贴图 `mpjtpwxv-y0abchs.png`、专注区一行两卡、两列专注记录、Markdown 今日记录、页脚 `LifeManager + 导出时间` 这些合同。
+- `DailySummary.tsx`、`Statistics/index.tsx` 与 `WeeklyReviewModal.tsx` 的 hidden export host 宽度统一保持 `1080`
+- 所有导出捕获必须继续使用内容驱动高度，不要恢复 `1600px` / `800px` 旧图或固定高度
+- 历史温室竖图背景 `ExportedImageBackground.png`、贴图 `mpjtpwxv-l35etev.svg` / `mpjtpwxv-y0abchs.png` 及已删除的 `SummaryExportPrimitives.tsx` 均已退役，不得恢复。
+- 修改导出组件时必须同步检查纯 hex/rgba 双态 6 主题令牌（无 `color-mix()` / `mix-blend-mode` / `backdrop-filter`）、内联 SVG 图表与 data-URI 对勾、静态 `ExportMarkdownContent` 今日记录/复盘以及页脚 `LifeManager + 导出时间` 合同。
 
 ## 5. 高频测试入口
 

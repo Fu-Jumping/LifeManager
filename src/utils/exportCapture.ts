@@ -616,7 +616,7 @@ export const buildExportHtml2CanvasOptions = (
   options: { scale?: number; backgroundColor?: string | null } = {},
 ): Html2CanvasOptions => {
   const rect = element.getBoundingClientRect();
-  const width = Math.ceil(rect.width || 1600);
+  const width = Math.ceil(rect.width || 1080);
   const height = Math.ceil(element.scrollHeight || rect.height);
   return {
     useCORS: true,

@@ -14,6 +14,9 @@ import type {
   Task,
 } from '../types';
 import type { DailySummaryExportPropsForTest } from '../components/DailySummaryExport';
+import type { WeeklySummaryExportProps } from '../components/WeeklySummaryExport';
+import type { MonthlySummaryExportProps } from '../components/MonthlySummaryExport';
+import type { RangeSummaryExportProps } from '../components/RangeSummaryExport';
 
 export const VISUAL_FIXTURE_DATE = '2026-05-10';
 export const VISUAL_FIXTURE_WEEK_START = '2026-05-04';
@@ -732,8 +735,19 @@ export const buildVisualExportProps = (long: ExportFixtureScale = false): DailyS
     bedTime: '23:00',
     wakeTime: '07:00',
     duration: 480,
-    quality: 3,
+    quality: 4,
     tags: ['reading'],
+    createdAt: now,
+    updatedAt: now,
+  };
+  const previousSleep: SleepRecord = {
+    id: 'sleep-prev',
+    date: '2026-05-09',
+    bedTime: '23:25',
+    wakeTime: '07:00',
+    duration: 455,
+    quality: 3,
+    tags: [],
     createdAt: now,
     updatedAt: now,
   };
@@ -741,33 +755,62 @@ export const buildVisualExportProps = (long: ExportFixtureScale = false): DailyS
     {
       id: 'diet-1',
       date: VISUAL_FIXTURE_DATE,
-      time: '17:00',
+      time: '08:05',
+      type: 'breakfast',
+      name: '全麦面包、煎蛋、热牛奶',
+      tags: ['homemade'],
+      cost: 9,
+      createdAt: now,
+      updatedAt: now,
+    },
+    {
+      id: 'diet-2',
+      date: VISUAL_FIXTURE_DATE,
+      time: '12:20',
+      type: 'lunch',
+      name: '番茄牛腩饭、清炒生菜',
+      tags: ['canteen'],
+      cost: 18,
+      createdAt: now,
+      updatedAt: now,
+    },
+    {
+      id: 'diet-3',
+      date: VISUAL_FIXTURE_DATE,
+      time: '18:30',
       type: 'dinner',
-      name: '晚餐',
-      tags: ['healthy'],
+      name: '杂粮饭、香煎鸡胸配西兰花',
+      tags: ['canteen'],
+      cost: 20,
       createdAt: now,
       updatedAt: now,
     },
   ];
+  const habitStreaks: Record<string, number> = {};
+  habits.forEach((habit, index) => {
+    habitStreaks[habit.id] = 5 + ((index * 3) % 14);
+  });
 
   return {
     date: VISUAL_FIXTURE_DATE,
     stats: {
       focus: '9h',
       words: scale.wordCount,
-      completion: '1/1',
-      tomorrow: 1,
+      completion: `${tasks.filter((t) => t.status === 'completed').length}/${tasks.length}`,
+      tomorrow: Math.min(tasks.length, scale.tomorrowCount),
     },
     focusLogs: buildFocusLogsByCount(scale.focusCount),
     tasks,
     habits,
     habitRecords: buildHabitRecords(habits),
+    habitStreaks,
     journal: Array.from(
       { length: scale.journalCount },
       (_, index) => `今日学习记录第 ${index + 1} 条：保持复盘，继续推进。`,
     ).join('\n\n'),
     tomorrowTasks: tasks.slice(0, scale.tomorrowCount),
     sleep,
+    previousSleep,
     dietRecords,
     waterRecord: buildWaterRecord(),
     sectionVisibility: {
@@ -780,5 +823,268 @@ export const buildVisualExportProps = (long: ExportFixtureScale = false): DailyS
       habits: true,
       tomorrowTasks: true,
     },
+  };
+};
+
+const VISUAL_PROJECT_TASKS: Array<Task & { trend?: number[] }> = [
+  {
+    id: 'vis-proj-1',
+    title: '英语六级真题冲刺',
+    status: 'todo',
+    isDailyPlan: false,
+    timeSpent: 0,
+    dateMode: 'progress',
+    startDate: '2026-12-01',
+    endDate: '2026-12-31',
+    progressConfig: { type: 'count', total: 10, currentCount: 6, unit: '套' },
+    projectMeta: { kind: 'stage', status: 'in_progress' },
+    trend: [1, 0, 1, 1, 0, 1, 1],
+    createdAt: now,
+    updatedAt: now,
+  },
+  {
+    id: 'vis-proj-2',
+    title: '毕业设计前端原型联调',
+    status: 'todo',
+    isDailyPlan: false,
+    timeSpent: 900,
+    dateMode: 'progress',
+    startDate: '2026-11-15',
+    endDate: '2026-12-30',
+    progressConfig: { type: 'time', total: 30, currentCount: 15, unit: '小时' },
+    projectMeta: { kind: 'stage', status: 'in_progress' },
+    trend: [60, 90, 45, 110, 75, 80, 40],
+    createdAt: now,
+    updatedAt: now,
+  },
+];
+
+export const buildVisualWeeklyExportProps = (): WeeklySummaryExportProps => ({
+  startDate: '2026-12-21',
+  endDate: '2026-12-27',
+  stats: {
+    totalFocus: 1300,
+    avgFocus: 186,
+    completionRate: '84%',
+    completionDetail: '26/31 项',
+  },
+  dailyFocus: [
+    { date: '2026-12-21', value: 165, label: '星期一' },
+    { date: '2026-12-22', value: 225, label: '星期二' },
+    { date: '2026-12-23', value: 140, label: '星期三' },
+    { date: '2026-12-24', value: 260, label: '星期四' },
+    { date: '2026-12-25', value: 190, label: '星期五' },
+    { date: '2026-12-26', value: 210, label: '星期六' },
+    { date: '2026-12-27', value: 110, label: '星期日' },
+  ],
+  tagDistribution: [
+    { name: '分布式系统', value: 468 },
+    { name: '英语六级', value: 390 },
+    { name: '软件工程', value: 260 },
+    { name: '错题复盘', value: 182 },
+  ],
+  habits: [
+    { id: 'wh-1', title: '早起温水 300ml', completedDays: 6, goal: 1, unit: '次', dailyChecks: [true, true, true, true, true, true, false] },
+    { id: 'wh-2', title: '英语词汇复习', completedDays: 6, goal: 30, unit: '词', dailyChecks: [true, true, false, true, true, true, true] },
+    { id: 'wh-3', title: '晚间五分钟复盘', completedDays: 5, goal: 1, unit: '次', dailyChecks: [true, false, true, true, true, false, true] },
+    { id: 'wh-4', title: '户外快走', completedDays: 4, goal: 30, unit: 'min', dailyChecks: [false, true, false, true, false, true, true] },
+  ],
+  sleepStats: {
+    avgDuration: 444,
+    avgQuality: 4.1,
+    totalRecords: 7,
+    influence: {
+      positive: [{ name: '睡前阅读', impact: 14.2 }, { name: '傍晚运动', impact: 9.8 }],
+      negative: [{ name: '咖啡因', impact: -12.6 }, { name: '睡前屏幕', impact: -8.4 }],
+    },
+  },
+  dietStats: {
+    totalWater: 12400,
+    avgWater: 1771,
+    totalMeals: 20,
+    takeoutRate: 20,
+    totalCost: 342,
+  },
+  progressTasks: VISUAL_PROJECT_TASKS,
+  reviewContent: '本周复习与项目节奏整体稳定，周二、周四上午的高专注时段推进了大部分难点。\n\n- 分布式系统重点笔记基本梳理完成。\n- 晚间入睡时间仍有两次偏晚，下周需要把睡前收尾提前半小时。',
+  nextWeekPlan: '- 完成剩余 4 套真题中的 2 套限时训练。\n- 整理软件工程全部章节复习提纲。\n- 工作日尽量在 23:30 前进入睡前阅读状态。',
+  aiReflection: {
+    observations: [
+      {
+        dimension: '专注节奏',
+        status: '数据充分 · 结论',
+        text: '本周 7 天均有有效专注记录，周二与周四贡献了近四成的总时长。',
+        evidence: '依据：本周共记录 21 段专注，上午时段平均单段时长 44 分钟。',
+      },
+      {
+        dimension: '任务与作息',
+        status: '数据充分 · 结论',
+        text: '任务完成率 84%，但晚睡次日上午启动明显偏慢。',
+        evidence: '依据：本周记录 7 条睡眠，睡前屏幕对应平均质量下降 8.4%。',
+      },
+    ],
+    action: '每天 23:15 固定开启「放下手机与睡前阅读」收尾提醒',
+    actionAccepted: true,
+    encouragement: '这一周已经在高强度推进中稳住了主线节奏，下周把睡眠守住，状态会更轻松。',
+  },
+});
+
+export const buildVisualMonthlyExportProps = (): MonthlySummaryExportProps => {
+  const vals30 = [
+    150, 185, 210, 95, 175, 240, 130, 195, 220, 160,
+    275, 190, 145, 85, 215, 245, 200, 170, 324, 230,
+    140, 180, 210, 255, 195, 225, 165, 190, 240, 205, 180,
+  ];
+  const dailyFocus = vals30.map((v, idx) => {
+    const d = String(idx + 1).padStart(2, '0');
+    return { date: `2026-12-${d}`, value: v, label: `12/${d}` };
+  });
+  const totalFocus = vals30.reduce((sum, v) => sum + v, 0);
+  return {
+    startDate: '2026-12-01',
+    endDate: '2026-12-31',
+    stats: {
+      totalFocus,
+      avgFocus: Math.round(totalFocus / 31),
+      completionRate: '82%',
+      completionDetail: '74/90 项',
+    },
+    dailyFocus,
+    tagDistribution: [
+      { name: '分布式系统', value: Math.round(totalFocus * 0.34) },
+      { name: '英语六级', value: Math.round(totalFocus * 0.27) },
+      { name: '毕业设计', value: Math.round(totalFocus * 0.21) },
+      { name: '错题整理', value: Math.round(totalFocus * 0.11) },
+      { name: '日常阅读', value: Math.round(totalFocus * 0.07) },
+    ],
+    habits: [
+      { id: 'mh-1', title: '早起温水 300ml', completedDays: 26, totalDays: 31, goal: 1, unit: '次' },
+      { id: 'mh-2', title: '英语词汇复习', completedDays: 22, totalDays: 31, goal: 30, unit: '词' },
+      { id: 'mh-3', title: '晚间五分钟复盘', completedDays: 19, totalDays: 31, goal: 1, unit: '次' },
+      { id: 'mh-4', title: '户外快走 30 分钟', completedDays: 15, totalDays: 31, goal: 30, unit: 'min' },
+    ],
+    sleepStats: {
+      avgDuration: 452,
+      avgQuality: 4.0,
+      totalRecords: 28,
+      influence: {
+        positive: [{ name: '睡前阅读', impact: 12.1 }, { name: '热水澡', impact: 8.5 }],
+        negative: [{ name: '咖啡因', impact: -10.3 }, { name: '焦虑/思虑', impact: -9.1 }],
+      },
+    },
+    dietStats: {
+      totalWater: 54200,
+      avgWater: 1748,
+      totalMeals: 86,
+      takeoutRate: 22,
+      totalCost: 1420.5,
+    },
+    progressTasks: VISUAL_PROJECT_TASKS,
+    startOfWeek: 1,
+  };
+};
+
+export const buildVisualRangeExportProps = (spanDays: 8 | 20 | 365 = 8): RangeSummaryExportProps => {
+  if (spanDays === 365) {
+    const dailyFocus = Array.from({ length: 365 }, (_, idx) => {
+      const m = Math.floor(idx / 30.5) + 1;
+      const d = (idx % 28) + 1;
+      const dateStr = `2026-${String(Math.min(12, m)).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      return { date: dateStr, value: 90 + ((idx * 37) % 190), label: dateStr };
+    });
+    const totalFocus = dailyFocus.reduce((sum, item) => sum + item.value, 0);
+    return {
+      startDate: '2026-01-01',
+      endDate: '2026-12-31',
+      logicalToday: '2026-12-25',
+      stats: {
+        totalFocus,
+        avgFocus: Math.round(totalFocus / 365),
+        completionRate: '79%',
+        completionDetail: '428/542 项',
+      },
+      dailyFocus,
+      tagDistribution: [
+        { name: '专业课程', value: Math.round(totalFocus * 0.36) },
+        { name: '软件开发', value: Math.round(totalFocus * 0.28) },
+        { name: '英语阅读', value: Math.round(totalFocus * 0.2) },
+        { name: '复盘写作', value: Math.round(totalFocus * 0.16) },
+      ],
+      habits: [
+        { id: 'rh-1', title: '早起温水', completedDays: 298, totalDays: 365, goal: 1, unit: '次' },
+        { id: 'rh-2', title: '晚间复盘', completedDays: 215, totalDays: 365, goal: 1, unit: '次' },
+      ],
+      sleepStats: { avgDuration: 446, avgQuality: 3.9, totalRecords: 310 },
+      dietStats: { totalWater: 612000, avgWater: 1676, totalMeals: 980, takeoutRate: 24, totalCost: 15840 },
+      progressTasks: VISUAL_PROJECT_TASKS,
+      startOfWeek: 1,
+    };
+  }
+
+  if (spanDays === 20) {
+    const dailyFocus = Array.from({ length: 20 }, (_, idx) => {
+      const day = 6 + idx;
+      const dStr = `2026-12-${String(day).padStart(2, '0')}`;
+      return { date: dStr, value: 110 + ((idx * 43) % 180), label: `12/${String(day).padStart(2, '0')}` };
+    });
+    const totalFocus = dailyFocus.reduce((sum, item) => sum + item.value, 0);
+    return {
+      startDate: '2026-12-06',
+      endDate: '2026-12-25',
+      logicalToday: '2026-12-25',
+      stats: {
+        totalFocus,
+        avgFocus: Math.round(totalFocus / 20),
+        completionRate: '81%',
+        completionDetail: '47/58 项',
+      },
+      dailyFocus,
+      tagDistribution: [
+        { name: '分布式系统', value: Math.round(totalFocus * 0.35) },
+        { name: '毕业设计', value: Math.round(totalFocus * 0.3) },
+        { name: '英语六级', value: Math.round(totalFocus * 0.2) },
+        { name: '复盘写作', value: Math.round(totalFocus * 0.15) },
+      ],
+      habits: [
+        { id: 'rh-m1', title: '早起温水', completedDays: 17, totalDays: 20, goal: 1, unit: '次' },
+        { id: 'rh-m2', title: '英语复习', completedDays: 15, totalDays: 20, goal: 30, unit: '词' },
+      ],
+      sleepStats: { avgDuration: 455, avgQuality: 4.1, totalRecords: 18 },
+      dietStats: { totalWater: 34800, avgWater: 1740, totalMeals: 56, takeoutRate: 18, totalCost: 928 },
+      progressTasks: VISUAL_PROJECT_TASKS,
+      startOfWeek: 1,
+    };
+  }
+
+  const dailyFocus = Array.from({ length: 8 }, (_, idx) => {
+    const day = 18 + idx;
+    const dStr = `2026-12-${String(day).padStart(2, '0')}`;
+    return { date: dStr, value: 120 + ((idx * 31) % 160), label: `12/${day}` };
+  });
+  const totalFocus = dailyFocus.reduce((sum, item) => sum + item.value, 0);
+  return {
+    startDate: '2026-12-18',
+    endDate: '2026-12-25',
+    logicalToday: '2026-12-25',
+    stats: {
+      totalFocus,
+      avgFocus: Math.round(totalFocus / 8),
+      completionRate: '86%',
+      completionDetail: '19/22 项',
+    },
+    dailyFocus,
+    tagDistribution: [
+      { name: '分布式系统', value: Math.round(totalFocus * 0.4) },
+      { name: '软件工程', value: Math.round(totalFocus * 0.32) },
+      { name: '英语六级', value: Math.round(totalFocus * 0.28) },
+    ],
+    habits: [
+      { id: 'rh-w1', title: '早起温水', completedDays: 7, totalDays: 8, goal: 1, unit: '次', dailyChecks: [true, true, true, true, true, true, true, false] },
+      { id: 'rh-w2', title: '晚间复盘', completedDays: 6, totalDays: 8, goal: 1, unit: '次', dailyChecks: [true, false, true, true, true, true, false, true] },
+    ],
+    sleepStats: { avgDuration: 460, avgQuality: 4.2, totalRecords: 8 },
+    dietStats: { totalWater: 14100, avgWater: 1763, totalMeals: 23, takeoutRate: 17, totalCost: 378 },
+    progressTasks: VISUAL_PROJECT_TASKS,
+    startOfWeek: 1,
   };
 };

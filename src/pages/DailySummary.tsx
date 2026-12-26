@@ -252,7 +252,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   onRestoreStateApplied,
   onAIContextStateChange,
 }) => {
-  const { currentTheme } = useTheme();
+  const { currentTheme, resolvedColorMode } = useTheme();
   const { message, modal } = App.useApp();
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState<DBData | null>(null);
@@ -1698,13 +1698,14 @@ const DailySummary: React.FC<DailySummaryProps> = ({
       {showExportContent && dailySummaryExportData && DailySummaryExportComponent && (
         <div
           data-export-capture-host="true"
-          style={{ position: 'fixed', top: 0, left: -9999, zIndex: -1, width: 1600 }}
+          style={{ position: 'fixed', top: 0, left: -9999, zIndex: -1, width: 1080 }}
         >
           <div ref={exportRef} style={{ width: '100%' }}>
               <DailySummaryExportComponent
                   {...dailySummaryExportData}
                   dayStartHour={dayStartHour}
                   theme={currentTheme}
+                  colorMode={resolvedColorMode}
               />
           </div>
         </div>

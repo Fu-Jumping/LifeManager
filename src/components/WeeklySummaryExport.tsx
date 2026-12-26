@@ -1,25 +1,48 @@
-import React from 'react';
-import dayjs from 'dayjs';
-import { FigmaIcon } from './design-system';
-import {
-  SummaryExportCol as Col,
-  SummaryExportRow as Row,
-  SummaryExportText as Text,
-  SummaryExportTitle as Title,
-} from './SummaryExportPrimitives';
-import { 
-  PieChart, Pie, Cell, Tooltip, ResponsiveContainer, 
-  LineChart, Line, XAxis, YAxis, CartesianGrid
-} from 'recharts';
+import React, { useMemo } from 'react';
 import { getProjectDateSummary, getProjectStatus } from '../services/projectRules';
 import { resolveTaskProgressMetrics } from '../services/taskProgressMetrics';
-import { formatDuration } from '../utils/timeUtils';
 import { useTheme, type ThemeMode } from '../context/ThemeContext';
 import type { Task } from '../types';
-import MarkdownEditor from './MarkdownEditor';
-import { QUALITY_OPTIONS } from './Sleep/constants';
+import {
+  ExportDurationValue,
+  ExportHealthSummaryGrid,
+  ExportPosterFooter,
+  ExportPosterShell,
+} from './summary-export/ExportPosterShell';
+import { ExportMarkdownContent } from './summary-export/ExportMarkdownContent';
+import {
+  formatExportDurationPlain,
+  formatExportIsoWeekBadge,
+  formatExportYearHeader,
+  formatRangeShortSpan,
+  formatShortDayTick,
+  resolveSleepQualityLabel,
+} from './summary-export/exportFormatters';
+import {
+  DailyBarTrendChart,
+  ExportCheckmarkSvg,
+  ExportSectionIcon,
+  FocusDonutChart,
+  ProjectSparkline,
+} from './summary-export/exportSvgCharts';
+import {
+  getExportPalette,
+  resolveExportColorMode,
+  resolveExportTheme,
+  type ExportColorMode,
+} from './summary-export/exportThemeTokens';
 
-import appIconUrl from '../assets/logo.ico';
+export interface WeeklyAiReflectionSummary {
+  observations: Array<{
+    dimension: string;
+    status: string;
+    text: string;
+    evidence?: string;
+  }>;
+  action?: string;
+  actionAccepted?: boolean;
+  encouragement?: string;
+}
 
 export interface WeeklySummaryExportProps {
   startDate: string;
@@ -28,16 +51,18 @@ export interface WeeklySummaryExportProps {
     totalFocus: number;
     avgFocus: number;
     completionRate: string;
+    completionDetail?: string;
   };
   dailyFocus: { date: string; value: number; label: string }[];
   tagDistribution: { name: string; value: number }[];
-  habits: { 
-    id: string; 
-    title: string; 
-    completedDays: number; 
-    goal: number; 
-    unit: string; 
+  habits: {
+    id: string;
+    title: string;
+    completedDays: number;
+    goal: number;
+    unit: string;
     color?: string;
+    dailyChecks?: boolean[];
   }[];
   sleepStats?: {
     avgDuration: number;
@@ -58,13 +83,12 @@ export interface WeeklySummaryExportProps {
   reviewContent: string;
   nextWeekPlan: string;
   progressTasks?: (Task & { trend?: number[] })[];
+  aiReflection?: WeeklyAiReflectionSummary;
   theme?: ThemeMode;
+  colorMode?: ExportColorMode;
   username?: string;
   dayStartHour?: number;
 }
-
-// 图表调色属于数据可视化预设，保留固定色值以保证导出长图跨主题一致。
-const CHART_COLORS = ['#0EA5E9', '#10B981', '#F59E0B', '#8B5CF6', '#EC4899', '#6366F1', '#84CC16', '#F97316'];
 
 const WeeklySummaryExport: React.FC<WeeklySummaryExportProps> = ({
   startDate,
@@ -78,542 +102,336 @@ const WeeklySummaryExport: React.FC<WeeklySummaryExportProps> = ({
   reviewContent,
   nextWeekPlan,
   progressTasks,
-  theme = 'emerald',
-  username = '用户',
+  aiReflection,
+  theme,
+  colorMode,
+  username: _username = '用户',
   dayStartHour = 0,
 }) => {
-  const { isDarkMode } = useTheme();
-  const isDark = isDarkMode || (typeof document !== 'undefined' && document.documentElement.getAttribute('data-color-mode') === 'dark');
-  const chartColors = CHART_COLORS;
-  
-  // Chart styles
-  const axisStyle = { 
-    fontSize: '12px', 
-    fill: 'var(--lm-paper-text-secondary)',
-    fontFamily: 'sans-serif' 
-  };
-  
-  // 浅色导出保留清晰浅灰网格线，深色模式下使用自适应纸面分隔色。
-  const gridColor = isDark ? 'var(--lm-paper-line)' : '#E5E7EB';
+  const themeCtx = useTheme();
+  const resolvedTheme = resolveExportTheme(theme, themeCtx.currentTheme);
+  const resolvedColorMode = resolveExportColorMode(colorMode, themeCtx.isDarkMode);
+  const palette = useMemo(
+    () => getExportPalette(resolvedTheme, resolvedColorMode),
+    [resolvedTheme, resolvedColorMode],
+  );
 
-  // CSS Variables Wrapper Style
-  const containerStyle: React.CSSProperties = {
-    width: '900px', // A bit wider for weekly view
-    backgroundColor: 'var(--lm-paper-surface)',
-    color: 'var(--lm-paper-text)',
-    padding: '40px',
-    boxSizing: 'border-box',
-    fontFamily: 'var(--font-family, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif)',
-    position: 'relative',
-    overflow: 'hidden',
-  };
+  const sortedTags = useMemo(
+    () =>
+      tagDistribution
+        .filter((item) => Number.isFinite(item.value) && item.value > 0)
+        .slice()
+        .sort((a, b) => b.value - a.value),
+    [tagDistribution],
+  );
 
-  const cardStyle: React.CSSProperties = {
-    backgroundColor: 'var(--lm-paper-bg)',
-    borderRadius: '12px',
-    padding: '20px',
-    marginBottom: '20px',
-    border: '1px solid var(--lm-paper-line)',
-  };
+  const dayCount = Math.max(1, dailyFocus.length || 7);
+  const hasDailyMatrix = habits.some((h) => Array.isArray(h.dailyChecks) && h.dailyChecks.length > 0);
+  const hasReview = Boolean(reviewContent.trim() || nextWeekPlan.trim());
 
-  const sectionHeaderStyle: React.CSSProperties = {
-    display: 'flex',
-    alignItems: 'center',
-    gap: '8px',
-    marginBottom: '16px',
-    color: 'var(--lm-paper-text)',
-    fontWeight: 600,
-    fontSize: '16px',
-    borderBottom: '2px solid var(--lm-paper-line)',
-    paddingBottom: '8px',
-  };
+  const resolvedProjects = useMemo(
+    () =>
+      (progressTasks || [])
+        .map((task) => ({
+          task,
+          metrics: resolveTaskProgressMetrics(task, endDate, dayStartHour),
+        }))
+        .filter(
+          (item): item is { task: Task & { trend?: number[] }; metrics: NonNullable<ReturnType<typeof resolveTaskProgressMetrics>> } =>
+            item.metrics !== null,
+        ),
+    [dayStartHour, endDate, progressTasks],
+  );
 
-  const statValueStyle: React.CSSProperties = {
-    fontSize: '28px',
-    fontWeight: 700,
-    color: 'var(--lm-paper-accent)',
-    lineHeight: 1.2,
-  };
-
-  const statLabelStyle: React.CSSProperties = {
-    fontSize: '12px',
-    color: 'var(--lm-paper-text-secondary)',
-    marginBottom: '4px',
-  };
-
-  const formatDurationText = (minutes: number) => {
-    const d = formatDuration(minutes);
-    return d.unit === 'h' ? `${d.value}h` : `${d.value}m`;
-  };
-
-  const hasFocusTrendData = dailyFocus.some((item) => Number.isFinite(item.value) && item.value > 0);
-  const sortedTagDistribution = [...tagDistribution]
-    .filter((entry) => Number.isFinite(entry.value) && entry.value > 0)
-    .sort((a, b) => b.value - a.value);
-  const totalTagMinutes = sortedTagDistribution.reduce((acc, cur) => acc + cur.value, 0);
-  const formattedDietCost = dietStats ? Math.round(dietStats.totalCost * 100) / 100 : 0;
-  const startYear = dayjs(startDate).format('YYYY');
-  const endYear = dayjs(endDate).format('YYYY');
-  const yearSubtitle = startYear === endYear ? startYear : `${startYear} - ${endYear}`;
+  const hasHealthSummary = Boolean(
+    dietStats
+    || (sleepStats?.influence && (sleepStats.influence.positive.length > 0 || sleepStats.influence.negative.length > 0)),
+  );
 
   return (
-    <div id="weekly-summary-export" style={containerStyle} data-theme={theme}>
-      {/* Decorative Top Bar */}
-      <div style={{ 
-        position: 'absolute', top: 0, left: 0, right: 0, height: '8px', 
-        background: 'linear-gradient(90deg, var(--lm-paper-accent), var(--lm-paper-accent-hover))'
-      }} />
-
-      {/* Header */}
-      <div style={{ marginBottom: '32px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <div>
-          <div style={{ 
-             fontSize: '12px', 
-             letterSpacing: '2px', 
-             textTransform: 'uppercase', 
-             color: 'var(--lm-paper-accent)',
-             fontWeight: 700,
-             marginBottom: '4px'
-          }}>周度回顾</div>
-          <Title level={2} style={{ margin: 0, color: 'var(--lm-paper-text)' }}>本周总结</Title>
-        </div>
-        <div style={{ textAlign: 'right' }}>
-          <Title level={4} style={{ margin: 0, color: 'var(--lm-paper-text)' }}>
-            {dayjs(startDate).format('MM.DD')} - {dayjs(endDate).format('MM.DD')}
-          </Title>
-          <Text style={{ color: 'var(--lm-paper-text-secondary)' }}>{yearSubtitle}</Text>
-        </div>
-      </div>
-
-      {/* Stats Cards */}
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1fr', gap: '20px', marginBottom: '32px' }}>
-        <div style={cardStyle}>
-          <div style={statLabelStyle}>总专注时长</div>
-          <div style={statValueStyle}>{formatDurationText(stats.totalFocus)}</div>
-        </div>
-        <div style={cardStyle}>
-          <div style={statLabelStyle}>日均专注</div>
-          <div style={statValueStyle}>{formatDurationText(stats.avgFocus)}</div>
-        </div>
-        <div style={cardStyle}>
-          <div style={statLabelStyle}>任务完成率</div>
-          <div style={statValueStyle}>{stats.completionRate}</div>
-        </div>
-        <div style={cardStyle}>
-          <div style={statLabelStyle}>平均睡眠</div>
-          <div style={statValueStyle}>
-            {sleepStats && sleepStats.totalRecords > 0 
-              ? formatDurationText(sleepStats.avgDuration) 
-              : <span style={{ fontSize: '16px', color: 'var(--lm-paper-text-tertiary)', fontWeight: 'normal' }}>暂无记录</span>
-            }
+    <ExportPosterShell
+      id="weekly-summary-export"
+      testId="weekly-summary-export"
+      theme={resolvedTheme}
+      colorMode={resolvedColorMode}
+      palette={palette}
+    >
+      <header className="lm-export-hero">
+        <div className="lm-export-hero__left">
+          <div className="lm-export-issue-row">
+            <span className="lm-export-issue-badge">{formatExportIsoWeekBadge(startDate)}</span>
+            <span className="lm-export-issue-sep" aria-hidden="true">·</span>
+            <span className="lm-export-issue-meta">{dayCount} 天成长复盘</span>
           </div>
-          {sleepStats && sleepStats.totalRecords > 0 && (
-            <div style={{ fontSize: '12px', color: 'var(--lm-paper-text-secondary)', marginTop: '4px' }}>
-              质量: {QUALITY_OPTIONS.find(q => q.value === Math.round(sleepStats.avgQuality))?.label || '未知'} ({sleepStats.avgQuality.toFixed(1)})
-            </div>
-          )}
+          <h1 className="lm-export-title">本周总结</h1>
         </div>
-      </div>
+        <div className="lm-export-hero__date">
+          <span className="lm-export-hero__date-sub">统计周期</span>
+          <div className="lm-export-hero__range-big">{formatRangeShortSpan(startDate, endDate)}</div>
+          <span className="lm-export-hero__date-sub">{formatExportYearHeader(startDate, endDate)}</span>
+        </div>
+      </header>
 
-      {/* Charts Section */}
-      <Row gutter={24} style={{ marginBottom: '12px' }}>
-        <Col span={16}>
-          <div style={{ ...cardStyle, height: '320px', display: 'flex', flexDirection: 'column' }}>
-            <div style={sectionHeaderStyle}>
-              <FigmaIcon name="trend-up" size={16} style={{ color: 'var(--lm-paper-accent)' }} />
-              专注趋势
-            </div>
-            {hasFocusTrendData ? (
-              <div style={{ flex: 1, minHeight: 0 }}>
-                <ResponsiveContainer width="100%" height="100%">
-                  <LineChart data={dailyFocus} margin={{ top: 10, right: 16, left: 4, bottom: 4 }}>
-                    <CartesianGrid strokeDasharray="3 3" stroke={gridColor} vertical={false} />
-                    <XAxis 
-                      dataKey="label" 
-                      tick={axisStyle} 
-                      axisLine={{ stroke: gridColor }}
-                      tickLine={false}
-                    />
-                    <YAxis 
-                      width={44}
-                      tick={axisStyle} 
-                      axisLine={false}
-                      tickLine={false}
-                      tickFormatter={(val) => val >= 60 ? `${(val/60).toFixed(1)}h` : `${val}m`}
-                    />
-                    <Tooltip 
-                      contentStyle={{ 
-                        backgroundColor: 'var(--lm-paper-surface-elevated)',
-                        borderColor: 'var(--lm-paper-line)',
-                        color: 'var(--lm-paper-text)',
-                        borderRadius: '8px'
-                      }}
-                      formatter={(val) => {
-                        const n = typeof val === 'number' ? val : Number(val ?? 0);
-                        const safe = Number.isFinite(n) ? n : 0;
-                        return [formatDurationText(safe), '专注时长'];
-                      }}
-                    />
-                    <Line 
-                      type="monotone" 
-                      dataKey="value" 
-                      stroke="var(--lm-paper-accent)"
-                      strokeWidth={3}
-                      dot={{ fill: 'var(--lm-paper-surface)', stroke: 'var(--lm-paper-accent)', strokeWidth: 2, r: 4 }}
-                      activeDot={{ r: 6 }}
-                      isAnimationActive={false}
-                    />
-                  </LineChart>
-                </ResponsiveContainer>
-              </div>
-            ) : (
-              <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--lm-paper-text-tertiary)' }}>
-                暂无趋势数据
-              </div>
-            )}
+      <section className="lm-export-kpi-strip" aria-label="周期核心指标">
+        <div className="lm-export-kpi-cell">
+          <div className="lm-export-kpi-cell__copy">
+            <span className="lm-export-kpi-cell__label">总专注时长</span>
+            <span className="lm-export-kpi-cell__value">
+              <ExportDurationValue minutes={stats.totalFocus} />
+            </span>
+            <span className="lm-export-kpi-cell__sub">共 {dayCount} 天</span>
           </div>
-        </Col>
-        <Col span={8}>
-          <div style={{ ...cardStyle, height: '320px', display: 'flex', flexDirection: 'column' }}>
-            <div style={sectionHeaderStyle}>
-              <FigmaIcon name="bar-chart" size={16} style={{ color: 'var(--lm-paper-accent)' }} />
-              专注分布
-            </div>
-            {sortedTagDistribution.length > 0 ? (
-              <div style={{ flex: 1, minHeight: 0 }}>
-                <ResponsiveContainer width="100%" height="100%">
-                  <PieChart>
-                    <Pie
-                      data={sortedTagDistribution}
-                      cx="50%"
-                      cy="50%"
-                      innerRadius={60}
-                      outerRadius={80}
-                      paddingAngle={2}
-                      dataKey="value"
-                      isAnimationActive={false}
-                      stroke="none"
-                    >
-                      {sortedTagDistribution.map((entry, index) => (
-                        <Cell key={`${entry.name}-${index}`} fill={chartColors[index % chartColors.length]} />
-                      ))}
-                    </Pie>
-                    <Tooltip 
-                      contentStyle={{ 
-                        borderRadius: 8, 
-                        border: 'none', 
-                        boxShadow: '0 4px 12px rgba(0,0,0,0.1)', 
-                        background: 'var(--lm-paper-surface-elevated)',
-                        color: 'var(--lm-paper-text)'
-                      }}
-                      itemStyle={{ color: 'var(--lm-paper-text)' }}
-                      formatter={(value) => {
-                        const n = typeof value === 'number' ? value : Number(value ?? 0);
-                        const safe = Number.isFinite(n) ? n : 0;
-                        return [formatDurationText(safe), ''];
-                      }}
-                    />
-                  </PieChart>
-                </ResponsiveContainer>
-              </div>
-            ) : (
-              <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--lm-paper-text-tertiary)' }}>
-                暂无数据
-              </div>
-            )}
+        </div>
+        <div className="lm-export-kpi-cell">
+          <div className="lm-export-kpi-cell__copy">
+            <span className="lm-export-kpi-cell__label">日均专注</span>
+            <span className="lm-export-kpi-cell__value">
+              <ExportDurationValue minutes={stats.avgFocus} />
+            </span>
+            <span className="lm-export-kpi-cell__sub">每日均值</span>
           </div>
-        </Col>
-      </Row>
-
-      {/* Legend Row */}
-      {sortedTagDistribution.length > 0 && (
-        <div style={{ ...cardStyle, padding: '16px 20px', marginBottom: '20px' }}>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '16px 24px' }}>
-                {sortedTagDistribution.map((entry, index) => {
-                    const color = chartColors[index % chartColors.length];
-                    const percent = totalTagMinutes > 0 ? Math.round((entry.value / totalTagMinutes) * 100) : 0;
-                    return (
-                        <div key={`${entry.name}-${index}`} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                            <div style={{ width: 8, height: 8, borderRadius: '50%', background: color }} />
-                            <Text style={{ fontSize: 12, color: 'var(--lm-paper-text-secondary)' }}>{entry.name}</Text>
-                            <Text strong style={{ fontSize: 12, color: 'var(--lm-paper-text)' }}>{percent}%</Text>
-                            <Text style={{ fontSize: 12, color: 'var(--lm-paper-text-tertiary)' }}>({formatDurationText(entry.value)})</Text>
-                        </div>
-                    );
-                })}
-            </div>
         </div>
-      )}
-
-      {/* Habits Section */}
-      <div style={{ marginBottom: '20px' }}>
-        <div style={sectionHeaderStyle}>
-          <FigmaIcon name="fire" size={16} style={{ color: 'var(--lm-paper-accent)' }} />
-          习惯概览
-        </div>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))', gap: '12px' }}>
-          {habits.map(habit => (
-            <div key={habit.id} style={{ 
-              backgroundColor: 'var(--lm-paper-bg)',
-              borderRadius: '8px',
-              padding: '12px',
-              borderLeft: `3px solid ${habit.color || 'var(--lm-paper-accent)'}`,
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              gap: '12px',
-              minWidth: 0,
-              overflow: 'hidden'
-            }}>
-              <div style={{ minWidth: 0, flex: 1 }}>
-                <div style={{ fontWeight: 500, color: 'var(--lm-paper-text)', fontSize: '14px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{habit.title}</div>
-                <div style={{ fontSize: '12px', color: 'var(--lm-paper-text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                   目标: {habit.goal} {habit.unit}
-                </div>
-              </div>
-              <div style={{ textAlign: 'right', flexShrink: 0 }}>
-                 <div style={{ fontSize: '18px', fontWeight: 700, color: 'var(--lm-paper-accent)', fontVariantNumeric: 'tabular-nums' }}>
-                   {habit.completedDays}
-                 </div>
-                 <div style={{ fontSize: '10px', color: 'var(--lm-paper-text-tertiary)' }}>天达成</div>
-              </div>
-            </div>
-          ))}
-          {habits.length === 0 && <Text type="secondary">本周无习惯记录</Text>}
-        </div>
-      </div>
-
-      {/* Sleep Influence Section */}
-      {sleepStats && sleepStats.influence && (sleepStats.influence.positive.length > 0 || sleepStats.influence.negative.length > 0) && (
-        <div style={{ marginBottom: '20px' }}>
-          <div style={sectionHeaderStyle}>
-            <FigmaIcon name="bar-chart" size={16} style={{ color: 'var(--lm-paper-accent)' }} />
-            睡眠影响因素
+        <div className="lm-export-kpi-cell">
+          <div className="lm-export-kpi-cell__copy">
+            <span className="lm-export-kpi-cell__label">任务完成率</span>
+            <span className="lm-export-kpi-cell__value">{stats.completionRate}</span>
+            {stats.completionDetail ? (
+              <span className="lm-export-kpi-cell__sub">{stats.completionDetail}</span>
+            ) : null}
           </div>
-          <div style={{ display: 'flex', gap: '20px' }}>
-            <div style={{ flex: 1, minWidth: 0, backgroundColor: 'var(--lm-paper-bg)', padding: '16px', borderRadius: '8px', overflow: 'hidden' }}>
-              <div style={{ fontSize: '12px', color: 'var(--lm-paper-text-secondary)', marginBottom: '8px' }}>积极因素 (提升质量)</div>
-              {sleepStats.influence.positive.length > 0 ? (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                  {sleepStats.influence.positive.slice(0, 3).map((item, index) => (
-                    <div key={`${item.name}-${index}`} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', minWidth: 0 }}>
-                      <span style={{ fontSize: '13px', color: 'var(--lm-paper-text)', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.name}</span>
-                      <span style={{ fontSize: '12px', color: 'var(--lm-paper-accent-strong)', fontWeight: 600, flexShrink: 0, fontVariantNumeric: 'tabular-nums' }}>+{item.impact.toFixed(1)}%</span>
-                    </div>
+        </div>
+        <div className="lm-export-kpi-cell">
+          <div className="lm-export-kpi-cell__copy">
+            <span className="lm-export-kpi-cell__label">平均睡眠</span>
+            <span className="lm-export-kpi-cell__value">
+              {sleepStats && sleepStats.totalRecords > 0 ? (
+                <ExportDurationValue minutes={sleepStats.avgDuration} />
+              ) : (
+                <span className="lm-export-unit">未记录</span>
+              )}
+            </span>
+            <span className="lm-export-kpi-cell__sub">
+              {sleepStats && sleepStats.totalRecords > 0
+                ? `${sleepStats.avgQuality.toFixed(1)} 分 · ${resolveSleepQualityLabel(sleepStats.avgQuality)}`
+                : '暂无睡眠样本'}
+            </span>
+          </div>
+        </div>
+      </section>
+
+      <section className="lm-export-charts-two-col">
+        <div className="lm-export-tint-block">
+          <div className="lm-export-tint-block__head">
+            <span className="lm-export-tint-block__title">{dayCount} 日专注节奏</span>
+            <span className="lm-export-tint-block__meta">
+              虚线为日均 {formatExportDurationPlain(stats.avgFocus)}
+            </span>
+          </div>
+          <DailyBarTrendChart days={dailyFocus} avgMinutes={stats.avgFocus} palette={palette} />
+        </div>
+        <div className="lm-export-tint-block">
+          <div className="lm-export-tint-block__head">
+            <span className="lm-export-tint-block__title">专注分布</span>
+            <span className="lm-export-tint-block__meta">{sortedTags.length} 个标签</span>
+          </div>
+          <FocusDonutChart items={sortedTags} totalMinutes={stats.totalFocus} palette={palette} />
+        </div>
+      </section>
+
+      {habits.length > 0 ? (
+        <section className="lm-export-section lm-export-section--ruled">
+          <div className="lm-export-sec-head">
+            <div className="lm-export-sec-head__left">
+              <ExportSectionIcon kind="habit" color={palette.accent} />
+              <h2 className="lm-export-sec-head__title">习惯打卡节奏</h2>
+            </div>
+            <span className="lm-export-sec-head__meta">
+              {hasDailyMatrix ? '逐日完成情况' : `统计周期 ${dayCount} 天`}
+            </span>
+          </div>
+          {hasDailyMatrix ? (
+            <table className="lm-export-habit-matrix">
+              <thead>
+                <tr>
+                  <th>习惯名称</th>
+                  {dailyFocus.map((day) => (
+                    <th key={day.date}>{formatShortDayTick(day.label, day.date)}</th>
                   ))}
-                </div>
-              ) : <Text type="secondary" style={{ fontSize: '12px' }}>暂无显著积极因素</Text>}
-            </div>
-            <div style={{ flex: 1, minWidth: 0, backgroundColor: 'var(--lm-paper-bg)', padding: '16px', borderRadius: '8px', overflow: 'hidden' }}>
-              <div style={{ fontSize: '12px', color: 'var(--lm-paper-text-secondary)', marginBottom: '8px' }}>消极因素 (降低质量)</div>
-              {sleepStats.influence.negative.length > 0 ? (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                  {sleepStats.influence.negative.slice(0, 3).map((item, index) => (
-                    <div key={`${item.name}-${index}`} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', minWidth: 0 }}>
-                      <span style={{ fontSize: '13px', color: 'var(--lm-paper-text)', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.name}</span>
-                      <span style={{ fontSize: '12px', color: 'var(--lm-paper-danger)', fontWeight: 600, flexShrink: 0, fontVariantNumeric: 'tabular-nums' }}>{item.impact.toFixed(1)}%</span>
-                    </div>
-                  ))}
-                </div>
-              ) : <Text type="secondary" style={{ fontSize: '12px' }}>暂无显著消极因素</Text>}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Diet Health Section */}
-      {dietStats && (
-        <div style={{ marginBottom: '20px' }}>
-          <div style={sectionHeaderStyle}>
-            <FigmaIcon name="utensils" size={16} style={{ color: 'var(--lm-paper-accent)' }} />
-            饮食健康
-          </div>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1fr', gap: '20px' }}>
-            <div style={cardStyle}>
-              <div style={statLabelStyle}>区间总饮水</div>
-              <div style={statValueStyle}>{dietStats.totalWater}<span style={{fontSize: '14px', marginLeft: 4, fontWeight: 400}}>ml</span></div>
-            </div>
-            <div style={cardStyle}>
-              <div style={statLabelStyle}>记录用餐次数</div>
-              <div style={statValueStyle}>{dietStats.totalMeals}<span style={{fontSize: '14px', marginLeft: 4, fontWeight: 400}}>次</span></div>
-            </div>
-            <div style={cardStyle}>
-              <div style={statLabelStyle}>外卖比例</div>
-              <div style={{ ...statValueStyle, color: 'var(--lm-paper-warn-strong)' }}>{dietStats.takeoutRate}<span style={{fontSize: '14px', marginLeft: 4, fontWeight: 400}}>%</span></div>
-            </div>
-            <div style={cardStyle}>
-              <div style={statLabelStyle}>饮食总支出</div>
-              <div style={{ ...statValueStyle, color: 'var(--lm-paper-warn)' }}>{formattedDietCost}<span style={{fontSize: '14px', marginLeft: 4, fontWeight: 400}}>元</span></div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Project Progress Tasks */}
-      {progressTasks && progressTasks.length > 0 && (
-        <div style={{ marginBottom: '20px' }}>
-          <div style={sectionHeaderStyle}>
-            <FigmaIcon name="bar-chart" size={16} style={{ color: 'var(--lm-paper-accent)' }} />
-            项目进度
-          </div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: '16px' }}>
-            {progressTasks.map(task => {
-                const metrics = resolveTaskProgressMetrics(task, endDate, dayStartHour);
-                if (!metrics) return null;
-                const percent = metrics.percent;
-                const projectStatus = getProjectStatus(task, endDate, dayStartHour);
-                const isCompleted = projectStatus === 'completed' || percent >= 100;
-                const dateSummary = getProjectDateSummary(task, endDate, dayStartHour);
-
-                // Prepare sparkline data if available
-                const trendData = task.trend ? task.trend.map((val, idx) => ({ idx, val })) : [];
-                const hasSparklineData = trendData.some((point) => Number.isFinite(point.val) && point.val > 0);
-
-                return (
-                  <div key={task.id} style={{ 
-                    padding: '16px', 
-                    backgroundColor: 'var(--lm-paper-bg)',
-                    borderRadius: '8px',
-                    border: '1px solid var(--lm-paper-line)',
-                    borderLeft: `4px solid ${task.color || 'var(--lm-paper-accent)'}`,
-                    position: 'relative',
-                    overflow: 'hidden'
-                  }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px', position: 'relative', zIndex: 2 }}>
-                        <div style={{ maxWidth: '180px' }}>
-                          <div style={{
-                              fontWeight: 600,
-                              color: 'var(--lm-paper-text)',
-                              fontSize: '14px',
-                              whiteSpace: 'nowrap',
-                              overflow: 'hidden',
-                              textOverflow: 'ellipsis'
-                          }}>
-                              {task.title}
-                          </div>
-                          {dateSummary && <div style={{ fontSize: '11px', color: 'var(--lm-paper-text-tertiary)', marginTop: 4 }}>{dateSummary}</div>}
-                        </div>
-                        <span style={{ fontSize: '12px', color: 'var(--lm-paper-text-secondary)', fontWeight: 500 }}>
-                            {percent}%
+                  <th>达成</th>
+                </tr>
+              </thead>
+              <tbody>
+                {habits.map((h) => {
+                  const checks = dailyFocus.map((_, idx) => Boolean(h.dailyChecks?.[idx]));
+                  const doneCount = checks.filter(Boolean).length;
+                  return (
+                    <tr key={h.id}>
+                      <td>
+                        {h.title}
+                        <span className="lm-export-habit-matrix__sub">
+                          目标 {h.goal}{h.unit}
                         </span>
+                      </td>
+                      {checks.map((ok, idx) => (
+                        <td key={idx}>
+                          <span className={`lm-export-matrix-cell${ok ? ' is-done' : ''}`}>
+                            {ok ? <ExportCheckmarkSvg color={palette.onAccent} size={14} strokeWidth={3.2} /> : null}
+                          </span>
+                        </td>
+                      ))}
+                      <td>{doneCount}/{dailyFocus.length} 天</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          ) : (
+            <div className="lm-export-monthly-habits-grid">
+              {habits.map((h) => {
+                const pct = Math.max(0, Math.min(100, Math.round((h.completedDays / dayCount) * 100)));
+                return (
+                  <div className="lm-export-monthly-habit-item" key={h.id}>
+                    <div className="lm-export-monthly-habit-item__top">
+                      <strong>{h.title}</strong>
+                      <span>{h.completedDays} / {dayCount} 天 · {pct}%</span>
                     </div>
-                    
-                    {/* Progress Bar */}
-                    <div style={{ 
-                        height: '6px', 
-                        width: '100%', 
-                        backgroundColor: 'var(--lm-paper-line)',
-                        borderRadius: '3px',
-                        overflow: 'hidden',
-                        marginBottom: '8px',
-                        position: 'relative',
-                        zIndex: 2
-                    }}>
-                        <div style={{ 
-                            height: '100%', 
-                            width: `${percent}%`, 
-                            backgroundColor: isCompleted ? 'var(--lm-paper-accent-strong)' : (task.color || 'var(--lm-paper-accent)'),
-                            borderRadius: '3px'
-                        }} />
-                    </div>
-
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', position: 'relative', zIndex: 2 }}>
-                       <div style={{ fontSize: '11px', color: 'var(--lm-paper-text-tertiary)' }}>
-                          {metrics.currentDisplay} / {metrics.totalDisplay} {metrics.unit}
-                       </div>
-                       {hasSparklineData && (
-                         <div style={{ width: '60px', height: '20px' }}>
-                            <ResponsiveContainer width="100%" height="100%">
-                              <LineChart data={trendData}>
-                                <Line type="monotone" dataKey="val" stroke={task.color || 'var(--lm-paper-accent)'} strokeWidth={2} dot={false} isAnimationActive={false} />
-                              </LineChart>
-                            </ResponsiveContainer>
-                         </div>
-                       )}
+                    <div className="lm-export-progress-track">
+                      <div className="lm-export-progress-fill" style={{ width: `${pct}%` }} />
                     </div>
                   </div>
                 );
+              })}
+            </div>
+          )}
+        </section>
+      ) : null}
+
+      {resolvedProjects.length > 0 ? (
+        <section className="lm-export-section lm-export-section--ruled">
+          <div className="lm-export-sec-head">
+            <div className="lm-export-sec-head__left">
+              <ExportSectionIcon kind="project" color={palette.accent} />
+              <h2 className="lm-export-sec-head__title">项目推进</h2>
+            </div>
+            <span className="lm-export-sec-head__meta">{resolvedProjects.length} 个活跃项目</span>
+          </div>
+          <div className="lm-export-projects-grid">
+            {resolvedProjects.map(({ task, metrics }) => {
+              const pct = Math.max(0, Math.min(100, Math.round(metrics.percent)));
+              const status = getProjectStatus(task, endDate, dayStartHour);
+              const dateSummary = getProjectDateSummary(task, endDate, dayStartHour);
+              return (
+                <div className="lm-export-project-card" key={task.id} data-project-status={status}>
+                  <div className="lm-export-project-card__top">
+                    <div>
+                      <div className="lm-export-project-card__title">{task.title}</div>
+                      {dateSummary ? (
+                        <div className="lm-export-project-card__date">{dateSummary}</div>
+                      ) : null}
+                    </div>
+                    <span className="lm-export-project-card__pct">{pct}%</span>
+                  </div>
+                  <div className="lm-export-progress-track">
+                    <div className="lm-export-progress-fill" style={{ width: `${pct}%` }} />
+                  </div>
+                  <div className="lm-export-project-card__foot">
+                    <span>{metrics.currentDisplay} / {metrics.totalDisplay} {metrics.unit}</span>
+                    <ProjectSparkline values={task.trend} palette={palette} />
+                  </div>
+                </div>
+              );
             })}
           </div>
-        </div>
-      )}
+        </section>
+      ) : null}
 
-      <Row gutter={24}>
-        {/* Review Content */}
-        <Col span={12}>
-          <div style={cardStyle}>
-            <div style={sectionHeaderStyle}>
-              <FigmaIcon name="sparkle" size={16} style={{ color: 'var(--lm-paper-accent)' }} />
-              本周复盘
+      {hasHealthSummary ? (
+        <section className="lm-export-section lm-export-section--ruled">
+          <div className="lm-export-sec-head">
+            <div className="lm-export-sec-head__left">
+              <ExportSectionIcon kind="health" color={palette.accent} />
+              <h2 className="lm-export-sec-head__title">睡眠与饮食观察</h2>
             </div>
-            <div style={{ minHeight: '150px' }}>
-              {reviewContent ? (
-                 <div className="markdown-body" style={{ background: 'transparent', fontSize: '14px' }}>
-                    <MarkdownEditor 
-                        value={reviewContent} 
-                        onChange={() => {}} 
-                        readOnly={true}
-                        height="auto" 
-                    />
-                </div>
+            <span className="lm-export-sec-head__meta">客观汇总</span>
+          </div>
+          <ExportHealthSummaryGrid
+            sleepStats={sleepStats}
+            dietStats={dietStats}
+            periodDays={dayCount}
+          />
+        </section>
+      ) : null}
+
+      {hasReview ? (
+        <section className="lm-export-section lm-export-section--ruled">
+          <div className="lm-export-sec-head">
+            <div className="lm-export-sec-head__left">
+              <ExportSectionIcon kind="review" color={palette.accent} />
+              <h2 className="lm-export-sec-head__title">本周复盘与下周计划</h2>
+            </div>
+            <span className="lm-export-sec-head__meta">本人手写记录</span>
+          </div>
+          <div className="lm-export-review-two-col">
+            <div className="lm-export-review-pane">
+              <div className="lm-export-review-pane__title">本周复盘</div>
+              {reviewContent.trim() ? (
+                <ExportMarkdownContent markdown={reviewContent} palette={palette} />
               ) : (
-                <Text type="secondary">未填写复盘内容</Text>
+                <div className="lm-export-empty">暂无复盘记录</div>
+              )}
+            </div>
+            <div className="lm-export-review-pane">
+              <div className="lm-export-review-pane__title">下周计划</div>
+              {nextWeekPlan.trim() ? (
+                <ExportMarkdownContent markdown={nextWeekPlan} palette={palette} />
+              ) : (
+                <div className="lm-export-empty">暂无下周计划</div>
               )}
             </div>
           </div>
-        </Col>
-        
-        {/* Next Week Plan */}
-        <Col span={12}>
-          <div style={cardStyle}>
-            <div style={sectionHeaderStyle}>
-              <FigmaIcon name="calendar" size={16} style={{ color: 'var(--lm-paper-accent)' }} />
-              下周计划
-            </div>
-            <div style={{ minHeight: '150px' }}>
-              {nextWeekPlan ? (
-                 <div className="markdown-body" style={{ background: 'transparent', fontSize: '14px' }}>
-                    <MarkdownEditor 
-                        value={nextWeekPlan} 
-                        onChange={() => {}} 
-                        readOnly={true}
-                        height="auto" 
-                    />
-                </div>
-              ) : (
-                <Text type="secondary">未制定下周计划</Text>
-              )}
-            </div>
-          </div>
-        </Col>
-      </Row>
+        </section>
+      ) : null}
 
-      {/* Footer */}
-      <div style={{ 
-        marginTop: '20px', 
-        paddingTop: '16px', 
-        borderTop: '1px solid var(--lm-paper-line)',
-        display: 'flex', 
-        justifyContent: 'space-between', 
-        alignItems: 'center' 
-      }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            {/* Use base64 or absolute path for html2canvas compatibility if needed, but import usually works */}
-            <img 
-              src={appIconUrl} 
-              alt="LifeManager" 
-              style={{ width: '24px', height: '24px', borderRadius: '6px', display: 'block' }} 
-              crossOrigin="anonymous"
-            />
-            <Text style={{ fontSize: '12px', color: 'var(--lm-paper-text-secondary)', fontWeight: 500 }}>
-              LifeManager
-            </Text>
-        </div>
-        <Text type="secondary" style={{ fontSize: '12px', color: 'var(--lm-paper-text-tertiary)' }}>
-          {username} • 生成于 {dayjs().format('YYYY-MM-DD HH:mm')}
-        </Text>
-      </div>
-    </div>
+      {aiReflection && aiReflection.observations.length > 0 ? (
+        <section className="lm-export-ai-box">
+          <div className="lm-export-sec-head">
+            <div className="lm-export-sec-head__left">
+              <ExportSectionIcon kind="spark" color={palette.accent} />
+              <h2 className="lm-export-sec-head__title">AI 周复盘摘要</h2>
+            </div>
+            <span className="lm-export-sec-head__meta">由 AI 助手基于本周真实记录整理</span>
+          </div>
+          <div className="lm-export-ai-obs-grid">
+            {aiReflection.observations.map((obs, idx) => (
+              <div className="lm-export-ai-obs-item" key={`${obs.dimension}-${idx}`}>
+                <div className="lm-export-ai-obs-item__meta">
+                  <span className="lm-export-sq-tag lm-export-sq-tag--accent">{obs.dimension}</span>
+                  <span className="lm-export-sq-tag">{obs.status}</span>
+                </div>
+                <p className="lm-export-ai-obs-item__text">{obs.text}</p>
+                {obs.evidence ? <p className="lm-export-ai-obs-item__ev">{obs.evidence}</p> : null}
+              </div>
+            ))}
+          </div>
+          {aiReflection.action ? (
+            <div className="lm-export-ai-action-row">
+              <div>
+                <strong>已确认的下周小行动：</strong>
+                {aiReflection.action}
+              </div>
+              {aiReflection.actionAccepted !== false ? (
+                <span className="lm-export-sq-tag lm-export-sq-tag--accent">已写入任务</span>
+              ) : null}
+            </div>
+          ) : null}
+          {aiReflection.encouragement ? (
+            <p style={{ fontSize: 13.5, color: palette.textSecondary }}>{aiReflection.encouragement}</p>
+          ) : null}
+        </section>
+      ) : null}
+
+      <ExportPosterFooter />
+    </ExportPosterShell>
   );
 };
 

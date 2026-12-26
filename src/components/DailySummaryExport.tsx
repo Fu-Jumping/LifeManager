@@ -1,21 +1,7 @@
-import React from 'react';
+import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import dayjs from 'dayjs';
 import 'dayjs/locale/zh-cn';
-import { FigmaIcon, type FigmaIconName } from './design-system';
-import {
-  CartesianGrid,
-  Cell,
-  Line,
-  LineChart,
-  Pie,
-  PieChart,
-  ReferenceLine,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from 'recharts';
-
+import homeV1Assets from '../assets/home-v1/homeV1AssetManifest';
 import { getDailyProjectCollections } from '../services/projectCollections';
 import { getProjectDateSummary, getProjectStatus, isProjectTask } from '../services/projectRules';
 import { resolveTaskProgressMetrics } from '../services/taskProgressMetrics';
@@ -24,17 +10,48 @@ import {
   resolveNetSleepDurationMinutes,
   resolveTotalNapDurationMinutes,
 } from '../services/wellnessTrends';
-import { parseMarkdown, type Block } from '../utils/markdownUtils';
-import { formatDuration, formatTimeRange } from '../utils/timeUtils';
+import { parseMarkdown } from '../utils/markdownUtils';
 import { isSafeImageSrc, resolveLocalMediaDisplayUrl } from '../utils/urlUtils';
 import { useDailyQuote } from '../hooks/useAphorism';
-import type { Task, Habit, HabitRecord, FocusLog, SleepRecord, DietRecord, DailyWater, DailySummarySections } from '../types';
-import type { ThemeMode } from '../context/ThemeContext';
-import { QUALITY_OPTIONS, SLEEP_TAGS } from './Sleep/constants';
+import { useTheme, type ThemeMode } from '../context/ThemeContext';
+import type {
+  DailySummarySections,
+  DailyWater,
+  DietRecord,
+  FocusLog,
+  Habit,
+  HabitRecord,
+  SleepRecord,
+  Task,
+} from '../types';
+import { SLEEP_TAGS } from './Sleep/constants';
 import { findActiveHabitRecord, isActiveFocusLog, isActiveHabit } from '../utils/syncFilters';
 import { isHabitDueOnDate } from '../utils/habitSchedule';
-import { parseHourMinute, toLogicalDayMinutes } from '../utils/logicalDate';
+import { toLogicalDayMinutes } from '../utils/logicalDate';
 import { DEFAULT_DAILY_SUMMARY_SECTIONS } from '../shared/settings';
+import { ExportDurationValue, ExportPosterFooter, ExportPosterShell } from './summary-export/ExportPosterShell';
+import { ExportMarkdownContent } from './summary-export/ExportMarkdownContent';
+import {
+  formatChineseWeekday,
+  formatMealMeta,
+  resolveSleepQualityLabel,
+} from './summary-export/exportFormatters';
+import {
+  ExportCheckmarkSvg,
+  ExportSectionIcon,
+  FocusDonutChart,
+  FocusRibbonChart,
+  MealPeriodIcon,
+  type MealIconKind,
+} from './summary-export/exportSvgCharts';
+import { mergeConsecutiveFocusLogs } from './summary-export/exportFocusMath';
+import {
+  getExportPalette,
+  resolveExportColorMode,
+  resolveExportDotColor,
+  resolveExportTheme,
+  type ExportColorMode,
+} from './summary-export/exportThemeTokens';
 import './DailySummaryExport.css';
 
 interface DailySummaryExportProps {
@@ -52,271 +69,70 @@ interface DailySummaryExportProps {
   journal: string;
   tomorrowTasks: Task[];
   theme?: ThemeMode;
+  colorMode?: ExportColorMode;
   username?: string;
   sleep?: SleepRecord;
+  previousSleep?: SleepRecord;
   dietRecords?: DietRecord[];
   waterRecord?: DailyWater;
+  habitStreaks?: Record<string, number>;
   sectionVisibility?: DailySummarySections;
   dayStartHour?: number;
 }
 
 export type DailySummaryExportPropsForTest = DailySummaryExportProps;
 
-// 纸面图表色板：首位为纸面强调色（--lm-paper-accent），其余为低饱和的纸面中性辅助色。
-// 图表调色属于数据可视化预设，保留固定色值以保证导出长图跨主题一致。
-const CHART_COLORS = ['#2A8851', '#8C6D4F', '#4E7A9E', '#B54736', '#6F5FA8', '#3F8FA3', '#B98A2E', '#5D6B58'];
+type DailyLayoutMode =
+  | 'two-col'
+  | 'stacked-long-journal'
+  | 'stacked-many-tasks'
+  | 'stacked-journal-only'
+  | 'stacked-no-journal';
 
-// 导出小节的线性图标（统一来自 Figma 图标库），保持原温室图标各自的语义。
-const EXPORT_SECTION_ICONS = {
-  sleep: 'moon',
-  diet: 'utensils',
-  focusDistribution: 'chart-pie',
-  timeline: 'clock',
-  focusRecords: 'timer',
-  habits: 'checklist',
-  journal: 'book',
-  tasks: 'clipboard',
-  tomorrow: 'calendar',
-  projectProgress: 'trend-up',
-} as const satisfies Record<string, FigmaIconName>;
+type TomorrowPlacement = 'none' | 'bottom' | 'left' | 'right';
 
-export type DailySummaryExportIconName = keyof typeof EXPORT_SECTION_ICONS;
-
-const mealTypeLabel: Record<string, string> = {
-  breakfast: '早',
-  lunch: '午',
-  dinner: '晚',
-  snack: '零',
+const MEAL_META: Record<string, { label: string; kind: MealIconKind }> = {
+  breakfast: { label: '早餐', kind: 'breakfast' },
+  lunch: { label: '午餐', kind: 'lunch' },
+  dinner: { label: '晚餐', kind: 'dinner' },
+  snack: { label: '加餐', kind: 'snack' },
 };
 
-const formatDurationText = (minutes: number) => {
-  const duration = formatDuration(minutes);
-  return duration.unit === 'h' ? `${duration.value}h` : `${duration.value}min`;
+const estimateTaskDateLabel = (task: Task, targetDate: string): string => {
+  const ref = task.planDate || task.startDate;
+  if (!ref) return '';
+  if (ref === targetDate) return '今天';
+  const yesterday = dayjs(targetDate).subtract(1, 'day').format('YYYY-MM-DD');
+  if (ref === yesterday) return '昨天';
+  const parsed = dayjs(ref);
+  return parsed.isValid() ? parsed.format('MM/DD') : ref;
 };
 
-const ExportSection: React.FC<{
-  sectionId?: string;
-  title: string;
-  icon: React.ReactNode;
-  children: React.ReactNode;
-  compact?: boolean;
-}> = ({ sectionId, title, icon, children, compact }) => (
-  <section
-    className={`daily-summary-export-card${compact ? ' daily-summary-export-card--compact' : ''}`}
-    data-section-id={sectionId}
-  >
-    <div className="daily-summary-export-card__title">
-      <span className="daily-summary-export-card__icon">{icon}</span>
-      <span>{title}</span>
-    </div>
-    <div className="daily-summary-export-card__body">{children}</div>
-  </section>
-);
-
-const ExportEmpty: React.FC<{ children: React.ReactNode }> = ({ children }) => (
-  <div className="daily-summary-export-empty">{children}</div>
-);
-
-const ExportSectionIcon: React.FC<{ name: DailySummaryExportIconName; label: string }> = ({ name, label }) => {
-  const iconName = EXPORT_SECTION_ICONS[name];
-  return (
-    <FigmaIcon
-      name={iconName}
-      size={16}
-      className="daily-summary-export-card__line-icon"
-      data-icon-name={name}
-      role="img"
-      aria-label={label}
-    />
-  );
+const estimateLeftWeight = (
+  taskCount: number,
+  habitCount: number,
+  projectCount: number,
+): number => {
+  let weight = 0;
+  if (taskCount > 0) weight += 1.4 + taskCount * 0.72;
+  if (habitCount > 0) weight += 1.4 + habitCount * 0.72;
+  if (projectCount > 0) weight += 1.6 + projectCount * 1.35;
+  return weight;
 };
 
-type ExportSectionDescriptor = {
-  id: string;
-  estimatedWeight: number;
-  node: React.ReactNode;
-};
-
-const sumSectionWeights = (sections: ExportSectionDescriptor[]) =>
-  sections.reduce((total, section) => total + section.estimatedWeight, 0);
-
-const balanceMainExportSections = (
-  initialLeft: ExportSectionDescriptor[],
-  initialRight: ExportSectionDescriptor[],
-) => {
-  const left = [...initialLeft];
-  const movedFromLeft: ExportSectionDescriptor[] = [];
-  let rightWeight = sumSectionWeights(initialRight);
-
-  while (left.length > 0) {
-    const lastCardTop = sumSectionWeights(left.slice(0, -1));
-    if (rightWeight > lastCardTop + 0.35) {
-      break;
-    }
-
-    const moved = left.pop();
-    if (!moved) {
-      break;
-    }
-
-    movedFromLeft.unshift(moved);
-    rightWeight += moved.estimatedWeight;
-  }
-
-  const right = [...initialRight, ...movedFromLeft];
-
-  return {
-    left,
-    right,
-    leftWeight: sumSectionWeights(left),
-    rightWeight: sumSectionWeights(right),
-  };
-};
-
-const estimateListWeight = (count: number, base = 2.45, row = 0.74) =>
-  base + Math.max(count, 1) * row;
-
-const estimateTextLines = (text: string, charsPerLine = 42) =>
-  text
-    .split(/\r?\n/)
-    .reduce((total, line) => total + Math.max(1, Math.ceil(line.trim().length / charsPerLine)), 0);
-
-const estimateJournalWeight = (markdown: string) => {
-  if (!markdown.trim()) {
-    return 2.35;
-  }
-
-  const blocks = parseMarkdown(markdown);
-  const textUnits = blocks.reduce((total, block) => {
-    if (block.type === 'image') {
-      return total + 4.2;
-    }
-    if (!block.content) {
-      return total + 0.35;
-    }
-    const plainText = block.content.replace(/<[^>]+>/g, '');
-    const headingBoost = block.type === 'h1' ? 1.6 : block.type === 'h2' || block.type === 'h3' ? 1.25 : 1;
-    return total + Math.max(1, estimateTextLines(plainText, 38)) * headingBoost;
+const estimateJournalWeight = (markdown: string): number => {
+  const trimmed = markdown.trim();
+  if (!trimmed) return 0;
+  const blocks = parseMarkdown(trimmed);
+  const units = blocks.reduce((total, block) => {
+    if (block.type === 'image') return total + 4.2;
+    if (!block.content) return total + 0.3;
+    const plain = block.content.replace(/<[^>]+>/g, '');
+    const lines = Math.max(1, Math.ceil(plain.trim().length / 30));
+    const boost = block.type === 'h1' ? 1.5 : block.type === 'h2' || block.type === 'h3' ? 1.2 : 1;
+    return total + lines * boost;
   }, 0);
-
-  return 2.75 + Math.min(42, textUnits) * 0.58;
-};
-
-const parseExportClockMinutes = (value?: string): number | null => (
-  parseHourMinute(value ?? '', { allow24: true })?.totalMinutes ?? null
-);
-
-const formatExportInlineHtml = (escapedHtml: string): string => {
-  const codeTokens: string[] = [];
-  let processed = escapedHtml.replace(/`([^`\n]+?)`/g, (_match, code) => {
-    const idx = codeTokens.length;
-    codeTokens.push(`<code>${code}</code>`);
-    return `\uE000CODE_${idx}\uE000`;
-  });
-
-  processed = processed.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_match, label: string, rawUrl: string) => {
-    const unescapedUrl = rawUrl.replace(/&amp;/g, '&').trim();
-    const isSafeUrl = /^(?:https?:\/\/|mailto:|lifemanager-file:\/\/)/i.test(unescapedUrl);
-    if (!isSafeUrl) {
-      return label;
-    }
-    return `<a href="${rawUrl}" target="_blank" rel="noopener noreferrer">${label}</a>`;
-  });
-
-  processed = processed.replace(/~~([^~\n]+?)~~/g, '<del>$1</del>');
-  processed = processed.replace(/(^|[^*])\*([^*\n]+?)\*(?!\*)/g, '$1<em>$2</em>');
-
-  return processed.replace(/\uE000CODE_(\d+)\uE000/g, (_match, index) => codeTokens[Number(index)] ?? '');
-};
-
-const renderInlineHtml = (content: string) => ({ __html: formatExportInlineHtml(content) });
-
-const MarkdownExportContent: React.FC<{ markdown: string }> = ({ markdown }) => {
-  const blocks = React.useMemo(() => parseMarkdown(markdown), [markdown]);
-  const elements: React.ReactNode[] = [];
-
-  for (let index = 0; index < blocks.length; index += 1) {
-    const block = blocks[index];
-
-    if (block.type === 'ul' || block.type === 'ol') {
-      const listType = block.type;
-      const items: Block[] = [];
-      while (blocks[index]?.type === listType) {
-        const item = blocks[index];
-        if (!item) {
-          break;
-        }
-        items.push(item);
-        index += 1;
-      }
-      index -= 1;
-
-      const ListTag = listType === 'ul' ? 'ul' : 'ol';
-      elements.push(
-        <ListTag className="daily-summary-export-markdown__list" key={items.map((item) => item.id).join('-')}>
-          {items.map((item) => (
-            <li key={item.id} dangerouslySetInnerHTML={renderInlineHtml(item.content)} />
-          ))}
-        </ListTag>,
-      );
-      continue;
-    }
-
-    if (block.type === 'checkbox') {
-      elements.push(
-        <div
-          className="daily-summary-export-markdown__task"
-          data-markdown-task-checked={block.checked ? 'true' : 'false'}
-          key={block.id}
-        >
-          <span aria-hidden="true">{block.checked ? '✓' : ''}</span>
-          <p dangerouslySetInnerHTML={renderInlineHtml(block.content)} />
-        </div>,
-      );
-      continue;
-    }
-
-    if (block.type === 'image') {
-      const rawSrc = block.src?.trim();
-      if (!rawSrc) {
-        continue;
-      }
-      const resolvedSrc = resolveLocalMediaDisplayUrl(rawSrc);
-      if (!resolvedSrc || !isSafeImageSrc(resolvedSrc)) {
-        continue;
-      }
-      elements.push(
-        <figure className="daily-summary-export-markdown__image" key={block.id}>
-          <img src={resolvedSrc} alt={block.alt || ''} crossOrigin="anonymous" />
-          {block.alt ? <figcaption>{block.alt}</figcaption> : null}
-        </figure>,
-      );
-      continue;
-    }
-
-    if (!block.content) {
-      elements.push(<div className="daily-summary-export-markdown__spacer" key={block.id} />);
-      continue;
-    }
-
-    if (block.type === 'h1') {
-      elements.push(<h1 key={block.id} dangerouslySetInnerHTML={renderInlineHtml(block.content)} />);
-    } else if (block.type === 'h2') {
-      elements.push(<h2 key={block.id} dangerouslySetInnerHTML={renderInlineHtml(block.content)} />);
-    } else if (block.type === 'h3') {
-      elements.push(<h3 key={block.id} dangerouslySetInnerHTML={renderInlineHtml(block.content)} />);
-    } else if (block.type === 'p' && /^####\s+(.+)$/.test(block.content)) {
-      const h4Match = block.content.match(/^####\s+(.+)$/);
-      elements.push(<h4 key={block.id} dangerouslySetInnerHTML={renderInlineHtml(h4Match?.[1] ?? block.content)} />);
-    } else if (block.type === 'p' && /^&gt;\s?(.*)$/.test(block.content)) {
-      const quoteMatch = block.content.match(/^&gt;\s?(.*)$/);
-      elements.push(<blockquote key={block.id} dangerouslySetInnerHTML={renderInlineHtml(quoteMatch?.[1] ?? '')} />);
-    } else {
-      elements.push(<p key={block.id} dangerouslySetInnerHTML={renderInlineHtml(block.content)} />);
-    }
-  }
-
-  return <div className="daily-summary-export-markdown">{elements}</div>;
+  return 2.0 + Math.min(40, units) * 0.65;
 };
 
 const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
@@ -328,552 +144,871 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
   habitRecords,
   journal,
   tomorrowTasks,
-  theme = 'emerald',
+  theme,
+  colorMode,
   username: _username = '用户',
   sleep,
+  previousSleep,
   dietRecords,
   waterRecord,
+  habitStreaks,
   sectionVisibility,
   dayStartHour = 0,
 }) => {
+  const themeCtx = useTheme();
+  const resolvedTheme = resolveExportTheme(theme, themeCtx.currentTheme);
+  const resolvedColorMode = resolveExportColorMode(colorMode, themeCtx.isDarkMode);
+  const palette = useMemo(
+    () => getExportPalette(resolvedTheme, resolvedColorMode),
+    [resolvedTheme, resolvedColorMode],
+  );
+
   const quote = useDailyQuote(date);
   const visibleSections = {
     ...DEFAULT_DAILY_SUMMARY_SECTIONS,
     ...sectionVisibility,
   };
 
-  const activeFocusLogs = React.useMemo(() => focusLogs.filter(isActiveFocusLog), [focusLogs]);
-  const activeHabits = React.useMemo(() => habits.filter(isActiveHabit), [habits]);
-  const activeHabitRecords = React.useMemo(
-    () => habitRecords.filter((record) => !record.deletedAt),
-    [habitRecords],
-  );
-  const exportTimeText = React.useMemo(() => dayjs().format('YYYY-MM-DD HH:mm'), []);
-  const todayMeals = React.useMemo(
-    () => (dietRecords || [])
-      .filter((record) => !record.deletedAt && record.date === date)
-      .sort((a, b) => toLogicalDayMinutes(a.time, dayStartHour) - toLogicalDayMinutes(b.time, dayStartHour)),
-    [date, dayStartHour, dietRecords],
-  );
+  const parsedDate = dayjs(date);
+  const dateYearMonth = parsedDate.isValid() ? parsedDate.format('YYYY 年 MM 月') : date;
+  const dayNum = parsedDate.isValid() ? parsedDate.format('DD') : '';
+  const weekday = formatChineseWeekday(date);
 
-  const timelineData = React.useMemo(() => {
-    const data = Array.from({ length: 24 }, (_, hour) => ({ hour, value: 0 }));
+  const activeFocusLogs = useMemo(() => focusLogs.filter(isActiveFocusLog), [focusLogs]);
+  const totalFocusMinutes = useMemo(
+    () => activeFocusLogs.reduce((sum, log) => sum + (Number.isFinite(log.duration) ? log.duration : 0), 0),
+    [activeFocusLogs],
+  );
+  const mergedSessions = useMemo(
+    () => mergeConsecutiveFocusLogs(activeFocusLogs, 15),
+    [activeFocusLogs],
+  );
+  const pieData = useMemo(() => {
+    const map = new Map<string, number>();
     activeFocusLogs.forEach((log) => {
       const duration = Number(log.duration);
       if (!Number.isFinite(duration) || duration <= 0) return;
-      const start = parseExportClockMinutes(log.startTime);
-      if (start === null) return;
-      const parsedEnd = parseExportClockMinutes(log.endTime);
-      let end = parsedEnd === null ? start + duration : parsedEnd;
-      if (end < start) {
-        end += 24 * 60;
-      } else if (end === start) {
-        end = start + duration;
-      }
-      const span = Math.min(end - start, 24 * 60);
-      if (span <= 0) return;
-      end = start + span;
-      const scale = span > duration ? duration / span : 1;
-
-      for (let hour = 0; hour < 48; hour += 1) {
-        const bucketStart = hour * 60;
-        const bucketEnd = (hour + 1) * 60;
-        const overlapStart = Math.max(start, bucketStart);
-        const overlapEnd = Math.min(end, bucketEnd);
-        if (overlapEnd > overlapStart) {
-          const targetHour = hour % 24;
-          const contribution = (overlapEnd - overlapStart) * scale;
-          data[targetHour].value = Math.min(60, data[targetHour].value + contribution);
-        }
-      }
-    });
-    return data;
-  }, [activeFocusLogs]);
-
-  const pieData = React.useMemo(() => {
-    const map = new Map<string, number>();
-    activeFocusLogs.forEach((log) => {
-      const tag = log.tag || '无标签';
-      map.set(tag, (map.get(tag) || 0) + log.duration);
+      const tag = log.tag?.trim() || '无标签';
+      map.set(tag, (map.get(tag) || 0) + duration);
     });
     return Array.from(map.entries())
       .map(([name, value]) => ({ name, value }))
       .sort((a, b) => b.value - a.value);
   }, [activeFocusLogs]);
 
-  const totalFocusPieMinutes = React.useMemo(
-    () => pieData.reduce((sum, item) => sum + item.value, 0),
-    [pieData],
+  const activeHabits = useMemo(() => habits.filter(isActiveHabit), [habits]);
+  const activeHabitRecords = useMemo(
+    () => habitRecords.filter((record) => !record.deletedAt),
+    [habitRecords],
+  );
+  const dueHabits = useMemo(
+    () => activeHabits.filter((habit) => isHabitDueOnDate(habit, date, dayStartHour)),
+    [activeHabits, date, dayStartHour],
+  );
+  const doneHabitCount = useMemo(
+    () => dueHabits.filter((habit) => findActiveHabitRecord(activeHabitRecords, habit.id, date)?.completed).length,
+    [activeHabitRecords, date, dueHabits],
   );
 
-  const getFocusTagColor = React.useCallback((tag?: string) => {
-    const tagName = tag || '无标签';
-    const index = Math.max(0, pieData.findIndex((item) => item.name === tagName));
-    return CHART_COLORS[index % CHART_COLORS.length];
-  }, [pieData]);
-
-  const regularTasks = React.useMemo(
+  const regularTasks = useMemo(
     () => tasks.filter((task) => !task.deletedAt && !isProjectTask(task)),
     [tasks],
   );
-  const displayRegularTasks = React.useMemo(
-    () => [...regularTasks].sort((a, b) => Number(a.status === 'completed') - Number(b.status === 'completed')),
+  const displayRegularTasks = useMemo(
+    () => [...regularTasks].sort((a, b) => Number(b.status === 'completed') - Number(a.status === 'completed')),
     [regularTasks],
   );
-  const progressTasks = getDailyProjectCollections(tasks, date, dayStartHour);
-  const dueHabits = activeHabits.filter((habit) => isHabitDueOnDate(habit, date, dayStartHour));
+  const doneTaskCount = useMemo(
+    () => displayRegularTasks.filter((task) => task.status === 'completed').length,
+    [displayRegularTasks],
+  );
 
-  const statItems = [
-    { label: '专注时长', value: stats.focus },
-    { label: '任务完成', value: stats.completion },
-    { label: '明日计划', value: stats.tomorrow },
-    { label: '记录字数', value: stats.words },
-  ];
+  const progressTasks = useMemo(
+    () => getDailyProjectCollections(tasks, date, dayStartHour),
+    [date, dayStartHour, tasks],
+  );
+  const resolvedProjects = useMemo(
+    () =>
+      progressTasks
+        .map((task) => ({ task, metrics: resolveTaskProgressMetrics(task, date, dayStartHour) }))
+        .filter((item): item is { task: Task; metrics: NonNullable<ReturnType<typeof resolveTaskProgressMetrics>> } => (
+          item.metrics !== null
+        )),
+    [date, dayStartHour, progressTasks],
+  );
 
-  const renderSleep = () => {
-    const sleepIsNapOnly = sleep ? isNapOnlySleepRecord(sleep) : false;
-    const sleepDurationMinutes = sleep
-      ? (sleepIsNapOnly ? resolveTotalNapDurationMinutes(sleep) : resolveNetSleepDurationMinutes(sleep))
-      : 0;
-    const napRanges = sleepIsNapOnly && sleep
+  const todayMeals = useMemo(
+    () =>
+      (dietRecords || [])
+        .filter((record) => !record.deletedAt && record.date === date)
+        .sort((a, b) => toLogicalDayMinutes(a.time, dayStartHour) - toLogicalDayMinutes(b.time, dayStartHour)),
+    [date, dayStartHour, dietRecords],
+  );
+
+  const showTasksSection = visibleSections.tasks;
+  const showHabitsSection = visibleSections.habits;
+  const showProjectsSection = visibleSections.projectProgress;
+  const showTomorrowSection = visibleSections.tomorrowTasks && tomorrowTasks.length > 0;
+  const hasJournalText = Boolean(journal.trim());
+  const showJournalSection = visibleSections.journal;
+
+  const hasLeftContent =
+    (showTasksSection && displayRegularTasks.length > 0)
+    || (showHabitsSection && dueHabits.length > 0)
+    || (showProjectsSection && resolvedProjects.length > 0);
+  const hasAnyLeftSectionVisible = showTasksSection || showHabitsSection || showProjectsSection;
+
+  // 基于权重的初始布局估算（jsdom 中 DOM 高度恒为 0 时直接生效）
+  const initialAdaptiveState = useMemo<{ layout: DailyLayoutMode; placement: TomorrowPlacement }>(() => {
+    if (!showJournalSection || !hasJournalText) {
+      return {
+        layout: 'stacked-no-journal',
+        placement: showTomorrowSection ? 'bottom' : 'none',
+      };
+    }
+    if (!hasLeftContent) {
+      return {
+        layout: hasAnyLeftSectionVisible ? 'two-col' : 'stacked-journal-only',
+        placement: showTomorrowSection ? 'bottom' : 'none',
+      };
+    }
+    const leftW = estimateLeftWeight(
+      showTasksSection ? displayRegularTasks.length : 0,
+      showHabitsSection ? dueHabits.length : 0,
+      showProjectsSection ? resolvedProjects.length : 0,
+    );
+    const rightW = estimateJournalWeight(journal);
+    if (Math.abs(leftW - rightW) >= 8) {
+      return {
+        layout: leftW < rightW ? 'stacked-long-journal' : 'stacked-many-tasks',
+        placement: showTomorrowSection ? 'bottom' : 'none',
+      };
+    }
+    return {
+      layout: 'two-col',
+      placement: showTomorrowSection ? 'bottom' : 'none',
+    };
+  }, [
+    displayRegularTasks.length,
+    dueHabits.length,
+    hasAnyLeftSectionVisible,
+    hasJournalText,
+    hasLeftContent,
+    journal,
+    resolvedProjects.length,
+    showHabitsSection,
+    showJournalSection,
+    showProjectsSection,
+    showTasksSection,
+    showTomorrowSection,
+  ]);
+
+  const [adaptiveState, setAdaptiveState] = useState<{
+    layout: DailyLayoutMode;
+    placement: TomorrowPlacement;
+  }>(initialAdaptiveState);
+
+  const leftColRef = useRef<HTMLDivElement>(null);
+  const rightColRef = useRef<HTMLDivElement>(null);
+  const didMeasureRef = useRef(false);
+
+  // 数据变化时重置到初始基准，允许在真实浏览器里重新测量
+  const layoutSignature = [
+    date,
+    displayRegularTasks.length,
+    dueHabits.length,
+    resolvedProjects.length,
+    journal.length,
+    tomorrowTasks.length,
+    Number(showTasksSection),
+    Number(showHabitsSection),
+    Number(showProjectsSection),
+    Number(showJournalSection),
+    Number(showTomorrowSection),
+  ].join('|');
+
+  useLayoutEffect(() => {
+    didMeasureRef.current = false;
+    setAdaptiveState(initialAdaptiveState);
+  }, [initialAdaptiveState, layoutSignature]);
+
+  useLayoutEffect(() => {
+    if (didMeasureRef.current) return;
+    if (!showJournalSection || !hasJournalText || !hasLeftContent) return;
+    if (adaptiveState.layout !== 'two-col') return;
+
+    const leftEl = leftColRef.current;
+    const rightEl = rightColRef.current;
+    if (!leftEl || !rightEl) return;
+
+    const L = leftEl.offsetHeight;
+    const R = rightEl.offsetHeight;
+    if (L === 0 && R === 0) return; // jsdom 无真实排版高度
+
+    didMeasureRef.current = true;
+    const diff = Math.abs(L - R);
+    if (diff < 120) {
+      return;
+    }
+
+    if (showTomorrowSection) {
+      const approxTomorrowH = 56 + tomorrowTasks.length * 46;
+      const shorterSide: 'left' | 'right' = L < R ? 'left' : 'right';
+      const candidateDiff = Math.abs(Math.min(L, R) + approxTomorrowH - Math.max(L, R));
+      if (candidateDiff <= diff - 60 && candidateDiff <= 260) {
+        setAdaptiveState({ layout: 'two-col', placement: shorterSide });
+        return;
+      }
+    }
+
+    if (diff > 260) {
+      setAdaptiveState({
+        layout: L < R ? 'stacked-long-journal' : 'stacked-many-tasks',
+        placement: showTomorrowSection ? 'bottom' : 'none',
+      });
+    }
+  }, [
+    adaptiveState.layout,
+    hasJournalText,
+    hasLeftContent,
+    showJournalSection,
+    showTomorrowSection,
+    tomorrowTasks.length,
+  ]);
+
+  // 渲染模块 helper
+  const renderSleepBand = () => {
+    if (!visibleSections.sleep) return null;
+    if (!sleep) {
+      return (
+        <section className="lm-export-sleep-band" data-section-id="sleep" aria-label="昨夜睡眠">
+          <div className="lm-export-sleep-band__left">
+            <div className="lm-export-sec-head__left">
+              <img className="lm-export-sec-head__img" src={homeV1Assets.cardSleep} alt="" crossOrigin="anonymous" />
+              <h2 className="lm-export-sec-head__title">昨夜睡眠</h2>
+            </div>
+            <span className="lm-export-issue-meta">未记录</span>
+          </div>
+        </section>
+      );
+    }
+
+    const sleepIsNapOnly = isNapOnlySleepRecord(sleep);
+    const netSleepMinutes = sleepIsNapOnly
+      ? resolveTotalNapDurationMinutes(sleep)
+      : resolveNetSleepDurationMinutes(sleep);
+    const prevIsNapOnly = previousSleep ? isNapOnlySleepRecord(previousSleep) : false;
+    const prevDuration = previousSleep && !prevIsNapOnly && !sleepIsNapOnly
+      ? resolveNetSleepDurationMinutes(previousSleep)
+      : null;
+    const diffMinutes = prevDuration !== null && prevDuration > 0
+      ? netSleepMinutes - prevDuration
+      : null;
+    const napMinutes = !sleepIsNapOnly ? resolveTotalNapDurationMinutes(sleep) : 0;
+    const napRanges = sleepIsNapOnly
       ? (sleep.naps ?? [])
           .filter((nap) => nap.startTime && nap.endTime)
           .map((nap) => `${nap.startTime}-${nap.endTime}`)
           .join(' · ')
       : '';
+
     return (
-      <ExportSection sectionId="sleep" title="昨夜睡眠" icon={<ExportSectionIcon name="sleep" label="睡眠" />}>
-        {sleep ? (
-          <div className="daily-summary-export-sleep">
-            <div>
-              <div className="daily-summary-export-metric">
-                <strong>{formatDurationText(sleepDurationMinutes)}</strong>
-                <span>
-                  {sleepIsNapOnly
-                    ? `午睡 ${(sleep.naps ?? []).length} 次`
-                    : (QUALITY_OPTIONS.find((quality) => quality.value === sleep.quality)?.label || '未知')}
-                </span>
-              </div>
-              <div className="daily-summary-export-muted">
-                {sleepIsNapOnly
-                  ? (napRanges || `午睡 ${(sleep.naps ?? []).length} 次`)
-                  : `${sleep.bedTime}-${sleep.wakeTime}`}
-              </div>
-              {sleep.tags?.length ? (
-                <div className="daily-summary-export-tags">
-                  {sleep.tags.map((tag) => {
-                    const tagDef = SLEEP_TAGS.find((item) => item.value === tag);
-                    return <span key={tag}>{tagDef ? tagDef.label : tag}</span>;
-                  })}
-                </div>
-              ) : null}
-            </div>
+      <section className="lm-export-sleep-band" data-section-id="sleep" aria-label="昨夜睡眠">
+        <div className="lm-export-sleep-band__left">
+          <div className="lm-export-sec-head__left">
+            <img className="lm-export-sec-head__img" src={homeV1Assets.cardSleep} alt="" crossOrigin="anonymous" />
+            <h2 className="lm-export-sec-head__title">昨夜睡眠</h2>
           </div>
-        ) : (
-          <ExportEmpty>未记录</ExportEmpty>
-        )}
-      </ExportSection>
+          <div className="lm-export-sleep-band__duration">
+            <ExportDurationValue minutes={netSleepMinutes} />
+          </div>
+          <div className="lm-export-sleep-band__facts">
+            <span>
+              {sleepIsNapOnly
+                ? (napRanges || `午睡 ${(sleep.naps ?? []).length} 次`)
+                : `${sleep.bedTime} — ${sleep.wakeTime}`}
+            </span>
+            {diffMinutes !== null ? (
+              <span>较昨日 {diffMinutes >= 0 ? `+${diffMinutes}` : diffMinutes}min</span>
+            ) : null}
+            {napMinutes > 0 ? <span>午睡 {napMinutes}min</span> : null}
+          </div>
+        </div>
+        <div className="lm-export-sleep-band__right">
+          <div className="lm-export-sleep-quality">
+            <img src={homeV1Assets.smileyIcon} alt="" crossOrigin="anonymous" />
+            <span>
+              {sleepIsNapOnly
+                ? `午睡 ${(sleep.naps ?? []).length} 次`
+                : resolveSleepQualityLabel(sleep.quality)}
+            </span>
+          </div>
+          {(sleep.tags ?? []).map((tag) => {
+            const tagDef = SLEEP_TAGS.find((item) => item.value === tag);
+            return (
+              <span className="lm-export-sq-tag lm-export-sq-tag--accent" key={tag}>
+                {tagDef ? tagDef.label : tag}
+              </span>
+            );
+          })}
+        </div>
+      </section>
     );
   };
 
-  const renderFocusDistribution = () => (
-    <ExportSection sectionId="focus-distribution" title="专注分布" icon={<ExportSectionIcon name="focusDistribution" label="专注分布" />}>
-      {pieData.length ? (
-        <div className="daily-summary-export-pie">
-          <ResponsiveContainer width="100%" height={300}>
-            <PieChart>
-              <Pie
-                data={pieData}
-                dataKey="value"
-                nameKey="name"
-                innerRadius="58%"
-                outerRadius="78%"
-                paddingAngle={2}
-                isAnimationActive={false}
-              >
-                {pieData.map((entry, index) => (
-                  <Cell key={entry.name} fill={CHART_COLORS[index % CHART_COLORS.length]} />
-                ))}
-              </Pie>
-              <Tooltip formatter={(value) => [`${value}min`, '专注']} />
-            </PieChart>
-          </ResponsiveContainer>
-          <div className="daily-summary-export-legend" data-testid="daily-summary-export-focus-legend">
-            {pieData.map((entry, index) => {
-              const percent = totalFocusPieMinutes > 0
-                ? Math.max(0, Math.min(100, Math.round((entry.value / totalFocusPieMinutes) * 100)))
-                : 0;
-              return (
-                <span key={entry.name}>
-                  <i style={{ background: CHART_COLORS[index % CHART_COLORS.length] }} />
-                  {entry.name} {formatDurationText(entry.value)} · {percent}%
-                </span>
-              );
-            })}
-          </div>
-        </div>
-      ) : (
-        <ExportEmpty>暂无数据</ExportEmpty>
-      )}
-    </ExportSection>
-  );
+  const renderDietBand = () => {
+    if (!visibleSections.diet) return null;
+    const hasWater = Boolean(waterRecord && waterRecord.goal > 0);
+    const waterPct = hasWater && waterRecord
+      ? Math.round((waterRecord.amount / waterRecord.goal) * 100)
+      : 0;
+    const filledCups = hasWater && waterRecord
+      ? Math.min(10, Math.max(0, Math.round((waterRecord.amount / waterRecord.goal) * 10)))
+      : 0;
+    const isTwoCol = todayMeals.length === 4;
 
-  const renderTimeline = () => (
-    <ExportSection sectionId="timeline" title="时段分布" icon={<ExportSectionIcon name="timeline" label="时段分布" />}>
-      <div className="daily-summary-export-line">
-        <ResponsiveContainer width="100%" height={250}>
-          <LineChart data={timelineData} margin={{ top: 14, right: 18, left: -4, bottom: 8 }}>
-            <CartesianGrid strokeDasharray="5 7" vertical={false} stroke="rgba(27, 28, 26, 0.10)" />
-            <ReferenceLine y={45} stroke="rgba(27, 28, 26, 0.20)" strokeDasharray="5 7" strokeWidth={2} />
-            <XAxis
-              dataKey="hour"
-              interval={3}
-              tickFormatter={(value) => `${value}`}
-              tick={{ fontSize: 22, fill: 'rgba(27, 28, 26, 0.70)' }}
-              axisLine={false}
-              tickLine={false}
-            />
-            <YAxis
-              width={52}
-              domain={[0, 60]}
-              ticks={[0, 15, 30, 45, 60]}
-              tick={{ fontSize: 22, fill: 'rgba(27, 28, 26, 0.70)' }}
-              axisLine={false}
-              tickLine={false}
-            />
-            <Tooltip formatter={(value) => [`${Number(value).toFixed(0)}min`, '专注']} />
-            <Line
-              type="monotone"
-              dataKey="value"
-              stroke="#2A8851"
-              strokeWidth={4}
-              dot={false}
-              activeDot={{ r: 6 }}
-              isAnimationActive={false}
-            />
-          </LineChart>
-        </ResponsiveContainer>
-      </div>
-    </ExportSection>
-  );
-
-  const renderFocusRecords = () => (
-    <ExportSection sectionId="focus-records" title="专注记录" icon={<ExportSectionIcon name="focusRecords" label="专注记录" />}>
-      <div className="daily-summary-export-focus-records">
-        {activeFocusLogs.length ? (
-          <div
-            className="daily-summary-export-list daily-summary-export-focus-record-list"
-            data-testid="daily-summary-export-focus-records-list"
-            data-focus-records-layout="two-column"
-          >
-            {activeFocusLogs.slice(0, 8).map((item, index) => (
-              <div className="daily-summary-export-row" key={`${item.id}-${index}`}>
-                <span className="daily-summary-export-dot" style={{ background: getFocusTagColor(item.tag) }} />
-                <strong>{item.tag || '专注'}</strong>
-                <span>{formatTimeRange(item.startTime, item.endTime)}</span>
-                <b>{formatDurationText(item.duration)}</b>
-              </div>
-            ))}
-            {activeFocusLogs.length > 8 ? (
-              <div className="daily-summary-export-more">还有 {activeFocusLogs.length - 8} 条记录</div>
+    return (
+      <section className="lm-export-diet-band" data-section-id="diet" aria-label="今日饮食">
+        <div className="lm-export-diet-band__head">
+          <div className="lm-export-sec-head__left">
+            <img className="lm-export-sec-head__img" src={homeV1Assets.cardDiet} alt="" crossOrigin="anonymous" />
+            <h2 className="lm-export-sec-head__title">今日饮食</h2>
+            {todayMeals.length > 0 ? (
+              <span className="lm-export-sec-head__meta">共 {todayMeals.length} 餐</span>
             ) : null}
           </div>
-        ) : (
-          <ExportEmpty>暂无记录</ExportEmpty>
-        )}
-      </div>
-    </ExportSection>
-  );
-
-  const renderHabits = () => (
-    <ExportSection sectionId="habits" title="习惯打卡" icon={<ExportSectionIcon name="habits" label="习惯打卡" />}>
-      {dueHabits.length ? (
-        <div className="daily-summary-export-list">
-          {dueHabits.map((habit) => {
-            const record = findActiveHabitRecord(activeHabitRecords, habit.id, date);
-            const isCompleted = record?.completed || false;
-            return (
-              <div className="daily-summary-export-row daily-summary-export-row--habit" key={habit.id}>
-                <span className="daily-summary-export-plant-dot" />
-                <strong data-completed={isCompleted}>{habit.title}</strong>
-                <span>{record?.value ?? 0}/{habit.goal}{habit.unit}</span>
-                {isCompleted ? <FigmaIcon name="check-circle" size={28} className="daily-summary-export-check-icon" /> : null}
-              </div>
-            );
-          })}
+          <div className="lm-export-water-inline">
+            {hasWater && waterRecord ? (
+              <>
+                <span className="lm-export-water-cups" aria-label={`饮水 ${filledCups} / 10 杯`}>
+                  {Array.from({ length: 10 }, (_, idx) => (
+                    <img
+                      key={idx}
+                      src={homeV1Assets.waterGlass}
+                      alt=""
+                      crossOrigin="anonymous"
+                      className={idx < filledCups ? '' : 'is-empty'}
+                    />
+                  ))}
+                </span>
+                <span>
+                  饮水 <strong>{waterRecord.amount.toLocaleString()}</strong> / {waterRecord.goal.toLocaleString()} ml ({waterPct}%)
+                </span>
+              </>
+            ) : (
+              <span>饮水 未记录</span>
+            )}
+          </div>
         </div>
-      ) : (
-        <ExportEmpty>暂无习惯</ExportEmpty>
-      )}
-    </ExportSection>
-  );
-
-  const renderDiet = () => (
-    <ExportSection sectionId="diet" title="今日饮食" icon={<ExportSectionIcon name="diet" label="今日饮食" />}>
-      <div className="daily-summary-export-water">
-        <span>饮水摄入</span>
-        <strong>{waterRecord ? `${waterRecord.amount}/${waterRecord.goal} mL` : '未记录'}</strong>
-      </div>
-      {todayMeals.length ? (
-        <div className="daily-summary-export-list">
-          {todayMeals.map((meal) => (
-            <div className="daily-summary-export-row" key={meal.id}>
-              <span>{meal.time}</span>
-              <em>{mealTypeLabel[meal.type] || '餐'}</em>
-              <strong>{meal.name}</strong>
-            </div>
-          ))}
-        </div>
-      ) : (
-        <ExportEmpty>今日无饮食记录</ExportEmpty>
-      )}
-    </ExportSection>
-  );
-
-  const renderJournal = () => (
-    <ExportSection sectionId="journal" title="今日记录" icon={<ExportSectionIcon name="journal" label="今日记录" />}>
-      {journal.trim() ? (
-        <div className="daily-summary-export-journal">
-          <MarkdownExportContent markdown={journal} />
-        </div>
-      ) : (
-        <ExportEmpty>今日未写日记</ExportEmpty>
-      )}
-    </ExportSection>
-  );
-
-  const renderTasks = () => (
-    <ExportSection sectionId="tasks" title="待办清单" icon={<ExportSectionIcon name="tasks" label="待办清单" />} compact>
-      {displayRegularTasks.length ? (
-        <div className="daily-summary-export-list">
-          {displayRegularTasks.map((task) => {
-            const isCompleted = task.status === 'completed';
-            return (
-              <div
-                className="daily-summary-export-row daily-summary-export-row--task"
-                key={task.id}
-                data-task-completed={isCompleted ? 'true' : 'false'}
-              >
-                {isCompleted ? (
-                  <FigmaIcon name="check-circle" size={28} className="daily-summary-export-check-icon" />
-                ) : (
-                  <span
-                    className="daily-summary-export-task-box"
-                    aria-hidden="true"
-                    style={{
-                      display: 'inline-block',
-                      width: 28,
-                      height: 28,
-                      border: '2px solid rgba(27, 28, 26, 0.35)',
-                      borderRadius: 6,
-                      boxSizing: 'border-box',
-                      flex: '0 0 auto',
-                    }}
-                  />
-                )}
-                <strong data-completed={isCompleted ? 'true' : 'false'}>{task.title}</strong>
-              </div>
-            );
-          })}
-        </div>
-      ) : (
-        <ExportEmpty>暂无待办清单</ExportEmpty>
-      )}
-    </ExportSection>
-  );
-
-  const renderTomorrow = () => (
-    <ExportSection sectionId="tomorrow" title="明日计划" icon={<ExportSectionIcon name="tomorrow" label="明日计划" />} compact>
-      {tomorrowTasks.length ? (
-        <div className="daily-summary-export-list">
-          {tomorrowTasks.map((task) => (
-            <div className="daily-summary-export-row" key={task.id}>
-              <span className="daily-summary-export-dot" />
-              <strong>{task.title}</strong>
-            </div>
-          ))}
-        </div>
-      ) : (
-        <ExportEmpty>暂无明日计划</ExportEmpty>
-      )}
-    </ExportSection>
-  );
-
-  const renderProjectProgress = () => {
-    const resolvedProjects = progressTasks
-      .map((task) => ({ task, metrics: resolveTaskProgressMetrics(task, date, dayStartHour) }))
-      .filter((item): item is { task: Task; metrics: NonNullable<ReturnType<typeof resolveTaskProgressMetrics>> } => (
-        item.metrics !== null
-      ));
-
-    return (
-      <ExportSection sectionId="project-progress" title="项目进度" icon={<ExportSectionIcon name="projectProgress" label="项目进度" />}>
-        {resolvedProjects.length ? (
-          <div className="daily-summary-export-projects">
-            {resolvedProjects.map(({ task, metrics }) => {
-              const percent = Math.max(0, Math.min(100, metrics.percent));
-              const projectStatus = getProjectStatus(task, date, dayStartHour);
-              const isCompleted = projectStatus === 'completed' || percent >= 100;
-              const dateSummary = getProjectDateSummary(task, date, dayStartHour);
+        {todayMeals.length > 0 ? (
+          <div className={`lm-export-meals-grid${isTwoCol ? ' is-two-col' : ''}`}>
+            {todayMeals.map((meal) => {
+              const meta = MEAL_META[meal.type] ?? { label: '加餐', kind: 'snack' as MealIconKind };
+              const sourceMeta = formatMealMeta(meal);
+              const resolvedImage = meal.image?.trim()
+                ? resolveLocalMediaDisplayUrl(meal.image.trim())
+                : '';
+              const showThumb = Boolean(resolvedImage && isSafeImageSrc(resolvedImage));
               return (
-                <div className="daily-summary-export-project" key={task.id}>
-                  <div className="daily-summary-export-project__top">
-                    <div>
-                      <strong data-completed={isCompleted}>{task.title}</strong>
-                      {dateSummary ? <span>{dateSummary}</span> : null}
+                <div className="lm-export-meal-card" key={meal.id}>
+                  <div className="lm-export-meal-card__main">
+                    <div className="lm-export-meal-card__top">
+                      <span className="lm-export-meal-card__top-left">
+                        <span className="lm-export-meal-card__period">
+                          <MealPeriodIcon kind={meta.kind} color={palette.accentStrong} />
+                          <span>{meta.label}</span>
+                        </span>
+                        <span className="lm-export-meal-card__time">{meal.time}</span>
+                      </span>
+                      {sourceMeta ? <span className="lm-export-meal-card__meta">{sourceMeta}</span> : null}
                     </div>
-                    <b>{metrics.currentDisplay}/{metrics.totalDisplay}{metrics.unit}</b>
+                    <div className="lm-export-meal-card__name">{meal.name}</div>
                   </div>
-                  <div className="daily-summary-export-progress">
-                    <i style={{ width: `${percent}%` }} />
-                  </div>
+                  {showThumb ? (
+                    <div className="lm-export-meal-card__thumb">
+                      <img src={resolvedImage} alt={meal.name} crossOrigin="anonymous" />
+                    </div>
+                  ) : null}
                 </div>
               );
             })}
           </div>
         ) : (
-          <ExportEmpty>暂无进行中的子项目</ExportEmpty>
+          <div className="lm-export-empty">今日无饮食记录</div>
         )}
-      </ExportSection>
+      </section>
     );
   };
 
-  const healthSections: ExportSectionDescriptor[] = [];
-  if (visibleSections.sleep) {
-    healthSections.push({ id: 'sleep', estimatedWeight: sleep ? 3.2 : 2.1, node: renderSleep() });
-  }
-  if (visibleSections.diet) {
-    healthSections.push({ id: 'diet', estimatedWeight: 2.4 + todayMeals.length * 0.5, node: renderDiet() });
-  }
-
-  const mainLeftSections: ExportSectionDescriptor[] = [];
-  const mainRightSections: ExportSectionDescriptor[] = [];
-
-  if (visibleSections.tasks) {
-    mainLeftSections.push({
-      id: 'tasks',
-      estimatedWeight: estimateListWeight(displayRegularTasks.length),
-      node: renderTasks(),
-    });
-  }
-  if (visibleSections.habits) {
-    mainLeftSections.push({
-      id: 'habits',
-      estimatedWeight: estimateListWeight(dueHabits.length),
-      node: renderHabits(),
-    });
-  }
-  if (visibleSections.projectProgress) {
-    mainLeftSections.push({
-      id: 'project-progress',
-      estimatedWeight: 2.8 + Math.max(progressTasks.length, 1) * 1.32,
-      node: renderProjectProgress(),
-    });
-  }
-  if (visibleSections.tomorrowTasks) {
-    mainLeftSections.push({
-      id: 'tomorrow',
-      estimatedWeight: estimateListWeight(tomorrowTasks.length),
-      node: renderTomorrow(),
-    });
-  }
-  if (visibleSections.journal) {
-    mainRightSections.push({
-      id: 'journal',
-      estimatedWeight: estimateJournalWeight(journal),
-      node: renderJournal(),
-    });
-  }
-
-  const balancedSections = balanceMainExportSections(mainLeftSections, mainRightSections);
-  const renderedColumns = [
-    { key: 'left', sections: balancedSections.left, weight: balancedSections.leftWeight },
-    { key: 'right', sections: balancedSections.right, weight: balancedSections.rightWeight },
-  ].filter((column) => column.sections.length > 0);
-
-  return (
-    <div
-      id="daily-summary-export"
-      data-testid="daily-summary-export"
-      data-theme={theme}
-      className="daily-summary-export"
-      style={{ width: 1600 }}
-    >
-      <div className="daily-summary-export__content">
-        <div className="daily-summary-export__hero">
-          <div className="daily-summary-export__heading">
-            <h1>每日总结</h1>
-            <p>“{quote}”</p>
-          </div>
-          <div className="daily-summary-export__date">
-            <span>{dayjs(date).locale('zh-cn').format('YYYY年MM月')}</span>
-            <div className="daily-summary-export__date-dayline">
-              <strong>{dayjs(date).locale('zh-cn').format('DD')}</strong>
-              <b>日</b>
+  const renderFocusSection = () => {
+    if (!visibleSections.focus) return null;
+    if (!activeFocusLogs.length) {
+      return (
+        <section className="lm-export-section" data-section-id="focus">
+          <div className="lm-export-sec-head">
+            <div className="lm-export-sec-head__left">
+              <ExportSectionIcon kind="clock" color={palette.accent} />
+              <h2 className="lm-export-sec-head__title">专注情况</h2>
             </div>
-            <em>{dayjs(date).locale('zh-cn').format('dddd')}</em>
+            <span className="lm-export-sec-head__meta">暂无记录</span>
+          </div>
+        </section>
+      );
+    }
+
+    const sessionMeta = activeFocusLogs.length === mergedSessions.length
+      ? `共 ${mergedSessions.length} 个时段`
+      : `共 ${activeFocusLogs.length} 次专注 · 归并为 ${mergedSessions.length} 个连续时段`;
+
+    return (
+      <section className="lm-export-section" data-section-id="focus">
+        <div className="lm-export-sec-head">
+          <div className="lm-export-sec-head__left">
+            <ExportSectionIcon kind="clock" color={palette.accent} />
+            <h2 className="lm-export-sec-head__title">专注情况</h2>
+          </div>
+          <span className="lm-export-sec-head__meta">{sessionMeta}</span>
+        </div>
+        <div
+          className="lm-export-charts-two-col"
+          data-testid="daily-summary-export-focus-charts"
+          data-focus-chart-layout="timeline-left-distribution-right"
+        >
+          <div data-section-id="timeline">
+            <FocusRibbonChart logs={activeFocusLogs} palette={palette} />
+          </div>
+          <div className="lm-export-tint-block" data-section-id="focus-distribution">
+            <div className="lm-export-tint-block__head">
+              <span className="lm-export-tint-block__title">专注分布</span>
+              <span className="lm-export-tint-block__meta">{pieData.length} 个标签</span>
+            </div>
+            <FocusDonutChart
+              items={pieData}
+              totalMinutes={totalFocusMinutes}
+              palette={palette}
+              legendTestId="daily-summary-export-focus-legend"
+            />
           </div>
         </div>
+      </section>
+    );
+  };
 
-        <div className="daily-summary-export__stats">
-          {statItems.map((item) => (
-            <div className="daily-summary-export-stat" key={item.label}>
-              <span>{item.label}</span>
-              <strong>{item.value}</strong>
+  const renderTasksSection = (twoCol: boolean, ruled: boolean) => {
+    if (!showTasksSection) return null;
+    if (!displayRegularTasks.length) return null;
+    return (
+      <div className={`lm-export-section${ruled ? ' lm-export-section--ruled' : ''}`} data-section-id="tasks">
+        <div className="lm-export-sec-head">
+          <div className="lm-export-sec-head__left">
+            <img className="lm-export-sec-head__img" src={homeV1Assets.cardGoals} alt="" crossOrigin="anonymous" />
+            <h2 className="lm-export-sec-head__title">目标计划</h2>
+          </div>
+          <span className="lm-export-sec-head__meta">
+            已完成 {doneTaskCount} / {displayRegularTasks.length}
+          </span>
+        </div>
+        <div className={`lm-export-task-list${twoCol ? ' lm-export-task-list--two-col' : ''}`}>
+          {displayRegularTasks.map((task) => {
+            const isDone = task.status === 'completed';
+            const dotColor = resolveExportDotColor(task.color, resolvedColorMode, palette.accent);
+            const dateLabel = estimateTaskDateLabel(task, date);
+            return (
+              <div
+                className={`lm-export-task-row${isDone ? ' is-done' : ''}`}
+                key={task.id}
+                data-task-completed={isDone ? 'true' : 'false'}
+              >
+                <span className={`lm-export-task-check${isDone ? ' is-done' : ''}`} aria-hidden="true">
+                  {isDone ? <ExportCheckmarkSvg color={palette.onAccent} size={11} strokeWidth={3.2} /> : null}
+                </span>
+                <span className="lm-export-task-dot" style={{ background: dotColor }} />
+                <span className="lm-export-task-title" data-completed={isDone ? 'true' : 'false'}>
+                  {task.title}
+                </span>
+                {dateLabel ? <span className="lm-export-task-date">{dateLabel}</span> : null}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    );
+  };
+
+  const renderHabitsSection = (twoCol: boolean, ruled: boolean) => {
+    if (!showHabitsSection || !dueHabits.length) return null;
+    return (
+      <div className={`lm-export-section${ruled ? ' lm-export-section--ruled' : ''}`} data-section-id="habits">
+        <div className="lm-export-sec-head">
+          <div className="lm-export-sec-head__left">
+            <img className="lm-export-sec-head__img" src={homeV1Assets.cardHabits} alt="" crossOrigin="anonymous" />
+            <h2 className="lm-export-sec-head__title">习惯打卡</h2>
+          </div>
+          <span className="lm-export-sec-head__meta">
+            {doneHabitCount} / {dueHabits.length} 已达成
+          </span>
+        </div>
+        <div className={twoCol ? 'lm-export-habit-list--two-col' : undefined}>
+          {dueHabits.map((habit) => {
+            const record = findActiveHabitRecord(activeHabitRecords, habit.id, date);
+            const isDone = Boolean(record?.completed);
+            const streak = habitStreaks?.[habit.id] ?? 0;
+            return (
+              <div className="lm-export-habit-row" key={habit.id}>
+                <div className="lm-export-habit-left">
+                  <span className={`lm-export-task-check${isDone ? ' is-done' : ''}`} aria-hidden="true">
+                    {isDone ? <ExportCheckmarkSvg color={palette.onAccent} size={11} strokeWidth={3.2} /> : null}
+                  </span>
+                  <span className="lm-export-habit-title">{habit.title}</span>
+                </div>
+                <div className="lm-export-habit-right">
+                  {streak > 0 ? (
+                    <span className="lm-export-habit-streak">
+                      <img src={homeV1Assets.fireHot} alt="" crossOrigin="anonymous" />
+                      {streak}天
+                    </span>
+                  ) : null}
+                  <span>{record?.value ?? 0}/{habit.goal}{habit.unit}</span>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    );
+  };
+
+  const renderProjectsSection = (ruled: boolean) => {
+    if (!showProjectsSection) return null;
+    if (!resolvedProjects.length) {
+      return (
+        <div className={`lm-export-section${ruled ? ' lm-export-section--ruled' : ''}`} data-section-id="project-progress">
+          <div className="lm-export-sec-head">
+            <div className="lm-export-sec-head__left">
+              <ExportSectionIcon kind="project" color={palette.accent} />
+              <h2 className="lm-export-sec-head__title">项目进度</h2>
+            </div>
+            <span className="lm-export-sec-head__meta">0 项</span>
+          </div>
+          <div className="lm-export-empty">暂无进行中的子项目</div>
+        </div>
+      );
+    }
+
+    return (
+      <div className={`lm-export-section${ruled ? ' lm-export-section--ruled' : ''}`} data-section-id="project-progress">
+        <div className="lm-export-sec-head">
+          <div className="lm-export-sec-head__left">
+            <ExportSectionIcon kind="project" color={palette.accent} />
+            <h2 className="lm-export-sec-head__title">项目进度</h2>
+          </div>
+          <span className="lm-export-sec-head__meta">{resolvedProjects.length} 个项目</span>
+        </div>
+        <div className={`lm-export-projects-grid${adaptiveState.layout === 'two-col' ? ' is-single' : ''}`}>
+          {resolvedProjects.map(({ task, metrics }) => {
+            const percent = Math.max(0, Math.min(100, metrics.percent));
+            const projectStatus = getProjectStatus(task, date, dayStartHour);
+            const isCompleted = projectStatus === 'completed' || percent >= 100;
+            const dateSummary = getProjectDateSummary(task, date, dayStartHour);
+            return (
+              <div className="lm-export-project-card" key={task.id} data-project-status={projectStatus}>
+                <div className="lm-export-project-card__top">
+                  <div>
+                    <div className={`lm-export-project-card__title${isCompleted ? ' is-done' : ''}`}>
+                      {task.title}
+                    </div>
+                    {dateSummary ? (
+                      <div className="lm-export-project-card__date">{dateSummary}</div>
+                    ) : null}
+                  </div>
+                  <span className="lm-export-project-card__pct">{Math.round(percent)}%</span>
+                </div>
+                <div className="lm-export-progress-track">
+                  <div className="lm-export-progress-fill" style={{ width: `${percent}%` }} />
+                </div>
+                <div className="lm-export-project-card__foot">
+                  <span>{metrics.currentDisplay}/{metrics.totalDisplay}{metrics.unit}</span>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    );
+  };
+
+  const renderJournalSheet = (variant: 'default' | 'wide' | 'compact') => {
+    if (!showJournalSection) return null;
+    if (!hasJournalText) {
+      return (
+        <div
+          className="lm-export-journal-sheet lm-export-journal-sheet--compact"
+          data-section-id="journal"
+        >
+          <div className="lm-export-sec-head">
+            <div className="lm-export-sec-head__left">
+              <img className="lm-export-sec-head__img" src={homeV1Assets.metricJournal} alt="" crossOrigin="anonymous" />
+              <h2 className="lm-export-sec-head__title">今日记录</h2>
+            </div>
+            <span className="lm-export-sec-head__meta">0 字</span>
+          </div>
+          <div className="lm-export-empty">今日未写日记</div>
+        </div>
+      );
+    }
+
+    const variantCls = variant === 'wide'
+      ? ' lm-export-journal-sheet--wide'
+      : variant === 'compact'
+        ? ' lm-export-journal-sheet--compact'
+        : '';
+
+    return (
+      <div className={`lm-export-journal-sheet${variantCls}`} data-section-id="journal">
+        <div className="lm-export-sec-head">
+          <div className="lm-export-sec-head__left">
+            <img className="lm-export-sec-head__img" src={homeV1Assets.metricJournal} alt="" crossOrigin="anonymous" />
+            <h2 className="lm-export-sec-head__title">今日记录</h2>
+          </div>
+          <span className="lm-export-sec-head__meta">{stats.words} 字</span>
+        </div>
+        <ExportMarkdownContent markdown={journal} palette={palette} />
+      </div>
+    );
+  };
+
+  const renderTomorrowSection = (mode: 'bottom' | 'inline-left' | 'inline-right') => {
+    if (!showTomorrowSection) return null;
+    const isBottom = mode === 'bottom';
+    const isTwoCol = isBottom && (tomorrowTasks.length === 2 || tomorrowTasks.length >= 4);
+    const ruled = mode === 'bottom' || mode === 'inline-left';
+    return (
+      <section
+        className={`lm-export-section${ruled ? ' lm-export-section--ruled' : ''}`}
+        data-section-id="tomorrow"
+      >
+        <div className="lm-export-sec-head">
+          <div className="lm-export-sec-head__left">
+            <img className="lm-export-sec-head__img" src={homeV1Assets.metricPlans} alt="" crossOrigin="anonymous" />
+            <h2 className="lm-export-sec-head__title">明日计划</h2>
+          </div>
+          <span className="lm-export-sec-head__meta">已安排 {tomorrowTasks.length} 项</span>
+        </div>
+        <div
+          className={
+            isBottom
+              ? `lm-export-tomorrow-grid${isTwoCol ? ' is-two-col' : ''}`
+              : 'lm-export-tomorrow-list'
+          }
+        >
+          {tomorrowTasks.map((task, idx) => (
+            <div className="lm-export-tomorrow-item" key={task.id}>
+              <span className="lm-export-tomorrow-item__num">{String(idx + 1).padStart(2, '0')}</span>
+              <span>{task.title}</span>
             </div>
           ))}
         </div>
+      </section>
+    );
+  };
 
-        {healthSections.length ? (
-          <div className={`daily-summary-export__health-row${healthSections.length === 1 ? ' is-single' : ''}`}>
-            {healthSections.map((section) => (
-              <React.Fragment key={section.id}>{section.node}</React.Fragment>
-            ))}
-          </div>
-        ) : null}
+  const renderLowerRegion = () => {
+    const tasksNodeTwoCol = renderTasksSection(true, true);
+    const habitsNodeTwoCol = renderHabitsSection(true, true);
+    const projectsNodeFull = renderProjectsSection(true);
 
-        {visibleSections.focus ? (
-          <div className="daily-summary-export__focus-area">
-            <div
-              className="daily-summary-export__focus-charts"
-              data-testid="daily-summary-export-focus-charts"
-              data-focus-chart-layout="timeline-left-distribution-right"
-            >
-              {renderTimeline()}
-              {renderFocusDistribution()}
-            </div>
-            {renderFocusRecords()}
-          </div>
-        ) : null}
-
-        {renderedColumns.length ? (
-          <div className={`daily-summary-export__columns${renderedColumns.length === 1 ? ' is-single' : ''}`}>
-            {renderedColumns.map((column) => (
-              <div
-                className="daily-summary-export__column"
-                data-testid="daily-summary-export-column"
-                data-column-key={column.key}
-                data-estimated-weight={column.weight.toFixed(1)}
-                key={column.key}
-              >
-                {column.sections.map((section) => (
-                  <React.Fragment key={section.id}>{section.node}</React.Fragment>
-                ))}
-              </div>
-            ))}
-          </div>
-        ) : null}
-
-        <footer className="daily-summary-export__footer">
-          <span className="daily-summary-export__brand">LifeManager</span>
-          <span className="daily-summary-export__export-time">导出时间 {exportTimeText}</span>
-        </footer>
-
-        <div className="daily-summary-export__bottom-decor" aria-hidden="true">
-          <span className="daily-summary-export__bottom-spacer" />
+    if (adaptiveState.layout === 'stacked-no-journal') {
+      return (
+        <div className="lm-export-daily-lower">
+          {tasksNodeTwoCol}
+          {habitsNodeTwoCol}
+          {projectsNodeFull}
+          {showJournalSection ? renderJournalSheet('compact') : null}
+          {renderTomorrowSection('bottom')}
         </div>
+      );
+    }
+
+    if (adaptiveState.layout === 'stacked-journal-only') {
+      return (
+        <div className="lm-export-daily-lower">
+          {renderJournalSheet('wide')}
+          {renderTomorrowSection('bottom')}
+        </div>
+      );
+    }
+
+    if (adaptiveState.layout === 'stacked-long-journal') {
+      const tasksEl = renderTasksSection(false, false);
+      const habitsEl = renderHabitsSection(false, false);
+      const hasBothMeta = Boolean(tasksEl && habitsEl);
+      return (
+        <div className="lm-export-daily-lower">
+          {tasksEl || habitsEl ? (
+            <section className={`lm-export-daily-meta-row${hasBothMeta ? '' : ' is-single'}`}>
+              {tasksEl}
+              {habitsEl}
+            </section>
+          ) : null}
+          {projectsNodeFull}
+          {renderJournalSheet('wide')}
+          {renderTomorrowSection('bottom')}
+        </div>
+      );
+    }
+
+    if (adaptiveState.layout === 'stacked-many-tasks') {
+      return (
+        <div className="lm-export-daily-lower">
+          {tasksNodeTwoCol}
+          {habitsNodeTwoCol}
+          {projectsNodeFull}
+          {renderJournalSheet('compact')}
+          {renderTomorrowSection('bottom')}
+        </div>
+      );
+    }
+
+    // 默认 two-col
+    const tasksLeft = renderTasksSection(false, false);
+    const habitsLeft = renderHabitsSection(false, Boolean(tasksLeft));
+    const projectsLeft = renderProjectsSection(Boolean(tasksLeft || habitsLeft));
+    const leftHasAny = Boolean(tasksLeft || habitsLeft || projectsLeft);
+
+    return (
+      <div className="lm-export-daily-lower">
+        <section className={`lm-export-daily-spread${leftHasAny ? '' : ' is-single'}`}>
+          {leftHasAny ? (
+            <div className="lm-export-daily-col" ref={leftColRef} data-testid="daily-summary-export-column" data-column-key="left">
+              {tasksLeft}
+              {habitsLeft}
+              {projectsLeft}
+              {adaptiveState.placement === 'left' ? renderTomorrowSection('inline-left') : null}
+            </div>
+          ) : null}
+          <div className="lm-export-daily-col" ref={rightColRef} data-testid="daily-summary-export-column" data-column-key="right">
+            {renderJournalSheet(leftHasAny ? 'default' : 'wide')}
+            {adaptiveState.placement === 'right' ? renderTomorrowSection('inline-right') : null}
+          </div>
+        </section>
+        {adaptiveState.placement === 'bottom' ? renderTomorrowSection('bottom') : null}
       </div>
-    </div>
+    );
+  };
+
+  // 第 3 格 KPI 动态联动：习惯开启时展示「习惯打卡」，关闭时切换为「明日计划」避免空 0/0
+  const thirdKpi = visibleSections.habits
+    ? {
+        icon: homeV1Assets.cardHabits,
+        label: '习惯打卡',
+        value: (
+          <>
+            {doneHabitCount}
+            <span className="lm-export-unit">/{dueHabits.length}</span>
+          </>
+        ),
+      }
+    : {
+        icon: homeV1Assets.metricPlans,
+        label: '明日计划',
+        value: (
+          <>
+            {stats.tomorrow}
+            <span className="lm-export-unit">项</span>
+          </>
+        ),
+      };
+
+  const sleepBand = renderSleepBand();
+  const dietBand = renderDietBand();
+
+  return (
+    <ExportPosterShell
+      id="daily-summary-export"
+      testId="daily-summary-export"
+      theme={resolvedTheme}
+      colorMode={resolvedColorMode}
+      palette={palette}
+      showPalmShadow
+      extraAttrs={{
+        'data-daily-layout': adaptiveState.layout,
+        'data-tomorrow-placement': adaptiveState.placement,
+      }}
+    >
+      <header className="lm-export-hero">
+        <div className="lm-export-hero__left">
+          <div className="lm-export-issue-row">
+            <span className="lm-export-issue-badge">单日生活手账</span>
+            <span className="lm-export-issue-sep" aria-hidden="true">·</span>
+            <span className="lm-export-issue-meta">
+              {dateYearMonth} · {weekday}
+            </span>
+          </div>
+          <h1 className="lm-export-title">每日总结</h1>
+          {quote ? <p className="lm-export-quote">“{quote}”</p> : null}
+        </div>
+        <div className="lm-export-hero__date">
+          <span className="lm-export-hero__date-sub">{dateYearMonth}</span>
+          <div className="lm-export-hero__date-day">
+            {dayNum}
+            <span>日</span>
+          </div>
+          <span className="lm-export-hero__date-sub">{weekday}</span>
+        </div>
+      </header>
+
+      <section className="lm-export-kpi-strip" aria-label="今日核心指标">
+        <div className="lm-export-kpi-cell">
+          <img className="lm-export-kpi-cell__icon" src={homeV1Assets.metricFocus} alt="" crossOrigin="anonymous" />
+          <div className="lm-export-kpi-cell__copy">
+            <span className="lm-export-kpi-cell__label">专注时长</span>
+            <span className="lm-export-kpi-cell__value">
+              <ExportDurationValue minutes={totalFocusMinutes} />
+            </span>
+          </div>
+        </div>
+        <div className="lm-export-kpi-cell">
+          <img className="lm-export-kpi-cell__icon" src={homeV1Assets.metricTasks} alt="" crossOrigin="anonymous" />
+          <div className="lm-export-kpi-cell__copy">
+            <span className="lm-export-kpi-cell__label">完成计划</span>
+            <span className="lm-export-kpi-cell__value">
+              {doneTaskCount}
+              <span className="lm-export-unit">/{displayRegularTasks.length}</span>
+            </span>
+          </div>
+        </div>
+        <div className="lm-export-kpi-cell">
+          <img className="lm-export-kpi-cell__icon" src={thirdKpi.icon} alt="" crossOrigin="anonymous" />
+          <div className="lm-export-kpi-cell__copy">
+            <span className="lm-export-kpi-cell__label">{thirdKpi.label}</span>
+            <span className="lm-export-kpi-cell__value">{thirdKpi.value}</span>
+          </div>
+        </div>
+        <div className="lm-export-kpi-cell">
+          <img className="lm-export-kpi-cell__icon" src={homeV1Assets.metricJournal} alt="" crossOrigin="anonymous" />
+          <div className="lm-export-kpi-cell__copy">
+            <span className="lm-export-kpi-cell__label">今日记录</span>
+            <span className="lm-export-kpi-cell__value">
+              {stats.words}
+              <span className="lm-export-unit">字</span>
+            </span>
+          </div>
+        </div>
+      </section>
+
+      {sleepBand || dietBand ? (
+        <div className="lm-export-health-bands">
+          {sleepBand}
+          {dietBand}
+        </div>
+      ) : null}
+
+      {renderFocusSection()}
+
+      {renderLowerRegion()}
+
+      <ExportPosterFooter />
+    </ExportPosterShell>
   );
 };
 

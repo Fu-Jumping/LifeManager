@@ -41,9 +41,9 @@ vi.mock('../components/DailySummaryExport', () => ({
               y: 0,
               top: 0,
               left: 0,
-              right: 1600,
+              right: 1080,
               bottom: 4321,
-              width: 1600,
+              width: 1080,
               height: 4321,
               toJSON: () => ({}),
             });
@@ -58,7 +58,7 @@ vi.mock('../utils/exportCapture', () => ({
   captureElementToPngDataUrl: captureElementToPngDataUrlMock,
   buildExportHtml2CanvasOptions: vi.fn((element) => {
     const rect = element?.getBoundingClientRect?.() ?? { width: 0, height: 0 };
-    const width = Math.ceil(rect.width || 1600);
+    const width = Math.ceil(rect.width || 1080);
     const height = Math.ceil(element?.scrollHeight || rect.height || width);
     return {
       useCORS: true,
@@ -206,7 +206,7 @@ describe('DailySummary export path persistence', () => {
     );
   });
 
-  it('captures daily export with fixed 1600px width and content-driven height', async () => {
+  it('captures daily export with fixed 1080px width and content-driven height', async () => {
     const db: any = {
       tasks: [],
       habits: [],
@@ -292,8 +292,8 @@ describe('DailySummary export path persistence', () => {
           html2canvas: expect.objectContaining({
             height: 4321,
             windowHeight: 4321,
-            width: 1600,
-            windowWidth: 1600,
+            width: 1080,
+            windowWidth: 1080,
             scrollX: 0,
             scrollY: 0,
           }),

@@ -146,7 +146,7 @@
 - （2026-12-06 修订，决策 S-1：横向分页舞台已按原型退役）统计页不是上下长页。页面根、`.stat-shell` 工作台、顶栏与主画布必须 `height/min-height` 明确并 `overflow: hidden`（主画布自身滚动）；内容通过左维度目录（`tm-rail-item` 七项：全部总览 / 专注投入 / 任务完成 / 项目与热力图 / 习惯坚持 / 睡眠记录 / 饮食与饮水，决策 S-4）在**同一页**切换展示，同页多图纵向滚动，无横向翻页箭头与翻页方向键，旧的分类短文案合同（`全部 / 专注 / 项目 / 睡眠 / 饮食`）随之退役。
 - 输入框 / 日期选择器聚焦豁免守卫的旧消费者（方向键翻页）已随翻页舞台退役；若后续为统计页新增键盘交互，必须保留表单聚焦豁免。
 - 不得把业务滚动“一刀切禁掉”。允许滚动以 `src/pages/Statistics/statisticsScrollContracts.ts` 为准：主画布 `wb-center-stage` 挂原型 `scroll-hint-y` 自滚；白名单只剩热力图「近半年 / 近一年」长条形态容器 `statistics-heatmap-scroll`（决策 S-5），必须使用 `useTransientScrollbar` 的 `transient-scrollbars` 类。
-- 统计导出经导出弹窗（`StatExportModal`，决策 S-3：下拉仅真实存在的 PNG 通道）触发，不是当前横向页面截图。今日导出继续遵守每日总结导出合同；周/月/本年/自定义导出必须保留原有统计数据映射（本年走 range 模板，决策 S-2），后续若新增完整复盘长图，也必须固定 `1600px` 宽、内容驱动高度，并不得出现横向分页页码。
+- 统计导出经导出弹窗（`StatExportModal`，决策 S-3：下拉仅真实存在的 PNG 通道）触发，不是当前横向页面截图。今日导出继续遵守每日总结导出合同；周/月/本年/自定义导出必须保留原有统计数据映射（本年走 range 模板，决策 S-2）。（2026-12-25 修订）全部 4 套导出长图（日/周/月/区间）统一升级为 `1080px` 宽、内容驱动高度、自动跟随浅/深色与 6 套主题色的新版纸面长图（取代历史 `1600px` 合同），且不得出现横向分页页码。
 - 交付前必须跑统计测试与类型检查（`npx vitest run src/pages/Statistics`、`npx tsc -b`），并用隔离数据目录的 Electron 实机核对：顶栏左右对称、7 维目录徽标随区间变化、热力图默认近 60 天原型形态 + 点选读数条 + 三档窗口切换、读数气泡、导出弹窗开/关、浅深两态无乱码。
 
 ### 2.9 检查脚本日期锚定 Gate（2026-12-10 新增）
@@ -2585,3 +2585,13 @@
      - `1050+`：AntD Popover / Dropdown / Tooltip / Select 下拉面板；全局 `ant-message` / `ant-notification` 保持 `6000`
   3. **跨午夜专注段编辑保护（`T08-03` 对齐 `§7.3 #7`）**：继续严格执行 `2026-12-17` 台账第 7 条「跨午夜编辑只改当前段」——`FocusRecordDetailModal` 与 `replaceFocusSessionLogs` 在单日编辑时仅排除当前 `record.id`，严禁传入 `excludeSessionIds` 误删同 `sessionId` 的其余分段或凌晨拆分切片。
 - 关联模块：`electron/main.ts` / `src/styles/overlay-scrollbars.css` / `src/styles/shell.css` / `src/index.css` / `src/components/GlobalOverlayScrollbars.tsx` / `src/components/FocusRecordDetailModal.tsx` / `src/commands/focus.ts`
+
+- 日期：2026-12-25（4 套导出长图 v2 全面重构）
+- 对话类型：关键修改 / 关键约束 / 误改踩坑回填（统一 `1080px` 双态 6 主题导出长图与 `html2canvas` 兼容护栏）
+- 对话摘要：用户反馈本地安装版导出的每日总结长图仍是旧版简陋卡片样式，要求按 `docs/design/2026-12-01-summary-export-prototype.html` 一次性重构全部 4 套导出长图（日/周/月/区间），并自动跟随软件当前浅色/深色模式与 6 套主题色。
+- 落地动作与当前权威规范：
+  1. **统一 `1080px` 画布与共享内核**：新增 `src/components/summary-export/*`（`exportThemeTokens.ts`、`exportFormatters.ts`、`exportFocusMath.ts`、`exportSvgCharts.tsx`、`ExportMarkdownContent.tsx`、`ExportPosterShell.tsx`、`SummaryExport.css`），重构全部 4 个导出组件（`DailySummaryExport`、`WeeklySummaryExport`、`MonthlySummaryExport`、`RangeSummaryExport`），删除旧 `SummaryExportPrimitives.tsx`；`DailySummary.tsx`、`Statistics/index.tsx`、`WeeklyReviewModal.tsx` 与 `exportCapture.ts` 统一改为 `1080px` 宿主宽度并传递 `resolvedColorMode`。正式取代历史 `1600px`、`900px` 与旧温室长图背景 `ExportedImageBackground.png` / `mpjtpwxv-*` 合同。
+  2. **彻底移除 `recharts` 与 `MarkdownEditor` 导出依赖**：全部导出图表改用纯静态内联 SVG（无动画、零异步延迟），正文与复盘改用静态 `ExportMarkdownContent`；区间导出按 `<= 14` 天自动切周版式、`> 14` 天自动切月/年度 12 月热力网格版式。
+  3. **`html2canvas` 安全渲染红线**：`exportThemeTokens.ts` 预计算 6 主题 × 浅/深色共 12 套纯 hex/rgba 令牌，严禁在 `SummaryExport.css` 使用 `color-mix()`、`mix-blend-mode` 或 `backdrop-filter`（防 `color(srgb)` 崩溃与图片偏色）；表格单元格内对勾（`ExportCheckmarkSvg`）统一输出 `data:image/svg+xml` 编码的 `<img>`（实测规避 `html2canvas` 在 `<td>` 内将内联 `<svg>` 对勾偏移裁切的缺陷）。
+  4. **视觉 QA 日期锚定**：新增 `scripts/visual-qa/summary-export-v2-check.mjs`（锚定日期 `2026-12-25`），以真实 Chromium + `html2canvas` 校验 13 组场景（含日/周/月/8天/20天/365天、浅/深色、多主题与 4528px 超长日总结），并要求 `brokenImages = 0`、`colorErrors = 0` 与 `2160px` PNG 宽。
+- 关联模块：`src/components/summary-export/*` / `src/components/DailySummaryExport.tsx` / `src/components/WeeklySummaryExport.tsx` / `src/components/MonthlySummaryExport.tsx` / `src/components/RangeSummaryExport.tsx` / `src/utils/dailySummaryExport.ts` / `src/utils/exportCapture.ts` / `src/pages/DailySummary.tsx` / `src/pages/Statistics/index.tsx` / `src/pages/Calendar/components/WeeklyReviewModal.tsx` / `scripts/visual-qa/summary-export-v2-check.mjs` / `docs/plans/2026-12-25-summary-export-v2-redesign-plan.md`

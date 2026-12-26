@@ -276,14 +276,16 @@ describe('captureElementToPngDataUrl', () => {
     expect(options.backgroundColor).toBe('#ffffff');
   });
 
-  it('buildExportHtml2CanvasOptions resolves computed backgroundColor and neutralizes color(srgb ...)', () => {
+  it('buildExportHtml2CanvasOptions resolves computed dark backgroundColor and defaults fallback width to 1080', () => {
     const element = document.createElement('div');
     const getComputedStyleSpy = vi.spyOn(window, 'getComputedStyle').mockReturnValue({
-      backgroundColor: 'color(srgb 0.117647 0.109804 0.101961 / 1)',
+      backgroundColor: 'color(srgb 0.086275 0.082353 0.07451 / 1)',
     } as CSSStyleDeclaration);
 
     const options = buildExportHtml2CanvasOptions(element);
-    expect(options.backgroundColor).toBe('rgba(30, 28, 26, 1)');
+    expect(options.width).toBe(1080);
+    expect(options.windowWidth).toBe(1080);
+    expect(options.backgroundColor).toBe('rgba(22, 21, 19, 1)');
 
     getComputedStyleSpy.mockRestore();
   });
