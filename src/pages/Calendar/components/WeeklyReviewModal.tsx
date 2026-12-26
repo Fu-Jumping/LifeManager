@@ -27,7 +27,10 @@ import { resolveLogicalDate } from '../../../utils/logicalDate';
 import { getWeekRange } from '../utils';
 import { useTheme } from '../../../context/ThemeContext';
 import appIconUrl from '../../../assets/logo.ico';
-import { buildExportHtml2CanvasOptions, captureElementToPngDataUrl, ExportTooLargeError } from '../../../utils/exportCapture';
+import {
+    buildExportHtml2CanvasOptions,
+    captureElementToPngDataUrl,
+} from '../../../utils/exportCapture';
 import { runExportWithDefaultPath } from '../../../utils/defaultExportPathFlow';
 import { waitForExportContainerReady } from '../../../utils/exportRender';
 import { authorizeLocalMarkdownMedia } from '../../../services/mediaAuthorization';
@@ -1095,7 +1098,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
 
         exportingRef.current = true;
         setExporting(true);
-        const loadingClose = message.loading ? message.loading('正在生成导出图片…', 0) : null;
+        let loadingClose: (() => void) | null = message.loading ? message.loading('正在生成导出图片…', 0) : null;
 
         try {
             const markdownToAuthorize = targetMode === 'last-week' && lastWeekExportData
@@ -1106,8 +1109,20 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
             const url = await captureElementToPngDataUrl(exportElement, {
                 html2canvas: buildExportHtml2CanvasOptions(exportElement)
             });
+            loadingClose?.();
+            loadingClose = null;
+            flushSync(() => {
+                setActiveExportMode(null);
+            });
             
-            if (window.electronAPI?.saveImage) {
+            if (
+                window.electronAPI?.saveImage
+                && (
+                    window.electronAPI?.selectDirectory
+                    || window.electronAPI?.selectMedia
+                    || data?.settings?.general?.exportPath?.trim()
+                )
+            ) {
                 const persistExportPath = async (dir: string) => {
                     const settingsResult = await updateDeviceSettings({
                         general: { exportPath: dir }
@@ -1119,11 +1134,13 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                     exportPath: data?.settings?.general?.exportPath,
                     awaitConfirm: true,
                     confirm: (config) => modal.confirm(config),
-                    selectFolder: () => window.electronAPI?.selectDirectory
-                        ? window.electronAPI.selectDirectory()
-                        : window.electronAPI?.selectMedia
-                            ? window.electronAPI.selectMedia({ mode: 'folder' })
-                            : Promise.resolve({ canceled: true, filePaths: [], baseDir: null }),
+                    selectFolder: () => (
+                        window.electronAPI?.selectDirectory
+                            ? window.electronAPI.selectDirectory()
+                            : window.electronAPI?.selectMedia
+                                ? window.electronAPI.selectMedia({ mode: 'folder' })
+                                : Promise.resolve({ canceled: true, filePaths: [], baseDir: null })
+                    ),
                     persistExportPath,
                     saveImage: (dataUrl, name, defaultDir) => window.electronAPI!.saveImage!(dataUrl, name, defaultDir),
                     notify: (type, msg) => {
@@ -1142,14 +1159,19 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                 message.success('导出成功');
             }
         } catch (error) {
+            const errorName = error !== null && typeof error === 'object' && 'name' in error ? (error as { name?: unknown }).name : undefined;
+            if (errorName === 'ExportCancelledError') {
+                return;
+            }
             console.error(error);
-            if (error instanceof ExportTooLargeError) {
-                message.error(error.message);
+            if (errorName === 'ExportTooLargeError') {
+                message.error((error instanceof Error ? error.message : '') || '导出内容过长，请精简内容或分段导出后重试');
             } else {
                 message.error('导出失败');
             }
         } finally {
             loadingClose?.();
+            loadingClose = null;
             exportingRef.current = false;
             setExporting(false);
             flushSync(() => {

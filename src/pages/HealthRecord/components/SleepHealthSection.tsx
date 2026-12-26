@@ -122,17 +122,32 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
   const selectedDateRef = useRef(selectedDateText);
   selectedDateRef.current = selectedDateText;
   const pendingMemoRef = useRef<{ value: string; record: SleepRecord } | null>(null);
+  const lastPersistedRecordsRef = useRef<SleepRecord[]>([]);
+  const lastPersistedRecordRef = useRef<SleepRecord | null>(null);
+
+  const syncLastPersistedRecord = useCallback((persistedList: SleepRecord[], dateText = selectedDateRef.current) => {
+    lastPersistedRecordsRef.current = persistedList;
+    lastPersistedRecordRef.current =
+      dedupeSleepRecordsByDate(persistedList).find((item) => item.date === dateText) ?? null;
+  }, []);
 
   const fetchSleepRecords = useCallback(async () => {
     const seq = ++fetchSeqRef.current;
     try {
       const db = await getDB();
       if (seq !== fetchSeqRef.current) return;
-      setRecords((db.sleepRecords ?? []).filter(isActiveSyncEntity));
+      const active = (db.sleepRecords ?? []).filter(isActiveSyncEntity);
+      syncLastPersistedRecord(active, selectedDateRef.current);
+      setRecords(active);
     } catch (error) {
       console.error('Failed to fetch sleep records', error);
     }
-  }, []);
+  }, [syncLastPersistedRecord]);
+
+  useEffect(() => {
+    lastPersistedRecordRef.current =
+      dedupeSleepRecordsByDate(lastPersistedRecordsRef.current).find((item) => item.date === selectedDateText) ?? null;
+  }, [selectedDateText]);
 
   useEffect(() => {
     void fetchSleepRecords();
@@ -147,6 +162,7 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
       if (Array.isArray(detail.value)) {
         fetchSeqRef.current += 1;
         const incoming = (detail.value as SleepRecord[]).filter(isActiveSyncEntity);
+        syncLastPersistedRecord(incoming, selectedDateRef.current);
         const pending = pendingRecordRef.current;
         if (inFlightCountRef.current > 0 && pending) {
           setRecords(incoming.map((item) => (item.id === pending.id ? pending : item)));
@@ -160,7 +176,7 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
     };
     window.addEventListener(DB_UPDATED_EVENT, handler);
     return () => window.removeEventListener(DB_UPDATED_EVENT, handler);
-  }, [fetchSleepRecords]);
+  }, [fetchSleepRecords, syncLastPersistedRecord]);
 
   useEffect(() => () => {
     mountedRef.current = false;
@@ -234,11 +250,31 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
     setSaveState('saving');
     saveQueueRef.current = saveQueueRef.current.then(async () => {
       try {
-        await saveSleepRecord(nextRecord, nowIso, { rejectIfDeleted: true });
+        const saveResult = await saveSleepRecord(nextRecord, nowIso, { rejectIfDeleted: true });
+        const persistedRecord = saveResult?.record ?? nextRecord;
+        const nextPersistedList = Array.isArray(saveResult?.records)
+          ? saveResult.records.filter(isActiveSyncEntity)
+          : (lastPersistedRecordsRef.current.some((item) => item.id === persistedRecord.id)
+            ? lastPersistedRecordsRef.current.map((item) => (item.id === persistedRecord.id ? persistedRecord : item))
+            : [...lastPersistedRecordsRef.current, persistedRecord]);
+        syncLastPersistedRecord(nextPersistedList, selectedDateRef.current);
       } catch (error) {
         console.error('Failed to save sleep record', error);
         hasBatchErrorRef.current = true;
+        const revertedSelected =
+          dedupeSleepRecordsByDate(lastPersistedRecordsRef.current).find(
+            (item) => item.date === selectedDateRef.current,
+          ) ?? null;
+        lastPersistedRecordRef.current = revertedSelected;
+        pendingRecordRef.current = lastPersistedRecordRef.current;
         if (mountedRef.current) {
+          const persistedForNext = lastPersistedRecordsRef.current.find((item) => item.id === nextRecord.id);
+          if (persistedForNext) {
+            setRecords((prev) => prev.map((item) => (item.id === nextRecord.id ? persistedForNext : item)));
+          } else if (lastPersistedRecordRef.current) {
+            const reverted = lastPersistedRecordRef.current;
+            setRecords((prev) => prev.map((item) => (item.id === reverted.id ? reverted : item)));
+          }
           message.error('保存失败');
           void fetchSleepRecords();
         }
@@ -260,7 +296,7 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
         }
       }
     });
-  }, [fetchSleepRecords, message, selectedRecord]);
+  }, [fetchSleepRecords, message, selectedRecord, syncLastPersistedRecord]);
 
   const commitSleepPatchRef = useRef(commitSleepPatch);
   commitSleepPatchRef.current = commitSleepPatch;
@@ -478,7 +514,14 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
     setSaveState('saving');
     const run = saveQueueRef.current.then(async () => {
       try {
-        await saveSleepRecord(record, nowIso);
+        const saveResult = await saveSleepRecord(record, nowIso);
+        const persistedRecord = saveResult?.record ?? record;
+        const nextPersistedList = Array.isArray(saveResult?.records)
+          ? saveResult.records.filter(isActiveSyncEntity)
+          : (lastPersistedRecordsRef.current.some((item) => item.id === persistedRecord.id)
+            ? lastPersistedRecordsRef.current.map((item) => (item.id === persistedRecord.id ? persistedRecord : item))
+            : [...lastPersistedRecordsRef.current, persistedRecord]);
+        syncLastPersistedRecord(nextPersistedList, selectedDateRef.current);
         if (mountedRef.current) {
           showToast(hasHistory ? '已按近期均值补记这一晚' : '已补记一晚默认睡眠，可拖动滑块微调');
         }
@@ -509,7 +552,7 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
     });
     saveQueueRef.current = run;
     await run;
-  }, [kpis, message, selectedDateText, showToast]);
+  }, [kpis, message, selectedDateText, showToast, syncLastPersistedRecord]);
 
   const chartDays = useMemo(() => {
     const today = dayjs(resolvedTodayText);

@@ -47,6 +47,10 @@ describe('healthMetrics resolveSleepWindow (HLTH-01)', () => {
     expect(resolveSleepWindow(makeSleep({ bedTime: '', wakeTime: '' }))).toMatchObject({ inBed: 0, net: 0 });
     expect(resolveSleepWindow(makeSleep({ bedTime: '25:99', wakeTime: '07:00' }))).toMatchObject({ inBed: 0, net: 0 });
     expect(resolveSleepWindow(makeSleep({ bedTime: '23:30', wakeTime: '06:30', sleepLatencyMinutes: 15 }))).toMatchObject({
+      inBed: 480,
+      net: 465,
+    });
+    expect(resolveSleepWindow(makeSleep({ bedTime: '23:30', wakeTime: '06:30', sleepLatencyMinutes: 15 }), { preferClock: true })).toMatchObject({
       inBed: 420,
       net: 405,
     });

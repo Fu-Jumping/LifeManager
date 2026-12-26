@@ -13,7 +13,7 @@ import { isProjectTask, getProjectStatus } from '../services/projectRules';
 import { getDailyProjectCollections } from '../services/projectCollections';
 import { resolveTaskProgressMetrics } from '../services/taskProgressMetrics';
 import { resolveRecurringOccurrenceTask, resolveTasksForDate } from '../services/recurringTasks';
-import { authorizeLocalMarkdownMedia } from '../services/mediaAuthorization';
+import { authorizeLocalMarkdownMedia, ensureLocalMediaAuthorized } from '../services/mediaAuthorization';
 import {
   dedupeSleepRecordsByDate,
   findWaterRecordForDate,
@@ -31,7 +31,10 @@ import { useLogicalToday } from '../hooks/useLogicalToday';
 import { useTransientScrollbar } from '../hooks/useTransientScrollbar';
 import { useTheme } from '../context/ThemeContext';
 import { runExportWithDefaultPath } from '../utils/defaultExportPathFlow';
-import { buildExportHtml2CanvasOptions, captureElementToPngDataUrl, ExportTooLargeError } from '../utils/exportCapture';
+import {
+  buildExportHtml2CanvasOptions,
+  captureElementToPngDataUrl,
+} from '../utils/exportCapture';
 import { waitForExportContainerReady } from '../utils/exportRender';
 import { buildDailySummaryExportData, getTomorrowPlanTasks } from '../utils/dailySummaryExport';
 import { buildDailySummaryAIContextSummary } from '../shared/ai/entryContextSummary';
@@ -1441,19 +1444,39 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   const handleExport = async () => {
     if (isProcessingRef.current) return;
     const exportDate = currentDate;
-    const loadingClose = message.loading ? message.loading('正在生成导出图片…', 0) : null;
+    let loadingClose: (() => void) | null = message.loading ? message.loading('正在生成导出图片…', 0) : null;
     isProcessingRef.current = true;
     setExportingDate(exportDate);
     try {
       await flushJournalSave();
-      await authorizeLocalMarkdownMedia(dataRef.current?.journals[exportDate]?.lifeLog);
+      const activeMealImages = (dataRef.current?.dietRecords ?? [])
+        .filter((record) => !record.deletedAt && record.date === exportDate && record.image?.trim())
+        .map((record) => record.image!.trim());
+      await Promise.all([
+        authorizeLocalMarkdownMedia(dataRef.current?.journals[exportDate]?.lifeLog),
+        activeMealImages.length > 0
+          ? ensureLocalMediaAuthorized(activeMealImages).catch(() => undefined)
+          : Promise.resolve(),
+      ]);
       const exportElement = await ensureExportTargetReady();
       const url = await captureElementToPngDataUrl(exportElement, {
         html2canvas: buildExportHtml2CanvasOptions(exportElement),
       });
+      loadingClose?.();
+      loadingClose = null;
+      flushSync(() => {
+        setShowExportContent(false);
+      });
       const fileName = `LifeManager_DailySummary_${exportDate}.png`;
       
-      if (window.electronAPI?.saveImage && (window.electronAPI?.selectDirectory || window.electronAPI?.selectMedia)) {
+      if (
+        window.electronAPI?.saveImage
+        && (
+          window.electronAPI?.selectDirectory
+          || window.electronAPI?.selectMedia
+          || dataRef.current?.settings?.general?.exportPath?.trim()
+        )
+      ) {
         const persistExportPath = async (dir: string) => {
           const { updateDeviceSettings } = await import('../commands/settings');
           const result = await updateDeviceSettings({
@@ -1468,7 +1491,9 @@ const DailySummary: React.FC<DailySummaryProps> = ({
           selectFolder: () => (
             window.electronAPI?.selectDirectory
               ? window.electronAPI.selectDirectory()
-              : window.electronAPI!.selectMedia!({ mode: 'folder' })
+              : window.electronAPI?.selectMedia
+                ? window.electronAPI.selectMedia({ mode: 'folder' })
+                : Promise.resolve({ canceled: true, filePaths: [], baseDir: null })
           ),
           persistExportPath,
           saveImage: (dataUrl, name, defaultDir) => window.electronAPI!.saveImage!(dataUrl, name, defaultDir),
@@ -1489,9 +1514,13 @@ const DailySummary: React.FC<DailySummaryProps> = ({
         message.success('导出成功！');
       }
     } catch (err) {
+      const errorName = err !== null && typeof err === 'object' && 'name' in err ? (err as { name?: unknown }).name : undefined;
+      if (errorName === 'ExportCancelledError') {
+        return;
+      }
       console.error(err);
-      if (err instanceof ExportTooLargeError) {
-        message.error(err.message);
+      if (errorName === 'ExportTooLargeError') {
+        message.error((err instanceof Error ? err.message : '') || '导出内容过长，请精简内容或分段导出后重试');
       } else {
         message.error(toAppUserFriendlyError(err, '导出失败'));
       }
@@ -1499,6 +1528,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
       isProcessingRef.current = false;
       setExportingDate(null);
       loadingClose?.();
+      loadingClose = null;
       flushSync(() => {
         setShowExportContent(false);
       });

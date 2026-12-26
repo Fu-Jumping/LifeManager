@@ -216,6 +216,7 @@ export const saveManagedMealImage = async (sourcePath: string): Promise<string> 
         return filePathToLifeManagerFileUrl(saved.filePath);
       }
     }
+    throw new Error('保存托管餐食图片失败，返回结果无效');
   }
 
   return filePathToLifeManagerFileUrl(trimmedPath);

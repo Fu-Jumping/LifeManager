@@ -29,8 +29,21 @@ export const EXPANDED_SYNC_COLLECTION_KEYS = [
 export type ExpandedSyncCollectionKey =
   (typeof EXPANDED_SYNC_COLLECTION_KEYS)[number];
 
+export const MAX_DIET_CALORIES = 20_000;
+export const MAX_DIET_COST = 100_000;
+
 const isNonEmptyString = (value: unknown): value is string =>
   typeof value === 'string' && value.trim().length > 0;
+
+const normalizeEntityId = (value: unknown): string | undefined => {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return String(value);
+  }
+  if (typeof value === 'string' && value.trim().length > 0) {
+    return value;
+  }
+  return undefined;
+};
 
 const isSleepRecordSource = (value: unknown): value is SleepRecordSource =>
   value === 'manual'
@@ -55,7 +68,7 @@ const normalizeOptionalNonNegativeInteger = (
   return value;
 };
 
-const normalizeOptionalWakeEnergy = (
+const normalizeOptionalScale1To5 = (
   value: unknown,
 ): 1 | 2 | 3 | 4 | 5 | undefined => {
   if (typeof value !== 'number' || !Number.isFinite(value) || !Number.isInteger(value)) {
@@ -69,6 +82,10 @@ const normalizeOptionalWakeEnergy = (
   return value as 1 | 2 | 3 | 4 | 5;
 };
 
+const normalizeOptionalWakeEnergy = (
+  value: unknown,
+): 1 | 2 | 3 | 4 | 5 | undefined => normalizeOptionalScale1To5(value);
+
 const normalizeSleepNapSession = (
   nap: Partial<SleepNapSession>,
   index: number,
@@ -77,12 +94,12 @@ const normalizeSleepNapSession = (
   const endTime = isNonEmptyString(nap.endTime) ? nap.endTime : '00:00';
 
   return omitUndefinedFields({
-    id: isNonEmptyString(nap.id) ? nap.id : `nap-${index}`,
+    id: normalizeEntityId(nap.id) ?? `nap-${index}`,
     startTime,
     endTime,
     duration:
       typeof nap.duration === 'number' && Number.isFinite(nap.duration)
-        ? nap.duration
+        ? Math.max(0, Math.round(nap.duration))
         : 0,
     note: isNonEmptyString(nap.note) ? nap.note : undefined,
     source: isSleepRecordSource(nap.source) ? nap.source : 'manual',
@@ -116,16 +133,18 @@ const toDateTimeIso = (
 const normalizeCourse = (course: Partial<Course>): Course => {
   const createdAt = course.createdAt ?? EPOCH_ISO;
   const linkedTaskIds = Array.isArray(course.linkedTaskIds)
-    ? course.linkedTaskIds.filter(isNonEmptyString)
+    ? course.linkedTaskIds
+        .map((taskId) => normalizeEntityId(taskId))
+        .filter((taskId): taskId is string => taskId !== undefined)
     : undefined;
   return omitUndefinedFields({
-    id: course.id ?? '',
+    id: normalizeEntityId(course.id) ?? '',
     name: course.name ?? '',
     teacher: course.teacher,
     color: course.color ?? '#1677ff',
     defaultLocation: course.defaultLocation,
     schedule: Array.isArray(course.schedule) ? course.schedule : [],
-    semesterId: course.semesterId ?? '',
+    semesterId: normalizeEntityId(course.semesterId) ?? '',
     note: typeof course.note === 'string' ? course.note : undefined,
     linkedTaskIds,
     createdAt,
@@ -140,8 +159,8 @@ const normalizeCourseException = (
   const createdAt =
     exception.createdAt ?? toDayStartIso(exception.originalDate);
   return omitUndefinedFields({
-    id: exception.id ?? '',
-    courseId: exception.courseId ?? '',
+    id: normalizeEntityId(exception.id) ?? '',
+    courseId: normalizeEntityId(exception.courseId) ?? '',
     originalDate: exception.originalDate ?? '1970-01-01',
     originalStartTime: exception.originalStartTime,
     newDate: exception.newDate,
@@ -195,8 +214,16 @@ const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
 const deduplicateIds = <T extends { id: string }>(prefix: string, items: T[]): T[] => {
   const seen = new Set<string>();
   return items.map((item, index) => {
-    const trimmed = typeof item.id === 'string' ? item.id.trim() : '';
-    let candidate = trimmed.length > 0 ? item.id : `${prefix}-${index + 1}`;
+    const rawId: unknown = item.id;
+    let baseId: string;
+    if (typeof rawId === 'number' && Number.isFinite(rawId)) {
+      baseId = String(rawId);
+    } else if (typeof rawId === 'string' && rawId.trim().length > 0) {
+      baseId = rawId;
+    } else {
+      baseId = `${prefix}-${index + 1}`;
+    }
+    let candidate = baseId;
     if (seen.has(candidate)) {
       let suffix = 2;
       while (seen.has(`${candidate}-dup-${suffix}`)) {
@@ -205,7 +232,7 @@ const deduplicateIds = <T extends { id: string }>(prefix: string, items: T[]): T
       candidate = `${candidate}-dup-${suffix}`;
     }
     seen.add(candidate);
-    return candidate === item.id ? item : { ...item, id: candidate };
+    return candidate === rawId ? item : { ...item, id: candidate };
   });
 };
 
@@ -214,15 +241,15 @@ const normalizeSleepRecord = (record: Partial<SleepRecord>): SleepRecord => {
   const updatedAt = record.updatedAt ?? createdAt;
   const source = isSleepRecordSource(record.source) ? record.source : 'manual';
   return omitUndefinedFields({
-    id: record.id ?? '',
+    id: normalizeEntityId(record.id) ?? '',
     date: record.date ?? '1970-01-01',
     bedTime: record.bedTime ?? '00:00',
     wakeTime: record.wakeTime ?? '00:00',
     duration:
-      typeof record.duration === 'number' && Number.isFinite(record.duration)
-        ? record.duration
+      typeof record.duration === 'number' && Number.isFinite(record.duration) && record.duration >= 0
+        ? Math.round(record.duration)
         : 0,
-    quality: record.quality ?? 3,
+    quality: normalizeOptionalScale1To5(record.quality) ?? 3,
     tags: Array.isArray(record.tags) ? record.tags : [],
     memo: record.memo,
     sleepLatencyMinutes: normalizeOptionalNonNegativeInteger(record.sleepLatencyMinutes),
@@ -249,7 +276,15 @@ export const normalizeDietCalories = (value: unknown): number | undefined => {
     return undefined;
   }
 
-  return Math.round(value);
+  return Math.min(MAX_DIET_CALORIES, Math.round(value));
+};
+
+export const normalizeDietCost = (value: unknown): number | undefined => {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+    return undefined;
+  }
+
+  return Math.min(MAX_DIET_COST, Math.round(value * 100) / 100);
 };
 
 const normalizeDietRecord = (record: Partial<DietRecord>): DietRecord => {
@@ -257,7 +292,7 @@ const normalizeDietRecord = (record: Partial<DietRecord>): DietRecord => {
     record.createdAt ??
     toDateTimeIso(record.date, record.time, toDayStartIso(record.date));
   return omitUndefinedFields({
-    id: record.id ?? '',
+    id: normalizeEntityId(record.id) ?? '',
     date: record.date ?? '1970-01-01',
     time: record.time ?? '00:00',
     type: record.type ?? 'snack',
@@ -267,9 +302,9 @@ const normalizeDietRecord = (record: Partial<DietRecord>): DietRecord => {
     icons: record.icons,
     tags: Array.isArray(record.tags) ? record.tags : [],
     feeling: record.feeling,
-    cost: record.cost,
+    cost: normalizeDietCost(record.cost),
     calories: normalizeDietCalories(record.calories),
-    healthScore: record.healthScore,
+    healthScore: normalizeOptionalScale1To5(record.healthScore),
     createdAt,
     updatedAt: record.updatedAt ?? createdAt,
     deletedAt: record.deletedAt ?? null,

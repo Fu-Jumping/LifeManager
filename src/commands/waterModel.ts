@@ -1,5 +1,6 @@
 import type { DailyWater, WaterIntake } from '../types';
 import { formatLocalClockTime, isValidCalendarDate, parseHourMinute } from '../utils/logicalDate';
+import { isSoftDeleted } from '../utils/syncFilters';
 
 const EPOCH_ISO = '1970-01-01T00:00:00.000Z';
 
@@ -40,19 +41,14 @@ export const normalizeWaterGoal = (
   fallback = DEFAULT_WATER_GOAL_ML,
 ): number => {
   const roundedFallback =
-    typeof fallback === 'number' && Number.isFinite(fallback) ? Math.round(fallback) : Number.NaN;
-  const safeFallback =
-    roundedFallback >= MIN_WATER_GOAL_ML && roundedFallback <= MAX_WATER_GOAL_ML
-      ? roundedFallback
+    typeof fallback === 'number' && Number.isFinite(fallback) && fallback > 0
+      ? Math.min(MAX_WATER_GOAL_ML, Math.max(MIN_WATER_GOAL_ML, Math.round(fallback)))
       : DEFAULT_WATER_GOAL_ML;
 
-  if (typeof value !== 'number' || !Number.isFinite(value)) {
-    return safeFallback;
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
+    return roundedFallback;
   }
-  const roundedValue = Math.round(value);
-  return roundedValue >= MIN_WATER_GOAL_ML && roundedValue <= MAX_WATER_GOAL_ML
-    ? roundedValue
-    : safeFallback;
+  return Math.min(MAX_WATER_GOAL_ML, Math.max(MIN_WATER_GOAL_ML, Math.round(value)));
 };
 
 export const clampWaterGoal = (
@@ -177,7 +173,7 @@ const sortIntakes = (intakes: WaterIntake[]): WaterIntake[] =>
 const sumActiveIntakes = (intakes: WaterIntake[]): number =>
   Math.round(
     intakes
-      .filter((intake) => !intake.deletedAt)
+      .filter((intake) => !isSoftDeleted(intake.deletedAt))
       .reduce((total, intake) => total + normalizeWaterAmount(intake.amount, 0), 0),
   );
 
@@ -185,8 +181,8 @@ const resolveRecordDeletedAt = (
   left: DailyWater,
   right: DailyWater,
 ): string | null => {
-  const leftDeleteWins = left.deletedAt && left.deletedAt >= right.updatedAt;
-  const rightDeleteWins = right.deletedAt && right.deletedAt >= left.updatedAt;
+  const leftDeleteWins = isSoftDeleted(left.deletedAt) && left.deletedAt >= right.updatedAt;
+  const rightDeleteWins = isSoftDeleted(right.deletedAt) && right.deletedAt >= left.updatedAt;
   const candidates = [
     leftDeleteWins ? left.deletedAt : null,
     rightDeleteWins ? right.deletedAt : null,
@@ -196,8 +192,8 @@ const resolveRecordDeletedAt = (
 };
 
 const mergeWaterIntake = (left: WaterIntake, right: WaterIntake): WaterIntake => {
-  const leftDeleteWins = left.deletedAt && left.deletedAt >= right.updatedAt;
-  const rightDeleteWins = right.deletedAt && right.deletedAt >= left.updatedAt;
+  const leftDeleteWins = isSoftDeleted(left.deletedAt) && left.deletedAt >= right.updatedAt;
+  const rightDeleteWins = isSoftDeleted(right.deletedAt) && right.deletedAt >= left.updatedAt;
 
   if (leftDeleteWins && !rightDeleteWins) {
     return {
@@ -490,7 +486,7 @@ export const softDeleteWaterIntakeFromRecords = (
       return intake;
     }
 
-    if (intake.deletedAt) {
+    if (isSoftDeleted(intake.deletedAt)) {
       deletedIntake = intake;
       return intake;
     }
@@ -556,7 +552,7 @@ export const restoreWaterIntakeToRecords = (
       return intake;
     }
 
-    if (!intake.deletedAt) {
+    if (!isSoftDeleted(intake.deletedAt)) {
       restoredIntake = intake;
       return intake;
     }
@@ -677,7 +673,7 @@ export const buildSetDailyWaterAmountRecords = (
   }
 
   const activeDeletionOrder = base.intakes
-    .filter((intake) => !intake.deletedAt)
+    .filter((intake) => !isSoftDeleted(intake.deletedAt))
     .sort(
       (left, right) =>
         right.createdAt.localeCompare(left.createdAt)

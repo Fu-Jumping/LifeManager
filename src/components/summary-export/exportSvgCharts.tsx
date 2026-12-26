@@ -180,6 +180,17 @@ export const FocusRibbonChart: React.FC<{
   palette: ExportPalette;
 }> = ({ logs, palette }) => {
   const { segments } = buildNormalizedFocusSegments(logs);
+  if (!segments.length) {
+    return (
+      <div className="lm-export-tint-block" data-testid="daily-summary-export-focus-ribbon">
+        <div className="lm-export-tint-block__head">
+          <span className="lm-export-tint-block__title">专注时间轴</span>
+        </div>
+        <div className="lm-export-empty">暂无可展示的时段分布</div>
+      </div>
+    );
+  }
+
   const axis = computeCroppedFocusAxis(segments);
   const periods = computeDayPeriodTotals(segments);
   const spanLabel = `${formatExportClockHHMM(axis.axisStart)} — ${formatExportClockHHMM(axis.axisEnd)}`;
@@ -204,7 +215,7 @@ export const FocusRibbonChart: React.FC<{
   const startHr = Math.round(axis.axisStart / 60);
   const endHr = Math.round(axis.axisEnd / 60);
   const spanHrs = endHr - startHr;
-  const stepHr = spanHrs <= 6 ? 1 : spanHrs <= 12 ? 2 : spanHrs <= 18 ? 3 : 4;
+  const stepHr = spanHrs <= 6 ? 1 : spanHrs <= 12 ? 2 : spanHrs <= 18 ? 3 : spanHrs <= 24 ? 4 : 6;
   const tickHrs: number[] = [];
   for (let hr = startHr; hr <= endHr; hr += stepHr) {
     tickHrs.push(hr);
@@ -248,7 +259,7 @@ export const FocusRibbonChart: React.FC<{
             </text>
           );
         })}
-        {[720, 1080]
+        {[720, 1080, 1440]
           .filter((m) => m > axis.axisStart && m < axis.axisEnd)
           .map((m) => {
             const x = xAt(m);
@@ -302,7 +313,7 @@ export const FocusRibbonChart: React.FC<{
                 fontSize="11"
                 fill={palette.textTertiary}
               >
-                {hr}:00
+                {hr > 24 ? `次日${hr - 24}:00` : `${hr}:00`}
               </text>
             </g>
           );
@@ -338,6 +349,9 @@ export const FocusRibbonChart: React.FC<{
               <>
                 {formatExportDurationPlain(periods.evening.mins)}
                 <small>{periods.evening.count}段</small>
+                {periods.evening.overnightMins > 0 ? (
+                  <small>含跨零点 {formatExportDurationPlain(periods.evening.overnightMins)}</small>
+                ) : null}
               </>
             ) : '—'}
           </span>

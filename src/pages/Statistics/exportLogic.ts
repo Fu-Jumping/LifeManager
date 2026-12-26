@@ -35,16 +35,23 @@ export const buildCountProgressTrend = ({
   rangeStart,
   rangeEnd,
   records,
+  unitType,
+  effectiveEndStr,
 }: {
   taskId: string;
   rangeStart: dayjs.Dayjs;
   rangeEnd: dayjs.Dayjs;
   records: ProgressRecord[];
+  unitType?: ProgressRecord['unitType'];
+  effectiveEndStr?: string;
 }): number[] => {
   const valuesByDate: Record<string, number> = {};
 
   records.forEach((record) => {
     if (record.deletedAt || record.taskId !== taskId || !Number.isFinite(record.delta)) {
+      return;
+    }
+    if (unitType && record.unitType && record.unitType !== unitType) {
       return;
     }
 
@@ -55,7 +62,11 @@ export const buildCountProgressTrend = ({
   let current = rangeStart.clone();
   while (current.isBefore(rangeEnd) || current.isSame(rangeEnd, 'day')) {
     const currentDateStr = current.format('YYYY-MM-DD');
-    trend.push(valuesByDate[currentDateStr] || 0);
+    if (effectiveEndStr && currentDateStr > effectiveEndStr) {
+      trend.push(0);
+    } else {
+      trend.push(valuesByDate[currentDateStr] || 0);
+    }
     current = current.add(1, 'day');
   }
 

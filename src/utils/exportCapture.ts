@@ -251,6 +251,13 @@ export class ExportTooLargeError extends Error {
   }
 }
 
+export class ExportCancelledError extends Error {
+  constructor(message = '导出已取消') {
+    super(message);
+    this.name = 'ExportCancelledError';
+  }
+}
+
 const resolveExportScale = (width: number, height: number, requestedScale: number) => {
   if (width <= 0 || height <= 0) {
     return requestedScale;
@@ -494,6 +501,10 @@ export const captureElementToPngDataUrl = (
   element: HTMLElement,
   options: ExportCaptureOptions = {},
 ) => enqueueExportCapture(async () => {
+  if (!element || !element.isConnected) {
+    throw new ExportCancelledError();
+  }
+
   const { frameCount = DEFAULT_FRAME_COUNT } = options;
   const html2canvasOptions = (options.html2canvas ?? {}) as Html2CanvasOptions;
   const userOnclone = html2canvasOptions.onclone;
@@ -510,6 +521,9 @@ export const captureElementToPngDataUrl = (
 
   // Wait for fonts & images BEFORE measuring scrollHeight/scale (X-05).
   const failedImages = await prepareExportCaptureReady(element, frameCount);
+  if (!element.isConnected) {
+    throw new ExportCancelledError();
+  }
 
   const measuredRect = element.getBoundingClientRect();
   const captureWidth = Number(html2canvasOptions.width)

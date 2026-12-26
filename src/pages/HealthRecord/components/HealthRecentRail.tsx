@@ -5,6 +5,7 @@ import { resolvePositiveWaterGoal } from '../../../commands/waterModel';
 import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
 import type { DailyWater, DietRecord, SleepRecord } from '../../../types';
 import { DB_UPDATED_EVENT, getDB } from '../../../services/db';
+import { dedupeSleepRecordsByDate } from '../../../services/wellnessTrends';
 import { formatLogicalDate } from '../../../utils/logicalDate';
 import { isActiveSyncEntity } from '../../../utils/syncFilters';
 import HealthRecordRangeSwitch from './HealthRecordRangeSwitch';
@@ -119,7 +120,7 @@ const HealthRecentRail: React.FC<HealthRecentRailProps> = ({
   );
 
   const sortedSleep = useMemo(
-    () => [...sleepRecords].sort((left, right) => right.date.localeCompare(left.date)),
+    () => dedupeSleepRecordsByDate(sleepRecords),
     [sleepRecords],
   );
 

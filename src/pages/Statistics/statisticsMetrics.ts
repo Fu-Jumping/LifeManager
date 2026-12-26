@@ -25,7 +25,7 @@ import {
   isActiveHabitRecord,
   isActiveSyncEntity,
 } from '../../utils/syncFilters';
-import { isHabitDueOnDate } from '../../utils/habitSchedule';
+import { calculateHabitStreak, isHabitDueOnDate } from '../../utils/habitSchedule';
 import {
   computeCircularMeanMinutes,
   computeCircularStdDevMinutes,
@@ -90,6 +90,10 @@ export type HeatmapCell = {
   level: number;
   label?: string;
   projects?: string;
+  recordCount?: number;
+  totalMinutes?: number;
+  totalCount?: number;
+  totalDays?: number;
 };
 
 export type SleepFactorImpact = {
@@ -162,6 +166,7 @@ export type StatisticsViewModel = {
   focusHourDistribution: Array<{ label: string; minutes: number }>;
   focusTaskRanking: Array<{ name: string; minutes: number }>;
   focusPrevMinutes: number;
+  focusUnallocatedMinutes: number;
   taskSummary: { total: number; activeTotal: number; completed: number; skipped: number; pending: number };
   taskCompletionRate: number;
   taskOverdueCount: number;
@@ -175,7 +180,7 @@ export type StatisticsViewModel = {
   progressTotalCount: number;
   progressActiveCount: number;
   recentProgressRecords: ProgressRecentRecord[];
-  habitStats: { checkinCount: number; dueCount: number; longestStreak: number; perHabit: HabitRangeStat[] };
+  habitStats: { checkinCount: number; dueCount: number; longestStreak: number; currentStreak: number; perHabit: HabitRangeStat[] };
   habitRangeDays: number;
   elapsedDaysCount: number;
   habitBucketSeries: number[];
@@ -266,61 +271,62 @@ export const buildActiveHabitRecordMap = (records: HabitRecord[]): Map<string, H
   return map;
 };
 
-const getAverageHabitRate = (
+const buildDueHabitsByDate = (
   activeHabits: Habit[],
-  activeHabitRecords: HabitRecord[],
+  recordMap: Map<string, HabitRecord>,
   dates: string[],
   dayStartHour = 0,
-): number => {
-  if (!activeHabits.length || !dates.length) return 0;
+): Map<string, Habit[]> => {
+  const dueByDate = new Map<string, Habit[]>();
+  dates.forEach((date) => {
+    const dueHabits = activeHabits.filter((habit) => isHabitDueOnDate(habit, date, dayStartHour, {
+      respectCreatedAt: true,
+      hasRecord: recordMap.has(`${habit.id}\u0000${date}`),
+    }));
+    dueByDate.set(date, dueHabits);
+  });
+  return dueByDate;
+};
 
-  const recordMap = buildActiveHabitRecordMap(activeHabitRecords);
-  const dailyRates: number[] = [];
+const buildHabitDailyRateMap = (
+  dueHabitsByDate: Map<string, Habit[]>,
+  recordMap: Map<string, HabitRecord>,
+  dates: string[],
+): Map<string, number> => {
+  const rateByDate = new Map<string, number>();
 
   dates.forEach((date) => {
-    const dueHabits = activeHabits.filter((habit) => isHabitDueOnDate(habit, date, dayStartHour));
-    if (!dueHabits.length) return;
+    const dueHabits = dueHabitsByDate.get(date);
+    if (!dueHabits || !dueHabits.length) return;
     const completedCount = dueHabits.reduce((sum, habit) => (
       sum + (recordMap.get(`${habit.id}\u0000${date}`)?.completed ? 1 : 0)
     ), 0);
-    dailyRates.push((completedCount / dueHabits.length) * 100);
+    rateByDate.set(date, Math.round((completedCount / dueHabits.length) * 100));
   });
 
-  if (!dailyRates.length) return 0;
-  return Math.round(dailyRates.reduce((sum, value) => sum + value, 0) / dailyRates.length);
+  return rateByDate;
 };
 
-const buildHabitTrend = (
-  activeHabits: Habit[],
-  activeHabitRecords: HabitRecord[],
+const buildFocusTrend = (
+  focusByDateOrLogs: Map<string, number> | FocusLog[],
   dates: string[],
-  dayStartHour = 0,
 ): TrendPoint[] => {
-  const recordMap = buildActiveHabitRecordMap(activeHabitRecords);
-  const points: TrendPoint[] = [];
+  const focusByDate = focusByDateOrLogs instanceof Map
+    ? focusByDateOrLogs
+    : (() => {
+        const map = new Map<string, number>();
+        focusByDateOrLogs.forEach((log) => {
+          map.set(log.date, (map.get(log.date) ?? 0) + toSafePositiveNumber(log.duration));
+        });
+        return map;
+      })();
 
-  dates.forEach((date) => {
-    const dueHabits = activeHabits.filter((habit) => isHabitDueOnDate(habit, date, dayStartHour));
-    if (!dueHabits.length) return;
-    const completedCount = dueHabits.reduce((sum, habit) => (
-      sum + (recordMap.get(`${habit.id}\u0000${date}`)?.completed ? 1 : 0)
-    ), 0);
-    points.push({
-      date,
-      label: dayjs(date).format('MM.DD'),
-      value: Math.round((completedCount / dueHabits.length) * 100),
-    });
-  });
-
-  return points;
-};
-
-const buildFocusTrend = (logs: FocusLog[], dates: string[]): TrendPoint[] =>
-  dates.map((date) => ({
+  return dates.map((date) => ({
     date,
     label: dayjs(date).format('MM.DD'),
-    value: logs.filter((log) => log.date === date).reduce((sum, log) => sum + toSafePositiveNumber(log.duration), 0),
+    value: focusByDate.get(date) ?? 0,
   }));
+};
 
 const buildDistribution = (entries: string[]): DistributionPoint[] => {
   const map = new Map<string, number>();
@@ -400,20 +406,49 @@ export const buildProgressHeatmapCells = (
   const cells = buildHeatmapCells(records, start, end);
 
   const projectsByDate = new Map<string, Set<string>>();
+  const statsByDate = new Map<string, {
+    recordCount: number;
+    totalMinutes: number;
+    totalCount: number;
+    totalDays: number;
+  }>();
   records.forEach((record) => {
     if (record.deletedAt || !Number.isFinite(record.delta) || record.delta <= 0) return;
     const set = projectsByDate.get(record.date) ?? new Set<string>();
     set.add(titlesById?.get(record.taskId) || '项目推进');
     projectsByDate.set(record.date, set);
+
+    const stat = statsByDate.get(record.date) ?? {
+      recordCount: 0,
+      totalMinutes: 0,
+      totalCount: 0,
+      totalDays: 0,
+    };
+    stat.recordCount += 1;
+    if (record.unitType === 'minute') {
+      stat.totalMinutes += record.delta;
+    } else if (record.unitType === 'day') {
+      stat.totalDays += record.delta;
+    } else {
+      stat.totalCount += record.delta;
+    }
+    statsByDate.set(record.date, stat);
   });
 
-  return cells.map((cell) => ({
-    ...cell,
-    label: dayjs(cell.date).format('M月DD日'),
-    projects: cell.value > 0 && projectsByDate.get(cell.date)
-      ? Array.from(projectsByDate.get(cell.date)!).join('、')
-      : '当天未记录推进',
-  }));
+  return cells.map((cell) => {
+    const stat = statsByDate.get(cell.date);
+    return {
+      ...cell,
+      label: dayjs(cell.date).format('M月DD日'),
+      projects: cell.value > 0 && projectsByDate.get(cell.date)
+        ? Array.from(projectsByDate.get(cell.date)!).join('、')
+        : '当天未记录推进',
+      recordCount: cell.value > 0 ? (stat?.recordCount ?? 0) : 0,
+      totalMinutes: cell.value > 0 ? (stat?.totalMinutes ?? 0) : 0,
+      totalCount: cell.value > 0 ? (stat?.totalCount ?? 0) : 0,
+      totalDays: cell.value > 0 ? (stat?.totalDays ?? 0) : 0,
+    };
+  });
 };
 
 // ===== 区间桶（柱状图系列按原型桶粒度切分：今日 2 小时段 / 周·天 / 月·周 / 年·月） =====
@@ -582,8 +617,11 @@ export const buildFocusTagDistribution = (logs: FocusLog[]): DistributionPoint[]
       .map((log) => ({ name: log.tag || '无标签', value: toSafePositiveNumber(log.duration) })),
   );
 
-export const accumulateFocusMinutesByHour = (logs: FocusLog[]): Map<number, number> => {
+export const accumulateFocusMinutesWithMeta = (
+  logs: FocusLog[],
+): { byHour: Map<number, number>; unallocatedMinutes: number } => {
   const byHour = new Map<number, number>();
+  let unallocatedMinutes = 0;
 
   logs.filter(isActiveFocusLog).forEach((log) => {
     const duration = Number(log.duration);
@@ -593,6 +631,7 @@ export const accumulateFocusMinutesByHour = (logs: FocusLog[]): Map<number, numb
 
     const startParsed = parseHourMinute(log.startTime || '', { allow24: true });
     if (!startParsed) {
+      unallocatedMinutes += duration;
       return;
     }
 
@@ -613,6 +652,7 @@ export const accumulateFocusMinutesByHour = (logs: FocusLog[]): Map<number, numb
 
     const rawSpan = endTotal - startTotal;
     if (!Number.isFinite(rawSpan) || rawSpan <= 0) {
+      unallocatedMinutes += duration;
       return;
     }
 
@@ -631,6 +671,7 @@ export const accumulateFocusMinutesByHour = (logs: FocusLog[]): Map<number, numb
     }
 
     if (overlaps.length === 0) {
+      unallocatedMinutes += duration;
       return;
     }
 
@@ -650,8 +691,11 @@ export const accumulateFocusMinutesByHour = (logs: FocusLog[]): Map<number, numb
     });
   });
 
-  return byHour;
+  return { byHour, unallocatedMinutes };
 };
+
+export const accumulateFocusMinutesByHour = (logs: FocusLog[]): Map<number, number> =>
+  accumulateFocusMinutesWithMeta(logs).byHour;
 
 export const buildFocusHourDistribution = (logs: FocusLog[]): Array<{ hour: number; minutes: number }> => {
   const byHour = accumulateFocusMinutesByHour(logs);
@@ -671,8 +715,11 @@ const FOCUS_HOUR_SLOT_DEFS: Array<{ label: string; from: number; to: number }> =
   { label: '20:00–24:00', from: 20, to: 24 },
 ];
 
-export const buildFocusHourSlotDistribution = (logs: FocusLog[]): Array<{ label: string; minutes: number }> => {
-  const byHour = accumulateFocusMinutesByHour(logs);
+export const buildFocusHourSlotDistribution = (
+  logs: FocusLog[],
+  precomputedByHour?: Map<number, number>,
+): Array<{ label: string; minutes: number }> => {
+  const byHour = precomputedByHour ?? accumulateFocusMinutesByHour(logs);
 
   return FOCUS_HOUR_SLOT_DEFS.map((slot) => {
     let minutes = 0;
@@ -862,6 +909,7 @@ export type HabitRangeStat = {
   completedDays: number;
   dueDays: number;
   longestStreak: number;
+  currentStreak: number;
 };
 
 export const buildHabitRangeStats = (
@@ -869,13 +917,34 @@ export const buildHabitRangeStats = (
   habitRecords: HabitRecord[],
   dates: string[],
   dayStartHour = 0,
-): { checkinCount: number; dueCount: number; longestStreak: number; perHabit: HabitRangeStat[] } => {
+  precomputed?: {
+    recordMap?: Map<string, HabitRecord>;
+    dueHabitsByDate?: Map<string, Habit[]>;
+  },
+): {
+  checkinCount: number;
+  dueCount: number;
+  longestStreak: number;
+  currentStreak: number;
+  perHabit: HabitRangeStat[];
+} => {
   const activeHabits = habits.filter(isActiveHabit);
-  const recordMap = buildActiveHabitRecordMap(habitRecords);
+  const activeHabitRecords = habitRecords.filter(isActiveHabitRecord);
+  const recordMap = precomputed?.recordMap ?? buildActiveHabitRecordMap(activeHabitRecords);
+  const dueHabitIdsByDate = precomputed?.dueHabitsByDate
+    ? new Map(
+        Array.from(precomputed.dueHabitsByDate.entries()).map(([date, dueList]) => [
+          date,
+          new Set(dueList.map((habit) => habit.id)),
+        ]),
+      )
+    : null;
   const perHabit: HabitRangeStat[] = [];
   let checkinCount = 0;
   let dueCount = 0;
   let longestStreak = 0;
+  let currentStreak = 0;
+  const refDate = dates.length > 0 ? dates[dates.length - 1] : '';
 
   activeHabits.forEach((habit) => {
     let dueDays = 0;
@@ -884,7 +953,13 @@ export const buildHabitRangeStats = (
     let habitStreak = 0;
 
     dates.forEach((date) => {
-      if (!isHabitDueOnDate(habit, date, dayStartHour)) {
+      const isDue = dueHabitIdsByDate
+        ? Boolean(dueHabitIdsByDate.get(date)?.has(habit.id))
+        : isHabitDueOnDate(habit, date, dayStartHour, {
+            respectCreatedAt: true,
+            hasRecord: recordMap.has(`${habit.id}\u0000${date}`),
+          });
+      if (!isDue) {
         return;
       }
       dueDays += 1;
@@ -898,19 +973,25 @@ export const buildHabitRangeStats = (
       }
     });
 
+    const habitCurrentStreak = refDate
+      ? calculateHabitStreak(habit, activeHabitRecords, refDate, dayStartHour)
+      : 0;
+
     checkinCount += completedDays;
     dueCount += dueDays;
     longestStreak = Math.max(longestStreak, habitStreak);
+    currentStreak = Math.max(currentStreak, habitCurrentStreak);
     perHabit.push({
       habitId: habit.id,
       title: habit.title,
       completedDays,
       dueDays,
       longestStreak: habitStreak,
+      currentStreak: habitCurrentStreak,
     });
   });
 
-  return { checkinCount, dueCount, longestStreak, perHabit };
+  return { checkinCount, dueCount, longestStreak, currentStreak, perHabit };
 };
 
 const getIconLabelMap = (): Map<string, string> => {
@@ -956,6 +1037,8 @@ export const buildStatisticsViewModel = ({
   const activeHabits = (data.habits || []).filter(isActiveHabit);
   const activeHabitRecords = (data.habitRecords || []).filter(isActiveHabitRecord);
   const activeHabitRecordMap = buildActiveHabitRecordMap(activeHabitRecords);
+  const dueHabitsByDate = buildDueHabitsByDate(activeHabits, activeHabitRecordMap, elapsedDates, dayStartHour);
+  const habitByDate = buildHabitDailyRateMap(dueHabitsByDate, activeHabitRecordMap, elapsedDates);
   const rawTaskSummary = elapsedEnd >= startStr
     ? buildNonProjectTaskRangeSummary(data, {
         startDate: startStr,
@@ -974,7 +1057,9 @@ export const buildStatisticsViewModel = ({
   const totalFocusMinutes = sumSafePositive(activeFocusLogs.map((log) => log.duration));
   const averageFocusMinutes = elapsedDaysCount > 0 ? Math.round(totalFocusMinutes / elapsedDaysCount) : 0;
   const completionRate = computedTaskStats.completionRate;
-  const habitRate = getAverageHabitRate(activeHabits, activeHabitRecords, elapsedDates, dayStartHour);
+  const habitRate = habitByDate.size > 0
+    ? Math.round(Array.from(habitByDate.values()).reduce((sum, value) => sum + value, 0) / habitByDate.size)
+    : 0;
   const projectTasks = getProjectTasksForStats(data.tasks || []);
   const activeProjectTaskIds = new Set(projectTasks.map((task) => task.id));
   const activeProgressRecords = (data.progressRecords || []).filter(
@@ -1004,7 +1089,7 @@ export const buildStatisticsViewModel = ({
   activeFocusLogs.forEach((log) => {
     focusByDate.set(log.date, (focusByDate.get(log.date) ?? 0) + toSafePositiveNumber(log.duration));
   });
-  const focusByHour = accumulateFocusMinutesByHour(activeFocusLogs);
+  const { byHour: focusByHour, unallocatedMinutes: focusUnallocatedMinutes } = accumulateFocusMinutesWithMeta(activeFocusLogs);
 
   // 今日分档需要知道当天记录落在哪些小时，据此决定核心窗口（08–22 时）要不要向两侧扩展。
   const todayHourHints = rangeType === 'today'
@@ -1026,7 +1111,7 @@ export const buildStatisticsViewModel = ({
   const peakDayMinutes = Math.max(0, ...Array.from(focusByDate.values()));
   const peakDayDate = Array.from(focusByDate.entries()).find(([, value]) => value === peakDayMinutes)?.[0];
   // 时段分布与排行：区间内记录按发生小时落入固定 6 时段桶（不依赖顶栏区间桶粒度）。
-  const focusHourDistribution = buildFocusHourSlotDistribution(activeFocusLogs);
+  const focusHourDistribution = buildFocusHourSlotDistribution(activeFocusLogs, focusByHour);
   const taskById = new Map((data.tasks || []).map((task) => [task.id, task]));
   const habitById = new Map((data.habits || []).map((habit) => [habit.id, habit]));
   const focusByTarget = new Map<string, { name: string; minutes: number }>();
@@ -1073,10 +1158,7 @@ export const buildStatisticsViewModel = ({
   const prevFocus = buildPrevRangeFocusMinutes({ data, rangeType, dateRange });
 
   // ---- 任务 ----
-  const rangeTaskViews = elapsedEnd >= startStr
-    ? getTaskDateRangeViews(data, { startDate: startStr, endDate: elapsedEnd, startOfWeek })
-        .filter((task) => !isProjectTask(task))
-    : [];
+  const rangeTaskViews = rawTaskSummary.tasks;
   const taskCompletedByDate = new Map<string, number>();
   const taskQuadrantCounts = new Map<string, number>();
   const taskTypeCounts = new Map<string, number>();
@@ -1118,11 +1200,13 @@ export const buildStatisticsViewModel = ({
     .map(([name, value]) => ({ name, value }))
     .sort((a, b) => b.value - a.value);
   const upcomingTaskViews = endStr >= todayStr
-    ? getTaskDateRangeViews(data, {
-        startDate: startStr > todayStr ? startStr : todayStr,
-        endDate: endStr,
-        startOfWeek,
-      }).filter((task) => !isProjectTask(task))
+    ? (endStr === elapsedEnd
+        ? rangeTaskViews
+        : getTaskDateRangeViews(data, {
+            startDate: startStr > todayStr ? startStr : todayStr,
+            endDate: endStr,
+            startOfWeek,
+          }).filter((task) => !isProjectTask(task)))
     : [];
   const upcomingItems: TaskOverdueItem[] = upcomingTaskViews
     .filter((task) => {
@@ -1170,17 +1254,11 @@ export const buildStatisticsViewModel = ({
   const progressActiveCount = Math.max(0, progressTotalCount - progressCompletedCount);
 
   // ---- 习惯 ----
-  const habitStats = buildHabitRangeStats(activeHabits, activeHabitRecords, elapsedDates, dayStartHour);
-  const habitRangeDays = elapsedDaysCount;
-  const habitByDate = new Map<string, number>();
-  elapsedDates.forEach((date) => {
-    const dueHabits = activeHabits.filter((habit) => isHabitDueOnDate(habit, date, dayStartHour));
-    if (!dueHabits.length) return;
-    const done = dueHabits.reduce((sum, habit) => (
-      sum + (activeHabitRecordMap.get(`${habit.id}\u0000${date}`)?.completed ? 1 : 0)
-    ), 0);
-    habitByDate.set(date, Math.round((done / dueHabits.length) * 100));
+  const habitStats = buildHabitRangeStats(activeHabits, activeHabitRecords, elapsedDates, dayStartHour, {
+    recordMap: activeHabitRecordMap,
+    dueHabitsByDate,
   });
+  const habitRangeDays = elapsedDaysCount;
   const habitBucketSeries = dayBuckets.map((bucket) => {
     const effectiveBucketDates = (bucket.dates ?? []).filter((date) => date <= elapsedEnd && habitByDate.has(date));
     if (!effectiveBucketDates.length) return 0;
@@ -1197,11 +1275,16 @@ export const buildStatisticsViewModel = ({
     todayRef.subtract(6 - index, 'day').format('YYYY-MM-DD'));
   const habitMatrix: HabitMatrixRow[] = activeHabits.slice(0, 8).map((habit) => {
     const cells: HabitMatrixCell[] = matrixDates.map((date) => {
-      const done = Boolean(activeHabitRecordMap.get(`${habit.id}\u0000${date}`)?.completed);
+      const recordKey = `${habit.id}\u0000${date}`;
+      const hasRecord = activeHabitRecordMap.has(recordKey);
+      const done = Boolean(activeHabitRecordMap.get(recordKey)?.completed);
       if (done) {
         return { date, status: 'done' };
       }
-      const due = isHabitDueOnDate(habit, date, dayStartHour);
+      const due = isHabitDueOnDate(habit, date, dayStartHour, {
+        respectCreatedAt: true,
+        hasRecord,
+      });
       return { date, status: due ? 'missed' : 'not_due' };
     });
     return {
@@ -1341,10 +1424,23 @@ export const buildStatisticsViewModel = ({
     });
 
   // ---- 基础趋势 ----
-  const focusTrend = buildFocusTrend(activeFocusLogs, dates);
-  const habitTrend = buildHabitTrend(activeHabits, activeHabitRecords, elapsedDates, dayStartHour);
+  const focusTrend = buildFocusTrend(focusByDate, dates);
+  const habitTrend: TrendPoint[] = [];
+  habitByDate.forEach((value, date) => {
+    habitTrend.push({
+      date,
+      label: dayjs(date).format('MM.DD'),
+      value,
+    });
+  });
+  const mainNightSleepByDate = new Map<string, SleepRecord>();
+  mainNightSleepRecords.forEach((record) => {
+    if (!mainNightSleepByDate.has(record.date)) {
+      mainNightSleepByDate.set(record.date, record);
+    }
+  });
   const sleepTrend = dates.map((date) => {
-    const record = mainNightSleepRecords.find((item) => item.date === date);
+    const record = mainNightSleepByDate.get(date);
     const netMinutes = record ? resolveNetSleepDurationMinutes(record) : 0;
     const rawQuality = Number(record?.quality);
     const quality = Number.isFinite(rawQuality) && rawQuality >= 1 && rawQuality <= 5 ? rawQuality : 0;
@@ -1355,8 +1451,14 @@ export const buildStatisticsViewModel = ({
       quality,
     };
   });
+  const activeWaterByDate = new Map<string, DailyWater>();
+  activeWaterRecords.forEach((record) => {
+    if (!activeWaterByDate.has(record.date)) {
+      activeWaterByDate.set(record.date, record);
+    }
+  });
   const waterTrend = dates.map((date) => {
-    const record = activeWaterRecords.find((item) => item.date === date);
+    const record = activeWaterByDate.get(date);
     return {
       date,
       label: dayjs(date).format('MM.DD'),
@@ -1378,27 +1480,7 @@ export const buildStatisticsViewModel = ({
     };
   });
 
-  const factorStats = new Map<string, { totalQuality: number; count: number }>();
-  mainNightSleepRecords.forEach((record) => {
-    const quality = Number(record.quality);
-    if (!Number.isFinite(quality) || quality < 1 || quality > 5) return;
-    (record.tags || []).forEach((tag) => {
-      const stat = factorStats.get(tag) ?? { totalQuality: 0, count: 0 };
-      stat.totalQuality += quality;
-      stat.count += 1;
-      factorStats.set(tag, stat);
-    });
-  });
-  const averageQuality = toSafeFiniteNonNegative(sleepMetrics.averageQuality);
-  const sleepFactors = Array.from(factorStats.entries())
-    .filter(([, stat]) => stat.count >= 1)
-    .map(([name, stat]) => ({
-      name,
-      count: stat.count,
-      diff: Number((stat.totalQuality / stat.count - averageQuality).toFixed(1)),
-    }))
-    .sort((a, b) => Math.abs(b.diff) - Math.abs(a.diff))
-    .slice(0, 8);
+  const sleepFactors: SleepFactorImpact[] = [];
 
   const iconLabelMap = getIconLabelMap();
   const ingredientDistribution = buildDistribution(
@@ -1446,15 +1528,19 @@ export const buildStatisticsViewModel = ({
     todayRef,
     new Map(projectTasks.map((task) => [task.id, task.title])),
   );
-  // 「连续保持 N 天」：若今天尚未推进则从昨天往前数，避免当天未结束前把连续天数清零。
+  // 「连续保持 N 天」：从全量有效推进记录（delta > 0）按日历日向前统计，独立于热力图展示窗口；
+  // 若今天尚未推进则从昨天往前数，避免当天未结束前把连续天数清零。
+  const positiveProgressDates = new Set<string>();
+  allProgressRecords.forEach((record) => {
+    if (record.delta > 0 && isValidCalendarDate(record.date)) {
+      positiveProgressDates.add(record.date);
+    }
+  });
   let heatRecentStreakDays = 0;
-  let streakIndex = heatmapCells.length - 1;
-  if (streakIndex >= 0 && (heatmapCells[streakIndex]?.value ?? 0) <= 0) {
-    streakIndex -= 1;
-  }
-  for (let index = streakIndex; index >= 0; index -= 1) {
-    if ((heatmapCells[index]?.value ?? 0) > 0) heatRecentStreakDays += 1;
-    else break;
+  let streakCursor = positiveProgressDates.has(todayStr) ? todayRef : todayRef.subtract(1, 'day');
+  while (positiveProgressDates.has(streakCursor.format('YYYY-MM-DD')) && heatRecentStreakDays < 3650) {
+    heatRecentStreakDays += 1;
+    streakCursor = streakCursor.subtract(1, 'day');
   }
 
   return {
@@ -1507,6 +1593,7 @@ export const buildStatisticsViewModel = ({
     focusHourDistribution,
     focusTaskRanking,
     focusPrevMinutes: prevFocus.focusMinutes,
+    focusUnallocatedMinutes,
     taskSummary,
     taskCompletionRate: completionRate,
     taskOverdueCount: overdueItems.length,

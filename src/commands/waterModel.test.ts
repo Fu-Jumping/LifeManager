@@ -203,8 +203,8 @@ describe('waterModel', () => {
 
     expect(mod.normalizeDailyWaterRecord({ date: '2026-03-01', goal: 0 }, 2000).goal).toBe(2000);
     expect(mod.normalizeDailyWaterRecord({ date: '2026-03-01', goal: -500 }, 2000).goal).toBe(2000);
-    expect(mod.normalizeDailyWaterRecord({ date: '2026-03-01', goal: 50 }, 1800).goal).toBe(1800);
-    expect(mod.normalizeDailyWaterRecord({ date: '2026-03-01', goal: 25000 }, 2000).goal).toBe(2000);
+    expect(mod.normalizeDailyWaterRecord({ date: '2026-03-01', goal: 50 }, 1800).goal).toBe(500);
+    expect(mod.normalizeDailyWaterRecord({ date: '2026-03-01', goal: 25000 }, 2000).goal).toBe(5000);
     expect(mod.normalizeDailyWaterRecord({ date: '2026-03-01', goal: Number.NaN }, 2000).goal).toBe(2000);
 
     const updated = mod.setWaterGoalOnRecords(
@@ -314,10 +314,10 @@ describe('waterModel', () => {
     expect(mod.MAX_WATER_GOAL_ML).toBe(5000);
     expect(mod.DEFAULT_WATER_GOAL_ML).toBe(2000);
 
-    expect(mod.normalizeDailyWaterRecord({ date: '2026-03-01', goal: 499 }, 2000).goal).toBe(2000);
+    expect(mod.normalizeDailyWaterRecord({ date: '2026-03-01', goal: 499 }, 2000).goal).toBe(500);
     expect(mod.normalizeDailyWaterRecord({ date: '2026-03-01', goal: 500 }, 2000).goal).toBe(500);
     expect(mod.normalizeDailyWaterRecord({ date: '2026-03-01', goal: 5000 }, 2000).goal).toBe(5000);
-    expect(mod.normalizeDailyWaterRecord({ date: '2026-03-01', goal: 5001 }, 2000).goal).toBe(2000);
+    expect(mod.normalizeDailyWaterRecord({ date: '2026-03-01', goal: 5001 }, 2000).goal).toBe(5000);
 
     expect(mod.clampWaterGoal(120)).toBe(500);
     expect(mod.clampWaterGoal(8000)).toBe(5000);

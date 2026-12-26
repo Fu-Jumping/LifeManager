@@ -10,9 +10,13 @@ import type {
   SleepRecordSource,
 } from '../types';
 import { formatLogicalDate, isValidCalendarDate, parseHourMinute } from '../utils/logicalDate';
-import { hasMainNightSleepRecord } from './wellnessTrends';
+import { isSoftDeleted } from '../utils/syncFilters';
+import { compareSleepRecordPriority, hasMainNightSleepRecord } from './wellnessTrends';
 
 export const MAX_SLEEP_NIGHT_AWAKENINGS = 20;
+export const MAX_UNCLOSED_QUOTE_CHARS = 4096;
+export const MAX_UNCLOSED_QUOTE_LINES = 20;
+export const MAX_TOTAL_REWIND_CHARS = 512 * 1024;
 
 export interface DecodedCsvText {
   text: string;
@@ -112,6 +116,8 @@ const parseCsvRecords = (csvText: string): { records: string[][]; warnings: stri
   let quoteStartLine = 1;
   let hasNewlineInQuotedField = false;
   let currentLine = 1;
+  let totalRewoundChars = 0;
+  let rewindBudgetExhausted = false;
 
   const pushField = () => {
     currentRow.push(currentField.trim());
@@ -132,6 +138,10 @@ const parseCsvRecords = (csvText: string): { records: string[][]; warnings: stri
       warnings.push(`第 ${quoteStartLine} 行存在未闭合的双引号，已按逐行方式恢复解析，请检查预览结果`);
     }
     const resumeFrom = quoteStartIndex;
+    totalRewoundChars += Math.max(0, index - quoteStartIndex);
+    if (totalRewoundChars >= MAX_TOTAL_REWIND_CHARS) {
+      rewindBudgetExhausted = true;
+    }
     currentField = '"';
     inQuotes = false;
     atFieldStart = false;
@@ -154,6 +164,16 @@ const parseCsvRecords = (csvText: string): { records: string[][]; warnings: stri
     const char = input[index];
 
     if (inQuotes) {
+      if (
+        rewindBudgetExhausted
+        || index - quoteStartIndex > MAX_UNCLOSED_QUOTE_CHARS
+        || currentLine - quoteStartLine > MAX_UNCLOSED_QUOTE_LINES
+        || totalRewoundChars + (index - quoteStartIndex) > MAX_TOTAL_REWIND_CHARS
+      ) {
+        index = rewindUnclosedQuote() + 1;
+        continue;
+      }
+
       if (char === '"') {
         if (input[index + 1] === '"') {
           currentField += '"';
@@ -200,7 +220,7 @@ const parseCsvRecords = (csvText: string): { records: string[][]; warnings: stri
     }
 
     if (char === '"') {
-      if (atFieldStart) {
+      if (atFieldStart && !rewindBudgetExhausted) {
         currentField = '';
         inQuotes = true;
         atFieldStart = false;
@@ -663,8 +683,7 @@ export const parseVendorSleepCsvWithStats = (
   }
 
   const source = vendor === 'huawei' ? 'import-huawei' : 'import-xiaomi';
-  const result = parseDraftRowsWithStats(table.rows, mapping, source);
-  return result.drafts.length > 0 ? result : null;
+  return parseDraftRowsWithStats(table.rows, mapping, source);
 };
 
 export const parseVendorSleepCsv = (
@@ -672,7 +691,7 @@ export const parseVendorSleepCsv = (
   table: ParsedCsvTable,
 ): SleepImportRowDraft[] | null => {
   const result = parseVendorSleepCsvWithStats(vendor, table);
-  return result ? result.drafts : null;
+  return result && result.drafts.length > 0 ? result.drafts : null;
 };
 
 export const parseMappedSleepCsvWithStats = (
@@ -900,9 +919,15 @@ export const mergeSleepImportBatch = (
       return;
     }
 
-    const existing = existingRecords.find((record) => (
-      !record.deletedAt && record.date === dateKey
-    ));
+    let existing: SleepRecord | undefined;
+    for (const candidate of existingRecords) {
+      if (!candidate || isSoftDeleted(candidate.deletedAt) || candidate.date !== dateKey) {
+        continue;
+      }
+      if (!existing || compareSleepRecordPriority(candidate, existing) > 0) {
+        existing = candidate;
+      }
+    }
 
     if (!existing) {
       records.push(

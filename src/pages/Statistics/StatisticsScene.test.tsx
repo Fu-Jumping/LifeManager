@@ -205,7 +205,7 @@ describe('StatisticsScene paper contracts（原型 stat-shell 骨架）', () => 
     const lastCell = grid.children[59] as HTMLElement;
     expect(lastCell).toHaveClass('is-selected');
     expect(lastCell).toHaveAttribute('data-lvl', '4');
-    expect(lastCell.getAttribute('aria-label')).toContain('推进 8 次');
+    expect(lastCell.getAttribute('aria-label')).toContain('推进 +8 次');
 
     const readout = screen.getByTestId('stat-heat-readout');
     expect(readout).toHaveTextContent('当日推进 +8 次');

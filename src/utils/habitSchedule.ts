@@ -64,6 +64,7 @@ export function isHabitDueOnDate(
   habit: Habit,
   targetDate: string | dayjs.Dayjs,
   dayStartHour = 0,
+  options?: { respectCreatedAt?: boolean; hasRecord?: boolean },
 ): boolean {
   if (!habit?.frequency || !isActiveHabit(habit)) {
     return false;
@@ -72,6 +73,13 @@ export function isHabitDueOnDate(
   const date = resolveTargetDay(targetDate, dayStartHour);
   if (!date) {
     return false;
+  }
+
+  if (options?.respectCreatedAt && !options?.hasRecord && habit.createdAt && habit.createdAt.trim()) {
+    const createdDay = resolveTargetDay(habit.createdAt, dayStartHour);
+    if (createdDay && date.isBefore(createdDay, 'day')) {
+      return false;
+    }
   }
 
   const { type, days, interval } = habit.frequency;

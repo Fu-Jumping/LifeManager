@@ -1,4 +1,5 @@
-import type { DailyWater, DietRecord, SleepRecord } from '../types';
+import type { DailyWater, DietRecord, SleepNapSession, SleepRecord } from '../types';
+import { resolvePositiveWaterGoal } from '../commands/waterModel';
 import {
   computeCircularMeanMinutes,
   computeCircularStdDevMinutes,
@@ -6,9 +7,9 @@ import {
   isValidCalendarDate,
   parseHourMinute,
 } from '../utils/logicalDate';
+import { isSoftDeleted } from '../utils/syncFilters';
 
 const MILLIS_PER_DAY = 24 * 60 * 60 * 1000;
-const FALLBACK_WATER_GOAL = 2000;
 
 export interface WellnessTrendOptions {
   startDate?: string;
@@ -114,61 +115,117 @@ export const resolveEffectiveSleepDurationMinutes = (record: SleepRecord): numbe
     : resolveNetSleepDurationMinutes(record)
 );
 
+export const compareSleepRecordPriority = (
+  candidate: SleepRecord,
+  incumbent: SleepRecord,
+): number => {
+  const candidateMain = hasMainNightSleepRecord(candidate) ? 1 : 0;
+  const incumbentMain = hasMainNightSleepRecord(incumbent) ? 1 : 0;
+  if (candidateMain !== incumbentMain) {
+    return candidateMain - incumbentMain;
+  }
+
+  const candidateEffective = resolveEffectiveSleepDurationMinutes(candidate);
+  const incumbentEffective = resolveEffectiveSleepDurationMinutes(incumbent);
+  const candidateHasEffective = candidateEffective > 0 ? 1 : 0;
+  const incumbentHasEffective = incumbentEffective > 0 ? 1 : 0;
+  if (candidateHasEffective !== incumbentHasEffective) {
+    return candidateHasEffective - incumbentHasEffective;
+  }
+
+  const candidateValid = (
+    (Number.isFinite(candidate.duration) && candidate.duration > 0)
+    || resolveTotalNapDurationMinutes(candidate) > 0
+  ) ? 1 : 0;
+  const incumbentValid = (
+    (Number.isFinite(incumbent.duration) && incumbent.duration > 0)
+    || resolveTotalNapDurationMinutes(incumbent) > 0
+  ) ? 1 : 0;
+  if (candidateValid !== incumbentValid) {
+    return candidateValid - incumbentValid;
+  }
+
+  const candidateUpdated = candidate.updatedAt ?? '';
+  const incumbentUpdated = incumbent.updatedAt ?? '';
+  const recencyDiff = candidateUpdated.localeCompare(incumbentUpdated);
+  if (recencyDiff !== 0) {
+    return recencyDiff;
+  }
+
+  return candidateEffective - incumbentEffective;
+};
+
+const buildSleepNapKey = (
+  nap: Pick<SleepNapSession, 'startTime' | 'endTime' | 'duration'>,
+): string => `${nap.startTime}|${nap.endTime}|${nap.duration}`;
+
 export const dedupeSleepRecordsByDate = (records: SleepRecord[]): SleepRecord[] => {
-  const byDate = new Map<string, SleepRecord>();
+  const groupedByDate = new Map<string, SleepRecord[]>();
   for (const record of records) {
-    if (!record || record.deletedAt || !record.date) {
+    if (!record || isSoftDeleted(record.deletedAt) || !record.date) {
       continue;
     }
-    const existing = byDate.get(record.date);
-    if (!existing) {
-      byDate.set(record.date, record);
-      continue;
-    }
-
-    const recordEffective = resolveEffectiveSleepDurationMinutes(record) > 0;
-    const existingEffective = resolveEffectiveSleepDurationMinutes(existing) > 0;
-    if (recordEffective && !existingEffective) {
-      byDate.set(record.date, record);
-      continue;
-    }
-    if (!recordEffective && existingEffective) {
-      continue;
-    }
-
-    const recordValid = (Number.isFinite(record.duration) && record.duration > 0)
-      || resolveTotalNapDurationMinutes(record) > 0;
-    const existingValid = (Number.isFinite(existing.duration) && existing.duration > 0)
-      || resolveTotalNapDurationMinutes(existing) > 0;
-    if (recordValid && !existingValid) {
-      byDate.set(record.date, record);
-      continue;
-    }
-    if (!recordValid && existingValid) {
-      continue;
-    }
-
-    const recordUpdated = record.updatedAt ?? '';
-    const existingUpdated = existing.updatedAt ?? '';
-    if (recordUpdated > existingUpdated) {
-      byDate.set(record.date, record);
-      continue;
-    }
-    if (
-      recordUpdated === existingUpdated
-      && resolveEffectiveSleepDurationMinutes(record) >= resolveEffectiveSleepDurationMinutes(existing)
-    ) {
-      byDate.set(record.date, record);
+    const group = groupedByDate.get(record.date);
+    if (group) {
+      group.push(record);
+    } else {
+      groupedByDate.set(record.date, [record]);
     }
   }
 
-  return [...byDate.values()].sort((left, right) => right.date.localeCompare(left.date));
+  const deduped: SleepRecord[] = [];
+  for (const group of groupedByDate.values()) {
+    let winner = group[0]!;
+    for (let i = 1; i < group.length; i += 1) {
+      const candidate = group[i]!;
+      if (compareSleepRecordPriority(candidate, winner) > 0) {
+        winner = candidate;
+      }
+    }
+
+    if (group.length > 1) {
+      const winnerNaps = Array.isArray(winner.naps) ? winner.naps : [];
+      const seenNaps = new Set<string>();
+      const mergedNaps: SleepNapSession[] = [];
+      for (const nap of winnerNaps) {
+        const key = buildSleepNapKey(nap);
+        if (!seenNaps.has(key)) {
+          seenNaps.add(key);
+          mergedNaps.push(nap);
+        }
+      }
+      let hasSecondaryNaps = false;
+      for (const record of group) {
+        if (record === winner || !Array.isArray(record.naps)) {
+          continue;
+        }
+        for (const nap of record.naps) {
+          const key = buildSleepNapKey(nap);
+          if (!seenNaps.has(key)) {
+            seenNaps.add(key);
+            mergedNaps.push(nap);
+            hasSecondaryNaps = true;
+          }
+        }
+      }
+      if (hasSecondaryNaps) {
+        winner = {
+          ...winner,
+          naps: mergedNaps,
+        };
+      }
+    }
+
+    deduped.push(winner);
+  }
+
+  return deduped.sort((left, right) => right.date.localeCompare(left.date));
 };
 
 const dedupeLatestWaterRecordsByDate = (records: DailyWater[]): DailyWater[] => {
   const byDate = new Map<string, DailyWater>();
   for (const record of records) {
-    if (!record || record.deletedAt || !record.date) {
+    if (!record || isSoftDeleted(record.deletedAt) || !record.date) {
       continue;
     }
     if (!Number.isFinite(record.amount) || record.amount < 0) {
@@ -205,7 +262,7 @@ export const findWaterRecordForDate = (
   }
   let best: DailyWater | undefined;
   for (const record of records) {
-    if (!record || record.deletedAt || record.date !== date) {
+    if (!record || isSoftDeleted(record.deletedAt) || record.date !== date) {
       continue;
     }
     if (!Number.isFinite(record.amount) || record.amount < 0) {
@@ -226,12 +283,6 @@ export const findWaterRecordForDate = (
   }
   return best;
 };
-
-const resolveSafeWaterGoal = (goal: number): number => (
-  typeof goal === 'number' && Number.isFinite(goal) && goal > 0
-    ? goal
-    : FALLBACK_WATER_GOAL
-);
 
 const averageNumber = (values: number[]): number | null =>
   values.length > 0
@@ -269,7 +320,7 @@ const takeWindowRecords = <T extends { date: string; deletedAt?: string | null }
   endDate: string,
 ): T[] => records
   .filter((record) =>
-    !record.deletedAt
+    !isSoftDeleted(record.deletedAt)
     && record.date >= startDate
     && record.date <= endDate)
   .slice()
@@ -695,10 +746,10 @@ export const summarizeWaterTrend = (
   const amounts = relevantRecords.map((record) => record.amount);
   const averageAmount = averageNumber(amounts);
   const goalMetCount = relevantRecords.filter(
-    (record) => record.amount >= resolveSafeWaterGoal(record.goal),
+    (record) => record.amount >= resolvePositiveWaterGoal(record.goal),
   ).length;
   const lowIntakeCount = relevantRecords.filter(
-    (record) => record.amount < resolveSafeWaterGoal(record.goal) * 0.7,
+    (record) => record.amount < resolvePositiveWaterGoal(record.goal) * 0.7,
   ).length;
   const suggestion = relevantRecords.length === 0
     ? '建议先补齐日常饮水记录，再判断趋势。'

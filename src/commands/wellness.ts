@@ -33,7 +33,15 @@ import {
   isValidCalendarDate,
   parseHourMinute,
 } from '../utils/logicalDate';
-import { hasMainNightSleepRecord } from '../services/wellnessTrends';
+import {
+  compareSleepRecordPriority,
+  hasMainNightSleepRecord,
+} from '../services/wellnessTrends';
+import { isSoftDeleted } from '../utils/syncFilters';
+import {
+  normalizeDietCalories,
+  normalizeDietCost,
+} from '../shared/expandedSyncNormalization';
 
 export { DEFAULT_WATER_GOAL_ML, MAX_WATER_GOAL_ML, MIN_WATER_GOAL_ML };
 export const MAX_SLEEP_NIGHT_AWAKENINGS = 20;
@@ -176,13 +184,33 @@ export interface WellnessCommands {
   ) => Promise<SoftDeleteWaterIntakeResult>;
 }
 
+export const findPreferredSleepIndexByDate = (
+  records: readonly SleepRecord[],
+  date: string,
+): number => {
+  if (!date) {
+    return -1;
+  }
+  let bestIndex = -1;
+  for (let i = 0; i < records.length; i += 1) {
+    const record = records[i];
+    if (!record || isSoftDeleted(record.deletedAt) || record.date !== date) {
+      continue;
+    }
+    if (bestIndex < 0 || compareSleepRecordPriority(record, records[bestIndex]!) > 0) {
+      bestIndex = i;
+    }
+  }
+  return bestIndex;
+};
+
 const resolveExistingSleepIndex = (records: SleepRecord[], draft: SleepRecord): number => {
   const byId = records.findIndex((record) => record.id === draft.id);
   if (byId >= 0) {
     return byId;
   }
 
-  return records.findIndex((record) => record.date === draft.date && !record.deletedAt);
+  return findPreferredSleepIndexByDate(records, draft.date);
 };
 
 const resolveExistingDietIndex = (records: DietRecord[], draft: DietRecord): number =>
@@ -392,6 +420,27 @@ const normalizeDietRecord = (
     updatedAt: nowIso,
   };
 
+  const calories = normalizeDietCalories(normalized.calories);
+  if (calories !== undefined) {
+    normalized.calories = calories;
+  } else {
+    delete normalized.calories;
+  }
+
+  const cost = normalizeDietCost(normalized.cost);
+  if (cost !== undefined) {
+    normalized.cost = cost;
+  } else {
+    delete normalized.cost;
+  }
+
+  const healthScore = sanitizeScaleInt(normalized.healthScore);
+  if (healthScore !== undefined) {
+    normalized.healthScore = healthScore;
+  } else {
+    delete normalized.healthScore;
+  }
+
   if (record.deletedAt !== undefined) {
     normalized.deletedAt = record.deletedAt;
   } else if (existing?.deletedAt !== undefined) {
@@ -470,7 +519,7 @@ export const createWellnessCommands = (
     const records = await wellnessRepo.readSleepRecords();
     const existingIndex = resolveExistingSleepIndex(records, record);
     const existingRecord = existingIndex >= 0 ? records[existingIndex] : undefined;
-    if (options?.rejectIfDeleted && existingRecord?.deletedAt) {
+    if (options?.rejectIfDeleted && isSoftDeleted(existingRecord?.deletedAt)) {
       throw new Error('该睡眠记录已被删除');
     }
     const normalizedRecord = normalizeSleepRecord(record, nowIso, existingRecord);
@@ -506,14 +555,14 @@ export const createWellnessCommands = (
 
     recordsToSave.forEach((record) => {
       const byIdIndex = nextRecords.findIndex((item) => item.id === record.id);
-      if (byIdIndex >= 0 && nextRecords[byIdIndex].deletedAt && !record.deletedAt) {
+      if (byIdIndex >= 0 && isSoftDeleted(nextRecords[byIdIndex].deletedAt) && !isSoftDeleted(record.deletedAt)) {
         // 严禁通过批量保存复活并发软删除的睡眠记录。
         return;
       }
 
       const existingIndex = byIdIndex >= 0
         ? byIdIndex
-        : nextRecords.findIndex((item) => item.date === record.date && !item.deletedAt);
+        : findPreferredSleepIndexByDate(nextRecords, record.date);
       const existingRecord = existingIndex >= 0 ? nextRecords[existingIndex] : undefined;
       const normalizedRecord = normalizeSleepRecord(record, nowIso, existingRecord);
       savedRecords.push(normalizedRecord);
@@ -685,9 +734,7 @@ export const createWellnessCommands = (
       }
 
       // 锁内仅基于活跃记录匹配，绝不匹配或复活已软删除（deletedAt）记录。
-      const activeIndex = nextRecords.findIndex(
-        (record) => !record.deletedAt && record.date === dateKey,
-      );
+      const activeIndex = findPreferredSleepIndexByDate(nextRecords, dateKey);
 
       if (activeIndex < 0) {
         const createdRecord: SleepRecord = draft === null
@@ -919,14 +966,14 @@ export const createWellnessCommands = (
         return record;
       }
 
-      updatedRecord = record.deletedAt
+      updatedRecord = isSoftDeleted(record.deletedAt)
         ? record
         : {
             ...record,
             updatedAt: nowIso,
             deletedAt: nowIso,
           };
-      changed = !record.deletedAt;
+      changed = !isSoftDeleted(record.deletedAt);
       return updatedRecord;
     });
 
@@ -949,7 +996,7 @@ export const createWellnessCommands = (
     const records = await wellnessRepo.readDietRecords();
     const existingIndex = resolveExistingDietIndex(records, record);
     const existingRecord = existingIndex >= 0 ? records[existingIndex] : undefined;
-    if (options?.rejectIfDeleted && existingRecord?.deletedAt) {
+    if (options?.rejectIfDeleted && isSoftDeleted(existingRecord?.deletedAt)) {
       throw new Error('该饮食记录已被删除');
     }
     const normalizedRecord = normalizeDietRecord(record, nowIso, existingRecord);
@@ -975,14 +1022,14 @@ export const createWellnessCommands = (
     const favorites = await wellnessRepo.readDietFavorites();
     const byIdIndex = favorites.findIndex((item) => item.id === favorite.id);
     const existingById = byIdIndex >= 0 ? favorites[byIdIndex] : undefined;
-    if (options?.rejectIfDeleted && existingById?.deletedAt) {
+    if (options?.rejectIfDeleted && isSoftDeleted(existingById?.deletedAt)) {
       throw new Error('该常吃项已被删除');
     }
 
-    const nameKey = !favorite.deletedAt ? normalizeFavoriteNameKey(favorite.name) : '';
+    const nameKey = !isSoftDeleted(favorite.deletedAt) ? normalizeFavoriteNameKey(favorite.name) : '';
     const conflictingByNameIndex = nameKey
       ? favorites.findIndex(
-        (item) => !item.deletedAt
+        (item) => !isSoftDeleted(item.deletedAt)
           && item.id !== favorite.id
           && normalizeFavoriteNameKey(item.name) === nameKey,
       )
@@ -1030,14 +1077,14 @@ export const createWellnessCommands = (
         return record;
       }
 
-      updatedRecord = record.deletedAt
+      updatedRecord = isSoftDeleted(record.deletedAt)
         ? record
         : {
             ...record,
             updatedAt: nowIso,
             deletedAt: nowIso,
           };
-      changed = !record.deletedAt;
+      changed = !isSoftDeleted(record.deletedAt);
       return updatedRecord;
     });
 
@@ -1065,14 +1112,14 @@ export const createWellnessCommands = (
         return favorite;
       }
 
-      updatedFavorite = favorite.deletedAt
+      updatedFavorite = isSoftDeleted(favorite.deletedAt)
         ? favorite
         : {
             ...favorite,
             updatedAt: nowIso,
             deletedAt: nowIso,
           };
-      changed = !favorite.deletedAt;
+      changed = !isSoftDeleted(favorite.deletedAt);
       return updatedFavorite;
     });
 
@@ -1096,7 +1143,7 @@ export const createWellnessCommands = (
     let updatedFavorite: DietFavorite | undefined;
 
     const nextFavorites = favorites.map((favorite) => {
-      if (favorite.id !== favoriteId || favorite.deletedAt) {
+      if (favorite.id !== favoriteId || isSoftDeleted(favorite.deletedAt)) {
         return favorite;
       }
 
@@ -1130,6 +1177,9 @@ export const createWellnessCommands = (
     input: { date: string; amount: number; time?: string; intakeId?: string },
     options?: { defaultGoal?: number; nowIso?: string },
   ): Promise<AddWaterIntakeResult> => enqueueCollectionOp('waterRecords', async () => {
+    if (typeof input.amount !== 'number' || !Number.isFinite(input.amount) || input.amount <= 0) {
+      throw new Error('饮水量必须大于 0');
+    }
     const safeDefaultGoal = clampWaterGoal(options?.defaultGoal);
     const safeAmount = normalizeWaterAmount(input.amount, 0);
     const records = await wellnessRepo.readWaterRecords();

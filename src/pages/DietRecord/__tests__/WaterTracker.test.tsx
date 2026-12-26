@@ -64,10 +64,10 @@ const waterRecord = (date: string, overrides: Partial<DailyWater> = {}): DailyWa
   deletedAt: null,
 });
 
-const renderTracker = (date: string) => render(
+const renderTracker = (date: string, todayText?: string) => render(
   <App>
     <HealthToastProvider>
-      <WaterTracker date={date} />
+      <WaterTracker date={date} todayText={todayText} />
     </HealthToastProvider>
   </App>,
 );
@@ -239,17 +239,17 @@ describe('WaterTracker（原型水面板）', () => {
     // 四格撤回：软删最新一笔
     fireEvent.click(screen.getByTestId('water-undo'));
     await waitFor(() => {
-      expect(softDeleteWaterIntakeMock).toHaveBeenCalledWith({ date, intakeId: 'intake-new' });
+      expect(softDeleteWaterIntakeMock).toHaveBeenCalledWith({ date, intakeId: 'intake-new' }, { defaultGoal: 2000 });
     });
 
     // 逐笔删除按钮仍可用
     fireEvent.click(screen.getByTestId('water-intake-delete-intake-old'));
     await waitFor(() => {
-      expect(softDeleteWaterIntakeMock).toHaveBeenLastCalledWith({ date, intakeId: 'intake-old' });
+      expect(softDeleteWaterIntakeMock).toHaveBeenLastCalledWith({ date, intakeId: 'intake-old' }, { defaultGoal: 2000 });
     });
   });
 
-  it('cycles the goal through the four presets and writes both settings and record goal', async () => {
+  it('cycles the goal through the four presets and writes both settings and record goal on today, while isolating historical dates', async () => {
     const date = dateFor(4);
     // 模拟真实持久化：写入命令落库后，getDB 再读到的就是新目标
     const persisted = { goal: 2000, dailyWaterGoalSetting: 2000 };
@@ -265,7 +265,7 @@ describe('WaterTracker（原型水面板）', () => {
       return { record: waterRecord(date, { goal }), records: [] };
     });
 
-    renderTracker(date);
+    renderTracker(date, date);
     await waitForHydrated();
 
     fireEvent.click(screen.getByTestId('water-goal-cycle'));
@@ -289,14 +289,14 @@ describe('WaterTracker（原型水面板）', () => {
     });
   });
 
-  it('keeps the custom goal modal with slider and number input (decision H-5)', async () => {
+  it('keeps the custom goal modal with slider and number input (decision H-5) and isolates historical dates from updateUserSettings', async () => {
     const date = dateFor(5);
     getDBMock.mockResolvedValue({
       settings: { diet: { dailyWaterGoal: 2000 } },
       waterRecords: [waterRecord(date, { goal: 2000 })],
     });
 
-    renderTracker(date);
+    const { rerender } = renderTracker(date, date);
     await waitForHydrated();
 
     fireEvent.click(screen.getByTestId('water-goal-settings'));
@@ -309,6 +309,31 @@ describe('WaterTracker（原型水面板）', () => {
     await waitFor(() => {
       expect(updateUserSettingsMock).toHaveBeenCalledWith({ diet: { dailyWaterGoal: 2000 } });
     });
+
+    // 非今日（历史/其他日期）调整目标只写当日记录，不修改全局设置
+    updateUserSettingsMock.mockClear();
+    setWaterGoalMock.mockClear();
+    const historicalDate = '2026-12-29';
+    getDBMock.mockResolvedValue({
+      settings: { diet: { dailyWaterGoal: 2000 } },
+      waterRecords: [waterRecord(historicalDate, { goal: 2000 })],
+    });
+    rerender(
+      <App>
+        <HealthToastProvider>
+          <WaterTracker date={historicalDate} todayText="2026-12-26" />
+        </HealthToastProvider>
+      </App>,
+    );
+    await waitForHydrated();
+    fireEvent.click(screen.getByTestId('water-goal-cycle'));
+    await waitFor(() => {
+      expect(setWaterGoalMock).toHaveBeenCalledWith(
+        { date: historicalDate, goal: 2500 },
+        { defaultGoal: 2500 },
+      );
+    });
+    expect(updateUserSettingsMock).not.toHaveBeenCalled();
   });
 
   it('renders the per-meal feeling digest inside the water panel when the day has feelings', async () => {
@@ -581,7 +606,7 @@ describe('WaterTracker（原型水面板）', () => {
     fireEvent.click(screen.getByTestId('water-undo'));
 
     await waitFor(() => {
-      expect(softDeleteWaterIntakeMock).toHaveBeenCalledWith({ date: dateC, intakeId: 'seq-3' });
+      expect(softDeleteWaterIntakeMock).toHaveBeenCalledWith({ date: dateC, intakeId: 'seq-3' }, { defaultGoal: 2000 });
     });
     await waitFor(() => {
       expect(screen.getByTestId('water-tracker').textContent).toContain('400');

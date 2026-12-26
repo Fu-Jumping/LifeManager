@@ -24,6 +24,8 @@ import { DSButton, FigmaIcon } from '../../../components/design-system';
    三来源：华为 / 小米 / 通用表格手动映射（7 列映射 + 预览）；合并写入与冲突统计保留；
    不引入原型演示假数据（铁律 3）。 */
 
+export const MAX_SLEEP_CSV_FILE_BYTES = 10 * 1024 * 1024;
+
 const getColumnOptions = (headers: string[]) =>
   headers.map((header) => ({ label: header, value: header }));
 
@@ -123,6 +125,11 @@ const SleepCsvImportModal: React.FC<SleepCsvImportModalProps> = ({ open, onClose
   };
 
   const handleFileLoad = async (file: File) => {
+    if (file.size > MAX_SLEEP_CSV_FILE_BYTES) {
+      message.error('CSV 文件过大（上限 10 MB），请裁剪后重试');
+      clearImportSession();
+      return;
+    }
     const seq = ++fileLoadSeqRef.current;
     setLoadingFile(true);
     setParsedTable(null);
@@ -169,6 +176,17 @@ const SleepCsvImportModal: React.FC<SleepCsvImportModalProps> = ({ open, onClose
           : '';
         setImportReport(
           `已按${activeVendor === 'huawei' ? '华为' : '小米'}格式自动识别出 ${vendorResult.drafts.length} 条记录${skippedSummary}。${encodingNote}`,
+        );
+        return;
+      }
+
+      if (vendorResult && vendorResult.drafts.length === 0) {
+        setPendingDrafts([]);
+        setMappingMode(false);
+        setParseSkippedCount(vendorResult.skippedCount);
+        setParseWarnings([...(table.warnings ?? []), ...vendorResult.warnings]);
+        setImportReport(
+          `已识别为${activeVendor === 'huawei' ? '华为' : '小米'}格式，但共 ${vendorResult.skippedCount} 行均因无效时间或未来日期被过滤，暂无可导入记录。${encodingNote}`,
         );
         return;
       }
@@ -341,7 +359,7 @@ const SleepCsvImportModal: React.FC<SleepCsvImportModalProps> = ({ open, onClose
                   className="sleep-csv-filepick__input"
                   type="file"
                   accept=".csv,text/csv"
-                  disabled={importing}
+                  disabled={importing || loadingFile}
                   aria-labelledby="sleep-csv-file-label"
                   onChange={(event) => {
                     const file = event.target.files?.[0];

@@ -12,9 +12,94 @@ export interface Block {
   alt?: string; // For image
 }
 
-export const parseMarkdown = (markdown: string): Block[] => {
+export interface ParseMarkdownOptions {
+  inlineMode?: 'html' | 'raw';
+}
+
+const escapeHtmlPreservingEntities = (text: string): string => (
+  text.replace(
+    /\\+([<>])|&(lt|gt|amp|quot|#0?39);|[&<>"']/g,
+    (match, escapedBracket: string | undefined, entity: string | undefined) => {
+      if (escapedBracket) {
+        const slashes = match.slice(0, -1);
+        const remainingSlashes = slashes.length % 2 === 1 ? slashes.slice(0, -1) : slashes;
+        return `${remainingSlashes}${escapedBracket === '<' ? '&lt;' : '&gt;'}`;
+      }
+      if (entity) {
+        const lower = entity.toLowerCase();
+        if (lower === 'lt') return '&lt;';
+        if (lower === 'gt') return '&gt;';
+        if (lower === 'amp') return '&amp;';
+        if (lower === 'quot') return '&quot;';
+        return '&#039;';
+      }
+      switch (match) {
+        case '&':
+          return '&amp;';
+        case '<':
+          return '&lt;';
+        case '>':
+          return '&gt;';
+        case '"':
+          return '&quot;';
+        case "'":
+          return '&#039;';
+        default:
+          return match;
+      }
+    },
+  )
+);
+
+const processInlineHtml = (text: string): string => {
+  if (!text.includes('`')) {
+    return escapeHtmlPreservingEntities(text).replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>');
+  }
+
+  let out = '';
+  let cursor = 0;
+
+  while (cursor < text.length) {
+    const openTick = text.indexOf('`', cursor);
+    if (openTick < 0) {
+      out += escapeHtmlPreservingEntities(text.slice(cursor)).replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>');
+      break;
+    }
+
+    let slashCount = 0;
+    for (let i = openTick - 1; i >= cursor && text[i] === '\\'; i -= 1) {
+      slashCount += 1;
+    }
+    const closeTick = slashCount % 2 === 0 ? text.indexOf('`', openTick + 1) : -1;
+    if (closeTick < 0 || closeTick === openTick + 1) {
+      out += escapeHtmlPreservingEntities(text.slice(cursor, openTick + 1)).replace(
+        /\*\*(.*?)\*\*/g,
+        '<strong>$1</strong>',
+      );
+      cursor = openTick + 1;
+      continue;
+    }
+
+    if (openTick > cursor) {
+      out += escapeHtmlPreservingEntities(text.slice(cursor, openTick)).replace(
+        /\*\*(.*?)\*\*/g,
+        '<strong>$1</strong>',
+      );
+    }
+    out += escapeHtmlPreservingEntities(text.slice(openTick, closeTick + 1));
+    cursor = closeTick + 1;
+  }
+
+  return out;
+};
+
+export const parseMarkdown = (
+  markdown: string,
+  options?: ParseMarkdownOptions,
+): Block[] => {
   if (!markdown) return [{ id: uuidv4(), type: 'p', content: '' }];
 
+  const inlineMode = options?.inlineMode ?? 'html';
   const lines = markdown.replace(/\r\n?/g, '\n').split('\n');
   const blocks: Block[] = [];
 
@@ -28,49 +113,9 @@ export const parseMarkdown = (markdown: string): Block[] => {
     checkbox: /^- \[([ xX])\]\s+(.*)$/,
   };
 
-  // Process inline styles (bold) -> <strong>
-  const processInline = (text: string): string => {
-    // Escape HTML first to prevent XSS and ensure correct rendering,
-    // while preserving already-escaped basic HTML entities and decoding Markdown \< \> escapes
-    // so literal angle-bracket text does not double-escape across round-trips.
-    let processed = text.replace(
-      /\\+([<>])|&(lt|gt|amp|quot|#0?39);|[&<>"']/g,
-      (match, escapedBracket: string | undefined, entity: string | undefined) => {
-        if (escapedBracket) {
-          const slashes = match.slice(0, -1);
-          const remainingSlashes = slashes.length % 2 === 1 ? slashes.slice(0, -1) : slashes;
-          return `${remainingSlashes}${escapedBracket === '<' ? '&lt;' : '&gt;'}`;
-        }
-        if (entity) {
-          const lower = entity.toLowerCase();
-          if (lower === 'lt') return '&lt;';
-          if (lower === 'gt') return '&gt;';
-          if (lower === 'amp') return '&amp;';
-          if (lower === 'quot') return '&quot;';
-          return '&#039;';
-        }
-        switch (match) {
-          case '&':
-            return '&amp;';
-          case '<':
-            return '&lt;';
-          case '>':
-            return '&gt;';
-          case '"':
-            return '&quot;';
-          case "'":
-            return '&#039;';
-          default:
-            return match;
-        }
-      },
-    );
-
-    // Replace **text** with <strong>text</strong>
-    processed = processed.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>');
-
-    return processed;
-  };
+  const processInline = (text: string): string => (
+    inlineMode === 'raw' ? text : processInlineHtml(text)
+  );
 
   for (const line of lines) {
     const trimmed = line.trim();

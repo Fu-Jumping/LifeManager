@@ -110,19 +110,22 @@ export const computeCroppedFocusAxis = (segments: NormalizedFocusSegment[]): {
   let maxEnd = 0;
   segments.forEach((seg) => {
     const clampedStart = Math.max(0, Math.min(1440, seg.start));
-    const clampedEnd = Math.max(0, Math.min(1440, seg.end));
+    const clampedEnd = Math.max(0, Math.min(2880, seg.end));
     if (clampedStart < minStart) minStart = clampedStart;
     if (clampedEnd > maxEnd) maxEnd = clampedEnd;
   });
 
   let axisStart = minStart > 60 ? Math.max(0, Math.floor((minStart - 1) / 60) * 60) : 0;
-  let axisEnd = (1440 - maxEnd) > 60 ? Math.min(1440, (Math.floor(maxEnd / 60) + 1) * 60) : 1440;
+  let axisEnd = maxEnd > 1440
+    ? Math.min(2880, Math.ceil(maxEnd / 60) * 60)
+    : ((1440 - maxEnd) > 60 ? Math.min(1440, (Math.floor(maxEnd / 60) + 1) * 60) : 1440);
 
   if (axisEnd - axisStart < 240) {
+    const upperLimit = maxEnd > 1440 ? 2880 : 1440;
     const need = 240 - (axisEnd - axisStart);
     const addLeft = Math.min(axisStart, Math.floor(need / 2 / 60) * 60);
     axisStart -= addLeft;
-    axisEnd = Math.min(1440, axisEnd + (need - addLeft));
+    axisEnd = Math.min(upperLimit, axisEnd + (need - addLeft));
     if (axisEnd - axisStart < 240) {
       axisStart = Math.max(0, axisEnd - 240);
     }
@@ -134,7 +137,7 @@ export const computeDayPeriodTotals = (segments: NormalizedFocusSegment[]) => {
   const result = {
     morning: { mins: 0, count: 0 },
     afternoon: { mins: 0, count: 0 },
-    evening: { mins: 0, count: 0 },
+    evening: { mins: 0, count: 0, overnightMins: 0 },
   };
   segments.forEach((seg) => {
     const span = Math.max(1, seg.end - seg.start);
@@ -142,6 +145,7 @@ export const computeDayPeriodTotals = (segments: NormalizedFocusSegment[]) => {
     const mOverlap = Math.max(0, Math.min(seg.end, 720) - Math.max(seg.start, 0));
     const aOverlap = Math.max(0, Math.min(seg.end, 1080) - Math.max(seg.start, 720));
     const eOverlap = Math.max(0, Math.min(seg.end, 1440) - Math.max(seg.start, 1080));
+    const overnightOverlap = Math.max(0, seg.end - Math.max(seg.start, 1440));
     if (mOverlap > 0) {
       result.morning.mins += mOverlap * scale;
       result.morning.count += 1;
@@ -150,8 +154,9 @@ export const computeDayPeriodTotals = (segments: NormalizedFocusSegment[]) => {
       result.afternoon.mins += aOverlap * scale;
       result.afternoon.count += 1;
     }
-    if (eOverlap > 0) {
-      result.evening.mins += eOverlap * scale;
+    if (eOverlap > 0 || overnightOverlap > 0) {
+      result.evening.mins += (eOverlap + overnightOverlap) * scale;
+      result.evening.overnightMins += overnightOverlap * scale;
       result.evening.count += 1;
     }
   });

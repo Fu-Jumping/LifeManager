@@ -31,10 +31,10 @@ import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
 import { DB_UPDATED_EVENT, getDB } from '../../../services/db';
 import { useAuthorizedLocalMediaUrl } from '../../../services/mediaAuthorization';
 import type { DietFavorite, DietFeeling, DietRecord, FoodSource, MealType } from '../../../types';
-import { isActiveSyncEntity } from '../../../utils/syncFilters';
+import { isActiveSyncEntity, isSoftDeleted } from '../../../utils/syncFilters';
 import { ICON_MAP } from '../../../utils/icons';
 import { isLogicalToday } from '../../../utils/logicalDate';
-import { resolveDietFavoriteIcons } from '../../../shared/expandedSyncNormalization';
+import { MAX_DIET_COST, resolveDietFavoriteIcons } from '../../../shared/expandedSyncNormalization';
 import { filePathToLifeManagerFileUrl, isEphemeralBlobUrl } from '../../../utils/urlUtils';
 import {
   compressMealImageFileToJpegDataUrl,
@@ -166,6 +166,7 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
   activeDateRef.current = date;
   const editingRecordIdRef = useRef<string | null>(editingRecord?.id ?? null);
   editingRecordIdRef.current = editingRecord?.id ?? null;
+  const entrySessionGenRef = useRef(0);
   const hasUserChangedTimeRef = useRef(false);
   const hasAutoMealTimeRef = useRef(false);
   const hasUserChangedTypeRef = useRef(false);
@@ -213,6 +214,7 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
   const favoritesApi = useDietFavorites({
     quickLogDate: date,
     onApplyFavorite: (favorite) => {
+      entrySessionGenRef.current += 1;
       setFavPopoverOpen(false);
       skipNextFavoriteHydrateIdRef.current = null;
       if (editingRecord) {
@@ -300,6 +302,7 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
     || selectedIcons.length > 0;
 
   const applyCreateDefaults = useCallback(() => {
+    entrySessionGenRef.current += 1;
     hasUserChangedTimeRef.current = false;
     hasAutoMealTimeRef.current = false;
     hasUserChangedTypeRef.current = false;
@@ -322,6 +325,10 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
     setIconPickerExpanded(false);
     setPrefillActive(false);
   }, [form]);
+
+  useEffect(() => {
+    entrySessionGenRef.current += 1;
+  }, [date, editingRecord?.id]);
 
   useEffect(() => {
     if (editingRecord) {
@@ -472,10 +479,12 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
     if (selectingImageRef.current) return;
     const capturedDate = date;
     const capturedEditingId = editingRecord?.id ?? null;
+    const capturedGen = entrySessionGenRef.current;
     const isSameEntryContext = () =>
       mountedRef.current
       && activeDateRef.current === capturedDate
-      && editingRecordIdRef.current === capturedEditingId;
+      && editingRecordIdRef.current === capturedEditingId
+      && entrySessionGenRef.current === capturedGen;
 
     if (window.electronAPI?.selectMedia) {
       selectingImageRef.current = true;
@@ -496,7 +505,7 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
       } catch (error) {
         console.error('Failed to select image:', error);
         if (mountedRef.current) {
-          message.error('选择图片失败');
+          message.error(error instanceof Error && error.message.trim() ? error.message : '选择图片失败');
         }
       } finally {
         selectingImageRef.current = false;
@@ -525,7 +534,7 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
       } catch (error) {
         console.error('Failed to process browser meal image:', error);
         if (mountedRef.current) {
-          message.error(error instanceof Error ? error.message : '图片处理失败');
+          message.error(error instanceof Error && error.message.trim() ? error.message : '图片处理失败');
         }
       } finally {
         selectingImageRef.current = false;
@@ -538,6 +547,7 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
   };
 
   const resetCreateFlow = () => {
+    entrySessionGenRef.current += 1;
     skipNextFavoriteHydrateIdRef.current = null;
     setInternalActiveFavorite(null);
     applyCreateDefaults();
@@ -565,7 +575,7 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
     feeling?: DietFeeling;
     cost?: number | null;
   }) => {
-    if (savingRecordRef.current) {
+    if (savingRecordRef.current || selectingImageRef.current) {
       return;
     }
 
@@ -668,13 +678,13 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
       const hasDuplicateInState = favoritesApi.favorites.some(
         (favorite) =>
           favorite.id !== activeId
-          && !favorite.deletedAt
+          && !isSoftDeleted(favorite.deletedAt)
           && normalizeFavoriteNameKey(favorite.name) === targetKey,
       );
       const hasDuplicateInDb = (db.dietFavorites ?? []).some(
         (favorite) =>
           favorite.id !== activeId
-          && !favorite.deletedAt
+          && !isSoftDeleted(favorite.deletedAt)
           && normalizeFavoriteNameKey(favorite.name) === targetKey,
       );
       if (hasDuplicateInState || hasDuplicateInDb) {
@@ -774,7 +784,7 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
                 if (isImeComposingEvent(event)) return;
                 if (event.key === 'Enter') {
                   event.preventDefault();
-                  if (savingRecordRef.current) return;
+                  if (savingRecordRef.current || selectingImageRef.current) return;
                   form.submit();
                 }
               }}
@@ -819,6 +829,7 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
             data-testid="diet-submit-btn"
             htmlType="submit"
             loading={savingRecord}
+            disabled={selectingImage}
           >
             {editingRecord ? '保存修改' : '记入饮食'}
           </DSButton>
@@ -880,6 +891,7 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
               <Form.Item name="cost" noStyle>
                 <InputNumber
                   min={0}
+                  max={MAX_DIET_COST}
                   precision={2}
                   placeholder="选填"
                   className="composer-ant-input-number"

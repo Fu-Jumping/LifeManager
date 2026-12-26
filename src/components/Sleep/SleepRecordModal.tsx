@@ -95,11 +95,15 @@ const resolveNapDurationMinutes = (
   if (!Number.isFinite(startMinutes) || !Number.isFinite(endMinutes)) {
     return null;
   }
-  let diff = endMinutes - startMinutes;
-  if (diff < 0) {
-    diff += 24 * 60;
+  const rawDiff = endMinutes - startMinutes;
+  if (rawDiff === 0) {
+    return 0;
   }
-  return diff;
+  if (rawDiff > 0) {
+    return rawDiff;
+  }
+  const wrapped = rawDiff + 24 * 60;
+  return wrapped <= MAX_NAP_DURATION_MINUTES ? wrapped : rawDiff;
 };
 
 const normalizeOptionalNumber = (value: unknown): number | undefined => {
@@ -840,7 +844,7 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
               <Form.Item
                 label="入睡耗时(分钟)"
                 name="sleepLatencyMinutes"
-                dependencies={['bedTime', 'wakeTime']}
+                dependencies={['bedTime', 'wakeTime', 'naps']}
                 rules={[
                   {
                     validator: async (_, value: unknown) => {

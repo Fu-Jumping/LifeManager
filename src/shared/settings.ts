@@ -1,4 +1,5 @@
 import { normalizeDayStartHour, parseHourMinute } from '../utils/logicalDate';
+import { MAX_WATER_GOAL_ML, MIN_WATER_GOAL_ML } from '../commands/waterModel';
 import type {
   AppSettings,
   AppSettingsPatch,
@@ -690,8 +691,8 @@ export const mergeSettingsWithBase = (base: AppSettings, settings?: AppSettingsP
       ...omitUndefinedProps(settings?.diet),
       dailyWaterGoal:
         typeof settings?.diet?.dailyWaterGoal === 'number' && Number.isFinite(settings.diet.dailyWaterGoal)
-          ? Math.min(10000, Math.max(100, Math.round(settings.diet.dailyWaterGoal)))
-          : Math.min(10000, Math.max(100, Math.round(base.diet.dailyWaterGoal))),
+          ? Math.min(MAX_WATER_GOAL_ML, Math.max(MIN_WATER_GOAL_ML, Math.round(settings.diet.dailyWaterGoal)))
+          : Math.min(MAX_WATER_GOAL_ML, Math.max(MIN_WATER_GOAL_ML, Math.round(base.diet.dailyWaterGoal))),
     },
     dailySummary: {
       ...base.dailySummary,

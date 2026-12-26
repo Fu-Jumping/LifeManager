@@ -8,7 +8,7 @@ vi.mock('html2canvas', () => ({
   default: html2canvasMock,
 }));
 
-import { buildExportHtml2CanvasOptions, captureElementToPngDataUrl } from './exportCapture';
+import { buildExportHtml2CanvasOptions, captureElementToPngDataUrl, ExportCancelledError } from './exportCapture';
 
 const createDeferred = <T,>() => {
   let resolve!: (value: T | PromiseLike<T>) => void;
@@ -36,6 +36,7 @@ describe('captureElementToPngDataUrl', () => {
   });
 
   afterEach(() => {
+    document.body.innerHTML = '';
     window.requestAnimationFrame = originalRequestAnimationFrame;
 
     if (originalFonts === undefined) {
@@ -64,6 +65,7 @@ describe('captureElementToPngDataUrl', () => {
     });
 
     const element = document.createElement('div');
+    document.body.appendChild(element);
     const image = document.createElement('img');
     image.src = 'https://example.com/chart.png';
     Object.defineProperty(image, 'complete', {
@@ -203,6 +205,7 @@ describe('captureElementToPngDataUrl', () => {
 
   it('downscales when the requested capture area exceeds the pixel budget', async () => {
     const element = document.createElement('div');
+    document.body.appendChild(element);
     element.getBoundingClientRect = () => ({
       x: 0,
       y: 0,
@@ -228,6 +231,7 @@ describe('captureElementToPngDataUrl', () => {
 
   it('throws ExportTooLargeError when even scale 1 exceeds the pixel budget', async () => {
     const element = document.createElement('div');
+    document.body.appendChild(element);
     element.getBoundingClientRect = () => ({
       x: 0,
       y: 0,
@@ -292,6 +296,7 @@ describe('captureElementToPngDataUrl', () => {
 
   it('inlines computed RGB colors onto SVG attributes and styles inside onclone', async () => {
     const element = document.createElement('div');
+    document.body.appendChild(element);
     element.innerHTML = `
       <svg stroke="currentColor" style="color: var(--lm-paper-accent)">
         <path d="M0 0 L10 10" stroke="var(--lm-paper-accent)" fill="var(--lm-paper-accent-soft)" />
@@ -363,6 +368,7 @@ describe('captureElementToPngDataUrl', () => {
     });
 
     const element = document.createElement('div');
+    document.body.appendChild(element);
     const brokenImg = document.createElement('img');
     brokenImg.src = 'lifemanager-file://C/missing.png';
     Object.defineProperty(brokenImg, 'complete', {
@@ -403,6 +409,7 @@ describe('captureElementToPngDataUrl', () => {
     });
 
     const element = document.createElement('div');
+    document.body.appendChild(element);
     const img = document.createElement('img');
     img.src = 'https://example.com/no-cors.png';
     Object.defineProperty(img, 'complete', { configurable: true, get: () => true });
@@ -446,6 +453,7 @@ describe('captureElementToPngDataUrl', () => {
     const unregisterToast = registerGlobalToastHandler(toastSpy);
 
     const element = document.createElement('div');
+    document.body.appendChild(element);
     const makeReadyImg = (src: string) => {
       const img = document.createElement('img');
       img.setAttribute('src', src);
@@ -497,6 +505,7 @@ describe('captureElementToPngDataUrl', () => {
   it('AUD-052: steps down 1080x10000 to scale=1, throws ExportTooLargeError for 1080x17000 (>16384px), and steps down oversized base64 payloads', async () => {
     const makeSizedElement = (width: number, height: number) => {
       const el = document.createElement('div');
+      document.body.appendChild(el);
       el.getBoundingClientRect = () => ({
         x: 0,
         y: 0,
@@ -546,5 +555,11 @@ describe('captureElementToPngDataUrl', () => {
       expect.any(HTMLElement),
       expect.objectContaining({ scale: 1 }),
     );
+  });
+
+  it('AUD-174: rejects disconnected elements with ExportCancelledError before calling html2canvas', async () => {
+    const detached = document.createElement('div');
+    await expect(captureElementToPngDataUrl(detached)).rejects.toBeInstanceOf(ExportCancelledError);
+    expect(html2canvasMock).not.toHaveBeenCalled();
   });
 });

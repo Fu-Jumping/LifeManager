@@ -552,6 +552,8 @@ describe('DietHealthSection layout（原型饮食主舞台）', () => {
           tags: ['homemade'],
           feeling: 'light',
         }),
+        expect.any(String),
+        { rejectIfDeleted: true },
       );
     });
     expect(screen.getByTestId('health-toast')).toHaveTextContent('常吃已更新');

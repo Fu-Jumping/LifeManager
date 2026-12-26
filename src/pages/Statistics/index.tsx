@@ -5,10 +5,13 @@ import dayjs from 'dayjs';
 
 import { updateDeviceSettings } from '../../commands/settings';
 import { buildDailySummaryExportData } from '../../utils/dailySummaryExport';
-import { buildExportHtml2CanvasOptions, captureElementToPngDataUrl, ExportTooLargeError } from '../../utils/exportCapture';
+import {
+  buildExportHtml2CanvasOptions,
+  captureElementToPngDataUrl,
+} from '../../utils/exportCapture';
 import { waitForExportContainerReady } from '../../utils/exportRender';
 import { runExportWithDefaultPath } from '../../utils/defaultExportPathFlow';
-import { authorizeLocalMarkdownMedia } from '../../services/mediaAuthorization';
+import { authorizeLocalMarkdownMedia, ensureLocalMediaAuthorized } from '../../services/mediaAuthorization';
 import { getDB, DB_UPDATED_EVENT } from '../../services/db';
 import {
   getProjectTasksForMonthExport,
@@ -37,7 +40,7 @@ import {
 import { useLogicalToday } from '../../hooks/useLogicalToday';
 import { useTheme, type ThemeMode } from '../../context/ThemeContext';
 import { SLEEP_FACTOR_META } from '../../constants/sleepFactors';
-import type { DBData } from '../../types';
+import type { DBData, ProgressRecord } from '../../types';
 import { DSButton } from '../../components/design-system';
 import StatisticsScene from './StatisticsScene';
 import StatExportModal from './components/StatExportModal';
@@ -272,17 +275,22 @@ const Statistics: React.FC<StatisticsPageProps> = ({ initialCategoryKey, onIniti
 
     exportingRef.current = true;
     setIsExporting(true);
-    const loadingClose = message.loading ? message.loading('正在生成导出图片…', 0) : null;
+    let loadingClose: (() => void) | null = message.loading ? message.loading('正在生成导出图片…', 0) : null;
 
     try {
       if (exportTarget.exportTemplate === 'daily') {
-        await authorizeLocalMarkdownMedia(
-          buildDailySummaryExportData(
-            data,
-            exportTarget.effectiveRange.start.format('YYYY-MM-DD'),
-            dayStartHour,
-          ).journal,
-        );
+        const exportDate = exportTarget.effectiveRange.start.format('YYYY-MM-DD');
+        const activeMealImages = (data.dietRecords ?? [])
+          .filter((record) => !record.deletedAt && record.date === exportDate && record.image?.trim())
+          .map((record) => record.image!.trim());
+        await Promise.all([
+          authorizeLocalMarkdownMedia(
+            buildDailySummaryExportData(data, exportDate, dayStartHour).journal,
+          ),
+          activeMealImages.length > 0
+            ? ensureLocalMediaAuthorized(activeMealImages).catch(() => undefined)
+            : Promise.resolve(),
+        ]);
       } else if (exportTarget.exportTemplate === 'weekly') {
         const startStr = exportTarget.effectiveRange.start.format('YYYY-MM-DD');
         const endStr = exportTarget.effectiveRange.end.format('YYYY-MM-DD');
@@ -303,8 +311,20 @@ const Statistics: React.FC<StatisticsPageProps> = ({ initialCategoryKey, onIniti
       const url = await captureElementToPngDataUrl(exportElement, {
         html2canvas: buildExportHtml2CanvasOptions(exportElement),
       });
+      loadingClose?.();
+      loadingClose = null;
+      flushSync(() => {
+        setActiveExportRequest(null);
+      });
 
-      if (window.electronAPI?.saveImage) {
+      if (
+        window.electronAPI?.saveImage
+        && (
+          window.electronAPI?.selectDirectory
+          || window.electronAPI?.selectMedia
+          || data?.settings?.general?.exportPath?.trim()
+        )
+      ) {
         const persistExportPath = async (dir: string) => {
           const settingsResult = await updateDeviceSettings({
             general: { exportPath: dir },
@@ -316,11 +336,13 @@ const Statistics: React.FC<StatisticsPageProps> = ({ initialCategoryKey, onIniti
           exportPath: data?.settings?.general?.exportPath,
           awaitConfirm: true,
           confirm: (config) => modal.confirm(config),
-          selectFolder: () => window.electronAPI?.selectDirectory
-            ? window.electronAPI.selectDirectory()
-            : window.electronAPI?.selectMedia
-              ? window.electronAPI.selectMedia({ mode: 'folder' })
-              : Promise.resolve({ canceled: true, filePaths: [], baseDir: null }),
+          selectFolder: () => (
+            window.electronAPI?.selectDirectory
+              ? window.electronAPI.selectDirectory()
+              : window.electronAPI?.selectMedia
+                ? window.electronAPI.selectMedia({ mode: 'folder' })
+                : Promise.resolve({ canceled: true, filePaths: [], baseDir: null })
+          ),
           persistExportPath,
           saveImage: (dataUrl, name, defaultDir) => window.electronAPI!.saveImage!(dataUrl, name, defaultDir),
           notify: (type, msg) => {
@@ -339,14 +361,21 @@ const Statistics: React.FC<StatisticsPageProps> = ({ initialCategoryKey, onIniti
         message.success('导出成功');
       }
     } catch (error) {
+      const errorName = error !== null && typeof error === 'object' && 'name' in error
+        ? (error as { name?: unknown }).name
+        : undefined;
+      if (errorName === 'ExportCancelledError') {
+        return;
+      }
       console.error(error);
-      if (error instanceof ExportTooLargeError) {
-        message.error(error.message);
+      if (errorName === 'ExportTooLargeError') {
+        message.error(error instanceof Error && error.message ? error.message : '导出失败');
       } else {
         message.error('导出失败');
       }
     } finally {
       loadingClose?.();
+      loadingClose = null;
       exportingRef.current = false;
       setIsExporting(false);
       flushSync(() => {
@@ -493,15 +522,18 @@ const HiddenExportArea: React.FC<{
   ) => {
     const startStr = rangeStart.format('YYYY-MM-DD');
     const endStr = rangeEnd.format('YYYY-MM-DD');
-    const logs = (data.focusLogs || []).filter((log) => (
-      log.date >= startStr
-      && log.date <= endStr
-      && isActiveFocusLog(log)
-      && toSafePositiveNumber(log.duration) > 0
-    ));
-    const focusTime = sumSafePositive(logs.map((cur) => cur.duration));
     const effectiveEndStr = endStr > logicalToday ? logicalToday : endStr;
-    const elapsedDaysCount = effectiveEndStr < startStr
+    const hasElapsedDates = effectiveEndStr >= startStr;
+    const logs = hasElapsedDates
+      ? (data.focusLogs || []).filter((log) => (
+          log.date >= startStr
+          && log.date <= effectiveEndStr
+          && isActiveFocusLog(log)
+          && toSafePositiveNumber(log.duration) > 0
+        ))
+      : [];
+    const focusTime = sumSafePositive(logs.map((cur) => cur.duration));
+    const elapsedDaysCount = !hasElapsedDates
       ? 0
       : dayjs(effectiveEndStr).startOf('day').diff(rangeStart.startOf('day'), 'day') + 1;
     const avgFocus = elapsedDaysCount > 0 ? Math.round(focusTime / elapsedDaysCount) : 0;
@@ -514,7 +546,7 @@ const HiddenExportArea: React.FC<{
     const activeTaskTotal = computedTaskStats.activeTotal;
     const completionRate = computedTaskStats.completionRate;
 
-    const elapsedDates = effectiveEndStr < startStr
+    const elapsedDates = !hasElapsedDates
       ? []
       : enumerateDatesInRange([rangeStart.startOf('day'), dayjs(effectiveEndStr).startOf('day')]);
     const habitRangeStats = buildHabitRangeStats(
@@ -523,23 +555,39 @@ const HiddenExportArea: React.FC<{
       elapsedDates,
       dayStartHour,
     );
+    const focusMinutesByDate = new Map<string, number>();
+    const focusMinutesByTaskAndDate = new Map<string, Map<string, number>>();
+    logs.forEach((log) => {
+      const duration = toSafePositiveNumber(log.duration);
+      if (duration <= 0) return;
+      focusMinutesByDate.set(log.date, (focusMinutesByDate.get(log.date) ?? 0) + duration);
+      if (log.taskId) {
+        let byDate = focusMinutesByTaskAndDate.get(log.taskId);
+        if (!byDate) {
+          byDate = new Map<string, number>();
+          focusMinutesByTaskAndDate.set(log.taskId, byDate);
+        }
+        byDate.set(log.date, (byDate.get(log.date) ?? 0) + duration);
+      }
+    });
     const dailyFocus: Array<{ date: string; value: number; label: string }> = [];
     let current = rangeStart.clone();
     while (current.isBefore(rangeEnd) || current.isSame(rangeEnd, 'day')) {
       const currentDateStr = current.format('YYYY-MM-DD');
-      const currentDayLogs = logs.filter((log) => log.date === currentDateStr);
       dailyFocus.push({
         date: currentDateStr,
-        value: sumSafePositive(currentDayLogs.map((cur) => cur.duration)),
+        value: currentDateStr <= effectiveEndStr ? (focusMinutesByDate.get(currentDateStr) ?? 0) : 0,
         label: targetType === 'week' ? current.format('dddd') : currentDateStr,
       });
       current = current.add(1, 'day');
     }
 
     const activeHabitById = new Map((data.habits || []).filter(isActiveHabit).map((habit) => [habit.id, habit]));
-    const activeHabitRecordsForRange = (data.habitRecords || []).filter(
-      (record) => isActiveHabitRecord(record) && record.date >= startStr && record.date <= endStr,
-    );
+    const activeHabitRecordsForRange = hasElapsedDates
+      ? (data.habitRecords || []).filter(
+          (record) => isActiveHabitRecord(record) && record.date >= startStr && record.date <= effectiveEndStr,
+        )
+      : [];
     const activeHabitRecordMap = buildActiveHabitRecordMap(activeHabitRecordsForRange);
     const totalRangeHabitDays = Math.max(1, elapsedDaysCount || dailyFocus.length);
     const habitStats = habitRangeStats.perHabit
@@ -553,18 +601,29 @@ const HiddenExportArea: React.FC<{
           unit: habit.unit,
           color: habit.color,
           totalDays: totalRangeHabitDays,
-          dailyChecks: dailyFocus.map((day) => (
-            isHabitDueOnDate(habit, day.date, dayStartHour)
-            && Boolean(activeHabitRecordMap.get(`${habit.id}\u0000${day.date}`)?.completed)
-          )),
+          dailyChecks: dailyFocus.map((day) => {
+            if (day.date > effectiveEndStr) {
+              return false;
+            }
+            const recordKey = `${habit.id}\u0000${day.date}`;
+            return (
+              isHabitDueOnDate(habit, day.date, dayStartHour, {
+                respectCreatedAt: true,
+                hasRecord: activeHabitRecordMap.has(recordKey),
+              })
+              && Boolean(activeHabitRecordMap.get(recordKey)?.completed)
+            );
+          }),
         };
       })
       .sort((a, b) => b.completedDays - a.completedDays);
-    const dedupedSleepRecords = dedupeSleepRecordsByDate(
-      (data.sleepRecords || []).filter(
-        (record) => record.date >= startStr && record.date <= endStr && isActiveSyncEntity(record),
-      ),
-    );
+    const dedupedSleepRecords = hasElapsedDates
+      ? dedupeSleepRecordsByDate(
+          (data.sleepRecords || []).filter(
+            (record) => record.date >= startStr && record.date <= effectiveEndStr && isActiveSyncEntity(record),
+          ),
+        )
+      : [];
     const nightSleepRecords = dedupedSleepRecords.filter(
       (record) => !isNapOnlySleepRecord(record) && hasMainNightSleepRecord(record) && resolveNetSleepDurationMinutes(record) > 0,
     );
@@ -609,35 +668,51 @@ const HiddenExportArea: React.FC<{
       };
     }
 
+    const progressRecordsByTaskId = new Map<string, ProgressRecord[]>();
+    if (hasElapsedDates) {
+      (data.progressRecords || []).forEach((record) => {
+        if (
+          record.deletedAt
+          || !Number.isFinite(record.delta)
+          || record.date < startStr
+          || record.date > effectiveEndStr
+        ) {
+          return;
+        }
+        const list = progressRecordsByTaskId.get(record.taskId);
+        if (list) {
+          list.push(record);
+        } else {
+          progressRecordsByTaskId.set(record.taskId, [record]);
+        }
+      });
+    }
+
     const progressTasks = (targetType === 'month'
       ? getProjectTasksForMonthExport(data.tasks || [])
       : targetType === 'year' || targetType === 'custom'
         ? getProjectTasksForStats(data.tasks || [])
         : getWeeklyProjectCollections(data.tasks || [], startStr, endStr, dayStartHour))
       .map((task) => {
-        const countTrend = task.progressConfig?.type === 'time'
-          ? null
-          : buildCountProgressTrend({
+        const isDayProgress = task.progressConfig?.unit === '天';
+        const useFocusLogs = task.progressConfig?.type === 'time' && !isDayProgress;
+
+        if (!useFocusLogs) {
+          const trend = buildCountProgressTrend({
             taskId: task.id,
             rangeStart,
             rangeEnd,
-            records: data.progressRecords || [],
+            records: progressRecordsByTaskId.get(task.id) ?? [],
+            unitType: isDayProgress ? 'day' : 'count',
+            effectiveEndStr,
           });
-        const trend: number[] = [];
-        let current = rangeStart.clone();
-
-        while (current.isBefore(rangeEnd) || current.isSame(rangeEnd, 'day')) {
-          const currentDateStr = current.format('YYYY-MM-DD');
-          const value = task.progressConfig?.type === 'time'
-            ? logs
-              .filter((log) => log.date === currentDateStr && log.taskId === task.id)
-              .reduce((acc, cur) => acc + toSafePositiveNumber(cur.duration), 0)
-            : countTrend?.[trend.length] || 0;
-
-          trend.push(value);
-          current = current.add(1, 'day');
+          return { ...task, trend };
         }
 
+        const taskFocusByDate = focusMinutesByTaskAndDate.get(task.id);
+        const trend = dailyFocus.map((day) => (
+          day.date > effectiveEndStr ? 0 : (taskFocusByDate?.get(day.date) ?? 0)
+        ));
         return { ...task, trend };
       });
 
@@ -650,14 +725,18 @@ const HiddenExportArea: React.FC<{
       .map(([name, value]) => ({ name, value }))
       .sort((a, b) => b.value - a.value);
 
-    const relevantMeals = (data.dietRecords || []).filter(
-      (record) => record.date >= startStr && record.date <= endStr && isActiveSyncEntity(record),
-    );
-    const relevantWater = dedupeWaterRecordsByDate(
-      (data.waterRecords || []).filter(
-        (record) => record.date >= startStr && record.date <= endStr && isActiveSyncEntity(record),
-      ),
-    );
+    const relevantMeals = hasElapsedDates
+      ? (data.dietRecords || []).filter(
+          (record) => record.date >= startStr && record.date <= effectiveEndStr && isActiveSyncEntity(record),
+        )
+      : [];
+    const relevantWater = hasElapsedDates
+      ? dedupeWaterRecordsByDate(
+          (data.waterRecords || []).filter(
+            (record) => record.date >= startStr && record.date <= effectiveEndStr && isActiveSyncEntity(record),
+          ),
+        )
+      : [];
     const totalWater = sumSafeNonNegative(relevantWater.map((cur) => cur.amount));
     const avgWater = elapsedDaysCount > 0 ? Math.round(totalWater / elapsedDaysCount) : 0;
     const totalCost = Math.round(

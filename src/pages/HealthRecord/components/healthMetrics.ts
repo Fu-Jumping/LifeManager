@@ -6,11 +6,13 @@ import {
   findWaterRecordForDate,
   hasMainNightSleepTime,
   isNapOnlySleepRecord as trendIsNapOnlySleepRecord,
+  resolveNetSleepDurationMinutes,
   resolveSingleNapDurationMinutes,
   resolveTotalNapDurationMinutes,
 } from '../../../services/wellnessTrends';
 import { resolvePositiveWaterGoal } from '../../../commands/waterModel';
 import { parseHourMinute } from '../../../utils/logicalDate';
+import { isSoftDeleted } from '../../../utils/syncFilters';
 
 /* 原型健康页派生函数的 TypeScript 版本（JS 31604-31799）。
    读取真实 db 记录（sleepRecords/dietRecords/waterRecords），不做任何演示数据兜底。 */
@@ -77,7 +79,10 @@ export interface SleepWindowInfo {
   isNapOnly?: boolean;
 }
 
-export const resolveSleepWindow = (record: SleepRecord): SleepWindowInfo => {
+export const resolveSleepWindow = (
+  record: SleepRecord,
+  options?: { preferClock?: boolean },
+): SleepWindowInfo => {
   const napMinutes = resolveNapMinutes(record);
   const parsedBed = parseHourMinute(record.bedTime, { allow24: false });
   const parsedWake = parseHourMinute(record.wakeTime, { allow24: false });
@@ -95,6 +100,11 @@ export const resolveSleepWindow = (record: SleepRecord): SleepWindowInfo => {
   const bed = parsedBed.totalMinutes;
   let wake = parsedWake.totalMinutes;
   if (wake < bed) wake += 1440;
+  if (!options?.preferClock && typeof record.duration === 'number' && Number.isFinite(record.duration)) {
+    const inBed = record.duration > 0 ? Math.round(record.duration) : 0;
+    const net = resolveNetSleepDurationMinutes(record);
+    return { bed, wake, inBed, net, napMinutes, isNapOnly: false };
+  }
   const inBed = Math.max(0, wake - bed);
   const rawLatency = Number(record.sleepLatencyMinutes ?? 0);
   const latency = Number.isFinite(rawLatency) && rawLatency > 0 ? Math.round(rawLatency) : 0;
@@ -182,7 +192,7 @@ export const computeDietWeekStats = (
   const fallbackGoal = resolvePositiveWaterGoal(goalMl);
   for (let index = 0; index < 7; index += 1) {
     const date = today.subtract(index, 'day').format('YYYY-MM-DD');
-    const meals = dietRecords.filter((record) => record.date === date && !record.deletedAt);
+    const meals = dietRecords.filter((record) => record.date === date && !isSoftDeleted(record.deletedAt));
     const waterRecord = findWaterRecordForDate(waterRecords, date);
     const water = waterRecord?.amount ?? 0;
     const effectiveGoal = resolvePositiveWaterGoal(waterRecord?.goal, fallbackGoal);

@@ -381,14 +381,13 @@ describe('SleepRecordModal command wiring', () => {
     renderModal();
     await screen.findByText('2h 0m');
     expect(screen.getByTestId('sleep-record-net-duration')).toHaveTextContent('净睡眠 1h 40m');
-    expect(screen.getByTestId('sleep-nap-duration-0')).toHaveTextContent('超过 8 小时上限');
+    expect(screen.getByTestId('sleep-nap-duration-0')).toHaveTextContent('时间无效（结束须晚于开始）');
     expect(screen.getByTestId('sleep-nap-duration-1')).toHaveTextContent('时间无效');
 
     const saveButton = screen.getByRole('button', { name: /保\s*存|OK/i });
     await waitForSystemValues();
     await clickWithAct(saveButton);
-    expect(await screen.findByText('午睡时长不能超过 8 小时，请检查起止时间')).toBeInTheDocument();
-    expect(await screen.findByText('午睡结束时间必须晚于开始时间')).toBeInTheDocument();
+    expect((await screen.findAllByText('午睡结束时间必须晚于开始时间')).length).toBeGreaterThanOrEqual(1);
     expect(saveSleepRecordMock).not.toHaveBeenCalled();
 
     // 校验入睡耗时 >= 在床总时长（120 分钟）

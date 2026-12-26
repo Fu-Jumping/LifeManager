@@ -4,13 +4,20 @@ type SyncEntity = {
   deletedAt?: string | null;
 };
 
-export const isActiveSyncEntity = <T extends SyncEntity>(item: T): boolean => !item.deletedAt;
+export const isSoftDeleted = (deletedAt?: string | null): deletedAt is string =>
+  typeof deletedAt === 'string' && deletedAt.trim().length > 0;
 
-export const isActiveHabit = (habit: Habit): boolean => !habit.archived && !habit.deletedAt;
+export const isActiveSyncEntity = <T extends SyncEntity>(item: T): boolean =>
+  !isSoftDeleted(item.deletedAt);
 
-export const isActiveHabitRecord = (record: HabitRecord): boolean => !record.deletedAt;
+export const isActiveHabit = (habit: Habit): boolean =>
+  !habit.archived && !isSoftDeleted(habit.deletedAt);
 
-export const isActiveFocusLog = (log: FocusLog): boolean => !log.deletedAt;
+export const isActiveHabitRecord = (record: HabitRecord): boolean =>
+  !isSoftDeleted(record.deletedAt);
+
+export const isActiveFocusLog = (log: FocusLog): boolean =>
+  !isSoftDeleted(log.deletedAt);
 
 export const findActiveHabitRecord = (
   records: HabitRecord[],

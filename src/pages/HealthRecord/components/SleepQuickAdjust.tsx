@@ -141,7 +141,7 @@ const SleepQuickAdjust: React.FC<SleepQuickAdjustProps> = ({
     bedTime: activeBedTime,
     wakeTime: activeWakeTime,
     sleepLatencyMinutes: latency,
-  });
+  }, { preferClock: true });
 
   const commitValues = useCallback((next: { bed: number; wake: number; latency: number }, nextAwakenings?: number) => {
     const bedTime = isOutOfTrack ? record.bedTime : minToHm(next.bed);
@@ -151,7 +151,7 @@ const SleepQuickAdjust: React.FC<SleepQuickAdjustProps> = ({
       bedTime,
       wakeTime,
       sleepLatencyMinutes: next.latency,
-    });
+    }, { preferClock: true });
     onCommit({
       bedTime,
       wakeTime,

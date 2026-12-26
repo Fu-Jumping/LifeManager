@@ -124,6 +124,24 @@ type StatTipHandlers = {
 const toSafeNonNegative = (value: unknown, fallback = 0): number =>
   toSafeFiniteNonNegative(value, fallback);
 
+const formatHeatCellProgress = (cell: HeatmapCell): string => {
+  const parts: string[] = [];
+  const totalCount = toSafeNonNegative(cell.totalCount);
+  const totalMinutes = toSafeNonNegative(cell.totalMinutes);
+  const totalDays = toSafeNonNegative(cell.totalDays);
+  if (totalCount > 0) parts.push(`+${totalCount} 次`);
+  if (totalMinutes > 0) parts.push(`+${totalMinutes} 分钟`);
+  if (totalDays > 0) parts.push(`+${totalDays} 天`);
+  if (parts.length > 0) {
+    return parts.join('、');
+  }
+  const recordCount = toSafeNonNegative(cell.recordCount);
+  if (recordCount > 0) {
+    return `${recordCount} 条推进`;
+  }
+  return `+${cell.value} 次`;
+};
+
 const formatDenseBarValue = (value: number, unit: string): string => {
   if (value <= 0) return '';
   if (unit === 'mL') {
@@ -227,13 +245,14 @@ const BarChartSection: React.FC<{
   target?: number | null;
   targetLabel?: string;
   wide?: boolean;
+  emptyMessage?: string;
   tip: StatTipHandlers;
-}> = ({ title, vals, labels, note, unit = '', target = null, targetLabel, wide, tip }) => {
+}> = ({ title, vals, labels, note, unit = '', target = null, targetLabel, wide, emptyMessage, tip }) => {
   const safeVals = vals.map((value) => toSafeNonNegative(value));
   const safeTarget = target !== null && target !== undefined && Number.isFinite(target) && target > 0 ? target : null;
 
   if (!safeVals.length || safeVals.every((value) => value <= 0)) {
-    return <EmptyChartSection title={title} message="暂无数据，记录后将自动统计" note={note} wide={wide} />;
+    return <EmptyChartSection title={title} message={emptyMessage ?? '暂无数据，记录后将自动统计'} note={note} wide={wide} />;
   }
 
   const maxVal = Math.max(...safeVals, safeTarget ?? 0, 1);
@@ -311,10 +330,11 @@ const RankChartSection: React.FC<{
   rows: Array<{ name: string; value: number; suffix?: string }>;
   note: string;
   max?: number;
+  emptyMessage?: string;
   tip: StatTipHandlers;
-}> = ({ title, rows, note, max, tip }) => {
+}> = ({ title, rows, note, max, emptyMessage, tip }) => {
   if (!rows.length) {
-    return <EmptyChartSection title={title} message="暂无数据，记录后将自动统计" note={note} />;
+    return <EmptyChartSection title={title} message={emptyMessage ?? '暂无数据，记录后将自动统计'} note={note} />;
   }
 
   const safeRows = rows.map((row) => ({ ...row, value: toSafeNonNegative(row.value) }));
@@ -602,12 +622,13 @@ const HourStripSection: React.FC<{
   slots: Array<{ label: string; minutes: number }>;
   note: string;
   wide?: boolean;
+  emptyMessage?: string;
   tip: StatTipHandlers;
-}> = ({ title, slots, note, wide, tip }) => {
+}> = ({ title, slots, note, wide, emptyMessage, tip }) => {
   const safeSlots = slots.map((slot) => ({ ...slot, minutes: toSafeNonNegative(slot.minutes) }));
   const activeSlots = safeSlots.filter((slot) => slot.minutes > 0);
   if (!activeSlots.length) {
-    return <EmptyChartSection title={title} message="暂无专注记录，记录后将自动统计" note={note} wide={wide} />;
+    return <EmptyChartSection title={title} message={emptyMessage ?? '暂无专注记录，记录后将自动统计'} note={note} wide={wide} />;
   }
 
   const maxMinutes = Math.max(...safeSlots.map((slot) => slot.minutes), 1);
@@ -736,7 +757,7 @@ const HeatmapPrototypeSection: React.FC<{
           已选 <strong>{activeCell?.label ?? ''}</strong> · {activeCell?.projects || '当天未记录推进'}
         </span>
         <span className="stat-heat-readout__tag">
-          {activeCell && activeCell.value > 0 ? `当日推进 +${activeCell.value} 次` : '当日无推进记录'}
+          {activeCell && activeCell.value > 0 ? `当日推进 ${formatHeatCellProgress(activeCell)}` : '当日无推进记录'}
         </span>
       </div>
       <div className="stat-heatmap-grid" data-testid="stat-heatmap-grid">
@@ -747,7 +768,9 @@ const HeatmapPrototypeSection: React.FC<{
             key={cell.date}
             data-heat-idx={idx}
             data-lvl={cell.level}
-            aria-label={`${cell.label} 推进 ${cell.value} 次`}
+            aria-label={cell.value > 0
+              ? `${cell.label ?? cell.date} 推进 ${formatHeatCellProgress(cell)}`
+              : `${cell.label ?? cell.date} 当日无推进记录`}
             aria-pressed={idx === selectedIdx}
             onMouseEnter={(event) => {
               setHoverIdx(idx);
@@ -832,7 +855,7 @@ const HeatmapLongSection: React.FC<{
           已选 <strong>{activeCell?.label ?? ''}</strong> · {activeCell?.projects || '当天未记录推进'}
         </span>
         <span className="stat-heat-readout__tag">
-          {activeCell && activeCell.value > 0 ? `当日推进 +${activeCell.value} 次` : '当日无推进记录'}
+          {activeCell && activeCell.value > 0 ? `当日推进 ${formatHeatCellProgress(activeCell)}` : '当日无推进记录'}
         </span>
       </div>
       <div
@@ -851,7 +874,9 @@ const HeatmapLongSection: React.FC<{
               key={cell.date}
               className={`stat-heat-cell-long${idx === selectedIdx ? ' is-selected' : ''}`}
               data-level={cell.level}
-              aria-label={`${cell.label ?? cell.date} 推进 ${cell.value} 次`}
+              aria-label={cell.value > 0
+                ? `${cell.label ?? cell.date} 推进 ${formatHeatCellProgress(cell)}`
+                : `${cell.label ?? cell.date} 当日无推进记录`}
               aria-pressed={idx === selectedIdx}
               onMouseEnter={(event) => {
                 setHoverIdx(idx);
@@ -903,6 +928,10 @@ const buildDimensionCharts = (
 
   switch (categoryKey) {
     case 'focus': {
+      const unallocatedFocus = toSafeNonNegative(model.focusUnallocatedMinutes);
+      const unallocatedEmptyMessage = unallocatedFocus > 0
+        ? `共 ${unallocatedFocus} 分钟专注未记录开始时间，暂无法按时段展示`
+        : undefined;
       const hourRows = model.focusHourDistribution
         .filter((slot) => Number.isFinite(slot.minutes) && slot.minutes > 0)
         .sort((a, b) => b.minutes - a.minutes)
@@ -915,12 +944,22 @@ const buildDimensionCharts = (
           title={`${RANGE_SHORT_NAMES[model.rangeType].short}专注时长（分钟）`}
           vals={model.focusBucketSeries}
           labels={bucketLabels}
-          note={`峰值 ${peakFocusBucket} 分`}
+          note={model.rangeType === 'today' && unallocatedFocus > 0
+            ? `峰值 ${peakFocusBucket} 分（含 ${unallocatedFocus} 分未记开始时间）`
+            : `峰值 ${peakFocusBucket} 分`}
           unit="分"
           wide={isWideTrend}
+          emptyMessage={model.rangeType === 'today' ? unallocatedEmptyMessage : undefined}
           tip={tip}
         />,
-        <RankChartSection key="hour-rank" title="时段效率排行" rows={hourRows} note="按累计分钟" tip={tip} />,
+        <RankChartSection
+          key="hour-rank"
+          title="时段效率排行"
+          rows={hourRows}
+          note={unallocatedFocus > 0 ? `按累计分钟（含 ${unallocatedFocus} 分未记开始时间）` : '按累计分钟'}
+          emptyMessage={unallocatedEmptyMessage}
+          tip={tip}
+        />,
         <RankChartSection
           key="task-rank"
           title="专注任务排行"
@@ -932,8 +971,11 @@ const buildDimensionCharts = (
           key="hour-strip"
           title="24 小时专注分布（分钟）"
           slots={model.focusHourDistribution}
-          note={`峰值 ${peakFocusHour} 分`}
+          note={unallocatedFocus > 0
+            ? `峰值 ${peakFocusHour} 分（含 ${unallocatedFocus} 分未记开始时间）`
+            : `峰值 ${peakFocusHour} 分`}
           wide={isWideTrend}
+          emptyMessage={unallocatedEmptyMessage}
           tip={tip}
         />,
       ];
@@ -1038,13 +1080,23 @@ const buildDimensionCharts = (
       const habitStreak = (
         <MiniListSection
           key="habit-streak"
-          title="连续记录"
+          title="区间连续记录"
           rows={model.habitStats.perHabit
             .filter((row) => Number.isFinite(row.longestStreak) && row.longestStreak > 0)
             .sort((a, b) => b.longestStreak - a.longestStreak)
             .slice(0, 5)
-            .map((row) => ({ id: row.habitId, name: row.title, meta: `连续 ${toSafeNonNegative(row.longestStreak)} 天` }))}
-          note={`最长 ${toSafeNonNegative(model.habitStats.longestStreak)} 天`}
+            .map((row) => {
+              const rangeStreak = toSafeNonNegative(row.longestStreak);
+              const curStreak = toSafeNonNegative(row.currentStreak);
+              return {
+                id: row.habitId,
+                name: row.title,
+                meta: curStreak > rangeStreak
+                  ? `区间 ${rangeStreak} 天 · 当前 ${curStreak} 天`
+                  : `连续 ${rangeStreak} 天`,
+              };
+            })}
+          note={`${RANGE_SHORT_NAMES[model.rangeType].short}最长 ${toSafeNonNegative(model.habitStats.longestStreak)} 天`}
         />
       );
       const habitTrend = (
@@ -1149,6 +1201,7 @@ const buildDimensionCharts = (
       const safeFocusPrev = toSafeNonNegative(model.focusPrevMinutes);
       const focusDelta = safeFocusTotal - safeFocusPrev;
       const peakFocusBucket = Math.max(0, ...model.focusBucketSeries.map((v) => toSafeNonNegative(v)));
+      const unallocatedFocus = toSafeNonNegative(model.focusUnallocatedMinutes);
       const goalRows = [
         { name: '任务计划完成', value: toSafeNonNegative(model.taskCompletionRate) },
         { name: '睡眠时长达标', value: toSafeNonNegative(model.sleepGoalRate) },
@@ -1162,9 +1215,14 @@ const buildDimensionCharts = (
           title={`专注投入分布趋势（${RANGE_SHORT_NAMES[model.rangeType].short}）`}
           vals={model.focusBucketSeries}
           labels={bucketLabels}
-          note={`峰值 ${peakFocusBucket} 分`}
+          note={model.rangeType === 'today' && unallocatedFocus > 0
+            ? `峰值 ${peakFocusBucket} 分（含 ${unallocatedFocus} 分未记开始时间）`
+            : `峰值 ${peakFocusBucket} 分`}
           unit="分"
           wide={isWideTrend}
+          emptyMessage={model.rangeType === 'today' && unallocatedFocus > 0
+            ? `共 ${unallocatedFocus} 分钟专注未记录开始时间，暂无法按时段展示`
+            : undefined}
           tip={tip}
         />
       );
@@ -1295,7 +1353,7 @@ const buildKpiCells = (
       return [
         { label: `${short}打卡`, value: <>{habitCheckinCount}<KpiUnit>次</KpiUnit></>, note: `完成率 ${model.habitStats.perHabit.length && habitSlots ? Math.round((habitCheckinCount / habitSlots) * 100) : 0}%` },
         { label: '日均打卡率', value: `${habitAvgRate}%`, note: '按日均值' },
-        { label: '最长连续', value: <>{habitLongestStreak}<KpiUnit>天</KpiUnit></>, note: model.habitStats.perHabit.length ? `习惯 ${model.habitStats.perHabit.length} 项` : '暂无习惯' },
+        { label: '区间最长连续', value: <>{habitLongestStreak}<KpiUnit>天</KpiUnit></>, note: model.habitStats.perHabit.length ? `当前连胜 ${toSafeNonNegative(model.habitStats.currentStreak)} 天` : '暂无习惯' },
         { label: '未打卡次数', value: <>{Math.max(0, habitSlots - habitCheckinCount)}<KpiUnit>次</KpiUnit></>, note: `应打卡 ${habitSlots} 次` },
       ];
     case 'sleep':
@@ -1647,10 +1705,24 @@ const StatisticsScene: React.FC<StatisticsSceneProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [hasExternalBlockingOverlay, narrowDrawerOpen]);
 
-  // 切维度 / 区间 / 热力窗口 / 数据更新：隐藏气泡；切维度滚动归顶（原型 resetScroll）
+  // 切维度 / 区间 / 热力窗口 / 数据更新 / 侧栏显隐：隐藏气泡；切维度滚动归顶（原型 resetScroll）
   useEffect(() => {
     setTip((prev) => (prev && prev.visible ? { ...prev, visible: false } : prev));
-  }, [activeCategoryKey, rangeType, dateRange, heatWindow, data]);
+  }, [activeCategoryKey, rangeType, dateRange, heatWindow, data, leftOpen, isNarrow]);
+
+  const isTipVisible = Boolean(tip?.visible);
+  useEffect(() => {
+    if (!isTipVisible) return;
+    const hideTip = () => {
+      setTip((prev) => (prev && prev.visible ? { ...prev, visible: false } : prev));
+    };
+    window.addEventListener('resize', hideTip);
+    window.addEventListener('scroll', hideTip, true);
+    return () => {
+      window.removeEventListener('resize', hideTip);
+      window.removeEventListener('scroll', hideTip, true);
+    };
+  }, [isTipVisible]);
 
   // 当弹窗展开时，记录点中自定义日历按钮自身的 mousedown，避免 win capture 先关闭后 click 又立即重开。
   useEffect(() => {

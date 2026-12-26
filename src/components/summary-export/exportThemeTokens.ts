@@ -126,12 +126,12 @@ const LIGHT_BASE = {
   fill: 'rgba(27, 28, 26, 0.06)',
   text: '#1B1C1A',
   textSecondary: 'rgba(27, 28, 26, 0.68)',
-  textTertiary: 'rgba(27, 28, 26, 0.44)',
+  textTertiary: 'rgba(27, 28, 26, 0.62)',
   textSecondaryHex: '#626260',
   line: 'rgba(27, 28, 26, 0.09)',
   lineStrong: 'rgba(27, 28, 26, 0.16)',
   heatOutBg: 'rgba(27, 28, 26, 0.025)',
-  danger: '#C64538',
+  danger: '#B83A2E',
   dangerSoft: '#FDF0EE',
   dangerLine: 'rgba(198, 69, 56, 0.28)',
 } as const;
@@ -144,19 +144,19 @@ const DARK_BASE = {
   fill: 'rgba(244, 240, 234, 0.09)',
   text: '#EDE9E2',
   textSecondary: 'rgba(237, 233, 226, 0.72)',
-  textTertiary: 'rgba(237, 233, 226, 0.48)',
+  textTertiary: 'rgba(237, 233, 226, 0.58)',
   textSecondaryHex: '#B0ABA4',
   line: 'rgba(244, 240, 234, 0.095)',
   lineStrong: 'rgba(244, 240, 234, 0.18)',
   heatOutBg: 'rgba(244, 240, 234, 0.025)',
-  danger: '#F06A60',
-  dangerSoft: 'rgba(240, 106, 96, 0.14)',
+  danger: '#F57C73',
+  dangerSoft: 'rgba(245, 124, 115, 0.14)',
   dangerLine: 'rgba(240, 106, 96, 0.34)',
 } as const;
 
 const LIGHT_THEME_SPECS: Record<ThemeMode, ThemeAccentSpec> = {
   emerald: {
-    accent: '#2A8851',
+    accent: '#247A48',
     accentStrong: '#1E6B3F',
     accentSoft: '#EAF6EE',
     accentLine: '#9FDAB3',
@@ -169,10 +169,10 @@ const LIGHT_THEME_SPECS: Record<ThemeMode, ThemeAccentSpec> = {
   },
   sunrise: {
     accent: '#D98B16',
-    accentStrong: '#A8680A',
+    accentStrong: '#9A5E06',
     accentSoft: 'rgba(217, 139, 22, 0.12)',
     accentLine: 'rgba(217, 139, 22, 0.44)',
-    onAccent: '#FFFFFF',
+    onAccent: '#1A140C',
     chartC2: '#8D8B6B',
     chartC3: '#5B8272',
     chartC4: '#657C9C',
@@ -205,10 +205,10 @@ const LIGHT_THEME_SPECS: Record<ThemeMode, ThemeAccentSpec> = {
   },
   sky: {
     accent: '#3E96E8',
-    accentStrong: '#2374C9',
+    accentStrong: '#1D68B8',
     accentSoft: 'rgba(62, 150, 232, 0.11)',
     accentLine: 'rgba(62, 150, 232, 0.38)',
-    onAccent: '#FFFFFF',
+    onAccent: '#0D1C2E',
     chartC2: '#589C88',
     chartC3: '#C29A6B',
     chartC4: '#877EC2',
@@ -231,7 +231,7 @@ const LIGHT_THEME_SPECS: Record<ThemeMode, ThemeAccentSpec> = {
 
 const DARK_THEME_SPECS: Record<ThemeMode, ThemeAccentSpec> = {
   emerald: {
-    accent: '#2E8C54',
+    accent: '#277B49',
     accentStrong: '#6FD497',
     accentSoft: 'rgba(46, 140, 84, 0.18)',
     accentLine: 'rgba(111, 212, 151, 0.42)',
@@ -339,11 +339,23 @@ export const getExportPalette = (
   const base = isDark ? DARK_BASE : LIGHT_BASE;
   const spec = isDark ? DARK_THEME_SPECS[safeTheme] : LIGHT_THEME_SPECS[safeTheme];
 
-  const heroDateColor = isDark ? spec.accentStrong : spec.accent;
-  const sleepDurationColor = isDark ? spec.accentStrong : spec.accent;
+  const useStrongLightAccent = !isDark && (safeTheme === 'sunrise' || safeTheme === 'sky');
+  const heroDateColor = isDark || useStrongLightAccent ? spec.accentStrong : spec.accent;
+  const sleepDurationColor = isDark || useStrongLightAccent ? spec.accentStrong : spec.accent;
   const sleepUnitColor = isDark
     ? mixHex(spec.accentStrong, base.textSecondaryHex, 0.82)
-    : mixHex(spec.accent, base.textSecondaryHex, 0.72);
+    : mixHex(useStrongLightAccent ? spec.accentStrong : spec.accent, base.textSecondaryHex, 0.72);
+  const barLowFill = isDark
+    ? (spec.onAccent !== '#FFFFFF'
+      ? mixHex(spec.accent, base.surface, 0.66)
+      : mixHex(spec.accent, base.textSecondaryHex, 0.55))
+    : mixHex(spec.accent, base.surface, 0.44);
+  const heat3Bg = isDark && spec.onAccent !== '#FFFFFF'
+    ? mixHex(spec.accent, base.surface, 0.48)
+    : mixHex(spec.accent, base.surface, 0.62);
+  const heat3Text = !isDark || spec.onAccent !== '#FFFFFF'
+    ? base.text
+    : spec.onAccent;
 
   return {
     theme: safeTheme,
@@ -376,12 +388,12 @@ export const getExportPalette = (
       spec.chartC5,
       spec.chartC6,
     ],
-    barLowFill: mixHex(spec.accent, base.surface, 0.44),
+    barLowFill,
     heatBg: [
       base.surface,
       mixHex(spec.accent, base.surface, 0.16),
       mixHex(spec.accent, base.surface, 0.34),
-      mixHex(spec.accent, base.surface, 0.62),
+      heat3Bg,
       spec.accent,
     ],
     heatBorder: [
@@ -395,7 +407,7 @@ export const getExportPalette = (
       base.text,
       base.text,
       base.text,
-      spec.onAccent,
+      heat3Text,
       spec.onAccent,
     ],
     heatOutBg: base.heatOutBg,

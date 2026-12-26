@@ -10,8 +10,9 @@ import {
 import { clampWaterGoal, DEFAULT_WATER_GOAL_ML } from '../../../commands/waterModel';
 import { useLogicalToday } from '../../../hooks/useLogicalToday';
 import { DB_UPDATED_EVENT, getDB } from '../../../services/db';
+import { findWaterRecordForDate } from '../../../services/wellnessTrends';
 import { formatLogicalDate } from '../../../utils/logicalDate';
-import { isActiveSyncEntity } from '../../../utils/syncFilters';
+import { isActiveSyncEntity, isSoftDeleted } from '../../../utils/syncFilters';
 import { CORE_MEAL_TYPES } from './healthMetrics';
 import { HEALTH_RECORD_SCROLL_TOP_EVENT } from './HealthRecordScene';
 import { MEAL_LABELS } from '../../../constants/diet';
@@ -112,7 +113,7 @@ const DietHealthSection: React.FC<DietHealthSectionProps> = ({
         return;
       }
       setDayWaterRecord(
-        (db.waterRecords ?? []).find((record) => record.date === selectedDateText && isActiveSyncEntity(record)) ?? null,
+        findWaterRecordForDate(db.waterRecords, selectedDateText) ?? null,
       );
       setWaterGoalSetting(resolvePositiveWaterGoal(db.settings?.diet?.dailyWaterGoal));
       setDbDayStartHour(db.settings?.schedule?.dayStartHour ?? 0);
@@ -230,7 +231,7 @@ const DietHealthSection: React.FC<DietHealthSectionProps> = ({
   }, [fetchDietData, fetchWaterAndSettings, refreshActiveFavorite]);
 
   const dayMeals = useMemo(
-    () => dayDietRecords.filter((record) => record.date === selectedDateText && !record.deletedAt),
+    () => dayDietRecords.filter((record) => record.date === selectedDateText && !isSoftDeleted(record.deletedAt)),
     [dayDietRecords, selectedDateText],
   );
 
@@ -266,29 +267,38 @@ const DietHealthSection: React.FC<DietHealthSectionProps> = ({
         : (record.icon ? [record.icon] : []);
       const recordKey = normalizeFavoriteNameKey(record.name);
       const existingFavorite = (db.dietFavorites ?? []).find((favorite) => (
-        !favorite.deletedAt
+        !isSoftDeleted(favorite.deletedAt)
         && normalizeFavoriteNameKey(favorite.name) === recordKey
       ));
       const nowIso = new Date().toISOString();
 
-      const result = await saveDietFavorite({
-        id: existingFavorite?.id ?? uuidv4(),
-        name: existingFavorite?.name ?? record.name.trim(),
-        icons,
-        tags: record.tags,
-        feeling: record.feeling,
-        createdAt: existingFavorite?.createdAt ?? nowIso,
-        updatedAt: existingFavorite?.updatedAt ?? nowIso,
-        deletedAt: null,
-        lastUsedAt: existingFavorite?.lastUsedAt,
-      });
+      const result = await saveDietFavorite(
+        {
+          id: existingFavorite?.id ?? uuidv4(),
+          name: existingFavorite?.name ?? record.name.trim(),
+          icons,
+          tags: record.tags,
+          feeling: record.feeling,
+          createdAt: existingFavorite?.createdAt ?? nowIso,
+          updatedAt: existingFavorite?.updatedAt ?? nowIso,
+          deletedAt: null,
+          lastUsedAt: existingFavorite?.lastUsedAt,
+        },
+        nowIso,
+        existingFavorite ? { rejectIfDeleted: true } : undefined,
+      );
 
       setActiveFavorite(result.record);
       setEditingRecord(null);
       showToast(existingFavorite ? '常吃已更新' : '已加入常吃');
     } catch (error) {
       console.error('Failed to favorite diet record:', error);
-      message.error('收藏常吃失败');
+      const errorMessage = error instanceof Error ? error.message : '';
+      if (errorMessage.includes('已被删除')) {
+        message.error('该常吃项已被删除，请重新添加');
+      } else {
+        message.error('收藏常吃失败');
+      }
     } finally {
       favoritingRecordIdsRef.current.delete(record.id);
     }

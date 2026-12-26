@@ -110,7 +110,13 @@ export const formatExportIsoWeekBadge = (startDate: string): string => {
 };
 
 export const formatExportClockHHMM = (minutes: number): string => {
-  const clamped = Math.max(0, Math.min(1440, Math.round(minutes)));
+  const clamped = Math.max(0, Math.min(2880, Math.round(Number.isFinite(minutes) ? minutes : 0)));
+  if (clamped > 1440) {
+    const nextDay = clamped - 1440;
+    const h = Math.floor(nextDay / 60);
+    const m = nextDay % 60;
+    return `次日 ${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+  }
   const h = Math.floor(clamped / 60);
   const m = clamped % 60;
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
