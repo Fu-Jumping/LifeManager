@@ -224,16 +224,9 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
     };
 
     window.addEventListener(DB_UPDATED_EVENT, handler);
-    const unsubscribeIpc = window.electronAPI?.dbSubscribeUpdated?.((payload) => {
-      if (payload?.key === 'settings') {
-        settingsSeq += 1;
-        setAppSettings(payload.value as AppSettings);
-      }
-    });
     return () => {
       cancelled = true;
       window.removeEventListener(DB_UPDATED_EVENT, handler);
-      unsubscribeIpc?.();
     };
   }, []);
 

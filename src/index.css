@@ -194,7 +194,7 @@ html.lm-focus-floating-dark body.focus-floating-window-body #root {
   width: 100%;
   height: 100%;
   pointer-events: none;
-  z-index: 30; /* Increased z-index to ensure texture covers sidebar and header as requested */
+  z-index: 965; /* Covers sidebar (10) and titlebar (960) seamlessly without covering modals (1000+) */
   background-image: url('./assets/paper-noise-tile.png');
   background-repeat: repeat;
   background-size: 128px 128px;
@@ -479,19 +479,19 @@ html.lm-focus-floating-dark body.focus-floating-window-body #root {
   border-top: 3px solid var(--lm-paper-accent);
   width: 24px;
   height: 24px;
-  -webkit-animation: spin 1s linear infinite; /* Safari */
   animation: spin 1s linear infinite;
-}
-
-/* Safari */
-@-webkit-keyframes spin {
-  0% { -webkit-transform: rotate(0deg); }
-  100% { -webkit-transform: rotate(360deg); }
 }
 
 @keyframes spin {
   0% { transform: rotate(0deg); }
   100% { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .loader {
+    animation: none;
+    opacity: 0.85;
+  }
 }
 
 .user-options-tabs {
@@ -523,46 +523,26 @@ html.lm-focus-floating-dark body.focus-floating-window-body #root {
 }
 
 /* Recharts Focus Outline Fix */
-/* Removes the default browser focus ring (orange/blue box) when clicking on charts */
-.recharts-wrapper {
-  outline: none !important;
+/* Removes the browser focus ring on mouse click while preserving keyboard :focus-visible */
+.recharts-wrapper:focus:not(:focus-visible),
+.recharts-surface:focus:not(:focus-visible),
+.recharts-layer:focus:not(:focus-visible),
+.recharts-wrapper [tabindex]:focus:not(:focus-visible),
+.recharts-wrapper *:focus:not(:focus-visible),
+[class^='recharts-']:focus:not(:focus-visible),
+[class*=' recharts-']:focus:not(:focus-visible) {
+  outline: none;
+  box-shadow: none;
 }
 
-.recharts-surface {
-  outline: none !important;
-}
-
-.recharts-wrapper:focus,
 .recharts-wrapper:focus-visible,
-.recharts-wrapper:focus-within,
-.recharts-surface:focus,
 .recharts-surface:focus-visible,
-.recharts-layer:focus,
 .recharts-layer:focus-visible,
-.recharts-wrapper [tabindex]:focus,
-.recharts-wrapper [tabindex]:focus-visible {
-  outline: none !important;
-  box-shadow: none !important;
-}
-
-.recharts-wrapper *:focus,
-.recharts-wrapper *:focus-visible {
-  outline: none !important;
-  box-shadow: none !important;
-}
-
-/* Catch-all for any Recharts element that becomes focusable */
-[class^='recharts-']:focus,
+.recharts-wrapper [tabindex]:focus-visible,
 [class^='recharts-']:focus-visible,
-[class*=' recharts-']:focus,
 [class*=' recharts-']:focus-visible {
-  outline: none !important;
-  box-shadow: none !important;
-}
-
-svg:focus,
-svg:focus-visible {
-  outline: none !important;
+  outline: 2px solid var(--lm-paper-accent);
+  outline-offset: 2px;
 }
 
 /* Keep small circular Ant Design glyphs from losing edge pixels on low-DPI displays. */

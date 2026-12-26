@@ -202,6 +202,7 @@
 }
 
 .paper-modal__title {
+  margin: 0;
   color: var(--paper-modal-text);
   font-size: 20px;
   font-weight: 700;
@@ -400,7 +401,6 @@
 .paper-modal__shell .ant-picker,
 .paper-modal__shell .ant-input-number,
 .paper-modal__shell .ant-select:not(.ant-select-customize-input):not(.ant-select-customize),
-.paper-modal__shell .ant-select-selector,
 .paper-modal__shell .markdown-editor-container {
   overflow: hidden;
   border-color: var(--paper-modal-line-strong) !important;
@@ -422,7 +422,6 @@
 .paper-modal__shell .ant-picker:hover,
 .paper-modal__shell .ant-input-number:hover,
 .paper-modal__shell .ant-select:not(.ant-select-customize-input):not(.ant-select-customize):hover,
-.paper-modal__shell .ant-select-selector:hover,
 .paper-modal__shell .markdown-editor-container:hover {
   border-color: var(--paper-modal-accent) !important;
 }
@@ -432,7 +431,6 @@
 .paper-modal__shell .ant-picker-focused,
 .paper-modal__shell .ant-input-number-focused,
 .paper-modal__shell .ant-select-focused:not(.ant-select-customize-input):not(.ant-select-customize),
-.paper-modal__shell .ant-select-focused .ant-select-selector,
 .paper-modal__shell .markdown-editor-container:focus-within {
   border-color: var(--paper-modal-accent) !important;
   background: var(--paper-modal-surface) !important;
@@ -443,14 +441,6 @@
 .paper-modal__shell .ant-picker-input > input::placeholder,
 .paper-modal__shell .ant-input-number-input::placeholder {
   color: var(--paper-modal-text-tertiary) !important;
-}
-
-.paper-modal__shell .ant-select .ant-select-selector {
-  display: flex;
-  min-width: 0;
-  border: 0 !important;
-  padding-inline-end: 0 !important;
-  box-shadow: none !important;
 }
 
 .paper-modal__shell .ant-select:not(.ant-select-customize-input):not(.ant-select-customize) .ant-select-content {
@@ -483,13 +473,6 @@
   display: none !important;
 }
 
-.paper-modal__shell .ant-select.ant-select-customize .ant-select-selector {
-  border: 0 !important;
-  padding: 0 !important;
-  background: transparent !important;
-  box-shadow: none !important;
-}
-
 .paper-modal__shell .ant-select.ant-select-customize .ant-select-content {
   display: flex;
   align-items: center;
@@ -514,10 +497,6 @@
   padding-inline-end: 34px !important;
 }
 
-.paper-modal__shell .ant-select-allow-clear .ant-select-selector {
-  padding-inline-end: 0 !important;
-}
-
 .paper-modal__shell .ant-select-allow-clear .ant-select-clear {
   inset-inline-end: 32px;
   color: var(--paper-modal-text-secondary);
@@ -532,10 +511,6 @@
 
 .paper-modal__shell .ant-select:not(.ant-select-allow-clear):not(.ant-select-customize-input):not(.ant-select-customize) .ant-select-content {
   padding-inline-end: 20px !important;
-}
-
-.paper-modal__shell .ant-select:not(.ant-select-allow-clear) .ant-select-selector {
-  padding-inline-end: 0 !important;
 }
 
 .paper-modal__shell .ant-select .ant-tag {
@@ -634,8 +609,7 @@
 .paper-modal__shell .ant-form-item-has-error .ant-input,
 .paper-modal__shell .ant-form-item-has-error .ant-picker,
 .paper-modal__shell .ant-form-item-has-error .ant-input-number,
-.paper-modal__shell .ant-form-item-has-error .ant-select:not(.ant-select-customize-input):not(.ant-select-customize),
-.paper-modal__shell .ant-form-item-has-error .ant-select-selector {
+.paper-modal__shell .ant-form-item-has-error .ant-select:not(.ant-select-customize-input):not(.ant-select-customize) {
   border-color: var(--paper-modal-danger) !important;
   background: var(--paper-modal-danger-soft) !important;
 }

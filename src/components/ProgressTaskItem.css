@@ -1,3 +1,27 @@
+.progress-task-item__title-btn {
+  display: block;
+  width: 100%;
+  margin: 0 0 6px;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  text-align: left;
+  font: inherit;
+  font-weight: 600;
+  color: var(--lm-ds-label-primary);
+  cursor: pointer;
+  border-radius: 4px;
+}
+
+.progress-task-item__title-btn.is-completed {
+  text-decoration: line-through;
+}
+
+.progress-task-item__title-btn:focus-visible {
+  outline: 2px solid var(--lm-ds-theme-base);
+  outline-offset: 2px;
+}
+
 .progress-task-item--compact {
   min-width: 0;
   background: transparent;

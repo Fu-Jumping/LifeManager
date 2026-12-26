@@ -124,11 +124,19 @@ export function getTopmostOverlayContainer(doc: Document = document): Element | 
   return best;
 }
 
+const MODAL_OR_DRAWER_HOST_SELECTOR =
+  '.ant-modal, .ant-modal-wrap, .ant-drawer, .paper-modal, .ant-popover, .ant-dropdown, .ant-picker-dropdown, .ant-select-dropdown, .paper-floating-panel';
+
+const MODAL_CUSTOM_Z_SELECTOR =
+  '.ant-modal-wrap, .ant-drawer, .ant-popover, .ant-dropdown, .ant-picker-dropdown, .ant-select-dropdown, .paper-floating-panel';
+
+const OVERLAY_CONTAINER_SELECTOR = '.ant-modal-wrap, .ant-drawer-open';
+
 export function isModalOrDrawerScrollHost(element: Element | null): boolean {
   if (!element || typeof element.closest !== 'function') {
     return false;
   }
-  return Boolean(element.closest('.ant-modal, .ant-modal-wrap, .ant-drawer, .paper-modal'));
+  return Boolean(element.closest(MODAL_OR_DRAWER_HOST_SELECTOR));
 }
 
 export function getOverlayScrollbarLayer(element: Element | null): OverlayScrollbarLayer {
@@ -139,12 +147,12 @@ export function getModalScrollHostCustomZIndex(element: Element | null): number 
   if (!element || typeof element.closest !== 'function') {
     return null;
   }
-  const host = element.closest('.ant-modal-wrap, .ant-drawer');
+  const host = element.closest(MODAL_CUSTOM_Z_SELECTOR);
   if (!host) {
     return null;
   }
   const effectiveZ = getEffectiveZIndex(host);
-  return effectiveZ > 1005 ? effectiveZ + 5 : null;
+  return effectiveZ >= 1005 ? effectiveZ + 5 : null;
 }
 
 export function findScrollableTargets(
@@ -165,7 +173,10 @@ export function findScrollableTargets(
     return result;
   }
 
-  const topmostOverlay = getTopmostOverlayContainer(doc);
+  const insideOverlayWrap = typeof node.closest === 'function'
+    ? node.closest(OVERLAY_CONTAINER_SELECTOR)
+    : null;
+  const topmostOverlay = insideOverlayWrap ? getTopmostOverlayContainer(doc) : null;
   const restrictToOverlay = Boolean(topmostOverlay && topmostOverlay.contains(node));
 
   let current: Element | null = node;
@@ -212,7 +223,10 @@ export function findScrollableTarget(
     return null;
   }
 
-  const topmostOverlay = getTopmostOverlayContainer(doc);
+  const insideOverlayWrap = typeof node.closest === 'function'
+    ? node.closest(OVERLAY_CONTAINER_SELECTOR)
+    : null;
+  const topmostOverlay = insideOverlayWrap ? getTopmostOverlayContainer(doc) : null;
   const restrictToOverlay = Boolean(topmostOverlay && topmostOverlay.contains(node));
 
   let current: Element | null = node;

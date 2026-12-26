@@ -309,7 +309,7 @@ describe('GlobalOverlayScrollbars', () => {
     });
     expect(trackY).toHaveClass('is-visible');
 
-    // Unmount scroller while hovered (keeping GlobalOverlayScrollbars mounted) — MutationObserver clears thumb immediately
+    // Unmount scroller while hovered (keeping GlobalOverlayScrollbars mounted) — rAF-coalesced MutationObserver clears thumb
     rerender(
       <>
         {null}
@@ -318,6 +318,7 @@ describe('GlobalOverlayScrollbars', () => {
     );
     await act(async () => {
       await Promise.resolve();
+      vi.advanceTimersByTime(20);
     });
     expect(trackY).not.toHaveClass('is-visible');
   });

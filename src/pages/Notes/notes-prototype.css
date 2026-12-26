@@ -3497,3 +3497,16 @@ html[data-color-mode='dark'] #page-notes [class*='codeMirrorWrapper'] .cm-toolti
   background: var(--lm-paper-accent-soft) !important;
   color: var(--lm-paper-accent-strong) !important;
 }
+
+@media (prefers-reduced-motion: reduce) {
+  #page-notes,
+  #page-notes *,
+  #page-notes *::before,
+  #page-notes *::after,
+  .notes-shell,
+  .notes-shell *,
+  .notes-ctx-menu * {
+    transition: none !important;
+    animation: none !important;
+  }
+}

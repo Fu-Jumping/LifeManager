@@ -155,4 +155,10 @@
   background-color: var(--lm-ds-theme-bg, rgba(59, 130, 246, 0.1));
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .drag-handle {
+    transition: none;
+  }
+}
+
 /* Multi-select overlay logic would go here if implemented via absolute overlay */

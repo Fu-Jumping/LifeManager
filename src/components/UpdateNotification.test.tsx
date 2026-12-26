@@ -57,7 +57,10 @@ describe('UpdateNotification', () => {
     const pill = screen.getByTestId('update-notification-pill');
     expect(pill).toHaveTextContent('正在下载新版本 v2.4.0');
     expect(pill).toHaveTextContent('下载进度 42%');
-    expect(pill).toHaveStyle({ bottom: '88px', right: '32px' });
+    expect(pill).toHaveStyle({
+      bottom: '24px',
+      left: 'calc(var(--lm-sidebar-width, 232px) + 24px)',
+    });
     expect(pill.style.animation).toBe('');
     expect(pill.style.background).toBe('var(--lm-paper-surface-elevated)');
 

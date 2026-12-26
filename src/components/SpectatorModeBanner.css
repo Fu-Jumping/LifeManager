@@ -105,9 +105,25 @@ body[data-color-mode='dark'] .spectator-mode-banner--rolling_back {
   flex-shrink: 0;
 }
 
+.lm-top-banners-stack .spectator-mode-banner-anchor {
+  position: static;
+  top: auto;
+  left: auto;
+  right: auto;
+  width: min(860px, calc(100% - var(--lm-paper-space-4) * 2));
+  padding: 0;
+  transform: none;
+  pointer-events: auto;
+}
+
 @media (max-width: 760px) {
   .spectator-mode-banner-anchor {
     padding: 0 var(--lm-paper-space-2);
+  }
+
+  .lm-top-banners-stack .spectator-mode-banner-anchor {
+    width: min(860px, calc(100% - var(--lm-paper-space-2) * 2));
+    padding: 0;
   }
 
   .spectator-mode-banner__summary {

@@ -623,3 +623,24 @@ body[data-color-mode='dark'] .window-control-btn:hover {
     transition: none;
   }
 }
+
+.lm-top-banners-stack {
+  position: fixed;
+  top: calc(var(--lm-shell-titlebar-height, 38px) + var(--lm-paper-space-2));
+  left: var(--lm-sidebar-width, 232px);
+  right: var(--lm-shell-inset, 8px);
+  z-index: 1200;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 0 var(--lm-paper-space-4);
+  pointer-events: none;
+}
+
+.lm-top-banners-stack .weekly-reflection-due-banner {
+  position: static;
+  transform: none;
+  pointer-events: auto;
+  width: min(620px, 100%);
+}

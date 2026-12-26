@@ -1,37 +1,39 @@
 /* 全局零宽度自动隐藏悬浮滚动条：隐藏所有原生滚动条占位，统一由 GlobalOverlayScrollbars 渲染悬浮滑条 */
 
 :root {
-  --lm-overlay-scrollbar-thumb: rgba(27, 28, 26, 0.28);
-  --lm-overlay-scrollbar-thumb-hover: rgba(27, 28, 26, 0.48);
+  --lm-overlay-scrollbar-thumb: rgba(27, 28, 26, 0.50);
+  --lm-overlay-scrollbar-thumb-hover: rgba(27, 28, 26, 0.66);
 }
 
 html[data-color-mode='dark'] {
-  --lm-overlay-scrollbar-thumb: rgba(244, 240, 234, 0.30);
-  --lm-overlay-scrollbar-thumb-hover: rgba(244, 240, 234, 0.52);
+  --lm-overlay-scrollbar-thumb: rgba(244, 240, 234, 0.38);
+  --lm-overlay-scrollbar-thumb-hover: rgba(244, 240, 234, 0.56);
 }
 
-*,
-*::before,
-*::after {
-  scrollbar-width: none !important;
-  scrollbar-gutter: auto !important;
-  -ms-overflow-style: none !important;
-}
+@media (forced-colors: none) {
+  *,
+  *::before,
+  *::after {
+    scrollbar-width: none !important;
+    scrollbar-gutter: auto !important;
+    -ms-overflow-style: none !important;
+  }
 
-*::-webkit-scrollbar,
-*::-webkit-scrollbar-track,
-*::-webkit-scrollbar-track-piece,
-*::-webkit-scrollbar-thumb,
-*::-webkit-scrollbar-corner,
-*::-webkit-scrollbar-button,
-*::-webkit-scrollbar-button:single-button,
-*::-webkit-scrollbar-button:double-button {
-  width: 0 !important;
-  height: 0 !important;
-  display: none !important;
-  background: transparent !important;
-  border: none !important;
-  box-shadow: none !important;
+  *::-webkit-scrollbar,
+  *::-webkit-scrollbar-track,
+  *::-webkit-scrollbar-track-piece,
+  *::-webkit-scrollbar-thumb,
+  *::-webkit-scrollbar-corner,
+  *::-webkit-scrollbar-button,
+  *::-webkit-scrollbar-button:single-button,
+  *::-webkit-scrollbar-button:double-button {
+    width: 0 !important;
+    height: 0 !important;
+    display: none !important;
+    background: transparent !important;
+    border: none !important;
+    box-shadow: none !important;
+  }
 }
 
 /* 悬浮滑条分级叠放：页面级 z-index: 950（低于标题栏 960 与弹窗遮罩 1000）；弹窗/抽屉级 z-index: 1005（高于弹窗 1000，严格低于 Popover/Dropdown/Tooltip/Select 1050+） */
@@ -51,6 +53,7 @@ html[data-color-mode='dark'] {
   position: fixed;
   pointer-events: none;
   background: transparent;
+  overflow: hidden;
   opacity: 0;
   transition: opacity 240ms ease;
   touch-action: none;
@@ -128,6 +131,53 @@ html[data-color-mode='dark'] {
 .rc-virtual-list-scrollbar-thumb:hover {
   width: 6px !important;
   background: var(--lm-overlay-scrollbar-thumb-hover) !important;
+}
+
+@media (prefers-contrast: more) {
+  :root {
+    --lm-overlay-scrollbar-thumb: rgba(27, 28, 26, 0.72);
+    --lm-overlay-scrollbar-thumb-hover: rgba(27, 28, 26, 0.88);
+  }
+
+  html[data-color-mode='dark'] {
+    --lm-overlay-scrollbar-thumb: rgba(244, 240, 234, 0.68);
+    --lm-overlay-scrollbar-thumb-hover: rgba(244, 240, 234, 0.86);
+  }
+
+  .lm-overlay-scrollbar-thumb,
+  .rc-virtual-list-scrollbar-thumb {
+    box-sizing: border-box;
+    border: 1px solid rgba(27, 28, 26, 0.88) !important;
+  }
+
+  html[data-color-mode='dark'] .lm-overlay-scrollbar-thumb,
+  html[data-color-mode='dark'] .rc-virtual-list-scrollbar-thumb {
+    border-color: rgba(244, 240, 234, 0.88) !important;
+  }
+}
+
+@media (forced-colors: active) {
+  *,
+  *::before,
+  *::after {
+    scrollbar-width: auto !important;
+    scrollbar-color: Highlight Canvas !important;
+    -ms-overflow-style: auto !important;
+  }
+
+  *::-webkit-scrollbar,
+  *::-webkit-scrollbar-track,
+  *::-webkit-scrollbar-track-piece,
+  *::-webkit-scrollbar-thumb,
+  *::-webkit-scrollbar-corner {
+    width: auto !important;
+    height: auto !important;
+    display: revert !important;
+  }
+
+  .lm-overlay-scrollbar-layer {
+    display: none !important;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

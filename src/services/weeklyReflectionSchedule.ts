@@ -45,6 +45,20 @@ export interface WeeklyReflectionScheduleInput {
   lastPromptedDate?: string | null;
 }
 
+export const hasCoveringReflectionLetter = (
+  today: string,
+  letters: ReflectionLetter[] | undefined,
+): boolean => {
+  if (!isValidCalendarDate(today)) {
+    return false;
+  }
+  // 当周滚动 7 天窗口内已有复盘信（与 reflectionWindow 口径对齐）则不再提示：每周最多一次。
+  const windowStart = dayjs(today).subtract(6, 'day').format('YYYY-MM-DD');
+  return (letters ?? []).some(
+    (letter) => !letter.deletedAt && letter.weekEnd >= windowStart && letter.weekStart <= today,
+  );
+};
+
 export const isWeeklyReflectionDue = (
   schedule: WeeklyReflectionScheduleInput | undefined | null,
   today: string,
@@ -71,12 +85,7 @@ export const isWeeklyReflectionDue = (
     }
   }
 
-  // 当周滚动 7 天窗口内已有复盘信（与 reflectionWindow 口径对齐）则不再提示：每周最多一次。
-  const windowStart = dayjs(today).subtract(6, 'day').format('YYYY-MM-DD');
-  const coveringLetter = (letters ?? []).some(
-    (letter) => !letter.deletedAt && letter.weekEnd >= windowStart && letter.weekStart <= today,
-  );
-  return !coveringLetter;
+  return !hasCoveringReflectionLetter(today, letters);
 };
 
 export const markWeeklyReflectionPrompted = (

@@ -84,7 +84,8 @@ describe('AI 工作台纸面令牌合同', () => {
     expect(overlaysCss).toContain('.paper-modal-root .paper-modal__shell');
     expect(overlaysCss).toContain('.paper-modal-compat.ant-modal .ant-modal-content');
     expect(overlaysCss).toContain('.ant-modal .ant-modal-content');
-    expect(overlaysCss).toContain('.ant-drawer .ant-drawer-content');
+    expect(overlaysCss).toContain('.ant-drawer .ant-drawer-section');
+    expect(overlaysCss).toContain('.paper-modal-drawer.ant-drawer-right .ant-drawer-section');
     // 负向守卫：确认已删除的温室弹窗旧类名不再出现在纸面覆盖层样式中。
     expect(overlaysCss).not.toContain('.greenhouse-modal-root');
     expect(overlaysCss).not.toContain('.greenhouse-modal-compat');

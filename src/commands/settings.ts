@@ -8,6 +8,7 @@ import type {
   DeviceSettings,
   NormalizedSettings,
   UserSettings,
+  WeeklyReflectionScheduleSettings,
 } from '../types';
 import {
   settingsRepository,
@@ -21,10 +22,24 @@ type DeepPartial<T> = {
   [K in keyof T]?: T[K] extends object ? DeepPartial<T[K]> : T[K];
 };
 
+type DeviceAIPatch = Omit<DeepPartial<DeviceSettings['ai']>, 'weeklyReflectionSchedule'> & {
+  weeklyReflectionSchedule?: Partial<WeeklyReflectionScheduleSettings>;
+};
+
+export type DeviceSettingsPatch = Omit<DeepPartial<DeviceSettings>, 'ai'> & {
+  ai?: DeviceAIPatch;
+};
+
+type SettingsSavePatch = Omit<AppSettingsPatch, 'ai'> & {
+  ai?: Omit<NonNullable<AppSettingsPatch['ai']>, 'weeklyReflectionSchedule'> & {
+    weeklyReflectionSchedule?: Partial<WeeklyReflectionScheduleSettings>;
+  };
+};
+
 export interface SettingsCommands {
   saveSettings: (settings: AppSettingsPatch) => Promise<NormalizedSettings>;
   updateUserSettings: (settings: DeepPartial<UserSettings>) => Promise<NormalizedSettings>;
-  updateDeviceSettings: (settings: DeepPartial<DeviceSettings>) => Promise<NormalizedSettings>;
+  updateDeviceSettings: (settings: DeviceSettingsPatch) => Promise<NormalizedSettings>;
 }
 
 const hasOwn = (obj: object | undefined | null, key: string): boolean =>
@@ -115,14 +130,14 @@ const FULL_SETTINGS_SECTION_KEYS = [
   'dailySummary',
 ] as const;
 
-const isFullSettingsPayload = (patch: AppSettingsPatch): boolean =>
+const isFullSettingsPayload = (patch: SettingsSavePatch): boolean =>
   FULL_SETTINGS_SECTION_KEYS.every((key) => isPlainObject(patch[key]));
 
 const buildExplicitNormalizedPatch = (
-  rawPatch: AppSettingsPatch,
+  rawPatch: SettingsSavePatch,
   merged: AppSettings,
-): AppSettingsPatch => {
-  const result: AppSettingsPatch = {};
+): SettingsSavePatch => {
+  const result: SettingsSavePatch = {};
 
   const general = pickDefinedFromNormalized(
     rawPatch.general as Record<string, unknown> | undefined,
@@ -288,9 +303,7 @@ const buildExplicitNormalizedPatch = (
         ...(weeklyReflectionSchedule
           ? {
               weeklyReflectionSchedule:
-                weeklyReflectionSchedule as unknown as NonNullable<
-                  AppSettingsPatch['ai']
-                >['weeklyReflectionSchedule'],
+                weeklyReflectionSchedule as Partial<WeeklyReflectionScheduleSettings>,
             }
           : {}),
       };
@@ -470,9 +483,9 @@ const diffSettingsPatch = (
 
 const buildMinimalSettingsPatch = (
   currentSettings: AppSettings,
-  rawPatch: AppSettingsPatch,
+  rawPatch: SettingsSavePatch,
   nextSettings: AppSettings,
-): AppSettingsPatch =>
+): SettingsSavePatch =>
   isFullSettingsPayload(rawPatch)
     ? diffSettingsPatch(currentSettings, nextSettings)
     : buildExplicitNormalizedPatch(rawPatch, nextSettings);
@@ -536,7 +549,7 @@ const toUserSettingsPatch = (settings: DeepPartial<UserSettings>): AppSettingsPa
     : {}),
 });
 
-const toDeviceSettingsPatch = (settings: DeepPartial<DeviceSettings>): AppSettingsPatch => ({
+const toDeviceSettingsPatch = (settings: DeviceSettingsPatch): SettingsSavePatch => ({
   ...(settings.general && settings.general.exportPath !== undefined
     ? { general: { exportPath: settings.general.exportPath } }
     : {}),
@@ -559,18 +572,57 @@ const isCompleteSettingsSnapshot = (value: unknown): value is AppSettings =>
   && isPlainObject(value.interface)
   && isPlainObject(value.schedule);
 
+const resolveAppSettingsPatch = (
+  currentSettings: AppSettings,
+  settings: AppSettingsPatch | DeviceSettingsPatch | SettingsSavePatch,
+): AppSettingsPatch => {
+  if (!settings.ai) {
+    return { ...(settings as AppSettingsPatch), ai: undefined };
+  }
+  const { weeklyReflectionSchedule, ...restAi } = settings.ai;
+  if (!weeklyReflectionSchedule) {
+    return {
+      ...(settings as AppSettingsPatch),
+      ai: restAi as NonNullable<AppSettingsPatch['ai']>,
+    };
+  }
+  return {
+    ...(settings as AppSettingsPatch),
+    ai: {
+      ...(restAi as NonNullable<AppSettingsPatch['ai']>),
+      weeklyReflectionSchedule: {
+        enabled:
+          weeklyReflectionSchedule.enabled
+          ?? currentSettings.ai?.weeklyReflectionSchedule?.enabled
+          ?? false,
+        weekday:
+          weeklyReflectionSchedule.weekday
+          ?? currentSettings.ai?.weeklyReflectionSchedule?.weekday
+          ?? 'sunday',
+        lastPromptedDate:
+          weeklyReflectionSchedule.lastPromptedDate !== undefined
+            ? weeklyReflectionSchedule.lastPromptedDate
+            : (currentSettings.ai?.weeklyReflectionSchedule?.lastPromptedDate ?? null),
+      },
+    },
+  };
+};
+
 export const createSettingsCommands = (
   deps: { settingsRepo?: SettingsRepository } = {},
 ): SettingsCommands => {
   const settingsRepo = deps.settingsRepo ?? settingsRepository;
   const hasCustomRepo = Boolean(deps.settingsRepo);
 
-  const saveSettings = (
-    settings: AppSettingsPatch,
+  const saveSettingsInternal = (
+    settings: SettingsSavePatch,
   ): Promise<NormalizedSettings> => enqueueCollectionOp('settings', async () => {
     invalidateRawDbSnapshot();
     const currentSettings = await settingsRepo.read();
-    const nextSettings = mergeSettingsWithBase(currentSettings, settings);
+    const nextSettings = mergeSettingsWithBase(
+      currentSettings,
+      resolveAppSettingsPatch(currentSettings, settings),
+    );
 
     if (
       !hasCustomRepo
@@ -606,9 +658,9 @@ export const createSettingsCommands = (
   });
 
   return {
-    saveSettings,
-    updateUserSettings: async (settings) => saveSettings(toUserSettingsPatch(settings)),
-    updateDeviceSettings: async (settings) => saveSettings(toDeviceSettingsPatch(settings)),
+    saveSettings: (settings) => saveSettingsInternal(settings),
+    updateUserSettings: async (settings) => saveSettingsInternal(toUserSettingsPatch(settings)),
+    updateDeviceSettings: async (settings) => saveSettingsInternal(toDeviceSettingsPatch(settings)),
   };
 };
 

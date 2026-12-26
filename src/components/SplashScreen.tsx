@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Space, Typography } from 'antd';
 import { CORE_SPIRIT } from '../shared/coreSpirit';
 import appIconUrl from '../assets/logo-128.webp';
@@ -136,7 +137,7 @@ const SplashScreen: React.FC<SplashScreenProps> = ({ onFinish }) => {
     ? (exitMode === 'skip' ? ' lm-splash-screen--skip-exiting' : ' lm-splash-screen--exiting')
     : '';
 
-  return (
+  const splashNode = (
     <div
       data-testid="lm-splash-screen"
       className={`lm-splash-screen${exitClassName}`}
@@ -291,6 +292,12 @@ const SplashScreen: React.FC<SplashScreenProps> = ({ onFinish }) => {
       </button>
     </div>
   );
+
+  if (typeof document !== 'undefined' && document.body) {
+    return createPortal(splashNode, document.body);
+  }
+
+  return splashNode;
 };
 
 export default SplashScreen;

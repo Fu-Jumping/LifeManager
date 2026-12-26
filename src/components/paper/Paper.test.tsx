@@ -346,7 +346,9 @@ describe('Paper components', () => {
     const fsSpecifier = ['node', 'fs'].join(':');
     const { readFileSync } = await import(/* @vite-ignore */ fsSpecifier);
     const modalSource = readFileSync('src/components/paper/PaperModal.tsx', 'utf8');
-    expect(modalSource).toContain('mutationObserver.observe(bodyRef.current, { childList: true, subtree: true })');
+    expect(modalSource).toMatch(
+      /mutationObserver\.observe\(bodyRef\.current,\s*\{\s*childList:\s*true,\s*subtree:\s*true,\s*attributes:\s*true,\s*attributeFilter:\s*\['class',\s*'style',\s*'hidden',\s*'open'\],\s*\}\)/,
+    );
 
     render(
       <PaperModal open title="外层弹窗" onClose={vi.fn()}>

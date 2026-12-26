@@ -151,7 +151,10 @@ describe('App window controls', () => {
     expect(appSource).toContain('data-testid="sidebar-collapse-toggle"');
     expect(appSource).not.toContain('data-testid="lm-sidebar-logo"');
     expect(appSource).not.toContain('data-testid="lm-window-drag-band"');
-    expect(appSource).toMatch(/className="lm-shell-titlebar lm-app-header"[\s\S]*height:\s*38[\s\S]*pointerEvents:\s*'auto'[\s\S]*WebkitAppRegion:\s*'drag'/);
+    expect(appSource).toMatch(/<Header[\s\S]*?className="lm-shell-titlebar lm-app-header"/);
+    expect(shellCss).toMatch(
+      /\.lm-shell-titlebar,\s*\r?\n\.lm-shell-titlebar\.ant-layout-header\s*\{[\s\S]*?height:\s*var\(--lm-shell-titlebar-height,\s*38px\);[\s\S]*?pointer-events:\s*auto;[\s\S]*?-webkit-app-region:\s*drag;/,
+    );
     expect(appSource).toMatch(/className="lm-shell-titlebar lm-app-header"[\s\S]*onDoubleClick=[\s\S]*handleMaximize\(\)/);
     expect(appSource).toMatch(/className="lm-sidebar-collapse-button"[\s\S]*WebkitAppRegion:\s*'no-drag'/);
     expect(appSource).toMatch(/className="window-controls"[\s\S]*pointerEvents:\s*'auto'/);

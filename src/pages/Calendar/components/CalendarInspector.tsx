@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import dayjs from 'dayjs';
 import type { Course, CourseException, Semester, Task, TaskOccurrenceRecord, TaskQuadrant, TaskScene } from '../../../types';
 import { CAL_LAYERS, type CalendarLayerKey, layerOfTask, SCENE_COLOR, sceneColor } from './calendarLayers';
@@ -151,6 +151,7 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
   const [courseNote, setCourseNote] = useState('');
   const [linkedTaskId, setLinkedTaskId] = useState('');
   const [taskTitle, setTaskTitle] = useState('');
+  const courseNoteId = useId();
   const skipTitleBlurRef = useRef(false);
   const activeSemester = currentSemester && !currentSemester.deletedAt ? currentSemester : undefined;
   const effectiveNow = nowProp ?? dayjs();
@@ -581,8 +582,9 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
           <div className="cal-prop"><span className="cal-prop__label">{weekStatusLabel}</span><span className={`cal-prop__value${skipException || !isScheduleActiveThisWeek ? ' is-muted' : ''}`}>{scheduleStatusText}</span></div>
         </div>
         <div className="cal-insp-field">
-          <span className="cal-insp-eyebrow">课程长期备注</span>
+          <label htmlFor={courseNoteId} className="cal-insp-eyebrow">课程长期备注</label>
           <textarea
+            id={courseNoteId}
             value={courseNote}
             onChange={(event) => setCourseNote(event.target.value)}
             placeholder="记录该课程通用重点或长期要求"

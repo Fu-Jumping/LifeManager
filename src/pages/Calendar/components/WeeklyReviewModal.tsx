@@ -1402,6 +1402,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                                                                     <DSCheckbox
                                                                         checked={item.status === 'completed'}
                                                                         disabled={pendingTaskIds.has(item.id)}
+                                                                        aria-label={`${item.status === 'completed' ? '标记未完成' : '标记已完成'}：${item.title}`}
                                                                         data-testid={`weekly-review-plan-toggle-${item.id}`}
                                                                         onChange={checked => void handleTaskStatusChange(item.id, checked)}
                                                                     />

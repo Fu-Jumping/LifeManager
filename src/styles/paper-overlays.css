@@ -105,11 +105,9 @@ body[data-color-mode='dark'] {
 .paper-modal-root .paper-modal__shell,
 .paper-modal-compat.ant-modal .ant-modal-container,
 .paper-modal-compat.ant-modal .ant-modal-content,
-.paper-modal-drawer .ant-drawer-content,
 .paper-modal-drawer .ant-drawer-section,
 .ant-modal .ant-modal-container,
 .ant-modal .ant-modal-content,
-.ant-drawer .ant-drawer-content,
 .ant-drawer .ant-drawer-section {
   color: var(--lm-paper-text) !important;
   border: 1px solid var(--lm-paper-line) !important;
@@ -118,6 +116,12 @@ body[data-color-mode='dark'] {
   box-shadow: var(--lm-paper-shadow-float) !important;
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
+}
+
+.ant-drawer-right .ant-drawer-section,
+.paper-modal-drawer.ant-drawer-right .ant-drawer-section {
+  border-radius: var(--lm-paper-radius-lg) 0 0 var(--lm-paper-radius-lg) !important;
+  border-right: 0 !important;
 }
 
 .paper-modal-root .paper-modal__shell::before,
@@ -217,8 +221,7 @@ body[data-color-mode='dark'] {
 .paper-modal-root .paper-modal__footer .ant-btn-primary,
 .paper-modal-compat.ant-modal .ant-modal-footer .ant-btn-primary,
 .paper-modal-drawer .ant-btn-primary,
-.paper-modal-root .paper-modal__shell .ant-radio-button-wrapper-checked:not(.ant-radio-button-wrapper-disabled),
-.paper-modal-root .paper-modal__shell .paper-segmented-control__thumb {
+.paper-modal-root .paper-modal__shell .ant-radio-button-wrapper-checked:not(.ant-radio-button-wrapper-disabled) {
   color: var(--lm-paper-on-accent, var(--lm-paper-text-inverse)) !important;
   border-color: var(--lm-paper-accent) !important;
   border-radius: var(--lm-paper-radius-sm);
@@ -268,7 +271,6 @@ body[data-color-mode='dark'] {
 .paper-modal-root .paper-modal__shell .ant-picker,
 .paper-modal-root .paper-modal__shell .ant-input-number,
 .paper-modal-root .paper-modal__shell .ant-select:not(.ant-select-customize-input):not(.ant-select-customize),
-.paper-modal-root .paper-modal__shell .ant-select-selector,
 .paper-modal-root .paper-modal__shell .markdown-editor-container,
 .paper-modal-root .progress-task-inline-editor-paper .ant-input-number {
   border-color: var(--lm-paper-line-strong) !important;
@@ -279,12 +281,15 @@ body[data-color-mode='dark'] {
   -webkit-backdrop-filter: none !important;
 }
 
+.paper-modal-root .paper-modal__shell .ant-select .ant-select-content {
+  color: var(--lm-paper-text);
+}
+
 .paper-modal-root .paper-modal__shell .ant-input:focus,
 .paper-modal-root .paper-modal__shell .ant-input:focus-within,
 .paper-modal-root .paper-modal__shell .ant-picker-focused,
 .paper-modal-root .paper-modal__shell .ant-input-number-focused,
 .paper-modal-root .paper-modal__shell .ant-select-focused:not(.ant-select-customize-input):not(.ant-select-customize),
-.paper-modal-root .paper-modal__shell .ant-select-focused .ant-select-selector,
 .paper-modal-root .paper-modal__shell .markdown-editor-container:focus-within {
   border-color: var(--lm-paper-accent) !important;
   background: var(--lm-paper-surface) !important;
@@ -324,31 +329,6 @@ body[data-color-mode='dark'] {
 .paper-modal-root .task-date-config-paper__section:focus-within {
   border-color: var(--lm-paper-line-strong) !important;
   box-shadow: none !important;
-}
-
-.paper-modal-root .paper-modal__shell .paper-segmented-control {
-  border-color: var(--lm-paper-line) !important;
-  background: var(--lm-paper-fill) !important;
-  box-shadow: none !important;
-}
-
-.paper-modal-root .paper-modal__shell .paper-segmented-control__button {
-  color: var(--lm-paper-text-secondary) !important;
-}
-
-.paper-modal-root .paper-modal__shell .paper-segmented-control__button.is-active {
-  color: var(--lm-paper-on-accent, var(--lm-paper-text-inverse)) !important;
-}
-
-.paper-modal-root .paper-icon-tile,
-.paper-modal-root .paper-icon-tile.is-selected {
-  border-color: var(--lm-paper-line) !important;
-  background: var(--lm-paper-surface) !important;
-  box-shadow: none !important;
-}
-
-.paper-modal-root .paper-icon-tile.is-selected {
-  border-color: var(--lm-paper-accent) !important;
 }
 
 .paper-modal-compat-root .ant-modal-mask,
@@ -465,6 +445,32 @@ html .ant-tooltip::after {
   color: var(--lm-paper-text);
 }
 
+.ant-notification .ant-notification-notice {
+  background: var(--lm-paper-surface) !important;
+  border: 1px solid var(--lm-paper-line) !important;
+  border-radius: var(--lm-paper-radius-md) !important;
+  color: var(--lm-paper-text) !important;
+  box-shadow: var(--lm-paper-shadow-float) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+.ant-notification .ant-notification-notice-message,
+.ant-notification .ant-notification-notice-title {
+  color: var(--lm-paper-text) !important;
+}
+
+.ant-notification .ant-notification-notice-description,
+.ant-notification .ant-notification-notice-close {
+  color: var(--lm-paper-text-secondary) !important;
+}
+
+.ant-notification .ant-notification-notice-close:hover,
+.ant-notification .ant-notification-notice-close:focus-visible {
+  color: var(--lm-paper-text) !important;
+  background: var(--lm-paper-surface-hover) !important;
+}
+
 .ant-popover:not(.ant-popconfirm),
 .ant-popconfirm {
   --ant-popover-arrow-background-color: var(--lm-paper-surface) !important;
@@ -527,6 +533,28 @@ html[data-color-mode='dark'] .ant-message .anticon {
   color: var(--lm-paper-text) !important;
 }
 
+html[data-color-mode='dark'] .ant-notification .ant-notification-notice,
+body[data-color-mode='dark'] .ant-notification .ant-notification-notice {
+  background: var(--lm-paper-surface-elevated) !important;
+  border: 1px solid var(--lm-paper-line-strong) !important;
+  color: var(--lm-paper-text) !important;
+  box-shadow: var(--lm-paper-shadow-float) !important;
+}
+
+html[data-color-mode='dark'] .ant-notification .ant-notification-notice-message,
+html[data-color-mode='dark'] .ant-notification .ant-notification-notice-title,
+body[data-color-mode='dark'] .ant-notification .ant-notification-notice-message,
+body[data-color-mode='dark'] .ant-notification .ant-notification-notice-title {
+  color: var(--lm-paper-text) !important;
+}
+
+html[data-color-mode='dark'] .ant-notification .ant-notification-notice-description,
+html[data-color-mode='dark'] .ant-notification .ant-notification-notice-close,
+body[data-color-mode='dark'] .ant-notification .ant-notification-notice-description,
+body[data-color-mode='dark'] .ant-notification .ant-notification-notice-close {
+  color: var(--lm-paper-text-secondary) !important;
+}
+
 html[data-color-mode='dark'] .ant-picker-cell {
   color: var(--lm-paper-text-tertiary);
 }
@@ -542,6 +570,22 @@ html[data-color-mode='dark'] .ant-picker-content th {
 
 html[data-color-mode='dark'] .ant-select-item {
   color: var(--lm-paper-text);
+}
+
+html[data-color-mode='dark'] .ant-picker-cell-disabled,
+html[data-color-mode='dark'] .ant-picker-cell-disabled .ant-picker-cell-inner,
+html[data-color-mode='dark'] .ant-select-item-option-disabled,
+html[data-color-mode='dark'] .ant-dropdown-menu-item-disabled {
+  color: var(--lm-paper-text-tertiary) !important;
+}
+
+html[data-color-mode='dark'] .ant-dropdown-menu-item-divider {
+  background-color: var(--lm-paper-line) !important;
+}
+
+html[data-color-mode='dark'] .ant-popover-title {
+  color: var(--lm-paper-text) !important;
+  border-bottom-color: var(--lm-paper-line) !important;
 }
 
 .paper-floating-panel input,
@@ -840,6 +884,7 @@ body:has(.task-manager-page-root) .ant-message-error .anticon {
 
 /* ==================== 全局 AI 悬浮入口纸面样式 ==================== */
 .lm-global-ai-float.ant-float-btn {
+  z-index: 940;
   border: 1px solid var(--lm-paper-line-strong);
   background: var(--lm-paper-surface);
   color: var(--lm-paper-accent-strong);
@@ -852,7 +897,6 @@ body:has(.task-manager-page-root) .ant-message-error .anticon {
     background-color 180ms var(--lm-paper-ease);
 }
 
-.lm-global-ai-float.ant-float-btn .ant-float-btn-body,
 .lm-global-ai-float.ant-float-btn .ant-float-btn-content,
 .lm-global-ai-float.ant-float-btn .ant-float-btn-icon {
   background: transparent !important;

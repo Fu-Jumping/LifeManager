@@ -256,12 +256,14 @@ const ProgressTaskItem: React.FC<ProgressTaskItemProps> = ({
         </div>
 
         <div style={{ flex: 1, minWidth: 0 }}>
-          <div
-            style={{ fontWeight: 600, color: 'var(--lm-ds-label-primary)', marginBottom: 6, cursor: 'pointer', textDecoration: isCompleted ? 'line-through' : 'none' }}
+          <button
+            type="button"
+            className={`progress-task-item__title-btn${isCompleted ? ' is-completed' : ''}`}
+            style={isCompleted ? { textDecoration: 'line-through' } : undefined}
             onClick={() => window.dispatchEvent(new CustomEvent('open-task-detail', { detail: task }))}
           >
             {task.title}
-          </div>
+          </button>
 
           <Space size={[6, 6]} wrap style={{ marginBottom: 6 }}>
             <DSTag color="blue" size="sm">{PROJECT_KIND_META[projectKind].label}</DSTag>

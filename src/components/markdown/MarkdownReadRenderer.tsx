@@ -908,6 +908,7 @@ const renderSafeMarkdownBlocks = (
                   checked={item.taskChecked}
                   readOnly
                   disabled
+                  aria-label={`${item.taskChecked ? '已完成待办' : '未完成待办'}：${item.text.trim() || '待办事项'}`}
                   style={{ marginRight: 8 }}
                 />
               ) : null}

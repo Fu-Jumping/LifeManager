@@ -80,7 +80,7 @@
   --lm-ds-label-primary: #1B1C1A;
   --lm-ds-label-secondary: rgba(27, 28, 26, 0.70);
   --lm-ds-label-tertiary: rgba(27, 28, 26, 0.62);
-  --lm-ds-label-quaternary: rgba(27, 28, 26, 0.26);
+  --lm-ds-label-quaternary: rgba(27, 28, 26, 0.50);
   --lm-ds-label-on-base: #FFFFFF;
   --lm-ds-label-on-base-disabled: rgba(255, 255, 255, 0.70);
 
@@ -135,7 +135,7 @@
   --lm-ds-success-4: #A5D28C;
   --lm-ds-success-5: #8AC36C;
   --lm-ds-success-6: #70B450;
-  --lm-ds-success-7: #5B9641;
+  --lm-ds-success-7: #396D24;
   --lm-ds-success-base: var(--lm-ds-success-6);
   --lm-ds-success-base-hover: var(--lm-ds-success-5);
   --lm-ds-success-base-active: var(--lm-ds-success-7);
@@ -169,10 +169,10 @@
   --lm-ds-error-4: #FE9782;
   --lm-ds-error-5: #FD6F58;
   --lm-ds-error-6: #FD442F;
-  --lm-ds-error-7: #D92E22;
-  --lm-ds-error-base: var(--lm-ds-error-6);
-  --lm-ds-error-base-hover: var(--lm-ds-error-5);
-  --lm-ds-error-base-active: var(--lm-ds-error-7);
+  --lm-ds-error-7: #C4251A;
+  --lm-ds-error-base: #C83A2E;
+  --lm-ds-error-base-hover: #B53126;
+  --lm-ds-error-base-active: #9E241B;
   --lm-ds-error-on-base: #FFFFFF;
   --lm-ds-error-base-disabled: var(--lm-ds-error-3);
   --lm-ds-error-bg: var(--lm-ds-error-1);
@@ -190,7 +190,7 @@
 
   /* 8. Tag 6 色板（Red / Green / Yellow / Blue / Purple / Grey） */
   --lm-ds-tag-red-bg: #FFF3EF;
-  --lm-ds-tag-red-fg: #D92E22;
+  --lm-ds-tag-red-fg: #C4251A;
   --lm-ds-tag-red-border: #FEBCAB;
 
   --lm-ds-tag-green-bg: #EAF6EE;
@@ -276,7 +276,7 @@ body[data-color-mode='dark'] {
   --lm-ds-label-primary: #ECEAE6;
   --lm-ds-label-secondary: rgba(236, 234, 230, 0.73);
   --lm-ds-label-tertiary: rgba(236, 234, 230, 0.64);
-  --lm-ds-label-quaternary: rgba(236, 234, 230, 0.29);
+  --lm-ds-label-quaternary: rgba(236, 234, 230, 0.44);
   --lm-ds-label-on-base: #FFFFFF;
   --lm-ds-label-on-base-disabled: rgba(255, 255, 255, 0.48);
 
@@ -333,9 +333,9 @@ body[data-color-mode='dark'] {
   --lm-ds-warning-border-active: #F2BF66;
   --lm-ds-warning-on-bg: #F2BF66;
 
-  --lm-ds-error-base: #D94E43;
-  --lm-ds-error-base-hover: #E85E53;
-  --lm-ds-error-base-active: #B8372D;
+  --lm-ds-error-base: #C43B30;
+  --lm-ds-error-base-hover: #B8372D;
+  --lm-ds-error-base-active: #9E2B22;
   --lm-ds-error-on-base: #FFFFFF;
   --lm-ds-error-base-disabled: rgba(240, 106, 96, 0.40);
   --lm-ds-error-bg: rgba(240, 106, 96, 0.14);

@@ -2262,6 +2262,8 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
             type="file"
             accept=".md"
             multiple
+            aria-hidden="true"
+            tabIndex={-1}
             style={{ display: 'none' }}
             onChange={handleImportInputChange}
           />

@@ -11,6 +11,8 @@ export interface UpdateNotificationProps {
     isFocusFullscreen?: boolean;
 }
 
+type UpdatePhase = 'idle' | 'downloading' | 'ready' | 'error';
+
 const UPDATE_AVAILABLE_NOTIFICATION_KEY = 'lm-update-available';
 const UPDATE_READY_NOTIFICATION_KEY = 'lm-update-ready';
 const UPDATE_ERROR_NOTIFICATION_KEY = 'lm-update-error';
@@ -24,8 +26,8 @@ const UpdateNotification: React.FC<UpdateNotificationProps> = ({
     isFocusFullscreen = false,
 }) => {
     const { notification } = App.useApp();
-    const [updateAvailable, setUpdateAvailable] = useState(false);
-    const [updateDownloaded, setUpdateDownloaded] = useState(false);
+    const [phase, setPhase] = useState<UpdatePhase>('idle');
+    const phaseRef = useRef<UpdatePhase>('idle');
     const [downloadProgress, setDownloadProgress] = useState<number | null>(null);
     const [versionInfo, setVersionInfo] = useState<UpdateVersionInfo | null>(null);
     const [dismissed, setDismissed] = useState(false);
@@ -34,7 +36,15 @@ const UpdateNotification: React.FC<UpdateNotificationProps> = ({
     const restartResetTimerRef = useRef<number | null>(null);
     const mountedRef = useRef(true);
     const isFocusFullscreenRef = useRef(isFocusFullscreen);
+    const prevFullscreenRef = useRef(isFocusFullscreen);
+    const prevRestartingRef = useRef(restarting);
     const readyNotificationOpenRef = useRef(false);
+    const readyNotificationSuppressedByFullscreenRef = useRef(false);
+
+    const setUpdatePhase = useCallback((nextPhase: UpdatePhase) => {
+        phaseRef.current = nextPhase;
+        setPhase(nextPhase);
+    }, []);
 
     useEffect(() => {
         isFocusFullscreenRef.current = isFocusFullscreen;
@@ -112,7 +122,11 @@ const UpdateNotification: React.FC<UpdateNotificationProps> = ({
     }, [clearRestartResetTimer, notification, resetRestartLock]);
 
     const showOrUpdateReadyNotification = useCallback((isRestarting: boolean) => {
-        if (isFocusFullscreenRef.current) return;
+        if (isFocusFullscreenRef.current) {
+            readyNotificationSuppressedByFullscreenRef.current = true;
+            return;
+        }
+        readyNotificationSuppressedByFullscreenRef.current = false;
         readyNotificationOpenRef.current = true;
         notification.success({
             key: UPDATE_READY_NOTIFICATION_KEY,
@@ -122,6 +136,9 @@ const UpdateNotification: React.FC<UpdateNotificationProps> = ({
             duration: 0,
             onClose: () => {
                 readyNotificationOpenRef.current = false;
+                if (!isFocusFullscreenRef.current) {
+                    readyNotificationSuppressedByFullscreenRef.current = false;
+                }
             },
             actions: (
                 <DSButton
@@ -140,17 +157,39 @@ const UpdateNotification: React.FC<UpdateNotificationProps> = ({
     }, [handleRestart, notification]);
 
     useEffect(() => {
+        const wasFullscreen = prevFullscreenRef.current;
+        prevFullscreenRef.current = isFocusFullscreen;
+        const prevRestarting = prevRestartingRef.current;
+        prevRestartingRef.current = restarting;
+
         if (!UPDATES_ENABLED) return;
         if (isFocusFullscreen) {
+            if (readyNotificationOpenRef.current) {
+                readyNotificationSuppressedByFullscreenRef.current = true;
+            }
             readyNotificationOpenRef.current = false;
             notification.destroy?.(UPDATE_AVAILABLE_NOTIFICATION_KEY);
             notification.destroy?.(UPDATE_READY_NOTIFICATION_KEY);
             return;
         }
-        if (updateDownloaded && readyNotificationOpenRef.current) {
+        const exitedFullscreen = wasFullscreen && !isFocusFullscreen;
+        if (
+            exitedFullscreen
+            && phaseRef.current === 'ready'
+            && readyNotificationSuppressedByFullscreenRef.current
+        ) {
+            readyNotificationSuppressedByFullscreenRef.current = false;
+            showOrUpdateReadyNotification(restarting);
+            return;
+        }
+        if (
+            prevRestarting !== restarting
+            && phaseRef.current === 'ready'
+            && readyNotificationOpenRef.current
+        ) {
             showOrUpdateReadyNotification(restarting);
         }
-    }, [isFocusFullscreen, notification, restarting, showOrUpdateReadyNotification, updateDownloaded]);
+    }, [isFocusFullscreen, notification, restarting, showOrUpdateReadyNotification]);
 
     useEffect(() => {
         if (!UPDATES_ENABLED) return;
@@ -158,13 +197,13 @@ const UpdateNotification: React.FC<UpdateNotificationProps> = ({
         const api = window.electronAPI;
         if (!api) return;
 
-        const cleanupAvailable = api.onUpdateAvailable((info: UpdateVersionInfo) => {
-            setUpdateAvailable(true);
-            setUpdateDownloaded(false);
+        const cleanupAvailable = api.onUpdateAvailable?.((info: UpdateVersionInfo) => {
+            setUpdatePhase('downloading');
             setDownloadProgress(0);
             setVersionInfo(info ?? null);
             setDismissed(false);
             readyNotificationOpenRef.current = false;
+            readyNotificationSuppressedByFullscreenRef.current = false;
             notification.destroy?.(UPDATE_READY_NOTIFICATION_KEY);
             if (!isFocusFullscreenRef.current) {
                 const cleanVersion = normalizeVersionString(info?.version);
@@ -181,28 +220,29 @@ const UpdateNotification: React.FC<UpdateNotificationProps> = ({
         });
 
         const cleanupProgress = api.onDownloadProgress?.((progress) => {
-            const rawPercent = typeof progress?.percent === 'number' ? progress.percent : 0;
-            const normalizedPercent = Math.max(0, Math.min(100, Math.round(rawPercent)));
-            setUpdateAvailable(true);
+            if (phaseRef.current !== 'downloading') return;
+            if (typeof progress?.percent !== 'number' || !Number.isFinite(progress.percent)) return;
+            const normalizedPercent = Math.max(0, Math.min(100, Math.round(progress.percent)));
             setDownloadProgress(normalizedPercent);
         });
 
-        const cleanupDownloaded = api.onUpdateDownloaded((info: UpdateVersionInfo) => {
-            setUpdateDownloaded(true);
+        const cleanupDownloaded = api.onUpdateDownloaded?.((info: UpdateVersionInfo) => {
+            setUpdatePhase('ready');
             setDownloadProgress(100);
             setVersionInfo(info ?? null);
             setDismissed(false);
+            readyNotificationSuppressedByFullscreenRef.current = false;
             showOrUpdateReadyNotification(restartingRef.current);
         });
 
-        const cleanupError = api.onUpdateError((err) => {
+        const cleanupError = api.onUpdateError?.((err) => {
             console.error('Update error:', err);
             resetRestartLock();
+            setUpdatePhase('error');
             setDownloadProgress(null);
-            setUpdateAvailable(false);
-            setUpdateDownloaded(false);
             setVersionInfo(null);
             readyNotificationOpenRef.current = false;
+            readyNotificationSuppressedByFullscreenRef.current = false;
             notification.destroy?.(UPDATE_READY_NOTIFICATION_KEY);
             if (!isFocusFullscreenRef.current) {
                 notification.error({
@@ -221,21 +261,22 @@ const UpdateNotification: React.FC<UpdateNotificationProps> = ({
             cleanupDownloaded?.();
             cleanupError?.();
         };
-    }, [notification, resetRestartLock, showOrUpdateReadyNotification]);
+    }, [notification, resetRestartLock, setUpdatePhase, showOrUpdateReadyNotification]);
 
     if (!UPDATES_ENABLED || dismissed || isFocusFullscreen) return null;
-    if (!updateDownloaded && !(updateAvailable && downloadProgress !== null)) return null;
+    if (phase !== 'ready' && !(phase === 'downloading' && downloadProgress !== null)) return null;
 
     const cleanVersion = normalizeVersionString(versionInfo?.version);
     const versionText = cleanVersion ? ` v${cleanVersion}` : '';
+    const isReady = phase === 'ready';
 
     return (
         <div
             data-testid="update-notification-pill"
             style={{
                 position: 'fixed',
-                bottom: 88,
-                right: 32,
+                bottom: 24,
+                left: 'calc(var(--lm-sidebar-width, 232px) + 24px)',
                 zIndex: 1150,
                 display: 'flex',
                 alignItems: 'center',
@@ -251,13 +292,13 @@ const UpdateNotification: React.FC<UpdateNotificationProps> = ({
             <FigmaIcon name="cloud-download" size={18} style={{ color: 'var(--lm-paper-accent)' }} />
             <div style={{ display: 'flex', flexDirection: 'column' }}>
                 <span style={{ fontWeight: 500, fontSize: 13, color: 'var(--lm-paper-text)' }}>
-                    {updateDownloaded ? `新版本${versionText} 已就绪` : `正在下载新版本${versionText}`}
+                    {isReady ? `新版本${versionText} 已就绪` : `正在下载新版本${versionText}`}
                 </span>
                 <span style={{ fontSize: 11, color: 'var(--lm-paper-text-secondary)' }}>
-                    {updateDownloaded ? '重启以完成更新' : `下载进度 ${downloadProgress ?? 0}%`}
+                    {isReady ? '重启以完成更新' : `下载进度 ${downloadProgress ?? 0}%`}
                 </span>
             </div>
-            {updateDownloaded ? (
+            {isReady ? (
                 <DSButton
                     intent="themed"
                     mode="primary"

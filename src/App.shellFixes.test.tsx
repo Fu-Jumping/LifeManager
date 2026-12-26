@@ -93,6 +93,7 @@ vi.mock('./startup/startupPreload', async (importOriginal) => ({
   scheduleStartupPreload: vi.fn(() => () => undefined),
 }));
 vi.mock('./services/weeklyReflectionSchedule', () => ({
+  hasCoveringReflectionLetter: () => false,
   isWeeklyReflectionDue: (...args: unknown[]) => isWeeklyReflectionDueMock(...args),
   markWeeklyReflectionPrompted: (...args: unknown[]) => markWeeklyReflectionPromptedMock(...args),
 }));
@@ -640,12 +641,21 @@ describe('App shell bug fixes', () => {
 
     expect(screen.getByTestId('spectator-mode-banner')).toHaveAttribute('data-lease-mode', 'active_write_lease');
 
-    // 2. Weekly reflection banner stacks below SpectatorModeBanner (top: 116px instead of 52px)
+    // 2. Weekly reflection banner stacks below SpectatorModeBanner inside .lm-top-banners-stack
     await act(async () => {
       await vi.advanceTimersByTimeAsync(5_100);
     });
     const reflectionBanner = await screen.findByTestId('weekly-reflection-due-banner');
-    expect(reflectionBanner).toHaveStyle({ top: '116px' });
+    const bannersStack = screen.getByTestId('lm-top-banners-stack');
+    const spectatorBanner = screen.getByTestId('spectator-mode-banner');
+    expect(bannersStack).toContainElement(spectatorBanner);
+    expect(bannersStack).toContainElement(reflectionBanner);
+    expect(
+      Boolean(
+        spectatorBanner.compareDocumentPosition(reflectionBanner)
+        & Node.DOCUMENT_POSITION_FOLLOWING,
+      ),
+    ).toBe(true);
 
     // 3. Semantic button & accessible float button
     expect(screen.getByTestId('lm-sidebar-user-entry').tagName).toBe('BUTTON');
@@ -850,16 +860,25 @@ describe('App shell bug fixes', () => {
       await vi.advanceTimersByTimeAsync(5_100);
     });
 
-    expect(screen.getByTestId('spectator-mode-banner')).toHaveAttribute('data-lease-mode', 'deferred_focus_pending');
+    const spectatorBanner = screen.getByTestId('spectator-mode-banner');
+    expect(spectatorBanner).toHaveAttribute('data-lease-mode', 'deferred_focus_pending');
     const reflectionBanner = await screen.findByTestId('weekly-reflection-due-banner');
-    expect(reflectionBanner).toHaveStyle({ top: '116px' });
+    const bannersStack = screen.getByTestId('lm-top-banners-stack');
+    expect(bannersStack).toContainElement(spectatorBanner);
+    expect(bannersStack).toContainElement(reflectionBanner);
+    expect(
+      Boolean(
+        spectatorBanner.compareDocumentPosition(reflectionBanner)
+        & Node.DOCUMENT_POSITION_FOLLOWING,
+      ),
+    ).toBe(true);
 
-    // Local flush updates externalAgentLeaseState -> App subscribes and lowers weekly reflection banner to 52px.
+    // Local flush updates externalAgentLeaseState -> App subscribes and removes spectator banner while weekly reflection banner stays in stack.
     act(() => {
       setExternalAgentLeaseState({ ...idleWithDeferred, deferredFocusCount: 0 });
     });
     expect(screen.queryByTestId('spectator-mode-banner')).not.toBeInTheDocument();
-    expect(reflectionBanner).toHaveStyle({ top: '52px' });
+    expect(bannersStack).toContainElement(reflectionBanner);
   });
 
   it('HS-13: quick color-mode toggle in Spectator Mode does not stack a duplicate info toast', async () => {

@@ -46,6 +46,8 @@ export function useScrollEdgeFade<T extends HTMLElement = HTMLDivElement>(
 ): UseScrollEdgeFadeResult<T> {
   const { targetSelector, threshold = DEFAULT_THRESHOLD } = options;
   const ref = useRef<T | null>(null);
+  const rafRef = useRef<number | null>(null);
+  const syncHandlerRef = useRef<(() => void) | null>(null);
 
   const resolveTarget = useCallback((): HTMLElement | null => {
     const root = ref.current;
@@ -62,9 +64,23 @@ export function useScrollEdgeFade<T extends HTMLElement = HTMLDivElement>(
     updateScrollEdgeFadeAttributes(resolveTarget(), threshold);
   }, [resolveTarget, threshold]);
 
-  const onScroll = useCallback<UIEventHandler<T>>(() => {
-    syncFade();
+  const scheduleSync = useCallback(() => {
+    if (typeof window === 'undefined' || typeof window.requestAnimationFrame !== 'function') {
+      (syncHandlerRef.current ?? syncFade)();
+      return;
+    }
+    if (rafRef.current !== null) {
+      return;
+    }
+    rafRef.current = window.requestAnimationFrame(() => {
+      rafRef.current = null;
+      (syncHandlerRef.current ?? syncFade)();
+    });
   }, [syncFade]);
+
+  const onScroll = useCallback<UIEventHandler<T>>(() => {
+    scheduleSync();
+  }, [scheduleSync]);
 
   useEffect(() => {
     const root = ref.current;
@@ -73,61 +89,105 @@ export function useScrollEdgeFade<T extends HTMLElement = HTMLDivElement>(
     }
 
     let boundTarget: HTMLElement | null = null;
+    let boundFirstChild: Element | null = null;
     let resizeObserver: ResizeObserver | null = null;
+    let needsRebind = false;
+
+    const syncResizeObservedTargets = () => {
+      if (!resizeObserver) {
+        return;
+      }
+      const nextFirstChild = boundTarget?.firstElementChild ?? null;
+      if (boundFirstChild && boundFirstChild !== root && boundFirstChild !== boundTarget && boundFirstChild !== nextFirstChild) {
+        resizeObserver.unobserve(boundFirstChild);
+      }
+      if (nextFirstChild && nextFirstChild !== root && nextFirstChild !== boundTarget && nextFirstChild !== boundFirstChild) {
+        resizeObserver.observe(nextFirstChild);
+      }
+      boundFirstChild = nextFirstChild;
+    };
 
     const handleScroll = () => {
-      updateScrollEdgeFadeAttributes(boundTarget, threshold);
+      scheduleSync();
+    };
+
+    const handleResize = () => {
+      scheduleSync();
     };
 
     const bindTarget = () => {
       const nextTarget = resolveTarget();
       if (nextTarget === boundTarget) {
+        syncResizeObservedTargets();
         updateScrollEdgeFadeAttributes(boundTarget, threshold);
         return;
       }
       if (boundTarget) {
         boundTarget.removeEventListener('scroll', handleScroll);
-        resizeObserver?.unobserve(boundTarget);
+        if (boundTarget !== root) {
+          resizeObserver?.unobserve(boundTarget);
+        }
+      }
+      if (boundFirstChild && boundFirstChild !== root && boundFirstChild !== nextTarget) {
+        resizeObserver?.unobserve(boundFirstChild);
+        boundFirstChild = null;
       }
       boundTarget = nextTarget;
       if (boundTarget) {
         boundTarget.addEventListener('scroll', handleScroll, { passive: true });
-        resizeObserver?.observe(boundTarget);
+        if (boundTarget !== root) {
+          resizeObserver?.observe(boundTarget);
+        }
+        syncResizeObservedTargets();
         updateScrollEdgeFadeAttributes(boundTarget, threshold);
       }
     };
 
+    syncHandlerRef.current = () => {
+      if (needsRebind) {
+        needsRebind = false;
+        bindTarget();
+        return;
+      }
+      updateScrollEdgeFadeAttributes(boundTarget ?? resolveTarget(), threshold);
+    };
+
     if (typeof ResizeObserver !== 'undefined') {
       resizeObserver = new ResizeObserver(() => {
-        updateScrollEdgeFadeAttributes(boundTarget, threshold);
+        scheduleSync();
       });
       resizeObserver.observe(root);
     }
 
     const mutationObserver = typeof MutationObserver !== 'undefined'
       ? new MutationObserver(() => {
-          bindTarget();
+          needsRebind = true;
+          scheduleSync();
         })
       : null;
 
     mutationObserver?.observe(root, {
       childList: true,
       subtree: true,
-      characterData: true,
     });
 
     bindTarget();
-    window.addEventListener('resize', handleScroll);
+    window.addEventListener('resize', handleResize);
 
     return () => {
-      window.removeEventListener('resize', handleScroll);
+      syncHandlerRef.current = null;
+      if (rafRef.current !== null && typeof window !== 'undefined') {
+        window.cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+      window.removeEventListener('resize', handleResize);
       mutationObserver?.disconnect();
       if (boundTarget) {
         boundTarget.removeEventListener('scroll', handleScroll);
       }
       resizeObserver?.disconnect();
     };
-  }, [resolveTarget, threshold]);
+  }, [resolveTarget, scheduleSync, threshold]);
 
   const prevDepsRef = useRef<DependencyList | null>(null);
   useEffect(() => {

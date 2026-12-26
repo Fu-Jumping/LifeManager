@@ -227,13 +227,9 @@ export const useFocusTargets = ({
     };
 
     window.addEventListener(DB_UPDATED_EVENT, handler);
-    const unsubscribeIpc = window.electronAPI?.dbSubscribeUpdated?.((payload) => {
-      applyDbUpdate(payload?.key, payload?.value);
-    });
 
     return () => {
       window.removeEventListener(DB_UPDATED_EVENT, handler);
-      unsubscribeIpc?.();
     };
   }, [refreshTargets]);
 

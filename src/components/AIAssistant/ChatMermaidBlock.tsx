@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { Mermaid } from 'mermaid';
 import { FigmaIcon } from '../design-system';
@@ -127,6 +127,165 @@ const cleanupMermaidTempElements = (renderId: string): void => {
 /** 模块级递增计数器：每次渲染生成全文档唯一的 svg 元素 id。 */
 let mermaidRenderSeq = 0;
 
+const RULE_LIST_AT_RULE_RE = /^@(?:media|supports|layer|container|scope|document|-moz-document)\b/i;
+
+const readCssQuotedString = (css: string, startIndex: number): number => {
+  const quote = css[startIndex];
+  let i = startIndex + 1;
+  while (i < css.length) {
+    const ch = css[i];
+    if (ch === '\\' && i + 1 < css.length) {
+      i += 2;
+      continue;
+    }
+    if (ch === quote) {
+      return i + 1;
+    }
+    i += 1;
+  }
+  return css.length;
+};
+
+const extractLeadingAtKeyword = (prelude: string): string | null => {
+  let i = 0;
+  while (i < prelude.length) {
+    const ch = prelude[i];
+    if (/\s/.test(ch)) {
+      i += 1;
+      continue;
+    }
+    if (ch === '/' && prelude[i + 1] === '*') {
+      const endComment = prelude.indexOf('*/', i + 2);
+      i = endComment >= 0 ? endComment + 2 : prelude.length;
+      continue;
+    }
+    break;
+  }
+  if (prelude[i] !== '@') {
+    return null;
+  }
+  const rest = prelude.slice(i);
+  const match = /^@[a-zA-Z_-]+/.exec(rest);
+  return match ? match[0] : '@';
+};
+
+const rewriteSelectorSegmentIds = (selectorHeader: string, ids: Set<string>, prefix: string): string => {
+  let out = '';
+  let i = 0;
+  let chunkStart = 0;
+
+  const flushChunk = (end: number) => {
+    if (end <= chunkStart) {
+      return;
+    }
+    const chunk = selectorHeader.slice(chunkStart, end);
+    out += chunk.replace(
+      /(?<!\\)#([^\s{},.>~+[\]();:"'/*\\:]+)/g,
+      (token, id: string) => (ids.has(id) ? `#${prefix}${id}` : token),
+    );
+  };
+
+  while (i < selectorHeader.length) {
+    const ch = selectorHeader[i];
+    if (ch === '/' && selectorHeader[i + 1] === '*') {
+      flushChunk(i);
+      const endComment = selectorHeader.indexOf('*/', i + 2);
+      const commentEnd = endComment >= 0 ? endComment + 2 : selectorHeader.length;
+      out += selectorHeader.slice(i, commentEnd);
+      i = commentEnd;
+      chunkStart = i;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      flushChunk(i);
+      const stringEnd = readCssQuotedString(selectorHeader, i);
+      out += selectorHeader.slice(i, stringEnd);
+      i = stringEnd;
+      chunkStart = i;
+      continue;
+    }
+    i += 1;
+  }
+
+  flushChunk(selectorHeader.length);
+  return out;
+};
+
+/** 仅改写实际 CSS 选择器头部中的 #id（支持 @media/@supports 等嵌套规则块，跳过 @ 规则前导与全部 { ... } 声明体）。 */
+const rewriteCssSelectorIds = (cssBody: string, ids: Set<string>, prefix: string): string => {
+  type BlockMode = 'rules' | 'declarations';
+  const blockStack: BlockMode[] = [];
+  let out = '';
+  let bufferStart = 0;
+  let i = 0;
+
+  const currentMode = (): 'top' | BlockMode => (
+    blockStack.length > 0 ? blockStack[blockStack.length - 1] : 'top'
+  );
+
+  while (i < cssBody.length) {
+    const ch = cssBody[i];
+    if (ch === '/' && cssBody[i + 1] === '*') {
+      const endComment = cssBody.indexOf('*/', i + 2);
+      i = endComment >= 0 ? endComment + 2 : cssBody.length;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      i = readCssQuotedString(cssBody, i);
+      continue;
+    }
+    if (ch === '\\' && i + 1 < cssBody.length) {
+      i += 2;
+      continue;
+    }
+
+    if (ch === '{') {
+      const prelude = cssBody.slice(bufferStart, i);
+      const mode = currentMode();
+      const atKeyword = extractLeadingAtKeyword(prelude);
+      if (mode === 'declarations') {
+        out += prelude;
+        blockStack.push('declarations');
+      } else if (atKeyword !== null) {
+        // 跳过 at-rule 前导自身中的 #token，仅允许条件规则组继续进入规则上下文。
+        out += prelude;
+        blockStack.push(RULE_LIST_AT_RULE_RE.test(atKeyword) ? 'rules' : 'declarations');
+      } else {
+        out += rewriteSelectorSegmentIds(prelude, ids, prefix);
+        blockStack.push('declarations');
+      }
+      out += '{';
+      i += 1;
+      bufferStart = i;
+      continue;
+    }
+
+    if (ch === ';' && currentMode() !== 'declarations') {
+      out += cssBody.slice(bufferStart, i + 1);
+      i += 1;
+      bufferStart = i;
+      continue;
+    }
+
+    if (ch === '}') {
+      out += cssBody.slice(bufferStart, i + 1);
+      if (blockStack.length > 0) {
+        blockStack.pop();
+      }
+      i += 1;
+      bufferStart = i;
+      continue;
+    }
+
+    i += 1;
+  }
+
+  if (bufferStart < cssBody.length) {
+    out += cssBody.slice(bufferStart);
+  }
+  return out;
+};
+
 /** 为弹窗复制一份独立的 SVG ID 前缀，同时改写引用与内嵌 <style> 中的 #id 作用域选择器，避免重复 DOM id 并保留主题样式。 */
 const rewriteSvgIds = (svgMarkup: string, prefix: string): string => {
   const ids = new Set<string>();
@@ -155,12 +314,7 @@ const rewriteSvgIds = (svgMarkup: string, prefix: string): string => {
   next = next.replace(
     /(<style\b[^>]*>)([\s\S]*?)(<\/style>)/gi,
     (_styleFull, openTag: string, cssBody: string, closeTag: string) => {
-      const rewrittenCss = cssBody.replace(
-        /(?<!\\)#([^\s{},.>~+[\]();:"'/*\\]+)/g,
-        (token, id: string) => (
-          ids.has(id) ? `#${prefix}${id}` : token
-        ),
-      );
+      const rewrittenCss = rewriteCssSelectorIds(cssBody, ids, prefix);
       return `${openTag}${rewrittenCss}${closeTag}`;
     },
   );
@@ -182,27 +336,101 @@ const DANGEROUS_SVG_ATTR_NAMES = new Set<string>([
 
 const DANGEROUS_CSS_PATTERN = /@import|expression\s*\(|-moz-binding|behavior\s*:|javascript\s*:|vbscript\s*:/i;
 
+const decodeCssBackslashEscapes = (cssText: string): string =>
+  cssText.replace(
+    /\\(?:([0-9a-fA-F]{1,6})(?:\r\n|[ \t\r\n\f])?|([\s\S]))/g,
+    (_full, hex: string | undefined, escapedChar: string | undefined) => {
+      if (hex !== undefined) {
+        const codePoint = Number.parseInt(hex, 16);
+        if (
+          !Number.isFinite(codePoint)
+          || codePoint <= 0
+          || codePoint > 0x10ffff
+          || (codePoint >= 0xd800 && codePoint <= 0xdfff)
+        ) {
+          return '\uFFFD';
+        }
+        return String.fromCodePoint(codePoint);
+      }
+      if (escapedChar === '\n' || escapedChar === '\r' || escapedChar === '\f') {
+        return '';
+      }
+      return escapedChar ?? '';
+    },
+  );
+
+const isSafeCssFragmentUrl = (rawInner: string): boolean => {
+  const trimmed = rawInner.trim().replace(/^(['"])([\s\S]*)\1$/, '$2').trim();
+  return /^#[^\s"'()\\]+$/.test(trimmed);
+};
+
 const sanitizeCssUrlCalls = (cssText: string): string =>
   cssText.replace(/url\s*\(([^)]*)\)/gi, (full, rawInner: string) => {
-    const trimmed = rawInner.trim().replace(/^['"]|['"]$/g, '').trim();
-    if (trimmed.startsWith('#')) {
+    if (isSafeCssFragmentUrl(rawInner)) {
       return full;
     }
     return 'none';
   });
 
-const sanitizeMermaidCssText = (cssText: string): string => {
-  const withoutDangerous = cssText
-    .replace(/@import[^;]*(?:;|$)/gi, '')
-    .replace(/\/\*[\s\S]*?\*\//g, '');
-  if (DANGEROUS_CSS_PATTERN.test(withoutDangerous)) {
-    return withoutDangerous
-      .split(';')
-      .filter((part) => !DANGEROUS_CSS_PATTERN.test(part))
-      .map((part) => sanitizeCssUrlCalls(part))
-      .join(';');
+const sanitizeCssPartAfterDecode = (part: string): string | null => {
+  const decodedPart = decodeCssBackslashEscapes(part);
+  if (DANGEROUS_CSS_PATTERN.test(decodedPart)) {
+    const braceIdx = decodedPart.lastIndexOf('{');
+    if (braceIdx >= 0) {
+      const header = decodedPart.slice(0, braceIdx + 1);
+      return DANGEROUS_CSS_PATTERN.test(header) ? null : header;
+    }
+    return null;
   }
-  return sanitizeCssUrlCalls(withoutDangerous);
+  const hasUrlCall = /url\s*\(/i.test(decodedPart);
+  if (!hasUrlCall) {
+    return part;
+  }
+  const sanitizedDecoded = sanitizeCssUrlCalls(decodedPart);
+  if (/url\s*\(/i.test(sanitizedDecoded)) {
+    // 保留仅包含安全片段引用 url(#...) 的声明，其余未闭合或外部 url(...) 剥离整条声明。
+    const strippedSafeUrls = sanitizedDecoded.replace(/url\s*\(([^)]*)\)/gi, (full, rawInner: string) => (
+      isSafeCssFragmentUrl(rawInner) ? full : ''
+    ));
+    const remainingWithoutSafe = strippedSafeUrls.replace(/url\s*\([^)]*\)/gi, '');
+    if (/url\s*\(/i.test(remainingWithoutSafe)) {
+      const braceIdx = decodedPart.lastIndexOf('{');
+      if (braceIdx >= 0) {
+        return decodedPart.slice(0, braceIdx + 1);
+      }
+      return null;
+    }
+  }
+  return sanitizedDecoded;
+};
+
+const sanitizeMermaidCssText = (cssText: string): string => {
+  const withoutComments = cssText.replace(/\/\*[\s\S]*?\*\//g, '');
+  const decoded = decodeCssBackslashEscapes(withoutComments);
+  if (!/@import|url\s*\(/i.test(decoded) && !DANGEROUS_CSS_PATTERN.test(decoded)) {
+    return withoutComments;
+  }
+
+  const sanitizedParts: string[] = [];
+  for (const part of withoutComments.split(';')) {
+    const decodedPart = decodeCssBackslashEscapes(part);
+    if (/@import/i.test(decodedPart)) {
+      const strippedImport = decodedPart.replace(/@import[\s\S]*/i, '').trim();
+      if (!strippedImport) {
+        continue;
+      }
+      const nextPart = sanitizeCssPartAfterDecode(strippedImport);
+      if (nextPart !== null) {
+        sanitizedParts.push(nextPart);
+      }
+      continue;
+    }
+    const nextPart = sanitizeCssPartAfterDecode(part);
+    if (nextPart !== null) {
+      sanitizedParts.push(nextPart);
+    }
+  }
+  return sanitizedParts.join(';');
 };
 
 /**
@@ -322,6 +550,38 @@ const isMermaidContainerHidden = (element: HTMLElement): boolean => {
   return false;
 };
 
+const DIALOG_FOCUSABLE_SELECTOR = [
+  'a[href]',
+  'area[href]',
+  'button:not([disabled])',
+  'input:not([disabled]):not([type="hidden"])',
+  'select:not([disabled])',
+  'textarea:not([disabled])',
+  '[tabindex]:not([tabindex="-1"])',
+  'summary',
+].join(', ');
+
+const getDialogFocusableElements = (container: HTMLElement | null): HTMLElement[] => {
+  if (!container) {
+    return [];
+  }
+  return Array.from(container.querySelectorAll<HTMLElement>(DIALOG_FOCUSABLE_SELECTOR)).filter((el) => {
+    if (!el.isConnected || el.hasAttribute('disabled') || el.tabIndex < 0) {
+      return false;
+    }
+    if (el.closest('[hidden], [inert], [aria-hidden="true"]')) {
+      return false;
+    }
+    if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+      const style = window.getComputedStyle(el);
+      if (style.display === 'none' || style.visibility === 'hidden') {
+        return false;
+      }
+    }
+    return true;
+  });
+};
+
 const ChatMermaidBlockInner = ({
   source,
   closed = true,
@@ -336,7 +596,10 @@ const ChatMermaidBlockInner = ({
   const [modalOpen, setModalOpen] = useState(false);
   const [containerVisible, setContainerVisible] = useState(true);
 
+  const modalTitleId = useId();
   const rootRef = useRef<HTMLElement>(null);
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const dialogContainerRef = useRef<HTMLDivElement>(null);
   const zoomButtonRef = useRef<HTMLButtonElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const wasModalOpenRef = useRef(false);
@@ -480,32 +743,93 @@ const ChatMermaidBlockInner = ({
     };
   }, [source, closed, colorMode, containerVisible]);
 
+  const modalSvg = useMemo(
+    () => (svg && modalOpen ? rewriteSvgIds(svg, 'aiwb-mermaid-modal-') : null),
+    [modalOpen, svg],
+  );
+
   useEffect(() => {
-    if (modalOpen) {
+    if (modalOpen && modalSvg) {
       wasModalOpenRef.current = true;
+      const dialog = dialogRef.current;
+      if (dialog && dialog.isConnected && !dialog.open) {
+        if (typeof dialog.showModal === 'function') {
+          try {
+            dialog.showModal();
+          } catch {
+            dialog.setAttribute('open', '');
+          }
+        } else {
+          dialog.setAttribute('open', '');
+        }
+        if (!dialog.open) {
+          dialog.setAttribute('open', '');
+        }
+      }
       closeButtonRef.current?.focus();
+
       const handleKeyDown = (event: KeyboardEvent) => {
         if (event.key === 'Escape') {
           event.preventDefault();
           event.stopPropagation();
           event.stopImmediatePropagation?.();
           setModalOpen(false);
+          return;
+        }
+        if (event.key === 'Tab') {
+          const focusRoot = dialogContainerRef.current ?? dialog;
+          const focusables = getDialogFocusableElements(focusRoot);
+          if (focusables.length === 0) {
+            if (closeButtonRef.current) {
+              event.preventDefault();
+              closeButtonRef.current.focus();
+            }
+            return;
+          }
+          const first = focusables[0];
+          const last = focusables[focusables.length - 1];
+          const active = typeof document !== 'undefined' ? (document.activeElement as HTMLElement | null) : null;
+          if (focusables.length === 1) {
+            event.preventDefault();
+            first.focus();
+            return;
+          }
+          if (event.shiftKey) {
+            if (!active || !focusRoot?.contains(active) || active === first) {
+              event.preventDefault();
+              last.focus();
+            }
+            return;
+          }
+          if (!active || !focusRoot?.contains(active) || active === last) {
+            event.preventDefault();
+            first.focus();
+          }
         }
       };
-      // 捕获阶段先拦截 Esc，避免同时触发外层全局 AI 抽屉关闭。
+
+      // 捕获阶段先拦截 Esc 与 Tab 焦点循环，避免同时触发外层全局 AI 抽屉关闭。
       window.addEventListener('keydown', handleKeyDown, true);
-      return () => window.removeEventListener('keydown', handleKeyDown, true);
+      return () => {
+        window.removeEventListener('keydown', handleKeyDown, true);
+        if (dialog && dialog.open) {
+          if (typeof dialog.close === 'function') {
+            try {
+              dialog.close();
+            } catch {
+              dialog.removeAttribute('open');
+            }
+          } else {
+            dialog.removeAttribute('open');
+          }
+        }
+      };
     }
-    if (wasModalOpenRef.current) {
+    if (!modalOpen && wasModalOpenRef.current) {
       wasModalOpenRef.current = false;
       zoomButtonRef.current?.focus();
     }
-  }, [modalOpen]);
-
-  const modalSvg = useMemo(
-    () => (svg && modalOpen ? rewriteSvgIds(svg, 'aiwb-mermaid-modal-') : null),
-    [modalOpen, svg],
-  );
+  }, [modalOpen, modalSvg]);
 
   if (closed === false) {
     return (
@@ -554,22 +878,27 @@ const ChatMermaidBlockInner = ({
           className="aiwb-mermaid__canvas aiwb-scroll"
           dangerouslySetInnerHTML={{ __html: svg }}
         />
-        {modalOpen && modalSvg && typeof document !== 'undefined'
+        {modalOpen && modalSvg && typeof document !== 'undefined' && document.body
           ? createPortal(
-              <div
+              <dialog
+                ref={dialogRef}
                 className="aiwb-mermaid__modal"
                 role="dialog"
                 aria-modal="true"
-                aria-label="图表放大预览"
+                aria-labelledby={modalTitleId}
+                onCancel={(event) => {
+                  event.preventDefault();
+                  setModalOpen(false);
+                }}
                 onClick={(event) => {
                   if (event.target === event.currentTarget) {
                     setModalOpen(false);
                   }
                 }}
               >
-                <div className="aiwb-mermaid__modal-dialog">
+                <div ref={dialogContainerRef} className="aiwb-mermaid__modal-dialog">
                   <div className="aiwb-mermaid__modal-head">
-                    <span className="aiwb-mermaid__modal-title">图表预览</span>
+                    <h2 id={modalTitleId} className="aiwb-mermaid__modal-title">图表预览</h2>
                     <button
                       ref={closeButtonRef}
                       type="button"
@@ -586,7 +915,7 @@ const ChatMermaidBlockInner = ({
                     dangerouslySetInnerHTML={{ __html: modalSvg }}
                   />
                 </div>
-              </div>,
+              </dialog>,
               document.body,
             )
           : null}

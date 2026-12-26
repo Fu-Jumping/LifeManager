@@ -20,8 +20,8 @@ import DailySummary from './pages/DailySummary';
 import { DB_UPDATED_EVENT, dispatchDBUpdated } from './services/dbEvents';
 import {
   getExternalAgentLeaseState,
+  isExternalAgentWriteBlocked,
   setExternalAgentLeaseState,
-  subscribeExternalAgentLeaseState,
 } from './services/externalAgentLeaseState';
 import { hasVisibleOverlay } from './utils/overlayVisibility';
 import { safeLocalStorageRemoveItem, safeLocalStorageSetItem } from './utils/storage';
@@ -31,8 +31,8 @@ import { registerGlobalToastHandler } from './services/globalToast';
 import { subscribeFocusCompletionReminder } from './services/focusCompletionReminder';
 import { readSettingsSnapshot } from './services/settingsSnapshot';
 import {
+  hasCoveringReflectionLetter,
   isWeeklyReflectionDue,
-  markWeeklyReflectionPrompted,
 } from './services/weeklyReflectionSchedule';
 import { WEEKLY_REFLECTION_COMMAND_TEXT } from './services/reflectionWindow';
 import { markStartupTrace } from './services/startupTrace';
@@ -67,6 +67,58 @@ import { paperModalCompatClassNames } from './components/paper';
 import { toAppUserFriendlyError } from './shared/userFacingErrors';
 import { mergeSettings } from './shared/settings';
 
+interface ResettableLazyComponent<P extends object> extends React.FC<P> {
+  reset: () => void;
+}
+
+const lazyRetryRegistry = new Set<() => void>();
+
+const resetLazyRetries = (): void => {
+  lazyRetryRegistry.forEach((resetFn) => resetFn());
+};
+
+function lazyWithRetry<P extends object>(
+  loader: () => Promise<{ default: React.ComponentType<P> }>,
+  maxAttempts = 2,
+  retryDelayMs = 150,
+): ResettableLazyComponent<P> {
+  let hasRejected = false;
+
+  const loadWithRetry = async (): Promise<{ default: React.ComponentType<P> }> => {
+    let lastError: unknown;
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      try {
+        const loaded = await loader();
+        hasRejected = false;
+        return loaded;
+      } catch (error) {
+        lastError = error;
+        if (attempt < maxAttempts) {
+          await new Promise<void>((resolve) => {
+            window.setTimeout(resolve, retryDelayMs * attempt);
+          });
+        }
+      }
+    }
+    hasRejected = true;
+    throw lastError;
+  };
+
+  let currentLazy = React.lazy(loadWithRetry);
+  const reset = () => {
+    if (!hasRejected) return;
+    hasRejected = false;
+    currentLazy = React.lazy(loadWithRetry);
+  };
+  lazyRetryRegistry.add(reset);
+
+  const LazyRetryWrapper: ResettableLazyComponent<P> = (props) =>
+    React.createElement(currentLazy as React.ComponentType<P>, props);
+
+  LazyRetryWrapper.reset = reset;
+  return LazyRetryWrapper;
+}
+
 const loadTaskManagerPage = () => import('./pages/TaskManager');
 const loadFocusTimerPage = () => import('./pages/FocusTimer');
 const loadStatisticsPage = () => import('./pages/Statistics');
@@ -76,18 +128,18 @@ const loadNotesPage = () => import('./pages/Notes');
 const loadProjectCompanionPage = () => import('./pages/ProjectCompanion');
 const loadAIAssistantPage = () => import('./pages/AIAssistant');
 
-const TaskManager = React.lazy(loadTaskManagerPage);
-const FocusTimer = React.lazy(loadFocusTimerPage);
-const Statistics = React.lazy(loadStatisticsPage);
-const CalendarPage = React.lazy(loadCalendarPage);
-const DietRecordPage = React.lazy(loadDietRecordPage);
-const NotesPage = React.lazy(loadNotesPage);
-const ProjectCompanion = React.lazy(loadProjectCompanionPage);
-const AIAssistantPage = React.lazy(loadAIAssistantPage);
-const UserOptionsModal = React.lazy(() => import('./components/UserOptionsModal'));
-const SplashScreen = React.lazy(() => import('./components/SplashScreen'));
-const UpdateNotification = React.lazy(() => import('./components/UpdateNotification'));
-const SidebarMenuDnd = React.lazy(() => import('./components/SidebarMenuDnd'));
+const TaskManager = lazyWithRetry(loadTaskManagerPage);
+const FocusTimer = lazyWithRetry(loadFocusTimerPage);
+const Statistics = lazyWithRetry(loadStatisticsPage);
+const CalendarPage = lazyWithRetry(loadCalendarPage);
+const DietRecordPage = lazyWithRetry(loadDietRecordPage);
+const NotesPage = lazyWithRetry(loadNotesPage);
+const ProjectCompanion = lazyWithRetry(loadProjectCompanionPage);
+const AIAssistantPage = lazyWithRetry(loadAIAssistantPage);
+const UserOptionsModal = lazyWithRetry(() => import('./components/UserOptionsModal'));
+const SplashScreen = lazyWithRetry(() => import('./components/SplashScreen'));
+const UpdateNotification = lazyWithRetry(() => import('./components/UpdateNotification'));
+const SidebarMenuDnd = lazyWithRetry(() => import('./components/SidebarMenuDnd'));
 
 const { Header, Content, Sider } = Layout;
 
@@ -577,20 +629,6 @@ const resolveHealthRecordActiveSection = (
     : 'sleep'
 );
 
-const hasDeferredFocusPending = (state: ExternalAgentLeaseState): boolean => {
-  const numericCount =
-    typeof state.deferredFocusCount === 'number' && Number.isFinite(state.deferredFocusCount)
-      ? Math.max(0, Math.floor(state.deferredFocusCount))
-      : 0;
-  const itemCount = Array.isArray(state.deferredFocusItems)
-    ? state.deferredFocusItems.length
-    : 0;
-  return Math.max(numericCount, itemCount) > 0;
-};
-
-const isLeaseBannerVisible = (state: ExternalAgentLeaseState): boolean =>
-  state.mode !== 'idle' || hasDeferredFocusPending(state);
-
 const extractSidebarItemKey = (element: Element | null): string | null => {
   const itemEl = element?.closest?.('[data-sidebar-key], [data-testid^="sidebar-nav-"]');
   if (!itemEl) return null;
@@ -728,17 +766,11 @@ const AppInner: React.FC = () => {
   const [externalMutatedCount, setExternalMutatedCount] = useState(0);
   const [recentExternalReceipt, setRecentExternalReceipt] = useState<ExternalWriteReceipt | null>(null);
   const receiptTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [leaseBannerVisible, setLeaseBannerVisible] = useState(
-    () => isLeaseBannerVisible(getExternalAgentLeaseState()),
-  );
-  const hasSpectatorBanner = leaseBannerVisible || Boolean(recentExternalReceipt);
-
-  useEffect(() => {
-    setLeaseBannerVisible(isLeaseBannerVisible(getExternalAgentLeaseState()));
-    return subscribeExternalAgentLeaseState((nextState) => {
-      setLeaseBannerVisible(isLeaseBannerVisible(nextState));
-    });
-  }, []);
+  const showSplashRef = useRef(showSplash);
+  showSplashRef.current = showSplash;
+  const deferredToastsRef = useRef<
+    Array<Parameters<Parameters<typeof registerGlobalToastHandler>[0]>[0]>
+  >([]);
 
   const { message: messageApi } = AntdApp.useApp();
   const {
@@ -939,6 +971,20 @@ const AppInner: React.FC = () => {
 
   useEffect(() => {
     return registerGlobalToastHandler((payload) => {
+      if (showSplashRef.current && payload.type !== 'error') {
+        const queue = deferredToastsRef.current;
+        if (payload.key !== undefined) {
+          const existingIdx = queue.findIndex((item) => item.key === payload.key);
+          if (existingIdx >= 0) {
+            queue.splice(existingIdx, 1);
+          }
+        }
+        if (queue.length >= 10) {
+          queue.shift();
+        }
+        queue.push(payload);
+        return;
+      }
       void messageApi.open({
         type: payload.type ?? 'info',
         content: payload.content,
@@ -947,6 +993,21 @@ const AppInner: React.FC = () => {
       });
     });
   }, [messageApi]);
+
+  useEffect(() => {
+    if (showSplash || deferredToastsRef.current.length === 0) {
+      return;
+    }
+    const pendingToasts = deferredToastsRef.current.splice(0);
+    for (const payload of pendingToasts) {
+      void messageApi.open({
+        type: payload.type ?? 'info',
+        content: payload.content,
+        duration: payload.duration,
+        key: payload.key,
+      });
+    }
+  }, [messageApi, showSplash]);
 
   useEffect(() => subscribeFocusCompletionReminder(), []);
 
@@ -1469,6 +1530,9 @@ const AppInner: React.FC = () => {
   useEffect(() => {
     const prevKey = prevCurrentKeyRef.current;
     prevCurrentKeyRef.current = currentKey;
+    if (prevKey !== currentKey) {
+      resetLazyRetries();
+    }
     if (prevKey === '11' && currentKey !== '11') {
       restoreSidebarAfterAI();
       setAiWorkbenchEntry(null);
@@ -1632,16 +1696,16 @@ const AppInner: React.FC = () => {
     setIsUserOptionsVisible(true);
   };
 
-  const showSplashRef = useRef(showSplash);
-  showSplashRef.current = showSplash;
   const isUserOptionsVisibleRef = useRef(isUserOptionsVisible);
   isUserOptionsVisibleRef.current = isUserOptionsVisible;
+  const isFocusFullscreenRef = useRef(isFocusFullscreen);
+  isFocusFullscreenRef.current = isFocusFullscreen;
 
   useEffect(() => {
     const handleGlobalSettingsShortcut = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.repeat || event.isComposing || event.keyCode === 229) return;
       if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key === ',') {
-        if (showSplashRef.current || isUserOptionsVisibleRef.current) return;
+        if (showSplashRef.current || isUserOptionsVisibleRef.current || isFocusFullscreenRef.current) return;
         if (hasVisibleOverlay()) return;
         event.preventDefault();
         openUserOptions('profile');
@@ -1799,6 +1863,7 @@ const AppInner: React.FC = () => {
   // 周复盘定时提醒：到点检查（挂载时 + 每 30 分钟），命中即提示一次并记录当日已提示。
   const [weeklyReflectionDue, setWeeklyReflectionDue] = useState(false);
   const weeklyReflectionDueDateRef = useRef<string | null>(null);
+  const promptedInMemoryDateRef = useRef<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -1810,17 +1875,28 @@ const AppInner: React.FC = () => {
           import('./commands/settings'),
         ]);
         const [settings, snapshot] = await Promise.all([readSettingsSnapshot(), getDB()]);
+        if (cancelled) {
+          return;
+        }
         const today = formatLogicalDate(new Date(), settings.schedule?.dayStartHour ?? 0);
         const schedule = settings.ai.weeklyReflectionSchedule;
-        if (!isWeeklyReflectionDue(schedule, today, snapshot.reflectionLetters)) {
-          const hasCoveringLetter = (snapshot.reflectionLetters ?? []).some(
-            (letter) => !letter.deletedAt && letter.weekStart <= today && today <= letter.weekEnd,
-          );
+        if (
+          !schedule?.enabled
+          || promptedInMemoryDateRef.current === today
+          || !isWeeklyReflectionDue(schedule, today, snapshot.reflectionLetters)
+        ) {
           const isSameDayPrompted = (
             weeklyReflectionDueDateRef.current === today
             && Boolean(schedule?.enabled)
-            && Boolean(schedule?.lastPromptedDate && schedule.lastPromptedDate >= today)
-            && !hasCoveringLetter
+            && (
+              promptedInMemoryDateRef.current === today
+              || Boolean(schedule?.lastPromptedDate && schedule.lastPromptedDate >= today)
+            )
+            && !(
+              typeof hasCoveringReflectionLetter === 'function'
+                ? hasCoveringReflectionLetter(today, snapshot.reflectionLetters)
+                : false
+            )
           );
           if (!cancelled && !isSameDayPrompted) {
             weeklyReflectionDueDateRef.current = null;
@@ -1828,14 +1904,32 @@ const AppInner: React.FC = () => {
           }
           return;
         }
-        if (cancelled) {
+        const latestSettings = await readSettingsSnapshot();
+        if (cancelled || !latestSettings.ai.weeklyReflectionSchedule?.enabled) {
           return;
         }
-        weeklyReflectionDueDateRef.current = today;
+        const latestToday = formatLogicalDate(new Date(), latestSettings.schedule?.dayStartHour ?? 0);
+        if (
+          promptedInMemoryDateRef.current === latestToday
+          || !isWeeklyReflectionDue(
+            latestSettings.ai.weeklyReflectionSchedule,
+            latestToday,
+            snapshot.reflectionLetters,
+          )
+        ) {
+          return;
+        }
+        weeklyReflectionDueDateRef.current = latestToday;
         setWeeklyReflectionDue(true);
+        if (isExternalAgentWriteBlocked()) {
+          promptedInMemoryDateRef.current = latestToday;
+          return;
+        }
         await updateDeviceSettings({
           ai: {
-            weeklyReflectionSchedule: markWeeklyReflectionPrompted(schedule, today),
+            weeklyReflectionSchedule: {
+              lastPromptedDate: latestToday,
+            },
           },
         });
       } catch {
@@ -1863,7 +1957,7 @@ const AppInner: React.FC = () => {
     const activeDate = weeklyReflectionDueDateRef.current;
     weeklyReflectionDueDateRef.current = null;
     setWeeklyReflectionDue(false);
-    setAiDrawerEntry(createAIAssistantEntryContext({
+    const entry = createAIAssistantEntryContext({
       source: 'ai-assistant',
       currentPage: 'ai-assistant',
       sourceLabel: 'AI 助手',
@@ -1872,7 +1966,14 @@ const AppInner: React.FC = () => {
       suggestedInput: WEEKLY_REFLECTION_COMMAND_TEXT,
       contextSummary: '来自周复盘定时提醒：今天是设定的复盘日。',
       activeDate,
-    }));
+    });
+    if (currentKey === '11') {
+      setIsAIDrawerOpen(false);
+      setAiDrawerEntry(null);
+      setAiWorkbenchEntry(entry);
+      return;
+    }
+    setAiDrawerEntry(entry);
     setIsAIDrawerOpen(true);
   };
 
@@ -2183,18 +2284,6 @@ const AppInner: React.FC = () => {
             </Suspense>
           </SectionErrorBoundary>
         ) : null}
-        {updateNotificationReady ? (
-          <SectionErrorBoundary
-            fallback={null}
-            onError={(error) => {
-              console.error('[LifeManager] 更新提示组件异常：', error);
-            }}
-          >
-            <Suspense fallback={null}>
-              <UpdateNotification isFocusFullscreen={isFocusFullscreen} />
-            </Suspense>
-          </SectionErrorBoundary>
-        ) : null}
         <Layout
           className={`lm-app-shell lm-app-shell--ambient-chrome${isMaximized ? ' lm-app-shell--maximized' : ''}${isFocusFullscreen ? ' lm-app-shell--fullscreen' : (collapsed ? ' lm-app-shell--sidebar-collapsed' : ' lm-app-shell--sidebar-expanded')}`}
           data-testid="lm-app-shell"
@@ -2240,6 +2329,7 @@ const AppInner: React.FC = () => {
                 >
                   <PageErrorBoundary
                     resetKey={currentKey}
+                    onReset={resetLazyRetries}
                     secondaryActionLabel={currentKey !== '1' ? '返回每日总结' : undefined}
                     onSecondaryAction={currentKey !== '1' ? () => handleNavigate('1') : undefined}
                     onError={(error) => {
@@ -2398,22 +2488,6 @@ const AppInner: React.FC = () => {
                 className="lm-shell-titlebar lm-app-header"
                 data-testid="lm-shell-titlebar"
                 aria-label="窗口控制栏"
-                style={{
-                  position: 'absolute',
-                  top: 0,
-                  left: 0,
-                  right: 0,
-                  padding: '0 8px 0 14px',
-                  height: 38,
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  flexShrink: 0,
-                  background: 'var(--lm-sidebar-bg)',
-                  pointerEvents: 'auto',
-                  WebkitAppRegion: 'drag',
-                  zIndex: 38,
-                } as React.CSSProperties}
                 onDoubleClick={(event) => {
                   const target = event.target as HTMLElement | null;
                   if (target?.closest('button, [role="button"], input, a')) return;
@@ -2515,69 +2589,77 @@ const AppInner: React.FC = () => {
             </div>
           ) : null}
 
-          <SpectatorModeBanner
-            mutatedCount={externalMutatedCount}
-            recentReceipt={recentExternalReceipt}
-            onForceAbort={handleForceAbortExternalLease}
-            onApproveDeferred={handleApproveDeferredExternalWrite}
-            onUndoRecentReceipt={handleUndoRecentExternalReceipt}
-            onDismissRecentReceipt={handleDismissRecentExternalReceipt}
-            onCancelForceUndo={handleCancelForceUndo}
-          />
-        </Layout>
-      {weeklyReflectionDue ? (
-        <div
-          className="weekly-reflection-due-banner"
-          data-testid="weekly-reflection-due-banner"
-          style={{
-            position: 'fixed',
-            top: hasSpectatorBanner ? 116 : 52,
-            left: '50%',
-            transform: 'translateX(-50%)',
-            zIndex: 1200,
-            width: 'min(620px, 92vw)',
-          }}
-        >
-          <Alert
-            type="info"
-            showIcon
-            title="今天是设定的周复盘日"
-            description="可以花几分钟，让 AI 基于最近 7 天的记录陪你做一次周复盘。"
-            action={(
-              <Space size={8}>
-                <DSButton
-                  size="sm"
-                  intent="themed"
-                  mode="primary"
-                  onClick={handleLaunchReflectionFromSchedule}
-                  data-testid="weekly-reflection-due-launch"
-                >
-                  发起复盘
-                </DSButton>
-                <DSButton
-                  size="sm"
-                  intent="solid"
-                  mode="outlined"
-                  onClick={() => {
+          <div className="lm-top-banners-stack" data-testid="lm-top-banners-stack">
+            <SpectatorModeBanner
+              mutatedCount={externalMutatedCount}
+              recentReceipt={recentExternalReceipt}
+              onForceAbort={handleForceAbortExternalLease}
+              onApproveDeferred={handleApproveDeferredExternalWrite}
+              onUndoRecentReceipt={handleUndoRecentExternalReceipt}
+              onDismissRecentReceipt={handleDismissRecentExternalReceipt}
+              onCancelForceUndo={handleCancelForceUndo}
+            />
+            {!isFocusFullscreen && weeklyReflectionDue ? (
+              <div
+                className="weekly-reflection-due-banner"
+                data-testid="weekly-reflection-due-banner"
+              >
+                <Alert
+                  type="info"
+                  showIcon
+                  title="今天是设定的周复盘日"
+                  description="可以花几分钟，让 AI 基于最近 7 天的记录陪你做一次周复盘。"
+                  action={(
+                    <Space size={8}>
+                      <DSButton
+                        size="sm"
+                        intent="themed"
+                        mode="primary"
+                        onClick={handleLaunchReflectionFromSchedule}
+                        data-testid="weekly-reflection-due-launch"
+                      >
+                        发起复盘
+                      </DSButton>
+                      <DSButton
+                        size="sm"
+                        intent="solid"
+                        mode="outlined"
+                        onClick={() => {
+                          weeklyReflectionDueDateRef.current = null;
+                          setWeeklyReflectionDue(false);
+                        }}
+                        data-testid="weekly-reflection-due-dismiss"
+                      >
+                        今天不再提醒
+                      </DSButton>
+                    </Space>
+                  )}
+                  closable
+                  onClose={() => {
                     weeklyReflectionDueDateRef.current = null;
                     setWeeklyReflectionDue(false);
                   }}
-                  data-testid="weekly-reflection-due-dismiss"
-                >
-                  今天不再提醒
-                </DSButton>
-              </Space>
-            )}
-            closable
-            onClose={() => {
-              weeklyReflectionDueDateRef.current = null;
-              setWeeklyReflectionDue(false);
-            }}
-          />
-        </div>
-      ) : null}
+                />
+              </div>
+            ) : null}
+          </div>
+          {updateNotificationReady ? (
+            <SectionErrorBoundary
+              fallback={null}
+              onError={(error) => {
+                console.error('[LifeManager] 更新提示组件异常：', error);
+              }}
+            >
+              <Suspense fallback={null}>
+                <UpdateNotification isFocusFullscreen={isFocusFullscreen} />
+              </Suspense>
+            </SectionErrorBoundary>
+          ) : null}
+        </Layout>
       <SectionErrorBoundary
+        portalFallback
         resetKeys={[isUserOptionsVisible, userOptionsInitialTab]}
+        onReset={resetLazyRetries}
         title="设置面板暂时无法显示"
         description="设置窗口加载时出了点问题，点击重新加载试一下。"
         secondaryActionLabel="关闭"
@@ -2609,7 +2691,7 @@ const AppInner: React.FC = () => {
           icon={<FigmaIcon name="assistant" size={18} />}
           tooltip="打开 AI 助手"
           onClick={handleOpenGlobalAIDrawer}
-          style={{ right: 32, bottom: 32 }}
+          style={{ right: 32, bottom: 32, zIndex: 940 }}
         />
       ) : null}
       <Drawer
@@ -2644,6 +2726,7 @@ const AppInner: React.FC = () => {
       >
         <SectionErrorBoundary
           resetKeys={[isAIDrawerOpen, aiDrawerEntry?.requestId]}
+          onReset={resetLazyRetries}
           title="AI 助手暂时无法显示"
           description="右侧 AI 对话加载时出了点问题，点击重新加载试一下。"
           style={{ margin: 16, width: 'calc(100% - 32px)' }}
@@ -2676,7 +2759,14 @@ const App: React.FC = () => {
       <AntdApp>
         <div className="app-texture-overlay" />
         <AppInner />
-        <GlobalOverlayScrollbars />
+        <SectionErrorBoundary
+          fallback={null}
+          onError={(error) => {
+            console.error('[LifeManager] 全局滚动条渲染异常：', error);
+          }}
+        >
+          <GlobalOverlayScrollbars />
+        </SectionErrorBoundary>
       </AntdApp>
     </ThemeProvider>
   );

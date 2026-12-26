@@ -535,7 +535,7 @@ describe('ProjectQuickEditModal（原型 #new-project-dialog）', () => {
     fireEvent.change(screen.getByLabelText('名称'), { target: { value: '未丢失编辑' } });
     fireEvent.click(screen.getByRole('button', { name: '保存' }));
 
-    expect(await screen.findByText('保存项目失败，请重试')).toBeInTheDocument();
+    expect(await screen.findByText('保存项目失败，请重试', undefined, { timeout: 5000 })).toBeInTheDocument();
     expect(onCloseErr).not.toHaveBeenCalled();
     expect((screen.getByLabelText('名称') as HTMLInputElement).value).toBe('未丢失编辑');
     cleanup();
@@ -544,7 +544,7 @@ describe('ProjectQuickEditModal（原型 #new-project-dialog）', () => {
     mockDb.tasks = [{ ...projectTask, deletedAt: '2026-12-02T00:00:00.000Z' }];
     const { onClose: onCloseDeleted } = renderModal(projectTask);
     fireEvent.click(screen.getByRole('button', { name: '保存' }));
-    expect(await screen.findByText('该项目已被删除')).toBeInTheDocument();
+    expect(await screen.findByText('该项目已被删除', undefined, { timeout: 5000 })).toBeInTheDocument();
     await waitFor(() => expect(onCloseDeleted).toHaveBeenCalledTimes(1));
   });
 

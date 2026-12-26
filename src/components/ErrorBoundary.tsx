@@ -1,4 +1,5 @@
 import React from 'react';
+import { createPortal } from 'react-dom';
 
 export interface ErrorBoundaryFallbackProps {
   error: Error;
@@ -18,6 +19,7 @@ export interface ErrorBoundaryProps {
   secondaryActionLabel?: string;
   onSecondaryAction?: () => void;
   variant?: 'page' | 'section';
+  portalFallback?: boolean;
   className?: string;
   style?: React.CSSProperties;
   testId?: string;
@@ -26,7 +28,19 @@ export interface ErrorBoundaryProps {
 interface ErrorBoundaryState {
   hasError: boolean;
   error: Error | null;
+  retryExhausted: boolean;
 }
+
+const RETRY_WINDOW_MS = 10_000;
+const MAX_RETRIES_IN_WINDOW = 2;
+
+const isChunkLoadError = (error: Error | null | undefined): boolean => {
+  if (!error) return false;
+  if (error.name === 'ChunkLoadError') return true;
+  return /ChunkLoadError|Loading chunk|Failed to fetch dynamically imported module|Importing a module script failed/i.test(
+    error.message || '',
+  );
+};
 
 const areResetKeysEqual = (
   prevKeys: readonly unknown[] | undefined,
@@ -329,32 +343,74 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
   state: ErrorBoundaryState = {
     hasError: false,
     error: null,
+    retryExhausted: false,
   };
 
+  private failureTimestamps: number[] = [];
+  private healthyResetTimer: ReturnType<typeof setTimeout> | null = null;
+
   static getDerivedStateFromError(error: Error): ErrorBoundaryState {
+    const normalizedError = error instanceof Error ? error : new Error(String(error ?? '未知错误'));
     return {
       hasError: true,
-      error: error instanceof Error ? error : new Error(String(error ?? '未知错误')),
+      error: normalizedError,
+      retryExhausted: isChunkLoadError(normalizedError),
     };
   }
 
+  private clearHealthyResetTimer(): void {
+    if (this.healthyResetTimer !== null) {
+      clearTimeout(this.healthyResetTimer);
+      this.healthyResetTimer = null;
+    }
+  }
+
   componentDidCatch(error: Error, errorInfo: React.ErrorInfo): void {
+    this.clearHealthyResetTimer();
+    const now = Date.now();
+    const recentFailures = this.failureTimestamps.filter((ts) => now - ts <= RETRY_WINDOW_MS);
+    recentFailures.push(now);
+    this.failureTimestamps = recentFailures;
+
+    const exhausted = recentFailures.length >= MAX_RETRIES_IN_WINDOW || isChunkLoadError(error);
+    if (exhausted && !this.state.retryExhausted) {
+      this.setState({ retryExhausted: true });
+    }
+
     this.props.onError?.(error, errorInfo);
   }
 
-  componentDidUpdate(prevProps: ErrorBoundaryProps): void {
-    if (!this.state.hasError) return;
+  componentDidUpdate(prevProps: ErrorBoundaryProps, prevState: ErrorBoundaryState): void {
     if (
       prevProps.resetKey !== this.props.resetKey
       || !areResetKeysEqual(prevProps.resetKeys, this.props.resetKeys)
     ) {
-      this.setState({ hasError: false, error: null });
+      this.failureTimestamps = [];
+      this.clearHealthyResetTimer();
+      if (prevState.hasError) {
+        this.setState({ hasError: false, error: null, retryExhausted: false });
+      }
     }
   }
 
+  componentWillUnmount(): void {
+    this.clearHealthyResetTimer();
+  }
+
   private readonly handleReset = (): void => {
-    this.setState({ hasError: false, error: null });
+    this.clearHealthyResetTimer();
+    this.healthyResetTimer = setTimeout(() => {
+      this.healthyResetTimer = null;
+      if (!this.state.hasError) {
+        this.failureTimestamps = [];
+      }
+    }, RETRY_WINDOW_MS);
+    this.setState({ hasError: false, error: null, retryExhausted: false });
     this.props.onReset?.();
+  };
+
+  private readonly handleReloadWindow = (): void => {
+    window.location.reload();
   };
 
   render(): React.ReactNode {
@@ -371,35 +427,63 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
       secondaryActionLabel,
       onSecondaryAction,
       variant = 'page',
+      portalFallback = false,
       className,
       style,
       testId = 'lm-error-boundary-fallback',
     } = this.props;
 
+    const wrapPortal = (node: React.ReactNode): React.ReactNode => {
+      if (
+        portalFallback
+        && node !== null
+        && node !== undefined
+        && node !== false
+        && typeof document !== 'undefined'
+        && document.body
+      ) {
+        return createPortal(node, document.body);
+      }
+      return node;
+    };
+
     if (typeof fallback === 'function') {
-      return fallback({
+      return wrapPortal(fallback({
         error: currentError,
         resetErrorBoundary: this.handleReset,
-      });
+      }));
     }
 
     if (fallback !== undefined) {
-      return fallback;
+      return wrapPortal(fallback);
     }
 
-    return (
+    const isExhausted = this.state.retryExhausted || isChunkLoadError(currentError);
+    const resolvedDescription = isExhausted
+      ? (isChunkLoadError(currentError)
+          ? '页面资源加载失败，请刷新窗口后再试。'
+          : '连续重新加载仍未恢复，请刷新窗口后再试。')
+      : description;
+    const resolvedRetryLabel = isExhausted ? '刷新窗口' : retryLabel;
+    const resolvedOnRetry = isExhausted ? this.handleReloadWindow : this.handleReset;
+    const resolvedSecondaryLabel =
+      isExhausted && secondaryActionLabel === '刷新窗口' ? undefined : secondaryActionLabel;
+    const resolvedSecondaryAction =
+      isExhausted && secondaryActionLabel === '刷新窗口' ? undefined : onSecondaryAction;
+
+    return wrapPortal(
       <ErrorFallbackView
         title={title}
-        description={description}
-        retryLabel={retryLabel}
-        onRetry={this.handleReset}
-        secondaryActionLabel={secondaryActionLabel}
-        onSecondaryAction={onSecondaryAction}
+        description={resolvedDescription}
+        retryLabel={resolvedRetryLabel}
+        onRetry={resolvedOnRetry}
+        secondaryActionLabel={resolvedSecondaryLabel}
+        onSecondaryAction={resolvedSecondaryAction}
         variant={variant}
         className={className}
         style={style}
         testId={testId}
-      />
+      />,
     );
   }
 }

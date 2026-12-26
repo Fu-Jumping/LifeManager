@@ -20,6 +20,16 @@ window.addEventListener('unhandledrejection', (event) => {
   );
 });
 
+window.addEventListener('error', (event) => {
+  const err = event.error;
+  console.error(
+    '[LifeManager] 未捕获的全局错误：',
+    err instanceof Error
+      ? `${err.message}\n${err.stack ?? ''}`
+      : (event.message || err || '未知错误'),
+  );
+});
+
 const NotesExportApp = lazy(() => import('./pages/Notes/NotesExportApp.tsx'))
 const FocusFloatingWindowApp = lazy(() => import('./focus-floating/FocusFloatingWindowApp.tsx'))
 
