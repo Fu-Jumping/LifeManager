@@ -1,13 +1,15 @@
 .paper-modal-root {
   --paper-modal-text: var(--lm-paper-text, #1b1c1a);
   --paper-modal-text-secondary: var(--lm-paper-text-secondary, rgba(27, 28, 26, 0.7));
-  --paper-modal-text-tertiary: var(--lm-paper-text-tertiary, rgba(27, 28, 26, 0.44));
-  --paper-modal-text-inverse: var(--lm-paper-text-inverse, #ffffff);
+  --paper-modal-text-tertiary: var(--lm-paper-text-tertiary, rgba(27, 28, 26, 0.62));
+  --paper-modal-text-inverse: var(--lm-paper-on-accent, var(--lm-paper-text-inverse, #ffffff));
+  --paper-modal-on-accent: var(--lm-paper-on-accent, var(--lm-paper-text-inverse, #ffffff));
   --paper-modal-surface: var(--lm-paper-surface, #ffffff);
   --paper-modal-line: var(--lm-paper-line, rgba(27, 28, 26, 0.1));
   --paper-modal-line-strong: var(--lm-paper-line-strong, rgba(27, 28, 26, 0.18));
-  --paper-modal-accent: var(--lm-paper-accent, #2a8851);
-  --paper-modal-accent-hover: var(--lm-paper-accent-hover, #237246);
+  --paper-modal-accent: var(--lm-paper-accent, #247d4a);
+  --paper-modal-accent-strong: var(--lm-paper-accent-strong, #1a5c36);
+  --paper-modal-accent-hover: var(--lm-paper-accent-hover, #1e6b3f);
   --paper-modal-accent-soft: var(--lm-paper-accent-soft, rgba(42, 136, 81, 0.1));
   --paper-modal-danger: var(--lm-paper-danger, #b54736);
   --paper-modal-danger-soft: var(--lm-paper-danger-soft, rgba(181, 71, 54, 0.08));
@@ -26,6 +28,7 @@
 
 .paper-modal-root .ant-modal-mask.ant-fade-leave,
 .paper-modal-root .ant-modal-mask.ant-fade-leave-active,
+.paper-modal-root .ant-modal-wrap.paper-modal-wrap--closing,
 .paper-modal-root .ant-modal-wrap:has(.paper-modal--closing),
 .paper-modal-root .ant-modal-wrap:has(.paper-modal-motion-leave) {
   pointer-events: none;
@@ -318,7 +321,7 @@
   border: 1px solid var(--paper-modal-accent);
   border-radius: var(--paper-modal-radius-sm);
   background: var(--paper-modal-accent);
-  color: var(--paper-modal-text-inverse);
+  color: var(--paper-modal-on-accent);
   box-shadow: none;
 }
 
@@ -326,7 +329,7 @@
 .paper-modal__footer .ant-btn-primary:focus-visible {
   border-color: var(--paper-modal-accent-hover);
   background: var(--paper-modal-accent-hover);
-  color: var(--paper-modal-text-inverse);
+  color: var(--paper-modal-on-accent);
   box-shadow: none;
 }
 
@@ -341,7 +344,7 @@
 .paper-modal__footer .ant-btn-default:hover,
 .paper-modal__footer .ant-btn-default:focus-visible {
   border-color: var(--paper-modal-accent);
-  color: var(--paper-modal-accent);
+  color: var(--paper-modal-accent-strong);
   background: var(--paper-modal-accent-soft);
   box-shadow: none;
 }
@@ -611,14 +614,14 @@
 .paper-modal__shell .ant-btn:not(.paper-modal__header-action):not(.ant-btn-primary):not(.ant-btn-dangerous):not(.task-edit-paper-form__delete):not(.ant-btn-text):not(.ant-btn-link):not(.ant-btn-icon-only):hover,
 .paper-modal__shell .ant-btn:not(.paper-modal__header-action):not(.ant-btn-primary):not(.ant-btn-dangerous):not(.task-edit-paper-form__delete):not(.ant-btn-text):not(.ant-btn-link):not(.ant-btn-icon-only):focus-visible,
 .paper-modal__shell .ant-radio-button-wrapper:hover {
-  color: var(--paper-modal-accent);
+  color: var(--paper-modal-accent-strong);
   border-color: var(--paper-modal-accent);
   background: var(--paper-modal-accent-soft) !important;
   box-shadow: none !important;
 }
 
 .paper-modal__shell .ant-radio-button-wrapper-checked:not(.ant-radio-button-wrapper-disabled) {
-  color: var(--paper-modal-text-inverse);
+  color: var(--paper-modal-on-accent);
   border-color: var(--paper-modal-accent);
   background: var(--paper-modal-accent) !important;
   box-shadow: none !important;

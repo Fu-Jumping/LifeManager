@@ -59,7 +59,7 @@ html.focus-floating-window-html body,
   cursor: grab;
   -webkit-app-region: drag;
   user-select: none;
-  font-family: var(--lm-paper-font, 'OPPO Sans 4.0', 'Noto Sans SC', 'Microsoft YaHei', sans-serif);
+  font-family: var(--lm-paper-font, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', system-ui, sans-serif);
 }
 
 .focus-floating-window[data-responsive-layout="bar"] {

@@ -72,7 +72,7 @@
   /* 动效与聚焦 */
   --awb-motion-fast: 120ms;
   --awb-motion-enter: 200ms;
-  --awb-focus-ring: 0 0 0 3px var(--lm-paper-accent-soft);
+  --awb-focus-ring: 0 0 0 2px var(--lm-paper-accent-strong);
 }
 
 html[data-color-mode='dark'] .aiwb-root {

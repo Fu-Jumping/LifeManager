@@ -5,16 +5,10 @@
  * - 严禁使用 CSS Color 4 混合函数、图层混合模式、滤镜反白或毛玻璃模糊，保证 html2canvas 离线导出稳定
  */
 
-@font-face {
-  font-family: 'ChillJinshuSong Compact';
-  src: url('../../assets/home-v1/fonts/ChillJinshuSong_CompactRegular.otf') format('opentype');
-  font-weight: 400;
-  font-style: normal;
-  font-display: swap;
-}
+@import '../../styles/chill-jinshu-font.css';
 
 .lm-export-poster {
-  --lm-export-ui-font: 'OPPO Sans 4.0', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', system-ui, sans-serif;
+  --lm-export-ui-font: 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', system-ui, sans-serif;
   --lm-export-title-font: 'ChillJinshuSong Compact', 'Songti SC', 'Noto Serif SC', serif;
   --lm-export-bg: #FBF9F6;
   --lm-export-surface: #FFFFFF;

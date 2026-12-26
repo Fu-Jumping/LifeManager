@@ -12,14 +12,18 @@ describe('startup theme snapshot', () => {
     expect(snapshot.colorScheme).toBe('light');
   });
 
-  it('keeps the native boot splash on the paper background and font contract', async () => {
+  it('keeps the native boot splash on the paper background and offline font contract (AUD-035)', async () => {
     const fsSpecifier = ['node', 'fs'].join(':');
     const { readFileSync } = await import(/* @vite-ignore */ fsSpecifier);
     const bootHtml = readFileSync('index.html', 'utf8');
 
     expect(bootHtml).not.toContain('#F0FDF4');
+    expect(bootHtml).toContain('<html lang="zh-CN">');
+    expect(bootHtml).toContain('<title>LifeManager</title>');
     expect(bootHtml).toContain('background: #FBF9F6;');
-    expect(bootHtml).toContain("font-family: 'OPPO Sans 4.0', 'Noto Sans SC', 'Microsoft YaHei', sans-serif;");
+    expect(bootHtml).toContain("font-family: 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', system-ui, sans-serif;");
+    expect(bootHtml).not.toContain('OPPO Sans 4.0');
+    expect(bootHtml).not.toContain('Google Sans Flex');
     expect(bootHtml).toContain('color: #1B1C1A;');
     expect(bootHtml).toContain('background: #2A8851;');
   });

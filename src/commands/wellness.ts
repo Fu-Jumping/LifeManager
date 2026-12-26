@@ -1169,6 +1169,9 @@ export const createWellnessCommands = (
     if (!Number.isFinite(targetAmountMl)) {
       throw new Error('饮水量必须为有效数字');
     }
+    if (targetAmountMl < 0) {
+      throw new Error('饮水量不能为负数');
+    }
     const safeDefaultGoal = clampWaterGoal(options?.defaultGoal);
     const safeTarget = normalizeWaterAmount(targetAmountMl, 0);
     const records = await wellnessRepo.readWaterRecords();

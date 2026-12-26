@@ -209,9 +209,9 @@ describe('captureElementToPngDataUrl', () => {
       top: 0,
       left: 0,
       right: 1600,
-      bottom: 20000,
+      bottom: 12000,
       width: 1600,
-      height: 20000,
+      height: 12000,
       toJSON: () => ({}),
     });
 
@@ -219,7 +219,7 @@ describe('captureElementToPngDataUrl', () => {
 
     await expect(
       captureElementToPngDataUrl(element, {
-        html2canvas: { width: 1600, height: 20000, scale: 2 },
+        html2canvas: { width: 1600, height: 12000, scale: 2 },
       }),
     ).resolves.toBe('data:image/png;base64,downscaled');
 
@@ -433,5 +433,118 @@ describe('captureElementToPngDataUrl', () => {
     expect(html2canvasMock).toHaveBeenCalledTimes(2);
 
     warnSpy.mockRestore();
+  });
+
+  it('AUD-029: strips only external remote http(s) images on first taint retry while keeping bundled /assets/ and lifemanager-file: images, and emits Chinese skip toast', async () => {
+    window.requestAnimationFrame = vi.fn((callback: FrameRequestCallback) => {
+      callback(16);
+      return 1;
+    });
+
+    const { registerGlobalToastHandler } = await import('../services/globalToast');
+    const toastSpy = vi.fn();
+    const unregisterToast = registerGlobalToastHandler(toastSpy);
+
+    const element = document.createElement('div');
+    const makeReadyImg = (src: string) => {
+      const img = document.createElement('img');
+      img.setAttribute('src', src);
+      Object.defineProperty(img, 'complete', { configurable: true, get: () => true });
+      Object.defineProperty(img, 'naturalWidth', { configurable: true, get: () => 100 });
+      (img as HTMLImageElement & { decode: () => Promise<void> }).decode = vi.fn(() => Promise.resolve());
+      return img;
+    };
+
+    const remoteImg = makeReadyImg('https://cdn.example.com/remote.png');
+    const localUserImg = makeReadyImg('lifemanager-file:///C:/Exports/photo.png');
+    const bundledImg = makeReadyImg('/assets/palm-shadow.webp');
+    element.append(remoteImg, localUserImg, bundledImg);
+
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      html2canvasMock
+        .mockImplementationOnce(async () => ({
+          toDataURL: () => {
+            const err = new Error('Tainted canvases may not be exported.');
+            err.name = 'SecurityError';
+            throw err;
+          },
+        }))
+        .mockImplementationOnce(async (_el: HTMLElement, opts?: { onclone?: (doc: Document, clonedEl?: HTMLElement) => void | Promise<void> }) => {
+          const clonedDocument = document.implementation.createHTMLDocument('clone');
+          clonedDocument.body.innerHTML = element.outerHTML;
+          const clonedEl = clonedDocument.body.firstElementChild as HTMLElement;
+          await opts?.onclone?.(clonedDocument, clonedEl);
+
+          const clonedImgs = Array.from(clonedEl.querySelectorAll('img'));
+          expect(clonedImgs[0].hasAttribute('src')).toBe(false);
+          expect(clonedImgs[1].getAttribute('src')).toBe('lifemanager-file:///C:/Exports/photo.png');
+          expect(clonedImgs[2].getAttribute('src')).toBe('/assets/palm-shadow.webp');
+          return { toDataURL: () => 'data:image/png;base64,pass1-ok' };
+        });
+
+      await expect(captureElementToPngDataUrl(element, { frameCount: 1 })).resolves.toBe('data:image/png;base64,pass1-ok');
+      expect(toastSpy).toHaveBeenCalledWith({
+        type: 'warning',
+        content: '已跳过 1 张无法读取的外部图片',
+      });
+    } finally {
+      warnSpy.mockRestore();
+      unregisterToast();
+    }
+  });
+
+  it('AUD-052: steps down 1080x10000 to scale=1, throws ExportTooLargeError for 1080x17000 (>16384px), and steps down oversized base64 payloads', async () => {
+    const makeSizedElement = (width: number, height: number) => {
+      const el = document.createElement('div');
+      el.getBoundingClientRect = () => ({
+        x: 0,
+        y: 0,
+        top: 0,
+        left: 0,
+        right: width,
+        bottom: height,
+        width,
+        height,
+        toJSON: () => ({}),
+      });
+      return el;
+    };
+
+    html2canvasMock.mockResolvedValue({ toDataURL: () => 'data:image/png;base64,scaled-1' });
+    await expect(
+      captureElementToPngDataUrl(makeSizedElement(1080, 10000), {
+        html2canvas: { width: 1080, height: 10000, scale: 2 },
+      }),
+    ).resolves.toBe('data:image/png;base64,scaled-1');
+    expect(html2canvasMock).toHaveBeenLastCalledWith(
+      expect.any(HTMLElement),
+      expect.objectContaining({ scale: 1 }),
+    );
+
+    html2canvasMock.mockReset();
+    await expect(
+      captureElementToPngDataUrl(makeSizedElement(1080, 17000), {
+        html2canvas: { width: 1080, height: 17000, scale: 2 },
+      }),
+    ).rejects.toThrow('导出内容过长（超过 16384px 画布上限）');
+    expect(html2canvasMock).not.toHaveBeenCalled();
+
+    // Oversized base64 (> 70 MiB) at scale=2 automatically retries at scale=1
+    const hugeDataUrl = `data:image/png;base64,${'A'.repeat(70 * 1024 * 1024 + 16)}`;
+    html2canvasMock
+      .mockResolvedValueOnce({ toDataURL: () => hugeDataUrl })
+      .mockResolvedValueOnce({ toDataURL: () => 'data:image/png;base64,compact' });
+
+    await expect(
+      captureElementToPngDataUrl(makeSizedElement(1080, 2000), {
+        html2canvas: { width: 1080, height: 2000, scale: 2 },
+      }),
+    ).resolves.toBe('data:image/png;base64,compact');
+    expect(html2canvasMock).toHaveBeenCalledTimes(2);
+    expect(html2canvasMock).toHaveBeenLastCalledWith(
+      expect.any(HTMLElement),
+      expect.objectContaining({ scale: 1 }),
+    );
   });
 });

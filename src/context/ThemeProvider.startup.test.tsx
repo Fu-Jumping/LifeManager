@@ -228,7 +228,7 @@ describe('ThemeProvider startup theme bootstrap', () => {
     expect(probe).toHaveAttribute('data-ctrl-sm', '24');
     expect(probe).toHaveAttribute('data-ctrl-md', '32');
     expect(probe).toHaveAttribute('data-ctrl-lg', '40');
-    expect(probe).toHaveAttribute('data-warning', '#ec8b09');
+    expect(probe).toHaveAttribute('data-warning', '#9d5600');
     expect(probe).toHaveAttribute('data-success', '#70b450');
   });
 

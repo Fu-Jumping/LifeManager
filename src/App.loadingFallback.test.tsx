@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReactNode } from 'react';
@@ -100,6 +100,7 @@ describe('App page loading fallback', () => {
   });
 
   afterEach(() => {
+    cleanup();
     vi.resetModules();
     vi.clearAllMocks();
     sessionStorage.clear();
@@ -118,7 +119,7 @@ describe('App page loading fallback', () => {
     expect(await screen.findByTestId('daily-summary-page')).toBeInTheDocument();
     await waitFor(() => {
       expect(screen.getByTestId('sidebar-nav-12').tagName).toBe('BUTTON');
-    });
+    }, { timeout: 3000 });
     expect(screen.queryByTestId('sidebar-nav-6')).not.toBeInTheDocument();
   });
 

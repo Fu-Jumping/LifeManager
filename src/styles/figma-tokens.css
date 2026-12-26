@@ -79,7 +79,7 @@
 
   --lm-ds-label-primary: #1B1C1A;
   --lm-ds-label-secondary: rgba(27, 28, 26, 0.70);
-  --lm-ds-label-tertiary: rgba(27, 28, 26, 0.44);
+  --lm-ds-label-tertiary: rgba(27, 28, 26, 0.62);
   --lm-ds-label-quaternary: rgba(27, 28, 26, 0.26);
   --lm-ds-label-on-base: #FFFFFF;
   --lm-ds-label-on-base-disabled: rgba(255, 255, 255, 0.70);
@@ -125,7 +125,7 @@
   --lm-ds-theme-border-hover: var(--lm-ds-theme-4);
   --lm-ds-theme-border-active: var(--lm-ds-theme-6);
   --lm-ds-theme-on-base: var(--lm-paper-on-accent, #FFFFFF);
-  --lm-ds-theme-on-bg: var(--lm-ds-theme-7);
+  --lm-ds-theme-on-bg: var(--lm-paper-accent-strong, #1A5C36);
   --lm-ds-theme-on-bg-disabled: var(--lm-ds-theme-3);
 
   /* 7. Success / Warning / Error 语义通道（Figma variable-values.json 精确数值） */
@@ -150,7 +150,7 @@
   --lm-ds-warning-4: #F4C167;
   --lm-ds-warning-5: #F0A737;
   --lm-ds-warning-6: #EC8B09;
-  --lm-ds-warning-7: #C56906;
+  --lm-ds-warning-7: #9D5600;
   --lm-ds-warning-base: var(--lm-ds-warning-6);
   --lm-ds-warning-base-hover: var(--lm-ds-warning-5);
   --lm-ds-warning-base-active: var(--lm-ds-warning-7);
@@ -194,11 +194,11 @@
   --lm-ds-tag-red-border: #FEBCAB;
 
   --lm-ds-tag-green-bg: #EAF6EE;
-  --lm-ds-tag-green-fg: #2A8851;
+  --lm-ds-tag-green-fg: #1E6B3F;
   --lm-ds-tag-green-border: #9FDAB3;
 
   --lm-ds-tag-yellow-bg: #FDF8EA;
-  --lm-ds-tag-yellow-fg: #C56906;
+  --lm-ds-tag-yellow-fg: #9D5600;
   --lm-ds-tag-yellow-border: #F7D898;
 
   --lm-ds-tag-blue-bg: #EDF5FF;
@@ -275,7 +275,7 @@ body[data-color-mode='dark'] {
 
   --lm-ds-label-primary: #ECEAE6;
   --lm-ds-label-secondary: rgba(236, 234, 230, 0.73);
-  --lm-ds-label-tertiary: rgba(236, 234, 230, 0.48);
+  --lm-ds-label-tertiary: rgba(236, 234, 230, 0.64);
   --lm-ds-label-quaternary: rgba(236, 234, 230, 0.29);
   --lm-ds-label-on-base: #FFFFFF;
   --lm-ds-label-on-base-disabled: rgba(255, 255, 255, 0.48);

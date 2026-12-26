@@ -467,4 +467,18 @@ describe('Figma design system library', () => {
     expect(css).toMatch(/\.lm-ds-icon\s*\{[^}]*overflow:\s*visible\s*;/);
     expect(css).toMatch(/\.lm-ds-icon\s+svg\s*\{[^}]*overflow:\s*visible\s*;/);
   });
+
+  it('AUD-017: renders FigmaIcon name="image" without empty <clipPath> or dangling url(#...) and passes verify-icon-clipping.mjs', async () => {
+    const { container } = render(<FigmaIcon name="image" />);
+    const svg = container.querySelector('svg');
+    expect(svg).not.toBeNull();
+    expect(svg?.querySelector('clipPath')).toBeNull();
+    expect(svg?.innerHTML ?? '').not.toMatch(/url\(#/i);
+    expect(svg?.querySelectorAll('path, circle, rect, polygon, polyline, line, ellipse').length ?? 0).toBeGreaterThan(0);
+
+    const cpSpecifier = ['node', 'child_process'].join(':');
+    const { execFileSync } = await import(/* @vite-ignore */ cpSpecifier);
+    const out = execFileSync('node', ['scripts/verify-icon-clipping.mjs'], { encoding: 'utf8' });
+    expect(out).toContain('Icon clipping verification passed');
+  });
 });

@@ -76,4 +76,35 @@ describe('overlayVisibility', () => {
     document.body.appendChild(hiddenBackdrop);
     expect(hasVisibleOverlay()).toBe(false);
   });
+
+  it('AUD-058: treats .paper-modal-wrap--closing, closing modal wraps, and transparent pointer-events:none wraps as hidden', () => {
+    const closingWrap = document.createElement('div');
+    closingWrap.className = 'ant-modal-wrap paper-modal-wrap--closing';
+    const activeModalInsideClosingWrap = document.createElement('div');
+    activeModalInsideClosingWrap.className = 'paper-modal';
+    closingWrap.appendChild(activeModalInsideClosingWrap);
+    document.body.appendChild(closingWrap);
+    expect(isOverlayElementVisible(closingWrap)).toBe(false);
+    expect(isOverlayElementVisible(activeModalInsideClosingWrap)).toBe(false);
+    expect(hasVisibleOverlay()).toBe(false);
+    closingWrap.remove();
+
+    const motionLeaveWrap = document.createElement('div');
+    motionLeaveWrap.className = 'ant-modal-wrap';
+    const leavingModal = document.createElement('div');
+    leavingModal.className = 'paper-modal paper-modal--closing paper-modal-motion-leave';
+    motionLeaveWrap.appendChild(leavingModal);
+    document.body.appendChild(motionLeaveWrap);
+    expect(isOverlayElementVisible(motionLeaveWrap)).toBe(false);
+    expect(hasVisibleOverlay()).toBe(false);
+    motionLeaveWrap.remove();
+
+    const fadedWrap = document.createElement('div');
+    fadedWrap.className = 'ant-modal-wrap';
+    fadedWrap.style.pointerEvents = 'none';
+    fadedWrap.style.opacity = '0';
+    document.body.appendChild(fadedWrap);
+    expect(isOverlayElementVisible(fadedWrap)).toBe(false);
+    expect(hasVisibleOverlay()).toBe(false);
+  });
 });

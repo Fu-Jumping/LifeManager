@@ -269,7 +269,13 @@ const isAttrNameChar = (ch: string): boolean => /[a-zA-Z0-9_.:-]/.test(ch);
 const isAsciiAlpha = (ch: string): boolean => /[a-zA-Z]/.test(ch);
 const isAsciiIdentChar = (ch: string): boolean => /[a-zA-Z0-9_]/.test(ch);
 
-const parseHtmlTagAt = (input: string, startIndex: number): ParsedHtmlTag | null => {
+const parseHtmlTagAt = (
+  input: string,
+  startIndex: number,
+  lastGtIdx = input.length - 1,
+  failedAttrPosCache?: Set<number>,
+  unclosedBracePositions?: Set<number>,
+): ParsedHtmlTag | null => {
   if (input[startIndex] !== '<') return null;
 
   // 排除泛型表达式如 Array<string>
@@ -294,7 +300,7 @@ const parseHtmlTagAt = (input: string, startIndex: number): ParsedHtmlTag | null
   }
   const tagName = input.slice(nameStart, pos);
 
-  if (pos >= input.length) {
+  if (pos >= input.length || pos > lastGtIdx) {
     return null;
   }
   const afterName = input[pos]!;
@@ -304,8 +310,22 @@ const parseHtmlTagAt = (input: string, startIndex: number): ParsedHtmlTag | null
 
   const attributes: ParsedTagAttribute[] = [];
   let selfClosing = false;
+  const visitedAttrPositions: number[] = [];
+  const fail = (): null => {
+    if (failedAttrPosCache) {
+      for (let idx = 0; idx < visitedAttrPositions.length; idx += 1) {
+        failedAttrPosCache.add(visitedAttrPositions[idx]!);
+      }
+    }
+    return null;
+  };
 
   while (pos < input.length) {
+    if (pos > lastGtIdx || failedAttrPosCache?.has(pos)) {
+      return fail();
+    }
+    visitedAttrPositions.push(pos);
+
     while (pos < input.length && /[\s/]/.test(input[pos]!)) {
       if (input[pos] === '/' && input[pos + 1] === '>') {
         selfClosing = true;
@@ -320,9 +340,10 @@ const parseHtmlTagAt = (input: string, startIndex: number): ParsedHtmlTag | null
       pos += 1;
     }
 
-    if (pos >= input.length) {
-      return null;
+    if (pos >= input.length || pos > lastGtIdx || failedAttrPosCache?.has(pos)) {
+      return fail();
     }
+    visitedAttrPositions.push(pos);
 
     if (input[pos] === '>') {
       return {
@@ -350,6 +371,10 @@ const parseHtmlTagAt = (input: string, startIndex: number): ParsedHtmlTag | null
       pos += 1;
     }
 
+    if (pos >= input.length || pos > lastGtIdx) {
+      return fail();
+    }
+
     if (input[pos] !== '=') {
       attributes.push({
         name: attrName,
@@ -365,22 +390,19 @@ const parseHtmlTagAt = (input: string, startIndex: number): ParsedHtmlTag | null
       pos += 1;
     }
 
-    if (pos >= input.length) {
-      return null;
+    if (pos >= input.length || pos > lastGtIdx) {
+      return fail();
     }
 
     const opener = input[pos]!;
     if (opener === '"' || opener === "'" || opener === '`') {
-      pos += 1;
-      const valStart = pos;
-      while (pos < input.length && input[pos] !== opener) {
-        pos += 1;
+      const valStart = pos + 1;
+      const closeQuote = input.indexOf(opener, valStart);
+      if (closeQuote < 0 || closeQuote >= lastGtIdx) {
+        return fail();
       }
-      if (pos >= input.length) {
-        return null;
-      }
-      const value = input.slice(valStart, pos);
-      pos += 1;
+      const value = input.slice(valStart, closeQuote);
+      pos = closeQuote + 1;
       attributes.push({
         name: attrName,
         value,
@@ -391,11 +413,15 @@ const parseHtmlTagAt = (input: string, startIndex: number): ParsedHtmlTag | null
     }
 
     if (opener === '{') {
+      if (unclosedBracePositions?.has(pos)) {
+        return fail();
+      }
+      const braceStack: number[] = [pos];
       pos += 1;
       const valStart = pos;
       let depth = 1;
       let inStr: string | null = null;
-      while (pos < input.length && depth > 0) {
+      while (pos < input.length && pos < lastGtIdx && depth > 0) {
         const ch = input[pos]!;
         if (inStr) {
           if (ch === '\\' && pos + 1 < input.length) {
@@ -409,16 +435,23 @@ const parseHtmlTagAt = (input: string, startIndex: number): ParsedHtmlTag | null
           inStr = ch;
         } else if (ch === '{') {
           depth += 1;
+          braceStack.push(pos);
         } else if (ch === '}') {
           depth -= 1;
+          braceStack.pop();
           if (depth === 0) {
             break;
           }
         }
         pos += 1;
       }
-      if (depth !== 0) {
-        return null;
+      if (depth !== 0 || pos >= lastGtIdx) {
+        if (unclosedBracePositions) {
+          for (let bIdx = 0; bIdx < braceStack.length; bIdx += 1) {
+            unclosedBracePositions.add(braceStack[bIdx]!);
+          }
+        }
+        return fail();
       }
       const value = input.slice(valStart, pos);
       pos += 1;
@@ -447,7 +480,7 @@ const parseHtmlTagAt = (input: string, startIndex: number): ParsedHtmlTag | null
     });
   }
 
-  return null;
+  return fail();
 };
 
 const findClosingTagStart = (input: string, fromIndex: number, tagNameLower: string): number => {
@@ -609,16 +642,62 @@ const sanitizeMarkdownLinksAndAutolinks = (segment: string): string => {
   let out = '';
   let i = 0;
   const len = segment.length;
+  const lastGtIdx = segment.lastIndexOf('>');
+  const lastCloseBracketIdx = segment.lastIndexOf(']');
+  const lastCloseParenIdx = segment.lastIndexOf(')');
+
+  // Pre-match '[' -> ']' and '(' -> ')' per line in a single O(N) pass so unclosed brackets/parens stay linear.
+  let matchingCloseBracket: Map<number, number> | null = null;
+  let matchingCloseParen: Map<number, number> | null = null;
+  if (lastCloseBracketIdx >= 0 && segment.includes('[')) {
+    matchingCloseBracket = new Map<number, number>();
+    const bracketStack: number[] = [];
+    const parenStack: number[] = [];
+    if (lastCloseParenIdx >= 0 && segment.includes('(')) {
+      matchingCloseParen = new Map<number, number>();
+    }
+    for (let j = 0; j < len; j += 1) {
+      const c = segment[j]!;
+      if (c === '\\' && j + 1 < len) {
+        j += 1;
+        continue;
+      }
+      if (c === '\n') {
+        bracketStack.length = 0;
+        parenStack.length = 0;
+        continue;
+      }
+      if (c === '[') {
+        bracketStack.push(j);
+      } else if (c === ']' && bracketStack.length > 0) {
+        matchingCloseBracket.set(bracketStack.pop()!, j);
+      } else if (matchingCloseParen) {
+        if (c === '(') {
+          parenStack.push(j);
+        } else if (c === ')' && parenStack.length > 0) {
+          matchingCloseParen.set(parenStack.pop()!, j);
+        }
+      }
+    }
+  }
 
   while (i < len) {
     const ch = segment[i]!;
 
     // 自动链接 <javascript:...> / <vbscript:...> / <data:...>
-    if (ch === '<') {
-      const closeAngle = segment.indexOf('>', i + 1);
-      if (closeAngle > i + 1) {
+    if (ch === '<' && i < lastGtIdx) {
+      let closeAngle = i + 1;
+      while (
+        closeAngle < len
+        && segment[closeAngle] !== '>'
+        && segment[closeAngle] !== '<'
+        && segment[closeAngle] !== '\n'
+      ) {
+        closeAngle += 1;
+      }
+      if (closeAngle > i + 1 && closeAngle < len && segment[closeAngle] === '>') {
         const inner = segment.slice(i + 1, closeAngle);
-        if (!inner.includes('\n') && !inner.includes('<') && isExplicitlyDangerousProtocol(inner)) {
+        if (isExplicitlyDangerousProtocol(inner)) {
           i = closeAngle + 1;
           continue;
         }
@@ -627,28 +706,12 @@ const sanitizeMarkdownLinksAndAutolinks = (segment: string): string => {
 
     // Markdown 图片 ![alt](url) 与链接 [label](url)
     const isImage = ch === '!' && segment[i + 1] === '[';
-    if (isImage || ch === '[') {
+    if ((isImage || ch === '[') && i < lastCloseBracketIdx) {
       const openBracket = isImage ? i + 1 : i;
-      let closeBracket = -1;
-      let depth = 0;
-      for (let j = openBracket + 1; j < len; j += 1) {
-        const c = segment[j]!;
-        if (c === '\\' && j + 1 < len) {
-          j += 1;
-          continue;
-        }
-        if (c === '\n') break;
-        if (c === '[') depth += 1;
-        else if (c === ']') {
-          if (depth === 0) {
-            closeBracket = j;
-            break;
-          }
-          depth -= 1;
-        }
-      }
+      const closeBracket = matchingCloseBracket?.get(openBracket) ?? -1;
 
       if (closeBracket > openBracket && segment[closeBracket + 1] === '(') {
+        const openParen = closeBracket + 1;
         let pos = closeBracket + 2;
         while (pos < len && (segment[pos] === ' ' || segment[pos] === '\t')) {
           pos += 1;
@@ -656,9 +719,17 @@ const sanitizeMarkdownLinksAndAutolinks = (segment: string): string => {
         let target = '';
         let closeParen = -1;
 
-        if (segment[pos] === '<') {
-          const endAngle = segment.indexOf('>', pos + 1);
-          if (endAngle > pos) {
+        if (segment[pos] === '<' && pos < lastGtIdx) {
+          let endAngle = pos + 1;
+          while (
+            endAngle < len
+            && segment[endAngle] !== '>'
+            && segment[endAngle] !== '<'
+            && segment[endAngle] !== '\n'
+          ) {
+            endAngle += 1;
+          }
+          if (endAngle > pos && endAngle < len && segment[endAngle] === '>') {
             target = segment.slice(pos + 1, endAngle).trim();
             let tail = endAngle + 1;
             while (tail < len && segment[tail] !== ')' && segment[tail] !== '\n') {
@@ -668,30 +739,22 @@ const sanitizeMarkdownLinksAndAutolinks = (segment: string): string => {
               closeParen = tail;
             }
           }
-        } else {
-          let parenDepth = 0;
-          let scan = pos;
-          let firstSpace = -1;
-          while (scan < len) {
-            const c = segment[scan]!;
-            if (c === '\n') break;
-            if (c === '\\' && scan + 1 < len) {
-              scan += 2;
-              continue;
-            }
-            if (c === '(') parenDepth += 1;
-            else if (c === ')') {
-              if (parenDepth === 0) {
-                closeParen = scan;
+        } else if (openParen < lastCloseParenIdx) {
+          const matchedParen = matchingCloseParen?.get(openParen) ?? -1;
+          if (matchedParen > pos) {
+            closeParen = matchedParen;
+            let firstSpace = -1;
+            for (let scan = pos; scan < closeParen; scan += 1) {
+              const c = segment[scan]!;
+              if (c === '\\' && scan + 1 < closeParen) {
+                scan += 1;
+                continue;
+              }
+              if (c === ' ' || c === '\t') {
+                firstSpace = scan;
                 break;
               }
-              parenDepth -= 1;
-            } else if ((c === ' ' || c === '\t') && firstSpace < 0) {
-              firstSpace = scan;
             }
-            scan += 1;
-          }
-          if (closeParen > pos) {
             target = segment.slice(pos, firstSpace >= 0 ? firstSpace : closeParen).trim();
           }
         }
@@ -726,18 +789,27 @@ const sanitizeNonCodeMarkdownOnce = (
   let out = '';
   let i = 0;
   const len = withSafeLinks.length;
+  const lastGtIdx = withSafeLinks.lastIndexOf('>');
+  const failedAttrPosCache = new Set<number>();
+  const unclosedBracePositions = new Set<number>();
 
   while (i < len) {
-    if (withSafeLinks[i] !== '<') {
-      out += withSafeLinks[i]!;
-      i += 1;
-      continue;
+    const nextLt = withSafeLinks.indexOf('<', i);
+    if (nextLt < 0) {
+      out += withSafeLinks.slice(i);
+      break;
+    }
+    if (nextLt > i) {
+      out += withSafeLinks.slice(i, nextLt);
+      i = nextLt;
     }
 
-    const parsed = parseHtmlTagAt(withSafeLinks, i);
+    const parsed = i <= lastGtIdx
+      ? parseHtmlTagAt(withSafeLinks, i, lastGtIdx, failedAttrPosCache, unclosedBracePositions)
+      : null;
     if (!parsed) {
       // 检查未闭合的高危前缀（例如 `<script>alert(1)` 缺少闭合标签或 `<input autofocus onfocus=alert(1)` 缺少 `>`）
-      const unclosedMatch = /^<\/?([a-zA-Z][a-zA-Z0-9:-]*)(?=[\s/>]|$)/.exec(withSafeLinks.slice(i));
+      const unclosedMatch = /^<\/?([a-zA-Z][a-zA-Z0-9:-]*)(?=[\s/>]|$)/.exec(withSafeLinks.slice(i, i + 128));
       if (unclosedMatch) {
         const tagLower = unclosedMatch[1]!.toLowerCase();
         if (DANGEROUS_DROP_ELEMENT_TAGS.has(tagLower) || DANGEROUS_STRIP_TAG_ONLY.has(tagLower)) {
@@ -829,7 +901,34 @@ export const sanitizeMarkdownHtml = (
 
   const flushPlainBuffer = () => {
     if (!plainBuffer) return;
-    // 在非代码块内按行内代码 `...` 分段，只清洗代码之外的片段。
+    if (!plainBuffer.includes('`')) {
+      resultParts.push(sanitizeNonCodeMarkdownSegment(plainBuffer, mediaResolveOptions));
+      plainBuffer = '';
+      return;
+    }
+
+    // Pre-index backtick run start positions by exact run length in O(N)
+    // so matching inline code delimiters is O(1) amortized for any backtick pattern.
+    const runsByLength = new Map<number, number[]>();
+    for (let i = 0; i < plainBuffer.length;) {
+      if (plainBuffer[i] === '`') {
+        let runLen = 1;
+        while (i + runLen < plainBuffer.length && plainBuffer[i + runLen] === '`') {
+          runLen += 1;
+        }
+        let list = runsByLength.get(runLen);
+        if (!list) {
+          list = [];
+          runsByLength.set(runLen, list);
+        }
+        list.push(i);
+        i += runLen;
+      } else {
+        i += 1;
+      }
+    }
+
+    const ptrByLength = new Map<number, number>();
     let cursor = 0;
     let nonCode = '';
     while (cursor < plainBuffer.length) {
@@ -838,8 +937,19 @@ export const sanitizeMarkdownHtml = (
         while (cursor + ticks < plainBuffer.length && plainBuffer[cursor + ticks] === '`') {
           ticks += 1;
         }
-        const delimiter = '`'.repeat(ticks);
-        const closeIdx = plainBuffer.indexOf(delimiter, cursor + ticks);
+        const positions = runsByLength.get(ticks);
+        let closeIdx = -1;
+        if (positions) {
+          let ptr = ptrByLength.get(ticks) ?? 0;
+          while (ptr < positions.length && positions[ptr]! <= cursor) {
+            ptr += 1;
+          }
+          if (ptr < positions.length) {
+            closeIdx = positions[ptr]!;
+            ptr += 1;
+          }
+          ptrByLength.set(ticks, ptr);
+        }
         if (closeIdx >= 0) {
           if (nonCode) {
             resultParts.push(sanitizeNonCodeMarkdownSegment(nonCode, mediaResolveOptions));
@@ -849,9 +959,17 @@ export const sanitizeMarkdownHtml = (
           cursor = closeIdx + ticks;
           continue;
         }
+        nonCode += plainBuffer.slice(cursor, cursor + ticks);
+        cursor += ticks;
+        continue;
       }
-      nonCode += plainBuffer[cursor]!;
-      cursor += 1;
+      const nextTick = plainBuffer.indexOf('`', cursor);
+      if (nextTick < 0) {
+        nonCode += plainBuffer.slice(cursor);
+        break;
+      }
+      nonCode += plainBuffer.slice(cursor, nextTick);
+      cursor = nextTick;
     }
     if (nonCode) {
       resultParts.push(sanitizeNonCodeMarkdownSegment(nonCode, mediaResolveOptions));
@@ -867,17 +985,36 @@ export const sanitizeMarkdownHtml = (
     if (!activeFenceChar) {
       const fenceMatch = /^(`{3,}|~{3,})/.exec(trimmedStart);
       if (fenceMatch) {
+        const fenceToken = fenceMatch[1]!;
+        const infoString = trimmedStart.slice(fenceToken.length);
+        // CommonMark §4.5: backtick code fence info strings cannot contain backtick characters.
+        if (fenceToken[0] === '`' && infoString.includes('`')) {
+          plainBuffer += line + eol;
+          continue;
+        }
         flushPlainBuffer();
-        activeFenceChar = fenceMatch[1]![0] as '`' | '~';
-        activeFenceLen = fenceMatch[1]!.length;
+        activeFenceChar = fenceToken[0] as '`' | '~';
+        activeFenceLen = fenceToken.length;
         resultParts.push(line + eol);
         continue;
       }
       plainBuffer += line + eol;
     } else {
       resultParts.push(line + eol);
-      const closeFenceRegex = new RegExp(`^${activeFenceChar}{${activeFenceLen},}\\s*$`);
-      if (closeFenceRegex.test(trimmedStart)) {
+      let fenceCount = 0;
+      while (fenceCount < trimmedStart.length && trimmedStart[fenceCount] === activeFenceChar) {
+        fenceCount += 1;
+      }
+      let isClosingFence = fenceCount >= activeFenceLen;
+      if (isClosingFence) {
+        for (let k = fenceCount; k < trimmedStart.length; k += 1) {
+          if (!/\s/.test(trimmedStart[k]!)) {
+            isClosingFence = false;
+            break;
+          }
+        }
+      }
+      if (isClosingFence) {
         activeFenceChar = null;
         activeFenceLen = 0;
       }

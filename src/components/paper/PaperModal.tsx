@@ -217,6 +217,8 @@ export const PaperModal: React.FC<PaperModalProps> = ({
   const parentZIndex = useContext(PaperModalZIndexContext);
   const triggerElementRef = useRef<HTMLElement | null>(null);
   const prevOpenRef = useRef(false);
+  const wasPresentedRef = useRef(open);
+  const pendingFocusRestoreRef = useRef(false);
   const isClosingRef = useRef(false);
   const [isPresented, setIsPresented] = useState(open);
   const [isClosing, setIsClosing] = useState(false);
@@ -317,10 +319,13 @@ export const PaperModal: React.FC<PaperModalProps> = ({
     if (open) {
       if (!wasOpen && typeof document !== 'undefined') {
         const active = document.activeElement;
-        triggerElementRef.current = active instanceof HTMLElement && active !== document.body
+        triggerElementRef.current = active instanceof HTMLElement
+          && active !== document.body
+          && active !== document.documentElement
           ? active
           : null;
       }
+      pendingFocusRestoreRef.current = false;
       isClosingRef.current = false;
       clearCloseTimer();
       clearCloseMotionStyle();
@@ -332,15 +337,14 @@ export const PaperModal: React.FC<PaperModalProps> = ({
 
     if (!isPresented || isClosingRef.current) return;
 
+    if (triggerElementRef.current) {
+      pendingFocusRestoreRef.current = true;
+    }
+
     const activeElement = typeof document !== 'undefined' ? document.activeElement : null;
     const focusInsideShell = Boolean(activeElement instanceof HTMLElement && shellRef.current?.contains(activeElement));
-    const focusOnBody = typeof document !== 'undefined' && activeElement === document.body;
     if (focusInsideShell && activeElement instanceof HTMLElement) {
       activeElement.blur();
-    }
-    if ((focusInsideShell || focusOnBody) && triggerElementRef.current?.isConnected) {
-      triggerElementRef.current.focus();
-      triggerElementRef.current = null;
     }
 
     if (prefersReducedMotion()) {
@@ -555,12 +559,59 @@ export const PaperModal: React.FC<PaperModalProps> = ({
     }
   }, [isClosing, open, isPresented]);
 
+  useEffect(() => {
+    const wasPresented = wasPresentedRef.current;
+    wasPresentedRef.current = isPresented;
+
+    if (!wasPresented || isPresented || open) return;
+    if (!pendingFocusRestoreRef.current) return;
+
+    const trigger = triggerElementRef.current;
+    const shell = shellRef.current;
+    pendingFocusRestoreRef.current = false;
+    triggerElementRef.current = null;
+
+    if (!trigger?.isConnected || typeof document === 'undefined') return;
+    const active = document.activeElement;
+    const modalWrap = shell?.closest('.ant-modal-wrap') ?? null;
+    const canRestore = !active
+      || active === document.body
+      || active === document.documentElement
+      || Boolean(shell && shell.contains(active))
+      || Boolean(modalWrap && modalWrap.contains(active));
+    if (canRestore) {
+      trigger.focus();
+    }
+  }, [isPresented, open]);
+
   useEffect(() => () => {
     isClosingRef.current = false;
     clearCloseTimer();
     clearCloseMotionStyle();
     clearMeasureFrame();
     clearHeightTransitionReadyTimer();
+
+    const shouldRestore = pendingFocusRestoreRef.current || prevOpenRef.current;
+    const trigger = triggerElementRef.current;
+    const shell = shellRef.current;
+    const modalWrap = shell?.closest('.ant-modal-wrap') ?? null;
+    pendingFocusRestoreRef.current = false;
+    triggerElementRef.current = null;
+
+    if (shouldRestore && trigger?.isConnected && typeof document !== 'undefined') {
+      queueMicrotask(() => {
+        if (!trigger.isConnected) return;
+        const active = document.activeElement;
+        const canRestore = !active
+          || active === document.body
+          || active === document.documentElement
+          || Boolean(shell && shell.contains(active))
+          || Boolean(modalWrap && modalWrap.contains(active));
+        if (canRestore) {
+          trigger.focus();
+        }
+      });
+    }
   }, [clearCloseMotionStyle, clearCloseTimer, clearHeightTransitionReadyTimer, clearMeasureFrame]);
 
   const shellStyle: PaperModalShellStyle | undefined = shellHeight !== 'fixed' && measuredHeight
@@ -590,6 +641,7 @@ export const PaperModal: React.FC<PaperModalProps> = ({
       zIndex={resolvedZIndex}
       transitionName={antModalTransitionName}
       maskTransitionName=""
+      wrapClassName={isClosing ? 'paper-modal-wrap--closing' : undefined}
       rootClassName="paper-modal-root"
       className={mergeClassNames(
         'paper-modal',

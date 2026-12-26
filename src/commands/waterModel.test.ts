@@ -408,4 +408,56 @@ describe('waterModel', () => {
     expect(cleared.record.amount).toBe(0);
     expect(cleared.record.intakes.every((item) => item.deletedAt !== null)).toBe(true);
   });
+
+  it('AUD-039: caps single water amounts at 20,000 mL and rejects negative setDailyWaterAmount without wiping intakes', async () => {
+    const mod = await import('./waterModel');
+    const { createWellnessCommands } = await import('./wellness');
+
+    const capped = mod.addWaterIntakeToRecords(
+      [],
+      { date: '2026-03-01', amount: 999999, time: '09:00' },
+      { nowIso: '2026-03-01T09:00:00.000Z' },
+    );
+    expect(capped.intake.amount).toBe(20000);
+    expect(capped.record.amount).toBe(20000);
+
+    const existing = mod.normalizeDailyWaterRecord({
+      id: 'water:2026-03-01',
+      date: '2026-03-01',
+      goal: 2000,
+      intakes: [
+        {
+          intakeId: 'i1',
+          time: '09:00',
+          amount: 400,
+          createdAt: '2026-03-01T09:00:00.000Z',
+          updatedAt: '2026-03-01T09:00:00.000Z',
+          deletedAt: null,
+        },
+      ],
+    });
+    let store = [existing];
+    let writeCalls = 0;
+    const commands = createWellnessCommands({
+      wellnessRepo: {
+        readSleepRecords: async () => [],
+        writeSleepRecords: async (r) => r,
+        readDietRecords: async () => [],
+        writeDietRecords: async (r) => r,
+        readDietFavorites: async () => [],
+        writeDietFavorites: async (r) => r,
+        readWaterRecords: async () => store,
+        writeWaterRecords: async (r) => {
+          writeCalls += 1;
+          store = r;
+          return r;
+        },
+      },
+    });
+
+    await expect(commands.setDailyWaterAmount('2026-03-01', -200)).rejects.toThrow('饮水量不能为负数');
+    expect(writeCalls).toBe(0);
+    expect(store[0].amount).toBe(400);
+    expect(store[0].intakes[0].deletedAt).toBeNull();
+  });
 });

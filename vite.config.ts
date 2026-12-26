@@ -45,6 +45,14 @@ const resolveManualChunk = (id: string) => {
   }
 
   if (
+    normalizedId.includes('/node_modules/redux/') ||
+    normalizedId.includes('/node_modules/react-redux/') ||
+    normalizedId.includes('/node_modules/tiny-invariant/')
+  ) {
+    return 'vendor-state'
+  }
+
+  if (
     normalizedId.includes('/recharts/') ||
     normalizedId.includes('/victory-vendor/') ||
     normalizedId.includes('/d3-')

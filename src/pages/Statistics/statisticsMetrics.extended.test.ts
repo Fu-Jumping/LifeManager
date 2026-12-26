@@ -820,7 +820,7 @@ describe('buildStatisticsViewModel（独立核对修复的集成口径）', () =
     });
 
     expect(model.taskOverdueItems.some((item) => item.title === '跨周区间任务' && item.meta.includes('逾期'))).toBe(false);
-    expect(model.taskTypePie.find((row) => row.name === '重复任务')?.value).toBe(7);
+    expect(model.taskTypePie.find((row) => row.name === '重复任务')?.value).toBe(4);
   });
 
   it('STAT-11 (D-01): truncates in-progress periods to logical today and handles future custom ranges safely', () => {

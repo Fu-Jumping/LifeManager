@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { cleanup, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -83,6 +83,7 @@ describe('App settings snapshot bootstrap', () => {
   });
 
   afterEach(() => {
+    cleanup();
     vi.resetModules();
     vi.clearAllMocks();
     sessionStorage.clear();

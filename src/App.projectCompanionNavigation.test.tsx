@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('./pages/DailySummary', () => ({ default: () => <div data-testid="daily-summary-page">DailySummary</div> }));
@@ -50,6 +50,7 @@ describe('App project companion navigation', () => {
   });
 
   afterEach(() => {
+    cleanup();
     vi.useRealTimers();
     sessionStorage.clear();
     localStorage.clear();

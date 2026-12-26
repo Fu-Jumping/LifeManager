@@ -14,6 +14,7 @@ import {
 } from './wellnessTrends';
 import { truncateUtf16Safe } from '../shared/textTruncate';
 import { buildTaskRangeSummary } from './recurringTaskRangeSummary';
+import { sumSafePositive, toSafePositiveNumber } from '../utils/numberSanitize';
 
 export type {
   WeeklyReflectionPack,
@@ -287,9 +288,12 @@ export const buildWeeklyReflectionPack = (
     : 0;
 
   const weekFocusLogs = (snapshot.focusLogs ?? []).filter(
-    (log) => !log.deletedAt && log.date >= weekStart && log.date <= weekEnd,
+    (log) => !log.deletedAt
+      && log.date >= weekStart
+      && log.date <= weekEnd
+      && toSafePositiveNumber(log.duration) > 0,
   );
-  const focusTotalMinutes = weekFocusLogs.reduce((total, log) => total + log.duration, 0);
+  const focusTotalMinutes = sumSafePositive(weekFocusLogs.map((log) => log.duration));
   const focusDays = new Set(weekFocusLogs.map((log) => log.date)).size;
 
   const activeHabitIds = new Set(

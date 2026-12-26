@@ -208,7 +208,7 @@ body[data-color-mode='dark'] {
 .paper-modal-root .paper-modal__shell .ant-btn:not(.paper-modal__header-action):not(.ant-btn-primary):not(.ant-btn-dangerous):not(.task-edit-paper-form__delete):not(.ant-btn-text):not(.ant-btn-link):not(.ant-btn-icon-only):hover,
 .paper-modal-root .paper-modal__shell .ant-btn:not(.paper-modal__header-action):not(.ant-btn-primary):not(.ant-btn-dangerous):not(.task-edit-paper-form__delete):not(.ant-btn-text):not(.ant-btn-link):not(.ant-btn-icon-only):focus-visible,
 .paper-modal-root .paper-modal__shell .ant-radio-button-wrapper:hover {
-  color: var(--lm-paper-accent) !important;
+  color: var(--lm-paper-accent-strong) !important;
   border-color: var(--lm-paper-accent) !important;
   background: var(--lm-paper-accent-soft) !important;
   box-shadow: none !important;
@@ -219,7 +219,7 @@ body[data-color-mode='dark'] {
 .paper-modal-drawer .ant-btn-primary,
 .paper-modal-root .paper-modal__shell .ant-radio-button-wrapper-checked:not(.ant-radio-button-wrapper-disabled),
 .paper-modal-root .paper-modal__shell .paper-segmented-control__thumb {
-  color: var(--lm-paper-text-inverse) !important;
+  color: var(--lm-paper-on-accent, var(--lm-paper-text-inverse)) !important;
   border-color: var(--lm-paper-accent) !important;
   border-radius: var(--lm-paper-radius-sm);
   background: var(--lm-paper-accent) !important;
@@ -337,7 +337,7 @@ body[data-color-mode='dark'] {
 }
 
 .paper-modal-root .paper-modal__shell .paper-segmented-control__button.is-active {
-  color: var(--lm-paper-text-inverse) !important;
+  color: var(--lm-paper-on-accent, var(--lm-paper-text-inverse)) !important;
 }
 
 .paper-modal-root .paper-icon-tile,
@@ -605,7 +605,7 @@ body:has(.task-manager-page-root) .ant-message-error .anticon {
 }
 
 .progress-task-inline-editor-paper .ant-segmented-item-selected {
-  color: var(--lm-paper-text-inverse);
+  color: var(--lm-paper-on-accent, var(--lm-paper-text-inverse));
   background: var(--lm-paper-accent);
   box-shadow: none;
 }
@@ -696,7 +696,7 @@ body:has(.task-manager-page-root) .ant-message-error .anticon {
 }
 
 .pc-dlg-swatch:focus-visible {
-  outline: 2px solid var(--lm-paper-accent);
+  outline: 2px solid var(--lm-paper-accent-strong);
   outline-offset: 2px;
 }
 
@@ -863,12 +863,12 @@ body:has(.task-manager-page-root) .ant-message-error .anticon {
   transform: translateY(-4px) scale(1.03);
   border-color: var(--lm-paper-accent-line);
   background: var(--lm-paper-surface);
-  color: var(--lm-paper-accent);
+  color: var(--lm-paper-accent-strong);
   box-shadow: 0 18px 36px rgba(43, 37, 30, 0.18);
 }
 
 .lm-global-ai-float.ant-float-btn:focus-visible {
-  outline: 2px solid var(--lm-paper-accent);
+  outline: 2px solid var(--lm-paper-accent-strong);
   outline-offset: 2px;
 }
 

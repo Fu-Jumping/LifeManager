@@ -1,10 +1,4 @@
-@font-face {
-  font-family: 'ChillJinshuSong Compact';
-  src: url('../../assets/home-v1/fonts/ChillJinshuSong_CompactRegular.otf') format('opentype');
-  font-weight: 400;
-  font-style: normal;
-  font-display: swap;
-}
+@import '../../styles/chill-jinshu-font.css';
 
 .lm-home-summary {
   position: relative;
@@ -272,6 +266,7 @@ html[data-color-mode='dark'] .lm-home-palm-shadow {
 
 .lm-home-hero__title {
   margin: 0;
+  min-height: 1.24em;
   color: var(--lm-paper-text);
   font-family: var(--lm-home-title-font);
   font-size: clamp(24px, 2vw, 30px);

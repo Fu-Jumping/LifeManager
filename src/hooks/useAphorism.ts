@@ -1,5 +1,6 @@
 import { useMemo, useCallback, useState, useEffect } from 'react';
 import aphorismsData from '../assets/data/aphorisms.json';
+import { CORE_SPIRIT } from '../shared/coreSpirit';
 import { isValidCalendarDate } from '../utils/logicalDate';
 
 // Define the shape of the data
@@ -11,7 +12,7 @@ interface AphorismData {
 const data = aphorismsData as AphorismData;
 
 export const useCoreSpirit = () => {
-  return data.core;
+  return data.core || CORE_SPIRIT;
 };
 
 const parseDateSeed = (targetDate?: string): number | null => {

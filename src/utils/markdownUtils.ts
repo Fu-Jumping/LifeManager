@@ -173,7 +173,7 @@ const decodeSerializedEntitiesPreservingAngleTags = (value: string): string => {
       if (lower === 'quot') return '"';
       if (lower === '#039' || lower === '#39') return "'";
       if (lower === 'amp') {
-        const after = source.slice(offset + full.length);
+        const after = source.slice(offset + full.length, offset + full.length + 6);
         if (/^(?:lt|gt|quot|amp|#0?39);/i.test(after)) {
           return '&amp;';
         }
@@ -184,58 +184,457 @@ const decodeSerializedEntitiesPreservingAngleTags = (value: string): string => {
   );
 };
 
+type InlineTagKind = 'span' | 'code' | 'a' | 'del' | 'em' | 'strong';
+type SpanInlineStyle = 'strong' | 'em' | 'del';
+
+type InlineToken =
+  | { type: 'text'; value: string }
+  | { type: 'br' }
+  | { type: 'other-tag' }
+  | {
+      type: 'open';
+      kind: InlineTagKind;
+      href?: string;
+      spanStyles?: SpanInlineStyle[];
+    }
+  | { type: 'close'; kind: InlineTagKind };
+
+const isAsciiWhitespace = (ch: string): boolean => (
+  ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r' || ch === '\f' || ch === '\v'
+);
+
+const isAllWhitespace = (value: string): boolean => {
+  for (let i = 0; i < value.length; i += 1) {
+    if (!isAsciiWhitespace(value[i]!)) {
+      return false;
+    }
+  }
+  return true;
+};
+
+const isAsciiLetterCode = (code: number): boolean => (
+  (code >= 65 && code <= 90) || (code >= 97 && code <= 122)
+);
+
+const isTagNameCharCode = (code: number): boolean => (
+  isAsciiLetterCode(code) || (code >= 48 && code <= 57) || code === 45
+);
+
+const isAttrNameCharCode = (code: number): boolean => (
+  isAsciiLetterCode(code) || (code >= 48 && code <= 57) || code === 45 || code === 95 || code === 58 || code === 46
+);
+
+const matchesCssKeywordPrefix = (val: string, keyword: string): boolean => {
+  if (!val.startsWith(keyword)) return false;
+  if (val.length === keyword.length) return true;
+  const next = val[keyword.length]!;
+  return isAsciiWhitespace(next) || next === '!';
+};
+
+const parseSpanInlineStyles = (rawStyle: string | undefined): SpanInlineStyle[] => {
+  if (!rawStyle) return [];
+  const styles: SpanInlineStyle[] = [];
+  const lower = rawStyle.toLowerCase();
+  const declarations = lower.split(';');
+  for (let i = 0; i < declarations.length; i += 1) {
+    const decl = declarations[i]!;
+    const colonIdx = decl.indexOf(':');
+    if (colonIdx <= 0) continue;
+    const prop = decl.slice(0, colonIdx).trim();
+    const val = decl.slice(colonIdx + 1).trim();
+    if (!val) continue;
+
+    if (prop === 'font-weight') {
+      if (
+        (matchesCssKeywordPrefix(val, 'bold')
+          || matchesCssKeywordPrefix(val, '600')
+          || matchesCssKeywordPrefix(val, '700')
+          || matchesCssKeywordPrefix(val, '800')
+          || matchesCssKeywordPrefix(val, '900'))
+        && !styles.includes('strong')
+      ) {
+        styles.push('strong');
+      }
+    } else if (prop === 'font-style') {
+      if (matchesCssKeywordPrefix(val, 'italic') && !styles.includes('em')) {
+        styles.push('em');
+      }
+    } else if (prop === 'text-decoration' || prop === 'text-decoration-line') {
+      if (val.includes('line-through') && !styles.includes('del')) {
+        styles.push('del');
+      }
+    }
+  }
+  return styles;
+};
+
+interface ParsedInlineTagResult {
+  tagName: string;
+  isClosing: boolean;
+  selfClosing: boolean;
+  href?: string;
+  style?: string;
+  endIndex: number;
+}
+
+interface InlineTagScanLimits {
+  lastGtIdx: number;
+  lastDoubleQuoteIdx: number;
+  lastSingleQuoteIdx: number;
+}
+
+const parseInlineTagAt = (
+  input: string,
+  ltIdx: number,
+  limits: InlineTagScanLimits,
+): ParsedInlineTagResult | null => {
+  const len = input.length;
+  const isClosing = ltIdx + 1 < len && input[ltIdx + 1] === '/';
+  let pos = ltIdx + (isClosing ? 2 : 1);
+
+  if (pos >= len || !isAsciiLetterCode(input.charCodeAt(pos))) {
+    return null;
+  }
+
+  const nameStart = pos;
+  while (pos < len && isTagNameCharCode(input.charCodeAt(pos))) {
+    pos += 1;
+  }
+  const tagName = input.slice(nameStart, pos).toLowerCase();
+
+  if (pos >= len || pos > limits.lastGtIdx) {
+    return null;
+  }
+
+  const boundary = input[pos]!;
+  if (boundary !== '>' && boundary !== '/' && !isAsciiWhitespace(boundary)) {
+    return null;
+  }
+
+  let href: string | undefined;
+  let style: string | undefined;
+  let selfClosing = false;
+
+  while (pos < len) {
+    while (pos < len && isAsciiWhitespace(input[pos]!)) {
+      pos += 1;
+    }
+    if (pos >= len || pos > limits.lastGtIdx) {
+      return null;
+    }
+
+    const ch = input[pos]!;
+    if (ch === '>') {
+      return { tagName, isClosing, selfClosing, href, style, endIndex: pos + 1 };
+    }
+    if (ch === '/') {
+      if (pos + 1 < len && input[pos + 1] === '>') {
+        selfClosing = true;
+        return { tagName, isClosing, selfClosing, href, style, endIndex: pos + 2 };
+      }
+      pos += 1;
+      continue;
+    }
+    if (ch === '<') {
+      // Unclosed '<' before another '<': abort in O(1) so malformed '<a <a ...' stays strictly linear.
+      return null;
+    }
+
+    if (!isAttrNameCharCode(input.charCodeAt(pos))) {
+      pos += 1;
+      continue;
+    }
+
+    const attrStart = pos;
+    while (pos < len && isAttrNameCharCode(input.charCodeAt(pos))) {
+      pos += 1;
+    }
+    const attrName = input.slice(attrStart, pos).toLowerCase();
+
+    while (pos < len && isAsciiWhitespace(input[pos]!)) {
+      pos += 1;
+    }
+    if (pos >= len || pos > limits.lastGtIdx) {
+      return null;
+    }
+    if (input[pos] !== '=') {
+      continue;
+    }
+
+    pos += 1;
+    while (pos < len && isAsciiWhitespace(input[pos]!)) {
+      pos += 1;
+    }
+    if (pos >= len || pos > limits.lastGtIdx) {
+      return null;
+    }
+
+    let attrVal = '';
+    const quoteOrVal = input[pos]!;
+    if (quoteOrVal === '"' || quoteOrVal === "'") {
+      const lastQuoteIdx = quoteOrVal === '"' ? limits.lastDoubleQuoteIdx : limits.lastSingleQuoteIdx;
+      if (pos + 1 > lastQuoteIdx) {
+        return null;
+      }
+      const closeQuote = input.indexOf(quoteOrVal, pos + 1);
+      if (closeQuote < 0 || closeQuote >= limits.lastGtIdx) {
+        return null;
+      }
+      attrVal = input.slice(pos + 1, closeQuote);
+      pos = closeQuote + 1;
+    } else {
+      const valStart = pos;
+      while (pos < len && !isAsciiWhitespace(input[pos]!) && input[pos] !== '>' && input[pos] !== '<') {
+        pos += 1;
+      }
+      if (pos >= len || input[pos] === '<') {
+        return null;
+      }
+      attrVal = input.slice(valStart, pos);
+    }
+
+    if (!isClosing) {
+      if (attrName === 'href' && tagName === 'a' && href === undefined) {
+        href = attrVal;
+      } else if (attrName === 'style' && tagName === 'span' && style === undefined) {
+        style = attrVal;
+      }
+    }
+  }
+
+  return null;
+};
+
+const tokenizeInlineHtml = (input: string): InlineToken[] => {
+  const tokens: InlineToken[] = [];
+  const len = input.length;
+  const lastGtIdx = input.lastIndexOf('>');
+  if (lastGtIdx < 0) {
+    return [{ type: 'text', value: input }];
+  }
+
+  const limits: InlineTagScanLimits = {
+    lastGtIdx,
+    lastDoubleQuoteIdx: input.lastIndexOf('"'),
+    lastSingleQuoteIdx: input.lastIndexOf("'"),
+  };
+
+  let cursor = 0;
+
+  while (cursor < len) {
+    if (cursor >= lastGtIdx) {
+      tokens.push({ type: 'text', value: input.slice(cursor) });
+      break;
+    }
+    const ltIdx = input.indexOf('<', cursor);
+    if (ltIdx < 0) {
+      tokens.push({ type: 'text', value: input.slice(cursor) });
+      break;
+    }
+    if (ltIdx > cursor) {
+      tokens.push({ type: 'text', value: input.slice(cursor, ltIdx) });
+    }
+
+    if (ltIdx > lastGtIdx) {
+      tokens.push({ type: 'text', value: input.slice(ltIdx) });
+      break;
+    }
+
+    const parsed = parseInlineTagAt(input, ltIdx, limits);
+    if (!parsed) {
+      tokens.push({ type: 'text', value: '<' });
+      cursor = ltIdx + 1;
+      continue;
+    }
+
+    const { tagName, isClosing, selfClosing, href, style, endIndex } = parsed;
+    if (tagName === 'br') {
+      tokens.push(isClosing ? { type: 'other-tag' } : { type: 'br' });
+    } else if (selfClosing && !isClosing) {
+      tokens.push({ type: 'other-tag' });
+    } else if (tagName === 'span') {
+      tokens.push(
+        isClosing
+          ? { type: 'close', kind: 'span' }
+          : { type: 'open', kind: 'span', spanStyles: parseSpanInlineStyles(style) },
+      );
+    } else if (tagName === 'code') {
+      tokens.push({ type: isClosing ? 'close' : 'open', kind: 'code' });
+    } else if (tagName === 'a') {
+      if (isClosing) {
+        tokens.push({ type: 'close', kind: 'a' });
+      } else if (href !== undefined) {
+        tokens.push({ type: 'open', kind: 'a', href });
+      } else {
+        tokens.push({ type: 'other-tag' });
+      }
+    } else if (tagName === 'del' || tagName === 's' || tagName === 'strike') {
+      tokens.push({ type: isClosing ? 'close' : 'open', kind: 'del' });
+    } else if (tagName === 'em' || tagName === 'i') {
+      tokens.push({ type: isClosing ? 'close' : 'open', kind: 'em' });
+    } else if (tagName === 'strong' || tagName === 'b') {
+      tokens.push({ type: isClosing ? 'close' : 'open', kind: 'strong' });
+    } else {
+      tokens.push({ type: 'other-tag' });
+    }
+
+    cursor = endIndex;
+  }
+
+  return tokens;
+};
+
+const serializeInlineHtmlLinear = (rawContent: string): string => {
+  if (!rawContent) return '';
+  if (!rawContent.includes('<')) {
+    return rawContent;
+  }
+
+  const tokens = tokenizeInlineHtml(rawContent);
+  const pairedTo = new Int32Array(tokens.length).fill(-1);
+  const openStack: number[] = [];
+  const openCounts: Record<InlineTagKind, number> = {
+    span: 0,
+    code: 0,
+    a: 0,
+    del: 0,
+    em: 0,
+    strong: 0,
+  };
+
+  for (let i = 0; i < tokens.length; i += 1) {
+    const tok = tokens[i]!;
+    if (tok.type === 'open') {
+      openStack.push(i);
+      openCounts[tok.kind] += 1;
+    } else if (tok.type === 'close') {
+      if (openCounts[tok.kind] === 0) {
+        continue;
+      }
+      while (openStack.length > 0) {
+        const poppedIdx = openStack.pop()!;
+        const poppedTok = tokens[poppedIdx] as Extract<InlineToken, { type: 'open' }>;
+        openCounts[poppedTok.kind] -= 1;
+        if (poppedTok.kind === tok.kind) {
+          const isUnstyledSpan = poppedTok.kind === 'span' && (!poppedTok.spanStyles || poppedTok.spanStyles.length === 0);
+          if (!isUnstyledSpan) {
+            pairedTo[poppedIdx] = i;
+            pairedTo[i] = poppedIdx;
+          }
+          break;
+        }
+      }
+    }
+  }
+
+  const rootSegments: Array<{ kind: 'text'; value: string } | { kind: 'br' }> = [];
+  const frameStack: Array<{ openTok: Extract<InlineToken, { type: 'open' }>; parts: string[] }> = [];
+
+  for (let i = 0; i < tokens.length; i += 1) {
+    const tok = tokens[i]!;
+    if (tok.type === 'text') {
+      if (frameStack.length > 0) {
+        frameStack[frameStack.length - 1]!.parts.push(tok.value);
+      } else {
+        rootSegments.push({ kind: 'text', value: tok.value });
+      }
+      continue;
+    }
+
+    if (tok.type === 'br') {
+      if (frameStack.length === 0) {
+        rootSegments.push({ kind: 'br' });
+      }
+      continue;
+    }
+
+    if (tok.type === 'open' && pairedTo[i] >= 0) {
+      frameStack.push({ openTok: tok, parts: [] });
+      continue;
+    }
+
+    if (tok.type === 'close' && pairedTo[i] >= 0) {
+      const frame = frameStack.pop();
+      if (!frame) continue;
+      const inner = frame.parts.join('');
+      let formatted = '';
+
+      switch (frame.openTok.kind) {
+        case 'code':
+          formatted = inner.trim() ? `\`${inner}\`` : '';
+          break;
+        case 'a': {
+          const cleaned = inner.trim();
+          if (cleaned) {
+            const href = (frame.openTok.href ?? '').trim();
+            formatted = isSafeExternalLinkUrl(href) ? `[${cleaned}](${href})` : cleaned;
+          }
+          break;
+        }
+        case 'del':
+          formatted = inner.trim() ? `~~${inner}~~` : '';
+          break;
+        case 'em':
+          formatted = inner.trim() ? `*${inner}*` : '';
+          break;
+        case 'strong':
+          formatted = inner.trim() ? `**${inner}**` : '';
+          break;
+        case 'span': {
+          if (inner.trim()) {
+            let wrapped = inner;
+            const styles = frame.openTok.spanStyles ?? [];
+            for (let sIdx = styles.length - 1; sIdx >= 0; sIdx -= 1) {
+              const styleKind = styles[sIdx]!;
+              if (styleKind === 'strong') wrapped = `**${wrapped}**`;
+              else if (styleKind === 'em') wrapped = `*${wrapped}*`;
+              else if (styleKind === 'del') wrapped = `~~${wrapped}~~`;
+            }
+            formatted = wrapped;
+          }
+          break;
+        }
+      }
+
+      if (formatted) {
+        if (frameStack.length > 0) {
+          frameStack[frameStack.length - 1]!.parts.push(formatted);
+        } else {
+          rootSegments.push({ kind: 'text', value: formatted });
+        }
+      }
+    }
+  }
+
+  let end = rootSegments.length;
+  while (end > 0) {
+    let scan = end - 1;
+    while (
+      scan >= 0
+      && rootSegments[scan]!.kind === 'text'
+      && isAllWhitespace((rootSegments[scan] as { kind: 'text'; value: string }).value)
+    ) {
+      scan -= 1;
+    }
+    if (scan >= 0 && rootSegments[scan]!.kind === 'br') {
+      end = scan;
+      continue;
+    }
+    break;
+  }
+
+  let out = '';
+  for (let i = 0; i < end; i += 1) {
+    const seg = rootSegments[i]!;
+    out += seg.kind === 'br' ? ' ' : seg.value;
+  }
+  return out;
+};
+
 export const serializeMarkdown = (blocks: Block[]): string => {
   return blocks.map(block => {
-    // Process inline HTML -> Markdown
-    let content = block.content || '';
-
-    // Normalize styled <span> elements produced by contentEditable into semantic inline tags.
-    content = content.replace(
-      /<span\b[^>]*style\s*=\s*(["'])[^"']*font-weight\s*:\s*(?:bold|[6-9]00)\b[^"']*\1[^>]*>([\s\S]*?)<\/span>/gi,
-      '<strong>$2</strong>',
-    );
-    content = content.replace(
-      /<span\b[^>]*style\s*=\s*(["'])[^"']*font-style\s*:\s*italic\b[^"']*\1[^>]*>([\s\S]*?)<\/span>/gi,
-      '<em>$2</em>',
-    );
-    content = content.replace(
-      /<span\b[^>]*style\s*=\s*(["'])[^"']*text-decoration(?:-line)?\s*:\s*[^"']*line-through[^"']*\1[^>]*>([\s\S]*?)<\/span>/gi,
-      '<del>$2</del>',
-    );
-
-    // Preserve inline code, safe links, strikethrough, italic, and bold cleanly.
-    content = content.replace(/<code(?:\s[^>]*)?>([\s\S]*?)<\/code>/gi, (_match, inner: string) => {
-      const cleaned = inner.replace(/<br\s*\/?>/gi, '');
-      return cleaned.trim() ? `\`${cleaned}\`` : '';
-    });
-    content = content.replace(
-      /<a\b[^>]*\bhref\s*=\s*(["'])(.*?)\1[^>]*>([\s\S]*?)<\/a>/gi,
-      (_match, _quote: string, rawHref: string, inner: string) => {
-        const cleaned = inner.replace(/<br\s*\/?>/gi, '').trim();
-        if (!cleaned) return '';
-        const href = rawHref.trim();
-        return isSafeExternalLinkUrl(href) ? `[${cleaned}](${href})` : cleaned;
-      },
-    );
-    content = content.replace(/<(?:del|s|strike)(?:\s[^>]*)?>([\s\S]*?)<\/(?:del|s|strike)>/gi, (_match, inner: string) => {
-      const cleaned = inner.replace(/<br\s*\/?>/gi, '');
-      return cleaned.trim() ? `~~${cleaned}~~` : '';
-    });
-    content = content.replace(/<(?:em|i)(?:\s[^>]*)?>([\s\S]*?)<\/(?:em|i)>/gi, (_match, inner: string) => {
-      const cleaned = inner.replace(/<br\s*\/?>/gi, '');
-      return cleaned.trim() ? `*${cleaned}*` : '';
-    });
-    content = content.replace(/<(?:strong|b)(?:\s[^>]*)?>([\s\S]*?)<\/(?:strong|b)>/gi, (_match, inner: string) => {
-      const cleaned = inner.replace(/<br\s*\/?>/gi, '');
-      return cleaned.trim() ? `**${cleaned}**` : '';
-    });
-
-    // Convert trailing/inline <br> cleanly before stripping remaining tags.
-    content = content.replace(/(?:<br\s*\/?>\s*)+$/gi, '');
-    content = content.replace(/<br\s*\/?>/gi, ' ');
-
-    // Strip any remaining unsupported HTML tags.
-    content = content.replace(/<[^>]+>/g, '');
+    // Process inline HTML -> Markdown with a linear O(N) token scanner.
+    let content = serializeInlineHtmlLinear(block.content || '');
 
     // Preserve safe escaping of literal <tag angle-bracket text while decoding plain-text entities.
     content = decodeSerializedEntitiesPreservingAngleTags(content);
@@ -400,7 +799,10 @@ export const extractMarkdownImageSources = (markdown: string): string[] => {
     const bangIndex = markdown.indexOf('![', cursor);
     if (bangIndex < 0) break;
     const parsed = parseMarkdownImageAt(markdown, bangIndex);
-    if (!parsed) break;
+    if (!parsed) {
+      cursor = bangIndex + 2;
+      continue;
+    }
     if (parsed.src) {
       sources.push(parsed.src);
     }

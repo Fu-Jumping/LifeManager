@@ -370,4 +370,31 @@ describe('T12-07 / T05-04 / T11-06: unified sleep validity & water deduplication
     expect(findWaterRecordForDate(records, '2026-05-09')?.id).toBe('d09-cleared');
     expect(findWaterRecordForDate(records, '2026-05-07')).toBeUndefined();
   });
+
+  it('AUD-041 & AUD-039: excludes nap-only/zero-net-sleep quality from averageQuality and defaults NaN windowDays to 7', () => {
+    const validNight: SleepRecord = {
+      ...sleep('s-valid', '2026-05-10', '23:00', 5, 480),
+      sleepLatencyMinutes: 10,
+    };
+    const napOnly: SleepRecord = {
+      ...sleep('s-nap-only', '2026-05-09', '00:00', 1, 0),
+      wakeTime: '00:00',
+      naps: [{ id: 'nap-1', startTime: '13:00', endTime: '13:30', duration: 30 }],
+    };
+    const zeroNet: SleepRecord = {
+      ...sleep('s-zero-net', '2026-05-08', '23:30', 1, 20),
+      sleepLatencyMinutes: 30,
+    };
+
+    const metrics = calculateSleepTrendMetricsFromRecords([validNight, napOnly, zeroNet]);
+    expect(metrics.recordedNights).toBe(1);
+    expect(metrics.averageQuality).toBe(5);
+    expect(metrics.averageDurationMinutes).toBe(470);
+    expect(metrics.totalNapMinutes).toBe(30);
+
+    const kpis = computeSleepWindowKpis([validNight], '2026-05-10', { windowDays: Number.NaN });
+    expect(kpis.startDate).toBe('2026-05-04');
+    expect(kpis.endDate).toBe('2026-05-10');
+    expect(kpis.recordedNights).toBe(1);
+  });
 });

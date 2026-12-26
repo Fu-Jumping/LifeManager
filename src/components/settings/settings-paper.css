@@ -778,12 +778,12 @@ input[type="range"].paper-slider.settings-volume-slider:disabled {
 
 .daylight-rail.is-auto .daylight-rail__line {
   height: 3px;
-  background: linear-gradient(90deg, #5E6C7D 0%, #D98B16 20%, #3E96E8 40%, #2A8851 60%, #7950C9 80%, #8C5A3C 100%);
+  background: linear-gradient(90deg, #5E6C7D 0%, #D98B16 20%, #1E6FB8 40%, #247D4A 60%, #7950C9 80%, #8C5A3C 100%);
   opacity: 0.72;
 }
 
 html[data-color-mode='dark'] .daylight-rail.is-auto .daylight-rail__line {
-  background: linear-gradient(90deg, #879AB0 0%, #D98D1A 20%, #74B9F7 40%, #2E8C54 60%, #7E54CF 80%, #C48760 100%);
+  background: linear-gradient(90deg, #879AB0 0%, #D98D1A 20%, #74B9F7 40%, #287E4B 60%, #7E54CF 80%, #C48760 100%);
   opacity: 0.85;
 }
 
@@ -850,16 +850,16 @@ html[data-color-mode='dark'] .day-stop__bead {
 }
 
 .day-stop__bead[data-dot='mist'] { background: #5E6C7D; color: #FFFFFF; }
-.day-stop__bead[data-dot='sunrise'] { background: #D98B16; color: #FFFFFF; }
-.day-stop__bead[data-dot='sky'] { background: #3E96E8; color: #FFFFFF; }
-.day-stop__bead[data-dot='emerald'] { background: #2A8851; color: #FFFFFF; }
+.day-stop__bead[data-dot='sunrise'] { background: #D98B16; color: #1A140C; }
+.day-stop__bead[data-dot='sky'] { background: #1E6FB8; color: #FFFFFF; }
+.day-stop__bead[data-dot='emerald'] { background: #247D4A; color: #FFFFFF; }
 .day-stop__bead[data-dot='sunset'] { background: #7950C9; color: #FFFFFF; }
 .day-stop__bead[data-dot='soil'] { background: #8C5A3C; color: #FFFFFF; }
 
 html[data-color-mode='dark'] .day-stop__bead[data-dot='mist'] { background: #879AB0; color: #14171A; }
 html[data-color-mode='dark'] .day-stop__bead[data-dot='sunrise'] { background: #D98D1A; color: #1A140C; }
 html[data-color-mode='dark'] .day-stop__bead[data-dot='sky'] { background: #74B9F7; color: #0D1C2E; }
-html[data-color-mode='dark'] .day-stop__bead[data-dot='emerald'] { background: #2E8C54; color: #FFFFFF; }
+html[data-color-mode='dark'] .day-stop__bead[data-dot='emerald'] { background: #287E4B; color: #FFFFFF; }
 html[data-color-mode='dark'] .day-stop__bead[data-dot='sunset'] { background: #7E54CF; color: #FFFFFF; }
 html[data-color-mode='dark'] .day-stop__bead[data-dot='soil'] { background: #C48760; color: #1A120D; }
 
@@ -875,7 +875,7 @@ html[data-color-mode='dark'] .day-stop__bead[data-dot='soil'] { background: #C48
 }
 
 .day-stop:has(> input:focus-visible) .day-stop__slot {
-  outline: 2px solid var(--lm-paper-accent);
+  outline: 2px solid var(--lm-paper-accent-strong);
   outline-offset: 2px;
   border-radius: 50%;
 }

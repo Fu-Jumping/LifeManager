@@ -29,6 +29,7 @@ import { findActiveHabitRecord, isActiveFocusLog, isActiveHabit } from '../utils
 import { isHabitDueOnDate } from '../utils/habitSchedule';
 import { toLogicalDayMinutes } from '../utils/logicalDate';
 import { DEFAULT_DAILY_SUMMARY_SECTIONS } from '../shared/settings';
+import { sumSafePositive, toSafeFiniteNonNegative, toSafePositiveNumber } from '../utils/numberSanitize';
 import { ExportDurationValue, ExportPosterFooter, ExportPosterShell } from './summary-export/ExportPosterShell';
 import { ExportMarkdownContent } from './summary-export/ExportMarkdownContent';
 import {
@@ -174,9 +175,12 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
   const dayNum = parsedDate.isValid() ? parsedDate.format('DD') : '';
   const weekday = formatChineseWeekday(date);
 
-  const activeFocusLogs = useMemo(() => focusLogs.filter(isActiveFocusLog), [focusLogs]);
+  const activeFocusLogs = useMemo(
+    () => focusLogs.filter((log) => isActiveFocusLog(log) && toSafePositiveNumber(log.duration) > 0),
+    [focusLogs],
+  );
   const totalFocusMinutes = useMemo(
-    () => activeFocusLogs.reduce((sum, log) => sum + (Number.isFinite(log.duration) ? log.duration : 0), 0),
+    () => sumSafePositive(activeFocusLogs.map((log) => log.duration)),
     [activeFocusLogs],
   );
   const mergedSessions = useMemo(
@@ -458,12 +462,14 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
 
   const renderDietBand = () => {
     if (!visibleSections.diet) return null;
-    const hasWater = Boolean(waterRecord && waterRecord.goal > 0);
-    const waterPct = hasWater && waterRecord
-      ? Math.round((waterRecord.amount / waterRecord.goal) * 100)
+    const safeWaterGoal = toSafePositiveNumber(waterRecord?.goal);
+    const safeWaterAmount = toSafeFiniteNonNegative(waterRecord?.amount);
+    const hasWater = Boolean(waterRecord && safeWaterGoal > 0);
+    const waterPct = hasWater
+      ? Math.round((safeWaterAmount / safeWaterGoal) * 100)
       : 0;
-    const filledCups = hasWater && waterRecord
-      ? Math.min(10, Math.max(0, Math.round((waterRecord.amount / waterRecord.goal) * 10)))
+    const filledCups = hasWater
+      ? Math.min(10, Math.max(0, Math.round((safeWaterAmount / safeWaterGoal) * 10)))
       : 0;
     const isTwoCol = todayMeals.length === 4;
 
@@ -478,7 +484,7 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
             ) : null}
           </div>
           <div className="lm-export-water-inline">
-            {hasWater && waterRecord ? (
+            {hasWater ? (
               <>
                 <span className="lm-export-water-cups" aria-label={`饮水 ${filledCups} / 10 杯`}>
                   {Array.from({ length: 10 }, (_, idx) => (
@@ -492,7 +498,7 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
                   ))}
                 </span>
                 <span>
-                  饮水 <strong>{waterRecord.amount.toLocaleString()}</strong> / {waterRecord.goal.toLocaleString()} ml ({waterPct}%)
+                  饮水 <strong>{safeWaterAmount.toLocaleString()}</strong> / {safeWaterGoal.toLocaleString()} ml ({waterPct}%)
                 </span>
               </>
             ) : (
@@ -652,7 +658,7 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
           {dueHabits.map((habit) => {
             const record = findActiveHabitRecord(activeHabitRecords, habit.id, date);
             const isDone = Boolean(record?.completed);
-            const streak = habitStreaks?.[habit.id] ?? 0;
+            const streak = toSafeFiniteNonNegative(habitStreaks?.[habit.id]);
             return (
               <div className="lm-export-habit-row" key={habit.id}>
                 <div className="lm-export-habit-left">
@@ -668,7 +674,7 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
                       {streak}天
                     </span>
                   ) : null}
-                  <span>{record?.value ?? 0}/{habit.goal}{habit.unit}</span>
+                  <span>{toSafeFiniteNonNegative(record?.value)}/{habit.goal}{habit.unit}</span>
                 </div>
               </div>
             );

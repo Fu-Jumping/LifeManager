@@ -31,7 +31,23 @@ import { buildExportHtml2CanvasOptions, captureElementToPngDataUrl, ExportTooLar
 import { runExportWithDefaultPath } from '../../../utils/defaultExportPathFlow';
 import { waitForExportContainerReady } from '../../../utils/exportRender';
 import { authorizeLocalMarkdownMedia } from '../../../services/mediaAuthorization';
-import { dedupeSleepRecordsByDate, dedupeWaterRecordsByDate } from '../../../services/wellnessTrends';
+import {
+    calculateSleepTrendMetricsFromRecords,
+    dedupeSleepRecordsByDate,
+    dedupeWaterRecordsByDate,
+    hasMainNightSleepRecord,
+    isNapOnlySleepRecord,
+    resolveNetSleepDurationMinutes,
+} from '../../../services/wellnessTrends';
+import { buildActiveHabitRecordMap, buildHabitRangeStats } from '../../Statistics/statisticsMetrics';
+import { isHabitDueOnDate } from '../../../utils/habitSchedule';
+import {
+    computeTaskCompletionStats,
+    sumSafeNonNegative,
+    sumSafePositive,
+    toSafeFiniteNonNegative,
+    toSafePositiveNumber,
+} from '../../../utils/numberSanitize';
 import { isActiveFocusLog, isActiveHabit, isActiveHabitRecord, isActiveSyncEntity } from '../../../utils/syncFilters';
 import { toAppUserFriendlyError } from '../../../shared/userFacingErrors';
 const CALENDAR_PAPER_FLOATING_PANEL_CLASS = 'paper-floating calendar-paper-floating-panel';
@@ -404,8 +420,10 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
         };
 
         // 1. Focus Time
-        const weekLogs = data.focusLogs.filter(l => l.date >= startStr && l.date <= endStr && isActiveFocusLog(l));
-        const focusTime = weekLogs.reduce((acc, cur) => acc + (Number.isFinite(cur.duration) ? cur.duration : 0), 0);
+        const weekLogs = data.focusLogs.filter(
+            (l) => l.date >= startStr && l.date <= endStr && isActiveFocusLog(l) && toSafePositiveNumber(l.duration) > 0,
+        );
+        const focusTime = sumSafePositive(weekLogs.map((l) => l.duration));
 
         // Daily Focus Breakdown
         const dailyFocus = [];
@@ -414,7 +432,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
         while (curr.isBefore(viewEnd) || curr.isSame(viewEnd, 'day')) {
             const dateStr = curr.format('YYYY-MM-DD');
             const dayLogs = weekLogs.filter(l => l.date === dateStr);
-            const duration = dayLogs.reduce((acc, cur) => acc + (Number.isFinite(cur.duration) ? cur.duration : 0), 0);
+            const duration = sumSafePositive(dayLogs.map((l) => l.duration));
             dailyFocus.push({
                 date: dateStr,
                 value: duration,
@@ -427,69 +445,68 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
         const tagMap = new Map<string, number>();
         weekLogs.forEach(log => {
             const tag = log.tag || '无标签';
-            tagMap.set(tag, (tagMap.get(tag) || 0) + (Number.isFinite(log.duration) ? log.duration : 0));
+            tagMap.set(tag, (tagMap.get(tag) || 0) + toSafePositiveNumber(log.duration));
         });
         const tagDistribution = Array.from(tagMap.entries())
             .map(([name, value]) => ({ name, value }))
             .sort((a, b) => b.value - a.value);
 
         // 2. Tasks
-        // Filter tasks that were completed/updated in this week OR planDate is in this week
-        // A simplified approach: count tasks with planDate in this week that are completed
-        // OR tasks completed this week (using updatedAt as proxy if status is completed)
         const weekTaskSummary = buildNonProjectTaskRangeSummary(data, {
             startDate: startStr,
             endDate: endStr,
             startOfWeek: resolvedStartOfWeek,
         });
-        const completedTasks = weekTaskSummary.completed;
-        const totalTasks = weekTaskSummary.total;
-        const completionRate = totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0;
+        const taskStats = computeTaskCompletionStats(weekTaskSummary);
+        const completedTasks = taskStats.completed;
+        const totalTasks = taskStats.activeTotal;
+        const completionRate = taskStats.completionRate;
 
         // 3. Habits
         const activeHabits = data.habits.filter(isActiveHabit);
-        const activeHabitIds = new Set(activeHabits.map((h) => h.id));
-        const weekHabitRecords = data.habitRecords.filter(
-            r => r.date >= startStr && r.date <= endStr && r.completed && isActiveHabitRecord(r) && activeHabitIds.has(r.habitId),
+        const activeHabitRecords = data.habitRecords.filter(isActiveHabitRecord);
+        const activeHabitRecordMap = buildActiveHabitRecordMap(activeHabitRecords);
+        const weekDates = dailyFocus.map((d) => d.date);
+        const habitRangeStats = buildHabitRangeStats(
+            activeHabits,
+            activeHabitRecords,
+            weekDates,
+            resolvedDayStartHour,
         );
-        const habitCount = weekHabitRecords.length;
+        const habitCount = habitRangeStats.checkinCount;
 
         // 4. Sleep Stats
-        const weekSleepRecords = data.sleepRecords?.filter(
-            (r) => r.date >= startStr && r.date <= endStr && isActiveSyncEntity(r),
-        ) || [];
-        const totalSleepRecords = weekSleepRecords.length;
-        const avgDuration = totalSleepRecords > 0 
-            ? Math.round(weekSleepRecords.reduce((acc, cur) => acc + (Number.isFinite(cur.duration) ? cur.duration : 0), 0) / totalSleepRecords) 
+        const dedupedSleepRecords = dedupeSleepRecordsByDate(
+            (data.sleepRecords || []).filter(
+                (r) => r.date >= startStr && r.date <= endStr && isActiveSyncEntity(r),
+            ),
+        );
+        const mainNightSleepRecords = dedupedSleepRecords.filter(
+            (r) => !isNapOnlySleepRecord(r) && hasMainNightSleepRecord(r) && resolveNetSleepDurationMinutes(r) > 0,
+        );
+        const sleepMetrics = calculateSleepTrendMetricsFromRecords(mainNightSleepRecords);
+        const totalSleepRecords = sleepMetrics.recordedNights;
+        const avgDuration = sleepMetrics.averageDurationMinutes !== null
+            ? Math.round(sleepMetrics.averageDurationMinutes)
             : 0;
-        const avgQuality = totalSleepRecords > 0
-            ? weekSleepRecords.reduce((acc, cur) => acc + (Number.isFinite(cur.quality) ? cur.quality : 0), 0) / totalSleepRecords
-            : 0;
+        const avgQuality = sleepMetrics.averageQuality ?? 0;
 
         // Detailed Habit Stats
-        const weekDates = dailyFocus.map((d) => d.date);
-        const habits = activeHabits
-            .map(h => {
-                const doneDates = new Set(
-                    data.habitRecords
-                        .filter(r =>
-                            r.habitId === h.id &&
-                            r.date >= startStr &&
-                            r.date <= endStr &&
-                            r.completed &&
-                            isActiveHabitRecord(r)
-                        )
-                        .map(r => r.date),
-                );
-                const completedDays = doneDates.size;
+        const activeHabitById = new Map(activeHabits.map((h) => [h.id, h]));
+        const habits = habitRangeStats.perHabit
+            .map((stat) => {
+                const h = activeHabitById.get(stat.habitId)!;
                 return {
                     id: h.id,
                     title: h.title,
-                    completedDays,
+                    completedDays: stat.completedDays,
                     goal: h.goal,
                     unit: h.unit,
                     color: h.color,
-                    dailyChecks: weekDates.map((d) => doneDates.has(d)),
+                    dailyChecks: weekDates.map((d) => (
+                        isHabitDueOnDate(h, d, resolvedDayStartHour)
+                        && Boolean(activeHabitRecordMap.get(`${h.id}\u0000${d}`)?.completed)
+                    )),
                 };
             })
             .sort((a, b) => b.completedDays - a.completedDays); // Sort by most active
@@ -503,8 +520,8 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                 (r) => r.date >= startStr && r.date <= endStr && isActiveSyncEntity(r),
             ),
         );
-        const totalWater = weekWater.reduce((acc, cur) => acc + (Number.isFinite(cur.amount) ? cur.amount : 0), 0);
-        const totalCost = Math.round(weekMeals.reduce((acc, cur) => acc + (cur.cost || 0), 0) * 100) / 100;
+        const totalWater = sumSafeNonNegative(weekWater.map((r) => r.amount));
+        const totalCost = Math.round(weekMeals.reduce((acc, cur) => acc + toSafeFiniteNonNegative(cur.cost), 0) * 100) / 100;
         const validBaseMeals = weekMeals.filter((r) =>
             r.tags?.some((tag) => ['canteen', 'takeout', 'homemade', 'restaurant'].includes(tag)),
         );
@@ -546,7 +563,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
             },
             dietStats,
         };
-    }, [currentViewReview, currentViewStart, data, endStr, isReadOnly, resolvedStartOfWeek, startStr]);
+    }, [currentViewReview, currentViewStart, data, endStr, isReadOnly, resolvedDayStartHour, resolvedStartOfWeek, startStr]);
 
     // Next Week Tasks Logic
     const nextWeekStart = currentViewStart.add(1, 'week'); // Following week Monday
@@ -888,8 +905,10 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
         const lastWeekEndStr = lastWeekEnd.format('YYYY-MM-DD');
         
         // 1. Focus Stats
-        const logs = data.focusLogs.filter(l => l.date >= lastWeekStartStr && l.date <= lastWeekEndStr && isActiveFocusLog(l));
-        const focusTime = logs.reduce((acc, cur) => acc + (Number.isFinite(cur.duration) ? cur.duration : 0), 0);
+        const logs = data.focusLogs.filter(
+            (l) => l.date >= lastWeekStartStr && l.date <= lastWeekEndStr && isActiveFocusLog(l) && toSafePositiveNumber(l.duration) > 0,
+        );
+        const focusTime = sumSafePositive(logs.map((l) => l.duration));
         
         // Daily Focus
         const dailyFocus = [];
@@ -897,7 +916,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
         while (curr.isBefore(lastWeekEnd) || curr.isSame(lastWeekEnd, 'day')) {
             const dStr = curr.format('YYYY-MM-DD');
             const dLogs = logs.filter(l => l.date === dStr);
-            const val = dLogs.reduce((acc, cur) => acc + (Number.isFinite(cur.duration) ? cur.duration : 0), 0);
+            const val = sumSafePositive(dLogs.map((l) => l.duration));
             dailyFocus.push({ date: dStr, value: val, label: formatWeekday(curr) });
             curr = curr.add(1, 'day');
         }
@@ -906,7 +925,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
         const tagMap = new Map<string, number>();
         logs.forEach(log => {
             const tag = log.tag || '无标签';
-            tagMap.set(tag, (tagMap.get(tag) || 0) + (Number.isFinite(log.duration) ? log.duration : 0));
+            tagMap.set(tag, (tagMap.get(tag) || 0) + toSafePositiveNumber(log.duration));
         });
         const tagDistribution = Array.from(tagMap.entries())
             .map(([name, value]) => ({ name, value }))
@@ -918,47 +937,54 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
             endDate: lastWeekEndStr,
             startOfWeek: resolvedStartOfWeek,
         });
-        const completedTasks = taskSummary.completed;
-        const completionRate = taskSummary.total > 0 ? Math.round((completedTasks / taskSummary.total) * 100) : 0;
+        const taskStats = computeTaskCompletionStats(taskSummary);
+        const completedTasks = taskStats.completed;
+        const activeTaskTotal = taskStats.activeTotal;
+        const completionRate = taskStats.completionRate;
         
         // Habits
+        const activeHabits = data.habits.filter(isActiveHabit);
+        const activeHabitRecords = data.habitRecords.filter(isActiveHabitRecord);
+        const activeHabitRecordMap = buildActiveHabitRecordMap(activeHabitRecords);
         const lastWeekDates = dailyFocus.map((d) => d.date);
-        const habits = data.habits.filter(isActiveHabit).map(h => {
-            const doneDates = new Set(
-                data.habitRecords
-                    .filter(r =>
-                        r.habitId === h.id &&
-                        r.date >= lastWeekStartStr &&
-                        r.date <= lastWeekEndStr &&
-                        r.completed &&
-                        isActiveHabitRecord(r)
-                    )
-                    .map(r => r.date),
-            );
-            const completedDays = doneDates.size;
+        const habitRangeStats = buildHabitRangeStats(
+            activeHabits,
+            activeHabitRecords,
+            lastWeekDates,
+            resolvedDayStartHour,
+        );
+        const activeHabitById = new Map(activeHabits.map((h) => [h.id, h]));
+        const habits = habitRangeStats.perHabit.map((stat) => {
+            const h = activeHabitById.get(stat.habitId)!;
             return {
                 id: h.id,
                 title: h.title,
-                completedDays,
+                completedDays: stat.completedDays,
                 goal: h.goal,
                 unit: h.unit,
                 color: h.color,
-                dailyChecks: lastWeekDates.map((d) => doneDates.has(d)),
+                dailyChecks: lastWeekDates.map((d) => (
+                    isHabitDueOnDate(h, d, resolvedDayStartHour)
+                    && Boolean(activeHabitRecordMap.get(`${h.id}\u0000${d}`)?.completed)
+                )),
             };
         }).sort((a, b) => b.completedDays - a.completedDays);
 
-        // Sleep (deduped by date)
+        // Sleep (deduped by date, main-night net sleep only)
         const sleepRecords = dedupeSleepRecordsByDate(
             (data.sleepRecords || []).filter(
                 (r) => r.date >= lastWeekStartStr && r.date <= lastWeekEndStr && isActiveSyncEntity(r),
             ),
         );
-        const avgSleepDuration = sleepRecords.length > 0 
-            ? Math.round(sleepRecords.reduce((acc, cur) => acc + (Number.isFinite(cur.duration) ? cur.duration : 0), 0) / sleepRecords.length) 
+        const mainNightSleepRecords = sleepRecords.filter(
+            (r) => !isNapOnlySleepRecord(r) && hasMainNightSleepRecord(r) && resolveNetSleepDurationMinutes(r) > 0,
+        );
+        const sleepMetrics = calculateSleepTrendMetricsFromRecords(mainNightSleepRecords);
+        const avgSleepDuration = sleepMetrics.averageDurationMinutes !== null
+            ? Math.round(sleepMetrics.averageDurationMinutes)
             : 0;
-        const avgSleepQuality = sleepRecords.length > 0
-            ? sleepRecords.reduce((acc, cur) => acc + (Number.isFinite(cur.quality) ? cur.quality : 0), 0) / sleepRecords.length
-            : 0;
+        const avgSleepQuality = sleepMetrics.averageQuality ?? 0;
+        const totalSleepRecords = sleepMetrics.recordedNights;
 
         // Diet
         const lastWeekMeals = (data.dietRecords || []).filter(
@@ -969,8 +995,8 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                 (r) => r.date >= lastWeekStartStr && r.date <= lastWeekEndStr && isActiveSyncEntity(r),
             ),
         );
-        const totalWater = lastWeekWater.reduce((acc, cur) => acc + (Number.isFinite(cur.amount) ? cur.amount : 0), 0);
-        const totalCost = Math.round(lastWeekMeals.reduce((acc, cur) => acc + (cur.cost || 0), 0) * 100) / 100;
+        const totalWater = sumSafeNonNegative(lastWeekWater.map((r) => r.amount));
+        const totalCost = Math.round(lastWeekMeals.reduce((acc, cur) => acc + toSafeFiniteNonNegative(cur.cost), 0) * 100) / 100;
         const validBaseMeals = lastWeekMeals.filter((r) =>
             r.tags?.some((tag) => ['canteen', 'takeout', 'homemade', 'restaurant'].includes(tag)),
         );
@@ -991,7 +1017,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
         const nextWeekPlanStr = review?.nextWeekPlan || ''; // Or regenerate? Usually use saved one.
         const snapshot = review?.statsSnapshot;
         const hasLiveFocus = logs.length > 0;
-        const hasLiveTasks = taskSummary.total > 0;
+        const hasLiveTasks = activeTaskTotal > 0;
         const resolvedFocusTime = hasLiveFocus ? focusTime : (snapshot?.totalFocusMinutes ?? focusTime);
         const resolvedCompletionRate = hasLiveTasks ? completionRate : (snapshot?.completionRate ?? completionRate);
         
@@ -1002,12 +1028,12 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                 totalFocus: resolvedFocusTime,
                 avgFocus: Math.round(resolvedFocusTime / 7),
                 completionRate: `${resolvedCompletionRate}%`,
-                completionDetail: `${completedTasks}/${taskSummary.total} 项`,
+                completionDetail: `${completedTasks}/${activeTaskTotal} 项`,
             },
             dailyFocus,
             tagDistribution,
             habits,
-            sleepStats: { avgDuration: avgSleepDuration, avgQuality: avgSleepQuality, totalRecords: sleepRecords.length },
+            sleepStats: { avgDuration: avgSleepDuration, avgQuality: avgSleepQuality, totalRecords: totalSleepRecords },
             dietStats,
             reviewContent,
             nextWeekPlan: nextWeekPlanStr,

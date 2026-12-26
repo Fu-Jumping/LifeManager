@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
-import { render, fireEvent, act } from '@testing-library/react';
+import { render, fireEvent, act, screen } from '@testing-library/react';
 import {
   IGNORED_SCROLLBAR_SELECTOR,
   OVERLAY_SCROLLBAR_HIDE_DELAY_MS,
@@ -335,5 +335,29 @@ describe('GlobalOverlayScrollbars', () => {
     expect(overlayCss).not.toContain('5000');
     expect(shellCss).not.toContain('5000');
     expect(indexCss).not.toContain('5000');
+  });
+
+  it('AUD-045: portals page and modal scrollbar layers directly into document.body outside #root and removes z-index: 1 from #root', async () => {
+    const rootHost = document.createElement('div');
+    rootHost.id = 'root';
+    document.body.appendChild(rootHost);
+
+    const { unmount } = render(<GlobalOverlayScrollbars />, { container: rootHost });
+
+    const pageLayer = screen.getByTestId('global-overlay-scrollbar-layer');
+    const modalLayer = screen.getByTestId('global-overlay-scrollbar-layer-modal');
+    expect(pageLayer.parentElement).toBe(document.body);
+    expect(modalLayer.parentElement).toBe(document.body);
+    expect(rootHost.contains(pageLayer)).toBe(false);
+    expect(rootHost.contains(modalLayer)).toBe(false);
+
+    unmount();
+
+    const fsSpecifier = ['node', 'fs'].join(':');
+    const { readFileSync } = await import(/* @vite-ignore */ fsSpecifier);
+    const indexCss = readFileSync('src/index.css', 'utf8');
+    const rootRule = indexCss.match(/#root\s*\{([^}]*)\}/);
+    expect(rootRule).not.toBeNull();
+    expect(rootRule?.[1] ?? '').not.toMatch(/z-index\s*:/);
   });
 });

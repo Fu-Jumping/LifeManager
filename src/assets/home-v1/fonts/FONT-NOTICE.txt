@@ -1,17 +1,19 @@
 寒蝉锦书宋 Compact 字体说明
 ================================
 
-本目录只打包实际使用的字体文件：
-- ChillJinshuSong_CompactRegular.otf
+本目录只打包实际使用的子集化字体文件：
+- ChillJinshuSong_CompactRegular.woff
   交接清单记录：族名 寒蝉锦书宋Compact，字重 400，SIL Open Font License 1.1。
-  文件 SHA-256（修复后）：D77078181B362FDB2C26E53B0CD1AFBC4D5730590C33DB4F96E13A5D36FC430D
-  原始 SHA-256：CB8D49900A994570817857AFDE38DD48A419E0CDD91F6E1BC27186F5978A2840
-  兼容性修复记录（2026-12-19）：保留原字形、Format 4/12 映射与 0xFE00 下 22 条合法变体映射，仅清除 cmap subtable 2（Format 14）中 242 条 glyphID=0 的残缺变体索引并重算表校验和，以消除 Chromium OTS 校验报错。
+  文件 SHA-256（子集化后）：EE68E1C5391FC47F92DB8F7472A8BD147FC2E5E0B6563057E9788397C3A3C3DF
+  源 OTF SHA-256（修复后）：D77078181B362FDB2C26E53B0CD1AFBC4D5730590C33DB4F96E13A5D36FC430D
+  原始 OTF SHA-256：CB8D49900A994570817857AFDE38DD48A419E0CDD91F6E1BC27186F5978A2840
+  子集化与兼容性记录（2026-12-26）：
+  1. 通过 fontTools.subset（pyftsubset --flavor=woff --layout-features=* --no-hinting）从源 OTF 子集化生成，仅保留 4,964 个字形（4,711 条 cmap 映射），覆盖 ASCII（U+0020–007E）、通用标点（U+2000–206F）、CJK 符号标点（U+3000–303F）、全角字符（U+FF00–FFEF）、GB2312 一级汉字与符号，以及源码目录（src/）中的全部非 ASCII 字符。
+  2. 体积由 15.10 MiB 压缩至 1.15 MiB（1,201,472 字节），且 Format 14 空变体索引数为 0，Chromium OTS 校验零报错。
   来源：.design/figma-refresh-v1/inputs/fonts/ChillJinshuSong_CompactRegular.otf（设计师提供的用户附件）
 
 交接包另外两份 CompactLight / CompactBold 仅用于字形覆盖和换行核对，不随应用打包。
 Figma 中的“寒蝉锦书宋 TextMedium”没有提供文件，运行时用 CompactRegular 替代，并在实现报告中记录。
-OPPO Sans 4.0、Google Sans Flex 未提供，也未安装在本机，运行时按以下系统字体栈替代：
-  UI：'OPPO Sans 4.0', 'Noto Sans SC', 'Microsoft YaHei', sans-serif
-  Logo：'Google Sans Flex', 'OPPO Sans 4.0', 'Noto Sans SC', 'Microsoft YaHei', sans-serif
+UI 与品牌界面运行时统一采用离线系统字体栈：
+  'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', system-ui, sans-serif
 授权全文见 LICENSE-OFL.txt。

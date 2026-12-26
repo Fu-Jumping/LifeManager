@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import {
   OVERLAY_SCROLLBAR_HIDE_DELAY_MS,
   OVERLAY_SCROLLBAR_MIN_THUMB_SIZE,
@@ -482,7 +483,7 @@ export const GlobalOverlayScrollbars: React.FC = () => {
     };
   }, [clearAxisState, getAxisElements, revealAxis, scheduleHide, scheduleRender]);
 
-  return (
+  const layers = (
     <>
       <div
         ref={pageLayerRef}
@@ -569,6 +570,10 @@ export const GlobalOverlayScrollbars: React.FC = () => {
       </div>
     </>
   );
+
+  return typeof document !== 'undefined' && document.body
+    ? createPortal(layers, document.body)
+    : layers;
 };
 
 export default GlobalOverlayScrollbars;

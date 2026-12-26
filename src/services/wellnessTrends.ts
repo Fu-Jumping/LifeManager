@@ -446,8 +446,13 @@ export const summarizeSleepTrend = (
   const structureLabel = `结构：夜间 ${totalNightHours}h + 午睡 ${totalNapHours}h`;
   // 近 ≤7 天逐日质量明细（日期升序），供查询/上下文证据直接引用真实逐日分数。
   const perDayQuality = relevantRecords
+    .filter((record) => (
+      !isNapOnlySleepRecord(record)
+      && hasMainNightSleepRecord(record)
+      && resolveNetSleepDurationMinutes(record) > 0
+    ))
     .map((record) => ({ record, quality: Number(record.quality) }))
-    .filter((item) => Number.isFinite(item.quality) && item.quality > 0)
+    .filter((item) => Number.isFinite(item.quality) && item.quality >= 1 && item.quality <= 5)
     .sort((left, right) => left.record.date.localeCompare(right.record.date))
     .map((item) => ({ date: item.record.date, quality: item.quality }));
   const perDayQualityLabel = perDayQuality
@@ -524,11 +529,15 @@ export const calculateSleepTrendMetricsFromRecords = (
   records: SleepRecord[],
 ): SleepTrendAggregateMetrics => {
   const relevantRecords = dedupeSleepRecordsByDate(records);
-  const mainNightRecords = relevantRecords.filter(hasMainNightSleepRecord);
+  const mainNightRecords = relevantRecords.filter((record) => (
+    !isNapOnlySleepRecord(record)
+    && hasMainNightSleepRecord(record)
+    && resolveNetSleepDurationMinutes(record) > 0
+  ));
   const netDurations = mainNightRecords.map(resolveNetSleepDurationMinutes);
-  const qualities = relevantRecords
+  const qualities = mainNightRecords
     .map((record) => Number(record.quality))
-    .filter((value) => Number.isFinite(value) && value > 0);
+    .filter((value) => Number.isFinite(value) && value >= 1 && value <= 5);
   const bedValues = mainNightRecords
     .map((record) => parseTimeToMinutes(record.bedTime))
     .filter((value): value is number => value !== null);
@@ -611,7 +620,10 @@ export const computeSleepWindowKpis = (
     dayStartHour?: number;
   },
 ): SleepWindowKpis => {
-  const windowDays = Math.max(1, Math.round(options?.windowDays ?? 7));
+  const rawWindowDays = options?.windowDays;
+  const windowDays = typeof rawWindowDays === 'number' && Number.isFinite(rawWindowDays) && rawWindowDays > 0
+    ? Math.max(1, Math.round(rawWindowDays))
+    : 7;
   const endDate = resolveWellnessActiveDate(
     activeDate,
     options?.fallbackDate,

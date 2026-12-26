@@ -11,6 +11,7 @@ import { resolveLogicalDate, toLogicalDayMinutes } from './logicalDate';
 import { isRegularTaskVisibleOnDate } from './taskDateVisibility';
 import { formatDuration } from './timeUtils';
 import { DEFAULT_DAILY_SUMMARY_SECTIONS } from '../shared/settings';
+import { sumSafePositive, toSafePositiveNumber } from './numberSanitize';
 
 export type DailySummaryDisplayFocusLog = FocusLog & {
   sessionStartTime?: string;
@@ -33,7 +34,7 @@ function mergeFocusSessionLogs(logs: FocusLog[], dayStartHour = 0): FocusLog {
   return {
     ...first,
     endTime: last.endTime,
-    duration: sorted.reduce((sum, log) => sum + log.duration, 0),
+    duration: sumSafePositive(sorted.map((log) => log.duration)),
   };
 }
 
@@ -51,7 +52,9 @@ export function buildDailySummaryDisplayFocusLogs(
   targetDate: string,
   dayStartHour = 0,
 ): DailySummaryDisplayFocusLog[] {
-  const activeFocusLogs = focusLogs.filter(isActiveFocusLog);
+  const activeFocusLogs = focusLogs.filter(
+    (log) => isActiveFocusLog(log) && toSafePositiveNumber(log.duration) > 0,
+  );
   const todayFocusLogs = activeFocusLogs
     .filter((log) => log.date === targetDate)
     .sort((a, b) => toLogicalDayMinutes(a.startTime, dayStartHour) - toLogicalDayMinutes(b.startTime, dayStartHour));
@@ -167,8 +170,10 @@ export function buildDailySummaryExportData(
     habitStreaks[habit.id] = calculateHabitStreak(habit, data.habitRecords || [], targetDate, resolvedDayStartHour);
   });
 
-  const activeTodayFocusLogs = data.focusLogs.filter((log) => log.date === targetDate && isActiveFocusLog(log));
-  const totalFocusTime = activeTodayFocusLogs.reduce((acc, cur) => acc + cur.duration, 0);
+  const activeTodayFocusLogs = data.focusLogs.filter(
+    (log) => log.date === targetDate && isActiveFocusLog(log) && toSafePositiveNumber(log.duration) > 0,
+  );
+  const totalFocusTime = sumSafePositive(activeTodayFocusLogs.map((cur) => cur.duration));
   const focusLogs = buildDailySummaryDisplayFocusLogs(data.focusLogs, targetDate, resolvedDayStartHour);
   const sectionVisibility = {
     ...DEFAULT_DAILY_SUMMARY_SECTIONS,

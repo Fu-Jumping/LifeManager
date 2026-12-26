@@ -4,9 +4,9 @@
  */
 
 :root {
-  --lm-home-ui-font: 'OPPO Sans 4.0', 'Noto Sans SC', 'Microsoft YaHei', sans-serif;
+  --lm-home-ui-font: 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', system-ui, sans-serif;
   --lm-home-title-font: 'ChillJinshuSong Compact', 'Songti SC', 'Noto Serif SC', serif;
-  --lm-home-brand-font: 'Google Sans Flex', 'OPPO Sans 4.0', 'Noto Sans SC', 'Microsoft YaHei', sans-serif;
+  --lm-home-brand-font: 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', system-ui, sans-serif;
   --lm-frame-chrome: var(--lm-sidebar-bg);
   --lm-frame-surface: var(--lm-paper-bg);
   --lm-frame-ink: var(--lm-paper-text);

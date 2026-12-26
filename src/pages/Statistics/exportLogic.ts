@@ -44,7 +44,7 @@ export const buildCountProgressTrend = ({
   const valuesByDate: Record<string, number> = {};
 
   records.forEach((record) => {
-    if (record.deletedAt || record.taskId !== taskId) {
+    if (record.deletedAt || record.taskId !== taskId || !Number.isFinite(record.delta)) {
       return;
     }
 

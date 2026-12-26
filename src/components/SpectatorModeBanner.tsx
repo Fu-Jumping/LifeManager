@@ -477,48 +477,50 @@ export const SpectatorModeBanner: React.FC<SpectatorModeBannerProps> = ({
             </DSButton>
           </div>
         </div>
-        {pendingForceUndoBatchId ? (
-          <PaperModal
-            open
-            onClose={handleCancelForceUndoModal}
-            closeDisabled={isUndoingReceipt}
-            kind="detail"
-            size="compact"
-            width={460}
-            stackLevel={2}
-            zIndex={1350}
-            fixedFooter
-            title="检测到后续新修改"
-            dataTestId="spectator-banner-force-undo-modal"
-            footer={(
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-                <DSButton
-                  intent="solid"
-                  mode="outlined"
-                  disabled={isUndoingReceipt}
-                  onClick={handleCancelForceUndoModal}
-                >
-                  取消
-                </DSButton>
-                <DSButton
-                  intent="danger"
-                  mode="primary"
-                  icon="undo"
-                  loading={isUndoingReceipt}
-                  disabled={isUndoingReceipt}
-                  onClick={() => void executeUndoReceipt(pendingForceUndoBatchId, true)}
-                  data-testid="spectator-banner-force-undo-confirm"
-                >
-                  覆盖并强制撤销
-                </DSButton>
-              </div>
-            )}
-          >
-            <div style={{ lineHeight: 1.6 }}>
-              该批次完成后，本机数据或笔记已有新的修改。继续撤销将会覆盖这些后续改动，并恢复到该批次执行前的状态。
+        <PaperModal
+          open={Boolean(pendingForceUndoBatchId)}
+          onClose={handleCancelForceUndoModal}
+          closeDisabled={isUndoingReceipt}
+          kind="detail"
+          size="compact"
+          width={460}
+          stackLevel={2}
+          zIndex={1350}
+          fixedFooter
+          title="检测到后续新修改"
+          dataTestId="spectator-banner-force-undo-modal"
+          footer={(
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+              <DSButton
+                intent="solid"
+                mode="outlined"
+                disabled={isUndoingReceipt}
+                onClick={handleCancelForceUndoModal}
+              >
+                取消
+              </DSButton>
+              <DSButton
+                intent="danger"
+                mode="primary"
+                icon="undo"
+                loading={isUndoingReceipt}
+                disabled={isUndoingReceipt}
+                onClick={() => {
+                  if (pendingForceUndoBatchId) {
+                    void executeUndoReceipt(pendingForceUndoBatchId, true);
+                  }
+                }}
+                data-testid="spectator-banner-force-undo-confirm"
+              >
+                覆盖并强制撤销
+              </DSButton>
             </div>
-          </PaperModal>
-        ) : null}
+          )}
+        >
+          <div style={{ lineHeight: 1.6 }}>
+            该批次完成后，本机数据或笔记已有新的修改。继续撤销将会覆盖这些后续改动，并恢复到该批次执行前的状态。
+          </div>
+        </PaperModal>
       </div>
     );
   }

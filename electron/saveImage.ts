@@ -109,7 +109,13 @@ export const sanitizeExportFileName = (fileName: string): { name: string; ext: s
 const BASE64_PAYLOAD_RE = /^[A-Za-z0-9+/=\s]+$/;
 
 export const writeBase64ImageFile = async (filePath: string, data: string) => {
-  if (typeof data !== 'string' || !DATA_URL_BASE64_PREFIX_RE.test(data)) {
+  if (typeof data !== 'string') {
+    throw new Error('导出图片数据无效或已超过画布尺寸上限');
+  }
+  if (data.length > MAX_SAVE_IMAGE_BASE64_LENGTH) {
+    throw new Error('导出图片数据过大，无法保存');
+  }
+  if (!DATA_URL_BASE64_PREFIX_RE.test(data)) {
     throw new Error('导出图片数据无效或已超过画布尺寸上限');
   }
   const base64Data = data.replace(DATA_URL_BASE64_PREFIX_RE, '').trim();

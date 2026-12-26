@@ -597,6 +597,20 @@ const extractSidebarItemKey = (element: Element | null): string | null => {
   return null;
 };
 
+const markRendererMounted = (): void => {
+  if (typeof window === 'undefined') return;
+  const win = window as Window & { __lmMarkRendererMounted?: () => void };
+  win.__lmMarkRendererMounted?.();
+};
+
+const SplashMountTracker: React.FC<{ onMounted: () => void }> = ({ onMounted }) => {
+  useLayoutEffect(() => {
+    onMounted();
+  }, [onMounted]);
+
+  return null;
+};
+
 const SidebarMenuMountNotifier: React.FC<{ onMounted: () => void }> = ({ onMounted }) => {
   useLayoutEffect(() => {
     onMounted();
@@ -703,6 +717,8 @@ const AppInner: React.FC = () => {
     [userSettings?.schedule?.dayStartHour],
   );
   const [sidebarMenuInteractive, setSidebarMenuInteractive] = useState(false);
+  const [updateNotificationReady, setUpdateNotificationReady] = useState(false);
+  const splashMountedRef = useRef(false);
   const [externalMutatedCount, setExternalMutatedCount] = useState(0);
   const [recentExternalReceipt, setRecentExternalReceipt] = useState<ExternalWriteReceipt | null>(null);
   const receiptTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -730,10 +746,34 @@ const AppInner: React.FC = () => {
   const sfxVolumeRef = useRef(0.5);
   const buttonSfxPoolRef = useRef<Record<string, HTMLAudioElement>>({});
 
+  const handleSplashMounted = useCallback(() => {
+    splashMountedRef.current = true;
+  }, []);
+
+  const activateSidebarMenuInteractive = useCallback(() => {
+    setSidebarMenuInteractive(true);
+  }, []);
+
   useEffect(() => {
     if (!showSplash) {
+      splashMountedRef.current = false;
       releaseBootSplash();
+      markRendererMounted();
+      return undefined;
     }
+
+    const failsafeTimer = window.setTimeout(() => {
+      if (splashMountedRef.current) return;
+      console.warn('[LifeManager] 开屏模块加载超时，已自动跳过');
+      releaseBootSplash();
+      markRendererMounted();
+      setShowSplash(false);
+      sessionStorage.setItem('splashShown', 'true');
+    }, 2000);
+
+    return () => {
+      window.clearTimeout(failsafeTimer);
+    };
   }, [showSplash]);
 
   useEffect(() => {
@@ -965,13 +1005,25 @@ const AppInner: React.FC = () => {
     const handleFocusOut = (event: FocusEvent) => {
       const container = sidebarMenuScrollRef.current;
       const target = event.target as Element | null;
-      if (!container || !target || !container.contains(target)) {
+      if (!container || !target || !target.isConnected || !container.contains(target)) {
         return;
       }
       const nextTarget = event.relatedTarget as Element | null;
-      if (!nextTarget || !container.contains(nextTarget)) {
-        focusedSidebarKeyRef.current = null;
+      if (nextTarget && container.contains(nextTarget)) {
+        return;
       }
+      if (nextTarget) {
+        focusedSidebarKeyRef.current = null;
+        return;
+      }
+      queueMicrotask(() => {
+        if (!target.isConnected) return;
+        const currentActive = document.activeElement;
+        if (currentActive && currentActive !== document.body && container.contains(currentActive)) {
+          return;
+        }
+        focusedSidebarKeyRef.current = null;
+      });
     };
 
     document.addEventListener('focusin', handleFocusIn);
@@ -1003,15 +1055,55 @@ const AppInner: React.FC = () => {
     }
   }, []);
 
+  useLayoutEffect(() => {
+    if (sidebarMenuInteractive) {
+      restoreSidebarFocusAfterSwap();
+    }
+  }, [sidebarMenuInteractive, restoreSidebarFocusAfterSwap]);
+
   useEffect(() => {
-    const timer = window.setTimeout(() => {
-      setSidebarMenuInteractive(true);
-    }, 0);
+    if (showSplash || updateNotificationReady) {
+      return undefined;
+    }
+
+    const cancelPreload = scheduleStartupPreload(
+      () => {
+        setUpdateNotificationReady(true);
+      },
+      { priority: 'background', delayMs: 400 },
+    );
+
+    const fallbackTimer = window.setTimeout(() => {
+      setUpdateNotificationReady(true);
+    }, 400);
 
     return () => {
-      window.clearTimeout(timer);
+      cancelPreload();
+      window.clearTimeout(fallbackTimer);
     };
-  }, []);
+  }, [showSplash, updateNotificationReady]);
+
+  useEffect(() => {
+    if (showSplash || sidebarMenuInteractive) {
+      return undefined;
+    }
+
+    const cancelPreload = scheduleStartupPreload(
+      () => {
+        setSidebarMenuInteractive(true);
+      },
+      { priority: 'background', delayMs: 1200 },
+    );
+
+    const fallbackTimer = window.setTimeout(() => {
+      setSidebarMenuInteractive(true);
+    }, 1200);
+
+    return () => {
+      cancelPreload();
+      window.clearTimeout(fallbackTimer);
+    };
+  }, [showSplash, sidebarMenuInteractive]);
 
   useEffect(() => {
     const handler = (e: MouseEvent) => {
@@ -2034,16 +2126,18 @@ const AppInner: React.FC = () => {
             onError={(error) => {
               console.error('[LifeManager] 开屏动画异常，已跳过：', error);
               releaseBootSplash();
+              markRendererMounted();
               setShowSplash(false);
               sessionStorage.setItem('splashShown', 'true');
             }}
           >
             <Suspense fallback={null}>
+              <SplashMountTracker onMounted={handleSplashMounted} />
               <SplashScreen onFinish={handleSplashFinish} />
             </Suspense>
           </SectionErrorBoundary>
         ) : null}
-        {sidebarMenuInteractive ? (
+        {updateNotificationReady ? (
           <SectionErrorBoundary
             fallback={null}
             onError={(error) => {
@@ -2141,6 +2235,7 @@ const AppInner: React.FC = () => {
                     ref={sidebarMenuScrollRef}
                     className="lm-sidebar-menu-scroll"
                     data-testid="lm-sidebar-menu-scroll"
+                    onPointerEnter={activateSidebarMenuInteractive}
                     onFocusCapture={(event) => {
                       const key = extractSidebarItemKey(event.target as Element | null);
                       if (key) {

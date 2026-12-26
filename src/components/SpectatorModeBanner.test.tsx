@@ -841,11 +841,17 @@ describe('Wave 3 Track E1: externalAgentLeaseState & write guards & SpectatorMod
         expect(modal).toBeInTheDocument();
 
         fireEvent.click(screen.getByRole('button', { name: '取消' }));
+        expect(screen.getByTestId('spectator-banner-force-undo-modal')).toHaveClass('paper-modal__shell--closing');
+        expect(dismissSpy).not.toHaveBeenCalled();
+
+        await act(async () => {
+          vi.advanceTimersByTime(600);
+        });
         expect(screen.queryByTestId('spectator-banner-force-undo-modal')).toBeNull();
         expect(dismissSpy).not.toHaveBeenCalled();
 
         await act(async () => {
-          vi.advanceTimersByTime(4999);
+          vi.advanceTimersByTime(4399);
         });
         expect(dismissSpy).not.toHaveBeenCalled();
 

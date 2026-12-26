@@ -62,7 +62,7 @@ describe('AI 工作台纸面令牌合同', () => {
     expect(paperCss).toContain('--lm-paper-bg: #FBF9F6');
     expect(paperCss).toContain('--lm-paper-surface: #FFFFFF');
     expect(paperCss).toContain('--lm-paper-text: #1B1C1A');
-    expect(paperCss).toContain('--lm-paper-accent: #2A8851');
+    expect(paperCss).toContain('--lm-paper-accent: #247D4A');
     expect(readDeclaration(tokenCss, '--awb-bg')).toBe('var(--lm-paper-bg)');
     expect(readDeclaration(tokenCss, '--awb-surface')).toBe('var(--lm-paper-surface)');
     expect(readDeclaration(tokenCss, '--awb-text')).toBe('var(--lm-paper-text)');

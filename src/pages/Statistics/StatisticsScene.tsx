@@ -10,6 +10,7 @@ import { PaperPage, paperFloatingPanelClassNames } from '../../components/paper'
 import { DSButton, DSGhostButton, DSSegmented, FigmaIcon, getSidebarToggleIconName } from '../../components/design-system';
 import { useTransientScrollbar } from '../../hooks/useTransientScrollbar';
 import { formatLogicalDate, isValidCalendarDate } from '../../utils/logicalDate';
+import { toSafeFiniteNonNegative } from '../../utils/numberSanitize';
 import { buildStatisticsViewModel } from './statisticsMetrics';
 import type {
   StatisticsViewModel,
@@ -120,13 +121,8 @@ type StatTipHandlers = {
   offTip: () => void;
 };
 
-const toSafeFinite = (value: unknown, fallback = 0): number =>
-  typeof value === 'number' && Number.isFinite(value) ? value : fallback;
-
-const toSafeNonNegative = (value: unknown, fallback = 0): number => {
-  const finite = toSafeFinite(value, fallback);
-  return finite > 0 ? finite : 0;
-};
+const toSafeNonNegative = (value: unknown, fallback = 0): number =>
+  toSafeFiniteNonNegative(value, fallback);
 
 const formatDenseBarValue = (value: number, unit: string): string => {
   if (value <= 0) return '';
@@ -1104,7 +1100,7 @@ const buildDimensionCharts = (
           key="sleep-tags"
           title="睡前标签频次"
           rows={model.sleepTagFrequency.map((row) => ({ name: row.name, meta: `记录 ${toSafeNonNegative(row.count)} 晚` }))}
-          note={`共 ${qualityTotal} 晚`}
+          note={`共 ${toSafeNonNegative(model.sleepRecordedNights)} 晚`}
         />,
         <StackSection key="sleep-quality" title="睡眠质量分布" rows={qualityRows} note={`平均 ${safeSleepQuality}`} wide={isWideTrend} tip={tip} />,
       ];

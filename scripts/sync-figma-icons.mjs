@@ -493,6 +493,20 @@ function sanitizeSvg(rawSvg, { preserveOriginal = false, stripFillOpacity = fals
   inner = inner.replace(/<rect[^>]*fill="white"[^>]*width="96"[^>]*height="96"[^>]*\/?>/gi, '');
   inner = inner.replace(/<rect[^>]*fill="#FFFFFF"[^>]*\/?>/gi, '');
 
+  // Strip full-canvas white outer cutout mask paths before white -> currentColor normalization
+  inner = inner.replace(/<path\b[^>]*\bd="M0\s+96H96V0H0V96Z[^"]*"[^>]*\bfill="white"[^>]*\/?>/gi, '');
+  inner = inner.replace(/<path\b[^>]*\bfill="white"[^>]*\bd="M0\s+96H96V0H0V96Z[^"]*"[^>]*\/?>/gi, '');
+
+  // Remove empty <clipPath> definitions and empty <defs> wrappers, then unwrap orphaned clip-path <g>
+  inner = inner.replace(/<clipPath\b[^>]*>\s*<\/clipPath>/gi, '');
+  inner = inner.replace(/<defs\b[^>]*>\s*<\/defs>/gi, '');
+  inner = inner.replace(/<g\b([^>]*?)\bclip-path="url\(#([^)]+)\)"([^>]*)>([\s\S]*?)<\/g>/gi, (full, before, clipId, after, content) => {
+    const idExists = new RegExp(`id=["']${clipId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}["']`).test(inner);
+    if (idExists) return full;
+    const remainingAttrs = `${before} ${after}`.trim();
+    return remainingAttrs ? `<g ${remainingAttrs}>${content}</g>` : content;
+  });
+
   if (!preserveOriginal) {
     // Normalize CSS variable or solid monochrome hex fills/strokes to currentColor
     inner = inner.replace(/var\(--fill-0,\s*#[0-9A-Fa-f]{3,8}\)/g, 'currentColor');

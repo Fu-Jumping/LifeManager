@@ -1,3 +1,5 @@
+import { showGlobalToast } from '../services/globalToast';
+
 type Html2CanvasFunction = typeof import('html2canvas')['default'];
 type Html2CanvasOptions = NonNullable<Parameters<Html2CanvasFunction>[1]>;
 
@@ -234,15 +236,17 @@ const enqueueExportCapture = <T>(task: () => Promise<T>): Promise<T> => {
   return next;
 };
 
-// Leave headroom under Chromium's ~2^28 pixel canvas area cap and 32,767px single-axis cap.
-const MAX_EXPORT_PIXELS = 2 ** 26;
-const MAX_EXPORT_DIMENSION = 32_767;
+// Cap canvas dimensions and pixel area under Windows Direct3D11/ANGLE 16,384px texture limits
+// (~137MB RGBA peak) and align rendered PNG payload limit with electron/saveImage.ts.
+const MAX_EXPORT_PIXELS = 36_000_000;
+const MAX_EXPORT_DIMENSION = 16_384;
+const MAX_EXPORT_BASE64_LENGTH = 70 * 1024 * 1024;
 const EXPORT_FONT_TIMEOUT_MS = 3_000;
 const EXPORT_IMAGE_TIMEOUT_MS = 6_000;
 
 export class ExportTooLargeError extends Error {
-  constructor() {
-    super('导出内容过长，请精简内容后重试');
+  constructor(message = '导出内容过长（超过 16384px 画布上限），请精简内容或分段导出后重试') {
+    super(message);
     this.name = 'ExportTooLargeError';
   }
 }
@@ -412,15 +416,61 @@ export const waitForExportCaptureReady = async (
   await prepareExportCaptureReady(element, frameCount);
 };
 
+type ExportImageKind = 'empty' | 'data' | 'same-origin-bundled' | 'local-user' | 'remote-http';
+type ImageStripMode = 'none' | 'strip-remote' | 'strip-remote-and-local';
+
+const classifyExportImageSource = (rawSrc: string): ExportImageKind => {
+  const src = rawSrc.trim();
+  if (!src) {
+    return 'empty';
+  }
+  const lower = src.toLowerCase();
+  if (lower.startsWith('data:') || lower.startsWith('blob:')) {
+    return 'data';
+  }
+  if (lower.startsWith('lifemanager-file:') || lower.startsWith('file:')) {
+    return 'local-user';
+  }
+  if (src.startsWith('//')) {
+    return 'remote-http';
+  }
+  if (lower.startsWith('http://') || lower.startsWith('https://')) {
+    if (typeof window !== 'undefined' && window.location) {
+      const { protocol, origin } = window.location;
+      if ((protocol === 'http:' || protocol === 'https:') && origin && origin !== 'null') {
+        try {
+          if (new URL(src, window.location.href).origin === origin) {
+            return 'same-origin-bundled';
+          }
+        } catch {
+          // Fall through to remote-http when URL parsing fails.
+        }
+      }
+    }
+    return 'remote-http';
+  }
+  return 'same-origin-bundled';
+};
+
+const isNonBundledExportImage = (kind: ExportImageKind): boolean => (
+  kind === 'remote-http' || kind === 'local-user'
+);
+
+const getImageSrcForClassification = (img: HTMLImageElement): string => (
+  img.getAttribute('src') ?? img.src ?? ''
+);
+
 const sanitizeFailedExportImagesInClone = (
   root: HTMLElement,
-  options?: { stripAllNonDataImages?: boolean },
+  stripMode: ImageStripMode,
 ) => {
   root.querySelectorAll<HTMLImageElement>('img').forEach((img) => {
     const isMarkedFailed = img.getAttribute(EXPORT_IMAGE_FAILED_ATTR) === '1';
-    const src = img.getAttribute('src') ?? '';
-    const isNonDataImage = Boolean(src && !src.startsWith('data:'));
-    if (isMarkedFailed || (options?.stripAllNonDataImages && isNonDataImage)) {
+    const kind = classifyExportImageSource(getImageSrcForClassification(img));
+    const shouldStripByMode =
+      (stripMode === 'strip-remote' && kind === 'remote-http')
+      || (stripMode === 'strip-remote-and-local' && (kind === 'remote-http' || kind === 'local-user'));
+    if (isMarkedFailed || shouldStripByMode) {
       img.removeAttribute('src');
       img.removeAttribute('srcset');
       img.style.visibility = 'hidden';
@@ -484,14 +534,20 @@ export const captureElementToPngDataUrl = (
   };
   const hasSvg = element.tagName.toLowerCase() === 'svg' || Boolean(element.querySelector('svg'));
 
-  const buildCaptureOptions = (stripAllNonDataImages: boolean): Html2CanvasOptions => {
-    const needsOnclone = Boolean(exportHost || userOnclone || hasSvg || failedImages.size > 0 || stripAllNonDataImages);
+  const buildCaptureOptions = (stripMode: ImageStripMode, scaleOverride: number): Html2CanvasOptions => {
+    const scaledOptions: Html2CanvasOptions = {
+      ...baseHtml2canvasOptions,
+      ...(html2canvasOptions.scale !== undefined || scaleOverride !== requestedScale
+        ? { scale: scaleOverride }
+        : {}),
+    };
+    const needsOnclone = Boolean(exportHost || userOnclone || hasSvg || failedImages.size > 0 || stripMode !== 'none');
     if (!needsOnclone) {
-      return baseHtml2canvasOptions;
+      return scaledOptions;
     }
 
     return {
-      ...baseHtml2canvasOptions,
+      ...scaledOptions,
       onclone: async (clonedDocument, clonedElement) => {
         const targetElement =
           (clonedElement as HTMLElement | null | undefined)
@@ -504,7 +560,7 @@ export const captureElementToPngDataUrl = (
           ?? clonedDocument.body;
 
         if (targetElement) {
-          sanitizeFailedExportImagesInClone(targetElement, { stripAllNonDataImages });
+          sanitizeFailedExportImagesInClone(targetElement, stripMode);
           inlineSvgComputedColors(targetElement, clonedDocument);
         }
 
@@ -520,8 +576,8 @@ export const captureElementToPngDataUrl = (
             });
             clonedDocument.documentElement.className = '';
             clonedDocument.body.className = '';
-            const resolvedDocBg = typeof baseHtml2canvasOptions.backgroundColor === 'string' && baseHtml2canvasOptions.backgroundColor
-              ? neutralizeCssColorFunctions(baseHtml2canvasOptions.backgroundColor)
+            const resolvedDocBg = typeof scaledOptions.backgroundColor === 'string' && scaledOptions.backgroundColor
+              ? neutralizeCssColorFunctions(scaledOptions.backgroundColor)
               : '#ffffff';
             clonedDocument.documentElement.style.setProperty('background-color', resolvedDocBg, 'important');
             clonedDocument.documentElement.style.setProperty('transition', 'none', 'important');
@@ -561,14 +617,18 @@ export const captureElementToPngDataUrl = (
       exportHost.setAttribute(EXPORT_CAPTURE_HOST_ACTIVE_ATTR, captureId);
     }
 
+    const skippedNonBundledImages = new Set<HTMLImageElement>();
     failedImages.forEach((image) => {
       image.setAttribute(EXPORT_IMAGE_FAILED_ATTR, '1');
       markedFailedImages.push(image);
+      if (isNonBundledExportImage(classifyExportImageSource(getImageSrcForClassification(image)))) {
+        skippedNonBundledImages.add(image);
+      }
     });
 
     const { default: html2canvas } = await import('html2canvas');
-    const renderCanvasToPng = async (stripAllNonDataImages: boolean): Promise<string> => {
-      const canvas = await html2canvas(element, buildCaptureOptions(stripAllNonDataImages));
+    const renderCanvasToPng = async (stripMode: ImageStripMode, scaleOverride = safeScale): Promise<string> => {
+      const canvas = await html2canvas(element, buildCaptureOptions(stripMode, scaleOverride));
       if (!canvas || canvas.width <= 0 || canvas.height <= 0) {
         throw new ExportTooLargeError();
       }
@@ -576,16 +636,63 @@ export const captureElementToPngDataUrl = (
       if (!dataUrl || !dataUrl.startsWith('data:image/png;base64,') || dataUrl.length <= 'data:image/png;base64,'.length) {
         throw new ExportTooLargeError();
       }
+      if (dataUrl.length > MAX_EXPORT_BASE64_LENGTH) {
+        if (scaleOverride > 1) {
+          return renderCanvasToPng(stripMode, 1);
+        }
+        throw new ExportTooLargeError('导出图片体积过大，请精简内容或分段导出后重试');
+      }
       return dataUrl;
     };
 
-    try {
-      return await renderCanvasToPng(false);
-    } catch (error) {
-      if (isImageOrTaintExportError(error) && element.querySelector('img')) {
-        console.warn('Export image load or CORS taint encountered; retrying without external images:', error);
-        return await renderCanvasToPng(true);
+    const notifyIfSkippedImages = () => {
+      if (skippedNonBundledImages.size > 0) {
+        showGlobalToast({
+          type: 'warning',
+          content: `已跳过 ${skippedNonBundledImages.size} 张无法读取的外部图片`,
+        });
       }
+    };
+
+    try {
+      const dataUrl = await renderCanvasToPng('none');
+      notifyIfSkippedImages();
+      return dataUrl;
+    } catch (error) {
+      if (!isImageOrTaintExportError(error) || !element.querySelector('img')) {
+        throw error;
+      }
+
+      const allImages = Array.from(element.querySelectorAll<HTMLImageElement>('img'));
+      const remoteHttpImages = allImages.filter(
+        (img) => !failedImages.has(img) && classifyExportImageSource(getImageSrcForClassification(img)) === 'remote-http',
+      );
+      const localUserImages = allImages.filter(
+        (img) => !failedImages.has(img) && classifyExportImageSource(getImageSrcForClassification(img)) === 'local-user',
+      );
+
+      if (remoteHttpImages.length > 0) {
+        console.warn('Export image load or CORS taint encountered; retrying without remote HTTP images:', error);
+        remoteHttpImages.forEach((img) => skippedNonBundledImages.add(img));
+        try {
+          const dataUrl = await renderCanvasToPng('strip-remote');
+          notifyIfSkippedImages();
+          return dataUrl;
+        } catch (pass1Error) {
+          if (!isImageOrTaintExportError(pass1Error) || localUserImages.length === 0) {
+            throw pass1Error;
+          }
+          console.warn('Export image taint persisted after stripping remote HTTP images; retrying without local user images:', pass1Error);
+        }
+      }
+
+      if (localUserImages.length > 0) {
+        localUserImages.forEach((img) => skippedNonBundledImages.add(img));
+        const dataUrl = await renderCanvasToPng('strip-remote-and-local');
+        notifyIfSkippedImages();
+        return dataUrl;
+      }
+
       throw error;
     }
   } finally {

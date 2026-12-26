@@ -225,5 +225,42 @@ describe('markdownUtils', () => {
     it('returns an empty array for empty markdown', () => {
       expect(extractMarkdownImageSources('')).toEqual([]);
     });
+
+    it('AUD-066: continues scanning after unclosed ![ sequences', () => {
+      expect(extractMarkdownImageSources('![unclosed\n![ok](a.png)')).toEqual(['a.png']);
+    });
+  });
+
+  describe('AUD-066 linear-time serialization', () => {
+    it('completes 50,000 <br> tags and 2,000 unclosed <a> tags in < 100ms without backtracking stalls', () => {
+      const manyBreaks: Block[] = [{ id: '1', type: 'p', content: `${'<br>'.repeat(50_000)}x${'<br>'.repeat(100)}` }];
+      const t0 = performance.now();
+      const serializedBreaks = serializeMarkdown(manyBreaks);
+      const t1 = performance.now();
+      expect(t1 - t0).toBeLessThan(100);
+      expect(serializedBreaks.endsWith('x')).toBe(true);
+      expect(serializedBreaks.length).toBe(50_001);
+
+      const unclosedLinks: Block[] = [{ id: '2', type: 'p', content: `${'<a href="a">'.repeat(2_000)}x` }];
+      const t2 = performance.now();
+      const serializedLinks = serializeMarkdown(unclosedLinks);
+      const t3 = performance.now();
+      expect(t3 - t2).toBeLessThan(100);
+      expect(serializedLinks).toBe('x');
+
+      const repeatedLt: Block[] = [{ id: '3', type: 'p', content: `${'<'.repeat(50_000)}>` }];
+      const t4 = performance.now();
+      const serializedLt = serializeMarkdown(repeatedLt);
+      const t5 = performance.now();
+      expect(t5 - t4).toBeLessThan(100);
+      expect(typeof serializedLt).toBe('string');
+
+      const repeatedAttrQuote: Block[] = [{ id: '4', type: 'p', content: `${'<a href="'.repeat(10_000)}"` }];
+      const t6 = performance.now();
+      const serializedAttrQuote = serializeMarkdown(repeatedAttrQuote);
+      const t7 = performance.now();
+      expect(t7 - t6).toBeLessThan(100);
+      expect(typeof serializedAttrQuote).toBe('string');
+    });
   });
 });

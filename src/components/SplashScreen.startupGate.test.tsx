@@ -29,23 +29,6 @@ vi.mock('../startup/bootSplashBridge', () => ({
   releaseBootSplash: vi.fn(),
 }));
 
-vi.mock('framer-motion', async () => {
-  const react = await import('react');
-  const createMotionComponent = (tag: string) => react.forwardRef<unknown, Record<string, unknown>>(
-    ({ children, ...props }, ref) => react.createElement(tag, { ...props, ref }, children as import('react').ReactNode),
-  );
-
-  return {
-    motion: {
-      div: createMotionComponent('div'),
-      svg: createMotionComponent('svg'),
-      path: createMotionComponent('path'),
-      circle: createMotionComponent('circle'),
-      g: createMotionComponent('g'),
-    },
-  };
-});
-
 describe('SplashScreen startup readiness gate', () => {
   beforeEach(() => {
     vi.useFakeTimers();
@@ -63,7 +46,7 @@ describe('SplashScreen startup readiness gate', () => {
     render(<SplashScreen onFinish={onFinish} />);
 
     act(() => {
-      vi.advanceTimersByTime(4499);
+      vi.advanceTimersByTime(399);
     });
 
     expect(onFinish).not.toHaveBeenCalled();
@@ -74,13 +57,13 @@ describe('SplashScreen startup readiness gate', () => {
     render(<SplashScreen onFinish={onFinish} />);
 
     await act(async () => {
-      vi.advanceTimersByTime(4500);
+      vi.advanceTimersByTime(400);
       await Promise.resolve();
     });
     expect(onFinish).not.toHaveBeenCalled();
 
     await act(async () => {
-      vi.advanceTimersByTime(1200);
+      vi.advanceTimersByTime(240);
       await Promise.resolve();
     });
 
@@ -93,7 +76,7 @@ describe('SplashScreen startup readiness gate', () => {
     render(<SplashScreen onFinish={onFinish} />);
 
     act(() => {
-      vi.advanceTimersByTime(7999);
+      vi.advanceTimersByTime(2499);
     });
     expect(onFinish).not.toHaveBeenCalled();
 
@@ -103,7 +86,7 @@ describe('SplashScreen startup readiness gate', () => {
     expect(onFinish).not.toHaveBeenCalled();
 
     act(() => {
-      vi.advanceTimersByTime(1200);
+      vi.advanceTimersByTime(240);
     });
 
     expect(onFinish).toHaveBeenCalledTimes(1);
@@ -115,14 +98,14 @@ describe('SplashScreen startup readiness gate', () => {
     const { rerender } = render(<SplashScreen onFinish={firstOnFinish} />);
 
     await act(async () => {
-      vi.advanceTimersByTime(2000);
+      vi.advanceTimersByTime(200);
       await Promise.resolve();
     });
 
     rerender(<SplashScreen onFinish={latestOnFinish} />);
 
     await act(async () => {
-      vi.advanceTimersByTime(2500);
+      vi.advanceTimersByTime(200);
       await Promise.resolve();
     });
     expect(firstOnFinish).not.toHaveBeenCalled();
@@ -131,7 +114,7 @@ describe('SplashScreen startup readiness gate', () => {
     rerender(<SplashScreen onFinish={latestOnFinish} />);
 
     await act(async () => {
-      vi.advanceTimersByTime(1200);
+      vi.advanceTimersByTime(240);
       await Promise.resolve();
     });
 
@@ -139,7 +122,7 @@ describe('SplashScreen startup readiness gate', () => {
     expect(latestOnFinish).toHaveBeenCalledTimes(1);
   });
 
-  it('skips immediately when clicked after readiness has settled without waiting 4.5s', async () => {
+  it('skips immediately when clicked after readiness has settled without waiting for min duration', async () => {
     const onFinish = vi.fn();
     render(<SplashScreen onFinish={onFinish} />);
 
@@ -154,7 +137,7 @@ describe('SplashScreen startup readiness gate', () => {
     expect(onFinish).not.toHaveBeenCalled();
 
     act(() => {
-      vi.advanceTimersByTime(249);
+      vi.advanceTimersByTime(149);
     });
     expect(onFinish).not.toHaveBeenCalled();
 
@@ -186,7 +169,7 @@ describe('SplashScreen startup readiness gate', () => {
     });
 
     act(() => {
-      vi.advanceTimersByTime(250);
+      vi.advanceTimersByTime(150);
     });
     expect(onFinish).toHaveBeenCalledTimes(1);
   });
@@ -206,8 +189,19 @@ describe('SplashScreen startup readiness gate', () => {
     });
 
     act(() => {
-      vi.advanceTimersByTime(2000);
+      vi.advanceTimersByTime(500);
     });
     expect(onFinish).toHaveBeenCalledTimes(1);
+  });
+
+  it('renders CORE_SPIRIT without importing framer-motion (AUD-033)', async () => {
+    const fsSpecifier = ['node', 'fs'].join(':');
+    const { readFileSync } = await import(/* @vite-ignore */ fsSpecifier);
+    const splashSource = readFileSync('src/components/SplashScreen.tsx', 'utf8');
+    expect(splashSource).not.toContain('framer-motion');
+    expect(splashSource).not.toContain('useAphorism');
+
+    render(<SplashScreen onFinish={vi.fn()} />);
+    expect(screen.getByText(/种一棵树最好的时间是十年前，其次是现在。/)).toBeInTheDocument();
   });
 });

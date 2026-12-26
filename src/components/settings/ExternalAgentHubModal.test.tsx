@@ -868,4 +868,54 @@ describe('ExternalAgentHubModal', () => {
       window.removeEventListener(EXTERNAL_AGENT_BATCH_UNDONE_EVENT, onBatchUndone as EventListener);
     }
   });
+
+  it('AUD-064: runs PaperModal closing animation and restores focus when cancelling force-undo conflict modal', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const extBatch = createBatches()[0];
+      const undoBatchMock = vi.fn().mockResolvedValueOnce({
+        ok: false,
+        batchId: extBatch.batchId,
+        conflict: true,
+        errorCode: 'POST_BATCH_CONFLICT',
+      });
+
+      Object.defineProperty(window, 'electronAPI', {
+        configurable: true,
+        value: {
+          externalAgentGetStatus: vi.fn(async () => createStatus({ recentBatches: [extBatch] })),
+          externalAgentListAuditBatches: vi.fn(async () => [extBatch]),
+          externalAgentUndoBatch: undoBatchMock,
+        },
+      });
+
+      render(
+        <ExternalAgentHubModal
+          open
+          onClose={vi.fn()}
+          initialTab="audit"
+          initialStatus={createStatus({ recentBatches: [extBatch] })}
+          initialBatches={[extBatch]}
+        />,
+      );
+
+      const undoBtn = screen.getByRole('button', { name: '一键整批撤销' });
+      undoBtn.focus();
+      fireEvent.click(undoBtn);
+
+      const confirmModal = await screen.findByTestId('external-agent-force-undo-modal');
+      expect(confirmModal).toBeInTheDocument();
+
+      fireEvent.click(within(confirmModal).getByRole('button', { name: '取消' }));
+      expect(confirmModal).toHaveClass('paper-modal__shell--closing');
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(600);
+      });
+      expect(screen.queryByTestId('external-agent-force-undo-modal')).toBeNull();
+      expect(document.activeElement).toBe(undoBtn);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

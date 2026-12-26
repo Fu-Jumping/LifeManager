@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { cleanup, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 
 const mockAppDependencies = (showSplashScreen = true) => {
@@ -64,6 +64,7 @@ describe('App lazy splash loading', () => {
   });
 
   afterEach(() => {
+    cleanup();
     vi.resetModules();
     vi.clearAllMocks();
     sessionStorage.clear();
@@ -156,5 +157,53 @@ describe('App lazy splash loading', () => {
     render(<App />);
 
     expect(await screen.findByTestId('app-splash-screen', {}, { timeout: 5000 })).toBeInTheDocument();
+  });
+
+  it('AUD-033: releases boot splash and enters the main app when lazy SplashScreen stalls > 2000ms', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      mockAppDependencies(true);
+
+      const neverResolvingPromise = new Promise<{ default: React.ComponentType<any> }>(() => undefined);
+      vi.doMock('./components/SplashScreen', () => {
+        throw neverResolvingPromise;
+      });
+
+      const releaseBootSplash = vi.fn();
+      vi.doMock('./startup/bootSplashBridge', () => ({
+        releaseBootSplash,
+      }));
+
+      const markMounted = vi.fn();
+      (window as unknown as { __lmMarkRendererMounted?: () => void }).__lmMarkRendererMounted = markMounted;
+
+      (window as unknown as { electronAPI?: unknown }).electronAPI = {
+        minimize: vi.fn(),
+        toggleMaximize: vi.fn(),
+        close: vi.fn(),
+        onUpdateAvailable: vi.fn(() => () => {}),
+        onUpdateDownloaded: vi.fn(() => () => {}),
+        onUpdateError: vi.fn(() => () => {}),
+        onMaximizedChange: vi.fn(() => () => {}),
+        onZoomChanged: vi.fn(() => () => {}),
+        onOpenPage: vi.fn(() => () => {}),
+      };
+
+      const { default: App } = await import('./App');
+      const { act } = await import('@testing-library/react');
+      render(<App />);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2100);
+      });
+
+      expect(releaseBootSplash).toHaveBeenCalled();
+      expect(markMounted).toHaveBeenCalled();
+      expect(sessionStorage.getItem('splashShown')).toBe('true');
+      expect(await screen.findByTestId('daily-summary-page')).toBeInTheDocument();
+    } finally {
+      delete (window as unknown as { __lmMarkRendererMounted?: () => void }).__lmMarkRendererMounted;
+      vi.useRealTimers();
+    }
   });
 });

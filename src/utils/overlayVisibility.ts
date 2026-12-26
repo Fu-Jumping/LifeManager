@@ -8,6 +8,7 @@ const HIDDEN_OVERLAY_ANCESTOR_SELECTOR = [
   '.ant-dropdown-hidden',
   '.ant-drawer-content-wrapper-hidden',
   '.ant-drawer:not(.ant-drawer-open)',
+  '.paper-modal-wrap--closing',
   '.paper-modal--closing',
   '.paper-modal__shell--closing',
 ].join(', ');
@@ -52,8 +53,16 @@ const isElementSelfHidden = (element: Element): boolean => {
     || element.classList.contains('ant-picker-dropdown-hidden')
     || element.classList.contains('ant-dropdown-hidden')
     || element.classList.contains('ant-drawer-content-wrapper-hidden')
+    || element.classList.contains('paper-modal-wrap--closing')
     || element.classList.contains('paper-modal--closing')
     || element.classList.contains('paper-modal__shell--closing')
+  ) {
+    return true;
+  }
+  if (
+    element.classList.contains('ant-modal-wrap')
+    && element.querySelector('.paper-modal--closing, .paper-modal-motion-leave')
+    && !element.querySelector('.paper-modal:not(.paper-modal--closing):not(.paper-modal-motion-leave)')
   ) {
     return true;
   }
@@ -61,13 +70,21 @@ const isElementSelfHidden = (element: Element): boolean => {
     return true;
   }
   if (element instanceof HTMLElement) {
-    if (element.style.display === 'none' || element.style.visibility === 'hidden') {
+    if (
+      element.style.display === 'none'
+      || element.style.visibility === 'hidden'
+      || (element.style.pointerEvents === 'none' && element.style.opacity === '0')
+    ) {
       return true;
     }
   }
   if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
     const computed = window.getComputedStyle(element);
-    if (computed.display === 'none' || computed.visibility === 'hidden') {
+    if (
+      computed.display === 'none'
+      || computed.visibility === 'hidden'
+      || (computed.pointerEvents === 'none' && computed.opacity === '0')
+    ) {
       return true;
     }
   }

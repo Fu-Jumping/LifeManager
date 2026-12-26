@@ -366,4 +366,107 @@ describe('Paper components', () => {
     expect(dialogs[1]).toHaveClass('paper-modal--stack-top');
     expect(wraps[1]).toHaveStyle({ zIndex: '1100' });
   });
+
+  it('AUD-058 & AUD-064: marks wrap closing immediately for hasVisibleOverlay() and restores focus to trigger after 560ms close (standalone Escape + nested stackLevel=2)', async () => {
+    const { act } = await import('@testing-library/react');
+    const { useState } = await import('react');
+    const { hasVisibleOverlay } = await import('../../utils/overlayVisibility');
+
+    vi.useFakeTimers();
+    try {
+      const Harness = () => {
+        const [standaloneOpen, setStandaloneOpen] = useState(false);
+        const [outerOpen, setOuterOpen] = useState(false);
+        const [innerOpen, setInnerOpen] = useState(false);
+        return (
+          <div>
+            <button type="button" data-testid="standalone-trigger" onClick={() => setStandaloneOpen(true)}>
+              打开独立弹窗
+            </button>
+            <PaperModal open={standaloneOpen} title="独立焦点弹窗" onClose={() => setStandaloneOpen(false)}>
+              <input data-testid="standalone-input" aria-label="独立输入" />
+            </PaperModal>
+
+            <button type="button" data-testid="outer-trigger" onClick={() => setOuterOpen(true)}>
+              打开外层
+            </button>
+            <PaperModal open={outerOpen} title="外层焦点弹窗" onClose={() => setOuterOpen(false)}>
+              <button type="button" data-testid="inner-trigger" onClick={() => setInnerOpen(true)}>
+                打开内层
+              </button>
+              <PaperModal
+                open={innerOpen}
+                stackLevel={2}
+                title="内层焦点弹窗"
+                onClose={() => setInnerOpen(false)}
+              >
+                <input data-testid="inner-input" aria-label="内层输入" />
+              </PaperModal>
+            </PaperModal>
+          </div>
+        );
+      };
+
+      render(<Harness />);
+
+      // 1) Standalone modal: open via trigger, close via Escape -> wrap marked closing immediately, focus restored only after 560ms
+      const standaloneTrigger = screen.getByTestId('standalone-trigger');
+      standaloneTrigger.focus();
+      fireEvent.click(standaloneTrigger);
+
+      const standaloneInput = screen.getByTestId('standalone-input');
+      standaloneInput.focus();
+      expect(hasVisibleOverlay()).toBe(true);
+
+      fireEvent.keyDown(window, { key: 'Escape', code: 'Escape', keyCode: 27, which: 27 });
+      expect(document.querySelector('.ant-modal-wrap')).toHaveClass('paper-modal-wrap--closing');
+      expect(hasVisibleOverlay()).toBe(false);
+      expect(document.activeElement).not.toBe(standaloneTrigger);
+
+      await act(async () => {
+        vi.advanceTimersByTime(600);
+        await Promise.resolve();
+      });
+      expect(document.activeElement).toBe(standaloneTrigger);
+
+      // 2) Nested stackLevel=2 modal: closing inner restores focus to innerTrigger inside outer; closing outer restores to outerTrigger
+      const outerTrigger = screen.getByTestId('outer-trigger');
+      outerTrigger.focus();
+      fireEvent.click(outerTrigger);
+
+      const innerTrigger = screen.getByTestId('inner-trigger');
+      innerTrigger.focus();
+      fireEvent.click(innerTrigger);
+
+      const innerInput = screen.getByTestId('inner-input');
+      innerInput.focus();
+      expect(hasVisibleOverlay()).toBe(true);
+
+      const closeButtons = screen.getAllByRole('button', { name: '关闭弹窗' });
+      fireEvent.click(closeButtons[closeButtons.length - 1]);
+      const wrapsDuringInnerClose = Array.from(document.querySelectorAll('.ant-modal-wrap'));
+      expect(wrapsDuringInnerClose[1]).toHaveClass('paper-modal-wrap--closing');
+      expect(document.activeElement).not.toBe(innerTrigger);
+
+      await act(async () => {
+        vi.advanceTimersByTime(600);
+        await Promise.resolve();
+      });
+      expect(document.activeElement).toBe(innerTrigger);
+      expect(hasVisibleOverlay()).toBe(true);
+
+      fireEvent.click(screen.getByRole('button', { name: '关闭弹窗' }));
+      expect(document.querySelector('.ant-modal-wrap')).toHaveClass('paper-modal-wrap--closing');
+      expect(hasVisibleOverlay()).toBe(false);
+      expect(document.activeElement).not.toBe(outerTrigger);
+
+      await act(async () => {
+        vi.advanceTimersByTime(600);
+        await Promise.resolve();
+      });
+      expect(document.activeElement).toBe(outerTrigger);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

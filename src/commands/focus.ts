@@ -25,6 +25,7 @@ import type { ElectronAPI } from '../types/electronApi';
 import { findActiveHabitRecord, isActiveFocusLog } from '../utils/syncFilters';
 import { sumTaskProgress } from '../services/progressRecords';
 import { syncProjectTask } from '../services/projectRules';
+import { toSafePositiveNumber } from '../utils/numberSanitize';
 
 export interface FocusSessionWriteOptions {
   dateKind?: 'physical' | 'logical';
@@ -83,11 +84,12 @@ const buildTaskDurationMap = (logs: FocusLog[], taskMap?: ReadonlyMap<string, Ta
   const byTask = new Map<string, number>();
   logs.filter(isActiveFocusLog).forEach((log) => {
     const resolvedTaskId = resolveFocusTaskTargetId(log.taskId, taskMap);
-    if (!resolvedTaskId || Number(log.duration) <= 0) {
+    const duration = toSafePositiveNumber(log.duration);
+    if (!resolvedTaskId || duration <= 0) {
       return;
     }
 
-    byTask.set(resolvedTaskId, (byTask.get(resolvedTaskId) || 0) + log.duration);
+    byTask.set(resolvedTaskId, (byTask.get(resolvedTaskId) || 0) + duration);
   });
   return byTask;
 };
@@ -95,12 +97,13 @@ const buildTaskDurationMap = (logs: FocusLog[], taskMap?: ReadonlyMap<string, Ta
 const buildHabitDurationMap = (logs: FocusLog[]) => {
   const byHabitDate = new Map<string, number>();
   logs.filter(isActiveFocusLog).forEach((log) => {
-    if (!log.habitId) {
+    const duration = toSafePositiveNumber(log.duration);
+    if (!log.habitId || duration <= 0) {
       return;
     }
 
     const key = `${log.habitId}::${log.date}`;
-    byHabitDate.set(key, (byHabitDate.get(key) || 0) + log.duration);
+    byHabitDate.set(key, (byHabitDate.get(key) || 0) + duration);
   });
   return byHabitDate;
 };
@@ -121,7 +124,7 @@ export const buildFocusDayRecords = (
   const byTaskDate = new Map<string, { taskId: string; date: string }>();
   logs.filter(isActiveFocusLog).forEach((log) => {
     const resolvedTaskId = resolveFocusTaskTargetId(log.taskId, taskMap);
-    if (!resolvedTaskId || Number(log.duration) <= 0) {
+    if (!resolvedTaskId || toSafePositiveNumber(log.duration) <= 0) {
       return;
     }
 

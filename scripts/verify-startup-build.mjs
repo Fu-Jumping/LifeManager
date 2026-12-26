@@ -30,6 +30,14 @@ if (!fs.existsSync(indexHtmlPath)) {
     failures.push('dist/index.html 仍预加载可避免的 vendor-mdxeditor 资源');
   }
 
+  if (!indexHtml.includes('<html lang="zh-CN">')) {
+    failures.push('dist/index.html 缺少 <html lang="zh-CN">');
+  }
+
+  if (!indexHtml.includes('<title>LifeManager</title>')) {
+    failures.push('dist/index.html 标题必须为 <title>LifeManager</title>');
+  }
+
   if (indexHtml.includes('fonts.googleapis.com') || indexHtml.includes('fonts.gstatic.com')) {
     failures.push('dist/index.html 不得包含外部 Google Fonts 引用');
   }
@@ -63,12 +71,25 @@ if (!fs.existsSync(lmBootJsPath)) {
 
 const assetsDir = path.join(distDir, 'assets');
 const chunks = [];
+const MAX_FONT_ASSET_BYTES = 2 * 1024 * 1024;
 if (fs.existsSync(assetsDir)) {
   for (const fileName of fs.readdirSync(assetsDir)) {
-    if (!/\.(js|css)$/.test(fileName)) continue;
-
     const filePath = path.join(assetsDir, fileName);
     const stat = fs.statSync(filePath);
+    if (!stat.isFile()) continue;
+
+    if (/\.otf$/i.test(fileName)) {
+      failures.push(`dist/assets/ 禁止包含未子集化的 .otf 字体产物: ${fileName}`);
+    }
+
+    if (/\.(woff2?|ttf|otf|eot)$/i.test(fileName) && stat.size > MAX_FONT_ASSET_BYTES) {
+      failures.push(
+        `dist/assets/ 字体资源体积超过 2 MiB 上限: ${fileName} (${Math.round((stat.size / 1024 / 1024) * 100) / 100} MiB)`,
+      );
+    }
+
+    if (!/\.(js|css)$/.test(fileName)) continue;
+
     chunks.push({
       fileName,
       bytes: stat.size,
@@ -83,11 +104,24 @@ const jsChunks = chunks.filter((chunk) => chunk.fileName.endsWith('.js'));
 const chunkByName = new Map(jsChunks.map((chunk) => [chunk.fileName, chunk]));
 const staticImportGraph = new Map();
 
+const extractStaticImports = (source) => {
+  const deps = new Set();
+  for (const match of source.matchAll(/\bimport\s*(?:\*[^;]*?\bfrom|[\w${},\s]+?\bfrom)\s*["']\.\/([^"']+)["']/g)) {
+    if (chunkByName.has(match[1])) {
+      deps.add(match[1]);
+    }
+  }
+  for (const match of source.matchAll(/\bimport\s*["']\.\/([^"']+)["']/g)) {
+    if (chunkByName.has(match[1])) {
+      deps.add(match[1]);
+    }
+  }
+  return Array.from(deps);
+};
+
 for (const chunk of jsChunks) {
   const source = fs.readFileSync(path.join(assetsDir, chunk.fileName), 'utf8');
-  const imports = [...source.matchAll(/import[\s\S]*?from"\.\/([^"]+)"/g)]
-    .map((match) => match[1])
-    .filter((fileName) => chunkByName.has(fileName));
+  const imports = extractStaticImports(source);
   staticImportGraph.set(chunk.fileName, imports);
 
   if (
@@ -95,6 +129,40 @@ for (const chunk of jsChunks) {
     && imports.some((fileName) => fileName.includes('vendor-mdxeditor'))
   ) {
     failures.push('App 入口 chunk 静态引用了 vendor-mdxeditor');
+  }
+}
+
+const collectTransitiveImports = (entryFileName) => {
+  const visited = new Set();
+  const queue = [...(staticImportGraph.get(entryFileName) ?? [])];
+  while (queue.length > 0) {
+    const next = queue.shift();
+    if (!next || visited.has(next)) continue;
+    visited.add(next);
+    for (const dep of staticImportGraph.get(next) ?? []) {
+      if (!visited.has(dep)) {
+        queue.push(dep);
+      }
+    }
+  }
+  return visited;
+};
+
+const chartIsolatedPrefixes = [
+  'App-',
+  'SidebarMenuDnd-',
+  'TaskManager-',
+  'TomorrowPlanningModal-',
+];
+
+for (const chunk of jsChunks) {
+  if (!chartIsolatedPrefixes.some((prefix) => chunk.fileName.startsWith(prefix))) {
+    continue;
+  }
+  const transitiveImports = collectTransitiveImports(chunk.fileName);
+  const reachedCharts = Array.from(transitiveImports).filter((dep) => dep.startsWith('vendor-charts-'));
+  if (reachedCharts.length > 0) {
+    failures.push(`${chunk.fileName} 存在静态传递依赖到达图表块: ${reachedCharts.join(', ')}`);
   }
 }
 

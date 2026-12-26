@@ -576,5 +576,74 @@ describe('T10-01 htmlSanitize XSS hardening', () => {
       expect(bootJs).toContain('window.__lmRawDbSnapshotPromise');
       expect(bootJs).toContain("params.get('notes-export') === '1'");
     });
+
+    it('AUD-066: sanitizes ~50,000 genuinely unmatched backticks in linear time (< 100ms) and closes fenced blocks cleanly', () => {
+      const decreasingRuns = Array.from({ length: 316 }, (_, idx) => '`'.repeat(316 - idx)).join(' ');
+      const payload = `text ${decreasingRuns} ${'`'.repeat(317)} <script>alert(1)</script>`;
+      const t0 = performance.now();
+      const sanitized = sanitizeMarkdownHtml(payload);
+      const t1 = performance.now();
+      expect(t1 - t0).toBeLessThan(100);
+      expect(sanitized).not.toMatch(/<script\b/i);
+
+      const oddUnmatched = `text ${'`a '.repeat(25_001)}<script>alert(1)</script>`;
+      const t2 = performance.now();
+      const sanitizedOdd = sanitizeMarkdownHtml(oddUnmatched);
+      const t3 = performance.now();
+      expect(t3 - t2).toBeLessThan(100);
+      expect(sanitizedOdd).not.toMatch(/<script\b/i);
+
+      const fenced = [
+        '````md   ',
+        '<script>keep-inside-code</script>',
+        '````   ',
+        '<script>strip-outside</script>',
+      ].join('\n');
+      const sanitizedFenced = sanitizeMarkdownHtml(fenced);
+      expect(sanitizedFenced).toContain('<script>keep-inside-code</script>');
+      expect(sanitizedFenced).not.toContain('strip-outside');
+    });
+
+    it('AUD-066: enforces linear-time HTML tag/link scanning (< 100ms) and CommonMark §4.5 backtick info-string validation', () => {
+      for (const payload of [
+        `${'<a href="'.repeat(10_000)}"`,
+        `${'<a href="'.repeat(10_000)}">`,
+        `${'<'.repeat(50_000)}>`,
+        `${'<a href={'.repeat(5_000)}}>`,
+      ]) {
+        const t0 = performance.now();
+        const result = sanitizeMarkdownHtml(payload);
+        const t1 = performance.now();
+        expect(t1 - t0).toBeLessThan(100);
+        expect(typeof result).toBe('string');
+      }
+
+      // CommonMark §4.5: backtick code fence info strings cannot contain backticks
+      const fakeFence = '``` `` <script>alert(1)</script>';
+      const sanitizedFake = sanitizeMarkdownHtml(fakeFence);
+      expect(sanitizedFake).not.toMatch(/<script\b/i);
+
+      // Valid backtick fence without backticks in info string preserves code block
+      const validBacktickFence = [
+        '```js',
+        '<script>keep-js</script>',
+        '```',
+        '<script>strip-after-js</script>',
+      ].join('\n');
+      const sanitizedJs = sanitizeMarkdownHtml(validBacktickFence);
+      expect(sanitizedJs).toContain('<script>keep-js</script>');
+      expect(sanitizedJs).not.toContain('strip-after-js');
+
+      // Valid tilde fence MAY contain backticks in info string per CommonMark §4.5
+      const validTildeFence = [
+        '~~~ ``',
+        '<script>keep-tilde</script>',
+        '~~~',
+        '<script>strip-after-tilde</script>',
+      ].join('\n');
+      const sanitizedTilde = sanitizeMarkdownHtml(validTildeFence);
+      expect(sanitizedTilde).toContain('<script>keep-tilde</script>');
+      expect(sanitizedTilde).not.toContain('strip-after-tilde');
+    });
   });
 });

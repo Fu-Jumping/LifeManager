@@ -222,4 +222,24 @@ describe('saveImageToDefaultPath', () => {
     const trailingSlashDir = `${path.join(tempDir, 'future.png')}${path.sep}`;
     expect(normalizeImageExportDir(trailingSlashDir)).toBe(path.join(tempDir, 'future.png'));
   });
+
+  it('AUD-052: rejects base64 image payloads exceeding MAX_SAVE_IMAGE_BASE64_LENGTH in write path', async () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lifemanager-save-image-aud052-'));
+    tempDirs.push(tempDir);
+
+    const oversizedDataUrl = `data:image/png;base64,${'A'.repeat(70 * 1024 * 1024 + 32)}`;
+    await expect(
+      saveImageToDefaultPath({
+        data: oversizedDataUrl,
+        fileName: 'oversized.png',
+        defaultPath: tempDir,
+      }),
+    ).resolves.toMatchObject({
+      canceled: true,
+      success: false,
+      errorCode: 'SAVE_IMAGE_FAILED',
+      error: '导出图片数据过大，无法保存',
+      errorMessage: '导出图片数据过大，无法保存',
+    });
+  });
 });

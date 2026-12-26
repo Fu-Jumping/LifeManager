@@ -10,7 +10,7 @@ export function getUnitTypeForTask(task: Task): ProgressUnitType {
 
 export function sumTaskProgress(taskId: string, records: ProgressRecord[], unitType: ProgressUnitType): number {
   return records
-    .filter(r => r.taskId === taskId && r.unitType === unitType && !r.deletedAt)
+    .filter(r => r.taskId === taskId && r.unitType === unitType && !r.deletedAt && Number.isFinite(r.delta))
     .reduce((acc, cur) => acc + cur.delta, 0);
 }
 
@@ -37,7 +37,7 @@ export function migrateLegacyTaskLogsToRecords(db: DBData): DBData {
       if (occIdx === 0 && existingIds.has(legacyId)) return;
       if (existingIds.has(id)) return;
       existingIds.add(id);
-      let delta = log.value;
+      let delta = Number.isFinite(log.value) ? log.value : 0;
       if (unitType === 'minute' && cfg?.type === 'time') {
         if (cfg.unit === '小时') delta = Math.round(log.value * 60);
       }

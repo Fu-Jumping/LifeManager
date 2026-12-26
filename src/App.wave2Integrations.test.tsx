@@ -313,7 +313,7 @@ describe('App Wave 2C-2 integrations', () => {
 
     render(<App />);
     await screen.findByTestId('daily-summary-page');
-    await screen.findByTestId('sidebar-menu-dnd-root');
+    await screen.findByTestId('sidebar-menu-dnd-root', {}, { timeout: 3000 });
 
     fireEvent.click(screen.getByTestId('sidebar-nav-2'));
 
@@ -468,10 +468,13 @@ describe('App Wave 2C-2 integrations', () => {
     });
     expect(document.activeElement).toBe(staticCalendarNav);
 
-    // Wait for sidebarMenuInteractive=true to suspend on delayed SidebarMenuDnd
-    await act(async () => {
-      await new Promise((resolve) => window.setTimeout(resolve, 10));
-    });
+    // Wait for sidebarMenuInteractive=true (AUD-032: 1200ms idle swap) to suspend on delayed SidebarMenuDnd
+    await waitFor(
+      () => {
+        expect(typeof mockFlags.resolveSidebarDndPromise).toBe('function');
+      },
+      { timeout: 3000 },
+    );
 
     // Resolve lazy SidebarMenuDnd swap
     await act(async () => {
@@ -479,7 +482,7 @@ describe('App Wave 2C-2 integrations', () => {
       await Promise.resolve();
     });
 
-    const dndRoot = await screen.findByTestId('sidebar-menu-dnd-root');
+    const dndRoot = await screen.findByTestId('sidebar-menu-dnd-root', {}, { timeout: 3000 });
     const dndCalendarNav = screen.getByTestId('sidebar-nav-7');
     expect(dndRoot).toContainElement(dndCalendarNav);
     expect(document.activeElement).toBe(dndCalendarNav);
@@ -488,7 +491,7 @@ describe('App Wave 2C-2 integrations', () => {
   it('T14-02: separates drawer entryContext from full-page AI workbench entry state', async () => {
     render(<App />);
     await screen.findByTestId('daily-summary-page');
-    await screen.findByTestId('sidebar-menu-dnd-root');
+    await screen.findByTestId('sidebar-menu-dnd-root', {}, { timeout: 3000 });
 
     // Open AI drawer from Calendar ('7') with custom coach launch request
     fireEvent.click(screen.getByTestId('sidebar-nav-7'));
@@ -550,7 +553,7 @@ describe('App Wave 2C-2 integrations', () => {
   it('T05-03 & T14-04: syncs live DailySummary and TaskManager AI context to global float button and returns from workbench to pages 3, 4, 9, 12', async () => {
     render(<App />);
     await screen.findByTestId('daily-summary-page');
-    await screen.findByTestId('sidebar-menu-dnd-root');
+    await screen.findByTestId('sidebar-menu-dnd-root', {}, { timeout: 3000 });
 
     // DailySummary live context -> global AI float button
     fireEvent.click(screen.getByTestId('emit-daily-ai-context'));
@@ -675,11 +678,16 @@ describe('App Wave 2C-2 integrations', () => {
       await screen.findByTestId('spectator-banner-force-undo-modal');
 
       fireEvent.click(screen.getByRole('button', { name: '取消' }));
-      expect(screen.queryByTestId('spectator-banner-force-undo-modal')).toBeNull();
+      expect(screen.getByTestId('spectator-banner-force-undo-modal')).toHaveClass('paper-modal__shell--closing');
       expect(screen.getByTestId('spectator-mode-banner')).toBeInTheDocument();
 
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(4000);
+        await vi.advanceTimersByTimeAsync(600);
+      });
+      expect(screen.queryByTestId('spectator-banner-force-undo-modal')).toBeNull();
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3400);
       });
       expect(screen.getByTestId('spectator-mode-banner')).toBeInTheDocument();
 

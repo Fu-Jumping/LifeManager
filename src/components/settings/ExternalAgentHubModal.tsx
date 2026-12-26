@@ -1048,57 +1048,55 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
       </div>
     </PaperModal>
 
-    {pendingForceUndoBatch ? (
-      <PaperModal
-        open
-        onClose={() => {
-          if (!isForceUndoing) {
-            setPendingForceUndoBatch(null);
-          }
-        }}
-        closeDisabled={isForceUndoing}
-        kind="detail"
-        size="compact"
-        width={460}
-        stackLevel={2}
-        zIndex={1320}
-        fixedFooter
-        title="检测到后续新修改"
-        dataTestId="external-agent-force-undo-modal"
-        footer={(
-          <div className="external-agent-hub__footer">
-            <div />
-            <div className="external-agent-hub__footer-right">
-              <DSButton
-                intent="solid"
-                mode="outlined"
-                disabled={isForceUndoing}
-                onClick={() => setPendingForceUndoBatch(null)}
-              >
-                取消
-              </DSButton>
-              <DSButton
-                intent="danger"
-                mode="primary"
-                icon="undo"
-                loading={isForceUndoing}
-                disabled={isForceUndoing}
-                onClick={() => void handleConfirmForceUndo()}
-                data-testid="external-agent-force-undo-confirm"
-              >
-                覆盖并强制撤销
-              </DSButton>
-            </div>
-          </div>
-        )}
-      >
-        <div className="external-agent-hub__list">
-          <div className="external-agent-hub__batch-summary">
-            该批次提交之后，本机数据或笔记已有新的修改。继续撤销将会覆盖这些后续改动，并恢复到该批次执行前的状态。
+    <PaperModal
+      open={Boolean(pendingForceUndoBatch)}
+      onClose={() => {
+        if (!isForceUndoing) {
+          setPendingForceUndoBatch(null);
+        }
+      }}
+      closeDisabled={isForceUndoing}
+      kind="detail"
+      size="compact"
+      width={460}
+      stackLevel={2}
+      zIndex={1320}
+      fixedFooter
+      title="检测到后续新修改"
+      dataTestId="external-agent-force-undo-modal"
+      footer={(
+        <div className="external-agent-hub__footer">
+          <div />
+          <div className="external-agent-hub__footer-right">
+            <DSButton
+              intent="solid"
+              mode="outlined"
+              disabled={isForceUndoing}
+              onClick={() => setPendingForceUndoBatch(null)}
+            >
+              取消
+            </DSButton>
+            <DSButton
+              intent="danger"
+              mode="primary"
+              icon="undo"
+              loading={isForceUndoing}
+              disabled={isForceUndoing}
+              onClick={() => void handleConfirmForceUndo()}
+              data-testid="external-agent-force-undo-confirm"
+            >
+              覆盖并强制撤销
+            </DSButton>
           </div>
         </div>
-      </PaperModal>
-    ) : null}
+      )}
+    >
+      <div className="external-agent-hub__list">
+        <div className="external-agent-hub__batch-summary">
+          该批次提交之后，本机数据或笔记已有新的修改。继续撤销将会覆盖这些后续改动，并恢复到该批次执行前的状态。
+        </div>
+      </div>
+    </PaperModal>
     </>
   );
 };

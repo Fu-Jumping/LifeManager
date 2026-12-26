@@ -52,8 +52,8 @@
 }
 
 .aiwb-dock__expand:focus-visible {
-  outline: none;
-  box-shadow: var(--awb-focus-ring);
+  outline: 2px solid var(--awb-accent-strong, var(--lm-paper-accent-strong));
+  outline-offset: 2px;
 }
 
 /* 进场 200ms 上浮；用户偏好减少动效时直接呈现终态。 */
@@ -192,8 +192,8 @@
 }
 
 .aiwb-dock__chip:focus-visible {
-  outline: none;
-  box-shadow: var(--awb-focus-ring);
+  outline: 2px solid var(--awb-accent-strong, var(--lm-paper-accent-strong));
+  outline-offset: 2px;
 }
 
 .aiwb-dock__chip[data-selected="true"] {
@@ -226,9 +226,9 @@
   color: var(--awb-text-muted);
 }
 
-.aiwb-dock__input:focus {
-  outline: none;
-  box-shadow: var(--awb-focus-ring);
+.aiwb-dock__input:focus-visible {
+  outline: 2px solid var(--awb-accent-strong, var(--lm-paper-accent-strong));
+  outline-offset: 2px;
 }
 
 .aiwb-dock__submit {
@@ -252,8 +252,8 @@
 }
 
 .aiwb-dock__submit:focus-visible {
-  outline: none;
-  box-shadow: var(--awb-focus-ring);
+  outline: 2px solid var(--awb-accent-strong, var(--lm-paper-accent-strong));
+  outline-offset: 2px;
 }
 
 .aiwb-dock__submit:disabled {

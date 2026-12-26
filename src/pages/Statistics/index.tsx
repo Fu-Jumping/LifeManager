@@ -21,9 +21,19 @@ import {
   dedupeSleepRecordsByDate,
   dedupeWaterRecordsByDate,
   hasMainNightSleepRecord,
+  isNapOnlySleepRecord,
+  resolveNetSleepDurationMinutes,
 } from '../../services/wellnessTrends';
 import { resolveDailyStatsForDisplay } from '../../commands/focusDerived';
-import { isActiveFocusLog, isActiveHabit, isActiveSyncEntity } from '../../utils/syncFilters';
+import { isActiveFocusLog, isActiveHabit, isActiveHabitRecord, isActiveSyncEntity } from '../../utils/syncFilters';
+import { isHabitDueOnDate } from '../../utils/habitSchedule';
+import {
+  computeTaskCompletionStats,
+  sumSafeNonNegative,
+  sumSafePositive,
+  toSafeFiniteNonNegative,
+  toSafePositiveNumber,
+} from '../../utils/numberSanitize';
 import { useLogicalToday } from '../../hooks/useLogicalToday';
 import { useTheme, type ThemeMode } from '../../context/ThemeContext';
 import { SLEEP_FACTOR_META } from '../../constants/sleepFactors';
@@ -37,7 +47,7 @@ import {
   resolveStatisticsRangeForType,
   type StatisticsDateRange,
 } from './statisticsRange';
-import { buildHabitRangeStats } from './statisticsMetrics';
+import { buildActiveHabitRecordMap, buildHabitRangeStats } from './statisticsMetrics';
 import {
   buildCountProgressTrend,
   resolveStatisticsExportTarget,
@@ -484,9 +494,12 @@ const HiddenExportArea: React.FC<{
     const startStr = rangeStart.format('YYYY-MM-DD');
     const endStr = rangeEnd.format('YYYY-MM-DD');
     const logs = (data.focusLogs || []).filter((log) => (
-      log.date >= startStr && log.date <= endStr && isActiveFocusLog(log)
+      log.date >= startStr
+      && log.date <= endStr
+      && isActiveFocusLog(log)
+      && toSafePositiveNumber(log.duration) > 0
     ));
-    const focusTime = logs.reduce((acc, cur) => acc + cur.duration, 0);
+    const focusTime = sumSafePositive(logs.map((cur) => cur.duration));
     const effectiveEndStr = endStr > logicalToday ? logicalToday : endStr;
     const elapsedDaysCount = effectiveEndStr < startStr
       ? 0
@@ -497,10 +510,9 @@ const HiddenExportArea: React.FC<{
       endDate: effectiveEndStr,
       startOfWeek: (data.settings?.schedule?.startOfWeek ?? 1) as 0 | 1,
     });
-    const activeTaskTotal = Math.max(0, taskSummary.total - taskSummary.skipped);
-    const completionRate = activeTaskTotal > 0
-      ? Math.round((taskSummary.completed / activeTaskTotal) * 100)
-      : 0;
+    const computedTaskStats = computeTaskCompletionStats(taskSummary);
+    const activeTaskTotal = computedTaskStats.activeTotal;
+    const completionRate = computedTaskStats.completionRate;
 
     const elapsedDates = effectiveEndStr < startStr
       ? []
@@ -518,7 +530,7 @@ const HiddenExportArea: React.FC<{
       const currentDayLogs = logs.filter((log) => log.date === currentDateStr);
       dailyFocus.push({
         date: currentDateStr,
-        value: currentDayLogs.reduce((acc, cur) => acc + cur.duration, 0),
+        value: sumSafePositive(currentDayLogs.map((cur) => cur.duration)),
         label: targetType === 'week' ? current.format('dddd') : currentDateStr,
       });
       current = current.add(1, 'day');
@@ -526,19 +538,13 @@ const HiddenExportArea: React.FC<{
 
     const activeHabitById = new Map((data.habits || []).filter(isActiveHabit).map((habit) => [habit.id, habit]));
     const activeHabitRecordsForRange = (data.habitRecords || []).filter(
-      (record) => !record.deletedAt && record.completed && record.date >= startStr && record.date <= endStr,
+      (record) => isActiveHabitRecord(record) && record.date >= startStr && record.date <= endStr,
     );
-    const habitCompletedDatesMap = new Map<string, Set<string>>();
-    activeHabitRecordsForRange.forEach((record) => {
-      const set = habitCompletedDatesMap.get(record.habitId) ?? new Set<string>();
-      set.add(record.date);
-      habitCompletedDatesMap.set(record.habitId, set);
-    });
+    const activeHabitRecordMap = buildActiveHabitRecordMap(activeHabitRecordsForRange);
     const totalRangeHabitDays = Math.max(1, elapsedDaysCount || dailyFocus.length);
     const habitStats = habitRangeStats.perHabit
       .map((stat) => {
         const habit = activeHabitById.get(stat.habitId)!;
-        const doneDates = habitCompletedDatesMap.get(habit.id);
         return {
           id: habit.id,
           title: habit.title,
@@ -547,7 +553,10 @@ const HiddenExportArea: React.FC<{
           unit: habit.unit,
           color: habit.color,
           totalDays: totalRangeHabitDays,
-          dailyChecks: dailyFocus.map((day) => Boolean(doneDates?.has(day.date))),
+          dailyChecks: dailyFocus.map((day) => (
+            isHabitDueOnDate(habit, day.date, dayStartHour)
+            && Boolean(activeHabitRecordMap.get(`${habit.id}\u0000${day.date}`)?.completed)
+          )),
         };
       })
       .sort((a, b) => b.completedDays - a.completedDays);
@@ -556,7 +565,9 @@ const HiddenExportArea: React.FC<{
         (record) => record.date >= startStr && record.date <= endStr && isActiveSyncEntity(record),
       ),
     );
-    const nightSleepRecords = dedupedSleepRecords.filter(hasMainNightSleepRecord);
+    const nightSleepRecords = dedupedSleepRecords.filter(
+      (record) => !isNapOnlySleepRecord(record) && hasMainNightSleepRecord(record) && resolveNetSleepDurationMinutes(record) > 0,
+    );
     const nightSleepMetrics = calculateSleepTrendMetricsFromRecords(nightSleepRecords);
     const avgSleepDuration = nightSleepMetrics.averageDurationMinutes !== null
       ? Math.round(nightSleepMetrics.averageDurationMinutes)
@@ -571,7 +582,7 @@ const HiddenExportArea: React.FC<{
     if (nightSleepRecords.length >= 5) {
       const factorStats: Record<string, { totalQuality: number; count: number }> = {};
       nightSleepRecords.forEach((record) => {
-        if (!Number.isFinite(record.quality) || record.quality <= 0) return;
+        if (!Number.isFinite(record.quality) || record.quality < 1 || record.quality > 5) return;
         (record.tags || []).forEach((tag) => {
           factorStats[tag] = factorStats[tag] || { totalQuality: 0, count: 0 };
           factorStats[tag].totalQuality += record.quality;
@@ -620,7 +631,7 @@ const HiddenExportArea: React.FC<{
           const value = task.progressConfig?.type === 'time'
             ? logs
               .filter((log) => log.date === currentDateStr && log.taskId === task.id)
-              .reduce((acc, cur) => acc + cur.duration, 0)
+              .reduce((acc, cur) => acc + toSafePositiveNumber(cur.duration), 0)
             : countTrend?.[trend.length] || 0;
 
           trend.push(value);
@@ -633,7 +644,7 @@ const HiddenExportArea: React.FC<{
     const tagMap: Record<string, number> = {};
     logs.forEach((log) => {
       const tag = log.tag || '无标签';
-      tagMap[tag] = (tagMap[tag] || 0) + log.duration;
+      tagMap[tag] = (tagMap[tag] || 0) + toSafePositiveNumber(log.duration);
     });
     const tagDistribution = Object.entries(tagMap)
       .map(([name, value]) => ({ name, value }))
@@ -647,10 +658,10 @@ const HiddenExportArea: React.FC<{
         (record) => record.date >= startStr && record.date <= endStr && isActiveSyncEntity(record),
       ),
     );
-    const totalWater = relevantWater.reduce((acc, cur) => acc + cur.amount, 0);
+    const totalWater = sumSafeNonNegative(relevantWater.map((cur) => cur.amount));
     const avgWater = elapsedDaysCount > 0 ? Math.round(totalWater / elapsedDaysCount) : 0;
     const totalCost = Math.round(
-      relevantMeals.reduce((acc, cur) => acc + (cur.cost || 0), 0) * 100,
+      relevantMeals.reduce((acc, cur) => acc + toSafeFiniteNonNegative(cur.cost), 0) * 100,
     ) / 100;
     const validBaseMeals = relevantMeals.filter((record) => (
       record.tags?.some((tag) => ['canteen', 'takeout', 'homemade', 'restaurant'].includes(tag))
@@ -679,7 +690,7 @@ const HiddenExportArea: React.FC<{
         totalFocus: focusTime,
         avgFocus,
         completionRate: `${completionRate}%`,
-        completionDetail: `${taskSummary.completed}/${activeTaskTotal} 项`,
+        completionDetail: `${computedTaskStats.completed}/${activeTaskTotal} 项`,
       },
       dailyFocus,
       tagDistribution,

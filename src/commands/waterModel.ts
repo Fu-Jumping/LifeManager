@@ -22,16 +22,17 @@ const normalizeTime = (value: string | undefined): string => {
 export const MIN_WATER_GOAL_ML = 500;
 export const MAX_WATER_GOAL_ML = 5000;
 export const DEFAULT_WATER_GOAL_ML = 2000;
+export const MAX_WATER_AMOUNT_ML = 20_000;
 
 export const normalizeWaterAmount = (value: unknown, fallback = 0): number => {
   const safeFallback =
     typeof fallback === 'number' && Number.isFinite(fallback) && fallback >= 0
-      ? Math.round(fallback)
+      ? Math.min(MAX_WATER_AMOUNT_ML, Math.round(fallback))
       : 0;
   if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
     return safeFallback;
   }
-  return Math.round(value);
+  return Math.min(MAX_WATER_AMOUNT_ML, Math.round(value));
 };
 
 export const normalizeWaterGoal = (

@@ -38,8 +38,10 @@ const markRendererMounted = () => {
 };
 
 const root = createRoot(document.getElementById('root')!);
-const renderRoot = (node: ReactNode) => {
-  markRendererMounted();
+const renderRoot = (node: ReactNode, markMountedImmediately = false) => {
+  if (markMountedImmediately) {
+    markRendererMounted();
+  }
   root.render(
     <StrictMode>
       {node}
@@ -54,6 +56,7 @@ if (isNotesExportView) {
       description="准备导出内容时遇到问题，请关闭后重试。"
       retryLabel="重试导出"
       onError={(error) => {
+        markRendererMounted();
         releaseBootSplash();
         window.notesExportInternal?.notifyError?.(
           toAppUserFriendlyError(error, '导出页面加载失败'),
@@ -64,6 +67,7 @@ if (isNotesExportView) {
         <NotesExportApp />
       </Suspense>
     </ErrorBoundary>,
+    true,
   );
 } else if (isFocusFloatingView) {
   renderRoot(
@@ -73,6 +77,7 @@ if (isNotesExportView) {
       description="专注悬浮窗加载时遇到问题，请点重试恢复。"
       retryLabel="重试"
       onError={(error) => {
+        markRendererMounted();
         releaseBootSplash();
         console.error('[LifeManager] 专注悬浮窗渲染异常：', error);
       }}
@@ -81,6 +86,7 @@ if (isNotesExportView) {
         <FocusFloatingWindowApp />
       </Suspense>
     </ErrorBoundary>,
+    true,
   );
 } else {
   const releasePendingReadiness = registerPendingStartupReadiness();
@@ -109,6 +115,7 @@ if (isNotesExportView) {
           window.location.reload();
         }}
         onError={(error) => {
+          markRendererMounted();
           releaseBootSplash();
           console.error('[LifeManager] 应用界面渲染异常：', error);
         }}
@@ -129,6 +136,7 @@ if (isNotesExportView) {
           window.location.reload();
         }}
       />,
+      true,
     );
   }
 }

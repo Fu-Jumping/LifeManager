@@ -13,6 +13,7 @@ import {
   computeCroppedFocusAxis,
   computeDayPeriodTotals,
 } from './exportFocusMath';
+import { toSafeFiniteNonNegative, toSafePositiveNumber } from '../../utils/numberSanitize';
 
 export type ExportSectionIconKind =
   | 'chart'
@@ -361,11 +362,12 @@ export const FocusDonutChart: React.FC<{
     .filter((item) => Number.isFinite(item.value) && item.value > 0)
     .slice()
     .sort((a, b) => b.value - a.value);
-  const resolvedTotal = totalMinutes > 0
-    ? totalMinutes
+  const safeTotalMinutes = toSafePositiveNumber(totalMinutes);
+  const resolvedTotal = safeTotalMinutes > 0
+    ? safeTotalMinutes
     : safeItems.reduce((sum, item) => sum + item.value, 0);
 
-  if (!safeItems.length || resolvedTotal <= 0) {
+  if (!safeItems.length || !Number.isFinite(resolvedTotal) || resolvedTotal <= 0) {
     return <div className="lm-export-empty">暂无数据</div>;
   }
 
@@ -452,11 +454,16 @@ export const DailyBarTrendChart: React.FC<{
   avgMinutes: number;
   palette: ExportPalette;
 }> = ({ days, avgMinutes, palette }) => {
-  const hasPositive = days.some((day) => Number.isFinite(day.value) && day.value > 0);
-  if (!days.length || !hasPositive) {
+  const safeDays = days.map((day) => ({
+    ...day,
+    value: toSafeFiniteNonNegative(day.value),
+  }));
+  const hasPositive = safeDays.some((day) => day.value > 0);
+  if (!safeDays.length || !hasPositive) {
     return <div className="lm-export-empty">暂无趋势数据</div>;
   }
 
+  const safeAvgMinutes = toSafeFiniteNonNegative(avgMinutes);
   const W = 510;
   const H = 196;
   const padL = 38;
@@ -465,12 +472,12 @@ export const DailyBarTrendChart: React.FC<{
   const padB = 28;
   const plotW = W - padL - padR;
   const plotH = H - padT - padB;
-  const rawMax = Math.max(60, ...days.map((d) => Math.max(0, Number(d.value) || 0)));
-  const maxVal = Math.ceil(rawMax / 60) * 60;
-  const step = plotW / days.length;
+  const rawMax = Math.max(60, ...safeDays.map((d) => d.value));
+  const maxVal = Number.isFinite(rawMax) && rawMax > 0 ? Math.ceil(rawMax / 60) * 60 : 60;
+  const step = plotW / safeDays.length;
   const barW = Math.min(34, Math.max(12, step * 0.54));
-  const avgY = padT + plotH - (Math.min(Math.max(0, avgMinutes), maxVal) / maxVal) * plotH;
-  const showValueOnAll = days.length <= 10;
+  const avgY = padT + plotH - (Math.min(safeAvgMinutes, maxVal) / maxVal) * plotH;
+  const showValueOnAll = safeDays.length <= 10;
 
   return (
     <svg viewBox={`0 0 ${W} ${H}`} width="100%" height={H} role="img" aria-label="专注柱状节奏图">
@@ -503,16 +510,16 @@ export const DailyBarTrendChart: React.FC<{
         strokeDasharray="5 4"
         opacity={palette.avgLineOpacity}
       />
-      {days.map((d, i) => {
-        const val = Math.max(0, Number(d.value) || 0);
+      {safeDays.map((d, i) => {
+        const val = d.value;
         const h = val > 0 ? Math.max(4, (val / maxVal) * plotH) : 0;
         const x = padL + i * step + (step - barW) / 2;
         const y = padT + plotH - h;
-        const isHigh = val >= avgMinutes && val > 0;
+        const isHigh = val >= safeAvgMinutes && val > 0;
         const fill = isHigh ? palette.accent : palette.barLowFill;
         const valText = val >= 60 ? `${(val / 60).toFixed(1)}h` : (val > 0 ? `${Math.round(val)}m` : '0');
         const tickLabel = formatShortDayTick(d.label, d.date);
-        const showLabel = days.length <= 10 || i === 0 || i === days.length - 1 || i % 2 === 0;
+        const showLabel = safeDays.length <= 10 || i === 0 || i === safeDays.length - 1 || i % 2 === 0;
         return (
           <g key={`${d.date}-${i}`}>
             <rect
@@ -561,8 +568,9 @@ export const AreaTrendChart: React.FC<{
   palette: ExportPalette;
   gradientId?: string;
 }> = ({ days, palette, gradientId = 'lm-export-area-fill' }) => {
-  const hasPositive = days.some((day) => Number.isFinite(day.value) && day.value > 0);
-  if (!days.length || !hasPositive) {
+  const safeDays = days.map((d) => ({ ...d, value: toSafeFiniteNonNegative(d.value) }));
+  const hasPositive = safeDays.some((day) => day.value > 0);
+  if (!safeDays.length || !hasPositive) {
     return <div className="lm-export-empty">暂无趋势数据</div>;
   }
 
@@ -574,9 +582,8 @@ export const AreaTrendChart: React.FC<{
   const padB = 28;
   const plotW = W - padL - padR;
   const plotH = H - padT - padB;
-  const safeDays = days.map((d) => ({ ...d, value: Math.max(0, Number(d.value) || 0) }));
   const rawMax = Math.max(60, ...safeDays.map((d) => d.value));
-  const maxVal = Math.ceil(rawMax / 60) * 60;
+  const maxVal = Number.isFinite(rawMax) && rawMax > 0 ? Math.ceil(rawMax / 60) * 60 : 60;
   const avg = safeDays.reduce((s, d) => s + d.value, 0) / Math.max(1, safeDays.length);
 
   const pts = safeDays.map((d, i) => ({
@@ -703,9 +710,11 @@ export const ProjectSparkline: React.FC<{
   if (!values || !values.length) return null;
   const W = 92;
   const H = 24;
-  const max = Math.max(1, ...values.map((v) => Math.max(0, Number(v) || 0)));
-  if (values.length === 1) {
-    const val = Math.max(0, Number(values[0]) || 0);
+  const safeValues = values.map((v) => toSafeFiniteNonNegative(v));
+  const rawMax = Math.max(1, ...safeValues);
+  const max = Number.isFinite(rawMax) && rawMax > 0 ? rawMax : 1;
+  if (safeValues.length === 1) {
+    const val = safeValues[0];
     const y = H - 3 - (val / max) * (H - 6);
     return (
       <svg viewBox={`0 0 ${W} ${H}`} width={W} height={H} aria-hidden="true">
@@ -713,10 +722,9 @@ export const ProjectSparkline: React.FC<{
       </svg>
     );
   }
-  const pts = values
-    .map((v, i) => {
-      const safeV = Math.max(0, Number(v) || 0);
-      const x = 3 + (i / (values.length - 1)) * (W - 6);
+  const pts = safeValues
+    .map((safeV, i) => {
+      const x = 3 + (i / (safeValues.length - 1)) * (W - 6);
       const y = H - 3 - (safeV / max) * (H - 6);
       return `${x.toFixed(1)},${y.toFixed(1)}`;
     })
@@ -756,7 +764,7 @@ export const CalendarHeatmap: React.FC<{
   const end = dayjs(endDate).startOf('day');
   const valueByDate = new Map<string, number>();
   dailyFocus.forEach((d) => {
-    valueByDate.set(d.date, Math.max(0, Number(d.value) || 0));
+    valueByDate.set(d.date, toSafeFiniteNonNegative(d.value));
   });
 
   const legend = (
@@ -792,7 +800,7 @@ export const CalendarHeatmap: React.FC<{
       const key = d.date.slice(0, 7);
       const entry = monthTotals.get(key);
       if (entry) {
-        entry.value += Math.max(0, Number(d.value) || 0);
+        entry.value += toSafeFiniteNonNegative(d.value);
       }
     });
     const months = Array.from(monthTotals.entries());
@@ -842,7 +850,7 @@ export const CalendarHeatmap: React.FC<{
     ? ['一', '二', '三', '四', '五', '六', '日']
     : ['日', '一', '二', '三', '四', '五', '六'];
 
-  const maxDaily = Math.max(0, ...dailyFocus.map((d) => Math.max(0, Number(d.value) || 0)));
+  const maxDaily = Math.max(0, ...dailyFocus.map((d) => toSafeFiniteNonNegative(d.value)));
   const cells: Array<{ key: string; dayLabel?: string; value?: number; kind: 'empty' | 'out' | 'in' }> = [];
 
   for (let i = 0; i < leadingEmpty; i += 1) {
