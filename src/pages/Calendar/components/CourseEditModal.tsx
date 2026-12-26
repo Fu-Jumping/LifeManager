@@ -886,9 +886,12 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
               <ul className="course-edit-exception-list">
                 {activeCourseExceptions.map((ex) => {
                   const originDateText = ex.originalDate.slice(5).replace('-', '/');
-                  const originTimeText = ex.originalStartTime
-                    ? ` ${formatCalendarTime(ex.originalStartTime, timeFormat)}`
+                  const trimmedOriginalStart = typeof ex.originalStartTime === 'string'
+                    ? ex.originalStartTime.trim()
                     : '';
+                  const originTimeText = trimmedOriginalStart
+                    ? ` ${formatCalendarTime(trimmedOriginalStart, timeFormat)}`
+                    : ' 整日该课程';
                   const detailText = ex.type === 'modify'
                     ? `改至 ${(ex.newDate || ex.originalDate).slice(5).replace('-', '/')}${
                         ex.newStartTime && ex.newEndTime

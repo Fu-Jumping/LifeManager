@@ -133,6 +133,7 @@ const QuadrantColumn: React.FC<QuadrantColumnProps> = ({
 };
 
 const TaskManagerQuadrantView: React.FC<TaskManagerQuadrantViewProps> = (props) => {
+  const gridScrollbar = useTransientScrollbar();
   const tasksByQuadrant = useMemo(() => {
     const map: Record<TaskQuadrant, Task[]> = {
       q1: [],
@@ -157,7 +158,11 @@ const TaskManagerQuadrantView: React.FC<TaskManagerQuadrantViewProps> = (props) 
   return (
     <DragDropContext onDragEnd={props.onDragEnd}>
       <div className="task-manager-quadrant-shell">
-        <div className="task-manager-quadrant">
+        <div
+          data-testid="task-manager-quadrant-grid-scroll"
+          className={`task-manager-quadrant ${gridScrollbar.scrollbarClassName}`}
+          onScroll={gridScrollbar.handleScroll}
+        >
           {orderedQuadrants.map((quadrant) => (
             <QuadrantColumn
               key={quadrant}

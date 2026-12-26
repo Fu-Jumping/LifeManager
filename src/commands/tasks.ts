@@ -1322,10 +1322,12 @@ export const createTaskCommands = (
 
   const canUseAtomicPurge = (): boolean =>
     !deps.taskRepo
-    && !deps.appRepo
-    && typeof window !== 'undefined'
-    && typeof window.electronAPI?.dbWrite === 'function'
-    && typeof appRepo.writeCollections === 'function';
+    && typeof appRepo.readSnapshot === 'function'
+    && typeof appRepo.writeCollections === 'function'
+    && (
+      Boolean(deps.appRepo)
+      || (typeof window !== 'undefined' && typeof window.electronAPI?.dbWrite === 'function')
+    );
 
   const runAtomicTaskPurgeUnlocked = async (
     selectNextTasks: (tasks: Task[]) => { nextTasks: Task[]; removedCount: number },
@@ -1334,7 +1336,9 @@ export const createTaskCommands = (
       invalidateDefaultSnapshot();
       const [snapshot, genSnap] = await Promise.all([
         appRepo.readSnapshot(),
-        typeof window !== 'undefined' ? window.electronAPI?.dbGetGenerations?.() : undefined,
+        !deps.appRepo && typeof window !== 'undefined'
+          ? window.electronAPI?.dbGetGenerations?.()
+          : undefined,
       ]);
       const tasks = Array.isArray(snapshot.tasks) ? snapshot.tasks : [];
       const { nextTasks, removedCount } = selectNextTasks(tasks);

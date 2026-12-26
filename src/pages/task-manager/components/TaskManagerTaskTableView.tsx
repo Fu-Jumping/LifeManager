@@ -344,6 +344,8 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
     () => sortTaskManagerTableTasks(tasks, sort.key, sort.direction, effectiveDate, resolvedDayStartHour),
     [effectiveDate, resolvedDayStartHour, sort.direction, sort.key, tasks],
   );
+  const prevSortRef = useRef<SortState>(sort);
+  const prevLengthRef = useRef<number>(sortedTasks.length);
 
   useEffect(() => {
     const frame = frameRef.current;
@@ -370,6 +372,32 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
   useEffect(() => {
     setFallbackVisibleCount(FALLBACK_CHUNK_SIZE);
   }, [sort.direction, sort.key, sortedTasks.length]);
+
+  useEffect(() => {
+    const sortChanged = (
+      prevSortRef.current.key !== sort.key
+      || prevSortRef.current.direction !== sort.direction
+    );
+    const lengthChanged = prevLengthRef.current !== sortedTasks.length;
+    prevSortRef.current = sort;
+    prevLengthRef.current = sortedTasks.length;
+
+    if (sortChanged || (lengthChanged && sortedTasks.length <= LARGE_LIST_THRESHOLD)) {
+      setScrollTop((prev) => (prev !== 0 ? 0 : prev));
+      if (bodyScrollRef.current && bodyScrollRef.current.scrollTop !== 0) {
+        bodyScrollRef.current.scrollTop = 0;
+      }
+      return;
+    }
+
+    if (sortedTasks.length > LARGE_LIST_THRESHOLD) {
+      const maxScrollTop = Math.max(0, sortedTasks.length * TABLE_ROW_HEIGHT - viewportHeight);
+      setScrollTop((prev) => (prev > maxScrollTop ? maxScrollTop : prev));
+      if (bodyScrollRef.current && bodyScrollRef.current.scrollTop > maxScrollTop) {
+        bodyScrollRef.current.scrollTop = maxScrollTop;
+      }
+    }
+  }, [sort, sortedTasks.length, viewportHeight]);
 
   const fittedTable = useMemo(() => {
     const available = frameWidth > 0 ? frameWidth : DEFAULT_TABLE_MIN_WIDTH;
@@ -561,9 +589,7 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
     if (headerViewportRef.current && headerViewportRef.current.scrollLeft !== nextScrollLeft) {
       headerViewportRef.current.scrollLeft = nextScrollLeft;
     }
-    if (sortedTasks.length > LARGE_LIST_THRESHOLD) {
-      setScrollTop(event.currentTarget.scrollTop);
-    }
+    setScrollTop(event.currentTarget.scrollTop);
   };
 
   const handleHeaderScroll: React.UIEventHandler<HTMLDivElement> = (event) => {
@@ -585,10 +611,12 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
     }
 
     if (viewportHeight > 0) {
-      const startIndex = Math.max(0, Math.floor(scrollTop / TABLE_ROW_HEIGHT) - VIRTUAL_OVERSCAN);
+      const maxScrollTop = Math.max(0, total * TABLE_ROW_HEIGHT - viewportHeight);
+      const effectiveScrollTop = Math.min(scrollTop, maxScrollTop);
+      const startIndex = Math.max(0, Math.floor(effectiveScrollTop / TABLE_ROW_HEIGHT) - VIRTUAL_OVERSCAN);
       const endIndex = Math.min(
         total,
-        Math.ceil((scrollTop + viewportHeight) / TABLE_ROW_HEIGHT) + VIRTUAL_OVERSCAN,
+        Math.ceil((effectiveScrollTop + viewportHeight) / TABLE_ROW_HEIGHT) + VIRTUAL_OVERSCAN,
       );
       return {
         items: sortedTasks.slice(startIndex, endIndex),

@@ -5,9 +5,15 @@ import { paperFloatingPanelClassNames } from '../../../components/paper';
 import dayjs from 'dayjs';
 import type { AppSettings, DBData, Task } from '../../../types';
 import { getProjectEffectiveRange, getProjectStatus, isProjectTask } from '../../../services/projectRules';
-import { matchesRecurringTaskOnDate, resolveTasksForDateRange } from '../../../services/recurringTasks';
+import { buildTaskOccurrenceRecordId, resolveTasksForDateRange } from '../../../services/recurringTasks';
 import { formatDateRange } from '../../../utils/dateFormatting';
-import { diffCalendarDaysUtc, formatLogicalDate, isValidCalendarDate } from '../../../utils/logicalDate';
+import {
+  diffCalendarDaysUtc,
+  formatLogicalDate,
+  isValidCalendarDate,
+  parsePureCalendarDateParts,
+  type ParsedCalendarDateParts,
+} from '../../../utils/logicalDate';
 import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
 import TaskManagerEmptyState from './TaskManagerEmptyState';
 
@@ -34,6 +40,8 @@ const GANTT_DAYS_AFTER_TODAY = 30;
 const GANTT_VISIBLE_DAY_OFFSETS = GANTT_DAYS_BEFORE_TODAY + GANTT_DAYS_AFTER_TODAY;
 const GANTT_BACK_STEP_DAYS = 30;
 const GANTT_FORWARD_STEP_DAYS = 10;
+const GANTT_VIRTUAL_ROW_THRESHOLD = 50;
+const GANTT_VIRTUAL_OVERSCAN = 6;
 
 const getDefaultGanttStartDate = (todayDate: dayjs.Dayjs) => (
   todayDate.subtract(GANTT_DAYS_BEFORE_TODAY, 'day').startOf('day')
@@ -85,6 +93,23 @@ const addCalendarDaysYmd = (ymd: string, deltaDays: number): string => {
   return `${y}-${m}-${d}`;
 };
 
+const formatCalendarYmd = (year: number, month: number, day: number): string => (
+  `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`
+);
+
+const getUtcDaysInMonth = (year: number, month: number): number => (
+  new Date(Date.UTC(year, month, 0)).getUTCDate()
+);
+
+const getUtcDayOfWeek = (parts: ParsedCalendarDateParts): number => (
+  new Date(Date.UTC(parts.year, parts.month - 1, parts.day)).getUTCDay()
+);
+
+const getUtcWeekStartYmd = (parts: ParsedCalendarDateParts, startOfWeek: 0 | 1): string => {
+  const offset = (getUtcDayOfWeek(parts) - startOfWeek + 7) % 7;
+  return addCalendarDaysYmd(formatCalendarYmd(parts.year, parts.month, parts.day), -offset);
+};
+
 const getInitialGanttStartDate = (
   tasks: Task[],
   recurringTemplates: Task[],
@@ -129,11 +154,21 @@ const getInitialGanttStartDate = (
   const recurringPastEnds: dayjs.Dayjs[] = [];
   const recurringFutureStarts: dayjs.Dayjs[] = [];
   const recurringTemplateById = new Map(recurringTemplates.map((template) => [template.id, template] as const));
+  const activeOccurrencesById = new Map<string, NonNullable<DBData['taskOccurrences']>[number]>();
+  const occurrenceCountByTaskId = new Map<string, number>();
 
   for (const occurrence of taskOccurrences) {
+    if (occurrence.deletedAt) {
+      continue;
+    }
+    activeOccurrencesById.set(occurrence.id, occurrence);
+    occurrenceCountByTaskId.set(
+      occurrence.taskId,
+      (occurrenceCountByTaskId.get(occurrence.taskId) ?? 0) + 1,
+    );
+
     if (
-      occurrence.deletedAt
-      || occurrence.statusOverride === 'skipped'
+      occurrence.statusOverride === 'skipped'
       || !occurrence.effectiveDate
       || !isValidCalendarDate(occurrence.effectiveDate)
     ) {
@@ -162,68 +197,252 @@ const getInitialGanttStartDate = (
     }
   }
 
+  const resolveCandidateHitDate = (template: Task, dateKey: string): dayjs.Dayjs | null => {
+    const occ = activeOccurrencesById.get(buildTaskOccurrenceRecordId(template.id, dateKey));
+    if (occ?.statusOverride === 'skipped') {
+      return null;
+    }
+    if (occ?.effectiveDate && occ.effectiveDate !== dateKey) {
+      return null;
+    }
+    const resolved = resolveTasksForDateRange(
+      { tasks: [template], taskOccurrences: occ ? [occ] : [] },
+      { startDate: dateKey, endDate: dateKey, startOfWeek },
+    );
+    const visible = filterRecurringOccurrences ? filterRecurringOccurrences(resolved) : resolved;
+    if (visible.length === 0) {
+      return null;
+    }
+    const hitDateKey = visible[0].startDate || visible[0].planDate || dateKey;
+    return dayjs(hitDateKey).startOf('day');
+  };
+
   const dayAfterDefaultEnd = addCalendarDaysYmd(defaultEndKey, 1);
   const dayBeforeDefaultStart = addCalendarDaysYmd(defaultStartKey, -1);
+  const resolvedStartOfWeek: 0 | 1 = startOfWeek === 0 ? 0 : 1;
 
   for (const template of recurringTemplates) {
     const anchorStart = template.startDate || template.planDate;
-    if (!anchorStart || !isValidCalendarDate(anchorStart)) {
+    if (!anchorStart) {
       continue;
     }
-    const rawUntil = template.recurringRule?.until;
-    const until = rawUntil && isValidCalendarDate(rawUntil) ? rawUntil : undefined;
-    const interval = Math.max(1, Math.floor(template.recurringRule?.interval || 1));
+    const anchorParts = parsePureCalendarDateParts(anchorStart);
+    if (!anchorParts || !template.recurringRule) {
+      continue;
+    }
+    const rawUntil = template.recurringRule.until;
+    if (rawUntil && !isValidCalendarDate(rawUntil)) {
+      continue;
+    }
+    const until = rawUntil || undefined;
+    if (until && until < anchorStart) {
+      continue;
+    }
+
+    const frequency = template.recurringRule.frequency;
+    const interval = Math.max(1, Math.floor(template.recurringRule.interval || 1));
+    const maxChecks = Math.max(16, (occurrenceCountByTaskId.get(template.id) ?? 0) + 8);
+    const maxSteps = Math.max(64, maxChecks * 7);
+    const weeklyAllowedDays = frequency === 'weekly'
+      ? (template.recurringRule.byDay?.length
+          ? new Set(
+              template.recurringRule.byDay
+                .map((day) => (day === 7 ? 0 : day))
+                .filter((day) => Number.isInteger(day) && day >= 0 && day <= 6),
+            )
+          : new Set([getUtcDayOfWeek(anchorParts)]))
+      : null;
+    if (weeklyAllowedDays && weeklyAllowedDays.size === 0) {
+      continue;
+    }
 
     if (!until || until > defaultEndKey) {
       const searchStartKey = anchorStart > dayAfterDefaultEnd ? anchorStart : dayAfterDefaultEnd;
-      const maxHorizonDays = template.recurringRule?.frequency === 'yearly'
-        ? Math.min(interval * 366 + 2, 1500)
-        : Math.min(Math.max(400, interval * 31 + 35), 730);
-      for (let offset = 0; offset <= maxHorizonDays; offset += 1) {
-        const dateKey = addCalendarDaysYmd(searchStartKey, offset);
-        if (until && dateKey > until) {
-          break;
+      const searchParts = parsePureCalendarDateParts(searchStartKey);
+      let futureHit: dayjs.Dayjs | null = null;
+      let checks = 0;
+      let steps = 0;
+
+      if (searchParts) {
+        if (frequency === 'daily') {
+          const diffDays = diffCalendarDaysUtc(anchorStart, searchStartKey) ?? 0;
+          const firstStep = diffDays <= 0 ? 0 : Math.ceil(diffDays / interval);
+          for (let step = firstStep; checks < maxChecks && steps < maxSteps; step += 1) {
+            steps += 1;
+            const dateKey = addCalendarDaysYmd(anchorStart, step * interval);
+            if (until && dateKey > until) break;
+            checks += 1;
+            const hit = resolveCandidateHitDate(template, dateKey);
+            if (hit) {
+              futureHit = hit;
+              break;
+            }
+          }
+        } else if (frequency === 'weekly' && weeklyAllowedDays) {
+          const anchorWeekYmd = getUtcWeekStartYmd(anchorParts, resolvedStartOfWeek);
+          const searchWeekYmd = getUtcWeekStartYmd(searchParts, resolvedStartOfWeek);
+          const weekDiff = Math.round((diffCalendarDaysUtc(anchorWeekYmd, searchWeekYmd) ?? 0) / 7);
+          const firstWeekStep = weekDiff <= 0 ? 0 : Math.floor(weekDiff / interval);
+
+          for (let weekStep = firstWeekStep; checks < maxChecks && steps < maxSteps && !futureHit; weekStep += 1) {
+            steps += 1;
+            const weekStart = addCalendarDaysYmd(anchorWeekYmd, weekStep * interval * 7);
+            if (until && weekStart > until) break;
+            for (let dayOffset = 0; dayOffset < 7; dayOffset += 1) {
+              const dow = (resolvedStartOfWeek + dayOffset) % 7;
+              if (!weeklyAllowedDays.has(dow)) continue;
+              const dateKey = addCalendarDaysYmd(weekStart, dayOffset);
+              if (dateKey < searchStartKey || dateKey < anchorStart) continue;
+              if (until && dateKey > until) {
+                checks = maxChecks;
+                break;
+              }
+              checks += 1;
+              const hit = resolveCandidateHitDate(template, dateKey);
+              if (hit) {
+                futureHit = hit;
+                break;
+              }
+              if (checks >= maxChecks) break;
+            }
+          }
+        } else if (frequency === 'monthly') {
+          const anchorTotalMonths = anchorParts.year * 12 + (anchorParts.month - 1);
+          const diffMonths = (searchParts.year - anchorParts.year) * 12 + (searchParts.month - anchorParts.month);
+          const firstStep = diffMonths <= 0 ? 0 : Math.floor(diffMonths / interval);
+          for (let step = firstStep; checks < maxChecks && steps < maxSteps; step += 1) {
+            steps += 1;
+            const totalMonths = anchorTotalMonths + step * interval;
+            const year = Math.floor(totalMonths / 12);
+            if (year > 9999) break;
+            const month = (totalMonths % 12) + 1;
+            const day = Math.min(anchorParts.day, getUtcDaysInMonth(year, month));
+            const dateKey = formatCalendarYmd(year, month, day);
+            if (dateKey < searchStartKey) continue;
+            if (until && dateKey > until) break;
+            checks += 1;
+            const hit = resolveCandidateHitDate(template, dateKey);
+            if (hit) {
+              futureHit = hit;
+              break;
+            }
+          }
+        } else if (frequency === 'yearly') {
+          const diffYears = searchParts.year - anchorParts.year;
+          const firstStep = diffYears <= 0 ? 0 : Math.floor(diffYears / interval);
+          for (let step = firstStep; checks < maxChecks && steps < maxSteps; step += 1) {
+            steps += 1;
+            const year = anchorParts.year + step * interval;
+            if (year > 9999) break;
+            const day = Math.min(anchorParts.day, getUtcDaysInMonth(year, anchorParts.month));
+            const dateKey = formatCalendarYmd(year, anchorParts.month, day);
+            if (dateKey < searchStartKey) continue;
+            if (until && dateKey > until) break;
+            checks += 1;
+            const hit = resolveCandidateHitDate(template, dateKey);
+            if (hit) {
+              futureHit = hit;
+              break;
+            }
+          }
         }
-        if (!matchesRecurringTaskOnDate(template, dateKey, { startOfWeek })) {
-          continue;
-        }
-        const resolved = resolveTasksForDateRange(
-          { tasks: [template], taskOccurrences },
-          { startDate: dateKey, endDate: dateKey, startOfWeek },
-        );
-        const visible = filterRecurringOccurrences ? filterRecurringOccurrences(resolved) : resolved;
-        if (visible.length > 0) {
-          const hitDateKey = visible[0].startDate || visible[0].planDate || dateKey;
-          recurringFutureStarts.push(dayjs(hitDateKey).startOf('day'));
-          break;
-        }
+      }
+
+      if (futureHit) {
+        recurringFutureStarts.push(futureHit);
       }
     }
 
     if (anchorStart < defaultStartKey) {
       const searchEndKey = until && until < dayBeforeDefaultStart ? until : dayBeforeDefaultStart;
-      const totalPastSpan = diffCalendarDaysUtc(anchorStart, searchEndKey);
-      if (totalPastSpan !== null && totalPastSpan >= 0) {
-        const maxPastLookback = Math.min(400, totalPastSpan);
-        for (let offset = 0; offset <= maxPastLookback; offset += 1) {
-          const dateKey = addCalendarDaysYmd(searchEndKey, -offset);
-          if (dateKey < anchorStart) {
-            break;
+      const searchEndParts = parsePureCalendarDateParts(searchEndKey);
+      let pastHit: dayjs.Dayjs | null = null;
+      let checks = 0;
+      let steps = 0;
+
+      if (searchEndParts && searchEndKey >= anchorStart) {
+        if (frequency === 'daily') {
+          const diffDays = diffCalendarDaysUtc(anchorStart, searchEndKey) ?? 0;
+          const lastStep = Math.floor(diffDays / interval);
+          for (let step = lastStep; step >= 0 && checks < maxChecks && steps < maxSteps; step -= 1) {
+            steps += 1;
+            const dateKey = addCalendarDaysYmd(anchorStart, step * interval);
+            checks += 1;
+            const hit = resolveCandidateHitDate(template, dateKey);
+            if (hit) {
+              pastHit = hit;
+              break;
+            }
           }
-          if (!matchesRecurringTaskOnDate(template, dateKey, { startOfWeek })) {
-            continue;
+        } else if (frequency === 'weekly' && weeklyAllowedDays) {
+          const anchorWeekYmd = getUtcWeekStartYmd(anchorParts, resolvedStartOfWeek);
+          const endWeekYmd = getUtcWeekStartYmd(searchEndParts, resolvedStartOfWeek);
+          const weekDiff = Math.round((diffCalendarDaysUtc(anchorWeekYmd, endWeekYmd) ?? 0) / 7);
+          const lastWeekStep = Math.floor(weekDiff / interval);
+
+          for (let weekStep = lastWeekStep; weekStep >= 0 && checks < maxChecks && steps < maxSteps && !pastHit; weekStep -= 1) {
+            steps += 1;
+            const weekStart = addCalendarDaysYmd(anchorWeekYmd, weekStep * interval * 7);
+            for (let dayOffset = 6; dayOffset >= 0; dayOffset -= 1) {
+              const dow = (resolvedStartOfWeek + dayOffset) % 7;
+              if (!weeklyAllowedDays.has(dow)) continue;
+              const dateKey = addCalendarDaysYmd(weekStart, dayOffset);
+              if (dateKey > searchEndKey) continue;
+              if (dateKey < anchorStart) {
+                checks = maxChecks;
+                break;
+              }
+              checks += 1;
+              const hit = resolveCandidateHitDate(template, dateKey);
+              if (hit) {
+                pastHit = hit;
+                break;
+              }
+              if (checks >= maxChecks) break;
+            }
           }
-          const resolved = resolveTasksForDateRange(
-            { tasks: [template], taskOccurrences },
-            { startDate: dateKey, endDate: dateKey, startOfWeek },
-          );
-          const visible = filterRecurringOccurrences ? filterRecurringOccurrences(resolved) : resolved;
-          if (visible.length > 0) {
-            const hitDateKey = visible[0].startDate || visible[0].planDate || dateKey;
-            recurringPastEnds.push(dayjs(hitDateKey).startOf('day'));
-            break;
+        } else if (frequency === 'monthly') {
+          const anchorTotalMonths = anchorParts.year * 12 + (anchorParts.month - 1);
+          const diffMonths = (searchEndParts.year - anchorParts.year) * 12 + (searchEndParts.month - anchorParts.month);
+          const lastStep = Math.floor(diffMonths / interval);
+          for (let step = lastStep; step >= 0 && checks < maxChecks && steps < maxSteps; step -= 1) {
+            steps += 1;
+            const totalMonths = anchorTotalMonths + step * interval;
+            const year = Math.floor(totalMonths / 12);
+            const month = (totalMonths % 12) + 1;
+            const day = Math.min(anchorParts.day, getUtcDaysInMonth(year, month));
+            const dateKey = formatCalendarYmd(year, month, day);
+            if (dateKey > searchEndKey) continue;
+            if (dateKey < anchorStart) break;
+            checks += 1;
+            const hit = resolveCandidateHitDate(template, dateKey);
+            if (hit) {
+              pastHit = hit;
+              break;
+            }
+          }
+        } else if (frequency === 'yearly') {
+          const diffYears = searchEndParts.year - anchorParts.year;
+          const lastStep = Math.floor(diffYears / interval);
+          for (let step = lastStep; step >= 0 && checks < maxChecks && steps < maxSteps; step -= 1) {
+            steps += 1;
+            const year = anchorParts.year + step * interval;
+            const day = Math.min(anchorParts.day, getUtcDaysInMonth(year, anchorParts.month));
+            const dateKey = formatCalendarYmd(year, anchorParts.month, day);
+            if (dateKey > searchEndKey) continue;
+            if (dateKey < anchorStart) break;
+            checks += 1;
+            const hit = resolveCandidateHitDate(template, dateKey);
+            if (hit) {
+              pastHit = hit;
+              break;
+            }
           }
         }
+      }
+
+      if (pastHit) {
+        recurringPastEnds.push(pastHit);
       }
     }
   }
@@ -291,6 +510,7 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
   const ganttScrollbar = useTransientScrollbar();
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const [viewportHeight, setViewportHeight] = useState(0);
+  const [scrollTop, setScrollTop] = useState(0);
   const [labelColumnWidth, setLabelColumnWidth] = useState(DEFAULT_GANTT_LABEL_COLUMN_WIDTH);
   const [isResizing, setIsResizing] = useState(false);
   const hasUserChangedRangeRef = useRef(false);
@@ -443,7 +663,7 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
         startValue: normalizedStartValue,
         startOffset,
         endOffset: startOffset + durationDays - 1,
-        left: labelColumnWidth + startOffset * cellWidth + (clippedLeft ? 0 : 4),
+        barOffset: startOffset * cellWidth + (clippedLeft ? 0 : 4),
         width: Math.max(durationDays * cellWidth - (clippedLeft ? 0 : 4) - (clippedRight ? 0 : 4), 12),
       };
     };
@@ -507,11 +727,89 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
         || left.task.title.localeCompare(right.task.title)
         || left.task.id.localeCompare(right.task.id)
       ));
-  }, [baseRowHeight, cellWidth, effectiveRecurringTemplates, filterRecurringOccurrences, labelColumnWidth, resolvedDayStartHour, rowPaddingY, segmentGap, segmentHeight, startDate, startOfWeek, taskOccurrences, tasks, todayKey, viewEnd]);
+  }, [baseRowHeight, cellWidth, effectiveRecurringTemplates, filterRecurringOccurrences, resolvedDayStartHour, rowPaddingY, segmentGap, segmentHeight, startDate, startOfWeek, taskOccurrences, tasks, todayKey, viewEnd]);
 
   const gridWidth = labelColumnWidth + allDates.length * cellWidth;
-  const rowsHeight = rows.reduce((sum, row) => sum + row.rowHeight, 0);
+  const { rowTops, rowsHeight } = useMemo(() => {
+    const tops: number[] = [];
+    let currentTop = 0;
+    for (const row of rows) {
+      tops.push(currentTop);
+      currentTop += row.rowHeight;
+    }
+    return { rowTops: tops, rowsHeight: currentTop };
+  }, [rows]);
   const contentHeight = headerHeight + Math.max(rowsHeight, 220);
+
+  useEffect(() => {
+    if (viewportHeight <= 0) return;
+    const maxScrollTop = Math.max(0, headerHeight + rowsHeight - viewportHeight);
+    if (scrollTop > maxScrollTop) {
+      setScrollTop(maxScrollTop);
+      if (scrollContainerRef.current && scrollContainerRef.current.scrollTop > maxScrollTop) {
+        scrollContainerRef.current.scrollTop = maxScrollTop;
+      }
+    }
+  }, [headerHeight, rowsHeight, scrollTop, viewportHeight]);
+
+  const virtualWindow = useMemo(() => {
+    const total = rows.length;
+    if (viewportHeight <= 0 || total <= GANTT_VIRTUAL_ROW_THRESHOLD) {
+      return {
+        items: rows,
+        topPad: 0,
+        bottomPad: 0,
+      };
+    }
+
+    const maxScrollTop = Math.max(0, headerHeight + rowsHeight - viewportHeight);
+    const effectiveScrollTop = Math.min(scrollTop, maxScrollTop);
+    const visibleTop = Math.max(0, effectiveScrollTop - headerHeight);
+    const visibleBottom = Math.max(visibleTop, effectiveScrollTop - headerHeight + viewportHeight);
+
+    let low = 0;
+    let high = total - 1;
+    let firstVisible = total;
+    while (low <= high) {
+      const mid = (low + high) >> 1;
+      if (rowTops[mid] + rows[mid].rowHeight > visibleTop) {
+        firstVisible = mid;
+        high = mid - 1;
+      } else {
+        low = mid + 1;
+      }
+    }
+
+    let lastVisible = Math.min(total - 1, firstVisible);
+    low = Math.min(firstVisible, total - 1);
+    high = total - 1;
+    while (low <= high) {
+      const mid = (low + high) >> 1;
+      if (rowTops[mid] < visibleBottom) {
+        lastVisible = mid;
+        low = mid + 1;
+      } else {
+        high = mid - 1;
+      }
+    }
+
+    const startIndex = Math.max(0, firstVisible - GANTT_VIRTUAL_OVERSCAN);
+    const endIndex = Math.min(total, lastVisible + 1 + GANTT_VIRTUAL_OVERSCAN);
+    const topPad = startIndex < total ? rowTops[startIndex] : rowsHeight;
+    const endTop = endIndex < total ? rowTops[endIndex] : rowsHeight;
+
+    return {
+      items: rows.slice(startIndex, endIndex),
+      topPad,
+      bottomPad: Math.max(0, rowsHeight - endTop),
+    };
+  }, [headerHeight, rowTops, rows, rowsHeight, scrollTop, viewportHeight]);
+
+  const handleGanttScroll: React.UIEventHandler<HTMLDivElement> = (event) => {
+    ganttScrollbar.handleScroll(event);
+    const nextScrollTop = event.currentTarget.scrollTop;
+    setScrollTop((prev) => (prev === nextScrollTop ? prev : nextScrollTop));
+  };
 
   const resizeCleanupRef = useRef<(() => void) | null>(null);
 
@@ -638,7 +936,7 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
         ref={scrollContainerRef}
         data-testid="task-manager-gantt-scroll-container"
         className={`task-manager-gantt__scroll ${ganttScrollbar.scrollbarClassName}`}
-        onScroll={ganttScrollbar.handleScroll}
+        onScroll={handleGanttScroll}
       >
         <div
           data-testid="task-gantt-content"
@@ -721,8 +1019,15 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
               );
             })}
           </div>
-          <div className="task-manager-gantt__rows">
-            {rows.map((row) => {
+          <div
+            className="task-manager-gantt__rows"
+            style={
+              virtualWindow.topPad > 0 || virtualWindow.bottomPad > 0
+                ? { paddingTop: virtualWindow.topPad, paddingBottom: virtualWindow.bottomPad }
+                : undefined
+            }
+          >
+            {virtualWindow.items.map((row) => {
               const segmentTopBase = (row.rowHeight - row.blockHeight) / 2;
               const rowCompleted = isProjectTask(row.task)
                 ? getProjectStatus(row.task, todayKey, resolvedDayStartHour) === 'completed'
@@ -814,7 +1119,7 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
                           segment.clippedRight ? 'task-manager-gantt__segment--clipped-right' : '',
                         ].filter(Boolean).join(' ')}
                         style={{
-                          left: segment.left,
+                          left: `calc(var(--task-manager-gantt-label-width) + ${segment.barOffset}px)`,
                           top: segmentTopBase + segment.lane * (segmentHeight + segmentGap),
                           width: segment.width,
                           height: segmentHeight,

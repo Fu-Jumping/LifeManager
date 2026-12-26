@@ -4,6 +4,7 @@ import {
   calendarRepository,
   type CalendarRepository,
 } from '../repositories/calendarRepository';
+import { appRepository } from '../repositories/appRepository';
 import { isValidCalendarDate } from '../utils/logicalDate';
 import { doSemesterDateRangesOverlap, getSemesterDateRange } from '../shared/courseVisibility';
 import { invalidateRawDbSnapshot } from '../services/dbSnapshot';
@@ -28,6 +29,7 @@ export interface SaveSemesterConfigInput {
   totalWeeks: number;
   isCurrent?: boolean;
   deletedAt?: string | null;
+  startOfWeek?: 0 | 1;
 }
 
 export interface SaveSemesterConfigResult {
@@ -337,21 +339,43 @@ export const createCalendarCommands = (
             .map((item) => item.id)
         : [],
     );
+    const conflictingSchedulingType: CourseException['type'] | null =
+      normalizedCourseException.deletedAt == null
+      && (normalizedCourseException.type === 'cancel' || normalizedCourseException.type === 'modify')
+        ? (normalizedCourseException.type === 'cancel' ? 'modify' : 'cancel')
+        : null;
+    const conflictingSchedulingIds = new Set(
+      conflictingSchedulingType
+        ? courseExceptions
+            .filter(
+              (item) =>
+                item.id !== normalizedCourseException.id
+                && !item.deletedAt
+                && item.courseId === normalizedCourseException.courseId
+                && item.originalDate === normalizedCourseException.originalDate
+                && item.type === conflictingSchedulingType
+                && getExceptionSlotKey(item) === targetSlotKey,
+            )
+            .map((item) => item.id)
+        : [],
+    );
+    const softDeleteIds = new Set([...duplicateSlotIds, ...conflictingSchedulingIds]);
+    const mappedCourseExceptions = courseExceptions.map((item) => {
+      if (item.id === normalizedCourseException.id) {
+        return normalizedCourseException;
+      }
+      if (softDeleteIds.has(item.id)) {
+        return {
+          ...item,
+          updatedAt: nowIso,
+          deletedAt: nowIso,
+        };
+      }
+      return item;
+    });
     const nextCourseExceptions = existingCourseException
-      ? courseExceptions.map((item) => {
-          if (item.id === normalizedCourseException.id) {
-            return normalizedCourseException;
-          }
-          if (duplicateSlotIds.has(item.id)) {
-            return {
-              ...item,
-              updatedAt: nowIso,
-              deletedAt: nowIso,
-            };
-          }
-          return item;
-        })
-      : [...courseExceptions, normalizedCourseException];
+      ? mappedCourseExceptions
+      : [...mappedCourseExceptions, normalizedCourseException];
 
     await repository.writeCourseExceptions(nextCourseExceptions);
 
@@ -448,6 +472,17 @@ export const createCalendarCommands = (
       : existingSemester?.deletedAt ?? null;
     const isSavedActive = nextDeletedAt == null;
     if (isSavedActive) {
+      let effectiveStartOfWeek: 0 | 1 = input.startOfWeek === 0 ? 0 : 1;
+      if (input.startOfWeek === undefined && !deps.calendarRepository) {
+        try {
+          const settings = await appRepository.readCollection('settings');
+          if (settings?.schedule?.startOfWeek === 0 || settings?.schedule?.startOfWeek === 1) {
+            effectiveStartOfWeek = settings.schedule.startOfWeek;
+          }
+        } catch {
+          effectiveStartOfWeek = 1;
+        }
+      }
       const conflictingSemester = semesters.find(
         (semester) =>
           semester.id !== targetId
@@ -455,12 +490,14 @@ export const createCalendarCommands = (
           && doSemesterDateRangesOverlap(
             { startDate: input.startDate, totalWeeks: input.totalWeeks },
             semester,
+            effectiveStartOfWeek,
           ),
       );
       if (conflictingSemester) {
         const conflictRange = getSemesterDateRange(
           conflictingSemester.startDate,
           conflictingSemester.totalWeeks,
+          effectiveStartOfWeek,
         );
         throw new Error(
           `学期时间范围与「${conflictingSemester.name}」${conflictRange ? `（${conflictRange.startDate} 至 ${conflictRange.endDate}）` : ''}重叠，请调整开始日期或总周数`,

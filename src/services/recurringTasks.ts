@@ -1,9 +1,9 @@
-import dayjs from 'dayjs';
 import type { DBData, Task, TaskOccurrenceRecord, TaskStatus } from '../types';
 import {
   diffCalendarDaysUtc,
   isValidCalendarDate,
   parsePureCalendarDateParts,
+  parseStrictDateInput,
   type ParsedCalendarDateParts,
 } from '../utils/logicalDate';
 
@@ -131,8 +131,8 @@ const resolveCalendarParts = (
     return parts ? { ymd: input, parts } : null;
   }
 
-  const parsed = dayjs(input);
-  if (!parsed.isValid()) {
+  const parsed = parseStrictDateInput(input);
+  if (!parsed) {
     return null;
   }
   const ymd = parsed.format('YYYY-MM-DD');
@@ -167,7 +167,7 @@ export const matchesRecurringTaskOnDate = (
 ): boolean => {
   const { recurringRule } = task;
   const anchorStart = task.startDate || task.planDate;
-  if (task.deletedAt || task.dateMode !== 'recurring' || !recurringRule || !anchorStart) {
+  if (task.deletedAt || task.archived || task.dateMode !== 'recurring' || !recurringRule || !anchorStart) {
     return false;
   }
 
@@ -272,7 +272,7 @@ export const resolveTasksForDateRange = (
     normalizedOccurrences.map((record) => [record.id, record] as const),
   );
   const recurringTasks = snapshot.tasks.filter(
-    (task) => task.dateMode === 'recurring' && task.recurringRule && !task.deletedAt,
+    (task) => task.dateMode === 'recurring' && task.recurringRule && !task.deletedAt && !task.archived,
   );
   const recurringTaskById = new Map(
     recurringTasks.map((task) => [task.id, task] as const),
@@ -366,7 +366,8 @@ export const resolveRecurringOccurrenceTask = (
       item.id === taskId
       && item.dateMode === 'recurring'
       && item.recurringRule
-      && !item.deletedAt,
+      && !item.deletedAt
+      && !item.archived,
   );
   if (!task) {
     return undefined;
@@ -464,7 +465,7 @@ export const migrateLegacyRecurringTaskInstances = (
   snapshot: SnapshotLike,
 ): MigrationResult => {
   const recurringTasks = snapshot.tasks.filter(
-    (task) => task.dateMode === 'recurring' && task.recurringRule && !task.deletedAt,
+    (task) => task.dateMode === 'recurring' && task.recurringRule && !task.deletedAt && !task.archived,
   );
   const recurringTaskMap = new Map(recurringTasks.map((task) => [task.id, task] as const));
   const existingOccurrences = normalizeOccurrenceRecords(snapshot.taskOccurrences);

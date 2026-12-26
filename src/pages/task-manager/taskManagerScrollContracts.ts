@@ -3,6 +3,7 @@ export const TASK_MANAGER_SCROLL_TEST_IDS = [
   'task-manager-inspector-scroll',
   'task-manager-table-scroll',
   'task-manager-kanban-board-scroll',
+  'task-manager-quadrant-grid-scroll',
   'task-manager-quadrant-scroll-q1',
   'task-manager-quadrant-scroll-q2',
   'task-manager-quadrant-scroll-q3',

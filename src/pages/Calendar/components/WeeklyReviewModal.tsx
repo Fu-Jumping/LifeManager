@@ -201,6 +201,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
     const initialContentRef = useRef('');
     const nextWeekPlanNotesRef = useRef('');
     const initialNextWeekPlanNotesRef = useRef('');
+    const loadingRef = useRef(false);
     const savingRef = useRef(false);
     const exportingRef = useRef(false);
     const loadSeqRef = useRef(0);
@@ -221,6 +222,14 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
 
     const startStr = currentViewStart.format('YYYY-MM-DD');
     const endStr = currentViewStart.add(6, 'day').format('YYYY-MM-DD');
+    const visibleRef = useRef(visible);
+    visibleRef.current = visible;
+    const currentStartStrRef = useRef(startStr);
+    currentStartStrRef.current = startStr;
+    const currentEndStrRef = useRef(endStr);
+    currentEndStrRef.current = endStr;
+    const dataRef = useRef(data);
+    dataRef.current = data;
     const resolvedDayStartHour = dayStartHour ?? data?.settings?.schedule?.dayStartHour;
     const resolvedStartOfWeek = (startOfWeek ?? data?.settings?.schedule?.startOfWeek ?? 1) as 0 | 1;
     const logicalToday = resolveLogicalDate(undefined, resolvedDayStartHour);
@@ -352,6 +361,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
         const targetStartStr = startStr;
         const targetEndStr = endStr;
         try {
+            loadingRef.current = true;
             setLoading(true);
             const dbData = await getDB();
             if (seq !== loadSeqRef.current) return;
@@ -399,6 +409,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
             message.error('数据加载失败');
         } finally {
             if (seq === loadSeqRef.current) {
+                loadingRef.current = false;
                 setLoading(false);
             }
         }
@@ -681,18 +692,22 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
     const handleSave = async (): Promise<boolean> => {
         if (!data || savingRef.current) return false;
         savingRef.current = true;
+        loadingRef.current = true;
         setSaving(true);
+        const targetStartStr = startStr;
+        const targetEndStr = endStr;
+        const submittedContent = contentRef.current;
+        const submittedNotes = nextWeekPlanNotesRef.current;
+        const submittedPlanDocument = buildNextWeekPlanDocument(nextWeekTasks, submittedNotes);
         try {
             setLoading(true);
             const now = new Date().toISOString();
-            const targetStartStr = startStr;
-            const targetEndStr = endStr;
             const activeReviewId = reviewIdRef.current ?? reviewId;
             const savePayload = {
                 startDate: targetStartStr,
                 endDate: targetEndStr,
-                content,
-                nextWeekPlan: nextWeekPlanDocument,
+                content: submittedContent,
+                nextWeekPlan: submittedPlanDocument,
                 statsSnapshot: {
                     totalFocusMinutes: stats.focusTime,
                     completedTasks: stats.completedTasks,
@@ -727,12 +742,20 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                 ...current,
                 weeklyReviews: result.reviews,
             } : current);
-            reviewIdRef.current = result.review.id;
-            setReviewId(result.review.id);
-            const savedNotes = parseNextWeekPlanNotes(result.review.nextWeekPlan);
-            setNextWeekPlanNotes(savedNotes);
-            initialContentRef.current = result.review.content; // Update baseline to current content
-            initialNextWeekPlanNotesRef.current = savedNotes;
+            if (
+                visibleRef.current
+                && currentStartStrRef.current === targetStartStr
+                && currentEndStrRef.current === targetEndStr
+            ) {
+                reviewIdRef.current = result.review.id;
+                setReviewId(result.review.id);
+                const savedNotes = parseNextWeekPlanNotes(result.review.nextWeekPlan);
+                initialContentRef.current = result.review.content; // Update baseline to saved content
+                initialNextWeekPlanNotesRef.current = savedNotes;
+                if (nextWeekPlanNotesRef.current === submittedNotes) {
+                    setNextWeekPlanNotes(savedNotes);
+                }
+            }
             message.success(recreatedAfterDelete ? '原记录已被外部删除，已为您新建本周回顾' : '保存成功');
             
             // Tasks are already saved via their own modal, no need to create from string anymore.
@@ -743,6 +766,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
             return false;
         } finally {
             savingRef.current = false;
+            loadingRef.current = false;
             setSaving(false);
             setLoading(false);
         }
@@ -1268,10 +1292,15 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                                     <div style={{ minHeight: 0, display: 'flex', flexDirection: 'column' }}>
                                         <MarkdownEditor
                                             value={content}
-                                            onChange={val => setContent(val || '')}
+                                            onChange={val => {
+                                                if (isReadOnlyRef.current || loadingRef.current || savingRef.current || !dataRef.current) {
+                                                    return;
+                                                }
+                                                setContent(val || '');
+                                            }}
                                             placeholder={isReadOnly ? "未填写复盘内容" : "记录本周的成就、反思与感悟..."}
                                             height={400}
-                                            readOnly={isReadOnly}
+                                            readOnly={isReadOnly || loading || saving || !data}
                                             collapsibleToolbar={true}
                                         />
                                     </div>
@@ -1419,11 +1448,14 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                                                 data-testid="weekly-review-plan-notes"
                                                 value={nextWeekPlanNotes}
                                                 onChange={(event) => {
+                                                    if (isReadOnlyRef.current || loadingRef.current || savingRef.current || !dataRef.current) {
+                                                        return;
+                                                    }
                                                     setNextWeekPlanNotes(event.target.value);
                                                 }}
                                                 placeholder="补充下周的文字安排、提醒或整体节奏..."
                                                 rows={4}
-                                                disabled={isReadOnly}
+                                                disabled={isReadOnly || loading || saving || !data}
                                             />
                                         </div>
                                     </div>

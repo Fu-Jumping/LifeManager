@@ -2,11 +2,15 @@
 import dayjs from 'dayjs';
 import type { AppSettings, Course, CourseException, CourseSchedule, Semester, Task } from '../../types';
 import { formatTime } from '../../utils/dateFormatting';
-import { isCourseVisibleInSemester, resolveSemesterForWeek } from '../../shared/courseVisibility';
+import {
+    DEFAULT_SEMESTER_TOTAL_WEEKS,
+    isCourseVisibleInSemester,
+    resolveSemesterForWeek,
+} from '../../shared/courseVisibility';
 import { isValidCalendarDate, parseHourMinute } from '../../utils/logicalDate';
 import { resolveSemesterWeekNumber } from '../../utils/semesterWeek';
 
-export { isCourseVisibleInSemester };
+export { DEFAULT_SEMESTER_TOTAL_WEEKS, isCourseVisibleInSemester };
 
 export const DEFAULT_START_HOUR = 7;
 export const DEFAULT_END_HOUR = 23;
@@ -151,8 +155,6 @@ export const computeWrappedEndTime = (startTime: string, durationMinutes: number
     }
     return formatMinutesToHHMM(endTotal);
 };
-
-export const DEFAULT_SEMESTER_TOTAL_WEEKS = 20;
 
 export const normalizeSemesterTotalWeeks = (totalWeeks?: number | null): number => {
     if (typeof totalWeeks !== 'number' || !Number.isFinite(totalWeeks) || totalWeeks <= 0) {
@@ -503,7 +505,10 @@ export const resolveActiveCourseSessionsForWeek = (
                 return;
             }
             const slotKey = matchedSlot.id || `${matchedSlot.dayOfWeek}-${matchedSlot.startTime}`;
-            const dedupeKey = `${course.id}::${ex.originalDate}::${slotKey}::${ex.newDate}`;
+            const hasOriginalStartTime = typeof ex.originalStartTime === 'string' && ex.originalStartTime.trim().length > 0;
+            const dedupeKey = !hasOriginalStartTime && ex.newStartTime && matchedOriginSlots.length > 1
+                ? `${course.id}::${ex.originalDate}::${ex.newDate}::${ex.newStartTime}`
+                : `${course.id}::${ex.originalDate}::${slotKey}::${ex.newDate}`;
             if (emittedMovedKeys.has(dedupeKey)) return;
             emittedMovedKeys.add(dedupeKey);
             sessions.push({

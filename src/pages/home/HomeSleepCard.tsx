@@ -93,7 +93,9 @@ const HomeSleepCard: React.FC<HomeSleepCardProps> = ({ view, onOpenHealth }) => 
       <div className="lm-home-sleep__compare">
         <div className="lm-home-sleep__compare-cell">
           <span className="lm-home-sleep__compare-label">{deltaPrefix}</span>
-          {delta === null ? (
+          {view.isNapOnly ? (
+            <span className="lm-home-delta__fallback">仅午睡记录</span>
+          ) : delta === null ? (
             <span className="lm-home-delta__fallback">昨天无记录</span>
           ) : delta === 0 ? (
             <span className="lm-home-delta__fallback">与昨天持平</span>
@@ -107,7 +109,7 @@ const HomeSleepCard: React.FC<HomeSleepCardProps> = ({ view, onOpenHealth }) => 
             {view.weekAverageDuration ? (
               <>
                 <HomeDuration value={view.weekAverageDuration} size="sm" />
-                {weekDiff !== 0 ? (
+                {!view.isNapOnly && weekDiff !== 0 ? (
                   <img
                     src={weekDiff > 0 ? homeV1Assets.trendUpSmallIcon : homeV1Assets.trendDownIcon}
                     alt=""

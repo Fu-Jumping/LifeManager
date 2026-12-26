@@ -29,6 +29,7 @@ type TaskManagerFilterPanelProps = {
   onProjectKindFilterChange: (value: ProjectKind | null) => void;
   projectStatusFilter: ProjectStatus | null;
   onProjectStatusFilterChange: (value: ProjectStatus | null) => void;
+  onResetAllFilters?: () => void;
 };
 
 const TaskManagerFilterPanel: React.FC<TaskManagerFilterPanelProps> = ({
@@ -51,9 +52,14 @@ const TaskManagerFilterPanel: React.FC<TaskManagerFilterPanelProps> = ({
   onProjectKindFilterChange,
   projectStatusFilter,
   onProjectStatusFilterChange,
+  onResetAllFilters,
 }) => {
   const scrollbar = useTransientScrollbar();
-  const projectDisabled = !hasProjectTasks;
+  const regularStatusDisabled = objectTypeFilter === 'project';
+  const projectDisabled = !hasProjectTasks || objectTypeFilter === 'task';
+  const projectDisabledTitle = !hasProjectTasks
+    ? '暂无项目任务'
+    : (objectTypeFilter === 'task' ? '已筛选普通任务，项目筛选不可用' : undefined);
   const showCompletedApplies =
     activeView === 'table' ||
     activeView === 'gantt' ||
@@ -79,6 +85,10 @@ const TaskManagerFilterPanel: React.FC<TaskManagerFilterPanelProps> = ({
   ]);
 
   const handleClearAll = () => {
+    if (onResetAllFilters) {
+      onResetAllFilters();
+      return;
+    }
     onSceneFilterChange(null);
     onQuadrantFilterChange(null);
     onRegularStatusFilterChange(null);
@@ -180,11 +190,15 @@ const TaskManagerFilterPanel: React.FC<TaskManagerFilterPanelProps> = ({
             }))}
           />
         </div>
-        <div className="task-manager-filter-panel__field">
+        <div
+          className="task-manager-filter-panel__field"
+          title={regularStatusDisabled ? '已筛选项目，普通状态不可用' : undefined}
+        >
           <span>状态</span>
           <Select
             allowClear
             aria-label="状态"
+            disabled={regularStatusDisabled}
             placeholder="全部"
             value={showCompletedApplies && !showCompleted && regularStatusFilter === 'completed' ? null : regularStatusFilter}
             onChange={(value) => onRegularStatusFilterChange(value ?? null)}
@@ -211,7 +225,7 @@ const TaskManagerFilterPanel: React.FC<TaskManagerFilterPanelProps> = ({
         </div>
         <div
           className="task-manager-filter-panel__field"
-          title={projectDisabled ? '暂无项目任务' : undefined}
+          title={projectDisabledTitle}
         >
           <span>项目类型</span>
           <Select
@@ -229,7 +243,7 @@ const TaskManagerFilterPanel: React.FC<TaskManagerFilterPanelProps> = ({
         </div>
         <div
           className="task-manager-filter-panel__field"
-          title={projectDisabled ? '暂无项目任务' : undefined}
+          title={projectDisabledTitle}
         >
           <span>项目状态</span>
           <Select

@@ -62,6 +62,7 @@ const StatExportModal: React.FC<StatExportModalProps> = ({
   }, [open]);
 
   const resolvedTarget = useMemo<StatisticsExportTarget | null>(() => {
+    if (!open) return null;
     if (exportTarget) return exportTarget;
     if (!dateRange && rangeType !== 'today') return null;
     const referenceNow = now ?? dayjs();
@@ -76,7 +77,7 @@ const StatExportModal: React.FC<StatExportModalProps> = ({
       startOfWeek,
       dayStartHour,
     });
-  }, [dateRange, dayStartHour, exportTarget, now, rangeType, startOfWeek]);
+  }, [dateRange, dayStartHour, exportTarget, now, open, rangeType, startOfWeek]);
 
   const isBusy = exporting || submitting;
   const restrictionMessage = resolvedTarget?.warningMessage;

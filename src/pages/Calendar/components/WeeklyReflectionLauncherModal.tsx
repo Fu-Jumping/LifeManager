@@ -32,7 +32,7 @@ import { updateDeviceSettings } from '../../../commands/settings';
 import { buildAIAssistantLaunchRequest } from '../../../shared/ai/entrySourceUi';
 import { WEEKLY_REFLECTION_COMMAND_TEXT } from '../../../shared/ai/reflectionContract';
 import { toAppUserFriendlyError } from '../../../shared/userFacingErrors';
-import { formatLogicalDate } from '../../../utils/logicalDate';
+import { useLogicalToday } from '../../../hooks/useLogicalToday';
 import type { AIAssistantLaunchRequest } from '../../../types/ai';
 import type { ReflectionLetter, ReflectionScheduleWeekday } from '../../../types';
 import './WeeklyReflectionLauncherModal.css';
@@ -93,6 +93,7 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
     const [actionError, setActionError] = useState<string | null>(null);
     const [scheduleEnabled, setScheduleEnabled] = useState(false);
     const [scheduleWeekday, setScheduleWeekday] = useState<ReflectionScheduleWeekday>('sunday');
+    const [settingsLoading, setSettingsLoading] = useState(false);
     const [scheduleSaving, setScheduleSaving] = useState(false);
     const [resolvedDayStartHour, setResolvedDayStartHour] = useState<number | undefined>(dayStartHour);
     const actionBusyRef = useRef(false);
@@ -116,7 +117,7 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
         }
     }, [dayStartHour]);
 
-    const today = formatLogicalDate(new Date(), resolvedDayStartHour);
+    const today = useLogicalToday(resolvedDayStartHour, { enabled: visible });
     const anchor = useMemo(
         () => resolveCalendarReflectionAnchor(viewedWeekEnd, today),
         [viewedWeekEnd, today],
@@ -164,10 +165,16 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
 
     useEffect(() => {
         if (!visible) {
+            refreshSeqRef.current += 1;
+            setLoading(true);
+            setSettingsLoading(false);
             conflictConfirmRef.current?.destroy();
             conflictConfirmRef.current = null;
             return;
         }
+        let alive = true;
+        setLoading(true);
+        setSettingsLoading(true);
         setSelectedLetterId(null);
         setActionModalOpen(false);
         actionModalLetterRef.current = null;
@@ -178,6 +185,9 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
         void (async () => {
             try {
                 const settings = await readSettingsSnapshot();
+                if (!alive) {
+                    return;
+                }
                 const schedule = settings.ai.weeklyReflectionSchedule;
                 setScheduleEnabled(schedule?.enabled ?? false);
                 setScheduleWeekday(schedule?.weekday ?? 'sunday');
@@ -185,8 +195,15 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
                     setResolvedDayStartHour(settings.schedule.dayStartHour);
                 }
             } catch (error) {
+                if (!alive) {
+                    return;
+                }
                 console.error('Failed to read reflection launcher settings:', error);
                 setActionError(toAppUserFriendlyError(error, '加载周复盘提醒设置失败，已保持默认状态'));
+            } finally {
+                if (alive) {
+                    setSettingsLoading(false);
+                }
             }
         })();
 
@@ -202,6 +219,8 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
         };
         window.addEventListener(DB_UPDATED_EVENT, handleDbUpdated as EventListener);
         return () => {
+            alive = false;
+            refreshSeqRef.current += 1;
             window.removeEventListener(DB_UPDATED_EVENT, handleDbUpdated as EventListener);
             conflictConfirmRef.current?.destroy();
             conflictConfirmRef.current = null;
@@ -214,7 +233,7 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
     const selectedLetter = letters.find((letter) => letter.id === selectedLetterId) ?? null;
 
     const handleLaunch = () => {
-        if (!onOpenAIAssistant || launchRef.current) {
+        if (!onOpenAIAssistant || loading || launchRef.current) {
             return;
         }
         launchRef.current = true;
@@ -384,7 +403,7 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
     };
 
     const handleScheduleChange = async (nextEnabled: boolean, nextWeekday: ReflectionScheduleWeekday) => {
-        if (scheduleSavingRef.current) return;
+        if (scheduleSavingRef.current || settingsLoading) return;
         scheduleSavingRef.current = true;
         setScheduleSaving(true);
         setScheduleEnabled(nextEnabled);
@@ -432,7 +451,7 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
                 <div className="calendar-reflection-launcher__footer">
                     <DSButton
                         icon={<FigmaIcon name="assistant" size={16} />}
-                        disabled={!onOpenAIAssistant}
+                        disabled={!onOpenAIAssistant || loading}
                         onClick={handleLaunch}
                         data-testid="weekly-reflection-launch-conversation"
                     >
@@ -470,14 +489,14 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
                     <div className="calendar-reflection-launcher__schedule-row">
                         <DSSwitch
                             checked={scheduleEnabled}
-                            disabled={scheduleSaving}
+                            disabled={settingsLoading || scheduleSaving}
                             onChange={(checked) => handleScheduleChange(checked, scheduleWeekday)}
                             aria-label="开启每周复盘定时提醒"
                             data-testid="weekly-reflection-schedule-switch"
                         />
                         <Select
                             value={scheduleWeekday}
-                            disabled={!scheduleEnabled || scheduleSaving}
+                            disabled={!scheduleEnabled || settingsLoading || scheduleSaving}
                             style={{ minWidth: 120 }}
                             aria-label="选择每周复盘提醒星期"
                             classNames={{ popup: { root: paperFloatingPanelClassNames.select } }}

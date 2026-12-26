@@ -36,7 +36,7 @@ export function useTaskManagerViewState({
   const [sceneFilter, setSceneFilter] = useState<TaskScene | null>(null);
   const [quadrantFilter, setQuadrantFilter] = useState<TaskQuadrant | null>(null);
   const [regularStatusFilter, setRegularStatusFilter] = useState<TaskStatus | null>(null);
-  const [objectTypeFilter, setObjectTypeFilter] = useState<TaskManagerObjectFilter>('all');
+  const [objectTypeFilter, setObjectTypeFilterState] = useState<TaskManagerObjectFilter>('all');
   const [projectKindFilter, setProjectKindFilter] = useState<ProjectKind | null>(null);
   const [projectStatusFilter, setProjectStatusFilter] = useState<ProjectStatus | null>(null);
   const [showCompleted, setShowCompletedState] = useState(false);
@@ -50,6 +50,30 @@ export function useTaskManagerViewState({
   const activeTabRef = useRef(activeTab);
   const kanbanGroupByRef = useRef(kanbanGroupBy);
   const showCompletedRef = useRef(showCompleted);
+  const objectTypeFilterRef = useRef(objectTypeFilter);
+
+  const setObjectTypeFilter = useCallback((next: SetStateAction<TaskManagerObjectFilter>) => {
+    const nextValue = typeof next === 'function' ? next(objectTypeFilterRef.current) : next;
+    objectTypeFilterRef.current = nextValue;
+    setObjectTypeFilterState(nextValue);
+    if (nextValue === 'task') {
+      setProjectKindFilter(null);
+      setProjectStatusFilter(null);
+    } else if (nextValue === 'project') {
+      setRegularStatusFilter(null);
+    }
+  }, []);
+
+  const resetAllFilters = useCallback(() => {
+    setTimeScopeFilter('all');
+    setSceneFilter(null);
+    setQuadrantFilter(null);
+    setRegularStatusFilter(null);
+    objectTypeFilterRef.current = 'all';
+    setObjectTypeFilterState('all');
+    setProjectKindFilter(null);
+    setProjectStatusFilter(null);
+  }, []);
 
   const clearCompletedStatusFilters = useCallback(() => {
     setRegularStatusFilter((prev) => (prev === 'completed' ? null : prev));
@@ -142,6 +166,7 @@ export function useTaskManagerViewState({
     setProjectKindFilter,
     projectStatusFilter,
     setProjectStatusFilter,
+    resetAllFilters,
     showCompleted,
     setShowCompleted,
     kanbanGroupBy,

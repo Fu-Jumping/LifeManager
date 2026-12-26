@@ -357,6 +357,7 @@ const TaskManagerScene: React.FC<TaskManagerSceneProps> = ({
               onProjectKindFilterChange={viewState.setProjectKindFilter}
               projectStatusFilter={viewState.projectStatusFilter}
               onProjectStatusFilterChange={viewState.setProjectStatusFilter}
+              onResetAllFilters={viewState.resetAllFilters}
               onOpenRecycleBin={onOpenRecycleBin}
               onAddTask={onAddTask}
               todayProgress={(

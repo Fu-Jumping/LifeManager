@@ -510,11 +510,11 @@ const WeekView: React.FC<WeekViewProps> = ({
 
     dayBlockItemsList.forEach(({ items }) => {
       items.forEach((item) => {
-        if (item.endMin <= baseGridStart) {
+        if (item.startMin < baseGridStart) {
           earlyCount += 1;
           minEarlyMin = Math.min(minEarlyMin, item.startMin);
         }
-        if (item.startMin >= baseGridEnd) {
+        if (item.endMin > baseGridEnd) {
           lateCount += 1;
           maxLateMin = Math.max(maxLateMin, item.endMin);
         }
@@ -1104,6 +1104,7 @@ const WeekView: React.FC<WeekViewProps> = ({
                   const duration = item.endMin - item.startMin;
                   const compact = duration <= 45 && height >= 26;
                   const micro = height < 26;
+                  const crowded = item.colCount >= 3;
                   const completed = item.task?.status === 'completed';
                   const gap = item.colCount > 1 ? 3 : 4;
                   const style = {
@@ -1146,12 +1147,14 @@ const WeekView: React.FC<WeekViewProps> = ({
                         item.isOvernight ? 'is-overnight' : '',
                         compact ? 'is-compact' : '',
                         micro ? 'is-micro' : '',
+                        crowded ? 'is-crowded' : '',
                         completed ? 'is-completed' : '',
                         isSelected ? 'is-selected' : '',
                       ].filter(Boolean).join(' ')}
                       style={style}
                       role="button"
                       tabIndex={0}
+                      title={`${item.title} · ${ariaRange}`}
                       aria-label={`${item.title}，${ariaRange}`}
                       data-overnight-segment={item.overnightSegment}
                       data-overnight-range={item.isOvernight && item.task ? `${item.task.startTime}-${item.task.endTime}` : undefined}

@@ -142,9 +142,9 @@ const CourseDetailModal: React.FC<CourseDetailModalProps> = ({
     setNoteContent(currentNote?.note || '');
   }, [course?.id, currentNote?.note, date, effectiveExceptionDate, schedule?.id, visible]);
 
-  const courseTasks = useMemo(() => {
+  const { courseTasks, slotTasks } = useMemo(() => {
     if (!course || !schedule || !date) {
-      return [];
+      return { courseTasks: [] as Task[], slotTasks: [] as Task[] };
     }
 
     const prevDateStr = dayjs(date).subtract(1, 'day').format('YYYY-MM-DD');
@@ -177,7 +177,15 @@ const CourseDetailModal: React.FC<CourseDetailModalProps> = ({
     });
 
     const matchedLinkedTemplateIds = new Set<string>();
+    const overlappingSlotTasks: Task[] = [];
     const matched = Array.from(byId.values()).filter((task) => {
+      const overlaps = Boolean(task.startTime && courseIntervals.length > 0)
+        && resolveTaskIntervalsOnDate(task, date, prevDateStr).some(([tStart, tEnd]) => (
+          courseIntervals.some(([cStart, cEnd]) => tStart < cEnd && tEnd > cStart)
+        ));
+      if (overlaps) {
+        overlappingSlotTasks.push(task);
+      }
       if (linkedSet.has(task.id)) {
         return true;
       }
@@ -188,13 +196,6 @@ const CourseDetailModal: React.FC<CourseDetailModalProps> = ({
           return true;
         }
       }
-      if (!task.startTime || courseIntervals.length === 0) {
-        return false;
-      }
-      const taskIntervals = resolveTaskIntervalsOnDate(task, date, prevDateStr);
-      const overlaps = taskIntervals.some(([tStart, tEnd]) => (
-        courseIntervals.some(([cStart, cEnd]) => tStart < cEnd && tEnd > cStart)
-      ));
       if (overlaps && task.occurrenceMeta && linkedSet.has(task.occurrenceMeta.taskId)) {
         matchedLinkedTemplateIds.add(task.occurrenceMeta.taskId);
       }
@@ -212,7 +213,7 @@ const CourseDetailModal: React.FC<CourseDetailModalProps> = ({
       }
     });
 
-    return matched;
+    return { courseTasks: matched, slotTasks: overlappingSlotTasks };
   }, [course, date, effectiveEndTime, effectiveStartTime, schedule, startOfWeek, taskOccurrences, tasks]);
 
   const handleSaveNote = async () => {
@@ -533,8 +534,8 @@ const CourseDetailModal: React.FC<CourseDetailModalProps> = ({
                 data-testid="course-detail-add-task"
                 icon={<FigmaIcon name="plus" size={13} />}
                 onClick={() => {
-                  if (courseTasks.length >= 2) {
-                    message.warning('当前课程时段最多只能关联 2 个任务');
+                  if (slotTasks.length >= 3) {
+                    message.warning('当前课程时段最多只能关联 3 个任务');
                     return;
                   }
                   onAddTask(date, effectiveStartTime, effectiveEndTime);

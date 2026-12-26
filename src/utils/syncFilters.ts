@@ -16,7 +16,15 @@ export const findActiveHabitRecord = (
   records: HabitRecord[],
   habitId: string,
   date: string,
-): HabitRecord | undefined =>
-  records.find(
-    (record) => record.habitId === habitId && record.date === date && isActiveHabitRecord(record),
-  );
+): HabitRecord | undefined => {
+  let latest: HabitRecord | undefined;
+  for (const record of records) {
+    if (record.habitId !== habitId || record.date !== date || !isActiveHabitRecord(record)) {
+      continue;
+    }
+    if (!latest || (record.updatedAt ?? '') >= (latest.updatedAt ?? '')) {
+      latest = record;
+    }
+  }
+  return latest;
+};

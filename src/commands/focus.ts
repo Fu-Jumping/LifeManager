@@ -94,16 +94,31 @@ const buildTaskDurationMap = (logs: FocusLog[], taskMap?: ReadonlyMap<string, Ta
   return byTask;
 };
 
-const buildHabitDurationMap = (logs: FocusLog[]) => {
-  const byHabitDate = new Map<string, number>();
+interface HabitDurationEntry {
+  habitId: string;
+  date: string;
+  duration: number;
+}
+
+const buildHabitDurationMap = (logs: FocusLog[]): Map<string, HabitDurationEntry> => {
+  const byHabitDate = new Map<string, HabitDurationEntry>();
   logs.filter(isActiveFocusLog).forEach((log) => {
     const duration = toSafePositiveNumber(log.duration);
     if (!log.habitId || duration <= 0) {
       return;
     }
 
-    const key = `${log.habitId}::${log.date}`;
-    byHabitDate.set(key, (byHabitDate.get(key) || 0) + duration);
+    const key = JSON.stringify([log.habitId, log.date]);
+    const existing = byHabitDate.get(key);
+    if (existing) {
+      existing.duration += duration;
+    } else {
+      byHabitDate.set(key, {
+        habitId: log.habitId,
+        date: log.date,
+        duration,
+      });
+    }
   });
   return byHabitDate;
 };
@@ -133,7 +148,7 @@ export const buildFocusDayRecords = (
       return;
     }
 
-    byTaskDate.set(`${resolvedTaskId}::${log.date}`, { taskId: resolvedTaskId, date: log.date });
+    byTaskDate.set(JSON.stringify([resolvedTaskId, log.date]), { taskId: resolvedTaskId, date: log.date });
   });
 
   return [...byTaskDate.values()]
@@ -398,7 +413,13 @@ const computeHabitRecordsMutation = (
   let changed = false;
 
   affectedHabitKeys.forEach((key) => {
-    const [habitId, date] = key.split('::');
+    const oldEntry = oldHabitByDate.get(key);
+    const newEntry = newHabitByDate.get(key);
+    const entry = newEntry ?? oldEntry;
+    if (!entry) {
+      return;
+    }
+    const { habitId, date } = entry;
     const habit = snapshot.habits.find((item) => item.id === habitId);
     const isTimeHabitActive = Boolean(habit && !habit.deletedAt && !habit.archived && habit.type === 'time');
     // 仅对活跃的计时类习惯累加专注分钟数；已归档、已删除、不存在及计次/布尔类习惯一律跳过，避免把分钟数错误写入次数或完成状态。
@@ -409,8 +430,8 @@ const computeHabitRecordsMutation = (
     const deletedRecord = [...updatedHabitRecords]
       .reverse()
       .find((record) => record.habitId === habitId && record.date === date && record.deletedAt);
-    const baseValue = Math.max(0, (currentRecord?.value || 0) - (oldHabitByDate.get(key) || 0));
-    const nextValue = baseValue + (newHabitByDate.get(key) || 0);
+    const baseValue = Math.max(0, (currentRecord?.value || 0) - (oldEntry?.duration || 0));
+    const nextValue = baseValue + (newEntry?.duration || 0);
 
     if (nextValue <= 0) {
       if (currentRecord) {

@@ -18,7 +18,8 @@ import {
 } from '../../services/wellnessTrends';
 import { resolvePositiveWaterGoal } from '../../commands/waterModel';
 import { isActiveSyncEntity, findActiveHabitRecord, isActiveFocusLog } from '../../utils/syncFilters';
-import { isLogicalToday, parseHourMinute, toLogicalDayMinutes } from '../../utils/logicalDate';
+import { formatLogicalDate, isLogicalToday, parseHourMinute, toLogicalDayMinutes } from '../../utils/logicalDate';
+import { sumSafePositive } from '../../utils/numberSanitize';
 import { calculateHabitStreak, isHabitDueOnDate as isHabitDueOnDateShared } from '../../utils/habitSchedule';
 import { getTomorrowPlanTasks } from '../../utils/dailySummaryExport';
 import { isRegularTaskVisibleOnDate } from '../../utils/taskDateVisibility';
@@ -62,6 +63,7 @@ export type HomeSleepView = {
   weekAverageMinutes: number | null;
   weekAverageDuration: HomeDuration | null;
   warning: string | null;
+  isNapOnly?: boolean;
 };
 
 export type HomeDietMealView = {
@@ -335,6 +337,7 @@ const buildSleepView = (data: DBData, currentDate: string): HomeSleepView => {
       weekAverageMinutes,
       weekAverageDuration,
       warning: null,
+      isNapOnly: false,
     };
   }
 
@@ -360,6 +363,7 @@ const buildSleepView = (data: DBData, currentDate: string): HomeSleepView => {
       weekAverageMinutes,
       weekAverageDuration,
       warning: null,
+      isNapOnly: true,
     };
   }
 
@@ -394,6 +398,7 @@ const buildSleepView = (data: DBData, currentDate: string): HomeSleepView => {
     weekAverageMinutes,
     weekAverageDuration,
     warning,
+    isNapOnly: false,
   };
 };
 
@@ -564,13 +569,13 @@ const buildHomeFocus = (
   const logs = data.focusLogs
     .filter((log) => log.date === currentDate && isActiveFocusLog(log))
     .sort((left, right) => toLogicalDayMinutes(left.startTime, dayStartHour) - toLogicalDayMinutes(right.startTime, dayStartHour));
-  const totalMinutes = logs.reduce((sum, log) => sum + log.duration, 0);
+  const totalMinutes = sumSafePositive(logs.map((log) => log.duration));
 
   const yesterdayKey = dayjs(currentDate).subtract(1, 'day').format('YYYY-MM-DD');
   const yesterdayLogs = data.focusLogs.filter(
     (log) => log.date === yesterdayKey && isActiveFocusLog(log),
   );
-  const yesterdayTotal = yesterdayLogs.reduce((sum, log) => sum + log.duration, 0);
+  const yesterdayTotal = sumSafePositive(yesterdayLogs.map((log) => log.duration));
 
   const isToday = isLogicalToday(currentDate, dayStartHour, nowMs);
   const now = dayjs(nowMs);
@@ -651,8 +656,12 @@ const buildHomeProjects = (
 export const buildHomeSummaryModel = (
   data: DBData,
   currentDate: string,
-  nowMs: number = Date.now(),
+  nowMs?: number,
+  options?: { logicalToday?: string },
 ): HomeSummaryModel => {
+  const dayStartHour = data.settings?.schedule?.dayStartHour ?? 0;
+  const logicalToday = options?.logicalToday
+    ?? (nowMs !== undefined ? formatLogicalDate(nowMs, dayStartHour) : currentDate);
   const tasks = buildHomeTasks(data, currentDate);
   const projects = buildHomeProjects(data, currentDate);
   const focus = buildHomeFocus(data, currentDate, nowMs);
@@ -674,7 +683,7 @@ export const buildHomeSummaryModel = (
       completedTasks: tasks.filter((task) => task.completed).length,
       totalTasks: tasks.length,
       journalChars: journal.chars,
-      planCount: buildTomorrowCount(data, currentDate),
+      planCount: buildTomorrowCount(data, logicalToday),
     },
     sleep: buildSleepView(data, currentDate),
     tasks,

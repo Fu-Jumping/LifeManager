@@ -38,6 +38,7 @@ import { buildDailySummaryAIContextSummary } from '../shared/ai/entryContextSumm
 import { DEFAULT_DAILY_SUMMARY_SECTIONS, mergeSettings } from '../shared/settings';
 import HomeDailySummaryPage from './home/HomeDailySummaryPage';
 import { formatLogicalDate, resolveLogicalDate, toLogicalDayMinutes } from '../utils/logicalDate';
+import { sumSafePositive, toSafeFiniteNonNegative } from '../utils/numberSanitize';
 import type {
   AIAssistantDailySummarySourceState,
   AIAssistantLaunchRequest,
@@ -400,7 +401,11 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     };
     window.addEventListener('focus', refreshNow);
     document.addEventListener('visibilitychange', refreshNow);
+    const intervalId = window.setInterval(refreshNow, 60_000);
+    const unsubscribePowerResume = window.electronAPI?.onPowerResume?.(refreshNow);
     return () => {
+      window.clearInterval(intervalId);
+      unsubscribePowerResume?.();
       window.removeEventListener('focus', refreshNow);
       document.removeEventListener('visibilitychange', refreshNow);
     };
@@ -886,14 +891,13 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     setPendingHabitIds(new Set(pendingHabitIdsRef.current));
     const targetDate = currentDate;
     patchData((prev) => {
-      const existing = prev.habitRecords.find(
-        (item) => item.habitId === habit.id && item.date === targetDate && !item.deletedAt,
-      );
-      const nextValue = Math.max(0, existing?.value ?? 0) + 1;
+      const existing = findActiveHabitRecord(prev.habitRecords, habit.id, targetDate);
+      const baseValue = toSafeFiniteNonNegative(existing?.value, 0);
+      const nextValue = baseValue + 1;
       const completed = nextValue >= Math.max(1, habit.goal || 1);
       const nextRecords = existing
         ? prev.habitRecords.map((item) => (
-            item.id === existing.id
+            item === existing || (Boolean(existing.id) && item.id === existing.id)
               ? { ...item, value: nextValue, completed }
               : item
           ))
@@ -1529,7 +1533,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   }, [data, currentDate, dayStartHour]);
 
   const totalFocusTime = useMemo(() => {
-    return todayFocusLogs.reduce((acc, cur) => acc + cur.duration, 0);
+    return sumSafePositive(todayFocusLogs.map((cur) => cur.duration));
   }, [todayFocusLogs]);
 
   const aiContextSummary = useMemo(() => {
@@ -1568,7 +1572,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
       ? {
           totalAmount: waterRecord.amount,
           goalAmount: waterRecord.goal,
-          intakeCount: waterRecord.intakes?.length ?? 0,
+          intakeCount: (waterRecord.intakes ?? []).filter((item) => !item.deletedAt).length,
         }
       : null;
 
@@ -1701,6 +1705,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
       <HomeDailySummaryPage
           data={data}
           currentDate={currentDate}
+          logicalToday={logicalToday}
           nowMs={nowMs}
           viewMode={viewMode}
           pastDate={pastDate}
@@ -1822,7 +1827,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
             <TaskInfoModal
               open={!!viewingTask}
               task={viewingTask}
-              todayDate={currentDate}
+              todayDate={logicalToday}
               onClose={() => setViewingTask(null)}
               onEdit={(t) => {
                 setViewingTask(null);

@@ -68,7 +68,11 @@ export function useTaskManagerDerivedData({
   );
 
   const isDayScopedListOrBoard = (
-    (viewState.timeScopeFilter === 'today' || viewState.timeScopeFilter === 'tomorrow')
+    (
+      viewState.timeScopeFilter === 'today'
+      || viewState.timeScopeFilter === 'tomorrow'
+      || viewState.timeScopeFilter === 'week'
+    )
     && viewState.activeTab !== 'calendar'
     && viewState.activeTab !== 'gantt'
     && viewState.activeTab !== 'progress'
@@ -79,14 +83,22 @@ export function useTaskManagerDerivedData({
       return rawFilteredTasks;
     }
 
-    const targetDate = viewState.timeScopeFilter === 'today'
-      ? viewState.logicalDate
-      : dayjs(viewState.logicalDate).add(1, 'day').format('YYYY-MM-DD');
-    const resolvedOccurrences = resolveTasksForDate(
-      { tasks: recurringTemplates, taskOccurrences },
-      targetDate,
-      { startOfWeek },
-    );
+    const resolvedOccurrences = viewState.timeScopeFilter === 'week'
+      ? resolveTasksForDateRange(
+          { tasks: recurringTemplates, taskOccurrences },
+          {
+            startDate: viewState.logicalDate,
+            endDate: dayjs(viewState.logicalDate).add(6, 'day').format('YYYY-MM-DD'),
+            startOfWeek,
+          },
+        )
+      : resolveTasksForDate(
+          { tasks: recurringTemplates, taskOccurrences },
+          viewState.timeScopeFilter === 'today'
+            ? viewState.logicalDate
+            : dayjs(viewState.logicalDate).add(1, 'day').format('YYYY-MM-DD'),
+          { startOfWeek },
+        );
     const filteredOccurrences = filterTaskManagerTasks(resolvedOccurrences, filterOptions);
     const nonRecurring = rawFilteredTasks.filter(
       (task) => task.dateMode !== 'recurring' || Boolean(task.occurrenceMeta),
@@ -140,6 +152,7 @@ export function useTaskManagerDerivedData({
     );
     const todayDate = viewState.logicalDate;
     const tomorrowDate = dayjs(viewState.logicalDate).add(1, 'day').format('YYYY-MM-DD');
+    const weekEndDate = dayjs(viewState.logicalDate).add(6, 'day').format('YYYY-MM-DD');
     const todayRecurringCount = filterTaskManagerTasks(
       resolveTasksForDate({ tasks: recurringTemplates, taskOccurrences }, todayDate, { startOfWeek }),
       { ...filterOptions, timeScopeFilter: 'today', sceneFilter: null },
@@ -147,6 +160,13 @@ export function useTaskManagerDerivedData({
     const tomorrowRecurringCount = filterTaskManagerTasks(
       resolveTasksForDate({ tasks: recurringTemplates, taskOccurrences }, tomorrowDate, { startOfWeek }),
       { ...filterOptions, timeScopeFilter: 'tomorrow', sceneFilter: null },
+    ).length;
+    const weekRecurringCount = filterTaskManagerTasks(
+      resolveTasksForDateRange(
+        { tasks: recurringTemplates, taskOccurrences },
+        { startDate: todayDate, endDate: weekEndDate, startOfWeek },
+      ),
+      { ...filterOptions, timeScopeFilter: 'week', sceneFilter: null },
     ).length;
 
     return {
@@ -159,6 +179,9 @@ export function useTaskManagerDerivedData({
         tomorrow:
           baseNonRecurring.filter((task) => matchesTaskTimeScope(task, 'tomorrow', todayDate, dayStartHour, taskOccurrences, startOfWeek)).length
           + tomorrowRecurringCount,
+        week:
+          baseNonRecurring.filter((task) => matchesTaskTimeScope(task, 'week', todayDate, dayStartHour, taskOccurrences, startOfWeek)).length
+          + weekRecurringCount,
       },
     };
   }, [

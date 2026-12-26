@@ -13,7 +13,12 @@ import {
 } from '../../../shared/courseVisibility';
 import { toAppUserFriendlyError } from '../../../shared/userFacingErrors';
 import { isValidCalendarDate, resolveLogicalDate } from '../../../utils/logicalDate';
-import { getWeekRange, sortSemestersNewestFirst } from '../utils';
+import {
+  DEFAULT_SEMESTER_TOTAL_WEEKS,
+  getWeekRange,
+  normalizeSemesterTotalWeeks,
+  sortSemestersNewestFirst,
+} from '../utils';
 import type { Semester } from '../../../types';
 import { PaperModal } from '../../../components/paper';
 import {
@@ -38,8 +43,6 @@ interface SemesterConfigModalProps {
   startOfWeek?: 0 | 1;
   dayStartHour?: number;
 }
-
-const DEFAULT_SEMESTER_TOTAL_WEEKS = 16;
 
 const resolveActiveSemesters = (
   semesters?: Semester[],
@@ -83,8 +86,8 @@ const SemesterConfigModal: React.FC<SemesterConfigModalProps> = ({
       setEditingSemesterId(target.id);
       form.setFieldsValue({
         name: target.name,
-        startDate: dayjs(target.startDate),
-        totalWeeks: target.totalWeeks,
+        startDate: isValidCalendarDate(target.startDate) ? dayjs(target.startDate) : undefined,
+        totalWeeks: normalizeSemesterTotalWeeks(target.totalWeeks),
         isCurrent: Boolean(target.isCurrent),
       });
       return;
@@ -131,7 +134,11 @@ const SemesterConfigModal: React.FC<SemesterConfigModalProps> = ({
     let suggestedStart = getWeekRange(resolveLogicalDate(undefined, dayStartHour), startOfWeek).start;
     if (activeSemesters.length > 0) {
       const latest = activeSemesters[0];
-      const latestRange = getSemesterDateRange(latest.startDate, latest.totalWeeks);
+      const latestRange = getSemesterDateRange(
+        latest.startDate,
+        normalizeSemesterTotalWeeks(latest.totalWeeks),
+        startOfWeek,
+      );
       if (latestRange && isValidCalendarDate(latestRange.endDate)) {
         suggestedStart = getWeekRange(dayjs(latestRange.endDate).add(1, 'day'), startOfWeek).start;
       }
@@ -162,8 +169,9 @@ const SemesterConfigModal: React.FC<SemesterConfigModalProps> = ({
             id: semester.id,
             name: semester.name,
             startDate: semester.startDate,
-            totalWeeks: semester.totalWeeks,
+            totalWeeks: normalizeSemesterTotalWeeks(semester.totalWeeks),
             isCurrent: true,
+            startOfWeek,
           });
       const updatedList = Array.isArray(result?.semesters) && result.semesters.length > 0
         ? sortSemestersNewestFirst(result.semesters.filter((item) => !item.deletedAt))
@@ -232,10 +240,11 @@ const SemesterConfigModal: React.FC<SemesterConfigModalProps> = ({
           && doSemesterDateRangesOverlap(
             { startDate: startDateStr, totalWeeks: values.totalWeeks },
             semester,
+            startOfWeek,
           ),
       );
       if (conflict) {
-        const range = getSemesterDateRange(conflict.startDate, conflict.totalWeeks);
+        const range = getSemesterDateRange(conflict.startDate, conflict.totalWeeks, startOfWeek);
         message.error(
           `学期时间范围与「${conflict.name}」${range ? `（${range.startDate} 至 ${range.endDate}）` : ''}重叠，请调整开始日期或总周数`,
         );
@@ -248,6 +257,7 @@ const SemesterConfigModal: React.FC<SemesterConfigModalProps> = ({
         startDate: startDateStr,
         totalWeeks: values.totalWeeks,
         isCurrent: values.isCurrent ?? true,
+        startOfWeek,
       });
 
       succeeded = true;
@@ -325,7 +335,8 @@ const SemesterConfigModal: React.FC<SemesterConfigModalProps> = ({
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                 {activeSemesters.map((semester) => {
-                  const range = getSemesterDateRange(semester.startDate, semester.totalWeeks);
+                  const normalizedTotalWeeks = normalizeSemesterTotalWeeks(semester.totalWeeks);
+                  const range = getSemesterDateRange(semester.startDate, normalizedTotalWeeks, startOfWeek);
                   const isSelected = editingSemesterId === semester.id;
                   const isRowMutating = mutatingId === semester.id;
                   return (
@@ -383,7 +394,7 @@ const SemesterConfigModal: React.FC<SemesterConfigModalProps> = ({
                           {semester.isCurrent ? <DSTag color="themed" size="sm">当前</DSTag> : null}
                         </span>
                         <span style={{ fontSize: 11.5, color: 'var(--lm-paper-text-secondary)' }}>
-                          {range ? `${range.startDate} ~ ${range.endDate}` : semester.startDate} · {semester.totalWeeks} 周
+                          {range ? `${range.startDate} ~ ${range.endDate}` : semester.startDate} · {normalizedTotalWeeks} 周
                         </span>
                       </button>
 

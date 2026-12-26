@@ -1746,6 +1746,16 @@
 #page-calendar .cal-event-block.is-micro .cal-ev__meta { display: none; }
 #page-calendar .cal-event-block.is-micro .cal-ev__title { font-size: 11px; }
 
+#page-calendar .cal-event-block.is-crowded {
+  padding: 2px 3px;
+}
+
+#page-calendar .cal-event-block.is-crowded .cal-ev__check,
+#page-calendar .cal-event-block.is-crowded .cal-ev__dot,
+#page-calendar .cal-event-block.is-crowded .cal-ev__meta {
+  display: none;
+}
+
 /* 拉伸把手 */
 #page-calendar .cal-ev__resize {
   position: absolute;
@@ -1760,6 +1770,8 @@
 #page-calendar .cal-ev__resize[data-resize="top"] { inset-block-start: -1px; }
 #page-calendar .cal-ev__resize[data-resize="bottom"] { inset-block-end: -1px; }
 #page-calendar .cal-event-block:hover .cal-ev__resize { opacity: 1; }
+#page-calendar .cal-event-block.is-micro:not(.is-selected) .cal-ev__resize { display: none; }
+#page-calendar .cal-event-block.is-micro.is-selected .cal-ev__resize { block-size: 3px; }
 
 #page-calendar .cal-ev__resize::after {
   content: "";

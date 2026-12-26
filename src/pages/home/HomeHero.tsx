@@ -208,7 +208,7 @@ const HomeHero: React.FC<HomeHeroProps> = ({
           <img className="lm-home-metric__icon" src={homeV1Assets.metricFocus} alt="" />
           <div className="lm-home-metric__copy">
             <span className="lm-home-metric__label">专注时长</span>
-            <span className="lm-home-metric__value">
+            <span className="lm-home-metric__value" title={focusDuration.text}>
               <HomeDuration value={focusDuration} size="lg" />
             </span>
           </div>
@@ -218,7 +218,10 @@ const HomeHero: React.FC<HomeHeroProps> = ({
           <img className="lm-home-metric__icon" src={homeV1Assets.metricTasks} alt="" />
           <div className="lm-home-metric__copy">
             <span className="lm-home-metric__label">完成计划</span>
-            <span className="lm-home-metric__value">
+            <span
+              className="lm-home-metric__value"
+              title={`${metrics.completedTasks}/${metrics.totalTasks}`}
+            >
               <span>{metrics.completedTasks}</span>
               <span className="is-unit">/{metrics.totalTasks}</span>
             </span>
@@ -229,7 +232,7 @@ const HomeHero: React.FC<HomeHeroProps> = ({
           <img className="lm-home-metric__icon" src={homeV1Assets.metricJournal} alt="" />
           <div className="lm-home-metric__copy">
             <span className="lm-home-metric__label">今日记录</span>
-            <span className="lm-home-metric__value">
+            <span className="lm-home-metric__value" title={`${metrics.journalChars}字`}>
               <span>{metrics.journalChars}</span>
               <span className="is-unit">字</span>
             </span>
@@ -247,7 +250,7 @@ const HomeHero: React.FC<HomeHeroProps> = ({
             <img className="lm-home-metric__icon" src={homeV1Assets.metricPlans} alt="" />
             <div className="lm-home-metric__copy">
               <span className="lm-home-metric__label">明日计划</span>
-              <span className="lm-home-metric__value">
+              <span className="lm-home-metric__value" title={`${metrics.planCount}个`}>
                 <span>{metrics.planCount}</span>
                 <span className="is-unit">个</span>
               </span>

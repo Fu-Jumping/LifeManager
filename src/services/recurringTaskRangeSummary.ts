@@ -1,4 +1,5 @@
 import type { DBData, Task } from '../types';
+import { isValidCalendarDate } from '../utils/logicalDate';
 import {
   buildTaskOccurrenceRecordId,
   matchesRecurringTaskOnDate,
@@ -27,7 +28,14 @@ const isTaskInRange = (
   task: Task,
   options: TaskRangeOptions,
 ): boolean => {
-  if (task.deletedAt || task.dateMode === 'recurring' || options.startDate > options.endDate) {
+  if (
+    task.deletedAt
+    || task.archived
+    || task.dateMode === 'recurring'
+    || !isValidCalendarDate(options.startDate)
+    || !isValidCalendarDate(options.endDate)
+    || options.startDate > options.endDate
+  ) {
     return false;
   }
 
@@ -93,6 +101,7 @@ export const buildTaskRangeSummary = (
       task.dateMode === 'recurring'
       && task.recurringRule
       && !task.deletedAt
+      && !task.archived
     ) {
       validRecurringTasksById.set(task.id, task);
     }
@@ -100,32 +109,49 @@ export const buildTaskRangeSummary = (
 
   const resolvedStartOfWeek: 0 | 1 =
     (options.startOfWeek ?? snapshot.settings?.schedule?.startOfWeek) === 0 ? 0 : 1;
-  const skippedRecurringCount = (snapshot.taskOccurrences ?? []).reduce((count, occurrence) => {
-    if (occurrence.deletedAt || occurrence.statusOverride !== 'skipped') {
-      return count;
-    }
+  const hasValidRange =
+    isValidCalendarDate(options.startDate)
+    && isValidCalendarDate(options.endDate)
+    && options.startDate <= options.endDate;
+  const skippedRecurringCount = !hasValidRange
+    ? 0
+    : (snapshot.taskOccurrences ?? []).reduce((count, occurrence) => {
+        if (occurrence.deletedAt || occurrence.statusOverride !== 'skipped') {
+          return count;
+        }
 
-    const baseTask = validRecurringTasksById.get(occurrence.taskId);
-    if (!baseTask || !includeTask(baseTask)) {
-      return count;
-    }
+        if (!isValidCalendarDate(occurrence.occurrenceDate)) {
+          return count;
+        }
 
-    if (!matchesRecurringTaskOnDate(baseTask, occurrence.occurrenceDate, { startOfWeek: resolvedStartOfWeek })) {
-      return count;
-    }
+        if (occurrence.effectiveDate && !isValidCalendarDate(occurrence.effectiveDate)) {
+          return count;
+        }
 
-    const displayDate = occurrence.effectiveDate ?? occurrence.occurrenceDate;
-    if (displayDate < options.startDate || displayDate > options.endDate) {
-      return count;
-    }
+        const baseTask = validRecurringTasksById.get(occurrence.taskId);
+        if (!baseTask || !includeTask(baseTask)) {
+          return count;
+        }
 
-    const occurrenceId = buildTaskOccurrenceRecordId(occurrence.taskId, occurrence.occurrenceDate);
-    if (visibleIds.has(occurrenceId)) {
-      return count;
-    }
+        if (
+          !occurrence.effectiveDate
+          && !matchesRecurringTaskOnDate(baseTask, occurrence.occurrenceDate, { startOfWeek: resolvedStartOfWeek })
+        ) {
+          return count;
+        }
 
-    return count + 1;
-  }, 0);
+        const displayDate = occurrence.effectiveDate ?? occurrence.occurrenceDate;
+        if (displayDate < options.startDate || displayDate > options.endDate) {
+          return count;
+        }
+
+        const occurrenceId = buildTaskOccurrenceRecordId(occurrence.taskId, occurrence.occurrenceDate);
+        if (visibleIds.has(occurrenceId)) {
+          return count;
+        }
+
+        return count + 1;
+      }, 0);
 
   const completed = visibleTasks.filter((task) => task.status === 'completed').length;
 

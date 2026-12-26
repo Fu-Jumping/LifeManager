@@ -3,7 +3,7 @@ import dayjs from 'dayjs';
 import type { GeneratedIconName } from '../assets/generated-icons/generatedIconManifest';
 import type { AppSettings } from '../types';
 import { formatTime } from './dateFormatting';
-import { normalizeDayStartHour, parseHourMinute } from './logicalDate';
+import { normalizeDayStartHour, parseHourMinute, parseStrictDateInput } from './logicalDate';
 export { formatDate, formatDateRange, formatMonthDay, formatMonthTitle, formatTime } from './dateFormatting';
 
 type DateInput = string | Date | dayjs.Dayjs;
@@ -714,11 +714,12 @@ export const getGreetingMessage = (
 };
 
 export const formatDuration = (minutes: number): { value: string; unit: 'min' | 'h' } => {
-    if (minutes < 60) return { value: String(minutes), unit: 'min' };
-    if (minutes === 60) return { value: '1', unit: 'h' };
+    const safe = Math.max(0, Math.round(Number.isFinite(minutes) ? minutes : 0));
+    if (safe < 60) return { value: String(safe), unit: 'min' };
+    if (safe === 60) return { value: '1', unit: 'h' };
 
-    const hours = Math.floor(minutes / 60);
-    const mins = minutes % 60;
+    const hours = Math.floor(safe / 60);
+    const mins = safe % 60;
     if (mins === 0) return { value: String(hours), unit: 'h' };
     return { value: `${hours}h ${mins}`, unit: 'min' };
 };
@@ -763,8 +764,8 @@ export const checkTimeConflict = <T extends { startTime: string; endTime: string
 };
 
 export const formatWeekday = (input: DateInput): string => {
-    const date = dayjs(input);
-    if (!date.isValid()) return '';
+    const date = parseStrictDateInput(input);
+    if (!date) return '';
     const map = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
     return map[date.day()] || '';
 };

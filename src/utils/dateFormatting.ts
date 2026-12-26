@@ -1,6 +1,6 @@
 import dayjs from 'dayjs';
 import type { AppSettings } from '../types';
-import { parseHourMinute } from './logicalDate';
+import { parseHourMinute, parseStrictDateInput } from './logicalDate';
 
 type DateInput = string | Date | dayjs.Dayjs;
 
@@ -10,6 +10,9 @@ type DateInput = string | Date | dayjs.Dayjs;
  * formatDate 会随 dateFormat 设置变形（如 MM/DD/YYYY），不能作锚点。
  */
 export const formatIsoDateLocal = (date: Date): string => {
+  if (!(date instanceof Date) || Number.isNaN(date.getTime())) {
+    return '';
+  }
   const year = date.getFullYear();
   const month = String(date.getMonth() + 1).padStart(2, '0');
   const day = String(date.getDate()).padStart(2, '0');
@@ -66,8 +69,8 @@ export const formatTime = (timeStr: string, settings?: AppSettings): string => {
 export const formatDate = (input: DateInput, settings?: AppSettings): string => {
   if (!input) return '';
 
-  const date = dayjs(input);
-  if (!date.isValid()) return typeof input === 'string' ? input : String(input);
+  const date = parseStrictDateInput(input);
+  if (!date) return typeof input === 'string' ? input : '';
 
   const format = settings?.schedule?.dateFormat || 'YYYY-MM-DD';
   const separator = settings?.schedule?.dateSeparator || '-';
@@ -88,8 +91,8 @@ export const formatDate = (input: DateInput, settings?: AppSettings): string => 
 };
 
 export const formatMonthTitle = (input: DateInput, settings?: AppSettings): string => {
-  const date = dayjs(input);
-  if (!date.isValid()) return '';
+  const date = parseStrictDateInput(input);
+  if (!date) return '';
 
   const format = settings?.schedule?.dateFormat || 'YYYY-MM-DD';
   const separator = settings?.schedule?.dateSeparator || '-';
@@ -103,8 +106,8 @@ export const formatMonthTitle = (input: DateInput, settings?: AppSettings): stri
 };
 
 export const formatMonthDay = (input: DateInput, settings?: AppSettings): string => {
-  const date = dayjs(input);
-  if (!date.isValid()) return '';
+  const date = parseStrictDateInput(input);
+  if (!date) return '';
 
   const format = settings?.schedule?.dateFormat || 'YYYY-MM-DD';
   const separator = settings?.schedule?.dateSeparator || '-';
@@ -116,5 +119,8 @@ export const formatMonthDay = (input: DateInput, settings?: AppSettings): string
 };
 
 export const formatDateRange = (start: DateInput, end: DateInput, settings?: AppSettings): string => {
+  if (!parseStrictDateInput(start) || !parseStrictDateInput(end)) {
+    return '';
+  }
   return `${formatDate(start, settings)} ~ ${formatDate(end, settings)}`;
 };

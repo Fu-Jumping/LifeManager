@@ -21,6 +21,7 @@ import {
   resolveEffectiveTimeRange,
   resolveQuickSlotMinStartMinutes,
   resolveTaskIntervalsOnDate,
+  taskMatchesDate,
 } from '../utils';
 import {
   DSGhostButton,
@@ -307,6 +308,20 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
     () => new Set(weekDays.map((day) => day.format('YYYY-MM-DD'))),
     [weekDays],
   );
+  const weekScheduledTaskIdSet = useMemo(() => {
+    const ids = new Set<string>();
+    weekTasks.forEach((item) => {
+      if (item.deletedAt) return;
+      const matchesThisWeek = weekDays.some((day) => taskMatchesDate(item, day.format('YYYY-MM-DD')));
+      if (matchesThisWeek) {
+        ids.add(item.id);
+        if (item.occurrenceMeta?.taskId) {
+          ids.add(item.occurrenceMeta.taskId);
+        }
+      }
+    });
+    return ids;
+  }, [weekDays, weekTasks]);
   const courseAnchor = useMemo(() => (
     course
       ? resolveCourseSessionAnchorForWeek({
@@ -341,13 +356,25 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
       .map((taskId) => allTasks.find((item) => item.id === taskId && !item.deletedAt))
       .filter((item): item is Task => Boolean(item))
   ), [allTasks, course?.linkedTaskIds]);
-  const availableLinkTasks = useMemo(() => (
-    allTasks.filter((item) => (
-      !item.deletedAt
-      && !(course?.linkedTaskIds ?? []).includes(item.id)
-      && item.status !== 'completed'
-    )).slice(0, 80)
-  ), [allTasks, course?.linkedTaskIds]);
+  const availableLinkTasks = useMemo(() => {
+    const linkedSet = new Set(course?.linkedTaskIds ?? []);
+    const isScheduledInCurrentWeek = (item: Task): boolean => {
+      if (weekScheduledTaskIdSet.has(item.id)) return true;
+      return weekDays.some((day) => taskMatchesDate(item, day.format('YYYY-MM-DD')));
+    };
+    return allTasks
+      .filter((item) => (
+        !item.deletedAt
+        && !linkedSet.has(item.id)
+        && item.status !== 'completed'
+      ))
+      .sort((a, b) => {
+        const aInWeek = isScheduledInCurrentWeek(a) ? 1 : 0;
+        const bInWeek = isScheduledInCurrentWeek(b) ? 1 : 0;
+        if (aInWeek !== bInWeek) return bInWeek - aInWeek;
+        return String(b.updatedAt ?? '').localeCompare(String(a.updatedAt ?? ''));
+      });
+  }, [allTasks, course?.linkedTaskIds, weekDays, weekScheduledTaskIdSet]);
 
   const quickTargetDate = useMemo(() => {
     const plannedDateStr = task?.occurrenceMeta
@@ -579,16 +606,16 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
                   aria-label="移除任务"
                   disabled={courseUpdating}
                   onClick={() => {
-                    const activeIdSet = new Set(allTasks.filter((t) => !t.deletedAt).map((t) => t.id));
+                    const existingIdSet = new Set(allTasks.map((t) => t.id));
                     if (onCoursePatch) {
                       void onCoursePatch(course.id, (latest) => ({
                         ...latest,
-                        linkedTaskIds: (latest.linkedTaskIds ?? []).filter((id) => id !== item.id && activeIdSet.has(id)),
+                        linkedTaskIds: (latest.linkedTaskIds ?? []).filter((id) => id !== item.id && existingIdSet.has(id)),
                       }));
                     } else {
                       onCourseUpdate({
                         ...course,
-                        linkedTaskIds: (course.linkedTaskIds ?? []).filter((id) => id !== item.id && activeIdSet.has(id)),
+                        linkedTaskIds: (course.linkedTaskIds ?? []).filter((id) => id !== item.id && existingIdSet.has(id)),
                       });
                     }
                   }}
@@ -605,7 +632,7 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
                 value={linkedTaskId}
                 onChange={(event) => setLinkedTaskId(event.target.value)}
               >
-                <option value="">选择本周任务</option>
+                <option value="">选择要关联的任务（本周优先）</option>
                 {availableLinkTasks.map((item) => (
                   <option key={item.id} value={item.id}>{item.title}</option>
                 ))}
@@ -617,12 +644,14 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
                 onClick={() => {
                   if (!linkedTaskId) return;
                   const targetTaskId = linkedTaskId;
+                  const existingIdSet = new Set(allTasks.map((t) => t.id));
                   const activeIdSet = new Set(allTasks.filter((t) => !t.deletedAt).map((t) => t.id));
                   setLinkedTaskId('');
                   if (onCoursePatch) {
                     void onCoursePatch(course.id, (latest) => {
-                      const currentIds = (latest.linkedTaskIds ?? []).filter((id) => activeIdSet.has(id));
-                      if (currentIds.includes(targetTaskId) || currentIds.length >= 3) {
+                      const currentIds = (latest.linkedTaskIds ?? []).filter((id) => existingIdSet.has(id));
+                      const activeCount = currentIds.filter((id) => activeIdSet.has(id)).length;
+                      if (currentIds.includes(targetTaskId) || activeCount >= 3) {
                         return currentIds.length !== (latest.linkedTaskIds?.length ?? 0)
                           ? { ...latest, linkedTaskIds: currentIds }
                           : latest;
@@ -630,12 +659,14 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
                       return { ...latest, linkedTaskIds: [...currentIds, targetTaskId] };
                     });
                   } else {
-                    const currentIds = (course.linkedTaskIds ?? []).filter((id) => activeIdSet.has(id));
+                    const currentIds = (course.linkedTaskIds ?? []).filter((id) => existingIdSet.has(id));
+                    const activeCount = currentIds.filter((id) => activeIdSet.has(id)).length;
+                    if (currentIds.includes(targetTaskId) || activeCount >= 3) {
+                      return;
+                    }
                     onCourseUpdate({
                       ...course,
-                      linkedTaskIds: currentIds.includes(targetTaskId)
-                        ? currentIds
-                        : [...currentIds, targetTaskId].slice(0, 3),
+                      linkedTaskIds: [...currentIds, targetTaskId],
                     });
                   }
                 }}

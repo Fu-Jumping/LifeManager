@@ -47,6 +47,26 @@ describe('db persistence round-trip with real normalizeStoredDBSnapshot and Sqli
     const nowIso = '2026-12-05T08:00:00.000Z';
 
     const initial = normalizeStoredDBSnapshot({
+      tasks: [
+        {
+          id: 'task-1',
+          title: '关联任务 1',
+          status: 'todo',
+          isDailyPlan: false,
+          timeSpent: 0,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        },
+        {
+          id: 'task-2',
+          title: '关联任务 2',
+          status: 'todo',
+          isDailyPlan: false,
+          timeSpent: 0,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        },
+      ],
       courses: [
         {
           id: 'course-rt-1',

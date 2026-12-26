@@ -30,6 +30,7 @@ type TaskManagerToolbarProps = {
   onProjectKindFilterChange: (value: ProjectKind | null) => void;
   projectStatusFilter: ProjectStatus | null;
   onProjectStatusFilterChange: (value: ProjectStatus | null) => void;
+  onResetAllFilters?: () => void;
   onOpenRecycleBin: () => void;
   onAddTask: () => void;
   todayProgress: React.ReactNode;
@@ -58,6 +59,7 @@ const TaskManagerToolbar: React.FC<TaskManagerToolbarProps> = ({
   onProjectKindFilterChange,
   projectStatusFilter,
   onProjectStatusFilterChange,
+  onResetAllFilters,
   onOpenRecycleBin,
   onAddTask,
   todayProgress,
@@ -108,6 +110,7 @@ const TaskManagerToolbar: React.FC<TaskManagerToolbarProps> = ({
             onProjectKindFilterChange={onProjectKindFilterChange}
             projectStatusFilter={projectStatusFilter}
             onProjectStatusFilterChange={onProjectStatusFilterChange}
+            onResetAllFilters={onResetAllFilters}
           />}
           trigger="click"
           placement="bottomRight"

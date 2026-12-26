@@ -425,19 +425,29 @@ const normalizeSnapshot = (
     settings.diet.dailyWaterGoal,
   );
 
+  let tasks = migratedTasks.tasks;
   let progressRecords = filterPlainObjects<NonNullable<DBData['progressRecords']>[number]>(snapshot.progressRecords);
   let taskOccurrences = filterPlainObjects<NonNullable<DBData['taskOccurrences']>[number]>(snapshot.taskOccurrences);
   let courses = expandedCollections.courses;
+  let focusLogs = filterPlainObjects<FocusLog>(snapshot.focusLogs);
 
   if (
     hasTasksArray
-    && (progressRecords.length > 0 || taskOccurrences.length > 0 || (migratedTasks.tasks.length > 0 && courses.length > 0))
+    && (
+      progressRecords.length > 0
+      || taskOccurrences.length > 0
+      || courses.length > 0
+      || focusLogs.length > 0
+      || tasks.length > 0
+    )
   ) {
     const cleanedDependents = cleanupOrphanedTaskDependentsInCollections({
-      remainingTaskIds: new Set(migratedTasks.tasks.map((task) => task.id)),
+      remainingTaskIds: new Set(tasks.map((task) => task.id)),
       progressRecords,
       taskOccurrences,
-      courses: migratedTasks.tasks.length > 0 ? courses : [],
+      courses,
+      focusLogs,
+      tasks,
     });
     if (cleanedDependents.progressRecordsChanged) {
       progressRecords = cleanedDependents.progressRecords;
@@ -445,8 +455,14 @@ const normalizeSnapshot = (
     if (cleanedDependents.taskOccurrencesChanged) {
       taskOccurrences = cleanedDependents.taskOccurrences;
     }
-    if (migratedTasks.tasks.length > 0 && cleanedDependents.coursesChanged) {
+    if (cleanedDependents.coursesChanged) {
       courses = cleanedDependents.courses;
+    }
+    if (cleanedDependents.focusLogsChanged) {
+      focusLogs = cleanedDependents.focusLogs;
+    }
+    if (cleanedDependents.tasksChanged) {
+      tasks = cleanedDependents.tasks;
     }
   }
 
@@ -455,14 +471,14 @@ const normalizeSnapshot = (
     ...snapshot,
     ...expandedCollections,
     courses,
-    tasks: migratedTasks.tasks as DBData['tasks'],
+    tasks: tasks as DBData['tasks'],
     habits: filterPlainObjects<Habit>(snapshot.habits).map((habit) =>
       normalizeHabit(habit, metadataFallbackIso),
     ),
     habitRecords: filterPlainObjects<HabitRecord>(snapshot.habitRecords).map((record) =>
       normalizeHabitRecord(record, metadataFallbackIso),
     ),
-    focusLogs: filterPlainObjects<FocusLog>(snapshot.focusLogs).map((log) =>
+    focusLogs: focusLogs.map((log) =>
       normalizeFocusLog(log, metadataFallbackIso),
     ),
     progressRecords,
@@ -1411,10 +1427,12 @@ export const setupDB = async () => {
       progressRecords: normalized.progressRecords ?? [],
       taskOccurrences: normalized.taskOccurrences ?? [],
       courses: normalized.courses ?? [],
+      focusLogs: normalized.focusLogs ?? [],
+      tasks: purged.tasks,
     });
     startupData = {
       ...normalized,
-      tasks: purged.tasks,
+      tasks: cleanedDependents.tasksChanged ? cleanedDependents.tasks : purged.tasks,
       ...(cleanedDependents.progressRecordsChanged
         ? { progressRecords: cleanedDependents.progressRecords }
         : {}),
@@ -1422,6 +1440,7 @@ export const setupDB = async () => {
         ? { taskOccurrences: cleanedDependents.taskOccurrences }
         : {}),
       ...(cleanedDependents.coursesChanged ? { courses: cleanedDependents.courses } : {}),
+      ...(cleanedDependents.focusLogsChanged ? { focusLogs: cleanedDependents.focusLogs } : {}),
     };
   }
   if (JSON.stringify(startupData) !== JSON.stringify(initializedDb.data)) {

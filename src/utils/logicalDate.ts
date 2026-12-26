@@ -6,7 +6,6 @@ const MINUTES_PER_DAY = 1440;
 const HALF_DAY_MINUTES = 720;
 const CALENDAR_DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
 const HOUR_MINUTE_PATTERN = /^(\d{1,2}):(\d{2})(?::(\d{2}))?$/;
-const ISO_DATE_PREFIX_PATTERN = /^(\d{4}-\d{2}-\d{2})(?:[T\s]|$)/;
 
 export interface ParsedHourMinute {
   hour: number;
@@ -117,13 +116,62 @@ export function parseHourMinute(
   };
 }
 
+export function parseStrictDateInput(input: dayjs.ConfigType): dayjs.Dayjs | null {
+  if (input === null || input === undefined || input === '') {
+    return null;
+  }
+
+  if (typeof input === 'string') {
+    const trimmed = input.trim();
+    if (!trimmed) {
+      return null;
+    }
+
+    const prefixMatch = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[T\s].*)?$/.exec(trimmed);
+    if (prefixMatch) {
+      const year = Number(prefixMatch[1]);
+      const month = Number(prefixMatch[2]);
+      const day = Number(prefixMatch[3]);
+      if (month < 1 || month > 12 || day < 1 || day > 31) {
+        return null;
+      }
+      const utcDate = new Date(Date.UTC(year, month - 1, day));
+      if (
+        utcDate.getUTCFullYear() !== year
+        || utcDate.getUTCMonth() !== month - 1
+        || utcDate.getUTCDate() !== day
+      ) {
+        return null;
+      }
+
+      if (/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/.test(trimmed)) {
+        const localDate = new Date(year, month - 1, day, 0, 0, 0, 0);
+        if (year < 100) {
+          localDate.setFullYear(year);
+        }
+        return dayjs(localDate);
+      }
+    }
+
+    const parsed = dayjs(trimmed);
+    return parsed.isValid() ? parsed : null;
+  }
+
+  if (typeof input === 'number' && !Number.isFinite(input)) {
+    return null;
+  }
+
+  const parsed = dayjs(input);
+  return parsed.isValid() ? parsed : null;
+}
+
 export function resolveLogicalDate(
   now?: dayjs.ConfigType,
   dayStartHour?: number,
 ): dayjs.Dayjs {
   const normalizedHour = normalizeDayStartHour(dayStartHour);
-  const parsed = now === undefined ? dayjs() : dayjs(now);
-  const resolved = parsed.isValid() ? parsed : dayjs();
+  const parsed = now === undefined ? dayjs() : parseStrictDateInput(now);
+  const resolved = parsed ?? dayjs();
 
   return (resolved.hour() < normalizedHour ? resolved.subtract(1, 'day') : resolved).startOf('day');
 }
@@ -151,19 +199,10 @@ export function formatLocalDateFromIso(
     if (CALENDAR_DATE_PATTERN.test(trimmed)) {
       return isValidCalendarDate(trimmed) ? trimmed : '';
     }
-    const prefixMatch = ISO_DATE_PREFIX_PATTERN.exec(trimmed);
-    if (prefixMatch && !isValidCalendarDate(prefixMatch[1])) {
-      return '';
-    }
-    const parsed = dayjs(trimmed);
-    if (!parsed.isValid()) {
-      return '';
-    }
-    return formatLogicalDate(parsed, dayStartHour);
   }
 
-  const parsed = dayjs(input);
-  if (!parsed.isValid()) {
+  const parsed = parseStrictDateInput(input);
+  if (!parsed) {
     return '';
   }
   return formatLogicalDate(parsed, dayStartHour);
@@ -172,28 +211,8 @@ export function formatLocalDateFromIso(
 export function formatLocalClockTime(
   input?: string | Date | dayjs.Dayjs | null,
 ): string {
-  if (input === undefined || input === null || input === '') {
-    return '';
-  }
-
-  if (typeof input === 'string') {
-    const trimmed = input.trim();
-    if (!trimmed) {
-      return '';
-    }
-    const prefixMatch = ISO_DATE_PREFIX_PATTERN.exec(trimmed);
-    if (prefixMatch && !isValidCalendarDate(prefixMatch[1])) {
-      return '';
-    }
-    const parsed = dayjs(trimmed);
-    if (!parsed.isValid()) {
-      return '';
-    }
-    return `${String(parsed.hour()).padStart(2, '0')}:${String(parsed.minute()).padStart(2, '0')}`;
-  }
-
-  const parsed = dayjs(input);
-  if (!parsed.isValid()) {
+  const parsed = parseStrictDateInput(input);
+  if (!parsed) {
     return '';
   }
   return `${String(parsed.hour()).padStart(2, '0')}:${String(parsed.minute()).padStart(2, '0')}`;

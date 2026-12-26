@@ -3,7 +3,7 @@ import { isValidCalendarDate } from '../utils/logicalDate';
 import { resolveSemesterWeekNumber } from '../utils/semesterWeek';
 
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
-const DEFAULT_TOTAL_WEEKS = 20;
+export const DEFAULT_SEMESTER_TOTAL_WEEKS = 16;
 
 const parseCalendarDayUtcMs = (dateStr: string): number | null => {
   if (!isValidCalendarDate(dateStr)) {
@@ -23,7 +23,7 @@ const formatUtcMsToYmd = (ms: number): string => {
 
 const normalizeTotalWeeks = (totalWeeks?: number | null): number => {
   if (typeof totalWeeks !== 'number' || !Number.isFinite(totalWeeks) || totalWeeks <= 0) {
-    return DEFAULT_TOTAL_WEEKS;
+    return DEFAULT_SEMESTER_TOTAL_WEEKS;
   }
   return Math.min(52, Math.max(1, Math.floor(totalWeeks)));
 };
@@ -43,15 +43,19 @@ const sortSemestersNewestFirst = (semesters: readonly Semester[]): Semester[] =>
 export const getSemesterDateRange = (
   startDate: string,
   totalWeeks: number,
+  startOfWeek: 0 | 1 = 1,
 ): { startDate: string; endDate: string } | null => {
   const startMs = parseCalendarDayUtcMs(startDate);
   if (startMs === null) {
     return null;
   }
+  const normalizedStartOfWeek: 0 | 1 = startOfWeek === 0 ? 0 : 1;
+  const startWeekOffset = ((new Date(startMs).getUTCDay() - normalizedStartOfWeek) + 7) % 7;
+  const startWeekMs = startMs - startWeekOffset * MS_PER_DAY;
   const safeWeeks = normalizeTotalWeeks(totalWeeks);
-  const endMs = startMs + ((safeWeeks * 7) - 1) * MS_PER_DAY;
+  const endMs = startWeekMs + ((safeWeeks * 7) - 1) * MS_PER_DAY;
   return {
-    startDate,
+    startDate: formatUtcMsToYmd(startWeekMs),
     endDate: formatUtcMsToYmd(endMs),
   };
 };
@@ -59,9 +63,10 @@ export const getSemesterDateRange = (
 export const doSemesterDateRangesOverlap = (
   left: { startDate: string; totalWeeks: number },
   right: { startDate: string; totalWeeks: number },
+  startOfWeek: 0 | 1 = 1,
 ): boolean => {
-  const leftRange = getSemesterDateRange(left.startDate, left.totalWeeks);
-  const rightRange = getSemesterDateRange(right.startDate, right.totalWeeks);
+  const leftRange = getSemesterDateRange(left.startDate, left.totalWeeks, startOfWeek);
+  const rightRange = getSemesterDateRange(right.startDate, right.totalWeeks, startOfWeek);
   if (!leftRange || !rightRange) {
     return false;
   }

@@ -30,6 +30,7 @@ const formatPinnedModalDateLabel = (dateText: string): string => {
 type HomeDailySummaryPageProps = {
   data: DBData;
   currentDate: string;
+  logicalToday?: string;
   nowMs?: number;
   viewMode: 'today' | 'yesterday' | 'past';
   pastDate: string;
@@ -63,6 +64,7 @@ type HomeDailySummaryPageProps = {
 const HomeDailySummaryPage: React.FC<HomeDailySummaryPageProps> = ({
   data,
   currentDate,
+  logicalToday,
   nowMs,
   viewMode,
   pastDate,
@@ -98,8 +100,13 @@ const HomeDailySummaryPage: React.FC<HomeDailySummaryPageProps> = ({
   const journalSavingRef = useRef(false);
 
   const model = useMemo(
-    () => buildHomeSummaryModel(data, currentDate, nowMs),
-    [currentDate, data, nowMs],
+    () => buildHomeSummaryModel(
+      data,
+      currentDate,
+      nowMs,
+      logicalToday ? { logicalToday } : undefined,
+    ),
+    [currentDate, data, logicalToday, nowMs],
   );
 
   // NOTES-10: 放大编辑弹窗打开期间钉住打开时的目标日期，跨 dayStartHour 不把同一段文字拆到两天。

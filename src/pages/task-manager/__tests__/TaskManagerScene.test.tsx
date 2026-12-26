@@ -83,6 +83,7 @@ const buildViewState = (overrides: Partial<SceneViewState> = {}): SceneViewState
   setProjectKindFilter: vi.fn(),
   projectStatusFilter: null,
   setProjectStatusFilter: vi.fn(),
+  resetAllFilters: vi.fn(),
   showCompleted: false,
   setShowCompleted: vi.fn(),
   kanbanGroupBy: 'status',

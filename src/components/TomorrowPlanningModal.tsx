@@ -17,6 +17,7 @@ import { getDB } from '../services/db';
 import { isProjectTask } from '../services/projectRules';
 import { getTomorrowPlanTasks } from '../utils/dailySummaryExport';
 import { useLogicalToday } from '../hooks/useLogicalToday';
+import { parseStrictDateInput } from '../utils/logicalDate';
 import { saveTask, setTaskPlanDate } from '../commands/tasks';
 import { useTransientScrollbar } from '../hooks/useTransientScrollbar';
 import { isImeComposingEvent } from '../utils/interactionGuards';
@@ -86,8 +87,9 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
   const logicalToday = useLogicalToday(dayStartHour);
   
   const tomorrow = useMemo(() => {
-    if (targetDate && dayjs(targetDate).isValid()) {
-      return dayjs(targetDate).format('YYYY-MM-DD');
+    const parsedTarget = parseStrictDateInput(targetDate);
+    if (parsedTarget) {
+      return parsedTarget.format('YYYY-MM-DD');
     }
     return dayjs(logicalToday).add(1, 'day').format('YYYY-MM-DD');
   }, [logicalToday, targetDate]);

@@ -78,6 +78,36 @@ const TaskManager: React.FC<TaskManagerProps> = ({
     dayStartHour,
     startOfWeek,
   });
+  const {
+    objectTypeFilter,
+    projectKindFilter,
+    projectStatusFilter,
+    setObjectTypeFilter,
+    setProjectKindFilter,
+    setProjectStatusFilter,
+  } = viewState;
+  useEffect(() => {
+    if (!data.loading && !derived.hasProjectTasks) {
+      if (objectTypeFilter === 'project') {
+        setObjectTypeFilter('all');
+      }
+      if (projectKindFilter !== null) {
+        setProjectKindFilter(null);
+      }
+      if (projectStatusFilter !== null) {
+        setProjectStatusFilter(null);
+      }
+    }
+  }, [
+    data.loading,
+    derived.hasProjectTasks,
+    objectTypeFilter,
+    projectKindFilter,
+    projectStatusFilter,
+    setObjectTypeFilter,
+    setProjectKindFilter,
+    setProjectStatusFilter,
+  ]);
   const handleDeleteSuccess = useCallback((deletedTask: Task) => {
     const isOccurrence = deletedTask.occurrenceMeta?.source === 'resolved-recurring-occurrence';
     const text = isOccurrence ? '已跳过此次重复日程' : '任务已移至回收站';

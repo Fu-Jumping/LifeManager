@@ -14,7 +14,7 @@ import type { DBData } from '../types';
 
 const getDbMock = vi.fn();
 const upsertEntryMock = vi.fn();
-let powerResumeCallback: (() => void) | null = null;
+const powerResumeCallbacks = new Set<() => void>();
 
 vi.mock('../services/db', () => ({
   DB_UPDATED_EVENT: 'lifemanager:db-updated',
@@ -111,15 +111,15 @@ describe('DailySummary Batch 3 regressions (T05-03, T05-05, T05-06, T05-09)', ()
   beforeEach(() => {
     vi.clearAllMocks();
     localStorage.clear();
-    powerResumeCallback = null;
+    powerResumeCallbacks.clear();
     resetExternalAgentLeaseStateForTests();
     setMockNow(new RealDate(2026, 2, 18, 12, 0, 0));
     upsertEntryMock.mockResolvedValue({ success: true, journals: {} });
     window.electronAPI = {
       onPowerResume: vi.fn((cb: () => void) => {
-        powerResumeCallback = cb;
+        powerResumeCallbacks.add(cb);
         return () => {
-          powerResumeCallback = null;
+          powerResumeCallbacks.delete(cb);
         };
       }),
     } as unknown as Window['electronAPI'];
@@ -198,9 +198,9 @@ describe('DailySummary Batch 3 regressions (T05-03, T05-05, T05-06, T05-09)', ()
 
     // Advance system clock across midnight and trigger Electron powerResume event
     setMockNow(new RealDate(2026, 2, 19, 8, 30, 0));
-    expect(powerResumeCallback).not.toBeNull();
+    expect(powerResumeCallbacks.size).toBeGreaterThan(0);
     act(() => {
-      powerResumeCallback?.();
+      powerResumeCallbacks.forEach((cb) => cb());
     });
 
     await waitFor(() => {

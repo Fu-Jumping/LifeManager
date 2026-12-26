@@ -713,7 +713,7 @@ describe('CalendarInspector', () => {
     expect(activeAfterDelete.map((item) => item.id)).toEqual(['ex-pm']);
   });
 
-  it('CALFOC-9: clamps totalWeeks <= 0 to default 20 consistently across CalendarInspector week status and course schedule activity', () => {
+  it('CALFOC-9: clamps totalWeeks <= 0 to default 16 consistently across CalendarInspector week status and course schedule activity', () => {
     const zeroWeekSemester = {
       id: 'sem-zero',
       name: '异常零周学期',
@@ -733,16 +733,16 @@ describe('CalendarInspector', () => {
       selected: { type: 'course', id: 'course-1' },
       courses: [longCourse],
       currentSemester: zeroWeekSemester,
-      weekNum: 20,
+      weekNum: 16,
     });
-    expect(screen.getByText('第 20 周')).toBeInTheDocument();
+    expect(screen.getByText('第 16 周')).toBeInTheDocument();
     expect(screen.getByText('正常行课')).toBeInTheDocument();
 
     rerender(<CalendarInspector {...buildProps({
       selected: { type: 'course', id: 'course-1' },
       courses: [longCourse],
       currentSemester: zeroWeekSemester,
-      weekNum: 21,
+      weekNum: 17,
     })} />);
     expect(screen.getByText('学期外')).toBeInTheDocument();
     expect(screen.getByText('本周无课')).toBeInTheDocument();

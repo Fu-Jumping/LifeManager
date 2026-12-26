@@ -345,6 +345,7 @@ html[data-color-mode='dark'] .lm-home-palm-shadow {
 
 .lm-home-metric__copy {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
   min-width: 0;
 }
@@ -358,18 +359,21 @@ html[data-color-mode='dark'] .lm-home-palm-shadow {
 }
 
 .lm-home-metric__value {
-  display: flex;
-  align-items: baseline;
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--lm-paper-text);
   font-family: var(--lm-home-title-font);
   font-size: 20px;
   font-weight: 400;
   line-height: 1.2;
-  white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
 
 .lm-home-hero__metrics .lm-home-duration--lg {
+  display: inline;
   font-size: 20px;
   line-height: 1.2;
 }
@@ -1044,7 +1048,8 @@ html[data-color-mode='dark'] .lm-home-palm-shadow {
   align-items: center;
   justify-content: center;
   gap: 3px;
-  flex: 0 0 36px;
+  flex: 0 0 auto;
+  min-width: 36px;
   min-height: 48px;
   color: var(--lm-paper-text);
   font-size: 12px;

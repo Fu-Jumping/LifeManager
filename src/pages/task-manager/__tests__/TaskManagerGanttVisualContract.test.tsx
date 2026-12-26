@@ -283,8 +283,8 @@ describe('TaskManagerGanttView visual contract', () => {
         <TaskManagerGanttView tasks={[dstTask]} logicalDate="2026-03-07" onView={vi.fn()} />,
       );
       const dstSeg = await screen.findByTestId('task-gantt-segment-dst-span');
-      // startDate is 2026-03-06, dstTask starts 2026-03-08 (offset=2 -> 200 + 2*40 + 4 = 284px), 3 days -> 112px
-      expect(dstSeg.style.left).toBe('284px');
+      // startDate is 2026-03-06, dstTask starts 2026-03-08 (offset=2 -> var(--task-manager-gantt-label-width) + 2*40 + 4 = + 84px), 3 days -> 112px
+      expect(dstSeg.style.left).toBe('calc(var(--task-manager-gantt-label-width) + 84px)');
       expect(dstSeg.style.width).toBe('112px');
     } finally {
       if (originalTz === undefined) {

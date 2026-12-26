@@ -13,6 +13,7 @@ import {
   getProjectKind,
   getProjectStatus,
   isProjectTask,
+  resolveProjectStartDate,
 } from '../../../services/projectRules';
 import { resolveTaskProgressMetrics } from '../../../services/taskProgressMetrics';
 import {
@@ -388,9 +389,17 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
   const handleStatusChange = async (value: string) => {
     if (isRecurringTemplate || actingRef.current) return;
     if (projectTask) {
-      if (value !== 'completed' && hasProjectReachedTarget(latestTaskRef.current ?? task, logicalDate, dayStartHour)) {
+      const currentTask = latestTaskRef.current ?? task;
+      if (value !== 'completed' && hasProjectReachedTarget(currentTask, logicalDate, dayStartHour)) {
         notifyMessage('warning', PROJECT_PROGRESS_FULL_BLOCK_MESSAGE);
         return;
+      }
+      if (value === 'in_progress') {
+        const startDate = resolveProjectStartDate(currentTask, dayStartHour);
+        if (startDate && startDate > logicalDate) {
+          notifyMessage('warning', '开始日期晚于今天时，项目状态不能设为进行中');
+          return;
+        }
       }
       actingRef.current = true;
       setActing(true);
@@ -437,6 +446,10 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
   const handlePlanDateChange = (nextDate: string) => {
     if (isRecurringTemplate || projectTask || task.dateMode === 'range' || acting) return;
     if (!nextDate) {
+      if (isRecurringOccurrence) {
+        notifyMessage('warning', '重复日程实例不能清空日期，如需取消请点击底部「跳过此次重复日程」');
+        return;
+      }
       void runTaskUpdate((base) => ({
         ...base,
         planDate: undefined,
@@ -723,6 +736,7 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
                   className="task-manager-inspector__control task-manager-inspector__control--date"
                   data-testid="task-manager-inspector-date"
                   aria-label="计划日期"
+                  required={isRecurringOccurrence}
                   disabled={acting}
                   value={currentDateValue}
                   onChange={(event) => handlePlanDateChange(event.target.value)}

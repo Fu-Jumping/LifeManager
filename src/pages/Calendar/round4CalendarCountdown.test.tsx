@@ -130,18 +130,18 @@ describe('Round 4 Slice C — Calendar & Countdown Integrity', () => {
     expect(onTaskDrop).not.toHaveBeenCalled();
   });
 
-  it('CALFOC-9: pickActiveCurrentSemester sorts fallback by startDate DESC and clamps totalWeeks <= 0 to 20', () => {
+  it('CALFOC-9: pickActiveCurrentSemester sorts fallback by startDate DESC and clamps totalWeeks <= 0 to 16', () => {
     const sem2024 = { id: 's-2024', name: '2024 秋', startDate: '2024-09-02', totalWeeks: 18, isCurrent: false, createdAt: '', updatedAt: '' };
     const sem2025 = { id: 's-2025', name: '2025 秋', startDate: '2025-09-01', totalWeeks: 0, isCurrent: false, createdAt: '', updatedAt: '' };
     const semDeleted = { id: 's-2026', name: '2026 秋', startDate: '2026-09-07', totalWeeks: 18, isCurrent: false, deletedAt: '2026-09-10T00:00:00.000Z', createdAt: '', updatedAt: '' };
 
     expect(pickActiveCurrentSemester([sem2024, sem2025, semDeleted])?.id).toBe('s-2025');
-    expect(normalizeSemesterTotalWeeks(0)).toBe(20);
-    expect(normalizeSemesterTotalWeeks(-4)).toBe(20);
+    expect(normalizeSemesterTotalWeeks(0)).toBe(16);
+    expect(normalizeSemesterTotalWeeks(-4)).toBe(16);
 
     const schedule = { id: 'sch-1', dayOfWeek: 1, startTime: '08:00', endTime: '09:40', weekType: 'all' as const, startWeek: 1, endWeek: 25 };
     expect(isCourseScheduleActiveInSemesterWeek(schedule, 1, sem2025)).toBe(true);
-    expect(isCourseScheduleActiveInSemesterWeek(schedule, 20, sem2025)).toBe(true);
-    expect(isCourseScheduleActiveInSemesterWeek(schedule, 21, sem2025)).toBe(false);
+    expect(isCourseScheduleActiveInSemesterWeek(schedule, 16, sem2025)).toBe(true);
+    expect(isCourseScheduleActiveInSemesterWeek(schedule, 17, sem2025)).toBe(false);
   });
 });
