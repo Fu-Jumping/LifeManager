@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const handlers = new Map<string, (...args: any[]) => Promise<any>>();
 
@@ -53,8 +53,14 @@ const browserWindowInstances: any[] = [];
 class BrowserWindowMock {
   static fromWebContents = vi.fn();
 
-  webContents = {
+  webContents: {
+    printToPDF: ReturnType<typeof vi.fn<() => Promise<Buffer>>>;
+    getURL: () => string;
+    isDestroyed: () => boolean;
+  } = {
     printToPDF: vi.fn(async () => Buffer.from('pdf-bytes')),
+    getURL: () => 'http://localhost:5173/',
+    isDestroyed: () => false,
   };
 
   loadURL = vi.fn(async () => {});
@@ -119,8 +125,20 @@ const makeDirent = (name: string, kind: 'file' | 'directory') => ({
   isDirectory: () => kind === 'directory',
 });
 
+const createTrustedMainEvent = async () => {
+  const { registerMainWindowSender } = await import('./ipcSenderGuard');
+  const sender = {
+    getURL: () => 'http://localhost:5173/',
+    isDestroyed: () => false,
+  };
+  registerMainWindowSender(sender);
+  return { sender, senderFrame: { parent: null } };
+};
+
 describe('electron notes handlers', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
+    const { resetIpcSenderRegistryForTests } = await import('./ipcSenderGuard');
+    resetIpcSenderRegistryForTests();
     handlers.clear();
     listeners.clear();
     browserWindowInstances.length = 0;
@@ -148,6 +166,11 @@ describe('electron notes handlers', () => {
     process.env.VITE_DEV_SERVER_URL = 'http://localhost:5173/';
   });
 
+  afterEach(async () => {
+    const { resetIpcSenderRegistryForTests } = await import('./ipcSenderGuard');
+    resetIpcSenderRegistryForTests();
+  });
+
   it('buildFileTree keeps markdown files with uppercase extensions', async () => {
     const mod = await import('./notes');
     fsMock.readdir
@@ -173,7 +196,7 @@ describe('electron notes handlers', () => {
     fsMock.stat.mockRejectedValue(new Error('ENOENT'));
 
     const writeHandler = handlers.get('notes:write-file');
-    const result = await writeHandler?.({}, 'C:\\Documents\\LifeManager\\Notes\\missing.md', 'draft');
+    const result = await writeHandler?.(await createTrustedMainEvent(), 'C:\\Documents\\LifeManager\\Notes\\missing.md', 'draft');
 
     expect(result).toMatchObject({
       success: false,
@@ -198,7 +221,7 @@ describe('electron notes handlers', () => {
 
     const moveHandler = handlers.get('notes:move');
     const result = await moveHandler?.(
-      {},
+      await createTrustedMainEvent(),
       'C:\\Documents\\LifeManager\\Notes\\folder',
       'C:\\Documents\\LifeManager\\Notes\\folder\\nested\\folder',
     );
@@ -421,7 +444,7 @@ describe('electron notes handlers', () => {
     const writeMeta = handlers.get('notes:write-meta');
     expect(writeMeta).toBeTruthy();
     const meta = { version: 1 as const, docs: { 'active.md': { tags: ['学习', '复盘'] } } };
-    const writeResult = await writeMeta!({}, meta);
+    const writeResult = await writeMeta!(await createTrustedMainEvent(), meta);
 
     expect(writeResult.success).toBe(true);
     expect(fsMock.writeFile).toHaveBeenCalledWith(
@@ -471,9 +494,10 @@ describe('electron notes handlers', () => {
     fsMock.rename.mockResolvedValue(undefined);
     shellMock.trashItem.mockResolvedValue(undefined);
 
+    const mainEvent = await createTrustedMainEvent();
     const renameHandler = handlers.get('notes:rename')!;
     const renameRes = await renameHandler(
-      {},
+      mainEvent,
       'C:\\Documents\\LifeManager\\Notes\\draft.md',
       'C:\\Documents\\LifeManager\\Notes\\renamed.md',
     );
@@ -483,7 +507,7 @@ describe('electron notes handlers', () => {
 
     const moveHandler = handlers.get('notes:move')!;
     const moveRes = await moveHandler(
-      {},
+      mainEvent,
       'C:\\Documents\\LifeManager\\Notes\\renamed.md',
       'C:\\Documents\\LifeManager\\Notes\\archive\\renamed.md',
     );
@@ -492,7 +516,7 @@ describe('electron notes handlers', () => {
     expect(currentMeta.docs['archive\\renamed.md']).toEqual({ tags: ['重点'], starred: true });
 
     const deleteHandler = handlers.get('notes:delete')!;
-    const deleteRes = await deleteHandler({}, 'C:\\Documents\\LifeManager\\Notes\\folder');
+    const deleteRes = await deleteHandler(mainEvent, 'C:\\Documents\\LifeManager\\Notes\\folder');
     expect(deleteRes.success).toBe(true);
     expect(currentMeta.docs['folder\\nested.md']).toBeUndefined();
     expect(currentMeta.docs['archive\\renamed.md']).toEqual({ tags: ['重点'], starred: true });
@@ -516,6 +540,7 @@ describe('electron notes handlers', () => {
     fsMock.access.mockResolvedValue(undefined);
     const createHandler = handlers.get('notes:create')!;
 
+    const mainEvent = await createTrustedMainEvent();
     for (const invalidTarget of [
       'C:\\Documents\\LifeManager\\Notes\\   ',
       'C:\\Documents\\LifeManager\\Notes\\bad:name.md',
@@ -523,19 +548,19 @@ describe('electron notes handlers', () => {
       'C:\\Documents\\LifeManager\\Notes\\.hidden.md',
       'C:\\Documents\\LifeManager\\Notes\\folder\\',
     ]) {
-      const res = await createHandler({}, invalidTarget, 'file');
+      const res = await createHandler(mainEvent, invalidTarget, 'file');
       expect(res).toMatchObject({ success: false, code: 'INVALID_PATH' });
     }
 
     // Creating an already existing folder must fail with TARGET_ALREADY_EXISTS
-    const dupDirRes = await createHandler({}, 'C:\\Documents\\LifeManager\\Notes\\existing-dir', 'directory');
+    const dupDirRes = await createHandler(mainEvent, 'C:\\Documents\\LifeManager\\Notes\\existing-dir', 'directory');
     expect(dupDirRes).toMatchObject({ success: false, code: 'TARGET_ALREADY_EXISTS' });
     expect(fsMock.mkdir).not.toHaveBeenCalledWith('C:\\Documents\\LifeManager\\Notes\\existing-dir', expect.anything());
 
     // Rename & move also reject invalid target names
     const renameHandler = handlers.get('notes:rename')!;
     const invalidRename = await renameHandler(
-      {},
+      mainEvent,
       'C:\\Documents\\LifeManager\\Notes\\draft.md',
       'C:\\Documents\\LifeManager\\Notes\\.dotfile.md',
     );
@@ -543,7 +568,7 @@ describe('electron notes handlers', () => {
 
     const moveHandler = handlers.get('notes:move')!;
     const invalidMove = await moveHandler(
-      {},
+      mainEvent,
       'C:\\Documents\\LifeManager\\Notes\\draft.md',
       'C:\\Documents\\LifeManager\\Notes\\bad*name.md',
     );
@@ -582,7 +607,7 @@ describe('electron notes handlers', () => {
 
     const renameHandler = handlers.get('notes:rename')!;
     const result = await renameHandler(
-      {},
+      await createTrustedMainEvent(),
       'C:\\Documents\\LifeManager\\Notes\\note.md',
       'C:\\Documents\\LifeManager\\Notes\\Note.md',
     );
@@ -689,15 +714,16 @@ describe('electron notes handlers', () => {
     const busyError = Object.assign(new Error('Resource busy'), { code: 'EBUSY' });
     shellMock.trashItem.mockRejectedValueOnce(busyError);
 
+    const mainEvent = await createTrustedMainEvent();
     const deleteHandler = handlers.get('notes:delete')!;
-    const deleteRes = await deleteHandler({}, 'C:\\Documents\\LifeManager\\Notes\\locked.md');
+    const deleteRes = await deleteHandler(mainEvent, 'C:\\Documents\\LifeManager\\Notes\\locked.md');
     expect(deleteRes.success).toBe(false);
     expect(fsMock.rm).not.toHaveBeenCalled();
     expect(fsMock.unlink).not.toHaveBeenCalled();
 
     const permError = Object.assign(new Error('Permission denied'), { code: 'EPERM' });
     shellMock.trashItem.mockRejectedValueOnce(permError);
-    const permRes = await deleteHandler({}, 'C:\\Documents\\LifeManager\\Notes\\locked.md');
+    const permRes = await deleteHandler(mainEvent, 'C:\\Documents\\LifeManager\\Notes\\locked.md');
     expect(permRes.success).toBe(false);
     expect(fsMock.rm).not.toHaveBeenCalled();
     expect(fsMock.unlink).not.toHaveBeenCalled();
@@ -705,7 +731,7 @@ describe('electron notes handlers', () => {
     const initialMeta = { version: 1 as const, docs: { 'note.md': { tags: ['重点'], starred: false } } };
     fsMock.readFile.mockResolvedValueOnce(JSON.stringify(initialMeta));
     const writeMeta = handlers.get('notes:write-meta')!;
-    const metaRes = await writeMeta({}, {
+    const metaRes = await writeMeta(mainEvent, {
       version: 1,
       docs: { 'note.md': { tags: ['重点'], starred: true } },
     });
@@ -743,7 +769,8 @@ describe('electron notes handlers', () => {
     });
     fsMock.rename.mockResolvedValue(undefined);
 
-    const rootAWritePromise = writeMeta({}, {
+    const mainEvent = await createTrustedMainEvent();
+    const rootAWritePromise = writeMeta(mainEvent, {
       version: 1,
       docs: { 'a.md': { tags: ['A组'], starred: true } },
       expectedRootPath: rootA,
@@ -754,7 +781,7 @@ describe('electron notes handlers', () => {
     expect(writtenPaths[0]).toContain(rootA);
 
     // Calling set-root(RootB) must wait for RootA's queued write before switching notesRootPath.
-    const setRootPromise = setRoot({}, rootB);
+    const setRootPromise = setRoot(mainEvent, rootB);
     await Promise.resolve();
     expect(mod.getNotesRoot()).toBe(rootA);
 
@@ -766,7 +793,7 @@ describe('electron notes handlers', () => {
 
     // 2) Now that active root is RootB, any late write-meta with expectedRootPath = RootA (payload or 2nd arg) must be rejected without touching RootB.
     fsMock.writeFile.mockClear();
-    const stalePayloadRes = await writeMeta({}, {
+    const stalePayloadRes = await writeMeta(mainEvent, {
       version: 1,
       docs: { 'a.md': { tags: ['脏数据'], starred: true } },
       expectedRootPath: rootA,
@@ -778,7 +805,7 @@ describe('electron notes handlers', () => {
     expect(fsMock.writeFile).not.toHaveBeenCalled();
 
     const staleArgRes = await writeMeta(
-      {},
+      mainEvent,
       { version: 1, docs: { 'a.md': { tags: ['脏数据2'] } } },
       rootA,
     );
@@ -793,7 +820,7 @@ describe('electron notes handlers', () => {
     fsMock.writeFile.mockImplementationOnce(async (_target: string, content: string) => {
       savedJson = content;
     });
-    const validRootBRes = await writeMeta({}, {
+    const validRootBRes = await writeMeta(mainEvent, {
       version: 1,
       docs: { 'b.md': { tags: ['B组'] } },
       expectedRootPath: rootB,
@@ -835,7 +862,11 @@ describe('electron notes handlers', () => {
     expect(combined).toContain('C:\\Pics\\resized-double\\b.jpg');
 
     // End-to-end notes:export-pdf pre-authorization check
+    const { registerMainWindowSender } = await import('./ipcSenderGuard');
     const sourceWindow = new BrowserWindowMock({ show: true });
+    sourceWindow.webContents.getURL = () => 'http://localhost:5173/';
+    sourceWindow.webContents.isDestroyed = () => false;
+    registerMainWindowSender(sourceWindow.webContents);
     BrowserWindowMock.fromWebContents.mockReturnValue(sourceWindow);
     dialogMock.showSaveDialog.mockResolvedValue({
       canceled: false,
@@ -856,7 +887,7 @@ describe('electron notes handlers', () => {
 
     const exportPdfHandler = handlers.get('notes:export-pdf')!;
     const exportPromise = exportPdfHandler(
-      { sender: sourceWindow.webContents },
+      { sender: sourceWindow.webContents, senderFrame: { parent: null } },
       { filePath: 'C:\\Documents\\LifeManager\\Notes\\with-images.md' },
     );
 
@@ -913,9 +944,10 @@ describe('electron notes handlers', () => {
       // Simulate AV/cloud sync locking .lifemanager/note-meta.json while note rename/move itself succeeds
       fsMock.writeFile.mockRejectedValue(Object.assign(new Error('EBUSY: note-meta locked'), { code: 'EBUSY' }));
 
+      const mainEvent = await createTrustedMainEvent();
       const renameHandler = handlers.get('notes:rename')!;
       const renameRes = await renameHandler(
-        {},
+        mainEvent,
         'C:\\Documents\\LifeManager\\Notes\\draft.md',
         'C:\\Documents\\LifeManager\\Notes\\renamed.md',
       );
@@ -932,7 +964,7 @@ describe('electron notes handlers', () => {
       warnSpy.mockClear();
       const moveHandler = handlers.get('notes:move')!;
       const moveRes = await moveHandler(
-        {},
+        mainEvent,
         'C:\\Documents\\LifeManager\\Notes\\renamed.md',
         'C:\\Documents\\LifeManager\\Notes\\archive\\renamed.md',
       );
@@ -954,7 +986,11 @@ describe('electron notes handlers', () => {
     const mod = await import('./notes');
     mod.setupNotesHandlers();
 
+    const { registerMainWindowSender } = await import('./ipcSenderGuard');
     const sourceWindow = new BrowserWindowMock({ show: true });
+    sourceWindow.webContents.getURL = () => 'http://localhost:5173/';
+    sourceWindow.webContents.isDestroyed = () => false;
+    registerMainWindowSender(sourceWindow.webContents);
     BrowserWindowMock.fromWebContents.mockReturnValue(sourceWindow);
     fsMock.access.mockResolvedValue(undefined);
     dialogMock.showSaveDialog.mockClear();
@@ -964,7 +1000,7 @@ describe('electron notes handlers', () => {
 
     // 1) Internal .lifemanager path rejected before Save Dialog and readFile
     const internalRes = await exportPdfHandler(
-      { sender: sourceWindow.webContents },
+      { sender: sourceWindow.webContents, senderFrame: { parent: null } },
       { filePath: 'C:\\Documents\\LifeManager\\Notes\\.lifemanager\\note-meta.json' },
     );
     expect(internalRes.success).toBe(false);
@@ -974,7 +1010,7 @@ describe('electron notes handlers', () => {
 
     // 2) Notes root directory itself rejected before Save Dialog
     const rootRes = await exportPdfHandler(
-      { sender: sourceWindow.webContents },
+      { sender: sourceWindow.webContents, senderFrame: { parent: null } },
       { filePath: 'C:\\Documents\\LifeManager\\Notes' },
     );
     expect(rootRes.success).toBe(false);
@@ -984,7 +1020,7 @@ describe('electron notes handlers', () => {
     // 3) Missing file rejected with NOTE_TARGET_MISSING before Save Dialog
     fsMock.stat.mockRejectedValueOnce(Object.assign(new Error('ENOENT'), { code: 'ENOENT' }));
     const missingRes = await exportPdfHandler(
-      { sender: sourceWindow.webContents },
+      { sender: sourceWindow.webContents, senderFrame: { parent: null } },
       { filePath: 'C:\\Documents\\LifeManager\\Notes\\deleted.md' },
     );
     expect(missingRes.success).toBe(false);
@@ -994,7 +1030,7 @@ describe('electron notes handlers', () => {
     // 4) Directory target rejected with NOTE_TARGET_NOT_FILE before Save Dialog
     fsMock.stat.mockResolvedValueOnce({ isDirectory: () => true, isFile: () => false });
     const dirRes = await exportPdfHandler(
-      { sender: sourceWindow.webContents },
+      { sender: sourceWindow.webContents, senderFrame: { parent: null } },
       { filePath: 'C:\\Documents\\LifeManager\\Notes\\folder' },
     );
     expect(dirRes.success).toBe(false);
@@ -1028,7 +1064,7 @@ describe('electron notes handlers', () => {
     fsMock.stat.mockResolvedValue({ isFile: () => true, isDirectory: () => false });
     fsMock.readFile.mockResolvedValueOnce('# Existing');
     const writeHandler = handlers.get('notes:write-file')!;
-    const pendingWrite = writeHandler({}, 'C:\\Documents\\LifeManager\\Notes\\queued.md', '# Queued');
+    const pendingWrite = writeHandler(await createTrustedMainEvent(), 'C:\\Documents\\LifeManager\\Notes\\queued.md', '# Queued');
     await firstWriteStarted;
 
     let drained = false;
@@ -1076,8 +1112,9 @@ describe('electron notes handlers', () => {
       isFile: () => false,
     });
 
+    const mainEvent = await createTrustedMainEvent();
     const dirImportRes = await importHandler(
-      {},
+      mainEvent,
       'C:\\Temp\\fake.md',
       'C:\\Documents\\LifeManager\\Notes',
     );
@@ -1090,7 +1127,7 @@ describe('electron notes handlers', () => {
     });
 
     const nonMdImportRes = await importHandler(
-      {},
+      mainEvent,
       'C:\\Temp\\readme.txt',
       'C:\\Documents\\LifeManager\\Notes',
     );

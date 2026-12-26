@@ -202,7 +202,10 @@ export const isSafeSanitizedMediaSrc = (
   return isSafeImageSrc(resolved);
 };
 
-export const sanitizeInlineStyle = (rawStyle?: string | null): string | null => {
+export const sanitizeInlineStyle = (
+  rawStyle?: string | null,
+  allowedProperties: Set<string> = SAFE_INLINE_STYLE_PROPERTIES,
+): string | null => {
   const raw = String(rawStyle ?? '').trim();
   if (!raw) return null;
 
@@ -221,7 +224,7 @@ export const sanitizeInlineStyle = (rawStyle?: string | null): string | null => 
     const prop = part.slice(0, colonIdx).trim().toLowerCase();
     const val = part.slice(colonIdx + 1).trim();
     if (!prop || !val) continue;
-    if (!SAFE_INLINE_STYLE_PROPERTIES.has(prop)) continue;
+    if (!allowedProperties.has(prop)) continue;
     if (DANGEROUS_STYLE_VALUE_RE.test(val)) continue;
     safeDeclarations.push(`${prop}: ${val}`);
   }
@@ -1332,4 +1335,155 @@ export const createSafeMdxHtmlPlugin = (
   });
 
   return pluginFactory();
+};
+
+const SAFE_BLOCK_INLINE_TYPOGRAPHY_STYLE_PROPERTIES = new Set<string>([
+  'color',
+  'background-color',
+  'font-weight',
+  'font-style',
+  'font-size',
+  'font-family',
+  'text-decoration',
+  'text-decoration-line',
+  'line-height',
+  'vertical-align',
+]);
+
+const ALLOWED_BLOCK_INLINE_TAGS = new Set<string>([
+  'strong',
+  'b',
+  'em',
+  'i',
+  'del',
+  's',
+  'strike',
+  'code',
+  'a',
+  'br',
+  'span',
+]);
+
+const BLOCK_INLINE_DROP_CONTAINER_TAGS = new Set<string>([
+  ...DANGEROUS_DROP_ELEMENT_TAGS,
+  'svg',
+  'math',
+  'noembed',
+  'noframes',
+  'xmp',
+  'plaintext',
+]);
+
+/**
+ * 清洗 BlockEditor 行内 HTML（基于惰性 DOMParser，不触发脚本或图片加载事件）：
+ * - 仅保留安全行内标签（strong/b/em/i/del/s/strike/code/a/br/span）
+ * - 仅允许 `span` 携带安全排版内联样式，`a` 仅保留安全 href（http/https/mailto/#）
+ * - 整块移除高危容器标签，其余非白名单标签剥离标签保留安全文本与子节点
+ */
+export const sanitizeBlockInlineHtml = (rawHtml: string): string => {
+  const input = String(rawHtml ?? '');
+  if (!input) return '';
+
+  if (typeof DOMParser === 'undefined') {
+    return sanitizeMarkdownHtml(input).replace(/<[^>]+>/g, '');
+  }
+
+  const doc = new DOMParser().parseFromString(input, 'text/html');
+  const body = doc.body;
+  if (!body) return '';
+
+  const outContainer = doc.createElement('div');
+
+  const appendSanitizedNodes = (sourceParent: Node, targetParent: Node): void => {
+    for (const child of Array.from(sourceParent.childNodes)) {
+      if (child.nodeType === 3) {
+        targetParent.appendChild(doc.createTextNode(child.nodeValue ?? ''));
+        continue;
+      }
+
+      if (child.nodeType !== 1) {
+        continue;
+      }
+
+      const el = child as Element;
+      const tagLower = el.tagName.toLowerCase();
+
+      if (BLOCK_INLINE_DROP_CONTAINER_TAGS.has(tagLower)) {
+        continue;
+      }
+
+      if (!ALLOWED_BLOCK_INLINE_TAGS.has(tagLower)) {
+        appendSanitizedNodes(el, targetParent);
+        continue;
+      }
+
+      if (tagLower === 'br') {
+        targetParent.appendChild(doc.createElement('br'));
+        continue;
+      }
+
+      if (tagLower === 'span') {
+        const safeStyle = sanitizeInlineStyle(
+          el.getAttribute('style'),
+          SAFE_BLOCK_INLINE_TYPOGRAPHY_STYLE_PROPERTIES,
+        );
+        if (!safeStyle) {
+          appendSanitizedNodes(el, targetParent);
+          continue;
+        }
+        const safeSpan = doc.createElement('span');
+        safeSpan.setAttribute('style', safeStyle);
+        appendSanitizedNodes(el, safeSpan);
+        targetParent.appendChild(safeSpan);
+        continue;
+      }
+
+      if (tagLower === 'a') {
+        const normalizedHref = normalizeUrlForSafetyCheck(String(el.getAttribute('href') ?? ''));
+        if (!normalizedHref || !isSafeSanitizedHref(normalizedHref)) {
+          appendSanitizedNodes(el, targetParent);
+          continue;
+        }
+        const safeAnchor = doc.createElement('a');
+        safeAnchor.setAttribute('href', normalizedHref);
+        try {
+          const parsed = new URL(normalizedHref);
+          if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+            safeAnchor.setAttribute('target', '_blank');
+            safeAnchor.setAttribute('rel', 'noopener noreferrer');
+          }
+        } catch {
+          // # 锚点或 mailto: 无需 target
+        }
+        appendSanitizedNodes(el, safeAnchor);
+        targetParent.appendChild(safeAnchor);
+        continue;
+      }
+
+      const safeInline = doc.createElement(tagLower);
+      appendSanitizedNodes(el, safeInline);
+      targetParent.appendChild(safeInline);
+    }
+  };
+
+  appendSanitizedNodes(body, outContainer);
+  return outContainer.innerHTML;
+};
+
+/**
+ * 基于惰性 DOMParser 计算行内 HTML 清洗后的纯文本长度（不触发任何 DOM 资源加载或事件）。
+ */
+export const getPlainTextLengthFromHtml = (rawHtml: string): number => {
+  const input = String(rawHtml ?? '');
+  if (!input) return 0;
+
+  const sanitized = sanitizeBlockInlineHtml(input);
+  if (!sanitized) return 0;
+
+  if (typeof DOMParser !== 'undefined') {
+    const doc = new DOMParser().parseFromString(sanitized, 'text/html');
+    return doc.body?.textContent?.length ?? 0;
+  }
+
+  return decodeHtmlEntities(sanitized.replace(/<[^>]+>/g, '')).length;
 };

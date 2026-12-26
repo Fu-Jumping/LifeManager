@@ -497,7 +497,7 @@ const createNotesExportWindow = (sourceWindow?: ElectronBrowserWindow | null) =>
   });
   const exportWebContents = exportWin.webContents;
   activeExportWindows.add(exportWin);
-  registerAuxiliaryWindowSender(exportWebContents);
+  registerAuxiliaryWindowSender(exportWebContents, 'notes-export');
   exportWin.on?.('closed', () => {
     unregisterAuxiliaryWindowSender(exportWebContents);
     activeExportWindows.delete(exportWin);
@@ -700,6 +700,7 @@ export const exportNoteToPdf = async ({
     };
   } finally {
     cancelReadyWait();
+    unregisterAuxiliaryWindowSender(targetWebContents);
     activeExportWindows.delete(exportWindow);
     if (!exportWindow.isDestroyed?.()) {
       exportWindow.destroy();

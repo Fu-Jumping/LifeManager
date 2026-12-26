@@ -1,6 +1,7 @@
 // @vitest-environment node
 import fs from 'node:fs';
 import os from 'node:os';
+import { pathToFileURL } from 'node:url';
 import path from 'node:path';
 import Database from 'better-sqlite3';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -92,7 +93,13 @@ describe('Round 3 Slice A — storage, backup, FTS, and lease hardening', () => 
     return dir;
   };
 
-  afterEach(() => {
+  afterEach(async () => {
+    try {
+      const { resetIpcSenderRegistryForTests } = await import('./ipcSenderGuard');
+      resetIpcSenderRegistryForTests();
+    } catch {
+      // ignore
+    }
     setBackupOperationInFlight(false);
     setDbLifecycleHooks({});
     resetAIRunCancellationForTests();
@@ -537,17 +544,22 @@ describe('Round 3 Slice A — storage, backup, FTS, and lease hardening', () => 
     const noteFile = path.join(notesRoot, 'existing.md');
     fs.writeFileSync(noteFile, '# Existing', 'utf-8');
 
+    const { registerMainWindowSender } = await import('./ipcSenderGuard');
+    const mainSender = { getURL: () => pathToFileURL(path.resolve('dist/index.html')).href, isDestroyed: () => false };
+    registerMainWindowSender(mainSender);
+    const mainEv = { sender: mainSender, senderFrame: { parent: null } };
+
     setBackupOperationInFlight(true);
     try {
       const noteWrites = await Promise.all([
-        ipcHandlersMap.get('notes:write-meta')!({}, { docs: {}, folders: {} }),
-        ipcHandlersMap.get('notes:write-file')!({}, noteFile, '# Updated'),
-        ipcHandlersMap.get('notes:create')!({}, path.join(notesRoot, 'new.md'), 'file'),
-        ipcHandlersMap.get('notes:rename')!({}, noteFile, path.join(notesRoot, 'renamed.md')),
-        ipcHandlersMap.get('notes:delete')!({}, noteFile),
-        ipcHandlersMap.get('notes:move')!({}, noteFile, path.join(notesRoot, 'moved.md')),
-        ipcHandlersMap.get('notes:import')!({}, noteFile, notesRoot),
-        ipcHandlersMap.get('notes:set-root')!({}, notesRoot),
+        ipcHandlersMap.get('notes:write-meta')!(mainEv, { docs: {}, folders: {} }),
+        ipcHandlersMap.get('notes:write-file')!(mainEv, noteFile, '# Updated'),
+        ipcHandlersMap.get('notes:create')!(mainEv, path.join(notesRoot, 'new.md'), 'file'),
+        ipcHandlersMap.get('notes:rename')!(mainEv, noteFile, path.join(notesRoot, 'renamed.md')),
+        ipcHandlersMap.get('notes:delete')!(mainEv, noteFile),
+        ipcHandlersMap.get('notes:move')!(mainEv, noteFile, path.join(notesRoot, 'moved.md')),
+        ipcHandlersMap.get('notes:import')!(mainEv, noteFile, notesRoot),
+        ipcHandlersMap.get('notes:set-root')!(mainEv, notesRoot),
       ]);
       for (const res of noteWrites) {
         expect(res).toMatchObject({ success: false });
@@ -556,16 +568,16 @@ describe('Round 3 Slice A — storage, backup, FTS, and lease hardening', () => 
 
       const journalWrites = await Promise.all([
         ipcHandlersMap.get('journal-library:write-file')!(
-          {},
+          mainEv,
           path.join(journalsRoot, '2026', '2026-12', '2026-12-24.md'),
           'content',
         ),
         ipcHandlersMap.get('journal-library:upsert-entry')!(
-          {},
+          mainEv,
           { date: '2026-12-24', lifeLog: 'content' },
         ),
         ipcHandlersMap.get('journal-library:update-meta')!(
-          {},
+          mainEv,
           { date: '2026-12-24', starred: true },
         ),
       ]);
@@ -584,6 +596,11 @@ describe('Round 3 Slice A — storage, backup, FTS, and lease hardening', () => 
     await setupDB();
 
     try {
+      const { registerMainWindowSender } = await import('./ipcSenderGuard');
+      const mainSender = { getURL: () => pathToFileURL(path.resolve('dist/index.html')).href, isDestroyed: () => false };
+      registerMainWindowSender(mainSender);
+      const mainEv = { sender: mainSender, senderFrame: { parent: null } };
+
       const prepareForDestructiveChange = vi.fn(async () => {});
       const purgeExternalUndoHistory = vi.fn(async () => {});
       const clearFocusDeferralTray = vi.fn(async () => {});
@@ -601,7 +618,7 @@ describe('Round 3 Slice A — storage, backup, FTS, and lease hardening', () => 
       // 1) db:replace-all cancels active AI run and invokes all reset hooks
       const run1 = registerAIRun('run-during-replace');
       expect(run1.signal?.aborted).toBe(false);
-      await replaceHandler({}, { tasks: [], habits: [] });
+      await replaceHandler(mainEv, { tasks: [], habits: [] });
       expect(run1.signal?.aborted).toBe(true);
       expect(prepareForDestructiveChange).toHaveBeenCalledWith('replace-all');
       expect(purgeExternalUndoHistory).toHaveBeenCalledTimes(1);
@@ -617,7 +634,7 @@ describe('Round 3 Slice A — storage, backup, FTS, and lease hardening', () => 
 
       const run2 = registerAIRun('run-during-clear');
       expect(run2.signal?.aborted).toBe(false);
-      await clearHandler({}, { keepSettings: true });
+      await clearHandler(mainEv, { keepSettings: true });
       expect(run2.signal?.aborted).toBe(true);
       expect(prepareForDestructiveChange).toHaveBeenCalledWith('clear-all');
       expect(purgeExternalUndoHistory).toHaveBeenCalledTimes(1);

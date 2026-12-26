@@ -35,11 +35,15 @@ import type {
   DBWriteOptions,
   ElectronAPI,
   ElectronUpdateInfo,
+  ExternalAgentApproveDeferredWriteResult,
+  ExternalAgentBatchOperationResult,
+  ExternalAgentRotateClientTokenResult,
   FocusFloatingElectronAPI,
   FocusLogMutateRequest,
   FocusLogMutateResult,
   FocusPersistErrorPayload,
   JournalLibraryAPI,
+  MediaGrantsSnapshot,
   NoteWriteOptions,
   NotesAPI,
   NotesExportElectronAPI,
@@ -363,6 +367,9 @@ const mainElectronAPI: ElectronAPI = {
   selectDirectory: (opts?: { defaultPath?: string; title?: string }) => ipcRenderer.invoke('dialog:select-directory', opts),
   selectMedia: (opts: { kind?: 'background' | 'audio'; mode?: 'files' | 'folder'; defaultPath?: string }) => ipcRenderer.invoke('media:select', opts),
   authorizeMediaPaths: (filePaths: string[]) => ipcRenderer.invoke('media:authorize-paths', filePaths),
+  listMediaGrants: (): Promise<MediaGrantsSnapshot> => ipcRenderer.invoke('media:list-grants'),
+  revokeMediaGrant: (targetPath: string): Promise<MediaGrantsSnapshot> =>
+    ipcRenderer.invoke('media:revoke-grant', targetPath),
   saveManagedMediaFile: (input: SaveManagedMediaFileInput): Promise<SaveManagedMediaFileResult> =>
     ipcRenderer.invoke('media:save-managed-file', input),
   saveImage: (data: string, fileName: string, defaultPath?: string) => ipcRenderer.invoke('dialog:save-image', { data, fileName, defaultPath }),
@@ -487,14 +494,9 @@ const mainElectronAPI: ElectronAPI = {
     ipcRenderer.invoke('external-agent:force-abort-lease'),
   externalAgentReportDirtyState: (report: DirtyRendererStateReport): Promise<void> =>
     ipcRenderer.invoke('external-agent:report-dirty-state', report),
-  externalAgentApproveDeferredWrite: (approve: boolean): Promise<{
-    ok: boolean;
-    batchId: string;
-    record?: BatchUndoRecord;
-    leaseState?: ExternalAgentLeaseState;
-    errorCode?: string;
-    errorMessage?: string;
-  }> =>
+  externalAgentApproveDeferredWrite: (
+    approve: boolean,
+  ): Promise<ExternalAgentApproveDeferredWriteResult> =>
     ipcRenderer.invoke('external-agent:approve-deferred-write', approve),
   externalAgentGenerateClientConfig: (options: {
     clientId: ExternalClientId;
@@ -510,14 +512,7 @@ const mainElectronAPI: ElectronAPI = {
   externalAgentUndoBatch: (
     batchId: string,
     options?: { force?: boolean },
-  ): Promise<{
-    ok: boolean;
-    batchId: string;
-    record?: BatchUndoRecord;
-    conflict?: boolean;
-    errorCode?: string;
-    errorMessage?: string;
-  }> =>
+  ): Promise<ExternalAgentBatchOperationResult> =>
     options !== undefined
       ? ipcRenderer.invoke('external-agent:undo-batch', batchId, options)
       : ipcRenderer.invoke('external-agent:undo-batch', batchId),
@@ -526,6 +521,15 @@ const mainElectronAPI: ElectronAPI = {
     patch: Partial<Pick<BridgeClientPolicy, 'enabled' | 'scope' | 'allowedGroups'>>,
   ): Promise<BridgeClientPolicy> =>
     ipcRenderer.invoke('external-agent:update-client-policy', clientId, patch),
+  externalAgentRevokeClientToken: (
+    clientIdOrTokenId: ExternalClientId | string,
+  ): Promise<boolean> =>
+    ipcRenderer.invoke('external-agent:revoke-client-token', clientIdOrTokenId),
+  externalAgentRotateClientToken: (
+    clientId: ExternalClientId,
+    options?: { scope?: BridgeScope; allowedGroups?: McpToolDomainGroup[] },
+  ): Promise<ExternalAgentRotateClientTokenResult> =>
+    ipcRenderer.invoke('external-agent:rotate-client-token', clientId, options),
   externalAgentFlushFocusTray: (): Promise<{
     flushedCount: number;
     failedCount: number;

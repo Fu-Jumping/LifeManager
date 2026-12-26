@@ -15,6 +15,18 @@ const ALLOWED_LOOPBACK_ORIGIN_HOSTNAMES = new Set(['127.0.0.1', 'localhost', '[:
 
 const EXTERNAL_CLIENT_ID_SET: ReadonlySet<string> = new Set(EXTERNAL_CLIENT_IDS);
 
+const VALID_MCP_DOMAIN_GROUPS: ReadonlySet<McpToolDomainGroup> = new Set([
+  'all',
+  'core',
+  'notes',
+  'wellness',
+  'focus',
+  'memory',
+  'system',
+]);
+
+const MAX_RETAINED_REVOKED_TOKENS = 64;
+
 const BRIDGE_SCOPE_RANK: Record<BridgeScope, number> = {
   read: 0,
   write_r1: 1,
@@ -72,23 +84,44 @@ function readNormalizedHeaderValue(
 }
 
 /**
+ * 将客户端名称/别名规范化为已知客户端 ID（例如 `my-codex-app` -> `codex`）。
+ */
+export function normalizeKnownClientId(rawClientId: string): string {
+  if (typeof rawClientId !== 'string') {
+    return '';
+  }
+  const trimmed = rawClientId.trim();
+  if (!trimmed) {
+    return '';
+  }
+  const lower = trimmed.toLowerCase();
+  const compact = lower.replace(/[\s_-]+/g, '');
+  for (const known of EXTERNAL_CLIENT_IDS) {
+    if (lower.includes(known) || compact.includes(known)) {
+      return known;
+    }
+  }
+  return lower;
+}
+
+/**
  * 按优先级解析请求声明的客户端标识：`claimedClientId` > `x-lm-client-id` > `x-lifemanager-client`。
  */
 export function resolveClaimedClientId(
   headers: IncomingHttpHeaders,
   claimedClientId?: string,
 ): string {
-  const direct = claimedClientId?.trim().toLowerCase();
+  const direct = claimedClientId?.trim();
   if (direct) {
-    return direct;
+    return normalizeKnownClientId(direct);
   }
   const lmClientId = readNormalizedHeaderValue(headers['x-lm-client-id']);
   if (lmClientId) {
-    return lmClientId;
+    return normalizeKnownClientId(lmClientId);
   }
   const legacyClientId = readNormalizedHeaderValue(headers['x-lifemanager-client']);
   if (legacyClientId) {
-    return legacyClientId;
+    return normalizeKnownClientId(legacyClientId);
   }
   return 'external';
 }
@@ -206,10 +239,24 @@ export interface BridgeAuthFailure {
 
 export type BridgeAuthResult = BridgeAuthSuccess | BridgeAuthFailure;
 
+export interface PersistedScopedTokenRecord {
+  tokenId: string;
+  token: string;
+  clientId: ExternalClientId | string;
+  scope: BridgeScope;
+  allowedGroups?: McpToolDomainGroup[];
+  revoked: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
 export interface BridgeAuthManagerOptions {
   masterToken?: string;
   defaultScope?: BridgeScope;
+  unknownMasterScope?: BridgeScope;
   initialPolicies?: Partial<Record<ExternalClientId, Partial<BridgeClientPolicy>>>;
+  initialScopedTokens?: readonly PersistedScopedTokenRecord[];
+  onScopedTokensChanged?: (tokens: PersistedScopedTokenRecord[]) => void;
   nowIso?: () => string;
 }
 
@@ -220,6 +267,8 @@ interface ScopedTokenRecord {
   scope: BridgeScope;
   allowedGroups?: McpToolDomainGroup[];
   revoked: boolean;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface BridgeAuthManager {
@@ -235,7 +284,12 @@ export interface BridgeAuthManager {
     clientId: ExternalClientId | string,
     options?: { scope?: BridgeScope; allowedGroups?: McpToolDomainGroup[] },
   ) => { token: string; tokenId: string };
+  rotateClientToken: (
+    clientId: ExternalClientId | string,
+    options?: { scope?: BridgeScope; allowedGroups?: McpToolDomainGroup[] },
+  ) => { token: string; tokenId: string };
   revokeClientToken: (clientIdOrTokenId: string) => boolean;
+  exportScopedTokens: () => PersistedScopedTokenRecord[];
   authenticateRequest: (
     headers: IncomingHttpHeaders,
     claimedClientId?: string,
@@ -247,6 +301,10 @@ export function createBridgeAuthManager(
 ): BridgeAuthManager {
   let masterToken = options.masterToken?.trim() || generateBridgeToken();
   const defaultScope: BridgeScope = options.defaultScope ?? 'write_r2_trusted_snapshot';
+  const unknownMasterScope: BridgeScope =
+    options.unknownMasterScope && isBridgeScope(options.unknownMasterScope)
+      ? options.unknownMasterScope
+      : 'read';
   const nowIso = options.nowIso ?? (() => new Date().toISOString());
 
   const policies = {} as Record<ExternalClientId, BridgeClientPolicy>;
@@ -264,10 +322,153 @@ export function createBridgeAuthManager(
 
   const scopedTokens = new Map<string, ScopedTokenRecord>();
 
+  const cloneScopedTokenRecord = (record: ScopedTokenRecord): PersistedScopedTokenRecord => ({
+    tokenId: record.tokenId,
+    token: record.token,
+    clientId: record.clientId,
+    scope: record.scope,
+    ...(record.allowedGroups !== undefined ? { allowedGroups: [...record.allowedGroups] } : {}),
+    revoked: record.revoked,
+    createdAt: record.createdAt,
+    updatedAt: record.updatedAt,
+  });
+
+  const exportScopedTokens = (): PersistedScopedTokenRecord[] =>
+    Array.from(scopedTokens.values(), cloneScopedTokenRecord);
+
+  const notifyScopedTokensChanged = (): void => {
+    options.onScopedTokensChanged?.(exportScopedTokens());
+  };
+
+  const pruneRevokedTokens = (): void => {
+    const revokedIds: string[] = [];
+    for (const [id, record] of scopedTokens.entries()) {
+      if (record.revoked) {
+        revokedIds.push(id);
+      }
+    }
+    const excess = revokedIds.length - MAX_RETAINED_REVOKED_TOKENS;
+    for (let i = 0; i < excess; i += 1) {
+      scopedTokens.delete(revokedIds[i]!);
+    }
+  };
+
+  if (Array.isArray(options.initialScopedTokens)) {
+    for (const item of options.initialScopedTokens) {
+      if (!item || typeof item !== 'object') {
+        continue;
+      }
+      const tokenId = typeof item.tokenId === 'string' ? item.tokenId.trim() : '';
+      const token = typeof item.token === 'string' ? item.token.trim() : '';
+      const rawClientId = typeof item.clientId === 'string' ? item.clientId.trim() : '';
+      if (!tokenId || !token || !rawClientId) {
+        continue;
+      }
+      if (typeof item.scope !== 'string' || !isBridgeScope(item.scope)) {
+        continue;
+      }
+      const normalized = normalizeKnownClientId(rawClientId);
+      const resolvedClientId = isKnownExternalClientId(normalized) ? normalized : rawClientId;
+      let allowedGroups: McpToolDomainGroup[] | undefined;
+      if (Array.isArray(item.allowedGroups)) {
+        allowedGroups = item.allowedGroups.filter(
+          (group: unknown): group is McpToolDomainGroup =>
+            typeof group === 'string' && VALID_MCP_DOMAIN_GROUPS.has(group as McpToolDomainGroup),
+        );
+      }
+      const timestamp = nowIso();
+      const record: ScopedTokenRecord = {
+        tokenId,
+        token,
+        clientId: resolvedClientId,
+        scope: item.scope,
+        allowedGroups,
+        revoked: Boolean(item.revoked),
+        createdAt: typeof item.createdAt === 'string' && item.createdAt ? item.createdAt : timestamp,
+        updatedAt: typeof item.updatedAt === 'string' && item.updatedAt ? item.updatedAt : timestamp,
+      };
+      scopedTokens.set(tokenId, record);
+      if (!record.revoked && isKnownExternalClientId(resolvedClientId)) {
+        policies[resolvedClientId] = {
+          ...policies[resolvedClientId],
+          tokenId,
+        };
+      }
+    }
+    pruneRevokedTokens();
+  }
+
   const clonePolicy = (policy: BridgeClientPolicy): BridgeClientPolicy => ({
     ...policy,
     allowedGroups: policy.allowedGroups ? [...policy.allowedGroups] : undefined,
   });
+
+  const issueClientTokenInternal = (
+    rawClientId: ExternalClientId | string,
+    issueOptions: { scope?: BridgeScope; allowedGroups?: McpToolDomainGroup[] } | undefined,
+    revokeAllForClient: boolean,
+  ): { token: string; tokenId: string } => {
+    const normalized = normalizeKnownClientId(rawClientId);
+    const clientId = isKnownExternalClientId(normalized)
+      ? normalized
+      : rawClientId.trim() || 'external';
+    const existingPolicy = isKnownExternalClientId(clientId)
+      ? policies[clientId]
+      : undefined;
+
+    let fallbackActiveRecord: ScopedTokenRecord | undefined;
+    for (const record of scopedTokens.values()) {
+      if (record.clientId === clientId && !record.revoked) {
+        fallbackActiveRecord = record;
+        if (revokeAllForClient || isKnownExternalClientId(clientId)) {
+          record.revoked = true;
+          record.updatedAt = nowIso();
+        }
+      }
+    }
+
+    const token = generateBridgeToken();
+    const tokenId = `tok_${crypto.randomBytes(8).toString('hex')}`;
+    const scope =
+      issueOptions?.scope
+      ?? existingPolicy?.scope
+      ?? fallbackActiveRecord?.scope
+      ?? defaultScope;
+    const allowedGroups =
+      issueOptions?.allowedGroups !== undefined
+        ? [...issueOptions.allowedGroups]
+        : existingPolicy?.allowedGroups
+          ? [...existingPolicy.allowedGroups]
+          : fallbackActiveRecord?.allowedGroups
+            ? [...fallbackActiveRecord.allowedGroups]
+            : undefined;
+    const timestamp = nowIso();
+
+    scopedTokens.set(tokenId, {
+      tokenId,
+      token,
+      clientId,
+      scope,
+      allowedGroups,
+      revoked: false,
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    });
+    pruneRevokedTokens();
+
+    if (isKnownExternalClientId(clientId) && existingPolicy) {
+      policies[clientId] = {
+        ...existingPolicy,
+        scope,
+        allowedGroups,
+        tokenId,
+        updatedAt: timestamp,
+      };
+    }
+
+    notifyScopedTokensChanged();
+    return { token, tokenId };
+  };
 
   return {
     getMasterToken: () => masterToken,
@@ -306,15 +507,6 @@ export function createBridgeAuthManager(
       if (patch.scope !== undefined && (typeof patch.scope !== 'string' || !isBridgeScope(patch.scope))) {
         throw new Error(`不支持的桥接作用域：${String(patch.scope)}`);
       }
-      const VALID_GROUPS = new Set<McpToolDomainGroup>([
-        'all',
-        'core',
-        'notes',
-        'wellness',
-        'focus',
-        'memory',
-        'system',
-      ]);
       let nextAllowedGroups = existing.allowedGroups ? [...existing.allowedGroups] : undefined;
       if (patch.allowedGroups !== undefined) {
         if (!Array.isArray(patch.allowedGroups)) {
@@ -322,7 +514,7 @@ export function createBridgeAuthManager(
         }
         const validated: McpToolDomainGroup[] = [];
         for (const group of patch.allowedGroups) {
-          if (typeof group !== 'string' || !VALID_GROUPS.has(group as McpToolDomainGroup)) {
+          if (typeof group !== 'string' || !VALID_MCP_DOMAIN_GROUPS.has(group as McpToolDomainGroup)) {
             throw new Error(`不支持的工具分组：${String(group)}`);
           }
           validated.push(group as McpToolDomainGroup);
@@ -340,54 +532,22 @@ export function createBridgeAuthManager(
       return clonePolicy(next);
     },
 
-    issueClientToken: (clientId, issueOptions) => {
-      const token = generateBridgeToken();
-      const tokenId = `tok_${crypto.randomBytes(8).toString('hex')}`;
-      const existingPolicy = isKnownExternalClientId(clientId)
-        ? policies[clientId]
-        : undefined;
-      if (isKnownExternalClientId(clientId)) {
-        for (const record of scopedTokens.values()) {
-          if (record.clientId === clientId && !record.revoked) {
-            record.revoked = true;
-          }
-        }
-      }
-      const scope = issueOptions?.scope ?? existingPolicy?.scope ?? defaultScope;
-      const allowedGroups =
-        issueOptions?.allowedGroups !== undefined
-          ? [...issueOptions.allowedGroups]
-          : existingPolicy?.allowedGroups
-            ? [...existingPolicy.allowedGroups]
-            : undefined;
+    issueClientToken: (clientId, issueOptions) =>
+      issueClientTokenInternal(clientId, issueOptions, false),
 
-      scopedTokens.set(tokenId, {
-        tokenId,
-        token,
-        clientId,
-        scope,
-        allowedGroups,
-        revoked: false,
-      });
-
-      if (isKnownExternalClientId(clientId) && existingPolicy) {
-        policies[clientId] = {
-          ...existingPolicy,
-          scope,
-          allowedGroups,
-          tokenId,
-          updatedAt: nowIso(),
-        };
-      }
-
-      return { token, tokenId };
-    },
+    rotateClientToken: (clientId, issueOptions) =>
+      issueClientTokenInternal(clientId, issueOptions, true),
 
     revokeClientToken: (clientIdOrTokenId) => {
       let revokedAny = false;
-      const directRecord = scopedTokens.get(clientIdOrTokenId);
+      const trimmedTarget = clientIdOrTokenId.trim();
+      const normalizedTarget = normalizeKnownClientId(trimmedTarget);
+      const directRecord = scopedTokens.get(trimmedTarget);
+      const timestamp = nowIso();
+
       if (directRecord && !directRecord.revoked) {
         directRecord.revoked = true;
+        directRecord.updatedAt = timestamp;
         revokedAny = true;
         if (
           isKnownExternalClientId(directRecord.clientId) &&
@@ -396,28 +556,43 @@ export function createBridgeAuthManager(
           policies[directRecord.clientId] = {
             ...policies[directRecord.clientId],
             tokenId: undefined,
-            updatedAt: nowIso(),
+            updatedAt: timestamp,
           };
         }
       }
 
       for (const record of scopedTokens.values()) {
-        if (record.clientId === clientIdOrTokenId && !record.revoked) {
+        if (
+          (record.clientId === trimmedTarget || record.clientId === normalizedTarget)
+          && !record.revoked
+        ) {
           record.revoked = true;
+          record.updatedAt = timestamp;
           revokedAny = true;
         }
       }
 
-      if (isKnownExternalClientId(clientIdOrTokenId) && policies[clientIdOrTokenId].tokenId) {
-        policies[clientIdOrTokenId] = {
-          ...policies[clientIdOrTokenId],
+      const policyTarget = isKnownExternalClientId(trimmedTarget)
+        ? trimmedTarget
+        : isKnownExternalClientId(normalizedTarget)
+          ? normalizedTarget
+          : null;
+      if (policyTarget && policies[policyTarget].tokenId) {
+        policies[policyTarget] = {
+          ...policies[policyTarget],
           tokenId: undefined,
-          updatedAt: nowIso(),
+          updatedAt: timestamp,
         };
+      }
+
+      if (revokedAny) {
+        notifyScopedTokensChanged();
       }
 
       return revokedAny;
     },
+
+    exportScopedTokens,
 
     authenticateRequest: (headers, claimedClientId) => {
       const provided = extractBearerToken(headers.authorization);
@@ -516,10 +691,19 @@ export function createBridgeAuthManager(
           };
         }
 
+        if (clientId === 'lm-cli') {
+          return {
+            ok: true,
+            clientId,
+            scope: defaultScope,
+            tokenType: 'master',
+          };
+        }
+
         return {
           ok: true,
           clientId,
-          scope: defaultScope,
+          scope: unknownMasterScope,
           tokenType: 'master',
         };
       }

@@ -1,6 +1,7 @@
 // @vitest-environment node
 import fs from 'node:fs';
 import os from 'node:os';
+import { pathToFileURL } from 'node:url';
 import path from 'node:path';
 import Database from 'better-sqlite3';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -55,7 +56,13 @@ const removeTempDirFiles = (dir: string) => {
   }
 };
 
-afterEach(() => {
+afterEach(async () => {
+  try {
+    const { resetIpcSenderRegistryForTests } = await import('./ipcSenderGuard');
+    resetIpcSenderRegistryForTests();
+  } catch {
+    // ignore if module wasn't loaded
+  }
   vi.restoreAllMocks();
   mockSend.mockReset();
   mockHandlers.clear();
@@ -452,9 +459,14 @@ describe('electron db replace-all helpers', () => {
     expect(fs.existsSync(path.join(userDir, 'lifemanager.db.swap-prev'))).toBe(false);
 
     // 4) db:clear-all 产生完整 26 集合键（含 taskOccurrences 与 aiMemoryCards）
+    const { registerMainWindowSender } = await import('./ipcSenderGuard');
+    const mainSender = { getURL: () => pathToFileURL(path.resolve('dist/index.html')).href, isDestroyed: () => false };
+    registerMainWindowSender(mainSender);
+    const mainEv = { sender: mainSender, senderFrame: { parent: null } };
+
     const clearHandler = mockHandlers.get('db:clear-all');
     expect(clearHandler).toBeDefined();
-    const cleared = await clearHandler!({}, { keepSettings: false });
+    const cleared = await clearHandler!(mainEv, { keepSettings: false });
     expect(Array.isArray(cleared.taskOccurrences)).toBe(true);
     expect(Array.isArray(cleared.aiMemoryCards)).toBe(true);
 
@@ -471,11 +483,16 @@ describe('electron db replace-all helpers', () => {
     const mod = await import('./db');
     await mod.setupDB();
 
+    const { registerMainWindowSender } = await import('./ipcSenderGuard');
+    const mainSender = { getURL: () => pathToFileURL(path.resolve('dist/index.html')).href, isDestroyed: () => false };
+    registerMainWindowSender(mainSender);
+    const mainEv = { sender: mainSender, senderFrame: { parent: null } };
+
     const iso = '2026-12-24T09:00:00.000Z';
     const updateHandler = mockHandlers.get('db:update')!;
     const readHandler = mockHandlers.get('db:read')!;
 
-    await updateHandler({}, 'tasks', [
+    await updateHandler(mainEv, 'tasks', [
       {
         id: 'task-valid-1',
         title: '有效任务',
@@ -488,11 +505,11 @@ describe('electron db replace-all helpers', () => {
     ]);
 
     // T03-08: Duplicate task id is deduplicated cleanly during live normalization ('B' wins)
-    await updateHandler({}, 'tasks', [
+    await updateHandler(mainEv, 'tasks', [
       { id: 'dup-task', title: 'A', status: 'todo', isDailyPlan: false, timeSpent: 0, createdAt: iso, updatedAt: iso },
       { id: 'dup-task', title: 'B', status: 'todo', isDailyPlan: false, timeSpent: 0, createdAt: iso, updatedAt: iso },
     ]);
-    const afterDedup = await readHandler({});
+    const afterDedup = await readHandler(mainEv);
     expect(afterDedup.tasks.map((t: { id: string; title: string }) => [t.id, t.title])).toEqual([
       ['dup-task', 'B'],
     ]);
@@ -500,7 +517,7 @@ describe('electron db replace-all helpers', () => {
     // Real SQLite db:update write failure (BigInt fails JSON.stringify inside SqliteStore.write)
     // rolls back in-memory db.data so subsequent saves succeed (STOR-1)
     await expect(
-      updateHandler({}, 'tasks', [
+      updateHandler(mainEv, 'tasks', [
         {
           id: 'bad-task',
           title: '坏任务',
@@ -514,13 +531,13 @@ describe('electron db replace-all helpers', () => {
       ]),
     ).rejects.toThrow();
 
-    expect((await readHandler({})).tasks.map((t: { id: string }) => t.id)).toEqual(['dup-task']);
+    expect((await readHandler(mainEv)).tasks.map((t: { id: string }) => t.id)).toEqual(['dup-task']);
 
     // Unrelated subsequent save must succeed cleanly instead of failing on poisoned state
-    await updateHandler({}, 'journals', {
+    await updateHandler(mainEv, 'journals', {
       '2026-12-24': { date: '2026-12-24', lifeLog: '后续保存成功', updatedAt: iso },
     });
-    const afterFollowup = await readHandler({});
+    const afterFollowup = await readHandler(mainEv);
     expect(afterFollowup.tasks.map((t: { id: string }) => t.id)).toEqual(['dup-task']);
     expect(afterFollowup.journals['2026-12-24']?.lifeLog).toBe('后续保存成功');
 
@@ -539,14 +556,14 @@ describe('electron db replace-all helpers', () => {
     expect(cleaned.progressRecords.map((p) => p.id)).toEqual(['p1']);
 
     await expect(
-      updateHandler({}, 'progressRecords', [null, 'bad', { id: 'pr-1', taskId: 'dup-task', date: '2026-12-24', content: 'ok', createdAt: iso, updatedAt: iso }]),
+      updateHandler(mainEv, 'progressRecords', [null, 'bad', { id: 'pr-1', taskId: 'dup-task', date: '2026-12-24', content: 'ok', createdAt: iso, updatedAt: iso }]),
     ).rejects.toThrow(/Invalid collection value/);
-    await updateHandler({}, 'progressRecords', [{ id: 'pr-1', taskId: 'dup-task', date: '2026-12-24', content: 'ok', createdAt: iso, updatedAt: iso }, { id: 'pr-1', taskId: 'dup-task', date: '2026-12-24', content: 'ok-2', createdAt: iso, updatedAt: iso }]);
-    await updateHandler({}, 'taskOccurrences', [{ id: 'occ-1', taskId: 'dup-task', occurrenceDate: '2026-12-24', statusOverride: 'todo', updatedAt: iso }, { id: 'occ-1', taskId: 'dup-task', occurrenceDate: '2026-12-24', statusOverride: 'done', updatedAt: iso }]);
-    await updateHandler({}, 'countdowns', [{ id: 'cd-1', title: 'A', targetDate: '2026-12-31', createdAt: iso, updatedAt: iso }, { id: 'cd-1', title: 'B', targetDate: '2026-12-31', createdAt: iso, updatedAt: iso }]);
-    await updateHandler({}, 'dailyStats', [{ date: '2026-12-24', waterMl: 500, updatedAt: iso }]);
-    await updateHandler({}, 'reflectionLetters', [{ id: 'rl-1', title: 'L1', content: 'c', createdAt: iso, updatedAt: iso }, { id: 'rl-1', title: 'L2', content: 'c2', createdAt: iso, updatedAt: iso }]);
-    const sanitized = await readHandler({});
+    await updateHandler(mainEv, 'progressRecords', [{ id: 'pr-1', taskId: 'dup-task', date: '2026-12-24', content: 'ok', createdAt: iso, updatedAt: iso }, { id: 'pr-1', taskId: 'dup-task', date: '2026-12-24', content: 'ok-2', createdAt: iso, updatedAt: iso }]);
+    await updateHandler(mainEv, 'taskOccurrences', [{ id: 'occ-1', taskId: 'dup-task', occurrenceDate: '2026-12-24', statusOverride: 'todo', updatedAt: iso }, { id: 'occ-1', taskId: 'dup-task', occurrenceDate: '2026-12-24', statusOverride: 'done', updatedAt: iso }]);
+    await updateHandler(mainEv, 'countdowns', [{ id: 'cd-1', title: 'A', targetDate: '2026-12-31', createdAt: iso, updatedAt: iso }, { id: 'cd-1', title: 'B', targetDate: '2026-12-31', createdAt: iso, updatedAt: iso }]);
+    await updateHandler(mainEv, 'dailyStats', [{ date: '2026-12-24', waterMl: 500, updatedAt: iso }]);
+    await updateHandler(mainEv, 'reflectionLetters', [{ id: 'rl-1', title: 'L1', content: 'c', createdAt: iso, updatedAt: iso }, { id: 'rl-1', title: 'L2', content: 'c2', createdAt: iso, updatedAt: iso }]);
+    const sanitized = await readHandler(mainEv);
     expect(sanitized.progressRecords.map((r: { id: string; content?: string }) => [r.id, r.content])).toEqual([['pr-1', 'ok-2']]);
     expect(sanitized.taskOccurrences.map((r: { id: string; statusOverride?: string }) => [r.id, r.statusOverride])).toEqual([['occ-1', 'done']]);
     expect(sanitized.countdowns.map((r: { id: string; title?: string }) => [r.id, r.title])).toEqual([['cd-1', 'B']]);

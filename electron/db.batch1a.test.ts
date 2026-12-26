@@ -46,9 +46,15 @@ vi.mock('./ai/runCancellation', () => ({
   cancelAllAIRuns: cancelAllAIRunsMock,
 }));
 
-vi.mock('./security/ipcSender', () => ({
-  assertMainWindowSender: vi.fn(),
-}));
+const createTrustedMainEvent = async () => {
+  const { registerMainWindowSender } = await import('./ipcSenderGuard');
+  const sender = {
+    getURL: () => 'http://localhost:5173/',
+    isDestroyed: () => false,
+  };
+  registerMainWindowSender(sender);
+  return { sender, senderFrame: { parent: null } };
+};
 
 describe('Batch 1A M2 — SQLite migration safety, sidecar cleanup, validation, concurrency & non-silent warnings', () => {
   const tempDirs: string[] = [];
@@ -59,7 +65,11 @@ describe('Batch 1A M2 — SQLite migration safety, sidecar cleanup, validation, 
     return dir;
   };
 
+  let prevDevServerUrl: string | undefined;
+
   beforeEach(() => {
+    prevDevServerUrl = process.env.VITE_DEV_SERVER_URL;
+    process.env.VITE_DEV_SERVER_URL = 'http://localhost:5173/';
     vi.resetModules();
     handlers.clear();
     sendMock.mockClear();
@@ -67,6 +77,17 @@ describe('Batch 1A M2 — SQLite migration safety, sidecar cleanup, validation, 
   });
 
   afterEach(async () => {
+    try {
+      const { resetIpcSenderRegistryForTests } = await import('./ipcSenderGuard');
+      resetIpcSenderRegistryForTests();
+    } catch {
+      // ignore
+    }
+    if (prevDevServerUrl === undefined) {
+      delete process.env.VITE_DEV_SERVER_URL;
+    } else {
+      process.env.VITE_DEV_SERVER_URL = prevDevServerUrl;
+    }
     try {
       const dbMod = await import('./db');
       const liveDb = dbMod.getMainDB() as unknown as { close?: () => void };
@@ -179,13 +200,14 @@ describe('Batch 1A M2 — SQLite migration safety, sidecar cleanup, validation, 
     mockUserDataDir = dir;
     const dbMod = await import('./db');
     await dbMod.setupDB();
+    const mainEvent = await createTrustedMainEvent();
 
     const iso = '2026-12-26T09:00:00.000Z';
     const writeHandler = handlers.get('db:write')!;
     const updateHandler = handlers.get('db:update')!;
     const readHandler = handlers.get('db:read')!;
 
-    await updateHandler({}, 'tasks', [
+    await updateHandler(mainEvent, 'tasks', [
       {
         id: 'keep-task',
         title: '保留任务',
@@ -197,14 +219,14 @@ describe('Batch 1A M2 — SQLite migration safety, sidecar cleanup, validation, 
       },
     ]);
 
-    await expect(updateHandler({}, 'tasks', null)).rejects.toThrow(/Invalid collection value/);
-    await expect(updateHandler({}, 'tasks', [{ id: 'ok' }, null])).rejects.toThrow(/Invalid collection value/);
-    await expect(updateHandler({}, 'journals', ['not-a-map'])).rejects.toThrow(/Invalid collection value/);
-    await expect(updateHandler({}, 'settings', 'bad-settings')).rejects.toThrow(/Invalid collection value/);
+    await expect(updateHandler(mainEvent, 'tasks', null)).rejects.toThrow(/Invalid collection value/);
+    await expect(updateHandler(mainEvent, 'tasks', [{ id: 'ok' }, null])).rejects.toThrow(/Invalid collection value/);
+    await expect(updateHandler(mainEvent, 'journals', ['not-a-map'])).rejects.toThrow(/Invalid collection value/);
+    await expect(updateHandler(mainEvent, 'settings', 'bad-settings')).rejects.toThrow(/Invalid collection value/);
 
-    await expect(writeHandler({}, { tasks: 'bad' })).rejects.toThrow(/Invalid collection value/);
-    await expect(writeHandler({}, { journals: { '2026-12-26': null } })).rejects.toThrow(/Invalid collection value/);
-    await expect(writeHandler({}, null)).rejects.toThrow(/Invalid DB payload/);
+    await expect(writeHandler(mainEvent, { tasks: 'bad' })).rejects.toThrow(/Invalid collection value/);
+    await expect(writeHandler(mainEvent, { journals: { '2026-12-26': null } })).rejects.toThrow(/Invalid collection value/);
+    await expect(writeHandler(mainEvent, null)).rejects.toThrow(/Invalid DB payload/);
 
     const snapshot = await readHandler({});
     expect(snapshot.tasks.map((t: { id: string }) => t.id)).toEqual(['keep-task']);
@@ -215,6 +237,7 @@ describe('Batch 1A M2 — SQLite migration safety, sidecar cleanup, validation, 
     mockUserDataDir = dir;
     const dbMod = await import('./db');
     await dbMod.setupDB();
+    const mainEvent = await createTrustedMainEvent();
 
     const iso = '2026-12-26T10:00:00.000Z';
     const writeHandler = handlers.get('db:write')!;
@@ -222,7 +245,7 @@ describe('Batch 1A M2 — SQLite migration safety, sidecar cleanup, validation, 
     const getGenerations = handlers.get('db:get-generations')!;
 
     await writeHandler(
-      {},
+      mainEvent,
       {
         tasks: [
           {
@@ -240,9 +263,9 @@ describe('Batch 1A M2 — SQLite migration safety, sidecar cleanup, validation, 
       },
     );
 
-    const genBefore = await getGenerations({});
+    const genBefore = await getGenerations(mainEvent);
     // Bump tasks, dailyStats, settings generations by doing a newer write
-    await updateHandler({}, 'tasks', [
+    await updateHandler(mainEvent, 'tasks', [
       {
         id: 't1',
         title: '当前最新标题',
@@ -253,12 +276,12 @@ describe('Batch 1A M2 — SQLite migration safety, sidecar cleanup, validation, 
         updatedAt: iso,
       },
     ]);
-    await updateHandler({}, 'dailyStats', [{ date: '2026-12-26', focusDuration: 120 }]);
-    await updateHandler({}, 'settings', { interface: { uiZoomFactor: 1.4 } });
+    await updateHandler(mainEvent, 'dailyStats', [{ date: '2026-12-26', focusDuration: 120 }]);
+    await updateHandler(mainEvent, 'settings', { interface: { uiZoomFactor: 1.4 } });
 
     // Stale merge-by-id write with EQUAL updatedAt must NOT overwrite existing task
     await writeHandler(
-      {},
+      mainEvent,
       {
         tasks: [
           {
@@ -288,7 +311,7 @@ describe('Batch 1A M2 — SQLite migration safety, sidecar cleanup, validation, 
     // Stale settings merge-by-id write must throw DB_GENERATION_CONFLICT
     await expect(
       updateHandler(
-        {},
+        mainEvent,
         'settings',
         { interface: { uiZoomFactor: 0.9 } },
         {
@@ -304,6 +327,7 @@ describe('Batch 1A M2 — SQLite migration safety, sidecar cleanup, validation, 
     mockUserDataDir = dir;
     const dbMod = await import('./db');
     await dbMod.setupDB();
+    const mainEvent = await createTrustedMainEvent();
 
     const prepareForDestructiveChange = vi.fn(async () => {});
     const reconcileJournalMirror = vi.fn(async () => undefined);
@@ -325,13 +349,13 @@ describe('Batch 1A M2 — SQLite migration safety, sidecar cleanup, validation, 
     const clearAllHandler = handlers.get('db:clear-all')!;
 
     // Invalid payloads reject BEFORE cancelAllAIRuns / prepareForDestructiveChange
-    await expect(replaceAllHandler({}, null)).rejects.toThrow(/Invalid data format/);
-    await expect(replaceAllHandler({}, { tasks: [] })).rejects.toThrow(/Invalid data format/);
+    await expect(replaceAllHandler(mainEvent, null)).rejects.toThrow(/Invalid data format/);
+    await expect(replaceAllHandler(mainEvent, { tasks: [] })).rejects.toThrow(/Invalid data format/);
     expect(cancelAllAIRunsMock).not.toHaveBeenCalled();
     expect(prepareForDestructiveChange).not.toHaveBeenCalled();
 
     // Normal success returns pure DBData without `warnings` key
-    const cleanOk = await replaceAllHandler({}, { tasks: [], habits: [], journals: {} });
+    const cleanOk = await replaceAllHandler(mainEvent, { tasks: [], habits: [], journals: {} });
     expect('warnings' in cleanOk).toBe(false);
     expect(clearManagedMediaDir).not.toHaveBeenCalled();
 
@@ -353,7 +377,7 @@ describe('Batch 1A M2 — SQLite migration safety, sidecar cleanup, validation, 
     onDatabaseCleared.mockClear();
     sendMock.mockClear();
 
-    const warnedReplace = await replaceAllHandler({}, { tasks: [], habits: [], journals: {} });
+    const warnedReplace = await replaceAllHandler(mainEvent, { tasks: [], habits: [], journals: {} });
     expect(warnedReplace.warnings?.length).toBeGreaterThan(0);
     expect(reconcileJournalMirror).toHaveBeenCalledTimes(1);
     expect(purgeExternalUndoHistory).toHaveBeenCalledTimes(1);
@@ -364,7 +388,7 @@ describe('Batch 1A M2 — SQLite migration safety, sidecar cleanup, validation, 
     expect(clearManagedMediaDir).not.toHaveBeenCalled();
 
     // db:clear-all DOES clear managed media dir and surfaces warnings
-    const warnedClear = await clearAllHandler({}, { keepSettings: true });
+    const warnedClear = await clearAllHandler(mainEvent, { keepSettings: true });
     expect(warnedClear.warnings?.length).toBeGreaterThan(0);
     expect(clearManagedMediaDir).toHaveBeenCalledTimes(1);
     errorSpy.mockRestore();

@@ -17,11 +17,13 @@ import { resolvePackageRoot, resolvePackagedAppExecutable } from './cliPaths';
 import { classifyExternalRisk } from './riskEngine';
 import { isMcpBatchMetaToolName, resolveInternalToolName } from './toolNaming';
 
-const DEFAULT_READY_TIMEOUT_MS = 10_000;
+const DEFAULT_READY_TIMEOUT_MS = 25_000;
 const DEFAULT_POLL_INTERVAL_MS = 150;
 const DEFAULT_LAUNCH_COOLDOWN_MS = 15_000;
-const DEFAULT_LAUNCH_LOCK_STALE_MS = 30_000;
+const DEFAULT_LAUNCH_LOCK_STALE_MS = 45_000;
 const HEALTH_PROBE_TIMEOUT_MS = 1_500;
+const GRACEFUL_EXIT_WAIT_MS = 1_500;
+const GRACEFUL_EXIT_POLL_MS = 100;
 const MCP_REQUEST_TIMEOUT_MS = 60_000;
 const MCP_DELETE_TIMEOUT_MS = 3_000;
 const MAX_STDIN_BUFFER_BYTES = 16 * 1024 * 1024;
@@ -29,6 +31,7 @@ const MAX_MCP_RESPONSE_BYTES = 16 * 1024 * 1024;
 const ALLOWED_LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
 const LAUNCH_LOCK_FILE = 'bridge-launch.lock';
 const LAUNCH_COOLDOWN_FILE = 'bridge-launch-cooldown.json';
+const BRIDGE_STARTING_FILE = 'bridge-starting.json';
 
 const isValidLoopbackHost = (host: unknown): host is string =>
   typeof host === 'string' && ALLOWED_LOOPBACK_HOSTS.has(host.trim().toLowerCase());
@@ -513,7 +516,47 @@ const resolveElectronExecutable = (
   );
 };
 
-const terminateSpawnedChildSafely = (child: ReturnType<typeof spawn> | null): void => {
+interface BridgeStartingRecord {
+  pid: number;
+  phase: string;
+  startedAt?: string;
+  updatedAt?: string;
+}
+
+const readBridgeStartingFile = async (
+  startingPath: string,
+): Promise<BridgeStartingRecord | null> => {
+  try {
+    const raw = await fs.readFile(startingPath, 'utf8');
+    const parsed = JSON.parse(raw) as Partial<BridgeStartingRecord> | null;
+    if (
+      parsed
+      && typeof parsed === 'object'
+      && typeof parsed.pid === 'number'
+      && Number.isInteger(parsed.pid)
+      && parsed.pid > 0
+      && typeof parsed.phase === 'string'
+      && parsed.phase.trim().length > 0
+    ) {
+      return {
+        pid: parsed.pid,
+        phase: parsed.phase.trim(),
+        ...(typeof parsed.startedAt === 'string' ? { startedAt: parsed.startedAt } : {}),
+        ...(typeof parsed.updatedAt === 'string' ? { updatedAt: parsed.updatedAt } : {}),
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+};
+
+const terminateSpawnedChildSafely = async (
+  child: ReturnType<typeof spawn> | null,
+  sleepFn: (ms: number) => Promise<void>,
+  hasExited: () => boolean,
+  startingPath: string,
+): Promise<void> => {
   if (!child) {
     return;
   }
@@ -526,13 +569,29 @@ const terminateSpawnedChildSafely = (child: ReturnType<typeof spawn> | null): vo
   } catch {
     // 忽略已退出子进程终止失败
   }
-  if (
-    process.platform === 'win32'
-    && typeof pid === 'number'
-    && pid > 0
-    && pid !== process.pid
-    && isProcessAlive(pid)
-  ) {
+  if (typeof pid !== 'number' || pid <= 0 || hasExited() || !isProcessAlive(pid)) {
+    return;
+  }
+
+  const maxSteps = Math.ceil(GRACEFUL_EXIT_WAIT_MS / GRACEFUL_EXIT_POLL_MS);
+  const exitDeadline = Date.now() + GRACEFUL_EXIT_WAIT_MS;
+  for (let step = 0; step < maxSteps; step += 1) {
+    if (hasExited() || !isProcessAlive(pid) || Date.now() >= exitDeadline) {
+      break;
+    }
+    await sleepFn(GRACEFUL_EXIT_POLL_MS);
+  }
+
+  if (hasExited() || !isProcessAlive(pid)) {
+    return;
+  }
+
+  const latestStarting = await readBridgeStartingFile(startingPath);
+  if (latestStarting && latestStarting.pid === pid && latestStarting.phase === 'promoted-gui') {
+    return;
+  }
+
+  if (process.platform === 'win32') {
     try {
       const killer = spawn('taskkill', ['/PID', String(pid), '/T', '/F'], {
         stdio: 'ignore',
@@ -675,6 +734,11 @@ export const ensureBridgeOnline = async (
     });
     child.unref?.();
 
+    const startingPath = path.join(discoveryDir, BRIDGE_STARTING_FILE);
+    const childPid = typeof child?.pid === 'number' && child.pid > 0 ? child.pid : null;
+    const matchesChildStarting = (record: BridgeStartingRecord | null): boolean =>
+      Boolean(record && childPid !== null && record.pid === childPid);
+
     const deadline = Date.now() + readyTimeoutMs;
     while (Date.now() <= deadline) {
       const candidate = await readBridgeDiscoveryFile(discoveryPath);
@@ -693,7 +757,57 @@ export const ensureBridgeOnline = async (
       await sleepFn(pollIntervalMs);
     }
 
-    terminateSpawnedChildSafely(child);
+    const initialStarting = await readBridgeStartingFile(startingPath);
+    if (
+      matchesChildStarting(initialStarting)
+      && (initialStarting!.phase === 'db-init' || initialStarting!.phase === 'bridge-init')
+      && childPid !== null
+      && isProcessAlive(childPid)
+    ) {
+      const graceMs = Math.min(10_000, Math.round(readyTimeoutMs * 0.4));
+      const graceDeadline = Date.now() + graceMs;
+      const maxGraceSteps = Math.max(1, Math.ceil(graceMs / Math.max(1, pollIntervalMs)) + 5);
+      for (let step = 0; step < maxGraceSteps && Date.now() <= graceDeadline; step += 1) {
+        const candidate = await readBridgeDiscoveryFile(discoveryPath);
+        if (candidate && (await probeBridgeHealth(candidate, fetchFn))) {
+          await clearCooldown(cooldownPath);
+          return candidate;
+        }
+        if (exitedBeforeReady) {
+          const capturedSpawnError = spawnError as Error | null;
+          const reason = capturedSpawnError
+            ? `拉起进程失败: ${capturedSpawnError.message}`
+            : `后台进程提前退出（code=${String(earlyExitCode)}, signal=${String(earlyExitSignal)}）`;
+          await writeCooldown(cooldownPath, launchCooldownMs, reason);
+          throw new Error(`${reason}，发现文件：${discoveryPath}`);
+        }
+        const latestStarting = await readBridgeStartingFile(startingPath);
+        if (matchesChildStarting(latestStarting) && latestStarting!.phase === 'promoted-gui') {
+          break;
+        }
+        await sleepFn(pollIntervalMs);
+      }
+    }
+
+    const finalCandidate = await readBridgeDiscoveryFile(discoveryPath);
+    if (finalCandidate && (await probeBridgeHealth(finalCandidate, fetchFn))) {
+      await clearCooldown(cooldownPath);
+      return finalCandidate;
+    }
+
+    const finalStarting = await readBridgeStartingFile(startingPath);
+    if (matchesChildStarting(finalStarting) && finalStarting!.phase === 'promoted-gui') {
+      throw new Error(
+        `LifeManager 后台桥接已晋升为桌面 GUI 模式，暂未就绪，发现文件：${discoveryPath}`,
+      );
+    }
+
+    await terminateSpawnedChildSafely(
+      child,
+      sleepFn,
+      () => exitedBeforeReady,
+      startingPath,
+    );
     const timeoutReason = `启动或连接 LifeManager 后台桥接服务超时（${readyTimeoutMs} ms）`;
     await writeCooldown(cooldownPath, launchCooldownMs, timeoutReason);
     throw new Error(`${timeoutReason}，发现文件：${discoveryPath}`);

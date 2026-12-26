@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const distDir = path.join(repoRoot, 'dist');
 const indexHtmlPath = path.join(distDir, 'index.html');
+const lmBootJsPath = path.join(distDir, 'lm-boot.js');
 const artifactsDir = path.join(repoRoot, 'artifacts', 'startup');
 const summaryPath = path.join(artifactsDir, 'build-summary.json');
 const requireUnpacked = process.argv.includes('--require-unpacked');
@@ -21,12 +22,42 @@ if (!fs.existsSync(indexHtmlPath)) {
     failures.push('dist/index.html 缺少原生 #lm-boot-splash');
   }
 
+  if (!indexHtml.includes('./lm-boot.js')) {
+    failures.push('dist/index.html 未引用外部启动脚本 ./lm-boot.js');
+  }
+
   if (indexHtml.includes('vendor-mdxeditor')) {
     failures.push('dist/index.html 仍预加载可避免的 vendor-mdxeditor 资源');
   }
 
-  if (!indexHtml.includes('window.__lmRawDbSnapshotPromise')) {
-    failures.push('dist/index.html 未保留启动阶段 raw dbRead 预发起逻辑');
+  if (indexHtml.includes('fonts.googleapis.com') || indexHtml.includes('fonts.gstatic.com')) {
+    failures.push('dist/index.html 不得包含外部 Google Fonts 引用');
+  }
+
+  const cspMatch = indexHtml.match(
+    /<meta\s+http-equiv="Content-Security-Policy"\s+content="([^"]*)"/i,
+  );
+  if (!cspMatch) {
+    failures.push('dist/index.html 缺少 Content-Security-Policy 元标签');
+  } else {
+    const cspContent = cspMatch[1];
+    const scriptSrcMatch = cspContent.match(/(?:^|;)\s*script-src\s+([^;]+)/i);
+    if (!scriptSrcMatch || /'unsafe-inline'/i.test(scriptSrcMatch[1])) {
+      failures.push('dist/index.html 生产 CSP script-src 严禁包含 unsafe-inline');
+    }
+    const connectSrcMatch = cspContent.match(/(?:^|;)\s*connect-src\s+([^;]+)/i);
+    if (!connectSrcMatch || /\bws:/i.test(connectSrcMatch[1]) || /\bws:\/\//i.test(connectSrcMatch[1])) {
+      failures.push('dist/index.html 生产 CSP connect-src 严禁包含 ws:');
+    }
+  }
+}
+
+if (!fs.existsSync(lmBootJsPath)) {
+  failures.push('dist/lm-boot.js 不存在，请检查 public/lm-boot.js 是否已打包输出');
+} else {
+  const lmBootSource = fs.readFileSync(lmBootJsPath, 'utf8');
+  if (!lmBootSource.includes('window.__lmRawDbSnapshotPromise')) {
+    failures.push('dist/lm-boot.js 未保留启动阶段 raw dbRead 预发起逻辑');
   }
 }
 
@@ -296,7 +327,9 @@ if (!unpackedResourcesDir) {
 const summary = {
   generatedAt: new Date().toISOString(),
   bootSplash: !failures.some((failure) => failure.includes('boot-splash')),
-  rawDbReadPrewarm: !failures.some((failure) => failure.includes('raw dbRead')),
+  rawDbReadPrewarm: !failures.some(
+    (failure) => failure.includes('raw dbRead') || failure.includes('lm-boot.js'),
+  ),
   mdxEditorEntryPreloadAbsent: !failures.some((failure) => failure.includes('vendor-mdxeditor')),
   staticChunkGraphAcyclic: !failures.some((failure) => failure.includes('循环依赖')),
   packagedAsar: {

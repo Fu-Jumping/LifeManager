@@ -236,7 +236,7 @@ describe('UserOptionsModal AI settings - 模型自动发现与重开刷新', () 
     });
   });
 
-  it('refreshes available models when the base URL is committed with a local API key', async () => {
+  it('pauses auto-discovery when Base URL changes with a saved API key until user explicitly refreshes models (AUD-027)', async () => {
     aiSecretReadMock.mockResolvedValue({
       apiKey: 'sk-open-key',
       status: {
@@ -252,7 +252,7 @@ describe('UserOptionsModal AI settings - 模型自动发现与重开刷新', () 
       canPersist: true,
       secretVersion: 4,
     });
-    aiListModelsMock.mockResolvedValueOnce(createModelDiscoveryResult({
+    aiListModelsMock.mockResolvedValue(createModelDiscoveryResult({
       normalizedBaseUrl: 'https://relay.example.com/v1',
       endpointTier: 'gateway',
       models: [{ id: 'relay-model', label: 'relay-model' }],
@@ -260,12 +260,25 @@ describe('UserOptionsModal AI settings - 模型自动发现与重开刷新', () 
     }));
 
     const { baseUrlInput } = await renderAiSettingsModal();
+    await waitFor(() => {
+      expect(aiListModelsMock).toHaveBeenCalledTimes(1);
+    });
+    aiListModelsMock.mockClear();
 
     fireEvent.change(baseUrlInput, {
       target: { value: 'https://relay.example.com/v1' },
     });
     fireEvent.blur(baseUrlInput);
 
+    // AUD-027: Base URL change MUST NOT auto-send the existing API key to the new endpoint
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(aiListModelsMock).not.toHaveBeenCalled();
+    expect(await screen.findByTestId('ai-endpoint-key-confirm-hint')).toBeInTheDocument();
+
+    // Explicit click on 拉取列表 confirms the endpoint and fetches models
+    fireEvent.click(screen.getByRole('button', { name: '拉取列表' }));
     await waitFor(() => {
       expect(aiListModelsMock).toHaveBeenCalledWith({
         providerPreset: 'openai',
@@ -311,7 +324,7 @@ describe('UserOptionsModal AI settings - 模型自动发现与重开刷新', () 
     expect(modelInput).toHaveValue('manual-fallback-model');
   });
 
-  it('shows discovery warnings in the compact AI settings UI', async () => {
+  it('shows discovery warnings in the compact AI settings UI after explicit refresh on a new gateway URL', async () => {
     aiSecretReadMock.mockResolvedValue({
       apiKey: 'sk-open-key',
       status: {
@@ -327,6 +340,12 @@ describe('UserOptionsModal AI settings - 模型自动发现与重开刷新', () 
       canPersist: true,
       secretVersion: 4,
     });
+
+    const { baseUrlInput } = await renderAiSettingsModal();
+    await waitFor(() => {
+      expect(aiListModelsMock).toHaveBeenCalledTimes(1);
+    });
+    aiListModelsMock.mockClear();
     aiListModelsMock.mockResolvedValueOnce(createModelDiscoveryResult({
       normalizedBaseUrl: 'https://relay.example.com/v1',
       endpointTier: 'gateway',
@@ -335,18 +354,19 @@ describe('UserOptionsModal AI settings - 模型自动发现与重开刷新', () 
       message: 'relay-ready',
     }));
 
-    const { baseUrlInput } = await renderAiSettingsModal();
-
     fireEvent.change(baseUrlInput, {
       target: { value: 'https://relay.example.com/v1' },
     });
     fireEvent.blur(baseUrlInput);
+    expect(aiListModelsMock).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: '拉取列表' }));
 
     await expectAiModelFieldToContain('relay-ready');
     expect(await screen.findByText('gateway-warning')).toBeInTheDocument();
   });
 
-  it('keeps the latest model discovery result when older requests resolve later', async () => {
+  it('keeps the latest model discovery result when older manual requests resolve later', async () => {
     aiSecretReadMock.mockResolvedValue({
       apiKey: 'sk-open-key',
       status: {
@@ -389,9 +409,15 @@ describe('UserOptionsModal AI settings - 模型自动发现与重开刷新', () 
       target: { value: 'https://first.example.com/v1' },
     });
     fireEvent.blur(baseUrlInput);
+    expect(aiListModelsMock).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: '拉取列表' }));
 
     await openAiProviderDropdown();
     fireEvent.click(await screen.findByText('深度求索'));
+    expect(aiListModelsMock).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('button', { name: '拉取列表' }));
 
     await waitFor(() => {
       expect(aiListModelsMock).toHaveBeenCalledTimes(2);

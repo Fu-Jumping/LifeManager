@@ -1,4 +1,5 @@
 import { v4 as uuidv4 } from 'uuid';
+import { isSafeExternalLinkUrl } from './urlUtils';
 
 export type BlockType = 'p' | 'h1' | 'h2' | 'h3' | 'ul' | 'ol' | 'checkbox' | 'image';
 
@@ -146,10 +147,6 @@ export const parseMarkdown = (markdown: string): Block[] => {
   return blocks.length > 0 ? blocks : [{ id: uuidv4(), type: 'p', content: '' }];
 };
 
-const isSafeInlineLinkHref = (rawHref: string): boolean => (
-  /^(?:https?:\/\/|mailto:|lifemanager-file:\/\/)/i.test(rawHref.trim())
-);
-
 const decodeSerializedEntitiesPreservingAngleTags = (value: string): string => {
   const result = value.replace(/&nbsp;/g, ' ');
   let openEscapedTag = false;
@@ -217,7 +214,7 @@ export const serializeMarkdown = (blocks: Block[]): string => {
         const cleaned = inner.replace(/<br\s*\/?>/gi, '').trim();
         if (!cleaned) return '';
         const href = rawHref.trim();
-        return isSafeInlineLinkHref(href) ? `[${cleaned}](${href})` : cleaned;
+        return isSafeExternalLinkUrl(href) ? `[${cleaned}](${href})` : cleaned;
       },
     );
     content = content.replace(/<(?:del|s|strike)(?:\s[^>]*)?>([\s\S]*?)<\/(?:del|s|strike)>/gi, (_match, inner: string) => {

@@ -85,6 +85,7 @@ export interface BridgeBatchOperationResult {
   batchId: string;
   record?: BatchUndoRecord;
   conflict?: boolean;
+  warnings?: string[];
   errorCode?: string;
   errorMessage?: string;
 }

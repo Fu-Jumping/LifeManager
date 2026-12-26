@@ -225,6 +225,12 @@ export interface ExternalAgentBatchOperationResult {
   conflict?: boolean;
   errorCode?: string;
   errorMessage?: string;
+  warnings?: string[];
+}
+
+export interface ExternalAgentRotateClientTokenResult {
+  token: string;
+  tokenId: string;
 }
 
 export interface ExternalAgentApproveDeferredWriteResult extends ExternalAgentBatchOperationResult {
@@ -309,6 +315,17 @@ export interface SaveManagedMediaFileInput {
 export interface SaveManagedMediaFileResult {
   filePath: string;
   url?: string;
+}
+
+export interface MediaGrantEntry {
+  path: string;
+  allowSvg?: boolean;
+}
+
+export interface MediaGrantsSnapshot {
+  version: 2;
+  roots: MediaGrantEntry[];
+  files: MediaGrantEntry[];
 }
 
 export interface NotesExportElectronAPI {
@@ -432,6 +449,8 @@ export interface ElectronAPI {
     defaultPath?: string;
   }) => Promise<{ canceled: boolean; filePaths: string[]; baseDir: string | null }>;
   authorizeMediaPaths?: (filePaths: string[]) => Promise<string[]>;
+  listMediaGrants?: () => Promise<MediaGrantsSnapshot>;
+  revokeMediaGrant?: (targetPath: string) => Promise<MediaGrantsSnapshot>;
   saveManagedMediaFile?: (input: SaveManagedMediaFileInput) => Promise<SaveManagedMediaFileResult>;
   saveImage?: (
     data: string,
@@ -510,6 +529,13 @@ export interface ElectronAPI {
     clientId: ExternalClientId,
     patch: Partial<Pick<BridgeClientPolicy, 'enabled' | 'scope' | 'allowedGroups'>>,
   ) => Promise<BridgeClientPolicy>;
+  externalAgentRevokeClientToken?: (
+    clientIdOrTokenId: ExternalClientId | string,
+  ) => Promise<boolean>;
+  externalAgentRotateClientToken?: (
+    clientId: ExternalClientId,
+    options?: { scope?: BridgeScope; allowedGroups?: McpToolDomainGroup[] },
+  ) => Promise<ExternalAgentRotateClientTokenResult>;
   externalAgentFlushFocusTray?: () => Promise<ExternalAgentFlushFocusTrayResult>;
   externalAgentSubscribeLeaseState?: (
     listener: (state: ExternalAgentLeaseState) => void,

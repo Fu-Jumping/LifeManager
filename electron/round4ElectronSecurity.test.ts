@@ -108,7 +108,7 @@ describe('Round 4 Slice A — Electron security & bridge hardening', () => {
       registerMainWindowSender(mainSender);
       registerAuxiliaryWindowSender(floatSender);
 
-      expect(() => assertMainWindowSender({}, 'ai-secret:read')).not.toThrow();
+      expect(() => assertMainWindowSender({}, 'ai-secret:read')).toThrow(/未授权/);
       expect(() => assertMainWindowSender({ sender: mainSender, senderFrame: { parent: null } }, 'ai-secret:read')).not.toThrow();
       expect(() => assertMainWindowSender({ sender: floatSender }, 'ai-secret:read')).toThrow(/未授权/);
       expect(() => assertMainWindowSender({ sender: evilSender }, 'backup:restore-package')).toThrow(/未授权/);
@@ -213,6 +213,7 @@ describe('Round 4 Slice A — Electron security & bridge hardening', () => {
       const promise = handler.handleHttpRequest(req as never, res as never, {
         clientId: headers['x-test-principal'],
         scope: 'write_r1',
+        tokenType: headers['x-test-principal'] === 'master' ? 'master' : 'scoped',
       });
       if (body !== undefined) {
         req.emit('data', Buffer.from(JSON.stringify(body)));
@@ -325,18 +326,22 @@ describe('Round 4 Slice A — Electron security & bridge hardening', () => {
           clientId: ctx.clientId,
           scope: ctx.scope,
           allowedGroups: ctx.allowedGroups,
+          tokenType: ctx.tokenType,
         }),
     });
 
     const started = await bridgeServer.start();
     const mcpUrl = `${started.baseUrl}/mcp`;
-    const postMcp = async (payload: unknown, sessionId?: string) => {
+    const postMcp = async (payload: unknown, sessionId?: string, clientIdHeader?: string) => {
       const headers: Record<string, string> = {
         Authorization: `Bearer ${started.token}`,
         'Content-Type': 'application/json',
       };
       if (sessionId) {
         headers['Mcp-Session-Id'] = sessionId;
+      }
+      if (clientIdHeader) {
+        headers['X-LM-Client-Id'] = clientIdHeader;
       }
       const res = await fetch(mcpUrl, {
         method: 'POST',
@@ -409,18 +414,40 @@ describe('Round 4 Slice A — Electron security & bridge hardening', () => {
       });
       expect(beginBatch).not.toHaveBeenCalled();
 
-      // 3. Group-restricted client (antigravity -> ['wellness']) using master token without X-LM-Client-Id
-      const agInit = await postMcp({
+      // 3. Undeclared master caller without X-LM-Client-Id cannot escalate to write via clientInfo.name (AUD-023)
+      const undeclaredAgInit = await postMcp({
         jsonrpc: '2.0',
-        id: 6,
+        id: 60,
         method: 'initialize',
         params: { clientInfo: { name: 'antigravity' } },
       });
+      expect(undeclaredAgInit.sessionId).toBeTruthy();
+      const undeclaredWriteAttempt = await postMcp(
+        { jsonrpc: '2.0', id: 61, method: 'tools/call', params: { name: 'sleep_upsert', arguments: { date: '2026-12-24' } } },
+        undeclaredAgInit.sessionId!,
+      );
+      expect(undeclaredWriteAttempt.json.result).toMatchObject({
+        isError: true,
+        structuredContent: { errorCode: 'SCOPE_DENIED' },
+      });
+
+      // 4. Group-restricted client (antigravity -> ['wellness']) declared with X-LM-Client-Id
+      const agInit = await postMcp(
+        {
+          jsonrpc: '2.0',
+          id: 6,
+          method: 'initialize',
+          params: { clientInfo: { name: 'antigravity' } },
+        },
+        undefined,
+        'antigravity',
+      );
       expect(agInit.sessionId).toBeTruthy();
 
       const agList = await postMcp(
         { jsonrpc: '2.0', id: 7, method: 'tools/list' },
         agInit.sessionId!,
+        'antigravity',
       );
       const listedNames = ((agList.json.result as { tools: Array<{ name: string }> }).tools).map((t) => t.name);
       expect(listedNames).toContain('sleep_upsert');
@@ -429,6 +456,7 @@ describe('Round 4 Slice A — Electron security & bridge hardening', () => {
       const agCoreCall = await postMcp(
         { jsonrpc: '2.0', id: 8, method: 'tools/call', params: { name: 'task_create', arguments: { title: 'forbidden group' } } },
         agInit.sessionId!,
+        'antigravity',
       );
       expect(agCoreCall.json.result).toMatchObject({
         isError: true,
@@ -438,6 +466,7 @@ describe('Round 4 Slice A — Electron security & bridge hardening', () => {
       const agWellnessCall = await postMcp(
         { jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name: 'sleep_upsert', arguments: { date: '2026-12-24' } } },
         agInit.sessionId!,
+        'antigravity',
       );
       expect((agWellnessCall.json.result as { isError?: boolean }).isError).toBe(false);
 
@@ -446,17 +475,32 @@ describe('Round 4 Slice A — Electron security & bridge hardening', () => {
       const agDisabledList = await postMcp(
         { jsonrpc: '2.0', id: 12, method: 'tools/list' },
         agInit.sessionId!,
+        'antigravity',
       );
+      expect(agDisabledList.status).toBe(403);
       expect(agDisabledList.json).toMatchObject({
+        ok: false,
+        errorCode: 'CLIENT_DISABLED',
+      });
+
+      // Also verify mid-session disablement for master-token session initialized via clientInfo (claude)
+      authManager.updateClientPolicy('claude', { enabled: false });
+      const claudeDisabledList = await postMcp(
+        { jsonrpc: '2.0', id: 13, method: 'tools/list' },
+        claudeInit.sessionId!,
+      );
+      expect(claudeDisabledList.json).toMatchObject({
         error: { code: -32003, message: expect.stringContaining('已被禁用') },
       });
       const agDisabledCall = await postMcp(
-        { jsonrpc: '2.0', id: 13, method: 'tools/call', params: { name: 'sleep_upsert', arguments: { date: '2026-12-24' } } },
+        { jsonrpc: '2.0', id: 14, method: 'tools/call', params: { name: 'sleep_upsert', arguments: { date: '2026-12-24' } } },
         agInit.sessionId!,
+        'antigravity',
       );
-      expect(agDisabledCall.json.result).toMatchObject({
-        isError: true,
-        structuredContent: { errorCode: 'CLIENT_DISABLED' },
+      expect(agDisabledCall.status).toBe(403);
+      expect(agDisabledCall.json).toMatchObject({
+        ok: false,
+        errorCode: 'CLIENT_DISABLED',
       });
     } finally {
       mcpHandler.close();

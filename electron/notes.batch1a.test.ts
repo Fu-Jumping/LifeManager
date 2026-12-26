@@ -108,6 +108,12 @@ describe('Batch 1A M1 — Notes conflict detection, BOM/corrupt meta & export ro
 
   afterEach(async () => {
     try {
+      const { resetIpcSenderRegistryForTests } = await import('./ipcSenderGuard');
+      resetIpcSenderRegistryForTests();
+    } catch {
+      // ignore
+    }
+    try {
       const notesMod = await import('./notes');
       notesMod.cleanupNotesWatcher?.();
       notesMod.cleanupAllExportWindows?.();
@@ -122,9 +128,20 @@ describe('Batch 1A M1 — Notes conflict detection, BOM/corrupt meta & export ro
     fs.rmSync(tempBaseDir, { recursive: true, force: true });
   });
 
+  const createTrustedMainEvent = async () => {
+    const { registerMainWindowSender } = await import('./ipcSenderGuard');
+    const sender = {
+      getURL: () => 'http://localhost:5173/',
+      isDestroyed: () => false,
+    };
+    registerMainWindowSender(sender);
+    return { sender, senderFrame: { parent: null } };
+  };
+
   it('AUD-015: detects stale expectedSha256, backs up external version to .conflicts, reveals/opens backup, and requires forceOverwrite', async () => {
     const mod = await import('./notes');
     mod.setupNotesHandlers();
+    const mainEvent = await createTrustedMainEvent();
 
     const notePath = path.join(notesRoot, 'sub', 'daily.md');
     fs.mkdirSync(path.dirname(notePath), { recursive: true });
@@ -135,7 +152,7 @@ describe('Batch 1A M1 — Notes conflict detection, BOM/corrupt meta & export ro
     const revealHandler = handlers.get('notes:reveal')!;
     const openPathHandler = handlers.get('notes:open-path')!;
 
-    const readRes = await readHandler({}, notePath);
+    const readRes = await readHandler(mainEvent, notePath);
     const expectedSha256 = crypto.createHash('sha256').update('# Initial v1\n', 'utf-8').digest('hex');
     expect(readRes).toMatchObject({
       success: true,
@@ -149,7 +166,7 @@ describe('Batch 1A M1 — Notes conflict detection, BOM/corrupt meta & export ro
     fs.writeFileSync(notePath, '# External edit v2\n', 'utf-8');
 
     // Writing with stale sha256 fails with NOTE_EXTERNAL_CONFLICT and creates .conflicts backup
-    const conflictRes = await writeHandler({}, notePath, '# Local draft v3\n', {
+    const conflictRes = await writeHandler(mainEvent, notePath, '# Local draft v3\n', {
       expectedSha256,
     });
     expect(conflictRes.success).toBe(false);
@@ -167,27 +184,27 @@ describe('Batch 1A M1 — Notes conflict detection, BOM/corrupt meta & export ro
     expect(fs.readFileSync(notePath, 'utf-8')).toBe('# External edit v2\n');
 
     // Identical content succeeds without spawning a conflict
-    const sameContentRes = await writeHandler({}, notePath, '# External edit v2\n', {
+    const sameContentRes = await writeHandler(mainEvent, notePath, '# External edit v2\n', {
       expectedSha256,
     });
     expect(sameContentRes.success).toBe(true);
 
     // Reveal & open-path work for .conflicts/*.md while .lifemanager remains blocked
-    expect(await revealHandler({}, backupPath)).toEqual({ success: true });
+    expect(await revealHandler(mainEvent, backupPath)).toEqual({ success: true });
     expect(shellMock.showItemInFolder).toHaveBeenCalledWith(backupPath);
-    expect(await openPathHandler({}, backupPath)).toEqual({ success: true });
+    expect(await openPathHandler(mainEvent, backupPath)).toEqual({ success: true });
     expect(shellMock.openPath).toHaveBeenCalledWith(backupPath);
 
     const internalMetaPath = path.join(notesRoot, '.lifemanager', 'note-meta.json');
     fs.mkdirSync(path.dirname(internalMetaPath), { recursive: true });
     fs.writeFileSync(internalMetaPath, '{"version":1,"docs":{}}', 'utf-8');
-    expect(await revealHandler({}, internalMetaPath)).toMatchObject({
+    expect(await revealHandler(mainEvent, internalMetaPath)).toMatchObject({
       success: false,
       code: 'INVALID_PATH',
     });
 
     // forceOverwrite commits the local draft cleanly
-    const forcedRes = await writeHandler({}, notePath, '# Local draft v3\n', {
+    const forcedRes = await writeHandler(mainEvent, notePath, '# Local draft v3\n', {
       expectedSha256,
       forceOverwrite: true,
     });
@@ -199,6 +216,7 @@ describe('Batch 1A M1 — Notes conflict detection, BOM/corrupt meta & export ro
     const mod = await import('./notes');
     const fsCore = await import('./shared/notesFsCore');
     mod.setupNotesHandlers();
+    const mainEvent = await createTrustedMainEvent();
 
     const noteA = path.join(notesRoot, 'a.md');
     const noteB = path.join(notesRoot, 'b.md');
@@ -222,7 +240,7 @@ describe('Batch 1A M1 — Notes conflict detection, BOM/corrupt meta & export ro
     const readMetaHandler = handlers.get('notes:read-meta')!;
     const writeMetaHandler = handlers.get('notes:write-meta')!;
 
-    const bomReadRes = await readMetaHandler({});
+    const bomReadRes = await readMetaHandler(mainEvent);
     expect(bomReadRes).toEqual({
       success: true,
       meta: {
@@ -250,7 +268,7 @@ describe('Batch 1A M1 — Notes conflict detection, BOM/corrupt meta & export ro
     expect(mergedKeys.docs[soleKey]).toEqual({ tags: ['TagA', 'TagB'], starred: true });
 
     // 2. Incremental merge: true updates a.md & deletes b.md via null without losing others
-    const mergeWriteRes = await writeMetaHandler({}, {
+    const mergeWriteRes = await writeMetaHandler(mainEvent, {
       version: 1,
       docs: {
         'a.md': { tags: ['归档'], starred: true },
@@ -260,14 +278,14 @@ describe('Batch 1A M1 — Notes conflict detection, BOM/corrupt meta & export ro
       merge: true,
     });
     expect(mergeWriteRes).toEqual({ success: true });
-    const afterMerge = await readMetaHandler({});
+    const afterMerge = await readMetaHandler(mainEvent);
     expect(afterMerge.meta.docs).toEqual({
       'a.md': { tags: ['归档'], starred: true },
     });
 
     // 3. Corrupt JSON renames (not copies) note-meta.json idempotently & warns
     fs.writeFileSync(metaPath, '{broken json', 'utf-8');
-    const corruptRes1 = await readMetaHandler({});
+    const corruptRes1 = await readMetaHandler(mainEvent);
     expect(corruptRes1.success).toBe(true);
     expect(corruptRes1.warning).toBeTruthy();
     expect(corruptRes1.corruptBackupPath).toContain('note-meta.corrupt-');
@@ -275,7 +293,7 @@ describe('Batch 1A M1 — Notes conflict detection, BOM/corrupt meta & export ro
     expect(fs.existsSync(metaPath)).toBe(false);
 
     // Second read does NOT spawn duplicate corrupt backup
-    const corruptRes2 = await readMetaHandler({});
+    const corruptRes2 = await readMetaHandler(mainEvent);
     expect(corruptRes2.success).toBe(true);
     expect(corruptRes2.warning).toBeUndefined();
     const corruptFiles = fs.readdirSync(metaDir).filter((f) => f.startsWith('note-meta.corrupt-'));
@@ -283,12 +301,12 @@ describe('Batch 1A M1 — Notes conflict detection, BOM/corrupt meta & export ro
 
     // 4. Unreadable (directory-at-metaPath -> EISDIR/EACCES) fails cleanly and blocks writeMeta wipe
     fs.mkdirSync(metaPath);
-    const unreadableRead = await readMetaHandler({});
+    const unreadableRead = await readMetaHandler(mainEvent);
     expect(unreadableRead).toMatchObject({
       success: false,
       code: 'META_UNREADABLE',
     });
-    const blockedWrite = await writeMetaHandler({}, {
+    const blockedWrite = await writeMetaHandler(mainEvent, {
       version: 1,
       docs: {},
       expectedRootPath: notesRoot,

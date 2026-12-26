@@ -108,11 +108,27 @@ export default defineConfig({
     react(),
     {
       name: 'lm-remove-mdxeditor-entry-preload',
-      transformIndexHtml(html) {
-        return html.replace(
+      transformIndexHtml(html, ctx) {
+        let nextHtml = html.replace(
           /<link rel="stylesheet"[^>]*vendor-mdxeditor-[^>]*>\s*/g,
           '',
         );
+        if (ctx?.server) {
+          nextHtml = nextHtml.replace(
+            /(<meta\s+http-equiv="Content-Security-Policy"\s+content=")([^"]*)(")/i,
+            (_match, prefix: string, content: string, suffix: string) => {
+              const relaxed = content
+                .replace(/script-src\s+[^;]+;/i, "script-src 'self' 'unsafe-inline';")
+                .replace(
+                  /connect-src\s+([^;]+);/i,
+                  (_m, connectSources: string) =>
+                    `connect-src ${connectSources.trim()} ws://127.0.0.1:* ws://localhost:*;`,
+                );
+              return `${prefix}${relaxed}${suffix}`;
+            },
+          );
+        }
+        return nextHtml;
       },
     },
     ...(

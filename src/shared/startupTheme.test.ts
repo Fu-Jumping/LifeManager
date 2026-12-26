@@ -113,11 +113,13 @@ describe('resolveStartupAppearance & 4x6 dual-mode palette', () => {
     const fsSpecifier = ['node', 'fs'].join(':');
     const { readFileSync } = await import(/* @vite-ignore */ fsSpecifier);
     const html = readFileSync('index.html', 'utf8');
+    const bootJs = readFileSync('public/lm-boot.js', 'utf8');
 
     expect(html).toContain("html[data-color-mode='dark']");
     expect(html).toContain('#161513');
     expect(html).toContain('#ECEAE6');
-    expect(html).toContain("setAttribute('data-color-mode'");
+    expect(html).toContain('<script src="./lm-boot.js"></script>');
+    expect(bootJs).toContain("setAttribute('data-color-mode'");
   });
 
   it('T13-06: guarantees >= 4.5:1 primary solid button contrast in light mode across all themes', async () => {

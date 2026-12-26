@@ -1,3 +1,4 @@
+import fs from 'node:fs/promises';
 import path from 'node:path';
 import type Database from 'better-sqlite3';
 import type {
@@ -11,10 +12,17 @@ import type {
 import type { DBData } from '../../src/types';
 import { executeAgentUndoToken } from '../ai/tools/agentUndo';
 import {
+  NOTES_META_DIR,
+  NOTES_META_FILE,
+  readNotesMetaFromRoot,
+  type NotesLibraryMeta,
+} from '../shared/notesFsCore';
+import {
   createAgentMemoryRepository,
   type AgentMemoryRepository,
 } from '../storage/agentMemoryRepository';
 import type { FtsIndexRepository } from '../storage/ftsIndexRepository';
+import { atomicWriteFileSafe } from './atomicFile';
 import type { PreOpSnapshotResult } from './bridgeContract';
 import type { ExternalAuditStore } from './auditStore';
 import {
@@ -48,6 +56,7 @@ export interface BatchOperationOutcome {
   record?: BatchUndoRecord;
   conflict?: boolean;
   preservedDeferredFocusItems?: FocusDeferralItem[];
+  warnings?: string[];
   errorCode?: string;
   errorMessage?: string;
 }
@@ -112,6 +121,467 @@ const parseUndoTokenDomain = (rawToken: string): string | null => {
     return null;
   } catch {
     return null;
+  }
+};
+
+const NOTE_TOKEN_PATH_KEYS = new Set([
+  'notePath',
+  'filePath',
+  'oldPath',
+  'newPath',
+  'sourcePath',
+  'targetPath',
+  'trashPath',
+  'backupPath',
+]);
+
+const SKIPPED_NOTE_BACKUP_NAMES = new Set(['.git', 'node_modules']);
+
+const isPathWithinDir = (targetPath: string, baseDir: string): boolean => {
+  const resolvedBase = path.resolve(baseDir);
+  const resolvedTarget = path.resolve(targetPath);
+  const rel = path.relative(resolvedBase, resolvedTarget);
+  return (
+    rel === ''
+    || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel))
+  );
+};
+
+const normalizePathDedupKey = (targetPath: string): string => {
+  const resolved = path.resolve(targetPath);
+  return process.platform === 'win32' || process.platform === 'darwin'
+    ? resolved.toLowerCase()
+    : resolved;
+};
+
+const extractPathsFromNoteUndoToken = (rawToken: string): string[] => {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawToken);
+  } catch {
+    return [];
+  }
+  const results: string[] = [];
+  const visit = (value: unknown, depth: number): void => {
+    if (depth > 6 || !value || typeof value !== 'object') {
+      return;
+    }
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        visit(item, depth + 1);
+      }
+      return;
+    }
+    for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+      if (NOTE_TOKEN_PATH_KEYS.has(key) && typeof entry === 'string') {
+        const trimmed = entry.trim();
+        if (trimmed) {
+          results.push(trimmed);
+        }
+      } else if (entry && typeof entry === 'object') {
+        visit(entry, depth + 1);
+      }
+    }
+  };
+  visit(parsed, 0);
+  return results;
+};
+
+const findDeepestExistingAncestor = async (targetPath: string): Promise<string | null> => {
+  let cursor = path.resolve(targetPath);
+  while (true) {
+    try {
+      await fs.lstat(cursor);
+      return cursor;
+    } catch {
+      const parent = path.dirname(cursor);
+      if (parent === cursor) {
+        return null;
+      }
+      cursor = parent;
+    }
+  }
+};
+
+const resolveScopedNoteBackupPath = async (
+  notesRoot: string,
+  rawPath: string,
+): Promise<string | null> => {
+  const trimmed = rawPath.trim();
+  if (!trimmed || trimmed.includes('\0')) {
+    return null;
+  }
+  const resolvedRoot = path.resolve(notesRoot);
+  const candidate = path.isAbsolute(trimmed)
+    ? path.resolve(trimmed)
+    : path.resolve(resolvedRoot, trimmed);
+  const rel = path.relative(resolvedRoot, candidate);
+  if (!rel || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
+    return null;
+  }
+  try {
+    const realRoot = await fs.realpath(resolvedRoot);
+    const existingAncestor = await findDeepestExistingAncestor(candidate);
+    if (existingAncestor) {
+      const realAncestor = await fs.realpath(existingAncestor);
+      if (!isPathWithinDir(realAncestor, realRoot)) {
+        return null;
+      }
+    }
+  } catch {
+    // notesRoot may not exist yet on disk; lexical containment already verified above
+  }
+  return candidate;
+};
+
+interface ScopedNoteBackupEntry {
+  path: string;
+  existed: boolean;
+  isDirectory?: boolean;
+  content?: Buffer;
+}
+
+interface ScopedNotesBackup {
+  notesRoot: string;
+  entries: ScopedNoteBackupEntry[];
+}
+
+const collectDirectoryFilesForBackup = async (
+  dirPath: string,
+  entriesByKey: Map<string, ScopedNoteBackupEntry>,
+): Promise<void> => {
+  let names: string[];
+  try {
+    names = await fs.readdir(dirPath);
+  } catch {
+    return;
+  }
+  for (const name of names) {
+    if (SKIPPED_NOTE_BACKUP_NAMES.has(name)) {
+      continue;
+    }
+    const childPath = path.join(dirPath, name);
+    let stat;
+    try {
+      stat = await fs.lstat(childPath);
+    } catch {
+      continue;
+    }
+    if (stat.isSymbolicLink()) {
+      continue;
+    }
+    const dedupKey = normalizePathDedupKey(childPath);
+    if (stat.isDirectory()) {
+      if (!entriesByKey.has(dedupKey)) {
+        entriesByKey.set(dedupKey, {
+          path: childPath,
+          existed: true,
+          isDirectory: true,
+        });
+      }
+      await collectDirectoryFilesForBackup(childPath, entriesByKey);
+    } else if (stat.isFile()) {
+      if (!entriesByKey.has(dedupKey)) {
+        entriesByKey.set(dedupKey, {
+          path: childPath,
+          existed: true,
+          isDirectory: false,
+          content: await fs.readFile(childPath),
+        });
+      }
+    }
+  }
+};
+
+const captureScopedNotesBackup = async (
+  notesRoot: string,
+  noteEntries: readonly BatchMutationEntry[],
+): Promise<ScopedNotesBackup> => {
+  const resolvedRoot = path.resolve(notesRoot);
+  const candidateRawPaths: string[] = [
+    path.join(resolvedRoot, NOTES_META_DIR, NOTES_META_FILE),
+  ];
+
+  for (const entry of noteEntries) {
+    if (Array.isArray(entry.affectedPaths)) {
+      for (const affected of entry.affectedPaths) {
+        if (typeof affected === 'string' && affected.trim()) {
+          candidateRawPaths.push(affected);
+        }
+      }
+    }
+    if (entry.undoToken) {
+      candidateRawPaths.push(...extractPathsFromNoteUndoToken(entry.undoToken));
+    }
+  }
+
+  const entriesByKey = new Map<string, ScopedNoteBackupEntry>();
+  for (const rawPath of candidateRawPaths) {
+    const resolvedPath = await resolveScopedNoteBackupPath(resolvedRoot, rawPath);
+    if (!resolvedPath) {
+      continue;
+    }
+    const dedupKey = normalizePathDedupKey(resolvedPath);
+    if (entriesByKey.has(dedupKey)) {
+      continue;
+    }
+
+    let stat;
+    try {
+      stat = await fs.lstat(resolvedPath);
+    } catch (error) {
+      const code = (error as { code?: unknown } | null)?.code;
+      if (code === 'ENOENT' || code === 'ENOTDIR') {
+        entriesByKey.set(dedupKey, {
+          path: resolvedPath,
+          existed: false,
+        });
+        continue;
+      }
+      throw error;
+    }
+
+    if (stat.isSymbolicLink()) {
+      continue;
+    }
+    if (stat.isDirectory()) {
+      entriesByKey.set(dedupKey, {
+        path: resolvedPath,
+        existed: true,
+        isDirectory: true,
+      });
+      await collectDirectoryFilesForBackup(resolvedPath, entriesByKey);
+    } else if (stat.isFile()) {
+      entriesByKey.set(dedupKey, {
+        path: resolvedPath,
+        existed: true,
+        isDirectory: false,
+        content: await fs.readFile(resolvedPath),
+      });
+    }
+  }
+
+  return {
+    notesRoot: resolvedRoot,
+    entries: [...entriesByKey.values()],
+  };
+};
+
+const pruneEmptyParentDirs = async (startDir: string, stopRoot: string): Promise<void> => {
+  let cursor = path.resolve(startDir);
+  const resolvedStop = path.resolve(stopRoot);
+  while (
+    cursor !== resolvedStop
+    && isPathWithinDir(cursor, resolvedStop)
+  ) {
+    try {
+      const remaining = await fs.readdir(cursor);
+      if (remaining.length > 0) {
+        break;
+      }
+      await fs.rmdir(cursor);
+      const parent = path.dirname(cursor);
+      if (parent === cursor) {
+        break;
+      }
+      cursor = parent;
+    } catch {
+      break;
+    }
+  }
+};
+
+const restoreScopedNotesBackup = async (
+  backup: ScopedNotesBackup,
+  ftsRepo: FtsIndexRepository | null,
+): Promise<void> => {
+  for (const item of backup.entries) {
+    if (!item.existed) {
+      await fs.rm(item.path, { recursive: true, force: true });
+      await pruneEmptyParentDirs(path.dirname(item.path), backup.notesRoot);
+    }
+  }
+
+  for (const item of backup.entries) {
+    if (item.existed && item.isDirectory) {
+      await fs.mkdir(item.path, { recursive: true });
+    }
+  }
+
+  for (const item of backup.entries) {
+    if (item.existed && !item.isDirectory && item.content !== undefined) {
+      await fs.mkdir(path.dirname(item.path), { recursive: true });
+      await atomicWriteFileSafe(item.path, item.content);
+    }
+  }
+
+  if (ftsRepo) {
+    try {
+      const meta: NotesLibraryMeta = await readNotesMetaFromRoot(backup.notesRoot).catch(
+        (): NotesLibraryMeta => ({
+          version: 1,
+          docs: {},
+        }),
+      );
+      for (const item of backup.entries) {
+        const relPosix = path.relative(backup.notesRoot, item.path).split(path.sep).join('/');
+        if (
+          !relPosix
+          || relPosix.startsWith(`${NOTES_META_DIR}/`)
+          || !relPosix.toLowerCase().endsWith('.md')
+        ) {
+          continue;
+        }
+        if (!item.existed) {
+          ftsRepo.removeNoteIndex(relPosix);
+        } else if (!item.isDirectory && item.content !== undefined) {
+          const baseName = path.posix.basename(relPosix);
+          const title = baseName.toLowerCase().endsWith('.md')
+            ? baseName.slice(0, -3)
+            : baseName;
+          const metaEntry = meta.docs[relPosix] ?? meta.docs[relPosix.replace(/\//g, path.sep)];
+          ftsRepo.upsertNoteIndex({
+            notePath: relPosix,
+            title,
+            content: item.content.toString('utf-8'),
+            tags: metaEntry?.tags ?? [],
+          });
+        }
+      }
+    } catch {
+      // Keep disk rollback intact even if FTS refresh fails
+    }
+  }
+};
+
+const MEMORY_BACKUP_TABLES_INSERT_ORDER = [
+  'memory_items',
+  'memory_provenance',
+  'memory_audit_log',
+] as const;
+
+const MEMORY_BACKUP_TABLES_DELETE_ORDER = [
+  'memory_provenance',
+  'memory_audit_log',
+  'memory_items',
+] as const;
+
+const EXTERNAL_CONTENT_FTS_RE =
+  /\bcontent\s*=\s*(?!['"]\s*['"])(?:['"][^'"]+['"]|[A-Za-z_][A-Za-z0-9_]*)/i;
+const CONTENTLESS_FTS_RE = /\bcontent\s*=\s*['"]\s*['"]/i;
+
+const sqliteTableExists = (db: Database.Database, tableName: string): boolean => {
+  const row = db
+    .prepare(`SELECT COUNT(*) AS cnt FROM sqlite_master WHERE type = 'table' AND name = ?`)
+    .get(tableName) as { cnt: number } | undefined;
+  return (row?.cnt ?? 0) > 0;
+};
+
+const getSqliteTableSql = (db: Database.Database, tableName: string): string | null => {
+  const row = db
+    .prepare(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?`)
+    .get(tableName) as { sql: string | null } | undefined;
+  return typeof row?.sql === 'string' ? row.sql : null;
+};
+
+interface ScopedMemoryBackup {
+  tables: Map<string, Array<Record<string, unknown>>>;
+  hasFtsTable: boolean;
+  isExternalContentFts: boolean;
+  ftsRows: Array<Record<string, unknown>> | null;
+}
+
+const captureMemoryTablesBackup = (sqliteDb: Database.Database): ScopedMemoryBackup => {
+  const tables = new Map<string, Array<Record<string, unknown>>>();
+  for (const table of MEMORY_BACKUP_TABLES_INSERT_ORDER) {
+    if (!sqliteTableExists(sqliteDb, table)) {
+      continue;
+    }
+    const rows = sqliteDb
+      .prepare(`SELECT * FROM "${table}"`)
+      .all() as Array<Record<string, unknown>>;
+    tables.set(table, rows);
+  }
+
+  const hasFtsTable = sqliteTableExists(sqliteDb, 'memory_items_fts');
+  let isExternalContentFts = false;
+  let ftsRows: Array<Record<string, unknown>> | null = null;
+  if (hasFtsTable) {
+    const ftsSql = getSqliteTableSql(sqliteDb, 'memory_items_fts') ?? '';
+    isExternalContentFts = EXTERNAL_CONTENT_FTS_RE.test(ftsSql);
+    if (!isExternalContentFts && !CONTENTLESS_FTS_RE.test(ftsSql)) {
+      ftsRows = sqliteDb
+        .prepare('SELECT * FROM "memory_items_fts"')
+        .all() as Array<Record<string, unknown>>;
+    }
+  }
+
+  return {
+    tables,
+    hasFtsTable,
+    isExternalContentFts,
+    ftsRows,
+  };
+};
+
+const restoreMemoryTablesBackup = (
+  sqliteDb: Database.Database,
+  backup: ScopedMemoryBackup,
+): void => {
+  const prevForeignKeys = Boolean(sqliteDb.pragma('foreign_keys', { simple: true }));
+  const restoreTx = sqliteDb.transaction(() => {
+    for (const table of MEMORY_BACKUP_TABLES_DELETE_ORDER) {
+      if (backup.tables.has(table) && sqliteTableExists(sqliteDb, table)) {
+        sqliteDb.prepare(`DELETE FROM "${table}"`).run();
+      }
+    }
+
+    for (const table of MEMORY_BACKUP_TABLES_INSERT_ORDER) {
+      const rows = backup.tables.get(table);
+      if (!rows || rows.length === 0 || !sqliteTableExists(sqliteDb, table)) {
+        continue;
+      }
+      const cols = Object.keys(rows[0]!);
+      if (cols.length === 0) {
+        continue;
+      }
+      const quotedCols = cols.map((col) => `"${col}"`).join(', ');
+      const placeholders = cols.map(() => '?').join(', ');
+      const insertStmt = sqliteDb.prepare(
+        `INSERT INTO "${table}" (${quotedCols}) VALUES (${placeholders})`,
+      );
+      for (const row of rows) {
+        insertStmt.run(...cols.map((col) => row[col]));
+      }
+    }
+
+    if (backup.hasFtsTable && sqliteTableExists(sqliteDb, 'memory_items_fts')) {
+      if (backup.isExternalContentFts) {
+        sqliteDb.prepare(`INSERT INTO "memory_items_fts"("memory_items_fts") VALUES('rebuild')`).run();
+      } else if (backup.ftsRows !== null) {
+        sqliteDb.prepare('DELETE FROM "memory_items_fts"').run();
+        if (backup.ftsRows.length > 0) {
+          const cols = Object.keys(backup.ftsRows[0]!);
+          if (cols.length > 0) {
+            const quotedCols = cols.map((col) => `"${col}"`).join(', ');
+            const placeholders = cols.map(() => '?').join(', ');
+            const insertFts = sqliteDb.prepare(
+              `INSERT INTO "memory_items_fts" (${quotedCols}) VALUES (${placeholders})`,
+            );
+            for (const row of backup.ftsRows) {
+              insertFts.run(...cols.map((col) => row[col]));
+            }
+          }
+        }
+      }
+    }
+  });
+
+  sqliteDb.pragma('foreign_keys = OFF');
+  try {
+    restoreTx();
+  } finally {
+    sqliteDb.pragma(`foreign_keys = ${prevForeignKeys ? 'ON' : 'OFF'}`);
   }
 };
 
@@ -478,22 +948,31 @@ export const createBatchUndoManager = (
         return domain === 'memoryItems' || domain === 'notes';
       });
 
-      let anyDbCommitted = false;
-      try {
-        // 先将所有 DB 域撤销在内存副本上原子预演并校验指纹，全部通过后再经单次 mutateDB 原子落盘，避免半撤销污染。
-        if (dbEntries.length > 0 && deps.getDBData && deps.mutateDB) {
-          const stagedDraft = structuredClone(deps.getDBData());
-          const stagedChangedKeys = new Set<keyof DBData>();
-          const stagedMutateDB: NonNullable<BatchUndoManagerDeps['mutateDB']> = async (mutator) => {
-            const { changedKeys, result } = mutator(stagedDraft);
-            for (const key of changedKeys) {
-              stagedChangedKeys.add(key);
-            }
-            return result;
-          };
+      const noteEntries = nonDbEntries.filter(
+        (entry) => parseUndoTokenDomain(entry.undoToken!) === 'notes',
+      );
+      const memoryEntries = nonDbEntries.filter(
+        (entry) => parseUndoTokenDomain(entry.undoToken!) === 'memoryItems',
+      );
 
-          for (const entry of dbEntries) {
-            const undoRes = await executeAgentUndoToken(
+      // 1. 若存在 getDBData + mutateDB，先在内存副本上原子预演全部 DB 域撤销并校验指纹；
+      // 任何失败或异常都会在触碰磁盘/记忆/笔记前立即中止，确保零副作用。
+      let stagedDraft: DBData | null = null;
+      const stagedChangedKeys = new Set<keyof DBData>();
+      if (dbEntries.length > 0 && deps.getDBData && deps.mutateDB) {
+        stagedDraft = structuredClone(deps.getDBData());
+        const stagedMutateDB: NonNullable<BatchUndoManagerDeps['mutateDB']> = async (mutator) => {
+          const { changedKeys, result } = mutator(stagedDraft!);
+          for (const key of changedKeys) {
+            stagedChangedKeys.add(key);
+          }
+          return result;
+        };
+
+        for (const entry of dbEntries) {
+          let undoRes: Awaited<ReturnType<typeof executeAgentUndoToken>>;
+          try {
+            undoRes = await executeAgentUndoToken(
               {
                 undoToken: entry.undoToken!,
                 summary: entry.summary,
@@ -507,32 +986,94 @@ export const createBatchUndoManager = (
                 now,
               },
             );
-            if (!undoRes.ok) {
-              return {
-                ok: false,
-                batchId,
-                ...(undoRes.conflict ? { conflict: true } : {}),
-                errorCode: undoRes.conflict ? 'POST_BATCH_CONFLICT' : 'TOKEN_UNDO_FAILED',
-                errorMessage: undoRes.message,
-              };
-            }
+          } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            return {
+              ok: false,
+              batchId,
+              errorCode: 'TOKEN_UNDO_FAILED',
+              errorMessage: `批次 ${batchId} 数据库撤销预演异常：${message}`,
+            };
           }
+          if (!undoRes.ok) {
+            return {
+              ok: false,
+              batchId,
+              ...(undoRes.conflict ? { conflict: true } : {}),
+              errorCode: undoRes.conflict ? 'POST_BATCH_CONFLICT' : 'TOKEN_UNDO_FAILED',
+              errorMessage: undoRes.message,
+            };
+          }
+        }
+      }
 
-          if (stagedChangedKeys.size > 0) {
-            const changedKeyList = Array.from(stagedChangedKeys);
-            await deps.mutateDB((draft) => {
-              for (const key of changedKeyList) {
-                (draft as unknown as Record<string, unknown>)[key] = (
-                  stagedDraft as unknown as Record<string, unknown>
-                )[key];
-              }
-              return { changedKeys: changedKeyList, result: undefined };
-            });
-            anyDbCommitted = true;
+      // 2. 在执行 nonDbEntries 前，先采集 notes 与 memory_* 的作用域备份，以便后续失败时完整回滚。
+      let notesBackup: ScopedNotesBackup | null = null;
+      let memoryBackup: ScopedMemoryBackup | null = null;
+      const liveSqlite = deps.getSqliteDatabase?.() ?? null;
+      try {
+        if (noteEntries.length > 0 && deps.getNotesRoot) {
+          const notesRoot = await deps.getNotesRoot();
+          notesBackup = await captureScopedNotesBackup(notesRoot, noteEntries);
+        }
+        if (memoryEntries.length > 0 && liveSqlite && liveSqlite.open) {
+          memoryBackup = captureMemoryTablesBackup(liveSqlite);
+        }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        return {
+          ok: false,
+          batchId,
+          errorCode: 'TOKEN_UNDO_FAILED',
+          errorMessage: `采集撤销前局部备份失败：${message}`,
+        };
+      }
+
+      let notesTouched = false;
+      let memorySucceededCount = 0;
+      let memoryThrew = false;
+
+      const compensateNonDbChanges = async (): Promise<string[]> => {
+        const compensationWarnings: string[] = [];
+        if (notesBackup && notesTouched) {
+          try {
+            await restoreScopedNotesBackup(notesBackup, ftsRepo);
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            console.error('[batchUndoManager] Failed to restore scoped notes backup:', err);
+            compensationWarnings.push(`笔记局部回滚失败（${msg}）`);
           }
-        } else {
-          for (const entry of dbEntries) {
-            const undoRes = await executeAgentUndoToken(
+        }
+        if (memoryEntries.length > 0 && (memorySucceededCount > 0 || memoryThrew)) {
+          if (memoryBackup && liveSqlite && liveSqlite.open) {
+            try {
+              restoreMemoryTablesBackup(liveSqlite, memoryBackup);
+            } catch (err) {
+              const msg = err instanceof Error ? err.message : String(err);
+              console.error('[batchUndoManager] Failed to restore memory tables backup:', err);
+              compensationWarnings.push(`记忆表回滚失败（${msg}）`);
+            }
+          } else {
+            compensationWarnings.push(
+              '当前缺少可用 SQLite 连接，已执行的记忆撤销未能自动回滚，请手动核对记忆记录',
+            );
+          }
+        }
+        return compensationWarnings;
+      };
+
+      const reconcileWarnings: string[] = [];
+      let anyDbCommitted = false;
+      try {
+        // 3. 无论是否存在 getDBData，都先执行 nonDbEntries（notes / memoryItems），再提交 dbEntries。
+        for (const entry of nonDbEntries) {
+          const domain = parseUndoTokenDomain(entry.undoToken!);
+          if (domain === 'notes') {
+            notesTouched = true;
+          }
+          let undoRes: Awaited<ReturnType<typeof executeAgentUndoToken>>;
+          try {
+            undoRes = await executeAgentUndoToken(
               {
                 undoToken: entry.undoToken!,
                 summary: entry.summary,
@@ -546,57 +1087,155 @@ export const createBatchUndoManager = (
                 now,
               },
             );
-            if (!undoRes.ok) {
-              return {
-                ok: false,
-                batchId,
-                ...(undoRes.conflict ? { conflict: true } : {}),
-                errorCode: undoRes.conflict ? 'POST_BATCH_CONFLICT' : 'TOKEN_UNDO_FAILED',
-                errorMessage: undoRes.message,
-              };
+          } catch (error) {
+            if (domain === 'memoryItems') {
+              memoryThrew = true;
             }
-            anyDbCommitted = true;
+            const baseMsg = error instanceof Error ? error.message : String(error);
+            const compWarnings = await compensateNonDbChanges();
+            const combinedMessage = compWarnings.length > 0
+              ? `${baseMsg}；${compWarnings.join('；')}`
+              : baseMsg;
+            return {
+              ok: false,
+              batchId,
+              ...(compWarnings.length > 0 ? { warnings: compWarnings } : {}),
+              errorCode: 'TOKEN_UNDO_FAILED',
+              errorMessage: combinedMessage,
+            };
           }
-        }
 
-        for (const entry of nonDbEntries) {
-          const undoRes = await executeAgentUndoToken(
-            {
-              undoToken: entry.undoToken!,
-              summary: entry.summary,
-              force: effectiveForce,
-            },
-            {
-              mutateDB: safeMutateDB,
-              memoryRepo,
-              getNotesRoot: deps.getNotesRoot,
-              ftsRepo,
-              now,
-            },
-          );
           if (!undoRes.ok) {
+            const compWarnings = await compensateNonDbChanges();
+            const combinedMessage = compWarnings.length > 0
+              ? `${undoRes.message}；${compWarnings.join('；')}`
+              : undoRes.message;
             return {
               ok: false,
               batchId,
               ...(undoRes.conflict ? { conflict: true } : {}),
+              ...(compWarnings.length > 0 ? { warnings: compWarnings } : {}),
               errorCode: undoRes.conflict ? 'POST_BATCH_CONFLICT' : 'TOKEN_UNDO_FAILED',
-              errorMessage: undoRes.message,
+              errorMessage: combinedMessage,
             };
+          }
+
+          if (domain === 'memoryItems') {
+            memorySucceededCount += 1;
+          }
+        }
+
+        // 4. 所有 nonDbEntries 成功后再提交 dbEntries（内存预演草稿或无 getDBData 时的兜底循环）。
+        if (dbEntries.length > 0) {
+          if (stagedDraft && deps.mutateDB) {
+            if (stagedChangedKeys.size > 0) {
+              const changedKeyList = Array.from(stagedChangedKeys);
+              try {
+                await deps.mutateDB((draft) => {
+                  for (const key of changedKeyList) {
+                    (draft as unknown as Record<string, unknown>)[key] = (
+                      stagedDraft as unknown as Record<string, unknown>
+                    )[key];
+                  }
+                  return { changedKeys: changedKeyList, result: undefined };
+                });
+                anyDbCommitted = true;
+              } catch (error) {
+                const baseMsg = error instanceof Error ? error.message : String(error);
+                const compWarnings = await compensateNonDbChanges();
+                const combinedMessage = compWarnings.length > 0
+                  ? `${baseMsg}；${compWarnings.join('；')}`
+                  : baseMsg;
+                return {
+                  ok: false,
+                  batchId,
+                  ...(compWarnings.length > 0 ? { warnings: compWarnings } : {}),
+                  errorCode: 'TOKEN_UNDO_FAILED',
+                  errorMessage: combinedMessage,
+                };
+              }
+            }
+          } else {
+            for (const entry of dbEntries) {
+              let undoRes: Awaited<ReturnType<typeof executeAgentUndoToken>>;
+              try {
+                undoRes = await executeAgentUndoToken(
+                  {
+                    undoToken: entry.undoToken!,
+                    summary: entry.summary,
+                    force: effectiveForce,
+                  },
+                  {
+                    mutateDB: safeMutateDB,
+                    memoryRepo,
+                    getNotesRoot: deps.getNotesRoot,
+                    ftsRepo,
+                    now,
+                  },
+                );
+              } catch (error) {
+                const baseMsg = error instanceof Error ? error.message : String(error);
+                const compWarnings = await compensateNonDbChanges();
+                const combinedMessage = compWarnings.length > 0
+                  ? `${baseMsg}；${compWarnings.join('；')}`
+                  : baseMsg;
+                return {
+                  ok: false,
+                  batchId,
+                  ...(compWarnings.length > 0 ? { warnings: compWarnings } : {}),
+                  errorCode: 'TOKEN_UNDO_FAILED',
+                  errorMessage: combinedMessage,
+                };
+              }
+              if (!undoRes.ok) {
+                const compWarnings = await compensateNonDbChanges();
+                const combinedMessage = compWarnings.length > 0
+                  ? `${undoRes.message}；${compWarnings.join('；')}`
+                  : undoRes.message;
+                return {
+                  ok: false,
+                  batchId,
+                  ...(undoRes.conflict ? { conflict: true } : {}),
+                  ...(compWarnings.length > 0 ? { warnings: compWarnings } : {}),
+                  errorCode: undoRes.conflict ? 'POST_BATCH_CONFLICT' : 'TOKEN_UNDO_FAILED',
+                  errorMessage: combinedMessage,
+                };
+              }
+              anyDbCommitted = true;
+            }
           }
         }
       } finally {
         const dbData = anyDbCommitted ? deps.getDBData?.() : undefined;
         if (dbData) {
-          if (deps.getJournalRoot && deps.reconcileJournalMirror) {
-            const journalRoot = path.resolve(await deps.getJournalRoot());
-            await deps.reconcileJournalMirror(journalRoot, dbData.journals ?? {}).catch(() => {});
-          }
           try {
             resolveFtsRepo()?.syncRecordsFromSnapshot(dbData);
           } catch {
             // Keep original error if any
           }
+          if (deps.getJournalRoot && deps.reconcileJournalMirror) {
+            try {
+              const journalRoot = path.resolve(await deps.getJournalRoot());
+              await deps.reconcileJournalMirror(journalRoot, dbData.journals ?? {});
+            } catch (error) {
+              console.error('[batchUndoManager] Failed to reconcile journal mirror after undo:', error);
+              const message = error instanceof Error ? error.message : String(error);
+              reconcileWarnings.push(
+                `数据库与外部变更已回退，但日记镜像目录同步失败（${message}）；请检查日记库目录或稍后手动同步`,
+              );
+            }
+          }
         }
+      }
+
+      if (reconcileWarnings.length > 0) {
+        return {
+          ok: false,
+          batchId,
+          warnings: reconcileWarnings,
+          errorCode: 'JOURNAL_RECONCILE_FAILED',
+          errorMessage: reconcileWarnings.join('；'),
+        };
       }
     }
 

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { performance } from 'node:perf_hooks';
 import type Database from 'better-sqlite3';
 import { buildDailyStatsFromFocusLogs } from '../../src/commands/focusDerived';
 import { normalizeDailyWaterRecord } from '../../src/commands/waterModel';
@@ -198,7 +199,7 @@ export const createExternalAgentLeaseManager = (
   deps: LeaseManagerDeps,
 ): ExternalAgentLeaseManager => {
   const now = deps.now ?? (() => new Date().toISOString());
-  const nowMs = deps.nowMs ?? (() => Date.now());
+  const watchdogNowMs = deps.nowMs ?? (() => performance.now());
   const createId = deps.createId ?? (() => randomUUID());
   const heartbeatTtlMs = Math.max(50, deps.heartbeatTtlMs ?? DEFAULT_HEARTBEAT_TTL_MS);
   const idleTtlMs = Math.max(50, deps.idleTtlMs ?? DEFAULT_IDLE_TTL_MS);
@@ -280,21 +281,33 @@ export const createExternalAgentLeaseManager = (
     deferredDeadlineMs = null;
   };
 
+  const resolveWallNowMs = (): number => {
+    const parsed = Date.parse(now());
+    return Number.isFinite(parsed) ? parsed : Date.now();
+  };
+
   const computeActiveExpiresAtIso = (): string | null => {
     const candidates = [heartbeatDeadlineMs, idleDeadlineMs].filter(
       (value): value is number => typeof value === 'number' && Number.isFinite(value),
     );
     if (candidates.length === 0) return null;
-    return new Date(Math.min(...candidates)).toISOString();
+    const minDeadlineMs = Math.min(...candidates);
+    const remainingMs = Math.max(0, minDeadlineMs - watchdogNowMs());
+    return new Date(resolveWallNowMs() + remainingMs).toISOString();
   };
 
-  const scheduleHeartbeatWatchdog = (expectedLeaseId: string, expectedBatchId: string) => {
-    clearHeartbeatTimerOnly();
+  const armHeartbeatTimer = (
+    gen: number,
+    expectedLeaseId: string,
+    expectedBatchId: string,
+    delayMs: number,
+  ) => {
+    if (heartbeatTimer !== null) {
+      clearTimeout(heartbeatTimer);
+      heartbeatTimer = null;
+    }
     if (disposed) return;
 
-    const gen = heartbeatGeneration;
-    const deadlineMs = nowMs() + heartbeatTtlMs;
-    heartbeatDeadlineMs = deadlineMs;
     heartbeatTimer = setTimeout(() => {
       void serializeTransition(async () => {
         if (
@@ -306,22 +319,45 @@ export const createExternalAgentLeaseManager = (
         ) {
           return;
         }
-        if (heartbeatDeadlineMs !== null && nowMs() < heartbeatDeadlineMs) {
+        const currentMs = watchdogNowMs();
+        if (heartbeatDeadlineMs !== null && currentMs < heartbeatDeadlineMs) {
+          if (heartbeatDeadlineMs - currentMs > heartbeatTtlMs) {
+            heartbeatDeadlineMs = currentMs + heartbeatTtlMs;
+          }
+          const remainingMs = Math.min(
+            heartbeatTtlMs,
+            Math.max(10, heartbeatDeadlineMs - currentMs),
+          );
+          armHeartbeatTimer(gen, expectedLeaseId, expectedBatchId, remainingMs);
           return;
         }
         await rollbackActiveLeaseInternal('租约心跳超时，已自动收回并回滚未提交变更');
       });
-    }, heartbeatTtlMs);
+    }, delayMs);
     heartbeatTimer.unref?.();
   };
 
-  const scheduleIdleWatchdog = (expectedLeaseId: string, expectedBatchId: string) => {
-    clearIdleTimerOnly();
+  const scheduleHeartbeatWatchdog = (expectedLeaseId: string, expectedBatchId: string) => {
+    clearHeartbeatTimerOnly();
     if (disposed) return;
 
-    const gen = idleGeneration;
-    const deadlineMs = nowMs() + idleTtlMs;
-    idleDeadlineMs = deadlineMs;
+    const gen = heartbeatGeneration;
+    heartbeatDeadlineMs = watchdogNowMs() + heartbeatTtlMs;
+    armHeartbeatTimer(gen, expectedLeaseId, expectedBatchId, heartbeatTtlMs);
+  };
+
+  const armIdleTimer = (
+    gen: number,
+    expectedLeaseId: string,
+    expectedBatchId: string,
+    delayMs: number,
+  ) => {
+    if (idleTimer !== null) {
+      clearTimeout(idleTimer);
+      idleTimer = null;
+    }
+    if (disposed) return;
+
     idleTimer = setTimeout(() => {
       void serializeTransition(async () => {
         if (
@@ -333,13 +369,31 @@ export const createExternalAgentLeaseManager = (
         ) {
           return;
         }
-        if (idleDeadlineMs !== null && nowMs() < idleDeadlineMs) {
+        const currentMs = watchdogNowMs();
+        if (idleDeadlineMs !== null && currentMs < idleDeadlineMs) {
+          if (idleDeadlineMs - currentMs > idleTtlMs) {
+            idleDeadlineMs = currentMs + idleTtlMs;
+          }
+          const remainingMs = Math.min(
+            idleTtlMs,
+            Math.max(10, idleDeadlineMs - currentMs),
+          );
+          armIdleTimer(gen, expectedLeaseId, expectedBatchId, remainingMs);
           return;
         }
         await rollbackActiveLeaseInternal('租约空闲超时，已自动收回并回滚未提交变更');
       });
-    }, idleTtlMs);
+    }, delayMs);
     idleTimer.unref?.();
+  };
+
+  const scheduleIdleWatchdog = (expectedLeaseId: string, expectedBatchId: string) => {
+    clearIdleTimerOnly();
+    if (disposed) return;
+
+    const gen = idleGeneration;
+    idleDeadlineMs = watchdogNowMs() + idleTtlMs;
+    armIdleTimer(gen, expectedLeaseId, expectedBatchId, idleTtlMs);
   };
 
   const scheduleWatchdogs = (expectedLeaseId: string, expectedBatchId: string) => {
@@ -347,13 +401,17 @@ export const createExternalAgentLeaseManager = (
     scheduleIdleWatchdog(expectedLeaseId, expectedBatchId);
   };
 
-  const scheduleDeferredTimeout = (expectedBatchId: string, deadlineMs: number) => {
-    clearDeferredTimer();
+  const armDeferredTimer = (
+    gen: number,
+    expectedBatchId: string,
+    delayMs: number,
+  ) => {
+    if (deferredTimer !== null) {
+      clearTimeout(deferredTimer);
+      deferredTimer = null;
+    }
     if (disposed) return;
 
-    const gen = deferredGeneration;
-    deferredDeadlineMs = deadlineMs;
-    const delayMs = Math.max(0, deadlineMs - nowMs());
     deferredTimer = setTimeout(() => {
       void serializeTransition(async () => {
         if (
@@ -365,7 +423,16 @@ export const createExternalAgentLeaseManager = (
         ) {
           return;
         }
-        if (deferredDeadlineMs !== null && nowMs() < deferredDeadlineMs) {
+        const currentMs = watchdogNowMs();
+        if (deferredDeadlineMs !== null && currentMs < deferredDeadlineMs) {
+          if (deferredDeadlineMs - currentMs > idleTtlMs) {
+            deferredDeadlineMs = currentMs + idleTtlMs;
+          }
+          const remainingMs = Math.min(
+            idleTtlMs,
+            Math.max(10, deferredDeadlineMs - currentMs),
+          );
+          armDeferredTimer(gen, expectedBatchId, remainingMs);
           return;
         }
         resetToIdle('专注期外部写入等待确认超时，已自动释放');
@@ -374,6 +441,16 @@ export const createExternalAgentLeaseManager = (
       });
     }, delayMs);
     deferredTimer.unref?.();
+  };
+
+  const scheduleDeferredTimeout = (expectedBatchId: string, deadlineMs: number) => {
+    clearDeferredTimer();
+    if (disposed) return;
+
+    const gen = deferredGeneration;
+    deferredDeadlineMs = deadlineMs;
+    const delayMs = Math.max(0, deadlineMs - watchdogNowMs());
+    armDeferredTimer(gen, expectedBatchId, delayMs);
   };
 
   const touchToolActivity = (expectedBatchId: string): void => {
@@ -411,8 +488,17 @@ export const createExternalAgentLeaseManager = (
     if (leaseState.mode !== 'deferred_focus_active') {
       return false;
     }
-    const expiresMs = deferredDeadlineMs ?? (leaseState.expiresAt ? Date.parse(leaseState.expiresAt) : Number.NaN);
-    if (Number.isFinite(expiresMs) && nowMs() >= expiresMs) {
+    if (deferredDeadlineMs !== null) {
+      if (watchdogNowMs() >= deferredDeadlineMs) {
+        resetToIdle('专注期外部写入等待确认已过期，已自动释放');
+        await flushTraySafely();
+        deps.onHubUpdated?.();
+        return true;
+      }
+      return false;
+    }
+    const expiresWallMs = leaseState.expiresAt ? Date.parse(leaseState.expiresAt) : Number.NaN;
+    if (Number.isFinite(expiresWallMs) && resolveWallNowMs() >= expiresWallMs) {
       resetToIdle('专注期外部写入等待确认已过期，已自动释放');
       await flushTraySafely();
       deps.onHubUpdated?.();
@@ -705,7 +791,10 @@ export const createExternalAgentLeaseManager = (
       && (focusStatus === 'running' || focusStatus === 'paused')
     ) {
       const startedIso = now();
-      const deferredExpiresMs = nowMs() + idleTtlMs;
+      const deferredDeadline = watchdogNowMs() + idleTtlMs;
+      const parsedStartedWallMs = Date.parse(startedIso);
+      const deferredExpiresWallMs =
+        (Number.isFinite(parsedStartedWallMs) ? parsedStartedWallMs : Date.now()) + idleTtlMs;
       pendingDeferred = {
         batchId: request.batchId,
         clientId: request.clientId,
@@ -723,11 +812,11 @@ export const createExternalAgentLeaseManager = (
         currentActionSummary: request.summary,
         startedAt: startedIso,
         lastHeartbeatAt: startedIso,
-        expiresAt: new Date(deferredExpiresMs).toISOString(),
+        expiresAt: new Date(deferredExpiresWallMs).toISOString(),
         lastError: null,
       };
       emitLeaseChanged();
-      scheduleDeferredTimeout(request.batchId, deferredExpiresMs);
+      scheduleDeferredTimeout(request.batchId, deferredDeadline);
       return {
         ok: false,
         batchId: request.batchId,
@@ -1155,7 +1244,7 @@ export const createExternalAgentLeaseManager = (
     ) {
       return false;
     }
-    if (idleDeadlineMs !== null && nowMs() >= idleDeadlineMs) {
+    if (idleDeadlineMs !== null && watchdogNowMs() >= idleDeadlineMs) {
       return false;
     }
     const nowIso = now();
@@ -1186,7 +1275,7 @@ export const createExternalAgentLeaseManager = (
   const executeTool = async (
     request: BridgeExecuteToolRequest,
   ): Promise<BridgeExecuteToolResponse> => {
-    const startMs = nowMs();
+    const startMs = watchdogNowMs();
     const meta = deps.getToolMeta?.(request.toolName);
     const riskLevel: ExternalRiskLevel = classifyExternalRisk({
       toolName: request.toolName,
@@ -1209,7 +1298,7 @@ export const createExternalAgentLeaseManager = (
         batchId: request.context.batchId ?? null,
         outcome: 'blocked',
         summary: errorMessage,
-        durationMs: Math.max(0, nowMs() - startMs),
+        durationMs: Math.max(0, watchdogNowMs() - startMs),
         errorCode: 'TOOL_FORBIDDEN',
       });
       return {
@@ -1234,7 +1323,7 @@ export const createExternalAgentLeaseManager = (
         batchId: request.context.batchId ?? null,
         outcome: 'blocked',
         summary: errorMessage,
-        durationMs: Math.max(0, nowMs() - startMs),
+        durationMs: Math.max(0, watchdogNowMs() - startMs),
         errorCode: 'GROUP_FORBIDDEN',
       });
       return {
@@ -1259,7 +1348,7 @@ export const createExternalAgentLeaseManager = (
         batchId: request.context.batchId ?? null,
         outcome: 'blocked',
         summary: errorMessage,
-        durationMs: Math.max(0, nowMs() - startMs),
+        durationMs: Math.max(0, watchdogNowMs() - startMs),
         errorCode: 'GROUP_FORBIDDEN',
       });
       return {
@@ -1289,7 +1378,7 @@ export const createExternalAgentLeaseManager = (
           batchId: request.context.batchId ?? null,
           outcome: 'blocked',
           summary: errorMessage,
-          durationMs: Math.max(0, nowMs() - startMs),
+          durationMs: Math.max(0, watchdogNowMs() - startMs),
           errorCode,
         });
         return {
@@ -1331,7 +1420,7 @@ export const createExternalAgentLeaseManager = (
           batchId: request.context.batchId ?? null,
           outcome: isBlocked ? 'blocked' : 'failed',
           summary: errorMessage,
-          durationMs: Math.max(0, nowMs() - startMs),
+          durationMs: Math.max(0, watchdogNowMs() - startMs),
           errorCode,
         });
         return {
@@ -1354,7 +1443,7 @@ export const createExternalAgentLeaseManager = (
         batchId: request.context.batchId ?? null,
         outcome: 'dry_run',
         summary: dryRunSummary.summary,
-        durationMs: Math.max(0, nowMs() - startMs),
+        durationMs: Math.max(0, watchdogNowMs() - startMs),
       });
       return {
         ok: true,
@@ -1378,7 +1467,7 @@ export const createExternalAgentLeaseManager = (
           scope: request.context.scope,
           outcome: 'blocked',
           summary: errorMessage,
-          durationMs: Math.max(0, nowMs() - startMs),
+          durationMs: Math.max(0, watchdogNowMs() - startMs),
           errorCode: 'LEASE_BUSY',
         });
         return {
@@ -1421,7 +1510,7 @@ export const createExternalAgentLeaseManager = (
           scope: request.context.scope,
           outcome: ok ? 'ok' : 'failed',
           summary: ok ? outcome.summary : (outcome.kind === 'blocked' ? outcome.message : '只读执行失败'),
-          durationMs: Math.max(0, nowMs() - startMs),
+          durationMs: Math.max(0, watchdogNowMs() - startMs),
           ...(ok ? {} : { errorCode: outcome.kind === 'blocked' ? outcome.code : 'TOOL_FAILED' }),
         });
         return {
@@ -1538,7 +1627,7 @@ export const createExternalAgentLeaseManager = (
           batchId: targetBatchId,
           outcome: 'failed',
           summary: message,
-          durationMs: Math.max(0, nowMs() - startMs),
+          durationMs: Math.max(0, watchdogNowMs() - startMs),
           errorCode: 'TOOL_EXCEPTION',
         });
         return {
@@ -1571,7 +1660,7 @@ export const createExternalAgentLeaseManager = (
           batchId: targetBatchId,
           outcome: outcome.kind === 'blocked' ? 'blocked' : 'failed',
           summary: errorMessage,
-          durationMs: Math.max(0, nowMs() - startMs),
+          durationMs: Math.max(0, watchdogNowMs() - startMs),
           errorCode,
         });
         return {
@@ -1624,7 +1713,7 @@ export const createExternalAgentLeaseManager = (
         batchId: targetBatchId,
         outcome: 'ok',
         summary: outcome.summary,
-        durationMs: Math.max(0, nowMs() - startMs),
+        durationMs: Math.max(0, watchdogNowMs() - startMs),
       });
 
       if (managedAutoBatch) {

@@ -1,6 +1,7 @@
 // @vitest-environment node
 import crypto from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { pathToFileURL } from 'node:url';
 import path from 'node:path';
 
 const handlers = new Map<string, (...args: any[]) => Promise<any>>();
@@ -82,9 +83,15 @@ vi.mock('./db', () => ({
   bumpCollectionGenerations: bumpCollectionGenerationsMock,
 }));
 
+let mainEv: { sender: { getURL: () => string; isDestroyed: () => boolean }; senderFrame: { parent: null } };
+
 describe('journal library backend', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     handlers.clear();
+    const { registerMainWindowSender } = await import('./ipcSenderGuard');
+    const mainSender = { getURL: () => pathToFileURL(path.resolve('dist/index.html')).href, isDestroyed: () => false };
+    registerMainWindowSender(mainSender);
+    mainEv = { sender: mainSender, senderFrame: { parent: null } };
     ipcMainMock.handle.mockClear();
     ipcMainMock.removeHandler.mockClear();
     fsMock.access.mockReset();
@@ -106,7 +113,13 @@ describe('journal library backend', () => {
     broadcastDBUpdatedMock.mockClear();
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    try {
+      const { resetIpcSenderRegistryForTests } = await import('./ipcSenderGuard');
+      resetIpcSenderRegistryForTests();
+    } catch {
+      // ignore
+    }
     vi.useRealTimers();
     vi.resetModules();
   });
@@ -234,7 +247,7 @@ describe('journal library backend', () => {
     expect(handler).toBeTruthy();
 
     const result = await handler!(
-      {},
+      mainEv,
       path.join('C:\\Documents\\LifeManager\\Journals', '2026', '2026-03', '2026-03-18.md'),
     );
 
@@ -271,7 +284,7 @@ describe('journal library backend', () => {
       '2026-03',
       '2026-03-18.md',
     );
-    const result = await handler!({}, filePath, '');
+    const result = await handler!(mainEv, filePath, '');
 
     expect(result).toEqual({ success: true, updatedAt: expect.any(String) });
     expect(journalsState.data.journals['2026-03-18']).toEqual(
@@ -313,7 +326,7 @@ describe('journal library backend', () => {
     const handler = handlers.get('journal-library:upsert-entry');
     expect(handler).toBeTruthy();
 
-    const result = await handler!({}, {
+    const result = await handler!(mainEv, {
       date: '2026-03-18',
       lifeLog: 'new body',
       showInLibrary: true,
@@ -340,7 +353,7 @@ describe('journal library backend', () => {
 
     const handler = handlers.get('journal-library:update-meta');
     expect(handler).toBeTruthy();
-    const result = await handler!({}, { date: '2026-03-18', mood: '开心', starred: true });
+    const result = await handler!(mainEv, { date: '2026-03-18', mood: '开心', starred: true });
 
     expect(result.success).toBe(true);
     expect(result.updatedAt).toBe(result.journal.updatedAt);
@@ -375,7 +388,7 @@ describe('journal library backend', () => {
     };
 
     const handler = handlers.get('journal-library:upsert-entry')!;
-    const result = await handler({}, {
+    const result = await handler(mainEv, {
       date: '2026-03-18',
       lifeLog: '# 默认模板不应覆写',
       showInLibrary: true,
@@ -406,11 +419,11 @@ describe('journal library backend', () => {
     journalsState.data.settings = { schedule: { dayStartHour: 4 } };
 
     const readDir = handlers.get('journal-library:read-dir')!;
-    const dirResult = await readDir({});
+    const dirResult = await readDir(mainEv);
     expect(dirResult.todayDate).toBe('2026-06-04');
 
     const upsert = handlers.get('journal-library:upsert-entry')!;
-    const upsertResult = await upsert({}, {
+    const upsertResult = await upsert(mainEv, {
       date: '',
       lifeLog: '凌晨复盘',
       showInLibrary: true,
@@ -420,7 +433,7 @@ describe('journal library backend', () => {
     expect(broadcastDBUpdatedMock).toHaveBeenCalledWith(null, 'journals', journalsState.data.journals);
 
     vi.setSystemTime(new Date('2026-06-05T04:15:00'));
-    const afterStart = await readDir({});
+    const afterStart = await readDir(mainEv);
     expect(afterStart.todayDate).toBe('2026-06-05');
   });
 
@@ -800,7 +813,7 @@ describe('journal library backend', () => {
         '2026-03-18': { date: '2026-03-18', lifeLog: '原始正文', showInLibrary: true },
       };
 
-      const revealRes = await handlers.get('journal-library:reveal')!({}, mirrorPath);
+      const revealRes = await handlers.get('journal-library:reveal')!(mainEv, mirrorPath);
       expect(revealRes.success).toBe(true);
       expect(revealRes.conflict).toMatchObject({
         kind: 'external-modified',
@@ -810,7 +823,7 @@ describe('journal library backend', () => {
 
       // Another external edit before write-file from app
       vfs.files.set(mirrorPath, '保存前外部再次修改');
-      const writeRes = await handlers.get('journal-library:write-file')!({}, mirrorPath, '应用内新保存正文');
+      const writeRes = await handlers.get('journal-library:write-file')!(mainEv, mirrorPath, '应用内新保存正文');
       expect(writeRes.success).toBe(true);
       expect(writeRes.conflict).toMatchObject({
         kind: 'external-modified',
@@ -850,7 +863,7 @@ describe('journal library backend', () => {
       mod.setupJournalLibraryHandlers();
 
       const writeRes = await handlers.get('journal-library:write-file')!(
-        null,
+        mainEv,
         'C:\\Documents\\LifeManager\\Journals\\2026\\2026-12\\2026-12-19.md',
         '青柠汽水与晨跑记录',
       );
@@ -859,7 +872,7 @@ describe('journal library backend', () => {
       const ftsRepo = createFtsIndexRepository(memDb);
       expect(ftsRepo.searchRecords({ query: '青柠汽水' }).some((r) => r.recordKey === 'journal:2026-12-19')).toBe(true);
 
-      const upsertRes = await handlers.get('journal-library:upsert-entry')!(null, {
+      const upsertRes = await handlers.get('journal-library:upsert-entry')!(mainEv, {
         date: '2026-12-20',
         lifeLog: '琥珀晚霞散步笔记',
         showInLibrary: true,
@@ -910,13 +923,13 @@ describe('journal library backend', () => {
     const upsertHandler = handlers.get('journal-library:upsert-entry')!;
     const readHandler = handlers.get('journal-library:read-file')!;
 
-    const writeV1Promise = writeHandler({}, filePath, 'v1-old');
+    const writeV1Promise = writeHandler(mainEv, filePath, 'v1-old');
     await vi.waitFor(() => {
       expect(mkdirCalls).toBe(1);
     });
 
     // While v1's mirror mkdir is blocked inside mirrorQueue, v2 commits to main DB
-    const writeV2Promise = writeHandler({}, filePath, 'v2-latest');
+    const writeV2Promise = writeHandler(mainEv, filePath, 'v2-latest');
     await vi.waitFor(() => {
       expect(journalsState.data.journals['2026-03-18']?.lifeLog).toBe('v2-latest');
     });
@@ -940,12 +953,12 @@ describe('journal library backend', () => {
       }
     });
 
-    const readPromise = readHandler({}, filePath);
+    const readPromise = readHandler(mainEv, filePath);
     await vi.waitFor(() => {
       expect(mkdirCalls).toBe(1);
     });
 
-    const upsertV3Promise = upsertHandler({}, {
+    const upsertV3Promise = upsertHandler(mainEv, {
       date: '2026-03-18',
       lifeLog: 'v3-from-upsert',
       showInLibrary: true,
@@ -975,7 +988,7 @@ describe('journal library backend', () => {
     });
     fsMock.readdir.mockResolvedValue([]);
 
-    const preRestoreWrite = writeHandler({}, filePath, 'v3-before-restore');
+    const preRestoreWrite = writeHandler(mainEv, filePath, 'v3-before-restore');
     await vi.waitFor(() => {
       expect(mkdirCalls).toBe(1);
     });
@@ -996,8 +1009,9 @@ describe('journal library backend', () => {
     const mod = await import('./journalLibrary');
     mod.setupJournalLibraryHandlers();
 
-    const mainSender = { getURL: () => '', isDestroyed: () => false };
-    const auxSender = { getURL: () => '', isDestroyed: () => false };
+    const trustedBase = pathToFileURL(path.resolve('dist/index.html')).href;
+    const mainSender = { getURL: () => trustedBase, isDestroyed: () => false };
+    const auxSender = { getURL: () => `${trustedBase}?focusFloating=1`, isDestroyed: () => false };
     senderGuard.registerMainWindowSender(mainSender);
     senderGuard.registerAuxiliaryWindowSender(auxSender);
 
@@ -1067,7 +1081,7 @@ describe('journal library backend', () => {
       mod.setupJournalLibraryHandlers();
 
       const updateMeta = handlers.get('journal-library:update-meta')!;
-      const res = (await updateMeta(null, { date: '2026-12-24', mood: '   ' })) as {
+      const res = (await updateMeta(mainEv, { date: '2026-12-24', mood: '   ' })) as {
         success: boolean;
         journal?: { mood?: string };
       };
@@ -1079,7 +1093,7 @@ describe('journal library backend', () => {
 
       // Also verifies upsert-entry trims mood and shared FTS repository reads fresh state
       const upsertEntry = handlers.get('journal-library:upsert-entry')!;
-      const res2 = (await upsertEntry(null, {
+      const res2 = (await upsertEntry(mainEv, {
         date: '2026-12-24',
         lifeLog: '更新后的日记正文',
         mood: '  calm  ',
@@ -1108,16 +1122,16 @@ describe('journal library backend', () => {
     fsMock.rename.mockResolvedValue(undefined);
     journalsState.data.journals = {};
 
-    await handlers.get('journal-library:upsert-entry')!(null, {
+    await handlers.get('journal-library:upsert-entry')!(mainEv, {
       date: '2026-12-26',
       lifeLog: '测试世代递增',
     });
     await handlers.get('journal-library:write-file')!(
-      null,
+      mainEv,
       path.join(mod.getJournalRoot(), '2026', '2026-12', '2026-12-26.md'),
       '改写内容',
     );
-    await handlers.get('journal-library:update-meta')!(null, {
+    await handlers.get('journal-library:update-meta')!(mainEv, {
       date: '2026-12-26',
       mood: 'happy',
     });

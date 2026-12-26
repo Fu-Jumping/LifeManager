@@ -98,19 +98,23 @@ export const ensureLocalMediaAuthorized = async (sources: MediaSource[]) => {
     batchToAuthorize.push(filePath);
   }
 
+  const MEDIA_AUTH_BATCH_SIZE = 200;
+
   if (batchToAuthorize.length > 0 && window.electronAPI?.authorizeMediaPaths) {
-    const authorizationPromise = window.electronAPI
-      .authorizeMediaPaths(batchToAuthorize)
-      .then(() => {
-        for (const filePath of batchToAuthorize) {
+    const authorizeMediaPaths = window.electronAPI.authorizeMediaPaths;
+    const authorizationPromise = (async () => {
+      for (let offset = 0; offset < batchToAuthorize.length; offset += MEDIA_AUTH_BATCH_SIZE) {
+        const chunk = batchToAuthorize.slice(offset, offset + MEDIA_AUTH_BATCH_SIZE);
+        await authorizeMediaPaths(chunk);
+        for (const filePath of chunk) {
           authorizedLocalMediaPaths.add(filePath);
         }
-      })
-      .finally(() => {
-        for (const filePath of batchToAuthorize) {
-          pendingAuthorizationByPath.delete(filePath);
-        }
-      });
+      }
+    })().finally(() => {
+      for (const filePath of batchToAuthorize) {
+        pendingAuthorizationByPath.delete(filePath);
+      }
+    });
 
     for (const filePath of batchToAuthorize) {
       pendingAuthorizationByPath.set(filePath, authorizationPromise);

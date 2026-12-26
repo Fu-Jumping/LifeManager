@@ -46,6 +46,7 @@ export interface BridgeMcpRequestContext {
   clientId: ExternalClientId | string;
   scope: BridgeScope;
   allowedGroups?: McpToolDomainGroup[];
+  tokenType?: 'master' | 'scoped';
 }
 
 export type BridgeMcpHandler = (
@@ -651,12 +652,8 @@ export function createExternalBridgeServer(
       }
 
       deps.onActivity?.({ method, path: pathname, clientId: resolvedAuth.clientId });
-      const commitClientId =
-        resolvedAuth.tokenType === 'master' && resolvedAuth.clientId === 'external'
-          ? 'master'
-          : resolvedAuth.clientId;
       const result = await deps.executor.commitBatch(batchId, {
-        clientId: commitClientId,
+        clientId: resolvedAuth.clientId,
       });
       sendJson(
         res,
@@ -705,13 +702,9 @@ export function createExternalBridgeServer(
       }
 
       deps.onActivity?.({ method, path: pathname, clientId: resolvedAuth.clientId });
-      const undoClientId =
-        resolvedAuth.tokenType === 'master' && resolvedAuth.clientId === 'external'
-          ? 'master'
-          : resolvedAuth.clientId;
       const result = await deps.executor.undoBatch(batchId, {
         ...(body.force === true ? { force: true } : {}),
-        clientId: undoClientId,
+        clientId: resolvedAuth.clientId,
         scope: effectiveScope,
       });
       sendJson(
@@ -747,12 +740,7 @@ export function createExternalBridgeServer(
         return;
       }
 
-      const mcpClientId =
-        auth.tokenType === 'master' && auth.clientId === 'external'
-          ? 'master'
-          : auth.clientId;
-
-      deps.onActivity?.({ method, path: pathname, clientId: mcpClientId });
+      deps.onActivity?.({ method, path: pathname, clientId: auth.clientId });
 
       if (!deps.mcpHandler) {
         sendJson(res, 501, {
@@ -766,9 +754,10 @@ export function createExternalBridgeServer(
       const effectiveScope = resolveEffectiveScope(auth.scope, req.headers);
 
       await deps.mcpHandler(req, res, {
-        clientId: mcpClientId,
+        clientId: auth.clientId,
         scope: effectiveScope,
         allowedGroups: auth.allowedGroups,
+        tokenType: auth.tokenType,
       });
       return;
     }

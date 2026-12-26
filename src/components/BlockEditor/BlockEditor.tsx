@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { v4 as uuidv4 } from 'uuid';
 import { parseMarkdown, serializeMarkdown } from '../../utils/markdownUtils';
 import type { Block, BlockType } from '../../utils/markdownUtils';
+import { getPlainTextLengthFromHtml, sanitizeBlockInlineHtml } from '../../utils/htmlSanitize';
 import { filePathToLifeManagerFileUrl } from '../../utils/urlUtils';
 import BlockItem from './BlockItem';
 import Toolbar from './Toolbar';
@@ -324,14 +325,11 @@ const BlockEditor: React.FC<BlockEditorProps> = ({
       }
 
       const prevEl = editorRef.current?.querySelector(`[data-block-id="${prevId}"]`) as HTMLElement | null;
-      let prevTextLen = prevEl?.textContent?.length ?? 0;
-      if (!prevEl) {
-        const temp = document.createElement('div');
-        temp.innerHTML = prevBlock.content;
-        prevTextLen = temp.textContent?.length ?? 0;
-      }
+      const prevTextLen = prevEl
+        ? (prevEl.textContent?.length ?? 0)
+        : getPlainTextLengthFromHtml(prevBlock.content);
 
-      const newContent = prevBlock.content + currentBlock.content;
+      const newContent = sanitizeBlockInlineHtml(prevBlock.content + currentBlock.content);
       const updatedPrev = { ...prevBlock, content: newContent };
       const newBlocks = [...prev];
       newBlocks[idx - 1] = updatedPrev;
@@ -700,7 +698,7 @@ const BlockEditor: React.FC<BlockEditorProps> = ({
 
     if (!startEditable && endEditable) {
       const endBoundary = normalizeBoundaryIntoEditable(endEl, range.endContainer, range.endOffset, endBlockId);
-      const rightHtml = getHtmlAfter(endEl, endBoundary.startContainer, endBoundary.startOffset);
+      const rightHtml = sanitizeBlockInlineHtml(getHtmlAfter(endEl, endBoundary.startContainer, endBoundary.startOffset));
       endEl.innerHTML = rightHtml;
       const updatedEnd = { ...prevBlocks[to], content: rightHtml };
       const newBlocks = [...prevBlocks];
@@ -714,7 +712,8 @@ const BlockEditor: React.FC<BlockEditorProps> = ({
 
     if (startEditable && !endEditable) {
       const startBoundary = normalizeBoundaryIntoEditable(startEl, range.startContainer, range.startOffset, startBlockId);
-      const { html: leftHtml, textLen: leftTextLen } = getHtmlBefore(startEl, startBoundary.startContainer, startBoundary.startOffset);
+      const { html: rawLeftHtml, textLen: leftTextLen } = getHtmlBefore(startEl, startBoundary.startContainer, startBoundary.startOffset);
+      const leftHtml = sanitizeBlockInlineHtml(rawLeftHtml);
       startEl.innerHTML = leftHtml;
       const updatedStart = { ...prevBlocks[from], content: leftHtml };
       const newBlocks = [...prevBlocks];
@@ -730,9 +729,10 @@ const BlockEditor: React.FC<BlockEditorProps> = ({
     const startBoundary = normalizeBoundaryIntoEditable(startEl, range.startContainer, range.startOffset, startBlockId);
     const endBoundary = normalizeBoundaryIntoEditable(endEl, range.endContainer, range.endOffset, endBlockId);
 
-    const { html: leftHtml, textLen: leftTextLen } = getHtmlBefore(startEl, startBoundary.startContainer, startBoundary.startOffset);
-    const rightHtml = getHtmlAfter(endEl, endBoundary.startContainer, endBoundary.startOffset);
-    const merged = leftHtml + rightHtml;
+    const { html: rawLeftHtml, textLen: leftTextLen } = getHtmlBefore(startEl, startBoundary.startContainer, startBoundary.startOffset);
+    const leftHtml = sanitizeBlockInlineHtml(rawLeftHtml);
+    const rightHtml = sanitizeBlockInlineHtml(getHtmlAfter(endEl, endBoundary.startContainer, endBoundary.startOffset));
+    const merged = sanitizeBlockInlineHtml(leftHtml + rightHtml);
 
     // Manually update DOM to bypass BlockItem's activeElement protection
     // This ensures the visual state reflects the merge immediately
@@ -985,6 +985,9 @@ const BlockEditor: React.FC<BlockEditorProps> = ({
         ref={editorRef}
         onMouseDownCapture={handleContentMouseDownCapture}
         onKeyDownCapture={handleContentKeyDownCapture}
+        onDrop={(e) => {
+          if (!readOnly) e.preventDefault();
+        }}
         data-placeholder={placeholder}
       >
         {blocks.map((block, i) => {

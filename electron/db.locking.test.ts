@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import { pathToFileURL } from 'node:url';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
@@ -18,12 +19,23 @@ const ipcMainMock = {
 
 class BrowserWindowMock {
   static getAllWindows = vi.fn(() => browserWindowInstances);
-  webContents = { send: vi.fn() };
+  webContents = {
+    send: vi.fn(),
+    getURL: vi.fn(() => pathToFileURL(path.resolve('dist/index.html')).href),
+    isDestroyed: vi.fn(() => false),
+  };
   isDestroyed = vi.fn(() => false);
   constructor() {
     browserWindowInstances.push(this);
   }
 }
+
+const createMainSenderEvent = async () => {
+  const { registerMainWindowSender } = await import('./ipcSenderGuard');
+  const win = browserWindowInstances[0] ?? new BrowserWindowMock();
+  registerMainWindowSender(win.webContents);
+  return { sender: win.webContents, senderFrame: { parent: null } };
+};
 
 const appMock = {
   getPath: vi.fn(() => currentUserData),
@@ -54,7 +66,13 @@ afterAll(() => {
   }
 });
 
-afterEach(() => {
+afterEach(async () => {
+  try {
+    const { resetIpcSenderRegistryForTests } = await import('./ipcSenderGuard');
+    resetIpcSenderRegistryForTests();
+  } catch {
+    // ignore if module wasn't loaded
+  }
   vi.restoreAllMocks();
   vi.resetModules();
   vi.doUnmock('./storage/sqliteStore');
@@ -299,6 +317,7 @@ describe('SQLite error classification, busy retry, and external write lease guar
     await mod.setupDB();
 
     const win = new BrowserWindowMock();
+    const mainEv = await createMainSenderEvent();
     expect(typeof mod.broadcastAllDBCollections).toBe('function');
     mod.broadcastAllDBCollections(null);
     expect(win.webContents.send).toHaveBeenCalled();
@@ -310,15 +329,15 @@ describe('SQLite error classification, busy retry, and external write lease guar
       throw new Error('外部 AI 正在协同整理记录，当前处于只读观战模式，暂不能保存本地修改。');
     });
 
-    await expect(handlers.get('db:write')!({}, { tasks: [] })).rejects.toThrow(/只读观战模式/);
-    await expect(handlers.get('db:update')!({ sender: null }, 'tasks', [])).rejects.toThrow(/只读观战模式/);
-    await expect(handlers.get('db:chat-mutate')!({ sender: null }, { type: 'delete-session', sessionId: 's1' })).rejects.toThrow(/只读观战模式/);
-    await expect(handlers.get('db:replace-all')!({ sender: null }, { tasks: [], habits: [] })).rejects.toThrow(/只读观战模式/);
-    await expect(handlers.get('db:clear-all')!({}, { keepSettings: true })).rejects.toThrow(/只读观战模式/);
+    await expect(handlers.get('db:write')!(mainEv, { tasks: [] })).rejects.toThrow(/只读观战模式/);
+    await expect(handlers.get('db:update')!(mainEv, 'tasks', [])).rejects.toThrow(/只读观战模式/);
+    await expect(handlers.get('db:chat-mutate')!(mainEv, { type: 'delete-session', sessionId: 's1' })).rejects.toThrow(/只读观战模式/);
+    await expect(handlers.get('db:replace-all')!(mainEv, { tasks: [], habits: [] })).rejects.toThrow(/只读观战模式/);
+    await expect(handlers.get('db:clear-all')!(mainEv, { keepSettings: true })).rejects.toThrow(/只读观战模式/);
     expect(blockedChannels).toEqual(['db:write', 'db:update', 'db:chat-mutate', 'db:replace-all', 'db:clear-all']);
 
     // Read IPC and main-process mutateMainDB must remain unblocked
-    expect(handlers.get('db:read')!()).toBeTruthy();
+    expect(handlers.get('db:read')!(mainEv)).toBeTruthy();
     const createdId = await mod.mutateMainDB((draft) => {
       draft.tasks.push({
         id: 'main-mutated-task',
@@ -335,7 +354,7 @@ describe('SQLite error classification, busy retry, and external write lease guar
 
     // Clearing guard restores renderer write IPC
     mod.setExternalWriteLeaseGuard(null);
-    const afterClear = await handlers.get('db:update')!({ sender: null }, 'tasks', []);
+    const afterClear = await handlers.get('db:update')!(mainEv, 'tasks', []);
     expect(afterClear.tasks).toEqual([]);
 
     const candidate = mod.getMainDB() as unknown as { close?: () => void };

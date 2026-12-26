@@ -1,6 +1,7 @@
 // @vitest-environment node
 import fs from 'node:fs/promises';
 import os from 'node:os';
+import { pathToFileURL } from 'node:url';
 import path from 'node:path';
 import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -60,10 +61,16 @@ vi.mock('./db', () => ({
   getMainSqliteDatabase: vi.fn(() => sqliteDb),
 }));
 
+let mainEv: { sender: { getURL: () => string; isDestroyed: () => boolean }; senderFrame: { parent: null } };
+
 describe('notes UI handlers FTS5 sync and atomic writes', () => {
   beforeEach(async () => {
     handlers.clear();
     storeState.clear();
+    const { registerMainWindowSender } = await import('./ipcSenderGuard');
+    const mainSender = { getURL: () => pathToFileURL(path.resolve('dist/index.html')).href, isDestroyed: () => false };
+    registerMainWindowSender(mainSender);
+    mainEv = { sender: mainSender, senderFrame: { parent: null } };
     tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'lm-notes-fts-'));
     notesRoot = path.join(tempRoot, 'Notes');
     externalImportDir = path.join(tempRoot, 'Import');
@@ -76,6 +83,12 @@ describe('notes UI handlers FTS5 sync and atomic writes', () => {
   });
 
   afterEach(async () => {
+    try {
+      const { resetIpcSenderRegistryForTests } = await import('./ipcSenderGuard');
+      resetIpcSenderRegistryForTests();
+    } catch {
+      // ignore
+    }
     if (sqliteDb) {
       sqliteDb.close();
       sqliteDb = null;
@@ -102,8 +115,8 @@ describe('notes UI handlers FTS5 sync and atomic writes', () => {
 
     // 1. 新建文件并写入内容
     const createdPath = path.join(notesRoot, 'alpha.md');
-    expect(await createHandler({}, createdPath, 'file')).toMatchObject({ success: true });
-    expect(await writeHandler({}, createdPath, '今天研究量子纠缠笔记内容')).toMatchObject({ success: true });
+    expect(await createHandler(mainEv, createdPath, 'file')).toMatchObject({ success: true });
+    expect(await writeHandler(mainEv, createdPath, '今天研究量子纠缠笔记内容')).toMatchObject({ success: true });
     expect(ftsRepo.searchNotes({ query: '量子纠缠' }).map((r) => r.notePath)).toEqual(['alpha.md']);
 
     // 确保无临时 .tmp 文件残留
@@ -112,46 +125,46 @@ describe('notes UI handlers FTS5 sync and atomic writes', () => {
 
     // 2. 更新标签元数据后立即可按标签检索
     expect(
-      await writeMetaHandler({}, { version: 1, docs: { 'alpha.md': { tags: ['物理前沿'] } } }),
+      await writeMetaHandler(mainEv, { version: 1, docs: { 'alpha.md': { tags: ['物理前沿'] } } }),
     ).toMatchObject({ success: true });
     expect(ftsRepo.searchNotes({ query: '物理前沿' }).map((r) => r.notePath)).toEqual(['alpha.md']);
 
     // 3. 重命名单文件：移除旧路径、写入新路径且保留标签
     const renamedPath = path.join(notesRoot, 'beta.md');
-    expect(await renameHandler({}, createdPath, renamedPath)).toMatchObject({ success: true });
+    expect(await renameHandler(mainEv, createdPath, renamedPath)).toMatchObject({ success: true });
     expect(ftsRepo.searchNotes({ query: '量子纠缠' }).map((r) => r.notePath)).toEqual(['beta.md']);
     expect(ftsRepo.searchNotes({ query: '物理前沿' }).map((r) => r.notePath)).toEqual(['beta.md']);
 
     // 4. 移动单文件进子文件夹
     const archiveDir = path.join(notesRoot, 'archive');
-    expect(await createHandler({}, archiveDir, 'directory')).toMatchObject({ success: true });
+    expect(await createHandler(mainEv, archiveDir, 'directory')).toMatchObject({ success: true });
     const movedPath = path.join(archiveDir, 'beta.md');
-    expect(await moveHandler({}, renamedPath, movedPath)).toMatchObject({ success: true });
+    expect(await moveHandler(mainEv, renamedPath, movedPath)).toMatchObject({ success: true });
     expect(ftsRepo.searchNotes({ query: '量子纠缠' }).map((r) => r.notePath)).toEqual(['archive/beta.md']);
 
     // 5. 重命名文件夹：整批刷新子文件索引路径
     const renamedDir = path.join(notesRoot, 'saved');
-    expect(await renameHandler({}, archiveDir, renamedDir)).toMatchObject({ success: true });
+    expect(await renameHandler(mainEv, archiveDir, renamedDir)).toMatchObject({ success: true });
     expect(ftsRepo.searchNotes({ query: '量子纠缠' }).map((r) => r.notePath)).toEqual(['saved/beta.md']);
 
     // 6. 导入外部 Markdown 文件
     const externalMd = path.join(externalImportDir, 'imported-note.md');
     await fs.writeFile(externalMd, '导入文档包含火星探测记录', 'utf-8');
-    expect(await importHandler({}, externalMd, notesRoot)).toMatchObject({ success: true });
+    expect(await importHandler(mainEv, externalMd, notesRoot)).toMatchObject({ success: true });
     expect(ftsRepo.searchNotes({ query: '火星探测' }).map((r) => r.notePath)).toEqual(['imported-note.md']);
 
     // 7. 删除单文件与删除文件夹：清除幽灵索引
-    expect(await deleteHandler({}, path.join(notesRoot, 'imported-note.md'))).toMatchObject({ success: true });
+    expect(await deleteHandler(mainEv, path.join(notesRoot, 'imported-note.md'))).toMatchObject({ success: true });
     expect(ftsRepo.searchNotes({ query: '火星探测' })).toEqual([]);
 
-    expect(await deleteHandler({}, renamedDir)).toMatchObject({ success: true });
+    expect(await deleteHandler(mainEv, renamedDir)).toMatchObject({ success: true });
     expect(ftsRepo.searchNotes({ query: '量子纠缠' })).toEqual([]);
 
     // 8. 切换笔记根目录：按新目录全量重刷索引
     const nextRoot = path.join(tempRoot, 'NextNotes');
     await fs.mkdir(nextRoot, { recursive: true });
     await fs.writeFile(path.join(nextRoot, 'welcome.md'), '新目录包含木星观测日志', 'utf-8');
-    expect(await setRootHandler({}, nextRoot)).toMatchObject({ success: true });
+    expect(await setRootHandler(mainEv, nextRoot)).toMatchObject({ success: true });
     expect(ftsRepo.searchNotes({ query: '木星观测' }).map((r) => r.notePath)).toEqual(['welcome.md']);
   });
 });

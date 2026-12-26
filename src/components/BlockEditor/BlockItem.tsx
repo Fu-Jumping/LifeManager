@@ -1,5 +1,6 @@
 import React, { useRef, useLayoutEffect } from 'react';
 import { isSafeImageSrc } from '../../utils/urlUtils';
+import { sanitizeBlockInlineHtml } from '../../utils/htmlSanitize';
 
 const escapeHtml = (value: string): string => value
   .replace(/&/g, '&amp;')
@@ -165,13 +166,14 @@ const BlockItem: React.FC<BlockItemProps> = ({
     if (!el) return;
 
     const hasPendingShortcutCaret = pendingShortcutCaretRef.current !== null;
-    if (block.content !== el.innerHTML) {
+    const sanitizedBlockContent = sanitizeBlockInlineHtml(block.content);
+    if (sanitizedBlockContent !== el.innerHTML) {
       const isActive = document.activeElement === el;
       const isEmpty = el.innerHTML === '' && (el.textContent ?? '') === '';
 
       if (!isComposingRef.current && (!isActive || isEmpty || hasPendingShortcutCaret)) {
-        el.innerHTML = block.content;
-        const nextEmpty = !block.content || block.content === '<br>' || block.content === '<br/>' || block.content.trim() === '';
+        el.innerHTML = sanitizedBlockContent;
+        const nextEmpty = !sanitizedBlockContent || sanitizedBlockContent === '<br>' || sanitizedBlockContent === '<br/>' || sanitizedBlockContent.trim() === '';
         el.setAttribute('data-empty', nextEmpty ? 'true' : 'false');
       }
     }
@@ -187,7 +189,7 @@ const BlockItem: React.FC<BlockItemProps> = ({
   const commitContentFromElement = (target: HTMLDivElement) => {
     // Only update content if it actually changed to avoid cursor jumping
     // (React sometimes triggers onInput for other reasons)
-    const newContent = target.innerHTML;
+    const newContent = sanitizeBlockInlineHtml(target.innerHTML);
 
     // Update data-empty attribute dynamically for immediate CSS feedback
     const isEmpty = !newContent || newContent === '<br>' || newContent === '<br/>' || newContent.trim() === '';
@@ -242,10 +244,10 @@ const BlockItem: React.FC<BlockItemProps> = ({
               inlineEl.parentNode?.removeChild(inlineEl);
             }
           }
-          nextHtmlContent = clone.innerHTML;
-          target.innerHTML = nextHtmlContent;
+          nextHtmlContent = sanitizeBlockInlineHtml(clone.innerHTML);
+          target.innerHTML = sanitizeBlockInlineHtml(nextHtmlContent);
         } else {
-          nextHtmlContent = escapeHtml(shortcut.content);
+          nextHtmlContent = sanitizeBlockInlineHtml(escapeHtml(shortcut.content));
           target.textContent = shortcut.content;
         }
         pendingShortcutCaretRef.current = nextCaretOffset;
@@ -355,7 +357,7 @@ const BlockItem: React.FC<BlockItemProps> = ({
       // Convert fragment to HTML string for the new block
       const tempDiv = document.createElement('div');
       tempDiv.appendChild(rightFragment);
-      const rightContent = tempDiv.innerHTML;
+      const rightContent = sanitizeBlockInlineHtml(tempDiv.innerHTML);
       
       // 2. Clone range to get the "left" part (or just delete right part from current?)
       // It's safer to extract left part similarly to avoid mutating DOM before state update?
@@ -369,10 +371,10 @@ const BlockItem: React.FC<BlockItemProps> = ({
       
       const tempDivLeft = document.createElement('div');
       tempDivLeft.appendChild(leftFragment);
-      const leftContent = tempDivLeft.innerHTML;
+      const leftContent = sanitizeBlockInlineHtml(tempDivLeft.innerHTML);
 
       if (contentRef.current) {
-        contentRef.current.innerHTML = leftContent;
+        contentRef.current.innerHTML = sanitizeBlockInlineHtml(leftContent);
       }
       splitBlock(block.id, leftContent, rightContent);
       
@@ -470,6 +472,9 @@ const BlockItem: React.FC<BlockItemProps> = ({
         data-block-id={block.id}
         onFocus={readOnly ? undefined : () => focusBlock(block.id)}
         onKeyDown={readOnly ? undefined : handleKeyDown}
+        onDrop={(e) => {
+          e.preventDefault();
+        }}
         onMouseDown={readOnly ? undefined : (e) => {
           e.preventDefault();
           (e.currentTarget as HTMLDivElement).focus();
@@ -504,74 +509,149 @@ const BlockItem: React.FC<BlockItemProps> = ({
     }
   };
 
-  const handlePaste = (e: React.ClipboardEvent<HTMLDivElement>) => {
-    if (readOnly || block.type === 'image') return;
-    const plainText = e.clipboardData?.getData('text/plain');
-    if (typeof plainText !== 'string') return;
-    e.preventDefault();
+  const insertPlainTextIntoBlock = (plainText: string, preferredRange?: Range | null) => {
     if (!plainText) return;
 
     const normalized = plainText.replace(/\r\n?/g, '\n');
     const lines = normalized.split('\n');
     const el = contentRef.current;
+
+    const resolveTargetRange = (): Range | null => {
+      if (!el) return null;
+      if (
+        preferredRange
+        && el.contains(preferredRange.startContainer)
+        && el.contains(preferredRange.endContainer)
+      ) {
+        return preferredRange;
+      }
+      const selection = window.getSelection();
+      if (
+        selection
+        && selection.rangeCount > 0
+      ) {
+        const current = selection.getRangeAt(0);
+        if (el.contains(current.startContainer) && el.contains(current.endContainer)) {
+          return current;
+        }
+      }
+      return null;
+    };
+
+    const targetRange = resolveTargetRange();
+
     if (lines.length === 1) {
       const escaped = escapeHtml(lines[0]);
       if (el) {
-        const selection = window.getSelection();
-        if (selection && selection.rangeCount > 0 && el.contains(selection.getRangeAt(0).startContainer) && el.contains(selection.getRangeAt(0).endContainer)) {
-          const range = selection.getRangeAt(0);
-          range.deleteContents();
+        if (targetRange) {
+          targetRange.deleteContents();
           const textNode = document.createTextNode(lines[0]);
-          range.insertNode(textNode);
-          range.setStartAfter(textNode);
-          range.collapse(true);
-          selection.removeAllRanges();
-          selection.addRange(range);
+          targetRange.insertNode(textNode);
+          targetRange.setStartAfter(textNode);
+          targetRange.collapse(true);
+          const selection = window.getSelection();
+          if (selection) {
+            selection.removeAllRanges();
+            selection.addRange(targetRange);
+          }
         } else {
           el.appendChild(document.createTextNode(lines[0]));
         }
-        const nextHtml = el.innerHTML;
+        const nextHtml = sanitizeBlockInlineHtml(el.innerHTML);
         el.setAttribute('data-empty', nextHtml.trim() === '' ? 'true' : 'false');
         updateBlock(block.id, { content: nextHtml });
       } else {
-        updateBlock(block.id, { content: (block.content || '') + escaped });
+        updateBlock(block.id, { content: sanitizeBlockInlineHtml((block.content || '') + escaped) });
       }
       return;
     }
 
-    // 多行纯文本粘贴：在光标处拆分并安全转义，避免整段 HTML 注入或换行合并。
-    if (el) {
-      const selection = window.getSelection();
-      if (selection && selection.rangeCount > 0) {
-        const range = selection.getRangeAt(0);
-        if (el.contains(range.startContainer) && el.contains(range.endContainer)) {
-          const leftRange = range.cloneRange();
-          leftRange.selectNodeContents(el);
-          leftRange.setEnd(range.startContainer, range.startOffset);
-          const leftDiv = document.createElement('div');
-          leftDiv.appendChild(leftRange.cloneContents());
-          const rightRange = range.cloneRange();
-          rightRange.selectNodeContents(el);
-          rightRange.setStart(range.endContainer, range.endOffset);
-          const rightDiv = document.createElement('div');
-          rightDiv.appendChild(rightRange.cloneContents());
+    // 多行纯文本粘贴/拖拽：在光标处拆分并安全转义，避免整段 HTML 注入或换行合并。
+    if (el && targetRange) {
+      const leftRange = targetRange.cloneRange();
+      leftRange.selectNodeContents(el);
+      leftRange.setEnd(targetRange.startContainer, targetRange.startOffset);
+      const leftDiv = document.createElement('div');
+      leftDiv.appendChild(leftRange.cloneContents());
+      const rightRange = targetRange.cloneRange();
+      rightRange.selectNodeContents(el);
+      rightRange.setStart(targetRange.endContainer, targetRange.endOffset);
+      const rightDiv = document.createElement('div');
+      rightDiv.appendChild(rightRange.cloneContents());
 
-          const firstHtml = leftDiv.innerHTML + escapeHtml(lines[0]);
-          const lastHtml = escapeHtml(lines[lines.length - 1]) + rightDiv.innerHTML;
-          el.innerHTML = firstHtml;
-          el.setAttribute('data-empty', firstHtml.trim() === '' ? 'true' : 'false');
-          const restParts = [...lines.slice(1, -1).map(escapeHtml), lastHtml];
-          splitBlock(block.id, firstHtml, restParts.join('\n'), lines[lines.length - 1].length);
-          return;
+      const firstHtml = sanitizeBlockInlineHtml(leftDiv.innerHTML + escapeHtml(lines[0]));
+      const lastHtml = sanitizeBlockInlineHtml(escapeHtml(lines[lines.length - 1]) + rightDiv.innerHTML);
+      el.innerHTML = sanitizeBlockInlineHtml(firstHtml);
+      el.setAttribute('data-empty', firstHtml.trim() === '' ? 'true' : 'false');
+      const restParts = [...lines.slice(1, -1).map(escapeHtml), lastHtml];
+      splitBlock(block.id, firstHtml, restParts.join('\n'), lines[lines.length - 1].length);
+      return;
+    }
+
+    const fallbackFirst = sanitizeBlockInlineHtml((block.content || '') + escapeHtml(lines[0]));
+    const fallbackRest = lines.slice(1).map((line) => sanitizeBlockInlineHtml(escapeHtml(line)));
+    splitBlock(
+      block.id,
+      fallbackFirst,
+      fallbackRest.join('\n'),
+      lines[lines.length - 1].length,
+    );
+  };
+
+  const handlePaste = (e: React.ClipboardEvent<HTMLDivElement>) => {
+    if (readOnly || block.type === 'image') return;
+    const plainText = e.clipboardData?.getData('text/plain');
+    if (typeof plainText !== 'string') return;
+    e.preventDefault();
+    insertPlainTextIntoBlock(plainText);
+  };
+
+  const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (readOnly || block.type === 'image') return;
+
+    const dt = e.dataTransfer;
+    let plainText = dt?.getData('text/plain') ?? '';
+    if (!plainText) {
+      const html = dt?.getData('text/html') ?? '';
+      if (html) {
+        const sanitizedHtml = sanitizeBlockInlineHtml(html);
+        if (typeof DOMParser !== 'undefined') {
+          const doc = new DOMParser().parseFromString(sanitizedHtml, 'text/html');
+          plainText = doc.body?.textContent ?? '';
+        } else {
+          plainText = sanitizedHtml.replace(/<[^>]+>/g, '');
         }
       }
     }
-    splitBlock(
-      block.id,
-      (block.content || '') + escapeHtml(lines[0]),
-      lines.slice(1).map(escapeHtml).join('\n'),
-      lines[lines.length - 1].length,
-    );
+
+    if (!plainText) return;
+
+    const el = contentRef.current;
+    let dropRange: Range | null = null;
+    if (el && Number.isFinite(e.clientX) && Number.isFinite(e.clientY)) {
+      const caretDoc = document as Document & {
+        caretRangeFromPoint?: (x: number, y: number) => Range | null;
+        caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node; offset: number } | null;
+      };
+      let candidate: Range | null = null;
+      if (typeof caretDoc.caretRangeFromPoint === 'function') {
+        candidate = caretDoc.caretRangeFromPoint(e.clientX, e.clientY);
+      } else if (typeof caretDoc.caretPositionFromPoint === 'function') {
+        const pos = caretDoc.caretPositionFromPoint(e.clientX, e.clientY);
+        if (pos?.offsetNode) {
+          candidate = document.createRange();
+          candidate.setStart(pos.offsetNode, pos.offset);
+          candidate.collapse(true);
+        }
+      }
+      if (candidate && el.contains(candidate.startContainer) && el.contains(candidate.endContainer)) {
+        dropRange = candidate;
+      }
+    }
+
+    insertPlainTextIntoBlock(plainText, dropRange);
   };
 
   const commonProps = {
@@ -582,6 +662,7 @@ const BlockItem: React.FC<BlockItemProps> = ({
     onCompositionStart: handleCompositionStart,
     onCompositionEnd: handleCompositionEnd,
     onPaste: handlePaste,
+    onDrop: handleDrop,
     onKeyDown: handleKeyDown,
     suppressContentEditableWarning: true,
     'data-placeholder': getPlaceholder(),

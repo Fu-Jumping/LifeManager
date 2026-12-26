@@ -101,6 +101,16 @@ const nativeImageMock = {
     getSize: () => ({ width: 100, height: 100 }),
     resize: () => ({ toJPEG: () => Buffer.from('jpeg') }),
   })),
+  createFromBuffer: vi.fn((buf: Buffer) => ({
+    isEmpty: () => !buf || buf.byteLength === 0,
+    getSize: () => ({ width: 100, height: 100 }),
+    resize: () => ({
+      toJPEG: () => buf,
+      toPNG: () => buf,
+    }),
+    toJPEG: () => buf,
+    toPNG: () => buf,
+  })),
 };
 
 const screenMock = {
@@ -123,12 +133,13 @@ class BrowserWindowMock {
   static fromWebContents = vi.fn();
 
   id = browserWindowInstances.length + 1;
+  currentUrl = 'http://localhost:5173/';
   webContents = {
     send: vi.fn(),
     setZoomFactor: vi.fn(),
     setZoomLevel: vi.fn(),
     getZoomFactor: vi.fn(() => 1),
-    getURL: vi.fn(() => 'http://localhost:5173/?focusFloating=1'),
+    getURL: vi.fn(() => this.currentUrl),
     isLoadingMainFrame: vi.fn(() => false),
     isLoading: vi.fn(() => false),
     on: vi.fn(),
@@ -137,8 +148,12 @@ class BrowserWindowMock {
   };
   on = vi.fn();
   once = vi.fn();
-  loadURL = vi.fn(async () => {});
-  loadFile = vi.fn(async () => {});
+  loadURL = vi.fn(async (url: string) => {
+    this.currentUrl = url;
+  });
+  loadFile = vi.fn(async (filePath: string) => {
+    this.currentUrl = `file:///${filePath.replace(/\\/g, '/')}`;
+  });
   setMenuBarVisibility = vi.fn();
   isDestroyed = vi.fn(() => false);
   isMinimized = vi.fn(() => false);
@@ -508,10 +523,15 @@ vi.mock('../src/shared/startupTheme', async (importOriginal) => {
 vi.mock('./mediaAccess', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./mediaAccess')>();
   return {
+    ...actual,
+    addAuthorizedMediaGrants: vi.fn(() => ({ version: 2, roots: [], files: [] })),
     addAuthorizedMediaRoots: vi.fn(() => []),
     authorizeMediaFilesForSession: vi.fn((paths: string[]) => paths),
+    authorizeMediaFilesForSessionAsync: vi.fn(async (paths: string[]) => paths),
+    clearAuthorizedMediaGrants: vi.fn(),
     clearSessionAuthorizedMediaFiles: vi.fn(),
     clampThumbnailSize: vi.fn((size: number) => size),
+    collectAuthorizedMediaGrants: vi.fn(() => ({ roots: [], files: [] })),
     collectAuthorizedMediaRoots: vi.fn(() => []),
     createMediaThumbnailCacheKey: vi.fn(() => 'thumb-key'),
     extractNotesExportFilePathFromUrl: actual.extractNotesExportFilePathFromUrl,
@@ -526,6 +546,8 @@ vi.mock('./mediaAccess', async (importOriginal) => {
     isTrustedMediaSender: vi.fn(() => true),
     MEDIA_THUMBNAIL_FAILURE_TTL_MS: 1000,
     parseHttpByteRange: vi.fn(() => null),
+    pruneMissingAuthorizedMediaGrants: vi.fn(() => ({ version: 2, roots: [], files: [] })),
+    readAuthorizedMediaGrants: vi.fn(() => ({ version: 2, roots: [], files: [] })),
     readAuthorizedMediaRoots: vi.fn(() => []),
     resolveLifemanagerRequestPath: vi.fn(() => 'C:\\file.png'),
   };
@@ -537,6 +559,11 @@ vi.mock('./saveImage', () => ({
 }));
 
 const originalArgv = [...process.argv];
+
+const mainEvent = (win?: BrowserWindowMock) => ({
+  sender: (win ?? browserWindowInstances[0])?.webContents,
+  senderFrame: { parent: null },
+});
 
 describe('main window bootstrap', () => {
   beforeAll(async () => {
@@ -585,11 +612,12 @@ describe('main window bootstrap', () => {
   });
 
   afterEach(async () => {
+    const win = browserWindowInstances[0];
     const stopHandler = ipcMainMock.handle.mock.calls.find(([channel]) => channel === 'focus-session:stop')?.[1] as
       | ((event: unknown, options: { save: boolean }) => Promise<unknown>)
       | undefined;
-    if (stopHandler) {
-      await stopHandler({}, { save: false }).catch(() => {});
+    if (stopHandler && win && !win.isDestroyed()) {
+      await stopHandler(mainEvent(win), { save: false }).catch(() => {});
     }
     const beforeQuitCalls = appMock.on.mock.calls.filter(([eventName]) => eventName === 'before-quit');
     for (const [, listener] of beforeQuitCalls) {
@@ -675,9 +703,13 @@ describe('main window bootstrap', () => {
     const snapshotHandler = ipcMainMock.on.mock.calls.find(
       ([channel]) => channel === 'app:get-startup-snapshot',
     )?.[1] as
-      | ((event: { returnValue: unknown }) => void)
+      | ((event: { sender: unknown; senderFrame: { parent: null }; returnValue: unknown }) => void)
       | undefined;
-    const event = { returnValue: undefined } as { returnValue: unknown };
+    const event = {
+      sender: browserWindowInstances[0]?.webContents,
+      senderFrame: { parent: null },
+      returnValue: undefined,
+    } as { sender: unknown; senderFrame: { parent: null }; returnValue: unknown };
 
     snapshotHandler?.(event);
 
@@ -761,18 +793,24 @@ describe('main window bootstrap', () => {
     await Promise.resolve();
     await Promise.resolve();
 
-    const firstWindow = browserWindowInstances[0];
-    const closedListener = firstWindow?.on.mock.calls.find(([eventName]) => eventName === 'closed')?.[1] as
+    const firstWindow = browserWindowInstances[0]!;
+    const showFloatingHandler = ipcMainMock.handle.mock.calls.find(([channel]) => channel === 'focus-floating:show')?.[1] as
+      | ((event: unknown) => Promise<unknown>)
+      | undefined;
+    await showFloatingHandler?.(mainEvent(firstWindow));
+    const floatingWindow = browserWindowInstances[1]!;
+
+    const closedListener = firstWindow.on.mock.calls.find(([eventName]) => eventName === 'closed')?.[1] as
       | (() => void)
       | undefined;
     closedListener?.();
 
     const revealHandler = ipcMainMock.handle.mock.calls.find(([channel]) => channel === 'focus-floating:reveal-main')?.[1] as
-      | (() => boolean)
+      | ((event: unknown) => boolean)
       | undefined;
-    revealHandler?.();
+    revealHandler?.(mainEvent(floatingWindow));
 
-    const recreated = browserWindowInstances[1];
+    const recreated = browserWindowInstances[2];
     expect(recreated).toBeTruthy();
     expect(recreated?.show).toHaveBeenCalledTimes(1);
     expect(recreated?.focus).toHaveBeenCalledTimes(1);
@@ -829,16 +867,16 @@ describe('main window bootstrap', () => {
     const win = browserWindowInstances[0];
     BrowserWindowMock.fromWebContents.mockReturnValue(win);
     const handler = ipcMainMock.handle.mock.calls.find(([channel]) => channel === 'window-control:set-fullscreen')?.[1] as
-      | ((event: { sender: unknown }, enabled: boolean) => boolean)
+      | ((event: { sender: unknown; senderFrame?: { parent: unknown } }, enabled: boolean) => boolean)
       | undefined;
 
     expect(handler).toBeTruthy();
 
-    const enterResult = handler?.({ sender: win?.webContents }, true);
+    const enterResult = handler?.({ sender: win?.webContents, senderFrame: { parent: null } }, true);
     expect(win?.setFullScreen).toHaveBeenCalledWith(true);
     expect(enterResult).toBe(true);
 
-    const exitResult = handler?.({ sender: win?.webContents }, false);
+    const exitResult = handler?.({ sender: win?.webContents, senderFrame: { parent: null } }, false);
     expect(win?.setFullScreen).toHaveBeenCalledWith(false);
     expect(exitResult).toBe(false);
   });
@@ -875,7 +913,7 @@ describe('main window bootstrap', () => {
     const getDisplaySettingsHandler = ipcMainMock.handle.mock.calls.find(
       ([channel]) => channel === 'focus-floating:get-display-settings',
     )?.[1] as
-      | (() => unknown)
+      | ((_event: unknown) => unknown)
       | undefined;
     const updateDisplaySettingsHandler = ipcMainMock.handle.mock.calls.find(
       ([channel]) => channel === 'focus-floating:update-display-settings',
@@ -883,13 +921,13 @@ describe('main window bootstrap', () => {
       | ((_event: unknown, patch: unknown) => unknown)
       | undefined;
 
-    expect(getDisplaySettingsHandler?.()).toEqual({
+    expect(getDisplaySettingsHandler?.(mainEvent())).toEqual({
       layoutPreset: 'standard',
       showTargetName: true,
       width: 260,
       height: 128,
     });
-    expect(updateDisplaySettingsHandler?.({}, {
+    expect(updateDisplaySettingsHandler?.(mainEvent(), {
       layoutPreset: 'bar',
       showTargetName: false,
     })).toEqual({
@@ -907,7 +945,7 @@ describe('main window bootstrap', () => {
         height: 72,
       },
     );
-    expect(getDisplaySettingsHandler?.()).toEqual({
+    expect(getDisplaySettingsHandler?.(mainEvent())).toEqual({
       layoutPreset: 'bar',
       showTargetName: false,
       width: 320,
@@ -921,12 +959,12 @@ describe('main window bootstrap', () => {
     await Promise.resolve();
 
     const showFloatingHandler = ipcMainMock.handle.mock.calls.find(([channel]) => channel === 'focus-floating:show')?.[1] as
-      | (() => Promise<unknown>)
+      | ((_event: unknown) => Promise<unknown>)
       | undefined;
     const getDebugSnapshotHandler = ipcMainMock.handle.mock.calls.find(
       ([channel]) => channel === 'focus-floating:get-debug-snapshot',
     )?.[1] as
-      | (() => unknown)
+      | ((_event: unknown) => unknown)
       | undefined;
     const updateDisplaySettingsHandler = ipcMainMock.handle.mock.calls.find(
       ([channel]) => channel === 'focus-floating:update-display-settings',
@@ -934,10 +972,10 @@ describe('main window bootstrap', () => {
       | ((_event: unknown, patch: unknown) => unknown)
       | undefined;
 
-    await showFloatingHandler?.();
-    updateDisplaySettingsHandler?.({}, { width: 220, height: 72 });
+    await showFloatingHandler?.(mainEvent());
+    updateDisplaySettingsHandler?.(mainEvent(), { width: 220, height: 72 });
 
-    expect(getDebugSnapshotHandler?.()).toEqual({
+    expect(getDebugSnapshotHandler?.(mainEvent())).toEqual({
       displaySettings: {
         layoutPreset: 'standard',
         showTargetName: true,
@@ -965,18 +1003,18 @@ describe('main window bootstrap', () => {
     await Promise.resolve();
 
     const showFloatingHandler = ipcMainMock.handle.mock.calls.find(([channel]) => channel === 'focus-floating:show')?.[1] as
-      | (() => Promise<unknown>)
+      | ((_event: unknown) => Promise<unknown>)
       | undefined;
     const moveByDeltaHandler = ipcMainMock.handle.mock.calls.find(([channel]) => channel === 'focus-floating:move-by-delta')?.[1] as
       | ((_event: unknown, delta: unknown) => unknown)
       | undefined;
 
-    await showFloatingHandler?.();
+    await showFloatingHandler?.(mainEvent());
     const floating = browserWindowInstances[1];
     floating?.webContents.send.mockClear();
 
     expect(moveByDeltaHandler).toBeTruthy();
-    const moved = moveByDeltaHandler?.({}, { deltaX: 30, deltaY: 20 });
+    const moved = moveByDeltaHandler?.(mainEvent(), { deltaX: 30, deltaY: 20 });
 
     expect(moved).toBe(true);
     expect(floating?.setPosition).toHaveBeenCalledWith(1660, 908);
@@ -998,13 +1036,13 @@ describe('main window bootstrap', () => {
     await Promise.resolve();
 
     const showFloatingHandler = ipcMainMock.handle.mock.calls.find(([channel]) => channel === 'focus-floating:show')?.[1] as
-      | (() => Promise<unknown>)
+      | ((_event: unknown) => Promise<unknown>)
       | undefined;
     const resizeByDeltaHandler = ipcMainMock.handle.mock.calls.find(([channel]) => channel === 'focus-floating:resize-by-delta')?.[1] as
       | ((_event: unknown, delta: unknown) => unknown)
       | undefined;
 
-    await showFloatingHandler?.();
+    await showFloatingHandler?.(mainEvent());
     const main = browserWindowInstances[0];
     const floating = browserWindowInstances[1];
     if (floating) {
@@ -1014,7 +1052,7 @@ describe('main window bootstrap', () => {
     main?.webContents.send.mockClear();
 
     expect(resizeByDeltaHandler).toBeTruthy();
-    const resized = resizeByDeltaHandler?.({}, { edge: 'se', deltaX: 60, deltaY: 52 });
+    const resized = resizeByDeltaHandler?.(mainEvent(), { edge: 'se', deltaX: 60, deltaY: 52 });
 
     expect(resized).toBe(true);
     expect(floating?.setContentBounds).toHaveBeenCalledWith({
@@ -1053,7 +1091,7 @@ describe('main window bootstrap', () => {
       | ((event: unknown, input: unknown) => Promise<unknown>)
       | undefined;
 
-    await startHandler?.({}, {
+    await startHandler?.(mainEvent(), {
       mode: 'stopwatch',
       customMinutes: 25,
       initialTimeSeconds: 0,
@@ -1081,7 +1119,7 @@ describe('main window bootstrap', () => {
 
     expect(setIdlePreviewHandler).toBeTruthy();
 
-    const snapshot = setIdlePreviewHandler?.({}, {
+    const snapshot = setIdlePreviewHandler?.(mainEvent(win), {
       mode: 'pomodoro',
       customMinutes: 25,
       initialTimeSeconds: 1500,
@@ -1114,7 +1152,7 @@ describe('main window bootstrap', () => {
       | ((event: unknown, input: unknown) => Promise<unknown>)
       | undefined;
 
-    await startHandler?.({}, {
+    await startHandler?.(mainEvent(), {
       mode: 'stopwatch',
       customMinutes: 25,
       initialTimeSeconds: 0,
@@ -1141,20 +1179,20 @@ describe('main window bootstrap', () => {
       | ((event: unknown, options: unknown) => Promise<unknown>)
       | undefined;
     const showFloatingHandler = ipcMainMock.handle.mock.calls.find(([channel]) => channel === 'focus-floating:show')?.[1] as
-      | (() => Promise<unknown>)
+      | ((event: unknown) => Promise<unknown>)
       | undefined;
 
-    await showFloatingHandler?.();
+    await showFloatingHandler?.(mainEvent(main));
     const floating = browserWindowInstances[1];
 
-    await startHandler?.({}, {
+    await startHandler?.(mainEvent(main), {
       mode: 'custom',
       customMinutes: 1,
       initialTimeSeconds: 60,
       selection: { type: 'custom', label: '写计划' },
       soundsEnabled: true,
     });
-    await stopHandler?.({}, { save: false, completed: true });
+    await stopHandler?.(mainEvent(main), { save: false, completed: true });
 
     expect(main?.webContents.send).toHaveBeenCalledWith('focus-session:completed', expect.objectContaining({
       status: 'completed',
@@ -1178,20 +1216,20 @@ describe('main window bootstrap', () => {
       | ((event: unknown, options: unknown) => Promise<unknown>)
       | undefined;
     const showFloatingHandler = ipcMainMock.handle.mock.calls.find(([channel]) => channel === 'focus-floating:show')?.[1] as
-      | (() => Promise<unknown>)
+      | ((event: unknown) => Promise<unknown>)
       | undefined;
 
-    await showFloatingHandler?.();
+    await showFloatingHandler?.(mainEvent(main));
     const floating = browserWindowInstances[1];
 
-    await startHandler?.({}, {
+    await startHandler?.(mainEvent(main), {
       mode: 'custom',
       customMinutes: 1,
       initialTimeSeconds: 60,
       selection: { type: 'custom', label: '写计划' },
       soundsEnabled: true,
     });
-    await stopHandler?.({}, { save: false, completed: true });
+    await stopHandler?.(mainEvent(main), { save: false, completed: true });
 
     expect(main?.webContents.send).not.toHaveBeenCalledWith('focus-session:completed', expect.anything());
     expect(floating?.webContents.send).toHaveBeenCalledWith('focus-session:completed', expect.objectContaining({
@@ -1217,20 +1255,20 @@ describe('main window bootstrap', () => {
       | ((event: unknown, options: unknown) => Promise<unknown>)
       | undefined;
     const showFloatingHandler = ipcMainMock.handle.mock.calls.find(([channel]) => channel === 'focus-floating:show')?.[1] as
-      | (() => Promise<unknown>)
+      | ((event: unknown) => Promise<unknown>)
       | undefined;
 
-    await showFloatingHandler?.();
+    await showFloatingHandler?.(mainEvent(main));
     const floating = browserWindowInstances[1];
 
-    await startHandler?.({}, {
+    await startHandler?.(mainEvent(main), {
       mode: 'custom',
       customMinutes: 1,
       initialTimeSeconds: 60,
       selection: { type: 'custom', label: '最小化主窗完成提醒' },
       soundsEnabled: true,
     });
-    await stopHandler?.({}, { save: false, completed: true });
+    await stopHandler?.(mainEvent(main), { save: false, completed: true });
 
     expect(main?.webContents.send).not.toHaveBeenCalledWith('focus-session:completed', expect.anything());
     expect(floating?.webContents.send).toHaveBeenCalledWith('focus-session:completed', expect.objectContaining({
@@ -1270,25 +1308,25 @@ describe('main window bootstrap', () => {
       | ((event: unknown, options: unknown) => Promise<unknown>)
       | undefined;
     const showFloatingHandler = ipcMainMock.handle.mock.calls.find(([channel]) => channel === 'focus-floating:show')?.[1] as
-      | (() => Promise<unknown>)
+      | ((event: unknown) => Promise<unknown>)
       | undefined;
     const hideFloatingHandler = ipcMainMock.handle.mock.calls.find(([channel]) => channel === 'focus-floating:hide')?.[1] as
-      | (() => unknown)
+      | ((event: unknown) => unknown)
       | undefined;
 
-    await showFloatingHandler?.();
+    await showFloatingHandler?.(mainEvent(main));
     const floating = browserWindowInstances[1];
     floating?.isVisible.mockReturnValue(false);
-    hideFloatingHandler?.();
+    hideFloatingHandler?.(mainEvent(main));
 
-    await startHandler?.({}, {
+    await startHandler?.(mainEvent(main), {
       mode: 'custom',
       customMinutes: 1,
       initialTimeSeconds: 60,
       selection: { type: 'custom', label: '写计划' },
       soundsEnabled: true,
     });
-    await stopHandler?.({}, { save: false, completed: true });
+    await stopHandler?.(mainEvent(main), { save: false, completed: true });
 
     expect(main?.webContents.send).toHaveBeenCalledWith('focus-session:completed', expect.objectContaining({
       status: 'completed',
@@ -1311,7 +1349,7 @@ describe('main window bootstrap', () => {
     const beforeQuitEvent = { preventDefault: vi.fn() };
     dialogMock.showMessageBox.mockResolvedValue({ response: 1 });
 
-    await startHandler?.({}, {
+    await startHandler?.(mainEvent(), {
       mode: 'stopwatch',
       customMinutes: 25,
       initialTimeSeconds: 0,
@@ -1349,7 +1387,7 @@ describe('main window bootstrap', () => {
     const beforeQuitEvent = { preventDefault: vi.fn() };
     dialogMock.showMessageBox.mockResolvedValue({ response: 1 });
 
-    await startHandler?.({}, {
+    await startHandler?.(mainEvent(), {
       mode: 'stopwatch',
       customMinutes: 25,
       initialTimeSeconds: 0,
@@ -1384,7 +1422,7 @@ describe('main window bootstrap', () => {
     const beforeQuitEvent = { preventDefault: vi.fn() };
     dialogMock.showMessageBox.mockResolvedValue({ response: 0 });
 
-    await startHandler?.({}, {
+    await startHandler?.(mainEvent(), {
       mode: 'stopwatch',
       customMinutes: 25,
       initialTimeSeconds: 0,
@@ -1428,7 +1466,11 @@ describe('main window bootstrap', () => {
       )?.[1] as
         | ((event: { returnValue: unknown }) => void)
         | undefined;
-      const event = { returnValue: undefined } as { returnValue: unknown };
+      const event = { ...mainEvent(), returnValue: undefined } as {
+        sender: unknown;
+        senderFrame: { parent: null };
+        returnValue: unknown;
+      };
 
       snapshotHandler?.(event);
 
@@ -1457,15 +1499,15 @@ describe('main window bootstrap', () => {
     expect(main?.webContents.setZoomFactor).toHaveBeenCalledWith(1.1);
 
     const getZoomHandler = ipcMainMock.handle.mock.calls.find(([channel]) => channel === 'app:get-zoom-factor')?.[1] as
-      | (() => number)
+      | ((event?: unknown) => number)
       | undefined;
     const setZoomHandler = ipcMainMock.handle.mock.calls.find(([channel]) => channel === 'app:set-zoom-factor')?.[1] as
       | ((event: unknown, factor: number, options?: { silent?: boolean }) => Promise<number>)
       | undefined;
 
-    expect(getZoomHandler?.()).toBe(1.1);
+    expect(getZoomHandler?.(mainEvent(main))).toBe(1.1);
 
-    const result = await setZoomHandler?.({}, 1.2, { silent: true });
+    const result = await setZoomHandler?.(mainEvent(main), 1.2, { silent: true });
     expect(result).toBe(1.2);
     expect(main?.webContents.setZoomFactor).toHaveBeenLastCalledWith(1.2);
     expect(main?.webContents.send).toHaveBeenCalledWith('lifemanager:zoom-changed', {
@@ -1550,20 +1592,20 @@ describe('main window bootstrap', () => {
     };
 
     const getStatusHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'external-agent:get-status')?.[1] as
-      | (() => Promise<{ running: boolean; port: number | null }>)
+      | ((_e?: unknown) => Promise<{ running: boolean; port: number | null }>)
       | undefined;
     const genConfigHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'external-agent:generate-client-config')?.[1] as
       | ((_e: unknown, opts: { clientId: string; transport?: string }) => { clientId: string; content: string })
       | undefined;
     const forceAbortHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'external-agent:force-abort-lease')?.[1] as
-      | (() => Promise<{ ok: boolean; restored: boolean }>)
+      | ((_e?: unknown) => Promise<{ ok: boolean; restored: boolean }>)
       | undefined;
 
-    const status = await getStatusHandler?.();
+    const status = await getStatusHandler?.(mainEvent());
     expect(status?.running).toBe(true);
     expect(status?.port).toBe(discovery.port);
 
-    const snippet = genConfigHandler?.({}, { clientId: 'codex', transport: 'http' });
+    const snippet = genConfigHandler?.(mainEvent(), { clientId: 'codex', transport: 'http' });
     expect(snippet?.clientId).toBe('codex');
     expect(snippet?.content).toContain(String(discovery.port));
 
@@ -1597,7 +1639,7 @@ describe('main window bootstrap', () => {
     // Force abort restores snapshot, broadcasts full DB/Notes/Journal refresh, and unblocks human writes
     broadcastAllDBCollectionsMock.mockClear();
     browserWindowInstances[0]?.webContents.send.mockClear();
-    const abortRes = await forceAbortHandler?.();
+    const abortRes = await forceAbortHandler?.(mainEvent());
     expect(abortRes).toEqual(expect.objectContaining({ ok: true, restored: true }));
     expect(() => capturedDbWriteGuard?.('db:update')).not.toThrow();
     expect(broadcastAllDBCollectionsMock).toHaveBeenCalledWith(null);
@@ -1627,10 +1669,10 @@ describe('main window bootstrap', () => {
       | ((_e: unknown, opts: unknown) => Promise<unknown>)
       | undefined;
     const getLeaseHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'external-agent:get-lease-state')?.[1] as
-      | (() => { mode: string; deferredFocusCount: number })
+      | ((_e?: unknown) => { mode: string; deferredFocusCount: number })
       | undefined;
 
-    await startHandler?.({}, {
+    await startHandler?.(mainEvent(), {
       mode: 'custom',
       customMinutes: 25,
       initialTimeSeconds: 1500,
@@ -1651,12 +1693,12 @@ describe('main window bootstrap', () => {
     expect(beginJson.ok).toBe(true);
 
     mutateMainDBMock.mockClear();
-    await stopHandler?.({}, { save: true, completed: true });
+    await stopHandler?.(mainEvent(), { save: true, completed: true });
 
     // Buffered into Pending Tray instead of racing main DB
     expect(mutateMainDBMock).not.toHaveBeenCalled();
     expect(defaultMainDb.data.focusLogs).toHaveLength(0);
-    expect(getLeaseHandler?.()?.deferredFocusCount).toBe(1);
+    expect(getLeaseHandler?.(mainEvent())?.deferredFocusCount).toBe(1);
     expect(trayManagerInstance.setExternalAgentNotice).toHaveBeenCalledWith(
       'AI 正在协同整理记录 · 专注完成已暂存待入库',
     );
@@ -1667,14 +1709,15 @@ describe('main window bootstrap', () => {
       headers: {
         Authorization: `Bearer ${discovery.token}`,
         'Content-Type': 'application/json',
+        'X-Lifemanager-Client': 'antigravity',
       },
       body: JSON.stringify({ batchId: beginJson.batchId }),
     });
     expect(commitRes.status).toBe(200);
 
     await vi.waitFor(() => {
-      expect(getLeaseHandler?.()?.mode).toBe('idle');
-      expect(getLeaseHandler?.()?.deferredFocusCount).toBe(0);
+      expect(getLeaseHandler?.(mainEvent())?.mode).toBe('idle');
+      expect(getLeaseHandler?.(mainEvent())?.deferredFocusCount).toBe(0);
     });
     expect(defaultMainDb.data.focusLogs).toHaveLength(1);
     expect(defaultMainDb.data.dailyStats).toHaveLength(1);
@@ -1741,10 +1784,10 @@ describe('main window bootstrap', () => {
       | ((_e: unknown, opts: unknown) => Promise<unknown>)
       | undefined;
     const getLeaseHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'external-agent:get-lease-state')?.[1] as
-      | (() => { mode: string; deferredFocusCount: number })
+      | ((_e?: unknown) => { mode: string; deferredFocusCount: number })
       | undefined;
 
-    await startHandler?.({}, {
+    await startHandler?.(mainEvent(), {
       mode: 'custom',
       customMinutes: 25,
       initialTimeSeconds: 1500,
@@ -1763,8 +1806,8 @@ describe('main window bootstrap', () => {
     });
     expect(((await beginRes.json()) as { ok: boolean }).ok).toBe(true);
 
-    await stopHandler?.({}, { save: true, completed: true });
-    expect(getLeaseHandler?.()?.deferredFocusCount).toBe(1);
+    await stopHandler?.(mainEvent(), { save: true, completed: true });
+    expect(getLeaseHandler?.(mainEvent())?.deferredFocusCount).toBe(1);
     expect(defaultMainDb.data.focusLogs).toHaveLength(0);
 
     appMock.quit.mockClear();
@@ -1779,7 +1822,7 @@ describe('main window bootstrap', () => {
       expect(defaultMainDb.data.focusLogs).toHaveLength(1);
       expect(appMock.quit).toHaveBeenCalledTimes(1);
     });
-    expect(getLeaseHandler?.()?.mode).toBe('idle');
+    expect(getLeaseHandler?.(mainEvent())?.mode).toBe('idle');
   });
 
   it('does not quit on window-all-closed when running in headless bridge mode', async () => {
@@ -1847,9 +1890,9 @@ describe('main window bootstrap', () => {
       | undefined;
 
     dialogMock.showSaveDialog.mockClear();
-    await expect(exportPkgHandler?.({}, {})).rejects.toThrow(/只读观战模式/);
-    await expect(exportJsonHandler?.({}, {})).rejects.toThrow(/只读观战模式/);
-    await expect(restorePkgHandler?.({}, { filePath: path.join(currentUserDataDir, 'fake.zip') })).rejects.toThrow(/只读观战模式/);
+    await expect(exportPkgHandler?.(mainEvent(), {})).rejects.toThrow(/只读观战模式/);
+    await expect(exportJsonHandler?.(mainEvent(), {})).rejects.toThrow(/只读观战模式/);
+    await expect(restorePkgHandler?.(mainEvent(), { filePath: path.join(currentUserDataDir, 'fake.zip') })).rejects.toThrow(/只读观战模式/);
     expect(dialogMock.showSaveDialog).not.toHaveBeenCalled();
 
     const beforeQuitListener = appMock.on.mock.calls.find(([eventName]) => eventName === 'before-quit')?.[1] as
@@ -1967,7 +2010,7 @@ describe('main window bootstrap', () => {
     updateZoomMock.mockClear();
     const win = browserWindowInstances[0];
     win.webContents.setZoomFactor.mockClear();
-    await setZoomHandler?.({}, 1.25);
+    await setZoomHandler?.(mainEvent(win), 1.25);
 
     expect(win.webContents.setZoomFactor).toHaveBeenCalled();
     expect(updateZoomMock).not.toHaveBeenCalled();
@@ -2043,18 +2086,18 @@ describe('main window bootstrap', () => {
       }),
     );
 
-    const exportDuringDialog = exportPkgHandler!({ sender: mainWin.webContents }, {});
+    const exportDuringDialog = exportPkgHandler!(mainEvent(mainWin), {});
     await Promise.resolve();
     expect(mockBackupOperationInFlight).toBe(false);
 
-    await startHandler!({}, {
+    await startHandler!(mainEvent(mainWin), {
       mode: 'custom',
       customMinutes: 25,
       initialTimeSeconds: 1500,
       selection: { type: 'custom', label: '弹窗期间专注' },
       soundsEnabled: false,
     });
-    await stopHandler!({}, { save: true, completed: true });
+    await stopHandler!(mainEvent(mainWin), { save: true, completed: true });
     expect(defaultMainDb.data.focusLogs).toHaveLength(1);
 
     resolveSaveDialog({ canceled: true, filePath: '' });
@@ -2068,7 +2111,7 @@ describe('main window bootstrap', () => {
         resolveOpenDialog = resolve;
       }),
     );
-    const pickDuringDialog = pickInspectHandler!({ sender: mainWin.webContents });
+    const pickDuringDialog = pickInspectHandler!(mainEvent(mainWin));
     await Promise.resolve();
     expect(mockBackupOperationInFlight).toBe(false);
     resolveOpenDialog({ canceled: true, filePaths: [] });
@@ -2085,19 +2128,19 @@ describe('main window bootstrap', () => {
 
     const exportDir = path.join(currentUserDataDir, 'exports');
     fs.mkdirSync(exportDir, { recursive: true });
-    const exportIoPromise = exportPkgHandler!({ sender: mainWin.webContents }, { defaultDir: exportDir });
+    const exportIoPromise = exportPkgHandler!(mainEvent(mainWin), { defaultDir: exportDir });
     await vi.waitFor(() => {
       expect(mockBackupOperationInFlight).toBe(true);
     });
 
-    await startHandler!({}, {
+    await startHandler!(mainEvent(mainWin), {
       mode: 'custom',
       customMinutes: 25,
       initialTimeSeconds: 1500,
       selection: { type: 'custom', label: '备份IO期间专注' },
       soundsEnabled: false,
     });
-    await stopHandler!({}, { save: true, completed: true });
+    await stopHandler!(mainEvent(mainWin), { save: true, completed: true });
     // Deferred instead of failing or dropping
     expect(defaultMainDb.data.focusLogs).toHaveLength(1);
 
@@ -2181,23 +2224,23 @@ describe('main window bootstrap', () => {
       | ((_e: unknown, input: unknown) => Promise<unknown>)
       | undefined;
     const getFocusSnapshotHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'focus-session:get-snapshot')?.[1] as
-      | (() => { status: string; selection: unknown })
+      | ((_e: unknown) => { status: string; selection: unknown })
       | undefined;
     const updateFloatingHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'focus-floating:update-display-settings')?.[1] as
       | ((_e: unknown, patch: unknown) => unknown)
       | undefined;
     const getFloatingHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'focus-floating:get-display-settings')?.[1] as
-      | (() => unknown)
+      | ((_e: unknown) => unknown)
       | undefined;
 
     const exportDir = path.join(currentUserDataDir, 'exports');
     fs.mkdirSync(exportDir, { recursive: true });
-    const exported = await exportPkgHandler!({ sender: mainWin.webContents }, { defaultDir: exportDir });
+    const exported = await exportPkgHandler!(mainEvent(mainWin), { defaultDir: exportDir });
     expect(fs.existsSync(exported.filePath)).toBe(true);
 
     // Mutate runtime state AFTER backup: change floating settings, seed undo/tray files, daily guard, active focus, active AI run
-    updateFloatingHandler!({}, { layoutPreset: 'standard', showTargetName: true, width: 260, height: 128 });
-    expect(getFloatingHandler!()).toEqual({
+    updateFloatingHandler!(mainEvent(mainWin), { layoutPreset: 'standard', showTargetName: true, width: 260, height: 128 });
+    expect(getFloatingHandler!(mainEvent(mainWin))).toEqual({
       layoutPreset: 'standard',
       showTargetName: true,
       width: 260,
@@ -2211,14 +2254,14 @@ describe('main window bootstrap', () => {
     const trayFile = path.join(currentUserDataDir, 'focus-deferral-tray.json');
     fs.writeFileSync(trayFile, JSON.stringify([{ id: 'stale', enqueuedAt: '2026-12-24T00:00:00Z', focusLog: {} }]), 'utf-8');
 
-    await startFocusHandler!({}, {
+    await startFocusHandler!(mainEvent(mainWin), {
       mode: 'stopwatch',
       customMinutes: 25,
       initialTimeSeconds: 0,
       selection: { type: 'task', taskId: 'pre-restore-task', label: '旧任务专注' },
       soundsEnabled: false,
     });
-    expect(getFocusSnapshotHandler!().status).toBe('running');
+    expect(getFocusSnapshotHandler!(mainEvent(mainWin)).status).toBe('running');
 
     let aiActive = true;
     const resetAfterDatabaseChangeMock = vi.fn();
@@ -2233,25 +2276,25 @@ describe('main window bootstrap', () => {
 
     // Pick & inspect, then restore
     dialogMock.showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: [exported.filePath] });
-    const inspected = await pickInspectHandler!({ sender: mainWin.webContents });
+    const inspected = await pickInspectHandler!(mainEvent(mainWin));
     expect(inspected.valid).toBe(true);
 
     resetNotesFtsMock.mockClear();
     resetSharedAIMemoryCacheMock.mockClear();
 
-    const restored = await restorePkgHandler!({ sender: mainWin.webContents }, { filePath: exported.filePath });
+    const restored = await restorePkgHandler!(mainEvent(mainWin), { filePath: exported.filePath });
     expect(restored.ok).toBe(true);
 
     // Verify all STOR-5 / STOR-8 / AIBE-4 / AIBE-5 invariants
-    expect(getFocusSnapshotHandler!().status).toBe('idle');
-    expect(getFocusSnapshotHandler!().selection).toBeNull();
+    expect(getFocusSnapshotHandler!(mainEvent(mainWin)).status).toBe('idle');
+    expect(getFocusSnapshotHandler!(mainEvent(mainWin)).selection).toBeNull();
     expect(fs.existsSync(path.join(currentUserDataDir, 'bridge-undo'))).toBe(false);
     expect(fs.existsSync(trayFile)).toBe(false);
     expect(mockStoreData.get('ai.lastMemoryConsolidatedDate')).toBeUndefined();
     expect(resetNotesFtsMock).toHaveBeenCalled();
     expect(resetSharedAIMemoryCacheMock).toHaveBeenCalled();
     expect(resetAfterDatabaseChangeMock).toHaveBeenCalled();
-    expect(getFloatingHandler!()).toEqual({
+    expect(getFloatingHandler!(mainEvent(mainWin))).toEqual({
       layoutPreset: 'bar',
       showTargetName: false,
       width: 320,
@@ -2287,7 +2330,7 @@ describe('main window bootstrap', () => {
 
     const exportDir = path.join(currentUserDataDir, 'exports');
     fs.mkdirSync(exportDir, { recursive: true });
-    const exportPromise = exportPkgHandler!({ sender: mainWin.webContents }, { defaultDir: exportDir });
+    const exportPromise = exportPkgHandler!(mainEvent(mainWin), { defaultDir: exportDir });
     await vi.waitFor(() => {
       expect(mockBackupOperationInFlight).toBe(true);
     });
@@ -2384,7 +2427,7 @@ describe('main window bootstrap', () => {
     expect(doneListener).toBeTypeOf('function');
 
     // Register main window renderer flush subscriber
-    subListener!({ sender: mainWin.webContents }, true);
+    subListener!(mainEvent(mainWin), true);
 
     appMock.quit.mockClear();
     mainWin.webContents.send.mockClear();
@@ -2402,13 +2445,13 @@ describe('main window bootstrap', () => {
     expect(typeof requestId).toBe('string');
 
     // Wrong requestId or wrong sender must be ignored
-    doneListener!({ sender: mainWin.webContents }, 'wrong-request-id');
+    doneListener!(mainEvent(mainWin), 'wrong-request-id');
     doneListener!({ sender: {} }, requestId);
     await Promise.resolve();
     expect(appMock.quit).not.toHaveBeenCalled();
 
     // Matching ack resolves handshake and triggers app.quit()
-    doneListener!({ sender: mainWin.webContents }, requestId);
+    doneListener!(mainEvent(mainWin), requestId);
     await vi.waitFor(() => {
       expect(appMock.quit).toHaveBeenCalledTimes(1);
     });
@@ -2429,7 +2472,7 @@ describe('main window bootstrap', () => {
         | ((event: { preventDefault: () => void }) => void)
         | undefined;
 
-      reportDirtyHandler!({ sender: mainWin.webContents }, {
+      reportDirtyHandler!(mainEvent(mainWin), {
         dirtySourceIds: ['notes-editor'],
         isDirty: true,
         updatedAt: '2026-12-24T12:00:00.000Z',
@@ -2473,7 +2516,7 @@ describe('main window bootstrap', () => {
     )?.[1] as ((event: { sender: unknown; senderFrame?: { parent?: unknown } }, paths?: string[]) => Promise<unknown>) | undefined;
     const selectDirHandler = ipcMainMock.handle.mock.calls.find(
       ([channel]) => channel === 'dialog:select-directory',
-    )?.[1] as ((event: { sender: unknown }, opts?: unknown) => Promise<unknown>) | undefined;
+    )?.[1] as ((event: { sender: unknown; senderFrame?: { parent?: unknown } }, opts?: unknown) => Promise<unknown>) | undefined;
 
     isTrustedMock.mockClear();
     await authorizeHandler!(
@@ -2493,8 +2536,16 @@ describe('main window bootstrap', () => {
 
     isTrustedMock.mockClear();
     dialogMock.showOpenDialog.mockResolvedValueOnce({ canceled: true, filePaths: [] });
-    await selectDirHandler!({ sender: exportWin.webContents }, {});
-    expect(isTrustedMock).toHaveBeenCalledWith(exportWin.id, mainWin.id);
+    await selectDirHandler!({ sender: exportWin.webContents, senderFrame: { parent: null } }, {});
+    expect(isTrustedMock).toHaveBeenCalledWith(
+      exportWin.id,
+      mainWin.id,
+      expect.objectContaining({
+        senderUrl: 'http://localhost:5173/?notes-export=1&filePath=a.md',
+        isMainFrame: true,
+        isPackaged: false,
+      }),
+    );
   });
 
   it('SHELL-9: confirmCloseAction adds an explicit 取消 button bound to cancelId 2 so Esc/X returns null without hiding to tray or persisting closeAction', async () => {
@@ -2573,7 +2624,7 @@ describe('main window bootstrap', () => {
     const getLeaseHandler = ipcMainMock.handle.mock.calls.find(
       ([channel]) => channel === 'external-agent:get-lease-state',
     )?.[1] as ((event: { sender: unknown }) => { mode: string; deferredFocusCount: number }) | undefined;
-    expect(getLeaseHandler!({ sender: browserWindowInstances[0]!.webContents })).toEqual(
+    expect(getLeaseHandler!(mainEvent())).toEqual(
       expect.objectContaining({
         mode: 'idle',
         deferredFocusCount: 0,
@@ -2619,7 +2670,7 @@ describe('main window bootstrap', () => {
       )?.[1] as ((event: { sender: unknown }) => { mode: string; deferredFocusCount: number }) | undefined;
 
       expect(defaultMainDb.data.focusLogs).toHaveLength(0);
-      expect(getLeaseHandler!({ sender: mainWin.webContents })).toEqual(
+      expect(getLeaseHandler!(mainEvent(mainWin))).toEqual(
         expect.objectContaining({
           mode: 'idle',
           deferredFocusCount: 1,
@@ -2640,7 +2691,7 @@ describe('main window bootstrap', () => {
       await vi.advanceTimersByTimeAsync(10_050);
 
       expect(defaultMainDb.data.focusLogs).toHaveLength(1);
-      expect(getLeaseHandler!({ sender: mainWin.webContents })).toEqual(
+      expect(getLeaseHandler!(mainEvent(mainWin))).toEqual(
         expect.objectContaining({
           mode: 'idle',
           deferredFocusCount: 0,
@@ -2678,7 +2729,7 @@ describe('main window bootstrap', () => {
       | ((event: { sender: unknown }, payload: { filePath: string }) => Promise<{ ok: boolean }>)
       | undefined;
     const getFloatingHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'focus-floating:get-display-settings')?.[1] as
-      | (() => { layoutPreset: string; showTargetName: boolean; width: number; height: number })
+      | ((event: unknown) => { layoutPreset: string; showTargetName: boolean; width: number; height: number })
       | undefined;
 
     const exportDir = path.join(currentUserDataDir, 'exports-core8');
@@ -2687,7 +2738,7 @@ describe('main window bootstrap', () => {
     // 1. Export a backup where neither ai.webSearch.config nor focusFloatingWindow.display is set
     expect(mockStoreData.get('ai.webSearch.config')).toBeUndefined();
     expect(mockStoreData.get('focusFloatingWindow.display')).toBeUndefined();
-    const emptyPrefsBackup = await exportPkgHandler!({ sender: mainWin.webContents }, { defaultDir: exportDir });
+    const emptyPrefsBackup = await exportPkgHandler!(mainEvent(mainWin), { defaultDir: exportDir });
 
     // 2. Populate both prefs in live store and export a second backup that HAS both prefs
     mockStoreData.set('ai.webSearch.config', { enabled: true, endpoint: 'https://api.tavily.com/search' });
@@ -2697,15 +2748,15 @@ describe('main window bootstrap', () => {
       width: 320,
       height: 72,
     });
-    const populatedPrefsBackup = await exportPkgHandler!({ sender: mainWin.webContents }, { defaultDir: exportDir });
+    const populatedPrefsBackup = await exportPkgHandler!(mainEvent(mainWin), { defaultDir: exportDir });
 
     // 3. Restoring the backup without prefs must DELETE both keys and reload default floating display settings
     dialogMock.showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: [emptyPrefsBackup.filePath] });
-    expect((await pickInspectHandler!({ sender: mainWin.webContents })).valid).toBe(true);
-    await restorePkgHandler!({ sender: mainWin.webContents }, { filePath: emptyPrefsBackup.filePath });
+    expect((await pickInspectHandler!(mainEvent(mainWin))).valid).toBe(true);
+    await restorePkgHandler!(mainEvent(mainWin), { filePath: emptyPrefsBackup.filePath });
     expect(mockStoreData.has('ai.webSearch.config')).toBe(false);
     expect(mockStoreData.has('focusFloatingWindow.display')).toBe(false);
-    expect(getFloatingHandler!()).toEqual({
+    expect(getFloatingHandler!(mainEvent(mainWin))).toEqual({
       layoutPreset: 'standard',
       showTargetName: true,
       width: 260,
@@ -2714,15 +2765,15 @@ describe('main window bootstrap', () => {
 
     // 4. Mid-restore failure when restoring populatedPrefsBackup onto an unset store must roll back by deleting both keys
     dialogMock.showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: [populatedPrefsBackup.filePath] });
-    expect((await pickInspectHandler!({ sender: mainWin.webContents })).valid).toBe(true);
+    expect((await pickInspectHandler!(mainEvent(mainWin))).valid).toBe(true);
     reconcileMock.mockRejectedValueOnce(new Error('disk error during journal mirror reconcile'));
     await expect(
-      restorePkgHandler!({ sender: mainWin.webContents }, { filePath: populatedPrefsBackup.filePath }),
+      restorePkgHandler!(mainEvent(mainWin), { filePath: populatedPrefsBackup.filePath }),
     ).rejects.toThrow(/disk error during journal mirror reconcile/);
 
     expect(mockStoreData.has('ai.webSearch.config')).toBe(false);
     expect(mockStoreData.has('focusFloatingWindow.display')).toBe(false);
-    expect(getFloatingHandler!()).toEqual({
+    expect(getFloatingHandler!(mainEvent(mainWin))).toEqual({
       layoutPreset: 'standard',
       showTargetName: true,
       width: 260,
@@ -2836,7 +2887,7 @@ describe('main window bootstrap', () => {
       return { changedKeys: ['tasks'], result: undefined };
     });
 
-    const senderEvent = { sender: browserWindowInstances[0]!.webContents };
+    const senderEvent = mainEvent(browserWindowInstances[0]!);
 
     // First call without force returns POST_BATCH_CONFLICT
     const conflictRes = await undoHandler!(senderEvent, beginJson.batchId);
@@ -2858,9 +2909,9 @@ describe('main window bootstrap', () => {
 
     const mainWin = browserWindowInstances[0]!;
     const floatingShowHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'focus-floating:show')?.[1] as
-      | (() => Promise<unknown>)
+      | ((event: unknown) => Promise<unknown>)
       | undefined;
-    await floatingShowHandler?.();
+    await floatingShowHandler?.(mainEvent(mainWin));
     const floatingWin = browserWindowInstances[1]!;
 
     const setZoomHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'app:set-zoom-factor')?.[1] as
@@ -2930,7 +2981,7 @@ describe('main window bootstrap', () => {
 
   it('T02-02: media:authorize-paths uses session-only authorization without writing media-roots.json and protocol validates with isMediaRequestAuthorized', async () => {
     const mediaMod = await import('./mediaAccess');
-    const authSessionMock = vi.mocked(mediaMod.authorizeMediaFilesForSession);
+    const authSessionMock = vi.mocked(mediaMod.authorizeMediaFilesForSessionAsync);
     const addRootsMock = vi.mocked(mediaMod.addAuthorizedMediaRoots);
     const isAuthorizedReqMock = vi.mocked(mediaMod.isMediaRequestAuthorized);
 
@@ -2942,14 +2993,15 @@ describe('main window bootstrap', () => {
     BrowserWindowMock.fromWebContents.mockReturnValue(mainWin);
     mainWin.webContents.getURL.mockReturnValue('http://localhost:5173/');
     const authorizeHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'media:authorize-paths')?.[1] as
-      | ((event: { sender: unknown }, paths?: string[]) => Promise<string[]>)
+      | ((event: { sender: unknown; senderFrame?: { parent: unknown } }, paths?: string[]) => Promise<string[]>)
       | undefined;
 
     addRootsMock.mockClear();
     authSessionMock.mockClear();
-    const authorized = await authorizeHandler!({ sender: mainWin.webContents }, ['D:\\Photos\\cover.png']);
+    const authorized = await authorizeHandler!(mainEvent(mainWin), ['D:\\Photos\\cover.png']);
     expect(authSessionMock).toHaveBeenCalledWith(['D:\\Photos\\cover.png'], {
       userDataDir: currentUserDataDir,
+      allowSvg: false,
     });
     expect(addRootsMock).not.toHaveBeenCalled();
     expect(authorized).toEqual(['D:\\Photos\\cover.png']);
@@ -3011,8 +3063,8 @@ describe('main window bootstrap', () => {
         | ((e: unknown) => Promise<{ ok: boolean }>)
         | undefined;
 
-      subListener!({ sender: mainWin.webContents }, true);
-      await startHandler!({ sender: mainWin.webContents }, {
+      subListener!(mainEvent(mainWin), true);
+      await startHandler!(mainEvent(mainWin), {
         mode: 'custom',
         customMinutes: 25,
         initialTimeSeconds: 1500,
@@ -3031,12 +3083,12 @@ describe('main window bootstrap', () => {
 
       mainWin.webContents.send.mockImplementation((channel: string, reqId: unknown) => {
         if (channel === 'app:before-quit-flush-request' && typeof reqId === 'string') {
-          queueMicrotask(() => doneListener!({ sender: mainWin.webContents }, reqId));
+          queueMicrotask(() => doneListener!(mainEvent(mainWin), reqId));
         }
       });
 
       dialogMock.showMessageBox.mockClear();
-      const res = await quitAndInstallHandler!({ sender: mainWin.webContents });
+      const res = await quitAndInstallHandler!(mainEvent(mainWin));
 
       expect(res).toEqual({ ok: true });
       expect(dialogMock.showMessageBox).not.toHaveBeenCalled();
@@ -3128,7 +3180,7 @@ describe('main window bootstrap', () => {
       | ((e: { preventDefault: () => void }) => void)
       | undefined;
 
-    await startHandler!({ sender: mainWin.webContents }, {
+    await startHandler!(mainEvent(mainWin), {
       mode: 'stopwatch',
       customMinutes: 25,
       initialTimeSeconds: 0,
@@ -3156,14 +3208,14 @@ describe('main window bootstrap', () => {
     const stopHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'focus-session:stop')?.[1] as
       | ((e: unknown, opts: { save: boolean }) => Promise<unknown>)
       | undefined;
-    await stopHandler!({ sender: mainWin.webContents }, { save: false });
+    await stopHandler!(mainEvent(mainWin), { save: false });
 
     let fakeWallMs = Date.parse('2026-12-25T10:00:00.000Z');
     let fakePerfMs = 10_000;
     const dateNowSpy = vi.spyOn(Date, 'now').mockImplementation(() => fakeWallMs);
     const perfNowSpy = vi.spyOn(performance, 'now').mockImplementation(() => fakePerfMs);
     try {
-      await startHandler!({ sender: mainWin.webContents }, {
+      await startHandler!(mainEvent(mainWin), {
         mode: 'stopwatch',
         customMinutes: 25,
         initialTimeSeconds: 0,
@@ -3208,9 +3260,9 @@ describe('main window bootstrap', () => {
 
     // Non-main-window or subframe sender is rejected
     const floatingShowHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'focus-floating:show')?.[1] as
-      | (() => Promise<unknown>)
+      | ((event: unknown) => Promise<unknown>)
       | undefined;
-    await floatingShowHandler?.();
+    await floatingShowHandler?.(mainEvent(firstWindow));
     const floatingWin = browserWindowInstances[1]!;
     expect(() => consumeHandler!({ sender: floatingWin.webContents, senderFrame: { parent: null } })).toThrow(/未授权/);
     expect(() => consumeHandler!({ sender: firstWindow.webContents, senderFrame: { parent: {} } })).toThrow(/子框架/);
@@ -3221,8 +3273,8 @@ describe('main window bootstrap', () => {
 
     const revealHandler = ipcMainMock.handle.mock.calls.find(
       ([c]) => c === 'focus-floating:reveal-main',
-    )?.[1] as (() => boolean) | undefined;
-    revealHandler?.();
+    )?.[1] as ((event: unknown) => boolean) | undefined;
+    revealHandler?.(mainEvent(floatingWin));
 
     const recreated = browserWindowInstances[2]!;
     expect(recreated).toBeTruthy();
@@ -3300,7 +3352,7 @@ describe('main window bootstrap', () => {
     dialogMock.showMessageBox.mockResolvedValueOnce({ response: 0 });
     dialogMock.showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: fallbackZipPath });
 
-    const missingRes = await exportPkgHandler!({ sender: mainWin.webContents }, { defaultDir: missingDir });
+    const missingRes = await exportPkgHandler!(mainEvent(mainWin), { defaultDir: missingDir });
     expect(dialogMock.showMessageBox).toHaveBeenCalledTimes(1);
     expect(dialogMock.showSaveDialog).toHaveBeenCalledTimes(1);
     expect(missingRes.canceled).toBe(false);
@@ -3315,7 +3367,7 @@ describe('main window bootstrap', () => {
     dialogMock.showSaveDialog.mockClear();
     dialogMock.showMessageBox.mockResolvedValueOnce({ response: 1 });
 
-    const cancelledRes = await exportJsonHandler!({ sender: mainWin.webContents }, { defaultDir: fileInsteadOfDir });
+    const cancelledRes = await exportJsonHandler!(mainEvent(mainWin), { defaultDir: fileInsteadOfDir });
     expect(cancelledRes.canceled).toBe(true);
     expect(dialogMock.showSaveDialog).not.toHaveBeenCalled();
     expect(runWithLockMock).not.toHaveBeenCalled();
@@ -3331,7 +3383,7 @@ describe('main window bootstrap', () => {
     dialogMock.showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: fallbackJsonPath });
 
     try {
-      const unwritableRes = await exportJsonHandler!({ sender: mainWin.webContents }, { defaultDir: unwritableDir });
+      const unwritableRes = await exportJsonHandler!(mainEvent(mainWin), { defaultDir: unwritableDir });
       expect(dialogMock.showSaveDialog).toHaveBeenCalledTimes(1);
       expect(unwritableRes.canceled).toBe(false);
       expect(unwritableRes.filePath).toBe(fallbackJsonPath);
@@ -3344,7 +3396,7 @@ describe('main window bootstrap', () => {
     fs.mkdirSync(validDir, { recursive: true });
     dialogMock.showMessageBox.mockClear();
     dialogMock.showSaveDialog.mockClear();
-    const okRes = await exportPkgHandler!({ sender: mainWin.webContents }, { defaultDir: validDir });
+    const okRes = await exportPkgHandler!(mainEvent(mainWin), { defaultDir: validDir });
     expect(okRes.canceled).toBe(false);
     expect(dialogMock.showMessageBox).not.toHaveBeenCalled();
     expect(dialogMock.showSaveDialog).not.toHaveBeenCalled();
@@ -3388,9 +3440,9 @@ describe('main window bootstrap', () => {
 
       const mainWin = browserWindowInstances[0]!;
       const showFloatingHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'focus-floating:show')?.[1] as
-        | (() => Promise<unknown>)
+        | ((event: unknown) => Promise<unknown>)
         | undefined;
-      await showFloatingHandler?.();
+      await showFloatingHandler?.(mainEvent(mainWin));
       const floatingWin = browserWindowInstances[1]!;
 
       mainWin.webContents.send.mockClear();
@@ -3453,9 +3505,9 @@ describe('main window bootstrap', () => {
 
     const mainWin = browserWindowInstances[0]!;
     const floatingShowHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'focus-floating:show')?.[1] as
-      | (() => Promise<unknown>)
+      | ((event: unknown) => Promise<unknown>)
       | undefined;
-    await floatingShowHandler?.();
+    await floatingShowHandler?.(mainEvent(mainWin));
     const floatingWin = browserWindowInstances[1]!;
 
     const saveManagedHandler = ipcMainMock.handle.mock.calls.find(
@@ -3612,9 +3664,9 @@ describe('main window bootstrap', () => {
       await Promise.resolve();
 
       const showFloatingHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'focus-floating:show')?.[1] as
-        | (() => Promise<unknown>)
+        | ((event: unknown) => Promise<unknown>)
         | undefined;
-      await showFloatingHandler?.();
+      await showFloatingHandler?.(mainEvent());
 
       const floatingWin = browserWindowInstances[1]!;
       expect(floatingWin.options).toEqual(expect.objectContaining({
@@ -3647,7 +3699,7 @@ describe('main window bootstrap', () => {
       | (() => void)
       | undefined;
 
-    await startHandler!({}, {
+    await startHandler!(mainEvent(mainWin), {
       mode: 'stopwatch',
       customMinutes: 25,
       initialTimeSeconds: 0,
@@ -3688,10 +3740,11 @@ describe('main window bootstrap', () => {
     expect(browserWindowInstances.length).toBeGreaterThan(windowCountBefore);
 
     // Stop focus session and trigger irreversible quit
+    const activeWin = browserWindowInstances[browserWindowInstances.length - 1]!;
     const stopHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'focus-session:stop')?.[1] as
       | ((_e: unknown, opts: { save: boolean }) => Promise<unknown>)
       | undefined;
-    await stopHandler!({}, { save: false });
+    await stopHandler!(mainEvent(activeWin), { save: false });
 
     let resolveNotesDrain!: () => void;
     let resolveJournalDrain!: () => void;
@@ -3755,7 +3808,7 @@ describe('main window bootstrap', () => {
 
     const exportDir = path.join(currentUserDataDir, 'exports');
     fs.mkdirSync(exportDir, { recursive: true });
-    const exported = await exportPkgHandler!({ sender: mainWin.webContents }, { defaultDir: exportDir });
+    const exported = await exportPkgHandler!(mainEvent(mainWin), { defaultDir: exportDir });
     expect(exported.canceled).toBe(false);
 
     // Delete local media file and restore from backup package
@@ -3763,10 +3816,10 @@ describe('main window bootstrap', () => {
     expect(fs.existsSync(mealPhotoPath)).toBe(false);
 
     dialogMock.showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: [exported.filePath] });
-    const inspected = await pickInspectHandler!({ sender: mainWin.webContents });
+    const inspected = await pickInspectHandler!(mainEvent(mainWin));
     expect(inspected.valid).toBe(true);
 
-    const restored = await restorePkgHandler!({ sender: mainWin.webContents }, { filePath: exported.filePath });
+    const restored = await restorePkgHandler!(mainEvent(mainWin), { filePath: exported.filePath });
     expect(restored.ok).toBe(true);
     expect(fs.existsSync(mealPhotoPath)).toBe(true);
     expect(fs.readFileSync(mealPhotoPath)).toEqual(photoBytes);
@@ -3865,13 +3918,13 @@ describe('main window bootstrap', () => {
 
       const exportDir = path.join(currentUserDataDir, 'exports-aud012');
       fs.mkdirSync(exportDir, { recursive: true });
-      const exportPromise = exportHandler!({ sender: win3.webContents }, { defaultDir: exportDir });
+      const exportPromise = exportHandler!(mainEvent(win3), { defaultDir: exportDir });
       await vi.waitFor(() => {
         expect(mockBackupOperationInFlight).toBe(true);
       });
 
       // update:quit-and-install times out -> refuses install & calls cancelQuit
-      const installPromise = updateInstallHandler!({ sender: win3.webContents });
+      const installPromise = updateInstallHandler!(mainEvent(win3));
       await vi.advanceTimersByTimeAsync(31_000);
       const installRes = await installPromise;
       expect(installRes).toEqual({ ok: false, blockedByBackup: true });
@@ -3910,7 +3963,7 @@ describe('main window bootstrap', () => {
     const notesMod = await import('./notes');
     const resolveExportMediaMock = vi.mocked(notesMod.resolveAuthorizedExportNoteMediaPaths);
     const mediaMod = await import('./mediaAccess');
-    const authSessionMock = vi.mocked(mediaMod.authorizeMediaFilesForSession);
+    const authSessionMock = vi.mocked(mediaMod.authorizeMediaFilesForSessionAsync);
 
     await import('./main');
     await Promise.resolve();
@@ -3945,7 +3998,7 @@ describe('main window bootstrap', () => {
       getURL: () => 'http://localhost:5173/?notes-export=1',
     };
     BrowserWindowMock.fromWebContents.mockReturnValueOnce({ id: 99, webContents: missingFilePathSender });
-    await expect(authorizeHandler!({ sender: missingFilePathSender }, [allowedPic])).rejects.toThrow(
+    await expect(authorizeHandler!({ sender: missingFilePathSender, senderFrame: { parent: null } } as never, [allowedPic])).rejects.toThrow(
       /Unauthorized media authorization export context/,
     );
 
@@ -3956,7 +4009,7 @@ describe('main window bootstrap', () => {
     resolveExportMediaMock.mockReturnValueOnce([allowedPic]);
     authSessionMock.mockClear();
 
-    const authorized = await authorizeHandler!({ sender: exportSender }, [allowedPic, outsidePic]);
+    const authorized = await authorizeHandler!({ sender: exportSender, senderFrame: { parent: null } } as never, [allowedPic, outsidePic]);
     expect(resolveExportMediaMock).toHaveBeenCalledWith(exportNotePath, [allowedPic, outsidePic]);
     expect(authSessionMock).toHaveBeenCalledWith([allowedPic], {
       userDataDir: currentUserDataDir,
@@ -3985,7 +4038,7 @@ describe('main window bootstrap', () => {
       width: 320,
       height: 72,
     });
-    const backupPkg = await exportPkgHandler!({ sender: mainWin.webContents }, { defaultDir: exportDir });
+    const backupPkg = await exportPkgHandler!(mainEvent(mainWin), { defaultDir: exportDir });
 
     // Restore original store values, then fail on the second key inside writeSafeStorePrefs
     mockStoreData.set('ai.webSearch.config', { enabled: false });
@@ -3996,7 +4049,7 @@ describe('main window bootstrap', () => {
       height: 128,
     });
     dialogMock.showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: [backupPkg.filePath] });
-    expect((await pickInspectHandler!({ sender: mainWin.webContents })).valid).toBe(true);
+    expect((await pickInspectHandler!(mainEvent(mainWin))).valid).toBe(true);
 
     const origSet = mockStoreData.set.bind(mockStoreData);
     let failSecondKey = true;
@@ -4009,7 +4062,7 @@ describe('main window bootstrap', () => {
     });
     try {
       await expect(
-        restorePkgHandler!({ sender: mainWin.webContents }, { filePath: backupPkg.filePath }),
+        restorePkgHandler!(mainEvent(mainWin), { filePath: backupPkg.filePath }),
       ).rejects.toThrow(/Simulated store write failure on second key/);
       expect(mockStoreData.get('ai.webSearch.config')).toEqual({ enabled: false, provider: 'tavily' });
       expect(mockStoreData.get('focusFloatingWindow.display')).toEqual({

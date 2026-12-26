@@ -70,7 +70,11 @@ import { mergeSettings, mergeSettingsPatch } from '../src/shared/settings';
 import { createExternalAuditStore } from './external/auditStore';
 import { atomicWriteFileSafe } from './external/atomicFile';
 import { createBatchUndoManager } from './external/batchUndoManager';
-import { createBridgeAuthManager, type BridgeAuthManager } from './external/bridgeAuth';
+import {
+  createBridgeAuthManager,
+  type BridgeAuthManager,
+  type PersistedScopedTokenRecord,
+} from './external/bridgeAuth';
 import {
   createExternalBridgeServer,
   defaultClassifyToolRisk,
@@ -90,6 +94,7 @@ import {
 } from './external/focusDeferralTray';
 import {
   createHeadlessBridgeLifecycle,
+  HEADLESS_BRIDGE_FLAG,
   hasHeadlessBridgeFlag,
   type HeadlessBridgeLifecycle,
 } from './external/headlessLifecycle';
@@ -100,6 +105,7 @@ import {
 import { attachWindowNavigationGuards } from './windowNavigationGuard';
 import {
   assertMainWindowSender,
+  assertTrustedMainOrFloatingSender,
   registerMainWindowSender,
   unregisterMainWindowSender,
 } from './ipcSenderGuard';
@@ -121,24 +127,35 @@ import { createHash, randomUUID } from 'node:crypto';
 import fs from 'fs';
 import { Readable } from 'stream';
 import {
-  addAuthorizedMediaRoots,
+  addAuthorizedMediaGrants,
   authorizeMediaFilesForSession,
+  authorizeMediaFilesForSessionAsync,
+  type AuthorizedMediaGrant,
   clampThumbnailSize,
+  clearAuthorizedMediaGrants,
   clearSessionAuthorizedMediaFiles,
-  collectAuthorizedMediaRoots,
+  collectAuthorizedMediaGrants,
   createMediaThumbnailCacheKey,
+  detectImageFormatFromBuffer,
   extractNotesExportFilePathFromUrl,
   getFixedMediaRoots,
   isMediaRequestAuthorized,
   isNotesExportSenderUrl,
   isSensitiveMediaPath,
   isSupportedMediaFilePath,
-  listMediaFilesRecursive,
   isTrustedMediaSender,
+  isUncOrNetworkPath,
+  listMediaFilesRecursive,
+  MAX_AUTHORIZE_MEDIA_PATHS_BATCH,
+  MAX_MEDIA_PATH_LENGTH,
   MEDIA_THUMBNAIL_FAILURE_TTL_MS,
   parseHttpByteRange,
-  readAuthorizedMediaRoots,
+  type PersistedMediaGrantsV2,
+  pruneMissingAuthorizedMediaGrants,
+  readAuthorizedMediaGrants,
   resolveLifemanagerRequestPath,
+  revokeAuthorizedMediaGrant,
+  revokeSessionAuthorizedMediaPath,
 } from './mediaAccess';
 import { filePathToLifeManagerFileUrl } from '../src/utils/urlUtils';
 import {
@@ -173,9 +190,11 @@ import { buildWeeklyReflectionPack } from '../src/services/weeklyReflectionPack'
 import { formatLogicalDate, isValidCalendarDate, normalizeDayStartHour } from '../src/utils/logicalDate';
 import type {
   BridgeClientPolicy,
+  BridgeScope,
   DirtyRendererStateReport,
   ExternalAgentLeaseState,
   ExternalClientId,
+  McpToolDomainGroup,
 } from '../src/shared/externalAgentTypes';
 import type { StartupSnapshot, StartupThemeSnapshot } from '../src/types';
 import type {
@@ -216,8 +235,10 @@ const markMainStartupTrace = (mark: string, detail?: string) => {
 
 const isHeadlessBridgeMode = hasHeadlessBridgeFlag(process.argv);
 const EXTERNAL_CLIENT_POLICIES_STORE_KEY = 'externalAgent.clientPolicies';
+const EXTERNAL_SCOPED_TOKENS_STORE_KEY = 'externalAgent.scopedTokens';
 const LAST_MEMORY_CONSOLIDATED_DATE_KEY = 'ai.lastMemoryConsolidatedDate';
 const PENDING_UI_ZOOM_FACTOR_STORE_KEY = 'interface.pendingUiZoomFactor';
+const BRIDGE_STARTING_FILENAME = 'bridge-starting.json';
 const MEMORY_CONSOLIDATION_IDLE_DELAY_MS = 90_000;
 const STARTUP_FOCUS_TRAY_RETRY_DELAY_MS = 10_000;
 const STARTUP_FOCUS_TRAY_MAX_AUTO_RETRIES = 3;
@@ -237,6 +258,7 @@ let isQuitPipelineInFlight = false;
 let isInstallingUpdate = false;
 let pendingPromoteToGuiFromSecondInstance = false;
 let pendingRevealGuiFromSecondInstance = false;
+let pendingGuiRelaunchOnQuit = false;
 let mainWindow: ElectronBrowserWindow | null = null;
 let notificationManager: ReturnType<typeof createNotificationManager> | null = null;
 let trayManager: ReturnType<typeof createTrayManager> | null = null;
@@ -254,10 +276,16 @@ let bridgeStartedAt: string | null = null;
 
 // T02-03: 必须先拿到单实例锁再初始化 electron-store 读取 config.json，防止第二个实例与主实例并发读写破坏配置。
 const acquiredSingleInstanceLock = registerSingleInstanceGuard(app, (commandLine, workingDirectory) => {
+  const safeCommandLine = Array.isArray(commandLine) ? commandLine : [];
   if (isAppQuitting || isQuitPipelineInFlight) {
+    if (
+      !hasHeadlessBridgeFlag(safeCommandLine)
+      && (isHeadlessBridgeMode || headlessLifecycle?.isHeadless() || headlessLifecycle?.isIdleExitTriggered())
+    ) {
+      pendingGuiRelaunchOnQuit = true;
+    }
     return;
   }
-  const safeCommandLine = Array.isArray(commandLine) ? commandLine : [];
   if (!appReadyCompleted) {
     if (!hasHeadlessBridgeFlag(safeCommandLine)) {
       pendingPromoteToGuiFromSecondInstance = true;
@@ -278,6 +306,54 @@ const acquiredSingleInstanceLock = registerSingleInstanceGuard(app, (commandLine
     }
   }
 });
+
+const bridgeStartupStartedAt = new Date().toISOString();
+
+const getBridgeStartingFilePath = (): string =>
+  path.join(app.getPath('userData'), BRIDGE_STARTING_FILENAME);
+
+const writeBridgeStartingPhase = (phase: 'db-init' | 'bridge-init' | 'promoted-gui'): void => {
+  if (!acquiredSingleInstanceLock) {
+    return;
+  }
+  try {
+    const startingPath = getBridgeStartingFilePath();
+    const payload = {
+      pid: process.pid,
+      phase,
+      startedAt: bridgeStartupStartedAt,
+      updatedAt: new Date().toISOString(),
+    };
+    fs.mkdirSync(path.dirname(startingPath), { recursive: true });
+    fs.writeFileSync(startingPath, JSON.stringify(payload, null, 2), 'utf8');
+  } catch (error) {
+    console.warn('[ExternalBridge] Failed to write bridge-starting.json:', error);
+  }
+};
+
+const removeBridgeStartingFile = (): void => {
+  if (!acquiredSingleInstanceLock) {
+    return;
+  }
+  try {
+    const startingPath = getBridgeStartingFilePath();
+    if (!fs.existsSync(startingPath)) {
+      return;
+    }
+    const raw = fs.readFileSync(startingPath, 'utf8');
+    const parsed = JSON.parse(raw) as { pid?: unknown } | null;
+    if (parsed && typeof parsed.pid === 'number' && parsed.pid !== process.pid) {
+      return;
+    }
+    fs.rmSync(startingPath, { force: true });
+  } catch {
+    try {
+      fs.rmSync(getBridgeStartingFilePath(), { force: true });
+    } catch {
+      // ignore cleanup failure
+    }
+  }
+};
 
 const store = acquiredSingleInstanceLock
   ? getSharedConfigStore('lifemanager')
@@ -577,11 +653,21 @@ function registerWindowIpc () {
   windowIpcRegistered = true;
 
   ipcMain.on('window-control:minimize', (event) => {
+    try {
+      assertMainWindowSender(event, 'window-control:minimize');
+    } catch {
+      return;
+    }
     const window = BrowserWindow.fromWebContents(event.sender);
     window?.minimize();
   });
 
   ipcMain.on('window-control:toggle-maximize', (event) => {
+    try {
+      assertMainWindowSender(event, 'window-control:toggle-maximize');
+    } catch {
+      return;
+    }
     const window = BrowserWindow.fromWebContents(event.sender);
     if (window?.isMaximized()) {
       window.unmaximize();
@@ -591,6 +677,11 @@ function registerWindowIpc () {
   });
 
   ipcMain.on('window-control:close', (event) => {
+    try {
+      assertMainWindowSender(event, 'window-control:close');
+    } catch {
+      return;
+    }
     const window = BrowserWindow.fromWebContents(event.sender);
     window?.close();
   });
@@ -618,6 +709,14 @@ function registerWindowIpc () {
   });
 
   ipcMain.on('app:before-quit-flush-subscription', (event, subscribed: unknown) => {
+    try {
+      if (event.senderFrame?.parent) {
+        return;
+      }
+      assertMainWindowSender(event, 'app:before-quit-flush-subscription');
+    } catch {
+      return;
+    }
     if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) {
       return;
     }
@@ -630,6 +729,14 @@ function registerWindowIpc () {
   });
 
   ipcMain.on('app:before-quit-flush-done', (event, requestId: unknown) => {
+    try {
+      if (event.senderFrame?.parent) {
+        return;
+      }
+      assertMainWindowSender(event, 'app:before-quit-flush-done');
+    } catch {
+      return;
+    }
     if (typeof requestId !== 'string' || !requestId) {
       return;
     }
@@ -1011,7 +1118,10 @@ function registerFocusIpc () {
   if (focusIpcRegistered) return;
   focusIpcRegistered = true;
 
-  ipcMain.handle('focus-session:get-snapshot', () => focusSessionRuntime?.getSnapshot() ?? null);
+  ipcMain.handle('focus-session:get-snapshot', (event) => {
+    assertTrustedMainOrFloatingSender(event, 'focus-session:get-snapshot');
+    return focusSessionRuntime?.getSnapshot() ?? null;
+  });
   ipcMain.handle('focus-session:set-idle-preview', (event, preview: FocusSessionIdlePreviewInput) => {
     assertMainWindowSender(event, 'focus-session:set-idle-preview');
     return focusSessionRuntime?.setIdlePreview(preview) ?? null;
@@ -1020,10 +1130,18 @@ function registerFocusIpc () {
     assertMainWindowSender(event, 'focus-session:start');
     return focusSessionRuntime?.start(input);
   });
-  ipcMain.handle('focus-session:pause', () => focusSessionRuntime?.pause());
-  ipcMain.handle('focus-session:resume', () => focusSessionRuntime?.resume());
-  ipcMain.handle('focus-session:stop', async (_event, options: FocusSessionStopOptions) =>
-    focusSessionRuntime?.stop(options));
+  ipcMain.handle('focus-session:pause', (event) => {
+    assertTrustedMainOrFloatingSender(event, 'focus-session:pause');
+    return focusSessionRuntime?.pause();
+  });
+  ipcMain.handle('focus-session:resume', (event) => {
+    assertTrustedMainOrFloatingSender(event, 'focus-session:resume');
+    return focusSessionRuntime?.resume();
+  });
+  ipcMain.handle('focus-session:stop', async (event, options: FocusSessionStopOptions) => {
+    assertTrustedMainOrFloatingSender(event, 'focus-session:stop');
+    return focusSessionRuntime?.stop(options);
+  });
   ipcMain.handle('focus-log:mutate', async (event, payload: FocusLogMutateRequest) => {
     assertMainWindowSender(event, 'focus-log:mutate');
     assertNoBackupInFlight();
@@ -1033,24 +1151,32 @@ function registerFocusIpc () {
       },
     });
   });
-  ipcMain.handle('focus-floating:show', async () => {
+  ipcMain.handle('focus-floating:show', async (event) => {
+    assertTrustedMainOrFloatingSender(event, 'focus-floating:show');
     await focusFloatingWindowManager?.show();
     return focusFloatingWindowManager?.isVisible() ?? false;
   });
-  ipcMain.handle('focus-floating:hide', () => {
+  ipcMain.handle('focus-floating:hide', (event) => {
+    assertTrustedMainOrFloatingSender(event, 'focus-floating:hide');
     focusFloatingWindowManager?.hide();
     return false;
   });
-  ipcMain.handle('focus-floating:toggle', async () =>
-    focusFloatingWindowManager?.toggle() ?? false);
-  ipcMain.handle('focus-floating:reveal-main', () => {
+  ipcMain.handle('focus-floating:toggle', async (event) => {
+    assertTrustedMainOrFloatingSender(event, 'focus-floating:toggle');
+    return focusFloatingWindowManager?.toggle() ?? false;
+  });
+  ipcMain.handle('focus-floating:reveal-main', (event) => {
+    assertTrustedMainOrFloatingSender(event, 'focus-floating:reveal-main');
     focusFloatingWindowManager?.revealMainWindow();
     return true;
   });
-  ipcMain.handle('focus-floating:get-display-settings', () =>
-    focusFloatingWindowManager?.getDisplaySettings() ?? DEFAULT_FOCUS_FLOATING_DISPLAY_SETTINGS);
-  ipcMain.handle('focus-floating:get-debug-snapshot', () =>
-    focusFloatingWindowManager?.getDebugSnapshot() ?? {
+  ipcMain.handle('focus-floating:get-display-settings', (event) => {
+    assertTrustedMainOrFloatingSender(event, 'focus-floating:get-display-settings');
+    return focusFloatingWindowManager?.getDisplaySettings() ?? DEFAULT_FOCUS_FLOATING_DISPLAY_SETTINGS;
+  });
+  ipcMain.handle('focus-floating:get-debug-snapshot', (event) => {
+    assertTrustedMainOrFloatingSender(event, 'focus-floating:get-debug-snapshot');
+    return focusFloatingWindowManager?.getDebugSnapshot() ?? {
       displaySettings: DEFAULT_FOCUS_FLOATING_DISPLAY_SETTINGS,
       windowBounds: null,
       contentBounds: null,
@@ -1058,21 +1184,27 @@ function registerFocusIpc () {
       destroyed: true,
       pendingProgrammaticResize: null,
       url: null,
-    });
-  ipcMain.handle('focus-floating:update-display-settings', (_event, patch: Partial<FocusFloatingDisplaySettings>) => {
+    };
+  });
+  ipcMain.handle('focus-floating:update-display-settings', (event, patch: Partial<FocusFloatingDisplaySettings>) => {
+    assertTrustedMainOrFloatingSender(event, 'focus-floating:update-display-settings');
     const settings = focusFloatingWindowManager?.updateDisplaySettings(patch) ?? DEFAULT_FOCUS_FLOATING_DISPLAY_SETTINGS;
     return settings;
   });
   ipcMain.handle('focus-floating:move-by-delta', (
-    _event,
+    event,
     delta: FocusFloatingWindowDelta,
-  ) =>
-    focusFloatingWindowManager?.moveByDelta(delta) ?? false);
+  ) => {
+    assertTrustedMainOrFloatingSender(event, 'focus-floating:move-by-delta');
+    return focusFloatingWindowManager?.moveByDelta(delta) ?? false;
+  });
   ipcMain.handle('focus-floating:resize-by-delta', (
-    _event,
+    event,
     delta: FocusFloatingWindowResizeDelta,
-  ) =>
-    focusFloatingWindowManager?.resizeByDelta(delta) ?? false);
+  ) => {
+    assertTrustedMainOrFloatingSender(event, 'focus-floating:resize-by-delta');
+    return focusFloatingWindowManager?.resizeByDelta(delta) ?? false;
+  });
 }
 
 const getStartupThemeSnapshot = (): StartupThemeSnapshot => {
@@ -1095,6 +1227,7 @@ const getStartupSnapshot = (): StartupSnapshot => {
 function registerStartupSnapshotIpc () {
   ipcMain.on('app:get-startup-theme-snapshot', (event) => {
     try {
+      assertTrustedMainOrFloatingSender(event, 'app:get-startup-theme-snapshot');
       event.returnValue = getStartupThemeSnapshot();
     } catch {
       event.returnValue = null;
@@ -1103,6 +1236,7 @@ function registerStartupSnapshotIpc () {
 
   ipcMain.on('app:get-startup-snapshot', (event) => {
     try {
+      assertMainWindowSender(event, 'app:get-startup-snapshot');
       event.returnValue = getStartupSnapshot();
     } catch {
       event.returnValue = null;
@@ -1756,17 +1890,31 @@ function registerExternalAgentIpc () {
       const cliEntryPath =
         options.cliEntryPath?.trim()
         || resolveDefaultCliEntryPath();
+      const transport = options.transport ?? 'stdio';
+      const resolvedScope = options.scopePreset ?? policy?.scope;
+      let resolvedBearerToken = options.bearerToken?.trim() || undefined;
+      if (transport === 'http' && !resolvedBearerToken && bridgeAuthManager) {
+        const issued = bridgeAuthManager.issueClientToken(options.clientId, {
+          scope: resolvedScope,
+          allowedGroups:
+            options.group && options.group !== 'all'
+              ? [options.group]
+              : policy?.allowedGroups,
+        });
+        resolvedBearerToken = issued.token;
+        store.set(EXTERNAL_CLIENT_POLICIES_STORE_KEY, bridgeAuthManager.getClientPolicies());
+        emitExternalAgentHubUpdated();
+      }
 
       return generateClientConfig({
         ...options,
-        scopePreset: options.scopePreset ?? policy?.scope,
+        transport,
+        scopePreset: resolvedScope,
         cliEntryPath,
         bridgeUrl:
           options.bridgeUrl?.trim()
           || (port !== null ? `http://127.0.0.1:${port}/mcp` : undefined),
-        bearerToken:
-          options.bearerToken?.trim()
-          || bridgeAuthManager?.getMasterToken(),
+        bearerToken: resolvedBearerToken,
         userDataDir:
           options.userDataDir?.trim()
           || isolatedUserDataDir
@@ -1815,6 +1963,39 @@ function registerExternalAgentIpc () {
       store.set(EXTERNAL_CLIENT_POLICIES_STORE_KEY, bridgeAuthManager.getClientPolicies());
       emitExternalAgentHubUpdated();
       return updated;
+    },
+  );
+
+  registerExternalHandle(
+    'external-agent:revoke-client-token',
+    (_event, clientIdOrTokenId: ExternalClientId | string) => {
+      if (!bridgeAuthManager) {
+        throw new Error('External agent auth manager is not initialized');
+      }
+      if (typeof clientIdOrTokenId !== 'string' || !clientIdOrTokenId.trim()) {
+        throw new Error('无效的客户端或令牌标识');
+      }
+      const revoked = bridgeAuthManager.revokeClientToken(clientIdOrTokenId);
+      store.set(EXTERNAL_CLIENT_POLICIES_STORE_KEY, bridgeAuthManager.getClientPolicies());
+      emitExternalAgentHubUpdated();
+      return revoked;
+    },
+  );
+
+  registerExternalHandle(
+    'external-agent:rotate-client-token',
+    (
+      _event,
+      clientId: ExternalClientId,
+      options?: { scope?: BridgeScope; allowedGroups?: McpToolDomainGroup[] },
+    ) => {
+      if (!bridgeAuthManager) {
+        throw new Error('External agent auth manager is not initialized');
+      }
+      const rotated = bridgeAuthManager.rotateClientToken(clientId, options);
+      store.set(EXTERNAL_CLIENT_POLICIES_STORE_KEY, bridgeAuthManager.getClientPolicies());
+      emitExternalAgentHubUpdated();
+      return rotated;
     },
   );
 
@@ -1924,6 +2105,10 @@ const setupExternalAgentRuntime = () => {
       if (typeof clearSessionAuthorizedMediaFiles === 'function') {
         clearSessionAuthorizedMediaFiles();
       }
+      const mediaRootsPath = path.join(app.getPath('userData'), 'media-roots.json');
+      if (typeof clearAuthorizedMediaGrants === 'function') {
+        clearAuthorizedMediaGrants(mediaRootsPath);
+      }
       if (!fs.existsSync(mediaDir)) {
         return;
       }
@@ -1977,8 +2162,19 @@ const setupExternalAgentRuntime = () => {
   const savedPolicies = store.get(EXTERNAL_CLIENT_POLICIES_STORE_KEY) as
     | Partial<Record<ExternalClientId, Partial<BridgeClientPolicy>>>
     | undefined;
+  const savedScopedTokens = store.get(EXTERNAL_SCOPED_TOKENS_STORE_KEY) as
+    | PersistedScopedTokenRecord[]
+    | undefined;
   bridgeAuthManager = createBridgeAuthManager({
     initialPolicies: savedPolicies,
+    initialScopedTokens: Array.isArray(savedScopedTokens) ? savedScopedTokens : undefined,
+    onScopedTokensChanged: (tokens) => {
+      try {
+        store.set(EXTERNAL_SCOPED_TOKENS_STORE_KEY, tokens);
+      } catch (error) {
+        console.error('[ExternalBridge] Failed to persist scoped tokens:', error);
+      }
+    },
   });
 
   leaseManager = createExternalAgentLeaseManager({
@@ -2088,12 +2284,24 @@ const setupExternalAgentRuntime = () => {
       return focusBusy || leaseBusy || readBusy || internalAgentBusy;
     },
     onPromoteToGui: () => {
-      externalBridgeServer?.setMode('gui');
+      writeBridgeStartingPhase('promoted-gui');
       ensureGuiShellInitialized();
       if (!agentService) {
         agentService = buildAIAgentService();
       }
-      restoreMainWindow();
+      const previousMode = externalBridgeServer?.getMode() ?? 'headless';
+      externalBridgeServer?.setMode('gui');
+      try {
+        const restored = restoreMainWindow();
+        if (!restored.window || restored.window.isDestroyed?.()) {
+          throw new Error('无法创建或恢复主窗口');
+        }
+      } catch (error) {
+        if (previousMode === 'headless') {
+          externalBridgeServer?.setMode('headless');
+        }
+        throw error;
+      }
       emitExternalAgentHubUpdated();
     },
     onRevealGui: () => {
@@ -2130,6 +2338,7 @@ const setupExternalAgentRuntime = () => {
         clientId: ctx.clientId,
         scope: ctx.scope,
         allowedGroups: ctx.allowedGroups,
+        tokenType: ctx.tokenType,
       }),
     onActivity: () => {
       headlessLifecycle?.recordActivity();
@@ -2152,22 +2361,28 @@ const setupExternalAgentRuntime = () => {
 
   void bridgeServer.start().then((started) => {
     bridgeStartedAt = started.startedAt;
+    removeBridgeStartingFile();
     if (isAppQuitting) {
       void bridgeServer.stop();
       return;
     }
     headlessLifecycle?.start();
   }).catch((error) => {
+    removeBridgeStartingFile();
     if (isAppQuitting) {
       return;
     }
     console.error('[ExternalBridge] Failed to start loopback bridge server:', error);
+    if (isHeadlessBridgeMode && headlessLifecycle?.isHeadless()) {
+      app.quit();
+    }
   });
 };
 
 if (acquiredSingleInstanceLock) {
   app.whenReady().then(async () => {
   markMainStartupTrace('lm:main:app-ready');
+  writeBridgeStartingPhase('db-init');
   // T03-01: 当已有数据库因占用/只读/权限异常无法打开时，严禁静默降级创建空白 db.json；
   // 通过弹窗引导用户重试、打开数据目录排查或退出。
   while (true) {
@@ -2216,11 +2431,13 @@ if (acquiredSingleInstanceLock) {
           // 忽略打开目录失败
         }
       }
+      removeBridgeStartingFile();
       app.quit();
       return;
     }
   }
   markMainStartupTrace('lm:main:db-ready');
+  writeBridgeStartingPhase('bridge-init');
 
   const rawPendingZoom = store.get(PENDING_UI_ZOOM_FACTOR_STORE_KEY);
   if (typeof rawPendingZoom === 'number' && Number.isFinite(rawPendingZoom)) {
@@ -2242,11 +2459,94 @@ if (acquiredSingleInstanceLock) {
   }
 
   const mediaRootsPath = path.join(app.getPath('userData'), 'media-roots.json');
-  const readExtraRoots = () => readAuthorizedMediaRoots(mediaRootsPath);
-  const addExtraRoots = (roots: string[]) => addAuthorizedMediaRoots(mediaRootsPath, roots);
+  try {
+    pruneMissingAuthorizedMediaGrants(mediaRootsPath);
+  } catch (pruneErr) {
+    console.warn('[Startup] Failed to prune missing media grants:', pruneErr);
+  }
+  const readGrants = () => readAuthorizedMediaGrants(mediaRootsPath);
+  const addGrants = (grants: Parameters<typeof addAuthorizedMediaGrants>[1]) =>
+    addAuthorizedMediaGrants(mediaRootsPath, grants);
+
+  const buildDocumentCspPolicy = (requestUrl: string): string | null => {
+    let parsed: URL;
+    try {
+      parsed = new URL(requestUrl);
+    } catch {
+      return null;
+    }
+
+    let devServerOrigin: string | null = null;
+    if (process.env.VITE_DEV_SERVER_URL) {
+      try {
+        devServerOrigin = new URL(process.env.VITE_DEV_SERVER_URL).origin;
+      } catch {
+        devServerOrigin = null;
+      }
+    }
+    const isDevServerDocument = Boolean(devServerOrigin && parsed.origin === devServerOrigin);
+    if (!isDevServerDocument && parsed.protocol !== 'file:') {
+      return null;
+    }
+
+    const isNotesExport =
+      parsed.searchParams.getAll('notes-export').length === 1
+      && parsed.searchParams.get('notes-export') === '1'
+      && !parsed.searchParams.has('focusFloating');
+    const isFocusFloating =
+      parsed.searchParams.getAll('focusFloating').length === 1
+      && parsed.searchParams.get('focusFloating') === '1'
+      && !parsed.searchParams.has('notes-export');
+
+    const scriptSrc = isDevServerDocument ? "script-src 'self' 'unsafe-inline'" : "script-src 'self'";
+    const wsConnect = isDevServerDocument ? ' ws://127.0.0.1:* ws://localhost:*' : '';
+
+    if (isNotesExport) {
+      return (
+        `default-src 'self'; ${scriptSrc}; object-src 'none'; frame-src 'none'; base-uri 'self'; form-action 'none'; `
+        + `style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: file: lifemanager-file:; font-src 'self' data:; `
+        + `connect-src 'self' lifemanager-file:${wsConnect}`
+      );
+    }
+
+    if (isFocusFloating) {
+      return (
+        `default-src 'self'; ${scriptSrc}; object-src 'none'; frame-src 'none'; base-uri 'self'; form-action 'none'; `
+        + `style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: file: lifemanager-file:; font-src 'self' data:; `
+        + `connect-src 'self' file: lifemanager-file: data:${wsConnect}`
+      );
+    }
+
+    return (
+      `default-src 'self'; ${scriptSrc}; object-src 'none'; frame-src 'none'; base-uri 'self'; form-action 'none'; `
+      + `img-src 'self' file: lifemanager-file: data: blob:; media-src 'self' file: lifemanager-file: data: blob:; `
+      + `connect-src 'self' file: lifemanager-file: data:${wsConnect}; style-src 'self' 'unsafe-inline'; font-src 'self' data:`
+    );
+  };
 
   registerStartupSnapshotIpc();
-  setupLifemanagerFileProtocol(readExtraRoots);
+  setupLifemanagerFileProtocol(readGrants);
+  if (typeof session?.defaultSession?.webRequest?.onHeadersReceived === 'function') {
+    session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
+      if (details.resourceType !== 'mainFrame') {
+        callback({ responseHeaders: details.responseHeaders });
+        return;
+      }
+      const csp = buildDocumentCspPolicy(details.url);
+      if (!csp) {
+        callback({ responseHeaders: details.responseHeaders });
+        return;
+      }
+      const responseHeaders: Record<string, string | string[]> = { ...(details.responseHeaders ?? {}) };
+      for (const existingKey of Object.keys(responseHeaders)) {
+        if (existingKey.toLowerCase() === 'content-security-policy') {
+          delete responseHeaders[existingKey];
+        }
+      }
+      responseHeaders['Content-Security-Policy'] = [csp];
+      callback({ responseHeaders });
+    });
+  }
   if (typeof session?.defaultSession?.setPermissionRequestHandler === 'function') {
     session.defaultSession.setPermissionRequestHandler((_webContents, _permission, callback) => {
       callback(false);
@@ -2304,11 +2604,18 @@ if (acquiredSingleInstanceLock) {
   };
 
   ipcMain.handle('dialog:select-directory', async (event, opts?: { defaultPath?: string; title?: string }) => {
-    if (event.senderFrame?.parent) {
+    const isMainFrame = Boolean(event.senderFrame && !event.senderFrame.parent);
+    if (!isMainFrame) {
       throw new Error('Unauthorized directory selection subframe sender');
     }
     const senderWindow = BrowserWindow.fromWebContents(event.sender);
-    if (!isTrustedMediaSender(senderWindow?.id, mainWindow?.id)) {
+    const senderUrl = typeof event.sender?.getURL === 'function' ? event.sender.getURL() : '';
+    if (!isTrustedMediaSender(senderWindow?.id, mainWindow?.id, {
+      senderUrl,
+      isMainFrame,
+      appPath: typeof app.getAppPath === 'function' ? app.getAppPath() : undefined,
+      isPackaged: app.isPackaged === true,
+    })) {
       throw new Error('Unauthorized directory selection sender');
     }
 
@@ -2330,11 +2637,18 @@ if (acquiredSingleInstanceLock) {
   });
 
   ipcMain.handle('media:select', async (event, opts?: { kind?: 'background' | 'audio'; mode?: 'files' | 'folder'; defaultPath?: string }) => {
-    if (event.senderFrame?.parent) {
+    const isMainFrame = Boolean(event.senderFrame && !event.senderFrame.parent);
+    if (!isMainFrame) {
       throw new Error('Unauthorized media selection subframe sender');
     }
     const senderWindow = BrowserWindow.fromWebContents(event.sender);
-    if (!isTrustedMediaSender(senderWindow?.id, mainWindow?.id)) {
+    const senderUrl = typeof event.sender?.getURL === 'function' ? event.sender.getURL() : '';
+    if (!isTrustedMediaSender(senderWindow?.id, mainWindow?.id, {
+      senderUrl,
+      isMainFrame,
+      appPath: typeof app.getAppPath === 'function' ? app.getAppPath() : undefined,
+      isPackaged: app.isPackaged === true,
+    })) {
       throw new Error('Unauthorized media selection sender');
     }
 
@@ -2356,8 +2670,8 @@ if (acquiredSingleInstanceLock) {
       }
       const baseDir = res.filePaths[0];
       const filePaths = await listMediaFilesRecursive(baseDir, kind);
-      addExtraRoots(
-        collectAuthorizedMediaRoots(
+      addGrants(
+        collectAuthorizedMediaGrants(
           { filePaths, baseDir },
           { userDataDir: app.getPath('userData'), allowSvg: false },
         ),
@@ -2386,13 +2700,29 @@ if (acquiredSingleInstanceLock) {
     if (res.canceled || res.filePaths.length === 0) {
       return { canceled: true, filePaths: [], baseDir: null as string | null };
     }
-    addExtraRoots(
-      collectAuthorizedMediaRoots(
+    const userDataDir = app.getPath('userData');
+    addGrants(
+      collectAuthorizedMediaGrants(
         { filePaths: res.filePaths, baseDir: null },
-        { userDataDir: app.getPath('userData'), allowSvg: true },
+        { userDataDir, allowSvg: false },
       ),
     );
+    authorizeMediaFilesForSession(res.filePaths, { userDataDir, allowSvg: false });
     return { canceled: false, filePaths: res.filePaths, baseDir: null as string | null };
+  });
+
+  ipcMain.handle('media:list-grants', (event) => {
+    assertMainWindowSender(event, 'media:list-grants');
+    return readAuthorizedMediaGrants(mediaRootsPath);
+  });
+
+  ipcMain.handle('media:revoke-grant', (event, targetPath: unknown) => {
+    assertMainWindowSender(event, 'media:revoke-grant');
+    if (typeof targetPath !== 'string' || targetPath.trim().length === 0 || targetPath.includes('\0')) {
+      throw new Error('无效的媒体授权路径');
+    }
+    revokeSessionAuthorizedMediaPath(targetPath);
+    return revokeAuthorizedMediaGrant(mediaRootsPath, targetPath);
   });
 
   ipcMain.handle('media:authorize-paths', async (event, filePaths?: string[]) => {
@@ -2401,16 +2731,32 @@ if (acquiredSingleInstanceLock) {
     if (!isTrustedMediaSender(senderWindow?.id, mainWindow?.id, {
       allowNotesExport: true,
       senderUrl,
-      isMainFrame: !event.senderFrame?.parent,
+      isMainFrame: Boolean(event.senderFrame && !event.senderFrame.parent),
       appPath: typeof app.getAppPath === 'function' ? app.getAppPath() : undefined,
       isPackaged: app.isPackaged === true,
     })) {
       throw new Error('Unauthorized media authorization sender');
     }
 
-    const paths = Array.isArray(filePaths)
-      ? filePaths.filter((filePath): filePath is string => typeof filePath === 'string' && filePath.trim().length > 0)
-      : [];
+    if (!Array.isArray(filePaths)) {
+      return [];
+    }
+    if (filePaths.length > MAX_AUTHORIZE_MEDIA_PATHS_BATCH) {
+      throw new Error(`单次最多授权 ${MAX_AUTHORIZE_MEDIA_PATHS_BATCH} 个媒体路径`);
+    }
+
+    const paths: string[] = [];
+    for (const filePath of filePaths) {
+      if (typeof filePath !== 'string') continue;
+      if (filePath.trim().length === 0) continue;
+      if (filePath.length > MAX_MEDIA_PATH_LENGTH || filePath.includes('\0')) {
+        throw new Error('媒体路径长度超限或包含非法字符');
+      }
+      if (isUncOrNetworkPath(filePath)) {
+        throw new Error('不允许授权 UNC 或网络路径');
+      }
+      paths.push(filePath);
+    }
 
     if (paths.length === 0) {
       return [];
@@ -2429,13 +2775,16 @@ if (acquiredSingleInstanceLock) {
       if (filteredPaths.length === 0) {
         return [];
       }
-      return authorizeMediaFilesForSession(filteredPaths, {
+      return authorizeMediaFilesForSessionAsync(filteredPaths, {
         userDataDir: app.getPath('userData'),
         allowSvg: false,
       });
     }
 
-    return authorizeMediaFilesForSession(paths, { userDataDir: app.getPath('userData') });
+    return authorizeMediaFilesForSessionAsync(paths, {
+      userDataDir: app.getPath('userData'),
+      allowSvg: false,
+    });
   });
 
   const MAX_MANAGED_MEDIA_FILE_BYTES = 20 * 1024 * 1024;
@@ -2453,12 +2802,18 @@ if (acquiredSingleInstanceLock) {
         throw new Error('不支持的托管媒体分类');
       }
       const rawSourcePath = typeof input.sourcePath === 'string' ? input.sourcePath.trim() : '';
-      if (!rawSourcePath || rawSourcePath.includes('\0')) {
+      if (!rawSourcePath || rawSourcePath.length > MAX_MEDIA_PATH_LENGTH || rawSourcePath.includes('\0')) {
         throw new Error('无效的图片路径');
       }
 
       const userDataDir = app.getPath('userData');
+      if (isUncOrNetworkPath(rawSourcePath)) {
+        throw new Error('不允许从网络路径导入图片');
+      }
       const normalizedSource = path.resolve(rawSourcePath);
+      if (isSensitiveMediaPath(normalizedSource, { userDataDir })) {
+        throw new Error('不允许从受保护或系统敏感目录导入图片');
+      }
       if (!isSupportedMediaFilePath(normalizedSource, 'background')) {
         throw new Error('仅支持 PNG/JPG/WEBP/GIF/BMP 格式图片');
       }
@@ -2499,12 +2854,83 @@ if (acquiredSingleInstanceLock) {
         throw new Error('图片体积无效或超过 20 MB 上限');
       }
 
-      const hash = createHash('sha256').update(buffer).digest('hex').slice(0, 24);
-      const ext = path.extname(realSource).toLowerCase();
-      const destDir = path.join(userDataDir, 'media', 'diet');
-      const destPath = path.join(destDir, `${hash}${ext}`);
+      const detectedExt = detectImageFormatFromBuffer(buffer);
+      if (!detectedExt) {
+        throw new Error('图片文件内容无效或与受支持的图像格式不符');
+      }
 
-      await atomicWriteFileSafe(destPath, buffer);
+      const decodedImage = nativeImage.createFromBuffer(buffer);
+      if (!decodedImage || decodedImage.isEmpty()) {
+        throw new Error('无法解码该图片文件');
+      }
+
+      const hasMaxDimension =
+        typeof input.maxDimension === 'number'
+        && Number.isFinite(input.maxDimension)
+        && input.maxDimension > 0;
+      const normalizedMaxDimension = hasMaxDimension
+        ? Math.max(64, Math.min(4096, Math.round(input.maxDimension as number)))
+        : null;
+
+      const hasQuality =
+        typeof input.quality === 'number'
+        && Number.isFinite(input.quality)
+        && input.quality > 0;
+      let normalizedQuality = 85;
+      if (hasQuality) {
+        const rawQuality = input.quality as number;
+        const scaled = rawQuality <= 1 ? rawQuality * 100 : rawQuality;
+        normalizedQuality = Math.max(1, Math.min(100, Math.round(scaled)));
+      }
+
+      let workingImage = decodedImage;
+      let didResize = false;
+      if (normalizedMaxDimension !== null) {
+        const size = workingImage.getSize();
+        const maxSide = Math.max(size.width, size.height);
+        if (maxSide > normalizedMaxDimension && size.width > 0 && size.height > 0) {
+          const scale = normalizedMaxDimension / maxSide;
+          const targetWidth = Math.max(1, Math.round(size.width * scale));
+          const targetHeight = Math.max(1, Math.round(size.height * scale));
+          workingImage = workingImage.resize({
+            width: targetWidth,
+            height: targetHeight,
+            quality: 'good',
+          });
+          didResize = true;
+        }
+      }
+
+      let outputBuffer: Buffer;
+      let outputExt: string;
+      const shouldReencode =
+        didResize
+        || hasMaxDimension
+        || hasQuality
+        || (detectedExt !== '.gif' && detectedExt !== '.webp');
+
+      if (shouldReencode) {
+        if (detectedExt === '.png') {
+          outputBuffer = workingImage.toPNG();
+          outputExt = '.png';
+        } else {
+          outputBuffer = workingImage.toJPEG(normalizedQuality);
+          outputExt = '.jpg';
+        }
+      } else {
+        outputBuffer = buffer;
+        outputExt = detectedExt;
+      }
+
+      if (outputBuffer.byteLength <= 0 || outputBuffer.byteLength > MAX_MANAGED_MEDIA_FILE_BYTES) {
+        throw new Error('处理后图片体积无效或超过 20 MB 上限');
+      }
+
+      const hash = createHash('sha256').update(outputBuffer).digest('hex').slice(0, 24);
+      const destDir = path.join(userDataDir, 'media', 'diet');
+      const destPath = path.join(destDir, `${hash}${outputExt}`);
+
+      await atomicWriteFileSafe(destPath, outputBuffer);
       authorizeMediaFilesForSession([destPath], { userDataDir, allowSvg: false });
 
       return {
@@ -3099,7 +3525,7 @@ if (acquiredSingleInstanceLock) {
     );
   }
 
-  function setupLifemanagerFileProtocol (readExtraRootsForProtocol: () => string[]) {
+  function setupLifemanagerFileProtocol (readGrantsForProtocol: () => PersistedMediaGrantsV2) {
   protocol.handle('lifemanager-file', async (request) => {
     try {
       const contentTypeForExt = (ext: string) => {
@@ -3135,6 +3561,10 @@ if (acquiredSingleInstanceLock) {
         const origin = request.headers.get('origin');
         // T04-01: 始终返回 Vary: Origin，避免无 Origin 预览响应被强缓存后污染后续带 Origin 的 CORS 导出请求。
         headers['Vary'] = 'Origin';
+        headers['X-Content-Type-Options'] = 'nosniff';
+        if (headers['Content-Type'] === 'image/svg+xml') {
+          headers['Content-Security-Policy'] = 'sandbox';
+        }
         if (isAllowedCorsOrigin(origin)) {
           headers['Access-Control-Allow-Origin'] = origin as string;
         }
@@ -3145,12 +3575,17 @@ if (acquiredSingleInstanceLock) {
       const resolved = resolveLifemanagerRequestPath(request.url);
       
       const userDataDir = app.getPath('userData');
-      const allowedRoots = [
-        ...getFixedMediaRoots({ userData: userDataDir }),
-        ...readExtraRootsForProtocol(),
-      ];
+      const fixedMediaRoots = getFixedMediaRoots({ userData: userDataDir });
+      const grants = readGrantsForProtocol();
 
-      if (!isMediaRequestAuthorized(resolved, { roots: allowedRoots, userDataDir })) {
+      if (
+        !isMediaRequestAuthorized(resolved, {
+          roots: fixedMediaRoots,
+          grants,
+          userDataDir,
+          allowSvgFromRoots: false,
+        })
+      ) {
         console.error('Access denied or file not found:', resolved);
         return new Response('Access Denied', { status: 403, headers: withCorsHeaders({}) });
       }
@@ -3178,17 +3613,40 @@ if (acquiredSingleInstanceLock) {
         return new Response('Not Found', { status: 404, headers: withCorsHeaders({}) });
       }
 
-      const realAllowedRoots = await Promise.all(
-        allowedRoots.map(async (root) => {
-          try {
-            return await fs.promises.realpath(root);
-          } catch {
-            return root;
-          }
-        }),
-      );
+      const resolveRealGrantList = async (entries: readonly AuthorizedMediaGrant[]) =>
+        Promise.all(
+          entries.map(async (entry) => {
+            try {
+              return {
+                path: await fs.promises.realpath(entry.path),
+                allowSvg: entry.allowSvg === true,
+              };
+            } catch {
+              return entry;
+            }
+          }),
+        );
+
+      const [realFixedRoots, realGrantRoots, realGrantFiles] = await Promise.all([
+        Promise.all(
+          fixedMediaRoots.map(async (root) => {
+            try {
+              return await fs.promises.realpath(root);
+            } catch {
+              return root;
+            }
+          }),
+        ),
+        resolveRealGrantList(grants.roots),
+        resolveRealGrantList(grants.files),
+      ]);
       if (
-        !isMediaRequestAuthorized(realResolved, { roots: realAllowedRoots, userDataDir })
+        !isMediaRequestAuthorized(realResolved, {
+          roots: realFixedRoots,
+          grants: { roots: realGrantRoots, files: realGrantFiles },
+          userDataDir,
+          allowSvgFromRoots: false,
+        })
       ) {
         console.error('Access denied after realpath check:', realResolved);
         return new Response('Access Denied', { status: 403, headers: withCorsHeaders({}) });
@@ -3319,7 +3777,10 @@ if (acquiredSingleInstanceLock) {
       }
     } catch (e) {
       console.error('Protocol handler error:', request.url, e);
-      return new Response('Internal Server Error', { status: 500 });
+      return new Response('Internal Server Error', {
+        status: 500,
+        headers: { 'X-Content-Type-Options': 'nosniff' },
+      });
     }
   });
   }
@@ -3712,6 +4173,7 @@ if (acquiredSingleInstanceLock) {
     }
 
     isAppQuitting = true;
+    removeBridgeStartingFile();
     if (typeof cleanupAllExportWindows === 'function') {
       cleanupAllExportWindows();
     }
@@ -3743,6 +4205,9 @@ if (acquiredSingleInstanceLock) {
     setJournalExternalWriteLeaseGuard(null);
     setAIMemoryExternalWriteLeaseGuard(null);
     setAIAgentExternalWriteLeaseGuard(null);
+    if (headlessLifecycle?.consumePendingGuiRelaunch?.()) {
+      pendingGuiRelaunchOnQuit = true;
+    }
     headlessLifecycle?.dispose();
     headlessLifecycle = null;
     leaseManager?.dispose();
@@ -3835,6 +4300,7 @@ if (acquiredSingleInstanceLock) {
   app.on('will-quit', () => {
     isAppQuitting = true;
     isQuitPipelineInFlight = false;
+    removeBridgeStartingFile();
     if (typeof cleanupAllExportWindows === 'function') {
       cleanupAllExportWindows();
     }
@@ -3847,5 +4313,15 @@ if (acquiredSingleInstanceLock) {
       trayManager?.dispose();
     }
     trayManager = null;
+    if (pendingGuiRelaunchOnQuit && !isInstallingUpdate) {
+      pendingGuiRelaunchOnQuit = false;
+      try {
+        app.relaunch({
+          args: process.argv.slice(1).filter((arg) => arg !== HEADLESS_BRIDGE_FLAG),
+        });
+      } catch (relaunchError) {
+        console.error('[ExternalBridge] Failed to relaunch GUI on quit:', relaunchError);
+      }
+    }
   });
 }

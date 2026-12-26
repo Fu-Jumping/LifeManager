@@ -26,7 +26,12 @@ export interface PromoteToGuiResult {
 }
 
 export interface SecondInstanceActionResult {
-  action: 'promoted_to_gui' | 'kept_headless' | 'revealed_gui' | 'ignored';
+  action:
+    | 'promoted_to_gui'
+    | 'kept_headless'
+    | 'revealed_gui'
+    | 'relaunch_gui_scheduled'
+    | 'ignored';
   mode: ExternalBridgeMode;
 }
 
@@ -34,6 +39,7 @@ export interface HeadlessBridgeLifecycle {
   getMode: () => ExternalBridgeMode;
   isHeadless: () => boolean;
   isDisposed: () => boolean;
+  isIdleExitTriggered: () => boolean;
   getIdleTimeoutMs: () => number;
   start: () => void;
   recordActivity: () => void;
@@ -42,6 +48,7 @@ export interface HeadlessBridgeLifecycle {
     commandLine: readonly string[],
     workingDirectory?: string,
   ) => Promise<SecondInstanceActionResult>;
+  consumePendingGuiRelaunch: () => boolean;
   dispose: () => void;
 }
 
@@ -58,6 +65,7 @@ export function createHeadlessBridgeLifecycle(
 
   let disposed = false;
   let idleExitTriggered = false;
+  let guiRelaunchScheduled = false;
   let idleTimer: ReturnType<typeof setTimeout> | null = null;
   let promotingPromise: Promise<PromoteToGuiResult> | null = null;
 
@@ -83,7 +91,9 @@ export function createHeadlessBridgeLifecycle(
         return;
       }
       idleExitTriggered = true;
-      void Promise.resolve(deps.onIdleExit?.());
+      void Promise.resolve(deps.onIdleExit?.()).catch((error) => {
+        console.error('[HeadlessLifecycle] onIdleExit failed:', error);
+      });
     }, delayMs);
   };
 
@@ -130,11 +140,19 @@ export function createHeadlessBridgeLifecycle(
     commandLine: readonly string[],
     _workingDirectory?: string,
   ): Promise<SecondInstanceActionResult> => {
-    if (disposed || idleExitTriggered) {
+    const secondInstanceIsHeadless = hasHeadlessBridgeFlag(commandLine);
+
+    if (idleExitTriggered) {
+      if (!secondInstanceIsHeadless) {
+        guiRelaunchScheduled = true;
+        return { action: 'relaunch_gui_scheduled', mode };
+      }
       return { action: 'ignored', mode };
     }
 
-    const secondInstanceIsHeadless = hasHeadlessBridgeFlag(commandLine);
+    if (disposed) {
+      return { action: 'ignored', mode };
+    }
 
     if (mode === 'headless') {
       if (!secondInstanceIsHeadless) {
@@ -162,6 +180,7 @@ export function createHeadlessBridgeLifecycle(
     getMode: () => mode,
     isHeadless: () => mode === 'headless',
     isDisposed: () => disposed,
+    isIdleExitTriggered: () => idleExitTriggered,
     getIdleTimeoutMs: () => idleTimeoutMs,
     start: () => {
       if (mode === 'headless') {
@@ -171,6 +190,11 @@ export function createHeadlessBridgeLifecycle(
     recordActivity,
     promoteHeadlessToGui,
     handleSecondInstance,
+    consumePendingGuiRelaunch: () => {
+      const pending = guiRelaunchScheduled;
+      guiRelaunchScheduled = false;
+      return pending;
+    },
     dispose: () => {
       disposed = true;
       clearIdleTimer();

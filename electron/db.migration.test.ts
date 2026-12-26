@@ -8,6 +8,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { pathToFileURL } from 'node:url';
 import path from 'node:path';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import Database from 'better-sqlite3';
@@ -576,16 +577,27 @@ describe('setupDB backend 选择', () => {
     // JSON 路径写读仍工作：db:write 后 db:read 可见（写读 round-trip）。
     // 注：lowdb v7 在 NODE_ENV=test 下使用 Memory 适配器（JSONFilePreset 内部按环境切换），
     // 文件落盘与既有 db.json 读取行为不适用本环境，由 npm run dev 真实启动验证承担。
-    const writeHandler = handlers.get('db:write')!;
-    expect(writeHandler).toBeTruthy();
-    const snapshot = await writeHandler({}, { tasks: [{ id: 'after-fallback-task', title: '回退后写入' }] });
-    expect(
-      (snapshot as { tasks: Array<{ id: string }> }).tasks.some((task) => task.id === 'after-fallback-task'),
-    ).toBe(true);
+    const { registerMainWindowSender, resetIpcSenderRegistryForTests } = await import('./ipcSenderGuard');
+    const mainSender = {
+      getURL: () => pathToFileURL(path.resolve('dist/index.html')).href,
+      isDestroyed: () => false,
+    };
+    registerMainWindowSender(mainSender);
+    const mainEv = { sender: mainSender, senderFrame: { parent: null } };
+    try {
+      const writeHandler = handlers.get('db:write')!;
+      expect(writeHandler).toBeTruthy();
+      const snapshot = await writeHandler(mainEv, { tasks: [{ id: 'after-fallback-task', title: '回退后写入' }] });
+      expect(
+        (snapshot as { tasks: Array<{ id: string }> }).tasks.some((task) => task.id === 'after-fallback-task'),
+      ).toBe(true);
 
-    const readHandler = handlers.get('db:read')!;
-    const readBack = (await readHandler()) as { tasks: Array<{ id: string }> };
-    expect(readBack.tasks.map((task) => task.id)).toContain('after-fallback-task');
+      const readHandler = handlers.get('db:read')!;
+      const readBack = (await readHandler(mainEv)) as { tasks: Array<{ id: string }> };
+      expect(readBack.tasks.map((task) => task.id)).toContain('after-fallback-task');
+    } finally {
+      resetIpcSenderRegistryForTests();
+    }
   });
 
   it('全新安装种子：空目录 setupDB → SQLite 26 集合表齐备且 habits 含三个 starter', async () => {

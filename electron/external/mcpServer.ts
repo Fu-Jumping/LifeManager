@@ -87,6 +87,7 @@ export interface McpRequestOverrides {
   scope?: BridgeScope;
   group?: McpToolDomainGroup;
   allowedGroups?: readonly McpToolDomainGroup[];
+  tokenType?: 'master' | 'scoped';
 }
 
 export interface McpHttpHandler {
@@ -557,6 +558,7 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
       clientId: string;
       scope: BridgeScope;
       allowedGroups?: readonly McpToolDomainGroup[];
+      tokenType?: 'master' | 'scoped';
       requestId?: string;
     },
   ): Promise<{ response: unknown | null; newSessionId?: string }> => {
@@ -606,8 +608,13 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
       case 'initialize': {
         const sessionId = createSessionId();
         const clientInfo = isPlainRecord(params.clientInfo) ? params.clientInfo : {};
-        const resolvedClientId = normalizeClientId(clientInfo.name, context.clientId);
-        const effectiveClientId = context.clientId === 'master' ? resolvedClientId : context.clientId;
+        const allowClientInfoResolution =
+          (context.tokenType === 'master'
+            && (context.clientId === 'master' || context.clientId === 'external'))
+          || (context.tokenType === undefined && context.clientId === 'master');
+        const effectiveClientId = allowClientInfoResolution
+          ? normalizeClientId(clientInfo.name, context.clientId)
+          : context.clientId;
         const requestedScope = context.scope;
         let sessionScope = requestedScope;
         const policyAccess = resolveClientPolicyAccess(effectiveClientId);
@@ -845,6 +852,7 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
                   clientId: activeClientId,
                   scope: activeScope,
                 });
+          const batchWarnings = (batchResult as { warnings?: string[] }).warnings;
           const batchPayload = {
             ok: batchResult.ok,
             toolName: rawToolName,
@@ -853,6 +861,9 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
             undoAvailable: batchResult.record?.undoAvailable ?? false,
             ...(batchResult.conflict ? { conflict: true } : {}),
             ...(batchResult.record ? { record: batchResult.record } : {}),
+            ...(Array.isArray(batchWarnings) && batchWarnings.length > 0
+              ? { warnings: batchWarnings }
+              : {}),
             ...(batchResult.errorCode ? { errorCode: batchResult.errorCode } : {}),
             ...(batchResult.errorMessage ? { errorMessage: batchResult.errorMessage } : {}),
           };
@@ -1060,10 +1071,15 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
         let finalErrorCode = execRes.errorCode;
         let finalErrorMessage = execRes.errorMessage;
         let finalUndoAvailable = execRes.undoAvailable;
+        let finalWarnings: string[] | undefined;
         const resolvedBatchId = activeBatchId ?? execRes.batchId;
         if (autoCreatedBatch && activeBatchId) {
           if (execRes.ok) {
             const committed = await deps.executor.commitBatch(activeBatchId);
+            const commitWarnings = (committed as { warnings?: string[] }).warnings;
+            if (Array.isArray(commitWarnings) && commitWarnings.length > 0) {
+              finalWarnings = commitWarnings;
+            }
             if (!committed.ok) {
               finalOk = false;
               finalUndoAvailable = false;
@@ -1090,6 +1106,7 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
           ...(execRes.outcome?.kind === 'ok'
             ? { summary: execRes.outcome.summary, data: execRes.outcome.data }
             : {}),
+          ...(finalWarnings ? { warnings: finalWarnings } : {}),
           ...(finalErrorCode ? { errorCode: finalErrorCode } : {}),
           ...(finalErrorMessage ? { errorMessage: finalErrorMessage } : {}),
         };
@@ -1421,6 +1438,7 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
           clientId,
           scope,
           allowedGroups: overrides.allowedGroups,
+          ...(overrides.tokenType ? { tokenType: overrides.tokenType } : {}),
           ...(requestIdHeader ? { requestId: requestIdHeader } : {}),
         },
       );

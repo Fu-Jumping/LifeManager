@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import dayjs from 'dayjs';
+import { pathToFileURL } from 'node:url';
 import path from 'node:path';
 
 const handlers = new Map<string, (...args: any[]) => Promise<any>>();
@@ -92,7 +93,13 @@ describe('journalLibrary dayStartHour 0..12 normalization and lease guard', () =
     broadcastDBUpdatedMock.mockClear();
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    try {
+      const { resetIpcSenderRegistryForTests } = await import('./ipcSenderGuard');
+      resetIpcSenderRegistryForTests();
+    } catch {
+      // ignore
+    }
     vi.useRealTimers();
     vi.resetModules();
   });
@@ -133,6 +140,11 @@ describe('journalLibrary dayStartHour 0..12 normalization and lease guard', () =
   it('blocks write IPC handlers when external write lease guard rejects, while keeping read IPC open', async () => {
     const mod = await import('./journalLibrary');
     mod.setupJournalLibraryHandlers();
+    const { registerMainWindowSender } = await import('./ipcSenderGuard');
+    const mainSender = { getURL: () => pathToFileURL(path.resolve('dist/index.html')).href, isDestroyed: () => false };
+    registerMainWindowSender(mainSender);
+    const mainEv = { sender: mainSender, senderFrame: { parent: null } };
+
     journalsState.data.journals = {
       '2026-12-18': { date: '2026-12-18', lifeLog: 'existing' },
     };
@@ -144,21 +156,21 @@ describe('journalLibrary dayStartHour 0..12 normalization and lease guard', () =
     });
 
     const writeRes = await handlers.get('journal-library:write-file')!(
-      {},
+      mainEv,
       path.join('C:\\Documents\\LifeManager\\Journals', '2026', '2026-12', '2026-12-18.md'),
       'blocked edit',
     );
     expect(writeRes.success).toBe(false);
     expect(writeRes.error).toContain('只读观战模式');
 
-    const upsertRes = await handlers.get('journal-library:upsert-entry')!({}, {
+    const upsertRes = await handlers.get('journal-library:upsert-entry')!(mainEv, {
       date: '2026-12-18',
       lifeLog: 'blocked edit',
     });
     expect(upsertRes.success).toBe(false);
     expect(upsertRes.error).toContain('只读观战模式');
 
-    const updateMetaRes = await handlers.get('journal-library:update-meta')!({}, {
+    const updateMetaRes = await handlers.get('journal-library:update-meta')!(mainEv, {
       date: '2026-12-18',
       mood: '平静',
     });
@@ -173,12 +185,12 @@ describe('journalLibrary dayStartHour 0..12 normalization and lease guard', () =
     expect(journalsState.write).not.toHaveBeenCalled();
 
     // Read IPC still works
-    const readDirRes = await handlers.get('journal-library:read-dir')!({});
+    const readDirRes = await handlers.get('journal-library:read-dir')!(mainEv);
     expect(readDirRes.success).toBe(true);
 
     // Clearing guard restores write
     mod.setExternalWriteLeaseGuard(null);
-    const allowedRes = await handlers.get('journal-library:update-meta')!({}, {
+    const allowedRes = await handlers.get('journal-library:update-meta')!(mainEv, {
       date: '2026-12-18',
       mood: '开心',
     });

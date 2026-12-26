@@ -26,6 +26,8 @@ class BrowserWindowMock {
 
   webContents = {
     send: vi.fn(),
+    getURL: vi.fn(() => 'http://localhost:5173/'),
+    isDestroyed: vi.fn(() => false),
   };
   isDestroyed = vi.fn(() => false);
 
@@ -94,8 +96,24 @@ afterAll(() => {
   }
 });
 
+let prevDevServerUrl: string | undefined;
+
+const registerAndCreateMainEvent = async (win?: BrowserWindowMock) => {
+  const senderGuard = await import('./ipcSenderGuard');
+  const sender = win?.webContents ?? {
+    getURL: () => 'http://localhost:5173/',
+    isDestroyed: () => false,
+  };
+  senderGuard.registerMainWindowSender(sender);
+  return { sender, senderFrame: { parent: null } };
+};
+
 describe('electron db IPC handlers', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
+    prevDevServerUrl = process.env.VITE_DEV_SERVER_URL;
+    process.env.VITE_DEV_SERVER_URL = 'http://localhost:5173/';
+    const senderGuard = await import('./ipcSenderGuard');
+    senderGuard.resetIpcSenderRegistryForTests();
     handlers.clear();
     browserWindowInstances.length = 0;
     BrowserWindowMock.getAllWindows.mockClear();
@@ -116,7 +134,18 @@ describe('electron db IPC handlers', () => {
     jsonFilePresetMock.mockClear();
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    try {
+      const senderGuard = await import('./ipcSenderGuard');
+      senderGuard.resetIpcSenderRegistryForTests();
+    } catch {
+      // ignore
+    }
+    if (prevDevServerUrl === undefined) {
+      delete process.env.VITE_DEV_SERVER_URL;
+    } else {
+      process.env.VITE_DEV_SERVER_URL = prevDevServerUrl;
+    }
     vi.restoreAllMocks();
     vi.resetModules();
   });
@@ -132,8 +161,9 @@ describe('electron db IPC handlers', () => {
 
     logSpy.mockClear();
 
+    const mainEvent = await registerAndCreateMainEvent();
     await updateHandler!(
-      {},
+      mainEvent,
       'courses',
       [],
     );
@@ -152,8 +182,9 @@ describe('electron db IPC handlers', () => {
     const updateHandler = handlers.get('db:update');
     expect(updateHandler).toBeTruthy();
 
+    const mainEvent = await registerAndCreateMainEvent(mainWindow);
     await updateHandler!(
-      { sender: mainWindow.webContents },
+      mainEvent,
       'settings',
       {
         ...fakeStore.data.settings,
@@ -281,8 +312,9 @@ describe('electron db IPC handlers', () => {
     const now = '2026-06-01T09:00:00.000Z';
     fakeStore.write.mockClear();
 
+    const mainEvent = await registerAndCreateMainEvent(mainWindow);
     const saveSessionRes = await chatMutateHandler!(
-      { sender: mainWindow.webContents },
+      mainEvent,
       {
         type: 'saveSession',
         session: {
@@ -310,7 +342,7 @@ describe('electron db IPC handlers', () => {
 
     // 重复保存相同会话（无实际变更）：不写盘、不广播 db:updated
     const noopRes = await chatMutateHandler!(
-      { sender: mainWindow.webContents },
+      mainEvent,
       {
         type: 'saveSession',
         session: {
@@ -329,7 +361,7 @@ describe('electron db IPC handlers', () => {
 
     // 追加消息后清空上下文：只广播实际变化的 aiChatSessions 与 aiChatMessages
     await chatMutateHandler!(
-      { sender: mainWindow.webContents },
+      mainEvent,
       {
         type: 'appendMessage',
         message: {
@@ -345,7 +377,7 @@ describe('electron db IPC handlers', () => {
     floatingWindow.webContents.send.mockClear();
 
     const clearCtxRes = await chatMutateHandler!(
-      { sender: mainWindow.webContents },
+      mainEvent,
       {
         type: 'markContextCleared',
         sessionId: 'session-1',
@@ -401,9 +433,10 @@ describe('electron db IPC handlers', () => {
       activeWrites -= 1;
     });
 
+    const mainEvent = await registerAndCreateMainEvent();
     const now = '2026-06-01T09:00:00.000Z';
     const mutatePromise = chatMutateHandler(
-      {},
+      mainEvent,
       {
         type: 'saveSession',
         session: {
@@ -417,7 +450,7 @@ describe('electron db IPC handlers', () => {
       },
     );
     const replacePromise = replaceAllHandler(
-      {},
+      mainEvent,
       {
         tasks: [],
         habits: [],
@@ -441,7 +474,7 @@ describe('electron db IPC handlers', () => {
     const afterReplace = await chatReadHandler({}, { target: 'sessions' });
     expect(afterReplace.map((session: { id: string }) => session.id)).toEqual(['imported-session']);
 
-    await clearAllHandler({}, { keepSettings: true });
+    await clearAllHandler(mainEvent, { keepSettings: true });
     const afterClear = await chatReadHandler({}, { target: 'sessions' });
     expect(afterClear).toEqual([]);
   });
@@ -697,8 +730,9 @@ describe('electron db IPC handlers', () => {
     const onDatabaseCleared = vi.fn();
     mod.setDbLifecycleHooks({ onDatabaseCleared });
 
+    const mainEvent = await registerAndCreateMainEvent(mainWindow);
     const iso = '2026-12-24T08:00:00.000Z';
-    await updateHandler({ sender: mainWindow.webContents }, 'tasks', [
+    await updateHandler(mainEvent, 'tasks', [
       {
         id: 'task-preserve-1',
         title: '重要任务',
@@ -709,7 +743,7 @@ describe('electron db IPC handlers', () => {
         updatedAt: iso,
       },
     ]);
-    await updateHandler({ sender: mainWindow.webContents }, 'journals', {
+    await updateHandler(mainEvent, 'journals', {
       '2026-12-24': { date: '2026-12-24', lifeLog: '今天很有收获', updatedAt: iso },
     });
 
@@ -717,7 +751,7 @@ describe('electron db IPC handlers', () => {
     floatingWindow.webContents.send.mockClear();
     fakeStore.write.mockRejectedValueOnce(new Error('SQLITE_FULL: database or disk is full'));
 
-    await expect(clearAllHandler({}, { keepSettings: false })).rejects.toThrow(/SQLITE_FULL/);
+    await expect(clearAllHandler(mainEvent, { keepSettings: false })).rejects.toThrow(/SQLITE_FULL/);
 
     expect(onDatabaseCleared).not.toHaveBeenCalled();
     expect(floatingWindow.webContents.send).not.toHaveBeenCalled();
@@ -741,9 +775,10 @@ describe('electron db IPC handlers', () => {
     const readHandler = handlers.get('db:read')!;
     const updateHandler = handlers.get('db:update')!;
     const writeHandler = handlers.get('db:write')!;
+    const mainEvent = await registerAndCreateMainEvent(mainWindow);
     const iso = '2026-12-24T08:00:00.000Z';
 
-    await updateHandler({ sender: mainWindow.webContents }, 'tasks', [
+    await updateHandler(mainEvent, 'tasks', [
       {
         id: 'task-clean',
         title: '初始任务',
@@ -762,7 +797,7 @@ describe('electron db IPC handlers', () => {
       new Error('SQLITE_CONSTRAINT_UNIQUE: UNIQUE constraint failed: tasks.ext_id'),
     );
     await expect(
-      updateHandler({ sender: mainWindow.webContents }, 'tasks', [
+      updateHandler(mainEvent, 'tasks', [
         { id: 'dup-id', title: '重复1', status: 'todo', isDailyPlan: false, timeSpent: 0, createdAt: iso, updatedAt: iso },
         { id: 'dup-id', title: '重复2', status: 'todo', isDailyPlan: false, timeSpent: 0, createdAt: iso, updatedAt: iso },
       ]),
@@ -772,7 +807,7 @@ describe('electron db IPC handlers', () => {
 
     // 2) db:write failure must roll back in-memory snapshot
     fakeStore.write.mockRejectedValueOnce(new Error('SQLITE_BUSY: database is locked'));
-    await expect(writeHandler({}, { tasks: [], habits: [] })).rejects.toThrow(/SQLITE_BUSY/);
+    await expect(writeHandler(mainEvent, { tasks: [], habits: [] })).rejects.toThrow(/SQLITE_BUSY/);
     expect((await readHandler({})).tasks.map((t: { id: string }) => t.id)).toEqual(['task-clean']);
     expect((await readHandler({})).habits).toHaveLength(3);
 
@@ -784,7 +819,7 @@ describe('electron db IPC handlers', () => {
     expect((await readHandler({})).settings?.interface.uiZoomFactor).toBe(initialZoom);
 
     // 4) Subsequent valid save succeeds and preserves all unpoisoned prior state
-    await updateHandler({ sender: mainWindow.webContents }, 'journals', {
+    await updateHandler(mainEvent, 'journals', {
       '2026-12-24': { date: '2026-12-24', lifeLog: '后续正常写入', updatedAt: iso },
     });
     const afterRecovery = await readHandler({});
@@ -969,6 +1004,7 @@ describe('electron db IPC handlers', () => {
   it('T03-02: db:write merges settings patch, tracks monotonic per-collection generations, and guards stale writes', async () => {
     const mod = await import('./db');
     await mod.setupDB();
+    const mainEvent = await registerAndCreateMainEvent();
 
     const writeHandler = handlers.get('db:write')!;
     const updateHandler = handlers.get('db:update')!;
@@ -978,14 +1014,14 @@ describe('electron db IPC handlers', () => {
     expect(mod.getCollectionGeneration('tasks')).toBe(0);
 
     // 1) db:write on settings merges via mergeSettingsPatch instead of blind overwrite
-    await updateHandler({}, 'settings', {
+    await updateHandler(mainEvent, 'settings', {
       general: { username: 'Sky', theme: 'soil' },
       schedule: { dayStartHour: 4 },
     });
     expect(mod.getCollectionGeneration('settings')).toBe(1);
     expect(mod.getCollectionGeneration('tasks')).toBe(0);
 
-    const afterPatch = await writeHandler({}, {
+    const afterPatch = await writeHandler(mainEvent, {
       settings: { general: { username: 'SkyUpdated' } } as any,
     });
     expect(afterPatch.settings.general.username).toBe('SkyUpdated');
@@ -1001,7 +1037,7 @@ describe('electron db IPC handlers', () => {
     const iso1 = '2026-12-25T08:00:00.000Z';
     const iso2 = '2026-12-25T09:00:00.000Z';
     await updateHandler(
-      {},
+      mainEvent,
       'tasks',
       [{ id: 't-concurrent', title: '并发新增', status: 'todo', isDailyPlan: false, timeSpent: 0, createdAt: iso1, updatedAt: iso1 }],
       { expectedGeneration: 0 },
@@ -1010,7 +1046,7 @@ describe('electron db IPC handlers', () => {
 
     await expect(
       updateHandler(
-        {},
+        mainEvent,
         'tasks',
         [{ id: 't-stale', title: '过期覆写', status: 'todo', isDailyPlan: false, timeSpent: 0, createdAt: iso2, updatedAt: iso2 }],
         { expectedGeneration: 0 },
@@ -1019,7 +1055,7 @@ describe('electron db IPC handlers', () => {
 
     // 3) conflictMode: 'merge-by-id' merges concurrent additions instead of dropping them
     const merged = await updateHandler(
-      {},
+      mainEvent,
       'tasks',
       [{ id: 't-stale', title: '合并新增', status: 'todo', isDailyPlan: false, timeSpent: 0, createdAt: iso2, updatedAt: iso2 }],
       { expectedGeneration: 0, conflictMode: 'merge-by-id' },
@@ -1031,6 +1067,7 @@ describe('electron db IPC handlers', () => {
   it('T03-04: serializes prepareForDestructiveChange inside enqueueDBWrite and continues post-clear hooks if clearV2Tables throws', async () => {
     const mod = await import('./db');
     await mod.setupDB();
+    const mainEvent = await registerAndCreateMainEvent();
 
     const clearAllHandler = handlers.get('db:clear-all')!;
     const replaceAllHandler = handlers.get('db:replace-all')!;
@@ -1074,7 +1111,7 @@ describe('electron db IPC handlers', () => {
       await new Promise((resolve) => setTimeout(resolve, 15));
       events.push('priorWriteDone');
     });
-    const clearPromise = clearAllHandler({}, { keepSettings: true });
+    const clearPromise = clearAllHandler(mainEvent, { keepSettings: true });
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
 
     try {
@@ -1086,7 +1123,7 @@ describe('electron db IPC handlers', () => {
       expect(onDatabaseCleared).toHaveBeenCalledTimes(1);
 
       events.length = 0;
-      await replaceAllHandler({}, { tasks: [], habits: [] });
+      await replaceAllHandler(mainEvent, { tasks: [], habits: [] });
       expect(events).toContain('prepare:replace-all');
       expect(reconcileJournalMirror).toHaveBeenCalledTimes(2);
       expect(purgeExternalUndoHistory).toHaveBeenCalledTimes(2);

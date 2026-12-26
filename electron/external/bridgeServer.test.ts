@@ -711,7 +711,21 @@ describe('createExternalBridgeServer', () => {
         });
       }
 
-      // 2. X-LM-Scope: write_r1 allows R1 but blocks R2
+      // 2. X-LM-Scope: write_r1 allows R1 for declared lm-cli/client but blocks R2, while undeclared master stays capped at read (AUD-023)
+      const undeclaredMasterBlocked = await sendRawHttpRequest({
+        port: started.port,
+        method: 'POST',
+        path: '/v1/tools/call',
+        headers: {
+          Host: `127.0.0.1:${started.port}`,
+          Authorization: `Bearer ${masterToken}`,
+          'Content-Type': 'application/json',
+          'X-LM-Scope': 'write_r1',
+        },
+        body: JSON.stringify({ toolName: 'task.create', args: { title: 'undeclared blocked' } }),
+      });
+      expect(undeclaredMasterBlocked.statusCode).toBe(403);
+
       const r1HeaderOk = await sendRawHttpRequest({
         port: started.port,
         method: 'POST',
@@ -720,6 +734,7 @@ describe('createExternalBridgeServer', () => {
           Host: `127.0.0.1:${started.port}`,
           Authorization: `Bearer ${masterToken}`,
           'Content-Type': 'application/json',
+          'X-LM-Client-Id': 'lm-cli',
           'X-LM-Scope': 'write_r1',
         },
         body: JSON.stringify({ toolName: 'task.create', args: { title: 'r1 ok' } }),
@@ -734,6 +749,7 @@ describe('createExternalBridgeServer', () => {
           Host: `127.0.0.1:${started.port}`,
           Authorization: `Bearer ${masterToken}`,
           'Content-Type': 'application/json',
+          'X-LM-Client-Id': 'lm-cli',
           'X-LM-Scope': 'write_r1',
         },
         body: JSON.stringify({

@@ -23,6 +23,100 @@ const ALL_LIFEMANAGER_MEDIA_EXTENSIONS = new Set([
 ]);
 const UNC_HOST_SENTINEL = '__unc__';
 const MAX_SESSION_AUTHORIZED_MEDIA_FILES = 10_000;
+export const MAX_AUTHORIZE_MEDIA_PATHS_BATCH = 200;
+export const MAX_MEDIA_PATH_LENGTH = 4096;
+const BATCH_AUTH_CONCURRENCY = 8;
+
+export interface AuthorizedMediaGrant {
+  path: string;
+  allowSvg?: boolean;
+}
+
+export interface PersistedMediaGrantsV2 {
+  version: 2;
+  roots: AuthorizedMediaGrant[];
+  files: AuthorizedMediaGrant[];
+}
+
+export type DetectedImageFormat = '.png' | '.jpg' | '.webp' | '.gif' | '.bmp';
+
+export const isUncOrNetworkPath = (targetPath: string): boolean => {
+  if (typeof targetPath !== 'string') {
+    return false;
+  }
+  const trimmed = targetPath.trim();
+  if (!trimmed) {
+    return false;
+  }
+  if (/^[\\/]{2}\?[\\/]unc(?:[\\/]|$)/i.test(trimmed)) {
+    return true;
+  }
+  if (/^[\\/]{2}\.(?:[\\/]|$)/.test(trimmed)) {
+    return true;
+  }
+  if (/^[\\/]{2}\?[\\/][a-zA-Z]:(?:[\\/]|$)/.test(trimmed)) {
+    return false;
+  }
+  if (/^[\\/]{2}[^\\/]/.test(trimmed)) {
+    return true;
+  }
+  return /^[\\/]{2}\?/.test(trimmed);
+};
+
+export const detectImageFormatFromBuffer = (
+  input: Buffer | Uint8Array,
+): DetectedImageFormat | null => {
+  if (!input || input.byteLength < 2) {
+    return null;
+  }
+  const buf = Buffer.isBuffer(input)
+    ? input
+    : Buffer.from(input.buffer, input.byteOffset, input.byteLength);
+
+  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (
+    buf.byteLength >= 8
+    && buf[0] === 0x89
+    && buf[1] === 0x50
+    && buf[2] === 0x4e
+    && buf[3] === 0x47
+    && buf[4] === 0x0d
+    && buf[5] === 0x0a
+    && buf[6] === 0x1a
+    && buf[7] === 0x0a
+  ) {
+    return '.png';
+  }
+
+  // JPEG: FF D8 FF
+  if (buf.byteLength >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+    return '.jpg';
+  }
+
+  // GIF: GIF87a / GIF89a
+  if (buf.byteLength >= 6) {
+    const header = buf.toString('ascii', 0, 6);
+    if (header === 'GIF87a' || header === 'GIF89a') {
+      return '.gif';
+    }
+  }
+
+  // WebP: RIFF....WEBP
+  if (
+    buf.byteLength >= 12
+    && buf.toString('ascii', 0, 4) === 'RIFF'
+    && buf.toString('ascii', 8, 12) === 'WEBP'
+  ) {
+    return '.webp';
+  }
+
+  // BMP: BM
+  if (buf.byteLength >= 2 && buf[0] === 0x42 && buf[1] === 0x4d) {
+    return '.bmp';
+  }
+
+  return null;
+};
 
 interface SessionAuthorizedMediaEntry {
   realPath: string;
@@ -120,33 +214,10 @@ const normalizeFilePathForCompare = (
     : resolved;
 };
 
-export const isTrustedNotesExportSenderUrl = (
-  rawUrl: string | null | undefined,
+const isAllowedTrustedOriginOrFileUrl = (
+  parsed: URL,
   options: Omit<TrustedMediaSenderOptions, 'allowNotesExport' | 'senderUrl' | 'isMainFrame'> = {},
 ): boolean => {
-  if (typeof rawUrl !== 'string') {
-    return false;
-  }
-  const trimmed = rawUrl.trim();
-  if (!trimmed || trimmed.includes('\0')) {
-    return false;
-  }
-
-  let parsed: URL;
-  try {
-    parsed = new URL(trimmed);
-  } catch {
-    return false;
-  }
-
-  if (parsed.username || parsed.password) {
-    return false;
-  }
-
-  if (parsed.searchParams.get('notes-export') !== '1') {
-    return false;
-  }
-
   const platform = options.platform ?? process.platform;
   const pathImpl = getPathImpl(platform);
 
@@ -230,6 +301,71 @@ export const isTrustedNotesExportSenderUrl = (
   return false;
 };
 
+const isTrustedMainAppSenderUrl = (
+  rawUrl: string | null | undefined,
+  options: Omit<TrustedMediaSenderOptions, 'allowNotesExport' | 'senderUrl' | 'isMainFrame'> = {},
+): boolean => {
+  if (typeof rawUrl !== 'string') {
+    return false;
+  }
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.includes('\0')) {
+    return false;
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return false;
+  }
+
+  if (parsed.username || parsed.password) {
+    return false;
+  }
+
+  if (parsed.searchParams.has('notes-export') || parsed.searchParams.has('focusFloating')) {
+    return false;
+  }
+
+  return isAllowedTrustedOriginOrFileUrl(parsed, options);
+};
+
+export const isTrustedNotesExportSenderUrl = (
+  rawUrl: string | null | undefined,
+  options: Omit<TrustedMediaSenderOptions, 'allowNotesExport' | 'senderUrl' | 'isMainFrame'> = {},
+): boolean => {
+  if (typeof rawUrl !== 'string') {
+    return false;
+  }
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.includes('\0')) {
+    return false;
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return false;
+  }
+
+  if (parsed.username || parsed.password) {
+    return false;
+  }
+
+  const exportParams = parsed.searchParams.getAll('notes-export');
+  if (exportParams.length !== 1 || exportParams[0] !== '1') {
+    return false;
+  }
+
+  if (parsed.searchParams.has('focusFloating')) {
+    return false;
+  }
+
+  return isAllowedTrustedOriginOrFileUrl(parsed, options);
+};
+
 export const isNotesExportSenderUrl = (
   rawUrl: string | null | undefined,
   options: Omit<TrustedMediaSenderOptions, 'allowNotesExport' | 'senderUrl' | 'isMainFrame'> = {},
@@ -283,6 +419,15 @@ export const isTrustedMediaSender = (
     && typeof mainWindowId === 'number'
     && senderWindowId === mainWindowId
   ) {
+    if (options?.senderUrl !== undefined) {
+      if (isTrustedMainAppSenderUrl(options.senderUrl, options)) {
+        return true;
+      }
+      if (options.allowNotesExport === true) {
+        return isTrustedNotesExportSenderUrl(options.senderUrl, options);
+      }
+      return false;
+    }
     return true;
   }
 
@@ -432,6 +577,8 @@ export interface SensitiveMediaPathOptions {
   platform?: NodeJS.Platform;
   /** 是否允许 userData/media 固定目录通过检查（默认 true；写入 media-roots.json 时传 false）。 */
   allowUserDataMediaSubdir?: boolean;
+  /** 是否允许 UNC / 网络路径（默认 false，严禁在对外的媒体接口中开启）。 */
+  allowUnc?: boolean;
 }
 
 const getSystemSensitiveDirectories = (platform: NodeJS.Platform): {
@@ -494,6 +641,9 @@ export const isSensitiveMediaPath = (
   if (typeof targetPath !== 'string' || targetPath.trim().length === 0 || targetPath.includes('\0')) {
     return true;
   }
+  if (options.allowUnc !== true && isUncOrNetworkPath(targetPath)) {
+    return true;
+  }
   const platform = options.platform ?? process.platform;
   const pathImpl = getPathImpl(platform);
   const resolved = normalizeFsPath(targetPath, platform);
@@ -534,6 +684,29 @@ export interface AuthorizeSessionMediaOptions extends SensitiveMediaPathOptions 
   allowSvg?: boolean;
 }
 
+const recordSessionAuthorizedMediaFile = (
+  realPath: string,
+  allowSvg: boolean,
+  platform: NodeJS.Platform,
+): string => {
+  const compareKey = normalizeFilePathForCompare(realPath, platform);
+  const existing = sessionAuthorizedMediaFiles.get(compareKey);
+  if (existing) {
+    if (allowSvg && !existing.allowSvg) {
+      existing.allowSvg = true;
+    }
+  } else {
+    if (sessionAuthorizedMediaFiles.size >= MAX_SESSION_AUTHORIZED_MEDIA_FILES) {
+      const oldestKey = sessionAuthorizedMediaFiles.keys().next().value;
+      if (oldestKey !== undefined) {
+        sessionAuthorizedMediaFiles.delete(oldestKey);
+      }
+    }
+    sessionAuthorizedMediaFiles.set(compareKey, { realPath, allowSvg });
+  }
+  return compareKey;
+};
+
 /**
  * 仅在当前进程内存中授权具体、真实存在的非敏感媒体文件，不向 `media-roots.json` 持久化目录。
  */
@@ -550,7 +723,13 @@ export const authorizeMediaFilesForSession = (
   const seenInCall = new Set<string>();
 
   for (const rawPath of filePaths) {
-    if (typeof rawPath !== 'string' || rawPath.trim().length === 0 || rawPath.includes('\0')) {
+    if (
+      typeof rawPath !== 'string'
+      || rawPath.trim().length === 0
+      || rawPath.length > MAX_MEDIA_PATH_LENGTH
+      || rawPath.includes('\0')
+      || (options.allowUnc !== true && isUncOrNetworkPath(rawPath))
+    ) {
       continue;
     }
     const normalized = normalizeFsPath(rawPath, platform);
@@ -579,22 +758,7 @@ export const authorizeMediaFilesForSession = (
       continue;
     }
 
-    const compareKey = normalizeFilePathForCompare(realPath, platform);
-    const existing = sessionAuthorizedMediaFiles.get(compareKey);
-    if (existing) {
-      if (allowSvg && !existing.allowSvg) {
-        existing.allowSvg = true;
-      }
-    } else {
-      if (sessionAuthorizedMediaFiles.size >= MAX_SESSION_AUTHORIZED_MEDIA_FILES) {
-        const oldestKey = sessionAuthorizedMediaFiles.keys().next().value;
-        if (oldestKey !== undefined) {
-          sessionAuthorizedMediaFiles.delete(oldestKey);
-        }
-      }
-      sessionAuthorizedMediaFiles.set(compareKey, { realPath, allowSvg });
-    }
-
+    const compareKey = recordSessionAuthorizedMediaFile(realPath, allowSvg, platform);
     if (!seenInCall.has(compareKey)) {
       seenInCall.add(compareKey);
       authorized.push(realPath);
@@ -602,6 +766,125 @@ export const authorizeMediaFilesForSession = (
   }
 
   return authorized;
+};
+
+const resolveRealpathAsync = async (targetPath: string): Promise<string> => {
+  const realpathFn = fs.promises.realpath as ((p: string) => Promise<string>) & {
+    native?: (p: string) => Promise<string>;
+  };
+  if (typeof realpathFn?.native === 'function') {
+    return realpathFn.native(targetPath);
+  }
+  return realpathFn(targetPath);
+};
+
+/**
+ * 异步、有界并发地在当前进程内存中授权具体、真实存在的非敏感媒体文件。
+ * 在任何文件系统调用之前先过滤超长路径与 UNC 网络路径。
+ */
+export const authorizeMediaFilesForSessionAsync = async (
+  filePaths: readonly string[],
+  options: AuthorizeSessionMediaOptions = {},
+): Promise<string[]> => {
+  if (!Array.isArray(filePaths) || filePaths.length === 0) {
+    return [];
+  }
+  const platform = options.platform ?? process.platform;
+  const allowSvg = options.allowSvg === true;
+  const candidates: Array<{ index: number; normalized: string }> = [];
+
+  const boundedSlice = filePaths.slice(0, MAX_AUTHORIZE_MEDIA_PATHS_BATCH);
+  for (let index = 0; index < boundedSlice.length; index += 1) {
+    const rawPath = boundedSlice[index];
+    if (
+      typeof rawPath !== 'string'
+      || rawPath.trim().length === 0
+      || rawPath.length > MAX_MEDIA_PATH_LENGTH
+      || rawPath.includes('\0')
+      || (options.allowUnc !== true && isUncOrNetworkPath(rawPath))
+    ) {
+      continue;
+    }
+    const normalized = normalizeFsPath(rawPath, platform);
+    if (!isAllowedLifemanagerMediaExtension(normalized, { allowSvg })) {
+      continue;
+    }
+    if (isSensitiveMediaPath(normalized, options)) {
+      continue;
+    }
+    candidates.push({ index, normalized });
+  }
+
+  if (candidates.length === 0) {
+    return [];
+  }
+
+  const resolvedSlots = new Array<string | null>(candidates.length).fill(null);
+  let cursor = 0;
+  const workerCount = Math.min(BATCH_AUTH_CONCURRENCY, candidates.length);
+
+  const runWorker = async () => {
+    while (cursor < candidates.length) {
+      const current = cursor;
+      cursor += 1;
+      const candidate = candidates[current]!;
+      try {
+        const stat = await fs.promises.stat(candidate.normalized);
+        if (!stat.isFile()) {
+          continue;
+        }
+        const realPath = normalizeFsPath(await resolveRealpathAsync(candidate.normalized), platform);
+        if (!isAllowedLifemanagerMediaExtension(realPath, { allowSvg })) {
+          continue;
+        }
+        if (isSensitiveMediaPath(realPath, options)) {
+          continue;
+        }
+        resolvedSlots[current] = realPath;
+      } catch {
+        // 忽略无法访问的路径
+      }
+    }
+  };
+
+  await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+
+  const authorized: string[] = [];
+  const seenInCall = new Set<string>();
+  for (const realPath of resolvedSlots) {
+    if (!realPath) continue;
+    const compareKey = recordSessionAuthorizedMediaFile(realPath, allowSvg, platform);
+    if (!seenInCall.has(compareKey)) {
+      seenInCall.add(compareKey);
+      authorized.push(realPath);
+    }
+  }
+  return authorized;
+};
+
+export const revokeSessionAuthorizedMediaPath = (
+  targetPath: string,
+  platform: NodeJS.Platform = process.platform,
+): boolean => {
+  if (typeof targetPath !== 'string' || targetPath.trim().length === 0 || targetPath.includes('\0')) {
+    return false;
+  }
+  if (isUncOrNetworkPath(targetPath)) {
+    return false;
+  }
+  const normalized = normalizeFsPath(targetPath, platform);
+  const directKey = normalizeFilePathForCompare(normalized, platform);
+  let removed = sessionAuthorizedMediaFiles.delete(directKey);
+  try {
+    const realPath = normalizeFsPath(fs.realpathSync(normalized), platform);
+    const realKey = normalizeFilePathForCompare(realPath, platform);
+    if (sessionAuthorizedMediaFiles.delete(realKey)) {
+      removed = true;
+    }
+  } catch {
+    // 忽略已删除路径
+  }
+  return removed;
 };
 
 export const isMediaFileAuthorizedForSession = (
@@ -636,6 +919,107 @@ export const clearSessionAuthorizedMediaFiles = (): void => {
   sessionAuthorizedMediaFiles.clear();
 };
 
+const normalizeGrantList = (
+  grants: readonly AuthorizedMediaGrant[] | undefined,
+  platform: NodeJS.Platform = process.platform,
+): AuthorizedMediaGrant[] => {
+  if (!Array.isArray(grants)) {
+    return [];
+  }
+  const byKey = new Map<string, AuthorizedMediaGrant>();
+  for (const item of grants) {
+    if (!item || typeof item !== 'object') continue;
+    const rawPath = item.path;
+    if (
+      typeof rawPath !== 'string'
+      || rawPath.trim().length === 0
+      || rawPath.includes('\0')
+      || isUncOrNetworkPath(rawPath)
+    ) {
+      continue;
+    }
+    const normalized = normalizeFsPath(rawPath, platform);
+    const key = normalizeFilePathForCompare(normalized, platform);
+    const allowSvg = item.allowSvg === true;
+    const existing = byKey.get(key);
+    if (existing) {
+      if (allowSvg && !existing.allowSvg) {
+        existing.allowSvg = true;
+      }
+    } else {
+      byKey.set(key, { path: normalized, allowSvg });
+    }
+  }
+  return Array.from(byKey.values());
+};
+
+const normalizePersistedMediaGrants = (
+  grants: Partial<Pick<PersistedMediaGrantsV2, 'roots' | 'files'>> | undefined,
+  platform: NodeJS.Platform = process.platform,
+): PersistedMediaGrantsV2 => ({
+  version: 2,
+  roots: normalizeGrantList(grants?.roots, platform),
+  files: normalizeGrantList(grants?.files, platform),
+});
+
+export const collectAuthorizedMediaGrants = (
+  selection: { filePaths: string[]; baseDir: string | null },
+  options: AuthorizeSessionMediaOptions = {},
+): { roots: AuthorizedMediaGrant[]; files: AuthorizedMediaGrant[] } => {
+  const platform = options.platform ?? process.platform;
+  const pathImpl = getPathImpl(platform);
+  const allowSvg = options.allowSvg === true;
+  const sensitiveCheckOptions: SensitiveMediaPathOptions = {
+    ...options,
+    platform,
+    allowUserDataMediaSubdir: false,
+  };
+
+  if (selection.baseDir) {
+    if (isSensitiveMediaPath(selection.baseDir, sensitiveCheckOptions)) {
+      return { roots: [], files: [] };
+    }
+    const normalizedBase = normalizeFsPath(selection.baseDir, platform);
+    // 文件夹模式绝不自动授予 .svg 访问权限
+    return {
+      roots: [{ path: normalizedBase, allowSvg: false }],
+      files: [],
+    };
+  }
+
+  const files: AuthorizedMediaGrant[] = [];
+  const seen = new Set<string>();
+  for (const rawFilePath of selection.filePaths) {
+    if (
+      typeof rawFilePath !== 'string'
+      || rawFilePath.trim().length === 0
+      || rawFilePath.includes('\0')
+      || isUncOrNetworkPath(rawFilePath)
+    ) {
+      continue;
+    }
+    const normalizedFile = normalizeFsPath(rawFilePath, platform);
+    if (!isAllowedLifemanagerMediaExtension(normalizedFile, { allowSvg })) {
+      continue;
+    }
+    if (isSensitiveMediaPath(normalizedFile, sensitiveCheckOptions)) {
+      continue;
+    }
+    const key = normalizeFilePathForCompare(normalizedFile, platform);
+    if (seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+    const ext = pathImpl.extname(normalizedFile).toLowerCase();
+    files.push({
+      path: normalizedFile,
+      allowSvg: allowSvg && ext === '.svg',
+    });
+  }
+
+  return { roots: [], files };
+};
+
 export const collectAuthorizedMediaRoots = (
   selection: { filePaths: string[]; baseDir: string | null },
   options: AuthorizeSessionMediaOptions = {},
@@ -650,30 +1034,74 @@ export const collectAuthorizedMediaRoots = (
   };
 
   if (selection.baseDir) {
-    const normalizedBase = normalizeFsPath(selection.baseDir, platform);
-    if (isSensitiveMediaPath(normalizedBase, sensitiveCheckOptions)) {
+    if (isSensitiveMediaPath(selection.baseDir, sensitiveCheckOptions)) {
       return [];
     }
+    const normalizedBase = normalizeFsPath(selection.baseDir, platform);
     return [normalizedBase];
   }
 
   return normalizeRootList(
     selection.filePaths
-      .filter((filePath) => isAllowedLifemanagerMediaExtension(filePath, { allowSvg }))
-      .map((filePath) => pathImpl.dirname(normalizeFsPath(filePath, platform)))
+      .filter((filePath) => !isUncOrNetworkPath(filePath) && isAllowedLifemanagerMediaExtension(filePath, { allowSvg }))
+      .map((filePath) => normalizeFsPath(filePath, platform))
+      .map((filePath) => pathImpl.dirname(filePath))
       .filter((dir) => !isSensitiveMediaPath(dir, sensitiveCheckOptions)),
     platform,
   );
 };
 
-export const readAuthorizedMediaRoots = (rootsPath: string) => {
+export const readAuthorizedMediaGrants = (
+  rootsPath: string,
+  platform: NodeJS.Platform = process.platform,
+): PersistedMediaGrantsV2 => {
   try {
-    if (!fs.existsSync(rootsPath)) return [];
-    const parsed = JSON.parse(fs.readFileSync(rootsPath, 'utf-8'));
-    return Array.isArray(parsed) ? normalizeRootList(parsed) : [];
+    if (!fs.existsSync(rootsPath)) {
+      return { version: 2, roots: [], files: [] };
+    }
+    const parsed = JSON.parse(fs.readFileSync(rootsPath, 'utf-8')) as unknown;
+    if (Array.isArray(parsed)) {
+      const legacyRoots: AuthorizedMediaGrant[] = parsed
+        .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+        .map((item) => ({ path: item, allowSvg: false }));
+      return normalizePersistedMediaGrants({ roots: legacyRoots, files: [] }, platform);
+    }
+    if (parsed && typeof parsed === 'object' && (parsed as { version?: unknown }).version === 2) {
+      const candidate = parsed as { roots?: unknown; files?: unknown };
+      const toGrantItems = (list: unknown): AuthorizedMediaGrant[] => {
+        if (!Array.isArray(list)) return [];
+        const items: AuthorizedMediaGrant[] = [];
+        for (const entry of list) {
+          if (typeof entry === 'string') {
+            items.push({ path: entry, allowSvg: false });
+          } else if (entry && typeof entry === 'object' && typeof (entry as { path?: unknown }).path === 'string') {
+            items.push({
+              path: (entry as { path: string }).path,
+              allowSvg: (entry as { allowSvg?: unknown }).allowSvg === true,
+            });
+          }
+        }
+        return items;
+      };
+      return normalizePersistedMediaGrants(
+        {
+          roots: toGrantItems(candidate.roots),
+          files: toGrantItems(candidate.files),
+        },
+        platform,
+      );
+    }
+    return { version: 2, roots: [], files: [] };
   } catch {
-    return [];
+    return { version: 2, roots: [], files: [] };
   }
+};
+
+export const readAuthorizedMediaRoots = (
+  rootsPath: string,
+  platform: NodeJS.Platform = process.platform,
+): string[] => {
+  return readAuthorizedMediaGrants(rootsPath, platform).roots.map((grant) => grant.path);
 };
 
 const RETRYABLE_RENAME_CODES = new Set(['EPERM', 'EACCES', 'EBUSY']);
@@ -690,16 +1118,15 @@ const sleepSyncBrief = (delayMs: number): void => {
   }
 };
 
-export const writeAuthorizedMediaRoots = (rootsPath: string, roots: string[]) => {
-  const dir = path.dirname(rootsPath);
+const writeJsonFileAtomicSync = (targetPath: string, payload: string): void => {
+  const dir = path.dirname(targetPath);
   fs.mkdirSync(dir, { recursive: true });
-  const payload = JSON.stringify(normalizeRootList(roots), null, 2);
-  const tmpPath = `${rootsPath}.${process.pid}.${Date.now()}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+  const tmpPath = `${targetPath}.${process.pid}.${Date.now()}.${crypto.randomBytes(4).toString('hex')}.tmp`;
   try {
     fs.writeFileSync(tmpPath, payload, 'utf-8');
     for (let attempt = 0; attempt <= RENAME_RETRY_DELAYS_MS.length; attempt += 1) {
       try {
-        fs.renameSync(tmpPath, rootsPath);
+        fs.renameSync(tmpPath, targetPath);
         return;
       } catch (renameErr) {
         const code =
@@ -721,6 +1148,110 @@ export const writeAuthorizedMediaRoots = (rootsPath: string, roots: string[]) =>
     }
     throw error;
   }
+};
+
+export const writeAuthorizedMediaGrants = (
+  rootsPath: string,
+  grants: Partial<Pick<PersistedMediaGrantsV2, 'roots' | 'files'>>,
+  platform: NodeJS.Platform = process.platform,
+): PersistedMediaGrantsV2 => {
+  const normalized = normalizePersistedMediaGrants(grants, platform);
+  writeJsonFileAtomicSync(rootsPath, JSON.stringify(normalized, null, 2));
+  return normalized;
+};
+
+export const writeAuthorizedMediaRoots = (rootsPath: string, roots: string[]) => {
+  const payload = JSON.stringify(normalizeRootList(roots), null, 2);
+  writeJsonFileAtomicSync(rootsPath, payload);
+};
+
+export const addAuthorizedMediaGrants = (
+  rootsPath: string,
+  grants: Partial<Pick<PersistedMediaGrantsV2, 'roots' | 'files'>>,
+  platform: NodeJS.Platform = process.platform,
+): PersistedMediaGrantsV2 => {
+  const existing = readAuthorizedMediaGrants(rootsPath, platform);
+  const merged = normalizePersistedMediaGrants(
+    {
+      roots: [...existing.roots, ...(grants.roots ?? [])],
+      files: [...existing.files, ...(grants.files ?? [])],
+    },
+    platform,
+  );
+  writeAuthorizedMediaGrants(rootsPath, merged, platform);
+  return merged;
+};
+
+export const revokeAuthorizedMediaGrant = (
+  rootsPath: string,
+  targetPath: string,
+  platform: NodeJS.Platform = process.platform,
+): PersistedMediaGrantsV2 => {
+  const existing = readAuthorizedMediaGrants(rootsPath, platform);
+  if (typeof targetPath !== 'string' || targetPath.trim().length === 0 || targetPath.includes('\0')) {
+    return existing;
+  }
+  const keysToRemove = new Set<string>();
+  if (!isUncOrNetworkPath(targetPath)) {
+    const normalized = normalizeFsPath(targetPath, platform);
+    keysToRemove.add(normalizeFilePathForCompare(normalized, platform));
+    try {
+      const real = normalizeFsPath(fs.realpathSync(normalized), platform);
+      keysToRemove.add(normalizeFilePathForCompare(real, platform));
+    } catch {
+      // 目标可能已被删除
+    }
+  }
+
+  const nextRoots = existing.roots.filter(
+    (entry) => !keysToRemove.has(normalizeFilePathForCompare(entry.path, platform)),
+  );
+  const nextFiles = existing.files.filter(
+    (entry) => !keysToRemove.has(normalizeFilePathForCompare(entry.path, platform)),
+  );
+  const nextGrants: PersistedMediaGrantsV2 = {
+    version: 2,
+    roots: nextRoots,
+    files: nextFiles,
+  };
+  if (nextRoots.length !== existing.roots.length || nextFiles.length !== existing.files.length) {
+    writeAuthorizedMediaGrants(rootsPath, nextGrants, platform);
+  }
+  return nextGrants;
+};
+
+export const clearAuthorizedMediaGrants = (rootsPath: string): void => {
+  writeAuthorizedMediaGrants(rootsPath, { roots: [], files: [] });
+};
+
+export const pruneMissingAuthorizedMediaGrants = (
+  rootsPath: string,
+  platform: NodeJS.Platform = process.platform,
+): PersistedMediaGrantsV2 => {
+  const existing = readAuthorizedMediaGrants(rootsPath, platform);
+  const nextRoots = existing.roots.filter((entry) => {
+    try {
+      return fs.existsSync(entry.path) && fs.statSync(entry.path).isDirectory();
+    } catch {
+      return false;
+    }
+  });
+  const nextFiles = existing.files.filter((entry) => {
+    try {
+      return fs.existsSync(entry.path) && fs.statSync(entry.path).isFile();
+    } catch {
+      return false;
+    }
+  });
+  const nextGrants: PersistedMediaGrantsV2 = {
+    version: 2,
+    roots: nextRoots,
+    files: nextFiles,
+  };
+  if (nextRoots.length !== existing.roots.length || nextFiles.length !== existing.files.length) {
+    writeAuthorizedMediaGrants(rootsPath, nextGrants, platform);
+  }
+  return nextGrants;
 };
 
 export const addAuthorizedMediaRoots = (rootsPath: string, roots: string[]) => {
@@ -814,6 +1345,9 @@ export const isPathAllowedByRoots = (
   roots: string[],
   platform: NodeJS.Platform = process.platform,
 ) => {
+  if (typeof targetPath !== 'string' || targetPath.trim().length === 0 || isUncOrNetworkPath(targetPath)) {
+    return false;
+  }
   const pathImpl = getPathImpl(platform);
   const resolved = normalizeFsPath(targetPath, platform);
 
@@ -834,7 +1368,8 @@ export const isPathAllowedByRoots = (
 };
 
 export interface MediaRequestAuthorizationOptions extends SensitiveMediaPathOptions {
-  roots: readonly string[];
+  roots?: readonly string[];
+  grants?: Pick<PersistedMediaGrantsV2, 'roots' | 'files'>;
   allowSessionFiles?: boolean;
   allowSvgFromRoots?: boolean;
 }
@@ -852,9 +1387,48 @@ export const isMediaRequestAuthorized = (
     return true;
   }
 
+  const allowSvgFromRoots = options.allowSvgFromRoots ?? false;
+  const normalizedTarget = normalizeFsPath(targetPath, platform);
+  const targetCompareKey = normalizeFilePathForCompare(normalizedTarget, platform);
+
+  if (options.grants?.files && options.grants.files.length > 0) {
+    for (const fileGrant of options.grants.files) {
+      if (!fileGrant?.path || isUncOrNetworkPath(fileGrant.path)) {
+        continue;
+      }
+      const grantKey = normalizeFilePathForCompare(
+        normalizeFsPath(fileGrant.path, platform),
+        platform,
+      );
+      if (grantKey === targetCompareKey) {
+        if (isAllowedLifemanagerMediaExtension(normalizedTarget, { allowSvg: fileGrant.allowSvg === true })) {
+          return true;
+        }
+      }
+    }
+  }
+
+  if (options.grants?.roots && options.grants.roots.length > 0) {
+    for (const rootGrant of options.grants.roots) {
+      if (!rootGrant?.path || isUncOrNetworkPath(rootGrant.path)) {
+        continue;
+      }
+      if (
+        isPathAllowedByRoots(normalizedTarget, [rootGrant.path], platform)
+        && isAllowedLifemanagerMediaExtension(normalizedTarget, {
+          allowSvg: rootGrant.allowSvg === true || allowSvgFromRoots,
+        })
+      ) {
+        return true;
+      }
+    }
+  }
+
   if (
-    isPathAllowedByRoots(targetPath, [...options.roots], platform)
-    && isAllowedLifemanagerMediaExtension(targetPath, { allowSvg: options.allowSvgFromRoots ?? true })
+    options.roots
+    && options.roots.length > 0
+    && isPathAllowedByRoots(normalizedTarget, [...options.roots], platform)
+    && isAllowedLifemanagerMediaExtension(normalizedTarget, { allowSvg: allowSvgFromRoots })
   ) {
     return true;
   }

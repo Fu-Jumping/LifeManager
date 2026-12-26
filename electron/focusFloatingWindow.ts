@@ -847,8 +847,11 @@ export const createFocusFloatingWindowManager = ({
       });
       const winWebContents = win.webContents;
       floatingWindow = win;
-      registerAuxiliaryWindowSender(winWebContents);
-      attachWindowNavigationGuards(win, { allowExternalOpen: false });
+      registerAuxiliaryWindowSender(winWebContents, 'focus-floating');
+      attachWindowNavigationGuards(win, {
+        allowExternalOpen: false,
+        requiredQueryParams: { focusFloating: '1' },
+      });
 
       win.setAlwaysOnTop(true, 'floating');
       win.setSkipTaskbar?.(true);
@@ -1142,6 +1145,7 @@ export const createFocusFloatingWindowManager = ({
       pendingProgrammaticResize = null;
       pendingReconstrainGuard = null;
       if (target && !target.isDestroyed()) {
+        unregisterAuxiliaryWindowSender(target.webContents);
         target.hide();
         target.destroy?.();
       }

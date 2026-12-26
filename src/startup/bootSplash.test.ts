@@ -9,13 +9,11 @@ const nodeFs = (
   }
 ).getBuiltinModule('fs');
 const indexHtml = nodeFs.readFileSync('index.html', 'utf8');
+const bootScript = nodeFs.readFileSync('public/lm-boot.js', 'utf8');
 
 const extractHeadInlineScript = (): string => {
-  const match = indexHtml.match(/<head>[\s\S]*?<script>([\s\S]*?)<\/script>/);
-  if (!match?.[1]) {
-    throw new Error('Failed to extract inline boot script from index.html');
-  }
-  return match[1];
+  expect(indexHtml).toContain('<script src="./lm-boot.js"></script>');
+  return bootScript;
 };
 
 describe('native boot splash', () => {
@@ -46,22 +44,23 @@ describe('native boot splash', () => {
   });
 
   it('bootstraps theme and splash visibility from the startup snapshot with theme fallback', () => {
-    expect(indexHtml).toContain('window.electronAPI?.getStartupSnapshot?.()');
-    expect(indexHtml).toContain('window.electronAPI?.getStartupThemeSnapshot?.()');
-    expect(indexHtml).toContain("snapshot.showSplashScreen === false");
-    expect(indexHtml).toContain("setAttribute('data-lm-boot-hidden', 'true')");
+    expect(indexHtml).toContain('<script src="./lm-boot.js"></script>');
+    expect(bootScript).toContain('window.electronAPI?.getStartupSnapshot?.()');
+    expect(bootScript).toContain('window.electronAPI?.getStartupThemeSnapshot?.()');
+    expect(bootScript).toContain("snapshot.showSplashScreen === false");
+    expect(bootScript).toContain("setAttribute('data-lm-boot-hidden', 'true')");
   });
 
   it('hides the native boot splash on reloads after the session splash already finished', () => {
-    expect(indexHtml).toContain("sessionStorage.getItem('splashShown') === 'true'");
-    expect(indexHtml).toMatch(/snapshot\.showSplashScreen === false[\s\S]*sessionStorage\.getItem\('splashShown'\) === 'true'/);
+    expect(bootScript).toContain("sessionStorage.getItem('splashShown') === 'true'");
+    expect(bootScript).toMatch(/snapshot\.showSplashScreen === false[\s\S]*sessionStorage\.getItem\('splashShown'\) === 'true'/);
   });
 
   it('starts the raw dbRead only for the normal app entry', () => {
-    expect(indexHtml).toContain("params.get('notes-export') === '1'");
-    expect(indexHtml).toContain("params.get('focusFloating') === '1'");
-    expect(indexHtml).toContain('window.__lmRawDbSnapshotPromise = window.electronAPI.dbRead()');
-    expect(indexHtml).toContain('!isStandaloneRendererEntry');
+    expect(bootScript).toContain("params.get('notes-export') === '1'");
+    expect(bootScript).toContain("params.get('focusFloating') === '1'");
+    expect(bootScript).toContain('window.__lmRawDbSnapshotPromise = window.electronAPI.dbRead()');
+    expect(bootScript).toContain('!isStandaloneRendererEntry');
   });
 
   it('fades out and removes the boot splash after the React splash is mounted', () => {

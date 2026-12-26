@@ -41,6 +41,7 @@ interface UserOptionsAiTabProps {
   aiValidationResult: AIConnectionValidationResult | null;
   aiModelDiscoveryLoading: boolean;
   aiModelDiscoveryResult: AIModelDiscoveryResult | null;
+  aiEndpointNeedsKeyConfirm?: boolean;
   aiWebSearchKeyStatus: boolean | null;
   aiWebSearchKeyDraft: string;
   aiWebSearchKeySaving: boolean;
@@ -60,7 +61,7 @@ interface UserOptionsAiTabProps {
     nextPresetId: AIProviderPreset,
     nextBaseUrl?: string,
   ) => void;
-  onAiBaseUrlCommit: () => void;
+  onAiBaseUrlCommit: (nextBaseUrl?: string) => void;
   onAiConfigFieldMutated: () => void;
   onAiWebSearchKeyDraftChange: (value: string) => void;
   onToggleShowWebSearchKey: () => void;
@@ -276,6 +277,7 @@ const UserOptionsAiTab: React.FC<UserOptionsAiTabProps> = ({
   aiValidationResult,
   aiModelDiscoveryLoading,
   aiModelDiscoveryResult,
+  aiEndpointNeedsKeyConfirm = false,
   aiWebSearchKeyStatus,
   aiWebSearchKeyDraft,
   aiWebSearchKeySaving,
@@ -415,8 +417,8 @@ const UserOptionsAiTab: React.FC<UserOptionsAiTabProps> = ({
                     },
                   });
                 }}
-                onBlur={() => onAiBaseUrlCommit()}
-                onPressEnter={() => onAiBaseUrlCommit()}
+                onBlur={(event) => onAiBaseUrlCommit(event.currentTarget.value)}
+                onPressEnter={(event) => onAiBaseUrlCommit(event.currentTarget.value)}
               />
             </div>
 
@@ -480,6 +482,15 @@ const UserOptionsAiTab: React.FC<UserOptionsAiTabProps> = ({
               ) : null}
             </div>
           </div>
+          {aiEndpointNeedsKeyConfirm ? (
+            <span
+              className="field-hint field-hint--warn"
+              data-testid="ai-endpoint-key-confirm-hint"
+              role="status"
+            >
+              服务商或接口地址已变更，为避免将旧密钥发送到新地址，已暂停自动拉取；请确认或更新密钥后手动点击「拉取列表」
+            </span>
+          ) : null}
         </div>
 
         <div className="set-block" hidden={!search.matchesItem('ai-key')}>

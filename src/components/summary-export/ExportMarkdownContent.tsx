@@ -1,6 +1,6 @@
 import React from 'react';
 import { parseMarkdown, type Block } from '../../utils/markdownUtils';
-import { isSafeImageSrc, resolveLocalMediaDisplayUrl } from '../../utils/urlUtils';
+import { isSafeExternalLinkUrl, isSafeImageSrc, resolveLocalMediaDisplayUrl } from '../../utils/urlUtils';
 import type { ExportPalette } from './exportThemeTokens';
 import { ExportCheckmarkSvg } from './exportSvgCharts';
 
@@ -14,8 +14,7 @@ const formatExportInlineHtml = (escapedHtml: string): string => {
 
   processed = processed.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_match, label: string, rawUrl: string) => {
     const unescapedUrl = rawUrl.replace(/&amp;/g, '&').trim();
-    const isSafeUrl = /^(?:https?:\/\/|mailto:|lifemanager-file:\/\/)/i.test(unescapedUrl);
-    if (!isSafeUrl) {
+    if (!isSafeExternalLinkUrl(unescapedUrl)) {
       return label;
     }
     return `<a href="${rawUrl}" target="_blank" rel="noopener noreferrer">${label}</a>`;

@@ -318,7 +318,7 @@ describe('MCP 2025-11-25 Server, stdio proxy & lmCli', () => {
     });
 
     const server = http.createServer(async (req, res) => {
-      await mcpHandler.handleHttpRequest(req, res);
+      await mcpHandler.handleHttpRequest(req, res, { tokenType: 'master' });
     });
     activeServers.push(server);
 
@@ -1606,7 +1606,7 @@ describe('MCP 2025-11-25 Server, stdio proxy & lmCli', () => {
     });
 
     const server = http.createServer(async (req, res) => {
-      await mcpHandler.handleHttpRequest(req, res);
+      await mcpHandler.handleHttpRequest(req, res, { tokenType: 'master' });
     });
     activeServers.push(server);
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
@@ -1899,7 +1899,7 @@ describe('MCP 2025-11-25 Server, stdio proxy & lmCli', () => {
     });
 
     const server = http.createServer(async (req, res) => {
-      await mcpHandler.handleHttpRequest(req, res);
+      await mcpHandler.handleHttpRequest(req, res, { tokenType: 'master' });
     });
     activeServers.push(server);
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
@@ -2479,7 +2479,7 @@ describe('MCP 2025-11-25 Server, stdio proxy & lmCli', () => {
     });
 
     const server = http.createServer(async (req, res) => {
-      await mcpHandler.handleHttpRequest(req, res);
+      await mcpHandler.handleHttpRequest(req, res, { tokenType: 'master' });
     });
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
     const address = server.address();
