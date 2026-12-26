@@ -81,6 +81,8 @@ const REARM_BOTTOM_THRESHOLD = 24;
 const KEYBOARD_RESIZE_STEP = 16;
 const KEYBOARD_RESIZE_STEP_FAST = 32;
 const NARROW_OVERLAY_MEDIA_QUERY = '(max-width: 760px)';
+const BOTH_OVERLAY_MAX_WIDTH = 760;
+const INSPECTOR_OVERLAY_MAX_WIDTH = 960;
 
 const readNarrowOverlayMatches = (): boolean => (
   typeof window !== 'undefined'
@@ -132,13 +134,26 @@ export const ChatShell = ({
 
   const isLeftVisible = Boolean(sidebar) && sidebarOpen;
 
+  const overlayMode: 'none' | 'inspector' | 'both' =
+    surfaceMode === 'drawer'
+      ? 'none'
+      : bodyWidth > 0
+        ? bodyWidth <= BOTH_OVERLAY_MAX_WIDTH
+          ? 'both'
+          : bodyWidth < INSPECTOR_OVERLAY_MAX_WIDTH && isLeftVisible && inspectorOpen
+            ? 'inspector'
+            : 'none'
+        : isNarrowOverlay
+          ? 'both'
+          : 'none';
+
   const effectivePaneWidths =
-    surfaceMode === 'drawer' || isNarrowOverlay
+    surfaceMode === 'drawer' || overlayMode === 'both'
       ? { leftWidth: sidebarWidth, rightWidth: inspectorWidth }
       : computeEffectivePaneWidths({
           containerWidth: bodyWidth,
           leftOpen: isLeftVisible,
-          rightOpen: inspectorOpen,
+          rightOpen: overlayMode === 'inspector' ? false : inspectorOpen,
           preferredLeftWidth: sidebarWidth,
           preferredRightWidth: inspectorWidth,
         });
@@ -204,7 +219,7 @@ export const ChatShell = ({
         min: LEFT_SIDEBAR_MIN_WIDTH,
         max: computeLeftSidebarMaxWidth(
           containerWidth,
-          inspectorOpen ? effectiveRightWidthRef.current : 0,
+          inspectorOpen && overlayMode === 'none' ? effectiveRightWidthRef.current : 0,
         ),
         defaultWidth: LEFT_SIDEBAR_DEFAULT_WIDTH,
         applyWidth: (next: number) => {
@@ -228,7 +243,7 @@ export const ChatShell = ({
       },
       persistWidth: writeAIChatInspectorWidth,
     };
-  }, [inspectorOpen, isLeftVisible]);
+  }, [inspectorOpen, isLeftVisible, overlayMode]);
 
   const cancelPendingScrollFrame = useCallback(() => {
     if (scrollRafRef.current !== null && typeof cancelAnimationFrame === 'function') {
@@ -589,6 +604,7 @@ export const ChatShell = ({
       data-inspector-open={inspectorOpen}
       data-sidebar-open={isLeftVisible}
       data-surface-mode={surfaceMode}
+      data-overlay-mode={overlayMode}
     >
       <header
         className="aiwb-header"
@@ -601,6 +617,7 @@ export const ChatShell = ({
       <div
         ref={bodyRef}
         className="aiwb-workbench-body"
+        data-overlay-mode={overlayMode}
         data-resizing={resizingSide ? 'true' : undefined}
         style={bodyStyle}
       >

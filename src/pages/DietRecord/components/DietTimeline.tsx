@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { App, Empty, Image } from 'antd';
+import { DSButton } from '../../../components/design-system';
 import { softDeleteDietRecord } from '../../../commands/wellness';
 import { DB_UPDATED_EVENT, getDB } from '../../../services/db';
 import { useAuthorizedLocalMediaUrls } from '../../../services/mediaAuthorization';
@@ -33,6 +34,8 @@ interface DietTimelineProps {
   showSkeletons?: boolean;
 }
 
+const DIET_TIMELINE_PAGE_SIZE = 40;
+
 const DietTimeline: React.FC<DietTimelineProps> = ({
   date,
   onEditRecord,
@@ -42,9 +45,9 @@ const DietTimeline: React.FC<DietTimelineProps> = ({
 }) => {
   const [records, setRecords] = useState<DietRecord[]>([]);
   const [dayStartHour, setDayStartHour] = useState(0);
+  const [visibleLimit, setVisibleLimit] = useState(DIET_TIMELINE_PAGE_SIZE);
   const dayStartHourRef = useRef(0);
   const { message, modal } = App.useApp();
-  const authorizedImageUrls = useAuthorizedLocalMediaUrls(records.map((record) => record.image));
   const latestFetchSeqRef = useRef(0);
   const activeDateRef = useRef(date);
   activeDateRef.current = date;
@@ -76,6 +79,10 @@ const DietTimeline: React.FC<DietTimelineProps> = ({
       });
     setRecords(dayRecords);
   }, []);
+
+  useEffect(() => {
+    setVisibleLimit(DIET_TIMELINE_PAGE_SIZE);
+  }, [date]);
 
   useEffect(() => {
     let cancelled = false;
@@ -157,6 +164,23 @@ const DietTimeline: React.FC<DietTimelineProps> = ({
     });
   }, [dayStartHour, records, showSkeletons]);
 
+  const visibleItems = useMemo(
+    () => timelineItems.slice(0, visibleLimit),
+    [timelineItems, visibleLimit],
+  );
+  const remainingCount = Math.max(0, timelineItems.length - visibleItems.length);
+  const visibleMealRecords = useMemo(
+    () => visibleItems
+      .filter((item): item is Extract<typeof item, { kind: 'meal' }> => item.kind === 'meal')
+      .map((item) => item.record),
+    [visibleItems],
+  );
+  const visibleMealImages = useMemo(
+    () => visibleMealRecords.map((record) => record.image),
+    [visibleMealRecords],
+  );
+  const authorizedImageUrls = useAuthorizedLocalMediaUrls(visibleMealImages);
+
   const handleDelete = (record: DietRecord) => {
     if (deleteConfirmOpenRef.current) return;
     deleteConfirmOpenRef.current = true;
@@ -204,7 +228,7 @@ const DietTimeline: React.FC<DietTimelineProps> = ({
 
   return (
     <div className="diet-timeline__list" data-testid="diet-timeline-list">
-      {timelineItems.map((item) => {
+      {visibleItems.map((item) => {
         if (item.kind === 'skeleton') {
           return (
             <div className="tl-row is-skeleton" data-testid="diet-timeline-skeleton-row" key={`skeleton-${item.mealType}`}>
@@ -239,7 +263,7 @@ const DietTimeline: React.FC<DietTimelineProps> = ({
           .map((tag) => TAG_LABELS[tag] || tag)
           .filter(Boolean)
           .join(' · ');
-        const authorizedUrl = authorizedImageUrls[records.indexOf(record)] || undefined;
+        const authorizedUrl = authorizedImageUrls[visibleMealRecords.indexOf(record)] || undefined;
         const thumbnailUrl = authorizedUrl ? toLifeManagerThumbnailUrl(authorizedUrl, 128) : undefined;
 
         return (
@@ -331,6 +355,20 @@ const DietTimeline: React.FC<DietTimelineProps> = ({
           </div>
         );
       })}
+      {remainingCount > 0 ? (
+        <div className="diet-timeline__load-more" style={{ paddingTop: 8 }}>
+          <DSButton
+            htmlType="button"
+            mode="outlined"
+            intent="solid"
+            style={{ width: '100%' }}
+            data-testid="diet-timeline-load-more"
+            onClick={() => setVisibleLimit((prev) => prev + DIET_TIMELINE_PAGE_SIZE)}
+          >
+            {`显示更多（还有 ${remainingCount} 条）`}
+          </DSButton>
+        </div>
+      ) : null}
     </div>
   );
 };

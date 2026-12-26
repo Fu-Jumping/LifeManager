@@ -119,7 +119,7 @@ const runSerializedDBWrite = <T>(task: () => Promise<T>): Promise<T> => {
 
 const notifyJournalsUpdated = (journals: JournalMap) => {
   if (typeof broadcastDBUpdated === 'function') {
-    broadcastDBUpdated(null, 'journals', JSON.parse(JSON.stringify(journals)));
+    broadcastDBUpdated(null, 'journals', journals);
   }
 };
 
@@ -157,7 +157,9 @@ const syncJournalsFtsSafely = (snapshot: ReturnType<typeof getMainDB>['data']): 
     return;
   }
   try {
-    getSharedFtsIndexRepository(sqliteDb).syncRecordsFromSnapshot(snapshot);
+    getSharedFtsIndexRepository(sqliteDb).syncRecordsFromSnapshot(snapshot, {
+      collections: new Set(['journals']),
+    });
   } catch (ftsError) {
     console.warn('[journal-library] FTS sync failed after journal write:', ftsError);
   }
@@ -1298,7 +1300,7 @@ export const setupJournalLibraryHandlers = () => {
         success: true,
         journal: outcome.journal,
         filePath,
-        journals: JSON.parse(JSON.stringify(outcome.journals)),
+        journals: outcome.journals,
         ...(conflict ? { conflict } : {}),
       };
     } catch (error) {

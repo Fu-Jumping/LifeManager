@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Space, Typography } from 'antd';
 import { CORE_SPIRIT } from '../shared/coreSpirit';
-import appIconUrl from '../assets/logo.ico';
+import appIconUrl from '../assets/logo-128.webp';
 import { markStartupTrace } from '../services/startupTrace';
 import { releaseBootSplash } from '../startup/bootSplashBridge';
 import { getStartupReadiness } from '../startup/startupReadiness';

@@ -5,7 +5,7 @@ import {
   getGeneratedIconUrl,
 } from './generatedIconManifest';
 
-const runtimeIconUrls = import.meta.glob('./emoji-replacements/*.png', {
+const runtimeIconUrls = import.meta.glob('./emoji-replacements/*.webp', {
   eager: true,
   query: '?url',
   import: 'default',
@@ -19,11 +19,11 @@ describe('generated icon manifest', () => {
     expect(new Set(generatedIconNames).size).toBe(generatedIconNames.length);
   });
 
-  it('keeps manifest names in parity with runtime png files', () => {
+  it('keeps manifest names in parity with runtime webp files', () => {
     generatedIconNames.forEach((name) => {
       const fileName = generatedIconFileNames[name];
 
-      expect(fileName).toBe(`${name}.png`);
+      expect(fileName).toBe(`${name}.webp`);
       expect(runtimeFileNames).toContain(fileName);
       expect(getGeneratedIconUrl(name)).toBeTruthy();
     });

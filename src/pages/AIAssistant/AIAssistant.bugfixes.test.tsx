@@ -403,7 +403,7 @@ describe('AIAssistant bugfixes (AI-02 ~ AI-09 & BUG-05b)', () => {
       sessionId: 'session-sync-1',
       assistantMessageId: 'msg-synced-2',
       status: 'awaiting_approval',
-      expiresAt: '2026-12-18T08:05:00.000Z',
+      expiresAt: '2099-01-01T00:00:00.000Z',
       createdAt: '2026-12-17T08:05:00.000Z',
       updatedAt: '2026-12-17T08:05:00.000Z',
       pendingActions: [
@@ -618,7 +618,7 @@ describe('AIAssistant bugfixes (AI-02 ~ AI-09 & BUG-05b)', () => {
           sessionId: input.sessionId,
           assistantMessageId: input.assistantMessageId,
           status: 'awaiting_approval',
-          expiresAt: '2026-12-18T08:00:00.000Z',
+          expiresAt: '2099-01-01T00:00:00.000Z',
           createdAt: '2026-12-17T08:00:00.000Z',
           updatedAt: '2026-12-17T08:00:00.000Z',
           pendingActions: [
@@ -866,7 +866,7 @@ describe('AIAssistant bugfixes (AI-02 ~ AI-09 & BUG-05b)', () => {
           sessionId: input.sessionId,
           assistantMessageId: input.assistantMessageId,
           status: 'awaiting_approval',
-          expiresAt: '2026-12-18T08:00:00.000Z',
+          expiresAt: '2099-01-01T00:00:00.000Z',
           createdAt: '2026-12-17T08:00:00.000Z',
           updatedAt: '2026-12-17T08:00:00.000Z',
           pendingActions: [
@@ -1239,7 +1239,7 @@ describe('AIAssistant bugfixes (AI-02 ~ AI-09 & BUG-05b)', () => {
       sessionId: 'session-drawer-sync-1',
       assistantMessageId: 'msg-drawer-resync-2',
       status: 'awaiting_approval',
-      expiresAt: '2026-12-18T08:12:00.000Z',
+      expiresAt: '2099-01-01T00:00:00.000Z',
       createdAt: '2026-12-17T08:12:00.000Z',
       updatedAt: '2026-12-17T08:12:00.000Z',
       pendingActions: [
@@ -1460,7 +1460,7 @@ describe('AIAssistant bugfixes (AI-02 ~ AI-09 & BUG-05b)', () => {
         sessionId: session.id,
         assistantMessageId: 'msg-pending-unmount',
         status: 'awaiting_approval',
-        expiresAt: '2026-12-25T08:05:00.000Z',
+        expiresAt: '2099-01-01T00:00:00.000Z',
         createdAt: '2026-12-24T08:05:00.000Z',
         updatedAt: '2026-12-24T08:05:00.000Z',
         pendingActions: [
@@ -1558,7 +1558,7 @@ describe('AIAssistant bugfixes (AI-02 ~ AI-09 & BUG-05b)', () => {
       sessionId: session.id,
       assistantMessageId: 'msg-proposal-1',
       status: 'awaiting_approval',
-      expiresAt: '2026-12-25T08:01:00.000Z',
+      expiresAt: '2099-01-01T00:00:00.000Z',
       createdAt: '2026-12-24T08:01:00.000Z',
       updatedAt: '2026-12-24T08:01:00.000Z',
       pendingActions: [
@@ -1711,7 +1711,7 @@ describe('AIAssistant bugfixes (AI-02 ~ AI-09 & BUG-05b)', () => {
       sessionId: session.id,
       assistantMessageId: 'msg-expired-orig',
       status: 'awaiting_approval',
-      expiresAt: '2026-12-25T08:01:00.000Z',
+      expiresAt: '2099-01-01T00:00:00.000Z',
       createdAt: '2026-12-24T08:01:00.000Z',
       updatedAt: '2026-12-24T08:01:00.000Z',
       pendingActions: [
@@ -1828,7 +1828,7 @@ describe('AIAssistant bugfixes (AI-02 ~ AI-09 & BUG-05b)', () => {
       sessionId: sessionA.id,
       assistantMessageId: 'msg-cancel-a',
       status: 'awaiting_approval',
-      expiresAt: '2026-12-25T10:00:00.000Z',
+      expiresAt: '2099-01-01T00:00:00.000Z',
       createdAt: '2026-12-24T10:00:00.000Z',
       updatedAt: '2026-12-24T10:00:00.000Z',
       pendingActions: [

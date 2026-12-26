@@ -202,4 +202,4 @@ const HomeJournalCard: React.FC<HomeJournalCardProps> = ({
   );
 };
 
-export default HomeJournalCard;
+export default React.memo(HomeJournalCard);

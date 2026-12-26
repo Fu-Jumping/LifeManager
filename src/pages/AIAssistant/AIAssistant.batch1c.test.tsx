@@ -408,7 +408,7 @@ describe('AIAssistant Batch 1C black-box regressions', () => {
           idempotencyKey: 'idem-aud010',
         },
       ],
-      expiresAt: '2026-12-18T08:00:00.000Z',
+      expiresAt: '2099-01-01T00:00:00.000Z',
       createdAt: '2026-12-17T08:01:00.000Z',
       updatedAt: '2026-12-17T08:01:00.000Z',
     };

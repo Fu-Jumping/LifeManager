@@ -376,7 +376,7 @@ describe('AIAssistantPage — Phase E Agent Runtime Integration', () => {
             assistantMessageId: res.assistantMessageId,
             status: 'awaiting_approval',
             pendingActions: res.pendingActions,
-            expiresAt: '2026-12-12T10:00:00.000Z',
+            expiresAt: '2099-01-01T00:00:00.000Z',
             createdAt: '2026-12-11T10:01:00.000Z',
             updatedAt: '2026-12-11T10:01:00.000Z',
           });
@@ -1523,7 +1523,7 @@ describe('AIAssistantPage — Phase E Agent Runtime Integration', () => {
           assistantMessageId: input.assistantMessageId,
           status: 'awaiting_approval',
           pendingActions,
-          expiresAt: '2026-12-12T10:00:00.000Z',
+          expiresAt: '2099-01-01T00:00:00.000Z',
           createdAt: '2026-12-11T10:00:00.000Z',
           updatedAt: '2026-12-11T10:00:00.000Z',
         });
@@ -1703,7 +1703,7 @@ describe('AIAssistantPage — Phase E Agent Runtime Integration', () => {
           assistantMessageId: input.assistantMessageId,
           status: 'awaiting_approval',
           pendingActions,
-          expiresAt: '2026-12-12T10:00:00.000Z',
+          expiresAt: '2099-01-01T00:00:00.000Z',
           createdAt: '2026-12-11T10:00:00.000Z',
           updatedAt: '2026-12-11T10:00:00.000Z',
         });

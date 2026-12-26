@@ -65,16 +65,16 @@ export const generatedIconNames = [
 ] as const;
 
 export type GeneratedIconName = (typeof generatedIconNames)[number];
-export type GeneratedIconFileName = `${GeneratedIconName}.png`;
+export type GeneratedIconFileName = `${GeneratedIconName}.webp`;
 
-const rawGeneratedIconUrls = import.meta.glob('./emoji-replacements/*.png', {
+const rawGeneratedIconUrls = import.meta.glob('./emoji-replacements/*.webp', {
   eager: true,
   query: '?url',
   import: 'default',
 }) as Record<string, string>;
 
 export const generatedIconFileNames = Object.fromEntries(
-  generatedIconNames.map((name) => [name, `${name}.png`]),
+  generatedIconNames.map((name) => [name, `${name}.webp`]),
 ) as Record<GeneratedIconName, GeneratedIconFileName>;
 
 export const getGeneratedIconUrl = (name: GeneratedIconName): string => {

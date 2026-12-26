@@ -98,7 +98,7 @@ describe('reflection letter commands', () => {
     expect(storedLetters).toHaveLength(1);
   });
 
-  it('overwrites the active letter of the same week instead of duplicating', async () => {
+  it('archives confirmed active letter of the same week and preserves previousConfirmedTaskId when regenerated', async () => {
     const existing: ReflectionLetter = {
       id: 'letter-existing',
       weekStart: '2026-03-09',
@@ -138,8 +138,59 @@ describe('reflection letter commands', () => {
       '2026-03-15T12:00:00.000Z',
     );
 
+    expect(result.created).toBe(true);
+    expect(result.letter.id).toBe('letter-new');
+    expect(result.letter.suggestedAction.status).toBe('suggested');
+    expect(result.letter.suggestedAction.previousConfirmedTaskId).toBe('task-1');
+    expect(result.letters).toHaveLength(2);
+    const archived = result.letters.find((item) => item.id === 'letter-existing');
+    expect(archived?.deletedAt).toBe('2026-03-15T12:00:00.000Z');
+    expect(archived?.suggestedAction.confirmedTaskId).toBe('task-1');
+    expect(writeAll).toHaveBeenCalledWith(result.letters);
+  });
+
+  it('overwrites an unconfirmed suggested letter of the same week in place', async () => {
+    const existing: ReflectionLetter = {
+      id: 'letter-suggested',
+      weekStart: '2026-03-09',
+      weekEnd: '2026-03-15',
+      generatedAt: '2026-03-14T12:00:00.000Z',
+      observations: [baseObservation],
+      suggestedAction: { title: '旧建议', status: 'suggested' },
+      encouragement: '旧鼓励',
+      privacyLevel: 'S1-local',
+      derivedFrom: ['sleepRecords'],
+      createdAt: '2026-03-14T12:00:00.000Z',
+      updatedAt: '2026-03-14T12:00:00.000Z',
+      deletedAt: null,
+    };
+    const writeAll = vi.fn();
+    const commands = createReflectionLetterCommands({
+      repository: {
+        readAll: async () => [existing],
+        writeAll: async (letters) => {
+          writeAll(letters);
+          return letters;
+        },
+      },
+      createId: () => 'letter-new',
+    });
+
+    const result = await commands.saveReflectionLetter(
+      {
+        weekStart: '2026-03-09',
+        weekEnd: '2026-03-15',
+        generatedAt: '2026-03-15T12:00:00.000Z',
+        observations: [baseObservation],
+        suggestedAction: { title: '新建议' },
+        encouragement: '新鼓励',
+        derivedFrom: ['sleepRecords'],
+      },
+      '2026-03-15T12:00:00.000Z',
+    );
+
     expect(result.created).toBe(false);
-    expect(result.letter.id).toBe('letter-existing');
+    expect(result.letter.id).toBe('letter-suggested');
     expect(result.letter.suggestedAction.status).toBe('suggested');
     expect(writeAll).toHaveBeenCalledWith([result.letter]);
   });

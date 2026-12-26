@@ -26,7 +26,7 @@ import { formatDuration, formatWeekday } from '../../../utils/timeUtils';
 import { resolveLogicalDate } from '../../../utils/logicalDate';
 import { getWeekRange } from '../utils';
 import { useTheme } from '../../../context/ThemeContext';
-import appIconUrl from '../../../assets/logo.ico';
+import appIconUrl from '../../../assets/logo-128.webp';
 import {
     buildExportHtml2CanvasOptions,
     captureElementToPngDataUrl,

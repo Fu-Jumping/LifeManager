@@ -347,15 +347,39 @@ const approvalAndUndoReducer = (
     }
     case 'SYNC_UNDO_QUEUE_FROM_EXECUTIONS': {
       const undoableMap = new Map<string, AIAssistantUndoableAgentAction>();
+      const sourceIndexById = new Map<string, number>();
       const hydratedList: AIAssistantUndoableAgentAction[] = [];
+      let sourceSeq = 0;
       for (const exec of action.executions) {
         const mapped = toUndoableActionFromExecution(exec);
         if (mapped && !undoableMap.has(mapped.executionId)) {
           undoableMap.set(mapped.executionId, mapped);
+          sourceIndexById.set(mapped.executionId, sourceSeq);
+          sourceSeq += 1;
           hydratedList.push(mapped);
         }
       }
-      hydratedList.sort((left, right) => right.executedAt.localeCompare(left.executedAt));
+
+      const existingIndexById = new Map<string, number>();
+      state.undoQueue.forEach((item, idx) => {
+        existingIndexById.set(item.executionId, idx);
+      });
+
+      const compareLifo = (
+        left: AIAssistantUndoableAgentAction,
+        right: AIAssistantUndoableAgentAction,
+      ): number => {
+        const timeCmp = right.executedAt.localeCompare(left.executedAt);
+        if (timeCmp !== 0) {
+          return timeCmp;
+        }
+        const leftExisting = existingIndexById.get(left.executionId);
+        const rightExisting = existingIndexById.get(right.executionId);
+        if (leftExisting !== undefined && rightExisting !== undefined) {
+          return leftExisting - rightExisting;
+        }
+        return (sourceIndexById.get(right.executionId) ?? 0) - (sourceIndexById.get(left.executionId) ?? 0);
+      };
 
       // 保留仍在当前会话可撤销集合内的已有队列顺序（维护同毫秒多写 LIFO），再补入水合新发现的可撤销项。
       const keptExisting: AIAssistantUndoableAgentAction[] = [];
@@ -369,7 +393,7 @@ const approvalAndUndoReducer = (
       }
       const newlyHydrated = hydratedList.filter((item) => !seenIds.has(item.executionId));
       const nextQueue = [...keptExisting, ...newlyHydrated]
-        .sort((left, right) => right.executedAt.localeCompare(left.executedAt))
+        .sort(compareLifo)
         .slice(0, MAX_UNDO_QUEUE_SIZE);
 
       if (
@@ -726,11 +750,14 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
     const releaseBusyLock = acquireSessionBusyLock(targetSessionId, effectiveOwnerId);
     try {
       const res = await rejectAgentRun({ runId });
-      if (res.ok) {
+      if (res.ok || res.status === 'expired' || res.status === 'not_found') {
         removePendingRun(runId);
         latestRef.current.options.onWriteFeedback({
           type: 'success',
-          text: '已拒绝并取消该待确认操作',
+          text:
+            res.status === 'expired' || res.status === 'not_found'
+              ? '已移除该过期确认操作'
+              : '已拒绝并取消该待确认操作',
         });
       } else {
         latestRef.current.options.onWriteFeedback({

@@ -42,6 +42,7 @@ const GANTT_BACK_STEP_DAYS = 30;
 const GANTT_FORWARD_STEP_DAYS = 10;
 const GANTT_VIRTUAL_ROW_THRESHOLD = 50;
 const GANTT_VIRTUAL_OVERSCAN = 6;
+const GANTT_COLUMN_OVERSCAN = 3;
 
 const getDefaultGanttStartDate = (todayDate: dayjs.Dayjs) => (
   todayDate.subtract(GANTT_DAYS_BEFORE_TODAY, 'day').startOf('day')
@@ -510,7 +511,9 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
   const ganttScrollbar = useTransientScrollbar();
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const [viewportHeight, setViewportHeight] = useState(0);
+  const [viewportWidth, setViewportWidth] = useState(0);
   const [scrollTop, setScrollTop] = useState(0);
+  const [scrollLeft, setScrollLeft] = useState(0);
   const [labelColumnWidth, setLabelColumnWidth] = useState(DEFAULT_GANTT_LABEL_COLUMN_WIDTH);
   const [isResizing, setIsResizing] = useState(false);
   const hasUserChangedRangeRef = useRef(false);
@@ -559,17 +562,19 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
     const container = scrollContainerRef.current;
     if (!container) return;
 
-    const updateHeight = () => {
+    const updateDimensions = () => {
       const nextHeight = container.clientHeight;
+      const nextWidth = container.clientWidth;
       setViewportHeight((prev) => (prev === nextHeight ? prev : nextHeight));
+      setViewportWidth((prev) => (prev === nextWidth ? prev : nextWidth));
     };
 
-    updateHeight();
+    updateDimensions();
 
     if (typeof ResizeObserver !== 'function') {
       return;
     }
-    const observer = new ResizeObserver(updateHeight);
+    const observer = new ResizeObserver(updateDimensions);
     observer.observe(container);
     return () => observer.disconnect();
   }, []);
@@ -805,10 +810,40 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
     };
   }, [headerHeight, rowTops, rows, rowsHeight, scrollTop, viewportHeight]);
 
+  const columnWindow = useMemo(() => {
+    const total = allDates.length;
+    if (viewportWidth <= 0 || total === 0) {
+      return {
+        dates: allDates,
+        leftSpacerWidth: 0,
+        rightSpacerWidth: 0,
+      };
+    }
+
+    const visibleDateWidth = Math.max(0, viewportWidth - labelColumnWidth);
+    const maxDateScroll = Math.max(0, total * cellWidth - visibleDateWidth);
+    const effectiveScrollLeft = Math.min(Math.max(0, scrollLeft), maxDateScroll);
+    const firstVisible = Math.floor(effectiveScrollLeft / cellWidth);
+    const lastVisible = Math.min(
+      total - 1,
+      Math.floor((effectiveScrollLeft + visibleDateWidth) / cellWidth),
+    );
+    const startIndex = Math.max(0, firstVisible - GANTT_COLUMN_OVERSCAN);
+    const endIndex = Math.min(total, lastVisible + 1 + GANTT_COLUMN_OVERSCAN);
+
+    return {
+      dates: allDates.slice(startIndex, endIndex),
+      leftSpacerWidth: startIndex * cellWidth,
+      rightSpacerWidth: Math.max(0, (total - endIndex) * cellWidth),
+    };
+  }, [allDates, cellWidth, labelColumnWidth, scrollLeft, viewportWidth]);
+
   const handleGanttScroll: React.UIEventHandler<HTMLDivElement> = (event) => {
     ganttScrollbar.handleScroll(event);
     const nextScrollTop = event.currentTarget.scrollTop;
+    const nextScrollLeft = event.currentTarget.scrollLeft;
     setScrollTop((prev) => (prev === nextScrollTop ? prev : nextScrollTop));
+    setScrollLeft((prev) => (prev === nextScrollLeft ? prev : nextScrollLeft));
   };
 
   const resizeCleanupRef = useRef<(() => void) | null>(null);
@@ -959,7 +994,14 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
               className="task-manager-gantt__label-bg task-manager-gantt__material"
               style={{ width: labelColumnWidth }}
             />
-            {allDates.map((date) => {
+            {columnWindow.leftSpacerWidth > 0 ? (
+              <div
+                aria-hidden="true"
+                data-testid="task-gantt-grid-left-spacer"
+                style={{ width: columnWindow.leftSpacerWidth, flexShrink: 0 }}
+              />
+            ) : null}
+            {columnWindow.dates.map((date) => {
               const isWeekend = date.day() === 0 || date.day() === 6;
               const isFirstDay = date.date() === 1;
               const isToday = date.isSame(todayDate, 'day');
@@ -976,6 +1018,13 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
                 />
               );
             })}
+            {columnWindow.rightSpacerWidth > 0 ? (
+              <div
+                aria-hidden="true"
+                data-testid="task-gantt-grid-right-spacer"
+                style={{ width: columnWindow.rightSpacerWidth, flexShrink: 0 }}
+              />
+            ) : null}
           </div>
           <div className="task-manager-gantt__header" style={{ height: headerHeight }}>
             <div
@@ -996,7 +1045,14 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
                 onDoubleClick={() => setLabelColumnWidth(DEFAULT_GANTT_LABEL_COLUMN_WIDTH)}
               />
             </div>
-            {allDates.map((date) => {
+            {columnWindow.leftSpacerWidth > 0 ? (
+              <div
+                aria-hidden="true"
+                data-testid="task-gantt-header-left-spacer"
+                style={{ width: columnWindow.leftSpacerWidth, flexShrink: 0 }}
+              />
+            ) : null}
+            {columnWindow.dates.map((date) => {
               const isWeekend = date.day() === 0 || date.day() === 6;
               const isFirstDay = date.date() === 1;
               const isToday = date.isSame(todayDate, 'day');
@@ -1018,6 +1074,13 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
                 </div>
               );
             })}
+            {columnWindow.rightSpacerWidth > 0 ? (
+              <div
+                aria-hidden="true"
+                data-testid="task-gantt-header-right-spacer"
+                style={{ width: columnWindow.rightSpacerWidth, flexShrink: 0 }}
+              />
+            ) : null}
           </div>
           <div
             className="task-manager-gantt__rows"

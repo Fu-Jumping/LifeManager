@@ -940,12 +940,13 @@ const CopyButton = ({
 const AssistantMarkdownBlock = memo(
   ({ text, streaming = false }: { text: string; streaming?: boolean }) => {
     const normalizedText = text.replace(/\r\n/g, '\n');
-    const [streamTracker, setStreamTracker] = useState<{
+    const streamTrackerRef = useRef<{
       streaming: boolean;
       prevText: string;
       cuts: number[];
     }>({ streaming: false, prevText: '', cuts: [] });
 
+    /* eslint-disable react-hooks/refs -- 仅在 useMemo 中只读上一次已提交的流式切分快照，新快照延迟到 useLayoutEffect 提交，避免每次 delta 触发第二次同步渲染 */
     const computed = useMemo(() => {
       if (!streaming) {
         return {
@@ -953,24 +954,25 @@ const AssistantMarkdownBlock = memo(
           nextTracker: { streaming: false, prevText: '', cuts: [] as number[] },
         };
       }
+      const prevTracker = streamTrackerRef.current;
       const isExactSameFrame =
-        streamTracker.streaming && normalizedText === streamTracker.prevText;
+        prevTracker.streaming && normalizedText === prevTracker.prevText;
       const isContinuation = Boolean(
-        streamTracker.streaming
-        && normalizedText.startsWith(streamTracker.prevText)
-        && normalizedText.length > streamTracker.prevText.length,
+        prevTracker.streaming
+        && normalizedText.startsWith(prevTracker.prevText)
+        && normalizedText.length > prevTracker.prevText.length,
       );
       const renderCuts = isExactSameFrame
-        ? streamTracker.cuts
+        ? prevTracker.cuts
         : isContinuation
-          ? streamTracker.cuts
+          ? prevTracker.cuts
           : undefined;
       const { blocks, visibleLength } = renderChatMarkdownStreaming(normalizedText, renderCuts);
       const nextTracker = isExactSameFrame
-        ? streamTracker
+        ? prevTracker
         : (() => {
             const priorCuts = isContinuation
-              ? streamTracker.cuts.filter((cut) => cut < visibleLength)
+              ? prevTracker.cuts.filter((cut) => cut < visibleLength)
               : [];
             const nextCuts = visibleLength > 0 ? [...priorCuts, visibleLength].slice(-24) : [];
             return {
@@ -983,21 +985,10 @@ const AssistantMarkdownBlock = memo(
         content: blocks,
         nextTracker,
       };
-    }, [normalizedText, streamTracker, streaming, text]);
+    }, [normalizedText, streaming, text]);
 
     useLayoutEffect(() => {
-      const next = computed.nextTracker;
-      setStreamTracker((prev) => {
-        if (
-          prev.streaming === next.streaming
-          && prev.prevText === next.prevText
-          && prev.cuts.length === next.cuts.length
-          && prev.cuts.every((val, idx) => val === next.cuts[idx])
-        ) {
-          return prev;
-        }
-        return next;
-      });
+      streamTrackerRef.current = computed.nextTracker;
     }, [computed.nextTracker]);
 
     return (
@@ -1005,6 +996,7 @@ const AssistantMarkdownBlock = memo(
         {computed.content}
       </div>
     );
+    /* eslint-enable react-hooks/refs */
   },
 );
 

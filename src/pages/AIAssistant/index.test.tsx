@@ -1409,7 +1409,7 @@ describe('AIAssistantPage (Agent Runtime)', () => {
         sessionId: session1.id,
         assistantMessageId: 'msg-r1-assist',
         status: 'awaiting_approval',
-        expiresAt: '2026-12-25T10:00:00.000Z',
+        expiresAt: '2099-01-01T00:00:00.000Z',
         createdAt: '2026-12-24T10:00:00.000Z',
         updatedAt: '2026-12-24T10:00:00.000Z',
         pendingActions: [
@@ -1430,7 +1430,7 @@ describe('AIAssistantPage (Agent Runtime)', () => {
         sessionId: session2.id,
         assistantMessageId: 'msg-r2-assist',
         status: 'awaiting_approval',
-        expiresAt: '2026-12-25T09:00:00.000Z',
+        expiresAt: '2099-01-01T00:00:00.000Z',
         createdAt: '2026-12-24T09:00:00.000Z',
         updatedAt: '2026-12-24T09:00:00.000Z',
         pendingActions: [

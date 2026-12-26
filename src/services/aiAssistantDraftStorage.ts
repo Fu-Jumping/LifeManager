@@ -1,6 +1,10 @@
 import { isIncognitoChatSessionId } from '../shared/ai/chatCollections';
 import { getAIProviderPreset } from '../shared/ai/providerPresets';
-import { safeLocalStorageRemoveItem, safeLocalStorageSetItem } from '../utils/storage';
+import {
+  safeLocalStorageGetItem,
+  safeLocalStorageRemoveItem,
+  safeLocalStorageSetItem,
+} from '../utils/storage';
 import type {
   AIProviderKind,
   AIProviderPreset,
@@ -22,6 +26,8 @@ import type {
 } from '../types/ai';
 
 export const AI_ASSISTANT_DRAFT_STORAGE_KEY = 'lifemanager:ai-assistant-draft';
+export const MAX_DRAFT_SCOPES = 30;
+export const MAX_DRAFT_TEXT_CHARS = 50_000;
 const AI_ASSISTANT_DRAFT_STORAGE_VERSION = 2;
 const AI_ASSISTANT_ROOT_DRAFT_SCOPE = 'source:ai-assistant';
 
@@ -75,6 +81,20 @@ const isPlainObject = (value: unknown): value is Record<string, unknown> =>
 
 const normalizeString = (value: unknown): string =>
   typeof value === 'string' ? value.trim() : '';
+
+const truncateDraftText = (value: string, maxChars = MAX_DRAFT_TEXT_CHARS): string => {
+  if (value.length <= maxChars) {
+    return value;
+  }
+  let end = maxChars;
+  if (end > 0) {
+    const lastCode = value.charCodeAt(end - 1);
+    if (lastCode >= 0xd800 && lastCode <= 0xdbff) {
+      end -= 1;
+    }
+  }
+  return value.slice(0, end);
+};
 
 const normalizeStringArray = (value: unknown): string[] =>
   Array.isArray(value)
@@ -398,7 +418,7 @@ const normalizeClarificationThread = (
   }
 
   return {
-    baseInput: normalizeString(value.baseInput) || fallbackInput,
+    baseInput: truncateDraftText(normalizeString(value.baseInput)) || fallbackInput,
     followUps: normalizeStringArray(value.followUps),
   };
 };
@@ -613,8 +633,8 @@ const normalizeDraftSnapshot = (
     return null;
   }
 
-  const input = normalizeString(value.input);
-  const followUpInput = normalizeString(value.followUpInput);
+  const input = truncateDraftText(normalizeString(value.input));
+  const followUpInput = truncateDraftText(normalizeString(value.followUpInput));
   const parseResult = normalizeParseResult(value.parseResult);
   const snapshot: AIAssistantLocalDraftSnapshot = {
     savedAt: normalizeString(value.savedAt) || new Date(0).toISOString(),
@@ -623,11 +643,11 @@ const normalizeDraftSnapshot = (
     clarificationThread: normalizeClarificationThread(value.clarificationThread, input),
     clarificationSelections: normalizeClarificationSelections(value.clarificationSelections, parseResult),
     parseResult,
-    recallQuery: normalizeString(value.recallQuery),
+    recallQuery: truncateDraftText(normalizeString(value.recallQuery)),
     recallResult: normalizeRecallResult(value.recallResult),
-    coachInput: normalizeString(value.coachInput),
+    coachInput: truncateDraftText(normalizeString(value.coachInput)),
     coachResult: normalizeCoachResult(value.coachResult),
-    chatComposerText: normalizeString(value.chatComposerText),
+    chatComposerText: truncateDraftText(normalizeString(value.chatComposerText)),
     chatInspectorOpen: value.chatInspectorOpen === true,
     chatInspectorSelection: normalizeChatInspectorSelection(value.chatInspectorSelection),
   };
@@ -683,8 +703,79 @@ const resolveDraftScopeKey = (scopeInput?: AIAssistantDraftScopeInput): string =
     ? scopeInput
     : getLocalAIAssistantDraftScopeKey(scopeInput);
 
+const parseSavedAtMs = (savedAt: string): number => {
+  const parsed = Date.parse(savedAt);
+  return Number.isFinite(parsed) ? parsed : 0;
+};
+
+const sortScopeEntriesBySavedAtDesc = (
+  entries: Array<[string, AIAssistantLocalDraftSnapshot]>,
+  protectedScopeKey?: string,
+): Array<[string, AIAssistantLocalDraftSnapshot]> =>
+  [...entries].sort(([keyA, snapA], [keyB, snapB]) => {
+    const diff = parseSavedAtMs(snapB.savedAt) - parseSavedAtMs(snapA.savedAt);
+    if (diff !== 0) {
+      return diff;
+    }
+    const isoDiff = snapB.savedAt.localeCompare(snapA.savedAt);
+    if (isoDiff !== 0) {
+      return isoDiff;
+    }
+    if (protectedScopeKey) {
+      if (keyA === protectedScopeKey && keyB !== protectedScopeKey) {
+        return -1;
+      }
+      if (keyB === protectedScopeKey && keyA !== protectedScopeKey) {
+        return 1;
+      }
+    }
+    return keyA.localeCompare(keyB);
+  });
+
+const capDraftScopes = (
+  scopes: Record<string, AIAssistantLocalDraftSnapshot>,
+  maxScopes = MAX_DRAFT_SCOPES,
+  protectedScopeKey?: string,
+): { scopes: Record<string, AIAssistantLocalDraftSnapshot>; evicted: boolean } => {
+  const entries = Object.entries(scopes);
+  if (entries.length <= maxScopes) {
+    return { scopes, evicted: false };
+  }
+  const sorted = sortScopeEntriesBySavedAtDesc(entries, protectedScopeKey);
+  if (protectedScopeKey && scopes[protectedScopeKey]) {
+    const protectedEntry: [string, AIAssistantLocalDraftSnapshot] = [
+      protectedScopeKey,
+      scopes[protectedScopeKey],
+    ];
+    const others = sorted
+      .filter(([key]) => key !== protectedScopeKey)
+      .slice(0, Math.max(0, maxScopes - 1));
+    return {
+      scopes: Object.fromEntries([protectedEntry, ...others]),
+      evicted: true,
+    };
+  }
+  return {
+    scopes: Object.fromEntries(sorted.slice(0, maxScopes)),
+    evicted: true,
+  };
+};
+
+const hasOversizedDraftText = (raw: unknown): boolean => {
+  if (!isPlainObject(raw)) {
+    return false;
+  }
+  return (
+    (typeof raw.input === 'string' && raw.input.trim().length > MAX_DRAFT_TEXT_CHARS)
+    || (typeof raw.chatComposerText === 'string' && raw.chatComposerText.trim().length > MAX_DRAFT_TEXT_CHARS)
+    || (typeof raw.followUpInput === 'string' && raw.followUpInput.trim().length > MAX_DRAFT_TEXT_CHARS)
+    || (typeof raw.coachInput === 'string' && raw.coachInput.trim().length > MAX_DRAFT_TEXT_CHARS)
+    || (typeof raw.recallQuery === 'string' && raw.recallQuery.trim().length > MAX_DRAFT_TEXT_CHARS)
+  );
+};
+
 const readRawDraftStorage = (): unknown => {
-  const raw = window.localStorage.getItem(AI_ASSISTANT_DRAFT_STORAGE_KEY);
+  const raw = safeLocalStorageGetItem(AI_ASSISTANT_DRAFT_STORAGE_KEY);
   if (!raw) {
     return null;
   }
@@ -694,37 +785,80 @@ const readRawDraftStorage = (): unknown => {
 
 const normalizeDraftEnvelope = (
   value: unknown,
-): AIAssistantDraftStorageEnvelope => {
+): { envelope: AIAssistantDraftStorageEnvelope; changed: boolean } => {
   if (isPlainObject(value) && value.version === AI_ASSISTANT_DRAFT_STORAGE_VERSION && isPlainObject(value.scopes)) {
-    const scopes = Object.fromEntries(
-      Object.entries(value.scopes).flatMap(([scopeKey, snapshot]) => {
-        const normalizedSnapshot = normalizeDraftSnapshot(snapshot);
-        return normalizedSnapshot ? [[scopeKey, normalizedSnapshot] as const] : [];
-      }),
-    );
+    let changed = false;
+    const normalizedEntries = Object.entries(value.scopes).flatMap(([scopeKey, snapshot]) => {
+      if (hasOversizedDraftText(snapshot)) {
+        changed = true;
+      }
+      const normalizedSnapshot = normalizeDraftSnapshot(snapshot);
+      if (!normalizedSnapshot) {
+        changed = true;
+        return [];
+      }
+      return [[scopeKey, normalizedSnapshot] as const];
+    });
+
+    const rawScopes = Object.fromEntries(normalizedEntries);
+    const capped = capDraftScopes(rawScopes, MAX_DRAFT_SCOPES);
+    if (capped.evicted) {
+      changed = true;
+    }
 
     return {
-      version: AI_ASSISTANT_DRAFT_STORAGE_VERSION,
-      scopes,
+      envelope: {
+        version: AI_ASSISTANT_DRAFT_STORAGE_VERSION,
+        scopes: capped.scopes,
+      },
+      changed,
     };
   }
 
   return {
-    version: AI_ASSISTANT_DRAFT_STORAGE_VERSION,
-    scopes: {},
+    envelope: {
+      version: AI_ASSISTANT_DRAFT_STORAGE_VERSION,
+      scopes: {},
+    },
+    changed: value !== null && value !== undefined,
   };
 };
 
-const persistDraftEnvelope = (envelope: AIAssistantDraftStorageEnvelope): void => {
-  if (Object.keys(envelope.scopes).length === 0) {
-    safeLocalStorageRemoveItem(AI_ASSISTANT_DRAFT_STORAGE_KEY);
-    return;
+const persistDraftEnvelope = (
+  envelope: AIAssistantDraftStorageEnvelope,
+  protectedScopeKey?: string,
+): boolean => {
+  const entries = Object.entries(envelope.scopes);
+  if (entries.length === 0) {
+    return safeLocalStorageRemoveItem(AI_ASSISTANT_DRAFT_STORAGE_KEY);
   }
 
-  safeLocalStorageSetItem(
-    AI_ASSISTANT_DRAFT_STORAGE_KEY,
-    JSON.stringify(envelope),
+  if (safeLocalStorageSetItem(AI_ASSISTANT_DRAFT_STORAGE_KEY, JSON.stringify(envelope))) {
+    return true;
+  }
+
+  if (entries.length <= 1) {
+    return false;
+  }
+
+  const keepCount = Math.max(1, Math.ceil(entries.length / 2));
+  const { scopes: reducedScopes } = capDraftScopes(
+    envelope.scopes,
+    keepCount,
+    protectedScopeKey,
   );
+  const reducedEnvelope: AIAssistantDraftStorageEnvelope = {
+    version: AI_ASSISTANT_DRAFT_STORAGE_VERSION,
+    scopes: reducedScopes,
+  };
+  const persisted = safeLocalStorageSetItem(
+    AI_ASSISTANT_DRAFT_STORAGE_KEY,
+    JSON.stringify(reducedEnvelope),
+  );
+  if (persisted) {
+    envelope.scopes = reducedScopes;
+  }
+  return persisted;
 };
 
 const migrateLegacyDraftIfNeeded = (
@@ -732,10 +866,21 @@ const migrateLegacyDraftIfNeeded = (
 ): AIAssistantDraftStorageEnvelope => {
   try {
     const rawValue = readRawDraftStorage();
-    const normalizedEnvelope = normalizeDraftEnvelope(rawValue);
+    if (rawValue === null || rawValue === undefined) {
+      return {
+        version: AI_ASSISTANT_DRAFT_STORAGE_VERSION,
+        scopes: {},
+      };
+    }
 
-    if (Object.keys(normalizedEnvelope.scopes).length > 0) {
-      if (isPlainObject(rawValue) && rawValue.version === AI_ASSISTANT_DRAFT_STORAGE_VERSION) {
+    const { envelope: normalizedEnvelope, changed } = normalizeDraftEnvelope(rawValue);
+
+    if (
+      isPlainObject(rawValue)
+      && rawValue.version === AI_ASSISTANT_DRAFT_STORAGE_VERSION
+      && isPlainObject(rawValue.scopes)
+    ) {
+      if (changed) {
         persistDraftEnvelope(normalizedEnvelope);
       }
       return normalizedEnvelope;
@@ -747,16 +892,21 @@ const migrateLegacyDraftIfNeeded = (
       return normalizedEnvelope;
     }
 
+    const targetScopeKey = resolveDraftScopeKey(scopeInput);
     const nextEnvelope: AIAssistantDraftStorageEnvelope = {
       version: AI_ASSISTANT_DRAFT_STORAGE_VERSION,
       scopes: {
-        [resolveDraftScopeKey(scopeInput)]: legacySnapshot,
+        [targetScopeKey]: legacySnapshot,
       },
     };
-    persistDraftEnvelope(nextEnvelope);
+    persistDraftEnvelope(nextEnvelope, targetScopeKey);
     return nextEnvelope;
   } catch {
-    safeLocalStorageRemoveItem(AI_ASSISTANT_DRAFT_STORAGE_KEY);
+    try {
+      safeLocalStorageRemoveItem(AI_ASSISTANT_DRAFT_STORAGE_KEY);
+    } catch {
+      // ignore cleanup error when storage is unavailable
+    }
     return {
       version: AI_ASSISTANT_DRAFT_STORAGE_VERSION,
       scopes: {},
@@ -774,18 +924,24 @@ export const readLocalAIAssistantDraft = (
 export const writeLocalAIAssistantDraft = (
   snapshot: AIAssistantLocalDraftSnapshot,
   scopeInput?: AIAssistantDraftScopeInput,
-): void => {
+): boolean => {
   const scopeKey = resolveDraftScopeKey(scopeInput);
   const envelope = migrateLegacyDraftIfNeeded(scopeInput);
 
   if (!hasDraftContent(snapshot)) {
     delete envelope.scopes[scopeKey];
-    persistDraftEnvelope(envelope);
-    return;
+    return persistDraftEnvelope(envelope);
   }
 
-  envelope.scopes[scopeKey] = normalizeDraftSnapshot(snapshot) ?? snapshot;
-  persistDraftEnvelope(envelope);
+  const normalizedSnapshot = normalizeDraftSnapshot(snapshot);
+  if (!normalizedSnapshot) {
+    delete envelope.scopes[scopeKey];
+    return persistDraftEnvelope(envelope);
+  }
+
+  envelope.scopes[scopeKey] = normalizedSnapshot;
+  envelope.scopes = capDraftScopes(envelope.scopes, MAX_DRAFT_SCOPES, scopeKey).scopes;
+  return persistDraftEnvelope(envelope, scopeKey);
 };
 
 export const clearLocalAIAssistantDraft = (

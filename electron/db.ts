@@ -117,6 +117,45 @@ const cloneDBValue = <T>(value: T): T => {
 
 const cloneDBData = (data: DBData): DBData => cloneDBValue(data);
 
+export const isDBValueEqual = (left: unknown, right: unknown): boolean => {
+  if (Object.is(left, right)) {
+    return true;
+  }
+  if (typeof left === 'number' && typeof right === 'number') {
+    return left === right || (Number.isNaN(left) && Number.isNaN(right));
+  }
+  if (left === null || right === null || typeof left !== 'object' || typeof right !== 'object') {
+    return false;
+  }
+  if (Array.isArray(left) || Array.isArray(right)) {
+    if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) {
+      return false;
+    }
+    for (let index = 0; index < left.length; index += 1) {
+      if (!isDBValueEqual(left[index], right[index])) {
+        return false;
+      }
+    }
+    return true;
+  }
+  const leftRecord = left as Record<string, unknown>;
+  const rightRecord = right as Record<string, unknown>;
+  const leftKeys = Object.keys(leftRecord).filter((key) => leftRecord[key] !== undefined);
+  const rightKeys = Object.keys(rightRecord).filter((key) => rightRecord[key] !== undefined);
+  if (leftKeys.length !== rightKeys.length) {
+    return false;
+  }
+  for (const key of leftKeys) {
+    if (!Object.prototype.hasOwnProperty.call(rightRecord, key) || rightRecord[key] === undefined) {
+      return false;
+    }
+    if (!isDBValueEqual(leftRecord[key], rightRecord[key])) {
+      return false;
+    }
+  }
+  return true;
+};
+
 export const broadcastDBUpdated = <K extends keyof DBData>(
   sender: ElectronWebContents | null,
   key: K,
@@ -514,6 +553,127 @@ export const normalizeStoredDBSnapshot = (snapshot: Partial<DBData>): DBData =>
 export const normalizeImportedDBSnapshot = (snapshot: Partial<DBData>): DBData =>
   normalizeSnapshot(snapshot, true, { deduplicateAllEntityIds: true });
 
+const RELATIONAL_OR_STRUCTURAL_COLLECTIONS = new Set<keyof DBData>([
+  'tasks',
+  'progressRecords',
+  'taskOccurrences',
+  'courses',
+  'focusLogs',
+  'settings',
+]);
+
+const EXPANDED_INDEPENDENT_COLLECTIONS = new Set<keyof DBData>([
+  'courseExceptions',
+  'semesters',
+  'weeklyReviews',
+  'sleepRecords',
+  'dietRecords',
+  'dietFavorites',
+  'waterRecords',
+]);
+
+const SIMPLE_INDEPENDENT_ENTITY_COLLECTIONS = new Set<keyof DBData>([
+  'countdowns',
+  'dailyStats',
+  'reflectionLetters',
+  'aiMemoryCards',
+  'aiChatSessions',
+  'aiChatMessages',
+  'aiActionProposals',
+  'aiActionExecutions',
+  'aiAssistantProfiles',
+  'aiExternalToolConfigs',
+]);
+
+const INDEPENDENT_COLLECTIONS = new Set<keyof DBData>([
+  ...EXPANDED_INDEPENDENT_COLLECTIONS,
+  'habits',
+  'habitRecords',
+  'journals',
+  ...SIMPLE_INDEPENDENT_ENTITY_COLLECTIONS,
+]);
+
+export const normalizeUpdatedCollections = (
+  draft: DBData,
+  changedKeys: ReadonlyArray<keyof DBData>,
+): DBData => {
+  if (changedKeys.length === 0) {
+    return draft;
+  }
+
+  for (const key of changedKeys) {
+    if (RELATIONAL_OR_STRUCTURAL_COLLECTIONS.has(key) || !INDEPENDENT_COLLECTIONS.has(key)) {
+      return normalizeStoredDBSnapshot(draft);
+    }
+  }
+
+  const nextDraft: DBData = { ...draft };
+  const nextDraftRecord = nextDraft as unknown as Record<string, unknown>;
+  const metadataFallbackIso = new Date().toISOString();
+  const uniqueKeys = [...new Set(changedKeys)];
+  const dailyWaterGoal = uniqueKeys.includes('waterRecords')
+    ? mergeSettings(nextDraft.settings).diet.dailyWaterGoal
+    : 2000;
+
+  for (const key of uniqueKeys) {
+    if (EXPANDED_INDEPENDENT_COLLECTIONS.has(key)) {
+      const dedupedInput = deduplicateEntityCollections({
+        [key]: nextDraft[key],
+      } as Partial<DBData>);
+      const expanded = normalizeExpandedSyncCollections(
+        dedupedInput,
+        dailyWaterGoal,
+      );
+      const normalizedItem = expanded[key as keyof typeof expanded];
+      const dedupedOutput = deduplicateEntityCollections({
+        [key]: normalizedItem,
+      } as Partial<DBData>);
+      nextDraftRecord[key] = dedupedOutput[key] ?? normalizedItem;
+      continue;
+    }
+
+    if (key === 'habits') {
+      const normalizedHabits = filterPlainObjects<Habit>(nextDraft.habits).map((habit) =>
+        normalizeHabit(habit, metadataFallbackIso),
+      );
+      const deduped = deduplicateEntityCollections({ habits: normalizedHabits });
+      nextDraft.habits = (deduped.habits ?? normalizedHabits) as DBData['habits'];
+      continue;
+    }
+
+    if (key === 'habitRecords') {
+      const normalizedHabitRecords = filterPlainObjects<HabitRecord>(nextDraft.habitRecords).map(
+        (record) => normalizeHabitRecord(record, metadataFallbackIso),
+      );
+      const deduped = deduplicateEntityCollections({ habitRecords: normalizedHabitRecords });
+      nextDraft.habitRecords = (deduped.habitRecords ?? normalizedHabitRecords) as DBData['habitRecords'];
+      continue;
+    }
+
+    if (key === 'journals') {
+      nextDraft.journals = isJournalMap(nextDraft.journals)
+        ? Object.fromEntries(
+            Object.entries(nextDraft.journals)
+              .filter(([, journal]) => isPlainObject(journal))
+              .map(([date, journal]) => [
+                date,
+                normalizeJournal(date, journal as unknown as DailyJournal, metadataFallbackIso),
+              ]),
+          )
+        : {};
+      continue;
+    }
+
+    if (SIMPLE_INDEPENDENT_ENTITY_COLLECTIONS.has(key)) {
+      const filtered = filterPlainObjects(nextDraft[key]);
+      const deduped = deduplicateEntityCollections({ [key]: filtered } as Partial<DBData>);
+      nextDraftRecord[key] = deduped[key] ?? filtered;
+    }
+  }
+
+  return nextDraft;
+};
+
 export interface DbLifecycleHooks {
   prepareForDestructiveChange?: (reason: 'clear-all' | 'replace-all') => Promise<void>;
   reconcileJournalMirror?: (journals: DBData['journals']) => Promise<void>;
@@ -884,7 +1044,9 @@ const syncFtsForChangedKeys = (
     return;
   }
   try {
-    getSharedFtsIndexRepository(sqliteDb).syncRecordsFromSnapshot(db.data);
+    getSharedFtsIndexRepository(sqliteDb).syncRecordsFromSnapshot(db.data, {
+      collections: new Set(changedKeys),
+    });
   } catch (error) {
     console.error('[DB FTS Sync] Incremental sync failed:', error);
     if (options?.rethrow) {
@@ -1047,7 +1209,7 @@ export const swapMainSqliteFile = async (
       copiedNewFile = true;
       nextStore = SqliteStore.open(sqlitePath);
       const normalized = normalizeSnapshot(nextStore.data, false, { deduplicateAllEntityIds: true });
-      const needsNormalizedWrite = JSON.stringify(normalized) !== JSON.stringify(nextStore.data);
+      const needsNormalizedWrite = !isDBValueEqual(normalized, nextStore.data);
       if (needsNormalizedWrite) {
         nextStore.data = normalized;
       }
@@ -1443,7 +1605,7 @@ export const setupDB = async () => {
       ...(cleanedDependents.focusLogsChanged ? { focusLogs: cleanedDependents.focusLogs } : {}),
     };
   }
-  if (JSON.stringify(startupData) !== JSON.stringify(initializedDb.data)) {
+  if (!isDBValueEqual(startupData, initializedDb.data)) {
     const previous = initializedDb.data;
     initializedDb.data = startupData;
     try {
@@ -1535,7 +1697,7 @@ export const setupDB = async () => {
           );
           (resolvedPatch as Record<string, unknown>)[key] = resolved;
         }
-        return normalizeStoredDBSnapshot({ ...draft, ...resolvedPatch });
+        return normalizeUpdatedCollections({ ...draft, ...resolvedPatch }, updatedKeys);
       });
       bumpCollectionGenerations(updatedKeys);
       syncFtsForChangedKeys(updatedKeys);
@@ -1560,10 +1722,10 @@ export const setupDB = async () => {
       const activeDb = getMainDB();
       await commitDBDataWithRollback(activeDb, (draft) => {
         const nextValue = resolveCollectionWriteValue(validKey, value, draft, options);
-        return normalizeStoredDBSnapshot({
+        return normalizeUpdatedCollections({
           ...draft,
           [validKey]: nextValue,
-        });
+        }, [validKey]);
       });
       bumpCollectionGenerations([validKey]);
       syncFtsForChangedKeys([validKey]);

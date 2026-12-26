@@ -218,7 +218,7 @@ describe('FocusTimer local media compatibility', () => {
     });
 
     const hourglassThumbnail = await screen.findByRole('img', { name: '纸面光影' }, { timeout: PANEL_TIMEOUT_MS });
-    expect(hourglassThumbnail).toHaveAttribute('src', expect.stringContaining('focus-paper-background.png'));
+    expect(hourglassThumbnail).toHaveAttribute('src', expect.stringContaining('focus-paper-background.webp'));
     expect(screen.queryByRole('img', { name: '植物温室' })).not.toBeInTheDocument();
 
     await waitFor(() => {
@@ -247,7 +247,7 @@ describe('FocusTimer local media compatibility', () => {
 
     await waitFor(() => {
       const focusMainCard = container.querySelector('[data-testid="focus-canvas"]') as HTMLElement | null;
-      expect(focusMainCard?.style.backgroundImage).toContain('focus-paper-background.png');
+      expect(focusMainCard?.style.backgroundImage).toContain('focus-paper-background.webp');
     });
 
     fireEvent.click(await screen.findByRole('button', { name: '清除背景' }, { timeout: PANEL_TIMEOUT_MS }));
@@ -370,15 +370,15 @@ describe('FocusTimer local media compatibility', () => {
 
     await waitFor(() => {
       const focusMainCard = container.querySelector('[data-testid="focus-canvas"]') as HTMLElement | null;
-      expect(focusMainCard?.style.backgroundImage).toContain('focus-paper-background.png');
-      expect(focusMainCard).toHaveAttribute('data-focus-background-asset', 'focus-paper-background.png');
+      expect(focusMainCard?.style.backgroundImage).toContain('focus-paper-background.webp');
+      expect(focusMainCard).toHaveAttribute('data-focus-background-asset', 'focus-paper-background.webp');
     });
 
     fireEvent.click(screen.getByTitle('进入全屏专注'));
 
     await waitFor(() => {
       const fullscreenScene = screen.getByTestId('focus-fullscreen-scene') as HTMLElement;
-      expect(fullscreenScene.style.backgroundImage).toContain('focus-paper-background.png');
+      expect(fullscreenScene.style.backgroundImage).toContain('focus-paper-background.webp');
     });
 
     const cachedFocusSettings = JSON.parse(localStorage.getItem('focusSettings') ?? '{}') as Record<string, unknown>;
@@ -400,7 +400,7 @@ describe('FocusTimer local media compatibility', () => {
     });
 
     const thumbnail = await screen.findByRole('img', { name: '纸面光影' }, { timeout: PANEL_TIMEOUT_MS });
-    expect(thumbnail).toHaveAttribute('src', expect.stringContaining('focus-paper-background.png'));
+    expect(thumbnail).toHaveAttribute('src', expect.stringContaining('focus-paper-background.webp'));
 
     await waitFor(() => {
       const focusMainCard = container.querySelector('[data-testid="focus-canvas"]') as HTMLElement | null;

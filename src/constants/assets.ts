@@ -1,3 +1,3 @@
-import defaultAvatarUrl from '../assets/default-avatar.jpg';
+import defaultAvatarUrl from '../assets/default-avatar.webp';
 
 export const DEFAULT_AVATAR = defaultAvatarUrl;

@@ -1,14 +1,15 @@
 import dayjs from 'dayjs';
 import { render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { DBData } from '../../types';
 import StatisticsScene from './StatisticsScene';
 import { STATISTICS_CATEGORIES } from './statisticsPageModel';
 
 // 决策 S-4 / S-9：7 维度目录、徽标读数与速览三行全部来自真实区间聚合，不写死演示数值。
-const today = dayjs();
+const PINNED_TODAY = '2026-12-23';
+const today = dayjs(PINNED_TODAY);
 const todayStr = today.format('YYYY-MM-DD');
 
 const createDb = (): DBData => ({
@@ -131,6 +132,15 @@ const renderScene = (overrides: Partial<React.ComponentProps<typeof StatisticsSc
 );
 
 describe('StatisticsScene categories（原型 7 维目录）', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(`${PINNED_TODAY}T12:00:00`));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it('renders all seven prototype dimensions in order with full labels', () => {
     renderScene();
 

@@ -69,6 +69,24 @@ type ExportRenderRequest = {
   effectiveRange: StatisticsRange;
 };
 
+const STATISTICS_DB_RELOAD_DEBOUNCE_MS = 250;
+
+const STATISTICS_RELEVANT_DB_KEYS = new Set<keyof DBData>([
+  'tasks',
+  'taskOccurrences',
+  'habits',
+  'habitRecords',
+  'focusLogs',
+  'progressRecords',
+  'sleepRecords',
+  'dietRecords',
+  'waterRecords',
+  'journals',
+  'settings',
+  'dailyStats',
+  'countdowns',
+]);
+
 const buildStatisticsExportFileName = (rangeType: StatisticsRangeType, fileNameToken: string) => {
   if (rangeType === 'today') {
     return `LifeManager_Statistics_today_${fileNameToken}.png`;
@@ -171,16 +189,33 @@ const Statistics: React.FC<StatisticsPageProps> = ({ initialCategoryKey, onIniti
 
   useEffect(() => {
     let cancelled = false;
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 
     void fetchStatisticsData(() => cancelled);
 
-    const handleDbUpdate = () => {
-      void loadData();
+    const handleDbUpdate = (event: Event) => {
+      const detail = (event as CustomEvent).detail as { key?: keyof DBData } | undefined;
+      if (detail?.key && !STATISTICS_RELEVANT_DB_KEYS.has(detail.key)) {
+        return;
+      }
+      if (debounceTimer) {
+        clearTimeout(debounceTimer);
+      }
+      debounceTimer = setTimeout(() => {
+        debounceTimer = null;
+        if (!cancelled) {
+          void loadData();
+        }
+      }, STATISTICS_DB_RELOAD_DEBOUNCE_MS);
     };
 
     window.addEventListener(DB_UPDATED_EVENT, handleDbUpdate);
     return () => {
       cancelled = true;
+      if (debounceTimer) {
+        clearTimeout(debounceTimer);
+        debounceTimer = null;
+      }
       window.removeEventListener(DB_UPDATED_EVENT, handleDbUpdate);
     };
   }, [fetchStatisticsData, loadData]);

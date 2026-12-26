@@ -1,4 +1,4 @@
-import { memo, useMemo, useRef, useState, type SelectHTMLAttributes } from 'react';
+import { memo, useDeferredValue, useEffect, useMemo, useRef, useState, type SelectHTMLAttributes } from 'react';
 import { DSButton, DSCheckbox, DSInput, FigmaIcon } from '../design-system';
 import { ChevronDownIcon, PinIcon, PinOffIcon, ShieldIcon, UserIcon } from './aiWorkbenchIcons';
 import {
@@ -117,6 +117,8 @@ const MEMORY_FILTER_OPTIONS: ReadonlyArray<{ value: MemoryStatusFilter; label: s
   { value: 'active', label: '活跃' },
   { value: 'archived', label: '已归档' },
 ];
+
+const MEMORIES_PAGE_SIZE = 40;
 
 const formatDisplayDate = (isoOrDate: string): string => {
   const trimmed = isoOrDate.trim();
@@ -243,8 +245,15 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
   const [isAddFormOpen, setIsAddFormOpen] = useState(false);
   const [newProfileDraft, setNewProfileDraft] = useState<NewProfileDraft>(DEFAULT_NEW_PROFILE_DRAFT);
   const [searchQuery, setSearchQuery] = useState('');
+  const deferredSearchQuery = useDeferredValue(searchQuery);
   const [statusFilter, setStatusFilter] = useState<MemoryStatusFilter>('all');
+  const [visibleMemoryLimit, setVisibleMemoryLimit] = useState(MEMORIES_PAGE_SIZE);
+  const [showAllCommitments, setShowAllCommitments] = useState(false);
   const [confirmingForgetId, setConfirmingForgetId] = useState<string | null>(null);
+
+  useEffect(() => {
+    setVisibleMemoryLimit(MEMORIES_PAGE_SIZE);
+  }, [deferredSearchQuery, statusFilter]);
 
   const controlsBusy = loading || consolidating || busyKey !== null;
 
@@ -308,19 +317,30 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
     return map;
   }, [profileFields]);
 
-  const softCommitments = useMemo(
-    () => (snapshot?.softCommitments ?? []).slice(0, 3),
+  const allSoftCommitments = useMemo(
+    () => snapshot?.softCommitments ?? [],
     [snapshot?.softCommitments],
+  );
+
+  const visibleSoftCommitments = useMemo(
+    () => (showAllCommitments ? allSoftCommitments : allSoftCommitments.slice(0, 3)),
+    [allSoftCommitments, showAllCommitments],
   );
 
   const allMemoriesCount = snapshot?.memories?.length ?? 0;
 
   const filteredMemories = useMemo(() => {
     const items = (snapshot?.memories ?? []).filter((item) =>
-      matchesMemoryFilter(item, searchQuery, statusFilter),
+      matchesMemoryFilter(item, deferredSearchQuery, statusFilter),
     );
     return [...items].sort((left, right) => Number(right.pinned) - Number(left.pinned));
-  }, [snapshot?.memories, searchQuery, statusFilter]);
+  }, [snapshot?.memories, deferredSearchQuery, statusFilter]);
+
+  const visibleMemories = useMemo(
+    () => filteredMemories.slice(0, visibleMemoryLimit),
+    [filteredMemories, visibleMemoryLimit],
+  );
+  const remainingMemories = Math.max(0, filteredMemories.length - visibleMemories.length);
 
   const handleResolveProposal = (
     proposal: ProfileRevisionProposalView,
@@ -472,8 +492,8 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
             onClick={() => setActiveTab('commitments')}
           >
             <span>温和约定</span>
-            {softCommitments.length > 0 ? (
-              <span className="aiwb-mem-tab__count">{softCommitments.length}</span>
+            {allSoftCommitments.length > 0 ? (
+              <span className="aiwb-mem-tab__count">{allSoftCommitments.length}</span>
             ) : null}
           </button>
         </div>
@@ -1056,7 +1076,7 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
               </div>
             ) : (
               <div className="aiwb-mem-rows">
-                {filteredMemories.map((memory) => {
+                {visibleMemories.map((memory) => {
                   const statusMeta = MEMORY_STATUS_LABELS[memory.status];
                   const provenanceExcerpts = memory.provenance.filter(
                     (item) => typeof item.sourceExcerpt === 'string' && item.sourceExcerpt.trim().length > 0,
@@ -1229,6 +1249,20 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
                     </div>
                   );
                 })}
+                {remainingMemories > 0 ? (
+                  <div className="aiwb-mem-actions">
+                    <DSButton
+                      size="sm"
+                      intent="solid"
+                      mode="secondary"
+                      className="aiwb-mem-btn aiwb-mem-btn--surface"
+                      data-testid="ai-memory-load-more"
+                      onClick={() => setVisibleMemoryLimit((prev) => prev + MEMORIES_PAGE_SIZE)}
+                    >
+                      {`显示更多（还有 ${remainingMemories} 条）`}
+                    </DSButton>
+                  </div>
+                ) : null}
               </div>
             )}
           </section>
@@ -1243,7 +1277,7 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
             aria-label="温和约定"
             data-testid="ai-memory-section-commitments"
           >
-            {softCommitments.length === 0 ? (
+            {allSoftCommitments.length === 0 ? (
               <div className="aiwb-mem-empty">
                 <span className="aiwb-mem-empty__icon" aria-hidden="true">
                   <FigmaIcon name="check-circle" size={22} />
@@ -1252,7 +1286,7 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
               </div>
             ) : (
               <div className="aiwb-mem-rows">
-                {softCommitments.map((commitment) => {
+                {visibleSoftCommitments.map((commitment) => {
                   const statusMeta = SOFT_COMMITMENT_STATUS_META[commitment.statusLabel];
 
                   return (
@@ -1302,6 +1336,20 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
                     </div>
                   );
                 })}
+                {allSoftCommitments.length > 3 ? (
+                  <div className="aiwb-mem-actions">
+                    <DSButton
+                      size="sm"
+                      intent="solid"
+                      mode="secondary"
+                      className="aiwb-mem-btn aiwb-mem-btn--surface"
+                      data-testid="ai-commitments-toggle-all"
+                      onClick={() => setShowAllCommitments((prev) => !prev)}
+                    >
+                      {showAllCommitments ? '收起' : `展开全部 ${allSoftCommitments.length} 条`}
+                    </DSButton>
+                  </div>
+                ) : null}
               </div>
             )}
           </section>

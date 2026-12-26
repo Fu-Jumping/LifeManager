@@ -307,6 +307,7 @@ export interface ReflectionLetterAction {
   note?: string;
   status: ReflectionLetterActionStatus;
   confirmedTaskId?: string;
+  previousConfirmedTaskId?: string;
   rewrittenTitle?: string;
   actionExecutionId?: string;
 }

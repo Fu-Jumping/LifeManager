@@ -98,8 +98,22 @@ const formatTimestamp = (date: Date): string => {
   );
 };
 
-const md5File = (filePath: string): string =>
-  createHash('md5').update(fs.readFileSync(filePath)).digest('hex');
+const MD5_CHUNK_BYTES = 64 * 1024;
+
+const md5File = (filePath: string): string => {
+  const hash = createHash('md5');
+  const buffer = Buffer.allocUnsafe(MD5_CHUNK_BYTES);
+  const fd = fs.openSync(filePath, 'r');
+  try {
+    let bytesRead = 0;
+    while ((bytesRead = fs.readSync(fd, buffer, 0, MD5_CHUNK_BYTES, null)) > 0) {
+      hash.update(buffer.subarray(0, bytesRead));
+    }
+    return hash.digest('hex');
+  } finally {
+    fs.closeSync(fd);
+  }
+};
 
 /** 生成当前不存在的目标路径：同秒重名时追加 -1、-2……，避免覆盖任何既有备份 / 归档。 */
 const nextAvailablePath = (basePath: string): string => {

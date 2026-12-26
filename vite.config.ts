@@ -20,6 +20,10 @@ const resolveManualChunk = (id: string) => {
     return 'vendor-runtime'
   }
 
+  if (normalizedId.includes('/src/assets/figma-icons/iconRegistry')) {
+    return 'figma-icons'
+  }
+
   if (!normalizedId.includes('/node_modules/')) {
     return undefined
   }

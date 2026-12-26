@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useEffect, useState, useRef, useMemo } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useState, useRef, useMemo } from 'react';
 import { App } from 'antd';
 import { DSButton } from '../components/design-system';
 import { flushSync } from 'react-dom';
@@ -30,12 +30,6 @@ import { useDailyQuote } from '../hooks/useAphorism';
 import { useLogicalToday } from '../hooks/useLogicalToday';
 import { useTransientScrollbar } from '../hooks/useTransientScrollbar';
 import { useTheme } from '../context/ThemeContext';
-import { runExportWithDefaultPath } from '../utils/defaultExportPathFlow';
-import {
-  buildExportHtml2CanvasOptions,
-  captureElementToPngDataUrl,
-} from '../utils/exportCapture';
-import { waitForExportContainerReady } from '../utils/exportRender';
 import { buildDailySummaryExportData, getTomorrowPlanTasks } from '../utils/dailySummaryExport';
 import { buildDailySummaryAIContextSummary } from '../shared/ai/entryContextSummary';
 import { DEFAULT_DAILY_SUMMARY_SECTIONS, mergeSettings } from '../shared/settings';
@@ -328,6 +322,8 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   const appliedRestoreDateRef = useRef<string | null>(initialRestoreDate ?? null);
   const pendingAlignRestoreDateRef = useRef<string | null>(initialRestoreDate ?? null);
   const restoreViewAlignedRef = useRef(false);
+  const aiContextTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastEmittedAIContextRef = useRef<{ date: string; summary: string } | null>(null);
   const pageScrollbar = useTransientScrollbar();
 
   const [isManualModalVisible, setIsManualModalVisible] = useState(false);
@@ -356,6 +352,11 @@ const DailySummary: React.FC<DailySummaryProps> = ({
       conflictConfirmRef.current?.destroy();
       conflictConfirmRef.current = null;
       activeConflictPromptDateRef.current = null;
+      if (aiContextTimerRef.current) {
+        clearTimeout(aiContextTimerRef.current);
+        aiContextTimerRef.current = null;
+      }
+      lastEmittedAIContextRef.current = null;
       onAIContextStateChangeRef.current?.(null);
     };
   }, []);
@@ -440,12 +441,12 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     onRestoreStateApplied?.();
   }, [dayStartHour, onRestoreStateApplied, restoreState]);
 
-  const handleOpenTemplateModal = () => {
+  const handleOpenTemplateModal = useCallback(() => {
     const saved = localStorage.getItem('dailyJournalTemplate') || '';
     setTemplateInitialContent(saved);
     setTemplateContent(saved);
     setIsTemplateModalVisible(true);
-  };
+  }, []);
 
   const closeTemplateModalNow = () => {
     setIsTemplateModalVisible(false);
@@ -493,39 +494,6 @@ const DailySummary: React.FC<DailySummaryProps> = ({
       setTemplateInitialContent(templateContent);
       setIsTemplateModalVisible(false);
       message.success('模板已保存');
-  };
-
-  const handleClearContent = () => {
-      if (isExternalAgentWriteBlocked()) {
-        message.warning({
-          key: 'external-agent-write-blocked',
-          content: getExternalAgentWriteBlockedMessage(),
-        });
-        return;
-      }
-      if (clearConfirmRef.current) return;
-      const currentContent = dataRef.current?.journals[currentDate]?.lifeLog ?? '';
-      if (!currentContent) {
-        message.info('当前记录已经是空的');
-        return;
-      }
-      const targetDate = currentDate;
-      const targetLabel = viewMode === 'today'
-        ? '今日'
-        : viewMode === 'yesterday'
-          ? '昨日'
-          : targetDate;
-      clearConfirmRef.current = modal.confirm({
-          title: `确定清空${targetLabel}记录？`,
-          content: '此操作将清除当前输入的所有内容。',
-          onOk: () => {
-            clearConfirmRef.current = null;
-            handleLifeLogChange('', targetDate);
-          },
-          onCancel: () => {
-            clearConfirmRef.current = null;
-          },
-      });
   };
 
   const mergeJournalsPreservingPending = React.useCallback(
@@ -1324,7 +1292,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     };
   }, [fetchData]);
 
-  const scheduleJournalsUpdate = (journal: DailyJournal) => {
+  const scheduleJournalsUpdate = useCallback((journal: DailyJournal) => {
     const existing = pendingJournalSaveRef.current.get(journal.date);
     if (existing?.timer) {
       clearTimeout(existing.timer);
@@ -1362,10 +1330,10 @@ const DailySummary: React.FC<DailySummaryProps> = ({
       }
     }, 400);
     pendingJournalSaveRef.current.set(journal.date, entry);
-  };
+  }, [clearRendererDirtyIfClean, message, persistJournalEntry, stashConflictJournalDraftIfChanged]);
   scheduleJournalsUpdateRef.current = scheduleJournalsUpdate;
 
-  const updateCurrentJournal = (
+  const updateCurrentJournal = useCallback((
     patch: Partial<Pick<DailyJournal, 'lifeLog'>>,
     targetDateOverride?: string,
   ) => {
@@ -1397,13 +1365,46 @@ const DailySummary: React.FC<DailySummaryProps> = ({
       },
     }));
     scheduleJournalsUpdate(nextJournal);
-  };
+  }, [currentDate, message, patchData, scheduleJournalsUpdate]);
 
-  const handleLifeLogChange = (val: string, targetDate?: string) => {
+  const handleLifeLogChange = useCallback((val: string, targetDate?: string) => {
     updateCurrentJournal({ lifeLog: val }, targetDate);
-  };
+  }, [updateCurrentJournal]);
 
-  const handleTaskCheck = async (taskId: string, checked: boolean) => {
+  const handleClearContent = useCallback(() => {
+    if (isExternalAgentWriteBlocked()) {
+      message.warning({
+        key: 'external-agent-write-blocked',
+        content: getExternalAgentWriteBlockedMessage(),
+      });
+      return;
+    }
+    if (clearConfirmRef.current) return;
+    const currentContent = dataRef.current?.journals[currentDate]?.lifeLog ?? '';
+    if (!currentContent) {
+      message.info('当前记录已经是空的');
+      return;
+    }
+    const targetDate = currentDate;
+    const targetLabel = viewMode === 'today'
+      ? '今日'
+      : viewMode === 'yesterday'
+        ? '昨日'
+        : targetDate;
+    clearConfirmRef.current = modal.confirm({
+      title: `确定清空${targetLabel}记录？`,
+      content: '此操作将清除当前输入的所有内容。',
+      onOk: () => {
+        clearConfirmRef.current = null;
+        handleLifeLogChange('', targetDate);
+      },
+      onCancel: () => {
+        clearConfirmRef.current = null;
+      },
+    });
+  }, [currentDate, handleLifeLogChange, message, modal, viewMode]);
+
+  const handleTaskCheck = useCallback(async (taskId: string, checked: boolean) => {
     if (pendingTaskIdsRef.current.has(taskId)) return;
     pendingTaskIdsRef.current.add(taskId);
     setPendingTaskIds(new Set(pendingTaskIdsRef.current));
@@ -1426,13 +1427,18 @@ const DailySummary: React.FC<DailySummaryProps> = ({
       pendingTaskIdsRef.current.delete(taskId);
       setPendingTaskIds(new Set(pendingTaskIdsRef.current));
     }
-  };
+  }, [fetchData, message, patchData]);
 
-  const ensureExportTargetReady = React.useCallback(async () => {
-    if (!dailySummaryExportComponentRef.current) {
-      const module = await import('../components/DailySummaryExport');
-      dailySummaryExportComponentRef.current = module.default;
-    }
+  const ensureExportTargetReady = useCallback(async () => {
+    const [, { waitForExportContainerReady }] = await Promise.all([
+      dailySummaryExportComponentRef.current
+        ? Promise.resolve(dailySummaryExportComponentRef.current)
+        : import('../components/DailySummaryExport').then((module) => {
+            dailySummaryExportComponentRef.current = module.default;
+            return module.default;
+          }),
+      import('../utils/exportRender'),
+    ]);
 
     flushSync(() => {
       setShowExportContent(true);
@@ -1441,7 +1447,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     return waitForExportContainerReady(exportRef, { selector: '#daily-summary-export, [data-testid="daily-summary-export"]' });
   }, []);
 
-  const handleExport = async () => {
+  const handleExport = useCallback(async () => {
     if (isProcessingRef.current) return;
     const exportDate = currentDate;
     let loadingClose: (() => void) | null = message.loading ? message.loading('正在生成导出图片…', 0) : null;
@@ -1458,7 +1464,10 @@ const DailySummary: React.FC<DailySummaryProps> = ({
           ? ensureLocalMediaAuthorized(activeMealImages).catch(() => undefined)
           : Promise.resolve(),
       ]);
-      const exportElement = await ensureExportTargetReady();
+      const [exportElement, { buildExportHtml2CanvasOptions, captureElementToPngDataUrl }] = await Promise.all([
+        ensureExportTargetReady(),
+        import('../utils/exportCapture'),
+      ]);
       const url = await captureElementToPngDataUrl(exportElement, {
         html2canvas: buildExportHtml2CanvasOptions(exportElement),
       });
@@ -1485,6 +1494,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
           patchData((prev) => ({ ...prev, settings: result.settings }));
         };
 
+        const { runExportWithDefaultPath } = await import('../utils/defaultExportPathFlow');
         await runExportWithDefaultPath({
           exportPath: dataRef.current?.settings?.general?.exportPath,
           confirm: (config) => modal.confirm(config),
@@ -1533,7 +1543,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
         setShowExportContent(false);
       });
     }
-  };
+  }, [currentDate, ensureExportTargetReady, flushJournalSave, message, modal, patchData]);
 
   // Derived Data - must be before early return to maintain Hooks order
   const displayRegularTasks = useMemo(() => {
@@ -1660,17 +1670,103 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     });
   }, [currentDate, data, dayStartHour, displayRegularTasks, logicalToday, todayFocusLogs, totalFocusTime]);
 
+  const hasAIContextListener = Boolean(onAIContextStateChange);
+
   useEffect(() => {
-    if (!onAIContextStateChange) return;
-    if (loading || !data || aiContextSummary === null) {
-      onAIContextStateChange(null);
+    if (aiContextTimerRef.current) {
+      clearTimeout(aiContextTimerRef.current);
+      aiContextTimerRef.current = null;
+    }
+    if (!hasAIContextListener) {
+      lastEmittedAIContextRef.current = null;
       return;
     }
-    onAIContextStateChange({
+    if (loading || !data || aiContextSummary === null) {
+      if (lastEmittedAIContextRef.current !== null) {
+        lastEmittedAIContextRef.current = null;
+        onAIContextStateChangeRef.current?.(null);
+      }
+      return;
+    }
+    const nextContext = {
       date: currentDate,
       summary: aiContextSummary,
-    });
-  }, [aiContextSummary, currentDate, data, loading, onAIContextStateChange]);
+    };
+    if (lastEmittedAIContextRef.current?.date !== currentDate) {
+      lastEmittedAIContextRef.current = nextContext;
+      onAIContextStateChangeRef.current?.(nextContext);
+      return;
+    }
+    if (lastEmittedAIContextRef.current.summary === aiContextSummary) {
+      return;
+    }
+    aiContextTimerRef.current = setTimeout(() => {
+      aiContextTimerRef.current = null;
+      lastEmittedAIContextRef.current = nextContext;
+      onAIContextStateChangeRef.current?.(nextContext);
+    }, 400);
+    return () => {
+      if (aiContextTimerRef.current) {
+        clearTimeout(aiContextTimerRef.current);
+        aiContextTimerRef.current = null;
+      }
+    };
+  }, [aiContextSummary, currentDate, data, hasAIContextListener, loading]);
+
+  const handleSelectToday = useCallback(() => {
+    pendingAlignRestoreDateRef.current = null;
+    restoreViewAlignedRef.current = true;
+    void flushJournalSave().catch(() => undefined);
+    setViewMode('today');
+  }, [flushJournalSave]);
+
+  const handleSelectYesterday = useCallback(() => {
+    pendingAlignRestoreDateRef.current = null;
+    restoreViewAlignedRef.current = true;
+    void flushJournalSave().catch(() => undefined);
+    setViewMode('yesterday');
+  }, [flushJournalSave]);
+
+  const handleSelectPast = useCallback((date: string) => {
+    pendingAlignRestoreDateRef.current = null;
+    restoreViewAlignedRef.current = true;
+    void flushJournalSave().catch(() => undefined);
+    setPastDate(date);
+    setViewMode('past');
+  }, [flushJournalSave]);
+
+  const handleToggleTask = useCallback((taskId: string, completed: boolean) => {
+    void handleTaskCheck(taskId, completed);
+  }, [handleTaskCheck]);
+
+  const handleOpenTask = useCallback((task: Task) => {
+    setViewingTask(task);
+  }, []);
+
+  const handleAddTask = useCallback(() => {
+    setEditingTask(null);
+    setIsTaskEditModalVisible(true);
+  }, []);
+
+  const handleOpenTomorrowPlan = useCallback(() => {
+    setIsPlanningModalVisible(true);
+  }, []);
+
+  const handleSetHabitValue = useCallback((habit: Habit, value: number, recordId?: string) => {
+    void persistHabitValue(habit, value, recordId);
+  }, [persistHabitValue]);
+
+  const handleIncrementHabitProp = useCallback((habit: Habit) => {
+    void handleIncrementHabit(habit);
+  }, [handleIncrementHabit]);
+
+  const handleOpenFocusRecord = useCallback(() => {
+    setIsManualModalVisible(true);
+  }, []);
+
+  const handleExportJournal = useCallback(() => {
+    void handleExport();
+  }, [handleExport]);
 
   const dailySummaryExportData = useMemo(
     () => (
@@ -1744,46 +1840,21 @@ const DailySummary: React.FC<DailySummaryProps> = ({
           sectionVisibility={sectionVisibility}
           allowManualFocusEntry={allowManualFocusEntry}
           journalReadOnly={externalLeaseBlocked}
-          onSelectToday={() => {
-            pendingAlignRestoreDateRef.current = null;
-            restoreViewAlignedRef.current = true;
-            void flushJournalSave().catch(() => undefined);
-            setViewMode('today');
-          }}
-          onSelectYesterday={() => {
-            pendingAlignRestoreDateRef.current = null;
-            restoreViewAlignedRef.current = true;
-            void flushJournalSave().catch(() => undefined);
-            setViewMode('yesterday');
-          }}
-          onSelectPast={(date) => {
-            pendingAlignRestoreDateRef.current = null;
-            restoreViewAlignedRef.current = true;
-            void flushJournalSave().catch(() => undefined);
-            setPastDate(date);
-            setViewMode('past');
-          }}
+          onSelectToday={handleSelectToday}
+          onSelectYesterday={handleSelectYesterday}
+          onSelectPast={handleSelectPast}
           onNavigate={onNavigate}
           pendingTaskIds={pendingTaskIds}
           pendingHabitIds={pendingHabitIds}
-          onToggleTask={(taskId, completed) => {
-            void handleTaskCheck(taskId, completed);
-          }}
-          onOpenTask={(task) => setViewingTask(task)}
-          onAddTask={() => {
-            setEditingTask(null);
-            setIsTaskEditModalVisible(true);
-          }}
-          onOpenTomorrowPlan={() => setIsPlanningModalVisible(true)}
-          onSetHabitValue={(habit, value, recordId) => {
-            void persistHabitValue(habit, value, recordId);
-          }}
-          onIncrementHabit={(habit) => {
-            void handleIncrementHabit(habit);
-          }}
+          onToggleTask={handleToggleTask}
+          onOpenTask={handleOpenTask}
+          onAddTask={handleAddTask}
+          onOpenTomorrowPlan={handleOpenTomorrowPlan}
+          onSetHabitValue={handleSetHabitValue}
+          onIncrementHabit={handleIncrementHabitProp}
           onStartHabitFocus={handleStartHabitFocus}
-          onOpenFocusRecord={() => setIsManualModalVisible(true)}
-          onExportJournal={() => { void handleExport(); }}
+          onOpenFocusRecord={handleOpenFocusRecord}
+          onExportJournal={handleExportJournal}
           exporting={Boolean(exportingDate)}
           onClearJournal={handleClearContent}
           onOpenJournalTemplate={handleOpenTemplateModal}

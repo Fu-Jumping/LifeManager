@@ -1,6 +1,11 @@
 import React from 'react';
 import dayjs from 'dayjs';
-import { FigmaIcon } from '../components/design-system';
+import {
+  figmaIcon_close,
+  figmaIcon_external_link,
+  figmaIcon_pause,
+  figmaIcon_play,
+} from '../assets/figma-icons/iconEntries';
 import { useFocusSessionBridge } from '../pages/focus-timer/useFocusSessionBridge';
 import {
   buildFocusTimeDisplay,
@@ -39,6 +44,41 @@ const RING_RADIUS = (RING_SIZE - RING_STROKE) / 2;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 const COMPLETION_NOTICE_DURATION_MS = 2200;
 
+const FOCUS_FLOATING_ICONS = {
+  pause: figmaIcon_pause,
+  play: figmaIcon_play,
+  close: figmaIcon_close,
+  'external-link': figmaIcon_external_link,
+} as const;
+
+type FocusFloatingIconName = keyof typeof FOCUS_FLOATING_ICONS;
+
+const FocusFloatingIcon: React.FC<{
+  name: FocusFloatingIconName;
+  size?: number;
+  'aria-hidden'?: boolean;
+}> = ({ name, size = 16, 'aria-hidden': ariaHidden = true }) => {
+  const entry = FOCUS_FLOATING_ICONS[name];
+  return (
+    <span
+      className="lm-ds-icon"
+      data-figma-icon={name}
+      aria-hidden={ariaHidden}
+      style={{ width: size, height: size }}
+    >
+      <svg
+        viewBox={entry.viewBox}
+        width={size}
+        height={size}
+        fill="none"
+        aria-hidden="true"
+        focusable="false"
+        dangerouslySetInnerHTML={{ __html: entry.inner }}
+      />
+    </span>
+  );
+};
+
 const clampProgress = (value: number): number =>
   Math.max(0, Math.min(100, Number.isFinite(value) ? value : 0));
 
@@ -56,7 +96,7 @@ const getPrimaryButtonMeta = (
   if (snapshot.status === 'running') {
     return {
       title: '暂停计时',
-      icon: <FigmaIcon name="pause" aria-hidden={true} size={16} />,
+      icon: <FocusFloatingIcon name="pause" aria-hidden={true} size={16} />,
       disabled: false,
     };
   }
@@ -71,14 +111,14 @@ const getPrimaryButtonMeta = (
       title: isBreakPhase
         ? (isWaitingToStartBreak ? '开始休息' : '继续休息')
         : '继续专注',
-      icon: <FigmaIcon name="play" aria-hidden={true} size={16} />,
+      icon: <FocusFloatingIcon name="play" aria-hidden={true} size={16} />,
       disabled: false,
     };
   }
 
   return {
     title: '当前没有进行中的专注',
-    icon: <FigmaIcon name="play" aria-hidden={true} size={16} />,
+    icon: <FocusFloatingIcon name="play" aria-hidden={true} size={16} />,
     disabled: true,
   };
 };
@@ -702,7 +742,7 @@ const FocusFloatingWindowApp: React.FC = () => {
           console.error('Failed to hide floating window:', error);
         })}
       >
-        <FigmaIcon name="close" aria-hidden={true} size={15} />
+        <FocusFloatingIcon name="close" aria-hidden={true} size={15} />
       </button>
 
       <section className="focus-floating-window__ring" aria-label="专注进度">
@@ -779,7 +819,7 @@ const FocusFloatingWindowApp: React.FC = () => {
           console.error('Failed to reveal main window:', error);
         })}
           >
-            <FigmaIcon name="external-link" aria-hidden={true} size={16} />
+            <FocusFloatingIcon name="external-link" aria-hidden={true} size={16} />
           </button>
         </div>
       </div>

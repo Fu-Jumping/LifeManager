@@ -370,7 +370,7 @@ describe('ChatShell clarificationDock 插槽（输入框上方提问卡片）', 
       /\.aiwb-composer__pills\s*\{[^}]*flex-wrap:\s*nowrap/s,
     );
     expect(aiAssistantCss).toMatch(
-      /@media \(max-width: 760px\)[\s\S]*\.aiwb-workspace:not\(\[data-surface-mode="drawer"\]\)\s*\.aiwb-panel\[data-open="true"\],\s*\n\s*\.aiwb-workspace:not\(\[data-surface-mode="drawer"\]\)\s*\.aiwb-panel__inner\s*\{[^}]*width:\s*min\(400px,\s*calc\(100vw - 88px\)\)/,
+      /\.aiwb-workspace\[data-overlay-mode="both"\]\s*\.aiwb-panel\[data-open="true"\],\s*\n\s*\.aiwb-workspace\[data-overlay-mode="both"\]\s*\.aiwb-panel__inner\s*\{[^}]*width:\s*min\(400px,\s*calc\(100vw - 88px\)\)/,
     );
     expect(aiAssistantCss).toMatch(/\.aiwb-send\s*\{[^}]*flex:\s*none/s);
 
@@ -716,7 +716,7 @@ describe('ChatShell 边界与极限加固（防抢滚动 / 内层滚动 / Resize
     }
     globalThis.ResizeObserver = TrackingResizeObserver as unknown as typeof ResizeObserver;
 
-    let currentBodyWidth = 930;
+    let currentBodyWidth = 980;
     const rectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
       if (this.classList.contains('aiwb-workbench-body')) {
         return {
@@ -762,7 +762,7 @@ describe('ChatShell 边界与极限加固（防抢滚动 / 内层滚动 / Resize
       const renderedLeft = Number.parseInt(body.style.getPropertyValue('--aiwb-sidebar-width'), 10);
       const renderedRight = Number.parseInt(body.style.getPropertyValue('--aiwb-inspector-width'), 10);
 
-      expect(renderedLeft + renderedRight + 340).toBeLessThanOrEqual(930);
+      expect(renderedLeft + renderedRight + 340).toBeLessThanOrEqual(980);
       // 不覆盖用户保存在 localStorage 中的偏好宽度。
       expect(window.localStorage.getItem(AI_CHAT_SIDEBAR_WIDTH_STORAGE_KEY)).toBe('360');
       expect(window.localStorage.getItem(AI_CHAT_INSPECTOR_WIDTH_STORAGE_KEY)).toBe('520');

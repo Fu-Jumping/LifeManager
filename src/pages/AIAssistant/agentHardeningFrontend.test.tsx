@@ -101,7 +101,7 @@ describe('Frontend AI Workbench Hardening Regressions (Phase 4)', () => {
       status: 'awaiting_approval',
       createdAt: '2026-12-20T10:00:00.000Z',
       updatedAt: '2026-12-20T10:00:00.000Z',
-      expiresAt: '2026-12-21T10:00:00.000Z',
+      expiresAt: '2099-01-01T00:00:00.000Z',
       pendingActions: [
         {
           toolCallId: 'tc-sleep',
@@ -179,7 +179,7 @@ describe('Frontend AI Workbench Hardening Regressions (Phase 4)', () => {
       status: 'awaiting_approval',
       createdAt: '2026-12-20T10:00:00.000Z',
       updatedAt: '2026-12-20T10:00:00.000Z',
-      expiresAt: '2026-12-21T10:00:00.000Z',
+      expiresAt: '2099-01-01T00:00:00.000Z',
       pendingActions: [
         {
           toolCallId: 'tc-orphan',
@@ -640,7 +640,7 @@ describe('Store Lifecycle, Incognito, Approval, Undo & Turn Runner Hardening Reg
     status: 'awaiting_approval',
     createdAt: NOW,
     updatedAt: NOW,
-    expiresAt: '2026-12-25T10:00:00.000Z',
+    expiresAt: '2099-01-01T00:00:00.000Z',
     pendingActions: toolCallIds.map((toolCallId) => ({
       toolCallId,
       toolName: 'task.create',
@@ -1705,7 +1705,7 @@ describe('Store Lifecycle, Incognito, Approval, Undo & Turn Runner Hardening Reg
     );
 
     // 1. hydrated sessionExecutions 自动重建 LIFO undoQueue
-    expect(result.current.undoQueue.map((item) => item.executionId)).toEqual(['e1', 'e2']);
+    expect(result.current.undoQueue.map((item) => item.executionId)).toEqual(['e2', 'e1']);
 
     // 2. handleRejectAgentRun 失败时不移除 pendingRun，成功后才移除
     act(() => {

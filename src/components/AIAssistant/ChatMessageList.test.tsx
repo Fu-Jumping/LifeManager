@@ -1391,7 +1391,7 @@ describe('ChatMessageList 工具调用明细、存入笔记与待确认操作卡
         sessionId: 'session-1',
         assistantMessageId: 'msg-settled-approval',
         status: 'awaiting_approval',
-        expiresAt: '2026-12-11T12:00:00.000Z',
+        expiresAt: '2099-01-01T00:00:00.000Z',
         createdAt: '2026-12-11T08:50:00.000Z',
         updatedAt: '2026-12-11T08:50:00.000Z',
         pendingActions: [
@@ -1412,7 +1412,7 @@ describe('ChatMessageList 工具调用明细、存入笔记与待确认操作卡
         sessionId: 'session-1',
         assistantMessageId: 'msg-settled-approval',
         status: 'rejected',
-        expiresAt: '2026-12-11T12:00:00.000Z',
+        expiresAt: '2099-01-01T00:00:00.000Z',
         createdAt: '2026-12-11T08:40:00.000Z',
         updatedAt: '2026-12-11T08:45:00.000Z',
         pendingActions: [],
@@ -1593,7 +1593,7 @@ describe('ChatMessageList 工具调用明细、存入笔记与待确认操作卡
       sessionId: 'session-1',
       assistantMessageId: 'msg-busy-a1',
       status: 'awaiting_approval',
-      expiresAt: '2026-12-17T12:00:00.000Z',
+      expiresAt: '2099-01-01T00:00:00.000Z',
       createdAt: '2026-12-17T10:00:00.000Z',
       updatedAt: '2026-12-17T10:00:00.000Z',
       pendingActions: [

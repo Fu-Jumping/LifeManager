@@ -21,7 +21,7 @@ const playReminderSfx = async (
     if (settings.focus?.sounds?.enabled === false) {
       return false;
     }
-    const audio = createAudio(resolveAppAssetUrl(`sounds/${fileName}.wav`));
+    const audio = createAudio(resolveAppAssetUrl(`sounds/${fileName}.ogg`));
     audio.volume = clampAudioVolume(settings.focus?.sounds?.volume, 50);
     await audio.play().catch(() => undefined);
     return true;

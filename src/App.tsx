@@ -71,17 +71,19 @@ const loadTaskManagerPage = () => import('./pages/TaskManager');
 const loadFocusTimerPage = () => import('./pages/FocusTimer');
 const loadStatisticsPage = () => import('./pages/Statistics');
 const loadCalendarPage = () => import('./pages/Calendar');
+const loadDietRecordPage = () => import('./pages/DietRecord');
 const loadNotesPage = () => import('./pages/Notes');
 const loadProjectCompanionPage = () => import('./pages/ProjectCompanion');
+const loadAIAssistantPage = () => import('./pages/AIAssistant');
 
 const TaskManager = React.lazy(loadTaskManagerPage);
 const FocusTimer = React.lazy(loadFocusTimerPage);
 const Statistics = React.lazy(loadStatisticsPage);
 const CalendarPage = React.lazy(loadCalendarPage);
-const DietRecordPage = React.lazy(() => import('./pages/DietRecord'));
+const DietRecordPage = React.lazy(loadDietRecordPage);
 const NotesPage = React.lazy(loadNotesPage);
 const ProjectCompanion = React.lazy(loadProjectCompanionPage);
-const AIAssistantPage = React.lazy(() => import('./pages/AIAssistant'));
+const AIAssistantPage = React.lazy(loadAIAssistantPage);
 const UserOptionsModal = React.lazy(() => import('./components/UserOptionsModal'));
 const SplashScreen = React.lazy(() => import('./components/SplashScreen'));
 const UpdateNotification = React.lazy(() => import('./components/UpdateNotification'));
@@ -296,7 +298,7 @@ const DEFAULT_TASK_MANAGER_AI_SOURCE_STATE: AIAssistantTaskManagerSourceState = 
 const FULL_BLEED_PAGE_KEYS = new Set(['1', '2', '3', '4', '7', '8', '9', '10', '11', '12']);
 const PAGE_KEYS_WITH_CONTEXTUAL_AI_ENTRY = new Set(['7']);
 
-const preloadAppPages = () => {
+const preloadAppPages = (): (() => void) => {
   const pageLoaders = [
     loadTaskManagerPage,
     loadFocusTimerPage,
@@ -305,13 +307,17 @@ const preloadAppPages = () => {
     loadNotesPage,
   ];
 
-  pageLoaders.forEach((loadPage, index) => {
+  const cancels = pageLoaders.map((loadPage, index) =>
     scheduleStartupPreload(loadPage, {
       priority: 'background',
-      delayMs: index * 120,
-      concurrency: 2,
-    });
-  });
+      delayMs: 1500 + index * 500,
+      concurrency: 1,
+    }),
+  );
+
+  return () => {
+    cancels.forEach((cancel) => cancel());
+  };
 };
 
 const areEntryValuesEqual = (left: unknown, right: unknown): boolean => {
@@ -945,8 +951,11 @@ const AppInner: React.FC = () => {
   useEffect(() => subscribeFocusCompletionReminder(), []);
 
   useEffect(() => {
-    preloadAppPages();
-  }, []);
+    if (showSplash) {
+      return undefined;
+    }
+    return preloadAppPages();
+  }, [showSplash]);
 
   useEffect(() => {
     let cancelled = false;
@@ -990,6 +999,31 @@ const AppInner: React.FC = () => {
 
   const sidebarMenuScrollRef = useRef<HTMLDivElement | null>(null);
   const focusedSidebarKeyRef = useRef<string | null>(null);
+  const prefetchedSidebarPagesRef = useRef<Set<string>>(new Set());
+
+  const prefetchSidebarPage = useCallback((key: string | null) => {
+    if (!key || prefetchedSidebarPagesRef.current.has(key)) {
+      return;
+    }
+    const loaderMap: Record<string, () => Promise<unknown>> = {
+      '2': loadTaskManagerPage,
+      '3': loadFocusTimerPage,
+      '4': loadStatisticsPage,
+      '7': loadCalendarPage,
+      '8': loadDietRecordPage,
+      '9': loadNotesPage,
+      '11': loadAIAssistantPage,
+      '12': loadProjectCompanionPage,
+    };
+    const loader = loaderMap[key];
+    if (!loader) {
+      return;
+    }
+    prefetchedSidebarPagesRef.current.add(key);
+    void loader().catch(() => {
+      prefetchedSidebarPagesRef.current.delete(key);
+    });
+  }, []);
 
   useEffect(() => {
     const handleFocusIn = (event: FocusEvent) => {
@@ -1132,7 +1166,8 @@ const AppInner: React.FC = () => {
 
       let audio = buttonSfxPoolRef.current[key];
       if (!audio) {
-        audio = new Audio(resolveAppAssetUrl(`sounds/${key}.wav`));
+        const ext = key === 'delete' ? 'ogg' : 'wav';
+        audio = new Audio(resolveAppAssetUrl(`sounds/${key}.${ext}`));
         buttonSfxPoolRef.current[key] = audio;
       }
       try {
@@ -1146,6 +1181,15 @@ const AppInner: React.FC = () => {
     document.addEventListener('click', handler, true);
     return () => {
       document.removeEventListener('click', handler, true);
+      for (const audio of Object.values(buttonSfxPoolRef.current)) {
+        try {
+          audio.pause();
+          audio.removeAttribute('src');
+          audio.load();
+        } catch {
+          // Ignore cleanup errors in headless environments.
+        }
+      }
       buttonSfxPoolRef.current = {};
     };
   }, []);
@@ -1760,7 +1804,7 @@ const AppInner: React.FC = () => {
     let cancelled = false;
     const checkWeeklyReflectionDue = async () => {
       try {
-        // App 壳层启动路径禁止静态导入 services/db（架构守护测试），动态导入且延后首查。
+        // App.tsx 自身不直接静态导入 ./services/db（由首屏 DailySummary 使用；定时周复盘检查在此动态导入并延后首查）。
         const [{ getDB }, { updateDeviceSettings }] = await Promise.all([
           import('./services/db'),
           import('./commands/settings'),
@@ -2238,10 +2282,14 @@ const AppInner: React.FC = () => {
                     className="lm-sidebar-menu-scroll"
                     data-testid="lm-sidebar-menu-scroll"
                     onPointerEnter={activateSidebarMenuInteractive}
+                    onMouseOver={(event) => {
+                      prefetchSidebarPage(extractSidebarItemKey(event.target as Element | null));
+                    }}
                     onFocusCapture={(event) => {
                       const key = extractSidebarItemKey(event.target as Element | null);
                       if (key) {
                         focusedSidebarKeyRef.current = key;
+                        prefetchSidebarPage(key);
                       }
                     }}
                     style={{

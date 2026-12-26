@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import dayjs from 'dayjs';
 
 import type {
@@ -119,19 +119,45 @@ const HomeDailySummaryPage: React.FC<HomeDailySummaryPageProps> = ({
     : (data.journals[modalTargetDate]?.lifeLog ?? '');
   const modalJournalChars = modalJournalValue.length;
 
-  const openHealth = () => onNavigate?.('8');
+  const habitsRef = useRef(model.habits);
+  habitsRef.current = model.habits;
 
-  const handleHabitToggle = (habit: Habit, recordId?: string) => {
-    const view = model.habits.find((item) => item.id === habit.id);
+  const openHealth = useCallback(() => onNavigate?.('8'), [onNavigate]);
+  const openWeek = useCallback(() => onNavigate?.('7'), [onNavigate]);
+  const openManageTarget = useMemo(
+    () => (onNavigate ? () => onNavigate('12') : undefined),
+    [onNavigate],
+  );
+
+  const handleHabitToggle = useCallback((habit: Habit, recordId?: string) => {
+    const view = habitsRef.current.find((item) => item.id === habit.id);
     onSetHabitValue(habit, view?.completed ? 0 : habit.goal, recordId);
-  };
+  }, [onSetHabitValue]);
 
-  const handleJournalExpand = () => {
+  const handleHabitIncrement = useCallback((habit: Habit, value: number, recordId?: string) => {
+    if (onIncrementHabit) {
+      onIncrementHabit(habit);
+      return;
+    }
+    onSetHabitValue(habit, value, recordId);
+  }, [onIncrementHabit, onSetHabitValue]);
+
+  const handleJournalChange = useCallback(
+    (value: string) => onJournalChange(value, currentDate),
+    [currentDate, onJournalChange],
+  );
+
+  const handleModalJournalChange = useCallback(
+    (value: string) => onJournalChange(value, modalTargetDate),
+    [modalTargetDate, onJournalChange],
+  );
+
+  const handleJournalExpand = useCallback(() => {
     setJournalModalDate(currentDate);
     setJournalModalOpen(true);
-  };
+  }, [currentDate]);
 
-  const handleJournalClose = async () => {
+  const handleJournalClose = useCallback(async () => {
     if (journalSavingRef.current) return;
     journalSavingRef.current = true;
     setJournalSaving(true);
@@ -145,7 +171,11 @@ const HomeDailySummaryPage: React.FC<HomeDailySummaryPageProps> = ({
       journalSavingRef.current = false;
       setJournalSaving(false);
     }
-  };
+  }, [onFlushJournalSave]);
+
+  const handleJournalModalClose = useCallback(() => {
+    void handleJournalClose();
+  }, [handleJournalClose]);
 
   return (
     <>
@@ -166,7 +196,7 @@ const HomeDailySummaryPage: React.FC<HomeDailySummaryPageProps> = ({
             onSelectToday={onSelectToday}
             onSelectYesterday={onSelectYesterday}
             onSelectPast={onSelectPast}
-            onOpenWeek={() => onNavigate?.('7')}
+            onOpenWeek={openWeek}
             onOpenTomorrowPlan={onOpenTomorrowPlan}
             onExportSummary={onExportJournal}
           />
@@ -192,7 +222,7 @@ const HomeDailySummaryPage: React.FC<HomeDailySummaryPageProps> = ({
                 <HomeProjectProgressCard
                   projects={model.projects}
                   onOpenTask={onOpenTask}
-                  onManageProjects={onNavigate ? () => onNavigate('12') : undefined}
+                  onManageProjects={openManageTarget}
                 />
               ) : null}
             </>
@@ -205,15 +235,9 @@ const HomeDailySummaryPage: React.FC<HomeDailySummaryPageProps> = ({
               habits={model.habits}
               onToggle={handleHabitToggle}
               pendingHabitIds={pendingHabitIds}
-              onIncrement={(habit, value, recordId) => {
-                if (onIncrementHabit) {
-                  onIncrementHabit(habit);
-                  return;
-                }
-                onSetHabitValue(habit, value, recordId);
-              }}
+              onIncrement={handleHabitIncrement}
               onStartFocus={onStartHabitFocus}
-              onManageHabits={onNavigate ? () => onNavigate('12') : undefined}
+              onManageHabits={openManageTarget}
             />
           ) : null,
           focus: sectionVisibility.focus ? (
@@ -228,7 +252,7 @@ const HomeDailySummaryPage: React.FC<HomeDailySummaryPageProps> = ({
               view={model.journal}
               modalOpen={journalModalOpen}
               readOnly={journalReadOnly}
-              onChange={(value) => onJournalChange(value, currentDate)}
+              onChange={handleJournalChange}
               onExpand={handleJournalExpand}
               onExport={onExportJournal}
               onClear={onClearJournal}
@@ -245,11 +269,11 @@ const HomeDailySummaryPage: React.FC<HomeDailySummaryPageProps> = ({
         chars={modalJournalChars}
         saving={journalSaving}
         readOnly={journalReadOnly}
-        onChange={(value) => onJournalChange(value, modalTargetDate)}
-        onClose={() => { void handleJournalClose(); }}
+        onChange={handleModalJournalChange}
+        onClose={handleJournalModalClose}
       />
     </>
   );
 };
 
-export default HomeDailySummaryPage;
+export default React.memo(HomeDailySummaryPage);

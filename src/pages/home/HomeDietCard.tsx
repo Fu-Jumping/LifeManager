@@ -79,4 +79,4 @@ const HomeDietCard: React.FC<HomeDietCardProps> = ({ view, onOpenHealth }) => {
   );
 };
 
-export default HomeDietCard;
+export default React.memo(HomeDietCard);

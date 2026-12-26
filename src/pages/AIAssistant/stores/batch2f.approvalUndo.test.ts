@@ -1,0 +1,371 @@
+import { act, renderHook, waitFor } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AIActionExecution } from '../../../types/ai';
+import type { AgentPendingRunSummary, AgentRunResult } from '../../../types/aiAgent';
+import type { AIChatSessionStore } from './useAIChatSessionStore';
+
+const mocks = vi.hoisted(() => ({
+  listPendingAgentRuns: vi.fn(),
+  rejectAgentRun: vi.fn(),
+  refreshPendingAgentRun: vi.fn(),
+  undoAgentActionViaBridge: vi.fn(),
+  runAgentTurnThroughBridge: vi.fn(),
+  resumeAgentRunThroughBridge: vi.fn(),
+  saveSession: vi.fn(),
+  appendMessage: vi.fn(),
+  patchMessage: vi.fn(),
+  saveExecution: vi.fn(),
+}));
+
+vi.mock('../../../services/aiAgentBridge', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../services/aiAgentBridge')>();
+  return {
+    ...actual,
+    isAgentRuntimeAvailable: () => true,
+    listPendingAgentRuns: mocks.listPendingAgentRuns,
+    rejectAgentRun: mocks.rejectAgentRun,
+    refreshPendingAgentRun: mocks.refreshPendingAgentRun,
+    undoAgentActionViaBridge: mocks.undoAgentActionViaBridge,
+    runAgentTurnThroughBridge: mocks.runAgentTurnThroughBridge,
+    resumeAgentRunThroughBridge: mocks.resumeAgentRunThroughBridge,
+  };
+});
+
+vi.mock('../../../repositories/aiChatRepository', () => ({
+  aiChatRepository: {
+    saveSession: mocks.saveSession,
+    appendMessage: mocks.appendMessage,
+    patchMessage: mocks.patchMessage,
+    saveExecution: mocks.saveExecution,
+    readActiveSessions: vi.fn(async () => []),
+    readMessages: vi.fn(async () => []),
+    readProposals: vi.fn(async () => []),
+    readExecutions: vi.fn(async () => []),
+    readAllExecutions: vi.fn(async () => []),
+  },
+}));
+
+import { useAgentApprovalAndUndo } from './useAgentApprovalAndUndo';
+import { useAgentTurnRunner } from './useAgentTurnRunner';
+
+const makeExecution = (
+  id: string,
+  executedAt: string,
+  summary: string,
+): AIActionExecution => ({
+  id,
+  proposalId: `prop-${id}`,
+  sessionId: 'session-1',
+  messageId: 'msg-1',
+  runId: 'run-1',
+  executedAt,
+  executor: 'auto',
+  commandName: 'task.create',
+  resultSummary: summary,
+  undoAvailable: true,
+  undoPayload: {
+    kind: 'agent.undoToken',
+    undoToken: `token-${id}`,
+    toolName: 'task.create',
+  },
+});
+
+const makePendingRun = (runId: string): AgentPendingRunSummary => ({
+  runId,
+  sessionId: 'session-1',
+  assistantMessageId: 'msg-1',
+  status: 'awaiting_approval',
+  pendingActions: [
+    {
+      toolCallId: 'tc-1',
+      toolName: 'task.create',
+      riskTier: 'tier_b',
+      label: '创建任务',
+      summary: '创建任务「写周报」',
+      args: { title: '写周报' },
+      expectedVersions: [],
+      idempotencyKey: 'idem-1',
+    },
+  ],
+  expiresAt: '2020-01-01T00:00:00.000Z',
+  createdAt: '2020-01-01T00:00:00.000Z',
+  updatedAt: '2020-01-01T00:00:00.000Z',
+});
+
+describe('Batch 2F AUD-148 & AUD-175: expired pending run removal & LIFO undo queue ordering', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.listPendingAgentRuns.mockResolvedValue([]);
+    mocks.saveSession.mockResolvedValue([]);
+    mocks.appendMessage.mockResolvedValue([]);
+    mocks.patchMessage.mockResolvedValue([]);
+    mocks.saveExecution.mockResolvedValue([]);
+  });
+
+  it('AUD-148: handleRejectAgentRun removes pending run and emits friendly feedback when backend returns expired or not_found', async () => {
+    const onWriteFeedback = vi.fn();
+    const { result } = renderHook(() =>
+      useAgentApprovalAndUndo({
+        ownerId: 'owner-1',
+        activeSessionId: 'session-1',
+        incognito: false,
+        isSurfaceActive: true,
+        sessionExecutions: [],
+        findExecutionById: () => undefined,
+        onExecutionUndone: vi.fn(),
+        onWriteFeedback,
+      }),
+    );
+
+    act(() => {
+      result.current.setPendingRuns([makePendingRun('run-expired'), makePendingRun('run-missing')]);
+    });
+    expect(result.current.pendingRuns).toHaveLength(2);
+
+    mocks.rejectAgentRun.mockResolvedValueOnce({
+      ok: false,
+      runId: 'run-expired',
+      status: 'expired',
+      message: 'expired',
+    });
+
+    await act(async () => {
+      await result.current.handleRejectAgentRun('run-expired');
+    });
+
+    expect(result.current.pendingRuns.map((r) => r.runId)).toEqual(['run-missing']);
+    expect(onWriteFeedback).toHaveBeenCalledWith(
+      expect.objectContaining({
+        text: expect.stringContaining('过期'),
+      }),
+    );
+
+    mocks.rejectAgentRun.mockResolvedValueOnce({
+      ok: false,
+      runId: 'run-missing',
+      status: 'not_found',
+      message: 'not found',
+    });
+
+    await act(async () => {
+      await result.current.handleRejectAgentRun('run-missing');
+    });
+
+    expect(result.current.pendingRuns).toEqual([]);
+  });
+
+  it('AUD-175: SYNC_UNDO_QUEUE_FROM_EXECUTIONS preserves LIFO order when hydrated executions share identical executedAt', () => {
+    const sameTs = '2026-05-10T10:00:00.000Z';
+    const exec1 = makeExecution('exec-1', sameTs, '第一次写入');
+    const exec2 = makeExecution('exec-2', sameTs, '第二次写入');
+
+    const { result } = renderHook(
+      ({ executions }: { executions: AIActionExecution[] }) =>
+        useAgentApprovalAndUndo({
+          ownerId: 'owner-2',
+          activeSessionId: 'session-1',
+          incognito: false,
+          isSurfaceActive: true,
+          sessionExecutions: executions,
+          findExecutionById: (id) => executions.find((e) => e.id === id),
+          onExecutionUndone: vi.fn(),
+          onWriteFeedback: vi.fn(),
+        }),
+      { initialProps: { executions: [exec1, exec2] } },
+    );
+
+    // Chronological array [exec1, exec2] with identical executedAt must reverse to LIFO [exec2, exec1].
+    expect(result.current.undoQueue.map((item) => item.executionId)).toEqual(['exec-2', 'exec-1']);
+    expect(result.current.latestUndoableAction?.executionId).toBe('exec-2');
+  });
+
+  it('AUD-175: multi-write agent turn assigns strictly increasing executedAt timestamps in undo bundle', async () => {
+    const appendedExecutions: AIActionExecution[] = [];
+    const enqueuedUndoActions: Array<{ executionId: string; executedAt: string }> = [];
+
+    const sessionStoreStub = {
+      chatSession: {
+        id: 'session-1',
+        title: '新对话',
+        source: 'ai-assistant',
+        topicKey: 'source:ai-assistant',
+        activeDate: '2026-05-10',
+        createdAt: '2026-05-10T09:00:00.000Z',
+        updatedAt: '2026-05-10T09:00:00.000Z',
+        archivedAt: null,
+        pinned: false,
+        pinnedAt: null,
+      },
+      activeSession: null,
+      messages: [],
+      executions: [],
+      persistedExecutions: [],
+      clarifications: [],
+      composerText: '连续写入两个任务',
+      activeQuickMode: null,
+      activeChatModel: 'gpt-4o',
+      chatRuntimeSettings: {
+        providerPreset: 'openai',
+        model: 'gpt-4o',
+        modelSource: 'default',
+        reasoningEffort: 'medium',
+        replyLength: 'detailed',
+        streamingEnabled: false,
+      },
+      chatToolState: { webSearchEnabled: false, complexModeEnabled: false },
+      chatTopicKey: 'source:ai-assistant',
+      incognito: true,
+      activeEntryContext: null,
+      effectiveActiveDate: '2026-05-10',
+      getSnapshot: () => ({
+        state: {
+          activeSession: null,
+          messages: [],
+          executions: [],
+          persistedExecutions: [],
+          clarifications: [],
+          composerText: '连续写入两个任务',
+          activeQuickMode: null,
+          chatToolState: { webSearchEnabled: false, complexModeEnabled: false },
+          incognito: true,
+        },
+        chatSession: sessionStoreStub.chatSession,
+        activeEntryContext: null,
+        effectiveActiveDate: '2026-05-10',
+        chatTopicKey: 'source:ai-assistant',
+        chatRuntimeSettings: sessionStoreStub.chatRuntimeSettings,
+        activeChatModel: 'gpt-4o',
+        options: { dayStartHour: 0 },
+      }),
+      setComposerText: vi.fn(),
+      clearSentComposerDraft: vi.fn(),
+      updateMessages: vi.fn(),
+      patchMessage: vi.fn(),
+      prependExecutions: vi.fn((execs: AIActionExecution[]) => {
+        appendedExecutions.push(...execs);
+      }),
+      applyClarifications: vi.fn(),
+      persistSessionPatch: vi.fn(async () => sessionStoreStub.chatSession),
+      emitSurfaceSync: vi.fn(),
+      markSyncTriggeredThisTurn: vi.fn(),
+      runSerializedSessionWrite: vi.fn(async (_sid: string, fn: () => Promise<unknown>) => fn()),
+      isSessionDeletingOrDeleted: () => false,
+    } as unknown as AIChatSessionStore;
+
+    const approvalStoreStub = {
+      pendingRuns: [],
+      pendingApprovalDraftsByRunId: {},
+      setPendingRuns: vi.fn(),
+      upsertPendingRun: vi.fn(),
+      removePendingRun: vi.fn(),
+      clearRunConflict: vi.fn(),
+      clearRunDraft: vi.fn(),
+      enqueueUndoableActions: vi.fn((actions: Array<{ executionId: string; executedAt: string }>) => {
+        enqueuedUndoActions.push(...actions);
+      }),
+      resetTransientState: vi.fn(),
+    } as unknown as ReturnType<typeof useAgentApprovalAndUndo>;
+
+    const runResult: AgentRunResult = {
+      ok: true,
+      status: 'completed',
+      runId: 'run-multi-write',
+      sessionId: 'session-1',
+      assistantMessageId: 'assistant-msg-1',
+      route: 'agent_loop',
+      emotionLevel: 'neutral',
+      circadianWindow: 'morning',
+      replyText: '已完成两项写入',
+      toolTrace: [
+        {
+          toolCallId: 'tc-1',
+          toolName: 'task.create',
+          step: 1,
+          riskTier: 'tier_a',
+          status: 'succeeded',
+          argumentSummary: '任务 A',
+          resultSummary: '已创建任务 A',
+          undoToken: 'tok-1',
+          durationMs: 10,
+        },
+        {
+          toolCallId: 'tc-2',
+          toolName: 'task.create',
+          step: 2,
+          riskTier: 'tier_a',
+          status: 'succeeded',
+          argumentSummary: '任务 B',
+          resultSummary: '已创建任务 B',
+          undoToken: 'tok-2',
+          durationMs: 10,
+        },
+      ],
+      usageSummary: {
+        promptTokens: 10,
+        completionTokens: 10,
+        cachedInputTokens: 0,
+        steps: 2,
+        durationMs: 20,
+      },
+    };
+
+    mocks.runAgentTurnThroughBridge.mockResolvedValue({
+      userMessage: {
+        id: 'user-msg-1',
+        sessionId: 'session-1',
+        role: 'user',
+        text: '连续写入两个任务',
+        blocks: [{ kind: 'text', text: '连续写入两个任务' }],
+        createdAt: '2026-05-10T10:00:00.000Z',
+        status: 'complete',
+      },
+      assistantMessage: {
+        id: 'assistant-msg-1',
+        sessionId: 'session-1',
+        role: 'assistant',
+        text: '已完成两项写入',
+        blocks: [{ kind: 'text', text: '已完成两项写入' }],
+        createdAt: '2026-05-10T10:00:00.000Z',
+        status: 'complete',
+      },
+      result: runResult,
+    });
+
+    const { result } = renderHook(() =>
+      useAgentTurnRunner({
+        ownerId: 'runner-owner',
+        sessionStore: sessionStoreStub,
+        approvalStore: approvalStoreStub,
+        settings: {
+          ai: {
+            providerPreset: 'openai',
+            baseUrl: 'https://api.example.com/v1',
+            model: 'gpt-4o',
+            enableStreaming: false,
+            allowWellnessWrites: true,
+          },
+          schedule: { dayStartHour: 0, startOfWeek: 1 },
+        } as any,
+        secretStatus: {
+          configured: true,
+          source: 'safeStorage',
+          canPersist: true,
+          secretVersion: 1,
+        } as any,
+        providerPresetId: 'openai',
+        normalizedBaseUrl: 'https://api.example.com/v1',
+        streamingEnabled: false,
+        onWriteFeedback: vi.fn(),
+      }),
+    );
+
+    await act(async () => {
+      await result.current.sendMessage('连续写入两个任务');
+    });
+
+    await waitFor(() => expect(appendedExecutions).toHaveLength(2));
+    expect(appendedExecutions[1]!.executedAt > appendedExecutions[0]!.executedAt).toBe(true);
+    expect(enqueuedUndoActions).toHaveLength(2);
+    expect(enqueuedUndoActions[1]!.executedAt > enqueuedUndoActions[0]!.executedAt).toBe(true);
+  });
+});

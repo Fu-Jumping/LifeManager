@@ -179,7 +179,7 @@ describe('InspectorPanel Agent 待审批操作与工作台双向同步', () => {
     sessionId: 'session-1',
     assistantMessageId: 'msg-1',
     status: 'awaiting_approval',
-    expiresAt: '2026-12-11T12:00:00.000Z',
+    expiresAt: '2099-01-01T00:00:00.000Z',
     createdAt: '2026-12-11T10:00:00.000Z',
     updatedAt: '2026-12-11T10:00:00.000Z',
     pendingActions: [
@@ -372,7 +372,7 @@ describe('InspectorPanel 依据页签视图切换与画像记忆集成（Phase D
             sessionId: 'session-1',
             assistantMessageId: 'msg-1',
             status: 'awaiting_approval',
-            expiresAt: '2026-12-17T12:00:00.000Z',
+            expiresAt: '2099-01-01T00:00:00.000Z',
             createdAt: '2026-12-17T10:00:00.000Z',
             updatedAt: '2026-12-17T10:00:00.000Z',
             pendingActions: [

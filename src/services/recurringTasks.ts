@@ -29,6 +29,7 @@ type MigrationResult = {
 };
 
 const ACTIVE_TASK_STATUSES: TaskStatus[] = ['todo', 'completed', 'blocked', 'in_review'];
+export const MAX_RECURRING_RANGE_DAYS = 3660;
 
 export const buildTaskOccurrenceRecordId = (
   taskId: string,
@@ -261,10 +262,11 @@ export const resolveTasksForDateRange = (
     return [];
   }
 
-  const totalRangeDays = diffCalendarDaysUtc(startResolved.ymd, endResolved.ymd);
-  if (totalRangeDays === null || totalRangeDays < 0) {
+  const rawTotalRangeDays = diffCalendarDaysUtc(startResolved.ymd, endResolved.ymd);
+  if (rawTotalRangeDays === null || rawTotalRangeDays < 0) {
     return [];
   }
+  const totalRangeDays = Math.min(rawTotalRangeDays, MAX_RECURRING_RANGE_DAYS);
 
   const normalizedOccurrences = normalizeOccurrenceRecords(snapshot.taskOccurrences)
     .filter((record) => !record.deletedAt);
@@ -282,7 +284,51 @@ export const resolveTasksForDateRange = (
 
   const resolvedStartOfWeek = resolveSnapshotStartOfWeek(snapshot, options.startOfWeek);
   recurringTasks.forEach((task) => {
-    for (let offset = 0; offset <= totalRangeDays; offset += 1) {
+    const anchorStart = task.startDate || task.planDate;
+    if (!anchorStart) {
+      return;
+    }
+
+    let minOffset = 0;
+    let maxOffset = totalRangeDays;
+
+    const taskStartResolved = resolveCalendarParts(anchorStart);
+    if (!taskStartResolved) {
+      return;
+    }
+    const startOffset = diffCalendarDaysUtc(startResolved.ymd, taskStartResolved.ymd);
+    if (startOffset === null) {
+      return;
+    }
+    if (startOffset > minOffset) {
+      minOffset = startOffset;
+    }
+
+    if (task.endDate) {
+      const taskEndResolved = resolveCalendarParts(task.endDate);
+      if (taskEndResolved) {
+        const endOffset = diffCalendarDaysUtc(startResolved.ymd, taskEndResolved.ymd);
+        if (endOffset !== null && endOffset < maxOffset) {
+          maxOffset = endOffset;
+        }
+      }
+    }
+
+    if (task.recurringRule?.until) {
+      if (!isValidCalendarDate(task.recurringRule.until)) {
+        return;
+      }
+      const untilOffset = diffCalendarDaysUtc(startResolved.ymd, task.recurringRule.until);
+      if (untilOffset !== null && untilOffset < maxOffset) {
+        maxOffset = untilOffset;
+      }
+    }
+
+    if (minOffset > maxOffset) {
+      return;
+    }
+
+    for (let offset = minOffset; offset <= maxOffset; offset += 1) {
       const occurrenceDate = addUtcCalendarDays(startResolved.parts, offset);
       if (matchesRecurringTaskOnDate(task, occurrenceDate, { startOfWeek: resolvedStartOfWeek })) {
         const occurrence = occurrencesById.get(

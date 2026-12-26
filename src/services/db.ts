@@ -94,6 +94,13 @@ const isExternalWriteLeaseOrBackupBlockedError = (error: unknown): boolean => {
 };
 
 let pendingDBCleanupWarnings: string[] = [];
+let verifiedCleanKey: string | null = null;
+
+if (typeof window !== 'undefined') {
+  window.addEventListener(DB_UPDATED_EVENT, () => {
+    verifiedCleanKey = null;
+  });
+}
 
 export const consumeLastDBCleanupWarnings = (): string[] => {
   if (pendingDBCleanupWarnings.length === 0) {
@@ -319,13 +326,26 @@ export const normalizeRawDBShape = (raw: Partial<DBData>): DBData => ({
 
 export const getDB = async (): Promise<DBData> => {
   let rawData: Partial<DBData>;
+  let genSnap: DBGenerationSnapshot | undefined;
   const visualFixtureDb = await getVisualFixtureDb();
   const hasElectronRead =
     typeof window !== 'undefined' && typeof window.electronAPI?.dbRead === 'function';
+  const dbGetGenerationsFn =
+    !visualFixtureDb
+    && typeof window !== 'undefined'
+    && typeof window.electronAPI?.dbGetGenerations === 'function'
+      ? window.electronAPI.dbGetGenerations
+      : undefined;
   if (visualFixtureDb) {
     rawData = visualFixtureDb;
   } else {
-    const rawSnapshot = await readRawDbSnapshot();
+    const [rawSnapshot, fetchedGenSnap] = await Promise.all([
+      readRawDbSnapshot(),
+      dbGetGenerationsFn
+        ? Promise.resolve(dbGetGenerationsFn()).catch(() => undefined)
+        : Promise.resolve(undefined),
+    ]);
+    genSnap = fetchedGenSnap;
     if (rawSnapshot && typeof rawSnapshot === 'object' && !Array.isArray(rawSnapshot)) {
       rawData = rawSnapshot;
     } else if (hasElectronRead) {
@@ -374,6 +394,21 @@ export const getDB = async (): Promise<DBData> => {
   );
 
   let data: DBData = normalizeRawDBShape(rawData);
+
+  const dayStartHour = data.settings?.schedule?.dayStartHour ?? 0;
+  const logicalToday = formatLogicalDate(undefined, dayStartHour);
+  const currentCleanKey =
+    !visualFixtureDb
+    && typeof genSnap?.mainDBGeneration === 'number'
+    && Number.isFinite(genSnap.mainDBGeneration)
+      ? `${genSnap.mainDBGeneration}:${logicalToday}:${dayStartHour}`
+      : null;
+
+  if (currentCleanKey !== null && currentCleanKey === verifiedCleanKey) {
+    return data;
+  }
+
+  let anyMigrationChanged = false;
 
   const commitCollectionMigration = async <K extends keyof DBData>(
     key: K,
@@ -480,6 +515,7 @@ export const getDB = async (): Promise<DBData> => {
       continue;
     }
 
+    anyMigrationChanged = true;
     data = {
       ...data,
       [key]: expandedCollections[key],
@@ -577,14 +613,12 @@ export const getDB = async (): Promise<DBData> => {
     }
   }
 
-  const dayStartHour = data.settings?.schedule?.dayStartHour ?? 0;
-  const logicalToday = formatLogicalDate(undefined, dayStartHour);
-
   const migratedProjects = migrateTasksToProjectModel(data.tasks || [], logicalToday, dayStartHour);
   const tasksAfterProjectMigration = migratedProjects.changed ? migratedProjects.tasks : data.tasks;
   const syncedProjects = syncProjectTasks(tasksAfterProjectMigration || [], logicalToday, dayStartHour);
 
   if (migratedProjects.changed || syncedProjects.changed) {
+    anyMigrationChanged = true;
     data = { ...data, tasks: syncedProjects.tasks };
     if (canPersistUpdates) {
       const freshTasks = await persistFreshMigration(['tasks'], async (_freshRaw, freshData, genSnap) => {
@@ -619,6 +653,7 @@ export const getDB = async (): Promise<DBData> => {
 
   const migrated = migrateLegacyTaskLogsToRecords(data);
   if (migrated !== data) {
+    anyMigrationChanged = true;
     data = migrated;
     if (canPersistUpdates) {
       const freshProgressRecords = await persistFreshMigration(
@@ -644,6 +679,7 @@ export const getDB = async (): Promise<DBData> => {
 
   const migratedRecurringTasks = migrateLegacyRecurringTaskInstances(data);
   if (migratedRecurringTasks.changed) {
+    anyMigrationChanged = true;
     data = {
       ...data,
       tasks: migratedRecurringTasks.tasks,
@@ -733,6 +769,7 @@ export const getDB = async (): Promise<DBData> => {
       treatAsDirectory: true,
     });
     if (normalizedExportPath && normalizedExportPath !== data.settings.general.exportPath) {
+      anyMigrationChanged = true;
       data = {
         ...data,
         settings: {
@@ -784,6 +821,10 @@ export const getDB = async (): Promise<DBData> => {
     }
   }
 
+  if (!anyMigrationChanged && currentCleanKey !== null) {
+    verifiedCleanKey = currentCleanKey;
+  }
+
   return data;
 };
 
@@ -799,6 +840,7 @@ export const writeDB = async (
     throw new Error('Database persistence is unavailable');
   }
 
+  verifiedCleanKey = null;
   invalidateRawDbSnapshot();
   let result: DBData;
   try {
@@ -840,6 +882,7 @@ export const updateDB = async (
   assertExternalAgentWriteAllowed();
 
   if (window.electronAPI?.dbUpdate) {
+    verifiedCleanKey = null;
     invalidateRawDbSnapshot();
     const dbUpdateOptions: DBUpdateOptions | undefined =
       options?.expectedGeneration !== undefined || options?.conflictMode !== undefined
@@ -884,6 +927,7 @@ export const replaceAllData = async (snapshot: Partial<DBData>): Promise<DBData>
     throw new Error('dbReplaceAll is unavailable');
   }
 
+  verifiedCleanKey = null;
   invalidateRawDbSnapshot();
   let rawResult: DBData;
   try {
@@ -900,6 +944,7 @@ export const clearAllData = async (opts?: { keepSettings?: boolean }): Promise<D
   assertExternalAgentWriteAllowed();
 
   const keepSettings = opts?.keepSettings !== false;
+  verifiedCleanKey = null;
 
   if (window.electronAPI?.dbClearAll) {
     invalidateRawDbSnapshot();

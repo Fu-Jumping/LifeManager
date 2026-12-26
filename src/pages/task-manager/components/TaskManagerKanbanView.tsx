@@ -1,11 +1,11 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { DragDropContext, Droppable, Draggable, type DropResult } from '@hello-pangea/dnd';
 import dayjs from 'dayjs';
 import type { Task, TaskScene, TaskStatus } from '../../../types';
 import { getProjectStatus, isProjectTask } from '../../../services/projectRules';
 import { TASK_SCENES, TASK_STATUSES } from '../../../utils/constants';
 import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
-import { FigmaIcon } from '../../../components/design-system';
+import { DSButton, FigmaIcon } from '../../../components/design-system';
 import { IconLabel } from '../../../components/generated-icons/IconLabel';
 import { getTaskSceneColor, getTaskStatusColor } from '../taskManagerViewMeta';
 import TaskManagerDraggableTaskCard from './TaskManagerDraggableTaskCard';
@@ -39,6 +39,8 @@ type TaskManagerKanbanColumnProps = {
   onDelete?: (task: Task) => boolean | void | Promise<boolean | void>;
 };
 
+const KANBAN_COLUMN_PAGE_SIZE = 40;
+
 const getDragCloneContainer = () => document.body;
 
 const TaskManagerKanbanColumn: React.FC<TaskManagerKanbanColumnProps> = ({
@@ -55,6 +57,22 @@ const TaskManagerKanbanColumn: React.FC<TaskManagerKanbanColumnProps> = ({
   onDelete,
 }) => {
   const columnScrollbar = useTransientScrollbar();
+  const [visibleLimit, setVisibleLimit] = useState(KANBAN_COLUMN_PAGE_SIZE);
+
+  useEffect(() => {
+    setVisibleLimit(KANBAN_COLUMN_PAGE_SIZE);
+  }, [groupBy]);
+
+  const selectedIndex = useMemo(
+    () => (selectedTaskId ? tasks.findIndex((task) => task.id === selectedTaskId) : -1),
+    [selectedTaskId, tasks],
+  );
+  const effectiveLimit = selectedIndex >= visibleLimit ? selectedIndex + 1 : visibleLimit;
+  const visibleTasks = useMemo(
+    () => tasks.slice(0, effectiveLimit),
+    [effectiveLimit, tasks],
+  );
+  const remainingCount = Math.max(0, tasks.length - visibleTasks.length);
 
   return (
     <Droppable
@@ -104,7 +122,7 @@ const TaskManagerKanbanColumn: React.FC<TaskManagerKanbanColumnProps> = ({
             className={`task-manager-kanban__column-scroll task-manager-scroll-fade-y ${columnScrollbar.scrollbarClassName}`}
             onScroll={columnScrollbar.handleScroll}
           >
-            {tasks.map((task, index) => {
+            {visibleTasks.map((task, index) => {
               const isRecurringTemplate = task.dateMode === 'recurring' && !task.occurrenceMeta;
               const isDragDisabled = groupBy === 'status' && isRecurringTemplate;
               return (
@@ -144,6 +162,22 @@ const TaskManagerKanbanColumn: React.FC<TaskManagerKanbanColumnProps> = ({
               />
             ) : null}
             {provided.placeholder}
+            {remainingCount > 0 ? (
+              <div style={{ paddingTop: 4 }}>
+                <DSButton
+                  htmlType="button"
+                  mode="outlined"
+                  intent="solid"
+                  style={{ width: '100%' }}
+                  data-testid={`task-kanban-load-more-${column.id}`}
+                  onClick={() => {
+                    setVisibleLimit((prev) => Math.max(prev, effectiveLimit) + KANBAN_COLUMN_PAGE_SIZE);
+                  }}
+                >
+                  {`显示更多（还有 ${remainingCount} 项）`}
+                </DSButton>
+              </div>
+            ) : null}
           </div>
         </section>
       )}

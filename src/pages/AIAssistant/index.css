@@ -5560,24 +5560,155 @@ html[data-color-mode='dark'] .aiwb-effort-slider__thumb {
   }
 }
 
-/* ---------- 窄窗自适应（≤ 760px 左右侧栏转为遮罩浮层，非全屏常规窗口维持并排布局） ---------- */
+/* ---------- 容器级响应式覆盖（960px 双栏挤压缩窄保护 & ≤ 760px 两侧栏浮层） ---------- */
+
+.aiwb-workspace[data-overlay-mode="inspector"] .aiwb-workbench-body {
+  position: relative;
+}
+
+.aiwb-workspace[data-overlay-mode="inspector"] .aiwb-pane-backdrop--inspector {
+  display: block;
+}
+
+.aiwb-workspace[data-overlay-mode="inspector"] .aiwb-resizer--right {
+  display: none;
+}
+
+.aiwb-workspace[data-overlay-mode="inspector"] .aiwb-aside {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 26;
+  max-width: calc(100% - 48px);
+}
+
+.aiwb-workspace[data-overlay-mode="inspector"] .aiwb-aside[data-open="false"] {
+  pointer-events: none;
+}
+
+.aiwb-workspace[data-overlay-mode="inspector"] .aiwb-panel[data-open="true"],
+.aiwb-workspace[data-overlay-mode="inspector"] .aiwb-panel__inner {
+  width: min(400px, calc(100vw - 88px));
+  max-width: 100%;
+  box-shadow: var(--awb-shadow-2);
+}
+
+.aiwb-workspace[data-overlay-mode="inspector"] .aiwb-panel[data-open="true"] {
+  border-inline-start: 1px solid var(--awb-divider);
+}
+
+.aiwb-workspace[data-overlay-mode="both"] .aiwb-workbench-body {
+  position: relative;
+}
+
+.aiwb-workspace[data-overlay-mode="both"] .aiwb-pane-backdrop--sidebar,
+.aiwb-workspace[data-overlay-mode="both"] .aiwb-pane-backdrop--inspector {
+  display: block;
+}
+
+.aiwb-workspace[data-overlay-mode="both"] .aiwb-resizer--left,
+.aiwb-workspace[data-overlay-mode="both"] .aiwb-resizer--right {
+  display: none;
+}
+
+.aiwb-workspace[data-overlay-mode="both"] .aiwb-sidebar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  z-index: 24;
+  max-width: calc(100% - 48px);
+  border-right: 1px solid var(--awb-divider);
+  box-shadow: var(--awb-shadow-2);
+}
+
+.aiwb-workspace[data-overlay-mode="both"] .aiwb-sidebar[data-open="true"] .aiwb-sidebar__inner {
+  max-width: 100%;
+}
+
+.aiwb-workspace[data-overlay-mode="both"] .aiwb-sidebar[data-open="false"] {
+  width: 0;
+  border-right: 0;
+  box-shadow: none;
+}
+
+.aiwb-workspace[data-overlay-mode="both"] .aiwb-aside {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 26;
+  max-width: calc(100% - 48px);
+}
+
+.aiwb-workspace[data-overlay-mode="both"] .aiwb-aside[data-open="false"] {
+  pointer-events: none;
+}
+
+.aiwb-workspace[data-overlay-mode="both"] .aiwb-panel[data-open="true"],
+.aiwb-workspace[data-overlay-mode="both"] .aiwb-panel__inner {
+  width: min(400px, calc(100vw - 88px));
+  max-width: 100%;
+  box-shadow: var(--awb-shadow-2);
+}
+
+.aiwb-workspace[data-overlay-mode="both"] .aiwb-panel[data-open="true"] {
+  border-inline-start: 1px solid var(--awb-divider);
+}
+
+.aiwb-workspace[data-overlay-mode="both"] .aiwb-stream,
+.aiwb-workspace[data-overlay-mode="both"] .aiwb-startup-center {
+  padding: 20px 20px 52px;
+}
+
+.aiwb-workspace[data-overlay-mode="both"] .aiwb-header {
+  padding: 8px 16px;
+}
+
+.aiwb-workspace[data-overlay-mode="both"] .aiwb-composer-zone {
+  padding: 8px 16px 16px;
+}
+
+.aiwb-workspace[data-overlay-mode="both"] .aiwb-composer-zone--startup,
+.aiwb-workspace[data-overlay-mode="both"] .aiwb-startup-suggestions {
+  padding: 0 16px;
+}
+
+.aiwb-workspace[data-overlay-mode="both"] .aiwb-startup__emblem-slot {
+  width: 160px;
+  height: 160px;
+  margin: 0 auto 8px;
+}
+
+.aiwb-workspace[data-overlay-mode="both"] .aiwb-startup__cards {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/* ---------- 窄窗首帧回退（容器宽度尚未测量前，仅非抽屉且未明确置为 none 时生效） ---------- */
 
 @media (max-width: 760px) {
-  .aiwb-workbench-body {
+  .aiwb-workspace:not([data-overlay-mode="none"]) .aiwb-workbench-body {
     position: relative;
   }
 
-  .aiwb-pane-backdrop--sidebar,
-  .aiwb-pane-backdrop--inspector {
+  .aiwb-workspace:not([data-overlay-mode="none"]) .aiwb-pane-backdrop--inspector {
     display: block;
   }
 
-  .aiwb-resizer--left,
-  .aiwb-resizer--right {
+  .aiwb-workspace:not([data-overlay-mode="none"]):not([data-overlay-mode="inspector"]) .aiwb-pane-backdrop--sidebar {
+    display: block;
+  }
+
+  .aiwb-workspace:not([data-overlay-mode="none"]) .aiwb-resizer--right {
     display: none;
   }
 
-  .aiwb-sidebar {
+  .aiwb-workspace:not([data-overlay-mode="none"]):not([data-overlay-mode="inspector"]) .aiwb-resizer--left {
+    display: none;
+  }
+
+  .aiwb-workspace:not([data-overlay-mode="none"]):not([data-overlay-mode="inspector"]) .aiwb-sidebar {
     position: absolute;
     top: 0;
     left: 0;
@@ -5588,17 +5719,17 @@ html[data-color-mode='dark'] .aiwb-effort-slider__thumb {
     box-shadow: var(--awb-shadow-2);
   }
 
-  .aiwb-sidebar[data-open="true"] .aiwb-sidebar__inner {
+  .aiwb-workspace:not([data-overlay-mode="none"]):not([data-overlay-mode="inspector"]) .aiwb-sidebar[data-open="true"] .aiwb-sidebar__inner {
     max-width: 100%;
   }
 
-  .aiwb-sidebar[data-open="false"] {
+  .aiwb-workspace:not([data-overlay-mode="none"]):not([data-overlay-mode="inspector"]) .aiwb-sidebar[data-open="false"] {
     width: 0;
     border-right: 0;
     box-shadow: none;
   }
 
-  .aiwb-aside {
+  .aiwb-workspace:not([data-overlay-mode="none"]) .aiwb-aside {
     position: absolute;
     top: 0;
     right: 0;
@@ -5607,31 +5738,31 @@ html[data-color-mode='dark'] .aiwb-effort-slider__thumb {
     max-width: 100%;
   }
 
-  .aiwb-workspace:not([data-surface-mode="drawer"]) .aiwb-aside {
+  .aiwb-workspace:not([data-overlay-mode="none"]):not([data-surface-mode="drawer"]) .aiwb-aside {
     max-width: calc(100% - 48px);
   }
 
-  .aiwb-aside[data-open="false"] {
+  .aiwb-workspace:not([data-overlay-mode="none"]) .aiwb-aside[data-open="false"] {
     pointer-events: none;
   }
 
-  .aiwb-workspace:not([data-surface-mode="drawer"]) .aiwb-panel[data-open="true"],
-  .aiwb-workspace:not([data-surface-mode="drawer"]) .aiwb-panel__inner {
+  .aiwb-workspace:not([data-overlay-mode="none"]):not([data-surface-mode="drawer"]) .aiwb-panel[data-open="true"],
+  .aiwb-workspace:not([data-overlay-mode="none"]):not([data-surface-mode="drawer"]) .aiwb-panel__inner {
     width: min(400px, calc(100vw - 88px));
     max-width: 100%;
     box-shadow: var(--awb-shadow-2);
   }
 
-  .aiwb-workspace:not([data-surface-mode="drawer"]) .aiwb-panel[data-open="true"] {
+  .aiwb-workspace:not([data-overlay-mode="none"]):not([data-surface-mode="drawer"]) .aiwb-panel[data-open="true"] {
     border-inline-start: 1px solid var(--awb-divider);
   }
 
-  .aiwb-stream,
-  .aiwb-startup-center {
+  .aiwb-workspace:not([data-overlay-mode="none"]) .aiwb-stream,
+  .aiwb-workspace:not([data-overlay-mode="none"]) .aiwb-startup-center {
     padding: 20px 20px 52px;
   }
 
-  .aiwb-header {
+  .aiwb-workspace:not([data-overlay-mode="none"]) .aiwb-header {
     padding: 8px 16px;
   }
 
@@ -5639,22 +5770,50 @@ html[data-color-mode='dark'] .aiwb-effort-slider__thumb {
     padding: 6px 14px;
   }
 
-  .aiwb-composer-zone {
+  .aiwb-workspace:not([data-overlay-mode="none"]) .aiwb-composer-zone {
     padding: 8px 16px 16px;
   }
 
-  .aiwb-composer-zone--startup,
-  .aiwb-startup-suggestions {
+  .aiwb-workspace:not([data-overlay-mode="none"]) .aiwb-composer-zone--startup,
+  .aiwb-workspace:not([data-overlay-mode="none"]) .aiwb-startup-suggestions {
     padding: 0 16px;
   }
 
-  .aiwb-startup__emblem-slot {
+  .aiwb-workspace:not([data-overlay-mode="none"]) .aiwb-startup__emblem-slot {
     width: 160px;
     height: 160px;
     margin: 0 auto 8px;
   }
 
-  .aiwb-startup__cards {
+  .aiwb-workspace:not([data-overlay-mode="none"]) .aiwb-startup__cards {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@container (max-width: 400px) {
+  .aiwb-workspace[data-surface-mode] .aiwb-composer-zone,
+  .aiwb-composer-zone {
+    padding: 8px 10px 14px;
+  }
+
+  .aiwb-workspace[data-surface-mode] .aiwb-composer-zone--startup,
+  .aiwb-composer-zone--startup,
+  .aiwb-startup-suggestions {
+    padding: 0 10px;
+  }
+
+  .aiwb-workspace[data-surface-mode] .aiwb-composer,
+  .aiwb-composer {
+    padding: 10px 10px 8px;
+  }
+
+  .aiwb-composer__pills,
+  .aiwb-composer__pills-left,
+  .aiwb-composer__pills-right {
+    column-gap: 4px;
+  }
+
+  .aiwb-chip-model {
+    max-width: min(260px, 100%);
   }
 }

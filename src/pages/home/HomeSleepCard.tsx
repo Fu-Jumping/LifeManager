@@ -134,4 +134,4 @@ const HomeSleepCard: React.FC<HomeSleepCardProps> = ({ view, onOpenHealth }) => 
   );
 };
 
-export default HomeSleepCard;
+export default React.memo(HomeSleepCard);

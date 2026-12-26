@@ -105,4 +105,4 @@ const HomeHabitsCard: React.FC<HomeHabitsCardProps> = ({
   );
 };
 
-export default HomeHabitsCard;
+export default React.memo(HomeHabitsCard);

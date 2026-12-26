@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import legacyAppLogoUrl from '../../assets/logo.ico';
+import legacyAppLogoUrl from '../../assets/logo-128.webp';
 
 type RGB = [number, number, number];
 

@@ -135,6 +135,56 @@ const PURE_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const FTS5_RESERVED_SYMBOLS_REGEX = /["*:()\-^]/g;
 const FTS5_BOOLEAN_OPERATOR_REGEX = /^(AND|OR|NOT|NEAR)$/;
 const MAX_LIKE_CHUNKS = 16;
+export const MAX_FTS_RAW_CACHE_ENTRIES = 500;
+
+const COLLECTION_TO_FTS_SOURCE_TYPE: Partial<Record<keyof DBData, FtsRecordSourceType>> = {
+  journals: 'journal',
+  tasks: 'task',
+  weeklyReviews: 'weeklyReview',
+  reflectionLetters: 'reflectionLetter',
+};
+
+const resolveTargetSourceTypes = (
+  collections?: ReadonlySet<keyof DBData>,
+): ReadonlySet<FtsRecordSourceType> | null => {
+  if (!collections) {
+    return null;
+  }
+  const targetTypes = new Set<FtsRecordSourceType>();
+  for (const key of collections) {
+    const mapped = COLLECTION_TO_FTS_SOURCE_TYPE[key];
+    if (mapped) {
+      targetTypes.add(mapped);
+    }
+  }
+  return targetTypes;
+};
+
+const setLruCacheEntry = <K, V>(
+  cache: Map<K, V>,
+  key: K,
+  value: V,
+  maxEntries = MAX_FTS_RAW_CACHE_ENTRIES,
+): void => {
+  if (cache.has(key)) {
+    cache.delete(key);
+  }
+  cache.set(key, value);
+  while (cache.size > maxEntries) {
+    const oldestKey = cache.keys().next().value;
+    if (oldestKey === undefined) break;
+    cache.delete(oldestKey);
+  }
+};
+
+const getLruCacheEntry = <K, V>(cache: Map<K, V>, key: K): V | undefined => {
+  const value = cache.get(key);
+  if (value !== undefined) {
+    cache.delete(key);
+    cache.set(key, value);
+  }
+  return value;
+};
 
 const toLocalDateKey = (value: string | undefined): string => {
   if (typeof value !== 'string') return '';
@@ -208,79 +258,90 @@ const extractReflectionLetterRawText = (letter: ReflectionLetter): string => {
   return parts.join('\n');
 };
 
-const collectRecordDocs = (data: Partial<DBData>): PreparedRecordDoc[] => {
+const collectRecordDocs = (
+  data: Partial<DBData>,
+  targetSourceTypes: ReadonlySet<FtsRecordSourceType> | null = null,
+): PreparedRecordDoc[] => {
   const docs: PreparedRecordDoc[] = [];
 
-  for (const [dateKey, journal] of Object.entries(data.journals ?? {})) {
-    if (!journal) continue;
-    const rawText = extractJournalRawText(journal);
-    if (rawText.length === 0) continue;
-    const recordDate = journal.date || dateKey;
-    const title = journal.mood ? `日记 ${recordDate} (${journal.mood})` : `日记 ${recordDate}`;
-    docs.push({
-      recordKey: `journal:${recordDate}`,
-      sourceType: 'journal',
-      recordDate,
-      title,
-      segmentedTitle: segmentForFtsIndex(title),
-      rawText,
-      segmentedText: segmentForFtsIndex(`${title}\n${rawText}`),
-      contentHash: sha256(['journal', recordDate, title, rawText]),
-    });
+  if (!targetSourceTypes || targetSourceTypes.has('journal')) {
+    for (const [dateKey, journal] of Object.entries(data.journals ?? {})) {
+      if (!journal) continue;
+      const rawText = extractJournalRawText(journal);
+      if (rawText.length === 0) continue;
+      const recordDate = journal.date || dateKey;
+      const title = journal.mood ? `日记 ${recordDate} (${journal.mood})` : `日记 ${recordDate}`;
+      docs.push({
+        recordKey: `journal:${recordDate}`,
+        sourceType: 'journal',
+        recordDate,
+        title,
+        segmentedTitle: segmentForFtsIndex(title),
+        rawText,
+        segmentedText: segmentForFtsIndex(`${title}\n${rawText}`),
+        contentHash: sha256(['journal', recordDate, title, rawText]),
+      });
+    }
   }
 
-  for (const task of data.tasks ?? []) {
-    if (!task || task.deletedAt) continue;
-    const rawText = extractTaskRawText(task);
-    if (rawText.length === 0) continue;
-    const recordDate = task.planDate || task.startDate || toLocalDateKey(task.createdAt);
-    const title = task.title ?? '';
-    docs.push({
-      recordKey: `task:${task.id}`,
-      sourceType: 'task',
-      recordDate,
-      title,
-      segmentedTitle: segmentForFtsIndex(title),
-      rawText,
-      segmentedText: segmentForFtsIndex(`${title}\n${rawText}`),
-      contentHash: sha256(['task', recordDate, title, rawText]),
-    });
+  if (!targetSourceTypes || targetSourceTypes.has('task')) {
+    for (const task of data.tasks ?? []) {
+      if (!task || task.deletedAt) continue;
+      const rawText = extractTaskRawText(task);
+      if (rawText.length === 0) continue;
+      const recordDate = task.planDate || task.startDate || toLocalDateKey(task.createdAt);
+      const title = task.title ?? '';
+      docs.push({
+        recordKey: `task:${task.id}`,
+        sourceType: 'task',
+        recordDate,
+        title,
+        segmentedTitle: segmentForFtsIndex(title),
+        rawText,
+        segmentedText: segmentForFtsIndex(`${title}\n${rawText}`),
+        contentHash: sha256(['task', recordDate, title, rawText]),
+      });
+    }
   }
 
-  for (const review of data.weeklyReviews ?? []) {
-    if (!review || review.deletedAt) continue;
-    const rawText = extractWeeklyReviewRawText(review);
-    if (rawText.length === 0) continue;
-    const recordDate = review.startDate ?? '';
-    const title = `周复盘 ${review.startDate} ~ ${review.endDate}`;
-    docs.push({
-      recordKey: `weeklyReview:${review.id}`,
-      sourceType: 'weeklyReview',
-      recordDate,
-      title,
-      segmentedTitle: segmentForFtsIndex(title),
-      rawText,
-      segmentedText: segmentForFtsIndex(`${title}\n${rawText}`),
-      contentHash: sha256(['weeklyReview', recordDate, title, rawText]),
-    });
+  if (!targetSourceTypes || targetSourceTypes.has('weeklyReview')) {
+    for (const review of data.weeklyReviews ?? []) {
+      if (!review || review.deletedAt) continue;
+      const rawText = extractWeeklyReviewRawText(review);
+      if (rawText.length === 0) continue;
+      const recordDate = review.startDate ?? '';
+      const title = `周复盘 ${review.startDate} ~ ${review.endDate}`;
+      docs.push({
+        recordKey: `weeklyReview:${review.id}`,
+        sourceType: 'weeklyReview',
+        recordDate,
+        title,
+        segmentedTitle: segmentForFtsIndex(title),
+        rawText,
+        segmentedText: segmentForFtsIndex(`${title}\n${rawText}`),
+        contentHash: sha256(['weeklyReview', recordDate, title, rawText]),
+      });
+    }
   }
 
-  for (const letter of data.reflectionLetters ?? []) {
-    if (!letter || letter.deletedAt) continue;
-    const rawText = extractReflectionLetterRawText(letter);
-    if (rawText.length === 0) continue;
-    const recordDate = letter.weekStart ?? '';
-    const title = `一周回顾信 ${letter.weekStart} ~ ${letter.weekEnd}`;
-    docs.push({
-      recordKey: `reflectionLetter:${letter.id}`,
-      sourceType: 'reflectionLetter',
-      recordDate,
-      title,
-      segmentedTitle: segmentForFtsIndex(title),
-      rawText,
-      segmentedText: segmentForFtsIndex(`${title}\n${rawText}`),
-      contentHash: sha256(['reflectionLetter', recordDate, title, rawText]),
-    });
+  if (!targetSourceTypes || targetSourceTypes.has('reflectionLetter')) {
+    for (const letter of data.reflectionLetters ?? []) {
+      if (!letter || letter.deletedAt) continue;
+      const rawText = extractReflectionLetterRawText(letter);
+      if (rawText.length === 0) continue;
+      const recordDate = letter.weekStart ?? '';
+      const title = `一周回顾信 ${letter.weekStart} ~ ${letter.weekEnd}`;
+      docs.push({
+        recordKey: `reflectionLetter:${letter.id}`,
+        sourceType: 'reflectionLetter',
+        recordDate,
+        title,
+        segmentedTitle: segmentForFtsIndex(title),
+        rawText,
+        segmentedText: segmentForFtsIndex(`${title}\n${rawText}`),
+        contentHash: sha256(['reflectionLetter', recordDate, title, rawText]),
+      });
+    }
   }
 
   return docs;
@@ -459,7 +520,10 @@ export interface FtsNoteRawFallback {
 }
 
 export interface FtsIndexRepository {
-  syncRecordsFromSnapshot: (data: Partial<DBData>) => FtsSyncStats;
+  syncRecordsFromSnapshot: (
+    data: Partial<DBData>,
+    options?: { collections?: ReadonlySet<keyof DBData> },
+  ) => FtsSyncStats;
   upsertNoteIndex: (input: FtsNoteIndexInput) => { action: 'inserted' | 'updated' | 'skipped' };
   removeNoteIndex: (notePath: string) => boolean;
   syncNotesBatch: (notes: readonly FtsNoteIndexInput[]) => FtsSyncStats;
@@ -636,8 +700,16 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
     };
   };
 
-  const syncRecordsFromSnapshot = (data: Partial<DBData>): FtsSyncStats => {
-    const rawDocs = collectRecordDocs(data);
+  const syncRecordsFromSnapshot = (
+    data: Partial<DBData>,
+    options?: { collections?: ReadonlySet<keyof DBData> },
+  ): FtsSyncStats => {
+    const targetSourceTypes = resolveTargetSourceTypes(options?.collections);
+    if (targetSourceTypes && targetSourceTypes.size === 0) {
+      return { inserted: 0, updated: 0, skipped: 0, deleted: 0 };
+    }
+
+    const rawDocs = collectRecordDocs(data, targetSourceTypes);
     const dedupedDocsByKey = new Map<string, PreparedRecordDoc>();
     for (const doc of rawDocs) {
       dedupedDocsByKey.set(doc.recordKey, doc);
@@ -645,7 +717,19 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
     const docs = [...dedupedDocsByKey.values()];
 
     const runSync = db.transaction((): FtsSyncStats => {
-      const existingRows = selectExistingRecordsStmt.all() as ExistingRecordRow[];
+      const existingRows = targetSourceTypes
+        ? (() => {
+            const sourceTypes = [...targetSourceTypes];
+            const placeholders = sourceTypes.map(() => '?').join(', ');
+            return (
+              db
+                .prepare(
+                  `SELECT rowid, record_key, content_hash, source_type FROM "fts_records" WHERE source_type IN (${placeholders})`,
+                )
+                .all(...sourceTypes) as Array<ExistingRecordRow & { source_type: FtsRecordSourceType }>
+            ).filter((row) => targetSourceTypes.has(row.source_type));
+          })()
+        : (selectExistingRecordsStmt.all() as ExistingRecordRow[]);
       const existingByKey = new Map<string, ExistingRecordRow[]>();
       for (const row of existingRows) {
         const list = existingByKey.get(row.record_key);
@@ -662,7 +746,7 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
       let deleted = 0;
 
       for (const doc of docs) {
-        recordRawCache.set(doc.recordKey, doc.rawText);
+        setLruCacheEntry(recordRawCache, doc.recordKey, doc.rawText);
         const existingList = existingByKey.get(doc.recordKey);
 
         if (existingList && existingList.length > 0) {
@@ -701,7 +785,7 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
   ): { action: 'inserted' | 'updated' | 'skipped' } => {
     const doc = prepareNoteDoc(input);
     const runUpsert = db.transaction((): { action: 'inserted' | 'updated' | 'skipped' } => {
-      noteRawCache.set(doc.notePath, { content: doc.content, tags: doc.tags });
+      setLruCacheEntry(noteRawCache, doc.notePath, { content: doc.content, tags: doc.tags });
       const existing = selectNoteByPathStmt.all(doc.notePath) as Array<{
         rowid: number;
         content_hash: string;
@@ -766,7 +850,7 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
       let deleted = 0;
 
       for (const doc of docs) {
-        noteRawCache.set(doc.notePath, { content: doc.content, tags: doc.tags });
+        setLruCacheEntry(noteRawCache, doc.notePath, { content: doc.content, tags: doc.tags });
         const existingList = existingByPath.get(doc.notePath);
 
         if (existingList && existingList.length > 0) {
@@ -801,7 +885,7 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
   };
 
   const resolveRecordExcerpt = (row: FtsRecordQueryRow, terms: readonly string[]): string => {
-    const cached = recordRawCache.get(row.record_key);
+    const cached = getLruCacheEntry(recordRawCache, row.record_key);
     const rawText = cached ?? readEntityRawTextFallback(db, row.record_key) ?? '';
     return buildExcerpt(rawText, terms, row.segmented_text || row.title);
   };
@@ -825,13 +909,13 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
     row: FtsNoteQueryRow,
     terms: readonly string[],
   ): { excerpt: string; tags: string[] } => {
-    let cached = noteRawCache.get(row.note_path);
+    let cached = getLruCacheEntry(noteRawCache, row.note_path);
     if (!cached && noteRawFallbackReader) {
       try {
         const fallback = noteRawFallbackReader(row.note_path);
         if (fallback) {
           cached = fallback;
-          noteRawCache.set(row.note_path, fallback);
+          setLruCacheEntry(noteRawCache, row.note_path, fallback);
         }
       } catch {
         // Ignore fallback read failure and degrade gracefully below.
@@ -1092,7 +1176,7 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
           const fallback = noteRawFallbackReader(notePath);
           if (fallback) {
             resolved = fallback;
-            noteRawCache.set(notePath, fallback);
+            setLruCacheEntry(noteRawCache, notePath, fallback);
           }
         } catch {
           // Ignore fallback read failure.

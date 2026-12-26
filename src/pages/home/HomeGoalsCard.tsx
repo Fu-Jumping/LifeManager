@@ -112,4 +112,4 @@ const HomeGoalsCard: React.FC<HomeGoalsCardProps> = ({
   );
 };
 
-export default HomeGoalsCard;
+export default React.memo(HomeGoalsCard);

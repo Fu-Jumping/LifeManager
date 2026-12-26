@@ -21,7 +21,7 @@ import type {
 } from '../shared/ai/providerTypes';
 import { getAIProviderPreset, isPlaceholderProviderBaseUrl } from '../shared/ai/providerPresets';
 import { resolveAIEndpointProfile } from '../shared/ai/endpointProfile';
-import appIconUrl from '../assets/logo.ico';
+import appIconUrl from '../assets/logo-128.webp';
 import { useCoreSpirit } from '../hooks/useAphorism';
 import { getSelectedDirFromMediaSelect, normalizeExportDir } from '../utils/exportPath';
 import {

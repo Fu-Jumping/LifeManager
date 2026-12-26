@@ -308,6 +308,9 @@ const buildAgentUndoableBundle = (
   }
   const executions: AIActionExecution[] = [];
   const undoableActions: AIAssistantUndoableAgentAction[] = [];
+  const parsedBaseMs = Date.parse(nowIso);
+  const baseMs = Number.isFinite(parsedBaseMs) ? parsedBaseMs : Date.now();
+  let undoSeq = 0;
 
   for (const item of toolTrace) {
     const token = item.undoToken?.trim();
@@ -330,6 +333,9 @@ const buildAgentUndoableBundle = (
     existingTokenById.set(executionId, token);
     existingTokens.add(token);
 
+    const itemIso = new Date(baseMs + undoSeq).toISOString();
+    undoSeq += 1;
+
     const summary = (
       item.resultSummary
       || item.argumentSummary
@@ -341,7 +347,7 @@ const buildAgentUndoableBundle = (
       sessionId: meta.sessionId,
       ...(meta.messageId ? { messageId: meta.messageId } : {}),
       runId: meta.runId,
-      executedAt: nowIso,
+      executedAt: itemIso,
       executor: item.riskTier === 'tier_a' ? 'auto' : 'user-confirmed',
       commandName: item.toolName,
       resultSummary: summary,
@@ -360,7 +366,7 @@ const buildAgentUndoableBundle = (
       executionId,
       toolName: item.toolName,
       undoToken: token,
-      executedAt: nowIso,
+      executedAt: itemIso,
     });
   }
 
@@ -2128,7 +2134,7 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
             assistantMessageId: res.assistantMessageId || targetAssistantMsgId,
             status: 'awaiting_approval',
             pendingActions: res.pendingActions,
-            expiresAt: targetPending?.expiresAt ?? nowIso,
+            expiresAt: targetPending?.expiresAt ?? new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
             createdAt: targetPending?.createdAt ?? nowIso,
             updatedAt: nowIso,
           }, true);
@@ -2194,7 +2200,7 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
           assistantMessageId: res.assistantMessageId || targetAssistantMsgId,
           status: 'awaiting_approval',
           pendingActions: res.pendingActions,
-          expiresAt: targetPending?.expiresAt ?? nowIso,
+          expiresAt: targetPending?.expiresAt ?? new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
           createdAt: targetPending?.createdAt ?? nowIso,
           updatedAt: nowIso,
         };

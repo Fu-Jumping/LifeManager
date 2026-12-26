@@ -262,4 +262,4 @@ const HomeHero: React.FC<HomeHeroProps> = ({
   );
 };
 
-export default HomeHero;
+export default React.memo(HomeHero);

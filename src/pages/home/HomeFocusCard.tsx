@@ -99,4 +99,4 @@ const HomeFocusCard: React.FC<HomeFocusCardProps> = ({ view, canRecord, onRecord
   );
 };
 
-export default HomeFocusCard;
+export default React.memo(HomeFocusCard);

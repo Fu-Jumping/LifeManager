@@ -279,7 +279,7 @@ describe('AIAssistantPage weekly reflection conversation (Agent Runtime)', () =>
       sessionId: 'session-hist-refl',
       assistantMessageId: 'msg-hist-letter',
       status: 'awaiting_approval',
-      expiresAt: '2026-04-19T08:30:00.000Z',
+      expiresAt: '2099-01-01T00:00:00.000Z',
       createdAt: '2026-04-18T08:30:00.000Z',
       updatedAt: '2026-04-18T08:30:00.000Z',
       pendingActions: [

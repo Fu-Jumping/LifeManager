@@ -1,5 +1,5 @@
 import React from 'react';
-import loadingIcon from '../assets/loading.ico';
+import loadingIcon from '../assets/logo-128.webp';
 
 interface CustomLoadingProps {
   size?: number;

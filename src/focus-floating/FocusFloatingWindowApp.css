@@ -154,6 +154,22 @@ html.lm-focus-floating-dark .focus-floating-window {
   cursor: default;
 }
 
+.lm-ds-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  line-height: 1;
+  vertical-align: middle;
+}
+
+.lm-ds-icon svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
 .focus-floating-window__close {
   position: absolute;
   top: 7px;

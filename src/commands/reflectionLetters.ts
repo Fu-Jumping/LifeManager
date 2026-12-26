@@ -103,42 +103,80 @@ export const createReflectionLetterCommands = (
           invalidateRawDbSnapshot();
         }
         const letters = await repository.readAll();
-      const targetLetter = letters.find(
-        (letter) => isActiveLetter(letter) && isSameWeek(letter, input.weekStart),
-      );
+        const targetLetter = letters.find(
+          (letter) => isActiveLetter(letter) && isSameWeek(letter, input.weekStart),
+        );
+        const hasLinkedTask = Boolean(
+          targetLetter && (
+            targetLetter.suggestedAction.confirmedTaskId
+            || targetLetter.suggestedAction.status === 'confirmed'
+            || targetLetter.suggestedAction.status === 'rewritten'
+          ),
+        );
+        const carriedPreviousConfirmedTaskId = hasLinkedTask
+          ? targetLetter?.suggestedAction.confirmedTaskId
+          : targetLetter?.suggestedAction.previousConfirmedTaskId;
+        const previousTaskNotice = '本周前一版复盘已写入过任务，确认新行动前可在任务管理中核对';
+        const baseNote = input.suggestedAction.note;
+        const shouldAttachPreviousTaskNotice = hasLinkedTask || Boolean(carriedPreviousConfirmedTaskId);
+        const nextNote = shouldAttachPreviousTaskNotice
+          ? (baseNote?.trim()
+            ? (baseNote.includes(previousTaskNotice) ? baseNote : `${baseNote.trim()}\n${previousTaskNotice}`)
+            : previousTaskNotice)
+          : baseNote;
 
-      const nextLetter: ReflectionLetter = {
-        id: targetLetter?.id ?? input.id ?? createId(),
-        weekStart: input.weekStart,
-        weekEnd: input.weekEnd,
-        generatedAt: input.generatedAt,
-        providerModel: input.providerModel,
-        observations: input.observations,
-        suggestedAction: {
-          title: input.suggestedAction.title,
-          note: input.suggestedAction.note,
-          status: 'suggested',
-        },
-        lastWeekReview: input.lastWeekReview,
-        encouragement: input.encouragement,
-        privacyLevel: 'S1-local',
-        derivedFrom: input.derivedFrom,
-        ...(input.aiOperationDigest ? { aiOperationDigest: input.aiOperationDigest } : {}),
-        createdAt: targetLetter?.createdAt ?? nowIso,
-        updatedAt: nowIso,
-        deletedAt: null,
-      };
+        const nextId = hasLinkedTask && targetLetter
+          ? (input.id && input.id !== targetLetter.id ? input.id : createId())
+          : (targetLetter?.id ?? input.id ?? createId());
 
-      const nextLetters = targetLetter
-        ? letters.map((letter) => (letter.id === nextLetter.id ? nextLetter : letter))
-        : [...letters, nextLetter];
+        const nextLetter: ReflectionLetter = {
+          id: nextId,
+          weekStart: input.weekStart,
+          weekEnd: input.weekEnd,
+          generatedAt: input.generatedAt,
+          providerModel: input.providerModel,
+          observations: input.observations,
+          suggestedAction: {
+            title: input.suggestedAction.title,
+            note: nextNote,
+            status: 'suggested',
+            ...(carriedPreviousConfirmedTaskId
+              ? { previousConfirmedTaskId: carriedPreviousConfirmedTaskId }
+              : {}),
+          },
+          lastWeekReview: input.lastWeekReview,
+          encouragement: input.encouragement,
+          privacyLevel: 'S1-local',
+          derivedFrom: input.derivedFrom,
+          ...(input.aiOperationDigest ? { aiOperationDigest: input.aiOperationDigest } : {}),
+          createdAt: hasLinkedTask ? nowIso : (targetLetter?.createdAt ?? nowIso),
+          updatedAt: nowIso,
+          deletedAt: null,
+        };
 
-      await repository.writeAll(nextLetters);
+        const nextLetters = hasLinkedTask && targetLetter
+          ? [
+            ...letters.map((letter) =>
+              letter.id === targetLetter.id
+                ? {
+                  ...letter,
+                  updatedAt: nowIso,
+                  deletedAt: nowIso,
+                }
+                : letter,
+            ),
+            nextLetter,
+          ]
+          : targetLetter
+            ? letters.map((letter) => (letter.id === nextLetter.id ? nextLetter : letter))
+            : [...letters, nextLetter];
+
+        await repository.writeAll(nextLetters);
 
         return {
           letter: nextLetter,
           letters: nextLetters,
-          created: !targetLetter,
+          created: !targetLetter || hasLinkedTask,
         };
       }),
     getReflectionLetterByWeek: async (weekStart) => {

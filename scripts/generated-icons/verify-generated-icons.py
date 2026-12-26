@@ -25,7 +25,7 @@ def read_manifest_names() -> list[str]:
 
 def expected_paths() -> Iterable[Path]:
     for name in read_manifest_names():
-        yield ICON_DIR / f"{name}.png"
+        yield ICON_DIR / f"{name}.webp"
 
 
 def validate_icon(path: Path) -> dict[str, object]:
@@ -39,8 +39,8 @@ def validate_icon(path: Path) -> dict[str, object]:
         source_bands = source.getbands()
         image = source.convert("RGBA")
 
-    if source_format != "PNG":
-        raise AssertionError(f"{path.name} format is {source_format}, expected PNG")
+    if source_format != "WEBP":
+        raise AssertionError(f"{path.name} format is {source_format}, expected WEBP")
     if "A" not in source_bands:
         raise AssertionError(f"{path.name} does not contain a real alpha channel")
 
@@ -88,7 +88,7 @@ def validate_icon(path: Path) -> dict[str, object]:
 
 def main() -> None:
     paths = list(expected_paths())
-    runtime_paths = sorted(ICON_DIR.glob("*.png"))
+    runtime_paths = sorted(ICON_DIR.glob("*.webp"))
     expected_names = {path.name for path in paths}
     runtime_names = {path.name for path in runtime_paths}
     extra = sorted(runtime_names - expected_names)

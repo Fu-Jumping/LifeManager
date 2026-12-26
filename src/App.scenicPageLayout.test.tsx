@@ -573,8 +573,8 @@ describe('App full-bleed page layout', () => {
     expect(appSource).not.toContain('SHARED_GREENHOUSE_BACKGROUND_PAGE_KEYS');
     expect(appSource).toContain('scheduleStartupPreload(loadPage, {');
     expect(appSource).toContain("priority: 'background',");
-    expect(appSource).toContain('delayMs: index * 120,');
-    expect(appSource).toContain('concurrency: 2,');
+    expect(appSource).toContain('delayMs: 1500 + index * 500,');
+    expect(appSource).toContain('concurrency: 1,');
     expect(appSource).not.toContain('void loadTaskManagerPage();');
     expect(appSource).not.toContain('void loadFocusTimerPage();');
     expect(appSource).not.toContain('void loadProjectCompanionPage();');

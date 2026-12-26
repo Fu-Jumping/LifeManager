@@ -429,13 +429,65 @@ export const AgentPendingApprovalCard = ({
   const isEditsControlled = controlledEditedValuesByToolCallId !== undefined;
   const submittingRef = useRef(false);
   const busyRef = useRef(busy);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const expiresAtMs = Date.parse(pendingRun.expiresAt);
+  const isExpired =
+    pendingRun.status === 'expired'
+    || (Number.isFinite(expiresAtMs) && expiresAtMs <= nowMs);
+  const isExpiredRef = useRef(isExpired);
 
   useEffect(() => {
     busyRef.current = busy;
+    isExpiredRef.current = isExpired;
     if (!busy) {
       submittingRef.current = false;
     }
-  }, [busy, actionSignature, conflictMessage]);
+  }, [busy, isExpired, actionSignature, conflictMessage]);
+
+  useEffect(() => {
+    const syncNow = () => {
+      setNowMs(Date.now());
+    };
+    syncNow();
+
+    const handleVisibilityChange = () => {
+      if (typeof document !== 'undefined' && !document.hidden) {
+        syncNow();
+      }
+    };
+
+    if (typeof window !== 'undefined') {
+      window.addEventListener('focus', syncNow);
+    }
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibilityChange);
+    }
+
+    let timerId: number | undefined;
+    if (
+      typeof window !== 'undefined'
+      && pendingRun.status !== 'expired'
+      && Number.isFinite(expiresAtMs)
+    ) {
+      const remainingMs = expiresAtMs - Date.now();
+      if (remainingMs > 0) {
+        const delayMs = Math.min(60_000, Math.max(100, remainingMs + 50));
+        timerId = window.setTimeout(syncNow, delayMs);
+      }
+    }
+
+    return () => {
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('focus', syncNow);
+        if (timerId !== undefined) {
+          window.clearTimeout(timerId);
+        }
+      }
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibilityChange);
+      }
+    };
+  }, [expiresAtMs, nowMs, pendingRun.status]);
 
   const [uncontrolledSelectedIds, setUncontrolledSelectedIds] = useState<string[]>(() =>
     pendingRun.pendingActions.map((action) => action.toolCallId));
@@ -490,7 +542,12 @@ export const AgentPendingApprovalCard = ({
   }, [editableFieldsByToolCallId, editedValuesByToolCallId, pendingRun.pendingActions, selectedSet]);
 
   const hasConflict = Boolean(conflictMessage && conflictMessage.trim().length > 0);
-  const canApprove = !busy && selectedToolCallIds.length > 0 && validationErrorsByFieldKey.size === 0;
+  const controlsDisabled = busy || isExpired;
+  const canApprove =
+    !busy
+    && !isExpired
+    && selectedToolCallIds.length > 0
+    && validationErrorsByFieldKey.size === 0;
   const isInlineSummary = presentation === 'inline-summary';
   const totalActions = pendingRun.pendingActions.length;
   const approveButtonLabel = isInlineSummary && totalActions > 1
@@ -541,7 +598,7 @@ export const AgentPendingApprovalCard = ({
   };
 
   const handleApproveClick = () => {
-    if (busyRef.current || submittingRef.current) {
+    if (busyRef.current || submittingRef.current || isExpiredRef.current) {
       return;
     }
 
@@ -689,7 +746,7 @@ export const AgentPendingApprovalCard = ({
         >
           <DSCheckbox
             checked={checked}
-            disabled={busy}
+            disabled={controlsDisabled}
             onChange={(nextChecked) => toggleActionSelection(draft.toolCallId, nextChecked)}
           >
             <span style={{ fontWeight: 600, minWidth: 0, overflowWrap: 'anywhere' }}>
@@ -716,7 +773,7 @@ export const AgentPendingApprovalCard = ({
               const inputId = `${instanceId}-${draft.toolCallId}-${spec.field}`;
               const currentValue = edited?.[spec.field] ?? spec.initialValue;
               const fieldError = validationErrorsByFieldKey.get(`${draft.toolCallId}:${spec.field}`);
-              const fieldDisabled = busy || spec.readOnly;
+              const fieldDisabled = controlsDisabled || spec.readOnly;
               return (
                 <div
                   key={spec.field}
@@ -798,6 +855,16 @@ export const AgentPendingApprovalCard = ({
       </div>
 
       <div className="aiwb-card__body">
+        {isExpired ? (
+          <div
+            className="aiwb-candidate-alert aiwb-candidate-alert--error"
+            role="alert"
+            data-testid={`ai-agent-expired-${pendingRun.runId}`}
+          >
+            <div className="aiwb-candidate-alert__text">该确认操作已过期，请重新发起</div>
+          </div>
+        ) : null}
+
         {hasConflict ? (
           <div
             className="aiwb-candidate-alert aiwb-candidate-alert--error"
@@ -856,7 +923,7 @@ export const AgentPendingApprovalCard = ({
               type="button"
               className="aiwb-btn aiwb-btn--outline"
               data-testid={`ai-agent-open-inspector-${pendingRun.runId}`}
-              disabled={busy}
+              disabled={controlsDisabled}
               style={{ border: '1px solid var(--awb-accent-line)' }}
               onClick={onOpenInInspector}
             >
@@ -872,7 +939,7 @@ export const AgentPendingApprovalCard = ({
             onClick={handleRejectClick}
           >
             <CloseIcon size={14} strokeWidth={2.2} />
-            <span>取消操作</span>
+            <span>{isExpired ? '移除' : '取消操作'}</span>
           </button>
         </div>
       </div>

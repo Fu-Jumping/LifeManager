@@ -31,7 +31,7 @@ describe('focus completion reminder', () => {
       showToast,
     });
 
-    expect(createAudio).toHaveBeenCalledWith(expect.stringContaining('sounds/end.wav'));
+    expect(createAudio).toHaveBeenCalledWith(expect.stringContaining('sounds/end.ogg'));
     expect(audio.volume).toBe(0.3);
     expect(audio.play).toHaveBeenCalledTimes(1);
     expect(showToast).toHaveBeenCalledWith({

@@ -319,7 +319,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
   const playSfx = React.useCallback((fileName: 'start' | 'end' | 'break') => {
     if (appSettings?.focus?.sounds?.enabled === false) return;
     try {
-      const audio = new Audio(resolveAppAssetUrl(`sounds/${fileName}.wav`));
+      const audio = new Audio(resolveAppAssetUrl(`sounds/${fileName}.ogg`));
       audio.volume = clampAudioVolume(volume, 50);
       audio.play().catch(() => void 0);
     } catch (error) {

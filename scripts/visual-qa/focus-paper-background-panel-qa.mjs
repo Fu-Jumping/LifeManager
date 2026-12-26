@@ -51,7 +51,7 @@ try {
   await paperThumb.waitFor({ state: 'visible', timeout: 15_000 });
 
   const thumbSrc = await paperThumb.getAttribute('src');
-  check('预设名为纸面光影且缩略图指向 focus-paper-background.png', Boolean(thumbSrc?.includes('focus-paper-background.png')), { thumbSrc });
+  check('预设名为纸面光影且缩略图指向 focus-paper-background.webp', Boolean(thumbSrc?.includes('focus-paper-background.webp')), { thumbSrc });
   // 负向守卫：确认已删除的「沙漏背景 / 植物温室」旧预设不再出现。
   check('无旧沙漏背景/植物温室预设残留', await page.getByRole('img', { name: '沙漏背景' }).count() === 0
     && await page.getByRole('img', { name: '植物温室' }).count() === 0, {
@@ -73,7 +73,7 @@ try {
   await paperThumb.click();
   await page.waitForFunction(() => {
     const card = document.querySelector('[data-testid="focus-main-card"]');
-    return Boolean(card && card.style.backgroundImage.includes('focus-paper-background.png'));
+    return Boolean(card && card.style.backgroundImage.includes('focus-paper-background.webp'));
   }, { timeout: 15_000 });
 
   const selectedEvidence = await page.evaluate(() => {
@@ -84,8 +84,8 @@ try {
       lastBgId: JSON.parse(localStorage.getItem('focusSettings') ?? '{}').lastBgId ?? null,
     };
   });
-  check('选中后普通态主卡应用纸面光影背景', selectedEvidence.backgroundImage.includes('focus-paper-background.png')
-    && selectedEvidence.asset === 'focus-paper-background.png', selectedEvidence);
+  check('选中后普通态主卡应用纸面光影背景', selectedEvidence.backgroundImage.includes('focus-paper-background.webp')
+    && selectedEvidence.asset === 'focus-paper-background.webp', selectedEvidence);
   check('选中状态持久化到本地缓存', selectedEvidence.lastBgId === 'default-focus-hourglass-background', selectedEvidence.lastBgId);
 
   const selectedShot = path.join(outDir, 'focus-background-selected.png');
@@ -97,7 +97,7 @@ try {
   await page.getByTestId('focus-fullscreen-scene').waitFor({ state: 'visible', timeout: 15_000 });
   await page.waitForFunction(() => {
     const scene = document.querySelector('[data-testid="focus-fullscreen-scene"]');
-    return Boolean(scene && scene.style.backgroundImage.includes('focus-paper-background.png'));
+    return Boolean(scene && scene.style.backgroundImage.includes('focus-paper-background.webp'));
   }, { timeout: 15_000 });
   const fullscreenShot = path.join(outDir, 'focus-background-fullscreen.png');
   await page.screenshot({ path: fullscreenShot, animations: 'disabled' });

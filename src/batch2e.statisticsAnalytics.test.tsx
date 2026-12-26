@@ -157,6 +157,8 @@ const makeHabit = (overrides: Partial<Habit> = {}): Habit => ({
 
 describe('Wave 2 Batch 2E — Statistics Analytics Acceptance/Regression', () => {
   beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-26T12:00:00'));
     vi.clearAllMocks();
     mockEnsureLocalMediaAuthorized.mockResolvedValue([]);
     mockAuthorizeLocalMarkdownMedia.mockResolvedValue([]);

@@ -24,7 +24,10 @@ import {
   getTimeAwareWelcomeConfig,
 } from '../../shared/ai/quickTaskModes';
 import type { CompletedActionTarget } from '../../components/AIAssistant/completedActionTargets';
-import { useAIChatModelOptions } from '../../components/AIAssistant/useAIChatModelOptions';
+import {
+  clearAIModelOptionsCache,
+  useAIChatModelOptions,
+} from '../../components/AIAssistant/useAIChatModelOptions';
 import { mergeAIModelOptions } from '../../components/AIAssistant/modelSelectUtils';
 import { isAgentRuntimeAvailable } from '../../services/aiAgentBridge';
 import { DB_UPDATED_EVENT } from '../../services/dbEvents';
@@ -303,10 +306,12 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     const handleDbUpdate = (event: Event) => {
       const detail = (event as CustomEvent).detail as { key?: string } | undefined;
       if (detail?.key === 'settings') {
+        clearAIModelOptionsCache();
         void loadState();
       }
     };
     const handleAiSecretStatusChanged = (event: Event) => {
+      clearAIModelOptionsCache();
       const detail = (event as CustomEvent<AISecretStatus | undefined>).detail;
       if (detail) {
         secretSeq += 1;
@@ -360,6 +365,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     logicalToday,
     defaultInspectorOpen: false,
     bridgeCallbacksRef: storeBridgeRef,
+    onWriteFeedback: handleWriteFeedback,
   });
 
   const findExecutionById = useCallback((executionId: string) => {

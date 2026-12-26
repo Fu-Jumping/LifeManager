@@ -88,4 +88,4 @@ const HomeProjectProgressCard: React.FC<HomeProjectProgressCardProps> = ({
   );
 };
 
-export default HomeProjectProgressCard;
+export default React.memo(HomeProjectProgressCard);

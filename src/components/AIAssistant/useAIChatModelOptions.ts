@@ -26,7 +26,23 @@ export interface UseAIChatModelOptionsResult {
 
 type AIModelDiscoveryServiceResultModels = Awaited<ReturnType<AIModelDiscoveryService['listModels']>>['models'];
 
+const MAX_MODEL_CACHE_ENTRIES = 20;
+
 const cacheStore = new Map<string, AIModelOptionsCacheEntry>();
+
+const setCachedModelOptions = (key: string, entry: AIModelOptionsCacheEntry): void => {
+  if (cacheStore.has(key)) {
+    cacheStore.delete(key);
+  }
+  cacheStore.set(key, entry);
+  while (cacheStore.size > MAX_MODEL_CACHE_ENTRIES) {
+    const oldestKey = cacheStore.keys().next().value;
+    if (oldestKey === undefined) {
+      break;
+    }
+    cacheStore.delete(oldestKey);
+  }
+};
 
 export const clearAIModelOptionsCache = (): void => {
   cacheStore.clear();
@@ -72,6 +88,7 @@ export const useAIChatModelOptions = (
     consumedRefreshTickRef.current = refreshTick;
     // 仅在本次用户显式点击刷新时跳过缓存；后续切换 preset/baseUrl 仍正常命中缓存。
     if (!forceRefresh && cached && isAIModelOptionsCacheFresh(cached.cachedAt, nowRef.current())) {
+      setCachedModelOptions(cacheKey, cached);
       setModels(cached.models);
       setLoading(false);
       setError(null);
@@ -98,8 +115,9 @@ export const useAIChatModelOptions = (
         setModels(result.models);
         if (result.ok) {
           // 只缓存成功结果：失败不落缓存，下次进入页面自动重试而不是静默展示空列表。
-          cacheStore.set(cacheKey, { cachedAt: nowRef.current(), models: result.models });
+          setCachedModelOptions(cacheKey, { cachedAt: nowRef.current(), models: result.models });
         } else {
+          cacheStore.delete(cacheKey);
           setError(
             toUserFriendlyErrorMessage(
               result.error?.message ?? result.message,
@@ -111,6 +129,7 @@ export const useAIChatModelOptions = (
         if (requestIdRef.current !== requestId) {
           return;
         }
+        cacheStore.delete(cacheKey);
         setError(toUserFriendlyErrorMessage(caught, '模型列表获取失败，请检查网络或配置'));
       } finally {
         if (requestIdRef.current === requestId) {

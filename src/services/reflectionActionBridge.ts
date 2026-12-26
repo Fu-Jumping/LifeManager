@@ -264,22 +264,28 @@ export const confirmReflectionLetterAction = async (
       generatedAt: letter.generatedAt,
       updatedAt: letter.updatedAt,
     };
-    const updateResult = await updateReflectionLetterAction(
-      letter.id,
-      isRewritten
-        ? {
-          status: 'rewritten',
-          rewrittenTitle: trimmedTitle,
-          confirmedTaskId,
-        }
-        : {
-          status: 'confirmed',
-          rewrittenTitle: undefined,
-          confirmedTaskId,
-        },
-      context.nowIso,
-      expected,
-    );
+    let updateResult: UpdateReflectionLetterActionResult | undefined;
+    try {
+      updateResult = await updateReflectionLetterAction(
+        letter.id,
+        isRewritten
+          ? {
+            status: 'rewritten',
+            rewrittenTitle: trimmedTitle,
+            confirmedTaskId,
+          }
+          : {
+            status: 'confirmed',
+            rewrittenTitle: undefined,
+            confirmedTaskId,
+          },
+        context.nowIso,
+        expected,
+      );
+    } catch (error) {
+      await Promise.resolve(softDeleteTask(confirmedTaskId, context.nowIso)).catch(() => undefined);
+      throw error;
+    }
     if (!updateResult?.changed) {
       await Promise.resolve(softDeleteTask(confirmedTaskId, context.nowIso)).catch(() => undefined);
       return {

@@ -14,7 +14,7 @@ const makePendingRun = (overrides?: Partial<AgentPendingRunSummary>): AgentPendi
   sessionId: 'session-1',
   assistantMessageId: 'msg-assistant-1',
   status: 'awaiting_approval',
-  expiresAt: '2026-12-11T12:00:00.000Z',
+  expiresAt: '2099-01-01T00:00:00.000Z',
   createdAt: '2026-12-11T10:00:00.000Z',
   updatedAt: '2026-12-11T10:00:00.000Z',
   pendingActions: [

@@ -10,7 +10,7 @@ export const DEFAULT_FOCUS_BACKGROUNDS: FocusBackgroundItem[] = [
   {
     id: FOCUS_HOURGLASS_BACKGROUND_ID,
     name: '纸面光影',
-    path: resolveAppAssetUrl('focus-paper-background.png'),
+    path: resolveAppAssetUrl('focus-paper-background.webp'),
   },
 ];
 
@@ -27,6 +27,7 @@ export const getFocusBackgroundAssetName = (url: string | null | undefined): str
   const value = String(url || '');
   if (!value) return 'none';
   if (value.includes('focustimerbackground.png')) return 'focustimerbackground.png';
+  if (value.includes('focus-paper-background.webp')) return 'focus-paper-background.webp';
   if (value.includes('focus-paper-background.png')) return 'focus-paper-background.png';
   if (value.includes('Defaultpicture.jpg')) return 'Defaultpicture.jpg';
   return 'custom';

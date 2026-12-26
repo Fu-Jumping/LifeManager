@@ -9,10 +9,38 @@ type BootSnapshotWindow = Window & {
   __lmRawDbSnapshotError?: unknown;
 };
 
+export const SNAPSHOT_CACHE_TTL_MS = 2000;
+
 let inflightRawDbSnapshotPromise: Promise<Partial<DBData> | undefined> | null = null;
 let snapshotInvalidationEpoch = 0;
+let snapshotCacheReleaseTimer: ReturnType<typeof setTimeout> | null = null;
 let subscribedDbUpdatedFn: DbSubscribeUpdatedFn | null = null;
 let unsubscribeDbUpdated: (() => void) | null = null;
+
+const clearSnapshotCacheReleaseTimer = (): void => {
+  if (snapshotCacheReleaseTimer !== null) {
+    clearTimeout(snapshotCacheReleaseTimer);
+    snapshotCacheReleaseTimer = null;
+  }
+};
+
+const scheduleSnapshotCacheRelease = (
+  trackedPromise: Promise<Partial<DBData> | undefined>,
+): void => {
+  clearSnapshotCacheReleaseTimer();
+  const timer = setTimeout(() => {
+    if (snapshotCacheReleaseTimer === timer) {
+      snapshotCacheReleaseTimer = null;
+    }
+    if (inflightRawDbSnapshotPromise === trackedPromise) {
+      inflightRawDbSnapshotPromise = null;
+    }
+  }, SNAPSHOT_CACHE_TTL_MS);
+  if (timer && typeof (timer as { unref?: () => void }).unref === 'function') {
+    (timer as { unref: () => void }).unref();
+  }
+  snapshotCacheReleaseTimer = timer;
+};
 
 const readInlineRawDbSnapshotPromise = (): Promise<Partial<DBData> | undefined> | null => {
   if (typeof window === 'undefined') return null;
@@ -136,6 +164,11 @@ export const readRawDbSnapshot = async (): Promise<Partial<DBData> | undefined> 
       }
       if (snapshotInvalidationEpoch !== readEpoch && inflightRawDbSnapshotPromise === trackedPromise) {
         inflightRawDbSnapshotPromise = null;
+      } else if (
+        snapshotInvalidationEpoch === readEpoch
+        && inflightRawDbSnapshotPromise === trackedPromise
+      ) {
+        scheduleSnapshotCacheRelease(trackedPromise);
       }
       return snapshot as Partial<DBData> | undefined;
     })
@@ -147,6 +180,7 @@ export const readRawDbSnapshot = async (): Promise<Partial<DBData> | undefined> 
         }
       }
       if (inflightRawDbSnapshotPromise === trackedPromise) {
+        clearSnapshotCacheReleaseTimer();
         inflightRawDbSnapshotPromise = null;
       }
       throw error;
@@ -163,6 +197,7 @@ export const prewarmRawDbSnapshot = async (): Promise<void> => {
 
 export const invalidateRawDbSnapshot = (): void => {
   snapshotInvalidationEpoch += 1;
+  clearSnapshotCacheReleaseTimer();
   inflightRawDbSnapshotPromise = null;
   clearInlineRawDbSnapshotPromise();
   clearInlineRawDbSnapshotError();
