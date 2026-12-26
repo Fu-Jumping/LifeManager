@@ -353,6 +353,17 @@ html .paper-floating-panel.ant-select-dropdown,
 html .paper-floating-panel.ant-picker-dropdown .ant-picker-panel-container,
 html .paper-floating-panel.ant-dropdown,
 html .paper-floating-panel.ant-dropdown .ant-dropdown-menu,
+html .ant-select-dropdown,
+html .ant-picker-dropdown .ant-picker-panel-container,
+html .ant-dropdown,
+html .ant-dropdown .ant-dropdown-menu {
+  overflow: hidden;
+}
+
+html .paper-floating-panel.ant-select-dropdown,
+html .paper-floating-panel.ant-picker-dropdown .ant-picker-panel-container,
+html .paper-floating-panel.ant-dropdown,
+html .paper-floating-panel.ant-dropdown .ant-dropdown-menu,
 html .paper-floating-panel.ant-popover .ant-popover-container,
 html .ant-select-dropdown,
 html .ant-picker-dropdown .ant-picker-panel-container,
@@ -361,7 +372,6 @@ html .ant-dropdown .ant-dropdown-menu,
 html .ant-popover .ant-popover-container,
 html .ant-popconfirm .ant-popover-container {
   color: var(--lm-paper-text) !important;
-  overflow: hidden;
   border: 1px solid var(--lm-paper-line) !important;
   border-radius: var(--lm-paper-radius-md) !important;
   background: var(--lm-paper-surface) !important;
@@ -394,7 +404,11 @@ html .ant-popconfirm .ant-popover-container {
 
 html .paper-floating-panel.ant-tooltip,
 html .ant-tooltip {
+  --ant-tooltip-arrow-background-color: var(--lm-passive-bubble-bg);
+  --antd-arrow-background-color: var(--lm-passive-bubble-bg);
   filter: drop-shadow(var(--lm-paper-tooltip-drop-shadow)) !important;
+  isolation: isolate;
+  pointer-events: none;
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
 }
@@ -403,26 +417,116 @@ html .paper-floating-panel.ant-tooltip .ant-tooltip-container,
 html .paper-floating-panel.ant-tooltip .ant-tooltip-inner,
 html .ant-tooltip .ant-tooltip-container,
 html .ant-tooltip .ant-tooltip-inner {
+  position: relative;
+  z-index: 1;
   color: var(--lm-paper-text) !important;
-  border-color: var(--lm-paper-line) !important;
+  border: none !important;
+  border-radius: var(--lm-paper-radius-sm) !important;
   background: var(--lm-paper-surface) !important;
+  background-image: none !important;
   box-shadow: none !important;
+  outline: none !important;
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
 }
 
-html .ant-tooltip {
-  pointer-events: none;
-}
-
-html .ant-tooltip .ant-tooltip-container,
-html .ant-tooltip .ant-tooltip-inner {
-  border-radius: var(--lm-paper-radius-sm) !important;
-  box-shadow: none !important;
+html .ant-tooltip .ant-tooltip-arrow {
+  display: none !important;
 }
 
 html .ant-tooltip::after {
+  position: absolute;
+  z-index: 0;
+  display: block;
+  width: 18px;
+  height: 10px;
   background: var(--lm-paper-surface);
+  content: '';
+  pointer-events: none;
+}
+
+html .ant-tooltip-placement-top::after,
+html .ant-tooltip-placement-topLeft::after,
+html .ant-tooltip-placement-topRight::after {
+  bottom: -8px;
+  clip-path: polygon(0 0, 100% 0, 50% 100%);
+}
+
+html .ant-tooltip-placement-top::after {
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+html .ant-tooltip-placement-topLeft::after {
+  left: var(--ant-tooltip-arrow-offset-horizontal, 16px);
+}
+
+html .ant-tooltip-placement-topRight::after {
+  right: var(--ant-tooltip-arrow-offset-horizontal, 16px);
+}
+
+html .ant-tooltip-placement-bottom::after,
+html .ant-tooltip-placement-bottomLeft::after,
+html .ant-tooltip-placement-bottomRight::after {
+  top: -8px;
+  clip-path: polygon(50% 0, 100% 100%, 0 100%);
+}
+
+html .ant-tooltip-placement-bottom::after {
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+html .ant-tooltip-placement-bottomLeft::after {
+  left: var(--ant-tooltip-arrow-offset-horizontal, 16px);
+}
+
+html .ant-tooltip-placement-bottomRight::after {
+  right: var(--ant-tooltip-arrow-offset-horizontal, 16px);
+}
+
+html .ant-tooltip-placement-left::after,
+html .ant-tooltip-placement-leftTop::after,
+html .ant-tooltip-placement-leftBottom::after {
+  right: -8px;
+  width: 10px;
+  height: 18px;
+  clip-path: polygon(0 0, 100% 50%, 0 100%);
+}
+
+html .ant-tooltip-placement-left::after {
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+html .ant-tooltip-placement-leftTop::after {
+  top: var(--ant-tooltip-arrow-offset-vertical, 8px);
+}
+
+html .ant-tooltip-placement-leftBottom::after {
+  bottom: var(--ant-tooltip-arrow-offset-vertical, 8px);
+}
+
+html .ant-tooltip-placement-right::after,
+html .ant-tooltip-placement-rightTop::after,
+html .ant-tooltip-placement-rightBottom::after {
+  left: -8px;
+  width: 10px;
+  height: 18px;
+  clip-path: polygon(100% 0, 0 50%, 100% 100%);
+}
+
+html .ant-tooltip-placement-right::after {
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+html .ant-tooltip-placement-rightTop::after {
+  top: var(--ant-tooltip-arrow-offset-vertical, 8px);
+}
+
+html .ant-tooltip-placement-rightBottom::after {
+  bottom: var(--ant-tooltip-arrow-offset-vertical, 8px);
 }
 
 .ant-popover:not(.ant-popconfirm) .ant-popover-arrow::before,
@@ -508,7 +612,7 @@ html[data-color-mode='dark'] .paper-floating-panel.ant-tooltip .ant-tooltip-inne
 html[data-color-mode='dark'] .ant-tooltip .ant-tooltip-container,
 html[data-color-mode='dark'] .ant-tooltip .ant-tooltip-inner {
   color: var(--lm-paper-text) !important;
-  border-color: var(--lm-paper-line) !important;
+  border: none !important;
   background: var(--lm-paper-surface-elevated) !important;
   background-color: var(--lm-paper-surface-elevated) !important;
   box-shadow: none !important;
@@ -742,6 +846,11 @@ body:has(.task-manager-page-root) .ant-message-error .anticon {
 .pc-dlg-swatch:focus-visible {
   outline: 2px solid var(--lm-paper-accent-strong);
   outline-offset: 2px;
+}
+
+.pc-dlg-swatch:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .pc-dlg-swatch[aria-pressed='true'] {

@@ -81,12 +81,6 @@ html[data-color-mode='dark'] .paper-modal__body.settings-paper.user-options-pape
   scrollbar-width: none;
 }
 
-.settings-nav::-webkit-scrollbar {
-  display: none;
-  width: 0;
-  height: 0;
-}
-
 .settings-nav__group {
   display: flex;
   flex-direction: column;
@@ -1203,7 +1197,7 @@ html[data-color-mode='dark'] .day-stop__bead[data-dot='soil'] { background: #C48
   border-radius: 5px;
   background: var(--lm-paper-fill);
   color: var(--lm-paper-text-secondary);
-  font-size: 8.5px;
+  font-size: 10px;
   font-weight: 700;
   flex-shrink: 0;
 }
@@ -1665,12 +1659,6 @@ html[data-color-mode='dark'] .ai-provider-logo--mono {
     scrollbar-width: none;
     -webkit-mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 22px), transparent 100%);
     mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 22px), transparent 100%);
-  }
-
-  .settings-nav::-webkit-scrollbar {
-    display: none;
-    width: 0;
-    height: 0;
   }
 
   .settings-nav__group {

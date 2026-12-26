@@ -91,6 +91,12 @@ const toggleTool = (
 /** 输入框自适应高度上限（px），与 CSS max-height 保持一致。 */
 const COMPOSER_INPUT_MAX_HEIGHT = 200;
 
+const supportsFieldSizing = (
+  typeof CSS !== 'undefined'
+  && typeof CSS.supports === 'function'
+  && CSS.supports('field-sizing', 'content')
+);
+
 /** 仅单 token 的前导斜杠查询（不含空格或换行）自动唤出 `/` 菜单，避免粘贴路径/多词文本误劫持回车。 */
 const SINGLE_TOKEN_SLASH_PATTERN = /^\/[^\s]*$/;
 
@@ -312,6 +318,9 @@ export const ComposerBar = memo(function ComposerBar({
   }, []);
 
   useLayoutEffect(() => {
+    if (supportsFieldSizing) {
+      return;
+    }
     const node = textareaRef.current;
     if (!node) {
       return;

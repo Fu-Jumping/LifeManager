@@ -1,0 +1,19 @@
+.lm-custom-loading__img {
+  animation: lm-custom-loading-spin 1s linear infinite;
+}
+
+@keyframes lm-custom-loading-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lm-custom-loading__img {
+    animation: none;
+    opacity: 0.85;
+  }
+}

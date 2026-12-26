@@ -60,7 +60,6 @@
   overflow-y: hidden;
   scrollbar-width: none;
 }
-.tm-tablist::-webkit-scrollbar { display: none; }
 .tm-tablist > .seg-thumb {
   position: absolute;
   inset-block: 4px;
@@ -141,7 +140,7 @@
   }
   .focus-topbar__left > .tm-tablist,
   .tm-topbar .tm-tablist {
-    max-inline-size: calc(100vw - 160px);
+    max-inline-size: calc(100dvw - 160px);
     overflow-x: auto;
   }
 }

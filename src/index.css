@@ -15,7 +15,7 @@ body {
   background-color: var(--lm-sidebar-bg);
   color: var(--lm-paper-text);
   transition: background-color 0.3s ease, color 0.3s ease;
-  height: 100vh;
+  height: 100dvh;
   overflow: hidden;
   position: relative;
   isolation: isolate;
@@ -33,8 +33,8 @@ body.focus-floating-window-body #root {
   --floating-window-chrome-background: var(--lm-paper-bg, #FBF9F6);
   --floating-native-corner-radius: 8px;
 
-  width: 100vw;
-  height: 100vh;
+  width: 100dvw;
+  height: 100dvh;
   margin: 0;
   overflow: hidden;
   border-radius: var(--floating-native-corner-radius, 8px);
@@ -54,134 +54,6 @@ html.lm-focus-floating-dark.focus-floating-window-html body,
 html.lm-focus-floating-dark body.focus-floating-window-body,
 html.lm-focus-floating-dark body.focus-floating-window-body #root {
   --floating-window-chrome-background: var(--lm-paper-bg, #161513);
-}
-
-.ant-tooltip {
-  --ant-tooltip-arrow-background-color: var(--lm-passive-bubble-bg);
-  --antd-arrow-background-color: var(--lm-passive-bubble-bg);
-}
-
-.ant-tooltip {
-  filter: var(--lm-passive-tooltip-filter) !important;
-  isolation: isolate;
-}
-
-.ant-tooltip .ant-tooltip-container {
-  position: relative;
-  z-index: 1;
-  background: var(--lm-passive-bubble-bg) !important;
-  background-image: none !important;
-  color: var(--lm-passive-bubble-text) !important;
-  border: none !important;
-  border-radius: var(--lm-passive-bubble-radius) !important;
-  box-shadow: none !important;
-  outline: none !important;
-}
-
-.ant-tooltip .ant-tooltip-inner {
-  background: transparent !important;
-  border: none !important;
-  box-shadow: none !important;
-  color: inherit !important;
-}
-
-.ant-tooltip .ant-tooltip-arrow {
-  display: none !important;
-}
-
-.ant-tooltip::after {
-  position: absolute;
-  z-index: 0;
-  display: block;
-  width: 18px;
-  height: 10px;
-  background: var(--lm-passive-bubble-bg);
-  content: '';
-  pointer-events: none;
-}
-
-.ant-tooltip-placement-top::after,
-.ant-tooltip-placement-topLeft::after,
-.ant-tooltip-placement-topRight::after {
-  bottom: -8px;
-  clip-path: polygon(0 0, 100% 0, 50% 100%);
-}
-
-.ant-tooltip-placement-top::after {
-  left: 50%;
-  transform: translateX(-50%);
-}
-
-.ant-tooltip-placement-topLeft::after {
-  left: var(--ant-tooltip-arrow-offset-horizontal, 16px);
-}
-
-.ant-tooltip-placement-topRight::after {
-  right: var(--ant-tooltip-arrow-offset-horizontal, 16px);
-}
-
-.ant-tooltip-placement-bottom::after,
-.ant-tooltip-placement-bottomLeft::after,
-.ant-tooltip-placement-bottomRight::after {
-  top: -8px;
-  clip-path: polygon(50% 0, 100% 100%, 0 100%);
-}
-
-.ant-tooltip-placement-bottom::after {
-  left: 50%;
-  transform: translateX(-50%);
-}
-
-.ant-tooltip-placement-bottomLeft::after {
-  left: var(--ant-tooltip-arrow-offset-horizontal, 16px);
-}
-
-.ant-tooltip-placement-bottomRight::after {
-  right: var(--ant-tooltip-arrow-offset-horizontal, 16px);
-}
-
-.ant-tooltip-placement-left::after,
-.ant-tooltip-placement-leftTop::after,
-.ant-tooltip-placement-leftBottom::after {
-  right: -8px;
-  width: 10px;
-  height: 18px;
-  clip-path: polygon(0 0, 100% 50%, 0 100%);
-}
-
-.ant-tooltip-placement-left::after {
-  top: 50%;
-  transform: translateY(-50%);
-}
-
-.ant-tooltip-placement-leftTop::after {
-  top: var(--ant-tooltip-arrow-offset-vertical, 8px);
-}
-
-.ant-tooltip-placement-leftBottom::after {
-  bottom: var(--ant-tooltip-arrow-offset-vertical, 8px);
-}
-
-.ant-tooltip-placement-right::after,
-.ant-tooltip-placement-rightTop::after,
-.ant-tooltip-placement-rightBottom::after {
-  left: -8px;
-  width: 10px;
-  height: 18px;
-  clip-path: polygon(100% 0, 0 50%, 100% 100%);
-}
-
-.ant-tooltip-placement-right::after {
-  top: 50%;
-  transform: translateY(-50%);
-}
-
-.ant-tooltip-placement-rightTop::after {
-  top: var(--ant-tooltip-arrow-offset-vertical, 8px);
-}
-
-.ant-tooltip-placement-rightBottom::after {
-  bottom: var(--ant-tooltip-arrow-offset-vertical, 8px);
 }
 
 /* Micro-texture Noise Overlay - Moved to App.tsx component for better lifecycle management,
@@ -412,30 +284,7 @@ html.lm-focus-floating-dark body.focus-floating-window-body #root {
 }
 
 .transient-scrollbars {
-  --lm-scrollbar-thumb: transparent;
-  --lm-scrollbar-size: 0px;
   scrollbar-width: none;
-  scrollbar-color: transparent transparent;
-}
-
-.transient-scrollbars::-webkit-scrollbar,
-.transient-scrollbars::-webkit-scrollbar-track,
-.transient-scrollbars::-webkit-scrollbar-track-piece,
-.transient-scrollbars::-webkit-scrollbar-corner,
-.transient-scrollbars::-webkit-scrollbar-thumb,
-.transient-scrollbars::-webkit-scrollbar-button,
-.transient-scrollbars::-webkit-scrollbar-button:single-button,
-.transient-scrollbars::-webkit-scrollbar-button:double-button {
-  background: transparent;
-  border: none;
-  box-shadow: none;
-  width: 0;
-  height: 0;
-  display: none;
-}
-
-.transient-scrollbars.is-scrolling {
-  --lm-scrollbar-thumb: var(--lm-paper-line-strong);
 }
 
 /* Markdown Editor Customization */

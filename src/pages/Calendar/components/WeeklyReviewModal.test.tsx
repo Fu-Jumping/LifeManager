@@ -104,7 +104,7 @@ describe('WeeklyReviewModal packaged editor regression', () => {
     expect(dialog.querySelector('[style*="80vh"]')).toBeNull();
     const css = nodeFs.readFileSync('src/pages/Calendar/calendar-paper.css', 'utf8');
     expect(css).toContain('.calendar-paper-review-modal .ant-modal-container');
-    expect(css).toMatch(/\.calendar-paper-review-modal \.ant-modal-container\s*\{[^}]*max-height:\s*calc\(100vh - 32px\);/s);
+    expect(css).toMatch(/\.calendar-paper-review-modal \.ant-modal-container\s*\{[^}]*max-height:\s*calc\(100dvh - 32px\);/s);
     expect(css).toContain('.calendar-paper-review-modal .ant-modal-body');
     expect(css).toMatch(/\.calendar-paper-review-modal \.ant-modal-body\s*\{[^}]*display:\s*flex;/s);
     expect(css).toContain('.calendar-paper-review-layout');

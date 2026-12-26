@@ -1051,7 +1051,7 @@ body[data-color-mode='dark'] .lm-ds-segmented-item--selected {
 .lm-ds-avatar--tiny {
   width: var(--lm-ds-size-tiny, 16px);
   height: var(--lm-ds-size-tiny, 16px);
-  font-size: 9px;
+  font-size: 10px;
 }
 
 .lm-ds-avatar--small {

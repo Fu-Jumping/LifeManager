@@ -101,9 +101,23 @@ export const DSTextarea = React.forwardRef<HTMLTextAreaElement, DSTextareaProps>
       if (!autoSizeEnabled || supportsFieldSizing) return;
       const el = innerRef.current;
       if (!el) return;
-      el.style.height = 'auto';
-      const measured = el.scrollHeight;
-      if (measured > 0) el.style.height = `${measured}px`;
+      const measureHeight = () => {
+        el.style.height = 'auto';
+        const measured = el.scrollHeight;
+        if (measured > 0) el.style.height = `${measured}px`;
+      };
+      measureHeight();
+
+      if (typeof ResizeObserver === 'undefined') return;
+      let lastWidth = el.clientWidth;
+      const observer = new ResizeObserver(() => {
+        const nextWidth = el.clientWidth;
+        if (Math.abs(nextWidth - lastWidth) <= 0.5) return;
+        lastWidth = nextWidth;
+        measureHeight();
+      });
+      observer.observe(el);
+      return () => observer.disconnect();
     }, [autoSizeEnabled, currentValue]);
 
     const autoSizeStyle = autoSizeEnabled

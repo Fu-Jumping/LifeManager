@@ -481,6 +481,7 @@ export interface ElectronAPI {
   // 窗口控制
   minimize: () => void;
   toggleMaximize: () => void;
+  isMaximized?: () => Promise<boolean>;
   setWindowFullscreen?: (enabled: boolean) => Promise<boolean>;
   close: () => void;
 

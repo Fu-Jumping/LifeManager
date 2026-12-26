@@ -370,7 +370,7 @@ describe('ChatShell clarificationDock 插槽（输入框上方提问卡片）', 
       /\.aiwb-composer__pills\s*\{[^}]*flex-wrap:\s*nowrap/s,
     );
     expect(aiAssistantCss).toMatch(
-      /\.aiwb-workspace\[data-overlay-mode="both"\]\s*\.aiwb-panel\[data-open="true"\],\s*\n\s*\.aiwb-workspace\[data-overlay-mode="both"\]\s*\.aiwb-panel__inner\s*\{[^}]*width:\s*min\(400px,\s*calc\(100vw - 88px\)\)/,
+      /\.aiwb-workspace\[data-overlay-mode="both"\]\s*\.aiwb-panel\[data-open="true"\],\s*\n\s*\.aiwb-workspace\[data-overlay-mode="both"\]\s*\.aiwb-panel__inner\s*\{[^}]*width:\s*min\(400px,\s*calc\(100dvw - 88px\)\)/,
     );
     expect(aiAssistantCss).toMatch(/\.aiwb-send\s*\{[^}]*flex:\s*none/s);
 

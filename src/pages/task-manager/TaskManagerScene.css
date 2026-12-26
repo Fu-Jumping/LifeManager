@@ -1181,12 +1181,6 @@
   overflow-y: auto;
 }
 
-.task-manager-figma-scene .transient-scrollbars::-webkit-scrollbar,
-.task-manager-paper-popover .transient-scrollbars::-webkit-scrollbar {
-  width: 0;
-  height: 0;
-}
-
 .task-manager-scroll-fade-y {
   scrollbar-width: none;
   -webkit-mask-image: linear-gradient(
@@ -1361,11 +1355,6 @@
   overflow: auto;
   width: 100%;
   height: auto;
-}
-
-.task-manager-table-view__scroll::-webkit-scrollbar {
-  width: 0;
-  height: 0;
 }
 
 .task-manager-table-view__surface,
@@ -2540,7 +2529,7 @@
 }
 
 .task-manager-filter-panel {
-  width: min(520px, calc(100vw - 48px));
+  width: min(520px, calc(100dvw - 48px));
   border: 1px solid var(--lm-paper-line);
   border-radius: 12px;
   background: var(--lm-paper-surface);

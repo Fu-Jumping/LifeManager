@@ -11,7 +11,7 @@ describe('global floating overlay styles', () => {
     expect(paperOverlaysCss).toMatch(/--lm-passive-bubble-bg:\s*var\(--lm-paper-surface\)\s*;/);
     expect(paperOverlaysCss).toMatch(/--lm-passive-bubble-text:\s*var\(--lm-paper-text\)\s*;/);
     expect(paperOverlaysCss).toMatch(/--lm-passive-bubble-radius:\s*var\(--lm-paper-radius-md\)\s*;/);
-    expect(indexCss).toMatch(
+    expect(paperOverlaysCss).toMatch(
       /\.ant-tooltip\s*\{[\s\S]*--antd-arrow-background-color:\s*var\(--lm-passive-bubble-bg\)\s*;/,
     );
     expect(paperOverlaysCss).toMatch(
@@ -47,11 +47,11 @@ describe('global floating overlay styles', () => {
     expect(paperOverlaysCss).toMatch(
       /--lm-floating-panel-outline-shadow:\s*inset 0 0 0 1px var\(--lm-paper-line\)\s*;/,
     );
-    expect(indexCss).toMatch(
+    expect(paperOverlaysCss).toMatch(
       /\.ant-tooltip\s+\.ant-tooltip-arrow\s*\{[\s\S]*display:\s*none\s*!important\s*;/,
     );
-    expect(indexCss).toMatch(
-      /\.ant-tooltip::after\s*\{[\s\S]*background:\s*var\(--lm-passive-bubble-bg\)\s*;/,
+    expect(paperOverlaysCss).toMatch(
+      /\.ant-tooltip::after\s*\{[\s\S]*background:\s*var\(--lm-paper-surface\)\s*;/,
     );
     expect(paperOverlaysCss).toMatch(
       /\.ant-popover:not\(\.ant-popconfirm\)\s+\.ant-popover-arrow::before,\s*\.ant-popconfirm\s+\.ant-popover-arrow::before\s*\{[\s\S]*background:\s*var\(--lm-paper-surface\)\s*!important\s*;/,

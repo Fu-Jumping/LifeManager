@@ -388,7 +388,8 @@ describe('App shell bug fixes', () => {
     const overlayCss = nodeFs.readFileSync('src/styles/overlay-scrollbars.css', 'utf8');
 
     expect(sharedCss).not.toContain('scrollbar-gutter: stable');
-    expect(indexCss).toContain('--lm-scrollbar-thumb: var(--lm-paper-line-strong);');
+    expect(indexCss).toMatch(/\.transient-scrollbars\s*\{[^}]*scrollbar-width:\s*none\s*;/);
+    expect(indexCss).not.toContain('--lm-scrollbar-thumb');
     expect(indexCss).not.toContain('rgba(15, 23, 42, 0.34)');
     expect(overlayCss).toContain('scrollbar-width: none !important;');
     expect(overlayCss).toContain('--lm-overlay-scrollbar-thumb');

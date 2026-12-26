@@ -1825,7 +1825,7 @@ select.chip:focus {
 }
 
 .sleep-handle span {
-  font-size: 8.5px;
+  font-size: 10px;
   line-height: 1;
 }
 
@@ -2182,7 +2182,7 @@ select.chip:focus {
   background: var(--h-bg);
   color: var(--h-text-3);
   font-style: normal;
-  font-size: 9.5px;
+  font-size: 10.5px;
   font-variant-numeric: tabular-nums;
 }
 
@@ -2276,7 +2276,7 @@ select.chip:focus {
 
 .chart-x em {
   font-style: normal;
-  font-size: 9.5px;
+  font-size: 10.5px;
 }
 
 .chart-col.is-selected .chart-x b {
@@ -2550,10 +2550,6 @@ select.chip:focus {
     overflow-x: auto;
     overflow-y: hidden;
     scrollbar-width: none;
-  }
-
-  .health-rail__list::-webkit-scrollbar {
-    display: none;
   }
 
   .health-side-row {

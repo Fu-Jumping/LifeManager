@@ -872,7 +872,7 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
                   </Select>
                 </Form.Item>
                 <Form.Item name="color" label="颜色">
-                  <PcColorSwatchField options={PRESET_COLORS} ariaLabel="任务颜色标记" />
+                  <PcColorSwatchField options={PRESET_COLORS} ariaLabel="任务颜色标记" disabled={isSaving} />
                 </Form.Item>
               </div>
 

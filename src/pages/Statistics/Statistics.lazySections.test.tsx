@@ -197,7 +197,7 @@ describe('Statistics Figma scene sections', () => {
     expect(screen.queryByTestId('progress-statistics')).not.toBeInTheDocument();
   });
 
-  it('toggles transient scrollbar state only on whitelisted card scroll containers', async () => {
+  it('keeps stateless transient-scrollbars class only on whitelisted card scroll containers', async () => {
     const { default: Statistics } = await import('./index');
 
     render(
@@ -215,19 +215,10 @@ describe('Statistics Figma scene sections', () => {
     expect(scrollContainer).not.toHaveClass('is-scrolling');
     expect(screen.queryByTestId('statistics-scroll-container')).not.toBeInTheDocument();
 
-    vi.useFakeTimers();
-    try {
-      fireEvent.scroll(scrollContainer, { target: { scrollTop: 180 } });
-      expect(scrollContainer).toHaveClass('is-scrolling');
-
-      act(() => {
-        vi.advanceTimersByTime(1000);
-      });
-
-      expect(scrollContainer).not.toHaveClass('is-scrolling');
-    } finally {
-      vi.useRealTimers();
-    }
+    fireEvent.scroll(scrollContainer, { target: { scrollTop: 180 } });
+    expect(scrollContainer.scrollTop).toBe(180);
+    expect(scrollContainer).toHaveClass('transient-scrollbars');
+    expect(scrollContainer).not.toHaveClass('is-scrolling');
   });
 
   it('STAT-01: consumes initialCategoryKey only after loading completes and avoids re-reading db', async () => {

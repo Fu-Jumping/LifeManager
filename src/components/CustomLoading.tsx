@@ -1,29 +1,30 @@
 import React from 'react';
 import loadingIcon from '../assets/logo-128.webp';
+import './CustomLoading.css';
 
 interface CustomLoadingProps {
   size?: number;
   style?: React.CSSProperties;
+  decorative?: boolean;
 }
 
-const CustomLoading: React.FC<CustomLoadingProps> = ({ size = 32, style }) => {
+const CustomLoading: React.FC<CustomLoadingProps> = ({ size = 32, style, decorative = false }) => {
   return (
-    <div 
-      style={{ 
-        display: 'flex', 
-        justifyContent: 'center', 
+    <div
+      style={{
+        display: 'flex',
+        justifyContent: 'center',
         alignItems: 'center',
-        ...style 
+        ...style,
       }}
     >
-      <img 
-        src={loadingIcon} 
-        alt="加载中" 
-        width={size} 
+      <img
+        src={loadingIcon}
+        alt={decorative ? '' : '加载中'}
+        aria-hidden={decorative ? true : undefined}
+        width={size}
         height={size}
-        style={{
-          animation: 'spin 1s linear infinite',
-        }} 
+        className="lm-custom-loading__img"
       />
     </div>
   );

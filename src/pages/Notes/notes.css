@@ -238,7 +238,7 @@
   top: calc(100% + 10px);
   right: 0;
   z-index: 20;
-  width: min(320px, calc(100vw - 64px));
+  width: min(320px, calc(100dvw - 64px));
   padding: 14px;
   border: 1px solid var(--lm-floating-panel-border);
   border-radius: var(--lm-floating-panel-radius);
@@ -730,12 +730,6 @@
   z-index: 1;
 }
 
-.notes-toolbar-row::-webkit-scrollbar {
-  display: none;
-  width: 0;
-  height: 0;
-}
-
 .notes-toolbar-sep {
   width: 1px;
   height: 15px;
@@ -920,7 +914,7 @@
 .mdxeditor-popup-container {
   position: fixed !important;
   inset: 0 auto auto 0 !important;
-  width: 100vw !important;
+  width: 100dvw !important;
   height: 0 !important;
   overflow: visible !important;
   pointer-events: none;
@@ -1438,7 +1432,7 @@ body.notes-mdxeditor-dark-mode .notes-toolbar-tooltip {
   background: var(--lm-paper-surface-elevated);
   border: 1px solid var(--lm-paper-line);
   color: var(--notes-editor-fg);
-  max-height: min(280px, calc(100vh - 120px));
+  max-height: min(280px, calc(100dvh - 120px));
   overflow-y: auto;
   overscroll-behavior: contain;
 }
@@ -2609,7 +2603,7 @@ html[data-color-mode='dark'] #page-notes .notes-mdxeditor [class*='rootContentEd
 }
 
 .notes-more-dropdown .ant-dropdown-menu {
-  max-height: min(440px, calc(100vh - 96px));
+  max-height: min(440px, calc(100dvh - 96px));
   overflow-y: auto;
   overscroll-behavior: contain;
 }

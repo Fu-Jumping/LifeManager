@@ -885,7 +885,7 @@ const ProjectQuickEditModal: React.FC<ProjectQuickEditModalProps> = ({
           </Form.Item>
           <Form.Item label="标识色">
             <Form.Item name="color" noStyle>
-              <PcColorSwatchField options={PROJECT_SWATCH_COLORS} ariaLabel="标识色" />
+              <PcColorSwatchField options={PROJECT_SWATCH_COLORS} ariaLabel="标识色" disabled={saving || deleting} />
             </Form.Item>
           </Form.Item>
         </div>

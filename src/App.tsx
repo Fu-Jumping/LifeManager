@@ -24,7 +24,13 @@ import {
   setExternalAgentLeaseState,
 } from './services/externalAgentLeaseState';
 import { hasVisibleOverlay } from './utils/overlayVisibility';
-import { safeLocalStorageRemoveItem, safeLocalStorageSetItem } from './utils/storage';
+import {
+  safeLocalStorageGetItem,
+  safeLocalStorageRemoveItem,
+  safeLocalStorageSetItem,
+  safeSessionStorageGetItem,
+  safeSessionStorageSetItem,
+} from './utils/storage';
 import { SpectatorModeBanner } from './components/SpectatorModeBanner';
 import { GlobalOverlayScrollbars } from './components/GlobalOverlayScrollbars';
 import { registerGlobalToastHandler } from './services/globalToast';
@@ -673,7 +679,7 @@ const AppInner: React.FC = () => {
       }
       // Show only once per session and honour the startup snapshot preference.
       return readStartupSnapshotSplashPreference()
-        && !sessionStorage.getItem('splashShown');
+        && !safeSessionStorageGetItem('splashShown');
   });
 
   const [currentKey, setCurrentKey] = useState(() => resolveInitialPageKey(visualPage));
@@ -707,11 +713,11 @@ const AppInner: React.FC = () => {
     resolveInitialNotesEntryMode(visualPage)
   ));
   const [menuItems, setMenuItems] = useState<SidebarMenuNavItem[]>(() => {
-    const savedOrder = localStorage.getItem(SIDEBAR_ORDER_STORAGE_KEY);
+    const savedOrder = safeLocalStorageGetItem(SIDEBAR_ORDER_STORAGE_KEY);
     if (savedOrder) {
       try {
         const orderKeys = JSON.parse(savedOrder) as string[];
-        const savedVersion = localStorage.getItem(SIDEBAR_ORDER_VERSION_KEY);
+        const savedVersion = safeLocalStorageGetItem(SIDEBAR_ORDER_VERSION_KEY);
         if (
           Array.isArray(orderKeys)
           && savedVersion !== SIDEBAR_ORDER_VERSION
@@ -734,8 +740,10 @@ const AppInner: React.FC = () => {
           const newItems = sidebarItems.filter((i) => !seenKeys.has(i.key));
           return [...orderedItems, ...newItems];
         }
+        safeLocalStorageRemoveItem(SIDEBAR_ORDER_STORAGE_KEY);
       } catch {
         // Ignore corrupted sidebar order and fall back to defaults.
+        safeLocalStorageRemoveItem(SIDEBAR_ORDER_STORAGE_KEY);
       }
     }
     return sidebarItems;
@@ -743,7 +751,7 @@ const AppInner: React.FC = () => {
 
   const [isFocusFullscreen, setIsFocusFullscreen] = useState(false);
   const [collapsed, setCollapsed] = useState(() => {
-    const saved = localStorage.getItem('sidebarCollapsed');
+    const saved = safeLocalStorageGetItem('sidebarCollapsed');
     return saved === null ? true : saved === 'true'; // Default to true (collapsed)
   });
   const prevCollapsedBeforeAIRef = useRef<boolean | null>(null);
@@ -806,7 +814,7 @@ const AppInner: React.FC = () => {
       releaseBootSplash();
       markRendererMounted();
       setShowSplash(false);
-      sessionStorage.setItem('splashShown', 'true');
+      safeSessionStorageSetItem('splashShown', 'true');
     }, 2000);
 
     return () => {
@@ -827,6 +835,7 @@ const AppInner: React.FC = () => {
     let cancelled = false;
     let receivedLivePush = false;
     let syncSeq = 0;
+    let receiptSeq = 0;
     let currentBatchId: string | null = null;
     let prevLease: ExternalAgentLeaseState = getExternalAgentLeaseState();
     const api = window.electronAPI;
@@ -843,6 +852,7 @@ const AppInner: React.FC = () => {
       if (!batchId) {
         return;
       }
+      const seq = ++receiptSeq;
       let mutatedCount = 1;
       let actionSummary = finishedLease.currentActionSummary ?? null;
       try {
@@ -860,7 +870,13 @@ const AppInner: React.FC = () => {
       } catch {
         // 读取审计批次失败时仍展示基础完成回执
       }
-      if (cancelled || !isMountedRef.current || getExternalAgentLeaseState().mode !== 'idle') {
+      if (
+        cancelled
+        || !isMountedRef.current
+        || seq !== receiptSeq
+        || getExternalAgentLeaseState().mode !== 'idle'
+        || currentBatchId !== null
+      ) {
         return;
       }
       clearReceiptTimer();
@@ -926,14 +942,16 @@ const AppInner: React.FC = () => {
         setExternalMutatedCount(0);
       }
 
+      setExternalAgentLeaseState(nextState);
+
       if (nextState.mode !== 'idle') {
+        receiptSeq += 1;
         clearReceiptTimer();
         setRecentExternalReceipt(null);
       } else if (previous.mode === 'active_write_lease' && previous.batchId) {
         void showCompletionReceipt(previous);
       }
 
-      setExternalAgentLeaseState(nextState);
       void syncMutatedCountForBatch(nextBatchId, nextState.mode);
     };
 
@@ -1028,7 +1046,7 @@ const AppInner: React.FC = () => {
         setUserSettings(settings);
         if (settings.interface?.showSplashScreen === false) {
           setShowSplash(false);
-          sessionStorage.setItem('splashShown', 'true');
+          safeSessionStorageSetItem('splashShown', 'true');
         }
       } catch {
         // 忽略初始化设置读取异常，保留默认界面配置。
@@ -1268,7 +1286,7 @@ const AppInner: React.FC = () => {
 
   useEffect(() => {
     // 清理旧版遗留的 focus_active 标记，改为直接以主进程实时运行态为准。
-    localStorage.removeItem('focus_active');
+    safeLocalStorageRemoveItem('focus_active');
     const api = window.electronAPI;
     let cancelled = false;
     let receivedLivePush = false;
@@ -1365,6 +1383,8 @@ const AppInner: React.FC = () => {
   useEffect(() => {
     const api = (window as unknown as { electronAPI?: Window['electronAPI'] }).electronAPI;
     const cleanups: Array<() => void> = [];
+    let cancelled = false;
+    let receivedMaximizedPush = false;
     
     // Zoom handling
     if (api?.onZoomChanged) {
@@ -1386,11 +1406,21 @@ const AppInner: React.FC = () => {
     // Window maximization handling
     if (api?.onMaximizedChange) {
       const cleanup = api.onMaximizedChange((isMax) => {
+        receivedMaximizedPush = true;
         setIsMaximized(isMax);
       });
       if (cleanup) {
         cleanups.push(cleanup);
       }
+    }
+    if (api?.isMaximized) {
+      void api.isMaximized()
+        .then((isMax) => {
+          if (!cancelled && !receivedMaximizedPush) {
+            setIsMaximized(Boolean(isMax));
+          }
+        })
+        .catch(() => undefined);
     }
 
     if (api?.onFocusPersistError) {
@@ -1412,6 +1442,7 @@ const AppInner: React.FC = () => {
     }
 
     return () => {
+      cancelled = true;
       cleanups.forEach((cleanup) => cleanup());
     };
   }, [messageApi]);
@@ -2253,7 +2284,7 @@ const AppInner: React.FC = () => {
 
   const handleSplashFinish = useCallback(() => {
       setShowSplash(false);
-      sessionStorage.setItem('splashShown', 'true');
+      safeSessionStorageSetItem('splashShown', 'true');
   }, []);
 
   if (
@@ -2275,7 +2306,7 @@ const AppInner: React.FC = () => {
               releaseBootSplash();
               markRendererMounted();
               setShowSplash(false);
-              sessionStorage.setItem('splashShown', 'true');
+              safeSessionStorageSetItem('splashShown', 'true');
             }}
           >
             <Suspense fallback={null}>
@@ -2285,10 +2316,10 @@ const AppInner: React.FC = () => {
           </SectionErrorBoundary>
         ) : null}
         <Layout
-          className={`lm-app-shell lm-app-shell--ambient-chrome${isMaximized ? ' lm-app-shell--maximized' : ''}${isFocusFullscreen ? ' lm-app-shell--fullscreen' : (collapsed ? ' lm-app-shell--sidebar-collapsed' : ' lm-app-shell--sidebar-expanded')}`}
+          className={`lm-app-shell lm-app-shell--ambient-chrome${isFocusFullscreen ? ' lm-app-shell--fullscreen' : (collapsed ? ' lm-app-shell--sidebar-collapsed' : ' lm-app-shell--sidebar-expanded')}`}
           data-testid="lm-app-shell"
           style={{
-            height: '100vh',
+            height: '100dvh',
             overflow: 'hidden',
           } as React.CSSProperties}
         >

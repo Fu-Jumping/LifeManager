@@ -1,4 +1,4 @@
-import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import '@testing-library/jest-dom';
 import DailySummary from './DailySummary';
@@ -198,26 +198,17 @@ describe('DailySummary 自选按钮', () => {
     deferred.resolve?.(createDbSnapshot());
   }, 30000);
 
-  it('主滚动容器只在滚动期间显示滚动条样式', async () => {
+  it('主滚动容器保持无状态 transient-scrollbars 类名且不触发滚动重渲染', async () => {
     render(<DailySummary />);
 
     const scrollContainer = await screen.findByTestId('daily-summary-scroll-container');
     expect(scrollContainer).toHaveClass('transient-scrollbars');
     expect(scrollContainer).not.toHaveClass('is-scrolling');
 
-    vi.useFakeTimers();
-    try {
-      fireEvent.scroll(scrollContainer, { target: { scrollTop: 120 } });
-      expect(scrollContainer).toHaveClass('is-scrolling');
-
-      act(() => {
-        vi.advanceTimersByTime(1000);
-      });
-
-      expect(scrollContainer).not.toHaveClass('is-scrolling');
-    } finally {
-      vi.useRealTimers();
-    }
+    fireEvent.scroll(scrollContainer, { target: { scrollTop: 120 } });
+    expect(scrollContainer.scrollTop).toBe(120);
+    expect(scrollContainer).toHaveClass('transient-scrollbars');
+    expect(scrollContainer).not.toHaveClass('is-scrolling');
   }, 30000);
 
   it('三态日期控件使用互斥选中结构', async () => {

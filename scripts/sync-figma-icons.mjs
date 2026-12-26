@@ -69,7 +69,6 @@ const FIGMA_ICON_SOURCES = {
   'home': { kind: 'figma-icon', file: '284-39.svg' },
   'sidebar-left': { kind: 'home-asset', file: 'imgSidebarLeft.svg' },
   'sidebar-left-filled': { kind: 'home-asset', file: 'imgSidebarLeft.svg', filledVariant: 'sidebar-left' },
-  'sidebar-open': { kind: 'home-asset', file: 'imgSidebarLeft.svg' },
   'sidebar-close': { kind: 'figma-icon', file: '265-60.svg' },
   'sidebar-right': { kind: 'figma-icon', file: '233-283.svg' },
   'sidebar-right-filled': { kind: 'figma-icon', file: '233-283.svg', filledVariant: 'sidebar-right' },

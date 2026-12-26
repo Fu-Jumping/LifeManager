@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import '@testing-library/jest-dom';
 import dayjs from 'dayjs';
@@ -139,31 +139,17 @@ describe('TaskManager gantt grid regression', () => {
     expect(screen.queryByText('Task')).not.toBeInTheDocument();
   });
 
-  it('shows transient scrollbar state on the default task list container', async () => {
+  it('keeps stateless transient-scrollbars class on the default task list container without is-scrolling', async () => {
     render(<TaskManager />);
 
     const scrollContainer = await screen.findByTestId('task-manager-table-scroll');
     expect(scrollContainer).toHaveClass('transient-scrollbars');
     expect(scrollContainer).not.toHaveClass('is-scrolling');
 
-    vi.useFakeTimers();
-    try {
-      await act(async () => {
-        fireEvent.scroll(scrollContainer, { target: { scrollTop: 96 } });
-        vi.advanceTimersByTime(16);
-        await Promise.resolve();
-      });
-      expect(scrollContainer).toHaveClass('is-scrolling');
-
-      await act(async () => {
-        vi.advanceTimersByTime(1000);
-        await Promise.resolve();
-      });
-
-      expect(scrollContainer).not.toHaveClass('is-scrolling');
-    } finally {
-      vi.useRealTimers();
-    }
+    fireEvent.scroll(scrollContainer, { target: { scrollTop: 96 } });
+    expect(scrollContainer.scrollTop).toBe(96);
+    expect(scrollContainer).toHaveClass('transient-scrollbars');
+    expect(scrollContainer).not.toHaveClass('is-scrolling');
   });
 
   it('renders Chinese recurring and empty-state labels in the active gantt implementation', async () => {

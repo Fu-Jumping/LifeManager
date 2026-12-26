@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useTransientScrollbar } from './useTransientScrollbar';
@@ -17,10 +17,11 @@ function ScrollbarHarness({ hideDelayMs = 200 }: { hideDelayMs?: number }) {
 describe('useTransientScrollbar', () => {
   afterEach(() => {
     vi.useRealTimers();
+    vi.restoreAllMocks();
   });
 
-  it('T13-12: toggles is-scrolling on scroll and auto-hides without writing unused --lm-scrollbar-thumb-* inline variables', () => {
-    vi.useFakeTimers();
+  it('T13-12: returns stateless transient-scrollbars without toggling is-scrolling or writing unused --lm-scrollbar-thumb-* inline variables', () => {
+    const setTimeoutSpy = vi.spyOn(window, 'setTimeout');
     render(<ScrollbarHarness hideDelayMs={200} />);
 
     const box = screen.getByTestId('transient-scroll-box');
@@ -28,15 +29,11 @@ describe('useTransientScrollbar', () => {
     expect(box).not.toHaveClass('is-scrolling');
 
     fireEvent.scroll(box);
-    expect(box).toHaveClass('transient-scrollbars', 'is-scrolling');
+    expect(box).toHaveClass('transient-scrollbars');
+    expect(box).not.toHaveClass('is-scrolling');
+    expect(setTimeoutSpy).not.toHaveBeenCalledWith(expect.any(Function), 200);
 
     const inlineStyleText = box.getAttribute('style') ?? '';
     expect(inlineStyleText).not.toContain('--lm-scrollbar-thumb-');
-
-    act(() => {
-      vi.advanceTimersByTime(200);
-    });
-    expect(box).toHaveClass('transient-scrollbars');
-    expect(box).not.toHaveClass('is-scrolling');
   });
 });

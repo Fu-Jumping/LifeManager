@@ -10,7 +10,7 @@ describe('globalToast', () => {
     vi.restoreAllMocks();
   });
 
-  it('falls back to the static antd message API when no app handler is registered', () => {
+  it('queues pre-mount toasts without calling static antd message.open and flushes in FIFO order upon registration', () => {
     const messageOpenSpy = vi.spyOn(message, 'open').mockImplementation((() => {
       return {
         then: (onfulfilled?: (() => void) | null) => Promise.resolve(onfulfilled?.()),
@@ -19,15 +19,33 @@ describe('globalToast', () => {
 
     showGlobalToast({
       type: 'success',
-      content: '任务候选已写入任务管理',
+      content: '第一条预挂载提示',
       duration: 1.5,
+    });
+    showGlobalToast({
+      type: 'info',
+      content: '第二条预挂载提示',
+      duration: 2,
     });
 
-    expect(messageOpenSpy).toHaveBeenCalledWith({
+    expect(messageOpenSpy).not.toHaveBeenCalled();
+
+    const handler = vi.fn();
+    const dispose = registerGlobalToastHandler(handler);
+
+    expect(handler).toHaveBeenNthCalledWith(1, {
       type: 'success',
-      content: '任务候选已写入任务管理',
+      content: '第一条预挂载提示',
       duration: 1.5,
     });
+    expect(handler).toHaveBeenNthCalledWith(2, {
+      type: 'info',
+      content: '第二条预挂载提示',
+      duration: 2,
+    });
+    expect(messageOpenSpy).not.toHaveBeenCalled();
+
+    dispose();
   });
 
   it('prefers the registered app-level handler over the static fallback', () => {

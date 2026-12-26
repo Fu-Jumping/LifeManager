@@ -929,7 +929,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
       left,
       right: 'auto',
       width: panelWidth,
-      maxWidth: 'calc(100vw - 48px)',
+      maxWidth: 'calc(100dvw - 48px)',
       zIndex: 1200,
     });
   }, []);

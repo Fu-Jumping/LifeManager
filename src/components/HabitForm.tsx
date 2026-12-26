@@ -240,7 +240,7 @@ const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initia
                     </div>
                     <div>
                          <Form.Item name="color" label="颜色标记">
-                            <PcColorSwatchField options={PRESET_COLORS} ariaLabel="习惯颜色标记" />
+                            <PcColorSwatchField options={PRESET_COLORS} ariaLabel="习惯颜色标记" disabled={submitting} />
                         </Form.Item>
                     </div>
                 </div>

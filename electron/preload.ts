@@ -411,6 +411,7 @@ const mainElectronAPI: ElectronAPI = {
   getPathForFile: (file: File) => webUtils.getPathForFile(file),
   minimize: () => ipcRenderer.send('window-control:minimize'),
   toggleMaximize: () => ipcRenderer.send('window-control:toggle-maximize'),
+  isMaximized: (): Promise<boolean> => ipcRenderer.invoke('window-control:is-maximized'),
   setWindowFullscreen: (enabled: boolean): Promise<boolean> =>
     ipcRenderer.invoke('window-control:set-fullscreen', enabled),
   close: () => ipcRenderer.send('window-control:close'),

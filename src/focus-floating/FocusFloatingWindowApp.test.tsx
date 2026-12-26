@@ -677,8 +677,8 @@ describe('FocusFloatingWindowApp', () => {
     expect(indexCss).toContain('border-radius: var(--floating-native-corner-radius, 8px)');
     expect(focusFloatingWindowCss).toContain('html.focus-floating-window-html');
     expect(focusFloatingWindowCss).toContain('background: var(--floating-window-chrome-background) !important');
-    expect(focusFloatingWindowCss).toContain('width: 100vw;');
-    expect(focusFloatingWindowCss).toContain('height: 100vh;');
+    expect(focusFloatingWindowCss).toContain('width: 100dvw;');
+    expect(focusFloatingWindowCss).toContain('height: 100dvh;');
     expect(focusFloatingWindowCss).toContain('data-responsive-layout="bar"');
     expect(focusFloatingWindowCss).toContain('data-responsive-layout="stack"');
     expect(focusFloatingWindowCss).toContain('--focus-floating-ring-size');

@@ -1196,7 +1196,7 @@ html[data-color-mode='dark'] .calendar-paper-inspector__review {
 .calendar-paper-review-modal .ant-modal-container {
   display: flex;
   flex-direction: column;
-  max-height: calc(100vh - 32px);
+  max-height: calc(100dvh - 32px);
   overflow: hidden;
   border: 1px solid var(--lm-paper-line, #e8e2da);
   border-radius: 12px;

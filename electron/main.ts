@@ -679,6 +679,12 @@ function registerWindowIpc () {
     }
   });
 
+  ipcMain.handle('window-control:is-maximized', (event) => {
+    assertMainWindowSender(event, 'window-control:is-maximized');
+    const win = BrowserWindow.fromWebContents(event.sender);
+    return Boolean(win && !win.isDestroyed() && win.isMaximized());
+  });
+
   ipcMain.on('window-control:close', (event) => {
     try {
       assertMainWindowSender(event, 'window-control:close');
@@ -1782,6 +1788,7 @@ function createWindow () {
   win.webContents.on('did-finish-load', () => {
     markMainStartupTrace('lm:main:did-finish-load');
     applyPersistedZoom();
+    safeWebContentsSend(win, 'window-maximized-state', Boolean(!win.isDestroyed() && win.isMaximized()));
   });
 
   win.webContents.on('did-navigate', () => {
