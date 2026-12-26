@@ -807,4 +807,137 @@ describe('ftsIndexRepository', () => {
       db.close();
     }
   });
+
+  it('AUD-009: supports requireAllTerms: false OR FTS5, deterministic searchNotes LIKE ordering, and corrupted FTS fallback to v1 source tables / note cache', () => {
+    const db = new Database(':memory:');
+    ensureSchema(db);
+    // Create v1 source tables alongside FTS tables (when not already created by ensureSchema)
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS "journals" (date TEXT PRIMARY KEY, payload TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS "tasks" (id TEXT PRIMARY KEY, payload TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS "weeklyReviews" (id TEXT PRIMARY KEY, payload TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS "reflectionLetters" (id TEXT PRIMARY KEY, payload TEXT NOT NULL);
+    `);
+    try {
+      const repo = createFtsIndexRepository(db);
+      const taskReact = {
+        id: 't-react',
+        title: 'React 组件重构',
+        description: '前端工作',
+        status: 'todo',
+        isDailyPlan: false,
+        timeSpent: 0,
+        createdAt: ISO,
+        updatedAt: ISO,
+      };
+      const taskPerf = {
+        id: 't-perf',
+        title: '数据库性能分析',
+        description: '后端工作',
+        status: 'todo',
+        isDailyPlan: false,
+        timeSpent: 0,
+        createdAt: ISO,
+        updatedAt: ISO,
+      };
+      db.prepare('INSERT INTO "tasks" (seq, payload) VALUES (?, ?)').run(1, JSON.stringify(taskReact));
+      db.prepare('INSERT INTO "tasks" (seq, payload) VALUES (?, ?)').run(2, JSON.stringify(taskPerf));
+
+      repo.syncRecordsFromSnapshot({
+        ...buildEmptyDbData(),
+        tasks: [taskReact as any, taskPerf as any],
+      });
+
+      // 1. requireAllTerms: false passes OR to FTS5 MATCH so partial matches return via FTS5
+      const orFtsRecords = repo.searchRecords({ query: 'React 性能', requireAllTerms: false });
+      expect(orFtsRecords.map((r) => r.recordKey)).toEqual(
+        expect.arrayContaining(['task:t-react', 'task:t-perf']),
+      );
+      expect(orFtsRecords.every((r) => r.matchSource === 'fts')).toBe(true);
+
+      // 2. searchNotes deterministic LIKE ordering (note_path ASC) & requireAllTerms: false FTS OR
+      repo.syncNotesBatch([
+        { notePath: 'notes/z.md', title: 'Alpha', content: 'Beta uniquesubmatch', tags: [] },
+        { notePath: 'notes/a.md', title: 'Beta', content: 'Alpha uniquesubmatch', tags: [] },
+      ]);
+      const likeNotes = repo.searchNotes({ query: 'ubmat', requireAllTerms: false });
+      expect(likeNotes.map((n) => n.notePath)).toEqual(['notes/a.md', 'notes/z.md']);
+      expect(likeNotes.every((n) => n.matchSource === 'like')).toBe(true);
+
+      const orFtsNotes = repo.searchNotes({ query: 'Alpha Beta', requireAllTerms: false });
+      expect(orFtsNotes.map((n) => n.notePath)).toEqual(
+        expect.arrayContaining(['notes/a.md', 'notes/z.md']),
+      );
+      expect(orFtsNotes.every((n) => n.matchSource === 'fts')).toBe(true);
+
+      // 3. Corrupted fts_records / fts_notes falls back to v1 source tables & noteRawCache without throwing
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const origPrepare = db.prepare.bind(db);
+      const corruptSpy = vi.spyOn(db, 'prepare').mockImplementation((sql: string) => {
+        if (/\bFROM\s+"?fts_(?:records|notes)"?/i.test(sql) || /\bfts_(?:records|notes)\s+MATCH\b/i.test(sql)) {
+          return {
+            all: () => {
+              throw new Error('SQLITE_CORRUPT_VTAB: malformed inverted index');
+            },
+          } as unknown as ReturnType<Database.Database['prepare']>;
+        }
+        return origPrepare(sql);
+      });
+
+      try {
+        const recoveredRecords = repo.searchRecords({ query: '组件重构 数据库性能', requireAllTerms: false });
+        expect(recoveredRecords.map((r) => r.recordKey)).toEqual(
+          expect.arrayContaining(['task:t-react', 'task:t-perf']),
+        );
+        expect(recoveredRecords.every((r) => r.matchSource === 'like')).toBe(true);
+
+        const recoveredNotes = repo.searchNotes({ query: 'Alpha', requireAllTerms: false });
+        expect(recoveredNotes.map((n) => n.notePath)).toEqual(['notes/a.md']);
+      } finally {
+        corruptSpy.mockRestore();
+        errorSpy.mockRestore();
+      }
+
+      // 4. Stale/empty fts_records shadow table + MATCH SQLITE_CORRUPT_VTAB falls back to searchRecordsFromSourceTables (v1 tables)
+      const v1OnlyTask = {
+        id: 't-v1-only',
+        title: 'V1源表兜底任务',
+        description: '仅存在于tasks源表而未写入fts_records',
+        status: 'todo',
+        isDailyPlan: false,
+        timeSpent: 0,
+        createdAt: ISO,
+        updatedAt: ISO,
+      };
+      db.prepare('INSERT INTO "tasks" (seq, payload) VALUES (?, ?)').run(99, JSON.stringify(v1OnlyTask));
+      const vtabSpy = vi.spyOn(db, 'prepare').mockImplementation((sql: string) => {
+        if (/\bfts_records\s+MATCH\b/i.test(sql)) {
+          return {
+            all: () => {
+              throw new Error('SQLITE_CORRUPT_VTAB');
+            },
+          } as unknown as ReturnType<Database.Database['prepare']>;
+        }
+        return origPrepare(sql);
+      });
+      const vtabErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      try {
+        const v1Hits = repo.searchRecords({ query: 'V1源表兜底任务' });
+        expect(v1Hits.map((r) => r.recordKey)).toEqual(['task:t-v1-only']);
+        expect(v1Hits[0]?.matchSource).toBe('like');
+      } finally {
+        vtabSpy.mockRestore();
+        vtabErrorSpy.mockRestore();
+      }
+
+      // 5. requireAllTerms: false OR-LIKE query '苹果 C' matches 'notes/c-lang.md'
+      repo.syncNotesBatch([
+        { notePath: 'notes/c-lang.md', title: '语言笔记', content: 'C编程入门与指针内存模型', tags: [] },
+      ]);
+      const orLikeSingleChar = repo.searchNotes({ query: '苹果 C', requireAllTerms: false });
+      expect(orLikeSingleChar.map((n) => n.notePath)).toContain('notes/c-lang.md');
+    } finally {
+      db.close();
+    }
+  });
 });

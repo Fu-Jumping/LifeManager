@@ -212,6 +212,27 @@
   color: var(--lm-paper-text, #1B1C1A);
 }
 
+.markdown-read-renderer--export .markdown-read-prose table {
+  width: 100%;
+  min-width: 0;
+  table-layout: fixed;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.markdown-read-renderer--export .markdown-read-prose th,
+.markdown-read-renderer--export .markdown-read-prose td {
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.markdown-read-renderer--export .markdown-read-prose pre,
+.markdown-read-renderer--export .markdown-read-prose [class*='codeMirrorWrapper'] {
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-x: visible;
+}
+
 .markdown-read-prose pre,
 .markdown-read-prose [class*='codeMirrorWrapper'] {
   max-width: 100%;

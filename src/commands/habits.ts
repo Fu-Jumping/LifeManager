@@ -1,8 +1,9 @@
 import { v4 as uuidv4 } from 'uuid';
-import type { Habit, HabitRecord } from '../types';
+import type { DBData, Habit, HabitRecord } from '../types';
 import { appRepository, type AppRepository } from '../repositories/appRepository';
 import { habitRepository, type HabitRepository } from '../repositories/habitRepository';
 import { invalidateRawDbSnapshot } from '../services/dbSnapshot';
+import { isDBGenerationConflictError } from '../services/db';
 import { enqueueCollectionOp, enqueueCollectionsOp } from '../utils/commandQueue';
 import { formatLogicalDate, normalizeDayStartHour } from '../utils/logicalDate';
 import { findActiveHabitRecord } from '../utils/syncFilters';
@@ -262,6 +263,124 @@ export const createHabitCommands = (
       }),
     saveHabit: (habit, nowIso = new Date().toISOString(), options) =>
       enqueueCollectionsOp(['habits', 'habitRecords'], async () => {
+        const MAX_CONFLICT_ATTEMPTS = 3;
+        const useAtomicWrite =
+          !deps.habitRepository
+          && !deps.appRepo
+          && typeof window !== 'undefined'
+          && typeof window.electronAPI?.dbWrite === 'function'
+          && typeof appRepository.writeCollections === 'function';
+
+        const computeNextHabitRecords = (
+          existingHabit: Habit | undefined,
+          normalizedHabit: Habit,
+          records: HabitRecord[],
+          dayStartHour: number,
+        ): HabitRecord[] | undefined => {
+          const goalOrTypeChanged = Boolean(
+            existingHabit
+            && !normalizedHabit.deletedAt
+            && !normalizedHabit.archived
+            && (
+              normalizeHabitGoal(existingHabit.goal, existingHabit.type) !== normalizedHabit.goal
+              || existingHabit.type !== normalizedHabit.type
+            ),
+          );
+          if (!goalOrTypeChanged) {
+            return undefined;
+          }
+          const logicalToday = formatLogicalDate(nowIso, dayStartHour);
+          let recordsChanged = false;
+          const nextRecords = records.map((record) => {
+            if (
+              record.habitId !== normalizedHabit.id
+              || record.date !== logicalToday
+              || record.deletedAt
+            ) {
+              return record;
+            }
+            const safeValue =
+              typeof record.value === 'number' && Number.isFinite(record.value)
+                ? Math.max(0, record.value)
+                : 0;
+            const nextCompleted = safeValue >= normalizedHabit.goal;
+            if (record.completed === nextCompleted) {
+              return record;
+            }
+            recordsChanged = true;
+            return {
+              ...record,
+              completed: nextCompleted,
+              updatedAt: nowIso,
+            };
+          });
+          return recordsChanged ? nextRecords : undefined;
+        };
+
+        if (useAtomicWrite) {
+          for (let attempt = 0; attempt < MAX_CONFLICT_ATTEMPTS; attempt += 1) {
+            invalidateRawDbSnapshot();
+            const [snapshot, genSnap] = await Promise.all([
+              appRepository.readSnapshot(),
+              typeof window !== 'undefined' ? window.electronAPI?.dbGetGenerations?.() : undefined,
+            ]);
+            const habits = Array.isArray(snapshot.habits) ? snapshot.habits : [];
+            const existingHabit = habits.find((item) => item.id === habit.id);
+            if (
+              options?.rejectIfDeleted
+              && existingHabit
+              && (existingHabit.deletedAt || existingHabit.archived)
+            ) {
+              throw new Error('该习惯已被删除或归档');
+            }
+            const normalizedHabit = normalizeHabitForSave(habit, nowIso, existingHabit);
+            const created = !existingHabit;
+            const nextHabits = existingHabit
+              ? habits.map((item) => (item.id === normalizedHabit.id ? normalizedHabit : item))
+              : [...habits, normalizedHabit];
+
+            const dayStartHour = normalizeDayStartHour(snapshot?.settings?.schedule?.dayStartHour);
+            const records = Array.isArray(snapshot.habitRecords) ? snapshot.habitRecords : [];
+            const updatedRecords = computeNextHabitRecords(
+              existingHabit,
+              normalizedHabit,
+              records,
+              dayStartHour,
+            );
+
+            const patch: Partial<DBData> = {
+              habits: nextHabits,
+              ...(updatedRecords ? { habitRecords: updatedRecords } : {}),
+            };
+            const expectedGenerations: Partial<Record<keyof DBData, number>> = {};
+            for (const key of Object.keys(patch) as Array<keyof DBData>) {
+              const gen = genSnap?.collectionGenerations?.[key];
+              if (typeof gen === 'number') {
+                expectedGenerations[key] = gen;
+              }
+            }
+
+            try {
+              await appRepository.writeCollections!(patch, {
+                ...(Object.keys(expectedGenerations).length > 0 ? { expectedGenerations } : {}),
+                conflictMode: 'reject',
+              });
+              return {
+                habit: normalizedHabit,
+                habits: nextHabits,
+                created,
+                ...(updatedRecords ? { records: updatedRecords } : {}),
+              };
+            } catch (error) {
+              if (isDBGenerationConflictError(error) && attempt + 1 < MAX_CONFLICT_ATTEMPTS) {
+                continue;
+              }
+              throw error;
+            }
+          }
+          throw new Error('Failed to save habit after conflict retries');
+        }
+
         if (!deps.habitRepository) {
           invalidateRawDbSnapshot();
         }
@@ -291,37 +410,21 @@ export const createHabitCommands = (
 
         if (goalOrTypeChanged) {
           const dayStartHour = await readDayStartHour();
-          const logicalToday = formatLogicalDate(nowIso, dayStartHour);
           const records = await repository.readHabitRecords();
-          let recordsChanged = false;
-
-          const nextRecords = records.map((record) => {
-            if (
-              record.habitId !== normalizedHabit.id
-              || record.date !== logicalToday
-              || record.deletedAt
-            ) {
-              return record;
+          const nextRecords = computeNextHabitRecords(
+            existingHabit,
+            normalizedHabit,
+            records,
+            dayStartHour,
+          );
+          if (nextRecords) {
+            try {
+              await repository.writeHabitRecords(nextRecords);
+              updatedRecords = nextRecords;
+            } catch (error) {
+              await repository.writeHabits(habits).catch(() => undefined);
+              throw error;
             }
-            const safeValue =
-              typeof record.value === 'number' && Number.isFinite(record.value)
-                ? Math.max(0, record.value)
-                : 0;
-            const nextCompleted = safeValue >= normalizedHabit.goal;
-            if (record.completed === nextCompleted) {
-              return record;
-            }
-            recordsChanged = true;
-            return {
-              ...record,
-              completed: nextCompleted,
-              updatedAt: nowIso,
-            };
-          });
-
-          if (recordsChanged) {
-            await repository.writeHabitRecords(nextRecords);
-            updatedRecords = nextRecords;
           }
         }
 

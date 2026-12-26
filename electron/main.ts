@@ -54,9 +54,11 @@ import {
 } from './journalLibrary';
 import {
   cleanupAllExportWindows,
+  cleanupNotesWatcher,
   drainNotesRootQueue,
   getNotesRoot,
   resetNotesFtsInitialized,
+  resolveAuthorizedExportNoteMediaPaths,
   setExternalWriteLeaseGuard as setNotesExternalWriteLeaseGuard,
   setupNotesHandlers,
   syncAllNotesFtsBestEffort,
@@ -122,10 +124,13 @@ import {
   addAuthorizedMediaRoots,
   authorizeMediaFilesForSession,
   clampThumbnailSize,
+  clearSessionAuthorizedMediaFiles,
   collectAuthorizedMediaRoots,
   createMediaThumbnailCacheKey,
+  extractNotesExportFilePathFromUrl,
   getFixedMediaRoots,
   isMediaRequestAuthorized,
+  isNotesExportSenderUrl,
   isSensitiveMediaPath,
   isSupportedMediaFilePath,
   listMediaFilesRecursive,
@@ -212,6 +217,7 @@ const markMainStartupTrace = (mark: string, detail?: string) => {
 const isHeadlessBridgeMode = hasHeadlessBridgeFlag(process.argv);
 const EXTERNAL_CLIENT_POLICIES_STORE_KEY = 'externalAgent.clientPolicies';
 const LAST_MEMORY_CONSOLIDATED_DATE_KEY = 'ai.lastMemoryConsolidatedDate';
+const PENDING_UI_ZOOM_FACTOR_STORE_KEY = 'interface.pendingUiZoomFactor';
 const MEMORY_CONSOLIDATION_IDLE_DELAY_MS = 90_000;
 const STARTUP_FOCUS_TRAY_RETRY_DELAY_MS = 10_000;
 const STARTUP_FOCUS_TRAY_MAX_AUTO_RETRIES = 3;
@@ -283,6 +289,7 @@ if (UPDATES_ENABLED) {
   autoUpdater.autoInstallOnAppQuit = true;
 }
 let activeBackupOpPromise: Promise<unknown> | null = null;
+let activeBackupOpKind: 'export' | 'restore' | 'inspect' | null = null;
 let backupShutdownDrained = false;
 let backupShutdownDrainInFlight = false;
 let rendererShutdownFlushed = false;
@@ -1104,6 +1111,9 @@ function registerStartupSnapshotIpc () {
 }
 
 const getPersistedUiZoomFactor = (): number => {
+  if (pendingZoomFallbackOverride !== null) {
+    return pendingZoomFallbackOverride;
+  }
   try {
     return normalizeZoomFactor(getMainDB().data.settings?.interface?.uiZoomFactor);
   } catch {
@@ -1132,15 +1142,32 @@ const applyMainWindowZoomFactor = (
 
 let uiZoomPersistTimer: ReturnType<typeof setTimeout> | null = null;
 let pendingUiZoomFactor: number | null = null;
+let activeZoomFlushFactor: number | null = null;
+let pendingZoomFallbackOverride: number | null = null;
 
-const flushUiZoomFactorPersist = async (): Promise<void> => {
-  if (pendingUiZoomFactor === null) return;
+const flushUiZoomFactorPersist = async (): Promise<boolean> => {
+  if (pendingUiZoomFactor === null) return true;
   if (leaseManager?.isWriteLeaseActive() || isBackupInFlightSafe()) {
-    return;
+    return false;
   }
   const factorToPersist = pendingUiZoomFactor;
   pendingUiZoomFactor = null;
-  await updateMainDBUiZoomFactor(factorToPersist);
+  activeZoomFlushFactor = factorToPersist;
+  try {
+    const persisted = await updateMainDBUiZoomFactor(factorToPersist);
+    if (persisted === null) {
+      if (pendingUiZoomFactor === null) {
+        pendingUiZoomFactor = factorToPersist;
+      }
+      return false;
+    }
+    pendingZoomFallbackOverride = null;
+    return true;
+  } finally {
+    if (activeZoomFlushFactor === factorToPersist) {
+      activeZoomFlushFactor = null;
+    }
+  }
 };
 
 const flushPendingZoomSave = async (): Promise<void> => {
@@ -1156,14 +1183,57 @@ const flushPendingZoomSave = async (): Promise<void> => {
       return;
     }
     const flushTask = flushUiZoomFactorPersist();
-    activeZoomFlushPromise = flushTask;
+    const wrapperPromise = flushTask.then(() => undefined);
+    activeZoomFlushPromise = wrapperPromise;
+    let persisted = false;
     try {
-      await flushTask;
+      persisted = await flushTask;
     } finally {
-      if (activeZoomFlushPromise === flushTask) {
+      if (activeZoomFlushPromise === wrapperPromise) {
         activeZoomFlushPromise = null;
       }
     }
+    if (!persisted) {
+      return;
+    }
+  }
+};
+
+const flushPendingZoomSaveWithTimeoutAndFallback = async (
+  timeoutMs = ZOOM_QUIT_FLUSH_TIMEOUT_MS,
+): Promise<void> => {
+  let timeoutId: ReturnType<typeof setTimeout> | null = null;
+  const timeoutPromise = new Promise<void>((resolve) => {
+    timeoutId = setTimeout(resolve, timeoutMs);
+    timeoutId.unref?.();
+  });
+  try {
+    await Promise.race([
+      flushPendingZoomSave().catch((error) => {
+        console.error('Failed to flush pending uiZoomFactor on quit:', error);
+      }),
+      timeoutPromise,
+    ]);
+  } finally {
+    if (timeoutId !== null) {
+      clearTimeout(timeoutId);
+    }
+  }
+
+  if (pendingUiZoomFactor !== null || activeZoomFlushPromise !== null) {
+    const fallbackZoom = pendingUiZoomFactor ?? activeZoomFlushFactor;
+    if (fallbackZoom !== null && store) {
+      try {
+        store.set(PENDING_UI_ZOOM_FACTOR_STORE_KEY, fallbackZoom);
+      } catch (storeError) {
+        console.error('[ZoomQuitFlush] Failed to persist pending uiZoomFactor fallback:', storeError);
+      }
+    }
+    if (uiZoomPersistTimer) {
+      clearTimeout(uiZoomPersistTimer);
+      uiZoomPersistTimer = null;
+    }
+    pendingUiZoomFactor = null;
   }
 };
 
@@ -1177,6 +1247,12 @@ const prepareForDestructiveDatabaseChange = async (): Promise<void> => {
     uiZoomPersistTimer = null;
   }
   pendingUiZoomFactor = null;
+  pendingZoomFallbackOverride = null;
+  try {
+    store?.delete?.(PENDING_UI_ZOOM_FACTOR_STORE_KEY);
+  } catch {
+    // Ignore store cleanup failure.
+  }
 };
 
 const persistUiZoomFactor = async (
@@ -1217,7 +1293,10 @@ const persistUiZoomFactor = async (
     uiZoomPersistTimer = null;
   }
   pendingUiZoomFactor = null;
-  await updateMainDBUiZoomFactor(normalized);
+  const persisted = await updateMainDBUiZoomFactor(normalized);
+  if (persisted !== null) {
+    pendingZoomFallbackOverride = null;
+  }
   return normalized;
 };
 
@@ -1840,6 +1919,21 @@ const setupExternalAgentRuntime = () => {
     },
     purgeExternalUndoHistory: purgeExternalUndoHistoryCompletely,
     clearFocusDeferralTray: clearFocusDeferralTrayCompletely,
+    clearManagedMediaDir: async () => {
+      const mediaDir = path.join(app.getPath('userData'), 'media');
+      if (typeof clearSessionAuthorizedMediaFiles === 'function') {
+        clearSessionAuthorizedMediaFiles();
+      }
+      if (!fs.existsSync(mediaDir)) {
+        return;
+      }
+      const entries = await fs.promises.readdir(mediaDir, { withFileTypes: true });
+      await Promise.all(
+        entries.map((entry) =>
+          fs.promises.rm(path.join(mediaDir, entry.name), { recursive: true, force: true }),
+        ),
+      );
+    },
     onSqliteSwapped: () => {
       cachedSqliteDb = null;
       cachedFtsRepo = null;
@@ -2128,6 +2222,25 @@ if (acquiredSingleInstanceLock) {
   }
   markMainStartupTrace('lm:main:db-ready');
 
+  const rawPendingZoom = store.get(PENDING_UI_ZOOM_FACTOR_STORE_KEY);
+  if (typeof rawPendingZoom === 'number' && Number.isFinite(rawPendingZoom)) {
+    const restoredZoom = normalizeZoomFactor(rawPendingZoom);
+    try {
+      const persisted = await updateMainDBUiZoomFactor(restoredZoom);
+      if (persisted === null) {
+        pendingZoomFallbackOverride = restoredZoom;
+      }
+    } catch (zoomRestoreError) {
+      console.error('[Startup] Failed to restore pending uiZoomFactor to DB:', zoomRestoreError);
+      pendingZoomFallbackOverride = restoredZoom;
+    }
+    try {
+      store.delete(PENDING_UI_ZOOM_FACTOR_STORE_KEY);
+    } catch {
+      // Ignore store cleanup failure.
+    }
+  }
+
   const mediaRootsPath = path.join(app.getPath('userData'), 'media-roots.json');
   const readExtraRoots = () => readAuthorizedMediaRoots(mediaRootsPath);
   const addExtraRoots = (roots: string[]) => addAuthorizedMediaRoots(mediaRootsPath, roots);
@@ -2284,9 +2397,10 @@ if (acquiredSingleInstanceLock) {
 
   ipcMain.handle('media:authorize-paths', async (event, filePaths?: string[]) => {
     const senderWindow = BrowserWindow.fromWebContents(event.sender);
+    const senderUrl = typeof event.sender?.getURL === 'function' ? event.sender.getURL() : '';
     if (!isTrustedMediaSender(senderWindow?.id, mainWindow?.id, {
       allowNotesExport: true,
-      senderUrl: typeof event.sender?.getURL === 'function' ? event.sender.getURL() : '',
+      senderUrl,
       isMainFrame: !event.senderFrame?.parent,
       appPath: typeof app.getAppPath === 'function' ? app.getAppPath() : undefined,
       isPackaged: app.isPackaged === true,
@@ -2300,6 +2414,25 @@ if (acquiredSingleInstanceLock) {
 
     if (paths.length === 0) {
       return [];
+    }
+
+    const isMainWindowSender =
+      typeof senderWindow?.id === 'number'
+      && typeof mainWindow?.id === 'number'
+      && senderWindow.id === mainWindow.id;
+    if (!isMainWindowSender || isNotesExportSenderUrl(senderUrl)) {
+      const noteFilePath = extractNotesExportFilePathFromUrl(senderUrl);
+      if (!noteFilePath) {
+        throw new Error('Unauthorized media authorization export context');
+      }
+      const filteredPaths = resolveAuthorizedExportNoteMediaPaths(noteFilePath, paths);
+      if (filteredPaths.length === 0) {
+        return [];
+      }
+      return authorizeMediaFilesForSession(filteredPaths, {
+        userDataDir: app.getPath('userData'),
+        allowSvg: false,
+      });
     }
 
     return authorizeMediaFilesForSession(paths, { userDataDir: app.getPath('userData') });
@@ -2487,15 +2620,30 @@ if (acquiredSingleInstanceLock) {
     try {
       if (activeBackupOpPromise && !backupShutdownDrained) {
         let timeoutId: ReturnType<typeof setTimeout> | null = null;
-        await Promise.race([
-          activeBackupOpPromise.then(() => undefined, () => undefined),
-          new Promise<void>((resolve) => {
-            timeoutId = setTimeout(resolve, BACKUP_QUIT_WAIT_TIMEOUT_MS);
+        const raceResult = await Promise.race([
+          activeBackupOpPromise.then(() => 'settled' as const, () => 'settled' as const),
+          new Promise<'timed-out'>((resolve) => {
+            timeoutId = setTimeout(() => resolve('timed-out'), BACKUP_QUIT_WAIT_TIMEOUT_MS);
             timeoutId.unref?.();
           }),
         ]).finally(() => {
           if (timeoutId !== null) clearTimeout(timeoutId);
         });
+        if (raceResult === 'timed-out' && activeBackupOpPromise !== null) {
+          isInstallingUpdate = false;
+          quitAndInstallInFlight = false;
+          isQuitPipelineInFlight = false;
+          trayManager?.cancelQuit();
+          await showMessageBoxForMain({
+            type: 'warning',
+            buttons: ['确定'],
+            defaultId: 0,
+            title: '无法安装更新',
+            message: '正在执行备份或恢复，请等待完成后再安装更新。',
+            noLink: true,
+          }).catch(() => undefined);
+          return { ok: false, blockedByBackup: true };
+        }
         backupShutdownDrained = true;
       }
 
@@ -2539,9 +2687,7 @@ if (acquiredSingleInstanceLock) {
       }
 
       if (!zoomShutdownFlushed) {
-        await flushPendingZoomSave().catch((error) => {
-          console.error('[update:quit-and-install] Failed to flush zoom factor:', error);
-        });
+        await flushPendingZoomSaveWithTimeoutAndFallback(ZOOM_QUIT_FLUSH_TIMEOUT_MS);
         zoomShutdownFlushed = true;
       }
 
@@ -2590,9 +2736,10 @@ if (acquiredSingleInstanceLock) {
         normalizeImportedDBSnapshot(
           (raw && typeof raw === 'object' ? raw : {}) as Partial<DBData>,
         ),
-      swapMainSqliteFile,
+      swapMainSqliteFile: (sourceDbPath, options) => swapMainSqliteFile(sourceDbPath, options),
       withDBLock: runWithMainDBWriteLock,
       replaceAllLegacySnapshot: async (snapshot) => {
+        const warnings: string[] = [];
         await runWithMainDBWriteLock(async () => {
           await replaceAllDBData(getMainDB(), snapshot);
           const sqliteDb = getMainSqliteDatabase();
@@ -2601,11 +2748,13 @@ if (acquiredSingleInstanceLock) {
               clearV2Tables(sqliteDb);
             } catch (clearError) {
               console.error('[Backup Restore] Failed to clear v2 tables:', clearError);
+              warnings.push('部分 AI 记忆或画像旧数据未能清理，请在 AI 记忆中心核对。');
             }
           }
           resetStateAfterDatabaseChange();
           broadcastAllDBCollections(null);
         });
+        return warnings.length > 0 ? { warnings } : undefined;
       },
       reconcileJournalMirror: async () => {
         await reconcileJournalLibraryMirror(getJournalRoot(), getMainDB().data.journals || {});
@@ -2622,29 +2771,45 @@ if (acquiredSingleInstanceLock) {
         focusFloatingWindowDisplay: store.get(FOCUS_FLOATING_WINDOW_DISPLAY_KEY),
       }),
       writeSafeStorePrefs: (prefs: BackupSafeStorePrefs) => {
-        if (prefs.aiWebSearchConfig !== undefined) {
-          store.set(WEB_SEARCH_CONFIG_KEY, prefs.aiWebSearchConfig);
-        } else {
-          store.delete(WEB_SEARCH_CONFIG_KEY);
+        const prevWebSearch = store.get(WEB_SEARCH_CONFIG_KEY);
+        const prevFloatingDisplay = store.get(FOCUS_FLOATING_WINDOW_DISPLAY_KEY);
+        const applyStoreKey = (key: string, value: unknown) => {
+          if (value !== undefined) {
+            store.set(key, value);
+          } else {
+            store.delete(key);
+          }
+        };
+        try {
+          applyStoreKey(WEB_SEARCH_CONFIG_KEY, prefs.aiWebSearchConfig);
+          applyStoreKey(FOCUS_FLOATING_WINDOW_DISPLAY_KEY, prefs.focusFloatingWindowDisplay);
+          focusFloatingWindowManager?.reloadDisplaySettingsFromStore();
+        } catch (error) {
+          try {
+            applyStoreKey(WEB_SEARCH_CONFIG_KEY, prevWebSearch);
+            applyStoreKey(FOCUS_FLOATING_WINDOW_DISPLAY_KEY, prevFloatingDisplay);
+            focusFloatingWindowManager?.reloadDisplaySettingsFromStore();
+          } catch (rollbackError) {
+            console.error('[Backup] Failed to rollback safe store prefs:', rollbackError);
+          }
+          throw error;
         }
-        if (prefs.focusFloatingWindowDisplay !== undefined) {
-          store.set(FOCUS_FLOATING_WINDOW_DISPLAY_KEY, prefs.focusFloatingWindowDisplay);
-        } else {
-          store.delete(FOCUS_FLOATING_WINDOW_DISPLAY_KEY);
-        }
-        focusFloatingWindowManager?.reloadDisplaySettingsFromStore();
       },
     });
 
     let backupOperationInFlight = false;
     const runExclusiveBackupOp = async <T>(
       task: () => Promise<T>,
-      options: { flushDeferredFocusOnFinish?: boolean } = { flushDeferredFocusOnFinish: true },
+      options: {
+        flushDeferredFocusOnFinish?: boolean;
+        kind?: 'export' | 'restore' | 'inspect';
+      } = { flushDeferredFocusOnFinish: true },
     ): Promise<T> => {
       if (backupOperationInFlight) {
         throw new Error('已有备份或恢复任务正在进行，请稍候再试');
       }
       backupOperationInFlight = true;
+      activeBackupOpKind = options.kind ?? null;
       backupShutdownDrained = false;
       setBackupOperationInFlight(true);
       const opPromise = (async () => {
@@ -2652,6 +2817,7 @@ if (acquiredSingleInstanceLock) {
           return await task();
         } finally {
           backupOperationInFlight = false;
+          activeBackupOpKind = null;
           setBackupOperationInFlight(false);
         }
       })();
@@ -2840,7 +3006,7 @@ if (acquiredSingleInstanceLock) {
             targetPath,
             rendererPrefs: options?.rendererPrefs,
           });
-        });
+        }, { kind: 'export' });
       },
     );
 
@@ -2859,7 +3025,7 @@ if (acquiredSingleInstanceLock) {
         return runExclusiveBackupOp(async () => {
           leaseManager?.assertCanHumanEdit('backup:export-json');
           return backupService.exportJsonSnapshot({ targetPath });
-        });
+        }, { kind: 'export' });
       },
     );
 
@@ -2897,7 +3063,7 @@ if (acquiredSingleInstanceLock) {
           inspectedBackupPaths.add(normalizeBackupPathKey(filePaths[0]));
         }
         return inspected;
-      });
+      }, { kind: 'inspect' });
     });
 
     ipcMain.handle(
@@ -2928,7 +3094,7 @@ if (acquiredSingleInstanceLock) {
           resetStateAfterDatabaseChange();
           await broadcastAllRefresh();
           return result;
-        }, { flushDeferredFocusOnFinish: false });
+        }, { kind: 'restore', flushDeferredFocusOnFinish: false });
       },
     );
   }
@@ -3260,376 +3426,426 @@ if (acquiredSingleInstanceLock) {
     });
   }
   });
-}
 
-app.on('window-all-closed', () => {
-  if (headlessLifecycle?.isHeadless()) {
-    return;
-  }
-  if (process.platform !== 'darwin') {
-    app.quit();
-  }
-});
-
-app.on('before-quit', (event) => {
-  isQuitPipelineInFlight = true;
-  // SHELL-5: 正在执行备份或恢复时阻止提前强杀进程，等待备份/恢复（或自动回滚）完成后再退出。
-  if (activeBackupOpPromise && !backupShutdownDrained) {
-    event?.preventDefault?.();
-    if (backupShutdownDrainInFlight) return;
-    backupShutdownDrainInFlight = true;
-    const pendingBackup = activeBackupOpPromise;
-    let timeoutId: ReturnType<typeof setTimeout> | null = null;
-    const timeoutPromise = new Promise<void>((resolve) => {
-      timeoutId = setTimeout(resolve, BACKUP_QUIT_WAIT_TIMEOUT_MS);
-      timeoutId.unref?.();
-    });
-    void Promise.race([
-      pendingBackup.then(() => undefined, () => undefined),
-      timeoutPromise,
-    ]).finally(() => {
-      if (timeoutId !== null) {
-        clearTimeout(timeoutId);
-      }
-      backupShutdownDrained = true;
-      backupShutdownDrainInFlight = false;
+  app.on('window-all-closed', () => {
+    if (headlessLifecycle?.isHeadless()) {
+      return;
+    }
+    if (process.platform !== 'darwin') {
       app.quit();
-    });
-    return;
-  }
+    }
+  });
 
-  const focusSnapshot = focusSessionRuntime?.getSnapshot();
-  const hasRunningFocusSession = focusSnapshot?.status === 'running' || focusSnapshot?.status === 'paused';
-
-  if (hasRunningFocusSession && !focusQuitConfirmed) {
-    if (headlessLifecycle?.isHeadless() || isInstallingUpdate) {
-      event.preventDefault();
-      if (focusQuitConfirmInFlight) return;
-      focusQuitConfirmInFlight = true;
-      void focusSessionRuntime?.stop({ save: true })
-        .catch((error) => {
-          console.error('[before-quit] Failed to save focus session without interactive prompt:', error);
-        })
-        .finally(() => {
-          focusQuitConfirmed = true;
-          focusQuitConfirmInFlight = false;
+  app.on('before-quit', (event) => {
+    isQuitPipelineInFlight = true;
+    // SHELL-5: 正在执行备份或恢复时阻止提前强杀进程，等待备份/恢复（或自动回滚）完成后再退出。
+    if (activeBackupOpPromise && !backupShutdownDrained) {
+      event?.preventDefault?.();
+      if (backupShutdownDrainInFlight) return;
+      backupShutdownDrainInFlight = true;
+      const pendingBackup = activeBackupOpPromise;
+      const opKindAtWaitStart = activeBackupOpKind;
+      let timeoutId: ReturnType<typeof setTimeout> | null = null;
+      const timeoutPromise = new Promise<'timed-out'>((resolve) => {
+        timeoutId = setTimeout(() => resolve('timed-out'), BACKUP_QUIT_WAIT_TIMEOUT_MS);
+        timeoutId.unref?.();
+      });
+      void Promise.race([
+        pendingBackup.then(() => 'settled' as const, () => 'settled' as const),
+        timeoutPromise,
+      ]).then(async (raceResult) => {
+        if (timeoutId !== null) {
+          clearTimeout(timeoutId);
+          timeoutId = null;
+        }
+        if (raceResult === 'settled' || activeBackupOpPromise === null) {
+          backupShutdownDrained = true;
+          backupShutdownDrainInFlight = false;
           app.quit();
+          return;
+        }
+
+        if (isHeadlessBridgeMode || headlessLifecycle?.isHeadless() || isInstallingUpdate) {
+          await pendingBackup.then(() => undefined, () => undefined);
+          backupShutdownDrained = true;
+          backupShutdownDrainInFlight = false;
+          app.quit();
+          return;
+        }
+
+        const effectiveKind = activeBackupOpKind ?? opKindAtWaitStart;
+        const result = await showMessageBoxForMain({
+          type: 'warning',
+          buttons: ['继续等待', '强制退出（有损坏风险）'],
+          defaultId: 0,
+          cancelId: 0,
+          title: '备份或恢复正在进行',
+          message: effectiveKind === 'restore'
+            ? '当前正在恢复本地备份，中断可能导致数据或笔记处于半替换状态。'
+            : '当前正在执行备份操作，建议等待完成。',
+          noLink: true,
         });
+
+        if (result.response === 1) {
+          backupShutdownDrained = true;
+          backupShutdownDrainInFlight = false;
+          app.quit();
+          return;
+        }
+
+        if (activeBackupOpPromise === null) {
+          backupShutdownDrained = true;
+          backupShutdownDrainInFlight = false;
+          app.quit();
+          return;
+        }
+
+        isQuitPipelineInFlight = false;
+        backupShutdownDrained = false;
+        trayManager?.cancelQuit();
+      }).catch((error) => {
+        console.error('[before-quit] Backup quit confirmation failed:', error);
+        isQuitPipelineInFlight = false;
+        backupShutdownDrained = false;
+        trayManager?.cancelQuit();
+      }).finally(() => {
+        if (timeoutId !== null) {
+          clearTimeout(timeoutId);
+        }
+        backupShutdownDrainInFlight = false;
+      });
       return;
     }
 
-    event.preventDefault();
-    if (focusQuitConfirmInFlight) return;
+    const focusSnapshot = focusSessionRuntime?.getSnapshot();
+    const hasRunningFocusSession = focusSnapshot?.status === 'running' || focusSnapshot?.status === 'paused';
 
-    focusQuitConfirmInFlight = true;
-    void showMessageBoxForMain({
-      type: 'question',
-      buttons: ['退出并结束专注', '取消'],
-      defaultId: 1,
-      cancelId: 1,
-      title: '退出 LifeManager',
-      message: '当前有进行中的专注计时，确定要退出吗？',
-      detail: '退出会结束当前这次专注；选择取消可继续计时。',
-      noLink: true,
-    }).then(async (result) => {
-      if (result.response !== 0) {
-        isQuitPipelineInFlight = false;
-        backupShutdownDrained = false;
-        focusPendingPersistenceDrained = false;
-        rendererShutdownFlushed = false;
-        zoomShutdownFlushed = false;
-        trayManager?.cancelQuit();
+    if (hasRunningFocusSession && !focusQuitConfirmed) {
+      if (headlessLifecycle?.isHeadless() || isInstallingUpdate) {
+        event.preventDefault();
+        if (focusQuitConfirmInFlight) return;
+        focusQuitConfirmInFlight = true;
+        void focusSessionRuntime?.stop({ save: true })
+          .catch((error) => {
+            console.error('[before-quit] Failed to save focus session without interactive prompt:', error);
+          })
+          .finally(() => {
+            focusQuitConfirmed = true;
+            focusQuitConfirmInFlight = false;
+            app.quit();
+          });
         return;
       }
 
-      try {
-        await focusSessionRuntime?.stop({ save: true });
-      } catch (error) {
-        console.error('[before-quit] Failed to save focus session before quitting:', error);
-        const retryResult = await showMessageBoxForMain({
-          type: 'warning',
-          buttons: ['仍要退出', '取消退出'],
-          defaultId: 1,
-          cancelId: 1,
-          title: '保存专注记录失败',
-          message: '当前专注记录暂时未能写入数据库，是否仍要退出？',
-          detail: error instanceof Error ? error.message : String(error),
-          noLink: true,
-        }).catch(() => ({ response: 1 }));
-        if (retryResult.response !== 0) {
+      event.preventDefault();
+      if (focusQuitConfirmInFlight) return;
+
+      focusQuitConfirmInFlight = true;
+      void showMessageBoxForMain({
+        type: 'question',
+        buttons: ['退出并结束专注', '取消'],
+        defaultId: 1,
+        cancelId: 1,
+        title: '退出 LifeManager',
+        message: '当前有进行中的专注计时，确定要退出吗？',
+        detail: '退出会结束当前这次专注；选择取消可继续计时。',
+        noLink: true,
+      }).then(async (result) => {
+        if (result.response !== 0) {
           isQuitPipelineInFlight = false;
           backupShutdownDrained = false;
+          externalShutdownDrained = false;
           focusPendingPersistenceDrained = false;
           rendererShutdownFlushed = false;
           zoomShutdownFlushed = false;
           trayManager?.cancelQuit();
           return;
         }
-      }
-      focusQuitConfirmed = true;
-      app.quit();
-    }).catch((error) => {
-      console.error('[before-quit] Focus quit confirmation failed:', error);
-      isQuitPipelineInFlight = false;
-      backupShutdownDrained = false;
-      focusPendingPersistenceDrained = false;
-      rendererShutdownFlushed = false;
-      zoomShutdownFlushed = false;
-      trayManager?.cancelQuit();
-    }).finally(() => {
-      focusQuitConfirmInFlight = false;
-    });
-    return;
-  }
 
-  const hasPendingExternalCleanup =
-    !externalShutdownDrained
-    && (Boolean(leaseManager?.isWriteLeaseActive()) || (focusDeferralTray?.getPendingCount() ?? 0) > 0);
-  if (hasPendingExternalCleanup) {
-    event.preventDefault();
-    if (externalShutdownDrainInFlight) return;
-
-    externalShutdownDrainInFlight = true;
-    const drainPromise = (async () => {
-      if (leaseManager?.isWriteLeaseActive()) {
         try {
-          await leaseManager.forceAbortAndRestore('应用退出，自动收回未提交外部写入并还原快照');
-        } catch (abortError) {
-          console.error('[ExternalBridge] Failed to abort write lease on quit:', abortError);
+          await focusSessionRuntime?.stop({ save: true });
+        } catch (error) {
+          console.error('[before-quit] Failed to save focus session before quitting:', error);
+          const retryResult = await showMessageBoxForMain({
+            type: 'warning',
+            buttons: ['仍要退出', '取消退出'],
+            defaultId: 1,
+            cancelId: 1,
+            title: '保存专注记录失败',
+            message: '当前专注记录暂时未能写入数据库，是否仍要退出？',
+            detail: error instanceof Error ? error.message : String(error),
+            noLink: true,
+          }).catch(() => ({ response: 1 }));
+          if (retryResult.response !== 0) {
+            isQuitPipelineInFlight = false;
+            backupShutdownDrained = false;
+            externalShutdownDrained = false;
+            focusPendingPersistenceDrained = false;
+            rendererShutdownFlushed = false;
+            zoomShutdownFlushed = false;
+            trayManager?.cancelQuit();
+            return;
+          }
         }
-      }
-      if ((focusDeferralTray?.getPendingCount() ?? 0) > 0) {
-        await focusDeferralTray?.flushPendingFocusCompletions();
-      }
-    })();
-    const timeoutPromise = new Promise<void>((resolve) => {
-      const timer = setTimeout(resolve, 5_000);
-      timer.unref?.();
-    });
-
-    void Promise.race([drainPromise, timeoutPromise])
-      .catch(() => undefined)
-      .finally(() => {
-        externalShutdownDrained = true;
-        externalShutdownDrainInFlight = false;
+        focusQuitConfirmed = true;
         app.quit();
+      }).catch((error) => {
+        console.error('[before-quit] Focus quit confirmation failed:', error);
+        isQuitPipelineInFlight = false;
+        backupShutdownDrained = false;
+        externalShutdownDrained = false;
+        focusPendingPersistenceDrained = false;
+        rendererShutdownFlushed = false;
+        zoomShutdownFlushed = false;
+        trayManager?.cancelQuit();
+      }).finally(() => {
+        focusQuitConfirmInFlight = false;
       });
-    return;
-  }
-
-  const hasPendingFocusPersistence =
-    !focusPendingPersistenceDrained
-    && (focusSessionRuntime?.getPendingPersistenceCount() ?? 0) > 0;
-  if (hasPendingFocusPersistence) {
-    event?.preventDefault?.();
-    if (focusPendingPersistenceDrainInFlight) return;
-    focusPendingPersistenceDrainInFlight = true;
-    let timeoutId: ReturnType<typeof setTimeout> | null = null;
-    const timeoutPromise = new Promise<void>((resolve) => {
-      timeoutId = setTimeout(resolve, 5_000);
-      timeoutId.unref?.();
-    });
-    void Promise.race([
-      (focusSessionRuntime?.flushPendingPersistence() ?? Promise.resolve(0)).then(() => undefined, (err) => {
-        console.error('[before-quit] Failed to flush pending focus persistence:', err);
-      }),
-      timeoutPromise,
-    ]).finally(() => {
-      if (timeoutId !== null) {
-        clearTimeout(timeoutId);
-      }
-      focusPendingPersistenceDrained = true;
-      focusPendingPersistenceDrainInFlight = false;
-      app.quit();
-    });
-    return;
-  }
-
-  // NOTES-2: 退出前给主窗口渲染层一次短超时（2s）刷盘握手，确保笔记、日记库与每日总结最后 320-400ms 防抖草稿完整落盘。
-  const mainWinForFlush =
-    mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents?.isDestroyed?.()
-      ? mainWindow
-      : null;
-  const hasPendingRendererFlush =
-    !rendererShutdownFlushed
-    && Boolean(mainWinForFlush)
-    && (
-      rendererFlushSubscriberWebContents.has(mainWinForFlush!.webContents)
-      || (leaseManager?.getLeaseState().dirtySourceIds?.length ?? 0) > 0
-    );
-  if (hasPendingRendererFlush && mainWinForFlush) {
-    event?.preventDefault?.();
-    if (rendererShutdownFlushInFlight) return;
-    rendererShutdownFlushInFlight = true;
-    void flushRendererBeforeQuit(mainWinForFlush, RENDERER_QUIT_FLUSH_TIMEOUT_MS)
-      .catch((error) => {
-        console.error('[before-quit] Failed to flush renderer edits before quitting:', error);
-      })
-      .finally(() => {
-        rendererShutdownFlushed = true;
-        rendererShutdownFlushInFlight = false;
-        app.quit();
-      });
-    return;
-  }
-
-  // SHELL-5: 退出前显式等待未落盘的防抖缩放持久化完成，避免退出丢失最近缩放调整。
-  const hasPendingZoomSave =
-    !zoomShutdownFlushed
-    && (uiZoomPersistTimer !== null || pendingUiZoomFactor !== null || activeZoomFlushPromise !== null);
-  if (hasPendingZoomSave) {
-    event?.preventDefault?.();
-    if (zoomShutdownFlushInFlight) return;
-    zoomShutdownFlushInFlight = true;
-    let timeoutId: ReturnType<typeof setTimeout> | null = null;
-    const timeoutPromise = new Promise<void>((resolve) => {
-      timeoutId = setTimeout(resolve, ZOOM_QUIT_FLUSH_TIMEOUT_MS);
-      timeoutId.unref?.();
-    });
-    void Promise.race([
-      flushPendingZoomSave().catch((error) => {
-        console.error('Failed to flush pending uiZoomFactor on quit:', error);
-      }),
-      timeoutPromise,
-    ]).finally(() => {
-      if (timeoutId !== null) {
-        clearTimeout(timeoutId);
-      }
-      zoomShutdownFlushed = true;
-      zoomShutdownFlushInFlight = false;
-      app.quit();
-    });
-    return;
-  }
-
-  isAppQuitting = true;
-  if (typeof cleanupAllExportWindows === 'function') {
-    cleanupAllExportWindows();
-  }
-  rendererFlushSubscriberWebContents.clear();
-  for (const [reqId, pending] of Array.from(pendingRendererFlushResolvers.entries())) {
-    pendingRendererFlushResolvers.delete(reqId);
-    pending.resolve();
-  }
-  if (memoryConsolidationTimer) {
-    clearTimeout(memoryConsolidationTimer);
-    memoryConsolidationTimer = null;
-  }
-  clearStartupFocusTrayRetryTimer();
-  cancelAllAIRuns();
-  if (uiZoomPersistTimer) {
-    clearTimeout(uiZoomPersistTimer);
-    uiZoomPersistTimer = null;
-  }
-  if (!zoomShutdownFlushed) {
-    void flushPendingZoomSave().catch((error) => {
-      console.error('Failed to flush pending uiZoomFactor on quit:', error);
-    });
-  }
-  setDBExternalWriteLeaseGuard(null);
-  setNotesExternalWriteLeaseGuard(null);
-  setJournalExternalWriteLeaseGuard(null);
-  setAIMemoryExternalWriteLeaseGuard(null);
-  setAIAgentExternalWriteLeaseGuard(null);
-  headlessLifecycle?.dispose();
-  headlessLifecycle = null;
-  leaseManager?.dispose();
-  leaseManager = null;
-  externalAuditStore = null;
-  focusDeferralTray = null;
-  mcpHttpHandler?.close();
-  mcpHttpHandler = null;
-  const serverToStop = externalBridgeServer;
-  externalBridgeServer = null;
-  bridgeAuthManager = null;
-  agentService = null;
-
-  trayManager?.markQuitting();
-  if (powerResumeListenerRegistered && powerMonitor) {
-    if (typeof powerMonitor.off === 'function') {
-      powerMonitor.off('suspend', handlePowerSuspend);
-      powerMonitor.off('resume', handlePowerResume);
-      powerMonitor.off('shutdown', handlePowerShutdown);
-    } else if (typeof powerMonitor.removeListener === 'function') {
-      powerMonitor.removeListener('suspend', handlePowerSuspend);
-      powerMonitor.removeListener('resume', handlePowerResume);
-      powerMonitor.removeListener('shutdown', handlePowerShutdown);
-    }
-    powerResumeListenerRegistered = false;
-  }
-  notificationManager?.dispose();
-  notificationManager = null;
-  focusSessionRuntime?.dispose();
-  focusSessionRuntime = null;
-  focusFloatingWindowManager?.dispose();
-  focusFloatingWindowManager = null;
-  if (typeof trayManager?.destroyTray === 'function') {
-    trayManager.destroyTray();
-  } else {
-    trayManager?.dispose();
-  }
-  trayManager = null;
-
-  if (!finalTeardownDrained) {
-    if (finalTeardownDrainInFlight) {
-      event?.preventDefault?.();
       return;
     }
-    const drainTasks: Array<Promise<unknown>> = [];
-    const invokeDrainTask = (fn: () => unknown) => {
-      try {
-        drainTasks.push(Promise.resolve(fn()));
-      } catch (err) {
-        drainTasks.push(Promise.reject(err));
-      }
-    };
-    if (typeof drainNotesRootQueue === 'function') {
-      invokeDrainTask(() => drainNotesRootQueue());
-    }
-    if (typeof drainJournalMirrorQueue === 'function') {
-      invokeDrainTask(() => drainJournalMirrorQueue());
-    }
-    if (serverToStop && typeof serverToStop.stop === 'function') {
-      invokeDrainTask(() => serverToStop.stop());
-    }
-    if (drainTasks.length > 0 && event && typeof event.preventDefault === 'function') {
+
+    const hasPendingExternalCleanup =
+      !externalShutdownDrained
+      && (Boolean(leaseManager?.isWriteLeaseActive()) || (focusDeferralTray?.getPendingCount() ?? 0) > 0);
+    if (hasPendingExternalCleanup) {
       event.preventDefault();
-      finalTeardownDrainInFlight = true;
+      if (externalShutdownDrainInFlight) return;
+
+      externalShutdownDrainInFlight = true;
+      const drainPromise = (async () => {
+        if (leaseManager?.isWriteLeaseActive()) {
+          try {
+            await leaseManager.forceAbortAndRestore('应用退出，自动收回未提交外部写入并还原快照');
+          } catch (abortError) {
+            console.error('[ExternalBridge] Failed to abort write lease on quit:', abortError);
+          }
+        }
+        if ((focusDeferralTray?.getPendingCount() ?? 0) > 0) {
+          await focusDeferralTray?.flushPendingFocusCompletions();
+        }
+      })();
+      const timeoutPromise = new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, 5_000);
+        timer.unref?.();
+      });
+
+      void Promise.race([drainPromise, timeoutPromise])
+        .catch(() => undefined)
+        .finally(() => {
+          externalShutdownDrained = true;
+          externalShutdownDrainInFlight = false;
+          app.quit();
+        });
+      return;
+    }
+
+    const hasPendingFocusPersistence =
+      !focusPendingPersistenceDrained
+      && (focusSessionRuntime?.getPendingPersistenceCount() ?? 0) > 0;
+    if (hasPendingFocusPersistence) {
+      event?.preventDefault?.();
+      if (focusPendingPersistenceDrainInFlight) return;
+      focusPendingPersistenceDrainInFlight = true;
       let timeoutId: ReturnType<typeof setTimeout> | null = null;
       const timeoutPromise = new Promise<void>((resolve) => {
-        timeoutId = setTimeout(resolve, FINAL_QUIT_DRAIN_TIMEOUT_MS);
+        timeoutId = setTimeout(resolve, 5_000);
         timeoutId.unref?.();
       });
       void Promise.race([
-        Promise.allSettled(drainTasks).then(() => undefined),
+        (focusSessionRuntime?.flushPendingPersistence() ?? Promise.resolve(0)).then(() => undefined, (err) => {
+          console.error('[before-quit] Failed to flush pending focus persistence:', err);
+        }),
         timeoutPromise,
       ]).finally(() => {
         if (timeoutId !== null) {
           clearTimeout(timeoutId);
         }
-        finalTeardownDrained = true;
-        finalTeardownDrainInFlight = false;
+        focusPendingPersistenceDrained = true;
+        focusPendingPersistenceDrainInFlight = false;
         app.quit();
       });
       return;
     }
-    if (drainTasks.length > 0) {
-      void Promise.allSettled(drainTasks);
-    }
-    finalTeardownDrained = true;
-  }
-});
 
-app.on('will-quit', () => {
-  isAppQuitting = true;
-  isQuitPipelineInFlight = false;
-  if (typeof cleanupAllExportWindows === 'function') {
-    cleanupAllExportWindows();
-  }
-  if (typeof trayManager?.destroyTray === 'function') {
-    trayManager.destroyTray();
-  } else {
-    trayManager?.dispose();
-  }
-  trayManager = null;
-});
+    // NOTES-2: 退出前给主窗口渲染层一次短超时（2s）刷盘握手，确保笔记、日记库与每日总结最后 320-400ms 防抖草稿完整落盘。
+    const mainWinForFlush =
+      mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents?.isDestroyed?.()
+        ? mainWindow
+        : null;
+    const hasPendingRendererFlush =
+      !rendererShutdownFlushed
+      && Boolean(mainWinForFlush)
+      && (
+        rendererFlushSubscriberWebContents.has(mainWinForFlush!.webContents)
+        || (leaseManager?.getLeaseState().dirtySourceIds?.length ?? 0) > 0
+      );
+    if (hasPendingRendererFlush && mainWinForFlush) {
+      event?.preventDefault?.();
+      if (rendererShutdownFlushInFlight) return;
+      rendererShutdownFlushInFlight = true;
+      void flushRendererBeforeQuit(mainWinForFlush, RENDERER_QUIT_FLUSH_TIMEOUT_MS)
+        .catch((error) => {
+          console.error('[before-quit] Failed to flush renderer edits before quitting:', error);
+        })
+        .finally(() => {
+          rendererShutdownFlushed = true;
+          rendererShutdownFlushInFlight = false;
+          app.quit();
+        });
+      return;
+    }
+
+    // SHELL-5: 退出前显式等待未落盘的防抖缩放持久化完成，避免退出丢失最近缩放调整。
+    const hasPendingZoomSave =
+      !zoomShutdownFlushed
+      && (uiZoomPersistTimer !== null || pendingUiZoomFactor !== null || activeZoomFlushPromise !== null);
+    if (hasPendingZoomSave) {
+      event?.preventDefault?.();
+      if (zoomShutdownFlushInFlight) return;
+      zoomShutdownFlushInFlight = true;
+      void flushPendingZoomSaveWithTimeoutAndFallback(ZOOM_QUIT_FLUSH_TIMEOUT_MS).finally(() => {
+        zoomShutdownFlushed = true;
+        zoomShutdownFlushInFlight = false;
+        app.quit();
+      });
+      return;
+    }
+
+    isAppQuitting = true;
+    if (typeof cleanupAllExportWindows === 'function') {
+      cleanupAllExportWindows();
+    }
+    if (typeof cleanupNotesWatcher === 'function') {
+      cleanupNotesWatcher();
+    }
+    rendererFlushSubscriberWebContents.clear();
+    for (const [reqId, pending] of Array.from(pendingRendererFlushResolvers.entries())) {
+      pendingRendererFlushResolvers.delete(reqId);
+      pending.resolve();
+    }
+    if (memoryConsolidationTimer) {
+      clearTimeout(memoryConsolidationTimer);
+      memoryConsolidationTimer = null;
+    }
+    clearStartupFocusTrayRetryTimer();
+    cancelAllAIRuns();
+    if (uiZoomPersistTimer) {
+      clearTimeout(uiZoomPersistTimer);
+      uiZoomPersistTimer = null;
+    }
+    if (!zoomShutdownFlushed) {
+      void flushPendingZoomSave().catch((error) => {
+        console.error('Failed to flush pending uiZoomFactor on quit:', error);
+      });
+    }
+    setDBExternalWriteLeaseGuard(null);
+    setNotesExternalWriteLeaseGuard(null);
+    setJournalExternalWriteLeaseGuard(null);
+    setAIMemoryExternalWriteLeaseGuard(null);
+    setAIAgentExternalWriteLeaseGuard(null);
+    headlessLifecycle?.dispose();
+    headlessLifecycle = null;
+    leaseManager?.dispose();
+    leaseManager = null;
+    externalAuditStore = null;
+    focusDeferralTray = null;
+    mcpHttpHandler?.close();
+    mcpHttpHandler = null;
+    const serverToStop = externalBridgeServer;
+    externalBridgeServer = null;
+    bridgeAuthManager = null;
+    agentService = null;
+
+    trayManager?.markQuitting();
+    if (powerResumeListenerRegistered && powerMonitor) {
+      if (typeof powerMonitor.off === 'function') {
+        powerMonitor.off('suspend', handlePowerSuspend);
+        powerMonitor.off('resume', handlePowerResume);
+        powerMonitor.off('shutdown', handlePowerShutdown);
+      } else if (typeof powerMonitor.removeListener === 'function') {
+        powerMonitor.removeListener('suspend', handlePowerSuspend);
+        powerMonitor.removeListener('resume', handlePowerResume);
+        powerMonitor.removeListener('shutdown', handlePowerShutdown);
+      }
+      powerResumeListenerRegistered = false;
+    }
+    notificationManager?.dispose();
+    notificationManager = null;
+    focusSessionRuntime?.dispose();
+    focusSessionRuntime = null;
+    focusFloatingWindowManager?.dispose();
+    focusFloatingWindowManager = null;
+    if (typeof trayManager?.destroyTray === 'function') {
+      trayManager.destroyTray();
+    } else {
+      trayManager?.dispose();
+    }
+    trayManager = null;
+
+    if (!finalTeardownDrained) {
+      if (finalTeardownDrainInFlight) {
+        event?.preventDefault?.();
+        return;
+      }
+      const drainTasks: Array<Promise<unknown>> = [];
+      const invokeDrainTask = (fn: () => unknown) => {
+        try {
+          drainTasks.push(Promise.resolve(fn()));
+        } catch (err) {
+          drainTasks.push(Promise.reject(err));
+        }
+      };
+      if (typeof drainNotesRootQueue === 'function') {
+        invokeDrainTask(() => drainNotesRootQueue());
+      }
+      if (typeof drainJournalMirrorQueue === 'function') {
+        invokeDrainTask(() => drainJournalMirrorQueue());
+      }
+      if (serverToStop && typeof serverToStop.stop === 'function') {
+        invokeDrainTask(() => serverToStop.stop());
+      }
+      if (drainTasks.length > 0 && event && typeof event.preventDefault === 'function') {
+        event.preventDefault();
+        finalTeardownDrainInFlight = true;
+        let timeoutId: ReturnType<typeof setTimeout> | null = null;
+        const timeoutPromise = new Promise<void>((resolve) => {
+          timeoutId = setTimeout(resolve, FINAL_QUIT_DRAIN_TIMEOUT_MS);
+          timeoutId.unref?.();
+        });
+        void Promise.race([
+          Promise.allSettled(drainTasks).then(() => undefined),
+          timeoutPromise,
+        ]).finally(() => {
+          if (timeoutId !== null) {
+            clearTimeout(timeoutId);
+          }
+          finalTeardownDrained = true;
+          finalTeardownDrainInFlight = false;
+          app.quit();
+        });
+        return;
+      }
+      if (drainTasks.length > 0) {
+        void Promise.allSettled(drainTasks);
+      }
+      finalTeardownDrained = true;
+    }
+  });
+
+  app.on('will-quit', () => {
+    isAppQuitting = true;
+    isQuitPipelineInFlight = false;
+    if (typeof cleanupAllExportWindows === 'function') {
+      cleanupAllExportWindows();
+    }
+    if (typeof cleanupNotesWatcher === 'function') {
+      cleanupNotesWatcher();
+    }
+    if (typeof trayManager?.destroyTray === 'function') {
+      trayManager.destroyTray();
+    } else {
+      trayManager?.dispose();
+    }
+    trayManager = null;
+  });
+}

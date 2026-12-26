@@ -114,10 +114,33 @@ export interface NotesLibraryMeta {
   merge?: boolean;
 }
 
+export interface NotesLibraryMetaWritePayload {
+  version: 1;
+  docs: Record<string, NoteMetaEntry | null>;
+  expectedRootPath?: string;
+  merge?: boolean;
+}
+
+export interface NoteWriteConflict {
+  kind: 'external-modified';
+  filePath: string;
+  backupPath?: string;
+  diskContent: string;
+  diskSha256: string;
+  diskMtimeMs?: number;
+  detectedAt: string;
+}
+
+export interface NoteWriteOptions {
+  expectedSha256?: string;
+  expectedMtimeMs?: number;
+  forceOverwrite?: boolean;
+}
+
 export interface NotesAPI {
   readDir: () => Promise<{ success: boolean; rootPath?: string; data?: FileNode[]; error?: string; code?: string }>;
-  readFile: (path: string) => Promise<{ success: boolean; content?: string; error?: string; code?: string }>;
-  writeFile: (path: string, content: string) => Promise<{ success: boolean; error?: string; code?: string }>;
+  readFile: (path: string) => Promise<{ success: boolean; content?: string; mtimeMs?: number; sha256?: string; rootPath?: string; error?: string; code?: string }>;
+  writeFile: (path: string, content: string, options?: NoteWriteOptions) => Promise<{ success: boolean; mtimeMs?: number; sha256?: string; conflict?: NoteWriteConflict; error?: string; code?: string }>;
   create: (path: string, type: 'file' | 'directory') => Promise<{ success: boolean; error?: string; code?: string }>;
   rename: (oldPath: string, newPath: string) => Promise<{ success: boolean; error?: string; code?: string }>;
   delete: (path: string) => Promise<{ success: boolean; error?: string; code?: string }>;
@@ -129,8 +152,8 @@ export interface NotesAPI {
   setRoot: (path: string) => Promise<{ success: boolean; rootPath?: string; error?: string; code?: string }>;
   exportPDF: (options: { filePath: string }) => Promise<{ success: boolean; canceled?: boolean; filePath?: string; error?: string; code?: string }>;
   search: (query: string, options?: { limit?: number }) => Promise<{ success: boolean; results?: NoteSearchResult[]; error?: string; code?: string }>;
-  readMeta: () => Promise<{ success: boolean; meta?: NotesLibraryMeta; error?: string; code?: string }>;
-  writeMeta: (meta: NotesLibraryMeta, expectedRootPath?: string) => Promise<{ success: boolean; error?: string; code?: string }>;
+  readMeta: () => Promise<{ success: boolean; meta?: NotesLibraryMeta; warning?: string; corruptBackupPath?: string; error?: string; code?: string }>;
+  writeMeta: (meta: NotesLibraryMeta | NotesLibraryMetaWritePayload, expectedRootPath?: string) => Promise<{ success: boolean; error?: string; code?: string }>;
   onChanged?: (callback: () => void) => (() => void);
 }
 

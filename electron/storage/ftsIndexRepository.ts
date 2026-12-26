@@ -129,7 +129,6 @@ const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 200;
 const LIKE_FALLBACK_SCORE = 0.01;
 const SINGLE_HANZI_REGEX = /^[\u3400-\u4dbf\u4e00-\u9fff]$/;
-const SHORT_QUERY_MAX_LEN = 2;
 const PURE_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const FTS5_RESERVED_SYMBOLS_REGEX = /["*:()\-^]/g;
 const FTS5_BOOLEAN_OPERATOR_REGEX = /^(AND|OR|NOT|NEAR)$/;
@@ -324,13 +323,15 @@ const buildExcerpt = (
 const isSingleCharacterChineseQuery = (rawQuery: string): boolean =>
   SINGLE_HANZI_REGEX.test(rawQuery.trim());
 
-const isShortExactQuery = (rawQuery: string): boolean => {
-  const compact = rawQuery.trim().replace(/\s+/g, '');
-  return compact.length > 0 && compact.length <= SHORT_QUERY_MAX_LEN;
-};
-
-const pickLikeTerms = (terms: readonly string[]): string[] => {
+const pickLikeTerms = (
+  terms: readonly string[],
+  preserveSingleCharTokens = false,
+): string[] => {
   const longer = terms.filter((term) => term.length >= 2);
+  if (preserveSingleCharTokens) {
+    const singles = terms.filter((term) => term.length === 1);
+    return [...longer.slice(0, 6), ...singles.slice(0, 4)];
+  }
   if (longer.length > 0) return longer.slice(0, 6);
   return terms.slice(0, 4);
 };
@@ -811,10 +812,255 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
     return { clauses, params };
   };
 
+  const tableExists = (tableName: string): boolean => {
+    try {
+      const row = db
+        .prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ? LIMIT 1`)
+        .get(tableName);
+      return Boolean(row);
+    } catch {
+      return false;
+    }
+  };
+
+  const isPopulatedRecordSourceTable = (tableName: string): boolean => {
+    if (!tableExists(tableName)) return false;
+    try {
+      return Boolean(db.prepare(`SELECT 1 FROM "${tableName}" LIMIT 1`).get());
+    } catch {
+      return false;
+    }
+  };
+
+  const hasAnyPopulatedRecordSourceTable = (): boolean =>
+    isPopulatedRecordSourceTable('journals')
+    || isPopulatedRecordSourceTable('tasks')
+    || isPopulatedRecordSourceTable('weeklyReviews')
+    || isPopulatedRecordSourceTable('reflectionLetters');
+
+  const matchesFallbackTerms = (
+    searchableText: string,
+    requireAllTerms: boolean,
+    fallbackTerms: readonly string[],
+    likeChunkGroups: readonly (readonly string[])[],
+  ): boolean => {
+    const haystack = searchableText.toLowerCase();
+    if (requireAllTerms) {
+      if (likeChunkGroups.length === 0) return false;
+      return likeChunkGroups.every((group) =>
+        group.some((term) => haystack.includes(term.toLowerCase())),
+      );
+    }
+    const terms = pickLikeTerms(fallbackTerms, true);
+    if (terms.length === 0) return false;
+    return terms.some((term) => haystack.includes(term.toLowerCase()));
+  };
+
+  const searchRecordsFromSourceTables = (
+    options: FtsRecordSearchOptions,
+    requireAllTerms: boolean,
+    fallbackTerms: readonly string[],
+    likeChunkGroups: readonly (readonly string[])[],
+    seenKeys: ReadonlySet<string>,
+    limit: number,
+  ): FtsRecordSearchResult[] => {
+    const allowedTypes =
+      Array.isArray(options.sourceTypes) && options.sourceTypes.length > 0
+        ? new Set<FtsRecordSourceType>(options.sourceTypes)
+        : null;
+    const startDate =
+      typeof options.startDate === 'string' && options.startDate.trim().length > 0
+        ? options.startDate.trim()
+        : null;
+    const endDate =
+      typeof options.endDate === 'string' && options.endDate.trim().length > 0
+        ? options.endDate.trim()
+        : null;
+
+    const matchesDateFilter = (recordDate: string): boolean => {
+      if (startDate && (!recordDate || recordDate < startDate)) return false;
+      if (endDate && (!recordDate || recordDate > endDate)) return false;
+      return true;
+    };
+
+    const candidates: FtsRecordSearchResult[] = [];
+    const localSeen = new Set<string>(seenKeys);
+
+    const pushCandidate = (
+      recordKey: string,
+      sourceType: FtsRecordSourceType,
+      recordDate: string,
+      title: string,
+      rawText: string,
+    ): void => {
+      if (localSeen.has(recordKey)) return;
+      if (!matchesDateFilter(recordDate)) return;
+      if (!matchesFallbackTerms(`${title}\n${rawText}`, requireAllTerms, fallbackTerms, likeChunkGroups)) {
+        return;
+      }
+      localSeen.add(recordKey);
+      candidates.push({
+        recordKey,
+        sourceType,
+        recordDate,
+        title,
+        excerpt: buildExcerpt(rawText, fallbackTerms, title),
+        score: LIKE_FALLBACK_SCORE,
+        matchSource: 'like',
+      });
+    };
+
+    if ((!allowedTypes || allowedTypes.has('journal')) && tableExists('journals')) {
+      try {
+        const rows = db.prepare('SELECT date, payload FROM "journals"').all() as Array<{
+          date: string;
+          payload: string;
+        }>;
+        for (const row of rows) {
+          try {
+            const journal = JSON.parse(row.payload) as DailyJournal;
+            if (!journal) continue;
+            const rawText = extractJournalRawText(journal);
+            if (rawText.length === 0) continue;
+            const recordDate = journal.date || row.date;
+            const title = journal.mood ? `日记 ${recordDate} (${journal.mood})` : `日记 ${recordDate}`;
+            pushCandidate(`journal:${recordDate}`, 'journal', recordDate, title, rawText);
+          } catch {
+            // Skip malformed row payload.
+          }
+        }
+      } catch (err) {
+        console.error('[FTS] Source table fallback failed for journals:', err);
+      }
+    }
+
+    if ((!allowedTypes || allowedTypes.has('task')) && tableExists('tasks')) {
+      try {
+        const rows = db.prepare('SELECT payload FROM "tasks"').all() as Array<{ payload: string }>;
+        for (const row of rows) {
+          try {
+            const task = JSON.parse(row.payload) as Task;
+            if (!task || task.deletedAt) continue;
+            const rawText = extractTaskRawText(task);
+            if (rawText.length === 0) continue;
+            const recordDate = task.planDate || task.startDate || toLocalDateKey(task.createdAt);
+            const title = task.title ?? '';
+            pushCandidate(`task:${task.id}`, 'task', recordDate, title, rawText);
+          } catch {
+            // Skip malformed row payload.
+          }
+        }
+      } catch (err) {
+        console.error('[FTS] Source table fallback failed for tasks:', err);
+      }
+    }
+
+    if ((!allowedTypes || allowedTypes.has('weeklyReview')) && tableExists('weeklyReviews')) {
+      try {
+        const rows = db.prepare('SELECT payload FROM "weeklyReviews"').all() as Array<{
+          payload: string;
+        }>;
+        for (const row of rows) {
+          try {
+            const review = JSON.parse(row.payload) as WeeklyReview;
+            if (!review || review.deletedAt) continue;
+            const rawText = extractWeeklyReviewRawText(review);
+            if (rawText.length === 0) continue;
+            const recordDate = review.startDate ?? '';
+            const title = `周复盘 ${review.startDate} ~ ${review.endDate}`;
+            pushCandidate(`weeklyReview:${review.id}`, 'weeklyReview', recordDate, title, rawText);
+          } catch {
+            // Skip malformed row payload.
+          }
+        }
+      } catch (err) {
+        console.error('[FTS] Source table fallback failed for weeklyReviews:', err);
+      }
+    }
+
+    if ((!allowedTypes || allowedTypes.has('reflectionLetter')) && tableExists('reflectionLetters')) {
+      try {
+        const rows = db.prepare('SELECT payload FROM "reflectionLetters"').all() as Array<{
+          payload: string;
+        }>;
+        for (const row of rows) {
+          try {
+            const letter = JSON.parse(row.payload) as ReflectionLetter;
+            if (!letter || letter.deletedAt) continue;
+            const rawText = extractReflectionLetterRawText(letter);
+            if (rawText.length === 0) continue;
+            const recordDate = letter.weekStart ?? '';
+            const title = `一周回顾信 ${letter.weekStart} ~ ${letter.weekEnd}`;
+            pushCandidate(
+              `reflectionLetter:${letter.id}`,
+              'reflectionLetter',
+              recordDate,
+              title,
+              rawText,
+            );
+          } catch {
+            // Skip malformed row payload.
+          }
+        }
+      } catch (err) {
+        console.error('[FTS] Source table fallback failed for reflectionLetters:', err);
+      }
+    }
+
+    candidates.sort((left, right) => right.recordDate.localeCompare(left.recordDate));
+    return candidates.slice(0, limit);
+  };
+
+  const searchNotesFromCacheFallback = (
+    requireAllTerms: boolean,
+    fallbackTerms: readonly string[],
+    likeChunkGroups: readonly (readonly string[])[],
+    seenPaths: ReadonlySet<string>,
+    limit: number,
+  ): FtsNoteSearchResult[] => {
+    const matches: FtsNoteSearchResult[] = [];
+    const sortedEntries = [...noteRawCache.entries()].sort(([left], [right]) =>
+      left.localeCompare(right),
+    );
+    for (const [notePath, cached] of sortedEntries) {
+      if (seenPaths.has(notePath)) continue;
+      let resolved = cached;
+      if (!resolved && noteRawFallbackReader) {
+        try {
+          const fallback = noteRawFallbackReader(notePath);
+          if (fallback) {
+            resolved = fallback;
+            noteRawCache.set(notePath, fallback);
+          }
+        } catch {
+          // Ignore fallback read failure.
+        }
+      }
+      if (!resolved) continue;
+      const baseName = notePath.split(/[\\/]/).pop() ?? notePath;
+      const title = baseName.replace(/\.[^.]+$/, '') || baseName;
+      const searchable = `${title}\n${resolved.content}\n${resolved.tags.join(' ')}`;
+      if (!matchesFallbackTerms(searchable, requireAllTerms, fallbackTerms, likeChunkGroups)) {
+        continue;
+      }
+      matches.push({
+        notePath,
+        title,
+        excerpt: buildExcerpt(resolved.content, fallbackTerms, title),
+        tags: resolved.tags,
+        score: LIKE_FALLBACK_SCORE,
+        matchSource: 'like',
+      });
+      if (matches.length >= limit) break;
+    }
+    return matches;
+  };
+
   const searchRecords = (options: FtsRecordSearchOptions): FtsRecordSearchResult[] => {
     const limit = clampLimit(options.limit);
     const requireAllTerms = options.requireAllTerms === true;
-    const ftsQuery = buildFtsMatchQuery(options.query, { termOperator: 'AND' });
+    const termOperator = options.requireAllTerms === false ? 'OR' : 'AND';
+    const ftsQuery = buildFtsMatchQuery(options.query, { termOperator });
     const fallbackTerms = extractFallbackSearchTerms(options.query);
     const likeChunkGroups = requireAllTerms ? extractLikeChunkTermGroups(options.query) : [];
 
@@ -862,7 +1108,8 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
             matchSource: 'fts',
           });
         }
-      } catch {
+      } catch (err) {
+        console.error('[FTS] searchRecords failed, falling back:', err);
         ftsFailed = true;
       }
     }
@@ -874,39 +1121,75 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
           (isSingleCharacterChineseQuery(options.query) && results.length < limit))
       : fallbackTerms.length > 0 &&
         (ftsFailed ||
-          (results.length === 0 && (isShortExactQuery(options.query) || ftsQuery === null || fallbackTerms.length <= 2)) ||
+          results.length === 0 ||
           (isSingleCharacterChineseQuery(options.query) && results.length < limit));
 
     if (shouldRunLikeFallback) {
-      const likeWhere = requireAllTerms
-        ? buildAndLikeWhereClause(likeChunkGroups, ['title', 'segmented_text'])
-        : buildOrLikeWhereClause(pickLikeTerms(fallbackTerms), ['title', 'segmented_text']);
-      if (likeWhere) {
-        const whereParts = [likeWhere.clause, ...filterClauses];
-        const sql = `
-          SELECT record_key, source_type, record_date, title, segmented_text
-          FROM "fts_records"
-          WHERE ${whereParts.join(' AND ')}
-          ORDER BY record_date DESC
-          LIMIT ?
-        `;
-        const likeRows = db
-          .prepare(sql)
-          .all(...likeWhere.params, ...filterParams, limit) as FtsRecordQueryRow[];
+      const remaining = limit - results.length;
+      if (remaining > 0) {
+        if (ftsFailed && hasAnyPopulatedRecordSourceTable()) {
+          results.push(
+            ...searchRecordsFromSourceTables(
+              options,
+              requireAllTerms,
+              fallbackTerms,
+              likeChunkGroups,
+              seenKeys,
+              remaining,
+            ),
+          );
+        } else {
+          const likeWhere = requireAllTerms
+            ? buildAndLikeWhereClause(likeChunkGroups, ['title', 'segmented_text'])
+            : buildOrLikeWhereClause(
+                pickLikeTerms(fallbackTerms, true),
+                ['title', 'segmented_text'],
+              );
+          if (likeWhere) {
+            try {
+              const whereParts = [likeWhere.clause, ...filterClauses];
+              const sql = `
+                SELECT record_key, source_type, record_date, title, segmented_text
+                FROM "fts_records"
+                WHERE ${whereParts.join(' AND ')}
+                ORDER BY record_date DESC
+                LIMIT ?
+              `;
+              const likeRows = db
+                .prepare(sql)
+                .all(...likeWhere.params, ...filterParams, limit) as FtsRecordQueryRow[];
 
-        for (const row of likeRows) {
-          if (seenKeys.has(row.record_key)) continue;
-          seenKeys.add(row.record_key);
-          results.push({
-            recordKey: row.record_key,
-            sourceType: row.source_type,
-            recordDate: row.record_date,
-            title: row.title,
-            excerpt: resolveRecordExcerpt(row, fallbackTerms),
-            score: LIKE_FALLBACK_SCORE,
-            matchSource: 'like',
-          });
-          if (results.length >= limit) break;
+              for (const row of likeRows) {
+                if (seenKeys.has(row.record_key)) continue;
+                seenKeys.add(row.record_key);
+                results.push({
+                  recordKey: row.record_key,
+                  sourceType: row.source_type,
+                  recordDate: row.record_date,
+                  title: row.title,
+                  excerpt: resolveRecordExcerpt(row, fallbackTerms),
+                  score: LIKE_FALLBACK_SCORE,
+                  matchSource: 'like',
+                });
+                if (results.length >= limit) break;
+              }
+            } catch (likeErr) {
+              console.error(
+                '[FTS] searchRecords LIKE fallback failed, falling back to source tables:',
+                likeErr,
+              );
+              results.push(
+                ...searchRecordsFromSourceTables(
+                  options,
+                  requireAllTerms,
+                  fallbackTerms,
+                  likeChunkGroups,
+                  seenKeys,
+                  remaining,
+                ),
+              );
+            }
+          }
         }
       }
     }
@@ -917,7 +1200,8 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
   const searchNotes = (options: FtsNoteSearchOptions): FtsNoteSearchResult[] => {
     const limit = clampLimit(options.limit);
     const requireAllTerms = options.requireAllTerms === true;
-    const ftsQuery = buildFtsMatchQuery(options.query, { termOperator: 'AND' });
+    const termOperator = options.requireAllTerms === false ? 'OR' : 'AND';
+    const ftsQuery = buildFtsMatchQuery(options.query, { termOperator });
     const fallbackTerms = extractFallbackSearchTerms(options.query);
     const likeChunkGroups = requireAllTerms ? extractLikeChunkTermGroups(options.query) : [];
 
@@ -960,7 +1244,8 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
             matchSource: 'fts',
           });
         }
-      } catch {
+      } catch (err) {
+        console.error('[FTS] searchNotes failed, falling back:', err);
         ftsFailed = true;
       }
     }
@@ -972,39 +1257,91 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
           (isSingleCharacterChineseQuery(options.query) && results.length < limit))
       : fallbackTerms.length > 0 &&
         (ftsFailed ||
-          (results.length === 0 && (isShortExactQuery(options.query) || ftsQuery === null || fallbackTerms.length >= 1)) ||
+          results.length === 0 ||
           (isSingleCharacterChineseQuery(options.query) && results.length < limit));
 
     if (shouldRunLikeFallback) {
-      const likeWhere = requireAllTerms
-        ? buildAndLikeWhereClause(likeChunkGroups, ['title', 'segmented_text', 'tags_text'])
-        : buildOrLikeWhereClause(pickLikeTerms(fallbackTerms), [
-            'title',
-            'segmented_text',
-            'tags_text',
-          ]);
-      if (likeWhere) {
-        const sql = `
-          SELECT note_path, title, segmented_text, tags_text
-          FROM "fts_notes"
-          WHERE ${likeWhere.clause}
-          LIMIT ?
-        `;
-        const likeRows = db.prepare(sql).all(...likeWhere.params, limit) as FtsNoteQueryRow[];
+      const remaining = limit - results.length;
+      if (remaining > 0) {
+        let ranCacheFallback = false;
+        if (ftsFailed && noteRawCache.size > 0) {
+          ranCacheFallback = true;
+          const cacheHits = searchNotesFromCacheFallback(
+            requireAllTerms,
+            fallbackTerms,
+            likeChunkGroups,
+            seenPaths,
+            remaining,
+          );
+          for (const item of cacheHits) {
+            seenPaths.add(item.notePath);
+            results.push(item);
+          }
+        }
 
-        for (const row of likeRows) {
-          if (seenPaths.has(row.note_path)) continue;
-          seenPaths.add(row.note_path);
-          const presentation = resolveNotePresentation(row, fallbackTerms);
-          results.push({
-            notePath: row.note_path,
-            title: row.title,
-            excerpt: presentation.excerpt,
-            tags: presentation.tags,
-            score: LIKE_FALLBACK_SCORE,
-            matchSource: 'like',
-          });
-          if (results.length >= limit) break;
+        const remainingAfterCache = limit - results.length;
+        if (remainingAfterCache > 0 && (!ftsFailed || results.length === 0)) {
+          const likeWhere = requireAllTerms
+            ? buildAndLikeWhereClause(likeChunkGroups, ['title', 'segmented_text', 'tags_text'])
+            : buildOrLikeWhereClause(pickLikeTerms(fallbackTerms, true), [
+                'title',
+                'segmented_text',
+                'tags_text',
+              ]);
+          if (likeWhere) {
+            try {
+              const sql = `
+                SELECT note_path, title, segmented_text, tags_text
+                FROM "fts_notes"
+                WHERE ${likeWhere.clause}
+                ORDER BY note_path ASC
+                LIMIT ?
+              `;
+              const likeRows = db.prepare(sql).all(...likeWhere.params, limit) as FtsNoteQueryRow[];
+
+              for (const row of likeRows) {
+                if (seenPaths.has(row.note_path)) continue;
+                seenPaths.add(row.note_path);
+                const presentation = resolveNotePresentation(row, fallbackTerms);
+                results.push({
+                  notePath: row.note_path,
+                  title: row.title,
+                  excerpt: presentation.excerpt,
+                  tags: presentation.tags,
+                  score: LIKE_FALLBACK_SCORE,
+                  matchSource: 'like',
+                });
+                if (results.length >= limit) break;
+              }
+              if (!ranCacheFallback && results.length === 0 && noteRawCache.size > 0) {
+                results.push(
+                  ...searchNotesFromCacheFallback(
+                    requireAllTerms,
+                    fallbackTerms,
+                    likeChunkGroups,
+                    seenPaths,
+                    remainingAfterCache,
+                  ),
+                );
+              }
+            } catch (likeErr) {
+              console.error(
+                '[FTS] searchNotes LIKE fallback failed, falling back to cache:',
+                likeErr,
+              );
+              if (!ranCacheFallback) {
+                results.push(
+                  ...searchNotesFromCacheFallback(
+                    requireAllTerms,
+                    fallbackTerms,
+                    likeChunkGroups,
+                    seenPaths,
+                    remainingAfterCache,
+                  ),
+                );
+              }
+            }
+          }
         }
       }
     }

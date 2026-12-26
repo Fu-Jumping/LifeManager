@@ -40,9 +40,11 @@ import type {
   FocusLogMutateResult,
   FocusPersistErrorPayload,
   JournalLibraryAPI,
+  NoteWriteOptions,
   NotesAPI,
   NotesExportElectronAPI,
   NotesLibraryMeta,
+  NotesLibraryMetaWritePayload,
   SaveManagedMediaFileInput,
   SaveManagedMediaFileResult,
 } from '../src/types/electronApi';
@@ -579,7 +581,8 @@ contextBridge.exposeInMainWorld('electronAPI', mainElectronAPI);
 const mainNotesAPI: NotesAPI = {
   readDir: () => ipcRenderer.invoke('notes:read-dir'),
   readFile: (path: string) => ipcRenderer.invoke('notes:read-file', path),
-  writeFile: (path: string, content: string) => ipcRenderer.invoke('notes:write-file', path, content),
+  writeFile: (path: string, content: string, options?: NoteWriteOptions) =>
+    ipcRenderer.invoke('notes:write-file', path, content, options),
   create: (path: string, type: 'file' | 'directory') => ipcRenderer.invoke('notes:create', path, type),
   rename: (oldPath: string, newPath: string) => ipcRenderer.invoke('notes:rename', oldPath, newPath),
   delete: (path: string) => ipcRenderer.invoke('notes:delete', path),
@@ -592,7 +595,8 @@ const mainNotesAPI: NotesAPI = {
   exportPDF: (options: { filePath: string }) => ipcRenderer.invoke('notes:export-pdf', options),
   search: (query: string, options?: { limit?: number }) => ipcRenderer.invoke('notes:search', query, options),
   readMeta: () => ipcRenderer.invoke('notes:read-meta'),
-  writeMeta: (meta: NotesLibraryMeta, expectedRootPath?: string) => ipcRenderer.invoke('notes:write-meta', meta, expectedRootPath),
+  writeMeta: (meta: NotesLibraryMeta | NotesLibraryMetaWritePayload, expectedRootPath?: string) =>
+    ipcRenderer.invoke('notes:write-meta', meta, expectedRootPath),
   onChanged: (callback: () => void) => {
     const listener = () => callback();
     ipcRenderer.on('notes:changed', listener);

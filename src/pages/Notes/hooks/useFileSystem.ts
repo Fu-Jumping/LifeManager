@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { message } from 'antd';
-import type { FileNode } from '../../../global';
+import type { FileNode, NoteWriteConflict, NoteWriteOptions } from '../../../global';
 import { getFigmaNotesPreviewDefaultFile, getNotesAPI, isFigmaNotesPreview } from '../../../services/notes';
 import {
   isDescendantPath,
@@ -34,6 +34,17 @@ type PendingSave = {
 export type MissingTargetDraft = {
   path: string;
   content: string;
+};
+
+export type WriteConflictDraft = {
+  path: string;
+  localContent: string;
+  conflict: NoteWriteConflict;
+};
+
+type PersistedNoteVersion = {
+  sha256?: string;
+  mtimeMs?: number;
 };
 
 type WriteStepOutcome = 'ok' | 'relocated' | 'failed';
@@ -90,13 +101,18 @@ export const useFileSystem = () => {
   const [isLoading, setIsLoading] = useState(false);
   const [saveState, setSaveState] = useState<NotesSaveState>('idle');
   const [missingTarget, setMissingTarget] = useState<MissingTargetDraft | null>(null);
+  const [writeConflict, setWriteConflict] = useState<WriteConflictDraft | null>(null);
   const [nav, setNav] = useState<NotesNavigationState>(EMPTY_NAVIGATION);
 
   const activeFileRef = useRef<string | null>(null);
   const fileTreeRef = useRef<FileNode[]>([]);
   const draftContentRef = useRef('');
   const persistedContentRef = useRef('');
+  const persistedSha256Ref = useRef<string | null>(null);
+  const persistedMtimeMsRef = useRef<number | null>(null);
+  const persistedVersionByPathRef = useRef<Map<string, PersistedNoteVersion>>(new Map());
   const missingTargetRef = useRef<MissingTargetDraft | null>(null);
+  const writeConflictRef = useRef<WriteConflictDraft | null>(null);
   const navRef = useRef<NotesNavigationState>(EMPTY_NAVIGATION);
   const openRequestIdRef = useRef(0);
   const treeLoadSeqRef = useRef(0);
@@ -113,6 +129,32 @@ export const useFileSystem = () => {
     missingTargetRef.current = nextMissing;
     setMissingTarget(nextMissing);
   }, []);
+
+  const syncWriteConflict = useCallback((nextConflict: WriteConflictDraft | null) => {
+    writeConflictRef.current = nextConflict;
+    setWriteConflict(nextConflict);
+  }, []);
+
+  const recordPersistedVersion = useCallback(
+    (filePath: string, sha256?: unknown, mtimeMs?: unknown) => {
+      const normalizedSha = typeof sha256 === 'string' && sha256.length > 0 ? sha256 : undefined;
+      const normalizedMtime = typeof mtimeMs === 'number' && Number.isFinite(mtimeMs) ? mtimeMs : undefined;
+      const key = normalizePathKey(filePath);
+      if (normalizedSha !== undefined || normalizedMtime !== undefined) {
+        persistedVersionByPathRef.current.set(key, {
+          sha256: normalizedSha,
+          mtimeMs: normalizedMtime,
+        });
+      } else {
+        persistedVersionByPathRef.current.delete(key);
+      }
+      if (activeFileRef.current && isSamePath(activeFileRef.current, filePath)) {
+        persistedSha256Ref.current = normalizedSha ?? null;
+        persistedMtimeMsRef.current = normalizedMtime ?? null;
+      }
+    },
+    [],
+  );
 
   const syncActiveFile = useCallback((nextActiveFile: string | null) => {
     activeFileRef.current = nextActiveFile;
@@ -189,6 +231,7 @@ export const useFileSystem = () => {
               syncActiveFile(targetDefaultFile);
               syncDraftContent(fileRes.content);
               syncPersistedContent(fileRes.content);
+              recordPersistedVersion(targetDefaultFile, fileRes.sha256, fileRes.mtimeMs);
               setSaveState('idle');
               updateNavigation({ stack: [targetDefaultFile], index: 0 });
             }
@@ -204,7 +247,7 @@ export const useFileSystem = () => {
         setIsLoading(false);
       }
     }
-  }, [api, syncActiveFile, syncDraftContent, syncPersistedContent, updateNavigation]);
+  }, [api, recordPersistedVersion, syncActiveFile, syncDraftContent, syncPersistedContent, updateNavigation]);
 
   const loadTree = useCallback(async () => {
     const nodes = await loadTreeNodes();
@@ -215,6 +258,15 @@ export const useFileSystem = () => {
 
   const scheduleSave = useCallback(
     (path: string, content: string) => {
+      if (writeConflictRef.current && isSamePath(writeConflictRef.current.path, path)) {
+        syncWriteConflict({
+          ...writeConflictRef.current,
+          localContent: content,
+        });
+        setSaveState('error');
+        markRendererDirty('notes-editor', '本地笔记');
+        return;
+      }
       pendingSaveRef.current.set(normalizePathKey(path), { path, content });
       markRendererDirty('notes-editor', '本地笔记');
       clearSaveTimer();
@@ -222,12 +274,23 @@ export const useFileSystem = () => {
         void flushPendingSaveRef.current('debounce');
       }, SAVE_DEBOUNCE_MS);
     },
-    [clearSaveTimer],
+    [clearSaveTimer, syncWriteConflict],
   );
 
   const flushPendingSave = useCallback(
     async (_reason: string = 'manual') => {
       clearSaveTimer();
+
+      if (
+        writeConflictRef.current
+        && activeFileRef.current
+        && isSamePath(writeConflictRef.current.path, activeFileRef.current)
+      ) {
+        if (_reason !== 'unmount' && _reason !== 'before-quit' && _reason !== 'pagehide') {
+          message.warning('当前笔记存在外部修改冲突，请先选择保留外部版本或覆盖保存');
+        }
+        return false;
+      }
 
       while (currentWritePromiseRef.current) {
         const writeOutcome = await currentWritePromiseRef.current;
@@ -244,13 +307,41 @@ export const useFileSystem = () => {
           break;
         }
         const [pathKey, nextSave] = nextEntry;
+        if (writeConflictRef.current && isSamePath(writeConflictRef.current.path, nextSave.path)) {
+          if (_reason !== 'unmount' && _reason !== 'before-quit' && _reason !== 'pagehide') {
+            message.warning('当前笔记存在外部修改冲突，请先选择保留外部版本或覆盖保存');
+          }
+          return false;
+        }
         clearSaveTimer();
         pendingSaveRef.current.delete(pathKey);
         setSaveState('saving');
 
+        const versionInfo = persistedVersionByPathRef.current.get(pathKey);
+        const expectedSha256 =
+          versionInfo?.sha256
+          ?? (activeFileRef.current && isSamePath(activeFileRef.current, nextSave.path)
+            ? persistedSha256Ref.current ?? undefined
+            : undefined);
+        const expectedMtimeMs =
+          versionInfo?.mtimeMs
+          ?? (activeFileRef.current && isSamePath(activeFileRef.current, nextSave.path)
+            ? persistedMtimeMsRef.current ?? undefined
+            : undefined);
+        const writeOptions: NoteWriteOptions | undefined =
+          expectedSha256 || expectedMtimeMs !== undefined
+            ? {
+                ...(expectedSha256 ? { expectedSha256 } : {}),
+                ...(expectedMtimeMs !== undefined ? { expectedMtimeMs } : {}),
+              }
+            : undefined;
+
         currentWriteRef.current = { ...nextSave };
-        const writePromise: Promise<WriteStepOutcome> = api
-          .writeFile(nextSave.path, nextSave.content)
+        const writePromise: Promise<WriteStepOutcome> = (
+          writeOptions
+            ? api.writeFile(nextSave.path, nextSave.content, writeOptions)
+            : api.writeFile(nextSave.path, nextSave.content)
+        )
           .then((res): WriteStepOutcome => {
             const trackedWrite = currentWriteRef.current;
             const effectivePath = trackedWrite?.path ?? nextSave.path;
@@ -272,6 +363,19 @@ export const useFileSystem = () => {
                   });
                 }
                 return 'relocated';
+              }
+
+              // AUD-015: 外部修改冲突时暂存冲突状态，绝不回塞 pendingSaveRef 避免重复生成备份。
+              if (res.code === 'NOTE_EXTERNAL_CONFLICT' && res.conflict) {
+                syncWriteConflict({
+                  path: effectivePath,
+                  localContent: nextSave.content,
+                  conflict: res.conflict,
+                });
+                setSaveState('error');
+                markRendererDirty('notes-editor', '本地笔记');
+                message.warning('当前笔记在外部已被修改，请选择保留外部版本或覆盖保存');
+                return 'failed';
               }
 
               // NOTES-1 Path A: 外部删除/移动导致的 NOTE_TARGET_MISSING 不再死循环回塞 pendingSaveRef，
@@ -324,9 +428,14 @@ export const useFileSystem = () => {
             }
 
             const reportedMtime = (res as { mtimeMs?: unknown }).mtimeMs;
+            const reportedSha256 = (res as { sha256?: unknown }).sha256;
             const savedMtimeMs = typeof reportedMtime === 'number' && Number.isFinite(reportedMtime)
               ? reportedMtime
               : Date.now();
+            if (wasRelocatedInFlight) {
+              persistedVersionByPathRef.current.delete(pathKey);
+            }
+            recordPersistedVersion(effectivePath, reportedSha256, reportedMtime);
             setFileTree((prev) => {
               const next = updateNodeMtime(prev, effectivePath, savedMtimeMs);
               if (next !== prev) {
@@ -391,6 +500,7 @@ export const useFileSystem = () => {
 
       if (
         !missingTargetRef.current
+        && !writeConflictRef.current
         && draftContentRef.current === persistedContentRef.current
         && pendingSaveRef.current.size === 0
       ) {
@@ -400,7 +510,7 @@ export const useFileSystem = () => {
 
       return true;
     },
-    [api, clearSaveTimer, syncMissingTarget, syncPersistedContent],
+    [api, clearSaveTimer, recordPersistedVersion, syncMissingTarget, syncPersistedContent, syncWriteConflict],
   );
 
   const cancelPendingSaveForPrefix = useCallback(
@@ -413,11 +523,14 @@ export const useFileSystem = () => {
       if (missingTargetRef.current && isWithinPrefix(missingTargetRef.current.path, pathPrefix)) {
         syncMissingTarget(null);
       }
+      if (writeConflictRef.current && isWithinPrefix(writeConflictRef.current.path, pathPrefix)) {
+        syncWriteConflict(null);
+      }
       if (pendingSaveRef.current.size === 0) {
         clearSaveTimer();
       }
     },
-    [clearSaveTimer, syncMissingTarget],
+    [clearSaveTimer, syncMissingTarget, syncWriteConflict],
   );
 
   const rewriteTrackedPaths = useCallback(
@@ -446,6 +559,14 @@ export const useFileSystem = () => {
         }
       }
 
+      for (const [key, version] of Array.from(persistedVersionByPathRef.current.entries())) {
+        if (isWithinPrefix(key, oldPrefix)) {
+          const nextPath = rewritePathPrefix(key, oldPrefix, newPrefix);
+          persistedVersionByPathRef.current.delete(key);
+          persistedVersionByPathRef.current.set(normalizePathKey(nextPath), version);
+        }
+      }
+
       if (openingTargetPathRef.current && isWithinPrefix(openingTargetPathRef.current, oldPrefix)) {
         openingTargetPathRef.current = rewritePathPrefix(openingTargetPathRef.current, oldPrefix, newPrefix);
       }
@@ -462,6 +583,18 @@ export const useFileSystem = () => {
           ...currentWriteRef.current,
           path: rewritePathPrefix(currentWriteRef.current.path, oldPrefix, newPrefix),
         };
+      }
+
+      if (writeConflictRef.current && isWithinPrefix(writeConflictRef.current.path, oldPrefix)) {
+        const nextConflictPath = rewritePathPrefix(writeConflictRef.current.path, oldPrefix, newPrefix);
+        syncWriteConflict({
+          ...writeConflictRef.current,
+          path: nextConflictPath,
+          conflict: {
+            ...writeConflictRef.current.conflict,
+            filePath: rewritePathPrefix(writeConflictRef.current.conflict.filePath, oldPrefix, newPrefix),
+          },
+        });
       }
 
       if (missingTargetRef.current && isWithinPrefix(missingTargetRef.current.path, oldPrefix)) {
@@ -485,7 +618,7 @@ export const useFileSystem = () => {
         index: prev.index,
       }));
     },
-    [flushPendingSave, syncActiveFile, syncMissingTarget, updateNavigation],
+    [flushPendingSave, syncActiveFile, syncMissingTarget, syncWriteConflict, updateNavigation],
   );
 
   const clearSelectionForPrefix = useCallback(
@@ -493,10 +626,20 @@ export const useFileSystem = () => {
       if (missingTargetRef.current && isWithinPrefix(missingTargetRef.current.path, pathPrefix)) {
         syncMissingTarget(null);
       }
+      if (writeConflictRef.current && isWithinPrefix(writeConflictRef.current.path, pathPrefix)) {
+        syncWriteConflict(null);
+      }
+      for (const [key] of Array.from(persistedVersionByPathRef.current.entries())) {
+        if (isWithinPrefix(key, pathPrefix)) {
+          persistedVersionByPathRef.current.delete(key);
+        }
+      }
       if (activeFileRef.current && isWithinPrefix(activeFileRef.current, pathPrefix)) {
         syncActiveFile(null);
         syncDraftContent('');
         syncPersistedContent('');
+        persistedSha256Ref.current = null;
+        persistedMtimeMsRef.current = null;
         setSaveState('idle');
       }
 
@@ -524,7 +667,7 @@ export const useFileSystem = () => {
         return { stack, index: Math.min(prev.index, stack.length - 1) };
       });
     },
-    [syncActiveFile, syncDraftContent, syncMissingTarget, syncPersistedContent, updateNavigation],
+    [syncActiveFile, syncDraftContent, syncMissingTarget, syncPersistedContent, syncWriteConflict, updateNavigation],
   );
 
   const recreateMissingTarget = useCallback(async (): Promise<boolean> => {
@@ -553,6 +696,7 @@ export const useFileSystem = () => {
       }
 
       syncMissingTarget(null);
+      recordPersistedVersion(targetPath, writeRes.sha256, writeRes.mtimeMs);
       if (activeFileRef.current && isSamePath(activeFileRef.current, targetPath)) {
         syncPersistedContent(contentToSave);
         if (draftContentRef.current !== contentToSave) {
@@ -577,7 +721,7 @@ export const useFileSystem = () => {
       message.error(toAppUserFriendlyError(error, '重建笔记文件失败'));
       return false;
     }
-  }, [api, loadTree, scheduleSave, syncMissingTarget, syncPersistedContent]);
+  }, [api, loadTree, recordPersistedVersion, scheduleSave, syncMissingTarget, syncPersistedContent]);
 
   const discardMissingTarget = useCallback(async (): Promise<boolean> => {
     const target = missingTargetRef.current;
@@ -592,6 +736,121 @@ export const useFileSystem = () => {
     await loadTreeNodes();
     return true;
   }, [cancelPendingSaveForPrefix, clearSelectionForPrefix, loadTreeNodes, syncMissingTarget]);
+
+  const resolveWriteConflict = useCallback(
+    async (choice: 'keep-external' | 'overwrite-local'): Promise<boolean> => {
+      const current = writeConflictRef.current;
+      if (!current) {
+        return false;
+      }
+
+      const targetPath = current.conflict.filePath || current.path;
+      const currentKey = normalizePathKey(current.path);
+      const targetKey = normalizePathKey(targetPath);
+
+      if (choice === 'keep-external') {
+        clearSaveTimer();
+        pendingSaveRef.current.delete(currentKey);
+        pendingSaveRef.current.delete(targetKey);
+        syncWriteConflict(null);
+
+        recordPersistedVersion(
+          targetPath,
+          current.conflict.diskSha256,
+          current.conflict.diskMtimeMs,
+        );
+        if (!isSamePath(targetPath, current.path)) {
+          recordPersistedVersion(
+            current.path,
+            current.conflict.diskSha256,
+            current.conflict.diskMtimeMs,
+          );
+        }
+
+        if (activeFileRef.current && isSamePath(activeFileRef.current, current.path)) {
+          syncDraftContent(current.conflict.diskContent);
+          syncPersistedContent(current.conflict.diskContent);
+        }
+
+        if (typeof current.conflict.diskMtimeMs === 'number') {
+          setFileTree((prev) => {
+            const next = updateNodeMtime(prev, targetPath, current.conflict.diskMtimeMs!);
+            if (next !== prev) {
+              fileTreeRef.current = next;
+            }
+            return next;
+          });
+        }
+
+        setSaveState('idle');
+        if (pendingSaveRef.current.size === 0) {
+          clearRendererDirty('notes-editor');
+        }
+        message.success('已保留外部版本');
+        return true;
+      }
+
+      const localContent =
+        activeFileRef.current && isSamePath(activeFileRef.current, current.path)
+          ? draftContentRef.current
+          : current.localContent;
+
+      setSaveState('saving');
+      try {
+        const res = await api.writeFile(targetPath, localContent, { forceOverwrite: true });
+        if (!res.success) {
+          setSaveState('error');
+          message.error(toAppUserFriendlyError(res.error, '覆盖保存失败'));
+          return false;
+        }
+
+        syncWriteConflict(null);
+        pendingSaveRef.current.delete(currentKey);
+        pendingSaveRef.current.delete(targetKey);
+        recordPersistedVersion(targetPath, res.sha256, res.mtimeMs);
+        if (!isSamePath(targetPath, current.path)) {
+          recordPersistedVersion(current.path, res.sha256, res.mtimeMs);
+        }
+
+        if (typeof res.mtimeMs === 'number' && Number.isFinite(res.mtimeMs)) {
+          setFileTree((prev) => {
+            const next = updateNodeMtime(prev, targetPath, res.mtimeMs!);
+            if (next !== prev) {
+              fileTreeRef.current = next;
+            }
+            return next;
+          });
+        }
+
+        if (activeFileRef.current && isSamePath(activeFileRef.current, current.path)) {
+          syncPersistedContent(localContent);
+          const stillDirty = draftContentRef.current !== localContent;
+          setSaveState(stillDirty ? 'dirty' : 'idle');
+          if (!stillDirty && pendingSaveRef.current.size === 0) {
+            clearRendererDirty('notes-editor');
+          }
+        } else if (pendingSaveRef.current.size === 0) {
+          setSaveState('idle');
+          clearRendererDirty('notes-editor');
+        }
+
+        message.success('已用当前草稿覆盖保存');
+        return true;
+      } catch (error) {
+        setSaveState('error');
+        message.error(toAppUserFriendlyError(error, '覆盖保存失败'));
+        return false;
+      }
+    },
+    [
+      api,
+      clearSaveTimer,
+      recordPersistedVersion,
+      syncDraftContent,
+      syncPersistedContent,
+      syncWriteConflict,
+    ],
+  );
 
   const openFile = useCallback(
     async (path: string, pushHistory = true): Promise<boolean> => {
@@ -659,9 +918,11 @@ export const useFileSystem = () => {
 
         if (res.success && typeof res.content === 'string') {
           syncMissingTarget(null);
+          syncWriteConflict(null);
           syncActiveFile(resolvedPath);
           syncDraftContent(res.content);
           syncPersistedContent(res.content);
+          recordPersistedVersion(resolvedPath, res.sha256, res.mtimeMs);
           const hasPending = pendingSaveRef.current.has(resolvedPathKey);
           setSaveState(hasPending ? 'dirty' : 'idle');
           if (!hasPending && pendingSaveRef.current.size === 0) {
@@ -701,7 +962,7 @@ export const useFileSystem = () => {
         }
       }
     },
-    [api, flushPendingSave, syncActiveFile, syncDraftContent, syncMissingTarget, syncPersistedContent, updateNavigation],
+    [api, flushPendingSave, recordPersistedVersion, syncActiveFile, syncDraftContent, syncMissingTarget, syncPersistedContent, syncWriteConflict, updateNavigation],
   );
 
   const saveFile = useCallback(
@@ -720,6 +981,16 @@ export const useFileSystem = () => {
       if (missingTargetRef.current && isSamePath(missingTargetRef.current.path, path)) {
         syncMissingTarget({ path, content });
         setSaveState('error');
+        return;
+      }
+
+      if (writeConflictRef.current && isSamePath(writeConflictRef.current.path, path)) {
+        syncWriteConflict({
+          ...writeConflictRef.current,
+          localContent: content,
+        });
+        setSaveState('error');
+        markRendererDirty('notes-editor', '本地笔记');
         return;
       }
 
@@ -745,7 +1016,7 @@ export const useFileSystem = () => {
       markRendererDirty('notes-editor', '本地笔记');
       scheduleSave(path, content);
     },
-    [clearSaveTimer, scheduleSave, syncDraftContent, syncMissingTarget],
+    [clearSaveTimer, scheduleSave, syncDraftContent, syncMissingTarget, syncWriteConflict],
   );
 
   const updateDraft = useCallback(
@@ -765,6 +1036,16 @@ export const useFileSystem = () => {
       if (missingTargetRef.current && isSamePath(missingTargetRef.current.path, path)) {
         syncMissingTarget({ path, content });
         setSaveState('error');
+        return;
+      }
+
+      if (writeConflictRef.current && isSamePath(writeConflictRef.current.path, path)) {
+        syncWriteConflict({
+          ...writeConflictRef.current,
+          localContent: content,
+        });
+        setSaveState('error');
+        markRendererDirty('notes-editor', '本地笔记');
         return;
       }
 
@@ -788,7 +1069,7 @@ export const useFileSystem = () => {
       markRendererDirty('notes-editor', '本地笔记');
       scheduleSave(path, content);
     },
-    [clearSaveTimer, scheduleSave, syncDraftContent, syncMissingTarget],
+    [clearSaveTimer, scheduleSave, syncDraftContent, syncMissingTarget, syncWriteConflict],
   );
 
   const createFile = useCallback(
@@ -898,7 +1179,11 @@ export const useFileSystem = () => {
         }
 
         pendingSaveRef.current.clear();
+        persistedVersionByPathRef.current.clear();
+        persistedSha256Ref.current = null;
+        persistedMtimeMsRef.current = null;
         syncMissingTarget(null);
+        syncWriteConflict(null);
         clearRendererDirty('notes-editor');
         openRequestIdRef.current += 1;
         openingTargetPathRef.current = null;
@@ -917,7 +1202,7 @@ export const useFileSystem = () => {
         switchingRootRef.current = false;
       }
     },
-    [api, clearSaveTimer, flushPendingSave, loadTree, syncActiveFile, syncDraftContent, syncMissingTarget, syncPersistedContent, updateNavigation],
+    [api, clearSaveTimer, flushPendingSave, loadTree, syncActiveFile, syncDraftContent, syncMissingTarget, syncPersistedContent, syncWriteConflict, updateNavigation],
   );
 
   const canBack = useMemo(() => nav.index > 0, [nav.index]);
@@ -971,6 +1256,7 @@ export const useFileSystem = () => {
           const currentPath = activeFileRef.current;
           const isClean =
             !missingTargetRef.current
+            && !writeConflictRef.current
             && draftContentRef.current === persistedContentRef.current
             && pendingSaveRef.current.size === 0
             && !currentWritePromiseRef.current;
@@ -979,6 +1265,8 @@ export const useFileSystem = () => {
             syncActiveFile(null);
             syncDraftContent('');
             syncPersistedContent('');
+            persistedSha256Ref.current = null;
+            persistedMtimeMsRef.current = null;
             setSaveState('idle');
             return;
           }
@@ -992,10 +1280,12 @@ export const useFileSystem = () => {
             && typeof res.content === 'string'
             && activeFileRef.current
             && isSamePath(activeFileRef.current, currentPath)
+            && !writeConflictRef.current
             && draftContentRef.current === persistedContentRef.current
             && pendingSaveRef.current.size === 0
             && !currentWritePromiseRef.current
           ) {
+            recordPersistedVersion(currentPath, res.sha256, res.mtimeMs);
             if (res.content !== persistedContentRef.current) {
               syncDraftContent(res.content);
               syncPersistedContent(res.content);
@@ -1009,7 +1299,7 @@ export const useFileSystem = () => {
     return () => {
       unsubscribe?.();
     };
-  }, [api, loadTreeNodes, syncActiveFile, syncDraftContent, syncPersistedContent]);
+  }, [api, loadTreeNodes, recordPersistedVersion, syncActiveFile, syncDraftContent, syncPersistedContent]);
 
   useEffect(() => {
     const unsubscribeBeforeQuit = window.electronAPI?.onBeforeQuitFlush?.(async () => {
@@ -1067,6 +1357,7 @@ export const useFileSystem = () => {
     isSaving: saveState === 'saving',
     saveState,
     missingTarget,
+    writeConflict,
     loadTree,
     openFile,
     saveFile,
@@ -1074,6 +1365,7 @@ export const useFileSystem = () => {
     flushPendingSave,
     recreateMissingTarget,
     discardMissingTarget,
+    resolveWriteConflict,
     createFile,
     renameNode,
     deleteNode,

@@ -7,6 +7,7 @@ const UNC_HOST_SENTINEL = '__unc__';
 export interface LocalMediaResolveOptions {
   baseDir?: string | null;
   rootDir?: string | null;
+  requireRootDir?: boolean;
 }
 
 const safeDecodeURIComponent = (value: string) => {
@@ -290,6 +291,9 @@ const resolveRelativeLocalMediaPath = (
   }
 
   const rootDir = options?.rootDir?.trim();
+  if (options?.requireRootDir === true && !rootDir) {
+    return null;
+  }
   if (rootDir) {
     const parsedRoot = parseAbsolutePathRootAndSegments(rootDir);
     if (!parsedRoot || parsedRoot.rootKey !== parsedBase.rootKey) {

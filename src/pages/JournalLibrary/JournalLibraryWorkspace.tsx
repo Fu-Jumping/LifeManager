@@ -1183,6 +1183,9 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
                   key={activeFile}
                   markdown={fileContent}
                   fileName={activeFile}
+                  baseDir={activeFile ? (getDirname(activeFile) || null) : null}
+                  rootDir={rootPath || null}
+                  requireRootDir
                   relativePath={activeRelativePath}
                   onChange={(markdown) => {
                     const hadText = fileContent.trim().length > 0;

@@ -18,6 +18,7 @@ const NotesExportRenderer: React.FC<NotesExportRendererProps> = ({
     markdown={markdown}
     baseDir={baseDir}
     rootDir={rootDir}
+    requireRootDir
     variant="export"
     displayMode="narrow"
     className="notes-export-markdown-renderer"

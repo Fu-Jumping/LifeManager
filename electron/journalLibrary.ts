@@ -123,6 +123,19 @@ const notifyJournalsUpdated = (journals: JournalMap) => {
   }
 };
 
+const bumpJournalsGenerationSafely = (): void => {
+  let bumpFn: unknown;
+  try {
+    bumpFn = dbModule.bumpCollectionGenerations;
+  } catch {
+    // Vitest partial module mocks throw when accessing an unmocked named export.
+    return;
+  }
+  if (typeof bumpFn === 'function') {
+    (bumpFn as typeof dbModule.bumpCollectionGenerations)(['journals']);
+  }
+};
+
 const syncJournalsFtsSafely = (snapshot: ReturnType<typeof getMainDB>['data']): void => {
   let getSqlite: unknown;
   try {
@@ -1069,6 +1082,7 @@ export const setupJournalLibraryHandlers = () => {
           db.data.journals = previousJournals;
           throw error;
         }
+        bumpJournalsGenerationSafely();
         notifyJournalsUpdated(nextJournalsMap);
         syncJournalsFtsSafely(db.data);
         // NOTES-9: 在 DB 锁内顺序入队 mirrorQueue（不阻塞锁释放），并在队列内执行 mkdir 与重读最新主库记录，
@@ -1162,6 +1176,7 @@ export const setupJournalLibraryHandlers = () => {
           db.data.journals = previousJournals;
           throw error;
         }
+        bumpJournalsGenerationSafely();
         notifyJournalsUpdated(updatedJournals);
         syncJournalsFtsSafely(db.data);
         const queuedMirror = syncLatestJournalMirrorDetailed(root, date, {
@@ -1257,6 +1272,7 @@ export const setupJournalLibraryHandlers = () => {
             db.data.journals = previousJournals;
             throw error;
           }
+          bumpJournalsGenerationSafely();
           notifyJournalsUpdated(updatedJournals);
           syncJournalsFtsSafely(db.data);
           return {

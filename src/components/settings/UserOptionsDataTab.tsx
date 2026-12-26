@@ -198,7 +198,7 @@ const UserOptionsDataTab: React.FC<UserOptionsDataTabProps> = ({
       <SettingsGroup title="危险区域" danger hidden={!search.matchesGroup('data-danger')}>
         <SettingsRow
           name="清除所有本地数据"
-          description="清除所有本地数据，但保留设置项。"
+          description="清除本机任务、习惯、专注、日记、健康、AI 对话与记忆及托管图片，保留应用设置、本地笔记工作区与应急备份。"
           danger
           stackNarrow
           hidden={!search.matchesItem('data-clear')}

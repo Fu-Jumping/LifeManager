@@ -2,7 +2,13 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { App } from 'antd';
 import type { UploadProps } from 'antd';
 import dayjs from 'dayjs';
-import { clearAllData, DEFAULT_SETTINGS, getDB, replaceAllData } from '../services/db';
+import {
+  clearAllData,
+  consumeLastDBCleanupWarnings,
+  DEFAULT_SETTINGS,
+  getDB,
+  replaceAllData,
+} from '../services/db';
 import { DB_UPDATED_EVENT } from '../services/dbEvents';
 import { toAppUserFriendlyError, toBackupUserWarning } from '../shared/userFacingErrors';
 import type { AppSettings, DBData } from '../types';
@@ -1261,10 +1267,18 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
             const restored = await restorePackage({ filePath: inspection.filePath });
             reloadingAfterMutationRef.current = true;
             applyRestoredRendererPrefs(restored.rendererPrefs);
+            const restoredWarnings = Array.isArray(restored.warnings)
+              ? restored.warnings.map((w) => toBackupUserWarning(w)).filter(Boolean)
+              : [];
             message.success(
               `数据恢复完成（恢复前应急备份已保存至 ${restored.preRestoreBackupPath}），页面即将刷新`,
             );
-            setTimeout(() => window.location.reload(), 1500);
+            if (restoredWarnings.length > 0) {
+              message.warning(restoredWarnings.join('；'), 6);
+              setTimeout(() => window.location.reload(), 3500);
+            } else {
+              setTimeout(() => window.location.reload(), 1500);
+            }
           } catch (error) {
             backupBusyRef.current = false;
             setBackupBusy(false);
@@ -1335,7 +1349,24 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
             setBackupBusy(true);
             try {
               await replaceAllData(data);
+              const cleanupWarnings = consumeLastDBCleanupWarnings();
               reloadingAfterMutationRef.current = true;
+              if (cleanupWarnings.length > 0) {
+                modal.warning({
+                  ...confirmModalClassNames,
+                  title: '数据导入完成，但部分旧数据未完全清理',
+                  content: (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                      <div>核心记录已导入完成，但以下清理步骤出现异常：</div>
+                      <div>{cleanupWarnings.join('；')}</div>
+                    </div>
+                  ),
+                  okText: '确认并刷新',
+                  onOk: () => window.location.reload(),
+                  onCancel: () => window.location.reload(),
+                });
+                return;
+              }
               message.success('数据导入成功，页面即将刷新');
               setTimeout(() => window.location.reload(), 1500);
             } catch (error) {
@@ -1365,8 +1396,13 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
       title: '危险操作：清除所有数据',
       content: (
         <div>
-          <div>这会永久删除任务、习惯、专注记录、总结内容等本地数据。</div>
-          <div style={{ marginTop: 8 }}>请输入“删除”以继续，设置会被保留。</div>
+          <div>
+            这会永久清除本机任务、习惯、专注记录、日记、健康数据、AI 对话与记忆/画像、未保存草稿及托管图片。
+          </div>
+          <div style={{ marginTop: 6, color: 'var(--lm-paper-text-secondary)' }}>
+            独立的「笔记」文件夹、历史应急备份以及当前应用设置会被保留。
+          </div>
+          <div style={{ marginTop: 8 }}>请输入“删除”以继续：</div>
           <div style={{ marginTop: 12 }}>
             <DSInput
               autoFocus
@@ -1396,10 +1432,29 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
         setBackupBusy(true);
         try {
           await clearAllData({ keepSettings: true });
+          const cleanupWarnings = consumeLastDBCleanupWarnings();
           reloadingAfterMutationRef.current = true;
           localStorage.removeItem('customBackgrounds');
           localStorage.removeItem('customNoises');
-          localStorage.removeItem('focusSettings');
+          localStorage.removeItem('lifemanager:daily-summary-unsaved-journal-drafts');
+          localStorage.removeItem('lifemanager:ai-assistant-draft');
+          localStorage.removeItem('focus_active');
+          if (cleanupWarnings.length > 0) {
+            modal.warning({
+              ...confirmModalClassNames,
+              title: '本地数据清除未完全完成',
+              content: (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <div>核心本地数据已清除，但部分关联内容未能完全清理：</div>
+                  <div>{cleanupWarnings.join('；')}</div>
+                </div>
+              ),
+              okText: '确认并刷新',
+              onOk: () => window.location.reload(),
+              onCancel: () => window.location.reload(),
+            });
+            return;
+          }
           message.success('所有本地数据已清除');
           setTimeout(() => window.location.reload(), 1000);
         } catch (error) {

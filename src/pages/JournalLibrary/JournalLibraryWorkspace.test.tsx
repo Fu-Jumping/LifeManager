@@ -46,16 +46,29 @@ vi.mock('../Notes/components/Editor/MdxEditorWrapper', () => {
   const MockMdxEditorWrapper = ({
     markdown,
     fileName,
+    baseDir,
+    rootDir,
+    requireRootDir,
     onChange,
   }: {
     markdown: string;
     fileName: string | null;
+    baseDir?: string | null;
+    rootDir?: string | null;
+    requireRootDir?: boolean;
     onChange: (value: string) => void;
   }) => {
     const [isPreviewMode, setIsPreviewMode] = React.useState(false);
     return (
       <div>
-        <div data-testid="active-journal-path">{fileName}</div>
+        <div
+          data-testid="active-journal-path"
+          data-base-dir={baseDir ?? ''}
+          data-root-dir={rootDir ?? ''}
+          data-require-root-dir={String(Boolean(requireRootDir))}
+        >
+          {fileName}
+        </div>
         <button type="button" onClick={() => setIsPreviewMode((value) => !value)}>
           {isPreviewMode ? '编辑模式' : '实时预览'}
         </button>
@@ -1188,5 +1201,22 @@ describe('JournalLibraryWorkspace', () => {
       expect(openRootMock).toHaveBeenCalled();
     });
     expect(await screen.findByText(/本地日记文件夹仅为只读镜像/)).toBeInTheDocument();
+  });
+
+  it('AUD-026: passes baseDir, rootDir, and requireRootDir to MdxEditorWrapper', async () => {
+    readDirMock.mockResolvedValue({
+      success: true,
+      rootPath: 'C:\\Journals',
+      data: treeData,
+    });
+    readFileMock.mockResolvedValue({ success: true, content: '日记正文' });
+
+    renderWorkspace();
+    await clickOpenToday();
+
+    const activePathEl = await screen.findByTestId('active-journal-path');
+    expect(activePathEl).toHaveAttribute('data-base-dir', 'C:\\Journals\\2026\\2026-03');
+    expect(activePathEl).toHaveAttribute('data-root-dir', 'C:\\Journals');
+    expect(activePathEl).toHaveAttribute('data-require-root-dir', 'true');
   });
 });

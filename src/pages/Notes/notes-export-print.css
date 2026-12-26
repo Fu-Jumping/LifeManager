@@ -1,0 +1,165 @@
+.notes-export-root,
+html[data-color-mode='dark'] .notes-export-root {
+  color-scheme: light !important;
+  background: #ffffff !important;
+  color: #111111 !important;
+  --lm-paper-bg: #ffffff;
+  --lm-paper-surface: #ffffff;
+  --lm-paper-surface-subtle: #f7f7f7;
+  --lm-paper-surface-elevated: #ffffff;
+  --lm-paper-surface-hover: #f3f4f6;
+  --lm-paper-text: #111111;
+  --lm-paper-text-secondary: #444444;
+  --lm-paper-text-tertiary: #666666;
+  --lm-paper-line: #d9d9d9;
+  --lm-paper-line-strong: #bdbdbd;
+  --lm-paper-accent: #2A8851;
+  --lm-paper-accent-strong: #1E6B3F;
+  --lm-paper-accent-hover: #247846;
+  --lm-paper-accent-soft: #eef7f1;
+  --lm-paper-accent-line: #9fdab3;
+  --n-bg: #ffffff;
+  --n-subtle: #f7f7f7;
+  --n-text: #111111;
+  --n-text-2: #444444;
+  --n-text-3: #666666;
+  --n-line: #d9d9d9;
+  --notes-editor-fg: #111111;
+  --notes-editor-bg: #ffffff;
+  --notes-editor-panel-bg: #ffffff;
+  --notes-blockquote-bg: #f7f7f7;
+  --notes-blockquote-text: #333333;
+  --notes-table-border: #d9d9d9;
+  --notes-table-header-bg: #f3f4f6;
+  --notes-table-cell-bg: #ffffff;
+  --notes-table-header-text: #111111;
+  --notes-code-block-bg: #f7f7f7;
+  --notes-code-block-header-bg: #efefef;
+  --notes-inline-code-bg: #f3f4f6;
+  --notes-inline-code-text: #111111;
+}
+
+@media print {
+  .notes-sidebar,
+  .notes-left-rail,
+  .notes-right-rail,
+  .notes-rail-backdrop,
+  .notes-topbar,
+  .notes-statusbar,
+  .mdxeditor-toolbar,
+  .notes-import-bar,
+  .notes-sidebar-resize,
+  .notes-stage-head .sidebar-toggle,
+  .notes-stage-head .notes-head-icon-btn,
+  .notes-stage-head .notes-doc-action-btn,
+  .notes-stage-head__right,
+  .lm-app-chrome,
+  .lm-app-sidebar,
+  .lm-shell-titlebar,
+  .lm-app-header {
+    display: none !important;
+  }
+
+  html,
+  body,
+  #root,
+  .lm-app-shell,
+  .lm-content-surface,
+  .lm-app-content,
+  .lm-page-viewport,
+  .lm-page-transition-layer,
+  .notes-root,
+  .notes-shell,
+  #page-notes,
+  .wb-workbench,
+  .notes-workbench,
+  .notes-center-stage,
+  .notes-editor,
+  .notes-editor-pane,
+  .notes-editor-surface,
+  .notes-editor-surface-inner,
+  .notes-mdxeditor,
+  .notes-reader-surface,
+  .notes-export-root {
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    overflow: visible !important;
+    border: none !important;
+    background: white !important;
+  }
+
+  .notes-export-root {
+    padding: 0 !important;
+  }
+
+  #page-notes .notes-workbench {
+    display: block !important;
+  }
+
+  .notes-editor-surface-inner[hidden] {
+    display: none !important;
+  }
+
+  .notes-mdxeditor .mdxeditor-content-editable {
+    overflow: visible !important;
+    padding: 0 !important;
+    color: black !important;
+    background: white !important;
+  }
+
+  .notes-editor-surface--narrow .notes-mdxeditor [class*='rootContentEditableWrapper'] > div:first-child,
+  .notes-editor-surface--wide .notes-mdxeditor [class*='rootContentEditableWrapper'] > div:first-child {
+    width: 100% !important;
+    max-width: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: none !important;
+    background: white !important;
+    box-shadow: none !important;
+  }
+
+  :root,
+  html,
+  body,
+  #page-notes,
+  .notes-mdxeditor,
+  .notes-export-root {
+    color-scheme: light !important;
+    --lm-paper-bg: #ffffff !important;
+    --lm-paper-surface: #ffffff !important;
+    --lm-paper-surface-subtle: #f7f7f7 !important;
+    --lm-paper-surface-elevated: #ffffff !important;
+    --lm-paper-text: #111111 !important;
+    --lm-paper-text-secondary: #444444 !important;
+    --lm-paper-text-tertiary: #666666 !important;
+    --lm-paper-line: #d9d9d9 !important;
+    --lm-paper-line-strong: #bdbdbd !important;
+    --lm-paper-accent: #2A8851 !important;
+    --lm-paper-accent-strong: #1E6B3F !important;
+    --n-bg: #ffffff !important;
+    --n-subtle: #f7f7f7 !important;
+    --n-text: #111111 !important;
+    --n-text-2: #444444 !important;
+    --n-text-3: #666666 !important;
+    --n-line: #d9d9d9 !important;
+    --notes-editor-fg: #111111 !important;
+    --notes-editor-bg: #ffffff !important;
+    --notes-editor-panel-bg: #ffffff !important;
+    --notes-blockquote-bg: #f7f7f7 !important;
+    --notes-blockquote-text: #333333 !important;
+    --notes-table-border: #d9d9d9 !important;
+    --notes-table-header-bg: #f3f4f6 !important;
+    --notes-table-cell-bg: #ffffff !important;
+    --notes-table-header-text: #111111 !important;
+    --notes-code-block-bg: #f7f7f7 !important;
+    --notes-code-block-header-bg: #efefef !important;
+    --notes-inline-code-bg: #f3f4f6 !important;
+    --notes-inline-code-text: #111111 !important;
+  }
+
+  body {
+    background: white !important;
+    color: black !important;
+  }
+}

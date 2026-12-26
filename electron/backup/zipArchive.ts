@@ -7,6 +7,11 @@
  * - Strict path-traversal / Zip-Slip rejection, CRC32 & size verification,
  *   duplicate rejection, and zip-bomb resource caps.
  */
+import crypto from 'node:crypto';
+import fsSync from 'node:fs';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { promisify } from 'node:util';
 import zlib from 'node:zlib';
 
 export interface ZipEntryInput {
@@ -15,13 +20,34 @@ export interface ZipEntryInput {
   compress?: boolean;
 }
 
+export type ZipFileEntrySource = {
+  name: string;
+  compress?: boolean;
+} & ({ data: Buffer } | { filePath: string; size?: number });
+
 export interface ZipLimits {
   maxEntries?: number;
   maxTotalBytes?: number;
 }
 
 export type ZipReadLimits = ZipLimits;
-export type ZipWriteLimits = ZipLimits;
+export interface ZipWriteLimits extends ZipLimits {
+  maxArchiveBytes?: number;
+}
+
+export interface ZipArchiveEntryMeta {
+  name: string;
+  method: number;
+  crc32: number;
+  compressedSize: number;
+  uncompressedSize: number;
+  dataOffset: number;
+}
+
+export interface ZipArchiveIndex {
+  totalUncompressedBytes: number;
+  entries: Map<string, ZipArchiveEntryMeta>;
+}
 
 export type ZipLimitReason = 'maxEntries' | 'maxTotalBytes' | 'pkzip20Bounds';
 
@@ -569,4 +595,993 @@ export const readZipBuffer = (
   }
 
   return result;
+};
+
+const deflateRawAsync = promisify(zlib.deflateRaw);
+const STREAM_COPY_HIGH_WATER_MARK = 64 * 1024;
+const IN_MEMORY_DEFLATE_THRESHOLD_BYTES = 1024 * 1024;
+const RETRYABLE_FS_CODES = new Set(['EPERM', 'EACCES', 'EBUSY']);
+const RENAME_RETRY_DELAYS_MS = [25, 50, 100, 150, 200, 250, 300] as const;
+
+const sleepMs = (ms: number): Promise<void> =>
+  new Promise((resolve) => setTimeout(resolve, ms));
+
+const renameFileWithRetry = async (srcPath: string, destPath: string): Promise<void> => {
+  for (let attempt = 0; attempt <= RENAME_RETRY_DELAYS_MS.length; attempt += 1) {
+    try {
+      await fs.rename(srcPath, destPath);
+      return;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException | null)?.code ?? '';
+      const shouldRetry =
+        attempt < RENAME_RETRY_DELAYS_MS.length && RETRYABLE_FS_CODES.has(code);
+      if (!shouldRetry) {
+        throw error;
+      }
+      await sleepMs(RENAME_RETRY_DELAYS_MS[attempt]!);
+    }
+  }
+};
+
+const writeAllToHandle = async (
+  handle: fs.FileHandle,
+  buffer: Buffer,
+  position: number,
+): Promise<void> => {
+  let offset = 0;
+  while (offset < buffer.length) {
+    const { bytesWritten } = await handle.write(
+      buffer,
+      offset,
+      buffer.length - offset,
+      position + offset,
+    );
+    if (bytesWritten <= 0) {
+      throw new Error('Unexpected zero-byte write while writing ZIP archive');
+    }
+    offset += bytesWritten;
+  }
+};
+
+const readExactFromHandle = async (
+  handle: fs.FileHandle,
+  buffer: Buffer,
+  length: number,
+  position: number,
+): Promise<void> => {
+  let offset = 0;
+  while (offset < length) {
+    const { bytesRead } = await handle.read(
+      buffer,
+      offset,
+      length - offset,
+      position + offset,
+    );
+    if (bytesRead <= 0) {
+      throw new Error('Invalid ZIP archive: unexpected end of file');
+    }
+    offset += bytesRead;
+  }
+};
+
+interface StreamingZipRecord {
+  nameBuf: Buffer;
+  method: number;
+  crc32: number;
+  compressedSize: number;
+  uncompressedSize: number;
+  flags: number;
+  dosTime: number;
+  dosDate: number;
+  localHeaderOffset: number;
+}
+
+const buildLocalHeaderBuffer = (
+  method: number,
+  flags: number,
+  dosTime: number,
+  dosDate: number,
+  crc32: number,
+  compressedSize: number,
+  uncompressedSize: number,
+  nameLen: number,
+): Buffer => {
+  const header = Buffer.allocUnsafe(30);
+  header.writeUInt32LE(LOCAL_FILE_HEADER_SIG, 0);
+  header.writeUInt16LE(VERSION_NEEDED_PKZIP_20, 4);
+  header.writeUInt16LE(flags, 6);
+  header.writeUInt16LE(method, 8);
+  header.writeUInt16LE(dosTime, 10);
+  header.writeUInt16LE(dosDate, 12);
+  header.writeUInt32LE(crc32 >>> 0, 14);
+  header.writeUInt32LE(compressedSize, 18);
+  header.writeUInt32LE(uncompressedSize, 22);
+  header.writeUInt16LE(nameLen, 26);
+  header.writeUInt16LE(0, 28);
+  return header;
+};
+
+const buildCentralDirRecordBuffer = (rec: StreamingZipRecord): Buffer => {
+  const buf = Buffer.allocUnsafe(46 + rec.nameBuf.length);
+  buf.writeUInt32LE(CENTRAL_DIR_HEADER_SIG, 0);
+  buf.writeUInt16LE(VERSION_MADE_BY_UNIX_20, 4);
+  buf.writeUInt16LE(VERSION_NEEDED_PKZIP_20, 6);
+  buf.writeUInt16LE(rec.flags, 8);
+  buf.writeUInt16LE(rec.method, 10);
+  buf.writeUInt16LE(rec.dosTime, 12);
+  buf.writeUInt16LE(rec.dosDate, 14);
+  buf.writeUInt32LE(rec.crc32 >>> 0, 16);
+  buf.writeUInt32LE(rec.compressedSize, 20);
+  buf.writeUInt32LE(rec.uncompressedSize, 24);
+  buf.writeUInt16LE(rec.nameBuf.length, 28);
+  buf.writeUInt16LE(0, 30);
+  buf.writeUInt16LE(0, 32);
+  buf.writeUInt16LE(0, 34);
+  buf.writeUInt16LE(0, 36);
+  buf.writeUInt32LE(0, 38);
+  buf.writeUInt32LE(rec.localHeaderOffset, 42);
+  rec.nameBuf.copy(buf, 46);
+  return buf;
+};
+
+const buildEocdBuffer = (
+  entryCount: number,
+  centralDirSize: number,
+  centralDirOffset: number,
+): Buffer => {
+  const buf = Buffer.allocUnsafe(22);
+  buf.writeUInt32LE(EOCD_SIG, 0);
+  buf.writeUInt16LE(0, 4);
+  buf.writeUInt16LE(0, 6);
+  buf.writeUInt16LE(entryCount, 8);
+  buf.writeUInt16LE(entryCount, 10);
+  buf.writeUInt32LE(centralDirSize, 12);
+  buf.writeUInt32LE(centralDirOffset, 16);
+  buf.writeUInt16LE(0, 20);
+  return buf;
+};
+
+const streamFileIntoArchiveHandle = async (
+  sourcePath: string,
+  archiveHandle: fs.FileHandle,
+  startOffset: number,
+  computeCrc: boolean,
+): Promise<{ bytes: number; crc32: number }> => {
+  const { Transform, Writable } = await import('node:stream');
+  const { pipeline } = await import('node:stream/promises');
+  let bytes = 0;
+  let crc = 0;
+  let writeOffset = startOffset;
+
+  const meter = new Transform({
+    transform(chunk: Buffer, _encoding, callback) {
+      bytes += chunk.length;
+      if (computeCrc) {
+        crc = zlib.crc32(chunk, crc);
+      }
+      callback(null, chunk);
+    },
+  });
+
+  const sink = new Writable({
+    write(chunk: Buffer, _encoding, callback) {
+      writeAllToHandle(archiveHandle, chunk, writeOffset)
+        .then(() => {
+          writeOffset += chunk.length;
+          callback();
+        })
+        .catch((err: unknown) => callback(err instanceof Error ? err : new Error(String(err))));
+    },
+  });
+
+  await pipeline(
+    fsSync.createReadStream(sourcePath, { highWaterMark: STREAM_COPY_HIGH_WATER_MARK }),
+    meter,
+    sink,
+  );
+
+  return { bytes, crc32: crc >>> 0 };
+};
+
+const deflateFileToTarget = async (
+  sourcePath: string,
+  tempChunkPath: string | null,
+): Promise<{
+  uncompressedSize: number;
+  compressedSize: number;
+  crc32: number;
+  inMemoryChunks: Buffer[] | null;
+}> => {
+  const { Transform, Writable } = await import('node:stream');
+  const { pipeline } = await import('node:stream/promises');
+  let uncompressedSize = 0;
+  let compressedSize = 0;
+  let crc = 0;
+  const inMemoryChunks: Buffer[] | null = tempChunkPath === null ? [] : null;
+  let chunkHandle: fs.FileHandle | null = null;
+  let chunkOffset = 0;
+
+  if (tempChunkPath !== null) {
+    chunkHandle = await fs.open(tempChunkPath, 'w');
+  }
+
+  try {
+    const meter = new Transform({
+      transform(chunk: Buffer, _encoding, callback) {
+        uncompressedSize += chunk.length;
+        crc = zlib.crc32(chunk, crc);
+        callback(null, chunk);
+      },
+    });
+
+    const sink = new Writable({
+      write(chunk: Buffer, _encoding, callback) {
+        compressedSize += chunk.length;
+        if (inMemoryChunks !== null) {
+          inMemoryChunks.push(chunk);
+          callback();
+          return;
+        }
+        writeAllToHandle(chunkHandle!, chunk, chunkOffset)
+          .then(() => {
+            chunkOffset += chunk.length;
+            callback();
+          })
+          .catch((err: unknown) => callback(err instanceof Error ? err : new Error(String(err))));
+      },
+    });
+
+    await pipeline(
+      fsSync.createReadStream(sourcePath, { highWaterMark: STREAM_COPY_HIGH_WATER_MARK }),
+      meter,
+      zlib.createDeflateRaw(),
+      sink,
+    );
+
+    return {
+      uncompressedSize,
+      compressedSize,
+      crc32: crc >>> 0,
+      inMemoryChunks,
+    };
+  } finally {
+    if (chunkHandle) {
+      await chunkHandle.close().catch(() => undefined);
+    }
+  }
+};
+
+export const writeZipFileFromEntries = async (
+  targetZipPath: string,
+  entries: readonly ZipFileEntrySource[],
+  limits: ZipWriteLimits = {},
+): Promise<{ bytes: number }> => {
+  const { maxEntries, maxTotalBytes } = resolveZipLimits(limits);
+  const maxArchiveBytes = limits.maxArchiveBytes !== undefined
+    ? resolveLimitValue(limits.maxArchiveBytes, DEFAULT_MAX_ZIP_TOTAL_BYTES, 'maxArchiveBytes')
+    : undefined;
+
+  if (entries.length > MAX_PKZIP20_ENTRIES) {
+    throw new ZipLimitError(
+      'maxEntries',
+      `备份压缩包条目数量超过 PKZIP 2.0 格式上限（${entries.length} > ${MAX_PKZIP20_ENTRIES}，maxEntries），请精简笔记文件数量后重试`,
+    );
+  }
+  if (entries.length > maxEntries) {
+    throw new ZipLimitError(
+      'maxEntries',
+      `备份压缩包条目数量超过安全上限（${entries.length} > ${maxEntries}，maxEntries），请精简笔记附件或拆分目录后重试`,
+    );
+  }
+
+  const seenNames = new Set<string>();
+  const seenLowerNames = new Map<string, string>();
+  const validatedEntries: Array<
+    | {
+      kind: 'buffer';
+      normalizedName: string;
+      nameBuf: Buffer;
+      rawData: Buffer;
+      compress?: boolean;
+    }
+    | {
+      kind: 'file';
+      normalizedName: string;
+      nameBuf: Buffer;
+      filePath: string;
+      declaredSize: number;
+      compress?: boolean;
+    }
+  > = [];
+  let totalUncompressedBytes = 0;
+
+  for (const entry of entries) {
+    const normalizedName = normalizeAndValidateZipEntryName(entry.name);
+    if (seenNames.has(normalizedName)) {
+      throw new Error(`Duplicate ZIP entry name: ${normalizedName}`);
+    }
+    const lowerKey = toCaseInsensitiveZipKey(normalizedName);
+    const conflictingName = seenLowerNames.get(lowerKey);
+    if (conflictingName !== undefined) {
+      throw new Error(
+        `Duplicate ZIP entry name (case-insensitive path conflict): ${conflictingName} <-> ${normalizedName}（归档内存在仅大小写不同的重复路径，在 Windows/macOS 上会导致文件覆盖）`,
+      );
+    }
+    seenNames.add(normalizedName);
+    seenLowerNames.set(lowerKey, normalizedName);
+
+    const nameBuf = Buffer.from(normalizedName, 'utf8');
+    if (nameBuf.length > MAX_PKZIP20_UINT16) {
+      throw new ZipLimitError(
+        'pkzip20Bounds',
+        `备份条目路径过长，超过 ZIP 文件名长度上限：${normalizedName}`,
+      );
+    }
+
+    if ('data' in entry) {
+      const rawData = Buffer.isBuffer(entry.data) ? entry.data : Buffer.from(entry.data);
+      if (rawData.length > MAX_PKZIP20_UINT32) {
+        throw new ZipLimitError(
+          'maxTotalBytes',
+          `备份条目体积超过 PKZIP 2.0 单文件上限（maxTotalBytes）：${normalizedName}`,
+        );
+      }
+      if (rawData.length > maxTotalBytes || totalUncompressedBytes + rawData.length > maxTotalBytes) {
+        throw new ZipLimitError(
+          'maxTotalBytes',
+          `备份内容解压后总大小超过安全上限（最大 ${formatBytesForError(maxTotalBytes)}，maxTotalBytes），请清理笔记中的大体积附件后重试`,
+        );
+      }
+      totalUncompressedBytes += rawData.length;
+      validatedEntries.push({
+        kind: 'buffer',
+        normalizedName,
+        nameBuf,
+        rawData,
+        compress: entry.compress,
+      });
+    } else {
+      const resolvedEntryFile = path.resolve(entry.filePath);
+      const stat = await fs.stat(resolvedEntryFile);
+      if (!stat.isFile()) {
+        throw new Error(`Invalid ZIP file entry source (not a file): ${resolvedEntryFile}`);
+      }
+      const entrySize = stat.size;
+      if (entrySize > MAX_PKZIP20_UINT32) {
+        throw new ZipLimitError(
+          'maxTotalBytes',
+          `备份条目体积超过 PKZIP 2.0 单文件上限（maxTotalBytes）：${normalizedName}`,
+        );
+      }
+      if (entrySize > maxTotalBytes || totalUncompressedBytes + entrySize > maxTotalBytes) {
+        throw new ZipLimitError(
+          'maxTotalBytes',
+          `备份内容解压后总大小超过安全上限（最大 ${formatBytesForError(maxTotalBytes)}，maxTotalBytes），请清理笔记中的大体积附件后重试`,
+        );
+      }
+      totalUncompressedBytes += entrySize;
+      validatedEntries.push({
+        kind: 'file',
+        normalizedName,
+        nameBuf,
+        filePath: resolvedEntryFile,
+        declaredSize: entrySize,
+        compress: entry.compress,
+      });
+    }
+  }
+
+  const resolvedTarget = path.resolve(targetZipPath);
+  await fs.mkdir(path.dirname(resolvedTarget), { recursive: true });
+  const tempZipPath = `${resolvedTarget}.${process.pid}.${Date.now()}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+  let archiveHandle: fs.FileHandle | null = await fs.open(tempZipPath, 'w');
+
+  try {
+    const { dosTime, dosDate } = toDosDateTime(new Date());
+    const records: StreamingZipRecord[] = [];
+    let currentOffset = 0;
+    let streamedTotalUncompressed = 0;
+
+    for (const entry of validatedEntries) {
+      if (currentOffset > MAX_PKZIP20_UINT32) {
+        throw new ZipLimitError(
+          'pkzip20Bounds',
+          `备份压缩包体积超过 PKZIP 2.0 格式上限，无法打包条目：${entry.normalizedName}`,
+        );
+      }
+
+      const localHeaderOffset = currentOffset;
+
+      if (entry.kind === 'buffer') {
+        const { rawData, nameBuf, normalizedName } = entry;
+        const crc = zlib.crc32(rawData) >>> 0;
+        let method = METHOD_STORED;
+        let payload = rawData;
+
+        if (entry.compress !== false && rawData.length > 0) {
+          const deflated = await deflateRawAsync(rawData);
+          if (entry.compress === true || deflated.length < rawData.length) {
+            method = METHOD_DEFLATE;
+            payload = deflated;
+          }
+        }
+
+        if (payload.length > MAX_PKZIP20_UINT32 || localHeaderOffset + 30 + nameBuf.length + payload.length > MAX_PKZIP20_UINT32) {
+          throw new ZipLimitError(
+            'pkzip20Bounds',
+            `备份压缩包体积超过 PKZIP 2.0 格式上限，无法打包条目：${normalizedName}`,
+          );
+        }
+
+        const header = buildLocalHeaderBuffer(
+          method,
+          FLAG_UTF8,
+          dosTime,
+          dosDate,
+          crc,
+          payload.length,
+          rawData.length,
+          nameBuf.length,
+        );
+        await writeAllToHandle(archiveHandle, header, localHeaderOffset);
+        await writeAllToHandle(archiveHandle, nameBuf, localHeaderOffset + 30);
+        if (payload.length > 0) {
+          await writeAllToHandle(archiveHandle, payload, localHeaderOffset + 30 + nameBuf.length);
+        }
+
+        records.push({
+          nameBuf,
+          method,
+          crc32: crc,
+          compressedSize: payload.length,
+          uncompressedSize: rawData.length,
+          flags: FLAG_UTF8,
+          dosTime,
+          dosDate,
+          localHeaderOffset,
+        });
+        streamedTotalUncompressed += rawData.length;
+        currentOffset = localHeaderOffset + 30 + nameBuf.length + payload.length;
+        continue;
+      }
+
+      const { filePath, declaredSize, nameBuf, normalizedName } = entry;
+      if (entry.compress === false || declaredSize === 0) {
+        const placeholder = buildLocalHeaderBuffer(
+          METHOD_STORED,
+          FLAG_UTF8,
+          dosTime,
+          dosDate,
+          0,
+          0,
+          0,
+          nameBuf.length,
+        );
+        await writeAllToHandle(archiveHandle, placeholder, localHeaderOffset);
+        await writeAllToHandle(archiveHandle, nameBuf, localHeaderOffset + 30);
+
+        const payloadOffset = localHeaderOffset + 30 + nameBuf.length;
+        const { bytes: actualSize, crc32 } = await streamFileIntoArchiveHandle(
+          filePath,
+          archiveHandle,
+          payloadOffset,
+          true,
+        );
+
+        if (actualSize > MAX_PKZIP20_UINT32 || payloadOffset + actualSize > MAX_PKZIP20_UINT32) {
+          throw new ZipLimitError(
+            'pkzip20Bounds',
+            `备份压缩包体积超过 PKZIP 2.0 格式上限，无法打包条目：${normalizedName}`,
+          );
+        }
+        if (actualSize > maxTotalBytes || streamedTotalUncompressed + actualSize > maxTotalBytes) {
+          throw new ZipLimitError(
+            'maxTotalBytes',
+            `备份内容解压后总大小超过安全上限（最大 ${formatBytesForError(maxTotalBytes)}，maxTotalBytes），请清理笔记中的大体积附件后重试`,
+          );
+        }
+
+        const finalHeader = buildLocalHeaderBuffer(
+          METHOD_STORED,
+          FLAG_UTF8,
+          dosTime,
+          dosDate,
+          crc32,
+          actualSize,
+          actualSize,
+          nameBuf.length,
+        );
+        await writeAllToHandle(archiveHandle, finalHeader, localHeaderOffset);
+
+        records.push({
+          nameBuf,
+          method: METHOD_STORED,
+          crc32,
+          compressedSize: actualSize,
+          uncompressedSize: actualSize,
+          flags: FLAG_UTF8,
+          dosTime,
+          dosDate,
+          localHeaderOffset,
+        });
+        streamedTotalUncompressed += actualSize;
+        currentOffset = payloadOffset + actualSize;
+        continue;
+      }
+
+      const tempChunkPath = declaredSize <= IN_MEMORY_DEFLATE_THRESHOLD_BYTES
+        ? null
+        : `${tempZipPath}.entry.${crypto.randomBytes(4).toString('hex')}.tmp`;
+
+      try {
+        const deflatedResult = await deflateFileToTarget(filePath, tempChunkPath);
+        const actualSize = deflatedResult.uncompressedSize;
+        if (actualSize > MAX_PKZIP20_UINT32) {
+          throw new ZipLimitError(
+            'maxTotalBytes',
+            `备份条目体积超过 PKZIP 2.0 单文件上限（maxTotalBytes）：${normalizedName}`,
+          );
+        }
+        if (actualSize > maxTotalBytes || streamedTotalUncompressed + actualSize > maxTotalBytes) {
+          throw new ZipLimitError(
+            'maxTotalBytes',
+            `备份内容解压后总大小超过安全上限（最大 ${formatBytesForError(maxTotalBytes)}，maxTotalBytes），请清理笔记中的大体积附件后重试`,
+          );
+        }
+
+        const useStored = entry.compress === undefined && deflatedResult.compressedSize >= actualSize;
+        const finalMethod = useStored ? METHOD_STORED : METHOD_DEFLATE;
+        const finalCompressedSize = useStored ? actualSize : deflatedResult.compressedSize;
+        const payloadOffset = localHeaderOffset + 30 + nameBuf.length;
+
+        if (finalCompressedSize > MAX_PKZIP20_UINT32 || payloadOffset + finalCompressedSize > MAX_PKZIP20_UINT32) {
+          throw new ZipLimitError(
+            'pkzip20Bounds',
+            `备份压缩包体积超过 PKZIP 2.0 格式上限，无法打包条目：${normalizedName}`,
+          );
+        }
+
+        const header = buildLocalHeaderBuffer(
+          finalMethod,
+          FLAG_UTF8,
+          dosTime,
+          dosDate,
+          deflatedResult.crc32,
+          finalCompressedSize,
+          actualSize,
+          nameBuf.length,
+        );
+        await writeAllToHandle(archiveHandle, header, localHeaderOffset);
+        await writeAllToHandle(archiveHandle, nameBuf, localHeaderOffset + 30);
+
+        if (useStored) {
+          const copied = await streamFileIntoArchiveHandle(filePath, archiveHandle, payloadOffset, false);
+          if (copied.bytes !== actualSize) {
+            throw new Error(`File size changed while archiving ZIP entry: ${normalizedName}`);
+          }
+        } else if (deflatedResult.inMemoryChunks !== null) {
+          let chunkPos = payloadOffset;
+          for (const chunk of deflatedResult.inMemoryChunks) {
+            if (chunk.length > 0) {
+              await writeAllToHandle(archiveHandle, chunk, chunkPos);
+              chunkPos += chunk.length;
+            }
+          }
+        } else if (tempChunkPath !== null) {
+          const copied = await streamFileIntoArchiveHandle(tempChunkPath, archiveHandle, payloadOffset, false);
+          if (copied.bytes !== finalCompressedSize) {
+            throw new Error(`Temporary deflated chunk size mismatch for ZIP entry: ${normalizedName}`);
+          }
+        }
+
+        records.push({
+          nameBuf,
+          method: finalMethod,
+          crc32: deflatedResult.crc32,
+          compressedSize: finalCompressedSize,
+          uncompressedSize: actualSize,
+          flags: FLAG_UTF8,
+          dosTime,
+          dosDate,
+          localHeaderOffset,
+        });
+        streamedTotalUncompressed += actualSize;
+        currentOffset = payloadOffset + finalCompressedSize;
+      } finally {
+        if (tempChunkPath !== null) {
+          await fs.rm(tempChunkPath, { force: true }).catch(() => undefined);
+        }
+      }
+    }
+
+    const centralDirOffset = currentOffset;
+    let centralDirSize = 0;
+    for (const rec of records) {
+      centralDirSize += 46 + rec.nameBuf.length;
+    }
+
+    if (centralDirOffset > MAX_PKZIP20_UINT32 || centralDirSize > MAX_PKZIP20_UINT32) {
+      throw new ZipLimitError(
+        'pkzip20Bounds',
+        '备份压缩包中央目录偏移或大小超过 PKZIP 2.0 格式上限，请精简备份内容后重试',
+      );
+    }
+
+    let cdWritePos = centralDirOffset;
+    for (const rec of records) {
+      const cdRecord = buildCentralDirRecordBuffer(rec);
+      await writeAllToHandle(archiveHandle, cdRecord, cdWritePos);
+      cdWritePos += cdRecord.length;
+    }
+
+    const eocdBuf = buildEocdBuffer(records.length, centralDirSize, centralDirOffset);
+    await writeAllToHandle(archiveHandle, eocdBuf, cdWritePos);
+
+    await archiveHandle.datasync?.().catch(() => undefined);
+    await archiveHandle.close();
+    archiveHandle = null;
+
+    const finalStat = await fs.stat(tempZipPath);
+    if (maxArchiveBytes !== undefined && finalStat.size > maxArchiveBytes) {
+      throw new ZipLimitError(
+        'maxTotalBytes',
+        `生成的备份压缩包体积超过安全上限（最大 ${formatBytesForError(maxArchiveBytes)}，maxTotalBytes），请清理笔记中的大体积附件后重试`,
+      );
+    }
+
+    await renameFileWithRetry(tempZipPath, resolvedTarget);
+    return { bytes: finalStat.size };
+  } catch (error) {
+    if (archiveHandle) {
+      await archiveHandle.close().catch(() => undefined);
+      archiveHandle = null;
+    }
+    await fs.rm(tempZipPath, { force: true }).catch(() => undefined);
+    throw error;
+  }
+};
+
+export const readZipIndexFromFile = async (
+  zipFilePath: string,
+  limits: ZipReadLimits = {},
+): Promise<ZipArchiveIndex> => {
+  const { maxEntries, maxTotalBytes } = resolveZipLimits(limits);
+  const resolvedPath = path.resolve(zipFilePath);
+  const handle = await fs.open(resolvedPath, 'r');
+
+  try {
+    const stat = await handle.stat();
+    const fileSize = stat.size;
+    if (fileSize < 22) {
+      throw new Error('Invalid ZIP archive: file too small');
+    }
+
+    const tailSize = Math.min(fileSize, MAX_EOCD_SEARCH);
+    const tailStart = fileSize - tailSize;
+    const tailBuf = Buffer.allocUnsafe(tailSize);
+    await readExactFromHandle(handle, tailBuf, tailSize, tailStart);
+
+    const eocdRelOffset = findEocdOffset(tailBuf);
+    const eocdOffset = tailStart + eocdRelOffset;
+
+    const diskNumber = tailBuf.readUInt16LE(eocdRelOffset + 4);
+    const cdStartDisk = tailBuf.readUInt16LE(eocdRelOffset + 6);
+    const entriesOnDisk = tailBuf.readUInt16LE(eocdRelOffset + 8);
+    const totalEntries = tailBuf.readUInt16LE(eocdRelOffset + 10);
+    const cdSize = tailBuf.readUInt32LE(eocdRelOffset + 12);
+    const cdOffset = tailBuf.readUInt32LE(eocdRelOffset + 16);
+
+    if (diskNumber !== 0 || cdStartDisk !== 0 || entriesOnDisk !== totalEntries) {
+      throw new Error('Unsupported multi-disk ZIP archive');
+    }
+    if (
+      totalEntries === 0xffff ||
+      cdSize === 0xffffffff ||
+      cdOffset === 0xffffffff
+    ) {
+      throw new Error('Unsupported ZIP64 archive');
+    }
+    if (totalEntries > maxEntries) {
+      throw new ZipLimitError(
+        'maxEntries',
+        `ZIP archive exceeds maxEntries limit (${totalEntries} > ${maxEntries})`,
+      );
+    }
+    if (cdOffset + cdSize > eocdOffset) {
+      throw new Error('Invalid ZIP archive: central directory out of bounds');
+    }
+
+    const cdBuf = Buffer.allocUnsafe(cdSize);
+    if (cdSize > 0) {
+      await readExactFromHandle(handle, cdBuf, cdSize, cdOffset);
+    }
+
+    const entries = new Map<string, ZipArchiveEntryMeta>();
+    const seenLowerNames = new Map<string, string>();
+    const localHeaderBuf = Buffer.allocUnsafe(30);
+    let totalUncompressedBytes = 0;
+    let cdPos = 0;
+
+    for (let index = 0; index < totalEntries; index += 1) {
+      if (cdPos + 46 > cdSize) {
+        throw new Error('Invalid ZIP archive: truncated central directory entry');
+      }
+      if (cdBuf.readUInt32LE(cdPos) !== CENTRAL_DIR_HEADER_SIG) {
+        throw new Error('Invalid ZIP archive: bad central directory header signature');
+      }
+
+      const flags = cdBuf.readUInt16LE(cdPos + 8);
+      const method = cdBuf.readUInt16LE(cdPos + 10);
+      const expectedCrc32 = cdBuf.readUInt32LE(cdPos + 16);
+      const compressedSize = cdBuf.readUInt32LE(cdPos + 20);
+      const uncompressedSize = cdBuf.readUInt32LE(cdPos + 24);
+      const nameLen = cdBuf.readUInt16LE(cdPos + 28);
+      const extraLen = cdBuf.readUInt16LE(cdPos + 30);
+      const commentLen = cdBuf.readUInt16LE(cdPos + 32);
+      const localHeaderOffset = cdBuf.readUInt32LE(cdPos + 42);
+
+      const nextCdPos = cdPos + 46 + nameLen + extraLen + commentLen;
+      if (nextCdPos > cdSize) {
+        throw new Error('Invalid ZIP archive: central directory entry exceeds bounds');
+      }
+
+      if ((flags & FLAG_ENCRYPTED) !== 0) {
+        throw new Error('Unsupported encrypted ZIP entry');
+      }
+
+      const rawNameBytes = cdBuf.subarray(cdPos + 46, cdPos + 46 + nameLen);
+      const rawName = decodeZipEntryName(rawNameBytes, flags);
+      const normalizedName = normalizeAndValidateZipEntryName(rawName);
+      if (entries.has(normalizedName)) {
+        throw new Error(`Duplicate ZIP entry name: ${normalizedName}`);
+      }
+      const lowerKey = toCaseInsensitiveZipKey(normalizedName);
+      const conflictingName = seenLowerNames.get(lowerKey);
+      if (conflictingName !== undefined) {
+        throw new Error(
+          `Duplicate ZIP entry name (case-insensitive path conflict): ${conflictingName} <-> ${normalizedName}（归档内存在仅大小写不同的重复路径，在 Windows/macOS 上会导致文件覆盖）`,
+        );
+      }
+
+      if (uncompressedSize > maxTotalBytes || totalUncompressedBytes + uncompressedSize > maxTotalBytes) {
+        throw new ZipLimitError(
+          'maxTotalBytes',
+          `ZIP archive exceeds maxTotalBytes limit (${maxTotalBytes})`,
+        );
+      }
+
+      if (method !== METHOD_STORED && method !== METHOD_DEFLATE) {
+        throw new Error(`Unsupported ZIP compression method ${method} for ${normalizedName}`);
+      }
+
+      if (localHeaderOffset + 30 > cdOffset) {
+        throw new Error(`Invalid ZIP archive: local header out of bounds for ${normalizedName}`);
+      }
+
+      await readExactFromHandle(handle, localHeaderBuf, 30, localHeaderOffset);
+      if (localHeaderBuf.readUInt32LE(0) !== LOCAL_FILE_HEADER_SIG) {
+        throw new Error(`Invalid ZIP archive: bad local header signature for ${normalizedName}`);
+      }
+
+      const localFlags = localHeaderBuf.readUInt16LE(6);
+      const localMethod = localHeaderBuf.readUInt16LE(8);
+      const localCrc = localHeaderBuf.readUInt32LE(14);
+      const localCompSize = localHeaderBuf.readUInt32LE(18);
+      const localUncompSize = localHeaderBuf.readUInt32LE(22);
+      const localNameLen = localHeaderBuf.readUInt16LE(26);
+      const localExtraLen = localHeaderBuf.readUInt16LE(28);
+
+      if (localMethod !== method) {
+        throw new Error(`Invalid ZIP archive: compression method mismatch for ${normalizedName}`);
+      }
+
+      if ((localFlags & FLAG_DATA_DESCRIPTOR) === 0) {
+        if (
+          localCrc !== expectedCrc32 ||
+          localCompSize !== compressedSize ||
+          localUncompSize !== uncompressedSize
+        ) {
+          throw new Error(`Invalid ZIP archive: local header metadata mismatch for ${normalizedName}`);
+        }
+      }
+
+      const dataOffset = localHeaderOffset + 30 + localNameLen + localExtraLen;
+      const dataEnd = dataOffset + compressedSize;
+      if (dataOffset > cdOffset || dataEnd > cdOffset) {
+        throw new Error(`Invalid ZIP archive: compressed payload out of bounds for ${normalizedName}`);
+      }
+
+      if (method === METHOD_STORED && compressedSize !== uncompressedSize) {
+        throw new Error(`Invalid ZIP archive: STORED size mismatch for ${normalizedName}`);
+      }
+
+      entries.set(normalizedName, {
+        name: normalizedName,
+        method,
+        crc32: expectedCrc32 >>> 0,
+        compressedSize,
+        uncompressedSize,
+        dataOffset,
+      });
+      seenLowerNames.set(lowerKey, normalizedName);
+      totalUncompressedBytes += uncompressedSize;
+      cdPos = nextCdPos;
+    }
+
+    if (cdPos !== cdSize) {
+      throw new Error('Invalid ZIP archive: central directory size mismatch');
+    }
+
+    return { totalUncompressedBytes, entries };
+  } finally {
+    await handle.close();
+  }
+};
+
+const consumeZipEntryStream = async (
+  zipFilePath: string,
+  meta: ZipArchiveEntryMeta,
+  limits: ZipReadLimits | undefined,
+  onChunk: (chunk: Buffer) => Promise<void> | void,
+): Promise<{ bytes: number }> => {
+  const { maxTotalBytes } = resolveZipLimits(limits);
+  if (meta.uncompressedSize > maxTotalBytes) {
+    throw new ZipLimitError(
+      'maxTotalBytes',
+      `ZIP archive exceeds maxTotalBytes limit (${maxTotalBytes})`,
+    );
+  }
+
+  if (meta.method !== METHOD_STORED && meta.method !== METHOD_DEFLATE) {
+    throw new Error(`Unsupported ZIP compression method ${meta.method} for ${meta.name}`);
+  }
+  if (meta.method === METHOD_STORED && meta.compressedSize !== meta.uncompressedSize) {
+    throw new Error(`Invalid ZIP archive: STORED size mismatch for ${meta.name}`);
+  }
+
+  if (meta.compressedSize === 0) {
+    if (meta.method === METHOD_STORED) {
+      if (meta.uncompressedSize !== 0) {
+        throw new Error(
+          `Invalid ZIP archive: uncompressed size mismatch for ${meta.name} (expected ${meta.uncompressedSize}, got 0)`,
+        );
+      }
+      if ((0 >>> 0) !== meta.crc32) {
+        throw new Error(
+          `Corrupted ZIP entry ${meta.name}: CRC32 mismatch (expected ${meta.crc32}, got 0)`,
+        );
+      }
+      return { bytes: 0 };
+    }
+    throw new Error(`Failed to inflate ZIP entry ${meta.name}: empty deflate payload`);
+  }
+
+  const { Writable } = await import('node:stream');
+  const { pipeline } = await import('node:stream/promises');
+  const resolvedPath = path.resolve(zipFilePath);
+  const rawStream = fsSync.createReadStream(resolvedPath, {
+    start: meta.dataOffset,
+    end: meta.dataOffset + meta.compressedSize - 1,
+    highWaterMark: STREAM_COPY_HIGH_WATER_MARK,
+  });
+
+  let actualBytes = 0;
+  let crc = 0;
+
+  const sink = new Writable({
+    write(chunk: Buffer, _encoding, callback) {
+      actualBytes += chunk.length;
+      if (actualBytes > maxTotalBytes) {
+        callback(new ZipLimitError('maxTotalBytes', `ZIP archive exceeds maxTotalBytes limit (${maxTotalBytes})`));
+        return;
+      }
+      if (actualBytes > meta.uncompressedSize) {
+        callback(
+          new Error(
+            `Invalid ZIP archive: uncompressed size mismatch for ${meta.name} (expected ${meta.uncompressedSize}, got >${meta.uncompressedSize})`,
+          ),
+        );
+        return;
+      }
+      crc = zlib.crc32(chunk, crc);
+      Promise.resolve(onChunk(chunk))
+        .then(() => callback())
+        .catch((err: unknown) => callback(err instanceof Error ? err : new Error(String(err))));
+    },
+  });
+
+  if (meta.method === METHOD_DEFLATE) {
+    const entryMaxOutput = Math.max(1, Math.min(maxTotalBytes, meta.uncompressedSize + 1));
+    const inflateStream = zlib.createInflateRaw({
+      maxOutputLength: entryMaxOutput,
+    });
+    try {
+      await pipeline(rawStream, inflateStream, sink);
+    } catch (error) {
+      if (error instanceof ZipLimitError) {
+        throw error;
+      }
+      const message = error instanceof Error ? error.message : String(error);
+      if (message.includes('uncompressed size mismatch') || message.includes('CRC32 mismatch')) {
+        throw error;
+      }
+      throw new Error(`Failed to inflate ZIP entry ${meta.name}: ${message}`);
+    }
+  } else {
+    await pipeline(rawStream, sink);
+  }
+
+  if (actualBytes !== meta.uncompressedSize) {
+    throw new Error(
+      `Invalid ZIP archive: uncompressed size mismatch for ${meta.name} (expected ${meta.uncompressedSize}, got ${actualBytes})`,
+    );
+  }
+
+  const actualCrc32 = crc >>> 0;
+  if (actualCrc32 !== meta.crc32) {
+    throw new Error(
+      `Corrupted ZIP entry ${meta.name}: CRC32 mismatch (expected ${meta.crc32}, got ${actualCrc32})`,
+    );
+  }
+
+  return { bytes: actualBytes };
+};
+
+export const hashZipEntrySha256 = async (
+  zipFilePath: string,
+  meta: ZipArchiveEntryMeta,
+  limits: ZipReadLimits = {},
+): Promise<{ bytes: number; sha256: string }> => {
+  const hash = crypto.createHash('sha256');
+  const { bytes } = await consumeZipEntryStream(zipFilePath, meta, limits, (chunk) => {
+    hash.update(chunk);
+  });
+  return {
+    bytes,
+    sha256: hash.digest('hex'),
+  };
+};
+
+export const extractZipEntryToBuffer = async (
+  zipFilePath: string,
+  meta: ZipArchiveEntryMeta,
+  limits: ZipReadLimits = {},
+): Promise<Buffer> => {
+  const chunks: Buffer[] = [];
+  await consumeZipEntryStream(zipFilePath, meta, limits, (chunk) => {
+    chunks.push(chunk);
+  });
+  return chunks.length === 0 ? Buffer.alloc(0) : Buffer.concat(chunks, meta.uncompressedSize);
+};
+
+export const extractZipEntryToFile = async (
+  zipFilePath: string,
+  meta: ZipArchiveEntryMeta,
+  destPath: string,
+  limits: ZipReadLimits = {},
+): Promise<void> => {
+  const resolvedDest = path.resolve(destPath);
+  await fs.mkdir(path.dirname(resolvedDest), { recursive: true });
+  const tempPath = `${resolvedDest}.${process.pid}.${Date.now()}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+  let handle: fs.FileHandle | null = await fs.open(tempPath, 'w');
+  let writeOffset = 0;
+
+  try {
+    await consumeZipEntryStream(zipFilePath, meta, limits, async (chunk) => {
+      if (chunk.length === 0) return;
+      await writeAllToHandle(handle!, chunk, writeOffset);
+      writeOffset += chunk.length;
+    });
+    await handle.datasync?.().catch(() => undefined);
+    await handle.close();
+    handle = null;
+    await renameFileWithRetry(tempPath, resolvedDest);
+  } catch (error) {
+    if (handle) {
+      await handle.close().catch(() => undefined);
+      handle = null;
+    }
+    await fs.rm(tempPath, { force: true }).catch(() => undefined);
+    throw error;
+  }
 };

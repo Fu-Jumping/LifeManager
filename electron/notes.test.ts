@@ -387,6 +387,7 @@ describe('electron notes handlers', () => {
       sourceWindow: parentWindow as any,
       noteFilePath: 'C:\\Documents\\LifeManager\\Notes\\active.md',
       outputPath: 'C:\\exports\\active.pdf',
+      notesRoot: 'C:\\Documents\\LifeManager\\Notes',
     });
 
     const exportWindow = browserWindowInstances.at(-1);
@@ -416,6 +417,7 @@ describe('electron notes handlers', () => {
     const mod = await import('./notes');
     mod.setupNotesHandlers();
 
+    fsMock.readFile.mockRejectedValueOnce(Object.assign(new Error('ENOENT'), { code: 'ENOENT' }));
     const writeMeta = handlers.get('notes:write-meta');
     expect(writeMeta).toBeTruthy();
     const meta = { version: 1 as const, docs: { 'active.md': { tags: ['学习', '复盘'] } } };
@@ -611,6 +613,7 @@ describe('electron notes handlers', () => {
         sourceWindow: parentWindow as any,
         noteFilePath: 'C:\\Documents\\LifeManager\\Notes\\active.md',
         outputPath: 'C:\\exports\\active.pdf',
+        notesRoot: 'C:\\Documents\\LifeManager\\Notes',
       });
       const exportWindow = browserWindowInstances.at(-1)!;
       ipcMainMock.emit('notes:export-view-error', { sender: exportWindow.webContents }, '加载笔记失败');
@@ -641,6 +644,7 @@ describe('electron notes handlers', () => {
           sourceWindow: parentWindow as any,
           noteFilePath: 'C:\\Documents\\LifeManager\\Notes\\active.md',
           outputPath: 'C:\\exports\\active2.pdf',
+          notesRoot: 'C:\\Documents\\LifeManager\\Notes',
         });
         await expect(failedLoadPromise).rejects.toThrow('ERR_CONNECTION_REFUSED');
       } finally {
@@ -719,7 +723,7 @@ describe('electron notes handlers', () => {
     fsMock.stat.mockResolvedValue({ isDirectory: () => false, isFile: () => true });
     fsMock.mkdir.mockResolvedValue(undefined);
     fsMock.readdir.mockResolvedValue([]);
-    fsMock.readFile.mockRejectedValue(new Error('ENOENT'));
+    fsMock.readFile.mockRejectedValue(Object.assign(new Error('ENOENT'), { code: 'ENOENT' }));
 
     const writeMeta = handlers.get('notes:write-meta')!;
     const setRoot = handlers.get('notes:set-root')!;
@@ -1021,7 +1025,8 @@ describe('electron notes handlers', () => {
       );
     });
 
-    fsMock.stat.mockResolvedValueOnce({ isFile: () => true, isDirectory: () => false });
+    fsMock.stat.mockResolvedValue({ isFile: () => true, isDirectory: () => false });
+    fsMock.readFile.mockResolvedValueOnce('# Existing');
     const writeHandler = handlers.get('notes:write-file')!;
     const pendingWrite = writeHandler({}, 'C:\\Documents\\LifeManager\\Notes\\queued.md', '# Queued');
     await firstWriteStarted;
@@ -1107,20 +1112,20 @@ describe('electron notes handlers', () => {
     const utf16LeBody = Buffer.from('# 中文笔记 UTF16LE', 'utf16le');
     fsMock.readFile.mockResolvedValueOnce(Buffer.concat([Buffer.from([0xff, 0xfe]), utf16LeBody]));
     const leRes = await readHandler({}, targetPath);
-    expect(leRes).toEqual({ success: true, content: '# 中文笔记 UTF16LE' });
+    expect(leRes).toMatchObject({ success: true, content: '# 中文笔记 UTF16LE' });
 
     // UTF-16 BE BOM (FE FF)
     const utf16BeBody = Buffer.from('# 中文笔记 UTF16BE', 'utf16le');
     utf16BeBody.swap16();
     fsMock.readFile.mockResolvedValueOnce(Buffer.concat([Buffer.from([0xfe, 0xff]), utf16BeBody]));
     const beRes = await readHandler({}, targetPath);
-    expect(beRes).toEqual({ success: true, content: '# 中文笔记 UTF16BE' });
+    expect(beRes).toMatchObject({ success: true, content: '# 中文笔记 UTF16BE' });
 
     // UTF-8 BOM (EF BB BF)
     fsMock.readFile.mockResolvedValueOnce(
       Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('# 中文笔记 UTF8BOM', 'utf-8')]),
     );
     const utf8BomRes = await readHandler({}, targetPath);
-    expect(utf8BomRes).toEqual({ success: true, content: '# 中文笔记 UTF8BOM' });
+    expect(utf8BomRes).toMatchObject({ success: true, content: '# 中文笔记 UTF8BOM' });
   });
 });

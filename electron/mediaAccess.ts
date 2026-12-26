@@ -230,6 +230,45 @@ export const isTrustedNotesExportSenderUrl = (
   return false;
 };
 
+export const isNotesExportSenderUrl = (
+  rawUrl: string | null | undefined,
+  options: Omit<TrustedMediaSenderOptions, 'allowNotesExport' | 'senderUrl' | 'isMainFrame'> = {},
+): boolean => isTrustedNotesExportSenderUrl(rawUrl, options);
+
+export const extractNotesExportFilePathFromUrl = (
+  rawUrl: string | null | undefined,
+): string | null => {
+  if (typeof rawUrl !== 'string') {
+    return null;
+  }
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.includes('\0')) {
+    return null;
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if (parsed.username || parsed.password) {
+    return null;
+  }
+  const exportParams = parsed.searchParams.getAll('notes-export');
+  if (exportParams.length !== 1 || exportParams[0] !== '1') {
+    return null;
+  }
+  const filePathParams = parsed.searchParams.getAll('filePath');
+  if (filePathParams.length !== 1) {
+    return null;
+  }
+  const filePath = filePathParams[0]!.trim();
+  if (!filePath || filePath.includes('\0')) {
+    return null;
+  }
+  return filePath;
+};
+
 export const isTrustedMediaSender = (
   senderWindowId: number | null | undefined,
   mainWindowId: number | null | undefined,

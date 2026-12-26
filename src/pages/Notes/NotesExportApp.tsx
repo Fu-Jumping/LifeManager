@@ -12,6 +12,7 @@ import {
   localMediaSourceToFilePath,
   type LocalMediaResolveOptions,
 } from '../../utils/urlUtils';
+import './notes-export-print.css';
 
 type ExportStatus = 'loading' | 'ready' | 'error';
 
@@ -182,6 +183,7 @@ const NotesExportApp: React.FC = () => {
         const localPaths = extractRawLocalImagePathsForPreauth(res.content, {
           baseDir,
           rootDir: resolvedRootDir,
+          requireRootDir: true,
         });
         if (localPaths.length > 0 && window.electronAPI?.authorizeMediaPaths) {
           let preauthTimer: ReturnType<typeof setTimeout> | null = null;
@@ -360,11 +362,11 @@ const NotesExportApp: React.FC = () => {
         overflow: 'visible',
         background: '#ffffff',
         color: '#111827',
-        padding: '48px 56px',
+        padding: '24px 28px',
         boxSizing: 'border-box',
       }}
     >
-      <div style={{ maxWidth: 760, margin: '0 auto' }}>
+      <div style={{ maxWidth: 700, width: '100%', margin: '0 auto' }}>
         <header style={{ marginBottom: 24 }}>
           <div style={{ fontSize: 14, letterSpacing: '0.08em', textTransform: 'uppercase', color: '#6b7280' }}>
             笔记导出

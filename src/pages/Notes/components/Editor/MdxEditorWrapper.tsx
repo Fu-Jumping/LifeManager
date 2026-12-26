@@ -27,6 +27,7 @@ interface Props {
   fileName: string | null;
   baseDir?: string | null;
   rootDir?: string | null;
+  requireRootDir?: boolean;
   relativePath?: string | null;
   sessionKey?: string | number;
   onChange: (markdown: string) => void;
@@ -50,6 +51,7 @@ const MdxEditorWrapper: React.FC<Props> = ({
   fileName,
   baseDir,
   rootDir = null,
+  requireRootDir = true,
   relativePath = null,
   sessionKey,
   onChange,
@@ -261,6 +263,7 @@ const MdxEditorWrapper: React.FC<Props> = ({
           fileName={fileName}
           baseDir={effectiveBaseDir}
           rootDir={rootDir}
+          requireRootDir={requireRootDir}
           sessionKey={effectiveSessionKey}
           hidden={isSourceMode || isPreviewMode}
           displayMode={displayMode}
@@ -288,6 +291,7 @@ const MdxEditorWrapper: React.FC<Props> = ({
             markdown={markdown}
             baseDir={effectiveBaseDir}
             rootDir={rootDir}
+            requireRootDir={requireRootDir}
             displayMode={displayMode}
           />
         ) : null}

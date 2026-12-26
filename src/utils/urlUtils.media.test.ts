@@ -88,5 +88,21 @@ describe('local media url helpers', () => {
     expect(localMediaSourceToFilePath('https://example.com/a.png', winOptions)).toBeNull();
     expect(localMediaSourceToFilePath('data:image/png;base64,AAAA', winOptions)).toBeNull();
     expect(localMediaSourceToFilePath('x', winOptions)).toBeNull();
+
+    // AUD-026: requireRootDir rejects relative paths & traversal whenever rootDir is missing
+    expect(
+      localMediaSourceToFilePath('../../outside.png', {
+        baseDir: 'C:\\Notes\\Work\\Sub',
+        rootDir: null,
+        requireRootDir: true,
+      }),
+    ).toBeNull();
+    expect(
+      localMediaSourceToFilePath('./local.png', {
+        baseDir: 'C:\\Notes\\Work\\Sub',
+        rootDir: '',
+        requireRootDir: true,
+      }),
+    ).toBeNull();
   });
 });

@@ -7,6 +7,7 @@ import {
   resolveRecurringOccurrenceTask,
 } from '../services/recurringTasks';
 import { invalidateRawDbSnapshot } from '../services/dbSnapshot';
+import { isDBGenerationConflictError } from '../services/db';
 import { cleanupOrphanedTaskDependentsInCollections } from '../shared/taskCleanup';
 import { enqueueCollectionOp, enqueueCollectionOps } from '../utils/commandQueue';
 import { buildFocusDayRecords, resolveFocusTaskTargetId } from './focus';
@@ -1317,6 +1318,81 @@ export const createTaskCommands = (
     };
   });
 
+  const MAX_CONFLICT_ATTEMPTS = 3;
+
+  const canUseAtomicPurge = (): boolean =>
+    !deps.taskRepo
+    && !deps.appRepo
+    && typeof window !== 'undefined'
+    && typeof window.electronAPI?.dbWrite === 'function'
+    && typeof appRepo.writeCollections === 'function';
+
+  const runAtomicTaskPurgeUnlocked = async (
+    selectNextTasks: (tasks: Task[]) => { nextTasks: Task[]; removedCount: number },
+  ): Promise<DeleteTasksResult> => {
+    for (let attempt = 0; attempt < MAX_CONFLICT_ATTEMPTS; attempt += 1) {
+      invalidateDefaultSnapshot();
+      const [snapshot, genSnap] = await Promise.all([
+        appRepo.readSnapshot(),
+        typeof window !== 'undefined' ? window.electronAPI?.dbGetGenerations?.() : undefined,
+      ]);
+      const tasks = Array.isArray(snapshot.tasks) ? snapshot.tasks : [];
+      const { nextTasks, removedCount } = selectNextTasks(tasks);
+      if (removedCount === 0) {
+        return {
+          changed: false,
+          tasks,
+          removedCount: 0,
+        };
+      }
+
+      const remainingTaskIds = new Set(nextTasks.map((task) => task.id));
+      const cleaned = cleanupOrphanedTaskDependentsInCollections({
+        remainingTaskIds,
+        progressRecords: Array.isArray(snapshot.progressRecords) ? snapshot.progressRecords : [],
+        taskOccurrences: Array.isArray(snapshot.taskOccurrences) ? snapshot.taskOccurrences : [],
+        courses: Array.isArray(snapshot.courses) ? snapshot.courses : [],
+        focusLogs: Array.isArray(snapshot.focusLogs) ? snapshot.focusLogs : [],
+        tasks: nextTasks,
+      });
+
+      const finalTasks = cleaned.tasksChanged ? cleaned.tasks : nextTasks;
+      const patch: Partial<DBData> = {
+        tasks: finalTasks,
+        ...(cleaned.progressRecordsChanged ? { progressRecords: cleaned.progressRecords } : {}),
+        ...(cleaned.taskOccurrencesChanged ? { taskOccurrences: cleaned.taskOccurrences } : {}),
+        ...(cleaned.coursesChanged ? { courses: cleaned.courses } : {}),
+        ...(cleaned.focusLogsChanged ? { focusLogs: cleaned.focusLogs } : {}),
+      };
+
+      const expectedGenerations: Partial<Record<keyof DBData, number>> = {};
+      for (const key of Object.keys(patch) as Array<keyof DBData>) {
+        const gen = genSnap?.collectionGenerations?.[key];
+        if (typeof gen === 'number') {
+          expectedGenerations[key] = gen;
+        }
+      }
+
+      try {
+        await appRepo.writeCollections!(patch, {
+          ...(Object.keys(expectedGenerations).length > 0 ? { expectedGenerations } : {}),
+          conflictMode: 'reject',
+        });
+        return {
+          changed: true,
+          tasks: finalTasks,
+          removedCount,
+        };
+      } catch (error) {
+        if (isDBGenerationConflictError(error) && attempt + 1 < MAX_CONFLICT_ATTEMPTS) {
+          continue;
+        }
+        throw error;
+      }
+    }
+    throw new Error('Failed to permanently delete tasks after conflict retries');
+  };
+
   const finalizePermanentTaskDeletionUnlocked = async (
     nextTasks: Task[],
   ): Promise<Task[]> => {
@@ -1337,6 +1413,12 @@ export const createTaskCommands = (
   const permanentlyDeleteTask = (
     taskId: string,
   ): Promise<DeleteTasksResult> => enqueueCollectionOps(['courses', 'focusLogs', 'progressRecords', 'taskOccurrences', 'tasks'], async () => {
+    if (canUseAtomicPurge()) {
+      return runAtomicTaskPurgeUnlocked((tasks) => {
+        const nextTasks = tasks.filter((task) => task.id !== taskId);
+        return { nextTasks, removedCount: tasks.length - nextTasks.length };
+      });
+    }
     invalidateDefaultSnapshot();
     const tasks = await taskRepo.readAll();
     const nextTasks = tasks.filter((task) => task.id !== taskId);
@@ -1352,6 +1434,12 @@ export const createTaskCommands = (
   });
 
   const clearDeletedTasks = (): Promise<DeleteTasksResult> => enqueueCollectionOps(['courses', 'focusLogs', 'progressRecords', 'taskOccurrences', 'tasks'], async () => {
+    if (canUseAtomicPurge()) {
+      return runAtomicTaskPurgeUnlocked((tasks) => {
+        const nextTasks = tasks.filter((task) => !task.deletedAt);
+        return { nextTasks, removedCount: tasks.length - nextTasks.length };
+      });
+    }
     invalidateDefaultSnapshot();
     const tasks = await taskRepo.readAll();
     const nextTasks = tasks.filter((task) => !task.deletedAt);
@@ -1371,8 +1459,6 @@ export const createTaskCommands = (
     retentionDays = 7,
     now: Date | string | number = Date.now(),
   ): Promise<DeleteTasksResult> => enqueueCollectionOps(['courses', 'focusLogs', 'progressRecords', 'taskOccurrences', 'tasks'], async () => {
-    invalidateDefaultSnapshot();
-    const tasks = await taskRepo.readAll();
     const safeDays =
       typeof retentionDays === 'number' && Number.isFinite(retentionDays) && retentionDays >= 0
         ? retentionDays
@@ -1385,6 +1471,8 @@ export const createTaskCommands = (
           : Date.parse(now);
 
     if (!Number.isFinite(nowMs)) {
+      invalidateDefaultSnapshot();
+      const tasks = await taskRepo.readAll();
       return {
         changed: false,
         tasks,
@@ -1393,6 +1481,24 @@ export const createTaskCommands = (
     }
 
     const cutoffMs = nowMs - safeDays * 86_400_000;
+    if (canUseAtomicPurge()) {
+      return runAtomicTaskPurgeUnlocked((tasks) => {
+        const nextTasks = tasks.filter((task) => {
+          if (!task.deletedAt) {
+            return true;
+          }
+          const deletedAtMs = Date.parse(task.deletedAt);
+          if (!Number.isFinite(deletedAtMs)) {
+            return true;
+          }
+          return deletedAtMs >= cutoffMs;
+        });
+        return { nextTasks, removedCount: tasks.length - nextTasks.length };
+      });
+    }
+
+    invalidateDefaultSnapshot();
+    const tasks = await taskRepo.readAll();
     const nextTasks = tasks.filter((task) => {
       if (!task.deletedAt) {
         return true;

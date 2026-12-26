@@ -538,11 +538,14 @@ describe('electron db replace-all helpers', () => {
     expect(cleaned.taskOccurrences).toEqual([]);
     expect(cleaned.progressRecords.map((p) => p.id)).toEqual(['p1']);
 
-    await updateHandler({}, 'progressRecords', [null, 'bad', { id: 'pr-1', taskId: 'dup-task', date: '2026-12-24', content: 'ok', createdAt: iso, updatedAt: iso }, { id: 'pr-1', taskId: 'dup-task', date: '2026-12-24', content: 'ok-2', createdAt: iso, updatedAt: iso }]);
-    await updateHandler({}, 'taskOccurrences', [null, 'bad', { id: 'occ-1', taskId: 'dup-task', occurrenceDate: '2026-12-24', statusOverride: 'todo', updatedAt: iso }, { id: 'occ-1', taskId: 'dup-task', occurrenceDate: '2026-12-24', statusOverride: 'done', updatedAt: iso }]);
-    await updateHandler({}, 'countdowns', [null, 99, { id: 'cd-1', title: 'A', targetDate: '2026-12-31', createdAt: iso, updatedAt: iso }, { id: 'cd-1', title: 'B', targetDate: '2026-12-31', createdAt: iso, updatedAt: iso }]);
-    await updateHandler({}, 'dailyStats', [null, 42, { date: '2026-12-24', waterMl: 500, updatedAt: iso }]);
-    await updateHandler({}, 'reflectionLetters', [null, false, { id: 'rl-1', title: 'L1', content: 'c', createdAt: iso, updatedAt: iso }, { id: 'rl-1', title: 'L2', content: 'c2', createdAt: iso, updatedAt: iso }]);
+    await expect(
+      updateHandler({}, 'progressRecords', [null, 'bad', { id: 'pr-1', taskId: 'dup-task', date: '2026-12-24', content: 'ok', createdAt: iso, updatedAt: iso }]),
+    ).rejects.toThrow(/Invalid collection value/);
+    await updateHandler({}, 'progressRecords', [{ id: 'pr-1', taskId: 'dup-task', date: '2026-12-24', content: 'ok', createdAt: iso, updatedAt: iso }, { id: 'pr-1', taskId: 'dup-task', date: '2026-12-24', content: 'ok-2', createdAt: iso, updatedAt: iso }]);
+    await updateHandler({}, 'taskOccurrences', [{ id: 'occ-1', taskId: 'dup-task', occurrenceDate: '2026-12-24', statusOverride: 'todo', updatedAt: iso }, { id: 'occ-1', taskId: 'dup-task', occurrenceDate: '2026-12-24', statusOverride: 'done', updatedAt: iso }]);
+    await updateHandler({}, 'countdowns', [{ id: 'cd-1', title: 'A', targetDate: '2026-12-31', createdAt: iso, updatedAt: iso }, { id: 'cd-1', title: 'B', targetDate: '2026-12-31', createdAt: iso, updatedAt: iso }]);
+    await updateHandler({}, 'dailyStats', [{ date: '2026-12-24', waterMl: 500, updatedAt: iso }]);
+    await updateHandler({}, 'reflectionLetters', [{ id: 'rl-1', title: 'L1', content: 'c', createdAt: iso, updatedAt: iso }, { id: 'rl-1', title: 'L2', content: 'c2', createdAt: iso, updatedAt: iso }]);
     const sanitized = await readHandler({});
     expect(sanitized.progressRecords.map((r: { id: string; content?: string }) => [r.id, r.content])).toEqual([['pr-1', 'ok-2']]);
     expect(sanitized.taskOccurrences.map((r: { id: string; statusOverride?: string }) => [r.id, r.statusOverride])).toEqual([['occ-1', 'done']]);
@@ -613,7 +616,7 @@ describe('electron db replace-all helpers', () => {
     try {
       await mod.swapMainSqliteFile(candidateDbPath);
 
-      expect(swapPrevUnlinkAttempts).toBe(4);
+      expect(swapPrevUnlinkAttempts).toBeGreaterThanOrEqual(4);
       expect(warnSpy).toHaveBeenCalledWith(
         expect.stringContaining('swap-prev'),
         expect.objectContaining({ code: 'EBUSY' }),

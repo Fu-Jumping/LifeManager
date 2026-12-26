@@ -3,7 +3,8 @@ import type {
   BrowserWindow as ElectronBrowserWindow,
   WebContents as ElectronWebContents,
 } from 'electron';
-import { existsSync, readFileSync, type Dirent } from 'node:fs';
+import crypto from 'node:crypto';
+import fsSync, { existsSync, readFileSync, type Dirent } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import Store from 'electron-store';
@@ -15,10 +16,18 @@ import {
 } from './ipcSenderGuard';
 import { fileURLToPath } from 'node:url';
 import { toAppUserFriendlyError } from '../src/shared/userFacingErrors';
+import type {
+  NoteWriteConflict,
+  NoteWriteOptions,
+  NotesLibraryMetaWritePayload,
+} from '../src/types/electronApi';
 import { extractMarkdownImageSources } from '../src/utils/markdownUtils';
 import { localMediaSourceToFilePath } from '../src/utils/urlUtils';
 import * as dbModule from './db';
-import { authorizeMediaFilesForSession } from './mediaAccess';
+import {
+  authorizeMediaFilesForSession,
+  isNotesExportSenderUrl,
+} from './mediaAccess';
 import { atomicWriteFileSafe } from './external/atomicFile';
 import type { ExternalWriteLeaseGuard } from './external/bridgeContract';
 import { attachWindowNavigationGuards } from './windowNavigationGuard';
@@ -27,6 +36,7 @@ import {
   type FtsNoteIndexInput,
 } from './storage/ftsIndexRepository';
 import {
+  NOTES_CONFLICTS_DIR,
   NOTES_META_DIR,
   NOTES_META_FILE,
   assertNotRootOrInternalNotePath,
@@ -35,6 +45,7 @@ import {
   buildFileTree,
   cleanupNotesMetaOnDelete,
   createNotesError,
+  decodeUtfTextBuffer,
   isMarkdownFileName,
   mergeNotesMeta,
   migrateNotesMetaOnPathChange,
@@ -42,10 +53,12 @@ import {
   pathExists,
   pruneConfirmedMissingMetaDocs,
   pruneStaleNotesMetaAfterScan,
+  readNotesMetaDetailedFromRoot,
   readNotesMetaFromRoot,
   resolveAndValidateTargetPath,
   resolvePathInRoot,
   searchNotes,
+  stripUtf8Bom,
   validateNoteSegmentName,
   writeMergedNotesMetaToRoot,
   writeNotesMetaToRoot,
@@ -58,6 +71,7 @@ import {
 } from './shared/notesFsCore';
 
 export {
+  NOTES_CONFLICTS_DIR,
   NOTES_META_DIR,
   NOTES_META_FILE,
   assertNotRootOrInternalNotePath,
@@ -66,6 +80,7 @@ export {
   buildFileTree,
   cleanupNotesMetaOnDelete,
   createNotesError,
+  decodeUtfTextBuffer,
   isMarkdownFileName,
   mergeNotesMeta,
   migrateNotesMetaOnPathChange,
@@ -73,10 +88,12 @@ export {
   pathExists,
   pruneConfirmedMissingMetaDocs,
   pruneStaleNotesMetaAfterScan,
+  readNotesMetaDetailedFromRoot,
   readNotesMetaFromRoot,
   resolveAndValidateTargetPath,
   resolvePathInRoot,
   searchNotes,
+  stripUtf8Bom,
   validateNoteSegmentName,
   writeMergedNotesMetaToRoot,
   writeNotesMetaToRoot,
@@ -161,12 +178,14 @@ const readNoteRawFallbackSync = (
     const metaPath = path.join(root, NOTES_META_DIR, NOTES_META_FILE);
     if (existsSync(metaPath)) {
       try {
-        const parsedMeta = JSON.parse(readFileSync(metaPath, 'utf-8')) as {
+        const parsedMeta = JSON.parse(decodeUtfTextBuffer(readFileSync(metaPath))) as {
           docs?: Record<string, { tags?: unknown }>;
         };
         const docs = parsedMeta?.docs;
         if (docs && typeof docs === 'object') {
-          const entry = docs[normalizedRel] ?? docs[normalizedRel.replace(/\//g, '\\')];
+          const lookupKey = normalizeMetaLookupKey(normalizedRel);
+          const matchedKey = Object.keys(docs).find((key) => normalizeMetaLookupKey(key) === lookupKey);
+          const entry = matchedKey ? docs[matchedKey] : undefined;
           if (Array.isArray(entry?.tags)) {
             tags = entry.tags.filter((tag): tag is string => typeof tag === 'string');
           }
@@ -225,25 +244,11 @@ const normalizeMetaLookupKey = (relPath: string): string => {
   return isCaseInsensitiveNotesPlatform() ? posix.toLowerCase() : posix;
 };
 
-const decodeMarkdownBuffer = (raw: Buffer | string): string => {
-  if (typeof raw === 'string') {
-    return raw.replace(/^\uFEFF/, '');
-  }
-  if (raw.length >= 2 && raw[0] === 0xff && raw[1] === 0xfe) {
-    return raw.subarray(2).toString('utf16le').replace(/^\uFEFF/, '');
-  }
-  if (raw.length >= 2 && raw[0] === 0xfe && raw[1] === 0xff) {
-    const body = Buffer.from(raw.subarray(2));
-    if (body.length >= 2) {
-      body.swap16();
-    }
-    return body.toString('utf16le').replace(/^\uFEFF/, '');
-  }
-  if (raw.length >= 3 && raw[0] === 0xef && raw[1] === 0xbb && raw[2] === 0xbf) {
-    return raw.subarray(3).toString('utf-8');
-  }
-  return raw.toString('utf-8');
-};
+const decodeMarkdownBuffer = (raw: Buffer | string): string =>
+  decodeUtfTextBuffer(raw);
+
+export const computeNoteSha256 = (content: string): string =>
+  crypto.createHash('sha256').update(content, 'utf-8').digest('hex');
 
 const readNoteTagsFromRoot = async (root: string, relPosix: string): Promise<string[]> => {
   try {
@@ -265,7 +270,7 @@ export const collectNotesForFts = async (notesRoot: string): Promise<FtsNoteInde
   const tagsByLookupKey = new Map<string, string[]>();
   const metaPath = path.join(notesRoot, NOTES_META_DIR, NOTES_META_FILE);
   try {
-    const metaRaw = await fs.readFile(metaPath, 'utf-8');
+    const metaRaw = decodeUtfTextBuffer(await fs.readFile(metaPath));
     const parsedMeta = JSON.parse(metaRaw) as { docs?: Record<string, { tags?: unknown }> };
     if (parsedMeta?.docs && typeof parsedMeta.docs === 'object') {
       for (const [docKey, metaEntry] of Object.entries(parsedMeta.docs)) {
@@ -412,6 +417,9 @@ export const ensureRootExists = async () => {
   } catch {
     await fs.mkdir(root, { recursive: true });
   }
+  if (notesHandlersRegistered) {
+    startNotesWatcher(root);
+  }
   return root;
 };
 
@@ -425,12 +433,17 @@ export const writeNotesMeta = async (meta: NotesLibraryMeta): Promise<void> => {
   await writeNotesMetaToRoot(root, meta);
 };
 
-const loadNotesExportWindow = async (exportWindow: ElectronBrowserWindow, noteFilePath: string) => {
+const loadNotesExportWindow = async (
+  exportWindow: ElectronBrowserWindow,
+  noteFilePath: string,
+  notesRoot: string,
+) => {
   if (process.env.VITE_DEV_SERVER_URL) {
     const exportUrl = new URL(process.env.VITE_DEV_SERVER_URL);
     exportUrl.search = new URLSearchParams({
       'notes-export': '1',
       filePath: noteFilePath,
+      rootPath: notesRoot,
     }).toString();
     await exportWindow.loadURL(exportUrl.toString());
     return;
@@ -440,6 +453,7 @@ const loadNotesExportWindow = async (exportWindow: ElectronBrowserWindow, noteFi
     query: {
       'notes-export': '1',
       filePath: noteFilePath,
+      rootPath: notesRoot,
     },
   });
 };
@@ -660,18 +674,21 @@ export const exportNoteToPdf = async ({
   sourceWindow,
   noteFilePath,
   outputPath,
+  notesRoot,
 }: {
   sourceWindow?: ElectronBrowserWindow | null;
   noteFilePath: string;
   outputPath: string;
+  notesRoot?: string;
 }) => {
+  const resolvedNotesRoot = notesRoot ?? await ensureRootExists();
   const exportWindow = createNotesExportWindow(sourceWindow);
   const targetWebContents = exportWindow.webContents;
   const { promise: readyPromise, cancel: cancelReadyWait } = createExportViewReadyWaiter(exportWindow);
   readyPromise.catch(() => undefined);
 
   try {
-    await loadNotesExportWindow(exportWindow, noteFilePath);
+    await loadNotesExportWindow(exportWindow, noteFilePath, resolvedNotesRoot);
     await readyPromise;
 
     const data = await printToPdfWithTimeout(targetWebContents);
@@ -978,13 +995,289 @@ const haveNoteTagsChanged = (
 };
 
 let isExportingPdf = false;
+let notesHandlersRegistered = false;
+let notesWatcher: fsSync.FSWatcher | null = null;
+let watchedNotesRoot: string | null = null;
+let notesWatcherDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+const selfWriteIgnoreUntil = new Map<string, number>();
+
+const SELF_WRITE_IGNORE_TTL_MS = 1_500;
+const NOTES_WATCH_DEBOUNCE_MS = 300;
+
+const normalizePathForCompare = (filePath: string): string => {
+  const resolved = path.resolve(filePath);
+  return isCaseInsensitiveNotesPlatform() ? resolved.toLowerCase() : resolved;
+};
+
+const toRealOrResolvedPath = (filePath: string): string => {
+  try {
+    return fsSync.realpathSync(filePath);
+  } catch {
+    return path.resolve(filePath);
+  }
+};
+
+const markSelfNoteWrite = (absFilePath: string): void => {
+  const now = Date.now();
+  if (selfWriteIgnoreUntil.size > 100) {
+    for (const [key, expiresAt] of selfWriteIgnoreUntil.entries()) {
+      if (expiresAt <= now) {
+        selfWriteIgnoreUntil.delete(key);
+      }
+    }
+  }
+  const expiresAt = now + SELF_WRITE_IGNORE_TTL_MS;
+  selfWriteIgnoreUntil.set(normalizePathForCompare(absFilePath), expiresAt);
+  selfWriteIgnoreUntil.set(normalizePathForCompare(toRealOrResolvedPath(absFilePath)), expiresAt);
+};
+
+const shouldIgnoreWatchedFilename = (root: string, filename: string | Buffer | null | undefined): boolean => {
+  if (!filename) {
+    return false;
+  }
+  const nameStr = typeof filename === 'string' ? filename : filename.toString('utf-8');
+  if (!nameStr.trim()) {
+    return false;
+  }
+  const normalizedPosix = nameStr.replace(/\\/g, '/');
+  const segments = normalizedPosix.split('/').filter(Boolean);
+  if (segments.some((seg) => seg === '.lifemanager' || seg === NOTES_CONFLICTS_DIR || seg === '.git' || seg.startsWith('.'))) {
+    return true;
+  }
+  const lower = normalizedPosix.toLowerCase();
+  if (lower.endsWith('.tmp') || lower.includes('.migrating-')) {
+    return true;
+  }
+  const fullPath = path.resolve(root, nameStr);
+  const key = normalizePathForCompare(fullPath);
+  const expiresAt = selfWriteIgnoreUntil.get(key);
+  if (expiresAt !== undefined) {
+    if (expiresAt > Date.now()) {
+      return true;
+    }
+    selfWriteIgnoreUntil.delete(key);
+  }
+  return false;
+};
+
+const isAuxiliaryWindowUrl = (rawUrl: string | null | undefined): boolean => {
+  if (typeof rawUrl !== 'string' || !rawUrl.trim()) {
+    return false;
+  }
+  if (isNotesExportSenderUrl(rawUrl)) {
+    return true;
+  }
+  try {
+    const parsed = new URL(rawUrl);
+    return parsed.searchParams.get('notes-export') === '1' || parsed.searchParams.get('focusFloating') === '1';
+  } catch {
+    return false;
+  }
+};
+
+const broadcastNotesChanged = (): void => {
+  try {
+    const windows = BrowserWindow?.getAllWindows?.() ?? [];
+    for (const win of windows) {
+      if (!win || win.isDestroyed?.()) continue;
+      const wc = win.webContents;
+      if (!wc || wc.isDestroyed?.()) continue;
+      const url = typeof wc.getURL === 'function' ? wc.getURL() : '';
+      if (isAuxiliaryWindowUrl(url)) continue;
+      wc.send?.('notes:changed');
+    }
+  } catch {
+    // Ignore broadcast failures during shutdown or mocked environments.
+  }
+};
+
+const stopNotesWatcher = (): void => {
+  if (notesWatcherDebounceTimer !== null) {
+    clearTimeout(notesWatcherDebounceTimer);
+    notesWatcherDebounceTimer = null;
+  }
+  if (notesWatcher) {
+    try {
+      notesWatcher.close();
+    } catch {
+      // Ignore watcher close failure.
+    }
+    notesWatcher = null;
+  }
+  watchedNotesRoot = null;
+};
+
+export const cleanupNotesWatcher = (): void => {
+  notesHandlersRegistered = false;
+  stopNotesWatcher();
+  selfWriteIgnoreUntil.clear();
+};
+
+const startNotesWatcher = (root: string): void => {
+  if (typeof fsSync.watch !== 'function') {
+    return;
+  }
+  const resolvedRoot = path.resolve(root);
+  if (notesWatcher && watchedNotesRoot && isSameNotesRoot(watchedNotesRoot, resolvedRoot)) {
+    return;
+  }
+  stopNotesWatcher();
+  if (!existsSync(resolvedRoot)) {
+    return;
+  }
+
+  const handleWatchEvent = (_eventType: string, filename: string | Buffer | null) => {
+    if (shouldIgnoreWatchedFilename(resolvedRoot, filename)) {
+      return;
+    }
+    if (notesWatcherDebounceTimer !== null) {
+      clearTimeout(notesWatcherDebounceTimer);
+    }
+    notesWatcherDebounceTimer = setTimeout(() => {
+      notesWatcherDebounceTimer = null;
+      broadcastNotesChanged();
+    }, NOTES_WATCH_DEBOUNCE_MS);
+  };
+
+  try {
+    notesWatcher = fsSync.watch(resolvedRoot, { recursive: true }, handleWatchEvent);
+    watchedNotesRoot = resolvedRoot;
+    notesWatcher.on?.('error', () => {
+      stopNotesWatcher();
+    });
+  } catch {
+    try {
+      notesWatcher = fsSync.watch(resolvedRoot, handleWatchEvent);
+      watchedNotesRoot = resolvedRoot;
+      notesWatcher.on?.('error', () => {
+        stopNotesWatcher();
+      });
+    } catch {
+      notesWatcher = null;
+      watchedNotesRoot = null;
+    }
+  }
+};
+
+const formatConflictTimestamp = (date = new Date()): string => {
+  const pad2 = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}${pad2(date.getMonth() + 1)}${pad2(date.getDate())}-${pad2(date.getHours())}${pad2(date.getMinutes())}${pad2(date.getSeconds())}`;
+};
+
+const buildUniqueConflictBackupPath = async (root: string, safeNotePath: string): Promise<string> => {
+  const conflictsDir = path.join(root, NOTES_CONFLICTS_DIR);
+  const relPosix = toPosixRelativeNotePath(root, safeNotePath);
+  const relWithoutExt = relPosix.replace(/\.md$/i, '');
+  const flattenedStem = relWithoutExt.replace(/[\\/]+/g, '__').replace(/^\.+/, '') || 'note';
+  const stamp = formatConflictTimestamp();
+  let candidate = path.join(conflictsDir, `${flattenedStem}.conflict-${stamp}.md`);
+  let index = 1;
+  while (index <= 10_000 && await pathExists(candidate)) {
+    candidate = path.join(conflictsDir, `${flattenedStem}.conflict-${stamp}-${index}.md`);
+    index += 1;
+  }
+  return candidate;
+};
+
+export function resolveAuthorizedExportNoteMediaPaths(
+  noteFilePath: string,
+  candidatePaths: readonly string[],
+): string[] {
+  if (
+    typeof noteFilePath !== 'string'
+    || !noteFilePath.trim()
+    || !Array.isArray(candidatePaths)
+    || candidatePaths.length === 0
+  ) {
+    return [];
+  }
+
+  let notesRoot: string;
+  let safeNotePath: string;
+  try {
+    notesRoot = getNotesRoot();
+    safeNotePath = resolvePathInRoot(noteFilePath, notesRoot);
+    assertNotRootOrInternalNotePath(safeNotePath, notesRoot);
+  } catch {
+    return [];
+  }
+
+  let markdown: string;
+  try {
+    markdown = decodeMarkdownBuffer(readFileSync(safeNotePath));
+  } catch {
+    return [];
+  }
+
+  const allowedByCompareKey = new Map<string, string>();
+  for (const src of extractNoteImageSources(markdown)) {
+    const resolved = resolveNoteImageFilePath(src, safeNotePath, notesRoot);
+    if (!resolved) continue;
+    const realResolved = toRealOrResolvedPath(resolved);
+    allowedByCompareKey.set(normalizePathForCompare(resolved), realResolved);
+    allowedByCompareKey.set(normalizePathForCompare(realResolved), realResolved);
+  }
+
+  if (allowedByCompareKey.size === 0) {
+    return [];
+  }
+
+  const authorized: string[] = [];
+  const seen = new Set<string>();
+  for (const candidate of candidatePaths) {
+    if (typeof candidate !== 'string' || !candidate.trim() || candidate.includes('\0')) {
+      continue;
+    }
+    if (!path.isAbsolute(candidate)) {
+      continue;
+    }
+    const resolvedCandidate = path.resolve(candidate);
+    const realCandidate = toRealOrResolvedPath(resolvedCandidate);
+    const matchedReal =
+      allowedByCompareKey.get(normalizePathForCompare(realCandidate))
+      ?? allowedByCompareKey.get(normalizePathForCompare(resolvedCandidate));
+    if (!matchedReal) {
+      continue;
+    }
+    const matchedKey = normalizePathForCompare(matchedReal);
+    if (seen.has(matchedKey)) {
+      continue;
+    }
+    seen.add(matchedKey);
+    authorized.push(matchedReal);
+  }
+
+  return authorized;
+}
 
 export const setupNotesHandlers = () => {
+  notesHandlersRegistered = true;
+  try {
+    startNotesWatcher(getNotesRoot());
+  } catch {
+    // Best-effort initial watch setup.
+  }
+
   registerHandle('notes:read-meta', async () => {
     try {
       const root = await ensureRootExists();
-      const meta = await runInNotesRootQueue(root, () => readNotesMetaFromRoot(root));
-      return { success: true, meta };
+      const detail = await runInNotesRootQueue(root, () => readNotesMetaDetailedFromRoot(root));
+      if (detail.status === 'unreadable') {
+        return {
+          success: false as const,
+          code: 'META_UNREADABLE',
+          error: detail.error || '读取笔记标签配置失败，请检查文件权限或占用后重试',
+        };
+      }
+      if (detail.status === 'corrupt') {
+        return {
+          success: true as const,
+          meta: detail.meta,
+          corruptBackupPath: detail.corruptBackupPath,
+          warning: '笔记标签配置文件格式损坏，已自动备份原文件并重置为空配置',
+        };
+      }
+      return { success: true as const, meta: detail.meta };
     } catch (error) {
       return toErrorResult(error, 'Failed to read notes metadata');
     }
@@ -994,7 +1287,7 @@ export const setupNotesHandlers = () => {
     'notes:write-meta',
     async (
       event,
-      meta: NotesLibraryMeta & { expectedRootPath?: string; merge?: boolean },
+      meta: (NotesLibraryMeta | NotesLibraryMetaWritePayload) & { expectedRootPath?: string; merge?: boolean },
       expectedRootPathArg?: string,
     ) => {
       try {
@@ -1029,7 +1322,15 @@ export const setupNotesHandlers = () => {
               error: '笔记工作区已切换，已取消过期元数据写入',
             };
           }
-          const prevMeta = await readNotesMetaFromRoot(root).catch(() => null);
+          const existingDetail = await readNotesMetaDetailedFromRoot(root);
+          if (existingDetail.status === 'unreadable') {
+            return {
+              success: false as const,
+              code: 'META_UNREADABLE',
+              error: existingDetail.error || '读取笔记标签配置失败，为避免覆盖原配置，已取消保存',
+            };
+          }
+          const prevMeta = existingDetail.meta;
           const candidateMeta = meta?.merge === true
             ? mergeNotesMeta(prevMeta, meta)
             : normalizeNotesMeta(meta);
@@ -1062,7 +1363,7 @@ export const setupNotesHandlers = () => {
       const root = await ensureRootExists();
       const safePath = resolvePathInRoot(filePath, root);
       assertNotRootOrInternalNotePath(safePath, root);
-      const content = await runInNotesRootQueue(root, async () => {
+      const fileData = await runInNotesRootQueue(root, async () => {
         const stat = await fs.stat(safePath).catch(() => null);
         if (stat && typeof stat.isFile === 'function' && !stat.isFile()) {
           throw createNotesError('INVALID_PATH', '目标不是有效的笔记文件');
@@ -1071,34 +1372,91 @@ export const setupNotesHandlers = () => {
           throw createNotesError('INVALID_PATH', '笔记文件过大（超过 20 MB），暂不支持在应用内打开');
         }
         const rawContent = await fs.readFile(safePath);
-        return decodeMarkdownBuffer(rawContent);
+        const content = decodeMarkdownBuffer(rawContent);
+        return {
+          content,
+          mtimeMs: typeof stat?.mtimeMs === 'number' ? stat.mtimeMs : undefined,
+          sha256: computeNoteSha256(content),
+        };
       });
-      return { success: true, content };
+      return {
+        success: true,
+        content: fileData.content,
+        mtimeMs: fileData.mtimeMs,
+        sha256: fileData.sha256,
+        rootPath: root,
+      };
     } catch (error) {
       return toErrorResult(error, 'Failed to read note');
     }
   });
 
-  registerHandle('notes:write-file', async (event, filePath: string, content: string) => {
-    try {
-      assertMainWindowSender(event, 'notes:write-file');
-      assertNoExternalWriteLease('notes:write-file');
-      assertNoBackupInFlight();
-      const root = await ensureRootExists();
-      const safePath = resolvePathInRoot(filePath, root);
-      assertNotRootOrInternalNotePath(safePath, root);
-      await runInNotesRootQueue(root, async () => {
+  registerHandle(
+    'notes:write-file',
+    async (event, filePath: string, content: string, options?: NoteWriteOptions) => {
+      try {
+        assertMainWindowSender(event, 'notes:write-file');
         assertNoExternalWriteLease('notes:write-file');
         assertNoBackupInFlight();
-        await assertWritableNoteTarget(safePath);
-        await atomicWriteFileSafe(safePath, content);
-        await syncSingleNoteFtsBestEffort(root, safePath, content);
-      });
-      return { success: true };
-    } catch (error) {
-      return toErrorResult(error, 'Failed to write note');
-    }
-  });
+        const root = await ensureRootExists();
+        const safePath = resolvePathInRoot(filePath, root);
+        assertNotRootOrInternalNotePath(safePath, root);
+        return await runInNotesRootQueue(root, async () => {
+          assertNoExternalWriteLease('notes:write-file');
+          assertNoBackupInFlight();
+          await assertWritableNoteTarget(safePath);
+
+          const diskRaw = await fs.readFile(safePath);
+          const diskContent = decodeMarkdownBuffer(diskRaw);
+          const stat = await fs.stat(safePath).catch(() => null);
+          const diskSha256 = computeNoteSha256(diskContent);
+
+          if (!options?.forceOverwrite) {
+            const hasExpectedSha =
+              typeof options?.expectedSha256 === 'string' && options.expectedSha256.length > 0;
+            const shaMismatch = hasExpectedSha && diskSha256 !== options!.expectedSha256;
+            const mtimeMismatch =
+              !hasExpectedSha
+              && typeof options?.expectedMtimeMs === 'number'
+              && typeof stat?.mtimeMs === 'number'
+              && Math.abs(stat.mtimeMs - options.expectedMtimeMs) > 1;
+
+            if ((shaMismatch || mtimeMismatch) && diskContent !== content) {
+              const backupPath = await buildUniqueConflictBackupPath(root, safePath);
+              await atomicWriteFileSafe(backupPath, diskContent);
+              const conflict: NoteWriteConflict = {
+                kind: 'external-modified',
+                filePath: safePath,
+                backupPath,
+                diskContent,
+                diskSha256,
+                ...(typeof stat?.mtimeMs === 'number' ? { diskMtimeMs: stat.mtimeMs } : {}),
+                detectedAt: new Date().toISOString(),
+              };
+              return {
+                success: false as const,
+                code: 'NOTE_EXTERNAL_CONFLICT' as const,
+                error: '当前笔记在外部已被修改，已将外部版本备份至 .conflicts 目录，请选择处理方式',
+                conflict,
+              };
+            }
+          }
+
+          markSelfNoteWrite(safePath);
+          await atomicWriteFileSafe(safePath, content);
+          await syncSingleNoteFtsBestEffort(root, safePath, content);
+          const updatedStat = await fs.stat(safePath).catch(() => null);
+          return {
+            success: true as const,
+            mtimeMs: typeof updatedStat?.mtimeMs === 'number' ? updatedStat.mtimeMs : undefined,
+            sha256: computeNoteSha256(content),
+          };
+        });
+      } catch (error) {
+        return toErrorResult(error, 'Failed to write note');
+      }
+    },
+  );
 
   registerHandle('notes:create', async (event, targetPath: string, type: 'file' | 'directory') => {
     try {
@@ -1260,7 +1618,7 @@ export const setupNotesHandlers = () => {
     try {
       const root = await ensureRootExists();
       const safePath = resolvePathInRoot(filePath, root);
-      assertNotRootOrInternalNotePath(safePath, root, { allowRoot: true });
+      assertNotRootOrInternalNotePath(safePath, root, { allowRoot: true, allowConflictBackup: true });
       await fs.access(safePath);
       shell.showItemInFolder(safePath);
       return { success: true };
@@ -1274,10 +1632,10 @@ export const setupNotesHandlers = () => {
       assertMainWindowSender(event, 'notes:open-path');
       const root = await ensureRootExists();
       const safePath = resolvePathInRoot(targetPath, root);
-      assertNotRootOrInternalNotePath(safePath, root, { allowRoot: true });
+      assertNotRootOrInternalNotePath(safePath, root, { allowRoot: true, allowConflictBackup: true });
       const realRoot = await fs.realpath(root).catch(() => path.resolve(root));
       const realTarget = await fs.realpath(safePath).catch(() => safePath);
-      assertNotRootOrInternalNotePath(realTarget, realRoot, { allowRoot: true });
+      assertNotRootOrInternalNotePath(realTarget, realRoot, { allowRoot: true, allowConflictBackup: true });
       const targetStat = await fs.stat(realTarget);
       if (!targetStat.isDirectory() && !(targetStat.isFile() && isMarkdownFileName(realTarget))) {
         throw createNotesError('INVALID_PATH', '仅支持打开文件夹或 Markdown 笔记文件');
@@ -1402,7 +1760,7 @@ export const setupNotesHandlers = () => {
       }
 
       try {
-        const markdown = await fs.readFile(safeFilePath, 'utf-8');
+        const markdown = decodeMarkdownBuffer(await fs.readFile(safeFilePath));
         const localFilePaths = Array.from(
           new Set(
             extractNoteImageSources(markdown)
@@ -1423,6 +1781,7 @@ export const setupNotesHandlers = () => {
         sourceWindow: win,
         noteFilePath: safeFilePath,
         outputPath: saveDialogResult.filePath,
+        notesRoot: root,
       });
     } catch (error) {
       return toErrorResult(error, 'Failed to export PDF');
@@ -1456,6 +1815,7 @@ export const setupNotesHandlers = () => {
         getNotesConfigStore().set('notesRootPath', resolvedRoot);
         notesFtsInitialized = false;
         await syncAllNotesFtsBestEffort(resolvedRoot);
+        startNotesWatcher(resolvedRoot);
       });
       return { success: true, rootPath: resolvedRoot };
     } catch (error) {

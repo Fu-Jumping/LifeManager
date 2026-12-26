@@ -49,6 +49,7 @@ const journalsState = {
 
 const enqueueMainDBWriteMock = vi.fn(<T>(task: () => Promise<T>) => task());
 const broadcastDBUpdatedMock = vi.fn();
+const bumpCollectionGenerationsMock = vi.fn();
 let sqliteDbMock: unknown = null;
 
 vi.mock('node:fs/promises', () => ({
@@ -78,6 +79,7 @@ vi.mock('./db', () => ({
   getMainSqliteDatabase: () => sqliteDbMock,
   enqueueMainDBWrite: enqueueMainDBWriteMock,
   broadcastDBUpdated: broadcastDBUpdatedMock,
+  bumpCollectionGenerations: bumpCollectionGenerationsMock,
 }));
 
 describe('journal library backend', () => {
@@ -1093,6 +1095,37 @@ describe('journal library backend', () => {
       sqliteDbMock = null;
       memDb.close();
     }
+  });
+
+  it('AUD-028: increments journals generation on journal-library:write-file, upsert-entry, and update-meta', async () => {
+    const mod = await import('./journalLibrary');
+    mod.setupJournalLibraryHandlers();
+
+    bumpCollectionGenerationsMock.mockClear();
+    fsMock.access.mockResolvedValue(undefined);
+    fsMock.mkdir.mockResolvedValue(undefined);
+    fsMock.writeFile.mockResolvedValue(undefined);
+    fsMock.rename.mockResolvedValue(undefined);
+    journalsState.data.journals = {};
+
+    await handlers.get('journal-library:upsert-entry')!(null, {
+      date: '2026-12-26',
+      lifeLog: '测试世代递增',
+    });
+    await handlers.get('journal-library:write-file')!(
+      null,
+      path.join(mod.getJournalRoot(), '2026', '2026-12', '2026-12-26.md'),
+      '改写内容',
+    );
+    await handlers.get('journal-library:update-meta')!(null, {
+      date: '2026-12-26',
+      mood: 'happy',
+    });
+
+    expect(bumpCollectionGenerationsMock).toHaveBeenCalledTimes(3);
+    expect(bumpCollectionGenerationsMock).toHaveBeenNthCalledWith(1, ['journals']);
+    expect(bumpCollectionGenerationsMock).toHaveBeenNthCalledWith(2, ['journals']);
+    expect(bumpCollectionGenerationsMock).toHaveBeenNthCalledWith(3, ['journals']);
   });
 
   it('T10-11: resolvePathInRoot enforces fs.realpath containment against symlinks escaping journalRoot', async () => {

@@ -75,14 +75,18 @@ describe('NotesExportApp lazy renderer', () => {
     expect(notifyReadyMock).not.toHaveBeenCalled();
   });
 
-  it('includes print rules in notes.css hiding rails, stage-head buttons and app chrome while allowing auto height', async () => {
+  it('includes print rules in notes-export-print.css (imported by notes.css & NotesExportApp.tsx) hiding rails, stage-head buttons and app chrome while allowing auto height', async () => {
     const fsSpecifier = 'node:fs';
     const { readFileSync } = await import(/* @vite-ignore */ fsSpecifier);
     const notesCss = readFileSync('src/pages/Notes/notes.css', 'utf8');
+    const exportPrintCss = readFileSync('src/pages/Notes/notes-export-print.css', 'utf8');
+    const exportAppTsx = readFileSync('src/pages/Notes/NotesExportApp.tsx', 'utf8');
 
-    expect(notesCss).toMatch(/@media print\s*\{[\s\S]*\.notes-left-rail[\s\S]*\.notes-right-rail[\s\S]*\.lm-app-chrome[\s\S]*display:\s*none\s*!important/);
-    expect(notesCss).toMatch(/@media print\s*\{[\s\S]*\.notes-stage-head\s+\.notes-head-icon-btn[\s\S]*display:\s*none\s*!important/);
-    expect(notesCss).toMatch(/@media print\s*\{[\s\S]*\.notes-export-root[\s\S]*height:\s*auto\s*!important;[\s\S]*overflow:\s*visible\s*!important;/);
+    expect(notesCss).toContain("@import './notes-export-print.css';");
+    expect(exportAppTsx).toContain("import './notes-export-print.css';");
+    expect(exportPrintCss).toMatch(/@media print\s*\{[\s\S]*\.notes-left-rail[\s\S]*\.notes-right-rail[\s\S]*\.lm-app-chrome[\s\S]*display:\s*none\s*!important/);
+    expect(exportPrintCss).toMatch(/@media print\s*\{[\s\S]*\.notes-stage-head\s+\.notes-head-icon-btn[\s\S]*display:\s*none\s*!important/);
+    expect(exportPrintCss).toMatch(/@media print\s*\{[\s\S]*\.notes-export-root[\s\S]*height:\s*auto\s*!important;[\s\S]*overflow:\s*visible\s*!important;/);
   });
 
   it('loads the export renderer after note content is ready', async () => {

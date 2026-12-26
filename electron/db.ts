@@ -20,9 +20,18 @@ import { normalizeExpandedSyncCollections } from '../src/shared/expandedSyncNorm
 import { migrateTasksToProjectModel, syncProjectTasks } from '../src/services/projectMigration';
 import { cleanupOrphanedTaskDependentsInCollections } from '../src/shared/taskCleanup';
 import { formatLogicalDate } from '../src/utils/logicalDate';
-import { archiveCorruptSqliteFile, migrateJsonToSqlite } from './storage/jsonMigrator';
+import {
+  archiveCorruptSqliteFile,
+  isEmptyOrphanSqliteDb,
+  migrateJsonToSqlite,
+} from './storage/jsonMigrator';
+import {
+  removeSqliteSidecarsWithRetrySync,
+  runFsOpWithTransientRetrySync,
+} from './storage/fsRetry';
 import { getSharedFtsIndexRepository } from './storage/ftsIndexRepository';
 import {
+  ARRAY_COLLECTIONS,
   DB_COLLECTIONS,
   SCHEMA_VERSION,
   V2_ENTITY_TABLE_NAMES,
@@ -56,12 +65,43 @@ const { app, BrowserWindow, ipcMain } = electron;
 
 const DB_UPDATED_CHANNEL = 'db:updated';
 const DB_COLLECTION_SET = new Set<string>(DB_COLLECTIONS);
+const ARRAY_COLLECTION_SET = new Set<string>(ARRAY_COLLECTIONS);
 
 const assertValidDBCollectionKey = (key: unknown, channel: string): keyof DBData => {
   if (typeof key !== 'string' || !DB_COLLECTION_SET.has(key)) {
     throw new Error(`Invalid DB collection key for ${channel}: ${String(key)}`);
   }
   return key as keyof DBData;
+};
+
+const assertValidDBCollectionValue = (
+  key: keyof DBData,
+  value: unknown,
+  channel: string,
+): void => {
+  if (ARRAY_COLLECTION_SET.has(key)) {
+    if (!Array.isArray(value) || !value.every(isPlainObject)) {
+      throw new Error(
+        `Invalid collection value for ${channel} (${String(key)}): expected array of plain objects`,
+      );
+    }
+    return;
+  }
+  if (key === 'journals') {
+    if (!isPlainObject(value) || !Object.values(value).every(isPlainObject)) {
+      throw new Error(
+        `Invalid collection value for ${channel} (journals): expected plain object map`,
+      );
+    }
+    return;
+  }
+  if (key === 'settings') {
+    if (value !== undefined && !isPlainObject(value)) {
+      throw new Error(
+        `Invalid collection value for ${channel} (settings): expected plain object or undefined`,
+      );
+    }
+  }
 };
 
 const cloneDBValue = <T>(value: T): T => {
@@ -357,6 +397,13 @@ const normalizeSnapshot = (
   requireCoreArrays: boolean,
   options: { deduplicateAllEntityIds?: boolean } = {},
 ): DBData => {
+  if (!isPlainObject(rawSnapshot)) {
+    if (requireCoreArrays) {
+      throw new Error('Invalid data format');
+    }
+    rawSnapshot = {};
+  }
+
   if (requireCoreArrays && (!Array.isArray(rawSnapshot.tasks) || !Array.isArray(rawSnapshot.habits))) {
     throw new Error('Invalid data format');
   }
@@ -455,6 +502,7 @@ export interface DbLifecycleHooks {
   reconcileJournalMirror?: (journals: DBData['journals']) => Promise<void>;
   purgeExternalUndoHistory?: () => Promise<void>;
   clearFocusDeferralTray?: () => Promise<void> | void;
+  clearManagedMediaDir?: () => Promise<void>;
   onSqliteSwapped?: () => void;
   onDatabaseCleared?: () => void;
 }
@@ -571,7 +619,7 @@ export const getDBGenerationSnapshot = (): DBGenerationSnapshot => ({
   collectionGenerations: getAllCollectionGenerations(),
 });
 
-const bumpCollectionGenerations = (keys: Iterable<keyof DBData>): void => {
+export const bumpCollectionGenerations = (keys: Iterable<keyof DBData>): void => {
   let anyBumped = false;
   for (const key of keys) {
     collectionGenerations.set(key, (collectionGenerations.get(key) ?? 0) + 1);
@@ -603,27 +651,24 @@ const compareTimestampDesc = (incoming: unknown, existing: unknown): boolean => 
   const incomingTime = typeof incoming === 'string' ? Date.parse(incoming) : Number.NaN;
   const existingTime = typeof existing === 'string' ? Date.parse(existing) : Number.NaN;
   if (Number.isFinite(incomingTime) && Number.isFinite(existingTime)) {
-    return incomingTime >= existingTime;
+    return incomingTime > existingTime;
   }
-  if (Number.isFinite(existingTime) && !Number.isFinite(incomingTime)) {
-    return false;
+  if (Number.isFinite(incomingTime) && !Number.isFinite(existingTime)) {
+    return true;
   }
-  return true;
+  return false;
 };
 
 const mergeCollectionValueOnConflict = <K extends keyof DBData>(
   key: K,
   existingValue: DBData[K],
   incomingValue: unknown,
-  draft: DBData,
+  _draft: DBData,
   expectedGeneration: number,
   actualGeneration: number,
 ): DBData[K] => {
   if (key === 'settings') {
-    return mergeSettingsPatch(
-      draft.settings ?? mergeSettings(),
-      (isPlainObject(incomingValue) ? incomingValue : undefined) as AppSettingsPatch | undefined,
-    ) as DBData[K];
+    throw new DBGenerationConflictError(key, expectedGeneration, actualGeneration);
   }
 
   if (key === 'journals') {
@@ -650,7 +695,21 @@ const mergeCollectionValueOnConflict = <K extends keyof DBData>(
       }
     }
     for (const item of incomingList) {
-      if (isPlainObject(item) && typeof item.date === 'string') {
+      if (!isPlainObject(item) || typeof item.date !== 'string') continue;
+      const existingItem = byDate.get(item.date);
+      if (!existingItem) {
+        byDate.set(item.date, item);
+        continue;
+      }
+      const incomingDuration =
+        typeof item.focusDuration === 'number' && Number.isFinite(item.focusDuration)
+          ? item.focusDuration
+          : Number.NEGATIVE_INFINITY;
+      const existingDuration =
+        typeof existingItem.focusDuration === 'number' && Number.isFinite(existingItem.focusDuration)
+          ? existingItem.focusDuration
+          : Number.NEGATIVE_INFINITY;
+      if (incomingDuration > existingDuration) {
         byDate.set(item.date, item);
       }
     }
@@ -779,7 +838,10 @@ export const mutateMainDB = async <T>(
     return result;
   });
 
-const syncFtsForChangedKeys = (changedKeys: readonly (keyof DBData)[]): void => {
+const syncFtsForChangedKeys = (
+  changedKeys: readonly (keyof DBData)[],
+  options?: { rethrow?: boolean },
+): void => {
   if (!changedKeys.some((key) => FTS_SYNCED_COLLECTION_KEYS.has(key))) {
     return;
   }
@@ -794,6 +856,9 @@ const syncFtsForChangedKeys = (changedKeys: readonly (keyof DBData)[]): void => 
     getSharedFtsIndexRepository(sqliteDb).syncRecordsFromSnapshot(db.data);
   } catch (error) {
     console.error('[DB FTS Sync] Incremental sync failed:', error);
+    if (options?.rethrow) {
+      throw error;
+    }
   }
 };
 
@@ -904,60 +969,17 @@ const verifySwapCandidateSqliteFile = (sourceDbPath: string): void => {
   }
 };
 
-const RETRYABLE_FS_LOCK_CODES = new Set(['EPERM', 'EACCES', 'EBUSY']);
-const FS_LOCK_RETRY_DELAYS_MS = [25, 50, 100] as const;
-
-const sleepSyncMs = (delayMs: number): void => {
-  try {
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, delayMs);
-  } catch {
-    const deadline = Date.now() + delayMs;
-    while (Date.now() < deadline) {
-      // Fallback only when Atomics.wait is unavailable.
-    }
-  }
-};
-
-const runFsOpWithTransientRetrySync = (op: () => void): void => {
-  for (let attempt = 0; attempt <= FS_LOCK_RETRY_DELAYS_MS.length; attempt += 1) {
-    try {
-      op();
-      return;
-    } catch (error) {
-      const code =
-        typeof error === 'object' && error !== null && 'code' in error
-          ? String((error as { code?: unknown }).code ?? '')
-          : '';
-      if (attempt < FS_LOCK_RETRY_DELAYS_MS.length && RETRYABLE_FS_LOCK_CODES.has(code)) {
-        sleepSyncMs(FS_LOCK_RETRY_DELAYS_MS[attempt]!);
-        continue;
-      }
-      throw error;
-    }
-  }
-};
-
-const removeSqliteSidecarsSafely = (sqlitePath: string): void => {
-  for (const suffix of ['-wal', '-shm', '-journal']) {
-    const sidecarPath = `${sqlitePath}${suffix}`;
-    if (!fs.existsSync(sidecarPath)) {
-      continue;
-    }
-    runFsOpWithTransientRetrySync(() => fs.rmSync(sidecarPath, { force: true }));
-    if (fs.existsSync(sidecarPath)) {
-      throw new Error(`无法清理旧数据库附属文件，已中止切换：${sidecarPath}`);
-    }
-  }
-};
-
 /**
  * 在串行写入队列中校验并用外部 SQLite 快照原子替换当前主库文件，失败时自动恢复原库。
  */
-export const swapMainSqliteFile = async (sourceDbPath: string): Promise<void> => {
+export const swapMainSqliteFile = async (
+  sourceDbPath: string,
+  options?: { allowReopenWhenClosed?: boolean },
+): Promise<void> => {
   verifySwapCandidateSqliteFile(sourceDbPath);
 
   await enqueueDBWrite(async () => {
-    if (!db) {
+    if (!db && !options?.allowReopenWhenClosed) {
       throw new Error('Database has not been initialized');
     }
 
@@ -966,10 +988,10 @@ export const swapMainSqliteFile = async (sourceDbPath: string): Promise<void> =>
     const prevBackupPath = `${sqlitePath}.swap-prev`;
     fs.mkdirSync(path.dirname(sqlitePath), { recursive: true });
 
-    const previousDb = db as Pick<Low<DBData>, 'data' | 'write'> & { close?: () => void };
-    const closedPreviousDb = typeof previousDb.close === 'function';
+    const previousDb = db as (Pick<Low<DBData>, 'data' | 'write'> & { close?: () => void }) | null;
+    const closedPreviousDb = Boolean(previousDb && typeof previousDb.close === 'function');
     if (closedPreviousDb) {
-      previousDb.close!();
+      previousDb!.close!();
       db = null;
     }
 
@@ -988,7 +1010,7 @@ export const swapMainSqliteFile = async (sourceDbPath: string): Promise<void> =>
         movedPrevToBackup = true;
       }
 
-      removeSqliteSidecarsSafely(sqlitePath);
+      removeSqliteSidecarsWithRetrySync(sqlitePath);
 
       runFsOpWithTransientRetrySync(() => fs.copyFileSync(sourceDbPath, sqlitePath));
       copiedNewFile = true;
@@ -1023,7 +1045,7 @@ export const swapMainSqliteFile = async (sourceDbPath: string): Promise<void> =>
       try {
         if (copiedNewFile || movedPrevToBackup) {
           try {
-            removeSqliteSidecarsSafely(sqlitePath);
+            removeSqliteSidecarsWithRetrySync(sqlitePath);
           } catch (sidecarError) {
             console.error('[DB Swap] Failed to clear sidecars during rollback:', sidecarError);
           }
@@ -1132,46 +1154,76 @@ const selectBackend = async (
   let preventBlankJsonFallback = false;
   try {
     if (fs.existsSync(sqlitePath)) {
-      preventBlankJsonFallback = true;
-      try {
-        return await openSqliteWithBusyRetry(sqlitePath);
-      } catch (openError) {
-        if (isSqliteSchemaVersionTooNewError(openError)) {
-          console.error(
-            `[DB Backend] Existing SQLite database uses a newer schema (${(openError as Error).message}); refusing to open or fall back to legacy JSON.`,
-          );
-          throw openError;
-        }
-        if (isSqliteBusyOrLockedError(openError)) {
-          console.error(
-            `[DB Backend] Existing SQLite database is locked (${(openError as Error).message}); refusing to archive or fall back to legacy JSON.`,
-          );
-          throw openError;
-        }
-        if (!isSqliteCorruptError(openError)) {
-          console.error(
-            `[DB Backend] Existing SQLite database failed to open (${(openError as Error).message}); refusing to fall back to legacy JSON.`,
-          );
-          throw openError;
-        }
-
+      const stat = fs.statSync(sqlitePath);
+      if (stat.size === 0) {
         const archivedTo = archiveCorruptSqliteFile(sqlitePath);
         if (fs.existsSync(jsonPath)) {
           console.error(
-            `[DB Backend] Existing SQLite database failed to open (corrupted): ${(openError as Error).message}. ` +
-              `Archived to ${archivedTo}; attempting recovery migration from existing ${jsonPath}.`,
+            `[DB Backend] Existing SQLite database at ${sqlitePath} is 0 bytes; archived to ${archivedTo}; attempting recovery migration from existing ${jsonPath}.`,
           );
-          preventBlankJsonFallback = false;
           const appVersion = typeof app.getVersion === 'function' ? app.getVersion() : 'unknown';
           return await migrateJsonToSqlite(jsonPath, sqlitePath, { appVersion });
         }
-
-        console.error(
-          `[DB Backend] Existing SQLite database failed to open (corrupted): ${(openError as Error).message}. ` +
-            `Archived to ${archivedTo}; starting with a NEW EMPTY database. ` +
-            'To recover previous data, close the app, then restore the newest db.json.pre-sqlite-<timestamp> backup in this folder (rename it to db.json and delete lifemanager.db).',
+        console.warn(
+          `[DB Backend] Existing SQLite database at ${sqlitePath} is 0 bytes; archived to ${archivedTo}; initializing a fresh database.`,
         );
-        return SqliteStore.open(sqlitePath);
+      } else {
+        preventBlankJsonFallback = true;
+        try {
+          const openedStore = await openSqliteWithBusyRetry(sqlitePath);
+          if (
+            fs.existsSync(jsonPath)
+            && typeof (openedStore as Partial<SqliteStore>).getDatabase === 'function'
+            && isEmptyOrphanSqliteDb(sqlitePath, openedStore.getDatabase())
+          ) {
+            openedStore.close();
+            const archivedTo = archiveCorruptSqliteFile(sqlitePath);
+            console.warn(
+              `[DB Backend] Existing SQLite database at ${sqlitePath} is an empty orphan DB while ${jsonPath} still exists; archived to ${archivedTo}; re-running migration from ${jsonPath}.`,
+            );
+            preventBlankJsonFallback = false;
+            const appVersion = typeof app.getVersion === 'function' ? app.getVersion() : 'unknown';
+            return await migrateJsonToSqlite(jsonPath, sqlitePath, { appVersion });
+          }
+          return openedStore;
+        } catch (openError) {
+          if (isSqliteSchemaVersionTooNewError(openError)) {
+            console.error(
+              `[DB Backend] Existing SQLite database uses a newer schema (${(openError as Error).message}); refusing to open or fall back to legacy JSON.`,
+            );
+            throw openError;
+          }
+          if (isSqliteBusyOrLockedError(openError)) {
+            console.error(
+              `[DB Backend] Existing SQLite database is locked (${(openError as Error).message}); refusing to archive or fall back to legacy JSON.`,
+            );
+            throw openError;
+          }
+          if (!isSqliteCorruptError(openError)) {
+            console.error(
+              `[DB Backend] Existing SQLite database failed to open (${(openError as Error).message}); refusing to fall back to legacy JSON.`,
+            );
+            throw openError;
+          }
+
+          const archivedTo = archiveCorruptSqliteFile(sqlitePath);
+          if (fs.existsSync(jsonPath)) {
+            console.error(
+              `[DB Backend] Existing SQLite database failed to open (corrupted): ${(openError as Error).message}. ` +
+                `Archived to ${archivedTo}; attempting recovery migration from existing ${jsonPath}.`,
+            );
+            preventBlankJsonFallback = false;
+            const appVersion = typeof app.getVersion === 'function' ? app.getVersion() : 'unknown';
+            return await migrateJsonToSqlite(jsonPath, sqlitePath, { appVersion });
+          }
+
+          console.error(
+            `[DB Backend] Existing SQLite database failed to open (corrupted): ${(openError as Error).message}. ` +
+              `Archived to ${archivedTo}; starting with a NEW EMPTY database. ` +
+              'To recover previous data, close the app, then restore the newest db.json.pre-sqlite-<timestamp> backup in this folder (rename it to db.json and delete lifemanager.db).',
+          );
+          return SqliteStore.open(sqlitePath);
+        }
       }
     }
 
@@ -1325,8 +1377,10 @@ export const setupDB = async () => {
     const sanitizedPatch: Partial<DBData> = {};
     for (const rawKey of Object.keys(data)) {
       const validKey = assertValidDBCollectionKey(rawKey, 'db:write');
+      const rawValue = (data as Record<string, unknown>)[validKey];
+      assertValidDBCollectionValue(validKey, rawValue, 'db:write');
       updatedKeys.push(validKey);
-      (sanitizedPatch as Record<string, unknown>)[validKey] = (data as Record<string, unknown>)[validKey];
+      (sanitizedPatch as Record<string, unknown>)[validKey] = rawValue;
     }
     assertNoExternalWriteLease('db:write');
     assertNoBackupInFlight();
@@ -1363,6 +1417,7 @@ export const setupDB = async () => {
   ipcMain.handle('db:update', async (event, key: keyof DBData, value: unknown, options?: DBUpdateOptions) => {
     assertMainWindowSender(event, 'db:update');
     const validKey = assertValidDBCollectionKey(key, 'db:update');
+    assertValidDBCollectionValue(validKey, value, 'db:update');
     assertNoExternalWriteLease('db:update');
     assertNoBackupInFlight();
     return enqueueDBWrite(async () => {
@@ -1386,6 +1441,10 @@ export const setupDB = async () => {
 
   ipcMain.handle('db:replace-all', async (event, snapshot: Partial<DBData>) => {
     assertMainWindowSender(event, 'db:replace-all');
+    if (!isPlainObject(snapshot)) {
+      throw new Error('Invalid data format');
+    }
+    const preparedSnapshot = normalizeImportedDBSnapshot(snapshot);
     assertNoExternalWriteLease('db:replace-all');
     assertNoBackupInFlight();
     return enqueueDBWrite(async () => {
@@ -1398,16 +1457,22 @@ export const setupDB = async () => {
       assertNoExternalWriteLease('db:replace-all');
       assertNoBackupInFlight();
       const activeDb = getMainDB();
-      const next = await replaceAllDBData(activeDb, snapshot);
+      const next = await replaceAllDBData(activeDb, preparedSnapshot);
+      const warnings: string[] = [];
       const sqliteDb = getMainSqliteDatabase();
       if (sqliteDb && sqliteDb.open) {
         try {
           clearV2Tables(sqliteDb);
         } catch (clearError) {
           console.error('[DB Replace All] Failed to clear v2 tables:', clearError);
+          warnings.push('部分 AI 记忆或画像旧数据未能清理，请在 AI 记忆中心核对。');
         }
       }
-      syncFtsForChangedKeys([...FTS_SYNCED_COLLECTION_KEYS]);
+      try {
+        syncFtsForChangedKeys([...FTS_SYNCED_COLLECTION_KEYS], { rethrow: true });
+      } catch {
+        warnings.push('全文搜索索引刷新失败，搜索结果可能暂时不完整。');
+      }
       if (dbLifecycleHooks.reconcileJournalMirror) {
         try {
           await dbLifecycleHooks.reconcileJournalMirror(activeDb.data.journals ?? {});
@@ -1431,7 +1496,7 @@ export const setupDB = async () => {
       }
       dbLifecycleHooks.onDatabaseCleared?.();
       broadcastAllDBCollections(event?.sender ?? null);
-      return next;
+      return warnings.length > 0 ? { ...next, warnings } : next;
     });
   });
 
@@ -1462,15 +1527,29 @@ export const setupDB = async () => {
         return nextData;
       });
       bumpCollectionGenerations(DB_COLLECTIONS);
+      const warnings: string[] = [];
       const sqliteDb = getMainSqliteDatabase();
       if (sqliteDb && sqliteDb.open) {
         try {
           clearV2Tables(sqliteDb);
         } catch (clearError) {
           console.error('[DB Clear All] Failed to clear v2 tables:', clearError);
+          warnings.push('部分 AI 记忆或画像旧数据未能清理，请在 AI 记忆中心核对。');
         }
       }
-      syncFtsForChangedKeys([...FTS_SYNCED_COLLECTION_KEYS]);
+      try {
+        syncFtsForChangedKeys([...FTS_SYNCED_COLLECTION_KEYS], { rethrow: true });
+      } catch {
+        warnings.push('全文搜索索引刷新失败，搜索结果可能暂时不完整。');
+      }
+      if (dbLifecycleHooks.clearManagedMediaDir) {
+        try {
+          await dbLifecycleHooks.clearManagedMediaDir();
+        } catch (mediaError) {
+          console.error('[DB Clear All] Failed to clear managed media dir:', mediaError);
+          warnings.push('部分本地托管图片未能清理。');
+        }
+      }
       if (dbLifecycleHooks.reconcileJournalMirror) {
         try {
           await dbLifecycleHooks.reconcileJournalMirror(activeDb.data.journals ?? {});
@@ -1494,7 +1573,8 @@ export const setupDB = async () => {
       }
       dbLifecycleHooks.onDatabaseCleared?.();
       broadcastAllDBCollections(null);
-      return cloneDBData(activeDb.data);
+      const resultSnapshot = cloneDBData(activeDb.data);
+      return warnings.length > 0 ? { ...resultSnapshot, warnings } : resultSnapshot;
     });
   });
 };

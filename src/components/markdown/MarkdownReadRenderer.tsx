@@ -27,6 +27,7 @@ interface MarkdownReadRendererProps {
   markdown: string;
   baseDir?: string | null;
   rootDir?: string | null;
+  requireRootDir?: boolean;
   displayMode?: MarkdownReadDisplayMode;
   variant?: MarkdownReadVariant;
   disableLazyImages?: boolean;
@@ -1054,6 +1055,7 @@ const MarkdownReadRenderer: React.FC<MarkdownReadRendererProps> = ({
   markdown,
   baseDir = null,
   rootDir = null,
+  requireRootDir,
   displayMode = 'narrow',
   variant = 'app',
   disableLazyImages = false,
@@ -1062,9 +1064,18 @@ const MarkdownReadRenderer: React.FC<MarkdownReadRendererProps> = ({
   testId = 'markdown-read-renderer',
   onRendered,
 }) => {
+  const effectiveRequireRootDir = requireRootDir ?? (variant === 'export');
   const mediaResolveOptions = useMemo<LocalMediaResolveOptions | undefined>(
-    () => (baseDir ? { baseDir, rootDir } : undefined),
-    [baseDir, rootDir],
+    () => (
+      baseDir
+        ? {
+            baseDir,
+            rootDir,
+            ...(effectiveRequireRootDir ? { requireRootDir: true } : {}),
+          }
+        : undefined
+    ),
+    [baseDir, effectiveRequireRootDir, rootDir],
   );
   const mediaResolveOptionsRef = useRef<LocalMediaResolveOptions | undefined>(mediaResolveOptions);
   mediaResolveOptionsRef.current = mediaResolveOptions;

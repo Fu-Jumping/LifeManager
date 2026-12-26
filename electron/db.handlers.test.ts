@@ -221,7 +221,7 @@ describe('electron db IPC handlers', () => {
     // diff 在 fresh 场景恒不触发，无法在该分支上构造差异。）
     const dir = mkdtempSync(path.join(tmpdir(), 'lm-db-handlers-'));
     tempDirs.push(dir);
-    writeFileSync(path.join(dir, 'lifemanager.db'), '', 'utf8');
+    writeFileSync(path.join(dir, 'lifemanager.db'), 'sqlite-mock-stub', 'utf8');
 
     appMock.getPath.mockImplementationOnce((name: string) =>
       name === 'userData' ? dir : path.dirname(dir),
@@ -527,7 +527,7 @@ describe('electron db IPC handlers', () => {
   it('purges deleted tasks older than 7 days on setupDB load, keeping recent or invalid deletedAt safely (TASK-13, D-11)', async () => {
     const dir = mkdtempSync(path.join(tmpdir(), 'lm-db-purge-'));
     tempDirs.push(dir);
-    writeFileSync(path.join(dir, 'lifemanager.db'), '', 'utf8');
+    writeFileSync(path.join(dir, 'lifemanager.db'), 'sqlite-mock-stub', 'utf8');
     appMock.getPath.mockImplementationOnce((name: string) =>
       name === 'userData' ? dir : path.dirname(dir),
     );

@@ -9,7 +9,15 @@ const revealMock = vi.fn(async () => ({ success: true }));
 const openPathMock = vi.fn(async () => ({ success: true }));
 const importMarkdownMock = vi.fn(async () => ({ success: true }));
 const exportPDFMock = vi.fn(async () => ({ success: true }));
-const readMetaMock = vi.fn(async () => ({ success: true, meta: { version: 1 as const, docs: {} } }));
+const readMetaMock = vi.fn<
+  () => Promise<{
+    success: boolean;
+    meta?: { version: 1; docs: Record<string, { tags: string[]; starred?: boolean }> };
+    code?: string;
+    error?: string;
+    warning?: string;
+  }>
+>(async () => ({ success: true, meta: { version: 1 as const, docs: {} } }));
 const writeMetaMock = vi.fn(async () => ({ success: true }));
 
 const hookState = {
@@ -23,6 +31,18 @@ const hookState = {
   isSaving: false,
   saveState: 'idle' as 'idle' | 'dirty' | 'saving' | 'error',
   missingTarget: null as { path: string; content: string } | null,
+  writeConflict: null as {
+    path: string;
+    localContent: string;
+    conflict: {
+      kind: 'external-modified';
+      filePath: string;
+      backupPath?: string;
+      diskContent: string;
+      diskSha256: string;
+      detectedAt: string;
+    };
+  } | null,
   loadTree: vi.fn(),
   openFile: vi.fn(),
   saveFile: vi.fn(),
@@ -30,6 +50,7 @@ const hookState = {
   flushPendingSave: vi.fn(async () => true),
   recreateMissingTarget: vi.fn(async () => true),
   discardMissingTarget: vi.fn(async () => true),
+  resolveWriteConflict: vi.fn(async (_choice: 'keep-external' | 'overwrite-local') => true),
   createFile: vi.fn(),
   renameNode: vi.fn(),
   deleteNode: vi.fn(),
@@ -105,11 +126,13 @@ describe('NotesPage UI', () => {
     hookState.activeFile = null;
     hookState.saveState = 'idle';
     hookState.missingTarget = null;
+    hookState.writeConflict = null;
     hookState.openFile.mockClear();
     hookState.setRoot.mockClear();
     hookState.setRoot.mockResolvedValue(true);
     hookState.recreateMissingTarget.mockClear();
     hookState.discardMissingTarget.mockClear();
+    hookState.resolveWriteConflict.mockClear();
     searchMock.mockReset();
     revealMock.mockClear();
     openPathMock.mockClear();
@@ -380,6 +403,7 @@ describe('NotesPage UI', () => {
         version: 1,
         docs: { 'active.md': { tags: ['学习'] } },
         expectedRootPath: 'C:\\notes',
+        merge: true,
       });
     });
   });
@@ -469,6 +493,7 @@ describe('NotesPage UI', () => {
         version: 1,
         docs: { 'b.md': { tags: ['新标签'] } },
         expectedRootPath: 'D:\\vault-b',
+        merge: true,
       });
     });
   });
@@ -589,6 +614,7 @@ describe('NotesPage UI', () => {
         version: 1,
         docs: { 'active.md': { tags: ['工作'] } },
         expectedRootPath: 'C:\\notes',
+        merge: true,
       });
     });
 
@@ -686,6 +712,7 @@ describe('NotesPage UI', () => {
       version: 1,
       docs: { 'a.md': { tags: [], starred: true } },
       expectedRootPath: 'C:\\vault-a',
+      merge: true,
     });
 
     // Trigger workspace root switch -> must wait for queued meta write to finish BEFORE calling setRoot!
@@ -984,8 +1011,9 @@ describe('NotesPage UI', () => {
     await waitFor(() => {
       expect(writeMetaMock).toHaveBeenLastCalledWith({
         version: 1,
-        docs: {},
+        docs: { 'alpha.md': null },
         expectedRootPath: 'C:\\notes',
+        merge: true,
       });
     });
     unmount();
@@ -1035,8 +1063,9 @@ describe('NotesPage UI', () => {
     await waitFor(() => {
       expect(writeMetaMock).toHaveBeenLastCalledWith({
         version: 1,
-        docs: { 'beta-renamed.md': { tags: [], starred: true } },
+        docs: { 'beta.md': null, 'beta-renamed.md': { tags: [], starred: true } },
         expectedRootPath: 'C:\\notes',
+        merge: true,
       });
     });
   });
@@ -1052,5 +1081,73 @@ describe('NotesPage UI', () => {
     const editor = screen.getByTestId('mdx-editor');
     expect(editor).toHaveAttribute('data-base-dir', 'C:\\notes\\sub');
     expect(editor).toHaveAttribute('data-root-dir', 'C:\\notes');
+  });
+
+  it('AUD-015: renders write-conflict banner with 3 actions, blocks PDF export, and resolves conflict', async () => {
+    const warnSpy = vi.spyOn(message, 'warning').mockImplementation(() => undefined as any);
+    hookState.rootPath = 'C:\\notes';
+    hookState.activeFile = 'C:\\notes\\conflicted.md';
+    hookState.saveState = 'error';
+    hookState.writeConflict = {
+      path: 'C:\\notes\\conflicted.md',
+      localContent: 'local draft',
+      conflict: {
+        kind: 'external-modified',
+        filePath: 'C:\\notes\\conflicted.md',
+        backupPath: 'C:\\notes\\.conflicts\\conflicted.conflict-20261226.md',
+        diskContent: 'external content',
+        diskSha256: 'sha-ext',
+        detectedAt: '2026-12-26T10:00:00.000Z',
+      },
+    };
+    hookState.fileTree = [{ key: 'C:\\notes\\conflicted.md', title: 'conflicted.md', isLeaf: true, type: 'file' }];
+
+    render(<NotesPage />);
+    const banner = screen.getByTestId('notes-write-conflict-banner');
+    expect(banner).toHaveTextContent('conflicted.conflict-20261226.md');
+
+    fireEvent.click(screen.getByRole('button', { name: '更多排版与文档设置' }));
+    fireEvent.click(await screen.findByText('导出为 PDF'));
+    expect(exportPDFMock).not.toHaveBeenCalled();
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('冲突'));
+
+    fireEvent.click(within(banner).getByRole('button', { name: '查看外部备份' }));
+    await waitFor(() => {
+      expect(revealMock).toHaveBeenCalledWith('C:\\notes\\.conflicts\\conflicted.conflict-20261226.md');
+    });
+
+    fireEvent.click(within(banner).getByRole('button', { name: '保留外部版本' }));
+    await waitFor(() => {
+      expect(hookState.resolveWriteConflict).toHaveBeenCalledWith('keep-external');
+    });
+
+    fireEvent.click(within(banner).getByRole('button', { name: '覆盖为当前草稿' }));
+    await waitFor(() => {
+      expect(hookState.resolveWriteConflict).toHaveBeenCalledWith('overwrite-local');
+    });
+  });
+
+  it('AUD-016: refuses to overwrite metadata on tag/star actions when readMeta returns META_UNREADABLE', async () => {
+    const warnSpy = vi.spyOn(message, 'warning').mockImplementation(() => undefined as any);
+    hookState.rootPath = 'C:\\notes';
+    hookState.activeFile = 'C:\\notes\\active.md';
+    hookState.fileTree = [{ key: 'C:\\notes\\active.md', title: 'active.md', isLeaf: true, type: 'file' }];
+    readMetaMock.mockResolvedValueOnce({
+      success: false,
+      code: 'META_UNREADABLE',
+      error: 'note-meta.json 权限不足',
+    });
+
+    render(<NotesPage />);
+    await waitFor(() => {
+      expect(readMetaMock).toHaveBeenCalledTimes(1);
+    });
+    expect(warnSpy).toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: '收藏此文档' }));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(writeMetaMock).not.toHaveBeenCalled();
   });
 });

@@ -201,7 +201,7 @@ export const toBackupUserWarning = (warning: string): string => {
     return '';
   }
   if (/纯 JSON 快照仅包含基础记录数据/.test(trimmed)) {
-    return '这份 JSON 备份仅包含基础记录，不包含本地笔记、常用偏好和 AI 记忆。';
+    return '这份 JSON 备份仅包含基础记录（不含本地笔记、常用偏好和 AI 记忆），恢复时将会清空本机现有的 AI 记忆与个人画像。';
   }
   if (/此备份来自旧版 JSON 存储模式/.test(trimmed)) {
     return '这份备份来自早期版本，不包含 AI 个人画像与长期记忆。';

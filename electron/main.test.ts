@@ -409,10 +409,12 @@ vi.mock('./journalLibrary', () => ({
 
 vi.mock('./notes', () => ({
   cleanupAllExportWindows: vi.fn(),
+  cleanupNotesWatcher: vi.fn(),
   collectNotesForFts: vi.fn(async () => []),
   getNotesRoot: vi.fn(() => (currentUserDataDir ? path.join(currentUserDataDir, 'Notes') : 'C:\\Documents\\LifeManager\\Notes')),
   isMarkdownFileName: vi.fn((name: string) => name.toLowerCase().endsWith('.md')),
   resetNotesFtsInitialized: vi.fn(),
+  resolveAuthorizedExportNoteMediaPaths: vi.fn((_noteFilePath: string, candidatePaths: readonly string[]) => [...candidatePaths]),
   syncAllNotesFtsBestEffort: vi.fn(async () => {}),
   drainNotesRootQueue: vi.fn(async () => {}),
   setExternalWriteLeaseGuard: vi.fn((guard: ((channel: string) => void) | null) => {
@@ -508,12 +510,15 @@ vi.mock('./mediaAccess', async (importOriginal) => {
   return {
     addAuthorizedMediaRoots: vi.fn(() => []),
     authorizeMediaFilesForSession: vi.fn((paths: string[]) => paths),
+    clearSessionAuthorizedMediaFiles: vi.fn(),
     clampThumbnailSize: vi.fn((size: number) => size),
     collectAuthorizedMediaRoots: vi.fn(() => []),
     createMediaThumbnailCacheKey: vi.fn(() => 'thumb-key'),
+    extractNotesExportFilePathFromUrl: actual.extractNotesExportFilePathFromUrl,
     getFixedMediaRoots: vi.fn(() => []),
     isAllowedLifemanagerMediaExtension: vi.fn(() => true),
     isMediaRequestAuthorized: vi.fn(() => true),
+    isNotesExportSenderUrl: actual.isNotesExportSenderUrl,
     isPathAllowedByRoots: vi.fn(() => true),
     isSensitiveMediaPath: actual.isSensitiveMediaPath,
     isSupportedMediaFilePath: actual.isSupportedMediaFilePath,
@@ -2934,6 +2939,8 @@ describe('main window bootstrap', () => {
     await Promise.resolve();
 
     const mainWin = browserWindowInstances[0]!;
+    BrowserWindowMock.fromWebContents.mockReturnValue(mainWin);
+    mainWin.webContents.getURL.mockReturnValue('http://localhost:5173/');
     const authorizeHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'media:authorize-paths')?.[1] as
       | ((event: { sender: unknown }, paths?: string[]) => Promise<string[]>)
       | undefined;
@@ -3763,5 +3770,256 @@ describe('main window bootstrap', () => {
     expect(restored.ok).toBe(true);
     expect(fs.existsSync(mealPhotoPath)).toBe(true);
     expect(fs.readFileSync(mealPhotoPath)).toEqual(photoBytes);
+  });
+
+  it('AUD-012: refuses update:quit-and-install on backup timeout, prompts on before-quit backup timeout, skips quit hooks without lock, and persists pendingUiZoomFactor fallback across quit/startup', async () => {
+    // 1. Without single-instance lock -> must NOT register window-all-closed / before-quit / will-quit
+    registerSingleInstanceGuardMock.mockReturnValueOnce(false);
+    await import('./main');
+    await Promise.resolve();
+    expect(appMock.on.mock.calls.some(([e]) => e === 'before-quit' || e === 'will-quit' || e === 'window-all-closed')).toBe(false);
+
+    // 2. With lock + pendingUiZoomFactor in store from previous quit -> restores on startup & deletes store key
+    vi.resetModules();
+    appMock.on.mockClear();
+    mockStoreData.set('interface.pendingUiZoomFactor', 1.35);
+    const dbMod1 = await import('./db');
+    const updateZoomMock1 = vi.mocked(dbMod1.updateMainDBUiZoomFactor);
+    updateZoomMock1.mockResolvedValueOnce({ interface: { uiZoomFactor: 1.35 } } as any);
+
+    await import('./main');
+    await vi.waitFor(() => {
+      expect(updateZoomMock1).toHaveBeenCalledWith(1.35);
+    });
+    expect(mockStoreData.has('interface.pendingUiZoomFactor')).toBe(false);
+
+    // 3. Blocked zoom save during quit falls back to electron-store & exits cleanly without infinite loop
+    vi.resetModules();
+    appMock.on.mockClear();
+    ipcMainMock.handle.mockClear();
+    browserWindowInstances.length = 0;
+    const dbMod2 = await import('./db');
+    const zoomMod2 = await import('./zoom');
+    vi.mocked(dbMod2.updateMainDBUiZoomFactor).mockResolvedValue(null);
+    vi.mocked(zoomMod2.getZoomAction).mockReturnValueOnce('zoomIn');
+    vi.mocked(zoomMod2.nextZoomFactor).mockReturnValueOnce(1.4);
+
+    await import('./main');
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const mainWin = browserWindowInstances[0]!;
+    const beforeInputListener = mainWin.webContents.on.mock.calls.find(
+      ([eventName]) => eventName === 'before-input-event',
+    )?.[1] as ((event: { preventDefault: () => void }, input: Record<string, unknown>) => void) | undefined;
+    beforeInputListener!({ preventDefault: vi.fn() }, {
+      type: 'keyDown',
+      key: '=',
+      code: 'Equal',
+      control: true,
+      meta: false,
+      shift: false,
+      isAutoRepeat: false,
+    });
+    await Promise.resolve();
+
+    const beforeQuit = appMock.on.mock.calls.find(([e]) => e === 'before-quit')?.[1] as
+      | ((event: { preventDefault: () => void }) => void)
+      | undefined;
+    appMock.quit.mockClear();
+    beforeQuit!({ preventDefault: vi.fn() });
+    await vi.waitFor(() => {
+      expect(mockStoreData.get('interface.pendingUiZoomFactor')).toBe(1.4);
+      expect(appMock.quit).toHaveBeenCalledTimes(1);
+    });
+
+    // 4. Backup timeout on update:quit-and-install -> blockedByBackup: true, cancels quit; before-quit timeout -> prompts & honors '继续等待'
+    vi.resetModules();
+    vi.useFakeTimers();
+    appMock.on.mockClear();
+    ipcMainMock.handle.mockClear();
+    browserWindowInstances.length = 0;
+    vi.doMock('./features', () => ({ UPDATES_ENABLED: true }));
+    try {
+      const dbMod3 = await import('./db');
+      const runWithLockMock = vi.mocked(dbMod3.runWithMainDBWriteLock);
+      await import('./main');
+      await Promise.resolve();
+      await Promise.resolve();
+
+      const win3 = browserWindowInstances[0]!;
+      const exportHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'backup:export-package')?.[1] as
+        | ((event: { sender: unknown }, opts?: unknown) => Promise<unknown>)
+        | undefined;
+      const updateInstallHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'update:quit-and-install')?.[1] as
+        | ((event: { sender: unknown }) => Promise<{ ok: boolean; blockedByBackup?: boolean }>)
+        | undefined;
+
+      let releaseBackup!: () => void;
+      runWithLockMock.mockImplementationOnce(async (task) => {
+        await new Promise<void>((resolve) => {
+          releaseBackup = resolve;
+        });
+        return task();
+      });
+
+      const exportDir = path.join(currentUserDataDir, 'exports-aud012');
+      fs.mkdirSync(exportDir, { recursive: true });
+      const exportPromise = exportHandler!({ sender: win3.webContents }, { defaultDir: exportDir });
+      await vi.waitFor(() => {
+        expect(mockBackupOperationInFlight).toBe(true);
+      });
+
+      // update:quit-and-install times out -> refuses install & calls cancelQuit
+      const installPromise = updateInstallHandler!({ sender: win3.webContents });
+      await vi.advanceTimersByTimeAsync(31_000);
+      const installRes = await installPromise;
+      expect(installRes).toEqual({ ok: false, blockedByBackup: true });
+      expect(trayManagerInstance.cancelQuit).toHaveBeenCalled();
+
+      // before-quit times out -> prompts user; choosing '继续等待' (0) cancels quit cleanly
+      const beforeQuit3 = appMock.on.mock.calls.find(([e]) => e === 'before-quit')?.[1] as
+        | ((event: { preventDefault: () => void }) => void)
+        | undefined;
+      dialogMock.showMessageBox.mockResolvedValueOnce({ response: 0 });
+      appMock.quit.mockClear();
+      trayManagerInstance.cancelQuit.mockClear();
+      beforeQuit3!({ preventDefault: vi.fn() });
+      await vi.advanceTimersByTimeAsync(31_000);
+      await vi.waitFor(() => {
+        expect(dialogMock.showMessageBox).toHaveBeenCalledWith(
+          expect.anything(),
+          expect.objectContaining({
+            title: '备份或恢复正在进行',
+            buttons: ['继续等待', '强制退出（有损坏风险）'],
+          }),
+        );
+        expect(trayManagerInstance.cancelQuit).toHaveBeenCalled();
+      });
+      expect(appMock.quit).not.toHaveBeenCalled();
+
+      releaseBackup();
+      await exportPromise;
+    } finally {
+      vi.doUnmock('./features');
+      vi.useRealTimers();
+    }
+  });
+
+  it('AUD-008 & AUD-013 & AUD-026: clearManagedMediaDir clears <userData>/media only, writeSafeStorePrefs rolls back on partial failure, and media:authorize-paths enforces export-window boundary', async () => {
+    const notesMod = await import('./notes');
+    const resolveExportMediaMock = vi.mocked(notesMod.resolveAuthorizedExportNoteMediaPaths);
+    const mediaMod = await import('./mediaAccess');
+    const authSessionMock = vi.mocked(mediaMod.authorizeMediaFilesForSession);
+
+    await import('./main');
+    await Promise.resolve();
+    await Promise.resolve();
+
+    // 1. AUD-008: clearManagedMediaDir removes <userData>/media files while keeping notes/ & backups/
+    const mediaFile = path.join(currentUserDataDir, 'media', 'diet', 'pic.jpg');
+    const notesFile = path.join(currentUserDataDir, 'Notes', 'keep.md');
+    const backupFile = path.join(currentUserDataDir, 'backups', 'keep.zip');
+    fs.mkdirSync(path.dirname(mediaFile), { recursive: true });
+    fs.mkdirSync(path.dirname(notesFile), { recursive: true });
+    fs.mkdirSync(path.dirname(backupFile), { recursive: true });
+    fs.writeFileSync(mediaFile, 'img');
+    fs.writeFileSync(notesFile, '# keep');
+    fs.writeFileSync(backupFile, 'zip');
+
+    await capturedDbLifecycleHooks.clearManagedMediaDir?.();
+    expect(fs.existsSync(mediaFile)).toBe(false);
+    expect(fs.existsSync(notesFile)).toBe(true);
+    expect(fs.existsSync(backupFile)).toBe(true);
+
+    // 2. AUD-026: auxiliary notes-export=1 window filters media through resolveAuthorizedExportNoteMediaPaths and rejects missing filePath
+    const authorizeHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'media:authorize-paths')?.[1] as
+      | ((event: { sender: unknown }, paths?: string[]) => Promise<string[]>)
+      | undefined;
+
+    const exportNotePath = path.join(currentUserDataDir, 'Notes', 'report.md');
+    const allowedPic = path.join(currentUserDataDir, 'Notes', 'assets', 'ok.png');
+    const outsidePic = 'C:\\Windows\\secret.png';
+
+    const missingFilePathSender = {
+      getURL: () => 'http://localhost:5173/?notes-export=1',
+    };
+    BrowserWindowMock.fromWebContents.mockReturnValueOnce({ id: 99, webContents: missingFilePathSender });
+    await expect(authorizeHandler!({ sender: missingFilePathSender }, [allowedPic])).rejects.toThrow(
+      /Unauthorized media authorization export context/,
+    );
+
+    const exportSender = {
+      getURL: () => `http://localhost:5173/?notes-export=1&filePath=${encodeURIComponent(exportNotePath)}`,
+    };
+    BrowserWindowMock.fromWebContents.mockReturnValueOnce({ id: 99, webContents: exportSender });
+    resolveExportMediaMock.mockReturnValueOnce([allowedPic]);
+    authSessionMock.mockClear();
+
+    const authorized = await authorizeHandler!({ sender: exportSender }, [allowedPic, outsidePic]);
+    expect(resolveExportMediaMock).toHaveBeenCalledWith(exportNotePath, [allowedPic, outsidePic]);
+    expect(authSessionMock).toHaveBeenCalledWith([allowedPic], {
+      userDataDir: currentUserDataDir,
+      allowSvg: false,
+    });
+    expect(authorized).toEqual([allowedPic]);
+
+    // 3. AUD-013: writeSafeStorePrefs rolls back first key (ai.webSearch.config) if second key throws
+    const mainWin = browserWindowInstances[0]!;
+    const exportPkgHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'backup:export-package')?.[1] as
+      | ((event: { sender: unknown }, opts?: unknown) => Promise<{ filePath: string }>)
+      | undefined;
+    const pickInspectHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'backup:pick-and-inspect')?.[1] as
+      | ((event: { sender: unknown }) => Promise<{ valid: boolean }>)
+      | undefined;
+    const restorePkgHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'backup:restore-package')?.[1] as
+      | ((event: { sender: unknown }, payload: { filePath: string }) => Promise<{ ok: boolean }>)
+      | undefined;
+
+    const exportDir = path.join(currentUserDataDir, 'exports-aud013');
+    fs.mkdirSync(exportDir, { recursive: true });
+    mockStoreData.set('ai.webSearch.config', { enabled: true, endpoint: 'https://api.tavily.com/search' });
+    mockStoreData.set('focusFloatingWindow.display', {
+      layoutPreset: 'bar',
+      showTargetName: false,
+      width: 320,
+      height: 72,
+    });
+    const backupPkg = await exportPkgHandler!({ sender: mainWin.webContents }, { defaultDir: exportDir });
+
+    // Restore original store values, then fail on the second key inside writeSafeStorePrefs
+    mockStoreData.set('ai.webSearch.config', { enabled: false });
+    mockStoreData.set('focusFloatingWindow.display', {
+      layoutPreset: 'standard',
+      showTargetName: true,
+      width: 260,
+      height: 128,
+    });
+    dialogMock.showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: [backupPkg.filePath] });
+    expect((await pickInspectHandler!({ sender: mainWin.webContents })).valid).toBe(true);
+
+    const origSet = mockStoreData.set.bind(mockStoreData);
+    let failSecondKey = true;
+    const setSpy = vi.spyOn(mockStoreData, 'set').mockImplementation((k: string, v: unknown) => {
+      if (failSecondKey && k === 'focusFloatingWindow.display') {
+        failSecondKey = false;
+        throw new Error('Simulated store write failure on second key');
+      }
+      return origSet(k, v);
+    });
+    try {
+      await expect(
+        restorePkgHandler!({ sender: mainWin.webContents }, { filePath: backupPkg.filePath }),
+      ).rejects.toThrow(/Simulated store write failure on second key/);
+      expect(mockStoreData.get('ai.webSearch.config')).toEqual({ enabled: false, provider: 'tavily' });
+      expect(mockStoreData.get('focusFloatingWindow.display')).toEqual({
+        layoutPreset: 'standard',
+        showTargetName: true,
+        width: 260,
+        height: 128,
+      });
+    } finally {
+      setSpy.mockRestore();
+    }
   });
 });

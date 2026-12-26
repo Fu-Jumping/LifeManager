@@ -95,7 +95,7 @@ describe('Round 4 Slice E — Notes & Journal Library Main Process Hardening', (
     const keys = Object.keys(meta.docs);
     expect(keys).toHaveLength(1);
     expect(keys[0]).toBe(path.join('folder', 'note.md'));
-    expect(meta.docs[keys[0]]).toEqual({ tags: ['新'], starred: true });
+    expect(meta.docs[keys[0]]).toEqual({ tags: ['旧', '新'], starred: true });
   });
 
   it('N-13/N-14: notes:delete never silently permanently deletes on generic trashItem error, and notes:import decodes UTF-16LE BOM', async () => {
@@ -222,7 +222,11 @@ describe('Round 4 Slice E — Notes & Journal Library Main Process Hardening', (
       fakeEvent,
       path.join(notesMod.getNotesRoot(), 'a.md'),
     ) as { success: boolean; content?: string };
-    expect(readRes).toEqual({ success: true, content: 'export content' });
+    expect(readRes).toMatchObject({
+      success: true,
+      content: 'export content',
+      rootPath: notesMod.getNotesRoot(),
+    });
     expect(assertMainWindowSenderMock).not.toHaveBeenCalled();
 
     // When assertMainWindowSender rejects an unauthorized sender, write handler aborts with success: false

@@ -56,6 +56,7 @@ interface NotesEditableMdxSurfaceProps {
   fileName: string | null;
   baseDir?: string | null;
   rootDir?: string | null;
+  requireRootDir?: boolean;
   sessionKey?: string | number;
   hidden?: boolean;
   displayMode: NotesEditorDisplayMode;
@@ -133,6 +134,7 @@ const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
   fileName,
   baseDir,
   rootDir = null,
+  requireRootDir = true,
   sessionKey,
   hidden = false,
   displayMode,
@@ -154,8 +156,16 @@ const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
     return null;
   }, [baseDir, fileName]);
   const mediaResolveOptions = useMemo<LocalMediaResolveOptions | undefined>(
-    () => (effectiveBaseDir ? { baseDir: effectiveBaseDir, rootDir } : undefined),
-    [effectiveBaseDir, rootDir],
+    () => (
+      effectiveBaseDir
+        ? {
+            baseDir: effectiveBaseDir,
+            rootDir,
+            ...(requireRootDir ? { requireRootDir: true } : {}),
+          }
+        : undefined
+    ),
+    [effectiveBaseDir, requireRootDir, rootDir],
   );
   const mediaResolveOptionsRef = useRef<LocalMediaResolveOptions | undefined>(mediaResolveOptions);
   mediaResolveOptionsRef.current = mediaResolveOptions;

@@ -34,6 +34,8 @@ export type NotesErrorCode =
   | 'INVALID_PATH'
   | 'NOTE_TARGET_MISSING'
   | 'NOTE_TARGET_NOT_FILE'
+  | 'NOTE_EXTERNAL_CONFLICT'
+  | 'META_UNREADABLE'
   | 'TARGET_PARENT_MISSING'
   | 'TARGET_PARENT_NOT_DIRECTORY'
   | 'TARGET_ALREADY_EXISTS'
@@ -48,6 +50,7 @@ export type NotesError = Error & { code?: NotesErrorCode };
 
 export const NOTES_META_DIR = '.lifemanager';
 export const NOTES_META_FILE = 'note-meta.json';
+export const NOTES_CONFLICTS_DIR = '.conflicts';
 
 export const createNotesError = (code: NotesErrorCode, message: string): NotesError => {
   const error = new Error(message) as NotesError;
@@ -134,7 +137,7 @@ export const validateNoteSegmentName = (segment: string): string => {
 export const assertNotRootOrInternalNotePath = (
   resolvedPath: string,
   rootPath: string,
-  options?: { allowRoot?: boolean },
+  options?: { allowRoot?: boolean; allowConflictBackup?: boolean },
 ): void => {
   const resolvedRoot = path.resolve(rootPath);
   const resolvedTarget = path.resolve(resolvedPath);
@@ -150,6 +153,24 @@ export const assertNotRootOrInternalNotePath = (
   }
   const segments = relativePath.split(path.sep);
   if (segments.some((seg) => seg.startsWith('.'))) {
+    if (
+      options?.allowConflictBackup === true
+      && segments.length === 2
+      && segments[0] === NOTES_CONFLICTS_DIR
+      && isMarkdownFileName(segments[1]!)
+      && !segments[1]!.startsWith('.')
+    ) {
+      try {
+        const lstat = typeof fsSync.lstatSync === 'function'
+          ? fsSync.lstatSync(resolvedTarget)
+          : fsSync.statSync(resolvedTarget);
+        if (!lstat.isSymbolicLink?.() && lstat.isFile()) {
+          return;
+        }
+      } catch {
+        // Fall through to throw INVALID_PATH
+      }
+    }
     throw createNotesError('INVALID_PATH', '不能访问或修改笔记内部系统目录');
   }
 };
@@ -230,6 +251,43 @@ export const pathExists = async (targetPath: string): Promise<boolean> => {
 const getNotesMetaPath = (root: string): string =>
   path.join(root, NOTES_META_DIR, NOTES_META_FILE);
 
+export const stripUtf8Bom = (text: string): string => text.replace(/^\uFEFF/, '');
+
+export const decodeUtfTextBuffer = (raw: Buffer | string): string => {
+  if (typeof raw === 'string') {
+    return stripUtf8Bom(raw);
+  }
+  if (raw.length >= 2 && raw[0] === 0xff && raw[1] === 0xfe) {
+    return stripUtf8Bom(raw.subarray(2).toString('utf16le'));
+  }
+  if (raw.length >= 2 && raw[0] === 0xfe && raw[1] === 0xff) {
+    const body = Buffer.from(raw.subarray(2));
+    if (body.length >= 2) {
+      body.swap16();
+    }
+    return stripUtf8Bom(body.toString('utf16le'));
+  }
+  if (raw.length >= 3 && raw[0] === 0xef && raw[1] === 0xbb && raw[2] === 0xbf) {
+    return stripUtf8Bom(raw.subarray(3).toString('utf-8'));
+  }
+  return stripUtf8Bom(raw.toString('utf-8'));
+};
+
+const dedupeNormalizedTags = (rawTags: unknown): string[] => {
+  if (!Array.isArray(rawTags)) return [];
+  const result: string[] = [];
+  const seen = new Set<string>();
+  for (const item of rawTags) {
+    if (typeof item !== 'string') continue;
+    const tag = item.trim();
+    if (!tag || seen.has(tag)) continue;
+    seen.add(tag);
+    result.push(tag);
+    if (result.length >= 20) break;
+  }
+  return result;
+};
+
 export const normalizeNotesMeta = (value: unknown): NotesLibraryMeta => {
   const meta = (value && typeof value === 'object' ? value : {}) as Partial<NotesLibraryMeta>;
   const docs: Record<string, NoteMetaEntry> = {};
@@ -237,13 +295,7 @@ export const normalizeNotesMeta = (value: unknown): NotesLibraryMeta => {
   const caseInsensitive = isCaseInsensitivePlatform();
   for (const [rawKey, entry] of Object.entries(meta.docs ?? {})) {
     if (!entry || typeof entry !== 'object') continue;
-    const tags = Array.isArray((entry as NoteMetaEntry).tags)
-      ? (entry as NoteMetaEntry).tags
-          .filter((tag): tag is string => typeof tag === 'string')
-          .map((tag) => tag.trim())
-          .filter(Boolean)
-          .slice(0, 20)
-      : [];
+    const tags = dedupeNormalizedTags((entry as NoteMetaEntry).tags);
     const starred = (entry as NoteMetaEntry).starred === true;
     if (tags.length === 0 && !starred) continue;
     const dedupKey = caseInsensitive
@@ -251,7 +303,19 @@ export const normalizeNotesMeta = (value: unknown): NotesLibraryMeta => {
       : rawKey.replace(/[\\/]+/g, '/');
     const existingActualKey = dedupKeyToActual.get(dedupKey);
     if (existingActualKey && existingActualKey !== rawKey) {
+      const existingEntry = docs[existingActualKey];
+      const mergedTags = dedupeNormalizedTags([
+        ...(existingEntry?.tags ?? []),
+        ...tags,
+      ]);
+      const mergedStarred = existingEntry?.starred === true || starred;
       delete docs[existingActualKey];
+      dedupKeyToActual.set(dedupKey, rawKey);
+      docs[rawKey] = {
+        tags: mergedTags,
+        ...(mergedStarred ? { starred: true } : {}),
+      };
+      continue;
     }
     dedupKeyToActual.set(dedupKey, rawKey);
     docs[rawKey] = {
@@ -320,24 +384,119 @@ export const mergeNotesMeta = (
   return normalizeNotesMeta({ version: 1, docs: nextDocs });
 };
 
-const readExistingNotesMeta = async (root: string): Promise<NotesLibraryMeta | null> => {
-  try {
-    const raw = await fs.readFile(getNotesMetaPath(root), 'utf-8');
-    if (typeof raw !== 'string') return null;
-    return normalizeNotesMeta(JSON.parse(raw));
-  } catch {
-    return null;
+export interface ReadNotesMetaDetailedResult {
+  status: 'ok' | 'missing' | 'corrupt' | 'unreadable';
+  meta: NotesLibraryMeta;
+  corruptBackupPath?: string;
+  error?: string;
+}
+
+const META_RETRYABLE_FS_CODES = new Set(['EBUSY', 'EPERM', 'EACCES']);
+
+const formatTimestampForFilename = (date = new Date()): string => {
+  const pad2 = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}${pad2(date.getMonth() + 1)}${pad2(date.getDate())}-${pad2(date.getHours())}${pad2(date.getMinutes())}${pad2(date.getSeconds())}`;
+};
+
+const renameMetaWithRetry = async (oldPath: string, newPath: string, attempts = 3): Promise<void> => {
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    try {
+      await fs.rename(oldPath, newPath);
+      return;
+    } catch (error) {
+      lastError = error;
+      const code = (error as { code?: unknown } | null)?.code;
+      if (typeof code !== 'string' || !META_RETRYABLE_FS_CODES.has(code) || attempt >= attempts) {
+        throw error;
+      }
+      await new Promise((resolve) => setTimeout(resolve, attempt * 50));
+    }
   }
+  throw lastError;
+};
+
+const buildUniqueCorruptMetaBackupPath = async (root: string): Promise<string> => {
+  const metaDir = path.join(root, NOTES_META_DIR);
+  const stamp = formatTimestampForFilename();
+  let candidate = path.join(metaDir, `note-meta.corrupt-${stamp}.json`);
+  let index = 1;
+  while (index <= 10_000 && await pathExists(candidate)) {
+    candidate = path.join(metaDir, `note-meta.corrupt-${stamp}-${index}.json`);
+    index += 1;
+  }
+  return candidate;
+};
+
+export const readNotesMetaDetailedFromRoot = async (root: string): Promise<ReadNotesMetaDetailedResult> => {
+  const metaPath = getNotesMetaPath(root);
+  let raw: Buffer | string;
+  try {
+    raw = await fs.readFile(metaPath);
+  } catch (error) {
+    const code = (error as { code?: unknown } | null)?.code;
+    if (code === 'ENOENT' || code === 'ENOTDIR') {
+      return { status: 'missing', meta: { version: 1, docs: {} } };
+    }
+    console.error('[notesFsCore] Failed to read note-meta.json:', metaPath, error);
+    return {
+      status: 'unreadable',
+      meta: { version: 1, docs: {} },
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
+
+  const text = decodeUtfTextBuffer(raw);
+  let parsed: unknown;
+  let parseError: string | null = null;
+  try {
+    parsed = JSON.parse(text);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      parseError = 'note-meta.json root value must be an object';
+    }
+  } catch (error) {
+    parseError = error instanceof Error ? error.message : String(error);
+  }
+
+  if (parseError !== null) {
+    const backupPath = await buildUniqueCorruptMetaBackupPath(root);
+    try {
+      await renameMetaWithRetry(metaPath, backupPath);
+      console.warn('[notesFsCore] Corrupted note-meta.json moved to:', backupPath, parseError);
+      return {
+        status: 'corrupt',
+        meta: { version: 1, docs: {} },
+        corruptBackupPath: backupPath,
+        error: parseError,
+      };
+    } catch (renameError) {
+      const code = (renameError as { code?: unknown } | null)?.code;
+      if (code === 'ENOENT') {
+        return { status: 'missing', meta: { version: 1, docs: {} } };
+      }
+      console.error('[notesFsCore] Failed to quarantine corrupted note-meta.json:', metaPath, renameError);
+      return {
+        status: 'unreadable',
+        meta: { version: 1, docs: {} },
+        error: renameError instanceof Error ? renameError.message : String(renameError),
+      };
+    }
+  }
+
+  return { status: 'ok', meta: normalizeNotesMeta(parsed) };
+};
+
+const readExistingNotesMeta = async (root: string): Promise<NotesLibraryMeta | null> => {
+  const detail = await readNotesMetaDetailedFromRoot(root);
+  return detail.status === 'ok' ? detail.meta : null;
 };
 
 export const readNotesMetaFromRoot = async (root: string): Promise<NotesLibraryMeta> => {
-  try {
-    const raw = await fs.readFile(getNotesMetaPath(root), 'utf-8');
-    if (typeof raw !== 'string') return { version: 1, docs: {} };
-    return normalizeNotesMeta(JSON.parse(raw));
-  } catch {
-    return { version: 1, docs: {} };
+  const detail = await readNotesMetaDetailedFromRoot(root);
+  if (detail.status === 'unreadable') {
+    throw createNotesError('META_UNREADABLE', detail.error || '读取笔记标签配置失败');
   }
+  return detail.meta;
 };
 
 export const writeNotesMetaToRoot = async (
@@ -354,8 +513,11 @@ export const writeMergedNotesMetaToRoot = async (
   root: string,
   patch: { version?: 1; docs?: Record<string, NoteMetaEntry | null | undefined> },
 ): Promise<NotesLibraryMeta> => {
-  const existing = await readExistingNotesMeta(root);
-  const merged = mergeNotesMeta(existing, patch);
+  const detail = await readNotesMetaDetailedFromRoot(root);
+  if (detail.status === 'unreadable') {
+    throw createNotesError('META_UNREADABLE', detail.error || '读取笔记标签配置失败');
+  }
+  const merged = mergeNotesMeta(detail.meta, patch);
   await atomicWriteFileSafe(getNotesMetaPath(root), JSON.stringify(merged, null, 2));
   return merged;
 };

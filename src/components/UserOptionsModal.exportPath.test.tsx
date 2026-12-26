@@ -194,7 +194,11 @@ describe('UserOptionsModal export path settings', () => {
 
     const dangerTitle = await screen.findByText('危险区域', undefined, { timeout: LAZY_TAB_TIMEOUT_MS });
     expect(dangerTitle).toHaveClass('set-group__title--danger');
-    expect(screen.getByText('清除所有本地数据，但保留设置项。')).toHaveClass('set-row__desc--danger');
+    expect(
+      screen.getByText(
+        '清除本机任务、习惯、专注、日记、健康、AI 对话与记忆及托管图片，保留应用设置、本地笔记工作区与应急备份。',
+      ),
+    ).toHaveClass('set-row__desc--danger');
     const dangerGroup = dangerTitle.closest('.set-group') as HTMLElement;
     expect(dangerGroup.querySelector('.set-card--danger')).not.toBeNull();
   }, LAZY_TAB_TIMEOUT_MS);

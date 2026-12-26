@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { constants as fsConstants } from 'node:fs';
+import fsSync, { constants as fsConstants } from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -31,12 +31,17 @@ import {
   readSchemaVersion,
 } from '../storage/schema';
 import {
-  createZipBuffer,
   DEFAULT_MAX_ZIP_ENTRIES,
   DEFAULT_MAX_ZIP_TOTAL_BYTES,
-  readZipBuffer,
+  extractZipEntryToBuffer,
+  extractZipEntryToFile,
+  hashZipEntrySha256,
+  readZipIndexFromFile,
+  writeZipFileFromEntries,
   ZipLimitError,
-  type ZipEntryInput,
+  type ZipArchiveEntryMeta,
+  type ZipArchiveIndex,
+  type ZipFileEntrySource,
   type ZipLimits,
 } from './zipArchive';
 
@@ -47,8 +52,11 @@ export interface BackupServiceDeps {
   getSqliteDatabase: () => Database.Database | null;
   getLegacySnapshot: () => DBData;
   normalizeSnapshot: (raw: unknown) => DBData;
-  swapMainSqliteFile: (sourceDbPath: string) => Promise<void>;
-  replaceAllLegacySnapshot: (snapshot: DBData) => Promise<void>;
+  swapMainSqliteFile: (
+    sourceDbPath: string,
+    options?: { allowReopenWhenClosed?: boolean },
+  ) => Promise<void>;
+  replaceAllLegacySnapshot: (snapshot: DBData) => Promise<void | { warnings?: string[] }>;
   reconcileJournalMirror: () => Promise<void>;
   syncFtsAfterRestore: () => Promise<void>;
   readSafeStorePrefs: () => BackupSafeStorePrefs;
@@ -326,8 +334,14 @@ const extractSnapshotFromSqliteDb = (db: Database.Database): DBData => {
   return rawSnapshot as unknown as DBData;
 };
 
+const stripUtf8Bom = (text: string): string =>
+  (text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
+
+const parseJsonStrippingBom = (rawText: string): unknown =>
+  JSON.parse(stripUtf8Bom(rawText)) as unknown;
+
 const transformNoteMetaDocKeys = (rawText: string, toPosix: boolean): string => {
-  const parsed = JSON.parse(rawText) as unknown;
+  const parsed = parseJsonStrippingBom(rawText);
   if (!isPlainObject(parsed)) {
     throw new Error('Invalid note-meta.json format');
   }
@@ -382,28 +396,35 @@ const isMarkdownFileName = (name: string): boolean => name.toLowerCase().endsWit
 const collectNotesEntries = async (
   notesRoot: string,
   options: CollectNotesOptions = {},
-): Promise<{ entries: ZipEntryInput[]; notesFiles: number }> => {
+): Promise<{
+  entries: ZipFileEntrySource[];
+  digests: Record<string, BackupEntryDigest>;
+  notesFiles: number;
+  totalBytes: number;
+}> => {
   const mode = options.mode ?? 'all';
   if (mode === 'none') {
-    return { entries: [], notesFiles: 0 };
+    return { entries: [], digests: {}, notesFiles: 0, totalBytes: 0 };
   }
 
   let rootStat;
   try {
     rootStat = await fs.lstat(notesRoot);
   } catch {
-    return { entries: [], notesFiles: 0 };
+    return { entries: [], digests: {}, notesFiles: 0, totalBytes: 0 };
   }
   if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) {
-    return { entries: [], notesFiles: 0 };
+    return { entries: [], digests: {}, notesFiles: 0, totalBytes: 0 };
   }
 
   const maxEntries = options.maxEntries;
   const maxTotalBytes = options.maxTotalBytes;
   let usedEntries = options.initialEntriesCount ?? 0;
   let usedBytes = options.initialTotalBytes ?? 0;
+  let totalRawBytes = 0;
   const seenLowerNames = new Map<string, string>();
-  const entries: ZipEntryInput[] = [];
+  const entries: ZipFileEntrySource[] = [];
+  const digests: Record<string, BackupEntryDigest> = {};
   let notesFiles = 0;
 
   const assertWithinBudgetAndUnique = (entryName: string, incomingBytes: number): void => {
@@ -432,14 +453,42 @@ const collectNotesEntries = async (
     }
   };
 
-  const pushEntry = (entryName: string, data: Buffer): void => {
+  const pushBufferEntry = (entryName: string, data: Buffer): void => {
     assertWithinBudgetAndUnique(entryName, data.length);
     seenLowerNames.set(entryName.toLowerCase(), entryName);
     usedEntries += 1;
     usedBytes += data.length + estimateManifestEntryBytes(entryName);
+    totalRawBytes += data.length;
+    digests[entryName] = {
+      bytes: data.length,
+      sha256: sha256Hex(data),
+    };
     entries.push({
       name: entryName,
       data,
+      compress: resolveBackupEntryCompressOption(entryName),
+    });
+  };
+
+  const pushFileEntry = (
+    entryName: string,
+    filePath: string,
+    fileSize: number,
+    sha256: string,
+  ): void => {
+    assertWithinBudgetAndUnique(entryName, fileSize);
+    seenLowerNames.set(entryName.toLowerCase(), entryName);
+    usedEntries += 1;
+    usedBytes += fileSize + estimateManifestEntryBytes(entryName);
+    totalRawBytes += fileSize;
+    digests[entryName] = {
+      bytes: fileSize,
+      sha256,
+    };
+    entries.push({
+      name: entryName,
+      filePath,
+      size: fileSize,
       compress: resolveBackupEntryCompressOption(entryName),
     });
   };
@@ -480,7 +529,7 @@ const collectNotesEntries = async (
             } catch {
               continue;
             }
-            pushEntry(metaEntryName, Buffer.from(normalizedMeta, 'utf-8'));
+            pushBufferEntry(metaEntryName, Buffer.from(normalizedMeta, 'utf-8'));
           }
           continue;
         }
@@ -506,8 +555,8 @@ const collectNotesEntries = async (
 
         const entryName = `notes/${posixRel}`;
         assertWithinBudgetAndUnique(entryName, stat.size);
-        const data = await fs.readFile(fullPath);
-        pushEntry(entryName, data);
+        const sha256 = await streamSha256File(fullPath);
+        pushFileEntry(entryName, fullPath, stat.size, sha256);
         notesFiles += 1;
       }
     }
@@ -515,7 +564,16 @@ const collectNotesEntries = async (
 
   await walk(notesRoot, 0);
   entries.sort((a, b) => a.name.localeCompare(b.name));
-  return { entries, notesFiles };
+  return { entries, digests, notesFiles, totalBytes: totalRawBytes };
+};
+
+const streamSha256File = async (filePath: string): Promise<string> => {
+  const hash = crypto.createHash('sha256');
+  const stream = fsSync.createReadStream(filePath, { highWaterMark: 64 * 1024 });
+  for await (const chunk of stream) {
+    hash.update(chunk);
+  }
+  return hash.digest('hex');
 };
 
 const collectMediaEntries = async (
@@ -527,9 +585,13 @@ const collectMediaEntries = async (
     initialEntriesCount?: number;
     initialTotalBytes?: number;
   } = {},
-): Promise<ZipEntryInput[]> => {
+): Promise<{
+  entries: ZipFileEntrySource[];
+  digests: Record<string, BackupEntryDigest>;
+  totalBytes: number;
+}> => {
   if (options.includeMedia === false || !userDataDir.trim()) {
-    return [];
+    return { entries: [], digests: {}, totalBytes: 0 };
   }
 
   const mediaRoot = path.join(path.resolve(userDataDir), 'media');
@@ -537,18 +599,20 @@ const collectMediaEntries = async (
   try {
     rootStat = await fs.lstat(mediaRoot);
   } catch {
-    return [];
+    return { entries: [], digests: {}, totalBytes: 0 };
   }
   if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) {
-    return [];
+    return { entries: [], digests: {}, totalBytes: 0 };
   }
 
   const maxEntries = options.maxEntries;
   const maxTotalBytes = options.maxTotalBytes;
   let usedEntries = options.initialEntriesCount ?? 0;
   let usedBytes = options.initialTotalBytes ?? 0;
+  let totalRawBytes = 0;
   const seenLowerNames = new Map<string, string>();
-  const entries: ZipEntryInput[] = [];
+  const entries: ZipFileEntrySource[] = [];
+  const digests: Record<string, BackupEntryDigest> = {};
 
   const assertWithinBudgetAndUnique = (entryName: string, incomingBytes: number): void => {
     const lowerKey = entryName.toLowerCase();
@@ -602,13 +666,19 @@ const collectMediaEntries = async (
         const posixRel = relPath.split(path.sep).join('/');
         const entryName = `media/${posixRel}`;
         assertWithinBudgetAndUnique(entryName, stat.size);
-        const data = await fs.readFile(fullPath);
+        const sha256 = await streamSha256File(fullPath);
         seenLowerNames.set(entryName.toLowerCase(), entryName);
         usedEntries += 1;
-        usedBytes += data.length + estimateManifestEntryBytes(entryName);
+        usedBytes += stat.size + estimateManifestEntryBytes(entryName);
+        totalRawBytes += stat.size;
+        digests[entryName] = {
+          bytes: stat.size,
+          sha256,
+        };
         entries.push({
           name: entryName,
-          data,
+          filePath: fullPath,
+          size: stat.size,
           compress: resolveBackupEntryCompressOption(entryName),
         });
       }
@@ -617,54 +687,32 @@ const collectMediaEntries = async (
 
   await walk(mediaRoot);
   entries.sort((a, b) => a.name.localeCompare(b.name));
-  return entries;
+  return { entries, digests, totalBytes: totalRawBytes };
 };
 
-const stageMediaFilesToDir = async (
-  mediaRoot: string,
+const stageTargetMediaFilesToDir = async (
+  _mediaRoot: string,
   stageDir: string,
+  preparedMediaWrites: ReadonlyArray<{ destPath: string; relPosix: string }>,
 ): Promise<string[]> => {
-  let rootStat;
-  try {
-    rootStat = await fs.lstat(mediaRoot);
-  } catch {
-    return [];
-  }
-  if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) {
-    return [];
-  }
-
   const stagedRelPosixPaths: string[] = [];
 
-  const walk = async (dirPath: string): Promise<void> => {
-    const names = await fs.readdir(dirPath);
-    names.sort((a, b) => a.localeCompare(b));
-
-    for (const name of names) {
-      if (SKIPPED_NOTE_NAMES.has(name) || name.startsWith('.')) continue;
-      const fullPath = path.join(dirPath, name);
-      let stat;
-      try {
-        stat = await fs.lstat(fullPath);
-      } catch {
-        continue;
-      }
-      if (stat.isSymbolicLink()) continue;
-      if (stat.isDirectory()) {
-        await walk(fullPath);
-        continue;
-      }
-      if (stat.isFile()) {
-        const relPosix = path.relative(mediaRoot, fullPath).split(path.sep).join('/');
-        const destPath = path.join(stageDir, ...relPosix.split('/'));
-        await fs.mkdir(path.dirname(destPath), { recursive: true });
-        await fs.copyFile(fullPath, destPath);
-        stagedRelPosixPaths.push(relPosix);
-      }
+  for (const { destPath, relPosix } of preparedMediaWrites) {
+    let stat;
+    try {
+      stat = await fs.lstat(destPath);
+    } catch {
+      continue;
     }
-  };
+    if (!stat.isFile() || stat.isSymbolicLink()) {
+      continue;
+    }
+    const stageDest = path.join(stageDir, ...relPosix.split('/'));
+    await fs.mkdir(path.dirname(stageDest), { recursive: true });
+    await fs.copyFile(destPath, stageDest);
+    stagedRelPosixPaths.push(relPosix);
+  }
 
-  await walk(mediaRoot);
   return stagedRelPosixPaths;
 };
 
@@ -898,6 +946,356 @@ const precheckNotesDirWritableForRestore = async (
   }
 };
 
+const precheckMediaDirWritableForRestore = async (
+  mediaRoot: string,
+  preparedMediaWrites: ReadonlyArray<{ destPath: string; relPosix: string }>,
+): Promise<void> => {
+  if (preparedMediaWrites.length === 0) return;
+
+  const findDeepestExistingAncestor = async (startPath: string): Promise<string> => {
+    let cursor = path.resolve(startPath);
+    while (true) {
+      try {
+        const stat = await fs.lstat(cursor);
+        if (stat.isSymbolicLink() || !stat.isDirectory()) {
+          throw new Error(`媒体目标路径所在父目录不可用（存在非目录或符号链接：${cursor}），已取消恢复`);
+        }
+        return cursor;
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException | null)?.code;
+        if (code !== 'ENOENT') {
+          throw error;
+        }
+      }
+      const parent = path.dirname(cursor);
+      if (parent === cursor) {
+        return cursor;
+      }
+      cursor = parent;
+    }
+  };
+
+  let mediaRootExists = false;
+  try {
+    const rootStat = await fs.lstat(mediaRoot);
+    if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) {
+      throw new Error(`媒体根目录不可写或不是有效目录：${mediaRoot}`);
+    }
+    mediaRootExists = true;
+    await fs.access(mediaRoot, fsConstants.W_OK | fsConstants.R_OK);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException | null)?.code;
+    if (code === 'ENOENT') {
+      const ancestor = await findDeepestExistingAncestor(path.dirname(mediaRoot));
+      try {
+        await fs.access(ancestor, fsConstants.W_OK | fsConstants.R_OK);
+      } catch (accessErr) {
+        const msg = accessErr instanceof Error ? accessErr.message : String(accessErr);
+        throw new Error(`媒体目录所在位置没有写入权限，已取消恢复：${msg}`);
+      }
+    } else if (
+      error instanceof Error
+      && (error.message.includes('媒体根目录') || error.message.includes('不可用'))
+    ) {
+      throw error;
+    } else {
+      const msg = error instanceof Error ? error.message : String(error);
+      throw new Error(`媒体目录没有写入权限，已取消恢复：${msg}`);
+    }
+  }
+
+  const checkedFiles = new Set<string>();
+  const checkedAncestors = new Set<string>();
+  for (const { destPath } of preparedMediaWrites) {
+    const resolvedDest = path.resolve(destPath);
+    if (checkedFiles.has(resolvedDest)) continue;
+    checkedFiles.add(resolvedDest);
+
+    try {
+      const stat = await fs.lstat(resolvedDest);
+      if (stat.isSymbolicLink() || stat.isDirectory() || !stat.isFile()) {
+        throw new Error(`媒体目标位置存在非普通文件（${path.basename(resolvedDest)}），已取消恢复`);
+      }
+      await checkFileHandleWritable(resolvedDest);
+      if (mediaRootExists) {
+        await fs.access(path.dirname(resolvedDest), fsConstants.W_OK);
+      }
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException | null)?.code;
+      if (code === 'ENOENT') {
+        const ancestor = await findDeepestExistingAncestor(path.dirname(resolvedDest));
+        if (!checkedAncestors.has(ancestor)) {
+          checkedAncestors.add(ancestor);
+          try {
+            await fs.access(ancestor, fsConstants.W_OK);
+          } catch (accessErr) {
+            const msg = accessErr instanceof Error ? accessErr.message : String(accessErr);
+            throw new Error(`媒体目标目录没有写入权限，已取消恢复：${msg}`);
+          }
+        }
+        continue;
+      }
+      if (error instanceof Error && error.message.includes('已取消恢复')) {
+        throw error;
+      }
+      const msg = error instanceof Error ? error.message : String(error);
+      throw new Error(`媒体文件被占用或为只读（${path.basename(resolvedDest)}），已取消恢复：${msg}`);
+    }
+  }
+};
+
+const findDeepestExistingDir = async (targetDir: string): Promise<string | null> => {
+  let cursor = path.resolve(targetDir);
+  while (true) {
+    try {
+      const stat = await fs.lstat(cursor);
+      if (stat.isDirectory()) {
+        return cursor;
+      }
+      cursor = path.dirname(cursor);
+      continue;
+    } catch {
+      // keep walking up
+    }
+    const parent = path.dirname(cursor);
+    if (parent === cursor) {
+      return null;
+    }
+    cursor = parent;
+  }
+};
+
+const checkDiskSpaceForBackup = async (
+  targetDir: string,
+  requiredBytes: number,
+  label: string,
+): Promise<void> => {
+  if (requiredBytes <= 0 || typeof fs.statfs !== 'function') return;
+  const existingDir = await findDeepestExistingDir(targetDir);
+  if (!existingDir) return;
+
+  let stats: { bavail: number | bigint; bsize: number | bigint };
+  try {
+    stats = await fs.statfs(existingDir);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException | null)?.code;
+    if (code === 'ENOSYS' || code === 'ENOTSUP') {
+      return;
+    }
+    throw error;
+  }
+
+  const availableBytes = Number(stats.bavail) * Number(stats.bsize);
+  if (Number.isFinite(availableBytes) && availableBytes < requiredBytes) {
+    throw new Error(
+      `磁盘空间不足：${label}所在磁盘可用空间不足（需要约 ${formatLimitBytesForNotice(requiredBytes)}，当前可用 ${formatLimitBytesForNotice(Math.max(0, Math.floor(availableBytes)))}），已取消操作`,
+    );
+  }
+};
+
+const getSqliteDbFileSize = async (sqliteDb: Database.Database | null): Promise<number> => {
+  if (!sqliteDb) return 0;
+  try {
+    const rows = sqliteDb.pragma('database_list') as Array<{ name?: string; file?: string }>;
+    const mainRow = rows.find((row) => row.name === 'main' && typeof row.file === 'string' && row.file.length > 0);
+    if (!mainRow?.file) return 0;
+    const mainStat = await fs.stat(mainRow.file);
+    let total = mainStat.size;
+    for (const suffix of ['-wal', '-journal']) {
+      try {
+        const sidecarStat = await fs.stat(`${mainRow.file}${suffix}`);
+        total += sidecarStat.size;
+      } catch {
+        // ignore missing sidecar
+      }
+    }
+    return total;
+  } catch {
+    return 0;
+  }
+};
+
+const measureNotesDirBytes = async (
+  notesRoot: string,
+  mode: 'all' | 'affected',
+  extraRelativePosixLowerPaths?: ReadonlySet<string>,
+): Promise<number> => {
+  let rootStat;
+  try {
+    rootStat = await fs.lstat(notesRoot);
+  } catch {
+    return 0;
+  }
+  if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) {
+    return 0;
+  }
+
+  let total = 0;
+  const walk = async (dirPath: string, depth: number): Promise<void> => {
+    let names: string[];
+    try {
+      names = await fs.readdir(dirPath);
+    } catch {
+      return;
+    }
+    for (const name of names) {
+      if (SKIPPED_NOTE_NAMES.has(name)) continue;
+      const fullPath = path.join(dirPath, name);
+      let stat;
+      try {
+        stat = await fs.lstat(fullPath);
+      } catch {
+        continue;
+      }
+      if (stat.isSymbolicLink()) continue;
+      if (stat.isDirectory()) {
+        if (depth === 0 && name === NOTES_META_DIR) {
+          const metaPath = path.join(fullPath, NOTES_META_FILE);
+          try {
+            const metaStat = await fs.lstat(metaPath);
+            if (metaStat.isFile() && !metaStat.isSymbolicLink()) {
+              total += metaStat.size;
+            }
+          } catch {
+            // ignore missing note-meta.json
+          }
+          continue;
+        }
+        if (name.startsWith('.')) continue;
+        await walk(fullPath, depth + 1);
+        continue;
+      }
+      if (stat.isFile()) {
+        if (mode === 'all') {
+          total += stat.size;
+        } else {
+          const relPosix = path.relative(notesRoot, fullPath).split(path.sep).join('/');
+          if (isMarkdownFileName(name) || (extraRelativePosixLowerPaths?.has(relPosix.toLowerCase()) ?? false)) {
+            total += stat.size;
+          }
+        }
+      }
+    }
+  };
+  await walk(notesRoot, 0);
+  return total;
+};
+
+const measureDirFilesBytes = async (dirPath: string): Promise<number> => {
+  let rootStat;
+  try {
+    rootStat = await fs.lstat(dirPath);
+  } catch {
+    return 0;
+  }
+  if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) {
+    return 0;
+  }
+
+  let total = 0;
+  const walk = async (currentDir: string): Promise<void> => {
+    let names: string[];
+    try {
+      names = await fs.readdir(currentDir);
+    } catch {
+      return;
+    }
+    for (const name of names) {
+      if (SKIPPED_NOTE_NAMES.has(name) || name.startsWith('.')) continue;
+      const fullPath = path.join(currentDir, name);
+      let stat;
+      try {
+        stat = await fs.lstat(fullPath);
+      } catch {
+        continue;
+      }
+      if (stat.isSymbolicLink()) continue;
+      if (stat.isDirectory()) {
+        await walk(fullPath);
+      } else if (stat.isFile()) {
+        total += stat.size;
+      }
+    }
+  };
+  await walk(dirPath);
+  return total;
+};
+
+const measureExistingTargetFilesBytes = async (
+  entries: ReadonlyArray<{ destPath: string }>,
+): Promise<number> => {
+  let total = 0;
+  for (const { destPath } of entries) {
+    try {
+      const stat = await fs.lstat(destPath);
+      if (stat.isFile() && !stat.isSymbolicLink()) {
+        total += stat.size;
+      }
+    } catch {
+      // ignore missing file
+    }
+  }
+  return total;
+};
+
+const pruneOldPreRestoreBackups = async (
+  backupsDir: string,
+  keepFilePath: string,
+  options: { maxCount?: number; maxTotalBytes?: number } = {},
+): Promise<void> => {
+  const maxCount = options.maxCount ?? 5;
+  const maxTotalBytes = options.maxTotalBytes ?? 512 * 1024 * 1024;
+  let names: string[];
+  try {
+    names = await fs.readdir(backupsDir);
+  } catch {
+    return;
+  }
+
+  const resolvedKeep = path.resolve(keepFilePath);
+  const candidates: Array<{ filePath: string; name: string; size: number; mtimeMs: number }> = [];
+
+  for (const name of names) {
+    if (!/^pre-restore-.+\.zip$/i.test(name)) continue;
+    const fullPath = path.resolve(backupsDir, name);
+    try {
+      const stat = await fs.lstat(fullPath);
+      if (!stat.isFile() || stat.isSymbolicLink()) continue;
+      candidates.push({
+        filePath: fullPath,
+        name,
+        size: stat.size,
+        mtimeMs: stat.mtimeMs,
+      });
+    } catch {
+      // ignore unreadable entry
+    }
+  }
+
+  candidates.sort((a, b) => (b.mtimeMs - a.mtimeMs) || b.name.localeCompare(a.name));
+
+  let keptCount = 0;
+  let keptBytes = 0;
+  const keepEntry = candidates.find((entry) => entry.filePath === resolvedKeep);
+  if (keepEntry) {
+    keptCount = 1;
+    keptBytes = keepEntry.size;
+  }
+
+  for (const entry of candidates) {
+    if (entry.filePath === resolvedKeep) continue;
+    if (keptCount < maxCount && keptBytes + entry.size <= maxTotalBytes) {
+      keptCount += 1;
+      keptBytes += entry.size;
+      continue;
+    }
+
+    await fs.unlink(entry.filePath).catch(() => undefined);
+    const notesBackupDir = entry.filePath.replace(/\.zip$/i, '-notes');
+    await removeDirSafely(notesBackupDir);
+  }
+};
+
 const isPathWithinRoot = (targetPath: string, rootPath: string): boolean => {
   const resolvedRoot = path.resolve(rootPath);
   const resolvedTarget = path.resolve(targetPath);
@@ -1034,21 +1432,58 @@ const resolveUniquePreRestorePath = async (
   }
 };
 
-const detectBackupKind = (filePath: string, rawBuffer?: Buffer): 'zip' | 'json' => {
+const detectBackupKindFromFile = async (filePath: string): Promise<'zip' | 'json'> => {
   const ext = path.extname(filePath).toLowerCase();
   if (ext === '.json') return 'json';
   if (ext === '.zip') return 'zip';
-  if (
-    rawBuffer &&
-    rawBuffer.length >= 4 &&
-    rawBuffer[0] === 0x50 &&
-    rawBuffer[1] === 0x4b &&
-    rawBuffer[2] === 0x03 &&
-    rawBuffer[3] === 0x04
-  ) {
-    return 'zip';
+  try {
+    const handle = await fs.open(filePath, 'r');
+    try {
+      const header = Buffer.allocUnsafe(4);
+      const { bytesRead } = await handle.read(header, 0, 4, 0);
+      if (
+        bytesRead >= 4 &&
+        header[0] === 0x50 &&
+        header[1] === 0x4b &&
+        header[2] === 0x03 &&
+        header[3] === 0x04
+      ) {
+        return 'zip';
+      }
+    } finally {
+      await handle.close();
+    }
+  } catch {
+    // ignore read error when probing magic header
   }
   return 'json';
+};
+
+const atomicCopyFileSafe = async (srcPath: string, destPath: string): Promise<void> => {
+  const resolvedDest = path.resolve(destPath);
+  await fs.mkdir(path.dirname(resolvedDest), { recursive: true });
+  const tempPath = `${resolvedDest}.${process.pid}.${Date.now()}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+  const retryCodes = new Set(['EPERM', 'EACCES', 'EBUSY']);
+  const retryDelaysMs = [25, 50, 100, 150, 200] as const;
+  try {
+    await fs.copyFile(srcPath, tempPath);
+    for (let attempt = 0; attempt <= retryDelaysMs.length; attempt += 1) {
+      try {
+        await fs.rename(tempPath, resolvedDest);
+        return;
+      } catch (renameErr) {
+        const code = (renameErr as NodeJS.ErrnoException | null)?.code ?? '';
+        if (attempt < retryDelaysMs.length && retryCodes.has(code)) {
+          await new Promise((resolve) => setTimeout(resolve, retryDelaysMs[attempt]!));
+          continue;
+        }
+        throw renameErr;
+      }
+    }
+  } catch (error) {
+    await fs.rm(tempPath, { force: true }).catch(() => undefined);
+    throw error;
+  }
 };
 
 export const createBackupService = (deps: BackupServiceDeps): BackupService => {
@@ -1066,15 +1501,27 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
       notesMode?: CollectNotesMode;
       includeMedia?: boolean;
       extraNoteRelativePosixLowerPaths?: ReadonlySet<string>;
+      skipDiskSpacePrecheck?: boolean;
     },
   ): Promise<BackupExportResult> => {
     const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'lm-backup-export-'));
     try {
       const notesRoot = path.resolve(await deps.getNotesRoot());
       const rawUserDataDir = typeof deps.getUserDataDir === 'function' ? deps.getUserDataDir().trim() : '';
+
+      if (!options.skipDiskSpacePrecheck) {
+        const estimatedDbBytes = await getSqliteDbFileSize(deps.getSqliteDatabase());
+        await checkDiskSpaceForBackup(
+          os.tmpdir(),
+          estimatedDbBytes + 4 * 1024 * 1024,
+          '系统临时目录',
+        );
+      }
+
       const captureDb = async (): Promise<{
         legacySnapshot: DBData;
-        dbEntry?: ZipEntryInput;
+        dbEntry?: ZipFileEntrySource;
+        dbDigest?: BackupEntryDigest;
         storageBackend: 'sqlite' | 'json';
         schemaVersion: number;
         userProfileFields: number;
@@ -1104,30 +1551,41 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
             copyDb.close();
           }
 
-          const dbBuffer = await fs.readFile(tempDbPath);
+          const dbStat = await fs.stat(tempDbPath);
+          const dbSha256 = await streamSha256File(tempDbPath);
           return {
             legacySnapshot,
             storageBackend: 'sqlite',
             schemaVersion: dbVer,
             userProfileFields: profileCount,
             memoryItems: memoryCount,
+            dbDigest: {
+              bytes: dbStat.size,
+              sha256: dbSha256,
+            },
             dbEntry: {
               name: 'lifemanager.db',
-              data: dbBuffer,
+              filePath: tempDbPath,
+              size: dbStat.size,
               compress: true,
             },
           };
         }
 
+        const snapshotBuf = Buffer.from(JSON.stringify(legacySnapshot, null, 2), 'utf-8');
         return {
           legacySnapshot,
           storageBackend: 'json',
           schemaVersion: SCHEMA_VERSION,
           userProfileFields: 0,
           memoryItems: 0,
+          dbDigest: {
+            bytes: snapshotBuf.length,
+            sha256: sha256Hex(snapshotBuf),
+          },
           dbEntry: {
             name: 'db-snapshot.json',
-            data: Buffer.from(JSON.stringify(legacySnapshot, null, 2), 'utf-8'),
+            data: snapshotBuf,
             compress: true,
           },
         };
@@ -1135,7 +1593,11 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
 
       const captured = deps.withDBLock ? await deps.withDBLock(captureDb) : await captureDb();
       const { legacySnapshot, storageBackend, schemaVersion, userProfileFields, memoryItems } = captured;
-      const zipEntries: ZipEntryInput[] = captured.dbEntry ? [captured.dbEntry] : [];
+      const zipSources: ZipFileEntrySource[] = captured.dbEntry ? [captured.dbEntry] : [];
+      const entryDigests: Record<string, BackupEntryDigest> = {};
+      if (captured.dbEntry && captured.dbDigest) {
+        entryDigests[captured.dbEntry.name] = captured.dbDigest;
+      }
 
       const prefsPayload: BackupPreferencesPayload = {
         store: sanitizeSafeStorePrefs(deps.readSafeStorePrefs()),
@@ -1146,9 +1608,10 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
         MANIFEST_BASE_RESERVE_BYTES +
         (captured.dbEntry ? estimateManifestEntryBytes(captured.dbEntry.name) : 0) +
         estimateManifestEntryBytes('backup-prefs.json');
-      const baseBytes = (captured.dbEntry?.data.length ?? 0) + prefsBuffer.length + reservedManifestBytes;
+      const dbBytes = captured.dbDigest?.bytes ?? 0;
+      const baseBytes = dbBytes + prefsBuffer.length + reservedManifestBytes;
       // Reserve entry slots for dbEntry + backup-prefs.json + manifest.json
-      const reservedEntriesCount = zipEntries.length + 2;
+      const reservedEntriesCount = zipSources.length + 2;
 
       const collectedNotes = await collectNotesEntries(notesRoot, {
         mode: options.notesMode ?? 'all',
@@ -1158,10 +1621,11 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
         initialEntriesCount: reservedEntriesCount,
         initialTotalBytes: baseBytes,
       });
-      zipEntries.push(...collectedNotes.entries);
+      zipSources.push(...collectedNotes.entries);
+      Object.assign(entryDigests, collectedNotes.digests);
 
-      const notesBytes = collectedNotes.entries.reduce(
-        (sum, entry) => sum + entry.data.length + estimateManifestEntryBytes(entry.name),
+      const notesReservedBytes = Object.entries(collectedNotes.digests).reduce(
+        (sum, [entryName, digest]) => sum + digest.bytes + estimateManifestEntryBytes(entryName),
         0,
       );
       const collectedMedia = await collectMediaEntries(rawUserDataDir, {
@@ -1169,29 +1633,26 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
         maxEntries: zipLimits.maxEntries,
         maxTotalBytes: zipLimits.maxTotalBytes,
         initialEntriesCount: reservedEntriesCount + collectedNotes.entries.length,
-        initialTotalBytes: baseBytes + notesBytes,
+        initialTotalBytes: baseBytes + notesReservedBytes,
       });
-      zipEntries.push(...collectedMedia);
+      zipSources.push(...collectedMedia.entries);
+      Object.assign(entryDigests, collectedMedia.digests);
 
-      zipEntries.push({
+      zipSources.push({
         name: 'backup-prefs.json',
         data: prefsBuffer,
         compress: true,
       });
+      entryDigests['backup-prefs.json'] = {
+        bytes: prefsBuffer.length,
+        sha256: sha256Hex(prefsBuffer),
+      };
 
       const summary = buildSummaryFromSnapshot(legacySnapshot, {
         userProfileFields,
         memoryItems,
         notesFiles: collectedNotes.notesFiles,
       });
-
-      const entryDigests: Record<string, BackupEntryDigest> = {};
-      for (const entry of zipEntries) {
-        entryDigests[entry.name] = {
-          bytes: entry.data.length,
-          sha256: sha256Hex(entry.data),
-        };
-      }
 
       const manifest: BackupManifest = {
         formatVersion: BACKUP_FORMAT_VERSION,
@@ -1205,28 +1666,38 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
         entries: entryDigests,
       };
 
-      zipEntries.push({
+      zipSources.push({
         name: 'manifest.json',
         data: Buffer.from(JSON.stringify(manifest, null, 2), 'utf-8'),
         compress: true,
       });
 
-      const zipBuffer = createZipBuffer(zipEntries, zipLimits);
-      if (zipBuffer.length > maxBackupFileBytes) {
-        throw new ZipLimitError(
-          'maxTotalBytes',
-          `生成的备份压缩包体积超过安全上限（最大 ${formatLimitBytesForNotice(maxBackupFileBytes)}），请清理笔记中的大体积附件后重试`,
+      const resolvedTargetPath = path.resolve(options.targetPath);
+      if (!options.skipDiskSpacePrecheck) {
+        const estimatedPackageBytes =
+          dbBytes + collectedNotes.totalBytes + collectedMedia.totalBytes + 4 * 1024 * 1024;
+        await checkDiskSpaceForBackup(
+          path.dirname(resolvedTargetPath),
+          estimatedPackageBytes,
+          '备份导出目录',
         );
       }
 
-      const writtenPath = await atomicWriteFile(options.targetPath, zipBuffer);
+      const { bytes: writtenBytes } = await writeZipFileFromEntries(
+        resolvedTargetPath,
+        zipSources,
+        {
+          ...zipLimits,
+          maxArchiveBytes: maxBackupFileBytes,
+        },
+      );
 
       return {
         canceled: false,
-        filePath: writtenPath,
+        filePath: resolvedTargetPath,
         kind: 'zip',
         summary,
-        bytes: zipBuffer.length,
+        bytes: writtenBytes,
         secretsExcluded: true,
       };
     } finally {
@@ -1269,18 +1740,18 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
     filePath: string,
   ): Promise<{
     inspection: BackupInspectionResult;
-    rawBuffer?: Buffer;
-    entries?: Map<string, Buffer>;
+    zipIndex?: ZipArchiveIndex;
   }> => {
     const resolvedPath = path.resolve(filePath);
-    let rawBuffer: Buffer;
+    let fileSize = 0;
     try {
       const stat = await fs.stat(resolvedPath);
+      fileSize = stat.size;
       if (stat.size > maxBackupFileBytes) {
         return {
           inspection: {
             valid: false,
-            kind: detectBackupKind(resolvedPath),
+            kind: await detectBackupKindFromFile(resolvedPath),
             filePath: resolvedPath,
             error: `备份文件体积超过安全上限（最大 ${formatLimitBytesForNotice(maxBackupFileBytes)}）`,
             includesNotes: false,
@@ -1290,13 +1761,12 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
           },
         };
       }
-      rawBuffer = await fs.readFile(resolvedPath);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       return {
         inspection: {
           valid: false,
-          kind: detectBackupKind(resolvedPath),
+          kind: path.extname(resolvedPath).toLowerCase() === '.zip' ? 'zip' : 'json',
           filePath: resolvedPath,
           error: `无法读取备份文件：${message}`,
           includesNotes: false,
@@ -1307,10 +1777,11 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
       };
     }
 
-    const kind = detectBackupKind(resolvedPath, rawBuffer);
+    const kind = await detectBackupKindFromFile(resolvedPath);
     if (kind === 'json') {
       try {
-        const parsed = JSON.parse(rawBuffer.toString('utf-8')) as unknown;
+        const rawJson = await fs.readFile(resolvedPath, 'utf-8');
+        const parsed = parseJsonStrippingBom(rawJson);
         if (!isPlainObject(parsed) || !Array.isArray(parsed.tasks) || !Array.isArray(parsed.habits)) {
           return {
             inspection: {
@@ -1338,9 +1809,10 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
             includesNotes: false,
             includesPrefs: false,
             secretsExcluded: true,
-            warnings: ['纯 JSON 快照仅包含基础记录数据，不含笔记文件、应用偏好与 AI 记忆/画像数据。'],
+            warnings: [
+              '纯 JSON 快照仅包含基础记录数据，不含笔记文件、应用偏好与 AI 记忆/画像数据；在当前模式下导入将会清空本机现有的 AI 记忆与用户画像数据。',
+            ],
           },
-          rawBuffer,
         };
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
@@ -1361,9 +1833,9 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
 
     const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'lm-backup-inspect-'));
     try {
-      let entries: Map<string, Buffer>;
+      let zipIndex: ZipArchiveIndex;
       try {
-        entries = readZipBuffer(rawBuffer, zipLimits);
+        zipIndex = await readZipIndexFromFile(resolvedPath, zipLimits);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         return {
@@ -1380,8 +1852,8 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
         };
       }
 
-      const manifestBuf = entries.get('manifest.json');
-      if (!manifestBuf) {
+      const manifestMeta = zipIndex.entries.get('manifest.json');
+      if (!manifestMeta) {
         return {
           inspection: {
             valid: false,
@@ -1398,7 +1870,8 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
 
       let manifest: BackupManifest;
       try {
-        manifest = JSON.parse(manifestBuf.toString('utf-8')) as BackupManifest;
+        const manifestBuf = await extractZipEntryToBuffer(resolvedPath, manifestMeta, zipLimits);
+        manifest = parseJsonStrippingBom(manifestBuf.toString('utf-8')) as BackupManifest;
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         return {
@@ -1494,7 +1967,7 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
         };
       }
 
-      for (const entryName of entries.keys()) {
+      for (const entryName of zipIndex.entries.keys()) {
         if (entryName === 'manifest.json') continue;
         if (!Object.prototype.hasOwnProperty.call(manifest.entries, entryName)) {
           return {
@@ -1532,8 +2005,8 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
           };
         }
 
-        const entryBuf = entries.get(entryName);
-        if (!entryBuf) {
+        const entryMeta = zipIndex.entries.get(entryName);
+        if (!entryMeta) {
           return {
             inspection: {
               valid: false,
@@ -1548,13 +2021,30 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
           };
         }
 
-        if (entryBuf.length !== digest.bytes || sha256Hex(entryBuf) !== digest.sha256) {
+        try {
+          const hashed = await hashZipEntrySha256(resolvedPath, entryMeta, zipLimits);
+          if (hashed.bytes !== digest.bytes || hashed.sha256 !== digest.sha256) {
+            return {
+              inspection: {
+                valid: false,
+                kind: 'zip',
+                filePath: resolvedPath,
+                error: `备份文件校验失败：${entryName} 已损坏或校验和不匹配`,
+                includesNotes: false,
+                includesPrefs: false,
+                secretsExcluded: true,
+                warnings: [],
+              },
+            };
+          }
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
           return {
             inspection: {
               valid: false,
               kind: 'zip',
               filePath: resolvedPath,
-              error: `备份文件校验失败：${entryName} 已损坏或校验和不匹配`,
+              error: `备份压缩包损坏或格式无效：${message}`,
               includesNotes: false,
               includesPrefs: false,
               secretsExcluded: true,
@@ -1564,8 +2054,10 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
         }
       }
 
-      const hasSqliteDb = entries.has('lifemanager.db') && Object.prototype.hasOwnProperty.call(manifest.entries, 'lifemanager.db');
-      const hasJsonSnapshot = entries.has('db-snapshot.json') && Object.prototype.hasOwnProperty.call(manifest.entries, 'db-snapshot.json');
+      const sqliteDbMeta = zipIndex.entries.get('lifemanager.db');
+      const jsonSnapshotMeta = zipIndex.entries.get('db-snapshot.json');
+      const hasSqliteDb = Boolean(sqliteDbMeta && Object.prototype.hasOwnProperty.call(manifest.entries, 'lifemanager.db'));
+      const hasJsonSnapshot = Boolean(jsonSnapshotMeta && Object.prototype.hasOwnProperty.call(manifest.entries, 'db-snapshot.json'));
       if (!hasSqliteDb && !hasJsonSnapshot) {
         return {
           inspection: {
@@ -1581,9 +2073,9 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
         };
       }
 
-      if (hasSqliteDb) {
+      if (hasSqliteDb && sqliteDbMeta) {
         const tempDbPath = path.join(tempDir, 'inspect.db');
-        await fs.writeFile(tempDbPath, entries.get('lifemanager.db')!);
+        await extractZipEntryToFile(resolvedPath, sqliteDbMeta, tempDbPath, zipLimits);
         let checkDb: Database.Database | null = null;
         try {
           checkDb = new Database(tempDbPath, { readonly: true });
@@ -1701,11 +2193,10 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
         } finally {
           checkDb?.close();
         }
-      } else if (hasJsonSnapshot) {
+      } else if (hasJsonSnapshot && jsonSnapshotMeta) {
         try {
-          const parsedSnapshot = JSON.parse(
-            entries.get('db-snapshot.json')!.toString('utf-8'),
-          ) as unknown;
+          const snapshotBuf = await extractZipEntryToBuffer(resolvedPath, jsonSnapshotMeta, zipLimits);
+          const parsedSnapshot = parseJsonStrippingBom(snapshotBuf.toString('utf-8'));
           if (
             !isPlainObject(parsedSnapshot) ||
             !Array.isArray(parsedSnapshot.tasks) ||
@@ -1742,12 +2233,12 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
         }
       }
 
-      const includesPrefs = entries.has('backup-prefs.json');
-      if (includesPrefs) {
+      const prefsMeta = zipIndex.entries.get('backup-prefs.json');
+      const includesPrefs = Boolean(prefsMeta);
+      if (prefsMeta) {
         try {
-          const prefsParsed = JSON.parse(
-            entries.get('backup-prefs.json')!.toString('utf-8'),
-          ) as unknown;
+          const prefsBuf = await extractZipEntryToBuffer(resolvedPath, prefsMeta, zipLimits);
+          const prefsParsed = parseJsonStrippingBom(prefsBuf.toString('utf-8'));
           if (!isPlainObject(prefsParsed)) {
             throw new Error('backup-prefs.json must be an object');
           }
@@ -1768,7 +2259,7 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
         }
       }
 
-      const includesNotes = [...entries.keys()].some((name) => name.startsWith('notes/'));
+      const includesNotes = [...zipIndex.entries.keys()].some((name) => name.startsWith('notes/'));
       const warnings: string[] = [];
       if (manifest.storageBackend === 'json') {
         warnings.push('此备份来自旧版 JSON 存储模式，不包含 AI 画像与离散记忆表。');
@@ -1776,7 +2267,7 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
 
       const currentNotesRoot = path.resolve(await deps.getNotesRoot());
       const seenNoteLowerPaths = new Map<string, string>();
-      for (const [entryName, data] of entries.entries()) {
+      for (const [entryName, entryMeta] of zipIndex.entries.entries()) {
         if (!entryName.startsWith('notes/')) continue;
         const normalizedNoteLower = entryName.replace(/\\/g, '/').toLowerCase();
         const conflict = seenNoteLowerPaths.get(normalizedNoteLower);
@@ -1798,7 +2289,8 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
         try {
           validateBackupNoteEntryPath(entryName, currentNotesRoot);
           if (entryName.slice('notes/'.length).replace(/\\/g, '/') === NOTES_META_POSIX_PATH) {
-            transformNoteMetaDocKeys(data.toString('utf-8'), false);
+            const metaBuf = await extractZipEntryToBuffer(resolvedPath, entryMeta, zipLimits);
+            transformNoteMetaDocKeys(metaBuf.toString('utf-8'), false);
           }
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
@@ -1819,7 +2311,7 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
       const rawUserDataDir = typeof deps.getUserDataDir === 'function' ? deps.getUserDataDir().trim() : '';
       const mediaInspectRoot = path.join(path.resolve(rawUserDataDir || os.tmpdir()), 'media');
       const seenMediaLowerPaths = new Map<string, string>();
-      for (const entryName of entries.keys()) {
+      for (const entryName of zipIndex.entries.keys()) {
         if (!entryName.startsWith('media/')) continue;
         const normalizedMediaLower = entryName.replace(/\\/g, '/').toLowerCase();
         const conflict = seenMediaLowerPaths.get(normalizedMediaLower);
@@ -1866,6 +2358,7 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
         );
       }
 
+      void fileSize;
       return {
         inspection: {
           valid: true,
@@ -1881,8 +2374,7 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
           secretsExcluded: true,
           warnings,
         },
-        rawBuffer,
-        entries,
+        zipIndex,
       };
     } finally {
       await removeDirSafely(tempDir);
@@ -1899,6 +2391,7 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
       throw new Error(inspection.error || '备份文件校验失败，已中止恢复');
     }
 
+    const hadSqliteBackend = deps.getSqliteDatabase() !== null;
     const warnings = [...inspection.warnings];
     const rawUserDataDir = typeof deps.getUserDataDir === 'function' ? deps.getUserDataDir().trim() : '';
     const backupsDir = path.join(path.resolve(rawUserDataDir || os.tmpdir()), 'backups');
@@ -1907,6 +2400,8 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
     const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'lm-backup-restore-'));
     let rendererPrefs: BackupRendererPrefs | undefined;
     const previousSafeStorePrefs = sanitizeSafeStorePrefs(deps.readSafeStorePrefs());
+    let preRestoreBackupCreated = false;
+    let preRestoreNotesDirCreated: string | null = null;
     let dbSwapped = false;
     let notesMutated = false;
     let mediaMutated = false;
@@ -1923,44 +2418,55 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
     const newlyCreatedMediaDestPaths: string[] = [];
 
     try {
-      const preparedNoteWrites: Array<{ destPath: string; relPosix: string; payload: Buffer | string }> = [];
-      const preparedMediaWrites: Array<{ destPath: string; relPosix: string; payload: Buffer }> = [];
+      const preparedNoteWrites: Array<{
+        entryName: string;
+        meta: ZipArchiveEntryMeta;
+        destPath: string;
+        relPosix: string;
+      }> = [];
+      const preparedMediaWrites: Array<{
+        entryName: string;
+        meta: ZipArchiveEntryMeta;
+        destPath: string;
+        relPosix: string;
+      }> = [];
       const overwriteTargetRelLowerSet = new Set<string>();
+      const notesRoot = path.resolve(await deps.getNotesRoot());
+      let inspectedDbBytes = 0;
+      let inspectedNotesBytes = 0;
+      let inspectedMediaBytes = 0;
+
       if (inspection.kind === 'zip') {
-        const entries = inspected.entries!;
-        const noteEntries = [...entries.entries()].filter(([name]) =>
-          name.startsWith('notes/'),
-        );
-        const notesRoot = path.resolve(await deps.getNotesRoot());
+        const zipIndex = inspected.zipIndex!;
         notesRootForRollback = notesRoot;
         const seenPreparedLower = new Map<string, string>();
-        for (const [entryName, data] of noteEntries) {
-          const relPosix = entryName.slice('notes/'.length).replace(/\\/g, '/');
-          const lowerRel = relPosix.toLowerCase();
-          const conflict = seenPreparedLower.get(lowerRel);
-          if (conflict !== undefined) {
-            throw new Error(
-              `备份压缩包中存在仅大小写不同的冲突笔记路径（${conflict} 与 ${entryName}），已中止恢复`,
-            );
+        for (const [entryName, meta] of zipIndex.entries.entries()) {
+          if (entryName.startsWith('notes/')) {
+            const relPosix = entryName.slice('notes/'.length).replace(/\\/g, '/');
+            const lowerRel = relPosix.toLowerCase();
+            const conflict = seenPreparedLower.get(lowerRel);
+            if (conflict !== undefined) {
+              throw new Error(
+                `备份压缩包中存在仅大小写不同的冲突笔记路径（${conflict} 与 ${entryName}），已中止恢复`,
+              );
+            }
+            seenPreparedLower.set(lowerRel, entryName);
+            const destPath = validateBackupNoteEntryPath(entryName, notesRoot);
+            preparedNoteWrites.push({ entryName, meta, destPath, relPosix });
+            overwriteTargetRelLowerSet.add(lowerRel);
+            inspectedNotesBytes += meta.uncompressedSize;
           }
-          seenPreparedLower.set(lowerRel, entryName);
-          const destPath = validateBackupNoteEntryPath(entryName, notesRoot);
-          const payload = relPosix === NOTES_META_POSIX_PATH
-            ? transformNoteMetaDocKeys(data.toString('utf-8'), false)
-            : data;
-          preparedNoteWrites.push({ destPath, relPosix, payload });
-          overwriteTargetRelLowerSet.add(lowerRel);
         }
 
         if (rawUserDataDir) {
-          const mediaEntries = [...entries.entries()].filter(([name]) =>
+          const mediaEntries = [...zipIndex.entries.entries()].filter(([name]) =>
             name.startsWith('media/'),
           );
           if (mediaEntries.length > 0) {
             const mediaRoot = path.join(path.resolve(rawUserDataDir), 'media');
             mediaRootForRollback = mediaRoot;
             const seenPreparedMediaLower = new Map<string, string>();
-            for (const [entryName, data] of mediaEntries) {
+            for (const [entryName, meta] of mediaEntries) {
               const relPosix = entryName.slice('media/'.length).replace(/\\/g, '/');
               const lowerRel = relPosix.toLowerCase();
               const conflict = seenPreparedMediaLower.get(lowerRel);
@@ -1971,13 +2477,68 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
               }
               seenPreparedMediaLower.set(lowerRel, entryName);
               const destPath = validateBackupMediaEntryPath(entryName, mediaRoot);
-              preparedMediaWrites.push({ destPath, relPosix, payload: data });
+              preparedMediaWrites.push({ entryName, meta, destPath, relPosix });
+              inspectedMediaBytes += meta.uncompressedSize;
             }
           }
         }
 
-        // T04-06: 在破坏性写入前预检笔记目录写删权限，避免中途因文件锁定/只读进入撕裂状态。
+        inspectedDbBytes =
+          zipIndex.entries.get('lifemanager.db')?.uncompressedSize ??
+          zipIndex.entries.get('db-snapshot.json')?.uncompressedSize ??
+          0;
+      } else {
+        try {
+          inspectedDbBytes = (await fs.stat(inspection.filePath)).size;
+        } catch {
+          inspectedDbBytes = 0;
+        }
+      }
+
+      const currentDbBytes = await getSqliteDbFileSize(deps.getSqliteDatabase());
+      const currentNotesBytes = await measureNotesDirBytes(notesRoot, 'all');
+      const currentOverwrittenNotesBytes =
+        inspection.kind === 'zip'
+          ? await measureNotesDirBytes(notesRoot, 'affected', overwriteTargetRelLowerSet)
+          : 0;
+      const currentMediaRoot = rawUserDataDir ? path.join(path.resolve(rawUserDataDir), 'media') : '';
+      const currentMediaBytes = currentMediaRoot ? await measureDirFilesBytes(currentMediaRoot) : 0;
+      const currentOverwrittenMediaBytes =
+        preparedMediaWrites.length > 0
+          ? await measureExistingTargetFilesBytes(preparedMediaWrites)
+          : 0;
+
+      await checkDiskSpaceForBackup(
+        backupsDir,
+        currentDbBytes + currentNotesBytes + currentMediaBytes + 8 * 1024 * 1024,
+        '应急备份目录',
+      );
+      await checkDiskSpaceForBackup(
+        os.tmpdir(),
+        currentDbBytes + currentOverwrittenNotesBytes + currentOverwrittenMediaBytes + inspectedDbBytes + 8 * 1024 * 1024,
+        '系统临时目录',
+      );
+      if (rawUserDataDir) {
+        await checkDiskSpaceForBackup(
+          rawUserDataDir,
+          inspectedDbBytes + inspectedMediaBytes + 4 * 1024 * 1024,
+          '应用数据目录',
+        );
+      }
+      if (inspection.kind === 'zip') {
+        await checkDiskSpaceForBackup(
+          notesRoot,
+          inspectedNotesBytes + 4 * 1024 * 1024,
+          '笔记目录',
+        );
+      }
+
+      if (inspection.kind === 'zip') {
+        // T04-06: 在破坏性写入前预检笔记目录及托管媒体目录写删权限，避免中途因文件锁定/只读进入撕裂状态。
         await precheckNotesDirWritableForRestore(notesRoot, preparedNoteWrites);
+        if (mediaRootForRollback && preparedMediaWrites.length > 0) {
+          await precheckMediaDirWritableForRestore(mediaRootForRollback, preparedMediaWrites);
+        }
       }
 
       // 创建持久化恢复前安全快照；当现有笔记目录过大超出 ZIP 容量上限时，降级保存数据库与受影响笔记而非阻塞恢复或产出不可读压缩包
@@ -1986,7 +2547,9 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
           targetPath: preRestoreBackupPath,
           rendererPrefs: {},
           notesMode: 'all',
+          skipDiskSpacePrecheck: true,
         });
+        preRestoreBackupCreated = true;
       } catch (error) {
         if (!(error instanceof ZipLimitError)) {
           const message = error instanceof Error ? error.message : String(error);
@@ -1999,7 +2562,9 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
               targetPath: preRestoreBackupPath,
               rendererPrefs: {},
               notesMode: 'none',
+              skipDiskSpacePrecheck: true,
             });
+            preRestoreBackupCreated = true;
             warnings.push(
               '当前笔记目录文件数或体积超出单包上限，恢复前安全快照仅包含数据库与偏好设置（纯 JSON 恢复不会修改笔记目录）。',
             );
@@ -2015,7 +2580,9 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
               notesMode: 'markdown-only',
               includeMedia: false,
               extraNoteRelativePosixLowerPaths: overwriteTargetRelLowerSet,
+              skipDiskSpacePrecheck: true,
             });
+            preRestoreBackupCreated = true;
             warnings.push(
               '当前笔记目录附件体积或文件数超出单包上限，恢复前安全快照已保留数据库、Markdown 笔记与受影响文件（未受影响的大体积附件保留在原目录）。',
             );
@@ -2030,7 +2597,9 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
                 targetPath: preRestoreBackupPath,
                 rendererPrefs: {},
                 notesMode: 'none',
+                skipDiskSpacePrecheck: true,
               });
+              preRestoreBackupCreated = true;
               const preRestoreNotesDir = preRestoreBackupPath.replace(/\.zip$/i, '-notes');
               if (notesRootForRollback) {
                 try {
@@ -2039,6 +2608,9 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
                     preRestoreNotesDir,
                     overwriteTargetRelLowerSet,
                   );
+                  if (await pathExists(preRestoreNotesDir)) {
+                    preRestoreNotesDirCreated = preRestoreNotesDir;
+                  }
                 } catch (stageNotesError) {
                   await removeDirSafely(preRestoreNotesDir);
                   throw stageNotesError;
@@ -2086,18 +2658,25 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
       }
 
       if (inspection.kind === 'json') {
-        const rawBuffer = inspected.rawBuffer!;
-        const parsed = JSON.parse(rawBuffer.toString('utf-8')) as unknown;
+        const rawJson = await fs.readFile(inspection.filePath, 'utf-8');
+        const parsed = parseJsonStrippingBom(rawJson);
         const normalized = normalizeAndDeduplicateSnapshot(parsed);
-        await deps.replaceAllLegacySnapshot(normalized);
+        const legacyResult = await deps.replaceAllLegacySnapshot(normalized);
         dbSwapped = true;
+        if (isPlainObject(legacyResult) && Array.isArray(legacyResult.warnings)) {
+          for (const w of legacyResult.warnings) {
+            if (typeof w === 'string' && w.trim()) {
+              warnings.push(w);
+            }
+          }
+        }
       } else {
-        const entries = inspected.entries!;
-        const notesRoot = notesRootForRollback!;
+        const zipIndex = inspected.zipIndex!;
+        const activeNotesRoot = notesRootForRollback!;
 
         stagedRollbackNotesDir = path.join(tempDir, 'staged-rollback-notes');
         stagedRollbackNoteRelPaths = await stageAffectedNotesToDir(
-          notesRoot,
+          activeNotesRoot,
           stagedRollbackNotesDir,
           overwriteTargetRelLowerSet,
         );
@@ -2111,9 +2690,10 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
 
         if (mediaRootForRollback && preparedMediaWrites.length > 0) {
           stagedRollbackMediaDir = path.join(tempDir, 'staged-rollback-media');
-          stagedRollbackMediaRelPaths = await stageMediaFilesToDir(
+          stagedRollbackMediaRelPaths = await stageTargetMediaFilesToDir(
             mediaRootForRollback,
             stagedRollbackMediaDir,
+            preparedMediaWrites,
           );
           for (const { destPath } of preparedMediaWrites) {
             if (!(await pathExists(destPath))) {
@@ -2122,9 +2702,11 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
           }
         }
 
-        if (entries.has('lifemanager.db')) {
+        const sqliteDbMeta = zipIndex.entries.get('lifemanager.db');
+        const jsonSnapshotMeta = zipIndex.entries.get('db-snapshot.json');
+        if (sqliteDbMeta) {
           const tempDbPath = path.join(tempDir, 'restore.db');
-          await fs.writeFile(tempDbPath, entries.get('lifemanager.db')!);
+          await extractZipEntryToFile(inspection.filePath, sqliteDbMeta, tempDbPath, zipLimits);
 
           const restoreDb = new Database(tempDbPath);
           let extractedSnapshot: DBData | null = null;
@@ -2142,50 +2724,74 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
             await deps.swapMainSqliteFile(tempDbPath);
             dbSwapped = true;
           } else if (extractedSnapshot) {
-            await deps.replaceAllLegacySnapshot(extractedSnapshot);
+            const legacyResult = await deps.replaceAllLegacySnapshot(extractedSnapshot);
             dbSwapped = true;
+            if (isPlainObject(legacyResult) && Array.isArray(legacyResult.warnings)) {
+              for (const w of legacyResult.warnings) {
+                if (typeof w === 'string' && w.trim()) {
+                  warnings.push(w);
+                }
+              }
+            }
             warnings.push('当前应用处于旧版 JSON 存储模式，已恢复核心记录数据（AI 记忆与画像表需在 SQLite 模式下恢复）。');
           }
-        } else if (entries.has('db-snapshot.json')) {
-          const parsedSnapshot = JSON.parse(
-            entries.get('db-snapshot.json')!.toString('utf-8'),
-          ) as unknown;
+        } else if (jsonSnapshotMeta) {
+          const snapshotBuf = await extractZipEntryToBuffer(inspection.filePath, jsonSnapshotMeta, zipLimits);
+          const parsedSnapshot = parseJsonStrippingBom(snapshotBuf.toString('utf-8'));
           const normalized = normalizeAndDeduplicateSnapshot(parsedSnapshot);
-          await deps.replaceAllLegacySnapshot(normalized);
+          const legacyResult = await deps.replaceAllLegacySnapshot(normalized);
           dbSwapped = true;
+          if (isPlainObject(legacyResult) && Array.isArray(legacyResult.warnings)) {
+            for (const w of legacyResult.warnings) {
+              if (typeof w === 'string' && w.trim()) {
+                warnings.push(w);
+              }
+            }
+          }
         }
 
-        await fs.mkdir(notesRoot, { recursive: true });
+        await fs.mkdir(activeNotesRoot, { recursive: true });
         notesMutated = true;
-        await deleteExistingNotesFiles(notesRoot);
+        await deleteExistingNotesFiles(activeNotesRoot);
 
-        for (const { destPath, payload } of preparedNoteWrites) {
+        for (const { meta, destPath, relPosix } of preparedNoteWrites) {
           await fs.mkdir(path.dirname(destPath), { recursive: true });
-          await atomicWriteFileSafe(destPath, payload);
+          if (relPosix === NOTES_META_POSIX_PATH) {
+            const metaBuf = await extractZipEntryToBuffer(inspection.filePath, meta, zipLimits);
+            const transformedMeta = transformNoteMetaDocKeys(metaBuf.toString('utf-8'), false);
+            await atomicWriteFileSafe(destPath, transformedMeta);
+          } else {
+            await extractZipEntryToFile(inspection.filePath, meta, destPath, zipLimits);
+          }
         }
 
         if (mediaRootForRollback && preparedMediaWrites.length > 0) {
           await fs.mkdir(mediaRootForRollback, { recursive: true });
           mediaMutated = true;
-          for (const { destPath, payload } of preparedMediaWrites) {
+          for (const { meta, destPath } of preparedMediaWrites) {
             await fs.mkdir(path.dirname(destPath), { recursive: true });
-            await atomicWriteFileSafe(destPath, payload);
+            await extractZipEntryToFile(inspection.filePath, meta, destPath, zipLimits);
           }
         }
 
-        const prefsBuf = entries.get('backup-prefs.json');
-        if (prefsBuf) {
-          const parsedPrefs = JSON.parse(
+        const prefsMeta = zipIndex.entries.get('backup-prefs.json');
+        if (prefsMeta) {
+          const prefsBuf = await extractZipEntryToBuffer(inspection.filePath, prefsMeta, zipLimits);
+          const parsedPrefs = parseJsonStrippingBom(
             prefsBuf.toString('utf-8'),
           ) as Partial<BackupPreferencesPayload>;
-          deps.writeSafeStorePrefs(sanitizeSafeStorePrefs(parsedPrefs.store));
           prefsMutated = true;
+          deps.writeSafeStorePrefs(sanitizeSafeStorePrefs(parsedPrefs.store));
           rendererPrefs = sanitizeRendererPrefs(parsedPrefs.renderer);
         }
       }
 
       await deps.reconcileJournalMirror();
       await deps.syncFtsAfterRestore();
+      await pruneOldPreRestoreBackups(backupsDir, preRestoreBackupPath, {
+        maxCount: 5,
+        maxTotalBytes: 512 * 1024 * 1024,
+      }).catch(() => undefined);
 
       return {
         ok: true,
@@ -2198,6 +2804,17 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
       };
     } catch (error) {
       const rollbackErrors: string[] = [];
+      const dbNeedsRollback = dbSwapped || (hadSqliteBackend && deps.getSqliteDatabase() === null);
+
+      if (!dbNeedsRollback && !notesMutated && !mediaMutated && !prefsMutated) {
+        if (preRestoreBackupCreated) {
+          await fs.unlink(preRestoreBackupPath).catch(() => undefined);
+        }
+        if (preRestoreNotesDirCreated) {
+          await removeDirSafely(preRestoreNotesDirCreated);
+        }
+        throw error;
+      }
 
       if (notesMutated && notesRootForRollback) {
         try {
@@ -2218,9 +2835,7 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
                 if (!isPathWithinRoot(destPath, notesRootForRollback)) {
                   throw new Error(`非法回滚笔记路径：${relPosix}`);
                 }
-                await fs.mkdir(path.dirname(destPath), { recursive: true });
-                const payload = await fs.readFile(srcPath);
-                await atomicWriteFileSafe(destPath, payload);
+                await atomicCopyFileSafe(srcPath, destPath);
               } catch (restoreFileErr) {
                 const restoreMsg =
                   restoreFileErr instanceof Error ? restoreFileErr.message : String(restoreFileErr);
@@ -2313,9 +2928,7 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
               if (!isPathWithinRoot(destPath, mediaRootForRollback)) {
                 throw new Error(`非法回滚媒体路径：${relPosix}`);
               }
-              await fs.mkdir(path.dirname(destPath), { recursive: true });
-              const payload = await fs.readFile(srcPath);
-              await atomicWriteFileSafe(destPath, payload);
+              await atomicCopyFileSafe(srcPath, destPath);
             } catch (mediaRestoreErr) {
               const msg = mediaRestoreErr instanceof Error ? mediaRestoreErr.message : String(mediaRestoreErr);
               rollbackErrors.push(`还原原有媒体失败（${relPosix}）：${msg}`);
@@ -2343,13 +2956,15 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
         }
       }
 
-      if (dbSwapped) {
+      if (dbNeedsRollback) {
         let dbRolledBack = false;
         let primaryRollbackError: unknown = null;
 
         try {
-          if (stagedRollbackDbPath && deps.getSqliteDatabase() !== null) {
-            await deps.swapMainSqliteFile(stagedRollbackDbPath);
+          if (stagedRollbackDbPath && (deps.getSqliteDatabase() !== null || hadSqliteBackend)) {
+            await deps.swapMainSqliteFile(stagedRollbackDbPath, {
+              allowReopenWhenClosed: deps.getSqliteDatabase() === null,
+            });
             dbRolledBack = true;
           } else if (stagedRollbackLegacySnapshot !== null) {
             await deps.replaceAllLegacySnapshot(stagedRollbackLegacySnapshot);
@@ -2361,15 +2976,19 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
 
         if (!dbRolledBack) {
           try {
-            const rollbackRaw = await fs.readFile(preRestoreBackupPath);
-            const rollbackEntries = readZipBuffer(rollbackRaw, zipLimits);
-            if (rollbackEntries.has('lifemanager.db') && deps.getSqliteDatabase() !== null) {
+            const rollbackIndex = await readZipIndexFromFile(preRestoreBackupPath, zipLimits);
+            const rollbackSqliteMeta = rollbackIndex.entries.get('lifemanager.db');
+            const rollbackJsonMeta = rollbackIndex.entries.get('db-snapshot.json');
+            if (rollbackSqliteMeta && (deps.getSqliteDatabase() !== null || hadSqliteBackend)) {
               const rollbackDbPath = path.join(tempDir, 'rollback.db');
-              await fs.writeFile(rollbackDbPath, rollbackEntries.get('lifemanager.db')!);
-              await deps.swapMainSqliteFile(rollbackDbPath);
+              await extractZipEntryToFile(preRestoreBackupPath, rollbackSqliteMeta, rollbackDbPath, zipLimits);
+              await deps.swapMainSqliteFile(rollbackDbPath, {
+                allowReopenWhenClosed: deps.getSqliteDatabase() === null,
+              });
               dbRolledBack = true;
-            } else if (rollbackEntries.has('db-snapshot.json')) {
-              const parsed = JSON.parse(rollbackEntries.get('db-snapshot.json')!.toString('utf-8')) as unknown;
+            } else if (rollbackJsonMeta) {
+              const jsonBuf = await extractZipEntryToBuffer(preRestoreBackupPath, rollbackJsonMeta, zipLimits);
+              const parsed = parseJsonStrippingBom(jsonBuf.toString('utf-8'));
               await deps.replaceAllLegacySnapshot(normalizeAndDeduplicateSnapshot(parsed));
               dbRolledBack = true;
             } else {
@@ -2383,6 +3002,11 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
                 ? `数据库回滚失败（本地暂存副本：${primaryMsg}；应急备份包：${fallbackMsg}）`
                 : `数据库回滚失败：${fallbackMsg}`,
             );
+            if (hadSqliteBackend && deps.getSqliteDatabase() === null) {
+              rollbackErrors.push(
+                `主数据库仍处于未打开状态，请重启应用后从恢复前安全快照手动恢复：${preRestoreBackupPath}`,
+              );
+            }
           }
         }
 
@@ -2395,10 +3019,6 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
             rollbackErrors.push(`回滚后索引/日记镜像同步失败：${postMsg}`);
           }
         }
-      }
-
-      if (!dbSwapped && !notesMutated && !mediaMutated && !prefsMutated) {
-        throw error;
       }
 
       const message = error instanceof Error ? error.message : String(error);

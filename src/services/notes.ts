@@ -1,6 +1,12 @@
 // src/services/notes.ts
 
-import type { FileNode, NotesAPI, NotesLibraryMeta } from '../global';
+import type {
+  FileNode,
+  NoteWriteOptions,
+  NotesAPI,
+  NotesLibraryMeta,
+  NotesLibraryMetaWritePayload,
+} from '../global';
 import { isDevRuntime } from './devEnv';
 import {
   getExternalAgentWriteBlockedMessage,
@@ -149,10 +155,10 @@ const getBlockedNotesWriteResult = (): {
 
 const withSpectatorNotesGuard = (api: NotesAPI): NotesAPI => ({
   ...api,
-  writeFile: async (path: string, content: string) => {
+  writeFile: async (path: string, content: string, options?: NoteWriteOptions) => {
     const blocked = getBlockedNotesWriteResult();
     if (blocked) return blocked;
-    return api.writeFile(path, content);
+    return options !== undefined ? api.writeFile(path, content, options) : api.writeFile(path, content);
   },
   create: async (path: string, type: 'file' | 'directory') => {
     const blocked = getBlockedNotesWriteResult();
@@ -184,10 +190,10 @@ const withSpectatorNotesGuard = (api: NotesAPI): NotesAPI => ({
     if (blocked) return blocked;
     return api.setRoot(path);
   },
-  writeMeta: async (meta: NotesLibraryMeta) => {
+  writeMeta: async (meta: NotesLibraryMeta | NotesLibraryMetaWritePayload, expectedRootPath?: string) => {
     const blocked = getBlockedNotesWriteResult();
     if (blocked) return blocked;
-    return api.writeMeta(meta);
+    return expectedRootPath !== undefined ? api.writeMeta(meta, expectedRootPath) : api.writeMeta(meta);
   },
   onChanged: (callback: () => void) => {
     const disposeNative = typeof api.onChanged === 'function' ? api.onChanged(callback) : undefined;

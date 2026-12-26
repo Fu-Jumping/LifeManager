@@ -507,6 +507,10 @@ describe('db.getDB expanded sync backfill', () => {
       liveDb = { ...liveDb, [key]: structuredClone(value) };
       return structuredClone(liveDb);
     });
+    (window as any).electronAPI.dbWrite = vi.fn(async (patch: Record<string, any>) => {
+      liveDb = { ...liveDb, ...structuredClone(patch) };
+      return structuredClone(liveDb);
+    });
 
     const staleSnapshot = structuredClone(liveDb);
     const getDbPromise = getDB();
@@ -576,6 +580,10 @@ describe('db.getDB expanded sync backfill', () => {
     });
     (window as any).electronAPI.dbUpdate = vi.fn(async (key: string, value: any) => {
       liveDb = { ...liveDb, [key]: structuredClone(value) };
+      return structuredClone(liveDb);
+    });
+    (window as any).electronAPI.dbWrite = vi.fn(async (patch: Record<string, any>) => {
+      liveDb = { ...liveDb, ...structuredClone(patch) };
       return structuredClone(liveDb);
     });
 

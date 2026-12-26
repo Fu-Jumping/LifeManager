@@ -5,7 +5,7 @@ import { App, Dropdown, Form, Modal, message } from 'antd';
 import type { MenuProps } from 'antd';
 import { createPortal } from 'react-dom';
 import { DSButton, DSInput, FigmaIcon, getSidebarToggleIconName } from '../../components/design-system';
-import type { FileNode, NoteSearchResult } from '../../global';
+import type { FileNode, NoteMetaEntry, NoteSearchResult } from '../../global';
 import { getNotesAPI } from '../../services/notes';
 import CustomLoading from '../../components/CustomLoading';
 import PrototypeFileTree from './components/FileSidebar/PrototypeFileTree';
@@ -248,6 +248,8 @@ const getRelativePath = (fullPath: string | null, rootPath: string): string | nu
 const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNavigate }) => {
   const app = App.useApp();
   const messageApi = typeof app.message?.success === 'function' ? app.message : message;
+  const messageApiRef = useRef(messageApi);
+  messageApiRef.current = messageApi;
   const modalApi = typeof app.modal?.confirm === 'function' ? app.modal : Modal;
   const notesAPI = useMemo(() => getNotesAPI(), []);
   const {
@@ -258,11 +260,13 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
     isLoading,
     saveState,
     missingTarget,
+    writeConflict,
     openFile,
     updateDraft,
     flushPendingSave,
     recreateMissingTarget,
     discardMissingTarget,
+    resolveWriteConflict,
     createFile,
     renameNode,
     deleteNode,
@@ -318,6 +322,8 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
   const isSwitchingRootRef = useRef(false);
   const isRecoveringMissingTargetRef = useRef(false);
   const [isRecoveringMissingTarget, setIsRecoveringMissingTarget] = useState(false);
+  const isResolvingWriteConflictRef = useRef(false);
+  const [isResolvingWriteConflict, setIsResolvingWriteConflict] = useState(false);
   const deleteConfirmOpenRef = useRef(false);
   const pendingPathOpsRef = useRef<Set<string>>(new Set());
   const importQueueRef = useRef<Promise<void>>(Promise.resolve());
@@ -331,6 +337,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
   const starredPathsRef = useRef<Set<string>>(starredPaths);
   const metaQueueRef = useRef<Promise<void>>(Promise.resolve());
   const metaLoadedRef = useRef(false);
+  const metaLoadStateRef = useRef<'loading' | 'ready' | 'failed'>('loading');
   const metaReadPromiseRef = useRef<Promise<void>>(Promise.resolve());
   const loadedDiskMetaRef = useRef<{ tags: Record<string, string[]>; starred: Set<string> } | null>(null);
   const pendingMetaPathMigrationsRef = useRef<Array<{ oldPath: string; newPath: string | null }>>([]);
@@ -436,10 +443,15 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
       nextStarred: Set<string>,
       previousTags?: Record<string, string[]>,
       previousStarred?: Set<string>,
+      patchDocs?: Record<string, NoteMetaEntry | null>,
     ) => {
       const prevTagsSnapshot = previousTags ?? noteTagsRef.current;
       const prevStarredSnapshot = previousStarred ?? starredPathsRef.current;
       if (isSwitchingRootRef.current) return;
+      if (metaLoadStateRef.current === 'failed') {
+        messageApi.warning('读取笔记标签与星标失败，为避免覆盖原配置，已暂停保存标记');
+        return;
+      }
       const mutationSeq = ++metaReadSeqRef.current;
       noteTagsRef.current = nextTags;
       starredPathsRef.current = nextStarred;
@@ -461,16 +473,34 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
           ) {
             return;
           }
+          if (metaLoadStateRef.current === 'failed') {
+            if (metaReadSeqRef.current === mutationSeq) {
+              noteTagsRef.current = prevTagsSnapshot;
+              starredPathsRef.current = prevStarredSnapshot;
+              setNoteTags(prevTagsSnapshot);
+              setStarredPaths(prevStarredSnapshot);
+            }
+            messageApi.warning('读取笔记标签与星标失败，为避免覆盖原配置，已暂停保存标记');
+            return;
+          }
           // NOTES-7: 初始 readMeta 完成时已将待迁移路径与首载前本地修改合并进当前 ref；
           // 因此在首载前排队的写入直接使用已水合后的最新 ref，避免覆盖路径迁移结果。
           const mergedTags = wasLoadedBeforeMutation ? nextTags : noteTagsRef.current;
           const mergedStarred = wasLoadedBeforeMutation ? nextStarred : starredPathsRef.current;
-          const docs = buildNoteMetaDocs(mergedTags, mergedStarred, capturedRootPath);
-          const res = await notesAPI.writeMeta!({
-            version: 1,
-            docs,
-            expectedRootPath: capturedRootPath,
-          });
+          const useIncrementalMerge = Boolean(wasLoadedBeforeMutation && patchDocs && Object.keys(patchDocs).length > 0);
+          const payload = useIncrementalMerge
+            ? {
+                version: 1 as const,
+                docs: patchDocs!,
+                expectedRootPath: capturedRootPath,
+                merge: true as const,
+              }
+            : {
+                version: 1 as const,
+                docs: buildNoteMetaDocs(mergedTags, mergedStarred, capturedRootPath),
+                expectedRootPath: capturedRootPath,
+              };
+          const res = await notesAPI.writeMeta!(payload);
           if (res && typeof res === 'object' && 'code' in res && res.code === 'STALE_NOTES_ROOT') {
             return;
           }
@@ -507,6 +537,9 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
 
   const migrateMetaForPathChange = useCallback(
     (oldPath: string, newPath: string | null) => {
+      if (metaLoadStateRef.current === 'failed') {
+        return;
+      }
       const prevTags = noteTagsRef.current;
       const prevStarred = starredPathsRef.current;
       const { tags: nextTags, starred: nextStarred } = applyPathMigrationsToMeta(
@@ -547,6 +580,9 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
             ) {
               return;
             }
+            if (metaLoadStateRef.current === 'failed') {
+              return;
+            }
             if (
               loadedDiskMetaRef.current === null
               && Object.keys(noteTagsRef.current).length === 0
@@ -579,13 +615,40 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
         return;
       }
 
-      void persistNoteMeta(nextTags, nextStarred, prevTags, prevStarred);
+      const patchDocs: Record<string, NoteMetaEntry | null> = {};
+      if (rootPath) {
+        const prevDocs = buildNoteMetaDocs(prevTags, prevStarred, rootPath);
+        const nextDocs = buildNoteMetaDocs(nextTags, nextStarred, rootPath);
+        for (const relKey of Object.keys(prevDocs)) {
+          if (!(relKey in nextDocs)) {
+            patchDocs[relKey] = null;
+          }
+        }
+        for (const [relKey, entry] of Object.entries(nextDocs)) {
+          const prevEntry = prevDocs[relKey];
+          if (
+            !prevEntry
+            || prevEntry.starred !== entry.starred
+            || JSON.stringify(prevEntry.tags) !== JSON.stringify(entry.tags)
+          ) {
+            patchDocs[relKey] = entry;
+          }
+        }
+      }
+      if (Object.keys(patchDocs).length === 0) {
+        return;
+      }
+      void persistNoteMeta(nextTags, nextStarred, prevTags, prevStarred, patchDocs);
     },
     [buildNoteMetaDocs, messageApi, notesAPI, persistNoteMeta, rootPath],
   );
 
   const updateActiveTags = (updater: (tags: string[]) => string[]) => {
     if (!activeFile) return;
+    if (metaLoadStateRef.current === 'failed') {
+      messageApi.warning('读取笔记标签与星标失败，为避免覆盖原配置，已暂停保存标记');
+      return;
+    }
     const activeKey = normalizePathKey(activeFile);
     if (!metaLoadedRef.current) {
       preLoadEditedTagKeysRef.current.add(activeKey);
@@ -602,8 +665,19 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
       }
     });
     const nextTags = updater(currentActiveTags).slice(0, 20);
-    nextTagsMap[activeFile] = nextTags;
-    void persistNoteMeta(nextTagsMap, prevStarred, prevTags, prevStarred);
+    if (nextTags.length > 0) {
+      nextTagsMap[activeFile] = nextTags;
+    }
+    const isStarred = Array.from(prevStarred).some((entryPath) => normalizePathKey(entryPath) === activeKey);
+    const relPath = rootPath ? getRelativePath(activeFile, rootPath) : null;
+    const patchDocs = relPath
+      ? {
+          [relPath]: nextTags.length === 0 && !isStarred
+            ? null
+            : { tags: nextTags, ...(isStarred ? { starred: true } : {}) },
+        }
+      : undefined;
+    void persistNoteMeta(nextTagsMap, prevStarred, prevTags, prevStarred, patchDocs);
   };
 
   useEffect(() => {
@@ -654,6 +728,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
   useEffect(() => {
     const capturedEpoch = ++metaWorkspaceEpochRef.current;
     metaLoadedRef.current = false;
+    metaLoadStateRef.current = 'loading';
     loadedDiskMetaRef.current = null;
     pendingMetaPathMigrationsRef.current = [];
     preLoadEditedTagKeysRef.current.clear();
@@ -665,12 +740,14 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
     setStarredPaths(new Set());
     if (!rootPath) {
       metaLoadedRef.current = true;
+      metaLoadStateRef.current = 'ready';
       metaReadPromiseRef.current = Promise.resolve();
       return undefined;
     }
     let cancelled = false;
     if (!notesAPI.readMeta) {
       metaLoadedRef.current = true;
+      metaLoadStateRef.current = 'ready';
       metaReadPromiseRef.current = Promise.resolve();
       return undefined;
     }
@@ -678,7 +755,23 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
     const applyReadMeta = async (expectedSeq: number, isInitial: boolean) => {
       try {
         const result = await notesAPI.readMeta!();
-        if (cancelled || capturedEpoch !== metaWorkspaceEpochRef.current || !result.success || !result.meta) return;
+        if (cancelled || capturedEpoch !== metaWorkspaceEpochRef.current) return;
+        if (!result.success || !result.meta) {
+          metaLoadStateRef.current = 'failed';
+          if (isInitial) {
+            messageApiRef.current.warning(
+              toAppUserFriendlyError(
+                result.error,
+                '读取笔记标签与星标失败，为避免覆盖原配置，已暂停保存标记',
+              ),
+            );
+          }
+          return;
+        }
+        metaLoadStateRef.current = 'ready';
+        if (result.warning) {
+          messageApiRef.current.warning(result.warning);
+        }
         const rawTags: Record<string, string[]> = {};
         const rawStarred = new Set<string>();
         Object.entries(result.meta.docs).forEach(([relativePath, entry]) => {
@@ -739,8 +832,18 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
         starredPathsRef.current = rawStarred;
         setNoteTags(rawTags);
         setStarredPaths(rawStarred);
-      } catch {
-        // 忽略读取元信息时的瞬时错误
+      } catch (error) {
+        if (!cancelled && capturedEpoch === metaWorkspaceEpochRef.current) {
+          metaLoadStateRef.current = 'failed';
+          if (isInitial) {
+            messageApiRef.current.warning(
+              toAppUserFriendlyError(
+                error,
+                '读取笔记标签与星标失败，为避免覆盖原配置，已暂停保存标记',
+              ),
+            );
+          }
+        }
       } finally {
         if (!cancelled && isInitial) {
           pendingMetaPathMigrationsRef.current = [];
@@ -1448,6 +1551,10 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
         messageApi.warning('当前笔记文件已在外部删除或移动，请先点击「重建并保存」后再导出');
         return;
       }
+      if (writeConflict && isSamePath(writeConflict.path, activeFile)) {
+        messageApi.warning('当前笔记存在外部修改冲突，请先处理冲突后再导出');
+        return;
+      }
       isExportingPdfRef.current = true;
       const hideLoading = messageApi.loading('正在导出 PDF…', 0);
       try {
@@ -1637,6 +1744,10 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
 
   const toggleActiveStar = () => {
     if (!activeFile) return;
+    if (metaLoadStateRef.current === 'failed') {
+      messageApi.warning('读取笔记标签与星标失败，为避免覆盖原配置，已暂停保存标记');
+      return;
+    }
     const activeKey = normalizePathKey(activeFile);
     if (!metaLoadedRef.current) {
       preLoadEditedStarKeysRef.current.add(activeKey);
@@ -1655,7 +1766,23 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
     if (!removed) {
       next.add(activeFile);
     }
-    void persistNoteMeta(prevTags, next, prevTags, prevStarred);
+    let tagsForActive: string[] = [];
+    for (const [entryPath, tags] of Object.entries(prevTags)) {
+      if (normalizePathKey(entryPath) === activeKey) {
+        tagsForActive = tags;
+        break;
+      }
+    }
+    const nextStarred = !removed;
+    const relPath = rootPath ? getRelativePath(activeFile, rootPath) : null;
+    const patchDocs = relPath
+      ? {
+          [relPath]: tagsForActive.length === 0 && !nextStarred
+            ? null
+            : { tags: tagsForActive, ...(nextStarred ? { starred: true } : {}) },
+        }
+      : undefined;
+    void persistNoteMeta(prevTags, next, prevTags, prevStarred, patchDocs);
   };
 
   const commitEditorTitle = async () => {
@@ -1783,6 +1910,9 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
   const showMissingTargetBanner = Boolean(
     missingTarget && activeFile && isSamePath(missingTarget.path, activeFile),
   );
+  const showWriteConflictBanner = Boolean(
+    writeConflict && activeFile && isSamePath(writeConflict.path, activeFile),
+  );
 
   const handleRecreateMissingTarget = async () => {
     if (isRecoveringMissingTargetRef.current) return;
@@ -1805,6 +1935,29 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
     } finally {
       isRecoveringMissingTargetRef.current = false;
       setIsRecoveringMissingTarget(false);
+    }
+  };
+
+  const handleResolveWriteConflict = async (choice: 'keep-external' | 'overwrite-local') => {
+    if (isResolvingWriteConflictRef.current) return;
+    isResolvingWriteConflictRef.current = true;
+    setIsResolvingWriteConflict(true);
+    try {
+      await resolveWriteConflict?.(choice);
+    } finally {
+      isResolvingWriteConflictRef.current = false;
+      setIsResolvingWriteConflict(false);
+    }
+  };
+
+  const handleRevealConflictBackup = async (backupPath: string) => {
+    try {
+      const res = await notesAPI.reveal(backupPath);
+      if (!res?.success) {
+        messageApi.error(toAppUserFriendlyError(res?.error, '打开备份位置失败'));
+      }
+    } catch (error) {
+      messageApi.error(toAppUserFriendlyError(error, '打开备份位置失败'));
     }
   };
 
@@ -2115,7 +2268,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
         </aside>
 
         <div
-          className={`wb-center-stage notes-center-stage${activeFile ? '' : ' is-empty'}${showMissingTargetBanner ? ' has-missing-target-banner' : ''}`}
+          className={`wb-center-stage notes-center-stage${activeFile ? '' : ' is-empty'}${(showMissingTargetBanner || showWriteConflictBanner) ? ' has-missing-target-banner' : ''}`}
           id="notes-center-stage"
         >
           {activeFile ? (
@@ -2240,6 +2393,62 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
                     >
                       放弃修改
                     </DSButton>
+                  </div>
+                </div>
+              ) : null}
+
+              {showWriteConflictBanner && writeConflict ? (
+                <div
+                  role="alert"
+                  data-testid="notes-write-conflict-banner"
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 12,
+                    padding: '8px 16px',
+                    borderBottom: '1px solid var(--lm-paper-line-strong)',
+                    background: 'var(--lm-paper-surface-subtle)',
+                    color: 'var(--lm-paper-text)',
+                    fontSize: 13,
+                    flexShrink: 0,
+                  }}
+                >
+                  <span>
+                    {writeConflict.conflict.backupPath
+                      ? `当前笔记在外部已被修改，已将外部版本备份为 ${getBasename(writeConflict.conflict.backupPath)}，请选择处理方式。`
+                      : '当前笔记在外部已被修改，请选择保留外部版本或用当前草稿覆盖。'}
+                  </span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+                    <DSButton
+                      htmlType="button"
+                      mode="secondary"
+                      size="sm"
+                      disabled={isResolvingWriteConflict}
+                      onClick={() => { void handleResolveWriteConflict('keep-external'); }}
+                    >
+                      保留外部版本
+                    </DSButton>
+                    <DSButton
+                      htmlType="button"
+                      mode="primary"
+                      size="sm"
+                      disabled={isResolvingWriteConflict}
+                      onClick={() => { void handleResolveWriteConflict('overwrite-local'); }}
+                    >
+                      覆盖为当前草稿
+                    </DSButton>
+                    {writeConflict.conflict.backupPath ? (
+                      <DSButton
+                        htmlType="button"
+                        mode="secondary"
+                        size="sm"
+                        disabled={isResolvingWriteConflict}
+                        onClick={() => { void handleRevealConflictBackup(writeConflict.conflict.backupPath!); }}
+                      >
+                        查看外部备份
+                      </DSButton>
+                    ) : null}
                   </div>
                 </div>
               ) : null}

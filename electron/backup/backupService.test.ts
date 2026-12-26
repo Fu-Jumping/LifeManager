@@ -827,14 +827,45 @@ describe('backupService', () => {
     vi.resetModules();
     vi.doMock('./zipArchive', async () => {
       const actual = await vi.importActual<typeof import('./zipArchive')>('./zipArchive');
+      const virtualEntries = new Map<string, Buffer>([
+        ['manifest.json', Buffer.from(JSON.stringify(manifest), 'utf-8')],
+        ['db-snapshot.json', Buffer.from(JSON.stringify(fakeSnapshot), 'utf-8')],
+        ['notes/../escaped.md', Buffer.from('evil', 'utf-8')],
+      ]);
+      const toMetaEntries = () => {
+        const entries = new Map<string, any>();
+        let totalUncompressedBytes = 0;
+        for (const [name, buf] of virtualEntries.entries()) {
+          totalUncompressedBytes += buf.length;
+          entries.set(name, {
+            name,
+            method: 0,
+            crc32: 0,
+            compressedSize: buf.length,
+            uncompressedSize: buf.length,
+            dataOffset: 0,
+          });
+        }
+        return { totalUncompressedBytes, entries };
+      };
       return {
         ...actual,
-        readZipBuffer: () =>
-          new Map<string, Buffer>([
-            ['manifest.json', Buffer.from(JSON.stringify(manifest), 'utf-8')],
-            ['db-snapshot.json', Buffer.from(JSON.stringify(fakeSnapshot), 'utf-8')],
-            ['notes/../escaped.md', Buffer.from('evil', 'utf-8')],
-          ]),
+        readZipBuffer: () => virtualEntries,
+        readZipIndexFromFile: async () => toMetaEntries(),
+        extractZipEntryToBuffer: async (_zipPath: string, meta: { name: string }) =>
+          virtualEntries.get(meta.name) ?? Buffer.alloc(0),
+        hashZipEntrySha256: async (_zipPath: string, meta: { name: string }) => {
+          const buf = virtualEntries.get(meta.name) ?? Buffer.alloc(0);
+          return {
+            bytes: buf.length,
+            sha256: crypto.createHash('sha256').update(buf).digest('hex'),
+          };
+        },
+        extractZipEntryToFile: async (_zipPath: string, meta: { name: string }, destPath: string) => {
+          const buf = virtualEntries.get(meta.name) ?? Buffer.alloc(0);
+          fs.mkdirSync(path.dirname(destPath), { recursive: true });
+          fs.writeFileSync(destPath, buf);
+        },
       };
     });
 
@@ -1221,15 +1252,46 @@ describe('backupService', () => {
     vi.resetModules();
     vi.doMock('./zipArchive', async () => {
       const actual = await vi.importActual<typeof import('./zipArchive')>('./zipArchive');
+      const virtualEntries = new Map<string, Buffer>([
+        ['manifest.json', Buffer.from(JSON.stringify(manifest), 'utf-8')],
+        ['db-snapshot.json', snapshotBytes],
+        ['notes/Plan.md', upperBytes],
+        ['notes/plan.md', lowerBytes],
+      ]);
+      const toMetaEntries = () => {
+        const entries = new Map<string, any>();
+        let totalUncompressedBytes = 0;
+        for (const [name, buf] of virtualEntries.entries()) {
+          totalUncompressedBytes += buf.length;
+          entries.set(name, {
+            name,
+            method: 0,
+            crc32: 0,
+            compressedSize: buf.length,
+            uncompressedSize: buf.length,
+            dataOffset: 0,
+          });
+        }
+        return { totalUncompressedBytes, entries };
+      };
       return {
         ...actual,
-        readZipBuffer: () =>
-          new Map<string, Buffer>([
-            ['manifest.json', Buffer.from(JSON.stringify(manifest), 'utf-8')],
-            ['db-snapshot.json', snapshotBytes],
-            ['notes/Plan.md', upperBytes],
-            ['notes/plan.md', lowerBytes],
-          ]),
+        readZipBuffer: () => virtualEntries,
+        readZipIndexFromFile: async () => toMetaEntries(),
+        extractZipEntryToBuffer: async (_zipPath: string, meta: { name: string }) =>
+          virtualEntries.get(meta.name) ?? Buffer.alloc(0),
+        hashZipEntrySha256: async (_zipPath: string, meta: { name: string }) => {
+          const buf = virtualEntries.get(meta.name) ?? Buffer.alloc(0);
+          return {
+            bytes: buf.length,
+            sha256: crypto.createHash('sha256').update(buf).digest('hex'),
+          };
+        },
+        extractZipEntryToFile: async (_zipPath: string, meta: { name: string }, destPath: string) => {
+          const buf = virtualEntries.get(meta.name) ?? Buffer.alloc(0);
+          fs.mkdirSync(path.dirname(destPath), { recursive: true });
+          fs.writeFileSync(destPath, buf);
+        },
       };
     });
 

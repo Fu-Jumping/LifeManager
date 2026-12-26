@@ -269,9 +269,11 @@ describe('Notes prototype workbench scene', () => {
       expect(writeMetaSpy).toHaveBeenCalledWith({
         version: 1,
         docs: {
+          '本周工作安排\\寒假计划.md': null,
           '本周工作安排\\春季计划.md': { tags: ['重要'], starred: true },
         },
         expectedRootPath: 'G:\\LifeManager\\Notes',
+        merge: true,
       });
     });
 
@@ -326,6 +328,7 @@ describe('Notes prototype workbench scene', () => {
     const fsSpecifier = ['node', 'fs'].join(':');
     const { readFileSync } = await import(/* @vite-ignore */ fsSpecifier);
     const notesCss = readFileSync('src/pages/Notes/notes.css', 'utf8');
+    const exportPrintCss = readFileSync('src/pages/Notes/notes-export-print.css', 'utf8');
     const prototypeCss = readFileSync('src/pages/Notes/notes-prototype.css', 'utf8');
     expect(prototypeCss).toContain("html[data-color-mode='dark'] #page-notes [class*='codeMirrorWrapper']");
     expect(prototypeCss).not.toMatch(/@container\s*\(\s*inline-size\s*<\s*1060px\s*\)\s*\{\s*\.notes-save-status\s*\{\s*display:\s*none;/);
@@ -334,6 +337,7 @@ describe('Notes prototype workbench scene', () => {
     expect(notesCss).toContain('.mdxeditor-popup-container');
     expect(notesCss).toContain('--basePageBg');
     expect(notesCss).not.toContain('.mdxeditor-popup-container [class*="content"]');
-    expect(notesCss).toMatch(/@media print\s*\{[\s\S]*--lm-paper-bg:/);
+    expect(notesCss).toContain("./notes-export-print.css");
+    expect(exportPrintCss).toMatch(/@media print\s*\{[\s\S]*--lm-paper-bg:/);
   });
 });

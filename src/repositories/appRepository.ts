@@ -1,12 +1,16 @@
 import * as dbService from '../services/db';
 import { invalidateRawDbSnapshot } from '../services/dbSnapshot';
 import type { DBData } from '../types';
+import type { DBUpdateOptions, DBWriteOptions } from '../types/electronApi';
 import { enqueueCollectionOp } from '../utils/commandQueue';
+
+const MAX_GENERATION_CONFLICT_ATTEMPTS = 3;
 
 export interface AppRepository {
   readSnapshot: () => Promise<DBData>;
   readCollection: <K extends keyof DBData>(key: K) => Promise<DBData[K]>;
   writeCollection: <K extends keyof DBData>(key: K, value: DBData[K]) => Promise<DBData>;
+  writeCollections?: (patch: Partial<DBData>, options?: DBWriteOptions) => Promise<DBData>;
   replaceSnapshot: (snapshot: Partial<DBData>) => Promise<DBData>;
   updateCollection: <K extends keyof DBData>(
     key: K,
@@ -16,7 +20,8 @@ export interface AppRepository {
 
 interface AppRepositoryDeps {
   readDB: () => Promise<DBData>;
-  updateDBValue: (key: keyof DBData, value: unknown) => Promise<DBData>;
+  updateDBValue: (key: keyof DBData, value: unknown, options?: DBUpdateOptions) => Promise<DBData>;
+  writeDBValues?: (patch: Partial<DBData>, options?: DBWriteOptions) => Promise<DBData>;
   replaceDBSnapshot: (snapshot: Partial<DBData>) => Promise<DBData>;
 }
 
@@ -46,18 +51,69 @@ export const createAppRepository = (
       key: K,
       value: DBData[K],
     ) => updateDBValue(key, value),
+    writeCollections: async (patch, options) => {
+      if (deps.writeDBValues) {
+        return deps.writeDBValues(patch, options);
+      }
+      if (
+        !deps.updateDBValue
+        && typeof window !== 'undefined'
+        && typeof window.electronAPI?.dbWrite === 'function'
+        && typeof dbService.writeDB === 'function'
+      ) {
+        return dbService.writeDB(patch, options);
+      }
+      let lastSnapshot: DBData | undefined;
+      for (const [rawKey, value] of Object.entries(patch)) {
+        const key = rawKey as keyof DBData;
+        const expectedGeneration = options?.expectedGenerations?.[key];
+        lastSnapshot =
+          expectedGeneration !== undefined
+            ? await updateDBValue(key, value, {
+                expectedGeneration,
+                conflictMode: options?.conflictMode,
+              })
+            : await updateDBValue(key, value);
+      }
+      return lastSnapshot ?? readDB();
+    },
     replaceSnapshot: async (snapshot) => replaceDBSnapshot(snapshot),
     updateCollection: <K extends keyof DBData>(
       key: K,
       updater: (current: DBData[K], snapshot: DBData) => DBData[K],
     ) =>
       enqueueCollectionOp(String(key), async () => {
-        if (!deps.readDB) {
-          invalidateRawDbSnapshot();
+        for (let attempt = 0; attempt < MAX_GENERATION_CONFLICT_ATTEMPTS; attempt += 1) {
+          if (!deps.readDB) {
+            invalidateRawDbSnapshot();
+          }
+          const [genSnap, snapshot] = await Promise.all([
+            typeof window !== 'undefined' ? window.electronAPI?.dbGetGenerations?.() : undefined,
+            readDB(),
+          ]);
+          const expectedGeneration = genSnap?.collectionGenerations?.[key];
+          const nextValue = updater(snapshot[key], snapshot);
+          try {
+            return expectedGeneration !== undefined
+              ? await updateDBValue(key, nextValue, {
+                  expectedGeneration,
+                  conflictMode: 'reject',
+                })
+              : await updateDBValue(key, nextValue);
+          } catch (error) {
+            if (
+              dbService.isDBGenerationConflictError(error)
+              && attempt + 1 < MAX_GENERATION_CONFLICT_ATTEMPTS
+            ) {
+              if (!deps.readDB) {
+                invalidateRawDbSnapshot();
+              }
+              continue;
+            }
+            throw error;
+          }
         }
-        const snapshot = await readDB();
-        const nextValue = updater(snapshot[key], snapshot);
-        return updateDBValue(key, nextValue);
+        throw new Error(`Failed to update collection ${String(key)} after conflict retries`);
       }),
   };
 };

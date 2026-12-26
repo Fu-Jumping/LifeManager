@@ -47,6 +47,10 @@ import {
   isSqliteBusyOrLockedError,
   isSqliteSchemaVersionTooNewError,
 } from './sqliteErrors';
+import {
+  removeSqliteSidecarsWithRetrySync,
+  rmSyncWithTransientRetry,
+} from './fsRetry';
 import { SqliteStore, type StoreHandle } from './sqliteStore';
 
 /** meta 表中迁移审计记录的键名。 */
@@ -117,19 +121,52 @@ export const archiveCorruptSqliteFile = (sqlitePath: string): string => {
   renameWithTransientRetrySync(sqlitePath, archivePath);
   for (const suffix of ['-wal', '-shm', '-journal']) {
     const sidecarPath = `${sqlitePath}${suffix}`;
+    if (!fs.existsSync(sidecarPath)) {
+      continue;
+    }
     try {
-      if (fs.existsSync(sidecarPath)) {
-        renameWithTransientRetrySync(sidecarPath, `${archivePath}${suffix}`);
-      }
+      renameWithTransientRetrySync(sidecarPath, `${archivePath}${suffix}`);
     } catch {
-      try {
-        fs.rmSync(sidecarPath, { force: true });
-      } catch {
-        // Best-effort sidecar cleanup after archiving corrupt main DB.
-      }
+      rmSyncWithTransientRetry(sidecarPath);
+    }
+    if (fs.existsSync(sidecarPath)) {
+      throw new Error(
+        `Failed to clean up SQLite sidecar file after archiving corrupt database: ${sidecarPath}`,
+      );
     }
   }
   return archivePath;
+};
+
+/**
+ * 判断 SQLite 库是否为中断迁移或孤立建表留下的「无数据且无迁移标记」空库：
+ * 当 `meta.migration_from_json` 缺席且全部 26 张数据表均为空时返回 `true`。
+ */
+export const isEmptyOrphanSqliteDb = (sqlitePath: string, db: Database.Database): boolean => {
+  void sqlitePath;
+  try {
+    const hasMigrationRecord = db
+      .prepare('SELECT 1 FROM "meta" WHERE key = ? LIMIT 1')
+      .get(MIGRATION_META_KEY);
+    if (hasMigrationRecord) {
+      return false;
+    }
+    for (const collection of ARRAY_COLLECTIONS) {
+      const row = db.prepare(`SELECT 1 FROM "${collection}" LIMIT 1`).get();
+      if (row) {
+        return false;
+      }
+    }
+    if (db.prepare('SELECT 1 FROM "journals" LIMIT 1').get()) {
+      return false;
+    }
+    if (db.prepare('SELECT 1 FROM "settings_kv" LIMIT 1').get()) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
 };
 
 /** settings 归一：空对象 `{}` 或仅含 `undefined` 键的对象与 `undefined` 等价（对应 `settings_kv` 空表语义）。 */
@@ -293,24 +330,61 @@ export const migrateJsonToSqlite = async (
   let store: SqliteStore | undefined;
   let shouldCleanupPartialSqliteOnError = false;
   let createdBackupPath: string | undefined;
+  const tempSqlitePath = `${sqlitePath}.migrating-${process.pid}-${Date.now()}`;
 
   try {
-    // 步骤 1 —— 幂等判定 / 损坏库归档
+    // 步骤 1 —— 幂等判定 / 0 字节或空孤立库归档 / 损坏库归档
     if (fs.existsSync(sqlitePath)) {
-      try {
-        return SqliteStore.open(sqlitePath);
-      } catch (probeError) {
-        if (
-          isSqliteBusyOrLockedError(probeError)
-          || isSqliteSchemaVersionTooNewError(probeError)
-        ) {
-          throw probeError;
-        }
+      const stat = fs.statSync(sqlitePath);
+      if (stat.size === 0) {
         const archivedTo = archiveCorruptSqliteFile(sqlitePath);
         console.error(
-          `[DB Migration] Existing SQLite database at ${sqlitePath} is unreadable (${(probeError as Error).message}); archived to ${archivedTo}; re-running migration from db.json.`,
+          `[DB Migration] Existing SQLite database at ${sqlitePath} is 0 bytes; archived to ${archivedTo}; re-running migration from db.json.`,
         );
+      } else {
+        try {
+          const opened = SqliteStore.open(sqlitePath);
+          if (isEmptyOrphanSqliteDb(sqlitePath, opened.getDatabase())) {
+            opened.close();
+            const archivedTo = archiveCorruptSqliteFile(sqlitePath);
+            console.warn(
+              `[DB Migration] Existing SQLite database at ${sqlitePath} is an empty orphan DB alongside ${jsonPath}; archived to ${archivedTo}; re-running migration from db.json.`,
+            );
+          } else {
+            return opened;
+          }
+        } catch (probeError) {
+          if (
+            isSqliteBusyOrLockedError(probeError)
+            || isSqliteSchemaVersionTooNewError(probeError)
+          ) {
+            throw probeError;
+          }
+          const archivedTo = archiveCorruptSqliteFile(sqlitePath);
+          console.error(
+            `[DB Migration] Existing SQLite database at ${sqlitePath} is unreadable (${(probeError as Error).message}); archived to ${archivedTo}; re-running migration from db.json.`,
+          );
+        }
       }
+    }
+
+    // 清理此前异常中断遗留的 *.migrating-* 临时文件（best effort）
+    const sqliteDir = path.dirname(sqlitePath);
+    const migratingPrefix = `${path.basename(sqlitePath)}.migrating-`;
+    try {
+      if (fs.existsSync(sqliteDir)) {
+        for (const entry of fs.readdirSync(sqliteDir)) {
+          if (entry.startsWith(migratingPrefix)) {
+            try {
+              rmSyncWithTransientRetry(path.join(sqliteDir, entry));
+            } catch {
+              // Best-effort cleanup for stale temporary files.
+            }
+          }
+        }
+      }
+    } catch {
+      // Best-effort directory scan.
     }
 
     // 步骤 2 —— 读取并解析源 db.json（只认本体；解析失败 → 抛错走回退，源文件不动）
@@ -338,18 +412,18 @@ export const migrateJsonToSqlite = async (
     // 内容格式 `<md5>  <备份文件名>`（计划 §5.3 步骤 3；两个空格，无换行）
     fs.writeFileSync(`${backupPath}.md5`, `${backupMd5}  ${path.basename(backupPath)}`, 'utf8');
 
-    // 步骤 4 —— 建库并预处理后单事务写入（去重 24 实体集合重复 ID、空 settings 归一化）
+    // 步骤 4 —— 在临时路径建库并预处理后单事务写入（校验完成并写入审计记录前绝不触碰最终 sqlitePath）
     const preparedSource = prepareMigrationSource(source);
     shouldCleanupPartialSqliteOnError = true;
-    store = SqliteStore.open(sqlitePath);
+    store = SqliteStore.open(tempSqlitePath);
     store.data = preparedSource as unknown as DBData;
     await store.write();
 
     // 步骤 5 —— 双层校验：(a) 内存比对；(b) 重连只读读回比对
     verifyMigration(preparedSource, store);
-    verifyMigration(preparedSource, { data: readSnapshotFromDisk(sqlitePath) });
+    verifyMigration(preparedSource, { data: readSnapshotFromDisk(tempSqlitePath) });
 
-    // 步骤 6 —— 写迁移审计记录 meta.migration_from_json（实现差异见文件头说明）
+    // 步骤 6 —— 写迁移审计记录 meta.migration_from_json（在原子替换前写入临时库）
     const record: MigrationRecord = {
       sourceFile: jsonPath,
       sourceMd5,
@@ -359,12 +433,23 @@ export const migrateJsonToSqlite = async (
       appVersion: options.appVersion ?? 'unknown',
       perCollectionCounts: countCollections(preparedSource as Partial<DBData>),
     };
-    writeMetaRow(sqlitePath, MIGRATION_META_KEY, JSON.stringify(record));
+    writeMetaRow(tempSqlitePath, MIGRATION_META_KEY, JSON.stringify(record));
 
-    // 步骤 7 —— 收口（单一备份设计）：复核备份 md5 后删除原 db.json；删除失败不阻塞启动
+    store.close();
+    store = undefined;
+
     if (md5File(backupPath) !== sourceMd5) {
-      throw new Error(`Backup copy md5 re-check failed for ${backupPath} before deleting source file`);
+      throw new Error(`Backup copy md5 re-check failed for ${backupPath} before promoting sqlite database`);
     }
+
+    // 清理临时库与目标库残余 sidecar 后原子替换上线
+    removeSqliteSidecarsWithRetrySync(tempSqlitePath);
+    removeSqliteSidecarsWithRetrySync(sqlitePath);
+    renameWithTransientRetrySync(tempSqlitePath, sqlitePath);
+    const finalStore = SqliteStore.open(sqlitePath);
+    shouldCleanupPartialSqliteOnError = false;
+
+    // 步骤 7 —— 收口（单一备份设计）：删除原 db.json；删除失败不阻塞启动
     try {
       fs.rmSync(jsonPath);
     } catch (deleteError) {
@@ -373,9 +458,9 @@ export const migrateJsonToSqlite = async (
       );
     }
 
-    return store;
+    return finalStore;
   } catch (error) {
-    // 步骤 8 —— 失败回退：关闭并删除半成品库（先关连接再删文件，Windows 句柄锁定），
+    // 步骤 8 —— 失败回退：关闭并删除临时库及其 sidecar，
     // 源 db.json 全程未被写且仍在磁盘时同步清理本次产生的冗余 .pre-sqlite-* 副本，防止反复堆积。
     if (store) {
       try {
@@ -387,18 +472,13 @@ export const migrateJsonToSqlite = async (
     }
     if (shouldCleanupPartialSqliteOnError) {
       try {
-        if (fs.existsSync(sqlitePath)) {
-          fs.rmSync(sqlitePath);
+        if (fs.existsSync(tempSqlitePath)) {
+          rmSyncWithTransientRetry(tempSqlitePath);
         }
-        for (const suffix of ['-wal', '-shm', '-journal']) {
-          const sidecarPath = `${sqlitePath}${suffix}`;
-          if (fs.existsSync(sidecarPath)) {
-            fs.rmSync(sidecarPath, { force: true });
-          }
-        }
+        removeSqliteSidecarsWithRetrySync(tempSqlitePath);
       } catch (cleanupError) {
         console.error(
-          `[DB Migration] Failed to clean up partial SQLite database ${sqlitePath}: ${(cleanupError as Error).message}`,
+          `[DB Migration] Failed to clean up partial temporary SQLite database ${tempSqlitePath}: ${(cleanupError as Error).message}`,
         );
       }
     }
@@ -406,7 +486,7 @@ export const migrateJsonToSqlite = async (
       for (const leftover of [createdBackupPath, `${createdBackupPath}.md5`]) {
         try {
           if (fs.existsSync(leftover)) {
-            fs.rmSync(leftover, { force: true });
+            rmSyncWithTransientRetry(leftover);
           }
         } catch (cleanupError) {
           console.error(
