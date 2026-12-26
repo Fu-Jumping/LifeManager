@@ -841,4 +841,89 @@ describe('SleepRecordModal command wiring', () => {
     });
     expect(onSuccess).toHaveBeenCalledTimes(1);
   });
+
+  it('AUD-057: clears stale existingRecord and blocks delete when switching currentDate to a date with no record or load error', async () => {
+    const day1Record: SleepRecord = {
+      id: 'sleep-day-1',
+      date: '2026-03-01',
+      bedTime: '23:00',
+      wakeTime: '07:00',
+      duration: 480,
+      quality: 4,
+      tags: [],
+      createdAt: '2026-03-01T00:00:00.000Z',
+      updatedAt: '2026-03-01T07:00:00.000Z',
+      deletedAt: null,
+    };
+    getDBMock.mockResolvedValue({ sleepRecords: [day1Record] });
+
+    const { rerender } = render(
+      <App>
+        <SleepRecordModal
+          visible
+          onCancel={vi.fn()}
+          onSuccess={vi.fn()}
+          currentDate="2026-03-01"
+        />
+      </App>,
+    );
+
+    expect(await screen.findByRole('button', { name: '删除记录' }, { timeout: 5000 })).toBeInTheDocument();
+
+    // 1) 切换到没有睡眠记录的 2026-03-02（挂起读取期间立即清空旧日删除按钮，加载完成后保持无删除按钮）
+    let resolveDay2!: (val: { sleepRecords: SleepRecord[] }) => void;
+    getDBMock.mockImplementationOnce(
+      () => new Promise((resolve) => {
+        resolveDay2 = resolve;
+      }),
+    );
+
+    rerender(
+      <App>
+        <SleepRecordModal
+          visible
+          onCancel={vi.fn()}
+          onSuccess={vi.fn()}
+          currentDate="2026-03-02"
+        />
+      </App>,
+    );
+
+    expect(screen.queryByRole('button', { name: '删除记录' })).not.toBeInTheDocument();
+    await act(async () => {
+      resolveDay2({ sleepRecords: [day1Record] });
+      await Promise.resolve();
+    });
+    expect(screen.queryByRole('button', { name: '删除记录' })).not.toBeInTheDocument();
+    expect(softDeleteSleepRecordMock).not.toHaveBeenCalled();
+
+    // 2) 切回 2026-03-01 确认删除按钮存在，再切到 2026-03-03 且读取失败 -> 清空旧记录且禁用保存/不显示删除
+    rerender(
+      <App>
+        <SleepRecordModal
+          visible
+          onCancel={vi.fn()}
+          onSuccess={vi.fn()}
+          currentDate="2026-03-01"
+        />
+      </App>,
+    );
+    expect(await screen.findByRole('button', { name: '删除记录' }, { timeout: 5000 })).toBeInTheDocument();
+
+    getDBMock.mockRejectedValueOnce(new Error('SQLITE_READ_FAILED'));
+    rerender(
+      <App>
+        <SleepRecordModal
+          visible
+          onCancel={vi.fn()}
+          onSuccess={vi.fn()}
+          currentDate="2026-03-03"
+        />
+      </App>,
+    );
+
+    expect(await screen.findByTestId('sleep-record-load-error', {}, { timeout: 5000 })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '删除记录' })).not.toBeInTheDocument();
+    expect(softDeleteSleepRecordMock).not.toHaveBeenCalled();
+  }, 60000);
 });

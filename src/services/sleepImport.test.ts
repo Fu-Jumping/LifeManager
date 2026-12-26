@@ -8,6 +8,7 @@ import {
   parseMappedSleepCsvWithStats,
   parseVendorSleepCsvWithStats,
 } from './sleepImport';
+import type { SleepRecord } from '../types';
 
 describe('sleepImport', () => {
   it('rejects nonexistent calendar dates via strict round-trip validation', () => {
@@ -291,5 +292,88 @@ describe('sleepImport', () => {
     expect(parsed.futureRowCount).toBe(1);
     expect(parsed.skippedRowNumbers).toEqual([3, 4, 5]);
     expect(parsed.warnings[0]).toContain('已过滤 3 行');
+  });
+
+  it('AUD-065: mergeSleepImportBatch creates daytime nap-only records, supplements manual nap-only night sleep, ignores legacy nightAwakenings=25, and stays idempotent on repeat', () => {
+    const existing: SleepRecord[] = [
+      {
+        id: 'manual-nap-only',
+        date: '2026-05-11',
+        bedTime: '',
+        wakeTime: '',
+        duration: 0,
+        quality: 3,
+        tags: [],
+        source: 'manual',
+        naps: [{ id: 'n-manual', startTime: '12:50', endTime: '13:20', duration: 30, source: 'manual' }],
+        createdAt: '2026-05-11T05:00:00.000Z',
+        updatedAt: '2026-05-11T05:30:00.000Z',
+        deletedAt: null,
+      },
+      {
+        id: 'legacy-25',
+        date: '2026-05-12',
+        bedTime: '23:00',
+        wakeTime: '07:00',
+        duration: 480,
+        quality: 4,
+        nightAwakenings: 25,
+        tags: [],
+        source: 'manual',
+        createdAt: '2026-05-12T00:00:00.000Z',
+        updatedAt: '2026-05-12T07:00:00.000Z',
+        deletedAt: null,
+      },
+    ];
+
+    const first = mergeSleepImportBatch(
+      existing,
+      [
+        { date: '2026-05-10', bedTime: '13:30', wakeTime: '14:15', source: 'import-xiaomi' },
+        { date: '2026-05-10', bedTime: '16:10', wakeTime: '16:40', source: 'import-xiaomi' },
+        { date: '2026-05-11', bedTime: '23:30', wakeTime: '07:00', source: 'import-xiaomi' },
+        { date: '2026-05-12', bedTime: '23:15', wakeTime: '06:45', source: 'import-xiaomi' },
+      ],
+      '2026-05-13T08:00:00.000Z',
+    );
+
+    expect(first.result.created).toBe(1);
+    expect(first.result.updated).toBe(1);
+    expect(first.result.skipped).toBe(1);
+    expect(first.result.conflicts.map((c) => c.date)).toEqual(['2026-05-11']);
+
+    const napOnly = first.records.find((r) => r.date === '2026-05-10')!;
+    expect(napOnly.bedTime).toBe('');
+    expect(napOnly.wakeTime).toBe('');
+    expect(napOnly.duration).toBe(0);
+    expect(napOnly.naps).toHaveLength(2);
+
+    // 重复导入非手动记录：同时含夜间与午睡 -> skipped 且保留原 updatedAt 和 nap ID
+    const withNightAndNap = mergeSleepImportBatch(
+      first.records,
+      [
+        { date: '2026-05-13', bedTime: '23:00', wakeTime: '07:00', source: 'import-xiaomi' },
+        { date: '2026-05-13', bedTime: '13:00', wakeTime: '13:30', source: 'import-xiaomi' },
+      ],
+      '2026-05-14T08:00:00.000Z',
+    );
+    const createdDay13 = withNightAndNap.records.find((r) => r.date === '2026-05-13')!;
+    const day13UpdatedAt = createdDay13.updatedAt;
+    const day13NapId = createdDay13.naps![0]!.id;
+
+    const repeatDay13 = mergeSleepImportBatch(
+      withNightAndNap.records,
+      [
+        { date: '2026-05-13', bedTime: '23:00', wakeTime: '07:00', source: 'import-xiaomi' },
+        { date: '2026-05-13', bedTime: '13:00', wakeTime: '13:30', source: 'import-xiaomi' },
+      ],
+      '2026-05-14T09:00:00.000Z',
+    );
+    expect(repeatDay13.result.skipped).toBe(1);
+    expect(repeatDay13.result.updated).toBe(0);
+    expect(repeatDay13.records).toHaveLength(0);
+    const day13After = withNightAndNap.records.find((r) => r.date === '2026-05-13')!;
+    expect(day13After.updatedAt).toBe(day13UpdatedAt);
+    expect(day13After.naps![0]!.id).toBe(day13NapId);
   });
 });

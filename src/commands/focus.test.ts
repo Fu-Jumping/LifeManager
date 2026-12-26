@@ -5,7 +5,7 @@ import type { HabitRepository } from '../repositories/habitRepository';
 import type { ProgressRepository } from '../repositories/progressRepository';
 import type { TaskRepository } from '../repositories/taskRepository';
 import type { DBData, FocusLog, Habit, HabitRecord, ProgressRecord, Task } from '../types';
-import { createFocusCommands, replaceFocusSessionLogs } from './focus';
+import { createFocusCommands, removeFocusSessionLogs, replaceFocusSessionLogs } from './focus';
 
 const createBaseDeps = (snapshot: DBData) => {
   const appRepo = {
@@ -625,8 +625,10 @@ describe('focus commands', () => {
       tag: '夜学改',
     });
     const afterFirst = (deps.focusRepo.writeAll as ReturnType<typeof vi.fn>).mock.calls[0]?.[0] as FocusLog[];
-    expect(afterFirst.filter((item) => item.sessionId === 'sess-x' && !item.deletedAt)).toHaveLength(2);
-    expect(afterFirst.find((item) => item.id === 'focus-b')?.tag).toBe('夜学改');
+    expect(afterFirst.filter((item) => !item.deletedAt)).toHaveLength(3);
+    expect(afterFirst.find((item) => item.id === 'focus-b')?.sessionId).toBe('sess-x');
+    expect(afterFirst.find((item) => item.id === 'focus-b')?.tag).toBe('夜学');
+    expect(afterFirst.filter((item) => item.id !== 'focus-b' && item.tag === '夜学改')).toHaveLength(2);
 
     await commands.replaceFocusSession('focus-deleted', {
       date: '2026-05-02',
@@ -933,5 +935,80 @@ describe('focus commands', () => {
     expect(result.find((item) => item.date === '2026-03-22')).toMatchObject({
       tag: '改期跨夜',
     });
+  });
+
+  it('AUD-056 & AUD-062: detaches split sessionId when editing one slice with siblings, and deletes single vs whole session by scope', () => {
+    const existingLogs: FocusLog[] = [
+      {
+        id: 'slice-a',
+        sessionId: 'sess-shared',
+        date: '2026-03-19',
+        startTime: '23:30',
+        endTime: '00:00',
+        duration: 30,
+        tag: '夜间专注',
+      },
+      {
+        id: 'slice-b',
+        sessionId: 'sess-shared',
+        date: '2026-03-20',
+        startTime: '00:00',
+        endTime: '00:30',
+        duration: 30,
+        tag: '夜间专注',
+      },
+    ];
+
+    let seq = 0;
+    const replaced = replaceFocusSessionLogs(
+      existingLogs,
+      'slice-a',
+      [
+        {
+          id: 'slice-a',
+          sessionId: 'sess-shared',
+          date: '2026-03-19',
+          startTime: '23:50',
+          endTime: '00:00',
+          duration: 10,
+          tag: '改短段',
+        },
+        {
+          id: 'extra-1',
+          sessionId: 'sess-shared',
+          date: '2026-03-20',
+          startTime: '00:00',
+          endTime: '00:10',
+          duration: 10,
+          tag: '改短段',
+        },
+      ],
+      'sess-shared',
+      () => `detached-${++seq}`,
+    );
+
+    const siblingB = replaced.find((item) => item.id === 'slice-b');
+    const editedA = replaced.find((item) => item.id === 'slice-a');
+    expect(siblingB?.sessionId).toBe('sess-shared');
+    expect(editedA?.sessionId).toBe('detached-1');
+
+    const singleDeleted = removeFocusSessionLogs(
+      existingLogs,
+      existingLogs[0],
+      'slice-a',
+      '2026-03-20T10:00:00.000Z',
+      'single',
+    );
+    expect(singleDeleted.find((item) => item.id === 'slice-a')?.deletedAt).toBe('2026-03-20T10:00:00.000Z');
+    expect(singleDeleted.find((item) => item.id === 'slice-b')?.deletedAt).toBeUndefined();
+
+    const sessionDeleted = removeFocusSessionLogs(
+      existingLogs,
+      existingLogs[0],
+      'slice-a',
+      '2026-03-20T10:05:00.000Z',
+      'session',
+    );
+    expect(sessionDeleted.every((item) => item.deletedAt === '2026-03-20T10:05:00.000Z')).toBe(true);
   });
 });

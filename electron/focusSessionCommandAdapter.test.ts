@@ -682,4 +682,146 @@ describe('focus session command adapter', () => {
       { date: '2026-06-08', focusDuration: 30 },
     ]);
   });
+
+  it('AUD-048: rejects out-of-range duration, invalid dates/times, oversized segment spans, and invalid delete scope in validateFocusLogMutateRequest', async () => {
+    vi.resetModules();
+    const { validateFocusLogMutateRequest } = await import('./focusSessionCommandAdapter');
+    const { MAX_FOCUS_SESSION_DURATION_MINUTES, splitFocusSpanAcrossMidnight } = await import(
+      '../src/utils/focusLogSplit'
+    );
+
+    expect(() =>
+      validateFocusLogMutateRequest({
+        action: 'add',
+        log: {
+          date: '2026-06-05',
+          startTime: '09:00',
+          endTime: '10:00',
+          duration: MAX_FOCUS_SESSION_DURATION_MINUTES + 1,
+          tag: '超限专注',
+        },
+      }),
+    ).toThrow();
+
+    expect(() =>
+      validateFocusLogMutateRequest({
+        action: 'add',
+        log: {
+          date: '2026-02-30',
+          startTime: '09:00',
+          endTime: '10:00',
+          duration: 60,
+          tag: '非法日期',
+        },
+      }),
+    ).toThrow();
+
+    expect(() =>
+      validateFocusLogMutateRequest({
+        action: 'add',
+        log: {
+          date: '2026-06-05',
+          startTime: '25:00',
+          endTime: '26:00',
+          duration: 30,
+          tag: '非法时间',
+        },
+      }),
+    ).toThrow();
+
+    expect(() =>
+      validateFocusLogMutateRequest({
+        action: 'add',
+        log: {
+          date: '2026-06-05',
+          startTime: '09:00',
+          endTime: '10:00',
+          duration: 60,
+          tag: '超长段',
+          segments: [
+            {
+              startMs: Date.parse('2026-06-01T00:00:00.000Z'),
+              endMs: Date.parse('2026-06-15T00:00:00.000Z'),
+            },
+          ],
+        },
+      }),
+    ).toThrow();
+
+    expect(() =>
+      validateFocusLogMutateRequest({
+        action: 'delete',
+        recordId: 'log-1',
+        scope: 'invalid-scope' as any,
+      }),
+    ).toThrow();
+
+    const cappedSlices = splitFocusSpanAcrossMidnight({
+      date: '2026-06-01',
+      startTime: '00:00',
+      endTime: '23:59',
+      duration: 999_999,
+      tag: '极限拆分',
+    }, {
+      startAtMs: Date.parse('2026-06-01T00:00:00.000Z'),
+      endAtMs: Date.parse('2026-08-20T00:00:00.000Z'),
+    });
+    expect(cappedSlices.length).toBeLessThanOrEqual(64);
+    const totalMinutes = cappedSlices.reduce((sum, item) => sum + item.duration, 0);
+    expect(totalMinutes).toBeLessThanOrEqual(MAX_FOCUS_SESSION_DURATION_MINUTES);
+  });
+
+  it('AUD-062: deletes only the targeted slice on scope="single" and deletes the whole session on scope="session"', async () => {
+    vi.resetModules();
+    dbMock.data = {
+      ...createDbData(),
+      focusLogs: [
+        {
+          id: 'cross-1',
+          sessionId: 'sess-del',
+          date: '2026-06-05',
+          startTime: '23:30',
+          endTime: '00:00',
+          duration: 30,
+          tag: '跨夜专注',
+        },
+        {
+          id: 'cross-2',
+          sessionId: 'sess-del',
+          date: '2026-06-06',
+          startTime: '00:00',
+          endTime: '00:30',
+          duration: 30,
+          tag: '跨夜专注',
+        },
+      ],
+      dailyStats: [
+        { date: '2026-06-05', focusDuration: 30 },
+        { date: '2026-06-06', focusDuration: 30 },
+      ],
+    };
+
+    const { executeFocusLogMutate } = await import('./focusSessionCommandAdapter');
+    const opts = {
+      now: () => '2026-06-07T02:00:00.000Z',
+    };
+
+    await executeFocusLogMutate(
+      { action: 'delete', recordId: 'cross-1', scope: 'single' },
+      opts,
+    );
+    expect(dbMock.data.focusLogs.find((item) => item.id === 'cross-1')?.deletedAt).toBeTruthy();
+    expect(dbMock.data.focusLogs.find((item) => item.id === 'cross-2')?.deletedAt).toBeUndefined();
+    expect(dbMock.data.dailyStats).toEqual([
+      { date: '2026-06-06', focusDuration: 30 },
+    ]);
+
+    // 整次删除会将剩余关联段一并软删除并清零对应统计
+    await executeFocusLogMutate(
+      { action: 'delete', recordId: 'cross-2', scope: 'session' },
+      opts,
+    );
+    expect(dbMock.data.focusLogs.every((item) => Boolean(item.deletedAt))).toBe(true);
+    expect(dbMock.data.dailyStats).toEqual([]);
+  });
 });

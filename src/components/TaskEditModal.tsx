@@ -4,8 +4,8 @@ import dayjs from 'dayjs';
 import { v4 as uuidv4 } from 'uuid';
 import { getDB } from '../services/db';
 import { saveTask, softDeleteTask } from '../commands/tasks';
-import { softDeleteTaskProgressRecords } from '../commands/taskProgress';
-import type { Task } from '../types';
+import { commitTaskEditWithProgressReconcile } from '../commands/taskProgress';
+import type { ProgressUnitType, Task } from '../types';
 import { TASK_SCENES, TASK_QUADRANTS, TASK_STATUSES, type TaskQuadrant, type TaskScene } from '../utils/constants';
 import {
   getTaskQuadrantDSTagColor,
@@ -21,7 +21,7 @@ import { resolveRecurringOccurrenceTask } from '../services/recurringTasks';
 import { formatLocalDateFromIso, formatLogicalDate, normalizeDayStartHour, parseHourMinute } from '../utils/logicalDate';
 import { useTheme } from '../context/ThemeContext';
 import { getDefaultTaskColorForTheme } from '../shared/taskDefaults';
-import { PaperModal, paperFloatingPanelClassNames } from './paper';
+import { PaperModal, paperFloatingPanelClassNames, paperModalCompatClassNames } from './paper';
 import { isImeComposingEvent } from '../utils/interactionGuards';
 import { IconLabel } from './generated-icons/IconLabel';
 import PcColorSwatchField from './PcDialogControls';
@@ -91,6 +91,7 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
   const visibleRef = useRef(visible);
   visibleRef.current = visible;
   const discardConfirmRef = useRef<ReturnType<typeof modal.confirm> | null>(null);
+  const timeSpentConfirmRef = useRef<ReturnType<typeof modal.confirm> | null>(null);
   const formDirtyRef = useRef(false);
   const [description, setDescription] = useState('');
   const initialDescriptionRef = useRef('');
@@ -153,6 +154,8 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
     if (!visible) {
       discardConfirmRef.current?.destroy();
       discardConfirmRef.current = null;
+      timeSpentConfirmRef.current?.destroy();
+      timeSpentConfirmRef.current = null;
       formDirtyRef.current = false;
       initialDescriptionRef.current = '';
       descriptionRef.current = '';
@@ -346,6 +349,48 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
     return syncProjectTask(withManualStatus, effectiveDate, effectiveDayStartHour).task;
   };
 
+  const promptTimeSpentConversion = (opts: {
+    title: string;
+    content: string;
+    keepLabel: string;
+    resetLabel: string;
+  }): Promise<'keep' | 'reset' | 'cancel'> =>
+    new Promise((resolve) => {
+      let settled = false;
+      const finish = (choice: 'keep' | 'reset' | 'cancel') => {
+        if (settled) return;
+        settled = true;
+        timeSpentConfirmRef.current?.destroy();
+        timeSpentConfirmRef.current = null;
+        resolve(choice);
+      };
+
+      timeSpentConfirmRef.current = modal.confirm({
+        title: opts.title,
+        content: opts.content,
+        closable: true,
+        maskClosable: true,
+        keyboard: true,
+        zIndex: 1300,
+        rootClassName: paperModalCompatClassNames.root,
+        className: paperModalCompatClassNames.confirm,
+        onCancel: () => finish('cancel'),
+        footer: (
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 16 }}>
+            <DSButton mode="outlined" intent="solid" onClick={() => finish('cancel')}>
+              取消
+            </DSButton>
+            <DSButton mode="outlined" intent="danger" onClick={() => finish('reset')}>
+              {opts.resetLabel}
+            </DSButton>
+            <DSButton mode="primary" intent="themed" onClick={() => finish('keep')}>
+              {opts.keepLabel}
+            </DSButton>
+          </div>
+        ),
+      });
+    });
+
   const handleOk = async () => {
     if (!visibleRef.current || submittingRef.current) return;
     submittingRef.current = true;
@@ -390,62 +435,152 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
       };
 
       if (task) {
-        const dbData = await getDB();
-        const effectiveDayStartHour =
-          dayStartHour !== undefined
-            ? normalizeDayStartHour(dayStartHour)
-            : normalizeDayStartHour(dbData.settings?.schedule?.dayStartHour ?? resolvedDayStartHour);
-        const currentTask = isRecurringOccurrence && task.occurrenceMeta
-          ? resolveRecurringOccurrenceTask(
-              dbData,
-              task.occurrenceMeta.taskId,
-              task.occurrenceMeta.occurrenceDate,
-            )
-          : dbData.tasks.find((item) => item.id === task.id && !item.deletedAt);
-        if (!currentTask) {
-          notifyMessage('error', '该任务已被删除');
-          onCancel();
-          return;
-        }
-        const nowIso = new Date().toISOString();
-        const mergedCandidate: Task = {
-          ...currentTask,
-          ...taskData,
-          ...(isRecurringOccurrence && currentTask.occurrenceMeta
-            ? {
-                dateMode: 'single' as const,
-                recurringRule: undefined,
-                occurrenceMeta: {
-                  ...currentTask.occurrenceMeta,
-                  effectiveDate: taskData.planDate || currentTask.occurrenceMeta.effectiveDate,
-                },
-              }
-            : {}),
-          updatedAt: nowIso,
-        };
-        const nextTask = finalizeTaskForSave(
-          mergedCandidate,
-          dateConfig,
-          effectiveDayStartHour,
-          currentTask,
-        );
-        const isSwitchingProjectUnit = !isRecurringOccurrence && isProjectTask(currentTask);
-        const prevUnitType = isSwitchingProjectUnit ? getUnitTypeForTask(currentTask) : null;
-        const nextUnitType = isSwitchingProjectUnit && isProjectTask(nextTask)
-          ? getUnitTypeForTask(nextTask)
-          : null;
-        const shouldResetTimeSpent = prevUnitType === 'minute' && nextUnitType !== 'minute';
-        const taskToSave = shouldResetTimeSpent
-          ? { ...nextTask, timeSpent: 0 }
-          : nextTask;
-        await saveTask(taskToSave, nowIso);
-
-        if (isSwitchingProjectUnit && prevUnitType !== nextUnitType) {
-          await softDeleteTaskProgressRecords(
-            currentTask.id,
-            nextUnitType ? { excludeUnitType: nextUnitType } : undefined,
-            nowIso,
+        if (isRecurringOccurrence && task.occurrenceMeta) {
+          const dbData = await getDB();
+          const effectiveDayStartHour =
+            dayStartHour !== undefined
+              ? normalizeDayStartHour(dayStartHour)
+              : normalizeDayStartHour(dbData.settings?.schedule?.dayStartHour ?? resolvedDayStartHour);
+          const currentTask = resolveRecurringOccurrenceTask(
+            dbData,
+            task.occurrenceMeta.taskId,
+            task.occurrenceMeta.occurrenceDate,
           );
+          if (!currentTask) {
+            notifyMessage('error', '该任务已被删除');
+            onCancel();
+            return;
+          }
+          const nowIso = new Date().toISOString();
+          const mergedCandidate: Task = {
+            ...currentTask,
+            ...taskData,
+            ...(currentTask.occurrenceMeta
+              ? {
+                  dateMode: 'single' as const,
+                  recurringRule: undefined,
+                  occurrenceMeta: {
+                    ...currentTask.occurrenceMeta,
+                    effectiveDate: taskData.planDate || currentTask.occurrenceMeta.effectiveDate,
+                  },
+                }
+              : {}),
+            updatedAt: nowIso,
+          };
+          const nextTask = finalizeTaskForSave(
+            mergedCandidate,
+            dateConfig,
+            effectiveDayStartHour,
+            currentTask,
+          );
+          await saveTask(nextTask, nowIso);
+        } else {
+          const prevUnitType: ProgressUnitType | null = isProjectTask(task)
+            ? getUnitTypeForTask(task)
+            : null;
+          const nextUnitType: ProgressUnitType | null =
+            taskData.dateMode === 'progress' && taskData.progressConfig
+              ? getUnitTypeForTask({ ...task, ...taskData } as Task)
+              : null;
+          const existingMinutes = Math.round(task.timeSpent || 0);
+          let shouldResetTimeSpent = false;
+
+          if (prevUnitType !== nextUnitType && (prevUnitType === 'minute' || nextUnitType === 'minute') && existingMinutes > 0) {
+            if (nextUnitType === 'minute' && typeof dateConfig?.resetTimeSpent === 'boolean') {
+              shouldResetTimeSpent = dateConfig.resetTimeSpent;
+            } else if (nextUnitType === 'minute') {
+              const choice = await promptTimeSpentConversion({
+                title: '如何处理已有专注时长？',
+                content: `该任务已有 ${existingMinutes} 分钟历史专注记录。转为时长累计项目后，是否将这些历史时长计入项目进度？`,
+                keepLabel: `保留历史专注时长（${existingMinutes} 分钟）`,
+                resetLabel: '清零重新计算时长',
+              });
+              if (choice === 'cancel') {
+                return;
+              }
+              shouldResetTimeSpent = choice === 'reset';
+            } else {
+              const choice = await promptTimeSpentConversion({
+                title: '如何处理已投入时长？',
+                content: `该项目已有 ${existingMinutes} 分钟专注时长。切换类型后，是否保留该任务的已投入时长记录？`,
+                keepLabel: `保留已投入时长（${existingMinutes} 分钟）`,
+                resetLabel: '清零已投入时长',
+              });
+              if (choice === 'cancel') {
+                return;
+              }
+              shouldResetTimeSpent = choice === 'reset';
+            }
+          }
+
+          const result = await commitTaskEditWithProgressReconcile({
+            taskId: task.id,
+            cleanupMismatchedProgressRecords: true,
+            clearFocusLogTaskLinks: shouldResetTimeSpent,
+            buildNextTask: (latestTask, context) => {
+              const currentTask = latestTask!;
+              const effectiveDayStartHour =
+                dayStartHour !== undefined
+                  ? normalizeDayStartHour(dayStartHour)
+                  : context.dayStartHour;
+              const effectiveDateConfig = hasUserChangedDateRef.current
+                ? dateConfig
+                : {
+                    dateMode: currentTask.dateMode,
+                    startDate: currentTask.startDate || currentTask.planDate,
+                    endDate: currentTask.endDate,
+                    recurringRule: currentTask.recurringRule,
+                    progressConfig: currentTask.progressConfig,
+                    projectMeta: currentTask.projectMeta,
+                  };
+              const preserveLogs =
+                hasUserChangedDateRef.current
+                && taskData.dateMode === 'progress'
+                && taskData.progressConfig
+                && currentTask.dateMode === 'progress'
+                && currentTask.progressConfig?.logs
+                && getUnitTypeForTask(currentTask) === getUnitTypeForTask({ ...currentTask, ...taskData } as Task);
+              const effectiveTaskData = hasUserChangedDateRef.current
+                ? {
+                    ...taskData,
+                    ...(preserveLogs && taskData.progressConfig
+                      ? {
+                          progressConfig: {
+                            ...taskData.progressConfig,
+                            logs: currentTask.progressConfig!.logs,
+                          },
+                        }
+                      : {}),
+                  }
+                : {
+                    ...restValues,
+                    description,
+                    startTime,
+                    endTime,
+                    ...(currentTask.dateMode === 'progress' || (currentTask.dateMode === 'recurring' && !currentTask.occurrenceMeta)
+                      ? { status: currentTask.status }
+                      : {}),
+                  };
+              const mergedCandidate: Task = {
+                ...currentTask,
+                ...effectiveTaskData,
+                ...(shouldResetTimeSpent ? { timeSpent: 0 } : {}),
+                updatedAt: context.nowIso,
+              };
+              return finalizeTaskForSave(
+                mergedCandidate,
+                effectiveDateConfig,
+                effectiveDayStartHour,
+                currentTask,
+              );
+            },
+          });
+
+          if (result.notFound) {
+            notifyMessage('error', '该任务已被删除');
+            onCancel();
+            return;
+          }
         }
       } else {
         const newTask = finalizeTaskForSave(
@@ -516,6 +651,8 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
   useEffect(() => () => {
     discardConfirmRef.current?.destroy();
     discardConfirmRef.current = null;
+    timeSpentConfirmRef.current?.destroy();
+    timeSpentConfirmRef.current = null;
   }, []);
 
   // AntD 6 的 form.setFieldsValue 回填初值会自动把字段标为 touched，
@@ -527,7 +664,7 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
   );
 
   const confirmBeforeClose = () => {
-    if (submittingRef.current) return false;
+    if (submittingRef.current || timeSpentConfirmRef.current) return false;
     if (!hasUnsavedChanges()) {
       return true;
     }
@@ -743,6 +880,7 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
                 <TaskDatePicker
                   singleDateOnly={isRecurringOccurrence}
                   dayStartHour={resolvedDayStartHour}
+                  taskTimeSpent={task?.timeSpent}
                 />
               </Form.Item>
 

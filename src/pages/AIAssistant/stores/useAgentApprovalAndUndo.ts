@@ -23,7 +23,13 @@ import { toUserFriendlyErrorMessage } from '../../../shared/ai/userFacingCopy';
 import type { AIActionExecution } from '../../../types/ai';
 import type { AgentPendingRunSummary } from '../../../types/aiAgent';
 import type { AIAssistantUndoableAgentAction } from '../utils/aiAssistantPageHelpers';
+import {
+  acquireSessionBusyLock,
+  isSessionBusyElsewhere,
+} from './aiSessionBusyRegistry';
 import { AI_SURFACE_SYNC_EVENT } from './useAIChatSessionStore';
+
+let nextApprovalOwnerSeq = 1;
 
 const EMPTY_PENDING_APPROVAL_DRAFTS: Readonly<Record<string, AgentPendingApprovalDraftState>> = {};
 const MAX_UNDO_QUEUE_SIZE = 10;
@@ -82,6 +88,7 @@ export interface PendingUndoConflictState {
 }
 
 export interface UseAgentApprovalAndUndoOptions {
+  ownerId?: string;
   activeSessionId: string;
   incognito: boolean;
   isSurfaceActive: boolean;
@@ -467,8 +474,12 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
     latestRef.current = { options, state };
   });
 
+  const defaultOwnerIdRef = useRef<string>(
+    `approval-undo:${nextApprovalOwnerSeq++}:${Math.random().toString(36).slice(2, 8)}`,
+  );
+
   const locksRef = useRef({
-    inFlightRunIds: new Set<string>(),
+    inFlightRunTokens: new Map<string, symbol>(),
     inFlightExecutionIds: new Set<string>(),
     inFlightBatchExecutionIds: new Set<string>(),
     inFlightTurnKeys: new Set<string>(),
@@ -553,20 +564,28 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
     };
   }, [filterPendingRunsForScope, options.activeSessionId, options.incognito, options.isSurfaceActive]);
 
-  const acquireRunLock = useCallback((runId: string): boolean => {
-    if (locksRef.current.inFlightRunIds.has(runId)) {
-      return false;
+  const acquireRunLock = useCallback((runId: string): symbol | null => {
+    if (locksRef.current.inFlightRunTokens.has(runId)) {
+      return null;
     }
-    locksRef.current.inFlightRunIds.add(runId);
+    const token = Symbol(runId);
+    locksRef.current.inFlightRunTokens.set(runId, token);
     dispatch({ type: 'SET_RUN_BUSY', runId, busy: true });
-    return true;
+    return token;
   }, []);
 
-  const releaseRunLock = useCallback((runId: string) => {
-    if (!locksRef.current.inFlightRunIds.has(runId)) {
+  const releaseRunLock = useCallback((runId: string, token?: symbol | null) => {
+    if (token === null) {
       return;
     }
-    locksRef.current.inFlightRunIds.delete(runId);
+    if (token !== undefined) {
+      if (locksRef.current.inFlightRunTokens.get(runId) !== token) {
+        return;
+      }
+    } else if (!locksRef.current.inFlightRunTokens.has(runId)) {
+      return;
+    }
+    locksRef.current.inFlightRunTokens.delete(runId);
     dispatch({ type: 'SET_RUN_BUSY', runId, busy: false });
   }, []);
 
@@ -693,9 +712,18 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
   }, []);
 
   const handleRejectAgentRun = useCallback(async (runId: string) => {
-    if (!acquireRunLock(runId)) {
+    const curOpts = latestRef.current.options;
+    const effectiveOwnerId = curOpts.ownerId ?? defaultOwnerIdRef.current;
+    const targetPending = latestRef.current.state.pendingRuns.find((item) => item.runId === runId);
+    const targetSessionId = targetPending?.sessionId || curOpts.activeSessionId;
+    if (!curOpts.incognito && isSessionBusyElsewhere(targetSessionId, effectiveOwnerId)) {
       return;
     }
+    const lockToken = acquireRunLock(runId);
+    if (!lockToken) {
+      return;
+    }
+    const releaseBusyLock = acquireSessionBusyLock(targetSessionId, effectiveOwnerId);
     try {
       const res = await rejectAgentRun({ runId });
       if (res.ok) {
@@ -716,14 +744,24 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
         text: toUserFriendlyErrorMessage(error, '取消待确认操作失败'),
       });
     } finally {
-      releaseRunLock(runId);
+      releaseBusyLock();
+      releaseRunLock(runId, lockToken);
     }
   }, [acquireRunLock, releaseRunLock, removePendingRun]);
 
   const handleRefreshAgentConflict = useCallback(async (runId: string) => {
-    if (!acquireRunLock(runId)) {
+    const curOpts = latestRef.current.options;
+    const effectiveOwnerId = curOpts.ownerId ?? defaultOwnerIdRef.current;
+    const targetPending = latestRef.current.state.pendingRuns.find((item) => item.runId === runId);
+    const targetSessionId = targetPending?.sessionId || curOpts.activeSessionId;
+    if (!curOpts.incognito && isSessionBusyElsewhere(targetSessionId, effectiveOwnerId)) {
       return;
     }
+    const lockToken = acquireRunLock(runId);
+    if (!lockToken) {
+      return;
+    }
+    const releaseBusyLock = acquireSessionBusyLock(targetSessionId, effectiveOwnerId);
     const expectedSessionId = latestRef.current.options.activeSessionId;
     const expectedIncognito = latestRef.current.options.incognito;
     const expectedContextGen = locksRef.current.contextGeneration;
@@ -765,7 +803,8 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
       dispatch({ type: 'SET_CONFLICT', runId, message: failureMessage });
       latestRef.current.options.onWriteFeedback({ type: 'error', text: failureMessage });
     } finally {
-      releaseRunLock(runId);
+      releaseBusyLock();
+      releaseRunLock(runId, lockToken);
     }
   }, [acquireRunLock, releaseRunLock]);
 
@@ -782,6 +821,11 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
     if (!execution || execution.undoneAt) {
       return 'skipped';
     }
+    const effectiveOwnerId = cur.options.ownerId ?? defaultOwnerIdRef.current;
+    const targetSessionId = execution.sessionId || cur.options.activeSessionId;
+    if (!cur.options.incognito && isSessionBusyElsewhere(targetSessionId, effectiveOwnerId)) {
+      return 'skipped';
+    }
     const turnKey = resolveExecutionTurnKey(execution);
     if (!opts.withinBatch) {
       if (
@@ -795,6 +839,7 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
     if (!acquireExecutionLock(executionId)) {
       return 'skipped';
     }
+    const releaseBusyLock = acquireSessionBusyLock(targetSessionId, effectiveOwnerId);
     if (!opts.withinBatch && turnKey) {
       locksRef.current.inFlightTurnKeys.add(turnKey);
     }
@@ -869,6 +914,7 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
       if (!opts.withinBatch && turnKey) {
         locksRef.current.inFlightTurnKeys.delete(turnKey);
       }
+      releaseBusyLock();
       releaseExecutionLock(executionId);
     }
   }, [acquireExecutionLock, releaseExecutionLock]);
@@ -1030,6 +1076,12 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
     if (!target || target.busy || locksRef.current.batchUndoing) {
       return;
     }
+    const curOpts = latestRef.current.options;
+    const effectiveOwnerId = curOpts.ownerId ?? defaultOwnerIdRef.current;
+    const targetSessionId = target.execution.sessionId || curOpts.activeSessionId;
+    if (!curOpts.incognito && isSessionBusyElsewhere(targetSessionId, effectiveOwnerId)) {
+      return;
+    }
     const turnKey = resolveExecutionTurnKey(target.execution);
     if (turnKey && locksRef.current.inFlightTurnKeys.has(turnKey)) {
       return;
@@ -1037,6 +1089,7 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
     if (!acquireExecutionLock(target.executionId)) {
       return;
     }
+    const releaseBusyLock = acquireSessionBusyLock(targetSessionId, effectiveOwnerId);
     if (turnKey) {
       locksRef.current.inFlightTurnKeys.add(turnKey);
     }
@@ -1087,6 +1140,7 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
       if (turnKey) {
         locksRef.current.inFlightTurnKeys.delete(turnKey);
       }
+      releaseBusyLock();
       releaseExecutionLock(target.executionId);
       releasedSelfLock = true;
       if (shouldResumeBatch) {
@@ -1107,6 +1161,7 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
         if (turnKey) {
           locksRef.current.inFlightTurnKeys.delete(turnKey);
         }
+        releaseBusyLock();
         releaseExecutionLock(target.executionId);
       }
     }

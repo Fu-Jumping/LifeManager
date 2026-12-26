@@ -1,4 +1,4 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent } from 'react';
 import {
   filterQuickTaskModes,
@@ -27,8 +27,14 @@ import { aiAssistantRenderCounters } from './useAIChatController';
 import type { ResolvedAIModelOption } from './modelSelectUtils';
 import { isImeComposingEvent } from '../../utils/interactionGuards';
 
+export interface ComposerBarHandle {
+  flushDraft: () => string;
+}
+
 export interface ComposerBarProps {
   value: string;
+  sessionKey?: string;
+  composerHandleRef?: { current: ComposerBarHandle | null };
   model: string;
   modelOptions: ResolvedAIModelOption[];
   modelOptionsLoading: boolean;
@@ -167,6 +173,8 @@ const shouldDeferEscapeToHigherLayer = (
  */
 export const ComposerBar = memo(function ComposerBar({
   value,
+  sessionKey,
+  composerHandleRef,
   model,
   modelOptions,
   modelOptionsLoading,
@@ -227,6 +235,7 @@ export const ComposerBar = memo(function ComposerBar({
   const onChangeRef = useRef(onChange);
   const onFlushDraftRef = useRef(onFlushDraft);
   const onPopoverOpenChangeRef = useRef(onPopoverOpenChange);
+  const prevSessionKeyRef = useRef(sessionKey);
 
   useEffect(() => {
     draftRef.current = draft;
@@ -235,6 +244,17 @@ export const ComposerBar = memo(function ComposerBar({
     onFlushDraftRef.current = onFlushDraft;
     onPopoverOpenChangeRef.current = onPopoverOpenChange;
   });
+
+  useImperativeHandle(composerHandleRef, () => ({
+    flushDraft: () => {
+      const current = draftRef.current;
+      if (current !== valueRef.current) {
+        valueRef.current = current;
+        onChangeRef.current(current);
+      }
+      return current;
+    },
+  }), []);
 
   const anyPopoverOpen = activeMenu !== null || modelOpen;
   useEffect(() => {
@@ -251,11 +271,28 @@ export const ComposerBar = memo(function ComposerBar({
   }, [collapsePopoversSignal]);
 
   useEffect(() => {
-    setDraft((current) => (current === value ? current : value));
+    const sessionChanged = prevSessionKeyRef.current !== sessionKey;
+    prevSessionKeyRef.current = sessionKey;
+    if (sessionChanged) {
+      draftRef.current = value;
+      valueRef.current = value;
+      setDraft(value);
+      setActiveMenu(null);
+      setSlashOpenedByTyping(false);
+      setSlashDismissed(false);
+      return;
+    }
+    setDraft((current) => {
+      if (current === value) {
+        return current;
+      }
+      draftRef.current = value;
+      return value;
+    });
     if (!value.startsWith('/')) {
       setSlashDismissed((current) => (current ? false : current));
     }
-  }, [value]);
+  }, [value, sessionKey]);
 
   useEffect(() => {
     const flushPendingDraft = () => {

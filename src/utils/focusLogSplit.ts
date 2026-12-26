@@ -10,6 +10,10 @@ import {
   resolveLogicalDateTime,
 } from './logicalDate';
 
+export const MAX_FOCUS_SESSION_DURATION_MINUTES = 7 * 24 * 60;
+export const MAX_FOCUS_SPAN_MS = 7 * 24 * 60 * 60 * 1000;
+export const MAX_FOCUS_LOG_SLICES = 64;
+
 export type FocusSpanInput = Omit<FocusLog, 'id'>;
 
 export interface SplitFocusSpanOptions {
@@ -27,7 +31,9 @@ export function splitFocusSpanAcrossMidnight(
   const dateKind = options?.dateKind ?? 'physical';
   const sessionId = input.sessionId || uuidv4();
   const hasValidDuration = typeof input.duration === 'number' && Number.isFinite(input.duration);
-  const totalMinutes = hasValidDuration ? Math.max(0, input.duration) : 0;
+  const totalMinutes = hasValidDuration
+    ? Math.min(MAX_FOCUS_SESSION_DURATION_MINUTES, Math.max(0, input.duration))
+    : 0;
 
   const hasMsBounds = (
     typeof options?.startAtMs === 'number'
@@ -75,6 +81,10 @@ export function splitFocusSpanAcrossMidnight(
     ];
   }
 
+  if (end.diff(start, 'millisecond') > MAX_FOCUS_SPAN_MS) {
+    end = dayjs(start.valueOf() + MAX_FOCUS_SPAN_MS);
+  }
+
   const actualMinutes = Math.max(0, end.diff(start, 'minute'));
 
   if (!hasValidDuration || actualMinutes === 0 || totalMinutes === 0) {
@@ -90,7 +100,7 @@ export function splitFocusSpanAcrossMidnight(
 
   const slices: Array<{ start: dayjs.Dayjs; end: dayjs.Dayjs; actualMinutes: number }> = [];
   let cursor = start;
-  while (cursor.isBefore(end)) {
+  while (cursor.isBefore(end) && slices.length < MAX_FOCUS_LOG_SLICES) {
     const logicalDay = resolveLogicalDate(cursor, dayStartHour);
     const nextBoundary = logicalDay
       .add(1, 'day')
@@ -99,12 +109,26 @@ export function splitFocusSpanAcrossMidnight(
       .second(0)
       .millisecond(0);
     const sliceEnd = end.isBefore(nextBoundary) ? end : nextBoundary;
+    if (!sliceEnd.isAfter(cursor)) {
+      break;
+    }
     slices.push({
       start: cursor,
       end: sliceEnd,
       actualMinutes: Math.max(0, sliceEnd.diff(cursor, 'minute')),
     });
     cursor = sliceEnd;
+  }
+
+  if (slices.length === 0) {
+    return [
+      {
+        ...input,
+        date: formatLogicalDate(start, dayStartHour),
+        duration: totalMinutes,
+        sessionId,
+      },
+    ];
   }
 
   let assigned = 0;

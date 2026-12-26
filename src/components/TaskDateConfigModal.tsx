@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useRef } from 'react';
-import { DatePicker, Form, InputNumber, Radio, Select } from 'antd';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { App, DatePicker, Form, InputNumber, Radio, Select } from 'antd';
 import dayjs from 'dayjs';
 import type { DateMode, ProjectStatus, Task } from '../types';
 import { getProjectStatus } from '../services/projectRules';
@@ -10,7 +10,7 @@ import {
   getMaxProgressInputValue,
   toMinutes,
 } from '../utils/progressTime';
-import { PaperModal, paperFloatingPanelClassNames } from './paper';
+import { PaperModal, paperFloatingPanelClassNames, paperModalCompatClassNames } from './paper';
 import { DSButton, DSInput, DSSegmented, type DSSegmentedOption } from './design-system';
 
 const { Option } = Select;
@@ -52,6 +52,7 @@ export interface TaskDateValue {
   progressConfig?: Task['progressConfig'];
   projectMeta?: Task['projectMeta'];
   projectStatusLocked?: boolean;
+  resetTimeSpent?: boolean;
 }
 
 type FormValues = {
@@ -148,6 +149,8 @@ function resolveFormProgressUnitType(
 function resolveFormProgressMetrics(
   values: Partial<FormValues>,
   previousValue?: TaskDateValue,
+  taskTimeSpent?: number,
+  resetTimeSpent?: boolean,
 ): {
   isTimeMinute: boolean;
   currentBase: number;
@@ -165,8 +168,17 @@ function resolveFormProgressMetrics(
     isTimeMinute
     && prevProgress?.type === 'time'
     && prevProgress.unit !== DAY_UNIT;
+  const fallbackPrevCount =
+    stayingTimeMinute && typeof prevProgress?.currentCount === 'number'
+      ? prevProgress.currentCount
+      : 0;
+  const knownMinutes =
+    typeof taskTimeSpent === 'number' && Number.isFinite(taskTimeSpent)
+      ? Math.max(0, Math.round(taskTimeSpent))
+      : fallbackPrevCount;
+  const effectiveReset = resetTimeSpent ?? previousValue?.resetTimeSpent ?? false;
   const currentBase = isTimeMinute
-    ? (stayingTimeMinute && typeof prevProgress?.currentCount === 'number' ? prevProgress.currentCount : 0)
+    ? (effectiveReset ? 0 : knownMinutes)
     : (values.progressCurrent || 0);
 
   return {
@@ -180,10 +192,17 @@ function deriveProjectStatusFromForm(
   values: Partial<FormValues>,
   today: dayjs.Dayjs,
   previousValue?: TaskDateValue,
+  taskTimeSpent?: number,
+  resetTimeSpent?: boolean,
 ): ProjectStatus {
   const progressType = values.progressType || 'count';
   const progressUnit = values.progressUnit || (progressType === 'time' ? MINUTE_UNIT : DEFAULT_COUNT_UNIT);
-  const { currentBase, totalBase } = resolveFormProgressMetrics(values, previousValue);
+  const { currentBase, totalBase } = resolveFormProgressMetrics(
+    values,
+    previousValue,
+    taskTimeSpent,
+    resetTimeSpent,
+  );
 
   if (totalBase > 0 && currentBase >= totalBase) {
     return 'completed';
@@ -277,6 +296,8 @@ function toFormValues(
 function fromFormValues(
   values: FormValues,
   previousValue?: TaskDateValue,
+  taskTimeSpent?: number,
+  resetTimeSpent?: boolean,
 ): TaskDateValue {
   const dateStr = (date?: dayjs.Dayjs) => (date ? date.format('YYYY-MM-DD') : undefined);
   const mode = values.dateMode;
@@ -345,6 +366,18 @@ function fromFormValues(
     ? values.progressCurrent
     : 0;
   const normalizedCurrent = Math.min(MAX_SAFE_PROGRESS_VALUE, Math.max(0, Math.round(rawCurrent)));
+  const isTimeMinute = nextProgressType === 'time' && nextProgressUnit !== DAY_UNIT;
+  const fallbackPrevCount =
+    stayingTimeMinute && typeof previousProgress?.currentCount === 'number'
+      ? previousProgress.currentCount
+      : 0;
+  const knownMinutes =
+    typeof taskTimeSpent === 'number' && Number.isFinite(taskTimeSpent)
+      ? Math.max(0, Math.round(taskTimeSpent))
+      : fallbackPrevCount;
+  const effectiveReset = isTimeMinute
+    ? (resetTimeSpent ?? previousValue?.resetTimeSpent)
+    : undefined;
 
   return {
     dateMode: 'progress',
@@ -357,9 +390,9 @@ function fromFormValues(
       currentCount:
         nextProgressType === 'count' || nextProgressUnit === DAY_UNIT
           ? normalizedCurrent
-          : stayingTimeMinute && typeof previousProgress?.currentCount === 'number'
-            ? previousProgress.currentCount
-            : 0,
+          : effectiveReset
+            ? 0
+            : knownMinutes,
     },
     projectMeta: {
       kind: values.projectKind || 'stage',
@@ -380,51 +413,120 @@ function fromFormValues(
         : {}),
     },
     projectStatusLocked,
+    ...(typeof effectiveReset === 'boolean' ? { resetTimeSpent: effectiveReset } : {}),
   };
 }
 
 type Props = {
   open: boolean;
   value?: TaskDateValue;
+  taskTimeSpent?: number;
   dayStartHour?: number;
   logicalToday?: string;
   onCancel: () => void;
   onChange: (value: TaskDateValue) => void;
 };
 
+interface StableSnapshot {
+  values: FormValues;
+  isTimeMinute: boolean;
+  progressType: 'count' | 'time';
+  progressUnit: string;
+  resetTimeSpent?: boolean;
+}
+
 const HiddenFormValue: React.FC<{ value?: unknown }> = () => null;
 
 const TaskDateConfigModal: React.FC<Props> = ({
   open,
   value,
+  taskTimeSpent,
   dayStartHour,
   logicalToday,
   onCancel,
   onChange,
 }) => {
+  const { modal } = App.useApp();
   const [form] = Form.useForm<FormValues>();
   const savingRef = useRef(false);
   const prevIsTimeMinuteRef = useRef(false);
   const prevProgressTypeRef = useRef<'count' | 'time'>('count');
   const prevProgressUnitRef = useRef<string>(DEFAULT_COUNT_UNIT);
+  const [resetTimeSpent, setResetTimeSpent] = useState<boolean | undefined>(value?.resetTimeSpent);
+  const resetTimeSpentRef = useRef<boolean | undefined>(value?.resetTimeSpent);
+  const timeSpentConfirmRef = useRef<ReturnType<typeof modal.confirm> | null>(null);
+  const lastStableSnapshotRef = useRef<StableSnapshot | null>(null);
   const todayDayjs = useMemo(
     () => resolveTodayDayjs(logicalToday, dayStartHour),
     [dayStartHour, logicalToday],
   );
   const todayDayjsRef = useRef(todayDayjs);
   const dayStartHourRef = useRef(dayStartHour);
+  const knownTimeSpentMinutes =
+    typeof taskTimeSpent === 'number' && Number.isFinite(taskTimeSpent)
+      ? Math.max(0, Math.round(taskTimeSpent))
+      : 0;
 
   useEffect(() => {
     todayDayjsRef.current = todayDayjs;
     dayStartHourRef.current = dayStartHour;
   }, [dayStartHour, todayDayjs]);
 
+  useEffect(() => {
+    if (!open) {
+      timeSpentConfirmRef.current?.destroy();
+      timeSpentConfirmRef.current = null;
+    }
+  }, [open]);
+
+  useEffect(() => () => {
+    timeSpentConfirmRef.current?.destroy();
+    timeSpentConfirmRef.current = null;
+  }, []);
+
+  const promptTimeSpentConversion = (minutes: number): Promise<'keep' | 'reset' | 'cancel'> =>
+    new Promise((resolve) => {
+      let settled = false;
+      const finish = (choice: 'keep' | 'reset' | 'cancel') => {
+        if (settled) return;
+        settled = true;
+        timeSpentConfirmRef.current?.destroy();
+        timeSpentConfirmRef.current = null;
+        resolve(choice);
+      };
+
+      timeSpentConfirmRef.current = modal.confirm({
+        title: '如何处理已有专注时长？',
+        content: `该任务已有 ${minutes} 分钟历史专注记录。转为时长累计项目后，是否将这些历史时长计入项目进度？`,
+        closable: true,
+        maskClosable: true,
+        keyboard: true,
+        zIndex: 1300,
+        rootClassName: paperModalCompatClassNames.root,
+        className: paperModalCompatClassNames.confirm,
+        onCancel: () => finish('cancel'),
+        footer: (
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 16 }}>
+            <DSButton mode="outlined" intent="solid" onClick={() => finish('cancel')}>
+              取消
+            </DSButton>
+            <DSButton mode="outlined" intent="danger" onClick={() => finish('reset')}>
+              清零重新开始
+            </DSButton>
+            <DSButton mode="primary" intent="themed" onClick={() => finish('keep')}>
+              保留历史时长
+            </DSButton>
+          </div>
+        ),
+      });
+    });
+
   const handleSave = async () => {
-    if (!open || savingRef.current) return;
+    if (!open || savingRef.current || timeSpentConfirmRef.current) return;
     savingRef.current = true;
     try {
       const nextValues = await form.validateFields();
-      onChange(fromFormValues(nextValues, value));
+      onChange(fromFormValues(nextValues, value, taskTimeSpent, resetTimeSpentRef.current));
     } catch {
       // AntD form displays field validation errors inline
     } finally {
@@ -445,6 +547,15 @@ const TaskDateConfigModal: React.FC<Props> = ({
       && nextFormValues.progressUnit !== DAY_UNIT;
     prevProgressTypeRef.current = nextFormValues.progressType || 'count';
     prevProgressUnitRef.current = nextFormValues.progressUnit || DEFAULT_COUNT_UNIT;
+    resetTimeSpentRef.current = valueRef.current?.resetTimeSpent;
+    setResetTimeSpent(valueRef.current?.resetTimeSpent);
+    lastStableSnapshotRef.current = {
+      values: nextFormValues,
+      isTimeMinute: prevIsTimeMinuteRef.current,
+      progressType: prevProgressTypeRef.current,
+      progressUnit: prevProgressUnitRef.current,
+      resetTimeSpent: valueRef.current?.resetTimeSpent,
+    };
     form.setFieldsValue(nextFormValues);
   }, [
     form,
@@ -469,6 +580,7 @@ const TaskDateConfigModal: React.FC<Props> = ({
     value?.projectMeta?.completedProgressSnapshot?.currentBase,
     value?.projectMeta?.completedProgressSnapshot?.totalBase,
     value?.projectStatusLocked,
+    value?.resetTimeSpent,
   ]);
 
   return (
@@ -503,6 +615,20 @@ const TaskDateConfigModal: React.FC<Props> = ({
         className="task-date-config-paper"
         onValuesChange={(changedValues, allValues) => {
           if (changedValues.projectStatus !== undefined || changedValues.projectStatusLocked !== undefined) {
+            if (lastStableSnapshotRef.current) {
+              lastStableSnapshotRef.current = {
+                ...lastStableSnapshotRef.current,
+                values: {
+                  ...lastStableSnapshotRef.current.values,
+                  ...(changedValues.projectStatus !== undefined
+                    ? { projectStatus: changedValues.projectStatus }
+                    : {}),
+                  ...(changedValues.projectStatusLocked !== undefined
+                    ? { projectStatusLocked: changedValues.projectStatusLocked }
+                    : {}),
+                },
+              };
+            }
             return;
           }
 
@@ -595,23 +721,118 @@ const TaskDateConfigModal: React.FC<Props> = ({
             allValues.dateMode === 'progress'
             && nextProgressType === 'time'
             && effectiveUnit !== DAY_UNIT;
-          if (nextIsTimeMinute !== prevIsTimeMinuteRef.current) {
+          const prevIsTimeMinute = prevIsTimeMinuteRef.current;
+          if (nextIsTimeMinute !== prevIsTimeMinute) {
             resolvedCurrent = 0;
             form.setFieldValue('progressCurrent', 0);
           }
           prevIsTimeMinuteRef.current = nextIsTimeMinute;
 
+          if (!nextIsTimeMinute && prevIsTimeMinute) {
+            resetTimeSpentRef.current = undefined;
+            setResetTimeSpent(undefined);
+          }
+
+          if (
+            nextIsTimeMinute
+            && !prevIsTimeMinute
+            && knownTimeSpentMinutes > 0
+            && resetTimeSpentRef.current === undefined
+            && !timeSpentConfirmRef.current
+          ) {
+            const revertSnapshot = lastStableSnapshotRef.current;
+            const mergedSnapshotValues: FormValues = {
+              ...(form.getFieldsValue(true) as FormValues),
+              ...allValues,
+              progressUnit: resolvedUnit,
+              progressTotal: resolvedTotal,
+              progressCurrent: resolvedCurrent,
+              progressStart: resolvedStart,
+            };
+            void promptTimeSpentConversion(knownTimeSpentMinutes).then((choice) => {
+              if (choice === 'cancel') {
+                if (revertSnapshot) {
+                  prevIsTimeMinuteRef.current = revertSnapshot.isTimeMinute;
+                  prevProgressTypeRef.current = revertSnapshot.progressType;
+                  prevProgressUnitRef.current = revertSnapshot.progressUnit;
+                  resetTimeSpentRef.current = revertSnapshot.resetTimeSpent;
+                  setResetTimeSpent(revertSnapshot.resetTimeSpent);
+                  form.setFieldsValue(revertSnapshot.values);
+                }
+                return;
+              }
+              const nextReset = choice === 'reset';
+              resetTimeSpentRef.current = nextReset;
+              setResetTimeSpent(nextReset);
+              if (!mergedSnapshotValues.projectStatusLocked) {
+                const nextStatus = deriveProjectStatusFromForm(
+                  mergedSnapshotValues,
+                  todayDayjsRef.current,
+                  valueRef.current,
+                  taskTimeSpent,
+                  nextReset,
+                );
+                form.setFieldValue('projectStatus', nextStatus);
+                mergedSnapshotValues.projectStatus = nextStatus;
+              }
+              lastStableSnapshotRef.current = {
+                values: mergedSnapshotValues,
+                isTimeMinute: true,
+                progressType: nextProgressType,
+                progressUnit: effectiveUnit,
+                resetTimeSpent: nextReset,
+              };
+              void form.validateFields(['projectStatus']).catch(() => undefined);
+            });
+            return;
+          }
+
           if (allValues.dateMode !== 'progress') {
+            lastStableSnapshotRef.current = {
+              values: {
+                ...(form.getFieldsValue(true) as FormValues),
+                ...allValues,
+                progressUnit: resolvedUnit,
+                progressTotal: resolvedTotal,
+                progressCurrent: resolvedCurrent,
+                progressStart: resolvedStart,
+              },
+              isTimeMinute: false,
+              progressType: nextProgressType,
+              progressUnit: effectiveUnit,
+              resetTimeSpent: resetTimeSpentRef.current,
+            };
             return;
           }
 
           if (allValues.projectStatusLocked) {
-            if (changedValues.progressStart !== undefined) {
+            if (
+              changedValues.progressStart !== undefined
+              || changedValues.progressTotal !== undefined
+              || changedValues.progressCurrent !== undefined
+              || changedValues.progressType !== undefined
+              || changedValues.progressUnit !== undefined
+            ) {
               void form.validateFields(['projectStatus']).catch(() => undefined);
             }
+            lastStableSnapshotRef.current = {
+              values: {
+                ...(form.getFieldsValue(true) as FormValues),
+                ...allValues,
+                progressUnit: resolvedUnit,
+                progressTotal: resolvedTotal,
+                progressCurrent: resolvedCurrent,
+                progressStart: resolvedStart,
+              },
+              isTimeMinute: nextIsTimeMinute,
+              progressType: nextProgressType,
+              progressUnit: effectiveUnit,
+              resetTimeSpent: resetTimeSpentRef.current,
+            };
             return;
           }
 
+          let nextProjectStatus = allValues.projectStatus;
           if (
             changedValues.dateMode !== undefined ||
             changedValues.progressStart !== undefined ||
@@ -620,21 +841,36 @@ const TaskDateConfigModal: React.FC<Props> = ({
             changedValues.progressType !== undefined ||
             changedValues.progressUnit !== undefined
           ) {
-            form.setFieldValue(
-              'projectStatus',
-              deriveProjectStatusFromForm(
-                {
-                  ...allValues,
-                  progressTotal: resolvedTotal,
-                  progressUnit: resolvedUnit,
-                  progressCurrent: resolvedCurrent,
-                  progressStart: resolvedStart,
-                },
-                todayDayjs,
-                value,
-              ),
+            nextProjectStatus = deriveProjectStatusFromForm(
+              {
+                ...allValues,
+                progressTotal: resolvedTotal,
+                progressUnit: resolvedUnit,
+                progressCurrent: resolvedCurrent,
+                progressStart: resolvedStart,
+              },
+              todayDayjs,
+              value,
+              taskTimeSpent,
+              resetTimeSpentRef.current,
             );
+            form.setFieldValue('projectStatus', nextProjectStatus);
           }
+          lastStableSnapshotRef.current = {
+            values: {
+              ...(form.getFieldsValue(true) as FormValues),
+              ...allValues,
+              progressUnit: resolvedUnit,
+              progressTotal: resolvedTotal,
+              progressCurrent: resolvedCurrent,
+              progressStart: resolvedStart,
+              projectStatus: nextProjectStatus,
+            },
+            isTimeMinute: nextIsTimeMinute,
+            progressType: nextProgressType,
+            progressUnit: effectiveUnit,
+            resetTimeSpent: resetTimeSpentRef.current,
+          };
         }}
       >
         <Form.Item name="dateMode" label="类型" rules={[{ required: true, message: '请选择日期类型' }]} className="task-date-config-paper__mode">
@@ -842,7 +1078,12 @@ const TaskDateConfigModal: React.FC<Props> = ({
                             ) {
                               return Promise.reject(new Error(PROJECT_FUTURE_START_STATUS_CONFLICT_MESSAGE));
                             }
-                            const { currentBase, totalBase } = resolveFormProgressMetrics(currentValues, value);
+                            const { currentBase, totalBase } = resolveFormProgressMetrics(
+                              currentValues,
+                              value,
+                              taskTimeSpent,
+                              resetTimeSpentRef.current ?? resetTimeSpent,
+                            );
                             if (totalBase > 0 && currentBase >= totalBase) {
                               return Promise.reject(new Error(PROJECT_PROGRESS_FULL_BLOCK_MESSAGE));
                             }

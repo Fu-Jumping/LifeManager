@@ -126,7 +126,7 @@ describe('round3 Slice C: export, media URLs & sleep CSV hardening', () => {
 
     const manualMerged = batch.records.find((r) => r.id === 'manual-1');
     const importMerged = batch.records.find((r) => r.id === 'imp-1');
-    expect(manualMerged?.sleepLatencyMinutes).toBe(59);
+    expect(manualMerged?.sleepLatencyMinutes).toBe(120);
     expect(importMerged?.sleepLatencyMinutes).toBe(59);
     expect(batch.result.skipped).toBe(1);
   });

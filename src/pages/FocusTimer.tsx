@@ -8,6 +8,7 @@ import { formatLogicalDate } from '../utils/logicalDate';
 import { clampAudioVolume } from '../utils/audioVolume';
 import { resolveAppAssetUrl } from '../utils/urlUtils';
 import { normalizePomodoroSettings } from '../shared/pomodoroSettings';
+import type { FocusSessionSnapshot } from '../shared/focusSessionTypes';
 import type { FocusSelection, FocusSettingsPanelKey } from './focus-timer/types';
 import { getDefaultFocusBackgroundId } from './focus-timer/focusBackgroundAssets';
 import { FocusFullscreenScene } from './focus-timer/FocusFullscreenScene';
@@ -374,6 +375,78 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
     playSfx,
     onSessionCompleted: () => refreshAfterSessionCompletedRef.current(),
   });
+
+  const [clockJumpSnapshot, setClockJumpSnapshot] = React.useState<FocusSessionSnapshot | null>(null);
+  const clockJumpNoticeKeyRef = React.useRef<string | null>(null);
+
+  React.useEffect(() => {
+    const api = typeof window === 'undefined' ? undefined : window.electronAPI;
+    if (!api) return undefined;
+    let cancelled = false;
+    let hasLive = false;
+    let lastSeq = -1;
+
+    const commit = (next: FocusSessionSnapshot | null | undefined) => {
+      if (!next) return;
+      if (typeof next.seq === 'number') {
+        if (next.seq < lastSeq) return;
+        lastSeq = next.seq;
+      }
+      setClockJumpSnapshot(next);
+    };
+
+    const unsubscribe = api.focusSessionSubscribe?.((next) => {
+      hasLive = true;
+      commit(next);
+    });
+    void api.focusSessionGetSnapshot?.().then((next) => {
+      if (!cancelled && !hasLive) {
+        commit(next);
+      }
+    }).catch(() => undefined);
+
+    return () => {
+      cancelled = true;
+      unsubscribe?.();
+    };
+  }, []);
+
+  const controllerStateWithGap = controller.state as typeof controller.state & {
+    pendingClockJumpGapMs?: number;
+    seq?: number;
+  };
+  const pendingClockJumpGapMs =
+    controllerStateWithGap.pendingClockJumpGapMs ?? clockJumpSnapshot?.pendingClockJumpGapMs;
+  const clockJumpStatus = controllerStateWithGap.pendingClockJumpGapMs !== undefined
+    ? controllerStateWithGap.status
+    : (clockJumpSnapshot?.status ?? controllerStateWithGap.status);
+  const clockJumpSeq = controllerStateWithGap.seq ?? clockJumpSnapshot?.seq;
+  const clockJumpElapsedMs = controllerStateWithGap.pendingClockJumpGapMs !== undefined
+    ? controllerStateWithGap.elapsedMs
+    : (clockJumpSnapshot?.elapsedMs ?? controllerStateWithGap.elapsedMs);
+
+  React.useEffect(() => {
+    if (
+      clockJumpStatus !== 'paused'
+      || typeof pendingClockJumpGapMs !== 'number'
+      || pendingClockJumpGapMs <= 0
+    ) {
+      clockJumpNoticeKeyRef.current = null;
+      return;
+    }
+
+    const dedupeKey = clockJumpSeq !== undefined
+      ? `seq:${clockJumpSeq}:${pendingClockJumpGapMs}`
+      : `elapsed:${clockJumpElapsedMs}:${pendingClockJumpGapMs}`;
+    if (clockJumpNoticeKeyRef.current === dedupeKey) {
+      return;
+    }
+    clockJumpNoticeKeyRef.current = dedupeKey;
+    messageApi.warning({
+      key: 'focus-clock-jump',
+      content: '检测到系统时间向前跳变或长时间休眠，已为你自动暂停计时，确认后可继续。',
+    });
+  }, [clockJumpElapsedMs, clockJumpSeq, clockJumpStatus, messageApi, pendingClockJumpGapMs]);
 
   const timeDisplay = React.useMemo(
     () => buildFocusTimeDisplay(controller.state, displaySettings, currentTime),

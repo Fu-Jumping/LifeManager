@@ -278,6 +278,13 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
 
     let cancelled = false;
     const loadData = async () => {
+      setExistingRecord(null);
+      setQuality(3);
+      setSelectedTags([]);
+      setDurationMinutesState(0);
+      setLatencyMinutesState(undefined);
+      setDuration(formatDurationLabel(null));
+      form.resetFields();
       setIsFormReady(false);
       setLoadError(null);
       initialSnapshotRef.current = null;
@@ -516,7 +523,14 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
   };
 
   const handleDelete = async () => {
-    if (!visible || !existingRecord || submittingRef.current) {
+    if (
+      !visible
+      || !existingRecord
+      || !isFormReady
+      || loadError
+      || existingRecord.date !== currentDate
+      || submittingRef.current
+    ) {
       return;
     }
 
@@ -620,6 +634,9 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
   };
 
   const canSave = isFormReady && !loadError;
+  const canDelete = Boolean(
+    existingRecord && isFormReady && !loadError && existingRecord.date === currentDate,
+  );
   const timePickerClassNames = { popup: { root: paperFloatingPanelClassNames.datePicker } };
   const selectClassNames = { popup: { root: paperFloatingPanelClassNames.select } };
 
@@ -641,7 +658,7 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
         dataTestId="sleep-record-paper-modal"
         className="sleep-record-paper-modal"
         footer={[
-          existingRecord ? (
+          canDelete ? (
             <DSButton
               key="delete"
               mode="outlined"
@@ -649,7 +666,7 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
               className="sleep-record-paper-form__delete"
               onClick={() => void handleDelete()}
               loading={loading}
-              disabled={loading}
+              disabled={!canDelete || loading}
             >
               删除记录
             </DSButton>

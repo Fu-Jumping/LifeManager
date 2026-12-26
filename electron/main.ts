@@ -158,6 +158,7 @@ import {
   revokeSessionAuthorizedMediaPath,
 } from './mediaAccess';
 import { filePathToLifeManagerFileUrl } from '../src/utils/urlUtils';
+import { cleanupOrphanedDietMediaFiles } from './dietMediaCleanup';
 import {
   MAX_SAVE_IMAGE_BASE64_LENGTH,
   normalizeSavedImageExtension,
@@ -392,6 +393,10 @@ let lastFocusPhaseChangedNotificationKey: string | null = null;
 let powerResumeListenerRegistered = false;
 let memoryConsolidationTimer: ReturnType<typeof setTimeout> | null = null;
 let startupFocusTrayRetryTimer: ReturnType<typeof setTimeout> | null = null;
+let dietMediaCleanupTimer: ReturnType<typeof setTimeout> | null = null;
+let dietMediaCleanupInFlight: Promise<void> | null = null;
+const DIET_MEDIA_CLEANUP_DEBOUNCE_MS = 5_000;
+const DIET_MEDIA_STARTUP_CLEANUP_DELAY_MS = 3_000;
 const pendingThumbnailBuffers = new Map<string, Promise<Buffer | null>>();
 
 const safeWebContentsSend = (
@@ -936,6 +941,56 @@ const clearStartupFocusTrayRetryTimer = () => {
     clearTimeout(startupFocusTrayRetryTimer);
     startupFocusTrayRetryTimer = null;
   }
+};
+
+const clearDietMediaCleanupTimer = () => {
+  if (dietMediaCleanupTimer) {
+    clearTimeout(dietMediaCleanupTimer);
+    dietMediaCleanupTimer = null;
+  }
+};
+
+const runDietMediaCleanupNow = async (): Promise<void> => {
+  if (dietMediaCleanupInFlight) {
+    return dietMediaCleanupInFlight;
+  }
+  if (isAppQuitting || isBackupInFlightSafe() || leaseManager?.isWriteLeaseActive()) {
+    return;
+  }
+  let dietRecords: DBData['dietRecords'];
+  try {
+    dietRecords = getMainDB().data.dietRecords;
+  } catch {
+    return;
+  }
+  const userDataDir = app.getPath('userData');
+  const task = cleanupOrphanedDietMediaFiles({
+    userDataDir,
+    dietRecords,
+  })
+    .then(() => undefined)
+    .catch((error) => {
+      console.warn('[DietMediaCleanup] Failed to clean orphaned diet media:', error);
+    })
+    .finally(() => {
+      if (dietMediaCleanupInFlight === task) {
+        dietMediaCleanupInFlight = null;
+      }
+    });
+  dietMediaCleanupInFlight = task;
+  return task;
+};
+
+const scheduleDietMediaCleanup = (delayMs = DIET_MEDIA_CLEANUP_DEBOUNCE_MS) => {
+  if (isAppQuitting) {
+    return;
+  }
+  clearDietMediaCleanupTimer();
+  dietMediaCleanupTimer = setTimeout(() => {
+    dietMediaCleanupTimer = null;
+    void runDietMediaCleanupNow();
+  }, delayMs);
+  dietMediaCleanupTimer.unref?.();
 };
 
 const flushStartupDeferredFocusTray = async (
@@ -2119,12 +2174,18 @@ const setupExternalAgentRuntime = () => {
         ),
       );
     },
+    onDbCollectionsWritten: (changedKeys) => {
+      if (changedKeys.includes('dietRecords')) {
+        scheduleDietMediaCleanup();
+      }
+    },
     onSqliteSwapped: () => {
       cachedSqliteDb = null;
       cachedFtsRepo = null;
       resetStateAfterDatabaseChange();
     },
     onDatabaseCleared: () => {
+      clearDietMediaCleanupTimer();
       cachedSqliteDb = null;
       cachedFtsRepo = null;
       resetStateAfterDatabaseChange();
@@ -2576,6 +2637,9 @@ if (acquiredSingleInstanceLock) {
   setupFocusSessionRuntime();
   agentService = buildAIAgentService();
   setupExternalAgentRuntime();
+  if (!process.env.VITEST) {
+    scheduleDietMediaCleanup(DIET_MEDIA_STARTUP_CLEANUP_DELAY_MS);
+  }
   void focusSessionRuntime?.restoreOrFlushRecoveryOnStartup().catch((error) => {
     console.error('[FocusRecovery] Failed to restore or flush recovery draft on startup:', error);
   });
@@ -4189,6 +4253,7 @@ if (acquiredSingleInstanceLock) {
       clearTimeout(memoryConsolidationTimer);
       memoryConsolidationTimer = null;
     }
+    clearDietMediaCleanupTimer();
     clearStartupFocusTrayRetryTimer();
     cancelAllAIRuns();
     if (uiZoomPersistTimer) {

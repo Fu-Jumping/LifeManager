@@ -1,29 +1,38 @@
 import '@testing-library/jest-dom';
 import { App as AntdApp } from 'antd';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
-import type { Task } from '../../../types';
+import { resetRawDbSnapshotForTests } from '../../../services/dbSnapshot';
+import type { DBData, Task } from '../../../types';
 import ProjectQuickEditModal from './ProjectQuickEditModal';
 
-const saveTask = vi.fn<(task: Task, ...args: unknown[]) => Promise<void>>(async () => undefined);
 const softDeleteTask = vi.fn(async () => ({ changed: true }));
-const softDeleteTaskProgressRecords = vi.fn(async () => ({ changed: true, removedCount: 1, progressRecords: [] }));
-const findTaskById = vi.fn(async (): Promise<Task | undefined> => undefined);
 
 vi.mock('../../../commands/tasks', () => ({
-  saveTask: (...args: unknown[]) => saveTask(...(args as [Task, ...unknown[]])),
   softDeleteTask: (...args: unknown[]) => softDeleteTask(...(args as [])),
 }));
 
-vi.mock('../../../commands/taskProgress', () => ({
-  softDeleteTaskProgressRecords: (...args: unknown[]) => softDeleteTaskProgressRecords(...(args as [])),
-}));
-
-vi.mock('../../../repositories/taskRepository', () => ({
-  taskRepository: {
-    findById: (...args: unknown[]) => findTaskById(...(args as [])),
-  },
-}));
+const createEmptyDb = (): DBData => ({
+  tasks: [],
+  taskOccurrences: [],
+  habits: [],
+  habitRecords: [],
+  focusLogs: [],
+  progressRecords: [],
+  countdowns: [],
+  journals: {},
+  dailyStats: [],
+  courses: [],
+  courseExceptions: [],
+  semesters: [],
+  weeklyReviews: [],
+  sleepRecords: [],
+  dietRecords: [],
+  dietFavorites: [],
+  waterRecords: [],
+  reflectionLetters: [],
+  settings: undefined,
+});
 
 const projectTask: Task = {
   id: 'proj-1',
@@ -55,16 +64,35 @@ const renderModal = (task?: Task | null) => {
 };
 
 describe('ProjectQuickEditModal（原型 #new-project-dialog）', () => {
+  let mockDb: DBData;
+  let dbWriteSpy: ReturnType<typeof vi.fn>;
+  let dbUpdateSpy: ReturnType<typeof vi.fn>;
+
   beforeEach(() => {
-    saveTask.mockClear();
     softDeleteTask.mockClear();
-    softDeleteTaskProgressRecords.mockClear();
-    findTaskById.mockReset().mockImplementation(async (id?: unknown) => (
-      id === projectTask.id ? projectTask : undefined
-    ));
+    resetRawDbSnapshotForTests();
+    mockDb = createEmptyDb();
+    mockDb.tasks = [{ ...projectTask }];
+
+    dbUpdateSpy = vi.fn(async (key: keyof DBData, value: unknown) => {
+      (mockDb as unknown as Record<string, unknown>)[String(key)] = value;
+      return mockDb;
+    });
+    dbWriteSpy = vi.fn(async (patch: Partial<DBData>) => {
+      mockDb = { ...mockDb, ...patch };
+      return mockDb;
+    });
+
+    (window as unknown as { electronAPI: unknown }).electronAPI = {
+      dbRead: vi.fn(async () => mockDb),
+      dbUpdate: dbUpdateSpy,
+      dbWrite: dbWriteSpy,
+      dbGetGenerations: vi.fn(async () => ({ collectionGenerations: {} })),
+    };
   });
 
-  it('renders the prototype compact fields and saves a new project task through saveTask', async () => {
+  it('renders the prototype compact fields and saves a new project task through atomic command', async () => {
+    mockDb.tasks = [];
     const { onSaved } = renderModal(null);
 
     // 原型字段组（原型行 24909-24964）：名称/推进方式/单位/目标总量/单步步长/截止日期/标识色 5 色。
@@ -87,8 +115,8 @@ describe('ProjectQuickEditModal（原型 #new-project-dialog）', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '保存' }));
 
-    await waitFor(() => expect(saveTask).toHaveBeenCalledTimes(1));
-    const saved = saveTask.mock.calls[0][0] as Task;
+    await waitFor(() => expect(dbWriteSpy).toHaveBeenCalledTimes(1));
+    const saved = mockDb.tasks[0] as Task;
     expect(saved.dateMode).toBe('progress');
     expect(saved.title).toBe('高数错题二刷');
     expect(saved.progressConfig).toMatchObject({ type: 'count', total: 10, unit: '套', currentCount: 0 });
@@ -130,8 +158,8 @@ describe('ProjectQuickEditModal（原型 #new-project-dialog）', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '保存' }));
 
-    await waitFor(() => expect(saveTask).toHaveBeenCalledTimes(1));
-    const saved = saveTask.mock.calls[0][0] as Task;
+    await waitFor(() => expect(dbWriteSpy).toHaveBeenCalledTimes(1));
+    const saved = mockDb.tasks.find((t) => t.id === 'proj-1') as Task;
     // 项目字段合并：其余字段（描述/startDate/createdAt/currentCount）原样保留。
     expect(saved.description).toBe('阶段目标拆解');
     expect(saved.startDate).toBe('2026-12-01');
@@ -175,11 +203,11 @@ describe('ProjectQuickEditModal（原型 #new-project-dialog）', () => {
   });
 
   it('PRJ-04: merges latest db task timeSpent, updates projectMeta.kind on endDate clear, and cleans progress fields on kind switch', async () => {
-    findTaskById.mockResolvedValueOnce({
+    mockDb.tasks = [{
       ...projectTask,
       timeSpent: 45,
       endDate: undefined,
-    });
+    }];
     const noEndTask: Task = { ...projectTask, endDate: undefined };
     const { onSaved } = renderModal(noEndTask);
 
@@ -196,8 +224,8 @@ describe('ProjectQuickEditModal（原型 #new-project-dialog）', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '保存' }));
 
-    await waitFor(() => expect(saveTask).toHaveBeenCalledTimes(1));
-    const saved = saveTask.mock.calls[0][0] as Task;
+    await waitFor(() => expect(dbWriteSpy).toHaveBeenCalledTimes(1));
+    const saved = mockDb.tasks.find((t) => t.id === 'proj-1') as Task;
     expect(saved.timeSpent).toBe(45);
     expect(saved.projectMeta?.kind).toBe('continuous');
     expect(saved.progressConfig?.type).toBe('time');
@@ -207,6 +235,7 @@ describe('ProjectQuickEditModal（原型 #new-project-dialog）', () => {
   });
 
   it('PRJ-05: allows temporary empty string in numeric steppers and clamps on blur / submit', async () => {
+    mockDb.tasks = [];
     const { onSaved } = renderModal(null);
 
     fireEvent.change(screen.getByLabelText('名称'), { target: { value: '草稿测试' } });
@@ -225,19 +254,20 @@ describe('ProjectQuickEditModal（原型 #new-project-dialog）', () => {
     // 提交时 step 会被夹取到 total=25
     fireEvent.click(screen.getByRole('button', { name: '保存' }));
 
-    await waitFor(() => expect(saveTask).toHaveBeenCalledTimes(1));
-    const saved = saveTask.mock.calls[0][0] as Task;
+    await waitFor(() => expect(dbWriteSpy).toHaveBeenCalledTimes(1));
+    const saved = mockDb.tasks[0] as Task;
     expect(saved.progressConfig?.total).toBe(25);
     expect(onSaved).toHaveBeenCalledWith(25, saved.id);
   });
 
   it('rejects whitespace-only title, trims valid title, converts time units sensibly, and guards delete double-click', async () => {
+    mockDb.tasks = [];
     renderModal(null);
 
     fireEvent.change(screen.getByLabelText('名称'), { target: { value: '   ' } });
     fireEvent.click(screen.getByRole('button', { name: '保存' }));
     expect(await screen.findByText('请输入名称', undefined, { timeout: 5000 })).toBeInTheDocument();
-    expect(saveTask).not.toHaveBeenCalled();
+    expect(dbWriteSpy).not.toHaveBeenCalled();
 
     // 切到时长累计，再从分钟切到小时：600 分钟/步长30 -> 10 小时/步长0.5
     const kindInput = screen.getByLabelText('推进方式');
@@ -268,8 +298,8 @@ describe('ProjectQuickEditModal（原型 #new-project-dialog）', () => {
 
     fireEvent.change(screen.getByLabelText('名称'), { target: { value: '  剪辑练习  ' } });
     fireEvent.click(screen.getByRole('button', { name: '保存' }));
-    await waitFor(() => expect(saveTask).toHaveBeenCalledTimes(1));
-    expect((saveTask.mock.calls[0][0] as Task).title).toBe('剪辑练习');
+    await waitFor(() => expect(dbWriteSpy).toHaveBeenCalledTimes(1));
+    expect((mockDb.tasks[0] as Task).title).toBe('剪辑练习');
 
     // 编辑态删除防重入
     let resolveDelete!: () => void;
@@ -297,11 +327,11 @@ describe('ProjectQuickEditModal（原型 #new-project-dialog）', () => {
     await waitFor(() => {
       expect(screen.getByText('截止日期不能早于开始日期')).toBeInTheDocument();
     });
-    expect(saveTask).not.toHaveBeenCalled();
+    expect(dbWriteSpy).not.toHaveBeenCalled();
   });
 
   it('TASKS-3: soft-deletes abandoned progress records and strips legacy logs when switching progress kind', async () => {
-    findTaskById.mockResolvedValueOnce({
+    mockDb.tasks = [{
       ...projectTask,
       progressConfig: {
         type: 'count',
@@ -310,10 +340,13 @@ describe('ProjectQuickEditModal（原型 #new-project-dialog）', () => {
         currentCount: 5,
         logs: [{ date: '2026-12-05', value: 5, absoluteValue: 5, timestamp: 1733356800000 }],
       },
-    });
+    }];
+    mockDb.progressRecords = [
+      { id: 'rec-count-1', taskId: 'proj-1', date: '2026-12-05', unitType: 'count', delta: 5, createdAt: '2026-12-05T08:00:00.000Z' },
+    ];
     const { onSaved } = renderModal(projectTask);
 
-    // 从「计数推进」切换到「天数坚持」（列表第 3 项，向下两格或一格需按实际选项顺序：计数推进/时长累计/天数坚持）
+    // 从「计数推进」切换到「天数坚持」
     const kindInput = screen.getByLabelText('推进方式');
     fireEvent.mouseDown(kindInput);
     const dayKindOption = await screen.findByText('天数坚持');
@@ -325,8 +358,8 @@ describe('ProjectQuickEditModal（原型 #new-project-dialog）', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '保存' }));
 
-    await waitFor(() => expect(saveTask).toHaveBeenCalledTimes(1));
-    const saved = saveTask.mock.calls[0][0] as Task;
+    await waitFor(() => expect(dbWriteSpy).toHaveBeenCalledTimes(1));
+    const saved = mockDb.tasks.find((t) => t.id === 'proj-1') as Task;
     expect(saved.progressConfig).toEqual({
       type: 'count',
       unit: '天',
@@ -334,21 +367,20 @@ describe('ProjectQuickEditModal（原型 #new-project-dialog）', () => {
       currentCount: 0,
     });
     expect(saved.progressConfig?.logs).toBeUndefined();
-    expect(softDeleteTaskProgressRecords).toHaveBeenCalledWith(
-      'proj-1',
-      { excludeUnitType: 'day' },
-      expect.any(String),
-    );
+    expect(mockDb.progressRecords.find((r) => r.id === 'rec-count-1')?.deletedAt).toBeTruthy();
     expect(onSaved).toHaveBeenCalledWith(1, 'proj-1');
   });
 
   it('TASKS-3: does not soft-delete progress records when saving without switching progress kind', async () => {
+    mockDb.progressRecords = [
+      { id: 'rec-count-keep', taskId: 'proj-1', date: '2026-12-05', unitType: 'count', delta: 5, createdAt: '2026-12-05T08:00:00.000Z' },
+    ];
     renderModal(projectTask);
     fireEvent.click(screen.getByRole('button', { name: '增加目标总量' }));
     fireEvent.click(screen.getByRole('button', { name: '保存' }));
 
-    await waitFor(() => expect(saveTask).toHaveBeenCalledTimes(1));
-    expect(softDeleteTaskProgressRecords).not.toHaveBeenCalled();
+    await waitFor(() => expect(dbWriteSpy).toHaveBeenCalledTimes(1));
+    expect(mockDb.progressRecords.find((r) => r.id === 'rec-count-keep')?.deletedAt).toBeUndefined();
   });
 
   it('PC-5: prompts unsaved-changes confirmation when closing after editing 目标总量 or 单步步长 via QuickEditStepper', async () => {
@@ -386,11 +418,11 @@ describe('ProjectQuickEditModal（原型 #new-project-dialog）', () => {
     expect(
       await screen.findByText('计数推进不能使用「天」作为单位，请将推进方式切换为「天数坚持」', undefined, { timeout: 5000 }),
     ).toBeInTheDocument();
-    expect(saveTask).not.toHaveBeenCalled();
-    expect(softDeleteTaskProgressRecords).not.toHaveBeenCalled();
+    expect(dbWriteSpy).not.toHaveBeenCalled();
   });
 
   it('T07-03: preserves decimal hours (0.5 / 1.5) in quick edit modal and converts 90 minutes accurately', async () => {
+    mockDb.tasks = [];
     const { onSaved } = renderModal(null);
 
     fireEvent.change(screen.getByLabelText('名称'), { target: { value: '精听训练' } });
@@ -426,20 +458,26 @@ describe('ProjectQuickEditModal（原型 #new-project-dialog）', () => {
     });
 
     fireEvent.click(screen.getByRole('button', { name: '保存' }));
-    await waitFor(() => expect(saveTask).toHaveBeenCalledTimes(1));
-    const saved = saveTask.mock.calls[0][0] as Task;
+    await waitFor(() => expect(dbWriteSpy).toHaveBeenCalledTimes(1));
+    const saved = mockDb.tasks[0] as Task;
     expect(saved.progressConfig).toMatchObject({ type: 'time', unit: '小时', total: 1.5 });
     expect(onSaved).toHaveBeenCalledWith(0.5, saved.id);
   });
 
-  it('T07-10: resets timeSpent to 0 when switching from duration to count so switching back to duration does not resurrect stale timeSpent', async () => {
+  it('T07-10: resets timeSpent to 0 and clears focusLog task links when choosing reset on duration -> count conversion', async () => {
     const durationTask: Task = {
       ...projectTask,
       id: 'proj-duration-reset',
       timeSpent: 120,
       progressConfig: { type: 'time', total: 300, unit: '分钟' },
     };
-    findTaskById.mockResolvedValueOnce(durationTask);
+    mockDb.tasks = [durationTask];
+    mockDb.progressRecords = [
+      { id: 'rec-min-1', taskId: 'proj-duration-reset', date: '2026-12-05', unitType: 'minute', delta: 120, createdAt: '2026-12-05T08:00:00.000Z' },
+    ];
+    mockDb.focusLogs = [
+      { id: 'flog-1', taskId: 'proj-duration-reset', date: '2026-12-05', startTime: '09:00', endTime: '11:00', duration: 120, tag: '学习' },
+    ];
     renderModal(durationTask);
 
     const kindInput = screen.getByLabelText('推进方式');
@@ -458,15 +496,117 @@ describe('ProjectQuickEditModal（原型 #new-project-dialog）', () => {
     });
 
     fireEvent.click(screen.getByRole('button', { name: '保存' }));
-    await waitFor(() => expect(saveTask).toHaveBeenCalledTimes(1));
+    const resetBtn = await screen.findByRole('button', { name: '清零已投入时长' });
+    fireEvent.click(resetBtn);
 
-    const saved = saveTask.mock.calls[0][0] as Task;
+    await waitFor(() => expect(dbWriteSpy).toHaveBeenCalledTimes(1));
+
+    const saved = mockDb.tasks.find((t) => t.id === 'proj-duration-reset') as Task;
     expect(saved.timeSpent).toBe(0);
     expect(saved.progressConfig).toMatchObject({ type: 'count', unit: '套', total: 10, currentCount: 0 });
-    expect(softDeleteTaskProgressRecords).toHaveBeenCalledWith(
-      'proj-duration-reset',
-      { excludeUnitType: 'count' },
-      expect.any(String),
+    expect(mockDb.progressRecords.find((r) => r.id === 'rec-min-1')?.deletedAt).toBeTruthy();
+    expect(mockDb.focusLogs[0].taskId).toBeUndefined();
+  });
+
+  it('AUD-004: preserves concurrent currentCount/timeSpent on save, keeps modal open on transient read error, and closes only when task is genuinely deleted', async () => {
+    // 1) 并发新增进度后在快捷编辑弹窗只改标题：必须保留并发增大的 currentCount=9 和 timeSpent=80
+    mockDb.tasks = [{
+      ...projectTask,
+      progressConfig: { type: 'count', total: 10, unit: '套', currentCount: 9 },
+      timeSpent: 80,
+    }];
+    const { onSaved } = renderModal(projectTask);
+    fireEvent.change(screen.getByLabelText('名称'), { target: { value: '并发保留标题' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+
+    await waitFor(() => expect(dbWriteSpy).toHaveBeenCalledTimes(1));
+    const saved = mockDb.tasks.find((t) => t.id === 'proj-1') as Task;
+    expect(saved.title).toBe('并发保留标题');
+    expect(saved.progressConfig?.currentCount).toBe(9);
+    expect(saved.timeSpent).toBe(80);
+    expect(onSaved).toHaveBeenCalledWith(1, 'proj-1');
+    cleanup();
+
+    // 2) 瞬时读库异常时保留弹窗与用户输入，不误报“该项目已被删除”
+    (window as unknown as { electronAPI: { dbRead: ReturnType<typeof vi.fn> } }).electronAPI.dbRead.mockRejectedValueOnce(
+      new Error('SQLITE_BUSY'),
     );
+    const { onClose: onCloseErr } = renderModal(projectTask);
+    fireEvent.change(screen.getByLabelText('名称'), { target: { value: '未丢失编辑' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+
+    expect(await screen.findByText('保存项目失败，请重试')).toBeInTheDocument();
+    expect(onCloseErr).not.toHaveBeenCalled();
+    expect((screen.getByLabelText('名称') as HTMLInputElement).value).toBe('未丢失编辑');
+    cleanup();
+
+    // 3) 若数据库中确实已删除该项目，才提示并关闭弹窗
+    mockDb.tasks = [{ ...projectTask, deletedAt: '2026-12-02T00:00:00.000Z' }];
+    const { onClose: onCloseDeleted } = renderModal(projectTask);
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+    expect(await screen.findByText('该项目已被删除')).toBeInTheDocument();
+    await waitFor(() => expect(onCloseDeleted).toHaveBeenCalledTimes(1));
+  });
+
+  it('AUD-005: supports keep vs cancel vs reset in 3-button confirm for both count->minute and minute->count conversions', async () => {
+    // 1) count -> minute 且已有 timeSpent=90：选「保留历史专注时长（90 分钟）」保留 timeSpent=90；选「取消」中止写盘
+    const countWithHistory: Task = {
+      ...projectTask,
+      id: 'proj-keep-hist',
+      timeSpent: 90,
+      progressConfig: { type: 'count', total: 10, unit: '套', currentCount: 4 },
+    };
+    mockDb.tasks = [countWithHistory];
+    const { onSaved } = renderModal(countWithHistory);
+
+    const kindInput = screen.getByLabelText('推进方式');
+    fireEvent.focus(kindInput);
+    fireEvent.keyDown(kindInput, { key: 'ArrowDown', keyCode: 40 });
+    fireEvent.keyDown(kindInput, { key: 'ArrowDown', keyCode: 40 });
+    fireEvent.keyDown(kindInput, { key: 'Enter', keyCode: 13 });
+    await waitFor(() => {
+      expect((screen.getByLabelText('目标总量') as HTMLInputElement).value).toBe('600');
+    });
+
+    // 先点保存再点「取消」：不写库
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+    const cancelConfirmBtn = await screen.findByRole('button', { name: '取消' });
+    fireEvent.click(cancelConfirmBtn);
+    expect(dbWriteSpy).not.toHaveBeenCalled();
+
+    // 再次保存并选「保留历史专注时长（90 分钟）」
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+    fireEvent.click(await screen.findByRole('button', { name: '保留历史专注时长（90 分钟）' }));
+    await waitFor(() => expect(dbWriteSpy).toHaveBeenCalledTimes(1));
+    expect(mockDb.tasks[0].timeSpent).toBe(90);
+    expect(mockDb.tasks[0].progressConfig?.type).toBe('time');
+    expect(onSaved).toHaveBeenCalled();
+    cleanup();
+
+    // 2) minute -> count 且已有 timeSpent=120：选「保留已投入时长（120 分钟）」不静默归零
+    const minuteTask: Task = {
+      ...projectTask,
+      id: 'proj-keep-min',
+      timeSpent: 120,
+      progressConfig: { type: 'time', total: 300, unit: '分钟' },
+    };
+    mockDb.tasks = [minuteTask];
+    renderModal(minuteTask);
+    const kindInput2 = screen.getByLabelText('推进方式');
+    fireEvent.mouseDown(kindInput2);
+    const countOpt = await waitFor(() => {
+      const found = Array.from(document.querySelectorAll('.ant-select-item-option')).find(
+        (n) => n.textContent?.trim() === '计数推进',
+      );
+      expect(found).toBeTruthy();
+      return found as HTMLElement;
+    });
+    fireEvent.click(countOpt);
+
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+    fireEvent.click(await screen.findByRole('button', { name: '保留已投入时长（120 分钟）' }));
+    await waitFor(() => expect(dbWriteSpy).toHaveBeenCalledTimes(2));
+    expect(mockDb.tasks[0].timeSpent).toBe(120);
+    expect(mockDb.tasks[0].progressConfig?.type).toBe('count');
   });
 });

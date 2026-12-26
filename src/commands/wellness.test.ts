@@ -653,4 +653,103 @@ describe('wellness commands', () => {
     );
     expect(selfRenamed.record.name).toBe('Coffee');
   });
+
+  it('AUD-065: importSleepCsvBatch supports nap-only days, night supplementation onto manual naps, legacy awakenings=25 without false conflict, and idempotent re-import', async () => {
+    let store: SleepRecord[] = [
+      // 手动纯午睡记录（无夜间睡眠），后续应可补全导入的夜间睡眠
+      createSleepRecord({
+        id: 'sleep-manual-nap',
+        date: '2026-03-02',
+        bedTime: '',
+        wakeTime: '',
+        duration: 0,
+        source: 'manual',
+        naps: [
+          {
+            id: 'manual-nap-1',
+            startTime: '13:00',
+            endTime: '13:30',
+            duration: 30,
+            source: 'manual',
+          },
+        ],
+      }),
+      // 历史旧记录夜醒次数为 25，而新导入行不携带夜醒次数 -> 不应触发 manual-priority-merge 冲突
+      createSleepRecord({
+        id: 'sleep-legacy-awakenings',
+        date: '2026-03-03',
+        bedTime: '23:00',
+        wakeTime: '07:00',
+        duration: 480,
+        nightAwakenings: 25,
+        source: 'manual',
+      }),
+    ];
+
+    const writeSleepRecords = vi.fn(async (records: SleepRecord[]) => {
+      store = records;
+      return records;
+    });
+    const commands = createWellnessCommands({
+      wellnessRepo: {
+        readSleepRecords: async () => store,
+        writeSleepRecords,
+        readDietRecords: async () => [],
+        writeDietRecords: async (records) => records,
+        readDietFavorites: async () => [],
+        writeDietFavorites: async (records) => records,
+        readWaterRecords: async () => [],
+        writeWaterRecords: async (records) => records,
+      },
+    });
+
+    const firstImport = await commands.importSleepCsvBatch(
+      [
+        // 纯午睡两段（03-01 无记录）
+        { date: '2026-03-01', bedTime: '13:10', wakeTime: '13:45', source: 'import-huawei' },
+        { date: '2026-03-01', bedTime: '16:00', wakeTime: '16:25', source: 'import-huawei' },
+        // 补全 03-02 手动纯午睡记录的夜间睡眠
+        { date: '2026-03-02', bedTime: '23:20', wakeTime: '06:50', source: 'import-huawei' },
+        // 03-03 不含 nightAwakenings
+        { date: '2026-03-03', bedTime: '23:10', wakeTime: '07:10', source: 'import-huawei' },
+      ],
+      '2026-03-04T09:00:00.000Z',
+    );
+
+    expect(firstImport.result.created).toBe(1);
+    expect(firstImport.result.updated).toBe(1);
+    expect(firstImport.result.skipped).toBe(1);
+    expect(firstImport.result.conflicts.map((c) => c.date)).toEqual(['2026-03-02']);
+
+    const napOnlyDay = store.find((r) => r.date === '2026-03-01')!;
+    expect(napOnlyDay.bedTime).toBe('');
+    expect(napOnlyDay.wakeTime).toBe('');
+    expect(napOnlyDay.duration).toBe(0);
+    expect(napOnlyDay.naps).toHaveLength(2);
+    const savedNapIds = napOnlyDay.naps!.map((n) => n.id);
+    const savedUpdatedAt = napOnlyDay.updatedAt;
+
+    const supplementedManual = store.find((r) => r.date === '2026-03-02')!;
+    expect(supplementedManual.source).toBe('manual');
+    expect(supplementedManual.bedTime).toBe('23:20');
+    expect(supplementedManual.wakeTime).toBe('06:50');
+    expect(supplementedManual.duration).toBe(450);
+    expect(supplementedManual.naps).toHaveLength(1);
+
+    // 重复导入同一份非手动纯午睡数据 -> skipped，且不改写 updatedAt 与 nap.id
+    writeSleepRecords.mockClear();
+    const repeatImport = await commands.importSleepCsvBatch(
+      [
+        { date: '2026-03-01', bedTime: '13:10', wakeTime: '13:45', source: 'import-huawei' },
+        { date: '2026-03-01', bedTime: '16:00', wakeTime: '16:25', source: 'import-huawei' },
+      ],
+      '2026-03-04T10:00:00.000Z',
+    );
+    expect(repeatImport.result.skipped).toBe(1);
+    expect(repeatImport.result.updated).toBe(0);
+    expect(writeSleepRecords).not.toHaveBeenCalled();
+    const napOnlyAfter = store.find((r) => r.date === '2026-03-01')!;
+    expect(napOnlyAfter.updatedAt).toBe(savedUpdatedAt);
+    expect(napOnlyAfter.naps!.map((n) => n.id)).toEqual(savedNapIds);
+  });
 });

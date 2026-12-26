@@ -4,6 +4,7 @@ import type { Course, CourseException, Semester, Task, TaskOccurrenceRecord, Tas
 import { CAL_LAYERS, type CalendarLayerKey, layerOfTask, SCENE_COLOR, sceneColor } from './calendarLayers';
 import { isImeComposingEvent } from '../../../utils/interactionGuards';
 import { isValidCalendarDate, resolveLogicalDate } from '../../../utils/logicalDate';
+import { resolveSemesterForWeek } from '../../../shared/courseVisibility';
 import { resolveTasksForDateRange } from '../../../services/recurringTasks';
 import {
   DEFAULT_CALENDAR_TASK_MINUTES,
@@ -51,6 +52,8 @@ type CalendarInspectorProps = {
   startHour: number;
   endHour: number;
   currentSemester?: Semester;
+  semesters?: Semester[] | null;
+  allCourses?: Course[];
   startOfWeek?: 0 | 1;
   dayStartHour?: number;
   logicalToday?: dayjs.Dayjs;
@@ -108,6 +111,8 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
   startHour,
   endHour,
   currentSemester,
+  semesters,
+  allCourses,
   startOfWeek = 1,
   dayStartHour,
   logicalToday: logicalTodayProp,
@@ -194,16 +199,39 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
   );
   const courseSlots = useMemo(() => (
     layers.courses
-      ? resolveActiveCourseSessionsForWeek(courses, weekDays, weekNum, courseExceptions, activeSemester, undefined, startOfWeek)
+      ? resolveActiveCourseSessionsForWeek(
+          courses,
+          weekDays,
+          weekNum,
+          courseExceptions,
+          activeSemester,
+          semesters,
+          startOfWeek,
+        )
       : []
-  ), [courses, weekDays, weekNum, courseExceptions, layers.courses, activeSemester, startOfWeek]);
+  ), [courses, weekDays, weekNum, courseExceptions, layers.courses, activeSemester, semesters, startOfWeek]);
   const prevWeekOvernightCourseSlots = useMemo(() => {
     if (!weekDays[0]) return [];
     const prevDateObj = weekDays[0].subtract(1, 'day');
-    const prevWeekNum = getSemesterWeek(prevDateObj, activeSemester, startOfWeek);
-    return resolveActiveCourseSessionsForWeek(courses, [prevDateObj], prevWeekNum, courseExceptions, activeSemester, undefined, startOfWeek)
-      .filter((session) => isOvernightTimeRange(session.startTime, session.endTime));
-  }, [activeSemester, courseExceptions, courses, startOfWeek, weekDays]);
+    const prevDateStr = prevDateObj.format('YYYY-MM-DD');
+    const prevSemester = semesters
+      ? resolveSemesterForWeek(semesters, prevDateStr, startOfWeek)
+      : activeSemester;
+    const prevWeekNum = getSemesterWeek(prevDateObj, prevSemester, startOfWeek);
+    const prevSourceCourses = allCourses ?? courses;
+    return resolveActiveCourseSessionsForWeek(
+      prevSourceCourses,
+      [prevDateObj],
+      prevWeekNum,
+      courseExceptions,
+      prevSemester,
+      semesters,
+      startOfWeek,
+    ).filter((session) => (
+      isOvernightTimeRange(session.startTime, session.endTime)
+      && parseTimeToMinutes(session.endTime) > 0
+    ));
+  }, [activeSemester, allCourses, courseExceptions, courses, semesters, startOfWeek, weekDays]);
   const summaryCourseSlots = useMemo(
     () => (layers.courses ? [...courseSlots, ...prevWeekOvernightCourseSlots] : []),
     [courseSlots, layers.courses, prevWeekOvernightCourseSlots],
@@ -289,10 +317,11 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
           weekNum,
           courseExceptions,
           semester: activeSemester,
+          semesters,
           startOfWeek,
         })
       : { schedule: undefined, sessionDate: undefined }
-  ), [activeSemester, course, courseExceptions, selected.scheduleId, selected.sessionDate, startOfWeek, weekDays, weekNum]);
+  ), [activeSemester, course, courseExceptions, selected.scheduleId, selected.sessionDate, semesters, startOfWeek, weekDays, weekNum]);
   const activeSchedule = courseAnchor.schedule;
   const scheduleDate = courseAnchor.sessionDate;
   const resolvedCourseException = useMemo(() => {
@@ -348,7 +377,7 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
         weekNum,
         courseExceptions,
         activeSemester,
-        undefined,
+        semesters,
         startOfWeek,
       ),
       ...prevWeekOvernightCourseSlots,
@@ -378,6 +407,7 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
     logicalTodayStr,
     prevWeekOvernightCourseSlots,
     quickTargetDateStr,
+    semesters,
     startHour,
     startOfWeek,
     task,

@@ -9,10 +9,12 @@ import {
   syncProjectTask,
 } from '../../../services/projectRules';
 import { resolveTaskProgressMetrics } from '../../../services/taskProgressMetrics';
-import { formatLogicalDate, normalizeDayStartHour } from '../../../utils/logicalDate';
+import { formatLogicalDate, isValidCalendarDate, normalizeDayStartHour } from '../../../utils/logicalDate';
 import { toAppUserFriendlyError } from '../../../shared/userFacingErrors';
 
 export const PROJECT_PROGRESS_FULL_BLOCK_MESSAGE = '进度已满，如需重新开启请先调低进度或调大目标';
+
+const RECURRING_OCCURRENCE_ID_REGEX = /^(.+):(\d{4}-\d{2}-\d{2})$/;
 
 export const hasProjectReachedTarget = (task: Task, date: string, dayStartHour = 0): boolean => {
   if (!isProjectTask(task)) return false;
@@ -22,6 +24,7 @@ export const hasProjectReachedTarget = (task: Task, date: string, dayStartHour =
 
 type UseTaskManagerActionsOptions = {
   tasks: Task[];
+  lookupTasks?: Task[];
   setTasks: (tasks: Task[]) => void;
   kanbanGroupBy?: 'status' | 'scene';
   logicalDate?: string;
@@ -34,6 +37,7 @@ type UseTaskManagerActionsOptions = {
 
 export function useTaskManagerActions({
   tasks,
+  lookupTasks,
   setTasks,
   kanbanGroupBy = 'status',
   logicalDate,
@@ -49,6 +53,50 @@ export function useTaskManagerActions({
     () => logicalDate || formatLogicalDate(undefined, normalizedDayStartHour),
     [logicalDate, normalizedDayStartHour],
   );
+  const findTargetTask = useCallback((taskId: string): Task | undefined => {
+    const matchedLookup = lookupTasks?.find((item) => item.id === taskId);
+    if (matchedLookup) {
+      return matchedLookup;
+    }
+
+    const matchedTask = tasks.find((item) => item.id === taskId);
+    if (matchedTask) {
+      return matchedTask;
+    }
+
+    const match = RECURRING_OCCURRENCE_ID_REGEX.exec(taskId);
+    if (!match) {
+      return undefined;
+    }
+
+    const [, baseTaskId, occurrenceDate] = match;
+    if (!baseTaskId || !isValidCalendarDate(occurrenceDate)) {
+      return undefined;
+    }
+
+    const baseTask = tasks.find(
+      (item) => !item.deletedAt && item.id === baseTaskId && item.dateMode === 'recurring',
+    );
+    if (!baseTask) {
+      return undefined;
+    }
+
+    return {
+      ...baseTask,
+      id: taskId,
+      planDate: occurrenceDate,
+      startDate: occurrenceDate,
+      dateMode: 'single',
+      recurringRule: undefined,
+      parentTaskId: undefined,
+      occurrenceMeta: {
+        taskId: baseTaskId,
+        occurrenceDate,
+        effectiveDate: occurrenceDate,
+        source: 'resolved-recurring-occurrence',
+      },
+    };
+  }, [lookupTasks, tasks]);
 
   const handleTaskUpdate = useCallback(async (task: Task): Promise<boolean> => {
     if (task.dateMode === 'recurring') {
@@ -61,7 +109,7 @@ export function useTaskManagerActions({
 
     try {
       const today = resolveToday();
-      const originalTask = tasks.find((item) => item.id === task.id);
+      const originalTask = findTargetTask(task.id);
       let nextTask = task;
 
       if (originalTask && isProjectTask(originalTask)) {
@@ -130,7 +178,7 @@ export function useTaskManagerActions({
     } finally {
       updatingTaskIdsRef.current.delete(task.id);
     }
-  }, [normalizedDayStartHour, onError, onRefreshData, onWarning, resolveToday, setTasks, tasks]);
+  }, [findTargetTask, normalizedDayStartHour, onError, onRefreshData, onWarning, resolveToday, setTasks]);
 
   const handleDelete = useCallback(async (task: Task): Promise<boolean> => {
     try {
@@ -162,7 +210,7 @@ export function useTaskManagerActions({
       return;
     }
 
-    const targetTask = tasks.find((task) => task.id === draggableId);
+    const targetTask = findTargetTask(draggableId);
     if (!targetTask || updatingTaskIdsRef.current.has(draggableId)) return;
     updatingTaskIdsRef.current.add(draggableId);
 
@@ -255,7 +303,7 @@ export function useTaskManagerActions({
     } finally {
       updatingTaskIdsRef.current.delete(draggableId);
     }
-  }, [kanbanGroupBy, normalizedDayStartHour, onError, onRefreshData, onWarning, resolveToday, setTasks, tasks]);
+  }, [findTargetTask, kanbanGroupBy, normalizedDayStartHour, onError, onRefreshData, onWarning, resolveToday, setTasks]);
 
   const onQuadrantDragEnd = useCallback(async (result: DropResult) => {
     if (!result.destination) return;
@@ -267,7 +315,7 @@ export function useTaskManagerActions({
     }
 
     const newQuadrant = destination.droppableId as TaskQuadrant;
-    const targetTask = tasks.find((task) => task.id === draggableId);
+    const targetTask = findTargetTask(draggableId);
     if (!targetTask || updatingTaskIdsRef.current.has(draggableId)) return;
     updatingTaskIdsRef.current.add(draggableId);
 
@@ -288,7 +336,7 @@ export function useTaskManagerActions({
     } finally {
       updatingTaskIdsRef.current.delete(draggableId);
     }
-  }, [onError, onRefreshData, setTasks, tasks]);
+  }, [findTargetTask, onError, onRefreshData, setTasks]);
 
   return {
     handleTaskUpdate,

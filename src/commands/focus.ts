@@ -32,10 +32,16 @@ export interface FocusSessionWriteOptions {
   endAtMs?: number;
 }
 
+export type FocusDeleteScope = 'single' | 'session';
+
+export interface DeleteFocusSessionOptions {
+  scope?: FocusDeleteScope;
+}
+
 export interface FocusCommands {
   addFocusSession: (log: Omit<FocusLog, 'id'>, options?: FocusSessionWriteOptions) => Promise<void>;
   replaceFocusSession: (recordId: string, log: Omit<FocusLog, 'id'>, options?: FocusSessionWriteOptions) => Promise<{ changed: boolean }>;
-  deleteFocusSession: (recordId: string) => Promise<void>;
+  deleteFocusSession: (recordId: string, options?: DeleteFocusSessionOptions) => Promise<void>;
   restoreFocusSessions: (logs: FocusLog[]) => Promise<void>;
 }
 
@@ -178,9 +184,12 @@ export const removeFocusSessionLogs = (
   target: FocusLog | undefined,
   recordId: string,
   nowIso: string,
+  scope: FocusDeleteScope = 'session',
 ): FocusLog[] =>
   logs.map((item) => {
-    const shouldDelete = target?.sessionId ? item.sessionId === target.sessionId : item.id === recordId;
+    const shouldDelete = scope === 'single'
+      ? item.id === recordId
+      : (target?.sessionId ? item.sessionId === target.sessionId : item.id === recordId);
     if (!shouldDelete || item.deletedAt) {
       return item;
     }
@@ -197,29 +206,31 @@ export const replaceFocusSessionLogs = (
   recordId: string,
   replacements: FocusLog[],
   existingSessionId?: string,
+  createId: () => string = uuidv4,
 ): FocusLog[] => {
   if (replacements.length === 0) {
     return logs;
   }
 
-  const consumedIndices = new Set<number>();
-  const isMultiSliceReplace = replacements.length > 1 && Boolean(existingSessionId);
-  const extraSlicesByDate = new Map<string, number[]>();
+  const sharedSessionId = existingSessionId || replacements[0]?.sessionId;
+  const hasActiveSibling = Boolean(
+    sharedSessionId
+    && logs.some(
+      (item) => item.id !== recordId && !item.deletedAt && item.sessionId === sharedSessionId,
+    ),
+  );
+  const detachedSessionId = replacements.length > 1 && hasActiveSibling
+    ? createId()
+    : undefined;
+  const normalizedReplacements = detachedSessionId
+    ? replacements.map((slice) => ({ ...slice, sessionId: detachedSessionId }))
+    : replacements;
 
-  if (isMultiSliceReplace) {
-    replacements.forEach((item, index) => {
-      if (index === 0) {
-        return;
-      }
-      const list = extraSlicesByDate.get(item.date) ?? [];
-      list.push(index);
-      extraSlicesByDate.set(item.date, list);
-    });
-  }
+  const consumedIndices = new Set<number>();
 
   const nextLogs = logs.map((item) => {
     if (item.id === recordId) {
-      const firstReplacement = replacements[0];
+      const firstReplacement = normalizedReplacements[0];
       if (firstReplacement) {
         consumedIndices.add(0);
         return {
@@ -231,32 +242,12 @@ export const replaceFocusSessionLogs = (
       return item;
     }
 
-    if (
-      isMultiSliceReplace
-      && item.sessionId === existingSessionId
-      && !item.deletedAt
-    ) {
-      const dateQueue = extraSlicesByDate.get(item.date);
-      const matchedIndex = dateQueue?.shift();
-      if (matchedIndex !== undefined) {
-        const matched = replacements[matchedIndex];
-        if (matched) {
-          consumedIndices.add(matchedIndex);
-          return {
-            ...matched,
-            id: item.id,
-            createdAt: item.createdAt || matched.createdAt,
-          };
-        }
-      }
-    }
-
     return item;
   });
 
   const existingIds = new Set(nextLogs.map((item) => item.id));
   const extraAppends: FocusLog[] = [];
-  replacements.forEach((slice, index) => {
+  normalizedReplacements.forEach((slice, index) => {
     if (consumedIndices.has(index)) {
       return;
     }
@@ -705,17 +696,23 @@ export const createFocusCommands = (
         recordId,
         logsToInsert,
         existingRecord.sessionId,
+        createId,
       );
       await persistFocusMutation(updatedLogs, snapshot.focusLogs, snapshot);
       return { changed: true };
     }),
-    deleteFocusSession: (recordId) => enqueueCollectionsOp(FOCUS_LOCK_KEYS, async () => {
+    deleteFocusSession: (recordId, options) => enqueueCollectionsOp(FOCUS_LOCK_KEYS, async () => {
+      const scope: FocusDeleteScope = options?.scope === 'single' ? 'single' : 'session';
       const focusMutate = getDesktopFocusMutate();
       if (focusMutate) {
         assertDesktopFocusWriteAllowed();
         invalidateRawDbSnapshot();
         try {
-          await focusMutate({ action: 'delete', recordId });
+          await focusMutate({
+            action: 'delete',
+            recordId,
+            ...(options?.scope !== undefined ? { scope } : {}),
+          });
         } finally {
           invalidateRawDbSnapshot();
         }
@@ -727,7 +724,7 @@ export const createFocusCommands = (
       if (!existingRecord) {
         return;
       }
-      const updatedLogs = removeFocusSessionLogs(snapshot.focusLogs, existingRecord, recordId, now());
+      const updatedLogs = removeFocusSessionLogs(snapshot.focusLogs, existingRecord, recordId, now(), scope);
       await persistFocusMutation(updatedLogs, snapshot.focusLogs, snapshot);
     }),
     restoreFocusSessions: (logs) => enqueueCollectionsOp(FOCUS_LOCK_KEYS, async () => {

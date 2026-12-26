@@ -152,6 +152,7 @@ const clampProgressPercent = (value: number): number => Math.max(0, Math.min(100
 const PAUSE_SPLIT_GAP_MS = 60_000;
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 const WALL_CLOCK_JUMP_THRESHOLD_MS = 10_000;
+const UNSUSPENDED_CLOCK_JUMP_PAUSE_THRESHOLD_MS = 2 * 60_000;
 const MAX_WALL_JUMP_COMPENSATION_MS = 24 * 60 * 60 * 1000;
 
 const createIdleSnapshot = (): FocusSessionSnapshot => ({
@@ -404,6 +405,7 @@ export const createFocusSessionRuntime = ({
     if (segments.length === 0) return false;
     const first = segments[0]!;
     const last = segments[segments.length - 1]!;
+    if (last.endMs < first.startMs) return true;
     const spans24Hours = last.endMs - first.startMs >= MS_PER_DAY - 60_000;
     if (spans24Hours) return true;
     if (segments.length === 1) {
@@ -416,7 +418,8 @@ export const createFocusSessionRuntime = ({
       if (idx === 0) return false;
       const prev = segments[idx - 1]!;
       return (
-        seg.startMs - prev.endMs >= PAUSE_SPLIT_GAP_MS
+        seg.startMs < prev.endMs
+        || seg.startMs - prev.endMs >= PAUSE_SPLIT_GAP_MS
         || dayjs(prev.endMs).format('YYYY-MM-DD') !== dayjs(seg.startMs).format('YYYY-MM-DD')
       );
     });
@@ -532,6 +535,8 @@ export const createFocusSessionRuntime = ({
     focusSecondsForCycle = 0;
     lastTickWallMs = null;
     lastTickRawMonoMs = null;
+    suspendedAtWallMs = null;
+    suspendedAtMonoMs = null;
     resetActiveSegments();
     clearTimer();
     snapshot = {
@@ -564,10 +569,13 @@ export const createFocusSessionRuntime = ({
     const segments = activeSegments.filter((seg) => seg.endMs > seg.startMs);
     const firstStartMs = segments[0]?.startMs ?? snapshot.startedAtMs ?? wallNow();
     const lastEndMs = segments[segments.length - 1]?.endMs ?? wallNow();
+    const attachSegments = shouldAttachSegmentsForPersist(segments);
+    const effectiveLastEndMs = !attachSegments && lastEndMs < firstStartMs
+      ? firstStartMs + Math.max(60_000, Math.max(1, duration) * 60_000)
+      : lastEndMs;
     const date = segments.length > 0 ? dayjs(firstStartMs).format('YYYY-MM-DD') : snapshot.startedDate;
     const startTime = segments.length > 0 ? dayjs(firstStartMs).format('HH:mm') : snapshot.startedTime;
-    const endTime = dayjs(lastEndMs).format('HH:mm');
-    const attachSegments = shouldAttachSegmentsForPersist(segments);
+    const endTime = dayjs(effectiveLastEndMs).format('HH:mm');
 
     return {
       date,
@@ -710,10 +718,13 @@ export const createFocusSessionRuntime = ({
     const segments = draft.segments.filter((seg) => seg.endMs > seg.startMs);
     const firstStartMs = segments[0]?.startMs ?? draft.startedAtMs;
     const lastEndMs = segments[segments.length - 1]?.endMs ?? (draft.startedAtMs + clampedElapsedMs);
+    const attachSegments = shouldAttachSegmentsForPersist(segments);
+    const effectiveLastEndMs = !attachSegments && lastEndMs < firstStartMs
+      ? firstStartMs + Math.max(60_000, Math.max(1, duration) * 60_000)
+      : lastEndMs;
     const date = segments.length > 0 ? dayjs(firstStartMs).format('YYYY-MM-DD') : draft.startedDate;
     const startTime = segments.length > 0 ? dayjs(firstStartMs).format('HH:mm') : draft.startedTime;
-    const endTime = dayjs(lastEndMs).format('HH:mm');
-    const attachSegments = shouldAttachSegmentsForPersist(segments);
+    const endTime = dayjs(effectiveLastEndMs).format('HH:mm');
 
     return {
       date,
@@ -1057,6 +1068,28 @@ export const createFocusSessionRuntime = ({
     }
   };
 
+  const pauseForClockJumpOrSleep = (
+    preWallMs: number,
+    preMonoMs: number,
+    jumpGapMs: number,
+  ) => {
+    closeActiveSegment(preWallMs, preMonoMs);
+    elapsedMsSnapshot = getElapsedMsAt(preMonoMs);
+    runningSinceMonoMs = null;
+    lastTickWallMs = null;
+    lastTickRawMonoMs = null;
+    clearTimer();
+    snapshot = {
+      ...snapshot,
+      status: 'paused',
+      elapsedMs: elapsedMsSnapshot,
+      isActive: false,
+      pendingClockJumpGapMs: jumpGapMs,
+    };
+    publishComputed('paused');
+    writeRecoveryDraftNow();
+  };
+
   const tick = () => {
     if (snapshot.status !== 'running') return;
     const currentWallMs = wallNow();
@@ -1065,13 +1098,27 @@ export const createFocusSessionRuntime = ({
       const wallDelta = currentWallMs - lastTickWallMs;
       const monoDelta = currentRawMonoMs - lastTickRawMonoMs;
       const jumpGapMs = wallDelta - monoDelta;
-      if (jumpGapMs >= WALL_CLOCK_JUMP_THRESHOLD_MS && jumpGapMs <= MAX_WALL_JUMP_COMPENSATION_MS) {
+      if (jumpGapMs >= WALL_CLOCK_JUMP_THRESHOLD_MS) {
+        const preJumpMonoMs = lastTickRawMonoMs + monoSleepOffsetMs;
         if (snapshot.mode !== 'stopwatch') {
+          if (
+            jumpGapMs >= UNSUSPENDED_CLOCK_JUMP_PAUSE_THRESHOLD_MS
+            || jumpGapMs > MAX_WALL_JUMP_COMPENSATION_MS
+          ) {
+            pauseForClockJumpOrSleep(lastTickWallMs, preJumpMonoMs, jumpGapMs);
+            return;
+          }
           monoSleepOffsetMs += jumpGapMs;
         } else {
-          const preStandbyMonoMs = lastTickRawMonoMs + monoSleepOffsetMs;
-          closeActiveSegment(lastTickWallMs, preStandbyMonoMs);
-          elapsedMsSnapshot = getElapsedMsAt(preStandbyMonoMs);
+          if (
+            jumpGapMs >= UNSUSPENDED_CLOCK_JUMP_PAUSE_THRESHOLD_MS
+            || jumpGapMs > MAX_WALL_JUMP_COMPENSATION_MS
+          ) {
+            pauseForClockJumpOrSleep(lastTickWallMs, preJumpMonoMs, jumpGapMs);
+            return;
+          }
+          closeActiveSegment(lastTickWallMs, preJumpMonoMs);
+          elapsedMsSnapshot = getElapsedMsAt(preJumpMonoMs);
           runningSinceMonoMs = null;
           lastTickWallMs = null;
           lastTickRawMonoMs = null;
@@ -1314,11 +1361,13 @@ export const createFocusSessionRuntime = ({
       runningSinceMonoMs = resumedMonoMs;
       lastTickWallMs = resumedWallMs;
       lastTickRawMonoMs = resumedRawMonoMs;
-      snapshot = {
+      const nextRunningSnapshot: FocusSessionSnapshot = {
         ...snapshot,
         status: 'running',
         isActive: true,
       };
+      delete nextRunningSnapshot.pendingClockJumpGapMs;
+      snapshot = nextRunningSnapshot;
       openActiveSegment(resumedWallMs, resumedMonoMs);
       ensureTimer();
       const resumedSnapshot = publishComputed('resumed');
@@ -1418,6 +1467,7 @@ export const createFocusSessionRuntime = ({
             lastStopSaved,
             cumulativeFocusMs: 0,
           };
+          delete completedSnapshot.pendingClockJumpGapMs;
           resetActiveSegments();
           cycleConfig = null;
           focusSecondsForCycle = 0;
@@ -1626,19 +1676,28 @@ export const createFocusSessionRuntime = ({
       const currentWallMs = wallNow();
       const currentRawMonoMs = rawMonoNow();
       if (suspendedAtWallMs !== null && suspendedAtMonoMs !== null) {
-        const wallDelta = Math.max(0, currentWallMs - suspendedAtWallMs);
+        const preSuspendWallMs = suspendedAtWallMs;
+        const preSuspendMonoMs = suspendedAtMonoMs + monoSleepOffsetMs;
+        const wallDelta = Math.max(0, currentWallMs - preSuspendWallMs);
         const monoDelta = Math.max(0, currentRawMonoMs - suspendedAtMonoMs);
         const jumpGapMs = wallDelta - monoDelta;
-        if (
-          snapshot.status === 'running'
-          && snapshot.mode !== 'stopwatch'
-          && jumpGapMs > 0
-          && jumpGapMs <= MAX_WALL_JUMP_COMPENSATION_MS
-        ) {
-          monoSleepOffsetMs += jumpGapMs;
-        }
         suspendedAtWallMs = null;
         suspendedAtMonoMs = null;
+        if (snapshot.status === 'running' && snapshot.mode !== 'stopwatch') {
+          const remainingBeforeSleepMs = snapshot.initialTimeSeconds > 0
+            ? Math.max(0, snapshot.initialTimeSeconds * 1000 - getElapsedMsAt(preSuspendMonoMs))
+            : Number.POSITIVE_INFINITY;
+          if (
+            jumpGapMs >= UNSUSPENDED_CLOCK_JUMP_PAUSE_THRESHOLD_MS
+            && (jumpGapMs >= remainingBeforeSleepMs || jumpGapMs > MAX_WALL_JUMP_COMPENSATION_MS)
+          ) {
+            pauseForClockJumpOrSleep(preSuspendWallMs, preSuspendMonoMs, jumpGapMs);
+            return;
+          }
+          if (jumpGapMs > 0 && jumpGapMs <= MAX_WALL_JUMP_COMPENSATION_MS) {
+            monoSleepOffsetMs += jumpGapMs;
+          }
+        }
         if (snapshot.status === 'running') {
           lastTickWallMs = currentWallMs;
           lastTickRawMonoMs = currentRawMonoMs;

@@ -1419,7 +1419,9 @@ describe('AIAssistant bugfixes (AI-02 ~ AI-09 & BUG-05b)', () => {
         fireEvent.click(screen.getByRole('button', { name: '发送' }));
       });
 
-      expect(openPrevBtn).toBeDisabled();
+      await waitFor(() => {
+        expect(openPrevBtn).toBeDisabled();
+      });
       fireEvent.click(openPrevBtn);
       expect(onNavigateToPage).not.toHaveBeenCalled();
 

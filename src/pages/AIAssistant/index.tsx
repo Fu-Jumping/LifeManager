@@ -1,9 +1,9 @@
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from 'react';
 import { truncateUtf16Safe } from '../../shared/textTruncate';
 import { ChatShell } from '../../components/AIAssistant/ChatShell';
 import { ChatMessageList } from '../../components/AIAssistant/ChatMessageList';
 import { ClarificationDock } from '../../components/AIAssistant/ClarificationDock';
-import { ComposerBar } from '../../components/AIAssistant/ComposerBar';
+import { ComposerBar, type ComposerBarHandle } from '../../components/AIAssistant/ComposerBar';
 import { ConversationSidebar } from '../../components/AIAssistant/ConversationSidebar';
 import { InspectorPanel } from '../../components/AIAssistant/InspectorPanel';
 import { ChatInfoBar } from '../../components/AIAssistant/ChatInfoBar';
@@ -41,6 +41,7 @@ import { isImeComposingEvent } from '../../utils/interactionGuards';
 import { hasVisibleAntdOverlay } from '../../utils/overlayVisibility';
 import type { AISecretStatus } from '../../shared/ai/providerTypes';
 import type {
+  AIActionExecution,
   AIAssistantEntryContext,
   AIAssistantSurfaceMode,
   AIChatSession,
@@ -54,11 +55,18 @@ import {
 import { useAIAssistantInspectorContent } from './hooks/useAIAssistantInspectorContent';
 import { useAIMemoryCenter } from './hooks/useAIMemoryCenter';
 import {
+  isSessionBusyAny,
+  subscribeSessionBusy,
+} from './stores/aiSessionBusyRegistry';
+import {
   useAIChatSessionStore,
   type SessionStoreBridgeCallbacks,
 } from './stores/useAIChatSessionStore';
 import { useAgentApprovalAndUndo } from './stores/useAgentApprovalAndUndo';
-import { useAgentTurnRunner } from './stores/useAgentTurnRunner';
+import {
+  useAgentTurnRunner,
+  type AgentTurnRunner,
+} from './stores/useAgentTurnRunner';
 import '../../styles/ai-workbench-tokens.css';
 import './index.css';
 
@@ -218,6 +226,11 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
 
   const savingNoteMessageIdsRef = useRef<Set<string>>(new Set());
   const storeBridgeRef = useRef<SessionStoreBridgeCallbacks | null>(null);
+  const composerHandleRef = useRef<ComposerBarHandle | null>(null);
+  const turnRunnerRef = useRef<AgentTurnRunner | null>(null);
+  const surfaceOwnerIdRef = useRef<string>(
+    `ai-surface:${surfaceMode}:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`,
+  );
 
   const handleWriteFeedback = useCallback(
     (feedback: { type: 'success' | 'error'; text: string } | null) => {
@@ -334,6 +347,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
 
   // Store 1: 会话 / 消息 / 唯一输入文本 / 草稿 / 双表面同步 / 无痕干净退出
   const sessionStore = useAIChatSessionStore({
+    ownerId: surfaceOwnerIdRef.current,
     settingsLoaded: chrome.settings !== null,
     surfaceMode,
     isSurfaceActive,
@@ -361,15 +375,25 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     return snap.state.persistedExecutions.some((item) => item.id === executionId);
   }, [sessionStore]);
 
+  const upsertSessionExecution = sessionStore.upsertExecution;
+  const handleExecutionUndone = useCallback(
+    (execution: AIActionExecution, persisted: boolean) => {
+      upsertSessionExecution(execution, persisted);
+      turnRunnerRef.current?.syncUndoneExecutionInPersistRetry(execution);
+    },
+    [upsertSessionExecution],
+  );
+
   // Store 2: 待审批共享草稿 / OCC 冲突真刷新 / 多写撤销栈 / 强制撤销冲突弹窗
   const approvalStore = useAgentApprovalAndUndo({
+    ownerId: surfaceOwnerIdRef.current,
     activeSessionId: sessionStore.chatSession.id,
     incognito: sessionStore.incognito,
     isSurfaceActive,
     sessionExecutions: sessionStore.executions,
     findExecutionById,
     isExecutionPersisted,
-    onExecutionUndone: sessionStore.upsertExecution,
+    onExecutionUndone: handleExecutionUndone,
     onWriteFeedback: handleWriteFeedback,
     onMemoryChanged: memoryCenter.refreshMemory,
     onSurfaceSync: sessionStore.emitSurfaceSync,
@@ -377,6 +401,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
 
   // Store 3: 统一 run + resume + cancel 流式执行与单一 chatBusy 互斥锁
   const turnRunner = useAgentTurnRunner({
+    ownerId: surfaceOwnerIdRef.current,
     sessionStore,
     approvalStore,
     settings: chrome.settings,
@@ -417,6 +442,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   });
 
   useLayoutEffect(() => {
+    turnRunnerRef.current = turnRunner;
     storeBridgeRef.current = {
       isTurnBusy: turnRunner.isBusy,
       setPendingRuns: approvalStore.setPendingRuns,
@@ -431,6 +457,25 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     };
   });
 
+  const pendingDeleteSessionId = chrome.pendingDeleteSession?.id ?? '';
+  const getPendingDeleteBusySnapshot = useCallback(
+    () => (pendingDeleteSessionId ? isSessionBusyAny(pendingDeleteSessionId) : false),
+    [pendingDeleteSessionId],
+  );
+  const pendingDeleteSessionBusy = useSyncExternalStore(
+    subscribeSessionBusy,
+    getPendingDeleteBusySnapshot,
+    () => false,
+  );
+
+  const rawHandleToggleIncognito = sessionStore.handleToggleIncognito;
+  const handleToggleIncognitoWithFlush = useCallback(() => {
+    const flushed = composerHandleRef.current?.flushDraft();
+    rawHandleToggleIncognito(
+      flushed !== undefined ? { outgoingDraftText: flushed } : undefined,
+    );
+  }, [rawHandleToggleIncognito]);
+
   const chatModelOptionsState = useAIChatModelOptions({
     providerPreset: providerPresetId,
     baseUrl: normalizedBaseUrl,
@@ -444,6 +489,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
 
   const turnRunnerIsBusy = turnRunner.isBusy;
   const turnRunnerSendMessage = turnRunner.sendMessage;
+  const externalSessionBusy = turnRunner.externalSessionBusy;
 
   const handleSaveToNote = useCallback((payload: { messageId: string; content: string }) => {
     const trimmed = payload.content.trim();
@@ -451,7 +497,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       return;
     }
     if (isAgentRuntimeAvailable()) {
-      if (turnRunnerIsBusy()) {
+      if (turnRunnerIsBusy() || externalSessionBusy) {
         return;
       }
       const wasTruncated = trimmed.length > SAVE_TO_NOTE_MAX_CHARS;
@@ -505,7 +551,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       return;
     }
     handleWriteFeedback({ type: 'error', text: '当前运行环境暂不支持直接写入本地笔记' });
-  }, [handleWriteFeedback, turnRunnerIsBusy, turnRunnerSendMessage]);
+  }, [externalSessionBusy, handleWriteFeedback, turnRunnerIsBusy, turnRunnerSendMessage]);
 
   const handleRequestExpandDock = useCallback(() => {
     dispatchChrome({ type: 'COLLAPSE_POPOVERS' });
@@ -627,7 +673,10 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         event.preventDefault();
         dispatchChrome({ type: 'COLLAPSE_POPOVERS' });
         if (!turnRunner.chatBusy) {
-          handleNewConversation();
+          const flushed = composerHandleRef.current?.flushDraft();
+          handleNewConversation(
+            flushed !== undefined ? { outgoingDraftText: flushed } : undefined,
+          );
         }
         return;
       }
@@ -776,10 +825,22 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             busy={turnRunner.chatBusy}
             searchFocusSignal={chrome.searchFocusSignal}
             onSelectSession={(session) => {
-              void sessionStore.handleSelectConversation(session);
+              const flushed = composerHandleRef.current?.flushDraft();
+              void sessionStore.handleSelectConversation(
+                session,
+                flushed !== undefined ? { outgoingDraftText: flushed } : undefined,
+              );
             }}
-            onNewConversation={sessionStore.handleNewConversation}
+            onNewConversation={() => {
+              const flushed = composerHandleRef.current?.flushDraft();
+              sessionStore.handleNewConversation(
+                flushed !== undefined ? { outgoingDraftText: flushed } : undefined,
+              );
+            }}
             onRenameSession={sessionStore.incognito ? undefined : (session, nextTitle) => {
+              if (turnRunner.isAnySurfaceBusyForSession(session.id)) {
+                return;
+              }
               void sessionStore.handleRenameConversation(session.id, nextTitle).catch((error) => {
                 handleWriteFeedback({
                   type: 'error',
@@ -788,6 +849,9 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
               });
             }}
             onTogglePinSession={sessionStore.incognito ? undefined : (session) => {
+              if (turnRunner.isAnySurfaceBusyForSession(session.id)) {
+                return;
+              }
               void sessionStore.handleTogglePinConversation(session.id).catch((error) => {
                 handleWriteFeedback({
                   type: 'error',
@@ -796,6 +860,9 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
               });
             }}
             onRequestDeleteSession={sessionStore.incognito ? undefined : (session) => {
+              if (turnRunner.isAnySurfaceBusyForSession(session.id)) {
+                return;
+              }
               dispatchChrome({ type: 'SET_PENDING_DELETE_SESSION', session });
             }}
           />
@@ -806,7 +873,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             key={sessionStore.chatSession.id}
             states={sessionStore.pendingClarifications}
             onAnswer={turnRunner.handleAnswerClarification}
-            busy={turnRunner.chatBusy || turnRunner.clarificationBusy}
+            busy={turnRunner.chatBusy || turnRunner.clarificationBusy || turnRunner.externalSessionBusy}
             compact={chrome.composerPopoverOpen}
             onRequestExpand={handleRequestExpandDock}
           />
@@ -967,7 +1034,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
               onRejectAgentRun={approvalStore.handleRejectAgentRun}
               agentConflictByRunId={approvalStore.conflictByRunId}
               onRefreshAgentConflict={approvalStore.handleRefreshAgentConflict}
-              busy={turnRunner.chatBusy}
+              busy={turnRunner.chatBusy || turnRunner.externalSessionBusy}
               savingNoteMessageIds={chrome.savingNoteMessageIds}
             />
           </SectionErrorBoundary>
@@ -989,7 +1056,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             onPendingApprovalSelectionChange={approvalStore.handlePendingApprovalSelectionChange}
             onPendingApprovalEditsChange={approvalStore.handlePendingApprovalEditsChange}
             busyAgentRunIds={approvalStore.busyRunIds}
-            chatBusy={turnRunner.chatBusy}
+            chatBusy={turnRunner.chatBusy || turnRunner.externalSessionBusy}
             onApproveAgentRun={turnRunner.handleApproveAgentRun}
             onRejectAgentRun={approvalStore.handleRejectAgentRun}
             agentConflictByRunId={approvalStore.conflictByRunId}
@@ -999,6 +1066,8 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         composer={(
           <ComposerBar
             value={sessionStore.composerText}
+            sessionKey={sessionStore.chatSession.id}
+            composerHandleRef={composerHandleRef}
             model={sessionStore.activeChatModel}
             modelOptions={chatModelOptions}
             modelOptionsLoading={chatModelOptionsState.loading}
@@ -1009,12 +1078,12 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             replyLength={sessionStore.chatReplyLength}
             toolState={sessionStore.chatToolState}
             incognito={sessionStore.incognito}
-            onToggleIncognito={sessionStore.handleToggleIncognito}
+            onToggleIncognito={handleToggleIncognitoWithFlush}
             quickPhrases={CHAT_COMPOSER_QUICK_PHRASES}
             quickModes={COMPOSER_TOOLS_QUICK_MODES}
             slashModes={AI_QUICK_TASK_MODES}
             activeQuickMode={sessionStore.activeQuickMode}
-            busy={turnRunner.chatBusy}
+            busy={turnRunner.chatBusy || turnRunner.externalSessionBusy}
             focusSignal={sessionStore.composerFocusSignal}
             collapsePopoversSignal={chrome.collapsePopoversSignal}
             onPopoverOpenChange={handleComposerPopoverOpenChange}
@@ -1022,7 +1091,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             onChange={sessionStore.setComposerText}
             onFlushDraft={sessionStore.flushComposerDraft}
             onSend={turnRunner.handleSendComposerMessage}
-            onCancel={turnRunner.cancelActiveRun}
+            onCancel={turnRunner.chatBusy ? turnRunner.cancelActiveRun : undefined}
             onModelChange={sessionStore.handleChatModelChange}
             onModelOptionsRefresh={chatModelOptionsState.refresh}
             onOpenSettings={onOpenSettings}
@@ -1159,10 +1228,15 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
               mode="primary"
               icon="trash"
               loading={chrome.deletingSession}
-              disabled={chrome.deletingSession || turnRunner.chatBusy}
+              disabled={chrome.deletingSession || turnRunner.chatBusy || pendingDeleteSessionBusy}
               onClick={() => {
                 const target = chrome.pendingDeleteSession;
-                if (!target || chrome.deletingSession || turnRunner.isBusy()) {
+                if (
+                  !target
+                  || chrome.deletingSession
+                  || turnRunner.isBusy()
+                  || turnRunner.isAnySurfaceBusyForSession(target.id)
+                ) {
                   return;
                 }
                 dispatchChrome({ type: 'SET_DELETING_SESSION', deleting: true });

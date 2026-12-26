@@ -1160,16 +1160,21 @@ describe('TaskEditModal project mode', () => {
     const onSuccess = vi.fn();
 
     render(
-      <TaskEditModal
-        visible
-        onCancel={vi.fn()}
-        onSuccess={onSuccess}
-        task={durationProject}
-      />,
+      <AntdApp>
+        <TaskEditModal
+          visible
+          onCancel={vi.fn()}
+          onSuccess={onSuccess}
+          task={durationProject}
+        />
+      </AntdApp>,
     );
 
     fireEvent.click(screen.getByRole('button', { name: 'mock-set-day-project' }));
     fireEvent.click(screen.getByRole('button', { name: '保存任务' }));
+
+    const resetBtn = await screen.findByRole('button', { name: '清零已投入时长' });
+    fireEvent.click(resetBtn);
 
     await waitFor(() => {
       expect(onSuccess).toHaveBeenCalledTimes(1);
@@ -1178,5 +1183,93 @@ describe('TaskEditModal project mode', () => {
     const saved = (window as any).__test_db__.tasks[0];
     expect(saved.timeSpent).toBe(0);
     expect((window as any).__test_db__.progressRecords[0].deletedAt).toBeTruthy();
+  });
+
+  it('AUD-005: TaskDateConfigModal aligns preview & status with taskTimeSpent across keep/reset choices, and TaskEditModal detaches focusLogs on reset when exiting minute mode', async () => {
+    // 1) TaskDateConfigModal 从 count 切到 time 且 taskTimeSpent=90 >= total(60)：选「保留历史时长」状态自动变为 completed；选「清零重新开始」为 in_progress
+    const onConfigChange = vi.fn();
+    render(
+      <AntdApp>
+        <TaskDateConfigModal
+          open
+          logicalToday="2026-05-15"
+          taskTimeSpent={90}
+          value={{
+            dateMode: 'progress',
+            startDate: '2026-05-01',
+            progressConfig: { type: 'count', total: 10, unit: '次', currentCount: 2 },
+            projectMeta: { kind: 'continuous', status: 'in_progress' },
+          }}
+          onCancel={vi.fn()}
+          onChange={onConfigChange}
+        />
+      </AntdApp>,
+    );
+
+    fireEvent.click(await screen.findByRole('tab', { name: '时长' }));
+
+    // 弹 3 按钮确认，先选「保留历史时长」-> 等待状态自动切为 completed
+    fireEvent.click(await screen.findByRole('button', { name: '保留历史时长' }));
+    await waitFor(() => {
+      expect(screen.getByTestId('project-status-select')).toHaveTextContent('完成');
+    });
+
+    const totalSpin = screen.getAllByRole('spinbutton')[0] as HTMLInputElement;
+    fireEvent.change(totalSpin, { target: { value: '60' } });
+    fireEvent.blur(totalSpin);
+    fireEvent.click(screen.getByTestId('task-date-config-save'));
+    await waitFor(() => expect(onConfigChange).toHaveBeenCalledTimes(1));
+    expect(onConfigChange.mock.calls[0][0].resetTimeSpent).toBe(false);
+    expect(onConfigChange.mock.calls[0][0].projectMeta?.status).toBe('completed');
+
+    cleanup();
+
+    // 2) TaskEditModal 将 minute 项目转回普通单日任务且已有 90 分钟：选「清零已投入时长」同时解除 focusLogs 关联防止回收站恢复复活
+    const minuteProject = {
+      id: 'proj-min-to-single',
+      title: '时长转普通任务',
+      status: 'todo' as const,
+      isDailyPlan: false,
+      timeSpent: 90,
+      dateMode: 'progress' as const,
+      startDate: '2026-05-01',
+      progressConfig: { type: 'time' as const, total: 180, unit: '分钟' },
+      projectMeta: { kind: 'continuous' as const, status: 'in_progress' as const, manualStatus: null },
+      createdAt: '2026-05-01T08:00:00.000Z',
+      updatedAt: '2026-05-01T08:00:00.000Z',
+    };
+    (window as any).__test_db__.tasks = [minuteProject];
+    (window as any).__test_db__.focusLogs = [
+      {
+        id: 'fl-detach-1',
+        taskId: 'proj-min-to-single',
+        date: '2026-05-02',
+        startTime: '10:00',
+        endTime: '11:30',
+        duration: 90,
+        tag: '专注',
+      },
+    ];
+    const onSuccess = vi.fn();
+
+    render(
+      <AntdApp>
+        <TaskEditModal
+          visible
+          onCancel={vi.fn()}
+          onSuccess={onSuccess}
+          task={minuteProject}
+        />
+      </AntdApp>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'mock-move-single-date' }));
+    fireEvent.click(screen.getByRole('button', { name: '保存任务' }));
+    fireEvent.click(await screen.findByRole('button', { name: '清零已投入时长' }));
+
+    await waitFor(() => expect(onSuccess).toHaveBeenCalledTimes(1));
+    expect((window as any).__test_db__.tasks[0].dateMode).toBe('single');
+    expect((window as any).__test_db__.tasks[0].timeSpent).toBe(0);
+    expect((window as any).__test_db__.focusLogs[0].taskId).toBeUndefined();
   });
 });

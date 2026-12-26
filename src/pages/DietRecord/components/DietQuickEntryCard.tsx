@@ -35,7 +35,7 @@ import { isActiveSyncEntity } from '../../../utils/syncFilters';
 import { ICON_MAP } from '../../../utils/icons';
 import { isLogicalToday } from '../../../utils/logicalDate';
 import { resolveDietFavoriteIcons } from '../../../shared/expandedSyncNormalization';
-import { isEphemeralBlobUrl } from '../../../utils/urlUtils';
+import { filePathToLifeManagerFileUrl, isEphemeralBlobUrl } from '../../../utils/urlUtils';
 import {
   compressMealImageFileToJpegDataUrl,
   saveManagedMealImage,
@@ -158,6 +158,7 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
   const savingRecordRef = useRef(false);
   const savingFavoriteRef = useRef(false);
   const activeBlobUrlRef = useRef<string | null>(null);
+  const pendingLocalImagePathRef = useRef<string | null>(null);
   const selectingImageRef = useRef(false);
   const [selectingImage, setSelectingImage] = useState(false);
   const skipNextFavoriteHydrateIdRef = useRef<string | null>(null);
@@ -233,6 +234,7 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
         cost: undefined,
       });
       setSelectedIcons(resolveDietFavoriteIcons(favorite));
+      pendingLocalImagePathRef.current = null;
       setImagePath(undefined);
       setIconPickerExpanded(false);
       inputRef.current?.focus();
@@ -314,6 +316,7 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
       feeling: 'perfect' as DietFeeling,
       cost: undefined,
     });
+    pendingLocalImagePathRef.current = null;
     setImagePath(undefined);
     setSelectedIcons([]);
     setIconPickerExpanded(false);
@@ -348,6 +351,7 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
           ? editingRecord.icons
           : (editingRecord.icon ? [editingRecord.icon] : []),
       );
+      pendingLocalImagePathRef.current = null;
       setImagePath(editingRecord.image);
       return;
     }
@@ -389,6 +393,7 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
         cost: undefined,
       });
       setSelectedIcons(resolveDietFavoriteIcons(effectiveActiveFavorite));
+      pendingLocalImagePathRef.current = null;
       setImagePath(undefined);
       inputRef.current?.focus();
       return;
@@ -479,13 +484,14 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
         const result = await window.electronAPI.selectMedia({ kind: 'background' });
         if (!isSameEntryContext()) return;
         if (!result.canceled && result.filePaths.length > 0) {
-          const persistedUrl = await saveManagedMealImage(result.filePaths[0]);
-          if (!isSameEntryContext()) return;
-          if (!persistedUrl || isEphemeralBlobUrl(persistedUrl)) {
+          const selectedPath = String(result.filePaths[0] ?? '').trim();
+          const previewUrl = selectedPath ? filePathToLifeManagerFileUrl(selectedPath) : '';
+          if (!selectedPath || !previewUrl || isEphemeralBlobUrl(previewUrl)) {
             message.error('图片地址无效，无法保存');
             return;
           }
-          setImagePath(persistedUrl);
+          pendingLocalImagePathRef.current = selectedPath;
+          setImagePath(previewUrl);
         }
       } catch (error) {
         console.error('Failed to select image:', error);
@@ -514,6 +520,7 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
         const dataUrl = await compressMealImageFileToJpegDataUrl(file);
         if (!isSameEntryContext() || isEphemeralBlobUrl(dataUrl)) return;
         revokeActiveBlobUrl();
+        pendingLocalImagePathRef.current = null;
         setImagePath(dataUrl);
       } catch (error) {
         console.error('Failed to process browser meal image:', error);
@@ -594,7 +601,16 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
     setSavingRecord(true);
     try {
       const nowIso = new Date().toISOString();
-      const persistedImage = imagePath && !isEphemeralBlobUrl(imagePath) ? imagePath : undefined;
+      let persistedImage = imagePath && !isEphemeralBlobUrl(imagePath) ? imagePath : undefined;
+      const pendingSourcePath = pendingLocalImagePathRef.current;
+      if (pendingSourcePath && persistedImage && !persistedImage.startsWith('data:')) {
+        const managedUrl = await saveManagedMealImage(pendingSourcePath);
+        if (!managedUrl || isEphemeralBlobUrl(managedUrl)) {
+          message.error('图片地址无效，无法保存');
+          return;
+        }
+        persistedImage = managedUrl;
+      }
       const record: DietRecord = {
         id: editingRecord?.id ?? uuidv4(),
         date: editingRecord?.date ?? date,
@@ -990,7 +1006,10 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
                     intent="danger"
                     className="composer-photo-remove"
                     icon={<FigmaIcon name="trash" size={13} className="i" aria-hidden={true} />}
-                    onClick={() => setImagePath(undefined)}
+                    onClick={() => {
+                      pendingLocalImagePathRef.current = null;
+                      setImagePath(undefined);
+                    }}
                     aria-label="移除照片"
                   />
                 </div>

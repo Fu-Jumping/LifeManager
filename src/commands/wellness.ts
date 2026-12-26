@@ -33,6 +33,7 @@ import {
   isValidCalendarDate,
   parseHourMinute,
 } from '../utils/logicalDate';
+import { hasMainNightSleepRecord } from '../services/wellnessTrends';
 
 export { DEFAULT_WATER_GOAL_ML, MAX_WATER_GOAL_ML, MIN_WATER_GOAL_ML };
 export const MAX_SLEEP_NIGHT_AWAKENINGS = 20;
@@ -260,6 +261,86 @@ const isDaytimeNapDraft = (draft: SleepImportRowDraft, durationMinutes: number):
   );
 };
 
+const buildNapDedupKey = (
+  nap: Pick<SleepNapSession, 'startTime' | 'endTime' | 'duration'>,
+): string => `${nap.startTime}|${nap.endTime}|${nap.duration}`;
+
+const mergeDeduplicatedNaps = (
+  existingNaps: readonly SleepNapSession[] | undefined,
+  draftNaps: readonly SleepNapSession[],
+): { naps: SleepNapSession[] | undefined; changed: boolean } => {
+  if (draftNaps.length === 0) {
+    return { naps: existingNaps as SleepNapSession[] | undefined, changed: false };
+  }
+  const baseNaps = Array.isArray(existingNaps) ? existingNaps : [];
+  const seen = new Set(baseNaps.map(buildNapDedupKey));
+  const added: SleepNapSession[] = [];
+  for (const nap of draftNaps) {
+    const key = buildNapDedupKey(nap);
+    if (!seen.has(key)) {
+      seen.add(key);
+      added.push(nap);
+    }
+  }
+  if (added.length === 0) {
+    return { naps: existingNaps as SleepNapSession[] | undefined, changed: false };
+  }
+  return {
+    naps: [...baseNaps, ...added],
+    changed: true,
+  };
+};
+
+const reuseExistingNapsForReimport = (
+  existingNaps: readonly SleepNapSession[] | undefined,
+  draftNaps: readonly SleepNapSession[],
+): SleepNapSession[] => {
+  const baseNaps = Array.isArray(existingNaps) ? existingNaps : [];
+  const usedIndices = new Set<number>();
+  return draftNaps.map((nap) => {
+    const matchIndex = baseNaps.findIndex(
+      (exNap, index) =>
+        !usedIndices.has(index)
+        && exNap.startTime === nap.startTime
+        && exNap.endTime === nap.endTime
+        && exNap.duration === nap.duration
+        && (exNap.note ?? '') === (nap.note ?? ''),
+    );
+    if (matchIndex >= 0) {
+      usedIndices.add(matchIndex);
+      const matched = baseNaps[matchIndex]!;
+      return {
+        ...nap,
+        id: matched.id,
+        source: nap.source ?? matched.source,
+      };
+    }
+    return nap;
+  });
+};
+
+const areSleepNapsEqual = (
+  left: readonly SleepNapSession[] | undefined,
+  right: readonly SleepNapSession[] | undefined,
+): boolean => {
+  const a = Array.isArray(left) ? left : [];
+  const b = Array.isArray(right) ? right : [];
+  if (a.length !== b.length) {
+    return false;
+  }
+  return a.every((item, index) => {
+    const other = b[index]!;
+    return (
+      item.id === other.id
+      && item.startTime === other.startTime
+      && item.endTime === other.endTime
+      && item.duration === other.duration
+      && (item.note ?? '') === (other.note ?? '')
+      && (item.source ?? '') === (other.source ?? '')
+    );
+  });
+};
+
 const normalizeSleepRecord = (
   record: SleepRecord,
   nowIso: string,
@@ -482,7 +563,7 @@ export const createWellnessCommands = (
     );
 
     interface GroupedCsvDay {
-      primary: SleepImportRowDraft;
+      primary: SleepImportRowDraft | null;
       duration: number;
       naps: SleepNapSession[];
     }
@@ -519,6 +600,37 @@ export const createWellnessCommands = (
       };
 
       const existingGroup = byDate.get(sanitizedDraft.date);
+
+      if (isDaytimeNapDraft(sanitizedDraft, duration)) {
+        const napSession: SleepNapSession = {
+          id: uuidv4(),
+          startTime: sanitizedDraft.bedTime,
+          endTime: sanitizedDraft.wakeTime,
+          duration,
+          note: sanitizedDraft.memo,
+          source: sanitizedDraft.source,
+        };
+        if (!existingGroup) {
+          byDate.set(sanitizedDraft.date, {
+            primary: null,
+            duration: 0,
+            naps: [napSession],
+          });
+          return;
+        }
+        const napKey = buildNapDedupKey(napSession);
+        const dupNap = existingGroup.naps.find((item) => buildNapDedupKey(item) === napKey);
+        if (dupNap) {
+          if (!dupNap.note && napSession.note) {
+            dupNap.note = napSession.note;
+          }
+          skipped += 1;
+          return;
+        }
+        existingGroup.naps.push(napSession);
+        return;
+      }
+
       if (!existingGroup) {
         byDate.set(sanitizedDraft.date, {
           primary: sanitizedDraft,
@@ -528,93 +640,91 @@ export const createWellnessCommands = (
         return;
       }
 
-      if (duration >= existingGroup.duration) {
-        const previousAsNap = isDaytimeNapDraft(existingGroup.primary, existingGroup.duration);
-        if (previousAsNap) {
-          existingGroup.naps.push({
-            id: uuidv4(),
-            startTime: existingGroup.primary.bedTime,
-            endTime: existingGroup.primary.wakeTime,
-            duration: existingGroup.duration,
-            note: existingGroup.primary.memo,
-            source: existingGroup.primary.source,
-          });
-          existingGroup.primary = sanitizedDraft;
-          existingGroup.duration = duration;
-        } else {
-          skipped += 1;
-          existingGroup.primary = {
-            ...existingGroup.primary,
-            ...sanitizedDraft,
-            quality: sanitizedDraft.quality ?? existingGroup.primary.quality,
-            memo: sanitizedDraft.memo ?? existingGroup.primary.memo,
-            sleepLatencyMinutes: sanitizeSleepLatencyForDuration(
-              sanitizedDraft.sleepLatencyMinutes ?? existingGroup.primary.sleepLatencyMinutes,
-              duration,
-            ),
-            nightAwakenings: sanitizedDraft.nightAwakenings ?? existingGroup.primary.nightAwakenings,
-            wakeEnergy: sanitizedDraft.wakeEnergy ?? existingGroup.primary.wakeEnergy,
-            source: sanitizedDraft.source ?? existingGroup.primary.source,
-          };
-          existingGroup.duration = duration;
-        }
-        return;
-      }
-
-      if (isDaytimeNapDraft(sanitizedDraft, duration)) {
-        existingGroup.naps.push({
-          id: uuidv4(),
-          startTime: sanitizedDraft.bedTime,
-          endTime: sanitizedDraft.wakeTime,
-          duration,
-          note: sanitizedDraft.memo,
-          source: sanitizedDraft.source,
-        });
+      if (existingGroup.primary === null) {
+        existingGroup.primary = sanitizedDraft;
+        existingGroup.duration = duration;
         return;
       }
 
       skipped += 1;
-      existingGroup.primary = {
-        ...sanitizedDraft,
-        ...existingGroup.primary,
-        quality: existingGroup.primary.quality ?? sanitizedDraft.quality,
-        memo: existingGroup.primary.memo ?? sanitizedDraft.memo,
-        sleepLatencyMinutes: sanitizeSleepLatencyForDuration(
-          existingGroup.primary.sleepLatencyMinutes ?? sanitizedDraft.sleepLatencyMinutes,
-          existingGroup.duration,
-        ),
-        nightAwakenings: existingGroup.primary.nightAwakenings ?? sanitizedDraft.nightAwakenings,
-        wakeEnergy: existingGroup.primary.wakeEnergy ?? sanitizedDraft.wakeEnergy,
-        source: existingGroup.primary.source ?? sanitizedDraft.source,
-      };
+      if (duration >= existingGroup.duration) {
+        existingGroup.primary = {
+          ...existingGroup.primary,
+          ...sanitizedDraft,
+          quality: sanitizedDraft.quality ?? existingGroup.primary.quality,
+          memo: sanitizedDraft.memo ?? existingGroup.primary.memo,
+          sleepLatencyMinutes: sanitizeSleepLatencyForDuration(
+            sanitizedDraft.sleepLatencyMinutes ?? existingGroup.primary.sleepLatencyMinutes,
+            duration,
+          ),
+          nightAwakenings: sanitizedDraft.nightAwakenings ?? existingGroup.primary.nightAwakenings,
+          wakeEnergy: sanitizedDraft.wakeEnergy ?? existingGroup.primary.wakeEnergy,
+          source: sanitizedDraft.source ?? existingGroup.primary.source,
+        };
+        existingGroup.duration = duration;
+      } else {
+        existingGroup.primary = {
+          ...sanitizedDraft,
+          ...existingGroup.primary,
+          quality: existingGroup.primary.quality ?? sanitizedDraft.quality,
+          memo: existingGroup.primary.memo ?? sanitizedDraft.memo,
+          sleepLatencyMinutes: sanitizeSleepLatencyForDuration(
+            existingGroup.primary.sleepLatencyMinutes ?? sanitizedDraft.sleepLatencyMinutes,
+            existingGroup.duration,
+          ),
+          nightAwakenings: existingGroup.primary.nightAwakenings ?? sanitizedDraft.nightAwakenings,
+          wakeEnergy: existingGroup.primary.wakeEnergy ?? sanitizedDraft.wakeEnergy,
+          source: existingGroup.primary.source ?? sanitizedDraft.source,
+        };
+      }
     });
 
-    byDate.forEach(({ primary: draft, duration, naps: draftNaps }) => {
+    byDate.forEach(({ primary: draft, duration, naps: draftNaps }, dateKey) => {
+      if (draft === null && draftNaps.length === 0) {
+        return;
+      }
+
       // 锁内仅基于活跃记录匹配，绝不匹配或复活已软删除（deletedAt）记录。
       const activeIndex = nextRecords.findIndex(
-        (record) => !record.deletedAt && record.date === draft.date,
+        (record) => !record.deletedAt && record.date === dateKey,
       );
 
       if (activeIndex < 0) {
-        const createdRecord: SleepRecord = {
-          id: uuidv4(),
-          date: draft.date,
-          bedTime: draft.bedTime,
-          wakeTime: draft.wakeTime,
-          duration,
-          quality: draft.quality ?? 3,
-          tags: [],
-          memo: draft.memo,
-          sleepLatencyMinutes: draft.sleepLatencyMinutes,
-          nightAwakenings: draft.nightAwakenings,
-          wakeEnergy: draft.wakeEnergy,
-          naps: draftNaps,
-          source: draft.source ?? 'import-mapped',
-          sourceUpdatedAt: nowIso,
-          createdAt: nowIso,
-          updatedAt: nowIso,
-          deletedAt: null,
-        };
+        const createdRecord: SleepRecord = draft === null
+          ? {
+              id: uuidv4(),
+              date: dateKey,
+              bedTime: '',
+              wakeTime: '',
+              duration: 0,
+              quality: 3,
+              tags: [],
+              naps: draftNaps,
+              source: draftNaps[0]?.source ?? 'import-mapped',
+              sourceUpdatedAt: nowIso,
+              createdAt: nowIso,
+              updatedAt: nowIso,
+              deletedAt: null,
+            }
+          : {
+              id: uuidv4(),
+              date: dateKey,
+              bedTime: draft.bedTime,
+              wakeTime: draft.wakeTime,
+              duration,
+              quality: draft.quality ?? 3,
+              tags: [],
+              memo: draft.memo,
+              sleepLatencyMinutes: draft.sleepLatencyMinutes,
+              nightAwakenings: draft.nightAwakenings,
+              wakeEnergy: draft.wakeEnergy,
+              naps: draftNaps,
+              source: draft.source ?? 'import-mapped',
+              sourceUpdatedAt: nowIso,
+              createdAt: nowIso,
+              updatedAt: nowIso,
+              deletedAt: null,
+            };
         nextRecords.push(createdRecord);
         savedRecords.push(createdRecord);
         created += 1;
@@ -624,34 +734,45 @@ export const createWellnessCommands = (
       const existing = nextRecords[activeIndex];
       const isManual = (existing.source ?? 'manual') === 'manual';
       if (isManual) {
-        const existingDuration = Number.isFinite(existing.duration) && existing.duration > 0
-          ? existing.duration
-          : resolveSleepClockDurationMinutes(existing.bedTime, existing.wakeTime);
+        const shouldSupplementNightSleep = draft !== null && !hasMainNightSleepRecord(existing);
+        const existingDuration = shouldSupplementNightSleep
+          ? duration
+          : (Number.isFinite(existing.duration) && existing.duration > 0
+            ? existing.duration
+            : resolveSleepClockDurationMinutes(existing.bedTime, existing.wakeTime));
         const existingLatency = existing.sleepLatencyMinutes;
-        const nextLatency = sanitizeSleepLatencyForDuration(
-          existingLatency ?? draft.sleepLatencyMinutes,
-          existingDuration,
-        );
+        const nextLatency = (existingLatency !== undefined && existingLatency !== null)
+          ? existingLatency
+          : (draft !== null && draft.sleepLatencyMinutes !== undefined
+            ? sanitizeSleepLatencyForDuration(draft.sleepLatencyMinutes, existingDuration)
+            : existingLatency);
         const existingAwakenings = existing.nightAwakenings;
-        const nextAwakenings = existingAwakenings !== undefined
-          ? clampNightAwakenings(existingAwakenings)
-          : draft.nightAwakenings;
+        const nextAwakenings = (existingAwakenings !== undefined && existingAwakenings !== null)
+          ? existingAwakenings
+          : (draft !== null && draft.nightAwakenings !== undefined
+            ? draft.nightAwakenings
+            : existingAwakenings);
         const existingWakeEnergy = existing.wakeEnergy;
-        const nextWakeEnergy = existingWakeEnergy ?? draft.wakeEnergy;
+        const nextWakeEnergy = (existingWakeEnergy !== undefined && existingWakeEnergy !== null)
+          ? existingWakeEnergy
+          : (draft !== null && draft.wakeEnergy !== undefined
+            ? draft.wakeEnergy
+            : existingWakeEnergy);
         const existingMemo = existing.memo;
         const nextMemo = (existingMemo && existingMemo.trim().length > 0)
           ? existingMemo
-          : (draft.memo ?? existingMemo);
-        const existingNaps = existing.naps ?? [];
-        const nextNaps = existingNaps.length > 0
-          ? existingNaps
-          : (draftNaps.length > 0 ? draftNaps : existing.naps);
+          : (draft !== null && draft.memo !== undefined ? draft.memo : existingMemo);
+        const { naps: nextNaps, changed: napsChanged } = mergeDeduplicatedNaps(
+          existing.naps,
+          draftNaps,
+        );
 
-        const hasFieldChange = nextLatency !== existingLatency
+        const hasFieldChange = shouldSupplementNightSleep
+          || nextLatency !== existingLatency
           || nextAwakenings !== existingAwakenings
           || nextWakeEnergy !== existingWakeEnergy
           || nextMemo !== existingMemo
-          || (nextNaps?.length ?? 0) !== existingNaps.length;
+          || napsChanged;
 
         if (!hasFieldChange) {
           // 已有手动记录无实质字段补齐或变化时，不改写且不虚报冲突。
@@ -661,6 +782,14 @@ export const createWellnessCommands = (
 
         const mergedManual: SleepRecord = {
           ...existing,
+          ...(shouldSupplementNightSleep && draft !== null
+            ? {
+                bedTime: draft.bedTime,
+                wakeTime: draft.wakeTime,
+                duration,
+                quality: draft.quality ?? existing.quality ?? 3,
+              }
+            : {}),
           sleepLatencyMinutes: nextLatency,
           nightAwakenings: nextAwakenings,
           wakeEnergy: nextWakeEnergy,
@@ -673,7 +802,7 @@ export const createWellnessCommands = (
         nextRecords[activeIndex] = mergedManual;
         savedRecords.push(mergedManual);
         conflicts.push({
-          date: draft.date,
+          date: dateKey,
           existingRecordId: existing.id,
           reason: 'manual-priority-merge',
         });
@@ -681,24 +810,78 @@ export const createWellnessCommands = (
         return;
       }
 
+      if (draft === null) {
+        const { naps: mergedNaps, changed: napsChanged } = mergeDeduplicatedNaps(
+          existing.naps,
+          draftNaps,
+        );
+        if (!napsChanged) {
+          skipped += 1;
+          return;
+        }
+        const updatedNapOnly: SleepRecord = {
+          ...existing,
+          naps: mergedNaps,
+          source: existing.source ?? draftNaps[0]?.source ?? 'import-mapped',
+          sourceUpdatedAt: nowIso,
+          updatedAt: nowIso,
+        };
+        nextRecords[activeIndex] = updatedNapOnly;
+        savedRecords.push(updatedNapOnly);
+        updated += 1;
+        return;
+      }
+
       const nextNaps = (existing.naps && existing.naps.length > 0 && draftNaps.length === 0)
         ? existing.naps
-        : (draftNaps.length > 0 ? draftNaps : (existing.naps ?? []));
+        : (draftNaps.length > 0
+          ? reuseExistingNapsForReimport(existing.naps, draftNaps)
+          : (existing.naps ?? []));
+      const nextBedTime = draft.bedTime;
+      const nextWakeTime = draft.wakeTime;
+      const nextDuration = duration;
+      const nextQuality = draft.quality ?? existing.quality;
+      const nextMemo = draft.memo ?? existing.memo;
+      const nextLatency = draft.sleepLatencyMinutes !== undefined
+        ? sanitizeSleepLatencyForDuration(draft.sleepLatencyMinutes, duration)
+        : (existing.sleepLatencyMinutes !== undefined && existing.sleepLatencyMinutes >= duration
+          ? Math.max(0, duration - 1)
+          : existing.sleepLatencyMinutes);
+      const nextAwakenings = draft.nightAwakenings !== undefined
+        ? draft.nightAwakenings
+        : existing.nightAwakenings;
+      const nextWakeEnergy = draft.wakeEnergy ?? existing.wakeEnergy;
+      const nextSource = draft.source ?? existing.source ?? 'import-mapped';
+
+      const hasSemanticChange =
+        nextBedTime !== existing.bedTime
+        || nextWakeTime !== existing.wakeTime
+        || nextDuration !== existing.duration
+        || nextQuality !== existing.quality
+        || (nextMemo ?? undefined) !== (existing.memo ?? undefined)
+        || (nextLatency ?? undefined) !== (existing.sleepLatencyMinutes ?? undefined)
+        || (nextAwakenings ?? undefined) !== (existing.nightAwakenings ?? undefined)
+        || (nextWakeEnergy ?? undefined) !== (existing.wakeEnergy ?? undefined)
+        || nextSource !== existing.source
+        || !areSleepNapsEqual(existing.naps, nextNaps);
+
+      if (!hasSemanticChange) {
+        skipped += 1;
+        return;
+      }
+
       const updatedRecord: SleepRecord = {
         ...existing,
-        bedTime: draft.bedTime,
-        wakeTime: draft.wakeTime,
-        duration,
-        quality: draft.quality ?? existing.quality,
-        memo: draft.memo ?? existing.memo,
-        sleepLatencyMinutes: sanitizeSleepLatencyForDuration(
-          draft.sleepLatencyMinutes ?? existing.sleepLatencyMinutes,
-          duration,
-        ),
-        nightAwakenings: draft.nightAwakenings ?? clampNightAwakenings(existing.nightAwakenings),
-        wakeEnergy: draft.wakeEnergy ?? existing.wakeEnergy,
+        bedTime: nextBedTime,
+        wakeTime: nextWakeTime,
+        duration: nextDuration,
+        quality: nextQuality,
+        memo: nextMemo,
+        sleepLatencyMinutes: nextLatency,
+        nightAwakenings: nextAwakenings,
+        wakeEnergy: nextWakeEnergy,
         naps: nextNaps,
-        source: draft.source ?? existing.source ?? 'import-mapped',
+        source: nextSource,
         sourceUpdatedAt: nowIso,
         updatedAt: nowIso,
       };

@@ -8,14 +8,12 @@ import { DSButton, DSInput, FigmaIcon } from '../../../components/design-system'
 import PcColorSwatchField from '../../../components/PcDialogControls';
 import { isProjectTask, resolveProjectStartDate, syncProjectTask } from '../../../services/projectRules';
 import { getUnitTypeForTask } from '../../../services/progressRecords';
-import { saveTask, softDeleteTask } from '../../../commands/tasks';
-import { softDeleteTaskProgressRecords } from '../../../commands/taskProgress';
-import { taskRepository } from '../../../repositories/taskRepository';
-import { formatLogicalDate } from '../../../utils/logicalDate';
+import { softDeleteTask } from '../../../commands/tasks';
+import { saveProjectTaskModeUpdate } from '../../../commands/taskProgress';
 import { fromMinutes, toMinutes } from '../../../utils/progressTime';
 import { useLogicalToday } from '../../../hooks/useLogicalToday';
 import type { ProjectKind, Task } from '../../../types';
-import { PaperModal, paperFloatingPanelClassNames } from '../../../components/paper';
+import { PaperModal, paperFloatingPanelClassNames, paperModalCompatClassNames } from '../../../components/paper';
 import {
   PROJECT_ADVANCE_KINDS,
   PROJECT_SWATCH_COLORS,
@@ -161,6 +159,7 @@ const ProjectQuickEditModal: React.FC<ProjectQuickEditModalProps> = ({
   const savingRef = useRef(false);
   const deletingRef = useRef(false);
   const discardConfirmRef = useRef<ReturnType<typeof modal.confirm> | null>(null);
+  const timeSpentConfirmRef = useRef<ReturnType<typeof modal.confirm> | null>(null);
   const formDirtyRef = useRef(false);
   const [snapshotTask, setSnapshotTask] = useState<Task | null>(task ?? null);
   const [numberDrafts, setNumberDrafts] = useState<Partial<Record<NumberFieldName, string>>>({});
@@ -324,6 +323,48 @@ const ProjectQuickEditModal: React.FC<ProjectQuickEditModalProps> = ({
     setNumberDrafts((prev) => ({ ...prev, [name]: nextDraft }));
   };
 
+  const promptTimeSpentConversion = (opts: {
+    title: string;
+    content: string;
+    keepLabel: string;
+    resetLabel: string;
+  }): Promise<'keep' | 'reset' | 'cancel'> =>
+    new Promise((resolve) => {
+      let settled = false;
+      const finish = (choice: 'keep' | 'reset' | 'cancel') => {
+        if (settled) return;
+        settled = true;
+        timeSpentConfirmRef.current?.destroy();
+        timeSpentConfirmRef.current = null;
+        resolve(choice);
+      };
+
+      timeSpentConfirmRef.current = modal.confirm({
+        title: opts.title,
+        content: opts.content,
+        closable: true,
+        maskClosable: true,
+        keyboard: true,
+        zIndex: 1300,
+        rootClassName: paperModalCompatClassNames.root,
+        className: paperModalCompatClassNames.confirm,
+        onCancel: () => finish('cancel'),
+        footer: (
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 16 }}>
+            <DSButton mode="outlined" intent="solid" onClick={() => finish('cancel')}>
+              取消
+            </DSButton>
+            <DSButton mode="outlined" intent="danger" onClick={() => finish('reset')}>
+              {opts.resetLabel}
+            </DSButton>
+            <DSButton mode="primary" intent="themed" onClick={() => finish('keep')}>
+              {opts.keepLabel}
+            </DSButton>
+          </div>
+        ),
+      });
+    });
+
   const handleSave = async () => {
     if (!open || savingRef.current || deletingRef.current) return;
     savingRef.current = true;
@@ -337,8 +378,6 @@ const ProjectQuickEditModal: React.FC<ProjectQuickEditModalProps> = ({
       const values = (await form.validateFields()) as QuickFormValues;
       const trimmedTitle = values.title.trim();
       const endDate = values.endDate ? values.endDate.format('YYYY-MM-DD') : undefined;
-      const nowIso = new Date().toISOString();
-      const logicalToday = formatLogicalDate(nowIso, dayStartHour);
       const saveHourUnit = values.kind === '时长累计' && normalizeTimeUnit(values.unit) === '小时';
       const saveMin = saveHourUnit ? MIN_HOUR_STEPPER_VALUE : MIN_STEPPER_VALUE;
       const clampedTotal = clampNumber(values.total, saveMin, MAX_STEPPER_VALUE, saveHourUnit);
@@ -347,96 +386,132 @@ const ProjectQuickEditModal: React.FC<ProjectQuickEditModalProps> = ({
       const targetTask = task ?? snapshotTask;
 
       if (targetTask) {
-        const latestTask = await taskRepository.findById(targetTask.id).catch(() => undefined);
-        const dbTask = latestTask && !latestTask.deletedAt ? latestTask : undefined;
-        if (!dbTask) {
+        const prevUnitType = isProjectTask(targetTask) ? getUnitTypeForTask(targetTask) : null;
+        const nextUnitType =
+          values.kind === '时长累计'
+            ? 'minute'
+            : values.kind === '天数坚持'
+              ? 'day'
+              : 'count';
+        const knownMinutes = Math.round(targetTask.timeSpent || 0);
+        let shouldResetTimeSpent = false;
+
+        if (prevUnitType !== 'minute' && nextUnitType === 'minute' && knownMinutes > 0) {
+          const choice = await promptTimeSpentConversion({
+            title: '如何处理已有专注时长？',
+            content: `该项目已有 ${knownMinutes} 分钟历史专注记录。转为时长累计后，是否将这些历史时长计入项目进度？`,
+            keepLabel: `保留历史专注时长（${knownMinutes} 分钟）`,
+            resetLabel: '清零重新计算时长',
+          });
+          if (choice === 'cancel') {
+            return;
+          }
+          shouldResetTimeSpent = choice === 'reset';
+        } else if (prevUnitType === 'minute' && nextUnitType !== 'minute' && knownMinutes > 0) {
+          const choice = await promptTimeSpentConversion({
+            title: '如何处理已投入时长？',
+            content: `该项目已有 ${knownMinutes} 分钟专注时长。切换推进方式后，是否保留该项目的已投入时长记录？`,
+            keepLabel: `保留已投入时长（${knownMinutes} 分钟）`,
+            resetLabel: '清零已投入时长',
+          });
+          if (choice === 'cancel') {
+            return;
+          }
+          shouldResetTimeSpent = choice === 'reset';
+        }
+
+        const result = await saveProjectTaskModeUpdate({
+          taskId: targetTask.id,
+          cleanupMismatchedProgressRecords: true,
+          clearFocusLogTaskLinks: shouldResetTimeSpent,
+          buildNextTask: (latestTask, context) => {
+            const dbTask = latestTask!;
+            const prevKind = kindFromTask(dbTask);
+            const prevConfig = dbTask.progressConfig;
+            const prevIsTime = prevConfig?.type === 'time' && prevConfig?.unit !== '天';
+            const nextIsTime = values.kind === '时长累计';
+
+            let nextCurrentCount: number | undefined;
+            if (nextIsTime) {
+              nextCurrentCount = undefined;
+            } else if (prevIsTime) {
+              nextCurrentCount = 0;
+            } else if (prevKind === values.kind) {
+              nextCurrentCount = prevConfig?.currentCount ?? 0;
+            } else {
+              nextCurrentCount = 0;
+            }
+
+            const config = kindToConfig(
+              values.kind,
+              values.unit?.trim() || '',
+              clampedTotal,
+              nextCurrentCount,
+            );
+            const nextProgressConfig: Task['progressConfig'] = {
+              type: config.type,
+              unit: config.unit,
+              total: config.total,
+              ...(config.type === 'count' ? { currentCount: config.currentCount ?? 0 } : {}),
+              ...(prevKind === values.kind && prevConfig?.logs ? { logs: prevConfig.logs } : {}),
+            };
+
+            const candidateTask: Task = {
+              ...dbTask,
+              title: trimmedTitle,
+              color: values.color,
+              endDate: endDate || undefined,
+              projectMeta: {
+                ...(dbTask.projectMeta ?? { status: 'in_progress' }),
+                kind: nextKind,
+              },
+              progressConfig: nextProgressConfig,
+              ...(shouldResetTimeSpent ? { timeSpent: 0 } : {}),
+              updatedAt: context.nowIso,
+            };
+            return syncProjectTask(candidateTask, context.logicalToday, context.dayStartHour).task;
+          },
+        });
+
+        if (result.notFound) {
           message.error('该项目已被删除');
           onClose();
           return;
         }
-        const prevKind = kindFromTask(dbTask);
-        const prevConfig = dbTask.progressConfig;
-        const prevIsTime = prevConfig?.type === 'time' && prevConfig?.unit !== '天';
-        const nextIsTime = values.kind === '时长累计';
-
-        let nextCurrentCount: number | undefined;
-        if (nextIsTime) {
-          nextCurrentCount = undefined;
-        } else if (prevIsTime) {
-          nextCurrentCount = 0;
-        } else if (prevKind === values.kind) {
-          nextCurrentCount = prevConfig?.currentCount ?? 0;
-        } else {
-          nextCurrentCount = 0;
-        }
-
-        const config = kindToConfig(values.kind, values.unit?.trim() || '', clampedTotal, nextCurrentCount);
-        const nextProgressConfig: Task['progressConfig'] = {
-          type: config.type,
-          unit: config.unit,
-          total: config.total,
-          ...(config.type === 'count' ? { currentCount: config.currentCount ?? 0 } : {}),
-          ...(prevKind === values.kind && prevConfig?.logs ? { logs: prevConfig.logs } : {}),
-        };
-
-        const candidateTask: Task = {
-          ...dbTask,
-          title: trimmedTitle,
-          color: values.color,
-          endDate: endDate || undefined,
-          projectMeta: {
-            ...(dbTask.projectMeta ?? { status: 'in_progress' }),
-            kind: nextKind,
-          },
-          progressConfig: nextProgressConfig,
-          updatedAt: nowIso,
-        };
-        const prevUnitType = isProjectTask(dbTask) ? getUnitTypeForTask(dbTask) : null;
-        const nextUnitType = isProjectTask(candidateTask) ? getUnitTypeForTask(candidateTask) : null;
-        const shouldResetTimeSpent = prevUnitType === 'minute' && nextUnitType !== 'minute';
-        const merged: Task = shouldResetTimeSpent
-          ? { ...candidateTask, timeSpent: 0 }
-          : candidateTask;
-        const synced = syncProjectTask(merged, logicalToday, dayStartHour).task;
-        await saveTask(synced);
-
-        if (prevUnitType !== null && nextUnitType !== null && prevUnitType !== nextUnitType) {
-          await softDeleteTaskProgressRecords(
-            dbTask.id,
-            { excludeUnitType: nextUnitType },
-            nowIso,
-          );
-        }
         succeeded = true;
         formDirtyRef.current = false;
-        onSaved(clampedStep, synced.id);
+        onSaved(clampedStep, result.task?.id);
       } else {
-        const config = kindToConfig(values.kind, values.unit?.trim() || '', clampedTotal, 0);
-        const created: Task = {
-          id: crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`,
-          title: trimmedTitle,
-          status: 'todo',
-          dateMode: 'progress',
-          startDate: logicalToday,
-          endDate,
-          projectMeta: { kind: nextKind, status: 'in_progress' },
-          progressConfig: {
-            type: config.type,
-            total: config.total,
-            unit: config.unit,
-            ...(config.type === 'count' ? { currentCount: 0 } : {}),
+        const result = await saveProjectTaskModeUpdate({
+          taskId: undefined,
+          buildNextTask: (_latestTask, context) => {
+            const config = kindToConfig(values.kind, values.unit?.trim() || '', clampedTotal, 0);
+            const created: Task = {
+              id: crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`,
+              title: trimmedTitle,
+              status: 'todo',
+              dateMode: 'progress',
+              startDate: context.logicalToday,
+              endDate,
+              projectMeta: { kind: nextKind, status: 'in_progress' },
+              progressConfig: {
+                type: config.type,
+                total: config.total,
+                unit: config.unit,
+                ...(config.type === 'count' ? { currentCount: 0 } : {}),
+              },
+              color: values.color,
+              isDailyPlan: false,
+              timeSpent: 0,
+              createdAt: context.nowIso,
+              updatedAt: context.nowIso,
+            };
+            return syncProjectTask(created, context.logicalToday, context.dayStartHour).task;
           },
-          color: values.color,
-          isDailyPlan: false,
-          timeSpent: 0,
-          createdAt: nowIso,
-          updatedAt: nowIso,
-        };
-        const synced = syncProjectTask(created, logicalToday, dayStartHour).task;
-        await saveTask(synced);
+        });
         succeeded = true;
         formDirtyRef.current = false;
-        onSaved(clampedStep, synced.id);
+        onSaved(clampedStep, result.task?.id);
       }
     } catch (error) {
       if (!(error as { errorFields?: unknown })?.errorFields) {
@@ -479,6 +554,8 @@ const ProjectQuickEditModal: React.FC<ProjectQuickEditModalProps> = ({
     if (!open) {
       discardConfirmRef.current?.destroy();
       discardConfirmRef.current = null;
+      timeSpentConfirmRef.current?.destroy();
+      timeSpentConfirmRef.current = null;
       formDirtyRef.current = false;
     }
   }, [open]);
@@ -486,10 +563,12 @@ const ProjectQuickEditModal: React.FC<ProjectQuickEditModalProps> = ({
   useEffect(() => () => {
     discardConfirmRef.current?.destroy();
     discardConfirmRef.current = null;
+    timeSpentConfirmRef.current?.destroy();
+    timeSpentConfirmRef.current = null;
   }, []);
 
   const confirmBeforeClose = () => {
-    if (savingRef.current || deletingRef.current) return false;
+    if (savingRef.current || deletingRef.current || timeSpentConfirmRef.current) return false;
     if (!formDirtyRef.current && !form.isFieldsTouched()) return true;
     if (!discardConfirmRef.current) {
       discardConfirmRef.current = modal.confirm({

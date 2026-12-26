@@ -63,6 +63,10 @@ import type {
 import type { AgentPendingRunSummary } from '../../../types/aiAgent';
 import { formatLogicalDate } from '../../../utils/logicalDate';
 import {
+  acquireSessionBusyLock,
+  isSessionBusyElsewhere,
+} from './aiSessionBusyRegistry';
+import {
   buildChatClarificationStatusByQuestionId,
   cloneEntryContext,
   createEphemeralAIChatSessionId,
@@ -82,6 +86,21 @@ import {
 
 export const AI_SURFACE_SYNC_EVENT = 'lifemanager:ai-surface-sync';
 
+let nextSessionStoreOwnerSeq = 1;
+let nextDraftMutationRev = 1;
+const draftMutationByScope = new Map<string, { rev: number; cleared: boolean }>();
+
+const recordDraftScopeMutation = (
+  lc: { lastSeenDraftRevByScope: Map<string, number> },
+  scopeKey: string,
+  cleared: boolean,
+): number => {
+  const rev = nextDraftMutationRev++;
+  draftMutationByScope.set(scopeKey, { rev, cleared });
+  lc.lastSeenDraftRevByScope.set(scopeKey, rev);
+  return rev;
+};
+
 const createIncognitoAIChatSessionId = (): string =>
   `${INCOGNITO_CHAT_SESSION_ID_PREFIX}${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
 
@@ -94,6 +113,7 @@ export interface SessionStoreBridgeCallbacks {
 }
 
 export interface UseAIChatSessionStoreOptions {
+  ownerId?: string;
   settingsLoaded: boolean;
   surfaceMode: 'workbench' | 'drawer';
   isSurfaceActive: boolean;
@@ -515,7 +535,10 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
   });
 
   /** 会话水合与同步状态机控制位（单 Ref 集中管理）。 */
+  const initialDraftScopeKey = getLocalAIAssistantDraftScopeKey(options.entryContext);
+  const initialScopeMut = draftMutationByScope.get(initialDraftScopeKey);
   const lifecycleRef = useRef({
+    defaultOwnerId: `session-store:${nextSessionStoreOwnerSeq++}:${Math.random().toString(36).slice(2, 8)}`,
     mounted: true,
     sessionLoadSeq: 0,
     sessionListSeq: 0,
@@ -541,10 +564,14 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
     },
     syncTriggeredThisTurn: false,
     appliedEntryRequestId: null as string | null,
-    draftScopeKey: getLocalAIAssistantDraftScopeKey(options.entryContext),
+    draftScopeKey: initialDraftScopeKey,
     preIncognitoSession: null as AIChatSession | null,
     knownPersistedSessionIds: new Set<string>(),
     hadPersistedComposerDraft: hasMeaningfulComposerText(state.composerText, activeEntryContext),
+    lastSeenDraftRevByScope: new Map<string, number>(
+      initialScopeMut ? [[initialDraftScopeKey, initialScopeMut.rev]] : [],
+    ),
+    skipNextDraftPersistText: null as string | null,
   });
 
   const runSerializedSessionWrite = useCallback(<T,>(
@@ -767,18 +794,23 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
     scopeKey: string,
     sessionId?: string | null,
   ) => {
+    const lc = lifecycleRef.current;
     const sessionScopeKey = getLocalAIAssistantSessionDraftScopeKey(entryCtx, sessionId);
     if (!hasMeaningfulComposerText(draftText, entryCtx)) {
       clearLocalAIAssistantDraft(scopeKey);
+      recordDraftScopeMutation(lc, scopeKey, true);
       if (sessionScopeKey !== scopeKey) {
         clearLocalAIAssistantDraft(sessionScopeKey);
+        recordDraftScopeMutation(lc, sessionScopeKey, true);
       }
       return false;
     }
     const snapshot = buildDraftSnapshot(draftText);
     writeLocalAIAssistantDraft(snapshot, scopeKey);
+    recordDraftScopeMutation(lc, scopeKey, false);
     if (sessionScopeKey !== scopeKey) {
       writeLocalAIAssistantDraft(snapshot, sessionScopeKey);
+      recordDraftScopeMutation(lc, sessionScopeKey, false);
     }
     return true;
   }, [buildDraftSnapshot]);
@@ -788,25 +820,30 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
     if (cur.state.incognito) {
       return;
     }
-    const scopeKey = lifecycleRef.current.draftScopeKey;
+    const lc = lifecycleRef.current;
+    const scopeKey = lc.draftScopeKey;
     const activeSid = cur.state.activeSession?.id;
     const sessionScopeKey = getLocalAIAssistantSessionDraftScopeKey(cur.activeEntryContext, activeSid);
     if (!hasMeaningfulComposerText(draftText, cur.activeEntryContext)) {
-      if (lifecycleRef.current.hadPersistedComposerDraft) {
+      if (lc.hadPersistedComposerDraft) {
         clearLocalAIAssistantDraft(scopeKey);
+        recordDraftScopeMutation(lc, scopeKey, true);
         if (sessionScopeKey !== scopeKey) {
           clearLocalAIAssistantDraft(sessionScopeKey);
+          recordDraftScopeMutation(lc, sessionScopeKey, true);
         }
-        lifecycleRef.current.hadPersistedComposerDraft = false;
+        lc.hadPersistedComposerDraft = false;
       }
       return;
     }
     const snapshot = buildDraftSnapshot(draftText);
     writeLocalAIAssistantDraft(snapshot, scopeKey);
+    recordDraftScopeMutation(lc, scopeKey, false);
     if (sessionScopeKey !== scopeKey) {
       writeLocalAIAssistantDraft(snapshot, sessionScopeKey);
+      recordDraftScopeMutation(lc, sessionScopeKey, false);
     }
-    lifecycleRef.current.hadPersistedComposerDraft = true;
+    lc.hadPersistedComposerDraft = true;
   }, [buildDraftSnapshot]);
 
   const clearSentComposerDraft = useCallback(() => {
@@ -814,25 +851,62 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
     if (cur.state.incognito) {
       return;
     }
-    const scopeKey = lifecycleRef.current.draftScopeKey;
+    const lc = lifecycleRef.current;
+    const scopeKey = lc.draftScopeKey;
     clearLocalAIAssistantDraft(scopeKey);
+    recordDraftScopeMutation(lc, scopeKey, true);
     const sessionScopeKey = getLocalAIAssistantSessionDraftScopeKey(
       cur.activeEntryContext,
       cur.state.activeSession?.id,
     );
     if (sessionScopeKey !== scopeKey) {
       clearLocalAIAssistantDraft(sessionScopeKey);
+      recordDraftScopeMutation(lc, sessionScopeKey, true);
     }
-    lifecycleRef.current.hadPersistedComposerDraft = false;
+    lc.hadPersistedComposerDraft = false;
   }, []);
 
+  const prevIsSurfaceActiveForDraftRef = useRef(options.isSurfaceActive);
+  const prevDraftPersistDepsRef = useRef({
+    composerText: state.composerText,
+    inspectorOpen: state.inspectorOpen,
+    inspectorSelection: state.inspectorSelection,
+    activeEntryContext,
+  });
+
   useEffect(() => {
-    if (state.incognito || !options.isSurfaceActive) {
+    const wasSurfaceActive = prevIsSurfaceActiveForDraftRef.current;
+    prevIsSurfaceActiveForDraftRef.current = options.isSurfaceActive;
+    const prevDeps = prevDraftPersistDepsRef.current;
+    prevDraftPersistDepsRef.current = {
+      composerText: state.composerText,
+      inspectorOpen: state.inspectorOpen,
+      inspectorSelection: state.inspectorSelection,
+      activeEntryContext,
+    };
+
+    if (state.incognito || !options.isSurfaceActive || !wasSurfaceActive) {
       return;
     }
+    const lc = lifecycleRef.current;
+    if (lc.skipNextDraftPersistText !== null && lc.skipNextDraftPersistText === state.composerText) {
+      lc.skipNextDraftPersistText = null;
+      return;
+    }
+    lc.skipNextDraftPersistText = null;
+
+    const draftDepsChanged =
+      prevDeps.composerText !== state.composerText
+      || prevDeps.inspectorOpen !== state.inspectorOpen
+      || prevDeps.inspectorSelection !== state.inspectorSelection
+      || prevDeps.activeEntryContext !== activeEntryContext;
+    if (!draftDepsChanged) {
+      return;
+    }
+
     if (hasMeaningfulComposerText(state.composerText, activeEntryContext)) {
       persistComposerDraftToStorage(state.composerText);
-    } else if (lifecycleRef.current.hadPersistedComposerDraft) {
+    } else if (lc.hadPersistedComposerDraft) {
       clearSentComposerDraft();
     }
   }, [
@@ -1040,6 +1114,7 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
           });
           dispatch({ type: 'SET_ACTIVE_QUICK_MODE', mode: null });
           clearLocalAIAssistantDraft(lc.draftScopeKey);
+          recordDraftScopeMutation(lc, lc.draftScopeKey, true);
           lc.hadPersistedComposerDraft = false;
           return;
         }
@@ -1142,6 +1217,45 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
         resolvedReplyLength = latestRef.current.options.defaultReplyLength;
       }
 
+      const entryCtx = latestRef.current.activeEntryContext;
+      const sessionDraftKey = getLocalAIAssistantSessionDraftScopeKey(entryCtx, resolvedSession.id);
+      const baseScopeKey = lc.draftScopeKey;
+      let syncedComposerText: string | undefined;
+      if (!currentActiveWasArchived) {
+        const sessionMut = sessionDraftKey !== baseScopeKey
+          ? draftMutationByScope.get(sessionDraftKey)
+          : undefined;
+        const baseMut = draftMutationByScope.get(baseScopeKey);
+        const effectiveMutEntry = sessionDraftKey !== baseScopeKey && sessionMut
+          ? { key: sessionDraftKey, mut: sessionMut }
+          : baseMut
+            ? { key: baseScopeKey, mut: baseMut }
+            : null;
+        if (effectiveMutEntry) {
+          const lastSeenRev = lc.lastSeenDraftRevByScope.get(effectiveMutEntry.key) ?? 0;
+          if (effectiveMutEntry.mut.rev > lastSeenRev) {
+            const storedDraft =
+              readLocalAIAssistantDraft(sessionDraftKey)
+              ?? (sessionDraftKey !== baseScopeKey ? readLocalAIAssistantDraft(baseScopeKey) : null);
+            syncedComposerText = effectiveMutEntry.mut.cleared || !storedDraft
+              ? ''
+              : (storedDraft.chatComposerText ?? '');
+            lc.hadPersistedComposerDraft = hasMeaningfulComposerText(syncedComposerText, entryCtx);
+            lc.skipNextDraftPersistText =
+              syncedComposerText !== latestRef.current.state.composerText
+                ? syncedComposerText
+                : null;
+            lc.lastSeenDraftRevByScope.set(effectiveMutEntry.key, effectiveMutEntry.mut.rev);
+            if (baseMut) {
+              lc.lastSeenDraftRevByScope.set(baseScopeKey, baseMut.rev);
+            }
+            if (sessionMut) {
+              lc.lastSeenDraftRevByScope.set(sessionDraftKey, sessionMut.rev);
+            }
+          }
+        }
+      }
+
       if (currentActiveWasArchived) {
         latestRef.current.options.bridgeCallbacksRef?.current?.resetTransientState();
       }
@@ -1154,7 +1268,11 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
         executions,
         ...(allExecutions ? { persistedExecutions: allExecutions } : {}),
         clarifications: resolvedSession.clarifications ?? [],
-        ...(currentActiveWasArchived ? { composerText: '', inspectorSelection: null } : {}),
+        ...(currentActiveWasArchived
+          ? { composerText: '', inspectorSelection: null }
+          : syncedComposerText !== undefined
+            ? { composerText: syncedComposerText }
+            : {}),
         ...(resolvedChatModel !== undefined ? { chatModel: resolvedChatModel } : {}),
         chatReasoningEffort: nextRuntimeSettings.reasoningEffort ?? 'default',
         ...(resolvedReplyLength ? { chatReplyLength: resolvedReplyLength } : {}),
@@ -1163,6 +1281,7 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
       if (currentActiveWasArchived) {
         dispatch({ type: 'SET_ACTIVE_QUICK_MODE', mode: null });
         clearLocalAIAssistantDraft(lc.draftScopeKey);
+        recordDraftScopeMutation(lc, lc.draftScopeKey, true);
         lc.hadPersistedComposerDraft = false;
         writeAIChatActiveSessionId(latestRef.current.chatTopicKey, resolvedSession.id);
         if (latestRef.current.options.surfaceMode === 'workbench') {
@@ -1176,6 +1295,7 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
 
   useEffect(() => {
     if (!options.isSurfaceActive) {
+      lifecycleRef.current.prevIsSurfaceActive = false;
       return undefined;
     }
 
@@ -1404,6 +1524,21 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
             if (sessionDraft?.chatComposerText?.trim()) {
               restoredSessionComposerText = sessionDraft.chatComposerText;
               lc.hadPersistedComposerDraft = true;
+            }
+          }
+
+          const hydratedSessionDraftKey = getLocalAIAssistantSessionDraftScopeKey(
+            latestRef.current.activeEntryContext,
+            resolvedSession.id,
+          );
+          const baseScopeMut = draftMutationByScope.get(lc.draftScopeKey);
+          if (baseScopeMut) {
+            lc.lastSeenDraftRevByScope.set(lc.draftScopeKey, baseScopeMut.rev);
+          }
+          if (hydratedSessionDraftKey !== lc.draftScopeKey) {
+            const sessionScopeMut = draftMutationByScope.get(hydratedSessionDraftKey);
+            if (sessionScopeMut) {
+              lc.lastSeenDraftRevByScope.set(hydratedSessionDraftKey, sessionScopeMut.rev);
             }
           }
 
@@ -1736,7 +1871,10 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
     writeAIChatSidebarCollapsed(false);
   }, []);
 
-  const handleSelectConversation = useCallback(async (session: AIChatSession): Promise<boolean> => {
+  const handleSelectConversation = useCallback(async (
+    session: AIChatSession,
+    opts?: { outgoingDraftText?: string },
+  ): Promise<boolean> => {
     const cur = latestRef.current;
     if (isTurnBusy() || isIncognitoChatSessionId(session.id)) {
       return false;
@@ -1812,11 +1950,15 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
           outgoingSession.id,
         );
         if (outgoingSessionKey !== lc.draftScopeKey) {
-          const outgoingText = latestRef.current.state.composerText;
+          const outgoingText = typeof opts?.outgoingDraftText === 'string'
+            ? opts.outgoingDraftText
+            : latestRef.current.state.composerText;
           if (hasMeaningfulComposerText(outgoingText, latestRef.current.activeEntryContext)) {
             writeLocalAIAssistantDraft(buildDraftSnapshot(outgoingText), outgoingSessionKey);
+            recordDraftScopeMutation(lc, outgoingSessionKey, false);
           } else {
             clearLocalAIAssistantDraft(outgoingSessionKey);
+            recordDraftScopeMutation(lc, outgoingSessionKey, true);
           }
         }
       }
@@ -1855,9 +1997,11 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
 
       if (hasMeaningfulComposerText(nextComposerText, latestRef.current.activeEntryContext)) {
         writeLocalAIAssistantDraft(buildDraftSnapshot(nextComposerText), lc.draftScopeKey);
+        recordDraftScopeMutation(lc, lc.draftScopeKey, false);
         lc.hadPersistedComposerDraft = true;
       } else {
         clearLocalAIAssistantDraft(lc.draftScopeKey);
+        recordDraftScopeMutation(lc, lc.draftScopeKey, true);
         lc.hadPersistedComposerDraft = false;
       }
       writeAIChatActiveSessionId(latestRef.current.chatTopicKey, session.id);
@@ -1871,7 +2015,7 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
     }
   }, [buildDraftSnapshot, isTurnBusy]);
 
-  const handleNewConversation = useCallback(() => {
+  const handleNewConversation = useCallback((opts?: { outgoingDraftText?: string }) => {
     const cur = latestRef.current;
     if (isTurnBusy()) {
       return;
@@ -1928,10 +2072,15 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
         outgoingSession.id,
       );
       if (outgoingSessionKey !== lc.draftScopeKey) {
-        if (hasMeaningfulComposerText(cur.state.composerText, cur.activeEntryContext)) {
-          writeLocalAIAssistantDraft(buildDraftSnapshot(cur.state.composerText), outgoingSessionKey);
+        const outgoingText = typeof opts?.outgoingDraftText === 'string'
+          ? opts.outgoingDraftText
+          : cur.state.composerText;
+        if (hasMeaningfulComposerText(outgoingText, cur.activeEntryContext)) {
+          writeLocalAIAssistantDraft(buildDraftSnapshot(outgoingText), outgoingSessionKey);
+          recordDraftScopeMutation(lc, outgoingSessionKey, false);
         } else {
           clearLocalAIAssistantDraft(outgoingSessionKey);
+          recordDraftScopeMutation(lc, outgoingSessionKey, true);
         }
       }
     }
@@ -1967,6 +2116,7 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
     dispatch({ type: 'SET_ACTIVE_QUICK_MODE', mode: null });
 
     clearLocalAIAssistantDraft(lc.draftScopeKey);
+    recordDraftScopeMutation(lc, lc.draftScopeKey, true);
     lc.hadPersistedComposerDraft = false;
     writeAIChatActiveSessionId(cur.chatTopicKey, nextSession.id);
     if (cur.options.surfaceMode === 'workbench') {
@@ -1984,17 +2134,20 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
     }
     const cur = latestRef.current;
     const lc = lifecycleRef.current;
+    const effectiveOwnerId = cur.options.ownerId ?? lc.defaultOwnerId;
     if (
       isTurnBusy()
       || cur.state.incognito
       || !sessionId
       || isIncognitoChatSessionId(sessionId)
+      || isSessionBusyElsewhere(sessionId, effectiveOwnerId)
       || lc.mutatingSessionIds.has(sessionId)
       || lc.deletingSessionIds.has(sessionId)
     ) {
       return;
     }
 
+    const releaseBusyLock = acquireSessionBusyLock(sessionId, effectiveOwnerId);
     lc.mutatingSessionIds.add(sessionId);
     const task = (async () => {
       const updatedSessions = await aiChatRepository.renameSession(sessionId, trimmedTitle);
@@ -2042,6 +2195,7 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
     try {
       await task;
     } finally {
+      releaseBusyLock();
       lc.mutatingSessionIds.delete(sessionId);
       lc.inFlightSessionMutations.delete(sessionId);
     }
@@ -2050,10 +2204,12 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
   const handleTogglePinConversation = useCallback(async (sessionId: string): Promise<void> => {
     const cur = latestRef.current;
     const lc = lifecycleRef.current;
+    const effectiveOwnerId = cur.options.ownerId ?? lc.defaultOwnerId;
     if (
       isTurnBusy()
       || !sessionId
       || isIncognitoChatSessionId(sessionId)
+      || isSessionBusyElsewhere(sessionId, effectiveOwnerId)
       || lc.mutatingSessionIds.has(sessionId)
       || lc.deletingSessionIds.has(sessionId)
     ) {
@@ -2070,6 +2226,7 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
       return;
     }
 
+    const releaseBusyLock = acquireSessionBusyLock(sessionId, effectiveOwnerId);
     lc.mutatingSessionIds.add(sessionId);
     const task = (async () => {
       const nextPinned = !(target.pinned === true);
@@ -2127,6 +2284,7 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
     try {
       await task;
     } finally {
+      releaseBusyLock();
       lc.mutatingSessionIds.delete(sessionId);
       lc.inFlightSessionMutations.delete(sessionId);
     }
@@ -2134,16 +2292,19 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
 
   const handleDeleteConversation = useCallback(async (sessionId: string): Promise<void> => {
     const lc = lifecycleRef.current;
+    const effectiveOwnerId = latestRef.current.options.ownerId ?? lc.defaultOwnerId;
     if (
       isTurnBusy()
       || latestRef.current.state.incognito
       || !sessionId
       || isIncognitoChatSessionId(sessionId)
+      || isSessionBusyElsewhere(sessionId, effectiveOwnerId)
       || lc.deletingSessionIds.has(sessionId)
     ) {
       return;
     }
 
+    const releaseBusyLock = acquireSessionBusyLock(sessionId, effectiveOwnerId);
     lc.deletingSessionIds.add(sessionId);
     try {
       const priorMutation = lc.inFlightSessionMutations.get(sessionId);
@@ -2173,9 +2334,12 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
       if (!deletedArchived) {
         return;
       }
-      clearLocalAIAssistantDraft(
-        getLocalAIAssistantSessionDraftScopeKey(latestRef.current.activeEntryContext, sessionId),
+      const deletedSessionDraftKey = getLocalAIAssistantSessionDraftScopeKey(
+        latestRef.current.activeEntryContext,
+        sessionId,
       );
+      clearLocalAIAssistantDraft(deletedSessionDraftKey);
+      recordDraftScopeMutation(lc, deletedSessionDraftKey, true);
       latestRef.current.options.bridgeCallbacksRef?.current?.clearPersistRetryForSession?.(sessionId);
       const listSeq = ++lc.sessionListSeq;
 
@@ -2267,6 +2431,7 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
           dispatch({ type: 'SET_ACTIVE_QUICK_MODE', mode: null });
           if (!latest.state.incognito) {
             clearLocalAIAssistantDraft(lc.draftScopeKey);
+            recordDraftScopeMutation(lc, lc.draftScopeKey, true);
             lc.hadPersistedComposerDraft = false;
           }
         }
@@ -2274,6 +2439,7 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
 
       emitSurfaceSync();
     } finally {
+      releaseBusyLock();
       lc.mutatingSessionIds.delete(sessionId);
       lc.deletingSessionIds.delete(sessionId);
     }
@@ -2282,7 +2448,7 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
   /**
    * 无痕模式开关（干净退出：自动 reject 残留无痕待审批单，同时完整保留用户正常本地草稿）。
    */
-  const handleToggleIncognito = useCallback(() => {
+  const handleToggleIncognito = useCallback((opts?: { outgoingDraftText?: string }) => {
     const cur = latestRef.current;
     if (isTurnBusy()) {
       return;
@@ -2303,6 +2469,15 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
         void syncCurrentSurfaceSession();
       });
     } else {
+      const outgoingText = typeof opts?.outgoingDraftText === 'string'
+        ? opts.outgoingDraftText
+        : cur.state.composerText;
+      lc.hadPersistedComposerDraft = saveDraftForContextAndSession(
+        outgoingText,
+        cur.activeEntryContext,
+        lc.draftScopeKey,
+        cur.state.activeSession?.id,
+      );
       lc.preIncognitoSession = cur.state.activeSession;
       cur.options.bridgeCallbacksRef?.current?.resetTransientState();
       const incognitoSession = createTransientAIChatSession({
@@ -2314,7 +2489,7 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
       });
       dispatch({ type: 'ENTER_INCOGNITO', incognitoSession });
     }
-  }, [isTurnBusy, syncCurrentSurfaceSession]);
+  }, [isTurnBusy, saveDraftForContextAndSession, syncCurrentSurfaceSession]);
 
   const setComposerText = useCallback((value: string) => {
     dispatch({ type: 'SET_COMPOSER_TEXT', value });
@@ -2354,13 +2529,23 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
     text: string,
     quickMode?: AIChatMessageQuickMode,
   ) => {
+    const cur = latestRef.current;
+    const lc = lifecycleRef.current;
+    const activeSessionId = cur.chatSession.id;
+    const effectiveOwnerId = cur.options.ownerId ?? lc.defaultOwnerId;
+    if (
+      isTurnBusy()
+      || (!cur.state.incognito && isSessionBusyElsewhere(activeSessionId, effectiveOwnerId))
+    ) {
+      return;
+    }
     dispatch({ type: 'SET_COMPOSER_TEXT', value: text });
     dispatch({
       type: 'SET_ACTIVE_QUICK_MODE',
       mode: quickMode ? (getQuickTaskModeById(quickMode.id) ?? null) : null,
       focusComposer: true,
     });
-  }, []);
+  }, [isTurnBusy]);
 
   const handleChatModelChange = useCallback((model: string) => {
     const lc = lifecycleRef.current;

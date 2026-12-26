@@ -8,12 +8,13 @@ import ProjectCompanionProgressPanel from './ProjectCompanionProgressPanel';
 const getDB = vi.fn();
 const softDeleteTask = vi.fn(async () => ({ changed: true }));
 const findTaskById = vi.fn(async (): Promise<Task | undefined> => undefined);
+const writeTasks = vi.fn(async (tasks: Task[]) => tasks);
 const saveTask = vi.fn(async () => undefined);
 
 vi.mock('../../../services/db', () => ({
   DB_UPDATED_EVENT: 'lifemanager:db-updated',
   getDB: (...args: unknown[]) => getDB(...args),
-  updateDB: vi.fn(),
+  updateDB: vi.fn(async () => ({})),
   replaceAllData: vi.fn(),
 }));
 
@@ -25,6 +26,8 @@ vi.mock('../../../commands/tasks', () => ({
 vi.mock('../../../repositories/taskRepository', () => ({
   taskRepository: {
     findById: (...args: unknown[]) => findTaskById(...(args as [])),
+    readAll: async () => (await getDB())?.tasks ?? [],
+    writeAll: (...args: unknown[]) => writeTasks(...(args as [Task[]])),
   },
 }));
 
@@ -69,6 +72,10 @@ describe('ProjectCompanionProgressPanel', () => {
     findTaskById.mockImplementation(async (id?: unknown) => (
       (database.tasks ?? []).find((item) => item.id === id)
     ));
+    writeTasks.mockImplementation(async (tasks: Task[]) => {
+      database.tasks = tasks;
+      return tasks;
+    });
   });
 
   it('PRJ-06: derives viewingTask from live tasks and removes deleted task immediately before fetchData settles', async () => {
@@ -138,7 +145,7 @@ describe('ProjectCompanionProgressPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: '保存' }));
 
     await waitFor(() => {
-      expect(saveTask).toHaveBeenCalledTimes(1);
+      expect(writeTasks).toHaveBeenCalledTimes(1);
       expect(quickAdvanceBtn).toHaveTextContent('+3 次');
       expect(screen.getByTestId('project-companion-detail-quick-advance-3')).toHaveTextContent('+3 次');
     });

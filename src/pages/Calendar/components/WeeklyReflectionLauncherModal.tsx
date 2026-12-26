@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Select } from 'antd';
+import { App, Select } from 'antd';
 import dayjs from 'dayjs';
 import { PaperModal, paperFloatingPanelClassNames } from '../../../components/paper';
 import ReflectionLetterView from '../../../components/reflection-letter/ReflectionLetterView';
@@ -83,6 +83,7 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
     onOpenAIAssistant,
     onOpenHandwrittenReview,
 }) => {
+    const { modal } = App.useApp();
     const [letters, setLetters] = useState<ReflectionLetter[]>([]);
     const [loading, setLoading] = useState(true);
     const [selectedLetterId, setSelectedLetterId] = useState<string | null>(null);
@@ -100,6 +101,7 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
     const refreshSeqRef = useRef(0);
     const actionModalLetterRef = useRef<ReflectionLetter | null>(null);
     const actionModalOpenRef = useRef(false);
+    const conflictConfirmRef = useRef<{ destroy: () => void } | null>(null);
 
     useEffect(() => {
         actionModalOpenRef.current = actionModalOpen;
@@ -162,6 +164,8 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
 
     useEffect(() => {
         if (!visible) {
+            conflictConfirmRef.current?.destroy();
+            conflictConfirmRef.current = null;
             return;
         }
         setSelectedLetterId(null);
@@ -199,6 +203,8 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
         window.addEventListener(DB_UPDATED_EVENT, handleDbUpdated as EventListener);
         return () => {
             window.removeEventListener(DB_UPDATED_EVENT, handleDbUpdated as EventListener);
+            conflictConfirmRef.current?.destroy();
+            conflictConfirmRef.current = null;
         };
     }, [visible, refreshLetters]);
 
@@ -311,15 +317,59 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
     };
 
     const handleUndoAction = async () => {
-        if (!selectedLetter || actionBusyRef.current || actionBusy) {
+        const targetLetter = selectedLetter;
+        if (!targetLetter || actionBusyRef.current || actionBusy) {
             return;
         }
         actionBusyRef.current = true;
         setActionBusy(true);
         setActionError(null);
         try {
-            const result = await undoReflectionLetterAction(selectedLetter);
+            const result = await undoReflectionLetterAction(targetLetter);
             if (!result.ok) {
+                if (result.conflict) {
+                    conflictConfirmRef.current?.destroy();
+                    conflictConfirmRef.current = modal.confirm({
+                        rootClassName: 'calendar-paper-confirm-root',
+                        className: 'calendar-paper-confirm',
+                        title: '任务已被手动修改，确认强制撤销？',
+                        content: result.reason || '这条任务在创建后你又手动修改过，确认撤销将把任务移入回收站并恢复复盘信状态。',
+                        okText: '仍要撤销',
+                        okType: 'danger',
+                        cancelText: '取消',
+                        onCancel: () => {
+                            conflictConfirmRef.current = null;
+                        },
+                        afterClose: () => {
+                            conflictConfirmRef.current = null;
+                        },
+                        onOk: async () => {
+                            if (actionBusyRef.current) {
+                                return;
+                            }
+                            actionBusyRef.current = true;
+                            setActionBusy(true);
+                            setActionError(null);
+                            try {
+                                const forceResult = await undoReflectionLetterAction(
+                                    targetLetter,
+                                    undefined,
+                                    { force: true },
+                                );
+                                if (!forceResult.ok) {
+                                    setActionError(toAppUserFriendlyError(forceResult.reason, '撤销未完成'));
+                                }
+                                await refreshLetters();
+                            } catch (error) {
+                                setActionError(toAppUserFriendlyError(error, '撤销失败'));
+                            } finally {
+                                actionBusyRef.current = false;
+                                setActionBusy(false);
+                            }
+                        },
+                    });
+                    return;
+                }
                 setActionError(toAppUserFriendlyError(result.reason, '撤销未完成'));
                 await refreshLetters();
                 return;

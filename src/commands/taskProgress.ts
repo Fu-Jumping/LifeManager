@@ -1,6 +1,6 @@
 import dayjs from 'dayjs';
 import { v4 as uuidv4 } from 'uuid';
-import type { DBData, ProgressRecord, ProgressUnitType, Task } from '../types';
+import type { DBData, FocusLog, ProgressRecord, ProgressUnitType, Task, TaskOccurrenceRecord } from '../types';
 import { appRepository, type AppRepository } from '../repositories/appRepository';
 import { progressRepository, type ProgressRepository } from '../repositories/progressRepository';
 import { taskRepository, type TaskRepository } from '../repositories/taskRepository';
@@ -11,6 +11,8 @@ import {
   resolveProjectStartDate,
   syncProjectTask,
 } from '../services/projectRules';
+import { matchesRecurringTaskOnDate } from '../services/recurringTasks';
+import { resolveFocusTaskTargetId } from './focus';
 import { clampDaysCount } from '../utils/dayCountProgress';
 import { enqueueCollectionOp, enqueueCollectionOps } from '../utils/commandQueue';
 import { diffCalendarDaysUtc, formatLogicalDate, normalizeDayStartHour } from '../utils/logicalDate';
@@ -18,6 +20,7 @@ import { MAX_SAFE_PROGRESS_VALUE, isSafeProgressValue, toMinutes } from '../util
 import { getUnitTypeForTask } from '../services/progressRecords';
 import { invalidateRawDbSnapshot } from '../services/dbSnapshot';
 import { isDBGenerationConflictError } from '../services/db';
+import { isActiveFocusLog } from '../utils/syncFilters';
 
 const DAY_UNIT = '\u5929';
 
@@ -73,6 +76,26 @@ export interface SoftDeleteTaskProgressRecordsResult {
   progressRecords: ProgressRecord[];
 }
 
+export interface CommitTaskProgressTransitionInput {
+  taskId?: string;
+  buildNextTask: (
+    latestTask: Task | undefined,
+    context: { logicalToday: string; dayStartHour: number; nowIso: string },
+  ) => Task;
+  cleanupMismatchedProgressRecords?: boolean;
+  clearFocusLogTaskLinks?: boolean;
+}
+
+export interface CommitTaskProgressTransitionResult {
+  changed: boolean;
+  notFound?: boolean;
+  task?: Task;
+  tasks: Task[];
+  progressRecords: ProgressRecord[];
+  taskOccurrences?: TaskOccurrenceRecord[];
+  focusLogs?: FocusLog[];
+}
+
 export interface TaskProgressCommands {
   applyTaskProgress: (
     input: ApplyTaskProgressInput,
@@ -91,6 +114,14 @@ export interface TaskProgressCommands {
     options?: SoftDeleteTaskProgressRecordsOptions,
     nowIso?: string,
   ) => Promise<SoftDeleteTaskProgressRecordsResult>;
+  commitTaskEditWithProgressReconcile: (
+    input: CommitTaskProgressTransitionInput,
+    nowIso?: string,
+  ) => Promise<CommitTaskProgressTransitionResult>;
+  saveProjectTaskModeUpdate: (
+    input: CommitTaskProgressTransitionInput,
+    nowIso?: string,
+  ) => Promise<CommitTaskProgressTransitionResult>;
 }
 
 type TaskProgressSnapshot = {
@@ -195,11 +226,64 @@ const buildNextTaskForProgress = (
   };
 };
 
+const normalizeByDaySignature = (byDay?: number[]): string => (
+  Array.isArray(byDay)
+    ? [...new Set(byDay.map((day) => (day === 7 ? 0 : day)))].sort((a, b) => a - b).join(',')
+    : ''
+);
+
+const hasRecurringScheduleChanged = (prev: Task, next: Task): boolean => (
+  (prev.startDate || prev.planDate || '') !== (next.startDate || next.planDate || '')
+  || prev.recurringRule?.frequency !== next.recurringRule?.frequency
+  || Math.max(1, Math.floor(prev.recurringRule?.interval || 1))
+    !== Math.max(1, Math.floor(next.recurringRule?.interval || 1))
+  || (prev.recurringRule?.until ?? '') !== (next.recurringRule?.until ?? '')
+  || normalizeByDaySignature(prev.recurringRule?.byDay)
+    !== normalizeByDaySignature(next.recurringRule?.byDay)
+);
+
+const normalizeTransitionTask = (
+  builtTask: Task,
+  nowIso: string,
+  existingTask?: Task,
+): Task => {
+  const normalizedTask: Task = {
+    ...(existingTask ?? {}),
+    ...builtTask,
+    createdAt: builtTask.createdAt ?? existingTask?.createdAt ?? nowIso,
+    updatedAt: nowIso,
+  };
+
+  if (normalizedTask.dateMode === 'recurring' && !normalizedTask.occurrenceMeta) {
+    normalizedTask.status = 'todo';
+    normalizedTask.projectMeta = undefined;
+    normalizedTask.progressConfig = undefined;
+    if ('completedAt' in normalizedTask) {
+      delete (normalizedTask as Task & { completedAt?: unknown }).completedAt;
+    }
+  } else if (!normalizedTask.occurrenceMeta) {
+    normalizedTask.recurringRule = undefined;
+    if (normalizedTask.dateMode !== 'progress') {
+      normalizedTask.projectMeta = undefined;
+      normalizedTask.progressConfig = undefined;
+    }
+  }
+
+  if (builtTask.deletedAt !== undefined) {
+    normalizedTask.deletedAt = builtTask.deletedAt;
+  } else if (existingTask?.deletedAt !== undefined) {
+    normalizedTask.deletedAt = existingTask.deletedAt;
+  }
+
+  return normalizedTask;
+};
+
 export const createTaskProgressCommands = (
   deps: {
     taskRepo?: TaskRepository;
     progressRepo?: ProgressRepository;
-    appRepo?: Pick<AppRepository, 'readSnapshot'>;
+    appRepo?: Pick<AppRepository, 'readSnapshot'>
+      & Partial<Pick<AppRepository, 'readCollection' | 'writeCollection' | 'writeCollections'>>;
   } = {},
 ): TaskProgressCommands => {
   const taskRepo = deps.taskRepo ?? taskRepository;
@@ -304,6 +388,345 @@ export const createTaskProgressCommands = (
     const synced = syncProjectTask(nextOwner, effectiveDate, dayStartHour).task;
     return tasks.map((item) => (item.id === ownerId ? synced : item));
   };
+
+  const commitTaskEditWithProgressReconcile: TaskProgressCommands['commitTaskEditWithProgressReconcile'] = (
+    input,
+    nowIso = new Date().toISOString(),
+  ) =>
+    enqueueCollectionOps(['focusLogs', 'progressRecords', 'tasks', 'taskOccurrences'], async () => {
+      const buildTransitionPatch = (
+        snapshot: Partial<DBData>,
+      ): (
+        | { notFound: true; tasks: Task[]; progressRecords: ProgressRecord[]; taskOccurrences: TaskOccurrenceRecord[]; focusLogs: FocusLog[] }
+        | {
+            notFound: false;
+            task: Task;
+            tasks: Task[];
+            progressRecords: ProgressRecord[];
+            taskOccurrences: TaskOccurrenceRecord[];
+            focusLogs: FocusLog[];
+            patch: Partial<DBData>;
+            prevSnapshots: {
+              tasks: Task[];
+              progressRecords: ProgressRecord[];
+              taskOccurrences: TaskOccurrenceRecord[];
+              focusLogs: FocusLog[];
+            };
+          }
+      ) => {
+        const tasks = Array.isArray(snapshot.tasks) ? snapshot.tasks : [];
+        const progressRecords = Array.isArray(snapshot.progressRecords) ? snapshot.progressRecords : [];
+        const taskOccurrences = Array.isArray(snapshot.taskOccurrences) ? snapshot.taskOccurrences : [];
+        const focusLogs = Array.isArray(snapshot.focusLogs) ? snapshot.focusLogs : [];
+        const dayStartHour = normalizeDayStartHour(snapshot.settings?.schedule?.dayStartHour);
+        const startOfWeek: 0 | 1 = snapshot.settings?.schedule?.startOfWeek === 0 ? 0 : 1;
+        const logicalToday = formatLogicalDate(nowIso, dayStartHour);
+
+        const latestTask = input.taskId !== undefined
+          ? tasks.find((item) => item.id === input.taskId)
+          : undefined;
+
+        if (input.taskId !== undefined && (!latestTask || latestTask.deletedAt)) {
+          return {
+            notFound: true,
+            tasks,
+            progressRecords,
+            taskOccurrences,
+            focusLogs,
+          };
+        }
+
+        const builtTask = input.buildNextTask(latestTask, {
+          logicalToday,
+          dayStartHour,
+          nowIso,
+        });
+        const normalizedTask = normalizeTransitionTask(builtTask, nowIso, latestTask);
+        const nextTasks = latestTask
+          ? tasks.map((item) => (item.id === normalizedTask.id ? normalizedTask : item))
+          : [...tasks, normalizedTask];
+
+        let progressRecordsChanged = false;
+        let nextProgressRecords = progressRecords;
+        if (input.cleanupMismatchedProgressRecords && latestTask) {
+          const prevUnitType = isProjectTask(latestTask) ? getUnitTypeForTask(latestTask) : null;
+          const nextUnitType = isProjectTask(normalizedTask) ? getUnitTypeForTask(normalizedTask) : null;
+          if (prevUnitType !== nextUnitType) {
+            nextProgressRecords = progressRecords.map((record) => {
+              if (record.taskId !== normalizedTask.id || record.deletedAt) {
+                return record;
+              }
+              if (nextUnitType !== null && record.unitType === nextUnitType) {
+                return record;
+              }
+              progressRecordsChanged = true;
+              return {
+                ...record,
+                updatedAt: nowIso,
+                deletedAt: nowIso,
+              };
+            });
+          }
+        }
+
+        let taskOccurrencesChanged = false;
+        let nextTaskOccurrences = taskOccurrences;
+        if (
+          latestTask?.dateMode === 'recurring'
+          && !latestTask.occurrenceMeta
+          && !normalizedTask.occurrenceMeta
+          && taskOccurrences.length > 0
+          && (
+            normalizedTask.dateMode !== 'recurring'
+            || hasRecurringScheduleChanged(latestTask, normalizedTask)
+          )
+        ) {
+          nextTaskOccurrences = taskOccurrences.map((record) => {
+            if (record.deletedAt || record.taskId !== normalizedTask.id) {
+              return record;
+            }
+            if (normalizedTask.dateMode !== 'recurring') {
+              taskOccurrencesChanged = true;
+              return {
+                ...record,
+                updatedAt: nowIso,
+                deletedAt: nowIso,
+              };
+            }
+            if (
+              !record.effectiveDate
+              && !matchesRecurringTaskOnDate(normalizedTask, record.occurrenceDate, { startOfWeek })
+            ) {
+              taskOccurrencesChanged = true;
+              return {
+                ...record,
+                updatedAt: nowIso,
+                deletedAt: nowIso,
+              };
+            }
+            return record;
+          });
+        }
+
+        let focusLogsChanged = false;
+        let nextFocusLogs = focusLogs;
+        if (input.clearFocusLogTaskLinks && input.taskId && focusLogs.length > 0) {
+          const taskMap = new Map(tasks.map((item) => [item.id, item] as const));
+          nextFocusLogs = focusLogs.map((log) => {
+            if (!isActiveFocusLog(log)) {
+              return log;
+            }
+            if (resolveFocusTaskTargetId(log.taskId, taskMap) !== input.taskId) {
+              return log;
+            }
+            focusLogsChanged = true;
+            const { taskId: _removedTaskId, ...rest } = log;
+            return {
+              ...rest,
+              updatedAt: nowIso,
+            };
+          });
+        }
+
+        const patch: Partial<DBData> = {
+          tasks: nextTasks,
+          ...(progressRecordsChanged ? { progressRecords: nextProgressRecords } : {}),
+          ...(taskOccurrencesChanged ? { taskOccurrences: nextTaskOccurrences } : {}),
+          ...(focusLogsChanged ? { focusLogs: nextFocusLogs } : {}),
+        };
+
+        return {
+          notFound: false,
+          task: normalizedTask,
+          tasks: nextTasks,
+          progressRecords: nextProgressRecords,
+          taskOccurrences: nextTaskOccurrences,
+          focusLogs: nextFocusLogs,
+          patch,
+          prevSnapshots: {
+            tasks,
+            progressRecords,
+            taskOccurrences,
+            focusLogs,
+          },
+        };
+      };
+
+      const useAtomicWrite =
+        !deps.progressRepo
+        && !deps.taskRepo
+        && !deps.appRepo
+        && typeof window !== 'undefined'
+        && typeof window.electronAPI?.dbWrite === 'function'
+        && typeof appRepository.writeCollections === 'function';
+
+      if (useAtomicWrite) {
+        for (let attempt = 0; attempt < MAX_CONFLICT_ATTEMPTS; attempt += 1) {
+          invalidateRawDbSnapshot();
+          const [snapshot, genSnap] = await Promise.all([
+            appRepository.readSnapshot(),
+            typeof window !== 'undefined' ? window.electronAPI?.dbGetGenerations?.() : undefined,
+          ]);
+          const built = buildTransitionPatch(snapshot);
+          if (built.notFound) {
+            return {
+              changed: false,
+              notFound: true,
+              task: undefined,
+              tasks: built.tasks,
+              progressRecords: built.progressRecords,
+              taskOccurrences: built.taskOccurrences,
+              focusLogs: built.focusLogs,
+            };
+          }
+
+          const expectedGenerations: Partial<Record<keyof DBData, number>> = {};
+          for (const key of Object.keys(built.patch) as Array<keyof DBData>) {
+            const gen = genSnap?.collectionGenerations?.[key];
+            if (typeof gen === 'number') {
+              expectedGenerations[key] = gen;
+            }
+          }
+
+          try {
+            await appRepository.writeCollections!(built.patch, {
+              ...(Object.keys(expectedGenerations).length > 0 ? { expectedGenerations } : {}),
+              conflictMode: 'reject',
+            });
+            return {
+              changed: true,
+              task: built.task,
+              tasks: built.tasks,
+              progressRecords: built.progressRecords,
+              taskOccurrences: built.taskOccurrences,
+              focusLogs: built.focusLogs,
+            };
+          } catch (error) {
+            if (isDBGenerationConflictError(error) && attempt + 1 < MAX_CONFLICT_ATTEMPTS) {
+              continue;
+            }
+            throw error;
+          }
+        }
+        throw new Error('Failed to commit task progress transition after conflict retries');
+      }
+
+      if (!deps.progressRepo && !deps.taskRepo && !deps.appRepo) {
+        invalidateRawDbSnapshot();
+      }
+
+      let snapshot: Partial<DBData>;
+      if (deps.taskRepo || deps.progressRepo) {
+        const baseSnapshot = appRepo && typeof appRepo.readSnapshot === 'function'
+          ? await appRepo.readSnapshot()
+          : undefined;
+        const [tasks, progressRecords] = await Promise.all([
+          deps.taskRepo ? taskRepo.readAll() : Promise.resolve(baseSnapshot?.tasks ?? taskRepo.readAll()),
+          deps.progressRepo
+            ? progressRepo.readAll()
+            : Promise.resolve(baseSnapshot?.progressRecords ?? progressRepo.readAll()),
+        ]);
+        snapshot = {
+          ...(baseSnapshot ?? {}),
+          tasks,
+          progressRecords,
+        };
+      } else if (appRepo) {
+        snapshot = await appRepo.readSnapshot();
+      } else {
+        snapshot = await appRepository.readSnapshot();
+      }
+
+      const built = buildTransitionPatch(snapshot);
+      if (built.notFound) {
+        return {
+          changed: false,
+          notFound: true,
+          task: undefined,
+          tasks: built.tasks,
+          progressRecords: built.progressRecords,
+          taskOccurrences: built.taskOccurrences,
+          focusLogs: built.focusLogs,
+        };
+      }
+
+      if (appRepo && !deps.taskRepo && !deps.progressRepo && typeof appRepo.writeCollections === 'function') {
+        await appRepo.writeCollections(built.patch);
+        return {
+          changed: true,
+          task: built.task,
+          tasks: built.tasks,
+          progressRecords: built.progressRecords,
+          taskOccurrences: built.taskOccurrences,
+          focusLogs: built.focusLogs,
+        };
+      }
+
+      const rollbackStack: Array<() => Promise<unknown>> = [];
+      try {
+        if (deps.taskRepo || !appRepo?.writeCollection) {
+          await taskRepo.writeAll(built.tasks);
+          rollbackStack.push(() => taskRepo.writeAll(built.prevSnapshots.tasks));
+        } else {
+          await appRepo.writeCollection('tasks', built.tasks);
+          rollbackStack.push(() => appRepo.writeCollection!('tasks', built.prevSnapshots.tasks));
+        }
+
+        if (built.patch.progressRecords) {
+          if (deps.progressRepo || !appRepo?.writeCollection) {
+            await progressRepo.writeAll(built.progressRecords);
+            rollbackStack.push(() => progressRepo.writeAll(built.prevSnapshots.progressRecords));
+          } else {
+            await appRepo.writeCollection('progressRecords', built.progressRecords);
+            rollbackStack.push(() =>
+              appRepo.writeCollection!('progressRecords', built.prevSnapshots.progressRecords),
+            );
+          }
+        }
+
+        if (built.patch.taskOccurrences) {
+          if (appRepo?.writeCollection) {
+            await appRepo.writeCollection('taskOccurrences', built.taskOccurrences);
+            rollbackStack.push(() =>
+              appRepo.writeCollection!('taskOccurrences', built.prevSnapshots.taskOccurrences),
+            );
+          } else if (!deps.taskRepo && !deps.progressRepo) {
+            await appRepository.writeCollection('taskOccurrences', built.taskOccurrences);
+            rollbackStack.push(() =>
+              appRepository.writeCollection('taskOccurrences', built.prevSnapshots.taskOccurrences),
+            );
+          }
+        }
+
+        if (built.patch.focusLogs) {
+          if (appRepo?.writeCollection) {
+            await appRepo.writeCollection('focusLogs', built.focusLogs);
+            rollbackStack.push(() =>
+              appRepo.writeCollection!('focusLogs', built.prevSnapshots.focusLogs),
+            );
+          } else if (!deps.taskRepo && !deps.progressRepo) {
+            await appRepository.writeCollection('focusLogs', built.focusLogs);
+            rollbackStack.push(() =>
+              appRepository.writeCollection('focusLogs', built.prevSnapshots.focusLogs),
+            );
+          }
+        }
+      } catch (error) {
+        for (let i = rollbackStack.length - 1; i >= 0; i -= 1) {
+          await rollbackStack[i]().catch(() => undefined);
+        }
+        throw error;
+      }
+
+      return {
+        changed: true,
+        task: built.task,
+        tasks: built.tasks,
+        progressRecords: built.progressRecords,
+        taskOccurrences: built.taskOccurrences,
+        focusLogs: built.focusLogs,
+      };
+    });
 
   return {
     applyTaskProgress: (input, nowIso = new Date().toISOString()) =>
@@ -759,6 +1182,8 @@ export const createTaskProgressCommands = (
           progressRecords: removedCount > 0 ? nextProgressRecords : progressRecords,
         };
       }),
+    commitTaskEditWithProgressReconcile,
+    saveProjectTaskModeUpdate: commitTaskEditWithProgressReconcile,
   };
 };
 
@@ -768,3 +1193,5 @@ export const applyTaskProgress = defaultTaskProgressCommands.applyTaskProgress;
 export const setProjectTaskStatus = defaultTaskProgressCommands.setProjectTaskStatus;
 export const softDeleteProgressRecord = defaultTaskProgressCommands.softDeleteProgressRecord;
 export const softDeleteTaskProgressRecords = defaultTaskProgressCommands.softDeleteTaskProgressRecords;
+export const commitTaskEditWithProgressReconcile = defaultTaskProgressCommands.commitTaskEditWithProgressReconcile;
+export const saveProjectTaskModeUpdate = defaultTaskProgressCommands.saveProjectTaskModeUpdate;

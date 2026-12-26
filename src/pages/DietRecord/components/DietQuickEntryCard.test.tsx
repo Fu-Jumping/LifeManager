@@ -499,7 +499,7 @@ describe('DietQuickEntryCard（原型 composer 录入条）', () => {
         createElementSpy.mockRestore();
       }
 
-      // 3) 桌面端：调用 saveManagedMediaFile（若已挂载），且选图等待期间切换日期时不误填到新日期
+      // 3) 桌面端：选图后先使用会话授权预览（不提前拷贝），真正保存时才调用 saveManagedMediaFile，且选图等待期间切换日期时不误填到新日期
       const origElectronApi = window.electronAPI;
       let resolveSelect: (val: { canceled: boolean; filePaths: string[]; baseDir: string | null }) => void = () => {};
       const selectMediaMock = vi
@@ -522,6 +522,13 @@ describe('DietQuickEntryCard（原型 composer 录入条）', () => {
       try {
         const desktopView = renderCard({ date: '2026-03-01' });
         fireEvent.click(screen.getByTestId('diet-photo-select'));
+        const previewImg = await screen.findByAltText('餐食照片预览');
+        expect(previewImg.getAttribute('src')).toBe('file:///C%3A/Users/sky/meal.jpg');
+        expect(saveManagedMediaFileMock).not.toHaveBeenCalled();
+
+        // 保存时才真正拷贝落盘到 media/diet
+        fireEvent.change(screen.getByLabelText('这一餐吃了什么'), { target: { value: '桌面端照片餐' } });
+        fireEvent.click(screen.getByTestId('diet-submit-btn'));
         await waitFor(() => {
           expect(saveManagedMediaFileMock).toHaveBeenCalledWith(
             expect.objectContaining({
@@ -530,13 +537,17 @@ describe('DietQuickEntryCard（原型 composer 录入条）', () => {
             }),
           );
         });
-        const managedPreview = await screen.findByAltText('餐食照片预览');
-        expect(managedPreview.getAttribute('src')).toBe(
-          'lifemanager-file://C/AppData/LifeManager/media/diet/managed-meal.jpg',
-        );
+        await waitFor(() => {
+          expect(saveDietRecordMock).toHaveBeenCalledWith(
+            expect.objectContaining({
+              name: '桌面端照片餐',
+              image: 'lifemanager-file://C/AppData/LifeManager/media/diet/managed-meal.jpg',
+            }),
+            expect.any(String),
+          );
+        });
 
-        // 移除照片，然后再次打开系统选图器并在返回前切换 date
-        fireEvent.click(screen.getByRole('button', { name: '移除照片' }));
+        // 再次打开系统选图器并在返回前切换 date
         fireEvent.click(screen.getByTestId('diet-photo-select'));
         desktopView.rerender(
           <App>
@@ -1029,5 +1040,64 @@ describe('DietQuickEntryCard（原型 composer 录入条）', () => {
     await screen.findByDisplayValue('午餐B');
     expect(screen.queryByTestId('diet-icon-picker-scroll-container')).not.toBeInTheDocument();
     expect(screen.getByTestId('diet-icon-picker-toggle')).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('AUD-031: selecting a desktop photo, removing it, switching date, or unmounting never calls saveManagedMediaFile', async () => {
+    const origElectronApi = (window as { electronAPI?: unknown }).electronAPI;
+    authorizedMediaUrlMock.mockImplementation((src?: string | null) => src || '');
+    const selectMediaMock = vi.fn(async () => ({
+      canceled: false,
+      filePaths: ['C:\\Users\\sky\\discarded-meal.jpg'],
+      baseDir: null,
+    }));
+    const saveManagedMediaFileMock = vi.fn(async () => ({
+      filePath: 'C:\\AppData\\LifeManager\\media\\diet\\should-not-copy.jpg',
+      url: 'lifemanager-file://C/AppData/LifeManager/media/diet/should-not-copy.jpg',
+    }));
+
+    Object.defineProperty(window, 'electronAPI', {
+      configurable: true,
+      value: {
+        ...(origElectronApi ?? {}),
+        selectMedia: selectMediaMock,
+        saveManagedMediaFile: saveManagedMediaFileMock,
+      },
+    });
+
+    try {
+      const view = renderCard({ date: '2026-03-01' });
+
+      // 1) 选择照片后点移除 -> 仅预览不拷贝，移除后不落盘
+      fireEvent.click(screen.getByTestId('diet-photo-select'));
+      expect(await screen.findByAltText('餐食照片预览')).toHaveAttribute(
+        'src',
+        'file:///C%3A/Users/sky/discarded-meal.jpg',
+      );
+      expect(saveManagedMediaFileMock).not.toHaveBeenCalled();
+
+      fireEvent.click(screen.getByLabelText('移除照片'));
+      expect(screen.queryByAltText('餐食照片预览')).not.toBeInTheDocument();
+      expect(saveManagedMediaFileMock).not.toHaveBeenCalled();
+
+      // 2) 再次选择照片后直接切换日期并卸载 -> 全程不拷贝进 media/diet
+      fireEvent.click(screen.getByTestId('diet-photo-select'));
+      expect(await screen.findByAltText('餐食照片预览')).toBeInTheDocument();
+      view.rerender(
+        <App>
+          <HealthToastProvider>
+            <DietQuickEntryCard date="2026-03-02" />
+          </HealthToastProvider>
+        </App>,
+      );
+      expect(screen.queryByAltText('餐食照片预览')).not.toBeInTheDocument();
+      view.unmount();
+
+      expect(saveManagedMediaFileMock).not.toHaveBeenCalled();
+    } finally {
+      Object.defineProperty(window, 'electronAPI', {
+        configurable: true,
+        value: origElectronApi,
+      });
+    }
   });
 });

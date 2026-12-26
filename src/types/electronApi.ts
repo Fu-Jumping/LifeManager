@@ -287,6 +287,7 @@ export type FocusLogMutateRequest =
   | {
       action: 'delete';
       recordId: string;
+      scope?: 'single' | 'session';
     }
   | {
       action: 'restore';

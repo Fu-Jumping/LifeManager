@@ -20,6 +20,7 @@ interface TaskDatePickerProps {
   onChange?: (value: TaskDateValue) => void;
   singleDateOnly?: boolean;
   dayStartHour?: number;
+  taskTimeSpent?: number;
 }
 
 const TaskDatePicker: React.FC<TaskDatePickerProps> = ({
@@ -27,6 +28,7 @@ const TaskDatePicker: React.FC<TaskDatePickerProps> = ({
   onChange,
   singleDateOnly = false,
   dayStartHour,
+  taskTimeSpent,
 }) => {
   const [open, setOpen] = useState(false);
   const [settings, setSettings] = useState<AppSettings | null>(null);
@@ -170,6 +172,7 @@ const TaskDatePicker: React.FC<TaskDatePickerProps> = ({
           <TaskDateConfigModal
             open={open}
             value={value}
+            taskTimeSpent={taskTimeSpent}
             dayStartHour={resolvedDayStartHour}
             logicalToday={logicalTodayStr}
             onCancel={() => setOpen(false)}

@@ -76,6 +76,8 @@ export interface FocusSessionSnapshot {
   cumulativeFocusMs?: number;
   /** 主进程每次发布递增的单调序号，供主窗/悬浮窗丢弃乱序返回的旧 snapshot。 */
   seq?: number;
+  /** 因系统时间跳变或长时间休眠自动暂停时记录的跳变量（毫秒），供界面提示确认；恢复计时后清除。 */
+  pendingClockJumpGapMs?: number;
 }
 
 export interface FocusSessionStopOptions {

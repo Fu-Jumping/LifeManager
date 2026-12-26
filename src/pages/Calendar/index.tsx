@@ -216,6 +216,9 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
         setWeeklyReviewDate(initialLogicalToday);
         setMiniMonth(initialLogicalToday.startOf('month'));
       }
+      if (prevLogicalTodayRef.current === null) {
+        prevLogicalTodayRef.current = formatLogicalDate(undefined, dbData.settings?.schedule?.dayStartHour);
+      }
     } catch (error) {
       if (seq !== fetchSeqRef.current) return;
       console.error(error);
@@ -1173,13 +1176,17 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
         );
         if (prevDateStr < currentWeekStartStr) {
           const prevDayObj = targetDate.subtract(1, 'day');
-          const prevWeekNum = getSemesterWeek(prevDayObj, latestSemester, latestWeekStartDay);
+          const prevSemester = resolveSemesterForWeek(latestDb.semesters, prevDateStr, latestWeekStartDay);
+          const prevWeekNum = getSemesterWeek(prevDayObj, prevSemester, latestWeekStartDay);
+          const prevCourses = (latestDb.courses ?? []).filter((course) => (
+            isCourseVisibleInSemester(course, prevSemester, latestDb.semesters)
+          ));
           const prevOvernightSessions = resolveActiveCourseSessionsForWeek(
-            latestCourses,
+            prevCourses,
             [prevDayObj],
             prevWeekNum,
             latestDb.courseExceptions || [],
-            latestSemester,
+            prevSemester,
             latestDb.semesters,
             latestWeekStartDay,
           ).filter((session) => isOvernightTimeRange(session.startTime, session.endTime));
@@ -1506,6 +1513,8 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
             startHour={data.settings?.schedule.startHour ?? 8}
             endHour={data.settings?.schedule.endHour ?? 22}
             currentSemester={currentSemester}
+            semesters={data.semesters}
+            allCourses={data.courses}
             startOfWeek={weekStartDay}
             dayStartHour={dayStartHour}
             logicalToday={logicalToday}

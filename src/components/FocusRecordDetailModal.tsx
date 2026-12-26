@@ -1,8 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { App, DatePicker, Form, InputNumber, message as staticMessage, Popconfirm, Select, TimePicker } from 'antd';
+import { App, DatePicker, Form, InputNumber, message as staticMessage, Popconfirm, Select, Space, TimePicker } from 'antd';
 import dayjs from 'dayjs';
 import MarkdownEditor from './MarkdownEditor';
-import { deleteFocusSession, replaceFocusSession } from '../commands/focus';
+import { deleteFocusSession, replaceFocusSession, type FocusDeleteScope } from '../commands/focus';
 import { getDB } from '../services/db';
 import type { Course, FocusLog, Habit, Task } from '../types';
 import {
@@ -12,12 +12,11 @@ import {
   isFocusLogDraftInFuture,
   resolveFocusFormTimeRange,
 } from '../utils/focusLogForm';
-import { splitFocusSpanAcrossMidnight } from '../utils/focusLogSplit';
 import { formatLogicalDate, resolveLogicalDate } from '../utils/logicalDate';
 import { isActiveHabit } from '../utils/syncFilters';
 import { toAppUserFriendlyError } from '../shared/userFacingErrors';
 
-import { PaperModal, paperFloatingPanelClassNames } from './paper';
+import { PaperModal, paperFloatingPanelClassNames, paperModalCompatClassNames } from './paper';
 import { DSButton, DSCheckbox, DSInput } from './design-system';
 
 const RECURRING_OCCURRENCE_ID_REGEX = /^(.+):(\d{4}-\d{2}-\d{2})$/;
@@ -100,6 +99,7 @@ interface FocusRecordDetailModalProps {
 const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible, onCancel, onSuccess, record }) => {
   const { message: messageApi, modal } = App.useApp();
   const discardConfirmRef = useRef<ReturnType<typeof modal.confirm> | null>(null);
+  const deleteScopeConfirmRef = useRef<ReturnType<typeof modal.confirm> | null>(null);
   const formDirtyRef = useRef(false);
   const baselineContentRef = useRef('');
   const notifyMessage = (type: 'success' | 'error', text: string) => {
@@ -123,6 +123,7 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
   const [allHabits, setAllHabits] = useState<Habit[]>([]);
   const [allCourses, setAllCourses] = useState<Course[]>([]);
   const [optionsLoaded, setOptionsLoaded] = useState(false);
+  const [sessionSlices, setSessionSlices] = useState<FocusLog[]>([]);
   const [hasCrossMidnightSibling, setHasCrossMidnightSibling] = useState(false);
   const [dayStartHour, setDayStartHour] = useState(0);
   const dayStartHourRef = useRef(0);
@@ -140,6 +141,7 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
       setConfirmLoading(false);
       crossMidnightTouchedRef.current = false;
       setOptionsLoaded(false);
+      setSessionSlices([]);
       setHasCrossMidnightSibling(false);
       return;
     }
@@ -150,6 +152,7 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
     formDirtyRef.current = false;
     crossMidnightTouchedRef.current = false;
     setOptionsLoaded(false);
+    setSessionSlices([]);
     setHasCrossMidnightSibling(false);
 
     let cancelled = false;
@@ -170,14 +173,13 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
         setAllCourses(rawCourses);
         setOptionsLoaded(true);
         const rawLogs = dbData.focusLogs || [];
+        const activeSessionSlices = record?.sessionId
+          ? rawLogs.filter((item) => !item.deletedAt && item.sessionId === record.sessionId)
+          : [];
+        setSessionSlices(activeSessionSlices);
         setHasCrossMidnightSibling(Boolean(
           record?.sessionId
-          && rawLogs.some((item) => (
-            item.id !== record.id
-            && !item.deletedAt
-            && item.sessionId === record.sessionId
-            && item.date !== record.date
-          )),
+          && activeSessionSlices.some((item) => item.id !== record.id && item.date !== record.date),
         ));
         if (record && !crossMidnightTouchedRef.current) {
           form.setFieldValue('allowCrossMidnight', isFocusLogCrossMidnight(record.startTime, record.endTime, nextDayStartHour));
@@ -321,28 +323,6 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
 
       if (!values.isConcurrent && latestDb) {
         const excludeIds: string[] = [record.id];
-        if (record.sessionId) {
-          const splitSlices = splitFocusSpanAcrossMidnight(updatedDraft, {
-            dayStartHour: activeDayStartHour,
-            dateKind: 'logical',
-          });
-          if (splitSlices.length > 1) {
-            const extraDatesRemaining = new Map<string, number>();
-            for (const slice of splitSlices.slice(1)) {
-              extraDatesRemaining.set(slice.date, (extraDatesRemaining.get(slice.date) ?? 0) + 1);
-            }
-            for (const item of latestDb.focusLogs) {
-              if (item.id === record.id || item.deletedAt || item.sessionId !== record.sessionId) {
-                continue;
-              }
-              const remaining = extraDatesRemaining.get(item.date) ?? 0;
-              if (remaining > 0) {
-                excludeIds.push(item.id);
-                extraDatesRemaining.set(item.date, remaining - 1);
-              }
-            }
-          }
-        }
         const conflicts = findFocusLogConflicts(updatedDraft, latestDb.focusLogs, {
           excludeIds,
           dayStartHour: activeDayStartHour,
@@ -383,26 +363,86 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
     }
   };
 
-  const handleDelete = async () => {
+  const handleDelete = async (scope: FocusDeleteScope = 'single') => {
     if (!visible || !record || submittingRef.current) return;
     submittingRef.current = true;
     setConfirmLoading(true);
     let succeeded = false;
 
     try {
-      await deleteFocusSession(record.id);
+      await deleteFocusSession(record.id, { scope });
       succeeded = true;
       notifyMessage('success', '记录已删除');
       onSuccess();
     } catch (error) {
       console.error('Delete failed:', error);
-      notifyMessage('error', '删除失败');
+      notifyMessage('error', toAppUserFriendlyError(error, '删除失败'));
     } finally {
       if (!succeeded) {
         submittingRef.current = false;
         setConfirmLoading(false);
       }
     }
+  };
+
+  const handleOpenMultiSliceDeleteConfirm = () => {
+    if (!visible || !record || submittingRef.current || confirmLoading) return;
+    if (deleteScopeConfirmRef.current) return;
+    const uniqueDates = Array.from(new Set(sessionSlices.map((item) => item.date))).sort();
+    const dateSpanText = uniqueDates.length > 1
+      ? `${uniqueDates[0]} 至 ${uniqueDates[uniqueDates.length - 1]}`
+      : (uniqueDates[0] ?? record.date);
+    deleteScopeConfirmRef.current = modal.confirm({
+      title: '选择删除范围',
+      content: `该次专注包含 ${sessionSlices.length} 个关联时段（${dateSpanText}），请选择删除范围：`,
+      closable: true,
+      maskClosable: true,
+      keyboard: true,
+      rootClassName: paperModalCompatClassNames.root,
+      className: paperModalCompatClassNames.confirm,
+      onCancel: () => {
+        deleteScopeConfirmRef.current = null;
+      },
+      afterClose: () => {
+        deleteScopeConfirmRef.current = null;
+      },
+      footer: (
+        <Space>
+          <DSButton
+            intent="solid"
+            mode="secondary"
+            onClick={() => {
+              deleteScopeConfirmRef.current?.destroy();
+              deleteScopeConfirmRef.current = null;
+            }}
+          >
+            取消
+          </DSButton>
+          <DSButton
+            intent="danger"
+            mode="secondary"
+            onClick={() => {
+              deleteScopeConfirmRef.current?.destroy();
+              deleteScopeConfirmRef.current = null;
+              void handleDelete('single');
+            }}
+          >
+            仅删除当前时段
+          </DSButton>
+          <DSButton
+            intent="danger"
+            mode="primary"
+            onClick={() => {
+              deleteScopeConfirmRef.current?.destroy();
+              deleteScopeConfirmRef.current = null;
+              void handleDelete('session');
+            }}
+          >
+            删除整次专注（共 {sessionSlices.length} 段）
+          </DSButton>
+        </Space>
+      ),
+    });
   };
 
   const datePickerClassNames = { popup: { root: paperFloatingPanelClassNames.datePicker } };
@@ -446,6 +486,8 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
     if (!visible) {
       discardConfirmRef.current?.destroy();
       discardConfirmRef.current = null;
+      deleteScopeConfirmRef.current?.destroy();
+      deleteScopeConfirmRef.current = null;
       formDirtyRef.current = false;
     }
   }, [visible]);
@@ -453,6 +495,8 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
   useEffect(() => () => {
     discardConfirmRef.current?.destroy();
     discardConfirmRef.current = null;
+    deleteScopeConfirmRef.current?.destroy();
+    deleteScopeConfirmRef.current = null;
   }, []);
 
   const confirmBeforeClose = () => {
@@ -501,26 +545,40 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
         closeLabel="关闭专注记录详情"
         dataTestId="focus-record-detail-paper-modal"
         footer={[
-          <Popconfirm
-            key="delete"
-            title="确定要删除这条记录吗？"
-            disabled={confirmLoading}
-            onConfirm={handleDelete}
-            okText="删除"
-            cancelText="取消"
-            okButtonProps={{ danger: true, loading: confirmLoading, disabled: confirmLoading }}
-            classNames={{ root: paperFloatingPanelClassNames.popconfirm }}
-          >
+          sessionSlices.length > 1 ? (
             <DSButton
+              key="delete"
               intent="danger"
               mode="secondary"
               icon="trash"
               disabled={confirmLoading}
+              onClick={handleOpenMultiSliceDeleteConfirm}
               className="task-edit-paper-form__delete"
             >
               删除
             </DSButton>
-          </Popconfirm>,
+          ) : (
+            <Popconfirm
+              key="delete"
+              title="确定要删除这条记录吗？"
+              disabled={confirmLoading}
+              onConfirm={() => void handleDelete('single')}
+              okText="删除"
+              cancelText="取消"
+              okButtonProps={{ danger: true, loading: confirmLoading, disabled: confirmLoading }}
+              classNames={{ root: paperFloatingPanelClassNames.popconfirm }}
+            >
+              <DSButton
+                intent="danger"
+                mode="secondary"
+                icon="trash"
+                disabled={confirmLoading}
+                className="task-edit-paper-form__delete"
+              >
+                删除
+              </DSButton>
+            </Popconfirm>
+          ),
           <DSButton key="cancel" intent="solid" mode="secondary" onClick={handleRequestCancel} disabled={confirmLoading}>
             取消
           </DSButton>,

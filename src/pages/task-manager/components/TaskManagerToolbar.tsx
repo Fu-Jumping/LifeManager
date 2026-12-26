@@ -87,6 +87,7 @@ const TaskManagerToolbar: React.FC<TaskManagerToolbarProps> = ({
         <PaperPopover
           open={filterOpen}
           onOpenChange={setFilterOpen}
+          fresh
           content={<TaskManagerFilterPanel
             activeView={activeView}
             enabledFilterCount={enabledFilterCount}

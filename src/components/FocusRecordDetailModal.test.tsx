@@ -7,7 +7,7 @@ import { findFocusLogConflicts, isFocusLogDraftInFuture } from '../utils/focusLo
 import FocusRecordDetailModal from './FocusRecordDetailModal';
 import SupplementaryFocusModal from './SupplementaryFocusModal';
 import { getDB } from '../services/db';
-import { addFocusSession, replaceFocusSession } from '../commands/focus';
+import { addFocusSession, deleteFocusSession, replaceFocusSession } from '../commands/focus';
 
 vi.mock('./MarkdownEditor', () => ({
   default: ({ value, onChange }: { value: string; onChange: (value?: string) => void }) => (
@@ -708,7 +708,7 @@ describe('FocusRecordDetailModal', () => {
       expect(conflictSpy).toHaveBeenCalledWith(
         expect.anything(),
         [sliceEarly, sliceMain, sliceNext],
-        expect.objectContaining({ excludeIds: ['slice-main', 'slice-next'] }),
+        expect.objectContaining({ excludeIds: ['slice-main'] }),
       );
     });
   }, 60000);
@@ -838,5 +838,152 @@ describe('FocusRecordDetailModal', () => {
     const dayModal = await screen.findByRole('dialog');
     await waitFor(() => expect(getDB).toHaveBeenCalledTimes(2));
     expect(within(dayModal).queryByText('仅修改当前时段，另一跨夜段保持独立')).not.toBeInTheDocument();
+  });
+
+  it('AUD-056: checks overlap against sibling slices in the same sessionId when editing and blocks conflicting save', async () => {
+    const sliceMain = {
+      id: 'slice-main',
+      sessionId: 'sess-cross-overlap',
+      date: '2026-03-19',
+      startTime: '23:30',
+      endTime: '00:00',
+      duration: 30,
+      tag: '夜间专注',
+    };
+    const sliceNext = {
+      id: 'slice-next',
+      sessionId: 'sess-cross-overlap',
+      date: '2026-03-20',
+      startTime: '00:00',
+      endTime: '00:30',
+      duration: 30,
+      tag: '夜间专注',
+    };
+    (getDB as any).mockResolvedValue({
+      tasks: [],
+      habits: [],
+      focusLogs: [sliceMain, sliceNext],
+      settings: { schedule: { dayStartHour: 0 } },
+    });
+    const actualUtils = await vi.importActual<typeof import('../utils/focusLogForm')>('../utils/focusLogForm');
+    (findFocusLogConflicts as any).mockImplementation((draft: any, logs: any, opts: any) =>
+      actualUtils.findFocusLogConflicts(draft, logs, opts),
+    );
+
+    render(
+      <AntdApp>
+        <FocusRecordDetailModal
+          visible
+          onCancel={vi.fn()}
+          onSuccess={vi.fn()}
+          record={sliceMain}
+        />
+      </AntdApp>,
+    );
+
+    const dialog = await screen.findByRole('dialog');
+    await waitFor(() => {
+      expect(within(dialog).getByText('仅修改当前时段，另一跨夜段保持独立')).toBeInTheDocument();
+    });
+
+    // 勾选跨午夜并延长结束时间至 00:20 -> 与同 sessionId 的 slice-next (00:00-00:30) 冲突
+    const crossCheckbox = within(dialog).getByRole('checkbox', { name: /跨午夜/ });
+    if (!(crossCheckbox as HTMLInputElement).checked) {
+      fireEvent.click(crossCheckbox);
+    }
+    const timeInputs = within(dialog).getAllByPlaceholderText('选择时间');
+    fireEvent.mouseDown(timeInputs[1]);
+    fireEvent.change(timeInputs[1], { target: { value: '00:20' } });
+    fireEvent.keyDown(timeInputs[1], { key: 'Enter', code: 'Enter' });
+    fireEvent.blur(timeInputs[1]);
+    await waitFor(() => {
+      expect(within(dialog).getByRole('spinbutton')).toHaveValue('50');
+    });
+
+    fireEvent.click(within(dialog).getByRole('button', { name: /更\s*新/ }));
+
+    expect(await screen.findByText(/与已有记录时间冲突: 夜间专注 \(00:00-00:30\)/)).toBeInTheDocument();
+    expect(replaceFocusSession).not.toHaveBeenCalled();
+  });
+
+  it('AUD-062: opens scope choice modal when deleting a multi-slice session and sends selected scope to deleteFocusSession', async () => {
+    const sliceMain = {
+      id: 'slice-main',
+      sessionId: 'sess-del-ui',
+      date: '2026-03-19',
+      startTime: '23:30',
+      endTime: '00:00',
+      duration: 30,
+      tag: '夜间专注',
+    };
+    const sliceNext = {
+      id: 'slice-next',
+      sessionId: 'sess-del-ui',
+      date: '2026-03-20',
+      startTime: '00:00',
+      endTime: '00:30',
+      duration: 30,
+      tag: '夜间专注',
+    };
+    (getDB as any).mockResolvedValue({
+      tasks: [],
+      habits: [],
+      focusLogs: [sliceMain, sliceNext],
+    });
+    (deleteFocusSession as any).mockResolvedValue({ changed: true });
+
+    const onSuccess = vi.fn();
+    const view1 = render(
+      <AntdApp>
+        <FocusRecordDetailModal
+          visible
+          onCancel={vi.fn()}
+          onSuccess={onSuccess}
+          record={sliceMain}
+        />
+      </AntdApp>,
+    );
+
+    const dialog = await screen.findByRole('dialog');
+    await waitFor(() => {
+      expect(within(dialog).getByText('仅修改当前时段，另一跨夜段保持独立')).toBeInTheDocument();
+    });
+
+    // 1) 选择仅删除当前时段
+    fireEvent.click(within(dialog).getByRole('button', { name: /删\s*除/ }));
+    expect((await screen.findAllByText('选择删除范围')).length).toBeGreaterThan(0);
+    fireEvent.click(await screen.findByRole('button', { name: '仅删除当前时段' }));
+
+    await waitFor(() => {
+      expect(deleteFocusSession).toHaveBeenCalledWith('slice-main', { scope: 'single' });
+    });
+    expect(onSuccess).toHaveBeenCalledTimes(1);
+    view1.unmount();
+
+    // 2) 选择删除整次专注（共 2 段）
+    (deleteFocusSession as any).mockClear();
+    onSuccess.mockClear();
+    const view2 = render(
+      <AntdApp>
+        <FocusRecordDetailModal
+          visible
+          onCancel={vi.fn()}
+          onSuccess={onSuccess}
+          record={sliceMain}
+        />
+      </AntdApp>,
+    );
+    const dialog2 = await screen.findByRole('dialog');
+    await waitFor(() => {
+      expect(within(dialog2).getByText('仅修改当前时段，另一跨夜段保持独立')).toBeInTheDocument();
+    });
+    fireEvent.click(within(dialog2).getByRole('button', { name: /删\s*除/ }));
+    fireEvent.click(await screen.findByRole('button', { name: '删除整次专注（共 2 段）' }));
+
+    await waitFor(() => {
+      expect(deleteFocusSession).toHaveBeenCalledWith('slice-main', { scope: 'session' });
+    });
+    expect(onSuccess).toHaveBeenCalledTimes(1);
+    view2.unmount();
   });
 });

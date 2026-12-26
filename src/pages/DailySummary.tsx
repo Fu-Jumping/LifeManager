@@ -54,25 +54,28 @@ import {
   isExternalAgentWriteBlocked,
   markRendererDirty,
   subscribeExternalAgentLeaseState,
+  trackInflightRendererFlush,
 } from '../services/externalAgentLeaseState';
 
 const DAILY_SUMMARY_UNSAVED_DRAFTS_KEY = 'lifemanager:daily-summary-unsaved-journal-drafts';
+const DAILY_SUMMARY_CONFLICT_DRAFTS_KEY = 'lifemanager:daily-summary-conflict-journal-drafts';
 
-const readUnsavedJournalDrafts = (): Record<string, DailyJournal> => {
+const readJournalDraftMap = (storageKey: string): Record<string, DailyJournal> => {
   try {
-    const raw = localStorage.getItem(DAILY_SUMMARY_UNSAVED_DRAFTS_KEY);
+    const raw = localStorage.getItem(storageKey);
     if (!raw) return {};
     const parsed = JSON.parse(raw) as unknown;
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
     const result: Record<string, DailyJournal> = {};
-    Object.entries(parsed as Record<string, unknown>).forEach(([date, value]) => {
+    Object.entries(parsed as Record<string, unknown>).forEach(([, value]) => {
       if (
         value
         && typeof value === 'object'
         && typeof (value as DailyJournal).date === 'string'
         && typeof (value as DailyJournal).lifeLog === 'string'
       ) {
-        result[date] = value as DailyJournal;
+        const journal = value as DailyJournal;
+        result[journal.date] = journal;
       }
     });
     return result;
@@ -81,29 +84,48 @@ const readUnsavedJournalDrafts = (): Record<string, DailyJournal> => {
   }
 };
 
-const writeUnsavedJournalDrafts = (drafts: Record<string, DailyJournal>) => {
+const writeJournalDraftMap = (storageKey: string, drafts: Record<string, DailyJournal>) => {
   if (Object.keys(drafts).length === 0) {
     try {
-      localStorage.removeItem(DAILY_SUMMARY_UNSAVED_DRAFTS_KEY);
+      localStorage.removeItem(storageKey);
     } catch {
       // ignore storage failure
     }
     return;
   }
-  safeLocalStorageSetItem(DAILY_SUMMARY_UNSAVED_DRAFTS_KEY, JSON.stringify(drafts));
+  safeLocalStorageSetItem(storageKey, JSON.stringify(drafts));
 };
+
+const readUnsavedJournalDrafts = (): Record<string, DailyJournal> =>
+  readJournalDraftMap(DAILY_SUMMARY_UNSAVED_DRAFTS_KEY);
 
 const saveUnsavedJournalDraft = (journal: DailyJournal) => {
   const drafts = readUnsavedJournalDrafts();
   drafts[journal.date] = journal;
-  writeUnsavedJournalDrafts(drafts);
+  writeJournalDraftMap(DAILY_SUMMARY_UNSAVED_DRAFTS_KEY, drafts);
 };
 
 const removeUnsavedJournalDraft = (date: string) => {
   const drafts = readUnsavedJournalDrafts();
   if (!Object.prototype.hasOwnProperty.call(drafts, date)) return;
   delete drafts[date];
-  writeUnsavedJournalDrafts(drafts);
+  writeJournalDraftMap(DAILY_SUMMARY_UNSAVED_DRAFTS_KEY, drafts);
+};
+
+const readConflictJournalDrafts = (): Record<string, DailyJournal> =>
+  readJournalDraftMap(DAILY_SUMMARY_CONFLICT_DRAFTS_KEY);
+
+const stashConflictJournalDraft = (journal: DailyJournal) => {
+  const drafts = readConflictJournalDrafts();
+  drafts[journal.date] = journal;
+  writeJournalDraftMap(DAILY_SUMMARY_CONFLICT_DRAFTS_KEY, drafts);
+};
+
+const removeConflictJournalDraft = (date: string) => {
+  const drafts = readConflictJournalDrafts();
+  if (!Object.prototype.hasOwnProperty.call(drafts, date)) return;
+  delete drafts[date];
+  writeJournalDraftMap(DAILY_SUMMARY_CONFLICT_DRAFTS_KEY, drafts);
 };
 
 const isExternalWriteLeaseError = (error: unknown): boolean => {
@@ -277,10 +299,16 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   const exportRef = useRef<HTMLDivElement>(null);
   const dailySummaryExportComponentRef = useRef<DailySummaryExportComponentType | null>(null);
   const dataRef = useRef<DBData | null>(null);
+  const lastPersistedJournalByDateRef = useRef<Record<string, DailyJournal>>({});
   const pendingJournalSaveRef = useRef<Map<string, PendingJournalSaveEntry>>(new Map());
   const inFlightJournalSavesRef = useRef<Map<string, DailyJournal>>(new Map());
   const journalSaveQueueRef = useRef<Map<string, Promise<unknown>>>(new Map());
   const flushJournalSaveRef = useRef<() => Promise<void>>(async () => undefined);
+  const scheduleJournalsUpdateRef = useRef<(journal: DailyJournal) => void>(() => undefined);
+  const conflictConfirmRef = useRef<ReturnType<typeof modal.confirm> | null>(null);
+  const activeConflictPromptDateRef = useRef<string | null>(null);
+  const prevExternalLeaseBlockedRef = useRef(externalLeaseBlocked);
+  const currentDateRef = useRef('');
   const mountedRef = useRef(true);
   const fetchRequestIdRef = useRef(0);
   const isProcessingRef = useRef(false);
@@ -321,6 +349,9 @@ const DailySummary: React.FC<DailySummaryProps> = ({
       clearConfirmRef.current = null;
       templateDiscardConfirmRef.current?.destroy();
       templateDiscardConfirmRef.current = null;
+      conflictConfirmRef.current?.destroy();
+      conflictConfirmRef.current = null;
+      activeConflictPromptDateRef.current = null;
       onAIContextStateChangeRef.current?.(null);
     };
   }, []);
@@ -356,6 +387,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
 
     return pastDate;
   }, [logicalToday, logicalYesterday, pastDate, viewMode]);
+  currentDateRef.current = currentDate;
 
   useEffect(() => {
     setNowMs(Date.now());
@@ -507,6 +539,25 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     [],
   );
 
+  const clearRendererDirtyIfClean = React.useCallback(() => {
+    if (
+      pendingJournalSaveRef.current.size === 0
+      && inFlightJournalSavesRef.current.size === 0
+      && Object.keys(readUnsavedJournalDrafts()).length === 0
+    ) {
+      clearRendererDirty('daily-summary-journal');
+    }
+  }, []);
+
+  const stashConflictJournalDraftIfChanged = React.useCallback((journal: DailyJournal): boolean => {
+    const persistedLifeLog = lastPersistedJournalByDateRef.current[journal.date]?.lifeLog ?? '';
+    if (journal.lifeLog === persistedLifeLog) {
+      return false;
+    }
+    stashConflictJournalDraft(journal);
+    return true;
+  }, []);
+
   const persistJournalEntry = React.useCallback((
     journal: DailyJournal,
     options?: { createIfMissing?: boolean },
@@ -530,19 +581,20 @@ const DailySummary: React.FC<DailySummaryProps> = ({
           }
 
           saveSucceeded = true;
-          removeUnsavedJournalDraft(journal.date);
+          lastPersistedJournalByDateRef.current[journal.date] = result.journal ?? journal;
+          if (
+            !pendingJournalSaveRef.current.has(journal.date)
+            && inFlightJournalSavesRef.current.get(journal.date) === journal
+          ) {
+            removeUnsavedJournalDraft(journal.date);
+          }
           return result;
         } finally {
           if (inFlightJournalSavesRef.current.get(journal.date) === journal) {
             inFlightJournalSavesRef.current.delete(journal.date);
           }
-          if (
-            saveSucceeded
-            && pendingJournalSaveRef.current.size === 0
-            && inFlightJournalSavesRef.current.size === 0
-            && Object.keys(readUnsavedJournalDrafts()).length === 0
-          ) {
-            clearRendererDirty('daily-summary-journal');
+          if (saveSucceeded) {
+            clearRendererDirtyIfClean();
           }
         }
       });
@@ -555,16 +607,35 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     });
 
     return task;
-  }, []);
+  }, [clearRendererDirtyIfClean]);
 
   const flushJournalSave = React.useCallback(async () => {
     const pendingEntries = Array.from(pendingJournalSaveRef.current.values());
     if (pendingEntries.length === 0) {
       const activeSaves = Array.from(journalSaveQueueRef.current.values());
       if (activeSaves.length === 0) return;
+      const activeJournals = Array.from(inFlightJournalSavesRef.current.entries());
       const activeResults = await Promise.allSettled(activeSaves);
       const activeFailed = activeResults.find((item): item is PromiseRejectedResult => item.status === 'rejected');
       if (activeFailed) {
+        if (isExternalWriteLeaseError(activeFailed.reason) || isExternalAgentWriteBlocked()) {
+          let stashed = false;
+          activeJournals.forEach(([, journal]) => {
+            if (stashConflictJournalDraftIfChanged(journal)) {
+              stashed = true;
+            }
+            pendingJournalSaveRef.current.delete(journal.date);
+            removeUnsavedJournalDraft(journal.date);
+          });
+          clearRendererDirtyIfClean();
+          message.warning({
+            key: 'external-agent-write-blocked',
+            content: stashed
+              ? '当前处于只读观战模式，未能保存的日记草稿已暂存，恢复可写后可在「每日总结」恢复'
+              : getExternalAgentWriteBlockedMessage(),
+          });
+          return;
+        }
         console.error('Failed to await in-flight journal save:', activeFailed.reason);
         message.error('保存失败，请重试');
         throw activeFailed.reason;
@@ -586,6 +657,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
       journalsToFlush.map((journal) => persistJournalEntry(journal)),
     );
     let firstFailure: unknown = null;
+    let stashedOnLeaseBlock = false;
     results.forEach((item, index) => {
       if (item.status === 'rejected') {
         if (firstFailure === null) {
@@ -593,15 +665,12 @@ const DailySummary: React.FC<DailySummaryProps> = ({
         }
         const failedJournal = journalsToFlush[index];
         if (isExternalWriteLeaseError(item.reason) || isExternalAgentWriteBlocked()) {
+          if (stashConflictJournalDraftIfChanged(failedJournal)) {
+            stashedOnLeaseBlock = true;
+          }
           pendingJournalSaveRef.current.delete(failedJournal.date);
           removeUnsavedJournalDraft(failedJournal.date);
-          if (
-            pendingJournalSaveRef.current.size === 0
-            && inFlightJournalSavesRef.current.size === 0
-            && Object.keys(readUnsavedJournalDrafts()).length === 0
-          ) {
-            clearRendererDirty('daily-summary-journal');
-          }
+          clearRendererDirtyIfClean();
         } else if (!pendingJournalSaveRef.current.has(failedJournal.date)) {
           pendingJournalSaveRef.current.set(failedJournal.date, { journal: failedJournal });
           saveUnsavedJournalDraft(failedJournal);
@@ -613,7 +682,9 @@ const DailySummary: React.FC<DailySummaryProps> = ({
       if (isExternalWriteLeaseError(firstFailure) || isExternalAgentWriteBlocked()) {
         message.warning({
           key: 'external-agent-write-blocked',
-          content: getExternalAgentWriteBlockedMessage(),
+          content: stashedOnLeaseBlock
+            ? '当前处于只读观战模式，未能保存的日记草稿已暂存，恢复可写后可在「每日总结」恢复'
+            : getExternalAgentWriteBlockedMessage(),
         });
         return;
       }
@@ -621,7 +692,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
       message.error('保存失败，请重试');
       throw firstFailure;
     }
-  }, [message, persistJournalEntry]);
+  }, [clearRendererDirtyIfClean, message, persistJournalEntry, stashConflictJournalDraftIfChanged]);
   flushJournalSaveRef.current = flushJournalSave;
 
   const handleStartHabitFocus = React.useCallback((habit: Habit) => {
@@ -675,6 +746,75 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     }
   }, [applyHabitRecords, currentDate, message]);
 
+  const promptNextConflictDraft = React.useCallback(() => {
+    if (!mountedRef.current || isExternalAgentWriteBlocked()) return;
+    if (activeConflictPromptDateRef.current !== null || conflictConfirmRef.current) return;
+
+    const conflictDrafts = readConflictJournalDrafts();
+    const pendingCandidates: DailyJournal[] = [];
+
+    Object.values(conflictDrafts).forEach((draft) => {
+      const persistedLifeLog = lastPersistedJournalByDateRef.current[draft.date]?.lifeLog ?? '';
+      if (draft.lifeLog === persistedLifeLog) {
+        removeConflictJournalDraft(draft.date);
+        return;
+      }
+      pendingCandidates.push(draft);
+    });
+
+    if (pendingCandidates.length === 0) return;
+
+    pendingCandidates.sort((a, b) => {
+      if (a.date === currentDateRef.current) return -1;
+      if (b.date === currentDateRef.current) return 1;
+      return b.date.localeCompare(a.date);
+    });
+
+    const targetDraft = pendingCandidates[0];
+    activeConflictPromptDateRef.current = targetDraft.date;
+
+    conflictConfirmRef.current = modal.confirm({
+      title: `发现 ${targetDraft.date} 未保存的暂存草稿`,
+      content: `此前在只读观战模式期间，${targetDraft.date} 的日记有未保存的编辑内容（共 ${targetDraft.lifeLog.length} 字）。是否恢复这份暂存草稿？`,
+      okText: '恢复暂存草稿',
+      cancelText: '放弃暂存草稿',
+      onOk: () => {
+        conflictConfirmRef.current = null;
+        activeConflictPromptDateRef.current = null;
+        if (!mountedRef.current) return;
+        if (isExternalAgentWriteBlocked()) {
+          message.warning({
+            key: 'external-agent-write-blocked',
+            content: getExternalAgentWriteBlockedMessage(),
+          });
+          return;
+        }
+        removeConflictJournalDraft(targetDraft.date);
+        const restoredJournal: DailyJournal = {
+          ...targetDraft,
+          updatedAt: new Date().toISOString(),
+        };
+        patchData((prev) => ({
+          ...prev,
+          journals: {
+            ...prev.journals,
+            [restoredJournal.date]: restoredJournal,
+          },
+        }));
+        scheduleJournalsUpdateRef.current(restoredJournal);
+        promptNextConflictDraft();
+      },
+      onCancel: () => {
+        conflictConfirmRef.current = null;
+        activeConflictPromptDateRef.current = null;
+        removeConflictJournalDraft(targetDraft.date);
+        if (mountedRef.current) {
+          promptNextConflictDraft();
+        }
+      },
+    });
+  }, [message, modal, patchData]);
+
   const fetchData = React.useCallback(async () => {
     const requestId = ++fetchRequestIdRef.current;
     const shouldShowPageLoading = !dataRef.current;
@@ -686,6 +826,8 @@ const DailySummary: React.FC<DailySummaryProps> = ({
       if (requestId !== fetchRequestIdRef.current) {
         return;
       }
+
+      lastPersistedJournalByDateRef.current = { ...rawSnapshot.journals };
 
       const recoverableDrafts = readUnsavedJournalDrafts();
       Object.values(recoverableDrafts).forEach((draft) => {
@@ -723,6 +865,9 @@ const DailySummary: React.FC<DailySummaryProps> = ({
       dataRef.current = dbData;
       setData(dbData);
 
+      if (!isExternalAgentWriteBlocked()) {
+        promptNextConflictDraft();
+      }
     } catch (error) {
       if (requestId === fetchRequestIdRef.current) {
         console.error('Failed to fetch data:', error);
@@ -733,7 +878,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
         setLoading(false);
       }
     }
-  }, [mergeJournalsPreservingPending, message]);
+  }, [mergeJournalsPreservingPending, message, promptNextConflictDraft]);
 
   const handleIncrementHabit = React.useCallback(async (habit: Habit) => {
     if (pendingHabitIdsRef.current.has(habit.id)) return;
@@ -786,6 +931,14 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   }, [fetchData]);
 
   useEffect(() => {
+    const wasBlocked = prevExternalLeaseBlockedRef.current;
+    prevExternalLeaseBlockedRef.current = externalLeaseBlocked;
+    if (wasBlocked && !externalLeaseBlocked && mountedRef.current) {
+      void fetchData();
+    }
+  }, [externalLeaseBlocked, fetchData]);
+
+  useEffect(() => {
     const handler = (event: Event) => {
       const detail = (event as CustomEvent).detail as { key?: keyof DBData; value?: unknown } | undefined;
       if (!detail?.key) return;
@@ -806,7 +959,9 @@ const DailySummary: React.FC<DailySummaryProps> = ({
         patchData((prev) => ({ ...prev, habitRecords: nextHabitRecords }));
       }
       if (detail.key === 'journals' && detail.value) {
-        const nextJournals = mergeJournalsPreservingPending(detail.value as DBData['journals']);
+        const incomingJournals = detail.value as DBData['journals'];
+        lastPersistedJournalByDateRef.current = { ...incomingJournals };
+        const nextJournals = mergeJournalsPreservingPending(incomingJournals);
         patchData((prev) => ({ ...prev, journals: nextJournals }));
       }
       if (detail.key === 'focusLogs' && Array.isArray(detail.value)) {
@@ -1027,24 +1182,62 @@ const DailySummary: React.FC<DailySummaryProps> = ({
       const pendingEntries = Array.from(pendingJournalSaves.values());
       const inFlightEntries = Array.from(inFlightJournalSaves.values());
       const activeQueues = Array.from(journalSaveQueues.entries());
+      const preExistingUnsaved = Object.values(readUnsavedJournalDrafts());
 
-      if (pendingEntries.length === 0 && inFlightEntries.length === 0 && activeQueues.length === 0) {
-        if (Object.keys(readUnsavedJournalDrafts()).length === 0) {
-          clearRendererDirty('daily-summary-journal');
-        }
+      if (
+        pendingEntries.length === 0
+        && inFlightEntries.length === 0
+        && activeQueues.length === 0
+        && preExistingUnsaved.length === 0
+      ) {
+        clearRendererDirty('daily-summary-journal');
         return;
       }
 
       if (isExternalAgentWriteBlocked()) {
+        const handledDates = new Set<string>();
+        let stashedCount = 0;
+
         pendingEntries.forEach((entry) => {
           if (entry.timer) clearTimeout(entry.timer);
+          handledDates.add(entry.journal.date);
+          if (stashConflictJournalDraftIfChanged(entry.journal)) {
+            stashedCount += 1;
+          }
           removeUnsavedJournalDraft(entry.journal.date);
         });
         inFlightEntries.forEach((journal) => {
+          if (!handledDates.has(journal.date)) {
+            handledDates.add(journal.date);
+            if (stashConflictJournalDraftIfChanged(journal)) {
+              stashedCount += 1;
+            }
+          }
           removeUnsavedJournalDraft(journal.date);
         });
+        preExistingUnsaved.forEach((draft) => {
+          if (!handledDates.has(draft.date)) {
+            handledDates.add(draft.date);
+            if (stashConflictJournalDraftIfChanged(draft)) {
+              stashedCount += 1;
+            }
+          }
+          removeUnsavedJournalDraft(draft.date);
+        });
         pendingJournalSaves.clear();
-        clearRendererDirty('daily-summary-journal');
+        if (
+          pendingJournalSaves.size === 0
+          && Object.keys(readUnsavedJournalDrafts()).length === 0
+        ) {
+          clearRendererDirty('daily-summary-journal');
+        }
+        if (stashedCount > 0) {
+          showGlobalToast({
+            type: 'warning',
+            key: 'external-agent-write-blocked',
+            content: '当前处于只读观战模式，未能保存的日记草稿已暂存，恢复可写后可在「每日总结」恢复',
+          });
+        }
         return;
       }
 
@@ -1052,19 +1245,16 @@ const DailySummary: React.FC<DailySummaryProps> = ({
 
       const handleUnmountPersistFailure = (journal: DailyJournal, error: unknown) => {
         if (isExternalWriteLeaseError(error) || isExternalAgentWriteBlocked()) {
+          const stashed = stashConflictJournalDraftIfChanged(journal);
           pendingJournalSaves.delete(journal.date);
           removeUnsavedJournalDraft(journal.date);
-          if (
-            pendingJournalSaves.size === 0
-            && inFlightJournalSaves.size === 0
-            && Object.keys(readUnsavedJournalDrafts()).length === 0
-          ) {
-            clearRendererDirty('daily-summary-journal');
-          }
+          clearRendererDirtyIfClean();
           showGlobalToast({
             type: 'warning',
             key: 'external-agent-write-blocked',
-            content: getExternalAgentWriteBlockedMessage(),
+            content: stashed
+              ? '当前处于只读观战模式，未能保存的日记草稿已暂存，恢复可写后可在「每日总结」恢复'
+              : getExternalAgentWriteBlockedMessage(),
           });
           return;
         }
@@ -1090,7 +1280,10 @@ const DailySummary: React.FC<DailySummaryProps> = ({
         }
         flushedDates.add(entry.journal.date);
         saveUnsavedJournalDraft(entry.journal);
-        void persistJournalEntry(entry.journal).catch((error) => {
+        void trackInflightRendererFlush(
+          'daily-summary-journal',
+          persistJournalEntry(entry.journal),
+        ).catch((error) => {
           handleUnmountPersistFailure(entry.journal, error);
         });
       });
@@ -1101,15 +1294,16 @@ const DailySummary: React.FC<DailySummaryProps> = ({
         }
         const inFlightJournal = inFlightJournalSaves.get(date);
         if (!inFlightJournal) {
+          void trackInflightRendererFlush('daily-summary-journal', promise);
           return;
         }
         saveUnsavedJournalDraft(inFlightJournal);
-        void promise.catch((error) => {
+        void trackInflightRendererFlush('daily-summary-journal', promise).catch((error) => {
           handleUnmountPersistFailure(inFlightJournal, error);
         });
       });
     };
-  }, [persistJournalEntry]);
+  }, [clearRendererDirtyIfClean, persistJournalEntry, stashConflictJournalDraftIfChanged]);
 
   useEffect(() => {
     const handleFocus = () => {
@@ -1128,6 +1322,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     if (existing?.timer) {
       clearTimeout(existing.timer);
     }
+    saveUnsavedJournalDraft(journal);
     markRendererDirty('daily-summary-journal', '今日记录');
     const entry: PendingJournalSaveEntry = { journal };
     entry.timer = setTimeout(async () => {
@@ -1138,12 +1333,15 @@ const DailySummary: React.FC<DailySummaryProps> = ({
         await persistJournalEntry(entry.journal);
       } catch (error) {
         if (isExternalWriteLeaseError(error) || isExternalAgentWriteBlocked()) {
+          const stashed = stashConflictJournalDraftIfChanged(entry.journal);
           pendingJournalSaveRef.current.delete(journal.date);
           removeUnsavedJournalDraft(journal.date);
-          clearRendererDirty('daily-summary-journal');
+          clearRendererDirtyIfClean();
           message.warning({
             key: 'external-agent-write-blocked',
-            content: getExternalAgentWriteBlockedMessage(),
+            content: stashed
+              ? '当前处于只读观战模式，未能保存的日记草稿已暂存，恢复可写后可在「每日总结」恢复'
+              : getExternalAgentWriteBlockedMessage(),
           });
           return;
         }
@@ -1158,6 +1356,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     }, 400);
     pendingJournalSaveRef.current.set(journal.date, entry);
   };
+  scheduleJournalsUpdateRef.current = scheduleJournalsUpdate;
 
   const updateCurrentJournal = (
     patch: Partial<Pick<DailyJournal, 'lifeLog'>>,

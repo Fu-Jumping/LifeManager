@@ -105,6 +105,7 @@ const TaskManager: React.FC<TaskManagerProps> = ({
   const handleSilentRefresh = useCallback(() => fetchTasks({ silent: true }), [fetchTasks]);
   const actions = useTaskManagerActions({
     tasks: data.tasks,
+    lookupTasks: derived.filteredTasks,
     setTasks: data.setTasks,
     kanbanGroupBy: viewState.kanbanGroupBy,
     logicalDate: viewState.logicalDate,

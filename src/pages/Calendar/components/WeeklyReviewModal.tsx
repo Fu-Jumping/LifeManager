@@ -229,11 +229,26 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
         [data?.weeklyReviews, endStr, startStr],
     );
 
+    const isReadOnlyRef = useRef(isReadOnly);
+    isReadOnlyRef.current = isReadOnly;
+    const navigateWeekRef = useRef<(nextViewStart: dayjs.Dayjs) => void>(() => {});
+
     useEffect(() => {
         const becameVisible = visible && !prevVisibleRef.current;
         const propStartChanged = propStartStr !== prevPropStartStrRef.current;
-        if (visible && (becameVisible || propStartChanged)) {
-            setCurrentViewStart(startDate);
+        if (visible) {
+            if (becameVisible) {
+                setCurrentViewStart(startDate);
+            } else if (propStartChanged) {
+                const currentlyDirty =
+                    contentRef.current !== initialContentRef.current
+                    || nextWeekPlanNotesRef.current !== initialNextWeekPlanNotesRef.current;
+                if (!currentlyDirty || isReadOnlyRef.current) {
+                    setCurrentViewStart(startDate);
+                } else {
+                    navigateWeekRef.current(startDate);
+                }
+            }
         }
         prevVisibleRef.current = visible;
         prevPropStartStrRef.current = propStartStr;
@@ -797,6 +812,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
         });
         dirtyConfirmRef.current = confirmModal;
     };
+    navigateWeekRef.current = navigateWeek;
 
     const handleBeforeClose = () => {
         if (savingRef.current || exportingRef.current) return false;

@@ -313,4 +313,46 @@ describe('FocusTimer Wave 2 regressions (FOC-3 & FOC-15)', () => {
     expect(within(pop).queryByLabelText('增加一轮')).not.toBeInTheDocument();
     expect(within(pop).queryByLabelText('增加一分钟休息')).not.toBeInTheDocument();
   });
+
+  it('AUD-049: warns user when runtime emits paused snapshot with pendingClockJumpGapMs', async () => {
+    let subscriber: ((snapshot: Record<string, unknown>) => void) | null = null;
+    (window.electronAPI as unknown as Record<string, unknown>).focusSessionSubscribe = vi.fn(
+      (cb: (snapshot: Record<string, unknown>) => void) => {
+        subscriber = cb;
+        return () => {
+          subscriber = null;
+        };
+      },
+    );
+    (window.electronAPI as unknown as Record<string, unknown>).focusSessionGetSnapshot = vi.fn(
+      async () => ({
+        status: 'idle',
+        isActive: false,
+        elapsedMs: 0,
+        seq: 1,
+      }),
+    );
+
+    render(
+      <AntdApp>
+        <FocusTimer />
+      </AntdApp>,
+    );
+
+    await waitFor(() => expect(subscriber).not.toBeNull());
+
+    act(() => {
+      subscriber?.({
+        status: 'paused',
+        isActive: false,
+        elapsedMs: 60_000,
+        pendingClockJumpGapMs: 180_000,
+        seq: 2,
+      });
+    });
+
+    expect(
+      await screen.findByText('检测到系统时间向前跳变或长时间休眠，已为你自动暂停计时，确认后可继续。'),
+    ).toBeInTheDocument();
+  });
 });

@@ -610,6 +610,7 @@ describe('AIAssistantPage (Agent Runtime)', () => {
     unmount();
 
     renderPage({ surfaceMode: 'workbench' });
+    await screen.findAllByTestId('ai-chat-sidebar-item');
     const textbox = await screen.findByRole('textbox', { name: 'AI 输入' });
     await act(async () => {
       fireEvent.change(textbox, { target: { value: '忙碌时锁定切换' } });

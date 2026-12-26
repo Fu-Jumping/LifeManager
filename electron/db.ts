@@ -503,9 +503,21 @@ export interface DbLifecycleHooks {
   purgeExternalUndoHistory?: () => Promise<void>;
   clearFocusDeferralTray?: () => Promise<void> | void;
   clearManagedMediaDir?: () => Promise<void>;
+  onDbCollectionsWritten?: (changedKeys: ReadonlyArray<keyof DBData>) => void;
   onSqliteSwapped?: () => void;
   onDatabaseCleared?: () => void;
 }
+
+const notifyDbCollectionsWritten = (changedKeys: ReadonlyArray<keyof DBData>): void => {
+  if (changedKeys.length === 0) {
+    return;
+  }
+  try {
+    dbLifecycleHooks.onDbCollectionsWritten?.(changedKeys);
+  } catch (error) {
+    console.error('[DB Hook] onDbCollectionsWritten failed:', error);
+  }
+};
 
 let db: Pick<Low<DBData>, 'data' | 'write'> | null = null;
 let enqueueDBWrite = createSerialWriteQueue();
@@ -834,6 +846,8 @@ export const mutateMainDB = async <T>(
     if (uniqueKeys.some((key) => FTS_SYNCED_COLLECTION_KEYS.has(key))) {
       syncFtsForChangedKeys(uniqueKeys);
     }
+
+    notifyDbCollectionsWritten(uniqueKeys);
 
     return result;
   });
@@ -1410,6 +1424,7 @@ export const setupDB = async () => {
       for (const key of updatedKeys) {
         broadcastDBUpdated(event?.sender ?? null, key, nextSnapshot[key]);
       }
+      notifyDbCollectionsWritten(updatedKeys);
       return nextSnapshot;
     });
   });
@@ -1435,6 +1450,7 @@ export const setupDB = async () => {
       syncFtsForChangedKeys([validKey]);
       const nextSnapshot = cloneDBData(activeDb.data);
       broadcastDBUpdated(event?.sender ?? null, validKey, nextSnapshot[validKey]);
+      notifyDbCollectionsWritten([validKey]);
       return nextSnapshot;
     });
   });

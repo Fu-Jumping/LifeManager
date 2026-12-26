@@ -1208,4 +1208,79 @@ describe('task progress commands', () => {
     expect(tasks[1].progressConfig?.currentCount).toBe(3);
     expect(records).toHaveLength(1);
   });
+
+  it('AUD-003 & AUD-005: softDeleteProgressRecord rolls back progressRecords on taskRepo failure, and commitTaskEditWithProgressReconcile rolls back tasks on progressRecords failure', async () => {
+    let tasks: Task[] = [
+      {
+        id: 'proj-rollback',
+        title: '原子回滚项目',
+        status: 'todo',
+        isDailyPlan: false,
+        timeSpent: 60,
+        dateMode: 'progress',
+        startDate: '2026-05-01',
+        progressConfig: { type: 'time', total: 120, unit: '分钟' },
+        projectMeta: { kind: 'continuous', status: 'in_progress' },
+        createdAt: '2026-05-01T00:00:00.000Z',
+        updatedAt: '2026-05-01T00:00:00.000Z',
+      },
+    ];
+    let records: ProgressRecord[] = [
+      {
+        id: 'rec-rb-1',
+        taskId: 'proj-rollback',
+        date: '2026-05-02',
+        unitType: 'minute',
+        delta: 30,
+        createdAt: '2026-05-02T08:00:00.000Z',
+      },
+    ];
+    let failTaskWrite = true;
+    let failProgressWrite = false;
+
+    const commands = createTaskProgressCommands({
+      taskRepo: {
+        readAll: async () => tasks,
+        writeAll: async (next) => {
+          if (failTaskWrite) {
+            throw new Error('task write failed');
+          }
+          tasks = next;
+          return next;
+        },
+        findById: async (id) => tasks.find((item) => item.id === id),
+      },
+      progressRepo: {
+        readAll: async () => records,
+        writeAll: async (next) => {
+          if (failProgressWrite) {
+            throw new Error('progress write failed');
+          }
+          records = next;
+          return next;
+        },
+      },
+    });
+
+    // 1. AUD-003 fallback rollback: softDeleteProgressRecord writing tasks fails -> progressRecords must be restored
+    await expect(commands.softDeleteProgressRecord('rec-rb-1', '2026-05-10T10:00:00.000Z')).rejects.toThrow(
+      'task write failed',
+    );
+    expect(records[0].deletedAt).toBeUndefined();
+
+    // 2. AUD-005 fallback rollback: commitTaskEditWithProgressReconcile writing progressRecords fails -> tasks must be restored
+    failTaskWrite = false;
+    failProgressWrite = true;
+    await expect(
+      commands.commitTaskEditWithProgressReconcile({
+        taskId: 'proj-rollback',
+        cleanupMismatchedProgressRecords: true,
+        buildNextTask: (latest) => ({
+          ...latest!,
+          progressConfig: { type: 'count', total: 10, unit: '次', currentCount: 0 },
+        }),
+      }),
+    ).rejects.toThrow('progress write failed');
+    expect(tasks[0].progressConfig?.type).toBe('time');
+  });
 });

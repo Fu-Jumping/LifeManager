@@ -976,18 +976,20 @@ describe('focus session runtime', () => {
     await vi.advanceTimersByTimeAsync(1_000);
     expect(runtime.getSnapshot().elapsedMs).toBe(1_000);
 
-    // Modern Standby for 10 minutes without onPowerSuspend: wall advances 10m, mono advances only 1s
-    wallMs += 10 * 60_000;
+    // Modern Standby for 60s (< 2m un-suspended jump threshold) without onPowerSuspend: wall advances 60s, mono advances 1s
+    wallMs += 60_000;
     monoMs += 1_000;
     await vi.advanceTimersByTimeAsync(1_000);
     expect(runtime.getSnapshot().status).toBe('running');
-    expect(runtime.getSnapshot().elapsedMs).toBe(10 * 60_000 + 1_000);
-    expect(runtime.getSnapshot().timeSeconds).toBe(15 * 60 - 1);
+    expect(runtime.getSnapshot().elapsedMs).toBe(61_000);
+    expect(runtime.getSnapshot().timeSeconds).toBe(25 * 60 - 61);
 
-    // Remaining 15m standby finishes countdown accurately at theoretical end time
-    wallMs += 15 * 60_000;
+    // Real suspend + resume completes remaining 23m59s accurately at theoretical end time
+    runtime.onPowerSuspend();
+    wallMs += 24 * 60_000 - 1_000;
     monoMs += 1_000;
-    await vi.advanceTimersByTimeAsync(1_000);
+    runtime.onPowerResume();
+    await vi.advanceTimersByTimeAsync(0);
     expect(runtime.getSnapshot().status).toBe('completed');
     expect(addFocusSession).toHaveBeenCalledTimes(1);
     expect(addFocusSession).toHaveBeenCalledWith(expect.objectContaining({
@@ -997,7 +999,7 @@ describe('focus session runtime', () => {
     }));
     runtime.dispose();
 
-    // Absurd >24h NTP/clock jump during suspend is ignored by onPowerResume
+    // Absurd >24h NTP/clock jump during suspend pauses cleanly without auto-completing or writing FocusLog
     let jumpWallMs = new Date('2026-06-05T10:00:00').getTime();
     let jumpMonoMs = 1_000;
     const jumpAdd = vi.fn(async () => {});
@@ -1020,7 +1022,8 @@ describe('focus session runtime', () => {
     jumpMonoMs += 5_000;
     jumpRuntime.onPowerResume();
     await Promise.resolve();
-    expect(jumpRuntime.getSnapshot().status).toBe('running');
+    expect(jumpRuntime.getSnapshot().status).toBe('paused');
+    expect(jumpRuntime.getSnapshot().pendingClockJumpGapMs).toBe(48 * 60 * 60_000 - 5_000);
     expect(jumpAdd).not.toHaveBeenCalled();
     jumpRuntime.dispose();
   });
@@ -1138,5 +1141,125 @@ describe('focus session runtime', () => {
     expect(runningRes.status).toBe('running');
     expect(runningRes.selection?.label).toBe('非暂停恢复校验');
     runtime.dispose();
+  });
+
+  it('AUD-014: attaches segments and persists real elapsed focus duration after pause, wall-clock rollback, and resume', async () => {
+    let wallMs = new Date(2026, 5, 10, 14, 0, 0).getTime();
+    let monoMs = 10_000;
+    const addFocusSession = vi.fn().mockResolvedValue(undefined);
+    const runtime = createFocusSessionRuntime({
+      addFocusSession,
+      now: () => wallMs,
+      monotonicNow: () => monoMs,
+      setInterval: global.setInterval,
+      clearInterval: global.clearInterval,
+    });
+
+    await runtime.start({
+      mode: 'custom',
+      customMinutes: 25,
+      initialTimeSeconds: 1500,
+      selection: { type: 'custom', label: '时钟回拨分段保护' },
+      soundsEnabled: false,
+    });
+
+    // 第一段专注 10 分钟
+    wallMs += 10 * 60_000;
+    monoMs += 10 * 60_000;
+    runtime.pause();
+
+    // 暂停期间系统时间被向后回拨 3 小时，但单调时钟继续前进 2 分钟
+    wallMs -= 3 * 3600_000;
+    monoMs += 2 * 60_000;
+    runtime.resume();
+
+    // 第二段专注 5 分钟
+    wallMs += 5 * 60_000;
+    monoMs += 5 * 60_000;
+    const stopped = await runtime.stop({ save: true });
+
+    expect(stopped.lastStopSaved).toBe(true);
+    expect(addFocusSession).toHaveBeenCalledTimes(1);
+    const persistedPayload = addFocusSession.mock.calls[0]?.[0] as {
+      duration: number;
+      segments?: Array<{ startMs: number; endMs: number }>;
+    };
+    expect(persistedPayload.duration).toBe(15);
+    expect(persistedPayload.segments).toHaveLength(2);
+    expect(persistedPayload.segments![1]!.startMs).toBeLessThan(persistedPayload.segments![0]!.endMs);
+    runtime.dispose();
+  });
+
+  it('AUD-049: pauses on un-suspended >=2m forward jump and excessive sleep jump in onPowerResume without writing FocusLog', async () => {
+    const addFocusSession = vi.fn().mockResolvedValue(undefined);
+
+    // 1) 未经过电源休眠的情况下，系统时间突然向前跳变 3 分钟（>= 2m 阈值）-> 自动暂停，不误落盘
+    let wallMs1 = new Date(2026, 5, 10, 10, 0, 0).getTime();
+    let monoMs1 = 10_000;
+    const runtime1 = createFocusSessionRuntime({
+      addFocusSession,
+      now: () => wallMs1,
+      monotonicNow: () => monoMs1,
+      setInterval: global.setInterval,
+      clearInterval: global.clearInterval,
+    });
+
+    await runtime1.start({
+      mode: 'custom',
+      customMinutes: 2,
+      initialTimeSeconds: 120,
+      selection: { type: 'custom', label: '未休眠大跳变暂停' },
+      soundsEnabled: false,
+    });
+
+    wallMs1 += 3 * 60_000;
+    monoMs1 += 1_000;
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    const snap1 = runtime1.getSnapshot();
+    expect(snap1.status).toBe('paused');
+    expect(snap1.isActive).toBe(false);
+    expect((snap1 as typeof snap1 & { pendingClockJumpGapMs?: number }).pendingClockJumpGapMs).toBeGreaterThanOrEqual(
+      2 * 60_000,
+    );
+    expect(addFocusSession).not.toHaveBeenCalled();
+
+    // 用户确认恢复后清除 pendingClockJumpGapMs 标记
+    const resumed1 = runtime1.resume();
+    expect(resumed1.status).toBe('running');
+    expect((resumed1 as typeof resumed1 & { pendingClockJumpGapMs?: number }).pendingClockJumpGapMs).toBeUndefined();
+    runtime1.dispose();
+
+    // 2) onPowerResume 在睡眠超过剩余倒计时（3 小时）时也暂停并保留进度，不自动完成记账
+    let wallMs2 = new Date(2026, 5, 10, 12, 0, 0).getTime();
+    const monoMs2 = 20_000;
+    const runtime2 = createFocusSessionRuntime({
+      addFocusSession,
+      now: () => wallMs2,
+      monotonicNow: () => monoMs2,
+      setInterval: global.setInterval,
+      clearInterval: global.clearInterval,
+    });
+
+    await runtime2.start({
+      mode: 'custom',
+      customMinutes: 25,
+      initialTimeSeconds: 1500,
+      selection: { type: 'custom', label: '长休眠唤醒暂停' },
+      soundsEnabled: false,
+    });
+
+    wallMs2 += 3 * 3600_000;
+    runtime2.onPowerResume();
+    await vi.advanceTimersByTimeAsync(0);
+
+    const snap2 = runtime2.getSnapshot();
+    expect(snap2.status).toBe('paused');
+    expect(snap2.isActive).toBe(false);
+    expect((snap2 as typeof snap2 & { pendingClockJumpGapMs?: number }).pendingClockJumpGapMs).toBeGreaterThanOrEqual(
+      3 * 3600_000,
+    );
+    expect(addFocusSession).not.toHaveBeenCalled();
+    runtime2.dispose();
   });
 });

@@ -2,7 +2,7 @@
 import dayjs from 'dayjs';
 import type { AppSettings, Course, CourseException, CourseSchedule, Semester, Task } from '../../types';
 import { formatTime } from '../../utils/dateFormatting';
-import { isCourseVisibleInSemester } from '../../shared/courseVisibility';
+import { isCourseVisibleInSemester, resolveSemesterForWeek } from '../../shared/courseVisibility';
 import { isValidCalendarDate, parseHourMinute } from '../../utils/logicalDate';
 import { resolveSemesterWeekNumber } from '../../utils/semesterWeek';
 
@@ -478,11 +478,14 @@ export const resolveActiveCourseSessionsForWeek = (
             }
             return courseExceptionMatchesSlot(ex, slot.startTime);
         });
-        const origWeekNum = semester && isValidCalendarDate(ex.originalDate)
-            ? getSemesterWeek(dayjs(ex.originalDate), semester, startOfWeek)
+        const origSemester = semesters && isValidCalendarDate(ex.originalDate)
+            ? resolveSemesterForWeek(semesters, ex.originalDate, startOfWeek)
+            : semester;
+        const origWeekNum = origSemester && isValidCalendarDate(ex.originalDate)
+            ? getSemesterWeek(dayjs(ex.originalDate), origSemester, startOfWeek)
             : 0;
-        const matchedOriginSlots = semester
-            ? origDaySlots.filter((slot) => isCourseScheduleActiveInSemesterWeek(slot, origWeekNum, semester))
+        const matchedOriginSlots = origSemester
+            ? origDaySlots.filter((slot) => isCourseScheduleActiveInSemesterWeek(slot, origWeekNum, origSemester))
             : origDaySlots;
 
         if (matchedOriginSlots.length === 0) {

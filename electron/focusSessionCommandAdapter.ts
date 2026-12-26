@@ -6,7 +6,9 @@ import {
   materializeFocusLogs,
   removeFocusSessionLogs,
   replaceFocusSessionLogs,
+  type DeleteFocusSessionOptions,
   type FocusCommands,
+  type FocusDeleteScope,
   type FocusSessionWriteOptions,
 } from '../src/commands/focus';
 import type { AppRepository } from '../src/repositories/appRepository';
@@ -17,7 +19,14 @@ import type { TaskRepository } from '../src/repositories/taskRepository';
 import type { FocusActiveSegment } from '../src/shared/focusSessionTypes';
 import type { DBData, FocusLog, HabitRecord, ProgressRecord, Task } from '../src/types';
 import {
+  MAX_FOCUS_LOG_SLICES,
+  MAX_FOCUS_SESSION_DURATION_MINUTES,
+  MAX_FOCUS_SPAN_MS,
+} from '../src/utils/focusLogSplit';
+import {
+  isValidCalendarDate,
   normalizeDayStartHour,
+  parseHourMinute,
   resolveLogicalDate,
   resolveLogicalDateTime,
 } from '../src/utils/logicalDate';
@@ -58,6 +67,7 @@ export type FocusLogMutateRequest =
   | {
       action: 'delete';
       recordId: string;
+      scope?: FocusDeleteScope;
     }
   | {
       action: 'restore';
@@ -73,6 +83,8 @@ export type FocusLogMutateResult =
 const MS_PER_MINUTE = 60 * 1000;
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 const MAX_SINGLE_SLICE_MINUTES = 1439;
+const MAX_FOCUS_SEGMENTS = 500;
+const MAX_SUBDIVIDE_DEPTH = 16;
 
 interface RawActiveSlice {
   startMs: number;
@@ -131,8 +143,13 @@ const pushNormalizedLogicalDayRawSlices = (
 const normalizeAllocatedSliceBounds = (
   slice: RawActiveSlice,
   safeHour: number,
+  depth = 0,
 ): RawActiveSlice[] => {
-  const targetMinutes = Math.max(1, Math.round(slice.minutes));
+  const targetMinutes = Math.max(1, Math.min(MAX_FOCUS_SESSION_DURATION_MINUTES, Math.round(slice.minutes)));
+
+  if (depth >= MAX_SUBDIVIDE_DEPTH) {
+    return [{ ...slice, minutes: Math.min(MAX_SINGLE_SLICE_MINUTES, targetMinutes) }];
+  }
 
   // If allocated minutes somehow still exceed the 1439-minute single-record ceiling,
   // subdivide into two valid slices inside the same logical day.
@@ -148,10 +165,12 @@ const normalizeAllocatedSliceBounds = (
       ...normalizeAllocatedSliceBounds(
         { startMs: slice.startMs, endMs: midMs, durationMs: Math.max(0, midMs - slice.startMs), minutes: firstMinutes },
         safeHour,
+        depth + 1,
       ),
       ...normalizeAllocatedSliceBounds(
         { startMs: midMs, endMs: slice.endMs, durationMs: Math.max(0, slice.endMs - midMs), minutes: secondMinutes },
         safeHour,
+        depth + 1,
       ),
     ];
   }
@@ -199,7 +218,7 @@ const splitSegmentsIntoLogicalDaySlices = (
   for (const segment of segments) {
     let cursorMs = segment.startMs;
     const endMs = segment.endMs;
-    while (cursorMs < endMs) {
+    while (cursorMs < endMs && slices.length < MAX_FOCUS_LOG_SLICES) {
       const logicalDay = resolveLogicalDate(cursorMs, safeHour);
       const nextBoundaryMs = logicalDay
         .add(1, 'day')
@@ -209,8 +228,14 @@ const splitSegmentsIntoLogicalDaySlices = (
         .millisecond(0)
         .valueOf();
       const sliceEndMs = nextBoundaryMs > cursorMs && nextBoundaryMs < endMs ? nextBoundaryMs : endMs;
+      if (sliceEndMs <= cursorMs) {
+        break;
+      }
       pushNormalizedLogicalDayRawSlices(slices, cursorMs, sliceEndMs);
       cursorMs = sliceEndMs;
+    }
+    if (slices.length >= MAX_FOCUS_LOG_SLICES) {
+      break;
     }
   }
 
@@ -219,7 +244,10 @@ const splitSegmentsIntoLogicalDaySlices = (
     return [];
   }
 
-  const targetMinutes = Math.max(1, Math.round(totalDurationMinutes));
+  const targetMinutes = Math.min(
+    MAX_FOCUS_SESSION_DURATION_MINUTES,
+    Math.max(1, Math.round(totalDurationMinutes)),
+  );
   const remainders = slices.map((slice, index) => {
     const exact = (slice.durationMs / totalMs) * targetMinutes;
     const floored = Math.floor(exact);
@@ -242,6 +270,7 @@ const sanitizePersistedFocusLogs = (
   logs: FocusLog[],
   dayStartHour: number,
   createId: () => string,
+  depth = 0,
 ): FocusLog[] => {
   const safeHour = normalizeDayStartHour(dayStartHour);
   const sanitized: FocusLog[] = [];
@@ -266,7 +295,18 @@ const sanitizePersistedFocusLogs = (
     const logicalDayEnd = logicalDayStart.add(1, 'day');
 
     if (log.duration > MAX_SINGLE_SLICE_MINUTES) {
-      const totalMinutes = Math.round(log.duration);
+      if (depth >= MAX_SUBDIVIDE_DEPTH) {
+        const clampedMinutes = MAX_SINGLE_SLICE_MINUTES;
+        const clampedEnd = startAt.add(clampedMinutes, 'minute');
+        sanitized.push({
+          ...log,
+          startTime: startAt.format('HH:mm'),
+          endTime: clampedEnd.format('HH:mm'),
+          duration: clampedMinutes,
+        });
+        continue;
+      }
+      const totalMinutes = Math.min(MAX_FOCUS_SESSION_DURATION_MINUTES, Math.round(log.duration));
       const firstMinutes = Math.floor(totalMinutes / 2);
       const secondMinutes = totalMinutes - firstMinutes;
       const midAt = startAt.add(firstMinutes, 'minute');
@@ -293,6 +333,7 @@ const sanitizePersistedFocusLogs = (
           ],
           safeHour,
           createId,
+          depth + 1,
         ),
       );
       continue;
@@ -608,6 +649,7 @@ export const createMainProcessFocusSessionCommands = (
           recordId,
           logsToInsert,
           existingRecord.sessionId,
+          createId,
         );
         const mutation = computeFocusMutationDraft(draft, nextFocusLogs, previousLogs, nowIso, createId);
         const applied = applyDraftToDB(draft, mutation);
@@ -617,7 +659,8 @@ export const createMainProcessFocusSessionCommands = (
         };
       });
     },
-    deleteFocusSession: async (recordId) => {
+    deleteFocusSession: async (recordId, deleteOptions) => {
+      const scope: FocusDeleteScope = deleteOptions?.scope === 'single' ? 'single' : 'session';
       await runMainProcessMutation((draft) => {
         const previousLogs = draft.focusLogs ?? [];
         const existingRecord = previousLogs.find((item) => item.id === recordId && !item.deletedAt);
@@ -625,7 +668,7 @@ export const createMainProcessFocusSessionCommands = (
           return { changedKeys: [], result: undefined };
         }
         const nowIso = now();
-        const nextFocusLogs = removeFocusSessionLogs(previousLogs, existingRecord, recordId, nowIso);
+        const nextFocusLogs = removeFocusSessionLogs(previousLogs, existingRecord, recordId, nowIso, scope);
         const mutation = computeFocusMutationDraft(draft, nextFocusLogs, previousLogs, nowIso, createId);
         return applyDraftToDB(draft, mutation);
       });
@@ -672,11 +715,19 @@ const assertValidWriteOptions = (raw: unknown): FocusSessionWriteOptions | undef
   if (raw.dateKind !== undefined && raw.dateKind !== 'physical' && raw.dateKind !== 'logical') {
     throw new Error('专注写入日期类型无效');
   }
-  if (raw.startAtMs !== undefined && !Number.isFinite(raw.startAtMs)) {
+  if (raw.startAtMs !== undefined && (typeof raw.startAtMs !== 'number' || !Number.isFinite(raw.startAtMs))) {
     throw new Error('专注开始时间戳无效');
   }
-  if (raw.endAtMs !== undefined && !Number.isFinite(raw.endAtMs)) {
+  if (raw.endAtMs !== undefined && (typeof raw.endAtMs !== 'number' || !Number.isFinite(raw.endAtMs))) {
     throw new Error('专注结束时间戳无效');
+  }
+  if (typeof raw.startAtMs === 'number' && typeof raw.endAtMs === 'number') {
+    if (raw.endAtMs < raw.startAtMs) {
+      throw new Error('专注结束时间戳不能早于开始时间戳');
+    }
+    if (raw.endAtMs - raw.startAtMs > MAX_FOCUS_SPAN_MS) {
+      throw new Error('单次专注时间跨度不能超过 7 天');
+    }
   }
   return raw as FocusSessionWriteOptions;
 };
@@ -685,20 +736,54 @@ const assertValidFocusLogPayload = (raw: unknown): MainProcessFocusPersistInput 
   if (!isPlainObject(raw)) {
     throw new Error('专注记录参数无效');
   }
-  if (typeof raw.date !== 'string' || !raw.date.trim()) {
+  if (typeof raw.date !== 'string' || !isValidCalendarDate(raw.date.trim())) {
     throw new Error('专注记录日期无效');
   }
-  if (typeof raw.startTime !== 'string' || !raw.startTime.trim()) {
+  if (typeof raw.startTime !== 'string' || !parseHourMinute(raw.startTime, { allow24: false })) {
     throw new Error('专注开始时间无效');
   }
-  if (typeof raw.endTime !== 'string' || !raw.endTime.trim()) {
+  if (typeof raw.endTime !== 'string' || !parseHourMinute(raw.endTime, { allow24: true })) {
     throw new Error('专注结束时间无效');
   }
-  if (typeof raw.duration !== 'number' || !Number.isFinite(raw.duration) || raw.duration < 0) {
+  if (
+    typeof raw.duration !== 'number'
+    || !Number.isFinite(raw.duration)
+    || raw.duration < 0
+    || raw.duration > MAX_FOCUS_SESSION_DURATION_MINUTES
+  ) {
     throw new Error('专注时长无效');
   }
   if (typeof raw.tag !== 'string') {
     throw new Error('专注标签无效');
+  }
+  if (raw.segments !== undefined) {
+    if (!Array.isArray(raw.segments)) {
+      throw new Error('专注分段格式无效');
+    }
+    if (raw.segments.length > MAX_FOCUS_SEGMENTS) {
+      throw new Error('专注分段数量超出上限');
+    }
+    let totalSegmentMs = 0;
+    for (const seg of raw.segments) {
+      if (
+        !isPlainObject(seg)
+        || typeof seg.startMs !== 'number'
+        || typeof seg.endMs !== 'number'
+        || !Number.isFinite(seg.startMs)
+        || !Number.isFinite(seg.endMs)
+        || seg.endMs <= seg.startMs
+      ) {
+        throw new Error('专注分段时间戳无效');
+      }
+      const segSpanMs = seg.endMs - seg.startMs;
+      if (segSpanMs > MAX_FOCUS_SPAN_MS) {
+        throw new Error('单个专注分段跨度不能超过 7 天');
+      }
+      totalSegmentMs += segSpanMs;
+      if (totalSegmentMs > MAX_FOCUS_SPAN_MS) {
+        throw new Error('专注分段总跨度不能超过 7 天');
+      }
+    }
   }
   return raw as unknown as MainProcessFocusPersistInput;
 };
@@ -729,9 +814,13 @@ export const validateFocusLogMutateRequest = (raw: unknown): FocusLogMutateReque
       if (typeof raw.recordId !== 'string' || !raw.recordId.trim()) {
         throw new Error('delete 操作缺少有效的 recordId');
       }
+      if (raw.scope !== undefined && raw.scope !== 'single' && raw.scope !== 'session') {
+        throw new Error('delete 操作的 scope 无效');
+      }
       return {
         action: 'delete',
         recordId: raw.recordId,
+        ...(raw.scope !== undefined ? { scope: raw.scope } : {}),
       };
     case 'restore':
       if (!Array.isArray(raw.logs)) {
@@ -769,7 +858,10 @@ export const executeFocusLogMutate = async (
       return { action: 'replace', ok: true, changed: outcome.changed };
     }
     case 'delete':
-      await commands.deleteFocusSession(request.recordId);
+      await commands.deleteFocusSession(
+        request.recordId,
+        request.scope ? { scope: request.scope } : undefined,
+      );
       return { action: 'delete', ok: true };
     case 'restore':
       await commands.restoreFocusSessions(request.logs);
@@ -799,9 +891,10 @@ export const replaceFocusSessionAtomic = async (
 export const deleteFocusSessionAtomic = async (
   recordId: string,
   options: MainProcessFocusCommandOptions = {},
+  deleteOptions?: DeleteFocusSessionOptions,
 ): Promise<void> => {
   options.assertCanMutate?.('focus-log:mutate');
-  await createMainProcessFocusSessionCommands(options).deleteFocusSession(recordId);
+  await createMainProcessFocusSessionCommands(options).deleteFocusSession(recordId, deleteOptions);
 };
 
 export const restoreFocusSessionsAtomic = async (
