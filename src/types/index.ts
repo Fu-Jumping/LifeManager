@@ -144,6 +144,7 @@ export interface Habit {
   icon?: string;
   color?: string;
   archived: boolean;
+  startDate?: string;
   createdAt: string;
   updatedAt?: string;
   deletedAt?: string | null;

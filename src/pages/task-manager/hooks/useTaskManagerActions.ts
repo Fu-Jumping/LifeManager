@@ -156,6 +156,12 @@ export function useTaskManagerActions({
         && task.color === originalTask.color
         && task.scene === originalTask.scene
         && task.quadrant === originalTask.quadrant
+        && task.startDate === originalTask.startDate
+        && task.endDate === originalTask.endDate
+        && task.dateMode === originalTask.dateMode
+        && task.recurringRule === originalTask.recurringRule
+        && task.progressConfig === originalTask.progressConfig
+        && task.projectMeta === originalTask.projectMeta
       ) {
         const patchResult = await updateTaskFields(task.id, { status: task.status });
         if (patchResult.tasks) {
@@ -181,6 +187,10 @@ export function useTaskManagerActions({
   }, [findTargetTask, normalizedDayStartHour, onError, onRefreshData, onWarning, resolveToday, setTasks]);
 
   const handleDelete = useCallback(async (task: Task): Promise<boolean> => {
+    if (updatingTaskIdsRef.current.has(task.id)) {
+      return false;
+    }
+    updatingTaskIdsRef.current.add(task.id);
     try {
       const result = await softDeleteTask(task.id);
       if (!result.changed) {
@@ -198,6 +208,8 @@ export function useTaskManagerActions({
       console.error('Failed to delete task:', error);
       onError?.(toAppUserFriendlyError(error, '删除任务失败，请重试'));
       return false;
+    } finally {
+      updatingTaskIdsRef.current.delete(task.id);
     }
   }, [onDeleteSuccess, onError, onRefreshData, setTasks]);
 

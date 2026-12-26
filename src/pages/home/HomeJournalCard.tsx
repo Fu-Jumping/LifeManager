@@ -179,10 +179,18 @@ const HomeJournalCard: React.FC<HomeJournalCardProps> = ({
     { key: 'clear', label: '清空内容' },
   ];
 
-  const previewBlocks = useMemo(
-    () => (modalOpen && view.value.trim() ? parseMarkdown(view.value) : []),
-    [modalOpen, view.value],
-  );
+  const previewBlocks = useMemo(() => {
+    if (!modalOpen || !view.value.trim()) return [];
+    let olIndex = 0;
+    return parseMarkdown(view.value).map((block) => {
+      if (block.type === 'ol') {
+        olIndex += 1;
+        return { block, olIndex };
+      }
+      olIndex = 0;
+      return { block, olIndex: 0 };
+    });
+  }, [modalOpen, view.value]);
   const { ref: editorRef } = useScrollEdgeFade<HTMLDivElement>(
     [modalOpen, view.value],
     { targetSelector: modalOpen ? '.lm-home-journal__preview' : '.block-editor-content' },
@@ -259,7 +267,7 @@ const HomeJournalCard: React.FC<HomeJournalCardProps> = ({
         {modalOpen ? (
           <div className="lm-home-journal__preview" data-testid="home-journal-preview">
             {previewBlocks.length > 0 ? (
-              previewBlocks.map((block) => {
+              previewBlocks.map(({ block, olIndex }) => {
                 if (block.type === 'h1') {
                   return <h1 key={block.id} className="lm-home-journal__preview-h1">{renderPreviewInline(block.content)}</h1>;
                 }
@@ -277,7 +285,14 @@ const HomeJournalCard: React.FC<HomeJournalCardProps> = ({
                     </div>
                   );
                 }
-                if (block.type === 'ul' || block.type === 'ol') {
+                if (block.type === 'ol') {
+                  return (
+                    <p key={block.id} className="lm-home-journal__preview-list-item">
+                      {olIndex}. {renderPreviewInline(block.content)}
+                    </p>
+                  );
+                }
+                if (block.type === 'ul') {
                   return (
                     <p key={block.id} className="lm-home-journal__preview-list-item">
                       · {renderPreviewInline(block.content)}

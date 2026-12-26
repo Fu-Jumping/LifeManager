@@ -361,7 +361,7 @@ describe('CalendarPage prototype workbench', () => {
     expect(screen.getByTestId('calendar-week-view')).toHaveTextContent('操作系统');
     const railFoot = document.querySelector('#cal-rail-foot');
     expect(railFoot).toHaveTextContent('1 节课');
-    expect(railFoot).toHaveTextContent('0/1 完成');
+    expect(railFoot).toHaveTextContent('0/1 含全天完成');
   });
 
   it('T09-10: lists active CourseExceptions in course list modal and allows restoring them', async () => {

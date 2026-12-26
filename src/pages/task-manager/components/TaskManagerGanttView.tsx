@@ -921,12 +921,14 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
   };
 
   const handleLabelPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
     event.preventDefault();
     event.stopPropagation();
     beginLabelResize(event.clientX, event.currentTarget, event.pointerId);
   };
 
   const handleLabelMouseDown = (event: React.MouseEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
     if (resizeCleanupRef.current) return;
     event.preventDefault();
     event.stopPropagation();

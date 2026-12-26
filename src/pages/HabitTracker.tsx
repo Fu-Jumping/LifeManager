@@ -375,6 +375,7 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({
       : {
           ...(habitData as Habit),
           id: uuidv4(),
+          startDate: habitData.startDate ?? logicalTodayStr,
           createdAt: nowIso,
           updatedAt: nowIso,
           deletedAt: null,

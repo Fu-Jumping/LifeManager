@@ -76,7 +76,7 @@ describe('CalendarLeftRail', () => {
     expect(screen.getAllByRole('checkbox')).toHaveLength(4);
     expect(screen.getByText('整理课程笔记')).toBeInTheDocument();
     expect(container.querySelector('.cal-rail-foot')).toHaveTextContent('1 节课');
-    expect(container.querySelector('.cal-rail-foot')).toHaveTextContent('1/2 完成');
+    expect(container.querySelector('.cal-rail-foot')).toHaveTextContent('1/2 含全天完成');
     expect(container.querySelector('.cal-rail-foot')).toHaveTextContent('1 待排');
   });
 
@@ -206,7 +206,7 @@ describe('CalendarLeftRail', () => {
     });
 
     expect(container.querySelector('.cal-rail-foot')).toHaveTextContent('0 节课');
-    expect(container.querySelector('.cal-rail-foot')).toHaveTextContent('0/1 完成');
+    expect(container.querySelector('.cal-rail-foot')).toHaveTextContent('0/1 含全天完成');
     expect(container.querySelector('.cal-rail-foot')).toHaveTextContent('1 待排');
   });
 

@@ -309,7 +309,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
     useEffect(() => {
         const handleDbUpdated = (event: Event) => {
             const detail = (event as CustomEvent<{ key?: keyof DBData | 'all'; value?: unknown }>).detail;
-            if (!visible || (detail?.key && detail.key !== 'weeklyReviews' && detail.key !== 'all')) {
+            if (!visible || savingRef.current || (detail?.key && detail.key !== 'weeklyReviews' && detail.key !== 'all')) {
                 return;
             }
             if (detail?.key === 'weeklyReviews' && Array.isArray(detail.value)) {
@@ -1635,6 +1635,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                                 colorMode={resolvedColorMode}
                                 username={data?.settings?.general?.username || '用户'}
                                 dayStartHour={resolvedDayStartHour}
+                                startOfWeek={resolvedStartOfWeek}
                             />
                         ) : (
                             <WeeklySummaryExportComponent
@@ -1658,6 +1659,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                                 colorMode={resolvedColorMode}
                                 username={data?.settings?.general?.username || '用户'}
                                 dayStartHour={resolvedDayStartHour}
+                                startOfWeek={resolvedStartOfWeek}
                             />
                         )}
                     </div>

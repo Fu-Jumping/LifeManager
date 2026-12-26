@@ -54,14 +54,25 @@ const CountdownTimer: React.FC<CountdownTimerProps> = ({
   const [selectedCategory, setSelectedCategory] = useState<CountdownCategoryFilter>(ALL_COUNTDOWN_CATEGORY);
   const countdownsSeqRef = useRef(0);
   const settingsSeqRef = useRef(0);
+  const mountedRef = useRef(true);
   const dayStartHourRef = useRef<number | undefined>(undefined);
   const fetchCountdownsRef = useRef<() => Promise<void>>(async () => {});
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      countdownsSeqRef.current += 1;
+      settingsSeqRef.current += 1;
+    };
+  }, []);
 
   const fetchCountdowns = async () => {
     const cSeq = ++countdownsSeqRef.current;
     const sSeq = ++settingsSeqRef.current;
     try {
       const [items, db] = await Promise.all([countdownRepository.readAll(), getDB()]);
+      if (!mountedRef.current) return;
       if (sSeq === settingsSeqRef.current && db.settings) {
         setSettings(db.settings);
       }
@@ -69,7 +80,7 @@ const CountdownTimer: React.FC<CountdownTimerProps> = ({
         setCountdowns(sortCountdowns(items, db.settings?.schedule?.dayStartHour));
       }
     } catch (error) {
-      if (cSeq === countdownsSeqRef.current) {
+      if (mountedRef.current && cSeq === countdownsSeqRef.current) {
         console.error('Failed to load countdowns:', error);
         message.error('加载倒数日失败，请重试');
       }
@@ -146,7 +157,7 @@ const CountdownTimer: React.FC<CountdownTimerProps> = ({
   const handleDelete = useCallback(async (id: string) => {
     try {
       const result = await deleteCountdown(id);
-      if (!result.changed) return;
+      if (!mountedRef.current || !result.changed) return;
       countdownsSeqRef.current += 1;
       setCountdowns(sortCountdowns(result.countdowns, settings?.schedule?.dayStartHour));
       setEditingCountdown((prev) => {
@@ -159,7 +170,9 @@ const CountdownTimer: React.FC<CountdownTimerProps> = ({
       if (result.countdown) showPcToast(`已删除「${result.countdown.title}」`);
     } catch (error) {
       console.error('Delete countdown failed:', error);
-      message.error('删除失败');
+      if (mountedRef.current) {
+        message.error('删除失败');
+      }
     }
   }, [message, settings?.schedule?.dayStartHour, showPcToast]);
 
@@ -168,6 +181,7 @@ const CountdownTimer: React.FC<CountdownTimerProps> = ({
       const result = await saveCountdown(input, undefined, {
         rejectIfDeleted: Boolean(input.id),
       });
+      if (!mountedRef.current) return;
       countdownsSeqRef.current += 1;
       setCountdowns(sortCountdowns(result.countdowns, settings?.schedule?.dayStartHour));
       if (result.created) {
@@ -180,7 +194,9 @@ const CountdownTimer: React.FC<CountdownTimerProps> = ({
       showPcToast(result.created ? '已添加重要日子' : '已更新重要日子');
     } catch (error) {
       console.error('Save countdown failed:', error);
-      message.error('保存失败');
+      if (mountedRef.current) {
+        message.error('保存失败');
+      }
       throw error;
     }
   }, [message, settings?.schedule?.dayStartHour, showPcToast]);

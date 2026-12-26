@@ -88,6 +88,7 @@ export interface WeeklySummaryExportProps {
   colorMode?: ExportColorMode;
   username?: string;
   dayStartHour?: number;
+  startOfWeek?: 0 | 1;
 }
 
 const WeeklySummaryExport: React.FC<WeeklySummaryExportProps> = ({
@@ -107,6 +108,7 @@ const WeeklySummaryExport: React.FC<WeeklySummaryExportProps> = ({
   colorMode,
   username: _username = '用户',
   dayStartHour = 0,
+  startOfWeek,
 }) => {
   const themeCtx = useTheme();
   const resolvedTheme = resolveExportTheme(theme, themeCtx.currentTheme);
@@ -159,7 +161,7 @@ const WeeklySummaryExport: React.FC<WeeklySummaryExportProps> = ({
       <header className="lm-export-hero">
         <div className="lm-export-hero__left">
           <div className="lm-export-issue-row">
-            <span className="lm-export-issue-badge">{formatExportIsoWeekBadge(startDate)}</span>
+            <span className="lm-export-issue-badge">{formatExportIsoWeekBadge(startDate, { endDate, startOfWeek })}</span>
             <span className="lm-export-issue-sep" aria-hidden="true">·</span>
             <span className="lm-export-issue-meta">{dayCount} 天成长复盘</span>
           </div>

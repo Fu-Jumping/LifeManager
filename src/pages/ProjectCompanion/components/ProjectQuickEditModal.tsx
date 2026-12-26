@@ -184,7 +184,7 @@ const ProjectQuickEditModal: React.FC<ProjectQuickEditModalProps> = ({
   // 关闭动画期间维持上次打开时的 task，防止标题与删除按钮闪变。
   const displayTask = open ? (task ?? null) : snapshotTask;
   const editing = Boolean(displayTask);
-  const logicalTodayStr = useLogicalToday(dayStartHour);
+  const logicalTodayStr = useLogicalToday(dayStartHour, { enabled: open });
   const effectiveStartDate = displayTask
     ? (resolveProjectStartDate(displayTask, dayStartHour) || logicalTodayStr)
     : logicalTodayStr;

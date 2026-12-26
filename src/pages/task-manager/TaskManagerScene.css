@@ -1270,6 +1270,9 @@
 
 .task-manager-table-header__cell {
   position: relative;
+  display: flex;
+  align-items: center;
+  height: 100%;
   min-width: 0;
   overflow: hidden;
   padding-right: 10px;
@@ -1319,10 +1322,10 @@
 
 .task-manager-table-header__resize-handle {
   position: absolute;
-  top: -12px;
+  top: 0;
   right: 2px;
   width: 10px;
-  height: calc(100% + 24px);
+  height: 100%;
   border-radius: 999px;
   cursor: col-resize;
   touch-action: none;
@@ -1331,10 +1334,10 @@
 .task-manager-table-header__resize-handle::after {
   content: "";
   position: absolute;
-  top: 12px;
+  top: 8px;
   right: 4px;
   width: 2px;
-  height: calc(100% - 24px);
+  height: calc(100% - 16px);
   border-radius: 999px;
   background: var(--lm-paper-accent);
   opacity: 0;

@@ -73,7 +73,7 @@ export interface CalendarCommands {
   saveCourse: (course: Course, nowIso?: string, options?: { rejectIfDeleted?: boolean }) => Promise<SaveCourseResult>;
   patchCourse: (
     courseId: string,
-    updater: (course: Course) => Course,
+    updater: (course: Course) => Course | null,
     nowIso?: string,
   ) => Promise<PatchCourseResult>;
   softDeleteCourse: (courseId: string, nowIso?: string) => Promise<SoftDeleteCourseResult>;
@@ -228,7 +228,7 @@ export const createCalendarCommands = (
 
   const patchCourse = (
     courseId: string,
-    updater: (course: Course) => Course,
+    updater: (course: Course) => Course | null,
     nowIso = new Date().toISOString(),
   ): Promise<PatchCourseResult> => enqueueCollectionOp('courses', async () => {
     if (!deps.calendarRepository) {
@@ -239,8 +239,12 @@ export const createCalendarCommands = (
     if (!existingCourse) {
       return { changed: false, courses };
     }
+    const nextCourse = updater(existingCourse);
+    if (!nextCourse || nextCourse === existingCourse) {
+      return { changed: false, course: existingCourse, courses };
+    }
     const patched = normalizeCourseForSave(
-      { ...updater(existingCourse), id: existingCourse.id },
+      { ...nextCourse, id: existingCourse.id },
       nowIso,
       existingCourse,
     );

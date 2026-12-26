@@ -116,27 +116,33 @@ describe('SemesterConfigModal command wiring', () => {
   });
 
   it('CAL-13: does not show global save error when form validation fails', async () => {
-    render(
-      <AntdApp>
-        <SemesterConfigModal
-          visible
-          onCancel={() => undefined}
-          onSuccess={() => undefined}
-        />
-      </AntdApp>,
-    );
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2025-10-15T10:00:00'));
+    try {
+      render(
+        <AntdApp>
+          <SemesterConfigModal
+            visible
+            onCancel={() => undefined}
+            onSuccess={() => undefined}
+          />
+        </AntdApp>,
+      );
 
-    const nameInput = await screen.findByDisplayValue('2025-2026 第一学期');
-    fireEvent.change(nameInput, { target: { value: '' } });
-    fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }));
+      const nameInput = await screen.findByDisplayValue('2025-2026 第一学期');
+      fireEvent.change(nameInput, { target: { value: '' } });
+      fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }));
 
-    await waitFor(() => {
-      expect(nameInput).toHaveAttribute('aria-invalid', 'true');
-      expect(nameInput.closest('.ant-form-item')).toHaveClass('ant-form-item-has-error');
-    });
-    expect(await screen.findByText('请输入学期名称')).toBeInTheDocument();
-    expect(saveSemesterConfigMock).not.toHaveBeenCalled();
-    expect(document.querySelector('.ant-message-error')).toBeNull();
+      await waitFor(() => {
+        expect(nameInput).toHaveAttribute('aria-invalid', 'true');
+        expect(nameInput.closest('.ant-form-item')).toHaveClass('ant-form-item-has-error');
+      });
+      expect(await screen.findByText('请输入学期名称')).toBeInTheDocument();
+      expect(saveSemesterConfigMock).not.toHaveBeenCalled();
+      expect(document.querySelector('.ant-message-error')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('T09-02: supports listing, creating, switching, soft-deleting multiple semesters and rejecting overlapping ranges', async () => {
@@ -216,7 +222,7 @@ describe('SemesterConfigModal command wiring', () => {
       expect(screen.getByTestId('semester-create-new-btn')).toBeInTheDocument();
     });
     fireEvent.click(screen.getByTestId('semester-create-new-btn'));
-    const nameInput = screen.getByPlaceholderText('例如：2025-2026 第一学期');
+    const nameInput = screen.getByPlaceholderText(/^例如：/);
     fireEvent.change(nameInput, { target: { value: '重叠测试学期' } });
     const startInput = screen.getByPlaceholderText('请选择开始日期');
     fireEvent.change(startInput, { target: { value: '2026-03-02' } });

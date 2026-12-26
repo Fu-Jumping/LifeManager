@@ -1,6 +1,6 @@
 import dayjs from 'dayjs';
 import type { ProjectKind, ProjectStatus, Task, TaskOccurrenceRecord, TaskQuadrant, TaskScene, TaskStatus } from '../types';
-import { getProjectKind, getProjectStatus, isProjectTask } from '../services/projectRules';
+import { getProjectEffectiveRange, getProjectKind, getProjectStatus, isProjectTask } from '../services/projectRules';
 import { resolveTasksForDate, resolveTasksForDateRange } from '../services/recurringTasks';
 import { TASK_SCENES } from '../utils/constants';
 import { formatLogicalDate } from '../utils/logicalDate';
@@ -33,6 +33,7 @@ const isTaskScheduledOnDay = (
   targetDate: string,
   taskOccurrences?: TaskOccurrenceRecord[],
   startOfWeek?: 0 | 1,
+  dayStartHour?: number,
 ): boolean => {
   if (task.occurrenceMeta) {
     const effectiveDate = task.occurrenceMeta.effectiveDate ?? task.occurrenceMeta.occurrenceDate;
@@ -43,7 +44,19 @@ const isTaskScheduledOnDay = (
     return resolveTasksForDate({ tasks: [task], taskOccurrences }, targetDate, { startOfWeek }).length > 0;
   }
 
-  if (task.dateMode === 'range' || (task.dateMode === 'progress' && getProjectKind(task) === 'stage')) {
+  if (isProjectTask(task)) {
+    const range = getProjectEffectiveRange(task, targetDate, dayStartHour);
+    if (range.startDate && range.endDate) {
+      const [start, end] = range.startDate <= range.endDate
+        ? [range.startDate, range.endDate]
+        : [range.endDate, range.startDate];
+      return targetDate >= start && targetDate <= end;
+    }
+    const singleAnchor = range.startDate || range.endDate;
+    return Boolean(singleAnchor && singleAnchor === targetDate);
+  }
+
+  if (task.dateMode === 'range') {
     const { start, end } = getNormalizedDateBounds(task);
     if (start && end) {
       return targetDate >= start && targetDate <= end;
@@ -73,6 +86,10 @@ export function matchesTaskTimeScope(
   }
 
   if (scope === 'unscheduled') {
+    if (isProjectTask(task)) {
+      const range = getProjectEffectiveRange(task, resolvedDate, dayStartHour);
+      return !range.startDate && !range.endDate;
+    }
     return (
       !task.occurrenceMeta?.occurrenceDate &&
       !task.occurrenceMeta?.effectiveDate &&
@@ -83,12 +100,12 @@ export function matchesTaskTimeScope(
   }
 
   if (scope === 'today') {
-    return isTaskScheduledOnDay(task, resolvedDate, taskOccurrences, startOfWeek);
+    return isTaskScheduledOnDay(task, resolvedDate, taskOccurrences, startOfWeek, dayStartHour);
   }
 
   if (scope === 'tomorrow') {
     const tomorrow = dayjs(resolvedDate).add(1, 'day').format('YYYY-MM-DD');
-    return isTaskScheduledOnDay(task, tomorrow, taskOccurrences, startOfWeek);
+    return isTaskScheduledOnDay(task, tomorrow, taskOccurrences, startOfWeek, dayStartHour);
   }
 
   if (scope === 'week') {
@@ -105,7 +122,19 @@ export function matchesTaskTimeScope(
       ).length > 0;
     }
 
-    if (task.dateMode === 'range' || (task.dateMode === 'progress' && getProjectKind(task) === 'stage')) {
+    if (isProjectTask(task)) {
+      const range = getProjectEffectiveRange(task, weekEnd, dayStartHour);
+      if (range.startDate && range.endDate) {
+        const [start, end] = range.startDate <= range.endDate
+          ? [range.startDate, range.endDate]
+          : [range.endDate, range.startDate];
+        return end >= resolvedDate && start <= weekEnd;
+      }
+      const singleAnchor = range.startDate || range.endDate;
+      return Boolean(singleAnchor && singleAnchor >= resolvedDate && singleAnchor <= weekEnd);
+    }
+
+    if (task.dateMode === 'range') {
       const { start, end } = getNormalizedDateBounds(task);
       if (start && end) {
         return end >= resolvedDate && start <= weekEnd;

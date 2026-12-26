@@ -36,11 +36,16 @@ export function migrateLegacyTaskLogsToRecords(db: DBData): DBData {
       const id = `${legacyId}:${occIdx}`;
       if (occIdx === 0 && existingIds.has(legacyId)) return;
       if (existingIds.has(id)) return;
+      const rawValue: unknown = log.value;
+      const numericValue = typeof rawValue === 'number'
+        ? rawValue
+        : (typeof rawValue === 'string' && rawValue.trim() !== '' ? Number(rawValue) : Number.NaN);
+      if (!Number.isFinite(numericValue)) return;
+      const delta = unitType === 'minute' && cfg?.type === 'time' && cfg.unit === '小时'
+        ? Math.round(numericValue * 60)
+        : numericValue;
+      if (!Number.isFinite(delta)) return;
       existingIds.add(id);
-      let delta = Number.isFinite(log.value) ? log.value : 0;
-      if (unitType === 'minute' && cfg?.type === 'time') {
-        if (cfg.unit === '小时') delta = Math.round(log.value * 60);
-      }
       const parsedTimestamp = new Date(log.timestamp as string | number | Date).getTime();
       const safeCreatedAt = Number.isFinite(parsedTimestamp)
         ? new Date(parsedTimestamp).toISOString()

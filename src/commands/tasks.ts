@@ -443,6 +443,7 @@ export const createTaskCommands = (
 
     if (normalizedTask.dateMode === 'recurring' && !normalizedTask.occurrenceMeta) {
       normalizedTask.status = 'todo';
+      normalizedTask.endDate = undefined;
       normalizedTask.projectMeta = undefined;
       normalizedTask.progressConfig = undefined;
       if ('completedAt' in normalizedTask) {
@@ -600,7 +601,7 @@ export const createTaskCommands = (
     nowIso = new Date().toISOString(),
   ): Promise<SaveTaskResult> => {
     if (isResolvedRecurringOccurrenceTask(task)) {
-      return enqueueCollectionOp('taskOccurrences', async () => {
+      return enqueueCollectionOps(['taskOccurrences', 'tasks'], async () => {
         if (!deps.appRepo) invalidateRawDbSnapshot();
         const snapshot = await appRepo.readSnapshot();
         const baseTask = findBaseRecurringTask(snapshot.tasks, task.occurrenceMeta!.taskId);
@@ -824,8 +825,15 @@ export const createTaskCommands = (
     existingTask: Task,
     patch: UpdateTaskFieldsPatch,
   ): { nextTask: Task; changed: boolean } => {
+    const hasDescriptionPatch = Object.prototype.hasOwnProperty.call(patch, 'description');
+    const hasPlanDatePatch = Object.prototype.hasOwnProperty.call(patch, 'planDate');
+    const hasEstimatedTimePatch = Object.prototype.hasOwnProperty.call(patch, 'estimatedTime');
+    const hasStartTimePatch = Object.prototype.hasOwnProperty.call(patch, 'startTime');
+    const hasEndTimePatch = Object.prototype.hasOwnProperty.call(patch, 'endTime');
+    const hasColorPatch = Object.prototype.hasOwnProperty.call(patch, 'color');
     const hasScenePatch = Object.prototype.hasOwnProperty.call(patch, 'scene');
-    const nextPlanDate = patch.planDate ?? existingTask.planDate;
+    const hasQuadrantPatch = Object.prototype.hasOwnProperty.call(patch, 'quadrant');
+    const nextPlanDate = hasPlanDatePatch ? patch.planDate : existingTask.planDate;
     const isRecurringTemplate = existingTask.dateMode === 'recurring' && !existingTask.occurrenceMeta;
     const nextStatus = isRecurringTemplate
       ? 'todo'
@@ -833,17 +841,17 @@ export const createTaskCommands = (
     const nextTask: Task = {
       ...existingTask,
       title: patch.title ?? existingTask.title,
-      description: patch.description ?? existingTask.description,
+      description: hasDescriptionPatch ? patch.description : existingTask.description,
       planDate: nextPlanDate,
-      estimatedTime: patch.estimatedTime ?? existingTask.estimatedTime,
-      startTime: patch.startTime ?? existingTask.startTime,
-      endTime: patch.endTime ?? existingTask.endTime,
-      color: patch.color ?? existingTask.color,
+      estimatedTime: hasEstimatedTimePatch ? patch.estimatedTime : existingTask.estimatedTime,
+      startTime: hasStartTimePatch ? patch.startTime : existingTask.startTime,
+      endTime: hasEndTimePatch ? patch.endTime : existingTask.endTime,
+      color: hasColorPatch ? patch.color : existingTask.color,
       scene: hasScenePatch ? (patch.scene ?? undefined) : existingTask.scene,
-      quadrant: patch.quadrant ?? existingTask.quadrant,
+      quadrant: hasQuadrantPatch ? (patch.quadrant ?? undefined) : existingTask.quadrant,
       status: nextStatus,
-      ...(patch.planDate !== undefined && (existingTask.dateMode === undefined || existingTask.dateMode === 'single')
-        ? { startDate: patch.planDate }
+      ...(hasPlanDatePatch && (existingTask.dateMode === undefined || existingTask.dateMode === 'single')
+        ? { startDate: nextPlanDate }
         : {}),
     };
 
@@ -1109,7 +1117,7 @@ export const createTaskCommands = (
   const restoreDeletedTask = (
     taskId: string,
     nowIso = new Date().toISOString(),
-  ): Promise<UpdateTaskResult> => enqueueCollectionOps(['focusLogs', 'progressRecords', 'tasks'], async () => {
+  ): Promise<UpdateTaskResult> => enqueueCollectionOps(['focusLogs', 'progressRecords', 'taskOccurrences', 'tasks'], async () => {
     invalidateDefaultSnapshot();
     const tasks = await taskRepo.readAll();
     let changed = false;

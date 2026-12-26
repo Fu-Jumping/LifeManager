@@ -632,42 +632,48 @@ describe('CalendarPage task command wiring', () => {
   });
 
   it('CAL-07 & CAL-08: excludes recurring/progress from backlog and warns without overwriting when day is full', async () => {
-    const baseDb = await (window as any).electronAPI.dbRead();
-    (window as any).electronAPI.dbRead.mockResolvedValueOnce({
-      ...baseDb,
-      tasks: [
-        ...baseDb.tasks,
-        {
-          id: 'full-day-blocker',
-          title: '全天占满日程',
-          status: 'todo',
-          isDailyPlan: false,
-          timeSpent: 0,
-          dateMode: 'single',
-          startDate: '2026-03-16',
-          planDate: '2026-03-16',
-          startTime: '08:00',
-          endTime: '22:00',
-          createdAt: '2026-03-15T00:00:00.000Z',
-          updatedAt: '2026-03-15T00:00:00.000Z',
-        },
-      ],
-    });
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-03-15T10:00:00'));
+    try {
+      const baseDb = await (window as any).electronAPI.dbRead();
+      (window as any).electronAPI.dbRead.mockResolvedValue({
+        ...baseDb,
+        tasks: [
+          ...baseDb.tasks,
+          {
+            id: 'full-day-blocker',
+            title: '全天占满日程',
+            status: 'todo',
+            isDailyPlan: false,
+            timeSpent: 0,
+            dateMode: 'single',
+            startDate: '2026-03-16',
+            planDate: '2026-03-16',
+            startTime: '08:00',
+            endTime: '22:00',
+            createdAt: '2026-03-15T00:00:00.000Z',
+            updatedAt: '2026-03-15T00:00:00.000Z',
+          },
+        ],
+      });
 
-    render(
-      <AntdApp>
-        <CalendarPage restoreState={{ viewedDate: '2026-03-16' }} />
-      </AntdApp>,
-    );
+      render(
+        <AntdApp>
+          <CalendarPage restoreState={{ viewedDate: '2026-03-16' }} />
+        </AntdApp>,
+      );
 
-    expect(await screen.findByText('普通待排任务')).toBeInTheDocument();
-    expect(screen.queryByText('Recurring master backlog')).not.toBeInTheDocument();
-    expect(screen.queryByText('Progress master backlog')).not.toBeInTheDocument();
+      expect(await screen.findByText('普通待排任务')).toBeInTheDocument();
+      expect(screen.queryByText('Recurring master backlog')).not.toBeInTheDocument();
+      expect(screen.queryByText('Progress master backlog')).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: '快捷排入空档' }));
+      fireEvent.click(screen.getByRole('button', { name: '快捷排入空档' }));
 
-    expect(await screen.findByText('该日已排满，请手动换一天或调整时间')).toBeInTheDocument();
-    expect(saveTaskMock).not.toHaveBeenCalled();
+      expect(await screen.findByText('该日已排满，请手动换一天或调整时间')).toBeInTheDocument();
+      expect(saveTaskMock).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('CAL-07 & CAL-09 (D-07): loads prev-day overnight conflict even when a range task overlaps the week, skips past slots, and warns when remaining today is full', async () => {
@@ -676,7 +682,7 @@ describe('CalendarPage task command wiring', () => {
       // 2026-03-16（周一）08:30：上午 08:00-09:30 被上周日 23:00-09:30 跨夜任务占用，且上周日同时有跨周 range 任务
       vi.setSystemTime(new Date(2026, 2, 16, 8, 10, 0));
       const baseDb = await (window as any).electronAPI.dbRead();
-      (window as any).electronAPI.dbRead.mockResolvedValueOnce({
+      (window as any).electronAPI.dbRead.mockResolvedValue({
         ...baseDb,
         tasks: [
           {

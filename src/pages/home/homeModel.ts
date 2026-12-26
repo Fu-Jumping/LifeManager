@@ -18,7 +18,7 @@ import {
 } from '../../services/wellnessTrends';
 import { resolvePositiveWaterGoal } from '../../commands/waterModel';
 import { isActiveSyncEntity, findActiveHabitRecord, isActiveFocusLog } from '../../utils/syncFilters';
-import { formatLogicalDate, isLogicalToday, parseHourMinute, toLogicalDayMinutes } from '../../utils/logicalDate';
+import { formatLogicalDate, isLogicalToday, isValidCalendarDate, parseHourMinute, toLogicalDayMinutes } from '../../utils/logicalDate';
 import { sumSafePositive } from '../../utils/numberSanitize';
 import { calculateHabitStreak, isHabitDueOnDate as isHabitDueOnDateShared } from '../../utils/habitSchedule';
 import { getTomorrowPlanTasks } from '../../utils/dailySummaryExport';
@@ -187,9 +187,9 @@ export const buildHomeDuration = (minutes: number): HomeDuration => {
 
 export const formatHomeClock = (time: string | null | undefined): string => {
   if (!time) return '';
-  const match = String(time).match(/^(\d{1,2}):(\d{2})/);
-  if (!match) return '';
-  return `${pad2(Number(match[1]))}:${match[2]}`;
+  const parsed = parseHourMinute(String(time), { allow24: false });
+  if (!parsed) return '';
+  return `${pad2(parsed.hour)}:${pad2(parsed.minute)}`;
 };
 
 const normalizeTaskColor = (color?: string): string => {
@@ -269,6 +269,9 @@ const formatHabitUnit = (unit?: string): string => {
 };
 
 const buildHomeTasks = (data: DBData, currentDate: string): HomeTaskView[] => {
+  if (!isValidCalendarDate(currentDate)) {
+    return [];
+  }
   const tasks = [
     ...data.tasks.filter(
       (task) => task.dateMode !== 'recurring' && isRegularTaskVisibleOnDate(task, currentDate),
@@ -303,6 +306,23 @@ const buildHomeTasks = (data: DBData, currentDate: string): HomeTaskView[] => {
 };
 
 const buildSleepView = (data: DBData, currentDate: string): HomeSleepView => {
+  if (!isValidCalendarDate(currentDate)) {
+    return {
+      record: null,
+      duration: buildHomeDuration(0),
+      rangeLabel: '--:--',
+      bedTime: '',
+      wakeTime: '',
+      qualityLabel: null,
+      qualityTone: 'neutral',
+      showQualitySmiley: false,
+      yesterdayDeltaMinutes: null,
+      weekAverageMinutes: null,
+      weekAverageDuration: null,
+      warning: null,
+      isNapOnly: false,
+    };
+  }
   const dayStartHour = data.settings?.schedule?.dayStartHour ?? 0;
   const dedupedRecords = dedupeSleepRecordsByDate(
     data.sleepRecords.filter(isActiveSyncEntity),
@@ -606,7 +626,7 @@ const buildHomeJournal = (data: DBData, currentDate: string): HomeJournalView =>
 };
 
 const buildTomorrowCount = (data: DBData, currentDate: string): number => (
-  getTomorrowPlanTasks(data, currentDate).length
+  isValidCalendarDate(currentDate) ? getTomorrowPlanTasks(data, currentDate).length : 0
 );
 
 const HOME_WEEKDAYS = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
@@ -628,6 +648,9 @@ const buildHomeProjects = (
   data: DBData,
   currentDate: string,
 ): HomeProjectView[] => {
+  if (!isValidCalendarDate(currentDate)) {
+    return [];
+  }
   const dayStartHour = data.settings?.schedule?.dayStartHour ?? 0;
   const projectTasks = getDailyProjectCollections(data.tasks, currentDate, dayStartHour);
 
@@ -667,6 +690,7 @@ export const buildHomeSummaryModel = (
   const focus = buildHomeFocus(data, currentDate, nowMs);
   const journal = buildHomeJournal(data, currentDate);
   const current = dayjs(currentDate);
+  const isDateValid = isValidCalendarDate(currentDate) && current.isValid();
   const startOfWeek = (data.settings?.schedule?.startOfWeek ?? 1) as 0 | 1;
   const customName = data.settings?.companion?.useCustomName
     ? data.settings.companion.customName?.trim()
@@ -674,9 +698,9 @@ export const buildHomeSummaryModel = (
   const username = customName || data.settings?.general.username?.trim() || '';
 
   return {
-    dateLabel: `${current.year()} 年 ${current.month() + 1} 月 ${current.date()} 日`,
-    weekdayLabel: HOME_WEEKDAYS[current.day()] ?? '',
-    weekLabel: `第 ${resolveWeekNumber(current, startOfWeek)} 周`,
+    dateLabel: isDateValid ? `${current.year()} 年 ${current.month() + 1} 月 ${current.date()} 日` : '日期无效',
+    weekdayLabel: isDateValid ? (HOME_WEEKDAYS[current.day()] ?? '') : '',
+    weekLabel: isDateValid ? `第 ${resolveWeekNumber(current, startOfWeek)} 周` : '',
     username,
     metrics: {
       focusMinutes: focus.totalMinutes,

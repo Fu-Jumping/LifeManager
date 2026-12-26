@@ -297,11 +297,20 @@ const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initia
                     </div>
                     <div>
                          <Form.Item noStyle shouldUpdate={(prev, curr) => prev.type !== curr.type}>
-                            {({ getFieldValue }) => (
-                                <Form.Item name="unit" label="单位">
-                                    <DSInput disabled={submitting || getFieldValue('type') === 'boolean'} onPressEnter={() => void handleOk()} />
-                                </Form.Item>
-                            )}
+                            {({ getFieldValue }) => {
+                                const habitType = getFieldValue('type');
+                                const isNumericType = habitType === 'count' || habitType === 'time';
+                                return (
+                                    <Form.Item
+                                        name="unit"
+                                        label="单位"
+                                        validateFirst
+                                        rules={isNumericType ? [{ required: true, whitespace: true, message: '请输入单位' }] : undefined}
+                                    >
+                                        <DSInput disabled={submitting || habitType === 'boolean'} onPressEnter={() => void handleOk()} />
+                                    </Form.Item>
+                                );
+                            }}
                         </Form.Item>
                     </div>
                 </div>
@@ -385,14 +394,20 @@ const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initia
                                                     { required: true, message: '请输入间隔天数' },
                                                     {
                                                         validator: async (_, val) => {
-                                                            if (typeof val !== 'number' || !Number.isFinite(val) || val < 1) {
+                                                            if (typeof val !== 'number' || !Number.isFinite(val) || !Number.isInteger(val)) {
+                                                                throw new Error('间隔天数必须为整数');
+                                                            }
+                                                            if (val < 1) {
                                                                 throw new Error('间隔天数必须大于等于 1');
+                                                            }
+                                                            if (val > 3650) {
+                                                                throw new Error('间隔天数不能超过 3650 天');
                                                             }
                                                         },
                                                     },
                                                 ]}
                                             >
-                                                <InputNumber min={0} precision={0} suffix="天" style={{ width: '100%' }} />
+                                                <InputNumber precision={0} changeOnBlur={false} suffix="天" style={{ width: '100%' }} />
                                             </Form.Item>
                                         );
                                     }

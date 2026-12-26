@@ -93,6 +93,11 @@ const formatDeltaText = (record: ProgressRecord, task?: Task): string => {
   return `${value > 0 ? '+' : ''}${value} ${unit}`;
 };
 
+const INVALID_TARGET_MESSAGE = '目标总量无效，请先编辑项目设置大于 0 的目标';
+
+const hasInvalidTarget = (task: Task): boolean =>
+  !Number.isFinite(task.progressConfig?.total) || (task.progressConfig?.total ?? 0) <= 0;
+
 const isHourProject = (task: Task): boolean =>
   task.progressConfig?.type === 'time' && task.progressConfig.unit === '小时';
 
@@ -348,6 +353,10 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
   const handleAdvance = async (task: Task, overrideStep?: number) => {
     const status = getProjectStatus(task, today, dayStartHour);
     if (status === 'completed') return;
+    if (hasInvalidTarget(task)) {
+      showPcToast(INVALID_TARGET_MESSAGE);
+      return;
+    }
     const dayBlockMessage = getDayBlockMessage(task);
     if (dayBlockMessage) {
       showPcToast(dayBlockMessage);
@@ -405,6 +414,10 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
   };
 
   const handleCustomAdvanceSubmit = (task: Task) => {
+    if (hasInvalidTarget(task)) {
+      showPcToast(INVALID_TARGET_MESSAGE);
+      return;
+    }
     const trimmed = customAmountDraft.trim();
     if (trimmed.length === 0) {
       message.warning('请输入有效的推进数量');
@@ -464,6 +477,10 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
   const handleNoteSubmit = async (task: Task) => {
     const status = getProjectStatus(task, today, dayStartHour);
     if (status === 'completed') return;
+    if (hasInvalidTarget(task)) {
+      showPcToast(INVALID_TARGET_MESSAGE);
+      return;
+    }
     const dayBlockMessage = getDayBlockMessage(task);
     if (dayBlockMessage) {
       showPcToast(dayBlockMessage);
@@ -609,7 +626,7 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
             <div className="pc-kpi-cell is-accent">
               <span>进行中</span>
               <strong data-testid="project-companion-progress-active-count">{summary.activeCount}<em>项</em></strong>
-              <small>共 {projectTasks.length} 个阶段项目</small>
+              <small>共 {projectTasks.length} 个项目</small>
             </div>
             <div className="pc-kpi-cell">
               <span>总体推进</span>
@@ -650,9 +667,11 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
               const metrics = resolveTaskProgressMetrics(task, today, dayStartHour);
               const status = getProjectStatus(task, today, dayStartHour);
               const done = status === 'completed';
+              const invalidTarget = hasInvalidTarget(task);
               const dayBlockMessage = getDayBlockMessage(task);
               const isTaskActing = actingIds.has(task.id);
-              const rowControlsDisabled = done || Boolean(dayBlockMessage) || isTaskActing;
+              const rowControlsDisabled = done || invalidTarget || Boolean(dayBlockMessage) || isTaskActing;
+              const disabledReason = invalidTarget ? INVALID_TARGET_MESSAGE : dayBlockMessage;
               const step = getStep(task);
               const unit = metrics?.unit || '次';
               const stepDelta = stepDeltaFor(task);
@@ -701,6 +720,9 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
                       <div className="pc-proj-row__title-wrap">
                         <span className="pc-proj-row__title">{task.title}</span>
                         <span className={`pc-proj-row__badge${badgeClassName}`}>{badgeText}</span>
+                        {invalidTarget ? (
+                          <span className="pc-proj-row__badge is-not-started">目标未设置</span>
+                        ) : null}
                       </div>
                       <span className="pc-proj-row__meta">{metrics?.currentDisplay ?? 0} / {metrics?.totalDisplay ?? 0} {metrics?.unit || '次'}{dueText}</span>
                     </div>
@@ -735,7 +757,7 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
                           mode="primary"
                           className="pc-proj-advance-btn pc-proj-advance-btn--split-main"
                           disabled={rowControlsDisabled}
-                          title={dayBlockMessage ?? `点击立即推进 ${step} ${unit}`}
+                          title={disabledReason ?? `点击立即推进 ${step} ${unit}`}
                           aria-label={`推进 ${task.title} +${step} ${unit}`}
                           data-testid={`project-companion-quick-advance-${task.id}`}
                           onClick={() => void handleAdvance(task)}
@@ -842,7 +864,7 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
                             icon="chevron-down"
                             className="pc-proj-advance-more"
                             disabled={rowControlsDisabled}
-                            title={dayBlockMessage ?? '选择其他推进数量'}
+                            title={disabledReason ?? '选择其他推进数量'}
                             aria-label={`选择其他推进数量 ${task.title}`}
                             aria-haspopup="dialog"
                             aria-expanded={isCustomPopoverOpen}
@@ -906,7 +928,9 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
 
           {selectedTask ? (() => {
             const selectedActing = actingIds.has(selectedTask.id);
-            const selectedControlsDisabled = selectedDone || Boolean(selectedDayBlockMessage) || selectedActing;
+            const selectedInvalidTarget = hasInvalidTarget(selectedTask);
+            const selectedDisabledReason = selectedInvalidTarget ? INVALID_TARGET_MESSAGE : selectedDayBlockMessage;
+            const selectedControlsDisabled = selectedDone || selectedInvalidTarget || Boolean(selectedDayBlockMessage) || selectedActing;
             const selectedUnit = selectedMetrics?.unit || '次';
             const selectedQuickAmounts = detailQuickAdvanceAmountsFor(selectedTask, getStep(selectedTask));
             return (
@@ -926,7 +950,7 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
                   disabled={selectedActing}
                   onClick={() => onView(selectedTask)}
                 >
-                  编辑项目
+                  项目详情
                 </DSButton>
               </div>
               <form
@@ -950,7 +974,7 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
                       intent="themed"
                       className="pc-note-bar__quick-btn"
                       disabled={selectedControlsDisabled}
-                      title={selectedDone ? '该项目已完成' : (selectedDayBlockMessage ?? `点击立即推进 +${amount} ${selectedUnit}`)}
+                      title={selectedDone ? '该项目已完成' : (selectedDisabledReason ?? `点击立即推进 +${amount} ${selectedUnit}`)}
                       data-testid={`project-companion-detail-quick-advance-${amount}`}
                       onClick={() => void handleAdvance(selectedTask, amount)}
                     >
@@ -965,14 +989,14 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
                   value={noteValue}
                   disabled={selectedControlsDisabled}
                   aria-label="推进备注（选填）"
-                  placeholder={selectedDone ? '该项目已完成' : (selectedDayBlockMessage ?? '备注（选填），例如：完成第 7 套完形与阅读')}
+                  placeholder={selectedDone ? '该项目已完成' : (selectedDisabledReason ?? '备注（选填），例如：完成第 7 套完形与阅读')}
                   onChange={(event) => setNoteValue(event.target.value)}
                 />
                 <DSButton
                   htmlType="submit"
                   size="sm"
                   disabled={selectedControlsDisabled}
-                  title={!selectedDone && selectedDayBlockMessage ? selectedDayBlockMessage : undefined}
+                  title={!selectedDone && selectedDisabledReason ? selectedDisabledReason : undefined}
                   icon="plus"
                 >
                   记一次推进

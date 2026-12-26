@@ -15,6 +15,7 @@ export type TaskRangeOptions = {
   startDate: string;
   endDate: string;
   startOfWeek?: 0 | 1;
+  dayStartHour?: number;
 };
 
 export type TaskRangeSummary = {
@@ -27,6 +28,7 @@ export type TaskRangeSummary = {
 const isTaskInRange = (
   task: Task,
   options: TaskRangeOptions,
+  resolvedDayStartHour: number,
 ): boolean => {
   if (
     task.deletedAt
@@ -40,7 +42,7 @@ const isTaskInRange = (
   }
 
   if (isProjectTask(task)) {
-    const effectiveRange = getProjectEffectiveRange(task, options.endDate);
+    const effectiveRange = getProjectEffectiveRange(task, options.endDate, resolvedDayStartHour);
     if (effectiveRange.startDate && effectiveRange.endDate) {
       const [start, end] = effectiveRange.startDate <= effectiveRange.endDate
         ? [effectiveRange.startDate, effectiveRange.endDate]
@@ -72,7 +74,8 @@ export const getTaskDateRangeViews = (
   snapshot: SnapshotLike,
   options: TaskRangeOptions,
 ): Task[] => {
-  const directTasks = snapshot.tasks.filter((task) => isTaskInRange(task, options));
+  const resolvedDayStartHour = options.dayStartHour ?? snapshot.settings?.schedule?.dayStartHour ?? 0;
+  const directTasks = snapshot.tasks.filter((task) => isTaskInRange(task, options, resolvedDayStartHour));
   const recurringTasks = resolveTasksForDateRange(snapshot, options);
 
   return [...directTasks, ...recurringTasks].sort((left, right) => (

@@ -1,7 +1,7 @@
 import { useCallback, useMemo } from 'react';
 import dayjs from 'dayjs';
 import type { DBData, Task } from '../../../types';
-import { getProjectKind, getProjectStatus, isProjectTask } from '../../../services/projectRules';
+import { getProjectEffectiveRange, getProjectKind, getProjectStatus, isProjectTask } from '../../../services/projectRules';
 import { resolveTasksForDate, resolveTasksForDateRange } from '../../../services/recurringTasks';
 import { buildTaskManagerAIContextSummary } from '../../../shared/ai/entryContextSummary';
 import { countTaskManagerScopes, filterTaskManagerTasks, matchesTaskTimeScope } from '../../taskManagerFilters';
@@ -259,6 +259,10 @@ export function useTaskManagerDerivedData({
     const singleAndRangeTasks = filteredTasks.filter((task) => {
       if (task.dateMode === 'recurring') {
         return false;
+      }
+      if (isProjectTask(task)) {
+        const range = getProjectEffectiveRange(task, viewState.logicalDate, dayStartHour);
+        return Boolean(range.startDate || range.endDate);
       }
       return Boolean(task.startDate || task.planDate || task.endDate);
     });

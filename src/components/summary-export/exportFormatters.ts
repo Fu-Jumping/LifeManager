@@ -103,10 +103,29 @@ export const formatChineseWeekday = (date: string): string => {
   return parsed.isValid() ? parsed.format('dddd') : '';
 };
 
-export const formatExportIsoWeekBadge = (startDate: string): string => {
-  const parsed = dayjs(startDate);
-  if (!parsed.isValid()) return '周总结';
-  return `${parsed.format('YYYY')} 年 第 ${parsed.isoWeek()} 周`;
+export const formatExportIsoWeekBadge = (
+  startDate: string,
+  endDateOrOptions?: string | { endDate?: string; startOfWeek?: 0 | 1 },
+): string => {
+  const start = dayjs(startDate);
+  if (!start.isValid()) return '周总结';
+  const options = typeof endDateOrOptions === 'string'
+    ? { endDate: endDateOrOptions }
+    : endDateOrOptions;
+  const endDate = options?.endDate;
+  const startOfWeek = options?.startOfWeek;
+
+  let anchor = start;
+  if (startOfWeek === 0) {
+    anchor = start.add(3, 'day');
+  } else if (startOfWeek === undefined && endDate) {
+    const end = dayjs(endDate);
+    if (end.isValid() && start.day() === 0 && end.diff(start, 'day') === 6) {
+      anchor = start.add(3, 'day');
+    }
+  }
+
+  return `${anchor.isoWeekYear()} 年 第 ${anchor.isoWeek()} 周`;
 };
 
 export const formatExportClockHHMM = (minutes: number): string => {

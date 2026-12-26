@@ -1139,6 +1139,7 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
         if (latestTask.startTime) return;
         const weekDateSet = new Set(weekDays.map((day) => day.format('YYYY-MM-DD')));
         const currentLogicalTodayStr = logicalToday.format('YYYY-MM-DD');
+        const isViewingPastWeek = Boolean(weekDays[6] && weekDays[6].format('YYYY-MM-DD') < currentLogicalTodayStr);
         const plannedDateStr = latestTask.occurrenceMeta
           ? (latestTask.planDate || latestTask.startDate || latestTask.occurrenceMeta.effectiveDate || latestTask.occurrenceMeta.occurrenceDate)
           : (latestTask.startDate || latestTask.planDate);
@@ -1150,31 +1151,37 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
         );
         const targetDate = canUsePlannedDate && plannedDateStr
           ? dayjs(plannedDateStr)
-          : (weekDays.some((day) => day.isSame(logicalToday, 'day')) ? logicalToday : weekDays[0]);
+          : (weekDays.some((day) => day.isSame(logicalToday, 'day')) || isViewingPastWeek
+              ? logicalToday
+              : weekDays[0]);
         const duration = clampNumber(Math.round(latestTask.estimatedTime || DEFAULT_CALENDAR_TASK_MINUTES), 15, 180);
         const startHour = latestDb.settings?.schedule.startHour ?? 8;
         const endHour = latestDb.settings?.schedule.endHour ?? 22;
         const dateStr = targetDate.format('YYYY-MM-DD');
         const prevDateStr = targetDate.subtract(1, 'day').format('YYYY-MM-DD');
-        const currentWeekStartStr = weekStart.format('YYYY-MM-DD');
-        const currentWeekEndStr = weekEnd.format('YYYY-MM-DD');
+        const targetWeekRange = getWeekRange(targetDate, latestWeekStartDay);
+        const targetWeekStart = targetWeekRange.start;
+        const targetWeekEnd = targetWeekRange.end;
+        const targetWeekDays = Array.from({ length: 7 }, (_, index) => targetWeekStart.add(index, 'day'));
+        const targetWeekStartStr = targetWeekStart.format('YYYY-MM-DD');
+        const targetWeekEndStr = targetWeekEnd.format('YYYY-MM-DD');
         const isTargetLogicalToday = dateStr === currentLogicalTodayStr;
 
-        const latestSemester = resolveSemesterForWeek(latestDb.semesters, currentWeekStartStr, latestWeekStartDay);
-        const latestWeekNum = getSemesterWeek(weekStart, latestSemester, latestWeekStartDay);
+        const latestSemester = resolveSemesterForWeek(latestDb.semesters, targetWeekStartStr, latestWeekStartDay);
+        const latestWeekNum = getSemesterWeek(targetWeekStart, latestSemester, latestWeekStartDay);
         const latestCourses = (latestDb.courses ?? []).filter((course) => (
           isCourseVisibleInSemester(course, latestSemester, latestDb.semesters)
         ));
         const activeSessions = resolveActiveCourseSessionsForWeek(
           latestCourses,
-          weekDays,
+          targetWeekDays,
           latestWeekNum,
           latestDb.courseExceptions || [],
           latestSemester,
           latestDb.semesters,
           latestWeekStartDay,
         );
-        if (prevDateStr < currentWeekStartStr) {
+        if (prevDateStr < targetWeekStartStr) {
           const prevDayObj = targetDate.subtract(1, 'day');
           const prevSemester = resolveSemesterForWeek(latestDb.semesters, prevDateStr, latestWeekStartDay);
           const prevWeekNum = getSemesterWeek(prevDayObj, prevSemester, latestWeekStartDay);
@@ -1196,18 +1203,18 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
           if (entry.deletedAt || entry.dateMode === 'recurring') return false;
           const taskDate = entry.startDate || entry.planDate;
           if (!taskDate) return false;
-          if (taskDate >= currentWeekStartStr && taskDate <= currentWeekEndStr) return true;
+          if (taskDate >= targetWeekStartStr && taskDate <= targetWeekEndStr) return true;
           if (entry.dateMode === 'range' && entry.endDate) {
-            return taskDate <= currentWeekEndStr && entry.endDate >= currentWeekStartStr;
+            return taskDate <= targetWeekEndStr && entry.endDate >= targetWeekStartStr;
           }
           return false;
         });
         const latestWeekRecurring = resolveTasksForDateRange(latestDb, {
-          startDate: currentWeekStartStr,
-          endDate: currentWeekEndStr,
+          startDate: targetWeekStartStr,
+          endDate: targetWeekEndStr,
           startOfWeek: latestWeekStartDay,
         });
-        const prevDayTasks = prevDateStr < currentWeekStartStr
+        const prevDayTasks = prevDateStr < targetWeekStartStr
           ? [
               ...latestDb.tasks.filter((entry) => !entry.deletedAt && entry.dateMode !== 'recurring'),
               ...resolveTasksForDateRange(latestDb, { startDate: prevDateStr, endDate: prevDateStr, startOfWeek: latestWeekStartDay }),
@@ -1278,6 +1285,12 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
           }
           return { ...prev, tasks: result.tasks };
         });
+        if (!weekDateSet.has(slot.date)) {
+          hasUserNavigatedRef.current = true;
+          const slotDay = dayjs(slot.date);
+          setCurrentDate(slotDay);
+          setMiniMonth(slotDay.startOf('month'));
+        }
         showToast(`已排入 ${slot.date.slice(5).replace('-', '/')} ${formatCalendarTime(slot.start, timeFormat)}–${formatCalendarTime(slot.end, timeFormat)}`);
         openInspector({ type: 'task', id: latestTask.id });
       } catch (error) {

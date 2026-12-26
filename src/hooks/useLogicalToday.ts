@@ -49,6 +49,7 @@ export function useLogicalToday(
       return undefined;
     }
 
+    let disposed = false;
     let timerId: ReturnType<typeof setTimeout> | undefined;
 
     const clearScheduled = () => {
@@ -58,23 +59,35 @@ export function useLogicalToday(
       }
     };
 
-    const syncLogicalToday = () => {
+    const syncLogicalToday = (): boolean => {
       const next = formatLogicalDate(undefined, normalizedHour);
       const prev = logicalTodayRef.current;
-      if (prev !== next) {
-        logicalTodayRef.current = next;
-        try {
-          const maybePromise = onBeforeDateChangeRef.current?.(prev, next);
-          if (maybePromise && typeof (maybePromise as Promise<void>).then === 'function') {
-            void (maybePromise as Promise<void>).catch((error) => {
-              console.error('useLogicalToday onBeforeDateChange failed:', error);
-            });
-          }
-        } catch (error) {
-          console.error('useLogicalToday onBeforeDateChange failed:', error);
-        }
+      if (prev === next) {
+        return false;
+      }
+      logicalTodayRef.current = next;
+      let maybePromise: void | Promise<void>;
+      try {
+        maybePromise = onBeforeDateChangeRef.current?.(prev, next);
+      } catch (error) {
+        console.error('useLogicalToday onBeforeDateChange failed:', error);
+        setLogicalToday(next);
+        return true;
+      }
+      if (maybePromise && typeof (maybePromise as Promise<void>).then === 'function') {
+        void (maybePromise as Promise<void>)
+          .catch((error) => {
+            console.error('useLogicalToday onBeforeDateChange failed:', error);
+          })
+          .finally(() => {
+            if (!disposed && logicalTodayRef.current === next) {
+              setLogicalToday(next);
+            }
+          });
+      } else {
         setLogicalToday(next);
       }
+      return true;
     };
 
     const scheduleNext = () => {
@@ -116,10 +129,13 @@ export function useLogicalToday(
         : undefined;
     // 兜底每分钟校验一次墙钟时间，避免系统休眠/唤醒事件缺失时日期停留在昨天。
     const driftIntervalId = setInterval(() => {
-      syncLogicalToday();
+      if (syncLogicalToday()) {
+        scheduleNext();
+      }
     }, 60_000);
 
     return () => {
+      disposed = true;
       clearScheduled();
       clearInterval(driftIntervalId);
       unsubscribePowerResume?.();

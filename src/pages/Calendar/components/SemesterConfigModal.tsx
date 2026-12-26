@@ -44,6 +44,19 @@ interface SemesterConfigModalProps {
   dayStartHour?: number;
 }
 
+const getDefaultSemesterName = (dayStartHour?: number): string => {
+  const today = resolveLogicalDate(undefined, dayStartHour);
+  const year = today.year();
+  const month = today.month();
+  if (month >= 7) {
+    return `${year}-${year + 1} 第一学期`;
+  }
+  if (month === 0) {
+    return `${year - 1}-${year} 第一学期`;
+  }
+  return `${year - 1}-${year} 第二学期`;
+};
+
 const resolveActiveSemesters = (
   semesters?: Semester[],
   fallbackCurrent?: Semester,
@@ -96,7 +109,7 @@ const SemesterConfigModal: React.FC<SemesterConfigModalProps> = ({
     setEditingSemesterId(null);
     form.resetFields();
     form.setFieldsValue({
-      name: '2025-2026 第一学期',
+      name: getDefaultSemesterName(dayStartHour),
       startDate: getWeekRange(resolveLogicalDate(undefined, dayStartHour), startOfWeek).start,
       totalWeeks: DEFAULT_SEMESTER_TOTAL_WEEKS,
       isCurrent: true,
@@ -279,6 +292,7 @@ const SemesterConfigModal: React.FC<SemesterConfigModalProps> = ({
 
   const datePickerClassNames = { popup: { root: CALENDAR_PAPER_FLOATING_PANEL_CLASS } };
   const isBusy = loading || Boolean(mutatingId);
+  const defaultSemesterName = getDefaultSemesterName(dayStartHour);
   const editingSemester = editingSemesterId
     ? activeSemesters.find((item) => item.id === editingSemesterId)
     : undefined;
@@ -450,7 +464,7 @@ const SemesterConfigModal: React.FC<SemesterConfigModalProps> = ({
                 label="学期名称"
                 rules={[{ required: true, whitespace: true, message: '请输入学期名称' }]}
               >
-                <DSInput placeholder="例如：2025-2026 第一学期" />
+                <DSInput placeholder={`例如：${defaultSemesterName}`} />
               </Form.Item>
               <Form.Item
                 name="startDate"

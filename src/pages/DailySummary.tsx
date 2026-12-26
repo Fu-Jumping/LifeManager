@@ -301,7 +301,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   const pendingJournalSaveRef = useRef<Map<string, PendingJournalSaveEntry>>(new Map());
   const inFlightJournalSavesRef = useRef<Map<string, DailyJournal>>(new Map());
   const journalSaveQueueRef = useRef<Map<string, Promise<unknown>>>(new Map());
-  const flushJournalSaveRef = useRef<() => Promise<void>>(async () => undefined);
+  const flushJournalSaveRef = useRef<(options?: { suppressErrorToast?: boolean }) => Promise<void>>(async () => undefined);
   const scheduleJournalsUpdateRef = useRef<(journal: DailyJournal) => void>(() => undefined);
   const conflictConfirmRef = useRef<ReturnType<typeof modal.confirm> | null>(null);
   const activeConflictPromptDateRef = useRef<string | null>(null);
@@ -585,7 +585,8 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     return task;
   }, [clearRendererDirtyIfClean]);
 
-  const flushJournalSave = React.useCallback(async () => {
+  const flushJournalSave = React.useCallback(async (options?: { suppressErrorToast?: boolean }) => {
+    const suppressErrorToast = options?.suppressErrorToast === true;
     const pendingEntries = Array.from(pendingJournalSaveRef.current.values());
     if (pendingEntries.length === 0) {
       const activeSaves = Array.from(journalSaveQueueRef.current.values());
@@ -613,7 +614,9 @@ const DailySummary: React.FC<DailySummaryProps> = ({
           return;
         }
         console.error('Failed to await in-flight journal save:', activeFailed.reason);
-        message.error('保存失败，请重试');
+        if (!suppressErrorToast) {
+          message.error('保存失败，请重试');
+        }
         throw activeFailed.reason;
       }
       return;
@@ -665,7 +668,9 @@ const DailySummary: React.FC<DailySummaryProps> = ({
         return;
       }
       console.error('Failed to flush journal save:', firstFailure);
-      message.error('保存失败，请重试');
+      if (!suppressErrorToast) {
+        message.error('保存失败，请重试');
+      }
       throw firstFailure;
     }
   }, [clearRendererDirtyIfClean, message, persistJournalEntry, stashConflictJournalDraftIfChanged]);
@@ -909,6 +914,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     const wasBlocked = prevExternalLeaseBlockedRef.current;
     prevExternalLeaseBlockedRef.current = externalLeaseBlocked;
     if (wasBlocked && !externalLeaseBlocked && mountedRef.current) {
+      failedAutoInitDatesRef.current.clear();
       void fetchData();
     }
   }, [externalLeaseBlocked, fetchData]);
@@ -1068,7 +1074,9 @@ const DailySummary: React.FC<DailySummaryProps> = ({
       })
       .catch((error) => {
         console.error('Failed to initialize today journal', error);
-        failedAutoInitDatesRef.current.add(newJournal.date);
+        if (!(isExternalWriteLeaseError(error) || isExternalAgentWriteBlocked())) {
+          failedAutoInitDatesRef.current.add(newJournal.date);
+        }
         if (
           pendingJournalSaveRef.current.has(newJournal.date)
           || inFlightJournalSavesRef.current.has(newJournal.date)
@@ -1454,7 +1462,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     isProcessingRef.current = true;
     setExportingDate(exportDate);
     try {
-      await flushJournalSave();
+      await flushJournalSave({ suppressErrorToast: true });
       const activeMealImages = (dataRef.current?.dietRecords ?? [])
         .filter((record) => !record.deletedAt && record.date === exportDate && record.image?.trim())
         .map((record) => record.image!.trim());

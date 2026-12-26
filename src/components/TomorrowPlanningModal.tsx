@@ -13,12 +13,12 @@ import dayjs from 'dayjs';
 import type { DBData, Task } from '../types';
 import { TASK_SCENES, TASK_QUADRANTS, TASK_STATUSES, type TaskScene } from '../utils/constants';
 import { getTaskSceneDSTagColor, getTaskSceneTextColor } from '../utils/taskTagColors';
-import { getDB } from '../services/db';
+import { DB_UPDATED_EVENT, getDB } from '../services/db';
 import { isProjectTask } from '../services/projectRules';
 import { getTomorrowPlanTasks } from '../utils/dailySummaryExport';
 import { useLogicalToday } from '../hooks/useLogicalToday';
 import { parseStrictDateInput } from '../utils/logicalDate';
-import { saveTask, setTaskPlanDate } from '../commands/tasks';
+import { patchTask, saveTask, setTaskPlanDate } from '../commands/tasks';
 import { useTransientScrollbar } from '../hooks/useTransientScrollbar';
 import { isImeComposingEvent } from '../utils/interactionGuards';
 
@@ -43,8 +43,10 @@ const formatTaskTimeLabel = (startTime?: string, endTime?: string): string | nul
 };
 
 const isMultiDayRangeTask = (task: Task): boolean => Boolean(
-  task.dateMode === 'range'
-  || (task.startDate && task.endDate && task.startDate !== task.endDate),
+  task.dateMode !== 'single'
+  && task.startDate
+  && task.endDate
+  && task.startDate !== task.endDate,
 );
 
 const { Option } = Select;
@@ -77,6 +79,8 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
   const isSavingTaskRef = useRef(false);
   const pendingTaskIdsRef = useRef<Set<string>>(new Set());
   const fetchRequestIdRef = useRef(0);
+  const isVisibleRef = useRef(visible);
+  isVisibleRef.current = visible;
   const isAddTaskOpenRef = useRef(isAddTaskModalVisible);
   isAddTaskOpenRef.current = isAddTaskModalVisible;
   const [addTaskForm] = Form.useForm();
@@ -84,7 +88,17 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
   const poolScrollbar = useTransientScrollbar();
   const tomorrowScrollbar = useTransientScrollbar();
   const { currentTheme } = useTheme();
+  const hasExplicitTargetDate = Boolean(parseStrictDateInput(targetDate));
+  const [settingsFetched, setSettingsFetched] = useState(hasExplicitTargetDate);
+  const [settingsLoaded, setSettingsLoaded] = useState(hasExplicitTargetDate);
+  const isWaitingForSettings = !hasExplicitTargetDate && !settingsLoaded;
   const logicalToday = useLogicalToday(dayStartHour);
+
+  useEffect(() => {
+    if (settingsFetched) {
+      setSettingsLoaded(true);
+    }
+  }, [settingsFetched, dayStartHour, logicalToday]);
   
   const tomorrow = useMemo(() => {
     const parsedTarget = parseStrictDateInput(targetDate);
@@ -121,6 +135,10 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
       }
       console.error('Failed to fetch tomorrow planning tasks:', error);
       messageRef.current.error?.('加载任务失败，请重试');
+    } finally {
+      if (isVisibleRef.current) {
+        setSettingsFetched(true);
+      }
     }
   }, []);
 
@@ -132,7 +150,53 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
       addTaskDiscardConfirmRef.current?.destroy();
       addTaskDiscardConfirmRef.current = null;
       addTaskDirtyRef.current = false;
+      setIsAddTaskModalVisible(false);
+      isAddTaskOpenRef.current = false;
+      addTaskForm.resetFields();
+      setSettingsFetched(hasExplicitTargetDate);
+      setSettingsLoaded(hasExplicitTargetDate);
     }
+  }, [addTaskForm, fetchTasks, hasExplicitTargetDate, visible]);
+
+  useEffect(() => {
+    if (!visible) {
+      return undefined;
+    }
+    const handleDbUpdated = (event: Event) => {
+      const detail = (event as CustomEvent).detail as { key?: keyof DBData | 'all'; value?: unknown } | undefined;
+      if (!detail?.key) return;
+      if (detail.key === 'tasks') {
+        if (Array.isArray(detail.value)) {
+          setTasks(detail.value as Task[]);
+        } else {
+          void fetchTasks();
+        }
+        return;
+      }
+      if (detail.key === 'taskOccurrences') {
+        if (Array.isArray(detail.value)) {
+          setTaskOccurrences(detail.value as NonNullable<DBData['taskOccurrences']>);
+        } else {
+          void fetchTasks();
+        }
+        return;
+      }
+      if (detail.key === 'settings') {
+        if (detail.value && typeof detail.value === 'object') {
+          const nextSettings = detail.value as DBData['settings'];
+          setDayStartHour(nextSettings?.schedule?.dayStartHour ?? 0);
+          setStartOfWeek(nextSettings?.schedule?.startOfWeek === 0 ? 0 : 1);
+        } else {
+          void fetchTasks();
+        }
+        return;
+      }
+      if (detail.key === 'all') {
+        void fetchTasks();
+      }
+    };
+    window.addEventListener(DB_UPDATED_EVENT, handleDbUpdated as EventListener);
+    return () => window.removeEventListener(DB_UPDATED_EVENT, handleDbUpdated as EventListener);
   }, [fetchTasks, visible]);
 
   useEffect(() => () => {
@@ -153,6 +217,7 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
 
   const { poolTasks, editableTomorrowTasks, readonlyTomorrowTasks, tomorrowCount } = useMemo(() => {
     const unifiedTomorrow = getTomorrowPlanTasks({ tasks, taskOccurrences }, planAnchorDate, { startOfWeek });
+    const unifiedTomorrowIds = new Set(unifiedTomorrow.map((task) => task.id));
     const editableList: Task[] = [];
     const readonlyList: Task[] = [];
 
@@ -177,7 +242,7 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
         return;
       }
 
-      if ((task.planDate || task.startDate) !== tomorrow) {
+      if (!unifiedTomorrowIds.has(task.id)) {
         pool.push(task);
       }
     });
@@ -188,7 +253,7 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
       readonlyTomorrowTasks: readonlyList,
       tomorrowCount: unifiedTomorrow.length,
     };
-  }, [planAnchorDate, startOfWeek, taskOccurrences, tasks, tomorrow]);
+  }, [planAnchorDate, startOfWeek, taskOccurrences, tasks]);
 
   const handleDragEnd = async (result: DropResult) => {
     const { source, destination, draggableId } = result;
@@ -207,7 +272,15 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
     pendingTaskIdsRef.current.add(draggableId);
     setPendingTaskIds(new Set(pendingTaskIdsRef.current));
     try {
-      const commandResult = await setTaskPlanDate(draggableId, nextPlanDate);
+      const commandResult = task.dateMode === 'range' && !isMultiDayRangeTask(task)
+        ? await patchTask(draggableId, (latest) => ({
+          ...latest,
+          dateMode: 'single',
+          planDate: nextPlanDate,
+          startDate: nextPlanDate,
+          endDate: undefined,
+        }))
+        : await setTaskPlanDate(draggableId, nextPlanDate);
       fetchRequestIdRef.current += 1;
       setTasks((prev) => commandResult.tasks ?? prev);
     } catch (error) {
@@ -300,7 +373,16 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
     pendingTaskIdsRef.current.add(taskId);
     setPendingTaskIds(new Set(pendingTaskIdsRef.current));
     try {
-      const commandResult = await setTaskPlanDate(taskId, undefined);
+      const targetTask = tasks.find((t) => t.id === taskId);
+      const commandResult = targetTask && targetTask.dateMode === 'range' && !isMultiDayRangeTask(targetTask)
+        ? await patchTask(taskId, (latest) => ({
+          ...latest,
+          dateMode: 'single',
+          planDate: undefined,
+          startDate: undefined,
+          endDate: undefined,
+        }))
+        : await setTaskPlanDate(taskId, undefined);
       fetchRequestIdRef.current += 1;
       setTasks((prev) => commandResult.tasks ?? prev);
     } catch (error) {
@@ -317,7 +399,16 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
     pendingTaskIdsRef.current.add(taskId);
     setPendingTaskIds(new Set(pendingTaskIdsRef.current));
     try {
-      const commandResult = await setTaskPlanDate(taskId, tomorrow);
+      const targetTask = tasks.find((t) => t.id === taskId);
+      const commandResult = targetTask && targetTask.dateMode === 'range' && !isMultiDayRangeTask(targetTask)
+        ? await patchTask(taskId, (latest) => ({
+          ...latest,
+          dateMode: 'single',
+          planDate: tomorrow,
+          startDate: tomorrow,
+          endDate: undefined,
+        }))
+        : await setTaskPlanDate(taskId, tomorrow);
       fetchRequestIdRef.current += 1;
       setTasks((prev) => commandResult.tasks ?? prev);
     } catch (error) {
@@ -522,7 +613,7 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
   return (
     <>
         <PaperModal
-        title={`明日计划 (${tomorrow})`}
+        title={isWaitingForSettings ? '明日计划' : `明日计划 (${tomorrow})`}
         open={visible}
         subtitle="整理明天任务池与计划"
         closeDisabled={hasPendingMutation}
@@ -608,7 +699,9 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
                 {/* Right Column: Tomorrow Plan */}
                 <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', background: 'var(--lm-ds-bg-secondary)' }}>
                     <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--lm-ds-border-separator)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                        <span style={{ fontWeight: 600, color: 'var(--lm-ds-theme-on-bg)', fontVariantNumeric: 'tabular-nums' }}>明日计划 ({tomorrowCount})</span>
+                        <span style={{ fontWeight: 600, color: 'var(--lm-ds-theme-on-bg)', fontVariantNumeric: 'tabular-nums' }}>
+                          {isWaitingForSettings ? '明日计划' : `明日计划 (${tomorrowCount})`}
+                        </span>
                         {!showTaskPool && (
                             <DSButton intent="solid" mode="outlined" size="sm" data-testid="tomorrow-plan-open-pool" icon="list-unordered" onClick={() => setShowTaskPool(true)}>
                                 打开任务池
@@ -636,6 +729,14 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
                       onScroll={tomorrowScrollbar.handleScroll}
                       style={{ flex: 1, overflowY: 'auto', padding: 12 }}
                     >
+                        {isWaitingForSettings ? (
+                          <div
+                            data-testid="tomorrow-plan-loading"
+                            style={{ textAlign: 'center', padding: '40px 0', color: 'var(--lm-ds-label-tertiary)' }}
+                          >
+                            正在加载计划…
+                          </div>
+                        ) : (
                         <Droppable
                           droppableId="tomorrow"
                           getContainerForClone={() => document.body}
@@ -675,6 +776,7 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
                                 </div>
                             )}
                         </Droppable>
+                        )}
                     </div>
                 </div>
             </div>
@@ -685,7 +787,7 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
         <PaperModal
             title="添加新任务"
             open={isAddTaskModalVisible}
-            subtitle={tomorrow}
+            subtitle={isWaitingForSettings ? undefined : tomorrow}
             closeDisabled={isSavingTask}
             onBeforeClose={() => {
                 if (isSavingTaskRef.current) return false;

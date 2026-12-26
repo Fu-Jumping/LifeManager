@@ -89,6 +89,7 @@ const buildOccurrenceTaskView = (
     status: status === 'skipped' ? 'todo' : status,
     planDate: effectiveDate,
     startDate: effectiveDate,
+    endDate: undefined,
     dateMode: 'single',
     startTime: shouldUseOverride(occurrence?.startTimeOverride, task.startTime),
     endTime: shouldUseOverride(occurrence?.endTimeOverride, task.endTime),

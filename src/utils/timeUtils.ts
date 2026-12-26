@@ -594,7 +594,11 @@ const COMPANION_COPY: Record<NonNullable<AppSettings['companion']['tone']>, Reco
 };
 
 const getCompanionTone = (settings?: AppSettings): AppSettings['companion']['tone'] => {
-    return settings?.companion?.tone || 'gentle';
+    const rawTone = settings?.companion?.tone;
+    if (rawTone && Object.prototype.hasOwnProperty.call(COMPANION_COPY, rawTone)) {
+        return rawTone;
+    }
+    return 'gentle';
 };
 
 const getResolvedCompanionName = (username: string, settings?: AppSettings): string => {
@@ -694,7 +698,7 @@ export const getGreetingMessage = (
     const focusMinutes = Math.max(0, context.focusMinutes ?? 0);
     const scene = resolveCompanionScene(settings, { ...context, now, plannedCount, focusMinutes });
     const tone = getCompanionTone(settings);
-    const copy = COMPANION_COPY[tone][scene];
+    const copy = (COMPANION_COPY[tone] ?? COMPANION_COPY.gentle)[scene];
     const name = getResolvedCompanionName(username, settings);
     const mentionName = shouldMentionName(settings, scene);
     const baseSeed = buildCopySeed(now, scene, tone, plannedCount, focusMinutes);

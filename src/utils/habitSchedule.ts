@@ -16,6 +16,7 @@ const FALLBACK_CUSTOM_ANCHOR_YMD = '1970-01-01';
 function resolveTargetDay(
   targetDate: string | dayjs.Dayjs,
   dayStartHour = 0,
+  targetDateKind?: 'logical' | 'timestamp',
 ): dayjs.Dayjs | null {
   if (typeof targetDate === 'string') {
     const trimmed = targetDate.trim();
@@ -40,6 +41,13 @@ function resolveTargetDay(
   if (!parsed.isValid() || parsed.year() < 1 || parsed.year() > 9999) {
     return null;
   }
+  const hasTimeComponent = parsed.hour() !== 0
+    || parsed.minute() !== 0
+    || parsed.second() !== 0
+    || parsed.millisecond() !== 0;
+  if (targetDateKind === 'timestamp' || (targetDateKind !== 'logical' && hasTimeComponent)) {
+    return resolveLogicalDate(parsed, dayStartHour);
+  }
   return parsed.startOf('day');
 }
 
@@ -47,6 +55,12 @@ function resolveCustomAnchorDay(
   habit: Habit,
   dayStartHour = 0,
 ): { valid: boolean; day: dayjs.Dayjs | null } {
+  if (typeof habit.startDate === 'string') {
+    const trimmedStart = habit.startDate.trim();
+    if (CALENDAR_DATE_PATTERN.test(trimmedStart) && isValidCalendarDate(trimmedStart)) {
+      return { valid: true, day: resolveTargetDay(trimmedStart, dayStartHour, 'logical') };
+    }
+  }
   if (habit.createdAt && habit.createdAt.trim()) {
     const parsed = resolveTargetDay(habit.createdAt, dayStartHour);
     return parsed ? { valid: true, day: parsed } : { valid: false, day: null };
@@ -64,13 +78,13 @@ export function isHabitDueOnDate(
   habit: Habit,
   targetDate: string | dayjs.Dayjs,
   dayStartHour = 0,
-  options?: { respectCreatedAt?: boolean; hasRecord?: boolean },
+  options?: { respectCreatedAt?: boolean; hasRecord?: boolean; targetDateKind?: 'logical' | 'timestamp' },
 ): boolean {
   if (!habit?.frequency || !isActiveHabit(habit)) {
     return false;
   }
 
-  const date = resolveTargetDay(targetDate, dayStartHour);
+  const date = resolveTargetDay(targetDate, dayStartHour, options?.targetDateKind);
   if (!date) {
     return false;
   }
@@ -117,13 +131,10 @@ export function isHabitDueOnDate(
   }
 
   if (type === 'custom') {
-    if (typeof interval !== 'number' || !Number.isFinite(interval)) {
+    if (typeof interval !== 'number' || !Number.isInteger(interval) || interval < 1) {
       return false;
     }
-    const step = Math.floor(interval);
-    if (step < 1) {
-      return false;
-    }
+    const step = interval;
     const anchorInfo = resolveCustomAnchorDay(habit, dayStartHour);
     if (!anchorInfo.valid || !anchorInfo.day) {
       return false;
@@ -143,12 +154,13 @@ export function calculateHabitStreak(
   records: HabitRecord[],
   refDate: string | dayjs.Dayjs,
   dayStartHour = 0,
+  options?: { targetDateKind?: 'logical' | 'timestamp' },
 ): number {
   if (!habit?.frequency || !isActiveHabit(habit)) {
     return 0;
   }
 
-  const refDay = resolveTargetDay(refDate, dayStartHour);
+  const refDay = resolveTargetDay(refDate, dayStartHour, options?.targetDateKind);
   if (!refDay) {
     return 0;
   }
@@ -174,7 +186,7 @@ export function calculateHabitStreak(
     }
   }
 
-  const isTodayDue = isHabitDueOnDate(habit, refDay, dayStartHour);
+  const isTodayDue = isHabitDueOnDate(habit, refDay, dayStartHour, { targetDateKind: 'logical' });
   const isTodayCompleted = Boolean(activeRecordsByDate.get(refDay.format('YYYY-MM-DD'))?.completed);
   let current = isTodayDue && !isTodayCompleted ? refDay.subtract(1, 'day') : refDay;
   let streak = 0;
@@ -183,7 +195,7 @@ export function calculateHabitStreak(
     if (habit.frequency.type === 'custom' && anchorInfo.day && current.isBefore(anchorInfo.day, 'day')) {
       break;
     }
-    if (!isHabitDueOnDate(habit, current, dayStartHour)) {
+    if (!isHabitDueOnDate(habit, current, dayStartHour, { targetDateKind: 'logical' })) {
       current = current.subtract(1, 'day');
       continue;
     }

@@ -5,8 +5,6 @@ import { type CalendarLayerKey, CAL_LAYERS, sceneColor, layerOfTask } from './ca
 import {
   DEFAULT_CALENDAR_TASK_MINUTES,
   getSemesterWeek,
-  isOvernightTimeRange,
-  parseTimeToMinutes,
   resolveActiveCourseSessionsForWeek,
 } from '../utils';
 import { resolveSemesterForWeek } from '../../../shared/courseVisibility';
@@ -118,38 +116,15 @@ const CalendarLeftRail: React.FC<CalendarLeftRailProps> = ({
     return [...base, ...recurring];
   }, [allTasks, rows, startOfWeek, taskOccurrences, weekTasks]);
 
-  const activeCourseSessions = useMemo(() => {
-    const currentSessions = resolveActiveCourseSessionsForWeek(
-      courses,
-      weekDays,
-      weekNum,
-      courseExceptions,
-      activeSemester,
-      semesters,
-      startOfWeek,
-    );
-    const prevDateObj = weekDays[0]?.subtract(1, 'day');
-    if (!prevDateObj) {
-      return currentSessions;
-    }
-    const prevSemester = semesters
-      ? resolveSemesterForWeek(semesters, prevDateObj.format('YYYY-MM-DD'), startOfWeek)
-      : activeSemester;
-    const prevWeekNum = getSemesterWeek(prevDateObj, prevSemester, startOfWeek);
-    const prevOvernightSessions = resolveActiveCourseSessionsForWeek(
-      courses,
-      [prevDateObj],
-      prevWeekNum,
-      courseExceptions,
-      prevSemester,
-      semesters,
-      startOfWeek,
-    ).filter((session) => (
-      isOvernightTimeRange(session.startTime, session.endTime)
-      && parseTimeToMinutes(session.endTime) > 0
-    ));
-    return [...prevOvernightSessions, ...currentSessions];
-  }, [courses, weekDays, weekNum, courseExceptions, activeSemester, semesters, startOfWeek]);
+  const activeCourseSessions = useMemo(() => resolveActiveCourseSessionsForWeek(
+    courses,
+    weekDays,
+    weekNum,
+    courseExceptions,
+    activeSemester,
+    semesters,
+    startOfWeek,
+  ), [courses, weekDays, weekNum, courseExceptions, activeSemester, semesters, startOfWeek]);
 
   const miniCourseDates = useMemo(() => {
     const dates = new Set<string>();
@@ -354,7 +329,7 @@ const CalendarLeftRail: React.FC<CalendarLeftRailProps> = ({
 
       <div className="cal-rail-foot" id="cal-rail-foot">
         <span><strong>{visibleCourseCount}</strong> 节课</span>
-        <span><strong>{completedCount}/{weekEventCount}</strong> 完成</span>
+        <span title="统计本周全部可见任务（含全天与跨夜任务）"><strong>{completedCount}/{weekEventCount}</strong> 含全天完成</span>
         <span><strong>{pendingCount}</strong> 待排</span>
       </div>
     </aside>

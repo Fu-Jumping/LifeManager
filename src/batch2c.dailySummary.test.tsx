@@ -495,7 +495,7 @@ describe('Batch 2C DailySummary & Home (AUD-137, AUD-138, AUD-139, AUD-140, AUD-
       expect(screen.getByTestId('tomorrow-planning-paper-modal')).toBeInTheDocument();
     });
 
-    expect(screen.getByText('明日计划 (2026-12-11)')).toBeInTheDocument();
+    expect(await screen.findByText('明日计划 (2026-12-11)')).toBeInTheDocument();
     expect(screen.queryByText(/2026-03-02/)).not.toBeInTheDocument();
   });
 

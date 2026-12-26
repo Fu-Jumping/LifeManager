@@ -31,6 +31,25 @@ interface CountdownFormModalProps {
   onSave: (input: CountdownSaveInput) => Promise<void> | void;
 }
 
+const serializeCountdownFormValues = (values: Record<string, unknown>) => {
+  const isAllDay = Boolean(values.isAllDay);
+  const parsedDate = values.date ? dayjs(values.date as dayjs.ConfigType) : null;
+  const parsedTime = !isAllDay && values.time ? dayjs(values.time as dayjs.ConfigType) : null;
+  const category = typeof values.category === 'string' ? values.category : 'Life';
+  return JSON.stringify({
+    title: typeof values.title === 'string' ? values.title : '',
+    date: parsedDate && parsedDate.isValid() ? parsedDate.format('YYYY-MM-DD') : '',
+    time: !isAllDay && parsedTime && parsedTime.isValid() ? parsedTime.format('HH:mm') : '',
+    isAllDay,
+    repeatYearly: Boolean(values.repeatYearly),
+    category,
+    customCategory: category === 'Other' && typeof values.customCategory === 'string'
+      ? values.customCategory
+      : '',
+    motto: typeof values.motto === 'string' ? values.motto : '',
+  });
+};
+
 const CountdownFormModal: React.FC<CountdownFormModalProps> = ({
   open,
   countdown,
@@ -44,7 +63,7 @@ const CountdownFormModal: React.FC<CountdownFormModalProps> = ({
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
   const discardConfirmRef = useRef<ReturnType<typeof modal.confirm> | null>(null);
-  const formDirtyRef = useRef(false);
+  const initialSnapshotRef = useRef<string>('');
   const [snapshotCountdown, setSnapshotCountdown] = useState<Countdown | null>(countdown ?? null);
   const selectClassNames = { popup: { root: paperFloatingPanelClassNames.select } };
   const datePickerClassNames = { popup: { root: paperFloatingPanelClassNames.datePicker } };
@@ -55,13 +74,12 @@ const CountdownFormModal: React.FC<CountdownFormModalProps> = ({
     if (!open) {
       discardConfirmRef.current?.destroy();
       discardConfirmRef.current = null;
-      formDirtyRef.current = false;
+      initialSnapshotRef.current = '';
       return;
     }
 
     savingRef.current = false;
     setSaving(false);
-    formDirtyRef.current = false;
     setSnapshotCountdown(countdown ?? null);
     form.resetFields();
 
@@ -73,8 +91,7 @@ const CountdownFormModal: React.FC<CountdownFormModalProps> = ({
         ? isCountdownAllDay(countdown.targetDate, countdown.isAllDay)
         : true;
       const isStandardCategory = COUNTDOWN_CATEGORIES.some((item) => item.value === countdown.category);
-      setIsAllDay(nextIsAllDay);
-      form.setFieldsValue({
+      const nextValues = {
         title: countdown.title,
         date: target,
         time: target,
@@ -83,19 +100,26 @@ const CountdownFormModal: React.FC<CountdownFormModalProps> = ({
         category: isStandardCategory ? countdown.category : 'Other',
         customCategory: isStandardCategory ? '' : countdown.category,
         motto: countdown.motto ?? '',
-      });
+      };
+      setIsAllDay(nextIsAllDay);
+      form.setFieldsValue(nextValues);
+      initialSnapshotRef.current = serializeCountdownFormValues(nextValues);
       return;
     }
 
-    setIsAllDay(true);
-    form.setFieldsValue({
+    const nextValues = {
+      title: '',
       date: resolveLogicalDate(undefined, dayStartHour).add(1, 'day').startOf('day'),
       time: dayjs().hour(9).minute(0).second(0).millisecond(0),
       isAllDay: true,
       repeatYearly: false,
       category: 'Life',
       customCategory: '',
-    });
+      motto: '',
+    };
+    setIsAllDay(true);
+    form.setFieldsValue(nextValues);
+    initialSnapshotRef.current = serializeCountdownFormValues(nextValues);
   }, [countdown, dayStartHour, form, open]);
 
   const handleSave = async () => {
@@ -122,8 +146,11 @@ const CountdownFormModal: React.FC<CountdownFormModalProps> = ({
       const trimmedCustomCategory = typeof values.customCategory === 'string'
         ? values.customCategory.trim()
         : '';
+      const matchedBuiltInCategory = trimmedCustomCategory
+        ? COUNTDOWN_CATEGORIES.find((item) => item.label === trimmedCustomCategory)
+        : undefined;
       const finalCategory = values.category === 'Other'
-        ? (trimmedCustomCategory || 'Other')
+        ? (matchedBuiltInCategory?.value ?? (trimmedCustomCategory || 'Other'))
         : values.category;
 
       const targetCountdown = countdown ?? snapshotCountdown;
@@ -138,7 +165,7 @@ const CountdownFormModal: React.FC<CountdownFormModalProps> = ({
         motto: typeof values.motto === 'string' ? values.motto.trim() || undefined : undefined,
       };
       await onSave(input);
-      formDirtyRef.current = false;
+      initialSnapshotRef.current = serializeCountdownFormValues(form.getFieldsValue(true) as Record<string, unknown>);
     } catch (error) {
       if (!(error as { errorFields?: unknown })?.errorFields) {
         console.error('Countdown form save failed:', error);
@@ -156,7 +183,8 @@ const CountdownFormModal: React.FC<CountdownFormModalProps> = ({
 
   const confirmBeforeClose = () => {
     if (savingRef.current) return false;
-    if (!formDirtyRef.current && !form.isFieldsTouched()) return true;
+    const currentSerialized = serializeCountdownFormValues(form.getFieldsValue(true) as Record<string, unknown>);
+    if (currentSerialized === initialSnapshotRef.current) return true;
     if (!discardConfirmRef.current) {
       discardConfirmRef.current = modal.confirm({
         title: '尚未保存修改，是否直接关闭？',
@@ -166,7 +194,6 @@ const CountdownFormModal: React.FC<CountdownFormModalProps> = ({
         okType: 'danger',
         onOk: () => {
           discardConfirmRef.current = null;
-          formDirtyRef.current = false;
           onClose();
         },
         onCancel: () => {
@@ -202,7 +229,7 @@ const CountdownFormModal: React.FC<CountdownFormModalProps> = ({
       )}
       destroyOnHidden
     >
-      <Form form={form} layout="vertical" disabled={saving} className="paper-form-stack" onValuesChange={() => { formDirtyRef.current = true; }}>
+      <Form form={form} layout="vertical" disabled={saving} className="paper-form-stack">
         <Form.Item
           name="title"
           label="标题"

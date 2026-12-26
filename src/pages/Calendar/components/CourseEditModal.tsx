@@ -386,6 +386,22 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
             } catch {
               startOfWeek = 1;
             }
+            let loadedSemesters: Semester[] = Array.isArray(semestersPropRef.current) && semestersPropRef.current.length > 0
+              ? semestersPropRef.current
+              : [];
+            if (loadedSemesters.length === 0) {
+              try {
+                const readSemesters = await calendarRepository.readSemesters();
+                if (Array.isArray(readSemesters)) {
+                  loadedSemesters = readSemesters;
+                }
+              } catch {
+                loadedSemesters = currentSemesterRef.current ? [currentSemesterRef.current] : [];
+              }
+            }
+            if (loadedSemesters.length === 0 && currentSemesterRef.current) {
+              loadedSemesters = [currentSemesterRef.current];
+            }
             const loadedSemester = currentSemesterRef.current;
             const applicableSemester =
               loadedSemester
@@ -399,6 +415,8 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
               newSchedules: schedules,
               courseExceptions: existingExceptions,
               semester: applicableSemester,
+              semesters: loadedSemesters,
+              courseSemesterId: targetCourse.semesterId,
               startOfWeek,
             });
             for (const updatedException of updates) {

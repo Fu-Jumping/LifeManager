@@ -122,8 +122,8 @@ describe('ProjectCompanionProgressView', () => {
     expect(screen.getByText('截止 2026.08.31 · 已完成 4 / 10 次')).toBeInTheDocument();
     expect(screen.getByText('+2 次')).toBeInTheDocument();
 
-    // 详情面板 head「编辑项目」= 详情弹窗入口（补录/完整编辑/删除）。
-    fireEvent.click(screen.getAllByRole('button', { name: '编辑项目' })[0]);
+    // 详情面板 head「项目详情」= 详情弹窗入口（补录/完整编辑/删除）。
+    fireEvent.click(screen.getAllByRole('button', { name: '项目详情' })[0]);
     expect(onView).toHaveBeenCalledWith(speaking);
 
     // 行内编辑钮 = 原型紧凑编辑弹窗（原型 openPcModal，原型行 33546-33548）。

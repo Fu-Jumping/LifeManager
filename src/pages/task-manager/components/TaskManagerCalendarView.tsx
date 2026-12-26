@@ -5,7 +5,7 @@ import { PaperPopover } from '../../../components/paper';
 import dayjs from 'dayjs';
 import type { Dayjs } from 'dayjs';
 import type { AppSettings, Task } from '../../../types';
-import { getProjectKind, getProjectStatus, isProjectTask, PROJECT_STATUS_META } from '../../../services/projectRules';
+import { getProjectEffectiveRange, getProjectStatus, isProjectTask, PROJECT_STATUS_META } from '../../../services/projectRules';
 import { TASK_STATUSES } from '../../../utils/constants';
 import { formatTime } from '../../../utils/dateFormatting';
 import { resolveLogicalDate } from '../../../utils/logicalDate';
@@ -92,9 +92,32 @@ const TaskManagerCalendarView: React.FC<TaskManagerCalendarViewProps> = ({
         return;
       }
 
-      const isRangeTask =
-        task.dateMode === 'range' ||
-        (task.dateMode === 'progress' && getProjectKind(task) === 'stage');
+      if (isProjectTask(task)) {
+        const range = getProjectEffectiveRange(task, resolvedLogicalTodayKey, settings?.schedule?.dayStartHour);
+        const startRaw = range.startDate || range.endDate;
+        const endRaw = range.endDate || range.startDate;
+        if (!startRaw || !endRaw) return;
+
+        const parsedStart = dayjs(startRaw).startOf('day');
+        const parsedEnd = dayjs(endRaw).startOf('day');
+        if (!parsedStart.isValid() || !parsedEnd.isValid()) return;
+
+        const rangeStart = parsedEnd.isBefore(parsedStart, 'day') ? parsedEnd : parsedStart;
+        const rangeEnd = parsedEnd.isBefore(parsedStart, 'day') ? parsedStart : parsedEnd;
+        if (rangeEnd.isBefore(windowStart, 'day') || rangeStart.isAfter(windowEnd, 'day')) {
+          return;
+        }
+
+        let cursor = rangeStart.isBefore(windowStart, 'day') ? windowStart.clone() : rangeStart.clone();
+        const clampedEnd = rangeEnd.isAfter(windowEnd, 'day') ? windowEnd : rangeEnd;
+        while (cursor.isBefore(clampedEnd, 'day') || cursor.isSame(clampedEnd, 'day')) {
+          addTaskToDateMap(map, cursor.format('YYYY-MM-DD'), task);
+          cursor = cursor.add(1, 'day');
+        }
+        return;
+      }
+
+      const isRangeTask = task.dateMode === 'range';
 
       if (isRangeTask) {
         const startRaw = task.startDate || task.planDate || task.endDate;
@@ -127,7 +150,7 @@ const TaskManagerCalendarView: React.FC<TaskManagerCalendarViewProps> = ({
     });
 
     return map;
-  }, [currentPanelDate, tasks]);
+  }, [currentPanelDate, resolvedLogicalTodayKey, settings?.schedule?.dayStartHour, tasks]);
 
   const tasksByMonth = useMemo(() => {
     if (currentPanelMode !== 'year') {
@@ -159,9 +182,27 @@ const TaskManagerCalendarView: React.FC<TaskManagerCalendarViewProps> = ({
         return;
       }
 
-      const isRangeTask =
-        task.dateMode === 'range' ||
-        (task.dateMode === 'progress' && getProjectKind(task) === 'stage');
+      if (isProjectTask(task)) {
+        const range = getProjectEffectiveRange(task, resolvedLogicalTodayKey, settings?.schedule?.dayStartHour);
+        const startRaw = range.startDate || range.endDate;
+        const endRaw = range.endDate || range.startDate;
+        if (!startRaw || !endRaw) return;
+        const parsedStart = dayjs(startRaw).startOf('day');
+        const parsedEnd = dayjs(endRaw).startOf('day');
+        if (!parsedStart.isValid() || !parsedEnd.isValid()) return;
+        const rangeStart = parsedEnd.isBefore(parsedStart, 'day') ? parsedEnd : parsedStart;
+        const rangeEnd = parsedEnd.isBefore(parsedStart, 'day') ? parsedStart : parsedEnd;
+        if (rangeEnd.isBefore(yearStart, 'day') || rangeStart.isAfter(yearEnd, 'day')) return;
+        let cursor = (rangeStart.isBefore(yearStart, 'day') ? yearStart : rangeStart).startOf('month');
+        const clampedEnd = (rangeEnd.isAfter(yearEnd, 'day') ? yearEnd : rangeEnd).startOf('month');
+        while (cursor.isBefore(clampedEnd, 'month') || cursor.isSame(clampedEnd, 'month')) {
+          incrementMonth(cursor.format('YYYY-MM'), task.id);
+          cursor = cursor.add(1, 'month');
+        }
+        return;
+      }
+
+      const isRangeTask = task.dateMode === 'range';
 
       if (isRangeTask) {
         const startRaw = task.startDate || task.planDate || task.endDate;
@@ -192,7 +233,7 @@ const TaskManagerCalendarView: React.FC<TaskManagerCalendarViewProps> = ({
     });
 
     return new Map(Array.from(counts.entries(), ([key, set]) => [key, set.size]));
-  }, [currentPanelDate, currentPanelMode, tasks]);
+  }, [currentPanelDate, currentPanelMode, resolvedLogicalTodayKey, settings?.schedule?.dayStartHour, tasks]);
 
   const hasVisibleTasksInActiveView = useMemo(() => {
     if (currentPanelMode === 'year') {

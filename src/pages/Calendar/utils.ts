@@ -672,6 +672,8 @@ export const planCourseExceptionReconciliation = (params: {
     newSchedules: readonly CourseSchedule[];
     courseExceptions: readonly CourseException[];
     semester?: Semester | null;
+    semesters?: readonly Semester[] | null;
+    courseSemesterId?: string;
     startOfWeek?: 0 | 1;
 }): CourseExceptionReconciliationPlan => {
     const {
@@ -680,6 +682,8 @@ export const planCourseExceptionReconciliation = (params: {
         newSchedules,
         courseExceptions,
         semester,
+        semesters,
+        courseSemesterId,
         startOfWeek = 1,
     } = params;
     if (oldSchedules.length === 0) {
@@ -698,37 +702,60 @@ export const planCourseExceptionReconciliation = (params: {
         if (origWeekday === null) {
             continue;
         }
-        const origWeekNum = semester && isValidCalendarDate(ex.originalDate)
-            ? getSemesterWeek(dayjs(ex.originalDate), semester, startOfWeek)
+        let origSemester: Semester | null | undefined;
+        if (semesters && semesters.length > 0) {
+            if (courseSemesterId && courseSemesterId !== 'default') {
+                origSemester = semesters.find((s) => s.id === courseSemesterId && !s.deletedAt);
+            } else {
+                origSemester = isValidCalendarDate(ex.originalDate)
+                    ? resolveSemesterForWeek(semesters, ex.originalDate, startOfWeek)
+                    : semester;
+            }
+        } else {
+            origSemester = semester;
+        }
+        const origWeekNum = origSemester && isValidCalendarDate(ex.originalDate)
+            ? getSemesterWeek(dayjs(ex.originalDate), origSemester, startOfWeek)
             : 0;
         const matchingOldSlots = oldSchedules.filter((slot) =>
-            scheduleSlotMatchesOrigin(slot, origWeekday, origWeekNum, ex.originalStartTime, semester),
+            scheduleSlotMatchesOrigin(slot, origWeekday, origWeekNum, ex.originalStartTime, origSemester),
         );
         if (matchingOldSlots.length === 0) {
             continue;
         }
 
-        const primaryOldSlot = matchingOldSlots[0];
-        const migratedNewSlot = primaryOldSlot.id ? newById.get(primaryOldSlot.id) : undefined;
-        const migratedStillActiveOnOrigDate = Boolean(
-            migratedNewSlot
-            && weekdayMatchesSchedule(migratedNewSlot.dayOfWeek, origWeekday)
-            && (!semester || isCourseScheduleActiveInSemesterWeek(migratedNewSlot, origWeekNum, semester)),
-        );
+        const activeMigratedSlots: CourseSchedule[] = [];
+        for (const oldSlot of matchingOldSlots) {
+            const migratedNewSlot = oldSlot.id ? newById.get(oldSlot.id) : undefined;
+            if (
+                migratedNewSlot
+                && weekdayMatchesSchedule(migratedNewSlot.dayOfWeek, origWeekday)
+                && (!origSemester || isCourseScheduleActiveInSemesterWeek(migratedNewSlot, origWeekNum, origSemester))
+            ) {
+                activeMigratedSlots.push(migratedNewSlot);
+            }
+        }
 
-        if (migratedNewSlot && migratedStillActiveOnOrigDate) {
+        if (activeMigratedSlots.length > 0) {
             const existingStart = typeof ex.originalStartTime === 'string' ? ex.originalStartTime.trim() : '';
-            if (existingStart && existingStart !== migratedNewSlot.startTime) {
+            if (existingStart) {
+                if (!activeMigratedSlots.some((s) => s.startTime === existingStart)) {
+                    updates.push({
+                        ...ex,
+                        originalStartTime: activeMigratedSlots[0].startTime,
+                    });
+                }
+            } else if (matchingOldSlots.length > 1 && activeMigratedSlots.length === 1) {
                 updates.push({
                     ...ex,
-                    originalStartTime: migratedNewSlot.startTime,
+                    originalStartTime: activeMigratedSlots[0].startTime,
                 });
             }
             continue;
         }
 
         const stillBackedByAnotherNewSlot = newSchedules.some((slot) =>
-            scheduleSlotMatchesOrigin(slot, origWeekday, origWeekNum, ex.originalStartTime, semester),
+            scheduleSlotMatchesOrigin(slot, origWeekday, origWeekNum, ex.originalStartTime, origSemester),
         );
         if (!stillBackedByAnotherNewSlot) {
             deleteIds.push(ex.id);

@@ -509,6 +509,7 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
     event: React.PointerEvent<HTMLSpanElement>,
   ) => {
     if (column.resizable === false) return;
+    if (event.button !== 0) return;
 
     event.preventDefault();
     event.stopPropagation();

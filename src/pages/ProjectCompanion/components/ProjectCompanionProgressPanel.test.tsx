@@ -88,7 +88,7 @@ describe('ProjectCompanionProgressPanel', () => {
     await screen.findAllByText('阅读计划');
 
     // 打开详情弹窗，查看实时派生数据
-    fireEvent.click(screen.getAllByRole('button', { name: '编辑项目' })[0]);
+    fireEvent.click(screen.getAllByRole('button', { name: '项目详情' })[0]);
     expect(await screen.findByTestId('mock-info-modal')).toHaveTextContent('阅读计划:2');
 
     // 后台 DB_UPDATED_EVENT 刷新 tasks 后，viewingTask 同步变为最新进度

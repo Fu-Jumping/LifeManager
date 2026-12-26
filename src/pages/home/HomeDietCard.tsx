@@ -25,11 +25,13 @@ const HomeDietCard: React.FC<HomeDietCardProps> = ({ view, onOpenHealth }) => {
           <div className="lm-home-diet__water-value">
             <span className="lm-home-diet__water-number">{view.waterAmount}</span>
             <span className="lm-home-diet__water-unit">mL</span>
-            <img
-              src={belowGoal ? homeV1Assets.trendDownIcon : homeV1Assets.trendUpIcon}
-              alt=""
-              className="lm-home-diet__trend"
-            />
+            {view.waterAmount > 0 ? (
+              <img
+                src={belowGoal ? homeV1Assets.trendDownIcon : homeV1Assets.trendUpIcon}
+                alt=""
+                className="lm-home-diet__trend"
+              />
+            ) : null}
           </div>
           <span className="lm-home-diet__percent">{view.waterPercent}%</span>
         </div>

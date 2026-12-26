@@ -266,7 +266,7 @@ const CountdownTimerScene: React.FC<CountdownTimerSceneProps> = ({
   const [internalTick, setInternalTick] = useState(0);
 
   useEffect(() => {
-    if (!active || tick !== undefined) return undefined;
+    if (!active || tick !== undefined || countdowns.length === 0) return undefined;
     const bumpTick = () => setInternalTick((prev) => prev + 1);
     const handleVisibilityChange = () => {
       if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
@@ -283,18 +283,28 @@ const CountdownTimerScene: React.FC<CountdownTimerSceneProps> = ({
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       unsubscribePowerResume?.();
     };
-  }, [active, tick]);
+  }, [active, countdowns.length, tick]);
 
   const effectiveTick = tick ?? internalTick;
   const dayStartHour = settings?.schedule?.dayStartHour;
   const now = useMemo(() => {
     void effectiveTick;
     void active;
+    void countdowns.length;
     return dayjs();
-  }, [effectiveTick, active]);
+  }, [effectiveTick, active, countdowns.length]);
   const timeSliceKey = `${effectiveTick}:${now.format('YYYY-MM-DD HH:mm:ss')}`;
 
-  const categoryFor = (category: string) => COUNTDOWN_CATEGORIES.find((item) => item.value === category) || { label: category, value: 'Other', color: '#8d968b' };
+  const hasBuiltInOther = useMemo(
+    () => countdowns.some((item) => item.category === 'Other'),
+    [countdowns],
+  );
+  const categoryFor = (category: string) => {
+    const found = COUNTDOWN_CATEGORIES.find((item) => item.value === category);
+    if (found) return found;
+    const label = category === '其他' && hasBuiltInOther ? '其他（自定义）' : category;
+    return { label, value: 'Other', color: '#8d968b' };
+  };
   const targetLabel = (item: Countdown, metrics: CountdownMetrics) => {
     const target = resolveCountdownNextTarget(item.targetDate, {
       now,

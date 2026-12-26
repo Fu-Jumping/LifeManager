@@ -65,6 +65,7 @@ const buildProps = (overrides: Partial<React.ComponentProps<typeof CalendarInspe
   weekNum: 9,
   startHour: 8,
   endHour: 22,
+  logicalToday: dayjs('2026-05-03'),
   courses: [course],
   weekTasks: [task],
   allTasks: [task, backlogTask],
@@ -105,7 +106,7 @@ describe('CalendarInspector', () => {
     expect(screen.getByText('本周概览')).toBeInTheDocument();
     expect(screen.getByText('5/4 – 5/10 排期汇总')).toBeInTheDocument();
     expect(screen.getByText('本周课节')).toBeInTheDocument();
-    expect(screen.getByText('日程完成')).toBeInTheDocument();
+    expect(screen.getByText('定时日程完成')).toBeInTheDocument();
     expect(screen.getByText('总排期')).toBeInTheDocument();
     expect(screen.getByText('每日时长分布')).toBeInTheDocument();
     expect(screen.getByText('本周分类时长')).toBeInTheDocument();
@@ -486,7 +487,7 @@ describe('CalendarInspector', () => {
       allTasks: [overnightPrevRecurring],
       courses: [],
     });
-    expect(document.querySelector('.cal-ov-stats')).toHaveTextContent('0/1日程完成');
+    expect(document.querySelector('.cal-ov-stats')).toHaveTextContent('0/1定时日程完成');
     expect(document.querySelector('.cal-ov-stats')).toHaveTextContent('2.0h总排期');
 
     rerender(<CalendarInspector {...buildProps({

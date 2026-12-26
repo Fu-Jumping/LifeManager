@@ -4,6 +4,7 @@ import dayjs from 'dayjs';
 import type { DateMode, ProjectStatus, Task } from '../types';
 import { getProjectStatus } from '../services/projectRules';
 import { resolveLogicalDate } from '../utils/logicalDate';
+import { maxDaysInclusive } from '../utils/dayCountProgress';
 import {
   MAX_SAFE_PROGRESS_VALUE,
   fromMinutes,
@@ -157,7 +158,8 @@ function resolveFormProgressMetrics(
   totalBase: number;
 } {
   const progressType = values.progressType || 'count';
-  const progressUnit = values.progressUnit || (progressType === 'time' ? MINUTE_UNIT : DEFAULT_COUNT_UNIT);
+  const rawUnit = typeof values.progressUnit === 'string' ? values.progressUnit.trim() : '';
+  const progressUnit = rawUnit || (progressType === 'time' ? MINUTE_UNIT : DEFAULT_COUNT_UNIT);
   const progressTotal = values.progressTotal || 0;
   const isTimeMinute = progressType === 'time' && progressUnit !== DAY_UNIT;
   const totalBase = isTimeMinute
@@ -196,7 +198,8 @@ function deriveProjectStatusFromForm(
   resetTimeSpent?: boolean,
 ): ProjectStatus {
   const progressType = values.progressType || 'count';
-  const progressUnit = values.progressUnit || (progressType === 'time' ? MINUTE_UNIT : DEFAULT_COUNT_UNIT);
+  const rawUnit = typeof values.progressUnit === 'string' ? values.progressUnit.trim() : '';
+  const progressUnit = rawUnit || (progressType === 'time' ? MINUTE_UNIT : DEFAULT_COUNT_UNIT);
   const { currentBase, totalBase } = resolveFormProgressMetrics(
     values,
     previousValue,
@@ -339,12 +342,13 @@ function fromFormValues(
   const preserveCompletionMeta =
     projectStatus === 'completed' && previousMeta?.status === 'completed';
   const nextProgressType = values.progressType || 'count';
+  const trimmedUnit = typeof values.progressUnit === 'string' ? values.progressUnit.trim() : '';
   const nextProgressUnit =
     nextProgressType === 'time'
-      ? values.progressUnit === MINUTE_UNIT || values.progressUnit === HOUR_UNIT || values.progressUnit === DAY_UNIT
-        ? values.progressUnit
+      ? trimmedUnit === MINUTE_UNIT || trimmedUnit === HOUR_UNIT || trimmedUnit === DAY_UNIT
+        ? trimmedUnit
         : MINUTE_UNIT
-      : values.progressUnit || DEFAULT_COUNT_UNIT;
+      : trimmedUnit || DEFAULT_COUNT_UNIT;
   const stayingTimeMinute =
     nextProgressType === 'time'
     && nextProgressUnit !== DAY_UNIT
@@ -716,7 +720,8 @@ const TaskDateConfigModal: React.FC<Props> = ({
           }
 
           const nextProgressType = allValues.progressType || 'count';
-          const effectiveUnit = resolvedUnit || (nextProgressType === 'time' ? MINUTE_UNIT : DEFAULT_COUNT_UNIT);
+          const trimmedResolvedUnit = typeof resolvedUnit === 'string' ? resolvedUnit.trim() : '';
+          const effectiveUnit = trimmedResolvedUnit || (nextProgressType === 'time' ? MINUTE_UNIT : DEFAULT_COUNT_UNIT);
           const nextIsTimeMinute =
             allValues.dateMode === 'progress'
             && nextProgressType === 'time'
@@ -1026,7 +1031,8 @@ const TaskDateConfigModal: React.FC<Props> = ({
 
             const projectKind = (getFieldValue('projectKind') as FormValues['projectKind']) || 'stage';
             const progressType = (getFieldValue('progressType') as FormValues['progressType']) || 'count';
-            const progressUnit = (getFieldValue('progressUnit') as string | undefined)
+            const rawProgressUnit = getFieldValue('progressUnit') as string | undefined;
+            const progressUnit = (typeof rawProgressUnit === 'string' ? rawProgressUnit.trim() : '')
               || (progressType === 'time' ? MINUTE_UNIT : DEFAULT_COUNT_UNIT);
             const isHourUnit = progressType === 'time' && progressUnit === HOUR_UNIT;
             const totalMax = getMaxProgressInputValue(
@@ -1133,7 +1139,7 @@ const TaskDateConfigModal: React.FC<Props> = ({
                           style={{ width: '100%' }}
                         />
                       </Form.Item>
-                      <Form.Item name="progressUnit" label="单位" rules={[{ required: true, message: '请输入单位' }]}>
+                      <Form.Item name="progressUnit" label="单位" rules={[{ required: true, whitespace: true, message: '请输入单位' }]}>
                         {progressType === 'time' ? (
                           <Select
                             classNames={SELECT_POPUP_CLASS_NAMES}
@@ -1152,11 +1158,11 @@ const TaskDateConfigModal: React.FC<Props> = ({
                   </div>
                 </div>
 
-                {(progressType === 'count' || getFieldValue('progressUnit') === DAY_UNIT) && (
+                {(progressType === 'count' || progressUnit === DAY_UNIT) && (
                   <Form.Item
                     name="progressCurrent"
                     label="当前进度"
-                    dependencies={['progressTotal', 'progressType', 'progressUnit']}
+                    dependencies={['progressTotal', 'progressType', 'progressUnit', 'progressStart']}
                     rules={[
                       { required: true, message: '请输入当前进度' },
                       ({ getFieldValue }) => ({
@@ -1171,6 +1177,23 @@ const TaskDateConfigModal: React.FC<Props> = ({
                             && currentValue > totalValue
                           ) {
                             return Promise.reject(new Error(PROJECT_CURRENT_EXCEEDS_TOTAL_MESSAGE));
+                          }
+                          const rawUnit = getFieldValue('progressUnit') as string | undefined;
+                          const trimmedUnit = typeof rawUnit === 'string' ? rawUnit.trim() : '';
+                          if (trimmedUnit === DAY_UNIT && typeof currentValue === 'number' && Number.isFinite(currentValue)) {
+                            const progressStart = getFieldValue('progressStart') as dayjs.Dayjs | undefined;
+                            const startStr = progressStart ? progressStart.format('YYYY-MM-DD') : undefined;
+                            const todayStr = todayDayjsRef.current.format('YYYY-MM-DD');
+                            const elapsedMax = maxDaysInclusive(startStr, todayStr);
+                            if (Number.isFinite(elapsedMax) && currentValue > elapsedMax) {
+                              if (elapsedMax === 0) {
+                                return Promise.reject(new Error('项目尚未开始，当前进度只能为 0 天'));
+                              }
+                              if (startStr === todayStr) {
+                                return Promise.reject(new Error('今天开始最多可填 1 天'));
+                              }
+                              return Promise.reject(new Error(`开始至今最多可填 ${elapsedMax} 天`));
+                            }
                           }
                           return Promise.resolve();
                         },

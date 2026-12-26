@@ -377,6 +377,7 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
       });
   }, [allTasks, course?.linkedTaskIds, weekDays, weekScheduledTaskIdSet]);
 
+  const isViewingPastWeek = Boolean(weekDays[6] && weekDays[6].format('YYYY-MM-DD') < logicalTodayStr);
   const quickTargetDate = useMemo(() => {
     const plannedDateStr = task?.occurrenceMeta
       ? (task.planDate || task.startDate || task.occurrenceMeta.effectiveDate || task.occurrenceMeta.occurrenceDate)
@@ -390,26 +391,76 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
     if (canUsePlannedDate && plannedDateStr) {
       return dayjs(plannedDateStr);
     }
-    return weekDays.some((day) => day.isSame(logicalToday, 'day')) ? logicalToday : weekDays[0];
-  }, [logicalToday, logicalTodayStr, task, weekDateStrSet, weekDays]);
+    if (weekDays.some((day) => day.isSame(logicalToday, 'day')) || isViewingPastWeek) {
+      return logicalToday;
+    }
+    return weekDays[0];
+  }, [isViewingPastWeek, logicalToday, logicalTodayStr, task, weekDateStrSet, weekDays]);
   const quickTargetDateStr = quickTargetDate.format('YYYY-MM-DD');
   const isQuickTargetLogicalToday = quickTargetDateStr === logicalTodayStr;
 
   const quickSlot = useMemo(() => {
     if (!task || task.startTime) return null;
     const duration = Math.max(15, Math.min(180, Math.round(task.estimatedTime || DEFAULT_CALENDAR_TASK_MINUTES)));
-    const activeSessions = [
-      ...resolveActiveCourseSessionsForWeek(
-        courses,
-        weekDays,
-        weekNum,
+    let activeSessions: ReturnType<typeof resolveActiveCourseSessionsForWeek>;
+    let targetTasks: Task[];
+    if (isQuickTargetLogicalToday && isViewingPastWeek) {
+      const sourceCourses = allCourses ?? courses;
+      const targetSemester = semesters
+        ? resolveSemesterForWeek(semesters, quickTargetDateStr, startOfWeek)
+        : activeSemester;
+      const targetWeekNum = getSemesterWeek(quickTargetDate, targetSemester, startOfWeek);
+      const targetSessions = resolveActiveCourseSessionsForWeek(
+        sourceCourses,
+        [quickTargetDate],
+        targetWeekNum,
         courseExceptions,
-        activeSemester,
+        targetSemester,
         semesters,
         startOfWeek,
-      ),
-      ...prevWeekOvernightCourseSlots,
-    ];
+      );
+      const prevDayObj = quickTargetDate.subtract(1, 'day');
+      const prevDateStr = prevDayObj.format('YYYY-MM-DD');
+      const prevSemester = semesters
+        ? resolveSemesterForWeek(semesters, prevDateStr, startOfWeek)
+        : activeSemester;
+      const prevWeekNum = getSemesterWeek(prevDayObj, prevSemester, startOfWeek);
+      const prevOvernightSessions = resolveActiveCourseSessionsForWeek(
+        sourceCourses,
+        [prevDayObj],
+        prevWeekNum,
+        courseExceptions,
+        prevSemester,
+        semesters,
+        startOfWeek,
+      ).filter((session) => (
+        isOvernightTimeRange(session.startTime, session.endTime)
+        && parseTimeToMinutes(session.endTime) > 0
+      ));
+      activeSessions = [...targetSessions, ...prevOvernightSessions];
+      const nonRecurring = allTasks.filter((item) => !item.deletedAt && item.dateMode !== 'recurring');
+      const recurringForTarget = resolveTasksForDateRange(
+        { tasks: allTasks, taskOccurrences },
+        { startDate: prevDateStr, endDate: quickTargetDateStr, startOfWeek },
+      );
+      targetTasks = Array.from(
+        new Map([...nonRecurring, ...recurringForTarget].map((item) => [item.id, item])).values(),
+      );
+    } else {
+      activeSessions = [
+        ...resolveActiveCourseSessionsForWeek(
+          courses,
+          weekDays,
+          weekNum,
+          courseExceptions,
+          activeSemester,
+          semesters,
+          startOfWeek,
+        ),
+        ...prevWeekOvernightCourseSlots,
+      ];
+      targetTasks = allScheduleTasks;
+    }
     const minStartMinutes = resolveQuickSlotMinStartMinutes({
       dateStr: quickTargetDateStr,
       logicalTodayStr,
@@ -422,23 +473,29 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
       startHour,
       endHour,
       courseSessions: activeSessions,
-      tasks: allScheduleTasks,
+      tasks: targetTasks,
       minStartMinutes,
     });
   }, [
     activeSemester,
+    allCourses,
     allScheduleTasks,
+    allTasks,
     courseExceptions,
     courses,
     effectiveNow,
     endHour,
+    isQuickTargetLogicalToday,
+    isViewingPastWeek,
     logicalTodayStr,
     prevWeekOvernightCourseSlots,
+    quickTargetDate,
     quickTargetDateStr,
     semesters,
     startHour,
     startOfWeek,
     task,
+    taskOccurrences,
     weekDays,
     weekNum,
   ]);
@@ -459,7 +516,7 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
       </div>
       <div className="cal-ov-stats">
         <div className="cal-ov-stat"><strong>{courseSlots.length}</strong><span>本周课节</span></div>
-        <div className="cal-ov-stat"><strong>{summary.completed}/{summary.total}</strong><span>日程完成</span></div>
+        <div className="cal-ov-stat"><strong>{summary.completed}/{summary.total}</strong><span>定时日程完成</span></div>
         <div className="cal-ov-stat"><strong>{(summary.totalMins / 60).toFixed(1)}h</strong><span>总排期</span></div>
       </div>
       <div className="cal-ov-block">
@@ -686,8 +743,12 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
             onClick={() => {
               const trimmed = courseNote.trim();
               if (onCoursePatch) {
-                void onCoursePatch(course.id, (latest) => ({ ...latest, note: trimmed }));
-              } else {
+                void onCoursePatch(course.id, (latest) => (
+                  (latest.note ?? '') === trimmed
+                    ? latest
+                    : { ...latest, note: trimmed }
+                ));
+              } else if ((course.note ?? '') !== trimmed) {
                 onCourseUpdate({ ...course, note: trimmed });
               }
             }}
@@ -830,7 +891,9 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
                 disabled={Boolean(quickSchedulingIds?.has(task.id))}
                 onClick={() => onQuickSchedule(task)}
               >
-                排入 {quickSlot.date.slice(5).replace('-', '/')} {formatCalendarTime(quickSlot.start, timeFormat)}–{formatCalendarTime(quickSlot.end, timeFormat)}
+                {isViewingPastWeek && isQuickTargetLogicalToday
+                  ? `排入今天 ${formatCalendarTime(quickSlot.start, timeFormat)}–${formatCalendarTime(quickSlot.end, timeFormat)}`
+                  : `排入 ${quickSlot.date.slice(5).replace('-', '/')} ${formatCalendarTime(quickSlot.start, timeFormat)}–${formatCalendarTime(quickSlot.end, timeFormat)}`}
               </button>
             ) : (
               <button

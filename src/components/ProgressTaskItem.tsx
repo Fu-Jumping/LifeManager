@@ -287,7 +287,7 @@ const ProgressTaskItem: React.FC<ProgressTaskItemProps> = ({
       </div> : null}
 
       <div className="progress-task-item__actions" style={compact ? undefined : { display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-        {metrics?.isTime ? (
+        {isTimeUnitProgress ? (
           <Space className="progress-task-item__time-actions">
             <DSButton
               size="sm"
