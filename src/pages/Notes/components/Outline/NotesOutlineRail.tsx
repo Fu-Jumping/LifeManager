@@ -15,6 +15,9 @@ type NotesOutlineRailProps = {
   documentKey?: string | number | null;
 };
 
+const LARGE_DOC_DEBOUNCE_THRESHOLD = 16_384;
+const LARGE_DOC_STATS_DEBOUNCE_MS = 200;
+
 const NotesOutlineRail: React.FC<NotesOutlineRailProps> = ({
   markdown,
   onSelectHeading,
@@ -23,11 +26,44 @@ const NotesOutlineRail: React.FC<NotesOutlineRailProps> = ({
   documentKey,
 }) => {
   const scrollbar = useTransientScrollbar();
-  const headings = useMemo(() => parseNotesOutline(markdown), [markdown]);
-  const charCount = useMemo(() => countNotesCharacters(markdown), [markdown]);
+  const [settledInput, setSettledInput] = useState<{
+    documentKey: string | number | null | undefined;
+    markdown: string;
+  }>(() => ({ documentKey, markdown }));
+
+  const shouldEvaluateSync =
+    markdown.length <= LARGE_DOC_DEBOUNCE_THRESHOLD
+    || settledInput.documentKey !== documentKey;
+  const effectiveMarkdown = shouldEvaluateSync ? markdown : settledInput.markdown;
+
+  useEffect(() => {
+    if (
+      markdown.length <= LARGE_DOC_DEBOUNCE_THRESHOLD
+      || settledInput.documentKey !== documentKey
+    ) {
+      setSettledInput((prev) => (
+        prev.documentKey === documentKey && prev.markdown === markdown
+          ? prev
+          : { documentKey, markdown }
+      ));
+      return;
+    }
+    if (settledInput.markdown === markdown) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setSettledInput({ documentKey, markdown });
+    }, LARGE_DOC_STATS_DEBOUNCE_MS);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [documentKey, markdown, settledInput.documentKey, settledInput.markdown]);
+
+  const headings = useMemo(() => parseNotesOutline(effectiveMarkdown), [effectiveMarkdown]);
+  const charCount = useMemo(() => countNotesCharacters(effectiveMarkdown), [effectiveMarkdown]);
   const paragraphCount = useMemo(() => (
-    String(markdown || '').split(/\n\s*\n/).filter((paragraph) => paragraph.trim()).length
-  ), [markdown]);
+    String(effectiveMarkdown || '').split(/\n\s*\n/).filter((paragraph) => paragraph.trim()).length
+  ), [effectiveMarkdown]);
   const readMinutes = Math.max(1, Math.ceil(charCount / 320));
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
 

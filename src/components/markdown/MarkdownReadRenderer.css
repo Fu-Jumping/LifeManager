@@ -120,6 +120,15 @@
 .markdown-read-prose h1,
 .markdown-read-prose h2,
 .markdown-read-prose h3,
+.markdown-read-prose h4,
+.markdown-read-prose h5,
+.markdown-read-prose h6 {
+  scroll-margin-block-start: 16px;
+}
+
+.markdown-read-prose h1,
+.markdown-read-prose h2,
+.markdown-read-prose h3,
 .markdown-read-prose h4 {
   color: var(--lm-paper-text, #1B1C1A);
   font-weight: 600;

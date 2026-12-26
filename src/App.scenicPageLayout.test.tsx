@@ -267,31 +267,21 @@ describe('App full-bleed page layout', () => {
     await screen.findByTestId('daily-summary-page');
     await expectScenicShell();
 
-    fireEvent.click(await screen.findByTestId('sidebar-nav-2'));
-    expect(screen.getByTestId('lm-page-transition-layer')).toHaveAttribute('data-page-key', '2');
-    await screen.findByTestId('task-manager-page');
-    await expectScenicShell();
+    const navigateAndVerify = async (key: string, pageTestId: string) => {
+      await waitFor(() => {
+        fireEvent.click(screen.getByTestId(`sidebar-nav-${key}`));
+        expect(screen.getByTestId('lm-page-transition-layer')).toHaveAttribute('data-page-key', key);
+      });
+      await screen.findByTestId(pageTestId);
+      await expectScenicShell();
+    };
 
-    fireEvent.click(await screen.findByTestId('sidebar-nav-3'));
-    await screen.findByTestId('focus-page');
-    await expectScenicShell();
-
-    fireEvent.click(await screen.findByTestId('sidebar-nav-4'));
-    await screen.findByTestId('statistics-page');
-    await expectScenicShell();
-
-    fireEvent.click(await screen.findByTestId('sidebar-nav-7'));
-    await screen.findByTestId('calendar-page');
-    await expectScenicShell();
-
-    fireEvent.click(await screen.findByTestId('sidebar-nav-8'));
-    await screen.findByTestId('health-record-figma-scene');
-    await expectScenicShell();
-
-    fireEvent.click(await screen.findByTestId('sidebar-nav-9'));
-    await screen.findByTestId('notes-page');
-    await expectScenicShell();
-
+    await navigateAndVerify('2', 'task-manager-page');
+    await navigateAndVerify('3', 'focus-page');
+    await navigateAndVerify('4', 'statistics-page');
+    await navigateAndVerify('7', 'calendar-page');
+    await navigateAndVerify('8', 'health-record-figma-scene');
+    await navigateAndVerify('9', 'notes-page');
   });
 
   it('groups the sidebar and titlebar into shell chrome while keeping the content viewport separate', async () => {

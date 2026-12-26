@@ -14,6 +14,7 @@ import type {
   ResolvedColorMode,
   StartupThemeSnapshot,
 } from '../types';
+import type { TempColorModeOverridePayload } from '../types/electronApi';
 import {
   ThemeContext,
   type TempColorModeOverride,
@@ -420,9 +421,22 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const colorModePrefRef = useRef<ColorModePreference>(colorModePref);
   const resolvedColorModeRef = useRef<ResolvedColorMode>('light');
   const activeTempOverrideRef = useRef<TempColorModeOverride | null>(null);
+  const lastSyncedTempOverrideKeyRef = useRef<string>('null');
   const systemPrefersDarkRef = useRef<boolean>(systemPrefersDark);
   colorModePrefRef.current = colorModePref;
   systemPrefersDarkRef.current = systemPrefersDark;
+
+  const syncTempOverrideToMain = useCallback((nextOverride: TempColorModeOverride | null) => {
+    const payload: TempColorModeOverridePayload = nextOverride
+      ? { colorMode: nextOverride.mode, pref: nextOverride.pref }
+      : null;
+    const nextKey = payload ? `${payload.pref}:${payload.colorMode}` : 'null';
+    if (lastSyncedTempOverrideKeyRef.current === nextKey) {
+      return;
+    }
+    lastSyncedTempOverrideKeyRef.current = nextKey;
+    window.electronAPI?.syncTempColorModeOverride?.(payload);
+  }, []);
 
   const triggerThemeTransition = useCallback(() => {
     if (typeof document === 'undefined') return;
@@ -444,7 +458,10 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         window.clearTimeout(appearancePersistTimerRef.current);
         appearancePersistTimerRef.current = null;
       }
-      if (Object.keys(pendingAppearancePatchRef.current).length > 0) {
+      if (
+        Object.keys(pendingAppearancePatchRef.current).length > 0
+        || pendingGeneralThemeRef.current !== undefined
+      ) {
         void flushAppearancePersistRef.current();
       }
     };
@@ -559,7 +576,9 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           || (tempColorOverride.cycleKey !== undefined && tempColorOverride.cycleKey !== currentCycleKey)
         ) {
           triggerThemeTransition();
+          activeTempOverrideRef.current = null;
           setTempColorOverride(null);
+          syncTempOverrideToMain(null);
         }
       }
     };
@@ -579,7 +598,7 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       window.removeEventListener('focus', syncClockAndScheduleOverride);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, [colorModePref, themeTimeAuto, tempColorOverride, triggerThemeTransition]);
+  }, [colorModePref, themeTimeAuto, tempColorOverride, triggerThemeTransition, syncTempOverrideToMain]);
 
   const nowForRender = useMemo(() => {
     void clockTick;
@@ -621,6 +640,10 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     applyAppearanceToDom(resolvedTheme, resolvedColorMode);
   }, [resolvedTheme, resolvedColorMode]);
 
+  useEffect(() => {
+    syncTempOverrideToMain(activeTempOverride);
+  }, [activeTempOverride, syncTempOverrideToMain]);
+
   const flushAppearancePersist = useCallback(async () => {
     const patch = pendingAppearancePatchRef.current;
     const generalThemePatch = pendingGeneralThemeRef.current;
@@ -632,13 +655,11 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     pendingGeneralThemeRef.current = undefined;
     appearancePersistInFlightRef.current = true;
     try {
-      const { updateDeviceSettings, updateUserSettings } = await import('../commands/settings');
-      if (Object.keys(patch).length > 0) {
-        await updateDeviceSettings({ interface: patch });
-      }
-      if (generalThemePatch !== undefined) {
-        await updateUserSettings({ general: { theme: generalThemePatch } });
-      }
+      const { saveSettings } = await import('../commands/settings');
+      await saveSettings({
+        ...(Object.keys(patch).length > 0 ? { interface: patch } : {}),
+        ...(generalThemePatch !== undefined ? { general: { theme: generalThemePatch } } : {}),
+      });
       if (seq === appearanceSeqRef.current) {
         lastPersistedSnapshotRef.current = {
           colorModePref: patch.colorModePref ?? lastPersistedSnapshotRef.current.colorModePref,
@@ -756,12 +777,18 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     resolvedColorModeRef.current = resolveColorMode(mode, new Date(), systemPrefersDarkRef.current);
     setColorModePref(mode);
     setTempColorOverride(null);
+    syncTempOverrideToMain(null);
     if (options?.persist === false) {
       cancelPendingAppearancePersist(['colorModePref']);
       return;
     }
     await persistInterfaceAppearance({ colorModePref: mode });
-  }, [cancelPendingAppearancePersist, persistInterfaceAppearance, triggerThemeTransition]);
+  }, [
+    cancelPendingAppearancePersist,
+    persistInterfaceAppearance,
+    syncTempOverrideToMain,
+    triggerThemeTransition,
+  ]);
 
   const setThemeAccent = useCallback(async (
     accent: ThemeMode,
@@ -826,6 +853,7 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         activeTempOverrideRef.current = null;
         resolvedColorModeRef.current = restoredMode;
         setTempColorOverride(null);
+        syncTempOverrideToMain(null);
         return {
           mode: restoredMode,
           message: `已恢复昼夜自动（当前为「${restoredLabel}」）`,
@@ -840,6 +868,7 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       activeTempOverrideRef.current = nextOverride;
       resolvedColorModeRef.current = nextMode;
       setTempColorOverride(nextOverride);
+      syncTempOverrideToMain(nextOverride);
       return {
         mode: nextMode,
         message: `已临时切为「${nextLabel}」，将在${nextBoundary}恢复昼夜自动`,
@@ -855,6 +884,7 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         activeTempOverrideRef.current = null;
         resolvedColorModeRef.current = restoredMode;
         setTempColorOverride(null);
+        syncTempOverrideToMain(null);
         return {
           mode: restoredMode,
           message: `已恢复跟随系统（当前为「${restoredLabel}」）`,
@@ -866,6 +896,7 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       activeTempOverrideRef.current = nextOverride;
       resolvedColorModeRef.current = nextMode;
       setTempColorOverride(nextOverride);
+      syncTempOverrideToMain(nextOverride);
       return {
         mode: nextMode,
         message: `已临时切为「${nextLabel}」（再点一次恢复跟随系统）`,
@@ -895,7 +926,7 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       message: `已切换外观为「${nextLabel}」`,
       isTempOverride: false,
     };
-  }, [setAppearanceMode, triggerThemeTransition]);
+  }, [setAppearanceMode, syncTempOverrideToMain, triggerThemeTransition]);
 
   const isDarkMode = resolvedColorMode === 'dark';
 

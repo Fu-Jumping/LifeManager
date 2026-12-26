@@ -856,9 +856,11 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
                 updateAiEndpointNeedsKeyConfirm(false);
               }
               aiCommittedKeyValueRef.current = null;
-              if (aiKeyDraftRef.current === req.value && visibleRef.current) {
+              if (aiKeyDraftRef.current === req.value || !pendingAiKeyWriteRef.current) {
                 aiKeyDraftRef.current = '';
-                setAiKeyDraft('');
+                if (visibleRef.current) {
+                  setAiKeyDraft('');
+                }
               }
               if (visibleRef.current) {
                 invalidateAiValidationState({ persistNull: true });
@@ -900,7 +902,19 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
           } catch (error) {
             lastAttemptSucceeded = false;
             console.error('Failed to persist AI API key', error);
-            const friendly = toAppUserFriendlyError(error, 'AI API Key 保存失败');
+            if (req.forceClear) {
+              aiKeyPendingForceClearRef.current = false;
+              if (!aiKeyDraftRef.current.trim()) {
+                const restoredDraft = aiCommittedKeyValueRef.current ?? '';
+                aiKeyDraftRef.current = restoredDraft;
+                if (visibleRef.current) {
+                  setAiKeyDraft(restoredDraft);
+                }
+              }
+            }
+            const friendly = req.forceClear
+              ? '清除 AI API Key 失败，原密钥仍保留，请重试'
+              : toAppUserFriendlyError(error, 'AI API Key 保存失败');
             if (visibleRef.current) {
               setAiKeySaveError(friendly);
               setAiKeySaveStatus('error');
@@ -2359,13 +2373,6 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
                   onAiKeyDraftChange={handleAiKeyDraftChange}
                   onAiKeySaveClick={() => void flushAiApiKeyPersist({ showSavedToast: true })}
                   onAiKeyClearClick={() => {
-                    aiKeyTouchedRef.current = true;
-                    aiKeyClearedInSessionRef.current = true;
-                    confirmedKeyEndpointRef.current = null;
-                    hydratedAiEndpointRef.current = null;
-                    updateAiEndpointNeedsKeyConfirm(false);
-                    aiKeyDraftRef.current = '';
-                    setAiKeyDraft('');
                     void flushAiApiKeyPersist({
                       showSavedToast: true,
                       forceClear: true,

@@ -46,6 +46,7 @@ export interface LmCliDeps {
 interface ParsedCliArgs {
   positionals: string[];
   flags: Map<string, string | boolean>;
+  flagErrors: string[];
 }
 
 const VALID_SCOPES: ReadonlySet<BridgeScope> = new Set([
@@ -74,9 +75,66 @@ const BOOLEAN_FLAGS = new Set([
   'daily-plan',
 ]);
 
+const COMMON_FLAGS = ['json', 'help', 'h', 'user-data-dir'] as const;
+const BRIDGE_COMMON_FLAGS = [...COMMON_FLAGS, 'client', 'scope', 'group'] as const;
+const ARGS_FLAGS = ['args', 'args-file', 'args-base64'] as const;
+const TOOL_EXEC_FLAGS = [...BRIDGE_COMMON_FLAGS, 'dry-run', 'batch', 'batch-id'] as const;
+
+const COMMAND_ALLOWED_FLAGS: Record<string, ReadonlySet<string>> = {
+  undo: new Set([...BRIDGE_COMMON_FLAGS, 'undo', 'force']),
+  'config generate': new Set([
+    ...BRIDGE_COMMON_FLAGS,
+    'transport',
+    'cli-entry',
+    'bridge-url',
+    'token',
+    'all',
+  ]),
+  'mcp-stdio': new Set([...BRIDGE_COMMON_FLAGS]),
+  status: new Set([...BRIDGE_COMMON_FLAGS]),
+  snapshot: new Set([...TOOL_EXEC_FLAGS, 'date']),
+  query: new Set([
+    ...TOOL_EXEC_FLAGS,
+    ...ARGS_FLAGS,
+    'collection',
+    'date-start',
+    'date-end',
+    'keyword',
+    'search',
+    'limit',
+  ]),
+  tool: new Set([...TOOL_EXEC_FLAGS, ...ARGS_FLAGS]),
+  'batch begin': new Set([...BRIDGE_COMMON_FLAGS, 'summary']),
+  'batch commit': new Set([...BRIDGE_COMMON_FLAGS, 'batch', 'batch-id']),
+  'batch undo': new Set([...BRIDGE_COMMON_FLAGS, 'batch', 'batch-id', 'force']),
+  'tasks list': new Set([...TOOL_EXEC_FLAGS, ...ARGS_FLAGS, 'status', 'date', 'limit']),
+  'tasks create': new Set([
+    ...TOOL_EXEC_FLAGS,
+    ...ARGS_FLAGS,
+    'title',
+    'plan-date',
+    'quadrant',
+    'scene',
+    'daily-plan',
+    'estimated-time',
+  ]),
+  'tasks reschedule': new Set([
+    ...TOOL_EXEC_FLAGS,
+    ...ARGS_FLAGS,
+    'ids',
+    'plan-date',
+    'start-time',
+    'end-time',
+  ]),
+  'notes search': new Set([...TOOL_EXEC_FLAGS, ...ARGS_FLAGS, 'query', 'limit']),
+  'notes read': new Set([...TOOL_EXEC_FLAGS, ...ARGS_FLAGS, 'path']),
+  'notes meta-set': new Set([...TOOL_EXEC_FLAGS, ...ARGS_FLAGS, 'path', 'tags', 'starred']),
+};
+
 const parseArgv = (argv: readonly string[]): ParsedCliArgs => {
   const positionals: string[] = [];
   const flags = new Map<string, string | boolean>();
+  const flagErrors: string[] = [];
 
   for (let i = 0; i < argv.length; i += 1) {
     const token = argv[i];
@@ -99,13 +157,27 @@ const parseArgv = (argv: readonly string[]): ParsedCliArgs => {
     if (eqIdx > 2) {
       const key = token.slice(2, eqIdx);
       const val = token.slice(eqIdx + 1);
-      flags.set(key, val);
+      if (BOOLEAN_FLAGS.has(key)) {
+        if (val !== 'true' && val !== 'false') {
+          flagErrors.push(`布尔参数 --${key} 仅支持 true 或 false，当前为 ${val}`);
+        } else {
+          flags.set(key, val === 'true');
+        }
+      } else {
+        flags.set(key, val);
+      }
       continue;
     }
 
     const key = token.slice(2);
     if (BOOLEAN_FLAGS.has(key)) {
-      flags.set(key, true);
+      const next = argv[i + 1];
+      if (next === 'true' || next === 'false') {
+        flags.set(key, next === 'true');
+        i += 1;
+      } else {
+        flags.set(key, true);
+      }
       continue;
     }
 
@@ -118,7 +190,7 @@ const parseArgv = (argv: readonly string[]): ParsedCliArgs => {
     }
   }
 
-  return { positionals, flags };
+  return { positionals, flags, flagErrors };
 };
 
 const getStringFlag = (flags: Map<string, string | boolean>, key: string): string | undefined => {
@@ -210,7 +282,9 @@ const mapErrorToExitCode = (errorCode?: string, httpStatus?: number): CliExitCod
   if (
     normalized === 'INVALID_ARGS'
     || normalized === 'NOT_FOUND'
+    || normalized === 'BATCH_NOT_FOUND'
     || httpStatus === 400
+    || httpStatus === 404
     || httpStatus === 422
   ) {
     return CLI_EXIT_CODES.INVALID_ARGS;
@@ -358,7 +432,7 @@ export const runCli = async (
   const runStdio = deps.runStdioProxy ?? runMcpStdioProxy;
   const env = deps.env ?? process.env;
 
-  const { positionals, flags } = parseArgv(argv);
+  const { positionals, flags, flagErrors } = parseArgv(argv);
   const jsonMode = hasBoolFlag(flags, 'json');
   const dryRun = hasBoolFlag(flags, 'dry-run');
 
@@ -379,7 +453,35 @@ export const runCli = async (
     return code;
   };
 
-  if (hasBoolFlag(flags, 'help') || (positionals.length === 0 && flags.get('undo') === undefined)) {
+  if (flagErrors.length > 0) {
+    return emitError(flagErrors[0]!, CLI_EXIT_CODES.INVALID_ARGS, {
+      errorCode: 'INVALID_ARGS',
+    });
+  }
+
+  const validateCommandFlags = (commandKey: string): CliExitCode | null => {
+    const allowed = COMMAND_ALLOWED_FLAGS[commandKey];
+    if (!allowed) return null;
+    for (const key of flags.keys()) {
+      if (!allowed.has(key)) {
+        return emitError(`命令 "${commandKey}" 不支持参数 --${key}`, CLI_EXIT_CODES.INVALID_ARGS, {
+          errorCode: 'INVALID_ARGS',
+        });
+      }
+    }
+    return null;
+  };
+
+  if (hasBoolFlag(flags, 'help') || (positionals.length === 0 && !flags.has('undo'))) {
+    if (!hasBoolFlag(flags, 'help') && positionals.length === 0 && !flags.has('undo')) {
+      for (const key of flags.keys()) {
+        if (!(COMMON_FLAGS as readonly string[]).includes(key)) {
+          return emitError(`未知参数 --${key}`, CLI_EXIT_CODES.INVALID_ARGS, {
+            errorCode: 'INVALID_ARGS',
+          });
+        }
+      }
+    }
     stdout(`${renderHelpText()}\n`);
     return CLI_EXIT_CODES.SUCCESS;
   }
@@ -413,10 +515,9 @@ export const runCli = async (
 
   // Shorthand `--undo <batchId>` or `undo <batchId>`
   const undoFlagVal = flags.get('undo');
-  if (
-    (typeof undoFlagVal === 'string' && undoFlagVal.trim() && positionals.length === 0)
-    || primary === 'undo'
-  ) {
+  if ((flags.has('undo') && positionals.length === 0) || primary === 'undo') {
+    const flagErr = validateCommandFlags('undo');
+    if (flagErr !== null) return flagErr;
     const targetBatchId =
       typeof undoFlagVal === 'string' && undoFlagVal.trim()
         ? undoFlagVal.trim()
@@ -431,7 +532,7 @@ export const runCli = async (
       const force = hasBoolFlag(flags, 'force');
       const res = await callBridgeJson<BridgeBatchOperationResult>(bridge, '/v1/batch/undo', {
         method: 'POST',
-        body: { batchId: targetBatchId, ...(force ? { force: true } : {}) },
+        body: { batchId: targetBatchId, ...(flags.has('force') ? { force } : {}) },
         fetchFn,
         clientId,
         scope,
@@ -469,6 +570,8 @@ export const runCli = async (
         errorCode: 'INVALID_ARGS',
       });
     }
+    const flagErr = validateCommandFlags('config generate');
+    if (flagErr !== null) return flagErr;
     const transportRaw = getStringFlag(flags, 'transport') ?? 'stdio';
     if (transportRaw !== 'stdio' && transportRaw !== 'http') {
       return emitError(`--transport 仅支持 stdio 或 http`, CLI_EXIT_CODES.INVALID_ARGS, {
@@ -549,6 +652,8 @@ export const runCli = async (
 
   // `mcp-stdio`
   if (primary === 'mcp-stdio') {
+    const flagErr = validateCommandFlags('mcp-stdio');
+    if (flagErr !== null) return flagErr;
     try {
       await runStdio({
         ...connectionOptions,
@@ -634,6 +739,8 @@ export const runCli = async (
   };
 
   if (primary === 'status') {
+    const flagErr = validateCommandFlags('status');
+    if (flagErr !== null) return flagErr;
     try {
       const bridge = await ensureOnline(connectionOptions);
       const res = await callBridgeJson<Record<string, unknown>>(bridge, '/v1/status', {
@@ -663,11 +770,15 @@ export const runCli = async (
   }
 
   if (primary === 'snapshot') {
+    const flagErr = validateCommandFlags('snapshot');
+    if (flagErr !== null) return flagErr;
     const date = getStringFlag(flags, 'date');
     return executeBridgeTool('context.get_daily_snapshot', date ? { date } : {});
   }
 
   if (primary === 'query') {
+    const flagErr = validateCommandFlags('query');
+    if (flagErr !== null) return flagErr;
     const parsedArgs = await resolveArgsObjectFromFlags(flags, deps.cwd);
     if (!parsedArgs.ok) {
       return emitError(parsedArgs.error, CLI_EXIT_CODES.INVALID_ARGS, { errorCode: 'INVALID_ARGS' });
@@ -703,6 +814,8 @@ export const runCli = async (
   }
 
   if (primary === 'tool') {
+    const flagErr = validateCommandFlags('tool');
+    if (flagErr !== null) return flagErr;
     const toolName = positionals[1]?.trim();
     if (!toolName) {
       return emitError('请指定工具名称: lm tool <toolName>', CLI_EXIT_CODES.INVALID_ARGS, {
@@ -718,6 +831,20 @@ export const runCli = async (
 
   if (primary === 'batch') {
     const sub = positionals[1];
+    if (sub === 'begin') {
+      const flagErr = validateCommandFlags('batch begin');
+      if (flagErr !== null) return flagErr;
+    } else if (sub === 'commit') {
+      const flagErr = validateCommandFlags('batch commit');
+      if (flagErr !== null) return flagErr;
+    } else if (sub === 'undo') {
+      const flagErr = validateCommandFlags('batch undo');
+      if (flagErr !== null) return flagErr;
+    } else {
+      return emitError(`未知 batch 子命令: ${sub ?? '(空)'}`, CLI_EXIT_CODES.INVALID_ARGS, {
+        errorCode: 'INVALID_ARGS',
+      });
+    }
     try {
       const bridge = await ensureOnline(connectionOptions);
       if (sub === 'begin') {
@@ -755,7 +882,10 @@ export const runCli = async (
         const force = sub === 'undo' && hasBoolFlag(flags, 'force');
         const res = await callBridgeJson<BridgeBatchOperationResult>(bridge, endpoint, {
           method: 'POST',
-          body: { batchId: targetBatchId, ...(force ? { force: true } : {}) },
+          body: {
+            batchId: targetBatchId,
+            ...(sub === 'undo' && flags.has('force') ? { force } : {}),
+          },
           fetchFn,
           clientId,
           scope,
@@ -792,6 +922,20 @@ export const runCli = async (
 
   if (primary === 'tasks') {
     const sub = positionals[1];
+    if (sub === 'list') {
+      const flagErr = validateCommandFlags('tasks list');
+      if (flagErr !== null) return flagErr;
+    } else if (sub === 'create') {
+      const flagErr = validateCommandFlags('tasks create');
+      if (flagErr !== null) return flagErr;
+    } else if (sub === 'reschedule') {
+      const flagErr = validateCommandFlags('tasks reschedule');
+      if (flagErr !== null) return flagErr;
+    } else {
+      return emitError(`未知 tasks 子命令: ${sub ?? '(空)'}`, CLI_EXIT_CODES.INVALID_ARGS, {
+        errorCode: 'INVALID_ARGS',
+      });
+    }
     const parsedArgs = await resolveArgsObjectFromFlags(flags, deps.cwd);
     if (!parsedArgs.ok) {
       return emitError(parsedArgs.error, CLI_EXIT_CODES.INVALID_ARGS, { errorCode: 'INVALID_ARGS' });
@@ -836,7 +980,7 @@ export const runCli = async (
         ...(planDate ? { planDate } : {}),
         ...(quadrant ? { quadrant } : {}),
         ...(scene ? { scene } : {}),
-        ...(hasBoolFlag(flags, 'daily-plan') ? { isDailyPlan: true } : {}),
+        ...(flags.has('daily-plan') ? { isDailyPlan: hasBoolFlag(flags, 'daily-plan') } : {}),
       };
       if (estRaw !== undefined) {
         const est = Number(estRaw);
@@ -890,6 +1034,20 @@ export const runCli = async (
 
   if (primary === 'notes') {
     const sub = positionals[1];
+    if (sub === 'search') {
+      const flagErr = validateCommandFlags('notes search');
+      if (flagErr !== null) return flagErr;
+    } else if (sub === 'read') {
+      const flagErr = validateCommandFlags('notes read');
+      if (flagErr !== null) return flagErr;
+    } else if (sub === 'meta-set') {
+      const flagErr = validateCommandFlags('notes meta-set');
+      if (flagErr !== null) return flagErr;
+    } else {
+      return emitError(`未知 notes 子命令: ${sub ?? '(空)'}`, CLI_EXIT_CODES.INVALID_ARGS, {
+        errorCode: 'INVALID_ARGS',
+      });
+    }
     const parsedArgs = await resolveArgsObjectFromFlags(flags, deps.cwd);
     if (!parsedArgs.ok) {
       return emitError(parsedArgs.error, CLI_EXIT_CODES.INVALID_ARGS, { errorCode: 'INVALID_ARGS' });

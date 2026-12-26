@@ -13,19 +13,24 @@ import {
   normalizeFocusFloatingDisplaySettings,
 } from './focusFloatingDisplaySettings';
 import {
-  FOCUS_FLOATING_WINDOW_BACKGROUND_COLOR,
   FOCUS_FLOATING_WINDOW_CORNER_RADIUS,
 } from './focusFloatingWindowChrome';
 import { subscribeFocusCompletionReminder } from '../services/focusCompletionReminder';
 import { invalidateRawDbSnapshot } from '../services/dbSnapshot';
 import { readSettingsSnapshot } from '../services/settingsSnapshot';
-import { resolveStartupAppearance } from '../shared/startupTheme';
+import {
+  DARK_PAPER_BACKGROUND,
+  LIGHT_PAPER_BACKGROUND,
+  resolveStartupAppearance,
+} from '../shared/startupTheme';
 import type {
   AppSettings,
   ColorModePreference,
   FocusDisplaySettings,
   FocusFloatingDisplaySettings,
+  ResolvedColorMode,
 } from '../types';
+import type { TempColorModeOverridePayload } from '../types/electronApi';
 import './FocusFloatingWindowApp.css';
 
 const RING_SIZE = 86;
@@ -100,25 +105,74 @@ const readReducedMotion = (): boolean => {
   }
 };
 
+const readInitialTempColorModeOverride = (): TempColorModeOverridePayload => {
+  try {
+    return window.electronAPI?.getTempColorModeOverride?.() ?? null;
+  } catch {
+    return null;
+  }
+};
+
+const readInitialResolvedColorMode = (): ResolvedColorMode => {
+  try {
+    const snapshot = window.electronAPI?.getStartupSnapshot?.();
+    if (snapshot?.colorMode === 'dark' || snapshot?.colorScheme === 'dark') {
+      return 'dark';
+    }
+    if (snapshot?.colorMode === 'light' || snapshot?.colorScheme === 'light') {
+      return 'light';
+    }
+  } catch {
+    // 忽略启动快照读取异常。
+  }
+  if (typeof document !== 'undefined') {
+    const root = document.documentElement;
+    if (
+      root.getAttribute('data-color-mode') === 'dark'
+      || root.getAttribute('data-theme') === 'dark'
+      || root.classList.contains('lm-focus-floating-dark')
+    ) {
+      return 'dark';
+    }
+  }
+  return 'light';
+};
+
 const applyDomAppearance = (
   settings: AppSettings | null | undefined,
-): { colorModePref: ColorModePreference; themeTimeAuto: boolean } => {
+  tempOverride: TempColorModeOverridePayload = null,
+): {
+  colorModePref: ColorModePreference;
+  themeTimeAuto: boolean;
+  resolvedColorMode: ResolvedColorMode;
+} => {
   const appearance = resolveStartupAppearance(settings, new Date(), readSystemPrefersDark());
+  const effectiveColorMode: ResolvedColorMode =
+    tempOverride && tempOverride.pref === appearance.colorModePref
+      ? tempOverride.colorMode
+      : appearance.colorMode;
+  const backgroundColor =
+    effectiveColorMode === 'dark' ? DARK_PAPER_BACKGROUND : LIGHT_PAPER_BACKGROUND;
   const { documentElement, body } = document;
 
   documentElement.setAttribute('data-theme', appearance.theme);
-  documentElement.setAttribute('data-color-mode', appearance.colorMode);
-  documentElement.style.colorScheme = appearance.colorMode;
+  documentElement.setAttribute('data-color-mode', effectiveColorMode);
+  documentElement.classList.toggle('lm-focus-floating-dark', effectiveColorMode === 'dark');
+  documentElement.style.colorScheme = effectiveColorMode;
+  documentElement.style.backgroundColor = backgroundColor;
 
   if (body) {
     body.setAttribute('data-theme', appearance.theme);
-    body.setAttribute('data-color-mode', appearance.colorMode);
-    body.style.colorScheme = appearance.colorMode;
+    body.setAttribute('data-color-mode', effectiveColorMode);
+    body.classList.toggle('lm-focus-floating-dark', effectiveColorMode === 'dark');
+    body.style.colorScheme = effectiveColorMode;
+    body.style.backgroundColor = backgroundColor;
   }
 
   return {
     colorModePref: appearance.colorModePref,
     themeTimeAuto: appearance.themeTimeAuto,
+    resolvedColorMode: effectiveColorMode,
   };
 };
 
@@ -281,6 +335,12 @@ const FocusFloatingWindowApp: React.FC = () => {
   const [completionNoticeVisible, setCompletionNoticeVisible] = React.useState(false);
   const [colorModePref, setColorModePref] = React.useState<ColorModePreference>('light');
   const [themeTimeAuto, setThemeTimeAuto] = React.useState(false);
+  const [tempColorModeOverride, setTempColorModeOverride] =
+    React.useState<TempColorModeOverridePayload>(readInitialTempColorModeOverride);
+  const [resolvedColorMode, setResolvedColorMode] =
+    React.useState<ResolvedColorMode>(readInitialResolvedColorMode);
+  const tempColorModeOverrideRef = React.useRef<TempColorModeOverridePayload>(tempColorModeOverride);
+  tempColorModeOverrideRef.current = tempColorModeOverride;
   const latestSettingsRef = React.useRef<AppSettings | null | undefined>(undefined);
   const completionNoticeTimerRef = React.useRef<number | null>(null);
   const targetLabel = getTargetLabel(snapshot.selection);
@@ -312,8 +372,10 @@ const FocusFloatingWindowApp: React.FC = () => {
     [responsiveSettings, showTargetName, timeDisplay.primaryText, timeDisplay.secondaryText, timeDisplay.timeSize],
   );
   const floatingWindowStyle = React.useMemo(() => {
+    const chromeBackground =
+      resolvedColorMode === 'dark' ? DARK_PAPER_BACKGROUND : LIGHT_PAPER_BACKGROUND;
     return {
-      '--floating-window-chrome-background': FOCUS_FLOATING_WINDOW_BACKGROUND_COLOR,
+      '--floating-window-chrome-background': chromeBackground,
       '--floating-native-corner-radius': `${FOCUS_FLOATING_WINDOW_CORNER_RADIUS}px`,
       '--focus-floating-setting-width': `${responsiveSettings.width}px`,
       '--focus-floating-setting-height': `${responsiveSettings.height}px`,
@@ -343,14 +405,19 @@ const FocusFloatingWindowApp: React.FC = () => {
     responsiveMetrics.statusFontSize,
     responsiveMetrics.targetFontSize,
     responsiveMetrics.targetHeight,
+    resolvedColorMode,
   ]);
 
-  const applySettingsSnapshot = React.useCallback((settings: AppSettings | null | undefined) => {
+  const applySettingsSnapshot = React.useCallback((
+    settings: AppSettings | null | undefined,
+    override: TempColorModeOverridePayload = tempColorModeOverrideRef.current,
+  ) => {
     latestSettingsRef.current = settings;
     setDisplaySettings(normalizeFocusDisplaySettings(settings?.focus?.display));
-    const appearanceMeta = applyDomAppearance(settings);
+    const appearanceMeta = applyDomAppearance(settings, override);
     setColorModePref(appearanceMeta.colorModePref);
     setThemeTimeAuto(appearanceMeta.themeTimeAuto);
+    setResolvedColorMode(appearanceMeta.resolvedColorMode);
   }, []);
 
   React.useEffect(() => {
@@ -360,7 +427,11 @@ const FocusFloatingWindowApp: React.FC = () => {
 
     const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
     const handleChange = () => {
-      applyDomAppearance(latestSettingsRef.current);
+      const appearanceMeta = applyDomAppearance(
+        latestSettingsRef.current,
+        tempColorModeOverrideRef.current,
+      );
+      setResolvedColorMode(appearanceMeta.resolvedColorMode);
     };
 
     if (typeof mediaQuery.addEventListener === 'function') {
@@ -388,14 +459,6 @@ const FocusFloatingWindowApp: React.FC = () => {
 
     htmlElement.classList.add('focus-floating-window-html');
     bodyElement.classList.add('focus-floating-window-body');
-    htmlElement.style.setProperty(
-      '--floating-window-chrome-background',
-      FOCUS_FLOATING_WINDOW_BACKGROUND_COLOR,
-    );
-    bodyElement.style.setProperty(
-      '--floating-window-chrome-background',
-      FOCUS_FLOATING_WINDOW_BACKGROUND_COLOR,
-    );
     htmlElement.style.setProperty(
       '--floating-native-corner-radius',
       `${FOCUS_FLOATING_WINDOW_CORNER_RADIUS}px`,
@@ -436,6 +499,19 @@ const FocusFloatingWindowApp: React.FC = () => {
     };
   }, []);
 
+  React.useEffect(() => {
+    const chromeBackground =
+      resolvedColorMode === 'dark' ? DARK_PAPER_BACKGROUND : LIGHT_PAPER_BACKGROUND;
+    document.documentElement.style.setProperty(
+      '--floating-window-chrome-background',
+      chromeBackground,
+    );
+    document.body.style.setProperty(
+      '--floating-window-chrome-background',
+      chromeBackground,
+    );
+  }, [resolvedColorMode]);
+
   const currentMinuteKey = currentTime.format('YYYY-MM-DD HH:mm');
   React.useEffect(() => {
     if (colorModePref !== 'schedule' && !themeTimeAuto) {
@@ -446,7 +522,11 @@ const FocusFloatingWindowApp: React.FC = () => {
     }
 
     const syncAppearance = () => {
-      applyDomAppearance(latestSettingsRef.current);
+      const appearanceMeta = applyDomAppearance(
+        latestSettingsRef.current,
+        tempColorModeOverrideRef.current,
+      );
+      setResolvedColorMode(appearanceMeta.resolvedColorMode);
     };
 
     syncAppearance();
@@ -490,24 +570,42 @@ const FocusFloatingWindowApp: React.FC = () => {
   React.useEffect(() => {
     let cancelled = false;
 
+    const initialOverride = readInitialTempColorModeOverride();
+    tempColorModeOverrideRef.current = initialOverride;
+    setTempColorModeOverride(initialOverride);
+
     void readSettingsSnapshot()
       .then((settings) => {
         if (!cancelled) {
-          applySettingsSnapshot(settings);
+          applySettingsSnapshot(settings, tempColorModeOverrideRef.current);
         }
       })
       .catch(() => undefined);
 
-    const unsubscribe = window.electronAPI?.dbSubscribeUpdated?.((payload) => {
+    const unsubscribeDb = window.electronAPI?.dbSubscribeUpdated?.((payload) => {
       invalidateRawDbSnapshot();
       if (payload.key === 'settings') {
-        applySettingsSnapshot(payload.value as AppSettings);
+        applySettingsSnapshot(payload.value as AppSettings, tempColorModeOverrideRef.current);
       }
     });
 
+    const unsubscribeTempOverride = window.electronAPI?.subscribeTempColorModeOverride?.(
+      (nextOverride) => {
+        tempColorModeOverrideRef.current = nextOverride;
+        setTempColorModeOverride(nextOverride);
+        if (latestSettingsRef.current !== undefined) {
+          const appearanceMeta = applyDomAppearance(latestSettingsRef.current, nextOverride);
+          setColorModePref(appearanceMeta.colorModePref);
+          setThemeTimeAuto(appearanceMeta.themeTimeAuto);
+          setResolvedColorMode(appearanceMeta.resolvedColorMode);
+        }
+      },
+    );
+
     return () => {
       cancelled = true;
-      unsubscribe?.();
+      unsubscribeDb?.();
+      unsubscribeTempOverride?.();
     };
   }, [applySettingsSnapshot]);
 

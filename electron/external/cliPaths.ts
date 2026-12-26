@@ -27,6 +27,12 @@ export const resolvePackageRoot = (fromMetaUrl: string = import.meta.url): strin
   let fallbackBinRoot: string | null = null;
 
   for (let depth = 0; depth < MAX_WALK_DEPTH; depth += 1) {
+    if (
+      /\/app\.asar(?:\.unpacked)?$/i.test(current.replace(/\\/g, '/'))
+      && fs.existsSync(path.join(current, 'bin', 'lm.mjs'))
+    ) {
+      return current;
+    }
     if (isLifeManagerPackageDir(current)) {
       return current;
     }

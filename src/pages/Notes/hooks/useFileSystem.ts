@@ -884,39 +884,86 @@ export const useFileSystem = () => {
           }
         }
 
-        const targetAfterFlush =
+        // AUD-163: 冲洗旧文件与读取新文件期间均保持 openingTargetPathRef 为 null，
+        // 避免 readFile 异步等待期间旧文件 A 的新编辑被 updateDraft 静默丢弃；
+        // NOTES-8: 若在途期间发生了 renameNode/moveNode，pendingSwitchTargetRef.current.path 会同步改写，
+        // 读取与落态均以 pendingSwitchTargetRef.current?.path 为准，并在失败时沿新路径重试。
+        const pathBeforeRead = activeFileRef.current;
+        const draftBeforeRead = draftContentRef.current;
+        let currentTargetPath =
           pendingSwitchTargetRef.current?.requestId === requestId
             ? pendingSwitchTargetRef.current.path
             : path;
-        if (pendingSwitchTargetRef.current?.requestId === requestId) {
-          pendingSwitchTargetRef.current = null;
-        }
-        openingTargetPathRef.current = targetAfterFlush;
-
-        // NOTES-8: 若在途期间发生了 renameNode/moveNode，openingTargetPathRef 会同步改写为新路径；
-        // 读取与落态均以当前追踪路径为准，并在失败时沿新路径重试，finally 仅校验 requestId 以彻底防止锁死。
-        let currentTargetPath = openingTargetPathRef.current ?? targetAfterFlush;
         let res = await api.readFile(currentTargetPath);
         let relocateReadRetries = 0;
         while (
           requestId === openRequestIdRef.current
           && (!res.success || typeof res.content !== 'string')
-          && openingTargetPathRef.current
-          && !isSamePath(openingTargetPathRef.current, currentTargetPath)
+          && pendingSwitchTargetRef.current?.requestId === requestId
+          && !isSamePath(pendingSwitchTargetRef.current.path, currentTargetPath)
           && relocateReadRetries < MAX_RELOCATED_WRITE_RETRIES
         ) {
           relocateReadRetries += 1;
-          currentTargetPath = openingTargetPathRef.current;
+          currentTargetPath = pendingSwitchTargetRef.current.path;
           res = await api.readFile(currentTargetPath);
         }
         if (requestId !== openRequestIdRef.current) {
           return false;
         }
 
-        const resolvedPath = openingTargetPathRef.current ?? currentTargetPath;
-        const resolvedPathKey = normalizePathKey(resolvedPath);
-
         if (res.success && typeof res.content === 'string') {
+          const preFlushResolvedPath =
+            pendingSwitchTargetRef.current?.requestId === requestId
+              ? pendingSwitchTargetRef.current.path
+              : currentTargetPath;
+          const hasNewDraftEditDuringRead = Boolean(
+            pathBeforeRead
+            && activeFileRef.current
+            && isSamePath(activeFileRef.current, pathBeforeRead)
+            && draftContentRef.current !== draftBeforeRead,
+          );
+          const hasPendingNonMissingSave = Boolean(
+            !missingTargetRef.current
+            && (pendingSaveRef.current.size > 0 || currentWritePromiseRef.current !== null),
+          );
+          if (hasNewDraftEditDuringRead || hasPendingNonMissingSave) {
+            const wasSameFile = Boolean(
+              activeFileRef.current && isSamePath(activeFileRef.current, preFlushResolvedPath),
+            );
+            const draftBeforePostReadFlush = draftContentRef.current;
+            const flushedPostRead = await flushPendingSave('open-file-post-read');
+            if (requestId !== openRequestIdRef.current || !flushedPostRead) {
+              return false;
+            }
+            if (
+              draftContentRef.current !== draftBeforePostReadFlush
+              || (missingTargetRef.current && hasNewDraftEditDuringRead)
+              || (
+                !missingTargetRef.current
+                && (
+                  pendingSaveRef.current.size > 0
+                  || currentWritePromiseRef.current !== null
+                  || (
+                    activeFileRef.current
+                    && isSamePath(activeFileRef.current, pathBeforeRead ?? activeFileRef.current)
+                    && draftContentRef.current !== persistedContentRef.current
+                  )
+                )
+              )
+            ) {
+              return false;
+            }
+            if (wasSameFile) {
+              return true;
+            }
+          }
+
+          const resolvedPath =
+            pendingSwitchTargetRef.current?.requestId === requestId
+              ? pendingSwitchTargetRef.current.path
+              : preFlushResolvedPath;
+          const resolvedPathKey = normalizePathKey(resolvedPath);
+
           syncMissingTarget(null);
           syncWriteConflict(null);
           syncActiveFile(resolvedPath);

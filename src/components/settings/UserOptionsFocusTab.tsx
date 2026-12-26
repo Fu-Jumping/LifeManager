@@ -94,10 +94,7 @@ const UserOptionsFocusTab: React.FC<UserOptionsFocusTabProps> = ({
   const updatePomodoro = (patch: Partial<typeof pomodoro>, immediate = true) => {
     onCommit({
       focus: {
-        pomodoro: normalizePomodoroSettings({
-          ...pomodoro,
-          ...patch,
-        }),
+        pomodoro: patch,
       },
     }, { immediate });
   };

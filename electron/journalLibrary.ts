@@ -395,8 +395,12 @@ const readDiskTextIfExists = async (filePath: string): Promise<string | null> =>
       return raw.toString('utf-8');
     }
     return null;
-  } catch {
-    return null;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException | null)?.code;
+    if (code === 'ENOENT' || code === 'ENOTDIR') {
+      return null;
+    }
+    throw error;
   }
 };
 
@@ -428,19 +432,112 @@ const createConflictBackup = async (
   return fallback;
 };
 
-const buildExpectedJournalMap = (journals: Record<string, DailyJournal>): Map<string, DailyJournal> => {
-  const expectedEntries = new Map<string, DailyJournal>();
-  for (const [key, entry] of Object.entries(journals || {})) {
-    if (!entry || typeof entry !== 'object') continue;
-    const rawDate = typeof entry.date === 'string' && entry.date.trim() ? entry.date : key;
-    const trimmedDate = rawDate.trim();
-    if (!isValidCalendarDate(trimmedDate)) continue;
-    if (!hasVisibleJournalEntry(entry)) continue;
-    expectedEntries.set(trimmedDate, {
+interface ResolvedJournalRecord {
+  storageKey: string;
+  entry: DailyJournal;
+}
+
+const resolveCanonicalEntryDate = (key: string, entry: DailyJournal | undefined): string | null => {
+  if (!entry || typeof entry !== 'object') return null;
+  const rawDate = typeof entry.date === 'string' && entry.date.trim().length > 0 ? entry.date : key;
+  const trimmed = rawDate.trim();
+  return isValidCalendarDate(trimmed) ? trimmed : null;
+};
+
+const parseUpdatedAtMs = (updatedAt: unknown): number => {
+  if (typeof updatedAt !== 'string' || !updatedAt.trim()) return -1;
+  const parsed = Date.parse(updatedAt);
+  return Number.isFinite(parsed) ? parsed : -1;
+};
+
+const isPreferredJournalRecord = (
+  candidate: ResolvedJournalRecord,
+  current: ResolvedJournalRecord,
+  canonicalDate: string,
+): boolean => {
+  const candidateExact = candidate.storageKey === canonicalDate;
+  const currentExact = current.storageKey === canonicalDate;
+  if (candidateExact !== currentExact) {
+    return candidateExact;
+  }
+
+  const candidateVisible = hasVisibleJournalEntry(candidate.entry);
+  const currentVisible = hasVisibleJournalEntry(current.entry);
+  if (candidateVisible !== currentVisible) {
+    return candidateVisible;
+  }
+
+  const candidateUpdatedAt = parseUpdatedAtMs(candidate.entry.updatedAt);
+  const currentUpdatedAt = parseUpdatedAtMs(current.entry.updatedAt);
+  if (candidateUpdatedAt !== currentUpdatedAt) {
+    return candidateUpdatedAt > currentUpdatedAt;
+  }
+
+  return false;
+};
+
+const collectCanonicalJournalRecords = (
+  journals: JournalMap | undefined,
+  options?: { visibleOnly?: boolean },
+): Map<string, ResolvedJournalRecord> => {
+  const resolved = new Map<string, ResolvedJournalRecord>();
+  for (const [storageKey, entry] of Object.entries(journals || {})) {
+    const canonicalDate = resolveCanonicalEntryDate(storageKey, entry);
+    if (!canonicalDate) continue;
+    if (options?.visibleOnly && !hasVisibleJournalEntry(entry)) continue;
+
+    const normalizedEntry: DailyJournal = {
       ...entry,
-      date: trimmedDate,
+      date: canonicalDate,
       lifeLog: typeof entry.lifeLog === 'string' ? entry.lifeLog : '',
-    });
+    };
+    const candidate: ResolvedJournalRecord = { storageKey, entry: normalizedEntry };
+    const existing = resolved.get(canonicalDate);
+    if (!existing || isPreferredJournalRecord(candidate, existing, canonicalDate)) {
+      resolved.set(canonicalDate, candidate);
+    }
+  }
+  return resolved;
+};
+
+const findJournalEntryRecord = (
+  journals: JournalMap | undefined,
+  normalizedDate: string,
+): ResolvedJournalRecord | undefined => {
+  let best: ResolvedJournalRecord | undefined;
+  for (const [storageKey, entry] of Object.entries(journals || {})) {
+    const canonicalDate = resolveCanonicalEntryDate(storageKey, entry);
+    if (canonicalDate !== normalizedDate) continue;
+
+    const normalizedEntry: DailyJournal = {
+      ...entry,
+      date: canonicalDate,
+      lifeLog: typeof entry.lifeLog === 'string' ? entry.lifeLog : '',
+    };
+    const candidate: ResolvedJournalRecord = { storageKey, entry: normalizedEntry };
+    if (!best || isPreferredJournalRecord(candidate, best, canonicalDate)) {
+      best = candidate;
+    }
+  }
+  return best;
+};
+
+const omitCanonicalDateKeys = (journals: JournalMap | undefined, canonicalDate: string): JournalMap => {
+  const next: JournalMap = {};
+  for (const [storageKey, entry] of Object.entries(journals || {})) {
+    if (storageKey !== canonicalDate && resolveCanonicalEntryDate(storageKey, entry) === canonicalDate) {
+      continue;
+    }
+    next[storageKey] = entry;
+  }
+  return next;
+};
+
+const buildExpectedJournalMap = (journals: Record<string, DailyJournal>): Map<string, DailyJournal> => {
+  const records = collectCanonicalJournalRecords(journals, { visibleOnly: true });
+  const expectedEntries = new Map<string, DailyJournal>();
+  for (const [date, record] of records.entries()) {
+    expectedEntries.set(date, record.entry);
   }
   return expectedEntries;
 };
@@ -760,17 +857,8 @@ export const reconcileJournalLibraryMirror = (
 });
 
 const getJournalEntries = (journals: JournalMap) => {
-  return Object.values(journals || {})
-    .filter((entry): entry is DailyJournal => (
-      isJournalVisibleInLibrary(entry)
-      && typeof entry.date === 'string'
-      && isValidCalendarDate(entry.date.trim())
-    ))
-    .map((entry) => ({
-      ...entry,
-      date: entry.date.trim(),
-      lifeLog: typeof entry.lifeLog === 'string' ? entry.lifeLog : '',
-    }))
+  return [...collectCanonicalJournalRecords(journals, { visibleOnly: true }).values()]
+    .map((record) => record.entry)
     .sort((left, right) => right.date.localeCompare(left.date));
 };
 
@@ -963,14 +1051,18 @@ export const resolvePathInRoot = async (inputPath: string, rootPath: string): Pr
 
 const getJournalDateFromPath = async (filePath: string, rootPath: string): Promise<string> => {
   const safePath = await resolvePathInRoot(filePath, rootPath);
-  const fileName = path.basename(safePath);
-  const date = fileName.replace(/\.md$/i, '');
-  return normalizeDate(date);
+  const relPosix = toPosixRelativePath(rootPath, safePath);
+  const match = /^(\d{4})\/(\d{4}-\d{2})\/(\d{4}-\d{2}-\d{2})\.md$/i.exec(relPosix);
+  if (!match || match[1] !== match[3].slice(0, 4) || match[2] !== match[3].slice(0, 7)) {
+    throw createJournalLibraryError('INVALID_PATH', 'Invalid journal file path');
+  }
+  return normalizeDate(match[3]);
 };
 
 const getJournalEntryByDate = (date: string): DailyJournal | undefined => {
+  const normalizedDate = normalizeDate(date);
   const db = getMainDB();
-  return db.data.journals?.[date];
+  return findJournalEntryRecord(db.data.journals, normalizedDate)?.entry;
 };
 
 const syncLatestJournalMirrorDetailed = (
@@ -1060,8 +1152,8 @@ export const setupJournalLibraryHandlers = () => {
         assertNoExternalWriteLease('journal-library:write-file');
         assertNoBackupInFlight();
         const db = getMainDB();
-        const previous = db.data.journals?.[date];
         const previousJournals = db.data.journals;
+        const previous = findJournalEntryRecord(previousJournals, date)?.entry;
         const normalizedMood = normalizeJournalMood(previous?.mood);
         const nextEntry: DailyJournal = {
           date,
@@ -1072,7 +1164,7 @@ export const setupJournalLibraryHandlers = () => {
           updatedAt: nowIso,
         };
         const nextJournalsMap: JournalMap = {
-          ...previousJournals,
+          ...omitCanonicalDateKeys(previousJournals, date),
           [date]: nextEntry,
         };
         db.data.journals = nextJournalsMap;
@@ -1137,7 +1229,8 @@ export const setupJournalLibraryHandlers = () => {
         assertNoExternalWriteLease('journal-library:upsert-entry');
         assertNoBackupInFlight();
         const db = getMainDB();
-        const previous = db.data.journals?.[date];
+        const previousJournals = db.data.journals;
+        const previous = findJournalEntryRecord(previousJournals, date)?.entry;
         if (payload?.createIfMissing === true && hasVisibleJournalEntry(previous)) {
           const queuedMirror = syncLatestJournalMirrorDetailed(root, date, {
             skipIfBackupInFlight: true,
@@ -1164,9 +1257,8 @@ export const setupJournalLibraryHandlers = () => {
           starred: payload.starred ?? previous?.starred,
           updatedAt: nowIso,
         };
-        const previousJournals = db.data.journals;
         const updatedJournals: JournalMap = {
-          ...previousJournals,
+          ...omitCanonicalDateKeys(previousJournals, date),
           [date]: nextEntry,
         };
         db.data.journals = updatedJournals;
@@ -1218,10 +1310,11 @@ export const setupJournalLibraryHandlers = () => {
   registerHandle('journal-library:get-meta', async () => {
     try {
       const journals = getMainDB().data.journals || {};
+      const canonicalRecords = collectCanonicalJournalRecords(journals);
       const meta = Object.fromEntries(
-        Object.entries(journals).map(([date, entry]) => [
+        [...canonicalRecords.entries()].map(([date, record]) => [
           date,
-          { mood: entry.mood, starred: entry.starred, updatedAt: entry.updatedAt },
+          { mood: record.entry.mood, starred: record.entry.starred, updatedAt: record.entry.updatedAt },
         ]),
       );
       return { success: true, meta };
@@ -1242,7 +1335,8 @@ export const setupJournalLibraryHandlers = () => {
           assertNoExternalWriteLease('journal-library:update-meta');
           assertNoBackupInFlight();
           const db = getMainDB();
-          const previous = db.data.journals?.[date];
+          const previousJournals = db.data.journals;
+          const previous = findJournalEntryRecord(previousJournals, date)?.entry;
           if (!previous) {
             return null;
           }
@@ -1252,6 +1346,7 @@ export const setupJournalLibraryHandlers = () => {
             : normalizeJournalMood(previous.mood);
           const next: DailyJournal = {
             ...previous,
+            date,
             starred: payload.starred !== undefined ? payload.starred : previous.starred,
             updatedAt: nowIso,
           };
@@ -1260,9 +1355,8 @@ export const setupJournalLibraryHandlers = () => {
           } else {
             delete next.mood;
           }
-          const previousJournals = db.data.journals;
           const updatedJournals: JournalMap = {
-            ...previousJournals,
+            ...omitCanonicalDateKeys(previousJournals, date),
             [date]: next,
           };
           db.data.journals = updatedJournals;

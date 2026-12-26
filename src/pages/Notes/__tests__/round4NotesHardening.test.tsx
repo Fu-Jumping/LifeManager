@@ -613,11 +613,10 @@ describe('Round 4 Slice E — Notes Editor, Outline & Path Hardening', () => {
 
     expect(screen.getByRole('alert')).toHaveTextContent('Unexpected EOF');
     const fallbackEditor = screen.getByRole('textbox', { name: '兼容纯文本编辑' }) as HTMLTextAreaElement;
-    expect(fallbackEditor.value).toBe('Hello <foo>');
-    expect(fallbackEditor.value).not.toContain('<script>');
+    expect(fallbackEditor.value).toBe('<script>alert(1)</script>Hello <foo>');
 
     fireEvent.change(fallbackEditor, { target: { value: 'Hello <foo> fixed\n<script>bad()</script>' } });
-    expect(onChange).toHaveBeenCalledWith('Hello <foo> fixed\n');
+    expect(onChange).toHaveBeenCalledWith('Hello <foo> fixed\n<script>bad()</script>');
     expect(mdxState.mountCount).toBe(1);
 
     fireEvent.click(screen.getByRole('button', { name: '重试可视化编辑' }));

@@ -8,6 +8,8 @@ import { ensureLocalMediaAuthorized } from '../../services/mediaAuthorization';
 import {
   createSafeMdxHtmlPlugin,
   decodeHtmlEntities,
+  isSanitizableDomAttribute,
+  sanitizeHtmlDomSubtrees,
   sanitizeHtmlDomTree,
   sanitizeMarkdownHtml,
 } from '../../utils/htmlSanitize';
@@ -1208,6 +1210,63 @@ const MarkdownReadRenderer: React.FC<MarkdownReadRendererProps> = ({
       }
     };
 
+    const sanitizeMutationRecords = (
+      records: MutationRecord[],
+    ): { hasStructuralChange: boolean; hasPlaceholderAttrChange: boolean; images: HTMLImageElement[] } => {
+      const subtreeTargets: HTMLElement[] = [];
+      const attrOnlyTargets: HTMLElement[] = [];
+      let hasStructuralChange = false;
+      let hasPlaceholderAttrChange = false;
+
+      for (const record of records) {
+        if (record.type === 'childList') {
+          hasStructuralChange = true;
+          for (const added of Array.from(record.addedNodes)) {
+            if (added instanceof Element && root.contains(added)) {
+              subtreeTargets.push(added as HTMLElement);
+            }
+          }
+        } else if (record.type === 'attributes') {
+          const attrName = record.attributeName?.toLowerCase() ?? '';
+          if (
+            attrName === 'data-md-image-pending'
+            || attrName === 'data-image-placeholder'
+            || attrName === 'data-lm-image-broken'
+            || attrName === 'class'
+          ) {
+            hasPlaceholderAttrChange = true;
+          }
+          if (
+            isSanitizableDomAttribute(record.attributeName)
+            && record.target instanceof Element
+            && root.contains(record.target)
+          ) {
+            attrOnlyTargets.push(record.target as HTMLElement);
+          }
+        }
+      }
+
+      if (subtreeTargets.length === 0 && attrOnlyTargets.length === 0) {
+        return { hasStructuralChange, hasPlaceholderAttrChange, images: [] };
+      }
+
+      if (isSanitizingDom) {
+        return { hasStructuralChange, hasPlaceholderAttrChange, images: [] };
+      }
+
+      isSanitizingDom = true;
+      try {
+        const images = sanitizeHtmlDomSubtrees(root, subtreeTargets, attrOnlyTargets, {
+          isExportMode,
+          mediaResolveOptions,
+        });
+        activeObserver?.takeRecords();
+        return { hasStructuralChange, hasPlaceholderAttrChange, images };
+      } finally {
+        isSanitizingDom = false;
+      }
+    };
+
     const handleClick = (event: MouseEvent) => {
       const target = event.target as HTMLElement | null;
       const anchor = target?.closest?.('a[href]') as HTMLAnchorElement | null;
@@ -1250,9 +1309,10 @@ const MarkdownReadRenderer: React.FC<MarkdownReadRendererProps> = ({
       };
 
       const observer = typeof MutationObserver !== 'undefined'
-        ? new MutationObserver(() => {
-          if (!cancelled && !isSanitizingDom) {
-            sanitizeDom();
+        ? new MutationObserver((records) => {
+          if (cancelled || isSanitizingDom) return;
+          const result = sanitizeMutationRecords(records);
+          if (result.hasStructuralChange || result.hasPlaceholderAttrChange) {
             checkEmptyProse();
           }
         })
@@ -1423,11 +1483,16 @@ const MarkdownReadRenderer: React.FC<MarkdownReadRendererProps> = ({
     trackImages(validImages);
     scheduleEmptyProseCheck();
     const observer = typeof MutationObserver !== 'undefined'
-      ? new MutationObserver(() => {
+      ? new MutationObserver((records) => {
         if (cancelled || isSanitizingDom) return;
-        trackImages(sanitizeDom());
-        scheduleEmptyProseCheck();
-        scheduleSettleCheck();
+        const result = sanitizeMutationRecords(records);
+        if (result.images.length > 0) {
+          trackImages(result.images);
+        }
+        if (result.hasStructuralChange || result.hasPlaceholderAttrChange || result.images.length > 0) {
+          scheduleEmptyProseCheck();
+          scheduleSettleCheck();
+        }
       })
       : null;
     activeObserver = observer;

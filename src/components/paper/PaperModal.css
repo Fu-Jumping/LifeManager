@@ -668,6 +668,17 @@
   }
 }
 
+@media (max-height: 460px) {
+  .paper-modal__shell {
+    max-height: min(96vh, 820px);
+  }
+
+  .paper-modal__shell--fixed-height {
+    height: min(96vh, 790px);
+    max-height: min(96vh, 790px);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .paper-modal.ant-modal,
   .paper-modal-root .paper-modal-motion-appear,

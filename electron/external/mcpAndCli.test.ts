@@ -713,7 +713,12 @@ describe('MCP 2025-11-25 Server, stdio proxy & lmCli', () => {
           bridgeReady = true;
           throw new Error('ECONNREFUSED');
         }
-        return new Response(JSON.stringify({ ok: true }), {
+        return new Response(JSON.stringify({
+          ok: true,
+          status: 'ok',
+          protocolVersion: '2025-11-25',
+          pid: process.pid,
+        }), {
           status: 200,
           headers: { 'Content-Type': 'application/json' },
         });
@@ -1127,7 +1132,12 @@ describe('MCP 2025-11-25 Server, stdio proxy & lmCli', () => {
     const fetchSpy = vi.fn(async (input: string | URL | Request) => {
       const url = String(input);
       if (url.endsWith('/health')) {
-        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        return new Response(JSON.stringify({
+          ok: true,
+          status: 'ok',
+          protocolVersion: '2025-11-25',
+          pid: process.pid,
+        }), { status: 200 });
       }
       return new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: {} }), {
         status: 200,
@@ -1178,7 +1188,12 @@ describe('MCP 2025-11-25 Server, stdio proxy & lmCli', () => {
       >;
     });
 
-    const fetchSpy = vi.fn(async () => new Response(JSON.stringify({ ok: true }), { status: 200 }));
+    const fetchSpy = vi.fn(async () => new Response(JSON.stringify({
+      ok: true,
+      status: 'ok',
+      protocolVersion: '2025-11-25',
+      pid: process.pid,
+    }), { status: 200 }));
 
     try {
       process.chdir(foreignCwd);
@@ -1238,7 +1253,12 @@ describe('MCP 2025-11-25 Server, stdio proxy & lmCli', () => {
         typeof import('node:child_process').spawn
       >;
     });
-    const fetchSpy = vi.fn(async () => new Response(JSON.stringify({ ok: true }), { status: 200 }));
+    const fetchSpy = vi.fn(async () => new Response(JSON.stringify({
+      ok: true,
+      status: 'ok',
+      protocolVersion: '2025-11-25',
+      pid: process.pid,
+    }), { status: 200 }));
 
     const [r1, r2] = await Promise.all([
       ensureBridgeOnline({
@@ -1343,7 +1363,12 @@ describe('MCP 2025-11-25 Server, stdio proxy & lmCli', () => {
       const url = String(input);
       const headers = new Headers(init?.headers);
       if (url.endsWith('/health')) {
-        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        return new Response(JSON.stringify({
+          ok: true,
+          status: 'ok',
+          protocolVersion: '2025-11-25',
+          pid: process.pid,
+        }), { status: 200 });
       }
       if (init?.method === 'DELETE') {
         callTrace.push(`DELETE:${url}:${headers.get('mcp-session-id')}`);
@@ -1365,7 +1390,7 @@ describe('MCP 2025-11-25 Server, stdio proxy & lmCli', () => {
       if (body.method === 'ping' && !pingFailedOnce) {
         pingFailedOnce = true;
         await fs.writeFile(discoveryPath, JSON.stringify(newRec), 'utf8');
-        throw new Error('fetch failed: ECONNREFUSED');
+        throw Object.assign(new Error('fetch failed: ECONNREFUSED'), { code: 'ECONNREFUSED' });
       }
       if (body.method === 'tools/call' && url.includes('46102') && headers.get('authorization') === 'Bearer new-tok') {
         return new Response(JSON.stringify({ jsonrpc: '2.0', id: body.id, result: { ok: true } }), {
@@ -1432,7 +1457,12 @@ describe('MCP 2025-11-25 Server, stdio proxy & lmCli', () => {
       const url = String(input);
       const headers = new Headers(init?.headers);
       if (url.endsWith('/health')) {
-        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        return new Response(JSON.stringify({
+          ok: true,
+          status: 'ok',
+          protocolVersion: '2025-11-25',
+          pid: process.pid,
+        }), { status: 200 });
       }
       if (init?.method === 'DELETE') {
         return new Response('', { status: 200 });
@@ -2340,7 +2370,12 @@ describe('MCP 2025-11-25 Server, stdio proxy & lmCli', () => {
     const fetchSpy = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
       const url = String(input);
       if (url.endsWith('/health')) {
-        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        return new Response(JSON.stringify({
+          ok: true,
+          status: 'ok',
+          protocolVersion: '2025-11-25',
+          pid: process.pid,
+        }), { status: 200 });
       }
       if (init?.method === 'DELETE') {
         return new Response('', { status: 200 });
@@ -2605,7 +2640,12 @@ describe('MCP 2025-11-25 Server, stdio proxy & lmCli', () => {
       };
     });
 
-    const fetchSpy = vi.fn(async () => new Response(JSON.stringify({ ok: true }), { status: 200 }));
+    const fetchSpy = vi.fn(async () => new Response(JSON.stringify({
+      ok: true,
+      status: 'ok',
+      protocolVersion: '2025-11-25',
+      pid: process.pid,
+    }), { status: 200 }));
     const rec = await ensureBridgeOnline({
       userDataDir: dirB,
       env: { LM_USER_DATA_DIR: dirA },
@@ -2630,7 +2670,12 @@ describe('MCP 2025-11-25 Server, stdio proxy & lmCli', () => {
       const url = String(input);
       seenUrls.push(url);
       if (url.endsWith('/health')) {
-        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        return new Response(JSON.stringify({
+          ok: true,
+          status: 'ok',
+          protocolVersion: '2025-11-25',
+          pid: process.pid,
+        }), { status: 200 });
       }
       if (url.endsWith('/v1/status')) {
         return new Response(JSON.stringify({ running: true, mode: 'gui' }), { status: 200 });

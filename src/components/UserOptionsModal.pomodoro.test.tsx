@@ -174,11 +174,6 @@ describe('UserOptionsModal 番茄钟循环设置', () => {
           focus: expect.objectContaining({
             pomodoro: {
               enabled: false,
-              rounds: 12,
-              shortBreakMinutes: 1,
-              longBreakMinutes: 60,
-              sets: 0,
-              autoStartNext: false,
             },
           }),
         }),

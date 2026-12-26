@@ -67,7 +67,7 @@ const isFullSettingsSnapshot = (candidate: unknown): candidate is AppSettings =>
 };
 
 // 整体替换而不按字段合并的对象键（例如验证快照对象本身需要完整替换或设为 null）
-const ATOMIC_PATCH_KEYS = new Set(['lastValidation', 'pomodoro']);
+const ATOMIC_PATCH_KEYS = new Set(['lastValidation']);
 
 const mergePlainObjectPatches = (
   prev: Record<string, unknown>,

@@ -14,7 +14,7 @@ import {
   thematicBreakPlugin,
 } from '@mdxeditor/editor';
 import { createLocalImagePreviewHandler } from './localImagePreview';
-import type { LocalMediaResolveOptions } from '../../utils/urlUtils';
+import { isSafeExternalLinkUrl, type LocalMediaResolveOptions } from '../../utils/urlUtils';
 
 export const markdownCodeBlockLanguages: Record<string, string> = {
   txt: 'Plain text',
@@ -53,7 +53,7 @@ export const createMarkdownReadPlugins = (
   listsPlugin(),
   quotePlugin(),
   thematicBreakPlugin(),
-  linkPlugin(),
+  linkPlugin({ validateUrl: isSafeExternalLinkUrl }),
   linkDialogPlugin(),
   imagePlugin({ imagePreviewHandler: createLocalImagePreviewHandler(getResolveOptions) }),
   tablePlugin(),

@@ -195,6 +195,25 @@ const buildDefaultClientPolicies = (
 const sleepMs = (ms: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, ms));
 
+const resolveSafeNowIso = (candidate: unknown, fallback: () => string): string => {
+  if (typeof candidate === 'string') {
+    const trimmed = candidate.trim();
+    if (
+      trimmed
+      && /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/i.test(trimmed)
+      && Number.isFinite(Date.parse(trimmed))
+    ) {
+      return trimmed;
+    }
+  }
+  return fallback();
+};
+
+const resolveSafeNonEmptyString = (candidate: unknown): string | undefined =>
+  typeof candidate === 'string' && candidate.trim().length > 0
+    ? candidate.trim()
+    : undefined;
+
 export const createExternalAgentLeaseManager = (
   deps: LeaseManagerDeps,
 ): ExternalAgentLeaseManager => {
@@ -828,6 +847,7 @@ export const createExternalAgentLeaseManager = (
     // SHELL-2: 在 captureSnapshot 开始前同步锁住人工编辑与专注落盘，消除快照窗口 TOCTOU 竞态。
     acquiringWriteLease = true;
     let activatedLease = false;
+    let snapshotCaptured = false;
     try {
       const postLockBackupBlocked = checkBackupNotInFlight(request.batchId);
       if (postLockBackupBlocked) {
@@ -858,8 +878,11 @@ export const createExternalAgentLeaseManager = (
         clientId: String(request.clientId),
         capturedAt: startedIso,
       });
+      snapshotCaptured = true;
 
       if (dirtySourceIds.length > 0) {
+        await deps.snapshotService.deleteSnapshot?.(request.batchId).catch(() => undefined);
+        snapshotCaptured = false;
         return {
           ok: false,
           batchId: request.batchId,
@@ -877,6 +900,8 @@ export const createExternalAgentLeaseManager = (
         snapshotResult,
       });
       if (!beginRes.ok) {
+        await deps.snapshotService.deleteSnapshot?.(request.batchId).catch(() => undefined);
+        snapshotCaptured = false;
         return beginRes;
       }
 
@@ -887,6 +912,8 @@ export const createExternalAgentLeaseManager = (
             undoAvailable: false,
           })
           .catch(() => undefined);
+        await deps.snapshotService.deleteSnapshot?.(request.batchId).catch(() => undefined);
+        snapshotCaptured = false;
         return {
           ok: false,
           batchId: request.batchId,
@@ -927,6 +954,9 @@ export const createExternalAgentLeaseManager = (
         record: beginRes.record,
       };
     } finally {
+      if (!activatedLease && snapshotCaptured) {
+        await deps.snapshotService.deleteSnapshot?.(request.batchId).catch(() => undefined);
+      }
       acquiringWriteLease = false;
       if (
         !activatedLease
@@ -956,7 +986,7 @@ export const createExternalAgentLeaseManager = (
         batchId,
         clientId: request.clientId,
         scope: request.scope,
-        summary: request.summary?.trim() || '外部智能体协同写入',
+        summary: resolveSafeNonEmptyString(request.summary) ?? '外部智能体协同写入',
       });
     });
 
@@ -1020,14 +1050,19 @@ export const createExternalAgentLeaseManager = (
       deps.onHubUpdated?.();
       return commitRes;
     } catch (error) {
-      for (const item of flushedDeferredFocusItems) {
-        deps.focusDeferralTray.enqueueFocusCompletion(item.focusLog, item.summary);
-      }
       const message = error instanceof Error ? error.message : String(error);
-      await rollbackActiveLeaseInternal(`批次提交校准失败，已自动恢复：${message}`).catch(() => {
+      const rollbackRes = await rollbackActiveLeaseInternal(
+        `批次提交校准失败，已自动恢复：${message}`,
+      ).catch((): ForceAbortResult => {
         resetToIdle(message);
+        return { ok: false, restored: false, batchId, errorMessage: message };
       });
-      await flushTraySafely();
+      if (rollbackRes.ok && rollbackRes.restored === true && flushedDeferredFocusItems.length > 0) {
+        for (const item of flushedDeferredFocusItems) {
+          deps.focusDeferralTray.enqueueFocusCompletion(item.focusLog, item.summary);
+        }
+        await flushTraySafely();
+      }
       deps.onHubUpdated?.();
       return {
         ok: false,
@@ -1484,17 +1519,18 @@ export const createExternalAgentLeaseManager = (
         readCountActive: leaseState.readCountActive + 1,
       };
       try {
+        const safeRequestId = resolveSafeNonEmptyString(request.context.requestId);
         const toolCtx: AgentToolContext = {
-          runId: request.context.requestId ?? createId(),
+          runId: safeRequestId ?? createId(),
           sessionId: `external:${request.context.clientId}`,
-          nowIso: request.context.nowIso ?? now(),
+          nowIso: resolveSafeNowIso(request.context.nowIso, now),
           userInput: request.toolName,
           activeViewContext: request.context.activeViewContext,
           externalClientId: String(request.context.clientId),
         };
         const outcome = await deps.executeToolCall(
           {
-            id: request.context.requestId ?? createId(),
+            id: safeRequestId ?? createId(),
             name: request.toolName,
             args: request.args,
           },
@@ -1537,7 +1573,8 @@ export const createExternalAgentLeaseManager = (
 
     // R1 / R2 写入调用：走独占写租约 + 操作前快照 + 批封装
     return serializeTransition(async () => {
-      const explicitBatchId = request.context.batchId?.trim();
+      const explicitBatchId = resolveSafeNonEmptyString(request.context.batchId);
+      const safeRequestId = resolveSafeNonEmptyString(request.context.requestId);
       let managedAutoBatch = false;
       let targetBatchId = explicitBatchId ?? '';
 
@@ -1592,9 +1629,9 @@ export const createExternalAgentLeaseManager = (
       }
 
       const toolCtx: AgentToolContext = {
-        runId: request.context.requestId ?? targetBatchId,
+        runId: safeRequestId ?? targetBatchId,
         sessionId: `external:${request.context.clientId}`,
-        nowIso: request.context.nowIso ?? now(),
+        nowIso: resolveSafeNowIso(request.context.nowIso, now),
         userInput: request.toolName,
         activeViewContext: request.context.activeViewContext,
         bypassHitlWithSnapshot: true,
@@ -1606,7 +1643,7 @@ export const createExternalAgentLeaseManager = (
       try {
         outcome = await deps.executeToolCall(
           {
-            id: request.context.requestId ?? createId(),
+            id: safeRequestId ?? createId(),
             name: request.toolName,
             args: request.args,
           },
@@ -1716,6 +1753,7 @@ export const createExternalAgentLeaseManager = (
         durationMs: Math.max(0, watchdogNowMs() - startMs),
       });
 
+      let undoAvailable = false;
       if (managedAutoBatch) {
         const commitRes = await commitBatchInternal(targetBatchId);
         if (!commitRes.ok) {
@@ -1729,8 +1767,18 @@ export const createExternalAgentLeaseManager = (
             undoAvailable: false,
           };
         }
+        undoAvailable = Boolean(commitRes.record?.undoAvailable);
       } else {
         touchToolActivity(targetBatchId);
+        const batchRecord = await deps.batchUndoManager.getBatch(targetBatchId);
+        undoAvailable = Boolean(
+          batchRecord?.undoAvailable
+            ?? (batchRecord
+              ? (batchRecord.hasFullSnapshot
+                || (batchRecord.entries.length > 0
+                  && batchRecord.entries.every((e) => Boolean(e.undoToken))))
+              : outcome.undoToken),
+        );
       }
 
       return {
@@ -1740,7 +1788,7 @@ export const createExternalAgentLeaseManager = (
         outcome,
         batchId: targetBatchId,
         undoToken: outcome.undoToken,
-        undoAvailable: true,
+        undoAvailable,
       };
     });
   };

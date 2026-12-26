@@ -10,7 +10,6 @@ import {
   normalizeFocusFloatingDisplaySettings,
 } from './focusFloatingDisplaySettings';
 import {
-  FOCUS_FLOATING_WINDOW_BACKGROUND_COLOR,
   FOCUS_FLOATING_WINDOW_CORNER_RADIUS,
 } from './focusFloatingWindowChrome';
 import {
@@ -136,7 +135,7 @@ describe('FocusFloatingWindowApp', () => {
     expect(document.body).toHaveClass('focus-floating-window-body');
     expect(document.documentElement).toHaveClass('focus-floating-window-html');
     expect(document.documentElement.style.getPropertyValue('--floating-window-chrome-background'))
-      .toBe(FOCUS_FLOATING_WINDOW_BACKGROUND_COLOR);
+      .toBe('#FBF9F6');
     expect(document.body.style.getPropertyValue('--floating-native-corner-radius'))
       .toBe(`${FOCUS_FLOATING_WINDOW_CORNER_RADIUS}px`);
     expect(screen.getByTestId('focus-floating-window').style.getPropertyValue('--floating-native-corner-radius'))
@@ -668,7 +667,7 @@ describe('FocusFloatingWindowApp', () => {
     ) as string;
     const indexCss = readFileSync('src/index.css', 'utf8') as string;
 
-    expect(focusFloatingWindowCss).toContain('--floating-window-chrome-background: #6BAB84');
+    expect(focusFloatingWindowCss).toContain('--floating-window-chrome-background: var(--lm-paper-bg, #FBF9F6)');
     expect(FOCUS_FLOATING_WINDOW_CORNER_RADIUS).toBe(8);
     expect(focusFloatingWindowCss).toContain('--floating-native-corner-radius: 8px');
     expect(focusFloatingWindowCss).not.toContain('--floating-native-corner-radius: 0px');

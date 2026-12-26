@@ -17,7 +17,7 @@ import {
   mergeFocusFloatingDisplaySettings,
   normalizeFocusFloatingDisplaySettings,
 } from '../src/focus-floating/focusFloatingDisplaySettings';
-import { FOCUS_FLOATING_WINDOW_BACKGROUND_COLOR } from '../src/focus-floating/focusFloatingWindowChrome';
+import { LIGHT_PAPER_BACKGROUND } from '../src/shared/startupTheme';
 import { attachWindowNavigationGuards } from './windowNavigationGuard';
 import {
   registerAuxiliaryWindowSender,
@@ -99,6 +99,7 @@ export interface FocusFloatingWindowManager {
   getDebugSnapshot: () => FocusFloatingDebugSnapshot;
   getWindow: () => ElectronBrowserWindow | null;
   isVisible: () => boolean;
+  syncBackgroundColor: () => void;
   dispose: () => void;
 }
 
@@ -823,8 +824,8 @@ export const createFocusFloatingWindowManager = ({
         transparent: false,
         backgroundColor:
           typeof getBackgroundColor === 'function'
-            ? (getBackgroundColor() || FOCUS_FLOATING_WINDOW_BACKGROUND_COLOR)
-            : FOCUS_FLOATING_WINDOW_BACKGROUND_COLOR,
+            ? (getBackgroundColor() || LIGHT_PAPER_BACKGROUND)
+            : LIGHT_PAPER_BACKGROUND,
         resizable: true,
         roundedCorners: true,
         thickFrame: true,
@@ -928,6 +929,19 @@ export const createFocusFloatingWindowManager = ({
   screen.on?.('display-removed', reconstrainWindow);
   screen.on?.('display-metrics-changed', reconstrainWindow);
 
+  const syncBackgroundColor = () => {
+    if (!floatingWindow || floatingWindow.isDestroyed()) {
+      return;
+    }
+    if (typeof floatingWindow.setBackgroundColor === 'function') {
+      const nextBg =
+        typeof getBackgroundColor === 'function'
+          ? (getBackgroundColor() || LIGHT_PAPER_BACKGROUND)
+          : LIGHT_PAPER_BACKGROUND;
+      floatingWindow.setBackgroundColor(nextBg);
+    }
+  };
+
   const showInternal = async () => {
     if (isMainFullscreen) {
       return null;
@@ -956,9 +970,7 @@ export const createFocusFloatingWindowManager = ({
 
     reconstrainWindow();
     broadcastDisplaySettings();
-    if (typeof getBackgroundColor === 'function' && typeof floatingWindow.setBackgroundColor === 'function') {
-      floatingWindow.setBackgroundColor(getBackgroundColor() || FOCUS_FLOATING_WINDOW_BACKGROUND_COLOR);
-    }
+    syncBackgroundColor();
     floatingWindow.show();
     floatingWindow.focus();
     return floatingWindow;
@@ -1129,6 +1141,7 @@ export const createFocusFloatingWindowManager = ({
       floatingWindow && !floatingWindow.isDestroyed() ? floatingWindow : null
     ),
     isVisible,
+    syncBackgroundColor,
     dispose: () => {
       disposed = true;
       if (typeof screen.off === 'function') {

@@ -3329,6 +3329,15 @@ dialog.paper-dialog.notes-del-folder-dialog {
   font-size: var(--notes-content-size, 15px);
 }
 
+#page-notes .notes-mdxeditor .notes-editor-content-body h1,
+#page-notes .notes-mdxeditor .notes-editor-content-body h2,
+#page-notes .notes-mdxeditor .notes-editor-content-body h3,
+#page-notes .notes-mdxeditor .notes-editor-content-body h4,
+#page-notes .notes-mdxeditor .notes-editor-content-body h5,
+#page-notes .notes-mdxeditor .notes-editor-content-body h6 {
+  scroll-margin-block-start: 16px;
+}
+
 #page-notes .notes-mdxeditor .notes-editor-content-body a {
   color: var(--lm-paper-accent-strong);
   text-decoration: underline;

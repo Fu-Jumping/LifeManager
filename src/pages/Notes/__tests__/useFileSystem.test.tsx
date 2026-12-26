@@ -396,8 +396,8 @@ describe('useFileSystem', () => {
 
     expect(result.current.activeFile).toBe('C:\\notes\\b.md');
     expect(result.current.draftContent).toBe('B-disk');
-    expect(writeFileMock).not.toHaveBeenCalledWith('C:\\notes\\a.md', 'A-stale-during-switch');
-    expect(writeFileMock).not.toHaveBeenCalledWith('C:\\notes\\a.md', 'A-stale-save');
+    expect(writeFileMock).not.toHaveBeenCalledWith('C:\\notes\\b.md', 'A-stale-during-switch');
+    expect(writeFileMock).not.toHaveBeenCalledWith('C:\\notes\\b.md', 'A-stale-save');
   });
 
   it('does not overwrite unsaved dirty draft when clicking the already-active file', async () => {

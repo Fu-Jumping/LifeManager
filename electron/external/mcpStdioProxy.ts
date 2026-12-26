@@ -14,6 +14,11 @@ import type {
 
 import { atomicWriteFileSafe } from './atomicFile';
 import { resolvePackageRoot, resolvePackagedAppExecutable } from './cliPaths';
+import {
+  isProcessAlive,
+  readBridgeDiscoveryFile as readBridgeDiscoveryFileSync,
+  removeBridgeDiscoveryFile,
+} from './discovery';
 import { classifyExternalRisk } from './riskEngine';
 import { isMcpBatchMetaToolName, resolveInternalToolName } from './toolNaming';
 
@@ -28,13 +33,9 @@ const MCP_REQUEST_TIMEOUT_MS = 60_000;
 const MCP_DELETE_TIMEOUT_MS = 3_000;
 const MAX_STDIN_BUFFER_BYTES = 16 * 1024 * 1024;
 const MAX_MCP_RESPONSE_BYTES = 16 * 1024 * 1024;
-const ALLOWED_LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
 const LAUNCH_LOCK_FILE = 'bridge-launch.lock';
 const LAUNCH_COOLDOWN_FILE = 'bridge-launch-cooldown.json';
 const BRIDGE_STARTING_FILE = 'bridge-starting.json';
-
-const isValidLoopbackHost = (host: unknown): host is string =>
-  typeof host === 'string' && ALLOWED_LOOPBACK_HOSTS.has(host.trim().toLowerCase());
 
 export const formatUrlHost = (host: string): string => {
   const trimmed = host.trim() || '127.0.0.1';
@@ -80,14 +81,6 @@ const extractErrorCodes = (error: unknown, depth = 0): string[] => {
   const codes: string[] = [];
   if ('code' in error && typeof (error as { code?: unknown }).code === 'string') {
     codes.push((error as { code: string }).code.toUpperCase());
-  }
-  if ('message' in error && typeof (error as { message?: unknown }).message === 'string') {
-    const msg = (error as { message: string }).message;
-    for (const code of PRE_CONNECT_ERROR_CODES) {
-      if (msg.includes(code)) {
-        codes.push(code);
-      }
-    }
   }
   if ('errors' in error && Array.isArray((error as { errors?: unknown }).errors)) {
     for (const sub of (error as { errors: unknown[] }).errors) {
@@ -260,54 +253,13 @@ export const resolveDiscoveryFilePath = (
 
 export const readBridgeDiscoveryFile = async (
   discoveryPath: string,
-): Promise<BridgeDiscoveryRecord | null> => {
-  try {
-    const raw = await fs.readFile(discoveryPath, 'utf8');
-    const parsed = JSON.parse(raw) as Partial<BridgeDiscoveryRecord>;
-    if (
-      typeof parsed?.port === 'number'
-      && Number.isInteger(parsed.port)
-      && parsed.port > 0
-      && parsed.port <= 65535
-      && typeof parsed.token === 'string'
-      && parsed.token.length > 0
-      && (parsed.host === undefined || parsed.host === '' || isValidLoopbackHost(parsed.host))
-    ) {
-      return {
-        pid: typeof parsed.pid === 'number' ? parsed.pid : 0,
-        port: parsed.port,
-        host: typeof parsed.host === 'string' && parsed.host ? parsed.host : '127.0.0.1',
-        mode: parsed.mode === 'gui' ? 'gui' : 'headless',
-        token: parsed.token,
-        protocolVersion: parsed.protocolVersion ?? '2025-11-25',
-        startedAt: parsed.startedAt ?? '',
-        ...(parsed.userDataDir ? { userDataDir: parsed.userDataDir } : {}),
-      };
-    }
-    return null;
-  } catch {
-    return null;
-  }
-};
-
-const isProcessAlive = (pid: number): boolean => {
-  if (!Number.isInteger(pid) || pid <= 0) {
-    return false;
-  }
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    // Windows/POSIX 下目标进程存在但无信号权限时会抛出 EPERM，应视为仍存活。
-    return (error as NodeJS.ErrnoException)?.code === 'EPERM';
-  }
-};
+): Promise<BridgeDiscoveryRecord | null> => readBridgeDiscoveryFileSync(discoveryPath);
 
 export const probeBridgeHealth = async (
   record: BridgeDiscoveryRecord,
   fetchFn: typeof fetch = fetch,
 ): Promise<boolean> => {
-  if (record.pid > 0 && !isProcessAlive(record.pid)) {
+  if (!(record.pid > 0 && isProcessAlive(record.pid))) {
     return false;
   }
   const host = formatUrlHost(record.host || '127.0.0.1');
@@ -322,7 +274,26 @@ export const probeBridgeHealth = async (
       },
       signal: controller.signal,
     });
-    return response.ok;
+    if (!response.ok) {
+      await drainAndDiscardResponseBody(response);
+      return false;
+    }
+    const rawText = await readResponseTextBounded(response, 64 * 1024);
+    const body = JSON.parse(rawText) as {
+      ok?: unknown;
+      status?: unknown;
+      protocolVersion?: unknown;
+      pid?: unknown;
+    } | null;
+    return Boolean(
+      body
+      && typeof body === 'object'
+      && body.ok === true
+      && body.status === 'ok'
+      && typeof body.protocolVersion === 'string'
+      && body.protocolVersion.trim().length > 0
+      && body.pid === record.pid,
+    );
   } catch {
     return false;
   } finally {
@@ -389,12 +360,34 @@ const clearCooldown = async (cooldownPath: string): Promise<void> => {
   await fs.rm(cooldownPath, { force: true }).catch(() => {});
 };
 
+const cleanupStaleLockAtomically = async (
+  lockPath: string,
+): Promise<'retry' | 'busy'> => {
+  const staleTmpPath = `${lockPath}.stale.${process.pid}.${Date.now()}.${Math.random()
+    .toString(36)
+    .slice(2, 8)}`;
+  try {
+    await fs.rename(lockPath, staleTmpPath);
+  } catch (renameErr) {
+    const code = (renameErr as NodeJS.ErrnoException)?.code;
+    if (code === 'ENOENT') {
+      return 'retry';
+    }
+    if (code === 'EBUSY' || code === 'EPERM' || code === 'EACCES') {
+      return 'busy';
+    }
+    return 'busy';
+  }
+  await fs.rm(staleTmpPath, { force: true }).catch(() => undefined);
+  return 'retry';
+};
+
 const tryAcquireLaunchLock = async (
   lockPath: string,
   staleMs: number,
-): Promise<{ acquired: true; token: string } | { acquired: false }> => {
+): Promise<{ acquired: true; token: string } | { acquired: false; fatalError?: unknown }> => {
   const token = `${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-  for (let attempt = 0; attempt < 2; attempt += 1) {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
     try {
       const handle = await fs.open(lockPath, 'wx');
       try {
@@ -414,9 +407,9 @@ const tryAcquireLaunchLock = async (
     } catch (error) {
       const errCode = (error as NodeJS.ErrnoException)?.code;
       if (errCode !== 'EEXIST') {
-        return { acquired: false };
+        return { acquired: false, fatalError: error };
       }
-      if (attempt === 1) {
+      if (attempt === 2) {
         return { acquired: false };
       }
       try {
@@ -425,7 +418,10 @@ const tryAcquireLaunchLock = async (
         const ageMs = Date.now() - (typeof existing.startedAt === 'number' ? existing.startedAt : 0);
         const holderAlive = typeof existing.pid === 'number' && isProcessAlive(existing.pid);
         if (!holderAlive || ageMs > staleMs) {
-          await fs.rm(lockPath, { force: true }).catch(() => {});
+          const cleanupStatus = await cleanupStaleLockAtomically(lockPath);
+          if (cleanupStatus === 'busy') {
+            return { acquired: false };
+          }
           continue;
         }
       } catch {
@@ -433,11 +429,17 @@ const tryAcquireLaunchLock = async (
         try {
           const stat = await fs.stat(lockPath);
           if (Date.now() - stat.mtimeMs > staleMs) {
-            await fs.rm(lockPath, { force: true }).catch(() => {});
+            const cleanupStatus = await cleanupStaleLockAtomically(lockPath);
+            if (cleanupStatus === 'busy') {
+              return { acquired: false };
+            }
             continue;
           }
-        } catch {
-          continue;
+        } catch (statErr) {
+          if ((statErr as NodeJS.ErrnoException)?.code === 'ENOENT') {
+            continue;
+          }
+          return { acquired: false };
         }
       }
       return { acquired: false };
@@ -629,9 +631,12 @@ export const ensureBridgeOnline = async (
   const cooldownPath = resolveCooldownPath(discoveryPath);
 
   const existing = await readBridgeDiscoveryFile(discoveryPath);
-  if (existing && (await probeBridgeHealth(existing, fetchFn))) {
-    await clearCooldown(cooldownPath);
-    return existing;
+  if (existing) {
+    if (await probeBridgeHealth(existing, fetchFn)) {
+      await clearCooldown(cooldownPath);
+      return existing;
+    }
+    removeBridgeDiscoveryFile(discoveryPath, existing.pid);
   }
 
   await fs.mkdir(discoveryDir, { recursive: true }).catch(() => {});
@@ -644,8 +649,16 @@ export const ensureBridgeOnline = async (
     );
   }
 
+  const formatLockFatalError = (fatalError: unknown): Error => {
+    const detail = fatalError instanceof Error ? fatalError.message : String(fatalError);
+    return new Error(`创建桥接启动锁文件失败（${lockPath}）：${detail}`);
+  };
+
   let lockResult = await tryAcquireLaunchLock(lockPath, launchLockStaleMs);
   if (!lockResult.acquired) {
+    if (lockResult.fatalError) {
+      throw formatLockFatalError(lockResult.fatalError);
+    }
     const deadline = Date.now() + readyTimeoutMs;
     while (Date.now() <= deadline) {
       const candidate = await readBridgeDiscoveryFile(discoveryPath);
@@ -665,6 +678,9 @@ export const ensureBridgeOnline = async (
         lockResult = takeover;
         break;
       }
+      if (takeover.fatalError) {
+        throw formatLockFatalError(takeover.fatalError);
+      }
       await sleepFn(pollIntervalMs);
     }
     if (!lockResult.acquired) {
@@ -682,9 +698,12 @@ export const ensureBridgeOnline = async (
   try {
     // 抢锁后再探测一次，避免锁交接窗口内重复拉起
     const rechecked = await readBridgeDiscoveryFile(discoveryPath);
-    if (rechecked && (await probeBridgeHealth(rechecked, fetchFn))) {
-      await clearCooldown(cooldownPath);
-      return rechecked;
+    if (rechecked) {
+      if (await probeBridgeHealth(rechecked, fetchFn)) {
+        await clearCooldown(cooldownPath);
+        return rechecked;
+      }
+      removeBridgeDiscoveryFile(discoveryPath, rechecked.pid);
     }
 
     const cooldownRecheck = await readCooldown(cooldownPath);
@@ -1018,7 +1037,7 @@ export const runMcpStdioProxy = async (
         initialError = err;
         // 严禁在 AbortError 超时或可能已送达服务端的断连上重放写请求，防止非幂等工具重复写入。
         if (!isAbortError(err) && isPreConnectNetworkError(err)) {
-          shouldReconnect = safeToReplay || Boolean(deterministicRequestId);
+          shouldReconnect = safeToReplay;
         }
       }
 

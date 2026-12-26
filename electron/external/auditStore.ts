@@ -10,6 +10,7 @@ export interface ExternalAuditStoreDeps {
   getUserDataDir: () => string;
   maxAuditEntries?: number;
   maxBatches?: number;
+  onCorruptRecovered?: (backupPath: string, error: Error) => void;
 }
 
 interface PersistedAuditFile {
@@ -40,11 +41,58 @@ export interface ExternalAuditStore {
 const AUDIT_FILE_NAME = 'bridge-audit.json';
 const DEFAULT_MAX_AUDIT_ENTRIES = 500;
 const DEFAULT_MAX_BATCHES = 100;
+const RETRYABLE_FS_CODES = new Set(['EBUSY', 'EACCES', 'EPERM', 'EMFILE', 'ENFILE']);
+const READ_RETRY_DELAYS_MS = [25, 50, 100] as const;
+
+const sleepMs = (ms: number): Promise<void> =>
+  new Promise((resolve) => setTimeout(resolve, ms));
+
+const formatCorruptTimestamp = (date = new Date()): string => {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}`;
+};
+
+const resolveCorruptBackupPath = async (filePath: string): Promise<string> => {
+  const base = `${filePath}.corrupt-${formatCorruptTimestamp()}`;
+  try {
+    await fs.access(base);
+  } catch {
+    return base;
+  }
+  for (let i = 1; i <= 100; i += 1) {
+    const candidate = `${base}-${i}`;
+    try {
+      await fs.access(candidate);
+    } catch {
+      return candidate;
+    }
+  }
+  return `${base}-${Date.now()}`;
+};
+
+const readFileWithRetry = async (filePath: string): Promise<string> => {
+  for (let attempt = 0; attempt <= READ_RETRY_DELAYS_MS.length; attempt += 1) {
+    try {
+      return await fs.readFile(filePath, 'utf-8');
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException)?.code ?? '';
+      if (code === 'ENOENT') {
+        throw error;
+      }
+      if (attempt < READ_RETRY_DELAYS_MS.length && RETRYABLE_FS_CODES.has(code)) {
+        await sleepMs(READ_RETRY_DELAYS_MS[attempt]!);
+        continue;
+      }
+      throw error;
+    }
+  }
+  throw new Error('Unexpected audit read retry exhaustion');
+};
 
 const cloneValue = <T>(value: T): T => structuredClone(value);
 
 const atomicWriteJson = async (filePath: string, payload: PersistedAuditFile): Promise<void> => {
-  await atomicWriteFileSafe(filePath, JSON.stringify(payload, null, 2));
+  await atomicWriteFileSafe(filePath, JSON.stringify(payload));
 };
 
 export const createExternalAuditStore = (
@@ -70,29 +118,72 @@ export const createExternalAuditStore = (
   const getAuditFilePath = (): string =>
     path.join(path.resolve(deps.getUserDataDir()), AUDIT_FILE_NAME);
 
+  const persist = async (): Promise<void> => {
+    await atomicWriteJson(getAuditFilePath(), state);
+  };
+
   const ensureLoaded = async (): Promise<void> => {
     if (loaded) return;
     const filePath = getAuditFilePath();
+    let raw: string;
     try {
-      const raw = await fs.readFile(filePath, 'utf-8');
-      const parsed = JSON.parse(raw) as Partial<PersistedAuditFile>;
-      state = {
-        version: 1,
-        batches: Array.isArray(parsed.batches) ? parsed.batches : [],
-        auditEntries: Array.isArray(parsed.auditEntries) ? parsed.auditEntries : [],
-      };
-    } catch {
+      raw = await readFileWithRetry(filePath);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException)?.code ?? '';
+      if (code === 'ENOENT') {
+        state = {
+          version: 1,
+          batches: [],
+          auditEntries: [],
+        };
+        loaded = true;
+        return;
+      }
+      throw error;
+    }
+
+    const recoverCorrupt = async (cause: unknown): Promise<void> => {
+      const errObj = cause instanceof Error ? cause : new Error(String(cause));
+      const backupPath = await resolveCorruptBackupPath(filePath);
+      try {
+        await fs.rename(filePath, backupPath);
+      } catch (renameErr) {
+        if ((renameErr as NodeJS.ErrnoException)?.code !== 'ENOENT') {
+          await fs.copyFile(filePath, backupPath).catch(() => undefined);
+          await fs.unlink(filePath).catch(() => undefined);
+        }
+      }
       state = {
         version: 1,
         batches: [],
         auditEntries: [],
       };
-    }
-    loaded = true;
-  };
+      loaded = true;
+      await persist();
+      console.error(`[ExternalAuditStore] Recovered corrupted audit file to ${backupPath}:`, errObj);
+      deps.onCorruptRecovered?.(backupPath, errObj);
+    };
 
-  const persist = async (): Promise<void> => {
-    await atomicWriteJson(getAuditFilePath(), state);
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch (parseErr) {
+      await recoverCorrupt(parseErr);
+      return;
+    }
+
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      await recoverCorrupt(new Error('Invalid bridge-audit.json payload shape'));
+      return;
+    }
+
+    const record = parsed as Partial<PersistedAuditFile>;
+    state = {
+      version: 1,
+      batches: Array.isArray(record.batches) ? record.batches : [],
+      auditEntries: Array.isArray(record.auditEntries) ? record.auditEntries : [],
+    };
+    loaded = true;
   };
 
   const recordAuditEntry = async (entry: ExternalAuditEntry): Promise<void> =>
@@ -161,6 +252,7 @@ export const createExternalAuditStore = (
         batches: [],
         auditEntries: [],
       };
+      loaded = true;
       await persist();
     });
 

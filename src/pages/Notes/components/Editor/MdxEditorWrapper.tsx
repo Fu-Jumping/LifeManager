@@ -41,6 +41,9 @@ interface Props {
   metaBar?: React.ReactNode;
 }
 
+const LARGE_DOC_DEBOUNCE_THRESHOLD = 16_384;
+const LARGE_DOC_STATS_DEBOUNCE_MS = 200;
+
 const getDisplayTitle = (fileName: string | null): string => {
   if (!fileName) return '';
   return getBasename(fileName).replace(/\.md$/i, '');
@@ -75,7 +78,45 @@ const MdxEditorWrapper: React.FC<Props> = ({
   const [displayMode, setDisplayMode] = useState<NotesEditorDisplayMode>(() => readStoredDisplayMode());
 
   const resolvedSaveState: NotesSaveState = saveState ?? (isSaving ? 'saving' : 'idle');
-  const charCount = useMemo(() => countNotesCharacters(markdown), [markdown]);
+  const [settledStatsInput, setSettledStatsInput] = useState<{
+    sessionKey: string | number;
+    markdown: string;
+  }>(() => ({ sessionKey: effectiveSessionKey, markdown }));
+
+  const shouldComputeCharCountSync =
+    markdown.length <= LARGE_DOC_DEBOUNCE_THRESHOLD
+    || settledStatsInput.sessionKey !== effectiveSessionKey;
+  const effectiveStatsMarkdown = shouldComputeCharCountSync
+    ? markdown
+    : settledStatsInput.markdown;
+
+  useEffect(() => {
+    if (
+      markdown.length <= LARGE_DOC_DEBOUNCE_THRESHOLD
+      || settledStatsInput.sessionKey !== effectiveSessionKey
+    ) {
+      setSettledStatsInput((prev) => (
+        prev.sessionKey === effectiveSessionKey && prev.markdown === markdown
+          ? prev
+          : { sessionKey: effectiveSessionKey, markdown }
+      ));
+      return;
+    }
+    if (settledStatsInput.markdown === markdown) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setSettledStatsInput({ sessionKey: effectiveSessionKey, markdown });
+    }, LARGE_DOC_STATS_DEBOUNCE_MS);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [effectiveSessionKey, markdown, settledStatsInput.markdown, settledStatsInput.sessionKey]);
+
+  const charCount = useMemo(
+    () => countNotesCharacters(effectiveStatsMarkdown),
+    [effectiveStatsMarkdown],
+  );
   const effectiveBaseDir = useMemo(() => {
     if (baseDir !== undefined) {
       return baseDir || null;

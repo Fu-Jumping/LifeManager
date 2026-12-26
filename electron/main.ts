@@ -195,9 +195,13 @@ import {
   createFocusFloatingWindowManager,
   type FocusFloatingWindowManager,
 } from './focusFloatingWindow';
-import { FOCUS_FLOATING_WINDOW_BACKGROUND_COLOR } from '../src/focus-floating/focusFloatingWindowChrome';
 import { DEFAULT_FOCUS_FLOATING_DISPLAY_SETTINGS } from '../src/focus-floating/focusFloatingDisplaySettings';
-import { resolveStartupAppearance } from '../src/shared/startupTheme';
+import {
+  DARK_PAPER_BACKGROUND,
+  LIGHT_PAPER_BACKGROUND,
+  resolveStartupAppearance,
+} from '../src/shared/startupTheme';
+import type { TempColorModeOverridePayload } from '../src/types/electronApi';
 import { buildWeeklyReflectionPack } from '../src/services/weeklyReflectionPack';
 import { formatLogicalDate, isValidCalendarDate, normalizeDayStartHour } from '../src/utils/logicalDate';
 import type {
@@ -1152,10 +1156,10 @@ const setupFocusFloatingWindowManager = () => {
       try {
         const snapshot = getStartupThemeSnapshot();
         return snapshot.colorMode === 'dark' || snapshot.colorScheme === 'dark'
-          ? '#161513'
-          : FOCUS_FLOATING_WINDOW_BACKGROUND_COLOR;
+          ? DARK_PAPER_BACKGROUND
+          : LIGHT_PAPER_BACKGROUND;
       } catch {
-        return FOCUS_FLOATING_WINDOW_BACKGROUND_COLOR;
+        return LIGHT_PAPER_BACKGROUND;
       }
     },
     iconPath: getAppIconPath(),
@@ -1264,13 +1268,106 @@ function registerFocusIpc () {
   });
 }
 
+let currentTempColorModeOverride: TempColorModeOverridePayload = null;
+let nativeThemeUpdatedListenerRegistered = false;
+
+const sanitizeTempColorModeOverride = (raw: unknown): TempColorModeOverridePayload => {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return null;
+  }
+  const candidate = raw as { colorMode?: unknown; pref?: unknown };
+  if (
+    (candidate.colorMode === 'light' || candidate.colorMode === 'dark')
+    && (candidate.pref === 'schedule' || candidate.pref === 'system')
+  ) {
+    return {
+      colorMode: candidate.colorMode,
+      pref: candidate.pref,
+    };
+  }
+  return null;
+};
+
+const isSameTempColorModeOverride = (
+  left: TempColorModeOverridePayload,
+  right: TempColorModeOverridePayload,
+): boolean => (
+  left === right
+  || (Boolean(left) && Boolean(right) && left!.colorMode === right!.colorMode && left!.pref === right!.pref)
+);
+
+const broadcastTempColorModeOverride = (override: TempColorModeOverridePayload) => {
+  sendToAllRendererWindows('appearance:temp-override-changed', override);
+};
+
 const getStartupThemeSnapshot = (): StartupThemeSnapshot => {
   const settings = getMainDB().data.settings;
-  return resolveStartupAppearance(
+  const base = resolveStartupAppearance(
     settings,
     new Date(),
     Boolean(electron.nativeTheme?.shouldUseDarkColors),
   );
+  if (
+    currentTempColorModeOverride
+    && currentTempColorModeOverride.pref === base.colorModePref
+  ) {
+    const effectiveColorMode = currentTempColorModeOverride.colorMode;
+    return {
+      ...base,
+      colorMode: effectiveColorMode,
+      colorScheme: effectiveColorMode,
+      backgroundColor: effectiveColorMode === 'dark' ? DARK_PAPER_BACKGROUND : LIGHT_PAPER_BACKGROUND,
+    };
+  }
+  return base;
+};
+
+const syncAppearanceBackgroundColors = () => {
+  try {
+    const snapshot = getStartupThemeSnapshot();
+    const bg = snapshot.colorMode === 'dark' || snapshot.colorScheme === 'dark'
+      ? DARK_PAPER_BACKGROUND
+      : LIGHT_PAPER_BACKGROUND;
+    if (mainWindow && !mainWindow.isDestroyed() && typeof mainWindow.setBackgroundColor === 'function') {
+      mainWindow.setBackgroundColor(bg);
+    }
+    focusFloatingWindowManager?.syncBackgroundColor();
+  } catch {
+    // Ignore background sync failures if DB is not initialized or window is closing.
+  }
+};
+
+const reconcileTempColorModeOverride = (options?: { broadcastIfCleared?: boolean }): boolean => {
+  if (!currentTempColorModeOverride) {
+    return false;
+  }
+  let currentPref: string | undefined;
+  try {
+    const settings = getMainDB().data.settings;
+    currentPref = resolveStartupAppearance(
+      settings,
+      new Date(),
+      Boolean(electron.nativeTheme?.shouldUseDarkColors),
+    ).colorModePref;
+  } catch {
+    return false;
+  }
+  if (currentTempColorModeOverride.pref !== currentPref) {
+    currentTempColorModeOverride = null;
+    if (options?.broadcastIfCleared !== false) {
+      broadcastTempColorModeOverride(null);
+    }
+    return true;
+  }
+  return false;
+};
+
+const handleNativeThemeUpdated = () => {
+  if (isAppQuitting) {
+    return;
+  }
+  reconcileTempColorModeOverride({ broadcastIfCleared: true });
+  syncAppearanceBackgroundColors();
 };
 
 const getStartupSnapshot = (): StartupSnapshot => {
@@ -1282,9 +1379,19 @@ const getStartupSnapshot = (): StartupSnapshot => {
 };
 
 function registerStartupSnapshotIpc () {
+  if (
+    !nativeThemeUpdatedListenerRegistered
+    && electron.nativeTheme
+    && typeof electron.nativeTheme.on === 'function'
+  ) {
+    nativeThemeUpdatedListenerRegistered = true;
+    electron.nativeTheme.on('updated', handleNativeThemeUpdated);
+  }
+
   ipcMain.on('app:get-startup-theme-snapshot', (event) => {
     try {
       assertTrustedMainOrFloatingSender(event, 'app:get-startup-theme-snapshot');
+      reconcileTempColorModeOverride({ broadcastIfCleared: true });
       event.returnValue = getStartupThemeSnapshot();
     } catch {
       event.returnValue = null;
@@ -1294,7 +1401,47 @@ function registerStartupSnapshotIpc () {
   ipcMain.on('app:get-startup-snapshot', (event) => {
     try {
       assertMainWindowSender(event, 'app:get-startup-snapshot');
+      reconcileTempColorModeOverride({ broadcastIfCleared: true });
       event.returnValue = getStartupSnapshot();
+    } catch {
+      event.returnValue = null;
+    }
+  });
+
+  ipcMain.on('appearance:temp-override-sync', (event, rawOverride: unknown) => {
+    try {
+      assertMainWindowSender(event, 'appearance:temp-override-sync');
+    } catch {
+      return;
+    }
+    let nextOverride = sanitizeTempColorModeOverride(rawOverride);
+    if (nextOverride) {
+      try {
+        const currentPref = resolveStartupAppearance(
+          getMainDB().data.settings,
+          new Date(),
+          Boolean(electron.nativeTheme?.shouldUseDarkColors),
+        ).colorModePref;
+        if (nextOverride.pref !== currentPref) {
+          nextOverride = null;
+        }
+      } catch {
+        nextOverride = null;
+      }
+    }
+    const changed = !isSameTempColorModeOverride(currentTempColorModeOverride, nextOverride);
+    currentTempColorModeOverride = nextOverride;
+    if (changed) {
+      broadcastTempColorModeOverride(nextOverride);
+    }
+    syncAppearanceBackgroundColors();
+  });
+
+  ipcMain.on('appearance:temp-override-get', (event) => {
+    try {
+      assertTrustedMainOrFloatingSender(event, 'appearance:temp-override-get');
+      reconcileTempColorModeOverride({ broadcastIfCleared: true });
+      event.returnValue = currentTempColorModeOverride;
     } catch {
       event.returnValue = null;
     }
@@ -2346,17 +2493,25 @@ const setupExternalAgentRuntime = () => {
       if (changedKeys.includes('dietRecords')) {
         scheduleDietMediaCleanup();
       }
+      if (changedKeys.includes('settings')) {
+        reconcileTempColorModeOverride({ broadcastIfCleared: true });
+        syncAppearanceBackgroundColors();
+      }
     },
     onSqliteSwapped: () => {
       cachedSqliteDb = null;
       cachedFtsRepo = null;
       resetStateAfterDatabaseChange();
+      reconcileTempColorModeOverride({ broadcastIfCleared: true });
+      syncAppearanceBackgroundColors();
     },
     onDatabaseCleared: () => {
       clearDietMediaCleanupTimer();
       cachedSqliteDb = null;
       cachedFtsRepo = null;
       resetStateAfterDatabaseChange();
+      reconcileTempColorModeOverride({ broadcastIfCleared: true });
+      syncAppearanceBackgroundColors();
     },
   });
 
@@ -4674,6 +4829,15 @@ if (acquiredSingleInstanceLock) {
       }
       powerResumeListenerRegistered = false;
     }
+    if (nativeThemeUpdatedListenerRegistered && electron.nativeTheme) {
+      if (typeof electron.nativeTheme.off === 'function') {
+        electron.nativeTheme.off('updated', handleNativeThemeUpdated);
+      } else if (typeof electron.nativeTheme.removeListener === 'function') {
+        electron.nativeTheme.removeListener('updated', handleNativeThemeUpdated);
+      }
+      nativeThemeUpdatedListenerRegistered = false;
+    }
+    currentTempColorModeOverride = null;
     notificationManager?.dispose();
     notificationManager = null;
     focusSessionRuntime?.dispose();

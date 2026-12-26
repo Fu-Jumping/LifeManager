@@ -359,7 +359,12 @@ describe('Batch 1B M4 — AUD-023 scoped tokens/auth, AUD-025 startup timeout/ki
     const healthServer = http.createServer((req, res) => {
       if (req.url === '/health') {
         res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ ok: true }));
+        res.end(JSON.stringify({
+          ok: true,
+          status: 'ok',
+          protocolVersion: '2025-11-25',
+          pid: process.pid,
+        }));
         return;
       }
       res.writeHead(404);

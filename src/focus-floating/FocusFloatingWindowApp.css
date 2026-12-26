@@ -2,7 +2,7 @@
 html.focus-floating-window-html,
 html.focus-floating-window-html body,
 .focus-floating-window-body {
-  --floating-window-chrome-background: #6BAB84;
+  --floating-window-chrome-background: var(--lm-paper-bg, #FBF9F6);
   --floating-native-corner-radius: 8px;
 
   width: 100vw;
@@ -23,7 +23,7 @@ html.focus-floating-window-html body,
 }
 
 .focus-floating-window {
-  --floating-window-chrome-background: #6BAB84;
+  --floating-window-chrome-background: var(--lm-paper-bg, #FBF9F6);
   --floating-native-corner-radius: 8px;
   --floating-ring-size: var(--focus-floating-ring-size, 76px);
   --floating-action-size: var(--focus-floating-action-size, 28px);
@@ -66,9 +66,22 @@ html.focus-floating-window-html body,
   grid-template-columns: calc(var(--floating-ring-size) + var(--floating-gap)) minmax(0, 1fr);
 }
 
+html[data-color-mode='dark'].focus-floating-window-html,
+html[data-color-mode='dark'].focus-floating-window-html body,
+html[data-color-mode='dark'] .focus-floating-window-body,
+html[data-theme='dark'].focus-floating-window-html,
+html[data-theme='dark'].focus-floating-window-html body,
+html[data-theme='dark'] .focus-floating-window-body,
+html.lm-focus-floating-dark.focus-floating-window-html,
+html.lm-focus-floating-dark.focus-floating-window-html body,
+html.lm-focus-floating-dark .focus-floating-window-body {
+  --floating-window-chrome-background: var(--lm-paper-bg, #161513);
+}
+
 html[data-color-mode='dark'] .focus-floating-window,
 html[data-theme='dark'] .focus-floating-window,
 html.lm-focus-floating-dark .focus-floating-window {
+  --floating-window-chrome-background: var(--lm-paper-bg, #161513);
   --floating-paper-bg: var(--lm-paper-bg, #161513);
   --floating-paper-surface: var(--lm-paper-surface, #1E1C1A);
   --floating-paper-text: var(--lm-paper-text, #ECEAE6);

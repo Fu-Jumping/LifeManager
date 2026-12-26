@@ -13,9 +13,7 @@
       root.setAttribute('data-theme', themeAttr);
     }
     root.setAttribute('data-color-mode', colorMode);
-    if (isFocusFloatingView && colorMode === 'dark') {
-      root.classList.add('lm-focus-floating-dark');
-    }
+    root.classList.toggle('lm-focus-floating-dark', isFocusFloatingView && colorMode === 'dark');
     if (snapshot.backgroundColor) {
       root.style.backgroundColor = snapshot.backgroundColor;
     }
@@ -27,9 +25,7 @@
         document.body.setAttribute('data-theme', themeAttr);
       }
       document.body.setAttribute('data-color-mode', colorMode);
-      if (isFocusFloatingView && colorMode === 'dark') {
-        document.body.classList.add('lm-focus-floating-dark');
-      }
+      document.body.classList.toggle('lm-focus-floating-dark', isFocusFloatingView && colorMode === 'dark');
       if (snapshot.backgroundColor) {
         document.body.style.backgroundColor = snapshot.backgroundColor;
       }

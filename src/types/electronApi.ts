@@ -10,9 +10,15 @@ import type {
   FocusFloatingWindowDelta,
   FocusFloatingWindowResizeDelta,
   FocusLog,
+  ResolvedColorMode,
   StartupSnapshot,
   StartupThemeSnapshot,
 } from './index';
+
+export type TempColorModeOverridePayload = {
+  colorMode: ResolvedColorMode;
+  pref: 'schedule' | 'system';
+} | null;
 import type {
   BackupExportResult,
   BackupInspectionResult,
@@ -335,6 +341,10 @@ export interface NotesExportElectronAPI {
 
 export interface FocusFloatingElectronAPI {
   getStartupSnapshot: () => StartupThemeSnapshot | null;
+  getTempColorModeOverride?: () => TempColorModeOverridePayload;
+  subscribeTempColorModeOverride?: (
+    callback: (override: TempColorModeOverridePayload) => void,
+  ) => (() => void);
   dbRead: () => Promise<DBData>;
   dbSubscribeUpdated: (
     callback: <K extends keyof DBData>(payload: { key: K; value: DBData[K] }) => void,
@@ -437,6 +447,11 @@ export interface ElectronAPI {
   // 应用启动与系统能力
   getStartupThemeSnapshot?: () => StartupThemeSnapshot | null;
   getStartupSnapshot?: () => StartupSnapshot | null;
+  syncTempColorModeOverride?: (override: TempColorModeOverridePayload) => void;
+  getTempColorModeOverride?: () => TempColorModeOverridePayload;
+  subscribeTempColorModeOverride?: (
+    callback: (override: TempColorModeOverridePayload) => void,
+  ) => (() => void);
   getAppVersion?: () => Promise<string>;
   selectDirectory?: (opts?: { defaultPath?: string; title?: string }) => Promise<{
     canceled: boolean;

@@ -40,6 +40,8 @@ import {
 } from '../../../../utils/urlUtils';
 import {
   createSafeMdxHtmlPlugin,
+  isSanitizableDomAttribute,
+  sanitizeHtmlDomSubtrees,
   sanitizeHtmlDomTree,
   sanitizeMarkdownHtml,
 } from '../../../../utils/htmlSanitize';
@@ -170,10 +172,48 @@ const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
   const mediaResolveOptionsRef = useRef<LocalMediaResolveOptions | undefined>(mediaResolveOptions);
   mediaResolveOptionsRef.current = mediaResolveOptions;
 
-  const sanitizedMarkdown = useMemo(
-    () => sanitizeMarkdownHtml(markdown, mediaResolveOptions),
-    [markdown, mediaResolveOptions],
-  );
+  const lastSanitizeMetaRef = useRef<{
+    sessionKey: string | number;
+    mediaResolveOptions: LocalMediaResolveOptions | undefined;
+    rawMarkdown: string;
+    sanitizedMarkdown: string;
+  } | null>(null);
+  const lastSyncedMarkdownRef = useRef<string | null>(null);
+
+  const sanitizedMarkdown = useMemo(() => {
+    const prevMeta = lastSanitizeMetaRef.current;
+    if (
+      prevMeta
+      && prevMeta.sessionKey === effectiveSessionKey
+      && prevMeta.mediaResolveOptions === mediaResolveOptions
+    ) {
+      if (markdown === lastSyncedMarkdownRef.current) {
+        lastSanitizeMetaRef.current = {
+          sessionKey: effectiveSessionKey,
+          mediaResolveOptions,
+          rawMarkdown: markdown,
+          sanitizedMarkdown: markdown,
+        };
+        return markdown;
+      }
+      if (markdown === prevMeta.rawMarkdown) {
+        return prevMeta.sanitizedMarkdown;
+      }
+    }
+    const nextSanitized = sanitizeMarkdownHtml(markdown, mediaResolveOptions);
+    lastSanitizeMetaRef.current = {
+      sessionKey: effectiveSessionKey,
+      mediaResolveOptions,
+      rawMarkdown: markdown,
+      sanitizedMarkdown: nextSanitized,
+    };
+    return nextSanitized;
+  }, [effectiveSessionKey, markdown, mediaResolveOptions]);
+
+  if (lastSyncedMarkdownRef.current === null) {
+    lastSyncedMarkdownRef.current = sanitizedMarkdown;
+  }
+
   const safeHtmlPlugin = useMemo(
     () => createSafeMdxHtmlPlugin(mdxEditorModule, () => mediaResolveOptionsRef.current),
     [],
@@ -188,7 +228,6 @@ const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
   const parseErrorSourceRef = useRef<string | null>(null);
   const activePasteInsertRef = useRef<PasteInsertSession | null>(null);
   const activeEditorRef = useRef<LexicalEditor | null>(null);
-  const lastSyncedMarkdownRef = useRef(sanitizedMarkdown);
   const lastSessionKeyRef = useRef(effectiveSessionKey);
   const surfaceInnerRef = useRef<HTMLDivElement | null>(null);
   const savedScrollTopRef = useRef(0);
@@ -237,7 +276,7 @@ const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
 
     const session: PasteInsertSession = {
       snippet: sanitizedSnippet,
-      prePasteMarkdown: lastSyncedMarkdownRef.current,
+      prePasteMarkdown: lastSyncedMarkdownRef.current ?? sanitizedMarkdown,
       failed: false,
       deferredChanges: [],
     };
@@ -308,7 +347,7 @@ const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
     let isSanitizing = false;
     let observer: MutationObserver | null = null;
 
-    const runDomSanitize = () => {
+    const runFullDomSanitize = () => {
       if (isSanitizing) return;
       isSanitizing = true;
       try {
@@ -323,11 +362,51 @@ const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
       }
     };
 
-    runDomSanitize();
+    const runMutationSanitize = (records: MutationRecord[]) => {
+      if (isSanitizing) return;
+      const editableTarget = surface.querySelector<HTMLElement>('.mdxeditor-root-contenteditable') ?? surface;
+      const subtreeTargets: HTMLElement[] = [];
+      const attrOnlyTargets: HTMLElement[] = [];
+
+      for (const record of records) {
+        if (record.type === 'childList') {
+          for (const added of Array.from(record.addedNodes)) {
+            if (added instanceof Element && editableTarget.contains(added)) {
+              subtreeTargets.push(added as HTMLElement);
+            }
+          }
+        } else if (record.type === 'attributes') {
+          if (
+            isSanitizableDomAttribute(record.attributeName)
+            && record.target instanceof Element
+            && editableTarget.contains(record.target)
+          ) {
+            attrOnlyTargets.push(record.target as HTMLElement);
+          }
+        }
+      }
+
+      if (subtreeTargets.length === 0 && attrOnlyTargets.length === 0) {
+        return;
+      }
+
+      isSanitizing = true;
+      try {
+        sanitizeHtmlDomSubtrees(editableTarget, subtreeTargets, attrOnlyTargets, {
+          normalizeMediaAndLinks: true,
+          mediaResolveOptions: mediaResolveOptionsRef.current,
+        });
+        observer?.takeRecords();
+      } finally {
+        isSanitizing = false;
+      }
+    };
+
+    runFullDomSanitize();
 
     if (typeof MutationObserver !== 'undefined') {
-      observer = new MutationObserver(() => {
-        runDomSanitize();
+      observer = new MutationObserver((records) => {
+        runMutationSanitize(records);
       });
       observer.observe(surface, {
         childList: true,
@@ -356,7 +435,7 @@ const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
     if (wasHiddenRef.current && !hidden) {
       // NOTES-6: @mdxeditor/editor 的 setMarkdown$ 会忽略 trim() 相同的仅空白改动；
       // 处于语法错误态时仅空白变更不得清除错误横幅，非空白恢复则强制干净重挂编辑器实例以重置内部错误态。
-      if (hasEffectiveMarkdownChange(sanitizedMarkdown, lastSyncedMarkdownRef.current)) {
+      if (hasEffectiveMarkdownChange(sanitizedMarkdown, lastSyncedMarkdownRef.current ?? '')) {
         lastSyncedMarkdownRef.current = sanitizedMarkdown;
         if (parseErrorRef.current !== null) {
           parseErrorRef.current = null;
@@ -394,7 +473,7 @@ const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
       return;
     }
 
-    if (hasEffectiveMarkdownChange(sanitizedMarkdown, lastSyncedMarkdownRef.current)) {
+    if (hasEffectiveMarkdownChange(sanitizedMarkdown, lastSyncedMarkdownRef.current ?? '')) {
       lastSyncedMarkdownRef.current = sanitizedMarkdown;
       if (parseErrorRef.current !== null) {
         parseErrorRef.current = null;
@@ -502,12 +581,12 @@ const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
           <textarea
             className="notes-editor-source notes-editor-fallback-source"
             aria-label="兼容纯文本编辑"
-            value={sanitizedMarkdown}
+            value={markdown}
             spellCheck={false}
             onChange={(event) => {
-              const nextSanitized = sanitizeMarkdownHtml(event.target.value, mediaResolveOptionsRef.current);
-              lastSyncedMarkdownRef.current = nextSanitized;
-              onChange(nextSanitized);
+              const rawValue = event.target.value;
+              lastSyncedMarkdownRef.current = sanitizeMarkdownHtml(rawValue, mediaResolveOptionsRef.current);
+              onChange(rawValue);
             }}
             style={{
               flex: '1 1 auto',

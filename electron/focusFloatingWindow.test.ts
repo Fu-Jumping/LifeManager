@@ -138,7 +138,7 @@ describe('focus floating window manager', () => {
       useContentSize: true,
       frame: false,
       transparent: false,
-      backgroundColor: FOCUS_FLOATING_WINDOW_BACKGROUND_COLOR,
+      backgroundColor: '#FBF9F6',
       resizable: true,
       roundedCorners: true,
       thickFrame: true,

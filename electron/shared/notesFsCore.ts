@@ -774,7 +774,8 @@ const collectSearchResults = async (
 
     let content: string;
     try {
-      content = await fs.readFile(fullPath, 'utf-8');
+      const raw = await fs.readFile(fullPath);
+      content = decodeUtfTextBuffer(raw);
     } catch (error) {
       if (isSkippableFsError(error)) {
         console.warn(`[notesFsCore] Skipping unreadable file during search (${fullPath}):`, error);

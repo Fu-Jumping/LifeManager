@@ -12,6 +12,7 @@ import type {
   ExternalRiskLevel,
   McpToolDomainGroup,
 } from '../../src/shared/externalAgentTypes';
+import type { AgentActiveViewContext } from '../../src/types/aiAgent';
 import {
   isAllowedByBridgeScope,
   isToolAllowedByGroups,
@@ -224,6 +225,82 @@ function extractBodyContext(
     : undefined;
 }
 
+interface ValidatedToolBodyContext {
+  clientId?: string;
+  scope?: string;
+  group?: string;
+  batchId?: string;
+  requestId?: string;
+  dryRun?: boolean;
+  activeViewContext?: AgentActiveViewContext;
+}
+
+function extractValidatedToolContext(
+  rawContext: unknown,
+): { ok: true; context: ValidatedToolBodyContext } | { ok: false; errorMessage: string } {
+  if (rawContext === undefined) {
+    return { ok: true, context: {} };
+  }
+  if (typeof rawContext !== 'object' || rawContext === null || Array.isArray(rawContext)) {
+    return { ok: false, errorMessage: 'context must be a JSON object when provided.' };
+  }
+  const obj = rawContext as Record<string, unknown>;
+  const validated: ValidatedToolBodyContext = {};
+
+  if (obj.clientId !== undefined) {
+    if (typeof obj.clientId !== 'string' || !obj.clientId.trim()) {
+      return { ok: false, errorMessage: 'context.clientId must be a non-empty string.' };
+    }
+    validated.clientId = obj.clientId.trim();
+  }
+  if (obj.scope !== undefined) {
+    if (typeof obj.scope !== 'string') {
+      return { ok: false, errorMessage: 'context.scope must be a string.' };
+    }
+    validated.scope = obj.scope;
+  }
+  if (obj.group !== undefined) {
+    if (typeof obj.group !== 'string') {
+      return { ok: false, errorMessage: 'context.group must be a string.' };
+    }
+    validated.group = obj.group;
+  }
+  if (obj.batchId !== undefined) {
+    if (typeof obj.batchId !== 'string' || !obj.batchId.trim()) {
+      return { ok: false, errorMessage: 'context.batchId must be a non-empty string.' };
+    }
+    validated.batchId = obj.batchId.trim();
+  }
+  if (obj.requestId !== undefined) {
+    if (typeof obj.requestId !== 'string' || !obj.requestId.trim()) {
+      return { ok: false, errorMessage: 'context.requestId must be a non-empty string.' };
+    }
+    validated.requestId = obj.requestId.trim();
+  }
+  if (obj.dryRun !== undefined) {
+    if (typeof obj.dryRun !== 'boolean') {
+      return { ok: false, errorMessage: 'context.dryRun must be a boolean.' };
+    }
+    validated.dryRun = obj.dryRun;
+  }
+  if (obj.activeViewContext !== undefined) {
+    if (
+      typeof obj.activeViewContext !== 'object' ||
+      obj.activeViewContext === null ||
+      Array.isArray(obj.activeViewContext)
+    ) {
+      return { ok: false, errorMessage: 'context.activeViewContext must be a JSON object.' };
+    }
+    validated.activeViewContext = obj.activeViewContext as AgentActiveViewContext;
+  }
+  if (obj.nowIso !== undefined && typeof obj.nowIso !== 'string') {
+    return { ok: false, errorMessage: 'context.nowIso must be a string when provided.' };
+  }
+  // Never accept client-supplied nowIso or bypassHitlWithSnapshot from HTTP /v1/tools/call.
+
+  return { ok: true, context: validated };
+}
+
 function mapExecutorErrorStatus(errorCode?: string): number {
   switch (errorCode) {
     case 'tier_c_forbidden':
@@ -381,6 +458,17 @@ export function createExternalBridgeServer(
     const method = (req.method ?? 'GET').toUpperCase();
 
     if (method === 'GET' && pathname === '/health') {
+      if (req.headers.authorization !== undefined) {
+        const healthAuth = authManager.authenticateRequest(req.headers);
+        if (!healthAuth.ok) {
+          sendJson(res, healthAuth.statusCode, {
+            ok: false,
+            errorCode: healthAuth.errorCode,
+            errorMessage: healthAuth.errorMessage,
+          });
+          return;
+        }
+      }
       deps.onActivity?.({ method, path: pathname });
       sendJson(res, 200, {
         ok: true,
@@ -451,9 +539,22 @@ export function createExternalBridgeServer(
       }
       const args = (body.args as Record<string, unknown> | undefined) ?? {};
 
-      const bodyContext = extractBodyContext(body);
+      const contextValidation = extractValidatedToolContext(body.context);
+      if (!contextValidation.ok) {
+        sendJson(res, 400, {
+          ok: false,
+          errorCode: 'INVALID_ARGS',
+          errorMessage: contextValidation.errorMessage,
+        });
+        return;
+      }
+      const validatedContext = contextValidation.context;
 
-      const resolvedAuth = recheckMasterClaimedClient(req, auth, bodyContext);
+      const resolvedAuth = recheckMasterClaimedClient(
+        req,
+        auth,
+        validatedContext as Record<string, unknown>,
+      );
       if ('errorCode' in resolvedAuth) {
         sendJson(res, resolvedAuth.statusCode, {
           ok: false,
@@ -466,7 +567,7 @@ export function createExternalBridgeServer(
       const effectiveScope = resolveEffectiveScope(
         resolvedAuth.scope,
         req.headers,
-        bodyContext?.scope,
+        validatedContext.scope,
       );
 
       if (isInternalOnlyToolName(toolName)) {
@@ -482,7 +583,7 @@ export function createExternalBridgeServer(
       }
 
       const riskLevel = classifyRisk(toolName, args);
-      const isDryRun = bodyContext?.dryRun === true;
+      const isDryRun = validatedContext.dryRun === true;
       if (riskLevel === 'R3') {
         sendJson(res, 403, {
           ok: false,
@@ -519,10 +620,9 @@ export function createExternalBridgeServer(
         return;
       }
 
-      const requestedGroup =
-        typeof bodyContext?.group === 'string'
-          ? (bodyContext.group as McpToolDomainGroup)
-          : undefined;
+      const requestedGroup = validatedContext.group
+        ? (validatedContext.group as McpToolDomainGroup)
+        : undefined;
       if (requestedGroup && !matchToolDomainGroup(toolName, requestedGroup)) {
         sendJson(res, 403, {
           ok: false,
@@ -545,7 +645,18 @@ export function createExternalBridgeServer(
         toolName,
         args,
         context: {
-          ...(bodyContext ?? {}),
+          ...(validatedContext.batchId !== undefined
+            ? { batchId: validatedContext.batchId }
+            : {}),
+          ...(validatedContext.requestId !== undefined
+            ? { requestId: validatedContext.requestId }
+            : {}),
+          ...(validatedContext.dryRun !== undefined
+            ? { dryRun: validatedContext.dryRun }
+            : {}),
+          ...(validatedContext.activeViewContext !== undefined
+            ? { activeViewContext: validatedContext.activeViewContext }
+            : {}),
           clientId: resolvedAuth.clientId,
           // Never allow request headers or body to escalate scope above token/policy scope.
           scope: effectiveScope,
@@ -842,14 +953,28 @@ export function createExternalBridgeServer(
 
       const address = server.address() as AddressInfo | null;
       if (!address || typeof address.port !== 'number') {
-        server.close();
+        await new Promise<void>((resolve) => {
+          server.closeAllConnections?.();
+          server.close(() => resolve());
+        });
         throw new Error('Failed to bind external bridge server to 127.0.0.1.');
       }
 
       httpServer = server;
       boundPort = address.port;
       startedAt = new Date().toISOString();
-      writeCurrentDiscovery();
+      try {
+        writeCurrentDiscovery();
+      } catch (error) {
+        httpServer = null;
+        boundPort = null;
+        startedAt = null;
+        await new Promise<void>((resolve) => {
+          server.closeAllConnections?.();
+          server.close(() => resolve());
+        });
+        throw error;
+      }
 
       return {
         port: boundPort,

@@ -1744,6 +1744,42 @@ html[data-color-mode='dark'] .ai-provider-logo--mono {
   }
 }
 
+@media (max-height: 460px) {
+  .settings-sidebar {
+    padding: 6px 10px;
+    gap: 6px;
+  }
+
+  .settings-search-box.lm-ds-input-wrap {
+    height: 28px;
+    min-height: 28px;
+  }
+
+  .settings-nav {
+    padding-block: 0;
+  }
+
+  .settings-nav__item {
+    min-height: 28px;
+    padding: 0 9px;
+  }
+
+  .settings-utility-bar {
+    flex: 0 0 32px;
+    padding: 0 12px;
+  }
+
+  .settings-utility-bar .paper-modal__header-action.lm-ds-ghost-btn {
+    width: 28px;
+    height: 28px;
+    min-height: 28px;
+  }
+
+  .settings-scroll {
+    padding: 0 14px 16px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .settings-scroll {
     scroll-behavior: auto;

@@ -514,8 +514,33 @@ const findClosingTagEnd = (input: string, closingTagStart: number): number => {
   return gt >= 0 ? gt + 1 : input.length;
 };
 
+const RESERVED_UI_CLASS_TOKENS = new Set<string>([
+  'cm-editor',
+  'mdxeditor-toolbar',
+]);
+
+const isReservedUiClassToken = (token: string): boolean => (
+  RESERVED_UI_CLASS_TOKENS.has(token)
+  || token.includes('imagePlaceholder')
+  || token.includes('editImageToolbar')
+);
+
+const stripReservedUiClasses = (rawClassValue: string): { cleaned: string; changed: boolean } => {
+  const tokens = rawClassValue.split(/\s+/).filter(Boolean);
+  const kept = tokens.filter((token) => !isReservedUiClassToken(token));
+  if (kept.length === tokens.length) {
+    return { cleaned: rawClassValue, changed: false };
+  }
+  return { cleaned: kept.join(' '), changed: true };
+};
+
 const escapeAttributeValue = (value: string): string => (
-  value.replace(/&/g, '&amp;').replace(/"/g, '&quot;')
+  value
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
 );
 
 const sanitizeTagAttributes = (
@@ -532,7 +557,7 @@ const sanitizeTagAttributes = (
   for (const attr of attributes) {
     const attrLower = attr.name.toLowerCase();
 
-    if (isDangerousAttrName(attrLower)) {
+    if (isDangerousAttrName(attrLower) || attrLower === 'data-tool-cell') {
       changed = true;
       continue;
     }
@@ -586,13 +611,36 @@ const sanitizeTagAttributes = (
       continue;
     }
 
+    if (attrLower === 'class') {
+      const { cleaned, changed: classChanged } = stripReservedUiClasses(attrVal);
+      if (classChanged) {
+        changed = true;
+        if (cleaned) {
+          kept.push({
+            name: attr.name,
+            value: cleaned,
+            quote: '"',
+            raw: `${attr.name}="${escapeAttributeValue(cleaned)}"`,
+          });
+        }
+        continue;
+      }
+      kept.push(attr);
+      continue;
+    }
+
     if (attrLower === 'style') {
       const safeStyle = sanitizeInlineStyle(attrVal);
       if (!safeStyle) {
         changed = true;
         continue;
       }
-      if (safeStyle !== attrVal) {
+      const needsReescape = (
+        safeStyle !== attrVal
+        || /[<>]/.test(safeStyle)
+        || (attr.quote !== '' && safeStyle.includes(attr.quote))
+      );
+      if (needsReescape) {
         changed = true;
         kept.push({
           name: attr.name,
@@ -929,10 +977,33 @@ export const sanitizeMarkdownHtml = (
     }
 
     const ptrByLength = new Map<number, number>();
+    const lastGtIdx = plainBuffer.lastIndexOf('>');
+    const failedAttrPosCache = new Set<number>();
+    const unclosedBracePositions = new Set<number>();
     let cursor = 0;
     let nonCode = '';
     while (cursor < plainBuffer.length) {
-      if (plainBuffer[cursor] === '`') {
+      const ch = plainBuffer[cursor]!;
+      if (ch === '\\' && cursor + 1 < plainBuffer.length) {
+        nonCode += plainBuffer.slice(cursor, cursor + 2);
+        cursor += 2;
+        continue;
+      }
+      if (ch === '<' && cursor <= lastGtIdx) {
+        const parsed = parseHtmlTagAt(
+          plainBuffer,
+          cursor,
+          lastGtIdx,
+          failedAttrPosCache,
+          unclosedBracePositions,
+        );
+        if (parsed) {
+          nonCode += plainBuffer.slice(cursor, parsed.endIndex);
+          cursor = parsed.endIndex;
+          continue;
+        }
+      }
+      if (ch === '`') {
         let ticks = 1;
         while (cursor + ticks < plainBuffer.length && plainBuffer[cursor + ticks] === '`') {
           ticks += 1;
@@ -963,13 +1034,15 @@ export const sanitizeMarkdownHtml = (
         cursor += ticks;
         continue;
       }
-      const nextTick = plainBuffer.indexOf('`', cursor);
-      if (nextTick < 0) {
-        nonCode += plainBuffer.slice(cursor);
-        break;
-      }
-      nonCode += plainBuffer.slice(cursor, nextTick);
-      cursor = nextTick;
+      const nextTick = plainBuffer.indexOf('`', cursor + 1);
+      const nextLt = cursor <= lastGtIdx ? plainBuffer.indexOf('<', cursor + 1) : -1;
+      const nextBs = plainBuffer.indexOf('\\', cursor + 1);
+      let nextStop = plainBuffer.length;
+      if (nextTick >= 0 && nextTick < nextStop) nextStop = nextTick;
+      if (nextLt >= 0 && nextLt < nextStop) nextStop = nextLt;
+      if (nextBs >= 0 && nextBs < nextStop) nextStop = nextBs;
+      nonCode += plainBuffer.slice(cursor, nextStop);
+      cursor = nextStop;
     }
     if (nonCode) {
       resultParts.push(sanitizeNonCodeMarkdownSegment(nonCode, mediaResolveOptions));
@@ -1057,15 +1130,54 @@ const DEFAULT_PRESERVE_UI_SELECTOR = [
   'li.task-list-item > input[type="checkbox"][disabled]',
 ].join(', ');
 
-/**
- * 对已挂载的 DOM 容器执行严格白名单清洗：
- * - 移除危险元素（script/iframe/object/embed/applet/base/meta/link/style/form/input/textarea/select/button/foreignObject 等）
- * - 移除全部 `on*` 内联事件属性、`autofocus`、`formaction`、`action`、`srcdoc`、`ping`、`background`
- * - 校验 `href`/`xlink:href`/`src`/`poster`/`srcset` 与内联 `style`
- * - 返回当前容器内仍保留的有效 `<img>` 元素列表供导出等待器使用
- */
-export const sanitizeHtmlDomTree = (
+const PRESERVED_UI_INTERACTIVE_TAGS = new Set<string>([
+  'button',
+  'select',
+  'option',
+  'optgroup',
+]);
+
+const SANITIZED_DOM_ATTR_NAMES = new Set<string>([
+  'href',
+  'xlink:href',
+  'src',
+  'srcset',
+  'poster',
+  'style',
+]);
+
+export const isSanitizableDomAttribute = (attrName: string | null): boolean => {
+  if (!attrName) return false;
+  const lower = attrName.toLowerCase();
+  return (
+    SANITIZED_DOM_ATTR_NAMES.has(lower)
+    || lower.startsWith('on')
+    || DANGEROUS_ATTR_NAMES.has(lower)
+  );
+};
+
+const isCodeMirrorInternalLayoutNode = (element: HTMLElement): boolean => (
+  Boolean(element.closest('.cm-editor'))
+  && (
+    element.classList.contains('cm-cursor')
+    || element.classList.contains('cm-selectionBackground')
+    || element.classList.contains('cm-gutterElement')
+    || element.classList.contains('cm-scroller')
+    || element.classList.contains('cm-content')
+    || element.classList.contains('cm-tooltip')
+  )
+);
+
+const hasDangerousInlineStyleValue = (rawStyle: string): boolean => {
+  const cleaned = decodeHtmlEntities(rawStyle)
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/\\([0-9a-fA-F]{1,6}\s?|.)/g, '$1');
+  return DANGEROUS_STYLE_VALUE_RE.test(cleaned);
+};
+
+const sanitizeDomElements = (
   root: HTMLElement,
+  elements: HTMLElement[],
   options: SanitizeDomOptions = {},
 ): HTMLImageElement[] => {
   const {
@@ -1075,40 +1187,48 @@ export const sanitizeHtmlDomTree = (
     mediaResolveOptions,
   } = options;
 
-  const elements = Array.from(root.querySelectorAll<HTMLElement>('*'));
   const validImages: HTMLImageElement[] = [];
 
   for (const element of elements) {
-    if (!element.parentNode) continue;
+    if (!element.parentNode || !root.contains(element)) continue;
 
     const tagLower = element.tagName.toLowerCase();
-    const isPreservedUi = Boolean(preserveUiSelector && element.closest(preserveUiSelector));
+    const isTaskCheckbox = (
+      tagLower === 'input'
+      && element.matches('li.task-list-item > input[type="checkbox"][disabled]')
+    );
+    const matchedUiContainer = preserveUiSelector ? element.closest(preserveUiSelector) : null;
+    const isInsideContentEditable = Boolean(element.closest('.mdxeditor-root-contenteditable'));
+    const isToolbarInsideEditable = Boolean(
+      isInsideContentEditable
+      && element.closest('.mdxeditor-toolbar'),
+    );
+    const isAllowedInteractiveUi = Boolean(
+      matchedUiContainer
+      && !isToolbarInsideEditable
+      && (
+        !isInsideContentEditable
+        || Boolean(element.closest('[data-tool-cell], [class*="editImageToolbar"]'))
+      ),
+    );
 
-    // 无论是否为编辑器 UI 节点，一律剥离任何原生 HTML `on*` 事件属性与 `autofocus`
+    // 无论是否为编辑器 UI 节点，一律剥离任何原生 HTML `on*` 事件属性与危险控制属性
     for (const attrName of Array.from(element.getAttributeNames())) {
       const lower = attrName.toLowerCase();
-      if (lower.startsWith('on') || (!isPreservedUi && DANGEROUS_ATTR_NAMES.has(lower))) {
+      if (lower.startsWith('on') || DANGEROUS_ATTR_NAMES.has(lower)) {
         element.removeAttribute(attrName);
       }
     }
 
-    if (isPreservedUi) {
-      if (ALL_DANGEROUS_DOM_TAGS.has(tagLower) && (
-        tagLower === 'script'
-        || tagLower === 'iframe'
-        || tagLower === 'object'
-        || tagLower === 'embed'
-        || tagLower === 'applet'
-        || tagLower === 'foreignobject'
-      )) {
-        element.remove();
-      }
-      continue;
-    }
-
     if (ALL_DANGEROUS_DOM_TAGS.has(tagLower)) {
-      element.remove();
-      continue;
+      if (isTaskCheckbox) {
+        // 合法任务列表复选框继续走下方属性/样式清洗，不被移除
+      } else if (isAllowedInteractiveUi && PRESERVED_UI_INTERACTIVE_TAGS.has(tagLower)) {
+        // 合法编辑器交互控件保留标签，仍继续走下方属性/链接/样式清洗
+      } else {
+        element.remove();
+        continue;
+      }
     }
 
     if (!normalizeMediaAndLinks) {
@@ -1192,16 +1312,62 @@ export const sanitizeHtmlDomTree = (
 
     if (element.hasAttribute('style')) {
       const rawStyle = element.getAttribute('style') || '';
-      const safeStyle = sanitizeInlineStyle(rawStyle);
-      if (!safeStyle) {
-        element.removeAttribute('style');
-      } else if (safeStyle !== rawStyle) {
-        element.setAttribute('style', safeStyle);
+      if (isCodeMirrorInternalLayoutNode(element)) {
+        if (hasDangerousInlineStyleValue(rawStyle)) {
+          element.removeAttribute('style');
+        }
+      } else {
+        const safeStyle = sanitizeInlineStyle(rawStyle);
+        if (!safeStyle) {
+          element.removeAttribute('style');
+        } else if (safeStyle !== rawStyle) {
+          element.setAttribute('style', safeStyle);
+        }
       }
     }
   }
 
   return validImages;
+};
+
+/**
+ * 对已挂载的 DOM 容器执行严格白名单清洗：
+ * - 移除危险元素（script/iframe/object/embed/applet/base/meta/link/style/form/input/textarea/select/button/foreignObject 等）
+ * - 移除全部 `on*` 内联事件属性、`autofocus`、`formaction`、`action`、`srcdoc`、`ping`、`background`
+ * - 校验 `href`/`xlink:href`/`src`/`poster`/`srcset` 与内联 `style`
+ * - 返回当前容器内仍保留的有效 `<img>` 元素列表供导出等待器使用
+ */
+export const sanitizeHtmlDomTree = (
+  root: HTMLElement,
+  options: SanitizeDomOptions = {},
+): HTMLImageElement[] => {
+  const elements = Array.from(root.querySelectorAll<HTMLElement>('*'));
+  return sanitizeDomElements(root, elements, options);
+};
+
+export const sanitizeHtmlDomSubtrees = (
+  root: HTMLElement,
+  subtreeTargets: HTMLElement[],
+  attrOnlyTargets: HTMLElement[],
+  options: SanitizeDomOptions = {},
+): HTMLImageElement[] => {
+  const elementSet = new Set<HTMLElement>();
+  for (const target of subtreeTargets) {
+    if (!root.contains(target)) continue;
+    elementSet.add(target);
+    for (const child of Array.from(target.querySelectorAll<HTMLElement>('*'))) {
+      elementSet.add(child);
+    }
+  }
+  for (const target of attrOnlyTargets) {
+    if (root.contains(target)) {
+      elementSet.add(target);
+    }
+  }
+  if (elementSet.size === 0) {
+    return [];
+  }
+  return sanitizeDomElements(root, Array.from(elementSet), options);
 };
 
 interface MdxJsxAttributeLike {
@@ -1271,7 +1437,7 @@ const sanitizeMdxAttributes = (
       continue;
     }
     const attrLower = attr.name.toLowerCase();
-    if (isDangerousAttrName(attrLower)) {
+    if (isDangerousAttrName(attrLower) || attrLower === 'data-tool-cell') {
       continue;
     }
 
@@ -1279,6 +1445,18 @@ const sanitizeMdxAttributes = (
 
     if (attr.value !== null && strVal === null) {
       // 阻止 JSX 表达式属性执行代码
+      continue;
+    }
+
+    if (attrLower === 'class' && strVal !== null) {
+      const { cleaned, changed: classChanged } = stripReservedUiClasses(strVal);
+      if (classChanged) {
+        if (cleaned) {
+          kept.push({ ...attr, value: cleaned });
+        }
+      } else {
+        kept.push(attr);
+      }
       continue;
     }
 

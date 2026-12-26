@@ -133,14 +133,14 @@ describe('Round 4 Slice E — Notes & Journal Library Main Process Hardening', (
 
     fsMock.mkdir.mockRejectedValue(new Error('EACCES: mirror locked'));
     const readFileHandler = handlers.get('journal-library:read-file')!;
-    const res1 = await readFileHandler({}, path.join(journalMod.getJournalRoot(), '2026', '12', '2026-12-20.md')) as {
+    const res1 = await readFileHandler({}, path.join(journalMod.getJournalRoot(), '2026', '2026-12', '2026-12-20.md')) as {
       success: boolean;
       content?: string;
     };
     expect(res1.success).toBe(true);
     expect(res1.content).toBe('SQLite 中的真实日记');
 
-    const res2 = await readFileHandler({}, path.join(journalMod.getJournalRoot(), '2026', '12', '2026-12-21.md')) as {
+    const res2 = await readFileHandler({}, path.join(journalMod.getJournalRoot(), '2026', '2026-12', '2026-12-21.md')) as {
       success: boolean;
       content?: string;
     };

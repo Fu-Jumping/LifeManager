@@ -127,6 +127,7 @@ export const useJournalLibrary = () => {
   const navRef = useRef<NotesNavigationState>(EMPTY_NAVIGATION);
   const openRequestIdRef = useRef(0);
   const openingTargetPathRef = useRef<string | null>(null);
+  const pendingSwitchTargetRef = useRef<{ requestId: number; path: string } | null>(null);
   const treeLoadSeqRef = useRef(0);
   const externalRefreshSeqRef = useRef(0);
   const saveTimerRef = useRef<number | null>(null);
@@ -219,6 +220,12 @@ export const useJournalLibrary = () => {
   }, []);
 
   const clearActiveSelection = useCallback(() => {
+    if (
+      pendingSwitchTargetRef.current
+      && pendingSwitchTargetRef.current.requestId === openRequestIdRef.current
+    ) {
+      pendingSwitchTargetRef.current = null;
+    }
     syncActiveFile(null);
     syncDraftContent('');
     syncPersistedContent('');
@@ -639,8 +646,10 @@ export const useJournalLibrary = () => {
 
       const requestId = openRequestIdRef.current + 1;
       openRequestIdRef.current = requestId;
-      // T10-03: 冲洗旧日记期间不提前设置 openingTargetPathRef，避免等待落盘时用户输入被静默丢弃。
+      // T10-03 / AUD-163: 冲洗旧日记与读取新日记期间均保持 openingTargetPathRef 为 null，
+      // 避免等待落盘或读取期间用户在当前日记的新输入被 updateDraft 静默丢弃。
       openingTargetPathRef.current = null;
+      pendingSwitchTargetRef.current = { requestId, path };
 
       try {
         if (switchingFiles) {
@@ -653,8 +662,13 @@ export const useJournalLibrary = () => {
           }
         }
 
-        openingTargetPathRef.current = path;
-        const result = await api.readFile(path);
+        const pathBeforeRead = activeFileRef.current;
+        const draftBeforeRead = draftContentRef.current;
+        const targetPath =
+          pendingSwitchTargetRef.current?.requestId === requestId
+            ? pendingSwitchTargetRef.current.path
+            : path;
+        const result = await api.readFile(targetPath);
         if (requestId !== openRequestIdRef.current) {
           return false;
         }
@@ -664,30 +678,74 @@ export const useJournalLibrary = () => {
           return false;
         }
 
+        const preFlushResolvedPath =
+          pendingSwitchTargetRef.current?.requestId === requestId
+            ? pendingSwitchTargetRef.current.path
+            : targetPath;
+        const hasNewDraftEditDuringRead = Boolean(
+          pathBeforeRead
+          && activeFileRef.current
+          && isSamePath(activeFileRef.current, pathBeforeRead)
+          && draftContentRef.current !== draftBeforeRead,
+        );
+        const hasPendingSaveDuringRead =
+          pendingSaveRef.current.size > 0 || currentWritePromiseRef.current !== null;
+        if (hasNewDraftEditDuringRead || hasPendingSaveDuringRead) {
+          const wasSameFile = Boolean(
+            activeFileRef.current && isSamePath(activeFileRef.current, preFlushResolvedPath),
+          );
+          const draftBeforePostReadFlush = draftContentRef.current;
+          const flushedPostRead = await flushPendingSave('open-file-post-read');
+          if (requestId !== openRequestIdRef.current || !flushedPostRead) {
+            return false;
+          }
+          if (
+            draftContentRef.current !== draftBeforePostReadFlush
+            || pendingSaveRef.current.size > 0
+            || currentWritePromiseRef.current !== null
+            || (
+              activeFileRef.current
+              && isSamePath(activeFileRef.current, pathBeforeRead ?? activeFileRef.current)
+              && draftContentRef.current !== persistedContentRef.current
+            )
+          ) {
+            return false;
+          }
+          if (wasSameFile) {
+            return true;
+          }
+        }
+
+        const resolvedPath =
+          pendingSwitchTargetRef.current?.requestId === requestId
+            ? pendingSwitchTargetRef.current.path
+            : preFlushResolvedPath;
+        const resolvedPathKey = normalizePathKey(resolvedPath);
+
         const readConflict = (result as { conflict?: JournalMirrorConflict }).conflict;
         if (readConflict) {
           recordMirrorConflict(readConflict);
         }
 
-        syncActiveFile(path);
+        syncActiveFile(resolvedPath);
         syncDraftContent(result.content);
         syncPersistedContent(result.content);
-        const hasPending = pendingSaveRef.current.has(pathKey);
+        const hasPending = pendingSaveRef.current.has(resolvedPathKey);
         setSaveState(hasPending ? 'dirty' : 'idle');
         if (!hasPending && pendingSaveRef.current.size === 0) {
           clearRendererDirty('journal-library-editor');
         }
-        writeLastActiveFile('journals', path);
+        writeLastActiveFile('journals', resolvedPath);
 
         if (pushHistory) {
           updateNavigation((prev) => {
             const prefix = prev.stack.slice(0, prev.index + 1);
             const lastPath = prefix[prefix.length - 1];
-            if (lastPath && isSamePath(lastPath, path)) {
+            if (lastPath && isSamePath(lastPath, resolvedPath)) {
               return prev;
             }
 
-            const stack = [...prefix, path];
+            const stack = [...prefix, resolvedPath];
             return { stack, index: stack.length - 1 };
           });
         }
@@ -700,6 +758,9 @@ export const useJournalLibrary = () => {
         message.error(toAppUserFriendlyError(error, '读取日记失败'));
         return false;
       } finally {
+        if (pendingSwitchTargetRef.current?.requestId === requestId) {
+          pendingSwitchTargetRef.current = null;
+        }
         if (requestId === openRequestIdRef.current) {
           openingTargetPathRef.current = null;
         }
@@ -730,7 +791,11 @@ export const useJournalLibrary = () => {
       }
 
       if (!currentPath) {
-        if (openSeqAtStart !== openRequestIdRef.current || openingTargetPathRef.current) {
+        if (
+          openSeqAtStart !== openRequestIdRef.current
+          || openingTargetPathRef.current
+          || pendingSwitchTargetRef.current
+        ) {
           return true;
         }
         const remembered = readLastActiveFile('journals');

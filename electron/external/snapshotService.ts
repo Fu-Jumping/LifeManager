@@ -1,4 +1,5 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
+import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -144,6 +145,7 @@ export interface ExternalSnapshotService {
   getSnapshotsRootDir: () => string;
   getSnapshotDir: (batchId: string) => string;
   hasSnapshot: (batchId: string) => Promise<boolean>;
+  deleteSnapshot?: (batchId: string) => Promise<void>;
   captureSnapshot: (input: CaptureExternalSnapshotInput) => Promise<PreOpSnapshotResult>;
   computePostBatchWatermark: () => Promise<PostBatchWatermark>;
   recordPostBatchWatermark: (
@@ -158,6 +160,7 @@ export interface ExternalSnapshotService {
 }
 
 const SNAPSHOT_ROOT_FOLDER = 'bridge-undo';
+const CAS_ROOT_FOLDER = 'bridge-undo-cas';
 const SQLITE_BACKUP_FILE = 'lifemanager.db';
 const DB_JSON_SNAPSHOT_FILE = 'db-snapshot.json';
 const SNAPSHOT_META_FILE = 'snapshot-meta.json';
@@ -456,6 +459,83 @@ const computeDbWatermarkHash = (
   return hash.digest('hex');
 };
 
+const streamFileIntoHash = (
+  filePath: string,
+  hash: ReturnType<typeof createHash>,
+): Promise<void> =>
+  new Promise((resolve, reject) => {
+    const stream = fsSync.createReadStream(filePath);
+    stream.on('data', (chunk) => {
+      hash.update(chunk);
+    });
+    stream.on('error', reject);
+    stream.on('end', () => resolve());
+  });
+
+const hashFileSha256 = async (filePath: string): Promise<string> => {
+  const hash = createHash('sha256');
+  await streamFileIntoHash(filePath, hash);
+  return hash.digest('hex');
+};
+
+const HARDLINK_FALLBACK_CODES = new Set(['EXDEV', 'EPERM', 'EACCES', 'EMLINK']);
+
+const linkOrCopyFromCas = async (casPath: string, dest: string): Promise<void> => {
+  await fs.mkdir(path.dirname(dest), { recursive: true });
+  try {
+    await fs.link(casPath, dest);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException)?.code ?? '';
+    if (HARDLINK_FALLBACK_CODES.has(code)) {
+      await fs.copyFile(casPath, dest);
+      return;
+    }
+    throw error;
+  }
+};
+
+const copyFileToCasAndLink = async (
+  casDir: string,
+  src: string,
+  dest: string,
+): Promise<void> => {
+  const initialHash = await hashFileSha256(src);
+  const initialCasPath = path.join(casDir, initialHash);
+  if (await pathExists(initialCasPath)) {
+    await linkOrCopyFromCas(initialCasPath, dest);
+    return;
+  }
+
+  await fs.mkdir(casDir, { recursive: true });
+  const tmpCasPath = path.join(
+    casDir,
+    `.tmp-${process.pid}-${Date.now()}-${randomBytes(6).toString('hex')}`,
+  );
+  try {
+    // 绝不从 live notesRoot 直接 fs.link 到 CAS；必须通过临时副本拷贝 + 原子重命名入库，避免后续原地编辑破坏历史快照。
+    await fs.copyFile(src, tmpCasPath);
+    const actualHash = await hashFileSha256(tmpCasPath);
+    const actualCasPath = path.join(casDir, actualHash);
+    if (await pathExists(actualCasPath)) {
+      await fs.rm(tmpCasPath, { force: true }).catch(() => undefined);
+    } else {
+      try {
+        await fs.rename(tmpCasPath, actualCasPath);
+      } catch (renameErr) {
+        if (await pathExists(actualCasPath)) {
+          await fs.rm(tmpCasPath, { force: true }).catch(() => undefined);
+        } else {
+          throw renameErr;
+        }
+      }
+    }
+    await linkOrCopyFromCas(actualCasPath, dest);
+  } catch (error) {
+    await fs.rm(tmpCasPath, { force: true }).catch(() => undefined);
+    throw error;
+  }
+};
+
 const computeNotesWatermarkHash = async (notesRoot: string): Promise<string> => {
   const resolvedRoot = path.resolve(notesRoot);
   const { files, hasNoteMeta } = await collectNoteFilesForSnapshot(resolvedRoot);
@@ -464,18 +544,18 @@ const computeNotesWatermarkHash = async (notesRoot: string): Promise<string> => 
   hash.update(`files:${files.length}\n`, 'utf8');
   for (const relPosix of files) {
     const fullPath = path.join(resolvedRoot, ...relPosix.split('/'));
-    const bytes = await fs.readFile(fullPath);
-    hash.update(`file:${relPosix}\0${bytes.length}\0`, 'utf8');
-    hash.update(bytes);
+    const stat = await fs.stat(fullPath);
+    hash.update(`file:${relPosix}\0${stat.size}\0`, 'utf8');
+    await streamFileIntoHash(fullPath, hash);
     hash.update('\n', 'utf8');
   }
 
   hash.update(`hasNoteMeta:${String(hasNoteMeta)}\n`, 'utf8');
   if (hasNoteMeta) {
     const metaPath = path.join(resolvedRoot, NOTES_META_DIR, NOTES_META_FILE);
-    const metaBytes = await fs.readFile(metaPath);
-    hash.update(`meta:${metaBytes.length}\0`, 'utf8');
-    hash.update(metaBytes);
+    const metaStat = await fs.stat(metaPath);
+    hash.update(`meta:${metaStat.size}\0`, 'utf8');
+    await streamFileIntoHash(metaPath, hash);
     hash.update('\n', 'utf8');
   }
 
@@ -605,6 +685,9 @@ export const createExternalSnapshotService = (
   const getSnapshotsRootDir = (): string =>
     path.join(path.resolve(deps.getUserDataDir()), SNAPSHOT_ROOT_FOLDER);
 
+  const getCasRootDir = (): string =>
+    path.join(path.resolve(deps.getUserDataDir()), CAS_ROOT_FOLDER);
+
   const getSnapshotDir = (batchId: string): string =>
     path.join(getSnapshotsRootDir(), assertSafeBatchId(batchId));
 
@@ -613,50 +696,95 @@ export const createExternalSnapshotService = (
     return pathExists(path.join(dir, SNAPSHOT_META_FILE));
   };
 
+  const deleteSnapshot = async (batchId: string): Promise<void> => {
+    const dir = getSnapshotDir(batchId);
+    await fs.rm(dir, { recursive: true, force: true });
+  };
+
+  const gcUnusedCasEntries = async (): Promise<void> => {
+    const casDir = getCasRootDir();
+    if (!(await pathExists(casDir))) return;
+    try {
+      const entries = await fs.readdir(casDir, { withFileTypes: true });
+      for (const entry of entries) {
+        if (!entry.isFile() || entry.name.startsWith('.tmp-')) continue;
+        const fullPath = path.join(casDir, entry.name);
+        try {
+          const stat = await fs.stat(fullPath);
+          if (stat.nlink <= 1) {
+            await fs.unlink(fullPath).catch(() => undefined);
+          }
+        } catch {
+          // ignore individual entry errors
+        }
+      }
+    } catch {
+      // best-effort CAS GC
+    }
+  };
+
   const pruneExpiredSnapshots = async (keepBatchId: string): Promise<void> => {
     const rootDir = getSnapshotsRootDir();
     if (!(await pathExists(rootDir))) return;
 
     const entries = await fs.readdir(rootDir, { withFileTypes: true });
-    const candidates: Array<{ name: string; dirPath: string; capturedAt: string }> = [];
+    const incompleteDirs: Array<{ name: string; dirPath: string }> = [];
+    const validSnapshots: Array<{ name: string; dirPath: string; capturedAt: string }> = [];
 
     for (const entry of entries) {
       if (!entry.isDirectory()) continue;
       const dirPath = path.join(rootDir, entry.name);
       const metaPath = path.join(dirPath, SNAPSHOT_META_FILE);
-      let capturedAt = '';
+      let capturedAt: string | null = null;
       try {
         const raw = await fs.readFile(metaPath, 'utf-8');
-        const parsed = JSON.parse(raw) as Partial<SnapshotManifest>;
-        if (typeof parsed.capturedAt === 'string') {
-          capturedAt = parsed.capturedAt;
+        const parsed = JSON.parse(raw) as unknown;
+        if (
+          parsed
+          && typeof parsed === 'object'
+          && !Array.isArray(parsed)
+          && typeof (parsed as Partial<SnapshotManifest>).batchId === 'string'
+          && (parsed as Partial<SnapshotManifest>).batchId!.trim().length > 0
+          && typeof (parsed as Partial<SnapshotManifest>).capturedAt === 'string'
+          && (parsed as Partial<SnapshotManifest>).capturedAt!.trim().length > 0
+        ) {
+          capturedAt = (parsed as SnapshotManifest).capturedAt;
         }
       } catch {
-        // Fallback to stat mtime
+        // missing or invalid snapshot-meta.json -> incomplete dir
       }
-      if (!capturedAt) {
-        const stat = await fs.stat(dirPath);
-        capturedAt = new Date(stat.mtimeMs).toISOString();
+      if (capturedAt) {
+        validSnapshots.push({ name: entry.name, dirPath, capturedAt });
+      } else if (entry.name !== keepBatchId) {
+        incompleteDirs.push({ name: entry.name, dirPath });
       }
-      candidates.push({ name: entry.name, dirPath, capturedAt });
     }
 
-    if (candidates.length <= maxSnapshots) {
-      return;
-    }
-
-    candidates.sort((left, right) => right.capturedAt.localeCompare(left.capturedAt));
-    const toRemove = candidates
-      .slice(maxSnapshots)
-      .filter((item) => item.name !== keepBatchId);
-
-    const removedBatchIds: string[] = [];
-    for (const item of toRemove) {
+    let removedAnyDir = false;
+    for (const item of incompleteDirs) {
       await fs.rm(item.dirPath, { recursive: true, force: true });
-      removedBatchIds.push(item.name);
+      removedAnyDir = true;
     }
-    if (removedBatchIds.length > 0) {
-      await deps.onSnapshotsPruned?.(removedBatchIds);
+
+    if (validSnapshots.length > maxSnapshots) {
+      validSnapshots.sort((left, right) => right.capturedAt.localeCompare(left.capturedAt));
+      const toRemove = validSnapshots
+        .slice(maxSnapshots)
+        .filter((item) => item.name !== keepBatchId);
+
+      const removedBatchIds: string[] = [];
+      for (const item of toRemove) {
+        await fs.rm(item.dirPath, { recursive: true, force: true });
+        removedBatchIds.push(item.name);
+        removedAnyDir = true;
+      }
+      if (removedBatchIds.length > 0) {
+        await deps.onSnapshotsPruned?.(removedBatchIds);
+      }
+    }
+
+    if (removedAnyDir) {
+      await gcUnusedCasEntries();
     }
   };
 
@@ -672,75 +800,83 @@ export const createExternalSnapshotService = (
     let hasJsonSnapshot = false;
     let hasNotesSnapshot = false;
     const hasJournalsBackup = false;
+    let metaWritten = false;
 
-    const captureDbState = async () => {
-      const sqliteDb = deps.getSqliteDatabase?.() ?? null;
-      if (sqliteDb && sqliteDb.open) {
-        const backupPath = path.join(snapshotDir, SQLITE_BACKUP_FILE);
-        await sqliteDb.backup(backupPath);
-        hasSqliteBackup = true;
+    try {
+      const captureDbState = async () => {
+        const sqliteDb = deps.getSqliteDatabase?.() ?? null;
+        if (sqliteDb && sqliteDb.open) {
+          const backupPath = path.join(snapshotDir, SQLITE_BACKUP_FILE);
+          await sqliteDb.backup(backupPath);
+          hasSqliteBackup = true;
+        }
+
+        if (deps.getDBData && !(hasSqliteBackup && Boolean(deps.swapMainSqliteFile))) {
+          const dbData = deps.getDBData();
+          await atomicWriteFile(
+            path.join(snapshotDir, DB_JSON_SNAPSHOT_FILE),
+            JSON.stringify(dbData),
+          );
+          hasJsonSnapshot = true;
+        }
+      };
+
+      if (deps.withDBLock) {
+        await deps.withDBLock(captureDbState);
+      } else {
+        await captureDbState();
       }
 
-      if (deps.getDBData) {
-        const dbData = deps.getDBData();
+      if (deps.getNotesRoot) {
+        const notesRoot = path.resolve(await deps.getNotesRoot());
+        const { files, hasNoteMeta } = await collectNoteFilesForSnapshot(notesRoot);
+        const notesBackupDir = path.join(snapshotDir, 'notes');
+        const casDir = getCasRootDir();
+        await fs.mkdir(notesBackupDir, { recursive: true });
+
+        for (const relPosix of files) {
+          const src = path.join(notesRoot, ...relPosix.split('/'));
+          const dest = path.join(notesBackupDir, ...relPosix.split('/'));
+          await copyFileToCasAndLink(casDir, src, dest);
+        }
+
+        if (hasNoteMeta) {
+          const metaSrc = path.join(notesRoot, NOTES_META_DIR, NOTES_META_FILE);
+          const metaDest = path.join(notesBackupDir, NOTES_META_DIR, NOTES_META_FILE);
+          await copyFileToCasAndLink(casDir, metaSrc, metaDest);
+        }
+
+        const notesManifest: NotesManifest = { files, hasNoteMeta };
         await atomicWriteFile(
-          path.join(snapshotDir, DB_JSON_SNAPSHOT_FILE),
-          JSON.stringify(dbData, null, 2),
+          path.join(snapshotDir, NOTES_MANIFEST_FILE),
+          JSON.stringify(notesManifest, null, 2),
         );
-        hasJsonSnapshot = true;
-      }
-    };
-
-    if (deps.withDBLock) {
-      await deps.withDBLock(captureDbState);
-    } else {
-      await captureDbState();
-    }
-
-    if (deps.getNotesRoot) {
-      const notesRoot = path.resolve(await deps.getNotesRoot());
-      const { files, hasNoteMeta } = await collectNoteFilesForSnapshot(notesRoot);
-      const notesBackupDir = path.join(snapshotDir, 'notes');
-      await fs.mkdir(notesBackupDir, { recursive: true });
-
-      for (const relPosix of files) {
-        const src = path.join(notesRoot, ...relPosix.split('/'));
-        const dest = path.join(notesBackupDir, ...relPosix.split('/'));
-        await fs.mkdir(path.dirname(dest), { recursive: true });
-        await fs.copyFile(src, dest);
+        hasNotesSnapshot = true;
       }
 
-      if (hasNoteMeta) {
-        const metaSrc = path.join(notesRoot, NOTES_META_DIR, NOTES_META_FILE);
-        const metaDest = path.join(notesBackupDir, NOTES_META_DIR, NOTES_META_FILE);
-        await fs.mkdir(path.dirname(metaDest), { recursive: true });
-        await fs.copyFile(metaSrc, metaDest);
-      }
+      // 日记库目录（journals）始终是数据库 journals 字段的文件化镜像，恢复时由 reconcileJournalMirror 重建，
+      // 不再重复整目录拷贝旧镜像以节省磁盘与 IO。
+      const manifest: SnapshotManifest = {
+        batchId: safeBatchId,
+        clientId: input.clientId,
+        capturedAt,
+        hasSqliteBackup,
+        hasJsonSnapshot,
+        hasNotesSnapshot,
+        hasJournalsBackup,
+      };
 
-      const notesManifest: NotesManifest = { files, hasNoteMeta };
       await atomicWriteFile(
-        path.join(snapshotDir, NOTES_MANIFEST_FILE),
-        JSON.stringify(notesManifest, null, 2),
+        path.join(snapshotDir, SNAPSHOT_META_FILE),
+        JSON.stringify(manifest, null, 2),
       );
-      hasNotesSnapshot = true;
+      metaWritten = true;
+    } catch (error) {
+      if (!metaWritten) {
+        await fs.rm(snapshotDir, { recursive: true, force: true }).catch(() => undefined);
+      }
+      throw error;
     }
-
-    // 日记库目录（journals）始终是数据库 journals 字段的文件化镜像，恢复时由 reconcileJournalMirror 重建，
-    // 不再重复整目录拷贝旧镜像以节省磁盘与 IO。
-    const manifest: SnapshotManifest = {
-      batchId: safeBatchId,
-      clientId: input.clientId,
-      capturedAt,
-      hasSqliteBackup,
-      hasJsonSnapshot,
-      hasNotesSnapshot,
-      hasJournalsBackup,
-    };
-
-    await atomicWriteFile(
-      path.join(snapshotDir, SNAPSHOT_META_FILE),
-      JSON.stringify(manifest, null, 2),
-    );
 
     await pruneExpiredSnapshots(safeBatchId);
 
@@ -1107,8 +1243,13 @@ export const createExternalSnapshotService = (
       if (validatedNotesPairs && resolvedNotesRoot) {
         const notesRoot = resolvedNotesRoot;
         const validatedPairs = validatedNotesPairs;
-        const rollbackDir = `${notesRoot}.lm-restore-rollback-${Date.now()}`;
+        const rollbackDir = path.join(
+          os.tmpdir(),
+          `lm-restore-rollback-${safeBatchId}-${Date.now()}-${randomBytes(4).toString('hex')}`,
+        );
+        let rollbackDirCreated = false;
         let backedUpExistingNotes = false;
+        let touchedNotesRoot = false;
         const existingSnapshot = await collectNoteFilesForSnapshot(notesRoot).catch(() => ({
           files: [] as string[],
           hasNoteMeta: false,
@@ -1116,6 +1257,7 @@ export const createExternalSnapshotService = (
         try {
           if (existingSnapshot.files.length > 0 || existingSnapshot.hasNoteMeta) {
             await fs.mkdir(rollbackDir, { recursive: true });
+            rollbackDirCreated = true;
             for (const relPosix of existingSnapshot.files) {
               const src = path.join(notesRoot, ...relPosix.split('/'));
               const dest = path.join(rollbackDir, ...relPosix.split('/'));
@@ -1134,6 +1276,7 @@ export const createExternalSnapshotService = (
           }
 
           await fs.mkdir(notesRoot, { recursive: true });
+          touchedNotesRoot = true;
           await cleanNotesDirectory(notesRoot);
 
           for (const { src, dest, relPosix } of validatedPairs) {
@@ -1155,33 +1298,72 @@ export const createExternalSnapshotService = (
           }
           restoredNotes = true;
         } catch (noteErr) {
-          if (backedUpExistingNotes) {
-            try {
-              await cleanNotesDirectory(notesRoot);
+          if (touchedNotesRoot) {
+            const rollbackFileSet = new Set(existingSnapshot.files);
+            if (backedUpExistingNotes) {
               for (const relPosix of existingSnapshot.files) {
-                const src = path.join(rollbackDir, ...relPosix.split('/'));
-                const dest = path.join(notesRoot, ...relPosix.split('/'));
-                if (await pathExists(src)) {
-                  await fs.mkdir(path.dirname(dest), { recursive: true });
-                  await atomicWriteFile(dest, await fs.readFile(src));
+                try {
+                  const src = path.join(rollbackDir, ...relPosix.split('/'));
+                  const dest = path.join(notesRoot, ...relPosix.split('/'));
+                  if (await pathExists(src)) {
+                    await fs.mkdir(path.dirname(dest), { recursive: true });
+                    await atomicWriteFile(dest, await fs.readFile(src));
+                  }
+                } catch {
+                  // Best-effort per-file recovery so one locked file never blocks restoring others.
                 }
               }
               if (existingSnapshot.hasNoteMeta) {
-                const metaSrc = path.join(rollbackDir, NOTES_META_DIR, NOTES_META_FILE);
-                const metaDest = path.join(notesRoot, NOTES_META_DIR, NOTES_META_FILE);
-                if (await pathExists(metaSrc)) {
-                  await fs.mkdir(path.dirname(metaDest), { recursive: true });
-                  await atomicWriteFile(metaDest, await fs.readFile(metaSrc));
+                try {
+                  const metaSrc = path.join(rollbackDir, NOTES_META_DIR, NOTES_META_FILE);
+                  const metaDest = path.join(notesRoot, NOTES_META_DIR, NOTES_META_FILE);
+                  if (await pathExists(metaSrc)) {
+                    await fs.mkdir(path.dirname(metaDest), { recursive: true });
+                    await atomicWriteFile(metaDest, await fs.readFile(metaSrc));
+                  }
+                } catch {
+                  // Best-effort metadata recovery.
                 }
               }
-            } catch {
-              // Preserve original error.
+            }
+
+            const pruneEmptyParentsSafe = async (startDir: string): Promise<void> => {
+              let cursor = path.resolve(startDir);
+              const resolvedStop = path.resolve(notesRoot);
+              while (cursor !== resolvedStop) {
+                const rel = path.relative(resolvedStop, cursor);
+                if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
+                  break;
+                }
+                try {
+                  const entries = await fs.readdir(cursor);
+                  if (entries.length > 0) break;
+                  await fs.rmdir(cursor);
+                  const parent = path.dirname(cursor);
+                  if (parent === cursor) break;
+                  cursor = parent;
+                } catch {
+                  break;
+                }
+              }
+            };
+
+            for (const { dest, relPosix } of validatedPairs) {
+              if (!rollbackFileSet.has(relPosix)) {
+                await fs.rm(dest, { force: true }).catch(() => undefined);
+                await pruneEmptyParentsSafe(path.dirname(dest));
+              }
+            }
+            if (notesManifest?.hasNoteMeta && !existingSnapshot.hasNoteMeta) {
+              const metaDest = path.join(notesRoot, NOTES_META_DIR, NOTES_META_FILE);
+              await fs.rm(metaDest, { force: true }).catch(() => undefined);
+              await pruneEmptyParentsSafe(path.dirname(metaDest));
             }
           }
           await rollbackDbOnNotesFailure();
           throw noteErr;
         } finally {
-          if (backedUpExistingNotes) {
+          if (rollbackDirCreated) {
             await fs.rm(rollbackDir, { recursive: true, force: true }).catch(() => undefined);
           }
         }
@@ -1245,6 +1427,7 @@ export const createExternalSnapshotService = (
     getSnapshotsRootDir,
     getSnapshotDir,
     hasSnapshot,
+    deleteSnapshot,
     captureSnapshot,
     computePostBatchWatermark,
     recordPostBatchWatermark,

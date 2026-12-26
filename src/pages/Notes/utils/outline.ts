@@ -4,14 +4,38 @@ export type NotesOutlineItem = {
   occurrenceIndex?: number;
 };
 
+const isYamlFrontmatterLine = (line: string): boolean => {
+  if (!line.trim()) {
+    return true;
+  }
+  if (/^ {0,3}#{1,6}\s/.test(line)) {
+    return false;
+  }
+  return (
+    /^\s+/.test(line)
+    || /^\s*#/.test(line)
+    || /^[^:\s#][^:]*:(?:\s|$)/.test(line)
+    || /^["'][^"']+["']\s*:/.test(line)
+    || /^-\s*(?:\S.*)?$/.test(line)
+  );
+};
+
 const getContentStartLineIndex = (lines: string[]): number => {
   if (lines[0]?.trim() !== '---') {
     return 0;
   }
 
+  let hasNonEmptyContent = false;
   for (let index = 1; index < lines.length; index += 1) {
-    if (lines[index].trim() === '---') {
-      return index + 1;
+    const trimmed = lines[index].trim();
+    if (trimmed === '---' || trimmed === '...') {
+      return hasNonEmptyContent ? index + 1 : 0;
+    }
+    if (!isYamlFrontmatterLine(lines[index])) {
+      return 0;
+    }
+    if (trimmed.length > 0) {
+      hasNonEmptyContent = true;
     }
   }
 
@@ -66,7 +90,7 @@ const isClosingFence = (line: string, opening: { char: '`' | '~'; length: number
 };
 
 const matchAtxHeading = (line: string): { level: 1 | 2 | 3 | 4; rawText: string } | null => {
-  const match = line.match(/^(#{1,6})\s+(.+?)(?:\s+#+)?\s*$/);
+  const match = line.match(/^ {0,3}(#{1,6})\s+(.+?)(?:\s+#+)?\s*$/);
   if (!match) return null;
   return {
     level: Math.min(match[1].length, 4) as 1 | 2 | 3 | 4,
@@ -194,6 +218,69 @@ const findSourceHeadingMatch = (
   return null;
 };
 
+const LARGE_TEXTAREA_MIRROR_PREFIX_LIMIT = 100_000;
+
+const measureMonospaceCharWidth = (
+  computed: CSSStyleDeclaration,
+): number => {
+  const fontSize = Number.parseFloat(computed.fontSize || '') || 13.5;
+  const fallbackWidth = fontSize * 0.6;
+  if (typeof document === 'undefined') {
+    return fallbackWidth;
+  }
+
+  const probe = document.createElement('span');
+  probe.style.position = 'absolute';
+  probe.style.top = '-9999px';
+  probe.style.left = '-9999px';
+  probe.style.visibility = 'hidden';
+  probe.style.pointerEvents = 'none';
+  probe.style.whiteSpace = 'pre';
+  probe.style.fontFamily = computed.fontFamily;
+  probe.style.fontSize = computed.fontSize;
+  probe.style.fontWeight = computed.fontWeight;
+  probe.style.fontStyle = computed.fontStyle;
+  probe.style.letterSpacing = computed.letterSpacing;
+  probe.textContent = '0000000000';
+
+  document.body.appendChild(probe);
+  try {
+    const measured = probe.getBoundingClientRect().width / 10;
+    return Number.isFinite(measured) && measured > 0 ? measured : fallbackWidth;
+  } finally {
+    probe.remove();
+  }
+};
+
+const estimateLargePrefixTop = (
+  prefixText: string,
+  contentWidth: number,
+  paddingTop: number,
+  computed: CSSStyleDeclaration,
+): number => {
+  const fontSize = Number.parseFloat(computed.fontSize || '') || 13.5;
+  const lineHeight = Number.parseFloat(computed.lineHeight || '') || fontSize * 1.8;
+  const charWidth = measureMonospaceCharWidth(computed);
+  const charsPerLine = Math.max(1, Math.floor(contentWidth / charWidth));
+
+  let visualLines = 0;
+  let lineCols = 0;
+  for (let idx = 0; idx < prefixText.length; idx += 1) {
+    const code = prefixText.charCodeAt(idx);
+    if (code === 10 || (code === 13 && prefixText.charCodeAt(idx + 1) !== 10)) {
+      visualLines += Math.max(1, Math.ceil(lineCols / charsPerLine));
+      lineCols = 0;
+    } else if (code !== 13) {
+      lineCols += code > 0x2e7f ? 2 : 1;
+    }
+  }
+  if (lineCols > 0) {
+    visualLines += Math.max(1, Math.ceil(lineCols / charsPerLine));
+  }
+
+  return paddingTop + visualLines * lineHeight;
+};
+
 const measureTextareaLineTop = (
   textarea: HTMLTextAreaElement,
   prefixText: string,
@@ -203,9 +290,31 @@ const measureTextareaLineTop = (
   }
 
   const computed = window.getComputedStyle(textarea);
-  const mirrorWidth = textarea.clientWidth || Number.parseFloat(computed.width || '');
-  if (!Number.isFinite(mirrorWidth) || mirrorWidth <= 0) {
+  const paddingTop = Number.parseFloat(computed.paddingTop || '') || 0;
+  const paddingRight = Number.parseFloat(computed.paddingRight || '') || 0;
+  const paddingLeft = Number.parseFloat(computed.paddingLeft || '') || 0;
+  const rawWidth = textarea.clientWidth > 0
+    ? textarea.clientWidth
+    : Number.parseFloat(computed.width || '');
+  if (!Number.isFinite(rawWidth) || rawWidth <= 0) {
     return null;
+  }
+
+  const contentWidth = textarea.clientWidth > 0
+    ? Math.max(1, textarea.clientWidth - paddingLeft - paddingRight)
+    : Math.max(
+        1,
+        computed.boxSizing === 'border-box'
+          ? rawWidth
+            - paddingLeft
+            - paddingRight
+            - (Number.parseFloat(computed.borderLeftWidth || '') || 0)
+            - (Number.parseFloat(computed.borderRightWidth || '') || 0)
+          : rawWidth,
+      );
+
+  if (prefixText.length > LARGE_TEXTAREA_MIRROR_PREFIX_LIMIT) {
+    return estimateLargePrefixTop(prefixText, contentWidth, paddingTop, computed);
   }
 
   const mirror = document.createElement('div');
@@ -217,16 +326,13 @@ const measureTextareaLineTop = (
   mirror.style.whiteSpace = 'pre-wrap';
   mirror.style.wordWrap = 'break-word';
   mirror.style.overflowWrap = 'break-word';
-  mirror.style.boxSizing = computed.boxSizing || 'border-box';
-  mirror.style.width = `${mirrorWidth}px`;
+  mirror.style.boxSizing = 'content-box';
+  mirror.style.width = `${contentWidth}px`;
   mirror.style.paddingTop = computed.paddingTop;
-  mirror.style.paddingRight = computed.paddingRight;
+  mirror.style.paddingRight = '0';
   mirror.style.paddingBottom = computed.paddingBottom;
-  mirror.style.paddingLeft = computed.paddingLeft;
-  mirror.style.borderTopWidth = computed.borderTopWidth;
-  mirror.style.borderRightWidth = computed.borderRightWidth;
-  mirror.style.borderBottomWidth = computed.borderBottomWidth;
-  mirror.style.borderLeftWidth = computed.borderLeftWidth;
+  mirror.style.paddingLeft = '0';
+  mirror.style.borderWidth = '0';
   mirror.style.fontFamily = computed.fontFamily;
   mirror.style.fontSize = computed.fontSize;
   mirror.style.fontWeight = computed.fontWeight;

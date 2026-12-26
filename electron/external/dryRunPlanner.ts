@@ -664,8 +664,14 @@ const buildDefaultToolBus = (deps: DryRunToolBusDeps): AgentToolBus => {
 export const runDryRunPreview = async (
   input: DryRunPlannerInput,
 ): Promise<DryRunPreviewResult> => {
-  const args = input.args ?? {};
-  const nowIso = input.nowIso?.trim() ? input.nowIso.trim() : new Date().toISOString();
+  const args = isPlainRecord(input.args) ? input.args : {};
+  const rawNowIso = typeof input.nowIso === 'string' ? input.nowIso.trim() : '';
+  const nowIso =
+    rawNowIso
+    && /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/i.test(rawNowIso)
+    && Number.isFinite(Date.parse(rawNowIso))
+      ? rawNowIso
+      : new Date().toISOString();
   let autoIdSeq = 0;
   const createId = input.createId ?? (() => `dry-run-${++autoIdSeq}-${randomUUID().slice(0, 8)}`);
 

@@ -51,6 +51,7 @@ import type {
   NotesLibraryMetaWritePayload,
   SaveManagedMediaFileInput,
   SaveManagedMediaFileResult,
+  TempColorModeOverridePayload,
 } from '../src/types/electronApi';
 import type {
   AgentPendingRunSummary,
@@ -156,6 +157,15 @@ if (isTamperedAuxPreload) {
         ...(snapshot.themePref !== undefined ? { themePref: snapshot.themePref } : {}),
       };
     },
+    getTempColorModeOverride: (): TempColorModeOverridePayload =>
+      ipcRenderer.sendSync('appearance:temp-override-get'),
+    subscribeTempColorModeOverride: (
+      callback: (override: TempColorModeOverridePayload) => void,
+    ) => {
+      const listener = (_event: unknown, override: TempColorModeOverridePayload) => callback(override);
+      ipcRenderer.on('appearance:temp-override-changed', listener);
+      return () => ipcRenderer.removeListener('appearance:temp-override-changed', listener);
+    },
     dbRead: () => ipcRenderer.invoke('db:read'),
     dbSubscribeUpdated: (
       callback: <K extends keyof DBData>(payload: { key: K; value: DBData[K] }) => void,
@@ -253,6 +263,17 @@ const mainElectronAPI: ElectronAPI = {
     ipcRenderer.sendSync('app:get-startup-theme-snapshot'),
   getStartupSnapshot: (): StartupSnapshot | null =>
     ipcRenderer.sendSync('app:get-startup-snapshot'),
+  syncTempColorModeOverride: (override: TempColorModeOverridePayload) =>
+    ipcRenderer.send('appearance:temp-override-sync', override),
+  getTempColorModeOverride: (): TempColorModeOverridePayload =>
+    ipcRenderer.sendSync('appearance:temp-override-get'),
+  subscribeTempColorModeOverride: (
+    callback: (override: TempColorModeOverridePayload) => void,
+  ) => {
+    const listener = (_event: unknown, override: TempColorModeOverridePayload) => callback(override);
+    ipcRenderer.on('appearance:temp-override-changed', listener);
+    return () => ipcRenderer.removeListener('appearance:temp-override-changed', listener);
+  },
   dbRead: () => ipcRenderer.invoke('db:read'),
   dbWrite: (data: Partial<DBData>, options?: DBWriteOptions) =>
     ipcRenderer.invoke('db:write', data, options),

@@ -30,7 +30,7 @@ html.focus-floating-window-html,
 html.focus-floating-window-html body,
 body.focus-floating-window-body,
 body.focus-floating-window-body #root {
-  --floating-window-chrome-background: var(--lm-paper-accent);
+  --floating-window-chrome-background: var(--lm-paper-bg, #FBF9F6);
   --floating-native-corner-radius: 8px;
 
   width: 100vw;
@@ -39,6 +39,21 @@ body.focus-floating-window-body #root {
   overflow: hidden;
   border-radius: var(--floating-native-corner-radius, 8px);
   background: var(--floating-window-chrome-background) !important;
+}
+
+html[data-color-mode='dark'].focus-floating-window-html,
+html[data-color-mode='dark'].focus-floating-window-html body,
+html[data-color-mode='dark'] body.focus-floating-window-body,
+html[data-color-mode='dark'] body.focus-floating-window-body #root,
+html[data-theme='dark'].focus-floating-window-html,
+html[data-theme='dark'].focus-floating-window-html body,
+html[data-theme='dark'] body.focus-floating-window-body,
+html[data-theme='dark'] body.focus-floating-window-body #root,
+html.lm-focus-floating-dark.focus-floating-window-html,
+html.lm-focus-floating-dark.focus-floating-window-html body,
+html.lm-focus-floating-dark body.focus-floating-window-body,
+html.lm-focus-floating-dark body.focus-floating-window-body #root {
+  --floating-window-chrome-background: var(--lm-paper-bg, #161513);
 }
 
 .ant-tooltip {
