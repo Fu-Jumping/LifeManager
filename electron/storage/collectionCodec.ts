@@ -151,10 +151,58 @@ export const encodeEntityRows = (
   records: readonly unknown[] | undefined,
 ): EntityRow[] => (records ?? []).map((record) => encodeEntityRow(collection, record));
 
+const extractFiniteFocusDuration = (record: unknown): number => {
+  if (!isPlainObject(record)) return Number.NEGATIVE_INFINITY;
+  const raw = record.focusDuration;
+  return typeof raw === 'number' && Number.isFinite(raw)
+    ? raw
+    : Number.NEGATIVE_INFINITY;
+};
+
+const shouldReplaceDuplicateDailyStat = (
+  existing: unknown,
+  candidate: unknown,
+): boolean => {
+  const existingValid = isPlainObject(existing);
+  const candidateValid = isPlainObject(candidate);
+  if (candidateValid && !existingValid) return true;
+  if (!candidateValid && existingValid) return false;
+
+  const existingDuration = extractFiniteFocusDuration(existing);
+  const candidateDuration = extractFiniteFocusDuration(candidate);
+  return candidateDuration >= existingDuration;
+};
+
+const extractNormalizedDailyStatsDate = (
+  record: unknown,
+  dateField: string,
+): string | null => {
+  const rawDate = readFieldPath(record, dateField);
+  if (typeof rawDate === 'string') {
+    const trimmed = rawDate.trim();
+    return trimmed.length > 0 ? trimmed : null;
+  }
+  return normalizeColumnValue(rawDate);
+};
+
+export interface CorruptRowInfo {
+  table: string;
+  key: string;
+  rawPayload: string;
+  error: string;
+  detectedAt: string;
+}
+
+const formatCorruptRowError = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error);
+
 /**
- * 单个实体集合按 SQLite `ext_id` 口径去重（导入 / 旧版 JSON 迁移 / 加载边界使用，不改变实时写入的 UNIQUE 约束校验）：
- * - 使用与 `encodeEntityRow` 一致的 `extractColumnValue` 归一化键（如数字 `1` 与字符串 `'1'` 视为同一主键）；
- * - 冲突时优先保留时间戳更新的有效记录，时间相同或无时间戳时后出现记录胜出；
+ * 单个实体集合按 SQLite `ext_id` 口径（以及 `dailyStats` 的 `date` 口径）去重，
+ * 同时用于加载 / 导入 / 旧版 JSON 迁移边界以及实时写入规范化（`normalizeStoredDBSnapshot` / `normalizeUpdatedCollections`），
+ * 以保证 SQLite 与 JSON 双端的主键唯一性（`SqliteStore` 写入前依赖该去重避免 UNIQUE 约束冲突）：
+ * - 普通实体集合使用与 `encodeEntityRow` 一致的 `extractColumnValue` 归一化键（如数字 `1` 与字符串 `'1'` 视为同一主键），
+ *   冲突时优先保留时间戳更新的有效记录，时间相同或无时间戳时后出现记录胜出；
+ * - `dailyStats`（无 `ext_id`，以 `date` 为业务键）按归一化日期去重，冲突时保留有限 `focusDuration` 更大的记录（相等或缺失时后者胜出）；
  * - 顶层有限数字主键统一转为字符串，与 SQLite `ext_id` 文本列及前端字符串 `id` 保持一致。
  */
 export const deduplicateEntityRecords = (
@@ -163,6 +211,41 @@ export const deduplicateEntityRecords = (
 ): unknown[] => {
   if (!Array.isArray(records) || records.length === 0) {
     return [];
+  }
+
+  if (collection === 'dailyStats') {
+    const dateField = COLLECTION_EXTRACTORS[collection].date ?? 'date';
+    const deduped: unknown[] = [];
+    const indexByDate = new Map<string, number>();
+
+    for (const rawRecord of records) {
+      const dateKey = extractNormalizedDailyStatsDate(rawRecord, dateField);
+      if (dateKey === null) {
+        deduped.push(rawRecord);
+        continue;
+      }
+
+      const normalizedRecord =
+        isPlainObject(rawRecord)
+        && !dateField.includes('.')
+        && typeof rawRecord[dateField] === 'string'
+        && rawRecord[dateField] !== dateKey
+          ? { ...rawRecord, [dateField]: dateKey }
+          : rawRecord;
+
+      const existingIndex = indexByDate.get(dateKey);
+      if (existingIndex === undefined) {
+        indexByDate.set(dateKey, deduped.length);
+        deduped.push(normalizedRecord);
+        continue;
+      }
+
+      if (shouldReplaceDuplicateDailyStat(deduped[existingIndex], normalizedRecord)) {
+        deduped[existingIndex] = normalizedRecord;
+      }
+    }
+
+    return deduped;
   }
 
   const extIdField = COLLECTION_EXTRACTORS[collection].extId;
@@ -230,6 +313,7 @@ export const deduplicateEntityCollections = <T extends Partial<DBData>>(data: T)
 /** 实体表行序列 → 数组集合（按 payload JSON.parse，按 seq 升序恢复写入时的数组顺序；单行损坏时记录错误并跳过，避免整库被误丢弃）。 */
 export const decodeEntityRows = (
   rows: ReadonlyArray<{ seq?: number | null; payload: string }>,
+  onCorruptRow?: (entry: CorruptRowInfo) => void,
 ): unknown[] => {
   const sorted = [...rows].sort((left, right) => (left.seq ?? 0) - (right.seq ?? 0));
   const result: unknown[] = [];
@@ -241,6 +325,13 @@ export const decodeEntityRows = (
         `[collectionCodec] Skipping corrupt entity row (seq=${row.seq ?? 'unknown'}):`,
         error,
       );
+      onCorruptRow?.({
+        table: 'entity',
+        key: row.seq !== undefined && row.seq !== null ? String(row.seq) : 'unknown',
+        rawPayload: row.payload,
+        error: formatCorruptRowError(error),
+        detectedAt: new Date().toISOString(),
+      });
     }
   }
   return result;
@@ -262,6 +353,7 @@ export const encodeJournals = (map: DBData['journals'] | undefined): JournalRow[
 /** journals 行序列 → 日期键对象映射（键取行主键 date；单行损坏时跳过并记录错误）。 */
 export const decodeJournals = (
   rows: ReadonlyArray<{ date: string; payload: string }>,
+  onCorruptRow?: (entry: CorruptRowInfo) => void,
 ): DBData['journals'] => {
   const map: DBData['journals'] = {};
   for (const row of rows) {
@@ -271,9 +363,23 @@ export const decodeJournals = (
         map[row.date] = parsed as DBData['journals'][string];
       } else {
         console.error(`[collectionCodec] Skipping non-object journal row (date=${row.date})`);
+        onCorruptRow?.({
+          table: 'journals',
+          key: row.date,
+          rawPayload: row.payload,
+          error: 'Expected plain object journal payload',
+          detectedAt: new Date().toISOString(),
+        });
       }
     } catch (error) {
       console.error(`[collectionCodec] Skipping corrupt journal row (date=${row.date}):`, error);
+      onCorruptRow?.({
+        table: 'journals',
+        key: row.date,
+        rawPayload: row.payload,
+        error: formatCorruptRowError(error),
+        detectedAt: new Date().toISOString(),
+      });
     }
   }
   return map;
@@ -299,6 +405,7 @@ export const encodeSettings = (settings: AppSettings | undefined): SettingsKvRow
 /** settings_kv 行序列 → settings 对象；空表返回 undefined（与 db:clear-all 语义对齐；单键损坏时跳过并记录错误）。 */
 export const decodeSettings = (
   rows: ReadonlyArray<{ key: string; value: string }>,
+  onCorruptRow?: (entry: CorruptRowInfo) => void,
 ): AppSettings | undefined => {
   if (rows.length === 0) return undefined;
 
@@ -308,6 +415,13 @@ export const decodeSettings = (
       settings[row.key] = JSON.parse(row.value) as unknown;
     } catch (error) {
       console.error(`[collectionCodec] Skipping corrupt settings row (key=${row.key}):`, error);
+      onCorruptRow?.({
+        table: 'settings_kv',
+        key: row.key,
+        rawPayload: row.value,
+        error: formatCorruptRowError(error),
+        detectedAt: new Date().toISOString(),
+      });
     }
   }
   // 存储边界处的受控断言：settings_kv 的键级内容由 encodeSettings 按原对象逐键写出

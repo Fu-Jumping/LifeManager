@@ -1730,6 +1730,7 @@ describe('backupService', () => {
       const buildMutatedSqliteZip = (
         fileName: string,
         mutateSqlite: (db: Database.Database) => void,
+        mutateManifest?: (manifest: Record<string, unknown>) => void,
       ): string => {
         const tempDbPath = path.join(rootDir, `${fileName}.db`);
         fs.writeFileSync(tempDbPath, baseEntries.get('lifemanager.db')!);
@@ -1741,6 +1742,7 @@ describe('backupService', () => {
         }
         const mutatedBytes = fs.readFileSync(tempDbPath);
         const manifest = JSON.parse(baseEntries.get('manifest.json')!.toString('utf-8'));
+        mutateManifest?.(manifest);
         manifest.entries['lifemanager.db'] = {
           bytes: mutatedBytes.length,
           sha256: crypto.createHash('sha256').update(mutatedBytes).digest('hex'),
@@ -1790,10 +1792,16 @@ describe('backupService', () => {
         expect(fs.existsSync(path.join(userDataDir, 'backups'))).toBe(false);
       }
 
-      // 3. 合法旧版本 v1 (1 <= version <= SCHEMA_VERSION) 仍允许通过预检
-      const validV1Zip = buildMutatedSqliteZip('valid-v1-version', (db) => {
-        db.prepare(`INSERT OR REPLACE INTO meta (key, value) VALUES ('schema_version', '1')`).run();
-      });
+      // 3. 合法旧版本 v1 (1 <= version <= SCHEMA_VERSION) 且 manifest.schemaVersion 一致时仍允许通过预检
+      const validV1Zip = buildMutatedSqliteZip(
+        'valid-v1-version',
+        (db) => {
+          db.prepare(`INSERT OR REPLACE INTO meta (key, value) VALUES ('schema_version', '1')`).run();
+        },
+        (manifest) => {
+          manifest.schemaVersion = 1;
+        },
+      );
       const v1Inspect = await service.inspectBackupFile(validV1Zip);
       expect(v1Inspect.valid).toBe(true);
     } finally {

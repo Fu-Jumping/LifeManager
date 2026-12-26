@@ -6,6 +6,7 @@ import path from 'node:path';
 import Database from 'better-sqlite3';
 import { atomicWriteFileSafe } from '../external/atomicFile';
 import { normalizeWebSearchConfig } from '../ai/webSearchConfig';
+import { normalizeFocusFloatingDisplaySettings } from '../../src/focus-floating/focusFloatingDisplaySettings';
 import type { DBData } from '../../src/types';
 import {
   BACKUP_FORMAT_VERSION,
@@ -61,6 +62,7 @@ export interface BackupServiceDeps {
   syncFtsAfterRestore: () => Promise<void>;
   readSafeStorePrefs: () => BackupSafeStorePrefs;
   writeSafeStorePrefs: (prefs: BackupSafeStorePrefs) => void;
+  getRendererPrefs?: () => BackupRendererPrefs | Promise<BackupRendererPrefs>;
   withDBLock?: <T>(task: () => Promise<T>) => Promise<T>;
   zipLimits?: ZipLimits;
   maxBackupFileBytes?: number;
@@ -75,11 +77,18 @@ export interface ExportJsonSnapshotOptions {
   targetPath: string;
 }
 
+export interface RestoreBackupOptions {
+  rendererPrefs?: BackupRendererPrefs;
+}
+
 export interface BackupService {
   exportBackupPackage: (options: ExportBackupPackageOptions) => Promise<BackupExportResult>;
   exportJsonSnapshot: (options: ExportJsonSnapshotOptions) => Promise<BackupExportResult>;
   inspectBackupFile: (filePath: string) => Promise<BackupInspectionResult>;
-  restoreBackupFile: (filePath: string) => Promise<BackupRestoreResult>;
+  restoreBackupFile: (
+    filePath: string,
+    options?: RestoreBackupOptions,
+  ) => Promise<BackupRestoreResult>;
 }
 
 const CORE_SQLITE_TABLES = ['meta', 'tasks', 'habits', 'journals', 'settings_kv'] as const;
@@ -173,8 +182,10 @@ export const sanitizeSafeStorePrefs = (raw: unknown): BackupSafeStorePrefs => {
       ...(normalized.endpoint ? { endpoint: normalized.endpoint } : {}),
     };
   }
-  if (raw.focusFloatingWindowDisplay !== undefined) {
-    sanitized.focusFloatingWindowDisplay = raw.focusFloatingWindowDisplay;
+  if (isPlainObject(raw.focusFloatingWindowDisplay)) {
+    sanitized.focusFloatingWindowDisplay = normalizeFocusFloatingDisplaySettings(
+      raw.focusFloatingWindowDisplay,
+    );
   }
   return sanitized;
 };
@@ -1320,6 +1331,51 @@ const isPathWithinRoot = (targetPath: string, rootPath: string): boolean => {
   return rel !== '' && rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
 };
 
+const pruneEmptyParentDirsUpward = async (
+  filePath: string,
+  stopRoot: string,
+): Promise<void> => {
+  const resolvedRoot = path.resolve(stopRoot);
+  let currentDir = path.dirname(path.resolve(filePath));
+  while (isPathWithinRoot(currentDir, resolvedRoot)) {
+    try {
+      await fs.rmdir(currentDir);
+    } catch {
+      break;
+    }
+    const parentDir = path.dirname(currentDir);
+    if (parentDir === currentDir) {
+      break;
+    }
+    currentDir = parentDir;
+  }
+};
+
+const validateJsonSnapshotFields = (parsed: unknown, prefix: string): string | null => {
+  if (!isPlainObject(parsed) || !Array.isArray(parsed.tasks) || !Array.isArray(parsed.habits)) {
+    return `${prefix}：缺少 tasks 或 habits 核心数组`;
+  }
+  for (const collection of ARRAY_COLLECTIONS) {
+    if (parsed[collection] !== undefined && !Array.isArray(parsed[collection])) {
+      return `${prefix}：${collection} 必须为数组`;
+    }
+  }
+  if (parsed.journals !== undefined) {
+    if (!isPlainObject(parsed.journals)) {
+      return `${prefix}：journals 必须为对象`;
+    }
+    for (const [dateKey, entry] of Object.entries(parsed.journals)) {
+      if (!isPlainObject(entry)) {
+        return `${prefix}：journals["${dateKey}"] 必须为对象`;
+      }
+    }
+  }
+  if (parsed.settings !== undefined && !isPlainObject(parsed.settings)) {
+    return `${prefix}：settings 必须为对象`;
+  }
+  return null;
+};
+
 const WINDOWS_ILLEGAL_BACKUP_NAME_RE = /[<>:"|?*]/;
 const WINDOWS_RESERVED_BACKUP_STEM_RE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
 const MAX_PATH_SEGMENT_LEN = 255;
@@ -1780,6 +1836,12 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
     const { jsonBuffer, summary } = deps.withDBLock
       ? await deps.withDBLock(captureJson)
       : await captureJson();
+    if (jsonBuffer.length > maxBackupFileBytes) {
+      throw new ZipLimitError(
+        'maxTotalBytes',
+        `备份 JSON 快照体积超过安全上限（最大 ${formatLimitBytesForNotice(maxBackupFileBytes)}，maxTotalBytes）`,
+      );
+    }
     const writtenPath = await atomicWriteFile(options.targetPath, jsonBuffer);
 
     return {
@@ -1838,13 +1900,14 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
       try {
         const rawJson = await fs.readFile(resolvedPath, 'utf-8');
         const parsed = parseJsonStrippingBom(rawJson);
-        if (!isPlainObject(parsed) || !Array.isArray(parsed.tasks) || !Array.isArray(parsed.habits)) {
+        const jsonValidationError = validateJsonSnapshotFields(parsed, 'JSON 备份格式无效');
+        if (jsonValidationError) {
           return {
             inspection: {
               valid: false,
               kind: 'json',
               filePath: resolvedPath,
-              error: 'JSON 备份格式无效：缺少 tasks 或 habits 核心数组',
+              error: jsonValidationError,
               includesNotes: false,
               includesPrefs: false,
               secretsExcluded: true,
@@ -2128,6 +2191,34 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
           },
         };
       }
+      if (manifest.storageBackend === 'sqlite' && (!hasSqliteDb || hasJsonSnapshot)) {
+        return {
+          inspection: {
+            valid: false,
+            kind: 'zip',
+            filePath: resolvedPath,
+            error: 'manifest.json 中的 storageBackend 为 sqlite，与备份包内数据库文件不一致',
+            includesNotes: false,
+            includesPrefs: false,
+            secretsExcluded: true,
+            warnings: [],
+          },
+        };
+      }
+      if (manifest.storageBackend === 'json' && (!hasJsonSnapshot || hasSqliteDb)) {
+        return {
+          inspection: {
+            valid: false,
+            kind: 'zip',
+            filePath: resolvedPath,
+            error: 'manifest.json 中的 storageBackend 为 json，与备份包内数据库文件不一致',
+            includesNotes: false,
+            includesPrefs: false,
+            secretsExcluded: true,
+            warnings: [],
+          },
+        };
+      }
 
       if (hasSqliteDb && sqliteDbMeta) {
         const tempDbPath = path.join(tempDir, 'inspect.db');
@@ -2232,6 +2323,20 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
               },
             };
           }
+          if (dbSchemaVer !== manifest.schemaVersion) {
+            return {
+              inspection: {
+                valid: false,
+                kind: 'zip',
+                filePath: resolvedPath,
+                error: `manifest.json 中的 schemaVersion（v${manifest.schemaVersion}）与备份数据库内部版本（v${dbSchemaVer}）不一致`,
+                includesNotes: false,
+                includesPrefs: false,
+                secretsExcluded: true,
+                warnings: [],
+              },
+            };
+          }
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
           return {
@@ -2253,17 +2358,17 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
         try {
           const snapshotBuf = await extractZipEntryToBuffer(resolvedPath, jsonSnapshotMeta, zipLimits);
           const parsedSnapshot = parseJsonStrippingBom(snapshotBuf.toString('utf-8'));
-          if (
-            !isPlainObject(parsedSnapshot) ||
-            !Array.isArray(parsedSnapshot.tasks) ||
-            !Array.isArray(parsedSnapshot.habits)
-          ) {
+          const snapshotValidationError = validateJsonSnapshotFields(
+            parsedSnapshot,
+            '备份内 db-snapshot.json 格式无效',
+          );
+          if (snapshotValidationError) {
             return {
               inspection: {
                 valid: false,
                 kind: 'zip',
                 filePath: resolvedPath,
-                error: '备份内 db-snapshot.json 格式无效',
+                error: snapshotValidationError,
                 includesNotes: false,
                 includesPrefs: false,
                 secretsExcluded: true,
@@ -2440,12 +2545,21 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
   const inspectBackupFile = async (filePath: string): Promise<BackupInspectionResult> =>
     (await inspectBackupInternal(filePath)).inspection;
 
-  const restoreBackupFile = async (filePath: string): Promise<BackupRestoreResult> => {
+  const restoreBackupFile = async (
+    filePath: string,
+    options?: RestoreBackupOptions,
+  ): Promise<BackupRestoreResult> => {
     const inspected = await inspectBackupInternal(filePath);
     const { inspection } = inspected;
     if (!inspection.valid || !inspection.summary) {
       throw new Error(inspection.error || '备份文件校验失败，已中止恢复');
     }
+
+    const rawPreRestoreRendererPrefs =
+      options?.rendererPrefs !== undefined
+        ? options.rendererPrefs
+        : (deps.getRendererPrefs ? await deps.getRendererPrefs() : undefined);
+    const preRestoreRendererPrefs = sanitizeRendererPrefs(rawPreRestoreRendererPrefs);
 
     const hadSqliteBackend = deps.getSqliteDatabase() !== null;
     const warnings = [...inspection.warnings];
@@ -2592,6 +2706,7 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
       if (inspection.kind === 'zip') {
         // T04-06: 在破坏性写入前预检笔记目录及托管媒体目录写删权限，避免中途因文件锁定/只读进入撕裂状态。
         await precheckNotesDirWritableForRestore(notesRoot, preparedNoteWrites);
+        // 媒体目录恢复保持增量覆盖/写入语义，避免误删本机其余未打包媒体文件。
         if (mediaRootForRollback && preparedMediaWrites.length > 0) {
           await precheckMediaDirWritableForRestore(mediaRootForRollback, preparedMediaWrites);
         }
@@ -2601,7 +2716,7 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
       try {
         await exportBackupPackageInternal({
           targetPath: preRestoreBackupPath,
-          rendererPrefs: {},
+          rendererPrefs: preRestoreRendererPrefs,
           notesMode: 'all',
           skipDiskSpacePrecheck: true,
         });
@@ -2616,7 +2731,7 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
           try {
             await exportBackupPackageInternal({
               targetPath: preRestoreBackupPath,
-              rendererPrefs: {},
+              rendererPrefs: preRestoreRendererPrefs,
               notesMode: 'none',
               skipDiskSpacePrecheck: true,
             });
@@ -2632,7 +2747,7 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
           try {
             await exportBackupPackageInternal({
               targetPath: preRestoreBackupPath,
-              rendererPrefs: {},
+              rendererPrefs: preRestoreRendererPrefs,
               notesMode: 'markdown-only',
               includeMedia: false,
               extraNoteRelativePosixLowerPaths: overwriteTargetRelLowerSet,
@@ -2651,7 +2766,7 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
             try {
               await exportBackupPackageInternal({
                 targetPath: preRestoreBackupPath,
-                rendererPrefs: {},
+                rendererPrefs: preRestoreRendererPrefs,
                 notesMode: 'none',
                 skipDiskSpacePrecheck: true,
               });
@@ -2744,6 +2859,7 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
           }
         }
 
+        // 媒体目录恢复保持增量覆盖/写入语义，避免误删本机其余未打包媒体文件。
         if (mediaRootForRollback && preparedMediaWrites.length > 0) {
           stagedRollbackMediaDir = path.join(tempDir, 'staged-rollback-media');
           stagedRollbackMediaRelPaths = await stageTargetMediaFilesToDir(
@@ -2821,6 +2937,7 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
           }
         }
 
+        // 媒体目录恢复保持增量覆盖/写入语义，避免误删本机其余未打包媒体文件。
         if (mediaRootForRollback && preparedMediaWrites.length > 0) {
           await fs.mkdir(mediaRootForRollback, { recursive: true });
           mediaMutated = true;
@@ -2905,6 +3022,7 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
               if (await pathExists(createdPath)) {
                 await fs.unlink(createdPath);
               }
+              await pruneEmptyParentDirsUpward(createdPath, notesRootForRollback);
             } catch (unlinkError) {
               const unlinkMsg = unlinkError instanceof Error ? unlinkError.message : String(unlinkError);
               rollbackErrors.push(`清理新增笔记附件失败（${path.basename(createdPath)}）：${unlinkMsg}`);
@@ -2940,6 +3058,7 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
                       if (await pathExists(metaPath)) {
                         await fs.unlink(metaPath);
                       }
+                      await pruneEmptyParentDirsUpward(metaPath, notesRootForRollback!);
                     } catch (unlinkErr) {
                       const msg = unlinkErr instanceof Error ? unlinkErr.message : String(unlinkErr);
                       rollbackErrors.push(`清理多余元数据失败：${msg}`);
@@ -2960,6 +3079,7 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
                 if (!restoredNoteRelSet.has(relKey)) {
                   try {
                     await fs.unlink(fullPath);
+                    await pruneEmptyParentDirsUpward(fullPath, notesRootForRollback!);
                   } catch (unlinkErr) {
                     const msg = unlinkErr instanceof Error ? unlinkErr.message : String(unlinkErr);
                     rollbackErrors.push(`清理多余笔记失败（${relPosix}）：${msg}`);
@@ -2996,6 +3116,7 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
             if (await pathExists(createdMediaPath)) {
               await fs.unlink(createdMediaPath);
             }
+            await pruneEmptyParentDirsUpward(createdMediaPath, mediaRootForRollback);
           } catch (unlinkErr) {
             const msg = unlinkErr instanceof Error ? unlinkErr.message : String(unlinkErr);
             rollbackErrors.push(`清理新增媒体失败（${path.basename(createdMediaPath)}）：${msg}`);

@@ -176,7 +176,20 @@ function applyTrustedCorsHeaders(
 ): void {
   const origin = req.headers.origin;
   if (typeof origin === 'string' && origin.trim()) {
-    res.setHeader('Access-Control-Allow-Origin', origin.trim());
+    const trimmed = origin.trim();
+    let normalizedOrigin = trimmed;
+    try {
+      const parsed = new URL(trimmed);
+      if (
+        (parsed.protocol === 'http:' || parsed.protocol === 'https:')
+        && parsed.origin !== 'null'
+      ) {
+        normalizedOrigin = parsed.origin;
+      }
+    } catch {
+      normalizedOrigin = trimmed;
+    }
+    res.setHeader('Access-Control-Allow-Origin', normalizedOrigin);
     res.setHeader('Vary', 'Origin');
     res.setHeader(
       'Access-Control-Allow-Headers',

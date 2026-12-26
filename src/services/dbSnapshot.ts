@@ -124,6 +124,8 @@ export const readRawDbSnapshot = async (): Promise<Partial<DBData> | undefined> 
     return undefined;
   }
 
+  ensureRawDbSnapshotIpcSubscription();
+
   if (inflightRawDbSnapshotPromise) {
     return inflightRawDbSnapshotPromise;
   }

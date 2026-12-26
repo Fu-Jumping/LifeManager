@@ -11,8 +11,6 @@ import {
 const LOOPBACK_HOST_PATTERN =
   /^(127\.0\.0\.1|localhost|\[::1\])(?::([1-9]\d{0,4}))?$/;
 
-const ALLOWED_LOOPBACK_ORIGIN_HOSTNAMES = new Set(['127.0.0.1', 'localhost', '[::1]']);
-
 const EXTERNAL_CLIENT_ID_SET: ReadonlySet<string> = new Set(EXTERNAL_CLIENT_IDS);
 
 const VALID_MCP_DOMAIN_GROUPS: ReadonlySet<McpToolDomainGroup> = new Set([
@@ -199,22 +197,50 @@ export function isForbiddenBrowserOrigin(
   if (!trimmed || trimmed.toLowerCase() === 'null') {
     return true;
   }
-  if (extraAllowedOrigins?.includes(trimmed)) {
-    return false;
-  }
-  let parsed: URL;
+  let parsed: URL | null = null;
   try {
     parsed = new URL(trimmed);
   } catch {
+    parsed = null;
+  }
+  if (parsed && (parsed.username || parsed.password)) {
     return true;
   }
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+  if (!extraAllowedOrigins || extraAllowedOrigins.length === 0) {
     return true;
   }
-  if (parsed.username || parsed.password) {
+  if (extraAllowedOrigins.includes(trimmed)) {
+    return false;
+  }
+  if (!parsed || (parsed.protocol !== 'http:' && parsed.protocol !== 'https:')) {
     return true;
   }
-  return !ALLOWED_LOOPBACK_ORIGIN_HOSTNAMES.has(parsed.hostname.toLowerCase());
+  for (const entry of extraAllowedOrigins) {
+    if (typeof entry !== 'string') {
+      continue;
+    }
+    const trimmedEntry = entry.trim();
+    if (!trimmedEntry) {
+      continue;
+    }
+    if (trimmedEntry === trimmed) {
+      return false;
+    }
+    try {
+      const entryUrl = new URL(trimmedEntry);
+      if (
+        (entryUrl.protocol === 'http:' || entryUrl.protocol === 'https:')
+        && !entryUrl.username
+        && !entryUrl.password
+        && entryUrl.origin === parsed.origin
+      ) {
+        return false;
+      }
+    } catch {
+      // Ignore malformed entries in extraAllowedOrigins.
+    }
+  }
+  return true;
 }
 
 export interface BridgeAuthSuccess {

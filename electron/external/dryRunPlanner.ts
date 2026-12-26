@@ -3,6 +3,8 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import Database from 'better-sqlite3';
+import { buildDailyStatsFromFocusLogs } from '../../src/commands/focusDerived';
+import { normalizeDailyWaterRecord } from '../../src/commands/waterModel';
 import type {
   DryRunDiffSummary,
   DryRunFieldDiff,
@@ -11,6 +13,7 @@ import type {
 import type { FocusSessionSnapshot } from '../../src/shared/focusSessionTypes';
 import type { DBData } from '../../src/types';
 import type { AgentActiveViewContext } from '../../src/types/aiAgent';
+import { normalizeStoredDBSnapshot } from '../db';
 import {
   createFocusSessionRuntime,
   type FocusSessionRuntime,
@@ -140,6 +143,9 @@ const resolveEntityKey = (item: unknown, fallbackIndex: number): string => {
   if (isPlainRecord(item)) {
     if (typeof item.id === 'string' && item.id) {
       return item.id;
+    }
+    if (typeof item.id === 'number' && Number.isFinite(item.id)) {
+      return String(item.id);
     }
     if (typeof item.date === 'string' && item.date) {
       return item.date;
@@ -340,17 +346,39 @@ const toPosixRel = (rootDir: string, fullPath: string): string =>
 
 const SKIPPED_SANDBOX_NAMES = new Set(['.git', 'node_modules', '.DS_Store', 'Thumbs.db']);
 const TEXT_SANDBOX_EXTENSIONS = new Set(['.md', '.markdown', '.json', '.txt']);
+const READ_ONLY_NOTES_TOOLS = new Set([
+  'notes.list_tree',
+  'notes.read',
+  'notes.search',
+  'notes.meta_get',
+]);
+const MAX_SANDBOX_WARNINGS = 50;
+
+const pushSandboxWarning = (warnings: string[] | undefined, message: string): void => {
+  if (!warnings) {
+    return;
+  }
+  if (warnings.length < MAX_SANDBOX_WARNINGS) {
+    warnings.push(message);
+  }
+};
 
 const collectTextFilesRecursive = async (
   rootDir: string,
   currentDir: string,
   out: Map<string, string>,
   dirs?: Set<string>,
+  warnings?: string[],
 ): Promise<void> => {
   let entries;
   try {
     entries = await fs.readdir(currentDir, { withFileTypes: true });
-  } catch {
+  } catch (error) {
+    const relDir = toPosixRel(rootDir, currentDir) || '.';
+    pushSandboxWarning(
+      warnings,
+      `读取笔记目录失败（${relDir}）: ${error instanceof Error ? error.message : String(error)}`,
+    );
     return;
   }
 
@@ -366,7 +394,7 @@ const collectTextFilesRecursive = async (
       if (dirs && !entry.name.startsWith('.')) {
         dirs.add(toPosixRel(rootDir, fullPath));
       }
-      await collectTextFilesRecursive(rootDir, fullPath, out, dirs);
+      await collectTextFilesRecursive(rootDir, fullPath, out, dirs, warnings);
       continue;
     }
     if (entry.isFile()) {
@@ -375,46 +403,107 @@ const collectTextFilesRecursive = async (
         continue;
       }
       const rel = toPosixRel(rootDir, fullPath);
-      const content = await fs.readFile(fullPath, 'utf8');
-      out.set(rel, content);
+      try {
+        const content = await fs.readFile(fullPath, 'utf8');
+        out.set(rel, content);
+      } catch (error) {
+        pushSandboxWarning(
+          warnings,
+          `读取笔记文件失败（${rel}）: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
     }
   }
 };
 
 const MAX_SANDBOX_COPY_FILE_BYTES = 10 * 1024 * 1024;
+const MAX_SANDBOX_COPY_TOTAL_BYTES = 100 * 1024 * 1024;
 const SKIPPED_BINARY_EXTENSIONS = new Set([
   '.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp', '.ico', '.pdf',
   '.mp3', '.wav', '.ogg', '.m4a', '.flac', '.aac', '.mp4', '.mov',
   '.zip', '.tar', '.gz', '.7z', '.rar', '.exe', '.dll',
 ]);
 
-const copyDirectorySafely = async (srcDir: string, destDir: string): Promise<void> => {
+interface SandboxCopyBudget {
+  copiedBytes: number;
+  budgetExhaustedWarned: boolean;
+}
+
+const copyDirectorySafely = async (
+  srcDir: string,
+  destDir: string,
+  warnings?: string[],
+  budget: SandboxCopyBudget = { copiedBytes: 0, budgetExhaustedWarned: false },
+): Promise<void> => {
+  if (budget.copiedBytes >= MAX_SANDBOX_COPY_TOTAL_BYTES) {
+    return;
+  }
   let entries;
   try {
     entries = await fs.readdir(srcDir, { withFileTypes: true });
-  } catch {
+  } catch (error) {
+    pushSandboxWarning(
+      warnings,
+      `扫描源笔记目录失败（${path.basename(srcDir) || srcDir}）: ${error instanceof Error ? error.message : String(error)}`,
+    );
     return;
   }
 
-  await fs.mkdir(destDir, { recursive: true });
+  try {
+    await fs.mkdir(destDir, { recursive: true });
+  } catch (error) {
+    pushSandboxWarning(
+      warnings,
+      `创建沙箱笔记目录失败: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    return;
+  }
   for (const entry of entries) {
+    if (budget.copiedBytes >= MAX_SANDBOX_COPY_TOTAL_BYTES) {
+      break;
+    }
     if (entry.isSymbolicLink() || SKIPPED_SANDBOX_NAMES.has(entry.name)) {
       continue;
     }
     const srcPath = path.join(srcDir, entry.name);
     const destPath = path.join(destDir, entry.name);
     if (entry.isDirectory()) {
-      await copyDirectorySafely(srcPath, destPath);
+      await copyDirectorySafely(srcPath, destPath, warnings, budget);
     } else if (entry.isFile()) {
       const ext = path.extname(entry.name).toLowerCase();
       if (SKIPPED_BINARY_EXTENSIONS.has(ext)) {
         continue;
       }
-      const stat = await fs.stat(srcPath).catch(() => null);
-      if (stat && stat.size > MAX_SANDBOX_COPY_FILE_BYTES) {
+      let stat = null;
+      try {
+        stat = await fs.stat(srcPath);
+      } catch (error) {
+        pushSandboxWarning(
+          warnings,
+          `读取文件信息失败（${entry.name}）: ${error instanceof Error ? error.message : String(error)}`,
+        );
         continue;
       }
-      await fs.copyFile(srcPath, destPath);
+      if (stat.size > MAX_SANDBOX_COPY_FILE_BYTES) {
+        pushSandboxWarning(warnings, `跳过超过 10 MiB 的文件（${entry.name}）`);
+        continue;
+      }
+      if (budget.copiedBytes + stat.size > MAX_SANDBOX_COPY_TOTAL_BYTES) {
+        if (!budget.budgetExhaustedWarned) {
+          budget.budgetExhaustedWarned = true;
+          pushSandboxWarning(warnings, '沙箱笔记复制总量已达 100 MiB 上限，已跳过剩余文件');
+        }
+        continue;
+      }
+      try {
+        await fs.copyFile(srcPath, destPath);
+        budget.copiedBytes += stat.size;
+      } catch (error) {
+        pushSandboxWarning(
+          warnings,
+          `复制沙箱文件失败（${entry.name}）: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
     }
   }
 };
@@ -575,7 +664,25 @@ interface SandboxMemorySnapshot {
   memoryItems: Array<Record<string, unknown>>;
   userProfileFields: Array<Record<string, unknown>>;
   profileRevisionProposals: Array<Record<string, unknown>>;
+  memoryProvenance: Array<Record<string, unknown>>;
+  memoryAuditLog: Array<Record<string, unknown>>;
 }
+
+const readSandboxTableSorted = (
+  memDb: Database.Database,
+  table: string,
+): Array<Record<string, unknown>> => {
+  if (!sqliteTableExists(memDb, table)) {
+    return [];
+  }
+  const cols = (memDb.prepare(`PRAGMA table_info("${table}")`).all() as Array<{ name: string }>).map(
+    (col) => col.name,
+  );
+  const orderBy = cols.includes('id') ? 'id ASC' : 'rowid ASC';
+  return memDb
+    .prepare(`SELECT * FROM "${table}" ORDER BY ${orderBy}`)
+    .all() as Array<Record<string, unknown>>;
+};
 
 const readSandboxMemorySnapshot = (memDb: Database.Database): SandboxMemorySnapshot => ({
   memoryItems: memDb
@@ -596,6 +703,8 @@ const readSandboxMemorySnapshot = (memDb: Database.Database): SandboxMemorySnaps
   profileRevisionProposals: memDb
     .prepare('SELECT * FROM "profile_revision_proposals" ORDER BY id ASC')
     .all() as Array<Record<string, unknown>>,
+  memoryProvenance: readSandboxTableSorted(memDb, 'memory_provenance'),
+  memoryAuditLog: readSandboxTableSorted(memDb, 'memory_audit_log'),
 });
 
 const diffSandboxMemorySnapshots = (
@@ -609,6 +718,8 @@ const diffSandboxMemorySnapshots = (
     'memoryItems',
     'userProfileFields',
     'profileRevisionProposals',
+    'memoryProvenance',
+    'memoryAuditLog',
   ] as const) {
     const colDiffs = diffArrayCollection(collection, before[collection], after[collection]);
     if (colDiffs.length > 0) {
@@ -684,15 +795,32 @@ export const runDryRunPreview = async (
   let beforeMemorySnapshot: SandboxMemorySnapshot | null = null;
   const beforeFiles = new Map<string, string>();
   const beforeDirs = new Set<string>();
+  const sandboxWarnings: string[] = [];
   const needsNotesSandbox = input.toolName.startsWith('notes.');
+  const isReadOnlyNotesTool = READ_ONLY_NOTES_TOOLS.has(input.toolName);
+  let sandboxDbMutated = false;
+  const mutatedSandboxKeys = new Set<keyof DBData>();
 
   try {
-    if (needsNotesSandbox) {
+    const rawNotesRoot = needsNotesSandbox && input.getNotesRoot
+      ? await input.getNotesRoot()
+      : null;
+    const realNotesRoot =
+      typeof rawNotesRoot === 'string' && rawNotesRoot.trim()
+        ? rawNotesRoot.trim()
+        : null;
+
+    if (needsNotesSandbox && !isReadOnlyNotesTool) {
       sandboxNotesRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'lm-dry-run-notes-'));
-      const realNotesRoot = input.getNotesRoot ? await input.getNotesRoot() : null;
-      if (typeof realNotesRoot === 'string' && realNotesRoot.trim()) {
-        await copyDirectorySafely(realNotesRoot.trim(), sandboxNotesRoot);
-        await collectTextFilesRecursive(sandboxNotesRoot, sandboxNotesRoot, beforeFiles, beforeDirs);
+      if (realNotesRoot) {
+        await copyDirectorySafely(realNotesRoot, sandboxNotesRoot, sandboxWarnings);
+        await collectTextFilesRecursive(
+          sandboxNotesRoot,
+          sandboxNotesRoot,
+          beforeFiles,
+          beforeDirs,
+          sandboxWarnings,
+        );
       }
     }
 
@@ -703,6 +831,10 @@ export const runDryRunPreview = async (
       const { changedKeys, result } = mutator(draft);
       if (changedKeys.length > 0) {
         sandboxDb = draft;
+        sandboxDbMutated = true;
+        for (const key of changedKeys) {
+          mutatedSandboxKeys.add(key);
+        }
       }
       return result;
     };
@@ -742,7 +874,9 @@ export const runDryRunPreview = async (
       beforeFocusSnapshot = structuredClone(sandboxFocusRuntime.getSnapshot());
     }
 
-    const resolvedNotesRoot = sandboxNotesRoot ?? path.join(os.tmpdir(), 'lm-dry-run-unused');
+    const resolvedNotesRoot = isReadOnlyNotesTool
+      ? (realNotesRoot ?? path.join(os.tmpdir(), 'lm-dry-run-unused'))
+      : (sandboxNotesRoot ?? path.join(os.tmpdir(), 'lm-dry-run-unused'));
     const busDeps: DryRunToolBusDeps = {
       getSnapshot: () => sandboxDb,
       mutateDB: mutateSandboxDb,
@@ -818,6 +952,35 @@ export const runDryRunPreview = async (
       };
     }
 
+    if (sandboxDbMutated) {
+      const derivedKeys = new Set<keyof DBData>(mutatedSandboxKeys);
+      if (
+        (mutatedSandboxKeys.has('waterRecords') || mutatedSandboxKeys.has('settings'))
+        && (mutatedSandboxKeys.has('waterRecords') || Array.isArray(sandboxDb.waterRecords))
+      ) {
+        const defaultGoal = sandboxDb.settings?.diet?.dailyWaterGoal ?? 2000;
+        sandboxDb.waterRecords = (sandboxDb.waterRecords ?? []).map((record) =>
+          normalizeDailyWaterRecord(record, defaultGoal),
+        );
+        derivedKeys.add('waterRecords');
+      }
+      if (mutatedSandboxKeys.has('focusLogs')) {
+        sandboxDb.dailyStats = buildDailyStatsFromFocusLogs(sandboxDb.focusLogs ?? []);
+        derivedKeys.add('dailyStats');
+      }
+      const normalized = normalizeStoredDBSnapshot(cloneDbData(sandboxDb)) as unknown as Record<
+        string,
+        unknown
+      >;
+      const sandboxRecord = sandboxDb as unknown as Record<string, unknown>;
+      for (const key of derivedKeys) {
+        const keyStr = String(key);
+        if (Object.prototype.hasOwnProperty.call(normalized, keyStr)) {
+          sandboxRecord[keyStr] = normalized[keyStr];
+        }
+      }
+    }
+
     const dbDiff = diffDbSnapshots(beforeDb, sandboxDb);
     const memoryDiff =
       sandboxMemoryDb && beforeMemorySnapshot
@@ -826,7 +989,13 @@ export const runDryRunPreview = async (
     const afterFiles = new Map<string, string>();
     const afterDirs = new Set<string>();
     if (sandboxNotesRoot) {
-      await collectTextFilesRecursive(sandboxNotesRoot, sandboxNotesRoot, afterFiles, afterDirs);
+      await collectTextFilesRecursive(
+        sandboxNotesRoot,
+        sandboxNotesRoot,
+        afterFiles,
+        afterDirs,
+        sandboxWarnings,
+      );
     }
     const notesDiff = diffNotesFiles(beforeFiles, afterFiles, beforeDirs, afterDirs);
     const focusDiffs: DryRunFieldDiff[] = [];
@@ -867,6 +1036,11 @@ export const runDryRunPreview = async (
     ).sort();
 
     const diffs = [...dbDiff.diffs, ...memoryDiff.diffs, ...focusDiffs, ...notesDiff.diffs];
+    const baseSummary = formatDryRunSummary(outcome.summary, diffs.length);
+    const summaryWithWarnings =
+      sandboxWarnings.length > 0
+        ? `${baseSummary}（沙箱提示：${sandboxWarnings.slice(0, 3).join('；')}${sandboxWarnings.length > 3 ? ` 等 ${sandboxWarnings.length} 条` : ''}）`
+        : baseSummary;
     const dryRunSummary: DryRunDiffSummary = {
       dryRun: true,
       toolName: input.toolName,
@@ -874,8 +1048,9 @@ export const runDryRunPreview = async (
       willRequireLease: riskLevel === 'R1' || riskLevel === 'R2',
       affectedCollections,
       affectedPaths: notesDiff.affectedPaths,
-      summary: formatDryRunSummary(outcome.summary, diffs.length),
+      summary: summaryWithWarnings,
       diffs,
+      ...(sandboxWarnings.length > 0 ? { warnings: sandboxWarnings } : {}),
     };
 
     return {

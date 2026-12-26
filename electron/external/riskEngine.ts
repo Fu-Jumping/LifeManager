@@ -50,28 +50,40 @@ export const inferExternalTargetCount = (
   args?: Record<string, unknown>,
   explicitTargetCount?: number,
 ): number | undefined => {
-  if (typeof explicitTargetCount === 'number') {
-    return explicitTargetCount;
+  if (
+    typeof explicitTargetCount === 'number'
+    && Number.isFinite(explicitTargetCount)
+    && explicitTargetCount >= 0
+  ) {
+    return Math.floor(explicitTargetCount);
   }
   if (!args) {
     return undefined;
   }
-  if (typeof args.targetCount === 'number') {
-    return args.targetCount;
+  let hasArray = false;
+  let maxArrayLen = 0;
+  for (const key of ['taskIds', 'items', 'records', 'entries'] as const) {
+    const val = args[key];
+    if (Array.isArray(val)) {
+      hasArray = true;
+      if (val.length > maxArrayLen) {
+        maxArrayLen = val.length;
+      }
+    }
   }
-  if (Array.isArray(args.taskIds)) {
-    return args.taskIds.length;
+  const validArgsTargetCount =
+    typeof args.targetCount === 'number'
+    && Number.isFinite(args.targetCount)
+    && args.targetCount >= 0
+      ? Math.floor(args.targetCount)
+      : undefined;
+  if (hasArray && validArgsTargetCount !== undefined) {
+    return Math.max(maxArrayLen, validArgsTargetCount);
   }
-  if (Array.isArray(args.items)) {
-    return args.items.length;
+  if (hasArray) {
+    return maxArrayLen;
   }
-  if (Array.isArray(args.records)) {
-    return args.records.length;
-  }
-  if (Array.isArray(args.entries)) {
-    return args.entries.length;
-  }
-  return undefined;
+  return validArgsTargetCount;
 };
 
 const DYNAMIC_OVERWRITE_CAPABLE_TOOLS = new Set([

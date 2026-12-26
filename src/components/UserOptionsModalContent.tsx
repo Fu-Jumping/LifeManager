@@ -176,10 +176,21 @@ const prefersReducedMotion = (): boolean =>
 const countActiveRecords = (db: Partial<DBData>): DataOverviewCounts => {
   const countArr = (items?: Array<{ deletedAt?: string | null }>) =>
     Array.isArray(items) ? items.filter((item) => !item?.deletedAt).length : 0;
+  const journalsCount =
+    db.journals && typeof db.journals === 'object' && !Array.isArray(db.journals)
+      ? Object.values(db.journals).filter(
+          (entry) =>
+            Boolean(entry && typeof entry === 'object' && !Array.isArray(entry))
+            && (
+              (typeof entry.lifeLog === 'string' && entry.lifeLog.trim().length > 0)
+              || entry.showInLibrary === true
+            ),
+        ).length
+      : 0;
   return {
     tasks: countArr(db.tasks),
     habits: countArr(db.habits),
-    journals: db.journals ? Object.keys(db.journals).length : 0,
+    journals: journalsCount,
     focusLogs: countArr(db.focusLogs),
   };
 };
@@ -1516,7 +1527,10 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
           backupBusyRef.current = true;
           setBackupBusy(true);
           try {
-            const restored = await restorePackage({ filePath: inspection.filePath });
+            const restored = await restorePackage({
+              filePath: inspection.filePath,
+              rendererPrefs: collectSafeRendererPrefs(),
+            });
             reloadingAfterMutationRef.current = true;
             applyRestoredRendererPrefs(restored.rendererPrefs);
             const restoredWarnings = Array.isArray(restored.warnings)

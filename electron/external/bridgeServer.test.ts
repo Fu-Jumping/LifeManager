@@ -179,16 +179,18 @@ describe('bridgeAuth', () => {
   });
 
   it('blocks untrusted browser Origin headers to prevent DNS rebinding', () => {
+    const trusted = ['http://127.0.0.1:5173', 'http://localhost:5173', 'http://[::1]:5173'];
     expect(isForbiddenBrowserOrigin(undefined)).toBe(false);
-    expect(isForbiddenBrowserOrigin('http://127.0.0.1:5173')).toBe(false);
-    expect(isForbiddenBrowserOrigin('http://localhost:5173')).toBe(false);
-    expect(isForbiddenBrowserOrigin('http://[::1]:5173')).toBe(false);
+    expect(isForbiddenBrowserOrigin('http://127.0.0.1:5173', trusted)).toBe(false);
+    expect(isForbiddenBrowserOrigin('http://localhost:5173', trusted)).toBe(false);
+    expect(isForbiddenBrowserOrigin('http://[::1]:5173', trusted)).toBe(false);
 
-    expect(isForbiddenBrowserOrigin('https://evil.com')).toBe(true);
-    expect(isForbiddenBrowserOrigin('http://localhost.evil.com:5173')).toBe(true);
-    expect(isForbiddenBrowserOrigin('null')).toBe(true);
-    expect(isForbiddenBrowserOrigin('file://')).toBe(true);
-    expect(isForbiddenBrowserOrigin('')).toBe(true);
+    expect(isForbiddenBrowserOrigin('http://127.0.0.1:5173')).toBe(true);
+    expect(isForbiddenBrowserOrigin('https://evil.com', trusted)).toBe(true);
+    expect(isForbiddenBrowserOrigin('http://localhost.evil.com:5173', trusted)).toBe(true);
+    expect(isForbiddenBrowserOrigin('null', trusted)).toBe(true);
+    expect(isForbiddenBrowserOrigin('file://', trusted)).toBe(true);
+    expect(isForbiddenBrowserOrigin('', trusted)).toBe(true);
   });
 
   it('manages per-client policies and revocable scoped tokens', () => {
@@ -495,6 +497,7 @@ describe('createExternalBridgeServer', () => {
       userDataDir,
       authManager,
       executor,
+      trustedOrigins: ['http://localhost:5173'],
     });
 
     const started = await server.start();
@@ -923,6 +926,7 @@ describe('createExternalBridgeServer', () => {
       userDataDir,
       authManager,
       executor,
+      trustedOrigins: ['http://localhost:5173'],
     });
 
     const started = await server.start();
@@ -1209,6 +1213,7 @@ describe('createHeadlessBridgeLifecycle', () => {
       userDataDir,
       authManager,
       executor,
+      trustedOrigins: ['http://localhost:5173'],
     });
     const started = await server.start();
     try {
@@ -1373,6 +1378,7 @@ describe('createHeadlessBridgeLifecycle', () => {
       userDataDir,
       authManager,
       executor,
+      trustedOrigins: ['http://localhost:5173'],
     });
     const started = await server.start();
     try {

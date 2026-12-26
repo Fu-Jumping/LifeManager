@@ -35,6 +35,8 @@ export type FocusReminderStatePayload = {
   startedAtMs: number | null;
   elapsedMs: number;
   pageVisible: boolean;
+  cycle?: FocusCycleState | null;
+  cumulativeFocusMs?: number;
 };
 
 type NotificationManagerOptions = {
@@ -93,24 +95,42 @@ export const createNotificationManager = (options: NotificationManagerOptions) =
   let lastNonCycleSessionKey: string | null = null;
   let lastNonCycleReminderIndex = 0;
   let lastNonCycleIntervalMs: number | null = null;
+  const activeNotifications = new Set<Electron.Notification>();
 
   const showNotification = ({ title, body, page }: NotificationPayload) => {
+    let notification: Electron.Notification | null = null;
     try {
       if (typeof Notification?.isSupported === 'function' && !Notification.isSupported()) {
         return;
       }
-      const notification = new Notification({
+      notification = new Notification({
         title,
         body,
         silent: false,
       });
+      const currentNotification = notification;
+      activeNotifications.add(currentNotification);
+      const cleanupNotification = () => {
+        activeNotifications.delete(currentNotification);
+      };
 
-      notification.on('click', () => {
+      currentNotification.on('click', () => {
+        cleanupNotification();
         options.openPage(page);
       });
+      currentNotification.on('close', () => {
+        cleanupNotification();
+      });
+      currentNotification.on('failed', (_event, error) => {
+        cleanupNotification();
+        console.error('[notifications] OS notification failed:', error);
+      });
 
-      notification.show();
+      currentNotification.show();
     } catch (error) {
+      if (notification) {
+        activeNotifications.delete(notification);
+      }
       console.error('[notifications] Failed to show OS notification:', error);
     }
   };
@@ -262,10 +282,19 @@ export const createNotificationManager = (options: NotificationManagerOptions) =
     const safeElapsed = typeof payload.elapsedMs === 'number' && Number.isFinite(payload.elapsedMs)
       ? Math.max(0, payload.elapsedMs)
       : 0;
+    const safeCumulativeFocusMs = typeof payload.cumulativeFocusMs === 'number'
+      && Number.isFinite(payload.cumulativeFocusMs)
+      ? Math.max(0, payload.cumulativeFocusMs)
+      : undefined;
+    const status: FocusSessionReminderPayload['status'] = payload.isRunning === true
+      ? 'running'
+      : (payload.isRunning === false && payload.elapsedMs === 0 && payload.startedAtMs === null ? 'idle' : 'paused');
     tickFocusReminder({
-      status: payload.isRunning === true ? 'running' : 'paused',
+      status,
       startedAtMs: safeStartedAt,
       elapsedMs: safeElapsed,
+      ...(payload.cycle !== undefined ? { cycle: payload.cycle } : {}),
+      ...(safeCumulativeFocusMs !== undefined ? { cumulativeFocusMs: safeCumulativeFocusMs } : {}),
     }, {
       enabled: safeEnabled,
       intervalMinutes: safeInterval,
@@ -289,6 +318,16 @@ export const createNotificationManager = (options: NotificationManagerOptions) =
       clearIntervalFn(dailyTimer);
       dailyTimer = null;
     }
+    for (const notification of activeNotifications) {
+      try {
+        if (typeof notification.close === 'function') {
+          notification.close();
+        }
+      } catch {
+        // Ignore cleanup errors during dispose
+      }
+    }
+    activeNotifications.clear();
   };
 
   return {

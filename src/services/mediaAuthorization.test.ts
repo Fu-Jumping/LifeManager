@@ -4,7 +4,7 @@ describe('media authorization service', () => {
   beforeEach(() => {
     vi.resetModules();
     (window as any).electronAPI = {
-      authorizeMediaPaths: vi.fn(async () => []),
+      authorizeMediaPaths: vi.fn(async (paths: string[]) => paths),
     };
   });
 

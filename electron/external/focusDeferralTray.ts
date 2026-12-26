@@ -11,6 +11,8 @@ export interface FocusDeferralTrayDeps {
   onChange?: (items: FocusDeferralItem[]) => void;
   /** 可选落盘文件路径，用于在崩溃或退出超时时保留待入库专注记录。 */
   persistPath?: string;
+  maxRetriesPerItem?: number;
+  onItemQuarantined?: (item: FocusDeferralItem, error: string) => void;
 }
 
 export interface FlushFocusDeferralResult {
@@ -29,6 +31,12 @@ export interface FocusDeferralTray {
   getPendingCount: () => number;
   flushPendingFocusCompletions: () => Promise<FlushFocusDeferralResult>;
   clear: () => void;
+}
+
+interface QuarantinedFocusDeferralEntry {
+  item: FocusDeferralItem;
+  error: string;
+  quarantinedAt: string;
 }
 
 const cloneItem = <T>(value: T): T => structuredClone(value);
@@ -60,29 +68,82 @@ const loadPersistedQueue = (persistPath?: string): FocusDeferralItem[] => {
   }
 };
 
+const loadPersistedQuarantine = (
+  quarantinePath?: string,
+): QuarantinedFocusDeferralEntry[] => {
+  if (!quarantinePath) {
+    return [];
+  }
+  try {
+    if (!fs.existsSync(quarantinePath)) {
+      return [];
+    }
+    const raw = fs.readFileSync(quarantinePath, 'utf8');
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) {
+      return [];
+    }
+    return parsed.filter(
+      (entry): entry is QuarantinedFocusDeferralEntry =>
+        Boolean(entry)
+        && typeof entry === 'object'
+        && Boolean((entry as QuarantinedFocusDeferralEntry).item)
+        && typeof (entry as QuarantinedFocusDeferralEntry).item === 'object'
+        && typeof (entry as QuarantinedFocusDeferralEntry).error === 'string',
+    );
+  } catch {
+    return [];
+  }
+};
+
 export const createFocusDeferralTray = (
   deps: FocusDeferralTrayDeps,
 ): FocusDeferralTray => {
   const createId = deps.createId ?? (() => randomUUID());
   const now = deps.now ?? (() => new Date().toISOString());
+  const maxRetriesPerItem = Math.max(1, Math.floor(deps.maxRetriesPerItem ?? 3));
+  const quarantinePath = deps.persistPath ? `${deps.persistPath}.quarantine.json` : undefined;
 
   let queue: FocusDeferralItem[] = loadPersistedQueue(deps.persistPath);
+  const quarantinedEntries: QuarantinedFocusDeferralEntry[] =
+    loadPersistedQuarantine(quarantinePath);
+  const failureCounts = new Map<string, number>();
   let activeFlushPromise: Promise<FlushFocusDeferralResult> | null = null;
   let persistChain: Promise<void> = Promise.resolve();
+  let quarantineChain: Promise<void> = Promise.resolve();
+  let persistSeq = 0;
 
   const persistQueueBestEffort = () => {
     const persistPath = deps.persistPath;
     if (!persistPath) {
       return;
     }
-    const snapshot = JSON.stringify(queue, null, 2);
+    const seq = ++persistSeq;
     persistChain = persistChain
       .then(async () => {
-        if (queue.length === 0) {
+        if (seq !== persistSeq) {
+          return;
+        }
+        const liveQueue = queue;
+        if (liveQueue.length === 0) {
           await fs.promises.rm(persistPath, { force: true }).catch(() => undefined);
           return;
         }
+        const snapshot = JSON.stringify(liveQueue, null, 2);
         await atomicWriteFileSafe(persistPath, snapshot, { mode: 0o600 });
+      })
+      .catch(() => undefined);
+  };
+
+  const persistQuarantineBestEffort = (entry: QuarantinedFocusDeferralEntry) => {
+    quarantinedEntries.push(entry);
+    if (!quarantinePath) {
+      return;
+    }
+    const snapshot = JSON.stringify(quarantinedEntries, null, 2);
+    quarantineChain = quarantineChain
+      .then(async () => {
+        await atomicWriteFileSafe(quarantinePath, snapshot, { mode: 0o600 });
       })
       .catch(() => undefined);
   };
@@ -125,6 +186,7 @@ export const createFocusDeferralTray = (
         const head = queue[0]!;
         try {
           await deps.persistFocusSession(cloneItem(head.focusLog));
+          failureCounts.delete(head.id);
           const prevLen = queue.length;
           queue = queue.filter((item) => item.id !== head.id);
           if (queue.length !== prevLen) {
@@ -135,17 +197,40 @@ export const createFocusDeferralTray = (
             flushedCount += 1;
           }
         } catch (error) {
+          const errorMessage = error instanceof Error ? error.message : String(error);
           failedCount += 1;
           errors.push({
             itemId: head.id,
-            error: error instanceof Error ? error.message : String(error),
+            error: errorMessage,
           });
-          // 保留失败项及后续顺序项，避免乱序或静默丢失
-          break;
+          const nextFailures = (failureCounts.get(head.id) ?? 0) + 1;
+          failureCounts.set(head.id, nextFailures);
+          if (nextFailures < maxRetriesPerItem) {
+            // 保留失败项及后续顺序项，避免乱序或静默丢失
+            break;
+          }
+          // 连续失败达到阈值，移入隔离区并继续冲刷后续有效记录
+          failureCounts.delete(head.id);
+          queue = queue.filter((item) => item.id !== head.id);
+          const quarantinedItem = cloneItem(head);
+          console.error(
+            `[focusDeferralTray] 专注延后记录 ${head.id} 连续 ${nextFailures} 次入库失败，已隔离: ${errorMessage}`,
+          );
+          try {
+            deps.onItemQuarantined?.(cloneItem(head), errorMessage);
+          } catch {
+            // Ignore quarantine hook failures
+          }
+          persistQuarantineBestEffort({
+            item: quarantinedItem,
+            error: errorMessage,
+            quarantinedAt: now(),
+          });
+          notifyChange();
         }
       }
 
-      await persistChain;
+      await Promise.all([persistChain, quarantineChain]);
       return {
         flushedCount,
         failedCount,
@@ -162,6 +247,7 @@ export const createFocusDeferralTray = (
   };
 
   const clear = (): void => {
+    failureCounts.clear();
     if (queue.length === 0) return;
     queue = [];
     notifyChange();

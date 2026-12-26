@@ -144,7 +144,11 @@ const UserOptionsDataTab: React.FC<UserOptionsDataTabProps> = ({
 
         <SettingsRow
           name="导入备份恢复"
-          description="支持完整备份包（.zip）或 JSON 文件；恢复前会自动保留一份本机应急备份"
+          description={
+            useNativeImport
+              ? '支持完整备份包（.zip）或 JSON 文件；恢复前会自动保留一份本机应急备份'
+              : '仅支持 JSON 备份文件；导入会直接覆盖当前数据，建议先导出备份'
+          }
           stackNarrow
           hidden={!search.matchesItem('data-import')}
           control={useNativeImport && onPickAndImport ? (

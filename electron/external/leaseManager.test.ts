@@ -891,8 +891,8 @@ describe('external leaseManager', () => {
         summary: '提交异常测试',
       });
       await h.leaseManager.executeTool({
-        toolName: 'task.create',
-        args: { title: '异常批次任务' },
+        toolName: 'journal.replaceDay',
+        args: { date: '2026-12-11', content: '异常批次日记' },
         context: { clientId: 'codex', scope: 'write_r2_trusted_snapshot', batchId: bFail.batchId },
       });
       shouldFailReconcile = true;

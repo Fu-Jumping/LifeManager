@@ -7,6 +7,7 @@
  * - Strict path-traversal / Zip-Slip rejection, CRC32 & size verification,
  *   duplicate rejection, and zip-bomb resource caps.
  */
+import { constants as bufferConstants } from 'node:buffer';
 import crypto from 'node:crypto';
 import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
@@ -88,7 +89,7 @@ const WINDOWS_DRIVE_PREFIX_RE = /^[A-Za-z]:/;
 const utf8StrictDecoder = new TextDecoder('utf-8', { fatal: true });
 const legacyNameDecoder = (() => {
   try {
-    return new TextDecoder('gb18030', { fatal: false });
+    return new TextDecoder('gb18030', { fatal: true });
   } catch {
     return null;
   }
@@ -105,16 +106,67 @@ const hasNonAsciiByte = (bytes: Uint8Array): boolean => {
 
 const decodeZipEntryName = (nameBytes: Buffer, flags: number): string => {
   if ((flags & FLAG_UTF8) !== 0 || !hasNonAsciiByte(nameBytes)) {
-    return nameBytes.toString('utf8');
+    try {
+      return utf8StrictDecoder.decode(nameBytes);
+    } catch {
+      throw new Error('Invalid ZIP entry name: invalid UTF-8 byte sequence');
+    }
   }
   try {
     return utf8StrictDecoder.decode(nameBytes);
   } catch {
     if (legacyNameDecoder) {
-      return legacyNameDecoder.decode(nameBytes);
+      try {
+        return legacyNameDecoder.decode(nameBytes);
+      } catch {
+        throw new Error('Invalid ZIP entry name: invalid legacy GB18030 byte sequence');
+      }
     }
-    return nameBytes.toString('utf8');
+    throw new Error('Invalid ZIP entry name: invalid UTF-8 byte sequence and GB18030 decoder unavailable');
   }
+};
+
+interface PayloadByteRange {
+  start: number;
+  end: number;
+  name: string;
+}
+
+const insertAndCheckPayloadRange = (
+  sortedRanges: PayloadByteRange[],
+  start: number,
+  end: number,
+  name: string,
+): void => {
+  if (end <= start) return;
+  const last = sortedRanges.length > 0 ? sortedRanges[sortedRanges.length - 1]! : null;
+  if (!last || start >= last.end) {
+    sortedRanges.push({ start, end, name });
+    return;
+  }
+  let lo = 0;
+  let hi = sortedRanges.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (sortedRanges[mid]!.start <= start) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  if (lo > 0) {
+    const prev = sortedRanges[lo - 1]!;
+    if (prev.start < end && start < prev.end) {
+      throw new Error(`Invalid ZIP archive: overlapping compressed payload between ${prev.name} and ${name}`);
+    }
+  }
+  if (lo < sortedRanges.length) {
+    const next = sortedRanges[lo]!;
+    if (next.start < end && start < next.end) {
+      throw new Error(`Invalid ZIP archive: overlapping compressed payload between ${name} and ${next.name}`);
+    }
+  }
+  sortedRanges.splice(lo, 0, { start, end, name });
 };
 
 const formatBytesForError = (bytes: number): string => {
@@ -350,6 +402,12 @@ export const createZipBuffer = (
   }
 
   const totalSize = centralDirOffset + centralDirSize + 22;
+  if (totalSize > bufferConstants.MAX_LENGTH) {
+    throw new ZipLimitError(
+      'pkzip20Bounds',
+      '备份压缩包总大小超过单缓冲区长度上限，请精简备份内容后重试',
+    );
+  }
   const output = Buffer.allocUnsafe(totalSize);
 
   let pos = 0;
@@ -460,6 +518,7 @@ export const readZipBuffer = (
 
   const result = new Map<string, Buffer>();
   const seenLowerNames = new Map<string, string>();
+  const payloadRanges: PayloadByteRange[] = [];
   let totalUncompressedBytes = 0;
   let cdPos = cdOffset;
 
@@ -492,23 +551,34 @@ export const readZipBuffer = (
 
     const rawNameBytes = zipBuffer.subarray(cdPos + 46, cdPos + 46 + nameLen);
     const rawName = decodeZipEntryName(rawNameBytes, flags);
-    const normalizedName = normalizeAndValidateZipEntryName(rawName);
-    if (result.has(normalizedName)) {
-      throw new Error(`Duplicate ZIP entry name: ${normalizedName}`);
-    }
-    const lowerKey = toCaseInsensitiveZipKey(normalizedName);
-    const conflictingName = seenLowerNames.get(lowerKey);
-    if (conflictingName !== undefined) {
-      throw new Error(
-        `Duplicate ZIP entry name (case-insensitive path conflict): ${conflictingName} <-> ${normalizedName}（归档内存在仅大小写不同的重复路径，在 Windows/macOS 上会导致文件覆盖）`,
-      );
+    const rawSlashNormalized = rawName.replace(/\\/g, '/');
+    const isDirectoryEntry = rawSlashNormalized.endsWith('/');
+    const normalizedName = isDirectoryEntry
+      ? normalizeAndValidateZipEntryName(rawSlashNormalized.slice(0, -1))
+      : normalizeAndValidateZipEntryName(rawName);
+    if (isDirectoryEntry && (uncompressedSize !== 0 || compressedSize !== 0 || method !== METHOD_STORED)) {
+      throw new Error(`Invalid ZIP directory entry (non-empty payload): ${rawName}`);
     }
 
-    if (uncompressedSize > maxTotalBytes || totalUncompressedBytes + uncompressedSize > maxTotalBytes) {
-      throw new ZipLimitError(
-        'maxTotalBytes',
-        `ZIP archive exceeds maxTotalBytes limit (${maxTotalBytes})`,
-      );
+    let lowerKey = '';
+    if (!isDirectoryEntry) {
+      if (result.has(normalizedName)) {
+        throw new Error(`Duplicate ZIP entry name: ${normalizedName}`);
+      }
+      lowerKey = toCaseInsensitiveZipKey(normalizedName);
+      const conflictingName = seenLowerNames.get(lowerKey);
+      if (conflictingName !== undefined) {
+        throw new Error(
+          `Duplicate ZIP entry name (case-insensitive path conflict): ${conflictingName} <-> ${normalizedName}（归档内存在仅大小写不同的重复路径，在 Windows/macOS 上会导致文件覆盖）`,
+        );
+      }
+
+      if (uncompressedSize > maxTotalBytes || totalUncompressedBytes + uncompressedSize > maxTotalBytes) {
+        throw new ZipLimitError(
+          'maxTotalBytes',
+          `ZIP archive exceeds maxTotalBytes limit (${maxTotalBytes})`,
+        );
+      }
     }
 
     if (localHeaderOffset + 30 > cdOffset) {
@@ -526,8 +596,27 @@ export const readZipBuffer = (
     const localNameLen = zipBuffer.readUInt16LE(localHeaderOffset + 26);
     const localExtraLen = zipBuffer.readUInt16LE(localHeaderOffset + 28);
 
+    if ((localFlags & FLAG_ENCRYPTED) !== 0) {
+      throw new Error('Unsupported encrypted ZIP entry');
+    }
+    if (
+      (localFlags & FLAG_UTF8) !== (flags & FLAG_UTF8) ||
+      (localFlags & FLAG_DATA_DESCRIPTOR) !== (flags & FLAG_DATA_DESCRIPTOR)
+    ) {
+      throw new Error(`Invalid ZIP archive: local header flags mismatch for ${normalizedName}`);
+    }
     if (localMethod !== method) {
       throw new Error(`Invalid ZIP archive: compression method mismatch for ${normalizedName}`);
+    }
+
+    const localNameStart = localHeaderOffset + 30;
+    const localNameEnd = localNameStart + localNameLen;
+    if (localNameEnd > cdOffset) {
+      throw new Error(`Invalid ZIP archive: local header filename out of bounds for ${normalizedName}`);
+    }
+    const localNameBytes = zipBuffer.subarray(localNameStart, localNameEnd);
+    if (!localNameBytes.equals(rawNameBytes)) {
+      throw new Error(`Invalid ZIP archive: local header filename mismatch for ${normalizedName}`);
     }
 
     if ((localFlags & FLAG_DATA_DESCRIPTOR) === 0) {
@@ -540,10 +629,19 @@ export const readZipBuffer = (
       }
     }
 
-    const dataStart = localHeaderOffset + 30 + localNameLen + localExtraLen;
+    const dataStart = localNameEnd + localExtraLen;
     const dataEnd = dataStart + compressedSize;
     if (dataStart > cdOffset || dataEnd > cdOffset) {
       throw new Error(`Invalid ZIP archive: compressed payload out of bounds for ${normalizedName}`);
+    }
+
+    if (isDirectoryEntry) {
+      cdPos = nextCdPos;
+      continue;
+    }
+
+    if (compressedSize > 0) {
+      insertAndCheckPayloadRange(payloadRanges, dataStart, dataEnd, normalizedName);
     }
 
     const compressedSlice = zipBuffer.subarray(dataStart, dataEnd);
@@ -1299,6 +1397,7 @@ export const readZipIndexFromFile = async (
 
     const entries = new Map<string, ZipArchiveEntryMeta>();
     const seenLowerNames = new Map<string, string>();
+    const payloadRanges: PayloadByteRange[] = [];
     const localHeaderBuf = Buffer.allocUnsafe(30);
     let totalUncompressedBytes = 0;
     let cdPos = 0;
@@ -1332,27 +1431,38 @@ export const readZipIndexFromFile = async (
 
       const rawNameBytes = cdBuf.subarray(cdPos + 46, cdPos + 46 + nameLen);
       const rawName = decodeZipEntryName(rawNameBytes, flags);
-      const normalizedName = normalizeAndValidateZipEntryName(rawName);
-      if (entries.has(normalizedName)) {
-        throw new Error(`Duplicate ZIP entry name: ${normalizedName}`);
-      }
-      const lowerKey = toCaseInsensitiveZipKey(normalizedName);
-      const conflictingName = seenLowerNames.get(lowerKey);
-      if (conflictingName !== undefined) {
-        throw new Error(
-          `Duplicate ZIP entry name (case-insensitive path conflict): ${conflictingName} <-> ${normalizedName}（归档内存在仅大小写不同的重复路径，在 Windows/macOS 上会导致文件覆盖）`,
-        );
+      const rawSlashNormalized = rawName.replace(/\\/g, '/');
+      const isDirectoryEntry = rawSlashNormalized.endsWith('/');
+      const normalizedName = isDirectoryEntry
+        ? normalizeAndValidateZipEntryName(rawSlashNormalized.slice(0, -1))
+        : normalizeAndValidateZipEntryName(rawName);
+      if (isDirectoryEntry && (uncompressedSize !== 0 || compressedSize !== 0 || method !== METHOD_STORED)) {
+        throw new Error(`Invalid ZIP directory entry (non-empty payload): ${rawName}`);
       }
 
-      if (uncompressedSize > maxTotalBytes || totalUncompressedBytes + uncompressedSize > maxTotalBytes) {
-        throw new ZipLimitError(
-          'maxTotalBytes',
-          `ZIP archive exceeds maxTotalBytes limit (${maxTotalBytes})`,
-        );
-      }
+      let lowerKey = '';
+      if (!isDirectoryEntry) {
+        if (entries.has(normalizedName)) {
+          throw new Error(`Duplicate ZIP entry name: ${normalizedName}`);
+        }
+        lowerKey = toCaseInsensitiveZipKey(normalizedName);
+        const conflictingName = seenLowerNames.get(lowerKey);
+        if (conflictingName !== undefined) {
+          throw new Error(
+            `Duplicate ZIP entry name (case-insensitive path conflict): ${conflictingName} <-> ${normalizedName}（归档内存在仅大小写不同的重复路径，在 Windows/macOS 上会导致文件覆盖）`,
+          );
+        }
 
-      if (method !== METHOD_STORED && method !== METHOD_DEFLATE) {
-        throw new Error(`Unsupported ZIP compression method ${method} for ${normalizedName}`);
+        if (uncompressedSize > maxTotalBytes || totalUncompressedBytes + uncompressedSize > maxTotalBytes) {
+          throw new ZipLimitError(
+            'maxTotalBytes',
+            `ZIP archive exceeds maxTotalBytes limit (${maxTotalBytes})`,
+          );
+        }
+
+        if (method !== METHOD_STORED && method !== METHOD_DEFLATE) {
+          throw new Error(`Unsupported ZIP compression method ${method} for ${normalizedName}`);
+        }
       }
 
       if (localHeaderOffset + 30 > cdOffset) {
@@ -1372,8 +1482,30 @@ export const readZipIndexFromFile = async (
       const localNameLen = localHeaderBuf.readUInt16LE(26);
       const localExtraLen = localHeaderBuf.readUInt16LE(28);
 
+      if ((localFlags & FLAG_ENCRYPTED) !== 0) {
+        throw new Error('Unsupported encrypted ZIP entry');
+      }
+      if (
+        (localFlags & FLAG_UTF8) !== (flags & FLAG_UTF8) ||
+        (localFlags & FLAG_DATA_DESCRIPTOR) !== (flags & FLAG_DATA_DESCRIPTOR)
+      ) {
+        throw new Error(`Invalid ZIP archive: local header flags mismatch for ${normalizedName}`);
+      }
       if (localMethod !== method) {
         throw new Error(`Invalid ZIP archive: compression method mismatch for ${normalizedName}`);
+      }
+
+      const localNameStart = localHeaderOffset + 30;
+      const localNameEnd = localNameStart + localNameLen;
+      if (localNameEnd > cdOffset) {
+        throw new Error(`Invalid ZIP archive: local header filename out of bounds for ${normalizedName}`);
+      }
+      const localNameBytes = Buffer.allocUnsafe(localNameLen);
+      if (localNameLen > 0) {
+        await readExactFromHandle(handle, localNameBytes, localNameLen, localNameStart);
+      }
+      if (!localNameBytes.equals(rawNameBytes)) {
+        throw new Error(`Invalid ZIP archive: local header filename mismatch for ${normalizedName}`);
       }
 
       if ((localFlags & FLAG_DATA_DESCRIPTOR) === 0) {
@@ -1386,14 +1518,23 @@ export const readZipIndexFromFile = async (
         }
       }
 
-      const dataOffset = localHeaderOffset + 30 + localNameLen + localExtraLen;
+      const dataOffset = localNameEnd + localExtraLen;
       const dataEnd = dataOffset + compressedSize;
       if (dataOffset > cdOffset || dataEnd > cdOffset) {
         throw new Error(`Invalid ZIP archive: compressed payload out of bounds for ${normalizedName}`);
       }
 
+      if (isDirectoryEntry) {
+        cdPos = nextCdPos;
+        continue;
+      }
+
       if (method === METHOD_STORED && compressedSize !== uncompressedSize) {
         throw new Error(`Invalid ZIP archive: STORED size mismatch for ${normalizedName}`);
+      }
+
+      if (compressedSize > 0) {
+        insertAndCheckPayloadRange(payloadRanges, dataOffset, dataEnd, normalizedName);
       }
 
       entries.set(normalizedName, {

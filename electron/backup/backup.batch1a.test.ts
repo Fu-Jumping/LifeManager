@@ -343,7 +343,14 @@ describe('Batch 1A M3 — Streaming ZIP, disk precheck, media precheck, pre-rest
       expect(swapHistory.length).toBe(2);
       expect(swapHistory[1]?.options).toEqual({ allowReopenWhenClosed: true });
       expect(writePrefsMock).toHaveBeenCalledTimes(2);
-      expect(prefsState).toEqual({ focusFloatingWindowDisplay: { width: 260, height: 128 } });
+      expect(prefsState).toEqual({
+        focusFloatingWindowDisplay: {
+          layoutPreset: 'standard',
+          showTargetName: true,
+          width: 260,
+          height: 128,
+        },
+      });
 
       // Case C: Clean self-rollback inside swapMainSqliteFile (getSqliteDatabase() !== null & dbSwapped === false) does NOT trigger a redundant second swap!
       const swapSelfRollbackHistory: string[] = [];

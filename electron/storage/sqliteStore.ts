@@ -16,6 +16,7 @@
  *   （lowdb 引用继续只收敛在 electron/db.ts）。
  */
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import Database from 'better-sqlite3';
 import type { DBData } from '../../src/types';
 import { ARRAY_COLLECTIONS, ensureSchema, type ArrayCollection } from './schema';
@@ -26,6 +27,7 @@ import {
   encodeEntityRows,
   encodeJournals,
   encodeSettings,
+  type CorruptRowInfo,
   type EntityRow,
   type JournalRow,
   type SettingsKvRow,
@@ -169,31 +171,73 @@ const hashSettingsRows = (rows: readonly SettingsKvRow[]): string => {
   return hash.digest('hex');
 };
 
+const persistCorruptRowsBackupBestEffort = (
+  filePath: string,
+  corruptRows: readonly CorruptRowInfo[],
+): void => {
+  if (
+    corruptRows.length === 0
+    || !filePath
+    || filePath === ':memory:'
+    || filePath.startsWith('file::memory:')
+  ) {
+    return;
+  }
+  try {
+    const ts = new Date().toISOString().replace(/[:.]/g, '-');
+    let logPath = `${filePath}.corrupt-rows-${ts}.log`;
+    if (fs.existsSync(logPath)) {
+      let suffix = 1;
+      while (fs.existsSync(`${filePath}.corrupt-rows-${ts}-${suffix}.log`)) {
+        suffix += 1;
+      }
+      logPath = `${filePath}.corrupt-rows-${ts}-${suffix}.log`;
+    }
+    fs.writeFileSync(logPath, `${JSON.stringify(corruptRows, null, 2)}\n`, 'utf8');
+    console.error(
+      `[SqliteStore] Preserved ${corruptRows.length} corrupt row(s) to ${logPath} before continuing startup.`,
+    );
+  } catch (error) {
+    console.error('[SqliteStore] Failed to write corrupt rows backup log:', error);
+  }
+};
+
 /** 打开库后从磁盘全量加载 26 键 DBData 快照（空集合为空数组、journals 为 {}、settings 可为 undefined）。 */
 const loadSnapshot = (
   statements: StoreStatements,
-): { data: DBData; tableHashes: Map<string, string> } => {
+): { data: DBData; tableHashes: Map<string, string>; corruptRows: CorruptRowInfo[] } => {
   const snapshot: Record<string, unknown> = {};
   const tableHashes = new Map<string, string>();
+  const corruptRows: CorruptRowInfo[] = [];
 
   for (const collection of ARRAY_COLLECTIONS) {
     const rows = getEntityStatements(statements, collection).selectAll.all() as EntityPayloadRow[];
     tableHashes.set(collection, hashEntityRows(rows));
-    snapshot[collection] = decodeEntityRows(rows);
+    snapshot[collection] = decodeEntityRows(rows, (entry) => {
+      corruptRows.push({
+        ...entry,
+        table: collection,
+      });
+    });
   }
 
   const journalRows = statements.journals.selectAll.all() as unknown as JournalPayloadRow[];
   tableHashes.set('journals', hashJournalRows(journalRows));
-  snapshot.journals = decodeJournals(journalRows);
+  snapshot.journals = decodeJournals(journalRows, (entry) => {
+    corruptRows.push(entry);
+  });
 
   const settingRows = statements.settingsKv.selectAll.all() as unknown as SettingsKvRow[];
   tableHashes.set('settings_kv', hashSettingsRows(settingRows));
-  snapshot.settings = decodeSettings(settingRows);
+  snapshot.settings = decodeSettings(settingRows, (entry) => {
+    corruptRows.push(entry);
+  });
 
   // 存储边界处的受控断言：快照逐键写入时已保证 26 键形状（数组集合空缺补空数组）
   return {
     data: snapshot as unknown as DBData,
     tableHashes,
+    corruptRows,
   };
 };
 
@@ -207,12 +251,13 @@ export class SqliteStore implements StoreHandle {
 
   private tableHashes: Map<string, string>;
 
-  private constructor(db: Database.Database, statements: StoreStatements) {
+  private constructor(db: Database.Database, statements: StoreStatements, filePath: string) {
     this.db = db;
     this.statements = statements;
     const loaded = loadSnapshot(statements);
     this.data = loaded.data;
     this.tableHashes = loaded.tableHashes;
+    persistCorruptRowsBackupBestEffort(filePath, loaded.corruptRows);
   }
 
   /**
@@ -229,7 +274,7 @@ export class SqliteStore implements StoreHandle {
       ensureSchema(db);
       // T03-10: 建表与迁移完成后启用外键约束检查（保障 memory_provenance ON DELETE CASCADE 等外键约束）。
       db.pragma('foreign_keys = ON');
-      return new SqliteStore(db, createStatements(db));
+      return new SqliteStore(db, createStatements(db), filePath);
     } catch (error) {
       db.close();
       throw error;

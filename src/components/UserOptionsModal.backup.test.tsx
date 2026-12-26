@@ -261,6 +261,7 @@ describe('UserOptionsModal 本地完整备份与恢复', () => {
     await waitFor(() => {
       expect(backupRestorePackageMock).toHaveBeenCalledWith({
         filePath: 'D:\\Backups\\demo.zip',
+        rendererPrefs: expect.any(Object),
       });
     });
 

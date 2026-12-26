@@ -15,6 +15,7 @@ import {
 import { truncateUtf16Safe } from '../shared/textTruncate';
 import { buildTaskRangeSummary } from './recurringTaskRangeSummary';
 import { sumSafePositive, toSafePositiveNumber } from '../utils/numberSanitize';
+import { isValidCalendarDate } from '../utils/logicalDate';
 
 export type {
   WeeklyReflectionPack,
@@ -25,7 +26,15 @@ export type {
 const roundCoverage = (ratio: number): number => Math.round(ratio * 100) / 100;
 
 const countDistinctDaysInWeek = (dates: string[], weekStart: string, weekEnd: string): number =>
-  new Set(dates.filter((date) => date >= weekStart && date <= weekEnd)).size;
+  new Set(
+    dates.filter(
+      (date) =>
+        typeof date === 'string'
+        && isValidCalendarDate(date)
+        && date >= weekStart
+        && date <= weekEnd,
+    ),
+  ).size;
 
 // ---- 反思信统计数字回验层（评测线#8 防复发）----
 // 只核对「频次/均值类 + 锚点词明确」的数字：pack 侧正则从本周汇总文本提取期望值，
@@ -311,7 +320,17 @@ export const buildWeeklyReflectionPack = (
   const habitDays = new Set(weekHabitRecords.map((record) => record.date)).size;
 
   const journalEntries = Object.entries(snapshot.journals ?? {})
-    .filter(([date, journal]) => date >= weekStart && date <= weekEnd && journal.lifeLog?.trim())
+    .filter(
+      ([date, journal]) =>
+        isValidCalendarDate(date)
+        && date >= weekStart
+        && date <= weekEnd
+        && journal !== null
+        && typeof journal === 'object'
+        && !Array.isArray(journal)
+        && typeof journal.lifeLog === 'string'
+        && journal.lifeLog.trim().length > 0,
+    )
     .map(([date, journal]) => ({
       date,
       length: journal.lifeLog.length,

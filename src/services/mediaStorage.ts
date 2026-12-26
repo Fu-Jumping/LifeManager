@@ -1,4 +1,8 @@
-import { filePathToLifeManagerFileUrl, isEphemeralBlobUrl } from '../utils/urlUtils';
+import {
+  filePathToCanonicalLifeManagerUrl,
+  filePathToLifeManagerFileUrl,
+  isEphemeralBlobUrl,
+} from '../utils/urlUtils';
 import type {
   SaveManagedMediaFileInput,
   SaveManagedMediaFileResult,
@@ -206,14 +210,14 @@ export const saveManagedMealImage = async (sourcePath: string): Promise<string> 
     if (typeof saved === 'string' && saved.trim() && !isEphemeralBlobUrl(saved)) {
       return saved.startsWith('lifemanager-file://') || saved.startsWith('file://')
         ? saved
-        : filePathToLifeManagerFileUrl(saved);
+        : filePathToCanonicalLifeManagerUrl(saved);
     }
     if (saved && typeof saved === 'object') {
       if (typeof saved.url === 'string' && saved.url.trim() && !isEphemeralBlobUrl(saved.url)) {
         return saved.url;
       }
       if (typeof saved.filePath === 'string' && saved.filePath.trim()) {
-        return filePathToLifeManagerFileUrl(saved.filePath);
+        return filePathToCanonicalLifeManagerUrl(saved.filePath);
       }
     }
     throw new Error('保存托管餐食图片失败，返回结果无效');

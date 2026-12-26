@@ -216,7 +216,10 @@ describe('Batch 1A M3 Renderer — AUD-008 clear-all scope, localStorage drafts,
     });
 
     await waitFor(() => {
-      expect(backupRestorePackageMock).toHaveBeenCalledWith({ filePath: 'C:\\backup\\snap.json' });
+      expect(backupRestorePackageMock).toHaveBeenCalledWith({
+        filePath: 'C:\\backup\\snap.json',
+        rendererPrefs: expect.any(Object),
+      });
     });
     expect(await screen.findByText(/部分 AI 记忆或画像旧数据未能清理/)).toBeInTheDocument();
     // Delayed reload (3500ms instead of 1500ms) so user can read restore warnings

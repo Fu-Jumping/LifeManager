@@ -266,8 +266,9 @@ export const probeBridgeHealth = async (
   const url = `http://${host}:${record.port}/health`;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), HEALTH_PROBE_TIMEOUT_MS);
+  let response: Response | null = null;
   try {
-    const response = await fetchFn(url, {
+    response = await fetchFn(url, {
       method: 'GET',
       headers: {
         Authorization: `Bearer ${record.token}`,
@@ -295,6 +296,7 @@ export const probeBridgeHealth = async (
       && body.pid === record.pid,
     );
   } catch {
+    await drainAndDiscardResponseBody(response);
     return false;
   } finally {
     clearTimeout(timer);
@@ -954,6 +956,49 @@ export const runMcpStdioProxy = async (
     }
   };
 
+  const findInitializeItem = (payload: unknown): Record<string, unknown> | null => {
+    const items = Array.isArray(payload) ? payload : [payload];
+    for (const item of items) {
+      if (
+        item
+        && typeof item === 'object'
+        && !Array.isArray(item)
+        && 'method' in item
+        && typeof (item as { method?: unknown }).method === 'string'
+        && (item as { method: string }).method.trim() === 'initialize'
+      ) {
+        return item as Record<string, unknown>;
+      }
+    }
+    return null;
+  };
+
+  const extractJsonRpcErrorMessage = (payload: unknown): string | null => {
+    const items = Array.isArray(payload) ? payload : [payload];
+    for (const item of items) {
+      if (
+        item
+        && typeof item === 'object'
+        && !Array.isArray(item)
+        && 'error' in item
+        && (item as { error?: unknown }).error !== undefined
+        && (item as { error?: unknown }).error !== null
+      ) {
+        const errVal = (item as { error?: unknown }).error;
+        if (
+          typeof errVal === 'object'
+          && errVal !== null
+          && 'message' in errVal
+          && typeof (errVal as { message?: unknown }).message === 'string'
+        ) {
+          return (errVal as { message: string }).message;
+        }
+        return 'JSON-RPC error';
+      }
+    }
+    return null;
+  };
+
   const reconnectAndReplaySession = async (isInitializeRequest: boolean): Promise<void> => {
     currentBridge = await ensureBridgeOnline(options);
     targetUrl = buildMcpTargetUrl(currentBridge, options.group);
@@ -966,13 +1011,47 @@ export const runMcpStdioProxy = async (
         targetUrl,
         null,
       );
+      let initBodyText = '';
+      try {
+        initBodyText = await readResponseTextBounded(initRes);
+      } catch (readErr) {
+        await drainAndDiscardResponseBody(initRes);
+        if (!initRes.ok) {
+          throw new Error(`重连初始化失败（HTTP ${initRes.status}）`);
+        }
+        throw readErr;
+      }
+      if (!initRes.ok) {
+        throw new Error(`重连初始化失败（HTTP ${initRes.status}）`);
+      }
+
+      const contentType = initRes.headers.get('content-type')?.toLowerCase() ?? '';
+      const jsonCandidates: unknown[] = [];
+      if (contentType.includes('text/event-stream')) {
+        for (const payloadText of extractSseJsonPayloads(initBodyText)) {
+          try {
+            jsonCandidates.push(JSON.parse(payloadText));
+          } catch {
+            // Ignore non-JSON SSE data
+          }
+        }
+      } else if (initBodyText.trim()) {
+        try {
+          jsonCandidates.push(JSON.parse(initBodyText));
+        } catch {
+          // Ignore non-JSON body on HTTP 200
+        }
+      }
+      for (const candidate of jsonCandidates) {
+        const rpcErr = extractJsonRpcErrorMessage(candidate);
+        if (rpcErr !== null) {
+          throw new Error(`重连初始化返回 JSON-RPC 错误：${rpcErr}`);
+        }
+      }
+
       const refreshedSessionId = initRes.headers.get('mcp-session-id');
       if (refreshedSessionId) {
         mcpSessionId = refreshedSessionId;
-      }
-      await initRes.text().catch(() => '');
-      if (!initRes.ok) {
-        throw new Error(`重连初始化失败（HTTP ${initRes.status}）`);
       }
       const notifRes = await postJsonRpcOnce(
         { jsonrpc: '2.0', method: 'notifications/initialized' },
@@ -999,13 +1078,10 @@ export const runMcpStdioProxy = async (
       return;
     }
 
-    const parsedMethod =
-      parsed && typeof parsed === 'object' && 'method' in parsed && typeof parsed.method === 'string'
-        ? parsed.method
-        : '';
-    const isInitializeRequest = parsedMethod === 'initialize';
-    if (isInitializeRequest) {
-      lastInitializePayload = parsed;
+    const initializeItem = findInitializeItem(parsed);
+    const isInitializeRequest = initializeItem !== null;
+    if (initializeItem !== null) {
+      lastInitializePayload = initializeItem;
     }
 
     requestSeq += 1;
@@ -1121,40 +1197,80 @@ export const runMcpStdioProxy = async (
   };
 
   let buffer = '';
+  let discardingOversizedLine = false;
   let chain = Promise.resolve();
   const decoder = new StringDecoder('utf8');
+
+  const emitOversizedLineError = () => {
+    chain = chain.then(async () => {
+      writeLine(
+        JSON.stringify({
+          jsonrpc: '2.0',
+          id: null,
+          error: { code: -32600, message: '请求行超过长度上限，已丢弃' },
+        }),
+      );
+    });
+  };
 
   try {
     await new Promise<void>((resolve, reject) => {
       inputStream.on('data', (chunk: Buffer | string) => {
-        const text = typeof chunk === 'string' ? chunk : decoder.write(chunk);
-        buffer += text;
-        if (Buffer.byteLength(buffer, 'utf8') > MAX_STDIN_BUFFER_BYTES) {
+        let text = typeof chunk === 'string' ? chunk : decoder.write(chunk);
+        while (text.length > 0) {
+          if (discardingOversizedLine) {
+            const nlIdx = text.indexOf('\n');
+            if (nlIdx === -1) {
+              text = '';
+              break;
+            }
+            text = text.slice(nlIdx + 1);
+            discardingOversizedLine = false;
+            continue;
+          }
+
+          const nlIdx = text.indexOf('\n');
+          if (nlIdx === -1) {
+            buffer += text;
+            text = '';
+            if (Buffer.byteLength(buffer, 'utf8') > MAX_STDIN_BUFFER_BYTES) {
+              buffer = '';
+              discardingOversizedLine = true;
+              emitOversizedLineError();
+            }
+            break;
+          }
+
+          const lineSegment = text.slice(0, nlIdx);
+          text = text.slice(nlIdx + 1);
+          const candidateLine = buffer + lineSegment;
           buffer = '';
-          chain = chain.then(async () => {
-            writeLine(
-              JSON.stringify({
-                jsonrpc: '2.0',
-                id: null,
-                error: { code: -32600, message: '请求行超过长度上限，已丢弃' },
-              }),
-            );
-          });
-          return;
-        }
-        let newlineIdx = buffer.indexOf('\n');
-        while (newlineIdx !== -1) {
-          const rawLine = buffer.slice(0, newlineIdx).trim();
-          buffer = buffer.slice(newlineIdx + 1);
+          if (Buffer.byteLength(candidateLine, 'utf8') > MAX_STDIN_BUFFER_BYTES) {
+            emitOversizedLineError();
+            continue;
+          }
+          const rawLine = candidateLine.trim();
           if (rawLine) {
             chain = chain.then(() => forwardLine(rawLine));
           }
-          newlineIdx = buffer.indexOf('\n');
         }
       });
 
       inputStream.on('end', () => {
-        buffer += decoder.end();
+        const tail = decoder.end();
+        if (discardingOversizedLine) {
+          buffer = '';
+          discardingOversizedLine = false;
+          chain.then(resolve, reject);
+          return;
+        }
+        buffer += tail;
+        if (Buffer.byteLength(buffer, 'utf8') > MAX_STDIN_BUFFER_BYTES) {
+          buffer = '';
+          emitOversizedLineError();
+          chain.then(resolve, reject);
+          return;
+        }
         const remaining = buffer.trim();
         buffer = '';
         if (remaining) {

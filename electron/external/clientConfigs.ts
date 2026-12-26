@@ -95,14 +95,41 @@ const buildStdioArgs = (
   return args;
 };
 
-const buildHttpEndpointUrl = (bridgeUrl: string, group: McpToolDomainGroup): string => {
-  const trimmed = bridgeUrl.trim() || 'http://127.0.0.1:43120/mcp';
+const BRIDGE_URL_PORT_PLACEHOLDER = 'http://127.0.0.1:<PORT>/mcp';
+
+const buildHttpEndpointUrl = (
+  bridgeUrl: string | undefined,
+  group: McpToolDomainGroup,
+): { httpUrl: string; usesPortPlaceholder: boolean } => {
+  const trimmed = bridgeUrl?.trim() ?? '';
+  if (!trimmed) {
+    const placeholderUrl =
+      group === 'all'
+        ? BRIDGE_URL_PORT_PLACEHOLDER
+        : `${BRIDGE_URL_PORT_PLACEHOLDER}?group=${encodeURIComponent(group)}`;
+    return { httpUrl: placeholderUrl, usesPortPlaceholder: true };
+  }
   const parsed = validateBridgeUrl(trimmed);
   if (group === 'all') {
-    return trimmed;
+    return { httpUrl: trimmed, usesPortPlaceholder: false };
   }
   parsed.searchParams.set('group', group);
-  return parsed.toString();
+  return { httpUrl: parsed.toString(), usesPortPlaceholder: false };
+};
+
+const quoteShellPreviewToken = (token: string): string => {
+  if (token.length === 0) {
+    return '""';
+  }
+  if (!/[\s"'`$&|;<>(){}[\]*?~!^#]/.test(token)) {
+    return token;
+  }
+  const escaped = token
+    .replace(/\\/g, '\\\\')
+    .replace(/"/g, '\\"')
+    .replace(/\$/g, '\\$')
+    .replace(/`/g, '\\`');
+  return `"${escaped}"`;
 };
 
 const buildNotesForClient = (
@@ -110,6 +137,7 @@ const buildNotesForClient = (
   transport: 'stdio' | 'http',
   scope: BridgeScope,
   group: McpToolDomainGroup,
+  usesPortPlaceholder: boolean,
 ): string[] => {
   const meta = EXTERNAL_CLIENT_META[clientId];
   const scopeLabel =
@@ -126,6 +154,9 @@ const buildNotesForClient = (
     notes.push('桌面端关闭时会自动按需拉起无窗口后台服务，空闲后自动退出。');
   } else {
     notes.push('直连本地回环地址时，请确保桌面端或无头后台服务正在运行并替换有效访问令牌。');
+    if (usesPortPlaceholder) {
+      notes.push('请将配置中的 <PORT> 替换为当前运行中的桥接端口（可在 bridge-discovery.json 或应用「设置」中查看）。');
+    }
   }
   if (clientId === 'claude') {
     notes.push('Claude Code 项目级接入可将同一份 mcpServers 写入项目根目录 .mcp.json。');
@@ -262,8 +293,7 @@ export const generateClientConfig = (
     env.LM_USER_DATA_DIR = options.userDataDir.trim();
   }
 
-  const baseBridgeUrl = options.bridgeUrl?.trim() || 'http://127.0.0.1:43120/mcp';
-  const httpUrl = buildHttpEndpointUrl(baseBridgeUrl, group);
+  const { httpUrl, usesPortPlaceholder } = buildHttpEndpointUrl(options.bridgeUrl, group);
   const token = options.bearerToken?.trim() || '<YOUR_BRIDGE_TOKEN>';
   const headers: Record<string, string> = {
     Authorization: `Bearer ${token}`,
@@ -278,7 +308,7 @@ export const generateClientConfig = (
 
   const commandPreview =
     transport === 'stdio'
-      ? `${command} ${args.map((arg) => (arg.includes(' ') ? `"${arg}"` : arg)).join(' ')}`
+      ? [command, ...args].map(quoteShellPreviewToken).join(' ')
       : httpUrl;
 
   return {
@@ -291,7 +321,7 @@ export const generateClientConfig = (
     targetPathHint: meta.targetPathHint,
     content,
     commandPreview,
-    notes: buildNotesForClient(clientId, transport, scope, group),
+    notes: buildNotesForClient(clientId, transport, scope, group, usesPortPlaceholder),
   };
 };
 

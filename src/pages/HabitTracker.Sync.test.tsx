@@ -320,8 +320,8 @@ describe('HabitTracker 跨界面同步与核心逻辑修复', () => {
     });
     expect(focusBtn).not.toBeDisabled();
 
-    // T07-12: 仅保留 DB_UPDATED_EVENT 监听，不重复挂载 dbSubscribeUpdated
-    expect((window as any).electronAPI.dbSubscribeUpdated).not.toHaveBeenCalled();
+    // AUD-220: readRawDbSnapshot() 按需绑定 dbSubscribeUpdated，组件自身不额外重复挂载监听
+    expect((window as any).electronAPI.dbSubscribeUpdated).toHaveBeenCalledTimes(1);
 
     // 监听 DB_UPDATED_EVENT 更新 habitRecords 后界面立即反映已完成
     act(() => {

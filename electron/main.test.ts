@@ -3565,7 +3565,7 @@ describe('main window bootstrap', () => {
         saveManagedHandler!({ sender: mainWin.webContents, senderFrame: { parent: null } }, { sourcePath: sensitiveImg, category: 'diet' }),
       ).rejects.toThrow(/敏感/);
 
-      // Valid image copies into <userData>/media/diet/<hash>.jpg, authorizes session, and returns file:/// URL
+      // Valid image copies into <userData>/media/diet/<hash>.jpg, authorizes session, and returns lifemanager-file:// URL
       authSessionMock.mockClear();
       const res = await saveManagedHandler!(
         { sender: mainWin.webContents, senderFrame: { parent: null } },
@@ -3577,7 +3577,7 @@ describe('main window bootstrap', () => {
       expect(path.extname(res.filePath)).toBe('.jpg');
       expect(fs.existsSync(res.filePath)).toBe(true);
       expect(fs.readFileSync(res.filePath)).toEqual(fs.readFileSync(validJpg));
-      expect(res.url).toMatch(/^file:\/\/\//);
+      expect(res.url).toMatch(/^lifemanager-file:\/\//);
       expect(authSessionMock).toHaveBeenCalledWith(
         [res.filePath],
         { userDataDir: currentUserDataDir, allowSvg: false },

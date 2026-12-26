@@ -201,7 +201,9 @@ export const ExternalAgentStatusPanel: React.FC<ExternalAgentStatusPanelProps> =
     if (!generate) {
       setSnippet(null);
       setGeneratingSnippet(false);
-      setSnippetFallbackWarning(null);
+      setSnippetFallbackWarning(
+        '桌面端配置生成接口不可用，当前展示为参考模板（使用前请将 bin/lm.mjs 替换为实际绝对路径）',
+      );
       return;
     }
 

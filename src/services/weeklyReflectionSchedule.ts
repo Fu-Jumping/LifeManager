@@ -1,6 +1,6 @@
 import dayjs from 'dayjs';
 import type { ReflectionLetter, ReflectionScheduleWeekday } from '../types';
-import { isValidCalendarDate } from '../utils/logicalDate';
+import { diffCalendarDaysUtc, isValidCalendarDate } from '../utils/logicalDate';
 
 /**
  * 周复盘定时提醒（本地低频）：
@@ -74,14 +74,17 @@ export const isWeeklyReflectionDue = (
   }
 
   if (schedule.lastPromptedDate && isValidCalendarDate(schedule.lastPromptedDate)) {
-    if (schedule.lastPromptedDate >= today) {
-      return false;
-    }
-    const daysSinceLastPrompt = dayjs(today)
-      .startOf('day')
-      .diff(dayjs(schedule.lastPromptedDate).startOf('day'), 'day');
-    if (daysSinceLastPrompt < 7) {
-      return false;
+    const futureDays = diffCalendarDaysUtc(today, schedule.lastPromptedDate);
+    if (futureDays === null || futureDays <= 7) {
+      if (schedule.lastPromptedDate >= today) {
+        return false;
+      }
+      const daysSinceLastPrompt = dayjs(today)
+        .startOf('day')
+        .diff(dayjs(schedule.lastPromptedDate).startOf('day'), 'day');
+      if (daysSinceLastPrompt < 7) {
+        return false;
+      }
     }
   }
 

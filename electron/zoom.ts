@@ -7,10 +7,12 @@ export type ZoomInput = {
   control?: boolean;
   meta?: boolean;
   shift?: boolean;
+  alt?: boolean;
 };
 
 export function getZoomAction(input: ZoomInput): ZoomAction {
   if (input.type && input.type !== 'keyDown') return null;
+  if (input.alt) return null;
   const isMod = Boolean(input.control || input.meta);
   if (!isMod) return null;
 

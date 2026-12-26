@@ -216,6 +216,7 @@ export interface DryRunDiffSummary {
   affectedPaths: string[];
   summary: string;
   diffs: DryRunFieldDiff[];
+  warnings?: string[];
 }
 
 export interface DirtyRendererStateReport {

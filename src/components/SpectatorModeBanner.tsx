@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   EXTERNAL_CLIENT_META,
   type ExternalAgentLeaseState,
@@ -112,12 +112,12 @@ export const SpectatorModeBanner: React.FC<SpectatorModeBannerProps> = ({
   const recentReceiptBatchIdRef = useRef<string | null>(recentReceipt?.batchId ?? null);
   recentReceiptBatchIdRef.current = recentReceipt?.batchId ?? null;
 
-  const clearCancelConflictTimer = () => {
+  const clearCancelConflictTimer = useCallback(() => {
     if (cancelConflictTimerRef.current !== null) {
       clearTimeout(cancelConflictTimerRef.current);
       cancelConflictTimerRef.current = null;
     }
-  };
+  }, []);
 
   useEffect(() => {
     clearCancelConflictTimer();
@@ -125,11 +125,11 @@ export const SpectatorModeBanner: React.FC<SpectatorModeBannerProps> = ({
     if (!recentReceipt?.batchId) {
       setPendingForceUndoBatchId(null);
     }
-  }, [recentReceipt?.batchId]);
+  }, [clearCancelConflictTimer, recentReceipt?.batchId]);
 
   useEffect(() => () => {
     clearCancelConflictTimer();
-  }, []);
+  }, [clearCancelConflictTimer]);
 
   useEffect(() => {
     if (typeof window === 'undefined') {
@@ -153,7 +153,7 @@ export const SpectatorModeBanner: React.FC<SpectatorModeBannerProps> = ({
     return () => {
       window.removeEventListener(EXTERNAL_AGENT_BATCH_UNDONE_EVENT, handleBatchUndone as EventListener);
     };
-  }, []);
+  }, [clearCancelConflictTimer]);
 
   useEffect(() => {
     if (controlledLeaseState !== undefined) {
@@ -181,6 +181,13 @@ export const SpectatorModeBanner: React.FC<SpectatorModeBannerProps> = ({
   const deferredFocusCount = Math.max(numericDeferredFocusCount, itemDeferredFocusCount);
   const isFlushingFocus = busyAction === 'flush-focus';
   const isAnyBusy = busyAction !== null;
+
+  useEffect(() => {
+    if (activeState.mode !== 'idle') {
+      clearCancelConflictTimer();
+      setPendingForceUndoBatchId(null);
+    }
+  }, [activeState.mode, clearCancelConflictTimer]);
 
   const handleFlushDeferredFocus = async () => {
     if (busyActionRef.current !== null) {
@@ -362,6 +369,7 @@ export const SpectatorModeBanner: React.FC<SpectatorModeBannerProps> = ({
                 : toAppUserFriendlyError(result.errorMessage, '整批撤销失败，请稍后重试。'),
             });
           } else if (result?.ok) {
+            setDismissedReceiptBatchId(batchId);
             onDismissRecentReceipt?.();
           }
         }

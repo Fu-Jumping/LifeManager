@@ -158,7 +158,7 @@ import {
   revokeAuthorizedMediaGrant,
   revokeSessionAuthorizedMediaPath,
 } from './mediaAccess';
-import { filePathToLifeManagerFileUrl } from '../src/utils/urlUtils';
+import { filePathToCanonicalLifeManagerUrl } from '../src/utils/urlUtils';
 import { cleanupOrphanedDietMediaFiles } from './dietMediaCleanup';
 import {
   MAX_SAVE_IMAGE_BASE64_LENGTH,
@@ -1800,6 +1800,7 @@ function createWindow () {
       control: input.control,
       meta: input.meta,
       shift: input.shift,
+      alt: input.alt,
     });
 
     if (!action) return;
@@ -3398,7 +3399,7 @@ if (acquiredSingleInstanceLock) {
 
       return {
         filePath: destPath,
-        url: filePathToLifeManagerFileUrl(destPath),
+        url: filePathToCanonicalLifeManagerUrl(destPath),
       };
     },
   );
@@ -3627,6 +3628,18 @@ if (acquiredSingleInstanceLock) {
       return;
     }
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      return;
+    }
+    const authoritativeSnapshot = focusSessionRuntime?.getSnapshot() ?? null;
+    if (
+      authoritativeSnapshot
+      && (
+        authoritativeSnapshot.status === 'running'
+        || authoritativeSnapshot.status === 'paused'
+        || authoritativeSnapshot.status === 'completed'
+      )
+    ) {
+      notificationManager?.syncFocusSessionSnapshot(authoritativeSnapshot);
       return;
     }
     notificationManager?.syncFocusReminderState(payload);
@@ -3992,7 +4005,7 @@ if (acquiredSingleInstanceLock) {
       }
       return runExclusiveBackupOp(async () => {
         const inspected = await backupService.inspectBackupFile(filePaths[0]);
-        if (inspected) {
+        if (inspected?.valid) {
           inspectedBackupPaths.add(normalizeBackupPathKey(filePaths[0]));
         }
         return inspected;
@@ -4001,7 +4014,7 @@ if (acquiredSingleInstanceLock) {
 
     ipcMain.handle(
       'backup:restore-package',
-      async (event, payload: { filePath: string }) => {
+      async (event, payload: { filePath: string; rendererPrefs?: BackupRendererPrefs }) => {
         assertMainWindowSender(event, 'backup:restore-package');
         const filePath = typeof payload?.filePath === 'string' ? payload.filePath.trim() : '';
         if (!filePath) {
@@ -4021,7 +4034,12 @@ if (acquiredSingleInstanceLock) {
           if (typeof drainJournalMirrorQueue === 'function') {
             await drainJournalMirrorQueue();
           }
-          const result = await backupService.restoreBackupFile(filePath);
+          const result = await backupService.restoreBackupFile(
+            filePath,
+            payload?.rendererPrefs !== undefined
+              ? { rendererPrefs: payload.rendererPrefs }
+              : undefined,
+          );
           await purgeExternalUndoHistoryCompletely();
           await clearFocusDeferralTrayCompletely();
           resetStateAfterDatabaseChange();

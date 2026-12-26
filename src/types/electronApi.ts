@@ -400,7 +400,10 @@ export interface ElectronAPI {
   }) => Promise<BackupExportResult>;
   backupExportJson?: (options?: { defaultDir?: string }) => Promise<BackupExportResult>;
   backupPickAndInspect?: () => Promise<BackupInspectionResult | null>;
-  backupRestorePackage?: (payload: { filePath: string }) => Promise<BackupRestoreResult>;
+  backupRestorePackage?: (payload: {
+    filePath: string;
+    rendererPrefs?: BackupRendererPrefs;
+  }) => Promise<BackupRestoreResult>;
 
   // AI 密钥与模型连接
   aiSecretReadStatus?: () => Promise<AISecretStatus>;

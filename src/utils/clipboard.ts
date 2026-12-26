@@ -14,6 +14,8 @@ export async function copyTextSafely(text: string): Promise<void> {
   }
 
   if (typeof document !== 'undefined' && typeof document.execCommand === 'function') {
+    const previousActiveElement =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const textarea = document.createElement('textarea');
     textarea.value = text;
     textarea.setAttribute('readonly', 'true');
@@ -26,12 +28,24 @@ export async function copyTextSafely(text: string): Promise<void> {
       textarea.focus();
       textarea.select();
       textarea.setSelectionRange(0, text.length);
-      const ok = document.execCommand('copy');
+      let ok = false;
+      try {
+        ok = document.execCommand('copy');
+      } catch (execError) {
+        if (!clipboardError) {
+          clipboardError = execError;
+        }
+      }
       if (ok) {
         return;
       }
     } finally {
       document.body.removeChild(textarea);
+      try {
+        previousActiveElement?.focus?.({ preventScroll: true });
+      } catch {
+        // Ignore focus restoration errors.
+      }
     }
   }
 

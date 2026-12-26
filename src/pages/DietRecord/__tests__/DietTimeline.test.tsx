@@ -28,7 +28,7 @@ describe('DietTimeline（行式时间线）', () => {
   beforeEach(() => {
     consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     (window as unknown as { electronAPI: unknown }).electronAPI = {
-      authorizeMediaPaths: vi.fn(async () => []),
+      authorizeMediaPaths: vi.fn(async (paths: string[]) => paths),
     };
 
     (getDB as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({

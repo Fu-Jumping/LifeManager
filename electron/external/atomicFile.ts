@@ -1,12 +1,49 @@
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 
 const RETRYABLE_RENAME_CODES = new Set(['EPERM', 'EACCES', 'EBUSY']);
 const RETRY_DELAYS_MS = [25, 50, 100, 150, 200, 250, 300] as const;
+const warnedWindowsSensitivePaths = new Set<string>();
 
 const sleepMs = (ms: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, ms));
+
+const isInsideWindowsRoot = (targetLower: string, rootRaw: string | undefined): boolean => {
+  const trimmed = rootRaw?.trim();
+  if (!trimmed) {
+    return false;
+  }
+  const resolvedRoot = path.win32.resolve(trimmed).toLowerCase();
+  const rel = path.win32.relative(resolvedRoot, targetLower);
+  return rel === '' || (!rel.startsWith('..') && !path.win32.isAbsolute(rel));
+};
+
+export const warnIfWindowsSensitivePathOutsideUserRoots = (targetPath: string): void => {
+  if (process.platform !== 'win32') {
+    return;
+  }
+  const resolvedTarget = path.win32.resolve(targetPath);
+  const normalizedKey = resolvedTarget.toLowerCase();
+  const roots = [
+    process.env.APPDATA,
+    process.env.LOCALAPPDATA,
+    process.env.USERPROFILE,
+    os.homedir(),
+    os.tmpdir(),
+  ];
+  if (roots.some((root) => isInsideWindowsRoot(normalizedKey, root))) {
+    return;
+  }
+  if (warnedWindowsSensitivePaths.has(normalizedKey)) {
+    return;
+  }
+  warnedWindowsSensitivePaths.add(normalizedKey);
+  console.warn(
+    `[external-security] Windows NTFS does not enforce POSIX 0o600 permissions; sensitive file is outside user-private roots: ${resolvedTarget}`,
+  );
+};
 
 export interface AtomicWriteOptions {
   mode?: number;
@@ -21,6 +58,9 @@ export const atomicWriteFileSafe = async (
   content: string | Buffer,
   options?: AtomicWriteOptions,
 ): Promise<void> => {
+  if (options?.mode === 0o600) {
+    warnIfWindowsSensitivePathOutsideUserRoots(targetPath);
+  }
   await fs.mkdir(path.dirname(targetPath), { recursive: true });
   const suffix = randomBytes(6).toString('hex');
   const tempPath = path.join(path.dirname(targetPath), `.lm-${suffix}.tmp`);

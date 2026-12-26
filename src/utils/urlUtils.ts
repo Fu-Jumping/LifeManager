@@ -177,7 +177,7 @@ export const resolveAppAssetUrl = (relativePath: string) => {
   return new URL(clean, window.location.href).toString();
 };
 
-export const filePathToLifeManagerFileUrl = (filePath: string) => {
+export const filePathToFileUrl = (filePath: string): string => {
   const normalized = stripWindowsExtendedPathPrefix(normalizeSlashes(filePath));
   if (WINDOWS_UNC_PATH_RE.test(normalized)) {
     const uncRest = normalized
@@ -191,6 +191,15 @@ export const filePathToLifeManagerFileUrl = (filePath: string) => {
   const stripped = normalized.replace(/^\/+/, '');
   return `file:///${encodePathSegments(stripped)}`;
 };
+
+/**
+ * @deprecated 请改用 `filePathToFileUrl`（返回 `file:///...`）或 `filePathToCanonicalLifeManagerUrl`（返回 `lifemanager-file://...`）。
+ */
+export const filePathToLifeManagerFileUrl = (filePath: string): string =>
+  filePathToFileUrl(filePath);
+
+export const filePathToCanonicalLifeManagerUrl = (filePath: string): string =>
+  toCanonicalLifeManagerUrl(filePath);
 
 const stripQueryAndHash = (value: string): string => {
   const qIdx = value.indexOf('?');

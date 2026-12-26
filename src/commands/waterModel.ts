@@ -99,15 +99,45 @@ const toDateTimeIso = (
   return new Date(year, month - 1, day, parsedTime?.hour ?? 0, parsedTime?.minute ?? 0, 0, 0).toISOString();
 };
 
-const maxIso = (...values: Array<string | null | undefined>): string =>
-  values
-    .filter((value): value is string => isNonEmptyString(value))
-    .reduce((latest, current) => (current > latest ? current : latest), EPOCH_ISO);
+const parseTimestampMs = (value: string | null | undefined): number => {
+  if (!isNonEmptyString(value)) {
+    return -Infinity;
+  }
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) ? ms : -Infinity;
+};
 
-const minIso = (...values: Array<string | null | undefined>): string =>
-  values
-    .filter((value): value is string => isNonEmptyString(value))
-    .reduce((earliest, current) => (current < earliest ? current : earliest), maxIso(...values));
+const maxIso = (...values: Array<string | null | undefined>): string => {
+  let bestValue: string | null = null;
+  let bestMs = -Infinity;
+  for (const value of values) {
+    const ms = parseTimestampMs(value);
+    if (ms === -Infinity) {
+      continue;
+    }
+    if (bestValue === null || ms > bestMs) {
+      bestValue = value!;
+      bestMs = ms;
+    }
+  }
+  return bestValue ?? EPOCH_ISO;
+};
+
+const minIso = (...values: Array<string | null | undefined>): string => {
+  let bestValue: string | null = null;
+  let bestMs = Infinity;
+  for (const value of values) {
+    const ms = parseTimestampMs(value);
+    if (ms === -Infinity) {
+      continue;
+    }
+    if (bestValue === null || ms < bestMs) {
+      bestValue = value!;
+      bestMs = ms;
+    }
+  }
+  return bestValue ?? EPOCH_ISO;
+};
 
 export const createWaterRecordId = (date: string): string => `water:${date}`;
 
@@ -181,8 +211,12 @@ const resolveRecordDeletedAt = (
   left: DailyWater,
   right: DailyWater,
 ): string | null => {
-  const leftDeleteWins = isSoftDeleted(left.deletedAt) && left.deletedAt >= right.updatedAt;
-  const rightDeleteWins = isSoftDeleted(right.deletedAt) && right.deletedAt >= left.updatedAt;
+  const leftDeleteWins =
+    isSoftDeleted(left.deletedAt)
+    && parseTimestampMs(left.deletedAt) >= parseTimestampMs(right.updatedAt);
+  const rightDeleteWins =
+    isSoftDeleted(right.deletedAt)
+    && parseTimestampMs(right.deletedAt) >= parseTimestampMs(left.updatedAt);
   const candidates = [
     leftDeleteWins ? left.deletedAt : null,
     rightDeleteWins ? right.deletedAt : null,
@@ -192,8 +226,12 @@ const resolveRecordDeletedAt = (
 };
 
 const mergeWaterIntake = (left: WaterIntake, right: WaterIntake): WaterIntake => {
-  const leftDeleteWins = isSoftDeleted(left.deletedAt) && left.deletedAt >= right.updatedAt;
-  const rightDeleteWins = isSoftDeleted(right.deletedAt) && right.deletedAt >= left.updatedAt;
+  const leftDeleteWins =
+    isSoftDeleted(left.deletedAt)
+    && parseTimestampMs(left.deletedAt) >= parseTimestampMs(right.updatedAt);
+  const rightDeleteWins =
+    isSoftDeleted(right.deletedAt)
+    && parseTimestampMs(right.deletedAt) >= parseTimestampMs(left.updatedAt);
 
   if (leftDeleteWins && !rightDeleteWins) {
     return {
@@ -209,7 +247,8 @@ const mergeWaterIntake = (left: WaterIntake, right: WaterIntake): WaterIntake =>
     };
   }
 
-  const winning = right.updatedAt >= left.updatedAt ? right : left;
+  const winning =
+    parseTimestampMs(right.updatedAt) >= parseTimestampMs(left.updatedAt) ? right : left;
   const deletedAtCandidates = [
     leftDeleteWins ? left.deletedAt : null,
     rightDeleteWins ? right.deletedAt : null,
@@ -334,7 +373,7 @@ export const mergeWaterRecords = (
   }
 
   const goalSource =
-    normalizedRight.goalUpdatedAt >= normalizedLeft.goalUpdatedAt
+    parseTimestampMs(normalizedRight.goalUpdatedAt) >= parseTimestampMs(normalizedLeft.goalUpdatedAt)
       ? normalizedRight
       : normalizedLeft;
   const merged = normalizeDailyWaterRecord(

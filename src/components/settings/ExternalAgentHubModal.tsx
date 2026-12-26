@@ -683,8 +683,14 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
   const leaseState = status?.leaseState;
   const leaseMode: ExternalAgentLeaseMode = leaseState?.mode ?? 'idle';
   const leaseMeta = LEASE_MODE_META[leaseMode];
-  const deferredCount = leaseState?.deferredFocusCount ?? 0;
-  const deferredItems = leaseState?.deferredFocusItems ?? [];
+  const deferredItems = Array.isArray(leaseState?.deferredFocusItems)
+    ? leaseState.deferredFocusItems
+    : [];
+  const numericDeferredFocusCount =
+    typeof leaseState?.deferredFocusCount === 'number' && Number.isFinite(leaseState.deferredFocusCount)
+      ? Math.max(0, Math.floor(leaseState.deferredFocusCount))
+      : 0;
+  const deferredCount = Math.max(numericDeferredFocusCount, deferredItems.length);
   const isWaitingClientsLoad = status === null && initialStatus === undefined && loadingHub;
   const isDeferredActionBusy =
     busyActions.has('approve-deferred') || busyActions.has('defer-deferred');
@@ -916,6 +922,12 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
                 <div className="external-agent-hub__kv-item">
                   <span className="external-agent-hub__kv-label">待入库专注暂存</span>
                   <span className="external-agent-hub__kv-value">{`${deferredCount} 条`}</span>
+                </div>
+                <div className="external-agent-hub__kv-item">
+                  <span className="external-agent-hub__kv-label">阻塞写入的未保存草稿</span>
+                  <span className="external-agent-hub__kv-value">
+                    {leaseState?.dirtySourceIds?.length ? leaseState.dirtySourceIds.join('、') : '无'}
+                  </span>
                 </div>
               </div>
 

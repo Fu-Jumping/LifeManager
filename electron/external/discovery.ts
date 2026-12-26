@@ -5,6 +5,7 @@ import type {
   BridgeDiscoveryRecord,
   ExternalBridgeMode,
 } from '../../src/shared/externalAgentTypes';
+import { warnIfWindowsSensitivePathOutsideUserRoots } from './atomicFile';
 
 export const BRIDGE_DISCOVERY_FILENAME = 'bridge-discovery.json';
 export const BRIDGE_PROTOCOL_VERSION = '2025-11-25';
@@ -77,6 +78,7 @@ export function writeBridgeDiscoveryFile(
   discoveryPath: string,
   record: BridgeDiscoveryRecord,
 ): string {
+  warnIfWindowsSensitivePathOutsideUserRoots(discoveryPath);
   const dir = path.dirname(discoveryPath);
   fs.mkdirSync(dir, { recursive: true });
 
@@ -177,8 +179,25 @@ export function removeBridgeDiscoveryFile(
     }
     if (expectedPid !== undefined) {
       const existing = readBridgeDiscoveryFile(discoveryPath);
-      if (existing && existing.pid !== expectedPid) {
-        return false;
+      if (existing) {
+        if (existing.pid !== expectedPid) {
+          return false;
+        }
+      } else {
+        let rawParsed: unknown = null;
+        try {
+          const raw = fs.readFileSync(discoveryPath, 'utf8');
+          rawParsed = JSON.parse(raw) as unknown;
+        } catch {
+          return false;
+        }
+        const rawPid =
+          rawParsed && typeof rawParsed === 'object' && !Array.isArray(rawParsed)
+            ? (rawParsed as { pid?: unknown }).pid
+            : undefined;
+        if (typeof rawPid !== 'number' || rawPid !== expectedPid) {
+          return false;
+        }
       }
     }
     fs.rmSync(discoveryPath, { force: true });

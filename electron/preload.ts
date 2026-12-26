@@ -328,7 +328,10 @@ const mainElectronAPI: ElectronAPI = {
     ipcRenderer.invoke('backup:export-json', options),
   backupPickAndInspect: (): Promise<BackupInspectionResult | null> =>
     ipcRenderer.invoke('backup:pick-and-inspect'),
-  backupRestorePackage: (payload: { filePath: string }): Promise<BackupRestoreResult> =>
+  backupRestorePackage: (payload: {
+    filePath: string;
+    rendererPrefs?: BackupRendererPrefs;
+  }): Promise<BackupRestoreResult> =>
     ipcRenderer.invoke('backup:restore-package', payload),
   aiSecretReadStatus: () => ipcRenderer.invoke('ai-secret:status'),
   aiSecretRead: (): Promise<AISecretValueSnapshot> => ipcRenderer.invoke('ai-secret:read'),

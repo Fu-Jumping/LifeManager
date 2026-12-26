@@ -1102,7 +1102,31 @@ export const replaceAllDBData = async (
   }
 };
 
-const REQUIRED_SQLITE_SWAP_TABLES = ['meta', 'tasks', 'habits', 'journals', 'settings_kv'] as const;
+const REQUIRED_SQLITE_SWAP_TABLES = [
+  'meta',
+  'journals',
+  'settings_kv',
+  ...ARRAY_COLLECTIONS,
+] as const;
+
+const formatPreSqliteTimestamp = (date = new Date()): string => {
+  const pad2 = (value: number): string => String(value).padStart(2, '0');
+  return `${date.getFullYear()}${pad2(date.getMonth() + 1)}${pad2(date.getDate())}-${pad2(
+    date.getHours(),
+  )}${pad2(date.getMinutes())}${pad2(date.getSeconds())}`;
+};
+
+const buildUniquePreSqliteBackupPath = (jsonPath: string, timestamp: string): string => {
+  const baseTarget = `${jsonPath}.pre-sqlite-${timestamp}`;
+  if (!fs.existsSync(baseTarget)) {
+    return baseTarget;
+  }
+  let suffix = 1;
+  while (fs.existsSync(`${baseTarget}-${suffix}`)) {
+    suffix += 1;
+  }
+  return `${baseTarget}-${suffix}`;
+};
 
 const verifySwapCandidateSqliteFile = (sourceDbPath: string): void => {
   if (!fs.existsSync(sourceDbPath)) {
@@ -1298,6 +1322,33 @@ export const swapMainSqliteFile = async (
           );
         }
       }
+    }
+
+    if (previousDb !== null && !closedPreviousDb) {
+      const legacyJsonPath = path.join(userDataPath, 'db.json');
+      if (fs.existsSync(legacyJsonPath)) {
+        try {
+          const backupPath = buildUniquePreSqliteBackupPath(
+            legacyJsonPath,
+            formatPreSqliteTimestamp(),
+          );
+          renameWithTransientRetrySync(legacyJsonPath, backupPath);
+          console.warn(
+            `[DB Swap] Archived legacy JSON store ${legacyJsonPath} to ${backupPath} after SQLite swap.`,
+          );
+        } catch (archiveError) {
+          console.warn(
+            `[DB Swap] Failed to archive legacy JSON store ${legacyJsonPath} after SQLite swap:`,
+            archiveError,
+          );
+        }
+      }
+    }
+
+    try {
+      syncFtsForChangedKeys([...FTS_SYNCED_COLLECTION_KEYS]);
+    } catch (ftsError) {
+      console.error('[DB Swap] Failed to sync FTS index after SQLite swap:', ftsError);
     }
 
     dbLifecycleHooks.onSqliteSwapped?.();

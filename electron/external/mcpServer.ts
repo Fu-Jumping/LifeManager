@@ -144,16 +144,38 @@ const normalizeScope = (raw: unknown, fallback: BridgeScope): BridgeScope => {
   return fallback;
 };
 
+const CLIENT_ID_ALIAS_MAP: Readonly<Record<string, ExternalClientId>> = {
+  antigravity: 'antigravity',
+  'google antigravity': 'antigravity',
+  'google-antigravity': 'antigravity',
+  'antigravity-ide': 'antigravity',
+  codex: 'codex',
+  'openai-codex': 'codex',
+  'openai codex': 'codex',
+  'codex-cli': 'codex',
+  'codex desktop': 'codex',
+  'my-codex-app': 'codex',
+  claude: 'claude',
+  'claude-code': 'claude',
+  'claude code': 'claude',
+  'claude desktop': 'claude',
+  'claude cowork': 'claude',
+  'claude-ai': 'claude',
+  workbuddy: 'workbuddy',
+  'tencent workbuddy': 'workbuddy',
+  'tencent-workbuddy': 'workbuddy',
+  zcode: 'zcode',
+  'z-code': 'zcode',
+  'z code': 'zcode',
+  'zcode-cli': 'zcode',
+};
+
 const normalizeClientId = (raw: unknown, fallback: ExternalClientId | string): string => {
   if (typeof raw === 'string' && raw.trim()) {
-    const lower = raw.trim().toLowerCase();
-    const compact = lower.replace(/[\s_-]+/g, '');
-    for (const known of EXTERNAL_CLIENT_IDS) {
-      if (lower.includes(known) || compact.includes(known)) {
-        return known;
-      }
-    }
-    return raw.trim();
+    const trimmed = raw.trim();
+    const normalizedKey = trimmed.toLowerCase().replace(/\s+/g, ' ');
+    const mapped = CLIENT_ID_ALIAS_MAP[normalizedKey];
+    return mapped ?? trimmed;
   }
   return fallback;
 };
@@ -464,16 +486,23 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
       }
     }
     while (sessions.size >= MAX_MCP_SESSIONS) {
-      let oldestId: string | null = null;
-      let oldestTime = Infinity;
+      let oldestIdleId: string | null = null;
+      let oldestIdleTime = Infinity;
+      let oldestAnyId: string | null = null;
+      let oldestAnyTime = Infinity;
       for (const [id, record] of sessions.entries()) {
-        if (record.lastActiveAtMs < oldestTime) {
-          oldestTime = record.lastActiveAtMs;
-          oldestId = id;
+        if (record.sseStreams.size === 0 && record.lastActiveAtMs < oldestIdleTime) {
+          oldestIdleTime = record.lastActiveAtMs;
+          oldestIdleId = id;
+        }
+        if (record.lastActiveAtMs < oldestAnyTime) {
+          oldestAnyTime = record.lastActiveAtMs;
+          oldestAnyId = id;
         }
       }
-      if (!oldestId) break;
-      closeSession(oldestId);
+      const victimId = oldestIdleId ?? oldestAnyId;
+      if (!victimId) break;
+      closeSession(victimId);
     }
   };
 
@@ -678,6 +707,13 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
           );
         }
 
+        const activeScope = intersectBridgeScope(
+          context.session
+            ? intersectBridgeScope(context.scope, context.session.requestedScope)
+            : context.scope,
+          policyAccess.policy?.scope ?? 'write_r2_trusted_snapshot',
+        );
+
         const fallbackGroup = context.hasExplicitQueryGroup
           ? context.queryGroup
           : (context.session?.group ?? context.queryGroup);
@@ -719,7 +755,7 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
 
         return {
           response: jsonRpcSuccess(rpcId, {
-            tools: [...defs, ...MCP_BATCH_META_TOOL_DEFS],
+            tools: activeScope === 'read' ? defs : [...defs, ...MCP_BATCH_META_TOOL_DEFS],
           }),
         };
       }

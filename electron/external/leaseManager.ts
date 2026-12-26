@@ -25,7 +25,7 @@ import type {
   AgentToolContext,
   AgentToolExecutionOutcome,
 } from '../ai/tools/toolContract';
-import { normalizeStoredDBSnapshot } from '../db';
+import { isDBValueEqual } from '../db';
 import type { FtsIndexRepository } from '../storage/ftsIndexRepository';
 import type { ExternalAuditStore } from './auditStore';
 import type { BatchOperationOutcome, BatchUndoManager } from './batchUndoManager';
@@ -526,38 +526,88 @@ export const createExternalAgentLeaseManager = (
     return false;
   };
 
-  const runPostBatchReconciliation = async (): Promise<void> => {
-    if (deps.mutateDB) {
+  const NON_DB_TOOL_PREFIXES = ['notes.', 'memory.', 'profile.'] as const;
+  const FTS_RECONCILE_COLLECTIONS = [
+    'journals',
+    'tasks',
+    'weeklyReviews',
+    'reflectionLetters',
+  ] as const;
+
+  const deriveAffectedCollectionSet = (
+    existingRecord?: Pick<BatchUndoRecord, 'affectedCollections' | 'entries'> | null,
+  ): Set<string> | null => {
+    if (!existingRecord) {
+      return null;
+    }
+    if (existingRecord.affectedCollections.length > 0) {
+      return new Set(existingRecord.affectedCollections);
+    }
+    const allEntriesExplicitOrNonDb = existingRecord.entries.every(
+      (entry) =>
+        Array.isArray(entry.mutatedCollections)
+        || NON_DB_TOOL_PREFIXES.some((prefix) => entry.toolName.startsWith(prefix)),
+    );
+    return allEntriesExplicitOrNonDb ? new Set<string>() : null;
+  };
+
+  const runPostBatchReconciliation = async (
+    existingRecord?: Pick<BatchUndoRecord, 'affectedCollections' | 'entries'> | null,
+  ): Promise<void> => {
+    const affectedSet = deriveAffectedCollectionSet(existingRecord);
+    const shouldRecomputeWater =
+      affectedSet === null || affectedSet.has('waterRecords') || affectedSet.has('settings');
+    const shouldRecomputeDailyStats =
+      affectedSet === null || affectedSet.has('focusLogs');
+
+    if (deps.mutateDB && (shouldRecomputeWater || shouldRecomputeDailyStats)) {
       await deps.mutateDB((draft) => {
-        const beforeSnapshot = structuredClone(draft);
-        const defaultGoal = draft.settings?.diet?.dailyWaterGoal ?? 2000;
-        const normalizedWater = (draft.waterRecords ?? []).map((record) =>
-          normalizeDailyWaterRecord(record, defaultGoal),
-        );
-        const nextStats = buildDailyStatsFromFocusLogs(draft.focusLogs ?? []);
-        draft.waterRecords = normalizedWater;
-        draft.dailyStats = nextStats;
-        const normalized = normalizeStoredDBSnapshot(draft);
-        Object.assign(draft, normalized);
         const changedKeys: Array<keyof DBData> = [];
-        for (const key of Object.keys(draft) as Array<keyof DBData>) {
-          if (JSON.stringify(beforeSnapshot[key]) !== JSON.stringify(draft[key])) {
-            changedKeys.push(key);
+
+        if (shouldRecomputeWater) {
+          const beforeWater = draft.waterRecords;
+          const defaultGoal = draft.settings?.diet?.dailyWaterGoal ?? 2000;
+          const normalizedWater = (draft.waterRecords ?? []).map((record) =>
+            normalizeDailyWaterRecord(record, defaultGoal),
+          );
+          if (!isDBValueEqual(beforeWater, normalizedWater)) {
+            draft.waterRecords = normalizedWater;
+            changedKeys.push('waterRecords');
           }
         }
+
+        if (shouldRecomputeDailyStats) {
+          const beforeStats = draft.dailyStats;
+          const nextStats = buildDailyStatsFromFocusLogs(draft.focusLogs ?? []);
+          if (!isDBValueEqual(beforeStats, nextStats)) {
+            draft.dailyStats = nextStats;
+            changedKeys.push('dailyStats');
+          }
+        }
+
         return {
-          changedKeys: changedKeys.length > 0 ? changedKeys : ['waterRecords', 'dailyStats'],
+          changedKeys,
           result: undefined,
         };
       });
     }
 
-    const dbData = deps.getDBData?.();
-    if (dbData) {
-      resolveFtsRepo()?.syncRecordsFromSnapshot(dbData);
-      if (deps.getJournalRoot && deps.reconcileJournalMirror) {
-        const journalRoot = await deps.getJournalRoot();
-        await deps.reconcileJournalMirror(journalRoot, dbData.journals ?? {});
+    const shouldSyncFts =
+      affectedSet === null
+      || FTS_RECONCILE_COLLECTIONS.some((col) => affectedSet.has(col));
+    const shouldReconcileJournalMirror =
+      affectedSet === null || affectedSet.has('journals');
+
+    if (shouldSyncFts || shouldReconcileJournalMirror) {
+      const dbData = deps.getDBData?.();
+      if (dbData) {
+        if (shouldSyncFts) {
+          resolveFtsRepo()?.syncRecordsFromSnapshot(dbData);
+        }
+        if (shouldReconcileJournalMirror && deps.getJournalRoot && deps.reconcileJournalMirror) {
+          const journalRoot = await deps.getJournalRoot();
+          await deps.reconcileJournalMirror(journalRoot, dbData.journals ?? {});
+        }
       }
     }
   };
@@ -1022,7 +1072,7 @@ export const createExternalAgentLeaseManager = (
       const existingRecord = await deps.batchUndoManager.getBatch(batchId);
       // 0 变更空批次跳过冗余的全量 DB/FTS5/日记镜像重刷，加快租约释放。
       if (!existingRecord || existingRecord.entries.length > 0) {
-        await runPostBatchReconciliation();
+        await runPostBatchReconciliation(existingRecord);
       }
       // SHELL-3: 先排空租约期延后的专注完成记录，再计算批后水印并登记待保留项，
       // 避免批后水印立即漂移导致界面一键撤销报 POST_BATCH_CONFLICT，且撤销时无损保留该专注记录。

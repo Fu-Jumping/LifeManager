@@ -26,6 +26,15 @@ const toUniqueLocalMediaPaths = (sources: MediaSource[]) => {
   return filePaths;
 };
 
+const toComparableMediaPath = (rawPath: string): string => {
+  const resolved = localMediaSourceToFilePath(rawPath) ?? rawPath;
+  const normalized = resolved.replace(/\\/g, '/').trim();
+  if (/^[a-z]:(?:\/|$)/i.test(normalized) || /^\/\/[^/]+\/[^/]+/.test(normalized)) {
+    return normalized.toLowerCase();
+  }
+  return normalized;
+};
+
 const shouldResolveImmediately = (filePath: string | null) => {
   return !filePath || authorizedLocalMediaPaths.has(filePath) || !window.electronAPI?.authorizeMediaPaths;
 };
@@ -47,13 +56,13 @@ const useAuthorizedResolvedLocalMediaUrl = (source: MediaSource, resolvedUrl: st
     void ensureLocalMediaAuthorized([source])
       .then(() => {
         if (!cancelled) {
-          setUrl(resolvedUrl);
+          setUrl(shouldResolveImmediately(filePath) ? resolvedUrl : '');
         }
       })
       .catch((error) => {
         console.error('Failed to authorize local media source', source, error);
         if (!cancelled) {
-          setUrl(resolvedUrl);
+          setUrl(shouldResolveImmediately(filePath) ? resolvedUrl : '');
         }
       });
 
@@ -105,9 +114,27 @@ export const ensureLocalMediaAuthorized = async (sources: MediaSource[]) => {
     const authorizationPromise = (async () => {
       for (let offset = 0; offset < batchToAuthorize.length; offset += MEDIA_AUTH_BATCH_SIZE) {
         const chunk = batchToAuthorize.slice(offset, offset + MEDIA_AUTH_BATCH_SIZE);
-        await authorizeMediaPaths(chunk);
-        for (const filePath of chunk) {
-          authorizedLocalMediaPaths.add(filePath);
+        const authorizedResult = await authorizeMediaPaths(chunk);
+        if (Array.isArray(authorizedResult)) {
+          if (
+            chunk.length === 1
+            && authorizedResult.length === 1
+            && typeof authorizedResult[0] === 'string'
+            && authorizedResult[0].trim().length > 0
+          ) {
+            authorizedLocalMediaPaths.add(chunk[0]!);
+          } else {
+            const authorizedKeys = new Set(authorizedResult.map(toComparableMediaPath));
+            for (const filePath of chunk) {
+              if (authorizedKeys.has(toComparableMediaPath(filePath))) {
+                authorizedLocalMediaPaths.add(filePath);
+              }
+            }
+          }
+        } else if (authorizedResult === undefined) {
+          for (const filePath of chunk) {
+            authorizedLocalMediaPaths.add(filePath);
+          }
         }
       }
     })().finally(() => {
@@ -153,10 +180,12 @@ export const useAuthorizedLocalMediaUrls = (sources: MediaSource[]) => {
   useEffect(() => {
     let cancelled = false;
 
-    const nextUrls = displayUrls.map((displayUrl, index) =>
-      shouldResolveImmediately(filePaths[index]) ? displayUrl : '',
-    );
-    setUrls(nextUrls);
+    const buildResolvedUrls = () =>
+      displayUrls.map((displayUrl, index) =>
+        shouldResolveImmediately(filePaths[index]) ? displayUrl : '',
+      );
+
+    setUrls(buildResolvedUrls());
 
     const pendingSources = sourceValues.filter((_, index) => !shouldResolveImmediately(filePaths[index]));
     if (pendingSources.length === 0) return;
@@ -164,13 +193,13 @@ export const useAuthorizedLocalMediaUrls = (sources: MediaSource[]) => {
     void ensureLocalMediaAuthorized(pendingSources)
       .then(() => {
         if (!cancelled) {
-          setUrls(displayUrls);
+          setUrls(buildResolvedUrls());
         }
       })
       .catch((error) => {
         console.error('Failed to authorize local media sources', pendingSources, error);
         if (!cancelled) {
-          setUrls(displayUrls);
+          setUrls(buildResolvedUrls());
         }
       });
 
