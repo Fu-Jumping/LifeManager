@@ -266,7 +266,7 @@ const SleepQuickAdjust: React.FC<SleepQuickAdjustProps> = ({
     commitValues({ bed: nextBed, wake: nextWake, latency });
   };
 
-  const maxLatencyMinutes = Math.max(0, Math.min(120, win.inBed - 30));
+  const maxLatencyMinutes = Math.max(0, Math.min(360, win.inBed - 30));
 
   const openChipEditor = (kind: Exclude<SleepChipEditorKind, null>) => {
     if (isOutOfTrack && kind !== 'latency') return;
@@ -284,9 +284,16 @@ const SleepQuickAdjust: React.FC<SleepQuickAdjustProps> = ({
     if (!kind) return;
     if (kind === 'latency') {
       const parsedLatency = Number(chipDraft);
+      if (Number.isFinite(parsedLatency) && Math.round(parsedLatency) === latency) {
+        setChipError(null);
+        return;
+      }
       const roundedLatency = Number.isFinite(parsedLatency) ? Math.round(parsedLatency) : 0;
       const value = Math.max(0, Math.min(maxLatencyMinutes, roundedLatency));
       setChipError(null);
+      if (value === latency) {
+        return;
+      }
       latestRef.current = { ...latestRef.current, bed: bedMinutes, wake: wakeMinutes, latency: value };
       setLatency(value);
       commitValues({ bed: bedMinutes, wake: wakeMinutes, latency: value });
@@ -336,6 +343,10 @@ const SleepQuickAdjust: React.FC<SleepQuickAdjustProps> = ({
 
   const cycleAwakenings = () => {
     const current = latestRef.current;
+    if (current.awakenings > 4) {
+      toast?.showToast('夜醒次数超过 4 次，请点击「完整编辑」调整');
+      return;
+    }
     const next = current.awakenings >= 4 ? 0 : current.awakenings + 1;
     latestRef.current = { ...current, awakenings: next };
     setAwakenings(next);

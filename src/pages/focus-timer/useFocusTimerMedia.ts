@@ -530,6 +530,7 @@ export const useFocusTimerMedia = ({
           brokenBgUrlsRef.current = next;
           setBrokenBgUrls(next);
         }
+        notifiedBrokenBgUrlsRef.current.delete(url);
       }
     }
     setCurrentBg(id);
@@ -622,13 +623,6 @@ export const useFocusTimerMedia = ({
       const finalName = uniqueName(name, existingNames);
       existingNames.add(finalName);
       existingPaths.add(displayUrl);
-      if (brokenBgUrlsRef.current.has(displayUrl)) {
-        const nextBroken = new Set(brokenBgUrlsRef.current);
-        nextBroken.delete(displayUrl);
-        brokenBgUrlsRef.current = nextBroken;
-        setBrokenBgUrls(nextBroken);
-      }
-      notifiedBrokenBgUrlsRef.current.delete(displayUrl);
       next.push({ id: uuidv4(), name: finalName, path: storedUrl, isCustom: true });
       added += 1;
     }
@@ -667,13 +661,6 @@ export const useFocusTimerMedia = ({
       const finalName = uniqueName(name, existingNames);
       existingNames.add(finalName);
       existingPaths.add(displayUrl);
-      if (brokenBgUrlsRef.current.has(displayUrl)) {
-        const nextBroken = new Set(brokenBgUrlsRef.current);
-        nextBroken.delete(displayUrl);
-        brokenBgUrlsRef.current = nextBroken;
-        setBrokenBgUrls(nextBroken);
-      }
-      notifiedBrokenBgUrlsRef.current.delete(displayUrl);
       next.push({ id: uuidv4(), name: finalName, path: storedUrl, isCustom: true });
       added += 1;
     }

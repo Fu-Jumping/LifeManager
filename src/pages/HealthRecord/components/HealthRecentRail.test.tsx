@@ -112,7 +112,8 @@ describe('HealthRecentRail（左栏最近记录）', () => {
     expect(mealIcons[2]).toHaveAttribute('title', '晚餐 · 未记录');
 
     // 栏头与栏脚统计（真实派生：7 天里只有今天有数据）
-    expect(list.parentElement?.textContent).toContain('最近饮食与饮水');
+    const railContainer = list.closest('.health-rail') ?? list.parentElement?.parentElement;
+    expect(railContainer?.textContent).toContain('最近饮食与饮水');
     expect(screen.getByText('7 天')).toBeInTheDocument();
     expect(screen.getByText('7 天饮水达标')).toBeInTheDocument();
     expect(screen.getByText('三餐完整天数')).toBeInTheDocument();

@@ -500,15 +500,24 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({
         const { settingGoal, recordInDb, record: dbRecord } = resolveDbWaterState(db, targetDate);
         const current = getLoadedRecordSnapshot(targetDate) ?? dbRecord;
         const currentAmount = normalizeWaterAmount(current.amount, 0);
-        const effectiveTarget = currentAmount === targetMl
+        const defaultGoal = recordInDb
+          ? resolvePositiveWaterGoal(recordInDb.goal, settingGoal)
+          : resolvePositiveWaterGoal(db.settings?.diet?.dailyWaterGoal, current.goal);
+        const currentCupCount = Math.max(1, Math.round(defaultGoal / WATER_CUP_ML));
+        const cupIndex = Math.round(targetMl / WATER_CUP_ML);
+        const currentFilledCups = Math.min(currentCupCount, Math.round(currentAmount / WATER_CUP_ML));
+        const isClickingTopLitCup =
+          currentAmount === targetMl
+          || (
+            cupIndex === currentFilledCups
+            && currentAmount > (cupIndex - 1) * WATER_CUP_ML
+            && currentAmount <= targetMl
+          );
+        const effectiveTarget = isClickingTopLitCup
           ? Math.max(0, targetMl - WATER_CUP_ML)
           : normalizeWaterAmount(targetMl, 0);
 
         if (currentAmount === effectiveTarget) return;
-
-        const defaultGoal = recordInDb
-          ? resolvePositiveWaterGoal(recordInDb.goal, settingGoal)
-          : resolvePositiveWaterGoal(db.settings?.diet?.dailyWaterGoal, current.goal);
 
         const { changed, record } = await setDailyWaterAmount(
           targetDate,

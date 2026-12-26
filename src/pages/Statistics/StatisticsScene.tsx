@@ -715,17 +715,34 @@ const HeatmapPrototypeSection: React.FC<{
   note: string;
   window: StatHeatWindow;
   onWindowChange: (value: StatHeatWindow) => void;
+  selectedDate: string | null;
+  onSelectDate: (date: string) => void;
   tip: StatTipHandlers;
-}> = ({ title, cells, note, window: heatWindow, onWindowChange, tip }) => {
-  const [selectedIdx, setSelectedIdx] = useState(() => Math.max(0, cells.length - 1));
-  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+}> = ({ title, cells, note, window: heatWindow, onWindowChange, selectedDate, onSelectDate, tip }) => {
+  const [hoverDate, setHoverDate] = useState<string | null>(null);
+
+  const selectedIdx = useMemo(() => {
+    if (!cells.length) return 0;
+    if (selectedDate) {
+      const matched = cells.findIndex((cell) => cell.date === selectedDate);
+      if (matched >= 0) return matched;
+    }
+    return Math.max(0, cells.length - 1);
+  }, [cells, selectedDate]);
+
+  const hoverIdx = useMemo(() => {
+    if (!hoverDate) return null;
+    const matched = cells.findIndex((cell) => cell.date === hoverDate);
+    return matched >= 0 ? matched : null;
+  }, [cells, hoverDate]);
 
   useEffect(() => {
-    setSelectedIdx(Math.max(0, cells.length - 1));
-    setHoverIdx(null);
-  }, [cells]);
+    if (hoverDate && !cells.some((cell) => cell.date === hoverDate)) {
+      setHoverDate(null);
+    }
+  }, [cells, hoverDate]);
 
-  const activeCell = cells[(hoverIdx ?? selectedIdx) as number] ?? cells[cells.length - 1] ?? null;
+  const activeCell = cells[hoverIdx ?? selectedIdx] ?? cells[cells.length - 1] ?? null;
 
   if (!cells.length) {
     return (
@@ -773,22 +790,22 @@ const HeatmapPrototypeSection: React.FC<{
               : `${cell.label ?? cell.date} 当日无推进记录`}
             aria-pressed={idx === selectedIdx}
             onMouseEnter={(event) => {
-              setHoverIdx(idx);
+              setHoverDate(cell.date);
               tip.onTip(event.currentTarget, cell.label ?? cell.date, cell.projects || '当天未记录推进');
             }}
             onMouseLeave={() => {
-              setHoverIdx(null);
+              setHoverDate(null);
               tip.offTip();
             }}
             onFocus={(event) => {
-              setHoverIdx(idx);
+              setHoverDate(cell.date);
               tip.onTip(event.currentTarget, cell.label ?? cell.date, cell.projects || '当天未记录推进');
             }}
             onBlur={() => {
-              setHoverIdx(null);
+              setHoverDate(null);
               tip.offTip();
             }}
-            onClick={() => setSelectedIdx(idx)}
+            onClick={() => onSelectDate(cell.date)}
           />
         ))}
       </div>
@@ -813,17 +830,34 @@ const HeatmapLongSection: React.FC<{
   note: string;
   window: StatHeatWindow;
   onWindowChange: (value: StatHeatWindow) => void;
+  selectedDate: string | null;
+  onSelectDate: (date: string) => void;
   tip: StatTipHandlers;
-}> = ({ title, cells, note, window: heatWindow, onWindowChange, tip }) => {
+}> = ({ title, cells, note, window: heatWindow, onWindowChange, selectedDate, onSelectDate, tip }) => {
   const scrollbar = useTransientScrollbar();
   const scrollContainerRef = useRef<HTMLDivElement>(null);
-  const [selectedIdx, setSelectedIdx] = useState(() => Math.max(0, cells.length - 1));
-  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const [hoverDate, setHoverDate] = useState<string | null>(null);
+
+  const selectedIdx = useMemo(() => {
+    if (!cells.length) return 0;
+    if (selectedDate) {
+      const matched = cells.findIndex((cell) => cell.date === selectedDate);
+      if (matched >= 0) return matched;
+    }
+    return Math.max(0, cells.length - 1);
+  }, [cells, selectedDate]);
+
+  const hoverIdx = useMemo(() => {
+    if (!hoverDate) return null;
+    const matched = cells.findIndex((cell) => cell.date === hoverDate);
+    return matched >= 0 ? matched : null;
+  }, [cells, hoverDate]);
 
   useEffect(() => {
-    setSelectedIdx(Math.max(0, cells.length - 1));
-    setHoverIdx(null);
-  }, [cells]);
+    if (hoverDate && !cells.some((cell) => cell.date === hoverDate)) {
+      setHoverDate(null);
+    }
+  }, [cells, hoverDate]);
 
   useEffect(() => {
     const el = scrollContainerRef.current;
@@ -831,7 +865,7 @@ const HeatmapLongSection: React.FC<{
     el.scrollLeft = Math.max(0, el.scrollWidth - el.clientWidth);
   }, [heatWindow, cells.length]);
 
-  const activeCell = cells[(hoverIdx ?? selectedIdx) as number] ?? cells[cells.length - 1] ?? null;
+  const activeCell = cells[hoverIdx ?? selectedIdx] ?? cells[cells.length - 1] ?? null;
 
   return (
     <ChartSection
@@ -879,22 +913,22 @@ const HeatmapLongSection: React.FC<{
                 : `${cell.label ?? cell.date} 当日无推进记录`}
               aria-pressed={idx === selectedIdx}
               onMouseEnter={(event) => {
-                setHoverIdx(idx);
+                setHoverDate(cell.date);
                 tip.onTip(event.currentTarget, cell.label ?? cell.date, cell.projects || '当天未记录推进');
               }}
               onMouseLeave={() => {
-                setHoverIdx(null);
+                setHoverDate(null);
                 tip.offTip();
               }}
               onFocus={(event) => {
-                setHoverIdx(idx);
+                setHoverDate(cell.date);
                 tip.onTip(event.currentTarget, cell.label ?? cell.date, cell.projects || '当天未记录推进');
               }}
               onBlur={() => {
-                setHoverIdx(null);
+                setHoverDate(null);
                 tip.offTip();
               }}
-              onClick={() => setSelectedIdx(idx)}
+              onClick={() => onSelectDate(cell.date)}
             />
           ))}
         </div>
@@ -920,6 +954,8 @@ const buildDimensionCharts = (
   tip: StatTipHandlers,
   heatWindow: StatHeatWindow,
   onHeatWindowChange: (value: StatHeatWindow) => void,
+  selectedHeatDate: string | null,
+  onSelectHeatDate: (date: string) => void,
 ): React.ReactNode[] => {
   const buckets = model.buckets;
   const bucketLabels = buckets.map((bucket: StatBucket) => bucket.label);
@@ -1032,6 +1068,8 @@ const buildDimensionCharts = (
             note={`连续保持 ${model.heatRecentStreakDays} 天`}
             window={heatWindow}
             onWindowChange={onHeatWindowChange}
+            selectedDate={selectedHeatDate}
+            onSelectDate={onSelectHeatDate}
             tip={tip}
           />
         ) : (
@@ -1042,6 +1080,8 @@ const buildDimensionCharts = (
             note={HEAT_WINDOW_OPTIONS.find((option) => option.value === heatWindow)?.label ?? ''}
             window={heatWindow}
             onWindowChange={onHeatWindowChange}
+            selectedDate={selectedHeatDate}
+            onSelectDate={onSelectHeatDate}
             tip={tip}
           />
         ),
@@ -1176,7 +1216,7 @@ const buildDimensionCharts = (
           labels={bucketLabels}
           note={model.rangeType === 'today'
             ? `今日累计 ${safeTotalWaterMl} / ${safeWaterGoal} mL`
-            : `平均 ${safeAvgWaterPerDay} mL`}
+            : `平均 ${safeAvgWaterPerDay} mL（达标线按当前目标展示，历史达标按当日记录目标计算）`}
           unit="mL"
           // 今日视图柱子为 2 小时分段水量，不叠加全天达标线；其余区间柱子为日均水量，叠加真实日饮水目标线。
           target={model.rangeType === 'today' ? null : safeWaterGoal}
@@ -1234,6 +1274,8 @@ const buildDimensionCharts = (
           note={`连续保持 ${toSafeNonNegative(model.heatRecentStreakDays)} 天`}
           window={heatWindow}
           onWindowChange={onHeatWindowChange}
+          selectedDate={selectedHeatDate}
+          onSelectDate={onSelectHeatDate}
           tip={tip}
         />
       ) : (
@@ -1244,6 +1286,8 @@ const buildDimensionCharts = (
           note={HEAT_WINDOW_OPTIONS.find((option) => option.value === heatWindow)?.label ?? ''}
           window={heatWindow}
           onWindowChange={onHeatWindowChange}
+          selectedDate={selectedHeatDate}
+          onSelectDate={onSelectHeatDate}
           tip={tip}
         />
       );
@@ -1289,13 +1333,16 @@ const buildKpiCells = (
   const taskTotal = toSafeNonNegative(model.taskSummary.total);
   const taskCompleted = toSafeNonNegative(model.taskSummary.completed);
   const taskSkipped = toSafeNonNegative(model.taskSummary.skipped);
+  const taskActiveTotal = toSafeNonNegative(
+    model.taskSummary.activeTotal ?? Math.max(0, taskTotal - taskSkipped),
+  );
   const taskPending = toSafeNonNegative(
     model.taskSummary.pending ?? Math.max(0, taskTotal - taskCompleted - taskSkipped),
   );
   const taskOverdueCount = toSafeNonNegative(model.taskOverdueCount);
   const taskCompletionRate = toSafeNonNegative(model.taskCompletionRate);
-  const overduePct = taskTotal > 0
-    ? Math.round((taskOverdueCount / taskTotal) * 100)
+  const overduePct = taskActiveTotal > 0
+    ? Math.min(100, Math.round((taskOverdueCount / taskActiveTotal) * 100))
     : 0;
   const habitCheckinCount = toSafeNonNegative(model.habitStats.checkinCount);
   const habitSlots = toSafeNonNegative(model.habitStats.dueCount);
@@ -1437,6 +1484,7 @@ const StatisticsScene: React.FC<StatisticsSceneProps> = ({
   const [leftOpen, setLeftOpen] = useState(true);
   const [isNarrow, setIsNarrow] = useState(false);
   const [heatWindow, setHeatWindow] = useState<StatHeatWindow>('60');
+  const [selectedHeatDate, setSelectedHeatDate] = useState<string | null>(null);
   const [rangePickerOpen, setRangePickerOpen] = useState(false);
   const [tip, setTip] = useState<StatTipState>(null);
   const shellRef = useRef<HTMLDivElement>(null);
@@ -1808,7 +1856,15 @@ const StatisticsScene: React.FC<StatisticsSceneProps> = ({
         />
       )] : []),
     ]
-    : buildDimensionCharts(activeCategoryKey, model, tipHandlers, heatWindow, setHeatWindow);
+    : buildDimensionCharts(
+        activeCategoryKey,
+        model,
+        tipHandlers,
+        heatWindow,
+        setHeatWindow,
+        selectedHeatDate,
+        setSelectedHeatDate,
+      );
 
   const stageHeadGlyphs: Record<StatisticsCategoryKey, string> = {
     all: statsGlyph,

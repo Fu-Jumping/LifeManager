@@ -242,7 +242,7 @@ export function buildFocusLogDraftFromForm(
 
   const dayStartHour = normalizeDayStartHour(opts?.dayStartHour);
   const dateKind = opts?.dateKind ?? 'logical';
-  const isDurationValid = Number.isFinite(duration) && duration > 0 && duration < 1440;
+  const isDurationValid = Number.isInteger(duration) && duration > 0 && duration < 1440;
 
   let startAt: dayjs.Dayjs;
   let endAt: dayjs.Dayjs;

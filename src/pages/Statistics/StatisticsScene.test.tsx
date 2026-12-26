@@ -871,7 +871,8 @@ describe('StatisticsScene paper contracts（原型 stat-shell 骨架）', () => 
     expect(statCss).toContain('@container stat-stage (inline-size < 1100px)');
     const narrowStatBlock = statCss.slice(statCss.indexOf('@container stat-stage (inline-size < 1100px)'));
     expect(narrowStatBlock).toContain('.stat-shell .wb-topbar__left');
-    expect(narrowStatBlock).toContain('.stat-shell .wb-topbar__left > .tm-tablist');
+    expect(narrowStatBlock).toContain('.stat-shell .wb-topbar .wb-topbar__left > .tm-tablist');
+    expect(narrowStatBlock).toContain('overflow: visible;');
     expect(statCss).toContain('--stat-fab-clearance:');
     expect(statCss).toContain('env(safe-area-inset-bottom');
     expect(statCss).toContain('.stat-shell .stat-bars.stat-bars--dense .stat-bar-val');

@@ -27,6 +27,18 @@ export type ConfirmConfig = {
 
 export type ConfirmFn = (config: ConfirmConfig) => { destroy: () => void };
 
+const RECOVERABLE_PATH_ERROR_CODES = new Set([
+  'INVALID_EXPORT_DIR',
+  'STAT_FAILED',
+  'ENOTDIR',
+  'ENOENT',
+  'EACCES',
+  'EPERM',
+  'EROFS',
+  'ENOSPC',
+  'ENAMETOOLONG',
+]);
+
 const resolveSaveImageErrorMessage = (result: SaveImageResult): string | undefined => {
   if (result.error) {
     return result.error;
@@ -120,10 +132,12 @@ export async function runExportWithDefaultPath(opts: {
       return;
     }
 
-    // The default path failed (deleted / unwritable / permission denied / IPC rejected).
-    // Surface the reason, then fall through to the setup flow so the user can recover without
-    // leaving the export flow.
+    // The default path failed. Surface the reason, and only enter directory re-setup for
+    // recoverable filesystem/path errors (or legacy/IPC failures without an errorCode).
     opts.notify('error', errorMessage);
+    if (result.errorCode && !RECOVERABLE_PATH_ERROR_CODES.has(result.errorCode)) {
+      return;
+    }
   }
 
   let confirmRef: { destroy: () => void } | null = null;

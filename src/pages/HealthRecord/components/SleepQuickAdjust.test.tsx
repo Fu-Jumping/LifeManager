@@ -124,13 +124,13 @@ describe('SleepQuickAdjust（当晚睡眠快速调节）', () => {
       expect.objectContaining({ bedTime: '23:00', wakeTime: '07:00' }),
     );
 
-    // 耗时 chip 限幅 0-120
+    // 耗时 chip 限幅 0-360（且不超过 inBed - 30）
     fireEvent.click(screen.getByTestId('sleep-latency-chip'));
     const latencyInput = document.querySelector('.sleep-times input.chip') as HTMLInputElement;
     fireEvent.change(latencyInput, { target: { value: '600' } });
     fireEvent.keyDown(latencyInput, { key: 'Enter' });
     expect(onCommit).toHaveBeenLastCalledWith(
-      expect.objectContaining({ sleepLatencyMinutes: 120 }),
+      expect.objectContaining({ sleepLatencyMinutes: 360 }),
     );
 
     // Escape 取消编辑

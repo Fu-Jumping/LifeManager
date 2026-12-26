@@ -89,7 +89,7 @@ describe('DietFavoritesPanel（常吃快记带 + 管理 popover）', () => {
     expect(screen.getByTestId('fav-inline-manage')).toHaveTextContent('管理');
   });
 
-  it('fills the composer via apply and marks the favorite used', async () => {
+  it('fills the composer via apply without prematurely marking the favorite used', async () => {
     const onApplyFavorite = vi.fn();
     renderPanel(onApplyFavorite);
 
@@ -99,9 +99,7 @@ describe('DietFavoritesPanel（常吃快记带 + 管理 popover）', () => {
     expect(onApplyFavorite).toHaveBeenCalledWith(
       expect.objectContaining({ id: 'fav-1' }),
     );
-    await waitFor(() => {
-      expect(markDietFavoriteUsedMock).toHaveBeenCalledWith('fav-1');
-    });
+    expect(markDietFavoriteUsedMock).not.toHaveBeenCalled();
   });
 
   it('quick-logs a real diet record through the band row button', async () => {

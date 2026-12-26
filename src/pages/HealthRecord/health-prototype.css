@@ -192,6 +192,18 @@
   font-variant-numeric: tabular-nums;
 }
 
+.health-rail__list-wrap {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-block-size: 0;
+  min-inline-size: 0;
+}
+
+.health-rail__scroll-btn {
+  display: none;
+}
+
 .health-rail__list {
   display: flex;
   flex-direction: column;
@@ -2456,7 +2468,81 @@ select.chip:focus {
     flex: 0 0 auto;
   }
 
+  .health-rail__list-wrap {
+    position: relative;
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    flex: 1 1 auto;
+    min-inline-size: 0;
+  }
+
+  .health-rail__list-wrap::before,
+  .health-rail__list-wrap::after {
+    content: "";
+    position: absolute;
+    inset-block: 0;
+    inline-size: 28px;
+    pointer-events: none;
+    opacity: 0;
+    z-index: 1;
+    transition: opacity 140ms var(--lm-ease);
+  }
+
+  .health-rail__list-wrap::before {
+    inset-inline-start: 0;
+    background: linear-gradient(to right, var(--h-subtle), transparent);
+  }
+
+  .health-rail__list-wrap::after {
+    inset-inline-end: 0;
+    background: linear-gradient(to left, var(--h-subtle), transparent);
+  }
+
+  .health-rail__list-wrap.can-scroll-left::before,
+  .health-rail__list-wrap.can-scroll-right::after {
+    opacity: 1;
+  }
+
+  .health-rail__scroll-btn {
+    position: absolute;
+    inset-block-start: 50%;
+    z-index: 2;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    inline-size: 24px;
+    block-size: 24px;
+    padding: 0;
+    border: 1px solid var(--h-line-strong);
+    border-radius: 999px;
+    background: var(--h-bg);
+    color: var(--h-text-2);
+    box-shadow: var(--lm-shadow-sm);
+    transform: translateY(-50%);
+    transition: border-color 140ms var(--lm-ease), color 140ms var(--lm-ease), background-color 140ms var(--lm-ease);
+  }
+
+  .health-rail__scroll-btn[hidden] {
+    display: none;
+  }
+
+  .health-rail__scroll-btn:hover {
+    border-color: var(--h-accent-line);
+    background: var(--h-accent-soft);
+    color: var(--h-accent-strong);
+  }
+
+  .health-rail__scroll-btn.is-prev {
+    inset-inline-start: 2px;
+  }
+
+  .health-rail__scroll-btn.is-next {
+    inset-inline-end: 2px;
+  }
+
   .health-rail__list {
+    flex: 1 1 auto;
     flex-direction: row;
     gap: 8px;
     min-inline-size: 0;

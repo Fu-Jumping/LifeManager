@@ -687,6 +687,9 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
                     if (typeof value !== 'number' || !Number.isFinite(value)) {
                       return Promise.resolve();
                     }
+                    if (!Number.isInteger(value)) {
+                      return Promise.reject(new Error('专注时长必须为正整数'));
+                    }
                     const startTime = form.getFieldValue('startTime');
                     const endTime = form.getFieldValue('endTime');
                     if (startTime && endTime) {
@@ -710,7 +713,7 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
                 },
               ]}
             >
-              <InputNumber min={1} max={1439} style={{ width: '100%' }} />
+              <InputNumber min={1} max={1439} precision={0} style={{ width: '100%' }} />
             </Form.Item>
 
             <Form.Item name="tag" label="专注内容" rules={[{ required: true }]}>

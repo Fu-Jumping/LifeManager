@@ -45,8 +45,12 @@ const resolveSectionFromRestoreState = (
 };
 
 const resolveStoredSection = (): HealthRecordSection => {
-  const stored = window.localStorage.getItem(SECTION_STORAGE_KEY);
-  return stored === 'diet' ? 'diet' : 'sleep';
+  try {
+    const stored = window.localStorage.getItem(SECTION_STORAGE_KEY);
+    return stored === 'diet' ? 'diet' : 'sleep';
+  } catch {
+    return 'sleep';
+  }
 };
 
 const resolveInitialSelectedDate = (

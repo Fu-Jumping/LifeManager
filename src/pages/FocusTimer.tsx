@@ -309,10 +309,30 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
     };
   }, []);
 
+  const sfxAudioCacheRef = React.useRef<Partial<Record<'start' | 'end' | 'break', HTMLAudioElement>>>({});
+
+  React.useEffect(() => () => {
+    const cache = sfxAudioCacheRef.current;
+    for (const key of Object.keys(cache) as Array<'start' | 'end' | 'break'>) {
+      const audio = cache[key];
+      if (audio) {
+        audio.pause?.();
+        audio.removeAttribute?.('src');
+        audio.load?.();
+        delete cache[key];
+      }
+    }
+  }, []);
+
   const playSfx = React.useCallback((fileName: 'start' | 'end' | 'break') => {
     if (appSettings?.focus?.sounds?.enabled === false) return;
     try {
-      const audio = new Audio(resolveAppAssetUrl(`sounds/${fileName}.ogg`));
+      let audio = sfxAudioCacheRef.current[fileName];
+      if (!audio) {
+        audio = new Audio(resolveAppAssetUrl(`sounds/${fileName}.ogg`));
+        sfxAudioCacheRef.current[fileName] = audio;
+      }
+      audio.currentTime = 0;
       audio.volume = clampAudioVolume(volume, 50);
       audio.play().catch(() => void 0);
     } catch (error) {

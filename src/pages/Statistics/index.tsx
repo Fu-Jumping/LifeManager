@@ -677,7 +677,7 @@ const HiddenExportArea: React.FC<{
       const factorStats: Record<string, { totalQuality: number; count: number }> = {};
       nightSleepRecords.forEach((record) => {
         if (!Number.isFinite(record.quality) || record.quality < 1 || record.quality > 5) return;
-        (record.tags || []).forEach((tag) => {
+        new Set(record.tags || []).forEach((tag) => {
           factorStats[tag] = factorStats[tag] || { totalQuality: 0, count: 0 };
           factorStats[tag].totalQuality += record.quality;
           factorStats[tag].count += 1;

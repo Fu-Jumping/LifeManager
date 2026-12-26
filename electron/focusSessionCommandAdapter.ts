@@ -644,10 +644,11 @@ export const createMainProcessFocusSessionCommands = (
             endAtMs: writeOptions?.endAtMs,
           },
         );
+        const sanitizedLogs = sanitizePersistedFocusLogs(logsToInsert, dayStartHour, createId);
         const nextFocusLogs = replaceFocusSessionLogs(
           previousLogs,
           recordId,
-          logsToInsert,
+          sanitizedLogs,
           existingRecord.sessionId,
           createId,
         );
@@ -736,7 +737,7 @@ const assertValidFocusLogPayload = (raw: unknown): MainProcessFocusPersistInput 
   if (!isPlainObject(raw)) {
     throw new Error('专注记录参数无效');
   }
-  if (typeof raw.date !== 'string' || !isValidCalendarDate(raw.date.trim())) {
+  if (typeof raw.date !== 'string' || !isValidCalendarDate(raw.date)) {
     throw new Error('专注记录日期无效');
   }
   if (typeof raw.startTime !== 'string' || !parseHourMinute(raw.startTime, { allow24: false })) {
@@ -747,8 +748,8 @@ const assertValidFocusLogPayload = (raw: unknown): MainProcessFocusPersistInput 
   }
   if (
     typeof raw.duration !== 'number'
-    || !Number.isFinite(raw.duration)
-    || raw.duration < 0
+    || !Number.isInteger(raw.duration)
+    || raw.duration < 1
     || raw.duration > MAX_FOCUS_SESSION_DURATION_MINUTES
   ) {
     throw new Error('专注时长无效');

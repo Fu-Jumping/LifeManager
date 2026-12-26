@@ -481,10 +481,19 @@ export const buildTodayBuckets = (hourHints: number[], dayStartHour = 0): StatBu
     TODAY_CORE_TO,
     ...logicalHours.map((hour) => hour - (hour % TODAY_SLOT_HOURS) + TODAY_SLOT_HOURS),
   );
+  const isOddDayStart = normalizedDayStartHour % 2 !== 0;
   const buckets: StatBucket[] = [];
   for (let hour = Math.max(0, from); hour < Math.min(maxLogicalHour, to); hour += TODAY_SLOT_HOURS) {
+    let label = `${String(hour % 24).padStart(2, '0')}时`;
+    if (isOddDayStart) {
+      if (hour < normalizedDayStartHour && hour + TODAY_SLOT_HOURS > normalizedDayStartHour) {
+        label = `${String(normalizedDayStartHour).padStart(2, '0')}-${String((hour + TODAY_SLOT_HOURS) % 24).padStart(2, '0')}时`;
+      } else if (hour + TODAY_SLOT_HOURS > maxLogicalHour) {
+        label = `次日${String(hour % 24).padStart(2, '0')}时`;
+      }
+    }
     buckets.push({
-      label: `${String(hour % 24).padStart(2, '0')}时`,
+      label,
       hourFrom: hour,
       hourTo: hour + TODAY_SLOT_HOURS,
     });
@@ -512,22 +521,23 @@ const buildDateRangeBuckets = (
   }
 
   const dates = enumerateDatesInRange([start, end]);
+  const effectiveEnd = dates.length > 0 ? dayjs(dates[dates.length - 1]).startOf('day') : end;
   if (rangeType === 'week') {
     return dates.map((date) => ({ label: WEEKDAY_LABELS[dayjs(date).day()] ?? '', dates: [date] }));
   }
 
   const totalDays = dates.length;
   if (rangeType === 'custom' && totalDays > 90) {
-    const crossYear = start.year() !== end.year();
+    const crossYear = start.year() !== effectiveEnd.year();
     const buckets: StatBucket[] = [];
     let monthCursor = start.startOf('month');
-    const lastMonth = end.startOf('month');
+    const lastMonth = effectiveEnd.startOf('month');
     let guard = 0;
 
     while ((monthCursor.isBefore(lastMonth, 'month') || monthCursor.isSame(lastMonth, 'month')) && guard < 24) {
       const sliceStart = monthCursor.isBefore(start, 'day') ? start : monthCursor;
       const monthEnd = monthCursor.endOf('month').startOf('day');
-      const sliceEnd = monthEnd.isAfter(end, 'day') ? end : monthEnd;
+      const sliceEnd = monthEnd.isAfter(effectiveEnd, 'day') ? effectiveEnd : monthEnd;
       buckets.push({
         label: crossYear ? monthCursor.format('YY.MM') : `${monthCursor.month() + 1}月`,
         dates: enumerateDatesInRange([sliceStart, sliceEnd]),
@@ -730,38 +740,61 @@ export const buildFocusHourSlotDistribution = (
   });
 };
 
-const shiftRangeForCompare = (rangeType: StatisticsRangeType, dateRange: StatisticsDateRange): StatisticsDateRange => {
-  const [start, end] = dateRange;
+const shiftRangeForCompare = (
+  rangeType: StatisticsRangeType,
+  dateRange: StatisticsDateRange,
+  today?: dayjs.Dayjs,
+): StatisticsDateRange => {
+  const [rawStart, rawEnd] = dateRange;
+  const normStart = rawStart.isAfter(rawEnd, 'day') ? rawEnd.startOf('day') : rawStart.startOf('day');
+  const normEnd = rawStart.isAfter(rawEnd, 'day') ? rawStart.startOf('day') : rawEnd.startOf('day');
+
+  let prevStart: dayjs.Dayjs;
+  let fullPrevEnd: dayjs.Dayjs;
+
   if (rangeType === 'today') {
-    const shifted = start.subtract(1, 'day');
+    const shifted = normStart.subtract(1, 'day');
     return [shifted.startOf('day'), shifted.endOf('day')];
   }
   if (rangeType === 'week') {
-    return [start.subtract(7, 'day'), end.subtract(7, 'day')];
+    prevStart = normStart.subtract(7, 'day');
+    fullPrevEnd = normEnd.subtract(7, 'day');
+  } else if (rangeType === 'month') {
+    prevStart = normStart.subtract(1, 'month').startOf('month');
+    fullPrevEnd = normStart.subtract(1, 'month').endOf('month');
+  } else if (rangeType === 'year') {
+    prevStart = normStart.subtract(1, 'year');
+    fullPrevEnd = normEnd.subtract(1, 'year');
+  } else {
+    const days = resolveRangeDaysCount([normStart, normEnd]);
+    return [normStart.subtract(days, 'day'), normEnd.subtract(days, 'day')];
   }
-  if (rangeType === 'month') {
-    const prevMonthStart = start.subtract(1, 'month').startOf('month');
-    return [prevMonthStart, start.subtract(1, 'month').endOf('month')];
+
+  if (today) {
+    const todayDay = today.startOf('day');
+    if (!todayDay.isBefore(normStart, 'day') && todayDay.isBefore(normEnd, 'day')) {
+      const elapsedDays = todayDay.diff(normStart, 'day') + 1;
+      const candidateEnd = prevStart.add(elapsedDays - 1, 'day');
+      const alignedEnd = candidateEnd.isBefore(fullPrevEnd, 'day') ? candidateEnd : fullPrevEnd;
+      return [prevStart, alignedEnd];
+    }
   }
-  if (rangeType === 'year') {
-    return [start.subtract(1, 'year'), end.subtract(1, 'year')];
-  }
-  const normStart = start.isAfter(end, 'day') ? end.startOf('day') : start.startOf('day');
-  const normEnd = start.isAfter(end, 'day') ? start.startOf('day') : end.startOf('day');
-  const days = resolveRangeDaysCount([normStart, normEnd]);
-  return [normStart.subtract(days, 'day'), normEnd.subtract(days, 'day')];
+
+  return [prevStart, fullPrevEnd];
 };
 
 export const buildPrevRangeFocusMinutes = ({
   data,
   rangeType,
   dateRange,
+  today,
 }: {
   data: Pick<DBData, 'focusLogs'>;
   rangeType: StatisticsRangeType;
   dateRange: StatisticsDateRange;
+  today?: dayjs.Dayjs;
 }): { focusMinutes: number; range: StatisticsDateRange } => {
-  const [prevStart, prevEnd] = shiftRangeForCompare(rangeType, dateRange);
+  const [prevStart, prevEnd] = shiftRangeForCompare(rangeType, dateRange, today);
   const startStr = prevStart.format('YYYY-MM-DD');
   const endStr = prevEnd.format('YYYY-MM-DD');
   const focusMinutes = (data.focusLogs || [])
@@ -799,7 +832,7 @@ export const buildBedTimeDistribution = (records: SleepRecord[]): Array<{ label:
 export const buildSleepTagFrequency = (records: SleepRecord[]): Array<{ name: string; count: number }> => {
   const byTag = new Map<string, number>();
   records.filter(isActiveSyncEntity).forEach((record) => {
-    (record.tags || []).forEach((tag) => {
+    new Set(record.tags || []).forEach((tag) => {
       byTag.set(tag, (byTag.get(tag) ?? 0) + 1);
     });
   });
@@ -1027,9 +1060,11 @@ export const buildStatisticsViewModel = ({
   const startOfWeek = (data.settings?.schedule?.startOfWeek ?? 1) as 0 | 1;
   const rawStartStr = dateRange[0].format('YYYY-MM-DD');
   const rawEndStr = dateRange[1].format('YYYY-MM-DD');
-  const startStr = rawStartStr <= rawEndStr ? rawStartStr : rawEndStr;
-  const endStr = rawStartStr <= rawEndStr ? rawEndStr : rawStartStr;
+  const normalizedStartStr = rawStartStr <= rawEndStr ? rawStartStr : rawEndStr;
+  const normalizedEndStr = rawStartStr <= rawEndStr ? rawEndStr : rawStartStr;
   const dates = enumerateDatesInRange(dateRange);
+  const startStr = dates.length > 0 ? dates[0] : normalizedStartStr;
+  const endStr = dates.length > 0 ? dates[dates.length - 1] : normalizedEndStr;
   const elapsedEnd = endStr > todayStr ? todayStr : endStr;
   const elapsedDates = dates.filter((date) => date <= elapsedEnd);
   const elapsedDaysCount = elapsedDates.length;
@@ -1155,7 +1190,7 @@ export const buildStatisticsViewModel = ({
   const focusTaskRanking = Array.from(focusByTarget.values())
     .sort((a, b) => b.minutes - a.minutes)
     .slice(0, 6);
-  const prevFocus = buildPrevRangeFocusMinutes({ data, rangeType, dateRange });
+  const prevFocus = buildPrevRangeFocusMinutes({ data, rangeType, dateRange, today: todayRef });
 
   // ---- 任务 ----
   const rangeTaskViews = rawTaskSummary.tasks;
@@ -1390,10 +1425,12 @@ export const buildStatisticsViewModel = ({
   };
   const mealCountMap = new Map<string, number>();
   activeDietRecords.forEach((record) => {
-    const label = mealCountLabels[record.type] || record.type;
+    const label = Object.prototype.hasOwnProperty.call(mealCountLabels, record.type)
+      ? mealCountLabels[record.type]
+      : '其他餐次';
     mealCountMap.set(label, (mealCountMap.get(label) ?? 0) + 1);
   });
-  const mealOrder = ['早餐', '午餐', '晚餐', '加餐'];
+  const mealOrder = ['早餐', '午餐', '晚餐', '加餐', '其他餐次'];
   const mealCountDistribution = mealOrder
     .map((name) => ({ name, count: mealCountMap.get(name) ?? 0 }))
     .filter((row) => row.count > 0);

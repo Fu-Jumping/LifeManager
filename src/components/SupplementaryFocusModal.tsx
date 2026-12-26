@@ -440,6 +440,9 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({
                     if (typeof value !== 'number' || !Number.isFinite(value)) {
                       return Promise.resolve();
                     }
+                    if (!Number.isInteger(value)) {
+                      return Promise.reject(new Error('专注时长必须为正整数'));
+                    }
                     const startTime = manualForm.getFieldValue('startTime');
                     const endTime = manualForm.getFieldValue('endTime');
                     if (startTime && endTime) {
@@ -463,7 +466,7 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({
                 },
               ]}
             >
-              <InputNumber min={1} max={1439} style={{ width: '100%' }} />
+              <InputNumber min={1} max={1439} precision={0} style={{ width: '100%' }} />
             </Form.Item>
 
             <div className="focus-manual-presets" role="group" aria-label="快捷时长">

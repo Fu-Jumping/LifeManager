@@ -313,17 +313,24 @@ const waitForImageReady = async (image: HTMLImageElement): Promise<boolean> => {
     return true;
   }
 
+  const deadlineMs = Date.now() + EXPORT_IMAGE_TIMEOUT_MS;
+  const getRemainingMs = () => Math.max(0, deadlineMs - Date.now());
+
   if (image.complete) {
     if (image.naturalWidth > 0) {
       return true;
     }
     if (typeof image.decode === 'function') {
+      const remainingMs = getRemainingMs();
+      if (remainingMs <= 0) {
+        return false;
+      }
       let decodeTimer: ReturnType<typeof setTimeout> | null = null;
       try {
         await Promise.race([
           image.decode(),
           new Promise<never>((_, reject) => {
-            decodeTimer = setTimeout(() => reject(new Error('decode-timeout')), EXPORT_IMAGE_TIMEOUT_MS);
+            decodeTimer = setTimeout(() => reject(new Error('decode-timeout')), remainingMs);
           }),
         ]);
         return true;
@@ -345,29 +352,37 @@ const waitForImageReady = async (image: HTMLImageElement): Promise<boolean> => {
   }
 
   if (typeof image.decode === 'function') {
-    let decodeTimer: ReturnType<typeof setTimeout> | null = null;
-    try {
-      await Promise.race([
-        image.decode(),
-        new Promise<never>((_, reject) => {
-          decodeTimer = setTimeout(() => reject(new Error('decode-timeout')), EXPORT_IMAGE_TIMEOUT_MS);
-        }),
-      ]);
-      return true;
-    } catch {
-      if (image.complete) {
-        return image.naturalWidth > 0;
-      }
-      // Fall back to load/error listeners when decode rejects before complete flips.
-    } finally {
-      if (decodeTimer !== null) {
-        clearTimeout(decodeTimer);
+    const remainingMs = getRemainingMs();
+    if (remainingMs > 0) {
+      let decodeTimer: ReturnType<typeof setTimeout> | null = null;
+      try {
+        await Promise.race([
+          image.decode(),
+          new Promise<never>((_, reject) => {
+            decodeTimer = setTimeout(() => reject(new Error('decode-timeout')), remainingMs);
+          }),
+        ]);
+        return true;
+      } catch {
+        if (image.complete) {
+          return image.naturalWidth > 0;
+        }
+        // Fall back to load/error listeners when decode rejects before complete flips.
+      } finally {
+        if (decodeTimer !== null) {
+          clearTimeout(decodeTimer);
+        }
       }
     }
   }
 
   if (image.complete) {
     return image.naturalWidth > 0;
+  }
+
+  const fallbackRemainingMs = getRemainingMs();
+  if (fallbackRemainingMs <= 0) {
+    return image.complete && image.naturalWidth > 0;
   }
 
   return new Promise<boolean>((resolve) => {
@@ -386,7 +401,7 @@ const waitForImageReady = async (image: HTMLImageElement): Promise<boolean> => {
     };
     const onLoad = () => finish(image.naturalWidth > 0 || typeof image.decode !== 'function');
     const onError = () => finish(false);
-    timer = setTimeout(() => finish(false), EXPORT_IMAGE_TIMEOUT_MS);
+    timer = setTimeout(() => finish(false), fallbackRemainingMs);
     image.addEventListener('load', onLoad, { once: true });
     image.addEventListener('error', onError, { once: true });
     if (image.complete) {
@@ -497,6 +512,8 @@ const isImageOrTaintExportError = (error: unknown): boolean => {
   return /tainted|cross-origin|failed to load image|error loading image/i.test(message);
 };
 
+const autoMeasuredHtml2CanvasOptions = new WeakSet<Html2CanvasOptions>();
+
 export const captureElementToPngDataUrl = (
   element: HTMLElement,
   options: ExportCaptureOptions = {},
@@ -530,7 +547,11 @@ export const captureElementToPngDataUrl = (
     || exportHostWidth
     || Math.ceil(measuredRect.width);
   const dynamicHeight = Math.ceil(element.scrollHeight || measuredRect.height);
-  const captureHeight = Math.max(Number(html2canvasOptions.height) || 0, dynamicHeight);
+  const isAutoHeight = autoMeasuredHtml2CanvasOptions.has(html2canvasOptions)
+    || html2canvasOptions.height === undefined;
+  const captureHeight = isAutoHeight
+    ? dynamicHeight
+    : Math.max(Number(html2canvasOptions.height) || 0, dynamicHeight);
   const requestedScale = Number(html2canvasOptions.scale) || 2;
   const safeScale = resolveExportScale(captureWidth, captureHeight, requestedScale);
 
@@ -541,7 +562,9 @@ export const captureElementToPngDataUrl = (
     ...(captureHeight > 0 && (html2canvasOptions.height !== undefined || dynamicHeight > 0)
       ? {
           height: captureHeight,
-          windowHeight: Math.max(Number(html2canvasOptions.windowHeight) || 0, captureHeight),
+          windowHeight: isAutoHeight
+            ? captureHeight
+            : Math.max(Number(html2canvasOptions.windowHeight) || 0, captureHeight),
         }
       : {}),
     ...(html2canvasOptions.scale !== undefined || safeScale !== requestedScale ? { scale: safeScale } : {}),
@@ -734,12 +757,15 @@ const resolveDefaultBackgroundColor = (element: HTMLElement): string => {
 
 export const buildExportHtml2CanvasOptions = (
   element: HTMLElement,
-  options: { scale?: number; backgroundColor?: string | null } = {},
+  options: { scale?: number; backgroundColor?: string | null; height?: number } = {},
 ): Html2CanvasOptions => {
   const rect = element.getBoundingClientRect();
   const width = Math.ceil(rect.width || 1080);
-  const height = Math.ceil(element.scrollHeight || rect.height);
-  return {
+  const hasExplicitHeight = options.height !== undefined;
+  const height = hasExplicitHeight
+    ? Math.ceil(options.height as number)
+    : Math.ceil(element.scrollHeight || rect.height);
+  const result: Html2CanvasOptions = {
     useCORS: true,
     scale: options.scale ?? 2,
     // 显式给底色，避免 html2canvas 回退去解析 html/body 的计算背景（--lm-sidebar-bg 是 color-mix，它无法解析）。
@@ -753,4 +779,8 @@ export const buildExportHtml2CanvasOptions = (
     scrollX: 0,
     scrollY: 0,
   };
+  if (!hasExplicitHeight) {
+    autoMeasuredHtml2CanvasOptions.add(result);
+  }
+  return result;
 };

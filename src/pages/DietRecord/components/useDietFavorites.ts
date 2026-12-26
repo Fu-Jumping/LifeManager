@@ -10,12 +10,15 @@ import {
   saveDietFavorite,
   saveDietRecord,
   softDeleteDietFavorite,
+  sortDietFavorites,
 } from '../../../commands/wellness';
 import { DB_UPDATED_EVENT, getDB } from '../../../services/db';
 import { isLogicalToday, toLogicalDayMinutes } from '../../../utils/logicalDate';
 import { resolveDietFavoriteIcons } from '../../../shared/expandedSyncNormalization';
 import { isActiveSyncEntity } from '../../../utils/syncFilters';
 import type { HealthToastAction } from '../../HealthRecord/components/HealthToastContext';
+
+export { sortDietFavorites };
 
 /* 常吃菜谱共享逻辑（原型 addHealthFavorite / logHealthFavorite / popover 管理，JS 31938-32032、
    32537-32582）。读真实 db.dietFavorites；删除保留二次确认（决策 H-6，确认在视图层 modal.confirm
@@ -62,22 +65,6 @@ export const buildLatestMealTypeMap = (
   });
   return map;
 };
-
-export const sortDietFavorites = (favorites: DietFavorite[]) => 
-  [...favorites].sort((left, right) => {
-    const leftUsedAt = left.lastUsedAt ?? '';
-    const rightUsedAt = right.lastUsedAt ?? '';
-
-    if (leftUsedAt !== rightUsedAt) {
-      return rightUsedAt.localeCompare(leftUsedAt);
-    }
-
-    if (left.updatedAt !== right.updatedAt) {
-      return right.updatedAt.localeCompare(left.updatedAt);
-    }
-
-    return left.name.localeCompare(right.name, 'zh-CN');
-  });
 
 /** 按当前时刻推断餐次（与录入卡 getDefaultMealType 同一口径）。 */
 export const inferMealTypeByHour = (hour: number): MealType => {
@@ -171,12 +158,9 @@ export const useDietFavorites = ({
     [favorites],
   );
 
-  /** 填入录入条（保留 markDietFavoriteUsed 真实用量记录）。 */
+  /** 填入录入条（仅预填不改 lastUsedAt，实际保存一餐后才更新用量排序）。 */
   const applyFavorite = useCallback((favorite: DietFavorite) => {
     onApplyFavorite?.(favorite);
-    void markDietFavoriteUsed(favorite.id).catch((error) => {
-      console.error('Failed to mark diet favorite used:', error);
-    });
   }, [onApplyFavorite]);
 
   /** 新增常吃（重名拦截照原型 JS 32537-32548，与命令层统一忽略大小写和多余空白）。 */
@@ -342,8 +326,12 @@ export const useDietFavorites = ({
     };
     try {
       await saveDietRecord(record);
-      await markDietFavoriteUsed(favorite.id);
       showToast(`已记入一餐 · ${time}`);
+      try {
+        await markDietFavoriteUsed(favorite.id);
+      } catch (usedError) {
+        console.error('Failed to mark diet favorite used:', usedError);
+      }
     } catch (error) {
       console.error('Failed to quick log diet favorite:', error);
       message.error('记入失败');

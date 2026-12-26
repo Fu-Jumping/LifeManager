@@ -540,10 +540,13 @@ describe('buildStatisticsViewModel（独立核对修复的集成口径）', () =
 
     const anchor = dayjs('2026-01-01');
     expect(isCustomRangeDateDisabled(dayjs('2026-12-31'), anchor)).toBe(false);
-    expect(isCustomRangeDateDisabled(dayjs('2027-01-01'), anchor)).toBe(true);
-    expect(isCustomRangeDateDisabled(dayjs('2025-01-01'), anchor)).toBe(true);
+    expect(isCustomRangeDateDisabled(dayjs('2027-01-01'), anchor)).toBe(false);
+    expect(isCustomRangeDateDisabled(dayjs('2027-01-02'), anchor)).toBe(true);
+    expect(isCustomRangeDateDisabled(dayjs('2025-01-01'), anchor)).toBe(false);
+    expect(isCustomRangeDateDisabled(dayjs('2024-12-31'), anchor)).toBe(true);
     expect(isCustomRangeDateDisabled(dayjs('2025-01-02'), anchor)).toBe(false);
     expect(isCustomRangeDateDisabled(dayjs('2028-01-01'), null)).toBe(false);
+    expect(isCustomRangeDateDisabled(dayjs('2024-12-31'), dayjs('2024-01-01'))).toBe(false);
   });
 
   it('STAT-05: filters deleted water intakes and falls back when amount > 0 without valid intakes', () => {
@@ -1191,8 +1194,8 @@ describe('buildStatisticsViewModel（独立核对修复的集成口径）', () =
       today: dayjs('2026-06-21'),
     });
 
-    expect(oddModel.buckets[0]).toMatchObject({ label: '04时', hourFrom: 4, hourTo: 6 });
-    expect(oddModel.buckets.at(-1)).toMatchObject({ label: '04时', hourFrom: 28, hourTo: 30 });
+    expect(oddModel.buckets[0]).toMatchObject({ label: '05-06时', hourFrom: 4, hourTo: 6 });
+    expect(oddModel.buckets.at(-1)).toMatchObject({ label: '次日04时', hourFrom: 28, hourTo: 30 });
     expect(oddModel.focusBucketSeries[0]).toBe(20);
     expect(oddModel.focusBucketSeries.at(-1)).toBe(30);
     expect(oddModel.focusBucketSeries.reduce((sum, v) => sum + v, 0)).toBe(50);

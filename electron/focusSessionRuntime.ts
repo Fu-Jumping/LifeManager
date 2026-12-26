@@ -1326,6 +1326,127 @@ export const createFocusSessionRuntime = ({
     timerId = scheduleInterval(tick, 1000);
   };
 
+  const stopInternal = (options: FocusSessionStopOptions): Promise<FocusSessionSnapshot> => {
+    if (inFlightStopPromise) {
+      return inFlightStopPromise;
+    }
+    if (snapshot.status !== 'running' && snapshot.status !== 'paused') {
+      return Promise.resolve(snapshot);
+    }
+
+    sessionGeneration += 1;
+    const stopGeneration = sessionGeneration;
+    if (isCompletingPhase) {
+      userActionDuringCompletion = options.save ? 'stop-save' : 'stop-discard';
+    }
+
+    const stopWallMs = wallNow();
+    const stopMonoMs = monoNow();
+    closeActiveSegment(stopWallMs, stopMonoMs);
+    const rawElapsedMs = getElapsedMsAt(stopMonoMs);
+    elapsedMsSnapshot = snapshot.mode !== 'stopwatch' && snapshot.initialTimeSeconds > 0
+      ? Math.min(rawElapsedMs, snapshot.initialTimeSeconds * 1000)
+      : rawElapsedMs;
+    const stoppedElapsedMs = elapsedMsSnapshot;
+    runningSinceMonoMs = null;
+    lastTickWallMs = null;
+    lastTickRawMonoMs = null;
+    const stopSnapshot = buildSnapshot(stopMonoMs, options.completed ? 'completed' : 'stopped');
+    snapshot = stopSnapshot;
+    clearTimer();
+
+    const stopTask = (async (): Promise<FocusSessionSnapshot> => {
+      const awaitedCompletion = Boolean(inFlightCompletionPromise);
+      if (inFlightCompletionPromise) {
+        try {
+          await inFlightCompletionPromise;
+        } catch {
+          // Ensure stop finishes cleanup even if in-flight persistence failed.
+        }
+      }
+
+      if (stopGeneration !== sessionGeneration) {
+        return snapshot;
+      }
+
+      const isFocusPhase = !stopSnapshot.cycle || stopSnapshot.cycle.phase === 'focus';
+      let lastStopSaved = isFocusPhase && currentPhasePersisted;
+      if (options.save && isFocusPhase && !currentPhasePersisted) {
+        try {
+          lastStopSaved = await persistCurrentSession(Boolean(options.completed) || awaitedCompletion);
+        } catch (error) {
+          if (stopGeneration === sessionGeneration) {
+            didComplete = false;
+            runningSinceMonoMs = null;
+            lastTickWallMs = null;
+            lastTickRawMonoMs = null;
+            snapshot = {
+              ...stopSnapshot,
+              status: 'paused',
+              hasStarted: true,
+              isActive: false,
+              statusLabel: '暂停中',
+              modeStatusLabel: buildModeStatusLabel(stopSnapshot.mode, '暂停中', stopSnapshot.cycle),
+              elapsedMs: stoppedElapsedMs,
+              lastEvent: 'paused',
+            };
+            publish(snapshot);
+            writeRecoveryDraftNow();
+          }
+          throw error;
+        }
+      }
+
+      if (stopGeneration !== sessionGeneration) {
+        return snapshot;
+      }
+
+      if (options.completed) {
+        const completedWallMs = activeSegments.length > 0
+          ? activeSegments[activeSegments.length - 1]!.endMs
+          : stopWallMs;
+        const completedSnapshot: FocusSessionSnapshot = {
+          ...stopSnapshot,
+          status: 'completed',
+          hasStarted: false,
+          isActive: false,
+          timeSeconds: 0,
+          displayTime: formatTime(stopSnapshot.initialTimeSeconds > 0 ? stopSnapshot.initialTimeSeconds : Math.floor(stopSnapshot.elapsedMs / 1000)),
+          statusLabel: '已完成',
+          modeStatusLabel: `${MODE_LABELS[stopSnapshot.mode]} · 已完成`,
+          progressPercent: 100,
+          completedAtMs: completedWallMs,
+          lastEvent: 'completed',
+          lastStoppedElapsedMs: stoppedElapsedMs,
+          lastStopSaved,
+          cumulativeFocusMs: 0,
+        };
+        delete completedSnapshot.pendingClockJumpGapMs;
+        resetActiveSegments();
+        cycleConfig = null;
+        focusSecondsForCycle = 0;
+        cumulativeFocusMs = 0;
+        currentPhaseToken = {};
+        currentPhasePersisted = false;
+        isPersistingPhase = false;
+        clearRecoveryDraftNow();
+        return publish(completedSnapshot);
+      }
+
+      clearRecoveryDraftNow();
+      return resetToIdle('stopped', { lastStoppedElapsedMs: stoppedElapsedMs, lastStopSaved });
+    })();
+
+    const trackedStopPromise: Promise<FocusSessionSnapshot> = stopTask.finally(() => {
+      if (inFlightStopPromise === trackedStopPromise) {
+        inFlightStopPromise = null;
+      }
+    });
+    inFlightStopPromise = trackedStopPromise;
+
+    return inFlightStopPromise;
+  };
+
   return {
     getSnapshot: () => snapshot,
     subscribe: (listener) => {
@@ -1535,124 +1656,7 @@ export const createFocusSessionRuntime = ({
       writeRecoveryDraftNow();
       return resumedSnapshot;
     },
-    stop: (options) => {
-      if (inFlightStopPromise) {
-        return inFlightStopPromise;
-      }
-      if (snapshot.status !== 'running' && snapshot.status !== 'paused') {
-        return Promise.resolve(snapshot);
-      }
-
-      sessionGeneration += 1;
-      const stopGeneration = sessionGeneration;
-      if (isCompletingPhase) {
-        userActionDuringCompletion = options.save ? 'stop-save' : 'stop-discard';
-      }
-
-      const stopWallMs = wallNow();
-      const stopMonoMs = monoNow();
-      closeActiveSegment(stopWallMs, stopMonoMs);
-      const rawElapsedMs = getElapsedMsAt(stopMonoMs);
-      elapsedMsSnapshot = snapshot.mode !== 'stopwatch' && snapshot.initialTimeSeconds > 0
-        ? Math.min(rawElapsedMs, snapshot.initialTimeSeconds * 1000)
-        : rawElapsedMs;
-      const stoppedElapsedMs = elapsedMsSnapshot;
-      runningSinceMonoMs = null;
-      lastTickWallMs = null;
-      lastTickRawMonoMs = null;
-      const stopSnapshot = buildSnapshot(stopMonoMs, options.completed ? 'completed' : 'stopped');
-      snapshot = stopSnapshot;
-      clearTimer();
-
-      const stopTask = (async (): Promise<FocusSessionSnapshot> => {
-        const awaitedCompletion = Boolean(inFlightCompletionPromise);
-        if (inFlightCompletionPromise) {
-          try {
-            await inFlightCompletionPromise;
-          } catch {
-            // Ensure stop finishes cleanup even if in-flight persistence failed.
-          }
-        }
-
-        if (stopGeneration !== sessionGeneration) {
-          return snapshot;
-        }
-
-        const isFocusPhase = !stopSnapshot.cycle || stopSnapshot.cycle.phase === 'focus';
-        let lastStopSaved = isFocusPhase && currentPhasePersisted;
-        if (options.save && isFocusPhase && !currentPhasePersisted) {
-          try {
-            lastStopSaved = await persistCurrentSession(Boolean(options.completed) || awaitedCompletion);
-          } catch (error) {
-            if (stopGeneration === sessionGeneration) {
-              didComplete = false;
-              runningSinceMonoMs = null;
-              snapshot = {
-                ...stopSnapshot,
-                status: 'paused',
-                hasStarted: true,
-                isActive: false,
-                statusLabel: '暂停中',
-                modeStatusLabel: buildModeStatusLabel(stopSnapshot.mode, '暂停中', stopSnapshot.cycle),
-                elapsedMs: stoppedElapsedMs,
-                lastEvent: 'paused',
-              };
-              publish(snapshot);
-              writeRecoveryDraftNow();
-            }
-            throw error;
-          }
-        }
-
-        if (stopGeneration !== sessionGeneration) {
-          return snapshot;
-        }
-
-        if (options.completed) {
-          const completedWallMs = activeSegments.length > 0
-            ? activeSegments[activeSegments.length - 1]!.endMs
-            : stopWallMs;
-          const completedSnapshot: FocusSessionSnapshot = {
-            ...stopSnapshot,
-            status: 'completed',
-            hasStarted: false,
-            isActive: false,
-            timeSeconds: 0,
-            displayTime: formatTime(stopSnapshot.initialTimeSeconds > 0 ? stopSnapshot.initialTimeSeconds : Math.floor(stopSnapshot.elapsedMs / 1000)),
-            statusLabel: '已完成',
-            modeStatusLabel: `${MODE_LABELS[stopSnapshot.mode]} · 已完成`,
-            progressPercent: 100,
-            completedAtMs: completedWallMs,
-            lastEvent: 'completed',
-            lastStoppedElapsedMs: stoppedElapsedMs,
-            lastStopSaved,
-            cumulativeFocusMs: 0,
-          };
-          delete completedSnapshot.pendingClockJumpGapMs;
-          resetActiveSegments();
-          cycleConfig = null;
-          focusSecondsForCycle = 0;
-          cumulativeFocusMs = 0;
-          currentPhaseToken = {};
-          currentPhasePersisted = false;
-          isPersistingPhase = false;
-          clearRecoveryDraftNow();
-          return publish(completedSnapshot);
-        }
-
-        clearRecoveryDraftNow();
-        return resetToIdle('stopped', { lastStoppedElapsedMs: stoppedElapsedMs, lastStopSaved });
-      })();
-
-      const trackedStopPromise: Promise<FocusSessionSnapshot> = stopTask.finally(() => {
-        if (inFlightStopPromise === trackedStopPromise) {
-          inFlightStopPromise = null;
-        }
-      });
-      inFlightStopPromise = trackedStopPromise;
-
-      return inFlightStopPromise;
-    },
+    stop: (options) => stopInternal(options),
     abortForDatabaseChange: async () => {
       sessionGeneration += 1;
       currentPhaseToken = {};
@@ -1809,69 +1813,36 @@ export const createFocusSessionRuntime = ({
       };
     },
     flushForShutdown: async () => {
-      const draft = writeRecoveryDraftNow();
+      let draft = writeRecoveryDraftNow();
       let persisted = false;
       let deferred = false;
 
       if (snapshot.status === 'running' || snapshot.status === 'paused') {
         try {
-          const stopped = await (async () => {
-            if (inFlightStopPromise) {
-              return inFlightStopPromise;
-            }
-            // Reuse runtime.stop({ save: true }) semantics through the internal stop path:
-            sessionGeneration += 1;
-            const stopGeneration = sessionGeneration;
-            if (isCompletingPhase) {
-              userActionDuringCompletion = 'stop-save';
-            }
-            const stopWallMs = wallNow();
-            const stopMonoMs = monoNow();
-            closeActiveSegment(stopWallMs, stopMonoMs);
-            const rawElapsedMs = getElapsedMsAt(stopMonoMs);
-            elapsedMsSnapshot = snapshot.mode !== 'stopwatch' && snapshot.initialTimeSeconds > 0
-              ? Math.min(rawElapsedMs, snapshot.initialTimeSeconds * 1000)
-              : rawElapsedMs;
-            const stoppedElapsedMs = elapsedMsSnapshot;
-            runningSinceMonoMs = null;
-            const stopSnapshot = buildSnapshot(stopMonoMs, 'stopped');
-            snapshot = stopSnapshot;
-            clearTimer();
-
-            if (inFlightCompletionPromise) {
-              await inFlightCompletionPromise.catch(() => undefined);
-            }
-            if (stopGeneration !== sessionGeneration) {
-              return snapshot;
-            }
-            const isFocusPhase = !stopSnapshot.cycle || stopSnapshot.cycle.phase === 'focus';
-            let lastStopSaved = isFocusPhase && currentPhasePersisted;
-            if (isFocusPhase && !currentPhasePersisted) {
-              lastStopSaved = await persistCurrentSession(false);
-            }
-            clearRecoveryDraftNow();
-            return resetToIdle('stopped', { lastStoppedElapsedMs: stoppedElapsedMs, lastStopSaved });
-          })();
+          const stopped = await stopInternal({ save: true });
           persisted = Boolean(stopped.lastStopSaved);
         } catch (error) {
-          const payload = draft ? buildPersistPayloadFromRecoveryDraft(draft) : null;
+          const fallbackDraft = buildLiveRecoveryDraft();
+          const payload = fallbackDraft
+            ? buildPersistPayloadFromRecoveryDraft(fallbackDraft)
+            : (draft ? buildPersistPayloadFromRecoveryDraft(draft) : null);
           if (payload && onPersistFailed) {
             try {
               const handled = await onPersistFailed(payload, error);
               if (handled !== false) {
                 deferred = true;
                 clearRecoveryDraftNow();
+                resetToIdle('stopped', {
+                  lastStoppedElapsedMs: snapshot.elapsedMs,
+                  lastStopSaved: false,
+                });
               }
             } catch (deferError) {
               console.error('[focusSessionRuntime] onPersistFailed threw during shutdown flush:', deferError);
             }
           }
-          if (!deferred && draft) {
-            try {
-              recoveryDraftStore?.write(draft);
-            } catch {
-              // ignore
-            }
+          if (!deferred && fallbackDraft) {
+            draft = fallbackDraft;
           }
         }
       }

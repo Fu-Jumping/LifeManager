@@ -5,7 +5,8 @@ import { resolveLogicalDate } from '../../utils/logicalDate';
 
 export type StatisticsDateRange = [dayjs.Dayjs, dayjs.Dayjs];
 
-export const MAX_CUSTOM_RANGE_DAYS = 365;
+export const MAX_CUSTOM_RANGE_DAYS = 366;
+export const MAX_ENUMERATED_RANGE_DAYS = 400;
 
 export const resolveRangeDaysCount = (dateRange: StatisticsDateRange): number =>
   Math.max(1, dateRange[1].startOf('day').diff(dateRange[0].startOf('day'), 'day') + 1);
@@ -70,7 +71,7 @@ export const enumerateDatesInRange = (dateRange: StatisticsDateRange): string[] 
   let current = start.startOf('day');
   let guard = 0;
 
-  while ((current.isBefore(end, 'day') || current.isSame(end, 'day')) && guard < 400) {
+  while ((current.isBefore(end, 'day') || current.isSame(end, 'day')) && guard < MAX_ENUMERATED_RANGE_DAYS) {
     dates.push(current.format('YYYY-MM-DD'));
     current = current.add(1, 'day');
     guard += 1;

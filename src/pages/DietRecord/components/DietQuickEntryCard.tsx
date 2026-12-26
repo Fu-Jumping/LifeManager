@@ -13,6 +13,7 @@ import { isImeComposingEvent } from '../../../utils/interactionGuards';
 import { v4 as uuidv4 } from 'uuid';
 import {
   isDietFavoriteDuplicateNameError,
+  markDietFavoriteUsed,
   normalizeFavoriteNameKey,
   saveDietFavorite,
   saveDietRecord,
@@ -360,6 +361,7 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
       );
       pendingLocalImagePathRef.current = null;
       setImagePath(editingRecord.image);
+      inputRef.current?.focus();
       return;
     }
 
@@ -638,9 +640,15 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
         deletedAt: null,
       };
 
+      const usedFavoriteId = !editingRecord ? effectiveActiveFavorite?.id : undefined;
       const result = editingRecord
         ? await saveDietRecord(record, nowIso, { rejectIfDeleted: true })
         : await saveDietRecord(record, nowIso);
+      if (usedFavoriteId) {
+        void markDietFavoriteUsed(usedFavoriteId).catch((usedError) => {
+          console.error('Failed to mark diet favorite used:', usedError);
+        });
+      }
       showToast(editingRecord ? '已更新这条饮食记录' : `已记入${MEAL_LABELS[mealType] || mealType} · ${record.time}`);
       resetCreateFlow();
       onSaved?.(result.record);

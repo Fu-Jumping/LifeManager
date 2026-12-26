@@ -465,8 +465,8 @@ const parseOptionalNumber = (value?: string): number | undefined => {
   return Number.isFinite(number) ? number : undefined;
 };
 
-const sanitizeScaleValue = (number: number | undefined): 1 | 2 | 3 | 4 | 5 | undefined => {
-  if (number === undefined || !Number.isInteger(number) || number < 1 || number > 5) {
+export const sanitizeScaleValue = (number: unknown): 1 | 2 | 3 | 4 | 5 | undefined => {
+  if (typeof number !== 'number' || !Number.isInteger(number) || number < 1 || number > 5) {
     return undefined;
   }
   return number as 1 | 2 | 3 | 4 | 5;
@@ -476,14 +476,14 @@ const parseOptionalScaleValue = (
   value: string | undefined,
 ): 1 | 2 | 3 | 4 | 5 | undefined => sanitizeScaleValue(parseOptionalNumber(value));
 
-const sanitizeNonNegativeInt = (number: number | undefined): number | undefined => {
-  if (number === undefined || !Number.isFinite(number) || number < 0) {
+const sanitizeNonNegativeInt = (number: unknown): number | undefined => {
+  if (typeof number !== 'number' || !Number.isFinite(number) || number < 0) {
     return undefined;
   }
   return Math.round(number);
 };
 
-const sanitizeNightAwakenings = (number: number | undefined): number | undefined => {
+export const sanitizeNightAwakenings = (number: unknown): number | undefined => {
   const sanitized = sanitizeNonNegativeInt(number);
   if (sanitized === undefined) {
     return undefined;
@@ -494,7 +494,7 @@ const sanitizeNightAwakenings = (number: number | undefined): number | undefined
 const parseOptionalNightAwakenings = (value?: string): number | undefined =>
   sanitizeNightAwakenings(parseOptionalNumber(value));
 
-const isDaytimeNapDraft = (draft: SleepImportRowDraft, durationMinutes: number): boolean => {
+export const isDaytimeNapDraft = (draft: SleepImportRowDraft, durationMinutes: number): boolean => {
   if (!Number.isFinite(durationMinutes) || durationMinutes <= 0 || durationMinutes >= 240) {
     return false;
   }
@@ -784,16 +784,31 @@ const areSleepNapsEqual = (
   });
 };
 
-export const mergeSleepImportBatch = (
+export interface ApplySleepImportBatchResult {
+  savedRecords: SleepRecord[];
+  nextRecords: SleepRecord[];
+  result: SleepImportBatchResult;
+}
+
+export const applySleepImportBatch = (
   existingRecords: SleepRecord[],
   drafts: SleepImportRowDraft[],
   nowIso: string,
-): { records: SleepRecord[]; result: SleepImportBatchResult } => {
-  const records: SleepRecord[] = [];
+): ApplySleepImportBatchResult => {
+  const nextRecords = [...existingRecords];
+  const savedRecords: SleepRecord[] = [];
   const conflicts: SleepImportConflict[] = [];
   let created = 0;
   let updated = 0;
   let skipped = 0;
+
+  if (drafts.length === 0) {
+    return {
+      savedRecords,
+      nextRecords,
+      result: { created, updated, skipped: 1, conflicts },
+    };
+  }
 
   const parsedNowMs = Date.parse(nowIso);
   const maxImportDate = formatLogicalDate(Number.isFinite(parsedNowMs) ? parsedNowMs : undefined, 0);
@@ -919,58 +934,60 @@ export const mergeSleepImportBatch = (
       return;
     }
 
-    let existing: SleepRecord | undefined;
-    for (const candidate of existingRecords) {
+    let activeIndex = -1;
+    for (let i = 0; i < nextRecords.length; i += 1) {
+      const candidate = nextRecords[i];
       if (!candidate || isSoftDeleted(candidate.deletedAt) || candidate.date !== dateKey) {
         continue;
       }
-      if (!existing || compareSleepRecordPriority(candidate, existing) > 0) {
-        existing = candidate;
+      if (activeIndex < 0 || compareSleepRecordPriority(candidate, nextRecords[activeIndex]!) > 0) {
+        activeIndex = i;
       }
     }
 
-    if (!existing) {
-      records.push(
-        draft === null
-          ? {
-              id: uuidv4(),
-              date: dateKey,
-              bedTime: '',
-              wakeTime: '',
-              duration: 0,
-              quality: 3,
-              tags: [],
-              naps: draftNaps,
-              source: draftNaps[0]?.source ?? 'import-mapped',
-              sourceUpdatedAt: nowIso,
-              createdAt: nowIso,
-              updatedAt: nowIso,
-              deletedAt: null,
-            }
-          : {
-              id: uuidv4(),
-              date: dateKey,
-              bedTime: draft.bedTime,
-              wakeTime: draft.wakeTime,
-              duration,
-              quality: draft.quality ?? 3,
-              tags: [],
-              memo: draft.memo,
-              sleepLatencyMinutes: draft.sleepLatencyMinutes,
-              nightAwakenings: draft.nightAwakenings,
-              wakeEnergy: draft.wakeEnergy,
-              naps: draftNaps,
-              source: draft.source ?? 'import-mapped',
-              sourceUpdatedAt: nowIso,
-              createdAt: nowIso,
-              updatedAt: nowIso,
-              deletedAt: null,
-            },
-      );
+    if (activeIndex < 0) {
+      const createdRecord: SleepRecord = draft === null
+        ? {
+            id: uuidv4(),
+            date: dateKey,
+            bedTime: '',
+            wakeTime: '',
+            duration: 0,
+            quality: 3,
+            tags: [],
+            naps: draftNaps,
+            source: draftNaps[0]?.source ?? 'import-mapped',
+            sourceUpdatedAt: nowIso,
+            createdAt: nowIso,
+            updatedAt: nowIso,
+            deletedAt: null,
+          }
+        : {
+            id: uuidv4(),
+            date: dateKey,
+            bedTime: draft.bedTime,
+            wakeTime: draft.wakeTime,
+            duration,
+            quality: draft.quality ?? 3,
+            tags: [],
+            memo: draft.memo,
+            sleepLatencyMinutes: draft.sleepLatencyMinutes,
+            nightAwakenings: draft.nightAwakenings,
+            wakeEnergy: draft.wakeEnergy,
+            naps: draftNaps,
+            source: draft.source ?? 'import-mapped',
+            sourceUpdatedAt: nowIso,
+            createdAt: nowIso,
+            updatedAt: nowIso,
+            deletedAt: null,
+          };
+      nextRecords.push(createdRecord);
+      savedRecords.push(createdRecord);
       created += 1;
       return;
     }
 
+    const existing = nextRecords[activeIndex]!;
     const isManual = (existing.source ?? 'manual') === 'manual';
     if (isManual) {
       const shouldSupplementNightSleep = draft !== null && !hasMainNightSleepRecord(existing);
@@ -1037,7 +1054,8 @@ export const mergeSleepImportBatch = (
         sourceUpdatedAt: existing.sourceUpdatedAt ?? existing.updatedAt,
         updatedAt: nowIso,
       };
-      records.push(merged);
+      nextRecords[activeIndex] = merged;
+      savedRecords.push(merged);
       conflicts.push({
         date: dateKey,
         existingRecordId: existing.id,
@@ -1056,13 +1074,15 @@ export const mergeSleepImportBatch = (
         skipped += 1;
         return;
       }
-      records.push({
+      const updatedNapOnly: SleepRecord = {
         ...existing,
         naps: mergedNaps,
         source: existing.source ?? draftNaps[0]?.source ?? 'import-mapped',
         sourceUpdatedAt: nowIso,
         updatedAt: nowIso,
-      });
+      };
+      nextRecords[activeIndex] = updatedNapOnly;
+      savedRecords.push(updatedNapOnly);
       updated += 1;
       return;
     }
@@ -1120,21 +1140,31 @@ export const mergeSleepImportBatch = (
       sourceUpdatedAt: nowIso,
       updatedAt: nowIso,
     };
-    records.push(next);
+    nextRecords[activeIndex] = next;
+    savedRecords.push(next);
     updated += 1;
   });
 
-  if (drafts.length === 0 && skipped === 0) {
-    skipped += 1;
-  }
-
   return {
-    records,
+    savedRecords,
+    nextRecords,
     result: {
       created,
       updated,
       skipped,
       conflicts,
     },
+  };
+};
+
+export const mergeSleepImportBatch = (
+  existingRecords: SleepRecord[],
+  drafts: SleepImportRowDraft[],
+  nowIso: string,
+): { records: SleepRecord[]; result: SleepImportBatchResult } => {
+  const { savedRecords, result } = applySleepImportBatch(existingRecords, drafts, nowIso);
+  return {
+    records: savedRecords,
+    result,
   };
 };

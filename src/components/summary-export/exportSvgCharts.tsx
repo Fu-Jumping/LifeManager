@@ -179,6 +179,8 @@ export const FocusRibbonChart: React.FC<{
   logs: FocusLog[];
   palette: ExportPalette;
 }> = ({ logs, palette }) => {
+  const rawClipId = React.useId();
+  const clipPathId = `lm-export-ribbon-clip-${rawClipId.replace(/[^a-zA-Z0-9_-]/g, '')}`;
   const { segments } = buildNormalizedFocusSegments(logs);
   if (!segments.length) {
     return (
@@ -235,7 +237,7 @@ export const FocusRibbonChart: React.FC<{
       </div>
       <svg viewBox={`0 0 ${W} ${H}`} width="100%" height={H} aria-label="专注时间轴" role="img">
         <defs>
-          <clipPath id="lm-export-ribbon-clip">
+          <clipPath id={clipPathId}>
             <rect x={padL} y={trackY} width={plotW} height={trackH} rx="6" />
           </clipPath>
         </defs>
@@ -276,7 +278,7 @@ export const FocusRibbonChart: React.FC<{
             );
           })}
         <rect x={padL} y={trackY} width={plotW} height={trackH} rx="6" fill={palette.fill} />
-        <g clipPath="url(#lm-export-ribbon-clip)">
+        <g clipPath={`url(#${clipPathId})`}>
           {segments.map((seg, idx) => {
             const sx = xAt(seg.start);
             const ex = xAt(Math.min(axis.axisEnd, Math.max(seg.start, seg.end)));
@@ -533,7 +535,7 @@ export const DailyBarTrendChart: React.FC<{
         const fill = isHigh ? palette.accent : palette.barLowFill;
         const valText = val >= 60 ? `${(val / 60).toFixed(1)}h` : (val > 0 ? `${Math.round(val)}m` : '0');
         const tickLabel = formatShortDayTick(d.label, d.date);
-        const showLabel = safeDays.length <= 10 || i === 0 || i === safeDays.length - 1 || i % 2 === 0;
+        const showLabel = safeDays.length <= 10 || i === 0 || i === safeDays.length - 1 || (i % 2 === 0 && i !== safeDays.length - 2);
         return (
           <g key={`${d.date}-${i}`}>
             <rect
@@ -677,28 +679,42 @@ export const AreaTrendChart: React.FC<{
           />
         </>
       ) : null}
-      {peak.value > 0 ? (
-        <g data-testid="export-area-peak-dot">
-          <circle
-            cx={peak.x.toFixed(1)}
-            cy={peak.y.toFixed(1)}
-            r={isSinglePoint ? '6' : '4.5'}
-            fill={palette.surface}
-            stroke={palette.accent}
-            strokeWidth="2.5"
-          />
-          <text
-            x={Math.min(W - 86, Math.max(padL + 66, peak.x)).toFixed(1)}
-            y={Math.max(14, peak.y - 10).toFixed(1)}
-            textAnchor="middle"
-            fontSize="11.5"
-            fontWeight="650"
-            fill={palette.accentStrong}
-          >
-            峰值 {formatShortDayTick(peak.label, peak.date)} · {formatExportDurationPlain(peak.value)}
-          </text>
-        </g>
-      ) : null}
+      {peak.value > 0 ? (() => {
+        const peakAnchor: 'start' | 'end' | 'middle' =
+          peak.x < padL + 110
+            ? 'start'
+            : peak.x > W - padR - 110
+              ? 'end'
+              : 'middle';
+        const peakLabelX =
+          peakAnchor === 'start'
+            ? Math.max(padL, peak.x - 6)
+            : peakAnchor === 'end'
+              ? Math.min(W - padR, peak.x + 6)
+              : peak.x;
+        return (
+          <g data-testid="export-area-peak-dot">
+            <circle
+              cx={peak.x.toFixed(1)}
+              cy={peak.y.toFixed(1)}
+              r={isSinglePoint ? '6' : '4.5'}
+              fill={palette.surface}
+              stroke={palette.accent}
+              strokeWidth="2.5"
+            />
+            <text
+              x={peakLabelX.toFixed(1)}
+              y={Math.max(14, peak.y - 10).toFixed(1)}
+              textAnchor={peakAnchor}
+              fontSize="11.5"
+              fontWeight="650"
+              fill={palette.accentStrong}
+            >
+              峰值 {formatShortDayTick(peak.label, peak.date)} · {formatExportDurationPlain(peak.value)}
+            </text>
+          </g>
+        );
+      })() : null}
       {pts
         .filter((_, i) => i === 0 || i === pts.length - 1 || (i % stepTick === 0 && pts.length - 1 - i >= Math.ceil(stepTick * 0.65)))
         .map((p, idx) => (
@@ -798,17 +814,19 @@ export const CalendarHeatmap: React.FC<{
     </span>
   );
 
-  // 超长区间（如全年导出 > 42 天）自动切为 12 格按月聚合热力卡，防止 365 格把长图撑爆
+  // 超长区间（如全年导出 > 42 天）按月 / 季 / 年聚合热力卡，防止过多格子把长图撑爆
   if (dayCount > 42) {
     const monthTotals = new Map<string, { label: string; value: number }>();
-    let cur = start.startOf('month');
-    const lastMonth = end.startOf('month');
-    let guard = 0;
-    while ((cur.isBefore(lastMonth) || cur.isSame(lastMonth, 'month')) && guard < 36) {
-      const key = cur.format('YYYY-MM');
-      monthTotals.set(key, { label: cur.format('M月'), value: 0 });
-      cur = cur.add(1, 'month');
-      guard += 1;
+    if (start.isValid() && end.isValid() && !start.isAfter(end)) {
+      let cur = start.startOf('month');
+      const lastMonth = end.startOf('month');
+      let guard = 0;
+      while ((cur.isBefore(lastMonth) || cur.isSame(lastMonth, 'month')) && guard < 1200) {
+        const key = cur.format('YYYY-MM');
+        monthTotals.set(key, { label: cur.format('M月'), value: 0 });
+        cur = cur.add(1, 'month');
+        guard += 1;
+      }
     }
     dailyFocus.forEach((d) => {
       const key = d.date.slice(0, 7);
@@ -818,17 +836,68 @@ export const CalendarHeatmap: React.FC<{
       }
     });
     const months = Array.from(monthTotals.entries());
-    const maxMonth = Math.max(0, ...months.map(([, m]) => m.value));
+
+    let title = '月度专注热力图';
+    let metaLabel: string | null = null;
+    let cellsToRender: Array<[string, { label: string; value: number }]> = months;
+
+    if (months.length > 36) {
+      const quarterTotals = new Map<string, { label: string; value: number }>();
+      months.forEach(([key, m]) => {
+        const year = key.slice(0, 4);
+        const monthNum = Number(key.slice(5, 7));
+        const quarterNum = Math.floor((monthNum - 1) / 3) + 1;
+        const qKey = `${year}-Q${quarterNum}`;
+        const existing = quarterTotals.get(qKey);
+        if (existing) {
+          existing.value += m.value;
+        } else {
+          quarterTotals.set(qKey, { label: `${year} Q${quarterNum}`, value: m.value });
+        }
+      });
+      const quarters = Array.from(quarterTotals.entries());
+
+      if (quarters.length <= 36) {
+        title = '季度专注热力图';
+        metaLabel = `共 ${months.length} 个月 · 按季度聚合`;
+        cellsToRender = quarters;
+      } else {
+        const yearTotals = new Map<string, { label: string; value: number }>();
+        months.forEach(([key, m]) => {
+          const yKey = key.slice(0, 4);
+          const existing = yearTotals.get(yKey);
+          if (existing) {
+            existing.value += m.value;
+          } else {
+            yearTotals.set(yKey, { label: `${yKey}年`, value: m.value });
+          }
+        });
+        const years = Array.from(yearTotals.entries());
+        title = '年度专注热力图';
+        if (years.length > 36) {
+          metaLabel = `共 ${years.length} 年 · 仅展示前 36 年`;
+          cellsToRender = years.slice(0, 36);
+        } else {
+          metaLabel = `共 ${months.length} 个月 · 按年度聚合`;
+          cellsToRender = years;
+        }
+      }
+    }
+
+    const maxCellValue = Math.max(0, ...cellsToRender.map(([, cell]) => cell.value));
 
     return (
       <div className="lm-export-tint-block" data-testid="export-monthly-heatmap">
         <div className="lm-export-tint-block__head">
-          <span className="lm-export-tint-block__title">月度专注热力图</span>
+          <div style={{ display: 'inline-flex', alignItems: 'baseline', gap: '8px' }}>
+            <span className="lm-export-tint-block__title">{title}</span>
+            {metaLabel ? <span className="lm-export-tint-block__meta">{metaLabel}</span> : null}
+          </div>
           {legend}
         </div>
         <div className="lm-export-month-heat-grid">
-          {months.map(([key, m]) => {
-            const lvl = getHeatLevel(m.value, maxMonth);
+          {cellsToRender.map(([key, m]) => {
+            const lvl = getHeatLevel(m.value, maxCellValue);
             const valStr = m.value > 0 ? formatExportDurationPlain(m.value) : '—';
             return (
               <div

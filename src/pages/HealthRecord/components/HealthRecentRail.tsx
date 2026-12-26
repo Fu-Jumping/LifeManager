@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import dayjs from 'dayjs';
 import { MEAL_LABELS } from '../../../constants/diet';
 import { resolvePositiveWaterGoal } from '../../../commands/waterModel';
+import { FigmaIcon } from '../../../components/design-system';
 import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
 import type { DailyWater, DietRecord, SleepRecord } from '../../../types';
 import { DB_UPDATED_EVENT, getDB } from '../../../services/db';
@@ -57,6 +58,7 @@ const HealthRecentRail: React.FC<HealthRecentRailProps> = ({
   const [waterGoal, setWaterGoal] = useState(2000);
   const [dayStartHour, setDayStartHour] = useState<number | undefined>(undefined);
   const [showAllSleep, setShowAllSleep] = useState(false);
+  const [scrollOverflow, setScrollOverflow] = useState({ left: false, right: false });
   const listRef = useRef<HTMLDivElement | null>(null);
   const listScrollbar = useTransientScrollbar();
   const fetchSeqRef = useRef(0);
@@ -148,6 +150,113 @@ const HealthRecentRail: React.FC<HealthRecentRailProps> = ({
     }
   }, [activeSection, selectedDateText, showAllSleep, visibleSleep.length]);
 
+  const syncScrollOverflow = useCallback(() => {
+    const el = listRef.current;
+    if (!el) {
+      setScrollOverflow((prev) => (prev.left || prev.right ? { left: false, right: false } : prev));
+      return;
+    }
+    const isHorizontalOverflow = el.scrollWidth > el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 2;
+    if (!isHorizontalOverflow) {
+      setScrollOverflow((prev) => (prev.left || prev.right ? { left: false, right: false } : prev));
+      return;
+    }
+    const nextLeft = el.scrollLeft > 2;
+    const nextRight = el.scrollLeft + el.clientWidth < el.scrollWidth - 2;
+    setScrollOverflow((prev) =>
+      prev.left === nextLeft && prev.right === nextRight ? prev : { left: nextLeft, right: nextRight },
+    );
+  }, []);
+
+  useEffect(() => {
+    const el = listRef.current;
+    syncScrollOverflow();
+    if (!el) return;
+    const handleResize = () => syncScrollOverflow();
+    window.addEventListener('resize', handleResize);
+    const observer = typeof ResizeObserver === 'function'
+      ? new ResizeObserver(() => syncScrollOverflow())
+      : null;
+    observer?.observe(el);
+    return () => {
+      window.removeEventListener('resize', handleResize);
+      observer?.disconnect();
+    };
+  }, [activeSection, visibleSleep.length, dietWeek.days.length, showAllSleep, syncScrollOverflow]);
+
+  const handleRailWheel = useCallback((event: React.WheelEvent<HTMLDivElement>) => {
+    const el = event.currentTarget;
+    if (
+      el.scrollWidth <= el.clientWidth
+      || el.scrollHeight > el.clientHeight + 2
+      || Math.abs(event.deltaY) <= Math.abs(event.deltaX)
+      || event.deltaY === 0
+    ) {
+      return;
+    }
+    const maxScrollLeft = Math.max(0, el.scrollWidth - el.clientWidth);
+    const nextLeft = Math.max(0, Math.min(maxScrollLeft, el.scrollLeft + event.deltaY));
+    if (nextLeft !== el.scrollLeft) {
+      event.preventDefault();
+      el.scrollLeft = nextLeft;
+      syncScrollOverflow();
+    }
+  }, [syncScrollOverflow]);
+
+  const scrollRailBy = useCallback((direction: -1 | 1) => {
+    const el = listRef.current;
+    if (!el) return;
+    const step = Math.max(180, Math.round(el.clientWidth * 0.65));
+    const maxScrollLeft = Math.max(0, el.scrollWidth - el.clientWidth);
+    const nextLeft = Math.max(0, Math.min(maxScrollLeft, el.scrollLeft + direction * step));
+    if (typeof el.scrollBy === 'function') {
+      el.scrollBy({ left: direction * step, behavior: 'smooth' });
+    } else {
+      el.scrollLeft = nextLeft;
+    }
+    syncScrollOverflow();
+  }, [syncScrollOverflow]);
+
+  const renderRailListWrap = (children: React.ReactNode) => (
+    <div
+      className={`health-rail__list-wrap${scrollOverflow.left ? ' can-scroll-left' : ''}${scrollOverflow.right ? ' can-scroll-right' : ''}`}
+    >
+      <button
+        type="button"
+        className="health-rail__scroll-btn is-prev"
+        aria-label="向左滚动最近记录"
+        data-testid="health-rail-scroll-prev"
+        hidden={!scrollOverflow.left}
+        onClick={() => scrollRailBy(-1)}
+      >
+        <FigmaIcon name="chevron-left" size={14} className="i" aria-hidden={true} />
+      </button>
+      <div
+        ref={listRef}
+        className={`health-rail__list ${listScrollbar.scrollbarClassName}`}
+        data-overlay-scrollbar="none"
+        onScroll={(event) => {
+          listScrollbar.handleScroll(event);
+          syncScrollOverflow();
+        }}
+        onWheel={handleRailWheel}
+        data-testid={listTestId}
+      >
+        {children}
+      </div>
+      <button
+        type="button"
+        className="health-rail__scroll-btn is-next"
+        aria-label="向右滚动最近记录"
+        data-testid="health-rail-scroll-next"
+        hidden={!scrollOverflow.right}
+        onClick={() => scrollRailBy(1)}
+      >
+        <FigmaIcon name="chevron-right" size={14} className="i" aria-hidden={true} />
+      </button>
+    </div>
+  );
+
   if (activeSection === 'sleep') {
     return (
       <>
@@ -165,14 +274,8 @@ const HealthRecentRail: React.FC<HealthRecentRailProps> = ({
           ]}
           onChange={(value) => setShowAllSleep(value === 'all')}
         />
-        <div
-          ref={listRef}
-          className={`health-rail__list ${listScrollbar.scrollbarClassName}`}
-          data-overlay-scrollbar="none"
-          onScroll={listScrollbar.handleScroll}
-          data-testid={listTestId}
-        >
-          {visibleSleep.length ? visibleSleep.map((record) => {
+        {renderRailListWrap(
+          visibleSleep.length ? visibleSleep.map((record) => {
             const win = resolveSleepWindow(record);
             const weekday = record.date === effectiveTodayText ? '今天' : weekdayLabel(record.date);
             const isSelected = record.date === selectedDateText;
@@ -216,8 +319,8 @@ const HealthRecentRail: React.FC<HealthRecentRailProps> = ({
             );
           }) : (
             <div className="fav-empty-note" data-testid="health-rail-empty">暂无睡眠记录</div>
-          )}
-        </div>
+          ),
+        )}
         <div className="health-rail__foot">
           <div className="health-rail__stat">
             <span>7 晚均入睡</span>
@@ -238,14 +341,8 @@ const HealthRecentRail: React.FC<HealthRecentRailProps> = ({
         <span>最近饮食与饮水</span>
         <span className="health-rail__count">7 天</span>
       </div>
-      <div
-        ref={listRef}
-        className={`health-rail__list ${listScrollbar.scrollbarClassName}`}
-        data-overlay-scrollbar="none"
-        onScroll={listScrollbar.handleScroll}
-        data-testid={listTestId}
-      >
-        {dietWeek.days.map((day) => {
+      {renderRailListWrap(
+        dietWeek.days.map((day) => {
           const weekday = day.date === effectiveTodayText ? '今天' : weekdayLabel(day.date);
           const isSelected = day.date === selectedDateText;
           return (
@@ -287,8 +384,8 @@ const HealthRecentRail: React.FC<HealthRecentRailProps> = ({
               </span>
             </button>
           );
-        })}
-      </div>
+        }),
+      )}
       <div className="health-rail__foot">
         <div className="health-rail__stat">
           <span>7 天饮水达标</span>

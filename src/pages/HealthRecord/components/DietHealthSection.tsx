@@ -74,6 +74,7 @@ const DietHealthSection: React.FC<DietHealthSectionProps> = ({
   const [prefilledSlot, setPrefilledSlot] = useState<PrefilledSlot | null>(null);
   const dietFetchSeqRef = useRef(0);
   const waterAndSettingsFetchSeqRef = useRef(0);
+  const prefillNonceRef = useRef(0);
   const effectiveDayStartHour = dayStartHourProp ?? dbDayStartHour;
   const hookTodayText = useLogicalToday(effectiveDayStartHour, { enabled: !todayTextProp });
   const computedTodayText = useMemo(() => {
@@ -449,7 +450,7 @@ const DietHealthSection: React.FC<DietHealthSectionProps> = ({
                 onFillSlot={(mealType, time) => {
                   setEditingRecord(null);
                   setActiveFavorite(null);
-                  setPrefilledSlot({ mealType, time, nonce: Date.now() });
+                  setPrefilledSlot({ mealType, time, nonce: ++prefillNonceRef.current });
                   window.dispatchEvent(new CustomEvent(HEALTH_RECORD_SCROLL_TOP_EVENT));
                 }}
               />

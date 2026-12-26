@@ -11,17 +11,45 @@ interface FocusCompletionReminderDeps {
   showToast?: (payload: GlobalToastPayload) => void;
 }
 
+const defaultReminderAudioCache = new Map<string, HTMLAudioElement>();
+
+const getCachedReminderAudio = (src: string): HTMLAudioElement => {
+  const cached = defaultReminderAudioCache.get(src);
+  if (cached) {
+    cached.currentTime = 0;
+    return cached;
+  }
+  const created = new Audio(src);
+  defaultReminderAudioCache.set(src, created);
+  return created;
+};
+
 const playReminderSfx = async (
   fileName: 'end' | 'break',
   readSettings: () => Promise<AppSettings>,
-  createAudio: (src: string) => Pick<HTMLAudioElement, 'volume' | 'play'>,
+  customCreateAudio?: FocusCompletionReminderDeps['createAudio'],
 ): Promise<boolean> => {
   try {
     const settings = await readSettings();
     if (settings.focus?.sounds?.enabled === false) {
       return false;
     }
-    const audio = createAudio(resolveAppAssetUrl(`sounds/${fileName}.ogg`));
+    const src = resolveAppAssetUrl(`sounds/${fileName}.ogg`);
+    const audio = customCreateAudio
+      ? customCreateAudio(src)
+      : getCachedReminderAudio(src);
+    if (customCreateAudio) {
+      const el = audio as Partial<HTMLAudioElement>;
+      if (typeof el.addEventListener === 'function') {
+        const cleanup = () => {
+          el.pause?.();
+          el.removeAttribute?.('src');
+          el.load?.();
+        };
+        el.addEventListener('ended', cleanup, { once: true });
+        el.addEventListener('error', cleanup, { once: true });
+      }
+    }
     audio.volume = clampAudioVolume(settings.focus?.sounds?.volume, 50);
     await audio.play().catch(() => undefined);
     return true;
@@ -41,7 +69,7 @@ export const notifyFocusSessionCompleted = async (
 
   const {
     readSettings = readSettingsSnapshot,
-    createAudio = (src) => new Audio(src),
+    createAudio,
     showToast = showGlobalToast,
   } = deps;
 
@@ -64,7 +92,7 @@ export const notifyFocusPhaseChanged = async (
 
   const {
     readSettings = readSettingsSnapshot,
-    createAudio = (src) => new Audio(src),
+    createAudio,
   } = deps;
 
   await playReminderSfx('break', readSettings, createAudio);

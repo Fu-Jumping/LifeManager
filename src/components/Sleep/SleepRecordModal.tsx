@@ -516,7 +516,10 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
       }
       console.error(error);
       if (openSessionRef.current === session) {
-        safeMessage.error('保存失败');
+        const domainMessage = error instanceof Error && error.message.includes('已被删除')
+          ? error.message
+          : '保存失败';
+        safeMessage.error(domainMessage);
       }
     } finally {
       if (openSessionRef.current === session) {

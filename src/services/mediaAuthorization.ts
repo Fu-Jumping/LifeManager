@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { extractMarkdownImageSources } from '../utils/markdownUtils';
 import {
@@ -162,43 +162,72 @@ export const useAuthorizedLocalMediaUrl = (source: MediaSource) => {
   return useAuthorizedResolvedLocalMediaUrl(source, displayUrl);
 };
 
+export const getMediaSourceKeyPart = (source: MediaSource): string => {
+  if (!source) {
+    return '';
+  }
+  if (source.startsWith('data:') && source.length > 256) {
+    const mid = Math.floor(source.length / 2);
+    return `data:${source.length}:${source.slice(0, 64)}:${source.slice(mid - 32, mid + 32)}:${source.slice(-64)}`;
+  }
+  return source;
+};
+
 export const useAuthorizedLocalMediaUrls = (sources: MediaSource[]) => {
   const sourceKey = useMemo(
-    () => JSON.stringify(sources.map((source) => source ?? null)),
+    () =>
+      sources
+        .map((source) => {
+          const part = getMediaSourceKeyPart(source);
+          return `${part.length}:${part}`;
+        })
+        .join('|'),
     [sources],
   );
-  const sourceValues = useMemo(
-    () => JSON.parse(sourceKey) as (string | null)[],
-    [sourceKey],
-  );
-  const displayUrls = useMemo(() => sourceValues.map((source) => resolveLocalMediaDisplayUrl(source)), [sourceValues]);
-  const filePaths = useMemo(() => sourceValues.map((source) => localMediaSourceToFilePath(source)), [sourceValues]);
-  const [urls, setUrls] = useState(() =>
-    displayUrls.map((displayUrl, index) => (shouldResolveImmediately(filePaths[index]) ? displayUrl : '')),
+  const prevSourceKeyRef = useRef<string | null>(null);
+  const latestSourcesRef = useRef(sources);
+  const [urls, setUrls] = useState<string[]>(() =>
+    sources.map((source) => {
+      const filePath = localMediaSourceToFilePath(source);
+      return shouldResolveImmediately(filePath) ? resolveLocalMediaDisplayUrl(source) : '';
+    }),
   );
 
   useEffect(() => {
+    latestSourcesRef.current = sources;
+  });
+
+  useEffect(() => {
     let cancelled = false;
+    const currentSources = latestSourcesRef.current;
+    const sourceValues = currentSources.map((source) => source ?? null);
+    const displayUrls = sourceValues.map((source) => resolveLocalMediaDisplayUrl(source));
+    const filePaths = sourceValues.map((source) => localMediaSourceToFilePath(source));
 
     const buildResolvedUrls = () =>
       displayUrls.map((displayUrl, index) =>
         shouldResolveImmediately(filePaths[index]) ? displayUrl : '',
       );
 
+    prevSourceKeyRef.current = sourceKey;
     setUrls(buildResolvedUrls());
 
     const pendingSources = sourceValues.filter((_, index) => !shouldResolveImmediately(filePaths[index]));
-    if (pendingSources.length === 0) return;
+    if (pendingSources.length === 0) {
+      return () => {
+        cancelled = true;
+      };
+    }
 
     void ensureLocalMediaAuthorized(pendingSources)
       .then(() => {
-        if (!cancelled) {
+        if (!cancelled && prevSourceKeyRef.current === sourceKey) {
           setUrls(buildResolvedUrls());
         }
       })
       .catch((error) => {
         console.error('Failed to authorize local media sources', pendingSources, error);
-        if (!cancelled) {
+        if (!cancelled && prevSourceKeyRef.current === sourceKey) {
           setUrls(buildResolvedUrls());
         }
       });
@@ -206,7 +235,7 @@ export const useAuthorizedLocalMediaUrls = (sources: MediaSource[]) => {
     return () => {
       cancelled = true;
     };
-  }, [displayUrls, filePaths, sourceValues]);
+  }, [sourceKey]);
 
   return urls;
 };

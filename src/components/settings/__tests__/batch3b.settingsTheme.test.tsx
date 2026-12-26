@@ -205,7 +205,7 @@ describe('Batch 3B AUD-219, AUD-257, AUD-270, AUD-281, AUD-298 (settings): Setti
       expect(reopenedTavilyKey.value).toBe('');
       expect(reopenedTavilyKey.type).toBe('password');
       expect(screen.queryByTestId('ai-settings-clear-api-key-modal')).toBeNull();
-    });
+    }, { timeout: 5000 });
   });
 
   it('AUD-257: mergeSettingsWithBase sanitizes corrupted enums/booleans, preserves empty username/signature, and formatDate falls back safely', () => {

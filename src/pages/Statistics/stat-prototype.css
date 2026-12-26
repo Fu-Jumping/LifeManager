@@ -198,6 +198,7 @@
   gap: 2px;
   background: var(--lm-paper-bg);
   border: 1px solid var(--lm-paper-line);
+  overflow: visible;
 }
 .stat-shell .wb-topbar .tm-tablist > .seg-thumb {
   inset-block: 2px;
@@ -1090,13 +1091,17 @@
     min-inline-size: 0;
     max-inline-size: 100%;
   }
-  .stat-shell .wb-topbar__left > .tm-tablist {
-    max-inline-size: calc(100cqi - 160px);
-    overflow-x: auto;
+  .stat-shell .wb-topbar .wb-topbar__left > .tm-tablist {
+    max-inline-size: none;
+    overflow: visible;
+    flex-shrink: 0;
   }
   .stat-shell .wb-topbar .tm-tablist .tm-tab {
-    padding: 5px 9px;
-    gap: 5px;
+    padding: 5px 8px;
+    gap: 4px;
+  }
+  .stat-shell .wb-topbar .tm-tablist .tm-tab .i {
+    display: none;
   }
   .stat-shell .wb-topbar__left > .cal-semester-note {
     min-inline-size: 0;
@@ -1129,6 +1134,11 @@
   }
   .stat-shell .stat-chart-section:not(.is-wide) .stat-hour-strip {
     grid-template-columns: repeat(auto-fit, minmax(74px, 1fr));
+  }
+}
+@container stat-stage (inline-size < 520px) {
+  .stat-shell .wb-topbar .wb-topbar__left {
+    flex-wrap: wrap;
   }
 }
 
