@@ -86,6 +86,9 @@ interface MetaRow {
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
+const stripUtf8Bom = (raw: string): string =>
+  raw.charCodeAt(0) === 0xfeff ? raw.slice(1) : raw;
+
 /** 备份 / 归档文件名的时间戳段：YYYYMMDD-HHmmss（本地时间）。 */
 const formatTimestamp = (date: Date): string => {
   const pad = (value: number): string => String(value).padStart(2, '0');
@@ -198,9 +201,22 @@ export const countCollections = (data: Partial<DBData> | null | undefined): Reco
   return counts;
 };
 
+const normalizeJournalsValue = (value: unknown): Record<string, unknown> => {
+  if (!isPlainObject(value)) {
+    return {};
+  }
+  const normalized: Record<string, unknown> = {};
+  for (const [dateKey, entry] of Object.entries(value)) {
+    if (isPlainObject(entry)) {
+      normalized[dateKey] = entry;
+    }
+  }
+  return normalized;
+};
+
 /**
  * 校验比对前的逐集合形状归一：
- * - journals 缺席/null → {}；
+ * - journals 缺席/null → {}（源端同步过滤非对象条目，与 `decodeJournals` 对齐）；
  * - settings 缺席/null/空对象 `{}` → undefined（与 `decodeSettings([]) === undefined` 对齐）；
  * - 实体数组缺席/null → []；源端（deduplicateEntities=true）按 SQLite `ext_id` 口径去重。
  */
@@ -210,7 +226,9 @@ const normalizeCollectionValue = (
   deduplicateEntities: boolean,
 ): unknown => {
   if ((MAP_COLLECTIONS as readonly string[]).includes(collection)) {
-    return isPlainObject(value) ? value : {};
+    return deduplicateEntities
+      ? normalizeJournalsValue(value)
+      : (isPlainObject(value) ? value : {});
   }
   if ((KV_COLLECTIONS as readonly string[]).includes(collection)) {
     return normalizeSettingsValue(value);
@@ -223,15 +241,25 @@ const normalizeCollectionValue = (
     : value;
 };
 
-/** 迁移入库前预处理：全 24 实体集合去重 + 空 settings `{}` 归一化为 undefined（不修改原源对象）。 */
+/** 迁移入库前预处理：全 24 实体集合去重 + journals 非对象条目过滤 + 空 settings `{}` 归一化为 undefined（不修改原源对象）。 */
 const prepareMigrationSource = (raw: Record<string, unknown>): Record<string, unknown> => {
   const deduped = deduplicateEntityCollections(raw as Partial<DBData>) as Record<string, unknown>;
   const normalizedSettings = normalizeSettingsValue(deduped.settings);
-  if (normalizedSettings === deduped.settings) {
+  const hasJournals = Object.prototype.hasOwnProperty.call(deduped, 'journals');
+  const normalizedJournals = hasJournals ? normalizeJournalsValue(deduped.journals) : undefined;
+  const journalsChanged =
+    hasJournals
+    && (
+      !isPlainObject(deduped.journals)
+      || Object.keys(normalizedJournals!).length !== Object.keys(deduped.journals).length
+    );
+
+  if (normalizedSettings === deduped.settings && !journalsChanged) {
     return deduped;
   }
   return {
     ...deduped,
+    ...(journalsChanged ? { journals: normalizedJournals } : {}),
     settings: normalizedSettings,
   };
 };
@@ -281,8 +309,9 @@ export const verifyMigration = (source: unknown, store: Pick<StoreHandle, 'data'
 
 /** 新开只读连接从磁盘读回 26 键快照（步骤 5b 的「重连读回」，读后立即关闭释放句柄）。 */
 const readSnapshotFromDisk = (sqlitePath: string): DBData => {
-  const db = new Database(sqlitePath, { readonly: true });
+  const db = new Database(sqlitePath, { readonly: true, timeout: 5000 });
   try {
+    db.pragma('busy_timeout = 5000');
     const snapshot: Record<string, unknown> = {};
     for (const collection of ARRAY_COLLECTIONS) {
       const rows = db
@@ -307,8 +336,9 @@ const readSnapshotFromDisk = (sqlitePath: string): DBData => {
 
 /** 用独立短连接单事务写一行 meta（SqliteStore 不暴露连接，见文件头第 6 步说明）。 */
 const writeMetaRow = (sqlitePath: string, key: string, value: string): void => {
-  const db = new Database(sqlitePath);
+  const db = new Database(sqlitePath, { timeout: 5000 });
   try {
+    db.pragma('busy_timeout = 5000');
     db.transaction(() => {
       db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run(key, value);
     })();
@@ -390,7 +420,7 @@ export const migrateJsonToSqlite = async (
     // 步骤 2 —— 读取并解析源 db.json（只认本体；解析失败 → 抛错走回退，源文件不动）
     let source: unknown;
     try {
-      source = JSON.parse(fs.readFileSync(jsonPath, 'utf8'));
+      source = JSON.parse(stripUtf8Bom(fs.readFileSync(jsonPath, 'utf8')));
     } catch (parseError) {
       throw new Error(`Failed to parse ${jsonPath}: ${(parseError as Error).message}`);
     }

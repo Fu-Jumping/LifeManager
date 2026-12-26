@@ -4,14 +4,18 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import * as atomicFileModule from './external/atomicFile';
 import {
   normalizeImageExportDir,
   normalizeSavedImageExtension,
   resolveAvailableImagePath,
   sanitizeExportFileName,
   saveImageToDefaultPath,
+  saveImageToDialogPath,
 } from './saveImage';
+
+const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const makePngBytes = (tag = 'ok') => Buffer.concat([PNG_MAGIC, Buffer.from(tag, 'utf8')]);
+const makePngDataUrl = (tag = 'ok') => `data:image/png;base64,${makePngBytes(tag).toString('base64')}`;
 
 describe('saveImageToDefaultPath', () => {
   const tempDirs: string[] = [];
@@ -33,30 +37,32 @@ describe('saveImageToDefaultPath', () => {
 
     await expect(
       saveImageToDefaultPath({
-        data: 'data:image/png;base64,AAAA',
+        data: makePngDataUrl(),
         fileName: 'summary.png',
         defaultPath: missingDir,
       }),
     ).resolves.toEqual({
       canceled: true,
+      success: false,
       error: '导出路径不存在，请重新设置后重试',
+      errorCode: 'ENOENT',
+      errorMessage: '导出路径不存在，请重新设置后重试',
       normalizedDir: path.resolve(missingDir),
     });
   });
 
-  it('normalizes an image default path to its parent directory and writes the image file', async () => {
+  it('treats defaultPath with directory semantics (AUD-092/AUD-093) and rejects non-directory or relative paths', async () => {
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lifemanager-save-image-'));
     tempDirs.push(tempDir);
 
     const nestedDir = path.join(tempDir, 'exports');
     fs.mkdirSync(nestedDir, { recursive: true });
 
-    const explicitPath = path.join(nestedDir, 'old-preview.jpg');
-
+    const pngBytes = makePngBytes('summary');
     const result = await saveImageToDefaultPath({
-      data: 'data:image/png;base64,AAAA',
+      data: `data:image/png;base64,${pngBytes.toString('base64')}`,
       fileName: 'summary.png',
-      defaultPath: explicitPath,
+      defaultPath: nestedDir,
     });
 
     expect(result).toEqual({
@@ -66,7 +72,36 @@ describe('saveImageToDefaultPath', () => {
     });
 
     const saved = await fs.promises.readFile(path.join(nestedDir, 'summary.png'));
-    expect(saved.equals(Buffer.from('AAAA', 'base64'))).toBe(true);
+    expect(saved.equals(pngBytes)).toBe(true);
+
+    // Passing a file as defaultPath fails with ENOTDIR instead of silently writing to its parent
+    const existingFile = path.join(nestedDir, 'summary.png');
+    await expect(
+      saveImageToDefaultPath({
+        data: makePngDataUrl(),
+        fileName: 'other.png',
+        defaultPath: existingFile,
+      }),
+    ).resolves.toMatchObject({
+      canceled: true,
+      success: false,
+      errorCode: 'ENOTDIR',
+      normalizedDir: existingFile,
+    });
+
+    // Relative defaultPath is rejected cleanly with INVALID_EXPORT_DIR
+    await expect(
+      saveImageToDefaultPath({
+        data: makePngDataUrl(),
+        fileName: 'rel.png',
+        defaultPath: 'relative/exports',
+      }),
+    ).resolves.toMatchObject({
+      canceled: true,
+      success: false,
+      errorCode: 'INVALID_EXPORT_DIR',
+      normalizedDir: '',
+    });
   });
 
   it('does not overwrite an existing export file in the default directory', async () => {
@@ -77,8 +112,9 @@ describe('saveImageToDefaultPath', () => {
     fs.mkdirSync(nestedDir, { recursive: true });
     await fs.promises.writeFile(path.join(nestedDir, 'summary.png'), Buffer.from('old'));
 
+    const nextBytes = makePngBytes('next');
     const result = await saveImageToDefaultPath({
-      data: 'data:image/png;base64,AAAA',
+      data: `data:image/png;base64,${nextBytes.toString('base64')}`,
       fileName: 'summary.png',
       defaultPath: nestedDir,
     });
@@ -92,36 +128,54 @@ describe('saveImageToDefaultPath', () => {
     const original = await fs.promises.readFile(path.join(nestedDir, 'summary.png'));
     const next = await fs.promises.readFile(path.join(nestedDir, 'summary (2).png'));
     expect(original.equals(Buffer.from('old'))).toBe(true);
-    expect(next.equals(Buffer.from('AAAA', 'base64'))).toBe(true);
+    expect(next.equals(nextBytes)).toBe(true);
   });
 
-  it('decodes extended image data-URL subtypes, sanitizes unsafe filenames, and leaves no .tmp residue (N-5)', async () => {
+  it('AUD-093: enforces PNG-only payloads with magic bytes, sanitizes unsafe filenames, and leaves no .tmp residue', async () => {
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lifemanager-save-image-n5-'));
     tempDirs.push(tempDir);
     const exportDir = path.join(tempDir, 'exports');
     fs.mkdirSync(exportDir, { recursive: true });
 
-    const payload = Buffer.from('png-test-bytes').toString('base64');
+    const pngBytes = makePngBytes('png-test-bytes');
     const result1 = await saveImageToDefaultPath({
-      data: `data:image/x-png;base64,${payload}`,
+      data: `data:image/png;base64,${pngBytes.toString('base64')}`,
       fileName: '../bad:name?.png',
       defaultPath: exportDir,
     });
     expect(result1.canceled).toBe(false);
     expect(path.dirname(result1.filePath!)).toBe(exportDir);
     expect(path.basename(result1.filePath!)).toBe('badname.png');
-    expect(
-      (await fs.promises.readFile(result1.filePath!)).equals(Buffer.from('png-test-bytes')),
-    ).toBe(true);
+    expect((await fs.promises.readFile(result1.filePath!)).equals(pngBytes)).toBe(true);
 
     const result2 = await saveImageToDefaultPath({
-      data: `data:image/svg+xml;base64,${payload}`,
+      data: `data:image/png;base64,${pngBytes.toString('base64')}`,
       fileName: '.png',
       defaultPath: exportDir,
     });
     expect(result2.canceled).toBe(false);
     expect(path.basename(result2.filePath!)).toBe('image.png');
     expect(fs.readdirSync(exportDir).filter((name) => name.includes('.tmp'))).toEqual([]);
+
+    // Rejects non-PNG subtypes, invalid base64, and non-PNG magic headers
+    for (const invalidPayload of [
+      `data:image/x-png;base64,${pngBytes.toString('base64')}`,
+      `data:image/svg+xml;base64,${Buffer.from('<svg></svg>').toString('base64')}`,
+      `data:image/jpeg;base64,${Buffer.from([0xff, 0xd8, 0xff, 0xe0]).toString('base64')}`,
+      'data:image/png;base64,not*valid*b64!',
+      `data:image/png;base64,${Buffer.from('not-a-png-header').toString('base64')}`,
+    ]) {
+      const rejected = await saveImageToDefaultPath({
+        data: invalidPayload,
+        fileName: 'bad-payload.png',
+        defaultPath: exportDir,
+      });
+      expect(rejected).toMatchObject({
+        canceled: true,
+        success: false,
+        errorCode: 'SAVE_IMAGE_FAILED',
+      });
+    }
   });
 
   it('NT-7: preserves dotted names, enforces .png output extension, and bounds collision lookup', async () => {
@@ -134,10 +188,10 @@ describe('saveImageToDefaultPath', () => {
     expect(sanitizeExportFileName('v1.2')).toEqual({ name: 'v1.2', ext: '.png' });
     expect(sanitizeExportFileName('nul.jpg')).toEqual({ name: 'export_nul', ext: '.jpg' });
 
-    const payload = Buffer.from('png-bytes').toString('base64');
+    const payload = makePngDataUrl('png-bytes');
 
     const dottedRes = await saveImageToDefaultPath({
-      data: `data:image/png;base64,${payload}`,
+      data: payload,
       fileName: '2026.12.24',
       defaultPath: exportDir,
     });
@@ -145,7 +199,7 @@ describe('saveImageToDefaultPath', () => {
     expect(path.basename(dottedRes.filePath!)).toBe('2026.12.24.png');
 
     const jpgRes = await saveImageToDefaultPath({
-      data: `data:image/png;base64,${payload}`,
+      data: payload,
       fileName: 'export.jpg',
       defaultPath: exportDir,
     });
@@ -157,19 +211,23 @@ describe('saveImageToDefaultPath', () => {
     await expect(resolveAvailableImagePath(exportDir, 'cap.png', 2)).rejects.toThrow(/同名导出图片过多/);
   });
 
-  it('T04-03: catches write permission errors (EACCES/EPERM) instead of rejecting and returns structured error result', async () => {
+  it('T04-03 / AUD-093: detects unwritable directories via probe file and returns structured EACCES error', async () => {
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lifemanager-save-image-eacces-'));
     tempDirs.push(tempDir);
     const exportDir = path.join(tempDir, 'protected');
     fs.mkdirSync(exportDir, { recursive: true });
 
-    const writeSpy = vi.spyOn(atomicFileModule, 'atomicWriteFileSafe').mockRejectedValueOnce(
-      Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' }),
-    );
+    const origOpen = fs.promises.open.bind(fs.promises);
+    const openSpy = vi.spyOn(fs.promises, 'open').mockImplementation(async (targetPath, ...rest) => {
+      if (String(targetPath).includes('.lm-p-')) {
+        throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
+      }
+      return origOpen(targetPath, ...(rest as [fs.OpenMode?, fs.Mode?]));
+    });
 
     try {
       const result = await saveImageToDefaultPath({
-        data: 'data:image/png;base64,AAAA',
+        data: makePngDataUrl(),
         fileName: 'summary.png',
         defaultPath: exportDir,
       });
@@ -178,27 +236,31 @@ describe('saveImageToDefaultPath', () => {
         canceled: true,
         success: false,
         errorCode: 'EACCES',
-        errorMessage: '导出路径没有写入权限，请重新设置后重试',
-        error: '导出路径没有写入权限，请重新设置后重试',
+        errorMessage: '导出路径不可写，请重新设置后重试',
+        error: '导出路径不可写，请重新设置后重试',
         normalizedDir: exportDir,
       });
     } finally {
-      writeSpy.mockRestore();
+      openSpy.mockRestore();
     }
   });
 
-  it('T02-08: normalizeSavedImageExtension increments _1/_2 suffix when forced .png rewrite collides with existing file', async () => {
+  it('T02-08 / AUD-093: normalizeSavedImageExtension appends .png to extensionless names and uses consistent (2)/(3) collision suffixes', async () => {
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lifemanager-save-image-t0208-'));
     tempDirs.push(tempDir);
+
+    const noExtChoice = path.join(tempDir, 'daily');
+    expect(normalizeSavedImageExtension(noExtChoice)).toBe(path.join(tempDir, 'daily.png'));
 
     const jpgChoice = path.join(tempDir, 'daily.jpg');
     expect(normalizeSavedImageExtension(jpgChoice)).toBe(path.join(tempDir, 'daily.png'));
 
     await fs.promises.writeFile(path.join(tempDir, 'daily.png'), Buffer.from('existing-0'));
-    expect(normalizeSavedImageExtension(jpgChoice)).toBe(path.join(tempDir, 'daily_1.png'));
+    expect(normalizeSavedImageExtension(jpgChoice)).toBe(path.join(tempDir, 'daily (2).png'));
+    expect(normalizeSavedImageExtension(noExtChoice)).toBe(path.join(tempDir, 'daily (2).png'));
 
-    await fs.promises.writeFile(path.join(tempDir, 'daily_1.png'), Buffer.from('existing-1'));
-    expect(normalizeSavedImageExtension(jpgChoice)).toBe(path.join(tempDir, 'daily_2.png'));
+    await fs.promises.writeFile(path.join(tempDir, 'daily (2).png'), Buffer.from('existing-1'));
+    expect(normalizeSavedImageExtension(jpgChoice)).toBe(path.join(tempDir, 'daily (3).png'));
 
     // Explicit .png path already confirmed by OS save dialog is returned unchanged
     const explicitPng = path.join(tempDir, 'daily.png');
@@ -208,19 +270,81 @@ describe('saveImageToDefaultPath', () => {
     );
   });
 
-  it('T04-10: normalizeImageExportDir normalizes bare Windows drive D: and keeps directories ending with .png', async () => {
+  it('T04-10 / AUD-093: normalizeImageExportDir normalizes bare Windows drive D: to D:\\, preserves .png directories with treatAsDirectory, and rejects relative paths', async () => {
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lifemanager-save-image-t0410-'));
     tempDirs.push(tempDir);
 
     expect(normalizeImageExportDir('D:')).toBe('D:\\');
     expect(normalizeImageExportDir('d:')).toBe('d:\\');
+    expect(normalizeImageExportDir('relative\\dir')).toBe('');
 
     const dotPngDir = path.join(tempDir, 'shots.png');
     fs.mkdirSync(dotPngDir, { recursive: true });
     expect(normalizeImageExportDir(dotPngDir)).toBe(dotPngDir);
 
-    const trailingSlashDir = `${path.join(tempDir, 'future.png')}${path.sep}`;
-    expect(normalizeImageExportDir(trailingSlashDir)).toBe(path.join(tempDir, 'future.png'));
+    const nonexistentDotPngDir = path.join(tempDir, 'future.png');
+    expect(normalizeImageExportDir(nonexistentDotPngDir, { treatAsDirectory: true })).toBe(
+      nonexistentDotPngDir,
+    );
+
+    const trailingSlashDir = `${nonexistentDotPngDir}${path.sep}`;
+    expect(normalizeImageExportDir(trailingSlashDir)).toBe(nonexistentDotPngDir);
+  });
+
+  it('AUD-091 & AUD-093: saveImageToDialogPath serializes writes, normalizes extension, and reports long-path errors cleanly', async () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lifemanager-save-image-dialog-'));
+    tempDirs.push(tempDir);
+
+    // Extensionless dialog target gets .png appended and writes valid PNG bytes
+    const pngBytes = makePngBytes('dialog-ok');
+    const dialogRes = await saveImageToDialogPath({
+      data: `data:image/png;base64,${pngBytes.toString('base64')}`,
+      filePath: path.join(tempDir, 'exported-shot'),
+    });
+    expect(dialogRes).toEqual({
+      canceled: false,
+      filePath: path.join(tempDir, 'exported-shot.png'),
+    });
+    expect((await fs.promises.readFile(dialogRes.filePath!)).equals(pngBytes)).toBe(true);
+
+    // Concurrent saveImageToDefaultPath calls write distinct files via exclusive 'wx' without clobbering
+    const [r1, r2] = await Promise.all([
+      saveImageToDefaultPath({
+        data: makePngDataUrl('first'),
+        fileName: 'concurrent.png',
+        defaultPath: tempDir,
+      }),
+      saveImageToDefaultPath({
+        data: makePngDataUrl('second'),
+        fileName: 'concurrent.png',
+        defaultPath: tempDir,
+      }),
+    ]);
+    expect(r1.canceled).toBe(false);
+    expect(r2.canceled).toBe(false);
+    expect(new Set([r1.filePath, r2.filePath]).size).toBe(2);
+
+    // Long-path ENAMETOOLONG yields distinct readable message
+    const origStat = fs.promises.stat.bind(fs.promises);
+    const statSpy = vi.spyOn(fs.promises, 'stat').mockRejectedValueOnce(
+      Object.assign(new Error('ENAMETOOLONG'), { code: 'ENAMETOOLONG' }),
+    );
+    try {
+      const longPathRes = await saveImageToDefaultPath({
+        data: makePngDataUrl(),
+        fileName: 'long.png',
+        defaultPath: tempDir,
+      });
+      expect(longPathRes).toMatchObject({
+        canceled: true,
+        success: false,
+        errorCode: 'ENAMETOOLONG',
+        errorMessage: '保存路径过长，请换一个浅层目录或缩短文件名',
+      });
+    } finally {
+      statSpy.mockRestore();
+      void origStat;
+    }
   });
 
   it('AUD-052: rejects base64 image payloads exceeding MAX_SAVE_IMAGE_BASE64_LENGTH in write path', async () => {

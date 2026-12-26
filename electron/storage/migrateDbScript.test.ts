@@ -50,7 +50,7 @@ describe('scripts/migrate-db.cjs (T03-09)', () => {
     expect(stdout).not.toContain('缺少预期表');
   });
 
-  it('--dump-json 遇到损坏的 JSON 行时发出警告并跳过，不中断导出', async () => {
+  it('AUD-115: --dump-json 遇到损坏的 JSON 行时发出警告与校验错误并非零退出（不误报通过）', async () => {
     const dir = createTempDir('lm-migrate-script-corrupt-');
     const dbPath = path.join(dir, 'lifemanager.db');
     const outPath = path.join(dir, 'dump.json');
@@ -85,16 +85,78 @@ describe('scripts/migrate-db.cjs (T03-09)', () => {
       raw.close();
     }
 
-    const stdout = execFileSync(
+    let exitStatus = 0;
+    let combinedOutput = '';
+    try {
+      execFileSync(process.execPath, [scriptPath, '--db', dbPath, '--dump-json', outPath], {
+        encoding: 'utf8',
+      });
+    } catch (err: any) {
+      exitStatus = err.status ?? 1;
+      combinedOutput = `${err.stdout ?? ''}\n${err.stderr ?? ''}`;
+    }
+
+    expect(exitStatus).not.toBe(0);
+    expect(combinedOutput).toContain('跳过损坏行 tasks');
+    expect(combinedOutput).toContain('校验失败');
+    expect(combinedOutput).not.toContain('已通过导出回读校验');
+  });
+
+  it('AUD-115: rejects missing --db arg, rejects invalid schema_version (0/-1/1.5), warns on schema_version > 2, and writes dump atomically', async () => {
+    const { spawnSync } = await import('node:child_process');
+    const dir = createTempDir('lm-migrate-script-aud115-');
+    const dbPath = path.join(dir, 'lifemanager.db');
+    const store = SqliteStore.open(dbPath);
+    store.close();
+
+    // 1. Missing --db argument followed by --dump-json
+    const missingArg = spawnSync(
+      process.execPath,
+      [scriptPath, '--db', '--dump-json', path.join(dir, 'out.json')],
+      { encoding: 'utf8' },
+    );
+    expect(missingArg.status).not.toBe(0);
+    expect(`${missingArg.stdout}\n${missingArg.stderr}`).toContain('--db');
+
+    // 2. Invalid schema_version values (0, -1, 1.5) must fail inspection
+    for (const badVersion of ['0', '-1', '1.5']) {
+      const badDbPath = path.join(dir, `bad-${badVersion}.db`);
+      fs.copyFileSync(dbPath, badDbPath);
+      const raw = new Database(badDbPath);
+      try {
+        raw.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('schema_version', ?)").run(badVersion);
+      } finally {
+        raw.close();
+      }
+      const res = spawnSync(process.execPath, [scriptPath, '--db', badDbPath], { encoding: 'utf8' });
+      expect(res.status, `schema_version=${badVersion}`).not.toBe(0);
+    }
+
+    // 3. schema_version > 2 warns clearly and fails
+    const futureDbPath = path.join(dir, 'future.db');
+    fs.copyFileSync(dbPath, futureDbPath);
+    const futureRaw = new Database(futureDbPath);
+    try {
+      futureRaw.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('schema_version', '99')").run();
+    } finally {
+      futureRaw.close();
+    }
+    const futureRes = spawnSync(process.execPath, [scriptPath, '--db', futureDbPath], { encoding: 'utf8' });
+    expect(futureRes.status).not.toBe(0);
+    expect(`${futureRes.stdout}\n${futureRes.stderr}`).toMatch(/高于当前脚本|v99/);
+
+    // 4. Clean --dump-json replaces existing file atomically with zero .tmp residue
+    const outPath = path.join(dir, 'clean-dump.json');
+    fs.writeFileSync(outPath, '{"stale":true}', 'utf8');
+    const cleanRes = spawnSync(
       process.execPath,
       [scriptPath, '--db', dbPath, '--dump-json', outPath],
       { encoding: 'utf8' },
     );
-    expect(stdout).toContain('已通过导出回读校验');
-    const dumped = JSON.parse(fs.readFileSync(outPath, 'utf8')) as {
-      tasks: Array<{ id: string }>;
-    };
-    expect(dumped.tasks.some((t) => t.id === 't-ok')).toBe(true);
-    expect(dumped.tasks.some((t) => t.id === 't-bad')).toBe(false);
+    expect(cleanRes.status).toBe(0);
+    expect(`${cleanRes.stdout}\n${cleanRes.stderr}`).toContain('已通过导出回读校验');
+    const parsedDump = JSON.parse(fs.readFileSync(outPath, 'utf8'));
+    expect(Array.isArray(parsedDump.tasks)).toBe(true);
+    expect(fs.readdirSync(dir).filter((f) => f.includes('.tmp'))).toEqual([]);
   });
 });

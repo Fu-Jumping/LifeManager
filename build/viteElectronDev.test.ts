@@ -7,7 +7,7 @@ import {
 } from './viteElectronDev';
 
 describe('vite electron dev helpers', () => {
-  it('passes the current dev server URL into Electron startup env', async () => {
+  it('passes the current dev server URL into Electron startup env without --no-sandbox by default (AUD-106)', async () => {
     const startup = vi.fn<ElectronStartup>(async () => undefined);
 
     await startElectronDevApp(startup, {
@@ -17,7 +17,7 @@ describe('vite electron dev helpers', () => {
     });
 
     expect(startup).toHaveBeenCalledWith(
-      ['.', '--no-sandbox'],
+      ['.'],
       {
         env: expect.objectContaining({
           VITE_DEV_SERVER_URL: 'http://localhost:5173/',
@@ -26,6 +26,21 @@ describe('vite electron dev helpers', () => {
       },
     );
     expect(startup.mock.calls[0]?.[1]?.env?.ELECTRON_RUN_AS_NODE).toBeUndefined();
+
+    startup.mockClear();
+    await startElectronDevApp(startup, {
+      VITE_DEV_SERVER_URL: 'http://localhost:5173/',
+      LM_ELECTRON_NO_SANDBOX: '1',
+    });
+    expect(startup).toHaveBeenCalledWith(
+      ['.', '--no-sandbox'],
+      {
+        env: expect.objectContaining({
+          VITE_DEV_SERVER_URL: 'http://localhost:5173/',
+          LM_ELECTRON_NO_SANDBOX: '1',
+        }),
+      },
+    );
   });
 
   it('creates a clean Electron env snapshot without ELECTRON_RUN_AS_NODE', () => {

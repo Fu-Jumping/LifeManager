@@ -94,6 +94,17 @@ describe('Round 4 Slice A — Electron security & bridge hardening', () => {
     const sameAuxEvent = { preventDefault: vi.fn() };
     navHandlers.willNavigate?.(sameAuxEvent, 'http://localhost:5173/?focusFloating=1');
     expect(sameAuxEvent.preventDefault).not.toHaveBeenCalled();
+
+    // AUD-103: main window mode with rejectAuxiliaryQueryParams blocks ?notes-export=1 and ?focusFloating=1
+    expect(
+      isAllowedAppNavigation('http://localhost:5173/?notes-export=1', allowedOrigins, allowedFiles, undefined, true),
+    ).toBe(false);
+    expect(
+      isAllowedAppNavigation('http://localhost:5173/?focusFloating=1', allowedOrigins, allowedFiles, undefined, true),
+    ).toBe(false);
+    expect(
+      isAllowedAppNavigation('http://localhost:5173/', allowedOrigins, allowedFiles, undefined, true),
+    ).toBe(true);
   });
 
   it('E-02: blocks auxiliary or foreign senders on privileged IPC guard', () => {

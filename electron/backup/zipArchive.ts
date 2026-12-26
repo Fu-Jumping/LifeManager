@@ -972,8 +972,9 @@ export const writeZipFileFromEntries = async (
   }
 
   const resolvedTarget = path.resolve(targetZipPath);
-  await fs.mkdir(path.dirname(resolvedTarget), { recursive: true });
-  const tempZipPath = `${resolvedTarget}.${process.pid}.${Date.now()}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+  const targetDir = path.dirname(resolvedTarget);
+  await fs.mkdir(targetDir, { recursive: true });
+  const tempZipPath = path.join(targetDir, `.lm-${crypto.randomBytes(6).toString('hex')}.tmp`);
   let archiveHandle: fs.FileHandle | null = await fs.open(tempZipPath, 'w');
 
   try {
@@ -1111,7 +1112,7 @@ export const writeZipFileFromEntries = async (
 
       const tempChunkPath = declaredSize <= IN_MEMORY_DEFLATE_THRESHOLD_BYTES
         ? null
-        : `${tempZipPath}.entry.${crypto.randomBytes(4).toString('hex')}.tmp`;
+        : path.join(targetDir, `.lm-entry-${crypto.randomBytes(6).toString('hex')}.tmp`);
 
       try {
         const deflatedResult = await deflateFileToTarget(filePath, tempChunkPath);
@@ -1561,8 +1562,9 @@ export const extractZipEntryToFile = async (
   limits: ZipReadLimits = {},
 ): Promise<void> => {
   const resolvedDest = path.resolve(destPath);
-  await fs.mkdir(path.dirname(resolvedDest), { recursive: true });
-  const tempPath = `${resolvedDest}.${process.pid}.${Date.now()}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+  const destDir = path.dirname(resolvedDest);
+  await fs.mkdir(destDir, { recursive: true });
+  const tempPath = path.join(destDir, `.lm-${crypto.randomBytes(6).toString('hex')}.tmp`);
   let handle: fs.FileHandle | null = await fs.open(tempPath, 'w');
   let writeOffset = 0;
 

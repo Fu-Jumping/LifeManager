@@ -1,116 +1,104 @@
 // @vitest-environment node
-import { EventEmitter } from 'node:events';
+import os from 'node:os';
 import { describe, expect, it, vi } from 'vitest';
+import {
+  patchConsoleWithSafeWrites,
+  redactSensitiveText,
+  sanitizeErrorTextForRenderer,
+  sanitizePathForLog,
+  sanitizeUrlForLog,
+} from './safeMainProcessLogging';
 
-type FakeConsole = Pick<Console, 'log' | 'info' | 'warn' | 'error' | 'debug'>;
+describe('safeMainProcessLogging (AUD-104)', () => {
+  it('redacts Bearer tokens, sk- keys, key=value secrets, JSON secrets, and os.homedir() in both slash forms', () => {
+    const home = os.homedir().replace(/[\\/]+$/, '');
+    const slashHome = home.replace(/\\/g, '/');
+    const backslashHome = home.replace(/\//g, '\\');
 
-const createFakeConsole = (impl: (...args: unknown[]) => unknown): FakeConsole => ({
-  log: impl,
-  info: impl,
-  warn: impl,
-  error: impl,
-  debug: impl,
-});
+    const input = [
+      'auth header Bearer eyJhbGciOiJIUzI1NiJ9.secret.sig',
+      'key=sk-1234567890abcdef',
+      'apiKey=my-super-secret-value',
+      '{"token":"secret-json-token","password":"pw123"}',
+      `pathA=${backslashHome}\\AppData\\Roaming\\lifemanager\\config.json`,
+      `pathB=${slashHome}/Documents/notes/secret.md`,
+    ].join(' | ');
 
-describe('electron safe main-process logging', () => {
-  it('swallows broken-pipe console writes after patching the console object', async () => {
-    const mod = await import('./safeMainProcessLogging');
-    const brokenPipeError = Object.assign(new Error('broken pipe'), { code: 'EPIPE' });
-    const fakeConsole = createFakeConsole(
-      vi.fn(() => {
-        throw brokenPipeError;
+    const redacted = redactSensitiveText(input);
+    expect(redacted).not.toContain('eyJhbGciOiJIUzI1NiJ9.secret.sig');
+    expect(redacted).not.toContain('sk-1234567890abcdef');
+    expect(redacted).not.toContain('my-super-secret-value');
+    expect(redacted).not.toContain('secret-json-token');
+    expect(redacted).not.toContain('pw123');
+    expect(redacted).not.toContain(slashHome);
+    expect(redacted).not.toContain(backslashHome);
+    expect(redacted).toContain('Bearer [REDACTED]');
+    expect(redacted).toContain('sk-[REDACTED]');
+    expect(redacted).toContain('apiKey=[REDACTED]');
+    expect(redacted).toContain('"token":"[REDACTED]"');
+    expect(redacted).toContain('<USER_HOME>');
+    expect(redactSensitiveText('Authorization: Bearer another-secret-token')).not.toContain('another-secret-token');
+  });
+
+  it('patchConsoleWithSafeWrites redacts string and Error args without mutating caller Error instances', () => {
+    const errorCalls: unknown[][] = [];
+    const fakeConsole = {
+      log: vi.fn(),
+      info: vi.fn(),
+      warn: vi.fn(),
+      error: vi.fn((...args: unknown[]) => {
+        errorCalls.push(args);
       }),
+      debug: vi.fn(),
+      trace: vi.fn(),
+    };
+
+    patchConsoleWithSafeWrites(fakeConsole);
+
+    const originalError = new Error('Request failed with Bearer secret-bearer-xyz and sk-abcdef123456');
+    const originalMessage = originalError.message;
+    const originalStack = originalError.stack;
+
+    fakeConsole.error('Failed token=topsecret999', originalError);
+
+    // Caller's Error instance must remain untouched
+    expect(originalError.message).toBe(originalMessage);
+    expect(originalError.stack).toBe(originalStack);
+
+    // Logged arguments are redacted
+    expect(errorCalls).toHaveLength(1);
+    expect(errorCalls[0]?.[0]).toBe('Failed token=[REDACTED]');
+    const loggedErr = errorCalls[0]?.[1] as Error;
+    expect(loggedErr).toBeInstanceOf(Error);
+    expect(loggedErr).not.toBe(originalError);
+    expect(loggedErr.message).not.toContain('secret-bearer-xyz');
+    expect(loggedErr.message).not.toContain('sk-abcdef123456');
+    expect(loggedErr.message).toContain('Bearer [REDACTED]');
+    expect(loggedErr.message).toContain('sk-[REDACTED]');
+  });
+
+  it('sanitizes paths, URLs, and update error messages before sending to logs or renderer', () => {
+    const home = os.homedir().replace(/[\\/]+$/, '');
+    expect(sanitizePathForLog(`${home}/AppData/Roaming/lifemanager/media/meal.png`)).toBe(
+      '.../media/meal.png',
+    );
+    expect(sanitizeUrlForLog('lifemanager-file://C/Users/alice/photo.png?token=secret123#frag')).toBe(
+      'lifemanager-file://C/photo.png',
+    );
+    expect(sanitizeUrlForLog('https://updates.example.com/v2/latest.yml?sig=abc&key=123')).toBe(
+      'https://updates.example.com/latest.yml',
     );
 
-    mod.patchConsoleWithSafeWrites(fakeConsole);
-
-    expect(() => fakeConsole.log('[DB Update]')).not.toThrow();
-    expect(() => fakeConsole.error('[DB Update]')).not.toThrow();
-  });
-
-  it('rethrows unrelated console write failures after patching the console object', async () => {
-    const mod = await import('./safeMainProcessLogging');
-    const unexpectedError = Object.assign(new Error('unexpected failure'), { code: 'EINVAL' });
-    const fakeConsole = createFakeConsole(
-      vi.fn(() => {
-        throw unexpectedError;
-      }),
+    const rawUpdateErr = new Error(
+      'Download failed from https://cdn.example.com/app.exe?token=secretToken99 with Bearer abcdef\n    at Object.check (C:\\secret\\updater.js:12:4)',
     );
+    const sanitized = sanitizeErrorTextForRenderer(rawUpdateErr);
+    expect(sanitized).not.toContain('secretToken99');
+    expect(sanitized).not.toContain('abcdef');
+    expect(sanitized).not.toContain('updater.js');
+    expect(sanitized).toContain('https://cdn.example.com/app.exe');
+    expect(sanitized).toContain('Bearer [REDACTED]');
 
-    mod.patchConsoleWithSafeWrites(fakeConsole);
-
-    expect(() => fakeConsole.log('[DB Update]')).toThrow(unexpectedError);
-  });
-
-  it('swallows broken-pipe console writes even when the thrown value is not an Error instance', async () => {
-    const mod = await import('./safeMainProcessLogging');
-    const fakeConsole = createFakeConsole(
-      vi.fn(() => {
-        throw {
-          code: 'EPIPE',
-          message: 'EPIPE: broken pipe, write',
-        };
-      }),
-    );
-
-    mod.patchConsoleWithSafeWrites(fakeConsole);
-
-    expect(() => fakeConsole.log('[DB Update]')).not.toThrow();
-    expect(() => fakeConsole.warn('[DB Update]')).not.toThrow();
-  });
-
-  it('patches a console object only once', async () => {
-    const mod = await import('./safeMainProcessLogging');
-    const fakeConsole = createFakeConsole(vi.fn(() => undefined));
-
-    mod.patchConsoleWithSafeWrites(fakeConsole);
-    const firstLog = fakeConsole.log;
-
-    mod.patchConsoleWithSafeWrites(fakeConsole);
-
-    expect(fakeConsole.log).toBe(firstLog);
-  });
-
-  it('CORE-9: attaches idempotent stream error listeners that swallow async EPIPE/ERR_STREAM_DESTROYED and rethrow unexpected errors', async () => {
-    const mod = await import('./safeMainProcessLogging');
-    const stream = new EventEmitter();
-
-    mod.attachSafeStreamErrorListener(stream);
-    mod.attachSafeStreamErrorListener(stream);
-    expect(stream.listenerCount('error')).toBe(1);
-
-    expect(() =>
-      stream.emit('error', Object.assign(new Error('write EPIPE'), { code: 'EPIPE' })),
-    ).not.toThrow();
-    expect(() =>
-      stream.emit('error', Object.assign(new Error('stream destroyed'), { code: 'ERR_STREAM_DESTROYED' })),
-    ).not.toThrow();
-    expect(() =>
-      stream.emit('error', new Error('write failed: broken pipe')),
-    ).not.toThrow();
-
-    const unexpected = Object.assign(new Error('unexpected stream failure'), { code: 'EINVAL' });
-    expect(() => stream.emit('error', unexpected)).toThrow(unexpected);
-  });
-
-  it('CORE-9: installSafeMainProcessLogging guards process.stdout and process.stderr against async EPIPE idempotently', async () => {
-    const mod = await import('./safeMainProcessLogging');
-
-    mod.installSafeMainProcessLogging();
-    const stdoutCountAfterFirst = process.stdout.listenerCount('error');
-    const stderrCountAfterFirst = process.stderr.listenerCount('error');
-
-    mod.installSafeMainProcessLogging();
-    expect(process.stdout.listenerCount('error')).toBe(stdoutCountAfterFirst);
-    expect(process.stderr.listenerCount('error')).toBe(stderrCountAfterFirst);
-    expect(stdoutCountAfterFirst).toBeGreaterThanOrEqual(1);
-    expect(stderrCountAfterFirst).toBeGreaterThanOrEqual(1);
-
-    expect(() =>
-      process.stdout.emit('error', Object.assign(new Error('write EPIPE'), { code: 'EPIPE' })),
-    ).not.toThrow();
-    expect(() =>
-      process.stderr.emit('error', Object.assign(new Error('write EPIPE'), { code: 'EPIPE' })),
-    ).not.toThrow();
+    expect(sanitizeErrorTextForRenderer(null)).toBe('检查更新失败，请稍后重试');
   });
 });

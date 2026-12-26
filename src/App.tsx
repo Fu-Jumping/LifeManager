@@ -1263,12 +1263,14 @@ const AppInner: React.FC = () => {
     
     // Zoom handling
     if (api?.onZoomChanged) {
-      const dispose = api.onZoomChanged(({ percent, silent }) => {
+      const dispose = api.onZoomChanged(({ percent, silent, viewportCompressed }) => {
         if (silent) return;
         messageApi.open({
           key: 'zoom-percent',
-          content: `缩放：${percent}%`,
-          duration: 1.1,
+          content: viewportCompressed
+            ? `缩放：${percent}%（当前窗口较窄，可按 Ctrl+0 恢复默认）`
+            : `缩放：${percent}%`,
+          duration: viewportCompressed ? 2.5 : 1.1,
         });
       });
       if (dispose) {

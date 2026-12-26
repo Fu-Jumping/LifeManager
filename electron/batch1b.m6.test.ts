@@ -125,6 +125,9 @@ const nativeImageMock = {
 };
 
 const screenMock = {
+  on: vi.fn(),
+  off: vi.fn(),
+  removeListener: vi.fn(),
   getAllDisplays: vi.fn(() => [
     {
       id: 1,
@@ -133,6 +136,11 @@ const screenMock = {
     },
   ]),
   getPrimaryDisplay: vi.fn(() => ({
+    id: 1,
+    bounds: { x: 0, y: 0, width: 1920, height: 1080 },
+    workArea: { x: 0, y: 0, width: 1920, height: 1040 },
+  })),
+  getDisplayMatching: vi.fn(() => ({
     id: 1,
     bounds: { x: 0, y: 0, width: 1920, height: 1080 },
     workArea: { x: 0, y: 0, width: 1920, height: 1040 },
@@ -198,6 +206,7 @@ class BrowserWindowMock {
     this.contentBounds = { ...b };
   });
   setSize = vi.fn();
+  setMinimumSize = vi.fn();
   setContentSize = vi.fn();
   setContentBounds = vi.fn();
   setPosition = vi.fn();
@@ -360,6 +369,7 @@ vi.mock('./db', () => ({
   setBackupOperationInFlight: vi.fn(),
   isBackupOperationInFlight: vi.fn(() => false),
   assertNoBackupInFlight: vi.fn(),
+  consumeStartupRecoveryNotice: vi.fn(() => null),
   normalizeImportedDBSnapshot: vi.fn((r: unknown) => r),
   normalizeStoredDBSnapshot: vi.fn((r: unknown) => r),
   replaceAllDBData: vi.fn(async (_db: unknown, snap: unknown) => snap),
@@ -392,7 +402,14 @@ vi.mock('./notes', () => ({
 
 vi.mock('./features', () => ({ UPDATES_ENABLED: false }));
 vi.mock('./trayManager', () => ({ createTrayManager: createTrayManagerMock }));
-vi.mock('./safeMainProcessLogging', () => ({ installSafeMainProcessLogging: vi.fn() }));
+vi.mock('./safeMainProcessLogging', () => ({
+  installSafeMainProcessLogging: vi.fn(),
+  sanitizeErrorTextForRenderer: vi.fn((err: unknown, fallback = '检查更新失败，请稍后重试') =>
+    err instanceof Error ? err.message : fallback,
+  ),
+  sanitizePathForLog: vi.fn((targetPath: string) => targetPath),
+  sanitizeUrlForLog: vi.fn((rawUrl: string) => rawUrl),
+}));
 vi.mock('./singleInstance', () => ({ registerSingleInstanceGuard: registerSingleInstanceGuardMock }));
 vi.mock('./notifications', () => ({
   createNotificationManager: vi.fn(() => ({

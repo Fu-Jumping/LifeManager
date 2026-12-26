@@ -27,6 +27,7 @@ import {
 } from './storage/jsonMigrator';
 import {
   removeSqliteSidecarsWithRetrySync,
+  rmSyncWithTransientRetry,
   runFsOpWithTransientRetrySync,
 } from './storage/fsRetry';
 import { getSharedFtsIndexRepository } from './storage/ftsIndexRepository';
@@ -1129,6 +1130,48 @@ export const swapMainSqliteFile = async (
 const SQLITE_DB_FILE_NAME = 'lifemanager.db';
 const BUSY_RETRY_DELAYS_MS = [150, 300, 600] as const;
 
+export interface StartupDatabaseRecoveryNotice {
+  reason: 'corrupt-sqlite' | 'zero-byte-sqlite';
+  archivedPath: string;
+  userDataPath: string;
+  latestPreSqliteBackupPath: string | null;
+}
+
+let pendingStartupRecoveryNotice: StartupDatabaseRecoveryNotice | null = null;
+
+export const consumeStartupRecoveryNotice = (): StartupDatabaseRecoveryNotice | null => {
+  const notice = pendingStartupRecoveryNotice;
+  pendingStartupRecoveryNotice = null;
+  return notice;
+};
+
+const stripUtf8Bom = (raw: string): string =>
+  raw.charCodeAt(0) === 0xfeff ? raw.slice(1) : raw;
+
+const findLatestPreSqliteBackup = (dirPath: string): string | null => {
+  try {
+    if (!fs.existsSync(dirPath)) return null;
+    const candidates = fs
+      .readdirSync(dirPath)
+      .filter((name) => name.startsWith('db.json.pre-sqlite-') && !name.endsWith('.md5'))
+      .map((name) => {
+        const fullPath = path.join(dirPath, name);
+        try {
+          const stat = fs.statSync(fullPath);
+          if (!stat.isFile()) return null;
+          return { name, fullPath, mtimeMs: stat.mtimeMs };
+        } catch {
+          return null;
+        }
+      })
+      .filter((entry): entry is { name: string; fullPath: string; mtimeMs: number } => entry !== null)
+      .sort((a, b) => (b.mtimeMs !== a.mtimeMs ? b.mtimeMs - a.mtimeMs : b.name.localeCompare(a.name)));
+    return candidates[0]?.fullPath ?? null;
+  } catch {
+    return null;
+  }
+};
+
 const sleepMs = (ms: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -1178,6 +1221,13 @@ const selectBackend = async (
           const appVersion = typeof app.getVersion === 'function' ? app.getVersion() : 'unknown';
           return await migrateJsonToSqlite(jsonPath, sqlitePath, { appVersion });
         }
+        const userDataDir = path.dirname(sqlitePath);
+        pendingStartupRecoveryNotice = {
+          reason: 'zero-byte-sqlite',
+          archivedPath: archivedTo,
+          userDataPath: userDataDir,
+          latestPreSqliteBackupPath: findLatestPreSqliteBackup(userDataDir),
+        };
         console.warn(
           `[DB Backend] Existing SQLite database at ${sqlitePath} is 0 bytes; archived to ${archivedTo}; initializing a fresh database.`,
         );
@@ -1231,6 +1281,13 @@ const selectBackend = async (
             return await migrateJsonToSqlite(jsonPath, sqlitePath, { appVersion });
           }
 
+          const userDataDir = path.dirname(sqlitePath);
+          pendingStartupRecoveryNotice = {
+            reason: 'corrupt-sqlite',
+            archivedPath: archivedTo,
+            userDataPath: userDataDir,
+            latestPreSqliteBackupPath: findLatestPreSqliteBackup(userDataDir),
+          };
           console.error(
             `[DB Backend] Existing SQLite database failed to open (corrupted): ${(openError as Error).message}. ` +
               `Archived to ${archivedTo}; starting with a NEW EMPTY database. ` +
@@ -1256,8 +1313,19 @@ const selectBackend = async (
         try {
           (store as { close: () => void }).close();
         } catch {
-          // Ignore close failure before falling back to legacy JSON store.
+          // Ignore close failure before cleaning up orphan empty SQLite file.
         }
+      }
+      try {
+        if (fs.existsSync(sqlitePath)) {
+          rmSyncWithTransientRetry(sqlitePath);
+        }
+        removeSqliteSidecarsWithRetrySync(sqlitePath);
+      } catch (cleanupError) {
+        console.error(
+          '[DB Backend] Failed to clean up empty SQLite file after initial write failure:',
+          cleanupError,
+        );
       }
       throw writeError;
     }
@@ -1270,6 +1338,37 @@ const selectBackend = async (
       return await JSONFilePreset<DBData>(jsonPath, createInitialData());
     } catch (jsonError) {
       if (jsonError instanceof SyntaxError && fs.existsSync(jsonPath)) {
+        const rawJson = fs.readFileSync(jsonPath, 'utf8');
+        if (rawJson.charCodeAt(0) === 0xfeff) {
+          const strippedJson = stripUtf8Bom(rawJson);
+          let bomStrippedValid = false;
+          try {
+            JSON.parse(strippedJson);
+            bomStrippedValid = true;
+          } catch {
+            bomStrippedValid = false;
+          }
+          if (bomStrippedValid) {
+            const bomTempPath = `${jsonPath}.bom-strip-${process.pid}-${Date.now()}.tmp`;
+            try {
+              fs.writeFileSync(bomTempPath, strippedJson, 'utf8');
+              renameWithTransientRetrySync(bomTempPath, jsonPath);
+            } catch (bomWriteErr) {
+              try {
+                if (fs.existsSync(bomTempPath)) {
+                  rmSyncWithTransientRetry(bomTempPath);
+                }
+              } catch {
+                // Best-effort temp file cleanup.
+              }
+              throw bomWriteErr;
+            }
+            console.warn(
+              `[DB Backend] Stripped UTF-8 BOM from ${jsonPath} before opening legacy JSON store.`,
+            );
+            return await JSONFilePreset<DBData>(jsonPath, createInitialData());
+          }
+        }
         const ts = new Date().toISOString().replace(/[:.]/g, '-');
         const archivedJsonPath = `${jsonPath}.corrupt-${ts}`;
         try {
@@ -1290,6 +1389,7 @@ const selectBackend = async (
 };
 
 export const setupDB = async () => {
+  pendingStartupRecoveryNotice = null;
   enqueueDBWrite = createSerialWriteQueue();
   mainDBGeneration = 0;
   collectionGenerations.clear();
@@ -1588,7 +1688,7 @@ export const setupDB = async () => {
         }
       }
       dbLifecycleHooks.onDatabaseCleared?.();
-      broadcastAllDBCollections(null);
+      broadcastAllDBCollections(event?.sender ?? null);
       const resultSnapshot = cloneDBData(activeDb.data);
       return warnings.length > 0 ? { ...resultSnapshot, warnings } : resultSnapshot;
     });

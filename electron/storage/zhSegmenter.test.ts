@@ -164,4 +164,34 @@ describe('zhSegmenter', () => {
     expect(extractFallbackSearchTerms('水')).toEqual(['水']);
     expect(extractFallbackSearchTerms('AND OR NOT *')).toEqual([]);
   });
+
+  it('AUD-087: avoids double TF on 3+ char Hanzi bigrams, handles CJK Ext-B surrogate pairs, and preserves AND inside mixed chunks', () => {
+    // 1. '图书馆' must emit each bigram ('图书', '书馆') exactly once in segmentForFtsIndex (no double TF)
+    const libTokens = segmentForFtsIndex('图书馆').split(/\s+/);
+    expect(libTokens.filter((t) => t === '图书')).toHaveLength(1);
+    expect(libTokens.filter((t) => t === '书馆')).toHaveLength(1);
+
+    // 2. CJK Extension B surrogate pair ('𠮷野家', '𠮷' is U+20BB7) must never be split into broken lone surrogates
+    const extBTokens = tokenizeForSearch('𠮷野家');
+    expect(extBTokens).toContain('𠮷野');
+    expect(extBTokens).toContain('野家');
+    for (const token of extBTokens) {
+      expect(token).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/);
+    }
+    const extBSegmented = segmentForFtsIndex('𠮷野家');
+    expect(extBSegmented).toContain('𠮷野');
+    expect(extBSegmented).toContain('野家');
+    const extBFtsQuery = buildFtsMatchQuery('𠮷野家');
+    expect(extBFtsQuery).not.toBeNull();
+    expect(extBFtsQuery).toContain('"𠮷野"');
+    expect(extBFtsQuery).toContain('"野家"');
+
+    // 3. Mixed chunk '学习AND复习' preserves quoted "and" instead of dropping it, while standalone 'AND' is still stripped
+    const mixedQuery = buildFtsMatchQuery('学习AND复习');
+    expect(mixedQuery).toContain('"and"');
+    expect(mixedQuery).toContain('"学习"');
+    expect(mixedQuery).toContain('"复习"');
+    expect(extractFallbackSearchTerms('学习AND复习')).toContain('and');
+    expect(buildFtsMatchQuery('学习 AND 复习')).toBe('"学习" OR "复习"');
+  });
 });

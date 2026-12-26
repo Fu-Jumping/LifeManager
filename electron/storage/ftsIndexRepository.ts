@@ -93,6 +93,7 @@ interface PreparedNoteDoc {
   tags: string[];
   segmentedText: string;
   tagsText: string;
+  tagsJson: string;
   contentHash: string;
 }
 
@@ -122,13 +123,14 @@ interface FtsNoteQueryRow {
   title: string;
   segmented_text: string;
   tags_text: string;
+  tags_json?: string | null;
   rank_score?: number;
 }
 
 const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 200;
 const LIKE_FALLBACK_SCORE = 0.01;
-const SINGLE_HANZI_REGEX = /^[\u3400-\u4dbf\u4e00-\u9fff]$/;
+const SINGLE_HANZI_REGEX = /^\p{Script=Han}$/u;
 const PURE_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const FTS5_RESERVED_SYMBOLS_REGEX = /["*:()\-^]/g;
 const FTS5_BOOLEAN_OPERATOR_REGEX = /^(AND|OR|NOT|NEAR)$/;
@@ -483,16 +485,17 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
   const noteRawCache = new Map<string, { content: string; tags: string[] }>();
   let noteRawFallbackReader: ((notePath: string) => FtsNoteRawFallback | null) | null = null;
 
-  const hasSegmentedTitleCol = (tableName: string): boolean => {
+  const hasTableColumn = (tableName: string, columnName: string): boolean => {
     try {
       const cols = db.prepare(`PRAGMA table_info("${tableName}")`).all() as Array<{ name: string }>;
-      return cols.some((col) => col.name === 'segmented_title');
+      return cols.some((col) => col.name === columnName);
     } catch {
       return false;
     }
   };
-  const recordsHasSegmentedTitle = hasSegmentedTitleCol('fts_records');
-  const notesHasSegmentedTitle = hasSegmentedTitleCol('fts_notes');
+  const recordsHasSegmentedTitle = hasTableColumn('fts_records', 'segmented_title');
+  const notesHasSegmentedTitle = hasTableColumn('fts_notes', 'segmented_title');
+  const notesHasTagsJson = hasTableColumn('fts_notes', 'tags_json');
 
   const selectExistingRecordsStmt = db.prepare(
     'SELECT rowid, record_key, content_hash FROM "fts_records"',
@@ -541,20 +544,48 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
     'SELECT rowid, content_hash FROM "fts_notes" WHERE note_path = ?',
   );
   const deleteNoteByRowIdStmt = db.prepare('DELETE FROM "fts_notes" WHERE rowid = ?');
-  const insertNoteStmt = db.prepare(
-    notesHasSegmentedTitle
-      ? `
+  const insertNoteSql = (() => {
+    if (notesHasSegmentedTitle && notesHasTagsJson) {
+      return `
+    INSERT INTO "fts_notes" (
+      note_path, content_hash, title, segmented_title, segmented_text, tags_text, tags_json
+    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+  `;
+    }
+    if (notesHasSegmentedTitle) {
+      return `
     INSERT INTO "fts_notes" (
       note_path, content_hash, title, segmented_title, segmented_text, tags_text
     ) VALUES (?, ?, ?, ?, ?, ?)
-  `
-      : `
+  `;
+    }
+    if (notesHasTagsJson) {
+      return `
+    INSERT INTO "fts_notes" (
+      note_path, content_hash, title, segmented_text, tags_text, tags_json
+    ) VALUES (?, ?, ?, ?, ?, ?)
+  `;
+    }
+    return `
     INSERT INTO "fts_notes" (
       note_path, content_hash, title, segmented_text, tags_text
     ) VALUES (?, ?, ?, ?, ?)
-  `,
-  );
+  `;
+  })();
+  const insertNoteStmt = db.prepare(insertNoteSql);
   const runInsertNote = (doc: PreparedNoteDoc) => {
+    if (notesHasSegmentedTitle && notesHasTagsJson) {
+      insertNoteStmt.run(
+        doc.notePath,
+        doc.contentHash,
+        doc.title,
+        doc.segmentedTitle,
+        doc.segmentedText,
+        doc.tagsText,
+        doc.tagsJson,
+      );
+      return;
+    }
     if (notesHasSegmentedTitle) {
       insertNoteStmt.run(
         doc.notePath,
@@ -563,6 +594,17 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
         doc.segmentedTitle,
         doc.segmentedText,
         doc.tagsText,
+      );
+      return;
+    }
+    if (notesHasTagsJson) {
+      insertNoteStmt.run(
+        doc.notePath,
+        doc.contentHash,
+        doc.title,
+        doc.segmentedText,
+        doc.tagsText,
+        doc.tagsJson,
       );
       return;
     }
@@ -589,6 +631,7 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
       tags: normalizedTags,
       segmentedText: segmentForFtsIndex(`${title}\n${content}`),
       tagsText: segmentForFtsIndex(normalizedTags.join(' ')),
+      tagsJson: JSON.stringify(normalizedTags),
       contentHash: sha256([title, content, normalizedTags]),
     };
   };
@@ -763,6 +806,21 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
     return buildExcerpt(rawText, terms, row.segmented_text || row.title);
   };
 
+  const parseTagsJson = (raw: string | null | undefined): string[] | null => {
+    if (typeof raw !== 'string' || raw.trim().length === 0) {
+      return null;
+    }
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      if (!Array.isArray(parsed)) return null;
+      return parsed.filter(
+        (tag): tag is string => typeof tag === 'string' && tag.trim().length > 0,
+      );
+    } catch {
+      return null;
+    }
+  };
+
   const resolveNotePresentation = (
     row: FtsNoteQueryRow,
     terms: readonly string[],
@@ -780,7 +838,11 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
       }
     }
     const rawContent = cached?.content ?? '';
-    const tags = cached?.tags ?? (row.tags_text ? row.tags_text.split(/\s+/).filter((tag) => tag.length > 0) : []);
+    const tagsFromJson = parseTagsJson(row.tags_json);
+    const tags =
+      cached?.tags
+      ?? tagsFromJson
+      ?? (row.tags_text ? row.tags_text.split(/\s+/).filter((tag) => tag.length > 0) : []);
     return {
       excerpt: buildExcerpt(rawContent, terms, row.segmented_text || row.title),
       tags,
@@ -1213,17 +1275,27 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
     const seenPaths = new Set<string>();
 
     let ftsFailed = false;
+    const noteTagsJsonSelect = notesHasTagsJson ? ',\n            tags_json' : '';
     if (ftsQuery !== null) {
       try {
-        const bm25Expr = notesHasSegmentedTitle
-          ? 'bm25(fts_notes, 0.0, 0.0, 0.0, 5.0, 1.0, 3.0)'
-          : 'bm25(fts_notes, 0.0, 0.0, 5.0, 1.0, 3.0)';
+        const bm25Expr = (() => {
+          if (notesHasSegmentedTitle && notesHasTagsJson) {
+            return 'bm25(fts_notes, 0.0, 0.0, 0.0, 5.0, 1.0, 3.0, 0.0)';
+          }
+          if (notesHasSegmentedTitle) {
+            return 'bm25(fts_notes, 0.0, 0.0, 0.0, 5.0, 1.0, 3.0)';
+          }
+          if (notesHasTagsJson) {
+            return 'bm25(fts_notes, 0.0, 0.0, 5.0, 1.0, 3.0, 0.0)';
+          }
+          return 'bm25(fts_notes, 0.0, 0.0, 5.0, 1.0, 3.0)';
+        })();
         const sql = `
           SELECT
             note_path,
             title,
             segmented_text,
-            tags_text,
+            tags_text${noteTagsJsonSelect},
             ${bm25Expr} AS rank_score
           FROM "fts_notes"
           WHERE fts_notes MATCH ?
@@ -1291,7 +1363,7 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
           if (likeWhere) {
             try {
               const sql = `
-                SELECT note_path, title, segmented_text, tags_text
+                SELECT note_path, title, segmented_text, tags_text${notesHasTagsJson ? ', tags_json' : ''}
                 FROM "fts_notes"
                 WHERE ${likeWhere.clause}
                 ORDER BY note_path ASC

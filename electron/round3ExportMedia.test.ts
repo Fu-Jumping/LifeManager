@@ -74,15 +74,19 @@ describe('round3 Slice C: media access & saveImage hardening', () => {
     expect(uncPath.replace(/\\/g, '/')).toBe('//nas/share/pic (2).png');
   });
 
-  it('X-04: rejects invalid/empty base64 payloads in writeBase64ImageFile', async () => {
+  it('X-04: rejects invalid/empty/non-PNG base64 payloads in writeBase64ImageFile', async () => {
     const dir = makeTempDir('lm-save-img-');
     const outFile = path.join(dir, 'test.png');
 
     await expect(writeBase64ImageFile(outFile, 'data:,')).rejects.toThrow();
     await expect(writeBase64ImageFile(outFile, 'data:image/png;base64,')).rejects.toThrow();
     await expect(writeBase64ImageFile(outFile, 'data:image/png;base64,***invalid***')).rejects.toThrow();
-    await expect(writeBase64ImageFile(outFile, 'data:image/png;base64,AAAA')).resolves.toBeUndefined();
-    expect(fs.readFileSync(outFile).byteLength).toBeGreaterThan(0);
+    await expect(writeBase64ImageFile(outFile, 'data:image/png;base64,AAAA')).rejects.toThrow(/PNG/);
+    const validPngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x01, 0x02]);
+    await expect(
+      writeBase64ImageFile(outFile, `data:image/png;base64,${validPngBytes.toString('base64')}`),
+    ).resolves.toBeUndefined();
+    expect(fs.readFileSync(outFile).equals(validPngBytes)).toBe(true);
   });
 
   it('X-07: rejects export readiness waiter on closed, render-process-gone, and did-fail-load events', async () => {

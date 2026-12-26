@@ -4,6 +4,9 @@ import type { BrowserWindow as ElectronBrowserWindow } from 'electron';
 
 const SAFE_EXTERNAL_PROTOCOLS = new Set(['http:', 'https:', 'mailto:']);
 const AUXILIARY_QUERY_KEYS = ['notes-export', 'focusFloating'] as const;
+const EXTERNAL_OPEN_DEDUP_WINDOW_MS = 1000;
+const EXTERNAL_OPEN_BURST_WINDOW_MS = 2000;
+const EXTERNAL_OPEN_MAX_BURST = 5;
 
 export interface WindowNavigationGuardOptions {
   /** 允许在应用窗口内直接导航的源站（例如开发服务器 origin）。 */
@@ -14,6 +17,8 @@ export interface WindowNavigationGuardOptions {
   allowExternalOpen?: boolean;
   /** 辅助窗口必须保持的查询参数（例如 `{ 'notes-export': '1' }` 或 `{ focusFloating: '1' }`）。 */
   requiredQueryParams?: Readonly<Record<string, string>>;
+  /** 主窗口模式下拒绝携带辅助窗口查询参数（如 `?notes-export=1` / `?focusFloating=1`）。 */
+  rejectAuxiliaryQueryParams?: boolean;
 }
 
 const isAllowedExternalUrl = (rawUrl: string): boolean => {
@@ -53,13 +58,20 @@ const extractAuxiliaryQueryParams = (rawUrl: string): Record<string, string> | u
 const matchesRequiredQueryParams = (
   parsed: URL,
   requiredQueryParams?: Readonly<Record<string, string>>,
+  rejectAuxiliaryQueryParams = false,
 ): boolean => {
   if (!requiredQueryParams) {
-    return true;
+    if (!rejectAuxiliaryQueryParams) {
+      return true;
+    }
+    return !AUXILIARY_QUERY_KEYS.some((auxKey) => parsed.searchParams.has(auxKey));
   }
   const entries = Object.entries(requiredQueryParams);
   if (entries.length === 0) {
-    return true;
+    if (!rejectAuxiliaryQueryParams) {
+      return true;
+    }
+    return !AUXILIARY_QUERY_KEYS.some((auxKey) => parsed.searchParams.has(auxKey));
   }
   for (const [key, expectedValue] of entries) {
     const values = parsed.searchParams.getAll(key);
@@ -83,6 +95,7 @@ export const isAllowedAppNavigation = (
   allowedOrigins: ReadonlySet<string>,
   allowedFilePaths: ReadonlySet<string>,
   requiredQueryParams?: Readonly<Record<string, string>>,
+  rejectAuxiliaryQueryParams = false,
 ): boolean => {
   if (!rawUrl || rawUrl.includes('\0')) {
     return false;
@@ -90,7 +103,7 @@ export const isAllowedAppNavigation = (
 
   try {
     const parsed = new URL(rawUrl);
-    if (!matchesRequiredQueryParams(parsed, requiredQueryParams)) {
+    if (!matchesRequiredQueryParams(parsed, requiredQueryParams, rejectAuxiliaryQueryParams)) {
       return false;
     }
     if (allowedOrigins.size > 0 && allowedOrigins.has(parsed.origin)) {
@@ -117,6 +130,27 @@ export const isAllowedAppNavigation = (
       return allowedFilePaths.has(normalized);
     }
     return false;
+  } catch {
+    return false;
+  }
+};
+
+const isBlockedSameOriginAppUrl = (
+  rawUrl: string,
+  allowedOrigins: ReadonlySet<string>,
+  requiredQueryParams?: Readonly<Record<string, string>>,
+  rejectAuxiliaryQueryParams = false,
+): boolean => {
+  if (!rawUrl || rawUrl.includes('\0') || allowedOrigins.size === 0) {
+    return false;
+  }
+
+  try {
+    const parsed = new URL(rawUrl);
+    if (!allowedOrigins.has(parsed.origin)) {
+      return false;
+    }
+    return !matchesRequiredQueryParams(parsed, requiredQueryParams, rejectAuxiliaryQueryParams);
   } catch {
     return false;
   }
@@ -159,8 +193,45 @@ export const resolveDefaultAllowedNavigationTargets = (
   return { allowedOrigins, allowedFilePaths };
 };
 
-const openExternalSafely = (rawUrl: string): void => {
+const createExternalOpenRateLimiter = () => {
+  const lastOpenedAtByUrl = new Map<string, number>();
+  const recentOpenTimestamps: number[] = [];
+
+  return (rawUrl: string, now = Date.now()): boolean => {
+    for (const [url, ts] of lastOpenedAtByUrl.entries()) {
+      if (now - ts >= EXTERNAL_OPEN_DEDUP_WINDOW_MS) {
+        lastOpenedAtByUrl.delete(url);
+      }
+    }
+    while (
+      recentOpenTimestamps.length > 0
+      && now - recentOpenTimestamps[0]! >= EXTERNAL_OPEN_BURST_WINDOW_MS
+    ) {
+      recentOpenTimestamps.shift();
+    }
+
+    const lastOpenedAt = lastOpenedAtByUrl.get(rawUrl);
+    if (lastOpenedAt !== undefined && now - lastOpenedAt < EXTERNAL_OPEN_DEDUP_WINDOW_MS) {
+      return false;
+    }
+    if (recentOpenTimestamps.length >= EXTERNAL_OPEN_MAX_BURST) {
+      return false;
+    }
+
+    lastOpenedAtByUrl.set(rawUrl, now);
+    recentOpenTimestamps.push(now);
+    return true;
+  };
+};
+
+const openExternalSafely = (
+  rawUrl: string,
+  canOpenExternal: (url: string) => boolean,
+): void => {
   if (!isAllowedExternalUrl(rawUrl)) {
+    return;
+  }
+  if (!canOpenExternal(rawUrl)) {
     return;
   }
   const openExternal = electron.shell?.openExternal;
@@ -186,11 +257,16 @@ export const attachWindowNavigationGuards = (
 
   const { allowedOrigins, allowedFilePaths } = resolveDefaultAllowedNavigationTargets(options);
   const allowExternalOpen = options.allowExternalOpen ?? true;
+  const rejectAuxiliaryQueryParams = options.rejectAuxiliaryQueryParams === true;
+  const canOpenExternal = createExternalOpenRateLimiter();
   let latchedRequiredQueryParams: Readonly<Record<string, string>> | undefined = options.requiredQueryParams;
 
   const resolveRequiredQueryParams = (): Readonly<Record<string, string>> | undefined => {
     if (latchedRequiredQueryParams) {
       return latchedRequiredQueryParams;
+    }
+    if (rejectAuxiliaryQueryParams) {
+      return undefined;
     }
     const currentUrl = typeof webContents.getURL === 'function' ? webContents.getURL() : '';
     const detected = extractAuxiliaryQueryParams(currentUrl);
@@ -202,8 +278,16 @@ export const attachWindowNavigationGuards = (
 
   if (typeof webContents.setWindowOpenHandler === 'function') {
     webContents.setWindowOpenHandler(({ url }) => {
-      if (allowExternalOpen) {
-        openExternalSafely(url);
+      if (
+        allowExternalOpen
+        && !isBlockedSameOriginAppUrl(
+          url,
+          allowedOrigins,
+          resolveRequiredQueryParams(),
+          rejectAuxiliaryQueryParams,
+        )
+      ) {
+        openExternalSafely(url, canOpenExternal);
       }
       return { action: 'deny' };
     });
@@ -211,24 +295,44 @@ export const attachWindowNavigationGuards = (
 
   if (typeof webContents.on === 'function') {
     webContents.on('did-navigate', (_event: unknown, url?: string) => {
-      if (!latchedRequiredQueryParams && typeof url === 'string') {
+      if (!latchedRequiredQueryParams && !rejectAuxiliaryQueryParams && typeof url === 'string') {
         const detected = extractAuxiliaryQueryParams(url);
         if (detected) {
           latchedRequiredQueryParams = detected;
         }
       }
     });
-    const handleNavigation = (event: { preventDefault: () => void }, url: string) => {
-      if (isAllowedAppNavigation(url, allowedOrigins, allowedFilePaths, resolveRequiredQueryParams())) {
+    const isPermittedNavigation = (url: string): boolean =>
+      isAllowedAppNavigation(
+        url,
+        allowedOrigins,
+        allowedFilePaths,
+        resolveRequiredQueryParams(),
+        rejectAuxiliaryQueryParams,
+      );
+    webContents.on('will-navigate', (event: { preventDefault: () => void }, url: string) => {
+      if (isPermittedNavigation(url)) {
         return;
       }
       event.preventDefault();
-      if (allowExternalOpen) {
-        openExternalSafely(url);
+      if (
+        allowExternalOpen
+        && !isBlockedSameOriginAppUrl(
+          url,
+          allowedOrigins,
+          resolveRequiredQueryParams(),
+          rejectAuxiliaryQueryParams,
+        )
+      ) {
+        openExternalSafely(url, canOpenExternal);
       }
-    };
-    webContents.on('will-navigate', handleNavigation);
-    webContents.on('will-redirect', handleNavigation);
+    });
+    webContents.on('will-redirect', (event: { preventDefault: () => void }, url: string) => {
+      if (isPermittedNavigation(url)) {
+        return;
+      }
+      event.preventDefault();
+    });
     webContents.on('will-attach-webview', (event) => {
       event.preventDefault();
     });

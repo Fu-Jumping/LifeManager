@@ -67,4 +67,32 @@ describe('atomicWriteFileSafe', () => {
     expect(filesAfterFail).toEqual(['retry.json']);
     renameSpy.mockRestore();
   });
+
+  it('AUD-091: uses short .lm-*.tmp temp filenames so long target paths (~235 chars) succeed cleanly', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'lm-atomic-long-'));
+    tempDirs.push(dir);
+    const subA = 'segment_' + 'a'.repeat(55);
+    const subB = 'segment_' + 'b'.repeat(55);
+    const deepDir = path.join(dir, subA, subB);
+    await fs.mkdir(deepDir, { recursive: true });
+    const remaining = Math.max(24, 236 - deepDir.length - 1);
+    const target = path.join(deepDir, `${'note_'.padEnd(remaining - 5, 'x')}.json`);
+
+    const tempNames: string[] = [];
+    const origRename = fs.rename.bind(fs);
+    const renameSpy = vi.spyOn(fs, 'rename').mockImplementation(async (oldPath, newPath) => {
+      tempNames.push(path.basename(String(oldPath)));
+      return origRename(oldPath, newPath);
+    });
+
+    try {
+      await atomicWriteFileSafe(target, JSON.stringify({ ok: true }));
+      expect(JSON.parse(await fs.readFile(target, 'utf8'))).toEqual({ ok: true });
+      expect(tempNames).toHaveLength(1);
+      expect(tempNames[0]).toMatch(/^\.lm-[0-9a-f]+\.tmp$/);
+      expect(tempNames[0]!.length).toBeLessThanOrEqual(24);
+    } finally {
+      renameSpy.mockRestore();
+    }
+  });
 });

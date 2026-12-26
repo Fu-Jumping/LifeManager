@@ -105,4 +105,20 @@ describe('local media url helpers', () => {
       }),
     ).toBeNull();
   });
+
+  it('AUD-091: strips \\\\?\\ extended-length prefix for local drive paths without misclassifying as __unc__', () => {
+    expect(resolveLocalMediaDisplayUrl('\\\\?\\C:\\Users\\sky\\Photos\\shot.png')).toBe(
+      'lifemanager-file://C/Users/sky/Photos/shot.png',
+    );
+    expect(localMediaSourceToFilePath('\\\\?\\C:\\Users\\sky\\Photos\\shot.png')).toBe(
+      'C:/Users/sky/Photos/shot.png',
+    );
+    // Extended UNC share \\?\UNC\server\share\shot.png still resolves as UNC
+    expect(resolveLocalMediaDisplayUrl('\\\\?\\UNC\\server\\share\\shot.png')).toBe(
+      'lifemanager-file://__unc__/server/share/shot.png',
+    );
+    expect(resolveLocalMediaDisplayUrl('\\\\server\\share\\shot.png')).toBe(
+      'lifemanager-file://__unc__/server/share/shot.png',
+    );
+  });
 });

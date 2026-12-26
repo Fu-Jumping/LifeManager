@@ -196,4 +196,61 @@ describe('createSafeElectronStore (CORE-5)', () => {
     expect(fs.readdirSync(currentUserDataDir).filter((f) => f.includes('.corrupt.'))).toEqual([]);
     expect(fs.readFileSync(configPath, 'utf8')).toBe(validPayload);
   });
+
+  it('AUD-094: refuses to wipe config.json if corrupt backup fails, prunes .corrupt.* to 5, sets configFileMode 0o600, and normalizes shared cache keys', async () => {
+    const configPath = path.join(currentUserDataDir, 'config.json');
+    const brokenBytes = '{"importantUserData": broken';
+    fs.writeFileSync(configPath, brokenBytes, 'utf8');
+
+    // 1. If backup copy fails, refuse to wipe config.json and throw explicit error
+    const copySpy = vi.spyOn(fs, 'copyFileSync').mockImplementationOnce(() => {
+      throw new Error('simulated copy failure');
+    });
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const { createSafeElectronStore } = await import('./safeStore');
+      expect(() => createSafeElectronStore({ cwd: currentUserDataDir })).toThrow(/备份失败，已拒绝清空原配置/);
+      expect(errorSpy).toHaveBeenCalled();
+      expect(fs.readFileSync(configPath, 'utf8')).toBe(brokenBytes);
+    } finally {
+      copySpy.mockRestore();
+      errorSpy.mockRestore();
+    }
+
+    // 2. Prunes older .corrupt.* backups keeping at most 5
+    for (let i = 1; i <= 7; i += 1) {
+      const backupFile = path.join(currentUserDataDir, `config.json.corrupt.${1000 + i}`);
+      fs.writeFileSync(backupFile, `old-${i}`, 'utf8');
+      const t = new Date(1_700_000_000_000 + i * 1000);
+      fs.utimesSync(backupFile, t, t);
+    }
+    const { createSafeElectronStore: createRecovered } = await import('./safeStore');
+    createRecovered({ cwd: currentUserDataDir });
+    const remainingCorrupts = fs
+      .readdirSync(currentUserDataDir)
+      .filter((f) => f.startsWith('config.json.corrupt.'));
+    expect(remainingCorrupts.length).toBeLessThanOrEqual(5);
+
+    // 3. Passes configFileMode: 0o600 and case-normalizes getSharedConfigStore on win32/darwin
+    vi.resetModules();
+    const capturedOptions: Array<Record<string, unknown>> = [];
+    const RealStore = (await import('electron-store')).default;
+    vi.doMock('electron-store', () => ({
+      default: class SpyStore extends RealStore {
+        constructor(options: Record<string, unknown> = {}) {
+          capturedOptions.push(options);
+          super({ ...options, cwd: currentUserDataDir });
+        }
+      },
+    }));
+    const safeStoreMod = await import('./safeStore');
+    safeStoreMod.resetSharedConfigStoreForTests();
+    const s1 = safeStoreMod.getSharedConfigStore('LifeManager');
+    const s2 = safeStoreMod.getSharedConfigStore('lifemanager');
+    expect(capturedOptions[0]?.configFileMode).toBe(0o600);
+    if (process.platform === 'win32' || process.platform === 'darwin') {
+      expect(s1).toBe(s2);
+    }
+    safeStoreMod.resetSharedConfigStoreForTests();
+  });
 });

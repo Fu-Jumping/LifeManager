@@ -13,7 +13,7 @@ export interface AtomicWriteOptions {
 }
 
 /**
- * 跨平台安全原子写盘：使用 PID + 时间戳 + 随机后缀临时文件避免同毫秒冲突，
+ * 跨平台安全原子写盘：使用短随机临时文件名（`.lm-<hex>.tmp`，避免在长路径下叠加原文件名导致超出路径上限），
  * 写入后执行最佳努力 datasync，在 Windows 遭遇瞬时文件锁（EPERM / EACCES / EBUSY）时退避重试，失败时清理残留临时文件。
  */
 export const atomicWriteFileSafe = async (
@@ -22,8 +22,8 @@ export const atomicWriteFileSafe = async (
   options?: AtomicWriteOptions,
 ): Promise<void> => {
   await fs.mkdir(path.dirname(targetPath), { recursive: true });
-  const suffix = randomBytes(4).toString('hex');
-  const tempPath = `${targetPath}.${process.pid}.${Date.now()}.${suffix}.tmp`;
+  const suffix = randomBytes(6).toString('hex');
+  const tempPath = path.join(path.dirname(targetPath), `.lm-${suffix}.tmp`);
 
   try {
     if (typeof fs.open === 'function') {

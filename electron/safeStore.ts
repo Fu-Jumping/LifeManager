@@ -118,38 +118,111 @@ const tryHardenStoreFilePermissions = (store: Store): void => {
   }
 };
 
-const backupCorruptedConfig = (options: SafeStoreOptions): void => {
+const hardenStoreOnMutation = (store: Store): Store => {
+  if (process.platform === 'win32') {
+    return store;
+  }
+  for (const methodName of ['set', 'delete', 'clear'] as const) {
+    const original = (store as unknown as Record<string, unknown>)[methodName];
+    if (typeof original === 'function') {
+      (store as unknown as Record<string, unknown>)[methodName] = function (
+        ...args: unknown[]
+      ) {
+        const result = (original as (...a: unknown[]) => unknown).apply(store, args);
+        tryHardenStoreFilePermissions(store);
+        return result;
+      };
+    }
+  }
+  return store;
+};
+
+const MAX_CORRUPT_CONFIG_BACKUPS = 5;
+
+const pruneCorruptConfigBackups = (configFilePath: string, maxKeep = MAX_CORRUPT_CONFIG_BACKUPS): void => {
   try {
-    const filePath = resolveConfigFilePath(options);
-    if (filePath && fs.existsSync(filePath)) {
-      const baseBackupPath = `${filePath}.corrupt.${Date.now()}`;
-      let backupPath = baseBackupPath;
-      let suffix = 1;
-      while (fs.existsSync(backupPath)) {
-        backupPath = `${baseBackupPath}.${suffix}`;
-        suffix += 1;
+    const dir = path.dirname(configFilePath);
+    const basePrefix = `${path.basename(configFilePath)}.corrupt.`;
+    const entries = fs.readdirSync(dir);
+    const candidates: Array<{ filePath: string; name: string; mtimeMs: number }> = [];
+    for (const name of entries) {
+      if (!name.startsWith(basePrefix)) continue;
+      const fullPath = path.join(dir, name);
+      try {
+        const stat = fs.lstatSync(fullPath);
+        if (!stat.isFile() || stat.isSymbolicLink()) continue;
+        candidates.push({ filePath: fullPath, name, mtimeMs: stat.mtimeMs });
+      } catch {
+        // Ignore unreadable backup entry.
       }
-      fs.copyFileSync(filePath, backupPath);
-      fs.rmSync(filePath, { force: true });
+    }
+    candidates.sort((a, b) => (b.mtimeMs - a.mtimeMs) || b.name.localeCompare(a.name));
+    for (const obsolete of candidates.slice(maxKeep)) {
+      try {
+        fs.rmSync(obsolete.filePath, { force: true });
+      } catch {
+        // Best-effort pruning.
+      }
     }
   } catch {
-    // Fallback below handles creating a clean store when direct backup fails.
+    // Best-effort pruning.
+  }
+};
+
+interface CorruptBackupResult {
+  backedUp: boolean;
+  backupPath?: string;
+  error?: unknown;
+}
+
+const backupCorruptedConfig = (options: SafeStoreOptions): CorruptBackupResult => {
+  const filePath = resolveConfigFilePath(options);
+  if (!filePath || !fs.existsSync(filePath)) {
+    return { backedUp: true };
+  }
+  try {
+    const baseBackupPath = `${filePath}.corrupt.${Date.now()}`;
+    let backupPath = baseBackupPath;
+    let suffix = 1;
+    while (fs.existsSync(backupPath)) {
+      backupPath = `${baseBackupPath}.${suffix}`;
+      suffix += 1;
+    }
+    fs.copyFileSync(filePath, backupPath);
+    if (process.platform !== 'win32') {
+      try {
+        fs.chmodSync(backupPath, 0o600);
+      } catch {
+        // Best-effort permission tightening on backup copy.
+      }
+    }
+    fs.rmSync(filePath, { force: true });
+    pruneCorruptConfigBackups(filePath, MAX_CORRUPT_CONFIG_BACKUPS);
+    return { backedUp: true, backupPath };
+  } catch (error) {
+    console.error('[safeStore] Failed to backup corrupted config:', error);
+    return { backedUp: false, error };
   }
 };
 
 /**
  * 安全构造 electron-store 实例：
  * - 遇到 EBUSY / EAGAIN / EACCES / EPERM 等暂态文件锁时做短时有限退避重试，绝不误删有效配置；
- * - 仅当确认为 JSON 语法损坏（SyntaxError）时才备份并重建配置，避免主进程启动崩溃；
- * - 在 POSIX 环境下收紧文件权限至 0o600。
+ * - 仅当确认为 JSON 语法损坏（SyntaxError）且备份成功后才重建配置，备份失败绝不静默清空；
+ * - 在 POSIX 环境下收紧文件与备份权限至 0o600，并保留最多 5 份最近损坏备份。
  */
 export const createSafeElectronStore = (options: SafeStoreOptions = { projectName: 'lifemanager' }): Store => {
+  const storeOptions = {
+    ...options,
+    configFileMode: 0o600,
+  } as unknown as SafeStoreOptions;
+
   let lastError: unknown;
   for (let attempt = 0; attempt <= TRANSIENT_RETRY_DELAYS_MS.length; attempt += 1) {
     try {
-      const store = new Store(options);
+      const store = new Store(storeOptions);
       tryHardenStoreFilePermissions(store);
-      return store;
+      return hardenStoreOnMutation(store);
     } catch (error) {
       lastError = error;
       if (attempt < TRANSIENT_RETRY_DELAYS_MS.length && isTransientStoreLockError(error)) {
@@ -164,17 +237,32 @@ export const createSafeElectronStore = (options: SafeStoreOptions = { projectNam
     throw lastError;
   }
 
-  backupCorruptedConfig(options);
+  const backupResult = backupCorruptedConfig(options);
+  if (!backupResult.backedUp) {
+    const backupMessage =
+      backupResult.error instanceof Error
+        ? backupResult.error.message
+        : String(backupResult.error ?? '未知备份错误');
+    const parseMessage = lastError instanceof Error ? lastError.message : String(lastError);
+    throw new Error(
+      `配置文件已损坏且备份失败，已拒绝清空原配置（备份错误：${backupMessage}；解析错误：${parseMessage}）`,
+    );
+  }
+
   const recovered = new Store({
-    ...options,
+    ...storeOptions,
     clearInvalidConfig: true,
-  });
+  } as unknown as SafeStoreOptions);
   tryHardenStoreFilePermissions(recovered);
-  return recovered;
+  return hardenStoreOnMutation(recovered);
 };
 
 export const getSharedConfigStore = (projectName = 'lifemanager'): Store => {
-  const key = path.normalize(projectName);
+  const normalized = path.normalize(projectName);
+  const key =
+    process.platform === 'win32' || process.platform === 'darwin'
+      ? normalized.toLowerCase()
+      : normalized;
   const existing = sharedStores.get(key);
   if (existing) {
     return existing;

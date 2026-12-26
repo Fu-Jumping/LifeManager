@@ -402,6 +402,29 @@ describe('migrateJsonToSqlite 八步迁移流程', () => {
     expect(readdirSync(dir).filter((file) => file.endsWith('.md5'))).toEqual([]);
   });
 
+  it('AUD-084: handles leading UTF-8 BOM in db.json and strips non-plain-object journals entries cleanly', async () => {
+    const dir = makeTempDir('lm-aud084-bom-');
+    const jsonPath = path.join(dir, 'db.json');
+    const sqlitePath = path.join(dir, 'lifemanager.db');
+    const source = buildSourceData() as Record<string, any>;
+    source.journals = {
+      ...source.journals,
+      '2026-10-19': null,
+      '2026-10-20': 'bad-string',
+      '2026-10-21': ['bad-array'],
+    };
+    writeFileSync(jsonPath, `\uFEFF${JSON.stringify(source, null, 2)}`, 'utf8');
+
+    const store = await migrateJsonToSqlite(jsonPath, sqlitePath, { appVersion: '2.3.0' });
+    try {
+      expect(Object.keys(store.data.journals)).toEqual(['2026-10-17', '2026-10-18']);
+      expect(() => verifyMigration(source, store)).not.toThrow();
+      expect(existsSync(jsonPath)).toBe(false);
+    } finally {
+      closeIfPossible(store);
+    }
+  });
+
   it('STOR-7：legacy db.json 含空对象 settings: {} 时首启一次迁移成功，不再校验失败循环堆积备份', async () => {
     const dir = makeTempDir();
     const jsonPath = path.join(dir, 'db.json');
@@ -692,6 +715,127 @@ describe('setupDB backend 选择', () => {
     const snapshot = (await readHandler()) as { habits: unknown[] };
     expect(snapshot.habits).toEqual([]);
 
+    // AUD-085: corrupt SQLite without db.json records consumable StartupDatabaseRecoveryNotice (including newest pre-sqlite backup)
+    const notice = mod.consumeStartupRecoveryNotice();
+    expect(notice).toMatchObject({
+      reason: 'corrupt-sqlite',
+      userDataPath: dir,
+      archivedPath: path.join(dir, corruptArchives[0]!),
+      latestPreSqliteBackupPath: null,
+    });
+    expect(mod.consumeStartupRecoveryNotice()).toBeNull();
+
     closeIfPossible(mod.getMainDB());
+  });
+
+  it('AUD-085: zero-byte SQLite without db.json records zero-byte notice with latestPreSqliteBackupPath, and branch ③ removes orphan DB on initial write failure', async () => {
+    // 1. Zero-byte lifemanager.db + existing db.json.pre-sqlite-* backup
+    vi.resetModules();
+    const dir1 = makeTempDir('lm-aud085-zero-');
+    currentUserData = dir1;
+    const sqlitePath1 = path.join(dir1, 'lifemanager.db');
+    writeFileSync(sqlitePath1, '', 'utf8');
+    const preSqliteOld = path.join(dir1, 'db.json.pre-sqlite-20261018-080000');
+    const preSqliteNew = path.join(dir1, 'db.json.pre-sqlite-20261019-090000');
+    writeFileSync(preSqliteOld, '{}', 'utf8');
+    writeFileSync(preSqliteNew, '{}', 'utf8');
+    writeFileSync(`${preSqliteNew}.md5`, 'abc', 'utf8');
+
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const mod1 = await import('./db');
+    await mod1.setupDB();
+
+    const zeroNotice = mod1.consumeStartupRecoveryNotice();
+    expect(zeroNotice).toMatchObject({
+      reason: 'zero-byte-sqlite',
+      userDataPath: dir1,
+      latestPreSqliteBackupPath: preSqliteNew,
+    });
+    expect(zeroNotice?.archivedPath).toContain('lifemanager.db.corrupt-');
+    expect(mod1.consumeStartupRecoveryNotice()).toBeNull();
+    closeIfPossible(mod1.getMainDB());
+    warnSpy.mockRestore();
+
+    // 2. Branch ③ initial store.write() failure removes orphan lifemanager.db cleanly
+    vi.resetModules();
+    const dir2 = makeTempDir('lm-aud085-branch3-');
+    currentUserData = dir2;
+    const sqlitePath2 = path.join(dir2, 'lifemanager.db');
+    const realSqliteModule = await vi.importActual<typeof import('./storage/sqliteStore')>('./storage/sqliteStore');
+    const openSpy = vi.spyOn(realSqliteModule.SqliteStore, 'open').mockImplementationOnce((targetPath) => {
+      const realStore = realSqliteModule.SqliteStore.open(targetPath);
+      vi.spyOn(realStore, 'write').mockRejectedValueOnce(new Error('SQLITE_FULL: disk full on first write'));
+      return realStore;
+    });
+    vi.doMock('./storage/sqliteStore', () => ({
+      ...realSqliteModule,
+      SqliteStore: {
+        ...realSqliteModule.SqliteStore,
+        open: openSpy,
+      },
+    }));
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const mod2 = await import('./db');
+      await mod2.setupDB();
+      // Branch ③ deleted orphan lifemanager.db before fallback so it does not remain on disk
+      expect(existsSync(sqlitePath2)).toBe(false);
+    } finally {
+      vi.doUnmock('./storage/sqliteStore');
+      openSpy.mockRestore();
+      errorSpy.mockRestore();
+    }
+  });
+
+  it('AUD-084: setupDB JSONFilePreset fallback strips UTF-8 BOM from valid db.json instead of archiving it as .corrupt-*', async () => {
+    vi.resetModules();
+    const dir = makeTempDir('lm-aud084-fallback-bom-');
+    currentUserData = dir;
+    const jsonPath = path.join(dir, 'db.json');
+    const validBomJson = `\uFEFF${JSON.stringify(buildSourceData())}`;
+    writeFileSync(jsonPath, validBomJson, 'utf8');
+
+    // Force migrateJsonToSqlite to fail without touching db.json, entering JSONFilePreset fallback
+    vi.doMock('./storage/jsonMigrator', () => ({
+      migrateJsonToSqlite: vi.fn(async () => {
+        throw new Error('simulated migration failure for fallback test');
+      }),
+      archiveCorruptSqliteFile: vi.fn((target: string) => `${target}.corrupt-mocked`),
+    }));
+
+    // Simulate JSONFilePreset throwing SyntaxError on BOM-prefixed file until BOM is stripped
+    vi.doMock('lowdb/node', async () => {
+      const actual = await vi.importActual<typeof import('lowdb/node')>('lowdb/node');
+      return {
+        ...actual,
+        JSONFilePreset: vi.fn(async (targetPath: string, defaultData: unknown) => {
+          const content = readFileSync(targetPath, 'utf8');
+          if (content.charCodeAt(0) === 0xfeff) {
+            throw new SyntaxError('Unexpected token \uFEFF in JSON at position 0');
+          }
+          const parsed = JSON.parse(content);
+          return {
+            data: parsed ?? defaultData,
+            write: vi.fn(async () => undefined),
+          };
+        }),
+      };
+    });
+
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const mod = await import('./db');
+      await mod.setupDB();
+
+      expect(readdirSync(dir).filter((f) => f.includes('db.json.corrupt-'))).toEqual([]);
+      expect(readFileSync(jsonPath, 'utf8').charCodeAt(0)).not.toBe(0xfeff);
+      expect(mod.getMainDB().data.tasks.map((t: { id: string }) => t.id)).toEqual(['task-1', 'task-2']);
+    } finally {
+      vi.doUnmock('lowdb/node');
+      vi.doUnmock('./storage/jsonMigrator');
+      errorSpy.mockRestore();
+      warnSpy.mockRestore();
+    }
   });
 });

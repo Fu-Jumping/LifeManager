@@ -554,6 +554,10 @@ const collectNotesEntries = async (
         }
 
         const entryName = `notes/${posixRel}`;
+        assertValidExportSegments(posixRel.split('/'), entryName, '笔记路径');
+        if ((process.platform === 'win32' && !fullPath.startsWith('\\\\?\\') && fullPath.length > WINDOWS_LEGACY_MAX_PATH) || posixRel.length > 200) {
+          console.warn(`[backupService] 笔记路径较长，可能在旧版 Windows 上超出路径上限：${entryName}`);
+        }
         assertWithinBudgetAndUnique(entryName, stat.size);
         const sha256 = await streamSha256File(fullPath);
         pushFileEntry(entryName, fullPath, stat.size, sha256);
@@ -665,6 +669,10 @@ const collectMediaEntries = async (
         const relPath = path.relative(mediaRoot, fullPath);
         const posixRel = relPath.split(path.sep).join('/');
         const entryName = `media/${posixRel}`;
+        assertValidExportSegments(posixRel.split('/'), entryName, '媒体路径');
+        if ((process.platform === 'win32' && !fullPath.startsWith('\\\\?\\') && fullPath.length > WINDOWS_LEGACY_MAX_PATH) || posixRel.length > 200) {
+          console.warn(`[backupService] 媒体路径较长，可能在旧版 Windows 上超出路径上限：${entryName}`);
+        }
         assertWithinBudgetAndUnique(entryName, stat.size);
         const sha256 = await streamSha256File(fullPath);
         seenLowerNames.set(entryName.toLowerCase(), entryName);
@@ -916,6 +924,12 @@ const precheckNotesDirWritableForRestore = async (
           try {
             const metaStat = await fs.lstat(metaPath);
             if (metaStat.isFile() && !metaStat.isSymbolicLink()) {
+              assertValidBackupTargetPathLengths(
+                metaPath,
+                [NOTES_META_DIR, NOTES_META_FILE],
+                `notes/${NOTES_META_POSIX_PATH}`,
+                '现有笔记路径',
+              );
               await fs.access(fullPath, fsConstants.W_OK);
               await verifyFileWritable(metaPath);
             }
@@ -932,6 +946,8 @@ const precheckNotesDirWritableForRestore = async (
         continue;
       }
       if (stat.isFile() && isMarkdownFileName(name)) {
+        const relPosix = path.relative(notesRoot, fullPath).split(path.sep).join('/');
+        assertValidBackupTargetPathLengths(fullPath, relPosix.split('/'), `notes/${relPosix}`, '现有笔记路径');
         await verifyFileWritable(fullPath);
       }
     }
@@ -939,7 +955,8 @@ const precheckNotesDirWritableForRestore = async (
 
   await walkCheck(notesRoot);
 
-  for (const { destPath } of preparedWrites) {
+  for (const { destPath, relPosix } of preparedWrites) {
+    assertValidBackupTargetPathLengths(destPath, relPosix.split('/'), `notes/${relPosix}`, '笔记路径');
     if (await pathExists(destPath)) {
       await verifyFileWritable(destPath);
     }
@@ -1305,6 +1322,42 @@ const isPathWithinRoot = (targetPath: string, rootPath: string): boolean => {
 
 const WINDOWS_ILLEGAL_BACKUP_NAME_RE = /[<>:"|?*]/;
 const WINDOWS_RESERVED_BACKUP_STEM_RE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
+const MAX_PATH_SEGMENT_LEN = 255;
+const WINDOWS_LEGACY_MAX_PATH = 259;
+const BACKUP_TEMP_FILENAME_SAMPLE = '.lm-000000000000.tmp';
+
+const assertValidExportSegments = (
+  segments: readonly string[],
+  entryName: string,
+  label: string,
+): void => {
+  for (const seg of segments) {
+    if (seg.length > MAX_PATH_SEGMENT_LEN || Buffer.byteLength(seg, 'utf8') > MAX_PATH_SEGMENT_LEN) {
+      throw new Error(`${label}文件名或目录名过长（超过 255 字符/字节上限），无法导出：${entryName}`);
+    }
+  }
+};
+
+const assertValidBackupTargetPathLengths = (
+  destPath: string,
+  segments: readonly string[],
+  entryName: string,
+  label: string,
+): void => {
+  for (const seg of segments) {
+    if (seg.length > MAX_PATH_SEGMENT_LEN || Buffer.byteLength(seg, 'utf8') > MAX_PATH_SEGMENT_LEN) {
+      throw new Error(`${label}名称过长（超过 255 字符或字节上限），已拒绝写入：${entryName}`);
+    }
+  }
+  if (process.platform === 'win32' && !destPath.startsWith('\\\\?\\')) {
+    const tempProbePath = path.join(path.dirname(destPath), BACKUP_TEMP_FILENAME_SAMPLE);
+    if (destPath.length > WINDOWS_LEGACY_MAX_PATH || tempProbePath.length > WINDOWS_LEGACY_MAX_PATH) {
+      throw new Error(
+        `${label}目标路径过长（超过 Windows ${WINDOWS_LEGACY_MAX_PATH} 字符上限），请缩短目录层级或文件名后重试：${entryName}`,
+      );
+    }
+  }
+};
 
 const validateBackupNoteEntryPath = (entryName: string, notesRoot: string): string => {
   const relRaw = entryName.slice('notes/'.length);
@@ -1348,6 +1401,7 @@ const validateBackupNoteEntryPath = (entryName: string, notesRoot: string): stri
   if (!isPathWithinRoot(destPath, notesRoot)) {
     throw new Error(`非法笔记路径，已拒绝写入：${entryName}`);
   }
+  assertValidBackupTargetPathLengths(destPath, segments, entryName, '笔记');
   return destPath;
 };
 
@@ -1388,6 +1442,7 @@ const validateBackupMediaEntryPath = (entryName: string, mediaRoot: string): str
   if (!isPathWithinRoot(destPath, mediaRoot)) {
     throw new Error(`非法媒体路径，已拒绝写入：${entryName}`);
   }
+  assertValidBackupTargetPathLengths(destPath, segments, entryName, '媒体');
   return destPath;
 };
 
@@ -1461,8 +1516,9 @@ const detectBackupKindFromFile = async (filePath: string): Promise<'zip' | 'json
 
 const atomicCopyFileSafe = async (srcPath: string, destPath: string): Promise<void> => {
   const resolvedDest = path.resolve(destPath);
-  await fs.mkdir(path.dirname(resolvedDest), { recursive: true });
-  const tempPath = `${resolvedDest}.${process.pid}.${Date.now()}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+  const destDir = path.dirname(resolvedDest);
+  await fs.mkdir(destDir, { recursive: true });
+  const tempPath = path.join(destDir, `.lm-${crypto.randomBytes(6).toString('hex')}.tmp`);
   const retryCodes = new Set(['EPERM', 'EACCES', 'EBUSY']);
   const retryDelaysMs = [25, 50, 100, 150, 200] as const;
   try {

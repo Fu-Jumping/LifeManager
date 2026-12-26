@@ -115,6 +115,13 @@ const isFocusFloatingPreload =
   && focusFloatingParams[0] === '1'
   && notesExportParams.length === 0;
 const isTamperedAuxPreload = hasAnyAuxParam && !isNotesExportPreload && !isFocusFloatingPreload;
+const isFocusDebugExposed =
+  (typeof process !== 'undefined'
+    && (process.env?.LM_ENABLE_FOCUS_DEBUG === '1'
+      || Boolean(process.env?.VITE_DEV_SERVER_URL)
+      || Boolean(process.env?.VITEST)))
+  || (typeof window !== 'undefined'
+    && (window.location?.protocol === 'http:' || window.location?.protocol === 'https:'));
 
 if (isTamperedAuxPreload) {
   // 辅助窗口查询参数异常时拒绝暴露任何特权桥接接口。
@@ -194,8 +201,12 @@ if (isTamperedAuxPreload) {
     focusFloatingRevealMain: (): Promise<boolean> => ipcRenderer.invoke('focus-floating:reveal-main'),
     focusFloatingGetDisplaySettings: (): Promise<FocusFloatingDisplaySettings> =>
       ipcRenderer.invoke('focus-floating:get-display-settings'),
-    focusFloatingGetDebugSnapshot: (): Promise<FocusFloatingDebugSnapshot> =>
-      ipcRenderer.invoke('focus-floating:get-debug-snapshot'),
+    ...(isFocusDebugExposed
+      ? {
+          focusFloatingGetDebugSnapshot: (): Promise<FocusFloatingDebugSnapshot> =>
+            ipcRenderer.invoke('focus-floating:get-debug-snapshot'),
+        }
+      : {}),
     focusFloatingUpdateDisplaySettings: (
       patch: Partial<FocusFloatingDisplaySettings>,
     ): Promise<FocusFloatingDisplaySettings> =>
@@ -427,8 +438,12 @@ const mainElectronAPI: ElectronAPI = {
   focusFloatingRevealMain: (): Promise<boolean> => ipcRenderer.invoke('focus-floating:reveal-main'),
   focusFloatingGetDisplaySettings: (): Promise<FocusFloatingDisplaySettings> =>
     ipcRenderer.invoke('focus-floating:get-display-settings'),
-  focusFloatingGetDebugSnapshot: (): Promise<FocusFloatingDebugSnapshot> =>
-    ipcRenderer.invoke('focus-floating:get-debug-snapshot'),
+  ...(isFocusDebugExposed
+    ? {
+        focusFloatingGetDebugSnapshot: (): Promise<FocusFloatingDebugSnapshot> =>
+          ipcRenderer.invoke('focus-floating:get-debug-snapshot'),
+      }
+    : {}),
   focusFloatingUpdateDisplaySettings: (
     patch: Partial<FocusFloatingDisplaySettings>,
   ): Promise<FocusFloatingDisplaySettings> =>
@@ -469,8 +484,23 @@ const mainElectronAPI: ElectronAPI = {
   getZoomFactor: () => ipcRenderer.invoke('app:get-zoom-factor') as Promise<number>,
   setZoomFactor: (factor: number, options?: { silent?: boolean }) =>
     ipcRenderer.invoke('app:set-zoom-factor', factor, options) as Promise<number>,
-  onZoomChanged: (callback: (payload: { factor: number; percent: number; silent?: boolean }) => void) => {
-    const listener = (_event: unknown, payload: { factor: number; percent: number; silent?: boolean }) => callback(payload);
+  onZoomChanged: (
+    callback: (payload: {
+      factor: number;
+      percent: number;
+      silent?: boolean;
+      viewportCompressed?: boolean;
+    }) => void,
+  ) => {
+    const listener = (
+      _event: unknown,
+      payload: {
+        factor: number;
+        percent: number;
+        silent?: boolean;
+        viewportCompressed?: boolean;
+      },
+    ) => callback(payload);
     ipcRenderer.on('lifemanager:zoom-changed', listener);
     return () => ipcRenderer.removeListener('lifemanager:zoom-changed', listener);
   },

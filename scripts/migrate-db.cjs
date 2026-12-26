@@ -272,7 +272,8 @@ const inspectSqliteFile = (filePath) => {
 
   let db;
   try {
-    db = new Database(filePath, { readonly: true, fileMustExist: true });
+    db = new Database(filePath, { readonly: true, fileMustExist: true, timeout: 5000 });
+    db.pragma('busy_timeout = 5000');
   } catch (error) {
     console.log(`      [错误] 无法以只读方式打开（可能损坏或被占用）：${(error && error.message) || error}`);
     return 1;
@@ -299,16 +300,21 @@ const inspectSqliteFile = (filePath) => {
 
     // —— schema_version（表结构版本标记）——
     const versionRow = metaRows && metaRows.find((r) => r.key === SCHEMA_VERSION_META_KEY);
+    let schemaVer = null;
     if (!versionRow) {
       console.log(`      meta.${SCHEMA_VERSION_META_KEY}: 缺失（无表结构版本标记）`);
       hadError = 1;
     } else {
       try {
         const parsed = JSON.parse(versionRow.value);
-        if (typeof parsed === 'number') console.log(`      meta.${SCHEMA_VERSION_META_KEY} = ${parsed}`);
-        else throw new Error(`值 ${versionRow.value} 不是数字`);
+        if (typeof parsed === 'number' && Number.isInteger(parsed) && parsed >= 1) {
+          schemaVer = parsed;
+          console.log(`      meta.${SCHEMA_VERSION_META_KEY} = ${parsed}`);
+        } else {
+          throw new Error(`值 ${versionRow.value} 不是正整数`);
+        }
       } catch (error) {
-        console.log(`      [错误] meta.${SCHEMA_VERSION_META_KEY} 不可解析：${(error && error.message) || error}`);
+        console.log(`      [错误] meta.${SCHEMA_VERSION_META_KEY} 无效或不可解析：${(error && error.message) || error}`);
         hadError = 1;
       }
     }
@@ -363,36 +369,35 @@ const inspectSqliteFile = (filePath) => {
       const actualTables = new Set(
         db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((r) => r.name),
       );
-      let schemaVer = null;
-      if (versionRow) {
-        try {
-          schemaVer = JSON.parse(versionRow.value);
-        } catch {
-          schemaVer = null;
-        }
-      }
-      const expectedSet = schemaVer === 1 ? V1_EXPECTED_TABLES : EXPECTED_TABLES;
-      const isAllowedV2ShadowOrOptional = (name) =>
-        schemaVer !== 1
-        && (V2_FTS_SHADOW_PREFIXES.some((prefix) => name.startsWith(prefix))
-          || V2_OPTIONAL_TABLES.has(name));
-
-      const missing = [...expectedSet].filter((t) => !actualTables.has(t));
-      const extra = [...actualTables].filter(
-        (t) =>
-          !expectedSet.has(t)
-          && !t.startsWith('sqlite_')
-          && !isAllowedV2ShadowOrOptional(t),
-      );
-      if (missing.length > 0) {
-        console.log(`      [警告] 缺少预期表: ${missing.join(', ')}`);
+      if (schemaVer !== null && schemaVer > 2) {
+        console.log(
+          `      [警告] 数据库结构版本（v${schemaVer}）高于本脚本支持的 v2，跳过 v2 表清单核对（实际共 ${actualTables.size} 张表）。`,
+        );
         hadError = 1;
-      }
-      if (extra.length > 0) {
-        console.log(`      [警告] 存在预期清单之外的表（若非有意为之需排查）: ${extra.join(', ')}`);
-      }
-      if (missing.length === 0 && extra.length === 0) {
-        console.log(`      表清单核对: ${expectedSet.size} 张预期表全部齐备，无多余表。`);
+      } else {
+        const expectedSet = schemaVer === 1 ? V1_EXPECTED_TABLES : EXPECTED_TABLES;
+        const isAllowedV2ShadowOrOptional = (name) =>
+          schemaVer !== 1
+          && (V2_FTS_SHADOW_PREFIXES.some((prefix) => name.startsWith(prefix))
+            || V2_OPTIONAL_TABLES.has(name));
+
+        const missing = [...expectedSet].filter((t) => !actualTables.has(t));
+        const extra = [...actualTables].filter(
+          (t) =>
+            !expectedSet.has(t)
+            && !t.startsWith('sqlite_')
+            && !isAllowedV2ShadowOrOptional(t),
+        );
+        if (missing.length > 0) {
+          console.log(`      [警告] 缺少预期表: ${missing.join(', ')}`);
+          hadError = 1;
+        }
+        if (extra.length > 0) {
+          console.log(`      [警告] 存在预期清单之外的表（若非有意为之需排查）: ${extra.join(', ')}`);
+        }
+        if (missing.length === 0 && extra.length === 0) {
+          console.log(`      表清单核对: ${expectedSet.size} 张预期表全部齐备，无多余表。`);
+        }
       }
     } catch (error) {
       console.log(`      [错误] 表清单核对失败：${(error && error.message) || error}`);
@@ -425,8 +430,64 @@ const listImportBackups = (dirPath) => {
   }
 };
 
-const runStatus = () => {
+const runStatus = (dbOverride) => {
   console.log('== LifeManager 存储状态检查（只读，不修改任何数据）==');
+  if (dbOverride) {
+    const targetPath = path.resolve(dbOverride);
+    if (!fs.existsSync(targetPath)) {
+      console.error(`[错误] 指定的源库或目录不存在: ${targetPath}`);
+      return 1;
+    }
+    let targetStat;
+    try {
+      targetStat = fs.statSync(targetPath);
+    } catch (error) {
+      console.error(`[错误] 无法读取目标路径: ${targetPath} — ${(error && error.message) || error}`);
+      return 1;
+    }
+
+    if (targetStat.isDirectory()) {
+      console.log(`[目录] ${targetPath}（由 --db 显式指定，跳过 APPDATA 自动探测）`);
+      let hadError = 0;
+      const jsonPath = path.join(targetPath, JSON_FILE);
+      const sqlitePath = path.join(targetPath, SQLITE_FILE);
+      if (fs.existsSync(jsonPath)) {
+        try {
+          inspectJsonFile(jsonPath);
+        } catch (error) {
+          console.log(`      [错误] 读取失败：${(error && error.message) || error}`);
+          hadError = 1;
+        }
+      } else {
+        console.log(`  - db.json（旧版整文件 JSON 存储）: 不存在`);
+      }
+      if (fs.existsSync(sqlitePath)) {
+        try {
+          hadError = Math.max(hadError, inspectSqliteFile(sqlitePath));
+        } catch (error) {
+          console.log(`      [错误] 读取失败：${(error && error.message) || error}`);
+          hadError = 1;
+        }
+      } else {
+        console.log(`  - lifemanager.db（新版单文件 SQLite 数据库）: [错误] 指定目录下不存在 ${SQLITE_FILE}`);
+        hadError = 1;
+      }
+      listImportBackups(targetPath);
+      console.log('');
+      return hadError;
+    }
+
+    console.log(`[文件] ${targetPath}（由 --db 显式指定，跳过 APPDATA 自动探测）`);
+    try {
+      const hadError = inspectSqliteFile(targetPath);
+      console.log('');
+      return hadError;
+    } catch (error) {
+      console.log(`      [错误] 读取失败：${(error && error.message) || error}`);
+      return 1;
+    }
+  }
+
   const baseDir = resolveBaseDir();
   if (!baseDir) {
     console.error('[错误] 未找到应用数据基础目录（APPDATA / XDG_CONFIG_HOME 均未设置）。');
@@ -494,6 +555,10 @@ const runStatus = () => {
     if (sqliteExists && !jsonExists) console.log('[状态] 当前生效存储: SQLite（lifemanager.db）。');
     else if (sqliteExists && jsonExists) console.log('[状态] db.json 与 lifemanager.db 并存——请结合上方迁移审计记录确认迁移状态；迁移完成后 db.json 会被删除，仅保留唯一备份 db.json.pre-sqlite-<时间戳>。');
     else if (jsonExists) console.log('[状态] 当前生效存储: 旧版 JSON（db.json），尚未迁移到 SQLite。');
+  } else if (dirs.length > 1) {
+    console.log(
+      `[提示] 检测到 ${dirs.length} 个独立候选数据目录（${dirs.map((d) => d.physicalDir).join(' ； ')}），请结合上方详情核对当前实际生效目录。`,
+    );
   }
   return hadError;
 };
@@ -502,16 +567,21 @@ const runStatus = () => {
 // --dump-json：从 lifemanager.db 只读导出备份格式 JSON
 // ---------------------------------------------------------------------------
 
-/** 组装 26 集合 DBData，装载口径与 electron/storage/sqliteStore.ts 的 loadSnapshot 一致，并具备单行损坏容错。 */
+/** 组装 26 集合 DBData，装载口径与 electron/storage/sqliteStore.ts 的 loadSnapshot 一致，并统计损坏行与原表行数。 */
 const loadSnapshotReadonly = (db) => {
   const snapshot = {};
+  const rawCounts = {};
+  let skippedRows = 0;
+
   for (const collection of ARRAY_COLLECTIONS) {
+    rawCounts[collection] = db.prepare(`SELECT COUNT(*) AS c FROM "${collection}"`).get().c;
     const rows = db.prepare(`SELECT seq, payload FROM "${collection}" ORDER BY seq`).all();
     const decoded = [];
     for (const row of rows) {
       try {
         decoded.push(JSON.parse(row.payload));
       } catch (error) {
+        skippedRows += 1;
         console.warn(
           `[警告] 跳过损坏行 ${collection} (seq=${row.seq ?? 'unknown'}): ${(error && error.message) || error}`,
         );
@@ -519,6 +589,8 @@ const loadSnapshotReadonly = (db) => {
     }
     snapshot[collection] = decoded;
   }
+
+  rawCounts.journals = db.prepare('SELECT COUNT(*) AS c FROM "journals"').get().c;
   snapshot.journals = {};
   for (const row of db.prepare('SELECT date, payload FROM "journals" ORDER BY date').all()) {
     try {
@@ -526,14 +598,18 @@ const loadSnapshotReadonly = (db) => {
       if (isPlainObject(parsed)) {
         snapshot.journals[row.date] = parsed;
       } else {
+        skippedRows += 1;
         console.warn(`[警告] 跳过非对象日记行 journals (date=${row.date})`);
       }
     } catch (error) {
+      skippedRows += 1;
       console.warn(
         `[警告] 跳过损坏日记行 journals (date=${row.date}): ${(error && error.message) || error}`,
       );
     }
   }
+
+  rawCounts.settings = db.prepare('SELECT COUNT(*) AS c FROM "settings_kv"').get().c;
   const settingRows = db.prepare('SELECT key, value FROM "settings_kv" ORDER BY key').all();
   if (settingRows.length > 0) {
     snapshot.settings = {};
@@ -541,6 +617,7 @@ const loadSnapshotReadonly = (db) => {
       try {
         snapshot.settings[row.key] = JSON.parse(row.value);
       } catch (error) {
+        skippedRows += 1;
         console.warn(
           `[警告] 跳过损坏设置键 settings_kv (key=${row.key}): ${(error && error.message) || error}`,
         );
@@ -548,7 +625,7 @@ const loadSnapshotReadonly = (db) => {
     }
   }
   // settings 为空表时不写 settings 键：JSON.stringify 会省略 undefined，与「清空数据（不保留设置）」语义一致。
-  return snapshot;
+  return { snapshot, skippedRows, rawCounts };
 };
 
 const countSnapshot = (snapshot) => {
@@ -577,17 +654,23 @@ const runDump = (outPathArg, dbOverride) => {
       console.error('[错误] 未找到应用数据基础目录（APPDATA / XDG_CONFIG_HOME 均未设置）。');
       return 1;
     }
+    const candidateSqlitePaths = [];
     for (const dir of probeAppDataDirs(baseDir)) {
       const candidate = path.join(dir.physicalDir, SQLITE_FILE);
       if (fs.existsSync(candidate)) {
-        sqlitePath = candidate;
-        break; // 小写 lifemanager 拼法（开发模式）优先；两者同物理目录时等价
+        candidateSqlitePaths.push(candidate);
       }
     }
-    if (!sqlitePath) {
+    if (candidateSqlitePaths.length === 0) {
       console.error(`[错误] 未找到 ${SQLITE_FILE}（在 ${baseDir} 下按 ${CANDIDATE_DIR_NAMES.join(' / ')} 两种拼法探测均未命中）。`);
       console.error('       应用可能尚未完成 SQLite 迁移（迁移在应用首次启动新版本时自动执行）。');
       return 1;
+    }
+    sqlitePath = candidateSqlitePaths[0];
+    if (candidateSqlitePaths.length > 1) {
+      console.warn(
+        `[警告] 检测到多个候选 ${SQLITE_FILE}（共 ${candidateSqlitePaths.length} 个），将导出首个命中库: ${sqlitePath}；其余候选: ${candidateSqlitePaths.slice(1).join(', ')}`,
+      );
     }
   }
   if (!fs.existsSync(sqlitePath)) {
@@ -602,57 +685,88 @@ const runDump = (outPathArg, dbOverride) => {
   console.log(`源库: ${sqlitePath}（${formatBytes(stat.size)}，只读连接打开）`);
 
   let db;
+  let dumpResult;
+  let metaInfo = { available: false, versionValue: '缺失', hasMigration: false };
   try {
-    db = new Database(sqlitePath, { readonly: true, fileMustExist: true });
+    db = new Database(sqlitePath, { readonly: true, fileMustExist: true, timeout: 5000 });
+    db.pragma('busy_timeout = 5000');
+
+    const readInSingleTx = db.transaction(() => {
+      const loaded = loadSnapshotReadonly(db);
+      let nextMetaInfo = { available: false, versionValue: '缺失', hasMigration: false };
+      try {
+        const metaRows = db.prepare('SELECT key, value FROM meta ORDER BY key').all();
+        const versionRow = metaRows.find((r) => r.key === SCHEMA_VERSION_META_KEY);
+        const migrationRow = metaRows.find((r) => r.key === MIGRATION_META_KEY);
+        nextMetaInfo = {
+          available: true,
+          versionValue: versionRow ? versionRow.value : '缺失',
+          hasMigration: Boolean(migrationRow),
+        };
+      } catch {
+        nextMetaInfo = { available: false, versionValue: '缺失', hasMigration: false };
+      }
+      return { loaded, nextMetaInfo };
+    });
+
+    const txOutcome = readInSingleTx();
+    dumpResult = txOutcome.loaded;
+    metaInfo = txOutcome.nextMetaInfo;
   } catch (error) {
-    console.error(`[错误] 无法以只读方式打开源库（可能损坏或被占用）：${(error && error.message) || error}`);
+    console.error(`[错误] 无法读取源库（可能损坏或被占用）：${(error && error.message) || error}`);
     return 1;
-  }
-
-  let snapshot;
-  try {
-    snapshot = loadSnapshotReadonly(db);
-  } catch (error) {
-    console.error(`[错误] 从库中读取集合失败（库可能损坏或表结构异常）：${(error && error.message) || error}`);
-    return 1;
-  } finally {
-    db.close();
-  }
-
-  const counts = countSnapshot(snapshot);
-
-  // —— meta 信息一并报告 ——
-  try {
-    db = new Database(sqlitePath, { readonly: true, fileMustExist: true });
-    const metaRows = db.prepare('SELECT key, value FROM meta ORDER BY key').all();
-    const versionRow = metaRows.find((r) => r.key === SCHEMA_VERSION_META_KEY);
-    const migrationRow = metaRows.find((r) => r.key === MIGRATION_META_KEY);
-    console.log(`meta.schema_version = ${versionRow ? versionRow.value : '缺失'}`);
-    console.log(`meta.migration_from_json = ${migrationRow ? '存在' : '不存在'}`);
-  } catch {
-    console.log('meta 表不可读（继续导出集合数据）');
   } finally {
     if (db && db.open) db.close();
   }
 
-  // —— 写出 + 校验 ——
+  const { snapshot, skippedRows, rawCounts } = dumpResult;
+  const counts = countSnapshot(snapshot);
+
+  if (metaInfo.available) {
+    console.log(`meta.schema_version = ${metaInfo.versionValue}`);
+    console.log(`meta.migration_from_json = ${metaInfo.hasMigration ? '存在' : '不存在'}`);
+  } else {
+    console.log('meta 表不可读（继续导出集合数据）');
+  }
+
+  // —— 原子写出 + 校验 ——
   const outPath = outPathArg
     ? path.resolve(outPathArg)
     : path.resolve(process.cwd(), `lifemanager-dump-${formatMtime(new Date()).replace(/[^0-9]/g, '')}.json`);
   const json = JSON.stringify(snapshot, null, 2);
+  const tempOutPath = path.join(
+    path.dirname(outPath),
+    `.${path.basename(outPath)}.${process.pid}.${Date.now()}.tmp`,
+  );
   try {
-    fs.writeFileSync(outPath, json, 'utf8');
+    fs.writeFileSync(tempOutPath, json, 'utf8');
+    fs.renameSync(tempOutPath, outPath);
   } catch (error) {
+    try {
+      if (fs.existsSync(tempOutPath)) {
+        fs.rmSync(tempOutPath, { force: true });
+      }
+    } catch {
+      // Best-effort cleanup of temp file.
+    }
     console.error(`[错误] 写出失败: ${outPath} — ${(error && error.message) || error}`);
     return 1;
   }
 
-  // 校验：写出文件可重新解析，且逐集合计数与源库读出一致
+  // 校验：写出文件可重新解析，无跳过损坏行，且与原表 COUNT(*) 及内存快照逐集合计数一致
   let verifyOk = true;
+  if (skippedRows > 0) {
+    console.error(`[错误] 校验失败: 读取源库时跳过了 ${skippedRows} 条损坏或非法记录，导出结果不完整。`);
+    verifyOk = false;
+  }
   try {
     const roundTrip = JSON.parse(fs.readFileSync(outPath, 'utf8'));
     const roundTripCounts = countSnapshot(roundTrip);
     for (const collection of DB_COLLECTIONS) {
+      if (counts[collection] !== rawCounts[collection]) {
+        console.error(`[错误] 校验失败: ${collection} 源库行数 ${rawCounts[collection]} != 解析计数 ${counts[collection]}`);
+        verifyOk = false;
+      }
       if (roundTripCounts[collection] !== counts[collection]) {
         console.error(`[错误] 校验失败: ${collection} 导出计数 ${roundTripCounts[collection]} != 源库计数 ${counts[collection]}`);
         verifyOk = false;
@@ -681,6 +795,8 @@ const runDump = (outPathArg, dbOverride) => {
 const printHelp = () => {
   console.log('用法：');
   console.log('  npm run migrate                        存储状态检查（只读：目录探测、文件存在性、meta 记录、逐集合行数）');
+  console.log('  npm run migrate -- --db <sqlite路径或目录>');
+  console.log('                                         只读检查指定 SQLite 库或数据目录（跳过默认目录探测）');
   console.log('  npm run migrate -- --dump-json [路径]   从 lifemanager.db 只读导出备份格式 JSON（默认写到当前目录 lifemanager-dump-<时间戳>.json）');
   console.log('  npm run migrate -- --db <sqlite路径> --dump-json <路径>');
   console.log('                                         显式指定源库（跳过目录探测，供临时库演练）');
@@ -704,6 +820,11 @@ const main = () => {
       mode = 'dump';
       if (arg.includes('=')) {
         outPathArg = arg.slice('--dump-json='.length);
+        if (!outPathArg) {
+          console.error('[错误] --dump-json= 参数缺少输出文件路径。');
+          printHelp();
+          return 1;
+        }
       } else {
         const next = argv[i + 1];
         if (next !== undefined && !next.startsWith('--')) {
@@ -716,12 +837,20 @@ const main = () => {
     if (arg === '--db' || arg.startsWith('--db=')) {
       if (arg.includes('=')) {
         dbOverride = arg.slice('--db='.length);
+        if (!dbOverride) {
+          console.error('[错误] --db= 参数缺少数据库文件路径。');
+          printHelp();
+          return 1;
+        }
       } else {
         const next = argv[i + 1];
-        if (next !== undefined && !next.startsWith('--')) {
-          dbOverride = next;
-          i += 1;
+        if (next === undefined || next.startsWith('--')) {
+          console.error('[错误] --db 参数缺少数据库文件路径。');
+          printHelp();
+          return 1;
         }
+        dbOverride = next;
+        i += 1;
       }
       continue;
     }
@@ -730,7 +859,7 @@ const main = () => {
     return 1;
   }
 
-  return mode === 'dump' ? runDump(outPathArg, dbOverride) : runStatus();
+  return mode === 'dump' ? runDump(outPathArg, dbOverride) : runStatus(dbOverride);
 };
 
 process.exitCode = main();

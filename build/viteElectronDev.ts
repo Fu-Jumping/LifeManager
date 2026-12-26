@@ -24,7 +24,8 @@ export const startElectronDevApp = (
     .split(' ')
     .map((arg) => arg.trim())
     .filter(Boolean);
-  return startup(['.', '--no-sandbox', ...extraArgs], { env: createElectronDevEnv(envSource) });
+  const sandboxArgs = envSource.LM_ELECTRON_NO_SANDBOX === '1' ? ['--no-sandbox'] : [];
+  return startup(['.', ...sandboxArgs, ...extraArgs], { env: createElectronDevEnv(envSource) });
 };
 
 export const reloadOrStartElectronDevApp = (

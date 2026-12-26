@@ -479,6 +479,30 @@ describe('electron db IPC handlers', () => {
     expect(afterClear).toEqual([]);
   });
 
+  it('AUD-086: db:clear-all passes event.sender to broadcastAllDBCollections so initiating window receives no duplicate broadcast', async () => {
+    const mainWindow = new BrowserWindowMock();
+    const floatingWindow = new BrowserWindowMock();
+    const mod = await import('./db');
+    await mod.setupDB();
+
+    const clearAllHandler = handlers.get('db:clear-all')!;
+    const mainEvent = await registerAndCreateMainEvent(mainWindow);
+    mainWindow.webContents.send.mockClear();
+    floatingWindow.webContents.send.mockClear();
+
+    await clearAllHandler(mainEvent, { keepSettings: false });
+
+    expect(mainWindow.webContents.send).not.toHaveBeenCalled();
+    expect(floatingWindow.webContents.send).toHaveBeenCalledWith('db:updated', {
+      key: 'tasks',
+      value: [],
+    });
+    expect(floatingWindow.webContents.send).toHaveBeenCalledWith('db:updated', {
+      key: 'settings',
+      value: undefined,
+    });
+  });
+
   it('exports enqueueMainDBWrite and broadcastDBUpdated for external main-process serialization', async () => {
     const mainWindow = new BrowserWindowMock();
     const floatingWindow = new BrowserWindowMock();

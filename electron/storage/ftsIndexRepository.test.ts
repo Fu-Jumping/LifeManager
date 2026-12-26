@@ -623,6 +623,63 @@ describe('ftsIndexRepository', () => {
     }
   });
 
+  it('AUD-087: cold-cache searchNotes returns exact original tags from tags_json and ensureSchema signals pending rebuild on legacy fts_notes', async () => {
+    const { hasFtsNotesRebuildPending, clearFtsNotesRebuildPending } = await import('./schema');
+
+    // 1. Legacy fts_notes missing tags_json triggers recreation + rebuild pending flag
+    const legacyDb = new Database(':memory:');
+    try {
+      legacyDb.exec(`
+        CREATE VIRTUAL TABLE fts_notes USING fts5(
+          note_path UNINDEXED,
+          content_hash UNINDEXED,
+          segmented_title,
+          title,
+          segmented_text,
+          tags_text,
+          tokenize = 'unicode61 remove_diacritics 2'
+        );
+        CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+        INSERT INTO meta (key, value) VALUES ('schema_version', '2');
+      `);
+      ensureSchema(legacyDb);
+      expect(hasFtsNotesRebuildPending(legacyDb)).toBe(true);
+      const noteCols = (legacyDb.prepare('PRAGMA table_info("fts_notes")').all() as Array<{ name: string }>).map(
+        (c) => c.name,
+      );
+      expect(noteCols).toContain('tags_json');
+      clearFtsNotesRebuildPending(legacyDb);
+      expect(hasFtsNotesRebuildPending(legacyDb)).toBe(false);
+    } finally {
+      legacyDb.close();
+    }
+
+    // 2. Write note with multi-char Chinese tags into DB, then open a fresh cold-cache repository without noteRawFallbackReader
+    const coldDb = new Database(':memory:');
+    ensureSchema(coldDb);
+    try {
+      const writerRepo = createFtsIndexRepository(coldDb);
+      writerRepo.upsertNoteIndex({
+        notePath: 'notes/tags-preservation.md',
+        title: '图书馆学习法',
+        content: '记录复盘策略 alphaLegacySubstrBeta',
+        tags: ['图书馆', '深度工作方法'],
+      });
+
+      const coldRepo = createFtsIndexRepository(coldDb);
+      const ftsHits = coldRepo.searchNotes({ query: '图书馆', limit: 10 });
+      expect(ftsHits).toHaveLength(1);
+      expect(ftsHits[0]?.tags).toEqual(['图书馆', '深度工作方法']);
+
+      const likeHits = coldRepo.searchNotes({ query: 'cySub', limit: 10 });
+      expect(likeHits).toHaveLength(1);
+      expect(likeHits[0]?.matchSource).toBe('like');
+      expect(likeHits[0]?.tags).toEqual(['图书馆', '深度工作方法']);
+    } finally {
+      coldDb.close();
+    }
+  });
+
   it('Gate 2 回归：无文档同时命中所有空格分隔词时，searchRecords 与 searchNotes 不得退化为 OR-LIKE 漏出单边结果', () => {
     const db = new Database(':memory:');
     ensureSchema(db);

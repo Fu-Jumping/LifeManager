@@ -66,6 +66,33 @@ export const isDBGenerationConflictError = (error: unknown): boolean => {
   return false;
 };
 
+const isExternalWriteLeaseOrBackupBlockedError = (error: unknown): boolean => {
+  if (typeof error === 'string') {
+    return (
+      error.includes('EXTERNAL_WRITE_LEASE_ACTIVE')
+      || error.includes('正在执行备份或恢复操作')
+      || error.includes('AI 协同只读观战模式')
+      || error.includes('只读观战模式')
+    );
+  }
+  if (!error || typeof error !== 'object') {
+    return false;
+  }
+  const candidate = error as { code?: unknown; message?: unknown };
+  if (candidate.code === 'EXTERNAL_WRITE_LEASE_ACTIVE') {
+    return true;
+  }
+  if (typeof candidate.message === 'string') {
+    return (
+      candidate.message.includes('EXTERNAL_WRITE_LEASE_ACTIVE')
+      || candidate.message.includes('正在执行备份或恢复操作')
+      || candidate.message.includes('AI 协同只读观战模式')
+      || candidate.message.includes('只读观战模式')
+    );
+  }
+  return false;
+};
+
 let pendingDBCleanupWarnings: string[] = [];
 
 export const consumeLastDBCleanupWarnings = (): string[] => {
@@ -430,6 +457,9 @@ export const getDB = async (): Promise<DBData> => {
             }
             return undefined;
           }
+          if (isExternalWriteLeaseOrBackupBlockedError(error)) {
+            return undefined;
+          }
           throw error;
         }
       }
@@ -442,6 +472,8 @@ export const getDB = async (): Promise<DBData> => {
     data,
     data.settings?.diet?.dailyWaterGoal ?? 2000,
   );
+
+  const persistableExpandedKeys: Array<(typeof EXPANDED_SYNC_COLLECTION_KEYS)[number]> = [];
 
   for (const key of EXPANDED_SYNC_COLLECTION_KEYS) {
     if (isDeepEqual(data[key], expandedCollections[key])) {
@@ -460,33 +492,88 @@ export const getDB = async (): Promise<DBData> => {
       continue;
     }
 
-    if (canPersistUpdates) {
-      const freshValue = await persistFreshMigration([key], async (freshRaw, freshData, genSnap) => {
-        const hadFreshKey = Object.prototype.hasOwnProperty.call(freshRaw, key);
+    persistableExpandedKeys.push(key);
+  }
+
+  if (persistableExpandedKeys.length > 0 && canPersistUpdates) {
+    const freshExpandedResult = await persistFreshMigration(
+      persistableExpandedKeys,
+      async (freshRaw, freshData, genSnap) => {
         const freshExpanded = normalizeExpandedSyncCollections(
           freshData,
           freshData.settings?.diet?.dailyWaterGoal ?? 2000,
         );
-        if (
-          !hadFreshKey &&
-          Array.isArray(freshExpanded[key]) &&
-          freshExpanded[key].length === 0
-        ) {
-          return freshExpanded[key];
+        const patch: Partial<DBData> = {};
+        const expectedGenerations: Partial<Record<keyof DBData, number>> = {};
+        const keysToUpdate: Array<(typeof EXPANDED_SYNC_COLLECTION_KEYS)[number]> = [];
+        const resolvedValues: Partial<DBData> = {};
+
+        for (const key of persistableExpandedKeys) {
+          const hadFreshKey = Object.prototype.hasOwnProperty.call(freshRaw, key);
+          if (
+            !hadFreshKey &&
+            Array.isArray(freshExpanded[key]) &&
+            freshExpanded[key].length === 0
+          ) {
+            (resolvedValues as Record<string, unknown>)[key] = freshExpanded[key];
+            continue;
+          }
+          if (isDeepEqual(freshData[key], freshExpanded[key])) {
+            (resolvedValues as Record<string, unknown>)[key] = freshExpanded[key];
+            continue;
+          }
+          (patch as Record<string, unknown>)[key] = freshExpanded[key];
+          keysToUpdate.push(key);
+          const expectedGen = genSnap?.collectionGenerations?.[key];
+          if (typeof expectedGen === 'number') {
+            expectedGenerations[key] = expectedGen;
+          }
         }
-        if (isDeepEqual(freshData[key], freshExpanded[key])) {
-          return freshExpanded[key];
+
+        if (keysToUpdate.length === 0) {
+          return resolvedValues;
         }
-        return commitCollectionMigration(
-          key,
-          freshExpanded[key],
-          undefined,
-          genSnap?.collectionGenerations?.[key],
-        );
-      });
-      if (freshValue !== undefined) {
-        data = { ...data, [key]: freshValue };
-      }
+
+        if (typeof window !== 'undefined' && typeof window.electronAPI?.dbWrite === 'function') {
+          invalidateRawDbSnapshot();
+          let persisted: DBData;
+          try {
+            persisted = await window.electronAPI.dbWrite(patch, {
+              ...(Object.keys(expectedGenerations).length > 0 ? { expectedGenerations } : {}),
+              conflictMode: 'reject',
+            });
+          } finally {
+            invalidateRawDbSnapshot();
+          }
+          for (const key of keysToUpdate) {
+            const hasReturned =
+              persisted
+              && typeof persisted === 'object'
+              && Object.prototype.hasOwnProperty.call(persisted, key)
+              && persisted[key] !== undefined;
+            const resolvedValue = (
+              hasReturned ? persisted[key] : freshExpanded[key]
+            ) as DBData[typeof key];
+            (resolvedValues as Record<string, unknown>)[key] = resolvedValue;
+            dispatchDBUpdated(key, resolvedValue);
+          }
+          return resolvedValues;
+        }
+
+        for (const key of keysToUpdate) {
+          const persistedValue = await commitCollectionMigration(
+            key,
+            freshExpanded[key],
+            undefined,
+            genSnap?.collectionGenerations?.[key],
+          );
+          (resolvedValues as Record<string, unknown>)[key] = persistedValue;
+        }
+        return resolvedValues;
+      },
+    );
+    if (freshExpandedResult !== undefined) {
+      data = { ...data, ...freshExpandedResult };
     }
   }
 
@@ -581,25 +668,35 @@ export const getDB = async (): Promise<DBData> => {
             if (typeof genSnap?.collectionGenerations?.tasks === 'number') {
               expectedGenerations.tasks = genSnap.collectionGenerations.tasks;
             }
-            const persisted = await writeDB(
-              {
-                taskOccurrences: freshMigrated.taskOccurrences,
-                tasks: freshMigrated.tasks,
-              },
-              {
-                ...(Object.keys(expectedGenerations).length > 0 ? { expectedGenerations } : {}),
-                conflictMode: 'reject',
-              },
-            );
+            invalidateRawDbSnapshot();
+            let persisted: DBData;
+            try {
+              persisted = await window.electronAPI.dbWrite(
+                {
+                  taskOccurrences: freshMigrated.taskOccurrences,
+                  tasks: freshMigrated.tasks,
+                },
+                {
+                  ...(Object.keys(expectedGenerations).length > 0 ? { expectedGenerations } : {}),
+                  conflictMode: 'reject',
+                },
+              );
+            } finally {
+              invalidateRawDbSnapshot();
+            }
+            const nextTasks =
+              persisted && Array.isArray(persisted.tasks)
+                ? persisted.tasks
+                : freshMigrated.tasks;
+            const nextOccurrences =
+              persisted && Array.isArray(persisted.taskOccurrences)
+                ? persisted.taskOccurrences
+                : freshMigrated.taskOccurrences;
+            dispatchDBUpdated('taskOccurrences', nextOccurrences);
+            dispatchDBUpdated('tasks', nextTasks);
             return {
-              tasks:
-                persisted && Array.isArray(persisted.tasks)
-                  ? persisted.tasks
-                  : freshMigrated.tasks,
-              taskOccurrences:
-                persisted && Array.isArray(persisted.taskOccurrences)
-                  ? persisted.taskOccurrences
-                  : freshMigrated.taskOccurrences,
+              tasks: nextTasks,
+              taskOccurrences: nextOccurrences,
             };
           }
           const persistedOccurrences = await commitCollectionMigration(
@@ -632,7 +729,9 @@ export const getDB = async (): Promise<DBData> => {
 
   if (data.settings?.general) {
     // exportPath points to a local filesystem directory and must remain device-local.
-    const normalizedExportPath = normalizeExportDir(data.settings.general.exportPath);
+    const normalizedExportPath = normalizeExportDir(data.settings.general.exportPath, {
+      treatAsDirectory: true,
+    });
     if (normalizedExportPath && normalizedExportPath !== data.settings.general.exportPath) {
       data = {
         ...data,
@@ -654,6 +753,7 @@ export const getDB = async (): Promise<DBData> => {
             }
             const freshNormalizedExportPath = normalizeExportDir(
               currentSettings.general.exportPath,
+              { treatAsDirectory: true },
             );
             if (
               !freshNormalizedExportPath
@@ -810,7 +910,11 @@ export const clearAllData = async (opts?: { keepSettings?: boolean }): Promise<D
       invalidateRawDbSnapshot();
     }
     const result = extractAndRecordCleanupWarnings(rawResult);
-    dispatchAllDBUpdated(result);
+    const dispatchedResult =
+      !keepSettings && !Object.prototype.hasOwnProperty.call(result, 'settings')
+        ? { ...result, settings: undefined }
+        : result;
+    dispatchAllDBUpdated(dispatchedResult);
     return result;
   }
 

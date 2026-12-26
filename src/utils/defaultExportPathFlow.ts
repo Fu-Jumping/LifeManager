@@ -16,11 +16,12 @@ export type ConfirmConfig = {
   content: string;
   okText?: string;
   cancelText?: string;
+  cancelButtonProps?: { onClick?: () => void | Promise<void> };
   closable?: boolean;
   keyboard?: boolean;
   maskClosable?: boolean;
   onOk?: () => void | Promise<void>;
-  onCancel?: (...args: unknown[]) => void | Promise<void>;
+  onCancel?: () => void | Promise<void>;
   afterClose?: () => void;
 };
 
@@ -79,7 +80,7 @@ export async function runExportWithDefaultPath(opts: {
   /** 为 true 时等待用户完成确认弹窗中的选路/仅导出动作后再 resolve，避免调用方提前解锁导出锁。 */
   awaitConfirm?: boolean;
 }): Promise<void> {
-  const normalized = normalizeExportDir(opts.exportPath);
+  const normalized = normalizeExportDir(opts.exportPath, { treatAsDirectory: true });
 
   if (normalized && normalized !== opts.exportPath) {
     try {
@@ -158,17 +159,23 @@ export async function runExportWithDefaultPath(opts: {
           return;
         }
 
-        await opts.persistExportPath(dir);
         confirmRef?.destroy();
         const result = await opts.saveImage(opts.dataUrl, opts.fileName, dir);
-        if (result.normalizedDir && result.normalizedDir !== dir) {
-          await opts.persistExportPath(result.normalizedDir);
-        }
-        notifySaveImageResult({
+        const saved = notifySaveImageResult({
           result,
           successMessage: '设置成功并已导出！',
           notify: opts.notify,
         });
+        if (saved) {
+          const dirToPersist =
+            result.normalizedDir && result.normalizedDir !== dir ? result.normalizedDir : dir;
+          try {
+            await opts.persistExportPath(dirToPersist);
+          } catch (persistError) {
+            console.warn('Failed to persist export path after saveImage succeeded:', persistError);
+            opts.notify('info', '图片已导出，但保存默认导出路径失败，可在设置中重新配置');
+          }
+        }
       } catch (error) {
         confirmRef?.destroy();
         opts.notify('error', toAppUserFriendlyError(error, '导出失败，请稍后重试'));
@@ -176,29 +183,29 @@ export async function runExportWithDefaultPath(opts: {
         resolveConfirm?.();
       }
     },
-    onCancel: async (...args: unknown[]) => {
+    cancelButtonProps: {
+      onClick: async () => {
+        if (actionTaken) return;
+        actionTaken = true;
+        confirmRef?.destroy();
+        try {
+          const result = await opts.saveImage(opts.dataUrl, opts.fileName);
+          notifySaveImageResult({
+            result,
+            successMessage: '导出成功！',
+            notify: opts.notify,
+          });
+        } catch (error) {
+          opts.notify('error', toAppUserFriendlyError(error, '导出失败，请稍后重试'));
+        } finally {
+          resolveConfirm?.();
+        }
+      },
+    },
+    onCancel: () => {
       if (actionTaken) return;
       actionTaken = true;
-      // AntD Modal.confirm 在按 Esc 或点击右上角关闭按钮时，会通过 close({ triggerCancel: true })
-      // 传入一个函数占位参数调用 onCancel(() => {})；而点击「本次仅导出」取消按钮时（函数 length 为 0）
-      // 以无参调用 onCancel()。借此区分“中止关闭”与“本次仅导出”，避免按 Esc 意外弹出系统保存框。
-      if (typeof args[0] === 'function') {
-        resolveConfirm?.();
-        return;
-      }
-      try {
-        const result = await opts.saveImage(opts.dataUrl, opts.fileName);
-        notifySaveImageResult({
-          result,
-          successMessage: '导出成功！',
-          notify: opts.notify,
-        });
-      } catch (error) {
-        confirmRef?.destroy();
-        opts.notify('error', toAppUserFriendlyError(error, '导出失败，请稍后重试'));
-      } finally {
-        resolveConfirm?.();
-      }
+      resolveConfirm?.();
     },
   });
 

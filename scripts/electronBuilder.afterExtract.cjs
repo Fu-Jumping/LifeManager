@@ -8,6 +8,9 @@ const TIMEOUT_MS = 15_000;
 const REQUIRED_ENTRIES = [
   'electron.exe',
   'resources.pak',
+  'icudtl.dat',
+  'v8_context_snapshot.bin',
+  'ffmpeg.dll',
   'LICENSE.electron.txt',
   'locales',
 ];

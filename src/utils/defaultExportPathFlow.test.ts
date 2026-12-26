@@ -15,8 +15,14 @@ describe('runExportWithDefaultPath', () => {
       filePaths: ['C:\\Users\\sky\\Desktop\\0.jpg'],
     }));
 
-    const persist = vi.fn(async () => {});
-    const saveImage = vi.fn(async () => ({ canceled: false, filePath: 'C:\\Users\\sky\\Desktop\\x.png' }));
+    const callOrder: string[] = [];
+    const persist = vi.fn(async () => {
+      callOrder.push('persist');
+    });
+    const saveImage = vi.fn(async () => {
+      callOrder.push('saveImage');
+      return { canceled: false, filePath: 'C:\\Users\\sky\\Desktop\\x.png' };
+    });
     const notify = vi.fn();
 
     await runExportWithDefaultPath({
@@ -38,21 +44,34 @@ describe('runExportWithDefaultPath', () => {
       cancelText: '本次仅导出',
     });
     await (confirm as any).cfg.onOk();
+    expect(callOrder).toEqual(['saveImage', 'persist']);
     expect(persist).toHaveBeenCalledWith('C:\\Users\\sky\\Desktop');
     expect(saveImage).toHaveBeenCalledWith('data:image/png;base64,AAAA', 'x.png', 'C:\\Users\\sky\\Desktop');
     expect(destroy).toHaveBeenCalledTimes(1);
     expect(notify).toHaveBeenCalledWith('success', '设置成功并已导出！');
   });
 
-  it('when stored path is file: normalize to directory, persist correction, then export', async () => {
-    const confirm = vi.fn();
-    const selectFolder = vi.fn();
+  it('AUD-092: does NOT persist selected folder when saveImage fails inside setup onOk', async () => {
+    const confirm = vi.fn((cfg: any) => {
+      (confirm as any).cfg = cfg;
+      return { destroy: vi.fn() };
+    });
+    const selectFolder = vi.fn(async () => ({
+      canceled: false,
+      baseDir: 'C:\\ReadOnly\\Folder',
+      filePaths: [],
+    }));
     const persist = vi.fn(async () => {});
-    const saveImage = vi.fn(async () => ({ canceled: false, filePath: 'C:\\Users\\sky\\Desktop\\x.png' }));
+    const saveImage = vi.fn(async () => ({
+      canceled: true,
+      success: false,
+      errorCode: 'EACCES',
+      errorMessage: '导出路径不可写，请重新设置后重试',
+    }));
     const notify = vi.fn();
 
     await runExportWithDefaultPath({
-      exportPath: 'C:\\Users\\sky\\Desktop\\0.jpg',
+      exportPath: undefined,
       confirm,
       selectFolder,
       persistExportPath: persist,
@@ -62,10 +81,50 @@ describe('runExportWithDefaultPath', () => {
       fileName: 'x.png',
     });
 
-    expect(persist).toHaveBeenCalledWith('C:\\Users\\sky\\Desktop');
-    expect(saveImage).toHaveBeenCalledWith('data:image/png;base64,AAAA', 'x.png', 'C:\\Users\\sky\\Desktop');
+    await (confirm as any).cfg.onOk();
+    expect(saveImage).toHaveBeenCalledWith('data:image/png;base64,AAAA', 'x.png', 'C:\\ReadOnly\\Folder');
+    expect(persist).not.toHaveBeenCalled();
+    expect(notify).toHaveBeenCalledWith('error', '导出路径不可写，请重新设置后重试');
+  });
+
+  it('AUD-092: preserves .png-suffixed export directory without truncating and normalizes bare drive / trailing slash', async () => {
+    const confirm = vi.fn();
+    const selectFolder = vi.fn();
+    const persist = vi.fn(async () => {});
+    const saveImage = vi.fn(async () => ({ canceled: false, filePath: 'C:\\Users\\sky\\Desktop\\exports.png\\x.png' }));
+    const notify = vi.fn();
+
+    await runExportWithDefaultPath({
+      exportPath: 'C:\\Users\\sky\\Desktop\\exports.png',
+      confirm,
+      selectFolder,
+      persistExportPath: persist,
+      saveImage,
+      notify,
+      dataUrl: 'data:image/png;base64,AAAA',
+      fileName: 'x.png',
+    });
+
+    expect(persist).not.toHaveBeenCalled();
+    expect(saveImage).toHaveBeenCalledWith('data:image/png;base64,AAAA', 'x.png', 'C:\\Users\\sky\\Desktop\\exports.png');
     expect(confirm).not.toHaveBeenCalled();
     expect(notify).toHaveBeenCalledWith('success', '已导出到默认路径');
+
+    // Bare drive D: normalizes to D:\ and persists correction
+    const persistDrive = vi.fn(async () => {});
+    const saveDrive = vi.fn(async () => ({ canceled: false, filePath: 'D:\\x.png' }));
+    await runExportWithDefaultPath({
+      exportPath: 'D:',
+      confirm,
+      selectFolder,
+      persistExportPath: persistDrive,
+      saveImage: saveDrive,
+      notify,
+      dataUrl: 'data:image/png;base64,AAAA',
+      fileName: 'x.png',
+    });
+    expect(persistDrive).toHaveBeenCalledWith('D:\\');
+    expect(saveDrive).toHaveBeenCalledWith('data:image/png;base64,AAAA', 'x.png', 'D:\\');
   });
 
   it('does not report success when saveImage returns an invalid success result', async () => {
@@ -156,7 +215,7 @@ describe('runExportWithDefaultPath', () => {
     expect(saveImage).not.toHaveBeenCalled();
   });
 
-  it('HLT-14: distinguishes button click on 本次仅导出 (0 args) from Esc/X dismiss (triggerCancel function arg) and resolves awaitConfirm', async () => {
+  it('HLT-14 / AUD-092: executes export-once via cancelButtonProps.onClick while onCancel (Esc/X) strictly aborts without saving', async () => {
     const destroy = vi.fn();
     let capturedCfg: any;
     const confirm = vi.fn((cfg: any) => {
@@ -166,7 +225,7 @@ describe('runExportWithDefaultPath', () => {
     const saveImage = vi.fn(async () => ({ canceled: false, filePath: 'C:\\temp\\x.png' }));
     const notify = vi.fn();
 
-    // 1. Esc / close button dismiss: AntD invokes onCancel(() => {}) -> must NOT call saveImage and MUST resolve awaitConfirm
+    // 1. Esc / close button dismiss: AntD invokes onCancel -> must NOT call saveImage and MUST resolve awaitConfirm
     const dismissPromise = runExportWithDefaultPath({
       exportPath: undefined,
       confirm,
@@ -181,14 +240,14 @@ describe('runExportWithDefaultPath', () => {
 
     expect(capturedCfg.closable).toBe(true);
     expect(capturedCfg.maskClosable).toBe(false);
-    expect(capturedCfg.onCancel.length).toBe(0);
+    expect(typeof capturedCfg.cancelButtonProps?.onClick).toBe('function');
 
-    await capturedCfg.onCancel(() => {});
+    await capturedCfg.onCancel();
     await expect(dismissPromise).resolves.toBeUndefined();
     expect(saveImage).not.toHaveBeenCalled();
     expect(notify).not.toHaveBeenCalled();
 
-    // 2. Explicit click on 本次仅导出 button: AntD ActionButton invokes onCancel() with 0 args -> calls saveImage
+    // 2. Explicit click on 本次仅导出 button: invokes cancelButtonProps.onClick -> calls saveImage
     const exportOnlyPromise = runExportWithDefaultPath({
       exportPath: undefined,
       confirm,
@@ -201,7 +260,7 @@ describe('runExportWithDefaultPath', () => {
       awaitConfirm: true,
     });
 
-    await capturedCfg.onCancel();
+    await capturedCfg.cancelButtonProps.onClick();
     await expect(exportOnlyPromise).resolves.toBeUndefined();
     expect(saveImage).toHaveBeenCalledTimes(1);
     expect(saveImage).toHaveBeenCalledWith('data:image/png;base64,AAAA', 'x.png');
@@ -237,7 +296,7 @@ describe('runExportWithDefaultPath', () => {
     expect(capturedCfg.okText).toBe('设置路径');
     expect(capturedCfg.cancelText).toBe('本次仅导出');
 
-    await capturedCfg.onCancel();
+    await capturedCfg.cancelButtonProps.onClick();
     expect(saveImageRejecting).toHaveBeenCalledTimes(2);
     expect(notify).toHaveBeenCalledWith('success', '导出成功！');
 

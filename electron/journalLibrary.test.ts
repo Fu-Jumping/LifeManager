@@ -141,13 +141,16 @@ describe('journal library backend', () => {
 
     expect(fsMock.mkdir).toHaveBeenCalledWith(path.join(root, '2026', '2026-03'), { recursive: true });
     const targetFile = path.join(root, '2026', '2026-03', '2026-03-18.md');
+    const tempPattern = new RegExp(
+      `^${path.dirname(targetFile).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[\\\\/]\\.lm-[0-9a-f]+\\.tmp$`,
+    );
     expect(fsMock.writeFile).toHaveBeenCalledWith(
-      expect.stringMatching(new RegExp(`^${targetFile.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\..+\\.tmp$`)),
+      expect.stringMatching(tempPattern),
       'line 1\n\n- item',
       'utf-8',
     );
     expect(fsMock.rename).toHaveBeenCalledWith(
-      expect.stringMatching(new RegExp(`^${targetFile.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\..+\\.tmp$`)),
+      expect.stringMatching(tempPattern),
       targetFile,
     );
   });
@@ -170,13 +173,16 @@ describe('journal library backend', () => {
 
     expect(fsMock.mkdir).toHaveBeenCalledWith(path.join(root, '2026', '2026-03'), { recursive: true });
     const emptyTarget = path.join(root, '2026', '2026-03', '2026-03-18.md');
+    const tempPattern = new RegExp(
+      `^${path.dirname(emptyTarget).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[\\\\/]\\.lm-[0-9a-f]+\\.tmp$`,
+    );
     expect(fsMock.writeFile).toHaveBeenCalledWith(
-      expect.stringMatching(new RegExp(`^${emptyTarget.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\..+\\.tmp$`)),
+      expect.stringMatching(tempPattern),
       '',
       'utf-8',
     );
     expect(fsMock.rename).toHaveBeenCalledWith(
-      expect.stringMatching(new RegExp(`^${emptyTarget.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\..+\\.tmp$`)),
+      expect.stringMatching(tempPattern),
       emptyTarget,
     );
     expect(fsMock.unlink).not.toHaveBeenCalled();
@@ -253,13 +259,16 @@ describe('journal library backend', () => {
 
     expect(result).toEqual({ success: true, content: '' });
     const createdTarget = path.join('C:\\Documents\\LifeManager\\Journals', '2026', '2026-03', '2026-03-18.md');
+    const tempPattern = new RegExp(
+      `^${path.dirname(createdTarget).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[\\\\/]\\.lm-[0-9a-f]+\\.tmp$`,
+    );
     expect(fsMock.writeFile).toHaveBeenCalledWith(
-      expect.stringMatching(new RegExp(`^${createdTarget.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\..+\\.tmp$`)),
+      expect.stringMatching(tempPattern),
       '',
       'utf-8',
     );
     expect(fsMock.rename).toHaveBeenCalledWith(
-      expect.stringMatching(new RegExp(`^${createdTarget.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\..+\\.tmp$`)),
+      expect.stringMatching(tempPattern),
       createdTarget,
     );
   });
@@ -297,13 +306,16 @@ describe('journal library backend', () => {
     );
     expect(enqueueMainDBWriteMock).toHaveBeenCalledTimes(1);
     expect(broadcastDBUpdatedMock).toHaveBeenCalledWith(null, 'journals', journalsState.data.journals);
+    const tempPattern = new RegExp(
+      `^${path.dirname(filePath).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[\\\\/]\\.lm-[0-9a-f]+\\.tmp$`,
+    );
     expect(fsMock.writeFile).toHaveBeenCalledWith(
-      expect.stringMatching(new RegExp(`^${filePath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\..+\\.tmp$`)),
+      expect.stringMatching(tempPattern),
       '',
       'utf-8',
     );
     expect(fsMock.rename).toHaveBeenCalledWith(
-      expect.stringMatching(new RegExp(`^${filePath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\..+\\.tmp$`)),
+      expect.stringMatching(tempPattern),
       filePath,
     );
     expect(fsMock.unlink).not.toHaveBeenCalled();

@@ -427,11 +427,11 @@ describe('electron notes handlers', () => {
     );
     expect(exportWindow.webContents.printToPDF).toHaveBeenCalledTimes(1);
     expect(fsMock.writeFile).toHaveBeenCalledWith(
-      expect.stringMatching(/^C:\\exports\\active\.pdf\..+\.tmp$/),
+      expect.stringMatching(/^C:\\exports\\\.lm-[0-9a-f]+\.tmp$/),
       Buffer.from('pdf-bytes'),
     );
     expect(fsMock.rename).toHaveBeenCalledWith(
-      expect.stringMatching(/^C:\\exports\\active\.pdf\..+\.tmp$/),
+      expect.stringMatching(/^C:\\exports\\\.lm-[0-9a-f]+\.tmp$/),
       'C:\\exports\\active.pdf',
     );
   });

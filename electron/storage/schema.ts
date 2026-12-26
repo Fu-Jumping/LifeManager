@@ -325,6 +325,7 @@ const V2_SCHEMA_DDL: readonly string[] = [
   segmented_title,
   segmented_text,
   tags_text,
+  tags_json UNINDEXED,
   tokenize = 'unicode61 remove_diacritics 2'
 )`,
 ];
@@ -622,6 +623,15 @@ const applySchemaUpgrades = (db: Database.Database, fromVersion: number): void =
   );
 };
 
+const ftsNotesRebuildNeededDbs = new WeakSet<Database.Database>();
+
+export const hasFtsNotesRebuildPending = (db: Database.Database): boolean =>
+  ftsNotesRebuildNeededDbs.has(db);
+
+export const clearFtsNotesRebuildPending = (db: Database.Database): void => {
+  ftsNotesRebuildNeededDbs.delete(db);
+};
+
 /**
  * 确保库内全部逻辑表（v1 27 张 + v2 9 张）齐备并写入 schema_version 标记。
  *
@@ -661,8 +671,15 @@ export const ensureSchema = (db: Database.Database): void => {
     const ftsNotesCols = db
       .prepare('PRAGMA table_info("fts_notes")')
       .all() as Array<{ name: string }>;
-    if (ftsNotesCols.length > 0 && !ftsNotesCols.some((col) => col.name === 'segmented_title')) {
+    if (
+      ftsNotesCols.length > 0
+      && (
+        !ftsNotesCols.some((col) => col.name === 'segmented_title')
+        || !ftsNotesCols.some((col) => col.name === 'tags_json')
+      )
+    ) {
       db.exec('DROP TABLE IF EXISTS "fts_notes"');
+      ftsNotesRebuildNeededDbs.add(db);
     }
 
     for (const ddl of SCHEMA_DDL) {

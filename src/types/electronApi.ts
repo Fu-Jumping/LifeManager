@@ -352,7 +352,7 @@ export interface FocusFloatingElectronAPI {
   focusFloatingToggle: () => Promise<boolean>;
   focusFloatingRevealMain: () => Promise<boolean>;
   focusFloatingGetDisplaySettings: () => Promise<FocusFloatingDisplaySettings>;
-  focusFloatingGetDebugSnapshot: () => Promise<FocusFloatingDebugSnapshot>;
+  focusFloatingGetDebugSnapshot?: () => Promise<FocusFloatingDebugSnapshot>;
   focusFloatingUpdateDisplaySettings: (
     patch: Partial<FocusFloatingDisplaySettings>,
   ) => Promise<FocusFloatingDisplaySettings>;
@@ -505,7 +505,12 @@ export interface ElectronAPI {
   getZoomFactor?: () => Promise<number>;
   setZoomFactor?: (factor: number, options?: { silent?: boolean }) => Promise<number>;
   onZoomChanged?: (
-    callback: (payload: { factor: number; percent: number; silent?: boolean }) => void,
+    callback: (payload: {
+      factor: number;
+      percent: number;
+      silent?: boolean;
+      viewportCompressed?: boolean;
+    }) => void,
   ) => (() => void) | void;
   onOpenPage?: (callback: (page: 'daily-summary' | 'focus-timer') => void) => (() => void) | void;
   consumePendingOpenPage?: () => Promise<string | null>;

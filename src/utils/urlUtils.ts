@@ -26,6 +26,17 @@ const encodeUriSegmentStrict = (segment: string) =>
 
 const normalizeSlashes = (filePath: string) => String(filePath).replace(/\\/g, '/');
 
+const stripWindowsExtendedPathPrefix = (normalizedSlashPath: string): string => {
+  if (/^\/\/\?\/UNC\//i.test(normalizedSlashPath)) {
+    return `//${normalizedSlashPath.slice(8)}`;
+  }
+  const drivePrefixMatch = /^\/\/\?\/([a-zA-Z]:(?:\/|$).*)$/.exec(normalizedSlashPath);
+  if (drivePrefixMatch) {
+    return drivePrefixMatch[1]!;
+  }
+  return normalizedSlashPath;
+};
+
 const APP_ASSET_PATH_PREFIXES = ['/assets/', '/src/assets/', '/@fs/'];
 
 const isBundledAppAssetUrl = (value: string) => {
@@ -45,7 +56,7 @@ const encodePathSegments = (filePath: string) =>
     .join('/');
 
 const toCanonicalLifeManagerUrl = (filePath: string) => {
-  const normalized = normalizeSlashes(filePath);
+  const normalized = stripWindowsExtendedPathPrefix(normalizeSlashes(filePath));
   if (WINDOWS_UNC_PATH_RE.test(normalized)) {
     const uncRest = normalized
       .replace(/^\/+/, '')
@@ -167,7 +178,7 @@ export const resolveAppAssetUrl = (relativePath: string) => {
 };
 
 export const filePathToLifeManagerFileUrl = (filePath: string) => {
-  const normalized = normalizeSlashes(filePath);
+  const normalized = stripWindowsExtendedPathPrefix(normalizeSlashes(filePath));
   if (WINDOWS_UNC_PATH_RE.test(normalized)) {
     const uncRest = normalized
       .replace(/^\/+/, '')
@@ -198,7 +209,7 @@ interface ParsedAbsolutePath {
 }
 
 const parseAbsolutePathRootAndSegments = (rawDir: string): ParsedAbsolutePath | null => {
-  const normalized = normalizeSlashes(rawDir).trim();
+  const normalized = stripWindowsExtendedPathPrefix(normalizeSlashes(rawDir).trim());
   if (!normalized || normalized.includes('\0')) return null;
 
   let rootKey: string;
@@ -325,15 +336,15 @@ export const localMediaSourceToFilePath = (
   if (isBundledAppAssetUrl(value)) return null;
 
   if (value.startsWith('\\\\')) {
-    return normalizeSlashes(value);
+    return stripWindowsExtendedPathPrefix(normalizeSlashes(value));
   }
   if (WINDOWS_ABSOLUTE_PATH_RE.test(value) || value.startsWith('/')) {
-    return normalizeSlashes(value);
+    return stripWindowsExtendedPathPrefix(normalizeSlashes(value));
   }
 
   if (value.startsWith('file://') || value.startsWith('lifemanager-file://')) {
     const decoded = decodeUrlToPath(value);
-    return decoded ? normalizeSlashes(decoded) : null;
+    return decoded ? stripWindowsExtendedPathPrefix(normalizeSlashes(decoded)) : null;
   }
 
   return resolveRelativeLocalMediaPath(value, options);

@@ -21,7 +21,7 @@ type CloseEventLike = {
 
 type TrayManagerOptions = {
   getCloseAction: () => CloseAction;
-  saveCloseAction: (action: Exclude<CloseAction, 'ask'>) => Promise<void> | void;
+  saveCloseAction: (action: Exclude<CloseAction, 'ask'>) => Promise<boolean | void> | boolean | void;
   confirmCloseAction: () => Promise<ConfirmCloseActionResult>;
   quitApp: () => void;
   restoreMainWindow: () => unknown;
@@ -135,7 +135,7 @@ export const createTrayManager = (options: TrayManagerOptions) => {
     closeConfirmInFlight = true;
     try {
       const result: ConfirmCloseActionResult = await options.confirmCloseAction();
-      if (!result) return;
+      if (!result || isQuitting || win.isDestroyed()) return;
 
       if (result.remember) {
         try {
@@ -144,6 +144,8 @@ export const createTrayManager = (options: TrayManagerOptions) => {
           console.error('[trayManager] Failed to persist closeAction preference:', error);
         }
       }
+
+      if (isQuitting || win.isDestroyed()) return;
 
       if (result.action === 'tray') {
         hideToTray(win);

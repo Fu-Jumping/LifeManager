@@ -1963,4 +1963,114 @@ describe('backupService', () => {
     );
     expect(fs.existsSync(tightOut)).toBe(false);
   });
+
+  it('AUD-091: rejects backup note/media paths exceeding 255-byte segment limit or Windows MAX_PATH before modifying data', async () => {
+    const rootDir = makeTempDir('lm-backup-aud091-');
+    const userDataDir = path.join(rootDir, 'userData');
+    const notesRoot = path.join(rootDir, 'Notes');
+    fs.mkdirSync(userDataDir, { recursive: true });
+    fs.mkdirSync(notesRoot, { recursive: true });
+    fs.writeFileSync(path.join(notesRoot, 'safe.md'), '# untouched', 'utf-8');
+
+    const fakeSnapshot = createBaseDBData();
+    const snapshotBytes = Buffer.from(JSON.stringify(fakeSnapshot), 'utf-8');
+    const longSegmentBytes = Buffer.from('# too long segment', 'utf-8');
+    const longSegmentName = `${'汉'.repeat(90)}.md`; // 273 UTF-8 bytes > 255
+    const sha256 = (b: Buffer) => crypto.createHash('sha256').update(b).digest('hex');
+
+    const manifest = {
+      formatVersion: BACKUP_FORMAT_VERSION,
+      appVersion: '2.3.0',
+      exportedAt: new Date().toISOString(),
+      storageBackend: 'json',
+      schemaVersion: SCHEMA_VERSION,
+      secretsExcluded: true,
+      summary: {
+        tasks: 1, habits: 1, journals: 1, focusLogs: 1, weeklyReviews: 1,
+        aiChatSessions: 1, userProfileFields: 0, memoryItems: 0, notesFiles: 1,
+      },
+      entries: {
+        'db-snapshot.json': { bytes: snapshotBytes.length, sha256: sha256(snapshotBytes) },
+        [`notes/${longSegmentName}`]: { bytes: longSegmentBytes.length, sha256: sha256(longSegmentBytes) },
+      },
+    };
+
+    const dummyZipPath = path.join(rootDir, 'long-segment.zip');
+    fs.writeFileSync(dummyZipPath, Buffer.from([0x50, 0x4b, 0x03, 0x04]));
+    const replaceMock = vi.fn(async () => {});
+
+    vi.resetModules();
+    vi.doMock('./zipArchive', async () => {
+      const actual = await vi.importActual<typeof import('./zipArchive')>('./zipArchive');
+      const virtualEntries = new Map<string, Buffer>([
+        ['manifest.json', Buffer.from(JSON.stringify(manifest), 'utf-8')],
+        ['db-snapshot.json', snapshotBytes],
+        [`notes/${longSegmentName}`, longSegmentBytes],
+      ]);
+      const toMetaEntries = () => {
+        const entries = new Map<string, any>();
+        let totalUncompressedBytes = 0;
+        for (const [name, buf] of virtualEntries.entries()) {
+          totalUncompressedBytes += buf.length;
+          entries.set(name, {
+            name,
+            method: 0,
+            crc32: 0,
+            compressedSize: buf.length,
+            uncompressedSize: buf.length,
+            dataOffset: 0,
+          });
+        }
+        return { totalUncompressedBytes, entries };
+      };
+      return {
+        ...actual,
+        readZipBuffer: () => virtualEntries,
+        readZipIndexFromFile: async () => toMetaEntries(),
+        extractZipEntryToBuffer: async (_zipPath: string, meta: { name: string }) =>
+          virtualEntries.get(meta.name) ?? Buffer.alloc(0),
+        hashZipEntrySha256: async (_zipPath: string, meta: { name: string }) => {
+          const buf = virtualEntries.get(meta.name) ?? Buffer.alloc(0);
+          return {
+            bytes: buf.length,
+            sha256: crypto.createHash('sha256').update(buf).digest('hex'),
+          };
+        },
+        extractZipEntryToFile: async (_zipPath: string, meta: { name: string }, destPath: string) => {
+          const buf = virtualEntries.get(meta.name) ?? Buffer.alloc(0);
+          fs.mkdirSync(path.dirname(destPath), { recursive: true });
+          fs.writeFileSync(destPath, buf);
+        },
+      };
+    });
+
+    try {
+      const { createBackupService: createMockedBackupService } = await import('./backupService');
+      const service = createMockedBackupService({
+        getUserDataDir: () => userDataDir,
+        getNotesRoot: () => notesRoot,
+        getAppVersion: () => '2.3.0',
+        getSqliteDatabase: () => null,
+        getLegacySnapshot: () => fakeSnapshot,
+        normalizeSnapshot: normalizeTestSnapshot,
+        swapMainSqliteFile: async () => {},
+        replaceAllLegacySnapshot: replaceMock,
+        reconcileJournalMirror: async () => {},
+        syncFtsAfterRestore: async () => {},
+        readSafeStorePrefs: () => ({}),
+        writeSafeStorePrefs: () => {},
+      });
+
+      const inspectRes = await service.inspectBackupFile(dummyZipPath);
+      expect(inspectRes.valid).toBe(false);
+      expect(inspectRes.error).toContain('255');
+
+      await expect(service.restoreBackupFile(dummyZipPath)).rejects.toThrow(/255/);
+      expect(replaceMock).not.toHaveBeenCalled();
+      expect(fs.readFileSync(path.join(notesRoot, 'safe.md'), 'utf-8')).toBe('# untouched');
+    } finally {
+      vi.doUnmock('./zipArchive');
+      vi.resetModules();
+    }
+  });
 });

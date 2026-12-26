@@ -36,6 +36,10 @@ import {
   type FtsNoteIndexInput,
 } from './storage/ftsIndexRepository';
 import {
+  clearFtsNotesRebuildPending,
+  hasFtsNotesRebuildPending,
+} from './storage/schema';
+import {
   NOTES_CONFLICTS_DIR,
   NOTES_META_DIR,
   NOTES_META_FILE,
@@ -377,11 +381,20 @@ const removeNoteFtsBestEffort = (root: string, absFilePath: string): void => {
 
 export const syncAllNotesFtsBestEffort = async (root: string): Promise<void> => {
   try {
+    const sqliteDb = typeof dbModule.getMainSqliteDatabase === 'function'
+      ? dbModule.getMainSqliteDatabase()
+      : null;
+    if (sqliteDb && sqliteDb.open !== false && hasFtsNotesRebuildPending(sqliteDb)) {
+      notesFtsInitialized = false;
+    }
     const ftsRepo = getNotesFtsRepo();
     if (!ftsRepo) return;
     const notes = await collectNotesForFts(root);
     ftsRepo.syncNotesBatch(notes);
     notesFtsInitialized = true;
+    if (sqliteDb && sqliteDb.open !== false && hasFtsNotesRebuildPending(sqliteDb)) {
+      clearFtsNotesRebuildPending(sqliteDb);
+    }
   } catch (error) {
     console.warn('[Notes FTS Sync] Failed to sync notes batch:', root, error);
   }

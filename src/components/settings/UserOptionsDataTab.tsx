@@ -45,7 +45,9 @@ const UserOptionsDataTab: React.FC<UserOptionsDataTabProps> = ({
   onClearData,
 }) => {
   const importInputRef = useRef<HTMLInputElement | null>(null);
-  const normalizedExportPath = normalizeExportDir(settings.general.exportPath);
+  const normalizedExportPath = normalizeExportDir(settings.general.exportPath, {
+    treatAsDirectory: true,
+  });
   const overviewText = dataCounts
     ? `任务 ${dataCounts.tasks} 项 · 习惯 ${dataCounts.habits} 项 · 日记 ${dataCounts.journals} 篇 · 专注 ${dataCounts.focusLogs} 条`
     : '正在统计本机数据...';

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mergeSettings, mergeSettingsPatch } from '../shared/settings';
 import { createSettingsCommands } from '../commands/settings';
 import { DB_UPDATED_EVENT } from './dbEvents';
-import { getDB } from './db';
+import { clearAllData, getDB } from './db';
 import { resetRawDbSnapshotForTests } from './dbSnapshot';
 import { enqueueCollectionOp } from '../utils/commandQueue';
 
@@ -170,14 +170,84 @@ describe('db.getDB expanded sync backfill', () => {
         deletedAt: null,
       }),
     ]);
-    expect((window as any).electronAPI.dbUpdate).toHaveBeenCalledWith(
-      'waterRecords',
-      expect.any(Array),
+    expect((window as any).electronAPI.dbWrite).toHaveBeenCalledTimes(1);
+    expect((window as any).electronAPI.dbWrite).toHaveBeenCalledWith(
+      expect.objectContaining({
+        courses: expect.any(Array),
+        courseExceptions: expect.any(Array),
+        semesters: expect.any(Array),
+        weeklyReviews: expect.any(Array),
+        sleepRecords: expect.any(Array),
+        dietRecords: expect.any(Array),
+        waterRecords: expect.any(Array),
+      }),
+      { conflictMode: 'reject' },
     );
-    expect((window as any).electronAPI.dbUpdate).toHaveBeenCalledWith(
-      'courses',
-      expect.any(Array),
+    expect((window as any).electronAPI.dbUpdate).not.toHaveBeenCalled();
+  });
+
+  it('AUD-086: falls back to sequential dbUpdate when dbWrite is unavailable and degrades gracefully on backup/lease lock', async () => {
+    delete (window as any).electronAPI.dbWrite;
+    (window as any).electronAPI.dbRead.mockResolvedValue({
+      ...baseDb,
+      courses: [
+        {
+          id: 'course-fallback-1',
+          name: 'Physics',
+          color: '#1677ff',
+          schedule: [],
+          semesterId: 'sem-1',
+          createdAt: '2026-03-01T08:00:00.000Z',
+        },
+      ],
+      waterRecords: [
+        {
+          date: '2026-03-01',
+          amount: 200,
+          goal: 2000,
+          intakes: [{ time: '09:00', amount: 200 }],
+        },
+      ],
+      settings: mergeSettings({}),
+    });
+
+    const dbFallback = await getDB();
+    expect(dbFallback.courses[0]?.deletedAt).toBeNull();
+    expect((window as any).electronAPI.dbUpdate).toHaveBeenCalledWith('courses', expect.any(Array));
+    expect((window as any).electronAPI.dbUpdate).toHaveBeenCalledWith('waterRecords', expect.any(Array));
+
+    // When dbWrite rejects with EXTERNAL_WRITE_LEASE_ACTIVE or backup lock, getDB resolves normalized snapshot without throwing
+    resetRawDbSnapshotForTests();
+    (window as any).electronAPI.dbWrite = vi.fn().mockRejectedValue(
+      Object.assign(new Error('正在执行备份或恢复操作，请稍后再试'), { code: 'EXTERNAL_WRITE_LEASE_ACTIVE' }),
     );
+    const dbBlocked = await getDB();
+    expect(dbBlocked.courses[0]?.deletedAt).toBeNull();
+    expect(dbBlocked.waterRecords[0]?.id).toBe('water:2026-03-01');
+  });
+
+  it('AUD-086: clearAllData({ keepSettings: false }) dispatches settings: undefined via lifemanager:db-updated', async () => {
+    (window as any).electronAPI.dbClearAll = vi.fn(async () => ({
+      tasks: [],
+      habits: [],
+      habitRecords: [],
+      focusLogs: [],
+      countdowns: [],
+      journals: {},
+      dailyStats: [],
+    }));
+
+    const events: Array<{ key: string; value: unknown }> = [];
+    const listener = (event: Event) => {
+      events.push((event as CustomEvent).detail);
+    };
+    window.addEventListener(DB_UPDATED_EVENT, listener);
+    try {
+      await clearAllData({ keepSettings: false });
+      expect(events).toContainEqual({ key: 'settings', value: undefined });
+    } finally {
+      window.removeEventListener(DB_UPDATED_EVENT, listener);
+    }
   });
 
   it('does not rewrite normalized water IDs or intake IDs on subsequent reads', async () => {

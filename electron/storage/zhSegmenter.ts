@@ -13,8 +13,8 @@
 
 const wordSegmenter = new Intl.Segmenter('zh-CN', { granularity: 'word' });
 
-const HANZI_CHAR_REGEX = /[\u3400-\u4dbf\u4e00-\u9fff]/;
-const HANZI_RUN_REGEX = /[\u3400-\u4dbf\u4e00-\u9fff]+/g;
+const HANZI_CHAR_REGEX = /\p{Script=Han}/u;
+const HANZI_RUN_REGEX = /\p{Script=Han}+/gu;
 const FTS5_RESERVED_SYMBOLS_REGEX = /["*:()\-^]/g;
 const FTS5_BOOLEAN_OPERATOR_REGEX = /^(AND|OR|NOT|NEAR)$/;
 
@@ -69,10 +69,10 @@ export const tokenizeForSearch = (text: string): string[] => {
   }
 
   for (const match of text.matchAll(HANZI_RUN_REGEX)) {
-    const run = match[0];
-    if (run.length < 2) continue;
-    for (let index = 0; index <= run.length - 2; index += 1) {
-      addUnique(tokens, seen, run.slice(index, index + 2));
+    const chars = Array.from(match[0]);
+    if (chars.length < 2) continue;
+    for (let index = 0; index <= chars.length - 2; index += 1) {
+      addUnique(tokens, seen, chars[index]! + chars[index + 1]!);
     }
   }
 
@@ -94,22 +94,35 @@ export const segmentForFtsIndex = (text: string): string => {
     const normalized = seg.toLowerCase();
     output.push(normalized);
 
-    if (isHanziRun(normalized) && normalized.length >= 3) {
-      for (let index = 0; index <= normalized.length - 2; index += 1) {
-        output.push(normalized.slice(index, index + 2));
+    if (isHanziRun(normalized)) {
+      const chars = Array.from(normalized);
+      if (chars.length >= 3) {
+        for (let index = 0; index <= chars.length - 2; index += 1) {
+          output.push(chars[index]! + chars[index + 1]!);
+        }
       }
     }
   }
 
   // 针对未被整词合并但紧邻的汉字片段（如「高数作业」中的「高」「数」，或「图书馆」跨词边界「书馆」），
-  // 补充该连续汉字串内未作为完整 segment 出现过的 2 字滑窗词元。
+  // 补充该连续汉字串内未在首轮整词与 ≥3 字整词滑窗中输出过的 2 字滑窗词元，避免重复计入 TF。
   for (const match of text.matchAll(HANZI_RUN_REGEX)) {
     const run = match[0];
-    if (run.length < 2) continue;
-    const localSegments = new Set(collectWordLikeSegments(run));
-    for (let index = 0; index <= run.length - 2; index += 1) {
-      const bigram = run.slice(index, index + 2);
-      if (!localSegments.has(bigram)) {
+    const chars = Array.from(run);
+    if (chars.length < 2) continue;
+    const runSegs = collectWordLikeSegments(run);
+    const coveredBigrams = new Set<string>(runSegs);
+    for (const seg of runSegs) {
+      const segChars = Array.from(seg);
+      if (segChars.length >= 3) {
+        for (let index = 0; index <= segChars.length - 2; index += 1) {
+          coveredBigrams.add(segChars[index]! + segChars[index + 1]!);
+        }
+      }
+    }
+    for (let index = 0; index <= chars.length - 2; index += 1) {
+      const bigram = chars[index]! + chars[index + 1]!;
+      if (!coveredBigrams.has(bigram)) {
         output.push(bigram);
       }
     }
@@ -140,9 +153,10 @@ export const extractFallbackSearchTerms = (rawQuery: string): string[] => {
 
   const terms: string[] = [];
   const seen = new Set<string>();
+  const standaloneTokens = new Set(sanitized.trim().split(/\s+/).filter(Boolean));
 
   for (const seg of collectWordLikeSegments(sanitized)) {
-    if (FTS5_BOOLEAN_OPERATOR_REGEX.test(seg)) continue;
+    if (standaloneTokens.has(seg) && FTS5_BOOLEAN_OPERATOR_REGEX.test(seg)) continue;
     if (isHanziRun(seg)) continue;
     const cleaned = seg.replace(FTS5_RESERVED_SYMBOLS_REGEX, '').trim().toLowerCase();
     if (cleaned.length > 0) {
@@ -152,21 +166,22 @@ export const extractFallbackSearchTerms = (rawQuery: string): string[] => {
 
   for (const match of sanitized.matchAll(HANZI_RUN_REGEX)) {
     const run = match[0];
-    if (run.length === 1) {
-      addUnique(terms, seen, run);
+    const chars = Array.from(run);
+    if (chars.length === 1) {
+      addUnique(terms, seen, chars[0]!);
       continue;
     }
 
-    if (run.length <= 6) {
+    if (chars.length <= 6) {
       addUnique(terms, seen, run);
     }
     for (const seg of collectWordLikeSegments(run)) {
-      if (seg.length >= 2) {
+      if (Array.from(seg).length >= 2) {
         addUnique(terms, seen, seg);
       }
     }
-    for (let index = 0; index <= run.length - 2; index += 1) {
-      addUnique(terms, seen, run.slice(index, index + 2));
+    for (let index = 0; index <= chars.length - 2; index += 1) {
+      addUnique(terms, seen, chars[index]! + chars[index + 1]!);
     }
   }
 
@@ -174,30 +189,31 @@ export const extractFallbackSearchTerms = (rawQuery: string): string[] => {
 };
 
 const buildHanziRunClause = (run: string): { clause: string; isCompoundOr: boolean } | null => {
-  if (run.length === 0) return null;
-  if (run.length === 1) {
+  const chars = Array.from(run);
+  if (chars.length === 0) return null;
+  if (chars.length === 1) {
     return { clause: quoteFtsToken(run), isCompoundOr: false };
   }
-  if (run.length === 2) {
+  if (chars.length === 2) {
     const segs = collectWordLikeSegments(run);
     if (segs.length === 1 && segs[0] === run) {
       return { clause: quoteFtsToken(run), isCompoundOr: false };
     }
-    const combo = `(${quoteFtsToken(run[0]!)} AND ${quoteFtsToken(run[1]!)})`;
+    const combo = `(${quoteFtsToken(chars[0]!)} AND ${quoteFtsToken(chars[1]!)})`;
     return { clause: `${quoteFtsToken(run)} OR ${combo}`, isCompoundOr: true };
   }
 
   const parts: string[] = [];
   const seen = new Set<string>();
   for (const seg of collectWordLikeSegments(run)) {
-    if (seg.length >= 2) {
+    if (Array.from(seg).length >= 2) {
       addUnique(parts, seen, quoteFtsToken(seg));
     }
   }
   let bigramCount = 0;
-  for (let index = 0; index <= run.length - 2; index += 1) {
+  for (let index = 0; index <= chars.length - 2; index += 1) {
     if (bigramCount >= MAX_BIGRAMS_PER_HANZI_RUN) break;
-    const token = quoteFtsToken(run.slice(index, index + 2));
+    const token = quoteFtsToken(chars[index]! + chars[index + 1]!);
     if (!seen.has(token)) {
       seen.add(token);
       parts.push(token);
@@ -236,7 +252,9 @@ const buildChunkClause = (
   for (const part of wordSegmenter.segment(chunk)) {
     if (!part.isWordLike) continue;
     const rawSeg = part.segment.trim();
-    if (rawSeg.length === 0 || FTS5_BOOLEAN_OPERATOR_REGEX.test(rawSeg)) continue;
+    if (rawSeg.length === 0 || (rawSeg === chunk && FTS5_BOOLEAN_OPERATOR_REGEX.test(rawSeg))) {
+      continue;
+    }
     if (isHanziRun(rawSeg)) continue;
 
     const cleaned = rawSeg.replace(FTS5_RESERVED_SYMBOLS_REGEX, '').toLowerCase();

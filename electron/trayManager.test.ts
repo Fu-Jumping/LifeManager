@@ -430,4 +430,57 @@ describe('tray manager close behavior', () => {
     await Promise.all([first, second]);
     expect(win.hide).toHaveBeenCalledTimes(1);
   });
+
+  it('AUD-155: does not hide to tray, quit, or persist preference if isQuitting or win.isDestroyed() becomes true while awaiting confirmCloseAction()', async () => {
+    const { createTrayManager } = await import('./trayManager');
+
+    // Case 1: markQuitting() called while confirmCloseAction() is awaiting
+    let resolveConfirm1!: (value: { action: 'tray' | 'quit'; remember: boolean } | null) => void;
+    const saveCloseAction1 = vi.fn();
+    const quitApp1 = vi.fn();
+    const manager1 = createTrayManager({
+      getCloseAction: () => 'ask',
+      saveCloseAction: saveCloseAction1,
+      confirmCloseAction: () =>
+        new Promise((resolve) => {
+          resolveConfirm1 = resolve;
+        }),
+      quitApp: quitApp1,
+      restoreMainWindow: vi.fn(),
+      iconPath: 'build/icon.ico',
+    });
+    const win1 = { hide: vi.fn(), isDestroyed: () => false } as any;
+    const closePromise1 = manager1.handleWindowClose({ preventDefault: vi.fn() } as any, win1);
+    manager1.markQuitting();
+    resolveConfirm1({ action: 'tray', remember: true });
+    await closePromise1;
+    expect(saveCloseAction1).not.toHaveBeenCalled();
+    expect(win1.hide).not.toHaveBeenCalled();
+    expect(quitApp1).not.toHaveBeenCalled();
+
+    // Case 2: win.isDestroyed() becomes true while confirmCloseAction() is awaiting
+    let resolveConfirm2!: (value: { action: 'tray' | 'quit'; remember: boolean } | null) => void;
+    let destroyed = false;
+    const saveCloseAction2 = vi.fn();
+    const quitApp2 = vi.fn();
+    const manager2 = createTrayManager({
+      getCloseAction: () => 'ask',
+      saveCloseAction: saveCloseAction2,
+      confirmCloseAction: () =>
+        new Promise((resolve) => {
+          resolveConfirm2 = resolve;
+        }),
+      quitApp: quitApp2,
+      restoreMainWindow: vi.fn(),
+      iconPath: 'build/icon.ico',
+    });
+    const win2 = { hide: vi.fn(), isDestroyed: () => destroyed } as any;
+    const closePromise2 = manager2.handleWindowClose({ preventDefault: vi.fn() } as any, win2);
+    destroyed = true;
+    resolveConfirm2({ action: 'tray', remember: true });
+    await closePromise2;
+    expect(saveCloseAction2).not.toHaveBeenCalled();
+    expect(win2.hide).not.toHaveBeenCalled();
+    expect(quitApp2).not.toHaveBeenCalled();
+  });
 });

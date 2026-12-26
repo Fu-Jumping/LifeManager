@@ -1386,7 +1386,9 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
     backupBusyRef.current = true;
     setBackupBusy(true);
     try {
-      const configuredDir = normalizeExportDir(settingsRef.current?.general.exportPath) || undefined;
+      const configuredDir =
+        normalizeExportDir(settingsRef.current?.general.exportPath, { treatAsDirectory: true }) ||
+        undefined;
       if (window.electronAPI?.backupExportPackage) {
         const result = await window.electronAPI.backupExportPackage({
           defaultDir: configuredDir,
@@ -1411,7 +1413,9 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
     backupBusyRef.current = true;
     setBackupBusy(true);
     try {
-      const configuredDir = normalizeExportDir(settingsRef.current?.general.exportPath) || undefined;
+      const configuredDir =
+        normalizeExportDir(settingsRef.current?.general.exportPath, { treatAsDirectory: true }) ||
+        undefined;
       if (window.electronAPI?.backupExportJson) {
         const result = await window.electronAPI.backupExportJson({
           defaultDir: configuredDir,
@@ -1716,7 +1720,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
       const dir = getSelectedDirFromMediaSelect(res);
       if (dir) {
         commitSettings({
-          general: { exportPath: normalizeExportDir(dir) },
+          general: { exportPath: normalizeExportDir(dir, { treatAsDirectory: true }) },
         }, { immediate: true });
       }
     } catch (error) {

@@ -29,6 +29,7 @@ import {
   assertNoBackupInFlight,
   broadcastAllDBCollections,
   clearV2Tables,
+  consumeStartupRecoveryNotice,
   getMainDB,
   getMainDBGeneration,
   getMainSqliteDatabase,
@@ -161,13 +162,23 @@ import { filePathToLifeManagerFileUrl } from '../src/utils/urlUtils';
 import { cleanupOrphanedDietMediaFiles } from './dietMediaCleanup';
 import {
   MAX_SAVE_IMAGE_BASE64_LENGTH,
-  normalizeSavedImageExtension,
   saveImageToDefaultPath,
-  writeBase64ImageFile,
+  saveImageToDialogPath,
 } from './saveImage';
 import { createNotificationManager, type FocusReminderStatePayload } from './notifications';
 import { createTrayManager, type CloseAction } from './trayManager';
-import { installSafeMainProcessLogging } from './safeMainProcessLogging';
+import {
+  installSafeMainProcessLogging,
+  sanitizeErrorTextForRenderer,
+  sanitizePathForLog,
+  sanitizeUrlForLog,
+} from './safeMainProcessLogging';
+import {
+  MAIN_WINDOW_BASE_MIN_HEIGHT,
+  MAIN_WINDOW_BASE_MIN_WIDTH,
+  computeConstrainedMainWindowMinSize,
+  reconcileMainWindowDisplayBounds,
+} from './mainWindowBounds';
 import { registerSingleInstanceGuard } from './singleInstance';
 import {
   createFocusSessionRuntime,
@@ -379,6 +390,9 @@ const pendingRendererFlushResolvers = new Map<
 let zoomShutdownFlushed = false;
 let zoomShutdownFlushInFlight = false;
 let activeZoomFlushPromise: Promise<void> | null = null;
+let pendingCloseActionPreference: Exclude<CloseAction, 'ask'> | null = null;
+let closeActionShutdownDrained = false;
+let closeActionShutdownDrainInFlight = false;
 let focusQuitConfirmInFlight = false;
 let focusQuitConfirmed = false;
 let focusPendingPersistenceDrained = false;
@@ -533,30 +547,10 @@ const restoreMainWindow = (): RestoreMainWindowResult => {
   if (mainWindow.isMinimized()) {
     mainWindow.restore();
   }
-  if (typeof screen?.getAllDisplays === 'function' && typeof mainWindow.getBounds === 'function') {
-    const displays = screen.getAllDisplays();
-    const bounds = mainWindow.getBounds();
-    const isVisibleOnAnyDisplay = displays.some((display) => {
-      const area = display?.workArea;
-      if (!area) return false;
-      return (
-        bounds.x < area.x + area.width
-        && bounds.x + bounds.width > area.x
-        && bounds.y < area.y + area.height
-        && bounds.y + bounds.height > area.y
-      );
-    });
-    if (!isVisibleOnAnyDisplay && typeof screen.getPrimaryDisplay === 'function') {
-      const primary = screen.getPrimaryDisplay()?.workArea;
-      if (primary) {
-        const nextWidth = Math.min(bounds.width, primary.width);
-        const nextHeight = Math.min(bounds.height, primary.height);
-        const nextX = primary.x + Math.max(0, Math.round((primary.width - nextWidth) / 2));
-        const nextY = primary.y + Math.max(0, Math.round((primary.height - nextHeight) / 2));
-        mainWindow.setBounds?.({ x: nextX, y: nextY, width: nextWidth, height: nextHeight });
-      }
-    }
-  }
+  reconcileMainWindowDisplayBounds(mainWindow, screen, {
+    baseMinWidth: MAIN_WINDOW_BASE_MIN_WIDTH,
+    baseMinHeight: MAIN_WINDOW_BASE_MIN_HEIGHT,
+  });
   if (wasRecreated || !mainWindow.isVisible()) {
     mainWindow.show();
   }
@@ -1169,6 +1163,11 @@ const setupFocusFloatingWindowManager = () => {
   });
 };
 
+const isFocusFloatingDebugEnabled = (): boolean =>
+  !app.isPackaged
+  || process.env.LM_ENABLE_FOCUS_DEBUG === '1'
+  || Boolean(process.env.VITEST);
+
 function registerFocusIpc () {
   if (focusIpcRegistered) return;
   focusIpcRegistered = true;
@@ -1229,18 +1228,21 @@ function registerFocusIpc () {
     assertTrustedMainOrFloatingSender(event, 'focus-floating:get-display-settings');
     return focusFloatingWindowManager?.getDisplaySettings() ?? DEFAULT_FOCUS_FLOATING_DISPLAY_SETTINGS;
   });
-  ipcMain.handle('focus-floating:get-debug-snapshot', (event) => {
-    assertTrustedMainOrFloatingSender(event, 'focus-floating:get-debug-snapshot');
-    return focusFloatingWindowManager?.getDebugSnapshot() ?? {
-      displaySettings: DEFAULT_FOCUS_FLOATING_DISPLAY_SETTINGS,
-      windowBounds: null,
-      contentBounds: null,
-      visible: false,
-      destroyed: true,
-      pendingProgrammaticResize: null,
-      url: null,
-    };
-  });
+  ipcMain.removeHandler?.('focus-floating:get-debug-snapshot');
+  if (isFocusFloatingDebugEnabled()) {
+    ipcMain.handle('focus-floating:get-debug-snapshot', (event) => {
+      assertTrustedMainOrFloatingSender(event, 'focus-floating:get-debug-snapshot');
+      return focusFloatingWindowManager?.getDebugSnapshot() ?? {
+        displaySettings: DEFAULT_FOCUS_FLOATING_DISPLAY_SETTINGS,
+        windowBounds: null,
+        contentBounds: null,
+        visible: false,
+        destroyed: true,
+        pendingProgrammaticResize: null,
+        url: null,
+      };
+    });
+  }
   ipcMain.handle('focus-floating:update-display-settings', (event, patch: Partial<FocusFloatingDisplaySettings>) => {
     assertTrustedMainOrFloatingSender(event, 'focus-floating:update-display-settings');
     const settings = focusFloatingWindowManager?.updateDisplaySettings(patch) ?? DEFAULT_FOCUS_FLOATING_DISPLAY_SETTINGS;
@@ -1319,10 +1321,19 @@ const applyMainWindowZoomFactor = (
   if (targetWindow && !targetWindow.isDestroyed()) {
     targetWindow.webContents.setZoomFactor(normalized);
     if (options?.notify) {
+      const bounds = typeof targetWindow.getBounds === 'function' ? targetWindow.getBounds() : null;
+      const windowWidth =
+        bounds && typeof bounds.width === 'number' && Number.isFinite(bounds.width) && bounds.width > 0
+          ? bounds.width
+          : null;
+      const effectiveCssWidth = windowWidth !== null ? windowWidth / normalized : null;
+      const viewportCompressed =
+        effectiveCssWidth !== null && effectiveCssWidth < 680 && normalized > DEFAULT_ZOOM_FACTOR;
       targetWindow.webContents.send('lifemanager:zoom-changed', {
         factor: normalized,
         percent: Math.round(normalized * 100),
         ...(options.silent ? { silent: true } : {}),
+        ...(viewportCompressed ? { viewportCompressed: true } : {}),
       });
     }
   }
@@ -1437,6 +1448,8 @@ const prepareForDestructiveDatabaseChange = async (): Promise<void> => {
   }
   pendingUiZoomFactor = null;
   pendingZoomFallbackOverride = null;
+  pendingCloseActionPreference = null;
+  closeActionShutdownDrained = false;
   try {
     store?.delete?.(PENDING_UI_ZOOM_FACTOR_STORE_KEY);
   } catch {
@@ -1500,8 +1513,6 @@ function createWindow () {
 
   const DEFAULT_MAIN_WIDTH = 1200;
   const DEFAULT_MAIN_HEIGHT = 800;
-  const BASE_MAIN_MIN_WIDTH = 960;
-  const BASE_MAIN_MIN_HEIGHT = 680;
   const primaryDisplay = typeof screen?.getPrimaryDisplay === 'function'
     ? screen.getPrimaryDisplay()
     : null;
@@ -1526,8 +1537,18 @@ function createWindow () {
     : DEFAULT_MAIN_HEIGHT;
   const initialWidth = Math.min(DEFAULT_MAIN_WIDTH, maxWorkWidth);
   const initialHeight = Math.min(DEFAULT_MAIN_HEIGHT, maxWorkHeight);
-  const minWidth = Math.min(BASE_MAIN_MIN_WIDTH, initialWidth);
-  const minHeight = Math.min(BASE_MAIN_MIN_HEIGHT, initialHeight);
+  const { minWidth, minHeight } = computeConstrainedMainWindowMinSize(
+    hasValidWorkArea
+      ? {
+          x: primaryDisplay?.workArea?.x ?? 0,
+          y: primaryDisplay?.workArea?.y ?? 0,
+          width: maxWorkWidth,
+          height: maxWorkHeight,
+        }
+      : null,
+    MAIN_WINDOW_BASE_MIN_WIDTH,
+    MAIN_WINDOW_BASE_MIN_HEIGHT,
+  );
 
   const win = new BrowserWindow({
     width: initialWidth,
@@ -1554,7 +1575,21 @@ function createWindow () {
 
   const winWebContents = win.webContents;
   win.setMenuBarVisibility(false);
-  attachWindowNavigationGuards(win, { allowExternalOpen: true });
+  attachWindowNavigationGuards(win, {
+    allowExternalOpen: true,
+    rejectAuxiliaryQueryParams: true,
+  });
+
+  const handleDisplayTopologyChange = () => {
+    reconcileMainWindowDisplayBounds(win, screen, {
+      baseMinWidth: MAIN_WINDOW_BASE_MIN_WIDTH,
+      baseMinHeight: MAIN_WINDOW_BASE_MIN_HEIGHT,
+    });
+  };
+  if (screen && typeof screen.on === 'function') {
+    screen.on('display-removed', handleDisplayTopologyChange);
+    screen.on('display-metrics-changed', handleDisplayTopologyChange);
+  }
 
   const fallbackShowTimer = setTimeout(() => {
     if (!win.isDestroyed() && !win.isVisible()) {
@@ -1640,7 +1675,7 @@ function createWindow () {
       safeWebContentsSend(win, 'update-not-available', info);
     };
     const onUpdateError = (err: unknown) => {
-      safeWebContentsSend(win, 'update-error', String(err));
+      safeWebContentsSend(win, 'update-error', sanitizeErrorTextForRenderer(err));
     };
     const onDownloadProgress = (progressObj: unknown) => {
       safeWebContentsSend(win, 'download-progress', progressObj);
@@ -1694,6 +1729,15 @@ function createWindow () {
     }
     cancelAllAIRuns();
     clearTimeout(fallbackShowTimer);
+    if (screen) {
+      if (typeof screen.off === 'function') {
+        screen.off('display-removed', handleDisplayTopologyChange);
+        screen.off('display-metrics-changed', handleDisplayTopologyChange);
+      } else if (typeof screen.removeListener === 'function') {
+        screen.removeListener('display-removed', handleDisplayTopologyChange);
+        screen.removeListener('display-metrics-changed', handleDisplayTopologyChange);
+      }
+    }
     for (const [eventName, listener] of autoUpdaterHandlers) {
       autoUpdater.removeListener(
         eventName as Parameters<typeof autoUpdater.removeListener>[0],
@@ -1773,6 +1817,26 @@ const buildAIAgentService = (): AIAgentService | null => {
   return service ?? null;
 };
 
+const flushPendingCloseActionPreference = async (): Promise<void> => {
+  if (
+    pendingCloseActionPreference === null
+    || leaseManager?.isWriteLeaseActive()
+    || isBackupInFlightSafe()
+  ) {
+    return;
+  }
+  const actionToSave = pendingCloseActionPreference;
+  await mutateMainDB((draft) => {
+    draft.settings = mergeSettingsPatch(draft.settings ?? mergeSettings(), {
+      interface: { closeAction: actionToSave },
+    });
+    return { changedKeys: ['settings'], result: undefined };
+  });
+  if (pendingCloseActionPreference === actionToSave) {
+    pendingCloseActionPreference = null;
+  }
+};
+
 const ensureGuiShellInitialized = () => {
   if (guiShellInitialized) {
     return;
@@ -1803,15 +1867,20 @@ const ensureGuiShellInitialized = () => {
     trayManager = createTrayManager({
       getCloseAction: () => getMainDB().data.settings?.interface?.closeAction ?? 'ask',
       saveCloseAction: async (action: Exclude<CloseAction, 'ask'>) => {
-        if (leaseManager?.isWriteLeaseActive()) {
-          return;
+        if (leaseManager?.isWriteLeaseActive() || isBackupInFlightSafe()) {
+          pendingCloseActionPreference = action;
+          closeActionShutdownDrained = false;
+          console.warn('[trayManager] Deferring closeAction preference save while write lease or backup is active');
+          return false;
         }
+        pendingCloseActionPreference = null;
         await mutateMainDB((draft) => {
           draft.settings = mergeSettingsPatch(draft.settings ?? mergeSettings(), {
             interface: { closeAction: action },
           });
           return { changedKeys: ['settings'], result: undefined };
         });
+        return true;
       },
       confirmCloseAction: async () => {
         const result = await showMessageBoxForMain({
@@ -1901,7 +1970,10 @@ function registerExternalAgentIpc () {
 
   registerExternalHandle(
     'external-agent:approve-deferred-write',
-    async (_event, approve: boolean) => {
+    async (_event, approve: unknown) => {
+      if (typeof approve !== 'boolean') {
+        throw new Error('参数 approve 必须为布尔值');
+      }
       if (!leaseManager) {
         throw new Error('External agent bridge is not initialized');
       }
@@ -1923,12 +1995,74 @@ function registerExternalAgentIpc () {
 
   registerExternalHandle(
     'external-agent:generate-client-config',
-    (_event, options: GenerateClientConfigOptions) => {
+    (_event, options: unknown) => {
       if (!options || typeof options !== 'object' || Array.isArray(options)) {
         throw new Error('生成客户端配置参数无效');
       }
+      const rawOptions = options as Record<string, unknown>;
+      if (
+        typeof rawOptions.clientId !== 'string'
+        || !rawOptions.clientId.trim()
+        || rawOptions.clientId.length > 64
+      ) {
+        throw new Error('客户端标识无效');
+      }
+      const clientId = rawOptions.clientId as ExternalClientId;
+      if (bridgeAuthManager && typeof bridgeAuthManager.getClientPolicies === 'function') {
+        const knownPolicies = bridgeAuthManager.getClientPolicies();
+        if (
+          knownPolicies
+          && typeof knownPolicies === 'object'
+          && !Object.prototype.hasOwnProperty.call(knownPolicies, clientId)
+        ) {
+          throw new Error('不支持的外部客户端标识');
+        }
+      }
+      if (Object.prototype.hasOwnProperty.call(rawOptions, 'cliEntryPath') && rawOptions.cliEntryPath !== undefined) {
+        if (typeof rawOptions.cliEntryPath !== 'string' || rawOptions.cliEntryPath.trim().length > 0) {
+          throw new Error('不允许从渲染进程覆盖 cliEntryPath');
+        }
+      }
+      if (Object.prototype.hasOwnProperty.call(rawOptions, 'userDataDir') && rawOptions.userDataDir !== undefined) {
+        if (typeof rawOptions.userDataDir !== 'string' || rawOptions.userDataDir.trim().length > 0) {
+          throw new Error('不允许从渲染进程覆盖 userDataDir');
+        }
+      }
+      if (
+        rawOptions.transport !== undefined
+        && rawOptions.transport !== 'stdio'
+        && rawOptions.transport !== 'http'
+      ) {
+        throw new Error('传输方式参数无效');
+      }
+      if (
+        rawOptions.scopePreset !== undefined
+        && (typeof rawOptions.scopePreset !== 'string' || !rawOptions.scopePreset.trim() || rawOptions.scopePreset.length > 64)
+      ) {
+        throw new Error('权限预设参数无效');
+      }
+      if (
+        rawOptions.group !== undefined
+        && (typeof rawOptions.group !== 'string' || !rawOptions.group.trim() || rawOptions.group.length > 64)
+      ) {
+        throw new Error('工具分组参数无效');
+      }
+      if (
+        rawOptions.bridgeUrl !== undefined
+        && (typeof rawOptions.bridgeUrl !== 'string' || rawOptions.bridgeUrl.length > 512 || rawOptions.bridgeUrl.includes('\0'))
+      ) {
+        throw new Error('桥接地址参数无效');
+      }
+      if (
+        rawOptions.bearerToken !== undefined
+        && (typeof rawOptions.bearerToken !== 'string' || rawOptions.bearerToken.length > 512 || rawOptions.bearerToken.includes('\0'))
+      ) {
+        throw new Error('访问令牌参数无效');
+      }
+
+      const validatedOptions = rawOptions as unknown as GenerateClientConfigOptions;
       const port = externalBridgeServer?.getPort() ?? null;
-      const policy = bridgeAuthManager?.getClientPolicy(options.clientId);
+      const policy = bridgeAuthManager?.getClientPolicy(clientId);
       const resolveDefaultCliEntryPath = (): string => {
         if (app.isPackaged) {
           const unpackedFromResources =
@@ -1942,18 +2076,16 @@ function registerExternalAgentIpc () {
         }
         return path.resolve(__dirname, '..', 'bin', 'lm.mjs');
       };
-      const cliEntryPath =
-        options.cliEntryPath?.trim()
-        || resolveDefaultCliEntryPath();
-      const transport = options.transport ?? 'stdio';
-      const resolvedScope = options.scopePreset ?? policy?.scope;
-      let resolvedBearerToken = options.bearerToken?.trim() || undefined;
+      const cliEntryPath = resolveDefaultCliEntryPath();
+      const transport = validatedOptions.transport ?? 'stdio';
+      const resolvedScope = validatedOptions.scopePreset ?? policy?.scope;
+      let resolvedBearerToken = validatedOptions.bearerToken?.trim() || undefined;
       if (transport === 'http' && !resolvedBearerToken && bridgeAuthManager) {
-        const issued = bridgeAuthManager.issueClientToken(options.clientId, {
+        const issued = bridgeAuthManager.issueClientToken(clientId, {
           scope: resolvedScope,
           allowedGroups:
-            options.group && options.group !== 'all'
-              ? [options.group]
+            validatedOptions.group && validatedOptions.group !== 'all'
+              ? [validatedOptions.group]
               : policy?.allowedGroups,
         });
         resolvedBearerToken = issued.token;
@@ -1962,25 +2094,28 @@ function registerExternalAgentIpc () {
       }
 
       return generateClientConfig({
-        ...options,
+        clientId,
         transport,
         scopePreset: resolvedScope,
+        ...(validatedOptions.group !== undefined ? { group: validatedOptions.group } : {}),
         cliEntryPath,
         bridgeUrl:
-          options.bridgeUrl?.trim()
+          validatedOptions.bridgeUrl?.trim()
           || (port !== null ? `http://127.0.0.1:${port}/mcp` : undefined),
         bearerToken: resolvedBearerToken,
-        userDataDir:
-          options.userDataDir?.trim()
-          || isolatedUserDataDir
-          || undefined,
+        userDataDir: isolatedUserDataDir || undefined,
       });
     },
   );
 
   registerExternalHandle(
     'external-agent:list-audit-batches',
-    async (_event, limit?: number) => {
+    async (_event, limit?: unknown) => {
+      if (limit !== undefined) {
+        if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > 500) {
+          throw new Error('参数 limit 必须为 1 到 500 之间的整数');
+        }
+      }
       if (!leaseManager) {
         return [];
       }
@@ -1990,17 +2125,20 @@ function registerExternalAgentIpc () {
 
   registerExternalHandle(
     'external-agent:undo-batch',
-    async (_event, batchId: string, options?: { force?: boolean }) => {
+    async (_event, batchId: unknown, options?: unknown) => {
+      if (typeof batchId !== 'string' || batchId.trim().length === 0 || batchId.length > 128) {
+        throw new Error('参数 batchId 无效');
+      }
       if (!leaseManager) {
         throw new Error('External agent bridge is not initialized');
       }
       const sanitizedOptions =
-        options && typeof options === 'object' && options.force === true
+        options && typeof options === 'object' && !Array.isArray(options) && (options as { force?: unknown }).force === true
           ? { force: true }
           : undefined;
       return sanitizedOptions
-        ? leaseManager.undoBatch(batchId, sanitizedOptions)
-        : leaseManager.undoBatch(batchId);
+        ? leaseManager.undoBatch(batchId.trim(), sanitizedOptions)
+        : leaseManager.undoBatch(batchId.trim());
     },
   );
 
@@ -2008,13 +2146,43 @@ function registerExternalAgentIpc () {
     'external-agent:update-client-policy',
     (
       _event,
-      clientId: ExternalClientId,
-      patch: Partial<Pick<BridgeClientPolicy, 'enabled' | 'scope' | 'allowedGroups'>>,
+      clientId: unknown,
+      patch: unknown,
     ) => {
+      if (typeof clientId !== 'string' || clientId.trim().length === 0 || clientId.length > 64) {
+        throw new Error('客户端标识无效');
+      }
+      if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
+        throw new Error('策略更新参数无效');
+      }
       if (!bridgeAuthManager) {
         throw new Error('External agent auth manager is not initialized');
       }
-      const updated = bridgeAuthManager.updateClientPolicy(clientId, patch);
+      const rawPatch = patch as Record<string, unknown>;
+      const sanitizedPatch: Partial<Pick<BridgeClientPolicy, 'enabled' | 'scope' | 'allowedGroups'>> = {};
+      if (Object.prototype.hasOwnProperty.call(rawPatch, 'enabled') && rawPatch.enabled !== undefined) {
+        if (typeof rawPatch.enabled !== 'boolean') {
+          throw new Error('策略 enabled 必须为布尔值');
+        }
+        sanitizedPatch.enabled = rawPatch.enabled;
+      }
+      if (Object.prototype.hasOwnProperty.call(rawPatch, 'scope') && rawPatch.scope !== undefined) {
+        if (typeof rawPatch.scope !== 'string' || !rawPatch.scope.trim() || rawPatch.scope.length > 64) {
+          throw new Error('策略 scope 参数无效');
+        }
+        sanitizedPatch.scope = rawPatch.scope as BridgeScope;
+      }
+      if (Object.prototype.hasOwnProperty.call(rawPatch, 'allowedGroups') && rawPatch.allowedGroups !== undefined) {
+        if (
+          !Array.isArray(rawPatch.allowedGroups)
+          || rawPatch.allowedGroups.length > 32
+          || !rawPatch.allowedGroups.every((item) => typeof item === 'string' && item.trim().length > 0 && item.length <= 64)
+        ) {
+          throw new Error('策略 allowedGroups 参数无效');
+        }
+        sanitizedPatch.allowedGroups = [...rawPatch.allowedGroups] as McpToolDomainGroup[];
+      }
+      const updated = bridgeAuthManager.updateClientPolicy(clientId as ExternalClientId, sanitizedPatch);
       store.set(EXTERNAL_CLIENT_POLICIES_STORE_KEY, bridgeAuthManager.getClientPolicies());
       emitExternalAgentHubUpdated();
       return updated;
@@ -2309,6 +2477,11 @@ const setupExternalAgentRuntime = () => {
     broadcastAllRefresh,
     onLeaseChanged: (state) => {
       broadcastExternalAgentLeaseChanged(state);
+      if (!leaseManager?.isWriteLeaseActive() && !isAppQuitting) {
+        void flushPendingCloseActionPreference().catch((error) => {
+          console.error('[trayManager] Failed to flush deferred closeAction after lease release:', error);
+        });
+      }
     },
     onHubUpdated: () => {
       emitExternalAgentHubUpdated();
@@ -2498,6 +2671,38 @@ if (acquiredSingleInstanceLock) {
     }
   }
   markMainStartupTrace('lm:main:db-ready');
+  const recoveryNotice =
+    typeof consumeStartupRecoveryNotice === 'function' ? consumeStartupRecoveryNotice() : null;
+  if (recoveryNotice && !isHeadlessBridgeMode && !process.env.VITEST) {
+    const reasonText =
+      recoveryNotice.reason === 'zero-byte-sqlite'
+        ? '检测到本地数据库文件（lifemanager.db）为空文件（0 字节）'
+        : '检测到本地数据库文件（lifemanager.db）已损坏，无法打开';
+    const backupHint = recoveryNotice.latestPreSqliteBackupPath
+      ? `已在该目录找到迁移前备份：${recoveryNotice.latestPreSqliteBackupPath}\n`
+        + '如需恢复历史数据，请先关闭应用，将该备份文件重命名为 db.json，并删除当前新建的 lifemanager.db 后重新启动。'
+      : `数据目录：${recoveryNotice.userDataPath}\n`
+        + '若该目录下存在 db.json.pre-sqlite-* 备份文件或你曾导出过本地备份，可关闭应用后恢复。';
+    try {
+      const res = await dialog.showMessageBox({
+        type: 'warning',
+        title: '数据库已自动重建为新库',
+        message: `${reasonText}，应用已将其归档并初始化了新的空数据库。`,
+        detail:
+          `已归档的异常数据库：${recoveryNotice.archivedPath}\n\n`
+          + `${backupHint}`,
+        buttons: ['继续使用当前新库', '打开数据目录'],
+        defaultId: 0,
+        cancelId: 0,
+        noLink: true,
+      });
+      if (res?.response === 1) {
+        await electron.shell?.openPath?.(recoveryNotice.userDataPath).catch(() => undefined);
+      }
+    } catch (noticeError) {
+      console.error('[Startup] Failed to display database recovery notice dialog:', noticeError);
+    }
+  }
   writeBridgeStartingPhase('bridge-init');
 
   const rawPendingZoom = store.get(PENDING_UI_ZOOM_FACTOR_STORE_KEY);
@@ -2667,6 +2872,29 @@ if (acquiredSingleInstanceLock) {
     }
   };
 
+  const sanitizeOptionalDialogDefaultPath = (rawDefaultPath: unknown): string | undefined => {
+    if (rawDefaultPath === undefined || rawDefaultPath === null) {
+      return undefined;
+    }
+    if (typeof rawDefaultPath !== 'string') {
+      throw new Error('默认路径参数无效');
+    }
+    if (rawDefaultPath.includes('\0')) {
+      throw new Error('默认路径包含非法字符');
+    }
+    const trimmed = rawDefaultPath.trim();
+    if (!trimmed) {
+      return undefined;
+    }
+    if (trimmed.length > MAX_MEDIA_PATH_LENGTH) {
+      throw new Error('默认路径长度超出限制');
+    }
+    if (isUncOrNetworkPath(trimmed)) {
+      throw new Error('不允许使用 UNC 或网络路径');
+    }
+    return trimmed;
+  };
+
   ipcMain.handle('dialog:select-directory', async (event, opts?: { defaultPath?: string; title?: string }) => {
     const isMainFrame = Boolean(event.senderFrame && !event.senderFrame.parent);
     if (!isMainFrame) {
@@ -2683,7 +2911,7 @@ if (acquiredSingleInstanceLock) {
       throw new Error('Unauthorized directory selection sender');
     }
 
-    const defaultPath = typeof opts?.defaultPath === 'string' && opts.defaultPath.length > 0 ? opts.defaultPath : undefined;
+    const defaultPath = sanitizeOptionalDialogDefaultPath(opts?.defaultPath);
     const title = typeof opts?.title === 'string' && opts.title.length > 0 ? opts.title : undefined;
     const res = await runExclusiveDialog(
       event.sender,
@@ -2718,7 +2946,7 @@ if (acquiredSingleInstanceLock) {
 
     const kind = opts?.kind === 'audio' ? 'audio' : 'background';
     const mode = opts?.mode === 'folder' ? 'folder' : 'files';
-    const defaultPath = typeof opts?.defaultPath === 'string' && opts.defaultPath.length > 0 ? opts.defaultPath : undefined;
+    const defaultPath = sanitizeOptionalDialogDefaultPath(opts?.defaultPath);
 
     if (mode === 'folder') {
       const res = await runExclusiveDialog(
@@ -2852,6 +3080,14 @@ if (acquiredSingleInstanceLock) {
   });
 
   const MAX_MANAGED_MEDIA_FILE_BYTES = 20 * 1024 * 1024;
+  const assertCanSaveManagedMedia = () => {
+    if (typeof assertNoBackupInFlight === 'function') {
+      assertNoBackupInFlight();
+    } else if (isBackupInFlightSafe()) {
+      throw new Error('正在执行备份或恢复操作，请等待完成后再试');
+    }
+    leaseManager?.assertCanHumanEdit('media:save-managed-file');
+  };
   ipcMain.handle(
     'media:save-managed-file',
     async (
@@ -2859,6 +3095,7 @@ if (acquiredSingleInstanceLock) {
       input: { sourcePath?: unknown; category?: unknown; maxDimension?: unknown; quality?: unknown } | undefined,
     ) => {
       assertMainWindowSender(event, 'media:save-managed-file');
+      assertCanSaveManagedMedia();
       if (!input || typeof input !== 'object' || Array.isArray(input)) {
         throw new Error('保存托管图片参数无效');
       }
@@ -2994,6 +3231,7 @@ if (acquiredSingleInstanceLock) {
       const destDir = path.join(userDataDir, 'media', 'diet');
       const destPath = path.join(destDir, `${hash}${outputExt}`);
 
+      assertCanSaveManagedMedia();
       await atomicWriteFileSafe(destPath, outputBuffer);
       authorizeMediaFilesForSession([destPath], { userDataDir, allowSvg: false });
 
@@ -3055,12 +3293,14 @@ if (acquiredSingleInstanceLock) {
         return { canceled: true };
       }
 
-      // The payload is always a PNG; keep the file extension consistent even when
-      // the user types another one into the save dialog.
-      const normalizedFilePath = normalizeSavedImageExtension(dialogPath);
-      await writeBase64ImageFile(normalizedFilePath, data);
-      store.set('lastExportPath', path.dirname(normalizedFilePath));
-      return { canceled: false, filePath: normalizedFilePath };
+      const result = await saveImageToDialogPath({
+        data,
+        filePath: dialogPath,
+      });
+      if (!result.canceled && result.filePath) {
+        store.set('lastExportPath', path.dirname(result.filePath));
+      }
+      return result;
     } catch (error) {
       console.error('Failed to save image:', error);
       throw error;
@@ -3077,10 +3317,18 @@ if (acquiredSingleInstanceLock) {
 
   ipcMain.handle(
     'app:set-zoom-factor',
-    async (event, factor: unknown, options?: { silent?: boolean }) => {
+    async (event, factor: unknown, options?: unknown) => {
       assertMainWindowSender(event, 'app:set-zoom-factor');
-      const target = typeof factor === 'number' ? factor : DEFAULT_ZOOM_FACTOR;
-      return persistUiZoomFactor(mainWindow, target, options);
+      if (typeof factor !== 'number' || !Number.isFinite(factor)) {
+        throw new Error('缩放比例参数无效');
+      }
+      const silent = Boolean(
+        options
+        && typeof options === 'object'
+        && !Array.isArray(options)
+        && (options as { silent?: unknown }).silent === true,
+      );
+      return persistUiZoomFactor(mainWindow, factor, { silent });
     },
   );
 
@@ -3179,6 +3427,24 @@ if (acquiredSingleInstanceLock) {
       if (!zoomShutdownFlushed) {
         await flushPendingZoomSaveWithTimeoutAndFallback(ZOOM_QUIT_FLUSH_TIMEOUT_MS);
         zoomShutdownFlushed = true;
+      }
+
+      if (!closeActionShutdownDrained && pendingCloseActionPreference !== null) {
+        let closeActionTimeoutId: ReturnType<typeof setTimeout> | null = null;
+        await Promise.race([
+          flushPendingCloseActionPreference().catch((error) => {
+            console.error('[update:quit-and-install] Failed to flush pending closeAction preference:', error);
+          }),
+          new Promise<void>((resolve) => {
+            closeActionTimeoutId = setTimeout(resolve, RENDERER_QUIT_FLUSH_TIMEOUT_MS);
+            closeActionTimeoutId.unref?.();
+          }),
+        ]).finally(() => {
+          if (closeActionTimeoutId !== null) {
+            clearTimeout(closeActionTimeoutId);
+          }
+        });
+        closeActionShutdownDrained = true;
       }
 
       trayManager?.markQuitting();
@@ -3326,6 +3592,16 @@ if (acquiredSingleInstanceLock) {
         ) {
           void focusDeferralTray?.flushPendingFocusCompletions().catch((flushErr) => {
             console.error('[Backup] Failed to flush deferred focus completions after backup:', flushErr);
+          });
+        }
+        if (
+          !isAppQuitting
+          && !leaseManager?.isWriteLeaseActive()
+          && !isBackupInFlightSafe()
+          && pendingCloseActionPreference !== null
+        ) {
+          void flushPendingCloseActionPreference().catch((flushErr) => {
+            console.error('[Backup] Failed to flush deferred closeAction preference after backup:', flushErr);
           });
         }
       }
@@ -3492,6 +3768,12 @@ if (acquiredSingleInstanceLock) {
         }
         return runExclusiveBackupOp(async () => {
           leaseManager?.assertCanHumanEdit('backup:export-package');
+          if (typeof drainNotesRootQueue === 'function') {
+            await drainNotesRootQueue(getNotesRoot());
+          }
+          if (typeof drainJournalMirrorQueue === 'function') {
+            await drainJournalMirrorQueue();
+          }
           return backupService.exportBackupPackage({
             targetPath,
             rendererPrefs: options?.rendererPrefs,
@@ -3591,6 +3873,16 @@ if (acquiredSingleInstanceLock) {
 
   function setupLifemanagerFileProtocol (readGrantsForProtocol: () => PersistedMediaGrantsV2) {
   protocol.handle('lifemanager-file', async (request) => {
+    const getProtocolErrorCode = (error: unknown): string => {
+      if (error && typeof error === 'object' && 'code' in error) {
+        const code = (error as { code?: unknown }).code;
+        if (typeof code === 'string' && code) {
+          return code;
+        }
+      }
+      return 'UNKNOWN';
+    };
+
     try {
       const contentTypeForExt = (ext: string) => {
         const e = ext.toLowerCase();
@@ -3609,27 +3901,49 @@ if (acquiredSingleInstanceLock) {
           : 'application/octet-stream';
       };
 
+      let devServerOrigin: string | null = null;
+      if (app.isPackaged !== true && process.env.VITE_DEV_SERVER_URL) {
+        try {
+          const parsedDev = new URL(process.env.VITE_DEV_SERVER_URL);
+          if (parsedDev.protocol === 'http:' || parsedDev.protocol === 'https:') {
+            devServerOrigin = parsedDev.origin;
+          }
+        } catch {
+          devServerOrigin = null;
+        }
+      }
+
       // Export pipeline (html2canvas) reloads local media with crossOrigin='anonymous',
       // so CORS-mode responses must carry an Access-Control-Allow-Origin header.
       // Only echo the app's own origins: file:// pages send 'null', the Vite dev server
-      // is localhost/127.0.0.1. Never use '*' — that would let any website canvas-read
-      // files inside the authorized media roots.
-      const isAllowedCorsOrigin = (origin: string | null) => {
+      // is matched by exact VITE_DEV_SERVER_URL origin in unpackaged mode. Never use '*'
+      // and never allow localhost/127.0.0.1 in packaged mode or on error/SVG responses.
+      const isAllowedCorsOrigin = (origin: string | null): boolean => {
         if (!origin) {
           return false;
         }
-        return origin === 'null' || /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
+        if (app.isPackaged === true) {
+          return origin === 'null';
+        }
+        return origin === 'null' || (devServerOrigin !== null && origin === devServerOrigin);
       };
 
-      const withCorsHeaders = (headers: Record<string, string>) => {
+      const withCorsHeaders = (
+        headers: Record<string, string>,
+        options?: { allowCors?: boolean },
+      ) => {
         const origin = request.headers.get('origin');
         // T04-01: 始终返回 Vary: Origin，避免无 Origin 预览响应被强缓存后污染后续带 Origin 的 CORS 导出请求。
         headers['Vary'] = 'Origin';
         headers['X-Content-Type-Options'] = 'nosniff';
-        if (headers['Content-Type'] === 'image/svg+xml') {
+        const isSvg = headers['Content-Type'] === 'image/svg+xml';
+        if (isSvg) {
           headers['Content-Security-Policy'] = 'sandbox';
         }
-        if (isAllowedCorsOrigin(origin)) {
+        const allowCors =
+          options?.allowCors !== false
+          && !(app.isPackaged === true && isSvg);
+        if (allowCors && isAllowedCorsOrigin(origin)) {
           headers['Access-Control-Allow-Origin'] = origin as string;
         }
         return headers;
@@ -3650,31 +3964,19 @@ if (acquiredSingleInstanceLock) {
           allowSvgFromRoots: false,
         })
       ) {
-        console.error('Access denied or file not found:', resolved);
-        return new Response('Access Denied', { status: 403, headers: withCorsHeaders({}) });
+        console.error('[Protocol] Access denied:', sanitizePathForLog(resolved));
+        return new Response('Access Denied', { status: 403, headers: withCorsHeaders({}, { allowCors: false }) });
       }
 
       const thumb = u.searchParams.get('thumb');
       const thumbSize = clampThumbnailSize(parseInt(u.searchParams.get('size') || '128', 10));
 
-      let stat: fs.Stats;
-      try {
-        stat = await fs.promises.stat(resolved);
-      } catch (e) {
-        console.error('File stat failed:', resolved, e);
-        return new Response('Not Found', { status: 404, headers: withCorsHeaders({}) });
-      }
-
-      if (!stat.isFile()) {
-        return new Response('Not Found', { status: 404, headers: withCorsHeaders({}) });
-      }
-
       let realResolved: string;
       try {
         realResolved = await fs.promises.realpath(resolved);
       } catch (e) {
-        console.error('File realpath failed:', resolved, e);
-        return new Response('Not Found', { status: 404, headers: withCorsHeaders({}) });
+        console.error('[Protocol] File realpath failed:', sanitizePathForLog(resolved), getProtocolErrorCode(e));
+        return new Response('Not Found', { status: 404, headers: withCorsHeaders({}, { allowCors: false }) });
       }
 
       const resolveRealGrantList = async (entries: readonly AuthorizedMediaGrant[]) =>
@@ -3712,135 +4014,178 @@ if (acquiredSingleInstanceLock) {
           allowSvgFromRoots: false,
         })
       ) {
-        console.error('Access denied after realpath check:', realResolved);
-        return new Response('Access Denied', { status: 403, headers: withCorsHeaders({}) });
+        console.error('[Protocol] Access denied after realpath check:', sanitizePathForLog(realResolved));
+        return new Response('Access Denied', { status: 403, headers: withCorsHeaders({}, { allowCors: false }) });
       }
 
-      // Generate real thumbnail using nativeImage
-      if (thumb === '1') {
-        try {
-          const cacheDir = path.join(app.getPath('userData'), 'thumb-cache');
-          await fs.promises.mkdir(cacheDir, { recursive: true });
+      let fileHandle: fs.promises.FileHandle;
+      try {
+        fileHandle = await fs.promises.open(realResolved, 'r');
+      } catch (e) {
+        console.error('[Protocol] File open failed:', sanitizePathForLog(realResolved), getProtocolErrorCode(e));
+        return new Response('Not Found', { status: 404, headers: withCorsHeaders({}, { allowCors: false }) });
+      }
 
-          const cacheKey = createMediaThumbnailCacheKey({
-            filePath: realResolved,
-            size: thumbSize,
-            mtimeMs: stat.mtimeMs,
-            fileSize: stat.size,
-          });
-          const cachePath = path.join(cacheDir, `${cacheKey}.jpg`);
-          const failurePath = path.join(cacheDir, `${cacheKey}.failed.json`);
+      let streamTransferred = false;
+      try {
+        const stat = await fileHandle.stat();
+        if (!stat.isFile()) {
+          return new Response('Not Found', { status: 404, headers: withCorsHeaders({}, { allowCors: false }) });
+        }
 
+        const ext = path.extname(realResolved).toLowerCase();
+        const contentType = contentTypeForExt(ext);
+        const isRasterImage = contentType.startsWith('image/') && ext !== '.svg';
+
+        // Generate real thumbnail using nativeImage for raster images only
+        if (thumb === '1' && isRasterImage) {
           try {
-            const cached = await fs.promises.readFile(cachePath);
-            return new Response(cached, {
-              status: 200,
-              headers: withCorsHeaders({
-                'Content-Type': 'image/jpeg',
-                'Content-Length': String(cached.byteLength),
-                'Cache-Control': 'public, max-age=31536000, immutable',
-              }),
+            const cacheDir = path.join(app.getPath('userData'), 'thumb-cache');
+            await fs.promises.mkdir(cacheDir, { recursive: true });
+
+            const cacheKey = createMediaThumbnailCacheKey({
+              filePath: realResolved,
+              size: thumbSize,
+              mtimeMs: stat.mtimeMs,
+              fileSize: stat.size,
             });
-          } catch {
-            // Cache miss, continue.
-          }
+            const cachePath = path.join(cacheDir, `${cacheKey}.jpg`);
+            const failurePath = path.join(cacheDir, `${cacheKey}.failed.json`);
 
-          let shouldAttemptThumbnail = true;
-          try {
-            const failure = JSON.parse(await fs.promises.readFile(failurePath, 'utf-8')) as { failedAt?: number };
-            if (typeof failure.failedAt === 'number' && Date.now() - failure.failedAt < MEDIA_THUMBNAIL_FAILURE_TTL_MS) {
-              shouldAttemptThumbnail = false;
-            } else {
-              await fs.promises.rm(failurePath, { force: true });
-            }
-          } catch {
-            // No recent failure marker.
-          }
-
-          if (shouldAttemptThumbnail) {
-            let thumbnailPromise = pendingThumbnailBuffers.get(cachePath);
-            if (!thumbnailPromise) {
-              thumbnailPromise = (async () => {
-                const jpegBuf = await createJpegThumbnailBuffer(realResolved, thumbSize);
-                if (jpegBuf) {
-                  await atomicWriteFileSafe(cachePath, jpegBuf);
-                  await fs.promises.rm(failurePath, { force: true });
-                  return jpegBuf;
-                }
-
-                await atomicWriteFileSafe(failurePath, JSON.stringify({ failedAt: Date.now() }));
-                return null;
-              })().finally(() => {
-                pendingThumbnailBuffers.delete(cachePath);
-              });
-              pendingThumbnailBuffers.set(cachePath, thumbnailPromise);
-            }
-
-            const jpegBuf = await thumbnailPromise;
-            if (jpegBuf) {
-              return new Response(new Uint8Array(jpegBuf), {
+            try {
+              const cached = await fs.promises.readFile(cachePath);
+              return new Response(cached, {
                 status: 200,
                 headers: withCorsHeaders({
                   'Content-Type': 'image/jpeg',
-                  'Content-Length': String(jpegBuf.byteLength),
+                  'Content-Length': String(cached.byteLength),
                   'Cache-Control': 'public, max-age=31536000, immutable',
                 }),
               });
+            } catch {
+              // Cache miss, continue.
             }
+
+            let shouldAttemptThumbnail = true;
+            try {
+              const failure = JSON.parse(await fs.promises.readFile(failurePath, 'utf-8')) as { failedAt?: number };
+              if (typeof failure.failedAt === 'number' && Date.now() - failure.failedAt < MEDIA_THUMBNAIL_FAILURE_TTL_MS) {
+                shouldAttemptThumbnail = false;
+              } else {
+                await fs.promises.rm(failurePath, { force: true });
+              }
+            } catch {
+              // No recent failure marker.
+            }
+
+            if (shouldAttemptThumbnail) {
+              let thumbnailPromise = pendingThumbnailBuffers.get(cachePath);
+              if (!thumbnailPromise) {
+                thumbnailPromise = (async () => {
+                  const jpegBuf = await createJpegThumbnailBuffer(realResolved, thumbSize);
+                  if (jpegBuf) {
+                    await atomicWriteFileSafe(cachePath, jpegBuf);
+                    await fs.promises.rm(failurePath, { force: true });
+                    return jpegBuf;
+                  }
+
+                  await atomicWriteFileSafe(failurePath, JSON.stringify({ failedAt: Date.now() }));
+                  return null;
+                })().finally(() => {
+                  pendingThumbnailBuffers.delete(cachePath);
+                });
+                pendingThumbnailBuffers.set(cachePath, thumbnailPromise);
+              }
+
+              const jpegBuf = await thumbnailPromise;
+              if (jpegBuf) {
+                return new Response(new Uint8Array(jpegBuf), {
+                  status: 200,
+                  headers: withCorsHeaders({
+                    'Content-Type': 'image/jpeg',
+                    'Content-Length': String(jpegBuf.byteLength),
+                    'Cache-Control': 'public, max-age=31536000, immutable',
+                  }),
+                });
+              }
+            }
+            // If nativeImage failed, fall through to serve original
+          } catch {
+            // Fall through to serve original file
           }
-          // If nativeImage failed, fall through to serve original
-        } catch {
-          // Fall through to serve original file
         }
-      }
 
-      const ext = path.extname(realResolved).toLowerCase();
-      const contentType = contentTypeForExt(ext);
+        // Universal Range Support (essential for audio/video)
+        const size = stat.size;
+        const range = request.headers.get('range');
 
-      // Universal Range Support (essential for audio/video)
-      const size = stat.size;
-      const range = request.headers.get('range');
-      
-      if (range) {
-        const parsedRange = parseHttpByteRange(range, size);
-        if (!parsedRange) {
-          return new Response('Range Not Satisfiable', {
-            status: 416,
+        if (range) {
+          const parsedRange = parseHttpByteRange(range, size);
+          if (!parsedRange) {
+            return new Response('Range Not Satisfiable', {
+              status: 416,
+              headers: withCorsHeaders({
+                'Content-Range': `bytes */${size}`,
+                'Accept-Ranges': 'bytes',
+              }, { allowCors: false }),
+            });
+          }
+          const { start, end } = parsedRange;
+          const chunksize = (end - start) + 1;
+          const stream = fileHandle.createReadStream({ start, end, autoClose: true });
+          let webStream: BodyInit;
+          try {
+            webStream = Readable.toWeb(stream) as unknown as BodyInit;
+          } catch (streamErr) {
+            stream.destroy?.();
+            throw streamErr;
+          }
+          streamTransferred = true;
+
+          return new Response(webStream, {
+            status: 206,
             headers: withCorsHeaders({
-              'Content-Range': `bytes */${size}`,
+              'Content-Range': `bytes ${start}-${end}/${size}`,
               'Accept-Ranges': 'bytes',
+              'Content-Length': String(chunksize),
+              'Content-Type': contentType,
+              'Cache-Control': 'no-cache', // Media often works better without aggressive caching during dev/debug
+            }),
+          });
+        } else {
+          const stream = fileHandle.createReadStream({ start: 0, autoClose: true });
+          let webStream: BodyInit;
+          try {
+            webStream = Readable.toWeb(stream) as unknown as BodyInit;
+          } catch (streamErr) {
+            stream.destroy?.();
+            throw streamErr;
+          }
+          streamTransferred = true;
+
+          const isImage = contentType.startsWith('image/');
+          return new Response(webStream, {
+            status: 200,
+            headers: withCorsHeaders({
+              'Content-Length': String(size),
+              'Content-Type': contentType,
+              'Accept-Ranges': 'bytes',
+              'Cache-Control': isImage ? 'public, max-age=86400' : 'public, max-age=3600',
             }),
           });
         }
-        const { start, end } = parsedRange;
-        const chunksize = (end - start) + 1;
-        const stream = fs.createReadStream(realResolved, { start, end });
-
-        return new Response(Readable.toWeb(stream) as unknown as BodyInit, {
-          status: 206,
-          headers: withCorsHeaders({
-            'Content-Range': `bytes ${start}-${end}/${size}`,
-            'Accept-Ranges': 'bytes',
-            'Content-Length': String(chunksize),
-            'Content-Type': contentType,
-            'Cache-Control': 'no-cache', // Media often works better without aggressive caching during dev/debug
-          }),
-        });
-      } else {
-        const stream = fs.createReadStream(realResolved);
-        const isImage = contentType.startsWith('image/');
-        return new Response(Readable.toWeb(stream) as unknown as BodyInit, {
-          status: 200,
-          headers: withCorsHeaders({
-            'Content-Length': String(size),
-            'Content-Type': contentType,
-            'Accept-Ranges': 'bytes',
-            'Cache-Control': isImage ? 'public, max-age=86400' : 'public, max-age=3600',
-          }),
-        });
+      } finally {
+        if (!streamTransferred) {
+          await fileHandle.close().catch(() => undefined);
+        }
       }
     } catch (e) {
-      console.error('Protocol handler error:', request.url, e);
+      console.error(
+        '[Protocol] Handler error:',
+        sanitizeUrlForLog(request.url),
+        getProtocolErrorCode(e),
+        sanitizeErrorTextForRenderer(e, 'Protocol error'),
+      );
       return new Response('Internal Server Error', {
         status: 500,
         headers: { 'X-Content-Type-Options': 'nosniff' },
@@ -4083,6 +4428,7 @@ if (acquiredSingleInstanceLock) {
           focusPendingPersistenceDrained = false;
           rendererShutdownFlushed = false;
           zoomShutdownFlushed = false;
+          closeActionShutdownDrained = false;
           trayManager?.cancelQuit();
           return;
         }
@@ -4108,6 +4454,7 @@ if (acquiredSingleInstanceLock) {
             focusPendingPersistenceDrained = false;
             rendererShutdownFlushed = false;
             zoomShutdownFlushed = false;
+            closeActionShutdownDrained = false;
             trayManager?.cancelQuit();
             return;
           }
@@ -4122,6 +4469,7 @@ if (acquiredSingleInstanceLock) {
         focusPendingPersistenceDrained = false;
         rendererShutdownFlushed = false;
         zoomShutdownFlushed = false;
+        closeActionShutdownDrained = false;
         trayManager?.cancelQuit();
       }).finally(() => {
         focusQuitConfirmInFlight = false;
@@ -4231,6 +4579,33 @@ if (acquiredSingleInstanceLock) {
       void flushPendingZoomSaveWithTimeoutAndFallback(ZOOM_QUIT_FLUSH_TIMEOUT_MS).finally(() => {
         zoomShutdownFlushed = true;
         zoomShutdownFlushInFlight = false;
+        app.quit();
+      });
+      return;
+    }
+
+    const hasPendingCloseActionFlush =
+      !closeActionShutdownDrained && pendingCloseActionPreference !== null;
+    if (hasPendingCloseActionFlush) {
+      event?.preventDefault?.();
+      if (closeActionShutdownDrainInFlight) return;
+      closeActionShutdownDrainInFlight = true;
+      let timeoutId: ReturnType<typeof setTimeout> | null = null;
+      const timeoutPromise = new Promise<void>((resolve) => {
+        timeoutId = setTimeout(resolve, RENDERER_QUIT_FLUSH_TIMEOUT_MS);
+        timeoutId.unref?.();
+      });
+      void Promise.race([
+        flushPendingCloseActionPreference().catch((error) => {
+          console.error('[before-quit] Failed to flush pending closeAction preference:', error);
+        }),
+        timeoutPromise,
+      ]).finally(() => {
+        if (timeoutId !== null) {
+          clearTimeout(timeoutId);
+        }
+        closeActionShutdownDrained = true;
+        closeActionShutdownDrainInFlight = false;
         app.quit();
       });
       return;

@@ -8,7 +8,7 @@ const browserWindowInstances: BrowserWindowMock[] = [];
 let capturedSecondInstanceHandler: ((commandLine?: string[], workingDirectory?: string) => void) | null = null;
 let capturedTrayRestoreMainWindow: (() => void) | null = null;
 let capturedTrayGetCloseAction: (() => unknown) | null = null;
-let capturedTraySaveCloseAction: ((action: 'hide' | 'quit') => Promise<void> | void) | null = null;
+let capturedTraySaveCloseAction: ((action: 'tray' | 'quit') => Promise<boolean | void> | boolean | void) | null = null;
 let capturedTrayConfirmCloseAction:
   | (() => Promise<{ action: 'quit' | 'tray'; remember: boolean } | null>)
   | null = null;
@@ -39,7 +39,7 @@ const trayManagerInstance = {
 const createTrayManagerMock = vi.fn((options: {
   restoreMainWindow?: () => void;
   getCloseAction?: () => unknown;
-  saveCloseAction?: (action: 'hide' | 'quit') => Promise<void> | void;
+  saveCloseAction?: (action: 'tray' | 'quit') => Promise<boolean | void> | boolean | void;
   confirmCloseAction?: () => Promise<{ action: 'quit' | 'tray'; remember: boolean } | null>;
 }) => {
   capturedTrayRestoreMainWindow = options.restoreMainWindow ?? null;
@@ -114,6 +114,9 @@ const nativeImageMock = {
 };
 
 const screenMock = {
+  on: vi.fn(),
+  off: vi.fn(),
+  removeListener: vi.fn(),
   getAllDisplays: vi.fn(() => [
     {
       id: 1,
@@ -122,6 +125,11 @@ const screenMock = {
     },
   ]),
   getPrimaryDisplay: vi.fn(() => ({
+    id: 1,
+    bounds: { x: 0, y: 0, width: 1920, height: 1080 },
+    workArea: { x: 0, y: 0, width: 1920, height: 1040 },
+  })),
+  getDisplayMatching: vi.fn(() => ({
     id: 1,
     bounds: { x: 0, y: 0, width: 1920, height: 1080 },
     workArea: { x: 0, y: 0, width: 1920, height: 1040 },
@@ -397,6 +405,7 @@ vi.mock('./db', () => ({
       throw new Error('正在执行备份或恢复操作，请等待完成后再试');
     }
   }),
+  consumeStartupRecoveryNotice: vi.fn(() => null),
   normalizeImportedDBSnapshot: vi.fn((raw: unknown) => raw),
   normalizeStoredDBSnapshot: vi.fn((raw: unknown) => raw),
   replaceAllDBData: vi.fn(async (_db: unknown, snapshot: unknown) => {
@@ -472,6 +481,11 @@ vi.mock('./trayManager', () => ({
 
 vi.mock('./safeMainProcessLogging', () => ({
   installSafeMainProcessLogging: vi.fn(),
+  sanitizeErrorTextForRenderer: vi.fn((err: unknown, fallback = '检查更新失败，请稍后重试') =>
+    err instanceof Error ? err.message : fallback,
+  ),
+  sanitizePathForLog: vi.fn((targetPath: string) => targetPath),
+  sanitizeUrlForLog: vi.fn((rawUrl: string) => rawUrl),
 }));
 
 vi.mock('./singleInstance', () => ({
@@ -555,6 +569,7 @@ vi.mock('./mediaAccess', async (importOriginal) => {
 
 vi.mock('./saveImage', () => ({
   saveImageToDefaultPath: vi.fn(),
+  saveImageToDialogPath: vi.fn(),
   writeBase64ImageFile: vi.fn(),
 }));
 
@@ -1932,10 +1947,10 @@ describe('main window bootstrap', () => {
     await Promise.resolve();
 
     mutateMainDBMock.mockClear();
-    await capturedTraySaveCloseAction?.('hide');
+    await capturedTraySaveCloseAction?.('tray');
 
     expect(mutateMainDBMock).toHaveBeenCalledTimes(1);
-    expect((defaultMainDb.data.settings.interface as Record<string, unknown>).closeAction).toBe('hide');
+    expect((defaultMainDb.data.settings.interface as Record<string, unknown>).closeAction).toBe('tray');
     expect((defaultMainDb.data.settings.interface as Record<string, unknown>).themeAccent).toBe('soil');
     expect((defaultMainDb.data.settings.interface as Record<string, unknown>).showSplashScreen).toBe(false);
   });
@@ -1966,7 +1981,7 @@ describe('main window bootstrap', () => {
     expect(((await beginRes.json()) as { ok: boolean }).ok).toBe(true);
 
     mutateMainDBMock.mockClear();
-    await expect(capturedTraySaveCloseAction?.('hide')).resolves.toBeUndefined();
+    await expect(capturedTraySaveCloseAction?.('tray')).resolves.toBe(false);
     expect(mutateMainDBMock).not.toHaveBeenCalled();
 
     const beforeQuitListener = appMock.on.mock.calls.find(([eventName]) => eventName === 'before-quit')?.[1] as
