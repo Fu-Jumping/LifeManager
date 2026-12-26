@@ -17,14 +17,19 @@ export const createLocalImagePreviewHandler = (
   const trimmed = src.trim();
   if (!trimmed) return '';
   const resolveOptions = getResolveOptions?.();
-  const resolvedFilePath = localMediaSourceToFilePath(trimmed, resolveOptions);
-  try {
-    await ensureLocalMediaAuthorized([resolvedFilePath ?? trimmed]);
-  } catch {
-    // 授权失败时仍尝试常规 URL 校验，避免中断整篇文档渲染。
-  }
   const resolved = resolveLocalMediaDisplayUrl(trimmed, resolveOptions);
-  return isSafeImageSrc(resolved) ? resolved : '';
+  if (!isSafeImageSrc(resolved)) {
+    return '';
+  }
+  const resolvedFilePath = localMediaSourceToFilePath(trimmed, resolveOptions);
+  if (resolvedFilePath) {
+    try {
+      await ensureLocalMediaAuthorized([resolvedFilePath]);
+    } catch {
+      // 授权失败时仍返回已校验的安全展示 URL，避免中断整篇文档渲染。
+    }
+  }
+  return resolved;
 };
 
 export const localImagePreviewHandler = createLocalImagePreviewHandler();

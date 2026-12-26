@@ -158,6 +158,7 @@ export const ConversationSidebar = ({
       data-open={open}
       aria-label="会话侧边栏"
       aria-hidden={!open}
+      inert={!open || undefined}
     >
       <div className="aiwb-sidebar__inner">
         <div className="aiwb-sidebar__head">

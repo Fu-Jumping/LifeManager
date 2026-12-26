@@ -176,9 +176,14 @@ export const useJournalLibrary = () => {
     const promise = readSettingsSnapshot()
       .then((settings) => {
         const nextHour = settings?.schedule?.dayStartHour ?? 0;
+        const nextLogicalToday = formatLogicalDate(new Date(), nextHour);
         dayStartHourRef.current = nextHour;
         dayStartHourLoadedRef.current = true;
-        lastLogicalDayRef.current = formatLogicalDate(new Date(), nextHour);
+        lastLogicalDayRef.current ??= nextLogicalToday;
+        if (serverTodayDateRef.current && serverTodayDateRef.current !== nextLogicalToday) {
+          serverTodayDateRef.current = null;
+          setServerTodayDate(null);
+        }
         setDayStartHour(nextHour);
         return nextHour;
       })
@@ -193,11 +198,11 @@ export const useJournalLibrary = () => {
   const resolveCurrentTodayDate = useCallback(async (): Promise<string> => {
     const resolvedHour = await ensureDayStartHour();
     const localLogicalToday = formatLogicalDate(new Date(), resolvedHour);
-    if (lastLogicalDayRef.current && lastLogicalDayRef.current !== localLogicalToday) {
-      lastLogicalDayRef.current = localLogicalToday;
+    if (serverTodayDateRef.current && serverTodayDateRef.current !== localLogicalToday) {
       serverTodayDateRef.current = null;
       setServerTodayDate(null);
     }
+    lastLogicalDayRef.current = localLogicalToday;
     if (serverTodayDateRef.current) {
       return serverTodayDateRef.current;
     }

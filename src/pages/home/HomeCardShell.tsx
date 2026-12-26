@@ -29,7 +29,7 @@ const HomeCardShell: React.FC<HomeCardShellProps> = ({
     data-home-surface={variant}
   >
     <div className="lm-home-card__header">
-      <img className="lm-home-card__icon" src={icon} alt="" />
+      <img className="lm-home-card__icon" src={icon} width={22} height={22} decoding="async" alt="" />
       <span className="lm-home-card__title">{title}</span>
       {actions ? <div className="lm-home-card__actions">{actions}</div> : null}
     </div>

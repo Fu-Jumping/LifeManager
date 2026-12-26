@@ -80,6 +80,33 @@
   min-height: 1.6em; /* Ensure empty p blocks take up space */
 }
 
+.blockquote-wrapper {
+  margin: 0.35em 0;
+  padding-left: 12px;
+  border-left: 3px solid var(--lm-paper-line-strong, var(--lm-ds-border-separator, #d1d5db));
+}
+
+.block-blockquote {
+  font-size: 1rem;
+  line-height: 1.6;
+  color: var(--lm-paper-text-secondary, var(--lm-ds-label-secondary, #4b5563));
+  min-height: 1.6em;
+}
+
+.block-content-editable code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.9em;
+  padding: 0.1em 0.35em;
+  border-radius: 4px;
+  background: var(--lm-paper-surface-muted, rgba(0, 0, 0, 0.05));
+}
+
+.block-content-editable a {
+  color: var(--lm-paper-accent, #2563eb);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
 .block-ul, .block-ol {
   display: flex;
   align-items: flex-start;

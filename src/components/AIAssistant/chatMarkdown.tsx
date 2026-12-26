@@ -392,6 +392,7 @@ const renderSafeKatexHtml = (tex: string, displayMode: boolean): string | null =
       throwOnError: false,
       strict: 'ignore',
       trust: false,
+      maxSize: 20,
     });
   } catch {
     return null;
@@ -884,11 +885,14 @@ const markdownCache = new Map<string, ReactNode[]>();
 const CHUNK_CACHE_LIMIT = 300;
 const chunkCache = new Map<string, ReactElement>();
 
-/** 清空两级解析缓存（测试与内存回收用）。 */
-export const resetChatMarkdownCacheForTests = (): void => {
+/** 清空两级解析缓存（测试与数据库重置内存回收用）。 */
+export const clearChatMarkdownCaches = (): void => {
   markdownCache.clear();
   chunkCache.clear();
 };
+
+/** 清空两级解析缓存（兼容既有测试导出名）。 */
+export const resetChatMarkdownCacheForTests = clearChatMarkdownCaches;
 
 const buildNestedListTree = (listLines: ParsedListLine[]): ListNode => {
   const first = listLines[0];

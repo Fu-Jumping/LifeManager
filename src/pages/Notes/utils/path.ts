@@ -19,7 +19,8 @@ const normalizeForComparison = (pathValue: string): string => {
 };
 
 const WINDOWS_ILLEGAL_NAME_RE = /[<>:"|?*]/;
-const WINDOWS_RESERVED_DEVICE_STEM_RE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
+const WINDOWS_RESERVED_DEVICE_STEM_RE =
+  /^(con|prn|aux|nul|conin\$|conout\$|clock\$|com[0-9\u00b9\u00b2\u00b3]|lpt[0-9\u00b9\u00b2\u00b3])$/i;
 
 const hasControlCharacters = (value: string): boolean => {
   for (let index = 0; index < value.length; index += 1) {
@@ -38,6 +39,9 @@ export const normalizePathKey = (pathValue: string): string => {
 export const validateNoteSegmentName = (rawName: string): string | null => {
   if (typeof rawName !== 'string') {
     return '请输入名称';
+  }
+  if (rawName.length > 255) {
+    return '名称长度不能超过 255 个字符';
   }
   const trimmed = rawName.trim();
   if (!trimmed) {

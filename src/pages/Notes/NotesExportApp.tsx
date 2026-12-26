@@ -3,7 +3,7 @@ import { getNotesAPI } from '../../services/notes';
 import { ensureLocalMediaAuthorized } from '../../services/mediaAuthorization';
 import { getBasename, getDirname } from './utils/path';
 import { toAppUserFriendlyError } from '../../shared/userFacingErrors';
-import { extractMarkdownImageSources } from '../../utils/markdownUtils';
+import { extractSafeMarkdownImageCandidates } from '../../components/markdown/markdownImageScan';
 import {
   decodeHtmlEntities,
   sanitizeMarkdownHtml,
@@ -46,16 +46,7 @@ const extractRawLocalImagePathsForPreauth = (
 ): string[] => {
   if (!markdown) return [];
   const sanitizedMarkdown = sanitizeMarkdownHtml(markdown, resolveOptions);
-  const candidates: string[] = [...extractMarkdownImageSources(sanitizedMarkdown)];
-
-  // HTML / JSX <img ... src="...">（MDXEditor 缩放图片序列化产物）
-  const htmlImgRegex = /<img\b[^>]*\bsrc\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s"'=<>`]+))/gi;
-  let match: RegExpExecArray | null = htmlImgRegex.exec(sanitizedMarkdown);
-  while (match !== null) {
-    const raw = (match[1] ?? match[2] ?? match[3] ?? '').trim();
-    if (raw) candidates.push(raw);
-    match = htmlImgRegex.exec(sanitizedMarkdown);
-  }
+  const candidates = extractSafeMarkdownImageCandidates(sanitizedMarkdown);
 
   const seen = new Set<string>();
   const localPaths: string[] = [];

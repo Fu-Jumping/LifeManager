@@ -75,8 +75,8 @@ export const formatDate = (input: DateInput, settings?: AppSettings): string => 
   const format = settings?.schedule?.dateFormat || 'YYYY-MM-DD';
   const separator = settings?.schedule?.dateSeparator || '-';
 
-  if (format === 'YYYY-MM-DD') {
-    return date.format(`YYYY${separator}MM${separator}DD`);
+  if (format === 'YYYY年MM月DD日') {
+    return date.format('YYYY年MM月DD日');
   }
 
   if (format === 'MM/DD/YYYY') {
@@ -87,7 +87,7 @@ export const formatDate = (input: DateInput, settings?: AppSettings): string => 
     return date.format(`DD${separator}MM${separator}YYYY`);
   }
 
-  return date.format(format);
+  return date.format(`YYYY${separator}MM${separator}DD`);
 };
 
 export const formatMonthTitle = (input: DateInput, settings?: AppSettings): string => {

@@ -1,4 +1,4 @@
-import React, { Suspense, useState } from 'react';
+import React, { Suspense, useEffect, useRef, useState } from 'react';
 import { AutoComplete, Select } from 'antd';
 import type {
   AIConnectionValidationResult,
@@ -30,6 +30,8 @@ import type { CommitSettingsOptions } from './useSettingsAutosave';
 const ExternalAgentHubModal = React.lazy(() => import('./ExternalAgentHubModal'));
 
 interface UserOptionsAiTabProps {
+  visible?: boolean;
+  resetSessionToken?: number;
   settings: AppSettings;
   webSearchConfig: AIWebSearchSettingsConfig;
   search: SettingsSearchMatchState;
@@ -266,6 +268,8 @@ const getProviderModelHint = (providerPreset: AIProviderPreset | undefined): str
 };
 
 const UserOptionsAiTab: React.FC<UserOptionsAiTabProps> = ({
+  visible = true,
+  resetSessionToken,
   settings,
   webSearchConfig,
   search,
@@ -302,6 +306,27 @@ const UserOptionsAiTab: React.FC<UserOptionsAiTabProps> = ({
   const [clearKeyConfirmOpen, setClearKeyConfirmOpen] = useState(false);
   const [hasOpenedExternalHub, setHasOpenedExternalHub] = useState(false);
   const [isExternalHubOpen, setIsExternalHubOpen] = useState(false);
+
+  useEffect(() => {
+    if (!visible) {
+      setShowApiKey(false);
+      setClearKeyConfirmOpen(false);
+      setIsExternalHubOpen(false);
+    }
+  }, [visible]);
+
+  const prevResetSessionTokenRef = useRef(resetSessionToken);
+  useEffect(() => {
+    if (
+      resetSessionToken !== undefined
+      && resetSessionToken !== prevResetSessionTokenRef.current
+    ) {
+      prevResetSessionTokenRef.current = resetSessionToken;
+      setShowApiKey(false);
+      setClearKeyConfirmOpen(false);
+      setIsExternalHubOpen(false);
+    }
+  }, [resetSessionToken]);
 
   const ai = settings.ai ?? {
     providerPreset: 'openai' as const,

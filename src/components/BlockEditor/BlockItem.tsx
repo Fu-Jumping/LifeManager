@@ -45,6 +45,9 @@ const matchParagraphShortcut = (text: string): BlockShortcutMatch | null => {
   if (/^#(?:\s|\u00A0)/.test(text)) {
     return { type: 'h1', content: text.substring(2), prefixLength: 2 };
   }
+  if (/^>(?:\s|\u00A0)/.test(text)) {
+    return { type: 'blockquote', content: text.substring(2), prefixLength: 2 };
+  }
   if (/^- \[ \](?:\s|\u00A0)/.test(text)) {
     return { type: 'checkbox', content: text.substring(6), prefixLength: 6, checked: false };
   }

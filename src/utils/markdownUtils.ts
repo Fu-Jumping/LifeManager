@@ -1,12 +1,12 @@
 import { v4 as uuidv4 } from 'uuid';
 import { isSafeExternalLinkUrl } from './urlUtils';
 
-export type BlockType = 'p' | 'h1' | 'h2' | 'h3' | 'ul' | 'ol' | 'checkbox' | 'image';
+export type BlockType = 'p' | 'h1' | 'h2' | 'h3' | 'blockquote' | 'ul' | 'ol' | 'checkbox' | 'image';
 
 export interface Block {
   id: string;
   type: BlockType;
-  content: string; // HTML string for inline styles (bold)
+  content: string; // HTML string for inline styles (bold, italic, del, code, links)
   checked?: boolean; // For checkbox
   src?: string; // For image
   alt?: string; // For image
@@ -51,43 +51,397 @@ const escapeHtmlPreservingEntities = (text: string): string => (
   )
 );
 
-const processInlineHtml = (text: string): string => {
-  if (!text.includes('`')) {
-    return escapeHtmlPreservingEntities(text).replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>');
+const escapeHtmlAttribute = (value: string): string => (
+  value
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#039;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+);
+
+const findUnescapedBacktick = (text: string, from: number): number => {
+  for (let i = from; i < text.length; i += 1) {
+    if (text[i] === '`') {
+      let slashCount = 0;
+      for (let j = i - 1; j >= 0 && text[j] === '\\'; j -= 1) {
+        slashCount += 1;
+      }
+      if (slashCount % 2 === 0) {
+        return i;
+      }
+    }
+  }
+  return -1;
+};
+
+const buildLinkBracketMatchMap = (text: string): Map<number, number> => {
+  const matches = new Map<number, number>();
+  const bracketStack: number[] = [];
+  let hasMoreBackticks = text.includes('`');
+
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i]!;
+    if (ch === '\\' && i + 1 < text.length) {
+      i += 1;
+      continue;
+    }
+    if (ch === '`' && hasMoreBackticks) {
+      const closeTick = findUnescapedBacktick(text, i + 1);
+      if (closeTick < 0) {
+        hasMoreBackticks = false;
+      } else if (closeTick > i + 1) {
+        i = closeTick;
+        continue;
+      }
+    }
+    if (ch === '[') {
+      bracketStack.push(i);
+    } else if (ch === ']' && bracketStack.length > 0) {
+      const openIdx = bracketStack.pop()!;
+      if (text[i + 1] === '(') {
+        matches.set(openIdx, i);
+      }
+    }
   }
 
-  let out = '';
+  return matches;
+};
+
+const parseInlineMarkdownLinkUrl = (
+  text: string,
+  urlStart: number,
+  lastCloseParenIdx: number,
+): { rawUrl: string; endIndex: number } | null => {
+  if (urlStart >= text.length || urlStart > lastCloseParenIdx) {
+    return null;
+  }
+
+  if (text[urlStart] === '<') {
+    let closeAngle = -1;
+    for (let i = urlStart + 1; i < text.length; i += 1) {
+      const ch = text[i]!;
+      if (ch === '\n') return null;
+      if (ch === '\\' && i + 1 < text.length) {
+        i += 1;
+        continue;
+      }
+      if (ch === '>') {
+        closeAngle = i;
+        break;
+      }
+    }
+    if (closeAngle < 0) return null;
+    let afterAngle = closeAngle + 1;
+    while (afterAngle < text.length && (text[afterAngle] === ' ' || text[afterAngle] === '\t')) {
+      afterAngle += 1;
+    }
+    if (text[afterAngle] !== ')') return null;
+    return {
+      rawUrl: text.slice(urlStart + 1, closeAngle).trim(),
+      endIndex: afterAngle + 1,
+    };
+  }
+
+  let depth = 0;
+  for (let i = urlStart; i <= lastCloseParenIdx; i += 1) {
+    const ch = text[i]!;
+    if (ch === '\n' || isAsciiWhitespace(ch)) {
+      return null;
+    }
+    if (ch === '(') {
+      depth += 1;
+    } else if (ch === ')') {
+      if (depth === 0) {
+        if (i === urlStart) return null;
+        return {
+          rawUrl: text.slice(urlStart, i).trim(),
+          endIndex: i + 1,
+        };
+      }
+      depth -= 1;
+    }
+  }
+
+  return null;
+};
+
+type MarkdownInlineDelimKind = 'strong' | 'em' | 'del';
+
+type MarkdownInlineToken =
+  | { type: 'text'; value: string }
+  | { type: 'rawHtml'; html: string }
+  | {
+      type: 'delim';
+      kind: MarkdownInlineDelimKind;
+      raw: string;
+      canOpen: boolean;
+      canClose: boolean;
+      nonWsAtToken: number;
+    };
+
+const processInlineHtml = (
+  text: string,
+  options?: { allowLinks?: boolean },
+): string => {
+  if (!text) return '';
+
+  const allowLinks = options?.allowLinks ?? true;
+  const linkBracketMatch = allowLinks && text.includes('](')
+    ? buildLinkBracketMatchMap(text)
+    : null;
+  const lastCloseParenIdx = linkBracketMatch && linkBracketMatch.size > 0
+    ? text.lastIndexOf(')')
+    : -1;
+  let hasMoreBackticks = text.includes('`');
+
+  const tokens: MarkdownInlineToken[] = [];
+  let plainBuf = '';
+  let nonWsCounter = 0;
+  const activeOpenStack: MarkdownInlineDelimKind[] = [];
+  const activeOpenCounts: Record<MarkdownInlineDelimKind, number> = {
+    strong: 0,
+    em: 0,
+    del: 0,
+  };
+
+  const flushPlain = () => {
+    if (plainBuf) {
+      if (!isAllWhitespace(plainBuf)) {
+        nonWsCounter += 1;
+      }
+      tokens.push({ type: 'text', value: plainBuf });
+      plainBuf = '';
+    }
+  };
+
+  const pushRawHtml = (html: string) => {
+    flushPlain();
+    nonWsCounter += 1;
+    tokens.push({ type: 'rawHtml', html });
+  };
+
+  const pushDelim = (
+    kind: MarkdownInlineDelimKind,
+    raw: string,
+    canOpen: boolean,
+    canClose: boolean,
+  ) => {
+    flushPlain();
+    tokens.push({
+      type: 'delim',
+      kind,
+      raw,
+      canOpen,
+      canClose,
+      nonWsAtToken: nonWsCounter,
+    });
+    if (canClose && activeOpenCounts[kind] > 0) {
+      while (activeOpenStack.length > 0) {
+        const popped = activeOpenStack.pop()!;
+        activeOpenCounts[popped] -= 1;
+        if (popped === kind) break;
+      }
+    } else if (canOpen) {
+      activeOpenStack.push(kind);
+      activeOpenCounts[kind] += 1;
+    }
+  };
+
   let cursor = 0;
-
   while (cursor < text.length) {
-    const openTick = text.indexOf('`', cursor);
-    if (openTick < 0) {
-      out += escapeHtmlPreservingEntities(text.slice(cursor)).replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>');
-      break;
-    }
+    const ch = text[cursor]!;
 
-    let slashCount = 0;
-    for (let i = openTick - 1; i >= cursor && text[i] === '\\'; i -= 1) {
-      slashCount += 1;
-    }
-    const closeTick = slashCount % 2 === 0 ? text.indexOf('`', openTick + 1) : -1;
-    if (closeTick < 0 || closeTick === openTick + 1) {
-      out += escapeHtmlPreservingEntities(text.slice(cursor, openTick + 1)).replace(
-        /\*\*(.*?)\*\*/g,
-        '<strong>$1</strong>',
-      );
-      cursor = openTick + 1;
+    if (ch === '\\' && cursor + 1 < text.length) {
+      const next = text[cursor + 1]!;
+      if (next === '\\') {
+        plainBuf += '\\\\';
+        cursor += 2;
+        continue;
+      }
+      if (next === '<' || next === '>') {
+        pushRawHtml(next === '<' ? '&lt;' : '&gt;');
+        cursor += 2;
+        continue;
+      }
+      if (next === '*' || next === '~' || next === '`' || next === '[' || next === ']') {
+        plainBuf += next;
+        cursor += 2;
+        continue;
+      }
+      plainBuf += ch;
+      cursor += 1;
       continue;
     }
 
-    if (openTick > cursor) {
-      out += escapeHtmlPreservingEntities(text.slice(cursor, openTick)).replace(
-        /\*\*(.*?)\*\*/g,
-        '<strong>$1</strong>',
-      );
+    if (ch === '`' && hasMoreBackticks) {
+      const closeTick = findUnescapedBacktick(text, cursor + 1);
+      if (closeTick < 0) {
+        hasMoreBackticks = false;
+      } else if (closeTick > cursor + 1) {
+        const codeInner = text.slice(cursor + 1, closeTick);
+        pushRawHtml(`<code>${escapeHtmlPreservingEntities(codeInner)}</code>`);
+        cursor = closeTick + 1;
+        continue;
+      }
+      plainBuf += ch;
+      cursor += 1;
+      continue;
     }
-    out += escapeHtmlPreservingEntities(text.slice(openTick, closeTick + 1));
-    cursor = closeTick + 1;
+
+    if (linkBracketMatch && ch === '[') {
+      const closeBracket = linkBracketMatch.get(cursor);
+      if (closeBracket !== undefined && closeBracket > cursor + 1) {
+        const label = text.slice(cursor + 1, closeBracket);
+        const parsedUrl = parseInlineMarkdownLinkUrl(text, closeBracket + 2, lastCloseParenIdx);
+        if (parsedUrl && label.trim().length > 0) {
+          if (isSafeExternalLinkUrl(parsedUrl.rawUrl)) {
+            const safeHref = escapeHtmlAttribute(parsedUrl.rawUrl);
+            const labelHtml = processInlineHtml(label, { allowLinks: false });
+            pushRawHtml(`<a href="${safeHref}" target="_blank" rel="noopener noreferrer">${labelHtml}</a>`);
+          } else {
+            pushRawHtml(escapeHtmlPreservingEntities(text.slice(cursor, parsedUrl.endIndex)));
+          }
+          cursor = parsedUrl.endIndex;
+          continue;
+        }
+      }
+      plainBuf += ch;
+      cursor += 1;
+      continue;
+    }
+
+    if (ch === '~' && text[cursor + 1] === '~') {
+      let runEnd = cursor + 2;
+      while (runEnd < text.length && text[runEnd] === '~') {
+        runEnd += 1;
+      }
+      const runLen = runEnd - cursor;
+      if (runLen === 2) {
+        pushDelim('del', '~~', cursor + 2 < text.length, cursor > 0);
+      } else {
+        plainBuf += text.slice(cursor, runEnd);
+      }
+      cursor = runEnd;
+      continue;
+    }
+
+    if (ch === '*') {
+      let runEnd = cursor + 1;
+      while (runEnd < text.length && text[runEnd] === '*') {
+        runEnd += 1;
+      }
+      const runLen = runEnd - cursor;
+      const prevCh = cursor > 0 ? text[cursor - 1]! : '';
+      const nextCh = runEnd < text.length ? text[runEnd]! : '';
+      const hasPrevNonWs = prevCh !== '' && !isAsciiWhitespace(prevCh);
+      const hasNextNonWs = nextCh !== '' && !isAsciiWhitespace(nextCh);
+
+      if (runLen === 1) {
+        pushDelim('em', '*', hasNextNonWs, hasPrevNonWs);
+      } else if (runLen === 2) {
+        pushDelim('strong', '**', nextCh !== '', prevCh !== '');
+      } else if (runLen === 3) {
+        const canCloseStar = hasPrevNonWs;
+        const canOpenStar = hasNextNonWs;
+        if (canCloseStar && (activeOpenCounts.strong > 0 || activeOpenCounts.em > 0)) {
+          if (activeOpenCounts.strong > 0 && activeOpenCounts.em > 0) {
+            let emLastIdx = -1;
+            let strongLastIdx = -1;
+            for (let s = activeOpenStack.length - 1; s >= 0; s -= 1) {
+              if (emLastIdx < 0 && activeOpenStack[s] === 'em') emLastIdx = s;
+              if (strongLastIdx < 0 && activeOpenStack[s] === 'strong') strongLastIdx = s;
+              if (emLastIdx >= 0 && strongLastIdx >= 0) break;
+            }
+            if (emLastIdx >= strongLastIdx) {
+              pushDelim('em', '*', false, true);
+              pushDelim('strong', '**', false, true);
+            } else {
+              pushDelim('strong', '**', false, true);
+              pushDelim('em', '*', false, true);
+            }
+          } else if (activeOpenCounts.strong > 0) {
+            pushDelim('strong', '**', false, true);
+            if (canOpenStar) {
+              pushDelim('em', '*', true, false);
+            } else {
+              plainBuf += '*';
+            }
+          } else {
+            pushDelim('em', '*', false, true);
+            if (nextCh !== '') {
+              pushDelim('strong', '**', true, false);
+            } else {
+              plainBuf += '**';
+            }
+          }
+        } else if (canOpenStar) {
+          pushDelim('strong', '**', true, false);
+          pushDelim('em', '*', true, false);
+        } else {
+          plainBuf += '***';
+        }
+      } else {
+        plainBuf += text.slice(cursor, runEnd);
+      }
+      cursor = runEnd;
+      continue;
+    }
+
+    plainBuf += ch;
+    cursor += 1;
+  }
+
+  flushPlain();
+
+  const pairedTo = new Int32Array(tokens.length).fill(-1);
+  const openStack: number[] = [];
+  const openCounts: Record<MarkdownInlineDelimKind, number> = {
+    strong: 0,
+    em: 0,
+    del: 0,
+  };
+
+  for (let i = 0; i < tokens.length; i += 1) {
+    const tok = tokens[i]!;
+    if (tok.type !== 'delim') continue;
+
+    if (tok.canClose && openCounts[tok.kind] > 0) {
+      while (openStack.length > 0) {
+        const poppedIdx = openStack.pop()!;
+        const poppedTok = tokens[poppedIdx] as Extract<MarkdownInlineToken, { type: 'delim' }>;
+        openCounts[poppedTok.kind] -= 1;
+        if (poppedTok.kind === tok.kind) {
+          if (tok.nonWsAtToken > poppedTok.nonWsAtToken) {
+            pairedTo[poppedIdx] = i;
+            pairedTo[i] = poppedIdx;
+          }
+          break;
+        }
+      }
+      continue;
+    }
+
+    if (tok.canOpen) {
+      openStack.push(i);
+      openCounts[tok.kind] += 1;
+    }
+  }
+
+  let out = '';
+  for (let i = 0; i < tokens.length; i += 1) {
+    const tok = tokens[i]!;
+    if (tok.type === 'text') {
+      out += escapeHtmlPreservingEntities(tok.value);
+    } else if (tok.type === 'rawHtml') {
+      out += tok.html;
+    } else if (pairedTo[i] < 0) {
+      out += tok.raw;
+    } else if (pairedTo[i] > i) {
+      out += `<${tok.kind}>`;
+    } else {
+      out += `</${tok.kind}>`;
+    }
   }
 
   return out;
@@ -108,6 +462,7 @@ export const parseMarkdown = (
     h1: /^#\s+(.*)$/,
     h2: /^##\s+(.*)$/,
     h3: /^###\s+(.*)$/,
+    blockquote: /^>\s?(.*)$/,
     ul: /^[-*]\s+(.*)$/,
     ol: /^\d+\.\s+(.*)$/,
     checkbox: /^- \[([ xX])\]\s+(.*)$/,
@@ -144,6 +499,12 @@ export const parseMarkdown = (
     // H3
     if ((match = line.match(patterns.h3))) {
       blocks.push({ id: uuidv4(), type: 'h3', content: processInline(match[1]) });
+      continue;
+    }
+
+    // Blockquote
+    if ((match = line.match(patterns.blockquote))) {
+      blocks.push({ id: uuidv4(), type: 'blockquote', content: processInline(match[1]) });
       continue;
     }
     
@@ -529,6 +890,26 @@ const tokenizeInlineHtml = (input: string): InlineToken[] => {
   return tokens;
 };
 
+const decodeBasicHtmlEntities = (value: string): string => (
+  value.replace(/&(lt|gt|quot|#0?39|amp);/gi, (full, entityName: string) => {
+    switch (entityName.toLowerCase()) {
+      case 'lt':
+        return '<';
+      case 'gt':
+        return '>';
+      case 'quot':
+        return '"';
+      case '#039':
+      case '#39':
+        return "'";
+      case 'amp':
+        return '&';
+      default:
+        return full;
+    }
+  })
+);
+
 const serializeInlineHtmlLinear = (rawContent: string): string => {
   if (!rawContent) return '';
   if (!rawContent.includes('<')) {
@@ -611,7 +992,7 @@ const serializeInlineHtmlLinear = (rawContent: string): string => {
         case 'a': {
           const cleaned = inner.trim();
           if (cleaned) {
-            const href = (frame.openTok.href ?? '').trim();
+            const href = decodeBasicHtmlEntities(frame.openTok.href ?? '').trim();
             formatted = isSafeExternalLinkUrl(href) ? `[${cleaned}](${href})` : cleaned;
           }
           break;
@@ -696,6 +1077,8 @@ export const serializeMarkdown = (blocks: Block[]): string => {
         return `## ${content}`;
       case 'h3':
         return `### ${content}`;
+      case 'blockquote':
+        return `> ${content}`;
       case 'ul':
         return `- ${content}`;
       case 'ol':

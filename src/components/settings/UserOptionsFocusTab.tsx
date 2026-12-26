@@ -43,6 +43,8 @@ const REMINDER_INTERVAL_OPTIONS = [
   { value: 'custom', label: '自定义' },
 ] as const;
 
+const TIME_HH_MM_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+
 const WEEKLY_DAY_OPTIONS: ReadonlyArray<{ value: ReflectionScheduleWeekday; label: string }> = [
   { value: 'friday', label: '每周五' },
   { value: 'saturday', label: '每周六' },
@@ -61,11 +63,20 @@ const UserOptionsFocusTab: React.FC<UserOptionsFocusTabProps> = ({
     ? String(defaultDuration)
     : 'custom';
   const [customDurationMode, setCustomDurationMode] = React.useState(durationPreset === 'custom');
+  const localDurationCommitRef = React.useRef<number | null>(null);
 
   React.useEffect(() => {
     if (!FOCUS_DURATION_PRESETS.includes(defaultDuration as typeof FOCUS_DURATION_PRESETS[number])) {
+      localDurationCommitRef.current = null;
       setCustomDurationMode(true);
+      return;
     }
+    if (localDurationCommitRef.current === defaultDuration) {
+      localDurationCommitRef.current = null;
+      return;
+    }
+    localDurationCommitRef.current = null;
+    setCustomDurationMode(false);
   }, [defaultDuration]);
 
   const activeDurationTab = customDurationMode ? 'custom' : durationPreset;
@@ -74,17 +85,48 @@ const UserOptionsFocusTab: React.FC<UserOptionsFocusTabProps> = ({
   const isCycleDisabled = !pomodoro.enabled;
 
   const dailySummaryNotify = settings.notifications?.dailySummary ?? { enabled: true, time: '21:00' };
+  const normalizedDailySummaryTime = TIME_HH_MM_RE.test(dailySummaryNotify.time)
+    ? dailySummaryNotify.time
+    : '21:00';
+  const [notifyTimeDraft, setNotifyTimeDraft] = React.useState(normalizedDailySummaryTime);
+  const notifyTimeFocusedRef = React.useRef(false);
+  const notifyTimeDirtyRef = React.useRef(false);
+
+  React.useEffect(() => {
+    if (!notifyTimeFocusedRef.current) {
+      notifyTimeDirtyRef.current = false;
+      setNotifyTimeDraft(normalizedDailySummaryTime);
+    }
+  }, [normalizedDailySummaryTime]);
+
+  React.useEffect(() => {
+    if (!dailySummaryNotify.enabled) {
+      notifyTimeFocusedRef.current = false;
+      notifyTimeDirtyRef.current = false;
+      setNotifyTimeDraft(normalizedDailySummaryTime);
+    }
+  }, [dailySummaryNotify.enabled, normalizedDailySummaryTime]);
+
   const focusReminder = settings.notifications?.focusReminder ?? { enabled: true, interval: 120 };
   const reminderInterval = focusReminder.interval ?? 120;
   const reminderPreset = REMINDER_INTERVAL_PRESETS.includes(reminderInterval as typeof REMINDER_INTERVAL_PRESETS[number])
     ? String(reminderInterval)
     : 'custom';
   const [customReminderMode, setCustomReminderMode] = React.useState(reminderPreset === 'custom');
+  const localReminderCommitRef = React.useRef<number | null>(null);
 
   React.useEffect(() => {
     if (!REMINDER_INTERVAL_PRESETS.includes(reminderInterval as typeof REMINDER_INTERVAL_PRESETS[number])) {
+      localReminderCommitRef.current = null;
       setCustomReminderMode(true);
+      return;
     }
+    if (localReminderCommitRef.current === reminderInterval) {
+      localReminderCommitRef.current = null;
+      return;
+    }
+    localReminderCommitRef.current = null;
+    setCustomReminderMode(false);
   }, [reminderInterval]);
 
   const activeReminderTab = customReminderMode ? 'custom' : reminderPreset;
@@ -133,6 +175,7 @@ const UserOptionsFocusTab: React.FC<UserOptionsFocusTabProps> = ({
                     setCustomDurationMode(true);
                     return;
                   }
+                  localDurationCommitRef.current = null;
                   setCustomDurationMode(false);
                   onCommit({
                     focus: { defaultDuration: Number(next) },
@@ -154,9 +197,12 @@ const UserOptionsFocusTab: React.FC<UserOptionsFocusTabProps> = ({
                 ariaLabel="自定义专注时长（分钟）"
                 decreaseLabel="减少自定义专注时长"
                 increaseLabel="增加自定义专注时长"
-                onCommit={(next, immediate) => onCommit({
-                  focus: { defaultDuration: next },
-                }, { immediate })}
+                onCommit={(next, immediate) => {
+                  localDurationCommitRef.current = next;
+                  onCommit({
+                    focus: { defaultDuration: next },
+                  }, { immediate });
+                }}
               />
             </div>
           ) : null}
@@ -302,15 +348,28 @@ const UserOptionsFocusTab: React.FC<UserOptionsFocusTabProps> = ({
                   size="md"
                   wrapperClassName="settings-time-input-wrap"
                   aria-label="提醒时间"
-                  value={/^([01]\d|2[0-3]):[0-5]\d$/.test(dailySummaryNotify.time) ? dailySummaryNotify.time : '21:00'}
+                  value={notifyTimeDraft}
+                  onFocus={() => {
+                    notifyTimeFocusedRef.current = true;
+                  }}
                   onChange={(event) => {
                     const nextTime = event.target.value;
-                    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(nextTime)) return;
+                    notifyTimeDirtyRef.current = true;
+                    setNotifyTimeDraft(nextTime);
+                    if (!TIME_HH_MM_RE.test(nextTime)) return;
                     onCommit({
                       notifications: {
                         dailySummary: { time: nextTime },
                       },
                     }, { immediate: true });
+                  }}
+                  onBlur={(event) => {
+                    notifyTimeFocusedRef.current = false;
+                    const currentVal = event.currentTarget.value;
+                    if (!TIME_HH_MM_RE.test(currentVal) || !notifyTimeDirtyRef.current) {
+                      notifyTimeDirtyRef.current = false;
+                      setNotifyTimeDraft(normalizedDailySummaryTime);
+                    }
                   }}
                 />
               ) : null}
@@ -361,6 +420,7 @@ const UserOptionsFocusTab: React.FC<UserOptionsFocusTabProps> = ({
                       setCustomReminderMode(true);
                       return;
                     }
+                    localReminderCommitRef.current = null;
                     setCustomReminderMode(false);
                     onCommit({
                       notifications: {
@@ -380,11 +440,14 @@ const UserOptionsFocusTab: React.FC<UserOptionsFocusTabProps> = ({
                     ariaLabel="自定义提醒间隔（分钟）"
                     decreaseLabel="减少久坐提醒间隔"
                     increaseLabel="增加久坐提醒间隔"
-                    onCommit={(next, immediate) => onCommit({
-                      notifications: {
-                        focusReminder: { interval: next },
-                      },
-                    }, { immediate })}
+                    onCommit={(next, immediate) => {
+                      localReminderCommitRef.current = next;
+                      onCommit({
+                        notifications: {
+                          focusReminder: { interval: next },
+                        },
+                      }, { immediate });
+                    }}
                   />
                 ) : null}
               </div>

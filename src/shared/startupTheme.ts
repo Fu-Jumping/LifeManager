@@ -283,6 +283,10 @@ export const resolveStartupAppearance = (
   };
 };
 
+/**
+ * @deprecated Legacy fixed-light startup theme helper kept for compatibility;
+ * new callers should use {@link resolveStartupAppearance}.
+ */
 export const buildStartupThemeSnapshot = (
   value: AppSettings['general']['theme'] | null | undefined,
   now = new Date(),
@@ -300,6 +304,10 @@ export const buildStartupThemeSnapshot = (
   };
 };
 
+/**
+ * @deprecated Legacy fixed-light startup snapshot helper kept for compatibility;
+ * new callers should use {@link resolveStartupAppearance}.
+ */
 export const buildStartupSnapshot = (
   value: AppSettings['general']['theme'] | null | undefined,
   showSplashScreen: boolean,

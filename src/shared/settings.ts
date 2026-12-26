@@ -282,6 +282,77 @@ const normalizeAIBaseUrl = (value: unknown): string | undefined => {
 const normalizeBoolean = (value: unknown, fallback = false): boolean =>
   typeof value === 'boolean' ? value : fallback;
 
+const isInSet = <T extends string>(value: unknown, allowed: ReadonlySet<T>): value is T =>
+  typeof value === 'string' && allowed.has(value as T);
+
+const normalizeStringRecord = (
+  value: unknown,
+  fallback: Record<string, string> = {},
+): Record<string, string> => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return { ...fallback };
+  }
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== Object.prototype && proto !== null) {
+    return { ...fallback };
+  }
+  const result: Record<string, string> = {};
+  for (const [key, entry] of Object.entries(value)) {
+    if (typeof entry === 'string') {
+      result[key] = entry;
+    }
+  }
+  return result;
+};
+
+const DATE_FORMAT_VALUES = new Set<AppSettings['schedule']['dateFormat']>([
+  'YYYY-MM-DD',
+  'YYYY年MM月DD日',
+  'MM/DD/YYYY',
+  'DD.MM.YYYY',
+]);
+
+const DATE_SEPARATOR_VALUES = new Set<AppSettings['schedule']['dateSeparator']>([
+  '-',
+  '/',
+  '.',
+]);
+
+const COMPANION_TONE_VALUES = new Set<AppSettings['companion']['tone']>([
+  'gentle',
+  'calm',
+  'light',
+]);
+
+const COMPANION_NAME_USAGE_VALUES = new Set<AppSettings['companion']['nameUsage']>([
+  'balanced',
+  'always',
+  'minimal',
+]);
+
+const FOCUS_CLOCK_MODE_VALUES = new Set<AppSettings['focus']['display']['clockMode']>([
+  'timer',
+  'clock',
+  'both',
+]);
+
+const FOCUS_CLOCK_HOUR_CYCLE_VALUES = new Set<AppSettings['focus']['display']['clockHourCycle']>([
+  '24h',
+  '12h',
+]);
+
+const FOCUS_TIME_SIZE_VALUES = new Set<AppSettings['focus']['display']['timeSize']>([
+  'compact',
+  'normal',
+  'large',
+]);
+
+const INTERFACE_CLOSE_ACTION_VALUES = new Set<AppSettings['interface']['closeAction']>([
+  'ask',
+  'quit',
+  'tray',
+]);
+
 export const normalizeHHmmTime = (value: unknown, fallback: string): string => {
   if (typeof value !== 'string') {
     return fallback;
@@ -331,6 +402,21 @@ export const normalizeScheduleSettings = (
       ? schedule.timeFormat
       : (base.timeFormat === '12h' || base.timeFormat === '24h' ? base.timeFormat : DEFAULT_USER_SETTINGS.schedule.timeFormat);
 
+  const dateFormat: AppSettings['schedule']['dateFormat'] = isInSet(schedule?.dateFormat, DATE_FORMAT_VALUES)
+    ? schedule.dateFormat
+    : (isInSet(base.dateFormat, DATE_FORMAT_VALUES)
+      ? base.dateFormat
+      : DEFAULT_USER_SETTINGS.schedule.dateFormat);
+
+  const dateSeparator: AppSettings['schedule']['dateSeparator'] = isInSet(
+    schedule?.dateSeparator,
+    DATE_SEPARATOR_VALUES,
+  )
+    ? schedule.dateSeparator
+    : (isInSet(base.dateSeparator, DATE_SEPARATOR_VALUES)
+      ? base.dateSeparator
+      : DEFAULT_USER_SETTINGS.schedule.dateSeparator);
+
   return {
     ...base,
     ...omitUndefinedProps(schedule),
@@ -339,15 +425,17 @@ export const normalizeScheduleSettings = (
     endHour,
     dayStartHour: resolveSafeDayStartHour(schedule?.dayStartHour, base.dayStartHour),
     timeFormat,
+    dateFormat,
+    dateSeparator,
   };
 };
 
 const REFLECTION_SCHEDULE_WEEKDAY_VALUES = new Set(['monday', 'friday', 'saturday', 'sunday']);
 
-const omitUndefinedProps = <T extends Record<string, unknown> | undefined>(
+const omitUndefinedProps = <T extends object | undefined>(
   value: T,
 ): Partial<NonNullable<T>> => {
-  if (!value || typeof value !== 'object') {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
     return {};
   }
   const clean: Record<string, unknown> = {};
@@ -613,10 +701,31 @@ export const mergeSettingsWithBase = (base: AppSettings, settings?: AppSettingsP
     settings?.interface?.uiZoomFactor ?? base.interface?.uiZoomFactor,
   );
 
+  const baseGreetings = normalizeStringRecord(base.general.greetings, {});
+  const greetings = settings?.general?.greetings !== undefined
+    ? normalizeStringRecord(settings.general.greetings, baseGreetings)
+    : baseGreetings;
+
   return {
     general: {
       ...base.general,
       ...omitUndefinedProps(settings?.general),
+      username:
+        typeof settings?.general?.username === 'string'
+          ? settings.general.username
+          : (typeof base.general.username === 'string'
+            ? base.general.username
+            : DEFAULT_USER_SETTINGS.general.username),
+      avatar: settings?.general?.avatar !== undefined
+        ? normalizeOptionalString(settings.general.avatar)
+        : normalizeOptionalString(base.general.avatar),
+      signature:
+        typeof settings?.general?.signature === 'string'
+          ? settings.general.signature
+          : (typeof base.general.signature === 'string'
+            ? base.general.signature
+            : DEFAULT_USER_SETTINGS.general.signature),
+      greetings,
       exportPath: settings?.general?.exportPath !== undefined
         ? normalizeOptionalString(settings.general.exportPath)
         : normalizeOptionalString(base.general.exportPath),
@@ -625,6 +734,34 @@ export const mergeSettingsWithBase = (base: AppSettings, settings?: AppSettingsP
     companion: {
       ...base.companion,
       ...omitUndefinedProps(settings?.companion),
+      useCustomName: normalizeBoolean(
+        settings?.companion?.useCustomName,
+        normalizeBoolean(base.companion.useCustomName, DEFAULT_USER_SETTINGS.companion.useCustomName),
+      ),
+      customName:
+        typeof settings?.companion?.customName === 'string'
+          ? settings.companion.customName
+          : (typeof base.companion.customName === 'string'
+            ? base.companion.customName
+            : DEFAULT_USER_SETTINGS.companion.customName),
+      tone: isInSet(settings?.companion?.tone, COMPANION_TONE_VALUES)
+        ? settings.companion.tone
+        : (isInSet(base.companion.tone, COMPANION_TONE_VALUES)
+          ? base.companion.tone
+          : DEFAULT_USER_SETTINGS.companion.tone),
+      nameUsage: isInSet(settings?.companion?.nameUsage, COMPANION_NAME_USAGE_VALUES)
+        ? settings.companion.nameUsage
+        : (isInSet(base.companion.nameUsage, COMPANION_NAME_USAGE_VALUES)
+          ? base.companion.nameUsage
+          : DEFAULT_USER_SETTINGS.companion.nameUsage),
+      lateNightCare: normalizeBoolean(
+        settings?.companion?.lateNightCare,
+        normalizeBoolean(base.companion.lateNightCare, DEFAULT_USER_SETTINGS.companion.lateNightCare),
+      ),
+      focusCare: normalizeBoolean(
+        settings?.companion?.focusCare,
+        normalizeBoolean(base.companion.focusCare, DEFAULT_USER_SETTINGS.companion.focusCare),
+      ),
     },
     schedule: normalizeScheduleSettings(settings?.schedule, base.schedule),
     focus: {
@@ -634,6 +771,10 @@ export const mergeSettingsWithBase = (base: AppSettings, settings?: AppSettingsP
         typeof settings?.focus?.defaultDuration === 'number' && Number.isFinite(settings.focus.defaultDuration)
           ? Math.min(360, Math.max(1, Math.round(settings.focus.defaultDuration)))
           : Math.min(360, Math.max(1, Math.round(base.focus.defaultDuration))),
+      allowManualEntry: normalizeBoolean(
+        settings?.focus?.allowManualEntry,
+        normalizeBoolean(base.focus.allowManualEntry, DEFAULT_USER_SETTINGS.focus.allowManualEntry),
+      ),
       pomodoro: normalizePomodoroSettings({
         ...base.focus.pomodoro,
         ...omitUndefinedProps(settings?.focus?.pomodoro),
@@ -641,14 +782,42 @@ export const mergeSettingsWithBase = (base: AppSettings, settings?: AppSettingsP
       sounds: {
         ...base.focus.sounds,
         ...omitUndefinedProps(settings?.focus?.sounds),
+        enabled: normalizeBoolean(
+          settings?.focus?.sounds?.enabled,
+          normalizeBoolean(base.focus.sounds.enabled, DEFAULT_USER_SETTINGS.focus.sounds.enabled),
+        ),
         volume:
           typeof settings?.focus?.sounds?.volume === 'number' && Number.isFinite(settings.focus.sounds.volume)
             ? Math.min(100, Math.max(0, Math.round(settings.focus.sounds.volume)))
             : Math.min(100, Math.max(0, Math.round(base.focus.sounds.volume))),
       },
       display: {
-        ...base.focus.display,
+        ...DEFAULT_FOCUS_DISPLAY_SETTINGS,
+        ...omitUndefinedProps(base.focus.display),
         ...omitUndefinedProps(settings?.focus?.display),
+        clockMode: isInSet(settings?.focus?.display?.clockMode, FOCUS_CLOCK_MODE_VALUES)
+          ? settings.focus.display.clockMode
+          : (isInSet(base.focus.display?.clockMode, FOCUS_CLOCK_MODE_VALUES)
+            ? base.focus.display.clockMode
+            : DEFAULT_FOCUS_DISPLAY_SETTINGS.clockMode),
+        clockHourCycle: isInSet(settings?.focus?.display?.clockHourCycle, FOCUS_CLOCK_HOUR_CYCLE_VALUES)
+          ? settings.focus.display.clockHourCycle
+          : (isInSet(base.focus.display?.clockHourCycle, FOCUS_CLOCK_HOUR_CYCLE_VALUES)
+            ? base.focus.display.clockHourCycle
+            : DEFAULT_FOCUS_DISPLAY_SETTINGS.clockHourCycle),
+        showClockSeconds: normalizeBoolean(
+          settings?.focus?.display?.showClockSeconds,
+          normalizeBoolean(base.focus.display?.showClockSeconds, DEFAULT_FOCUS_DISPLAY_SETTINGS.showClockSeconds),
+        ),
+        fontFamily:
+          normalizeOptionalString(settings?.focus?.display?.fontFamily)
+          ?? normalizeOptionalString(base.focus.display?.fontFamily)
+          ?? DEFAULT_FOCUS_DISPLAY_SETTINGS.fontFamily,
+        timeSize: isInSet(settings?.focus?.display?.timeSize, FOCUS_TIME_SIZE_VALUES)
+          ? settings.focus.display.timeSize
+          : (isInSet(base.focus.display?.timeSize, FOCUS_TIME_SIZE_VALUES)
+            ? base.focus.display.timeSize
+            : DEFAULT_FOCUS_DISPLAY_SETTINGS.timeSize),
       },
     },
     notifications: {
@@ -665,12 +834,26 @@ export const mergeSettingsWithBase = (base: AppSettings, settings?: AppSettingsP
         return {
           ...base.notifications.dailySummary,
           ...omitUndefinedProps(settings?.notifications?.dailySummary),
+          enabled: normalizeBoolean(
+            settings?.notifications?.dailySummary?.enabled,
+            normalizeBoolean(
+              base.notifications.dailySummary.enabled,
+              DEFAULT_USER_SETTINGS.notifications.dailySummary.enabled,
+            ),
+          ),
           time: mergedTime,
         };
       })(),
       focusReminder: {
         ...base.notifications.focusReminder,
         ...omitUndefinedProps(settings?.notifications?.focusReminder),
+        enabled: normalizeBoolean(
+          settings?.notifications?.focusReminder?.enabled,
+          normalizeBoolean(
+            base.notifications.focusReminder.enabled,
+            DEFAULT_USER_SETTINGS.notifications.focusReminder.enabled,
+          ),
+        ),
         interval:
           typeof settings?.notifications?.focusReminder?.interval === 'number'
           && Number.isFinite(settings.notifications.focusReminder.interval)
@@ -681,6 +864,19 @@ export const mergeSettingsWithBase = (base: AppSettings, settings?: AppSettingsP
     interface: {
       ...base.interface,
       ...omitUndefinedProps(settings?.interface),
+      showSplashScreen: normalizeBoolean(
+        settings?.interface?.showSplashScreen,
+        normalizeBoolean(base.interface.showSplashScreen, DEFAULT_DEVICE_SETTINGS.interface.showSplashScreen),
+      ),
+      buttonSfxEnabled: normalizeBoolean(
+        settings?.interface?.buttonSfxEnabled,
+        normalizeBoolean(base.interface.buttonSfxEnabled, DEFAULT_DEVICE_SETTINGS.interface.buttonSfxEnabled),
+      ),
+      closeAction: isInSet(settings?.interface?.closeAction, INTERFACE_CLOSE_ACTION_VALUES)
+        ? settings.interface.closeAction
+        : (isInSet(base.interface.closeAction, INTERFACE_CLOSE_ACTION_VALUES)
+          ? base.interface.closeAction
+          : DEFAULT_DEVICE_SETTINGS.interface.closeAction),
       colorModePref,
       themeAccent,
       themeTimeAuto,
@@ -698,8 +894,44 @@ export const mergeSettingsWithBase = (base: AppSettings, settings?: AppSettingsP
       ...base.dailySummary,
       ...omitUndefinedProps(settings?.dailySummary),
       sections: {
-        ...base.dailySummary.sections,
-        ...omitUndefinedProps(settings?.dailySummary?.sections),
+        sleep: normalizeBoolean(
+          settings?.dailySummary?.sections?.sleep,
+          normalizeBoolean(base.dailySummary.sections?.sleep, DEFAULT_DAILY_SUMMARY_SECTIONS.sleep),
+        ),
+        focus: normalizeBoolean(
+          settings?.dailySummary?.sections?.focus,
+          normalizeBoolean(base.dailySummary.sections?.focus, DEFAULT_DAILY_SUMMARY_SECTIONS.focus),
+        ),
+        diet: normalizeBoolean(
+          settings?.dailySummary?.sections?.diet,
+          normalizeBoolean(base.dailySummary.sections?.diet, DEFAULT_DAILY_SUMMARY_SECTIONS.diet),
+        ),
+        journal: normalizeBoolean(
+          settings?.dailySummary?.sections?.journal,
+          normalizeBoolean(base.dailySummary.sections?.journal, DEFAULT_DAILY_SUMMARY_SECTIONS.journal),
+        ),
+        tasks: normalizeBoolean(
+          settings?.dailySummary?.sections?.tasks,
+          normalizeBoolean(base.dailySummary.sections?.tasks, DEFAULT_DAILY_SUMMARY_SECTIONS.tasks),
+        ),
+        projectProgress: normalizeBoolean(
+          settings?.dailySummary?.sections?.projectProgress,
+          normalizeBoolean(
+            base.dailySummary.sections?.projectProgress,
+            DEFAULT_DAILY_SUMMARY_SECTIONS.projectProgress,
+          ),
+        ),
+        habits: normalizeBoolean(
+          settings?.dailySummary?.sections?.habits,
+          normalizeBoolean(base.dailySummary.sections?.habits, DEFAULT_DAILY_SUMMARY_SECTIONS.habits),
+        ),
+        tomorrowTasks: normalizeBoolean(
+          settings?.dailySummary?.sections?.tomorrowTasks,
+          normalizeBoolean(
+            base.dailySummary.sections?.tomorrowTasks,
+            DEFAULT_DAILY_SUMMARY_SECTIONS.tomorrowTasks,
+          ),
+        ),
       },
     },
     ai: (() => {

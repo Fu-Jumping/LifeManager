@@ -263,7 +263,7 @@ const BlockEditor: React.FC<BlockEditorProps> = ({
       const updatedCurrent = { ...currentBlock, content: leftContent };
 
       let newType = currentBlock.type;
-      if (['h1', 'h2', 'h3'].includes(newType)) {
+      if (['h1', 'h2', 'h3', 'blockquote'].includes(newType)) {
           newType = 'p';
       }
 

@@ -293,14 +293,14 @@ describe('Wave 2 Batch 2E — Summary Export, Markdown & WCAG Contrast Acceptanc
   describe('AUD-146: Single-pass Markdown inline tokenization without sentinel or URL corruption', () => {
     it('protects code spans from bold parsing and supports raw inlineMode in parseMarkdown', () => {
       const htmlBlocks = parseMarkdown('`**foo**` and **bar**');
-      expect(htmlBlocks[0].content).toContain('`**foo**`');
-      expect(htmlBlocks[0].content).toContain('<strong>bar</strong>');
+      expect(htmlBlocks[0].content).toContain('<code>**foo**</code> and <strong>bar</strong>');
       expect(htmlBlocks[0].content).not.toContain('<strong>foo</strong>');
 
       const rawBlocks = (
         parseMarkdown as (md: string, opts?: { inlineMode?: 'html' | 'raw' }) => ReturnType<typeof parseMarkdown>
       )('> quote with `**foo**` & <script>', { inlineMode: 'raw' });
-      expect(rawBlocks[0].content).toBe('> quote with `**foo**` & <script>');
+      expect(rawBlocks[0].type).toBe('blockquote');
+      expect(rawBlocks[0].content).toBe('quote with `**foo**` & <script>');
     });
 
     it('preserves URL formatting chars, code spans, literal \\uE000CODE_0\\uE000, blockquotes, h4, and neutralizes XSS', () => {

@@ -28,7 +28,7 @@ const START_HOUR_OPTIONS = Array.from({ length: 24 }, (_, hour) => ({
   label: `${String(hour).padStart(2, '0')}:00`,
 }));
 
-const DAY_START_OPTIONS = Array.from({ length: 7 }, (_, hour) => ({
+const DAY_START_OPTIONS = Array.from({ length: 13 }, (_, hour) => ({
   value: hour,
   label: `${String(hour).padStart(2, '0')}:00`,
 }));

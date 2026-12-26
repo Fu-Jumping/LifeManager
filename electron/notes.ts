@@ -1372,11 +1372,25 @@ export const setupNotesHandlers = () => {
     }
   });
 
+  const validateRelativeNoteSegments = (safePath: string, root: string): void => {
+    const relativePath = path.relative(path.resolve(root), path.resolve(safePath));
+    if (!relativePath) {
+      throw createNotesError('INVALID_PATH', '不能直接操作笔记根目录');
+    }
+    for (const segment of relativePath.split(path.sep)) {
+      validateNoteSegmentName(segment);
+    }
+  };
+
   registerHandle('notes:read-file', async (_event, filePath: string) => {
     try {
       const root = await ensureRootExists();
+      if (typeof filePath !== 'string' || !filePath.trim()) {
+        throw createNotesError('INVALID_PATH', '名称不能为空');
+      }
       const safePath = resolvePathInRoot(filePath, root);
       assertNotRootOrInternalNotePath(safePath, root);
+      validateRelativeNoteSegments(safePath, root);
       const fileData = await runInNotesRootQueue(root, async () => {
         const stat = await fs.stat(safePath).catch(() => null);
         if (stat && typeof stat.isFile === 'function' && !stat.isFile()) {
@@ -1413,8 +1427,12 @@ export const setupNotesHandlers = () => {
         assertNoExternalWriteLease('notes:write-file');
         assertNoBackupInFlight();
         const root = await ensureRootExists();
+        if (typeof filePath !== 'string' || !filePath.trim()) {
+          throw createNotesError('INVALID_PATH', '名称不能为空');
+        }
         const safePath = resolvePathInRoot(filePath, root);
         assertNotRootOrInternalNotePath(safePath, root);
+        validateRelativeNoteSegments(safePath, root);
         return await runInNotesRootQueue(root, async () => {
           assertNoExternalWriteLease('notes:write-file');
           assertNoBackupInFlight();
@@ -1479,6 +1497,9 @@ export const setupNotesHandlers = () => {
       assertNoBackupInFlight();
       const root = await ensureRootExists();
       const safeTargetPath = resolveAndValidateTargetPath(targetPath, root);
+      if (type !== 'directory' && !isMarkdownFileName(safeTargetPath)) {
+        throw createNotesError('INVALID_PATH', '笔记文件必须使用 .md 扩展名');
+      }
 
       await runInNotesRootQueue(root, async () => {
         assertNoExternalWriteLease('notes:create');
@@ -1515,6 +1536,10 @@ export const setupNotesHandlers = () => {
       await runInNotesRootQueue(root, async () => {
         assertNoExternalWriteLease('notes:rename');
         assertNoBackupInFlight();
+        const sourceStat = await fs.stat(safeOldPath).catch(() => null);
+        if (sourceStat && !sourceStat.isDirectory() && !isMarkdownFileName(safeNewPath)) {
+          throw createNotesError('INVALID_PATH', '笔记文件必须使用 .md 扩展名');
+        }
         await assertValidMoveTarget(safeOldPath, safeNewPath);
         await renameWithRetry(safeOldPath, safeNewPath);
         try {
@@ -1607,6 +1632,10 @@ export const setupNotesHandlers = () => {
       await runInNotesRootQueue(root, async () => {
         assertNoExternalWriteLease('notes:move');
         assertNoBackupInFlight();
+        const sourceStat = await fs.stat(safeSourcePath).catch(() => null);
+        if (sourceStat && !sourceStat.isDirectory() && !isMarkdownFileName(safeTargetPath)) {
+          throw createNotesError('INVALID_PATH', '笔记文件必须使用 .md 扩展名');
+        }
         await assertValidMoveTarget(safeSourcePath, safeTargetPath);
         await renameWithRetry(safeSourcePath, safeTargetPath);
         try {

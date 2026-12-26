@@ -224,6 +224,7 @@ export const SettingsStepper: React.FC<SettingsStepperProps> = ({
   disabled = false,
   onCommit,
 }) => {
+  const hintId = useId();
   const [draftText, setDraftText] = useState(() => String(value));
   const [editing, setEditing] = useState(false);
 
@@ -233,9 +234,17 @@ export const SettingsStepper: React.FC<SettingsStepperProps> = ({
     }
   }, [editing, value]);
 
+  const validNumberRe = min >= 0 ? /^\d+$/ : /^-?\d+$/;
+  const parsedDraft = Number.parseInt(draftText, 10);
+  const isDraftValidNumber = validNumberRe.test(draftText) && Number.isFinite(parsedDraft);
+  const isDraftInRange = isDraftValidNumber && parsedDraft >= min && parsedDraft <= max;
+  const isInvalid = !disabled && !isDraftInRange;
+
   const commitParsed = (raw: string, immediate: boolean) => {
     const parsed = Number.parseInt(raw, 10);
-    const next = Number.isFinite(parsed) ? clampNumber(parsed, min, max) : clampNumber(value, min, max);
+    const next = validNumberRe.test(raw) && Number.isFinite(parsed)
+      ? clampNumber(parsed, min, max)
+      : clampNumber(value, min, max);
     setDraftText(String(next));
     onCommit(next, immediate);
   };
@@ -248,68 +257,77 @@ export const SettingsStepper: React.FC<SettingsStepperProps> = ({
   };
 
   return (
-    <div className="unit-input">
-      <div className={`ds-stepper${disabled ? ' is-disabled' : ''}`}>
-        <DSGhostButton
-          size="sm"
-          iconOnly
-          className="ds-stepper__btn"
-          aria-label={decreaseLabel}
-          disabled={disabled || value <= min}
-          icon={<FigmaIcon name="minus" size={12} />}
-          onClick={() => handleStep(-step)}
-        />
-        <input
-          id={id}
-          type="text"
-          inputMode="numeric"
-          className="ds-stepper__input"
-          value={draftText}
-          disabled={disabled}
-          aria-label={ariaLabel}
-          onFocus={() => setEditing(true)}
-          onChange={(event) => {
-            const pattern = min >= 0 ? /[^\d]/g : /[^\d-]/g;
-            const cleaned = event.target.value.replace(pattern, '');
-            setDraftText(cleaned);
-            const parsed = Number.parseInt(cleaned, 10);
-            if (Number.isFinite(parsed)) {
-              onCommit(clampNumber(parsed, min, max), false);
-            }
-          }}
-          onBlur={() => {
-            setEditing(false);
-            commitParsed(draftText, true);
-          }}
-          onKeyDown={(event) => {
-            if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || event.keyCode === 229) {
-              return;
-            }
-            if (event.key === 'Enter') {
-              event.preventDefault();
+    <div style={{ display: 'inline-flex', flexDirection: 'column', gap: 4 }}>
+      <div className="unit-input">
+        <div className={`ds-stepper${disabled ? ' is-disabled' : ''}`}>
+          <DSGhostButton
+            size="sm"
+            iconOnly
+            className="ds-stepper__btn"
+            aria-label={decreaseLabel}
+            disabled={disabled || value <= min}
+            icon={<FigmaIcon name="minus" size={12} />}
+            onClick={() => handleStep(-step)}
+          />
+          <input
+            id={id}
+            type="text"
+            inputMode="numeric"
+            className="ds-stepper__input"
+            value={draftText}
+            disabled={disabled}
+            aria-label={ariaLabel}
+            aria-invalid={isInvalid || undefined}
+            aria-describedby={isInvalid ? hintId : undefined}
+            onFocus={() => setEditing(true)}
+            onChange={(event) => {
+              const pattern = min >= 0 ? /[^\d]/g : /[^\d-]/g;
+              const cleaned = event.target.value.replace(pattern, '');
+              setDraftText(cleaned);
+              const parsed = Number.parseInt(cleaned, 10);
+              if (validNumberRe.test(cleaned) && Number.isFinite(parsed) && parsed >= min && parsed <= max) {
+                onCommit(parsed, false);
+              }
+            }}
+            onBlur={() => {
               setEditing(false);
               commitParsed(draftText, true);
-              event.currentTarget.blur();
-            } else if (event.key === 'ArrowUp') {
-              event.preventDefault();
-              handleStep(step);
-            } else if (event.key === 'ArrowDown') {
-              event.preventDefault();
-              handleStep(-step);
-            }
-          }}
-        />
-        <DSGhostButton
-          size="sm"
-          iconOnly
-          className="ds-stepper__btn"
-          aria-label={increaseLabel}
-          disabled={disabled || value >= max}
-          icon={<FigmaIcon name="plus" size={12} />}
-          onClick={() => handleStep(step)}
-        />
+            }}
+            onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || event.keyCode === 229) {
+                return;
+              }
+              if (event.key === 'Enter') {
+                event.preventDefault();
+                setEditing(false);
+                commitParsed(draftText, true);
+                event.currentTarget.blur();
+              } else if (event.key === 'ArrowUp') {
+                event.preventDefault();
+                handleStep(step);
+              } else if (event.key === 'ArrowDown') {
+                event.preventDefault();
+                handleStep(-step);
+              }
+            }}
+          />
+          <DSGhostButton
+            size="sm"
+            iconOnly
+            className="ds-stepper__btn"
+            aria-label={increaseLabel}
+            disabled={disabled || value >= max}
+            icon={<FigmaIcon name="plus" size={12} />}
+            onClick={() => handleStep(step)}
+          />
+        </div>
+        {unit ? <span className="unit-input__unit">{unit}</span> : null}
       </div>
-      {unit ? <span className="unit-input__unit">{unit}</span> : null}
+      {isInvalid ? (
+        <span id={hintId} className="field-hint field-hint--warn" role="status">
+          请输入 {min}–{max} 之间的整数
+        </span>
+      ) : null}
     </div>
   );
 };

@@ -6,6 +6,7 @@ import { FigmaIcon } from '../../components/design-system';
 import { paperFloatingPanelClassNames } from '../../components/paper';
 import { useScrollEdgeFade } from '../../hooks/useScrollEdgeFade';
 import { parseMarkdown } from '../../utils/markdownUtils';
+import { isSafeExternalLinkUrl } from '../../utils/urlUtils';
 import HomeCardShell from './HomeCardShell';
 import type { HomeJournalView } from './homeModel';
 
@@ -16,19 +17,139 @@ const decodeBasicEntities = (text: string): string => (
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
     .replace(/&quot;/g, '"')
-    .replace(/&#039;/g, "'")
+    .replace(/&#0?39;/g, "'")
     .replace(/&amp;/g, '&')
 );
 
+type PreviewTagKind = 'strong' | 'em' | 'del' | 'code' | 'a' | 'fragment';
+
+interface PreviewFrame {
+  tag: PreviewTagKind;
+  href?: string;
+  children: React.ReactNode[];
+}
+
+const extractHrefFromTagAttrs = (attrs: string): string | undefined => {
+  const match = attrs.match(/\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/i);
+  if (!match) return undefined;
+  const raw = match[1] ?? match[2] ?? match[3] ?? '';
+  return decodeBasicEntities(raw).trim();
+};
+
+const wrapPreviewFrame = (frame: PreviewFrame, key: number): React.ReactNode => {
+  switch (frame.tag) {
+    case 'strong':
+      return <strong key={key}>{frame.children}</strong>;
+    case 'em':
+      return <em key={key}>{frame.children}</em>;
+    case 'del':
+      return <del key={key}>{frame.children}</del>;
+    case 'code':
+      return <code key={key}>{frame.children}</code>;
+    case 'a':
+      return (
+        <a
+          key={key}
+          href={frame.href}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          {frame.children}
+        </a>
+      );
+    case 'fragment':
+    default:
+      return <React.Fragment key={key}>{frame.children}</React.Fragment>;
+  }
+};
+
 const renderPreviewInline = (html: string): React.ReactNode => {
-  const parts = html.split(/(<strong>.*?<\/strong>)/g);
-  return parts.map((part, index) => {
-    const strongMatch = part.match(/^<strong>(.*)<\/strong>$/);
-    if (strongMatch) {
-      return <strong key={index}>{decodeBasicEntities(strongMatch[1])}</strong>;
+  if (!html) return null;
+  if (!html.includes('<')) {
+    return decodeBasicEntities(html);
+  }
+
+  const stack: PreviewFrame[] = [{ tag: 'fragment', children: [] }];
+  let keyCounter = 0;
+  let cursor = 0;
+
+  while (cursor < html.length) {
+    const ltIdx = html.indexOf('<', cursor);
+    if (ltIdx < 0) {
+      stack[stack.length - 1]!.children.push(decodeBasicEntities(html.slice(cursor)));
+      break;
     }
-    return <React.Fragment key={index}>{decodeBasicEntities(part)}</React.Fragment>;
-  });
+    if (ltIdx > cursor) {
+      stack[stack.length - 1]!.children.push(decodeBasicEntities(html.slice(cursor, ltIdx)));
+    }
+
+    const gtIdx = html.indexOf('>', ltIdx + 1);
+    if (gtIdx < 0) {
+      stack[stack.length - 1]!.children.push(decodeBasicEntities(html.slice(ltIdx)));
+      break;
+    }
+
+    const nextLt = html.indexOf('<', ltIdx + 1);
+    if (nextLt >= 0 && nextLt < gtIdx) {
+      stack[stack.length - 1]!.children.push('<');
+      cursor = ltIdx + 1;
+      continue;
+    }
+
+    const rawTag = html.slice(ltIdx + 1, gtIdx).trim();
+    const tagMatch = rawTag.match(/^(\/?)(strong|em|del|code|a)(?:\s+([\s\S]*))?$/i);
+    if (!tagMatch) {
+      stack[stack.length - 1]!.children.push(decodeBasicEntities(html.slice(ltIdx, gtIdx + 1)));
+      cursor = gtIdx + 1;
+      continue;
+    }
+
+    const isClosing = tagMatch[1] === '/';
+    const tagName = tagMatch[2]!.toLowerCase() as 'strong' | 'em' | 'del' | 'code' | 'a';
+    const attrs = tagMatch[3] ?? '';
+
+    if (isClosing) {
+      let matchIdx = -1;
+      for (let i = stack.length - 1; i >= 1; i -= 1) {
+        const frame = stack[i]!;
+        if (frame.tag === tagName || (tagName === 'a' && frame.tag === 'fragment')) {
+          matchIdx = i;
+          break;
+        }
+      }
+      if (matchIdx >= 1) {
+        while (stack.length - 1 > matchIdx) {
+          const orphan = stack.pop()!;
+          stack[stack.length - 1]!.children.push(
+            <React.Fragment key={keyCounter++}>{orphan.children}</React.Fragment>,
+          );
+        }
+        const matched = stack.pop()!;
+        stack[stack.length - 1]!.children.push(wrapPreviewFrame(matched, keyCounter++));
+      }
+    } else if (tagName === 'a') {
+      const hasOpenLink = stack.some((f) => f.tag === 'a');
+      const href = extractHrefFromTagAttrs(attrs);
+      if (!hasOpenLink && href && isSafeExternalLinkUrl(href)) {
+        stack.push({ tag: 'a', href, children: [] });
+      } else {
+        stack.push({ tag: 'fragment', children: [] });
+      }
+    } else {
+      stack.push({ tag: tagName, children: [] });
+    }
+
+    cursor = gtIdx + 1;
+  }
+
+  while (stack.length > 1) {
+    const unclosed = stack.pop()!;
+    stack[stack.length - 1]!.children.push(
+      <React.Fragment key={keyCounter++}>{unclosed.children}</React.Fragment>,
+    );
+  }
+
+  return stack[0]!.children;
 };
 
 type HomeJournalCardProps = {
@@ -168,6 +289,13 @@ const HomeJournalCard: React.FC<HomeJournalCardProps> = ({
                     <p key={block.id} className="lm-home-journal__preview-p">
                       [图片{block.alt ? `：${block.alt}` : ''}]
                     </p>
+                  );
+                }
+                if (block.type === 'blockquote') {
+                  return (
+                    <blockquote key={block.id} className="lm-home-journal__preview-blockquote">
+                      {renderPreviewInline(block.content)}
+                    </blockquote>
                   );
                 }
                 if (!block.content) {

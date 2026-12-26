@@ -312,6 +312,15 @@ export const ExportMarkdownContent: React.FC<{
       continue;
     }
 
+    if (block.type === 'blockquote') {
+      elements.push(
+        <blockquote key={block.id}>
+          {renderInlineMarkdownNodes(block.content, { keyPrefix: block.id })}
+        </blockquote>,
+      );
+      continue;
+    }
+
     if (!block.content) {
       elements.push(<div className="lm-export-md__spacer" key={block.id} />);
       continue;

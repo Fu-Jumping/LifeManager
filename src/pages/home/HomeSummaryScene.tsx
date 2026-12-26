@@ -31,6 +31,10 @@ const HomeSummaryScene: React.FC<HomeSummarySceneProps> = ({ hero, cards }) => {
       <img
         className="lm-home-palm-shadow"
         src={homeV1Assets.palmShadow}
+        width={1370}
+        height={914}
+        fetchPriority="high"
+        decoding="async"
         alt=""
         aria-hidden="true"
         draggable={false}

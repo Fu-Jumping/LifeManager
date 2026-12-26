@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from 'react';
 import { truncateUtf16Safe } from '../../shared/textTruncate';
 import { ChatShell } from '../../components/AIAssistant/ChatShell';
+import { clearChatMarkdownCaches } from '../../components/AIAssistant/chatMarkdown';
 import { ChatMessageList } from '../../components/AIAssistant/ChatMessageList';
 import { ClarificationDock } from '../../components/AIAssistant/ClarificationDock';
 import { ComposerBar, type ComposerBarHandle } from '../../components/AIAssistant/ComposerBar';
@@ -145,6 +146,7 @@ interface PageChromeState {
   savingNoteMessageIds: ReadonlySet<string>;
   pendingDeleteSession: AIChatSession | null;
   deletingSession: boolean;
+  deleteSessionError: string | null;
 }
 
 type PageChromeAction =
@@ -157,7 +159,8 @@ type PageChromeAction =
   | { type: 'FOCUS_SIDEBAR_SEARCH' }
   | { type: 'SET_SAVING_NOTE'; messageId: string; saving: boolean }
   | { type: 'SET_PENDING_DELETE_SESSION'; session: AIChatSession | null }
-  | { type: 'SET_DELETING_SESSION'; deleting: boolean };
+  | { type: 'SET_DELETING_SESSION'; deleting: boolean }
+  | { type: 'SET_DELETE_SESSION_ERROR'; error: string | null };
 
 const pageChromeReducer = (
   state: PageChromeState,
@@ -195,13 +198,19 @@ const pageChromeReducer = (
       return { ...state, savingNoteMessageIds: next };
     }
     case 'SET_PENDING_DELETE_SESSION':
-      return state.pendingDeleteSession === action.session
+      return state.pendingDeleteSession === action.session && state.deleteSessionError === null
         ? state
-        : { ...state, pendingDeleteSession: action.session };
+        : { ...state, pendingDeleteSession: action.session, deleteSessionError: null };
     case 'SET_DELETING_SESSION':
-      return state.deletingSession === action.deleting
+      return {
+        ...state,
+        deletingSession: action.deleting,
+        ...(action.deleting ? { deleteSessionError: null } : {}),
+      };
+    case 'SET_DELETE_SESSION_ERROR':
+      return state.deleteSessionError === action.error
         ? state
-        : { ...state, deletingSession: action.deleting };
+        : { ...state, deleteSessionError: action.error };
   }
 };
 
@@ -225,6 +234,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     savingNoteMessageIds: new Set<string>(),
     pendingDeleteSession: null,
     deletingSession: false,
+    deleteSessionError: null,
   });
 
   const savingNoteMessageIdsRef = useRef<Set<string>>(new Set());
@@ -245,6 +255,50 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     },
     [],
   );
+
+  useEffect(() => {
+    const handleDbResetForMarkdownCache = (event: Event) => {
+      const detail = (event as CustomEvent<{
+        key?: string;
+        value?: unknown;
+        keys?: string[];
+        fullReset?: boolean;
+        reset?: boolean;
+      }>).detail;
+      const hasExplicitKeys = Array.isArray(detail?.keys) && detail.keys.length > 0;
+      const isFullReset =
+        !detail
+        || detail.fullReset === true
+        || detail.reset === true
+        || (!hasExplicitKeys && !detail.key)
+        || detail.key === '*'
+        || detail.key === 'all'
+        || detail.key === '__all__'
+        || (
+          hasExplicitKeys
+          && (
+            detail.keys!.includes('*')
+            || detail.keys!.includes('all')
+            || detail.keys!.includes('__all__')
+          )
+        );
+      const isEmptyChatCollectionUpdate =
+        (detail?.key === 'aiChatSessions' || detail?.key === 'aiChatMessages')
+        && (
+          (Array.isArray(detail.value) && detail.value.length === 0)
+          || detail.value === null
+        );
+      if (isFullReset || isEmptyChatCollectionUpdate) {
+        clearChatMarkdownCaches();
+      }
+    };
+
+    window.addEventListener(DB_UPDATED_EVENT, handleDbResetForMarkdownCache);
+    return () => {
+      window.removeEventListener(DB_UPDATED_EVENT, handleDbResetForMarkdownCache);
+      clearChatMarkdownCaches();
+    };
+  }, []);
 
   useEffect(() => {
     if (!isSurfaceActive) {
@@ -531,12 +585,14 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       dispatchChrome({ type: 'SET_SAVING_NOTE', messageId: payload.messageId, saving: true });
       const filePath = `ai-note-${Date.now()}.md`;
       void (async () => {
+        let createdFile = false;
         try {
           if (typeof window.notesAPI?.create === 'function') {
             const createRes = await window.notesAPI.create(filePath, 'file');
             if (!createRes?.success) {
               throw new Error(createRes?.error || '创建本地笔记文件失败');
             }
+            createdFile = true;
           }
           const writeRes = await window.notesAPI.writeFile(filePath, `# AI 助手整理笔记\n\n${trimmed}\n`);
           if (!writeRes?.success) {
@@ -545,6 +601,9 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
           handleWriteFeedback(null);
           showGlobalToast({ type: 'success', content: '已保存到本地笔记', duration: 1.5 });
         } catch (error: unknown) {
+          if (createdFile) {
+            await Promise.resolve(window.notesAPI.delete?.(filePath)).catch(() => undefined);
+          }
           handleWriteFeedback({
             type: 'error',
             text: toUserFriendlyErrorMessage(error, '存入笔记失败'),
@@ -1252,9 +1311,9 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
                     showGlobalToast({ type: 'success', content: '已删除对话', duration: 1.5 });
                   })
                   .catch((error) => {
-                    handleWriteFeedback({
-                      type: 'error',
-                      text: toUserFriendlyErrorMessage(error, '删除对话失败，请稍后重试'),
+                    dispatchChrome({
+                      type: 'SET_DELETE_SESSION_ERROR',
+                      error: toUserFriendlyErrorMessage(error, '删除对话失败，请稍后重试'),
                     });
                   })
                   .finally(() => {
@@ -1274,6 +1333,19 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
           <p style={{ margin: 0, fontSize: 13, opacity: 0.78, lineHeight: 1.55 }}>
             删除后该对话会从左侧列表移除，之前已经同步写入任务、日记等模块的记录不会受到影响。
           </p>
+          {chrome.deleteSessionError ? (
+            <div
+              role="alert"
+              data-testid="ai-delete-session-modal-error"
+              style={{
+                fontSize: 13,
+                lineHeight: 1.5,
+                color: 'var(--awb-danger, #dc2626)',
+              }}
+            >
+              {chrome.deleteSessionError}
+            </div>
+          ) : null}
         </div>
       </PaperModal>
     </div>

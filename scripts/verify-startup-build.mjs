@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import zlib from 'node:zlib';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const distDir = path.join(repoRoot, 'dist');
@@ -163,6 +164,17 @@ for (const chunk of jsChunks) {
   const reachedCharts = Array.from(transitiveImports).filter((dep) => dep.startsWith('vendor-charts-'));
   if (reachedCharts.length > 0) {
     failures.push(`${chunk.fileName} 存在静态传递依赖到达图表块: ${reachedCharts.join(', ')}`);
+  }
+}
+
+for (const chunk of jsChunks) {
+  if (!chunk.fileName.startsWith('SplashScreen-')) {
+    continue;
+  }
+  const transitiveImports = collectTransitiveImports(chunk.fileName);
+  const reachedApp = Array.from(transitiveImports).filter((dep) => dep.startsWith('App-'));
+  if (reachedApp.length > 0) {
+    failures.push(`${chunk.fileName} 存在静态传递依赖到达 App 入口块: ${reachedApp.join(', ')}`);
   }
 }
 
@@ -392,6 +404,77 @@ if (!unpackedResourcesDir) {
   }
 }
 
+const MAX_STARTUP_CLOSURE_RAW_BYTES = Math.round(1.8 * 1024 * 1024);
+const MAX_STARTUP_CLOSURE_GZIP_BYTES = 600 * 1024;
+const startupClosureJsFiles = [];
+let startupClosureRawBytes = 0;
+let startupClosureGzipBytes = 0;
+
+if (fs.existsSync(indexHtmlPath)) {
+  const html = fs.readFileSync(indexHtmlPath, 'utf8');
+  const seenRelPaths = new Set();
+  const candidateUrls = [];
+  for (const match of html.matchAll(/<script\b[^>]*\bsrc=["']([^"']+)["'][^>]*>/gi)) {
+    if (match[1]) candidateUrls.push(match[1]);
+  }
+  for (const match of html.matchAll(/<link\b[^>]*>/gi)) {
+    const tag = match[0];
+    if (!/\brel=["']modulepreload["']/i.test(tag)) continue;
+    const hrefMatch = tag.match(/\bhref=["']([^"']+)["']/i);
+    if (hrefMatch?.[1]) candidateUrls.push(hrefMatch[1]);
+  }
+  for (const rawUrl of candidateUrls) {
+    const cleanUrl = rawUrl.split(/[?#]/)[0].replace(/^\.\//, '').replace(/^\/+/, '');
+    if (!cleanUrl.toLowerCase().endsWith('.js')) continue;
+    if (seenRelPaths.has(cleanUrl)) continue;
+    seenRelPaths.add(cleanUrl);
+    const fullPath = path.join(distDir, cleanUrl);
+    if (!fs.existsSync(fullPath)) {
+      failures.push(`dist/index.html 引用的启动 JS 资源不存在: ${cleanUrl}`);
+      continue;
+    }
+    const content = fs.readFileSync(fullPath);
+    const gzipBytes = zlib.gzipSync(content).length;
+    startupClosureJsFiles.push({
+      file: cleanUrl,
+      rawBytes: content.length,
+      gzipBytes,
+    });
+    startupClosureRawBytes += content.length;
+    startupClosureGzipBytes += gzipBytes;
+  }
+
+  if (startupClosureRawBytes > MAX_STARTUP_CLOSURE_RAW_BYTES) {
+    failures.push(
+      `启动闭包 JS 原始体积超标: ${(startupClosureRawBytes / 1024 / 1024).toFixed(2)} MiB > 1.80 MiB`,
+    );
+  }
+  if (startupClosureGzipBytes > MAX_STARTUP_CLOSURE_GZIP_BYTES) {
+    failures.push(
+      `启动闭包 JS gzip 体积超标: ${(startupClosureGzipBytes / 1024).toFixed(1)} KiB > 600.0 KiB`,
+    );
+  }
+}
+
+const MAX_ASSET_ICO_BYTES = 100 * 1024;
+const distIcoFiles = collectRelativeFiles(distDir, (rel) => rel.toLowerCase().endsWith('.ico'));
+const logoIcoFiles = distIcoFiles.filter((rel) => /^logo.*\.ico$/i.test(path.posix.basename(rel)));
+if (logoIcoFiles.length > 1) {
+  failures.push(`dist/ 下存在重复的 logo*.ico 产物 (>1): ${logoIcoFiles.join(', ')}`);
+}
+if (fs.existsSync(assetsDir)) {
+  for (const fileName of fs.readdirSync(assetsDir)) {
+    if (!fileName.toLowerCase().endsWith('.ico')) continue;
+    const filePath = path.join(assetsDir, fileName);
+    const stat = fs.statSync(filePath);
+    if (stat.isFile() && stat.size > MAX_ASSET_ICO_BYTES) {
+      failures.push(
+        `dist/assets/ 存在超大 .ico 产物 (> 100 KiB): ${fileName} (${Math.round((stat.size / 1024) * 10) / 10} KiB)`,
+      );
+    }
+  }
+}
+
 const summary = {
   generatedAt: new Date().toISOString(),
   bootSplash: !failures.some((failure) => failure.includes('boot-splash')),
@@ -399,7 +482,21 @@ const summary = {
     (failure) => failure.includes('raw dbRead') || failure.includes('lm-boot.js'),
   ),
   mdxEditorEntryPreloadAbsent: !failures.some((failure) => failure.includes('vendor-mdxeditor')),
+  splashIsolatedFromApp: !failures.some((failure) => failure.includes('SplashScreen-')),
   staticChunkGraphAcyclic: !failures.some((failure) => failure.includes('循环依赖')),
+  startupClosureJs: {
+    files: startupClosureJsFiles,
+    rawBytes: startupClosureRawBytes,
+    rawMiB: Math.round((startupClosureRawBytes / 1024 / 1024) * 1000) / 1000,
+    gzipBytes: startupClosureGzipBytes,
+    gzipKiB: Math.round((startupClosureGzipBytes / 1024) * 10) / 10,
+    maxRawBytes: MAX_STARTUP_CLOSURE_RAW_BYTES,
+    maxGzipBytes: MAX_STARTUP_CLOSURE_GZIP_BYTES,
+  },
+  icoAssets: {
+    logoIcoCount: logoIcoFiles.length,
+    logoIcoFiles,
+  },
   packagedAsar: {
     configOk: asarConfigOk,
     status: packagedAsarStatus,
@@ -428,7 +525,12 @@ console.log(`Startup build summary written to ${path.relative(repoRoot, summaryP
 console.log(`- boot splash: ${summary.bootSplash ? 'ok' : 'missing'}`);
 console.log(`- raw dbRead prewarm: ${summary.rawDbReadPrewarm ? 'ok' : 'missing'}`);
 console.log(`- mdxeditor entry preload absent: ${summary.mdxEditorEntryPreloadAbsent ? 'ok' : 'present'}`);
+console.log(`- splash isolated from App: ${summary.splashIsolatedFromApp ? 'ok' : 'coupled'}`);
 console.log(`- static chunk graph acyclic: ${summary.staticChunkGraphAcyclic ? 'ok' : 'cyclic'}`);
+console.log(
+  `- startup closure JS: ${summary.startupClosureJs.rawMiB} MiB raw (${summary.startupClosureJs.gzipKiB} KiB gzip, ${summary.startupClosureJs.files.length} files)`,
+);
+console.log(`- logo*.ico count: ${summary.icoAssets.logoIcoCount}`);
 console.log(
   `- packaged asar: ${summary.packagedAsar.status} (config=${summary.packagedAsar.configOk ? 'ok' : 'invalid'})`,
 );

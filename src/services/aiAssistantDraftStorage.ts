@@ -82,6 +82,9 @@ const isPlainObject = (value: unknown): value is Record<string, unknown> =>
 const normalizeString = (value: unknown): string =>
   typeof value === 'string' ? value.trim() : '';
 
+const normalizeRawString = (value: unknown): string =>
+  typeof value === 'string' ? value : '';
+
 const truncateDraftText = (value: string, maxChars = MAX_DRAFT_TEXT_CHARS): string => {
   if (value.length <= maxChars) {
     return value;
@@ -647,7 +650,7 @@ const normalizeDraftSnapshot = (
     recallResult: normalizeRecallResult(value.recallResult),
     coachInput: truncateDraftText(normalizeString(value.coachInput)),
     coachResult: normalizeCoachResult(value.coachResult),
-    chatComposerText: truncateDraftText(normalizeString(value.chatComposerText)),
+    chatComposerText: truncateDraftText(normalizeRawString(value.chatComposerText)),
     chatInspectorOpen: value.chatInspectorOpen === true,
     chatInspectorSelection: normalizeChatInspectorSelection(value.chatInspectorSelection),
   };
@@ -767,7 +770,7 @@ const hasOversizedDraftText = (raw: unknown): boolean => {
   }
   return (
     (typeof raw.input === 'string' && raw.input.trim().length > MAX_DRAFT_TEXT_CHARS)
-    || (typeof raw.chatComposerText === 'string' && raw.chatComposerText.trim().length > MAX_DRAFT_TEXT_CHARS)
+    || (typeof raw.chatComposerText === 'string' && raw.chatComposerText.length > MAX_DRAFT_TEXT_CHARS)
     || (typeof raw.followUpInput === 'string' && raw.followUpInput.trim().length > MAX_DRAFT_TEXT_CHARS)
     || (typeof raw.coachInput === 'string' && raw.coachInput.trim().length > MAX_DRAFT_TEXT_CHARS)
     || (typeof raw.recallQuery === 'string' && raw.recallQuery.trim().length > MAX_DRAFT_TEXT_CHARS)
@@ -903,6 +906,17 @@ const migrateLegacyDraftIfNeeded = (
     return nextEnvelope;
   } catch {
     try {
+      try {
+        const corruptRaw = safeLocalStorageGetItem(AI_ASSISTANT_DRAFT_STORAGE_KEY);
+        if (corruptRaw) {
+          safeLocalStorageSetItem(
+            `${AI_ASSISTANT_DRAFT_STORAGE_KEY}:corrupt-backup`,
+            corruptRaw,
+          );
+        }
+      } catch {
+        // ignore backup error when storage is unavailable
+      }
       safeLocalStorageRemoveItem(AI_ASSISTANT_DRAFT_STORAGE_KEY);
     } catch {
       // ignore cleanup error when storage is unavailable

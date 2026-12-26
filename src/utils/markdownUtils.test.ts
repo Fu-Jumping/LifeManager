@@ -117,8 +117,8 @@ describe('markdownUtils', () => {
       const input = ['> [!NOTE]', 'wikilink: [[未正式支持]]', '| 名称 | 说明 |', '| --- | --- |', '| A | B |'].join('\n');
       const blocks = parseMarkdown(input);
 
-      expect(blocks.map((block) => block.type)).toEqual(['p', 'p', 'p', 'p', 'p']);
-      expect(blocks[0].content).toBe('&gt; [!NOTE]');
+      expect(blocks.map((block) => block.type)).toEqual(['blockquote', 'p', 'p', 'p', 'p']);
+      expect(blocks[0].content).toBe('[!NOTE]');
       expect(blocks[1].content).toBe('wikilink: [[未正式支持]]');
       expect(blocks[2].content).toBe('| 名称 | 说明 |');
       expect(serializeMarkdown(blocks)).toContain('wikilink: [[未正式支持]]');

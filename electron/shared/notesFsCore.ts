@@ -100,7 +100,8 @@ const isNestedPath = (candidatePath: string, parentPath: string): boolean => {
 };
 
 const WINDOWS_ILLEGAL_NAME_RE = /[<>:"|?*]/;
-const WINDOWS_RESERVED_DEVICE_STEM_RE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
+const WINDOWS_RESERVED_DEVICE_STEM_RE =
+  /^(con|prn|aux|nul|conin\$|conout\$|clock\$|com[0-9\u00b9\u00b2\u00b3]|lpt[0-9\u00b9\u00b2\u00b3])$/i;
 const hasControlCharacter = (value: string): boolean => {
   for (let i = 0; i < value.length; i += 1) {
     const code = value.charCodeAt(i);
@@ -114,6 +115,9 @@ const hasControlCharacter = (value: string): boolean => {
 export const validateNoteSegmentName = (segment: string): string => {
   if (typeof segment !== 'string') {
     throw createNotesError('INVALID_PATH', '无效的文件或文件夹名称');
+  }
+  if (segment.length > 255) {
+    throw createNotesError('INVALID_PATH', '名称长度不能超过 255 个字符');
   }
   const trimmed = segment.trim();
   const deviceStem = trimmed.split('.')[0].trim();

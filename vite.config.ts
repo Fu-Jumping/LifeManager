@@ -37,7 +37,7 @@ const resolveManualChunk = (id: string) => {
     normalizedId.includes('/node_modules/react-dom/') ||
     normalizedId.includes('/node_modules/scheduler/')
   ) {
-    return 'vendor-antd'
+    return 'vendor-react'
   }
 
   if (

@@ -1704,7 +1704,7 @@ const AppInner: React.FC = () => {
   useEffect(() => {
     const handleGlobalSettingsShortcut = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.repeat || event.isComposing || event.keyCode === 229) return;
-      if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key === ',') {
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && (event.key === ',' || event.code === 'Comma')) {
         if (showSplashRef.current || isUserOptionsVisibleRef.current || isFocusFullscreenRef.current) return;
         if (hasVisibleOverlay()) return;
         event.preventDefault();
@@ -2555,7 +2555,7 @@ const AppInner: React.FC = () => {
                       title="最小化"
                       aria-label="最小化"
                     >
-                      <img src={homeV1Assets.windowMinimize} alt="" />
+                      <img src={homeV1Assets.windowMinimize} width={14} height={14} decoding="async" alt="" />
                     </button>
 
                     <button
@@ -2569,7 +2569,7 @@ const AppInner: React.FC = () => {
                       {isMaximized ? (
                         <FigmaIcon name="minimize" size={14} />
                       ) : (
-                        <img src={homeV1Assets.windowMaximize} alt="" />
+                        <img src={homeV1Assets.windowMaximize} width={14} height={14} decoding="async" alt="" />
                       )}
                     </button>
 
@@ -2581,7 +2581,7 @@ const AppInner: React.FC = () => {
                       title="关闭"
                       aria-label="关闭"
                     >
-                      <img src={homeV1Assets.windowClose} alt="" />
+                      <img src={homeV1Assets.windowClose} width={14} height={14} decoding="async" alt="" />
                     </button>
                   </div>
                 </div>

@@ -150,12 +150,12 @@ const HomeHero: React.FC<HomeHeroProps> = ({
               aria-expanded={datePickerOpen}
               aria-label={`选择日期，当前 ${dateLabel} ${weekdayLabel}`}
             >
-              <img src={homeV1Assets.calendarIcon} alt="" />
+              <img src={homeV1Assets.calendarIcon} width={16} height={16} decoding="async" alt="" />
               <span className="lm-home-date-button__label">
                 <span>{dateLabel}</span>
                 <span className="lm-home-date-button__weekday">{weekdayLabel}</span>
               </span>
-              <img className="lm-home-date-button__chevron" src={homeV1Assets.chevronDownIcon} alt="" />
+              <img className="lm-home-date-button__chevron" src={homeV1Assets.chevronDownIcon} width={16} height={16} decoding="async" alt="" />
             </button>
           </Popover>
 
@@ -205,7 +205,7 @@ const HomeHero: React.FC<HomeHeroProps> = ({
 
       <div className="lm-home-hero__metrics" data-testid="home-summary-metrics">
         <div className="lm-home-metric">
-          <img className="lm-home-metric__icon" src={homeV1Assets.metricFocus} alt="" />
+          <img className="lm-home-metric__icon" src={homeV1Assets.metricFocus} width={32} height={32} decoding="async" alt="" />
           <div className="lm-home-metric__copy">
             <span className="lm-home-metric__label">专注时长</span>
             <span className="lm-home-metric__value" title={focusDuration.text}>
@@ -215,7 +215,7 @@ const HomeHero: React.FC<HomeHeroProps> = ({
         </div>
 
         <div className="lm-home-metric">
-          <img className="lm-home-metric__icon" src={homeV1Assets.metricTasks} alt="" />
+          <img className="lm-home-metric__icon" src={homeV1Assets.metricTasks} width={32} height={32} decoding="async" alt="" />
           <div className="lm-home-metric__copy">
             <span className="lm-home-metric__label">完成计划</span>
             <span
@@ -229,7 +229,7 @@ const HomeHero: React.FC<HomeHeroProps> = ({
         </div>
 
         <div className="lm-home-metric">
-          <img className="lm-home-metric__icon" src={homeV1Assets.metricJournal} alt="" />
+          <img className="lm-home-metric__icon" src={homeV1Assets.metricJournal} width={32} height={32} decoding="async" alt="" />
           <div className="lm-home-metric__copy">
             <span className="lm-home-metric__label">今日记录</span>
             <span className="lm-home-metric__value" title={`${metrics.journalChars}字`}>
@@ -247,7 +247,7 @@ const HomeHero: React.FC<HomeHeroProps> = ({
             aria-label="打开明日计划"
             onClick={onOpenTomorrowPlan}
           >
-            <img className="lm-home-metric__icon" src={homeV1Assets.metricPlans} alt="" />
+            <img className="lm-home-metric__icon" src={homeV1Assets.metricPlans} width={32} height={32} decoding="async" alt="" />
             <div className="lm-home-metric__copy">
               <span className="lm-home-metric__label">明日计划</span>
               <span className="lm-home-metric__value" title={`${metrics.planCount}个`}>

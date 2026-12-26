@@ -667,11 +667,13 @@ export const AgentPendingApprovalCard = ({
         modifiedArgsByToolCallId,
       }) as unknown;
       if (maybePromise && typeof (maybePromise as Promise<unknown>).finally === 'function') {
-        void (maybePromise as Promise<unknown>).finally(() => {
-          if (!busyRef.current) {
-            submittingRef.current = false;
-          }
-        });
+        void (maybePromise as Promise<unknown>)
+          .finally(() => {
+            if (!busyRef.current) {
+              submittingRef.current = false;
+            }
+          })
+          .catch(() => undefined);
       } else {
         queueMicrotask(() => {
           if (!busyRef.current) {
@@ -693,11 +695,13 @@ export const AgentPendingApprovalCard = ({
     try {
       const maybePromise = onReject(pendingRun.runId) as unknown;
       if (maybePromise && typeof (maybePromise as Promise<unknown>).finally === 'function') {
-        void (maybePromise as Promise<unknown>).finally(() => {
-          if (!busyRef.current) {
-            submittingRef.current = false;
-          }
-        });
+        void (maybePromise as Promise<unknown>)
+          .finally(() => {
+            if (!busyRef.current) {
+              submittingRef.current = false;
+            }
+          })
+          .catch(() => undefined);
       } else {
         queueMicrotask(() => {
           if (!busyRef.current) {

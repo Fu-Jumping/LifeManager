@@ -97,7 +97,7 @@ describe('notes path utils', () => {
     expect(validateNoteSegmentName('com9.md')).not.toBeNull();
     expect(validateNoteSegmentName('LPT1')).not.toBeNull();
     expect(validateNoteSegmentName('lpt9.md')).not.toBeNull();
-    expect(validateNoteSegmentName('com0')).toBeNull();
+    expect(validateNoteSegmentName('com0')).not.toBeNull();
     expect(validateNoteSegmentName('console')).toBeNull();
     expect(validateNoteSegmentName('合法笔记.md')).toBeNull();
     expect(validateNoteSegmentName('日常文件夹')).toBeNull();

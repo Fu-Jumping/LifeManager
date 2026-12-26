@@ -16,7 +16,7 @@ const clampInteger = (
   max: number,
 ): number => {
   if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
-  return Math.max(min, Math.min(max, Math.floor(value)));
+  return Math.max(min, Math.min(max, Math.round(value)));
 };
 
 /**

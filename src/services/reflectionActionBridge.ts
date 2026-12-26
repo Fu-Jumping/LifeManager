@@ -415,6 +415,11 @@ export const undoReflectionLetterAction = async (
               : {}),
           },
           undoIso,
+          {
+            status: 'suggested',
+            updatedAt: updateResult.letter?.updatedAt ?? undoIso,
+            generatedAt: letter.generatedAt,
+          },
         ),
       ).catch(() => undefined);
       throw error;

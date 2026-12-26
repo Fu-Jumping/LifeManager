@@ -34,6 +34,7 @@ import { getElectronAPIWithAIStream } from '../types/aiStream';
 import { useTransientScrollbar } from '../hooks/useTransientScrollbar';
 import { PaperModal } from './paper';
 import { DSButton, DSGhostButton, DSInput, FigmaIcon } from './design-system';
+import { isOverlayElementVisible } from '../utils/overlayVisibility';
 import {
   computeSettingsSearchState,
   normalizeUserOptionsTab,
@@ -253,6 +254,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
     'idle' | 'pending' | 'saving' | 'just-saved' | 'error'
   >('idle');
   const [aiKeySaveError, setAiKeySaveError] = useState<string | null>(null);
+  const [resetSessionToken, setResetSessionToken] = useState(0);
 
   const aiModelDiscoveryRequestIdRef = useRef(0);
   const aiModelDiscoveryHandledKeyRef = useRef<string | null>(null);
@@ -557,6 +559,9 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
       setAiKeyDraft('');
       setAiKeySaveStatus('idle');
       setAiKeySaveError(null);
+      setAiWebSearchKeyDraft('');
+      setShowWebSearchKey(false);
+      setResetSessionToken((prev) => prev + 1);
       pendingVisualResetRef.current = true;
       if (prefersReducedMotion()) {
         pendingVisualResetRef.current = false;
@@ -2036,15 +2041,18 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
         closeConfirmRef.current
         || clearConfirmRef.current
         || browserImportConfirmRef.current
-        || document.querySelector('.ant-modal-confirm')
-        || document.querySelector('.paper-modal--stack-top')
-        || document.querySelector('.ant-select-dropdown:not(.ant-select-dropdown-hidden)'),
+        || Array.from(
+          document.querySelectorAll<HTMLElement>(
+            '.ant-modal-confirm, .paper-modal--stack-top:not(.paper-modal--closing), .ant-select-dropdown, .ant-popover, .ant-dropdown, .ant-picker-dropdown, .ant-popconfirm, .ant-drawer.ant-drawer-open',
+          ),
+        ).some((node) => isOverlayElementVisible(node)),
       );
       const isTargetOutsideSettingsShell = () => {
         const shellNode = document.querySelector('[data-testid="user-options-paper-shell"]');
         return Boolean(
           target instanceof Node
           && target !== document.body
+          && target !== document.documentElement
           && shellNode
           && !shellNode.contains(target),
         );
@@ -2367,6 +2375,8 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
                 />
 
                 <UserOptionsAiTab
+                  visible={visible}
+                  resetSessionToken={resetSessionToken}
                   settings={activeSettings}
                   webSearchConfig={webSearchConfig}
                   search={searchState}

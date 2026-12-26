@@ -220,10 +220,15 @@ const PrototypeFileTree: React.FC<PrototypeFileTreeProps> = ({
     }
   }, [expandedKeys]);
 
-  const startRename = (path: string) => {
+  const startRename = (path: string, isDirectoryArg?: boolean) => {
     skipRenameBlurRef.current = false;
     renameHandledRef.current = false;
-    setRenameDraft(getBasename(path).replace(/\.md$/i, ''));
+    const isDirectory = isDirectoryArg ?? Boolean((() => {
+      const node = findNodeInTree(treeData, path);
+      return node && !node.isLeaf;
+    })());
+    const baseName = getBasename(path);
+    setRenameDraft(isDirectory ? baseName : baseName.replace(/\.md$/i, ''));
     setRenamingPath(path);
   };
 
@@ -270,7 +275,7 @@ const PrototypeFileTree: React.FC<PrototypeFileTreeProps> = ({
 
   const handleMenuClick = (key: string, path: string, isDirectory: boolean) => {
     if (key === 'rename') {
-      startRename(path);
+      startRename(path, isDirectory);
       return;
     }
     if (key.startsWith('move:')) {
