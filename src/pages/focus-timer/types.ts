@@ -187,7 +187,7 @@ export interface UseFocusTimerMediaResult {
   makeThumbUrl: (src: string, size?: number) => string;
   setCurrentBg: (id: string | null) => void;
   setCurrentNoise: (id: string | null) => void;
-  setVolume: (volume: number) => void;
+  setVolume: (volume: number, options?: { dragging?: boolean }) => void;
   commitVolume: (volume: number) => void;
   setAudioMode: (mode: 'sequence' | 'random' | 'single') => void;
   setBgMode: (mode: 'static' | 'random_timer') => void;

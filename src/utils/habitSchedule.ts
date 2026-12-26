@@ -1,6 +1,12 @@
 import dayjs from 'dayjs';
 import type { Habit, HabitRecord } from '../types';
-import { diffCalendarDaysUtc, isValidCalendarDate, resolveLogicalDate } from './logicalDate';
+import {
+  buildLocalDate,
+  diffCalendarDaysUtc,
+  isValidCalendarDate,
+  parseStrictDateInput,
+  resolveLogicalDate,
+} from './logicalDate';
 import { isActiveHabit, isActiveHabitRecord } from './syncFilters';
 
 const MAX_STREAK_LOOKBACK_DAYS = 3650;
@@ -21,17 +27,17 @@ function resolveTargetDay(
         return null;
       }
       const [year, month, day] = trimmed.split('-').map(Number);
-      return dayjs(new Date(year, month - 1, day, 0, 0, 0, 0));
+      return dayjs(buildLocalDate(year, month - 1, day));
     }
-    const parsed = dayjs(trimmed);
-    if (!parsed.isValid()) {
+    const parsed = parseStrictDateInput(trimmed);
+    if (!parsed) {
       return null;
     }
     return resolveLogicalDate(parsed, dayStartHour);
   }
 
   const parsed = dayjs(targetDate);
-  if (!parsed.isValid()) {
+  if (!parsed.isValid() || parsed.year() < 1 || parsed.year() > 9999) {
     return null;
   }
   return parsed.startOf('day');

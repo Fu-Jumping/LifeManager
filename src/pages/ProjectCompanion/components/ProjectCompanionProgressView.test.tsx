@@ -393,7 +393,7 @@ describe('ProjectCompanionProgressView', () => {
     });
   });
 
-  it('PRJ-04 & PRJ-05: overwrites stale stepValues from lastSavedStep, allows empty step draft, and keeps historical minute units safe', () => {
+  it('PRJ-04 & PRJ-05: overwrites stale stepValues from lastSavedStep, allows empty step draft, and excludes mismatched historical minute units', () => {
     const p1 = task('speaking', '英语口语', 4);
     const minuteRecord: ProgressRecord = {
       id: 'rec-min',
@@ -404,12 +404,21 @@ describe('ProjectCompanionProgressView', () => {
       source: 'focus',
       createdAt: '2026-08-18T10:00:00.000Z',
     };
+    const countRecord: ProgressRecord = {
+      id: 'rec-cnt',
+      taskId: p1.id,
+      date: '2026-08-18',
+      unitType: 'count',
+      delta: 2,
+      source: 'manual',
+      createdAt: '2026-08-18T11:00:00.000Z',
+    };
 
     const { rerender } = render(
       <AntdApp>
         <ProjectCompanionProgressView
           tasks={[p1]}
-          progressRecords={[minuteRecord]}
+          progressRecords={[minuteRecord, countRecord]}
           onTaskRefresh={vi.fn()}
           onView={vi.fn()}
           onCreateProject={vi.fn()}
@@ -419,8 +428,11 @@ describe('ProjectCompanionProgressView', () => {
       </AntdApp>,
     );
 
-    // 历史 minute 流水不会错读为当前项目的「次」
-    expect(screen.getByText('+30 分钟')).toBeInTheDocument();
+    // 历史 minute 流水被 unitType 过滤排除（既不渲染也不误读为「次」），仅当前匹配单位记录计入与展示
+    expect(screen.queryByText('+30 分钟')).not.toBeInTheDocument();
+    expect(screen.queryByText('+30 次')).not.toBeInTheDocument();
+    expect(screen.getByText('+2 次')).toBeInTheDocument();
+    expect(screen.getByTestId('project-companion-progress-record-count')).toHaveTextContent('1条');
     expect(screen.getByTestId('project-companion-quick-advance-speaking')).toHaveTextContent('+1 次');
 
     // 快编保存后 lastSavedStep 覆写旧 stepValues，同步更新主按钮文案并并入详情快捷按钮组
@@ -428,7 +440,7 @@ describe('ProjectCompanionProgressView', () => {
       <AntdApp>
         <ProjectCompanionProgressView
           tasks={[p1]}
-          progressRecords={[minuteRecord]}
+          progressRecords={[minuteRecord, countRecord]}
           onTaskRefresh={vi.fn()}
           onView={vi.fn()}
           onCreateProject={vi.fn()}

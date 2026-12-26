@@ -82,10 +82,10 @@ export function resolveFocusFormTimeRange(params: {
 
   const dayStartHour = normalizeDayStartHour(params.dayStartHour);
   const dateKind = params.dateKind ?? 'logical';
-  const startAt = resolveLogicalDateTime(date, startTime, dayStartHour, dateKind);
-  let endAt = resolveLogicalDateTime(date, endTime, dayStartHour, dateKind);
+  const startAt = resolveLogicalDateTime(date, startTime, dayStartHour, dateKind, { rejectDstGap: true });
+  let endAt = resolveLogicalDateTime(date, endTime, dayStartHour, dateKind, { rejectDstGap: true });
   if (!startAt.isValid() || !endAt.isValid()) {
-    return { ok: false, reason: 'invalid', message: '时间格式无效' };
+    return { ok: false, reason: 'invalid', message: '所选时间因夏令时跳变不存在，请重新选择' };
   }
 
   const isEndBoundary =
@@ -110,8 +110,21 @@ export function resolveFocusFormTimeRange(params: {
     endAt = endAt.add(1, 'day');
   }
 
+  const expectedEndHour = parsedEnd.hour === 24 ? 0 : parsedEnd.hour;
+  if (endAt.hour() !== expectedEndHour || endAt.minute() !== parsedEnd.minute) {
+    return { ok: false, reason: 'invalid', message: '所选时间因夏令时跳变不存在，请重新选择' };
+  }
+
   const durationMinutes = endAt.diff(startAt, 'minute');
-  if (durationMinutes <= 0 || startAt.format('HH:mm') === endAt.format('HH:mm')) {
+  if (
+    durationMinutes <= 0
+    || endAt.valueOf() === startAt.valueOf()
+    || (
+      durationMinutes >= 1440
+      && (parsedEnd.hour === 24 ? 0 : parsedEnd.hour) === parsedStart.hour
+      && parsedEnd.minute === parsedStart.minute
+    )
+  ) {
     return { ok: false, reason: 'same', message: '开始时间与结束时间不能相同' };
   }
 
@@ -261,7 +274,10 @@ export function buildFocusLogDraftFromForm(
     if (!isDurationValid) {
       throw new Error('专注时长须在 1 到 1439 分钟之间');
     }
-    startAt = resolveLogicalDateTime(date, startTime, dayStartHour, dateKind);
+    startAt = resolveLogicalDateTime(date, startTime, dayStartHour, dateKind, { rejectDstGap: true });
+    if (!startAt.isValid()) {
+      throw new Error('所选时间因夏令时跳变不存在，请重新选择');
+    }
     endAt = startAt.add(duration, 'minute');
     if (endAt.isSame(startAt)) {
       throw new Error('开始时间与结束时间不能相同');
@@ -274,7 +290,10 @@ export function buildFocusLogDraftFromForm(
     if (!isDurationValid) {
       throw new Error('专注时长须在 1 到 1439 分钟之间');
     }
-    endAt = resolveLogicalDateTime(date, endTime!, dayStartHour, dateKind);
+    endAt = resolveLogicalDateTime(date, endTime!, dayStartHour, dateKind, { rejectDstGap: true });
+    if (!endAt.isValid()) {
+      throw new Error('所选时间因夏令时跳变不存在，请重新选择');
+    }
     if (isLogicalDayEndBoundary(endTime, dayStartHour, dateKind)) {
       endAt = endAt.add(1, 'day');
     }
@@ -284,7 +303,7 @@ export function buildFocusLogDraftFromForm(
     }
   }
 
-  if (startAt.format('HH:mm') === endAt.format('HH:mm')) {
+  if (endAt.diff(startAt, 'minute') <= 0 || endAt.valueOf() === startAt.valueOf()) {
     throw new Error('开始时间与结束时间不能相同');
   }
 

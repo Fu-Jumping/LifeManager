@@ -684,7 +684,7 @@ export const createMainProcessFocusSessionCommands = (
         let changed = false;
         const nextFocusLogs = previousLogs.map((item) => {
           const snapshotLog = snapshotById.get(item.id);
-          if (!snapshotLog || (!item.deletedAt && snapshotLog.deletedAt === item.deletedAt)) {
+          if (!snapshotLog || !item.deletedAt) {
             return item;
           }
           changed = true;

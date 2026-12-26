@@ -1,5 +1,11 @@
 import dayjs, { type Dayjs } from 'dayjs';
-import { diffCalendarDaysUtc, isValidCalendarDate, normalizeDayStartHour, resolveLogicalDate } from '../utils/logicalDate';
+import {
+  buildLocalDate,
+  diffCalendarDaysUtc,
+  isValidCalendarDate,
+  normalizeDayStartHour,
+  resolveLogicalDate,
+} from '../utils/logicalDate';
 
 export interface CountdownMetrics {
   days: number;
@@ -35,41 +41,79 @@ export interface CountdownProgressSummary {
   metrics: CountdownMetrics;
 }
 
+const MIN_CALENDAR_YEAR = 1;
+const MAX_CALENDAR_YEAR = 9999;
 const PURE_DATE_PATTERN = /^(\d{4}-\d{2}-\d{2})$/;
 const UTC_MIDNIGHT_ISO_PATTERN = /^(\d{4}-\d{2}-\d{2})T00:00:00(?:\.000)?Z$/;
-const ISO_DATE_PREFIX_PATTERN = /^(\d{4}-\d{2}-\d{2})(?:[T\s]|$)/;
+const ISO_DATE_PREFIX_PATTERN = /^(\d{4,}-\d{2}-\d{2})(?:[T\s]|$)/;
+const LOCAL_DATETIME_PATTERN = /^(\d{4})-(\d{2})-(\d{2})\s+(\d{1,2}):(\d{2})(?::(\d{2}))?$/;
 
 const parseLocalDateOnly = (ymd: string): Dayjs => {
   if (!isValidCalendarDate(ymd)) {
     return dayjs(NaN);
   }
   const [year, month, day] = ymd.split('-').map(Number);
-  return dayjs(new Date(year, month - 1, day, 0, 0, 0, 0));
+  return dayjs(buildLocalDate(year, month - 1, day));
 };
 
-export const parseCountdownTarget = (value: Dayjs | string | Date | undefined): Dayjs => {
+export const parseCountdownTarget = (
+  value: Dayjs | string | Date | undefined,
+  explicitIsAllDay?: boolean,
+): Dayjs => {
   if (value === undefined) {
     return dayjs();
   }
   if (typeof value === 'string') {
     const trimmed = value.trim();
+    if (!trimmed) {
+      return dayjs(NaN);
+    }
     if (PURE_DATE_PATTERN.test(trimmed)) {
       return parseLocalDateOnly(trimmed);
     }
-    const utcMidnightMatch = UTC_MIDNIGHT_ISO_PATTERN.exec(trimmed);
-    if (utcMidnightMatch) {
-      return parseLocalDateOnly(utcMidnightMatch[1]);
+    if (explicitIsAllDay !== false) {
+      const utcMidnightMatch = UTC_MIDNIGHT_ISO_PATTERN.exec(trimmed);
+      if (utcMidnightMatch) {
+        return parseLocalDateOnly(utcMidnightMatch[1]);
+      }
     }
     const prefixMatch = ISO_DATE_PREFIX_PATTERN.exec(trimmed);
     if (prefixMatch && !isValidCalendarDate(prefixMatch[1]!)) {
       return dayjs(NaN);
     }
-    return dayjs(trimmed);
+    const localDateTimeMatch = LOCAL_DATETIME_PATTERN.exec(trimmed);
+    if (localDateTimeMatch) {
+      const year = Number(localDateTimeMatch[1]);
+      const month = Number(localDateTimeMatch[2]);
+      const day = Number(localDateTimeMatch[3]);
+      const hour = Number(localDateTimeMatch[4]);
+      const minute = Number(localDateTimeMatch[5]);
+      const second = localDateTimeMatch[6] !== undefined ? Number(localDateTimeMatch[6]) : 0;
+      if (hour < 0 || hour > 23 || minute < 0 || minute > 59 || second < 0 || second > 59) {
+        return dayjs(NaN);
+      }
+      return dayjs(buildLocalDate(year, month - 1, day, hour, minute, second));
+    }
+    const parsed = dayjs(trimmed);
+    if (!parsed.isValid() || parsed.year() < MIN_CALENDAR_YEAR || parsed.year() > MAX_CALENDAR_YEAR) {
+      return dayjs(NaN);
+    }
+    return parsed;
   }
-  return dayjs(value);
+  const parsed = dayjs(value);
+  if (!parsed.isValid() || parsed.year() < MIN_CALENDAR_YEAR || parsed.year() > MAX_CALENDAR_YEAR) {
+    return dayjs(NaN);
+  }
+  return parsed;
 };
 
 const resolveDayjs = parseCountdownTarget;
+
+const resolveNowDayjs = (nowValue?: Dayjs | string | Date): Dayjs => {
+  const nowIsAllDay = typeof nowValue === 'string' && PURE_DATE_PATTERN.test(nowValue.trim());
+  const parsedNow = parseCountdownTarget(nowValue, nowIsAllDay);
+  return parsedNow.isValid() ? parsedNow : dayjs();
+};
 
 const MS_PER_DAY = 86_400_000;
 
@@ -82,9 +126,14 @@ const buildYearlyCandidate = (
   second = 0,
   millisecond = 0,
 ): Dayjs => {
-  const daysInTargetMonth = new Date(year, monthZeroBased + 1, 0).getDate();
+  if (!Number.isInteger(year) || year < MIN_CALENDAR_YEAR || year > MAX_CALENDAR_YEAR) {
+    return dayjs(NaN);
+  }
+  const monthEnd = new Date(0);
+  monthEnd.setFullYear(year, monthZeroBased + 1, 0);
+  const daysInTargetMonth = monthEnd.getDate();
   const clampedDay = Math.min(dayOfMonth, daysInTargetMonth);
-  return dayjs(new Date(year, monthZeroBased, clampedDay, hour, minute, second, millisecond));
+  return dayjs(buildLocalDate(year, monthZeroBased, clampedDay, hour, minute, second, millisecond));
 };
 
 export const normalizeAllDayTargetDate = (value: Dayjs | string | Date): string => {
@@ -145,13 +194,12 @@ export const resolveCountdownNextTarget = (
   targetDate: string | Dayjs | Date,
   options?: CountdownOccurrenceOptions,
 ): Dayjs => {
-  const baseTarget = resolveDayjs(targetDate);
+  const baseTarget = resolveDayjs(targetDate, options?.isAllDay);
   if (!baseTarget.isValid() || !options?.repeatYearly) {
     return baseTarget;
   }
 
-  const parsedNow = resolveDayjs(options.now);
-  const now = parsedNow.isValid() ? parsedNow : dayjs();
+  const now = resolveNowDayjs(options.now);
   const isAllDay = isCountdownAllDay(targetDate, options.isAllDay);
   const normalizedHour = normalizeDayStartHour(options.dayStartHour);
 
@@ -160,16 +208,38 @@ export const resolveCountdownNextTarget = (
     const nowYmd = effectiveNowDay.format('YYYY-MM-DD');
     const baseYmd = baseTarget.format('YYYY-MM-DD');
     const diffFromBase = diffCalendarDaysUtc(nowYmd, baseYmd);
-    if (diffFromBase !== null && diffFromBase >= 0) {
+    if (diffFromBase === null) {
+      return dayjs(NaN);
+    }
+    if (diffFromBase >= 0) {
       return baseTarget.startOf('day');
     }
 
     let year = Math.max(baseTarget.year(), effectiveNowDay.year());
+    if (year > MAX_CALENDAR_YEAR) {
+      return dayjs(NaN);
+    }
     let candidate = buildYearlyCandidate(year, baseTarget.month(), baseTarget.date());
+    if (!candidate.isValid()) {
+      return dayjs(NaN);
+    }
     const diffCandidate = diffCalendarDaysUtc(nowYmd, candidate.format('YYYY-MM-DD'));
-    if (diffCandidate === null || diffCandidate < 0) {
+    if (diffCandidate === null) {
+      return dayjs(NaN);
+    }
+    if (diffCandidate < 0) {
       year += 1;
+      if (year > MAX_CALENDAR_YEAR) {
+        return dayjs(NaN);
+      }
       candidate = buildYearlyCandidate(year, baseTarget.month(), baseTarget.date());
+      if (!candidate.isValid()) {
+        return dayjs(NaN);
+      }
+      const diffNextCandidate = diffCalendarDaysUtc(nowYmd, candidate.format('YYYY-MM-DD'));
+      if (diffNextCandidate === null) {
+        return dayjs(NaN);
+      }
     }
     return candidate;
   }
@@ -179,6 +249,9 @@ export const resolveCountdownNextTarget = (
   }
 
   let year = Math.max(baseTarget.year(), now.year());
+  if (year > MAX_CALENDAR_YEAR) {
+    return dayjs(NaN);
+  }
   let candidate = buildYearlyCandidate(
     year,
     baseTarget.month(),
@@ -188,8 +261,14 @@ export const resolveCountdownNextTarget = (
     baseTarget.second(),
     baseTarget.millisecond(),
   );
+  if (!candidate.isValid()) {
+    return dayjs(NaN);
+  }
   if (!candidate.isAfter(now)) {
     year += 1;
+    if (year > MAX_CALENDAR_YEAR) {
+      return dayjs(NaN);
+    }
     candidate = buildYearlyCandidate(
       year,
       baseTarget.month(),
@@ -199,6 +278,9 @@ export const resolveCountdownNextTarget = (
       baseTarget.second(),
       baseTarget.millisecond(),
     );
+    if (!candidate.isValid()) {
+      return dayjs(NaN);
+    }
   }
   return candidate;
 };
@@ -234,9 +316,8 @@ export const getCountdownMetrics = (
   dayStartHour = 0,
   repeatYearly = false,
 ): CountdownMetrics => {
-  const parsedNow = resolveDayjs(nowValue);
-  const now = parsedNow.isValid() ? parsedNow : dayjs();
-  const rawTarget = resolveDayjs(targetDate);
+  const now = resolveNowDayjs(nowValue);
+  const rawTarget = resolveDayjs(targetDate, explicitIsAllDay);
 
   if (!rawTarget.isValid()) {
     return INVALID_COUNTDOWN_METRICS;
@@ -252,6 +333,11 @@ export const getCountdownMetrics = (
       repeatYearly: true,
     })
     : rawTarget;
+
+  if (!target.isValid()) {
+    return INVALID_COUNTDOWN_METRICS;
+  }
+
   const effectiveNowDay = resolveLogicalDate(now, normalizedHour);
   const isToday = isAllDay
     ? target.startOf('day').isSame(effectiveNowDay, 'day')
@@ -263,7 +349,10 @@ export const getCountdownMetrics = (
     const calendarDayDiff = diffCalendarDaysUtc(
       nowDay.format('YYYY-MM-DD'),
       targetDay.format('YYYY-MM-DD'),
-    ) ?? 0;
+    );
+    if (calendarDayDiff === null) {
+      return INVALID_COUNTDOWN_METRICS;
+    }
 
     if (calendarDayDiff === 0) {
       const diffMs = Math.max(0, now.diff(targetDay));
@@ -335,8 +424,7 @@ export const getCountdownProgressSummary = (
   options?: CountdownProgressOptions,
   explicitIsAllDay?: boolean,
 ): CountdownProgressSummary => {
-  const parsedNow = resolveDayjs(options?.now);
-  const now = parsedNow.isValid() ? parsedNow : dayjs();
+  const now = resolveNowDayjs(options?.now);
   const resolvedIsAllDay = explicitIsAllDay ?? options?.isAllDay;
   const repeatYearly = Boolean(options?.repeatYearly);
   const normalizedHour = normalizeDayStartHour(options?.dayStartHour);
@@ -351,7 +439,7 @@ export const getCountdownProgressSummary = (
     };
   }
 
-  const rawEnd = resolveDayjs(targetDate);
+  const rawEnd = resolveDayjs(targetDate, resolvedIsAllDay);
   const end = repeatYearly
     ? resolveCountdownNextTarget(targetDate, {
       now,
@@ -360,15 +448,23 @@ export const getCountdownProgressSummary = (
       repeatYearly: true,
     })
     : rawEnd;
+  if (!end.isValid()) {
+    return {
+      progress: 0,
+      elapsedDays: 0,
+      totalDays: 0,
+      metrics: INVALID_COUNTDOWN_METRICS,
+    };
+  }
   const rolledYearly = repeatYearly && end.valueOf() > rawEnd.valueOf();
 
-  const parsedStart = resolveDayjs(createdAt);
+  const parsedStart = parseCountdownTarget(createdAt, false);
   const start = rolledYearly
     ? resolvePreviousYearlyOccurrence(rawEnd, end, metrics.isAllDay)
     : (parsedStart.isValid() ? parsedStart : now);
   const startIsAllDay = rolledYearly
     ? metrics.isAllDay
-    : (parsedStart.isValid() && isCountdownAllDay(createdAt));
+    : (typeof createdAt === 'string' && PURE_DATE_PATTERN.test(createdAt.trim()));
 
   const effectiveStartDay = metrics.isAllDay
     ? (startIsAllDay ? start.startOf('day') : resolveLogicalDate(start, normalizedHour))

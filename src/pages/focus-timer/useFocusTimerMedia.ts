@@ -133,7 +133,14 @@ export const useFocusTimerMedia = ({
   const [currentBg, setCurrentBg] = React.useState<string | null>(() => readInitialBackgroundId());
   const [currentNoise, setCurrentNoise] = React.useState<string | null>(null);
   const [isPlayingNoise, setIsPlayingNoise] = React.useState(false);
-  const [volume, setVolume] = React.useState(initialVolume);
+  const [volume, setVolumeState] = React.useState(initialVolume);
+  const volumeSeqRef = React.useRef(0);
+  const confirmedVolumeSeqRef = React.useRef(0);
+  const volumeInFlightRef = React.useRef(0);
+  const confirmedVolumeRef = React.useRef(initialVolume);
+  const latestInitialVolumeRef = React.useRef(initialVolume);
+  const isDraggingVolumeRef = React.useRef(false);
+  const pendingExternalVolumeSyncRef = React.useRef(false);
   const [audioMode, setAudioMode] = React.useState<AudioMode>('single');
   const [bgMode, setBgMode] = React.useState<BgMode>('static');
   const [bgTimerInterval, setBgTimerInterval] = React.useState(1);
@@ -180,9 +187,33 @@ export const useFocusTimerMedia = ({
     onErrorRef.current = onError;
   }, [onError]);
 
+  const applyVolumeState = React.useCallback((nextVolume: number) => {
+    setVolumeState(nextVolume);
+    if (audioRef.current) {
+      audioRef.current.volume = clampAudioVolume(nextVolume, 50);
+    }
+  }, []);
+
+  const setVolume = React.useCallback((
+    nextVolume: number,
+    options?: { dragging?: boolean },
+  ) => {
+    if (options?.dragging !== undefined) {
+      isDraggingVolumeRef.current = options.dragging;
+    }
+    applyVolumeState(nextVolume);
+  }, [applyVolumeState]);
+
   React.useEffect(() => {
-    setVolume(initialVolume);
-  }, [initialVolume]);
+    latestInitialVolumeRef.current = initialVolume;
+    if (volumeInFlightRef.current > 0 || isDraggingVolumeRef.current) {
+      pendingExternalVolumeSyncRef.current = true;
+      return;
+    }
+    pendingExternalVolumeSyncRef.current = false;
+    confirmedVolumeRef.current = initialVolume;
+    applyVolumeState(initialVolume);
+  }, [applyVolumeState, initialVolume]);
 
   const mountedRef = React.useRef(true);
   React.useEffect(() => {
@@ -723,18 +754,49 @@ export const useFocusTimerMedia = ({
     }
   }, [currentNoise, releaseAudioHandle]);
 
-  const commitVolume = React.useCallback((nextVolume: number) => {
-    setVolume(nextVolume);
-    void updateDeviceSettings({
-      focus: {
-        sounds: {
-          volume: nextVolume,
+  const commitVolume = React.useCallback(async (nextVolume: number) => {
+    isDraggingVolumeRef.current = false;
+    const seq = ++volumeSeqRef.current;
+    volumeInFlightRef.current += 1;
+    applyVolumeState(nextVolume);
+    try {
+      const result = await updateDeviceSettings({
+        focus: {
+          sounds: {
+            volume: nextVolume,
+          },
         },
-      },
-    }).catch((error) => {
+      });
+      const savedVolume = result?.settings?.focus?.sounds?.volume ?? nextVolume;
+      if (seq > confirmedVolumeSeqRef.current) {
+        confirmedVolumeSeqRef.current = seq;
+        confirmedVolumeRef.current = savedVolume;
+        pendingExternalVolumeSyncRef.current = false;
+      }
+      if (seq === volumeSeqRef.current && !isDraggingVolumeRef.current) {
+        applyVolumeState(savedVolume);
+      }
+    } catch (error) {
+      if (seq === volumeSeqRef.current && !isDraggingVolumeRef.current) {
+        applyVolumeState(confirmedVolumeRef.current);
+      }
       console.error('Failed to save volume setting', error);
-    });
-  }, []);
+      onErrorRef.current('保存背景音音量失败，已恢复原设置');
+    } finally {
+      volumeInFlightRef.current = Math.max(0, volumeInFlightRef.current - 1);
+      if (
+        volumeInFlightRef.current === 0
+        && seq === volumeSeqRef.current
+        && !isDraggingVolumeRef.current
+        && pendingExternalVolumeSyncRef.current
+        && latestInitialVolumeRef.current !== confirmedVolumeRef.current
+      ) {
+        pendingExternalVolumeSyncRef.current = false;
+        confirmedVolumeRef.current = latestInitialVolumeRef.current;
+        applyVolumeState(latestInitialVolumeRef.current);
+      }
+    }
+  }, [applyVolumeState]);
 
   return {
     audioRef,

@@ -15,7 +15,7 @@ import { matchesRecurringTaskOnDate } from '../services/recurringTasks';
 import { resolveFocusTaskTargetId } from './focus';
 import { clampDaysCount } from '../utils/dayCountProgress';
 import { enqueueCollectionOp, enqueueCollectionOps } from '../utils/commandQueue';
-import { diffCalendarDaysUtc, formatLogicalDate, normalizeDayStartHour } from '../utils/logicalDate';
+import { diffCalendarDaysUtc, formatLogicalDate, isValidCalendarDate, normalizeDayStartHour } from '../utils/logicalDate';
 import { MAX_SAFE_PROGRESS_VALUE, isSafeProgressValue, toMinutes } from '../utils/progressTime';
 import { getUnitTypeForTask } from '../services/progressRecords';
 import { invalidateRawDbSnapshot } from '../services/dbSnapshot';
@@ -59,9 +59,14 @@ export interface SetProjectTaskStatusResult {
   tasks: Task[];
 }
 
+export interface SoftDeleteProgressRecordOptions {
+  restoreManualStatus?: 'paused' | 'not_started' | null;
+}
+
 export interface SoftDeleteProgressRecordResult {
   changed: boolean;
   record?: ProgressRecord;
+  task?: Task;
   progressRecords: ProgressRecord[];
 }
 
@@ -108,6 +113,7 @@ export interface TaskProgressCommands {
   softDeleteProgressRecord: (
     recordId: string,
     nowIso?: string,
+    options?: SoftDeleteProgressRecordOptions,
   ) => Promise<SoftDeleteProgressRecordResult>;
   softDeleteTaskProgressRecords: (
     taskId: string,
@@ -143,7 +149,9 @@ const getTaskProgressSnapshot = (
     return null;
   }
 
-  const totalBase = config.total || 100;
+  const totalBase = typeof config.total === 'number' && Number.isFinite(config.total) && config.total >= 0
+    ? config.total
+    : 0;
   const isTime = config.type === 'time';
   const isDayProgress = config.unit === DAY_UNIT;
   const rawCurrentBaseCandidate = isTime
@@ -219,7 +227,7 @@ const buildNextTaskForProgress = (
   return {
     task: {
       ...nextTask,
-      status: nextBase >= totalBase ? 'completed' : 'todo',
+      status: totalBase > 0 && nextBase >= totalBase ? 'completed' : 'todo',
       updatedAt: nowIso,
     },
     reopened: false,
@@ -313,6 +321,72 @@ export const createTaskProgressCommands = (
       logicalToday,
       dayStartHour,
     };
+  };
+
+  const readTasksList = async (): Promise<Task[]> => {
+    if (deps.taskRepo) {
+      return deps.taskRepo.readAll();
+    }
+    if (appRepo) {
+      if (typeof appRepo.readCollection === 'function') {
+        const list = await appRepo.readCollection('tasks');
+        return Array.isArray(list) ? list : [];
+      }
+      const snapshot = await appRepo.readSnapshot();
+      return Array.isArray(snapshot?.tasks) ? snapshot.tasks : [];
+    }
+    return taskRepo.readAll();
+  };
+
+  const writeTasksList = async (nextTasks: Task[]): Promise<void> => {
+    if (deps.taskRepo) {
+      await deps.taskRepo.writeAll(nextTasks);
+      return;
+    }
+    if (appRepo) {
+      if (typeof appRepo.writeCollection === 'function') {
+        await appRepo.writeCollection('tasks', nextTasks);
+        return;
+      }
+      if (typeof appRepo.writeCollections === 'function') {
+        await appRepo.writeCollections({ tasks: nextTasks });
+        return;
+      }
+    }
+    await taskRepo.writeAll(nextTasks);
+  };
+
+  const readProgressRecordsList = async (): Promise<ProgressRecord[]> => {
+    if (deps.progressRepo) {
+      return deps.progressRepo.readAll();
+    }
+    if (appRepo) {
+      if (typeof appRepo.readCollection === 'function') {
+        const list = await appRepo.readCollection('progressRecords');
+        return Array.isArray(list) ? list : [];
+      }
+      const snapshot = await appRepo.readSnapshot();
+      return Array.isArray(snapshot?.progressRecords) ? snapshot.progressRecords : [];
+    }
+    return progressRepo.readAll();
+  };
+
+  const writeProgressRecordsList = async (nextProgressRecords: ProgressRecord[]): Promise<void> => {
+    if (deps.progressRepo) {
+      await deps.progressRepo.writeAll(nextProgressRecords);
+      return;
+    }
+    if (appRepo) {
+      if (typeof appRepo.writeCollection === 'function') {
+        await appRepo.writeCollection('progressRecords', nextProgressRecords);
+        return;
+      }
+      if (typeof appRepo.writeCollections === 'function') {
+        await appRepo.writeCollections({ progressRecords: nextProgressRecords });
+        return;
+      }
+    }
+    await progressRepo.writeAll(nextProgressRecords);
   };
 
   const MAX_CONFLICT_ATTEMPTS = 3;
@@ -731,18 +805,49 @@ export const createTaskProgressCommands = (
   return {
     applyTaskProgress: (input, nowIso = new Date().toISOString()) =>
       enqueueCollectionOps(['progressRecords', 'tasks'], async () => {
-        if (!deps.taskRepo && !deps.progressRepo) {
+        if (!deps.taskRepo && !deps.progressRepo && !appRepo) {
           invalidateRawDbSnapshot();
         }
-        const { date: recordDate, logicalToday, dayStartHour } = await resolveEffectiveContext(input.date, nowIso);
-        const clampDate = recordDate > logicalToday ? recordDate : logicalToday;
-        const [tasks, progressRecords] = await Promise.all([
-          taskRepo.readAll(),
-          progressRepo.readAll(),
-        ]);
+        let recordDate: string;
+        let logicalToday: string;
+        let dayStartHour: number;
+        let tasks: Task[];
+        let progressRecords: ProgressRecord[];
+
+        if (!deps.taskRepo && !deps.progressRepo && appRepo) {
+          const dbSnapshot = await appRepo.readSnapshot();
+          dayStartHour = normalizeDayStartHour(dbSnapshot?.settings?.schedule?.dayStartHour);
+          logicalToday = formatLogicalDate(nowIso, dayStartHour);
+          recordDate = input.date ?? logicalToday;
+          tasks = Array.isArray(dbSnapshot?.tasks) ? dbSnapshot.tasks : [];
+          progressRecords = Array.isArray(dbSnapshot?.progressRecords) ? dbSnapshot.progressRecords : [];
+        } else {
+          const ctx = await resolveEffectiveContext(input.date, nowIso);
+          recordDate = ctx.date;
+          logicalToday = ctx.logicalToday;
+          dayStartHour = ctx.dayStartHour;
+          [tasks, progressRecords] = await Promise.all([
+            readTasksList(),
+            readProgressRecordsList(),
+          ]);
+        }
+        const clampDate = logicalToday;
       const task = tasks.find((item) => item.id === input.taskId && !item.deletedAt);
 
       if (!task?.progressConfig) {
+        return {
+          changed: false,
+          task,
+          tasks,
+          progressRecords,
+          reopened: false,
+        };
+      }
+
+      const dateDiff = isValidCalendarDate(recordDate)
+        ? diffCalendarDaysUtc(logicalToday, recordDate)
+        : null;
+      if (dateDiff === null || dateDiff > 0) {
         return {
           changed: false,
           task,
@@ -878,9 +983,9 @@ export const createTaskProgressCommands = (
         dayStartHour,
       );
       const nextTasks = tasks.map((item) => (item.id === nextTask.id ? nextTask : item));
-      await taskRepo.writeAll(nextTasks);
 
       if (delta === 0) {
+        await writeTasksList(nextTasks);
         return {
           changed: true,
           task: nextTask,
@@ -901,11 +1006,20 @@ export const createTaskProgressCommands = (
         createdAt: nowIso,
       };
       const nextProgressRecords = [...progressRecords, record];
-      try {
-        await progressRepo.writeAll(nextProgressRecords);
-      } catch (error) {
-        await taskRepo.writeAll(tasks).catch(() => undefined);
-        throw error;
+
+      if (!deps.taskRepo && !deps.progressRepo && appRepo && typeof appRepo.writeCollections === 'function') {
+        await appRepo.writeCollections({
+          tasks: nextTasks,
+          progressRecords: nextProgressRecords,
+        });
+      } else {
+        await writeTasksList(nextTasks);
+        try {
+          await writeProgressRecordsList(nextProgressRecords);
+        } catch (error) {
+          await writeTasksList(tasks).catch(() => undefined);
+          throw error;
+        }
       }
 
         return {
@@ -919,11 +1033,23 @@ export const createTaskProgressCommands = (
       }),
     setProjectTaskStatus: (input, nowIso = new Date().toISOString()) =>
       enqueueCollectionOp('tasks', async () => {
-        if (!deps.taskRepo) {
+        if (!deps.taskRepo && !appRepo) {
           invalidateRawDbSnapshot();
         }
-        const { date: effectiveDate, dayStartHour } = await resolveEffectiveContext(input.date, nowIso);
-        const tasks = await taskRepo.readAll();
+        let effectiveDate: string;
+        let dayStartHour: number;
+        let tasks: Task[];
+        if (!deps.taskRepo && appRepo) {
+          const dbSnapshot = await appRepo.readSnapshot();
+          dayStartHour = normalizeDayStartHour(dbSnapshot?.settings?.schedule?.dayStartHour);
+          effectiveDate = input.date ?? formatLogicalDate(nowIso, dayStartHour);
+          tasks = Array.isArray(dbSnapshot?.tasks) ? dbSnapshot.tasks : [];
+        } else {
+          const ctx = await resolveEffectiveContext(input.date, nowIso);
+          effectiveDate = ctx.date;
+          dayStartHour = ctx.dayStartHour;
+          tasks = await readTasksList();
+        }
       const task = tasks.find((item) => item.id === input.taskId && !item.deletedAt);
 
       if (!task || !isProjectTask(task)) {
@@ -996,7 +1122,7 @@ export const createTaskProgressCommands = (
       }
 
       const nextTasks = tasks.map((item) => (item.id === nextTask.id ? nextTask : item));
-      await taskRepo.writeAll(nextTasks);
+      await writeTasksList(nextTasks);
 
         return {
           changed: true,
@@ -1004,8 +1130,49 @@ export const createTaskProgressCommands = (
           tasks: nextTasks,
         };
       }),
-    softDeleteProgressRecord: (recordId, nowIso = new Date().toISOString()) =>
+    softDeleteProgressRecord: (recordId, nowIso = new Date().toISOString(), options) =>
       enqueueCollectionOps(['progressRecords', 'tasks'], async () => {
+        const resolveTasksAfterDelete = (
+          tasks: Task[],
+          deletedRecord: ProgressRecord | undefined,
+          effectiveDate: string,
+          dayStartHour: number,
+        ): { nextTasks: Task[] | null; updatedTask?: Task } => {
+          if (!deletedRecord) {
+            return { nextTasks: null };
+          }
+          const revertedTasks = buildRevertedTasksForDeletedProgressRecord(
+            tasks,
+            deletedRecord,
+            effectiveDate,
+            dayStartHour,
+            nowIso,
+          );
+          const baseTasks = revertedTasks ?? tasks;
+          const restoreStatus = options?.restoreManualStatus;
+          const owner = baseTasks.find(
+            (item) => item.id === deletedRecord.taskId && !item.deletedAt && isProjectTask(item),
+          );
+          if (
+            (restoreStatus === 'paused' || restoreStatus === 'not_started')
+            && owner
+            && getProjectStatus(owner, effectiveDate, dayStartHour) !== 'completed'
+          ) {
+            const manualOwner: Task = {
+              ...applyManualProjectStatus(owner, restoreStatus, effectiveDate, dayStartHour),
+              updatedAt: nowIso,
+            };
+            return {
+              nextTasks: baseTasks.map((item) => (item.id === manualOwner.id ? manualOwner : item)),
+              updatedTask: manualOwner,
+            };
+          }
+          return {
+            nextTasks: revertedTasks,
+            updatedTask: revertedTasks ? owner : undefined,
+          };
+        };
+
         const useAtomicWrite =
           !deps.progressRepo
           && !deps.taskRepo
@@ -1049,15 +1216,12 @@ export const createTaskProgressCommands = (
               };
             }
 
-            const nextTasks = deletedRecord
-              ? buildRevertedTasksForDeletedProgressRecord(
-                  tasks,
-                  deletedRecord,
-                  effectiveDate,
-                  dayStartHour,
-                  nowIso,
-                )
-              : null;
+            const { nextTasks, updatedTask } = resolveTasksAfterDelete(
+              tasks,
+              deletedRecord,
+              effectiveDate,
+              dayStartHour,
+            );
 
             const patch: Partial<DBData> = {
               progressRecords: nextProgressRecords,
@@ -1079,6 +1243,7 @@ export const createTaskProgressCommands = (
               return {
                 changed: true,
                 record: deletedRecord,
+                ...(updatedTask ? { task: updatedTask } : {}),
                 progressRecords: nextProgressRecords,
               };
             } catch (error) {
@@ -1091,13 +1256,75 @@ export const createTaskProgressCommands = (
           throw new Error('Failed to soft-delete progress record after conflict retries');
         }
 
-        if (!deps.progressRepo || !deps.taskRepo) {
+        if (!deps.progressRepo && !deps.taskRepo && appRepo) {
+          const snapshot = await appRepo.readSnapshot();
+          const dayStartHour = normalizeDayStartHour(snapshot?.settings?.schedule?.dayStartHour);
+          const effectiveDate = formatLogicalDate(nowIso, dayStartHour);
+          const progressRecords = Array.isArray(snapshot?.progressRecords) ? snapshot.progressRecords : [];
+          const tasks = Array.isArray(snapshot?.tasks) ? snapshot.tasks : [];
+
+          let changed = false;
+          let deletedRecord: ProgressRecord | undefined;
+          const nextProgressRecords = progressRecords.map((record) => {
+            if (record.id !== recordId || record.deletedAt) {
+              return record;
+            }
+            changed = true;
+            deletedRecord = {
+              ...record,
+              updatedAt: nowIso,
+              deletedAt: nowIso,
+            };
+            return deletedRecord;
+          });
+
+          if (!changed) {
+            return {
+              changed: false,
+              record: undefined,
+              progressRecords,
+            };
+          }
+
+          const { nextTasks, updatedTask } = resolveTasksAfterDelete(
+            tasks,
+            deletedRecord,
+            effectiveDate,
+            dayStartHour,
+          );
+
+          if (typeof appRepo.writeCollections === 'function') {
+            await appRepo.writeCollections({
+              progressRecords: nextProgressRecords,
+              ...(nextTasks ? { tasks: nextTasks } : {}),
+            });
+          } else {
+            await writeProgressRecordsList(nextProgressRecords);
+            if (nextTasks) {
+              try {
+                await writeTasksList(nextTasks);
+              } catch (error) {
+                await writeProgressRecordsList(progressRecords).catch(() => undefined);
+                throw error;
+              }
+            }
+          }
+
+          return {
+            changed: true,
+            record: deletedRecord,
+            ...(updatedTask ? { task: updatedTask } : {}),
+            progressRecords: nextProgressRecords,
+          };
+        }
+
+        if ((!deps.progressRepo || !deps.taskRepo) && !appRepo) {
           invalidateRawDbSnapshot();
         }
         const { date: effectiveDate, dayStartHour } = await resolveEffectiveContext(undefined, nowIso);
         const [progressRecords, tasks] = await Promise.all([
-          progressRepo.readAll(),
-          taskRepo.readAll(),
+          readProgressRecordsList(),
+          readTasksList(),
         ]);
         let changed = false;
         let deletedRecord: ProgressRecord | undefined;
@@ -1116,24 +1343,23 @@ export const createTaskProgressCommands = (
           return deletedRecord;
         });
 
+        let updatedTask: Task | undefined;
         if (changed) {
-          await progressRepo.writeAll(nextProgressRecords);
+          await writeProgressRecordsList(nextProgressRecords);
 
-          if (deletedRecord) {
-            const nextTasks = buildRevertedTasksForDeletedProgressRecord(
-              tasks,
-              deletedRecord,
-              effectiveDate,
-              dayStartHour,
-              nowIso,
-            );
-            if (nextTasks) {
-              try {
-                await taskRepo.writeAll(nextTasks);
-              } catch (error) {
-                await progressRepo.writeAll(progressRecords).catch(() => undefined);
-                throw error;
-              }
+          const resolved = resolveTasksAfterDelete(
+            tasks,
+            deletedRecord,
+            effectiveDate,
+            dayStartHour,
+          );
+          updatedTask = resolved.updatedTask;
+          if (resolved.nextTasks) {
+            try {
+              await writeTasksList(resolved.nextTasks);
+            } catch (error) {
+              await writeProgressRecordsList(progressRecords).catch(() => undefined);
+              throw error;
             }
           }
         }
@@ -1141,15 +1367,16 @@ export const createTaskProgressCommands = (
         return {
           changed,
           record: deletedRecord,
+          ...(updatedTask ? { task: updatedTask } : {}),
           progressRecords: changed ? nextProgressRecords : progressRecords,
         };
       }),
     softDeleteTaskProgressRecords: (taskId, options, nowIso = new Date().toISOString()) =>
       enqueueCollectionOp('progressRecords', async () => {
-        if (!deps.progressRepo) {
+        if (!deps.progressRepo && !appRepo) {
           invalidateRawDbSnapshot();
         }
-        const progressRecords = await progressRepo.readAll();
+        const progressRecords = await readProgressRecordsList();
         const unitTypeFilter = options?.unitTypes ? new Set(options.unitTypes) : null;
         const excludeUnitType = options?.excludeUnitType;
         let removedCount = 0;
@@ -1173,7 +1400,7 @@ export const createTaskProgressCommands = (
         });
 
         if (removedCount > 0) {
-          await progressRepo.writeAll(nextProgressRecords);
+          await writeProgressRecordsList(nextProgressRecords);
         }
 
         return {

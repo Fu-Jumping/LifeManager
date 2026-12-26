@@ -230,7 +230,7 @@ describe('ProjectQuickEditModal（原型 #new-project-dialog）', () => {
     expect(saved.projectMeta?.kind).toBe('continuous');
     expect(saved.progressConfig?.type).toBe('time');
     expect(saved.progressConfig?.unit).toBe('分钟');
-    expect(saved.progressConfig?.currentCount).toBeUndefined();
+    expect(saved.progressConfig?.currentCount).toBe(45);
     expect(onSaved).toHaveBeenCalledWith(30, 'proj-1');
   });
 

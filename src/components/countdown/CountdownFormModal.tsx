@@ -66,7 +66,7 @@ const CountdownFormModal: React.FC<CountdownFormModalProps> = ({
     form.resetFields();
 
     if (countdown) {
-      const parsedTarget = parseCountdownTarget(countdown.targetDate);
+      const parsedTarget = parseCountdownTarget(countdown.targetDate, countdown.isAllDay);
       const fallbackTarget = resolveLogicalDate(undefined, dayStartHour).add(1, 'day').startOf('day');
       const target = parsedTarget.isValid() ? parsedTarget : fallbackTarget;
       const nextIsAllDay = parsedTarget.isValid()

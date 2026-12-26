@@ -7,8 +7,9 @@ import { DSButton, DSGhostButton, DSInput, FigmaIcon } from '../../../components
 import type { ProgressRecord, Task } from '../../../types';
 import PaperEmptyState from './PaperEmptyState';
 import { PaperPopover, paperFloatingPanelClassNames } from '../../../components/paper';
-import { applyTaskProgress, setProjectTaskStatus, softDeleteProgressRecord } from '../../../commands/taskProgress';
+import { applyTaskProgress, softDeleteProgressRecord } from '../../../commands/taskProgress';
 import { softDeleteTask } from '../../../commands/tasks';
+import { getUnitTypeForTask } from '../../../services/progressRecords';
 import {
   getProjectStatus,
   isProjectTask,
@@ -188,11 +189,23 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
     () => tasks.filter((task) => !task.deletedAt && !task.archived && isProjectTask(task)),
     [tasks],
   );
-  const projectTaskIds = useMemo(() => new Set(projectTasks.map((task) => task.id)), [projectTasks]);
+  const unitTypeByTaskId = useMemo(
+    () => new Map(projectTasks.map((task) => [task.id, getUnitTypeForTask(task)] as const)),
+    [projectTasks],
+  );
   const sortedRecords = useMemo(() => progressRecords
-    .filter((record) => !record.deletedAt && projectTaskIds.has(record.taskId))
+    .filter((record) => !record.deletedAt && unitTypeByTaskId.get(record.taskId) === record.unitType)
     .slice()
-    .sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0)), [progressRecords, projectTaskIds]);
+    .sort((a, b) => {
+      const aMs = Date.parse(a.createdAt);
+      const bMs = Date.parse(b.createdAt);
+      const aValid = Number.isFinite(aMs);
+      const bValid = Number.isFinite(bMs);
+      if (aValid && bValid) return bMs - aMs;
+      if (aValid) return -1;
+      if (bValid) return 1;
+      return a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0;
+    }), [progressRecords, unitTypeByTaskId]);
 
   const filteredTasks = useMemo(
     () => projectTasks.filter((task) => filter === 'all' || getProjectStatus(task, today, dayStartHour) === filter),
@@ -308,13 +321,17 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
       actionLabel: '撤销',
       durationMs: 4500,
       onAction: async () => {
-        if (!beginTaskAction(task.id)) return;
+        if (!beginTaskAction(task.id)) {
+          message.warning('正在保存其他操作，请稍后再试');
+          return;
+        }
         try {
-          const undoResult = await softDeleteProgressRecord(recordId);
+          const undoResult = previousManualStatus
+            ? await softDeleteProgressRecord(recordId, undefined, {
+                restoreManualStatus: previousManualStatus,
+              })
+            : await softDeleteProgressRecord(recordId);
           if (undoResult.changed) {
-            if (previousManualStatus === 'paused' || previousManualStatus === 'not_started') {
-              await setProjectTaskStatus({ taskId: task.id, date: today, status: previousManualStatus });
-            }
             showPcToast(`已撤销「${task.title}」的本次推进`);
             onTaskRefresh();
           }

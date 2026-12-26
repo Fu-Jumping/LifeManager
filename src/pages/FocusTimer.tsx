@@ -9,7 +9,11 @@ import { clampAudioVolume } from '../utils/audioVolume';
 import { resolveAppAssetUrl } from '../utils/urlUtils';
 import { normalizePomodoroSettings } from '../shared/pomodoroSettings';
 import type { FocusSessionSnapshot } from '../shared/focusSessionTypes';
-import type { FocusSelection, FocusSettingsPanelKey } from './focus-timer/types';
+import type {
+  FocusSelection,
+  FocusSettingsPanelKey,
+  FocusTimerControllerState,
+} from './focus-timer/types';
 import { getDefaultFocusBackgroundId } from './focus-timer/focusBackgroundAssets';
 import { FocusFullscreenScene } from './focus-timer/FocusFullscreenScene';
 import { FocusTimerPaperScene } from './focus-timer/FocusTimerPaperScene';
@@ -86,6 +90,17 @@ const isSamePomodoroSettings = (
 const isSettingsPanelPortalTarget = (target: HTMLElement): boolean =>
   Boolean(target.closest(SETTINGS_PANEL_PORTAL_SELECTOR));
 
+const getStopConfirmSessionKey = (
+  state: Pick<FocusTimerControllerState, 'mode' | 'cycle'>,
+  liveStartedAtMs: number | null,
+): string => [
+  state.mode,
+  liveStartedAtMs ?? '',
+  state.cycle?.phase ?? 'none',
+  state.cycle?.roundInSet ?? 0,
+  state.cycle?.setIndex ?? 0,
+].join(':');
+
 const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
   const { message: messageApi, modal: modalApi } = AntdApp.useApp();
   const [appSettings, setAppSettings] = React.useState<AppSettings | null>(null);
@@ -120,6 +135,9 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
   const refreshAfterSessionCompletedRef = React.useRef<() => void>(() => {});
   const stopConfirmOpenRef = React.useRef(false);
   const stopConfirmRef = React.useRef<ReturnType<typeof modalApi.confirm> | null>(null);
+  const stopConfirmSessionKeyRef = React.useRef<string | null>(null);
+  const latestControllerStateRef = React.useRef<FocusTimerControllerState | null>(null);
+  const latestLiveStartedAtMsRef = React.useRef<number | null>(null);
   const stopActionInFlightRef = React.useRef(false);
   const pomodoroMinutesSeqRef = React.useRef(0);
   const pomodoroSettingsSeqRef = React.useRef(0);
@@ -174,6 +192,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
     stopConfirmRef.current?.destroy();
     stopConfirmRef.current = null;
     stopConfirmOpenRef.current = false;
+    stopConfirmSessionKeyRef.current = null;
   }, [clearFullscreenTransitionTimer, clearSettingsPanelCloseTimer, requestWindowFullscreen]);
 
   React.useEffect(() => {
@@ -345,13 +364,33 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
     onError: (message) => messageApi.error({ key: 'focus-error', content: message }),
     confirmStop: ({ onOk }) => {
       if (stopConfirmOpenRef.current) return;
+      const openingState = latestControllerStateRef.current;
+      if (
+        !openingState
+        || (openingState.status !== 'running' && openingState.status !== 'paused')
+      ) {
+        return;
+      }
+      const openedKey = getStopConfirmSessionKey(openingState, latestLiveStartedAtMsRef.current);
       stopConfirmOpenRef.current = true;
+      stopConfirmSessionKeyRef.current = openedKey;
       stopConfirmRef.current = modalApi.confirm({
         title: '结束本次专注？',
         content: '结束后会保存当前专注段，休息时长不会计入。',
         okText: '结束',
         cancelText: '继续专注',
         onOk: async () => {
+          const latestState = latestControllerStateRef.current;
+          if (
+            !latestState
+            || (latestState.status !== 'running' && latestState.status !== 'paused')
+            || getStopConfirmSessionKey(latestState, latestLiveStartedAtMsRef.current) !== openedKey
+          ) {
+            stopConfirmOpenRef.current = false;
+            stopConfirmRef.current = null;
+            stopConfirmSessionKeyRef.current = null;
+            return;
+          }
           if (stopActionInFlightRef.current) return;
           stopActionInFlightRef.current = true;
           try {
@@ -360,24 +399,72 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
             stopActionInFlightRef.current = false;
             stopConfirmOpenRef.current = false;
             stopConfirmRef.current = null;
+            stopConfirmSessionKeyRef.current = null;
           }
         },
         onCancel: () => {
           stopConfirmOpenRef.current = false;
           stopConfirmRef.current = null;
+          stopConfirmSessionKeyRef.current = null;
         },
         afterClose: () => {
           stopConfirmOpenRef.current = false;
           stopConfirmRef.current = null;
+          stopConfirmSessionKeyRef.current = null;
         },
       });
     },
     playSfx,
     onSessionCompleted: () => refreshAfterSessionCompletedRef.current(),
   });
+  latestControllerStateRef.current = controller.state;
 
   const [clockJumpSnapshot, setClockJumpSnapshot] = React.useState<FocusSessionSnapshot | null>(null);
   const clockJumpNoticeKeyRef = React.useRef<string | null>(null);
+  const liveStartedAtMs = clockJumpSnapshot?.startedAtMs ?? null;
+  latestLiveStartedAtMsRef.current = liveStartedAtMs;
+
+  const controllerStatus = controller.state.status;
+  const controllerMode = controller.state.mode;
+  const controllerCyclePhase = controller.state.cycle?.phase;
+  const controllerCycleRoundInSet = controller.state.cycle?.roundInSet;
+  const controllerCycleSetIndex = controller.state.cycle?.setIndex;
+
+  React.useEffect(() => {
+    if (!stopConfirmOpenRef.current) return;
+    const isRunningOrPaused =
+      controllerStatus === 'running' || controllerStatus === 'paused';
+    const currentKey = getStopConfirmSessionKey(
+      {
+        mode: controllerMode,
+        cycle: controllerCyclePhase
+          ? {
+              phase: controllerCyclePhase,
+              roundInSet: controllerCycleRoundInSet ?? 0,
+              setIndex: controllerCycleSetIndex ?? 0,
+              roundsPerSet: 0,
+              totalSets: 0,
+              completedFocusRounds: 0,
+              plannedFocusRounds: 0,
+            }
+          : null,
+      },
+      liveStartedAtMs,
+    );
+    if (!isRunningOrPaused || currentKey !== stopConfirmSessionKeyRef.current) {
+      stopConfirmRef.current?.destroy();
+      stopConfirmRef.current = null;
+      stopConfirmOpenRef.current = false;
+      stopConfirmSessionKeyRef.current = null;
+    }
+  }, [
+    controllerCyclePhase,
+    controllerCycleRoundInSet,
+    controllerCycleSetIndex,
+    controllerMode,
+    controllerStatus,
+    liveStartedAtMs,
+  ]);
 
   React.useEffect(() => {
     const api = typeof window === 'undefined' ? undefined : window.electronAPI;

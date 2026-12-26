@@ -6,7 +6,8 @@ import { invalidateRawDbSnapshot } from '../services/dbSnapshot';
 import { isDBGenerationConflictError } from '../services/db';
 import { enqueueCollectionOp, enqueueCollectionsOp } from '../utils/commandQueue';
 import { formatLogicalDate, normalizeDayStartHour } from '../utils/logicalDate';
-import { findActiveHabitRecord } from '../utils/syncFilters';
+import { MAX_SAFE_PROGRESS_VALUE } from '../utils/progressTime';
+import { findActiveHabitRecord, isActiveHabit } from '../utils/syncFilters';
 
 export interface UpsertHabitRecordInput {
   id?: string;
@@ -55,11 +56,18 @@ export interface SoftDeleteHabitRecordResult {
   records: HabitRecord[];
 }
 
+const normalizeHabitNumericValue = (value: number): number =>
+  Math.round(value * 1_000_000) / 1_000_000;
+
+const isHabitGoalReached = (value: number, goal: number): boolean => value + 1e-9 >= goal;
+
 const normalizeHabitGoal = (goal: unknown, type?: Habit['type']): number => {
   if (type === 'boolean') {
     return 1;
   }
-  return typeof goal === 'number' && Number.isFinite(goal) && goal > 0 ? goal : 1;
+  return typeof goal === 'number' && Number.isFinite(goal) && goal > 0
+    ? normalizeHabitNumericValue(goal)
+    : 1;
 };
 
 export const createHabitCommands = (
@@ -106,12 +114,18 @@ export const createHabitCommands = (
         if (typeof input.value !== 'number' || !Number.isFinite(input.value)) {
           throw new Error('习惯记录数值无效');
         }
-        const safeValue = Math.max(0, input.value);
+        if (input.value > MAX_SAFE_PROGRESS_VALUE) {
+          throw new Error('习惯记录数值超出允许范围');
+        }
+        const safeValue = normalizeHabitNumericValue(Math.max(0, input.value));
         const [habits, records] = await Promise.all([
           repository.readHabits(),
           repository.readHabitRecords(),
         ]);
         const habit = habits.find((item) => item.id === input.habitId);
+        if (!habit || !isActiveHabit(habit)) {
+          throw new Error('该习惯不存在或已归档删除');
+        }
 
         const sanitizedInputId =
           input.id && !input.id.startsWith('optimistic:') ? input.id : undefined;
@@ -127,9 +141,11 @@ export const createHabitCommands = (
               (record) => record.habitId === input.habitId && record.date === input.date,
             );
 
-        const completed = habit
-          ? safeValue >= normalizeHabitGoal(habit.goal, habit.type)
-          : existing?.completed ?? false;
+        const isReusingDeleted = Boolean(existing?.deletedAt);
+        const completed = isHabitGoalReached(
+          safeValue,
+          normalizeHabitGoal(habit.goal, habit.type),
+        );
         const record: HabitRecord = existing
           ? {
               ...existing,
@@ -137,8 +153,10 @@ export const createHabitCommands = (
               date: input.date,
               value: safeValue,
               completed,
-              note: input.note !== undefined ? input.note : existing.note,
-              createdAt: existing.createdAt ?? nowIso,
+              note: isReusingDeleted
+                ? input.note
+                : (input.note !== undefined ? input.note : existing.note),
+              createdAt: isReusingDeleted ? nowIso : (existing.createdAt ?? nowIso),
               updatedAt: nowIso,
               deletedAt: null,
             }
@@ -173,11 +191,17 @@ export const createHabitCommands = (
         if (typeof input.delta !== 'number' || !Number.isFinite(input.delta)) {
           throw new Error('习惯增量数值无效');
         }
+        if (Math.abs(input.delta) > MAX_SAFE_PROGRESS_VALUE) {
+          throw new Error('习惯增量数值超出允许范围');
+        }
         const [habits, records] = await Promise.all([
           repository.readHabits(),
           repository.readHabitRecords(),
         ]);
         const habit = habits.find((item) => item.id === input.habitId);
+        if (!habit || !isActiveHabit(habit)) {
+          throw new Error('该习惯不存在或已归档删除');
+        }
         const activeExisting = findActiveHabitRecord(records, input.habitId, input.date);
         const fallbackExisting = activeExisting
           ?? [...records]
@@ -189,10 +213,15 @@ export const createHabitCommands = (
           activeExisting && typeof activeExisting.value === 'number' && Number.isFinite(activeExisting.value)
             ? Math.max(0, activeExisting.value)
             : 0;
-        const nextValue = Math.max(0, baseValue + input.delta);
-        const completed = habit
-          ? nextValue >= normalizeHabitGoal(habit.goal, habit.type)
-          : fallbackExisting?.completed ?? false;
+        const nextValue = normalizeHabitNumericValue(Math.max(0, baseValue + input.delta));
+        if (!Number.isFinite(nextValue) || nextValue > MAX_SAFE_PROGRESS_VALUE) {
+          throw new Error('习惯增量数值超出允许范围');
+        }
+        const isReusingDeleted = Boolean(fallbackExisting?.deletedAt);
+        const completed = isHabitGoalReached(
+          nextValue,
+          normalizeHabitGoal(habit.goal, habit.type),
+        );
         const record: HabitRecord = fallbackExisting
           ? {
               ...fallbackExisting,
@@ -200,8 +229,10 @@ export const createHabitCommands = (
               date: input.date,
               value: nextValue,
               completed,
-              note: input.note !== undefined ? input.note : fallbackExisting.note,
-              createdAt: fallbackExisting.createdAt ?? nowIso,
+              note: isReusingDeleted
+                ? input.note
+                : (input.note !== undefined ? input.note : fallbackExisting.note),
+              createdAt: isReusingDeleted ? nowIso : (fallbackExisting.createdAt ?? nowIso),
               updatedAt: nowIso,
               deletedAt: null,
             }
@@ -301,9 +332,9 @@ export const createHabitCommands = (
             }
             const safeValue =
               typeof record.value === 'number' && Number.isFinite(record.value)
-                ? Math.max(0, record.value)
+                ? normalizeHabitNumericValue(Math.max(0, record.value))
                 : 0;
-            const nextCompleted = safeValue >= normalizedHabit.goal;
+            const nextCompleted = isHabitGoalReached(safeValue, normalizedHabit.goal);
             if (record.completed === nextCompleted) {
               return record;
             }
@@ -328,10 +359,17 @@ export const createHabitCommands = (
             const existingHabit = habits.find((item) => item.id === habit.id);
             if (
               options?.rejectIfDeleted
-              && existingHabit
-              && (existingHabit.deletedAt || existingHabit.archived)
+              && (!existingHabit || existingHabit.deletedAt || existingHabit.archived)
             ) {
               throw new Error('该习惯已被删除或归档');
+            }
+            const resolvedType = habit.type ?? existingHabit?.type;
+            if (
+              resolvedType !== 'boolean'
+              && typeof habit.goal === 'number'
+              && (!Number.isFinite(habit.goal) || habit.goal > MAX_SAFE_PROGRESS_VALUE)
+            ) {
+              throw new Error('习惯目标数值超出允许范围');
             }
             const normalizedHabit = normalizeHabitForSave(habit, nowIso, existingHabit);
             const created = !existingHabit;
@@ -386,8 +424,19 @@ export const createHabitCommands = (
         }
         const habits = await repository.readHabits();
         const existingHabit = habits.find((item) => item.id === habit.id);
-        if (options?.rejectIfDeleted && existingHabit && (existingHabit.deletedAt || existingHabit.archived)) {
+        if (
+          options?.rejectIfDeleted
+          && (!existingHabit || existingHabit.deletedAt || existingHabit.archived)
+        ) {
           throw new Error('该习惯已被删除或归档');
+        }
+        const resolvedType = habit.type ?? existingHabit?.type;
+        if (
+          resolvedType !== 'boolean'
+          && typeof habit.goal === 'number'
+          && (!Number.isFinite(habit.goal) || habit.goal > MAX_SAFE_PROGRESS_VALUE)
+        ) {
+          throw new Error('习惯目标数值超出允许范围');
         }
         const normalizedHabit = normalizeHabitForSave(habit, nowIso, existingHabit);
         const created = !existingHabit;

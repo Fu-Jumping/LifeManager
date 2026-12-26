@@ -65,7 +65,8 @@ const formatHabitFrequency = (habit: Habit) => {
   return '每日';
 };
 
-const formatRecordValue = (value: number) => Number.isInteger(value) ? String(value) : value.toFixed(1).replace(/\.0$/, '');
+const formatRecordValue = (value: number) =>
+  Number.isInteger(value) ? String(value) : String(Number(value.toFixed(2)));
 
 const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
   habits,
@@ -255,6 +256,8 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
     const isMainDisabled = isSelectedFuture || isMainPending || isDeleting;
     const isNumericHabit = habit.type === 'count' || habit.type === 'time';
     const currentValue = record?.value ?? 0;
+    const isAtMaxProgress = currentValue >= MAX_SAFE_PROGRESS_VALUE;
+    const isQuickAddDisabled = isMainDisabled || isAtMaxProgress;
     const isValuePopoverOpen = valuePopoverHabitId === habit.id;
     // 近 7 天打卡点（LOCATIONS 4.0.3 合同）：以选中日（且不越过逻辑今天）收尾的滚动 7 天，读取真实 HabitRecord。
     const recentEndDate = isSelectedFuture ? logicalToday : selectedDate.startOf('day');
@@ -352,12 +355,13 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
               <button
                 type="button"
                 className="pc-habit-quick-btn"
-                disabled={isMainDisabled}
-                title={isSelectedFuture ? '未到打卡日期' : `+1 ${habit.unit}`}
+                disabled={isQuickAddDisabled}
+                aria-disabled={isQuickAddDisabled || undefined}
+                title={isSelectedFuture ? '未到打卡日期' : isAtMaxProgress ? '已达最大数值上限' : `+1 ${habit.unit}`}
                 aria-label={`增加${habit.title}进度`}
                 onClick={() => {
-                  if (isMainDisabled) return;
-                  void onCheckIn(habit, currentValue + 1);
+                  if (isQuickAddDisabled) return;
+                  void onCheckIn(habit, Math.min(MAX_SAFE_PROGRESS_VALUE, currentValue + 1));
                 }}
               >
                 +1
@@ -667,7 +671,7 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
             <div className="pc-manage-row" key={habit.id}>
               <div className="pc-manage-row__info">
                 <strong>{habit.title}</strong>
-                <span>{habitTypeLabel[habit.type]} · {formatHabitFrequency(habit)} · 目标 {habit.goal} {habit.unit}</span>
+                <span>{habitTypeLabel[habit.type]} · {formatHabitFrequency(habit)} · 目标 {formatRecordValue(habit.goal)} {habit.unit}</span>
               </div>
               <div className="pc-manage-row__actions">
                 <button

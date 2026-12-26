@@ -774,7 +774,7 @@ export const createFocusCommands = (
       let changed = false;
       const updatedLogs = snapshot.focusLogs.map((item) => {
         const snapshotLog = snapshotById.get(item.id);
-        if (!snapshotLog || (!item.deletedAt && snapshotLog.deletedAt === item.deletedAt)) {
+        if (!snapshotLog || !item.deletedAt) {
           return item;
         }
 

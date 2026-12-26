@@ -22,7 +22,7 @@ type FocusTimerAudioPanelProps = {
   onImportFolder: () => void;
   onNextTrack?: () => void;
   onAudioModeChange: (mode: 'sequence' | 'random' | 'single') => void;
-  onVolumeChange: (value: number) => void;
+  onVolumeChange: (value: number, options?: { dragging?: boolean }) => void;
   onVolumeCommit: (value: number) => void | Promise<void>;
   onSelectNoise: (noiseId: string) => void;
   onRemoveNoise: (noiseId: string) => void;
@@ -39,6 +39,13 @@ const PLAY_MODES: Array<{ value: 'sequence' | 'random' | 'single'; label: string
  * 容器外观由 .focus-timer-panel（focus-pop 形态）承载；导入（文件 + 文件夹）、删除、
  * 音量持久化与草稿-提交合同全部保留。
  */
+const getSingleVolume = (nextValue: number | number[] | null): number | null => {
+  if (typeof nextValue === 'number' && Number.isFinite(nextValue)) {
+    return nextValue;
+  }
+  return null;
+};
+
 const FocusTimerAudioPanel: React.FC<FocusTimerAudioPanelProps> = ({
   isPlayingNoise,
   audioMode,
@@ -54,8 +61,78 @@ const FocusTimerAudioPanel: React.FC<FocusTimerAudioPanelProps> = ({
   onVolumeCommit,
   onSelectNoise,
   onRemoveNoise,
-}) => (
-  <div className="focus-audio-panel">
+}) => {
+  const isSlidingRef = React.useRef(false);
+  const hasPendingSlideCommitRef = React.useRef(false);
+  const draftVolumeRef = React.useRef(volume);
+  const committedVolumeRef = React.useRef(volume);
+  const onVolumeChangeRef = React.useRef(onVolumeChange);
+
+  React.useEffect(() => {
+    onVolumeChangeRef.current = onVolumeChange;
+  }, [onVolumeChange]);
+
+  React.useEffect(() => {
+    if (!isSlidingRef.current) {
+      hasPendingSlideCommitRef.current = false;
+      draftVolumeRef.current = volume;
+      committedVolumeRef.current = volume;
+    }
+  }, [volume]);
+
+  React.useEffect(() => () => {
+    if (isSlidingRef.current || hasPendingSlideCommitRef.current) {
+      isSlidingRef.current = false;
+      hasPendingSlideCommitRef.current = false;
+      onVolumeChangeRef.current(draftVolumeRef.current, { dragging: false });
+    }
+  }, []);
+
+  const commitDraftVolume = React.useCallback(() => {
+    if (!isSlidingRef.current && !hasPendingSlideCommitRef.current) return;
+    isSlidingRef.current = false;
+    hasPendingSlideCommitRef.current = false;
+    const nextVolume = draftVolumeRef.current;
+    committedVolumeRef.current = nextVolume;
+    void onVolumeCommit(nextVolume);
+  }, [onVolumeCommit]);
+
+  const handleSliderChange = (nextValue: number | number[]) => {
+    const singleValue = getSingleVolume(nextValue);
+    if (singleValue === null) return;
+    isSlidingRef.current = true;
+    hasPendingSlideCommitRef.current = true;
+    draftVolumeRef.current = singleValue;
+    onVolumeChange(singleValue, { dragging: true });
+  };
+
+  const handleSliderChangeComplete = (nextValue: number | number[]) => {
+    const singleValue = getSingleVolume(nextValue);
+    if (singleValue === null) {
+      if (isSlidingRef.current || hasPendingSlideCommitRef.current) {
+        isSlidingRef.current = false;
+        hasPendingSlideCommitRef.current = false;
+        onVolumeChange(draftVolumeRef.current, { dragging: false });
+      }
+      return;
+    }
+    if (hasPendingSlideCommitRef.current || isSlidingRef.current) {
+      isSlidingRef.current = false;
+      hasPendingSlideCommitRef.current = false;
+      const nextVolume = draftVolumeRef.current;
+      committedVolumeRef.current = nextVolume;
+      void onVolumeCommit(nextVolume);
+      return;
+    }
+    if (singleValue !== volume && singleValue !== committedVolumeRef.current) {
+      draftVolumeRef.current = singleValue;
+      committedVolumeRef.current = singleValue;
+      void onVolumeCommit(singleValue);
+    }
+  };
+
+  return (
+    <div className="focus-audio-panel">
     <div className="focus-pop__head">
       <strong>背景音</strong>
       <span className="focus-audio-panel__imports">
@@ -158,18 +235,26 @@ const FocusTimerAudioPanel: React.FC<FocusTimerAudioPanelProps> = ({
       >
         {isPlayingNoise ? <FocusIconSpeakerOn /> : <FocusIconSpeakerOff />}
       </button>
-      <Slider
-        data-testid="focus-volume-slider"
-        className="focus-volume-slider"
-        min={0}
-        max={100}
-        value={volume}
-        onChange={(value) => onVolumeChange(Array.isArray(value) ? value[0] : value)}
-        onChangeComplete={(value) => void onVolumeCommit(Array.isArray(value) ? value[0] : value)}
-      />
+      <div
+        style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center' }}
+        onPointerUpCapture={commitDraftVolume}
+        onBlurCapture={commitDraftVolume}
+        onKeyUpCapture={commitDraftVolume}
+      >
+        <Slider
+          data-testid="focus-volume-slider"
+          className="focus-volume-slider"
+          min={0}
+          max={100}
+          value={volume}
+          onChange={handleSliderChange}
+          onChangeComplete={handleSliderChangeComplete}
+        />
+      </div>
       <span id="focus-volume-val">{volume}%</span>
     </div>
   </div>
-);
+  );
+};
 
 export default FocusTimerAudioPanel;

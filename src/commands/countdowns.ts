@@ -78,7 +78,7 @@ export const createCountdownCommands = (
     const existingCountdown = input.id
       ? allCountdowns.find((countdown) => countdown.id === input.id)
       : undefined;
-    if (options?.rejectIfDeleted && existingCountdown?.deletedAt) {
+    if (options?.rejectIfDeleted && (!existingCountdown || existingCountdown.deletedAt)) {
       throw new Error('该倒数日已被删除');
     }
     const resolvedIsAllDay = isCountdownAllDay(input.targetDate, input.isAllDay);

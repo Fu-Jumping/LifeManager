@@ -319,8 +319,9 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({
         date: dateStr,
         value: nextValue,
       });
+      recordsSeqRef.current += 1;
       setRecords(result.records);
-      if (nextValue >= habit.goal) {
+      if (nextValue + 1e-9 >= habit.goal) {
         showPcToast(`已完成「${habit.title}」打卡`);
       } else if (nextValue > 0) {
         showPcToast(`已记录「${habit.title}」进度`);
@@ -342,7 +343,10 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({
     setDeletingHabitIds(new Set(deletingHabitIdsRef.current));
     try {
       const result = await archiveHabit(habit.id);
-      if (result.habits) setHabits(result.habits);
+      if (result.habits) {
+        habitsSeqRef.current += 1;
+        setHabits(result.habits);
+      }
       if (selectedStatsHabitId === habit.id) {
         setStatsVisible(false);
         setSelectedStatsHabitId(null);
@@ -378,7 +382,12 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({
         };
     try {
       const result = await saveHabit(nextHabit, nowIso, existingHabit ? { rejectIfDeleted: true } : undefined);
+      habitsSeqRef.current += 1;
       setHabits(result.habits);
+      if (result.records) {
+        recordsSeqRef.current += 1;
+        setRecords(result.records);
+      }
       setIsFormVisible(false);
       setEditingHabit(null);
       showPcToast(existingHabit ? '已更新习惯' : '已添加习惯');

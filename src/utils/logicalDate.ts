@@ -6,6 +6,29 @@ const MINUTES_PER_DAY = 1440;
 const HALF_DAY_MINUTES = 720;
 const CALENDAR_DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
 const HOUR_MINUTE_PATTERN = /^(\d{1,2}):(\d{2})(?::(\d{2}))?$/;
+const MIN_CALENDAR_YEAR = 1;
+const MAX_CALENDAR_YEAR = 9999;
+
+export function buildLocalDate(
+  year: number,
+  monthZeroBased: number,
+  day: number,
+  hour = 0,
+  minute = 0,
+  second = 0,
+  ms = 0,
+): Date {
+  const date = new Date(0);
+  date.setFullYear(year, monthZeroBased, day);
+  date.setHours(hour, minute, second, ms);
+  return date;
+}
+
+function toUtcDayMs(year: number, monthZeroBased: number, day: number): number {
+  const utcDate = new Date(0);
+  utcDate.setUTCFullYear(year, monthZeroBased, day);
+  return utcDate.getTime();
+}
 
 export interface ParsedHourMinute {
   hour: number;
@@ -43,11 +66,19 @@ export function parsePureCalendarDateParts(ymd: string): ParsedCalendarDateParts
   const year = Number(match[1]);
   const month = Number(match[2]);
   const day = Number(match[3]);
-  if (month < 1 || month > 12 || day < 1 || day > 31) {
+  if (
+    year < MIN_CALENDAR_YEAR
+    || year > MAX_CALENDAR_YEAR
+    || month < 1
+    || month > 12
+    || day < 1
+    || day > 31
+  ) {
     return null;
   }
 
-  const utcDate = new Date(Date.UTC(year, month - 1, day));
+  const utcDate = new Date(0);
+  utcDate.setUTCFullYear(year, month - 1, day);
   if (
     utcDate.getUTCFullYear() !== year
     || utcDate.getUTCMonth() !== month - 1
@@ -71,7 +102,7 @@ export function diffCalendarDaysUtc(fromYmd: string, toYmd: string): number | nu
   }
 
   return (
-    (Date.UTC(to.year, to.month - 1, to.day) - Date.UTC(from.year, from.month - 1, from.day))
+    (toUtcDayMs(to.year, to.month - 1, to.day) - toUtcDayMs(from.year, from.month - 1, from.day))
     / MS_PER_DAY
   );
 }
@@ -127,15 +158,23 @@ export function parseStrictDateInput(input: dayjs.ConfigType): dayjs.Dayjs | nul
       return null;
     }
 
-    const prefixMatch = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[T\s].*)?$/.exec(trimmed);
+    const prefixMatch = /^(\d{4,})[-/](\d{1,2})[-/](\d{1,2})(?:[T\s].*)?$/.exec(trimmed);
     if (prefixMatch) {
       const year = Number(prefixMatch[1]);
       const month = Number(prefixMatch[2]);
       const day = Number(prefixMatch[3]);
-      if (month < 1 || month > 12 || day < 1 || day > 31) {
+      if (
+        year < MIN_CALENDAR_YEAR
+        || year > MAX_CALENDAR_YEAR
+        || month < 1
+        || month > 12
+        || day < 1
+        || day > 31
+      ) {
         return null;
       }
-      const utcDate = new Date(Date.UTC(year, month - 1, day));
+      const utcDate = new Date(0);
+      utcDate.setUTCFullYear(year, month - 1, day);
       if (
         utcDate.getUTCFullYear() !== year
         || utcDate.getUTCMonth() !== month - 1
@@ -145,16 +184,26 @@ export function parseStrictDateInput(input: dayjs.ConfigType): dayjs.Dayjs | nul
       }
 
       if (/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/.test(trimmed)) {
-        const localDate = new Date(year, month - 1, day, 0, 0, 0, 0);
-        if (year < 100) {
-          localDate.setFullYear(year);
+        return dayjs(buildLocalDate(year, month - 1, day));
+      }
+
+      const localDateTimeMatch = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})\s+(\d{1,2}):(\d{2})(?::(\d{2}))?$/.exec(trimmed);
+      if (localDateTimeMatch) {
+        const hour = Number(localDateTimeMatch[4]);
+        const minute = Number(localDateTimeMatch[5]);
+        const second = localDateTimeMatch[6] !== undefined ? Number(localDateTimeMatch[6]) : 0;
+        if (hour < 0 || hour > 23 || minute < 0 || minute > 59 || second < 0 || second > 59) {
+          return null;
         }
-        return dayjs(localDate);
+        return dayjs(buildLocalDate(year, month - 1, day, hour, minute, second));
       }
     }
 
     const parsed = dayjs(trimmed);
-    return parsed.isValid() ? parsed : null;
+    if (!parsed.isValid() || parsed.year() < MIN_CALENDAR_YEAR || parsed.year() > MAX_CALENDAR_YEAR) {
+      return null;
+    }
+    return parsed;
   }
 
   if (typeof input === 'number' && !Number.isFinite(input)) {
@@ -162,7 +211,10 @@ export function parseStrictDateInput(input: dayjs.ConfigType): dayjs.Dayjs | nul
   }
 
   const parsed = dayjs(input);
-  return parsed.isValid() ? parsed : null;
+  if (!parsed.isValid() || parsed.year() < MIN_CALENDAR_YEAR || parsed.year() > MAX_CALENDAR_YEAR) {
+    return null;
+  }
+  return parsed;
 }
 
 export function resolveLogicalDate(
@@ -223,6 +275,7 @@ export function resolveLogicalDateTime(
   timeStr: string,
   dayStartHour?: number,
   dateKind: 'physical' | 'logical' = 'physical',
+  options?: { rejectDstGap?: boolean },
 ): dayjs.Dayjs {
   if (!isValidCalendarDate(dateStr)) {
     return dayjs(NaN);
@@ -235,17 +288,28 @@ export function resolveLogicalDateTime(
 
   const [year, month, day] = dateStr.split('-').map(Number);
   const normalizedHour = normalizeDayStartHour(dayStartHour);
-  let dateObj = dayjs(new Date(year, month - 1, day, 0, 0, 0, 0));
+  let dateObj = dayjs(buildLocalDate(year, month - 1, day));
 
   if (dateKind === 'logical' && parsedTime.totalMinutes < normalizedHour * 60) {
     dateObj = dateObj.add(1, 'day');
   }
 
   if (parsedTime.hour === 24) {
-    return dateObj.add(1, 'day').hour(0).minute(0).second(0).millisecond(0);
+    const resolved24 = dateObj.add(1, 'day').hour(0).minute(0).second(0).millisecond(0);
+    if (options?.rejectDstGap && (resolved24.hour() !== 0 || resolved24.minute() !== 0)) {
+      return dayjs(NaN);
+    }
+    return resolved24;
   }
 
-  return dateObj.hour(parsedTime.hour).minute(parsedTime.minute).second(0).millisecond(0);
+  const resolved = dateObj.hour(parsedTime.hour).minute(parsedTime.minute).second(0).millisecond(0);
+  if (
+    options?.rejectDstGap
+    && (resolved.hour() !== parsedTime.hour || resolved.minute() !== parsedTime.minute)
+  ) {
+    return dayjs(NaN);
+  }
+  return resolved;
 }
 
 export function toLogicalDayMinutes(timeStr: string, dayStartHour?: number): number {

@@ -1,5 +1,5 @@
 import React from 'react';
-import type { FocusSessionLastEvent } from '../../shared/focusSessionTypes';
+import type { FocusSessionLastEvent, FocusSessionSnapshot } from '../../shared/focusSessionTypes';
 import type {
   FocusSelection,
   FocusTimerMode,
@@ -62,6 +62,16 @@ const isSameSelection = (left: FocusSelection, right: FocusSelection): boolean =
   if (left.type === 'habit' && right.type === 'habit') return left.habitId === right.habitId;
   return true;
 };
+
+const getSnapshotSessionKey = (
+  snap: Pick<FocusSessionSnapshot, 'mode' | 'startedAtMs' | 'cycle'>,
+): string => [
+  snap.mode,
+  snap.startedAtMs ?? '',
+  snap.cycle?.phase ?? 'none',
+  snap.cycle?.roundInSet ?? 0,
+  snap.cycle?.setIndex ?? 0,
+].join(':');
 
 const hasPendingExternalStart = (): boolean => {
   if (typeof window === 'undefined') return false;
@@ -395,11 +405,19 @@ export const useFocusTimerController = (
   }, [bridge, options, snapshot.status]);
 
   const requestStop = React.useCallback(() => {
-    if (snapshot.status !== 'running' && snapshot.status !== 'paused') return;
+    const openingSnapshot = latestSnapshotRef.current;
+    if (openingSnapshot.status !== 'running' && openingSnapshot.status !== 'paused') return;
+    const openedSessionKey = getSnapshotSessionKey(openingSnapshot);
     options.confirmStop({
       onOk: async () => {
+        const latestBeforeStop = latestSnapshotRef.current;
+        if (
+          (latestBeforeStop.status !== 'running' && latestBeforeStop.status !== 'paused')
+          || getSnapshotSessionKey(latestBeforeStop) !== openedSessionKey
+        ) {
+          return;
+        }
         try {
-          const latestBeforeStop = latestSnapshotRef.current;
           const stoppedSnapshot = await bridge.stop({ save: true });
           if (stoppedSnapshot.lastStopSaved === true) {
             options.playSfx('end');
@@ -418,7 +436,7 @@ export const useFocusTimerController = (
         }
       },
     });
-  }, [bridge, options, snapshot.status]);
+  }, [bridge, options]);
 
   const showFloating = React.useCallback(async () => {
     if (actionInFlightRef.current) return false;

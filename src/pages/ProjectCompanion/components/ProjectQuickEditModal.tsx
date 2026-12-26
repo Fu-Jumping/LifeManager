@@ -10,7 +10,7 @@ import { isProjectTask, resolveProjectStartDate, syncProjectTask } from '../../.
 import { getUnitTypeForTask } from '../../../services/progressRecords';
 import { softDeleteTask } from '../../../commands/tasks';
 import { saveProjectTaskModeUpdate } from '../../../commands/taskProgress';
-import { fromMinutes, toMinutes } from '../../../utils/progressTime';
+import { MAX_SAFE_PROGRESS_VALUE, fromMinutes, getMaxProgressInputValue, toMinutes } from '../../../utils/progressTime';
 import { useLogicalToday } from '../../../hooks/useLogicalToday';
 import type { ProjectKind, Task } from '../../../types';
 import { PaperModal, paperFloatingPanelClassNames, paperModalCompatClassNames } from '../../../components/paper';
@@ -50,8 +50,13 @@ interface QuickFormValues {
 type NumberFieldName = 'total' | 'step';
 
 const MIN_STEPPER_VALUE = 1;
-const MIN_HOUR_STEPPER_VALUE = 0.5;
-const MAX_STEPPER_VALUE = 99999;
+const MIN_HOUR_STEPPER_VALUE = fromMinutes(1, '小时');
+const STRICT_INTEGER_PATTERN = /^[+-]?\d+$/;
+const STRICT_DECIMAL_PATTERN = /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/;
+
+const getMaxStepperValue = (kind?: ProjectAdvanceKind, unit?: string): number => (
+  getMaxProgressInputValue(unit, kind === '时长累计')
+);
 
 const normalizeHourStepperValue = (value: number): number => {
   const mins = toMinutes(value, '小时');
@@ -91,7 +96,7 @@ const QuickEditStepper: React.FC<QuickEditStepperProps> = ({
   value,
   draft,
   min = MIN_STEPPER_VALUE,
-  max = MAX_STEPPER_VALUE,
+  max = MAX_SAFE_PROGRESS_VALUE,
   delta = 1,
   allowDecimal = false,
   ariaLabel,
@@ -163,9 +168,18 @@ const ProjectQuickEditModal: React.FC<ProjectQuickEditModalProps> = ({
   const formDirtyRef = useRef(false);
   const [snapshotTask, setSnapshotTask] = useState<Task | null>(task ?? null);
   const [numberDrafts, setNumberDrafts] = useState<Partial<Record<NumberFieldName, string>>>({});
+  const numberDraftsRef = useRef<Partial<Record<NumberFieldName, string>>>({});
   const initialStepRef = useRef(initialStep);
   initialStepRef.current = initialStep;
   const prevTimeUnitRef = useRef<ProjectTimeUnit>('分钟');
+
+  const updateNumberDrafts = (
+    updater: (prev: Partial<Record<NumberFieldName, string>>) => Partial<Record<NumberFieldName, string>>,
+  ) => {
+    const next = updater(numberDraftsRef.current);
+    numberDraftsRef.current = next;
+    setNumberDrafts(next);
+  };
 
   // 关闭动画期间维持上次打开时的 task，防止标题与删除按钮闪变。
   const displayTask = open ? (task ?? null) : snapshotTask;
@@ -184,6 +198,7 @@ const ProjectQuickEditModal: React.FC<ProjectQuickEditModalProps> = ({
     setDeleting(false);
     setSnapshotTask(task ?? null);
     form.resetFields();
+    numberDraftsRef.current = {};
     setNumberDrafts({});
     if (task) {
       const config = task.progressConfig;
@@ -198,7 +213,7 @@ const ProjectQuickEditModal: React.FC<ProjectQuickEditModalProps> = ({
         title: task.title,
         kind,
         unit,
-        total: config?.total || 10,
+        total: typeof config?.total === 'number' && Number.isFinite(config.total) ? config.total : 10,
         step: initialStepRef.current ?? fallbackStep,
         endDate: task.endDate ? dayjs(task.endDate) : undefined,
         color: task.color || PROJECT_SWATCH_COLORS[0].color,
@@ -221,11 +236,16 @@ const ProjectQuickEditModal: React.FC<ProjectQuickEditModalProps> = ({
 
   // 推进方式联动默认（原型行 33992-34000）。覆盖 Form.Item 注入 onChange 时需自行写回 kind 值。
   const handleKindChange = (kind: ProjectAdvanceKind) => {
+    numberDraftsRef.current = {};
     setNumberDrafts({});
     const defaults = kindDefaults(kind);
     prevTimeUnitRef.current = normalizeTimeUnit(defaults.unit);
     form.setFieldsValue({ kind, ...defaults });
-    form.setFields([{ name: 'unit', errors: [] }]);
+    form.setFields([
+      { name: 'unit', errors: [] },
+      { name: 'total', errors: [] },
+      { name: 'step', errors: [] },
+    ]);
   };
 
   // 分钟 <-> 小时单位切换时，自动换算合理的默认总量与步长。
@@ -233,32 +253,39 @@ const ProjectQuickEditModal: React.FC<ProjectQuickEditModalProps> = ({
   const handleTimeUnitChange = (nextUnit: ProjectTimeUnit) => {
     const prevUnit = prevTimeUnitRef.current;
     prevTimeUnitRef.current = nextUnit;
+    numberDraftsRef.current = {};
     setNumberDrafts({});
     if (prevUnit === nextUnit) {
       form.setFieldValue('unit', nextUnit);
       return;
     }
+    const maxVal = getMaxStepperValue('时长累计', nextUnit);
     const rawTotal = Number(form.getFieldValue('total'));
     const rawStep = Number(form.getFieldValue('step'));
     if (nextUnit === '小时') {
       const totalMinutes = Number.isFinite(rawTotal) && rawTotal > 0 ? Math.round(rawTotal) : 600;
       const stepMinutes = Number.isFinite(rawStep) && rawStep > 0 ? Math.round(rawStep) : 30;
-      const nextTotal = clampNumber(fromMinutes(totalMinutes, '小时'), MIN_HOUR_STEPPER_VALUE, MAX_STEPPER_VALUE, true);
+      const nextTotal = clampNumber(fromMinutes(totalMinutes, '小时'), MIN_HOUR_STEPPER_VALUE, maxVal, true);
       const nextStep = clampNumber(fromMinutes(stepMinutes, '小时'), MIN_HOUR_STEPPER_VALUE, nextTotal, true);
       form.setFieldsValue({ unit: nextUnit, total: nextTotal, step: nextStep });
     } else {
       const totalMinutes = Number.isFinite(rawTotal) && rawTotal > 0 ? toMinutes(rawTotal, '小时') : 600;
       const stepMinutes = Number.isFinite(rawStep) && rawStep > 0 ? toMinutes(rawStep, '小时') : 30;
-      const nextTotal = clampNumber(Number.isFinite(totalMinutes) ? totalMinutes : 600, MIN_STEPPER_VALUE, MAX_STEPPER_VALUE, false);
+      const nextTotal = clampNumber(Number.isFinite(totalMinutes) ? totalMinutes : 600, MIN_STEPPER_VALUE, maxVal, false);
       const nextStep = clampNumber(Number.isFinite(stepMinutes) ? stepMinutes : 30, MIN_STEPPER_VALUE, nextTotal, false);
       form.setFieldsValue({ unit: nextUnit, total: nextTotal, step: nextStep });
     }
+    form.setFields([
+      { name: 'total', errors: [] },
+      { name: 'step', errors: [] },
+    ]);
   };
 
   const currentKind = Form.useWatch('kind', form) as ProjectAdvanceKind | undefined;
   const currentUnit = Form.useWatch('unit', form) as string | undefined;
   const isHourUnit = currentKind === '时长累计' && currentUnit === '小时';
   const minStepperValue = isHourUnit ? MIN_HOUR_STEPPER_VALUE : MIN_STEPPER_VALUE;
+  const maxStepperValue = getMaxStepperValue(currentKind, currentUnit);
   const totalDec = currentKind === '时长累计' ? (currentUnit === '小时' ? 1 : 60) : 1;
   const stepDec = isHourUnit ? 0.5 : 1;
   const currentTotal = Form.useWatch('total', form) as number | undefined;
@@ -271,35 +298,122 @@ const ProjectQuickEditModal: React.FC<ProjectQuickEditModalProps> = ({
   const parseDraftNumber = (raw: string, allowDecimal: boolean): number => {
     const trimmed = raw.trim();
     if (!trimmed) return Number.NaN;
-    return allowDecimal ? Number(trimmed) : Number.parseInt(trimmed, 10);
+    if (allowDecimal) {
+      if (!STRICT_DECIMAL_PATTERN.test(trimmed)) return Number.NaN;
+      const parsed = Number(trimmed);
+      return Number.isFinite(parsed) ? parsed : Number.NaN;
+    }
+    if (!STRICT_INTEGER_PATTERN.test(trimmed)) return Number.NaN;
+    const parsed = Number(trimmed);
+    return Number.isFinite(parsed) && Number.isInteger(parsed) ? parsed : Number.NaN;
   };
 
-  const commitNumberDraft = (name: NumberFieldName, min: number, max: number): number => {
+  const validateNumericValue = (
+    fieldLabel: string,
+    value: unknown,
+    min: number,
+    max: number,
+    allowDecimal: boolean,
+  ): string | null => {
+    if (typeof value !== 'number' || !Number.isFinite(value)) {
+      return `请输入${fieldLabel}`;
+    }
+    if (!allowDecimal && !Number.isInteger(value)) {
+      return '请输入有效的整数';
+    }
+    if (value < min) {
+      return `${fieldLabel}不能小于 ${min}`;
+    }
+    if (value > max) {
+      return `${fieldLabel}不能超过 ${max}`;
+    }
+    return null;
+  };
+
+  const validateNumberField = (name: NumberFieldName) => async (_: unknown, value: unknown) => {
     const allowDecimal = isFormHourUnit();
-    const rawDraft = numberDrafts[name];
-    const currentVal = form.getFieldValue(name) as number | undefined;
-    let committed: number;
+    const kind = form.getFieldValue('kind') as ProjectAdvanceKind | undefined;
+    const unit = form.getFieldValue('unit') as string | undefined;
+    const min = allowDecimal ? MIN_HOUR_STEPPER_VALUE : MIN_STEPPER_VALUE;
+    const max = getMaxStepperValue(kind, unit);
+    const fieldLabel = name === 'total' ? '目标总量' : '单步步长';
+    const rawDraft = numberDraftsRef.current[name];
+
     if (rawDraft !== undefined) {
+      const trimmed = rawDraft.trim();
+      if (!trimmed) {
+        throw new Error(`请输入${fieldLabel}`);
+      }
       const parsed = parseDraftNumber(rawDraft, allowDecimal);
-      committed = !Number.isFinite(parsed) ? min : clampNumber(parsed, min, max, allowDecimal);
-      setNumberDrafts((prev) => {
+      if (!Number.isFinite(parsed)) {
+        throw new Error(allowDecimal ? '请输入有效的数字' : '请输入有效的整数');
+      }
+      if (parsed < min) {
+        throw new Error(`${fieldLabel}不能小于 ${min}`);
+      }
+      if (parsed > max) {
+        throw new Error(`${fieldLabel}不能超过 ${max}`);
+      }
+      return;
+    }
+
+    const valueError = validateNumericValue(fieldLabel, value, min, max, allowDecimal);
+    if (valueError) {
+      throw new Error(valueError);
+    }
+  };
+
+  const commitNumberDraft = (name: NumberFieldName, min: number, max: number): number | undefined => {
+    const allowDecimal = isFormHourUnit();
+    const rawDraft = numberDraftsRef.current[name];
+    const currentVal = form.getFieldValue(name) as number | undefined;
+    const fieldLabel = name === 'total' ? '目标总量' : '单步步长';
+
+    if (rawDraft !== undefined) {
+      const trimmed = rawDraft.trim();
+      if (!trimmed) {
+        form.setFields([{ name, errors: [`请输入${fieldLabel}`] }]);
+        return undefined;
+      }
+      const parsed = parseDraftNumber(rawDraft, allowDecimal);
+      if (!Number.isFinite(parsed)) {
+        form.setFields([{ name, errors: [allowDecimal ? '请输入有效的数字' : '请输入有效的整数'] }]);
+        return undefined;
+      }
+      if (parsed < min) {
+        form.setFields([{ name, errors: [`${fieldLabel}不能小于 ${min}`] }]);
+        return undefined;
+      }
+      if (parsed > max) {
+        form.setFields([{ name, errors: [`${fieldLabel}不能超过 ${max}`] }]);
+        return undefined;
+      }
+      const committed = clampNumber(parsed, min, max, allowDecimal);
+      updateNumberDrafts((prev) => {
         if (!(name in prev)) return prev;
         const next = { ...prev };
         delete next[name];
         return next;
       });
-    } else {
-      committed = typeof currentVal === 'number' && Number.isFinite(currentVal)
-        ? clampNumber(currentVal, min, max, allowDecimal)
-        : min;
+      form.setFieldValue(name, committed);
+      form.setFields([{ name, errors: [] }]);
+      return committed;
     }
+
+    const valueError = validateNumericValue(fieldLabel, currentVal, min, max, allowDecimal);
+    if (valueError) {
+      form.setFields([{ name, errors: [valueError] }]);
+      return undefined;
+    }
+
+    const committed = clampNumber(currentVal as number, min, max, allowDecimal);
     form.setFieldValue(name, committed);
     return committed;
   };
 
   const handleStepDelta = (name: NumberFieldName, delta: number, min: number, max: number) => {
     const allowDecimal = isFormHourUnit();
-    const rawDraft = numberDrafts[name];
+    const rawDraft = numberDraftsRef.current[name];
     const baseFromDraft = rawDraft !== undefined ? parseDraftNumber(rawDraft, allowDecimal) : Number.NaN;
     const rawCurrent = form.getFieldValue(name) as number | undefined;
     const base = Number.isFinite(baseFromDraft)
@@ -309,18 +423,19 @@ const ProjectQuickEditModal: React.FC<ProjectQuickEditModalProps> = ({
     if (next !== rawCurrent || rawDraft !== undefined) {
       formDirtyRef.current = true;
     }
-    setNumberDrafts((prev) => {
+    updateNumberDrafts((prev) => {
       if (!(name in prev)) return prev;
       const copy = { ...prev };
       delete copy[name];
       return copy;
     });
     form.setFieldValue(name, next);
+    form.setFields([{ name, errors: [] }]);
   };
 
   const handleDraftChange = (name: NumberFieldName, nextDraft: string) => {
     formDirtyRef.current = true;
-    setNumberDrafts((prev) => ({ ...prev, [name]: nextDraft }));
+    updateNumberDrafts((prev) => ({ ...prev, [name]: nextDraft }));
   };
 
   const promptTimeSpentConversion = (opts: {
@@ -372,15 +487,19 @@ const ProjectQuickEditModal: React.FC<ProjectQuickEditModalProps> = ({
     let succeeded = false;
     try {
       const formHourUnit = isFormHourUnit();
+      const formKind = form.getFieldValue('kind') as ProjectAdvanceKind | undefined;
+      const formUnit = form.getFieldValue('unit') as string | undefined;
       const formMin = formHourUnit ? MIN_HOUR_STEPPER_VALUE : MIN_STEPPER_VALUE;
-      commitNumberDraft('total', formMin, MAX_STEPPER_VALUE);
-      commitNumberDraft('step', formMin, MAX_STEPPER_VALUE);
+      const formMax = getMaxStepperValue(formKind, formUnit);
+      commitNumberDraft('total', formMin, formMax);
+      commitNumberDraft('step', formMin, formMax);
       const values = (await form.validateFields()) as QuickFormValues;
       const trimmedTitle = values.title.trim();
       const endDate = values.endDate ? values.endDate.format('YYYY-MM-DD') : undefined;
       const saveHourUnit = values.kind === '时长累计' && normalizeTimeUnit(values.unit) === '小时';
       const saveMin = saveHourUnit ? MIN_HOUR_STEPPER_VALUE : MIN_STEPPER_VALUE;
-      const clampedTotal = clampNumber(values.total, saveMin, MAX_STEPPER_VALUE, saveHourUnit);
+      const saveMax = getMaxStepperValue(values.kind, values.unit);
+      const clampedTotal = clampNumber(values.total, saveMin, saveMax, saveHourUnit);
       const clampedStep = clampNumber(values.step, saveMin, clampedTotal, saveHourUnit);
       const nextKind: ProjectKind = endDate ? 'stage' : 'continuous';
       const targetTask = task ?? snapshotTask;
@@ -452,7 +571,9 @@ const ProjectQuickEditModal: React.FC<ProjectQuickEditModalProps> = ({
               type: config.type,
               unit: config.unit,
               total: config.total,
-              ...(config.type === 'count' ? { currentCount: config.currentCount ?? 0 } : {}),
+              currentCount: config.type === 'time'
+                ? Math.round((shouldResetTimeSpent ? 0 : dbTask.timeSpent) || 0)
+                : (config.currentCount ?? 0),
               ...(prevKind === values.kind && prevConfig?.logs ? { logs: prevConfig.logs } : {}),
             };
 
@@ -498,7 +619,7 @@ const ProjectQuickEditModal: React.FC<ProjectQuickEditModalProps> = ({
                 type: config.type,
                 total: config.total,
                 unit: config.unit,
-                ...(config.type === 'count' ? { currentCount: 0 } : {}),
+                currentCount: 0,
               },
               color: values.color,
               isDailyPlan: false,
@@ -682,13 +803,21 @@ const ProjectQuickEditModal: React.FC<ProjectQuickEditModalProps> = ({
         </div>
 
         <div className="pc-dlg-grid">
-          <Form.Item name="total" label="目标总量" rules={[{ required: true, message: '请输入目标总量' }]}>
+          <Form.Item
+            name="total"
+            label="目标总量"
+            rules={[
+              { required: true, message: '请输入目标总量' },
+              { validator: validateNumberField('total') },
+            ]}
+          >
             {/* 原型弹窗步进器（原型行 24933-24947）：时长累计总量步进 ±60（小时 ±1），其余 ±1。 */}
             <QuickEditStepper
               name="total"
               value={currentTotal}
               draft={numberDrafts.total}
               min={minStepperValue}
+              max={maxStepperValue}
               delta={totalDec}
               allowDecimal={isHourUnit}
               ariaLabel="目标总量"
@@ -697,12 +826,20 @@ const ProjectQuickEditModal: React.FC<ProjectQuickEditModalProps> = ({
               onCommit={commitNumberDraft}
             />
           </Form.Item>
-          <Form.Item name="step" label="单步步长" rules={[{ required: true, message: '请输入单步步长' }]}>
+          <Form.Item
+            name="step"
+            label="单步步长"
+            rules={[
+              { required: true, message: '请输入单步步长' },
+              { validator: validateNumberField('step') },
+            ]}
+          >
             <QuickEditStepper
               name="step"
               value={currentStep}
               draft={numberDrafts.step}
               min={minStepperValue}
+              max={maxStepperValue}
               delta={stepDec}
               allowDecimal={isHourUnit}
               ariaLabel="单步步长"

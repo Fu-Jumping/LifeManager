@@ -698,10 +698,16 @@ function registerWindowIpc () {
 
     const nextFullscreen = enabled === true;
     window.setFullScreen(nextFullscreen);
-    if (mainWindow && !mainWindow.isDestroyed() && window.id === mainWindow.id) {
-      focusFloatingWindowManager?.setMainFullscreen(nextFullscreen);
+    const actualFullscreen = window.isFullScreen();
+    if (
+      mainWindow
+      && !mainWindow.isDestroyed()
+      && window.id === mainWindow.id
+      && actualFullscreen === nextFullscreen
+    ) {
+      focusFloatingWindowManager?.setMainFullscreen(actualFullscreen);
     }
-    return window.isFullScreen();
+    return actualFullscreen;
   });
 
   ipcMain.handle('app:consume-pending-open-page', (event) => {
