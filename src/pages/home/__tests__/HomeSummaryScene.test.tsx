@@ -166,7 +166,7 @@ describe('HomeSummaryScene layout', () => {
     expect(sceneCss).toContain('.lm-home-check .lm-ds-checkmark');
   });
 
-  it('renders topbar 导出总结图 button without 本周总结 even when journal card is hidden, and marks goals/habits lists with scroll edge fade', () => {
+  it('renders topbar 导出长图 button without 本周总结 even when journal card is hidden, and marks goals/habits lists with scroll edge fade', () => {
     const onExportSummary = vi.fn();
     render(
       <HomeSummaryScene
@@ -232,14 +232,52 @@ describe('HomeSummaryScene layout', () => {
     );
 
     expect(screen.queryByTestId('home-week-review-entry')).not.toBeInTheDocument();
+    const hero = screen.getByTestId('home-summary-hero');
+    expect(hero.querySelector('.lm-home-hero__topline-sep')).toBeInTheDocument();
     const exportBtn = screen.getByTestId('home-export-summary-image');
-    expect(exportBtn).toHaveTextContent('导出总结图');
+    expect(exportBtn).toHaveTextContent('导出长图');
     fireEvent.click(exportBtn);
     expect(onExportSummary).toHaveBeenCalledTimes(1);
+
+    const exportBtnBlock = getCssBlock(sceneCss, /\.lm-home-export-btn\s*\{([\s\S]*?)\n\}/);
+    expect(exportBtnBlock).not.toContain('margin-inline-start: auto');
+    expect(exportBtnBlock).toContain('height: 26px');
+    const exportBtnHoverBlock = getCssBlock(sceneCss, /\.lm-home-export-btn:hover:not\(:disabled\)\s*\{([\s\S]*?)\n\}/);
+    expect(exportBtnHoverBlock).toContain('var(--lm-paper-accent-soft)');
 
     expect(screen.getByTestId('home-goals-list')).toHaveClass('lm-scroll-fade-y');
     expect(screen.getByTestId('home-habits-list')).toHaveClass('lm-scroll-fade-y');
     expect(sceneCss).not.toContain('min-height: 440px');
+  });
+
+  it('shows 导出中… and disables click on topbar export button while exporting', () => {
+    const onExportSummary = vi.fn();
+    render(
+      <HomeHero
+        dateLabel="2026年12月25日"
+        weekdayLabel="星期五"
+        weekLabel="第 52 周"
+        currentDate="2026-12-25"
+        pastDate="2026-12-24"
+        viewMode="today"
+        greetingTitle="早上好"
+        quote="专注当下"
+        exporting
+        metrics={{ focusMinutes: 0, completedTasks: 0, totalTasks: 1, journalChars: 0, planCount: 0 }}
+        onSelectToday={vi.fn()}
+        onSelectYesterday={vi.fn()}
+        onSelectPast={vi.fn()}
+        onOpenWeek={vi.fn()}
+        onExportSummary={onExportSummary}
+      />,
+    );
+
+    const exportBtn = screen.getByTestId('home-export-summary-image');
+    expect(exportBtn).toBeDisabled();
+    expect(exportBtn).toHaveAttribute('aria-busy', 'true');
+    expect(exportBtn).toHaveTextContent('导出中…');
+    fireEvent.click(exportBtn);
+    expect(onExportSummary).not.toHaveBeenCalled();
   });
 
   it('T05-02 & T05-08: hides the 4th tomorrow metric when disabled and enforces 3-col flex/topline/@container rules', () => {

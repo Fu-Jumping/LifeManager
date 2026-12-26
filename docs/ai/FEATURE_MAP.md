@@ -23,7 +23,7 @@
   - 三态日期胶囊（`今日 / 昨日 / 自选`）统一滑块；接入 `useLogicalToday` 在 `dayStartHour` 跨日自动刷新并冲洗草稿
   - 首屏后切日期不再回到整页 loading；切页时先等待草稿队列落盘成功再清理 `clearRendererDirty`
   - 页面滚动容器接入 transient scrollbar；历史日期通过 `onAIContextStateChange` 实时同步给全局 AI 入口
-  - 顶栏新增「导出总结图」按钮；全部 4 套导出长图（`DailySummaryExport` / `WeeklySummaryExport` / `MonthlySummaryExport` / `RangeSummaryExport`）已于 2026-12-25 按新版原型重构为统一 `1080px` 宽、自动跟随浅/深色与 6 套主题色的纯前端排版长图（共享内核 `src/components/summary-export/*`，`scripts/visual-qa/summary-export-v2-check.mjs` 负责 13 场景真实 `html2canvas` 验收）
+  - 顶栏新增「导出长图」按钮（紧跟日期与周次右侧细竖线后，`26px` 轻透纸面风并悬停显主题色）；全部 4 套导出长图（`DailySummaryExport` / `WeeklySummaryExport` / `MonthlySummaryExport` / `RangeSummaryExport`）已于 2026-12-25 按新版原型重构为统一 `1080px` 宽、自动跟随浅/深色与 6 套主题色的纯前端排版长图（共享内核 `src/components/summary-export/*`，`scripts/visual-qa/summary-export-v2-check.mjs` 负责 13 场景真实 `html2canvas` 验收）
 - 典型测试：
   - `src/pages/DailySummary.PastButton.test.tsx`
   - `src/pages/DailySummary.JournalLibrary.test.tsx`

@@ -2595,3 +2595,9 @@
   3. **`html2canvas` 安全渲染红线**：`exportThemeTokens.ts` 预计算 6 主题 × 浅/深色共 12 套纯 hex/rgba 令牌，严禁在 `SummaryExport.css` 使用 `color-mix()`、`mix-blend-mode` 或 `backdrop-filter`（防 `color(srgb)` 崩溃与图片偏色）；表格单元格内对勾（`ExportCheckmarkSvg`）统一输出 `data:image/svg+xml` 编码的 `<img>`（实测规避 `html2canvas` 在 `<td>` 内将内联 `<svg>` 对勾偏移裁切的缺陷）。
   4. **视觉 QA 日期锚定**：新增 `scripts/visual-qa/summary-export-v2-check.mjs`（锚定日期 `2026-12-25`），以真实 Chromium + `html2canvas` 校验 13 组场景（含日/周/月/8天/20天/365天、浅/深色、多主题与 4528px 超长日总结），并要求 `brokenImages = 0`、`colorErrors = 0` 与 `2160px` PNG 宽。
 - 关联模块：`src/components/summary-export/*` / `src/components/DailySummaryExport.tsx` / `src/components/WeeklySummaryExport.tsx` / `src/components/MonthlySummaryExport.tsx` / `src/components/RangeSummaryExport.tsx` / `src/utils/dailySummaryExport.ts` / `src/utils/exportCapture.ts` / `src/pages/DailySummary.tsx` / `src/pages/Statistics/index.tsx` / `src/pages/Calendar/components/WeeklyReviewModal.tsx` / `scripts/visual-qa/summary-export-v2-check.mjs` / `docs/plans/2026-12-25-summary-export-v2-redesign-plan.md`
+
+- 日期：2026-12-26
+- 对话类型：关键偏好（每日总结顶栏「导出长图」按钮位置与视觉样式）
+- 对话摘要：用户反馈每日总结顶栏原「导出总结图」按钮太丑，拍板选择 `11` 方案：紧跟日期与周次右侧以极细竖线隔开，采用轻透纸面风并将文案精简为「导出长图」。
+- 落地动作与当前权威规范：`HomeHero.tsx` 与 `HomeSummaryScene.css` 移除 `margin-inline-start: auto` 和生硬纯白线框 `DSButton`，改为与日期/周次同高 `26px` 的 `.lm-home-export-btn`（`color-mix` 轻透纸面底色 + 细弱边框 + 悬停柔和亮起主题强调色），导出中显示 `导出中…` 与旋转图标并禁用点击；后续不得将其重新推至中部悬空或改回纯白硬框按钮。
+- 关联模块：DailySummary / `src/pages/home/HomeHero.tsx` / `src/pages/home/HomeSummaryScene.css` / `src/pages/home/__tests__/HomeSummaryScene.test.tsx`

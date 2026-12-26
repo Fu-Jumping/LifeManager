@@ -80,7 +80,7 @@
   - `journal` 编辑/预览区（移除旧硬编码 `min-height: 440px`）
   - `goals` 目标计划列表
   - `habits` 习惯打卡列表
-- 顶栏已移除与周历入口重复的「本周总结」，新增「导出总结图」按钮（`home-export-summary-image`，复用现有导出流程，日记卡隐藏时同样可导出）；日记卡内「更多 → 导出图片」保留兼容。
+- 顶栏已移除与周历入口重复的「本周总结」，新增「导出长图」按钮（`home-export-summary-image`，紧跟日期与第 N 周右侧细竖线后，采用 `26px` 轻透纸面风并悬停显主题色，复用现有导出流程，日记卡隐藏时同样可导出）；日记卡内「更多 → 导出图片」保留兼容。
 - 导出图数据由 `buildDailySummaryExportData` 统一组织
 - 2026-12-25 起全部 4 套导出长图（每日、每周、本月、区间）统一按 `docs/design/2026-12-01-summary-export-prototype.html` 重构为 `1080px` 固定宽、内容驱动高度的 v2 纸面长图，共享内核位于 `src/components/summary-export/*`；运行时根宽固定 `1080px`，截图时读取 `scrollHeight/windowHeight`
 - 自动跟随软件当前的浅色/深色模式与 6 套主题色（`mist` / `sunrise` / `sky` / `emerald` / `sunset` / `soil`）；所有色值均预计算为纯 hex/rgba 令牌（禁用 `color-mix()` / `mix-blend-mode` / `backdrop-filter`），避免 `html2canvas` 渲染崩溃

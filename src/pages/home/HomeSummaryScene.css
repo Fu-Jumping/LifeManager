@@ -184,9 +184,60 @@ html[data-color-mode='dark'] .lm-home-palm-shadow {
   font-size: 12.5px;
 }
 
+.lm-home-hero__topline-sep {
+  width: 1px;
+  height: 12px;
+  margin: 0 2px;
+  flex: 0 0 1px;
+  background: var(--lm-paper-line-strong);
+  opacity: 0.72;
+}
+
 .lm-home-export-btn {
-  margin-inline-start: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
   flex: 0 0 auto;
+  min-height: 26px;
+  height: 26px;
+  padding: 0 10px 0 8px;
+  border: 1px solid var(--lm-paper-line);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--lm-paper-surface) 68%, transparent);
+  color: var(--lm-paper-text-secondary);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 16px;
+  white-space: nowrap;
+  box-sizing: border-box;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, transform 100ms ease;
+}
+
+.lm-home-export-btn .lm-ds-icon {
+  color: var(--lm-paper-text-tertiary);
+  transition: color 140ms ease;
+}
+
+.lm-home-export-btn:hover:not(:disabled) {
+  background: var(--lm-paper-accent-soft);
+  border-color: var(--lm-paper-accent-line);
+  color: var(--lm-paper-accent-strong);
+}
+
+.lm-home-export-btn:hover:not(:disabled) .lm-ds-icon {
+  color: var(--lm-paper-accent-strong);
+}
+
+.lm-home-export-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.lm-home-export-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 .lm-home-date-button img {
@@ -1923,6 +1974,7 @@ html[data-color-mode='dark'] .lm-home-habit.is-completed .lm-home-habit__streak 
 
   .lm-home-date-button:active,
   .lm-home-week-chip:active,
+  .lm-home-export-btn:active:not(:disabled),
   .lm-home-metric--interactive:active,
   .lm-home-date-mode:active,
   .lm-home-journal__template-btn:active,

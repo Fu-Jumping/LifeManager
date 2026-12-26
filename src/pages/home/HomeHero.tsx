@@ -3,7 +3,7 @@ import { Calendar, Popover } from 'antd';
 import dayjs from 'dayjs';
 
 import { homeV1Assets } from '../../assets/home-v1/homeV1AssetManifest';
-import { DSButton, DSCalendarWeek } from '../../components/design-system';
+import { DSCalendarWeek, FigmaIcon } from '../../components/design-system';
 import { paperFloatingPanelClassNames } from '../../components/paper';
 import { buildHomeDuration } from './homeModel';
 import type { HomeMetrics } from './homeModel';
@@ -169,21 +169,26 @@ const HomeHero: React.FC<HomeHeroProps> = ({
             <DSCalendarWeek label={weekLabel} size={16} tone="muted" />
           </button>
 
-          <DSButton
-            size="sm"
-            intent="solid"
-            mode="outlined"
-            icon="download"
+          <span className="lm-home-hero__topline-sep" aria-hidden="true" />
+
+          <button
+            type="button"
             className="lm-home-export-btn"
-            loading={Boolean(exporting)}
             disabled={Boolean(exporting) || !onExportSummary}
+            aria-busy={Boolean(exporting) || undefined}
             data-testid="home-export-summary-image"
-            aria-label="导出总结图"
+            aria-label="导出长图"
             title="导出当日总结长图"
             onClick={onExportSummary}
           >
-            导出总结图
-          </DSButton>
+            <FigmaIcon
+              name={exporting ? 'loader' : 'download'}
+              size={13}
+              spin={Boolean(exporting)}
+              aria-hidden
+            />
+            <span>{exporting ? '导出中…' : '导出长图'}</span>
+          </button>
         </div>
 
         <h1 className="lm-home-hero__title">
