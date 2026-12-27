@@ -861,8 +861,9 @@ const sanitizeNonCodeMarkdownOnce = (
       if (unclosedMatch) {
         const tagLower = unclosedMatch[1]!.toLowerCase();
         if (DANGEROUS_DROP_ELEMENT_TAGS.has(tagLower) || DANGEROUS_STRIP_TAG_ONLY.has(tagLower)) {
-          const lineEnd = withSafeLinks.indexOf('\n', i);
-          i = lineEnd >= 0 ? lineEnd : len;
+          // 仅转义未闭合起始尖括号，保留同一行与后续正文，避免 `<title` / `<select` 等普通文本截断文档
+          out += '&lt;';
+          i += 1;
           continue;
         }
       }
@@ -882,8 +883,16 @@ const sanitizeNonCodeMarkdownOnce = (
       if (closeStart >= 0) {
         i = findClosingTagEnd(withSafeLinks, closeStart);
       } else {
-        // 未闭合的高危容器标签（如 `<script>alert(1)`），丢弃至段尾以防注入
-        i = len;
+        // 未闭合的高危标签：仅在真正危险的可执行容器（script/style/iframe/object/embed/applet）上丢弃当前行；
+        // 对普通文档/模板里常见词（如 <title>、<select>、<template>、<set>）仅转义起始 `<`，绝不静默删空后半篇全文。
+        const executableTags = new Set(['script', 'style', 'iframe', 'object', 'embed', 'applet']);
+        if (executableTags.has(tagLower)) {
+          const lineEnd = withSafeLinks.indexOf('\n', parsed.endIndex);
+          i = lineEnd >= 0 ? lineEnd : len;
+        } else {
+          out += '&lt;';
+          i += 1;
+        }
       }
       continue;
     }
@@ -1125,6 +1134,10 @@ const DEFAULT_PRESERVE_UI_SELECTOR = [
   '.mdxeditor-toolbar',
   '[data-tool-cell]',
   '.cm-editor',
+  '.cm-search',
+  '.cm-panels',
+  '[class*="codeMirrorToolbar"]',
+  '[class*="tableEditor"] tfoot',
   '[class*="editImageToolbar"]',
   '[class*="imagePlaceholder"]',
   'li.task-list-item > input[type="checkbox"][disabled]',
@@ -1208,7 +1221,11 @@ const sanitizeDomElements = (
       && !isToolbarInsideEditable
       && (
         !isInsideContentEditable
-        || Boolean(element.closest('[data-tool-cell], [class*="editImageToolbar"]'))
+        || Boolean(
+          element.closest(
+            '[data-tool-cell], [class*="editImageToolbar"], [class*="codeMirrorToolbar"], [class*="tableEditor"] tfoot, .cm-search, .cm-panels',
+          ),
+        )
       ),
     );
 
@@ -1653,15 +1670,10 @@ export const createSafeMdxHtmlPlugin = (
 };
 
 const SAFE_BLOCK_INLINE_TYPOGRAPHY_STYLE_PROPERTIES = new Set<string>([
-  'color',
-  'background-color',
   'font-weight',
   'font-style',
-  'font-size',
-  'font-family',
   'text-decoration',
   'text-decoration-line',
-  'line-height',
   'vertical-align',
 ]);
 
