@@ -772,6 +772,7 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
                   }
                 }}
                 height={160}
+                readOnly={confirmLoading}
               />
             </Form.Item>
           </section>

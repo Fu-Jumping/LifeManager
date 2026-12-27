@@ -4,6 +4,7 @@ import { parseMarkdown, serializeMarkdown } from '../../utils/markdownUtils';
 import type { Block, BlockType } from '../../utils/markdownUtils';
 import { getPlainTextLengthFromHtml, sanitizeBlockInlineHtml } from '../../utils/htmlSanitize';
 import { filePathToLifeManagerFileUrl } from '../../utils/urlUtils';
+import { isImeComposingEvent } from '../../utils/interactionGuards';
 import BlockItem from './BlockItem';
 import Toolbar from './Toolbar';
 import './BlockEditor.css';
@@ -20,9 +21,25 @@ interface BlockEditorProps {
   collapsibleToolbar?: boolean;
   toolbarBackground?: string;
   placeholder?: string;
+  autoHeight?: boolean;
+  focusToEndOnContainerClick?: boolean;
 }
 
 const toolbarTooltipClassNames = { root: paperFloatingPanelClassNames.tooltip };
+const MAX_HISTORY_ENTRIES = 100;
+const TYPING_COALESCE_MS = 400;
+const STALE_ECHO_WINDOW_MS = 1000;
+const MAX_RECENT_EMITTED = 50;
+
+const cloneBlocks = (items: Block[]): Block[] => items.map((block) => ({
+  ...block,
+  ...(block.tableRows ? { tableRows: block.tableRows.map((row) => [...row]) } : {}),
+  ...(block.tableAlignments ? { tableAlignments: [...block.tableAlignments] } : {}),
+}));
+
+const isAtomicBlockType = (type: BlockType): boolean => (
+  type === 'image' || type === 'hr' || type === 'code' || type === 'table'
+);
 
 const getSafeCommandState = (command: string) => {
   const doc = document as Document & {
@@ -50,23 +67,31 @@ const runSafeCommand = (command: string) => {
   }
 };
 
-const BlockEditor: React.FC<BlockEditorProps> = ({ 
-  value, 
-  onChange, 
+const BlockEditor: React.FC<BlockEditorProps> = ({
+  value,
+  onChange,
   readOnly = false,
   hideToolbar = false,
   collapsibleToolbar = false,
   toolbarBackground = 'var(--lm-ds-bg-secondary, var(--lm-paper-surface))',
-  placeholder
+  placeholder,
+  autoHeight = false,
+  focusToEndOnContainerClick = true,
 }) => {
   const [blocks, setBlocks] = useState<Block[]>([]);
   const [isToolbarCollapsed, setIsToolbarCollapsed] = useState(false);
   const [focusedBlockId, setFocusedBlockId] = useState<string | null>(null);
   const [activeFormats, setActiveFormats] = useState<string[]>([]);
-  
-  // Ref to track the latest internally emitted markdown to avoid self-update loops
-  const lastEmittedMarkdownRef = useRef<string | null>(null);
+  const [forceSyncVersion, setForceSyncVersion] = useState(0);
+
+  // Bounded queue of recently emitted markdown values to ignore stale parent echoes during fast typing (MD-21)
+  const recentEmittedRef = useRef<Array<{ markdown: string; ts: number }>>([]);
   const blocksRef = useRef<Block[]>([]);
+  const historyRef = useRef<{ stack: Block[][]; index: number; lastTypingTs: number }>({
+    stack: [],
+    index: -1,
+    lastTypingTs: 0,
+  });
   const pendingFocusIdRef = useRef<string | null>(null);
   const pendingCaretRef = useRef<'start' | 'end'>('end');
   const pendingTextOffsetRef = useRef<number | null>(null);
@@ -82,22 +107,67 @@ const BlockEditor: React.FC<BlockEditorProps> = ({
   const mergeFocusTimerRef = useRef<number | null>(null);
   const isAddingImageRef = useRef(false);
 
-  // Initialize blocks from value
-  useEffect(() => {
-    if (lastEmittedMarkdownRef.current !== null && value === lastEmittedMarkdownRef.current) {
-      lastEmittedMarkdownRef.current = null;
+  const pushHistory = useCallback((nextBlocks: Block[], options?: { coalesceTyping?: boolean }) => {
+    const now = Date.now();
+    const h = historyRef.current;
+    const snapshot = cloneBlocks(nextBlocks);
+
+    if (options?.coalesceTyping && h.index >= 0 && now - h.lastTypingTs < TYPING_COALESCE_MS) {
+      h.stack[h.index] = snapshot;
+      h.lastTypingTs = now;
       return;
     }
-    lastEmittedMarkdownRef.current = null;
 
-    const parsed = parseMarkdown(value);
-    // Workaround: If we have blocks, and value matches serialize(blocks), don't update.
+    if (h.index < h.stack.length - 1) {
+      h.stack = h.stack.slice(0, h.index + 1);
+    }
+    h.stack.push(snapshot);
+    if (h.stack.length > MAX_HISTORY_ENTRIES) {
+      const overflow = h.stack.length - MAX_HISTORY_ENTRIES;
+      h.stack.splice(0, overflow);
+    }
+    h.index = h.stack.length - 1;
+    h.lastTypingTs = options?.coalesceTyping ? now : 0;
+  }, []);
+
+  // Initialize / reconcile blocks from external value
+  useEffect(() => {
+    const now = Date.now();
+    const recent = recentEmittedRef.current;
+    if (recent.length > 0) {
+      // Exact match against the latest emit
+      const latestIdx = recent.length - 1;
+      if (recent[latestIdx]?.markdown === value) {
+        recentEmittedRef.current = [];
+        return;
+      }
+      // Stale parent echo from an earlier rapid keystroke within the race window
+      for (let i = latestIdx - 1; i >= 0; i -= 1) {
+        if (recent[i]!.markdown === value && now - recent[i]!.ts <= STALE_ECHO_WINDOW_MS) {
+          recentEmittedRef.current = recent.slice(i + 1);
+          return;
+        }
+      }
+    }
+    recentEmittedRef.current = [];
+
     const currentSerialized = serializeMarkdown(blocksRef.current);
     if (currentSerialized === value && blocksRef.current.length > 0) return;
 
+    const parsed = parseMarkdown(value);
     blocksRef.current = parsed;
     setBlocks(parsed);
-  }, [value]);
+    setForceSyncVersion((v) => v + 1);
+    pushHistory(parsed);
+
+    // Reset stale focusedBlockId when external value rebuilds block UUIDs (MD-21 / TPL-08)
+    setFocusedBlockId((prevId) => (
+      prevId && parsed.some((b) => b.id === prevId) ? prevId : null
+    ));
+    if (pendingFocusIdRef.current && !parsed.some((b) => b.id === pendingFocusIdRef.current)) {
+      pendingFocusIdRef.current = null;
+    }
+  }, [value, pushHistory]);
 
   useEffect(() => {
     return () => {
@@ -166,7 +236,7 @@ const BlockEditor: React.FC<BlockEditorProps> = ({
     }
   }, [isEditableElement]);
 
-  const requestProgrammaticFocus = (id: string, caret: 'start' | 'end' = 'end', textOffset: number | null = null) => {
+  const requestProgrammaticFocus = useCallback((id: string, caret: 'start' | 'end' = 'end', textOffset: number | null = null) => {
     pendingFocusIdRef.current = id;
     pendingCaretRef.current = caret;
     pendingTextOffsetRef.current = textOffset;
@@ -185,24 +255,18 @@ const BlockEditor: React.FC<BlockEditorProps> = ({
       pendingTextOffsetRef.current = null;
       applyCaret(el, caret, off);
     }, 0);
-  };
+  }, [applyCaret]);
 
   useEffect(() => {
     const pendingId = pendingFocusIdRef.current;
-    if (!pendingId) return;
-    
-    // Check if pendingId matches currently focusedBlockId, OR if we just want to force focus
-    // Actually, focusedBlockId state should match.
-    if (pendingId !== focusedBlockId) return;
+    if (!pendingId || pendingId !== focusedBlockId) return;
 
     const el = editorRef.current?.querySelector(`[data-block-id="${pendingId}"]`) as HTMLElement | null;
     if (!el) return;
-    
+
     pendingFocusIdRef.current = null;
-    
-    // Programmatic focus
     el.focus();
-    
+
     const off = pendingTextOffsetRef.current;
     pendingTextOffsetRef.current = null;
     applyCaret(el, pendingCaretRef.current, off);
@@ -210,162 +274,317 @@ const BlockEditor: React.FC<BlockEditorProps> = ({
 
   const emitChange = useCallback((newBlocks: Block[]) => {
     const markdown = serializeMarkdown(newBlocks);
-    lastEmittedMarkdownRef.current = markdown;
+    const now = Date.now();
+    const recent = recentEmittedRef.current;
+    recent.push({ markdown, ts: now });
+    if (recent.length > MAX_RECENT_EMITTED) {
+      recent.splice(0, recent.length - MAX_RECENT_EMITTED);
+    }
     onChange(markdown);
   }, [onChange]);
 
+  const commitBlocks = useCallback((
+    newBlocks: Block[],
+    options?: { coalesceTyping?: boolean; skipHistory?: boolean; forceSync?: boolean },
+  ) => {
+    blocksRef.current = newBlocks;
+    setBlocks(newBlocks);
+    if (!options?.skipHistory) {
+      pushHistory(newBlocks, { coalesceTyping: options?.coalesceTyping });
+    }
+    if (options?.forceSync) {
+      setForceSyncVersion((v) => v + 1);
+    }
+    emitChange(newBlocks);
+  }, [emitChange, pushHistory]);
+
+  const refreshActiveFormats = useCallback(() => {
+    if (!editorRef.current?.contains(document.activeElement)) {
+      setActiveFormats([]);
+      return;
+    }
+    const formats: string[] = [];
+    if (getSafeCommandState('bold')) {
+      formats.push('bold');
+    } else {
+      try {
+        const active = document.activeElement;
+        const sel = window.getSelection();
+        const range = sel && sel.rangeCount > 0 ? sel.getRangeAt(0) : null;
+        const startNode = range?.startContainer ?? null;
+        const anchorEl = startNode
+          ? (startNode.nodeType === Node.ELEMENT_NODE
+            ? (startNode as Element)
+            : startNode.parentElement)
+          : null;
+        if (anchorEl && active?.contains(anchorEl) && anchorEl.closest('strong, b')) {
+          formats.push('bold');
+        }
+      } catch {
+        void 0;
+      }
+    }
+    if (getSafeCommandState('italic')) {
+      formats.push('italic');
+    }
+    setActiveFormats(formats);
+  }, []);
+
   // Detect active formats on selection change
   useEffect(() => {
-    const handleSelectionChange = () => {
-      if (!editorRef.current?.contains(document.activeElement)) {
-        setActiveFormats([]);
-        return;
-      }
-      const formats: string[] = [];
-      if (getSafeCommandState('bold')) formats.push('bold');
-      if (getSafeCommandState('italic')) formats.push('italic');
-      setActiveFormats(formats);
-    };
+    document.addEventListener('selectionchange', refreshActiveFormats);
+    return () => document.removeEventListener('selectionchange', refreshActiveFormats);
+  }, [refreshActiveFormats]);
 
-    document.addEventListener('selectionchange', handleSelectionChange);
-    return () => document.removeEventListener('selectionchange', handleSelectionChange);
-  }, []);
+  const handleUndo = useCallback(() => {
+    if (readOnly) return;
+    const h = historyRef.current;
+    if (h.index <= 0) return;
+    h.index -= 1;
+    h.lastTypingTs = 0;
+    const restored = cloneBlocks(h.stack[h.index]!);
+    commitBlocks(restored, { skipHistory: true, forceSync: true });
+    const nextFocus = focusedBlockId && restored.some((b) => b.id === focusedBlockId)
+      ? focusedBlockId
+      : restored[0]?.id ?? null;
+    if (nextFocus) {
+      requestProgrammaticFocus(nextFocus, 'end');
+    } else {
+      setFocusedBlockId(null);
+    }
+  }, [readOnly, commitBlocks, focusedBlockId, requestProgrammaticFocus]);
+
+  const handleRedo = useCallback(() => {
+    if (readOnly) return;
+    const h = historyRef.current;
+    if (h.index >= h.stack.length - 1) return;
+    h.index += 1;
+    h.lastTypingTs = 0;
+    const restored = cloneBlocks(h.stack[h.index]!);
+    commitBlocks(restored, { skipHistory: true, forceSync: true });
+    const nextFocus = focusedBlockId && restored.some((b) => b.id === focusedBlockId)
+      ? focusedBlockId
+      : restored[0]?.id ?? null;
+    if (nextFocus) {
+      requestProgrammaticFocus(nextFocus, 'end');
+    } else {
+      setFocusedBlockId(null);
+    }
+  }, [readOnly, commitBlocks, focusedBlockId, requestProgrammaticFocus]);
 
   const updateBlock = (id: string, updates: Partial<Block>) => {
     const prev = blocksRef.current;
-    const newBlocks = prev.map(b => b.id === id ? { ...b, ...updates } : b);
-    blocksRef.current = newBlocks;
-    setBlocks(newBlocks);
-    emitChange(newBlocks);
+    const existing = prev.find((b) => b.id === id);
+    const isStructuralChange = updates.type !== undefined
+      || updates.checked !== undefined
+      || updates.indent !== undefined
+      || updates.codeLanguage !== undefined
+      || updates.tableRows !== undefined;
+    const newBlocks = prev.map((b) => (b.id === id ? { ...b, ...updates } : b));
+    commitBlocks(newBlocks, { coalesceTyping: !isStructuralChange });
+    if (
+      existing
+      && updates.type !== undefined
+      && updates.type !== existing.type
+      && (isAtomicBlockType(existing.type) || isAtomicBlockType(updates.type))
+    ) {
+      requestProgrammaticFocus(id, 'start');
+    }
   };
 
   const addBlock = (afterId: string, type: BlockType = 'p', content: string = '', extraProps: Partial<Block> = {}) => {
     const newId = uuidv4();
     const prev = blocksRef.current;
-    const index = prev.findIndex(b => b.id === afterId);
-      const newBlock: Block = { id: newId, type, content, ...extraProps };
+    const index = prev.findIndex((b) => b.id === afterId);
+    const insertAt = index >= 0 ? index + 1 : prev.length;
+    const newBlock: Block = { id: newId, type, content, ...extraProps };
     const newBlocks = [...prev];
-    newBlocks.splice(index + 1, 0, newBlock);
-    blocksRef.current = newBlocks;
-    setBlocks(newBlocks);
-    emitChange(newBlocks);
+    newBlocks.splice(insertAt, 0, newBlock);
+    commitBlocks(newBlocks);
     requestProgrammaticFocus(newId, 'start');
     return newId;
   };
 
-  // Split block at cursor position (handled by BlockItem calling this)
   const splitBlock = (id: string, leftContent: string, rightContent: string, caretOffset?: number) => {
-      const prev = blocksRef.current;
-      const index = prev.findIndex(b => b.id === id);
-      if (index === -1) return;
+    const prev = blocksRef.current;
+    const index = prev.findIndex((b) => b.id === id);
+    if (index === -1) return;
 
-      const currentBlock = prev[index];
-      const updatedCurrent = { ...currentBlock, content: leftContent };
+    const currentBlock = prev[index]!;
+    const updatedCurrent = { ...currentBlock, content: leftContent };
 
-      let newType = currentBlock.type;
-      if (['h1', 'h2', 'h3', 'blockquote'].includes(newType)) {
-          newType = 'p';
+    let newType = currentBlock.type;
+    if (['h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'blockquote'].includes(newType)) {
+      newType = 'p';
+    }
+
+    const isMultiLinePaste = typeof caretOffset === 'number' || rightContent.includes('\n');
+    const parts = isMultiLinePaste ? rightContent.split('\n') : [rightContent];
+    const insertedBlocks: Block[] = parts.map((part, partIndex) => {
+      const blockType: BlockType = partIndex === 0 ? newType : 'p';
+      const nextBlock: Block = {
+        id: uuidv4(),
+        type: blockType,
+        content: part,
+        ...(blockType === 'ul' || blockType === 'ol' || blockType === 'checkbox'
+          ? {
+              ...(currentBlock.indent ? { indent: currentBlock.indent } : {}),
+              ...(currentBlock.listMarker ? { listMarker: currentBlock.listMarker } : {}),
+            }
+          : {}),
+      };
+      if (blockType === 'checkbox') {
+        nextBlock.checked = false;
       }
+      return nextBlock;
+    });
 
-      const isMultiLinePaste = typeof caretOffset === 'number' || rightContent.includes('\n');
-      const parts = isMultiLinePaste ? rightContent.split('\n') : [rightContent];
-      const insertedBlocks: Block[] = parts.map((part, partIndex) => {
-        const blockType: BlockType = partIndex === 0 ? newType : 'p';
-        const nextBlock: Block = { id: uuidv4(), type: blockType, content: part };
-        if (blockType === 'checkbox') {
-          nextBlock.checked = false;
-        }
-        return nextBlock;
-      });
+    const newBlocks = [...prev];
+    newBlocks[index] = updatedCurrent;
+    newBlocks.splice(index + 1, 0, ...insertedBlocks);
 
-      const newBlocks = [...prev];
-      newBlocks[index] = updatedCurrent;
-      newBlocks.splice(index + 1, 0, ...insertedBlocks);
-
-      blocksRef.current = newBlocks;
-      setBlocks(newBlocks);
-      emitChange(newBlocks);
-      const focusTargetId = insertedBlocks[insertedBlocks.length - 1].id;
-      if (typeof caretOffset === 'number') {
-        requestProgrammaticFocus(focusTargetId, 'start', caretOffset);
-      } else {
-        requestProgrammaticFocus(focusTargetId, isMultiLinePaste ? 'end' : 'start');
-      }
+    commitBlocks(newBlocks);
+    const focusTargetId = insertedBlocks[insertedBlocks.length - 1]!.id;
+    if (typeof caretOffset === 'number') {
+      requestProgrammaticFocus(focusTargetId, 'start', caretOffset);
+    } else {
+      requestProgrammaticFocus(focusTargetId, isMultiLinePaste ? 'end' : 'start');
+    }
   };
 
-  // Merge block with previous
-  const mergeBlock = (id: string) => {
-      const prev = blocksRef.current;
-      const idx = prev.findIndex(b => b.id === id);
-      if (idx <= 0) return;
+  // Insert parsed Markdown blocks on multi-line paste (MD-18 / TPL-07)
+  const insertMarkdownBlocks = (
+    id: string,
+    leftContent: string,
+    rightContent: string,
+    markdownText: string,
+  ) => {
+    const prev = blocksRef.current;
+    const index = prev.findIndex((b) => b.id === id);
+    if (index === -1) return;
 
-      const currentBlock = prev[idx];
-      const prevBlock = prev[idx - 1];
-      const prevId = prevBlock.id;
+    const currentBlock = prev[index]!;
+    const parsed = parseMarkdown(markdownText, { inlineMode: 'html' });
+    if (parsed.length === 0) return;
 
-      // Don't merge if previous is image or current is image
-      if (prevBlock.type === 'image' || currentBlock.type === 'image') {
-          if (!currentBlock.content) {
-              const newBlocks = prev.filter(b => b.id !== id);
-              blocksRef.current = newBlocks;
-              setBlocks(newBlocks);
-              emitChange(newBlocks);
-              requestProgrammaticFocus(prevId, 'start');
-              return;
-          }
-          // Focus previous DOM node without merging content
-          if (mergeFocusTimerRef.current !== null) {
-              window.clearTimeout(mergeFocusTimerRef.current);
-          }
-          mergeFocusTimerRef.current = window.setTimeout(() => {
-              mergeFocusTimerRef.current = null;
-              requestProgrammaticFocus(prevId, 'start');
-          }, 0);
-          return;
+    const hasLeft = Boolean(leftContent && leftContent !== '<br>' && leftContent !== '<br/>');
+    const hasRight = Boolean(rightContent && rightContent !== '<br>' && rightContent !== '<br/>');
+    const replacement: Block[] = [];
+
+    const firstParsed = parsed[0]!;
+    const firstCanMerge = !isAtomicBlockType(firstParsed.type) && firstParsed.type === 'p';
+
+    if (hasLeft && !firstCanMerge) {
+      replacement.push({ ...currentBlock, content: leftContent });
+      replacement.push(...parsed);
+    } else if (!hasLeft) {
+      // Replace current block cleanly with parsed structure
+      replacement.push({ ...firstParsed, id: currentBlock.id });
+      replacement.push(...parsed.slice(1));
+    } else {
+      // Merge leftContent + first paragraph
+      const mergedFirstContent = sanitizeBlockInlineHtml(leftContent + firstParsed.content);
+      replacement.push({ ...currentBlock, content: mergedFirstContent });
+      replacement.push(...parsed.slice(1));
+    }
+
+    const lastReplacement = replacement[replacement.length - 1]!;
+    let focusTargetId = lastReplacement.id;
+    let focusOffset: number | null = !isAtomicBlockType(lastReplacement.type)
+      ? getPlainTextLengthFromHtml(lastReplacement.content)
+      : null;
+
+    if (hasRight) {
+      if (!isAtomicBlockType(lastReplacement.type)) {
+        focusOffset = getPlainTextLengthFromHtml(lastReplacement.content);
+        replacement[replacement.length - 1] = {
+          ...lastReplacement,
+          content: sanitizeBlockInlineHtml(lastReplacement.content + rightContent),
+        };
+      } else {
+        const trailing: Block = { id: uuidv4(), type: 'p', content: rightContent };
+        replacement.push(trailing);
+        focusTargetId = trailing.id;
+        focusOffset = 0;
       }
+    }
 
-      const prevEl = editorRef.current?.querySelector(`[data-block-id="${prevId}"]`) as HTMLElement | null;
-      const prevTextLen = prevEl
-        ? (prevEl.textContent?.length ?? 0)
-        : getPlainTextLengthFromHtml(prevBlock.content);
+    const newBlocks = [...prev];
+    newBlocks.splice(index, 1, ...replacement);
+    commitBlocks(newBlocks, { forceSync: true });
+    requestProgrammaticFocus(focusTargetId, focusOffset !== null ? 'start' : 'end', focusOffset);
+  };
 
-      const newContent = sanitizeBlockInlineHtml(prevBlock.content + currentBlock.content);
-      const updatedPrev = { ...prevBlock, content: newContent };
-      const newBlocks = [...prev];
-      newBlocks[idx - 1] = updatedPrev;
-      newBlocks.splice(idx, 1);
+  const mergeBlock = (id: string) => {
+    const prev = blocksRef.current;
+    const idx = prev.findIndex((b) => b.id === id);
+    if (idx <= 0) return;
 
-      blocksRef.current = newBlocks;
-      setBlocks(newBlocks);
-      emitChange(newBlocks);
-      requestProgrammaticFocus(prevId, 'start', prevTextLen);
+    const currentBlock = prev[idx]!;
+    const prevBlock = prev[idx - 1]!;
+    const prevId = prevBlock.id;
+
+    if (isAtomicBlockType(prevBlock.type) || isAtomicBlockType(currentBlock.type)) {
+      if (!currentBlock.content) {
+        const newBlocks = prev.filter((b) => b.id !== id);
+        commitBlocks(newBlocks);
+        requestProgrammaticFocus(prevId, 'start');
+        return;
+      }
+      if (mergeFocusTimerRef.current !== null) {
+        window.clearTimeout(mergeFocusTimerRef.current);
+      }
+      mergeFocusTimerRef.current = window.setTimeout(() => {
+        mergeFocusTimerRef.current = null;
+        requestProgrammaticFocus(prevId, 'start');
+      }, 0);
+      return;
+    }
+
+    const prevEl = editorRef.current?.querySelector(`[data-block-id="${prevId}"]`) as HTMLElement | null;
+    const prevTextLen = prevEl
+      ? (prevEl.textContent?.length ?? 0)
+      : getPlainTextLengthFromHtml(prevBlock.content);
+
+    const newContent = sanitizeBlockInlineHtml(prevBlock.content + currentBlock.content);
+    const updatedPrev = { ...prevBlock, content: newContent };
+    const newBlocks = [...prev];
+    newBlocks[idx - 1] = updatedPrev;
+    newBlocks.splice(idx, 1);
+
+    commitBlocks(newBlocks, { forceSync: true });
+    requestProgrammaticFocus(prevId, 'start', prevTextLen);
+  };
+
+  const mergeWithNextBlock = (id: string) => {
+    const prev = blocksRef.current;
+    const idx = prev.findIndex((b) => b.id === id);
+    if (idx < 0 || idx >= prev.length - 1) return;
+
+    const nextBlock = prev[idx + 1]!;
+    if (isAtomicBlockType(nextBlock.type)) {
+      requestProgrammaticFocus(nextBlock.id, 'start');
+      return;
+    }
+    mergeBlock(nextBlock.id);
   };
 
   const removeBlock = (id: string) => {
     const prev = blocksRef.current;
-    const index = prev.findIndex(b => b.id === id);
+    const index = prev.findIndex((b) => b.id === id);
+    if (index === -1) return;
     if (prev.length === 1) {
       const newId = uuidv4();
       const newBlocks: Block[] = [{ id: newId, type: 'p', content: '' }];
-      blocksRef.current = newBlocks;
-      setBlocks(newBlocks);
-      emitChange(newBlocks);
+      commitBlocks(newBlocks);
       requestProgrammaticFocus(newId, 'start');
       return;
     }
-      
-    const newBlocks = prev.filter(b => b.id !== id);
-      
-    let nextFocusId: string | null = null;
-    if (index > 0) {
-        nextFocusId = prev[index - 1].id;
-    } else if (newBlocks.length > 0) {
-        nextFocusId = newBlocks[0].id;
-    }
-      
-    blocksRef.current = newBlocks;
-    setBlocks(newBlocks);
-    emitChange(newBlocks);
+
+    const newBlocks = prev.filter((b) => b.id !== id);
+    const nextFocusId = index > 0 ? prev[index - 1]!.id : newBlocks[0]?.id ?? null;
+
+    commitBlocks(newBlocks);
     if (nextFocusId) requestProgrammaticFocus(nextFocusId, 'end');
   };
 
@@ -374,19 +593,20 @@ const BlockEditor: React.FC<BlockEditorProps> = ({
   };
 
   const focusPrevious = (id: string) => {
-      const prev = blocksRef.current;
-      const index = prev.findIndex(b => b.id === id);
-      if (index > 0) {
-          requestProgrammaticFocus(prev[index - 1].id, 'end');
-      }
+    const prev = blocksRef.current;
+    const index = prev.findIndex((b) => b.id === id);
+    if (index > 0) {
+      requestProgrammaticFocus(prev[index - 1]!.id, 'end');
+    }
   };
 
+  // Fix MD-21: ArrowDown jumps to start of next block instead of end
   const focusNext = (id: string) => {
-      const prev = blocksRef.current;
-      const index = prev.findIndex(b => b.id === id);
-      if (index < prev.length - 1) {
-          requestProgrammaticFocus(prev[index + 1].id, 'end');
-      }
+    const prev = blocksRef.current;
+    const index = prev.findIndex((b) => b.id === id);
+    if (index >= 0 && index < prev.length - 1) {
+      requestProgrammaticFocus(prev[index + 1]!.id, 'start');
+    }
   };
 
   const getCaretOffsetInElement = (el: HTMLElement): number | null => {
@@ -407,23 +627,34 @@ const BlockEditor: React.FC<BlockEditorProps> = ({
   // Toolbar handlers
   const handleToggleType = (type: BlockType) => {
     const liveBlocks = blocksRef.current;
-    let targetId = focusedBlockId;
+    let targetId = focusedBlockId && liveBlocks.some((b) => b.id === focusedBlockId)
+      ? focusedBlockId
+      : null;
     if (!targetId && liveBlocks.length > 0) {
-      targetId = liveBlocks[0].id;
+      targetId = liveBlocks[0]!.id;
       setFocusedBlockId(targetId);
     }
     if (!targetId) return;
 
-    const currentBlock = liveBlocks.find(b => b.id === targetId);
-    if (!currentBlock || currentBlock.type === 'image') return;
+    const currentBlock = liveBlocks.find((b) => b.id === targetId);
+    if (!currentBlock || isAtomicBlockType(currentBlock.type)) return;
 
     const targetEl = editorRef.current?.querySelector(`[data-block-id="${targetId}"]`) as HTMLElement | null;
     const caretOffset = targetEl ? getCaretOffsetInElement(targetEl) : null;
 
     if (currentBlock.type === type) {
-      updateBlock(targetId, { type: 'p' });
+      updateBlock(targetId, {
+        type: 'p',
+        checked: undefined,
+        indent: undefined,
+        listMarker: undefined,
+        orderedNumber: undefined,
+      });
     } else {
-      updateBlock(targetId, type === 'checkbox' ? { type, checked: false } : { type });
+      updateBlock(
+        targetId,
+        type === 'checkbox' ? { type, checked: false } : { type },
+      );
     }
 
     if (caretOffset !== null) {
@@ -433,23 +664,75 @@ const BlockEditor: React.FC<BlockEditorProps> = ({
     }
   };
 
+  const syncDomEditsFromActiveSelection = useCallback(() => {
+    const root = editorRef.current;
+    if (!root) return;
+    const touchedIds = new Set<string>();
+
+    const active = document.activeElement as HTMLElement | null;
+    const activeHost = active?.closest?.('[data-block-id]') as HTMLElement | null;
+    if (activeHost && root.contains(activeHost) && isEditableElement(activeHost)) {
+      const id = activeHost.getAttribute('data-block-id');
+      if (id) touchedIds.add(id);
+    }
+
+    try {
+      const sel = window.getSelection();
+      if (sel && sel.rangeCount > 0) {
+        const range = sel.getRangeAt(0);
+        const startId = range?.startContainer ? getBlockIdFromNode(range.startContainer) : null;
+        const endId = range?.endContainer ? getBlockIdFromNode(range.endContainer) : null;
+        const prev = blocksRef.current;
+        const sIdx = startId ? prev.findIndex((b) => b.id === startId) : -1;
+        const eIdx = endId ? prev.findIndex((b) => b.id === endId) : -1;
+        if (sIdx >= 0 && eIdx >= 0) {
+          for (let i = Math.min(sIdx, eIdx); i <= Math.max(sIdx, eIdx); i += 1) {
+            touchedIds.add(prev[i]!.id);
+          }
+        }
+      }
+    } catch {
+      void 0;
+    }
+
+    if (touchedIds.size === 0) return;
+
+    let changed = false;
+    const nextBlocks = blocksRef.current.map((b) => {
+      if (!touchedIds.has(b.id) || isAtomicBlockType(b.type)) return b;
+      const el = root.querySelector(`[data-block-id="${b.id}"]`) as HTMLElement | null;
+      if (!el || !isEditableElement(el)) return b;
+      const nextHtml = sanitizeBlockInlineHtml(el.innerHTML);
+      if (nextHtml === b.content) return b;
+      changed = true;
+      return { ...b, content: nextHtml };
+    });
+
+    if (changed) {
+      commitBlocks(nextBlocks);
+    }
+  }, [commitBlocks, isEditableElement]);
+
+  // Fix MD-21 / TPL-08: Bold toggle explicitly syncs DOM HTML back to block state & activeFormats
   const handleToggleBold = () => {
     runSafeCommand('bold');
-    // Content update happens via onInput in BlockItem
+    syncDomEditsFromActiveSelection();
+    refreshActiveFormats();
   };
 
-  const toLifeManagerFileUrl = (filePath: string) => {
-    return filePathToLifeManagerFileUrl(filePath);
-  };
+  const toLifeManagerFileUrl = (filePath: string) => filePathToLifeManagerFileUrl(filePath);
 
   const handleAddImage = async () => {
     if (isAddingImageRef.current) return;
     isAddingImageRef.current = true;
     try {
-      let targetId = focusedBlockId;
+      const liveBlocks = blocksRef.current;
+      let targetId = focusedBlockId && liveBlocks.some((b) => b.id === focusedBlockId)
+        ? focusedBlockId
+        : null;
       if (!targetId) {
-        if (blocksRef.current.length > 0) {
-          targetId = blocksRef.current[blocksRef.current.length - 1].id;
+        if (liveBlocks.length > 0) {
+          targetId = liveBlocks[liveBlocks.length - 1]!.id;
         } else {
           return;
         }
@@ -470,26 +753,26 @@ const BlockEditor: React.FC<BlockEditorProps> = ({
 
       if (urls.length === 0 || !targetId) return;
 
-      const firstUrl = urls[0];
+      const firstUrl = urls[0]!;
       const rest = urls.slice(1);
 
-      const currentBlock = blocksRef.current.find(b => b.id === targetId);
+      const currentBlock = blocksRef.current.find((b) => b.id === targetId);
+      // Omit hardcoded English alt="Image" (MD-20)
       if (currentBlock && !currentBlock.content && currentBlock.type === 'p') {
-        updateBlock(targetId, { type: 'image', src: firstUrl, alt: 'Image' });
+        updateBlock(targetId, { type: 'image', src: firstUrl, alt: '' });
       } else {
-        targetId = addBlock(targetId, 'image', '', { src: firstUrl, alt: 'Image' });
+        targetId = addBlock(targetId, 'image', '', { src: firstUrl, alt: '' });
       }
 
       for (const u of rest) {
-        targetId = addBlock(targetId, 'image', '', { src: u, alt: 'Image' });
+        targetId = addBlock(targetId, 'image', '', { src: u, alt: '' });
       }
     } finally {
       isAddingImageRef.current = false;
     }
   };
 
-  // Get current type for toolbar
-  const currentBlock = blocks.find(b => b.id === focusedBlockId);
+  const currentBlock = blocks.find((b) => b.id === focusedBlockId);
 
   const getCaretRangeFromPoint = (x: number, y: number) => {
     const caretDoc = document as Document & {
@@ -510,22 +793,24 @@ const BlockEditor: React.FC<BlockEditorProps> = ({
     return null;
   };
 
-  const getBlockIdFromNode = (node: Node | null) => {
+  const getBlockIdFromNode = (node: Node | null): string | null => {
     const el = (node && (node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement)) ?? null;
     const direct = el?.closest?.('[data-block-id]') as HTMLElement | null;
     if (direct) return direct.getAttribute('data-block-id') ?? null;
     const blockItem = el?.closest?.('.block-item') as HTMLElement | null;
     if (!blockItem) return null;
+    if (blockItem.hasAttribute('data-block-id')) return blockItem.getAttribute('data-block-id');
     const candidateEditable = blockItem.querySelector('[data-block-id]') as HTMLElement | null;
     return candidateEditable?.getAttribute('data-block-id') ?? null;
   };
 
-  const getBlockIdFromPoint = (x: number, y: number) => {
+  const getBlockIdFromPoint = (x: number, y: number): string | null => {
     const el = document.elementFromPoint(x, y) as Element | null;
     const direct = el?.closest?.('[data-block-id]') as HTMLElement | null;
     if (direct) return direct.getAttribute('data-block-id') ?? null;
     const blockItem = el?.closest?.('.block-item') as HTMLElement | null;
     if (!blockItem) return null;
+    if (blockItem.hasAttribute('data-block-id')) return blockItem.getAttribute('data-block-id');
     const candidateEditable = blockItem.querySelector('[data-block-id]') as HTMLElement | null;
     return candidateEditable?.getAttribute('data-block-id') ?? null;
   };
@@ -590,29 +875,20 @@ const BlockEditor: React.FC<BlockEditorProps> = ({
       return r;
     };
 
-    // Handle wrapper case specifically
     if (container.nodeType === Node.ELEMENT_NODE) {
       const el = container as HTMLElement;
       if (el.classList.contains('block-item') || el.classList.contains('block-editor-content')) {
-        // Find if the editable is before or after this offset
-        // If container is block-item, editable is likely a child
-        // If container is block-editor-content, editable is a descendant of a child
-        
-        // Simple heuristic: compare position of editable vs point(container, offset)
         const pointRange = document.createRange();
         try {
           pointRange.setStart(container, offset);
           pointRange.collapse(true);
           const startR = rangeAtStartOfBlock(blockId);
           const endR = rangeAtEndOfBlock(blockId);
-          
           if (startR && pointRange.compareBoundaryPoints(Range.START_TO_START, startR) <= 0) return startR;
           if (endR && pointRange.compareBoundaryPoints(Range.START_TO_START, endR) >= 0) return endR;
-          
-          // If inside (shouldn't happen for wrapper unless structure implies it), default to start
           return startR || pointRange;
         } catch {
-           // Fallback
+          void 0;
         }
       }
     }
@@ -622,14 +898,6 @@ const BlockEditor: React.FC<BlockEditorProps> = ({
       point.setStart(container, offset);
       point.collapse(true);
     } catch {
-      // If setting start fails (e.g. offset out of bounds), default to end to be safe? 
-      // No, usually implies we are at the end of something or detached.
-      // But for "delete selection", defaulting to END means "keep everything before".
-      // Defaulting to START means "delete everything after".
-      // Let's try to be smart: if container is editable, cap offset.
-      if (editable.contains(container)) {
-        return fallbackEnd();
-      }
       return fallbackEnd();
     }
 
@@ -649,104 +917,241 @@ const BlockEditor: React.FC<BlockEditorProps> = ({
     return endR;
   };
 
-  const handleContentKeyDownCapture = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    if (readOnly) return;
-    if (e.key !== 'Backspace' && e.key !== 'Delete') return;
-
+  const getCrossBlockSelectionInfo = () => {
     const sel = window.getSelection();
-    if (!sel || sel.rangeCount === 0) return;
-    if (sel.isCollapsed) return;
-
+    if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return null;
     const range = sel.getRangeAt(0);
     const startId = getBlockIdFromNode(range.startContainer);
     const endId = getBlockIdFromNode(range.endContainer);
-    if (!startId || !endId || startId === endId) return;
-
+    if (!startId || !endId || startId === endId) return null;
     const prevBlocks = blocksRef.current;
     const startIndex = prevBlocks.findIndex((b) => b.id === startId);
     const endIndex = prevBlocks.findIndex((b) => b.id === endId);
-    if (startIndex === -1 || endIndex === -1) return;
-
+    if (startIndex === -1 || endIndex === -1) return null;
     const from = Math.min(startIndex, endIndex);
     const to = Math.max(startIndex, endIndex);
-    const startBlockId = prevBlocks[from].id;
-    const endBlockId = prevBlocks[to].id;
+    return { sel, range, prevBlocks, from, to };
+  };
 
+  const applyCrossBlockDelete = (
+    info: NonNullable<ReturnType<typeof getCrossBlockSelectionInfo>>,
+    mode: 'delete' | 'split' | 'paste',
+    pasteText?: string,
+  ) => {
+    const { range, prevBlocks, from, to } = info;
+    const startBlockId = prevBlocks[from]!.id;
+    const endBlockId = prevBlocks[to]!.id;
     const startEl = editorRef.current?.querySelector(`[data-block-id="${startBlockId}"]`) as HTMLElement | null;
     const endEl = editorRef.current?.querySelector(`[data-block-id="${endBlockId}"]`) as HTMLElement | null;
     if (!startEl || !endEl) return;
 
-    e.preventDefault();
-    e.stopPropagation();
+    const startEditable = isEditableElement(startEl) && !isAtomicBlockType(prevBlocks[from]!.type);
+    const endEditable = isEditableElement(endEl) && !isAtomicBlockType(prevBlocks[to]!.type);
 
-    const startEditable = isEditableElement(startEl);
-    const endEditable = isEditableElement(endEl);
+    const leftPart = startEditable
+      ? (() => {
+          const b = normalizeBoundaryIntoEditable(startEl, range.startContainer, range.startOffset, startBlockId);
+          const { html, textLen } = getHtmlBefore(startEl, b.startContainer, b.startOffset);
+          return { html: sanitizeBlockInlineHtml(html), textLen };
+        })()
+      : { html: '', textLen: 0 };
 
+    const rightHtml = endEditable
+      ? (() => {
+          const b = normalizeBoundaryIntoEditable(endEl, range.endContainer, range.endOffset, endBlockId);
+          return sanitizeBlockInlineHtml(getHtmlAfter(endEl, b.startContainer, b.startOffset));
+        })()
+      : '';
+
+    if (mode === 'paste' && typeof pasteText === 'string') {
+      const normalized = pasteText.replace(/\r\n?/g, '\n');
+      const parsed = parseMarkdown(normalized, { inlineMode: 'html' });
+      const replacement: Block[] = [];
+      const firstP = parsed[0];
+
+      if (startEditable && firstP && firstP.type === 'p') {
+        replacement.push({ ...prevBlocks[from]!, content: sanitizeBlockInlineHtml(leftPart.html + firstP.content) });
+        replacement.push(...parsed.slice(1));
+      } else if (startEditable && leftPart.html) {
+        replacement.push({ ...prevBlocks[from]!, content: leftPart.html });
+        replacement.push(...parsed);
+      } else {
+        replacement.push(...parsed);
+      }
+
+      if (replacement.length === 0) {
+        replacement.push({ id: uuidv4(), type: 'p', content: '' });
+      }
+
+      let focusTargetId = replacement[replacement.length - 1]!.id;
+      let focusOffset: number | null = null;
+      if (rightHtml) {
+        const last = replacement[replacement.length - 1]!;
+        if (!isAtomicBlockType(last.type)) {
+          focusOffset = getPlainTextLengthFromHtml(last.content);
+          replacement[replacement.length - 1] = {
+            ...last,
+            content: sanitizeBlockInlineHtml(last.content + rightHtml),
+          };
+        } else {
+          const trailing: Block = { id: uuidv4(), type: 'p', content: rightHtml };
+          replacement.push(trailing);
+          focusTargetId = trailing.id;
+          focusOffset = 0;
+        }
+      }
+
+      const newBlocks = [...prevBlocks];
+      newBlocks.splice(from, to - from + 1, ...replacement);
+      commitBlocks(newBlocks, { forceSync: true });
+      requestProgrammaticFocus(focusTargetId, focusOffset !== null ? 'start' : 'end', focusOffset);
+      return;
+    }
+
+    if (mode === 'split') {
+      const firstBlock: Block = startEditable
+        ? { ...prevBlocks[from]!, content: leftPart.html }
+        : { id: uuidv4(), type: 'p', content: leftPart.html };
+      const secondBlock: Block = { id: uuidv4(), type: 'p', content: rightHtml };
+      const newBlocks = [...prevBlocks];
+      newBlocks.splice(from, to - from + 1, firstBlock, secondBlock);
+      commitBlocks(newBlocks, { forceSync: true });
+      requestProgrammaticFocus(secondBlock.id, 'start', 0);
+      return;
+    }
+
+    // delete
     if (!startEditable && !endEditable) {
       const newBlocks = [...prevBlocks];
       newBlocks.splice(from, to - from + 1);
       if (newBlocks.length === 0) {
-        const replacementId = uuidv4();
-        newBlocks.push({ id: replacementId, type: 'p', content: '' });
+        newBlocks.push({ id: uuidv4(), type: 'p', content: '' });
       }
-      blocksRef.current = newBlocks;
-      setBlocks(newBlocks);
-      emitChange(newBlocks);
-      requestProgrammaticFocus(newBlocks[Math.min(from, newBlocks.length - 1)].id, 'start');
+      commitBlocks(newBlocks, { forceSync: true });
+      requestProgrammaticFocus(newBlocks[Math.min(from, newBlocks.length - 1)]!.id, 'start');
       return;
     }
 
     if (!startEditable && endEditable) {
-      const endBoundary = normalizeBoundaryIntoEditable(endEl, range.endContainer, range.endOffset, endBlockId);
-      const rightHtml = sanitizeBlockInlineHtml(getHtmlAfter(endEl, endBoundary.startContainer, endBoundary.startOffset));
       endEl.innerHTML = rightHtml;
-      const updatedEnd = { ...prevBlocks[to], content: rightHtml };
+      const updatedEnd = { ...prevBlocks[to]!, content: rightHtml };
       const newBlocks = [...prevBlocks];
       newBlocks.splice(from, to - from + 1, updatedEnd);
-      blocksRef.current = newBlocks;
-      setBlocks(newBlocks);
-      emitChange(newBlocks);
+      commitBlocks(newBlocks, { forceSync: true });
       requestProgrammaticFocus(updatedEnd.id, 'start', 0);
       return;
     }
 
     if (startEditable && !endEditable) {
-      const startBoundary = normalizeBoundaryIntoEditable(startEl, range.startContainer, range.startOffset, startBlockId);
-      const { html: rawLeftHtml, textLen: leftTextLen } = getHtmlBefore(startEl, startBoundary.startContainer, startBoundary.startOffset);
-      const leftHtml = sanitizeBlockInlineHtml(rawLeftHtml);
-      startEl.innerHTML = leftHtml;
-      const updatedStart = { ...prevBlocks[from], content: leftHtml };
+      startEl.innerHTML = leftPart.html;
+      const updatedStart = { ...prevBlocks[from]!, content: leftPart.html };
       const newBlocks = [...prevBlocks];
       newBlocks[from] = updatedStart;
       newBlocks.splice(from + 1, to - from);
-      blocksRef.current = newBlocks;
-      setBlocks(newBlocks);
-      emitChange(newBlocks);
-      requestProgrammaticFocus(startBlockId, 'start', leftTextLen);
+      commitBlocks(newBlocks, { forceSync: true });
+      requestProgrammaticFocus(startBlockId, 'start', leftPart.textLen);
       return;
     }
 
-    const startBoundary = normalizeBoundaryIntoEditable(startEl, range.startContainer, range.startOffset, startBlockId);
-    const endBoundary = normalizeBoundaryIntoEditable(endEl, range.endContainer, range.endOffset, endBlockId);
-
-    const { html: rawLeftHtml, textLen: leftTextLen } = getHtmlBefore(startEl, startBoundary.startContainer, startBoundary.startOffset);
-    const leftHtml = sanitizeBlockInlineHtml(rawLeftHtml);
-    const rightHtml = sanitizeBlockInlineHtml(getHtmlAfter(endEl, endBoundary.startContainer, endBoundary.startOffset));
-    const merged = sanitizeBlockInlineHtml(leftHtml + rightHtml);
-
-    // Manually update DOM to bypass BlockItem's activeElement protection
-    // This ensures the visual state reflects the merge immediately
+    const merged = sanitizeBlockInlineHtml(leftPart.html + rightHtml);
     startEl.innerHTML = merged;
-
-    const updatedStart = { ...prevBlocks[from], content: merged };
+    const updatedStart = { ...prevBlocks[from]!, content: merged };
     const newBlocks = [...prevBlocks];
     newBlocks[from] = updatedStart;
     newBlocks.splice(from + 1, to - from);
+    commitBlocks(newBlocks, { forceSync: true });
+    requestProgrammaticFocus(startBlockId, 'start', leftPart.textLen);
+  };
 
-    blocksRef.current = newBlocks;
-    setBlocks(newBlocks);
-    emitChange(newBlocks);
-    requestProgrammaticFocus(startBlockId, 'start', leftTextLen);
+  const handleContentKeyDownCapture = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (readOnly) return;
+    if (isImeComposingEvent(e)) return;
+
+    const target = e.target as HTMLElement | null;
+    const isFormControl = Boolean(target?.closest('input, textarea, select'));
+    const mod = e.ctrlKey || e.metaKey;
+
+    // Editor-level Undo / Redo (MD-18)
+    if (mod && !e.altKey && !isFormControl) {
+      const keyLower = e.key.toLowerCase();
+      if (keyLower === 'z' && !e.shiftKey) {
+        e.preventDefault();
+        e.stopPropagation();
+        handleUndo();
+        return;
+      }
+      if ((keyLower === 'z' && e.shiftKey) || (keyLower === 'y' && !e.shiftKey)) {
+        e.preventDefault();
+        e.stopPropagation();
+        handleRedo();
+        return;
+      }
+      if (keyLower === 'u') {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+      if (keyLower === 'b') {
+        // Sync bold toggle right after execCommand runs
+        window.setTimeout(() => {
+          syncDomEditsFromActiveSelection();
+          refreshActiveFormats();
+        }, 0);
+        return;
+      }
+      if (keyLower === 'a' && !target?.closest('.code-block-wrapper') && !target?.closest('.table-block-wrapper')) {
+        const root = editorRef.current;
+        const allBlockNodes = root ? Array.from(root.querySelectorAll('[data-block-id]')) as HTMLElement[] : [];
+        if (allBlockNodes.length > 1) {
+          const sel = window.getSelection();
+          if (sel) {
+            e.preventDefault();
+            e.stopPropagation();
+            const r = document.createRange();
+            r.setStartBefore(allBlockNodes[0]!);
+            r.setEndAfter(allBlockNodes[allBlockNodes.length - 1]!);
+            sel.removeAllRanges();
+            sel.addRange(r);
+          }
+        }
+        return;
+      }
+    }
+
+    if (e.key !== 'Backspace' && e.key !== 'Delete' && e.key !== 'Enter') return;
+
+    const info = getCrossBlockSelectionInfo();
+    if (!info) return;
+
+    e.preventDefault();
+    e.stopPropagation();
+    applyCrossBlockDelete(info, e.key === 'Enter' ? 'split' : 'delete');
+  };
+
+  const handleContentCutCapture = (e: React.ClipboardEvent<HTMLDivElement>) => {
+    if (readOnly) return;
+    const info = getCrossBlockSelectionInfo();
+    if (!info) return;
+
+    e.preventDefault();
+    e.stopPropagation();
+    try {
+      e.clipboardData?.setData('text/plain', info.sel.toString());
+    } catch {
+      void 0;
+    }
+    applyCrossBlockDelete(info, 'delete');
+  };
+
+  const handleContentPasteCapture = (e: React.ClipboardEvent<HTMLDivElement>) => {
+    if (readOnly) return;
+    const info = getCrossBlockSelectionInfo();
+    if (!info) return;
+
+    const plainText = e.clipboardData?.getData('text/plain') ?? '';
+    e.preventDefault();
+    e.stopPropagation();
+    applyCrossBlockDelete(info, 'paste', plainText);
   };
 
   const handleContentMouseDownCapture = (e: React.MouseEvent<HTMLDivElement>) => {
@@ -757,14 +1162,28 @@ const BlockEditor: React.FC<BlockEditorProps> = ({
     if (!target) return;
     if (target.closest('.block-editor-toolbar')) return;
     if (target.closest('input,button,select,textarea')) return;
+    if (target.closest('.table-block-wrapper')) return;
 
     const editableHost = target.closest('[data-block-id]') as HTMLElement | null;
     const isInsideEditable = Boolean(editableHost && isEditableElement(editableHost));
 
+    // Fix MD-18: clicking image/hr block (which carries data-block-id directly on non-editable .block-item)
+    // must focus THAT block instead of stealing focus to the last text block!
+    if (editableHost && !isInsideEditable) {
+      const id = editableHost.getAttribute('data-block-id');
+      if (id) {
+        e.preventDefault();
+        editableHost.focus();
+        setFocusedBlockId(id);
+        return;
+      }
+    }
+
     if (!isInsideEditable) {
       const blockItem = target.closest('.block-item') as HTMLElement | null;
-      const candidateEditable = blockItem?.querySelector('[data-block-id]') as HTMLElement | null;
-      const id = candidateEditable?.getAttribute('data-block-id') ?? null;
+      const id = blockItem?.hasAttribute('data-block-id')
+        ? blockItem.getAttribute('data-block-id')
+        : blockItem?.querySelector('[data-block-id]')?.getAttribute('data-block-id') ?? null;
 
       if (id) {
         e.preventDefault();
@@ -772,10 +1191,12 @@ const BlockEditor: React.FC<BlockEditorProps> = ({
         return;
       }
 
-      const lastId = blocksRef.current[blocksRef.current.length - 1]?.id ?? null;
-      if (lastId) {
-        e.preventDefault();
-        requestProgrammaticFocus(lastId, 'end');
+      if (focusToEndOnContainerClick) {
+        const lastId = blocksRef.current[blocksRef.current.length - 1]?.id ?? null;
+        if (lastId) {
+          e.preventDefault();
+          requestProgrammaticFocus(lastId, 'end');
+        }
       }
       return;
     }
@@ -861,8 +1282,7 @@ const BlockEditor: React.FC<BlockEditorProps> = ({
         focusRange = forwardByIndex ? rangeAtEndOfBlock(focusBlockIdFromPoint) : rangeAtStartOfBlock(focusBlockIdFromPoint);
       }
 
-      if (!focusRange) return;
-      if (!focusBlockId) return;
+      if (!focusRange || !focusBlockId) return;
 
       const sel = window.getSelection();
       if (!sel) return;
@@ -942,28 +1362,60 @@ const BlockEditor: React.FC<BlockEditorProps> = ({
     window.addEventListener('mouseup', onUp, true);
   };
 
+  // Precompute ordered list indices respecting explicit orderedNumber & nested indent levels
+  const computedOlIndices = (() => {
+    const indices: Array<number | undefined> = new Array(blocks.length);
+    const counters = new Map<number, number>();
+    for (let i = 0; i < blocks.length; i += 1) {
+      const b = blocks[i]!;
+      if (b.type !== 'ol') {
+        counters.clear();
+        continue;
+      }
+      const indent = Math.max(0, b.indent ?? 0);
+      for (const lvl of Array.from(counters.keys())) {
+        if (lvl > indent) counters.delete(lvl);
+      }
+      const nextNum = typeof b.orderedNumber === 'number' && Number.isFinite(b.orderedNumber)
+        ? b.orderedNumber
+        : (counters.get(indent) ?? 0) + 1;
+      counters.set(indent, nextNum);
+      indices[i] = nextNum;
+    }
+    return indices;
+  })();
+
+  const containerClassName = [
+    'block-editor-container',
+    readOnly ? 'is-readonly' : '',
+    autoHeight ? 'is-auto-height' : '',
+  ].filter(Boolean).join(' ');
+
   return (
-    <div className="block-editor-container" style={{ cursor: readOnly ? 'default' : 'text' }}>
+    <div className={containerClassName} style={{ cursor: readOnly ? 'default' : 'text' }}>
       {!readOnly && !hideToolbar && (
-        <div style={{ position: 'sticky', top: 0, zIndex: 10, background: toolbarBackground, borderBottom: '1px solid var(--lm-ds-border-separator)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <div
+          className="block-editor-toolbar-sticky"
+          style={{ background: toolbarBackground }}
+        >
           {!isToolbarCollapsed ? (
             <div style={{ flex: 1, minWidth: 0 }}>
-                <Toolbar 
-                    onToggleType={handleToggleType} 
-                    onToggleBold={handleToggleBold} 
-                    onAddImage={handleAddImage} 
-                    currentType={currentBlock?.type || null}
-                    activeFormats={activeFormats}
-                />
+              <Toolbar
+                onToggleType={handleToggleType}
+                onToggleBold={handleToggleBold}
+                onAddImage={handleAddImage}
+                currentType={currentBlock?.type || null}
+                activeFormats={activeFormats}
+              />
             </div>
           ) : (
-            <div style={{ flex: 1 }} /> // Spacer when collapsed
+            <div style={{ flex: 1 }} />
           )}
-          
+
           {collapsibleToolbar && (
             <div style={{ padding: '0 8px', borderLeft: isToolbarCollapsed ? 'none' : '1px solid var(--lm-ds-border-separator)' }}>
               <Tooltip
-                title={isToolbarCollapsed ? "展开工具栏" : "折叠工具栏"}
+                title={isToolbarCollapsed ? '展开工具栏' : '折叠工具栏'}
                 classNames={toolbarTooltipClassNames}
               >
                 <span>
@@ -985,43 +1437,32 @@ const BlockEditor: React.FC<BlockEditorProps> = ({
         ref={editorRef}
         onMouseDownCapture={handleContentMouseDownCapture}
         onKeyDownCapture={handleContentKeyDownCapture}
+        onCutCapture={handleContentCutCapture}
+        onPasteCapture={handleContentPasteCapture}
         onDrop={(e) => {
           if (!readOnly) e.preventDefault();
         }}
         data-placeholder={placeholder}
       >
         {blocks.map((block, i) => {
-          let index: number | undefined;
-          if (block.type === 'ol') {
-            let count = 1;
-            for (let j = i - 1; j >= 0; j--) {
-              if (blocks[j].type === 'ol') {
-                count++;
-              } else {
-                break;
-              }
-            }
-            index = count;
-          }
-
-          // Determine placeholder. Use parent placeholder only if it's the only block and empty.
-          let itemPlaceholder;
           const isEmptyBlock = !block.content || block.content === '<br>' || block.content === '<br/>' || block.content.trim() === '';
-          if (blocks.length === 1 && isEmptyBlock && placeholder) {
-            itemPlaceholder = placeholder;
-          }
+          const itemPlaceholder = blocks.length === 1 && isEmptyBlock && placeholder ? placeholder : undefined;
 
           return (
             <BlockItem
               key={block.id}
               block={block}
-              index={index}
+              index={computedOlIndices[i]}
+              blockIndex={i}
               isFocused={focusedBlockId === block.id}
               readOnly={readOnly}
+              forceSyncVersion={forceSyncVersion}
               updateBlock={updateBlock}
               addBlock={addBlock}
               splitBlock={splitBlock}
+              insertMarkdownBlocks={insertMarkdownBlocks}
               mergeBlock={mergeBlock}
+              mergeWithNextBlock={mergeWithNextBlock}
               removeBlock={removeBlock}
               focusBlock={focusBlock}
               focusPrevious={focusPrevious}

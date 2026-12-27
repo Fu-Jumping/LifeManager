@@ -21,6 +21,7 @@ const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
   height = 400,
   preview = 'live',
   placeholder,
+  focusToEndOnContainerClick = true,
   hideToolbar = false,
   readOnly: propsReadOnly,
   collapsibleToolbar = false,
@@ -35,21 +36,28 @@ const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
     onChange(newValue);
   };
 
+  const isAutoHeight = preview === 'edit' || height === 'auto';
   const containerStyle: React.CSSProperties = {
-      height: typeof height === 'number' ? `${height}px` : height,
+    height: typeof height === 'number' ? `${height}px` : height,
   };
 
-  // Special handling for 'edit' mode (Task Description) to support auto-growth
+  // Special handling for 'edit' mode (Task Description) to support auto-growth with sticky toolbar
   if (preview === 'edit') {
-      containerStyle.height = 'auto';
-      containerStyle.minHeight = '40px'; // Give some space for toolbar + 1 line
-      containerStyle.maxHeight = '200px'; // Limit total height
-      containerStyle.overflowY = 'auto';
+    containerStyle.height = 'auto';
+    containerStyle.minHeight = '40px';
+    containerStyle.maxHeight = '200px';
+    containerStyle.overflowY = 'auto';
   }
+
+  const containerClassName = [
+    'markdown-editor-container',
+    readOnly ? 'markdown-editor-container--readonly' : '',
+    preview === 'edit' ? 'markdown-editor-container--edit' : '',
+  ].filter(Boolean).join(' ');
 
   return (
     <div 
-      className="markdown-editor-container" 
+      className={containerClassName}
       data-color-mode={resolvedColorMode}
       style={containerStyle}
     >
@@ -61,6 +69,8 @@ const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
         hideToolbar={hideToolbar || readOnly}
         collapsibleToolbar={collapsibleToolbar}
         toolbarBackground={toolbarBackground}
+        autoHeight={isAutoHeight}
+        focusToEndOnContainerClick={focusToEndOnContainerClick}
       />
     </div>
   );

@@ -1,6 +1,10 @@
-import React, { useRef, useLayoutEffect } from 'react';
-import { isSafeImageSrc } from '../../utils/urlUtils';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { isSafeExternalLinkUrl, isSafeImageSrc, localMediaSourceToFilePath } from '../../utils/urlUtils';
 import { sanitizeBlockInlineHtml } from '../../utils/htmlSanitize';
+import { ensureLocalMediaAuthorized, useAuthorizedLocalMediaUrl } from '../../services/mediaAuthorization';
+import type { Block, BlockType, TableAlignment } from '../../utils/markdownUtils';
+import { isImeComposingEvent } from '../../utils/interactionGuards';
+import { DSGhostButton } from '../design-system';
 
 const escapeHtml = (value: string): string => value
   .replace(/&/g, '&amp;')
@@ -8,21 +12,22 @@ const escapeHtml = (value: string): string => value
   .replace(/>/g, '&gt;')
   .replace(/"/g, '&quot;')
   .replace(/'/g, '&#039;');
-import { useAuthorizedLocalMediaUrl } from '../../services/mediaAuthorization';
-import type { Block, BlockType } from '../../utils/markdownUtils';
-import { isImeComposingEvent } from '../../utils/interactionGuards';
 
 interface BlockItemProps {
   block: Block;
   index?: number;
+  blockIndex: number;
   isFocused: boolean;
   readOnly?: boolean;
+  forceSyncVersion: number;
   updateBlock: (id: string, updates: Partial<Block>) => void;
-  addBlock: (afterId: string, type?: BlockType, content?: string) => void;
+  addBlock: (afterId: string, type?: BlockType, content?: string, extraProps?: Partial<Block>) => void;
   splitBlock: (id: string, leftContent: string, rightContent: string, caretOffset?: number) => void;
+  insertMarkdownBlocks: (id: string, leftContent: string, rightContent: string, markdownText: string) => void;
   mergeBlock: (id: string) => void;
+  mergeWithNextBlock: (id: string) => void;
   removeBlock: (id: string) => void;
-  focusBlock: (id: string, offset?: number) => void;
+  focusBlock: (id: string) => void;
   focusPrevious: (id: string) => void;
   focusNext: (id: string) => void;
   placeholder?: string;
@@ -33,39 +38,103 @@ type BlockShortcutMatch = {
   content: string;
   prefixLength: number;
   checked?: boolean;
+  listMarker?: '-' | '*' | '+';
+  orderedNumber?: number;
 };
 
 const matchParagraphShortcut = (text: string): BlockShortcutMatch | null => {
-  if (/^###(?:\s|\u00A0)/.test(text)) {
-    return { type: 'h3', content: text.substring(4), prefixLength: 4 };
-  }
-  if (/^##(?:\s|\u00A0)/.test(text)) {
-    return { type: 'h2', content: text.substring(3), prefixLength: 3 };
-  }
-  if (/^#(?:\s|\u00A0)/.test(text)) {
-    return { type: 'h1', content: text.substring(2), prefixLength: 2 };
+  const headingMatch = /^(#{1,6})(?:\s|\u00A0)/.exec(text);
+  if (headingMatch) {
+    const level = headingMatch[1]!.length as 1 | 2 | 3 | 4 | 5 | 6;
+    return {
+      type: `h${level}` as BlockType,
+      content: text.slice(level + 1),
+      prefixLength: level + 1,
+    };
   }
   if (/^>(?:\s|\u00A0)/.test(text)) {
     return { type: 'blockquote', content: text.substring(2), prefixLength: 2 };
   }
-  if (/^- \[ \](?:\s|\u00A0)/.test(text)) {
-    return { type: 'checkbox', content: text.substring(6), prefixLength: 6, checked: false };
+  const checkboxMatch = /^([-*+])(?:\s|\u00A0)\[([ xX])\](?:\s|\u00A0)/.exec(text);
+  if (checkboxMatch) {
+    return {
+      type: 'checkbox',
+      content: text.slice(checkboxMatch[0].length),
+      prefixLength: checkboxMatch[0].length,
+      checked: checkboxMatch[2]!.toLowerCase() === 'x',
+      listMarker: checkboxMatch[1]! as '-' | '*' | '+',
+    };
   }
-  if (/^- \[[xX]\](?:\s|\u00A0)/.test(text)) {
-    return { type: 'checkbox', content: text.substring(6), prefixLength: 6, checked: true };
+  const ulMatch = /^([-*+])(?:\s|\u00A0)/.exec(text);
+  if (ulMatch) {
+    return {
+      type: 'ul',
+      content: text.slice(ulMatch[0].length),
+      prefixLength: ulMatch[0].length,
+      listMarker: ulMatch[1]! as '-' | '*' | '+',
+    };
   }
-  if (/^(?:-|\*)(?:\s|\u00A0)/.test(text)) {
-    return { type: 'ul', content: text.substring(2), prefixLength: 2 };
-  }
-  const olMatch = text.match(/^(\d+\.(?:\s|\u00A0))/);
+  const olMatch = /^(\d+)([.)])(?:\s|\u00A0)/.exec(text);
   if (olMatch) {
+    const num = Number.parseInt(olMatch[1]!, 10);
     return {
       type: 'ol',
-      content: text.slice(olMatch[1].length),
-      prefixLength: olMatch[1].length,
+      content: text.slice(olMatch[0].length),
+      prefixLength: olMatch[0].length,
+      orderedNumber: Number.isFinite(num) ? num : 1,
     };
   }
   return null;
+};
+
+const matchUlToCheckboxShortcut = (
+  text: string,
+): { checked: boolean; content: string; prefixLength: number } | null => {
+  if (/^\[ \](?:\s|\u00A0)/.test(text)) {
+    return { checked: false, content: text.slice(4), prefixLength: 4 };
+  }
+  if (/^\[[xX]\](?:\s|\u00A0)/.test(text)) {
+    return { checked: true, content: text.slice(4), prefixLength: 4 };
+  }
+  return null;
+};
+
+const isHorizontalRuleInput = (text: string): boolean => (
+  /^ {0,3}(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$/.test(text)
+);
+
+const matchFencedCodeEnter = (
+  text: string,
+): { fence: '```' | '~~~'; length: number; language: string } | null => {
+  const bt = /^ {0,3}(`{3,})([^`]*)$/.exec(text);
+  if (bt) return { fence: '```', length: bt[1]!.length, language: bt[2]!.trim() };
+  const tl = /^ {0,3}(~{3,})(.*)$/.exec(text);
+  if (tl) return { fence: '~~~', length: tl[1]!.length, language: tl[2]!.trim() };
+  return null;
+};
+
+const isSingleLineBlockMarkdown = (text: string): boolean => (
+  /^ {0,3}(?:#{1,6}\s|>\s?|[-*+]\s+\[[ xX]\](?:\s|$)|[-*+]\s|\d+[.)]\s|`{3,}|~{3,}|(?:\*\s*){3,}$|(?:-\s*){3,}$|(?:_\s*){3,}$|!\[.*\]\(.+\)$)/.test(text)
+);
+
+const serializeTableRowsPreview = (rows: string[][], alignments?: TableAlignment[]): string => {
+  if (rows.length === 0) return '';
+  const colCount = Math.max(alignments?.length ?? 0, ...rows.map((r) => r.length));
+  const formatRow = (row: string[]) => {
+    const padded: string[] = [];
+    for (let c = 0; c < colCount; c += 1) {
+      padded.push((row[c] ?? '').replace(/\|/g, '\\|'));
+    }
+    return `| ${padded.join(' | ')} |`;
+  };
+  const sep = Array.from({ length: colCount }, (_, c) => {
+    const a = alignments?.[c] ?? null;
+    if (a === 'left') return ':---';
+    if (a === 'center') return ':---:';
+    if (a === 'right') return '---:';
+    return '---';
+  });
+  return [formatRow(rows[0]!), `| ${sep.join(' | ')} |`, ...rows.slice(1).map(formatRow)].join('\n');
 };
 
 const getBlockLineMetrics = (el: HTMLElement): {
@@ -73,7 +142,7 @@ const getBlockLineMetrics = (el: HTMLElement): {
   paddingTop: number;
   paddingBottom: number;
 } => {
-  let lineHeight = 24;
+  let lineHeight = 22.4;
   let paddingTop = 0;
   let paddingBottom = 0;
   try {
@@ -137,36 +206,160 @@ const placeCaretAtOffset = (el: HTMLElement, offset: number) => {
   }
 };
 
+const getCaretOffsetInElement = (el: HTMLElement): number | null => {
+  try {
+    const selection = window.getSelection();
+    if (!selection || selection.rangeCount === 0) return null;
+    const range = selection.getRangeAt(0);
+    if (!el.contains(range.endContainer)) return null;
+    const preRange = range.cloneRange();
+    preRange.selectNodeContents(el);
+    preRange.setEnd(range.endContainer, range.endOffset);
+    return preRange.toString().length;
+  } catch {
+    return null;
+  }
+};
+
+const getRemainingLengthAfterCaret = (el: HTMLElement): number | null => {
+  try {
+    const selection = window.getSelection();
+    if (!selection || selection.rangeCount === 0 || !selection.isCollapsed) return null;
+    const range = selection.getRangeAt(0);
+    if (!el.contains(range.endContainer)) return null;
+    const postRange = range.cloneRange();
+    postRange.selectNodeContents(el);
+    postRange.setStart(range.endContainer, range.endOffset);
+    return postRange.toString().length;
+  } catch {
+    return null;
+  }
+};
+
+const stripLeadingTextFromHtml = (target: HTMLElement, prefixLength: number): string => {
+  const hasInlineChildren = target.querySelector('strong, b, em, i, del, s, strike, code, a') !== null;
+  if (!hasInlineChildren) {
+    const nextText = (target.textContent ?? '').slice(prefixLength);
+    target.textContent = nextText;
+    return sanitizeBlockInlineHtml(escapeHtml(nextText));
+  }
+
+  const clone = target.cloneNode(true) as HTMLElement;
+  let remaining = prefixLength;
+  const walker = document.createTreeWalker(clone, NodeFilter.SHOW_TEXT);
+  const toRemove: Text[] = [];
+  let currentNode = walker.nextNode() as Text | null;
+  while (currentNode && remaining > 0) {
+    const textValue = currentNode.nodeValue ?? '';
+    if (textValue.length <= remaining) {
+      remaining -= textValue.length;
+      toRemove.push(currentNode);
+    } else {
+      currentNode.nodeValue = textValue.slice(remaining);
+      remaining = 0;
+    }
+    currentNode = walker.nextNode() as Text | null;
+  }
+  for (const emptyTextNode of toRemove) {
+    emptyTextNode.parentNode?.removeChild(emptyTextNode);
+  }
+  for (const inlineEl of Array.from(clone.querySelectorAll('strong, b, em, i, del, s, strike, code, a'))) {
+    if (!inlineEl.textContent) {
+      inlineEl.parentNode?.removeChild(inlineEl);
+    }
+  }
+  const nextHtmlContent = sanitizeBlockInlineHtml(clone.innerHTML);
+  target.innerHTML = nextHtmlContent;
+  return nextHtmlContent;
+};
+
 const BlockItem: React.FC<BlockItemProps> = ({
   block,
   index,
+  blockIndex,
   isFocused,
   readOnly = false,
+  forceSyncVersion,
   updateBlock,
   addBlock,
   splitBlock,
+  insertMarkdownBlocks,
   mergeBlock,
+  mergeWithNextBlock,
   removeBlock,
   focusBlock,
   focusPrevious,
   focusNext,
   placeholder,
 }) => {
-  const contentRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLElement>(null);
   const pendingShortcutCaretRef = useRef<number | null>(null);
   const isComposingRef = useRef(false);
   const prevBlockIdRef = useRef(block.id);
-  const authorizedImageSrc = useAuthorizedLocalMediaUrl(block.src);
+  const prevForceSyncVersionRef = useRef(forceSyncVersion);
+  const authorizedImageSrc = useAuthorizedLocalMediaUrl(block.type === 'image' ? block.src : undefined);
+  const localMediaPath = useMemo(
+    () => (block.type === 'image' ? localMediaSourceToFilePath(block.src) : null),
+    [block.type, block.src],
+  );
+  const [authDoneForSrc, setAuthDoneForSrc] = useState<string | null>(null);
+  const [imgLoadError, setImgLoadError] = useState(false);
+  const [imgRetryCount, setImgRetryCount] = useState(0);
 
-  // Set initial content and update if block.id changes (recycling component)
+  useEffect(() => {
+    setImgLoadError(false);
+    setImgRetryCount(0);
+  }, [block.src]);
+
+  useEffect(() => {
+    if (block.type !== 'image' || !block.src || !localMediaPath || !window.electronAPI?.authorizeMediaPaths) {
+      return;
+    }
+    if (authorizedImageSrc) {
+      setAuthDoneForSrc(block.src);
+      return;
+    }
+    let cancelled = false;
+    const targetSrc = block.src;
+    setAuthDoneForSrc(null);
+    void ensureLocalMediaAuthorized([targetSrc])
+      .catch(() => undefined)
+      .finally(() => {
+        if (!cancelled) {
+          setAuthDoneForSrc(targetSrc);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [block.type, block.src, localMediaPath, authorizedImageSrc]);
+
+  // Set initial content and update if block.id changes or explicit forceSyncVersion increments (undo/redo)
   useLayoutEffect(() => {
     if (prevBlockIdRef.current !== block.id) {
       prevBlockIdRef.current = block.id;
       isComposingRef.current = false;
     }
-    if (block.type === 'image') return;
+    const forceSync = prevForceSyncVersionRef.current !== forceSyncVersion;
+    if (forceSync) {
+      prevForceSyncVersionRef.current = forceSyncVersion;
+    }
+    if (block.type === 'image' || block.type === 'hr' || block.type === 'table') return;
+
     const el = contentRef.current;
     if (!el) return;
+
+    if (block.type === 'code') {
+      const expected = block.content || '';
+      if (el.textContent !== expected) {
+        const isActive = document.activeElement === el;
+        if (!isComposingRef.current && (!isActive || forceSync || el.textContent === '')) {
+          el.textContent = expected;
+          el.setAttribute('data-empty', expected.length === 0 ? 'true' : 'false');
+        }
+      }
+      return;
+    }
 
     const hasPendingShortcutCaret = pendingShortcutCaretRef.current !== null;
     const sanitizedBlockContent = sanitizeBlockInlineHtml(block.content);
@@ -174,7 +367,7 @@ const BlockItem: React.FC<BlockItemProps> = ({
       const isActive = document.activeElement === el;
       const isEmpty = el.innerHTML === '' && (el.textContent ?? '') === '';
 
-      if (!isComposingRef.current && (!isActive || isEmpty || hasPendingShortcutCaret)) {
+      if (!isComposingRef.current && (!isActive || isEmpty || hasPendingShortcutCaret || forceSync)) {
         el.innerHTML = sanitizedBlockContent;
         const nextEmpty = !sanitizedBlockContent || sanitizedBlockContent === '<br>' || sanitizedBlockContent === '<br/>' || sanitizedBlockContent.trim() === '';
         el.setAttribute('data-empty', nextEmpty ? 'true' : 'false');
@@ -187,14 +380,19 @@ const BlockItem: React.FC<BlockItemProps> = ({
       el.focus();
       placeCaretAtOffset(el, nextCaretOffset);
     }
-  }, [block.id, block.type, block.content]);
+  }, [block.id, block.type, block.content, forceSyncVersion]);
 
-  const commitContentFromElement = (target: HTMLDivElement) => {
-    // Only update content if it actually changed to avoid cursor jumping
-    // (React sometimes triggers onInput for other reasons)
+  const commitContentFromElement = (target: HTMLElement) => {
+    if (block.type === 'code') {
+      const rawCode = target.textContent ?? '';
+      target.setAttribute('data-empty', rawCode.length === 0 ? 'true' : 'false');
+      if (rawCode !== block.content) {
+        updateBlock(block.id, { content: rawCode });
+      }
+      return;
+    }
+
     const newContent = sanitizeBlockInlineHtml(target.innerHTML);
-
-    // Update data-empty attribute dynamically for immediate CSS feedback
     const isEmpty = !newContent || newContent === '<br>' || newContent === '<br/>' || newContent.trim() === '';
     target.setAttribute('data-empty', isEmpty ? 'true' : 'false');
 
@@ -203,56 +401,10 @@ const BlockItem: React.FC<BlockItemProps> = ({
     if (block.type === 'p') {
       const shortcut = matchParagraphShortcut(text);
       if (shortcut) {
-        let caretOffset = text.length;
-        try {
-          const selection = window.getSelection();
-          if (selection && selection.rangeCount > 0) {
-            const range = selection.getRangeAt(0);
-            if (range?.endContainer && target.contains(range.endContainer)) {
-              const preRange = range.cloneRange();
-              preRange.selectNodeContents(target);
-              preRange.setEnd(range.endContainer, range.endOffset);
-              caretOffset = preRange.toString().length;
-            }
-          }
-        } catch {
-          caretOffset = text.length;
-        }
-
+        const caretOffset = getCaretOffsetInElement(target) ?? text.length;
         const nextCaretOffset = Math.max(0, caretOffset - shortcut.prefixLength);
-        const hasInlineChildren = target.querySelector('strong, b, em, i, del, s, strike, code, a') !== null;
-        let nextHtmlContent: string;
-        if (hasInlineChildren) {
-          const clone = target.cloneNode(true) as HTMLElement;
-          let remaining = shortcut.prefixLength;
-          const walker = document.createTreeWalker(clone, NodeFilter.SHOW_TEXT);
-          const toRemove: Text[] = [];
-          let currentNode = walker.nextNode() as Text | null;
-          while (currentNode && remaining > 0) {
-            const textValue = currentNode.nodeValue ?? '';
-            if (textValue.length <= remaining) {
-              remaining -= textValue.length;
-              toRemove.push(currentNode);
-            } else {
-              currentNode.nodeValue = textValue.slice(remaining);
-              remaining = 0;
-            }
-            currentNode = walker.nextNode() as Text | null;
-          }
-          for (const emptyTextNode of toRemove) {
-            emptyTextNode.parentNode?.removeChild(emptyTextNode);
-          }
-          for (const inlineEl of Array.from(clone.querySelectorAll('strong, b, em, i, del, s, strike, code, a'))) {
-            if (!inlineEl.textContent) {
-              inlineEl.parentNode?.removeChild(inlineEl);
-            }
-          }
-          nextHtmlContent = sanitizeBlockInlineHtml(clone.innerHTML);
-          target.innerHTML = sanitizeBlockInlineHtml(nextHtmlContent);
-        } else {
-          nextHtmlContent = sanitizeBlockInlineHtml(escapeHtml(shortcut.content));
-          target.textContent = shortcut.content;
-        }
+        const nextHtmlContent = stripLeadingTextFromHtml(target, shortcut.prefixLength);
+
         pendingShortcutCaretRef.current = nextCaretOffset;
         target.setAttribute('data-empty', shortcut.content.trim() === '' ? 'true' : 'false');
         placeCaretAtOffset(target, nextCaretOffset);
@@ -261,6 +413,29 @@ const BlockItem: React.FC<BlockItemProps> = ({
           type: shortcut.type,
           content: nextHtmlContent,
           ...(shortcut.checked !== undefined ? { checked: shortcut.checked } : {}),
+          ...(shortcut.listMarker !== undefined ? { listMarker: shortcut.listMarker } : {}),
+          ...(shortcut.orderedNumber !== undefined ? { orderedNumber: shortcut.orderedNumber } : {}),
+        });
+        return;
+      }
+    }
+
+    // Typing `[ ] ` or `[x] ` right after `- ` turns the block into a checkbox (MD-15)!
+    if (block.type === 'ul') {
+      const todoShortcut = matchUlToCheckboxShortcut(text);
+      if (todoShortcut) {
+        const caretOffset = getCaretOffsetInElement(target) ?? text.length;
+        const nextCaretOffset = Math.max(0, caretOffset - todoShortcut.prefixLength);
+        const nextHtmlContent = stripLeadingTextFromHtml(target, todoShortcut.prefixLength);
+
+        pendingShortcutCaretRef.current = nextCaretOffset;
+        target.setAttribute('data-empty', todoShortcut.content.trim() === '' ? 'true' : 'false');
+        placeCaretAtOffset(target, nextCaretOffset);
+
+        updateBlock(block.id, {
+          type: 'checkbox',
+          content: nextHtmlContent,
+          checked: todoShortcut.checked,
         });
         return;
       }
@@ -271,14 +446,13 @@ const BlockItem: React.FC<BlockItemProps> = ({
     }
   };
 
-  const handleInput = (e: React.FormEvent<HTMLDivElement>) => {
+  const handleInput = (e: React.FormEvent<HTMLElement>) => {
     if (readOnly) return;
     const target = e.currentTarget;
-    const newContent = target.innerHTML;
-    const isEmpty = !newContent || newContent === '<br>' || newContent === '<br/>' || newContent.trim() === '';
+    const raw = block.type === 'code' ? (target.textContent ?? '') : target.innerHTML;
+    const isEmpty = !raw || raw === '<br>' || raw === '<br/>' || raw.trim() === '';
     target.setAttribute('data-empty', isEmpty ? 'true' : 'false');
 
-    // NOTES-10: 输入法组字期间禁止触发块快捷转换或防抖保存，避免未上屏拼音污染 DOM/落库。
     const nativeEvent = e.nativeEvent as InputEvent & { inputType?: string };
     if (
       isComposingRef.current
@@ -296,16 +470,23 @@ const BlockItem: React.FC<BlockItemProps> = ({
     isComposingRef.current = true;
   };
 
-  const handleCompositionEnd = (e: React.CompositionEvent<HTMLDivElement>) => {
+  const handleCompositionEnd = (e: React.CompositionEvent<HTMLElement>) => {
     if (readOnly) return;
     isComposingRef.current = false;
     commitContentFromElement(e.currentTarget);
   };
 
-  const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLElement>) => {
     if (readOnly) return;
     if (isComposingRef.current || isImeComposingEvent(e)) return;
-    if (block.type === 'image') {
+
+    // Suppress unsupported Ctrl+U / Cmd+U (<u> is not persisted in Markdown, MD-21)
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'u') {
+      e.preventDefault();
+      return;
+    }
+
+    if (block.type === 'image' || block.type === 'hr') {
       if (e.key === 'Enter') {
         e.preventDefault();
         addBlock(block.id);
@@ -329,81 +510,218 @@ const BlockItem: React.FC<BlockItemProps> = ({
       return;
     }
 
+    if (block.type === 'code') {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        const selection = window.getSelection();
+        const el = contentRef.current;
+        if (!selection || !el || selection.rangeCount === 0) return;
+        const range = selection.getRangeAt(0);
+        if (!el.contains(range.startContainer)) return;
+        range.deleteContents();
+        const nl = document.createTextNode('\n');
+        range.insertNode(nl);
+        range.setStartAfter(nl);
+        range.collapse(true);
+        selection.removeAllRanges();
+        selection.addRange(range);
+        updateBlock(block.id, { content: el.textContent ?? '' });
+        return;
+      }
+      if (e.key === 'Tab') {
+        e.preventDefault();
+        const selection = window.getSelection();
+        const el = contentRef.current;
+        if (!selection || !el || selection.rangeCount === 0) return;
+        const range = selection.getRangeAt(0);
+        if (!el.contains(range.startContainer)) return;
+        range.deleteContents();
+        const spaces = document.createTextNode('  ');
+        range.insertNode(spaces);
+        range.setStartAfter(spaces);
+        range.collapse(true);
+        selection.removeAllRanges();
+        selection.addRange(range);
+        updateBlock(block.id, { content: el.textContent ?? '' });
+        return;
+      }
+      if (e.key === 'Backspace' && !(contentRef.current?.textContent)) {
+        e.preventDefault();
+        updateBlock(block.id, {
+          type: 'p',
+          content: '',
+          codeLanguage: undefined,
+          codeFence: undefined,
+          codeFenceLength: undefined,
+        });
+        return;
+      }
+      if (e.key === 'ArrowUp' && contentRef.current) {
+        const offset = getCaretOffsetInElement(contentRef.current);
+        const before = (contentRef.current.textContent ?? '').slice(0, offset ?? 0);
+        if (!before.includes('\n')) {
+          e.preventDefault();
+          focusPrevious(block.id);
+        }
+        return;
+      }
+      if (e.key === 'ArrowDown' && contentRef.current) {
+        const offset = getCaretOffsetInElement(contentRef.current);
+        const after = (contentRef.current.textContent ?? '').slice(offset ?? 0);
+        if (!after.includes('\n')) {
+          e.preventDefault();
+          focusNext(block.id);
+        }
+        return;
+      }
+      return;
+    }
+
+    // Tab / Shift+Tab nested list indentation
+    if (e.key === 'Tab' && (block.type === 'ul' || block.type === 'ol' || block.type === 'checkbox')) {
+      e.preventDefault();
+      const currentIndent = block.indent ?? 0;
+      const nextIndent = e.shiftKey
+        ? Math.max(0, currentIndent - 1)
+        : Math.min(6, currentIndent + 1);
+      if (nextIndent !== currentIndent) {
+        updateBlock(block.id, { indent: nextIndent > 0 ? nextIndent : undefined });
+      }
+      return;
+    }
+
     if (e.key === 'Enter') {
       if (e.nativeEvent.isComposing || e.keyCode === 229) return;
       e.preventDefault();
-      // Split block logic
-      const selection = window.getSelection();
-      if (!selection || selection.rangeCount === 0) {
-          addBlock(block.id);
+
+      const el = contentRef.current;
+      const currentText = el?.textContent ?? '';
+
+      // Exit empty list / checkbox / blockquote back to plain paragraph (MD-15)!
+      if (
+        (block.type === 'ul' || block.type === 'ol' || block.type === 'checkbox' || block.type === 'blockquote')
+        && !currentText
+      ) {
+        if ((block.type === 'ul' || block.type === 'ol' || block.type === 'checkbox') && (block.indent ?? 0) > 0) {
+          const nextIndent = (block.indent ?? 0) - 1;
+          updateBlock(block.id, { indent: nextIndent > 0 ? nextIndent : undefined });
+        } else {
+          updateBlock(block.id, {
+            type: 'p',
+            content: '',
+            checked: undefined,
+            indent: undefined,
+            listMarker: undefined,
+            orderedNumber: undefined,
+          });
+        }
+        return;
+      }
+
+      // Convert horizontal rule or fenced code opener typed in paragraph on Enter
+      if (block.type === 'p') {
+        const trimmed = currentText.trim();
+        if (isHorizontalRuleInput(trimmed)) {
+          updateBlock(block.id, { type: 'hr', content: '', hrRaw: trimmed });
+          addBlock(block.id, 'p', '');
           return;
+        }
+        const fenceOpen = matchFencedCodeEnter(currentText);
+        if (fenceOpen) {
+          updateBlock(block.id, {
+            type: 'code',
+            content: '',
+            codeLanguage: fenceOpen.language,
+            codeFence: fenceOpen.fence,
+            codeFenceLength: fenceOpen.length,
+          });
+          return;
+        }
+      }
+
+      const selection = window.getSelection();
+      if (!selection || selection.rangeCount === 0 || !el) {
+        addBlock(block.id);
+        return;
       }
 
       const range = selection.getRangeAt(0);
-      
-      // Ensure both ends of selection belong to this contentRef
-      if (!contentRef.current?.contains(range.startContainer) || !contentRef.current.contains(range.endContainer)) {
-           addBlock(block.id);
-           return;
+      if (!el.contains(range.startContainer) || !el.contains(range.endContainer)) {
+        addBlock(block.id);
+        return;
       }
 
-      // Robust Split Logic:
-      // Instead of relying on HTML splitting which is fragile with markers,
-      // let's try to leverage the DOM range deletion.
-      
-      // 1. Clone range to get the "right" part.
       const rightRange = range.cloneRange();
-      rightRange.selectNodeContents(contentRef.current);
+      rightRange.selectNodeContents(el);
       rightRange.setStart(range.endContainer, range.endOffset);
-      const rightFragment = rightRange.cloneContents();
-      
-      // Convert fragment to HTML string for the new block
       const tempDiv = document.createElement('div');
-      tempDiv.appendChild(rightFragment);
+      tempDiv.appendChild(rightRange.cloneContents());
       const rightContent = sanitizeBlockInlineHtml(tempDiv.innerHTML);
-      
-      // 2. Clone range to get the "left" part (or just delete right part from current?)
-      // It's safer to extract left part similarly to avoid mutating DOM before state update?
-      // Actually, if we update state, React will re-render.
-      // So we just need to know what the strings SHOULD be.
-      
+
       const leftRange = range.cloneRange();
-      leftRange.selectNodeContents(contentRef.current);
+      leftRange.selectNodeContents(el);
       leftRange.setEnd(range.startContainer, range.startOffset);
-      const leftFragment = leftRange.cloneContents();
-      
       const tempDivLeft = document.createElement('div');
-      tempDivLeft.appendChild(leftFragment);
+      tempDivLeft.appendChild(leftRange.cloneContents());
       const leftContent = sanitizeBlockInlineHtml(tempDivLeft.innerHTML);
 
-      if (contentRef.current) {
-        contentRef.current.innerHTML = sanitizeBlockInlineHtml(leftContent);
-      }
+      el.innerHTML = sanitizeBlockInlineHtml(leftContent);
       splitBlock(block.id, leftContent, rightContent);
-      
     } else if (e.key === 'Backspace') {
       const selection = window.getSelection();
-      // Check if cursor is at start
       if (selection && selection.rangeCount > 0 && selection.isCollapsed) {
-          if (!contentRef.current?.textContent) {
-            e.preventDefault();
-            removeBlock(block.id);
-          } else {
-              // If we are at start of non-empty block, merge?
-              const range = selection.getRangeAt(0);
-              // Check if we are at the start of the contentEditable
-              const preCaretRange = range.cloneRange();
-              if (contentRef.current && contentRef.current.contains(range.endContainer)) {
-                  preCaretRange.selectNodeContents(contentRef.current);
-                  preCaretRange.setEnd(range.endContainer, range.endOffset);
-                  // Check if text length is 0 (ignore invisible HTML tags if any, but usually at start means start)
-                  if (preCaretRange.toString().length === 0) {
-                      // We are at start!
-                      e.preventDefault();
-                      mergeBlock(block.id);
-                  }
-              }
+        const isEmpty = !contentRef.current?.textContent;
+        const isListOrTodo = block.type === 'ul' || block.type === 'ol' || block.type === 'checkbox';
+
+        if (isEmpty) {
+          e.preventDefault();
+          if (isListOrTodo) {
+            if ((block.indent ?? 0) > 0) {
+              const nextIndent = (block.indent ?? 0) - 1;
+              updateBlock(block.id, { indent: nextIndent > 0 ? nextIndent : undefined });
+            } else {
+              updateBlock(block.id, {
+                type: 'p',
+                content: '',
+                checked: undefined,
+                indent: undefined,
+                listMarker: undefined,
+                orderedNumber: undefined,
+              });
+            }
+            return;
           }
+          if (block.type === 'blockquote') {
+            updateBlock(block.id, { type: 'p', content: '' });
+            return;
+          }
+          removeBlock(block.id);
+        } else if (contentRef.current) {
+          const offset = getCaretOffsetInElement(contentRef.current);
+          if (offset === 0) {
+            e.preventDefault();
+            if (isListOrTodo && (block.indent ?? 0) > 0) {
+              const nextIndent = (block.indent ?? 0) - 1;
+              updateBlock(block.id, { indent: nextIndent > 0 ? nextIndent : undefined });
+              return;
+            }
+            if (isListOrTodo && blockIndex === 0) {
+              updateBlock(block.id, {
+                type: 'p',
+                checked: undefined,
+                indent: undefined,
+                listMarker: undefined,
+                orderedNumber: undefined,
+              });
+              return;
+            }
+            if (block.type === 'blockquote' && blockIndex === 0) {
+              updateBlock(block.id, { type: 'p' });
+              return;
+            }
+            mergeBlock(block.id);
+          }
+        }
       }
     } else if (e.key === 'Delete') {
       const selection = window.getSelection();
@@ -411,6 +729,12 @@ const BlockItem: React.FC<BlockItemProps> = ({
         if (!contentRef.current?.textContent) {
           e.preventDefault();
           removeBlock(block.id);
+        } else if (contentRef.current) {
+          const remaining = getRemainingLengthAfterCaret(contentRef.current);
+          if (remaining === 0) {
+            e.preventDefault();
+            mergeWithNextBlock(block.id);
+          }
         }
       }
     } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
@@ -464,13 +788,47 @@ const BlockItem: React.FC<BlockItemProps> = ({
     }
   };
 
-  // Render based on type
+  const handleLinkClick = (e: React.MouseEvent<HTMLElement>) => {
+    const anchor = (e.target as HTMLElement | null)?.closest('a') as HTMLAnchorElement | null;
+    if (!anchor) return;
+    const href = anchor.getAttribute('href') ?? '';
+    if (!href) return;
+
+    if (href.startsWith('#')) {
+      e.preventDefault();
+      const targetSlug = decodeURIComponent(href.slice(1)).trim().toLowerCase();
+      if (!targetSlug) return;
+      const root = anchor.closest('.block-editor-content');
+      if (!root) return;
+      const headings = Array.from(root.querySelectorAll('.block-h1, .block-h2, .block-h3, .block-h4, .block-h5, .block-h6')) as HTMLElement[];
+      const matched = headings.find((h) => (h.textContent ?? '').trim().toLowerCase().replace(/\s+/g, '-') === targetSlug)
+        ?? headings.find((h) => (h.textContent ?? '').trim().toLowerCase() === targetSlug);
+      matched?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return;
+    }
+
+    if (!readOnly && (e.ctrlKey || e.metaKey) && isSafeExternalLinkUrl(href)) {
+      e.preventDefault();
+      window.open(href, '_blank', 'noopener,noreferrer');
+    }
+  };
+
+  // Render image block (MD-20: loading placeholder, error fallback with retry, max-height, focus ring)
   if (block.type === 'image') {
+    const isAuthorizingLocal = Boolean(
+      block.src
+      && localMediaPath
+      && window.electronAPI?.authorizeMediaPaths
+      && !authorizedImageSrc
+      && authDoneForSrc !== block.src,
+    );
+    const hasSafeAuthorizedImage = Boolean(block.src && authorizedImageSrc && isSafeImageSrc(authorizedImageSrc));
+
     return (
       <div
         className="block-item image-block"
         contentEditable={false}
-        ref={contentRef}
+        ref={contentRef as React.RefObject<HTMLDivElement>}
         tabIndex={readOnly ? undefined : 0}
         data-block-id={block.id}
         onFocus={readOnly ? undefined : () => focusBlock(block.id)}
@@ -484,19 +842,200 @@ const BlockItem: React.FC<BlockItemProps> = ({
           focusBlock(block.id);
         }}
       >
-        {block.src && isSafeImageSrc(authorizedImageSrc) ? (
-          <img 
-              src={authorizedImageSrc} 
-              alt={block.alt || ''}
-              style={{ maxWidth: '100%', borderRadius: 8, cursor: readOnly ? 'default' : 'pointer' }}
-              className={!readOnly && isFocused ? 'focused-image' : ''}
-              draggable={false}
-          />
-        ) : (
-          <div style={{ padding: 16, borderRadius: 8, border: '1px dashed var(--lm-paper-line-strong)', color: 'var(--lm-paper-text-tertiary)' }}>
-            {block.src ? '图片地址无效或受限' : '图片未设置地址'}
+        {!block.src ? (
+          <div className={`block-image-placeholder${!readOnly && isFocused ? ' focused-image' : ''}`}>
+            图片未设置地址
           </div>
+        ) : isAuthorizingLocal ? (
+          <div className={`block-image-placeholder${!readOnly && isFocused ? ' focused-image' : ''}`}>
+            正在加载图片…
+          </div>
+        ) : !hasSafeAuthorizedImage ? (
+          <div className={`block-image-placeholder${!readOnly && isFocused ? ' focused-image' : ''}`}>
+            图片地址无效或受限
+          </div>
+        ) : imgLoadError ? (
+          <div className={`block-image-placeholder${!readOnly && isFocused ? ' focused-image' : ''}`}>
+            <span>图片加载失败</span>
+            <DSGhostButton
+              size="sm"
+              icon="refresh"
+              aria-label="重新加载图片"
+              onMouseDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                setImgLoadError(false);
+                setImgRetryCount((c) => c + 1);
+              }}
+            >
+              重试
+            </DSGhostButton>
+          </div>
+        ) : (
+          <img
+            key={`${authorizedImageSrc}-${imgRetryCount}`}
+            src={authorizedImageSrc}
+            alt={block.alt || ''}
+            title={block.title || undefined}
+            style={{ cursor: readOnly ? 'default' : 'pointer' }}
+            className={!readOnly && isFocused ? 'focused-image' : ''}
+            draggable={false}
+            onError={() => setImgLoadError(true)}
+            onLoad={() => setImgLoadError(false)}
+          />
         )}
+      </div>
+    );
+  }
+
+  // Render horizontal rule block
+  if (block.type === 'hr') {
+    return (
+      <div
+        className={`block-item hr-block${!readOnly && isFocused ? ' is-focused' : ''}`}
+        contentEditable={false}
+        ref={contentRef as React.RefObject<HTMLDivElement>}
+        tabIndex={readOnly ? undefined : 0}
+        data-block-id={block.id}
+        onFocus={readOnly ? undefined : () => focusBlock(block.id)}
+        onKeyDown={readOnly ? undefined : handleKeyDown}
+        onMouseDown={readOnly ? undefined : (e) => {
+          e.preventDefault();
+          (e.currentTarget as HTMLDivElement).focus();
+          focusBlock(block.id);
+        }}
+      >
+        <hr className="block-hr-line" />
+      </div>
+    );
+  }
+
+  // Render fenced code block
+  if (block.type === 'code') {
+    return (
+      <div className="block-item code-block-wrapper">
+        <div className="block-code-header" contentEditable={false}>
+          <input
+            type="text"
+            className="block-code-lang"
+            aria-label="代码块语言"
+            placeholder="纯文本"
+            value={block.codeLanguage ?? ''}
+            readOnly={readOnly}
+            onChange={(e) => {
+              if (!readOnly) updateBlock(block.id, { codeLanguage: e.target.value });
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                contentRef.current?.focus();
+              }
+            }}
+          />
+        </div>
+        <pre className="block-code-pre">
+          <code
+            ref={contentRef}
+            contentEditable={!readOnly}
+            className="block-content-editable block-code"
+            data-block-id={block.id}
+            data-empty={!(block.content ?? '') ? 'true' : 'false'}
+            data-placeholder={readOnly ? '' : '输入代码…'}
+            suppressContentEditableWarning
+            spellCheck={false}
+            onFocus={readOnly ? undefined : () => focusBlock(block.id)}
+            onInput={handleInput}
+            onCompositionStart={handleCompositionStart}
+            onCompositionEnd={handleCompositionEnd}
+            onKeyDown={handleKeyDown}
+            onPaste={(e) => {
+              if (readOnly) return;
+              const plainText = e.clipboardData?.getData('text/plain');
+              if (typeof plainText !== 'string') return;
+              e.preventDefault();
+              const normalized = plainText.replace(/\r\n?/g, '\n');
+              const el = contentRef.current;
+              const sel = window.getSelection();
+              if (!el || !sel || sel.rangeCount === 0) return;
+              const range = sel.getRangeAt(0);
+              if (!el.contains(range.startContainer)) return;
+              range.deleteContents();
+              const textNode = document.createTextNode(normalized);
+              range.insertNode(textNode);
+              range.setStartAfter(textNode);
+              range.collapse(true);
+              sel.removeAllRanges();
+              sel.addRange(range);
+              updateBlock(block.id, { content: el.textContent ?? '' });
+            }}
+          />
+        </pre>
+      </div>
+    );
+  }
+
+  // Render editable GFM table block
+  if (block.type === 'table') {
+    const rows = block.tableRows && block.tableRows.length > 0 ? block.tableRows : [['']];
+    const headerRow = rows[0]!;
+    const bodyRows = rows.slice(1);
+    const alignments = block.tableAlignments ?? [];
+
+    const handleCellInput = (rowIdx: number, colIdx: number, value: string) => {
+      if (readOnly) return;
+      const nextRows = rows.map((row, r) => (
+        r === rowIdx ? row.map((cell, c) => (c === colIdx ? value : cell)) : [...row]
+      ));
+      updateBlock(block.id, {
+        tableRows: nextRows,
+        content: serializeTableRowsPreview(nextRows, alignments),
+      });
+    };
+
+    return (
+      <div
+        className="block-item table-block-wrapper"
+        data-block-id={block.id}
+        onFocus={readOnly ? undefined : () => focusBlock(block.id)}
+      >
+        <table className="block-table">
+          <thead>
+            <tr>
+              {headerRow.map((cell, colIdx) => (
+                <th
+                  key={`h-${colIdx}`}
+                  style={alignments[colIdx] ? { textAlign: alignments[colIdx]! } : undefined}
+                  contentEditable={!readOnly}
+                  suppressContentEditableWarning
+                  onInput={(e) => handleCellInput(0, colIdx, e.currentTarget.textContent ?? '')}
+                  onFocus={readOnly ? undefined : () => focusBlock(block.id)}
+                >
+                  {cell}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          {bodyRows.length > 0 ? (
+            <tbody>
+              {bodyRows.map((row, bodyIdx) => (
+                <tr key={`r-${bodyIdx}`}>
+                  {row.map((cell, colIdx) => (
+                    <td
+                      key={`c-${bodyIdx}-${colIdx}`}
+                      style={alignments[colIdx] ? { textAlign: alignments[colIdx]! } : undefined}
+                      contentEditable={!readOnly}
+                      suppressContentEditableWarning
+                      onInput={(e) => handleCellInput(bodyIdx + 1, colIdx, e.currentTarget.textContent ?? '')}
+                      onFocus={readOnly ? undefined : () => focusBlock(block.id)}
+                    >
+                      {cell}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          ) : null}
+        </table>
       </div>
     );
   }
@@ -504,11 +1043,13 @@ const BlockItem: React.FC<BlockItemProps> = ({
   const getPlaceholder = () => {
     if (placeholder) return placeholder;
     switch (block.type) {
-        case 'h1': return '一级标题';
-        case 'h2': return '二级标题';
-        case 'h3': return '三级标题';
-        // case 'p': return "Type '/' for commands"; // Removed per requirement
-        default: return '';
+      case 'h1': return '一级标题';
+      case 'h2': return '二级标题';
+      case 'h3': return '三级标题';
+      case 'h4': return '四级标题';
+      case 'h5': return '五级标题';
+      case 'h6': return '六级标题';
+      default: return '';
     }
   };
 
@@ -516,7 +1057,6 @@ const BlockItem: React.FC<BlockItemProps> = ({
     if (!plainText) return;
 
     const normalized = plainText.replace(/\r\n?/g, '\n');
-    const lines = normalized.split('\n');
     const el = contentRef.current;
 
     const resolveTargetRange = (): Range | null => {
@@ -529,10 +1069,7 @@ const BlockItem: React.FC<BlockItemProps> = ({
         return preferredRange;
       }
       const selection = window.getSelection();
-      if (
-        selection
-        && selection.rangeCount > 0
-      ) {
+      if (selection && selection.rangeCount > 0) {
         const current = selection.getRangeAt(0);
         if (el.contains(current.startContainer) && el.contains(current.endContainer)) {
           return current;
@@ -542,13 +1079,16 @@ const BlockItem: React.FC<BlockItemProps> = ({
     };
 
     const targetRange = resolveTargetRange();
+    const isEmptyBlock = !(el?.textContent ?? block.content ?? '').trim();
+    const shouldParseAsMarkdownBlocks = normalized.includes('\n')
+      || (isEmptyBlock && block.type === 'p' && isSingleLineBlockMarkdown(normalized.trim()));
 
-    if (lines.length === 1) {
-      const escaped = escapeHtml(lines[0]);
+    if (!shouldParseAsMarkdownBlocks) {
+      const escaped = escapeHtml(normalized);
       if (el) {
         if (targetRange) {
           targetRange.deleteContents();
-          const textNode = document.createTextNode(lines[0]);
+          const textNode = document.createTextNode(normalized);
           targetRange.insertNode(textNode);
           targetRange.setStartAfter(textNode);
           targetRange.collapse(true);
@@ -558,18 +1098,16 @@ const BlockItem: React.FC<BlockItemProps> = ({
             selection.addRange(targetRange);
           }
         } else {
-          el.appendChild(document.createTextNode(lines[0]));
+          el.appendChild(document.createTextNode(normalized));
         }
-        const nextHtml = sanitizeBlockInlineHtml(el.innerHTML);
-        el.setAttribute('data-empty', nextHtml.trim() === '' ? 'true' : 'false');
-        updateBlock(block.id, { content: nextHtml });
+        commitContentFromElement(el);
       } else {
         updateBlock(block.id, { content: sanitizeBlockInlineHtml((block.content || '') + escaped) });
       }
       return;
     }
 
-    // 多行纯文本粘贴/拖拽：在光标处拆分并安全转义，避免整段 HTML 注入或换行合并。
+    // Multi-line Markdown paste (or block syntax pasted into empty paragraph): parse into real blocks (MD-18 / TPL-07)
     if (el && targetRange) {
       const leftRange = targetRange.cloneRange();
       leftRange.selectNodeContents(el);
@@ -582,37 +1120,27 @@ const BlockItem: React.FC<BlockItemProps> = ({
       const rightDiv = document.createElement('div');
       rightDiv.appendChild(rightRange.cloneContents());
 
-      const firstHtml = sanitizeBlockInlineHtml(leftDiv.innerHTML + escapeHtml(lines[0]));
-      const lastHtml = sanitizeBlockInlineHtml(escapeHtml(lines[lines.length - 1]) + rightDiv.innerHTML);
-      el.innerHTML = sanitizeBlockInlineHtml(firstHtml);
-      el.setAttribute('data-empty', firstHtml.trim() === '' ? 'true' : 'false');
-      const restParts = [...lines.slice(1, -1).map(escapeHtml), lastHtml];
-      splitBlock(block.id, firstHtml, restParts.join('\n'), lines[lines.length - 1].length);
+      const leftHtml = sanitizeBlockInlineHtml(leftDiv.innerHTML);
+      const rightHtml = sanitizeBlockInlineHtml(rightDiv.innerHTML);
+      insertMarkdownBlocks(block.id, leftHtml, rightHtml, normalized);
       return;
     }
 
-    const fallbackFirst = sanitizeBlockInlineHtml((block.content || '') + escapeHtml(lines[0]));
-    const fallbackRest = lines.slice(1).map((line) => sanitizeBlockInlineHtml(escapeHtml(line)));
-    splitBlock(
-      block.id,
-      fallbackFirst,
-      fallbackRest.join('\n'),
-      lines[lines.length - 1].length,
-    );
+    insertMarkdownBlocks(block.id, sanitizeBlockInlineHtml(block.content || ''), '', normalized);
   };
 
-  const handlePaste = (e: React.ClipboardEvent<HTMLDivElement>) => {
-    if (readOnly || block.type === 'image') return;
+  const handlePaste = (e: React.ClipboardEvent<HTMLElement>) => {
+    if (readOnly) return;
     const plainText = e.clipboardData?.getData('text/plain');
     if (typeof plainText !== 'string') return;
     e.preventDefault();
     insertPlainTextIntoBlock(plainText);
   };
 
-  const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
+  const handleDrop = (e: React.DragEvent<HTMLElement>) => {
     e.preventDefault();
     e.stopPropagation();
-    if (readOnly || block.type === 'image') return;
+    if (readOnly) return;
 
     const dt = e.dataTransfer;
     let plainText = dt?.getData('text/plain') ?? '';
@@ -657,8 +1185,20 @@ const BlockItem: React.FC<BlockItemProps> = ({
     insertPlainTextIntoBlock(plainText, dropRange);
   };
 
+  const isListType = block.type === 'checkbox' || block.type === 'ul' || block.type === 'ol';
+  const indent = isListType ? Math.max(0, block.indent ?? 0) : 0;
+  const bulletGlyph = indent === 0 ? '•' : indent === 1 ? '◦' : '▪';
+
+  const wrapperClassName = block.type === 'checkbox'
+    ? `block-item checkbox-block${block.checked ? ' is-checked' : ''}`
+    : block.type === 'ul'
+      ? 'block-item ul-block'
+      : block.type === 'ol'
+        ? 'block-item ol-block'
+        : `block-item ${block.type}-wrapper`;
+
   const commonProps = {
-    ref: contentRef,
+    ref: contentRef as React.RefObject<HTMLDivElement>,
     contentEditable: !readOnly,
     className: `block-content-editable block-${block.type}`,
     onInput: handleInput,
@@ -667,54 +1207,44 @@ const BlockItem: React.FC<BlockItemProps> = ({
     onPaste: handlePaste,
     onDrop: handleDrop,
     onKeyDown: handleKeyDown,
+    onClick: handleLinkClick,
     suppressContentEditableWarning: true,
     'data-placeholder': getPlaceholder(),
     'data-empty': !block.content || block.content === '<br>' || block.content === '<br/>' || block.content.trim() === '' ? 'true' : 'false',
     'data-block-id': block.id,
     onFocus: readOnly ? undefined : () => focusBlock(block.id),
     spellCheck: false,
-    // dangerouslySetInnerHTML removed to prevent cursor jumping
   };
 
-  const wrapperClassName = block.type === 'checkbox'
-    ? 'block-item checkbox-block'
-    : block.type === 'ul'
-      ? 'block-item ul-block'
-      : block.type === 'ol'
-        ? 'block-item ol-block'
-        : `block-item ${block.type}-wrapper`;
-
-  const wrapperStyle: React.CSSProperties | undefined = block.type === 'checkbox'
-    ? { display: 'flex', alignItems: 'center' }
-    : block.type === 'ul' || block.type === 'ol'
-      ? { display: 'flex' }
-      : undefined;
-
-  const editableStyle: React.CSSProperties | undefined =
-    block.type === 'checkbox' || block.type === 'ul' || block.type === 'ol'
-      ? { flex: 1 }
-      : undefined;
-
   return (
-    <div className={wrapperClassName} style={wrapperStyle}>
+    <div
+      className={wrapperClassName}
+      data-indent={indent > 0 ? indent : undefined}
+      style={indent > 0 ? { paddingLeft: indent * 20 } : undefined}
+    >
       {block.type === 'checkbox' ? (
-        <input
-          key="prefix-checkbox"
-          type="checkbox"
-          aria-label="切换待办状态"
-          disabled={readOnly}
-          checked={Boolean(block.checked)}
-          onChange={(e) => {
-            if (!readOnly) updateBlock(block.id, { checked: e.target.checked });
-          }}
-          style={{ marginRight: 8 }}
-        />
+        <span key="prefix-checkbox" className="checkbox-marker">
+          <input
+            type="checkbox"
+            className="block-checkbox-input"
+            aria-label="切换待办状态"
+            disabled={readOnly}
+            checked={Boolean(block.checked)}
+            onChange={(e) => {
+              if (!readOnly) updateBlock(block.id, { checked: e.target.checked });
+            }}
+          />
+        </span>
       ) : block.type === 'ul' ? (
-        <span key="prefix-ul" style={{ marginRight: 8 }}>•</span>
+        <span key="prefix-ul" className="list-marker" aria-hidden="true">
+          {bulletGlyph}
+        </span>
       ) : block.type === 'ol' ? (
-        <span key="prefix-ol" style={{ marginRight: 8 }}>{index ? `${index}.` : '1.'}</span>
+        <span key="prefix-ol" className="list-marker" aria-hidden="true">
+          {`${index ?? block.orderedNumber ?? 1}.`}
+        </span>
       ) : null}
-      <div key="editable" {...commonProps} style={editableStyle} />
+      <div key="editable" {...commonProps} />
     </div>
   );
 };

@@ -700,7 +700,11 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
     <>
       {!visible ? <Form form={form} component={false} /> : null}
       <PaperModal
-        title={task ? '编辑任务' : '新建任务'}
+        title={
+          task
+            ? (isRecurringOccurrence ? '编辑单次重复日程' : (task.dateMode === 'recurring' ? '编辑重复任务规则' : '编辑任务'))
+            : '新建任务'
+        }
         open={visible}
         closeDisabled={isSaving}
         onBeforeClose={confirmBeforeClose}
@@ -793,6 +797,7 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
                   }}
                   preview="edit"
                   height="auto"
+                  readOnly={isSaving}
                 />
               </Form.Item>
             </section>

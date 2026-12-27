@@ -391,7 +391,7 @@ const TaskInfoModal: React.FC<Props> = ({
 
             <div>
               <Text className="task-info-paper__section-label">{TEXT.taskDescription}</Text>
-              <div className="task-info-paper__description">
+              <div className="task-info-paper__description" data-readonly="true">
                 {currentTask.description?.trim() ? (
                   <MarkdownEditor
                     value={currentTask.description}

@@ -850,7 +850,7 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
               <div className="progress-task-paper__description-wrap">
                 <Text style={{ color: 'var(--lm-ds-label-tertiary)' }}>{TEXT.projectDescription}</Text>
                 <div className="progress-task-paper__description">
-                  <MarkdownEditor value={currentTask.description} onChange={() => undefined} preview="preview" hideToolbar readOnly />
+                  <MarkdownEditor value={currentTask.description} onChange={() => undefined} preview="preview" height="auto" hideToolbar readOnly />
                 </div>
               </div>
             </>
