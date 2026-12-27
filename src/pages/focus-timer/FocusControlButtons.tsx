@@ -28,7 +28,7 @@ const getFocusPrimaryControlTitle = (
   lockEnforcing: boolean,
 ): string => {
   if (!hasStarted) return '开始专注';
-  if (isActive && lockEnforcing) return '锁定专注中';
+  if (isActive && lockEnforcing) return isBreakPhase ? '锁定休息中' : '锁定专注中';
   if (isActive) return isBreakPhase ? '暂停休息' : '暂停';
   return '继续';
 };
@@ -65,7 +65,11 @@ export const FocusControlButtons: React.FC<FocusControlButtonsProps> = ({
         data-testid="focus-primary-btn"
         data-focus-control="primary"
         data-running={hasStarted && isActive ? 'true' : 'false'}
-        title={hasStarted && isActive && lockEnforcing ? '专注锁定中，点击打开紧急解锁' : primaryTitle}
+        title={
+          hasStarted && isActive && lockEnforcing
+            ? (isBreakPhase ? '休息锁定中，点击打开紧急解锁' : '专注锁定中，点击打开紧急解锁')
+            : primaryTitle
+        }
         aria-label={primaryTitle}
         data-unavailable={isPrimaryUnavailable ? 'true' : undefined}
         onClick={() => {

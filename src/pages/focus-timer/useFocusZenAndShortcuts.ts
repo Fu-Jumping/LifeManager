@@ -231,12 +231,12 @@ export const useFocusZenAndShortcuts = (
       if (event.key === 'Escape') {
         if (event.repeat) return;
         if (isPopoverOpen) return;
-        if (lockEnforcing) {
-          event.preventDefault();
-          onToast('专注锁定中，请点击「紧急解锁」');
-          return;
-        }
         if (stateRef.current.immersive) {
+          if (lockEnforcing) {
+            event.preventDefault();
+            onToast('专注锁定中，请点击「紧急解锁」');
+            return;
+          }
           onToggleImmersive();
           return;
         }
@@ -251,7 +251,7 @@ export const useFocusZenAndShortcuts = (
         if (target instanceof HTMLElement && target.closest('button, [role="button"]')) return;
         event.preventDefault();
         if (lockEnforcing) {
-          onToast('专注锁定中，无法通过快捷键暂停');
+          onToast(isActive ? '专注锁定中，无法通过快捷键暂停' : '专注锁定中，请通过界面按钮继续或解锁');
           return;
         }
         onToggleRun();
@@ -302,6 +302,7 @@ export const useFocusZenAndShortcuts = (
     enabled,
     hasStarted,
     immersive,
+    isActive,
     isPopoverOpen,
     lockEnforcing,
     mode,

@@ -18,6 +18,8 @@ type FocusTimerAudioPanelProps = {
   volume: number;
   noises: NoiseItem[];
   currentNoise: string | null;
+  importDisabled?: boolean;
+  importDisabledReason?: string;
   onTogglePlayback: (checked: boolean) => void;
   onToggleMute?: () => void;
   onImportFiles: () => void;
@@ -55,6 +57,8 @@ const FocusTimerAudioPanel: React.FC<FocusTimerAudioPanelProps> = ({
   volume,
   noises,
   currentNoise,
+  importDisabled = false,
+  importDisabledReason = '离屏锁屏中暂不支持导入本地文件',
   onTogglePlayback,
   onToggleMute,
   onImportFiles,
@@ -140,16 +144,37 @@ const FocusTimerAudioPanel: React.FC<FocusTimerAudioPanelProps> = ({
     <div className="focus-pop__head">
       <strong>背景音</strong>
       <span className="focus-audio-panel__imports">
-        <button type="button" className="focus-link-btn" onClick={onImportFiles} title="导入音频文件">
+        <button
+          type="button"
+          className="focus-link-btn"
+          disabled={importDisabled}
+          onClick={() => {
+            if (!importDisabled) onImportFiles();
+          }}
+          title={importDisabled ? importDisabledReason : '导入音频文件'}
+        >
           <FigmaIcon name="download" size={11} className="i" aria-hidden={true} />
           导入歌曲
         </button>
-        <button type="button" className="focus-link-btn" onClick={onImportFolder} title="导入音频文件夹">
+        <button
+          type="button"
+          className="focus-link-btn"
+          disabled={importDisabled}
+          onClick={() => {
+            if (!importDisabled) onImportFolder();
+          }}
+          title={importDisabled ? importDisabledReason : '导入音频文件夹'}
+        >
           <FigmaIcon name="folder-open" size={11} className="i" aria-hidden={true} />
           导入文件夹
         </button>
       </span>
     </div>
+    {importDisabled ? (
+      <div className="focus-pop__note" role="status" data-testid="focus-audio-import-locked-hint">
+        {importDisabledReason}
+      </div>
+    ) : null}
 
     <div className="focus-track-list" id="focus-track-list" aria-label="背景音列表">
       {noises.length === 0 ? (

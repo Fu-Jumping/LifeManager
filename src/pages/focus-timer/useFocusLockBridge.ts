@@ -2,8 +2,11 @@ import React from 'react';
 import {
   createInactiveFocusLockSnapshot,
   type FocusLockEarlyExitEntry,
+  type FocusLockEmergencyUnlockMode,
   type FocusLockMode,
+  type FocusLockRecoveryNotice,
   type FocusLockSnapshot,
+  type FocusLockUnlockChallenge,
   type FocusLockUnlockRequest,
   type FocusLockUnlockResult,
 } from '../../shared/focusLockTypes';
@@ -13,9 +16,15 @@ const fallbackLockSnapshot = createInactiveFocusLockSnapshot();
 export interface UseFocusLockBridgeResult {
   snapshot: FocusLockSnapshot;
   hydrated: boolean;
-  arm: (mode: FocusLockMode) => Promise<FocusLockSnapshot>;
+  arm: (mode: Exclude<FocusLockMode, 'off'>) => Promise<FocusLockSnapshot>;
+  beginUnlockChallenge: (
+    method: 'grace' | FocusLockEmergencyUnlockMode,
+  ) => Promise<FocusLockUnlockChallenge | null>;
+  cancelUnlockChallenge: (challengeId?: string) => Promise<boolean>;
   requestUnlock: (request: FocusLockUnlockRequest) => Promise<FocusLockUnlockResult>;
   dismissBlockedPrompt: () => Promise<FocusLockSnapshot | null>;
+  consumeRecoveryNotice: () => Promise<FocusLockRecoveryNotice | null>;
+  onOpenUnlockModal: (callback: () => void) => () => void;
   getEarlyExitLogs: () => Promise<FocusLockEarlyExitEntry[]>;
 }
 
@@ -77,10 +86,28 @@ export const useFocusLockBridge = (): UseFocusLockBridgeResult => {
     };
   }, [commitSnapshot]);
 
-  const arm = React.useCallback(async (mode: FocusLockMode) => {
+  const arm = React.useCallback(async (mode: Exclude<FocusLockMode, 'off'>) => {
     const next = await getElectronAPI()?.focusLockArm?.(mode);
     return next ? commitSnapshot(next) : snapshotRef.current;
   }, [commitSnapshot]);
+
+  const beginUnlockChallenge = React.useCallback(async (
+    method: 'grace' | FocusLockEmergencyUnlockMode,
+  ): Promise<FocusLockUnlockChallenge | null> => {
+    try {
+      return await getElectronAPI()?.focusLockBeginUnlockChallenge?.(method) ?? null;
+    } catch {
+      return null;
+    }
+  }, []);
+
+  const cancelUnlockChallenge = React.useCallback(async (challengeId?: string): Promise<boolean> => {
+    try {
+      return await getElectronAPI()?.focusLockCancelUnlockChallenge?.(challengeId) ?? false;
+    } catch {
+      return false;
+    }
+  }, []);
 
   const requestUnlock = React.useCallback(async (request: FocusLockUnlockRequest) => {
     const api = getElectronAPI();
@@ -99,6 +126,18 @@ export const useFocusLockBridge = (): UseFocusLockBridgeResult => {
     return next ? commitSnapshot(next) : null;
   }, [commitSnapshot]);
 
+  const consumeRecoveryNotice = React.useCallback(async (): Promise<FocusLockRecoveryNotice | null> => {
+    try {
+      return await getElectronAPI()?.focusLockConsumeRecoveryNotice?.() ?? null;
+    } catch {
+      return null;
+    }
+  }, []);
+
+  const onOpenUnlockModal = React.useCallback((callback: () => void): (() => void) => {
+    return getElectronAPI()?.focusLockOnOpenUnlockModal?.(callback) ?? (() => undefined);
+  }, []);
+
   const getEarlyExitLogs = React.useCallback(async () => {
     return await getElectronAPI()?.focusLockGetEarlyExitLogs?.() ?? [];
   }, []);
@@ -107,8 +146,12 @@ export const useFocusLockBridge = (): UseFocusLockBridgeResult => {
     snapshot,
     hydrated,
     arm,
+    beginUnlockChallenge,
+    cancelUnlockChallenge,
     requestUnlock,
     dismissBlockedPrompt,
+    consumeRecoveryNotice,
+    onOpenUnlockModal,
     getEarlyExitLogs,
   };
 };

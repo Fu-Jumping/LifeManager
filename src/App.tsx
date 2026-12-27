@@ -46,7 +46,13 @@ import { releaseBootSplash } from './startup/bootSplashBridge';
 import { scheduleStartupPreload } from './startup/startupPreload';
 import type { AppSettings } from './types';
 import type { AIProviderPreset } from './shared/ai/providerTypes';
-import type { FocusLockSnapshot } from './shared/focusLockTypes';
+import {
+  createInactiveFocusLockSnapshot,
+  type FocusLockRecoveryNotice,
+  type FocusLockSnapshot,
+  type FocusLockUnlockRequest,
+  type FocusLockUnlockResult,
+} from './shared/focusLockTypes';
 import type { ExternalAgentLeaseState, ExternalWriteReceipt } from './shared/externalAgentTypes';
 import type {
   AIAssistantDailySummarySourceState,
@@ -73,6 +79,14 @@ import { DSAvatar, DSButton, DSGhostButton, FigmaIcon } from './components/desig
 import { paperModalCompatClassNames } from './components/paper';
 import { toAppUserFriendlyError } from './shared/userFacingErrors';
 import { mergeSettings } from './shared/settings';
+import { FocusLockUnlockModal } from './pages/focus-timer/FocusLockUnlockModal';
+
+type RecoveryNoticeConsumer = () => Promise<FocusLockRecoveryNotice | null>;
+const consumedRecoveryNoticeMap = new WeakMap<
+  RecoveryNoticeConsumer,
+  Promise<FocusLockRecoveryNotice | null>
+>();
+const dismissedRecoveryNoticeConsumers = new WeakSet<RecoveryNoticeConsumer>();
 
 interface ResettableLazyComponent<P extends object> extends React.FC<P> {
   reset: () => void;
@@ -767,12 +781,22 @@ const AppInner: React.FC = () => {
   const [isFocusActive, setIsFocusActive] = useState(false);
   const isFocusActiveRef = useRef(isFocusActive);
   isFocusActiveRef.current = isFocusActive;
+  const [focusLockSnapshot, setFocusLockSnapshot] = useState<FocusLockSnapshot>(
+    () => createInactiveFocusLockSnapshot(),
+  );
+  const focusLockSnapshotRef = useRef<FocusLockSnapshot>(focusLockSnapshot);
+  focusLockSnapshotRef.current = focusLockSnapshot;
+  const lastFocusLockSeqRef = useRef(-1);
   const [isFocusLockEnforcing, setIsFocusLockEnforcing] = useState(false);
   const isFocusLockEnforcingRef = useRef(false);
   isFocusLockEnforcingRef.current = isFocusLockEnforcing;
   const [isOffscreenLockEnforcing, setIsOffscreenLockEnforcing] = useState(false);
   const isOffscreenLockEnforcingRef = useRef(false);
   isOffscreenLockEnforcingRef.current = isOffscreenLockEnforcing;
+  const [isFocusUnlockModalOpen, setIsFocusUnlockModalOpen] = useState(false);
+  const [focusLockRecoveryNotice, setFocusLockRecoveryNotice] = useState<FocusLockRecoveryNotice | null>(null);
+  const recoveryNoticeConsumerRef = useRef<RecoveryNoticeConsumer | null>(null);
+  const focusPageCrashedRef = useRef(false);
   const isMountedRef = useRef(true);
   const [isMaximized, setIsMaximized] = useState(false);
   const [isUserOptionsVisible, setIsUserOptionsVisible] = useState(false);
@@ -1466,12 +1490,30 @@ const AppInner: React.FC = () => {
     if (api?.focusLockSubscribe || api?.focusLockGetSnapshot) {
       let receivedLiveLock = false;
       const applyLockSnapshot = (snap: FocusLockSnapshot | null | undefined) => {
-        const enforcing = Boolean(snap?.enforcing);
-        const offscreen = Boolean(snap?.enforcing && snap?.mode === 'offscreen');
+        if (!snap) return;
+        if (typeof snap.seq === 'number') {
+          if (snap.seq < lastFocusLockSeqRef.current) {
+            return;
+          }
+          lastFocusLockSeqRef.current = snap.seq;
+        }
+        focusLockSnapshotRef.current = snap;
+        setFocusLockSnapshot(snap);
+        const enforcing = Boolean(snap.enforcing);
+        const offscreen = Boolean(snap.enforcing && snap.mode === 'offscreen');
+        isFocusLockEnforcingRef.current = enforcing;
+        isOffscreenLockEnforcingRef.current = offscreen;
         setIsFocusLockEnforcing(enforcing);
         setIsOffscreenLockEnforcing(offscreen);
         if (enforcing) {
           setIsUserOptionsVisible(false);
+          setIsAppMemoryCenterOpen(false);
+        } else {
+          setIsFocusUnlockModalOpen(false);
+          if (focusPageCrashedRef.current) {
+            setIsFocusFullscreen(false);
+            void api?.setWindowFullscreen?.(false)?.catch?.(() => undefined);
+          }
         }
         if (offscreen) {
           setIsAIDrawerOpen(false);
@@ -1495,6 +1537,41 @@ const AppInner: React.FC = () => {
             }
           })
           .catch(() => undefined);
+      }
+    }
+
+    if (api?.focusLockOnOpenUnlockModal) {
+      const unsubOpenUnlock = api.focusLockOnOpenUnlockModal(() => {
+        setCurrentKey('3');
+        setIsFocusUnlockModalOpen(true);
+      });
+      if (unsubOpenUnlock) {
+        cleanups.push(unsubOpenUnlock);
+      }
+    }
+
+    const handleCustomOpenUnlockModal = () => {
+      setIsFocusUnlockModalOpen(true);
+    };
+    window.addEventListener('focus-lock-open-unlock-modal', handleCustomOpenUnlockModal);
+    cleanups.push(() => {
+      window.removeEventListener('focus-lock-open-unlock-modal', handleCustomOpenUnlockModal);
+    });
+
+    if (api?.focusLockConsumeRecoveryNotice) {
+      const consumeFn = api.focusLockConsumeRecoveryNotice;
+      recoveryNoticeConsumerRef.current = consumeFn;
+      if (!dismissedRecoveryNoticeConsumers.has(consumeFn)) {
+        let promise = consumedRecoveryNoticeMap.get(consumeFn);
+        if (!promise) {
+          promise = Promise.resolve(consumeFn()).catch(() => null);
+          consumedRecoveryNoticeMap.set(consumeFn, promise);
+        }
+        void promise.then((notice) => {
+          if (!cancelled && notice && !dismissedRecoveryNoticeConsumers.has(consumeFn)) {
+            setFocusLockRecoveryNotice(notice);
+          }
+        });
       }
     }
 
@@ -1690,6 +1767,13 @@ const AppInner: React.FC = () => {
   handleNavigateRef.current = handleNavigate;
 
   const handleOpenAIAssistant = (request: AIAssistantLaunchRequest) => {
+    if (isOffscreenLockEnforcingRef.current) {
+      void messageApi.warning({
+        key: 'focus-lock-ai-blocked',
+        content: '离屏锁屏专注进行中，暂不可打开 AI 助手',
+      });
+      return;
+    }
     setAiDrawerEntry(createAIAssistantEntryContext(request));
     setIsAIDrawerOpen(true);
   };
@@ -1702,6 +1786,14 @@ const AppInner: React.FC = () => {
   };
 
   const handleReturnFromAIAssistant = (entryContext?: AIAssistantEntryContext | null) => {
+    if (isOffscreenLockEnforcingRef.current) {
+      clearRestoreStates();
+      setAiDrawerEntry(null);
+      setAiWorkbenchEntry(null);
+      setIsAIDrawerOpen(false);
+      setCurrentKey('3');
+      return;
+    }
     const sourcePage = entryContext?.currentPage;
     clearRestoreStates();
     setAiDrawerEntry(null);
@@ -1821,9 +1913,60 @@ const AppInner: React.FC = () => {
   };
 
   const handleOpenMemoryCenterFromSettings = () => {
+    if (isFocusLockEnforcingRef.current) {
+      void messageApi.warning({
+        key: 'focus-lock-settings-blocked',
+        content: '专注锁定生效期间暂不允许修改设置，请先解除锁定',
+      });
+      return;
+    }
     setIsUserOptionsVisible(false);
     setIsAppMemoryCenterOpen(true);
   };
+
+  const handleOpenShellFocusUnlockModal = useCallback(() => {
+    setIsFocusUnlockModalOpen(true);
+  }, []);
+
+  const handleConfirmShellFocusUnlock = useCallback(async (
+    request: FocusLockUnlockRequest,
+  ): Promise<FocusLockUnlockResult> => {
+    const api = window.electronAPI;
+    if (!api?.focusLockRequestUnlock) {
+      return {
+        ok: false,
+        error: '当前环境不支持专注锁定解锁接口',
+        snapshot: focusLockSnapshotRef.current,
+      };
+    }
+    const result = await api.focusLockRequestUnlock(request);
+    if (result?.snapshot) {
+      const nextSnap = result.snapshot;
+      if (typeof nextSnap.seq === 'number' && nextSnap.seq >= lastFocusLockSeqRef.current) {
+        lastFocusLockSeqRef.current = nextSnap.seq;
+      }
+      focusLockSnapshotRef.current = nextSnap;
+      setFocusLockSnapshot(nextSnap);
+      const enforcing = Boolean(nextSnap.enforcing);
+      const offscreen = Boolean(nextSnap.enforcing && nextSnap.mode === 'offscreen');
+      isFocusLockEnforcingRef.current = enforcing;
+      isOffscreenLockEnforcingRef.current = offscreen;
+      setIsFocusLockEnforcing(enforcing);
+      setIsOffscreenLockEnforcing(offscreen);
+      if (!enforcing && focusPageCrashedRef.current) {
+        setIsFocusFullscreen(false);
+        void api.setWindowFullscreen?.(false)?.catch?.(() => undefined);
+      }
+    }
+    return result;
+  }, []);
+
+  const handleDismissRecoveryNotice = useCallback(() => {
+    if (recoveryNoticeConsumerRef.current) {
+      dismissedRecoveryNoticeConsumers.add(recoveryNoticeConsumerRef.current);
+    }
+    setFocusLockRecoveryNotice(null);
+  }, []);
 
   const isUserOptionsVisibleRef = useRef(isUserOptionsVisible);
   isUserOptionsVisibleRef.current = isUserOptionsVisible;
@@ -1963,6 +2106,13 @@ const AppInner: React.FC = () => {
   };
 
   const handleOpenGlobalAIDrawer = () => {
+    if (isOffscreenLockEnforcingRef.current) {
+      void messageApi.warning({
+        key: 'focus-lock-ai-blocked',
+        content: '离屏锁屏专注进行中，暂不可打开 AI 助手',
+      });
+      return;
+    }
     if (isAIDrawerOpen) {
       return;
     }
@@ -2118,6 +2268,13 @@ const AppInner: React.FC = () => {
   }, []);
 
   const handleLaunchReflectionFromSchedule = () => {
+    if (isOffscreenLockEnforcingRef.current) {
+      void messageApi.warning({
+        key: 'focus-lock-reflection-blocked',
+        content: '离屏锁屏专注进行中，请先结束专注或解除锁定后再发起周复盘',
+      });
+      return;
+    }
     if (!weeklyReflectionDueDateRef.current) {
       return;
     }
@@ -2316,7 +2473,12 @@ const AppInner: React.FC = () => {
       return <ProjectCompanion initialSection={resolveInitialProjectCompanionSection(visualPage)} />;
     }
     if (pageKey === '3') {
-      return <FocusTimer onFullscreenChange={setIsFocusFullscreen} />;
+      return (
+        <FocusTimer
+          onFullscreenChange={setIsFocusFullscreen}
+          onOpenEmergencyUnlock={handleOpenShellFocusUnlockModal}
+        />
+      );
     }
     if (pageKey === '7') {
       return (
@@ -2386,6 +2548,7 @@ const AppInner: React.FC = () => {
   const isFullBleedPage = !isFocusFullscreen && FULL_BLEED_PAGE_KEYS.has(currentKey);
   const aiDrawerSourceUi = getAIAssistantEntrySourceUi(aiDrawerEntry?.source ?? 'ai-assistant');
   const showGlobalAIFloat = !isFocusFullscreen
+    && !isOffscreenLockEnforcing
     && currentKey !== '11'
     && !PAGE_KEYS_WITH_CONTEXTUAL_AI_ENTRY.has(currentKey);
   const sidebarMenuFallback = (
@@ -2519,13 +2682,27 @@ const AppInner: React.FC = () => {
                 >
                   <PageErrorBoundary
                     resetKey={currentKey}
-                    onReset={resetLazyRetries}
-                    secondaryActionLabel={currentKey !== '1' ? '返回每日总结' : undefined}
-                    onSecondaryAction={currentKey !== '1' ? () => handleNavigate('1') : undefined}
+                    onReset={() => {
+                      focusPageCrashedRef.current = false;
+                      resetLazyRetries();
+                    }}
+                    secondaryActionLabel={
+                      isOffscreenLockEnforcing
+                        ? '紧急解锁'
+                        : (currentKey !== '1' ? '返回每日总结' : undefined)
+                    }
+                    onSecondaryAction={
+                      isOffscreenLockEnforcing
+                        ? handleOpenShellFocusUnlockModal
+                        : (currentKey !== '1' ? () => handleNavigate('1') : undefined)
+                    }
                     onError={(error) => {
                       console.error('[LifeManager] 页面渲染异常：', error);
-                      if (currentKey === '3' && !isOffscreenLockEnforcingRef.current) {
-                        setIsFocusFullscreen(false);
+                      if (currentKey === '3') {
+                        focusPageCrashedRef.current = true;
+                        if (!isOffscreenLockEnforcingRef.current) {
+                          setIsFocusFullscreen(false);
+                        }
                       }
                     }}
                   >
@@ -2780,16 +2957,62 @@ const AppInner: React.FC = () => {
           ) : null}
 
           <div className="lm-top-banners-stack" data-testid="lm-top-banners-stack">
-            <SpectatorModeBanner
-              mutatedCount={externalMutatedCount}
-              recentReceipt={recentExternalReceipt}
-              onForceAbort={handleForceAbortExternalLease}
-              onApproveDeferred={handleApproveDeferredExternalWrite}
-              onUndoRecentReceipt={handleUndoRecentExternalReceipt}
-              onDismissRecentReceipt={handleDismissRecentExternalReceipt}
-              onCancelForceUndo={handleCancelForceUndo}
-            />
-            {!isFocusFullscreen && weeklyReflectionDue ? (
+            {!isFocusFullscreen && !isOffscreenLockEnforcing ? (
+              <SpectatorModeBanner
+                mutatedCount={externalMutatedCount}
+                recentReceipt={recentExternalReceipt}
+                onForceAbort={handleForceAbortExternalLease}
+                onApproveDeferred={handleApproveDeferredExternalWrite}
+                onUndoRecentReceipt={handleUndoRecentExternalReceipt}
+                onDismissRecentReceipt={handleDismissRecentExternalReceipt}
+                onCancelForceUndo={handleCancelForceUndo}
+              />
+            ) : null}
+            {!isFocusFullscreen && !isOffscreenLockEnforcing && focusLockRecoveryNotice ? (
+              <div
+                className="weekly-reflection-due-banner"
+                data-testid="focus-lock-recovery-banner"
+              >
+                <Alert
+                  type="info"
+                  showIcon
+                  title="上次异常退出前的专注已自动结算且未重新锁屏"
+                  description={
+                    focusLockRecoveryNotice.focusedMinutes > 0
+                      ? `已安全保留${focusLockRecoveryNotice.selectionLabel ? `「${focusLockRecoveryNotice.selectionLabel}」` : ''} ${focusLockRecoveryNotice.focusedMinutes} 分钟的专注记录，你可以随时重新开始专注。`
+                      : '未满计入时长的片段已安全清理，应用不会自动死锁，可随时前往专注页重新开始。'
+                  }
+                  action={(
+                    <Space size={8}>
+                      <DSButton
+                        size="sm"
+                        intent="themed"
+                        mode="primary"
+                        onClick={() => {
+                          handleDismissRecoveryNotice();
+                          handleNavigate('3');
+                        }}
+                        data-testid="focus-lock-recovery-go-focus"
+                      >
+                        前往专注页重新开始
+                      </DSButton>
+                      <DSButton
+                        size="sm"
+                        intent="solid"
+                        mode="outlined"
+                        onClick={handleDismissRecoveryNotice}
+                        data-testid="focus-lock-recovery-dismiss"
+                      >
+                        知道了
+                      </DSButton>
+                    </Space>
+                  )}
+                  closable
+                  onClose={handleDismissRecoveryNotice}
+                />
+              </div>
+            ) : null}
+            {!isFocusFullscreen && !isOffscreenLockEnforcing && weeklyReflectionDue ? (
               <div
                 className="weekly-reflection-due-banner"
                 data-testid="weekly-reflection-due-banner"
@@ -2974,6 +3197,13 @@ const AppInner: React.FC = () => {
           </Suspense>
         </SectionErrorBoundary>
       </Drawer>
+      <FocusLockUnlockModal
+        open={isFocusUnlockModalOpen}
+        lockSnapshot={focusLockSnapshot}
+        onClose={() => setIsFocusUnlockModalOpen(false)}
+        onConfirmUnlock={handleConfirmShellFocusUnlock}
+        zIndex={1500}
+      />
       </>
   );
 };

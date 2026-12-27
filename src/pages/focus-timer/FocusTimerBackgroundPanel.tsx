@@ -17,6 +17,8 @@ type FocusTimerBackgroundPanelProps = {
   currentBg: string | null;
   bgMode: 'static' | 'random_timer';
   bgTimerInterval: number;
+  importDisabled?: boolean;
+  importDisabledReason?: string;
   onBgModeChange: (mode: 'static' | 'random_timer') => void;
   onBgTimerIntervalChange: (value: number) => void;
   onImportFiles: () => void;
@@ -150,6 +152,8 @@ const FocusTimerBackgroundPanel: React.FC<FocusTimerBackgroundPanelProps> = ({
   currentBg,
   bgMode,
   bgTimerInterval,
+  importDisabled = false,
+  importDisabledReason = '离屏锁屏中暂不支持导入本地文件',
   onBgModeChange,
   onBgTimerIntervalChange,
   onImportFiles,
@@ -228,11 +232,27 @@ const FocusTimerBackgroundPanel: React.FC<FocusTimerBackgroundPanelProps> = ({
       <div className="focus-pop__head">
         <strong>专注背景</strong>
         <span className="focus-audio-panel__imports">
-          <button type="button" className="focus-link-btn" onClick={onImportFiles} title="导入背景图片">
+          <button
+            type="button"
+            className="focus-link-btn"
+            disabled={importDisabled}
+            onClick={() => {
+              if (!importDisabled) onImportFiles();
+            }}
+            title={importDisabled ? importDisabledReason : '导入背景图片'}
+          >
             <FigmaIcon name="download" size={11} className="i" aria-hidden={true} />
             导入
           </button>
-          <button type="button" className="focus-link-btn" onClick={onImportFolder} title="导入背景文件夹">
+          <button
+            type="button"
+            className="focus-link-btn"
+            disabled={importDisabled}
+            onClick={() => {
+              if (!importDisabled) onImportFolder();
+            }}
+            title={importDisabled ? importDisabledReason : '导入背景文件夹'}
+          >
             <FigmaIcon name="folder-open" size={11} className="i" aria-hidden={true} />
             文件夹
           </button>
@@ -241,6 +261,11 @@ const FocusTimerBackgroundPanel: React.FC<FocusTimerBackgroundPanelProps> = ({
           </button>
         </span>
       </div>
+      {importDisabled ? (
+        <div className="focus-pop__note" role="status" data-testid="focus-background-import-locked-hint">
+          {importDisabledReason}
+        </div>
+      ) : null}
 
       <BackgroundGrid
         backgrounds={backgrounds}

@@ -1,6 +1,7 @@
 import React from 'react';
 import { DSButton, DSSegmented, FigmaIcon } from '../../components/design-system';
 import type { FocusLockMode, FocusLockSnapshot } from '../../shared/focusLockTypes';
+import './FocusLockUnlockModal.css';
 
 export interface FocusLockModeToggleProps {
   selectedMode: FocusLockMode;

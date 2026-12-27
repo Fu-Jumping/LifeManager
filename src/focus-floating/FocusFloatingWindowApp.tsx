@@ -3,6 +3,7 @@ import dayjs from 'dayjs';
 import {
   figmaIcon_close,
   figmaIcon_external_link,
+  figmaIcon_lock,
   figmaIcon_pause,
   figmaIcon_play,
   figmaIcon_skip_forward,
@@ -37,6 +38,7 @@ import type {
   ResolvedColorMode,
 } from '../types';
 import type { TempColorModeOverridePayload } from '../types/electronApi';
+import type { FocusLockSnapshot } from '../shared/focusLockTypes';
 import './FocusFloatingWindowApp.css';
 
 const RING_SIZE = 86;
@@ -46,6 +48,7 @@ const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 const COMPLETION_NOTICE_DURATION_MS = 2200;
 
 const FOCUS_FLOATING_ICONS = {
+  lock: figmaIcon_lock,
   pause: figmaIcon_pause,
   play: figmaIcon_play,
   'skip-forward': figmaIcon_skip_forward,
@@ -94,8 +97,16 @@ const getPrimaryButtonMeta = (
     ReturnType<typeof useFocusSessionBridge>['snapshot'],
     'status' | 'cycle' | 'elapsedMs' | 'timeSeconds' | 'initialTimeSeconds'
   >,
+  lockEnforcing: boolean,
 ) => {
   if (snapshot.status === 'running') {
+    if (lockEnforcing) {
+      return {
+        title: '专注锁定中，点击前往主界面紧急解锁',
+        icon: <FocusFloatingIcon name="lock" aria-hidden={true} size={16} />,
+        disabled: false,
+      };
+    }
     return {
       title: '暂停计时',
       icon: <FocusFloatingIcon name="pause" aria-hidden={true} size={16} />,
@@ -366,6 +377,7 @@ const useFocusFloatingViewportSize = (
 const FocusFloatingWindowApp: React.FC = () => {
   const bridge = useFocusSessionBridge();
   const snapshot = bridge.snapshot;
+  const [lockSnapshot, setLockSnapshot] = React.useState<FocusLockSnapshot | null>(null);
   const [displaySettings, setDisplaySettings] = React.useState<FocusDisplaySettings>(
     () => normalizeFocusDisplaySettings(null),
   );
@@ -390,7 +402,8 @@ const FocusFloatingWindowApp: React.FC = () => {
   const { ref: targetRef, isOverflowing } = useOverflowMarquee(targetLabel, showTargetName);
   const progress = clampProgress(snapshot.progressPercent);
   const strokeOffset = RING_CIRCUMFERENCE * (1 - progress / 100);
-  const primary = getPrimaryButtonMeta(snapshot);
+  const isLockEnforcing = Boolean(lockSnapshot?.enforcing);
+  const primary = getPrimaryButtonMeta(snapshot, isLockEnforcing);
   const timeDisplay = React.useMemo(
     () => buildFocusTimeDisplay(snapshot, displaySettings, currentTime),
     [snapshot, displaySettings, currentTime],
@@ -699,8 +712,52 @@ const FocusFloatingWindowApp: React.FC = () => {
     };
   }, []);
 
+  React.useEffect(() => {
+    const api = window.electronAPI;
+    let cancelled = false;
+    let receivedLive = false;
+    let lastSeq = -1;
+
+    const commitLock = (next: FocusLockSnapshot | null | undefined) => {
+      if (cancelled || !next) return;
+      if (typeof next.seq === 'number') {
+        if (next.seq < lastSeq) return;
+        lastSeq = next.seq;
+      }
+      setLockSnapshot(next);
+    };
+
+    const unsubscribe = api?.focusLockSubscribe?.((next) => {
+      receivedLive = true;
+      commitLock(next);
+    });
+
+    if (api?.focusLockGetSnapshot) {
+      void Promise.resolve(api.focusLockGetSnapshot())
+        .then((next) => {
+          if (!cancelled && !receivedLive) {
+            commitLock(next);
+          }
+        })
+        .catch(() => undefined);
+    }
+
+    return () => {
+      cancelled = true;
+      unsubscribe?.();
+    };
+  }, []);
+
   const handlePrimary = () => {
     if (snapshot.status === 'running') {
+      if (isLockEnforcing) {
+        const revealPromise = window.electronAPI?.focusLockRevealMain?.({ openUnlockModal: true })
+          ?? window.electronAPI?.focusFloatingRevealMain?.();
+        void Promise.resolve(revealPromise).catch((error) => {
+          console.error('Failed to reveal main window for focus lock unlock:', error);
+        });
+        return;
+      }
       void bridge.pause().catch((error) => {
         console.error('Failed to pause focus from floating window:', error);
       });
@@ -719,6 +776,7 @@ const FocusFloatingWindowApp: React.FC = () => {
       className="focus-floating-window"
       data-testid="focus-floating-window"
       data-status={snapshot.status}
+      data-lock-enforcing={isLockEnforcing ? 'true' : 'false'}
       data-focus-phase={snapshot.cycle?.phase ?? 'none'}
       data-layout-preset={floatingDisplaySettings.layoutPreset}
       data-responsive-layout={responsiveMetrics.responsiveLayout}

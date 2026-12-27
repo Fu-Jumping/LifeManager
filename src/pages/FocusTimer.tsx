@@ -65,6 +65,7 @@ type FocusSettingsPanelMotionState = 'open' | 'closing';
 
 interface FocusTimerProps {
   onFullscreenChange?: (isFullscreen: boolean) => void;
+  onOpenEmergencyUnlock?: () => void;
 }
 
 const sameSelection = (left: FocusSelection, right: FocusSelection): boolean => {
@@ -104,9 +105,13 @@ const getStopConfirmSessionKey = (
   state.cycle?.setIndex ?? 0,
 ].join(':');
 
-const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
+const FocusTimer: React.FC<FocusTimerProps> = ({
+  onFullscreenChange,
+  onOpenEmergencyUnlock,
+}) => {
   const { message: messageApi, modal: modalApi } = AntdApp.useApp();
   const [appSettings, setAppSettings] = React.useState<AppSettings | null>(null);
+  const [settingsLoaded, setSettingsLoaded] = React.useState(false);
   const [selection, setSelection] = React.useState<FocusSelection>(null);
   const [isFullScreen, setIsFullScreen] = React.useState(false);
   const [fullscreenTransition, setFullscreenTransition] =
@@ -131,6 +136,8 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
   const [isUnlockModalOpen, setIsUnlockModalOpen] = React.useState(false);
   const userPickedLockModeRef = React.useRef(false);
   const autoFullscreenByLockRef = React.useRef(false);
+  const lockEnforcingRef = React.useRef(false);
+  lockEnforcingRef.current = Boolean(lockBridge.snapshot.enforcing);
   const offscreenLockEnforcingRef = React.useRef(false);
   offscreenLockEnforcingRef.current = Boolean(
     lockBridge.snapshot.enforcing && lockBridge.snapshot.mode === 'offscreen',
@@ -216,11 +223,20 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
       try {
         const db = await getDB();
         if (!cancelled && seq === settingsSeq) {
-          setAppSettings(db.settings || null);
+          const nextSettings = db.settings || null;
+          setAppSettings(nextSettings);
+          const defaultLockMode = nextSettings?.focus?.lock?.defaultMode;
+          if (!userPickedLockModeRef.current && defaultLockMode) {
+            setSelectedLockMode(defaultLockMode);
+          }
+          setSettingsLoaded(true);
         }
       } catch (error) {
         if (!cancelled) {
           console.error('Failed to load focus timer settings:', error);
+          if (seq === settingsSeq) {
+            setSettingsLoaded(true);
+          }
         }
       }
     };
@@ -231,7 +247,13 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
       const detail = (event as CustomEvent).detail as { key?: string; value?: unknown } | undefined;
       if (detail?.key === 'settings') {
         settingsSeq += 1;
-        setAppSettings(detail.value as AppSettings);
+        const nextSettings = detail.value as AppSettings;
+        setAppSettings(nextSettings);
+        const defaultLockMode = nextSettings?.focus?.lock?.defaultMode;
+        if (!userPickedLockModeRef.current && defaultLockMode) {
+          setSelectedLockMode(defaultLockMode);
+        }
+        setSettingsLoaded(true);
       }
     };
 
@@ -391,8 +413,23 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
   }, []);
 
   const handleOpenEmergencyUnlock = React.useCallback(() => {
+    if (onOpenEmergencyUnlock) {
+      onOpenEmergencyUnlock();
+      return;
+    }
     setIsUnlockModalOpen(true);
-  }, []);
+  }, [onOpenEmergencyUnlock]);
+
+  // 独立渲染（无外层 App 壳层托管）时也响应主进程直达解锁事件
+  React.useEffect(() => {
+    if (onOpenEmergencyUnlock) return undefined;
+    const unsub = lockBridge.onOpenUnlockModal(() => {
+      setIsUnlockModalOpen(true);
+    });
+    return () => {
+      unsub?.();
+    };
+  }, [lockBridge, onOpenEmergencyUnlock]);
 
   const controller = useFocusTimerController({
     defaultDurationMinutes: effectivePomodoroMinutes,
@@ -638,6 +675,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
   React.useEffect(() => {
     const pendingSelection = pendingStartSelectionRef.current;
     if (!pendingSelection) return;
+    if (!settingsLoaded) return;
     if (controller.state.status === 'running' || controller.state.status === 'paused') {
       pendingStartSelectionRef.current = null;
       return;
@@ -658,7 +696,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
     } else {
       controller.start();
     }
-  }, [controller, selection]);
+  }, [controller, selection, settingsLoaded]);
 
   React.useEffect(() => {
     const isBusy = controller.state.status === 'running' || controller.state.status === 'paused';
@@ -695,8 +733,8 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
   ]);
 
   const handleExitFullscreen = React.useCallback(() => {
-    if (offscreenLockEnforcingRef.current) {
-      setIsUnlockModalOpen(true);
+    if (lockEnforcingRef.current) {
+      handleOpenEmergencyUnlock();
       return;
     }
     if ((!isFullScreen && fullscreenTransition !== 'entering') || fullscreenTransition === 'exiting') return;
@@ -720,12 +758,22 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
     clearFullscreenTransitionTimer,
     clearSettingsPanelCloseTimer,
     fullscreenTransition,
+    handleOpenEmergencyUnlock,
     isFullScreen,
     requestWindowFullscreen,
   ]);
 
   React.useEffect(() => {
     if (lockBridge.snapshot.enforcing && lockBridge.snapshot.mode === 'offscreen') {
+      if (fullscreenTransition === 'exiting') {
+        autoFullscreenByLockRef.current = true;
+        clearFullscreenTransitionTimer();
+        setFullscreenTransition('idle');
+        setIsFullScreen(true);
+        onFullscreenChangeRef.current?.(true);
+        void requestWindowFullscreen(true);
+        return;
+      }
       if (!isFullScreen) {
         autoFullscreenByLockRef.current = true;
         handleEnterFullscreen();
@@ -741,11 +789,14 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
       }
     }
   }, [
+    clearFullscreenTransitionTimer,
+    fullscreenTransition,
     handleEnterFullscreen,
     handleExitFullscreen,
     isFullScreen,
     lockBridge.snapshot.enforcing,
     lockBridge.snapshot.mode,
+    requestWindowFullscreen,
   ]);
 
   const closeSettingsPanel = React.useCallback(() => {
@@ -1026,6 +1077,24 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
     }
   }, [messageApi, toggleMute]);
 
+  const handleGuardedImportMedia = React.useCallback((
+    kind: 'audio' | 'background',
+    mode: 'files' | 'folder',
+  ) => {
+    if (offscreenLockEnforcingRef.current) {
+      messageApi.warning({
+        key: 'focus-lock-import-blocked',
+        content: '离屏锁屏中暂不支持导入本地文件',
+      });
+      return;
+    }
+    void importMedia(kind, mode);
+  }, [importMedia, messageApi]);
+
+  const isOffscreenLockEnforcing = Boolean(
+    lockBridge.snapshot.enforcing && lockBridge.snapshot.mode === 'offscreen',
+  );
+
   const fullscreenTasks = React.useMemo(
     () => targets.state.tasks
       .filter((task) => !task.completed)
@@ -1106,12 +1175,16 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
         />
       )}
 
-      <FocusLockUnlockModal
-        open={isUnlockModalOpen}
-        lockSnapshot={lockBridge.snapshot}
-        onClose={() => setIsUnlockModalOpen(false)}
-        onConfirmUnlock={lockBridge.requestUnlock}
-      />
+      {!onOpenEmergencyUnlock ? (
+        <FocusLockUnlockModal
+          open={isUnlockModalOpen}
+          lockSnapshot={lockBridge.snapshot}
+          onClose={() => setIsUnlockModalOpen(false)}
+          onConfirmUnlock={lockBridge.requestUnlock}
+          onBeginUnlockChallenge={lockBridge.beginUnlockChallenge}
+          onCancelUnlockChallenge={lockBridge.cancelUnlockChallenge}
+        />
+      ) : null}
 
       {renderedSettingsPanel ? (
         <div
@@ -1169,13 +1242,14 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                 volume={volume}
                 noises={noises}
                 currentNoise={currentNoise}
+                importDisabled={isOffscreenLockEnforcing}
                 onTogglePlayback={(checked) => {
                   if (checked) startNoise();
                   else pauseNoise();
                 }}
                 onToggleMute={handleToggleMute}
-                onImportFiles={() => void importMedia('audio', 'files')}
-                onImportFolder={() => void importMedia('audio', 'folder')}
+                onImportFiles={() => handleGuardedImportMedia('audio', 'files')}
+                onImportFolder={() => handleGuardedImportMedia('audio', 'folder')}
                 onNextTrack={nextTrack}
                 onAudioModeChange={setAudioMode}
                 onVolumeChange={setVolume}
@@ -1193,10 +1267,11 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                 currentBg={currentBg}
                 bgMode={bgMode}
                 bgTimerInterval={bgTimerInterval}
+                importDisabled={isOffscreenLockEnforcing}
                 onBgModeChange={setBgMode}
                 onBgTimerIntervalChange={setBgTimerInterval}
-                onImportFiles={() => void importMedia('background', 'files')}
-                onImportFolder={() => void importMedia('background', 'folder')}
+                onImportFiles={() => handleGuardedImportMedia('background', 'files')}
+                onImportFolder={() => handleGuardedImportMedia('background', 'folder')}
                 onNextBackground={randomBackground}
                 onClearBackground={() => setCurrentBg(getDefaultFocusBackgroundId())}
                 onSelectBackground={setCurrentBg}

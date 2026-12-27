@@ -1,14 +1,19 @@
 import React from 'react';
+import dayjs from 'dayjs';
 import {
   DEFAULT_FOCUS_LOCK_SETTINGS,
   FOCUS_LOCK_APP_PRESETS,
+  FOCUS_LOCK_MAX_EARLY_EXIT_LOGS,
+  FOCUS_LOCK_MAX_RULES,
   FOCUS_LOCK_SITE_PRESETS,
   normalizeFocusLockSettings,
   normalizeProcessIdentifier,
   normalizeSitePattern,
   isSystemExemptProcess,
+  type FocusLockEarlyExitEntry,
   type FocusLockEmergencyUnlockMode,
   type FocusLockExtensionPairingInfo,
+  type FocusLockExtensionStatus,
   type FocusLockListMode,
   type FocusLockMode,
   type FocusLockSettings,
@@ -36,15 +41,40 @@ const DEFAULT_LOCK_MODE_OPTIONS = [
   { value: 'work-focus', label: '工作防分心' },
 ] as const;
 
-const UNLOCK_MODE_OPTIONS = [
-  { value: 'cooldown_reason', label: '严格冷静（60s + 原因）' },
-  { value: 'hold_5s', label: '轻门槛（长按 5s）' },
-] as const;
-
 const LIST_MODE_OPTIONS = [
   { value: 'blacklist', label: '黑名单（仅拦截以下）' },
   { value: 'whitelist', label: '白名单（仅放行以下）' },
 ] as const;
+
+const EARLY_EXIT_MODE_LABELS: Record<FocusLockEarlyExitEntry['mode'], string> = {
+  offscreen: '离屏锁屏',
+  'work-focus': '工作防分心',
+};
+
+const EARLY_EXIT_METHOD_LABELS: Record<FocusLockEarlyExitEntry['method'], string> = {
+  grace: '反悔期取消',
+  cooldown_reason: '冷静解锁',
+  hold_5s: '长按解锁',
+};
+
+const formatEarlyExitTime = (iso: string): string => {
+  const parsed = dayjs(iso);
+  return parsed.isValid() ? parsed.format('YYYY-MM-DD HH:mm') : iso;
+};
+
+const formatFocusedDuration = (seconds: number): string => {
+  const safeSeconds = Math.max(0, Math.round(Number.isFinite(seconds) ? seconds : 0));
+  if (safeSeconds < 60) {
+    return `${safeSeconds} 秒`;
+  }
+  const totalMinutes = Math.floor(safeSeconds / 60);
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  if (hours > 0) {
+    return minutes > 0 ? `${hours} 小时 ${minutes} 分钟` : `${hours} 小时`;
+  }
+  return `${totalMinutes} 分钟`;
+};
 
 export const FocusLockSettingsGroup: React.FC<FocusLockSettingsGroupProps> = ({
   settings,
@@ -57,55 +87,119 @@ export const FocusLockSettingsGroup: React.FC<FocusLockSettingsGroupProps> = ({
   const [exceptionInput, setExceptionInput] = React.useState('');
   const [feedback, setFeedback] = React.useState<string | null>(null);
   const [pairing, setPairing] = React.useState<FocusLockExtensionPairingInfo | null>(null);
+  const [showToken, setShowToken] = React.useState(false);
   const [exporting, setExporting] = React.useState(false);
+  const [earlyExitLogs, setEarlyExitLogs] = React.useState<FocusLockEarlyExitEntry[]>([]);
+  const mountedRef = React.useRef(true);
+  const latestLiveExtStatusRef = React.useRef<FocusLockExtensionStatus | null>(null);
+  const lastLockActiveRef = React.useRef(false);
 
   const commitLock = React.useCallback((patch: Partial<FocusLockSettings>, immediate = true) => {
     onCommit({
       focus: {
-        lock: {
-          ...lock,
-          ...patch,
-        },
+        lock: patch,
       },
     }, { immediate });
-  }, [lock, onCommit]);
+  }, [onCommit]);
 
-  const refreshPairing = React.useCallback(async () => {
+  const loadEarlyExitLogs = React.useCallback(async () => {
     try {
-      const info = await window.electronAPI?.focusLockGetExtensionPairing?.();
-      if (info) setPairing(info);
+      const logs = await window.electronAPI?.focusLockGetEarlyExitLogs?.();
+      if (mountedRef.current && Array.isArray(logs)) {
+        setEarlyExitLogs(logs.slice(0, FOCUS_LOCK_MAX_EARLY_EXIT_LOGS));
+      }
     } catch {
       // 浏览器测试环境忽略
     }
   }, []);
 
   React.useEffect(() => {
+    mountedRef.current = true;
+    let cancelled = false;
+    latestLiveExtStatusRef.current = null;
+
+    const refreshPairing = async () => {
+      try {
+        const info = await window.electronAPI?.focusLockGetExtensionPairing?.();
+        if (cancelled || !info) return;
+        const liveStatus = latestLiveExtStatusRef.current;
+        setPairing(
+          liveStatus
+            ? {
+                ...info,
+                connected: liveStatus.connected,
+                port: liveStatus.bridgePort ?? info.port,
+                extensionStatus: liveStatus,
+              }
+            : info,
+        );
+      } catch {
+        // 浏览器测试环境忽略
+      }
+    };
+
     void refreshPairing();
+    void loadEarlyExitLogs();
+
     const unsub = window.electronAPI?.focusLockSubscribe?.((snap) => {
+      if (cancelled) return;
+      latestLiveExtStatusRef.current = snap.extensionStatus;
       setPairing((prev) => prev
         ? {
             ...prev,
             connected: snap.extensionStatus.connected,
-            port: snap.extensionStatus.bridgePort,
+            port: snap.extensionStatus.bridgePort ?? prev.port,
             extensionStatus: snap.extensionStatus,
           }
         : prev);
+      if (lastLockActiveRef.current && !snap.active) {
+        void loadEarlyExitLogs();
+      }
+      lastLockActiveRef.current = Boolean(snap.active);
     });
     return () => {
+      cancelled = true;
+      mountedRef.current = false;
       unsub?.();
     };
-  }, [refreshPairing]);
+  }, [loadEarlyExitLogs]);
+
+  const unlockModeOptions = React.useMemo(() => ([
+    { value: 'cooldown_reason', label: `严格冷静（${lock.cooldownSeconds}s + 原因）` },
+    { value: 'hold_5s', label: `轻门槛（长按 ${lock.holdSeconds}s）` },
+  ] as const), [lock.cooldownSeconds, lock.holdSeconds]);
+
+  const addedAppKeys = React.useMemo(
+    () => new Set(lock.appRules.map((item) => normalizeProcessIdentifier(item.name))),
+    [lock.appRules],
+  );
+
+  const addedSitePatterns = React.useMemo(
+    () => new Set(lock.siteRules.map((item) => normalizeSitePattern(item.pattern))),
+    [lock.siteRules],
+  );
+
+  const hasEnabledAppRules = lock.appRules.some((item) => item.enabled);
+  const hasEnabledSiteRules = lock.siteRules.some((item) => item.enabled);
 
   const addAppRule = (rawName: string, label?: string) => {
     const trimmed = rawName.trim();
     const key = normalizeProcessIdentifier(trimmed);
     if (!key) return;
     if (isSystemExemptProcess(trimmed)) {
-      setFeedback(`「${trimmed}」属于系统基础或本软件进程，为防锁死不允许拦截。`);
+      setFeedback(
+        lock.appListMode === 'whitelist'
+          ? `「${trimmed}」属于系统基础或本软件进程，已自动永久放行，无需加入白名单。`
+          : `「${trimmed}」属于系统基础或本软件进程，为防锁死不允许拦截。`,
+      );
       return;
     }
     if (lock.appRules.some((item) => normalizeProcessIdentifier(item.name) === key)) {
       setFeedback(`「${label || trimmed}」已在软件规则名单中。`);
+      return;
+    }
+    if (lock.appRules.length >= FOCUS_LOCK_MAX_RULES) {
+      setFeedback(`桌面软件规则已达上限（最多 ${FOCUS_LOCK_MAX_RULES} 条），请先删除不用的规则再添加。`);
       return;
     }
     setFeedback(null);
@@ -131,10 +225,19 @@ export const FocusLockSettingsGroup: React.FC<FocusLockSettingsGroupProps> = ({
   };
 
   const addSiteRule = (rawPattern: string, label?: string) => {
-    const normalized = normalizeSitePattern(rawPattern);
-    if (!normalized) return;
+    const trimmed = rawPattern.trim();
+    if (!trimmed) return;
+    const normalized = normalizeSitePattern(trimmed);
+    if (!normalized) {
+      setFeedback('网站规则格式无效，请勿包含空格、*、|、^ 等特殊字符。');
+      return;
+    }
     if (lock.siteRules.some((item) => item.pattern === normalized)) {
       setFeedback(`「${label || normalized}」已在网站规则名单中。`);
+      return;
+    }
+    if (lock.siteRules.length >= FOCUS_LOCK_MAX_RULES) {
+      setFeedback(`网站规则已达上限（最多 ${FOCUS_LOCK_MAX_RULES} 条），请先删除不用的规则再添加。`);
       return;
     }
     setFeedback(null);
@@ -160,10 +263,19 @@ export const FocusLockSettingsGroup: React.FC<FocusLockSettingsGroupProps> = ({
   };
 
   const addExceptionRule = (rawPattern: string) => {
-    const normalized = normalizeSitePattern(rawPattern);
-    if (!normalized) return;
+    const trimmed = rawPattern.trim();
+    if (!trimmed) return;
+    const normalized = normalizeSitePattern(trimmed);
+    if (!normalized) {
+      setFeedback('学习例外路径格式无效，请勿包含空格、*、|、^ 等特殊字符。');
+      return;
+    }
     if (lock.siteAllowExceptions.some((item) => item.pattern === normalized)) {
       setFeedback(`「${normalized}」已在学习例外路径中。`);
+      return;
+    }
+    if (lock.siteAllowExceptions.length >= FOCUS_LOCK_MAX_RULES) {
+      setFeedback(`学习例外路径已达上限（最多 ${FOCUS_LOCK_MAX_RULES} 条），请先删除不用的路径再添加。`);
       return;
     }
     setFeedback(null);
@@ -188,6 +300,7 @@ export const FocusLockSettingsGroup: React.FC<FocusLockSettingsGroupProps> = ({
       await navigator.clipboard.writeText(pairing.token);
       setFeedback('已复制浏览器伴侣插件配对码，请粘贴到插件弹窗中完成连接。');
     } catch {
+      setShowToken(true);
       setFeedback('复制失败，请手动选中下方配对码复制。');
     }
   };
@@ -195,12 +308,14 @@ export const FocusLockSettingsGroup: React.FC<FocusLockSettingsGroupProps> = ({
   const handleRotateToken = async () => {
     try {
       const next = await window.electronAPI?.focusLockRotateExtensionToken?.();
-      if (next) {
+      if (next && mountedRef.current) {
         setPairing(next);
         setFeedback('已重置配对码，旧插件需填入新配对码重新连接。');
       }
     } catch {
-      setFeedback('重置配对码失败，请重试。');
+      if (mountedRef.current) {
+        setFeedback('重置配对码失败，请重试。');
+      }
     }
   };
 
@@ -209,15 +324,20 @@ export const FocusLockSettingsGroup: React.FC<FocusLockSettingsGroupProps> = ({
     setExporting(true);
     try {
       const result = await window.electronAPI?.focusLockExportExtension?.();
+      if (!mountedRef.current) return;
       if (result?.ok && result.exportedDir) {
         setFeedback(`插件文件夹已导出到：${result.exportedDir}`);
       } else if (!result?.canceled) {
         setFeedback(result?.error ?? '导出插件文件夹失败，请重试。');
       }
     } catch {
-      setFeedback('导出插件文件夹失败，请重试。');
+      if (mountedRef.current) {
+        setFeedback('导出插件文件夹失败，请重试。');
+      }
     } finally {
-      setExporting(false);
+      if (mountedRef.current) {
+        setExporting(false);
+      }
     }
   };
 
@@ -252,7 +372,7 @@ export const FocusLockSettingsGroup: React.FC<FocusLockSettingsGroupProps> = ({
               name="lm-opt-focus-lock-unlock"
               ariaLabel="紧急解锁方式"
               testId="settings-focus-lock-unlock-mode"
-              options={UNLOCK_MODE_OPTIONS}
+              options={unlockModeOptions}
               value={lock.emergencyUnlockMode}
               onChange={(next) => commitLock({ emergencyUnlockMode: next as FocusLockEmergencyUnlockMode })}
             />
@@ -326,7 +446,11 @@ export const FocusLockSettingsGroup: React.FC<FocusLockSettingsGroupProps> = ({
       <div className="focus-lock-rules-block" hidden={!search.matchesItem('focus-lock-apps')}>
         <SettingsRow
           name="桌面软件拦截规则"
-          description="仅在工作防分心模式下生效；系统外壳与本软件永久免拦"
+          description={
+            lock.appListMode === 'whitelist'
+              ? '仅在工作防分心模式下生效；系统基础进程与本软件自动永久放行'
+              : '仅在工作防分心模式下生效；系统外壳与本软件永久免拦'
+          }
           stackNarrow
           control={(
             <SettingsSegmentedRadio
@@ -339,6 +463,13 @@ export const FocusLockSettingsGroup: React.FC<FocusLockSettingsGroupProps> = ({
             />
           )}
         />
+
+        {lock.appListMode === 'whitelist' && !hasEnabledAppRules ? (
+          <div className="focus-lock-warning-banner" role="status" data-testid="focus-lock-app-empty-whitelist-hint">
+            <FigmaIcon name="warning" size={14} aria-hidden={true} />
+            <span>当前名单为空，暂不拦截任何桌面软件；请至少添加并启用 1 条允许使用的软件规则。</span>
+          </div>
+        ) : null}
 
         <SettingsRow
           name="挡住同时顺手最小化退回任务栏"
@@ -356,18 +487,23 @@ export const FocusLockSettingsGroup: React.FC<FocusLockSettingsGroupProps> = ({
         />
 
         <div className="focus-lock-presets">
-          {FOCUS_LOCK_APP_PRESETS.map((preset) => (
-            <DSButton
-              key={preset.name}
-              intent="solid"
-              mode="outlined"
-              size="sm"
-              icon="plus"
-              onClick={() => addAppRule(preset.name, preset.label)}
-            >
-              {preset.label}
-            </DSButton>
-          ))}
+          {FOCUS_LOCK_APP_PRESETS.map((preset) => {
+            const added = addedAppKeys.has(normalizeProcessIdentifier(preset.name));
+            return (
+              <DSButton
+                key={preset.name}
+                intent={added ? 'themed' : 'solid'}
+                mode={added ? 'secondary' : 'outlined'}
+                size="sm"
+                icon={added ? 'check' : 'plus'}
+                disabled={added}
+                aria-pressed={added}
+                onClick={() => addAppRule(preset.name, preset.label)}
+              >
+                {added ? `${preset.label} · 已添加` : preset.label}
+              </DSButton>
+            );
+          })}
         </div>
 
         <div className="focus-lock-add-row">
@@ -443,19 +579,31 @@ export const FocusLockSettingsGroup: React.FC<FocusLockSettingsGroupProps> = ({
           )}
         />
 
+        {lock.siteListMode === 'whitelist' && !hasEnabledSiteRules ? (
+          <div className="focus-lock-warning-banner" role="status" data-testid="focus-lock-site-empty-whitelist-hint">
+            <FigmaIcon name="warning" size={14} aria-hidden={true} />
+            <span>当前名单为空，暂不拦截任何网站；请至少添加并启用 1 条允许访问的网站规则。</span>
+          </div>
+        ) : null}
+
         <div className="focus-lock-presets">
-          {FOCUS_LOCK_SITE_PRESETS.map((preset) => (
-            <DSButton
-              key={preset.pattern}
-              intent="solid"
-              mode="outlined"
-              size="sm"
-              icon="plus"
-              onClick={() => addSiteRule(preset.pattern, preset.label)}
-            >
-              {preset.label}
-            </DSButton>
-          ))}
+          {FOCUS_LOCK_SITE_PRESETS.map((preset) => {
+            const added = addedSitePatterns.has(normalizeSitePattern(preset.pattern));
+            return (
+              <DSButton
+                key={preset.pattern}
+                intent={added ? 'themed' : 'solid'}
+                mode={added ? 'secondary' : 'outlined'}
+                size="sm"
+                icon={added ? 'check' : 'plus'}
+                disabled={added}
+                aria-pressed={added}
+                onClick={() => addSiteRule(preset.pattern, preset.label)}
+              >
+                {added ? `${preset.label} · 已添加` : preset.label}
+              </DSButton>
+            );
+          })}
         </div>
 
         <div className="focus-lock-add-row">
@@ -613,6 +761,43 @@ export const FocusLockSettingsGroup: React.FC<FocusLockSettingsGroupProps> = ({
           </div>
         </div>
 
+        {pairing ? (
+          <div className="focus-lock-pairing-details">
+            <div className="focus-lock-bridge-meta" data-testid="focus-lock-bridge-port">
+              <span>本地连接端口：</span>
+              <code>{pairing.port ? `127.0.0.1:${pairing.port}` : '暂未就绪'}</code>
+            </div>
+            {pairing.token ? (
+              <div className="focus-lock-token-row">
+                <span className="focus-lock-token-row__label">配对码</span>
+                <DSInput
+                  readOnly
+                  aria-label="浏览器伴侣插件配对码"
+                  data-testid="focus-lock-token-input"
+                  className="focus-lock-token-row__input"
+                  value={showToken ? pairing.token : '••••••••••••••••'}
+                  onFocus={(event) => {
+                    if (showToken) event.currentTarget.select();
+                  }}
+                  onClick={(event) => {
+                    if (showToken) event.currentTarget.select();
+                  }}
+                />
+                <DSButton
+                  intent="solid"
+                  mode="outlined"
+                  size="sm"
+                  icon={showToken ? 'eye-off' : 'eye'}
+                  data-testid="focus-lock-toggle-token-btn"
+                  onClick={() => setShowToken((prev) => !prev)}
+                >
+                  {showToken ? '隐藏' : '显示'}
+                </DSButton>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+
         {pairing?.connected && pairing.extensionStatus.incognitoAllowed === false ? (
           <div className="focus-lock-extension-box__warn">
             <FigmaIcon name="warning" size={14} aria-hidden={true} />
@@ -631,6 +816,64 @@ export const FocusLockSettingsGroup: React.FC<FocusLockSettingsGroupProps> = ({
               <li>打开 Chrome（chrome://extensions）或 Edge（edge://extensions），打开右上角「开发者模式」，点击「加载已解压的扩展程序」并选中刚导出的文件夹。</li>
               <li>点击浏览器右上角的 LifeManager 插件图标，粘贴此处复制的配对码即可自动连上（建议同时在插件详情里开启「在无痕模式下启用」）。</li>
             </ol>
+          </div>
+        </details>
+      </div>
+
+      <div
+        className="focus-lock-early-exit-section"
+        hidden={search.isSearching && !search.matchesItem('focus-lock-unlock')}
+      >
+        <details
+          className="set-disclosure"
+          data-testid="focus-lock-early-exit-section"
+          onToggle={(event) => {
+            if (event.currentTarget.open) {
+              void loadEarlyExitLogs();
+            }
+          }}
+        >
+          <summary className="set-disclosure__summary">
+            <FigmaIcon name="chevron-right" size={14} className="set-disclosure__chevron" />
+            <span className="set-disclosure__title">
+              最近提前解锁记录（{earlyExitLogs.length} / {FOCUS_LOCK_MAX_EARLY_EXIT_LOGS} 条）
+            </span>
+          </summary>
+          <div className="set-disclosure__body">
+            {earlyExitLogs.length === 0 ? (
+              <div className="focus-lock-empty-hint" data-testid="focus-lock-early-exit-empty">
+                暂无提前解锁记录，继续保持专注节奏。
+              </div>
+            ) : (
+              <ul className="focus-lock-early-exit-list" data-testid="focus-lock-early-exit-list">
+                {earlyExitLogs.map((entry) => (
+                  <li key={entry.id} className="focus-lock-early-exit-item">
+                    <div className="focus-lock-early-exit-item__meta">
+                      <span className="focus-lock-early-exit-item__time">
+                        {formatEarlyExitTime(entry.exitedAtIso)}
+                      </span>
+                      <span className="focus-lock-early-exit-item__badge">
+                        {EARLY_EXIT_MODE_LABELS[entry.mode] ?? entry.mode}
+                      </span>
+                      <span className="focus-lock-early-exit-item__badge">
+                        {EARLY_EXIT_METHOD_LABELS[entry.method] ?? entry.method}
+                      </span>
+                      <span className="focus-lock-early-exit-item__duration">
+                        已专注 {formatFocusedDuration(entry.focusedSeconds)}
+                      </span>
+                      {entry.selectionLabel ? (
+                        <span className="focus-lock-early-exit-item__target">
+                          {entry.selectionLabel}
+                        </span>
+                      ) : null}
+                    </div>
+                    <div className="focus-lock-early-exit-item__reason">
+                      {entry.reason?.trim() || '未填写原因'}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
         </details>
       </div>

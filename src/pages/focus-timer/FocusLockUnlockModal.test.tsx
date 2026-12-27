@@ -1,9 +1,11 @@
 import React from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
+import '@testing-library/jest-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   createInactiveFocusLockSnapshot,
   type FocusLockSnapshot,
+  type FocusLockUnlockChallenge,
   type FocusLockUnlockResult,
 } from '../../shared/focusLockTypes';
 import { FocusLockUnlockModal } from './FocusLockUnlockModal';
@@ -30,6 +32,7 @@ describe('FocusLockUnlockModal', () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    vi.restoreAllMocks();
   });
 
   it('首分钟无责反悔期允许一键取消锁定', async () => {
@@ -63,7 +66,16 @@ describe('FocusLockUnlockModal', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it('严格冷静模式必须同时满足 60 秒等待与至少 12 字原因后才可解锁', async () => {
+  it('严格冷静模式对接主进程挑战会话，失焦或隐藏页面立即重置倒计时并重新签发挑战，且提交不带 waitedMs', async () => {
+    let challengeCounter = 0;
+    const onBeginUnlockChallenge = vi.fn(async (method: 'grace' | 'cooldown_reason' | 'hold_5s'): Promise<FocusLockUnlockChallenge> => ({
+      challengeId: `ch-${++challengeCounter}`,
+      method,
+      issuedAtMs: Date.now(),
+      requiredDurationMs: 60_000,
+      minReasonLength: 12,
+    }));
+    const onCancelUnlockChallenge = vi.fn(async () => true);
     const onClose = vi.fn();
     const onConfirmUnlock = vi.fn(async (): Promise<FocusLockUnlockResult> => ({
       ok: true,
@@ -76,8 +88,15 @@ describe('FocusLockUnlockModal', () => {
         lockSnapshot={buildSnapshot({ emergencyUnlockMode: 'cooldown_reason', cooldownSeconds: 60, minReasonLength: 12 })}
         onClose={onClose}
         onConfirmUnlock={onConfirmUnlock}
+        onBeginUnlockChallenge={onBeginUnlockChallenge}
+        onCancelUnlockChallenge={onCancelUnlockChallenge}
       />,
     );
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(onBeginUnlockChallenge).toHaveBeenCalledWith('cooldown_reason');
 
     const stopBtn = screen.getByTestId('focus-unlock-cooldown-stop') as HTMLButtonElement;
     const onlyBtn = screen.getByTestId('focus-unlock-cooldown-only') as HTMLButtonElement;
@@ -86,11 +105,23 @@ describe('FocusLockUnlockModal', () => {
     expect(stopBtn.disabled).toBe(true);
     expect(onlyBtn.disabled).toBe(true);
 
-    // 只写够字数但未满 60 秒 -> 仍禁用
+    // 写够字数并等待 40 秒
     fireEvent.change(textarea, { target: { value: '临时需要紧急处理家里快递签收电话' } });
+    act(() => {
+      vi.advanceTimersByTime(40_000);
+    });
     expect(stopBtn.disabled).toBe(true);
 
-    // 推进 59 秒 -> 仍禁用
+    // 窗口失焦 -> 立即重置倒计时、撤销旧挑战并申请新挑战
+    await act(async () => {
+      window.dispatchEvent(new Event('blur'));
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId('focus-unlock-notice').textContent).toContain('冷静倒计时已重置');
+    expect(onCancelUnlockChallenge).toHaveBeenCalledWith('ch-1');
+    expect(onBeginUnlockChallenge).toHaveBeenCalledTimes(2);
+
+    // 再推进 59 秒 -> 仍禁用（证明刚才 40 秒被清零）
     act(() => {
       vi.advanceTimersByTime(59_000);
     });
@@ -102,34 +133,44 @@ describe('FocusLockUnlockModal', () => {
     });
     expect(stopBtn.disabled).toBe(false);
 
-    // 把字数删短于 12 字 -> 重新禁用
-    fireEvent.change(textarea, { target: { value: '临时有事' } });
-    expect(stopBtn.disabled).toBe(true);
-
-    // 补满 12 字后点击提交
-    fireEvent.change(textarea, { target: { value: '临时需要紧急处理家里快递签收电话' } });
-    expect(stopBtn.disabled).toBe(false);
-
     await act(async () => {
       fireEvent.click(stopBtn);
     });
 
-    expect(onConfirmUnlock).toHaveBeenCalledWith({
+    const submitted = onConfirmUnlock.mock.calls[0][0];
+    expect(submitted).toEqual({
       method: 'cooldown_reason',
+      challengeId: 'ch-2',
       reason: '临时需要紧急处理家里快递签收电话',
-      waitedMs: 60_000,
       stopFocusAfterUnlock: true,
       saveFocus: true,
     });
+    expect(submitted).not.toHaveProperty('waitedMs');
+    expect(submitted).not.toHaveProperty('heldMs');
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it('长按 5 秒模式中途松手会清零，连续按住满 5 秒自动触发解锁', async () => {
-    const onClose = vi.fn();
-    const onConfirmUnlock = vi.fn(async (): Promise<FocusLockUnlockResult> => ({
-      ok: true,
-      snapshot: createInactiveFocusLockSnapshot(),
+  it('长按 5 秒模式使用 DSCheckbox、防失焦/切窗/右键绕过、失败清零进度并对接挑战会话', async () => {
+    let challengeCounter = 0;
+    const onBeginUnlockChallenge = vi.fn(async (method: 'grace' | 'cooldown_reason' | 'hold_5s'): Promise<FocusLockUnlockChallenge> => ({
+      challengeId: `hold-${++challengeCounter}`,
+      method,
+      issuedAtMs: Date.now(),
+      requiredDurationMs: 5_000,
+      minReasonLength: 0,
     }));
+    const onCancelUnlockChallenge = vi.fn(async () => true);
+    const onClose = vi.fn();
+    const onConfirmUnlock = vi.fn()
+      .mockResolvedValueOnce({
+        ok: false,
+        error: '长按校验未通过，请重试',
+        snapshot: buildSnapshot({ emergencyUnlockMode: 'hold_5s', holdSeconds: 5 }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        snapshot: createInactiveFocusLockSnapshot(),
+      });
 
     render(
       <FocusLockUnlockModal
@@ -137,30 +178,139 @@ describe('FocusLockUnlockModal', () => {
         lockSnapshot={buildSnapshot({ emergencyUnlockMode: 'hold_5s', holdSeconds: 5 })}
         onClose={onClose}
         onConfirmUnlock={onConfirmUnlock}
+        onBeginUnlockChallenge={onBeginUnlockChallenge}
+        onCancelUnlockChallenge={onCancelUnlockChallenge}
       />,
     );
 
+    // 规范合规：使用设计系统 DSCheckbox
+    const stopCheckbox = screen.getByTestId('focus-unlock-stop-checkbox') as HTMLInputElement;
+    expect(stopCheckbox.closest('.lm-ds-checkbox')).not.toBeNull();
+    expect(stopCheckbox.checked).toBe(true);
+
     const holdBtn = screen.getByTestId('focus-unlock-hold-btn');
 
-    // 按住 2.5 秒后松手 -> 不触发
+    // 右键按下不应触发长按
     act(() => {
-      fireEvent.pointerDown(holdBtn);
-      vi.advanceTimersByTime(2500);
-      fireEvent.pointerUp(holdBtn);
+      fireEvent.pointerDown(holdBtn, { button: 2 });
+      vi.advanceTimersByTime(5_500);
     });
+    expect(onBeginUnlockChallenge).not.toHaveBeenCalled();
     expect(onConfirmUnlock).not.toHaveBeenCalled();
 
-    // 重新持续按住 5.1 秒 -> 触发解锁
+    // 键盘按住 Space 后按 Tab 失焦（blur）-> 必须中断并清零，不可自动解锁
     await act(async () => {
-      fireEvent.pointerDown(holdBtn);
-      vi.advanceTimersByTime(5100);
+      fireEvent.keyDown(holdBtn, { key: ' ' });
+      await Promise.resolve();
+      vi.advanceTimersByTime(2_000);
+      fireEvent.blur(holdBtn);
+      vi.advanceTimersByTime(4_000);
+    });
+    expect(onCancelUnlockChallenge).toHaveBeenCalledWith('hold-1');
+    expect(onConfirmUnlock).not.toHaveBeenCalled();
+
+    // 鼠标主键按下后窗口 blur -> 也必须中断清零
+    await act(async () => {
+      fireEvent.pointerDown(holdBtn, { button: 0 });
+      await Promise.resolve();
+      vi.advanceTimersByTime(2_500);
+      window.dispatchEvent(new Event('blur'));
+      vi.advanceTimersByTime(4_000);
+    });
+    expect(onCancelUnlockChallenge).toHaveBeenCalledWith('hold-2');
+    expect(onConfirmUnlock).not.toHaveBeenCalled();
+
+    // 持续按住 5.1 秒但服务端返回失败 -> 展示错误且进度条清零回 0%
+    await act(async () => {
+      fireEvent.pointerDown(holdBtn, { button: 0 });
+      await Promise.resolve();
+      vi.advanceTimersByTime(5_100);
+      await Promise.resolve();
+    });
+    expect(onConfirmUnlock).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('focus-unlock-error').textContent).toContain('长按校验未通过');
+    const fillBar = holdBtn.querySelector('.focus-unlock-hold-btn__fill') as HTMLElement;
+    expect(fillBar.style.width).toBe('0%');
+
+    // 取消勾选“解锁同时结束”后再次按住满 5 秒 -> 成功解锁且不带 heldMs
+    fireEvent.click(stopCheckbox);
+    expect(stopCheckbox.checked).toBe(false);
+
+    await act(async () => {
+      fireEvent.pointerDown(holdBtn, { button: 0 });
+      await Promise.resolve();
+      vi.advanceTimersByTime(5_100);
+      await Promise.resolve();
+    });
+    expect(onConfirmUnlock).toHaveBeenCalledTimes(2);
+    const secondCall = onConfirmUnlock.mock.calls[1][0];
+    expect(secondCall).toEqual({
+      method: 'hold_5s',
+      challengeId: 'hold-4',
+      stopFocusAfterUnlock: false,
+      saveFocus: true,
+    });
+    expect(secondCall).not.toHaveProperty('heldMs');
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('提交中禁用关闭弹窗（closeDisabled），且重开弹窗时完整重置表单（含复选框）', async () => {
+    let resolveUnlock: ((value: FocusLockUnlockResult) => void) | null = null;
+    const onClose = vi.fn();
+    const onConfirmUnlock = vi.fn(
+      () => new Promise<FocusLockUnlockResult>((resolve) => {
+        resolveUnlock = resolve;
+      }),
+    );
+
+    const { rerender } = render(
+      <FocusLockUnlockModal
+        open
+        lockSnapshot={buildSnapshot({ emergencyUnlockMode: 'hold_5s', holdSeconds: 3 })}
+        onClose={onClose}
+        onConfirmUnlock={onConfirmUnlock}
+      />,
+    );
+
+    const stopCheckbox = screen.getByTestId('focus-unlock-stop-checkbox') as HTMLInputElement;
+    fireEvent.click(stopCheckbox);
+    expect(stopCheckbox.checked).toBe(false);
+
+    await act(async () => {
+      fireEvent.pointerDown(screen.getByTestId('focus-unlock-hold-btn'), { button: 0 });
+      vi.advanceTimersByTime(3_100);
+      await Promise.resolve();
     });
 
-    expect(onConfirmUnlock).toHaveBeenCalledWith(expect.objectContaining({
-      method: 'hold_5s',
-      stopFocusAfterUnlock: true,
-      saveFocus: true,
-    }));
+    // 提交进行中按 Esc 不应触发 onClose
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(onClose).not.toHaveBeenCalled();
+
+    // 完成后关闭
+    await act(async () => {
+      resolveUnlock?.({ ok: true, snapshot: createInactiveFocusLockSnapshot() });
+      await Promise.resolve();
+    });
     expect(onClose).toHaveBeenCalledTimes(1);
+
+    // 关闭再重新打开 -> stopAfterUnlock 应重置为 true
+    rerender(
+      <FocusLockUnlockModal
+        open={false}
+        lockSnapshot={buildSnapshot({ emergencyUnlockMode: 'hold_5s', holdSeconds: 3 })}
+        onClose={onClose}
+        onConfirmUnlock={onConfirmUnlock}
+      />,
+    );
+    rerender(
+      <FocusLockUnlockModal
+        open
+        lockSnapshot={buildSnapshot({ emergencyUnlockMode: 'hold_5s', holdSeconds: 3 })}
+        onClose={onClose}
+        onConfirmUnlock={onConfirmUnlock}
+      />,
+    );
+
+    expect((screen.getByTestId('focus-unlock-stop-checkbox') as HTMLInputElement).checked).toBe(true);
   });
 });

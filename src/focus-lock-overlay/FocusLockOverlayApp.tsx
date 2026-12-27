@@ -17,21 +17,74 @@ const FocusLockOverlayApp: React.FC = () => {
 
   React.useEffect(() => {
     const api = window.electronAPI;
-    const theme = api?.getStartupThemeSnapshot?.();
-    if (theme?.colorMode) {
-      document.documentElement.setAttribute('data-color-mode', theme.colorMode);
+    let cancelled = false;
+    let receivedLiveFocus = false;
+    let receivedLiveLock = false;
+    let lastFocusSeq = -1;
+    let lastLockSeq = -1;
+
+    try {
+      const theme = api?.getStartupThemeSnapshot?.();
+      const resolvedColorMode = theme?.colorMode ?? theme?.colorScheme;
+      if (resolvedColorMode) {
+        document.documentElement.setAttribute('data-color-mode', resolvedColorMode);
+      }
+      if (theme?.theme) {
+        document.documentElement.setAttribute('data-theme', theme.theme);
+      }
+    } catch {
+      // 启动主题快照不可用时沿用默认深色遮罩样式
     }
 
-    const unsubFocus = api?.focusSessionSubscribe?.((next) => setFocusSnap(next));
-    const unsubLock = api?.focusLockSubscribe?.((next) => setLockSnap(next));
-    void api?.focusSessionGetSnapshot?.().then((next) => {
-      if (next) setFocusSnap(next);
+    const commitFocus = (next: FocusSessionSnapshot | null | undefined) => {
+      if (cancelled || !next) return;
+      if (typeof next.seq === 'number') {
+        if (next.seq < lastFocusSeq) return;
+        lastFocusSeq = next.seq;
+      }
+      setFocusSnap(next);
+    };
+
+    const commitLock = (next: FocusLockSnapshot | null | undefined) => {
+      if (cancelled || !next) return;
+      if (typeof next.seq === 'number') {
+        if (next.seq < lastLockSeq) return;
+        lastLockSeq = next.seq;
+      }
+      setLockSnap(next);
+    };
+
+    const unsubFocus = api?.focusSessionSubscribe?.((next) => {
+      receivedLiveFocus = true;
+      commitFocus(next);
     });
-    void api?.focusLockGetSnapshot?.().then((next) => {
-      if (next) setLockSnap(next);
+    const unsubLock = api?.focusLockSubscribe?.((next) => {
+      receivedLiveLock = true;
+      commitLock(next);
     });
 
+    if (api?.focusSessionGetSnapshot) {
+      void Promise.resolve(api.focusSessionGetSnapshot())
+        .then((next) => {
+          if (!cancelled && !receivedLiveFocus) {
+            commitFocus(next);
+          }
+        })
+        .catch(() => undefined);
+    }
+
+    if (api?.focusLockGetSnapshot) {
+      void Promise.resolve(api.focusLockGetSnapshot())
+        .then((next) => {
+          if (!cancelled && !receivedLiveLock) {
+            commitLock(next);
+          }
+        })
+        .catch(() => undefined);
+    }
+
     return () => {
+      cancelled = true;
       unsubFocus?.();
       unsubLock?.();
     };
@@ -43,12 +96,20 @@ const FocusLockOverlayApp: React.FC = () => {
   const displayTime = focusSnap?.displayTime || '00:00';
 
   const handleReturnToFocus = () => {
-    void window.electronAPI?.focusLockDismissBlockedPrompt?.();
+    void Promise.resolve(window.electronAPI?.focusLockDismissBlockedPrompt?.()).catch(() => undefined);
   };
 
-  const handleRevealMainForUnlock = () => {
-    void window.electronAPI?.focusLockDismissBlockedPrompt?.();
-    void window.electronAPI?.focusLockRevealMain?.();
+  const handleRevealMainForUnlock = async () => {
+    try {
+      await window.electronAPI?.focusLockRevealMain?.({ openUnlockModal: true });
+    } catch {
+      // 忽略主窗唤起异常，继续关闭遮罩
+    }
+    try {
+      await window.electronAPI?.focusLockDismissBlockedPrompt?.();
+    } catch {
+      // 忽略遮罩关闭异常
+    }
   };
 
   return (
@@ -86,7 +147,7 @@ const FocusLockOverlayApp: React.FC = () => {
                 mode="outlined"
                 icon="unlock"
                 data-testid="focus-lock-overlay-unlock"
-                onClick={handleRevealMainForUnlock}
+                onClick={() => void handleRevealMainForUnlock()}
               >
                 前往主界面紧急解锁
               </DSButton>

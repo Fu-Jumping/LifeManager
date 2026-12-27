@@ -2,6 +2,12 @@ import {
   mergeSettingsWithBase,
   normalizeSettings,
 } from '../shared/settings';
+import {
+  DEFAULT_FOCUS_LOCK_SETTINGS,
+  normalizeFocusLockSettings,
+  type FocusLockSettings,
+  type FocusLockSettingsPatch,
+} from '../shared/focusLockTypes';
 import type {
   AppSettings,
   AppSettingsPatch,
@@ -22,6 +28,14 @@ type DeepPartial<T> = {
   [K in keyof T]?: T[K] extends object ? DeepPartial<T[K]> : T[K];
 };
 
+type UserFocusPatch = Omit<DeepPartial<UserSettings['focus']>, 'lock'> & {
+  lock?: FocusLockSettingsPatch;
+};
+
+export type UserSettingsPatch = Omit<DeepPartial<UserSettings>, 'focus'> & {
+  focus?: UserFocusPatch;
+};
+
 type DeviceAIPatch = Omit<DeepPartial<DeviceSettings['ai']>, 'weeklyReflectionSchedule'> & {
   weeklyReflectionSchedule?: Partial<WeeklyReflectionScheduleSettings>;
 };
@@ -38,7 +52,7 @@ type SettingsSavePatch = Omit<AppSettingsPatch, 'ai'> & {
 
 export interface SettingsCommands {
   saveSettings: (settings: AppSettingsPatch) => Promise<NormalizedSettings>;
-  updateUserSettings: (settings: DeepPartial<UserSettings>) => Promise<NormalizedSettings>;
+  updateUserSettings: (settings: UserSettingsPatch) => Promise<NormalizedSettings>;
   updateDeviceSettings: (settings: DeviceSettingsPatch) => Promise<NormalizedSettings>;
 }
 
@@ -150,6 +164,53 @@ const WEEKLY_REFLECTION_SCHEDULE_KEYS = Object.keys(
   WEEKLY_REFLECTION_SCHEDULE_KEY_MAP,
 ) as readonly WeeklyReflectionScheduleKey[];
 
+type FocusLockKey = keyof FocusLockSettings;
+// 编译期全键守卫：FocusLockSettings 新增或删减键时立即报错，防止桌面端保存白名单静默漏掉字段。
+const FOCUS_LOCK_KEY_MAP: Record<FocusLockKey, true> = {
+  defaultMode: true,
+  emergencyUnlockMode: true,
+  cooldownSeconds: true,
+  minReasonLength: true,
+  holdSeconds: true,
+  gracePeriodSeconds: true,
+  pauseDuringBreak: true,
+  appListMode: true,
+  minimizeBlockedApp: true,
+  appRules: true,
+  siteListMode: true,
+  siteRules: true,
+  siteAllowExceptions: true,
+};
+const FOCUS_LOCK_KEYS = Object.keys(FOCUS_LOCK_KEY_MAP) as readonly FocusLockKey[];
+
+const cloneFocusLockPatch = (
+  lock: FocusLockSettingsPatch,
+): FocusLockSettingsPatch => ({
+  ...(lock.defaultMode !== undefined ? { defaultMode: lock.defaultMode } : {}),
+  ...(lock.emergencyUnlockMode !== undefined ? { emergencyUnlockMode: lock.emergencyUnlockMode } : {}),
+  ...(lock.cooldownSeconds !== undefined ? { cooldownSeconds: lock.cooldownSeconds } : {}),
+  ...(lock.minReasonLength !== undefined ? { minReasonLength: lock.minReasonLength } : {}),
+  ...(lock.holdSeconds !== undefined ? { holdSeconds: lock.holdSeconds } : {}),
+  ...(lock.gracePeriodSeconds !== undefined ? { gracePeriodSeconds: lock.gracePeriodSeconds } : {}),
+  ...(lock.pauseDuringBreak !== undefined ? { pauseDuringBreak: lock.pauseDuringBreak } : {}),
+  ...(lock.appListMode !== undefined ? { appListMode: lock.appListMode } : {}),
+  ...(lock.minimizeBlockedApp !== undefined ? { minimizeBlockedApp: lock.minimizeBlockedApp } : {}),
+  ...(lock.appRules !== undefined
+    ? { appRules: Array.isArray(lock.appRules) ? lock.appRules.map((item) => ({ ...item })) : lock.appRules }
+    : {}),
+  ...(lock.siteListMode !== undefined ? { siteListMode: lock.siteListMode } : {}),
+  ...(lock.siteRules !== undefined
+    ? { siteRules: Array.isArray(lock.siteRules) ? lock.siteRules.map((item) => ({ ...item })) : lock.siteRules }
+    : {}),
+  ...(lock.siteAllowExceptions !== undefined
+    ? {
+        siteAllowExceptions: Array.isArray(lock.siteAllowExceptions)
+          ? lock.siteAllowExceptions.map((item) => ({ ...item }))
+          : lock.siteAllowExceptions,
+      }
+    : {}),
+});
+
 const FULL_SETTINGS_SECTION_KEYS = [
   'general',
   'schedule',
@@ -229,6 +290,20 @@ const buildExplicitNormalizedPatch = (
     );
     if (display) {
       focusPatch.display = display as NonNullable<AppSettingsPatch['focus']>['display'];
+    }
+    if (isPlainObject(rawPatch.focus.lock)) {
+      const normalizedMergedLock = normalizeFocusLockSettings(
+        merged.focus.lock,
+        DEFAULT_FOCUS_LOCK_SETTINGS,
+      );
+      const lock = pickDefinedFromNormalized(
+        rawPatch.focus.lock as Record<string, unknown>,
+        normalizedMergedLock as unknown as Record<string, unknown>,
+        FOCUS_LOCK_KEYS,
+      );
+      if (lock) {
+        focusPatch.lock = cloneFocusLockPatch(lock as FocusLockSettingsPatch);
+      }
     }
     if (Object.keys(focusPatch).length > 0) {
       result.focus = focusPatch;
@@ -403,6 +478,16 @@ const diffSettingsPatch = (
   if (display) {
     focusPatch.display = display as NonNullable<AppSettingsPatch['focus']>['display'];
   }
+  const currentLock = normalizeFocusLockSettings(current.focus.lock, DEFAULT_FOCUS_LOCK_SETTINGS);
+  const nextLock = normalizeFocusLockSettings(next.focus.lock, DEFAULT_FOCUS_LOCK_SETTINGS);
+  const lockDiff = diffFlatSection(
+    currentLock as unknown as Record<string, unknown>,
+    nextLock as unknown as Record<string, unknown>,
+    FOCUS_LOCK_KEYS,
+  );
+  if (lockDiff) {
+    focusPatch.lock = cloneFocusLockPatch(lockDiff as FocusLockSettingsPatch);
+  }
   if (Object.keys(focusPatch).length > 0) {
     diff.focus = focusPatch;
   }
@@ -513,7 +598,7 @@ const buildMinimalSettingsPatch = (
     ? diffSettingsPatch(currentSettings, nextSettings)
     : buildExplicitNormalizedPatch(rawPatch, nextSettings);
 
-const toUserSettingsPatch = (settings: DeepPartial<UserSettings>): AppSettingsPatch => ({
+const toUserSettingsPatch = (settings: UserSettingsPatch): AppSettingsPatch => ({
   ...(settings.general
     ? {
         general: {
@@ -541,6 +626,9 @@ const toUserSettingsPatch = (settings: DeepPartial<UserSettings>): AppSettingsPa
             : {}),
           ...(settings.focus.pomodoro
             ? { pomodoro: { ...settings.focus.pomodoro } }
+            : {}),
+          ...(settings.focus.lock
+            ? { lock: cloneFocusLockPatch(settings.focus.lock) }
             : {}),
           ...(settings.focus.display
             ? { display: { ...settings.focus.display } }
@@ -602,18 +690,30 @@ const resolveAppSettingsPatch = (
   currentSettings: AppSettings,
   settings: AppSettingsPatch | DeviceSettingsPatch | SettingsSavePatch,
 ): AppSettingsPatch => {
+  const focusWithClonedLock = (settings as AppSettingsPatch).focus?.lock
+    ? {
+        ...(settings as AppSettingsPatch).focus,
+        lock: cloneFocusLockPatch((settings as AppSettingsPatch).focus!.lock!),
+      }
+    : (settings as AppSettingsPatch).focus;
   if (!settings.ai) {
-    return { ...(settings as AppSettingsPatch), ai: undefined };
+    return {
+      ...(settings as AppSettingsPatch),
+      ...(focusWithClonedLock ? { focus: focusWithClonedLock } : {}),
+      ai: undefined,
+    };
   }
   const { weeklyReflectionSchedule, ...restAi } = settings.ai;
   if (!weeklyReflectionSchedule) {
     return {
       ...(settings as AppSettingsPatch),
+      ...(focusWithClonedLock ? { focus: focusWithClonedLock } : {}),
       ai: restAi as NonNullable<AppSettingsPatch['ai']>,
     };
   }
   return {
     ...(settings as AppSettingsPatch),
+    ...(focusWithClonedLock ? { focus: focusWithClonedLock } : {}),
     ai: {
       ...(restAi as NonNullable<AppSettingsPatch['ai']>),
       weeklyReflectionSchedule: {

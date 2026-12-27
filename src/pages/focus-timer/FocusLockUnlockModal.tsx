@@ -1,8 +1,10 @@
 import React from 'react';
-import { DSButton, DSTextarea, FigmaIcon } from '../../components/design-system';
+import { DSButton, DSCheckbox, DSTextarea, FigmaIcon } from '../../components/design-system';
 import { PaperModal } from '../../components/paper';
 import type {
+  FocusLockEmergencyUnlockMode,
   FocusLockSnapshot,
+  FocusLockUnlockChallenge,
   FocusLockUnlockRequest,
   FocusLockUnlockResult,
 } from '../../shared/focusLockTypes';
@@ -13,6 +15,11 @@ export interface FocusLockUnlockModalProps {
   lockSnapshot: FocusLockSnapshot;
   onClose: () => void;
   onConfirmUnlock: (request: FocusLockUnlockRequest) => Promise<FocusLockUnlockResult>;
+  onBeginUnlockChallenge?: (
+    method: 'grace' | FocusLockEmergencyUnlockMode,
+  ) => Promise<FocusLockUnlockChallenge | null>;
+  onCancelUnlockChallenge?: (challengeId?: string) => Promise<boolean>;
+  zIndex?: number;
 }
 
 const HOLD_TICK_MS = 50;
@@ -22,6 +29,9 @@ export const FocusLockUnlockModal: React.FC<FocusLockUnlockModalProps> = ({
   lockSnapshot,
   onClose,
   onConfirmUnlock,
+  onBeginUnlockChallenge,
+  onCancelUnlockChallenge,
+  zIndex,
 }) => {
   const isGracePhase = lockSnapshot.phase === 'grace' && lockSnapshot.graceRemainingSeconds > 0;
   const unlockMode = lockSnapshot.emergencyUnlockMode;
@@ -37,10 +47,82 @@ export const FocusLockUnlockModal: React.FC<FocusLockUnlockModalProps> = ({
   const [holding, setHolding] = React.useState(false);
   const [submitting, setSubmitting] = React.useState(false);
   const [errorMessage, setErrorMessage] = React.useState<string | null>(null);
+  const [noticeMessage, setNoticeMessage] = React.useState<string | null>(null);
 
+  const prevOpenRef = React.useRef(false);
+  const submittingRef = React.useRef(false);
+  submittingRef.current = submitting;
   const holdStartRef = React.useRef<number | null>(null);
   const holdTimerRef = React.useRef<number | null>(null);
   const holdTriggeredRef = React.useRef(false);
+  const holdButtonRef = React.useRef<HTMLButtonElement | null>(null);
+  const activePointerIdRef = React.useRef<number | null>(null);
+
+  const challengeSeqRef = React.useRef(0);
+  const activeChallengeIdRef = React.useRef<string | null>(null);
+  const pendingChallengePromiseRef = React.useRef<Promise<FocusLockUnlockChallenge | null> | null>(null);
+
+  const resolveBeginChallenge = React.useCallback(() => (
+    onBeginUnlockChallenge
+    ?? (typeof window !== 'undefined' ? window.electronAPI?.focusLockBeginUnlockChallenge : undefined)
+  ), [onBeginUnlockChallenge]);
+
+  const resolveCancelChallenge = React.useCallback(() => (
+    onCancelUnlockChallenge
+    ?? (typeof window !== 'undefined' ? window.electronAPI?.focusLockCancelUnlockChallenge : undefined)
+  ), [onCancelUnlockChallenge]);
+
+  const cancelActiveChallenge = React.useCallback(() => {
+    challengeSeqRef.current += 1;
+    const challengeId = activeChallengeIdRef.current;
+    activeChallengeIdRef.current = null;
+    pendingChallengePromiseRef.current = null;
+    const cancelFn = resolveCancelChallenge();
+    if (challengeId && cancelFn) {
+      void Promise.resolve(cancelFn(challengeId)).catch(() => undefined);
+    }
+  }, [resolveCancelChallenge]);
+
+  const startChallenge = React.useCallback((method: 'grace' | FocusLockEmergencyUnlockMode) => {
+    cancelActiveChallenge();
+    const beginFn = resolveBeginChallenge();
+    if (!beginFn) {
+      return null;
+    }
+    const seq = ++challengeSeqRef.current;
+    const promise = Promise.resolve(beginFn(method))
+      .then((challenge) => {
+        if (seq !== challengeSeqRef.current) {
+          if (challenge?.challengeId) {
+            const cancelFn = resolveCancelChallenge();
+            if (cancelFn) {
+              void Promise.resolve(cancelFn(challenge.challengeId)).catch(() => undefined);
+            }
+          }
+          return null;
+        }
+        activeChallengeIdRef.current = challenge?.challengeId ?? null;
+        return challenge ?? null;
+      })
+      .catch(() => null);
+    pendingChallengePromiseRef.current = promise;
+    return promise;
+  }, [cancelActiveChallenge, resolveBeginChallenge, resolveCancelChallenge]);
+
+  const releaseHoldPointerCapture = React.useCallback(() => {
+    const pointerId = activePointerIdRef.current;
+    const btn = holdButtonRef.current;
+    activePointerIdRef.current = null;
+    if (pointerId !== null && btn) {
+      try {
+        if (btn.hasPointerCapture?.(pointerId)) {
+          btn.releasePointerCapture(pointerId);
+        }
+      } catch {
+        // jsdom 或指针已释放时忽略
+      }
+    }
+  }, []);
 
   const clearHoldTimer = React.useCallback(() => {
     if (holdTimerRef.current !== null) {
@@ -48,59 +130,108 @@ export const FocusLockUnlockModal: React.FC<FocusLockUnlockModalProps> = ({
       holdTimerRef.current = null;
     }
     holdStartRef.current = null;
+    releaseHoldPointerCapture();
     setHolding(false);
-  }, []);
+  }, [releaseHoldPointerCapture]);
 
+  // 仅在弹窗打开（false -> true）时重置全部表单状态，避免关闭淡出动画期间内容闪跳（P2-4）
   React.useEffect(() => {
-    if (!open) {
+    const wasOpen = prevOpenRef.current;
+    prevOpenRef.current = open;
+    if (open && !wasOpen) {
       clearHoldTimer();
       setWaitedSeconds(0);
       setReason('');
+      setStopAfterUnlock(true);
       setHeldMs(0);
       setErrorMessage(null);
+      setNoticeMessage(null);
       setSubmitting(false);
       holdTriggeredRef.current = false;
       return;
     }
-    setWaitedSeconds(0);
-    setHeldMs(0);
-    setErrorMessage(null);
-    holdTriggeredRef.current = false;
-  }, [clearHoldTimer, open]);
+    if (!open && wasOpen) {
+      clearHoldTimer();
+      cancelActiveChallenge();
+      holdTriggeredRef.current = false;
+    }
+  }, [cancelActiveChallenge, clearHoldTimer, open]);
 
+  // 严格冷静模式：向主进程申请挑战会话 + 切窗/失焦即重置倒计时并重新签发挑战（P0-3）
   React.useEffect(() => {
     if (!open || isGracePhase || unlockMode !== 'cooldown_reason') {
       return undefined;
     }
+
+    setWaitedSeconds(0);
+    startChallenge('cooldown_reason');
+
     const timer = window.setInterval(() => {
       setWaitedSeconds((prev) => (prev < cooldownSeconds ? prev + 1 : prev));
     }, 1000);
-    return () => window.clearInterval(timer);
-  }, [cooldownSeconds, isGracePhase, open, unlockMode]);
+
+    const resetCooldownOnFocusLoss = () => {
+      if (submittingRef.current) return;
+      setWaitedSeconds(0);
+      setNoticeMessage('检测到切换窗口，冷静倒计时已重置');
+      startChallenge('cooldown_reason');
+    };
+
+    const handleWindowBlur = () => {
+      resetCooldownOnFocusLoss();
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.hidden || document.visibilityState !== 'visible') {
+        resetCooldownOnFocusLoss();
+      }
+    };
+
+    window.addEventListener('blur', handleWindowBlur);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('blur', handleWindowBlur);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      cancelActiveChallenge();
+    };
+  }, [cancelActiveChallenge, cooldownSeconds, isGracePhase, open, startChallenge, unlockMode]);
 
   React.useEffect(() => () => {
     clearHoldTimer();
-  }, [clearHoldTimer]);
+    cancelActiveChallenge();
+  }, [cancelActiveChallenge, clearHoldTimer]);
 
   const executeUnlock = React.useCallback(async (request: FocusLockUnlockRequest) => {
-    if (submitting) return;
+    if (submittingRef.current) return;
+    submittingRef.current = true;
     setSubmitting(true);
     setErrorMessage(null);
     try {
       const result = await onConfirmUnlock(request);
       if (result.ok) {
+        activeChallengeIdRef.current = null;
+        pendingChallengePromiseRef.current = null;
         onClose();
       } else {
         setErrorMessage(result.error ?? '解锁失败，请重试');
+        if (request.method === 'hold_5s') {
+          setHeldMs(0);
+        }
         holdTriggeredRef.current = false;
       }
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : '解锁失败，请重试');
+      if (request.method === 'hold_5s') {
+        setHeldMs(0);
+      }
       holdTriggeredRef.current = false;
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
-  }, [onClose, onConfirmUnlock, submitting]);
+  }, [onClose, onConfirmUnlock]);
 
   const handleGraceUnlock = (stopFocus: boolean) => {
     void executeUnlock({
@@ -115,23 +246,61 @@ export const FocusLockUnlockModal: React.FC<FocusLockUnlockModalProps> = ({
   const remainingCooldown = Math.max(0, cooldownSeconds - waitedSeconds);
   const canSubmitCooldown = remainingCooldown === 0 && trimmedReason.length >= minReasonLength && !submitting;
 
-  const handleCooldownUnlock = (stopFocus: boolean) => {
+  const handleCooldownUnlock = async (stopFocus: boolean) => {
     if (!canSubmitCooldown) return;
-    void executeUnlock({
+    let challengeId = activeChallengeIdRef.current;
+    if (!challengeId && pendingChallengePromiseRef.current) {
+      const resolved = await pendingChallengePromiseRef.current;
+      challengeId = resolved?.challengeId ?? activeChallengeIdRef.current;
+    }
+    await executeUnlock({
       method: 'cooldown_reason',
+      ...(challengeId ? { challengeId } : {}),
       reason: trimmedReason,
-      waitedMs: waitedSeconds * 1000,
       stopFocusAfterUnlock: stopFocus,
       saveFocus: true,
     });
   };
 
-  const startHold = () => {
-    if (submitting || holdTriggeredRef.current) return;
+  const cancelHold = React.useCallback(() => {
+    if (holdTriggeredRef.current) return;
     clearHoldTimer();
+    setHeldMs(0);
+    cancelActiveChallenge();
+  }, [cancelActiveChallenge, clearHoldTimer]);
+
+  // 长按期间挂载 window 级 blur/pointerup/pointercancel 与 visibilitychange 兜底，彻底杜绝失焦自动解锁
+  React.useEffect(() => {
+    if (!holding) return undefined;
+    const handleGlobalCancel = () => {
+      cancelHold();
+    };
+    const handleVisibilityChange = () => {
+      if (document.hidden || document.visibilityState !== 'visible') {
+        cancelHold();
+      }
+    };
+    window.addEventListener('blur', handleGlobalCancel);
+    window.addEventListener('pointerup', handleGlobalCancel);
+    window.addEventListener('pointercancel', handleGlobalCancel);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      window.removeEventListener('blur', handleGlobalCancel);
+      window.removeEventListener('pointerup', handleGlobalCancel);
+      window.removeEventListener('pointercancel', handleGlobalCancel);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [cancelHold, holding]);
+
+  const beginHoldSequence = React.useCallback(() => {
+    if (submittingRef.current || holdTriggeredRef.current) return;
+    clearHoldTimer();
+    const challengePromise = startChallenge('hold_5s');
     holdStartRef.current = Date.now();
     setHolding(true);
     setErrorMessage(null);
+    setNoticeMessage(null);
+
     holdTimerRef.current = window.setInterval(() => {
       if (holdStartRef.current === null) return;
       const elapsed = Date.now() - holdStartRef.current;
@@ -140,20 +309,34 @@ export const FocusLockUnlockModal: React.FC<FocusLockUnlockModalProps> = ({
       if (elapsed >= holdTargetMs && !holdTriggeredRef.current) {
         holdTriggeredRef.current = true;
         clearHoldTimer();
-        void executeUnlock({
-          method: 'hold_5s',
-          heldMs: elapsed,
-          stopFocusAfterUnlock: stopAfterUnlock,
-          saveFocus: true,
-        });
+        void (async () => {
+          let challengeId = activeChallengeIdRef.current;
+          if (!challengeId && challengePromise) {
+            const resolved = await challengePromise;
+            challengeId = resolved?.challengeId ?? activeChallengeIdRef.current;
+          }
+          await executeUnlock({
+            method: 'hold_5s',
+            ...(challengeId ? { challengeId } : {}),
+            stopFocusAfterUnlock: stopAfterUnlock,
+            saveFocus: true,
+          });
+        })();
       }
     }, HOLD_TICK_MS);
-  };
+  }, [clearHoldTimer, executeUnlock, holdTargetMs, startChallenge, stopAfterUnlock]);
 
-  const cancelHold = () => {
-    if (holdTriggeredRef.current) return;
-    clearHoldTimer();
-    setHeldMs(0);
+  const handleHoldPointerDown = (event: React.PointerEvent<HTMLButtonElement>) => {
+    if (typeof event.button === 'number' && event.button !== 0) {
+      return;
+    }
+    try {
+      event.currentTarget.setPointerCapture?.(event.pointerId);
+      activePointerIdRef.current = event.pointerId;
+    } catch {
+      activePointerIdRef.current = null;
+    }
+    beginHoldSequence();
   };
 
   const holdProgressPercent = Math.min(100, Math.round((heldMs / holdTargetMs) * 100));
@@ -163,9 +346,11 @@ export const FocusLockUnlockModal: React.FC<FocusLockUnlockModalProps> = ({
     <PaperModal
       open={open}
       onClose={onClose}
+      closeDisabled={submitting}
       title={isGracePhase ? '取消专注锁定' : '紧急解锁'}
       size="compact"
       width={460}
+      zIndex={zIndex}
       bodyClassName="focus-unlock-modal"
       dataTestId="focus-lock-unlock-modal"
     >
@@ -205,10 +390,17 @@ export const FocusLockUnlockModal: React.FC<FocusLockUnlockModalProps> = ({
               <FigmaIcon name="warning" size={16} aria-hidden={true} />
               <span>
                 {remainingCooldown > 0
-                  ? `冷静倒计时进行中，还需等待 ${remainingCooldown} 秒（关闭弹窗会重新计时）`
+                  ? `冷静倒计时进行中，还需等待 ${remainingCooldown} 秒（关闭弹窗或切换窗口会重新计时）`
                   : '冷静等待已完成，填写放弃原因后即可解锁。'}
               </span>
             </div>
+
+            {noticeMessage ? (
+              <div className="focus-unlock-modal__notice" role="status" data-testid="focus-unlock-notice">
+                <FigmaIcon name="info" size={14} aria-hidden={true} />
+                <span>{noticeMessage}</span>
+              </div>
+            ) : null}
 
             <div className="focus-unlock-modal__progress" aria-label="冷静倒计时进度">
               <div
@@ -229,6 +421,7 @@ export const FocusLockUnlockModal: React.FC<FocusLockUnlockModalProps> = ({
                 data-testid="focus-unlock-reason-input"
                 rows={3}
                 maxLength={300}
+                disabled={submitting}
                 placeholder={`请至少写满 ${minReasonLength} 个字（例如：临时接到重要电话需要切换查看资料），该记录会保留在本地便于回顾。`}
                 value={reason}
                 onChange={(event) => setReason(event.target.value)}
@@ -242,7 +435,7 @@ export const FocusLockUnlockModal: React.FC<FocusLockUnlockModalProps> = ({
                 icon="unlock"
                 disabled={!canSubmitCooldown}
                 data-testid="focus-unlock-cooldown-only"
-                onClick={() => handleCooldownUnlock(false)}
+                onClick={() => void handleCooldownUnlock(false)}
               >
                 仅解除锁定
               </DSButton>
@@ -253,7 +446,7 @@ export const FocusLockUnlockModal: React.FC<FocusLockUnlockModalProps> = ({
                 loading={submitting}
                 disabled={!canSubmitCooldown}
                 data-testid="focus-unlock-cooldown-stop"
-                onClick={() => handleCooldownUnlock(true)}
+                onClick={() => void handleCooldownUnlock(true)}
               >
                 {remainingCooldown > 0 ? `等待 ${remainingCooldown}s 后解锁` : '确认解锁并结束专注'}
               </DSButton>
@@ -263,31 +456,34 @@ export const FocusLockUnlockModal: React.FC<FocusLockUnlockModalProps> = ({
           <>
             <div className="focus-unlock-modal__banner">
               <FigmaIcon name="lock" size={16} aria-hidden={true} />
-              <span>请持续按住下方按钮满 {holdSeconds} 秒完成紧急解锁，中途松手将清零。</span>
+              <span>请持续按住下方按钮满 {holdSeconds} 秒完成紧急解锁，中途松手或切窗将清零。</span>
             </div>
 
-            <label className="focus-unlock-modal__checkbox">
-              <input
-                type="checkbox"
-                checked={stopAfterUnlock}
-                onChange={(event) => setStopAfterUnlock(event.target.checked)}
-              />
-              <span>解锁同时结束并保存当前专注计时</span>
-            </label>
+            <DSCheckbox
+              className="focus-unlock-modal__checkbox"
+              data-testid="focus-unlock-stop-checkbox"
+              checked={stopAfterUnlock}
+              disabled={submitting}
+              onChange={(checked) => setStopAfterUnlock(checked)}
+            >
+              解锁同时结束并保存当前专注计时
+            </DSCheckbox>
 
             <button
+              ref={holdButtonRef}
               type="button"
               className={`focus-unlock-hold-btn${holding ? ' is-holding' : ''}`}
               data-testid="focus-unlock-hold-btn"
               disabled={submitting}
-              onPointerDown={startHold}
+              onPointerDown={handleHoldPointerDown}
               onPointerUp={cancelHold}
               onPointerLeave={cancelHold}
               onPointerCancel={cancelHold}
+              onBlur={cancelHold}
               onKeyDown={(event) => {
                 if ((event.key === ' ' || event.key === 'Enter') && !event.repeat) {
                   event.preventDefault();
-                  startHold();
+                  beginHoldSequence();
                 }
               }}
               onKeyUp={(event) => {
@@ -321,7 +517,7 @@ export const FocusLockUnlockModal: React.FC<FocusLockUnlockModalProps> = ({
         ) : null}
 
         <div className="focus-unlock-modal__footer">
-          <DSButton intent="solid" mode="outlined" size="sm" onClick={onClose}>
+          <DSButton intent="solid" mode="outlined" size="sm" disabled={submitting} onClick={onClose}>
             继续保持专注
           </DSButton>
         </div>

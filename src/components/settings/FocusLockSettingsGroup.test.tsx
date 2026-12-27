@@ -1,7 +1,14 @@
 import React from 'react';
-import { fireEvent, render, screen } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import '@testing-library/jest-dom';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_SETTINGS } from '../../shared/settings';
+import {
+  FOCUS_LOCK_MAX_RULES,
+  createInactiveFocusLockSnapshot,
+  type FocusLockEarlyExitEntry,
+  type FocusLockSnapshot,
+} from '../../shared/focusLockTypes';
 import type { AppSettings, AppSettingsPatch } from '../../types';
 import { FocusLockSettingsGroup } from './FocusLockSettingsGroup';
 import type { SettingsSearchMatchState } from './settingsSearch';
@@ -27,7 +34,18 @@ const buildSettings = (lockOverrides: Partial<NonNullable<AppSettings['focus']['
 });
 
 describe('FocusLockSettingsGroup', () => {
-  it('支持切换黑/白名单、添加删除软件与网站规则以及学习例外路径，并拒绝系统关键进程', () => {
+  const originalElectronAPI = (window as { electronAPI?: Window['electronAPI'] }).electronAPI;
+
+  afterEach(() => {
+    if (originalElectronAPI === undefined) {
+      delete (window as { electronAPI?: Window['electronAPI'] }).electronAPI;
+    } else {
+      (window as { electronAPI?: Window['electronAPI'] }).electronAPI = originalElectronAPI;
+    }
+    vi.restoreAllMocks();
+  });
+
+  it('支持黑/白名单、保留学习例外路径大小写、仅提交变更子字段并拒绝系统关键进程', () => {
     const committed: AppSettingsPatch[] = [];
     const onCommit = vi.fn((patch: AppSettingsPatch | null) => {
       if (patch) committed.push(patch);
@@ -41,7 +59,7 @@ describe('FocusLockSettingsGroup', () => {
       />,
     );
 
-    // 1. 尝试添加系统关键进程 explorer.exe -> 被拒绝并提示
+    // 1. 黑名单模式下添加系统关键进程 explorer.exe -> 拒绝并提示不允许拦截
     fireEvent.change(screen.getByTestId('focus-lock-app-input'), {
       target: { value: 'explorer.exe' },
     });
@@ -49,45 +67,49 @@ describe('FocusLockSettingsGroup', () => {
     expect(screen.getByTestId('focus-lock-feedback').textContent).toContain('不允许拦截');
     expect(onCommit).not.toHaveBeenCalled();
 
-    // 2. 添加普通软件规则 WeChat.exe -> 提交
+    // 2. 添加普通软件规则 WeChat.exe -> 仅提交 appRules 子字段
     fireEvent.change(screen.getByTestId('focus-lock-app-input'), {
       target: { value: 'WeChat.exe' },
     });
     fireEvent.click(screen.getByTestId('focus-lock-app-add-btn'));
-    expect(committed.at(-1)?.focus?.lock?.appRules).toEqual([
-      expect.objectContaining({ name: 'WeChat.exe', enabled: true }),
-    ]);
+    expect(committed.at(-1)?.focus?.lock).toEqual({
+      appRules: [expect.objectContaining({ name: 'WeChat.exe', enabled: true })],
+    });
 
-    // 3. 添加网站规则与学习例外路径
+    // 3. 添加网站规则与学习例外路径（对齐 #18：保留路径大小写 BV1xx）
     fireEvent.change(screen.getByTestId('focus-lock-site-input'), {
       target: { value: 'https://www.bilibili.com/' },
     });
     fireEvent.click(screen.getByTestId('focus-lock-site-add-btn'));
-    expect(committed.at(-1)?.focus?.lock?.siteRules).toEqual([
-      expect.objectContaining({ pattern: 'bilibili.com', enabled: true }),
-    ]);
+    expect(committed.at(-1)?.focus?.lock).toEqual({
+      siteRules: [expect.objectContaining({ pattern: 'bilibili.com', enabled: true })],
+    });
 
     fireEvent.change(screen.getByTestId('focus-lock-exception-input'), {
       target: { value: 'bilibili.com/video/BV1xx' },
     });
     fireEvent.click(screen.getByTestId('focus-lock-exception-add-btn'));
-    expect(committed.at(-1)?.focus?.lock?.siteAllowExceptions).toEqual([
-      expect.objectContaining({ pattern: 'bilibili.com/video/bv1xx', enabled: true }),
-    ]);
+    expect(committed.at(-1)?.focus?.lock).toEqual({
+      siteAllowExceptions: [
+        expect.objectContaining({ pattern: 'bilibili.com/video/BV1xx', enabled: true }),
+      ],
+    });
 
-    // 4. 切换紧急解锁方式到轻门槛（长按 5s）
+    // 4. 切换紧急解锁方式到轻门槛（长按 5s）-> 仅提交 emergencyUnlockMode
     fireEvent.click(screen.getByText('轻门槛（长按 5s）'));
-    expect(committed.at(-1)?.focus?.lock?.emergencyUnlockMode).toBe('hold_5s');
+    expect(committed.at(-1)?.focus?.lock).toEqual({ emergencyUnlockMode: 'hold_5s' });
 
     // 5. 切换桌面软件名单模式为白名单
     fireEvent.click(screen.getAllByText('白名单（仅放行以下）')[0]);
-    expect(committed.at(-1)?.focus?.lock?.appListMode).toBe('whitelist');
+    expect(committed.at(-1)?.focus?.lock).toEqual({ appListMode: 'whitelist' });
 
-    // 6. 渲染已有规则后删除
+    // 6. 渲染已有规则后验证预设“已添加”态与删除
     rerender(
       <FocusLockSettingsGroup
         settings={buildSettings({
-          appRules: [{ id: 'app:wechat.exe', name: 'WeChat.exe', label: '微信', enabled: true }],
+          cooldownSeconds: 90,
+          holdSeconds: 8,
+          appRules: [{ id: 'app:wechat', name: 'WeChat.exe', label: '微信（旧版）', enabled: true }],
           siteRules: [{ id: 'site:bilibili.com', pattern: 'bilibili.com', label: 'B 站', enabled: true }],
         })}
         search={alwaysMatchSearch}
@@ -95,7 +117,128 @@ describe('FocusLockSettingsGroup', () => {
       />,
     );
 
-    fireEvent.click(screen.getByLabelText('删除软件规则 微信'));
-    expect(committed.at(-1)?.focus?.lock?.appRules).toEqual([]);
+    // 单选文案动态跟随自定义秒数
+    expect(screen.getByText('严格冷静（90s + 原因）')).toBeInTheDocument();
+    expect(screen.getByText('轻门槛（长按 8s）')).toBeInTheDocument();
+    // 预设按钮展示已添加态
+    expect(screen.getByRole('button', { name: '微信（旧版） · 已添加' })).toBeDisabled();
+
+    fireEvent.click(screen.getByLabelText('删除软件规则 微信（旧版）'));
+    expect(committed.at(-1)?.focus?.lock).toEqual({ appRules: [] });
+  });
+
+  it('展示配对码明文切换与本地端口、最近提前解锁记录，并在空白名单与 200 条上限时明确提示', async () => {
+    const onCommit = vi.fn();
+    let lockListener: ((snap: FocusLockSnapshot) => void) | null = null;
+
+    const sampleLogs: FocusLockEarlyExitEntry[] = [
+      {
+        id: 'exit-1',
+        exitedAtIso: '2026-12-27T09:30:00.000Z',
+        mode: 'offscreen',
+        method: 'cooldown_reason',
+        reason: '临时接到导师电话讨论论文修改进度',
+        focusedSeconds: 1260,
+        selectionLabel: '完成毕业论文初稿',
+      },
+    ];
+
+    (window as { electronAPI?: unknown }).electronAPI = {
+      focusLockGetExtensionPairing: vi.fn(async () => ({
+        token: 'LM-PAIR-9876543210',
+        port: 47831,
+        preferredPorts: [47831, 47832],
+        connected: false,
+        extensionStatus: {
+          connected: false,
+          lastHeartbeatAtMs: null,
+          bridgePort: 47831,
+        },
+      })),
+      focusLockSubscribe: vi.fn((cb: (snap: FocusLockSnapshot) => void) => {
+        lockListener = cb;
+        return () => {
+          lockListener = null;
+        };
+      }),
+      focusLockGetEarlyExitLogs: vi.fn(async () => sampleLogs),
+    };
+
+    const { rerender } = render(
+      <FocusLockSettingsGroup
+        settings={buildSettings({
+          appListMode: 'whitelist',
+          appRules: [],
+          siteListMode: 'whitelist',
+          siteRules: [],
+        })}
+        search={alwaysMatchSearch}
+        onCommit={onCommit}
+      />,
+    );
+
+    // 1. 空白名单提示条
+    expect(screen.getByTestId('focus-lock-app-empty-whitelist-hint')).toHaveTextContent('当前名单为空，暂不拦截');
+    expect(screen.getByTestId('focus-lock-site-empty-whitelist-hint')).toHaveTextContent('当前名单为空，暂不拦截');
+
+    // 白名单模式下系统进程使用中性放行提示
+    fireEvent.change(screen.getByTestId('focus-lock-app-input'), {
+      target: { value: 'explorer.exe' },
+    });
+    fireEvent.click(screen.getByTestId('focus-lock-app-add-btn'));
+    expect(screen.getByTestId('focus-lock-feedback').textContent).toContain('自动永久放行');
+
+    // 2. 配对码明文切换与端口展示
+    await waitFor(() => {
+      expect(screen.getByTestId('focus-lock-bridge-port')).toHaveTextContent('127.0.0.1:47831');
+    });
+    const tokenInput = screen.getByTestId('focus-lock-token-input') as HTMLInputElement;
+    expect(tokenInput.value).not.toContain('LM-PAIR-9876543210');
+
+    fireEvent.click(screen.getByTestId('focus-lock-toggle-token-btn'));
+    expect(tokenInput.value).toBe('LM-PAIR-9876543210');
+
+    // 订阅推送连接状态更新
+    act(() => {
+      lockListener?.({
+        ...createInactiveFocusLockSnapshot(),
+        extensionStatus: {
+          connected: true,
+          lastHeartbeatAtMs: Date.now(),
+          extensionVersion: '1.2.0',
+          incognitoAllowed: false,
+          bridgePort: 47831,
+        },
+        seq: 2,
+      });
+    });
+    expect(screen.getByText(/已连接 · v1\.2\.0/)).toBeInTheDocument();
+
+    // 3. 最近提前解锁记录展示（蓝图体验 1）
+    const exitSection = screen.getByTestId('focus-lock-early-exit-section');
+    expect(exitSection.textContent).toContain('最近提前解锁记录（1 / 50 条）');
+    expect(screen.getByTestId('focus-lock-early-exit-list').textContent).toContain('临时接到导师电话讨论论文修改进度');
+    expect(screen.getByTestId('focus-lock-early-exit-list').textContent).toContain('已专注 21 分钟');
+
+    // 4. 达到 200 条上限时明确提示并拒绝静默截断
+    const fullAppRules = Array.from({ length: FOCUS_LOCK_MAX_RULES }, (_, i) => ({
+      id: `app:tool-${i}`,
+      name: `tool-${i}.exe`,
+      enabled: true,
+    }));
+    rerender(
+      <FocusLockSettingsGroup
+        settings={buildSettings({ appRules: fullAppRules })}
+        search={alwaysMatchSearch}
+        onCommit={onCommit}
+      />,
+    );
+
+    fireEvent.change(screen.getByTestId('focus-lock-app-input'), {
+      target: { value: 'overflow-app.exe' },
+    });
+    fireEvent.click(screen.getByTestId('focus-lock-app-add-btn'));
+    expect(screen.getByTestId('focus-lock-feedback').textContent).toContain(`最多 ${FOCUS_LOCK_MAX_RULES} 条`);
+    expect(onCommit).not.toHaveBeenCalled();
   });
 });

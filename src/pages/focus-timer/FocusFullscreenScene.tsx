@@ -102,7 +102,7 @@ export const FocusFullscreenScene: React.FC<FocusFullscreenSceneProps> = ({
   React.useEffect(() => {
     const unsubscribe = window.electronAPI?.onFullscreenChange?.((isFullscreen) => {
       if (!isFullscreen) {
-        if (lockSnapshotRef.current?.enforcing && lockSnapshotRef.current.mode === 'offscreen') {
+        if (lockSnapshotRef.current?.enforcing) {
           return;
         }
         onExitFullscreenRef.current();

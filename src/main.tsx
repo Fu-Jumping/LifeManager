@@ -86,8 +86,13 @@ if (isNotesExportView) {
     <ErrorBoundary
       variant="section"
       title="专注锁定遮罩暂时无法显示"
-      description="遮罩层加载时遇到问题，请点击返回重试。"
+      description="遮罩层加载时遇到问题，可重试或直接关闭遮罩前往主界面紧急解锁。"
       retryLabel="重试"
+      secondaryActionLabel="关闭遮罩并前往解锁"
+      onSecondaryAction={() => {
+        void Promise.resolve(window.electronAPI?.focusLockRevealMain?.({ openUnlockModal: true })).catch(() => undefined);
+        void Promise.resolve(window.electronAPI?.focusLockDismissBlockedPrompt?.()).catch(() => undefined);
+      }}
       onError={(error) => {
         markRendererMounted();
         releaseBootSplash();

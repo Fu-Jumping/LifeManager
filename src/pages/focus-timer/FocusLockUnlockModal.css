@@ -23,6 +23,19 @@
   background: var(--lm-paper-accent-soft);
 }
 
+.focus-unlock-modal__notice {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--lm-paper-warn);
+  border-radius: var(--lm-paper-radius-sm);
+  background: var(--lm-paper-warn-soft);
+  color: var(--lm-paper-warn-strong);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
 .focus-unlock-modal__progress {
   height: 6px;
   border-radius: 999px;
@@ -161,4 +174,44 @@
   gap: 6px;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
+}
+
+/* 照片背景 / 深面反显高对比适配（P1-12） */
+.is-dark-surface .focus-lock-mode-picker .lm-ds-segmented {
+  background: rgba(18, 22, 24, 0.56);
+  border-color: rgba(255, 255, 255, 0.2);
+  backdrop-filter: blur(12px);
+}
+
+.is-dark-surface .focus-lock-mode-picker .lm-ds-segmented-item {
+  color: rgba(255, 255, 255, 0.82);
+}
+
+.is-dark-surface .focus-lock-mode-picker .lm-ds-segmented-item:not(:disabled):hover {
+  color: var(--lm-ds-grey-1);
+}
+
+.is-dark-surface .focus-lock-mode-picker .lm-ds-segmented-item--selected {
+  background: rgba(255, 255, 255, 0.22);
+  color: var(--lm-ds-grey-1);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.28);
+}
+
+.is-dark-surface .focus-lock-active-bar {
+  background: rgba(18, 22, 24, 0.58);
+  border-color: rgba(255, 255, 255, 0.22);
+  color: var(--lm-ds-grey-1);
+  backdrop-filter: blur(12px);
+}
+
+.is-dark-surface .focus-lock-active-bar .lm-ds-btn {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.28);
+  color: var(--lm-ds-grey-1);
+}
+
+.is-dark-surface .focus-lock-active-bar .lm-ds-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.24);
+  border-color: rgba(255, 255, 255, 0.42);
+  color: var(--lm-ds-grey-1);
 }
