@@ -5,6 +5,7 @@ import {
   figmaIcon_external_link,
   figmaIcon_pause,
   figmaIcon_play,
+  figmaIcon_skip_forward,
 } from '../assets/figma-icons/iconEntries';
 import { useFocusSessionBridge } from '../pages/focus-timer/useFocusSessionBridge';
 import {
@@ -47,6 +48,7 @@ const COMPLETION_NOTICE_DURATION_MS = 2200;
 const FOCUS_FLOATING_ICONS = {
   pause: figmaIcon_pause,
   play: figmaIcon_play,
+  'skip-forward': figmaIcon_skip_forward,
   close: figmaIcon_close,
   'external-link': figmaIcon_external_link,
 } as const;
@@ -810,6 +812,22 @@ const FocusFloatingWindowApp: React.FC = () => {
           >
             {primary.icon}
           </button>
+          {bridge.snapshot.mode === 'pomodoro'
+            && (bridge.snapshot.status === 'running' || bridge.snapshot.status === 'paused')
+            && (bridge.snapshot.cycle?.phase === 'shortBreak' || bridge.snapshot.cycle?.phase === 'longBreak') ? (
+              <button
+                type="button"
+                className="focus-floating-window__icon-button"
+                data-testid="focus-floating-skip-btn"
+                title="跳过休息"
+                aria-label="跳过休息"
+                onClick={() => void Promise.resolve(bridge.skipBreak()).catch((error) => {
+                  console.error('Failed to skip break from floating window:', error);
+                })}
+              >
+                <FocusFloatingIcon name="skip-forward" aria-hidden={true} size={15} />
+              </button>
+            ) : null}
           <button
             type="button"
             className="focus-floating-window__icon-button"

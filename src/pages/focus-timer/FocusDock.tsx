@@ -42,7 +42,12 @@ export const FocusDock: React.FC<FocusDockProps> = ({
   onFloatingUnavailable,
   canOpenFloating,
 }) => {
-  const muteLabel = media.isPlayingNoise ? '静音背景音' : '开启背景音';
+  const isMuted = Boolean(media.isMuted);
+  const muteLabel = isMuted
+    ? '取消静音'
+    : media.isPlayingNoise
+      ? '静音背景音'
+      : '开启背景音';
   const handleFloating = () => {
     if (!canOpenFloating) {
       onFloatingUnavailable?.();
@@ -74,7 +79,7 @@ export const FocusDock: React.FC<FocusDockProps> = ({
             className="focus-dock__mute"
             id="focus-mute-btn"
             data-testid="focus-mute-btn"
-            aria-pressed={!media.isPlayingNoise}
+            aria-pressed={isMuted}
             title={muteLabel}
             aria-label={muteLabel}
             onClick={onMuteToggle}

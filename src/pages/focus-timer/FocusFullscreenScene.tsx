@@ -1,13 +1,15 @@
 import React from 'react';
-import { DSFocusIndicator } from '../../components/design-system';
+import { DSFocusIndicator, FigmaIcon } from '../../components/design-system';
 import { useFocusPopover } from './focusPopover';
+import { FocusContentPicker } from './FocusContentPicker';
 import { FocusControlButtons } from './FocusControlButtons';
 import { FocusDock } from './FocusDock';
 import { FocusTimerParamFields } from './FocusTimerParamFields';
 import { FocusTimerProgressRing } from './FocusTimerProgressRing';
 import { getFocusBackgroundAssetName } from './focusBackgroundAssets';
+import { FocusBackgroundBackdrop } from './FocusBackgroundBackdrop';
 import { useFocusToast } from './useFocusToast';
-import { buildFocusIdleClockSub } from './focusClockSub';
+import { buildFocusClockSub } from './focusClockSub';
 import { FocusIconImmersiveExitHint } from './prototypeIcons';
 import { resolveFocusTimeFont, type FocusTimeDisplayState } from './focusDisplaySettings';
 import { useFocusZenAndShortcuts } from './useFocusZenAndShortcuts';
@@ -28,6 +30,8 @@ export interface FocusFullscreenSceneProps {
   onPomodoroMinutesChange?: (minutes: number) => void;
   onPomodoroRoundsChange?: (rounds: number) => void;
   onPomodoroBreakChange?: (minutes: number) => void;
+  tasks?: Array<{ id: string; title: string; color?: string }>;
+  habits?: Array<{ id: string; title: string }>;
   activeSettingsPanel: string | null;
   onOpenAudioPanel: (anchor: HTMLElement) => void;
   onOpenBackgroundPanel: (anchor: HTMLElement) => void;
@@ -58,6 +62,8 @@ export const FocusFullscreenScene: React.FC<FocusFullscreenSceneProps> = ({
   onPomodoroMinutesChange,
   onPomodoroRoundsChange,
   onPomodoroBreakChange,
+  tasks = [],
+  habits = [],
   activeSettingsPanel,
   onOpenAudioPanel,
   onOpenBackgroundPanel,
@@ -71,7 +77,9 @@ export const FocusFullscreenScene: React.FC<FocusFullscreenSceneProps> = ({
   const backgroundAssetName = getFocusBackgroundAssetName(backgroundUrl);
   const selectionLabel = getSelectionLabel(controller);
   const { showToast, toast } = useFocusToast();
+  const taskPopEl = React.useRef<HTMLDivElement | null>(null);
   const timerPopEl = React.useRef<HTMLDivElement | null>(null);
+  const taskPopover = useFocusPopover(taskPopEl);
   const timerPopover = useFocusPopover(timerPopEl);
   const onExitFullscreenRef = React.useRef(onExitFullscreen);
 
@@ -91,8 +99,8 @@ export const FocusFullscreenScene: React.FC<FocusFullscreenSceneProps> = ({
   }, []);
 
   React.useEffect(() => {
-    onPopoverOpenChange?.(timerPopover.open);
-  }, [onPopoverOpenChange, timerPopover.open]);
+    onPopoverOpenChange?.(timerPopover.open || taskPopover.open);
+  }, [onPopoverOpenChange, taskPopover.open, timerPopover.open]);
   const isOnBreak = Boolean(state.cycle && state.cycle.phase !== 'focus');
 
   const handleCenterControl = React.useCallback(() => {
@@ -108,16 +116,15 @@ export const FocusFullscreenScene: React.FC<FocusFullscreenSceneProps> = ({
   }, [controller, state.hasStarted, state.isActive]);
 
   const handleMuteToggle = React.useCallback(() => {
-    if (media.isPlayingNoise) {
-      media.pauseNoise();
-      showToast('已静音背景音');
-      return;
-    }
-    if (media.noises.length === 0) {
+    const result = media.toggleMute();
+    if (result === 'empty') {
       showToast('暂无背景音，导入后可循环播放');
       return;
     }
-    media.startNoise();
+    if (result === 'muted') {
+      showToast('已静音背景音');
+      return;
+    }
     showToast('已开启背景音');
   }, [media, showToast]);
 
@@ -127,13 +134,21 @@ export const FocusFullscreenScene: React.FC<FocusFullscreenSceneProps> = ({
     mode: state.mode,
     customMinutes: state.customMinutes,
     immersive: true,
-    isPopoverOpen: Boolean(activeSettingsPanel) || timerPopover.open,
+    isPopoverOpen: Boolean(activeSettingsPanel) || timerPopover.open || taskPopover.open,
     onToggleImmersive: onExitFullscreen,
     onToggleRun: handleCenterControl,
     onToggleMute: handleMuteToggle,
     onCustomMinutesChange: controller.setCustomMinutes,
     onToast: showToast,
   });
+
+  const handleTaskPillClick = (event: React.MouseEvent) => {
+    if (state.hasStarted) {
+      showToast('计时进行中，请先结束当前专注再切换目标');
+      return;
+    }
+    taskPopover.toggle(event);
+  };
 
   const handleRingClick = (event?: { target: EventTarget | null; currentTarget?: EventTarget | null }) => {
     if (state.hasStarted) {
@@ -150,17 +165,26 @@ export const FocusFullscreenScene: React.FC<FocusFullscreenSceneProps> = ({
     }
   }, [controller, showToast]);
 
+  const selectedTaskId = state.selection?.type === 'task' ? state.selection.taskId : null;
+  const selectedTaskColor = selectedTaskId
+    ? tasks.find((task) => task.id === selectedTaskId)?.color
+    : undefined;
   const currentTrackName = media.noises.find((noise) => noise.id === media.currentNoise)?.name;
-  const audioLabel = !media.isPlayingNoise
-    ? (media.noises.length === 0 ? '背景音' : '已静音')
-    : currentTrackName
-      ? `${currentTrackName} · ${media.volume}%`
-      : '背景音';
+  const audioLabel = media.isMuted
+    ? '已静音'
+    : !media.isPlayingNoise
+      ? (currentTrackName && media.noises.length > 0 ? currentTrackName : '背景音')
+      : currentTrackName
+        ? `${currentTrackName} · ${media.volume}%`
+        : '背景音';
   const activeBackgroundName = backgroundUrl
     ? (media.backgrounds.find((bg) => bg.id === media.currentBg)?.name ?? '纸面')
     : '纸面';
+  const rotateSeconds = Math.max(1, Math.round(media.bgTimerInterval * 60));
   const rotateLabel = media.bgMode === 'random_timer'
-    ? (media.bgTimerInterval < 1 ? `${Math.round(media.bgTimerInterval * 60)}秒轮播` : `${media.bgTimerInterval} 分钟轮播`)
+    ? (rotateSeconds < 60 || rotateSeconds % 60 !== 0
+      ? `${rotateSeconds}秒轮播`
+      : `${rotateSeconds / 60} 分钟轮播`)
     : '';
   const timerText = state.mode === 'pomodoro'
     ? (pomodoroEnabled ? `${pomodoroMinutes}m · ${pomodoroRounds} 轮` : `${pomodoroMinutes}m`)
@@ -178,15 +202,30 @@ export const FocusFullscreenScene: React.FC<FocusFullscreenSceneProps> = ({
       style={backgroundUrl ? { backgroundImage: `url("${backgroundUrl}")` } : undefined}
       aria-label="专注沉浸模式"
     >
+      <FocusBackgroundBackdrop url={backgroundUrl} />
       <div className="focus-fullscreen-scene__stage">
         <div className="focus-fullscreen-scene__inner">
-          <span className="focus-task-pill" data-testid="focus-fullscreen-task-pill">
+          <button
+            type="button"
+            className="focus-task-pill"
+            data-testid="focus-fullscreen-task-pill"
+            aria-haspopup="dialog"
+            aria-expanded={taskPopover.open}
+            aria-label="切换专注目标"
+            onClick={handleTaskPillClick}
+          >
             <DSFocusIndicator
               active={state.status === 'running'}
               size={10}
               className="focus-task-pill__state"
               aria-label={state.status === 'running' ? '专注进行中' : state.statusLabel}
               data-testid="focus-fullscreen-indicator"
+            />
+            <span
+              className="focus-task-pill__dot"
+              data-testid="focus-fullscreen-task-pill-dot"
+              style={{ background: selectedTaskColor || 'var(--lm-paper-accent)' }}
+              aria-hidden="true"
             />
             <span className="focus-task-pill__meta">
               {state.cycle
@@ -198,7 +237,8 @@ export const FocusFullscreenScene: React.FC<FocusFullscreenSceneProps> = ({
                   : state.mode === 'custom' ? '倒计时' : '自由计时'}
             </span>
             <span className="focus-task-pill__label" title={selectionLabel}>{selectionLabel}</span>
-          </span>
+            <FigmaIcon name="chevron-down" size={12} className="i focus-task-pill__caret" aria-hidden={true} />
+          </button>
 
           <div
             className="focus-ring-wrapper"
@@ -235,14 +275,13 @@ export const FocusFullscreenScene: React.FC<FocusFullscreenSceneProps> = ({
                 <div className="focus-clock-secondary">{timeDisplay.secondaryText}</div>
               ) : null}
               <div className="focus-clock-sub">
-                {state.hasStarted || state.status === 'completed' || timeDisplay.clockMode !== 'timer'
-                  ? timeDisplay.modeStatusText
-                  : buildFocusIdleClockSub(
-                      state.mode,
-                      state.initialTimeSeconds,
-                      undefined,
-                      timeDisplay.clockHourCycle ?? '24h',
-                    )}
+                {buildFocusClockSub({
+                  state,
+                  clockMode: timeDisplay.clockMode,
+                  clockText: timeDisplay.clockText,
+                  modeStatusText: timeDisplay.modeStatusText,
+                  clockHourCycle: timeDisplay.clockHourCycle ?? '24h',
+                })}
               </div>
             </div>
           </div>
@@ -256,6 +295,7 @@ export const FocusFullscreenScene: React.FC<FocusFullscreenSceneProps> = ({
             onPrimary={handleCenterControl}
             onPrimaryUnavailable={onStartUnavailable}
             onStop={controller.requestStop}
+            onSkipBreak={isOnBreak ? () => { void controller.skipBreak?.(); } : undefined}
             onReset={() => { void handleReset(); }}
           />
         </div>
@@ -303,6 +343,29 @@ export const FocusFullscreenScene: React.FC<FocusFullscreenSceneProps> = ({
         data-testid="focus-fullscreen-toast"
       >
         {toast}
+      </div>
+
+      {/* 目标选择浮层（沉浸场景独立锚点实例，DOM 与普通画布互斥） */}
+      <div
+        popover="auto"
+        id="focus-task-pop"
+        className="focus-pop focus-task-pop"
+        role="dialog"
+        data-testid="focus-fullscreen-task-pop"
+        aria-label="选择专注目标"
+        ref={taskPopEl}
+        data-open={taskPopover.open || undefined}
+      >
+        {taskPopover.open ? (
+          <FocusContentPicker
+            selection={state.selection}
+            tasks={tasks}
+            habits={habits}
+            disabled={state.hasStarted}
+            onChange={controller.setSelection}
+            onClose={taskPopover.hide}
+          />
+        ) : null}
       </div>
 
       {/* 计时参数浮层（沉浸场景独立锚点实例，DOM 与普通画布互斥，id 复用安全） */}

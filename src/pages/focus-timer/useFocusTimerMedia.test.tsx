@@ -245,4 +245,54 @@ describe('useFocusTimerMedia', () => {
     expect(result.current.currentBg).not.toBe(firstId);
     randomSpy.mockRestore();
   });
+
+  it('B-26: tracks explicit isMuted separately from paused playback and empty library', async () => {
+    const { result } = renderHook(() => useFocusTimerMedia({
+      initialVolume: 50,
+      onError: vi.fn(),
+      onImportFeedback: vi.fn(),
+    }));
+
+    await waitFor(() => {
+      expect(result.current.noises).toHaveLength(1);
+    });
+
+    const fakeAudio = createFakeAudio();
+    act(() => {
+      result.current.audioRef.current = fakeAudio as unknown as HTMLAudioElement;
+    });
+
+    // Stopped by default -> NOT muted
+    expect(result.current.isPlayingNoise).toBe(false);
+    expect(result.current.isMuted).toBe(false);
+
+    // Play -> toggleMute mutes without clearing isPlayingNoise
+    act(() => {
+      result.current.playNoise('noise-rain');
+    });
+    expect(result.current.isPlayingNoise).toBe(true);
+    expect(result.current.isMuted).toBe(false);
+
+    let outcome: string = '';
+    act(() => {
+      outcome = result.current.toggleMute();
+    });
+    expect(outcome).toBe('muted');
+    expect(result.current.isMuted).toBe(true);
+    expect(result.current.isPlayingNoise).toBe(true);
+
+    // Unmute resumes
+    act(() => {
+      outcome = result.current.toggleMute();
+    });
+    expect(outcome).toBe('unmuted');
+    expect(result.current.isMuted).toBe(false);
+
+    // Pause does NOT set muted
+    act(() => {
+      result.current.pauseNoise();
+    });
+    expect(result.current.isPlayingNoise).toBe(false);
+    expect(result.current.isMuted).toBe(false);
+  });
 });

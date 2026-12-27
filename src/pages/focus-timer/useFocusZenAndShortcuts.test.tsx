@@ -359,4 +359,27 @@ describe('useFocusZenAndShortcuts', () => {
     rerender(<Harness hasStarted isActive={false} />);
     expect(document.querySelector('[data-rail-state]')).toHaveAttribute('data-rail-state', 'hidden');
   });
+
+  it('B-28: re-collapses on resume from pause unless user manually expanded during the running segment', () => {
+    const { rerender } = render(<Harness />);
+    expect(document.querySelector('[data-rail-state]')).toHaveAttribute('data-rail-state', 'open');
+
+    // Start -> auto collapse
+    rerender(<Harness hasStarted isActive />);
+    expect(document.querySelector('[data-rail-state]')).toHaveAttribute('data-rail-state', 'hidden');
+
+    // Pause -> auto expand
+    rerender(<Harness hasStarted isActive={false} />);
+    expect(document.querySelector('[data-rail-state]')).toHaveAttribute('data-rail-state', 'open');
+
+    // Resume -> auto collapse again
+    rerender(<Harness hasStarted isActive />);
+    expect(document.querySelector('[data-rail-state]')).toHaveAttribute('data-rail-state', 'hidden');
+
+    // Manually expand during current running segment -> stays open while running
+    fireEvent.click(screen.getByRole('button', { name: 'toggle' }));
+    expect(document.querySelector('[data-rail-state]')).toHaveAttribute('data-rail-state', 'open');
+    rerender(<Harness hasStarted isActive />);
+    expect(document.querySelector('[data-rail-state]')).toHaveAttribute('data-rail-state', 'open');
+  });
 });

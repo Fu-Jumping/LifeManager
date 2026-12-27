@@ -1,8 +1,9 @@
 import React from 'react';
 import { DSFocusIndicator, DSGhostButton, FigmaIcon, getSidebarToggleIconName } from '../../components/design-system';
 import { useFocusPopover } from './focusPopover';
-import { buildFocusIdleClockSub } from './focusClockSub';
+import { buildFocusClockSub } from './focusClockSub';
 import { getFocusBackgroundAssetName } from './focusBackgroundAssets';
+import { FocusBackgroundBackdrop } from './FocusBackgroundBackdrop';
 import { FocusContentPicker } from './FocusContentPicker';
 import { FocusControlButtons } from './FocusControlButtons';
 import { FocusDock } from './FocusDock';
@@ -24,7 +25,9 @@ import type { FocusTodayStats } from './useFocusTodayStats';
 
 export interface FocusCanvasProps {
   state: FocusTimerControllerState;
-  controller: Pick<UseFocusTimerControllerResult, 'setMode' | 'setCustomMinutes' | 'setSelection' | 'start' | 'pause' | 'resume' | 'requestStop' | 'reset'>;
+  controller: Pick<UseFocusTimerControllerResult, 'setMode' | 'setCustomMinutes' | 'setSelection' | 'start' | 'pause' | 'resume' | 'requestStop' | 'reset'> & {
+    skipBreak?: () => Promise<boolean>;
+  };
   media: UseFocusTimerMediaResult;
   timeDisplay: FocusTimeDisplayState;
   todayStats: FocusTodayStats;
@@ -37,7 +40,7 @@ export interface FocusCanvasProps {
   onPomodoroMinutesChange?: (minutes: number) => void;
   onPomodoroRoundsChange?: (rounds: number) => void;
   onPomodoroBreakChange?: (minutes: number) => void;
-  tasks: Array<{ id: string; title: string }>;
+  tasks: Array<{ id: string; title: string; color?: string }>;
   habits: Array<{ id: string; title: string }>;
   leftHidden: boolean;
   onToggleLeftRail: () => void;
@@ -117,16 +120,15 @@ export const FocusCanvas: React.FC<FocusCanvasProps> = ({
   }, [controller, state.hasStarted, state.isActive]);
 
   const handleMuteToggle = React.useCallback(() => {
-    if (media.isPlayingNoise) {
-      media.pauseNoise();
-      showToast('已静音背景音');
-      return;
-    }
-    if (media.noises.length === 0) {
+    const result = media.toggleMute();
+    if (result === 'empty') {
       showToast('暂无背景音，导入后可循环播放');
       return;
     }
-    media.startNoise();
+    if (result === 'muted') {
+      showToast('已静音背景音');
+      return;
+    }
     showToast('已开启背景音');
   }, [media, showToast]);
 
@@ -156,6 +158,10 @@ export const FocusCanvas: React.FC<FocusCanvasProps> = ({
   };
 
   const selectionLabel = state.selection?.label?.trim() || '选择专注目标';
+  const selectedTaskId = state.selection?.type === 'task' ? state.selection.taskId : null;
+  const selectedTaskColor = selectedTaskId
+    ? tasks.find((task) => task.id === selectedTaskId)?.color
+    : undefined;
   const pillMeta = state.cycle
     ? (isOnBreak
       ? `休息 · 第 ${state.cycle.roundInSet}/${state.cycle.roundsPerSet} 轮`
@@ -166,16 +172,21 @@ export const FocusCanvas: React.FC<FocusCanvasProps> = ({
         ? '倒计时'
         : '自由计时';
   const currentTrackName = media.noises.find((noise) => noise.id === media.currentNoise)?.name;
-  const audioLabel = !media.isPlayingNoise
-    ? (media.noises.length === 0 ? '背景音' : '已静音')
-    : currentTrackName
-      ? `${currentTrackName} · ${media.volume}%`
-      : '背景音';
+  const audioLabel = media.isMuted
+    ? '已静音'
+    : !media.isPlayingNoise
+      ? (currentTrackName && media.noises.length > 0 ? currentTrackName : '背景音')
+      : currentTrackName
+        ? `${currentTrackName} · ${media.volume}%`
+        : '背景音';
   const activeBackgroundName = photoBackgroundUrl
     ? (media.backgrounds.find((bg) => bg.id === media.currentBg)?.name ?? '纸面')
     : '纸面';
+  const rotateSeconds = Math.max(1, Math.round(media.bgTimerInterval * 60));
   const rotateLabel = media.bgMode === 'random_timer'
-    ? (media.bgTimerInterval < 1 ? `${Math.round(media.bgTimerInterval * 60)}秒轮播` : `${media.bgTimerInterval} 分钟轮播`)
+    ? (rotateSeconds < 60 || rotateSeconds % 60 !== 0
+      ? `${rotateSeconds}秒轮播`
+      : `${rotateSeconds / 60} 分钟轮播`)
     : '';
   const timerText = state.mode === 'pomodoro'
     ? (pomodoroEnabled ? `${pomodoroMinutes}m · ${pomodoroRounds} 轮` : `${pomodoroMinutes}m`)
@@ -195,6 +206,7 @@ export const FocusCanvas: React.FC<FocusCanvasProps> = ({
       style={photoBackgroundUrl ? { backgroundImage: `url("${photoBackgroundUrl}")` } : undefined}
       onClick={onCanvasClick}
     >
+      <FocusBackgroundBackdrop url={photoBackgroundUrl} />
       <header className="focus-topbar">
         <div className="focus-topbar__left">
           <DSGhostButton
@@ -282,6 +294,12 @@ export const FocusCanvas: React.FC<FocusCanvasProps> = ({
               aria-label={state.status === 'running' ? '专注进行中' : state.statusLabel}
               data-testid="focus-pill-indicator"
             />
+            <span
+              className="focus-task-pill__dot"
+              data-testid="focus-task-pill-dot"
+              style={{ background: selectedTaskColor || 'var(--lm-paper-accent)' }}
+              aria-hidden="true"
+            />
             <span className="focus-task-pill__meta">{pillMeta}</span>
             <span className="focus-task-pill__label" title={selectionLabel}>{selectionLabel}</span>
             <FigmaIcon name="chevron-down" size={12} className="i focus-task-pill__caret" aria-hidden={true} />
@@ -325,14 +343,13 @@ export const FocusCanvas: React.FC<FocusCanvasProps> = ({
                 </div>
               ) : null}
               <div className="focus-clock-sub" id="focus-clock-sub" data-testid="focus-clock-sub">
-                {state.hasStarted || state.status === 'completed' || timeDisplay.clockMode !== 'timer'
-                  ? timeDisplay.modeStatusText
-                  : buildFocusIdleClockSub(
-                      state.mode,
-                      state.initialTimeSeconds,
-                      undefined,
-                      timeDisplay.clockHourCycle ?? '24h',
-                    )}
+                {buildFocusClockSub({
+                  state,
+                  clockMode: timeDisplay.clockMode,
+                  clockText: timeDisplay.clockText,
+                  modeStatusText: timeDisplay.modeStatusText,
+                  clockHourCycle: timeDisplay.clockHourCycle ?? '24h',
+                })}
               </div>
             </div>
           </div>
@@ -345,6 +362,7 @@ export const FocusCanvas: React.FC<FocusCanvasProps> = ({
             onPrimary={handleCenterControl}
             onPrimaryUnavailable={onStartUnavailable}
             onStop={controller.requestStop}
+            onSkipBreak={isOnBreak && controller.skipBreak ? () => { void controller.skipBreak?.(); } : undefined}
           />
         </div>
       </div>

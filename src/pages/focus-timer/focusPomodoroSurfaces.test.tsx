@@ -53,6 +53,7 @@ const createController = (
   resume: vi.fn(async () => undefined),
   requestStop: vi.fn(),
   reset: vi.fn(async () => true),
+  skipBreak: vi.fn(async () => true),
   rejectExternalStartIfBusy: vi.fn(() => false),
   showFloating: vi.fn(async () => true),
   toggleFloating: vi.fn(async () => true),
@@ -65,6 +66,7 @@ const media = {
   currentBg: null,
   currentNoise: null,
   isPlayingNoise: false,
+  isMuted: false,
   volume: 50,
   audioMode: 'single',
   bgMode: 'static',
@@ -81,6 +83,7 @@ const media = {
   setCardOpacity: vi.fn(),
   startNoise: vi.fn(),
   pauseNoise: vi.fn(),
+  toggleMute: vi.fn(() => 'empty'),
   playNoise: vi.fn(),
   nextTrack: vi.fn(),
   randomBackground: vi.fn(),
@@ -153,7 +156,8 @@ describe('番茄钟循环阶段在普通画布与沉浸场景的展示（原型 
     expect(screen.getByTestId('focus-canvas'))
       .toHaveAttribute('data-focus-phase', 'shortBreak');
     expect(screen.getByTestId('focus-task-pill')).toHaveTextContent('第 2/4 轮');
-    expect(screen.getByTestId('focus-clock-sub')).toHaveTextContent('番茄钟 · 短休息 · 第 2/4 轮后 · 休息中');
+    expect(screen.getByTestId('focus-clock-sub')).toHaveTextContent('休息中 · 05:00 后进入第 3 轮');
+    expect(screen.getByTestId('focus-skip-btn')).toBeInTheDocument();
   });
 
   it('休息相位在目标 pill 标注「休息 · 第 N/M 轮」（原型 30477-30480）', () => {

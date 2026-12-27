@@ -18,7 +18,7 @@ const isValidCustomMediaItem = (
 
 const normalizeBgTimerInterval = (value: unknown): number => {
   if (typeof value !== 'number' || !Number.isFinite(value)) return 1;
-  return Math.max(0.1, Math.min(60, value));
+  return Math.max(1 / 60, Math.min(999, value));
 };
 import { updateDeviceSettings } from '../../commands/settings';
 import { ensureLocalMediaAuthorized, rememberAuthorizedLocalMedia } from '../../services/mediaAuthorization';
@@ -32,6 +32,7 @@ import {
   getDefaultFocusBackgroundId,
   normalizeFocusBackgroundId,
 } from './focusBackgroundAssets';
+import { subscribeFocusBackgroundProbe } from './preloadFocusBackground';
 import type {
   FocusBackgroundItem,
   FocusNoiseItem,
@@ -133,6 +134,7 @@ export const useFocusTimerMedia = ({
   const [currentBg, setCurrentBg] = React.useState<string | null>(() => readInitialBackgroundId());
   const [currentNoise, setCurrentNoise] = React.useState<string | null>(null);
   const [isPlayingNoise, setIsPlayingNoise] = React.useState(false);
+  const [isMuted, setIsMuted] = React.useState(false);
   const [volume, setVolumeState] = React.useState(initialVolume);
   const volumeSeqRef = React.useRef(0);
   const confirmedVolumeSeqRef = React.useRef(0);
@@ -341,7 +343,8 @@ export const useFocusTimerMedia = ({
     let cancelled = false;
     const audio = audioRef.current;
     if (!audio) return undefined;
-    if (isPlayingNoise && currentNoise) {
+    audio.muted = isMuted;
+    if (isPlayingNoise && !isMuted && currentNoise) {
       const noisePath = noises.find((noise) => noise.id === currentNoise)?.path;
       if (!noisePath) {
         releaseAudioHandle(audio);
@@ -378,7 +381,7 @@ export const useFocusTimerMedia = ({
     return () => {
       cancelled = true;
     };
-  }, [currentNoise, isPlayingNoise, noises, releaseAudioHandle]);
+  }, [currentNoise, isMuted, isPlayingNoise, noises, releaseAudioHandle]);
 
   React.useEffect(() => {
     const audio = audioRef.current;
@@ -476,21 +479,19 @@ export const useFocusTimerMedia = ({
     let cancelled = false;
     const probeUrl = activeCandidateBackgroundUrl;
     const probeBgId = currentBg;
-    const probe = new Image();
 
-    probe.onload = () => {
+    const unsubscribe = subscribeFocusBackgroundProbe(probeUrl, (ok) => {
       if (cancelled || !mountedRef.current) return;
-      if (brokenBgUrlsRef.current.has(probeUrl)) {
-        const next = new Set(brokenBgUrlsRef.current);
-        next.delete(probeUrl);
-        brokenBgUrlsRef.current = next;
-        setBrokenBgUrls(next);
+      if (ok) {
+        if (brokenBgUrlsRef.current.has(probeUrl)) {
+          const next = new Set(brokenBgUrlsRef.current);
+          next.delete(probeUrl);
+          brokenBgUrlsRef.current = next;
+          setBrokenBgUrls(next);
+        }
+        notifiedBrokenBgUrlsRef.current.delete(probeUrl);
+        return;
       }
-      notifiedBrokenBgUrlsRef.current.delete(probeUrl);
-    };
-
-    probe.onerror = () => {
-      if (cancelled || !mountedRef.current) return;
       if (!brokenBgUrlsRef.current.has(probeUrl)) {
         const next = new Set(brokenBgUrlsRef.current);
         next.add(probeUrl);
@@ -502,14 +503,11 @@ export const useFocusTimerMedia = ({
         onErrorRef.current('背景图片加载失败，已回退到默认纸面');
       }
       setCurrentBg((prev) => (prev === probeBgId ? getDefaultFocusBackgroundId() : prev));
-    };
-
-    probe.src = probeUrl;
+    });
 
     return () => {
       cancelled = true;
-      probe.onload = null;
-      probe.onerror = null;
+      unsubscribe();
     };
   }, [activeCandidateBackgroundUrl, currentBg]);
 
@@ -540,6 +538,7 @@ export const useFocusTimerMedia = ({
 
   const playNoise = React.useCallback((noiseId: string) => {
     setCurrentNoise(noiseId);
+    setIsMuted(false);
     setIsPlayingNoise(true);
   }, []);
 
@@ -551,6 +550,7 @@ export const useFocusTimerMedia = ({
   const startNoise = React.useCallback(() => {
     if (noises.length === 0) {
       setIsPlayingNoise(false);
+      setIsMuted(false);
       onErrorRef.current('请先导入背景音');
       return;
     }
@@ -558,6 +558,34 @@ export const useFocusTimerMedia = ({
     const nextId = validCurrent ? currentNoise : noises[0].id;
     playNoise(nextId);
   }, [currentNoise, noises, playNoise]);
+
+  const toggleMute = React.useCallback((): 'muted' | 'unmuted' | 'started' | 'empty' => {
+    if (noises.length === 0) {
+      setIsMuted(false);
+      setIsPlayingNoise(false);
+      return 'empty';
+    }
+    if (isMuted) {
+      setIsMuted(false);
+      if (!isPlayingNoise) {
+        const validCurrent = currentNoise && noises.some((noise) => noise.id === currentNoise);
+        const nextId = validCurrent ? currentNoise : noises[0].id;
+        setCurrentNoise(nextId);
+        setIsPlayingNoise(true);
+      }
+      return 'unmuted';
+    }
+    if (isPlayingNoise) {
+      setIsMuted(true);
+      return 'muted';
+    }
+    const validCurrent = currentNoise && noises.some((noise) => noise.id === currentNoise);
+    const nextId = validCurrent ? currentNoise : noises[0].id;
+    setCurrentNoise(nextId);
+    setIsMuted(false);
+    setIsPlayingNoise(true);
+    return 'started';
+  }, [currentNoise, isMuted, isPlayingNoise, noises]);
 
   const nextTrack = React.useCallback(() => {
     if (noises.length === 0) return;
@@ -731,6 +759,9 @@ export const useFocusTimerMedia = ({
     noisesRef.current = next;
     setNoises(next);
     safeLocalStorageSetItem('customNoises', JSON.stringify(next.filter((noise) => noise.isCustom)));
+    if (next.length === 0) {
+      setIsMuted(false);
+    }
     const removedUrl = removed?.path ? resolveCustomMediaUrl(removed.path) : null;
     if (currentNoise === id || (removedUrl && loadedAudioSourceRef.current.src === removedUrl)) {
       setIsPlayingNoise(false);
@@ -792,6 +823,7 @@ export const useFocusTimerMedia = ({
     currentBg,
     currentNoise,
     isPlayingNoise,
+    isMuted,
     volume,
     audioMode,
     bgMode,
@@ -809,6 +841,7 @@ export const useFocusTimerMedia = ({
     setCardOpacity,
     startNoise,
     pauseNoise,
+    toggleMute,
     playNoise,
     nextTrack,
     randomBackground,

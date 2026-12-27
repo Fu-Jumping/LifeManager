@@ -34,6 +34,7 @@ export interface UseFocusSessionBridgeResult {
   pause: () => Promise<FocusSessionSnapshot>;
   resume: () => Promise<FocusSessionSnapshot>;
   stop: (options: FocusSessionStopOptions) => Promise<FocusSessionSnapshot>;
+  skipBreak: () => Promise<FocusSessionSnapshot>;
   showFloating: () => Promise<boolean>;
   toggleFloating: () => Promise<boolean>;
 }
@@ -126,6 +127,11 @@ export const useFocusSessionBridge = (): UseFocusSessionBridgeResult => {
     return applySnapshot(nextSnapshot);
   }, [applySnapshot]);
 
+  const skipBreak = React.useCallback(async () => {
+    const nextSnapshot = await getElectronAPI()?.focusSessionSkipBreak?.();
+    return applySnapshot(nextSnapshot);
+  }, [applySnapshot]);
+
   const showFloating = React.useCallback(async () => (
     await getElectronAPI()?.focusFloatingShow?.() ?? false
   ), []);
@@ -141,6 +147,7 @@ export const useFocusSessionBridge = (): UseFocusSessionBridgeResult => {
     pause,
     resume,
     stop,
+    skipBreak,
     showFloating,
     toggleFloating,
   };

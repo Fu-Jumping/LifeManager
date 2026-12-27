@@ -36,6 +36,7 @@ const toTaskView = (task: Task, currentDate: string, dayStartHour = 0): FocusTas
   timeLabel: buildTaskTimeLabel(task),
   scene: task.scene,
   estimatedMinutes: task.estimatedTime,
+  color: task.color,
   completed: isProjectTask(task)
     ? getProjectStatus(task, currentDate, dayStartHour) === 'completed'
     : task.status === 'completed',

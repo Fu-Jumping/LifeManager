@@ -259,6 +259,25 @@ export const useFocusTimerController = (
     }
   }, [bridge, options, snapshot.status]);
 
+  const skipBreak = React.useCallback(async (): Promise<boolean> => {
+    if (actionInFlightRef.current) return false;
+    const latest = latestSnapshotRef.current;
+    const isBreak = latest.mode === 'pomodoro'
+      && Boolean(latest.cycle && (latest.cycle.phase === 'shortBreak' || latest.cycle.phase === 'longBreak'))
+      && (latest.status === 'running' || latest.status === 'paused');
+    if (!isBreak) return false;
+    actionInFlightRef.current = true;
+    try {
+      await bridge.skipBreak();
+      return true;
+    } catch (error) {
+      options.onError(toAppUserFriendlyError(error, '跳过休息失败，请重试'));
+      return false;
+    } finally {
+      actionInFlightRef.current = false;
+    }
+  }, [bridge, options]);
+
   React.useEffect(() => {
     if (snapshot.lastEvent !== 'completed' || snapshot.status !== 'completed') return;
     const eventKey = `${snapshot.completedAtMs ?? 'completed'}:${snapshot.startedAtMs ?? 'unknown'}`;
@@ -526,6 +545,7 @@ export const useFocusTimerController = (
     resume,
     requestStop,
     reset,
+    skipBreak,
     rejectExternalStartIfBusy,
     showFloating,
     toggleFloating,

@@ -100,13 +100,12 @@ export const FocusTimerPaperScene: React.FC<FocusTimerPaperSceneProps> = ({
       void controller.resume();
     },
     onToggleMute: () => {
-      if (media.isPlayingNoise) {
-        media.pauseNoise();
-        showToast('已静音背景音');
-      } else if (media.noises.length === 0) {
+      const result = media.toggleMute();
+      if (result === 'empty') {
         showToast('暂无背景音，导入后可循环播放');
+      } else if (result === 'muted') {
+        showToast('已静音背景音');
       } else {
-        media.startNoise();
         showToast('已开启背景音');
       }
     },
@@ -117,7 +116,7 @@ export const FocusTimerPaperScene: React.FC<FocusTimerPaperSceneProps> = ({
   const pickerTasks = React.useMemo(
     () => targets.state.tasks
       .filter((task) => !task.completed)
-      .map((task) => ({ id: task.id, title: task.title })),
+      .map((task) => ({ id: task.id, title: task.title, color: task.color ?? task.sourceTask.color })),
     [targets.state.tasks],
   );
   const pickerHabits = React.useMemo(

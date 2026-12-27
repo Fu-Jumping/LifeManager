@@ -4,7 +4,7 @@ import type { FocusSelection } from './types';
 
 export interface FocusContentPickerProps {
   selection: FocusSelection;
-  tasks: Array<{ id: string; title: string }>;
+  tasks: Array<{ id: string; title: string; color?: string }>;
   habits: Array<{ id: string; title: string }>;
   disabled: boolean;
   onChange: (selection: FocusSelection) => void;
@@ -15,6 +15,7 @@ type PickerOption = {
   kind: 'task' | 'habit';
   id: string;
   label: string;
+  color?: string;
 };
 
 /**
@@ -37,7 +38,7 @@ export const FocusContentPicker: React.FC<FocusContentPickerProps> = ({
   }, []);
 
   const options: PickerOption[] = React.useMemo(() => [
-    ...tasks.map((task) => ({ kind: 'task' as const, id: task.id, label: task.title })),
+    ...tasks.map((task) => ({ kind: 'task' as const, id: task.id, label: task.title, color: task.color })),
     ...habits.map((habit) => ({ kind: 'habit' as const, id: habit.id, label: habit.title })),
   ], [habits, tasks]);
 
@@ -112,7 +113,11 @@ export const FocusContentPicker: React.FC<FocusContentPickerProps> = ({
             disabled={disabled}
             onClick={() => handleSelect(option)}
           >
-            <span className="focus-task-option__dot" style={{ background: 'var(--lm-paper-accent)' }} aria-hidden="true" />
+            <span
+              className="focus-task-option__dot"
+              style={{ background: option.color || 'var(--lm-paper-accent)' }}
+              aria-hidden="true"
+            />
             <span className="focus-task-option__label" title={option.label}>{option.label}</span>
             <span className="focus-task-option__meta">{option.kind === 'task' ? '任务' : '习惯'}</span>
           </button>

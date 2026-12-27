@@ -112,13 +112,24 @@ export const useFocusZenAndShortcuts = (
   const shellEl = options.shellEl ?? null;
   const railEl = options.railEl ?? null;
   const previousRef = React.useRef({ hasStarted: false, isActive: false });
+  const manualExpandDuringRunRef = React.useRef(false);
+  const runStateRef = React.useRef({ hasStarted, isActive });
   const stateRef = React.useRef({ leftOpen, railWake, zenAuto, immersive });
+
+  React.useEffect(() => {
+    runStateRef.current = { hasStarted, isActive };
+  }, [hasStarted, isActive]);
 
   React.useEffect(() => {
     stateRef.current = { leftOpen, railWake, zenAuto, immersive };
   }, [leftOpen, railWake, zenAuto, immersive]);
 
   const syncCollapse = React.useCallback((nextLeftOpen: boolean, nextWake: boolean) => {
+    if (runStateRef.current.hasStarted && runStateRef.current.isActive) {
+      manualExpandDuringRunRef.current = nextLeftOpen;
+    } else if (!nextLeftOpen) {
+      manualExpandDuringRunRef.current = false;
+    }
     stateRef.current = {
       ...stateRef.current,
       leftOpen: nextLeftOpen,
@@ -130,22 +141,25 @@ export const useFocusZenAndShortcuts = (
     setZenAuto(false);
   }, []);
 
-  /* 开始专注自动收栏；暂停 / 结束还原（原型 30204-30217） */
+  /* 开始专注或从暂停恢复时自动收栏；暂停 / 结束还原（原型 30204-30217；若用户已在当前运行段手动展开则尊重选择） */
   React.useEffect(() => {
     const previous = previousRef.current;
-    const becameRunning = hasStarted && isActive && !previous.hasStarted;
-    const becamePaused = previous.isActive && !isActive;
+    const becameRunning = hasStarted && isActive && !previous.isActive;
+    const becamePaused = hasStarted && previous.isActive && !isActive;
     const becameEnded = previous.hasStarted && !hasStarted;
 
-    if (becameRunning && stateRef.current.leftOpen) {
+    if (becameRunning && stateRef.current.leftOpen && !manualExpandDuringRunRef.current) {
       setLeftOpen(false);
       setRailWake(false);
       setZenAuto(true);
     }
-    if ((becamePaused || becameEnded) && stateRef.current.zenAuto) {
-      setZenAuto(false);
-      setLeftOpen(true);
-      setRailWake(false);
+    if (becamePaused || becameEnded) {
+      manualExpandDuringRunRef.current = false;
+      if (stateRef.current.zenAuto) {
+        setZenAuto(false);
+        setLeftOpen(true);
+        setRailWake(false);
+      }
     }
 
     previousRef.current = { hasStarted, isActive };

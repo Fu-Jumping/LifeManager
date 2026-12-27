@@ -126,21 +126,25 @@ const BackgroundGrid: React.FC<BackgroundGridProps> = React.memo(({ backgrounds,
   );
 });
 
-const ROTATE_OPTIONS: Array<{ value: number | 'off' | 'custom'; label: string }> = [
+const ROTATE_OPTIONS: Array<{ value: number | 'off' | 'custom'; seconds?: number; label: string }> = [
   { value: 'off', label: '关闭' },
-  { value: 0.5, label: '30秒' },
-  { value: 1, label: '1分钟' },
-  { value: 5, label: '5分钟' },
-  { value: 10, label: '10分钟' },
+  { value: 2 / 60, seconds: 2, label: '2秒' },
+  { value: 5 / 60, seconds: 5, label: '5秒' },
+  { value: 0.5, seconds: 30, label: '30秒' },
+  { value: 1, seconds: 60, label: '1分钟' },
+  { value: 5, seconds: 300, label: '5分钟' },
   { value: 'custom', label: '自定义' },
 ];
 
+const KNOWN_ROTATE_SECONDS = [2, 5, 30, 60, 300];
+const toRotateSeconds = (minutes: number): number => Math.max(1, Math.round(minutes * 60));
+const clampCustomUnitValue = (value: number): number => Math.max(1, Math.min(999, Math.round(value)));
+
 /**
  * 专注背景浮层内容（原型 #focus-bg-pop 24300-24336 + 11009-11112）。
- * 轮播沿用 bgMode 语义映射（static=关闭，random_timer=间隔档）；清除背景回「纸面光影」链路保留。
+ * 轮播沿用 bgMode 语义映射（static=关闭，random_timer=间隔档，存储保持分钟数值兼容旧数据）；
+ * 自定义支持秒 / 分钟单位切换（1-999）；清除背景回「纸面光影」链路保留。
  */
-const KNOWN_ROTATE_INTERVALS = [0.5, 1, 5, 10];
-
 const FocusTimerBackgroundPanel: React.FC<FocusTimerBackgroundPanelProps> = ({
   backgrounds,
   currentBg,
@@ -155,19 +159,42 @@ const FocusTimerBackgroundPanel: React.FC<FocusTimerBackgroundPanelProps> = ({
   onSelectBackground,
   onRemoveBackground,
 }) => {
+  const intervalSeconds = toRotateSeconds(bgTimerInterval);
+  const isKnownPreset = KNOWN_ROTATE_SECONDS.includes(intervalSeconds);
+
   const [customRotateSelected, setCustomRotateSelected] = React.useState(
-    () => bgMode === 'random_timer' && !KNOWN_ROTATE_INTERVALS.includes(bgTimerInterval),
+    () => bgMode === 'random_timer' && !isKnownPreset,
   );
+  const [customUnit, setCustomUnit] = React.useState<'sec' | 'min'>(
+    () => (intervalSeconds < 60 || intervalSeconds % 60 !== 0 ? 'sec' : 'min'),
+  );
+  const [customValue, setCustomValue] = React.useState<number>(() => {
+    const inferredUnit = intervalSeconds < 60 || intervalSeconds % 60 !== 0 ? 'sec' : 'min';
+    return clampCustomUnitValue(inferredUnit === 'min' ? intervalSeconds / 60 : intervalSeconds);
+  });
 
   React.useEffect(() => {
     if (bgMode === 'static') {
       setCustomRotateSelected(false);
-    } else if (!KNOWN_ROTATE_INTERVALS.includes(bgTimerInterval)) {
+    } else if (!KNOWN_ROTATE_SECONDS.includes(intervalSeconds)) {
       setCustomRotateSelected(true);
     }
-  }, [bgMode, bgTimerInterval]);
+  }, [bgMode, intervalSeconds]);
 
-  const isCustomRotate = bgMode === 'random_timer' && (customRotateSelected || !KNOWN_ROTATE_INTERVALS.includes(bgTimerInterval));
+  React.useEffect(() => {
+    const nextValue = customUnit === 'min'
+      ? Math.max(1, Math.round(intervalSeconds / 60))
+      : intervalSeconds;
+    setCustomValue(clampCustomUnitValue(nextValue));
+  }, [customUnit, intervalSeconds]);
+
+  const isCustomRotate = bgMode === 'random_timer' && (customRotateSelected || !isKnownPreset);
+
+  const applyCustomInterval = (nextVal: number, unit: 'sec' | 'min') => {
+    const safeVal = clampCustomUnitValue(nextVal);
+    setCustomValue(safeVal);
+    onBgTimerIntervalChange(unit === 'min' ? safeVal : safeVal / 60);
+  };
 
   const handleRotateChange = (value: number | 'off' | 'custom') => {
     if (value === 'off') {
@@ -183,6 +210,17 @@ const FocusTimerBackgroundPanel: React.FC<FocusTimerBackgroundPanelProps> = ({
     setCustomRotateSelected(false);
     onBgModeChange('random_timer');
     onBgTimerIntervalChange(value);
+  };
+
+  const handleUnitChange = (nextUnit: 'sec' | 'min') => {
+    if (nextUnit === customUnit) return;
+    setCustomUnit(nextUnit);
+    const converted = nextUnit === 'min'
+      ? Math.max(1, Math.round(customValue / 60))
+      : customValue * 60;
+    const safeVal = clampCustomUnitValue(converted);
+    setCustomValue(safeVal);
+    onBgTimerIntervalChange(nextUnit === 'min' ? safeVal : safeVal / 60);
   };
 
   return (
@@ -227,13 +265,13 @@ const FocusTimerBackgroundPanel: React.FC<FocusTimerBackgroundPanelProps> = ({
               ? bgMode === 'static'
               : option.value === 'custom'
                 ? isCustomRotate
-                : !isCustomRotate && bgMode === 'random_timer' && bgTimerInterval === option.value;
+                : !isCustomRotate && bgMode === 'random_timer' && option.seconds === intervalSeconds;
             return (
               <button
-                key={String(option.value)}
+                key={option.label}
                 type="button"
                 className={`focus-chip${active ? ' is-active' : ''}`}
-                data-bg-rotate={String(option.value)}
+                data-bg-rotate={option.seconds !== undefined ? String(option.seconds) : String(option.value)}
                 aria-pressed={active}
                 onClick={() => handleRotateChange(option.value)}
               >
@@ -243,39 +281,61 @@ const FocusTimerBackgroundPanel: React.FC<FocusTimerBackgroundPanelProps> = ({
           })}
         </div>
         <div className="focus-bg-rotate-custom" id="focus-bg-rotate-custom" hidden={!isCustomRotate}>
-          <span className="focus-field__label">切换间隔（分钟）</span>
+          <span className="focus-field__label">切换间隔</span>
           <div className="focus-bg-rotate-custom__ctrl">
             <div className="focus-stepper focus-stepper--compact">
               <button
                 type="button"
                 className="focus-step-btn"
                 aria-label="减少轮播间隔"
-                disabled={bgTimerInterval <= 0.1}
-                onClick={() => onBgTimerIntervalChange(Math.max(0.1, Math.round((bgTimerInterval - 0.5) * 10) / 10))}
+                disabled={customValue <= 1}
+                onClick={() => applyCustomInterval(customValue - 1, customUnit)}
               >
                 <FigmaIcon name="minus" size={11} className="i" aria-hidden={true} />
               </button>
               <InputNumber
+                id="focus-bg-rotate-input"
                 className="focus-bg-rotate-input"
-                min={0.1}
-                max={60}
-                step={0.5}
-                value={bgTimerInterval}
+                min={1}
+                max={999}
+                precision={0}
+                step={1}
+                value={customValue}
                 aria-label="自定义轮播间隔"
                 controls={false}
                 onChange={(value) => {
-                  const raw = typeof value === 'number' && Number.isFinite(value) ? value : 1;
-                  onBgTimerIntervalChange(Math.max(0.1, Math.min(60, raw)));
+                  const raw = typeof value === 'number' && Number.isFinite(value) ? value : 10;
+                  applyCustomInterval(raw, customUnit);
                 }}
               />
               <button
                 type="button"
                 className="focus-step-btn"
                 aria-label="增加轮播间隔"
-                disabled={bgTimerInterval >= 60}
-                onClick={() => onBgTimerIntervalChange(Math.min(60, Math.round((bgTimerInterval + 0.5) * 10) / 10))}
+                disabled={customValue >= 999}
+                onClick={() => applyCustomInterval(customValue + 1, customUnit)}
               >
                 <FigmaIcon name="plus" size={11} className="i" aria-hidden={true} />
+              </button>
+            </div>
+            <div className="focus-bg-rotate-units" role="group" aria-label="轮播间隔单位">
+              <button
+                type="button"
+                className={`focus-chip${customUnit === 'sec' ? ' is-active' : ''}`}
+                data-bg-rotate-unit="sec"
+                aria-pressed={customUnit === 'sec'}
+                onClick={() => handleUnitChange('sec')}
+              >
+                秒
+              </button>
+              <button
+                type="button"
+                className={`focus-chip${customUnit === 'min' ? ' is-active' : ''}`}
+                data-bg-rotate-unit="min"
+                aria-pressed={customUnit === 'min'}
+                onClick={() => handleUnitChange('min')}
+              >
+                分钟
               </button>
             </div>
           </div>

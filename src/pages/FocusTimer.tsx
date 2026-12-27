@@ -266,6 +266,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
     currentBg,
     currentNoise,
     isPlayingNoise,
+    isMuted,
     volume,
     audioMode,
     bgMode,
@@ -278,6 +279,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
     setBgTimerInterval,
     startNoise,
     pauseNoise,
+    toggleMute,
     playNoise,
     importMedia,
     removeBackground,
@@ -957,6 +959,26 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
     }
   }, [messageApi]);
 
+  const handleToggleMute = React.useCallback(() => {
+    const result = toggleMute();
+    if (result === 'empty') {
+      messageApi.info({ key: 'focus-audio-mute', content: '暂无背景音，导入后可循环播放' });
+    }
+  }, [messageApi, toggleMute]);
+
+  const fullscreenTasks = React.useMemo(
+    () => targets.state.tasks
+      .filter((task) => !task.completed)
+      .map((task) => ({ id: task.id, title: task.title, color: task.color ?? task.sourceTask.color })),
+    [targets.state.tasks],
+  );
+  const fullscreenHabits = React.useMemo(
+    () => targets.state.habits
+      .filter((habit) => !habit.completed)
+      .map((habit) => ({ id: habit.id, title: habit.title })),
+    [targets.state.habits],
+  );
+
   return (
     <div
       className="focus-timer-root"
@@ -977,6 +999,8 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
           onPomodoroMinutesChange={changePomodoroMinutes}
           onPomodoroRoundsChange={changePomodoroRounds}
           onPomodoroBreakChange={changePomodoroBreak}
+          tasks={fullscreenTasks}
+          habits={fullscreenHabits}
           activeSettingsPanel={activeSettingsPanel}
           onOpenAudioPanel={(anchor) => toggleSettingsPanel('audio', anchor)}
           onOpenBackgroundPanel={(anchor) => toggleSettingsPanel('background', anchor)}
@@ -1065,6 +1089,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
             <Suspense fallback={dialogFallback}>
               <FocusTimerAudioPanel
                 isPlayingNoise={isPlayingNoise}
+                isMuted={isMuted}
                 audioMode={audioMode}
                 volume={volume}
                 noises={noises}
@@ -1073,6 +1098,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                   if (checked) startNoise();
                   else pauseNoise();
                 }}
+                onToggleMute={handleToggleMute}
                 onImportFiles={() => void importMedia('audio', 'files')}
                 onImportFolder={() => void importMedia('audio', 'folder')}
                 onNextTrack={nextTrack}

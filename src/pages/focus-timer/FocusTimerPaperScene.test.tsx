@@ -56,6 +56,7 @@ const createController = (
   resume: vi.fn(async () => undefined),
   requestStop: vi.fn(),
   reset: vi.fn(async () => true),
+  skipBreak: vi.fn(async () => true),
   rejectExternalStartIfBusy: vi.fn(() => false),
   showFloating: vi.fn(async () => true),
   toggleFloating: vi.fn(async () => true),
@@ -74,6 +75,7 @@ const createMedia = (overrides: Partial<UseFocusTimerMediaResult> = {}): UseFocu
   currentBg: null,
   currentNoise: null,
   isPlayingNoise: false,
+  isMuted: false,
   volume: 50,
   audioMode: 'single',
   bgMode: 'static',
@@ -91,6 +93,7 @@ const createMedia = (overrides: Partial<UseFocusTimerMediaResult> = {}): UseFocu
   setCardOpacity: vi.fn(),
   startNoise: vi.fn(),
   pauseNoise: vi.fn(),
+  toggleMute: vi.fn((): 'muted' | 'unmuted' | 'started' | 'empty' => 'empty'),
   playNoise: vi.fn(),
   nextTrack: vi.fn(),
   randomBackground: vi.fn(),
@@ -980,7 +983,7 @@ describe('FocusTimer fullscreen immersive scene（决策 F-5：dock + hint 承�
     expect(controller.start).toHaveBeenCalledTimes(1);
 
     fireEvent.keyDown(document, { key: 'm' });
-    expect(media.startNoise).toHaveBeenCalledTimes(1);
+    expect(media.toggleMute).toHaveBeenCalledTimes(1);
 
     fireEvent.keyDown(document, { key: 'ArrowUp' });
     expect(controller.setCustomMinutes).toHaveBeenCalledWith(30);
@@ -1282,5 +1285,166 @@ describe('FocusTimerParamFields 计时参数（原型 24209-24270）', () => {
     );
     expect(screen.getByTestId('focus-dock-bg')).toHaveTextContent('34秒轮播');
     expect(screen.getByTestId('focus-dock-bg')).not.toHaveTextContent('34.1999');
+  });
+
+  it('A-21 / B-23 / B-25 / B-26 / B-27: skip break, dynamic clock sub, fullscreen target picker, independent mute, and task color dots', () => {
+    const skipBreak = vi.fn(async () => true);
+    const setSelection = vi.fn();
+    const breakController = createController({
+      mode: 'pomodoro',
+      hasStarted: true,
+      isActive: true,
+      status: 'running',
+      timeSeconds: 185,
+      initialTimeSeconds: 300,
+      selection: { type: 'task', taskId: 'task-1', label: '写方案' },
+      canStart: true,
+      cycle: {
+        phase: 'shortBreak',
+        roundInSet: 1,
+        setIndex: 1,
+        roundsPerSet: 4,
+        totalSets: 2,
+        completedFocusRounds: 1,
+        plannedFocusRounds: 8,
+      },
+    });
+    breakController.skipBreak = skipBreak;
+    breakController.setSelection = setSelection;
+
+    const stoppedMedia = createMedia({
+      noises: [{ id: 'n1', name: '雨声', path: '/audio/rain.mp3', isCustom: true }],
+      currentNoise: 'n1',
+      isPlayingNoise: false,
+      isMuted: false,
+    });
+
+    const { unmount } = render(
+      <FocusCanvas
+        state={breakController.state}
+        controller={breakController}
+        media={stoppedMedia}
+        timeDisplay={createTimeDisplay()}
+        todayStats={createTodayStats()}
+        achievements={[]}
+        pomodoroMinutes={25}
+        pomodoroRounds={4}
+        pomodoroBreakMinutes={5}
+        tasks={[{ id: 'task-1', title: '写方案', color: '#D97706' }]}
+        habits={[]}
+        leftHidden={false}
+        onToggleLeftRail={vi.fn()}
+        onFullscreen={vi.fn()}
+        onToggleFloating={vi.fn()}
+        onOpenAudioPanel={vi.fn()}
+        onOpenBackgroundPanel={vi.fn()}
+        onOpenDisplayPanel={vi.fn()}
+        toastMessage={null}
+        onToast={vi.fn()}
+      />,
+    );
+
+    // A-21
+    fireEvent.click(screen.getByTestId('focus-skip-btn'));
+    expect(skipBreak).toHaveBeenCalledTimes(1);
+    // B-23 break subtitle
+    expect(screen.getByTestId('focus-clock-sub')).toHaveTextContent('休息中 · 03:05 后进入第 2 轮');
+    // B-26 stopped != muted
+    expect(screen.getByTestId('focus-mute-btn')).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByTestId('focus-dock-audio')).not.toHaveTextContent('已静音');
+    // B-27 task color dot
+    expect(screen.getByTestId('focus-task-pill-dot')).toHaveStyle({ background: '#D97706' });
+    expect(screen.getByTestId('focus-pill-indicator')).toBeInTheDocument();
+    unmount();
+
+    // B-23 stopwatch running + B-26 muted
+    const swController = createController({
+      mode: 'stopwatch',
+      hasStarted: true,
+      isActive: true,
+      status: 'running',
+      elapsedMs: 125_000,
+      timeSeconds: 125,
+      initialTimeSeconds: 0,
+      selection: { type: 'task', taskId: 'task-1', label: '阅读' },
+      canStart: true,
+      cycle: null,
+    });
+    const mutedMedia = createMedia({
+      noises: [{ id: 'n1', name: '雨声', path: '/audio/rain.mp3', isCustom: true }],
+      currentNoise: 'n1',
+      isPlayingNoise: true,
+      isMuted: true,
+    });
+    const { unmount: unmountSw } = render(
+      <FocusCanvas
+        state={swController.state}
+        controller={swController}
+        media={mutedMedia}
+        timeDisplay={createTimeDisplay()}
+        todayStats={createTodayStats()}
+        achievements={[]}
+        pomodoroMinutes={25}
+        pomodoroRounds={4}
+        pomodoroBreakMinutes={5}
+        tasks={[{ id: 'task-1', title: '阅读', color: '#2563EB' }]}
+        habits={[]}
+        leftHidden={false}
+        onToggleLeftRail={vi.fn()}
+        onFullscreen={vi.fn()}
+        onToggleFloating={vi.fn()}
+        onOpenAudioPanel={vi.fn()}
+        onOpenBackgroundPanel={vi.fn()}
+        onOpenDisplayPanel={vi.fn()}
+        toastMessage={null}
+        onToast={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId('focus-clock-sub')).toHaveTextContent('正计时中 · 已专注 2 分 5 秒');
+    expect(screen.getByTestId('focus-mute-btn')).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('focus-dock-audio')).toHaveTextContent('已静音');
+    unmountSw();
+
+    // B-25 fullscreen clickable target pill in idle state + B-27 dot in picker
+    const idleFsController = createController({
+      mode: 'pomodoro',
+      hasStarted: false,
+      isActive: false,
+      status: 'idle',
+      selection: null,
+      canStart: false,
+      cycle: null,
+    });
+    render(
+      <FocusFullscreenScene
+        controller={idleFsController}
+        media={createMedia()}
+        timeDisplay={createTimeDisplay({ clockMode: 'clock', clockText: '09:30' })}
+        pomodoroMinutes={25}
+        pomodoroRounds={4}
+        pomodoroBreakMinutes={5}
+        tasks={[{ id: 'task-c', title: '配色任务', color: '#10B981' }]}
+        habits={[]}
+        activeSettingsPanel={null}
+        onOpenAudioPanel={vi.fn()}
+        onOpenBackgroundPanel={vi.fn()}
+        onOpenDisplayPanel={vi.fn()}
+        onExitFullscreen={vi.fn()}
+      />,
+    );
+    expect(document.querySelector('.focus-fullscreen-scene .focus-clock-sub')).toHaveTextContent('当前时间 09:30 · 未开始');
+    const fsPill = screen.getByTestId('focus-fullscreen-task-pill');
+    expect(fsPill.tagName).toBe('BUTTON');
+    fireEvent.click(fsPill);
+    const fsPop = screen.getByTestId('focus-fullscreen-task-pop');
+    expect(fsPop).toHaveAttribute('data-open', 'true');
+    const option = within(fsPop).getByRole('option', { name: /配色任务/, hidden: true });
+    expect(option.querySelector('.focus-task-option__dot')).toHaveStyle({ background: '#10B981' });
+    fireEvent.click(option);
+    expect(idleFsController.setSelection).toHaveBeenCalledWith({
+      type: 'task',
+      taskId: 'task-c',
+      label: '配色任务',
+    });
   });
 });

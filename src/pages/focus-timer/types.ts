@@ -59,6 +59,7 @@ export interface UseFocusTimerControllerResult {
   resume: () => void;
   requestStop: () => void;
   reset: () => Promise<boolean>;
+  skipBreak: () => Promise<boolean>;
   rejectExternalStartIfBusy: () => boolean;
   showFloating: () => Promise<boolean>;
   toggleFloating: () => Promise<boolean>;
@@ -95,6 +96,7 @@ export interface FocusTaskView {
   /** 原型副行「场景 · 预估 xx 分钟」（原型 30771） */
   scene?: Task['scene'];
   estimatedMinutes?: number;
+  color?: string;
   completed: boolean;
   sourceTask: Task;
 }
@@ -178,6 +180,7 @@ export interface UseFocusTimerMediaResult {
   currentBg: string | null;
   currentNoise: string | null;
   isPlayingNoise: boolean;
+  isMuted: boolean;
   volume: number;
   audioMode: 'sequence' | 'random' | 'single';
   bgMode: 'static' | 'random_timer';
@@ -195,6 +198,7 @@ export interface UseFocusTimerMediaResult {
   setCardOpacity: (opacity: number) => void;
   startNoise: () => void;
   pauseNoise: () => void;
+  toggleMute: () => 'muted' | 'unmuted' | 'started' | 'empty';
   playNoise: (noiseId: string) => void;
   nextTrack: () => void;
   randomBackground: () => void;

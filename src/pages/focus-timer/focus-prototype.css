@@ -442,13 +442,56 @@
   background-repeat: no-repeat;
 }
 
-/* 照片背景：均匀柔和全幅暗色衬底（原型 10084-10096，决策 F-7 按原型加反转） */
-.focus-canvas.has-photo-bg::before {
-  content: "";
+/* 照片背景：均匀柔和全幅暗色衬底（原型 10084-10096，决策 F-7 按原型加反转）；
+   双层预解码交叉淡入层位于 z-index: 0，暗衬底占 z-index: 1，前景 UI 位于 z-index >= 2。 */
+.focus-bg-backdrop {
   position: absolute;
   inset: 0;
   z-index: 0;
   pointer-events: none;
+  overflow: hidden;
+  background: transparent;
+}
+.focus-bg-backdrop.is-active {
+  background: var(--lm-paper-surface);
+}
+.focus-bg-backdrop__layer {
+  position: absolute;
+  inset: 0;
+  background-position: center;
+  background-size: cover;
+  background-repeat: no-repeat;
+  will-change: opacity, transform;
+}
+.focus-bg-backdrop__layer.is-base {
+  opacity: 1;
+  transform: scale(1);
+}
+.focus-bg-backdrop__layer.is-incoming {
+  opacity: 0;
+  transform: scale(1.018);
+  transition: opacity 680ms cubic-bezier(0.22, 1, 0.36, 1), transform 780ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.focus-bg-backdrop__layer.is-incoming.is-visible {
+  opacity: 1;
+  transform: scale(1);
+}
+.focus-bg-backdrop__layer.is-exiting {
+  opacity: 1;
+  transform: scale(1);
+  transition: opacity 520ms ease-out;
+}
+.focus-bg-backdrop__layer.is-exiting.is-exit-active {
+  opacity: 0;
+}
+
+.focus-canvas.has-photo-bg::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  transition: opacity 480ms ease;
   background: linear-gradient(
     180deg,
     rgba(16, 20, 22, 0.48) 0%,
@@ -457,10 +500,20 @@
   );
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .focus-bg-backdrop__layer,
+  .focus-bg-backdrop__layer.is-incoming,
+  .focus-bg-backdrop__layer.is-exiting,
+  .focus-canvas.has-photo-bg::before {
+    transition-duration: 120ms;
+    transform: none !important;
+  }
+}
+
 /* ---------- 顶栏：与健康记录同尺度的桌面轻顶栏（原型 10099-10141） ---------- */
 .focus-topbar {
   position: relative;
-  z-index: 2;
+  z-index: 3;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
@@ -525,7 +578,7 @@
 /* ---------- 中央舞台（原型 10143-10328） ---------- */
 .focus-stage {
   position: relative;
-  z-index: 1;
+  z-index: 2;
   min-block-size: 0;
   display: flex;
   flex-direction: column;
@@ -569,6 +622,12 @@
 }
 .focus-task-pill__state {
   flex: none;
+}
+.focus-task-pill__dot {
+  flex: none;
+  inline-size: 6px;
+  block-size: 6px;
+  border-radius: 50%;
 }
 .focus-task-pill__meta {
   flex: none;
@@ -1578,14 +1637,25 @@ progress.focus-progress-ring::-moz-progress-bar {
   white-space: nowrap;
 }
 .focus-bg-rotate-chips {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  display: flex;
+  flex-wrap: wrap;
   gap: 4px;
 }
 .focus-bg-rotate-chips .focus-chip {
+  flex: 1 0 auto;
   text-align: center;
-  padding-inline: 2px;
+  padding-inline: 8px;
   white-space: nowrap;
+}
+.focus-bg-rotate-units {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.focus-bg-rotate-units .focus-chip {
+  min-block-size: 24px;
+  padding: 2px 7px;
+  font-size: 11px;
 }
 .focus-bg-rotate-custom {
   display: flex;

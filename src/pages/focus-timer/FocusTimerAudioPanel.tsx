@@ -13,11 +13,13 @@ type NoiseItem = {
 
 type FocusTimerAudioPanelProps = {
   isPlayingNoise: boolean;
+  isMuted?: boolean;
   audioMode: 'sequence' | 'random' | 'single';
   volume: number;
   noises: NoiseItem[];
   currentNoise: string | null;
   onTogglePlayback: (checked: boolean) => void;
+  onToggleMute?: () => void;
   onImportFiles: () => void;
   onImportFolder: () => void;
   onNextTrack?: () => void;
@@ -48,11 +50,13 @@ const getSingleVolume = (nextValue: number | number[] | null): number | null => 
 
 const FocusTimerAudioPanel: React.FC<FocusTimerAudioPanelProps> = ({
   isPlayingNoise,
+  isMuted = false,
   audioMode,
   volume,
   noises,
   currentNoise,
   onTogglePlayback,
+  onToggleMute,
   onImportFiles,
   onImportFolder,
   onNextTrack,
@@ -164,7 +168,7 @@ const FocusTimerAudioPanel: React.FC<FocusTimerAudioPanelProps> = ({
             >
               <FigmaIcon name="music" size={13} className="i" aria-hidden={true} />
               <span className="focus-track-row__name" title={item.name}>{item.name}</span>
-              {currentNoise === item.id && isPlayingNoise ? <FigmaIcon name="play" size={13} className="i" aria-hidden={true} /> : null}
+              {currentNoise === item.id && isPlayingNoise && !isMuted ? <FigmaIcon name="play" size={13} className="i" aria-hidden={true} /> : null}
               <span className="focus-track-row__tag">{item.isCustom ? '本地' : '内置'}</span>
             </button>
             {item.isCustom ? (
@@ -229,11 +233,18 @@ const FocusTimerAudioPanel: React.FC<FocusTimerAudioPanelProps> = ({
         type="button"
         className="focus-volume-mute"
         id="focus-volume-mute"
-        aria-pressed={!isPlayingNoise}
-        aria-label={isPlayingNoise ? '静音背景音' : '开启背景音'}
-        onClick={() => onTogglePlayback(!isPlayingNoise)}
+        data-testid="focus-volume-mute"
+        aria-pressed={isMuted}
+        aria-label={isMuted ? '取消静音' : isPlayingNoise ? '静音背景音' : noises.length > 0 ? '开启背景音' : '暂无背景音'}
+        onClick={() => {
+          if (onToggleMute) {
+            onToggleMute();
+          } else {
+            onTogglePlayback(!isPlayingNoise);
+          }
+        }}
       >
-        {isPlayingNoise ? <FocusIconSpeakerOn /> : <FocusIconSpeakerOff />}
+        {isMuted ? <FocusIconSpeakerOff /> : <FocusIconSpeakerOn />}
       </button>
       <div
         style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center' }}

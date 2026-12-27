@@ -108,4 +108,39 @@ describe('FocusTimerBackgroundPanel', () => {
     expect(oneMinuteBtn).toHaveAttribute('aria-pressed', 'false');
     expect(customBox).not.toHaveAttribute('hidden');
   });
+
+  it('B-24: exposes 2s/5s/30s/1m/5m presets and custom sec/min unit toggle (1-999)', () => {
+    const onBgModeChange = vi.fn();
+    const onBgTimerIntervalChange = vi.fn();
+    render(
+      <FocusTimerBackgroundPanel
+        backgrounds={[{ id: 'bg-1', name: 'bg.png', path: 'file:///D:/Focus/bg.png', isCustom: true }]}
+        currentBg="bg-1"
+        bgMode="random_timer"
+        bgTimerInterval={10 / 60}
+        onBgModeChange={onBgModeChange}
+        onBgTimerIntervalChange={onBgTimerIntervalChange}
+        onImportFiles={() => void 0}
+        onImportFolder={() => void 0}
+        onClearBackground={() => void 0}
+        onSelectBackground={() => void 0}
+        onRemoveBackground={() => void 0}
+        makeThumbUrl={(src) => src}
+      />,
+    );
+
+    expect(screen.getByRole('button', { name: '2秒' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '5秒' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '30秒' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '1分钟' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '5分钟' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '2秒' }));
+    expect(onBgTimerIntervalChange).toHaveBeenLastCalledWith(2 / 60);
+
+    fireEvent.click(screen.getByRole('button', { name: '分钟' }));
+    expect(onBgTimerIntervalChange).toHaveBeenLastCalledWith(1);
+    fireEvent.click(screen.getByRole('button', { name: '增加轮播间隔' }));
+    expect(onBgTimerIntervalChange).toHaveBeenLastCalledWith(2);
+  });
 });

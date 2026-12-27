@@ -13,6 +13,7 @@ export interface FocusControlButtonsProps {
   onPrimary: () => void;
   onPrimaryUnavailable?: () => void;
   onStop: () => void;
+  onSkipBreak?: () => void;
   onReset?: () => void;
   className?: string;
 }
@@ -40,6 +41,7 @@ export const FocusControlButtons: React.FC<FocusControlButtonsProps> = ({
   onPrimary,
   onPrimaryUnavailable,
   onStop,
+  onSkipBreak,
   onReset,
   className,
 }) => {
@@ -81,6 +83,20 @@ export const FocusControlButtons: React.FC<FocusControlButtonsProps> = ({
           onClick={onReset}
         >
           <FigmaIcon name="refresh" size={15} className="i" aria-hidden={true} />
+        </button>
+      ) : null}
+      {isBreakPhase && hasStarted && onSkipBreak ? (
+        <button
+          type="button"
+          className="focus-ghost-btn"
+          id="focus-skip-btn"
+          data-testid="focus-skip-btn"
+          data-focus-control="skip"
+          title="跳过休息"
+          aria-label="跳过休息"
+          onClick={onSkipBreak}
+        >
+          <FigmaIcon name="skip-forward" size={15} className="i" aria-hidden={true} />
         </button>
       ) : null}
       <button

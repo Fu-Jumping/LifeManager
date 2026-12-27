@@ -21,6 +21,7 @@
   width: 100%;
   height: 100%;
   overflow: hidden;
+  isolation: isolate;
   background: var(--lm-paper-surface);
   color: var(--lm-paper-text);
   font-family: var(--lm-paper-font);
@@ -46,13 +47,14 @@
   background-size: cover;
 }
 
-/* 原型 10084-10096：照片背景全幅暗衬底 */
+/* 原型 10084-10096：照片背景全幅暗衬底（位于双层 backdrop 之上、前景舞台之下） */
 .focus-fullscreen-scene.has-photo-bg::before {
   content: "";
   position: absolute;
   inset: 0;
-  z-index: 0;
+  z-index: 1;
   pointer-events: none;
+  transition: opacity 480ms ease;
   background: linear-gradient(
     180deg,
     rgba(16, 20, 22, 0.48) 0%,
@@ -64,7 +66,7 @@
 /* 舞台：原型 9642-9648（padding 28/32/96、gap 26、max 720） */
 .focus-fullscreen-scene__stage {
   position: relative;
-  z-index: 1;
+  z-index: 2;
   display: flex;
   height: 100%;
   flex-direction: column;
@@ -309,5 +311,8 @@
   .focus-timer-root[data-fullscreen-transition='entering'] .focus-fullscreen-scene__stage,
   .focus-timer-root[data-fullscreen-transition='exiting'] .focus-fullscreen-scene__stage {
     animation: none;
+  }
+  .focus-fullscreen-scene.has-photo-bg::before {
+    transition-duration: 120ms;
   }
 }
