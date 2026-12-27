@@ -262,9 +262,13 @@ const buildExplicitNormalizedPatch = (
       merged.dailySummary.sections as unknown as Record<string, unknown>,
       ['sleep', 'focus', 'diet', 'journal', 'tasks', 'projectProgress', 'habits', 'tomorrowTasks'],
     );
-    if (sections) {
+    const hasJournalTemplates = hasOwn(rawPatch.dailySummary, 'journalTemplates')
+      && rawPatch.dailySummary.journalTemplates !== undefined
+      && merged.dailySummary.journalTemplates !== undefined;
+    if (sections || hasJournalTemplates) {
       result.dailySummary = {
-        sections: sections as NonNullable<AppSettingsPatch['dailySummary']>['sections'],
+        ...(sections ? { sections: sections as NonNullable<AppSettingsPatch['dailySummary']>['sections'] } : {}),
+        ...(hasJournalTemplates ? { journalTemplates: merged.dailySummary.journalTemplates } : {}),
       };
     }
   }
@@ -436,9 +440,16 @@ const diffSettingsPatch = (
     next.dailySummary.sections as unknown as Record<string, unknown>,
     ['sleep', 'focus', 'diet', 'journal', 'tasks', 'projectProgress', 'habits', 'tomorrowTasks'],
   );
-  if (sections) {
+  const templatesChanged = !isDeepEqual(
+    current.dailySummary.journalTemplates,
+    next.dailySummary.journalTemplates,
+  );
+  if (sections || (templatesChanged && next.dailySummary.journalTemplates !== undefined)) {
     diff.dailySummary = {
-      sections: sections as NonNullable<AppSettingsPatch['dailySummary']>['sections'],
+      ...(sections ? { sections: sections as NonNullable<AppSettingsPatch['dailySummary']>['sections'] } : {}),
+      ...(templatesChanged && next.dailySummary.journalTemplates !== undefined
+        ? { journalTemplates: next.dailySummary.journalTemplates }
+        : {}),
     };
   }
 
@@ -543,6 +554,9 @@ const toUserSettingsPatch = (settings: DeepPartial<UserSettings>): AppSettingsPa
         dailySummary: {
           ...(settings.dailySummary.sections
             ? { sections: { ...settings.dailySummary.sections } }
+            : {}),
+          ...(settings.dailySummary.journalTemplates !== undefined
+            ? { journalTemplates: settings.dailySummary.journalTemplates }
             : {}),
         },
       }

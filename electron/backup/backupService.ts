@@ -138,6 +138,7 @@ const estimateManifestEntryBytes = (entryName: string): number =>
 
 const RENDERER_PREF_KEYS: readonly (keyof BackupRendererPrefs)[] = [
   'dailyJournalTemplate',
+  'dailyJournalTemplatesV1',
   'focusSettings',
   'sidebarOrder',
   'sidebarOrderVersion',

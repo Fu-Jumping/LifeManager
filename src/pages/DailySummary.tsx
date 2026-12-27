@@ -39,13 +39,16 @@ import HomeExportPreviewModal, { type HomeExportPreviewSummary } from './home/Ho
 import { buildHomeDuration } from './home/homeModel';
 import {
   buildJournalTemplateContextFromData,
-  getAllJournalTemplates,
-  loadJournalTemplateStore,
+  createCustomTemplate,
+  getOrderedQuickTemplates,
   resolveAutoApplyJournalContent,
-  saveJournalTemplateStore,
+  resolveJournalTemplateVariables,
+  SKIP_AUTO_TEMPLATE_ONCE_KEY,
   type JournalTemplateItem,
   type JournalTemplateStore,
 } from '../services/dailyJournalTemplates';
+import { useDailyJournalTemplates } from '../hooks/useDailyJournalTemplates';
+import { countMarkdownVisibleChars, stripMarkdownToPlainText } from '../utils/markdownPlainText';
 import { formatLogicalDate, resolveLogicalDate, toLogicalDayMinutes } from '../utils/logicalDate';
 import { sumSafePositive, toSafeFiniteNonNegative } from '../utils/numberSanitize';
 import type {
@@ -53,7 +56,7 @@ import type {
   AIAssistantLaunchRequest,
 } from '../types/ai';
 
-import { safeLocalStorageSetItem } from '../utils/storage';
+import { safeLocalStorageSetItem, safeSessionStorageGetItem, safeSessionStorageRemoveItem } from '../utils/storage';
 import { showGlobalToast } from '../services/globalToast';
 import { toAppUserFriendlyError } from '../shared/userFacingErrors';
 import {
@@ -348,11 +351,21 @@ const DailySummary: React.FC<DailySummaryProps> = ({
 
   // Template Studio & Apply States
   const [isTemplateModalVisible, setIsTemplateModalVisible] = useState(false);
-  const [templateStore, setTemplateStore] = useState<JournalTemplateStore>(() => loadJournalTemplateStore());
+  const [templateModalTargetDate, setTemplateModalTargetDate] = useState<string | null>(null);
+  const [templateModalInitialActiveId, setTemplateModalInitialActiveId] = useState<string | null>(null);
+  const {
+    store: templateStore,
+    saveStore: persistTemplateStore,
+    refresh: refreshTemplateStore,
+  } = useDailyJournalTemplates(
+    data?.settings?.dailySummary?.journalTemplates,
+    { skipInitialLoad: true },
+  );
   const [pendingTemplateApply, setPendingTemplateApply] = useState<{
     name: string;
     content: string;
     targetDate: string;
+    existingChars: number;
   } | null>(null);
   const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
   const [journalUndoState, setJournalUndoState] = useState<{
@@ -434,10 +447,6 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   }, []);
 
   useEffect(() => {
-    setTemplateStore(loadJournalTemplateStore());
-  }, []);
-
-  useEffect(() => {
     setClearConfirmOpen(false);
   }, [currentDate]);
 
@@ -461,19 +470,50 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     onRestoreStateApplied?.();
   }, [dayStartHour, onRestoreStateApplied, restoreState]);
 
-  const handleOpenTemplateModal = useCallback(() => {
-    setTemplateStore(loadJournalTemplateStore());
+  const handleOpenTemplateModal = useCallback((targetDate?: string) => {
+    setTemplateModalTargetDate(targetDate ?? currentDate);
+    setTemplateModalInitialActiveId(null);
+    void refreshTemplateStore();
     setIsTemplateModalVisible(true);
-  }, []);
+  }, [currentDate, refreshTemplateStore]);
 
-  const handleSaveTemplateStore = useCallback((nextStore: JournalTemplateStore): boolean => {
-    if (!saveJournalTemplateStore(nextStore)) {
-      message.error('模板保存失败，本地存储空间可能已满');
+  const handleSaveCurrentJournalAsTemplate = useCallback(async (targetDate?: string) => {
+    if (isExternalAgentWriteBlocked()) {
+      message.warning({
+        key: 'external-agent-write-blocked',
+        content: getExternalAgentWriteBlockedMessage(),
+      });
+      return;
+    }
+    const resolvedDate = targetDate ?? currentDate;
+    const rawContent = dataRef.current?.journals[resolvedDate]?.lifeLog ?? '';
+    const contentToSave = rawContent.trim().length > 0
+      ? rawContent
+      : '## {{date}}\n\n### 今日记录\n- \n';
+    const baseCount = templateStore.customTemplates.length + 1;
+    const { store: nextStore, created } = createCustomTemplate(templateStore, {
+      name: `我的记录模板 ${baseCount}`,
+      content: contentToSave,
+    });
+    const ok = await persistTemplateStore(nextStore);
+    if (!ok) {
+      message.error('存为模板失败，请检查是否处于只读模式或重试');
+      return;
+    }
+    setTemplateModalTargetDate(resolvedDate);
+    setTemplateModalInitialActiveId(created.id);
+    setIsTemplateModalVisible(true);
+    message.success(`已存为新模板「${created.name}」`);
+  }, [currentDate, message, persistTemplateStore, templateStore]);
+
+  const handleSaveTemplateStore = useCallback(async (nextStore: JournalTemplateStore): Promise<boolean> => {
+    const ok = await persistTemplateStore(nextStore);
+    if (!ok) {
+      message.error('模板保存失败，请检查是否处于只读模式或重试');
       return false;
     }
-    setTemplateStore(nextStore);
     return true;
-  }, [message]);
+  }, [message, persistTemplateStore]);
 
   const mergeJournalsPreservingPending = React.useCallback(
     (incomingJournals: DBData['journals']): DBData['journals'] => {
@@ -799,6 +839,8 @@ const DailySummary: React.FC<DailySummaryProps> = ({
         ) {
           pendingJournalSaveRef.current.set(draft.date, { journal: draft });
           markRendererDirty('daily-summary-journal', '今日记录');
+          // TPL-37: 崩溃恢复的未落盘草稿必须立刻排期落盘，避免滞留内存
+          scheduleJournalsUpdateRef.current(draft);
         }
       });
 
@@ -1000,7 +1042,17 @@ const DailySummary: React.FC<DailySummaryProps> = ({
       return;
     }
 
+    if (safeSessionStorageGetItem(SKIP_AUTO_TEMPLATE_ONCE_KEY) === '1') {
+      safeSessionStorageRemoveItem(SKIP_AUTO_TEMPLATE_ONCE_KEY);
+      failedAutoInitDatesRef.current.add(currentDate);
+      return;
+    }
+
     const template = resolveAutoApplyJournalContent(data, currentDate, nowMs);
+    // TPL-03 / TPL-09: 无有效默认模板或关闭自动套用时，绝不落盘空 `{ lifeLog: '' }` 幽灵记录
+    if (!template || template.trim().length === 0) {
+      return;
+    }
     const newJournal: DailyJournal = {
       date: currentDate,
       lifeLog: template,
@@ -1356,8 +1408,11 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   }, [currentDate, message, patchData, scheduleJournalsUpdate]);
 
   const handleLifeLogChange = useCallback((val: string, targetDate?: string) => {
+    const resolvedDate = targetDate ?? currentDate;
+    // TPL-11: 用户继续手写后自动收起上次套用/清空遗留的撤销条，避免误点抹掉新内容
+    setJournalUndoState((prev) => (prev && prev.date === resolvedDate ? null : prev));
     updateCurrentJournal({ lifeLog: val }, targetDate);
-  }, [updateCurrentJournal]);
+  }, [currentDate, updateCurrentJournal]);
 
   const handleClearContent = useCallback(() => {
     if (isExternalAgentWriteBlocked()) {
@@ -1434,12 +1489,16 @@ const DailySummary: React.FC<DailySummaryProps> = ({
       return;
     }
     const existing = dataRef.current?.journals[targetDate]?.lifeLog ?? '';
+    // TPL-04: 追加模式仅裁掉末尾多余换行，保留末行 `- ` / `- [ ] ` 必要的尾随空格
+    const trimmedExistingTail = existing.replace(/\r?\n+$/, '');
     const nextValue = mode === 'append' && existing.trim().length > 0
-      ? `${existing.trimEnd()}\n\n${resolvedContent}`
+      ? `${trimmedExistingTail}\n\n${resolvedContent}`
       : resolvedContent;
+    setClearConfirmOpen(false);
     handleLifeLogChange(nextValue, targetDate);
     setPendingTemplateApply(null);
     setIsTemplateModalVisible(false);
+    setTemplateModalTargetDate(null);
     setJournalUndoState({
       date: targetDate,
       previousContent: existing,
@@ -1461,14 +1520,20 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     }
     const resolvedDate = targetDate ?? currentDate;
     const existing = dataRef.current?.journals[resolvedDate]?.lifeLog ?? '';
+    const existingChars = countMarkdownVisibleChars(existing);
     if (existing.trim().length === 0) {
       executeApplyTemplate(template.name, template.content, resolvedDate, 'replace');
+      return;
+    }
+    if (existing.trim() === template.content.trim()) {
+      message.info('当前内容与该模板完全一致，无需重复套用');
       return;
     }
     setPendingTemplateApply({
       name: template.name,
       content: template.content,
       targetDate: resolvedDate,
+      existingChars,
     });
   }, [currentDate, executeApplyTemplate, message]);
 
@@ -1478,12 +1543,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   ) => {
     const resolvedDate = targetDate ?? currentDate;
     const context = buildJournalTemplateContextFromData(dataRef.current, resolvedDate, nowMs);
-    const resolved = template.content
-      .replaceAll('{{date}}', context.date)
-      .replaceAll('{{doneTasks}}', context.doneTasks)
-      .replaceAll('{{focusDuration}}', context.focusDuration)
-      .replaceAll('{{sleepSummary}}', context.sleepSummary)
-      .replaceAll('{{waterSummary}}', context.waterSummary);
+    const resolved = resolveJournalTemplateVariables(template.content, context);
     handleRequestApplyTemplate({ name: template.name, content: resolved }, resolvedDate);
   }, [currentDate, handleRequestApplyTemplate, nowMs]);
 
@@ -1893,13 +1953,14 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   }, [handleExport]);
 
   const templateMenuItems = useMemo(
-    () => getAllJournalTemplates(templateStore),
+    () => getOrderedQuickTemplates(templateStore, 0),
     [templateStore],
   );
 
+  const effectiveTemplateTargetDate = templateModalTargetDate ?? currentDate;
   const templateContext = useMemo(
-    () => buildJournalTemplateContextFromData(data, currentDate, nowMs),
-    [currentDate, data, nowMs],
+    () => buildJournalTemplateContextFromData(data, effectiveTemplateTargetDate, nowMs),
+    [data, effectiveTemplateTargetDate, nowMs],
   );
 
   const journalUndoBanner = useMemo(() => (
@@ -1918,17 +1979,27 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     const sleepRecord = dedupeSleepRecordsByDate(
       data.sleepRecords.filter((item) => !item.deletedAt),
     ).find((item) => item.date === currentDate);
-    const sleepMinutes = sleepRecord ? resolveNetSleepDurationMinutes(sleepRecord) : 0;
+    const isNapOnly = Boolean(sleepRecord && isNapOnlySleepRecord(sleepRecord));
+    const sleepMinutes = sleepRecord
+      ? (isNapOnly ? resolveTotalNapDurationMinutes(sleepRecord) : resolveNetSleepDurationMinutes(sleepRecord))
+      : 0;
     const journalText = data.journals[currentDate]?.lifeLog ?? '';
+    const plainJournal = stripMarkdownToPlainText(journalText);
+    const journalChars = countMarkdownVisibleChars(journalText);
+    const journalSnippet = plainJournal.length > 140
+      ? `${Array.from(plainJournal).slice(0, 140).join('')}…`
+      : plainJournal;
     return {
       date: currentDate,
       title: '每日总结',
       focusText: buildHomeDuration(totalFocusTime).text,
       taskText: `${displayRegularTasks.filter((task) => task.status === 'completed').length}/${displayRegularTasks.length} 项`,
-      sleepText: sleepMinutes > 0 ? buildHomeDuration(sleepMinutes).text : '无记录',
+      sleepText: sleepMinutes > 0
+        ? (isNapOnly ? `午睡 ${buildHomeDuration(sleepMinutes).text}` : buildHomeDuration(sleepMinutes).text)
+        : '无记录',
       waterText: `${waterRecord?.amount ?? 0} mL`,
-      journalSnippet: journalText.trim().slice(0, 140),
-      journalChars: journalText.length,
+      journalSnippet,
+      journalChars,
       sectionVisibility,
     };
   }, [currentDate, data, displayRegularTasks, exportPreviewOpen, sectionVisibility, totalFocusTime]);
@@ -2033,6 +2104,9 @@ const DailySummary: React.FC<DailySummaryProps> = ({
           templateMenuItems={templateMenuItems}
           onQuickApplyTemplate={handleQuickApplyTemplate}
           onOpenJournalTemplate={handleOpenTemplateModal}
+          onSaveCurrentJournalAsTemplate={(targetDate) => {
+            void handleSaveCurrentJournalAsTemplate(targetDate);
+          }}
           onJournalChange={handleLifeLogChange}
           onFlushJournalSave={flushJournalSave}
         />
@@ -2123,15 +2197,24 @@ const DailySummary: React.FC<DailySummaryProps> = ({
         open={isTemplateModalVisible}
         store={templateStore}
         context={templateContext}
+        targetDate={effectiveTemplateTargetDate}
+        contextKind="daily"
+        initialActiveTemplateId={templateModalInitialActiveId}
         onSaveStore={handleSaveTemplateStore}
-        onApplyTemplate={(tpl) => handleRequestApplyTemplate(tpl, currentDate)}
-        onClose={() => setIsTemplateModalVisible(false)}
+        onApplyTemplate={(tpl) => handleRequestApplyTemplate(tpl, effectiveTemplateTargetDate)}
+        onClose={() => {
+          setIsTemplateModalVisible(false);
+          setTemplateModalTargetDate(null);
+          setTemplateModalInitialActiveId(null);
+        }}
       />
 
       <HomeTemplateApplyModal
         open={Boolean(pendingTemplateApply)}
         templateName={pendingTemplateApply?.name ?? ''}
         previewText={pendingTemplateApply?.content ?? ''}
+        targetDate={pendingTemplateApply?.targetDate ?? currentDate}
+        existingChars={pendingTemplateApply?.existingChars ?? 0}
         onAppend={() => {
           if (!pendingTemplateApply) return;
           executeApplyTemplate(

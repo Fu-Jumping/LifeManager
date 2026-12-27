@@ -24,6 +24,7 @@ export interface BackupSafeStorePrefs {
 
 export interface BackupRendererPrefs {
   dailyJournalTemplate?: string;
+  dailyJournalTemplatesV1?: string;
   focusSettings?: string;
   sidebarOrder?: string;
   sidebarOrderVersion?: string;

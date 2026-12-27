@@ -943,6 +943,17 @@ export const mergeSettingsWithBase = (base: AppSettings, settings?: AppSettingsP
           ),
         ),
       },
+      ...(normalizePersistedJournalTemplateStore(
+        settings?.dailySummary?.journalTemplates,
+        base.dailySummary?.journalTemplates,
+      )
+        ? {
+            journalTemplates: normalizePersistedJournalTemplateStore(
+              settings?.dailySummary?.journalTemplates,
+              base.dailySummary?.journalTemplates,
+            ),
+          }
+        : {}),
     },
     ai: (() => {
       const hasExplicitLastValidation = Boolean(
@@ -1054,6 +1065,69 @@ export const mergeSettingsWithBase = (base: AppSettings, settings?: AppSettingsP
   };
 };
 
+const normalizePersistedJournalTemplateStore = (
+  value: unknown,
+  fallback?: AppSettings['dailySummary']['journalTemplates'],
+): AppSettings['dailySummary']['journalTemplates'] => {
+  const cloneFallback = () => (
+    fallback
+      ? {
+          version: 2 as const,
+          customTemplates: fallback.customTemplates.map((item) => ({ ...item, isPreset: false })),
+          defaultTemplateId: fallback.defaultTemplateId,
+          autoApplyOnNewDay: fallback.autoApplyOnNewDay !== false,
+          ...(fallback.migratedFromLegacy !== undefined ? { migratedFromLegacy: fallback.migratedFromLegacy } : {}),
+          ...(fallback.updatedAt ? { updatedAt: fallback.updatedAt } : {}),
+        }
+      : undefined
+  );
+  if (value === undefined || !value || typeof value !== 'object' || Array.isArray(value)) {
+    return cloneFallback();
+  }
+  const raw = value as Record<string, unknown>;
+  const rawList = Array.isArray(raw.customTemplates) ? raw.customTemplates : [];
+  const seenIds = new Set<string>();
+  const customTemplates: NonNullable<AppSettings['dailySummary']['journalTemplates']>['customTemplates'] = [];
+  for (const entry of rawList) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+    const item = entry as Record<string, unknown>;
+    const id = typeof item.id === 'string' ? item.id.trim() : '';
+    if (!id || seenIds.has(id) || typeof item.content !== 'string') continue;
+    seenIds.add(id);
+    const name = typeof item.name === 'string' && item.name.trim().length > 0
+      ? item.name.trim()
+      : '未命名模板';
+    const updatedAt = typeof item.updatedAt === 'string' && item.updatedAt.trim().length > 0
+      ? item.updatedAt
+      : new Date().toISOString();
+    customTemplates.push({
+      id,
+      name,
+      content: item.content,
+      isPreset: false,
+      updatedAt,
+    });
+  }
+  const rawDefaultId = typeof raw.defaultTemplateId === 'string' && raw.defaultTemplateId.trim().length > 0
+    ? raw.defaultTemplateId.trim()
+    : null;
+  const autoApplyOnNewDay = typeof raw.autoApplyOnNewDay === 'boolean'
+    ? raw.autoApplyOnNewDay
+    : (fallback ? fallback.autoApplyOnNewDay !== false : true);
+  return {
+    version: 2,
+    customTemplates,
+    defaultTemplateId: rawDefaultId,
+    autoApplyOnNewDay,
+    ...(typeof raw.migratedFromLegacy === 'boolean'
+      ? { migratedFromLegacy: raw.migratedFromLegacy }
+      : (fallback?.migratedFromLegacy !== undefined ? { migratedFromLegacy: fallback.migratedFromLegacy } : {})),
+    ...(typeof raw.updatedAt === 'string' && raw.updatedAt.trim().length > 0
+      ? { updatedAt: raw.updatedAt }
+      : (fallback?.updatedAt ? { updatedAt: fallback.updatedAt } : {})),
+  };
+};
+
 export const mergeSettings = (settings?: AppSettingsPatch): AppSettings =>
   mergeSettingsWithBase(DEFAULT_SETTINGS, settings);
 
@@ -1092,6 +1166,9 @@ const buildUserSettings = (settings: AppSettings): UserSettings => ({
     sections: {
       ...settings.dailySummary.sections,
     },
+    ...(settings.dailySummary.journalTemplates
+      ? { journalTemplates: settings.dailySummary.journalTemplates }
+      : {}),
   },
 });
 

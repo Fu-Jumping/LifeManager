@@ -494,6 +494,23 @@ export interface DailyWater {
   deletedAt?: string | null;
 }
 
+export interface PersistedJournalTemplateItem {
+  id: string;
+  name: string;
+  content: string;
+  isPreset?: boolean;
+  updatedAt: string;
+}
+
+export interface PersistedJournalTemplateStore {
+  version: 2;
+  customTemplates: PersistedJournalTemplateItem[];
+  defaultTemplateId: string | null;
+  autoApplyOnNewDay: boolean;
+  migratedFromLegacy?: boolean;
+  updatedAt?: string;
+}
+
 export interface DailySummarySections {
   sleep: boolean;
   focus: boolean;
@@ -676,6 +693,7 @@ export interface AppSettings {
   };
   dailySummary: {
     sections: DailySummarySections;
+    journalTemplates?: PersistedJournalTemplateStore;
   };
   ai: {
     providerPreset: AIProviderPreset;
@@ -712,6 +730,7 @@ export type AppSettingsPatch = {
   diet?: Partial<AppSettings['diet']>;
   dailySummary?: {
     sections?: Partial<AppSettings['dailySummary']['sections']>;
+    journalTemplates?: PersistedJournalTemplateStore;
   };
   ai?: Partial<AppSettings['ai']>;
 };

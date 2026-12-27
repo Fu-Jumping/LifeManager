@@ -137,6 +137,7 @@ const confirmModalClassNames = {
 
 const RENDERER_PREF_STORAGE_KEYS: ReadonlyArray<[keyof BackupRendererPrefs, string]> = [
   ['dailyJournalTemplate', 'dailyJournalTemplate'],
+  ['dailyJournalTemplatesV1', 'dailyJournalTemplatesV1'],
   ['focusSettings', 'focusSettings'],
   ['sidebarOrder', 'sidebarOrder'],
   ['sidebarOrderVersion', 'sidebarOrderVersion'],
@@ -1716,6 +1717,11 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
           localStorage.removeItem('lifemanager:daily-summary-unsaved-journal-drafts');
           localStorage.removeItem('lifemanager:ai-assistant-draft');
           localStorage.removeItem('focus_active');
+          try {
+            sessionStorage.setItem('lifemanager:skip-auto-template-once', '1');
+          } catch {
+            // Ignore sessionStorage errors.
+          }
           if (cleanupWarnings.length > 0) {
             modal.warning({
               ...confirmModalClassNames,
@@ -1819,6 +1825,9 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
         sections: {
           ...DEFAULT_SETTINGS.dailySummary.sections,
         },
+        ...(settingsRef.current?.dailySummary?.journalTemplates
+          ? { journalTemplates: settingsRef.current.dailySummary.journalTemplates }
+          : {}),
       },
       ai: {
         ...(currentAi ?? {}),
