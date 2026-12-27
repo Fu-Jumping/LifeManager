@@ -32,10 +32,12 @@ window.addEventListener('error', (event) => {
 
 const NotesExportApp = lazy(() => import('./pages/Notes/NotesExportApp.tsx'))
 const FocusFloatingWindowApp = lazy(() => import('./focus-floating/FocusFloatingWindowApp.tsx'))
+const FocusLockOverlayApp = lazy(() => import('./focus-lock-overlay/FocusLockOverlayApp.tsx'))
 
 const searchParams = new URLSearchParams(window.location.search);
 const isNotesExportView = searchParams.get('notes-export') === '1';
 const isFocusFloatingView = searchParams.get('focusFloating') === '1';
+const isFocusLockOverlayView = searchParams.get('focusLockOverlay') === '1';
 
 if (isFocusFloatingView && !isNotesExportView) {
   document.documentElement.classList.add('focus-floating-window-html');
@@ -75,6 +77,25 @@ if (isNotesExportView) {
     >
       <Suspense fallback={<div style={{ padding: '48px 56px', color: '#6b7280' }}>正在准备导出…</div>}>
         <NotesExportApp />
+      </Suspense>
+    </ErrorBoundary>,
+    true,
+  );
+} else if (isFocusLockOverlayView) {
+  renderRoot(
+    <ErrorBoundary
+      variant="section"
+      title="专注锁定遮罩暂时无法显示"
+      description="遮罩层加载时遇到问题，请点击返回重试。"
+      retryLabel="重试"
+      onError={(error) => {
+        markRendererMounted();
+        releaseBootSplash();
+        console.error('[LifeManager] 专注锁定遮罩渲染异常：', error);
+      }}
+    >
+      <Suspense fallback={null}>
+        <FocusLockOverlayApp />
       </Suspense>
     </ErrorBoundary>,
     true,

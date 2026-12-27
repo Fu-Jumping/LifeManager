@@ -1,0 +1,67 @@
+.focus-lock-overlay {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100vw;
+  height: 100vh;
+  padding: 32px;
+  background: var(--lm-paper-bg, #181715);
+  color: var(--lm-paper-text, #f4f1ea);
+  font-family: var(--lm-paper-font, "Microsoft YaHei UI", sans-serif);
+  user-select: none;
+}
+
+.focus-lock-overlay__card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  max-width: 480px;
+  width: 100%;
+  padding: 36px 32px;
+  border: 1px solid var(--lm-paper-line, rgba(255, 255, 255, 0.12));
+  border-radius: var(--lm-paper-radius-lg, 16px);
+  background: var(--lm-paper-surface, #211f1c);
+  text-align: center;
+}
+
+.focus-lock-overlay__icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 56px;
+  height: 56px;
+  border-radius: 999px;
+  background: var(--lm-paper-accent-soft, rgba(92, 168, 130, 0.16));
+  color: var(--lm-paper-accent-strong, #6cc299);
+}
+
+.focus-lock-overlay__time {
+  font-size: 52px;
+  font-weight: 700;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+}
+
+.focus-lock-overlay__target {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--lm-paper-text, #f4f1ea);
+}
+
+.focus-lock-overlay__desc {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--lm-paper-text-secondary, #b5afa4);
+}
+
+.focus-lock-overlay__actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  margin-top: 8px;
+  flex-wrap: wrap;
+}

@@ -9,6 +9,7 @@ import { clampAudioVolume } from '../utils/audioVolume';
 import { resolveAppAssetUrl } from '../utils/urlUtils';
 import { normalizePomodoroSettings } from '../shared/pomodoroSettings';
 import type { FocusSessionSnapshot } from '../shared/focusSessionTypes';
+import type { FocusLockMode } from '../shared/focusLockTypes';
 import type {
   FocusSelection,
   FocusSettingsPanelKey,
@@ -16,10 +17,12 @@ import type {
 } from './focus-timer/types';
 import { getDefaultFocusBackgroundId } from './focus-timer/focusBackgroundAssets';
 import { FocusFullscreenScene } from './focus-timer/FocusFullscreenScene';
+import { FocusLockUnlockModal } from './focus-timer/FocusLockUnlockModal';
 import { FocusTimerPaperScene } from './focus-timer/FocusTimerPaperScene';
 import { buildFocusTimeDisplay } from './focus-timer/focusDisplaySettings';
 import { useFocusDisplaySettings } from './focus-timer/useFocusDisplaySettings';
 import { useFocusFloatingDisplaySettings } from './focus-timer/useFocusFloatingDisplaySettings';
+import { useFocusLockBridge } from './focus-timer/useFocusLockBridge';
 import { useFocusRecords } from './focus-timer/useFocusRecords';
 import { useFocusTargets } from './focus-timer/useFocusTargets';
 import { useFocusTimerController } from './focus-timer/useFocusTimerController';
@@ -123,6 +126,15 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
     maxHeight: 560,
   });
   const [currentTime, setCurrentTime] = React.useState(dayjs());
+  const lockBridge = useFocusLockBridge();
+  const [selectedLockMode, setSelectedLockMode] = React.useState<FocusLockMode>('off');
+  const [isUnlockModalOpen, setIsUnlockModalOpen] = React.useState(false);
+  const userPickedLockModeRef = React.useRef(false);
+  const autoFullscreenByLockRef = React.useRef(false);
+  const offscreenLockEnforcingRef = React.useRef(false);
+  offscreenLockEnforcingRef.current = Boolean(
+    lockBridge.snapshot.enforcing && lockBridge.snapshot.mode === 'offscreen',
+  );
 
   const pendingStartSelectionRef = React.useRef<Exclude<FocusSelection, null> | null>(null);
   const rootRef = React.useRef<HTMLDivElement | null>(null);
@@ -185,7 +197,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
   React.useEffect(() => () => {
     clearFullscreenTransitionTimer();
     clearSettingsPanelCloseTimer();
-    if (nativeFullscreenRequestedRef.current) {
+    if (nativeFullscreenRequestedRef.current && !offscreenLockEnforcingRef.current) {
       void requestWindowFullscreen(false);
       onFullscreenChangeRef.current?.(false);
     }
@@ -366,6 +378,22 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
     setOptimisticPomodoroSettings(null);
   }, [appSettings?.focus?.pomodoro]);
 
+  React.useEffect(() => {
+    const defaultMode = appSettings?.focus?.lock?.defaultMode;
+    if (!userPickedLockModeRef.current && defaultMode) {
+      setSelectedLockMode(defaultMode);
+    }
+  }, [appSettings?.focus?.lock?.defaultMode]);
+
+  const handleSelectLockMode = React.useCallback((mode: FocusLockMode) => {
+    userPickedLockModeRef.current = true;
+    setSelectedLockMode(mode);
+  }, []);
+
+  const handleOpenEmergencyUnlock = React.useCallback(() => {
+    setIsUnlockModalOpen(true);
+  }, []);
+
   const controller = useFocusTimerController({
     defaultDurationMinutes: effectivePomodoroMinutes,
     pomodoroSettings,
@@ -373,6 +401,9 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
     soundsEnabled: appSettings?.focus?.sounds?.enabled !== false,
     selection,
     onSelectionChange: setSelection,
+    lockMode: selectedLockMode,
+    lockEnforcing: lockBridge.snapshot.enforcing,
+    onRequireEmergencyUnlock: handleOpenEmergencyUnlock,
     onInfo: (message) => messageApi.info({ key: 'focus-info', content: message }),
     onWarning: (message) => messageApi.warning({ key: 'focus-warning', content: message }),
     onSuccess: (message) => messageApi.success({ key: 'focus-success', content: message }),
@@ -664,8 +695,13 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
   ]);
 
   const handleExitFullscreen = React.useCallback(() => {
+    if (offscreenLockEnforcingRef.current) {
+      setIsUnlockModalOpen(true);
+      return;
+    }
     if ((!isFullScreen && fullscreenTransition !== 'entering') || fullscreenTransition === 'exiting') return;
 
+    autoFullscreenByLockRef.current = false;
     setActiveSettingsPanel(null);
     setRenderedSettingsPanel(null);
     settingsAnchorRef.current = null;
@@ -686,6 +722,30 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
     fullscreenTransition,
     isFullScreen,
     requestWindowFullscreen,
+  ]);
+
+  React.useEffect(() => {
+    if (lockBridge.snapshot.enforcing && lockBridge.snapshot.mode === 'offscreen') {
+      if (!isFullScreen) {
+        autoFullscreenByLockRef.current = true;
+        handleEnterFullscreen();
+      }
+      return;
+    }
+
+    if (!lockBridge.snapshot.enforcing) {
+      setIsUnlockModalOpen(false);
+      if (autoFullscreenByLockRef.current && isFullScreen) {
+        autoFullscreenByLockRef.current = false;
+        handleExitFullscreen();
+      }
+    }
+  }, [
+    handleEnterFullscreen,
+    handleExitFullscreen,
+    isFullScreen,
+    lockBridge.snapshot.enforcing,
+    lockBridge.snapshot.mode,
   ]);
 
   const closeSettingsPanel = React.useCallback(() => {
@@ -1007,6 +1067,10 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
           onOpenDisplayPanel={(anchor) => toggleSettingsPanel('display', anchor)}
           onExitFullscreen={handleExitFullscreen}
           onStartUnavailable={showMissingSelectionWarning}
+          selectedLockMode={selectedLockMode}
+          lockSnapshot={lockBridge.snapshot}
+          onSelectLockMode={handleSelectLockMode}
+          onOpenEmergencyUnlock={handleOpenEmergencyUnlock}
         />
       ) : (
         <FocusTimerPaperScene
@@ -1035,8 +1099,19 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
           onOpenDisplayPanel={(anchor) => toggleSettingsPanel('display', anchor)}
           activeSettingsPanel={activeSettingsPanel}
           isSettingsPanelOpen={Boolean(activeSettingsPanel)}
+          selectedLockMode={selectedLockMode}
+          lockSnapshot={lockBridge.snapshot}
+          onSelectLockMode={handleSelectLockMode}
+          onOpenEmergencyUnlock={handleOpenEmergencyUnlock}
         />
       )}
+
+      <FocusLockUnlockModal
+        open={isUnlockModalOpen}
+        lockSnapshot={lockBridge.snapshot}
+        onClose={() => setIsUnlockModalOpen(false)}
+        onConfirmUnlock={lockBridge.requestUnlock}
+      />
 
       {renderedSettingsPanel ? (
         <div

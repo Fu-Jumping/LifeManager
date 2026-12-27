@@ -10,6 +10,9 @@ export interface FocusControlButtonsProps {
   isBreakPhase?: boolean;
   /** 沉浸态 + 已开始时显示重置 ghost（原型 30454-30455） */
   showReset?: boolean;
+  /** 专注锁定生效中：隐藏无确认重置按钮，暂停/结束改为触发紧急解锁 */
+  lockEnforcing?: boolean;
+  onEmergencyUnlock?: () => void;
   onPrimary: () => void;
   onPrimaryUnavailable?: () => void;
   onStop: () => void;
@@ -22,8 +25,10 @@ const getFocusPrimaryControlTitle = (
   hasStarted: boolean,
   isActive: boolean,
   isBreakPhase: boolean,
+  lockEnforcing: boolean,
 ): string => {
   if (!hasStarted) return '开始专注';
+  if (isActive && lockEnforcing) return '锁定专注中';
   if (isActive) return isBreakPhase ? '暂停休息' : '暂停';
   return '继续';
 };
@@ -38,6 +43,8 @@ export const FocusControlButtons: React.FC<FocusControlButtonsProps> = ({
   canStart,
   isBreakPhase = false,
   showReset = false,
+  lockEnforcing = false,
+  onEmergencyUnlock,
   onPrimary,
   onPrimaryUnavailable,
   onStop,
@@ -45,9 +52,10 @@ export const FocusControlButtons: React.FC<FocusControlButtonsProps> = ({
   onReset,
   className,
 }) => {
-  const primaryTitle = getFocusPrimaryControlTitle(hasStarted, isActive, isBreakPhase);
+  const primaryTitle = getFocusPrimaryControlTitle(hasStarted, isActive, isBreakPhase, lockEnforcing);
   const rootClassName = ['focus-controls-row', className].filter(Boolean).join(' ');
   const isPrimaryUnavailable = !hasStarted && !canStart;
+  const shouldShowReset = showReset && !lockEnforcing;
 
   return (
     <div className={rootClassName} aria-label="专注控制">
@@ -57,7 +65,7 @@ export const FocusControlButtons: React.FC<FocusControlButtonsProps> = ({
         data-testid="focus-primary-btn"
         data-focus-control="primary"
         data-running={hasStarted && isActive ? 'true' : 'false'}
-        title={primaryTitle}
+        title={hasStarted && isActive && lockEnforcing ? '专注锁定中，点击打开紧急解锁' : primaryTitle}
         aria-label={primaryTitle}
         data-unavailable={isPrimaryUnavailable ? 'true' : undefined}
         onClick={() => {
@@ -65,15 +73,23 @@ export const FocusControlButtons: React.FC<FocusControlButtonsProps> = ({
             onPrimaryUnavailable?.();
             return;
           }
+          if (hasStarted && isActive && lockEnforcing && onEmergencyUnlock) {
+            onEmergencyUnlock();
+            return;
+          }
           onPrimary();
         }}
       >
         {hasStarted && isActive
-          ? <FigmaIcon name="pause" size={16} className="i" aria-hidden={true} />
+          ? (
+              lockEnforcing
+                ? <FigmaIcon name="lock" size={16} className="i" aria-hidden={true} />
+                : <FigmaIcon name="pause" size={16} className="i" aria-hidden={true} />
+            )
           : <FigmaIcon name="play" size={16} className="i" aria-hidden={true} />}
         <span data-testid="focus-primary-label">{primaryTitle}</span>
       </button>
-      {showReset ? (
+      {shouldShowReset ? (
         <button
           type="button"
           className="focus-ghost-btn"
@@ -103,13 +119,19 @@ export const FocusControlButtons: React.FC<FocusControlButtonsProps> = ({
         type="button"
         className="focus-ghost-btn"
         data-focus-control="stop"
-        title="结束并记录"
-        aria-label="结束并记录"
+        title={lockEnforcing ? '紧急解锁并结束' : '结束并记录'}
+        aria-label={lockEnforcing ? '紧急解锁并结束' : '结束并记录'}
         hidden={!hasStarted}
         disabled={!hasStarted}
-        onClick={onStop}
+        onClick={() => {
+          if (lockEnforcing && onEmergencyUnlock) {
+            onEmergencyUnlock();
+            return;
+          }
+          onStop();
+        }}
       >
-        <FigmaIcon name="stop" size={15} className="i" aria-hidden={true} />
+        <FigmaIcon name={lockEnforcing ? 'unlock' : 'stop'} size={15} className="i" aria-hidden={true} />
       </button>
     </div>
   );

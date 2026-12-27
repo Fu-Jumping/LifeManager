@@ -8,6 +8,7 @@ import { FocusContentPicker } from './FocusContentPicker';
 import { FocusControlButtons } from './FocusControlButtons';
 import { FocusDock } from './FocusDock';
 import { FocusGrowthPanel } from './FocusGrowthPanel';
+import { FocusLockModeToggle } from './FocusLockModeToggle';
 import { FocusTimerParamFields } from './FocusTimerParamFields';
 import { FocusTimerProgressRing } from './FocusTimerProgressRing';
 import { useSegmentedThumb } from './useSegmentedThumb';
@@ -22,6 +23,7 @@ import type {
   UseFocusTimerMediaResult,
 } from './types';
 import type { FocusTodayStats } from './useFocusTodayStats';
+import type { FocusLockMode, FocusLockSnapshot } from '../../shared/focusLockTypes';
 
 export interface FocusCanvasProps {
   state: FocusTimerControllerState;
@@ -55,6 +57,10 @@ export interface FocusCanvasProps {
   onToast: (message: string) => void;
   onPopoverOpenChange?: (open: boolean) => void;
   onCanvasClick?: (event: React.MouseEvent<HTMLDivElement>) => void;
+  selectedLockMode?: FocusLockMode;
+  lockSnapshot?: FocusLockSnapshot;
+  onSelectLockMode?: (mode: FocusLockMode) => void;
+  onOpenEmergencyUnlock?: () => void;
 }
 
 export const FocusCanvas: React.FC<FocusCanvasProps> = ({
@@ -86,6 +92,10 @@ export const FocusCanvas: React.FC<FocusCanvasProps> = ({
   onToast,
   onPopoverOpenChange,
   onCanvasClick,
+  selectedLockMode,
+  lockSnapshot,
+  onSelectLockMode,
+  onOpenEmergencyUnlock,
 }) => {
   const showToast = onToast;
   const toast = toastMessage;
@@ -359,11 +369,22 @@ export const FocusCanvas: React.FC<FocusCanvasProps> = ({
             isActive={state.isActive}
             canStart={state.canStart}
             isBreakPhase={isOnBreak}
+            lockEnforcing={Boolean(lockSnapshot?.enforcing)}
+            onEmergencyUnlock={onOpenEmergencyUnlock}
             onPrimary={handleCenterControl}
             onPrimaryUnavailable={onStartUnavailable}
             onStop={controller.requestStop}
             onSkipBreak={isOnBreak && controller.skipBreak ? () => { void controller.skipBreak?.(); } : undefined}
           />
+          {selectedLockMode && lockSnapshot && onSelectLockMode && onOpenEmergencyUnlock ? (
+            <FocusLockModeToggle
+              selectedMode={selectedLockMode}
+              lockSnapshot={lockSnapshot}
+              hasStarted={state.hasStarted}
+              onSelectMode={onSelectLockMode}
+              onOpenEmergencyUnlock={onOpenEmergencyUnlock}
+            />
+          ) : null}
         </div>
       </div>
 

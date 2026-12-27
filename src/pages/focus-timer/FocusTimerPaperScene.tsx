@@ -13,6 +13,7 @@ import { FocusLeftRail } from './FocusLeftRail';
 import { useFocusZenAndShortcuts } from './useFocusZenAndShortcuts';
 import type { FocusTimeDisplayState } from './focusDisplaySettings';
 import type { FocusTodayStats } from './useFocusTodayStats';
+import type { FocusLockMode, FocusLockSnapshot } from '../../shared/focusLockTypes';
 import './focus-prototype.css';
 
 export interface FocusTimerPaperSceneProps {
@@ -41,6 +42,10 @@ export interface FocusTimerPaperSceneProps {
   onOpenDisplayPanel: (anchor: HTMLElement) => void;
   activeSettingsPanel?: FocusSettingsPanelKey | null;
   isSettingsPanelOpen?: boolean;
+  selectedLockMode?: FocusLockMode;
+  lockSnapshot?: FocusLockSnapshot;
+  onSelectLockMode?: (mode: FocusLockMode) => void;
+  onOpenEmergencyUnlock?: () => void;
 }
 
 /**
@@ -73,6 +78,10 @@ export const FocusTimerPaperScene: React.FC<FocusTimerPaperSceneProps> = ({
   onOpenDisplayPanel,
   activeSettingsPanel = null,
   isSettingsPanelOpen = false,
+  selectedLockMode,
+  lockSnapshot,
+  onSelectLockMode,
+  onOpenEmergencyUnlock,
 }) => {
   const { toast, showToast } = useFocusToast();
   const shellEl = React.useRef<HTMLDivElement | null>(null);
@@ -87,6 +96,7 @@ export const FocusTimerPaperScene: React.FC<FocusTimerPaperSceneProps> = ({
     customMinutes: controller.state.customMinutes,
     immersive: false,
     isPopoverOpen,
+    lockEnforcing: Boolean(lockSnapshot?.enforcing),
     onToggleImmersive: onFullscreen,
     onToggleRun: () => {
       if (!controller.state.hasStarted) {
@@ -198,6 +208,10 @@ export const FocusTimerPaperScene: React.FC<FocusTimerPaperSceneProps> = ({
         onToast={showToast}
         onPopoverOpenChange={setCanvasPopoverOpen}
         onCanvasClick={handleCanvasClick}
+        selectedLockMode={selectedLockMode}
+        lockSnapshot={lockSnapshot}
+        onSelectLockMode={onSelectLockMode}
+        onOpenEmergencyUnlock={onOpenEmergencyUnlock}
       />
     </div>
   );

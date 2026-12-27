@@ -18,6 +18,8 @@ export interface UseFocusZenAndShortcutsOptions {
   immersive: boolean;
   /** 有浮层打开时，Esc 让位给浮层关闭逻辑（原型 Esc 层级：浮层 → 沉浸 → 收栏） */
   isPopoverOpen?: boolean;
+  /** 专注锁定生效中：拦截 Esc / F / Space 防止通过快捷键绕过锁定 */
+  lockEnforcing?: boolean;
   onToggleImmersive: () => void;
   onToggleRun: () => void;
   onToggleMute: () => void;
@@ -99,6 +101,7 @@ export const useFocusZenAndShortcuts = (
     customMinutes,
     immersive,
     isPopoverOpen = false,
+    lockEnforcing = false,
     onToggleImmersive,
     onToggleRun,
     onToggleMute,
@@ -228,6 +231,11 @@ export const useFocusZenAndShortcuts = (
       if (event.key === 'Escape') {
         if (event.repeat) return;
         if (isPopoverOpen) return;
+        if (lockEnforcing) {
+          event.preventDefault();
+          onToast('专注锁定中，请点击「紧急解锁」');
+          return;
+        }
         if (stateRef.current.immersive) {
           onToggleImmersive();
           return;
@@ -242,6 +250,10 @@ export const useFocusZenAndShortcuts = (
         if (event.repeat) return;
         if (target instanceof HTMLElement && target.closest('button, [role="button"]')) return;
         event.preventDefault();
+        if (lockEnforcing) {
+          onToast('专注锁定中，无法通过快捷键暂停');
+          return;
+        }
         onToggleRun();
         return;
       }
@@ -275,6 +287,10 @@ export const useFocusZenAndShortcuts = (
       if (event.key === 'f' || event.key === 'F') {
         if (event.repeat) return;
         event.preventDefault();
+        if (lockEnforcing) {
+          onToast('专注锁定中，无法通过快捷键切换沉浸模式');
+          return;
+        }
         onToggleImmersive();
       }
     };
@@ -287,6 +303,7 @@ export const useFocusZenAndShortcuts = (
     hasStarted,
     immersive,
     isPopoverOpen,
+    lockEnforcing,
     mode,
     onCustomMinutesChange,
     onToast,

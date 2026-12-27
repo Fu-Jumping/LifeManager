@@ -43,7 +43,7 @@ export const USER_OPTIONS_NAV_GROUPS: ReadonlyArray<ReadonlyArray<UserOptionsNav
       key: 'focus',
       label: '专注与提醒',
       icon: 'clock-circle',
-      keywords: '专注 提醒 默认时长 番茄钟 循环 轮数 组数 间隔休息 长休息 手动补录 每日总结提醒 久坐提醒 每周复盘 周复盘 周日',
+      keywords: '专注 提醒 默认时长 番茄钟 循环 轮数 组数 间隔休息 长休息 手动补录 专注锁定 锁机 离屏锁屏 工作防分心 黑名单 白名单 紧急解锁 冷静 长按 浏览器插件 每日总结提醒 久坐提醒 每周复盘 周复盘 周日',
     },
   ],
   [
@@ -166,6 +166,14 @@ export const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItemSpec[] = [
   { id: 'data-export', section: 'data', group: 'data-backup', keywords: '数据与备份 备份与恢复 导出本地备份 导出完整备份 导出备份包 导出 zip JSON 纯数据 备份' },
   { id: 'data-import', section: 'data', group: 'data-backup', keywords: '数据与备份 备份与恢复 导入备份恢复 选择备份文件 选择文件 导入 恢复 备份 还原 .zip' },
   { id: 'data-clear', section: 'data', group: 'data-danger', keywords: '数据与备份 危险区域 清除所有本地数据 清除所有数据 危险 清除 清空 删除 所有数据 重置' },
+
+  // 专注锁定
+  { id: 'focus-lock-mode', section: 'focus', group: 'focus-lock', keywords: '专注 专注锁定 锁机 默认锁定模式 离屏锁屏 工作防分心 锁定' },
+  { id: 'focus-lock-unlock', section: 'focus', group: 'focus-lock', keywords: '专注 专注锁定 紧急解锁 冷静 倒计时 放弃原因 长按 5秒 60秒 反悔期 安全阀' },
+  { id: 'focus-lock-break', section: 'focus', group: 'focus-lock', keywords: '专注 专注锁定 番茄钟 休息 暂时解锁 短休 长休' },
+  { id: 'focus-lock-apps', section: 'focus', group: 'focus-lock', keywords: '专注 专注锁定 桌面软件 拦截 黑名单 白名单 微信 QQ Steam 最小化 遮罩' },
+  { id: 'focus-lock-sites', section: 'focus', group: 'focus-lock', keywords: '专注 专注锁定 网站 拦截 黑名单 白名单 B站 微博 小红书 抖音 知乎 学习例外 路径' },
+  { id: 'focus-lock-extension', section: 'focus', group: 'focus-lock', keywords: '专注 专注锁定 浏览器 小插件 伴侣插件 Chrome Edge 配对码 导出 无痕' },
 
   // 关于
   { id: 'about-info', section: 'about', group: 'about-info', keywords: '关于 应用信息 版本 LifeManager 版权 理念 应用信息 Fu-Jumping GitHub 仓库 源码' },

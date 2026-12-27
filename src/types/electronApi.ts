@@ -77,6 +77,15 @@ import type {
   FocusSessionStopOptions,
 } from '../shared/focusSessionTypes';
 import type {
+  FocusLockEarlyExitEntry,
+  FocusLockExtensionExportResult,
+  FocusLockExtensionPairingInfo,
+  FocusLockMode,
+  FocusLockSnapshot,
+  FocusLockUnlockRequest,
+  FocusLockUnlockResult,
+} from '../shared/focusLockTypes';
+import type {
   ChatCollectionMutateResult,
   ChatCollectionMutation,
   ChatCollectionReadRequest,
@@ -536,6 +545,17 @@ export interface ElectronAPI {
   focusFloatingSubscribeDisplaySettings?: (
     callback: (settings: FocusFloatingDisplaySettings) => void,
   ) => (() => void);
+  // 专注锁定
+  focusLockGetSnapshot?: () => Promise<FocusLockSnapshot | null>;
+  focusLockSubscribe?: (callback: (snapshot: FocusLockSnapshot) => void) => (() => void);
+  focusLockArm?: (mode: FocusLockMode) => Promise<FocusLockSnapshot>;
+  focusLockRequestUnlock?: (request: FocusLockUnlockRequest) => Promise<FocusLockUnlockResult>;
+  focusLockDismissBlockedPrompt?: () => Promise<FocusLockSnapshot | null>;
+  focusLockRevealMain?: () => Promise<boolean>;
+  focusLockGetEarlyExitLogs?: () => Promise<FocusLockEarlyExitEntry[]>;
+  focusLockGetExtensionPairing?: () => Promise<FocusLockExtensionPairingInfo>;
+  focusLockRotateExtensionToken?: () => Promise<FocusLockExtensionPairingInfo>;
+  focusLockExportExtension?: () => Promise<FocusLockExtensionExportResult>;
   syncFocusReminderState?: (payload: {
     enabled: boolean;
     intervalMinutes: number;

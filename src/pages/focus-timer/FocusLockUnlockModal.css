@@ -1,0 +1,164 @@
+.focus-unlock-modal__content {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 4px 0;
+}
+
+.focus-unlock-modal__banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--lm-paper-line);
+  border-radius: var(--lm-paper-radius-sm);
+  background: var(--lm-paper-surface-subtle);
+  color: var(--lm-paper-text);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.focus-unlock-modal__banner--grace {
+  border-color: var(--lm-paper-accent);
+  background: var(--lm-paper-accent-soft);
+}
+
+.focus-unlock-modal__progress {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--lm-paper-fill);
+  overflow: hidden;
+}
+
+.focus-unlock-modal__progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--lm-paper-accent);
+  transition: width 240ms linear;
+}
+
+.focus-unlock-modal__field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.focus-unlock-modal__label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--lm-paper-text);
+}
+
+.focus-unlock-modal__counter {
+  font-size: 12px;
+  color: var(--lm-paper-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.focus-unlock-modal__checkbox {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--lm-paper-text-secondary);
+  cursor: pointer;
+}
+
+.focus-unlock-hold-btn {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 44px;
+  border: 1px solid var(--lm-paper-line-strong);
+  border-radius: var(--lm-paper-radius-md);
+  background: var(--lm-paper-surface);
+  color: var(--lm-paper-text);
+  font-size: 14px;
+  font-weight: 600;
+  overflow: hidden;
+  cursor: pointer;
+  user-select: none;
+  transition: border-color 140ms ease;
+}
+
+.focus-unlock-hold-btn:hover,
+.focus-unlock-hold-btn.is-holding {
+  border-color: var(--lm-paper-accent);
+}
+
+.focus-unlock-hold-btn:focus-visible {
+  outline: 2px solid var(--lm-paper-accent);
+  outline-offset: 2px;
+}
+
+.focus-unlock-hold-btn__fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: var(--lm-paper-accent-soft);
+  transition: width 60ms linear;
+  pointer-events: none;
+}
+
+.focus-unlock-hold-btn__text {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
+
+.focus-unlock-modal__actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.focus-unlock-modal__error {
+  padding: 8px 10px;
+  border-radius: var(--lm-paper-radius-sm);
+  border: 1px solid var(--lm-paper-danger);
+  color: var(--lm-paper-danger);
+  font-size: 12.5px;
+}
+
+.focus-unlock-modal__footer {
+  display: flex;
+  justify-content: flex-start;
+  padding-top: 6px;
+  border-top: 1px solid var(--lm-paper-line);
+}
+
+.focus-lock-mode-picker {
+  display: inline-flex;
+  align-items: center;
+  margin-top: 8px;
+}
+
+.focus-lock-active-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+  padding: 6px 10px 6px 12px;
+  border: 1px solid var(--lm-paper-line);
+  border-radius: 999px;
+  background: var(--lm-paper-surface);
+  color: var(--lm-paper-text);
+  font-size: 12.5px;
+}
+
+.focus-lock-active-bar__status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}

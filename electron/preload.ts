@@ -30,6 +30,15 @@ import type {
   FocusSessionStartInput,
   FocusSessionStopOptions,
 } from '../src/shared/focusSessionTypes';
+import type {
+  FocusLockEarlyExitEntry,
+  FocusLockExtensionExportResult,
+  FocusLockExtensionPairingInfo,
+  FocusLockMode,
+  FocusLockSnapshot,
+  FocusLockUnlockRequest,
+  FocusLockUnlockResult,
+} from '../src/shared/focusLockTypes';
 import type { AIChatStreamEvent, AIWebSearchSettingsConfig } from '../src/types/aiStream';
 import type {
   DBUpdateOptions,
@@ -111,16 +120,28 @@ const preloadSearchParams = new URLSearchParams(
 );
 const notesExportParams = preloadSearchParams.getAll('notes-export');
 const focusFloatingParams = preloadSearchParams.getAll('focusFloating');
-const hasAnyAuxParam = notesExportParams.length > 0 || focusFloatingParams.length > 0;
+const focusLockOverlayParams = preloadSearchParams.getAll('focusLockOverlay');
+const hasAnyAuxParam =
+  notesExportParams.length > 0
+  || focusFloatingParams.length > 0
+  || focusLockOverlayParams.length > 0;
 const isNotesExportPreload =
   notesExportParams.length === 1
   && notesExportParams[0] === '1'
-  && focusFloatingParams.length === 0;
+  && focusFloatingParams.length === 0
+  && focusLockOverlayParams.length === 0;
 const isFocusFloatingPreload =
   focusFloatingParams.length === 1
   && focusFloatingParams[0] === '1'
-  && notesExportParams.length === 0;
-const isTamperedAuxPreload = hasAnyAuxParam && !isNotesExportPreload && !isFocusFloatingPreload;
+  && notesExportParams.length === 0
+  && focusLockOverlayParams.length === 0;
+const isFocusLockOverlayPreload =
+  focusLockOverlayParams.length === 1
+  && focusLockOverlayParams[0] === '1'
+  && notesExportParams.length === 0
+  && focusFloatingParams.length === 0;
+const isTamperedAuxPreload =
+  hasAnyAuxParam && !isNotesExportPreload && !isFocusFloatingPreload && !isFocusLockOverlayPreload;
 const isFocusDebugExposed =
   (typeof process !== 'undefined'
     && (process.env?.LM_ENABLE_FOCUS_DEBUG === '1'
@@ -145,6 +166,34 @@ if (isTamperedAuxPreload) {
   contextBridge.exposeInMainWorld('electronAPI', notesExportElectronAPI);
   contextBridge.exposeInMainWorld('notesAPI', notesExportNotesAPI);
   contextBridge.exposeInMainWorld('notesExportInternal', notesExportInternalAPI);
+} else if (isFocusLockOverlayPreload) {
+  const overlayElectronAPI = {
+    getStartupThemeSnapshot: (): StartupThemeSnapshot | null => {
+      const snapshot = ipcRenderer.sendSync('app:get-startup-theme-snapshot') as StartupThemeSnapshot | null;
+      return snapshot && typeof snapshot === 'object' ? snapshot : null;
+    },
+    focusSessionGetSnapshot: (): Promise<FocusSessionSnapshot | null> =>
+      ipcRenderer.invoke('focus-session:get-snapshot'),
+    focusSessionSubscribe: (callback: (snapshot: FocusSessionSnapshot) => void) => {
+      const listener = (_event: unknown, snapshot: FocusSessionSnapshot) => callback(snapshot);
+      ipcRenderer.on('focus-session:snapshot', listener);
+      return () => ipcRenderer.removeListener('focus-session:snapshot', listener);
+    },
+    focusLockGetSnapshot: (): Promise<FocusLockSnapshot | null> =>
+      ipcRenderer.invoke('focus-lock:get-snapshot'),
+    focusLockSubscribe: (callback: (snapshot: FocusLockSnapshot) => void) => {
+      const listener = (_event: unknown, snapshot: FocusLockSnapshot) => callback(snapshot);
+      ipcRenderer.on('focus-lock:snapshot', listener);
+      return () => ipcRenderer.removeListener('focus-lock:snapshot', listener);
+    },
+    focusLockDismissBlockedPrompt: (): Promise<FocusLockSnapshot | null> =>
+      ipcRenderer.invoke('focus-lock:dismiss-blocked-prompt'),
+    focusLockRevealMain: (): Promise<boolean> =>
+      ipcRenderer.invoke('focus-lock:reveal-main'),
+    focusLockRequestUnlock: (request: FocusLockUnlockRequest): Promise<FocusLockUnlockResult> =>
+      ipcRenderer.invoke('focus-lock:request-unlock', request),
+  };
+  contextBridge.exposeInMainWorld('electronAPI', overlayElectronAPI);
 } else if (isFocusFloatingPreload) {
   const focusFloatingElectronAPI: FocusFloatingElectronAPI = {
     getStartupSnapshot: (): StartupThemeSnapshot | null => {
@@ -631,6 +680,29 @@ const mainElectronAPI: ElectronAPI = {
     return () => ipcRenderer.removeListener('external-agent:hub-updated', handler);
   },
   // Auto Updater
+  focusLockGetSnapshot: (): Promise<FocusLockSnapshot | null> =>
+    ipcRenderer.invoke('focus-lock:get-snapshot'),
+  focusLockSubscribe: (callback: (snapshot: FocusLockSnapshot) => void) => {
+    const listener = (_event: unknown, snapshot: FocusLockSnapshot) => callback(snapshot);
+    ipcRenderer.on('focus-lock:snapshot', listener);
+    return () => ipcRenderer.removeListener('focus-lock:snapshot', listener);
+  },
+  focusLockArm: (mode: FocusLockMode): Promise<FocusLockSnapshot> =>
+    ipcRenderer.invoke('focus-lock:arm', mode),
+  focusLockRequestUnlock: (request: FocusLockUnlockRequest): Promise<FocusLockUnlockResult> =>
+    ipcRenderer.invoke('focus-lock:request-unlock', request),
+  focusLockDismissBlockedPrompt: (): Promise<FocusLockSnapshot | null> =>
+    ipcRenderer.invoke('focus-lock:dismiss-blocked-prompt'),
+  focusLockRevealMain: (): Promise<boolean> =>
+    ipcRenderer.invoke('focus-lock:reveal-main'),
+  focusLockGetEarlyExitLogs: (): Promise<FocusLockEarlyExitEntry[]> =>
+    ipcRenderer.invoke('focus-lock:get-early-exit-logs'),
+  focusLockGetExtensionPairing: (): Promise<FocusLockExtensionPairingInfo> =>
+    ipcRenderer.invoke('focus-lock:get-extension-pairing'),
+  focusLockRotateExtensionToken: (): Promise<FocusLockExtensionPairingInfo> =>
+    ipcRenderer.invoke('focus-lock:rotate-extension-token'),
+  focusLockExportExtension: (): Promise<FocusLockExtensionExportResult> =>
+    ipcRenderer.invoke('focus-lock:export-extension'),
   checkForUpdates: () => ipcRenderer.invoke('update:check'),
   quitAndInstall: () => ipcRenderer.invoke('update:quit-and-install'),
   onUpdateAvailable: (callback: (info: ElectronUpdateInfo) => void) => {

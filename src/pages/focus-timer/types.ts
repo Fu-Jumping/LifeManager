@@ -6,6 +6,7 @@ import type {
   FocusSessionSelection,
   FocusSessionStatus,
 } from '../../shared/focusSessionTypes';
+import type { FocusLockMode } from '../../shared/focusLockTypes';
 
 export type FocusTimerMode = FocusSessionMode;
 
@@ -45,6 +46,9 @@ export interface UseFocusTimerControllerOptions {
   confirmStop: (options: { onOk: () => Promise<void> }) => void;
   playSfx: (fileName: 'start' | 'end' | 'break') => void;
   onSessionCompleted?: () => void;
+  lockMode?: FocusLockMode;
+  lockEnforcing?: boolean;
+  onRequireEmergencyUnlock?: () => void;
 }
 
 export interface UseFocusTimerControllerResult {

@@ -4,6 +4,7 @@ import { useFocusPopover } from './focusPopover';
 import { FocusContentPicker } from './FocusContentPicker';
 import { FocusControlButtons } from './FocusControlButtons';
 import { FocusDock } from './FocusDock';
+import { FocusLockModeToggle } from './FocusLockModeToggle';
 import { FocusTimerParamFields } from './FocusTimerParamFields';
 import { FocusTimerProgressRing } from './FocusTimerProgressRing';
 import { getFocusBackgroundAssetName } from './focusBackgroundAssets';
@@ -18,6 +19,7 @@ import type {
   UseFocusTimerControllerResult,
   UseFocusTimerMediaResult,
 } from './types';
+import type { FocusLockMode, FocusLockSnapshot } from '../../shared/focusLockTypes';
 
 export interface FocusFullscreenSceneProps {
   controller: UseFocusTimerControllerResult;
@@ -39,6 +41,10 @@ export interface FocusFullscreenSceneProps {
   onExitFullscreen: () => void;
   onStartUnavailable?: () => void;
   onPopoverOpenChange?: (open: boolean) => void;
+  selectedLockMode?: FocusLockMode;
+  lockSnapshot?: FocusLockSnapshot;
+  onSelectLockMode?: (mode: FocusLockMode) => void;
+  onOpenEmergencyUnlock?: () => void;
 }
 
 const getSelectionLabel = (controller: UseFocusTimerControllerResult): string => {
@@ -71,6 +77,10 @@ export const FocusFullscreenScene: React.FC<FocusFullscreenSceneProps> = ({
   onExitFullscreen,
   onStartUnavailable,
   onPopoverOpenChange,
+  selectedLockMode,
+  lockSnapshot,
+  onSelectLockMode,
+  onOpenEmergencyUnlock,
 }) => {
   const { state } = controller;
   const backgroundUrl = media.selectedAtmosphereBackgroundUrl;
@@ -82,14 +92,19 @@ export const FocusFullscreenScene: React.FC<FocusFullscreenSceneProps> = ({
   const taskPopover = useFocusPopover(taskPopEl);
   const timerPopover = useFocusPopover(timerPopEl);
   const onExitFullscreenRef = React.useRef(onExitFullscreen);
+  const lockSnapshotRef = React.useRef(lockSnapshot);
 
   React.useEffect(() => {
     onExitFullscreenRef.current = onExitFullscreen;
-  }, [onExitFullscreen]);
+    lockSnapshotRef.current = lockSnapshot;
+  }, [lockSnapshot, onExitFullscreen]);
 
   React.useEffect(() => {
     const unsubscribe = window.electronAPI?.onFullscreenChange?.((isFullscreen) => {
       if (!isFullscreen) {
+        if (lockSnapshotRef.current?.enforcing && lockSnapshotRef.current.mode === 'offscreen') {
+          return;
+        }
         onExitFullscreenRef.current();
       }
     });
@@ -135,6 +150,7 @@ export const FocusFullscreenScene: React.FC<FocusFullscreenSceneProps> = ({
     customMinutes: state.customMinutes,
     immersive: true,
     isPopoverOpen: Boolean(activeSettingsPanel) || timerPopover.open || taskPopover.open,
+    lockEnforcing: Boolean(lockSnapshot?.enforcing),
     onToggleImmersive: onExitFullscreen,
     onToggleRun: handleCenterControl,
     onToggleMute: handleMuteToggle,
@@ -291,13 +307,24 @@ export const FocusFullscreenScene: React.FC<FocusFullscreenSceneProps> = ({
             isActive={state.isActive}
             canStart={state.canStart}
             isBreakPhase={isOnBreak}
-            showReset={state.hasStarted}
+            showReset={state.hasStarted && !lockSnapshot?.enforcing}
+            lockEnforcing={Boolean(lockSnapshot?.enforcing)}
+            onEmergencyUnlock={onOpenEmergencyUnlock}
             onPrimary={handleCenterControl}
             onPrimaryUnavailable={onStartUnavailable}
             onStop={controller.requestStop}
             onSkipBreak={isOnBreak ? () => { void controller.skipBreak?.(); } : undefined}
             onReset={() => { void handleReset(); }}
           />
+          {selectedLockMode && lockSnapshot && onSelectLockMode && onOpenEmergencyUnlock ? (
+            <FocusLockModeToggle
+              selectedMode={selectedLockMode}
+              lockSnapshot={lockSnapshot}
+              hasStarted={state.hasStarted}
+              onSelectMode={onSelectLockMode}
+              onOpenEmergencyUnlock={onOpenEmergencyUnlock}
+            />
+          ) : null}
         </div>
       </div>
 
@@ -324,17 +351,31 @@ export const FocusFullscreenScene: React.FC<FocusFullscreenSceneProps> = ({
         }}
       />
 
-      <button
-        type="button"
-        className="focus-immersive-hint"
-        data-testid="focus-immersive-hint"
-        title="退出沉浸模式"
-        aria-label="退出沉浸模式"
-        onClick={onExitFullscreen}
-      >
-        <FocusIconImmersiveExitHint className="i" />
-        <span>退出全屏 · Esc</span>
-      </button>
+      {lockSnapshot?.enforcing && onOpenEmergencyUnlock ? (
+        <button
+          type="button"
+          className="focus-immersive-hint"
+          data-testid="focus-immersive-unlock-btn"
+          title="打开紧急解锁"
+          aria-label="打开紧急解锁"
+          onClick={onOpenEmergencyUnlock}
+        >
+          <FigmaIcon name="unlock" size={14} className="i" aria-hidden={true} />
+          <span>{lockSnapshot.phase === 'grace' ? '取消锁定' : '紧急解锁'}</span>
+        </button>
+      ) : (
+        <button
+          type="button"
+          className="focus-immersive-hint"
+          data-testid="focus-immersive-hint"
+          title="退出沉浸模式"
+          aria-label="退出沉浸模式"
+          onClick={onExitFullscreen}
+        >
+          <FocusIconImmersiveExitHint className="i" />
+          <span>退出全屏 · Esc</span>
+        </button>
+      )}
 
       <div
         className={`focus-toast${toast ? ' is-visible' : ''}`}

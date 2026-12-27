@@ -243,6 +243,10 @@ export const useFocusTimerController = (
   }, [bridge.hydrated, isSharedSessionVisible, snapshot.selection]);
 
   const reset = React.useCallback(async (): Promise<boolean> => {
+    if (options.lockEnforcing) {
+      options.onRequireEmergencyUnlock?.();
+      return false;
+    }
     if (actionInFlightRef.current) return false;
     if (snapshot.status !== 'running' && snapshot.status !== 'paused') {
       return false;
@@ -365,6 +369,7 @@ export const useFocusTimerController = (
         selection,
         soundsEnabled: options.soundsEnabled,
         cycle: mode === 'pomodoro' ? options.pomodoroSettings : undefined,
+        ...(options.lockMode && options.lockMode !== 'off' ? { lockMode: options.lockMode } : {}),
       });
     } catch (error) {
       options.onError(toAppUserFriendlyError(error, '开始专注失败，请重试'));
@@ -400,6 +405,10 @@ export const useFocusTimerController = (
   }, [bridge, options, snapshot.status, startNew]);
 
   const pause = React.useCallback(async () => {
+    if (options.lockEnforcing) {
+      options.onRequireEmergencyUnlock?.();
+      return;
+    }
     if (actionInFlightRef.current || snapshot.status !== 'running') return;
     actionInFlightRef.current = true;
     try {
@@ -424,6 +433,10 @@ export const useFocusTimerController = (
   }, [bridge, options, snapshot.status]);
 
   const requestStop = React.useCallback(() => {
+    if (options.lockEnforcing) {
+      options.onRequireEmergencyUnlock?.();
+      return;
+    }
     const openingSnapshot = latestSnapshotRef.current;
     if (openingSnapshot.status !== 'running' && openingSnapshot.status !== 'paused') return;
     const openedSessionKey = getSnapshotSessionKey(openingSnapshot);

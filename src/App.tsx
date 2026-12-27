@@ -46,6 +46,7 @@ import { releaseBootSplash } from './startup/bootSplashBridge';
 import { scheduleStartupPreload } from './startup/startupPreload';
 import type { AppSettings } from './types';
 import type { AIProviderPreset } from './shared/ai/providerTypes';
+import type { FocusLockSnapshot } from './shared/focusLockTypes';
 import type { ExternalAgentLeaseState, ExternalWriteReceipt } from './shared/externalAgentTypes';
 import type {
   AIAssistantDailySummarySourceState,
@@ -766,6 +767,12 @@ const AppInner: React.FC = () => {
   const [isFocusActive, setIsFocusActive] = useState(false);
   const isFocusActiveRef = useRef(isFocusActive);
   isFocusActiveRef.current = isFocusActive;
+  const [isFocusLockEnforcing, setIsFocusLockEnforcing] = useState(false);
+  const isFocusLockEnforcingRef = useRef(false);
+  isFocusLockEnforcingRef.current = isFocusLockEnforcing;
+  const [isOffscreenLockEnforcing, setIsOffscreenLockEnforcing] = useState(false);
+  const isOffscreenLockEnforcingRef = useRef(false);
+  isOffscreenLockEnforcingRef.current = isOffscreenLockEnforcing;
   const isMountedRef = useRef(true);
   const [isMaximized, setIsMaximized] = useState(false);
   const [isUserOptionsVisible, setIsUserOptionsVisible] = useState(false);
@@ -1456,6 +1463,41 @@ const AppInner: React.FC = () => {
       }
     }
 
+    if (api?.focusLockSubscribe || api?.focusLockGetSnapshot) {
+      let receivedLiveLock = false;
+      const applyLockSnapshot = (snap: FocusLockSnapshot | null | undefined) => {
+        const enforcing = Boolean(snap?.enforcing);
+        const offscreen = Boolean(snap?.enforcing && snap?.mode === 'offscreen');
+        setIsFocusLockEnforcing(enforcing);
+        setIsOffscreenLockEnforcing(offscreen);
+        if (enforcing) {
+          setIsUserOptionsVisible(false);
+        }
+        if (offscreen) {
+          setIsAIDrawerOpen(false);
+          setAiDrawerEntry(null);
+          setCurrentKey('3');
+        }
+      };
+
+      const unsubLock = api.focusLockSubscribe?.((snap) => {
+        receivedLiveLock = true;
+        applyLockSnapshot(snap);
+      });
+      if (unsubLock) {
+        cleanups.push(unsubLock);
+      }
+      if (api.focusLockGetSnapshot) {
+        void api.focusLockGetSnapshot()
+          .then((snap) => {
+            if (!cancelled && !receivedLiveLock) {
+              applyLockSnapshot(snap);
+            }
+          })
+          .catch(() => undefined);
+      }
+    }
+
     return () => {
       cancelled = true;
       cleanups.forEach((cleanup) => cleanup());
@@ -1485,6 +1527,9 @@ const AppInner: React.FC = () => {
 
     const applyOpenPageTarget = (page: string | null | undefined) => {
       if (!page || cancelled) return;
+      if (isOffscreenLockEnforcingRef.current && page !== 'focus-timer' && page !== '3') {
+        return;
+      }
       if (page === 'daily-summary') {
         setIsAIDrawerOpen(false);
         setAiDrawerEntry(null);
@@ -1598,6 +1643,13 @@ const AppInner: React.FC = () => {
   }, [currentKey, restoreSidebarAfterAI]);
 
   const handleNavigate = (key: string) => {
+    if (isOffscreenLockEnforcingRef.current && key !== '3') {
+      void messageApi.warning({
+        key: 'focus-lock-nav-blocked',
+        content: '离屏锁屏专注进行中，请先点击「紧急解锁」后再切换页面',
+      });
+      return;
+    }
     if (key === '10') {
       if (currentKey === '11') {
         restoreSidebarAfterAI();
@@ -1743,11 +1795,18 @@ const AppInner: React.FC = () => {
     }
   };
 
-  const openUserOptions = (initialTab: string = 'profile', aiProviderPreset?: AIProviderPreset) => {
+  const openUserOptions = useCallback((initialTab: string = 'profile', aiProviderPreset?: AIProviderPreset) => {
+    if (isFocusLockEnforcingRef.current) {
+      void messageApi.warning({
+        key: 'focus-lock-settings-blocked',
+        content: '专注锁定生效期间暂不允许修改设置，请先解除锁定',
+      });
+      return;
+    }
     setUserOptionsInitialTab(initialTab);
     setUserOptionsInitialAiProviderPreset(initialTab === 'ai' ? aiProviderPreset : undefined);
     setIsUserOptionsVisible(true);
-  };
+  }, [messageApi]);
 
   const handleOpenHealthFromHome = (tab?: 'sleep' | 'diet') => {
     if (tab) {
@@ -1775,7 +1834,12 @@ const AppInner: React.FC = () => {
     const handleGlobalSettingsShortcut = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.repeat || event.isComposing || event.keyCode === 229) return;
       if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && (event.key === ',' || event.code === 'Comma')) {
-        if (showSplashRef.current || isUserOptionsVisibleRef.current || isFocusFullscreenRef.current) return;
+        if (
+          showSplashRef.current
+          || isUserOptionsVisibleRef.current
+          || isFocusFullscreenRef.current
+          || isFocusLockEnforcingRef.current
+        ) return;
         if (hasVisibleOverlay()) return;
         event.preventDefault();
         openUserOptions('profile');
@@ -1783,7 +1847,7 @@ const AppInner: React.FC = () => {
     };
     window.addEventListener('keydown', handleGlobalSettingsShortcut);
     return () => window.removeEventListener('keydown', handleGlobalSettingsShortcut);
-  }, []);
+  }, [openUserOptions]);
 
   const createAIAssistantEntryContext = (
     request: AIAssistantLaunchRequest,
@@ -2460,7 +2524,7 @@ const AppInner: React.FC = () => {
                     onSecondaryAction={currentKey !== '1' ? () => handleNavigate('1') : undefined}
                     onError={(error) => {
                       console.error('[LifeManager] 页面渲染异常：', error);
-                      if (currentKey === '3') {
+                      if (currentKey === '3' && !isOffscreenLockEnforcingRef.current) {
                         setIsFocusFullscreen(false);
                       }
                     }}

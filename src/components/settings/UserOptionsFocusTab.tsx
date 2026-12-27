@@ -5,6 +5,7 @@ import { REFLECTION_SCHEDULE_DEFAULT } from '../../services/weeklyReflectionSche
 import type { AppSettings, AppSettingsPatch, ReflectionScheduleWeekday } from '../../types';
 import { DSInput, DSSwitch } from '../design-system';
 import { paperFloatingPanelClassNames } from '../paper';
+import { FocusLockSettingsGroup } from './FocusLockSettingsGroup';
 import {
   SettingsGroup,
   SettingsRow,
@@ -332,6 +333,12 @@ const UserOptionsFocusTab: React.FC<UserOptionsFocusTabProps> = ({
           <p className="rhythm-summary">{rhythmSummary}</p>
         </div>
       </SettingsGroup>
+
+      <FocusLockSettingsGroup
+        settings={settings}
+        search={search}
+        onCommit={onCommit}
+      />
 
       <SettingsGroup title="定时提醒" hidden={!search.matchesGroup('reminders')}>
         <SettingsRow
