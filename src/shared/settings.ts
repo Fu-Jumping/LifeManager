@@ -12,6 +12,10 @@ import {
 } from './ai/providerPresets';
 import { normalizeAIReplyLength } from './ai/modelRuntimeSettings';
 import {
+  DEFAULT_FOCUS_LOCK_SETTINGS,
+  normalizeFocusLockSettings,
+} from './focusLockTypes';
+import {
   DEFAULT_POMODORO_SETTINGS,
   normalizePomodoroSettings,
 } from './pomodoroSettings';
@@ -65,6 +69,7 @@ export const DEFAULT_FOCUS_DISPLAY_SETTINGS: AppSettings['focus']['display'] = {
   timeSize: 'normal',
 };
 
+export { DEFAULT_FOCUS_LOCK_SETTINGS, normalizeFocusLockSettings } from './focusLockTypes';
 export { DEFAULT_POMODORO_SETTINGS, normalizePomodoroSettings } from './pomodoroSettings';
 
 export const DEFAULT_USER_SETTINGS: UserSettings = {
@@ -96,6 +101,7 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
     defaultDuration: 25,
     allowManualEntry: true,
     pomodoro: { ...DEFAULT_POMODORO_SETTINGS },
+    lock: normalizeFocusLockSettings(DEFAULT_FOCUS_LOCK_SETTINGS),
     sounds: {
       enabled: true,
     },
@@ -789,6 +795,10 @@ export const mergeSettingsWithBase = (base: AppSettings, settings?: AppSettingsP
         ...base.focus.pomodoro,
         ...omitUndefinedProps(settings?.focus?.pomodoro),
       }),
+      lock: normalizeFocusLockSettings(
+        settings?.focus?.lock,
+        normalizeFocusLockSettings(base.focus.lock, DEFAULT_FOCUS_LOCK_SETTINGS),
+      ),
       sounds: {
         ...base.focus.sounds,
         ...omitUndefinedProps(settings?.focus?.sounds),
@@ -1150,6 +1160,7 @@ const buildUserSettings = (settings: AppSettings): UserSettings => ({
     defaultDuration: settings.focus.defaultDuration,
     allowManualEntry: settings.focus.allowManualEntry,
     pomodoro: { ...settings.focus.pomodoro },
+    lock: normalizeFocusLockSettings(settings.focus.lock, DEFAULT_FOCUS_LOCK_SETTINGS),
     sounds: {
       enabled: settings.focus.sounds.enabled,
     },

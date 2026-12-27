@@ -26,6 +26,8 @@ type TrayManagerOptions = {
   quitApp: () => void;
   restoreMainWindow: () => unknown;
   iconPath: string;
+  isQuitBlocked?: () => boolean;
+  isWindowCloseBlocked?: () => boolean;
 };
 
 export const createTrayManager = (options: TrayManagerOptions) => {
@@ -35,6 +37,7 @@ export const createTrayManager = (options: TrayManagerOptions) => {
   let shouldRestoreTrayOnCancel = false;
   let closeConfirmInFlight = false;
   let externalAgentNotice: string | null = null;
+  let focusLockNotice: string | null = null;
 
   const disposeTray = () => {
     tray?.destroy();
@@ -47,6 +50,10 @@ export const createTrayManager = (options: TrayManagerOptions) => {
   };
 
   const quitApp = () => {
+    if (options.isQuitBlocked?.()) {
+      restoreAndDisposeTray();
+      return;
+    }
     isQuitting = true;
     shouldRestoreTrayOnCancel = Boolean(tray);
     // T02-04 / T08-02: 退出确认或 before-quit 拦截完成前不得提前销毁托盘，
@@ -55,30 +62,39 @@ export const createTrayManager = (options: TrayManagerOptions) => {
   };
 
   const syncTrayMetadata = (targetTray: ElectronTray) => {
-    const tooltip = externalAgentNotice
-      ? `LifeManager · ${externalAgentNotice}`
+    const notices = [focusLockNotice, externalAgentNotice].filter(Boolean);
+    const tooltip = notices.length > 0
+      ? `LifeManager · ${notices.join(' · ')}`
       : 'LifeManager';
     targetTray.setToolTip(tooltip);
 
     const template: electron.MenuItemConstructorOptions[] = [];
-    if (externalAgentNotice) {
-      template.push(
-        {
-          label: externalAgentNotice,
-          enabled: false,
-        },
-        {
-          type: 'separator',
-        },
-      );
+    if (focusLockNotice) {
+      template.push({
+        label: focusLockNotice,
+        enabled: false,
+      });
     }
+    if (externalAgentNotice) {
+      template.push({
+        label: externalAgentNotice,
+        enabled: false,
+      });
+    }
+    if (template.length > 0) {
+      template.push({
+        type: 'separator',
+      });
+    }
+    const quitBlocked = Boolean(options.isQuitBlocked?.());
     template.push(
       {
         label: '打开 LifeManager',
         click: () => restoreAndDisposeTray(),
       },
       {
-        label: '退出',
+        label: quitBlocked ? '专注锁定中（请先在主界面解锁）' : '退出',
+        enabled: !quitBlocked,
         click: () => quitApp(),
       },
     );
@@ -115,10 +131,15 @@ export const createTrayManager = (options: TrayManagerOptions) => {
 
     if (isQuitting) return;
 
+    if (options.isWindowCloseBlocked?.()) {
+      event.preventDefault();
+      return;
+    }
+
     const closeAction = options.getCloseAction();
     event.preventDefault();
 
-    if (closeAction === 'tray') {
+    if (closeAction === 'tray' || options.isQuitBlocked?.()) {
       hideToTray(win);
       return;
     }
@@ -195,6 +216,19 @@ export const createTrayManager = (options: TrayManagerOptions) => {
     }
   };
 
+  const setFocusLockNotice = (notice: string | null) => {
+    const normalized = typeof notice === 'string' && notice.trim().length > 0
+      ? notice.trim()
+      : null;
+    if (focusLockNotice === normalized) {
+      return;
+    }
+    focusLockNotice = normalized;
+    if (tray) {
+      syncTrayMetadata(tray);
+    }
+  };
+
   const dispose = () => {
     shouldRestoreTrayOnCancel = false;
     disposeTray();
@@ -213,6 +247,7 @@ export const createTrayManager = (options: TrayManagerOptions) => {
     markQuitting,
     cancelQuit,
     setExternalAgentNotice,
+    setFocusLockNotice,
     destroyTray,
     dispose,
     isQuitting: () => isQuitting,

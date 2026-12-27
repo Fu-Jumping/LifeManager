@@ -17,6 +17,8 @@ import type {
 export type { TaskQuadrant, TaskScene, TaskStatus };
 
 export type TaskType = 'study' | 'life' | 'habit';
+import type { FocusLockSettings, FocusLockSettingsPatch } from '../shared/focusLockTypes';
+
 export type DateMode = 'single' | 'range' | 'recurring' | 'progress';
 export type ProjectKind = 'stage' | 'continuous';
 export type ProjectStatus = 'not_started' | 'in_progress' | 'paused' | 'completed';
@@ -663,6 +665,7 @@ export interface AppSettings {
     defaultDuration: number;
     allowManualEntry: boolean;
     pomodoro: PomodoroSettings;
+    lock?: FocusLockSettings;
     sounds: {
       enabled?: boolean;
       volume: number;
@@ -717,8 +720,9 @@ export type AppSettingsPatch = {
   general?: Partial<AppSettings['general']>;
   companion?: Partial<AppSettings['companion']>;
   schedule?: Partial<AppSettings['schedule']>;
-  focus?: Partial<Omit<AppSettings['focus'], 'sounds' | 'display' | 'pomodoro'>> & {
+  focus?: Partial<Omit<AppSettings['focus'], 'sounds' | 'display' | 'pomodoro' | 'lock'>> & {
     pomodoro?: Partial<PomodoroSettings>;
+    lock?: FocusLockSettingsPatch;
     sounds?: Partial<AppSettings['focus']['sounds']>;
     display?: Partial<AppSettings['focus']['display']>;
   };
@@ -743,6 +747,7 @@ export type UserSettings = {
     defaultDuration: AppSettings['focus']['defaultDuration'];
     allowManualEntry: AppSettings['focus']['allowManualEntry'];
     pomodoro: AppSettings['focus']['pomodoro'];
+    lock?: FocusLockSettings;
     sounds: Pick<AppSettings['focus']['sounds'], 'enabled'>;
     display: AppSettings['focus']['display'];
   };

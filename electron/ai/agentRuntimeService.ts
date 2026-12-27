@@ -140,6 +140,7 @@ export interface CreateAIAgentServiceDeps {
   focusRuntime?: FocusSessionRuntime | null;
   focusFloatingManager?: FocusFloatingWindowManager | null;
   getFocusFloatingManager?: () => FocusFloatingWindowManager | null;
+  checkFocusLockGate?: (action: 'ai-focus-control' | 'cli-focus-control') => { allowed: boolean; reason?: string };
   onJournalMutated?: (date: string, entry: DailyJournal | undefined) => Promise<void> | void;
   onNotesMutated?: () => void;
   syncJournalMirror?: (date: string, entry: DailyJournal | undefined) => Promise<void> | void;
@@ -605,6 +606,7 @@ export const createAIAgentService = (
       focusFloatingManager: deps.focusFloatingManager,
       getFocusFloatingManager: deps.getFocusFloatingManager,
       getSnapshot,
+      checkFocusLockGate: deps.checkFocusLockGate,
     });
 
     const signatureTools = createSignatureTools({ getSnapshot, now });

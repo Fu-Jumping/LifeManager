@@ -1,4 +1,5 @@
 import type { PomodoroSettings } from '../types';
+import type { FocusLockMode } from './focusLockTypes';
 
 export type FocusSessionMode = 'pomodoro' | 'custom' | 'stopwatch';
 export type FocusSessionStatus = 'idle' | 'running' | 'paused' | 'completed';
@@ -31,6 +32,8 @@ export interface FocusSessionStartInput {
   soundsEnabled: boolean;
   /** 仅 pomodoro 生效；缺省时番茄钟保持单次倒计时语义。 */
   cycle?: PomodoroSettings;
+  /** 可选专注锁定模式（off / offscreen / work-focus）。 */
+  lockMode?: FocusLockMode;
 }
 
 export type FocusSessionLastEvent =

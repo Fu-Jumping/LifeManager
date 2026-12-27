@@ -129,7 +129,7 @@ import {
   nextZoomFactor,
   normalizeZoomFactor,
 } from './zoom';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import fs from 'fs';
 import { Readable } from 'stream';
 import {
@@ -197,6 +197,23 @@ import {
   type FocusLogMutateRequest,
 } from './focusSessionCommandAdapter';
 import {
+  createFocusLockCoordinator,
+  createStoreBackedEarlyExitStore,
+  type FocusLockCoordinator,
+} from './focusLockdown/coordinator';
+import {
+  createOverlayWindowManager,
+  type OverlayWindowManager,
+} from './focusLockdown/overlayWindowManager';
+import { registerFocusLockIpc } from './focusLockdown/focusLockIpc';
+import {
+  FOCUS_LOCK_PREFERRED_BRIDGE_PORTS,
+  type FocusLockExtensionExportResult,
+  type FocusLockExtensionPairingInfo,
+  type FocusLockMode,
+  type FocusLockSnapshot,
+} from '../src/shared/focusLockTypes';
+import {
   createFocusFloatingWindowManager,
   type FocusFloatingWindowManager,
 } from './focusFloatingWindow';
@@ -260,6 +277,7 @@ const markMainStartupTrace = (mark: string, detail?: string) => {
 const isHeadlessBridgeMode = hasHeadlessBridgeFlag(process.argv);
 const EXTERNAL_CLIENT_POLICIES_STORE_KEY = 'externalAgent.clientPolicies';
 const EXTERNAL_SCOPED_TOKENS_STORE_KEY = 'externalAgent.scopedTokens';
+const FOCUS_LOCK_EXTENSION_TOKEN_STORE_KEY = 'focusLock.extensionToken';
 const LAST_MEMORY_CONSOLIDATED_DATE_KEY = 'ai.lastMemoryConsolidatedDate';
 const PENDING_UI_ZOOM_FACTOR_STORE_KEY = 'interface.pendingUiZoomFactor';
 const BRIDGE_STARTING_FILENAME = 'bridge-starting.json';
@@ -275,6 +293,7 @@ const FINAL_QUIT_DRAIN_TIMEOUT_MS = 2_500;
 
 let windowIpcRegistered = false;
 let focusIpcRegistered = false;
+let focusLockIpcRegistered = false;
 let backupIpcRegistered = false;
 let externalAgentIpcRegistered = false;
 let guiShellInitialized = false;
@@ -290,6 +309,8 @@ let notificationManager: ReturnType<typeof createNotificationManager> | null = n
 let trayManager: ReturnType<typeof createTrayManager> | null = null;
 let focusSessionRuntime: FocusSessionRuntime | null = null;
 let focusFloatingWindowManager: FocusFloatingWindowManager | null = null;
+let focusLockCoordinator: FocusLockCoordinator | null = null;
+let focusLockOverlayManager: OverlayWindowManager | null = null;
 let agentService: AIAgentService | null = null;
 let bridgeAuthManager: BridgeAuthManager | null = null;
 let externalAuditStore: ReturnType<typeof createExternalAuditStore> | null = null;
@@ -671,6 +692,9 @@ function registerWindowIpc () {
     } catch {
       return;
     }
+    if (focusLockCoordinator && !focusLockCoordinator.getGateDecision('window-minimize').allowed) {
+      return;
+    }
     const window = BrowserWindow.fromWebContents(event.sender);
     window?.minimize();
   });
@@ -701,6 +725,9 @@ function registerWindowIpc () {
     } catch {
       return;
     }
+    if (focusLockCoordinator && !focusLockCoordinator.getGateDecision('window-close').allowed) {
+      return;
+    }
     const window = BrowserWindow.fromWebContents(event.sender);
     window?.close();
   });
@@ -713,6 +740,13 @@ function registerWindowIpc () {
     }
 
     const nextFullscreen = enabled === true;
+    if (
+      !nextFullscreen
+      && focusLockCoordinator
+      && !focusLockCoordinator.getGateDecision('exit-fullscreen', { mainWindowFullscreen: window.isFullScreen() }).allowed
+    ) {
+      return window.isFullScreen();
+    }
     window.setFullScreen(nextFullscreen);
     const actualFullscreen = window.isFullScreen();
     if (
@@ -826,6 +860,24 @@ const flushRendererBeforeQuit = (
   });
 };
 
+const broadcastFocusLockSnapshot = (snapshot: FocusLockSnapshot) => {
+  const targets = [
+    mainWindow,
+    focusFloatingWindowManager?.getWindow() ?? null,
+  ];
+  const sentWindowIds = new Set<number>();
+
+  targets.forEach((targetWindow) => {
+    if (!targetWindow || targetWindow.isDestroyed() || sentWindowIds.has(targetWindow.id)) {
+      return;
+    }
+    sentWindowIds.add(targetWindow.id);
+    safeWebContentsSend(targetWindow, 'focus-lock:snapshot', snapshot);
+  });
+
+  focusLockOverlayManager?.broadcastLockSnapshot(snapshot);
+};
+
 const broadcastFocusSessionSnapshot = (snapshot: FocusSessionSnapshot) => {
   const targets = [
     mainWindow,
@@ -842,6 +894,8 @@ const broadcastFocusSessionSnapshot = (snapshot: FocusSessionSnapshot) => {
     safeWebContentsSend(targetWindow, 'focus-session:snapshot', snapshot);
   });
 
+  focusLockOverlayManager?.broadcastFocusSnapshot(snapshot);
+  focusLockCoordinator?.syncFocusSessionSnapshot(snapshot);
   notificationManager?.syncFocusSessionSnapshot(snapshot);
   notifyFocusSessionCompleted(snapshot);
 };
@@ -1166,6 +1220,157 @@ const setupFocusSessionRuntime = () => {
   });
 };
 
+const getOrCreateFocusLockExtensionToken = (): string => {
+  const existing = store?.get?.(FOCUS_LOCK_EXTENSION_TOKEN_STORE_KEY);
+  if (typeof existing === 'string' && existing.trim().length >= 32) {
+    return existing.trim();
+  }
+  const generated = `lmfg_${randomBytes(24).toString('hex')}`;
+  try {
+    store?.set?.(FOCUS_LOCK_EXTENSION_TOKEN_STORE_KEY, generated);
+  } catch (err) {
+    console.warn('[focusLock] Failed to persist extension token:', err);
+  }
+  return generated;
+};
+
+const rotateFocusLockExtensionToken = (): FocusLockExtensionPairingInfo => {
+  const generated = `lmfg_${randomBytes(24).toString('hex')}`;
+  try {
+    store?.set?.(FOCUS_LOCK_EXTENSION_TOKEN_STORE_KEY, generated);
+  } catch (err) {
+    console.warn('[focusLock] Failed to rotate extension token:', err);
+  }
+  return getFocusLockPairingInfo();
+};
+
+const getFocusLockPairingInfo = (): FocusLockExtensionPairingInfo => {
+  const status = focusLockCoordinator?.getExtensionStatus() ?? {
+    connected: false,
+    lastHeartbeatAtMs: null,
+    incognitoAllowed: null,
+    activeRuleCount: 0,
+    bridgePort: externalBridgeServer?.getPort() ?? null,
+  };
+  return {
+    token: getOrCreateFocusLockExtensionToken(),
+    port: externalBridgeServer?.getPort() ?? null,
+    preferredPorts: FOCUS_LOCK_PREFERRED_BRIDGE_PORTS,
+    connected: status.connected,
+    extensionStatus: status,
+  };
+};
+
+let mainWindowLockedOffscreen = false;
+
+const applyMainWindowFocusLockVisuals = (enforcing: boolean, mode: FocusLockMode): void => {
+  const win = mainWindow && !mainWindow.isDestroyed() ? mainWindow : null;
+  if (enforcing && mode === 'offscreen') {
+    mainWindowLockedOffscreen = true;
+    trayManager?.setFocusLockNotice?.('离屏锁屏中');
+    if (win) {
+      if (win.isMinimized?.()) {
+        win.restore?.();
+      }
+      if (!win.isVisible?.()) {
+        win.show?.();
+      }
+      win.setAlwaysOnTop?.(true, 'screen-saver');
+      win.setClosable?.(false);
+      win.setMinimizable?.(false);
+      if (process.platform === 'darwin') {
+        win.setKiosk?.(true);
+      } else if (!win.isFullScreen?.()) {
+        win.setFullScreen?.(true);
+      }
+      win.focus?.();
+    }
+    void focusLockOverlayManager?.syncSecondaryOffscreenOverlays(true);
+    return;
+  }
+
+  if (mainWindowLockedOffscreen && win) {
+    mainWindowLockedOffscreen = false;
+    if (process.platform === 'darwin' && win.isKiosk?.()) {
+      win.setKiosk?.(false);
+    }
+    win.setAlwaysOnTop?.(false);
+    win.setClosable?.(true);
+    win.setMinimizable?.(true);
+  }
+  void focusLockOverlayManager?.syncSecondaryOffscreenOverlays(false);
+
+  if (enforcing && mode === 'work-focus') {
+    trayManager?.setFocusLockNotice?.('工作防分心锁定中');
+  } else {
+    trayManager?.setFocusLockNotice?.(null);
+    focusLockOverlayManager?.hideAll();
+  }
+};
+
+const setupFocusLockOverlayManager = () => {
+  if (focusLockOverlayManager) return;
+  focusLockOverlayManager = createOverlayWindowManager({
+    BrowserWindowCtor: BrowserWindow,
+    screen,
+    getMainWindow: () => mainWindow,
+    loadWindowUrl: loadRendererWindowUrl,
+    getBackgroundColor: () => {
+      try {
+        const snapshot = getStartupThemeSnapshot();
+        return snapshot.colorMode === 'dark' || snapshot.colorScheme === 'dark'
+          ? DARK_PAPER_BACKGROUND
+          : LIGHT_PAPER_BACKGROUND;
+      } catch {
+        return DARK_PAPER_BACKGROUND;
+      }
+    },
+    iconPath: getAppIconPath(),
+    preloadPath: path.join(__dirname, 'preload.mjs'),
+  });
+};
+
+const setupFocusLockdown = () => {
+  if (focusLockCoordinator) return;
+  focusLockCoordinator = createFocusLockCoordinator({
+    getSettings: () => getMainDB().data.settings?.focus?.lock,
+    getFocusSnapshot: () => focusSessionRuntime?.getSnapshot() ?? null,
+    stopFocusSession: async ({ save }) => {
+      await focusSessionRuntime?.stop({ save });
+    },
+    getBridgePort: () => externalBridgeServer?.getPort() ?? null,
+    earlyExitStore: createStoreBackedEarlyExitStore(store),
+    onSnapshotChanged: broadcastFocusLockSnapshot,
+    onEnforcingChanged: ({ enforcing, mode }) => {
+      applyMainWindowFocusLockVisuals(enforcing, mode);
+    },
+    onBlockedAppPromptChanged: (prompt) => {
+      if (prompt) {
+        void focusLockOverlayManager?.showBlockedAppOverlay(prompt);
+      } else {
+        focusLockOverlayManager?.hideBlockedAppOverlay();
+      }
+    },
+  });
+};
+
+const exportFocusLockExtensionPlaceholder = async (): Promise<FocusLockExtensionExportResult> => ({
+  ok: false,
+  error: '浏览器伴侣插件导出模块正在初始化中',
+});
+
+function registerFocusLockdownIpcHandlers () {
+  if (focusLockIpcRegistered) return;
+  focusLockIpcRegistered = true;
+  registerFocusLockIpc({
+    getCoordinator: () => focusLockCoordinator,
+    getPairingInfo: getFocusLockPairingInfo,
+    rotateExtensionToken: rotateFocusLockExtensionToken,
+    exportExtensionBundle: exportFocusLockExtensionPlaceholder,
+    revealMainFocusWindow: revealFocusTimerInMainWindow,
+  });
+}
+
 const setupFocusFloatingWindowManager = () => {
   focusFloatingWindowManager = createFocusFloatingWindowManager({
     BrowserWindowCtor: BrowserWindow,
@@ -1208,10 +1413,23 @@ function registerFocusIpc () {
   });
   ipcMain.handle('focus-session:start', async (event, input: FocusSessionStartInput) => {
     assertMainWindowSender(event, 'focus-session:start');
-    return focusSessionRuntime?.start(input);
+    const snapshot = await focusSessionRuntime?.start(input);
+    if (snapshot && snapshot.status === 'running') {
+      const requestedMode = input?.lockMode ?? 'off';
+      if (requestedMode !== 'off') {
+        focusLockCoordinator?.armLock(requestedMode);
+      } else {
+        focusLockCoordinator?.disarmLock();
+      }
+    }
+    return snapshot;
   });
   ipcMain.handle('focus-session:pause', (event) => {
     assertTrustedMainOrFloatingSender(event, 'focus-session:pause');
+    const decision = focusLockCoordinator?.getGateDecision('focus-pause');
+    if (decision && !decision.allowed) {
+      throw new Error(decision.reason ?? '当前处于专注锁定中，无法暂停');
+    }
     return focusSessionRuntime?.pause();
   });
   ipcMain.handle('focus-session:resume', (event) => {
@@ -1224,6 +1442,10 @@ function registerFocusIpc () {
   });
   ipcMain.handle('focus-session:stop', async (event, options: FocusSessionStopOptions) => {
     assertTrustedMainOrFloatingSender(event, 'focus-session:stop');
+    const decision = focusLockCoordinator?.getGateDecision('focus-stop');
+    if (decision && !decision.allowed) {
+      throw new Error(decision.reason ?? '当前处于专注锁定中，请先使用紧急解锁');
+    }
     return focusSessionRuntime?.stop(options);
   });
   ipcMain.handle('focus-log:mutate', async (event, payload: FocusLogMutateRequest) => {
@@ -1751,6 +1973,7 @@ function createWindow () {
   attachWindowNavigationGuards(win, {
     allowExternalOpen: true,
     rejectAuxiliaryQueryParams: true,
+    canOpenExternalUrl: () => focusLockCoordinator?.getGateDecision('open-external').allowed !== false,
   });
 
   const handleDisplayTopologyChange = () => {
@@ -1814,6 +2037,21 @@ function createWindow () {
   });
 
   win.webContents.on('before-input-event', (event, input) => {
+    if (focusLockCoordinator?.getSnapshot().enforcing) {
+      const keyLower = typeof input.key === 'string' ? input.key.toLowerCase() : '';
+      const isCloseOrExitCombo =
+        (input.alt && keyLower === 'f4')
+        || keyLower === 'f11'
+        || keyLower === 'f12'
+        || ((input.control || input.meta) && (keyLower === 'w' || keyLower === 'q'))
+        || ((input.control || input.meta) && input.shift && keyLower === 'i')
+        || (input.meta && input.alt && keyLower === 'i');
+      if (isCloseOrExitCombo) {
+        event.preventDefault();
+        return;
+      }
+    }
+
     const action = getZoomAction({
       type: input.type,
       key: input.key,
@@ -1954,6 +2192,7 @@ const buildAIAgentService = (): AIAgentService | null => {
     getLiveFocusSnapshot: () => focusSessionRuntime?.getSnapshot() ?? null,
     focusRuntime: focusSessionRuntime,
     getFocusFloatingManager: () => focusFloatingWindowManager,
+    checkFocusLockGate: (action) => focusLockCoordinator?.getGateDecision(action) ?? { allowed: true },
     onNotesMutated: broadcastNotesChanged,
     onJournalMutated: async (date, entry) => {
       syncJournalsFtsBestEffort();
@@ -2134,6 +2373,8 @@ const ensureGuiShellInitialized = () => {
       quitApp: () => app.quit(),
       restoreMainWindow,
       iconPath: getAppIconPath(),
+      isQuitBlocked: () => focusLockCoordinator?.getGateDecision('quit').allowed === false,
+      isWindowCloseBlocked: () => focusLockCoordinator?.getGateDecision('window-close').allowed === false,
     });
   }
 
@@ -2147,6 +2388,7 @@ const ensureGuiShellInitialized = () => {
   if (!focusFloatingWindowManager) {
     setupFocusFloatingWindowManager();
   }
+  setupFocusLockOverlayManager();
 };
 
 function registerExternalAgentIpc () {
@@ -3059,6 +3301,7 @@ if (acquiredSingleInstanceLock) {
   }
   registerWindowIpc();
   registerFocusIpc();
+  registerFocusLockdownIpcHandlers();
   registerBackupIpc();
   registerExternalAgentIpc();
 
@@ -3079,6 +3322,7 @@ if (acquiredSingleInstanceLock) {
   setupNotesHandlers();
   void syncAllNotesFtsBestEffort(getNotesRoot());
   setupFocusSessionRuntime();
+  setupFocusLockdown();
   agentService = buildAIAgentService();
   setupExternalAgentRuntime();
   if (!process.env.VITEST) {
@@ -3639,6 +3883,10 @@ if (acquiredSingleInstanceLock) {
   ipcMain.handle('update:quit-and-install', async (event) => {
     assertMainWindowSender(event, 'update:quit-and-install');
     if (!UPDATES_ENABLED) return { ok: false, disabled: true };
+    const lockUpdateDecision = focusLockCoordinator?.getGateDecision('update-install');
+    if (lockUpdateDecision && !lockUpdateDecision.allowed) {
+      return { ok: false, blockedByFocusLock: true, error: lockUpdateDecision.reason };
+    }
     if (quitAndInstallInFlight) return { ok: true, pending: true };
     quitAndInstallInFlight = true;
     isInstallingUpdate = true;
@@ -4143,6 +4391,10 @@ if (acquiredSingleInstanceLock) {
       'backup:restore-package',
       async (event, payload: { filePath: string; rendererPrefs?: BackupRendererPrefs }) => {
         assertMainWindowSender(event, 'backup:restore-package');
+        const lockRestoreDecision = focusLockCoordinator?.getGateDecision('backup-restore');
+        if (lockRestoreDecision && !lockRestoreDecision.allowed) {
+          throw new Error(lockRestoreDecision.reason ?? '当前处于专注锁定中，请先解锁再恢复备份');
+        }
         const filePath = typeof payload?.filePath === 'string' ? payload.filePath.trim() : '';
         if (!filePath) {
           throw new Error('请选择有效的备份文件路径');
@@ -4640,6 +4892,17 @@ if (acquiredSingleInstanceLock) {
   });
 
   app.on('before-quit', (event) => {
+    if (
+      !isInstallingUpdate
+      && focusLockCoordinator
+      && !focusLockCoordinator.getGateDecision('quit').allowed
+    ) {
+      event?.preventDefault?.();
+      isQuitPipelineInFlight = false;
+      trayManager?.cancelQuit();
+      revealMainWindow();
+      return;
+    }
     isQuitPipelineInFlight = true;
     // SHELL-5: 正在执行备份或恢复时阻止提前强杀进程，等待备份/恢复（或自动回滚）完成后再退出。
     if (activeBackupOpPromise && !backupShutdownDrained) {
@@ -5020,6 +5283,10 @@ if (acquiredSingleInstanceLock) {
     notificationManager = null;
     focusSessionRuntime?.dispose();
     focusSessionRuntime = null;
+    focusLockOverlayManager?.dispose();
+    focusLockOverlayManager = null;
+    focusLockCoordinator?.dispose();
+    focusLockCoordinator = null;
     focusFloatingWindowManager?.dispose();
     focusFloatingWindowManager = null;
     if (typeof trayManager?.destroyTray === 'function') {

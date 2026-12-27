@@ -37,6 +37,7 @@ export interface FocusControlToolsDeps {
   focusFloatingManager?: FocusFloatingWindowManager | null;
   getFocusFloatingManager?: () => FocusFloatingWindowManager | null;
   getSnapshot?: () => DBData;
+  checkFocusLockGate?: (action: 'ai-focus-control' | 'cli-focus-control') => { allowed: boolean; reason?: string };
 }
 
 const VALID_MODES = new Set<FocusSessionMode>(['pomodoro', 'custom', 'stopwatch']);
@@ -463,6 +464,20 @@ export const createFocusControlTools = (
         normalizedArgs: args,
         ctx,
         prepare: async () => {
+          const lockDecision = deps.checkFocusLockGate?.(
+            ctx.bypassHitlWithSnapshot ? 'cli-focus-control' : 'ai-focus-control',
+          );
+          if (lockDecision && !lockDecision.allowed) {
+            return {
+              ok: false,
+              outcome: {
+                kind: 'blocked',
+                code: 'permission_denied',
+                message: lockDecision.reason ?? '当前处于专注锁定中，禁止代为暂停专注。',
+                recoverable: false,
+              },
+            };
+          }
           if (!deps.focusRuntime) {
             return { ok: false, outcome: runtimeUnavailable() };
           }
@@ -617,6 +632,20 @@ export const createFocusControlTools = (
         normalizedArgs: args,
         ctx,
         prepare: async () => {
+          const lockDecision = deps.checkFocusLockGate?.(
+            ctx.bypassHitlWithSnapshot ? 'cli-focus-control' : 'ai-focus-control',
+          );
+          if (lockDecision && !lockDecision.allowed) {
+            return {
+              ok: false,
+              outcome: {
+                kind: 'blocked',
+                code: 'permission_denied',
+                message: lockDecision.reason ?? '当前处于专注锁定中，禁止代为结束专注。',
+                recoverable: false,
+              },
+            };
+          }
           if (!deps.focusRuntime) {
             return { ok: false, outcome: runtimeUnavailable() };
           }

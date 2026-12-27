@@ -1,0 +1,425 @@
+export type FocusLockMode = 'off' | 'offscreen' | 'work-focus';
+export type FocusLockListMode = 'blacklist' | 'whitelist';
+export type FocusLockEmergencyUnlockMode = 'cooldown_reason' | 'hold_5s';
+export type FocusLockRuntimePhase = 'inactive' | 'grace' | 'locked' | 'break-paused';
+
+export type FocusLockGateAction =
+  | 'quit'
+  | 'window-close'
+  | 'window-minimize'
+  | 'exit-fullscreen'
+  | 'open-external'
+  | 'open-page'
+  | 'open-settings'
+  | 'ai-focus-control'
+  | 'cli-focus-control'
+  | 'backup-restore'
+  | 'update-install'
+  | 'focus-stop'
+  | 'focus-pause'
+  | 'focus-reset';
+
+export interface FocusLockAppRule {
+  id: string;
+  /** 进程名 / 可执行文件名 / macOS Bundle ID（匹配时自动忽略大小写与 .exe 后缀差异） */
+  name: string;
+  /** 界面展示名（可选） */
+  label?: string;
+  enabled: boolean;
+}
+
+export interface FocusLockSiteRule {
+  id: string;
+  /** 域名或带路径前缀（如 bilibili.com、bilibili.com/video/BV1xx） */
+  pattern: string;
+  label?: string;
+  enabled: boolean;
+}
+
+export interface FocusLockSettings {
+  defaultMode: FocusLockMode;
+  emergencyUnlockMode: FocusLockEmergencyUnlockMode;
+  /** 严格冷静解锁等待秒数（默认 60s） */
+  cooldownSeconds: number;
+  /** 严格冷静解锁最少输入字数（默认 12 字） */
+  minReasonLength: number;
+  /** 轻门槛长按解锁所需秒数（默认 5s） */
+  holdSeconds: number;
+  /** 首分钟无责反悔期秒数（默认 60s） */
+  gracePeriodSeconds: number;
+  /** 番茄钟短休/长休期间自动暂时解锁（默认 true） */
+  pauseDuringBreak: boolean;
+  appListMode: FocusLockListMode;
+  /** 命中受限软件时除遮罩外是否顺手最小化退回任务栏（默认 true） */
+  minimizeBlockedApp: boolean;
+  appRules: FocusLockAppRule[];
+  siteListMode: FocusLockListMode;
+  siteRules: FocusLockSiteRule[];
+  /** 学习例外路径（优先级高于黑名单，例如放行 bilibili.com/video/BV...） */
+  siteAllowExceptions: FocusLockSiteRule[];
+}
+
+export type FocusLockSettingsPatch = Partial<FocusLockSettings>;
+
+export interface FocusLockBlockedAppEvent {
+  appName: string;
+  processName: string;
+  windowTitle?: string;
+  detectedAtMs: number;
+  minimized: boolean;
+}
+
+export interface FocusLockEarlyExitEntry {
+  id: string;
+  exitedAtIso: string;
+  mode: Exclude<FocusLockMode, 'off'>;
+  method: 'grace' | FocusLockEmergencyUnlockMode;
+  reason: string;
+  focusedSeconds: number;
+  selectionLabel?: string;
+}
+
+export interface FocusLockExtensionStatus {
+  connected: boolean;
+  lastHeartbeatAtMs: number | null;
+  extensionVersion?: string;
+  incognitoAllowed?: boolean | null;
+  activeRuleCount?: number;
+  bridgePort: number | null;
+}
+
+export interface FocusLockSnapshot {
+  /** 本次专注是否挂载了锁定模式（休息暂解期间仍为 true，便于恢复专注时自动复锁） */
+  active: boolean;
+  /** 当前瞬间是否正在强制执行锁定（inactive / break-paused 时为 false） */
+  enforcing: boolean;
+  phase: FocusLockRuntimePhase;
+  mode: FocusLockMode;
+  startedAtMs: number | null;
+  graceEndsAtMs: number | null;
+  graceRemainingSeconds: number;
+  emergencyUnlockMode: FocusLockEmergencyUnlockMode;
+  cooldownSeconds: number;
+  minReasonLength: number;
+  holdSeconds: number;
+  blockedAppPrompt: FocusLockBlockedAppEvent | null;
+  blockedHitCount: number;
+  extensionStatus: FocusLockExtensionStatus;
+  seq: number;
+}
+
+export interface FocusLockGateDecision {
+  allowed: boolean;
+  reason?: string;
+}
+
+export interface FocusLockUnlockRequest {
+  method: 'grace' | FocusLockEmergencyUnlockMode;
+  reason?: string;
+  waitedMs?: number;
+  heldMs?: number;
+  stopFocusAfterUnlock?: boolean;
+  saveFocus?: boolean;
+}
+
+export interface FocusLockUnlockResult {
+  ok: boolean;
+  error?: string;
+  snapshot: FocusLockSnapshot;
+  entry?: FocusLockEarlyExitEntry;
+}
+
+export interface FocusLockExtensionPairingInfo {
+  token: string;
+  port: number | null;
+  preferredPorts: readonly number[];
+  connected: boolean;
+  extensionStatus: FocusLockExtensionStatus;
+}
+
+export interface FocusLockExtensionExportResult {
+  ok: boolean;
+  canceled?: boolean;
+  exportedDir?: string;
+  error?: string;
+}
+
+export const FOCUS_LOCK_PREFERRED_BRIDGE_PORTS = [47831, 47832, 47833, 47834, 47835] as const;
+export const FOCUS_LOCK_EXTENSION_HEARTBEAT_TIMEOUT_MS = 15_000;
+export const FOCUS_LOCK_MAX_RULES = 200;
+export const FOCUS_LOCK_MAX_EARLY_EXIT_LOGS = 50;
+
+export const SYSTEM_EXEMPT_PROCESS_NAMES: ReadonlySet<string> = new Set([
+  'lifemanager',
+  'electron',
+  'explorer',
+  'dwm',
+  'searchhost',
+  'searchapp',
+  'shellexperiencehost',
+  'startmenuexperiencehost',
+  'taskmgr',
+  'lockapp',
+  'winlogon',
+  'csrss',
+  'ctfmon',
+  'textinputhost',
+  'applicationframehost',
+  'systemsettings',
+  'sihost',
+  'finder',
+  'com.apple.finder',
+  'loginwindow',
+  'com.apple.loginwindow',
+  'com.apple.systempreferences',
+  'dock',
+  'com.apple.dock',
+  'spotlight',
+  'com.apple.spotlight',
+  'windowserver',
+  'activity monitor',
+  'com.apple.activitymonitor',
+]);
+
+export const FOCUS_LOCK_APP_PRESETS: ReadonlyArray<{ name: string; label: string }> = [
+  { name: 'WeChat.exe', label: '微信' },
+  { name: 'QQ.exe', label: 'QQ' },
+  { name: 'steam.exe', label: 'Steam' },
+  { name: 'Discord.exe', label: 'Discord' },
+  { name: 'Telegram.exe', label: 'Telegram' },
+  { name: 'Douyin.exe', label: '抖音桌面版' },
+  { name: 'bilibili.exe', label: '哔哩哔哩桌面版' },
+  { name: 'CloudMusic.exe', label: '网易云音乐' },
+];
+
+export const FOCUS_LOCK_SITE_PRESETS: ReadonlyArray<{ pattern: string; label: string }> = [
+  { pattern: 'bilibili.com', label: 'B 站（哔哩哔哩）' },
+  { pattern: 'weibo.com', label: '微博' },
+  { pattern: 'xiaohongshu.com', label: '小红书' },
+  { pattern: 'douyin.com', label: '抖音网页版' },
+  { pattern: 'zhihu.com', label: '知乎' },
+  { pattern: 'youtube.com', label: 'YouTube' },
+  { pattern: 'x.com', label: 'X / Twitter' },
+  { pattern: 'reddit.com', label: 'Reddit' },
+];
+
+export const DEFAULT_FOCUS_LOCK_SETTINGS: FocusLockSettings = {
+  defaultMode: 'off',
+  emergencyUnlockMode: 'cooldown_reason',
+  cooldownSeconds: 60,
+  minReasonLength: 12,
+  holdSeconds: 5,
+  gracePeriodSeconds: 60,
+  pauseDuringBreak: true,
+  appListMode: 'blacklist',
+  minimizeBlockedApp: true,
+  appRules: [],
+  siteListMode: 'blacklist',
+  siteRules: [],
+  siteAllowExceptions: [],
+};
+
+const VALID_LOCK_MODES = new Set<FocusLockMode>(['off', 'offscreen', 'work-focus']);
+const VALID_LIST_MODES = new Set<FocusLockListMode>(['blacklist', 'whitelist']);
+const VALID_UNLOCK_MODES = new Set<FocusLockEmergencyUnlockMode>(['cooldown_reason', 'hold_5s']);
+
+const clampInt = (value: unknown, fallback: number, min: number, max: number): number => {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return fallback;
+  }
+  return Math.min(max, Math.max(min, Math.round(value)));
+};
+
+export const normalizeProcessIdentifier = (raw: string): string => {
+  const trimmed = raw.trim().toLowerCase();
+  if (!trimmed) return '';
+  const basename = trimmed.replace(/^.*[\\/]/, '');
+  return basename.endsWith('.exe') ? basename.slice(0, -4) : basename;
+};
+
+export const isSystemExemptProcess = (rawProcessName: string, rawAppName?: string): boolean => {
+  const procNorm = normalizeProcessIdentifier(rawProcessName);
+  if (procNorm && SYSTEM_EXEMPT_PROCESS_NAMES.has(procNorm)) {
+    return true;
+  }
+  if (rawAppName) {
+    const appNorm = normalizeProcessIdentifier(rawAppName);
+    if (appNorm && SYSTEM_EXEMPT_PROCESS_NAMES.has(appNorm)) {
+      return true;
+    }
+  }
+  return false;
+};
+
+export const normalizeSitePattern = (raw: string): string => {
+  let value = raw.trim().toLowerCase();
+  if (!value) return '';
+  value = value.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '');
+  value = value.replace(/^www\./, '');
+  value = value.replace(/#.*$/, '');
+  value = value.replace(/\?.*$/, '');
+  value = value.replace(/\/+$/, '');
+  return value;
+};
+
+const normalizeAppRules = (raw: unknown): FocusLockAppRule[] => {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const result: FocusLockAppRule[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Partial<FocusLockAppRule>;
+    const rawName = typeof rec.name === 'string' ? rec.name.trim() : '';
+    const key = normalizeProcessIdentifier(rawName);
+    if (!key || isSystemExemptProcess(rawName) || seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+    const id = typeof rec.id === 'string' && rec.id.trim()
+      ? rec.id.trim()
+      : `app:${key}`;
+    const label = typeof rec.label === 'string' && rec.label.trim()
+      ? rec.label.trim().slice(0, 48)
+      : undefined;
+    result.push({
+      id,
+      name: rawName.slice(0, 128),
+      ...(label ? { label } : {}),
+      enabled: rec.enabled !== false,
+    });
+    if (result.length >= FOCUS_LOCK_MAX_RULES) break;
+  }
+  return result;
+};
+
+const normalizeSiteRules = (raw: unknown, idPrefix: string): FocusLockSiteRule[] => {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const result: FocusLockSiteRule[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Partial<FocusLockSiteRule>;
+    const rawPattern = typeof rec.pattern === 'string' ? rec.pattern : '';
+    const normalized = normalizeSitePattern(rawPattern);
+    if (!normalized || seen.has(normalized)) {
+      continue;
+    }
+    seen.add(normalized);
+    const id = typeof rec.id === 'string' && rec.id.trim()
+      ? rec.id.trim()
+      : `${idPrefix}:${normalized}`;
+    const label = typeof rec.label === 'string' && rec.label.trim()
+      ? rec.label.trim().slice(0, 48)
+      : undefined;
+    result.push({
+      id,
+      pattern: normalized.slice(0, 256),
+      ...(label ? { label } : {}),
+      enabled: rec.enabled !== false,
+    });
+    if (result.length >= FOCUS_LOCK_MAX_RULES) break;
+  }
+  return result;
+};
+
+export const normalizeFocusLockSettings = (
+  input?: Partial<FocusLockSettings> | null,
+  base: FocusLockSettings = DEFAULT_FOCUS_LOCK_SETTINGS,
+): FocusLockSettings => {
+  const safeBase = base ?? DEFAULT_FOCUS_LOCK_SETTINGS;
+  const src = input && typeof input === 'object' ? input : {};
+  return {
+    defaultMode: VALID_LOCK_MODES.has(src.defaultMode as FocusLockMode)
+      ? (src.defaultMode as FocusLockMode)
+      : (VALID_LOCK_MODES.has(safeBase.defaultMode) ? safeBase.defaultMode : DEFAULT_FOCUS_LOCK_SETTINGS.defaultMode),
+    emergencyUnlockMode: VALID_UNLOCK_MODES.has(src.emergencyUnlockMode as FocusLockEmergencyUnlockMode)
+      ? (src.emergencyUnlockMode as FocusLockEmergencyUnlockMode)
+      : (VALID_UNLOCK_MODES.has(safeBase.emergencyUnlockMode)
+        ? safeBase.emergencyUnlockMode
+        : DEFAULT_FOCUS_LOCK_SETTINGS.emergencyUnlockMode),
+    cooldownSeconds: clampInt(src.cooldownSeconds, safeBase.cooldownSeconds, 15, 300),
+    minReasonLength: clampInt(src.minReasonLength, safeBase.minReasonLength, 6, 120),
+    holdSeconds: clampInt(src.holdSeconds, safeBase.holdSeconds, 3, 15),
+    gracePeriodSeconds: clampInt(src.gracePeriodSeconds, safeBase.gracePeriodSeconds, 30, 120),
+    pauseDuringBreak: typeof src.pauseDuringBreak === 'boolean'
+      ? src.pauseDuringBreak
+      : Boolean(safeBase.pauseDuringBreak),
+    appListMode: VALID_LIST_MODES.has(src.appListMode as FocusLockListMode)
+      ? (src.appListMode as FocusLockListMode)
+      : (VALID_LIST_MODES.has(safeBase.appListMode) ? safeBase.appListMode : 'blacklist'),
+    minimizeBlockedApp: typeof src.minimizeBlockedApp === 'boolean'
+      ? src.minimizeBlockedApp
+      : Boolean(safeBase.minimizeBlockedApp),
+    appRules: src.appRules !== undefined
+      ? normalizeAppRules(src.appRules)
+      : normalizeAppRules(safeBase.appRules),
+    siteListMode: VALID_LIST_MODES.has(src.siteListMode as FocusLockListMode)
+      ? (src.siteListMode as FocusLockListMode)
+      : (VALID_LIST_MODES.has(safeBase.siteListMode) ? safeBase.siteListMode : 'blacklist'),
+    siteRules: src.siteRules !== undefined
+      ? normalizeSiteRules(src.siteRules, 'site')
+      : normalizeSiteRules(safeBase.siteRules, 'site'),
+    siteAllowExceptions: src.siteAllowExceptions !== undefined
+      ? normalizeSiteRules(src.siteAllowExceptions, 'allow')
+      : normalizeSiteRules(safeBase.siteAllowExceptions, 'allow'),
+  };
+};
+
+export const shouldBlockDesktopApp = (
+  processName: string,
+  settings: Pick<FocusLockSettings, 'appListMode' | 'appRules'>,
+  appName?: string,
+): boolean => {
+  if (isSystemExemptProcess(processName, appName)) {
+    return false;
+  }
+  const targetProc = normalizeProcessIdentifier(processName);
+  const targetApp = appName ? normalizeProcessIdentifier(appName) : '';
+  if (!targetProc && !targetApp) {
+    return false;
+  }
+
+  const enabledRules = settings.appRules.filter((rule) => rule.enabled);
+  const matched = enabledRules.some((rule) => {
+    const ruleKey = normalizeProcessIdentifier(rule.name);
+    if (!ruleKey) return false;
+    return targetProc === ruleKey || (targetApp.length > 0 && targetApp === ruleKey);
+  });
+
+  if (settings.appListMode === 'whitelist') {
+    if (enabledRules.length === 0) {
+      return false;
+    }
+    return !matched;
+  }
+  return matched;
+};
+
+export const createInactiveFocusLockSnapshot = (
+  settings: FocusLockSettings = DEFAULT_FOCUS_LOCK_SETTINGS,
+  extensionStatus?: Partial<FocusLockExtensionStatus>,
+  seq = 0,
+): FocusLockSnapshot => ({
+  active: false,
+  enforcing: false,
+  phase: 'inactive',
+  mode: 'off',
+  startedAtMs: null,
+  graceEndsAtMs: null,
+  graceRemainingSeconds: 0,
+  emergencyUnlockMode: settings.emergencyUnlockMode,
+  cooldownSeconds: settings.cooldownSeconds,
+  minReasonLength: settings.minReasonLength,
+  holdSeconds: settings.holdSeconds,
+  blockedAppPrompt: null,
+  blockedHitCount: 0,
+  extensionStatus: {
+    connected: Boolean(extensionStatus?.connected),
+    lastHeartbeatAtMs: extensionStatus?.lastHeartbeatAtMs ?? null,
+    extensionVersion: extensionStatus?.extensionVersion,
+    incognitoAllowed: extensionStatus?.incognitoAllowed ?? null,
+    activeRuleCount: extensionStatus?.activeRuleCount ?? 0,
+    bridgePort: extensionStatus?.bridgePort ?? null,
+  },
+  seq,
+});

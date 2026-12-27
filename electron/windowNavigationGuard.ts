@@ -3,7 +3,7 @@ import path from 'node:path';
 import type { BrowserWindow as ElectronBrowserWindow } from 'electron';
 
 const SAFE_EXTERNAL_PROTOCOLS = new Set(['http:', 'https:', 'mailto:']);
-const AUXILIARY_QUERY_KEYS = ['notes-export', 'focusFloating'] as const;
+const AUXILIARY_QUERY_KEYS = ['notes-export', 'focusFloating', 'focusLockOverlay'] as const;
 const EXTERNAL_OPEN_DEDUP_WINDOW_MS = 1000;
 const EXTERNAL_OPEN_BURST_WINDOW_MS = 2000;
 const EXTERNAL_OPEN_MAX_BURST = 5;
@@ -15,6 +15,8 @@ export interface WindowNavigationGuardOptions {
   allowedFilePaths?: readonly string[];
   /** 是否把安全的外部链接转交给系统默认浏览器打开。 */
   allowExternalOpen?: boolean;
+  /** 动态校验当前是否允许打开外部链接（例如离屏专注锁定中拦截外链）。 */
+  canOpenExternalUrl?: (url: string) => boolean;
   /** 辅助窗口必须保持的查询参数（例如 `{ 'notes-export': '1' }` 或 `{ focusFloating: '1' }`）。 */
   requiredQueryParams?: Readonly<Record<string, string>>;
   /** 主窗口模式下拒绝携带辅助窗口查询参数（如 `?notes-export=1` / `?focusFloating=1`）。 */
@@ -280,6 +282,7 @@ export const attachWindowNavigationGuards = (
     webContents.setWindowOpenHandler(({ url }) => {
       if (
         allowExternalOpen
+        && (options.canOpenExternalUrl ? options.canOpenExternalUrl(url) : true)
         && !isBlockedSameOriginAppUrl(
           url,
           allowedOrigins,
@@ -317,6 +320,7 @@ export const attachWindowNavigationGuards = (
       event.preventDefault();
       if (
         allowExternalOpen
+        && (options.canOpenExternalUrl ? options.canOpenExternalUrl(url) : true)
         && !isBlockedSameOriginAppUrl(
           url,
           allowedOrigins,
