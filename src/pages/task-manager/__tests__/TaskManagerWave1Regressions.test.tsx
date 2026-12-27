@@ -1,6 +1,6 @@
 import React from 'react';
 import '@testing-library/jest-dom';
-import { act, cleanup, fireEvent, render, renderHook, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { message } from 'antd';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Task, TaskOccurrenceRecord } from '../../../types';
@@ -544,7 +544,7 @@ describe('TaskManager Wave 1 regressions (TM-1..TM-19)', () => {
     expect(screen.getByText('完成')).toBeInTheDocument();
   });
 
-  it('TM-7: preserves unsaved Inspector drafts when background refreshes update task props on the same ID', () => {
+  it('TM-7: preserves unsaved Inspector drafts when background refreshes update task props on the same ID', async () => {
     const initialTask = buildTask({
       id: 'task-draft',
       title: '原标题',
@@ -565,11 +565,17 @@ describe('TaskManager Wave 1 regressions (TM-1..TM-19)', () => {
     );
 
     const titleInput = screen.getByLabelText('任务标题');
-    const descInput = screen.getByLabelText('任务说明');
+    const descWrap = screen.getByLabelText('任务说明');
+    const descEditable = await waitFor(() => {
+      const el = descWrap.querySelector('.block-content-editable') as HTMLElement | null;
+      expect(el).toBeInTheDocument();
+      return el!;
+    });
     const estInput = screen.getByLabelText('预估时长（分钟）');
 
     fireEvent.change(titleInput, { target: { value: '未保存的新标题' } });
-    fireEvent.change(descInput, { target: { value: '正在输入的详细复盘' } });
+    descEditable.textContent = '正在输入的详细复盘';
+    fireEvent.input(descEditable);
     fireEvent.change(estInput, { target: { value: '90' } });
 
     // Background refresh delivers a new object reference for the same task ID
@@ -586,7 +592,7 @@ describe('TaskManager Wave 1 regressions (TM-1..TM-19)', () => {
     );
 
     expect(titleInput).toHaveValue('未保存的新标题');
-    expect(descInput).toHaveValue('正在输入的详细复盘');
+    expect(descWrap.querySelector('.block-content-editable')?.textContent).toBe('正在输入的详细复盘');
     expect(estInput).toHaveValue(90);
   });
 

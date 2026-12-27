@@ -270,10 +270,18 @@ describe('TaskManager Wave 1 parity (A-09..12, B-06..08)', () => {
       </AntdApp>,
     );
 
-    expect(container.querySelector('.task-manager-inspector__desc-wrap textarea')).toBeInTheDocument();
-
-    const descInput = screen.getByLabelText('任务说明');
-    fireEvent.change(descInput, { target: { value: '自动保存的新备注' } });
+    let descEditable = container.querySelector('.task-manager-inspector__desc-wrap .block-content-editable') as HTMLElement | null;
+    if (!descEditable) {
+      await act(async () => {
+        await import('../../../components/MarkdownEditor');
+        await Promise.resolve();
+        await vi.advanceTimersByTimeAsync(100);
+      });
+      descEditable = container.querySelector('.task-manager-inspector__desc-wrap .block-content-editable') as HTMLElement | null;
+    }
+    expect(descEditable).toBeInTheDocument();
+    descEditable!.textContent = '自动保存的新备注';
+    fireEvent.input(descEditable!);
     expect(onTaskUpdate).not.toHaveBeenCalled();
 
     await act(async () => {

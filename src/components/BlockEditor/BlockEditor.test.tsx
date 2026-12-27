@@ -110,8 +110,8 @@ describe('BlockEditor Interaction', () => {
     
     // Should add image block
     // "Text" -> "Text" + "Image"
-    // So onChange should contain ![Image](url)
-    expect(onChange).toHaveBeenCalledWith(expect.stringContaining('![Image](http://example.com/image.png)'));
+    // MD-20: avoid hardcoded English alt="Image"; default to empty alt
+    expect(onChange).toHaveBeenCalledWith(expect.stringContaining('![](http://example.com/image.png)'));
   });
 
   it('keeps text when toggling P -> UL via toolbar', async () => {

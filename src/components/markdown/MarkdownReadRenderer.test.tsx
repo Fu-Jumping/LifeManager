@@ -62,10 +62,10 @@ vi.mock('@mdxeditor/editor', async () => {
       setMarkdown: mockControl.setMarkdown,
     }));
 
-    // 模拟真实 RealmWithPlugins.useMemo 在渲染期间同步触发 onError 的场景
+    // 模拟真实 RealmWithPlugins.useMemo 在渲染期间同步触发 onError 的场景（兼容转义后的尖括号与原串）
     const hasInvalidMdxSyntax =
       mockControl.mode === 'error-on-render'
-      && /<姓名>|Array<string>|<div>unclosed/i.test(markdown);
+      && /<姓名>|Array\\?<string>|<div>unclosed/i.test(markdown);
 
     if (hasInvalidMdxSyntax) {
       onError?.({
@@ -87,7 +87,7 @@ vi.mock('@mdxeditor/editor', async () => {
     }
 
     ReactMod.useEffect(() => {
-      if (mockControl.mode === 'error-async' && /<姓名>|Array<string>|<div>unclosed/i.test(markdown)) {
+      if (mockControl.mode === 'error-async' && /<姓名>|Array\\?<string>|<div>unclosed/i.test(markdown)) {
         const timer = setTimeout(() => {
           onError?.({
             error: 'Async MDX parse failure',

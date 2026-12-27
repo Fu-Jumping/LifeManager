@@ -30,7 +30,7 @@ describe('Round 4 Slice E — BlockEditor & Markdown Security/Integrity', () => 
 
     expect(onChange).toHaveBeenCalled();
     const lastMd = onChange.mock.calls[onChange.mock.calls.length - 1][0] as string;
-    expect(lastMd).toBe('# Array&lt;string&gt;');
+    expect(lastMd).toBe('# Array<string>');
     expect(editable.querySelector('string')).toBeNull();
   });
 
@@ -53,7 +53,7 @@ describe('Round 4 Slice E — BlockEditor & Markdown Security/Integrity', () => 
     expect(onChange).toHaveBeenCalled();
     const lastMd = onChange.mock.calls[onChange.mock.calls.length - 1][0] as string;
     expect(lastMd.split('\n')).toHaveLength(3);
-    expect(lastMd).toContain('第一行&lt;img src=x onerror=alert(1)&gt;');
+    expect(lastMd).toContain('第一行<img src=x onerror=alert(1)>');
     expect(container.querySelectorAll('img')).toHaveLength(0);
   });
 

@@ -113,15 +113,19 @@ describe('markdownUtils', () => {
       expect(end - start).toBeLessThan(100); 
     });
 
-    it('keeps the legacy BlockEditor parser line-based for markdown-like clipboard samples', () => {
+    it('parses GFM tables as structured table blocks and preserves callouts and wikilinks', () => {
       const input = ['> [!NOTE]', 'wikilink: [[未正式支持]]', '| 名称 | 说明 |', '| --- | --- |', '| A | B |'].join('\n');
       const blocks = parseMarkdown(input);
 
-      expect(blocks.map((block) => block.type)).toEqual(['blockquote', 'p', 'p', 'p', 'p']);
+      expect(blocks.map((block) => block.type)).toEqual(['blockquote', 'p', 'table']);
       expect(blocks[0].content).toBe('[!NOTE]');
       expect(blocks[1].content).toBe('wikilink: [[未正式支持]]');
-      expect(blocks[2].content).toBe('| 名称 | 说明 |');
+      expect(blocks[2].tableRows).toEqual([
+        ['名称', '说明'],
+        ['A', 'B'],
+      ]);
       expect(serializeMarkdown(blocks)).toContain('wikilink: [[未正式支持]]');
+      expect(serializeMarkdown(blocks)).toContain('| 名称 | 说明 |');
     });
   });
 
@@ -166,7 +170,7 @@ describe('markdownUtils', () => {
       expect(serializeMarkdown(blocks)).toBe('Text **bold**\nText **bold**');
     });
 
-    it('preserves escaped literal <tag angle brackets while decoding plain-text entities', () => {
+    it('decodes entities without polluting literal <tag> angle brackets into &lt;&gt; on round-trip', () => {
       const blocks: Block[] = [
         { id: '1', type: 'p', content: '&lt;script&gt;alert(1)&lt;/script&gt;' },
         { id: '2', type: 'p', content: 'Array&lt;string&gt; and &lt;div' },
@@ -174,8 +178,8 @@ describe('markdownUtils', () => {
         { id: '4', type: 'p', content: '&gt; [!NOTE]' },
       ];
       expect(serializeMarkdown(blocks)).toBe([
-        '&lt;script&gt;alert(1)&lt;/script&gt;',
-        'Array&lt;string&gt; and &lt;div',
+        '<script>alert(1)</script>',
+        'Array<string> and <div',
         '1 < 2 and "AT&T" \'ok\'',
         '> [!NOTE]',
       ].join('\n'));
@@ -200,8 +204,8 @@ describe('markdownUtils', () => {
       ].join('\n'));
 
       const roundTripped = parseMarkdown('Array&lt;string&gt; &amp; Array\\<number>');
-      expect(roundTripped[0]?.content).toBe('Array&lt;string&gt; &amp; Array&lt;number&gt;');
-      expect(serializeMarkdown(roundTripped)).toBe('Array&lt;string&gt; & Array&lt;number&gt;');
+      expect(roundTripped[0]?.content).toBe('Array&amp;lt;string&amp;gt; &amp;amp; Array&lt;number&gt;');
+      expect(serializeMarkdown(roundTripped)).toBe('Array&lt;string&gt; &amp; Array<number>');
     });
   });
 

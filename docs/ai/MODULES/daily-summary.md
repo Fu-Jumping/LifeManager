@@ -50,13 +50,17 @@
 - 睡眠与饮水聚合统一消费 `src/services/wellnessTrends.ts`（`dedupeSleepRecordsByDate`、`isNapOnlySleepRecord`、`resolveNetSleepDurationMinutes`、`resolveTotalNapDurationMinutes`），首页睡眠卡（「近 7 天平均」）与 `dailySummaryExport.ts`、健康记录、统计页口径完全对齐
 - 关闭设置中 `sections.tomorrow` 时隐藏第 4 格，不再残留静态明日计划计数
 
-### 2.2 日记保存链路与草稿防丢
+### 2.2 日记保存链路、草稿防丢与模板库（2026-12-27 更新）
 
 仍通过 `journalLibrary` 命令边界保存，不直接整块覆写 `journals`：
 
 - `src/services/journalLibrary.ts`
 - `window.journalLibraryAPI.upsertEntry`
-- 切页或切换日期时，仅在草稿写入队列彻底落盘成功后才调用 `clearRendererDirty`，落盘失败时保留本地草稿并弹提示；若日记板块已隐藏，则不再主动初始化今日日记模板
+- 切页或切换日期时，仅在草稿写入队列彻底落盘成功后才调用 `clearRendererDirty`，落盘失败时保留本地草稿并弹提示；崩溃恢复草稿会立即排期落盘。
+- 若日记板块隐藏、`autoApplyOnNewDay === false`、无有效默认模板或命中清库单次保护标记 `sessionStorage['lifemanager:skip-auto-template-once']`，则不再主动向 `db.journals` 写入空 `{ lifeLog: '' }` 幽灵记录。
+- 日记模板库单一数据源已迁入 SQLite `settings.dailySummary.journalTemplates`（`PersistedJournalTemplateStore`，`version: 2`），通过 `src/services/dailyJournalTemplates.ts` + `src/hooks/useDailyJournalTemplates.ts` 在每日总结与日记库间实时共享；自动兼容迁移旧 `localStorage` 双键（`dailyJournalTemplatesV1` / `dailyJournalTemplate`），损坏 JSON 会保留备份键，重置默认设置保留自定义模板。
+- 模板变量替换采用单遍正则回调，避免 `$&`/`$$`/二级注入；睡眠变量兼容纯小睡记录，时长统一为中文格式。
+- `HomeTemplateStudioModal` 升级为所见即所得 `TemplateRichEditor`（5 种语义图标行内可删动态芯片、IME 保护、双向规范 Markdown 转换、400ms 自动保存与关窗 flush、非 `<pre>` 实时预览、预设只读复制与源码切换、删除确认独立栏且 `Esc` 优先取消）；`PaperModal` 支持 `stackLevel: 1 | 2 | 3` 三级叠层，顶部横幅位于弹窗之下；共用样式抽离为 `src/components/templates/JournalTemplateModals.css`。
 
 ### 2.3 今日缺失日记的局部补建
 

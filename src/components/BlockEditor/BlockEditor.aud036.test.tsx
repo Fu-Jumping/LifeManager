@@ -43,7 +43,7 @@ describe('AUD-036 BlockEditor, BlockItem & inline link XSS sanitization', () => 
     expect(clean).not.toContain('<svg');
     expect(clean).toContain('恶意链接');
     expect(clean).toContain('本地协议链接');
-    expect(clean).toContain('color: red');
+    expect(clean).not.toContain('color: red');
     expect(clean).toContain('脏样式文本');
     expect(clean).not.toContain('background-image');
   });

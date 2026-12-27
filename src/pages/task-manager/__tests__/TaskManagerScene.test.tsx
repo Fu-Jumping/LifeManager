@@ -883,7 +883,7 @@ describe('TaskManagerScene paper workbench contract', () => {
     expect(screen.getByTestId('task-manager-table-row')).toHaveClass('task-manager-table-row--selected');
 
     expect(within(inspector).getByLabelText('任务标题')).toHaveValue('准备明天的周会汇报');
-    expect(within(inspector).getByLabelText('任务说明')).toHaveValue('梳理任务管理改动细节');
+    expect(await within(within(inspector).getByLabelText('任务说明')).findByText('梳理任务管理改动细节')).toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId('task-manager-inspector-check'));
     expect(onTaskUpdate).toHaveBeenCalledWith(expect.objectContaining({ id: 'task-selected', status: 'completed' }));

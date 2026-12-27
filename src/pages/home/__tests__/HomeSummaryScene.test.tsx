@@ -123,7 +123,7 @@ describe('HomeSummaryScene layout', () => {
 
     const sharedEditorBlock = getCssBlock(
       sceneCss,
-      /\.lm-home-journal__editor \.ProseMirror,\s*\.lm-home-journal__editor \.block-content-editable,\s*\.lm-home-journal__editor \.block-item,\s*\.lm-home-journal__editor \.block-content\s*\{([\s\S]*?)\n\}/,
+      /\.lm-home-journal__editor \.ProseMirror,\s*\.lm-home-journal__editor \.block-content-editable,\s*\.lm-home-journal__editor \.block-item:not\(\.blockquote-wrapper\),\s*\.lm-home-journal__editor \.block-content\s*\{([\s\S]*?)\n\}/,
     );
     expect(sharedEditorBlock).not.toContain('min-height: 100%');
     expect(sharedEditorBlock).not.toContain('font-size: 14px');

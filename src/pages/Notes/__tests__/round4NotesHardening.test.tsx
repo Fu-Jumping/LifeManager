@@ -386,13 +386,14 @@ describe('Round 4 Slice E — Notes Editor, Outline & Path Hardening', () => {
         },
       });
 
-      // Original document must NOT be overwritten with only the pasted snippet
+      // Original document must NOT be overwritten with only the pasted snippet,
+      // and per MD-11 paste failure MUST NOT destroy/remount the whole editor instance.
       expect(onChange).not.toHaveBeenCalled();
-      expect(mdxState.mountCount).toBe(2);
+      expect(mdxState.mountCount).toBe(1);
       expect(mdxState.lastProps?.markdown).toBe(originalNote);
       expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('源码模式'));
 
-      // Subsequent WYSIWYG edits after clean remount still save normally
+      // Subsequent WYSIWYG edits after clean fallback still save normally
       act(() => {
         mdxState.lastProps?.onChange?.(`${originalNote}\n新增一行`, false);
       });
@@ -415,7 +416,7 @@ describe('Round 4 Slice E — Notes Editor, Outline & Path Hardening', () => {
       });
 
       expect(onChange).not.toHaveBeenCalled();
-      expect(mdxState.mountCount).toBe(3);
+      expect(mdxState.mountCount).toBe(1);
       expect(warnSpy).toHaveBeenCalledTimes(1);
 
       // Outside paste: paired onChange echoing error payload source must neither clear alert nor propagate

@@ -109,7 +109,12 @@ Markdown 文件只是镜像层，由 `electron/journalLibrary.ts` 负责：
   - 左栏默认 `248px`，可收起，可在 `248-420px` 拖拽 / 键盘调宽；主文件树为 `PrototypeFileTree`，保留右键菜单、拖拽移动与只读模式；
   - 右栏按需大纲解析当前 Markdown 的 1–4 级标题，点击滚动当前编辑器；大纲顶部恢复对称 `14px` 内边距；
   - MDXEditor 继续承载真实编辑 / 阅读，通过 `showTitlebar={false}` 隐藏旧标题栏，避免与 `notes-stage-head` 重复；
-  - 深色暖炭下补齐顶栏、文件树、正文、代码块、引用块、行内工具栏、滚动条与大纲对比度。
+  - 2026-12-27 模板与 Markdown 全链路修复升级：
+  - 日记库彻底接入共享 `useDailyJournalTemplates()`（SQLite `settings.dailySummary.journalTemplates`），支持多模板下拉菜单、「存为模板」、「管理模板」、共用 `HomeTemplateStudioModal` / `HomeTemplateApplyModal`、按目标日期动态展开变量，且严格校验 `openFile` / `updateDraft` 返回值。
+  - `@mdxeditor/editor@3.52.4` 补齐空语言及全部常用别名 + 低优先级 fallback `CodeBlockEditorDescriptor`、`escapeUnknownTextDirectives: true`、`normalizeMarkdownForMdxEditor` / `restoreMarkdownAfterMdxSerialize`（保护代码块/行内代码、裸尖括号、HTML5 void 标签、注释与畸形 Frontmatter，防止往返转义污染 URL/LaTeX/双链/待办）、`ErrorBoundary` 兜底与 KaTeX 数学公式。
+  - DOM 净化器停止截断未闭合普通标签，放行 `codeMirrorToolbar`、表格 `tfoot` 添加行与 `.cm-search`。
+  - CSP `img-src` 放行 `https: http:`；主进程支持 `.avif` 魔数校验并对 `.svg` 附加 `Content-Security-Policy: sandbox`；新增受控图片上传通道 `notes:save-image-asset`（写入笔记同级 `assets/`）与 `media:save-managed-bytes`（`category: 'journal'`，写入 `userData/media/journal/`）。
+  - 提升 `.mdxeditor-popup-container` 样式优先级，补齐 CodeMirror 亮/暗高亮、暗色 Admonition 对比度、表格 wrapper 横滚与跨页表头、`@media print` 分页重置及 PDF 等待 CodeMirror 挂载。
 
 
 ## 4. 高频修改场景

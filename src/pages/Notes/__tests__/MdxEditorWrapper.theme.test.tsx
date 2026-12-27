@@ -232,7 +232,7 @@ describe('MdxEditorWrapper theme and state binding', () => {
     expect(mdxEditorMethods.insertMarkdown).toHaveBeenCalledWith('# 标题\n\n- [ ] 待办');
   });
 
-  it('lets HTML clipboard content follow the default browser route', () => {
+  it('prefers Markdown-like plain text over rich HTML clipboard content (MD-11)', () => {
     isDarkMode = true;
     const { container } = render(
       <MdxEditorWrapper markdown="x" fileName="C:\\notes\\a.md" onChange={() => {}} isSaving={false} />,
@@ -255,8 +255,8 @@ describe('MdxEditorWrapper theme and state binding', () => {
       },
     });
 
-    expect(result).toBe(true);
-    expect(mdxEditorMethods.insertMarkdown).not.toHaveBeenCalled();
+    expect(result).toBe(false);
+    expect(mdxEditorMethods.insertMarkdown).toHaveBeenCalledWith('# 标题\n\n- 列表项');
   });
 
   it('syncs external markdown updates (e.g. applying a journal template) into the live MDXEditor instance', () => {

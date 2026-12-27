@@ -234,9 +234,13 @@ describe('Batch 2G — Modern Web CSS, Focus Management & Accessibility', () => 
 
     it('adds aria-label to MarkdownReadRenderer fallback readonly task checkboxes', async () => {
       vi.resetModules();
-      vi.doMock('./components/markdown/markdownRendererPlugins', () => ({
-        createMarkdownReadPlugins: () => [],
-      }));
+      vi.doMock('./components/markdown/markdownRendererPlugins', async (importOriginal) => {
+        const actual = await importOriginal<typeof import('./components/markdown/markdownRendererPlugins')>();
+        return {
+          ...actual,
+          createMarkdownReadPlugins: () => [],
+        };
+      });
       vi.doMock('@mdxeditor/editor', () => ({
         MDXEditor: ({ onError }: { onError?: (err: { error: string }) => void }) => {
           React.useEffect(() => {

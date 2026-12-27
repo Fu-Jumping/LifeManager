@@ -494,7 +494,7 @@ describe('captureElementToPngDataUrl', () => {
       await expect(captureElementToPngDataUrl(element, { frameCount: 1 })).resolves.toBe('data:image/png;base64,pass1-ok');
       expect(toastSpy).toHaveBeenCalledWith({
         type: 'warning',
-        content: '已跳过 1 张无法读取的外部图片',
+        content: '已跳过 1 张无法读取的网络图片',
       });
     } finally {
       warnSpy.mockRestore();

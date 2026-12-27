@@ -156,7 +156,7 @@ Notes 仍然是纯文件工作区。标签保存在笔记根目录：
 - 云同步退役后，历史遗留的 `sync` 与 `syncMetadata` 键会在 `src/shared/settings.ts` 合并/规范化时被自动剥离，不再持久化
 - 在本地完整备份体系中（`src/types/backup.ts`）：
   - `DBData.settings` 随 `lifemanager.db`（或 JSON 快照）一并备份与恢复
-  - 额外安全偏好单独打包为 `backup-prefs.json`：`BackupSafeStorePrefs`（`aiWebSearchConfig`、`focusFloatingWindowDisplay`）与 `BackupRendererPrefs`（`dailyJournalTemplate`、`focusSettings`、`sidebarOrder`、`sidebarOrderVersion`、`sidebarCollapsed`、`notesShowTags`、`customBackgrounds`、`customNoises`）
+  - 额外安全偏好单独打包为 `backup-prefs.json`：`BackupSafeStorePrefs`（`aiWebSearchConfig`、`focusFloatingWindowDisplay`）与 `BackupRendererPrefs`（`dailyJournalTemplate`、`dailyJournalTemplatesV1`、`focusSettings`、`sidebarOrder`、`sidebarOrderVersion`、`sidebarCollapsed`、`notesShowTags`、`customBackgrounds`、`customNoises`）；新版模板主数据源位于 `DBData.settings.dailySummary.journalTemplates`（SQLite `settings_kv`），`dailyJournalTemplatesV1` 仅作旧备份兼容吸收
   - `safeStorage` 加密的 AI 与联网搜索 API Key 永久排除在备份包之外（`secretsExcluded: true`）
 
 `AppSettings` 结构较大，重点分区有：

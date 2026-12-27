@@ -138,6 +138,7 @@ describe('JournalLibrary prototype workbench scene', () => {
   });
 
   it('persists mood, star and template actions through real handlers', async () => {
+    localStorage.setItem('dailyJournalTemplate', '# 模板');
     render(
       <AntdApp>
         <JournalLibraryWorkspace />
@@ -153,13 +154,13 @@ describe('JournalLibrary prototype workbench scene', () => {
     fireEvent.click(screen.getByRole('button', { name: '收藏此日记' }));
     expect(hookState.updateJournalMeta).toHaveBeenCalledWith('2026-05-10', { starred: true });
 
-    localStorage.setItem('dailyJournalTemplate', '# 模板');
     fireEvent.click(screen.getByRole('button', { name: '套用或管理日记模板' }));
-    fireEvent.click(await screen.findByText('套用日记模板'));
+    const applyItem = await screen.findByText('我的默认模板（默认）');
+    fireEvent.click(applyItem);
     expect(hookState.updateDraft).not.toHaveBeenCalled();
 
     const confirmDialog = await screen.findByRole('dialog');
-    fireEvent.click(within(confirmDialog).getByRole('button', { name: '覆盖当前内容' }));
+    fireEvent.click(within(confirmDialog).getByRole('button', { name: '替换当前内容' }));
     await waitFor(() => {
       expect(hookState.updateDraft).toHaveBeenCalledWith(
         'G:\\LifeManager\\Journals\\2026\\2026-05-10.md',

@@ -121,7 +121,7 @@ describe('Wave 1 early-Dec prototype parity (home & BUG-01)', () => {
     fireEvent.click(screen.getByTestId('home-template-duplicate-preset-btn'));
     expect(onSaveStore).toHaveBeenCalledTimes(1);
     fireEvent.click(await screen.findByTestId('home-template-chip-focusDuration'));
-    expect((screen.getByTestId('home-template-content-input') as HTMLTextAreaElement).value).toContain('{{focusDuration}}');
+    expect(screen.getByTestId('home-template-content-input').getAttribute('data-canonical-markdown')).toContain('{{focusDuration}}');
 
     const onAppend = vi.fn();
     const onReplace = vi.fn();

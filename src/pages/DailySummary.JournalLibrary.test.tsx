@@ -507,11 +507,11 @@ describe('DailySummary journal library integration', () => {
 
     const editor = await getPrimaryEditor();
     await waitFor(() => {
-      expect(upsertEntryMock).toHaveBeenCalledWith({
+      expect(upsertEntryMock).toHaveBeenCalledWith(expect.objectContaining({
         date: '2026-03-18',
-        lifeLog: '',
         createIfMissing: true,
-      });
+        lifeLog: expect.stringContaining('晚间复盘'),
+      }));
     });
 
     // User immediately starts typing before createIfMissing resolves

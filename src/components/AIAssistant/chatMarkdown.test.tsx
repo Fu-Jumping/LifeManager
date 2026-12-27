@@ -130,12 +130,11 @@ describe('renderChatMarkdown fence 语言解析（流式渲染域）', () => {
     });
   });
 
-  it('renders an unclosed mermaid fence as a plain code block (streaming tolerance)', () => {
+  it('renders an unclosed mermaid fence as a pending mermaid block during streaming (MD-31)', () => {
     const host = renderBlocks('```mermaid\ngraph TD\nA-->B');
 
-    expect(host.querySelector('[data-testid="ai-chat-mermaid"]')).toBeNull();
-    expect(host.querySelector('pre')?.textContent).toContain('graph TD');
-    expect(host.textContent).toContain('mermaid');
+    expect(host.querySelector('[data-testid="ai-chat-mermaid"]')).toBeTruthy();
+    expect(host.textContent).toContain('图表生成中');
   });
 
   it('renders a ts fence with the normalized typescript badge', () => {
@@ -480,7 +479,7 @@ describe('Phase C2 富文本扩展（链接安全、行内扩展、KaTeX、表�
 
     const unclosedHost = renderBlocks(`\`\`\`chart\n${chartJson}`);
     expect(unclosedHost.querySelector('figure.aiwb-minichart')).toBeNull();
-    expect(unclosedHost.querySelector('pre')).toBeInTheDocument();
+    expect(unclosedHost.querySelector('.aiwb-minichart--pending')).toBeInTheDocument();
   });
 
   it('preserves splitChatMarkdownChunks concatenation and DOM equivalence across all rich blocks', () => {

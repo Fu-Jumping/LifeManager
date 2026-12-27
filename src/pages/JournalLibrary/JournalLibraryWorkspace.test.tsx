@@ -527,12 +527,12 @@ describe('JournalLibraryWorkspace', () => {
     await clickOpenToday();
 
     await waitFor(() => {
-      expect(upsertEntryMock).toHaveBeenCalledWith({
+      expect(upsertEntryMock).toHaveBeenCalledWith(expect.objectContaining({
         date: '2026-03-18',
-        lifeLog: '',
         showInLibrary: true,
         createIfMissing: true,
-      });
+        lifeLog: expect.stringContaining('晚间复盘'),
+      }));
     });
     await waitFor(() => {
       expect(readFileMock).toHaveBeenLastCalledWith('C:\\Journals\\2026\\2026-03\\2026-03-18.md');
@@ -761,50 +761,62 @@ describe('JournalLibraryWorkspace', () => {
 
     // 1) 取消不改动
     const findActiveTemplateDialog = async () => {
-      const dialogs = await screen.findAllByRole('dialog');
-      return dialogs.find((el) => !el.classList.contains('ant-zoom-leave')) ?? dialogs[dialogs.length - 1];
+      return waitFor(() => {
+        const dialogs = screen.queryAllByRole('dialog').filter(
+          (el) => !el.classList.contains('ant-zoom-leave') && el.getAttribute('aria-hidden') !== 'true',
+        );
+        const match = dialogs.find((el) => within(el).queryByRole('button', { name: '替换当前内容' }));
+        expect(match).toBeTruthy();
+        return match!;
+      });
     };
 
     fireEvent.click(screen.getByRole('button', { name: '套用或管理日记模板' }));
-    fireEvent.click(await screen.findByRole('menuitem', { name: '套用日记模板' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: '我的默认模板（默认）' }));
     let dialog = await findActiveTemplateDialog();
-    expect(dialog.closest('.paper-modal-compat')).toBeTruthy();
+    expect(dialog.querySelector('.paper-modal__shell') || dialog.closest('.paper-modal-root')).toBeTruthy();
     fireEvent.click(within(dialog).getByRole('button', { name: '取消' }));
     await waitFor(() => {
-      expect(dialog).toHaveClass('ant-zoom-leave');
+      expect(dialog.closest('.paper-modal-root')?.classList.contains('is-closing') || !document.body.contains(dialog)).toBe(true);
     });
     expect(screen.getByRole('textbox', { name: 'journal-editor' })).toHaveValue('现有正文');
 
     // 2) 追加到末尾
     fireEvent.click(screen.getByRole('button', { name: '套用或管理日记模板' }));
-    fireEvent.click(await screen.findByRole('menuitem', { name: '套用日记模板' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: '我的默认模板（默认）' }));
     dialog = await findActiveTemplateDialog();
     fireEvent.click(within(dialog).getByRole('button', { name: '追加到末尾' }));
     await waitFor(() => {
       expect(screen.getByRole('textbox', { name: 'journal-editor' })).toHaveValue('现有正文\n\n## 模板段落');
     });
 
-    // 3) 覆盖当前内容
+    // 3) 替换当前内容
     fireEvent.click(screen.getByRole('button', { name: '套用或管理日记模板' }));
-    fireEvent.click(await screen.findByRole('menuitem', { name: '套用日记模板' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: '我的默认模板（默认）' }));
     dialog = await findActiveTemplateDialog();
-    fireEvent.click(within(dialog).getByRole('button', { name: '覆盖当前内容' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: '替换当前内容' }));
     await waitFor(() => {
       expect(screen.getByRole('textbox', { name: 'journal-editor' })).toHaveValue('## 模板段落');
     });
 
-    // 4) 空正文直接套用，不弹窗
+    // 4) 空正文直接套用，不弹窗（过滤掉退出动画期间 aria-hidden 的关闭中弹层）
+    const getOpenDialogs = () => screen.queryAllByRole('dialog').filter((el) => (
+      !el.classList.contains('ant-zoom-leave')
+      && el.getAttribute('aria-hidden') !== 'true'
+      && !el.querySelector('.paper-modal__shell[aria-hidden="true"]')
+      && !el.closest('.paper-modal-root')?.classList.contains('paper-modal-root--closing')
+      && el.style.display !== 'none'
+    ));
     fireEvent.change(screen.getByRole('textbox', { name: 'journal-editor' }), { target: { value: '   ' } });
-    const dialogsBeforeEmptyApply = screen.queryAllByRole('dialog').filter(
-      (el) => !el.classList.contains('ant-zoom-leave'),
-    );
-    expect(dialogsBeforeEmptyApply).toHaveLength(0);
+    await waitFor(() => {
+      expect(getOpenDialogs()).toHaveLength(0);
+    });
     fireEvent.click(screen.getByRole('button', { name: '套用或管理日记模板' }));
-    fireEvent.click(await screen.findByRole('menuitem', { name: '套用日记模板' }));
-    expect(
-      screen.queryAllByRole('dialog').filter((el) => !el.classList.contains('ant-zoom-leave')),
-    ).toHaveLength(0);
-    expect(screen.getByRole('textbox', { name: 'journal-editor' })).toHaveValue('## 模板段落');
+    fireEvent.click(await screen.findByRole('menuitem', { name: '我的默认模板（默认）' }));
+    expect(getOpenDialogs()).toHaveLength(0);
+    await waitFor(() => {
+      expect(screen.getByRole('textbox', { name: 'journal-editor' })).toHaveValue('## 模板段落');
+    });
   });
 
   it('JNL-03: locks concurrent today creation, disables buttons while pending, and respects dayStartHour', async () => {
@@ -879,12 +891,12 @@ describe('JournalLibraryWorkspace', () => {
     await waitFor(() => {
       expect(upsertEntryMock).toHaveBeenCalledTimes(1);
     });
-    expect(upsertEntryMock).toHaveBeenCalledWith({
+    expect(upsertEntryMock).toHaveBeenCalledWith(expect.objectContaining({
       date: '2026-03-17',
-      lifeLog: '',
       showInLibrary: true,
       createIfMissing: true,
-    });
+      lifeLog: expect.stringContaining('晚间复盘'),
+    }));
     expect(container.querySelector('#notes-new-btn')).toBeDisabled();
     expect(screen.getByRole('button', { name: '回到今天' })).toBeDisabled();
 
@@ -1107,8 +1119,8 @@ describe('JournalLibraryWorkspace', () => {
     // Empty body blocks saving template
     fireEvent.change(editor, { target: { value: '   ' } });
     fireEvent.click(screen.getByRole('button', { name: '套用或管理日记模板' }));
-    fireEvent.click(await screen.findByRole('menuitem', { name: '用当前内容更新模板' }));
-    expect(await screen.findByText('当前日记正文为空，无法保存为空模板')).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('menuitem', { name: '存为模板' }));
+    expect(await screen.findByText(/当前日记正文为空|当前内容为空/)).toBeInTheDocument();
 
     // More menu wires reveal API
     fireEvent.click(screen.getByRole('button', { name: '更多排版与文档设置' }));

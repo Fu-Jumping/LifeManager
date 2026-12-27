@@ -122,8 +122,8 @@ describe('Batch 3B AUD-210: BlockEditor markdown round-trip & safe callers', () 
     );
 
     const quotes = container.querySelectorAll('blockquote');
-    expect(quotes.length).toBe(2);
-    expect(quotes[0]?.textContent).toBe('引用行');
+    expect(quotes.length).toBe(1);
+    expect(quotes[0]?.textContent).toContain('引用行');
     expect(container.querySelector('em')?.textContent).toBe('斜体');
     expect(container.querySelector('del')?.textContent).toBe('删除');
     expect(container.querySelector('code')?.textContent).toBe('行内代码');
