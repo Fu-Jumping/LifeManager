@@ -183,6 +183,7 @@ export const ConversationSidebar = ({
           >
             <PlusIcon size={15} strokeWidth={2.2} />
             <span>新对话</span>
+            <kbd className="aiwb-sidebar__kbd" aria-hidden="true">Ctrl+Shift+N</kbd>
           </button>
           <label className="aiwb-sidebar__search">
             <SearchIcon size={13} strokeWidth={2.1} />

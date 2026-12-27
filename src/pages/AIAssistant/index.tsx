@@ -8,6 +8,13 @@ import { ComposerBar, type ComposerBarHandle } from '../../components/AIAssistan
 import { ConversationSidebar } from '../../components/AIAssistant/ConversationSidebar';
 import { InspectorPanel } from '../../components/AIAssistant/InspectorPanel';
 import { ChatInfoBar } from '../../components/AIAssistant/ChatInfoBar';
+import { ChatToast } from '../../components/AIAssistant/ChatToast';
+import { extractSessionContextReads } from '../../components/AIAssistant/aiConversationContext';
+import {
+  applyPermissionPatchWithRollback,
+  type AIPermissionPatch,
+  type AIPermissionSnapshot,
+} from '../../components/AIAssistant/permissionPrivacyUtils';
 import { MemoryCenterModal } from '../../components/AIAssistant/MemoryCenterModal';
 import { StartupDotMatrixBackground } from '../../components/AIAssistant/StartupDotMatrixBackground';
 import {
@@ -30,6 +37,7 @@ import {
   useAIChatModelOptions,
 } from '../../components/AIAssistant/useAIChatModelOptions';
 import { mergeAIModelOptions } from '../../components/AIAssistant/modelSelectUtils';
+import { saveSettings } from '../../commands/settings';
 import { isAgentRuntimeAvailable } from '../../services/aiAgentBridge';
 import { DB_UPDATED_EVENT } from '../../services/dbEvents';
 import { showGlobalToast } from '../../services/globalToast';
@@ -43,11 +51,12 @@ import { readSettingsSnapshot } from '../../services/settingsSnapshot';
 import { toUserFriendlyErrorMessage } from '../../shared/ai/userFacingCopy';
 import { isImeComposingEvent } from '../../utils/interactionGuards';
 import { hasVisibleAntdOverlay } from '../../utils/overlayVisibility';
-import type { AISecretStatus } from '../../shared/ai/providerTypes';
+import type { AIProviderPreset, AISecretStatus } from '../../shared/ai/providerTypes';
 import type {
   AIActionExecution,
   AIAssistantEntryContext,
   AIAssistantSurfaceMode,
+  AIAttachedLocalRef,
   AIChatSession,
   AIReplyLength,
 } from '../../types/ai';
@@ -129,6 +138,7 @@ export interface AIAssistantPageProps {
   surfaceMode?: AIAssistantSurfaceMode;
   isSurfaceActive?: boolean;
   onOpenSettings?: () => void;
+  onOpenAISettings?: (presetId?: AIProviderPreset) => void;
   onNavigateToPage?: (pageKey: string) => void;
   onReturnToSource?: (entryContext?: AIAssistantEntryContext | null) => void;
   entryContext?: AIAssistantEntryContext | null;
@@ -218,6 +228,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   surfaceMode = 'workbench',
   isSurfaceActive = true,
   onOpenSettings,
+  onOpenAISettings,
   onNavigateToPage,
   onReturnToSource,
   entryContext = null,
@@ -238,12 +249,25 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   });
 
   const savingNoteMessageIdsRef = useRef<Set<string>>(new Set());
+  const deleteUndoTimerRef = useRef<number | null>(null);
   const storeBridgeRef = useRef<SessionStoreBridgeCallbacks | null>(null);
   const composerHandleRef = useRef<ComposerBarHandle | null>(null);
   const turnRunnerRef = useRef<AgentTurnRunner | null>(null);
   const surfaceOwnerIdRef = useRef<string>(
     `ai-surface:${surfaceMode}:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`,
   );
+  const [attachedRefs, setAttachedRefs] = useState<AIAttachedLocalRef[]>([]);
+  const [openPermissionsSignal, setOpenPermissionsSignal] = useState(0);
+  const [webSearchConfigEnabled, setWebSearchConfigEnabled] = useState<boolean>(false);
+  const [deletedSessionUndo, setDeletedSessionUndo] = useState<AIChatSession | null>(null);
+  const [restoringDeletedSession, setRestoringDeletedSession] = useState(false);
+
+  useEffect(() => () => {
+    if (deleteUndoTimerRef.current !== null) {
+      window.clearTimeout(deleteUndoTimerRef.current);
+      deleteUndoTimerRef.current = null;
+    }
+  }, []);
 
   const handleWriteFeedback = useCallback(
     (feedback: { type: 'success' | 'error'; text: string } | null) => {
@@ -313,12 +337,18 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       const currentLoadSeq = ++loadSeq;
       const currentSecretSeq = ++secretSeq;
       try {
-        const [nextSettings, nextSecretStatus] = await Promise.all([
+        const [nextSettings, nextSecretStatus, nextWebSearchConfig] = await Promise.all([
           readSettingsSnapshot(),
           aiSecretStore.readStatus(),
+          typeof window !== 'undefined' && typeof window.electronAPI?.aiWebSearchReadConfig === 'function'
+            ? window.electronAPI.aiWebSearchReadConfig().catch(() => null)
+            : Promise.resolve(null),
         ]);
         if (cancelled) {
           return;
+        }
+        if (nextWebSearchConfig && typeof nextWebSearchConfig.enabled === 'boolean') {
+          setWebSearchConfigEnabled(nextWebSearchConfig.enabled);
         }
         dispatchChrome({
           type: 'SET_SETTINGS_AND_SECRET',
@@ -394,6 +424,23 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   const dayStartHour = chrome.settings?.schedule?.dayStartHour ?? 0;
   const logicalToday = useLogicalToday(dayStartHour);
   const isDrawerSurface = surfaceMode === 'drawer';
+
+  const permissionSettings = useMemo<AIPermissionSnapshot>(() => ({
+    allowWellnessWrites: aiSettings?.allowWellnessWrites !== false,
+    autoLowRiskWrites: aiSettings?.autoLowRiskWrites !== false,
+    allowLocalRecordsRead: aiSettings?.allowLocalRecordsRead !== false,
+    notesReadOnly: aiSettings?.notesReadOnly === true,
+    enableWebSearch: aiSettings?.enableWebSearch ?? webSearchConfigEnabled,
+    outboundPolicy: aiSettings?.outboundPolicy ?? 'query-only',
+  }), [
+    aiSettings?.allowLocalRecordsRead,
+    aiSettings?.allowWellnessWrites,
+    aiSettings?.autoLowRiskWrites,
+    aiSettings?.enableWebSearch,
+    aiSettings?.notesReadOnly,
+    aiSettings?.outboundPolicy,
+    webSearchConfigEnabled,
+  ]);
 
   const handleMemoryCenterError = useCallback((message: string) => {
     dispatchChrome({ type: 'SET_ERROR_FEEDBACK', text: message });
@@ -842,6 +889,115 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   const memoryBadgeCount = memoryPendingCount > 0 ? memoryPendingCount : memoryCount;
   const workbenchPendingCount = approvalStore.pendingRuns.length;
 
+  const contextReads = useMemo(
+    () => extractSessionContextReads(sessionStore.messages),
+    [sessionStore.messages],
+  );
+
+  const activeSessionKey = sessionStore.chatSession.id;
+  useEffect(() => {
+    setAttachedRefs([]);
+  }, [activeSessionKey]);
+
+  const handleUpdatePermissions = useCallback((patch: AIPermissionPatch) => {
+    const previousSettings = chrome.settings;
+    const previousToolState = sessionStore.chatToolState;
+    const hasWebSearchPatch = 'enableWebSearch' in patch && patch.enableWebSearch !== undefined;
+    if (previousSettings) {
+      dispatchChrome({
+        type: 'SET_SETTINGS_AND_SECRET',
+        settings: {
+          ...previousSettings,
+          ai: {
+            ...previousSettings.ai,
+            ...patch,
+          },
+        },
+      });
+    }
+    if (hasWebSearchPatch) {
+      sessionStore.handleChatToolStateChange({
+        ...previousToolState,
+        webSearch: Boolean(patch.enableWebSearch),
+      });
+    }
+    void applyPermissionPatchWithRollback(() => saveSettings({ ai: patch }), {
+      hasWebSearchPatch,
+      onRollbackSettings: () => {
+        if (previousSettings) {
+          dispatchChrome({
+            type: 'SET_SETTINGS_AND_SECRET',
+            settings: previousSettings,
+          });
+        }
+      },
+      onRollbackToolState: () => {
+        sessionStore.handleChatToolStateChange(previousToolState);
+      },
+      onError: (error: unknown) => {
+        handleWriteFeedback({
+          type: 'error',
+          text: toUserFriendlyErrorMessage(error, '保存权限设置失败，请稍后重试'),
+        });
+      },
+    });
+  }, [chrome.settings, handleWriteFeedback, sessionStore]);
+
+  const handleOpenPermissionMenu = useCallback(() => {
+    setOpenPermissionsSignal((current) => current + 1);
+  }, []);
+
+  const handlePrefillReadOnlyPrompt = useCallback((promptText: string) => {
+    sessionStore.handleEditUserMessage(promptText);
+  }, [sessionStore]);
+
+  const handleSendFromComposer = useCallback((rawText: string) => {
+    const refsToSend = attachedRefs.length > 0 ? [...attachedRefs] : undefined;
+    if (refsToSend) {
+      setAttachedRefs([]);
+    }
+    turnRunner.handleSendComposerMessage(
+      rawText,
+      refsToSend ? { attachedRefs: refsToSend } : undefined,
+    );
+  }, [attachedRefs, turnRunner]);
+
+  const handleDismissDeleteUndo = useCallback(() => {
+    if (deleteUndoTimerRef.current !== null) {
+      window.clearTimeout(deleteUndoTimerRef.current);
+      deleteUndoTimerRef.current = null;
+    }
+    setDeletedSessionUndo(null);
+  }, []);
+
+  const handleUndoDeleteSession = useCallback(() => {
+    const target = deletedSessionUndo;
+    if (!target || restoringDeletedSession) {
+      return;
+    }
+    if (deleteUndoTimerRef.current !== null) {
+      window.clearTimeout(deleteUndoTimerRef.current);
+      deleteUndoTimerRef.current = null;
+    }
+    setRestoringDeletedSession(true);
+    void sessionStore.handleRestoreConversation(target)
+      .then((restored) => {
+        if (restored) {
+          setDeletedSessionUndo(null);
+          showGlobalToast({ type: 'success', content: '已恢复对话', duration: 1.5 });
+        }
+      })
+      .catch((error: unknown) => {
+        handleWriteFeedback({
+          type: 'error',
+          text: toUserFriendlyErrorMessage(error, '恢复对话失败，请稍后重试'),
+        });
+      })
+      .finally(() => {
+        setRestoringDeletedSession(false);
+      });
+  }, [deletedSessionUndo, handleWriteFeedback, restoringDeletedSession, sessionStore]);
+
   const noticesContent = (chrome.statusError
     || chrome.errorFeedback
     || turnRunner.chatPersistWarning) ? (
@@ -998,6 +1154,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
               <ChatInfoBar
                 incognito={sessionStore.incognito}
                 compact={isDrawerSurface}
+                contextReads={contextReads}
               />
             </div>
             {activeSessionTitle ? (
@@ -1113,6 +1270,8 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
               onRetry={turnRunner.handleRetryChatMessage}
               onEditUserMessage={sessionStore.handleEditUserMessage}
               onSaveToNote={handleSaveToNote}
+              onOpenPermissionMenu={handleOpenPermissionMenu}
+              onPrefillReadOnlyPrompt={handlePrefillReadOnlyPrompt}
               pendingAgentRuns={approvalStore.pendingRuns}
               pendingApprovalDraftByRunId={approvalStore.pendingApprovalDraftsByRunId}
               onPendingApprovalSelectionChange={approvalStore.handlePendingApprovalSelectionChange}
@@ -1163,6 +1322,8 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             modelOptionsError={chatModelOptionsState.error}
             modelOptionsNotConfigured={chatModelOptionsState.notConfigured}
             modelProviderLabel={providerPreset?.label}
+            providerPreset={providerPresetId}
+            onOpenAISettings={onOpenAISettings}
             reasoningEffort={sessionStore.chatReasoningEffort}
             replyLength={sessionStore.chatReplyLength}
             toolState={sessionStore.chatToolState}
@@ -1175,11 +1336,17 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             busy={turnRunner.chatBusy || turnRunner.externalSessionBusy}
             focusSignal={sessionStore.composerFocusSignal}
             collapsePopoversSignal={chrome.collapsePopoversSignal}
+            openPermissionsSignal={openPermissionsSignal}
+            permissionSettings={permissionSettings}
+            onUpdatePermissions={handleUpdatePermissions}
+            attachedRefs={attachedRefs}
+            onAttachedRefsChange={setAttachedRefs}
+            logicalToday={logicalToday}
             onPopoverOpenChange={handleComposerPopoverOpenChange}
             placeholder="继续追问，或输入指令（如：把周五的任务移到上午）..."
             onChange={sessionStore.setComposerText}
             onFlushDraft={sessionStore.flushComposerDraft}
-            onSend={turnRunner.handleSendComposerMessage}
+            onSend={handleSendFromComposer}
             onCancel={turnRunner.chatBusy ? turnRunner.cancelActiveRun : undefined}
             onModelChange={sessionStore.handleChatModelChange}
             onModelOptionsRefresh={chatModelOptionsState.refresh}
@@ -1208,7 +1375,8 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         onUpsertProfileField={memoryCenter.upsertProfileField}
         onSetProfileLock={memoryCenter.setProfileLock}
         onUpdateMemoryItem={memoryCenter.updateMemoryItem}
-        onForgetMemoryItem={memoryCenter.forgetMemoryItem}
+        onForgetMemoryItem={memoryCenter.softForgetMemoryItem}
+        onRestoreMemoryItem={memoryCenter.restoreMemoryItem}
       />
       <PaperModal
         open={Boolean(approvalStore.pendingUndoConflict)}
@@ -1328,11 +1496,19 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
                 ) {
                   return;
                 }
+                const deletedSnapshot = { ...target };
                 dispatchChrome({ type: 'SET_DELETING_SESSION', deleting: true });
                 void sessionStore.handleDeleteConversation(target.id)
                   .then(() => {
                     dispatchChrome({ type: 'SET_PENDING_DELETE_SESSION', session: null });
-                    showGlobalToast({ type: 'success', content: '已删除对话', duration: 1.5 });
+                    if (deleteUndoTimerRef.current !== null) {
+                      window.clearTimeout(deleteUndoTimerRef.current);
+                    }
+                    setDeletedSessionUndo(deletedSnapshot);
+                    deleteUndoTimerRef.current = window.setTimeout(() => {
+                      deleteUndoTimerRef.current = null;
+                      setDeletedSessionUndo(null);
+                    }, 8000);
                   })
                   .catch((error) => {
                     dispatchChrome({
@@ -1372,6 +1548,15 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
           ) : null}
         </div>
       </PaperModal>
+      {deletedSessionUndo ? (
+        <ChatToast
+          message={`已删除对话「${deletedSessionUndo.title || '新对话'}」`}
+          undoLabel="撤销"
+          busy={restoringDeletedSession}
+          onUndo={handleUndoDeleteSession}
+          onDismiss={handleDismissDeleteUndo}
+        />
+      ) : null}
     </div>
   );
 };

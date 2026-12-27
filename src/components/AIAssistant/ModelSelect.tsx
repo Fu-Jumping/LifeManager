@@ -1,5 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent } from 'react';
+import type { AIProviderPreset } from '../../shared/ai/providerTypes';
+import { AI_PROVIDER_PRESETS } from '../../shared/ai/providerPresets';
 import type { AIModelReasoningEffort, AIReplyLength } from '../../types/ai';
 import { FigmaIcon } from '../design-system';
 import {
@@ -21,6 +23,8 @@ export interface ModelSelectProps {
   error: string | null;
   notConfigured: boolean;
   providerLabel?: string;
+  providerPreset?: AIProviderPreset;
+  onOpenProviderSettings?: (presetId: AIProviderPreset) => void;
   reasoningEffort?: AIModelReasoningEffort;
   onReasoningEffortChange?: (effort: AIModelReasoningEffort) => void;
   replyLength?: AIReplyLength;
@@ -114,6 +118,8 @@ export const ModelSelect = ({
   error,
   notConfigured,
   providerLabel,
+  providerPreset,
+  onOpenProviderSettings,
   reasoningEffort,
   onReasoningEffortChange,
   replyLength,
@@ -181,6 +187,22 @@ export const ModelSelect = ({
     () => (notConfigured ? [] : filterAIModelOptions(options, keyword)),
     [keyword, notConfigured, options],
   );
+
+  const otherProviders = useMemo(() => {
+    if (!onOpenProviderSettings) {
+      return [];
+    }
+    const q = keyword.trim().toLowerCase();
+    return AI_PROVIDER_PRESETS.filter((preset) => {
+      if (preset.id === providerPreset && !notConfigured) {
+        return false;
+      }
+      if (!q) {
+        return true;
+      }
+      return preset.label.toLowerCase().includes(q) || preset.id.toLowerCase().includes(q);
+    });
+  }, [keyword, notConfigured, onOpenProviderSettings, providerPreset]);
 
   const clampedHighlightIndex = filteredOptions.length > 0
     ? Math.min(Math.max(highlightIndex, 0), filteredOptions.length - 1)
@@ -456,6 +478,41 @@ export const ModelSelect = ({
                 </div>
               </>
             )}
+            {otherProviders.length > 0 ? (
+              <div className="aiwb-model-menu__providers" role="group" aria-label="其他服务商">
+                <div className="aiwb-model-menu__providers-label">其他服务商</div>
+                {otherProviders.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    className="aiwb-model-menu__provider-item"
+                    data-testid="ai-chat-provider-guide-item"
+                    data-provider-id={preset.id}
+                    onClick={() => {
+                      closeMenu(false);
+                      onOpenProviderSettings?.(preset.id);
+                    }}
+                  >
+                    <span className="aiwb-model-menu__provider-lead">
+                      {preset.logoKind === 'image' && preset.logoSrc ? (
+                        <img
+                          src={preset.logoSrc}
+                          alt=""
+                          aria-hidden="true"
+                          className="aiwb-model-menu__provider-logo"
+                        />
+                      ) : (
+                        <span className="aiwb-model-menu__provider-badge-logo" aria-hidden="true">
+                          {preset.logoText ?? 'AI'}
+                        </span>
+                      )}
+                      <span className="aiwb-model-menu__provider-name">{preset.label}</span>
+                    </span>
+                    <span className="aiwb-model-menu__provider-status">未配置</span>
+                  </button>
+                ))}
+              </div>
+            ) : null}
           </div>
           {hasInlineTuning ? (
             <div className="aiwb-model-menu__tuning">

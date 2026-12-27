@@ -98,7 +98,7 @@
   font-size: 0.9em;
   padding: 0.1em 0.35em;
   border-radius: 4px;
-  background: var(--lm-paper-surface-muted, rgba(0, 0, 0, 0.05));
+  background: var(--lm-paper-surface-subtle, rgba(0, 0, 0, 0.05));
 }
 
 .block-content-editable a {

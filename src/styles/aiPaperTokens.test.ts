@@ -139,7 +139,7 @@ describe('AI 工作台纸面令牌合同', () => {
     expect(aiPageCss).toContain('.aiwb-mem-tabs');
     expect(aiPageCss).toContain('.aiwb-mem-select-chevron');
     expect(aiPageCss).toContain('.aiwb-mem-seg');
-    expect(aiPageCss).not.toMatch(/\.aiwb-aside\s*\{[\s\S]*?border-left:\s*1px/);
+    expect(aiPageCss).not.toMatch(/\.aiwb-aside\s*\{[^}]*?border-left:\s*1px/);
     expect(aiPageCss).toContain('var(--awb-rail-selected-bg)');
     expect(aiPageCss).toContain("html[data-color-mode='dark']");
   });

@@ -2,7 +2,9 @@ import { PaperModal } from '../paper/PaperModal';
 import { ProfileAndMemoryPanel } from './ProfileAndMemoryPanel';
 import type {
   AgentMemoryCenterSnapshot,
+  MemoryForgetResult,
   MemoryItemForgetRequest,
+  MemoryItemRestoreRequest,
   MemoryItemUpdateRequest,
   ProfileFieldUpsertRequest,
   ProfileResolveProposalRequest,
@@ -25,7 +27,8 @@ export interface MemoryCenterModalProps {
   onUpsertProfileField?: (req: ProfileFieldUpsertRequest) => boolean | void | Promise<boolean | void>;
   onSetProfileLock?: (req: ProfileSetLockRequest) => boolean | void | Promise<boolean | void>;
   onUpdateMemoryItem?: (req: MemoryItemUpdateRequest) => boolean | void | Promise<boolean | void>;
-  onForgetMemoryItem?: (req: MemoryItemForgetRequest) => boolean | void | Promise<boolean | void>;
+  onForgetMemoryItem?: (req: MemoryItemForgetRequest) => boolean | MemoryForgetResult | void | Promise<boolean | MemoryForgetResult | void>;
+  onRestoreMemoryItem?: (req: MemoryItemRestoreRequest) => boolean | void | Promise<boolean | void>;
 }
 
 /** 独立「记忆与画像」弹窗：与右侧对话工作台彻底拆分，互不抢占开关与状态。 */
@@ -45,6 +48,7 @@ export const MemoryCenterModal = ({
   onSetProfileLock,
   onUpdateMemoryItem,
   onForgetMemoryItem,
+  onRestoreMemoryItem,
 }: MemoryCenterModalProps) => {
   // 仅当调用方显式提供旧版兜底内容且无 Agent 记忆数据时展示旧版内容；否则始终渲染画像与记忆面板（含内置空态/重试UI）。
   const showLegacyContent = Boolean(legacyMemoryContent)
@@ -78,6 +82,7 @@ export const MemoryCenterModal = ({
             onSetProfileLock={onSetProfileLock}
             onUpdateMemory={onUpdateMemoryItem}
             onForgetMemory={onForgetMemoryItem}
+            onRestoreMemory={onRestoreMemoryItem}
           />
         ) : (
           legacyMemoryContent

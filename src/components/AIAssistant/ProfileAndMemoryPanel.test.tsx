@@ -484,12 +484,13 @@ describe('ProfileAndMemoryPanel', () => {
     expect(onForgetMemory).not.toHaveBeenCalled();
 
     fireEvent.click(within(targetMem).getByRole('button', { name: '遗忘' }));
+    expect(screen.getByText('遗忘后可在下方撤销恢复')).toBeInTheDocument();
     fireEvent.click(
       within(screen.getByTestId('ai-memory-forget-confirm-mem-1')).getByRole('button', {
-        name: '确认彻底遗忘',
+        name: '确认遗忘',
       }),
     );
-    expect(onForgetMemory).toHaveBeenCalledWith({ id: 'mem-1' });
+    expect(onForgetMemory).toHaveBeenCalledWith({ id: 'mem-1', soft: true });
   });
 
   it('blocks same-frame double-clicks on async actions via ref lock (A-07)', async () => {

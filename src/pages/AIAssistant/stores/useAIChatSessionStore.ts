@@ -2808,6 +2808,48 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
     }
   }, [emitSurfaceSync, handleSelectConversation, isTurnBusy, runSerializedSessionWrite]);
 
+  const handleRestoreConversation = useCallback(async (sessionSnapshot: AIChatSession): Promise<boolean> => {
+    const lc = lifecycleRef.current;
+    if (
+      !sessionSnapshot?.id
+      || isIncognitoChatSessionId(sessionSnapshot.id)
+      || isTurnBusy()
+      || latestRef.current.state.incognito
+    ) {
+      return false;
+    }
+    const restoredSession: AIChatSession = {
+      ...sessionSnapshot,
+      archivedAt: null,
+    };
+    const saved = await runSerializedSessionWrite(restoredSession.id, async () => {
+      if (!lc.mounted) {
+        return false;
+      }
+      await aiChatRepository.saveSession(restoredSession);
+      return true;
+    });
+    if (!saved || !lc.mounted) {
+      return false;
+    }
+    const listSeq = ++lc.sessionListSeq;
+    let nextSessions: AIChatSession[];
+    try {
+      const activeSessions = await aiChatRepository.readActiveSessions();
+      nextSessions = Array.isArray(activeSessions)
+        ? activeSessions
+        : [restoredSession, ...latestRef.current.state.sessions.filter((item) => item.id !== restoredSession.id)];
+    } catch {
+      nextSessions = [restoredSession, ...latestRef.current.state.sessions.filter((item) => item.id !== restoredSession.id)];
+    }
+    if (lc.mounted && listSeq === lc.sessionListSeq) {
+      dispatch({ type: 'SET_SESSIONS', sessions: nextSessions });
+    }
+    await handleSelectConversation(restoredSession);
+    emitSurfaceSync();
+    return true;
+  }, [emitSurfaceSync, handleSelectConversation, isTurnBusy, runSerializedSessionWrite]);
+
   /**
    * 无痕模式开关（干净退出：自动 reject 残留无痕待审批单，同时完整保留用户正常本地草稿）。
    */
@@ -3391,6 +3433,7 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
     handleRenameConversation,
     handleTogglePinConversation,
     handleDeleteConversation,
+    handleRestoreConversation,
     handleToggleIncognito,
     handleChatModelChange,
     handleChatReasoningEffortChange,

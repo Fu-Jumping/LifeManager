@@ -43,6 +43,7 @@ import {
 import type { AppSettings } from '../../../types';
 import type {
   AIAssistantDefaultToolState,
+  AIAttachedLocalRef,
   AIActionExecution,
   AIChatBlock,
   AIChatMessage,
@@ -1067,6 +1068,7 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
       preserveComposerDraft?: boolean;
       ignoreActiveQuickMode?: boolean;
       allowDuringClarificationSubmit?: boolean;
+      attachedRefs?: AIAttachedLocalRef[];
       onFollowUpOutcome?: (outcome: 'completed' | 'failed' | 'cancelled') => void;
     },
   ) => {
@@ -1126,6 +1128,10 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
     ];
     const userCreatedAt = new Date().toISOString();
     const quickModeSnapshot = sendOptions?.quickMode ?? undefined;
+    const attachedRefsSnapshot =
+      Array.isArray(sendOptions?.attachedRefs) && sendOptions.attachedRefs.length > 0
+        ? sendOptions.attachedRefs.slice(0, 12)
+        : undefined;
     const streamingEnabled = cur.streamingEnabled;
 
     if (isIncognitoTurn) {
@@ -1141,6 +1147,7 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
       status: 'complete',
       blocks: [{ kind: 'text', text }],
       ...(quickModeSnapshot ? { quickMode: quickModeSnapshot } : {}),
+      ...(attachedRefsSnapshot ? { attachedRefs: attachedRefsSnapshot } : {}),
     };
 
     // 发送时同步清空已发送草稿（单源输入文本 + 清除已发送 localStorage 草稿，无痕态不触碰 localStorage）。
@@ -1217,6 +1224,7 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
         status: 'complete',
         blocks: [{ kind: 'text', text }],
         ...(quickModeSnapshot ? { quickMode: quickModeSnapshot } : {}),
+        ...(attachedRefsSnapshot ? { attachedRefs: attachedRefsSnapshot } : {}),
       };
       const cancelledAssistant: AIChatMessage = {
         id: assistantMessageId,
@@ -1318,9 +1326,11 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
     try {
       if (!isAgentRuntimeAvailable()) {
         const userMessage = createLocalChatTextMessage(activeChatId, 'user', text);
-        const taggedUserMessage = quickModeSnapshot
-          ? { ...userMessage, quickMode: quickModeSnapshot }
-          : userMessage;
+        const taggedUserMessage: AIChatMessage = {
+          ...userMessage,
+          ...(quickModeSnapshot ? { quickMode: quickModeSnapshot } : {}),
+          ...(attachedRefsSnapshot ? { attachedRefs: attachedRefsSnapshot } : {}),
+        };
         const assistantMessage: AIChatMessage = {
           id: assistantMessageId || createChatMessageId('assistant'),
           sessionId: activeChatId,
@@ -1415,6 +1425,7 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
             ...(isWeeklyReflectionTurn ? { complexMode: true } : {}),
             ...(resolvedExplicitSkill ? { explicitSkill: resolvedExplicitSkill } : {}),
             ...(resolvedExplicitSkillMeta ? { explicitSkillMeta: resolvedExplicitSkillMeta } : {}),
+            ...(attachedRefsSnapshot ? { attachedRefs: attachedRefsSnapshot } : {}),
             nowIso: new Date().toISOString(),
           },
           streamHandle,
@@ -1538,10 +1549,14 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
 
       const undoBundle = buildUndoBundleForTurn();
 
+      const effectiveBridgeUserMessage: AIChatMessage = attachedRefsSnapshot
+        ? { ...bridgeOut.userMessage, attachedRefs: attachedRefsSnapshot }
+        : bridgeOut.userMessage;
+
       if (bridgeOut.cancelled) {
         followUpOutcome = 'cancelled';
         const cancelledTurn = buildBackendCancelledTurn(
-          bridgeOut.userMessage,
+          effectiveBridgeUserMessage,
           bridgeOut.assistantMessage,
           activeChatId,
           undoBundle.executions,
@@ -1597,7 +1612,7 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
       if (isIncognitoTurn) {
         if (rt.mounted) {
           settleTurn({
-            userMessage: { ...bridgeOut.userMessage, sessionId: activeChatId },
+            userMessage: { ...effectiveBridgeUserMessage, sessionId: activeChatId },
             assistantMessage: { ...bridgeOut.assistantMessage, sessionId: activeChatId },
             ...(undoBundle.executions.length > 0 ? { executions: undoBundle.executions } : {}),
           });
@@ -1608,7 +1623,7 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
       // 权威持久化与 UI 更新分离：即使中途切换页面导致工作台卸载，也必须完整落盘消息、会话与撤销令牌。
       const persisted = await persistChatTurnResult(
         {
-          userMessage: bridgeOut.userMessage,
+          userMessage: effectiveBridgeUserMessage,
           assistantMessage: bridgeOut.assistantMessage,
           session: sessionSnapshot,
           ...(undoBundle.executions.length > 0 ? { executions: undoBundle.executions } : {}),
@@ -2488,6 +2503,7 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
       ignoreActiveQuickMode?: boolean;
       fromComposer?: boolean;
       preserveComposerDraft?: boolean;
+      attachedRefs?: AIAttachedLocalRef[];
     },
   ) => {
     const cur = latestRef.current;
@@ -2510,6 +2526,7 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
     if (!ignoreMode) {
       cur.sessionStore.setActiveQuickMode(null);
     }
+    const attachedRefs = sendOpts?.attachedRefs;
     void sendMessage(
       effectiveText,
       currentMode
@@ -2518,10 +2535,12 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
             hasUserSupplement,
             fromComposer,
             ...(sendOpts?.preserveComposerDraft ? { preserveComposerDraft: true } : {}),
+            ...(attachedRefs && attachedRefs.length > 0 ? { attachedRefs } : {}),
           }
         : {
             fromComposer,
             ...(sendOpts?.preserveComposerDraft ? { preserveComposerDraft: true } : {}),
+            ...(attachedRefs && attachedRefs.length > 0 ? { attachedRefs } : {}),
           },
     );
   }, [sendMessage]);

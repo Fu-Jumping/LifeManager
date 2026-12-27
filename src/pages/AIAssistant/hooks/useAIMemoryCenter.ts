@@ -5,6 +5,7 @@ import {
   getMemoryCenterSnapshot,
   isMemoryCenterAvailable,
   resolveProfileProposalViaBridge,
+  restoreMemoryItemViaBridge,
   setProfileLockViaBridge,
   updateMemoryItemViaBridge,
   upsertProfileFieldViaBridge,
@@ -13,7 +14,9 @@ import { toUserFriendlyErrorMessage } from '../../../shared/ai/userFacingCopy';
 import type {
   AgentMemoryCenterSnapshot,
   MemoryConsolidateRequest,
+  MemoryForgetResult,
   MemoryItemForgetRequest,
+  MemoryItemRestoreRequest,
   MemoryItemUpdateRequest,
   MemorySnapshotQueryInput,
   ProfileFieldUpsertRequest,
@@ -41,6 +44,8 @@ export interface UseAIMemoryCenterResult {
   setProfileLock: (req: ProfileSetLockRequest) => Promise<boolean>;
   updateMemoryItem: (req: MemoryItemUpdateRequest) => Promise<boolean>;
   forgetMemoryItem: (req: MemoryItemForgetRequest) => Promise<boolean>;
+  softForgetMemoryItem: (req: MemoryItemForgetRequest) => Promise<MemoryForgetResult>;
+  restoreMemoryItem: (req: MemoryItemRestoreRequest) => Promise<boolean>;
 }
 
 const formatErrorMessage = (error: unknown, fallback: string): string =>
@@ -247,6 +252,46 @@ export function useAIMemoryCenter(
     [executeMemoryMutation],
   );
 
+  const softForgetMemoryItem = useCallback(async (
+    req: MemoryItemForgetRequest,
+  ): Promise<MemoryForgetResult> => {
+    if (!availableRef.current || !isMemoryCenterAvailable() || mutationInFlightRef.current || consolidatingRef.current) {
+      return { ok: false, forgotten: false, error: '当前暂无法执行遗忘操作' };
+    }
+    mutationInFlightRef.current = true;
+    try {
+      const result = await forgetMemoryItemViaBridge({ ...req, soft: true });
+      if (!mountedRef.current || !availableRef.current) {
+        return result;
+      }
+      if (!result.ok) {
+        optionsRef.current?.onError?.(
+          toUserFriendlyErrorMessage(result.error?.trim(), '遗忘长期记忆失败'),
+        );
+        return result;
+      }
+      await refreshMemory();
+      return result;
+    } catch (error) {
+      const message = formatErrorMessage(error, '遗忘长期记忆失败');
+      if (mountedRef.current) {
+        optionsRef.current?.onError?.(message);
+      }
+      return { ok: false, forgotten: false, error: message };
+    } finally {
+      mutationInFlightRef.current = false;
+    }
+  }, [refreshMemory]);
+
+  const restoreMemoryItem = useCallback(
+    (req: MemoryItemRestoreRequest): Promise<boolean> =>
+      executeMemoryMutation(
+        () => restoreMemoryItemViaBridge(req),
+        '恢复长期记忆失败',
+      ),
+    [executeMemoryMutation],
+  );
+
   const effectiveSnapshot = available ? memorySnapshot : undefined;
   const effectiveLoading = available ? memoryLoading : false;
   const effectiveConsolidating = available ? consolidatingMemory : false;
@@ -267,5 +312,7 @@ export function useAIMemoryCenter(
     setProfileLock,
     updateMemoryItem,
     forgetMemoryItem,
+    softForgetMemoryItem,
+    restoreMemoryItem,
   };
 }

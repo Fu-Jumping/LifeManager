@@ -30,6 +30,9 @@ import {
   type AgentPendingApprovalEditedValues,
 } from './AgentPendingApprovalCard';
 import { CompletedActionsCard } from './CompletedActionsCard';
+import { ChatMetricsStrip } from './ChatMetricsStrip';
+import { resolveMessageMetrics } from './chatMetricsStripUtils';
+import { LOCAL_REF_KIND_META } from './aiLocalRefs';
 import type { CompletedActionTarget } from './completedActionTargets';
 import { renderChatMarkdown, renderChatMarkdownStreaming } from './chatMarkdown';
 import { truncateUtf16Safe } from '../../shared/textTruncate';
@@ -110,6 +113,10 @@ export interface ChatMessageListProps {
   onEditUserMessage?: (text: string, quickMode?: AIChatMessageQuickMode) => void;
   /** 将已完成的助手回复一键存入笔记。 */
   onSaveToNote?: (input: { messageId: string; content: string }) => void;
+  /** 安全阻断条快捷动作：打开输入栏权限与隐私面板。 */
+  onOpenPermissionMenu?: () => void;
+  /** 安全阻断条快捷动作：预填只读梳理建议指令到输入框。 */
+  onPrefillReadOnlyPrompt?: (promptText: string) => void;
   /** 回合进行中禁用重试、澄清与存入笔记等触发新请求的按钮。 */
   busy?: boolean;
   /** 正在写入本地笔记的消息 ID 集合。 */
@@ -153,6 +160,8 @@ export interface ChatMessageRowSharedProps {
   onRetry?: (text: string, quickMode?: AIChatMessageQuickMode) => void;
   onEditUserMessage?: (text: string, quickMode?: AIChatMessageQuickMode) => void;
   onSaveToNote?: (input: { messageId: string; content: string }) => void;
+  onOpenPermissionMenu?: () => void;
+  onPrefillReadOnlyPrompt?: (promptText: string) => void;
   onApproveAgentRun?: (input: AgentPendingApprovalApproveInput) => void;
   onRejectAgentRun?: (runId: string) => void;
   onRefreshAgentConflict?: (runId: string) => void;
@@ -1022,11 +1031,52 @@ const renderBlock = (
   }
 
   if (block.kind === 'warning') {
+    const isCancelOnlyNotice = block.warnings.every((warning) => {
+      const trimmed = warning.trim();
+      return trimmed === '已手动停止生成' || trimmed === '回复生成已取消';
+    });
+    const showGuardActions =
+      !isCancelOnlyNotice
+      && Boolean(shared.onOpenPermissionMenu || shared.onPrefillReadOnlyPrompt);
+
     return (
-      <div key={`${message.id}-warning`} className="aiwb-warning" role="alert">
-        {block.warnings.map((warning) => (
-          <span key={warning} className="aiwb-warning__item">{warning}</span>
-        ))}
+      <div
+        key={`${message.id}-warning`}
+        className={`aiwb-warning${showGuardActions ? ' ai-guard-box' : ''}`}
+        data-testid={showGuardActions ? 'ai-guard-box' : undefined}
+        role="alert"
+      >
+        <div className="aiwb-warning__messages">
+          {block.warnings.map((warning) => (
+            <span key={warning} className="aiwb-warning__item">{warning}</span>
+          ))}
+        </div>
+        {showGuardActions ? (
+          <div className="ai-guard-box__actions">
+            {shared.onOpenPermissionMenu ? (
+              <button
+                type="button"
+                className="ai-guard-box__btn"
+                data-testid="ai-guard-action-permissions"
+                onClick={() => shared.onOpenPermissionMenu?.()}
+              >
+                调整权限与隐私
+              </button>
+            ) : null}
+            {shared.onPrefillReadOnlyPrompt ? (
+              <button
+                type="button"
+                className="ai-guard-box__btn ai-guard-box__btn--secondary"
+                data-testid="ai-guard-action-readonly"
+                onClick={() =>
+                  shared.onPrefillReadOnlyPrompt?.('请不要执行任何写入操作，只帮我梳理思路并给出建议。')
+                }
+              >
+                改为仅梳理建议
+              </button>
+            ) : null}
+          </div>
+        ) : null}
       </div>
     );
   }
@@ -1214,6 +1264,10 @@ export const ChatMessageItem = memo(function ChatMessageItem (item: {
     return messageExecutions.filter((exec) => !blockExecutionIds.has(exec.id));
   }, [message.blocks, message.role, messageExecutions]);
   const savableText = resolveAssistantSavableText(message);
+  const messageMetrics = useMemo(
+    () => resolveMessageMetrics(message, shared.reflectionLetters),
+    [message, shared.reflectionLetters],
+  );
   const canSaveToNote = Boolean(
     shared.onSaveToNote
     && message.role === 'assistant'
@@ -1242,6 +1296,24 @@ export const ChatMessageItem = memo(function ChatMessageItem (item: {
             </span>
           ) : null}
           <div className="aiwb-msg__bubble">
+            {message.attachedRefs && message.attachedRefs.length > 0 ? (
+              <div
+                className="aiwb-msg__refs"
+                data-testid="ai-msg-attached-refs"
+                aria-label="已引用资料"
+              >
+                {message.attachedRefs.map((ref) => (
+                  <span
+                    key={ref.id}
+                    className="aiwb-msg__ref-chip"
+                    title={ref.excerpt || ref.subtitle || ref.title}
+                  >
+                    <span className="aiwb-msg__ref-kind">{LOCAL_REF_KIND_META[ref.kind]?.label ?? '资料'}</span>
+                    <span className="aiwb-msg__ref-title">{ref.title}</span>
+                  </span>
+                ))}
+              </div>
+            ) : null}
             {message.blocks.map((block, blockIndex) => (
               <div key={`${message.id}-${block.kind}-${blockIndex}`}>
                 {renderBlock(block, message, shared)}
@@ -1299,6 +1371,7 @@ export const ChatMessageItem = memo(function ChatMessageItem (item: {
             durationMs={message.durationMs}
           />
         ) : null}
+        {messageMetrics ? <ChatMetricsStrip metrics={messageMetrics} /> : null}
         {visibleBlocks.map((block, blockIndex) => (
           <div key={`${message.id}-${block.kind}-${blockIndex}`} className="aiwb-msg__block">
             {renderBlock(block, message, shared)}
@@ -1461,6 +1534,8 @@ export const ChatMessageList = memo(function ChatMessageList (props: ChatMessage
     onRetry: props.onRetry,
     onEditUserMessage: props.onEditUserMessage,
     onSaveToNote: props.onSaveToNote,
+    onOpenPermissionMenu: props.onOpenPermissionMenu,
+    onPrefillReadOnlyPrompt: props.onPrefillReadOnlyPrompt,
     onApproveAgentRun: props.onApproveAgentRun,
     onRejectAgentRun: props.onRejectAgentRun,
     onRefreshAgentConflict: props.onRefreshAgentConflict,
@@ -1484,6 +1559,8 @@ export const ChatMessageList = memo(function ChatMessageList (props: ChatMessage
     props.onRetry,
     props.onEditUserMessage,
     props.onSaveToNote,
+    props.onOpenPermissionMenu,
+    props.onPrefillReadOnlyPrompt,
     props.onApproveAgentRun,
     props.onRejectAgentRun,
     props.onRefreshAgentConflict,
