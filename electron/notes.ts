@@ -26,6 +26,7 @@ import { localMediaSourceToFilePath } from '../src/utils/urlUtils';
 import * as dbModule from './db';
 import {
   authorizeMediaFilesForSession,
+  detectImageFormatFromBuffer,
   isNotesExportSenderUrl,
 } from './mediaAccess';
 import { atomicWriteFileSafe } from './external/atomicFile';
@@ -2796,6 +2797,87 @@ export const setupNotesHandlers = () => {
       return toErrorResult(error, 'Failed to set notes root');
     }
   });
+
+  registerHandle(
+    'notes:save-image-asset',
+    async (
+      event,
+      payload: { noteFilePath?: unknown; bytes?: unknown } | undefined,
+    ) => {
+      try {
+        assertMainWindowSender(event, 'notes:save-image-asset');
+        assertNoExternalWriteLease('notes:save-image-asset');
+        assertNoBackupInFlight();
+        if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+          throw createNotesError('INVALID_PATH', '保存图片参数无效');
+        }
+        const rawNotePath = typeof payload.noteFilePath === 'string' ? payload.noteFilePath.trim() : '';
+        if (!rawNotePath) {
+          throw createNotesError('INVALID_PATH', '缺少当前笔记路径，无法保存图片');
+        }
+        const rawBytes = payload.bytes;
+        let buffer: Buffer;
+        if (Buffer.isBuffer(rawBytes)) {
+          buffer = rawBytes;
+        } else if (rawBytes instanceof Uint8Array) {
+          buffer = Buffer.from(rawBytes.buffer, rawBytes.byteOffset, rawBytes.byteLength);
+        } else if (rawBytes instanceof ArrayBuffer) {
+          buffer = Buffer.from(rawBytes);
+        } else if (ArrayBuffer.isView(rawBytes)) {
+          buffer = Buffer.from(rawBytes.buffer, rawBytes.byteOffset, rawBytes.byteLength);
+        } else {
+          throw createNotesError('INVALID_PATH', '图片字节数据无效');
+        }
+
+        const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
+        if (buffer.byteLength <= 0 || buffer.byteLength > MAX_IMAGE_BYTES) {
+          throw createNotesError('INVALID_PATH', '图片体积无效或超过 20 MB 上限');
+        }
+        const detectedExt = detectImageFormatFromBuffer(buffer);
+        if (!detectedExt) {
+          throw createNotesError('INVALID_PATH', '仅支持 PNG/JPG/WEBP/GIF/BMP/AVIF 图片格式');
+        }
+
+        const root = await ensureRootExists();
+        const safeNotePath = resolvePathInRoot(rawNotePath, root);
+        assertNotRootOrInternalNotePath(safeNotePath, root);
+        validateRelativeNoteSegments(safeNotePath, root);
+
+        const saved = await runInNotesRootQueue(root, async () => {
+          assertNoExternalWriteLease('notes:save-image-asset');
+          assertNoBackupInFlight();
+          await assertWritableNoteTarget(safeNotePath);
+          const noteDir = path.dirname(safeNotePath);
+          const assetsDir = resolvePathInRoot(path.join(noteDir, 'assets'), root);
+          assertNotRootOrInternalNotePath(assetsDir, root);
+          const assetsSymlinkCheck = await assertNoSymlinkSegments(path.resolve(root), assetsDir);
+          if (!assetsSymlinkCheck.ok) {
+            throw createNotesError('INVALID_PATH', '图片目录包含符号链接，已阻止写入');
+          }
+          await fs.mkdir(assetsDir, { recursive: true });
+          const uniqueName = `${Date.now()}-${crypto.randomBytes(4).toString('hex')}${detectedExt}`;
+          const destPath = resolvePathInRoot(path.join(assetsDir, uniqueName), root);
+          await atomicWriteFileSafe(destPath, buffer);
+          authorizeMediaFilesForSession([destPath], {
+            userDataDir: app.getPath('userData'),
+            allowSvg: false,
+          });
+          return {
+            filePath: destPath,
+            relativePath: `./assets/${uniqueName}`,
+          };
+        });
+
+        return {
+          success: true as const,
+          relativePath: saved.relativePath,
+          filePath: saved.filePath,
+        };
+      } catch (error) {
+        return toErrorResult(error, '保存图片失败');
+      }
+    },
+  );
 
   registerHandle('notes:search', async (_event, query: string, options?: { limit?: number }) => {
     try {

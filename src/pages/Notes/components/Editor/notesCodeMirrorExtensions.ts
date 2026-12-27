@@ -96,8 +96,29 @@ class NotesCodeBlockRemeasurePlugin {
 
 export const notesCodeMirrorRemeasureExtension = ViewPlugin.fromClass(NotesCodeBlockRemeasurePlugin);
 
+export const notesCodeMirrorHighlightTheme = EditorView.baseTheme({
+  '.tok-comment, .cm-comment': { color: '#5c6670', fontStyle: 'italic' },
+  '.tok-keyword, .tok-operatorKeyword': { color: '#7c3aed', fontWeight: '500' },
+  '.tok-string, .tok-string2': { color: '#1a7f37' },
+  '.tok-number, .tok-integer, .tok-float': { color: '#9a3412' },
+  '.tok-bool, .tok-atom, .tok-null': { color: '#b45309' },
+  '.tok-typeName, .tok-className, .tok-namespace': { color: '#0f766e' },
+  '.tok-variableName, .tok-propertyName': { color: '#1f2937' },
+  '.tok-variableName.tok-definition, .tok-function': { color: '#1d4ed8' },
+  '.tok-operator, .tok-punctuation': { color: '#475569' },
+  '.tok-tagName': { color: '#116329' },
+  '.tok-attributeName': { color: '#0550ae' },
+  '.tok-meta, .tok-regexp': { color: '#b42318' },
+  '.tok-heading': { color: '#1d4ed8', fontWeight: '600' },
+  '.tok-emphasis': { fontStyle: 'italic' },
+  '.tok-strong': { fontWeight: '600' },
+  '.tok-link': { color: '#0969da', textDecoration: 'underline' },
+  '.tok-invalid': { color: '#dc2626', textDecoration: 'underline wavy #dc2626' },
+});
+
 export const notesCodeMirrorExtensions: Extension[] = [
   notesCodeMirrorThemeExtension,
   notesCodeMirrorRemeasureExtension,
+  notesCodeMirrorHighlightTheme,
   syntaxHighlighting(classHighlighter),
 ];

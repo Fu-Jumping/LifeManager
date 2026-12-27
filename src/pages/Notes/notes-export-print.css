@@ -1,5 +1,12 @@
-.notes-export-root,
-html[data-color-mode='dark'] .notes-export-root {
+@media screen {
+  html[data-color-mode='dark'] .notes-export-root {
+    color-scheme: light !important;
+    background: #ffffff !important;
+    color: #111111 !important;
+  }
+}
+
+.notes-export-root {
   color-scheme: light !important;
   background: #ffffff !important;
   color: #111111 !important;
@@ -80,6 +87,9 @@ html[data-color-mode='dark'] .notes-export-root {
   .notes-editor-surface-inner,
   .notes-mdxeditor,
   .notes-reader-surface,
+  .markdown-read-renderer,
+  .markdown-read-renderer__mdx,
+  .markdown-read-renderer__mdx [class*='rootContentEditableWrapper'],
   .notes-export-root {
     height: auto !important;
     min-height: 0 !important;
@@ -87,6 +97,47 @@ html[data-color-mode='dark'] .notes-export-root {
     overflow: visible !important;
     border: none !important;
     background: white !important;
+  }
+
+  .markdown-read-prose {
+    overflow: visible !important;
+    color: #111111 !important;
+  }
+
+  .markdown-read-prose thead,
+  .notes-editor-content-body thead {
+    display: table-header-group;
+  }
+
+  .markdown-read-prose h1,
+  .markdown-read-prose h2,
+  .markdown-read-prose h3,
+  .markdown-read-prose h4,
+  .markdown-read-prose h5,
+  .markdown-read-prose h6,
+  .notes-editor-content-body h1,
+  .notes-editor-content-body h2,
+  .notes-editor-content-body h3,
+  .notes-editor-content-body h4 {
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+
+  .markdown-read-prose pre,
+  .markdown-read-prose [class*='codeMirrorWrapper'],
+  .markdown-read-prose .lm-fallback-codeblock,
+  .markdown-read-prose tr,
+  .markdown-read-prose img,
+  .markdown-read-prose blockquote,
+  .markdown-read-prose div[class*='admonition'],
+  .markdown-read-prose .lm-katex-block,
+  .notes-editor-content-body pre,
+  .notes-editor-content-body [class*='codeMirrorWrapper'],
+  .notes-editor-content-body tr,
+  .notes-editor-content-body img,
+  .notes-editor-content-body blockquote {
+    break-inside: avoid;
+    page-break-inside: avoid;
   }
 
   .notes-export-root {

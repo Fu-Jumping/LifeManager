@@ -49,6 +49,7 @@ import type {
   NotesExportElectronAPI,
   NotesLibraryMeta,
   NotesLibraryMetaWritePayload,
+  SaveManagedMediaBytesInput,
   SaveManagedMediaFileInput,
   SaveManagedMediaFileResult,
   TempColorModeOverridePayload,
@@ -413,6 +414,8 @@ const mainElectronAPI: ElectronAPI = {
     ipcRenderer.invoke('media:revoke-grant', targetPath),
   saveManagedMediaFile: (input: SaveManagedMediaFileInput): Promise<SaveManagedMediaFileResult> =>
     ipcRenderer.invoke('media:save-managed-file', input),
+  saveManagedMediaBytes: (input: SaveManagedMediaBytesInput): Promise<SaveManagedMediaFileResult> =>
+    ipcRenderer.invoke('media:save-managed-bytes', input),
   saveImage: (data: string, fileName: string, defaultPath?: string) => ipcRenderer.invoke('dialog:save-image', { data, fileName, defaultPath }),
   getPathForFile: (file: File) => webUtils.getPathForFile(file),
   minimize: () => ipcRenderer.send('window-control:minimize'),
@@ -665,6 +668,8 @@ const mainNotesAPI: NotesAPI = {
   getRoot: () => ipcRenderer.invoke('notes:get-root'),
   setRoot: (path: string) => ipcRenderer.invoke('notes:set-root', path),
   exportPDF: (options: { filePath: string }) => ipcRenderer.invoke('notes:export-pdf', options),
+  saveImageAsset: (payload: { noteFilePath: string; bytes: Uint8Array | ArrayBuffer }) =>
+    ipcRenderer.invoke('notes:save-image-asset', payload),
   search: (query: string, options?: { limit?: number }) => ipcRenderer.invoke('notes:search', query, options),
   readMeta: () => ipcRenderer.invoke('notes:read-meta'),
   writeMeta: (meta: NotesLibraryMeta | NotesLibraryMetaWritePayload, expectedRootPath?: string) =>

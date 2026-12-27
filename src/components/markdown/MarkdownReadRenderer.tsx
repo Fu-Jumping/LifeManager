@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import * as mdxEditorModule from '@mdxeditor/editor';
 import { MDXEditor, type MDXEditorMethods } from '@mdxeditor/editor';
 import '@mdxeditor/editor/style.css';
+import katex from 'katex';
+import 'katex/dist/katex.min.css';
 import './MarkdownReadRenderer.css';
 import { useTheme } from '../../context/ThemeContext';
 import { ensureLocalMediaAuthorized } from '../../services/mediaAuthorization';
@@ -20,7 +22,12 @@ import {
   resolveLocalMediaDisplayUrl,
   type LocalMediaResolveOptions,
 } from '../../utils/urlUtils';
-import { createMarkdownReadPlugins } from './markdownRendererPlugins';
+import {
+  createMarkdownReadPlugins,
+  DEFAULT_MDX_TO_MARKDOWN_OPTIONS,
+  normalizeMarkdownForMdxEditor,
+  splitMarkdownFrontmatter,
+} from './markdownRendererPlugins';
 import {
   extractExpectedSafeImageSources,
   isWhitespaceChar,
@@ -70,10 +77,202 @@ const MEANINGFUL_CONTENT_SELECTOR = [
   '[data-editor-block-type]',
   '[data-lexical-decorator="true"]',
   '[class*="codeMirror"]',
+  '.lm-fallback-codeblock',
+  '.katex',
   '[class*="imagePlaceholder"]',
   '[data-md-image-pending="true"]',
   '[data-image-placeholder="true"]',
 ].join(', ');
+
+const hasUnmountedCodeMirrorWrapper = (container: HTMLElement): boolean => (
+  Array.from(container.querySelectorAll('[class*="codeMirrorWrapper"]'))
+    .some((wrapper) => !wrapper.querySelector('.cm-content'))
+);
+
+const slugifyHeadingAnchor = (text: string): string => (
+  text
+    .trim()
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s-]/gu, '')
+    .replace(/\s+/g, '-')
+);
+
+const scrollToAnchorInRoot = (root: HTMLElement, hash: string): boolean => {
+  let targetId = hash.replace(/^#/, '');
+  try {
+    targetId = decodeURIComponent(targetId);
+  } catch {
+    // 保留原始锚点
+  }
+  const normalized = slugifyHeadingAnchor(targetId);
+  if (!targetId && !normalized) return false;
+  const headings = Array.from(root.querySelectorAll('h1, h2, h3, h4, h5, h6'));
+  const target = headings.find((el) => (
+    el.id === targetId || slugifyHeadingAnchor(el.textContent ?? '') === normalized
+  ));
+  if (target) {
+    target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    return true;
+  }
+  return false;
+};
+
+const MATH_SKIP_TAGS = new Set(['PRE', 'CODE', 'SCRIPT', 'STYLE', 'TEXTAREA', 'INPUT', 'SELECT', 'OPTION', 'BUTTON', 'A']);
+
+const isLikelyInlineMathContent = (expr: string): boolean => {
+  const trimmed = expr.trim();
+  if (!trimmed || trimmed.includes('\n')) return false;
+  // 排除价格如 $100 或开头/结尾有空格
+  if (/^\s|\s$/.test(expr)) return false;
+  if (/^\d+(?:[.,]\d+)?$/.test(trimmed)) return false;
+  // 排除常见环境变量如 $HOME / $PATH
+  if (/^[A-Z_][A-Z0-9_]*$/.test(trimmed)) return false;
+  return true;
+};
+
+const renderKatexIntoSpan = (expr: string, displayMode: boolean): HTMLSpanElement => {
+  const span = document.createElement('span');
+  span.className = displayMode ? 'lm-katex-display' : 'lm-katex-inline';
+  span.setAttribute('data-katex-rendered', 'true');
+  try {
+    katex.render(expr, span, {
+      displayMode,
+      throwOnError: false,
+      strict: 'ignore',
+      trust: false,
+    });
+  } catch {
+    span.textContent = displayMode ? `$$${expr}$$` : `$${expr}$`;
+  }
+  return span;
+};
+
+const MATH_TOKEN_RE = /(\$\$[\s\S]+?\$\$|(?<!\\)\$(?!\$)([^$\n]+?)(?<!\\)\$)/g;
+
+const renderKatexMathInContainer = (root: HTMLElement): void => {
+  const prose = root.querySelector<HTMLElement>('.markdown-read-prose');
+  if (!prose || typeof document.createTreeWalker !== 'function') return;
+  const walker = document.createTreeWalker(prose, NodeFilter.SHOW_TEXT);
+  const textNodes: Text[] = [];
+  let current = walker.nextNode();
+  while (current) {
+    const parent = current.parentElement;
+    if (
+      parent
+      && !MATH_SKIP_TAGS.has(parent.tagName)
+      && !parent.closest('.cm-editor, .lm-fallback-codeblock, .katex, [data-katex-rendered="true"], pre, code')
+      && current.nodeValue
+      && current.nodeValue.includes('$')
+    ) {
+      textNodes.push(current as Text);
+    }
+    current = walker.nextNode();
+  }
+
+  for (const node of textNodes) {
+    const raw = node.nodeValue ?? '';
+    MATH_TOKEN_RE.lastIndex = 0;
+    let hasMatch = false;
+    const frag = document.createDocumentFragment();
+    let lastIndex = 0;
+    let match: RegExpExecArray | null = MATH_TOKEN_RE.exec(raw);
+    while (match !== null) {
+      const full = match[0];
+      const start = match.index;
+      if (full.startsWith('$$') && full.endsWith('$$')) {
+        const expr = full.slice(2, -2).trim();
+        if (expr) {
+          hasMatch = true;
+          if (start > lastIndex) frag.appendChild(document.createTextNode(raw.slice(lastIndex, start)));
+          frag.appendChild(renderKatexIntoSpan(expr, true));
+          lastIndex = start + full.length;
+        }
+      } else {
+        const inner = match[2] ?? '';
+        if (isLikelyInlineMathContent(inner)) {
+          const nextChar = raw[start + full.length] ?? '';
+          const prevChar = start > 0 ? raw[start - 1] ?? '' : '';
+          if (!/\d/.test(nextChar) && prevChar !== '\\') {
+            hasMatch = true;
+            if (start > lastIndex) frag.appendChild(document.createTextNode(raw.slice(lastIndex, start)));
+            frag.appendChild(renderKatexIntoSpan(inner, false));
+            lastIndex = start + full.length;
+          }
+        }
+      }
+      match = MATH_TOKEN_RE.exec(raw);
+    }
+    if (hasMatch) {
+      if (lastIndex < raw.length) {
+        frag.appendChild(document.createTextNode(raw.slice(lastIndex)));
+      }
+      node.parentNode?.replaceChild(frag, node);
+    }
+  }
+};
+
+interface MdxReadErrorBoundaryProps {
+  resetKey: string;
+  onError: (message: string) => void;
+  children: React.ReactNode;
+}
+
+interface MdxReadErrorBoundaryState {
+  hasError: boolean;
+}
+
+class MdxReadErrorBoundary extends React.Component<
+  MdxReadErrorBoundaryProps,
+  MdxReadErrorBoundaryState
+> {
+  state: MdxReadErrorBoundaryState = { hasError: false };
+
+  static getDerivedStateFromError(): MdxReadErrorBoundaryState {
+    return { hasError: true };
+  }
+
+  componentDidUpdate(prevProps: MdxReadErrorBoundaryProps) {
+    if (this.state.hasError && prevProps.resetKey !== this.props.resetKey) {
+      this.setState({ hasError: false });
+    }
+  }
+
+  componentDidCatch(error: Error) {
+    this.props.onError(error?.message || 'Markdown 渲染异常');
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return null;
+    }
+    return this.props.children;
+  }
+}
+
+const InlineKatex: React.FC<{ expr: string; displayMode?: boolean }> = ({ expr, displayMode = false }) => {
+  const ref = useRef<HTMLSpanElement | null>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    try {
+      katex.render(expr, el, {
+        displayMode,
+        throwOnError: false,
+        strict: 'ignore',
+        trust: false,
+      });
+    } catch {
+      el.textContent = displayMode ? `$$${expr}$$` : `$${expr}$`;
+    }
+  }, [displayMode, expr]);
+  return (
+    <span
+      ref={ref}
+      className={displayMode ? 'lm-katex-display' : 'lm-katex-inline'}
+      data-katex-rendered="true"
+    />
+  );
+};
 
 const parseMarkdownResourceUrl = (rawValue: string): URL | null => {
   const trimmed = rawValue.trim();
@@ -300,15 +499,68 @@ const renderSafeInlineNodes = (
       }
     }
 
-    // 粗体 **...**
-    if (depth < 2 && ch === '*' && text[i + 1] === '*' && text[i + 2] && !isWhitespaceChar(text[i + 2]!)) {
-      const closeIdx = text.indexOf('**', i + 2);
+    // 行内数学公式 $...$
+    if (ch === '$' && text[i + 1] !== '$' && text[i + 1] && !isWhitespaceChar(text[i + 1]!)) {
+      const closeIdx = text.indexOf('$', i + 1);
+      if (closeIdx > i + 1 && text[closeIdx - 1] !== '\\') {
+        const expr = text.slice(i + 1, closeIdx);
+        if (isLikelyInlineMathContent(expr) && !/\d/.test(text[closeIdx + 1] ?? '')) {
+          flushPlain();
+          nodes.push(<InlineKatex key={`${keyPrefix}-math-${tokenIndex++}`} expr={expr} />);
+          i = closeIdx + 1;
+          continue;
+        }
+      }
+    }
+
+    // 粗斜体 ***...*** / ___...___
+    if (depth < 2 && ((ch === '*' && text[i + 1] === '*' && text[i + 2] === '*') || (ch === '_' && text[i + 1] === '_' && text[i + 2] === '_'))) {
+      const delim = ch.repeat(3);
+      const closeIdx = text.indexOf(delim, i + 3);
+      if (closeIdx > i + 3) {
+        flushPlain();
+        nodes.push(
+          <strong key={`${keyPrefix}-bi-${tokenIndex++}`}>
+            <em>
+              {renderSafeInlineNodes(text.slice(i + 3, closeIdx), `${keyPrefix}-bi-${tokenIndex}`, isExportMode, depth + 1, mediaResolveOptions)}
+            </em>
+          </strong>,
+        );
+        i = closeIdx + 3;
+        continue;
+      }
+    }
+
+    // 粗体 **...** / __...__
+    if (
+      depth < 2
+      && ((ch === '*' && text[i + 1] === '*') || (ch === '_' && text[i + 1] === '_'))
+      && text[i + 2]
+      && !isWhitespaceChar(text[i + 2]!)
+    ) {
+      const delim = ch.repeat(2);
+      const closeIdx = text.indexOf(delim, i + 2);
       if (closeIdx > i + 2 && !isWhitespaceChar(text[closeIdx - 1]!)) {
         flushPlain();
         nodes.push(
           <strong key={`${keyPrefix}-b-${tokenIndex++}`}>
             {renderSafeInlineNodes(text.slice(i + 2, closeIdx), `${keyPrefix}-b-${tokenIndex}`, isExportMode, depth + 1, mediaResolveOptions)}
           </strong>,
+        );
+        i = closeIdx + 2;
+        continue;
+      }
+    }
+
+    // 高亮 ==...==
+    if (depth < 2 && ch === '=' && text[i + 1] === '=' && text[i + 2] && !isWhitespaceChar(text[i + 2]!)) {
+      const closeIdx = text.indexOf('==', i + 2);
+      if (closeIdx > i + 2 && !isWhitespaceChar(text[closeIdx - 1]!)) {
+        flushPlain();
+        nodes.push(
+          <mark key={`${keyPrefix}-mk-${tokenIndex++}`}>
+            {renderSafeInlineNodes(text.slice(i + 2, closeIdx), `${keyPrefix}-mk-${tokenIndex}`, isExportMode, depth + 1, mediaResolveOptions)}
+          </mark>,
         );
         i = closeIdx + 2;
         continue;
@@ -330,7 +582,7 @@ const renderSafeInlineNodes = (
       }
     }
 
-    // 斜体 *...*
+    // 斜体 *...* / _..._
     if (depth < 2 && ch === '*' && text[i + 1] !== '*' && text[i + 1] && !isWhitespaceChar(text[i + 1]!)) {
       const closeIdx = text.indexOf('*', i + 1);
       if (closeIdx > i + 1 && text[closeIdx - 1] !== '*' && !isWhitespaceChar(text[closeIdx - 1]!)) {
@@ -338,6 +590,32 @@ const renderSafeInlineNodes = (
         nodes.push(
           <em key={`${keyPrefix}-em-${tokenIndex++}`}>
             {renderSafeInlineNodes(text.slice(i + 1, closeIdx), `${keyPrefix}-em-${tokenIndex}`, isExportMode, depth + 1, mediaResolveOptions)}
+          </em>,
+        );
+        i = closeIdx + 1;
+        continue;
+      }
+    }
+
+    if (
+      depth < 2
+      && ch === '_'
+      && text[i + 1] !== '_'
+      && text[i + 1]
+      && !isWhitespaceChar(text[i + 1]!)
+      && !/[A-Za-z0-9]/.test(text[i - 1] ?? '')
+    ) {
+      const closeIdx = text.indexOf('_', i + 1);
+      if (
+        closeIdx > i + 1
+        && text[closeIdx - 1] !== '_'
+        && !isWhitespaceChar(text[closeIdx - 1]!)
+        && !/[A-Za-z0-9]/.test(text[closeIdx + 1] ?? '')
+      ) {
+        flushPlain();
+        nodes.push(
+          <em key={`${keyPrefix}-emi-${tokenIndex++}`}>
+            {renderSafeInlineNodes(text.slice(i + 1, closeIdx), `${keyPrefix}-emi-${tokenIndex}`, isExportMode, depth + 1, mediaResolveOptions)}
           </em>,
         );
         i = closeIdx + 1;
@@ -367,15 +645,48 @@ const isHorizontalRuleLine = (line: string): boolean => {
 const splitTableRowCells = (line: string): string[] => {
   let trimmed = line.trim();
   if (trimmed.startsWith('|')) trimmed = trimmed.slice(1);
-  if (trimmed.endsWith('|')) trimmed = trimmed.slice(0, -1);
-  return trimmed.split('|').map((cell) => cell.trim());
+  if (trimmed.endsWith('|') && !trimmed.endsWith('\\|')) trimmed = trimmed.slice(0, -1);
+  const cells: string[] = [];
+  let buf = '';
+  let inCode = false;
+  let codeTicks = 0;
+  for (let i = 0; i < trimmed.length; i += 1) {
+    const ch = trimmed[i]!;
+    if (ch === '\\' && trimmed[i + 1] === '|') {
+      buf += '|';
+      i += 1;
+      continue;
+    }
+    if (ch === '`') {
+      let ticks = 1;
+      while (i + ticks < trimmed.length && trimmed[i + ticks] === '`') ticks += 1;
+      if (!inCode) {
+        inCode = true;
+        codeTicks = ticks;
+      } else if (ticks === codeTicks) {
+        inCode = false;
+        codeTicks = 0;
+      }
+      buf += '`'.repeat(ticks);
+      i += ticks - 1;
+      continue;
+    }
+    if (ch === '|' && !inCode) {
+      cells.push(buf.trim());
+      buf = '';
+      continue;
+    }
+    buf += ch;
+  }
+  cells.push(buf.trim());
+  return cells;
 };
 
 const isTableSeparatorLine = (line: string): boolean => {
   if (!line.includes('|') && !line.includes('-')) return false;
   const cells = splitTableRowCells(line);
   if (cells.length === 0) return false;
-  return cells.every((cell) => /^:?-{3,}:?$/.test(cell));
+  return cells.every((cell) => /^:?-{1,}:?$/.test(cell));
 };
 
 const isBlockBoundaryLine = (line: string, nextLine?: string): boolean => {
@@ -396,7 +707,8 @@ const renderSafeMarkdownBlocks = (
   isExportMode: boolean,
   mediaResolveOptions?: LocalMediaResolveOptions,
 ): React.ReactNode[] => {
-  const normalized = markdown.replace(/\r\n?/g, '\n');
+  const fm = splitMarkdownFrontmatter(markdown);
+  const normalized = fm.body.replace(/\r\n?/g, '\n');
   const lines = normalized.split('\n');
   const blocks: React.ReactNode[] = [];
   let lineIndex = 0;
@@ -408,6 +720,32 @@ const renderSafeMarkdownBlocks = (
 
     if (!trimmed) {
       lineIndex += 1;
+      continue;
+    }
+
+    // 块级数学公式 $$...$$
+    if (trimmed.startsWith('$$')) {
+      const rest = trimmed.slice(2);
+      if (rest.endsWith('$$') && rest.length >= 2) {
+        const expr = rest.slice(0, -2).trim();
+        blocks.push(<div key={`fb-math-${blockKey++}`} className="lm-katex-block"><InlineKatex expr={expr} displayMode /></div>);
+        lineIndex += 1;
+        continue;
+      }
+      const mathLines: string[] = rest ? [rest] : [];
+      lineIndex += 1;
+      while (lineIndex < lines.length) {
+        const mLine = lines[lineIndex]!;
+        if (mLine.trim().endsWith('$$')) {
+          const tail = mLine.trim().slice(0, -2);
+          if (tail) mathLines.push(tail);
+          lineIndex += 1;
+          break;
+        }
+        mathLines.push(mLine);
+        lineIndex += 1;
+      }
+      blocks.push(<div key={`fb-math-${blockKey++}`} className="lm-katex-block"><InlineKatex expr={mathLines.join('\n').trim()} displayMode /></div>);
       continue;
     }
 
@@ -514,21 +852,25 @@ const renderSafeMarkdownBlocks = (
       continue;
     }
 
-    // 无序 / 任务列表
+    // 无序 / 任务列表（保留缩进层级，MD-12）
     if (/^\s*[-*+]\s+/.test(line)) {
-      const items: { text: string; taskChecked: boolean | null }[] = [];
+      const items: { text: string; taskChecked: boolean | null; indent: number }[] = [];
       let hasTaskItem = false;
       while (lineIndex < lines.length && /^\s*[-*+]\s+/.test(lines[lineIndex]!)) {
-        const rawItem = lines[lineIndex]!.replace(/^\s*[-*+]\s+/, '');
-        const taskMatch = /^\[([ xX])\]\s+(.*)$/.exec(rawItem);
+        const curLine = lines[lineIndex]!;
+        const indentMatch = /^(\s*)/.exec(curLine);
+        const indentSpaces = (indentMatch?.[1] ?? '').replace(/\t/g, '  ').length;
+        const rawItem = curLine.replace(/^\s*[-*+]\s+/, '');
+        const taskMatch = /^\[([ xX])\]\s*(.*)$/.exec(rawItem);
         if (taskMatch) {
           hasTaskItem = true;
           items.push({
             text: taskMatch[2]!,
             taskChecked: taskMatch[1]!.toLowerCase() === 'x',
+            indent: Math.min(6, Math.floor(indentSpaces / 2)),
           });
         } else {
-          items.push({ text: rawItem, taskChecked: null });
+          items.push({ text: rawItem, taskChecked: null, indent: Math.min(6, Math.floor(indentSpaces / 2)) });
         }
         lineIndex += 1;
       }
@@ -536,7 +878,11 @@ const renderSafeMarkdownBlocks = (
       blocks.push(
         <ul key={listKey} className={hasTaskItem ? 'contains-task-list' : undefined}>
           {items.map((item, idx) => (
-            <li key={`${listKey}-li-${idx}`} className={item.taskChecked !== null ? 'task-list-item' : undefined}>
+            <li
+              key={`${listKey}-li-${idx}`}
+              className={item.taskChecked !== null ? 'task-list-item' : undefined}
+              style={item.indent > 0 ? { marginLeft: `${item.indent * 1.4}em` } : undefined}
+            >
               {item.taskChecked !== null ? (
                 <input
                   type="checkbox"
@@ -725,9 +1071,13 @@ const MarkdownReadRenderer: React.FC<MarkdownReadRendererProps> = ({
       ? [...base, safeHtmlPlugin as ReturnType<typeof createMarkdownReadPlugins>[number]]
       : base;
   }, []);
+  const frontmatterInfo = useMemo(() => splitMarkdownFrontmatter(markdown), [markdown]);
   const sanitizedMdxMarkdown = useMemo(
-    () => sanitizeMarkdownHtml(markdown, mediaResolveOptions),
-    [markdown, mediaResolveOptions],
+    () => normalizeMarkdownForMdxEditor(
+      sanitizeMarkdownHtml(frontmatterInfo.body, mediaResolveOptions),
+      { preserveComments: false },
+    ),
+    [frontmatterInfo.body, mediaResolveOptions],
   );
   const rootRef = useRef<HTMLElement | null>(null);
   const mdxEditorRef = useRef<MDXEditorMethods | null>(null);
@@ -908,6 +1258,11 @@ const MarkdownReadRenderer: React.FC<MarkdownReadRendererProps> = ({
       const anchor = target?.closest?.('a[href]') as HTMLAnchorElement | null;
       if (!anchor) return;
       const href = anchor.getAttribute('href') || '';
+      if (href.startsWith('#')) {
+        event.preventDefault();
+        scrollToAnchorInRoot(root, href);
+        return;
+      }
       if (!isSafeLinkHref(href)) {
         event.preventDefault();
         event.stopPropagation();
@@ -919,6 +1274,9 @@ const MarkdownReadRenderer: React.FC<MarkdownReadRendererProps> = ({
 
     root.addEventListener('click', handleClick, true);
     const validImages = sanitizeDom();
+    if (!isFallbackActive) {
+      renderKatexMathInContainer(root);
+    }
 
     if (!isExportMode) {
       let emptyProseTimer: ReturnType<typeof setTimeout> | null = null;
@@ -949,6 +1307,15 @@ const MarkdownReadRenderer: React.FC<MarkdownReadRendererProps> = ({
           if (cancelled || isSanitizingDom) return;
           const result = sanitizeMutationRecords(records);
           if (result.hasStructuralChange || result.hasPlaceholderAttrChange) {
+            if (!isFallbackActive && result.hasStructuralChange) {
+              isSanitizingDom = true;
+              try {
+                renderKatexMathInContainer(root);
+                observer?.takeRecords();
+              } finally {
+                isSanitizingDom = false;
+              }
+            }
             checkEmptyProse();
           }
         })
@@ -1035,6 +1402,9 @@ const MarkdownReadRenderer: React.FC<MarkdownReadRendererProps> = ({
         return false;
       }
       if (hasPendingImagePlaceholders(root)) {
+        return false;
+      }
+      if (!isFallbackActive && hasUnmountedCodeMirrorWrapper(root)) {
         return false;
       }
       if (expectedSafeImageCount > 0) {
@@ -1126,6 +1496,15 @@ const MarkdownReadRenderer: React.FC<MarkdownReadRendererProps> = ({
           trackImages(result.images);
         }
         if (result.hasStructuralChange || result.hasPlaceholderAttrChange || result.images.length > 0) {
+          if (!isFallbackActive && result.hasStructuralChange) {
+            isSanitizingDom = true;
+            try {
+              renderKatexMathInContainer(root);
+              observer?.takeRecords();
+            } finally {
+              isSanitizingDom = false;
+            }
+          }
           scheduleEmptyProseCheck();
           scheduleSettleCheck();
         }
@@ -1175,6 +1554,22 @@ const MarkdownReadRenderer: React.FC<MarkdownReadRendererProps> = ({
     triggerFallback,
   ]);
 
+  const frontmatterBanner = frontmatterInfo.hasFrontmatter && frontmatterInfo.isValidYamlObject ? (
+    <dl className="markdown-read-frontmatter" aria-label="文档属性头">
+      {frontmatterInfo.entries.map((entry) => (
+        <div key={entry.key} className="markdown-read-frontmatter__item">
+          <dt>{entry.key}</dt>
+          <dd>{entry.value}</dd>
+        </div>
+      ))}
+    </dl>
+  ) : frontmatterInfo.hasFrontmatter && frontmatterInfo.yamlContent.trim() ? (
+    <details className="markdown-read-frontmatter markdown-read-frontmatter--raw">
+      <summary>文档属性头</summary>
+      <pre><code>{frontmatterInfo.yamlContent}</code></pre>
+    </details>
+  ) : null;
+
   return (
     <section
       ref={rootRef}
@@ -1183,6 +1578,7 @@ const MarkdownReadRenderer: React.FC<MarkdownReadRendererProps> = ({
       data-testid={testId}
       data-render-mode={isFallbackActive ? 'fallback' : 'mdx'}
     >
+      {frontmatterBanner}
       {isFallbackActive ? (
         <SafeMarkdownFallback
           markdown={markdown}
@@ -1192,15 +1588,23 @@ const MarkdownReadRenderer: React.FC<MarkdownReadRendererProps> = ({
           mediaResolveOptions={mediaResolveOptions}
         />
       ) : (
-        <MDXEditor
-          ref={mdxEditorRef}
-          markdown={sanitizedMdxMarkdown}
-          readOnly
-          onError={handleMdxError}
-          className={mdxClassName}
-          contentEditableClassName={`markdown-read-prose markdown-read-prose--${displayMode}`}
-          plugins={plugins}
-        />
+        <MdxReadErrorBoundary
+          resetKey={markdown}
+          onError={(errorMessage) => {
+            triggerFallback(markdown, errorMessage);
+          }}
+        >
+          <MDXEditor
+            ref={mdxEditorRef}
+            markdown={sanitizedMdxMarkdown}
+            toMarkdownOptions={DEFAULT_MDX_TO_MARKDOWN_OPTIONS}
+            readOnly
+            onError={handleMdxError}
+            className={mdxClassName}
+            contentEditableClassName={`markdown-read-prose markdown-read-prose--${displayMode}`}
+            plugins={plugins}
+          />
+        </MdxReadErrorBoundary>
       )}
     </section>
   );

@@ -2943,7 +2943,7 @@ if (acquiredSingleInstanceLock) {
     if (isNotesExport) {
       return (
         `default-src 'self'; ${scriptSrc}; object-src 'none'; frame-src 'none'; base-uri 'self'; form-action 'none'; `
-        + `style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: file: lifemanager-file:; font-src 'self' data:; `
+        + `style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: file: lifemanager-file: https: http:; font-src 'self' data:; `
         + `connect-src 'self' lifemanager-file:${wsConnect}`
       );
     }
@@ -2958,7 +2958,7 @@ if (acquiredSingleInstanceLock) {
 
     return (
       `default-src 'self'; ${scriptSrc}; object-src 'none'; frame-src 'none'; base-uri 'self'; form-action 'none'; `
-      + `img-src 'self' file: lifemanager-file: data: blob:; media-src 'self' file: lifemanager-file: data: blob:; `
+      + `img-src 'self' file: lifemanager-file: data: blob: https: http:; media-src 'self' file: lifemanager-file: data: blob:; `
       + `connect-src 'self' file: lifemanager-file: data:${wsConnect}; style-src 'self' 'unsafe-inline'; font-src 'self' data:`
     );
   };
@@ -3406,6 +3406,56 @@ if (acquiredSingleInstanceLock) {
 
       assertCanSaveManagedMedia();
       await atomicWriteFileSafe(destPath, outputBuffer);
+      authorizeMediaFilesForSession([destPath], { userDataDir, allowSvg: false });
+
+      return {
+        filePath: destPath,
+        url: filePathToCanonicalLifeManagerUrl(destPath),
+      };
+    },
+  );
+
+  ipcMain.handle(
+    'media:save-managed-bytes',
+    async (
+      event,
+      input: { bytes?: unknown; category?: unknown } | undefined,
+    ) => {
+      assertMainWindowSender(event, 'media:save-managed-bytes');
+      assertCanSaveManagedMedia();
+      if (!input || typeof input !== 'object' || Array.isArray(input)) {
+        throw new Error('保存托管图片参数无效');
+      }
+      if (input.category !== 'journal') {
+        throw new Error('不支持的托管媒体分类');
+      }
+      const rawBytes = input.bytes;
+      let buffer: Buffer;
+      if (Buffer.isBuffer(rawBytes)) {
+        buffer = rawBytes;
+      } else if (rawBytes instanceof Uint8Array) {
+        buffer = Buffer.from(rawBytes.buffer, rawBytes.byteOffset, rawBytes.byteLength);
+      } else if (rawBytes instanceof ArrayBuffer) {
+        buffer = Buffer.from(rawBytes);
+      } else if (ArrayBuffer.isView(rawBytes)) {
+        buffer = Buffer.from(rawBytes.buffer, rawBytes.byteOffset, rawBytes.byteLength);
+      } else {
+        throw new Error('图片字节数据无效');
+      }
+      if (buffer.byteLength <= 0 || buffer.byteLength > MAX_MANAGED_MEDIA_FILE_BYTES) {
+        throw new Error('图片体积无效或超过 20 MB 上限');
+      }
+      const detectedExt = detectImageFormatFromBuffer(buffer);
+      if (!detectedExt) {
+        throw new Error('仅支持 PNG/JPG/WEBP/GIF/BMP/AVIF 图片格式');
+      }
+      const userDataDir = app.getPath('userData');
+      const hash = createHash('sha256').update(buffer).digest('hex').slice(0, 24);
+      const destDir = path.join(userDataDir, 'media', 'journal');
+      const destPath = path.join(destDir, `${hash}${detectedExt}`);
+
+      assertCanSaveManagedMedia();
+      await atomicWriteFileSafe(destPath, buffer);
       authorizeMediaFilesForSession([destPath], { userDataDir, allowSvg: false });
 
       return {
@@ -4081,6 +4131,7 @@ if (acquiredSingleInstanceLock) {
           : e === '.webp' ? 'image/webp'
           : e === '.gif' ? 'image/gif'
           : e === '.bmp' ? 'image/bmp'
+          : e === '.avif' ? 'image/avif'
           : e === '.svg' ? 'image/svg+xml'
           : e === '.mp3' ? 'audio/mpeg'
           : e === '.wav' ? 'audio/wav'

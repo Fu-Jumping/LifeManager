@@ -56,18 +56,18 @@ export const markdownPasteFixtures: MarkdownPasteFixture[] = [
     },
   },
   {
-    id: 'html-path-defaults-to-browser-behavior',
-    title: '带 HTML 的剪贴板默认放行',
+    id: 'markdown-plain-wins-over-html',
+    title: 'Markdown-like plain text 优先于 IDE 富文本 HTML（MD-11）',
     input: {
       plainText: '# 标题\n\n- 列表项',
       htmlText: '<div><h1>标题</h1><ul><li>列表项</li></ul></div>',
     },
     expected: {
-      shouldIntercept: false,
-      shouldAllowDefault: true,
-      insertMarkdown: null,
-      source: null,
-      reason: 'html-path-allowed',
+      shouldIntercept: true,
+      shouldAllowDefault: false,
+      insertMarkdown: '# 标题\n\n- 列表项',
+      source: 'text/plain',
+      reason: 'markdown-like-plain-text',
     },
   },
   {

@@ -371,8 +371,18 @@ export const extractSafeMarkdownImageCandidates = (markdown: string): string[] =
   return rawSources;
 };
 
+const normalizeImageCandidatePath = (rawSrc: string): string => {
+  const trimmed = rawSrc.trim();
+  if (!trimmed) return '';
+  if (/^(?:https?:|data:|blob:|lifemanager-file:|file:|mailto:|#)/i.test(trimmed)) {
+    return trimmed;
+  }
+  return trimmed.replace(/\\/g, '/');
+};
+
 /**
  * 提取 Markdown 中预期渲染的安全图片地址列表（经本地展示 URL 解析与安全校验）。
+ * 自动跳过仍含未编码空白且未走 `<url>` 包裹的相对图片路径，避免 PDF 等待器空等 5 秒超时（MD-08）。
  */
 export const extractExpectedSafeImageSources = (
   markdown: string,
@@ -381,7 +391,13 @@ export const extractExpectedSafeImageSources = (
   const rawSources = extractSafeMarkdownImageCandidates(markdown);
   const safeSources: string[] = [];
   for (const rawSrc of rawSources) {
-    const resolved = resolveLocalMediaDisplayUrl(rawSrc, mediaResolveOptions);
+    const normalizedSrc = normalizeImageCandidatePath(rawSrc);
+    if (!normalizedSrc) continue;
+    const isRemoteOrScheme = /^(?:https?:|data:|lifemanager-file:|file:)/i.test(normalizedSrc);
+    const resolved = resolveLocalMediaDisplayUrl(
+      isRemoteOrScheme ? normalizedSrc : normalizedSrc.replace(/ /g, '%20'),
+      mediaResolveOptions,
+    );
     if (isSafeImageSrc(resolved)) {
       safeSources.push(resolved);
     }

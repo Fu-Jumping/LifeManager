@@ -164,6 +164,7 @@ export interface NotesAPI {
   getRoot: () => Promise<string>;
   setRoot: (path: string) => Promise<{ success: boolean; rootPath?: string; error?: string; code?: string }>;
   exportPDF: (options: { filePath: string }) => Promise<{ success: boolean; canceled?: boolean; filePath?: string; error?: string; code?: string }>;
+  saveImageAsset?: (payload: { noteFilePath: string; bytes: Uint8Array | ArrayBuffer }) => Promise<{ success: boolean; relativePath?: string; filePath?: string; error?: string; code?: string }>;
   search: (query: string, options?: { limit?: number }) => Promise<{ success: boolean; results?: NoteSearchResult[]; error?: string; code?: string }>;
   readMeta: () => Promise<{ success: boolean; meta?: NotesLibraryMeta; warning?: string; corruptBackupPath?: string; error?: string; code?: string }>;
   writeMeta: (meta: NotesLibraryMeta | NotesLibraryMetaWritePayload, expectedRootPath?: string) => Promise<{ success: boolean; error?: string; code?: string }>;
@@ -326,6 +327,11 @@ export interface SaveManagedMediaFileInput {
   quality?: number;
 }
 
+export interface SaveManagedMediaBytesInput {
+  bytes: Uint8Array | ArrayBuffer;
+  category: 'journal';
+}
+
 export interface SaveManagedMediaFileResult {
   filePath: string;
   url?: string;
@@ -480,6 +486,7 @@ export interface ElectronAPI {
   listMediaGrants?: () => Promise<MediaGrantsSnapshot>;
   revokeMediaGrant?: (targetPath: string) => Promise<MediaGrantsSnapshot>;
   saveManagedMediaFile?: (input: SaveManagedMediaFileInput) => Promise<SaveManagedMediaFileResult>;
+  saveManagedMediaBytes?: (input: SaveManagedMediaBytesInput) => Promise<SaveManagedMediaFileResult>;
   saveImage?: (
     data: string,
     fileName: string,

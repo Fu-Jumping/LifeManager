@@ -10,7 +10,7 @@ export const MEDIA_THUMBNAIL_MIN_SIZE = 64;
 export const MEDIA_THUMBNAIL_MAX_SIZE = 512;
 
 const MEDIA_FILE_EXTENSIONS: Record<MediaSelectionKind, Set<string>> = {
-  background: new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp']),
+  background: new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp', '.avif']),
   audio: new Set(['.mp3', '.wav', '.ogg', '.m4a', '.flac', '.aac']),
 };
 const AUTO_ALLOWED_MEDIA_EXTENSIONS = new Set([
@@ -38,7 +38,7 @@ export interface PersistedMediaGrantsV2 {
   files: AuthorizedMediaGrant[];
 }
 
-export type DetectedImageFormat = '.png' | '.jpg' | '.webp' | '.gif' | '.bmp';
+export type DetectedImageFormat = '.png' | '.jpg' | '.webp' | '.gif' | '.bmp' | '.avif';
 
 export const isUncOrNetworkPath = (targetPath: string): boolean => {
   if (typeof targetPath !== 'string') {
@@ -113,6 +113,22 @@ export const detectImageFormatFromBuffer = (
   // BMP: BM
   if (buf.byteLength >= 2 && buf[0] === 0x42 && buf[1] === 0x4d) {
     return '.bmp';
+  }
+
+  // AVIF: ISOBMFF ftyp box with major or compatible brand avif/avis
+  if (buf.byteLength >= 12 && buf.toString('ascii', 4, 8) === 'ftyp') {
+    const boxSize = buf.readUInt32BE(0);
+    const majorBrand = buf.toString('ascii', 8, 12);
+    if (majorBrand === 'avif' || majorBrand === 'avis') {
+      return '.avif';
+    }
+    const scanEnd = Math.min(buf.byteLength, boxSize > 16 ? boxSize : buf.byteLength, 64);
+    for (let offset = 16; offset + 4 <= scanEnd; offset += 4) {
+      const brand = buf.toString('ascii', offset, offset + 4);
+      if (brand === 'avif' || brand === 'avis') {
+        return '.avif';
+      }
+    }
   }
 
   return null;

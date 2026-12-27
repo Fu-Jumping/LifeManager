@@ -1,3 +1,5 @@
+import React from 'react';
+import * as mdxEditorModule from '@mdxeditor/editor';
 import {
   AdmonitionDirectiveDescriptor,
   codeBlockPlugin,
@@ -12,38 +14,771 @@ import {
   quotePlugin,
   tablePlugin,
   thematicBreakPlugin,
+  type CodeBlockEditorDescriptor,
+  type CodeBlockEditorProps,
 } from '@mdxeditor/editor';
+import { notesCodeMirrorExtensions } from '../../pages/Notes/components/Editor/notesCodeMirrorExtensions';
 import { createLocalImagePreviewHandler } from './localImagePreview';
 import { isSafeExternalLinkUrl, type LocalMediaResolveOptions } from '../../utils/urlUtils';
 
 export const markdownCodeBlockLanguages: Record<string, string> = {
+  '': 'Plain text',
   txt: 'Plain text',
+  text: 'Plain text',
+  plaintext: 'Plain text',
+  plain: 'Plain text',
   ts: 'TypeScript',
+  typescript: 'TypeScript',
+  mts: 'TypeScript',
+  cts: 'TypeScript',
   tsx: 'TSX',
   js: 'JavaScript',
+  javascript: 'JavaScript',
+  mjs: 'JavaScript',
+  cjs: 'JavaScript',
   jsx: 'JSX',
   json: 'JSON',
+  jsonc: 'JSONC',
+  json5: 'JSON5',
   md: 'Markdown',
+  markdown: 'Markdown',
+  mdx: 'MDX',
   css: 'CSS',
+  scss: 'SCSS',
+  sass: 'Sass',
+  less: 'Less',
   html: 'HTML',
+  htm: 'HTML',
+  xml: 'XML',
+  svg: 'SVG',
+  vue: 'Vue',
+  svelte: 'Svelte',
   bash: 'Bash',
+  sh: 'Shell',
+  shell: 'Shell',
+  zsh: 'Zsh',
+  fish: 'Fish',
+  powershell: 'PowerShell',
+  ps1: 'PowerShell',
+  pwsh: 'PowerShell',
+  bat: 'Batch',
+  cmd: 'CMD',
   sql: 'SQL',
+  mysql: 'MySQL',
+  postgres: 'PostgreSQL',
+  postgresql: 'PostgreSQL',
+  sqlite: 'SQLite',
   yaml: 'YAML',
+  yml: 'YAML',
+  toml: 'TOML',
+  ini: 'INI',
+  cfg: 'Config',
+  conf: 'Config',
+  env: 'Env',
+  properties: 'Properties',
   py: 'Python',
+  python: 'Python',
   java: 'Java',
   cpp: 'C++',
+  cc: 'C++',
+  cxx: 'C++',
+  hpp: 'C++ Header',
   c: 'C',
+  h: 'C Header',
   cs: 'C#',
+  csharp: 'C#',
+  dotnet: 'C#',
   go: 'Go',
+  golang: 'Go',
   rs: 'Rust',
+  rust: 'Rust',
   php: 'PHP',
   rb: 'Ruby',
+  ruby: 'Ruby',
   swift: 'Swift',
   kt: 'Kotlin',
-  xml: 'XML',
+  kotlin: 'Kotlin',
+  kts: 'Kotlin',
   dockerfile: 'Dockerfile',
-  sh: 'Shell',
-  zsh: 'Zsh',
+  docker: 'Dockerfile',
+  makefile: 'Makefile',
+  make: 'Makefile',
+  cmake: 'CMake',
+  diff: 'Diff',
+  patch: 'Patch',
+  log: 'Log',
+  mermaid: 'Mermaid',
+  latex: 'LaTeX',
+  tex: 'TeX',
+  math: 'Math',
+  graphql: 'GraphQL',
+  gql: 'GraphQL',
+  r: 'R',
+  lua: 'Lua',
+  perl: 'Perl',
+  scala: 'Scala',
+  dart: 'Dart',
+  elixir: 'Elixir',
+  erlang: 'Erlang',
+  haskell: 'Haskell',
+  zig: 'Zig',
+  nix: 'Nix',
+  http: 'HTTP',
+  nginx: 'Nginx',
+  prisma: 'Prisma',
+  proto: 'Protobuf',
+  protobuf: 'Protobuf',
+  csv: 'CSV',
+  tsv: 'TSV',
+  regex: 'Regex',
+  asm: 'Assembly',
+  assembly: 'Assembly',
+  wasm: 'WebAssembly',
+  clojure: 'Clojure',
+  fsharp: 'F#',
+  groovy: 'Groovy',
+  objc: 'Objective-C',
+  'objective-c': 'Objective-C',
+  solidity: 'Solidity',
+  terraform: 'Terraform',
+  hcl: 'HCL',
+};
+
+export const DEFAULT_MDX_TO_MARKDOWN_OPTIONS = {
+  bullet: '-' as const,
+  listItemIndent: 'one' as const,
+  rule: '-' as const,
+  emphasis: '*' as const,
+  strong: '*' as const,
+  fence: '`' as const,
+};
+
+interface CodeBlockContextLike {
+  setCode?: (code: string) => void;
+  lexicalNode?: {
+    remove?: () => void;
+    getLanguage?: () => string;
+  };
+  parentEditor?: {
+    update?: (fn: () => void) => void;
+  };
+}
+
+const resolveUseCodeBlockEditorContext = (): (() => CodeBlockContextLike) => {
+  const fn = (mdxEditorModule as { useCodeBlockEditorContext?: () => CodeBlockContextLike })
+    .useCodeBlockEditorContext;
+  return typeof fn === 'function' ? fn : () => ({});
+};
+
+export const createFallbackCodeBlockEditorDescriptor = (
+  options: { readOnly?: boolean } = {},
+): CodeBlockEditorDescriptor => {
+  const FallbackEditor: React.FC<CodeBlockEditorProps> = ({ code, language, meta }) => {
+    const useContextFn = resolveUseCodeBlockEditorContext();
+    const ctx = useContextFn();
+    const displayLang = (language ?? '').trim() || 'text';
+    const displayMeta = (meta ?? '').trim();
+    const readOnly = options.readOnly === true || !ctx.setCode;
+
+    return React.createElement(
+      'div',
+      {
+        className: 'lm-fallback-codeblock',
+        'data-code-lang': displayLang,
+        'data-code-meta': displayMeta || undefined,
+      },
+      React.createElement(
+        'div',
+        { className: 'lm-fallback-codeblock__header' },
+        React.createElement('span', { className: 'lm-fallback-codeblock__lang' }, displayLang),
+        displayMeta
+          ? React.createElement('span', { className: 'lm-fallback-codeblock__meta' }, displayMeta)
+          : null,
+      ),
+      readOnly
+        ? React.createElement(
+            'pre',
+            { className: 'lm-fallback-codeblock__pre' },
+            React.createElement('code', null, code),
+          )
+        : React.createElement('textarea', {
+            className: 'lm-fallback-codeblock__textarea',
+            value: code,
+            spellCheck: false,
+            rows: Math.max(2, code.split('\n').length),
+            'aria-label': `代码块（${displayLang}）`,
+            onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => {
+              ctx.setCode?.(event.target.value);
+            },
+            onKeyDown: (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
+              event.stopPropagation();
+            },
+          }),
+    );
+  };
+
+  return {
+    priority: -10,
+    match: () => true,
+    Editor: FallbackEditor,
+  };
+};
+
+/**
+ * 低优先级兜底代码块描述符（MD-02）：
+ * 承接大写语言、未知语言别名、带 meta 信息的代码围栏，防止 MDXEditor 抛出 UnrecognizedMarkdownConstructError，
+ * 并完整保留原始 language 与 meta 字段。
+ */
+export const fallbackCodeBlockEditorDescriptor: CodeBlockEditorDescriptor =
+  createFallbackCodeBlockEditorDescriptor({ readOnly: false });
+
+const readOnlyFallbackCodeBlockEditorDescriptor: CodeBlockEditorDescriptor =
+  createFallbackCodeBlockEditorDescriptor({ readOnly: true });
+
+export interface ParsedFrontmatterResult {
+  hasFrontmatter: boolean;
+  rawBlock: string;
+  yamlContent: string;
+  body: string;
+  isValidYamlObject: boolean;
+  entries: Array<{ key: string; value: string }>;
+  error: string | null;
+}
+
+const FRONTMATTER_BLOCK_RE = /^(\uFEFF?)---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(\r?\n|$)/;
+
+const stripInlineYamlComment = (value: string): string => {
+  let quote: '"' | "'" | null = null;
+  for (let i = 0; i < value.length; i += 1) {
+    const ch = value[i]!;
+    if (ch === '\\' && quote === '"' && i + 1 < value.length) {
+      i += 1;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      if (!quote) quote = ch;
+      else if (quote === ch) quote = null;
+      continue;
+    }
+    if (ch === '#' && !quote && (i === 0 || /\s/.test(value[i - 1]!))) {
+      return value.slice(0, i).trimEnd();
+    }
+  }
+  return value.trimEnd();
+};
+
+const hasUnescapedInnerColon = (unquotedValue: string): boolean => {
+  const trimmed = unquotedValue.trim();
+  if (!trimmed || trimmed.startsWith('{') || trimmed.startsWith('[')) {
+    return false;
+  }
+  // 与 js-yaml 一致：未加引号的标量值内若出现 `: ` 或结尾 `:`，会在 FrontmatterEditor 中抛出 YAMLException
+  return /:\s|:$/.test(trimmed);
+};
+
+const parseStrictFrontmatterEntries = (
+  yamlContent: string,
+): { ok: true; entries: Array<{ key: string; value: string }> } | { ok: false; error: string } => {
+  const lines = yamlContent.split(/\r?\n/);
+  const entries: Array<{ key: string; value: string }> = [];
+  let activeKey: string | null = null;
+  let activeItems: string[] = [];
+
+  const flushActiveList = () => {
+    if (activeKey !== null) {
+      entries.push({ key: activeKey, value: activeItems.join(', ') });
+      activeKey = null;
+      activeItems = [];
+    }
+  };
+
+  for (const rawLine of lines) {
+    const stripped = stripInlineYamlComment(rawLine).trimEnd();
+    if (!stripped.trim()) {
+      continue;
+    }
+
+    const listMatch = /^[ \t]+-[ \t]+(.*)$/.exec(stripped);
+    if (listMatch) {
+      if (activeKey === null) {
+        return { ok: false, error: '属性头顶层不是键值对映射' };
+      }
+      const itemVal = listMatch[1]!.trim();
+      activeItems.push(itemVal.replace(/^(['"])(.*)\1$/, '$2'));
+      continue;
+    }
+
+    if (/^[ \t]*-[ \t]+/.test(stripped)) {
+      return { ok: false, error: '属性头是数组而非键值对' };
+    }
+
+    if (/^[ \t]+/.test(stripped)) {
+      if (activeKey === null) {
+        return { ok: false, error: '属性头缩进格式异常' };
+      }
+      activeItems.push(stripped.trim());
+      continue;
+    }
+
+    flushActiveList();
+
+    const kvMatch = /^([A-Za-z0-9_.\u4e00-\u9fa5-]+|"[^"]+"|'[^']+')[ \t]*:(.*)$/.exec(stripped);
+    if (!kvMatch) {
+      return { ok: false, error: `无法解析属性头行：${stripped.trim()}` };
+    }
+    const key = kvMatch[1]!.replace(/^(['"])(.*)\1$/, '$2');
+    const rawValue = (kvMatch[2] ?? '').trim();
+
+    if (!rawValue) {
+      activeKey = key;
+      activeItems = [];
+      continue;
+    }
+
+    if (
+      (rawValue.startsWith('"') && (!rawValue.endsWith('"') || rawValue.length < 2))
+      || (rawValue.startsWith("'") && (!rawValue.endsWith("'") || rawValue.length < 2))
+    ) {
+      return { ok: false, error: `属性头引号未闭合：${key}` };
+    }
+
+    const isQuoted =
+      (rawValue.startsWith('"') && rawValue.endsWith('"'))
+      || (rawValue.startsWith("'") && rawValue.endsWith("'"));
+    if (!isQuoted && hasUnescapedInnerColon(rawValue)) {
+      return { ok: false, error: `属性头值包含未转义冒号：${key}` };
+    }
+
+    const cleanVal = isQuoted
+      ? rawValue.slice(1, -1)
+      : rawValue.startsWith('[') && rawValue.endsWith(']')
+        ? rawValue.slice(1, -1).split(',').map((s) => s.trim().replace(/^(['"])(.*)\1$/, '$2')).filter(Boolean).join(', ')
+        : rawValue;
+    entries.push({ key, value: cleanVal });
+  }
+
+  flushActiveList();
+  if (entries.length === 0) {
+    return { ok: false, error: '属性头仅包含注释或为空' };
+  }
+  return { ok: true, entries };
+};
+
+export const splitMarkdownFrontmatter = (markdown: string): ParsedFrontmatterResult => {
+  const source = String(markdown ?? '');
+  const match = FRONTMATTER_BLOCK_RE.exec(source);
+  if (!match) {
+    return {
+      hasFrontmatter: false,
+      rawBlock: '',
+      yamlContent: '',
+      body: source,
+      isValidYamlObject: false,
+      entries: [],
+      error: null,
+    };
+  }
+  const rawBlock = match[0];
+  const yamlContent = match[2] ?? '';
+  const body = source.slice(rawBlock.length);
+
+  if (!yamlContent.trim()) {
+    return {
+      hasFrontmatter: true,
+      rawBlock,
+      yamlContent,
+      body,
+      isValidYamlObject: false,
+      entries: [],
+      error: '属性头为空',
+    };
+  }
+
+  const parsed = parseStrictFrontmatterEntries(yamlContent);
+  if (!parsed.ok) {
+    return {
+      hasFrontmatter: true,
+      rawBlock,
+      yamlContent,
+      body,
+      isValidYamlObject: false,
+      entries: [],
+      error: parsed.error,
+    };
+  }
+
+  return {
+    hasFrontmatter: true,
+    rawBlock,
+    yamlContent,
+    body,
+    isValidYamlObject: true,
+    entries: parsed.entries,
+    error: null,
+  };
+};
+
+const KNOWN_ADMONITION_TYPES = new Set(['note', 'tip', 'info', 'caution', 'danger']);
+const SAFE_HTML_TAGS = new Set([
+  'a', 'abbr', 'b', 'blockquote', 'br', 'code', 'del', 'details', 'div', 'em',
+  'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'hr', 'i', 'img', 'ins', 'kbd', 'li',
+  'mark', 'ol', 'p', 'pre', 'q', 's', 'small', 'source', 'span', 'strong',
+  'sub', 'summary', 'sup', 'table', 'tbody', 'td', 'tfoot', 'th', 'thead',
+  'tr', 'u', 'ul', 'wbr', 'figure', 'figcaption',
+]);
+const VOID_HTML_TAGS = new Set(['br', 'hr', 'img', 'wbr', 'source']);
+
+const COMMENT_OPEN_SENTINEL = '‹!--';
+const COMMENT_CLOSE_SENTINEL = '--›';
+
+const encodeRelativeImageUrlForMdx = (rawUrl: string): string => {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return trimmed;
+  if (/^(?:https?:|data:|blob:|lifemanager-file:|file:|mailto:|#)/i.test(trimmed)) {
+    return trimmed;
+  }
+  const normalizedSlashes = trimmed.replace(/\\/g, '/');
+  return normalizedSlashes.replace(/ /g, '%20');
+};
+
+const normalizeNonCodeInlineAndTags = (
+  segment: string,
+  preserveComments: boolean,
+): string => {
+  // 1. 保护（编辑态）或剥离（阅读/导出态）HTML 注释 <!-- ... --> 避免编辑态保存时静默丢失。
+  let out = preserveComments
+    ? segment.replace(/<!--([\s\S]*?)-->/g, `${COMMENT_OPEN_SENTINEL}$1${COMMENT_CLOSE_SENTINEL}`)
+    : segment.replace(/<!--[\s\S]*?-->/g, '');
+
+  // 2. 自动链接 <https://...> / <http://...> / <mailto:...> -> [url](url)
+  out = out.replace(/<((?:https?:\/\/|mailto:)[^\s<>]+)>/gi, (_m, url: string) => {
+    const label = url.replace(/^mailto:/i, '');
+    return `[${label}](${url})`;
+  });
+
+  // 3. 规范化 Markdown 图片中的 Windows 反斜杠与未编码空格
+  out = out.replace(/!\[([^\]]*)\]\(([^)\n]+)\)/g, (_m, alt: string, rawInner: string) => {
+    const inner = rawInner.trim();
+    if (inner.startsWith('<') && inner.endsWith('>')) {
+      const target = encodeRelativeImageUrlForMdx(inner.slice(1, -1));
+      return `![${alt}](${target})`;
+    }
+    const titleMatch = /^(.+?)\s+("[^"]*"|'[^']*')$/.exec(inner);
+    if (titleMatch) {
+      return `![${alt}](${encodeRelativeImageUrlForMdx(titleMatch[1]!)} ${titleMatch[2]})`;
+    }
+    return `![${alt}](${encodeRelativeImageUrlForMdx(inner)})`;
+  });
+
+  // 4. 规范化 HTML5 自闭合标签 (<br>, <hr>, <img ...>) 并转义非白名单裸尖括号（Array<T>、<待办>、x<10）
+  let result = '';
+  let i = 0;
+  while (i < out.length) {
+    const ch = out[i]!;
+    if (ch === '\\' && i + 1 < out.length) {
+      result += out.slice(i, i + 2);
+      i += 2;
+      continue;
+    }
+    if (ch === '<') {
+      const next = out[i + 1];
+      if (!next) {
+        result += '\\<';
+        i += 1;
+        continue;
+      }
+      if (next === ' ') {
+        result += '\\<';
+        i += 1;
+        continue;
+      }
+      // 检测完整 HTML 标签候选 <tag ...> 或 </tag>
+      const tagMatch = /^<(\/?)([A-Za-z][A-Za-z0-9:-]*)(\s[^<>]*?)?(\/?)>/.exec(out.slice(i));
+      if (tagMatch) {
+        const isClosing = tagMatch[1] === '/';
+        const tagName = tagMatch[2]!;
+        const lower = tagName.toLowerCase();
+        const rawAttrs = tagMatch[3] ?? '';
+        const isSelfClosing = tagMatch[4] === '/';
+        const fullMatch = tagMatch[0];
+
+        if (SAFE_HTML_TAGS.has(lower)) {
+          if (VOID_HTML_TAGS.has(lower)) {
+            if (isClosing) {
+              i += fullMatch.length;
+              continue;
+            }
+            let cleanedAttrs = rawAttrs;
+            if (lower === 'img') {
+              cleanedAttrs = rawAttrs.replace(
+                /(\bsrc\s*=\s*)(["'])([^"']+)\2/i,
+                (_am, prefix: string, quote: string, srcVal: string) => (
+                  `${prefix}${quote}${encodeRelativeImageUrlForMdx(srcVal)}${quote}`
+                ),
+              );
+            }
+            result += `<${lower}${cleanedAttrs}${isSelfClosing ? '/' : ' /'}>`;
+            i += fullMatch.length;
+            continue;
+          }
+          // 若是成对标签但文档片段内找不到对应闭合标签，则转义 `<` 避免严格 MDX JSX 崩溃。
+          if (!isClosing && !isSelfClosing) {
+            const closeRe = new RegExp(`</${tagName}\\s*>`, 'i');
+            if (!closeRe.test(out.slice(i + fullMatch.length))) {
+              result += `\\<${out.slice(i + 1, i + fullMatch.length)}`;
+              i += fullMatch.length;
+              continue;
+            }
+          }
+          result += fullMatch;
+          i += fullMatch.length;
+          continue;
+        }
+        // 非已知 HTML 标签（如 <T>, <Button>, <待办>）转义 `<`
+        result += `\\<${fullMatch.slice(1)}`;
+        i += fullMatch.length;
+        continue;
+      }
+
+      // 如 <待办>、<姓名>、x<10 等无法匹配 ASCII 标签的裸尖括号
+      result += '\\<';
+      i += 1;
+      continue;
+    }
+    result += ch;
+    i += 1;
+  }
+
+  // 5. 对行首未知的 container directive（如 :::warning）安全降级为 :::caution 或普通文本，防止崩溃
+  result = result.replace(/^([ \t]*:::)[ \t]*([A-Za-z][A-Za-z0-9_-]*)/gm, (_m, prefix: string, name: string) => {
+    const lower = name.toLowerCase();
+    if (KNOWN_ADMONITION_TYPES.has(lower)) {
+      return `${prefix}${lower}`;
+    }
+    if (lower === 'warning' || lower === 'warn') {
+      return `${prefix}caution`;
+    }
+    if (lower === 'error' || lower === 'important') {
+      return `${prefix}danger`;
+    }
+    return `\\${prefix}${name}`;
+  });
+
+  return result;
+};
+
+const transformOutsideCode = (
+  markdown: string,
+  transformer: (nonCodeSegment: string) => string,
+): string => {
+  if (!markdown) return markdown;
+  const parts = markdown.split(/(\r?\n)/);
+  const out: string[] = [];
+  let plainBuffer = '';
+  let activeFenceChar: '`' | '~' | null = null;
+  let activeFenceLen = 0;
+
+  const flushPlain = () => {
+    if (!plainBuffer) return;
+    // 跳过行内代码 span（支持多反引号定界符）
+    let segmentOut = '';
+    let chunkStart = 0;
+    let i = 0;
+    while (i < plainBuffer.length) {
+      if (plainBuffer[i] === '`') {
+        let ticks = 1;
+        while (i + ticks < plainBuffer.length && plainBuffer[i + ticks] === '`') {
+          ticks += 1;
+        }
+        const delimiter = '`'.repeat(ticks);
+        const closeIdx = plainBuffer.indexOf(delimiter, i + ticks);
+        if (closeIdx >= 0) {
+          if (i > chunkStart) {
+            segmentOut += transformer(plainBuffer.slice(chunkStart, i));
+          }
+          segmentOut += plainBuffer.slice(i, closeIdx + ticks);
+          i = closeIdx + ticks;
+          chunkStart = i;
+          continue;
+        }
+        i += ticks;
+        continue;
+      }
+      i += 1;
+    }
+    if (chunkStart < plainBuffer.length) {
+      segmentOut += transformer(plainBuffer.slice(chunkStart));
+    }
+    out.push(segmentOut);
+    plainBuffer = '';
+  };
+
+  for (let idx = 0; idx < parts.length; idx += 1) {
+    const token = parts[idx]!;
+    if (token === '\n' || token === '\r\n') {
+      if (activeFenceChar) {
+        out.push(token);
+      } else {
+        plainBuffer += token;
+      }
+      continue;
+    }
+    const trimmed = token.trimStart();
+    if (!activeFenceChar) {
+      const openFence = /^(`{3,}|~{3,})/.exec(trimmed);
+      if (openFence) {
+        flushPlain();
+        activeFenceChar = openFence[1]![0] as '`' | '~';
+        activeFenceLen = openFence[1]!.length;
+        out.push(token);
+        continue;
+      }
+      plainBuffer += token;
+    } else {
+      out.push(token);
+      const closeFence = new RegExp(`^${activeFenceChar}{${activeFenceLen},}\\s*$`).exec(trimmed);
+      if (closeFence) {
+        activeFenceChar = null;
+        activeFenceLen = 0;
+      }
+    }
+  }
+  flushPlain();
+  return out.join('');
+};
+
+const convertReferenceLinks = (markdown: string): string => {
+  const refDefs = new Map<string, string>();
+  const lines = markdown.split(/\r?\n/);
+  let inFence = false;
+  let fenceChar = '';
+  let fenceLen = 0;
+  for (const line of lines) {
+    const trimmed = line.trimStart();
+    const fence = /^(`{3,}|~{3,})/.exec(trimmed);
+    if (fence) {
+      if (!inFence) {
+        inFence = true;
+        fenceChar = fence[1]![0]!;
+        fenceLen = fence[1]!.length;
+      } else if (fence[1]![0] === fenceChar && fence[1]!.length >= fenceLen && trimmed.slice(fence[1]!.length).trim() === '') {
+        inFence = false;
+      }
+      continue;
+    }
+    if (inFence) continue;
+    const defMatch = /^\s{0,3}\[([^\]]+)\]:\s*<?([^\s>]+)>?(?:\s+["'][^"']*["'])?\s*$/.exec(line);
+    if (defMatch) {
+      refDefs.set(defMatch[1]!.trim().toLowerCase(), defMatch[2]!.trim());
+    }
+  }
+  if (refDefs.size === 0) return markdown;
+  return transformOutsideCode(markdown, (seg) => (
+    seg.replace(/(!?)\[([^\]]+)\]\[([^\]]*)\]/g, (full, bang: string, label: string, ref: string) => {
+      const key = (ref.trim() || label.trim()).toLowerCase();
+      const target = refDefs.get(key);
+      return target ? `${bang}[${label}](${target})` : full;
+    })
+  ));
+};
+
+/**
+ * 送入 MDXEditor 前的兼容性预处理（MD-03 / MD-04 / MD-08）：
+ * - 严格跳过围栏代码块与行内代码；
+ * - 拦截畸形或仅含注释的 YAML Frontmatter，防止 FrontmatterEditor 崩溃；
+ * - 保留 HTML 注释、转换自闭合 void 标签与自动链接、规范化 Windows 图片路径与空格；
+ * - 转义裸尖括号与未知指令，防止严格 MDX 解析整篇崩溃。
+ */
+export const normalizeMarkdownForMdxEditor = (
+  markdown: string,
+  options: { preserveComments?: boolean } = {},
+): string => {
+  if (!markdown) return markdown;
+  const preserveComments = options.preserveComments !== false;
+  const fm = splitMarkdownFrontmatter(markdown);
+  let workingBody = fm.body;
+  let prefix = '';
+
+  if (fm.hasFrontmatter) {
+    if (fm.isValidYamlObject) {
+      prefix = fm.rawBlock;
+    } else {
+      // 将畸形或纯注释 frontmatter 转义为安全保留区块，避免 FrontmatterEditor Object.entries 崩溃
+      const safeYaml = fm.yamlContent.trimEnd();
+      prefix = safeYaml
+        ? `\`\`\`yaml lm-frontmatter\n${safeYaml}\n\`\`\`\n\n`
+        : '';
+    }
+  }
+
+  workingBody = convertReferenceLinks(workingBody);
+  workingBody = transformOutsideCode(
+    workingBody,
+    (seg) => normalizeNonCodeInlineAndTags(seg, preserveComments),
+  );
+  return `${prefix}${workingBody}`;
+};
+
+const restoreNonCodeSegment = (segment: string): string => {
+  let out = segment;
+
+  // 1. 还原被保护的 HTML 注释
+  out = out.replace(
+    new RegExp(`${COMMENT_OPEN_SENTINEL}([\\s\\S]*?)${COMMENT_CLOSE_SENTINEL}`, 'g'),
+    '<!--$1-->',
+  );
+
+  // 2. 还原无意义的过度转义符号（MD-06）
+  // 链接/URL 内被误转义的 =、&、_
+  out = out.replace(/\]\(([^)\n]+)\)/g, (_m, inner: string) => (
+    `](${inner.replace(/\\([=&_~:])/g, '$1')})`
+  ));
+
+  // 行内/块级公式 $...$ 与 $$...$$ 内被误转义的 _、=、\、^、{、}
+  out = out.replace(/\$\$([\s\S]*?)\$\$/g, (_m, expr: string) => (
+    `$$${expr.replace(/\\([_=^&{}*[\]<>])/g, '$1')}$$`
+  ));
+  out = out.replace(/(?<!\$)\$(?!\$)([^\n$]+?)\$(?!\$)/g, (_m, expr: string) => (
+    `$${expr.replace(/\\([_=^&{}*<>])/g, '$1')}$`
+  ));
+
+  // 双向链接 [[...]]
+  out = out.replace(/\\\[\[([^\]]+?)\\\]\]/g, '[[$1]]');
+  out = out.replace(/\[\[([^\]]+?)\\\]\]/g, '[[$1]]');
+  out = out.replace(/\\\[\[([^\]]+?)\]\]/g, '[[$1]]');
+
+  // Callout > [!NOTE]
+  out = out.replace(/^([ \t]*>[ \t]*)\\\[!([A-Za-z-]+)\]/gm, '$1[!$2]');
+
+  // 任务清单空项 / 勾选框被过度转义（如 * \[ ] 或 - \[ ] ）
+  out = out.replace(/^([ \t]*)[*-][ \t]+\\\[([ xX])\]([ \t]*)/gm, '$1- [$2] ');
+
+  // 常见普通符号过度转义：=、&、\<、~数字、间隔乘号、:emoji:
+  out = out.replace(/\\([=&<>])/g, '$1');
+  out = out.replace(/\\~(?=\d)/g, '~');
+  out = out.replace(/(\s)\\\*(\s)/g, '$1*$2');
+  out = out.replace(/\\:([a-zA-Z0-9_+-]+):/g, ':$1:');
+
+  // 统一无序列表项前缀为 `- `（保护水平分割线）
+  out = out.replace(/^([ \t]*)\*([ \t]+)(?!\*)/gm, '$1-$2');
+
+  return out;
+};
+
+/**
+ * MDXEditor 序列化后的还原后处理（MD-06）：
+ * - 严格跳过围栏代码块与行内代码；
+ * - 还原 HTML 注释、URL `=`/`&`、LaTeX 公式、`[[双链]]`、Callout、任务清单与裸尖括号；
+ * - 消除 `mdast-util-to-markdown` 造成的过度反斜杠污染。
+ */
+export const restoreMarkdownAfterMdxSerialize = (markdown: string): string => {
+  if (!markdown) return markdown;
+  const restored = transformOutsideCode(markdown, restoreNonCodeSegment);
+  // 还原畸形 frontmatter 保护围栏（若存在）
+  return restored.replace(
+    /^```yaml lm-frontmatter\r?\n([\s\S]*?)\r?\n```(?:\r?\n){1,2}/,
+    '---\n$1\n---\n',
+  );
 };
 
 export const createMarkdownReadPlugins = (
@@ -58,10 +793,17 @@ export const createMarkdownReadPlugins = (
   imagePlugin({ imagePreviewHandler: createLocalImagePreviewHandler(getResolveOptions) }),
   tablePlugin(),
   frontmatterPlugin(),
-  codeBlockPlugin({ defaultCodeBlockLanguage: 'txt' }),
+  codeBlockPlugin({
+    defaultCodeBlockLanguage: 'txt',
+    codeBlockEditorDescriptors: [readOnlyFallbackCodeBlockEditorDescriptor],
+  }),
   codeMirrorPlugin({
     codeBlockLanguages: markdownCodeBlockLanguages,
     autoLoadLanguageSupport: true,
+    codeMirrorExtensions: notesCodeMirrorExtensions,
   }),
-  directivesPlugin({ directiveDescriptors: [AdmonitionDirectiveDescriptor] }),
+  directivesPlugin({
+    directiveDescriptors: [AdmonitionDirectiveDescriptor],
+    escapeUnknownTextDirectives: true,
+  }),
 ];

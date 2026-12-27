@@ -34,6 +34,7 @@ interface Props {
   baseDir?: string | null;
   rootDir?: string | null;
   requireRootDir?: boolean;
+  uploadImageMode?: 'notes' | 'journal';
   relativePath?: string | null;
   sessionKey?: string | number;
   onChange: (markdown: string) => void;
@@ -61,6 +62,7 @@ const MdxEditorWrapper: React.FC<Props> = ({
   baseDir,
   rootDir = null,
   requireRootDir = true,
+  uploadImageMode = 'notes',
   relativePath = null,
   sessionKey,
   onChange,
@@ -291,7 +293,8 @@ const MdxEditorWrapper: React.FC<Props> = ({
     if (event.clientX > contentRight - 2) return null;
 
     const insideEditor = Boolean(targetEl && box.contains(targetEl));
-    const innerTol = insideEditor ? 10 : 12;
+    // MD-12: 编辑区正文内部不再侵入 10px 劫持向右选文字，仅在版心外侧空白边缘触发拖拽改宽。
+    const innerTol = insideEditor ? 0 : 12;
     const outerTol = 28;
     const leftEdge = boxRect.left;
     const rightEdge = boxRect.right;
@@ -547,6 +550,7 @@ const MdxEditorWrapper: React.FC<Props> = ({
           baseDir={effectiveBaseDir}
           rootDir={rootDir}
           requireRootDir={requireRootDir}
+          uploadImageMode={uploadImageMode}
           sessionKey={effectiveSessionKey}
           hidden={isSourceMode || isPreviewMode}
           displayMode={displayMode}

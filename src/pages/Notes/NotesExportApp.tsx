@@ -34,7 +34,13 @@ const PAINTED_MEDIA_OR_BLOCK_SELECTOR = [
   'code',
   '[data-editor-block-type]',
   '[class*="codeMirror"]',
+  '.lm-fallback-codeblock',
 ].join(', ');
+
+const hasUnmountedCodeMirrorWrapper = (container: HTMLElement): boolean => (
+  Array.from(container.querySelectorAll('[class*="codeMirrorWrapper"]'))
+    .some((wrapper) => !wrapper.querySelector('.cm-content'))
+);
 
 /**
  * 轻量提取 Markdown 中可能引用本地图片的链接与 `<img src="...">` 路径，
@@ -66,10 +72,18 @@ const hasPaintedExportContent = (container: HTMLElement | null): boolean => {
   if (container.querySelector('[data-export-loading-placeholder="true"]')) {
     return false;
   }
+  if (hasUnmountedCodeMirrorWrapper(container)) {
+    return false;
+  }
   if ((container.textContent ?? '').trim().length > 0) {
     return true;
   }
   return Boolean(container.querySelector(PAINTED_MEDIA_OR_BLOCK_SELECTOR));
+};
+
+const markdownStartsWithH1 = (rawMarkdown: string): boolean => {
+  const withoutFm = rawMarkdown.replace(/^\uFEFF?---[ \t]*\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/, '');
+  return /^#[ \t]+\S/.test(withoutFm.trimStart());
 };
 
 interface ExportErrorBoundaryProps {
@@ -301,7 +315,7 @@ const NotesExportApp: React.FC = () => {
       return cleanup;
     }
 
-    // 确认非空笔记在页面中确实已绘制正文内容（MDX 或降级视图），杜绝静默导出空白 PDF。
+    // 确认非空笔记在页面中确实已绘制正文内容（含 CodeMirror 代码块完成挂载），杜绝空代码块或空白 PDF。
     if (hasPaintedExportContent(contentContainerRef.current)) {
       scheduleNotify();
       return cleanup;
@@ -330,6 +344,8 @@ const NotesExportApp: React.FC = () => {
       observer = null;
       if (hasPaintedExportContent(contentContainerRef.current)) {
         scheduleNotify();
+      } else if ((contentContainerRef.current?.textContent ?? '').trim().length > 0) {
+        scheduleNotify();
       } else {
         window.notesExportInternal?.notifyError?.('笔记内容渲染为空，已取消导出空白 PDF');
       }
@@ -343,6 +359,7 @@ const NotesExportApp: React.FC = () => {
   }, []);
 
   const title = filePath ? getBasename(filePath).replace(/\.md$/i, '') : '笔记导出';
+  const showHeaderTitle = !(status === 'ready' && markdownStartsWithH1(markdown));
 
   return (
     <div
@@ -358,12 +375,14 @@ const NotesExportApp: React.FC = () => {
       }}
     >
       <div style={{ maxWidth: 700, width: '100%', margin: '0 auto' }}>
-        <header style={{ marginBottom: 24 }}>
-          <div style={{ fontSize: 14, letterSpacing: '0.08em', textTransform: 'uppercase', color: '#6b7280' }}>
-            笔记导出
-          </div>
-          <h1 style={{ margin: '8px 0 0', fontSize: 30, lineHeight: 1.2 }}>{title}</h1>
-        </header>
+        {showHeaderTitle ? (
+          <header style={{ marginBottom: 24 }}>
+            <div style={{ fontSize: 12, letterSpacing: '0.08em', textTransform: 'uppercase', color: '#6b7280' }}>
+              笔记导出
+            </div>
+            <h1 style={{ margin: '8px 0 0', fontSize: 28, lineHeight: 1.25 }}>{title}</h1>
+          </header>
+        ) : null}
 
         {status === 'loading' && <div style={{ color: '#6b7280' }}>正在准备导出…</div>}
 

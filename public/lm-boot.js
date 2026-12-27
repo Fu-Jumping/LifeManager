@@ -140,7 +140,7 @@
       const strictMeta = document.createElement('meta');
       strictMeta.setAttribute('data-lm-export-csp', 'true');
       strictMeta.httpEquiv = 'Content-Security-Policy';
-      strictMeta.content = "default-src 'self'; script-src 'self'; object-src 'none'; frame-src 'none'; base-uri 'self'; form-action 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: file: lifemanager-file:; font-src 'self' data:;";
+      strictMeta.content = "default-src 'self'; script-src 'self'; object-src 'none'; frame-src 'none'; base-uri 'self'; form-action 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: file: lifemanager-file: https: http:; font-src 'self' data:;";
       document.head.appendChild(strictMeta);
     };
 

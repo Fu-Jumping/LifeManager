@@ -31,8 +31,17 @@ import {
 } from '@mdxeditor/editor';
 import type { MDXEditorMethods } from '@mdxeditor/editor';
 import { CLEAR_HISTORY_COMMAND, type LexicalEditor } from 'lexical';
-import { markdownCodeBlockLanguages } from '../../../../components/markdown/markdownRendererPlugins';
+import { message } from 'antd';
+import {
+  DEFAULT_MDX_TO_MARKDOWN_OPTIONS,
+  fallbackCodeBlockEditorDescriptor,
+  markdownCodeBlockLanguages,
+  normalizeMarkdownForMdxEditor,
+  restoreMarkdownAfterMdxSerialize,
+  splitMarkdownFrontmatter,
+} from '../../../../components/markdown/markdownRendererPlugins';
 import { createLocalImagePreviewHandler } from '../../../../components/markdown/localImagePreview';
+import { toAppUserFriendlyError } from '../../../../shared/userFacingErrors';
 import {
   isSafeExternalLinkUrl,
   localMediaSourceToFilePath,
@@ -59,6 +68,7 @@ interface NotesEditableMdxSurfaceProps {
   baseDir?: string | null;
   rootDir?: string | null;
   requireRootDir?: boolean;
+  uploadImageMode?: 'notes' | 'journal';
   sessionKey?: string | number;
   hidden?: boolean;
   displayMode: NotesEditorDisplayMode;
@@ -119,10 +129,52 @@ const hasEffectiveMarkdownChange = (nextMarkdown: string, prevMarkdown: string):
   nextMarkdown.trim() !== prevMarkdown.trim()
 );
 
-const handleNotesEditorLinkClick = (rawUrl: string): boolean => {
+const slugifyHeading = (text: string): string => (
+  text
+    .trim()
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s-]/gu, '')
+    .replace(/\s+/g, '-')
+);
+
+const scrollToHeadingAnchor = (container: Element | null, hash: string): boolean => {
+  if (!container) return false;
+  let targetId = hash.replace(/^#/, '');
+  try {
+    targetId = decodeURIComponent(targetId);
+  } catch {
+    // 保留原始锚点
+  }
+  const normalizedTarget = slugifyHeading(targetId);
+  if (!normalizedTarget && !targetId) return false;
+  const headings = Array.from(container.querySelectorAll('h1, h2, h3, h4, h5, h6'));
+  const match = headings.find((heading) => (
+    heading.id === targetId
+    || slugifyHeading(heading.textContent ?? '') === normalizedTarget
+  ));
+  if (match) {
+    match.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    return true;
+  }
+  return false;
+};
+
+const resolveOptionalStrikeThroughToggle = (): React.ComponentType | null => {
+  try {
+    const candidate = (mdxEditorModule as { StrikeThroughSupSubToggles?: unknown }).StrikeThroughSupSubToggles;
+    return typeof candidate === 'function' ? (candidate as React.ComponentType) : null;
+  } catch {
+    return null;
+  }
+};
+
+const handleNotesEditorLinkClick = (rawUrl: string, container?: Element | null): boolean => {
   const trimmed = String(rawUrl ?? '').trim();
-  if (!trimmed || trimmed.startsWith('#')) {
+  if (!trimmed) {
     return false;
+  }
+  if (trimmed.startsWith('#')) {
+    return scrollToHeadingAnchor(container ?? document.querySelector('.notes-editor-surface'), trimmed);
   }
   if (!isSafeExternalLinkUrl(trimmed)) {
     return false;
@@ -131,12 +183,15 @@ const handleNotesEditorLinkClick = (rawUrl: string): boolean => {
   return true;
 };
 
+const MAX_UPLOAD_IMAGE_BYTES = 20 * 1024 * 1024;
+
 const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
   markdown,
   fileName,
   baseDir,
   rootDir = null,
   requireRootDir = true,
+  uploadImageMode = 'notes',
   sessionKey,
   hidden = false,
   displayMode,
@@ -172,43 +227,53 @@ const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
   const mediaResolveOptionsRef = useRef<LocalMediaResolveOptions | undefined>(mediaResolveOptions);
   mediaResolveOptionsRef.current = mediaResolveOptions;
 
+  const frontmatterInfo = useMemo(() => splitMarkdownFrontmatter(markdown), [markdown]);
+  const frontmatterPrefixRef = useRef(frontmatterInfo.rawBlock);
+  frontmatterPrefixRef.current = frontmatterInfo.rawBlock;
+  const [frontmatterExpanded, setFrontmatterExpanded] = useState(false);
+
   const lastSanitizeMetaRef = useRef<{
     sessionKey: string | number;
     mediaResolveOptions: LocalMediaResolveOptions | undefined;
-    rawMarkdown: string;
-    sanitizedMarkdown: string;
+    rawBody: string;
+    sanitizedBody: string;
   } | null>(null);
   const lastSyncedMarkdownRef = useRef<string | null>(null);
 
+  const prepareBodyForMdx = (rawBody: string, opts?: LocalMediaResolveOptions): string => (
+    normalizeMarkdownForMdxEditor(sanitizeMarkdownHtml(rawBody, opts), { preserveComments: true })
+  );
+
   const sanitizedMarkdown = useMemo(() => {
+    const rawBody = frontmatterInfo.body;
     const prevMeta = lastSanitizeMetaRef.current;
     if (
       prevMeta
       && prevMeta.sessionKey === effectiveSessionKey
       && prevMeta.mediaResolveOptions === mediaResolveOptions
     ) {
-      if (markdown === lastSyncedMarkdownRef.current) {
+      if (rawBody === lastSyncedMarkdownRef.current) {
         lastSanitizeMetaRef.current = {
           sessionKey: effectiveSessionKey,
           mediaResolveOptions,
-          rawMarkdown: markdown,
-          sanitizedMarkdown: markdown,
+          rawBody,
+          sanitizedBody: rawBody,
         };
-        return markdown;
+        return rawBody;
       }
-      if (markdown === prevMeta.rawMarkdown) {
-        return prevMeta.sanitizedMarkdown;
+      if (rawBody === prevMeta.rawBody) {
+        return prevMeta.sanitizedBody;
       }
     }
-    const nextSanitized = sanitizeMarkdownHtml(markdown, mediaResolveOptions);
+    const nextSanitized = prepareBodyForMdx(rawBody, mediaResolveOptions);
     lastSanitizeMetaRef.current = {
       sessionKey: effectiveSessionKey,
       mediaResolveOptions,
-      rawMarkdown: markdown,
-      sanitizedMarkdown: nextSanitized,
+      rawBody,
+      sanitizedBody: nextSanitized,
     };
     return nextSanitized;
-  }, [effectiveSessionKey, markdown, mediaResolveOptions]);
+  }, [effectiveSessionKey, frontmatterInfo.body, mediaResolveOptions]);
 
   if (lastSyncedMarkdownRef.current === null) {
     lastSyncedMarkdownRef.current = sanitizedMarkdown;
@@ -222,6 +287,52 @@ const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
     () => createLocalImagePreviewHandler(() => mediaResolveOptionsRef.current),
     [],
   );
+  const uploadContextRef = useRef<{
+    fileName: string | null;
+    uploadImageMode: 'notes' | 'journal';
+  }>({ fileName, uploadImageMode });
+  uploadContextRef.current = { fileName, uploadImageMode };
+  const noteImageUploadHandler = useMemo(() => async (file: File): Promise<string> => {
+    const ctx = uploadContextRef.current;
+    if (!file || file.size <= 0) {
+      const msg = '无法读取粘贴或选择的图片文件';
+      message.error(msg);
+      throw new Error(msg);
+    }
+    if (file.size > MAX_UPLOAD_IMAGE_BYTES) {
+      const msg = '图片大小超过 20 MB 上限，请压缩后再插入';
+      message.error(msg);
+      throw new Error(msg);
+    }
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      if (ctx.uploadImageMode === 'journal') {
+        const saveBytes = window.electronAPI?.saveManagedMediaBytes;
+        if (typeof saveBytes !== 'function') {
+          throw new Error('当前环境暂不支持保存日记图片');
+        }
+        const saved = await saveBytes({ bytes, category: 'journal' });
+        if (!saved?.url) {
+          throw new Error('图片保存失败，未返回有效地址');
+        }
+        return saved.url;
+      }
+      const notePath = ctx.fileName;
+      const saveAsset = window.notesAPI?.saveImageAsset;
+      if (!notePath || typeof saveAsset !== 'function') {
+        throw new Error('请先保存当前笔记后再插入图片');
+      }
+      const saved = await saveAsset({ noteFilePath: notePath, bytes });
+      if (!saved?.success || !saved.relativePath) {
+        throw new Error(saved?.error || '保存笔记图片失败');
+      }
+      return saved.relativePath;
+    } catch (error) {
+      const friendly = toAppUserFriendlyError(error, '插入图片失败，请稍后重试');
+      message.error(friendly);
+      throw new Error(friendly);
+    }
+  }, []);
   const [parseError, setParseError] = useState<string | null>(null);
   const [editorInstanceKey, setEditorInstanceKey] = useState(0);
   const parseErrorRef = useRef<string | null>(null);
@@ -229,9 +340,11 @@ const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
   const activePasteInsertRef = useRef<PasteInsertSession | null>(null);
   const activeEditorRef = useRef<LexicalEditor | null>(null);
   const lastSessionKeyRef = useRef(effectiveSessionKey);
+  const lastBaseDirRef = useRef(effectiveBaseDir);
   const surfaceInnerRef = useRef<HTMLDivElement | null>(null);
   const savedScrollTopRef = useRef(0);
   const wasHiddenRef = useRef(hidden);
+  const scrollSyncRafRef = useRef<number | null>(null);
 
   const clearUndoHistory = () => {
     try {
@@ -242,9 +355,10 @@ const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
   };
 
   const applyMdxChange = (nextMarkdown: string, initialMarkdownNormalize?: boolean) => {
+    const restoredBody = restoreMarkdownAfterMdxSerialize(nextMarkdown);
     if (initialMarkdownNormalize === true) {
       if (parseErrorRef.current === null) {
-        lastSyncedMarkdownRef.current = nextMarkdown;
+        lastSyncedMarkdownRef.current = restoredBody;
       }
       return;
     }
@@ -259,8 +373,9 @@ const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
       parseErrorSourceRef.current = null;
       setParseError(null);
     }
-    lastSyncedMarkdownRef.current = nextMarkdown;
-    onChange(nextMarkdown);
+    lastSyncedMarkdownRef.current = restoredBody;
+    const prefix = frontmatterPrefixRef.current;
+    onChange(prefix ? `${prefix}${restoredBody}` : restoredBody);
   };
 
   const safeInsertMarkdown = (markdownToInsert: string): boolean => {
@@ -269,7 +384,10 @@ const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
       return false;
     }
 
-    const sanitizedSnippet = sanitizeMarkdownHtml(markdownToInsert, mediaResolveOptionsRef.current);
+    const sanitizedSnippet = normalizeMarkdownForMdxEditor(
+      sanitizeMarkdownHtml(markdownToInsert, mediaResolveOptionsRef.current),
+      { preserveComments: true },
+    );
     if (!sanitizedSnippet && markdownToInsert.trim().length > 0) {
       return true;
     }
@@ -291,11 +409,7 @@ const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
     }
 
     if (session.failed) {
-      lastSyncedMarkdownRef.current = sanitizedMarkdown;
-      parseErrorRef.current = null;
-      parseErrorSourceRef.current = null;
-      setParseError(null);
-      setEditorInstanceKey((prev) => prev + 1);
+      // MD-11: 粘贴失败绝不销毁重挂整个编辑器（会跳回顶部并清空撤销栈），仅温和退回由调用方提示。
       return false;
     }
 
@@ -326,6 +440,11 @@ const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
       const inSurface = Boolean(surfaceInnerRef.current?.contains(anchor));
       if (!inPopup && !inSurface) return;
       const href = anchor.getAttribute('href') || '';
+      if (href.startsWith('#')) {
+        event.preventDefault();
+        scrollToHeadingAnchor(surfaceInnerRef.current, href);
+        return;
+      }
       if (!isSafeExternalLinkUrl(href)) {
         event.preventDefault();
         if (inPopup) {
@@ -339,6 +458,23 @@ const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
       document.removeEventListener('click', handleLinkClickCapture, true);
     };
   }, []);
+
+  useEffect(() => () => {
+    if (scrollSyncRafRef.current !== null) {
+      window.cancelAnimationFrame(scrollSyncRafRef.current);
+      scrollSyncRafRef.current = null;
+    }
+  }, []);
+
+  // MD-08: 同一 sessionKey 下若笔记被移至新目录（effectiveBaseDir 变化），重建编辑器以刷新 ImageEditor 缓存。
+  useEffect(() => {
+    if (lastSessionKeyRef.current === effectiveSessionKey && lastBaseDirRef.current !== effectiveBaseDir) {
+      lastBaseDirRef.current = effectiveBaseDir;
+      setEditorInstanceKey((prev) => prev + 1);
+      return;
+    }
+    lastBaseDirRef.current = effectiveBaseDir;
+  }, [effectiveBaseDir, effectiveSessionKey]);
 
   useLayoutEffect(() => {
     const surface = surfaceInnerRef.current;
@@ -506,6 +642,16 @@ const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
         ) {
           savedScrollTopRef.current = target.scrollTop;
         }
+        // MD-12: 正文容器滚动时同步通知 Radix/MDXEditor 重算链接弹窗位置，避免悬空脱节。
+        if (
+          scrollSyncRafRef.current === null
+          && document.querySelector(".mdxeditor-popup-container [class*='linkDialogPopoverContent']")
+        ) {
+          scrollSyncRafRef.current = window.requestAnimationFrame(() => {
+            scrollSyncRafRef.current = null;
+            window.dispatchEvent(new Event('resize'));
+          });
+        }
       }}
       style={{
         flex: '1 1 auto',
@@ -517,6 +663,55 @@ const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
         flexDirection: 'column',
       }}
     >
+      {frontmatterInfo.hasFrontmatter ? (
+        <div
+          className={`notes-frontmatter-banner${frontmatterInfo.isValidYamlObject ? '' : ' is-invalid'}`}
+          data-testid="notes-frontmatter-banner"
+        >
+          <div className="notes-frontmatter-banner__bar">
+            <span className="notes-frontmatter-banner__label">
+              {frontmatterInfo.isValidYamlObject
+                ? `文档属性头（${frontmatterInfo.entries.length} 项）`
+                : `文档属性头格式异常（已原样保留，不影响正文保存）`}
+            </span>
+            <div className="notes-frontmatter-banner__actions">
+              <button
+                type="button"
+                className="notes-frontmatter-banner__btn"
+                onClick={() => setFrontmatterExpanded((prev) => !prev)}
+              >
+                {frontmatterExpanded ? '收起' : '查看 / 编辑'}
+              </button>
+              <button
+                type="button"
+                className="notes-frontmatter-banner__btn is-danger"
+                onClick={() => {
+                  frontmatterPrefixRef.current = '';
+                  setFrontmatterExpanded(false);
+                  onChange(frontmatterInfo.body);
+                }}
+              >
+                移除
+              </button>
+            </div>
+          </div>
+          {frontmatterExpanded ? (
+            <textarea
+              className="notes-frontmatter-banner__editor"
+              aria-label="文档属性头 YAML"
+              value={frontmatterInfo.yamlContent}
+              spellCheck={false}
+              rows={Math.min(10, Math.max(2, frontmatterInfo.yamlContent.split('\n').length))}
+              onChange={(event) => {
+                const nextYaml = event.target.value;
+                const nextPrefix = nextYaml.trim().length > 0 ? `---\n${nextYaml}\n---\n` : '';
+                frontmatterPrefixRef.current = nextPrefix;
+                onChange(`${nextPrefix}${frontmatterInfo.body}`);
+              }}
+            />
+          ) : null}
+        </div>
+      ) : null}
       {parseError ? (
         <>
           <div
@@ -585,7 +780,8 @@ const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
             spellCheck={false}
             onChange={(event) => {
               const rawValue = event.target.value;
-              lastSyncedMarkdownRef.current = sanitizeMarkdownHtml(rawValue, mediaResolveOptionsRef.current);
+              const nextFm = splitMarkdownFrontmatter(rawValue);
+              lastSyncedMarkdownRef.current = prepareBodyForMdx(nextFm.body, mediaResolveOptionsRef.current);
               onChange(rawValue);
             }}
             style={{
@@ -621,6 +817,7 @@ const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
             ref={editorRef}
             key={`${effectiveSessionKey}::${editorInstanceKey}`}
             markdown={sanitizedMarkdown}
+            toMarkdownOptions={DEFAULT_MDX_TO_MARKDOWN_OPTIONS}
             onError={(payload) => {
               if (activePasteInsertRef.current) {
                 activePasteInsertRef.current.failed = true;
@@ -652,19 +849,28 @@ const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
         linkPlugin({ validateUrl: isSafeExternalLinkUrl }),
         linkDialogPlugin({
           onClickLinkCallback: (url) => {
-            handleNotesEditorLinkClick(url);
+            handleNotesEditorLinkClick(url, surfaceInnerRef.current);
           },
         }),
-        imagePlugin({ imagePreviewHandler: noteImagePreviewHandler }),
+        imagePlugin({
+          imagePreviewHandler: noteImagePreviewHandler,
+          imageUploadHandler: noteImageUploadHandler,
+        }),
         tablePlugin(),
         frontmatterPlugin(),
-        codeBlockPlugin({ defaultCodeBlockLanguage: 'txt' }),
+        codeBlockPlugin({
+          defaultCodeBlockLanguage: 'txt',
+          codeBlockEditorDescriptors: [fallbackCodeBlockEditorDescriptor],
+        }),
         codeMirrorPlugin({
           codeBlockLanguages: markdownCodeBlockLanguages,
           autoLoadLanguageSupport: true,
           codeMirrorExtensions: notesCodeMirrorExtensions,
         }),
-        directivesPlugin({ directiveDescriptors: [AdmonitionDirectiveDescriptor] }),
+        directivesPlugin({
+          directiveDescriptors: [AdmonitionDirectiveDescriptor],
+          escapeUnknownTextDirectives: true,
+        }),
         markdownShortcutPlugin(),
         ...(safeHtmlPlugin ? [safeHtmlPlugin as never] : []),
         toolbarPlugin({
@@ -692,6 +898,14 @@ const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
                         <div className="notes-toolbar-button">
                           <BoldItalicUnderlineToggles />
                         </div>
+                        {(() => {
+                          const StrikeToggle = resolveOptionalStrikeThroughToggle();
+                          return StrikeToggle ? (
+                            <div className="notes-toolbar-button">
+                              <StrikeToggle />
+                            </div>
+                          ) : null;
+                        })()}
                         <div className="notes-toolbar-sep" />
                         <NotesBlockTypeControls />
                         <div className="notes-toolbar-sep" />
