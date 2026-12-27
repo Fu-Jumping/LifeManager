@@ -461,11 +461,12 @@ describe('StatisticsScene paper contracts（原型 stat-shell 骨架）', () => 
     expect(lastStart).toBeLessThan(100);
   });
 
-  it('uses --stat-pie-1..6 tokens, active tab specificity, box-sizing, and visibility:hidden on RangePicker host', () => {
+  it('uses --stat-pie-1..6 mapped directly to --chart-c1..c6, active tab specificity, box-sizing, and visibility:hidden on RangePicker host', () => {
     expect(statisticsSource).toContain("import '../../styles/paper-prototype-shared.css'");
     expect(statisticsSource).toContain('var(--stat-pie-1)');
-    expect(statCss).toContain('--stat-pie-1:');
-    expect(statCss).toContain('--stat-pie-6:');
+    expect(statCss).toContain('--stat-pie-1: var(--chart-c1);');
+    expect(statCss).toContain('--stat-pie-6: var(--chart-c6);');
+    expect(statCss).not.toMatch(/--stat-pie-[1-6]:\s*color-mix\(/);
     expect(statCss).toContain('[data-color-mode="dark"] .stat-shell');
     expect(statCss).toContain('.stat-shell .tm-tablist .tm-tab:not([aria-pressed="true"])');
     expect(statCss).toContain('box-sizing: border-box');

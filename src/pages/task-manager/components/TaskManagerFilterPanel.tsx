@@ -56,10 +56,12 @@ const TaskManagerFilterPanel: React.FC<TaskManagerFilterPanelProps> = ({
 }) => {
   const scrollbar = useTransientScrollbar();
   const regularStatusDisabled = objectTypeFilter === 'project';
-  const projectDisabled = !hasProjectTasks || objectTypeFilter === 'task';
+  const projectDisabled = !hasProjectTasks || objectTypeFilter === 'task' || objectTypeFilter === 'recurring';
   const projectDisabledTitle = !hasProjectTasks
     ? '暂无项目任务'
-    : (objectTypeFilter === 'task' ? '已筛选普通任务，项目筛选不可用' : undefined);
+    : (objectTypeFilter === 'task'
+        ? '已筛选常规任务，项目筛选不可用'
+        : (objectTypeFilter === 'recurring' ? '已筛选重复任务，项目筛选不可用' : undefined));
   const showCompletedApplies =
     activeView === 'table' ||
     activeView === 'gantt' ||
@@ -220,6 +222,7 @@ const TaskManagerFilterPanel: React.FC<TaskManagerFilterPanelProps> = ({
               { value: 'all', label: '全部类型' },
               { value: 'task', label: '普通任务' },
               { value: 'project', label: '项目' },
+              { value: 'recurring', label: '重复' },
             ]}
           />
         </div>

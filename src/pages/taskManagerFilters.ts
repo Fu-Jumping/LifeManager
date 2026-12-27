@@ -6,9 +6,10 @@ import { TASK_SCENES } from '../utils/constants';
 import { formatLogicalDate } from '../utils/logicalDate';
 
 export type TaskManagerActiveTab = 'table' | 'kanban' | 'quadrant' | 'calendar' | 'gantt' | 'progress';
-export type TaskManagerObjectFilter = 'all' | 'task' | 'project';
+export type TaskManagerObjectFilter = 'all' | 'task' | 'project' | 'recurring';
 export type TaskManagerKanbanGroupBy = 'status' | 'scene';
 export type TaskManagerTimeScopeFilter = 'all' | 'today' | 'tomorrow' | 'week' | 'overdue' | 'unscheduled';
+export type TaskManagerDateSortDirection = 'ascend' | 'descend';
 
 export type TaskManagerScopeCounts = {
   timeScopes: Record<TaskManagerTimeScopeFilter, number>;
@@ -213,9 +214,11 @@ export function filterTaskManagerTasks(
     if (task.deletedAt) return false;
 
     const project = isProjectTask(task);
+    const isRecurring = task.dateMode === 'recurring' || Boolean(task.occurrenceMeta);
 
-    if (options.objectTypeFilter === 'task' && project) return false;
+    if (options.objectTypeFilter === 'task' && (project || isRecurring)) return false;
     if (options.objectTypeFilter === 'project' && !project) return false;
+    if (options.objectTypeFilter === 'recurring' && !isRecurring) return false;
 
     if (
       timeScope !== 'all'

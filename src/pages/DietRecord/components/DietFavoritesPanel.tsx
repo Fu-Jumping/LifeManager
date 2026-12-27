@@ -48,7 +48,14 @@ const DietFavoritesPanel: React.FC<DietFavoritesPanelProps> = ({
           placement="bottomRight"
           rootClassName={paperFloatingPanelClassNames.dropdown}
           content={(
-            <FavoritePopoverContent api={api} onAfterAction={() => setManageOpen(false)} />
+            <FavoritePopoverContent
+              api={api}
+              onAfterAction={() => setManageOpen(false)}
+              onClose={() => {
+                setManageOpen(false);
+                api.cancelRename();
+              }}
+            />
           )}
         >
           <button

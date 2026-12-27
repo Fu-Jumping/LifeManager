@@ -4,7 +4,7 @@ import dayjs from 'dayjs';
 import { isImeComposingEvent } from '../../../utils/interactionGuards';
 import { hasVisibleAntdOverlay } from '../../../utils/overlayVisibility';
 import { applyTaskProgress, setProjectTaskStatus } from '../../../commands/taskProgress';
-import { DSTodoCheck, FigmaIcon } from '../../../components/design-system';
+import { DSTextarea, DSTodoCheck, FigmaIcon } from '../../../components/design-system';
 import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
 import {
   PROJECT_KIND_META,
@@ -96,6 +96,23 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
   const latestTaskRef = useRef<Task | null>(task);
   const prevTaskIdRef = useRef<string | null>(task?.id ?? null);
   const updateQueueRef = useRef<Promise<unknown> | null>(null);
+  const titleDebounceRef = useRef<number | null>(null);
+  const descDebounceRef = useRef<number | null>(null);
+
+  const clearAutoSaveTimers = () => {
+    if (titleDebounceRef.current !== null) {
+      window.clearTimeout(titleDebounceRef.current);
+      titleDebounceRef.current = null;
+    }
+    if (descDebounceRef.current !== null) {
+      window.clearTimeout(descDebounceRef.current);
+      descDebounceRef.current = null;
+    }
+  };
+
+  useEffect(() => () => {
+    clearAutoSaveTimers();
+  }, []);
 
   titleDraftRef.current = titleDraft;
   descDraftRef.current = descDraft;
@@ -126,6 +143,7 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
     }
 
     if (taskChanged) {
+      clearAutoSaveTimers();
       latestTaskRef.current = task;
       estDirtyRef.current = false;
       setTitleDraft(task.title);
@@ -316,6 +334,10 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
   };
 
   const commitTitle = () => {
+    if (titleDebounceRef.current !== null) {
+      window.clearTimeout(titleDebounceRef.current);
+      titleDebounceRef.current = null;
+    }
     const baseline = latestTaskRef.current ?? task;
     if (isRecurringTemplate || acting) {
       setTitleDraft(baseline.title);
@@ -335,6 +357,10 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
   };
 
   const commitDescription = () => {
+    if (descDebounceRef.current !== null) {
+      window.clearTimeout(descDebounceRef.current);
+      descDebounceRef.current = null;
+    }
     const baseline = latestTaskRef.current ?? task;
     if (isRecurringTemplate || acting) {
       setDescDraft(baseline.description ?? '');
@@ -479,6 +505,7 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
         startDate: tomorrow,
         planDate: tomorrow,
         endDate: undefined,
+        quadrant: base.quadrant === 'someday' ? 'q2' : base.quadrant,
       }));
       if (ok) {
         notifyMessage('success', '已推迟到明天');
@@ -598,7 +625,23 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
             placeholder="任务标题"
             value={titleDraft}
             readOnly={isRecurringTemplate}
-            onChange={(event) => setTitleDraft(event.target.value)}
+            onChange={(event) => {
+              setTitleDraft(event.target.value);
+              if (titleDebounceRef.current !== null) {
+                window.clearTimeout(titleDebounceRef.current);
+                titleDebounceRef.current = null;
+              }
+              if (!isRecurringTemplate && !acting) {
+                titleDebounceRef.current = window.setTimeout(() => {
+                  titleDebounceRef.current = null;
+                  const trimmed = titleDraftRef.current.trim();
+                  const baseline = latestTaskRef.current;
+                  if (baseline && trimmed && trimmed !== baseline.title) {
+                    void runTaskUpdate((base) => ({ ...base, title: trimmed }));
+                  }
+                }, 450);
+              }
+            }}
             onBlur={commitTitle}
             onKeyDown={(event) => {
               if (isImeComposingEvent(event)) return;
@@ -609,14 +652,32 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
           />
         </div>
 
-        <textarea
+        <DSTextarea
+          wrapperClassName="task-manager-inspector__desc-wrap"
           className="task-manager-inspector__desc"
           aria-label="任务说明"
           placeholder={isRecurringTemplate ? '重复规则任务请点击右上角「完整编辑」修改说明…' : '添加备注、复盘要点或子任务…'}
-          rows={3}
+          autoSize={{ minRows: 3, maxRows: 12 }}
+          resizable={false}
           value={descDraft}
           readOnly={isRecurringTemplate}
-          onChange={(event) => setDescDraft(event.target.value)}
+          onChange={(event) => {
+            setDescDraft(event.target.value);
+            if (descDebounceRef.current !== null) {
+              window.clearTimeout(descDebounceRef.current);
+              descDebounceRef.current = null;
+            }
+            if (!isRecurringTemplate && !acting) {
+              descDebounceRef.current = window.setTimeout(() => {
+                descDebounceRef.current = null;
+                const nextDesc = descDraftRef.current;
+                const baseline = latestTaskRef.current;
+                if (baseline && nextDesc !== (baseline.description ?? '')) {
+                  void runTaskUpdate((base) => ({ ...base, description: nextDesc || undefined }));
+                }
+              }, 450);
+            }
+          }}
           onBlur={commitDescription}
         />
 

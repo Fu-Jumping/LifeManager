@@ -691,10 +691,13 @@ describe('ProjectCompanionProgressView', () => {
       }));
     });
 
-    // 筛选无结果时展示 PaperEmptyState，并可一键回全部
+    // 筛选无结果时统一展示 .pc-empty，并可一键回全部
     const filterGroup = screen.getByRole('group', { name: '项目状态筛选' });
     fireEvent.click(within(filterGroup).getByRole('button', { name: /搁置/ }));
-    expect(screen.getByText('当前筛选下没有项目')).toBeInTheDocument();
+    const emptyText = screen.getByText('当前筛选下没有项目');
+    expect(emptyText).toBeInTheDocument();
+    expect(emptyText.closest('.pc-empty')).not.toBeNull();
+    expect(document.querySelector('.pc-proj-list .paper-empty-state')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '查看全部项目' }));
     expect(screen.getAllByTestId('project-companion-progress-row')).toHaveLength(2);
   });

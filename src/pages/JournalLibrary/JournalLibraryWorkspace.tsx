@@ -5,7 +5,12 @@ import { DSButton, FigmaIcon, getSidebarToggleIconName } from '../../components/
 import type { FileNode, NoteSearchResult } from '../../global';
 import CustomLoading from '../../components/CustomLoading';
 import { PaperModal, paperFloatingPanelClassNames, paperModalCompatClassNames } from '../../components/paper';
-import PrototypeFileTree from '../Notes/components/FileSidebar/PrototypeFileTree';
+import PrototypeFileTree, { type JournalTreeMenuHandlers } from '../Notes/components/FileSidebar/PrototypeFileTree';
+import {
+  getDisplayModeLabel,
+  readStoredDisplayMode,
+  type NotesEditorDisplayMode,
+} from '../Notes/components/Editor/notesEditorDisplayMode';
 import NotesOutlineRail from '../Notes/components/Outline/NotesOutlineRail';
 import { scrollToOutlineHeading, type NotesOutlineItem } from '../Notes/utils/outline';
 import { getBasename, getDirname, getPathSeparator, isDescendantPath, isSamePath } from '../Notes/utils/path';
@@ -165,6 +170,7 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
   const [isNarrowStage, setIsNarrowStage] = useState(false);
   const [fontFamily, setFontFamily] = useState<WorkspaceFontFamily>(() => readSharedFontFamily());
   const [fontSize, setFontSize] = useState<WorkspaceFontSize>(() => readSharedFontSize());
+  const [editorDisplayMode, setEditorDisplayMode] = useState<NotesEditorDisplayMode>(() => readStoredDisplayMode());
   const shellRef = useRef<HTMLDivElement | null>(null);
   const wasNarrowRef = useRef<boolean | null>(null);
   const skipNextCollapsedPersistRef = useRef(false);
@@ -266,6 +272,17 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
     window.addEventListener('keydown', handleQuickSearch);
     return () => window.removeEventListener('keydown', handleQuickSearch);
   }, [isNarrowStage]);
+
+  useEffect(() => {
+    const handleDisplayModeChanged = (event: Event) => {
+      const nextMode = (event as CustomEvent<{ mode?: NotesEditorDisplayMode }>).detail?.mode;
+      if (nextMode === 'narrow' || nextMode === 'wide') {
+        setEditorDisplayMode(nextMode);
+      }
+    };
+    window.addEventListener('notes-display-mode-changed', handleDisplayModeChanged);
+    return () => window.removeEventListener('notes-display-mode-changed', handleDisplayModeChanged);
+  }, []);
 
   useEffect(() => {
     if (!isSearchOpen) return;
@@ -493,20 +510,18 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
     }
   };
 
-  const handleApplyTemplate = () => {
-    if (!activeFile) return;
-    const targetFile = activeFile;
+  const applyTemplateToJournalTarget = (targetFile: string, targetContent: string) => {
     const template = localStorage.getItem('dailyJournalTemplate') || '';
     if (!template.trim()) {
       messageApi.info('还没有日记模板，可先把当前内容保存为模板');
       return;
     }
-    if (fileContent.trim().length === 0) {
+    if (targetContent.trim().length === 0) {
       updateDraft(targetFile, template);
       messageApi.success('已套用日记模板');
       return;
     }
-    if (fileContent === template) {
+    if (targetContent === template) {
       messageApi.info('当前内容已与模板一致');
       return;
     }
@@ -552,12 +567,12 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
               actionTaken = true;
               clearModalRef();
               confirmModal.destroy();
-              const separator = fileContent.endsWith('\n\n')
+              const separator = targetContent.endsWith('\n\n')
                 ? ''
-                : fileContent.endsWith('\n')
+                : targetContent.endsWith('\n')
                   ? '\n'
                   : '\n\n';
-              updateDraft(targetFile, `${fileContent}${separator}${template}`);
+              updateDraft(targetFile, `${targetContent}${separator}${template}`);
               messageApi.success('已将日记模板追加到末尾');
             }}
           >
@@ -584,6 +599,99 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
     });
     templateModalRef.current = confirmModal;
   };
+
+  const handleApplyTemplate = () => {
+    if (!activeFile) return;
+    applyTemplateToJournalTarget(activeFile, fileContent);
+  };
+
+  const readJournalTextForPath = async (targetPath: string): Promise<string | null> => {
+    if (activeFile && isSamePath(activeFile, targetPath)) {
+      return fileContent;
+    }
+    try {
+      const api = await import('../../services/journalLibrary').then((mod) => mod.getJournalLibraryAPI());
+      const res = await api.readFile(targetPath);
+      if (!res?.success || typeof res.content !== 'string') {
+        messageApi.error(toAppUserFriendlyError(res?.error, '读取日记内容失败'));
+        return null;
+      }
+      return res.content;
+    } catch (error) {
+      messageApi.error(toAppUserFriendlyError(error, '读取日记内容失败'));
+      return null;
+    }
+  };
+
+  const journalMenuHandlers: JournalTreeMenuHandlers = useMemo(() => ({
+    onApplyTemplate: (targetPath: string) => {
+      void (async () => {
+        if (!activeFile || !isSamePath(activeFile, targetPath)) {
+          await openFile(targetPath);
+        }
+        const content = await readJournalTextForPath(targetPath);
+        if (content === null) return;
+        applyTemplateToJournalTarget(targetPath, content);
+      })();
+    },
+    onSelectMood: (targetPath: string, mood: JournalMood) => {
+      const dateText = getBasename(targetPath).replace(/\.md$/i, '');
+      if (!dateText) return;
+      void (async () => {
+        const updated = await updateJournalMeta(dateText, { mood });
+        if (updated) {
+          messageApi.success(`已记录心情：${mood}`);
+        }
+      })();
+    },
+    onCopyMarkdown: (targetPath: string) => {
+      void (async () => {
+        const content = await readJournalTextForPath(targetPath);
+        if (content === null) return;
+        try {
+          await copyTextSafely(content);
+          messageApi.success('已复制全文');
+        } catch {
+          messageApi.error('复制失败');
+        }
+      })();
+    },
+    onExportMarkdown: (targetPath: string) => {
+      void (async () => {
+        const content = await readJournalTextForPath(targetPath);
+        if (content === null) return;
+        const blob = new Blob([content], { type: 'text/markdown;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const anchor = document.createElement('a');
+        anchor.href = url;
+        anchor.download = getBasename(targetPath);
+        document.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+        URL.revokeObjectURL(url);
+        messageApi.success('已导出 Markdown 文件');
+      })();
+    },
+    onReveal: (targetPath: string) => {
+      void (async () => {
+        try {
+          const result = await reveal(targetPath);
+          if (!result.success) {
+            messageApi.error(toAppUserFriendlyError(result.error, '打开失败'));
+          } else {
+            messageApi.info({
+              content: '本地日记文件夹仅为只读镜像，外部改动不会导入主库',
+              key: 'journal-mirror-readonly-notice',
+              duration: 4,
+            });
+          }
+        } catch (error) {
+          messageApi.error(toAppUserFriendlyError(error, '打开失败'));
+        }
+      })();
+    },
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }), [activeFile, fileContent, openFile, reveal, updateJournalMeta]);
 
   const handleSaveTemplate = () => {
     if (!activeFile) return;
@@ -828,13 +936,54 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
       type: 'group',
       label: '视图与排版',
       children: [
-        { key: 'toggle-width', label: '切换栏宽', disabled: !activeFile },
+        {
+          key: 'toggle-width',
+          disabled: !activeFile,
+          label: (
+            <span className="notes-more-width-item">
+              <span>切换栏宽</span>
+              <span className="notes-more-width-meta">
+                <FigmaIcon name="check" size={12} />
+                <span>{getDisplayModeLabel(editorDisplayMode)}</span>
+              </span>
+            </span>
+          ),
+        },
         { key: 'outline', label: isOutlineOpen ? '隐藏目录大纲' : '显示目录大纲', disabled: !activeFile },
         { key: 'font-sans', label: `默认字体${fontFamily === 'sans' ? ' ✓' : ''}` },
         { key: 'font-serif', label: `衬线字体${fontFamily === 'serif' ? ' ✓' : ''}` },
-        { key: 'font-sm', label: `小号字${fontSize === 'sm' ? ' ✓' : ''}` },
-        { key: 'font-md', label: `中号字${fontSize === 'md' ? ' ✓' : ''}` },
-        { key: 'font-lg', label: `大号字${fontSize === 'lg' ? ' ✓' : ''}` },
+        {
+          key: 'font-size-row',
+          className: 'notes-more-fontsize-item',
+          label: (
+            <div className="notes-more-fontsize-row" onClick={(event) => event.stopPropagation()}>
+              <span className="notes-more-fontsize-label">字号</span>
+              <div className="notes-more-fontsize-group" role="group" aria-label="字号大小">
+                {(
+                  [
+                    { key: 'sm', short: '小', aria: '小号字' },
+                    { key: 'md', short: '中', aria: '中号字' },
+                    { key: 'lg', short: '大', aria: '大号字' },
+                  ] as const
+                ).map((item) => (
+                  <button
+                    key={item.key}
+                    type="button"
+                    aria-label={item.aria}
+                    aria-pressed={fontSize === item.key}
+                    className={`notes-more-fontsize-btn${fontSize === item.key ? ' is-active' : ''}`}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      setFontSize(item.key);
+                    }}
+                  >
+                    {item.short}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ),
+        },
       ],
     },
     { type: 'divider' },
@@ -1027,6 +1176,7 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
                 onMove={() => undefined}
                 expandAll={isSearchMode || activeMoodFilter !== 'all'}
                 readOnly
+                journalMenuHandlers={journalMenuHandlers}
                 moodByPath={moodByPath}
                 starredPaths={starredJournalPaths}
               />

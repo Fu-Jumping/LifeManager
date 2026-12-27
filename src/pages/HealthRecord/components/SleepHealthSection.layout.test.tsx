@@ -622,4 +622,36 @@ describe('SleepHealthSection layout（原型睡眠主舞台）', () => {
     expect(tip.textContent).not.toContain('0/5');
     expect(tip.textContent).not.toContain('NaN');
   });
+
+  it('B-30: anchors bottom sleep trend insight window to selectedDate instead of today', async () => {
+    const targetDay = today.subtract(4, 'day');
+    getDBMock.mockResolvedValue({
+      sleepRecords: [
+        createSleepRecord({
+          id: 'sleep-target',
+          date: targetDay.format('YYYY-MM-DD'),
+          bedTime: '23:00',
+          wakeTime: '06:00',
+          duration: 420,
+          sleepLatencyMinutes: 0,
+        }),
+        createSleepRecord({
+          id: 'sleep-today',
+          date: today.format('YYYY-MM-DD'),
+          bedTime: '22:00',
+          wakeTime: '08:00',
+          duration: 600,
+          sleepLatencyMinutes: 0,
+        }),
+      ],
+    });
+
+    renderSection({ selectedDate: targetDay });
+
+    await screen.findByTestId('health-sleep-trend-panel');
+    const expectedStart = targetDay.subtract(6, 'day').format('MM/DD');
+    const expectedEnd = targetDay.format('MM/DD');
+    expect(screen.getByTestId('sleep-trend-range')).toHaveTextContent(`近七天 · ${expectedStart} – ${expectedEnd}`);
+    expect(screen.getByTestId('sleep-trend-duration')).toHaveTextContent('7h 00m');
+  });
 });

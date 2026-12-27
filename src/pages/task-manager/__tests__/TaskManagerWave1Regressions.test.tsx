@@ -904,14 +904,14 @@ describe('TaskManager Wave 1 regressions (TM-1..TM-19)', () => {
       const widenedCols = (header.getAttribute('data-column-template') ?? '')
         .split(' ')
         .map((v) => parseInt(v, 10));
-      expect(widenedCols.slice(1)).toEqual([96, 88, 112, 124, 106, 104]);
+      expect(widenedCols.slice(1)).toEqual([96, 88, 112, 124, 106, 162]);
       expect(widenedCols[0]).toBe(348);
 
       // Double-click divider resets column back to default width
       act(() => {
         fireEvent.doubleClick(taskHandle);
       });
-      expect(header).toHaveAttribute('data-column-template', '308px 96px 88px 112px 124px 106px 104px');
+      expect(header).toHaveAttribute('data-column-template', '308px 96px 88px 112px 124px 106px 162px');
 
       // Reverse header scroll syncs body scrollLeft
       const headerViewport = screen.getByTestId('task-manager-table-header-viewport');

@@ -1,5 +1,7 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { DatePicker, Popconfirm } from 'antd';
 import dayjs from 'dayjs';
+import { paperFloatingPanelClassNames } from '../../../components/paper/paperFloatingPanel';
 import type { Course, CourseException, Semester, Task, TaskOccurrenceRecord, TaskQuadrant, TaskScene } from '../../../types';
 import { CAL_LAYERS, type CalendarLayerKey, layerOfTask, SCENE_COLOR, sceneColor } from './calendarLayers';
 import { isImeComposingEvent } from '../../../utils/interactionGuards';
@@ -89,7 +91,13 @@ type CalendarInspectorProps = {
   onTaskCheck: (taskId: string, checked: boolean) => void;
   onTaskRename: (task: Task, title: string) => void;
   onTaskSceneChange: (task: Task, scene: TaskScene) => void;
+  onTaskDateTimeUpdate?: (
+    task: Task,
+    next: { date?: string; startTime?: string; endTime?: string },
+  ) => boolean | void | Promise<boolean | void>;
+  onTaskDelete?: (task: Task) => boolean | void | Promise<boolean | void>;
   onTaskUnslot: (task: Task) => void;
+  onOpenTaskInManager?: (taskId: string) => void;
   onStartFocus: (task: Task) => void;
   onQuickSchedule: (task: Task) => void;
   onOpenWeeklyReview: () => void;
@@ -142,7 +150,10 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
   onTaskCheck,
   onTaskRename,
   onTaskSceneChange,
+  onTaskDateTimeUpdate,
+  onTaskDelete,
   onTaskUnslot,
+  onOpenTaskInManager,
   onStartFocus,
   onQuickSchedule,
   onOpenWeeklyReview,
@@ -151,6 +162,12 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
   const [courseNote, setCourseNote] = useState('');
   const [linkedTaskId, setLinkedTaskId] = useState('');
   const [taskTitle, setTaskTitle] = useState('');
+  const [editingField, setEditingField] = useState<'date' | 'time' | null>(null);
+  const [dateDraft, setDateDraft] = useState('');
+  const [startTimeDraft, setStartTimeDraft] = useState('');
+  const [endTimeDraft, setEndTimeDraft] = useState('');
+  const [timeEditError, setTimeEditError] = useState<string | null>(null);
+  const [savingSchedule, setSavingSchedule] = useState(false);
   const courseNoteId = useId();
   const skipTitleBlurRef = useRef(false);
   const activeSemester = currentSemester && !currentSemester.deletedAt ? currentSemester : undefined;
@@ -507,6 +524,9 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
 
   useEffect(() => {
     setTaskTitle(task?.title ?? '');
+    setEditingField(null);
+    setTimeEditError(null);
+    setSavingSchedule(false);
   }, [task?.id, task?.title]);
 
   const renderSummary = () => (
@@ -795,7 +815,59 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
       task.occurrenceMeta || task.dateMode === 'recurring' || task.dateMode === 'progress',
     );
     const dateStr = task.startDate || task.planDate;
+    const isRecurringTemplate = task.dateMode === 'recurring' && !task.occurrenceMeta;
+    const isRecurringOccurrence = Boolean(task.occurrenceMeta);
+    const canEditSchedule = Boolean(onTaskDateTimeUpdate && !isRecurringTemplate);
     const activeLayer = layerOfTask(task);
+    const timeSummaryText = task.startTime && task.endTime
+      ? `${formatCalendarTime(task.startTime, timeFormat)}–${formatCalendarTime(task.endTime, timeFormat)}`
+      : (task.startTime ? formatCalendarTime(task.startTime, timeFormat) : (isAllDayOnlyTask ? '全天' : '未定时'));
+
+    const handleSaveDate = async () => {
+      if (!dateDraft || !isValidCalendarDate(dateDraft)) {
+        setTimeEditError('请选择有效日期');
+        return;
+      }
+      if (!onTaskDateTimeUpdate || savingSchedule) return;
+      setSavingSchedule(true);
+      try {
+        const res = await onTaskDateTimeUpdate(task, { date: dateDraft });
+        if (res !== false) {
+          setEditingField(null);
+          setTimeEditError(null);
+        }
+      } finally {
+        setSavingSchedule(false);
+      }
+    };
+
+    const handleSaveTime = async () => {
+      const startMin = parseTimeToMinutes(startTimeDraft);
+      const endMin = parseTimeToMinutes(endTimeDraft);
+      if (!startTimeDraft || !endTimeDraft || !Number.isFinite(startMin) || !Number.isFinite(endMin)) {
+        setTimeEditError('请填写完整的开始和结束时间');
+        return;
+      }
+      if (endMin - startMin < 15) {
+        setTimeEditError('结束时间需至少晚于开始时间 15 分钟');
+        return;
+      }
+      if (!onTaskDateTimeUpdate || savingSchedule) return;
+      setSavingSchedule(true);
+      try {
+        const res = await onTaskDateTimeUpdate(task, {
+          date: dateStr || logicalTodayStr,
+          startTime: startTimeDraft,
+          endTime: endTimeDraft,
+        });
+        if (res !== false) {
+          setEditingField(null);
+          setTimeEditError(null);
+        }
+      } finally {
+        setSavingSchedule(false);
+      }
+    };
     const sceneChips: Array<{ key: TaskScene; layer: CalendarLayerKey; label: string }> = [
       { key: 'study', layer: 'study', label: '学习' },
       { key: 'internship', layer: 'work', label: '工作' },
@@ -879,7 +951,121 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
           <div className="cal-prop"><span className="cal-prop__label">预计</span><span className="cal-prop__value">{task.estimatedTime || DEFAULT_CALENDAR_TASK_MINUTES} 分钟</span></div>
           <div className="cal-prop"><span className="cal-prop__label">已投入</span><span className={`cal-prop__value${task.timeSpent ? '' : ' is-muted'}`}>{task.timeSpent || 0} 分钟</span></div>
           <div className="cal-prop"><span className="cal-prop__label">优先级</span><span className="cal-prop__value">{QUADRANT_LABELS[task.quadrant ?? 'q3']}</span></div>
-          <div className="cal-prop"><span className="cal-prop__label">日期</span><span className="cal-prop__value">{dateStr || '未排期'}</span></div>
+          {editingField === 'date' ? (
+            <div className="cal-prop-edit" data-testid="cal-insp-date-editor">
+              <DatePicker
+                size="small"
+                allowClear={false}
+                value={dateDraft && isValidCalendarDate(dateDraft) ? dayjs(dateDraft) : null}
+                aria-label="选择日程日期"
+                classNames={{ popup: { root: paperFloatingPanelClassNames.datePicker } }}
+                onChange={(nextDate) => {
+                  setDateDraft(nextDate ? nextDate.format('YYYY-MM-DD') : '');
+                  setTimeEditError(null);
+                }}
+              />
+              <button
+                type="button"
+                className="cal-mini-btn cal-mini-btn--primary"
+                disabled={savingSchedule}
+                onClick={() => void handleSaveDate()}
+              >
+                保存
+              </button>
+              <button
+                type="button"
+                className="cal-mini-btn"
+                disabled={savingSchedule}
+                onClick={() => {
+                  setEditingField(null);
+                  setTimeEditError(null);
+                }}
+              >
+                取消
+              </button>
+              {timeEditError ? <span className="cal-prop-edit__error" role="alert">{timeEditError}</span> : null}
+            </div>
+          ) : (
+            <button
+              type="button"
+              className="cal-prop"
+              data-testid="cal-insp-date-btn"
+              disabled={!canEditSchedule}
+              title={canEditSchedule ? '点击修改日期' : undefined}
+              onClick={() => {
+                setDateDraft(dateStr || logicalTodayStr);
+                setTimeEditError(null);
+                setEditingField('date');
+              }}
+            >
+              <span className="cal-prop__label">日期</span>
+              <span className="cal-prop__value">{dateStr || '未排期'}</span>
+            </button>
+          )}
+          {editingField === 'time' ? (
+            <div className="cal-prop-edit" data-testid="cal-insp-time-editor">
+              <div className="cal-prop-edit__time">
+                <input
+                  type="time"
+                  className="cal-prop-edit__input"
+                  aria-label="开始时间"
+                  value={startTimeDraft}
+                  onChange={(event) => {
+                    setStartTimeDraft(event.target.value);
+                    setTimeEditError(null);
+                  }}
+                />
+                <span aria-hidden="true">–</span>
+                <input
+                  type="time"
+                  className="cal-prop-edit__input"
+                  aria-label="结束时间"
+                  value={endTimeDraft}
+                  onChange={(event) => {
+                    setEndTimeDraft(event.target.value);
+                    setTimeEditError(null);
+                  }}
+                />
+              </div>
+              <button
+                type="button"
+                className="cal-mini-btn cal-mini-btn--primary"
+                disabled={savingSchedule}
+                onClick={() => void handleSaveTime()}
+              >
+                保存
+              </button>
+              <button
+                type="button"
+                className="cal-mini-btn"
+                disabled={savingSchedule}
+                onClick={() => {
+                  setEditingField(null);
+                  setTimeEditError(null);
+                }}
+              >
+                取消
+              </button>
+              {timeEditError ? <span className="cal-prop-edit__error" role="alert">{timeEditError}</span> : null}
+            </div>
+          ) : (
+            <button
+              type="button"
+              className="cal-prop"
+              data-testid="cal-insp-time-btn"
+              disabled={!canEditSchedule}
+              title={canEditSchedule ? '点击修改时间段' : undefined}
+              onClick={() => {
+                setStartTimeDraft(task.startTime || '09:00');
+                setEndTimeDraft(task.endTime || '10:00');
+                setTimeEditError(null);
+                setEditingField('time');
+              }}
+            >
+              <span className="cal-prop__label">时段</span>
+              <span className={`cal-prop__value${task.startTime ? '' : ' is-muted'}`}>{timeSummaryText}</span>
+            </button>
+          )}
           <div className="cal-prop"><span className="cal-prop__label">状态</span><span className="cal-prop__value">{task.status === 'completed' ? '已完成' : '待完成'}</span></div>
         </div>
         <div className="cal-insp-actions">
@@ -923,6 +1109,34 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
           ) : null}
           {isBacklog ? <button type="button" className="cal-mini-btn" onClick={() => onTaskEdit(task)}>编辑任务</button> : null}
           <button type="button" className="cal-mini-btn" onClick={() => onTaskOpen(task)}>完整详情</button>
+          {onOpenTaskInManager ? (
+            <button
+              type="button"
+              className="cal-mini-btn"
+              data-testid="cal-insp-open-in-manager"
+              onClick={() => onOpenTaskInManager(task.occurrenceMeta?.taskId ?? task.id)}
+            >
+              去任务管理
+            </button>
+          ) : null}
+          {onTaskDelete ? (
+            <Popconfirm
+              title={isRecurringOccurrence ? '确定跳过此次重复日程吗？' : '确定删除该日程吗？'}
+              okText={isRecurringOccurrence ? '跳过此次' : '删除'}
+              cancelText="取消"
+              okButtonProps={{ danger: true }}
+              classNames={{ root: paperFloatingPanelClassNames.popconfirm }}
+              onConfirm={() => onTaskDelete(task)}
+            >
+              <button
+                type="button"
+                className="cal-mini-btn cal-mini-btn--danger"
+                data-testid="cal-insp-delete-task"
+              >
+                {isRecurringOccurrence ? '跳过此次' : '删除日程'}
+              </button>
+            </Popconfirm>
+          ) : null}
         </div>
       </>
     );

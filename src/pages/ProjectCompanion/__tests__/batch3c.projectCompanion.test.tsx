@@ -4,7 +4,6 @@ import { App as AntdApp } from 'antd';
 import dayjs from 'dayjs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import HabitForm from '../../../components/HabitForm';
-import ProgressTaskItem from '../../../components/ProgressTaskItem';
 import CountdownFormModal from '../../../components/countdown/CountdownFormModal';
 import { countdownRepository } from '../../../repositories/countdownRepository';
 import { migrateLegacyTaskLogsToRecords } from '../../../services/progressRecords';
@@ -481,35 +480,6 @@ describe('Batch 3C — Project Companion, Habits & Countdowns', () => {
       expect(isHabitDueOnDate(dueOn26, dayjs('2026-12-26'), 4, { targetDateKind: 'logical' })).toBe(true);
       expect(isHabitDueOnDate(dueOn26, dayjs('2026-12-26T02:00:00'), 4, { targetDateKind: 'timestamp' })).toBe(false);
       expect(isHabitDueOnDate(dueOn26, dayjs('2026-12-26T02:00:00'), 4)).toBe(false);
-    });
-  });
-
-  describe('AUD-269: ProgressTaskItem count/day routing for { type: time, unit: 天 }', () => {
-    it('renders count/day controls instead of time-supplement popover for { type: time, unit: 天 }', () => {
-      const dayTimeTask = makeProjectTask({
-        id: 'day-time-proj',
-        title: '连续早起',
-        progressConfig: {
-          type: 'time',
-          total: 30,
-          currentCount: 5,
-          unit: '天',
-        },
-      });
-
-      const { container } = render(
-        <AntdApp>
-          <ProgressTaskItem
-            task={dayTimeTask}
-            onStartFocus={() => undefined}
-            onUpdate={() => undefined}
-          />
-        </AntdApp>,
-      );
-
-      expect(container.querySelector('.progress-task-item__count-actions')).not.toBeNull();
-      expect(container.querySelector('.progress-task-item__time-actions')).toBeNull();
-      expect(screen.queryByLabelText('project-supplement-trigger')).not.toBeInTheDocument();
     });
   });
 

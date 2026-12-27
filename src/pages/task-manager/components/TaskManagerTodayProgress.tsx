@@ -2,8 +2,9 @@ import React, { useMemo } from 'react';
 import type { DBData, Task } from '../../../types';
 import { getProjectStatus, isProjectTask } from '../../../services/projectRules';
 import { resolveTasksForDate } from '../../../services/recurringTasks';
-import { homeV1Assets } from '../../../assets/home-v1/homeV1AssetManifest';
 import { matchesTaskTimeScope } from '../../taskManagerFilters';
+
+const RING_CIRCUMFERENCE = 100.53;
 
 type TaskManagerTodayProgressProps = {
   tasks: Task[];
@@ -55,30 +56,37 @@ const TaskManagerTodayProgress: React.FC<TaskManagerTodayProgressProps> = ({
       recurringTodayCount: resolvedRecurringCount,
     };
   }, [dayStartHour, logicalDate, startOfWeek, taskOccurrences, tasks]);
-  const percent = total > 0 ? Math.min(100, Math.round((completed / total) * 100)) : 0;
+  const ratio = total > 0 ? Math.min(1, Math.max(0, completed / total)) : 0;
+  const dashOffset = Number((RING_CIRCUMFERENCE * (1 - ratio)).toFixed(2));
   const progressTitle = recurringTodayCount > 0
     ? `今日日程 ${completed}/${total}（含 ${recurringTodayCount} 条今日重复日程；「全部任务」按规则条目统计）`
     : `今日日程 ${completed}/${total}`;
 
   return (
     <aside
-      className="task-manager-today-progress"
+      className="task-manager-today-progress tm-progress-ring"
       data-testid="task-manager-today-progress"
       data-material="paper"
       aria-label={`今日任务进度 ${completed}/${total}`}
       title={progressTitle}
     >
-      <img src={homeV1Assets.metricTasks} alt="" aria-hidden="true" draggable={false} />
-      <div className="task-manager-today-progress__copy">
+      <span className="tm-progress-ring__chart" aria-hidden="true">
+        <svg viewBox="0 0 40 40" focusable="false">
+          <circle className="ring-track" cx="20" cy="20" r="16" />
+          <circle
+            className="ring-fill"
+            cx="20"
+            cy="20"
+            r="16"
+            strokeDasharray={RING_CIRCUMFERENCE}
+            strokeDashoffset={dashOffset}
+          />
+        </svg>
+      </span>
+      <span className="tm-progress-ring__text">
+        <strong className="task-manager-today-progress__count">{completed}/{total}</strong>
         <span>今日任务进度</span>
-        <div className="task-manager-today-progress__bar" aria-hidden="true">
-          <i style={{ width: `${percent}%` }} />
-        </div>
-      </div>
-      <div className="task-manager-today-progress__count">
-        <strong>{completed}</strong>
-        <span>/{total}</span>
-      </div>
+      </span>
     </aside>
   );
 };

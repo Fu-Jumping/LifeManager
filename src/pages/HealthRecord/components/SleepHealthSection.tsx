@@ -422,10 +422,10 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
   );
   const regular = kpis.reg;
 
-  // 近七天睡眠趋势洞察（与顶部 KPI 保持同一去重集合与最近 7 天窗口口径）
+  // 近七天睡眠趋势洞察（窗口锚点跟随选中日，对齐 GUARDRAILS 口径）
   const trend = useMemo(
-    () => summarizeSleepTrend(dedupedRecords, resolvedTodayText),
-    [dedupedRecords, resolvedTodayText],
+    () => summarizeSleepTrend(dedupedRecords, selectedDateText),
+    [dedupedRecords, selectedDateText],
   );
 
   const previousRecord = useMemo(

@@ -241,6 +241,9 @@ describe('Batch 3C — Task Manager', () => {
         setCalendarPanelDate: vi.fn(),
         calendarPanelMode: 'month' as const,
         setCalendarPanelMode: vi.fn(),
+        dateSortDirection: 'ascend' as const,
+        setDateSortDirection: vi.fn(),
+        toggleDateSortDirection: vi.fn(),
         enabledFilterCount: 0,
       };
       const { result: derived } = renderHook(() =>
@@ -252,8 +255,8 @@ describe('Batch 3C — Task Manager', () => {
         }),
       );
       expect(derived.current.calendarViewTasks.map((t) => t.id)).toEqual([
-        earlyMorningProj.id,
         continuousProj.id,
+        earlyMorningProj.id,
       ]);
 
       // TaskManagerCalendarView renders continuous & createdAt-only projects

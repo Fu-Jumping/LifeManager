@@ -2,7 +2,11 @@ import { type SetStateAction, useCallback, useEffect, useRef, useState } from 'r
 import type { ProjectKind, ProjectStatus, TaskQuadrant, TaskScene, TaskStatus } from '../../../types';
 import type { AIAssistantTaskManagerSourceState } from '../../../types/ai';
 import { useLogicalToday } from '../../../hooks/useLogicalToday';
-import type { TaskManagerObjectFilter, TaskManagerTimeScopeFilter } from '../../taskManagerFilters';
+import type {
+  TaskManagerDateSortDirection,
+  TaskManagerObjectFilter,
+  TaskManagerTimeScopeFilter,
+} from '../../taskManagerFilters';
 import { normalizeTaskManagerVisibleView, type TaskManagerViewKey } from '../taskManagerViewMeta';
 
 export function doesShowCompletedApply(
@@ -41,6 +45,7 @@ export function useTaskManagerViewState({
   const [projectStatusFilter, setProjectStatusFilter] = useState<ProjectStatus | null>(null);
   const [showCompleted, setShowCompletedState] = useState(false);
   const [kanbanGroupBy, setKanbanGroupByState] = useState<'status' | 'scene'>('status');
+  const [dateSortDirection, setDateSortDirection] = useState<TaskManagerDateSortDirection>('ascend');
   const logicalToday = useLogicalToday(dayStartHour);
   const [calendarPanelDate, setCalendarPanelDate] = useState<string>(() => (
     restoreState?.activeDate ?? logicalToday
@@ -56,7 +61,7 @@ export function useTaskManagerViewState({
     const nextValue = typeof next === 'function' ? next(objectTypeFilterRef.current) : next;
     objectTypeFilterRef.current = nextValue;
     setObjectTypeFilterState(nextValue);
-    if (nextValue === 'task') {
+    if (nextValue === 'task' || nextValue === 'recurring') {
       setProjectKindFilter(null);
       setProjectStatusFilter(null);
     } else if (nextValue === 'project') {
@@ -137,6 +142,10 @@ export function useTaskManagerViewState({
     setLeftRailOpen((prev) => !prev);
   }, []);
 
+  const toggleDateSortDirection = useCallback(() => {
+    setDateSortDirection((prev) => (prev === 'ascend' ? 'descend' : 'ascend'));
+  }, []);
+
   const enabledFilterCount = [
     sceneFilter,
     quadrantFilter,
@@ -171,6 +180,9 @@ export function useTaskManagerViewState({
     setShowCompleted,
     kanbanGroupBy,
     setKanbanGroupBy,
+    dateSortDirection,
+    setDateSortDirection,
+    toggleDateSortDirection,
     logicalDate: logicalToday,
     setLogicalDate: handleSetCalendarPanelDate,
     calendarPanelDate,

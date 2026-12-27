@@ -45,12 +45,12 @@
 
 /* ===== 页面根（原型 17039-17047） ===== */
 .stat-shell {
-  --stat-pie-1: var(--lm-paper-accent);
-  --stat-pie-2: color-mix(in oklab, var(--lm-paper-accent) 68%, var(--lm-paper-surface));
-  --stat-pie-3: color-mix(in oklab, var(--lm-paper-accent) 52%, var(--lm-paper-text));
-  --stat-pie-4: color-mix(in oklab, var(--lm-paper-accent) 36%, var(--lm-paper-surface));
-  --stat-pie-5: color-mix(in oklab, var(--lm-paper-text-secondary) 62%, var(--lm-paper-surface));
-  --stat-pie-6: color-mix(in oklab, var(--lm-paper-text-tertiary) 58%, var(--lm-paper-surface));
+  --stat-pie-1: var(--chart-c1);
+  --stat-pie-2: var(--chart-c2);
+  --stat-pie-3: var(--chart-c3);
+  --stat-pie-4: var(--chart-c4);
+  --stat-pie-5: var(--chart-c5);
+  --stat-pie-6: var(--chart-c6);
   position: relative;
   box-sizing: border-box;
   display: grid;
@@ -74,12 +74,12 @@
   margin: 0;
 }
 [data-color-mode="dark"] .stat-shell {
-  --stat-pie-1: var(--lm-paper-accent);
-  --stat-pie-2: color-mix(in oklab, var(--lm-paper-accent) 72%, var(--lm-paper-text));
-  --stat-pie-3: color-mix(in oklab, var(--lm-paper-accent) 54%, var(--lm-paper-surface));
-  --stat-pie-4: color-mix(in oklab, var(--lm-paper-accent) 38%, var(--lm-paper-text));
-  --stat-pie-5: color-mix(in oklab, var(--lm-paper-text-secondary) 52%, var(--lm-paper-surface));
-  --stat-pie-6: color-mix(in oklab, var(--lm-paper-text-tertiary) 64%, var(--lm-paper-surface));
+  --stat-pie-1: var(--chart-c1);
+  --stat-pie-2: var(--chart-c2);
+  --stat-pie-3: var(--chart-c3);
+  --stat-pie-4: var(--chart-c4);
+  --stat-pie-5: var(--chart-c5);
+  --stat-pie-6: var(--chart-c6);
 }
 
 /* ===== 共享工作台类（页作用域；原型 5777-5838 + 十四轮覆盖） ===== */

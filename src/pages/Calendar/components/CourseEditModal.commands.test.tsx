@@ -296,7 +296,7 @@ describe('CourseEditModal command wiring', () => {
     );
 
     await screen.findByDisplayValue('Prof. Li');
-    await screen.findByText('翡翠绿');
+    await screen.findByRole('button', { name: '翡翠绿' });
     fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }));
 
     await waitFor(() => {
@@ -457,7 +457,7 @@ describe('CourseEditModal command wiring', () => {
         />
       </AntdApp>,
     );
-    await screen.findByText('翡翠绿', {}, { timeout: 5000 });
+    await screen.findByRole('button', { name: '翡翠绿' }, { timeout: 5000 });
     fireEvent.click(screen.getByRole('button', { name: /取\s*消/ }));
     expect(onCancel).toHaveBeenCalledTimes(1);
     expect(screen.queryByText('尚未保存修改，是否直接关闭？')).not.toBeInTheDocument();
@@ -474,7 +474,7 @@ describe('CourseEditModal command wiring', () => {
         />
       </AntdApp>,
     );
-    await screen.findByText('翡翠绿', {}, { timeout: 5000 });
+    await screen.findByRole('button', { name: '翡翠绿' }, { timeout: 5000 });
 
     // 修改字段后再改回原值，视为无未保存修改
     const nameInput = screen.getByPlaceholderText('例如：高等数学');

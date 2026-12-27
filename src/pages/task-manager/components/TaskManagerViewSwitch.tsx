@@ -44,6 +44,7 @@ const TaskManagerViewSwitch: React.FC<TaskManagerViewSwitchProps> = ({ activeVie
         '--task-manager-view-count': TASK_MANAGER_VIEW_META.length,
       } as React.CSSProperties}
     >
+      <span className="seg-thumb task-manager-view-switch__thumb" aria-hidden="true" />
       {TASK_MANAGER_VIEW_META.map((view, index) => {
         const active = view.key === activeView;
         return (

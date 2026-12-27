@@ -1,9 +1,11 @@
-import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { App, message as staticMessage } from 'antd';
 import dayjs from 'dayjs';
 import 'dayjs/locale/zh-cn';
 import localeData from 'dayjs/plugin/localeData';
+import { v4 as uuidv4 } from 'uuid';
 import type { Task } from '../types';
+import { saveTask } from '../commands/tasks';
 import type {
   AIAssistantLaunchRequest,
   AIAssistantTaskManagerSourceState,
@@ -27,6 +29,8 @@ const dialogFallback = null;
 
 interface TaskManagerProps {
   onOpenAIAssistant?: (request: AIAssistantLaunchRequest) => void;
+  initialSelectedTaskId?: string;
+  onInitialSelectedTaskConsumed?: () => void;
   restoreState?: AIAssistantTaskManagerSourceState | null;
   onRestoreStateApplied?: () => void;
   onAIContextStateChange?: (ctx: {
@@ -38,6 +42,8 @@ interface TaskManagerProps {
 
 const TaskManager: React.FC<TaskManagerProps> = ({
   onOpenAIAssistant,
+  initialSelectedTaskId,
+  onInitialSelectedTaskConsumed,
   restoreState,
   onRestoreStateApplied,
   onAIContextStateChange,
@@ -48,10 +54,18 @@ const TaskManager: React.FC<TaskManagerProps> = ({
   const [isRecycleBinVisible, setIsRecycleBinVisible] = useState(false);
   const [hasOpenedRecycleBinModal, setHasOpenedRecycleBinModal] = useState(false);
   const [editingTask, setEditingTask] = useState<Task | null>(null);
+  const [recentlyCreatedTaskId, setRecentlyCreatedTaskId] = useState<string | null>(null);
+  const highlightTimerRef = useRef<number | null>(null);
   const [selectedTarget, setSelectedTarget] = useState<{
     id: string;
     occurrenceMeta?: Task['occurrenceMeta'];
   } | null>(null);
+
+  useEffect(() => () => {
+    if (highlightTimerRef.current !== null) {
+      window.clearTimeout(highlightTimerRef.current);
+    }
+  }, []);
   const handleLoadError = useCallback(() => {
     if (typeof message?.error === 'function') {
       message.error('加载任务失败');
@@ -161,6 +175,20 @@ const TaskManager: React.FC<TaskManagerProps> = ({
     return () => window.removeEventListener('open-task-detail', handleOpenDetail);
   }, []);
 
+  useEffect(() => {
+    if (!initialSelectedTaskId || data.loading) {
+      return;
+    }
+    const target = data.tasks.find((task) => task.id === initialSelectedTaskId && !task.deletedAt);
+    if (target) {
+      setSelectedTarget({
+        id: target.id,
+        occurrenceMeta: target.occurrenceMeta,
+      });
+    }
+    onInitialSelectedTaskConsumed?.();
+  }, [data.loading, data.tasks, initialSelectedTaskId, onInitialSelectedTaskConsumed]);
+
   const selectedTask = useMemo(() => {
     if (!selectedTarget) {
       return null;
@@ -208,6 +236,82 @@ const TaskManager: React.FC<TaskManagerProps> = ({
       id: task.id,
       occurrenceMeta: task.occurrenceMeta,
     });
+  }, []);
+
+  const handleQuickAddTask = useCallback(async (rawTitle: string): Promise<string | null> => {
+    const title = rawTitle.trim();
+    if (!title) return null;
+    const scope = viewState.timeScopeFilter ?? 'all';
+    const isUnscheduled = scope === 'unscheduled';
+    const dateValue = isUnscheduled
+      ? undefined
+      : (scope === 'tomorrow'
+          ? dayjs(viewState.logicalDate).add(1, 'day').format('YYYY-MM-DD')
+          : viewState.logicalDate);
+    const nowIso = new Date().toISOString();
+    const newId = uuidv4();
+    const newTask: Task = {
+      id: newId,
+      title,
+      status: 'todo',
+      scene: viewState.sceneFilter ?? 'life',
+      quadrant: isUnscheduled ? 'someday' : 'q2',
+      dateMode: 'single',
+      planDate: dateValue,
+      startDate: dateValue,
+      estimatedTime: 30,
+      timeSpent: 0,
+      isDailyPlan: false,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    try {
+      const result = await saveTask(newTask, nowIso);
+      data.setTasks(result.tasks);
+      setSelectedTarget({ id: newId });
+      setRecentlyCreatedTaskId(newId);
+      if (highlightTimerRef.current !== null) {
+        window.clearTimeout(highlightTimerRef.current);
+      }
+      highlightTimerRef.current = window.setTimeout(() => {
+        setRecentlyCreatedTaskId((prev) => (prev === newId ? null : prev));
+        highlightTimerRef.current = null;
+      }, 2200);
+      if (typeof message?.success === 'function') {
+        message.success('任务创建成功');
+      } else {
+        staticMessage.success('任务创建成功');
+      }
+      return newId;
+    } catch (error) {
+      console.error('Quick add task failed:', error);
+      handleActionError('创建任务失败，请重试');
+      return null;
+    }
+  }, [data, handleActionError, message, viewState.logicalDate, viewState.sceneFilter, viewState.timeScopeFilter]);
+
+  const handlePostponeTask = useCallback(async (task: Task): Promise<boolean> => {
+    const tomorrow = dayjs(viewState.logicalDate).add(1, 'day').format('YYYY-MM-DD');
+    const updated = await actions.handleTaskUpdate({
+      ...task,
+      dateMode: 'single',
+      startDate: tomorrow,
+      planDate: tomorrow,
+      endDate: undefined,
+      quadrant: task.quadrant === 'someday' ? 'q2' : task.quadrant,
+    });
+    if (updated) {
+      if (typeof message?.success === 'function') {
+        message.success('已改期到明天');
+      } else {
+        staticMessage.success('已改期到明天');
+      }
+    }
+    return updated;
+  }, [actions, message, viewState.logicalDate]);
+
+  const handleStartFocusTask = useCallback((task: Task) => {
+    window.dispatchEvent(new CustomEvent('start-focus-task', { detail: task }));
   }, []);
 
   const aiLaunchRequest = useMemo(() => (
@@ -268,9 +372,13 @@ const TaskManager: React.FC<TaskManagerProps> = ({
         selectedTask={selectedTask}
         onCloseInspector={() => setSelectedTarget(null)}
         onAddTask={handleAdd}
+        onQuickAddTask={handleQuickAddTask}
+        recentlyCreatedTaskId={recentlyCreatedTaskId}
         onEditTask={handleEdit}
         onViewTask={handleViewDetail}
         onTaskUpdate={actions.handleTaskUpdate}
+        onPostponeTask={handlePostponeTask}
+        onStartFocusTask={handleStartFocusTask}
         onDeleteTask={actions.handleDelete}
         onKanbanDragEnd={actions.onDragEnd}
         onQuadrantDragEnd={actions.onQuadrantDragEnd}

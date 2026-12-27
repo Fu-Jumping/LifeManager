@@ -188,7 +188,29 @@ const WeekView: React.FC<WeekViewProps> = ({
   const draftCleanupRef = useRef<(() => void) | null>(null);
   const resizeCleanupRef = useRef<(() => void) | null>(null);
   const gridRef = useRef<HTMLDivElement | null>(null);
+  const stickyRef = useRef<HTMLDivElement | null>(null);
+  const stickySentinelRef = useRef<HTMLDivElement | null>(null);
+  const [isStickyStuck, setIsStickyStuck] = useState(false);
   const hasAutoScrolledRef = useRef(false);
+
+  useEffect(() => {
+    const sentinel = stickySentinelRef.current;
+    if (!sentinel || typeof IntersectionObserver !== 'function') {
+      setIsStickyStuck(false);
+      return undefined;
+    }
+    const scrollContainer = stickyRef.current?.closest('.cal-grid-scroll') ?? null;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0];
+        if (!entry) return;
+        setIsStickyStuck(!entry.isIntersecting);
+      },
+      { root: scrollContainer, threshold: 0 },
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, []);
 
   useEffect(() => {
     if (hasAutoScrolledRef.current || startHour >= 7) return;
@@ -838,7 +860,16 @@ const WeekView: React.FC<WeekViewProps> = ({
       role="grid"
       aria-label="周历时间轴"
     >
-      <div className="cal-sticky-container">
+      <div
+        ref={stickySentinelRef}
+        className="cal-sticky-sentinel"
+        aria-hidden="true"
+      />
+      <div
+        ref={stickyRef}
+        id="cal-sticky-container"
+        className={`cal-sticky-container${isStickyStuck ? ' is-stuck' : ''}`}
+      >
         <div className="cal-week-head" data-testid="week-view-header-days" role="row">
           <div className="cal-corner-cell" aria-hidden="true">时段</div>
           {days.map((day) => (

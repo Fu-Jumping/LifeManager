@@ -448,4 +448,23 @@ describe('DietFavoritesPanel（常吃快记带 + 管理 popover）', () => {
       );
     });
   });
+
+  it('B-29: closes favorite management popover when clicking top-right close button', async () => {
+    getDBMock.mockResolvedValue({
+      dietFavorites: [favorite()],
+      dietRecords: [],
+    });
+
+    renderPanel();
+    await screen.findByTestId('diet-fav-band-rows');
+
+    fireEvent.click(screen.getByTestId('fav-inline-manage'));
+    const closeBtn = await screen.findByTestId('fav-pop-close');
+    expect(closeBtn).toHaveAttribute('aria-label', '关闭');
+    fireEvent.click(closeBtn);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('fav-inline-manage')).toHaveAttribute('aria-expanded', 'false');
+    });
+  });
 });

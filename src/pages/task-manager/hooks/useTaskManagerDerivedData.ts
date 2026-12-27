@@ -79,8 +79,29 @@ export function useTaskManagerDerivedData({
   );
 
   const filteredTasks = useMemo(() => {
-    if (!isDayScopedListOrBoard || recurringTemplates.length === 0 || viewState.objectTypeFilter === 'project') {
-      return rawFilteredTasks;
+    const sortByPlanDate = (list: Task[]) => {
+      const dir = (viewState.dateSortDirection ?? 'ascend') === 'descend' ? -1 : 1;
+      return [...list].sort((a, b) => {
+        const dateA = a.occurrenceMeta?.effectiveDate || a.occurrenceMeta?.occurrenceDate || a.startDate || a.planDate || '';
+        const dateB = b.occurrenceMeta?.effectiveDate || b.occurrenceMeta?.occurrenceDate || b.startDate || b.planDate || '';
+        if (!dateA && !dateB) {
+          return (a.startTime || '99:99').localeCompare(b.startTime || '99:99') || a.id.localeCompare(b.id);
+        }
+        if (!dateA) return 1;
+        if (!dateB) return -1;
+        const dateCmp = dateA.localeCompare(dateB) * dir;
+        if (dateCmp !== 0) return dateCmp;
+        return (a.startTime || '99:99').localeCompare(b.startTime || '99:99') || a.id.localeCompare(b.id);
+      });
+    };
+
+    if (
+      !isDayScopedListOrBoard
+      || recurringTemplates.length === 0
+      || viewState.objectTypeFilter === 'project'
+      || viewState.objectTypeFilter === 'task'
+    ) {
+      return sortByPlanDate(rawFilteredTasks);
     }
 
     const resolvedOccurrences = viewState.timeScopeFilter === 'week'
@@ -103,7 +124,7 @@ export function useTaskManagerDerivedData({
     const nonRecurring = rawFilteredTasks.filter(
       (task) => task.dateMode !== 'recurring' || Boolean(task.occurrenceMeta),
     );
-    return [...nonRecurring, ...filteredOccurrences];
+    return sortByPlanDate([...nonRecurring, ...filteredOccurrences]);
   }, [
     filterOptions,
     isDayScopedListOrBoard,
@@ -111,6 +132,7 @@ export function useTaskManagerDerivedData({
     recurringTemplates,
     startOfWeek,
     taskOccurrences,
+    viewState.dateSortDirection,
     viewState.logicalDate,
     viewState.objectTypeFilter,
     viewState.timeScopeFilter,
@@ -135,6 +157,7 @@ export function useTaskManagerDerivedData({
     if (
       recurringTemplates.length === 0
       || viewState.objectTypeFilter === 'project'
+      || viewState.objectTypeFilter === 'task'
       || viewState.activeTab === 'calendar'
       || viewState.activeTab === 'gantt'
       || viewState.activeTab === 'progress'
@@ -281,7 +304,10 @@ export function useTaskManagerDerivedData({
         : resolvedPanelDate.endOf('month').add(1, 'month').endOf('month')
     ).format('YYYY-MM-DD');
 
-    const rawRecurringOccurrences = viewState.objectTypeFilter === 'project'
+    const rawRecurringOccurrences = (
+      viewState.objectTypeFilter === 'project'
+      || viewState.objectTypeFilter === 'task'
+    )
       ? []
       : resolveTasksForDateRange(
           {

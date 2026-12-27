@@ -454,4 +454,43 @@ describe('filterTaskManagerTasks', () => {
     expect(matchesTaskTimeScope(biweeklySun, 'today', '2026-05-10', 0, [], 0)).toBe(false);
     expect(matchesTaskTimeScope(biweeklySun, 'today', '2026-05-17', 0, [], 0)).toBe(true);
   });
+
+  it('splits objectTypeFilter into task, project, and recurring consistently (A-11)', () => {
+    const regularTask = makeTask({ id: 'reg-1', title: '常规任务', startDate: '2026-05-10' });
+    const projectTask = makeProject({ id: 'proj-1', title: '进度项目', startDate: '2026-05-10' });
+    const recurringTemplate = makeTask({
+      id: 'rec-tpl',
+      title: '重复模板',
+      dateMode: 'recurring',
+      startDate: '2026-05-10',
+      recurringRule: { frequency: 'daily', interval: 1 },
+    });
+    const recurringOccurrence = makeTask({
+      id: 'rec-tpl:2026-05-10',
+      title: '重复实例',
+      dateMode: 'single',
+      startDate: '2026-05-10',
+      planDate: '2026-05-10',
+      occurrenceMeta: {
+        taskId: 'rec-tpl',
+        occurrenceDate: '2026-05-10',
+        effectiveDate: '2026-05-10',
+        source: 'resolved-recurring-occurrence',
+      },
+    });
+    const all = [regularTask, projectTask, recurringTemplate, recurringOccurrence];
+    const base = {
+      activeTab: 'table' as const,
+      kanbanGroupBy: 'status' as const,
+      showCompleted: false,
+      currentDate: '2026-05-10',
+    };
+
+    expect(filterTaskManagerTasks(all, { ...base, objectTypeFilter: 'task' }).map((t) => t.id)).toEqual(['reg-1']);
+    expect(filterTaskManagerTasks(all, { ...base, objectTypeFilter: 'project' }).map((t) => t.id)).toEqual(['proj-1']);
+    expect(filterTaskManagerTasks(all, { ...base, objectTypeFilter: 'recurring' }).map((t) => t.id)).toEqual([
+      'rec-tpl',
+      'rec-tpl:2026-05-10',
+    ]);
+  });
 });

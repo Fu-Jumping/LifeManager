@@ -21,6 +21,7 @@ type TaskManagerCalendarViewProps = {
   logicalDate?: string;
   panelDate?: string;
   panelMode?: 'month' | 'year';
+  selectedTaskId?: string | null;
   onPanelChange?: (nextDate: string, nextMode: 'month' | 'year') => void;
   onView: (task: Task) => void;
   onAddTask?: () => void;
@@ -41,6 +42,7 @@ const TaskManagerCalendarView: React.FC<TaskManagerCalendarViewProps> = ({
   logicalDate,
   panelDate,
   panelMode,
+  selectedTaskId = null,
   onPanelChange,
   onView,
   onAddTask,
@@ -301,12 +303,18 @@ const TaskManagerCalendarView: React.FC<TaskManagerCalendarViewProps> = ({
               ? PROJECT_STATUS_META[projectStatus].label
               : (TASK_STATUSES[task.status] || TASK_STATUSES.todo).label;
             const isCompleted = projectStatus ? projectStatus === 'completed' : task.status === 'completed';
+            const isSelected = Boolean(selectedTaskId && selectedTaskId === task.id);
 
             return (
               <li key={task.id}>
                 <button
                   type="button"
-                  className={`task-manager-calendar__task${isCompleted ? ' task-manager-calendar__task--completed' : ''}`}
+                  aria-current={isSelected ? 'true' : undefined}
+                  className={[
+                    'task-manager-calendar__task',
+                    isCompleted ? 'task-manager-calendar__task--completed' : '',
+                    isSelected ? 'task-manager-calendar__task--selected' : '',
+                  ].filter(Boolean).join(' ')}
                   onClick={(event) => {
                     event.stopPropagation();
                     onView(task);

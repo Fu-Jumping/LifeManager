@@ -14,8 +14,14 @@ import { countNotesCharacters } from '../../utils/outline';
 import { getBasename, getDirname, validateNoteSegmentName } from '../../utils/path';
 import NotesEditableMdxSurface from './NotesEditableMdxSurface';
 import {
-  readStoredDisplayMode,
+  NOTES_DOC_WIDTH_DEFAULT,
+  NOTES_DOC_WIDTH_MIN,
+  NOTES_DOC_WIDTH_MAX,
   NOTES_EDITOR_DISPLAY_MODE_KEY,
+  clampNotesDocWidth,
+  readStoredDisplayMode,
+  readStoredDocWidth,
+  writeStoredDocWidth,
   type NotesEditorDisplayMode,
 } from './notesEditorDisplayMode';
 import NotesEditorStatusbar from './NotesEditorStatusbar';
@@ -76,6 +82,16 @@ const MdxEditorWrapper: React.FC<Props> = ({
   const [isPreviewMode, setIsPreviewMode] = useState(false);
   const [isSourceMode, setIsSourceMode] = useState(false);
   const [displayMode, setDisplayMode] = useState<NotesEditorDisplayMode>(() => readStoredDisplayMode());
+  const [docWidth, setDocWidth] = useState<number>(() => readStoredDocWidth());
+  const [isWidthHover, setIsWidthHover] = useState(false);
+  const [isWidthDragging, setIsWidthDragging] = useState(false);
+  const [widthBadge, setWidthBadge] = useState<{ text: string; top: number; left: number } | null>(null);
+  const [guideOffsets, setGuideOffsets] = useState<{ left: number; right: number } | null>(null);
+  const editorSurfaceRef = useRef<HTMLDivElement | null>(null);
+  const widthDragCleanupRef = useRef<(() => void) | null>(null);
+  const isWidthDraggingRef = useRef(false);
+  const docWidthRef = useRef(docWidth);
+  docWidthRef.current = docWidth;
 
   const resolvedSaveState: NotesSaveState = saveState ?? (isSaving ? 'saving' : 'idle');
   const [settledStatsInput, setSettledStatsInput] = useState<{
@@ -141,8 +157,21 @@ const MdxEditorWrapper: React.FC<Props> = ({
   }, [effectiveSessionKey]);
 
   useEffect(() => {
-    safeLocalStorageSetItem(NOTES_EDITOR_DISPLAY_MODE_KEY, displayMode);
+    try {
+      safeLocalStorageSetItem(NOTES_EDITOR_DISPLAY_MODE_KEY, displayMode);
+    } catch {
+      // 忽略禁用或已满的 localStorage 异常
+    }
+    window.dispatchEvent(new CustomEvent('notes-display-mode-changed', { detail: { mode: displayMode } }));
   }, [displayMode]);
+
+  useEffect(() => {
+    writeStoredDocWidth(docWidth);
+  }, [docWidth]);
+
+  useEffect(() => () => {
+    widthDragCleanupRef.current?.();
+  }, []);
 
   useEffect(() => {
     const className = 'notes-mdxeditor-dark-mode';
@@ -212,10 +241,196 @@ const MdxEditorWrapper: React.FC<Props> = ({
   };
 
   useEffect(() => {
-    const handler = () => setDisplayMode((currentMode) => (currentMode === 'narrow' ? 'wide' : 'narrow'));
-    window.addEventListener('notes-toggle-display-mode', handler);
-    return () => window.removeEventListener('notes-toggle-display-mode', handler);
+    const toggleHandler = () => setDisplayMode((currentMode) => (currentMode === 'narrow' ? 'wide' : 'narrow'));
+    const setHandler = (event: Event) => {
+      const nextMode = (event as CustomEvent<{ mode?: NotesEditorDisplayMode }>).detail?.mode;
+      if (nextMode === 'narrow' || nextMode === 'wide') {
+        setDisplayMode(nextMode);
+      }
+    };
+    window.addEventListener('notes-toggle-display-mode', toggleHandler);
+    window.addEventListener('notes-set-display-mode', setHandler);
+    return () => {
+      window.removeEventListener('notes-toggle-display-mode', toggleHandler);
+      window.removeEventListener('notes-set-display-mode', setHandler);
+    };
   }, []);
+
+  const resolveContentBox = (surfaceEl: HTMLDivElement): HTMLElement | null => {
+    if (isSourceMode) {
+      return surfaceEl.querySelector<HTMLElement>('.notes-editor-source');
+    }
+    if (isPreviewMode) {
+      return (
+        surfaceEl.querySelector<HTMLElement>('.notes-reader-surface .markdown-read-renderer')
+        ?? surfaceEl.querySelector<HTMLElement>('.notes-reader-surface')
+      );
+    }
+    return (
+      surfaceEl.querySelector<HTMLElement>('.notes-mdxeditor [class*="rootContentEditableWrapper"] > div:first-child')
+      ?? surfaceEl.querySelector<HTMLElement>('.notes-editor-source')
+    );
+  };
+
+  const detectWidthMarginSide = (
+    event: { clientX: number; target: EventTarget | null },
+    surfaceEl: HTMLDivElement,
+  ): { side: 'left' | 'right'; box: HTMLElement } | null => {
+    const targetEl = event.target instanceof Element ? event.target : null;
+    if (
+      targetEl?.closest('button, a, input, select, [role="toolbar"], .mdxeditor-toolbar, [class*="toolbarRoot"], .notes-tag-chip, .notes-meta-bar, .notes-width-badge, .notes-editor-parse-error')
+    ) {
+      return null;
+    }
+    const box = resolveContentBox(surfaceEl);
+    if (!box) return null;
+    const surfaceRect = surfaceEl.getBoundingClientRect();
+    const boxRect = box.getBoundingClientRect();
+    if (surfaceRect.width <= 0 || boxRect.width <= 0) return null;
+    const contentRight = surfaceRect.left + surfaceEl.clientWidth;
+    if (event.clientX > contentRight - 2) return null;
+
+    const insideEditor = Boolean(targetEl && box.contains(targetEl));
+    const innerTol = insideEditor ? 10 : 12;
+    const outerTol = 28;
+    const leftEdge = boxRect.left;
+    const rightEdge = boxRect.right;
+
+    if (
+      (event.clientX >= surfaceRect.left && event.clientX <= leftEdge + innerTol)
+      && (event.clientX >= leftEdge - outerTol || !insideEditor)
+    ) {
+      return { side: 'left', box };
+    }
+    if (
+      (event.clientX >= rightEdge - innerTol && event.clientX <= contentRight - 2)
+      && (event.clientX <= rightEdge + outerTol || !insideEditor)
+    ) {
+      return { side: 'right', box };
+    }
+    return null;
+  };
+
+  const syncGuideOffsets = (surfaceEl: HTMLDivElement, box: HTMLElement | null) => {
+    if (!box) {
+      setGuideOffsets(null);
+      return;
+    }
+    const surfaceRect = surfaceEl.getBoundingClientRect();
+    const boxRect = box.getBoundingClientRect();
+    const left = Math.max(4, Math.round(boxRect.left - surfaceRect.left - 16));
+    const right = Math.max(4, Math.round(surfaceRect.right - boxRect.right - 16));
+    setGuideOffsets({ left, right });
+  };
+
+  const handleSurfacePointerMove: React.PointerEventHandler<HTMLDivElement> = (event) => {
+    if (isWidthDraggingRef.current) return;
+    const surfaceEl = editorSurfaceRef.current;
+    if (!surfaceEl) return;
+    const hit = detectWidthMarginSide(event, surfaceEl);
+    setIsWidthHover(Boolean(hit));
+    if (hit) {
+      syncGuideOffsets(surfaceEl, hit.box);
+    }
+  };
+
+  const handleSurfacePointerLeave: React.PointerEventHandler<HTMLDivElement> = () => {
+    if (!isWidthDraggingRef.current) {
+      setIsWidthHover(false);
+    }
+  };
+
+  const handleSurfaceDoubleClick: React.MouseEventHandler<HTMLDivElement> = (event) => {
+    const surfaceEl = editorSurfaceRef.current;
+    if (!surfaceEl) return;
+    const hit = detectWidthMarginSide(event, surfaceEl);
+    if (!hit) return;
+    event.preventDefault();
+    setDisplayMode('narrow');
+    setDocWidth(NOTES_DOC_WIDTH_DEFAULT);
+    writeStoredDocWidth(NOTES_DOC_WIDTH_DEFAULT);
+    message.success(`已恢复默认文档宽度（${NOTES_DOC_WIDTH_DEFAULT}px）`);
+  };
+
+  const handleSurfacePointerDown: React.PointerEventHandler<HTMLDivElement> = (event) => {
+    if (event.button !== 0) return;
+    const surfaceEl = editorSurfaceRef.current;
+    if (!surfaceEl) return;
+    const hit = detectWidthMarginSide(event, surfaceEl);
+    if (!hit) return;
+
+    const { side, box } = hit;
+    const startX = event.clientX;
+    const startRectWidth = Math.round(box.getBoundingClientRect().width);
+    const startWidth = startRectWidth > 0 ? startRectWidth : docWidthRef.current;
+    const maxWidth = Math.min(
+      NOTES_DOC_WIDTH_MAX,
+      Math.max(NOTES_DOC_WIDTH_MIN, Math.floor(surfaceEl.clientWidth - 24)),
+    );
+    let activated = false;
+
+    const updateBadge = (text: string) => {
+      const rect = surfaceEl.getBoundingClientRect();
+      setWidthBadge({
+        text,
+        top: Math.round(rect.top + 52),
+        left: Math.round(rect.left + surfaceEl.clientWidth / 2),
+      });
+    };
+
+    const cleanup = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onEnd);
+      window.removeEventListener('pointercancel', onEnd);
+      window.removeEventListener('blur', onEnd);
+      if (activated) {
+        isWidthDraggingRef.current = false;
+        setIsWidthDragging(false);
+        setWidthBadge(null);
+        document.body.style.userSelect = '';
+        document.body.style.cursor = '';
+      }
+      if (widthDragCleanupRef.current === cleanup) {
+        widthDragCleanupRef.current = null;
+      }
+    };
+
+    const onMove = (ev: PointerEvent) => {
+      const rawDx = ev.clientX - startX;
+      if (!activated) {
+        if (Math.abs(rawDx) <= 3) return;
+        activated = true;
+        isWidthDraggingRef.current = true;
+        setIsWidthHover(false);
+        setIsWidthDragging(true);
+        document.body.style.userSelect = 'none';
+        document.body.style.cursor = 'ew-resize';
+      }
+      ev.preventDefault();
+      const delta = rawDx * (side === 'right' ? 2 : -2);
+      const clamped = Math.min(maxWidth, clampNotesDocWidth(startWidth + delta));
+      if (clamped >= maxWidth - 4) {
+        setDisplayMode('wide');
+        updateBadge(`铺满 · ${maxWidth} px`);
+      } else {
+        setDisplayMode('narrow');
+        setDocWidth(clamped);
+        updateBadge(`${clamped} px`);
+      }
+      syncGuideOffsets(surfaceEl, resolveContentBox(surfaceEl));
+    };
+
+    const onEnd = () => {
+      cleanup();
+    };
+
+    widthDragCleanupRef.current?.();
+    widthDragCleanupRef.current = cleanup;
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onEnd);
+    window.addEventListener('pointercancel', onEnd);
+    window.addEventListener('blur', onEnd);
+  };
 
   const handleEditablePasteCapture: React.ClipboardEventHandler<HTMLDivElement> = (event) => {
     if (isPreviewMode || isSourceMode) {
@@ -292,12 +507,39 @@ const MdxEditorWrapper: React.FC<Props> = ({
       ) : null}
 
       <div
-        className={`notes-editor-surface notes-editor-surface--${displayMode}`}
+        ref={editorSurfaceRef}
+        className={`notes-editor-surface notes-editor-surface--${displayMode}${isWidthHover ? ' is-width-hover' : ''}${isWidthDragging ? ' is-width-dragging' : ''}`}
+        data-doc-width={displayMode === 'wide' ? 'wide' : String(docWidth)}
+        onPointerMove={handleSurfacePointerMove}
+        onPointerLeave={handleSurfacePointerLeave}
+        onPointerDown={handleSurfacePointerDown}
+        onDoubleClick={handleSurfaceDoubleClick}
         style={{
           '--notes-content-font': fontFamily === 'serif' ? 'Georgia, "Noto Serif SC", serif' : 'var(--lm-paper-font)',
           '--notes-content-size': fontSize === 'sm' ? '13.5px' : fontSize === 'lg' ? '16.5px' : '15px',
+          '--notes-doc-max-width': displayMode === 'wide' ? '100%' : `${docWidth}px`,
         } as React.CSSProperties}
       >
+        <div
+          className="notes-width-guide notes-width-guide--left"
+          data-testid="notes-width-guide-left"
+          aria-hidden="true"
+          style={guideOffsets ? { insetInlineStart: guideOffsets.left } : undefined}
+        />
+        <div
+          className="notes-width-guide notes-width-guide--right"
+          data-testid="notes-width-guide-right"
+          aria-hidden="true"
+          style={guideOffsets ? { insetInlineEnd: guideOffsets.right } : undefined}
+        />
+        <div
+          className="notes-width-badge"
+          data-testid="notes-width-badge"
+          hidden={!widthBadge}
+          style={widthBadge ? { top: widthBadge.top, left: widthBadge.left } : undefined}
+        >
+          {widthBadge?.text ?? ''}
+        </div>
         {metaBar}
         <NotesEditableMdxSurface
           markdown={markdown}

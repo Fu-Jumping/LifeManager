@@ -1,6 +1,6 @@
 // src/pages/Calendar/components/SemesterConfigModal.tsx
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { App, DatePicker, Form, InputNumber, Popconfirm } from 'antd';
+import { App, DatePicker, Form, Popconfirm } from 'antd';
 import dayjs from 'dayjs';
 import {
   saveSemesterConfig,
@@ -21,6 +21,7 @@ import {
 } from '../utils';
 import type { Semester } from '../../../types';
 import { PaperModal } from '../../../components/paper';
+import CalCompactStepper from './CalCompactStepper';
 import {
   DSButton,
   DSCheckbox,
@@ -502,7 +503,16 @@ const SemesterConfigModal: React.FC<SemesterConfigModalProps> = ({
                   },
                 ]}
               >
-                <InputNumber min={1} max={52} precision={0} placeholder="1–52" style={{ width: '100%' }} />
+                <CalCompactStepper
+                  min={1}
+                  max={52}
+                  placeholder="1–52"
+                  ariaLabel="总周数"
+                  decrementAriaLabel="减少总周数"
+                  incrementAriaLabel="增加总周数"
+                  className="semester-total-weeks-stepper"
+                  dataTestId="semester-total-weeks-stepper"
+                />
               </Form.Item>
               {activeSemesters.length > 0 ? (
                 <Form.Item name="isCurrent" valuePropName="checked" style={{ marginBottom: 0 }}>

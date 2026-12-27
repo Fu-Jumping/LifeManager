@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import '@testing-library/jest-dom';
 import dayjs from 'dayjs';
@@ -183,7 +183,8 @@ describe('TaskManager gantt grid regression', () => {
     await screen.findByText('Daily recurring');
     fireEvent.click(screen.getByRole('tab', { name: /甘特图/ }));
 
-    expect(await screen.findByText('重复')).toBeInTheDocument();
+    const ganttContent = await screen.findByTestId('task-gantt-content');
+    expect(await within(ganttContent).findByText('重复')).toBeInTheDocument();
     expect(screen.queryByText('Recurring')).not.toBeInTheDocument();
   });
 

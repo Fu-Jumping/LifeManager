@@ -24,7 +24,7 @@ export const TASK_MANAGER_TABLE_COLUMNS: TaskManagerTableColumn[] = [
   { key: 'scene', label: '场景', sortable: true, defaultWidth: 112, minWidth: 88, maxWidth: 170 },
   { key: 'quadrant', label: '优先级', sortable: true, defaultWidth: 124, minWidth: 96, maxWidth: 180 },
   { key: 'status', label: '状态', sortable: true, defaultWidth: 106, minWidth: 88, maxWidth: 150 },
-  { key: 'actions', label: '操作', defaultWidth: 104, minWidth: 100, maxWidth: 124, resizable: false },
+  { key: 'actions', label: '操作', defaultWidth: 162, minWidth: 100, maxWidth: 196, resizable: false },
 ];
 
 const SCENE_SORT_ORDER: Record<string, number> = {
@@ -81,6 +81,13 @@ export const sortTaskManagerTableTasks = (
     if (sortKey === 'task') {
       result = left.title.localeCompare(right.title, 'zh-CN');
     } else if (sortKey === 'time') {
+      const leftDate = left.occurrenceMeta?.effectiveDate || left.occurrenceMeta?.occurrenceDate || left.startDate || left.planDate || '';
+      const rightDate = right.occurrenceMeta?.effectiveDate || right.occurrenceMeta?.occurrenceDate || right.startDate || right.planDate || '';
+      if (!leftDate && !rightDate) {
+        return (left.startTime || '99:99').localeCompare(right.startTime || '99:99') || left.id.localeCompare(right.id);
+      }
+      if (!leftDate) return 1;
+      if (!rightDate) return -1;
       result = getTaskTimeValue(left).localeCompare(getTaskTimeValue(right));
     } else if (sortKey === 'progress') {
       result = getTaskProgressSortValue(left, resolvedDate, dayStartHour) - getTaskProgressSortValue(right, resolvedDate, dayStartHour);
@@ -119,6 +126,81 @@ export const formatTaskDateTime = (task: Task, settings?: AppSettings | null) =>
     date: formatMonthDay(dayjs(startStr), settings || undefined),
     time: task.startTime ? formatTime(task.startTime, settings || undefined) : '',
   };
+};
+
+export type RelativeTaskDateTone = 'today' | 'tomorrow' | 'overdue' | 'soon' | 'plain' | 'none';
+
+export const formatRelativeTaskDate = (
+  task: Task,
+  logicalDate: string,
+  settings?: AppSettings | null,
+  dayStartHour = 0,
+): { date: string; time: string; title: string; tone: RelativeTaskDateTone } => {
+  const timeText = task.startTime ? formatTime(task.startTime, settings || undefined) : '';
+  const startStr = task.occurrenceMeta?.effectiveDate || task.occurrenceMeta?.occurrenceDate || task.startDate || task.planDate;
+  const endStr = task.endDate;
+  const isRangeLike = task.dateMode === 'range' || (isProjectTask(task) && getProjectKind(task) === 'stage');
+
+  if (isRangeLike && startStr && endStr && endStr !== startStr) {
+    const start = dayjs(startStr);
+    const end = dayjs(endStr);
+    const [orderedStart, orderedEnd] = end.isBefore(start, 'day') ? [end, start] : [start, end];
+    const absoluteText = `${formatMonthDay(orderedStart, settings || undefined)} ~ ${formatMonthDay(orderedEnd, settings || undefined)}`;
+    const completed = isProjectTask(task)
+      ? getProjectStatus(task, logicalDate, dayStartHour) === 'completed'
+      : task.status === 'completed';
+    const endStrKey = orderedEnd.format('YYYY-MM-DD');
+    const startStrKey = orderedStart.format('YYYY-MM-DD');
+    let tone: RelativeTaskDateTone = 'plain';
+    if (!completed && endStrKey < logicalDate) tone = 'overdue';
+    else if (logicalDate >= startStrKey && logicalDate <= endStrKey) tone = 'today';
+    return {
+      date: absoluteText,
+      time: timeText,
+      title: timeText ? `${absoluteText} ${timeText}` : absoluteText,
+      tone,
+    };
+  }
+
+  if (!startStr) {
+    return { date: '未排期', time: '', title: '未排期', tone: 'none' };
+  }
+
+  const parsedTarget = dayjs(startStr).startOf('day');
+  const parsedToday = dayjs(logicalDate).startOf('day');
+  if (!parsedTarget.isValid() || !parsedToday.isValid()) {
+    const fallback = formatTaskDateTime(task, settings);
+    return { date: fallback.date, time: fallback.time, title: fallback.date, tone: 'plain' };
+  }
+
+  const diffDays = parsedTarget.diff(parsedToday, 'day');
+  const absoluteDate = formatMonthDay(parsedTarget, settings || undefined);
+  let dateLabel = absoluteDate;
+  let tone: RelativeTaskDateTone = 'plain';
+  if (diffDays === 0) {
+    dateLabel = '今天';
+    tone = 'today';
+  } else if (diffDays === -1) {
+    dateLabel = '昨天';
+    tone = 'overdue';
+  } else if (diffDays === 1) {
+    dateLabel = '明天';
+    tone = 'tomorrow';
+  } else if (diffDays < -1) {
+    tone = 'overdue';
+  } else if (diffDays <= 7) {
+    tone = 'soon';
+  }
+
+  const isCompleted = isProjectTask(task)
+    ? getProjectStatus(task, logicalDate, dayStartHour) === 'completed'
+    : task.status === 'completed';
+  if (isCompleted && tone === 'overdue') {
+    tone = 'plain';
+  }
+
+  const title = timeText ? `${startStr} ${timeText}` : startStr;
+  return { date: dateLabel, time: timeText, title, tone };
 };
 
 export const getTaskSceneLabel = (task: Task) => {

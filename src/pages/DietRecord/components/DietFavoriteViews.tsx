@@ -17,6 +17,7 @@ type DietFavoritesApi = ReturnType<typeof useDietFavorites>;
 interface FavoriteRowSharedProps {
   api: DietFavoritesApi;
   onAfterAction?: () => void;
+  onClose?: () => void;
 }
 
 /* 常吃的餐次展示：真实 DietFavorite 无餐次字段（不加同步字段），从最近一次同名真实饮食记录
@@ -81,7 +82,7 @@ const confirmRemoveFavorite = (
 };
 
 /** 常吃管理浮层内容（原型 #fav-manage-popover）。 */
-export const FavoritePopoverContent: React.FC<FavoriteRowSharedProps> = ({ api, onAfterAction }) => {
+export const FavoritePopoverContent: React.FC<FavoriteRowSharedProps> = ({ api, onAfterAction, onClose }) => {
   const { modal } = App.useApp();
   const [addValue, setAddValue] = useState('');
   const removeConfirmOpenRef = useRef(false);
@@ -121,6 +122,19 @@ export const FavoritePopoverContent: React.FC<FavoriteRowSharedProps> = ({ api, 
     <div className="fav-manage-popover" data-testid="fav-manage-popover">
       <div className="fav-pop-head">
         <strong>常吃菜谱（{api.favorites.length}）</strong>
+        {onClose ? (
+          <DSGhostButton
+            size="sm"
+            iconOnly
+            id="fav-pop-close"
+            data-testid="fav-pop-close"
+            className="fav-pop-close"
+            aria-label="关闭"
+            title="关闭"
+            icon={<FigmaIcon name="close" size={12} className="i" aria-hidden={true} />}
+            onClick={onClose}
+          />
+        ) : null}
       </div>
       <div className="fav-list" data-testid="fav-pop-list">
         {api.favorites.length ? api.favorites.map((favorite) => (

@@ -115,6 +115,7 @@ export const useFileSystem = () => {
   const writeConflictRef = useRef<WriteConflictDraft | null>(null);
   const navRef = useRef<NotesNavigationState>(EMPTY_NAVIGATION);
   const openRequestIdRef = useRef(0);
+  const lastDeleteUndoTokenRef = useRef<string | null>(null);
   const treeLoadSeqRef = useRef(0);
   const externalRefreshSeqRef = useRef(0);
   const openingTargetPathRef = useRef<string | null>(null);
@@ -1157,7 +1158,10 @@ export const useFileSystem = () => {
   const deleteNode = useCallback(
     async (path: string) => {
       const flushed = await flushPendingSave('delete');
-      if (!flushed) return false;
+      if (!flushed) {
+        lastDeleteUndoTokenRef.current = null;
+        return false;
+      }
 
       const wasActiveAffected = Boolean(activeFileRef.current && isWithinPrefix(activeFileRef.current, path));
       const prevLeaves = flattenLeafPaths(fileTreeRef.current);
@@ -1167,10 +1171,12 @@ export const useFileSystem = () => {
 
       const res = await api.delete(path);
       if (!res.success) {
+        lastDeleteUndoTokenRef.current = null;
         message.error(toAppUserFriendlyError(res.error, '删除失败'));
         return false;
       }
 
+      lastDeleteUndoTokenRef.current = res.undoToken ?? null;
       cancelPendingSaveForPrefix(path);
       openRequestIdRef.current += 1;
       openingTargetPathRef.current = null;
@@ -1187,6 +1193,73 @@ export const useFileSystem = () => {
       return true;
     },
     [api, cancelPendingSaveForPrefix, clearSelectionForPrefix, flushPendingSave, loadTreeNodes, openFile],
+  );
+
+  const consumeLastDeleteUndoToken = useCallback(() => {
+    const token = lastDeleteUndoTokenRef.current;
+    lastDeleteUndoTokenRef.current = null;
+    return token;
+  }, []);
+
+  const deleteFolderKeepNotes = useCallback(
+    async (folderPath: string): Promise<{ success: boolean; movedCount?: number; undoToken?: string }> => {
+      if (typeof api.deleteFolderKeepNotes !== 'function') {
+        message.error('当前环境不支持仅删除文件夹');
+        return { success: false };
+      }
+      const flushed = await flushPendingSave('delete');
+      if (!flushed) return { success: false };
+
+      const wasActiveAffected = Boolean(activeFileRef.current && isWithinPrefix(activeFileRef.current, folderPath));
+      const res = await api.deleteFolderKeepNotes(folderPath);
+      if (!res.success) {
+        message.error(toAppUserFriendlyError(res.error, '删除文件夹失败'));
+        return { success: false };
+      }
+
+      cancelPendingSaveForPrefix(folderPath);
+      openRequestIdRef.current += 1;
+      openingTargetPathRef.current = null;
+      pendingSwitchTargetRef.current = null;
+      if (wasActiveAffected) {
+        clearSelectionForPrefix(folderPath);
+      }
+      await loadTreeNodes();
+      return {
+        success: true,
+        movedCount: res.movedCount,
+        undoToken: res.undoToken,
+      };
+    },
+    [api, cancelPendingSaveForPrefix, clearSelectionForPrefix, flushPendingSave, loadTreeNodes],
+  );
+
+  const undoDelete = useCallback(
+    async (undoToken: string): Promise<{ success: boolean; restoredPath?: string; restoredCount?: number }> => {
+      if (typeof api.undoDelete !== 'function') {
+        message.error('当前环境不支持撤销删除');
+        return { success: false };
+      }
+      const flushed = await flushPendingSave('save');
+      if (!flushed) return { success: false };
+
+      const res = await api.undoDelete(undoToken);
+      if (!res.success) {
+        message.error(toAppUserFriendlyError(res.error, '撤销删除失败'));
+        return { success: false };
+      }
+
+      await loadTreeNodes();
+      if (res.restoredPath && res.restoredPath.toLowerCase().endsWith('.md')) {
+        await openFile(res.restoredPath, false);
+      }
+      return {
+        success: true,
+        restoredPath: res.restoredPath,
+        restoredCount: res.restoredCount,
+      };
+    },
+    [api, flushPendingSave, loadTreeNodes, openFile],
   );
 
   const moveNode = useCallback(
@@ -1416,6 +1489,9 @@ export const useFileSystem = () => {
     createFile,
     renameNode,
     deleteNode,
+    consumeLastDeleteUndoToken,
+    deleteFolderKeepNotes,
+    undoDelete,
     moveNode,
     setRoot,
     canBack,

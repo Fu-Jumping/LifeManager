@@ -814,6 +814,10 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
               <FavoritePopoverContent
                 api={favoritesApi}
                 onAfterAction={() => setFavPopoverOpen(false)}
+                onClose={() => {
+                  setFavPopoverOpen(false);
+                  favoritesApi.cancelRename();
+                }}
               />
             )}
           >

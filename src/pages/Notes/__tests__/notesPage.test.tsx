@@ -171,7 +171,7 @@ describe('NotesPage UI', () => {
     expect(within(iconBar as HTMLElement).getByRole('button', { name: '仅看收藏星标' })).toBeInTheDocument();
     expect(within(iconBar as HTMLElement).getByRole('button', { name: '展开或收起搜索框' })).toBeInTheDocument();
 
-    const importZone = screen.getByRole('button', { name: '拖拽 .md 文件到此处导入' });
+    const importZone = screen.getByRole('button', { name: '拖拽 .md 文件或文件夹到此处导入' });
     expect(importZone.closest('.notes-import-bar')).toBeTruthy();
     expect(screen.queryByText('未选择笔记')).not.toBeInTheDocument();
   });
@@ -375,13 +375,13 @@ describe('NotesPage UI', () => {
   it('renders a bottom import zone in the sidebar for click and drag import affordance', () => {
     const { container } = render(<NotesPage />);
 
-    const importZone = screen.getByRole('button', { name: '拖拽 .md 文件到此处导入' });
+    const importZone = screen.getByRole('button', { name: '拖拽 .md 文件或文件夹到此处导入' });
     expect(importZone).toBeInTheDocument();
     expect(importZone.closest('.notes-import-bar')).toBeTruthy();
 
     const railTop = container.querySelector('.notes-rail-top');
     expect(railTop).toBeTruthy();
-    expect(within(railTop as HTMLElement).queryByRole('button', { name: '拖拽 .md 文件到此处导入' })).not.toBeInTheDocument();
+    expect(within(railTop as HTMLElement).queryByRole('button', { name: '拖拽 .md 文件或文件夹到此处导入' })).not.toBeInTheDocument();
   });
 
   it('persists note tags through the notes metadata sidecar', async () => {
@@ -561,7 +561,7 @@ describe('NotesPage UI', () => {
     fireEvent.click(await screen.findByText(/衬线字体/));
 
     fireEvent.click(screen.getByRole('button', { name: '更多排版与文档设置' }));
-    fireEvent.click(await screen.findByText(/大号字/));
+    fireEvent.click(await screen.findByRole('button', { name: '大号字' }));
 
     fireEvent.click(screen.getByRole('button', { name: '更多排版与文档设置' }));
     fireEvent.click(await screen.findByText('显示标签'));

@@ -82,7 +82,7 @@ const HEAT_WINDOW_OPTIONS: Array<{ value: StatHeatWindow; label: string }> = [
   { value: 'year', label: '近一年' },
 ];
 
-// 环形/堆叠分段色板：全部通过 CSS 自定义属性从主题强调色派生，并在浅/深模式分别校准对比度。
+// 环形/堆叠分段色板：经由 stat-prototype.css 的 --stat-pie-1..6 直接映射 paper.css 已定义的 --chart-c1..c6 多色系（浅/深 6 套主题自动切换）。
 const PIE_TONES = [
   'var(--stat-pie-1)',
   'var(--stat-pie-2)',

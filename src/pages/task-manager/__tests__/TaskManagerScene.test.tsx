@@ -94,6 +94,9 @@ const buildViewState = (overrides: Partial<SceneViewState> = {}): SceneViewState
   setCalendarPanelDate: vi.fn(),
   calendarPanelMode: 'month',
   setCalendarPanelMode: vi.fn(),
+  dateSortDirection: 'ascend',
+  setDateSortDirection: vi.fn(),
+  toggleDateSortDirection: vi.fn(),
   enabledFilterCount: 0,
   ...overrides,
 });
@@ -484,7 +487,9 @@ describe('TaskManagerScene paper workbench contract', () => {
     const todayProgress = screen.getByTestId('task-manager-today-progress');
     expect(within(todayProgress).getByText('今日任务进度')).toBeInTheDocument();
     expect(todayProgress).toHaveTextContent(/1\s*\/\s*2/);
-    expect(todayProgress.querySelector('img')).toHaveAttribute('src', expect.stringContaining('home-v1/cards/'));
+    expect(todayProgress).toHaveClass('tm-progress-ring');
+    expect(todayProgress.querySelector('svg .ring-fill')).toBeInTheDocument();
+    expect(todayProgress.querySelector('img')).not.toBeInTheDocument();
     expect(todayProgress.querySelector('[data-asset-name="mq4ok10q-zg034dt.png"]')).not.toBeInTheDocument();
     expect(toolbarSource).not.toContain('figmaGreenhouse');
     expect(viewSwitchSource).not.toContain('figmaGreenhouse');
@@ -540,8 +545,8 @@ describe('TaskManagerScene paper workbench contract', () => {
     });
 
     expect(tableView.getAttribute('style')).toContain('--task-table-columns: 350px 96px 88px');
-    expect(screen.getByTestId('task-manager-table-header')).toHaveAttribute('data-column-template', '350px 96px 88px 112px 124px 106px 104px');
-    expect(screen.getByTestId('task-manager-table-row')).toHaveAttribute('data-column-template', '350px 96px 88px 112px 124px 106px 104px');
+    expect(screen.getByTestId('task-manager-table-header')).toHaveAttribute('data-column-template', '350px 96px 88px 112px 124px 106px 162px');
+    expect(screen.getByTestId('task-manager-table-row')).toHaveAttribute('data-column-template', '350px 96px 88px 112px 124px 106px 162px');
   });
 
   it('keeps the list header outside the body scroll fade while preserving column templates', () => {

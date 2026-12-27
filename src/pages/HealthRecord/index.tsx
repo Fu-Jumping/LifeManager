@@ -24,6 +24,8 @@ const SECTION_STORAGE_KEY = 'health-record:last-section';
 
 interface HealthRecordPageProps {
   onOpenAIAssistant?: (request: AIAssistantLaunchRequest) => void;
+  initialSection?: HealthRecordSection;
+  onInitialSectionConsumed?: () => void;
   restoreState?: AIAssistantHealthRecordSourceState | AIAssistantDietRecordSourceState | null;
   onRestoreStateApplied?: () => void;
   onAIContextStateChange?: (state: AIAssistantHealthRecordSourceState) => void;

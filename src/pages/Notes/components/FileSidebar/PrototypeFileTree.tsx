@@ -5,7 +5,7 @@ import { FigmaIcon } from '../../../../components/design-system';
 import { paperFloatingPanelClassNames } from '../../../../components/paper';
 import type { FileNode } from '../../../../global';
 import { getNotesAPI } from '../../../../services/notes';
-import { getJournalMoodColor } from '../../../JournalLibrary/journalMoods';
+import { getJournalMoodColor, JOURNAL_MOODS, type JournalMood } from '../../../JournalLibrary/journalMoods';
 import {
   canMovePath,
   getBasename,
@@ -20,6 +20,14 @@ import {
   validateNoteSegmentName,
 } from '../../utils/path';
 
+export type JournalTreeMenuHandlers = {
+  onApplyTemplate: (path: string) => void;
+  onSelectMood: (path: string, mood: JournalMood) => void;
+  onCopyMarkdown: (path: string) => void;
+  onExportMarkdown: (path: string) => void;
+  onReveal?: (path: string) => void;
+};
+
 type PrototypeFileTreeProps = {
   treeData: FileNode[];
   rootPath?: string;
@@ -29,6 +37,17 @@ type PrototypeFileTreeProps = {
   onDelete: (path: string) => void;
   onMove: (source: string, target: string) => void | boolean | Promise<void | boolean>;
   onCreateInFolder?: (folderPath: string, type: 'file' | 'directory') => void;
+  onInlineCreateInFolder?: (
+    folderPath: string,
+    rawName: string,
+    type: 'file' | 'directory',
+  ) => void | boolean | Promise<void | boolean>;
+  onToggleStar?: (path: string) => void;
+  onDuplicate?: (path: string) => void;
+  onExportMarkdown?: (path: string) => void;
+  expandAllSignal?: number;
+  collapseAllSignal?: number;
+  journalMenuHandlers?: JournalTreeMenuHandlers;
   onInvalidMove?: (reason: string) => void;
   expandedKeys?: React.Key[];
   onFolderCollapseChange?: (folderPath: string, collapsed: boolean) => void;
@@ -114,6 +133,12 @@ const removePathsFromCollapsed = (
   return changed ? next : previous;
 };
 
+const collectBranchDirectoryPaths = (nodes: FileNode[], folderPath: string): string[] => {
+  const target = findNodeInTree(nodes, folderPath);
+  if (!target || target.isLeaf) return [folderPath];
+  return collectDirectoryPaths([target]);
+};
+
 const PrototypeFileTree: React.FC<PrototypeFileTreeProps> = ({
   treeData,
   rootPath,
@@ -123,6 +148,13 @@ const PrototypeFileTree: React.FC<PrototypeFileTreeProps> = ({
   onDelete,
   onMove,
   onCreateInFolder,
+  onInlineCreateInFolder,
+  onToggleStar,
+  onDuplicate,
+  onExportMarkdown,
+  expandAllSignal,
+  collapseAllSignal,
+  journalMenuHandlers,
   onInvalidMove,
   expandedKeys,
   onFolderCollapseChange,
@@ -140,6 +172,16 @@ const PrototypeFileTree: React.FC<PrototypeFileTreeProps> = ({
   const [draggingPath, setDraggingPath] = useState<string | null>(null);
   const [renamingPath, setRenamingPath] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
+  const [inlineCreateState, setInlineCreateState] = useState<{
+    folderPath: string;
+    type: 'file' | 'directory';
+  } | null>(null);
+  const [inlineCreateDraft, setInlineCreateDraft] = useState('');
+  const focusedNodePathRef = useRef<string | null>(null);
+  const inlineCreateHandledRef = useRef(false);
+  const skipInlineCreateBlurRef = useRef(false);
+  const prevExpandAllSignalRef = useRef(expandAllSignal ?? 0);
+  const prevCollapseAllSignalRef = useRef(collapseAllSignal ?? 0);
   const dragSourceRef = useRef<string | null>(null);
   const inFlightOpsRef = useRef<Set<string>>(new Set());
 
@@ -220,6 +262,64 @@ const PrototypeFileTree: React.FC<PrototypeFileTreeProps> = ({
     }
   }, [expandedKeys]);
 
+  useEffect(() => {
+    const nextSignal = expandAllSignal ?? 0;
+    if (nextSignal !== prevExpandAllSignalRef.current) {
+      prevExpandAllSignalRef.current = nextSignal;
+      setCollapsed(new Set());
+      directoryPaths.forEach((dirPath) => onFolderCollapseChange?.(dirPath, false));
+    }
+  }, [directoryPaths, expandAllSignal, onFolderCollapseChange]);
+
+  useEffect(() => {
+    const nextSignal = collapseAllSignal ?? 0;
+    if (nextSignal !== prevCollapseAllSignalRef.current) {
+      prevCollapseAllSignalRef.current = nextSignal;
+      setCollapsed(new Set(directoryPaths));
+      directoryPaths.forEach((dirPath) => onFolderCollapseChange?.(dirPath, true));
+    }
+  }, [collapseAllSignal, directoryPaths, onFolderCollapseChange]);
+
+  const startInlineCreate = (folderPath: string, type: 'file' | 'directory') => {
+    if (!onInlineCreateInFolder) {
+      onCreateInFolder?.(folderPath, type);
+      return;
+    }
+    setCollapsed((previous) => removePathsFromCollapsed(previous, [folderPath]));
+    onFolderCollapseChange?.(folderPath, false);
+    inlineCreateHandledRef.current = false;
+    skipInlineCreateBlurRef.current = false;
+    setInlineCreateDraft('');
+    setInlineCreateState({ folderPath, type });
+  };
+
+  const cancelInlineCreate = () => {
+    skipInlineCreateBlurRef.current = true;
+    inlineCreateHandledRef.current = true;
+    setInlineCreateState(null);
+    setInlineCreateDraft('');
+  };
+
+  const commitInlineCreate = () => {
+    if (!inlineCreateState || skipInlineCreateBlurRef.current || inlineCreateHandledRef.current) {
+      return;
+    }
+    const trimmed = inlineCreateDraft.trim();
+    const current = inlineCreateState;
+    if (!trimmed) {
+      setInlineCreateState(null);
+      setInlineCreateDraft('');
+      return;
+    }
+    inlineCreateHandledRef.current = true;
+    setInlineCreateState(null);
+    setInlineCreateDraft('');
+    const result = onInlineCreateInFolder?.(current.folderPath, trimmed, current.type);
+    if (result && typeof (result as Promise<unknown>).then === 'function') {
+      void (result as Promise<boolean | void>).catch(() => undefined);
+    }
+  };
+
   const startRename = (path: string, isDirectoryArg?: boolean) => {
     skipRenameBlurRef.current = false;
     renameHandledRef.current = false;
@@ -273,17 +373,91 @@ const PrototypeFileTree: React.FC<PrototypeFileTreeProps> = ({
     else messageApi.warning(reason);
   };
 
+  const setBranchCollapsed = (folderPath: string, shouldCollapse: boolean) => {
+    const branchPaths = collectBranchDirectoryPaths(treeData, folderPath);
+    setCollapsed((previous) => {
+      const next = new Set(previous);
+      if (shouldCollapse) {
+        branchPaths.forEach((p) => {
+          if (!Array.from(next).some((existing) => isSamePath(existing, p))) {
+            next.add(p);
+          }
+        });
+      } else {
+        Array.from(next).forEach((existing) => {
+          if (branchPaths.some((p) => isSamePath(existing, p))) {
+            next.delete(existing);
+          }
+        });
+      }
+      return next;
+    });
+    branchPaths.forEach((p) => onFolderCollapseChange?.(p, shouldCollapse));
+  };
+
+  const isAnyInBranchCollapsed = (folderPath: string): boolean => {
+    const branchPaths = collectBranchDirectoryPaths(treeData, folderPath);
+    return branchPaths.some((p) => Array.from(collapsed).some((existing) => isSamePath(existing, p)));
+  };
+
   const handleMenuClick = (key: string, path: string, isDirectory: boolean) => {
-    if (key === 'rename') {
+    if (key === 'journal-template' && !isDirectory) {
+      journalMenuHandlers?.onApplyTemplate(path);
+      return;
+    }
+    if (key.startsWith('journal-mood:') && !isDirectory) {
+      const mood = key.slice('journal-mood:'.length) as JournalMood;
+      journalMenuHandlers?.onSelectMood(path, mood);
+      return;
+    }
+    if (key === 'journal-copy' && !isDirectory) {
+      journalMenuHandlers?.onCopyMarkdown(path);
+      return;
+    }
+    if (key === 'journal-export' && !isDirectory) {
+      journalMenuHandlers?.onExportMarkdown(path);
+      return;
+    }
+    if (key === 'journal-reveal' || key === 'month-reveal') {
+      if (journalMenuHandlers?.onReveal) {
+        journalMenuHandlers.onReveal(path);
+        return;
+      }
+    }
+    if (key === 'month-toggle' && isDirectory) {
+      toggleFolder(path);
+      return;
+    }
+    if (key === 'rename' && !readOnly) {
       startRename(path, isDirectory);
       return;
     }
-    if (key.startsWith('move:')) {
+    if (key === 'toggle-star' && !isDirectory && !readOnly) {
+      onToggleStar?.(path);
+      return;
+    }
+    if (key === 'duplicate' && !isDirectory && !readOnly) {
+      onDuplicate?.(path);
+      return;
+    }
+    if (key === 'export-md' && !isDirectory && !readOnly) {
+      onExportMarkdown?.(path);
+      return;
+    }
+    if (key === 'expand-branch' && isDirectory) {
+      setBranchCollapsed(path, false);
+      return;
+    }
+    if (key === 'collapse-branch' && isDirectory) {
+      setBranchCollapsed(path, true);
+      return;
+    }
+    if (key.startsWith('move:') && !readOnly) {
       const targetFolder = key.slice('move:'.length);
       handleDropTo(targetFolder, path);
       return;
     }
-    if (key === 'delete') {
+    if (key === 'delete' && !readOnly) {
       for (const active of inFlightOpsRef.current) {
         if (isSamePath(path, active) || isDescendantPath(path, active) || isDescendantPath(active, path)) {
           return;
@@ -291,7 +465,7 @@ const PrototypeFileTree: React.FC<PrototypeFileTreeProps> = ({
       }
       onDelete(path);
     }
-    if (key === 'reveal') {
+    if (key === 'reveal' || key === 'journal-reveal' || key === 'month-reveal') {
       void (async () => {
         try {
           const res = await getNotesAPI().reveal(path);
@@ -301,8 +475,8 @@ const PrototypeFileTree: React.FC<PrototypeFileTreeProps> = ({
         }
       })();
     }
-    if (key === 'new-file-here' && isDirectory) onCreateInFolder?.(path, 'file');
-    if (key === 'new-folder-here' && isDirectory) onCreateInFolder?.(path, 'directory');
+    if (key === 'new-file-here' && isDirectory && !readOnly) startInlineCreate(path, 'file');
+    if (key === 'new-folder-here' && isDirectory && !readOnly) startInlineCreate(path, 'directory');
   };
 
   const formatMoveTargetLabel = (targetPath: string): string => {
@@ -319,7 +493,60 @@ const PrototypeFileTree: React.FC<PrototypeFileTreeProps> = ({
     return getBasename(targetPath);
   };
 
+  const hasJournalSafeMenu = Boolean(readOnly && journalMenuHandlers);
+
+  const buildJournalMenu = (path: string, isDirectory: boolean): MenuProps => {
+    if (isDirectory) {
+      const isCollapsedDir = Array.from(collapsed).some((entry) => isSamePath(entry, path));
+      const baseName = getBasename(path);
+      const isMonthFolder = /^\d{4}-\d{2}$/.test(baseName);
+      return {
+        items: [
+          {
+            key: 'month-toggle',
+            label: isMonthFolder
+              ? (isCollapsedDir ? '展开本月' : '收起本月')
+              : (isCollapsedDir ? '展开' : '收起'),
+            icon: <FigmaIcon name={isCollapsedDir ? 'chevron-down' : 'chevron-right'} size={14} />,
+          },
+          { key: 'month-reveal', label: '在文件夹中显示', icon: <FigmaIcon name="folder-open" size={14} /> },
+        ],
+        onClick: ({ key }) => handleMenuClick(key, path, true),
+      };
+    }
+
+    const currentMood = normalizedMoodByPath.get(normalizePathKey(path));
+    return {
+      items: [
+        { key: 'journal-template', label: '套用日记模板', icon: <FigmaIcon name="file-text" size={14} /> },
+        {
+          key: 'journal-mood-sub',
+          label: '切换心情',
+          icon: <FigmaIcon name="smile" size={14} />,
+          children: JOURNAL_MOODS.map((mood) => ({
+            key: `journal-mood:${mood.key}`,
+            label: (
+              <span className="notes-mood-option">
+                <i className="notes-mood-dot" data-mood={mood.key} style={{ background: mood.color }} aria-hidden="true" />
+                <span>{mood.key}</span>
+                {currentMood === mood.key ? <FigmaIcon name="check" size={12} className="notes-more-check" /> : null}
+              </span>
+            ),
+          })),
+        },
+        { key: 'journal-copy', label: '复制全文', icon: <FigmaIcon name="copy" size={14} /> },
+        { type: 'divider' as const },
+        { key: 'journal-export', label: '导出为 Markdown (.md)', icon: <FigmaIcon name="download" size={14} /> },
+        { key: 'journal-reveal', label: '在文件夹中显示', icon: <FigmaIcon name="folder-open" size={14} /> },
+      ],
+      onClick: ({ key }) => handleMenuClick(key, path, false),
+    };
+  };
+
   const buildMenu = (path: string, isDirectory: boolean): MenuProps => {
+    if (hasJournalSafeMenu) {
+      return buildJournalMenu(path, isDirectory);
+    }
     const moveTargets = [
       ...(rootPath && canMovePath(path, rootPath)
         ? [{ key: `move:${rootPath}`, label: '主文件夹' }]
@@ -331,6 +558,8 @@ const PrototypeFileTree: React.FC<PrototypeFileTreeProps> = ({
           label: formatMoveTargetLabel(target),
         })),
     ];
+    const isStarredDoc = !isDirectory && normalizedStarredPaths.has(normalizePathKey(path));
+    const anyBranchCollapsed = isDirectory ? isAnyInBranchCollapsed(path) : false;
     return {
       items: [
         ...(isDirectory
@@ -338,19 +567,59 @@ const PrototypeFileTree: React.FC<PrototypeFileTreeProps> = ({
               { key: 'new-file-here', label: '在此文件夹中新建笔记', icon: <FigmaIcon name="file-text" size={14} /> },
               { key: 'new-folder-here', label: '在此文件夹中新建文件夹', icon: <FigmaIcon name="folder" size={14} /> },
               { type: 'divider' as const },
+              { key: 'rename', label: '重命名', extra: 'F2', icon: <FigmaIcon name="edit" size={14} /> },
+              {
+                key: 'move',
+                label: '移动到',
+                icon: <FigmaIcon name="folder" size={14} />,
+                disabled: moveTargets.length === 0,
+                children: moveTargets,
+              },
+              {
+                key: anyBranchCollapsed ? 'expand-branch' : 'collapse-branch',
+                label: anyBranchCollapsed ? '展开全部子项' : '折叠全部子项',
+                icon: <FigmaIcon name={anyBranchCollapsed ? 'chevron-down' : 'chevron-right'} size={14} />,
+              },
+              { type: 'divider' as const },
+              { key: 'reveal', label: '在资源管理器打开', icon: <FigmaIcon name="folder-open" size={14} /> },
+              { type: 'divider' as const },
+              { key: 'delete', label: '删除', danger: true, icon: <FigmaIcon name="trash" size={14} /> },
             ]
-          : []),
-        { key: 'rename', label: '重命名', icon: <FigmaIcon name="edit" size={14} /> },
-        {
-          key: 'move',
-          label: '移动到',
-          icon: <FigmaIcon name="folder" size={14} />,
-          disabled: moveTargets.length === 0,
-          children: moveTargets,
-        },
-        { key: 'reveal', label: '在资源管理器打开', icon: <FigmaIcon name="folder-open" size={14} /> },
-        { type: 'divider' as const },
-        { key: 'delete', label: '删除', danger: true, icon: <FigmaIcon name="trash" size={14} /> },
+          : [
+              { key: 'rename', label: '重命名', extra: 'F2', icon: <FigmaIcon name="edit" size={14} /> },
+              ...(onToggleStar
+                ? [{
+                    key: 'toggle-star',
+                    label: isStarredDoc ? '取消收藏' : '收藏星标',
+                    icon: <FigmaIcon name="star" size={14} />,
+                  }]
+                : []),
+              ...(onDuplicate
+                ? [{
+                    key: 'duplicate',
+                    label: '创建副本',
+                    icon: <FigmaIcon name="copy" size={14} />,
+                  }]
+                : []),
+              {
+                key: 'move',
+                label: '移动到',
+                icon: <FigmaIcon name="folder" size={14} />,
+                disabled: moveTargets.length === 0,
+                children: moveTargets,
+              },
+              { type: 'divider' as const },
+              ...(onExportMarkdown
+                ? [{
+                    key: 'export-md',
+                    label: '导出为 Markdown (.md)',
+                    icon: <FigmaIcon name="download" size={14} />,
+                  }]
+                : []),
+              { key: 'reveal', label: '在资源管理器打开', icon: <FigmaIcon name="folder-open" size={14} /> },
+              { type: 'divider' as const },
+              { key: 'delete', label: '删除', danger: true, icon: <FigmaIcon name="trash" size={14} /> },
+            ]),
       ],
       onClick: ({ key }) => handleMenuClick(key, path, isDirectory),
     };
@@ -438,17 +707,22 @@ const PrototypeFileTree: React.FC<PrototypeFileTreeProps> = ({
           className="notes-tree-node"
           key={node.key}
           data-folder-path={node.key}
+          data-node-path={node.key}
+          data-node-type="directory"
           role="treeitem"
           aria-expanded={!isCollapsed}
         >
           <Dropdown
-            menu={readOnly ? undefined : buildMenu(node.key, true)}
-            trigger={readOnly ? [] : ['contextMenu']}
+            menu={!readOnly || hasJournalSafeMenu ? buildMenu(node.key, true) : undefined}
+            trigger={!readOnly || hasJournalSafeMenu ? ['contextMenu'] : []}
             classNames={{ root: paperFloatingPanelClassNames.dropdown }}
           >
             <div
               className={`notes-folder-row${isDropTarget ? ' is-drop-target' : ''}${isRenaming ? ' is-renaming' : ''}${isDragging ? ' is-dragging' : ''}`}
               draggable={!readOnly && !isRenaming}
+              onFocusCapture={() => {
+                focusedNodePathRef.current = node.key;
+              }}
               onDragStart={(event) => {
                 if (readOnly || isRenaming) return;
                 dragSourceRef.current = node.key;
@@ -532,7 +806,7 @@ const PrototypeFileTree: React.FC<PrototypeFileTreeProps> = ({
                     title="在此目录新建笔记"
                     onClick={(event) => {
                       event.stopPropagation();
-                      onCreateInFolder?.(node.key, 'file');
+                      startInlineCreate(node.key, 'file');
                     }}
                   >
                     <FigmaIcon name="plus" size={12} />
@@ -555,13 +829,67 @@ const PrototypeFileTree: React.FC<PrototypeFileTreeProps> = ({
                     </button>
                   </Dropdown>
                 </div>
+              ) : hasJournalSafeMenu ? (
+                <div className="notes-folder-actions">
+                  <Dropdown
+                    menu={buildMenu(node.key, true)}
+                    trigger={['click']}
+                    placement="bottomRight"
+                    classNames={{ root: paperFloatingPanelClassNames.dropdown }}
+                  >
+                    <button
+                      type="button"
+                      className="notes-folder-act"
+                      aria-label={`管理月份${node.title}`}
+                      aria-haspopup="menu"
+                      title="更多操作"
+                      onClick={(event) => event.stopPropagation()}
+                    >
+                      <FigmaIcon name="more" size={12} />
+                    </button>
+                  </Dropdown>
+                </div>
               ) : null}
             </div>
           </Dropdown>
           {!isCollapsed ? (
             <div className="notes-tree-children" role="group">
+              {inlineCreateState && isSamePath(inlineCreateState.folderPath, node.key) ? (
+                <div className={inlineCreateState.type === 'directory' ? 'notes-folder-row is-creating-folder' : 'notes-doc-row is-creating-doc'}>
+                  <div className={inlineCreateState.type === 'directory' ? 'notes-folder-toggle' : 'notes-doc-item'}>
+                    <FigmaIcon
+                      name={inlineCreateState.type === 'directory' ? 'folder' : 'file-text'}
+                      size={15}
+                      className={inlineCreateState.type === 'directory' ? 'notes-folder-icon' : 'notes-doc-icon'}
+                    />
+                    <input
+                      className="notes-inline-rename-input"
+                      autoFocus
+                      value={inlineCreateDraft}
+                      placeholder={inlineCreateState.type === 'directory' ? '新文件夹（支持 父类/子类）' : '新笔记名称（支持 路径/名称）'}
+                      aria-label={inlineCreateState.type === 'directory' ? '在此目录新建文件夹' : '在此目录新建笔记'}
+                      onChange={(event) => setInlineCreateDraft(event.target.value)}
+                      onBlur={() => commitInlineCreate()}
+                      onKeyDown={(event) => {
+                        if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+                        if (event.key === 'Enter') {
+                          event.preventDefault();
+                          commitInlineCreate();
+                        }
+                        if (event.key === 'Escape') {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          cancelInlineCreate();
+                        }
+                      }}
+                    />
+                  </div>
+                </div>
+              ) : null}
               {node.children?.map(renderNode)}
-              {!node.children?.length ? <div className="notes-tree-empty-folder">空文件夹</div> : null}
+              {!node.children?.length && !(inlineCreateState && isSamePath(inlineCreateState.folderPath, node.key))
+                ? <div className="notes-tree-empty-folder">空文件夹</div>
+                : null}
             </div>
           ) : null}
         </div>
@@ -571,15 +899,20 @@ const PrototypeFileTree: React.FC<PrototypeFileTreeProps> = ({
     return (
       <Dropdown
         key={node.key}
-        menu={readOnly ? undefined : buildMenu(node.key, false)}
-        trigger={readOnly ? [] : ['contextMenu']}
+        menu={!readOnly || hasJournalSafeMenu ? buildMenu(node.key, false) : undefined}
+        trigger={!readOnly || hasJournalSafeMenu ? ['contextMenu'] : []}
         classNames={{ root: paperFloatingPanelClassNames.dropdown }}
       >
         <div
           className={`notes-doc-row${isActive ? ' is-selected' : ''}${isRenaming ? ' is-renaming' : ''}${isDragging ? ' is-dragging' : ''}`}
           role="treeitem"
+          data-node-path={node.key}
+          data-node-type="file"
           aria-selected={isActive}
           draggable={!readOnly && !isRenaming}
+          onFocusCapture={() => {
+            focusedNodePathRef.current = node.key;
+          }}
           onDragStart={(event) => {
             if (readOnly || isRenaming) return;
             dragSourceRef.current = node.key;
@@ -646,7 +979,7 @@ const PrototypeFileTree: React.FC<PrototypeFileTreeProps> = ({
               {isStarred ? <span className="notes-doc-star-dot" aria-label="已收藏">★</span> : null}
             </button>
           )}
-          {!readOnly ? (
+          {!readOnly || hasJournalSafeMenu ? (
             <Dropdown
               menu={buildMenu(node.key, false)}
               trigger={['click']}
@@ -670,12 +1003,32 @@ const PrototypeFileTree: React.FC<PrototypeFileTreeProps> = ({
     );
   };
 
+  const handleTreeKeyDown: React.KeyboardEventHandler<HTMLDivElement> = (event) => {
+    if (readOnly || renamingPath || event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (event.key !== 'F2') return;
+    const targetEl = event.target instanceof Element ? event.target : null;
+    if (targetEl?.closest('input, textarea, [contenteditable=""], [contenteditable="true"]')) {
+      return;
+    }
+    const rowEl = targetEl?.closest<HTMLElement>('[data-node-path]');
+    const targetPath = rowEl?.getAttribute('data-node-path')
+      || focusedNodePathRef.current
+      || activeFile;
+    if (!targetPath) return;
+    const node = findNodeInTree(treeData, targetPath);
+    if (!node) return;
+    event.preventDefault();
+    event.stopPropagation();
+    startRename(node.key, !node.isLeaf);
+  };
+
   return (
     <div
       className={`notes-tree-root${rootPath && dropTarget && isSamePath(dropTarget, rootPath) ? ' is-root-drop-target' : ''}`}
       role="tree"
       aria-label="笔记文件夹目录"
       data-known-paths={allPaths.length}
+      onKeyDown={handleTreeKeyDown}
       onDragOver={(event) => {
         if (readOnly || !rootPath) return;
         const source = dragSourceRef.current;

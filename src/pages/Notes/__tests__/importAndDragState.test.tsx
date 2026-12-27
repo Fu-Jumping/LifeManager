@@ -4,8 +4,14 @@ import { message } from 'antd';
 import { describe, expect, it, vi } from 'vitest';
 import NotesPage from '../index';
 
-const { importMarkdownMock } = vi.hoisted(() => ({
+const { importMarkdownMock, importFolderMock } = vi.hoisted(() => ({
   importMarkdownMock: vi.fn(async () => ({ success: true, importedPath: 'C:\\notes\\demo.md' })),
+  importFolderMock: vi.fn(async () => ({
+    success: true,
+    importedCount: 2,
+    skippedCount: 1,
+    importedPaths: ['C:\\notes\\sub\\a.md', 'C:\\notes\\sub\\b.md'],
+  })),
 }));
 
 vi.mock('../components/Editor/MdxEditorWrapper', () => ({
@@ -46,6 +52,7 @@ vi.mock('../../../services/notes', () => ({
     reveal: vi.fn(async () => ({ success: true })),
     openPath: vi.fn(async () => ({ success: true })),
     importMarkdown: importMarkdownMock,
+    importFolder: importFolderMock,
     exportPDF: vi.fn(async () => ({ success: true })),
   }),
 }));
@@ -56,7 +63,7 @@ describe('导入区与拖拽状态', () => {
     const input = container.querySelector('input[type="file"]') as HTMLInputElement;
     const clickSpy = vi.spyOn(input, 'click');
 
-    fireEvent.click(screen.getByRole('button', { name: '拖拽 .md 文件到此处导入' }));
+    fireEvent.click(screen.getByRole('button', { name: '拖拽 .md 文件或文件夹到此处导入' }));
 
     expect(clickSpy).toHaveBeenCalled();
   });
@@ -70,7 +77,7 @@ describe('导入区与拖拽状态', () => {
     };
     try {
       render(<NotesPage />);
-      const dropBtn = screen.getByRole('button', { name: '拖拽 .md 文件到此处导入' });
+      const dropBtn = screen.getByRole('button', { name: '拖拽 .md 文件或文件夹到此处导入' });
       const file = new File(['# demo'], 'demo.md', { type: 'text/markdown' });
 
       fireEvent.drop(dropBtn, {
@@ -85,8 +92,9 @@ describe('导入区与拖拽状态', () => {
     }
   });
 
-  it('T10-09: 拖入文件夹或非 .md 文件时给出明确提示，不再静默忽略', async () => {
+  it('B-14: 拖入文件夹调用 importFolder 递归导入，混合非 .md 文件给出提示', async () => {
     importMarkdownMock.mockClear();
+    importFolderMock.mockClear();
     const warningSpy = vi.spyOn(message, 'warning').mockImplementation(() => undefined as never);
     const originalElectronApi = window.electronAPI;
     window.electronAPI = {
@@ -95,7 +103,7 @@ describe('导入区与拖拽状态', () => {
     };
     try {
       render(<NotesPage />);
-      const dropBtn = screen.getByRole('button', { name: '拖拽 .md 文件到此处导入' });
+      const dropBtn = screen.getByRole('button', { name: '拖拽 .md 文件或文件夹到此处导入' });
 
       // 1) 拖入文件夹（通过 DataTransferItem.webkitGetAsEntry().isDirectory 标识）
       const folderPlaceholder = new File([], 'notes-folder', { type: '' });
@@ -110,8 +118,9 @@ describe('导入区与拖拽状态', () => {
           ],
         },
       });
-      expect(warningSpy).toHaveBeenCalledWith('暂不支持导入文件夹，请拖入 .md 格式的笔记文件');
-      expect(importMarkdownMock).not.toHaveBeenCalled();
+      await waitFor(() => {
+        expect(importFolderMock).toHaveBeenCalledWith('C:\\incoming\\notes-folder', 'C:\\notes');
+      });
 
       // 2) 拖入纯非 .md 文件
       warningSpy.mockClear();
@@ -119,7 +128,7 @@ describe('导入区与拖拽状态', () => {
       fireEvent.drop(dropBtn, {
         dataTransfer: { files: [txtFile] },
       });
-      expect(warningSpy).toHaveBeenCalledWith('仅支持导入 .md 格式的 Markdown 笔记文件');
+      expect(warningSpy).toHaveBeenCalledWith('仅支持导入 .md 格式的 Markdown 笔记文件或包含 .md 的文件夹');
       expect(importMarkdownMock).not.toHaveBeenCalled();
 
       // 3) 混合拖入 .md 与非 .md 文件时提示已忽略非 .md 文件并继续导入 .md

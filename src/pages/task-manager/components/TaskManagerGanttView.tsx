@@ -26,6 +26,7 @@ type TaskManagerGanttViewProps = {
   settings?: AppSettings | null;
   logicalDate?: string;
   dayStartHour?: number;
+  selectedTaskId?: string | null;
   onView: (task: Task) => void;
   onAddTask?: () => void;
   onTaskUpdate?: (task: Task) => boolean | void | Promise<boolean | void>;
@@ -503,6 +504,7 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
   settings,
   logicalDate,
   dayStartHour,
+  selectedTaskId = null,
   onView,
   onAddTask,
   onTaskUpdate,
@@ -1097,11 +1099,20 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
               const rowCompleted = isProjectTask(row.task)
                 ? getProjectStatus(row.task, todayKey, resolvedDayStartHour) === 'completed'
                 : row.task.status === 'completed';
+              const isRowSelected = Boolean(
+                selectedTaskId
+                && (row.task.id === selectedTaskId || row.segments.some((seg) => seg.task.id === selectedTaskId)),
+              );
 
               return (
                 <div
                   key={row.id}
-                  className={`task-manager-gantt__row${rowCompleted ? ' task-manager-gantt__row--completed' : ''}`}
+                  aria-current={isRowSelected ? 'true' : undefined}
+                  className={[
+                    'task-manager-gantt__row',
+                    rowCompleted ? 'task-manager-gantt__row--completed' : '',
+                    isRowSelected ? 'tm-selected-row task-manager-gantt__row--selected' : '',
+                  ].filter(Boolean).join(' ')}
                   style={{ height: row.rowHeight }}
                 >
                   <div

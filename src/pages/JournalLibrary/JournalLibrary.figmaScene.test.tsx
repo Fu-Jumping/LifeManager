@@ -253,7 +253,7 @@ describe('JournalLibrary prototype workbench scene', () => {
     expect(screen.getByText('打印')).toBeInTheDocument();
     expect(screen.getByText('切换栏宽')).toBeInTheDocument();
     expect(screen.getByText(/衬线字体/)).toBeInTheDocument();
-    expect(screen.getByText(/大号字/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '大号字' })).toBeInTheDocument();
     fireEvent.click(screen.getByText('显示目录大纲'));
     const expectedLocalTime = new Date('2026-12-04T08:00:00.000Z').toLocaleString('zh-CN', {
       year: 'numeric',

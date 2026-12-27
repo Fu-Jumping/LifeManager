@@ -3,7 +3,6 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   App,
   Form,
-  InputNumber,
   Popconfirm,
   Select,
   TimePicker,
@@ -27,6 +26,8 @@ import {
 } from '../utils';
 import type { Course, CourseException, CourseSchedule, Semester } from '../../../types';
 import { PaperModal } from '../../../components/paper';
+import { PcColorSwatchField, type PcColorSwatchOption } from '../../../components/PcDialogControls';
+import CalCompactStepper from './CalCompactStepper';
 import {
   DSButton,
   DSInput,
@@ -144,6 +145,22 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
   const [restoringExceptionIds, setRestoringExceptionIds] = useState<Set<string>>(() => new Set());
   const maxExistingEndWeek = Math.max(0, ...(course?.schedule ?? []).map((item) => item.endWeek || 0));
   const maxScheduleWeek = Math.max(currentSemesterTotalWeeks, 20, maxExistingEndWeek);
+  const watchedColor = Form.useWatch('color', form) as string | undefined;
+  const colorSwatchOptions = React.useMemo<PcColorSwatchOption[]>(() => {
+    const base = PRESET_COLORS.map((item) => ({ color: item.value, name: item.label }));
+    const extras: PcColorSwatchOption[] = [];
+    for (const candidate of [course?.color, watchedColor]) {
+      const normalized = typeof candidate === 'string' ? candidate.trim() : '';
+      if (
+        normalized
+        && !base.some((item) => item.color.toLowerCase() === normalized.toLowerCase())
+        && !extras.some((item) => item.color.toLowerCase() === normalized.toLowerCase())
+      ) {
+        extras.push({ color: normalized, name: normalized });
+      }
+    }
+    return [...base, ...extras];
+  }, [course?.color, watchedColor]);
 
   const filterRestorableCourseExceptions = (
     list: readonly CourseException[],
@@ -631,25 +648,11 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
                 <DSInput placeholder="选填" />
               </Form.Item>
               <Form.Item name="color" label="颜色" style={{ flex: 1 }}>
-                <Select aria-label="课程颜色" classNames={selectClassNames}>
-                  {PRESET_COLORS.map((color) => (
-                    <Option key={color.value} value={color.value} label={color.label}>
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                        <span
-                          aria-hidden="true"
-                          style={{
-                            width: 14,
-                            height: 14,
-                            background: color.value,
-                            borderRadius: 4,
-                            flexShrink: 0,
-                          }}
-                        />
-                        <span>{color.label}</span>
-                      </span>
-                    </Option>
-                  ))}
-                </Select>
+                <PcColorSwatchField
+                  options={colorSwatchOptions}
+                  ariaLabel="课程颜色"
+                  disabled={loading}
+                />
               </Form.Item>
             </div>
           </section>
@@ -772,13 +775,14 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
                           ]}
                           style={{ marginBottom: 0 }}
                         >
-                          <InputNumber
+                          <CalCompactStepper
                             min={1}
                             max={maxScheduleWeek}
-                            precision={0}
-                            size="small"
-                            style={{ width: 60 }}
-                            className="course-edit-week-input"
+                            ariaLabel="开始周"
+                            decrementAriaLabel="减少开始周"
+                            incrementAriaLabel="增加开始周"
+                            className="course-edit-week-stepper"
+                            inputClassName="course-edit-week-input"
                           />
                         </Form.Item>
                         <span className="course-edit-week-label">-</span>
@@ -808,13 +812,14 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
                           ]}
                           style={{ marginBottom: 0 }}
                         >
-                          <InputNumber
+                          <CalCompactStepper
                             min={1}
                             max={maxScheduleWeek}
-                            precision={0}
-                            size="small"
-                            style={{ width: 60 }}
-                            className="course-edit-week-input"
+                            ariaLabel="结束周"
+                            decrementAriaLabel="减少结束周"
+                            incrementAriaLabel="增加结束周"
+                            className="course-edit-week-stepper"
+                            inputClassName="course-edit-week-input"
                           />
                         </Form.Item>
                         <Form.Item

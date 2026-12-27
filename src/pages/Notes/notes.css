@@ -677,8 +677,19 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  position: relative;
   background: color-mix(in srgb, var(--lm-paper-bg), var(--lm-paper-surface) 22%);
   --notes-toolbar-control-size: 32px;
+}
+
+.notes-editor-surface.is-width-hover {
+  cursor: ew-resize;
+}
+
+.notes-editor-surface.is-width-dragging,
+.notes-editor-surface.is-width-dragging * {
+  cursor: ew-resize !important;
+  user-select: none !important;
 }
 
 .notes-editor-surface-inner {
@@ -693,13 +704,33 @@
 }
 
 .notes-editor-surface--narrow {
-  --notes-editor-panel-width: min(calc(100% - 40px), 980px);
+  --notes-editor-panel-width: min(calc(100% - 40px), var(--notes-doc-max-width, 720px));
   --notes-editor-panel-padding-inline: 36px;
 }
 
 .notes-editor-surface--wide {
   --notes-editor-panel-width: calc(100% - 24px);
   --notes-editor-panel-padding-inline: 28px;
+}
+
+.notes-editor-surface--narrow .notes-reader-surface .markdown-read-renderer {
+  width: 100%;
+  max-width: var(--notes-doc-max-width, 720px);
+  margin-inline: auto;
+  box-sizing: border-box;
+}
+
+.notes-editor-surface--narrow .notes-editor-source {
+  width: 100%;
+  max-width: var(--notes-doc-max-width, 720px);
+  margin-inline: auto;
+  box-sizing: border-box;
+}
+
+.notes-editor-surface.is-width-dragging .notes-mdxeditor [class*='rootContentEditableWrapper'] > div:first-child,
+.notes-editor-surface.is-width-dragging .notes-reader-surface .markdown-read-renderer,
+.notes-editor-surface.is-width-dragging .notes-editor-source {
+  transition: none !important;
 }
 
 .notes-reader-surface {
@@ -1471,7 +1502,7 @@ body.notes-mdxeditor-dark-mode .notes-toolbar-tooltip {
 }
 
 .notes-editor-surface--narrow .notes-mdxeditor [class*='rootContentEditableWrapper'] > div:first-child {
-  width: min(calc(100% - 40px), 980px);
+  width: var(--notes-editor-panel-width);
 }
 
 .notes-editor-surface--wide .notes-mdxeditor [class*='rootContentEditableWrapper'] > div:first-child {
@@ -2606,6 +2637,87 @@ html[data-color-mode='dark'] #page-notes .notes-mdxeditor [class*='rootContentEd
   max-height: min(440px, calc(100dvh - 96px));
   overflow-y: auto;
   overscroll-behavior: contain;
+}
+
+.notes-more-dropdown .notes-more-fontsize-item.ant-dropdown-menu-item {
+  cursor: default;
+  background: transparent !important;
+  padding: 6px 10px;
+}
+
+.notes-more-fontsize-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 168px;
+}
+
+.notes-more-fontsize-label {
+  font-size: 12.5px;
+  color: var(--lm-paper-text-secondary);
+}
+
+.notes-more-fontsize-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px;
+  border-radius: 7px;
+  border: 1px solid var(--lm-paper-line);
+  background: var(--lm-paper-fill);
+}
+
+.notes-more-fontsize-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  height: 24px;
+  padding: 0 7px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--lm-paper-text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.notes-more-fontsize-btn:hover {
+  background: var(--lm-paper-surface);
+  border-color: var(--lm-paper-line);
+  color: var(--lm-paper-text);
+}
+
+.notes-more-fontsize-btn:focus-visible {
+  outline: 2px solid var(--lm-paper-accent-line);
+  outline-offset: 1px;
+}
+
+.notes-more-fontsize-btn.is-active {
+  background: var(--lm-paper-surface);
+  border-color: var(--lm-paper-accent-line);
+  color: var(--lm-paper-accent-strong);
+  font-weight: 650;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+}
+
+.notes-more-width-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 156px;
+}
+
+.notes-more-width-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  color: var(--lm-paper-accent-strong);
 }
 
 .notes-statusbar-width-option {

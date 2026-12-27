@@ -9,6 +9,11 @@ import type { FileNode, NoteMetaEntry, NoteSearchResult } from '../../global';
 import { getNotesAPI } from '../../services/notes';
 import CustomLoading from '../../components/CustomLoading';
 import PrototypeFileTree from './components/FileSidebar/PrototypeFileTree';
+import {
+  getDisplayModeLabel,
+  readStoredDisplayMode,
+  type NotesEditorDisplayMode,
+} from './components/Editor/notesEditorDisplayMode';
 import NotesOutlineRail from './components/Outline/NotesOutlineRail';
 import { scrollToOutlineHeading, type NotesOutlineItem } from './utils/outline';
 import { PaperModal, paperFloatingPanelClassNames, paperModalCompatClassNames } from '../../components/paper';
@@ -138,6 +143,31 @@ const formatRelativeDirBreadcrumb = (relativePath: string | null): string => {
   if (!dir) return '主文件夹';
   const segments = dir.split(/[\\/]+/).filter(Boolean);
   return segments.length ? segments.join(' / ') : '主文件夹';
+};
+
+const validateNestedRelativePath = (
+  rawInput: string,
+): { segments: string[]; error: null } | { segments: []; error: string } => {
+  const trimmed = rawInput.trim();
+  if (!trimmed) {
+    return { segments: [], error: '请输入名称' };
+  }
+  if (/^[\\/]/.test(trimmed) || /[\\/]$/.test(trimmed)) {
+    return { segments: [], error: '路径不能以 / 或 \\ 开头或结尾' };
+  }
+  const rawSegments = trimmed.split(/[\\/]/);
+  if (rawSegments.some((segment) => !segment.trim())) {
+    return { segments: [], error: '路径不能包含空层级（如 //）' };
+  }
+  const segments: string[] = [];
+  for (const rawSegment of rawSegments) {
+    const error = validateNoteSegmentName(rawSegment);
+    if (error) {
+      return { segments: [], error };
+    }
+    segments.push(rawSegment.trim());
+  }
+  return { segments, error: null };
 };
 
 const readStoredLibraryMode = (): LibraryMode => {
@@ -270,6 +300,9 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
     createFile,
     renameNode,
     deleteNode,
+    consumeLastDeleteUndoToken,
+    deleteFolderKeepNotes,
+    undoDelete,
     moveNode,
     rootPath,
     loadTree,
@@ -297,6 +330,16 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
   const [showTags, setShowTags] = useState(() => localStorage.getItem(NOTES_SHOW_TAGS_KEY) === 'true');
   const [fontFamily, setFontFamily] = useState<WorkspaceFontFamily>(() => readSharedFontFamily());
   const [fontSize, setFontSize] = useState<WorkspaceFontSize>(() => readSharedFontSize());
+  const [editorDisplayMode, setEditorDisplayMode] = useState<NotesEditorDisplayMode>(() => readStoredDisplayMode());
+  const [nonEmptyDeleteTarget, setNonEmptyDeleteTarget] = useState<{
+    path: string;
+    name: string;
+    fileCount: number;
+  } | null>(null);
+  const [isDeletingFolder, setIsDeletingFolder] = useState(false);
+  const [notesToast, setNotesToast] = useState<{ message: string; undoToken?: string } | null>(null);
+  const [treeExpandSignal, setTreeExpandSignal] = useState(0);
+  const [treeCollapseSignal, setTreeCollapseSignal] = useState(0);
   const [noteTags, setNoteTags] = useState<Record<string, string[]>>({});
   const [tagInput, setTagInput] = useState('');
   const [isCreatingFolderInline, setIsCreatingFolderInline] = useState(false);
@@ -347,6 +390,9 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
   const metaReadSeqRef = useRef(0);
   const skipInlineFolderBlurRef = useRef(false);
   const inlineFolderCreatingRef = useRef(false);
+  const isDeletingFolderRef = useRef(false);
+  const isUndoingDeleteRef = useRef(false);
+  const notesToastTimerRef = useRef<number | null>(null);
   const deleteConfirmRef = useRef<{ destroy: () => void } | null>(null);
   const prevRootPathForSearchRef = useRef(rootPath);
   const editorSessionIdRef = useRef(0);
@@ -1100,6 +1146,121 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
     return joinPath(parentPath, normalizedName);
   };
 
+  useEffect(() => {
+    const handleDisplayModeChanged = (event: Event) => {
+      const nextMode = (event as CustomEvent<{ mode?: NotesEditorDisplayMode }>).detail?.mode;
+      if (nextMode === 'narrow' || nextMode === 'wide') {
+        setEditorDisplayMode(nextMode);
+      }
+    };
+    window.addEventListener('notes-display-mode-changed', handleDisplayModeChanged);
+    return () => window.removeEventListener('notes-display-mode-changed', handleDisplayModeChanged);
+  }, []);
+
+  useEffect(() => () => {
+    if (notesToastTimerRef.current !== null) {
+      window.clearTimeout(notesToastTimerRef.current);
+      notesToastTimerRef.current = null;
+    }
+  }, []);
+
+  const showNotesToast = useCallback((text: string, undoToken?: string) => {
+    if (notesToastTimerRef.current !== null) {
+      window.clearTimeout(notesToastTimerRef.current);
+      notesToastTimerRef.current = null;
+    }
+    setNotesToast({ message: text, undoToken });
+    notesToastTimerRef.current = window.setTimeout(() => {
+      notesToastTimerRef.current = null;
+      setNotesToast(null);
+    }, 8000);
+  }, []);
+
+  const reloadMetaFromDisk = useCallback(async () => {
+    if (!rootPath || !notesAPI.readMeta) return;
+    const capturedRootPath = rootPath;
+    const capturedEpoch = metaWorkspaceEpochRef.current;
+    try {
+      const result = await notesAPI.readMeta();
+      if (
+        metaWorkspaceEpochRef.current !== capturedEpoch
+        || !isSamePath(rootPathRef.current, capturedRootPath)
+        || !result.success
+        || !result.meta
+      ) {
+        return;
+      }
+      metaLoadStateRef.current = 'ready';
+      const rawTags: Record<string, string[]> = {};
+      const rawStarred = new Set<string>();
+      Object.entries(result.meta.docs).forEach(([relativePath, entry]) => {
+        const absPath = joinPath(capturedRootPath, relativePath);
+        if (!isDescendantPath(absPath, capturedRootPath)) {
+          return;
+        }
+        if (entry.tags?.length) {
+          rawTags[absPath] = entry.tags;
+        }
+        if (entry.starred) {
+          rawStarred.add(absPath);
+        }
+      });
+      loadedDiskMetaRef.current = { tags: rawTags, starred: new Set(rawStarred) };
+      noteTagsRef.current = rawTags;
+      starredPathsRef.current = rawStarred;
+      setNoteTags(rawTags);
+      setStarredPaths(rawStarred);
+    } catch {
+      // 忽略刷新元数据时偶发错误，保持当前状态
+    }
+  }, [notesAPI, rootPath]);
+
+  const handleUndoDelete = useCallback(async (undoToken: string) => {
+    if (isUndoingDeleteRef.current || !undoDelete) return;
+    isUndoingDeleteRef.current = true;
+    if (notesToastTimerRef.current !== null) {
+      window.clearTimeout(notesToastTimerRef.current);
+      notesToastTimerRef.current = null;
+    }
+    setNotesToast(null);
+    try {
+      await drainPendingMetaWrites();
+      const result = await undoDelete(undoToken);
+      if (result.success) {
+        await reloadMetaFromDisk();
+        showNotesToast('已撤销删除');
+      }
+    } finally {
+      isUndoingDeleteRef.current = false;
+    }
+  }, [drainPendingMetaWrites, reloadMetaFromDisk, showNotesToast, undoDelete]);
+
+  const createNestedDirectories = async (
+    baseDir: string,
+    segments: string[],
+  ): Promise<{ finalPath: string; expandedPaths: string[] } | null> => {
+    let currentPath = baseDir;
+    const expandedPaths: string[] = [baseDir];
+    for (const segment of segments) {
+      currentPath = joinPath(currentPath, segment);
+      const existing = findNodeByPath(fileTree, currentPath);
+      if (existing) {
+        if (existing.isLeaf) {
+          messageApi.warning(`已存在同名笔记「${segment}」，无法创建文件夹`);
+          return null;
+        }
+        expandedPaths.push(currentPath);
+        continue;
+      }
+      const created = await createFile(currentPath, 'directory');
+      if (created === false) {
+        return null;
+      }
+      expandedPaths.push(currentPath);
+    }
+    return { finalPath: currentPath, expandedPaths };
+  };
+
   const handleCreateFolderInline = async () => {
     if (inlineFolderCreatingRef.current) {
       return;
@@ -1109,27 +1270,59 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
       setInlineFolderName('');
       return;
     }
-    const validationError = validateNoteSegmentName(inlineFolderName);
-    if (validationError) {
-      messageApi.warning(validationError);
+    const parsed = validateNestedRelativePath(inlineFolderName);
+    if (parsed.error) {
+      messageApi.warning(parsed.error);
       return;
     }
     inlineFolderCreatingRef.current = true;
     try {
-      const name = inlineFolderName.trim();
-      const targetPath = joinPath(rootPath, name);
-      const succeeded = await createFile(targetPath, 'directory');
-      if (succeeded !== false) {
+      const displayLabel = parsed.segments.join('/');
+      const created = await createNestedDirectories(rootPath, parsed.segments);
+      if (created) {
         setIsCreatingFolderInline(false);
         setInlineFolderName('');
+        setBrowsingExpandedKeys((prev) => Array.from(new Set([...prev, ...created.expandedPaths.slice(1)])));
         await loadTree();
-        messageApi.success(`已新建文件夹「${name}」`);
+        messageApi.success(`已新建文件夹「${displayLabel}」`);
       }
     } catch (error) {
       messageApi.error(toAppUserFriendlyError(error, '新建文件夹失败'));
     } finally {
       inlineFolderCreatingRef.current = false;
     }
+  };
+
+  const handleInlineCreateInFolder = async (
+    folderPath: string,
+    rawName: string,
+    type: 'file' | 'directory',
+  ): Promise<boolean> => {
+    const parsed = validateNestedRelativePath(rawName);
+    if (parsed.error) {
+      messageApi.warning(parsed.error);
+      return false;
+    }
+    const dirSegments = type === 'directory' ? parsed.segments : parsed.segments.slice(0, -1);
+    const parentResult = dirSegments.length > 0
+      ? await createNestedDirectories(folderPath, dirSegments)
+      : { finalPath: folderPath, expandedPaths: [folderPath] };
+    if (!parentResult) return false;
+
+    if (type === 'directory') {
+      setBrowsingExpandedKeys((prev) => Array.from(new Set([...prev, ...parentResult.expandedPaths])));
+      await loadTree();
+      messageApi.success(`已新建文件夹「${parsed.segments.join('/')}」`);
+      return true;
+    }
+
+    const leafName = normalizeNoteFileName(parsed.segments[parsed.segments.length - 1]);
+    const targetFilePath = joinPath(parentResult.finalPath, leafName);
+    if (hasOverlappingPendingPath([targetFilePath])) return false;
+    const succeeded = await createFile(targetFilePath, 'file');
+    if (succeeded === false) return false;
+    setBrowsingExpandedKeys((prev) => Array.from(new Set([...prev, ...parentResult.expandedPaths])));
+    return true;
   };
 
   const openCreateModal = (type: 'file' | 'directory', parentPath?: string) => {
@@ -1266,7 +1459,16 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
   };
 
   const handleDelete = (path: string) => {
-    if (deleteConfirmOpenRef.current || hasOverlappingPendingPath([path])) {
+    if (deleteConfirmOpenRef.current || isDeletingFolderRef.current || hasOverlappingPendingPath([path])) {
+      return;
+    }
+    const targetNode = findNodeByPath(fileTree, path);
+    if (targetNode && !targetNode.isLeaf && (targetNode.children?.length ?? 0) > 0) {
+      setNonEmptyDeleteTarget({
+        path,
+        name: targetNode.title || getBasename(path),
+        fileCount: countLeafNodes(targetNode.children ?? []),
+      });
       return;
     }
     deleteConfirmOpenRef.current = true;
@@ -1292,7 +1494,9 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
           await drainPendingMetaWrites();
           const succeeded = await deleteNode(path);
           if (succeeded === false) return;
+          const undoToken = consumeLastDeleteUndoToken?.() ?? undefined;
           migrateMetaForPathChange(path, null);
+          showNotesToast('已移入回收站', undoToken);
         } finally {
           pendingPathOpsRef.current.delete(path);
           clearConfirm();
@@ -1300,6 +1504,56 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
       },
     });
     deleteConfirmRef.current = confirmModal;
+  };
+
+  const handleConfirmDeleteFolderKeepNotes = async () => {
+    const target = nonEmptyDeleteTarget;
+    if (!target || isDeletingFolderRef.current || hasOverlappingPendingPath([target.path])) {
+      return;
+    }
+    if (!deleteFolderKeepNotes) {
+      messageApi.error('当前环境不支持仅删除文件夹');
+      return;
+    }
+    isDeletingFolderRef.current = true;
+    setIsDeletingFolder(true);
+    pendingPathOpsRef.current.add(target.path);
+    try {
+      await drainPendingMetaWrites();
+      const result = await deleteFolderKeepNotes(target.path);
+      if (!result.success) return;
+      setNonEmptyDeleteTarget(null);
+      await reloadMetaFromDisk();
+      const movedCount = result.movedCount ?? target.fileCount;
+      showNotesToast(`已删除文件夹，并将 ${movedCount} 篇笔记移至根目录`, result.undoToken);
+    } finally {
+      pendingPathOpsRef.current.delete(target.path);
+      isDeletingFolderRef.current = false;
+      setIsDeletingFolder(false);
+    }
+  };
+
+  const handleConfirmDeleteFolderWithAll = async () => {
+    const target = nonEmptyDeleteTarget;
+    if (!target || isDeletingFolderRef.current || hasOverlappingPendingPath([target.path])) {
+      return;
+    }
+    isDeletingFolderRef.current = true;
+    setIsDeletingFolder(true);
+    pendingPathOpsRef.current.add(target.path);
+    try {
+      await drainPendingMetaWrites();
+      const succeeded = await deleteNode(target.path);
+      if (succeeded === false) return;
+      const undoToken = consumeLastDeleteUndoToken?.() ?? undefined;
+      setNonEmptyDeleteTarget(null);
+      migrateMetaForPathChange(target.path, null);
+      showNotesToast('已移入回收站', undoToken);
+    } finally {
+      pendingPathOpsRef.current.delete(target.path);
+      isDeletingFolderRef.current = false;
+      setIsDeletingFolder(false);
+    }
   };
 
   const handleShareMenuClick = async ({ key }: { key: string }) => {
@@ -1347,14 +1601,55 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
       type: 'group',
       label: '视图与排版',
       children: [
-        { key: 'toggle-width', label: '切换栏宽', disabled: !activeFile },
+        {
+          key: 'toggle-width',
+          disabled: !activeFile,
+          label: (
+            <span className="notes-more-width-item">
+              <span>切换栏宽</span>
+              <span className="notes-more-width-meta">
+                <FigmaIcon name="check" size={12} />
+                <span>{getDisplayModeLabel(editorDisplayMode)}</span>
+              </span>
+            </span>
+          ),
+        },
         { key: 'outline', label: isOutlineOpen ? '隐藏目录大纲' : '显示目录大纲', disabled: !activeFile },
         { key: 'toggle-tags', label: `显示标签${showTags ? ' ✓' : ''}`, disabled: !activeFile },
         { key: 'font-sans', label: `默认字体${fontFamily === 'sans' ? ' ✓' : ''}` },
         { key: 'font-serif', label: `衬线字体${fontFamily === 'serif' ? ' ✓' : ''}` },
-        { key: 'font-sm', label: `小号字${fontSize === 'sm' ? ' ✓' : ''}` },
-        { key: 'font-md', label: `中号字${fontSize === 'md' ? ' ✓' : ''}` },
-        { key: 'font-lg', label: `大号字${fontSize === 'lg' ? ' ✓' : ''}` },
+        {
+          key: 'font-size-row',
+          className: 'notes-more-fontsize-item',
+          label: (
+            <div className="notes-more-fontsize-row" onClick={(event) => event.stopPropagation()}>
+              <span className="notes-more-fontsize-label">字号</span>
+              <div className="notes-more-fontsize-group" role="group" aria-label="字号大小">
+                {(
+                  [
+                    { key: 'sm', short: '小', aria: '小号字' },
+                    { key: 'md', short: '中', aria: '中号字' },
+                    { key: 'lg', short: '大', aria: '大号字' },
+                  ] as const
+                ).map((item) => (
+                  <button
+                    key={item.key}
+                    type="button"
+                    aria-label={item.aria}
+                    aria-pressed={fontSize === item.key}
+                    className={`notes-more-fontsize-btn${fontSize === item.key ? ' is-active' : ''}`}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      setFontSize(item.key);
+                    }}
+                  >
+                    {item.short}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ),
+        },
       ],
     },
     { type: 'divider' },
@@ -1581,29 +1876,22 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
     options?: { hasDirectory?: boolean; directoryIndices?: Set<number> },
   ) => {
     const directoryIndices = options?.directoryIndices;
+    const directoryFiles = files.filter((_file, index) => Boolean(directoryIndices?.has(index)));
     const markdownFiles = files.filter((file, index) => (
       !(directoryIndices?.has(index)) && file.name.toLowerCase().endsWith('.md')
     ));
-    const hasDirectory = Boolean(options?.hasDirectory);
-    const hasSkippedItems = hasDirectory || markdownFiles.length < files.length;
+    const skippedNonMdCount = files.length - directoryFiles.length - markdownFiles.length;
+    const hasDirectory = Boolean(options?.hasDirectory) || directoryFiles.length > 0;
 
     if (files.length === 0 && !hasDirectory) return;
 
-    if (markdownFiles.length === 0) {
-      messageApi.warning(
-        hasDirectory
-          ? '暂不支持导入文件夹，请拖入 .md 格式的笔记文件'
-          : '仅支持导入 .md 格式的 Markdown 笔记文件',
-      );
+    if (markdownFiles.length === 0 && directoryFiles.length === 0) {
+      messageApi.warning('仅支持导入 .md 格式的 Markdown 笔记文件或包含 .md 的文件夹');
       return;
     }
 
-    if (hasSkippedItems) {
-      messageApi.warning(
-        hasDirectory
-          ? '已忽略文件夹与非 .md 文件，仅导入 .md 笔记'
-          : '已忽略非 .md 文件，仅导入 .md 笔记',
-      );
+    if (skippedNonMdCount > 0) {
+      messageApi.warning('已忽略非 .md 文件，仅导入 .md 笔记');
     }
 
     if (!window.electronAPI?.getPathForFile) {
@@ -1613,6 +1901,32 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
 
     const runImport = async () => {
       const targetDir = activeFileRef.current ? getDirname(activeFileRef.current) : rootPath;
+      let totalImported = 0;
+      let totalSkipped = 0;
+      let lastImportedPath: string | null = null;
+
+      for (const dirFile of directoryFiles) {
+        try {
+          if (typeof notesAPI.importFolder !== 'function') {
+            messageApi.error('当前环境不支持导入文件夹');
+            continue;
+          }
+          const sourceDir = window.electronAPI!.getPathForFile(dirFile);
+          const res = await notesAPI.importFolder(sourceDir, targetDir || undefined);
+          if (!res.success) {
+            messageApi.error(toAppUserFriendlyError(res.error, '导入文件夹失败'));
+            continue;
+          }
+          totalImported += res.importedCount ?? 0;
+          totalSkipped += res.skippedCount ?? 0;
+          if (res.importedPaths?.length) {
+            lastImportedPath = res.importedPaths[res.importedPaths.length - 1];
+          }
+        } catch (error) {
+          messageApi.error(toAppUserFriendlyError(error, '导入文件夹失败'));
+        }
+      }
+
       for (const file of markdownFiles) {
         try {
           const sourcePath = window.electronAPI!.getPathForFile(file);
@@ -1621,13 +1935,33 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
             messageApi.error(toAppUserFriendlyError(res.error, '导入失败'));
             continue;
           }
-
-          await loadTree();
-          await openFile(res.importedPath);
-          messageApi.success('导入成功');
+          totalImported += 1;
+          lastImportedPath = res.importedPath;
         } catch (error) {
           messageApi.error(toAppUserFriendlyError(error, '导入失败'));
         }
+      }
+
+      if (totalImported > 0 || lastImportedPath) {
+        await loadTree();
+        if (lastImportedPath) {
+          await openFile(lastImportedPath);
+        }
+        if (directoryFiles.length > 0) {
+          messageApi.success(
+            totalSkipped > 0
+              ? `已导入 ${totalImported} 篇笔记，跳过 ${totalSkipped} 项`
+              : `已导入 ${totalImported} 篇笔记`,
+          );
+        } else {
+          messageApi.success('导入成功');
+        }
+      } else if (directoryFiles.length > 0) {
+        messageApi.warning(
+          totalSkipped > 0
+            ? `文件夹中未找到可导入的 .md 笔记，已跳过 ${totalSkipped} 项`
+            : '文件夹中没有可导入的 .md 笔记',
+        );
       }
     };
     importQueueRef.current = importQueueRef.current.then(runImport, runImport);
@@ -1687,14 +2021,21 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
 
   const sidebarContextMenu: MenuProps = {
     items: [
-      { key: 'new-file', label: '新建笔记' },
-      { key: 'new-folder', label: '新建文件夹' },
+      { key: 'new-file', label: '新建笔记', icon: <FigmaIcon name="file-plus" size={14} /> },
+      { key: 'new-folder', label: '新建文件夹', icon: <FigmaIcon name="folder" size={14} /> },
+      { key: 'import-md', label: '导入 .md 文件', icon: <FigmaIcon name="file-up" size={14} /> },
       { type: 'divider' },
-      { key: 'refresh', label: '刷新' },
+      { key: 'expand-all', label: '全部展开', icon: <FigmaIcon name="chevron-down" size={14} /> },
+      { key: 'collapse-all', label: '全部折叠', icon: <FigmaIcon name="chevron-right" size={14} /> },
+      { type: 'divider' },
+      { key: 'refresh', label: '刷新', icon: <FigmaIcon name="refresh" size={14} /> },
     ],
     onClick: ({ key }) => {
       if (key === 'new-file') openCreateModal('file');
       if (key === 'new-folder') openCreateModal('directory');
+      if (key === 'import-md') handleImportClick();
+      if (key === 'expand-all') setTreeExpandSignal((count) => count + 1);
+      if (key === 'collapse-all') setTreeCollapseSignal((count) => count + 1);
       if (key === 'refresh') {
         void loadTree();
       }
@@ -1742,47 +2083,98 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
     return false;
   }, [activeFile, starredPaths]);
 
-  const toggleActiveStar = () => {
-    if (!activeFile) return;
+  const toggleStarForPath = (targetPath: string) => {
+    if (!targetPath) return;
     if (metaLoadStateRef.current === 'failed') {
       messageApi.warning('读取笔记标签与星标失败，为避免覆盖原配置，已暂停保存标记');
       return;
     }
-    const activeKey = normalizePathKey(activeFile);
+    const targetKey = normalizePathKey(targetPath);
     if (!metaLoadedRef.current) {
-      preLoadEditedStarKeysRef.current.add(activeKey);
+      preLoadEditedStarKeysRef.current.add(targetKey);
     }
     const prevTags = noteTagsRef.current;
     const prevStarred = starredPathsRef.current;
     const next = new Set<string>();
     let removed = false;
     prevStarred.forEach((entryPath) => {
-      if (normalizePathKey(entryPath) === activeKey) {
+      if (normalizePathKey(entryPath) === targetKey) {
         removed = true;
       } else {
         next.add(entryPath);
       }
     });
     if (!removed) {
-      next.add(activeFile);
+      next.add(targetPath);
     }
-    let tagsForActive: string[] = [];
+    let tagsForTarget: string[] = [];
     for (const [entryPath, tags] of Object.entries(prevTags)) {
-      if (normalizePathKey(entryPath) === activeKey) {
-        tagsForActive = tags;
+      if (normalizePathKey(entryPath) === targetKey) {
+        tagsForTarget = tags;
         break;
       }
     }
     const nextStarred = !removed;
-    const relPath = rootPath ? getRelativePath(activeFile, rootPath) : null;
+    const relPath = rootPath ? getRelativePath(targetPath, rootPath) : null;
     const patchDocs = relPath
       ? {
-          [relPath]: tagsForActive.length === 0 && !nextStarred
+          [relPath]: tagsForTarget.length === 0 && !nextStarred
             ? null
-            : { tags: tagsForActive, ...(nextStarred ? { starred: true } : {}) },
+            : { tags: tagsForTarget, ...(nextStarred ? { starred: true } : {}) },
         }
       : undefined;
     void persistNoteMeta(prevTags, next, prevTags, prevStarred, patchDocs);
+    messageApi.success(nextStarred ? '已收藏星标' : '已取消收藏');
+  };
+
+  const toggleActiveStar = () => {
+    if (!activeFile) return;
+    toggleStarForPath(activeFile);
+  };
+
+  const handleDuplicateNode = async (targetPath: string) => {
+    if (typeof notesAPI.duplicate !== 'function') {
+      messageApi.error('当前环境不支持创建副本');
+      return;
+    }
+    try {
+      await drainPendingMetaWrites();
+      const res = await notesAPI.duplicate(targetPath);
+      if (!res.success) {
+        messageApi.error(toAppUserFriendlyError(res.error, '创建副本失败'));
+        return;
+      }
+      await loadTree();
+      await reloadMetaFromDisk();
+      if (res.duplicatedPath) {
+        await openFile(res.duplicatedPath);
+      }
+      messageApi.success('已创建笔记副本');
+    } catch (error) {
+      messageApi.error(toAppUserFriendlyError(error, '创建副本失败'));
+    }
+  };
+
+  const handleExportMarkdownNode = async (targetPath: string) => {
+    if (typeof notesAPI.exportMarkdown !== 'function') {
+      messageApi.error('当前环境不支持导出 Markdown');
+      return;
+    }
+    try {
+      if (activeFileRef.current && isSamePath(activeFileRef.current, targetPath)) {
+        const flushed = await flushPendingSave('export-md');
+        if (!flushed) return;
+      }
+      const res = await notesAPI.exportMarkdown(targetPath, getBasename(targetPath));
+      if (!res.success) {
+        messageApi.error(toAppUserFriendlyError(res.error, '导出 Markdown 失败'));
+        return;
+      }
+      if (res.canceled) return;
+      messageApi.success(res.savedPath ? `已导出到 ${res.savedPath}` : '已导出 Markdown 文件');
+    } catch (error) {
+      messageApi.error(toAppUserFriendlyError(error, '导出 Markdown 失败'));
+    }
   };
 
   const commitEditorTitle = async () => {
@@ -2144,7 +2536,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
                       className="notes-inline-rename-input"
                       autoFocus
                       value={inlineFolderName}
-                      placeholder="新文件夹名称"
+                      placeholder="新文件夹（支持 父类/子类）"
                       aria-label="新文件夹名称"
                       onChange={(event) => setInlineFolderName(event.target.value)}
                       onBlur={() => {
@@ -2216,6 +2608,12 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
                   onDelete={handleDelete}
                   onMove={(source, target) => handleMoveNode(source, target)}
                   onCreateInFolder={(folderPath, type) => openCreateModal(type, folderPath)}
+                  onInlineCreateInFolder={handleInlineCreateInFolder}
+                  onToggleStar={toggleStarForPath}
+                  onDuplicate={(path) => { void handleDuplicateNode(path); }}
+                  onExportMarkdown={(path) => { void handleExportMarkdownNode(path); }}
+                  expandAllSignal={treeExpandSignal}
+                  collapseAllSignal={treeCollapseSignal}
                   onInvalidMove={(reason) => messageApi.warning(reason)}
                   expandedKeys={browsingExpandedKeys}
                   expandAll={isSearchMode}
@@ -2242,7 +2640,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
 
           <button type="button" className="notes-import-bar" id="notes-import-dropzone" onClick={handleImportClick} onDrop={handleImportDrop} onDragOver={handleImportDragOver}>
             <FigmaIcon name="file-up" size={13} className="i" />
-            <span>拖拽 .md 文件到此处导入</span>
+            <span>拖拽 .md 文件或文件夹到此处导入</span>
           </button>
 
           <div
@@ -2660,6 +3058,82 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
             document.body,
           )
         : null}
+
+      <PaperModal
+        title="删除非空文件夹"
+        open={Boolean(nonEmptyDeleteTarget)}
+        onClose={() => {
+          if (isDeletingFolderRef.current) return;
+          setNonEmptyDeleteTarget(null);
+        }}
+        closeDisabled={isDeletingFolder}
+        kind="form"
+        size="compact"
+        width={556}
+        fixedFooter
+        closeLabel="关闭删除非空文件夹确认"
+        className="notes-del-folder-dialog"
+        dataTestId="notes-del-folder-dialog"
+        destroyOnHidden
+        footer={(
+          <div className="notes-del-folder-foot">
+            <DSButton
+              htmlType="button"
+              mode="secondary"
+              disabled={isDeletingFolder}
+              onClick={() => setNonEmptyDeleteTarget(null)}
+            >
+              取消
+            </DSButton>
+            <DSButton
+              htmlType="button"
+              mode="secondary"
+              icon={<FigmaIcon name="folder" size={14} />}
+              loading={isDeletingFolder}
+              disabled={isDeletingFolder}
+              onClick={() => { void handleConfirmDeleteFolderKeepNotes(); }}
+            >
+              仅删文件夹，笔记移至根目录保留
+            </DSButton>
+            <DSButton
+              htmlType="button"
+              mode="primary"
+              intent="danger"
+              icon={<FigmaIcon name="trash" size={14} />}
+              loading={isDeletingFolder}
+              disabled={isDeletingFolder}
+              onClick={() => { void handleConfirmDeleteFolderWithAll(); }}
+            >
+              连同笔记一起删除
+            </DSButton>
+          </div>
+        )}
+      >
+        <p className="notes-del-folder-desc">
+          文件夹 <strong>「{nonEmptyDeleteTarget?.name ?? ''}」</strong> 内包含{' '}
+          <strong>{nonEmptyDeleteTarget?.fileCount ?? 0}</strong> 篇笔记或子项，请选择处理方式：
+        </p>
+      </PaperModal>
+
+      <div
+        className="notes-toast"
+        id="notes-toast"
+        data-testid="notes-toast"
+        role="status"
+        aria-live="polite"
+        hidden={!notesToast}
+      >
+        <span>{notesToast?.message ?? ''}</span>
+        {notesToast?.undoToken ? (
+          <button
+            type="button"
+            className="notes-toast__undo"
+            onClick={() => { void handleUndoDelete(notesToast.undoToken!); }}
+          >
+            撤销
+          </button>
+        ) : null}
+      </div>
 
       <PaperModal
         title={createType === 'file' ? '新建笔记' : '新建文件夹'}

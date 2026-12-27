@@ -8,7 +8,7 @@ import advancedFormat from 'dayjs/plugin/advancedFormat';
 
 import { getDB, DB_UPDATED_EVENT } from '../../services/db';
 import { setProjectTaskStatus } from '../../commands/taskProgress';
-import { patchTask, saveTask, setTaskCompleted, updateTaskFields } from '../../commands/tasks';
+import { patchTask, saveTask, setTaskCompleted, softDeleteTask, updateTaskFields } from '../../commands/tasks';
 import {
   patchCourse,
   saveCourseException,
@@ -88,6 +88,7 @@ const LAYER_STORAGE_KEY = 'calendarLayerVisibility';
 
 interface CalendarPageProps {
   onOpenAIAssistant?: (request: AIAssistantLaunchRequest) => void;
+  onOpenTaskInManager?: (taskId: string) => void;
   restoreState?: AIAssistantCalendarSourceState | null;
   onRestoreStateApplied?: () => void;
 }
@@ -114,6 +115,7 @@ const clampNumber = (value: number, min: number, max: number): number => Math.ma
 
 const CalendarPage: React.FC<CalendarPageProps> = ({
   onOpenAIAssistant,
+  onOpenTaskInManager,
   restoreState,
   onRestoreStateApplied,
 }) => {
@@ -738,6 +740,47 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
     } catch (error) {
       console.error(error);
       message.error(toAppUserFriendlyError(error, '移回待排失败，请稍后重试'));
+    }
+  };
+
+  const handleTaskDateTimeUpdate = async (
+    task: Task,
+    next: { date?: string; startTime?: string; endTime?: string },
+  ): Promise<boolean> => {
+    try {
+      const targetDate = next.date ?? task.startDate ?? task.planDate ?? logicalTodayStr;
+      await patchTask(task.id, (latest) => buildCalendarTaskScheduleUpdate(latest, {
+        date: next.date ?? (latest.startDate || latest.planDate || logicalTodayStr),
+        startTime: next.startTime !== undefined ? next.startTime : latest.startTime,
+        endTime: next.endTime !== undefined ? next.endTime : latest.endTime,
+      }));
+      if (next.date && isValidCalendarDate(targetDate) && (targetDate < weekStartStr || targetDate > weekEndStr)) {
+        hasUserNavigatedRef.current = true;
+        const targetDay = dayjs(targetDate);
+        setCurrentDate(targetDay);
+        setMiniMonth(targetDay.startOf('month'));
+      }
+      await fetchData();
+      showToast('已更新日程时间');
+      return true;
+    } catch (error) {
+      console.error(error);
+      message.error(toAppUserFriendlyError(error, '更新日程时间失败，请稍后重试'));
+      return false;
+    }
+  };
+
+  const handleTaskDelete = async (task: Task) => {
+    const isRecurringOccurrence = Boolean(task.occurrenceMeta);
+    try {
+      await softDeleteTask(task.id);
+      setSelection({ type: 'summary' });
+      setRightOpen(false);
+      await fetchData();
+      showToast(isRecurringOccurrence ? '已跳过此次重复日程' : '已移入回收站');
+    } catch (error) {
+      console.error(error);
+      message.error(toAppUserFriendlyError(error, '删除日程失败，请稍后重试'));
     }
   };
 
@@ -1597,7 +1640,10 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
             onTaskCheck={(taskId, checked) => void handleTaskCheck(taskId, checked)}
             onTaskRename={(nextTask, title) => void handleTaskRename(nextTask, title)}
             onTaskSceneChange={(nextTask, scene) => void handleTaskSceneChange(nextTask, scene)}
+            onTaskDateTimeUpdate={handleTaskDateTimeUpdate}
+            onTaskDelete={(nextTask) => void handleTaskDelete(nextTask)}
             onTaskUnslot={(nextTask) => void handleTaskUnslot(nextTask)}
+            onOpenTaskInManager={onOpenTaskInManager}
             onStartFocus={handleStartFocus}
             onQuickSchedule={(nextTask) => void handleQuickSchedule(nextTask)}
             onOpenWeeklyReview={openWeeklyReflection}

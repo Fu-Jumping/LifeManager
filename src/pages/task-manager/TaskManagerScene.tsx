@@ -2,11 +2,11 @@ import React, { useCallback, useMemo } from 'react';
 import type { DropResult } from '@hello-pangea/dnd';
 import type { AppSettings, DBData, ProgressRecord, Task } from '../../types';
 import { TASK_SCENES } from '../../utils/constants';
-import { FigmaIcon } from '../../components/design-system';
 import { PaperPage } from '../../components/paper';
 import {
   countTaskManagerScopes,
   filterTaskManagerTasks,
+  type TaskManagerObjectFilter,
   type TaskManagerScopeCounts,
 } from '../taskManagerFilters';
 import {
@@ -14,6 +14,7 @@ import {
   normalizeTaskManagerVisibleView,
   type TaskManagerViewKey,
 } from './taskManagerViewMeta';
+import { DSSegmented, FigmaIcon } from '../../components/design-system';
 import type { useTaskManagerViewState } from './hooks/useTaskManagerViewState';
 import TaskManagerToolbar from './components/TaskManagerToolbar';
 import TaskManagerTodayProgress from './components/TaskManagerTodayProgress';
@@ -44,11 +45,15 @@ type TaskManagerSceneProps = {
   hasProjectTasks: boolean;
   aiContextSummary: string;
   selectedTask?: Task | null;
+  recentlyCreatedTaskId?: string | null;
   onCloseInspector?: () => void;
   onAddTask: () => void;
+  onQuickAddTask?: (title: string) => Promise<string | null> | string | null | void;
   onEditTask: (task: Task) => void;
   onViewTask: (task: Task) => void;
   onTaskUpdate: (task: Task) => boolean | void | Promise<boolean | void>;
+  onPostponeTask?: (task: Task) => boolean | void | Promise<boolean | void>;
+  onStartFocusTask?: (task: Task) => void;
   onDeleteTask: (task: Task) => boolean | void | Promise<boolean | void>;
   onKanbanDragEnd: (result: DropResult) => void | Promise<void>;
   onQuadrantDragEnd: (result: DropResult) => void | Promise<void>;
@@ -69,11 +74,15 @@ const TaskManagerScene: React.FC<TaskManagerSceneProps> = ({
   hasProjectTasks,
   aiContextSummary,
   selectedTask = null,
+  recentlyCreatedTaskId = null,
   onCloseInspector,
   onAddTask,
+  onQuickAddTask,
   onEditTask,
   onViewTask,
   onTaskUpdate,
+  onPostponeTask,
+  onStartFocusTask,
   onDeleteTask,
   onKanbanDragEnd,
   onQuadrantDragEnd,
@@ -127,6 +136,8 @@ const TaskManagerScene: React.FC<TaskManagerSceneProps> = ({
     }
     return parts.join(' · ');
   }, [timeScopeFilter, viewState.sceneFilter]);
+  const stageHeadingTitle = activeScopeSummary || '全部任务';
+  const dateSortDirection = viewState.dateSortDirection ?? 'ascend';
 
   const ganttRecurringTemplates = useMemo(() => {
     if (viewState.objectTypeFilter === 'project') {
@@ -226,11 +237,17 @@ const TaskManagerScene: React.FC<TaskManagerSceneProps> = ({
           logicalDate={viewState.logicalDate}
           dayStartHour={settings?.schedule?.dayStartHour}
           selectedTaskId={selectedTask?.id ?? null}
+          recentlyCreatedTaskId={recentlyCreatedTaskId}
+          externalDateSortDirection={dateSortDirection}
           onEdit={onEditTask}
           onView={onViewTask}
           onTaskUpdate={onTaskUpdate}
+          onPostpone={onPostponeTask}
+          onStartFocus={onStartFocusTask}
+          onQuickAdd={onQuickAddTask}
           onDelete={onDeleteTask}
           onAddTask={onAddTask}
+          onTaskRefresh={onTaskRefresh}
         />
       );
     }
@@ -278,6 +295,7 @@ const TaskManagerScene: React.FC<TaskManagerSceneProps> = ({
           logicalDate={viewState.logicalDate}
           panelDate={viewState.calendarPanelDate ?? viewState.logicalDate}
           panelMode={viewState.calendarPanelMode ?? 'month'}
+          selectedTaskId={selectedTask?.id ?? null}
           onPanelChange={(nextDate, nextMode) => {
             viewState.setCalendarPanelDate?.(nextDate);
             viewState.setCalendarPanelMode?.(nextMode);
@@ -299,6 +317,7 @@ const TaskManagerScene: React.FC<TaskManagerSceneProps> = ({
           settings={settings}
           logicalDate={viewState.logicalDate}
           dayStartHour={settings?.schedule?.dayStartHour}
+          selectedTaskId={selectedTask?.id ?? null}
           onView={onViewTask}
           onTaskUpdate={onTaskUpdate}
           onDelete={onDeleteTask}
@@ -391,26 +410,69 @@ const TaskManagerScene: React.FC<TaskManagerSceneProps> = ({
               scopeCounts={resolvedScopeCounts}
             />
             <div className="task-manager-view-panel__inner">
-              {activeScopeSummary ? (
-                <div className="task-manager-scope-bar" data-testid="task-manager-scope-bar">
-                  <div className="task-manager-scope-bar__meta">
-                    <strong>{activeScopeSummary}</strong>
-                    <span>{filteredTasks.length} 项</span>
-                  </div>
+              <div
+                className="task-manager-scope-bar task-manager-stage-head"
+                data-testid={activeScopeSummary ? 'task-manager-scope-bar' : 'task-manager-stage-head'}
+              >
+                <div className="task-manager-scope-bar__meta">
+                  <strong>{stageHeadingTitle}</strong>
+                  <span>{filteredTasks.length} 项</span>
+                  {activeScopeSummary ? (
+                    <button
+                      type="button"
+                      className="task-manager-scope-bar__reset"
+                      data-testid="task-manager-scope-reset"
+                      onClick={() => {
+                        viewState.setTimeScopeFilter?.('all');
+                        viewState.setSceneFilter(null);
+                      }}
+                    >
+                      <FigmaIcon name="close" size={12} />
+                      <span>重置范围</span>
+                    </button>
+                  ) : null}
+                </div>
+                <div className="task-manager-stage-head__tools">
+                  <DSSegmented
+                    size="sm"
+                    className="tm-kind-switch task-manager-kind-switch"
+                    data-testid="task-manager-kind-switch"
+                    aria-label="任务类型筛选"
+                    value={viewState.objectTypeFilter}
+                    onChange={(nextValue) => viewState.setObjectTypeFilter(nextValue as TaskManagerObjectFilter)}
+                    options={[
+                      { value: 'all', label: '全部' },
+                      { value: 'task', label: '常规' },
+                      { value: 'project', label: '项目' },
+                      { value: 'recurring', label: '重复' },
+                    ]}
+                  />
                   <button
                     type="button"
-                    className="task-manager-scope-bar__reset"
-                    data-testid="task-manager-scope-reset"
+                    id="sort-date-btn"
+                    className="tm-sort-btn task-manager-sort-date-btn"
+                    data-testid="task-manager-sort-date-btn"
+                    aria-label={`按计划日期${dateSortDirection === 'ascend' ? '升序' : '降序'}排列，点击切换`}
+                    title="按计划日期排序"
                     onClick={() => {
-                      viewState.setTimeScopeFilter?.('all');
-                      viewState.setSceneFilter(null);
+                      if (viewState.toggleDateSortDirection) {
+                        viewState.toggleDateSortDirection();
+                      } else if (viewState.setDateSortDirection) {
+                        viewState.setDateSortDirection(dateSortDirection === 'ascend' ? 'descend' : 'ascend');
+                      }
                     }}
                   >
-                    <FigmaIcon name="close" size={12} />
-                    <span>重置范围</span>
+                    <FigmaIcon name="list-unordered" size={13} />
+                    <span>日期</span>
+                    <span
+                      className={`task-manager-sort-date-btn__arrow${dateSortDirection === 'ascend' ? ' is-asc' : ''}`}
+                      aria-hidden="true"
+                    >
+                      <FigmaIcon name="chevron-down" size={12} />
+                    </span>
                   </button>
                 </div>
-              ) : null}
+              </div>
               <div className="task-manager-view-panel__content">
                 {renderActiveView()}
               </div>

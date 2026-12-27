@@ -1352,6 +1352,21 @@ select.chip:focus {
   color: var(--h-text);
 }
 
+.fav-pop-close {
+  inline-size: 24px;
+  block-size: 24px;
+  padding: 0;
+  border: 1px solid var(--h-line);
+  border-radius: 6px;
+  color: var(--h-text-2);
+}
+
+.fav-pop-close:hover {
+  border-color: var(--h-line-strong);
+  background: var(--lm-paper-ink-faint);
+  color: var(--h-text);
+}
+
 .fav-list {
   display: flex;
   flex-direction: column;

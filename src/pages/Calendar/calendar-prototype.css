@@ -1256,6 +1256,13 @@
 }
 
 /* Sticky：星期表头 + 全天行 */
+#page-calendar .cal-sticky-sentinel {
+  block-size: 1px;
+  margin-block-end: -1px;
+  pointer-events: none;
+  flex-shrink: 0;
+}
+
 #page-calendar .cal-sticky-container {
   position: sticky;
   inset-block-start: 0;
@@ -2048,6 +2055,41 @@ button.cal-prop:hover { background: var(--cal-subtle); }
   padding: 6px 0;
 }
 
+#page-calendar .cal-prop-edit__time {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+#page-calendar .cal-prop-edit__input {
+  inline-size: 90px;
+  block-size: 28px;
+  padding: 0 6px;
+  border: 1px solid var(--lm-paper-line-strong);
+  border-radius: 6px;
+  background: var(--lm-paper-surface);
+  color: var(--lm-paper-text);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+#page-calendar .cal-prop-edit__error {
+  inline-size: 100%;
+  font-size: 11.5px;
+  color: var(--lm-paper-danger);
+}
+
+#page-calendar .cal-mini-btn--danger {
+  border-color: var(--lm-paper-line);
+  color: var(--lm-paper-danger);
+}
+
+#page-calendar .cal-mini-btn--danger:hover:not(:disabled) {
+  border-color: var(--lm-paper-danger);
+  background: var(--lm-paper-danger-soft);
+  color: var(--lm-paper-danger);
+}
+
 #page-calendar .cal-prop-edit input[type="time"],
 #page-calendar .cal-prop-edit input[type="date"],
 #page-calendar .cal-prop-edit input[type="text"] {
@@ -2425,17 +2467,20 @@ button.cal-prop:hover { background: var(--cal-subtle); }
   inline-size: min(540px, calc(100dvi - 32px));
 }
 
-#semester-dialog .cal-stepper {
+#semester-dialog .cal-stepper,
+.semester-total-weeks-stepper.cal-stepper {
   inline-size: 100%;
   block-size: 36px;
 }
 
-#semester-dialog .cal-stepper__btn {
+#semester-dialog .cal-stepper__btn,
+.semester-total-weeks-stepper .cal-stepper__btn {
   inline-size: 36px;
   flex: none;
 }
 
-#semester-dialog .cal-stepper__input {
+#semester-dialog .cal-stepper__input,
+.semester-total-weeks-stepper .cal-stepper__input {
   flex: 1 1 auto;
   inline-size: auto;
   min-inline-size: 0;
@@ -2566,16 +2611,19 @@ button.cal-prop:hover { background: var(--cal-subtle); }
   color: var(--lm-paper-text-secondary);
 }
 
-#course-edit-dialog .course-week-range .cal-stepper {
+#course-edit-dialog .course-week-range .cal-stepper,
+.course-edit-week-stepper.cal-stepper {
   block-size: 28px;
 }
 
-#course-edit-dialog .course-week-range .cal-stepper__btn {
+#course-edit-dialog .course-week-range .cal-stepper__btn,
+.course-edit-week-stepper .cal-stepper__btn {
   inline-size: 24px;
 }
 
-#course-edit-dialog .course-week-range .cal-stepper__input {
-  inline-size: 36px;
+#course-edit-dialog .course-week-range .cal-stepper__input,
+.course-edit-week-stepper .cal-stepper__input {
+  inline-size: 38px;
   font-size: 12px;
 }
 

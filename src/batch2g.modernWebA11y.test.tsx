@@ -4,10 +4,9 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { App as AntdApp } from 'antd';
 import dayjs from 'dayjs';
 import { PaperModal } from './components/paper';
-import ProgressTaskItem from './components/ProgressTaskItem';
 import CalendarInspector from './pages/Calendar/components/CalendarInspector';
 import { ThemeProvider } from './context/ThemeProvider';
-import type { Course, Task } from './types';
+import type { Course } from './types';
 
 const fsModule = process.getBuiltinModule('fs');
 const pathModule = process.getBuiltinModule('path');
@@ -172,48 +171,6 @@ describe('Batch 2G — Modern Web CSS, Focus Management & Accessibility', () => 
       });
 
       expect(document.activeElement).not.toBe(trigger);
-    });
-  });
-
-  describe('AUD-201: ProgressTaskItem Clickable Title Uses Semantic <button type="button">', () => {
-    it('renders non-compact title as <button type="button"> and dispatches open-task-detail', () => {
-      const task: Task = {
-        id: 'prog-1',
-        title: '阅读技术书籍',
-        status: 'todo',
-        quadrant: 'q2',
-        scene: 'study',
-        isDailyPlan: false,
-        timeSpent: 0,
-        createdAt: '2026-12-20T00:00:00Z',
-        updatedAt: '2026-12-20T00:00:00Z',
-        progressConfig: {
-          type: 'count',
-          total: 10,
-          unit: '章',
-        },
-      };
-
-      const dispatchSpy = vi.fn();
-      window.addEventListener('open-task-detail', dispatchSpy);
-
-      render(
-        <AntdApp>
-          <ProgressTaskItem
-            task={task}
-            onUpdate={vi.fn()}
-            onStartFocus={vi.fn()}
-          />
-        </AntdApp>,
-      );
-
-      const titleBtn = screen.getByRole('button', { name: '阅读技术书籍' });
-      expect(titleBtn.tagName.toLowerCase()).toBe('button');
-      expect(titleBtn.getAttribute('type')).toBe('button');
-
-      fireEvent.click(titleBtn);
-      expect(dispatchSpy).toHaveBeenCalledTimes(1);
-      window.removeEventListener('open-task-detail', dispatchSpy);
     });
   });
 

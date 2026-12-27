@@ -5,6 +5,7 @@ import dayjs from 'dayjs';
 
 import { updateDeviceSettings } from '../../commands/settings';
 import { buildDailySummaryExportData } from '../../utils/dailySummaryExport';
+import { resolveWeeklyReflectionExportSummary } from '../../utils/weeklyReflectionExport';
 import {
   buildExportHtml2CanvasOptions,
   captureElementToPngDataUrl,
@@ -82,6 +83,7 @@ const STATISTICS_RELEVANT_DB_KEYS = new Set<keyof DBData>([
   'dietRecords',
   'waterRecords',
   'journals',
+  'reflectionLetters',
   'settings',
   'dailyStats',
   'countdowns',
@@ -873,7 +875,12 @@ const HiddenExportArea: React.FC<{
     }
 
     const WeeklySummaryExportComponent = weeklySummaryExportComponent;
-    return <WeeklySummaryExportComponent {...exportProps} />;
+    const aiReflection = resolveWeeklyReflectionExportSummary(
+      data.reflectionLetters,
+      start.format('YYYY-MM-DD'),
+      end.format('YYYY-MM-DD'),
+    );
+    return <WeeklySummaryExportComponent {...exportProps} aiReflection={aiReflection} />;
   };
 
   return (

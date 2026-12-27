@@ -52,6 +52,7 @@ import {
     toSafePositiveNumber,
 } from '../../../utils/numberSanitize';
 import { isActiveFocusLog, isActiveHabit, isActiveHabitRecord, isActiveSyncEntity } from '../../../utils/syncFilters';
+import { resolveWeeklyReflectionExportSummary } from '../../../utils/weeklyReflectionExport';
 import { toAppUserFriendlyError } from '../../../shared/userFacingErrors';
 const CALENDAR_PAPER_FLOATING_PANEL_CLASS = 'paper-floating calendar-paper-floating-panel';
 
@@ -1064,9 +1065,19 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
             dietStats,
             reviewContent,
             nextWeekPlan: nextWeekPlanStr,
+            aiReflection: resolveWeeklyReflectionExportSummary(
+                data.reflectionLetters,
+                lastWeekStartStr,
+                lastWeekEndStr,
+            ),
             progressTasks: getWeeklyProjectCollections(data.tasks || [], lastWeekStartStr, lastWeekEndStr, resolvedDayStartHour)
         };
     }, [data, currentViewStart, isCurrentWeek, resolvedDayStartHour, resolvedStartOfWeek]);
+
+    const currentWeekAiReflection = useMemo(
+        () => resolveWeeklyReflectionExportSummary(data?.reflectionLetters, startStr, endStr),
+        [data?.reflectionLetters, endStr, startStr],
+    );
 
     const ensureExportTargetReady = React.useCallback(async (mode: 'current' | 'last-week') => {
         if (!weeklySummaryExportComponentRef.current) {
@@ -1654,6 +1665,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                                 dietStats={stats.dietStats}
                                 reviewContent={content}
                                 nextWeekPlan={previewNextWeekPlanDocument}
+                                aiReflection={currentWeekAiReflection}
                                 progressTasks={weeklyProjects}
                                 theme={currentTheme}
                                 colorMode={resolvedColorMode}

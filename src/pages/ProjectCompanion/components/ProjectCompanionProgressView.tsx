@@ -652,17 +652,14 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
 
           <div className="pc-proj-list" data-testid="project-companion-progress-projects">
             {filteredTasks.length === 0 ? (
-              <PaperEmptyState
-                icon="metricTasks"
-                density="inline"
-                title="当前筛选下没有项目"
-                description="可以切换左侧状态筛选，或新建一个项目。"
-                action={(
+              <div className="pc-empty">
+                <div>当前筛选下没有项目</div>
+                <div style={{ marginBlockStart: 10 }}>
                   <DSButton size="sm" mode="outlined" intent="solid" onClick={() => setFilter('all')}>
                     查看全部项目
                   </DSButton>
-                )}
-              />
+                </div>
+              </div>
             ) : filteredTasks.map((task) => {
               const metrics = resolveTaskProgressMetrics(task, today, dayStartHour);
               const status = getProjectStatus(task, today, dayStartHour);

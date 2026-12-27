@@ -1,19 +1,24 @@
 import React, { memo, useEffect, useMemo, useRef, useState } from 'react';
-import { Popconfirm } from 'antd';
+import { App, Dropdown, Popconfirm, message as staticMessage, type MenuProps } from 'antd';
 import { DSButton, DSGhostButton, FigmaIcon } from '../../../components/design-system';
+import { paperFloatingPanelClassNames } from '../../../components/paper/paperFloatingPanel';
 import dayjs from 'dayjs';
-import type { AppSettings, Task } from '../../../types';
-import { getProjectStatus, isProjectTask } from '../../../services/projectRules';
+import type { AppSettings, Task, TaskStatus } from '../../../types';
+import { setProjectTaskStatus } from '../../../commands/taskProgress';
+import { getProjectStatus, isProjectTask, PROJECT_STATUS_META } from '../../../services/projectRules';
 import { resolveTaskProgressMetrics } from '../../../services/taskProgressMetrics';
+import { TASK_STATUSES } from '../../../utils/constants';
+import { isImeComposingEvent } from '../../../utils/interactionGuards';
 import { getTaskQuadrantTextColor, getTaskSceneTextColor } from '../../../utils/taskTagColors';
 import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
+import { hasProjectReachedTarget, PROJECT_PROGRESS_FULL_BLOCK_MESSAGE } from '../hooks/useTaskManagerActions';
 import TaskManagerEmptyState from './TaskManagerEmptyState';
 import {
   getProjectStatusColor,
   getTaskStatusColor,
 } from '../taskManagerViewMeta';
 import {
-  formatTaskDateTime,
+  formatRelativeTaskDate,
   getTaskQuadrantLabel,
   getTaskSceneLabel,
   getTaskStatusLabel,
@@ -28,11 +33,17 @@ type TaskManagerTaskTableViewProps = {
   logicalDate?: string;
   dayStartHour?: number;
   selectedTaskId?: string | null;
+  recentlyCreatedTaskId?: string | null;
+  externalDateSortDirection?: 'ascend' | 'descend';
   onEdit: (task: Task) => void;
   onView: (task: Task) => void;
   onTaskUpdate: (task: Task) => boolean | void | Promise<boolean | void>;
+  onPostpone?: (task: Task) => boolean | void | Promise<boolean | void>;
+  onStartFocus?: (task: Task) => void;
+  onQuickAdd?: (title: string) => Promise<string | null> | string | null | void;
   onDelete: (task: Task) => boolean | void | Promise<boolean | void>;
   onAddTask: () => void;
+  onTaskRefresh?: () => void | Promise<void>;
 };
 
 type SortState = {
@@ -104,9 +115,13 @@ type TaskManagerTaskTableRowProps = {
   resolvedDayStartHour: number;
   columnTemplate: string;
   isSelected: boolean;
+  isNew: boolean;
   onEdit: (task: Task) => void;
   onView: (task: Task) => void;
   onTaskUpdate: (task: Task) => boolean | void | Promise<boolean | void>;
+  onProjectStatusChange: (task: Task, status: keyof typeof PROJECT_STATUS_META) => void | Promise<void>;
+  onPostpone?: (task: Task) => boolean | void | Promise<boolean | void>;
+  onStartFocus?: (task: Task) => void;
   onDelete: (task: Task) => boolean | void | Promise<boolean | void>;
 };
 
@@ -146,22 +161,92 @@ const renderStatusContent = (
   task: Task,
   effectiveDate: string,
   resolvedDayStartHour: number,
+  onTaskUpdate: (task: Task) => boolean | void | Promise<boolean | void>,
+  onProjectStatusChange: (task: Task, status: keyof typeof PROJECT_STATUS_META) => void | Promise<void>,
 ) => {
-  const projectStatus = isProjectTask(task) ? getProjectStatus(task, effectiveDate, resolvedDayStartHour) : null;
+  const isProject = isProjectTask(task);
+  const projectStatus = isProject ? getProjectStatus(task, effectiveDate, resolvedDayStartHour) : null;
   const statusColor = projectStatus
     ? getProjectStatusColor(projectStatus)
     : getTaskStatusColor(task.status);
   const statusLabel = getTaskStatusLabel(task, effectiveDate, resolvedDayStartHour);
+  const isRecurringTemplate = task.dateMode === 'recurring' && !task.occurrenceMeta;
+
+  if (isRecurringTemplate) {
+    return (
+      <span
+        className="task-manager-table-row__pill task-manager-table-row__pill--status"
+        style={{ '--pill-color': statusColor } as React.CSSProperties}
+        title={statusLabel}
+      >
+        <i className="task-manager-table-row__status-dot" aria-hidden="true" />
+        <span className="task-manager-table-row__pill-text">{statusLabel}</span>
+      </span>
+    );
+  }
+
+  const menuItems: MenuProps['items'] = isProject
+    ? Object.entries(PROJECT_STATUS_META).map(([key, meta]) => ({
+        key,
+        label: (
+          <span className="task-manager-status-menu__item">
+            <i
+              className="task-manager-table-row__status-dot"
+              style={{ backgroundColor: getProjectStatusColor(key as keyof typeof PROJECT_STATUS_META) }}
+              aria-hidden="true"
+            />
+            <span>{meta.label}</span>
+          </span>
+        ),
+        onClick: (info) => {
+          info.domEvent.stopPropagation();
+          void onProjectStatusChange(task, key as keyof typeof PROJECT_STATUS_META);
+        },
+      }))
+    : Object.entries(TASK_STATUSES).map(([key, meta]) => ({
+        key,
+        label: (
+          <span className="task-manager-status-menu__item">
+            <i
+              className="task-manager-table-row__status-dot"
+              style={{ backgroundColor: getTaskStatusColor(key as TaskStatus) }}
+              aria-hidden="true"
+            />
+            <span>{meta.label}</span>
+          </span>
+        ),
+        onClick: (info) => {
+          info.domEvent.stopPropagation();
+          if (task.status !== key) {
+            void onTaskUpdate({ ...task, status: key as TaskStatus });
+          }
+        },
+      }));
 
   return (
-    <span
-      className="task-manager-table-row__pill task-manager-table-row__pill--status"
-      style={{ '--pill-color': statusColor } as React.CSSProperties}
-      title={statusLabel}
+    <Dropdown
+      trigger={['click']}
+      menu={{
+        items: menuItems,
+        selectable: true,
+        selectedKeys: [isProject ? (projectStatus ?? 'in_progress') : task.status],
+      }}
+      classNames={{ root: paperFloatingPanelClassNames.dropdown }}
     >
-      <i className="task-manager-table-row__status-dot" aria-hidden="true" />
-      <span className="task-manager-table-row__pill-text">{statusLabel}</span>
-    </span>
+      <button
+        type="button"
+        className="task-manager-table-row__pill task-manager-table-row__pill--status task-manager-table-row__pill--status-btn"
+        style={{ '--pill-color': statusColor } as React.CSSProperties}
+        data-testid="task-manager-table-status-trigger"
+        aria-label={`修改任务状态（当前：${statusLabel}）`}
+        title={`点击修改状态：${statusLabel}`}
+        onClick={(event) => event.stopPropagation()}
+      >
+        <i className="task-manager-table-row__status-dot" aria-hidden="true" />
+        <span className="task-manager-table-row__pill-text">{statusLabel}</span>
+        <FigmaIcon name="chevron-down" size={11} className="task-manager-table-row__status-chevron" aria-hidden="true" />
+      </button>
+    </Dropdown>
   );
 };
 
@@ -172,20 +257,37 @@ const TaskManagerTaskTableRow = memo<TaskManagerTaskTableRowProps>(({
   resolvedDayStartHour,
   columnTemplate,
   isSelected,
+  isNew,
   onEdit,
   onView,
   onTaskUpdate,
+  onProjectStatusChange,
+  onPostpone,
+  onStartFocus,
   onDelete,
 }) => {
-  const dateTime = formatTaskDateTime(task, settings);
+  const dateTime = formatRelativeTaskDate(task, effectiveDate, settings, resolvedDayStartHour);
   const sceneColor = getTaskSceneTextColor(task.scene);
   const sceneLabel = getTaskSceneLabel(task);
   const quadrantColor = getTaskQuadrantTextColor(task.quadrant);
   const quadrantLabel = getTaskQuadrantLabel(task);
-  const isCompleted = isProjectTask(task)
+  const isProject = isProjectTask(task);
+  const isCompleted = isProject
     ? getProjectStatus(task, effectiveDate, resolvedDayStartHour) === 'completed'
     : task.status === 'completed';
+  const isRecurringTemplate = task.dateMode === 'recurring' && !task.occurrenceMeta;
   const isRecurringOccurrence = task.occurrenceMeta?.source === 'resolved-recurring-occurrence';
+  const rawDateStr = task.occurrenceMeta?.effectiveDate || task.occurrenceMeta?.occurrenceDate || task.startDate || task.planDate || '';
+  const tomorrowStr = dayjs(effectiveDate).add(1, 'day').format('YYYY-MM-DD');
+  const canPostpone = Boolean(
+    onPostpone
+    && !isRecurringTemplate
+    && !isProject
+    && task.dateMode !== 'range'
+    && !isCompleted
+    && (!rawDateStr || rawDateStr < tomorrowStr),
+  );
+  const canStartFocus = Boolean(onStartFocus && !isRecurringTemplate && !isCompleted);
 
   return (
     <article
@@ -193,8 +295,10 @@ const TaskManagerTaskTableRow = memo<TaskManagerTaskTableRowProps>(({
         'task-manager-table-row',
         isSelected ? 'task-manager-table-row--selected' : '',
         isCompleted ? 'task-manager-table-row--completed' : '',
+        isNew ? 'task-manager-table-row--new' : '',
       ].filter(Boolean).join(' ')}
       data-testid="task-manager-table-row"
+      data-task-id={task.id}
       data-column-template={columnTemplate}
       aria-current={isSelected ? 'true' : undefined}
       onClick={() => onView(task)}
@@ -224,8 +328,8 @@ const TaskManagerTaskTableRow = memo<TaskManagerTaskTableRowProps>(({
       </div>
       <div className="task-manager-table-row__cell" data-column-key="time">
         <span
-          className="task-manager-table-row__pill task-manager-table-row__pill--time"
-          title={dateTime.time ? `${dateTime.date} ${dateTime.time}` : dateTime.date}
+          className={`task-manager-table-row__pill task-manager-table-row__pill--time is-${dateTime.tone}`}
+          title={dateTime.title}
         >
           <FigmaIcon name="calendar" size={14} className="task-manager-table-row__meta-icon" aria-hidden="true" />
           <span className="task-manager-table-row__pill-stack">
@@ -258,11 +362,11 @@ const TaskManagerTaskTableRow = memo<TaskManagerTaskTableRowProps>(({
         </span>
       </div>
       <div className="task-manager-table-row__cell" data-column-key="status">
-        {renderStatusContent(task, effectiveDate, resolvedDayStartHour)}
+        {renderStatusContent(task, effectiveDate, resolvedDayStartHour, onTaskUpdate, onProjectStatusChange)}
       </div>
       <div data-column-key="actions">
         <div className="task-manager-table-row__actions" onClick={(event) => event.stopPropagation()}>
-          {task.dateMode !== 'recurring' ? (
+          {!isRecurringTemplate ? (
             <DSGhostButton
               size="sm"
               iconOnly
@@ -277,6 +381,32 @@ const TaskManagerTaskTableRow = memo<TaskManagerTaskTableRowProps>(({
               }}
             />
           ) : null}
+          <DSGhostButton
+            size="sm"
+            iconOnly
+            icon="play"
+            className="task-manager-table-row__quick-action"
+            disabled={!canStartFocus}
+            aria-label="开始专注"
+            title={isCompleted ? '已完成任务不可专注' : isRecurringTemplate ? '请在具体日期条目发起专注' : '开始专注'}
+            onClick={() => onStartFocus?.(task)}
+          />
+          <DSGhostButton
+            size="sm"
+            iconOnly
+            icon="calendar-day"
+            className="task-manager-table-row__quick-action"
+            disabled={!canPostpone}
+            aria-label="改期到明天"
+            title={
+              canPostpone
+                ? '改期到明天'
+                : (rawDateStr && rawDateStr >= tomorrowStr ? '已在明天或更晚' : '当前任务不支持快捷改期')
+            }
+            onClick={() => {
+              void onPostpone?.(task);
+            }}
+          />
           <DSGhostButton
             size="sm"
             iconOnly
@@ -295,7 +425,7 @@ const TaskManagerTaskTableRow = memo<TaskManagerTaskTableRowProps>(({
             okText={isRecurringOccurrence ? '跳过此次' : '删除'}
             cancelText="取消"
             okButtonProps={{ danger: true }}
-            classNames={{ root: 'task-manager-paper-popconfirm' }}
+            classNames={{ root: paperFloatingPanelClassNames.popconfirm }}
           >
             <DSGhostButton
               size="sm"
@@ -320,16 +450,30 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
   logicalDate,
   dayStartHour,
   selectedTaskId = null,
+  recentlyCreatedTaskId = null,
+  externalDateSortDirection,
   onEdit,
   onView,
   onTaskUpdate,
+  onPostpone,
+  onStartFocus,
+  onQuickAdd,
   onDelete,
   onAddTask,
+  onTaskRefresh,
 }) => {
+  const { message } = App.useApp();
   const effectiveDate = logicalDate || dayjs().format('YYYY-MM-DD');
   const resolvedDayStartHour = dayStartHour ?? settings?.schedule?.dayStartHour ?? 0;
   const tableScrollbar = useTransientScrollbar();
-  const [sort, setSort] = useState<SortState>({ key: 'time', direction: 'ascend' });
+  const [sort, setSort] = useState<SortState>({
+    key: 'time',
+    direction: externalDateSortDirection ?? 'ascend',
+  });
+  const [quickAddValue, setQuickAddValue] = useState('');
+  const [quickAddSubmitting, setQuickAddSubmitting] = useState(false);
+  const quickAddInputRef = useRef<HTMLInputElement | null>(null);
+  const prevExternalDateSortRef = useRef(externalDateSortDirection);
   const headerViewportRef = useRef<HTMLDivElement | null>(null);
   const bodyScrollRef = useRef<HTMLDivElement | null>(null);
   const frameRef = useRef<HTMLDivElement | null>(null);
@@ -346,6 +490,75 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
   );
   const prevSortRef = useRef<SortState>(sort);
   const prevLengthRef = useRef<number>(sortedTasks.length);
+
+  useEffect(() => {
+    if (
+      externalDateSortDirection
+      && externalDateSortDirection !== prevExternalDateSortRef.current
+    ) {
+      prevExternalDateSortRef.current = externalDateSortDirection;
+      setSort({ key: 'time', direction: externalDateSortDirection });
+    }
+  }, [externalDateSortDirection]);
+
+  useEffect(() => {
+    if (!recentlyCreatedTaskId || !bodyScrollRef.current) return;
+    const escapedId = typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+      ? CSS.escape(recentlyCreatedTaskId)
+      : recentlyCreatedTaskId.replace(/"/g, '\\"');
+    const rowEl = bodyScrollRef.current.querySelector<HTMLElement>(`[data-task-id="${escapedId}"]`);
+    rowEl?.scrollIntoView?.({ block: 'nearest' });
+  }, [recentlyCreatedTaskId, sortedTasks]);
+
+  const notifyMessage = (type: 'warning' | 'error', text: string) => {
+    const fn = message?.[type];
+    if (typeof fn === 'function') {
+      fn(text);
+    } else {
+      staticMessage[type](text);
+    }
+  };
+
+  const handleProjectStatusChange = async (
+    task: Task,
+    nextStatus: keyof typeof PROJECT_STATUS_META,
+  ) => {
+    const currentStatus = getProjectStatus(task, effectiveDate, resolvedDayStartHour);
+    if (currentStatus === nextStatus) return;
+    if (
+      currentStatus === 'completed'
+      && nextStatus !== 'completed'
+      && hasProjectReachedTarget(task, effectiveDate, resolvedDayStartHour)
+    ) {
+      notifyMessage('warning', PROJECT_PROGRESS_FULL_BLOCK_MESSAGE);
+      return;
+    }
+    try {
+      await setProjectTaskStatus({
+        taskId: task.id,
+        date: effectiveDate,
+        status: nextStatus,
+      });
+      await onTaskRefresh?.();
+    } catch (error) {
+      console.error('Update project status failed:', error);
+      notifyMessage('error', '更新项目状态失败，请重试');
+    }
+  };
+
+  const submitQuickAdd = async () => {
+    const trimmed = quickAddValue.trim();
+    if (!trimmed || !onQuickAdd || quickAddSubmitting) return;
+    setQuickAddSubmitting(true);
+    try {
+      const result = await onQuickAdd(trimmed);
+      if (result !== null) {
+        setQuickAddValue('');
+      }
+    } finally {
+      setQuickAddSubmitting(false);
+    }
+  };
 
   useEffect(() => {
     const frame = frameRef.current;
@@ -671,6 +884,35 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
         className="task-manager-table-view__frame"
         data-testid="task-manager-list-card"
       >
+        {onQuickAdd ? (
+          <div className="tm-quickadd">
+            <FigmaIcon name="plus" size={14} className="tm-quickadd__icon" aria-hidden="true" />
+            <input
+              ref={quickAddInputRef}
+              id="tm-quickadd-input"
+              data-testid="task-manager-quickadd-input"
+              type="text"
+              className="tm-quickadd__input"
+              placeholder="快速添加任务，按 Enter 创建…"
+              value={quickAddValue}
+              disabled={quickAddSubmitting}
+              aria-label="快速添加任务"
+              onChange={(event) => setQuickAddValue(event.target.value)}
+              onKeyDown={(event) => {
+                if (isImeComposingEvent(event)) return;
+                if (event.key === 'Enter') {
+                  event.preventDefault();
+                  void submitQuickAdd();
+                } else if (event.key === 'Escape') {
+                  event.preventDefault();
+                  setQuickAddValue('');
+                  event.currentTarget.blur();
+                }
+              }}
+            />
+            <span className="tm-quickadd__hint" aria-hidden="true">Enter</span>
+          </div>
+        ) : null}
         <div
           ref={headerViewportRef}
           className="task-manager-table-header-viewport"
@@ -742,9 +984,13 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
                       resolvedDayStartHour={resolvedDayStartHour}
                       columnTemplate={fittedTable.template}
                       isSelected={Boolean(selectedTaskId && selectedTaskId === task.id)}
+                      isNew={Boolean(recentlyCreatedTaskId && recentlyCreatedTaskId === task.id)}
                       onEdit={onEdit}
                       onView={onView}
                       onTaskUpdate={onTaskUpdate}
+                      onProjectStatusChange={handleProjectStatusChange}
+                      onPostpone={onPostpone}
+                      onStartFocus={onStartFocus}
                       onDelete={onDelete}
                     />
                   ))}

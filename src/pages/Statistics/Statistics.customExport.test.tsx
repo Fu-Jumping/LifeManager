@@ -741,4 +741,121 @@ describe('Statistics custom export', () => {
       vi.useRealTimers();
     }
   });
+
+  it('B-35: forwards matching active reflectionLetters summary as aiReflection on weekly export', async () => {
+    const RealDate = Date;
+    vi.useFakeTimers({ toFake: ['Date'] });
+
+    try {
+      vi.setSystemTime(new RealDate(2026, 3, 13, 10, 0, 0));
+      const getDbSpy = vi.spyOn(dbService, 'getDB').mockResolvedValue({
+        tasks: [],
+        habits: [],
+        habitRecords: [],
+        focusLogs: [],
+        progressRecords: [],
+        countdowns: [],
+        journals: {},
+        dailyStats: [],
+        courses: [],
+        courseExceptions: [],
+        semesters: [],
+        weeklyReviews: [],
+        reflectionLetters: [
+          {
+            id: 'letter-active',
+            weekStart: '2026-04-06',
+            weekEnd: '2026-04-12',
+            generatedAt: '2026-04-12T20:00:00.000Z',
+            observations: [
+              {
+                dimension: 'focus',
+                dataStatus: 'sufficient',
+                text: '本周专注时段集中在上午。',
+                evidence: ['共 8 小时'],
+              },
+            ],
+            suggestedAction: {
+              title: '保持上午深度专注块',
+              status: 'confirmed',
+              confirmedTaskId: 'task-1',
+            },
+            encouragement: '下周继续保持节奏。',
+            privacyLevel: 'S1-local',
+            derivedFrom: ['focusLogs'],
+            createdAt: '2026-04-12T20:00:00.000Z',
+            updatedAt: '2026-04-12T20:00:00.000Z',
+            deletedAt: null,
+          },
+          {
+            id: 'letter-deleted',
+            weekStart: '2026-04-06',
+            weekEnd: '2026-04-12',
+            generatedAt: '2026-04-13T08:00:00.000Z',
+            observations: [
+              {
+                dimension: 'sleep',
+                dataStatus: 'limited',
+                text: '已删除信件不应导出。',
+                evidence: [],
+              },
+            ],
+            privacyLevel: 'S1-local',
+            derivedFrom: ['sleepRecords'],
+            createdAt: '2026-04-13T08:00:00.000Z',
+            updatedAt: '2026-04-13T08:00:00.000Z',
+            deletedAt: '2026-04-13T09:00:00.000Z',
+          },
+        ],
+        sleepRecords: [],
+        dietRecords: [],
+        waterRecords: [],
+        settings: {
+          general: { exportPath: 'C:\\Exports' },
+          schedule: { startOfWeek: 1 },
+          focus: {},
+          notifications: {},
+          interface: {},
+          diet: {},
+        },
+      } as any);
+
+      try {
+        render(
+          <App>
+            <Statistics />
+          </App>,
+        );
+
+        await waitFor(() => {
+          expect(screen.getByTestId('statistics-figma-scene')).toBeInTheDocument();
+        });
+
+        fireEvent.click(screen.getByTestId('statistics-export-button'));
+        fireEvent.click(await screen.findByTestId('stat-export-confirm'));
+
+        await waitFor(() => {
+          expect(capturedWeeklyProps.length).toBeGreaterThan(0);
+        });
+
+        expect(capturedWeeklyProps.at(-1)!.aiReflection).toEqual({
+          observations: [
+            {
+              dimension: '专注',
+              status: '数据充足',
+              text: '本周专注时段集中在上午。',
+              evidence: '共 8 小时',
+            },
+          ],
+          action: '保持上午深度专注块',
+          actionAccepted: true,
+          encouragement: '下周继续保持节奏。',
+        });
+      } finally {
+        getDbSpy.mockRestore();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

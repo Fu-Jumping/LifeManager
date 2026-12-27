@@ -14,8 +14,6 @@ vi.mock('../../../services/db', () => ({
   replaceAllData: vi.fn(),
 }));
 
-vi.mock('../../../components/ProgressTaskItem', () => ({ default: () => null }));
-
 const task = (id: string, title: string, currentCount: number): Task => ({
   id,
   title,

@@ -283,13 +283,67 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 12px;
   flex: 0 0 auto;
-  min-height: 36px;
+  min-height: 40px;
   padding: 6px 20px;
   border-bottom: 1px solid var(--lm-paper-line);
   background: var(--lm-paper-surface-subtle);
   box-sizing: border-box;
+}
+
+.task-manager-stage-head__tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+
+.task-manager-kind-switch.lm-ds-segmented {
+  padding: 2px;
+  border: 1px solid var(--lm-paper-line);
+  background: var(--lm-paper-surface);
+}
+
+.task-manager-kind-switch .lm-ds-segmented-item {
+  min-height: 24px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
+.task-manager-sort-date-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--lm-paper-line);
+  border-radius: var(--lm-ds-radius-sm, 6px);
+  background: var(--lm-paper-surface);
+  color: var(--lm-paper-text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color var(--lm-paper-motion-fast), background-color var(--lm-paper-motion-fast), color var(--lm-paper-motion-fast);
+}
+
+.task-manager-sort-date-btn:hover,
+.task-manager-sort-date-btn:focus-visible {
+  border-color: var(--lm-paper-accent-line);
+  background: var(--lm-paper-accent-soft);
+  color: var(--lm-paper-accent-strong);
+  outline: none;
+}
+
+.task-manager-sort-date-btn__arrow {
+  display: inline-flex;
+  align-items: center;
+  transition: transform 180ms ease;
+}
+
+.task-manager-sort-date-btn__arrow.is-asc {
+  transform: rotate(180deg);
 }
 
 .task-manager-scope-bar__meta {
@@ -492,6 +546,43 @@
 .task-manager-inspector__title:focus {
   background: var(--lm-paper-surface);
   box-shadow: inset 0 0 0 1px var(--lm-paper-line-strong);
+  outline: none;
+}
+
+.task-manager-inspector__desc-wrap {
+  display: block;
+  width: auto;
+  margin-inline: -8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  box-shadow: none;
+}
+
+.task-manager-inspector__desc-wrap .ant-input,
+.task-manager-inspector__desc-wrap textarea {
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  min-height: 76px;
+  padding: 7px 8px;
+  margin-inline: 0;
+  border-radius: 8px;
+  color: var(--lm-paper-text);
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.task-manager-inspector__desc-wrap .ant-input:hover,
+.task-manager-inspector__desc-wrap textarea:hover {
+  background: var(--lm-paper-fill) !important;
+}
+
+.task-manager-inspector__desc-wrap .ant-input:focus,
+.task-manager-inspector__desc-wrap textarea:focus {
+  background: var(--lm-paper-surface) !important;
+  box-shadow: inset 0 0 0 1px var(--lm-paper-line) !important;
   outline: none;
 }
 
@@ -1008,6 +1099,7 @@
 }
 
 .task-manager-view-switch {
+  position: relative;
   display: grid;
   grid-template-columns: repeat(var(--task-manager-view-count, 5), minmax(0, 1fr));
   align-items: center;
@@ -1022,8 +1114,24 @@
   overflow: hidden;
 }
 
+.task-manager-view-switch__thumb {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  left: 3px;
+  z-index: 0;
+  width: calc((100% - 6px) / var(--task-manager-view-count, 5));
+  border-radius: 7px;
+  background: var(--lm-paper-surface);
+  box-shadow: var(--lm-ds-shadow-comp-sm, 0 1px 2px rgba(43, 37, 30, 0.08));
+  transform: translateX(calc(var(--task-manager-view-index, 0) * 100%));
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+}
+
 .task-manager-view-switch__button {
   position: relative;
+  z-index: 1;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1043,11 +1151,11 @@
   text-overflow: ellipsis;
   cursor: pointer;
   white-space: nowrap;
-  transition: color 160ms ease, background-color 160ms ease, box-shadow 160ms ease;
+  transition: color 160ms ease, background-color 160ms ease;
 }
 
 .task-manager-view-switch__button:hover {
-  background: var(--lm-paper-surface-hover);
+  background: color-mix(in srgb, var(--lm-paper-surface-hover) 55%, transparent);
   color: var(--lm-paper-text);
 }
 
@@ -1057,21 +1165,13 @@
 }
 
 .task-manager-view-switch__button--active {
-  background: var(--lm-paper-surface);
+  background: transparent;
   color: var(--lm-paper-accent-strong);
   font-weight: 600;
-  box-shadow: var(--lm-ds-shadow-comp-sm, 0 1px 2px rgba(43, 37, 30, 0.08));
 }
 
-.task-manager-view-switch__button--active::after {
-  content: '';
-  position: absolute;
-  left: 12px;
-  right: 12px;
-  bottom: 1px;
-  height: 2px;
-  border-radius: 999px;
-  background: var(--lm-paper-accent);
+.task-manager-view-switch__button--active:hover {
+  background: transparent;
 }
 
 .task-manager-view-switch__icon {
@@ -1083,7 +1183,8 @@
   height: 15px;
 }
 
-.task-manager-today-progress {
+.task-manager-today-progress,
+.tm-progress-ring {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -1098,11 +1199,36 @@
   overflow: hidden;
 }
 
-.task-manager-today-progress img {
+.tm-progress-ring__chart {
   width: 26px;
   height: 26px;
   flex: 0 0 auto;
-  object-fit: contain;
+  transform: rotate(-90deg);
+}
+
+.tm-progress-ring .ring-track {
+  fill: none;
+  stroke: var(--lm-paper-line);
+  stroke-width: 4;
+}
+
+.tm-progress-ring .ring-fill {
+  fill: none;
+  stroke: var(--lm-paper-accent);
+  stroke-width: 4;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 280ms var(--lm-paper-ease);
+}
+
+.tm-progress-ring__text {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--lm-paper-text-secondary);
+  font-size: 11px;
+  line-height: 14px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .task-manager-today-progress__copy {
@@ -1231,6 +1357,69 @@
   min-width: 0;
   min-height: 0;
   overflow: hidden;
+}
+
+.tm-quickadd {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+  min-height: 40px;
+  padding: 0 24px;
+  border-bottom: 1px solid var(--lm-paper-line);
+  background: color-mix(in srgb, var(--lm-paper-surface-subtle) 58%, var(--lm-paper-surface));
+  box-sizing: border-box;
+  transition: background-color 140ms ease, box-shadow 140ms ease;
+}
+
+.tm-quickadd:focus-within {
+  background: var(--lm-paper-surface);
+  box-shadow: inset 0 -1px 0 var(--lm-paper-accent-line);
+}
+
+.tm-quickadd__icon {
+  color: var(--lm-paper-text-tertiary);
+  flex: 0 0 auto;
+}
+
+.tm-quickadd__input {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--lm-paper-text);
+  font-size: 13px;
+  line-height: 22px;
+  padding: 8px 0;
+  outline: none;
+}
+
+.tm-quickadd__input::placeholder {
+  color: var(--lm-paper-text-tertiary);
+}
+
+.tm-quickadd__hint {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border: 1px solid var(--lm-paper-line);
+  border-radius: 5px;
+  background: var(--lm-paper-surface);
+  color: var(--lm-paper-text-tertiary);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes task-manager-row-flash {
+  0% {
+    background: var(--lm-paper-accent-soft);
+  }
+  100% {
+    background: var(--lm-paper-surface);
+  }
+}
+
+.task-manager-table-row--new {
+  animation: task-manager-row-flash 1.6s ease-out;
 }
 
 .task-manager-table-header,
@@ -1516,8 +1705,58 @@
   font-variant-numeric: tabular-nums;
 }
 
+.task-manager-table-row__pill--time.is-today {
+  --pill-color: var(--lm-paper-accent);
+  color: var(--lm-paper-accent-strong);
+  font-weight: 600;
+}
+
+.task-manager-table-row__pill--time.is-tomorrow {
+  --pill-color: var(--lm-ds-info-base, #3b82f6);
+}
+
+.task-manager-table-row__pill--time.is-overdue {
+  --pill-color: var(--lm-paper-danger);
+  color: var(--lm-paper-danger);
+  font-weight: 600;
+}
+
+.task-manager-table-row__pill--time.is-soon {
+  --pill-color: var(--lm-ds-warning-base, #c27803);
+}
+
+.task-manager-table-row__pill--time.is-none {
+  --pill-color: var(--lm-paper-line);
+  color: var(--lm-paper-text-tertiary);
+}
+
 .task-manager-table-row__pill--status {
   --pill-color: var(--lm-paper-accent);
+}
+
+.task-manager-table-row__pill--status-btn {
+  cursor: pointer;
+  font-family: inherit;
+  transition: border-color var(--lm-paper-motion-fast), background-color var(--lm-paper-motion-fast), box-shadow var(--lm-paper-motion-fast);
+}
+
+.task-manager-table-row__pill--status-btn:hover,
+.task-manager-table-row__pill--status-btn:focus-visible {
+  border-color: var(--pill-color);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--pill-color) 18%, transparent);
+  outline: none;
+}
+
+.task-manager-table-row__status-chevron {
+  opacity: 0.65;
+  flex: 0 0 auto;
+}
+
+.task-manager-status-menu__item {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
 }
 
 .task-manager-table-row__pill--plain {
@@ -1580,6 +1819,23 @@
   align-items: center;
   gap: 6px;
   min-width: 0;
+}
+
+.task-manager-table-row__quick-action {
+  opacity: 0;
+  transition: opacity 150ms ease, border-color var(--lm-paper-motion-fast), background-color var(--lm-paper-motion-fast), color var(--lm-paper-motion-fast);
+}
+
+.task-manager-table-row:hover .task-manager-table-row__quick-action,
+.task-manager-table-row:focus-within .task-manager-table-row__quick-action,
+.task-manager-table-row--selected .task-manager-table-row__quick-action {
+  opacity: 1;
+}
+
+@media (hover: none), (max-width: 1180px) {
+  .task-manager-table-row__quick-action {
+    opacity: 1;
+  }
 }
 
 .task-manager-figma-scene .task-manager-table-row__actions .lm-ds-ghost-btn,
@@ -2113,6 +2369,13 @@
   outline-offset: -1px;
 }
 
+.task-manager-calendar__task--selected {
+  border-color: var(--lm-paper-accent);
+  background: var(--lm-paper-accent-soft);
+  box-shadow: 0 0 0 1px var(--lm-paper-accent-line);
+  font-weight: 600;
+}
+
 .task-manager-calendar__task--completed span:not(.task-manager-calendar__status-dot) {
   color: var(--lm-paper-text-tertiary);
   text-decoration: line-through;
@@ -2416,6 +2679,16 @@
   display: flex;
   box-sizing: border-box;
   border-bottom: 1px solid var(--lm-paper-line);
+}
+
+.tm-selected-row,
+.task-manager-gantt__row--selected {
+  background: var(--lm-paper-accent-soft);
+}
+
+.task-manager-gantt__row--selected .task-manager-gantt__row-label {
+  background: color-mix(in srgb, var(--lm-paper-accent-soft) 72%, var(--lm-paper-surface-subtle));
+  box-shadow: inset 3px 0 0 var(--lm-paper-accent);
 }
 
 .task-manager-gantt__row-label {
@@ -3052,9 +3325,36 @@ html[data-color-mode='dark'] .task-manager-view-switch {
   background: var(--lm-paper-surface-subtle);
 }
 
-html[data-color-mode='dark'] .task-manager-view-switch__button--active {
+html[data-color-mode='dark'] .task-manager-view-switch__thumb {
   background: var(--lm-paper-surface-elevated);
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.36), inset 0 0 0 1px var(--lm-paper-line);
+}
+
+html[data-color-mode='dark'] .task-manager-view-switch__button--active {
+  background: transparent;
+  box-shadow: none;
+}
+
+html[data-color-mode='dark'] .tm-quickadd {
+  background: color-mix(in srgb, var(--lm-paper-surface-subtle) 78%, var(--lm-paper-surface));
+}
+
+html[data-color-mode='dark'] .tm-quickadd:focus-within {
+  background: var(--lm-paper-surface);
+}
+
+html[data-color-mode='dark'] .task-manager-kind-switch.lm-ds-segmented {
+  background: var(--lm-paper-surface-elevated);
+}
+
+html[data-color-mode='dark'] .task-manager-sort-date-btn {
+  background: var(--lm-paper-surface-elevated);
+}
+
+html[data-color-mode='dark'] .task-manager-calendar__task--selected,
+html[data-color-mode='dark'] .tm-selected-row,
+html[data-color-mode='dark'] .task-manager-gantt__row--selected {
+  background: var(--lm-paper-accent-soft);
 }
 
 html[data-color-mode='dark'] .task-manager-table-header {
@@ -3206,7 +3506,10 @@ html[data-color-mode='dark'] .task-manager-empty-state__icon {
   .task-manager-inspector__delete-btn,
   .task-manager-toolbar__rail-toggle,
   .task-manager-view-switch__button,
-  .task-manager-view-switch__indicator,
+  .task-manager-view-switch__thumb,
+  .task-manager-sort-date-btn__arrow,
+  .tm-progress-ring .ring-fill,
+  .task-manager-table-row__quick-action,
   .task-manager-toolbar__filter-arrow,
   .task-manager-table-header__resize-handle::after,
   .task-manager-progress-bar__fill,
