@@ -2,7 +2,8 @@
   const params = new URLSearchParams(window.location.search);
   const isNotesExportView = params.get('notes-export') === '1';
   const isFocusFloatingView = params.get('focusFloating') === '1';
-  const isStandaloneRendererEntry = isNotesExportView || isFocusFloatingView;
+  const isFocusLockOverlayView = params.get('focusLockOverlay') === '1';
+  const isStandaloneRendererEntry = isNotesExportView || isFocusFloatingView || isFocusLockOverlayView;
 
   const applySnapshot = (snapshot) => {
     if (!snapshot) return;

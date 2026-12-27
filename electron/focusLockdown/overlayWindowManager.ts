@@ -2,6 +2,7 @@ import type {
   BrowserWindow as ElectronBrowserWindow,
   BrowserWindowConstructorOptions,
   Display,
+  Input,
 } from 'electron';
 import type { FocusLockBlockedAppEvent, FocusLockSnapshot } from '../../src/shared/focusLockTypes';
 import type { FocusSessionSnapshot } from '../../src/shared/focusSessionTypes';
@@ -16,6 +17,8 @@ type BrowserWindowCtor = new (options: BrowserWindowConstructorOptions) => Elect
 interface ScreenLike {
   getAllDisplays: () => Display[];
   getDisplayMatching?: (rect: { x: number; y: number; width: number; height: number }) => Display;
+  getDisplayNearestPoint?: (point: { x: number; y: number }) => Display;
+  getCursorScreenPoint?: () => { x: number; y: number };
   getPrimaryDisplay: () => Display;
   on?: {
     (event: 'display-added', listener: (...args: unknown[]) => void): unknown;
@@ -66,19 +69,55 @@ const safeSend = (win: ElectronBrowserWindow | null | undefined, channel: string
   }
 };
 
+export const isBlockedOverlayShortcut = (input: Partial<Input>): boolean => {
+  const keyLower = typeof input.key === 'string' ? input.key.toLowerCase() : '';
+  const ctrlOrMeta = Boolean(input.control || input.meta);
+  return (
+    (Boolean(input.alt) && keyLower === 'f4')
+    || (Boolean(input.alt) && (keyLower === ' ' || keyLower === 'space' || keyLower === 'spacebar'))
+    || keyLower === 'f5'
+    || keyLower === 'f11'
+    || keyLower === 'f12'
+    || (ctrlOrMeta && (keyLower === 'r' || keyLower === 'w' || keyLower === 'q'))
+    || (ctrlOrMeta && Boolean(input.shift) && keyLower === 'i')
+    || (Boolean(input.meta) && Boolean(input.alt) && keyLower === 'i')
+    || (Boolean(input.control) && Boolean(input.meta) && keyLower === 'f')
+    || (Boolean(input.meta) && (keyLower === 'h' || keyLower === 'm'))
+  );
+};
+
 export const createOverlayWindowManager = (
   deps: OverlayWindowManagerDeps,
 ): OverlayWindowManager => {
   const secondaryOverlays = new Map<number, ElectronBrowserWindow>();
-  let blockedAppOverlay: ElectronBrowserWindow | null = null;
+  const blockedAppOverlays = new Map<number, ElectronBrowserWindow>();
   let offscreenEnabled = false;
+  let blockedAppOverlayActive = false;
+  let lastBlockedEvent: FocusLockBlockedAppEvent | null = null;
+  let syncGeneration = 0;
+  let nudgeGeneration = 0;
   let disposed = false;
+
+  const destroyWindowForce = (win: ElectronBrowserWindow | null | undefined): void => {
+    if (!win || win.isDestroyed()) return;
+    try {
+      win.setClosable?.(true);
+    } catch {
+      // ignore
+    }
+    try {
+      win.destroy();
+    } catch {
+      // ignore
+    }
+  };
 
   const createOverlayWindow = async (
     display: Display,
     kind: 'secondary' | 'nudge',
+    isStillCurrent: () => boolean,
   ): Promise<ElectronBrowserWindow | null> => {
-    if (disposed) return null;
+    if (disposed || !isStillCurrent()) return null;
     const { x, y, width, height } = display.bounds;
     const bgColor = deps.getBackgroundColor?.() ?? '#161513';
     const win = new deps.BrowserWindowCtor({
@@ -114,6 +153,12 @@ export const createOverlayWindowManager = (
       requiredQueryParams: { focusLockOverlay: '1' },
     });
 
+    wc?.on?.('before-input-event', (event, input) => {
+      if (isBlockedOverlayShortcut(input)) {
+        event.preventDefault();
+      }
+    });
+
     win.setAlwaysOnTop(true, 'screen-saver');
     if (typeof win.setVisibleOnAllWorkspaces === 'function') {
       try {
@@ -124,54 +169,46 @@ export const createOverlayWindowManager = (
     }
 
     win.on('close', (event) => {
-      if (!disposed && (offscreenEnabled || blockedAppOverlay === win)) {
+      if (
+        !disposed
+        && ((kind === 'secondary' && offscreenEnabled)
+          || (kind === 'nudge' && blockedAppOverlayActive))
+      ) {
         event.preventDefault();
       }
     });
 
     win.on('closed', () => {
       unregisterAuxiliaryWindowSender(wc);
-      if (blockedAppOverlay === win) {
-        blockedAppOverlay = null;
-      }
       for (const [displayId, existing] of secondaryOverlays.entries()) {
         if (existing === win) {
           secondaryOverlays.delete(displayId);
+        }
+      }
+      for (const [displayId, existing] of blockedAppOverlays.entries()) {
+        if (existing === win) {
+          blockedAppOverlays.delete(displayId);
         }
       }
     });
 
     try {
       await deps.loadWindowUrl(win, { focusLockOverlay: '1', overlayKind: kind });
-      if (disposed || win.isDestroyed()) {
-        if (!win.isDestroyed()) {
-          win.destroy();
-        }
+      if (disposed || win.isDestroyed() || !isStillCurrent()) {
+        destroyWindowForce(win);
         return null;
       }
       win.setBounds({ x, y, width, height });
-      win.show();
+      if (kind === 'secondary' && typeof win.showInactive === 'function') {
+        win.showInactive();
+      } else {
+        win.show();
+      }
       return win;
     } catch (error) {
       console.error('[focusLockOverlay] Failed to load overlay window:', error);
-      if (!win.isDestroyed()) {
-        win.destroy();
-      }
+      destroyWindowForce(win);
       return null;
-    }
-  };
-
-  const destroyWindowForce = (win: ElectronBrowserWindow | null | undefined): void => {
-    if (!win || win.isDestroyed()) return;
-    try {
-      win.setClosable?.(true);
-    } catch {
-      // ignore
-    }
-    try {
-      win.destroy();
-    } catch {
-      // ignore
     }
   };
 
@@ -187,7 +224,27 @@ export const createOverlayWindowManager = (
     return deps.screen.getPrimaryDisplay().id;
   };
 
+  const getPreferredActiveDisplayId = (): number => {
+    if (
+      typeof deps.screen.getCursorScreenPoint === 'function'
+      && typeof deps.screen.getDisplayNearestPoint === 'function'
+    ) {
+      try {
+        const pt = deps.screen.getCursorScreenPoint();
+        const nearest = deps.screen.getDisplayNearestPoint(pt);
+        if (nearest) {
+          return nearest.id;
+        }
+      } catch {
+        // fallback below
+      }
+    }
+    return deps.screen.getPrimaryDisplay().id;
+  };
+
   const syncSecondaryOffscreenOverlays = async (enabled: boolean): Promise<void> => {
+    syncGeneration += 1;
+    const myGen = syncGeneration;
     offscreenEnabled = enabled && !disposed;
     if (!offscreenEnabled) {
       for (const win of Array.from(secondaryOverlays.values())) {
@@ -209,7 +266,12 @@ export const createOverlayWindowManager = (
       }
     }
 
+    const isStillCurrent = () => !disposed && offscreenEnabled && syncGeneration === myGen;
+
     for (const display of targetDisplays) {
+      if (!isStillCurrent()) {
+        return;
+      }
       const existing = secondaryOverlays.get(display.id);
       if (existing && !existing.isDestroyed()) {
         existing.setBounds(display.bounds);
@@ -217,39 +279,97 @@ export const createOverlayWindowManager = (
         existing.showInactive?.();
         continue;
       }
-      const created = await createOverlayWindow(display, 'secondary');
-      if (created && offscreenEnabled) {
-        secondaryOverlays.set(display.id, created);
-      } else if (created) {
+      const created = await createOverlayWindow(display, 'secondary', isStillCurrent);
+      if (!created) {
+        continue;
+      }
+      if (!isStillCurrent()) {
         destroyWindowForce(created);
+        return;
+      }
+      const raced = secondaryOverlays.get(display.id);
+      if (raced && raced !== created) {
+        destroyWindowForce(raced);
+      }
+      secondaryOverlays.set(display.id, created);
+    }
+  };
+
+  const showBlockedAppOverlay = async (event: FocusLockBlockedAppEvent): Promise<void> => {
+    if (disposed) return;
+    nudgeGeneration += 1;
+    const myGen = nudgeGeneration;
+    blockedAppOverlayActive = true;
+    lastBlockedEvent = event;
+
+    const allDisplays = deps.screen.getAllDisplays();
+    const rawTargets = allDisplays.length > 0 ? allDisplays : [deps.screen.getPrimaryDisplay()];
+    const activeDisplayId = getPreferredActiveDisplayId();
+    // 将活跃鼠标/焦点所在屏排在最前，同时覆盖全部显示器，避免副屏受限软件绕过遮罩
+    const targetDisplays = [...rawTargets].sort((a, b) => {
+      if (a.id === activeDisplayId) return -1;
+      if (b.id === activeDisplayId) return 1;
+      return 0;
+    });
+    const targetIds = new Set(targetDisplays.map((d) => d.id));
+
+    for (const [id, win] of Array.from(blockedAppOverlays.entries())) {
+      if (!targetIds.has(id) || win.isDestroyed()) {
+        destroyWindowForce(win);
+        blockedAppOverlays.delete(id);
+      }
+    }
+
+    const isStillCurrent = () => !disposed && blockedAppOverlayActive && nudgeGeneration === myGen;
+
+    for (const display of targetDisplays) {
+      if (!isStillCurrent()) {
+        return;
+      }
+      const existing = blockedAppOverlays.get(display.id);
+      if (existing && !existing.isDestroyed()) {
+        existing.setBounds(display.bounds);
+        existing.setAlwaysOnTop(true, 'screen-saver');
+        existing.show();
+        continue;
+      }
+      const created = await createOverlayWindow(display, 'nudge', isStillCurrent);
+      if (!created) {
+        continue;
+      }
+      if (!isStillCurrent()) {
+        destroyWindowForce(created);
+        return;
+      }
+      const raced = blockedAppOverlays.get(display.id);
+      if (raced && raced !== created) {
+        destroyWindowForce(raced);
+      }
+      blockedAppOverlays.set(display.id, created);
+    }
+
+    if (isStillCurrent()) {
+      const preferredWin =
+        blockedAppOverlays.get(activeDisplayId)
+        ?? blockedAppOverlays.get(targetDisplays[0]?.id ?? -1);
+      if (preferredWin && !preferredWin.isDestroyed()) {
+        preferredWin.focus?.();
       }
     }
   };
 
-  const showBlockedAppOverlay = async (_event: FocusLockBlockedAppEvent): Promise<void> => {
-    if (disposed) return;
-    const primary = deps.screen.getPrimaryDisplay();
-    if (blockedAppOverlay && !blockedAppOverlay.isDestroyed()) {
-      blockedAppOverlay.setBounds(primary.bounds);
-      blockedAppOverlay.setAlwaysOnTop(true, 'screen-saver');
-      blockedAppOverlay.show();
-      blockedAppOverlay.focus();
-      return;
-    }
-    const created = await createOverlayWindow(primary, 'nudge');
-    if (created) {
-      blockedAppOverlay = created;
-      created.focus();
-    }
-  };
-
   const hideBlockedAppOverlay = (): void => {
-    const target = blockedAppOverlay;
-    blockedAppOverlay = null;
-    destroyWindowForce(target);
+    nudgeGeneration += 1;
+    blockedAppOverlayActive = false;
+    lastBlockedEvent = null;
+    for (const win of Array.from(blockedAppOverlays.values())) {
+      destroyWindowForce(win);
+    }
+    blockedAppOverlays.clear();
   };
 
   const hideAll = (): void => {
+    syncGeneration += 1;
     offscreenEnabled = false;
     for (const win of Array.from(secondaryOverlays.values())) {
       destroyWindowForce(win);
@@ -262,6 +382,9 @@ export const createOverlayWindowManager = (
     if (offscreenEnabled) {
       void syncSecondaryOffscreenOverlays(true);
     }
+    if (blockedAppOverlayActive && lastBlockedEvent) {
+      void showBlockedAppOverlay(lastBlockedEvent);
+    }
   };
 
   deps.screen.on?.('display-added', onDisplayChanged);
@@ -273,8 +396,8 @@ export const createOverlayWindowManager = (
     for (const win of secondaryOverlays.values()) {
       if (!win.isDestroyed()) list.push(win);
     }
-    if (blockedAppOverlay && !blockedAppOverlay.isDestroyed()) {
-      list.push(blockedAppOverlay);
+    for (const win of blockedAppOverlays.values()) {
+      if (!win.isDestroyed()) list.push(win);
     }
     return list;
   };

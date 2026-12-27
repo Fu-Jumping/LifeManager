@@ -230,3 +230,45 @@ export const assertTrustedMainOrFocusAuxiliarySender = (
 
   throw new Error(`未授权的窗口尝试调用接口：${channel}`);
 };
+
+/**
+ * 严格 fail-closed 校验仅允许主窗口或笔记导出窗口（notes-export=1）顶层页面调用的 IPC。
+ * 拒绝 focus-floating、focus-lock-overlay、未知窗口、子框架及空 URL。
+ */
+export const assertTrustedMainOrNotesExportSender = (
+  event: IpcEventLike | null | undefined,
+  channel: string,
+): void => {
+  if (ipcSenderGuardBypassForTests) {
+    return;
+  }
+
+  const sender = event?.sender;
+  if (!isSenderAlive(sender)) {
+    throw new Error(`未授权的来源尝试调用窗口接口：${channel}`);
+  }
+
+  assertTopLevelSenderFrame(event, channel);
+
+  const rawUrl = readVerifiedSenderUrl(sender, channel);
+  const { allowedOrigins, allowedFilePaths } = resolveDefaultAllowedNavigationTargets();
+
+  if (isSenderAlive(mainWebContents) && sender === mainWebContents && !auxiliaryWebContents.has(sender)) {
+    if (
+      isAllowedAppNavigation(rawUrl, allowedOrigins, allowedFilePaths)
+      && !hasAuxiliaryQueryParam(rawUrl)
+    ) {
+      return;
+    }
+    throw new Error(`未授权的主窗口页面地址尝试调用接口：${channel}`);
+  }
+
+  if (auxiliaryWebContents.get(sender) === 'notes-export') {
+    if (isAllowedAppNavigation(rawUrl, allowedOrigins, allowedFilePaths, { 'notes-export': '1' })) {
+      return;
+    }
+    throw new Error(`未授权的导出窗口页面地址尝试调用接口：${channel}`);
+  }
+
+  throw new Error(`未授权的窗口尝试调用接口：${channel}`);
+};

@@ -76,6 +76,7 @@ type JournalLibraryErrorCode =
   | 'INVALID_DATE'
   | 'INVALID_PATH'
   | 'ENTRY_NOT_FOUND'
+  | 'FOCUS_LOCK_BLOCKED'
   | 'JOURNAL_LIBRARY_UNKNOWN_ERROR';
 
 type JournalLibraryError = Error & { code?: JournalLibraryErrorCode };
@@ -1091,9 +1092,35 @@ const ensureMirrorForEntry = async (rootPath: string, date: string, entry: Daily
   return syncLatestJournalMirrorDetailed(rootPath, date);
 };
 
-export const setupJournalLibraryHandlers = () => {
-  registerHandle('journal-library:read-dir', async () => {
+export interface SetupJournalLibraryHandlersOptions {
+  checkExternalOpenGate?: () => { allowed: boolean; reason?: string };
+}
+
+let journalExternalOpenGate: (() => { allowed: boolean; reason?: string }) | null = null;
+
+const assertJournalExternalOpenAllowed = (): void => {
+  const decision = journalExternalOpenGate?.();
+  if (decision && !decision.allowed) {
+    throw createJournalLibraryError(
+      'FOCUS_LOCK_BLOCKED',
+      decision.reason ?? '当前处于离屏锁屏模式，暂不允许打开外部文件或资源管理器',
+    );
+  }
+};
+
+const assertJournalReadSender = (event: unknown, channel: string): void => {
+  const ev = event as { sender?: unknown; senderFrame?: unknown } | null | undefined;
+  if (process.env.VITEST && !ev?.sender) {
+    return;
+  }
+  assertMainWindowSender(ev as Parameters<typeof assertMainWindowSender>[0], channel);
+};
+
+export const setupJournalLibraryHandlers = (options?: SetupJournalLibraryHandlersOptions) => {
+  journalExternalOpenGate = options?.checkExternalOpenGate ?? null;
+  registerHandle('journal-library:read-dir', async (event) => {
     try {
+      assertJournalReadSender(event, 'journal-library:read-dir');
       const root = getJournalRoot();
       const journals = getMainDB().data.journals || {};
       const tree = buildJournalTree(journals, root);
@@ -1111,8 +1138,9 @@ export const setupJournalLibraryHandlers = () => {
     }
   });
 
-  registerHandle('journal-library:read-file', async (_event, filePath: string) => {
+  registerHandle('journal-library:read-file', async (event, filePath: string) => {
     try {
+      assertJournalReadSender(event, 'journal-library:read-file');
       const root = getJournalRoot();
       const date = await getJournalDateFromPath(filePath, root);
       const entry = getJournalEntryByDate(date);
@@ -1309,8 +1337,9 @@ export const setupJournalLibraryHandlers = () => {
     },
   );
 
-  registerHandle('journal-library:get-meta', async () => {
+  registerHandle('journal-library:get-meta', async (event) => {
     try {
+      assertJournalReadSender(event, 'journal-library:get-meta');
       const journals = getMainDB().data.journals || {};
       const canonicalRecords = collectCanonicalJournalRecords(journals);
       const meta = Object.fromEntries(
@@ -1388,8 +1417,9 @@ export const setupJournalLibraryHandlers = () => {
     },
   );
 
-  registerHandle('journal-library:search', async (_event, query: string, options?: { limit?: number }) => {
+  registerHandle('journal-library:search', async (event, query: string, options?: { limit?: number }) => {
     try {
+      assertJournalReadSender(event, 'journal-library:search');
       const root = getJournalRoot();
       const results = searchJournalEntries(getMainDB().data.journals || {}, query, options, root);
       return { success: true, results };
@@ -1398,13 +1428,15 @@ export const setupJournalLibraryHandlers = () => {
     }
   });
 
-  registerHandle('journal-library:get-root', async () => {
+  registerHandle('journal-library:get-root', async (event) => {
+    assertJournalReadSender(event, 'journal-library:get-root');
     return ensureJournalRootExists();
   });
 
   registerHandle('journal-library:open-root', async (event) => {
     try {
       assertMainWindowSender(event, 'journal-library:open-root');
+      assertJournalExternalOpenAllowed();
       const root = await ensureJournalRootExists();
       const result = await shell.openPath(root);
       if (result) {
@@ -1419,6 +1451,7 @@ export const setupJournalLibraryHandlers = () => {
   registerHandle('journal-library:open-path', async (event, targetPath: string) => {
     try {
       assertMainWindowSender(event, 'journal-library:open-path');
+      assertJournalExternalOpenAllowed();
       const root = await ensureJournalRootExists();
       const safePath = await resolvePathInRoot(targetPath, root);
       const realRoot = await fs.realpath(root).catch(() => path.resolve(root));
@@ -1440,8 +1473,10 @@ export const setupJournalLibraryHandlers = () => {
     }
   });
 
-  registerHandle('journal-library:reveal', async (_event, filePath: string) => {
+  registerHandle('journal-library:reveal', async (event, filePath: string) => {
     try {
+      assertMainWindowSender(event, 'journal-library:reveal');
+      assertJournalExternalOpenAllowed();
       const root = getJournalRoot();
       const date = await getJournalDateFromPath(filePath, root);
       const entry = getJournalEntryByDate(date);

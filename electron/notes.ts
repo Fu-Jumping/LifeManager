@@ -14,6 +14,7 @@ import {
   registerAuxiliaryWindowSender,
   unregisterAuxiliaryWindowSender,
 } from './ipcSenderGuard';
+import * as ipcSenderGuardModule from './ipcSenderGuard';
 import { fileURLToPath } from 'node:url';
 import { toAppUserFriendlyError } from '../src/shared/userFacingErrors';
 import type {
@@ -1578,7 +1579,51 @@ export function resolveAuthorizedExportNoteMediaPaths(
   return authorized;
 }
 
-export const setupNotesHandlers = () => {
+export interface SetupNotesHandlersOptions {
+  checkExternalOpenGate?: () => { allowed: boolean; reason?: string };
+}
+
+let notesExternalOpenGate: (() => { allowed: boolean; reason?: string }) | null = null;
+
+const assertNotesExternalOpenAllowed = (): void => {
+  const decision = notesExternalOpenGate?.();
+  if (decision && !decision.allowed) {
+    throw Object.assign(
+      new Error(decision.reason ?? '当前处于离屏锁屏模式，暂不允许打开外部文件或系统对话框'),
+      { code: 'FOCUS_LOCK_BLOCKED' },
+    );
+  }
+};
+
+const assertNotesReadSender = (
+  event: unknown,
+  channel: string,
+  allowNotesExport = false,
+): void => {
+  const ev = event as { sender?: unknown; senderFrame?: unknown } | null | undefined;
+  if (process.env.VITEST && !ev?.sender) {
+    return;
+  }
+  if (allowNotesExport) {
+    let exportGuard: ((evArg: unknown, ch: string) => void) | undefined;
+    try {
+      exportGuard = ipcSenderGuardModule.assertTrustedMainOrNotesExportSender as
+        | ((evArg: unknown, ch: string) => void)
+        | undefined;
+    } catch {
+      // Vitest partial module mock 未导出 assertTrustedMainOrNotesExportSender 时保持兼容
+      return;
+    }
+    if (typeof exportGuard === 'function') {
+      exportGuard(ev, channel);
+    }
+    return;
+  }
+  assertMainWindowSender(ev as Parameters<typeof assertMainWindowSender>[0], channel);
+};
+
+export const setupNotesHandlers = (options?: SetupNotesHandlersOptions) => {
+  notesExternalOpenGate = options?.checkExternalOpenGate ?? null;
   notesHandlersRegistered = true;
   try {
     startNotesWatcher(getNotesRoot());
@@ -1586,8 +1631,9 @@ export const setupNotesHandlers = () => {
     // Best-effort initial watch setup.
   }
 
-  registerHandle('notes:read-meta', async () => {
+  registerHandle('notes:read-meta', async (event) => {
     try {
+      assertNotesReadSender(event, 'notes:read-meta');
       const root = await ensureRootExists();
       const detail = await runInNotesRootQueue(root, () => readNotesMetaDetailedFromRoot(root));
       if (detail.status === 'unreadable') {
@@ -1675,8 +1721,9 @@ export const setupNotesHandlers = () => {
     },
   );
 
-  registerHandle('notes:read-dir', async () => {
+  registerHandle('notes:read-dir', async (event) => {
     try {
+      assertNotesReadSender(event, 'notes:read-dir');
       const root = await ensureRootExists();
       const tree = await runInNotesRootQueue(root, () => buildFileTree(root));
       return { success: true, rootPath: root, data: tree };
@@ -1696,8 +1743,9 @@ export const setupNotesHandlers = () => {
     }
   };
 
-  registerHandle('notes:read-file', async (_event, filePath: string) => {
+  registerHandle('notes:read-file', async (event, filePath: string) => {
     try {
+      assertNotesReadSender(event, 'notes:read-file', true);
       const root = await ensureRootExists();
       if (typeof filePath !== 'string' || !filePath.trim()) {
         throw createNotesError('INVALID_PATH', '名称不能为空');
@@ -2355,6 +2403,7 @@ export const setupNotesHandlers = () => {
   registerHandle('notes:export-markdown', async (event, filePath: string, defaultFileName?: string) => {
     try {
       assertMainWindowSender(event, 'notes:export-markdown');
+      assertNotesExternalOpenAllowed();
     } catch (error) {
       return toErrorResult(error, '导出 Markdown 失败');
     }
@@ -2589,8 +2638,10 @@ export const setupNotesHandlers = () => {
     }
   });
 
-  registerHandle('notes:reveal', async (_event, filePath: string) => {
+  registerHandle('notes:reveal', async (event, filePath: string) => {
     try {
+      assertMainWindowSender(event, 'notes:reveal');
+      assertNotesExternalOpenAllowed();
       const root = await ensureRootExists();
       const safePath = resolvePathInRoot(filePath, root);
       assertNotRootOrInternalNotePath(safePath, root, { allowRoot: true, allowConflictBackup: true });
@@ -2605,6 +2656,7 @@ export const setupNotesHandlers = () => {
   registerHandle('notes:open-path', async (event, targetPath: string) => {
     try {
       assertMainWindowSender(event, 'notes:open-path');
+      assertNotesExternalOpenAllowed();
       const root = await ensureRootExists();
       const safePath = resolvePathInRoot(targetPath, root);
       assertNotRootOrInternalNotePath(safePath, root, { allowRoot: true, allowConflictBackup: true });
@@ -2693,6 +2745,7 @@ export const setupNotesHandlers = () => {
   registerHandle('notes:export-pdf', async (event, options: { filePath: string }) => {
     try {
       assertMainWindowSender(event, 'notes:export-pdf');
+      assertNotesExternalOpenAllowed();
     } catch (error) {
       return toErrorResult(error, 'Failed to export PDF');
     }
@@ -2765,7 +2818,8 @@ export const setupNotesHandlers = () => {
     }
   });
 
-  registerHandle('notes:get-root', async () => {
+  registerHandle('notes:get-root', async (event) => {
+    assertNotesReadSender(event, 'notes:get-root');
     return getNotesRoot();
   });
 
@@ -2879,8 +2933,9 @@ export const setupNotesHandlers = () => {
     },
   );
 
-  registerHandle('notes:search', async (_event, query: string, options?: { limit?: number }) => {
+  registerHandle('notes:search', async (event, query: string, options?: { limit?: number }) => {
     try {
+      assertNotesReadSender(event, 'notes:search');
       const root = await ensureRootExists();
       const results = await searchNotes(root, query, options);
       return { success: true, results };

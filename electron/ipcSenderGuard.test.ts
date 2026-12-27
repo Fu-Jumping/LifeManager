@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   assertMainWindowSender,
   assertTrustedMainOrFloatingSender,
+  assertTrustedMainOrFocusAuxiliarySender,
+  assertTrustedMainOrNotesExportSender,
   registerAuxiliaryWindowSender,
   registerMainWindowSender,
   resetIpcSenderRegistryForTests,
@@ -203,5 +205,64 @@ describe('AUD-020 ipcSenderGuard fail-closed contract', () => {
     expect(() =>
       assertMainWindowSender({ sender: mainFileSender, senderFrame: { parent: null } }, 'db:write'),
     ).not.toThrow();
+  });
+
+  it('assertTrustedMainOrFocusAuxiliarySender permits main, focus-floating, and focus-lock-overlay while rejecting notes-export and mismatched URLs', () => {
+    const mainSender = { getURL: () => 'http://localhost:5173/', isDestroyed: () => false };
+    const floatingSender = { getURL: () => 'http://localhost:5173/?focusFloating=1', isDestroyed: () => false };
+    const overlaySender = { getURL: () => 'http://localhost:5173/?focusLockOverlay=1&overlayKind=nudge', isDestroyed: () => false };
+    const tamperedOverlaySender = { getURL: () => 'http://localhost:5173/', isDestroyed: () => false };
+    const notesExportSender = { getURL: () => 'http://localhost:5173/?notes-export=1', isDestroyed: () => false };
+
+    registerMainWindowSender(mainSender);
+    registerAuxiliaryWindowSender(floatingSender, 'focus-floating');
+    registerAuxiliaryWindowSender(overlaySender, 'focus-lock-overlay');
+    registerAuxiliaryWindowSender(tamperedOverlaySender, 'focus-lock-overlay');
+    registerAuxiliaryWindowSender(notesExportSender, 'notes-export');
+
+    expect(() =>
+      assertTrustedMainOrFocusAuxiliarySender({ sender: mainSender, senderFrame: { parent: null } }, 'focus-session:get-snapshot'),
+    ).not.toThrow();
+    expect(() =>
+      assertTrustedMainOrFocusAuxiliarySender({ sender: floatingSender, senderFrame: { parent: null } }, 'focus-session:get-snapshot'),
+    ).not.toThrow();
+    expect(() =>
+      assertTrustedMainOrFocusAuxiliarySender({ sender: overlaySender, senderFrame: { parent: null } }, 'app:get-startup-theme-snapshot'),
+    ).not.toThrow();
+
+    expect(() =>
+      assertTrustedMainOrFocusAuxiliarySender({ sender: tamperedOverlaySender, senderFrame: { parent: null } }, 'focus-session:get-snapshot'),
+    ).toThrow(/未授权/);
+    expect(() =>
+      assertTrustedMainOrFocusAuxiliarySender({ sender: notesExportSender, senderFrame: { parent: null } }, 'focus-session:get-snapshot'),
+    ).toThrow(/未授权/);
+    expect(() =>
+      assertTrustedMainOrFocusAuxiliarySender({ sender: overlaySender, senderFrame: { parent: {} } }, 'focus-session:get-snapshot'),
+    ).toThrow(/子框架/);
+  });
+
+  it('assertTrustedMainOrNotesExportSender permits main and notes-export=1 only while rejecting focus-floating and focus-lock-overlay', () => {
+    const mainSender = { getURL: () => 'http://localhost:5173/', isDestroyed: () => false };
+    const notesExportSender = { getURL: () => 'http://localhost:5173/?notes-export=1&filePath=a.md', isDestroyed: () => false };
+    const overlaySender = { getURL: () => 'http://localhost:5173/?focusLockOverlay=1', isDestroyed: () => false };
+    const floatingSender = { getURL: () => 'http://localhost:5173/?focusFloating=1', isDestroyed: () => false };
+
+    registerMainWindowSender(mainSender);
+    registerAuxiliaryWindowSender(notesExportSender, 'notes-export');
+    registerAuxiliaryWindowSender(overlaySender, 'focus-lock-overlay');
+    registerAuxiliaryWindowSender(floatingSender, 'focus-floating');
+
+    expect(() =>
+      assertTrustedMainOrNotesExportSender({ sender: mainSender, senderFrame: { parent: null } }, 'notes:read-file'),
+    ).not.toThrow();
+    expect(() =>
+      assertTrustedMainOrNotesExportSender({ sender: notesExportSender, senderFrame: { parent: null } }, 'notes:read-file'),
+    ).not.toThrow();
+    expect(() =>
+      assertTrustedMainOrNotesExportSender({ sender: overlaySender, senderFrame: { parent: null } }, 'notes:read-file'),
+    ).toThrow(/未授权/);
+    expect(() =>
+      assertTrustedMainOrNotesExportSender({ sender: floatingSender, senderFrame: { parent: null } }, 'notes:read-file'),
+    ).toThrow(/未授权/);
   });
 });

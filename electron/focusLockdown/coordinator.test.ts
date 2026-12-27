@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { FocusSessionSnapshot } from '../../src/shared/focusSessionTypes';
 import {
@@ -43,9 +44,10 @@ describe('FocusLockCoordinator', () => {
     vi.useRealTimers();
   });
 
-  it('arms offscreen lock with grace window, transitions to locked, and blocks all exit/AI/CLI actions', () => {
+  it('arms offscreen lock with monotonic grace window, transitions to locked, and blocks all exit/AI/CLI actions', () => {
     vi.useFakeTimers();
     let nowMs = 1_000_000;
+    let monoMs = 10_000;
     const enforcingTransitions: Array<{ enforcing: boolean; mode: string; phase: string }> = [];
 
     const coordinator = createFocusLockCoordinator({
@@ -53,6 +55,7 @@ describe('FocusLockCoordinator', () => {
       getFocusSnapshot: () => makeFocusSnap(),
       onEnforcingChanged: (s) => enforcingTransitions.push({ enforcing: s.enforcing, mode: s.mode, phase: s.phase }),
       now: () => nowMs,
+      monotonicNow: () => monoMs,
     });
 
     const armed = coordinator.armLock('offscreen');
@@ -80,7 +83,9 @@ describe('FocusLockCoordinator', () => {
       expect(coordinator.getGateDecision(action).allowed).toBe(false);
     }
 
-    nowMs += 61_000;
+    // 墙钟回拨不能延长单调时钟反悔期
+    nowMs -= 120_000;
+    monoMs += 61_000;
     vi.advanceTimersByTime(61_000);
 
     const lockedSnap = coordinator.getSnapshot();
@@ -91,9 +96,34 @@ describe('FocusLockCoordinator', () => {
     coordinator.dispose();
   });
 
-  it('allows normal minimize/external in work-focus mode while still blocking quit/AI/CLI/focus-stop', () => {
+  it('rejects armLock("off"), re-entry while active, and arming when focus session is not running', () => {
+    let focusStatus: FocusSessionSnapshot['status'] = 'idle';
     const coordinator = createFocusLockCoordinator({
       getSettings: () => DEFAULT_FOCUS_LOCK_SETTINGS,
+      getFocusSnapshot: () => makeFocusSnap({ status: focusStatus }),
+    });
+
+    expect(() => coordinator.armLock('off' as never)).toThrow(/禁止|无效/);
+    expect(() => coordinator.armLock('offscreen')).toThrow(/先开始专注/);
+
+    focusStatus = 'running';
+    coordinator.armLock('offscreen');
+    expect(() => coordinator.armLock('work-focus')).toThrow(/禁止重复上锁/);
+    expect(() => coordinator.armLock('offscreen')).toThrow(/禁止重复上锁/);
+    expect(() => coordinator.armLock('off' as never)).toThrow(/禁止|无效/);
+
+    coordinator.dispose();
+  });
+
+  it('blocks open-settings unconditionally in work-focus mode and freezes activeSettings during lock', () => {
+    let liveSettings: FocusLockSettings = {
+      ...DEFAULT_FOCUS_LOCK_SETTINGS,
+      appListMode: 'blacklist',
+      appRules: [{ id: 'a1', name: 'WeChat.exe', enabled: true }],
+    };
+
+    const coordinator = createFocusLockCoordinator({
+      getSettings: () => liveSettings,
       getFocusSnapshot: () => makeFocusSnap(),
     });
 
@@ -102,24 +132,40 @@ describe('FocusLockCoordinator', () => {
     expect(coordinator.getGateDecision('open-external').allowed).toBe(true);
     expect(coordinator.getGateDecision('open-page', { mainWindowFullscreen: false }).allowed).toBe(true);
     expect(coordinator.getGateDecision('open-page', { mainWindowFullscreen: true }).allowed).toBe(false);
+    // P1-10: work-focus 下无论是否全屏均拒绝打开设置中心
+    expect(coordinator.getGateDecision('open-settings', { mainWindowFullscreen: false }).allowed).toBe(false);
+    expect(coordinator.getGateDecision('open-settings', { mainWindowFullscreen: true }).allowed).toBe(false);
     expect(coordinator.getGateDecision('quit').allowed).toBe(false);
     expect(coordinator.getGateDecision('ai-focus-control').allowed).toBe(false);
     expect(coordinator.getGateDecision('cli-focus-control').allowed).toBe(false);
     expect(coordinator.getGateDecision('focus-stop').allowed).toBe(false);
 
+    // P0-4: 锁定期间底层设置被清空，getActiveSettings 仍返回上锁时冻结的规则
+    liveSettings = { ...DEFAULT_FOCUS_LOCK_SETTINGS, appRules: [] };
+    expect(coordinator.getActiveSettings().appRules).toHaveLength(1);
+    expect(coordinator.getActiveSettings().appRules[0]?.name).toBe('WeChat.exe');
+
+    coordinator.disarmLock();
+    expect(coordinator.getActiveSettings().appRules).toHaveLength(0);
+
     coordinator.dispose();
   });
 
-  it('auto-pauses enforcement during pomodoro short/long break and re-locks on next focus round', () => {
+  it('pauses during pomodoro break, waits for status=running before re-locking (autoStartNext=false), and never resurrects grace after wall-clock rollback', () => {
     let nowMs = 2_000_000;
+    let monoMs = 5_000;
     const coordinator = createFocusLockCoordinator({
       getSettings: () => ({ ...DEFAULT_FOCUS_LOCK_SETTINGS, pauseDuringBreak: true, gracePeriodSeconds: 30 }),
       getFocusSnapshot: () => makeFocusSnap(),
       now: () => nowMs,
+      monotonicNow: () => monoMs,
     });
 
     coordinator.armLock('offscreen');
+    monoMs += 35_000;
     nowMs += 35_000;
+    expect(coordinator.getSnapshot().phase).toBe('locked');
+
     coordinator.syncFocusSessionSnapshot(makeFocusSnap({
       statusLabel: '休息中',
       cycle: {
@@ -138,7 +184,27 @@ describe('FocusLockCoordinator', () => {
     expect(coordinator.getSnapshot().phase).toBe('break-paused');
     expect(coordinator.getGateDecision('quit').allowed).toBe(true);
 
+    // autoStartNext=false: 短休结束切回 focus 但 status='paused'（等待用户点继续），不得提前复锁
     coordinator.syncFocusSessionSnapshot(makeFocusSnap({
+      status: 'paused',
+      statusLabel: '等待开始下一轮',
+      cycle: {
+        phase: 'focus',
+        roundInSet: 2,
+        setIndex: 1,
+        roundsPerSet: 4,
+        totalSets: 1,
+        completedFocusRounds: 1,
+        plannedFocusRounds: 4,
+      },
+    }));
+    expect(coordinator.getSnapshot().phase).toBe('break-paused');
+    expect(coordinator.getSnapshot().enforcing).toBe(false);
+
+    // 系统墙钟往回拨到反悔期内，用户点击继续下一轮时仍不可逆处于 locked
+    nowMs = 2_000_005;
+    coordinator.syncFocusSessionSnapshot(makeFocusSnap({
+      status: 'running',
       statusLabel: '专注中',
       cycle: {
         phase: 'focus',
@@ -162,8 +228,9 @@ describe('FocusLockCoordinator', () => {
     coordinator.dispose();
   });
 
-  it('enforces grace period, cooldown_reason (60s + 12 chars), and hold_5s (5s) emergency unlock rules', async () => {
+  it('enforces server-side monotonic unlock challenges (cooldown_reason & hold_5s), rejects missing/stale/replayed challenges, and supports grace unlock', async () => {
     let nowMs = 3_000_000;
+    let monoMs = 50_000;
     let currentSettings: FocusLockSettings = {
       ...DEFAULT_FOCUS_LOCK_SETTINGS,
       emergencyUnlockMode: 'cooldown_reason',
@@ -186,10 +253,12 @@ describe('FocusLockCoordinator', () => {
         },
       },
       now: () => nowMs,
+      monotonicNow: () => monoMs,
     });
 
     // 1. 首分钟无责反悔期可直接取消
     coordinator.armLock('offscreen');
+    monoMs += 20_000;
     nowMs += 20_000;
     const graceRes = await coordinator.requestEmergencyUnlock({ method: 'grace', stopFocusAfterUnlock: true });
     expect(graceRes.ok).toBe(true);
@@ -197,32 +266,69 @@ describe('FocusLockCoordinator', () => {
     expect(stopSpy).toHaveBeenCalledTimes(1);
     expect(persistedLogs[0]?.method).toBe('grace');
 
-    // 2. 严格冷静解锁：未等够 60s 或理由不足 12 字被拒，满足后放行并记入日志
+    // 2. 严格冷静解锁：主进程签发 challenge，拒绝伪造/过早/旧 challenge
     coordinator.armLock('offscreen');
+    monoMs += 70_000;
     nowMs += 70_000;
+
+    // 反悔期过后无法再签发 grace challenge 或直接解锁
+    expect(coordinator.beginUnlockChallenge('grace')).toBeNull();
+    const expiredGrace = await coordinator.requestEmergencyUnlock({ method: 'grace' });
+    expect(expiredGrace.ok).toBe(false);
+
+    // 不带 challengeId 必定拒绝（即使客户端传了伪造字段）
+    const noChallenge = await coordinator.requestEmergencyUnlock({
+      method: 'cooldown_reason',
+      reason: '导师突然打来电话需要立刻投屏汇报',
+    });
+    expect(noChallenge.ok).toBe(false);
+
+    // 错误解锁模式无法签发 challenge
+    expect(coordinator.beginUnlockChallenge('hold_5s')).toBeNull();
+
+    const firstChallenge = coordinator.beginUnlockChallenge('cooldown_reason');
+    expect(firstChallenge).not.toBeNull();
+    expect(firstChallenge!.requiredDurationMs).toBe(60_000);
+    expect(firstChallenge!.minReasonLength).toBe(12);
+
+    // 签发新 challenge 会立即作废旧 challenge（同一时刻仅保留最新有效 challenge）
+    const secondChallenge = coordinator.beginUnlockChallenge('cooldown_reason');
+    expect(secondChallenge).not.toBeNull();
+    expect(secondChallenge!.challengeId).not.toBe(firstChallenge!.challengeId);
+
+    // 只过了 10s：拒绝
+    monoMs += 10_000;
     const tooEarly = await coordinator.requestEmergencyUnlock({
       method: 'cooldown_reason',
-      waitedMs: 10_000,
+      challengeId: secondChallenge!.challengeId,
       reason: '导师突然打来电话需要立刻投屏汇报',
     });
     expect(tooEarly.ok).toBe(false);
 
+    // 满 59.85s（在 200ms 容差内），旧 challengeId 仍拒绝
+    monoMs += 49_850;
+    const staleChallengeRes = await coordinator.requestEmergencyUnlock({
+      method: 'cooldown_reason',
+      challengeId: firstChallenge!.challengeId,
+      reason: '导师突然打来电话需要立刻投屏汇报',
+    });
+    expect(staleChallengeRes.ok).toBe(false);
+
+    // 原因字数不足拒绝
     const tooShort = await coordinator.requestEmergencyUnlock({
       method: 'cooldown_reason',
-      waitedMs: 60_000,
+      challengeId: secondChallenge!.challengeId,
       reason: '有急事',
     });
     expect(tooShort.ok).toBe(false);
 
-    const wrongMode = await coordinator.requestEmergencyUnlock({
-      method: 'hold_5s',
-      heldMs: 5_000,
-    });
-    expect(wrongMode.ok).toBe(false);
+    // 取消后无效（但取消不存在的旧 ID 不会误伤当前有效 challenge）
+    expect(coordinator.cancelUnlockChallenge(firstChallenge!.challengeId)).toBe(false);
 
+    // 满足单调耗时与字数后放行并记入日志
     const okCooldown = await coordinator.requestEmergencyUnlock({
       method: 'cooldown_reason',
-      waitedMs: 60_000,
+      challengeId: secondChallenge!.challengeId,
       reason: '导师突然打来电话需要立刻投屏汇报',
       stopFocusAfterUnlock: false,
     });
@@ -230,23 +336,57 @@ describe('FocusLockCoordinator', () => {
     expect(coordinator.getSnapshot().active).toBe(false);
     expect(persistedLogs[0]?.reason).toBe('导师突然打来电话需要立刻投屏汇报');
 
-    // 3. 轻门槛长按 5 秒解锁
+    // 3. 轻门槛长按 5 秒解锁 + 取消 challenge
     currentSettings = { ...currentSettings, emergencyUnlockMode: 'hold_5s' };
     coordinator.armLock('work-focus');
-    nowMs += 70_000;
+    monoMs += 70_000;
 
-    const shortHold = await coordinator.requestEmergencyUnlock({ method: 'hold_5s', heldMs: 2_000 });
+    // 之前消费过的 challengeId 不可重放
+    const replayed = await coordinator.requestEmergencyUnlock({
+      method: 'hold_5s',
+      challengeId: secondChallenge!.challengeId,
+    });
+    expect(replayed.ok).toBe(false);
+
+    const holdChallenge = coordinator.beginUnlockChallenge('hold_5s');
+    expect(holdChallenge).not.toBeNull();
+    expect(holdChallenge!.requiredDurationMs).toBe(5_000);
+
+    monoMs += 2_000;
+    const shortHold = await coordinator.requestEmergencyUnlock({
+      method: 'hold_5s',
+      challengeId: holdChallenge!.challengeId,
+    });
     expect(shortHold.ok).toBe(false);
 
-    const okHold = await coordinator.requestEmergencyUnlock({ method: 'hold_5s', heldMs: 5_000 });
+    // 取消后即便等够 5s 也必须拒绝
+    expect(coordinator.cancelUnlockChallenge(holdChallenge!.challengeId)).toBe(true);
+    monoMs += 4_000;
+    const canceledHold = await coordinator.requestEmergencyUnlock({
+      method: 'hold_5s',
+      challengeId: holdChallenge!.challengeId,
+    });
+    expect(canceledHold.ok).toBe(false);
+
+    // 重新申请并等够 4.85s（200ms 容差内）放行
+    const holdChallenge2 = coordinator.beginUnlockChallenge('hold_5s');
+    monoMs += 4_850;
+    const okHold = await coordinator.requestEmergencyUnlock({
+      method: 'hold_5s',
+      challengeId: holdChallenge2!.challengeId,
+    });
     expect(okHold.ok).toBe(true);
     expect(coordinator.getSnapshot().active).toBe(false);
 
     coordinator.dispose();
   });
 
-  it('tracks extension heartbeat freshness (15s timeout) and builds bridge state payload', () => {
+  it('proactively broadcasts extension heartbeat changes, 15s expiry timeout, and resetExtensionHeartbeat()', () => {
+    vi.useFakeTimers();
     let nowMs = 5_000_000;
+    let monoMs = 1_000;
+    const snapshots: Array<{ connected: boolean; incognitoAllowed?: boolean | null; activeRuleCount?: number; version?: string }> = [];
+
     const coordinator = createFocusLockCoordinator({
       getSettings: () => ({
         ...DEFAULT_FOCUS_LOCK_SETTINGS,
@@ -254,18 +394,50 @@ describe('FocusLockCoordinator', () => {
       }),
       getFocusSnapshot: () => makeFocusSnap(),
       getBridgePort: () => 47831,
+      onSnapshotChanged: (snap) => {
+        snapshots.push({
+          connected: snap.extensionStatus.connected,
+          incognitoAllowed: snap.extensionStatus.incognitoAllowed,
+          activeRuleCount: snap.extensionStatus.activeRuleCount,
+          version: snap.extensionStatus.extensionVersion,
+        });
+      },
       now: () => nowMs,
+      monotonicNow: () => monoMs,
     });
 
     expect(coordinator.getExtensionStatus().connected).toBe(false);
 
-    coordinator.recordExtensionHeartbeat({ extensionVersion: '1.0.0', incognitoAllowed: true, activeRuleCount: 1 });
+    // 首次心跳连接 -> 主动广播
+    coordinator.recordExtensionHeartbeat({ extensionVersion: '1.0.0', incognitoAllowed: false, activeRuleCount: 1 });
     expect(coordinator.getExtensionStatus().connected).toBe(true);
-    expect(coordinator.getExtensionStatus().bridgePort).toBe(47831);
-    expect(coordinator.getExtensionStatus().incognitoAllowed).toBe(true);
+    expect(snapshots).toHaveLength(1);
+    expect(snapshots[0]).toEqual({ connected: true, incognitoAllowed: false, activeRuleCount: 1, version: '1.0.0' });
 
-    nowMs += 16_000;
+    // 元信息变化（incognitoAllowed / activeRuleCount / extensionVersion）-> 主动广播
+    monoMs += 5_000;
+    nowMs += 5_000;
+    coordinator.recordExtensionHeartbeat({ extensionVersion: '1.0.1', incognitoAllowed: true, activeRuleCount: 3 });
+    expect(snapshots).toHaveLength(2);
+    expect(snapshots[1]).toEqual({ connected: true, incognitoAllowed: true, activeRuleCount: 3, version: '1.0.1' });
+
+    // 15 秒无新心跳 -> 定时器自动触发断开广播
+    monoMs += 15_001;
+    nowMs += 15_001;
+    vi.advanceTimersByTime(15_001);
     expect(coordinator.getExtensionStatus().connected).toBe(false);
+    expect(snapshots).toHaveLength(3);
+    expect(snapshots[2]?.connected).toBe(false);
+
+    // 再次心跳后调用 resetExtensionHeartbeat() -> 立刻断开并广播
+    coordinator.recordExtensionHeartbeat({ extensionVersion: '1.0.1', incognitoAllowed: true, activeRuleCount: 2 });
+    expect(coordinator.getExtensionStatus().connected).toBe(true);
+    const countBeforeReset = snapshots.length;
+    const afterReset = coordinator.resetExtensionHeartbeat();
+    expect(afterReset.connected).toBe(false);
+    expect(afterReset.lastHeartbeatAtMs).toBeNull();
+    expect(snapshots.length).toBe(countBeforeReset + 1);
+    expect(snapshots[snapshots.length - 1]?.connected).toBe(false);
 
     coordinator.armLock('work-focus');
     const payload = coordinator.getBridgeStatePayload();

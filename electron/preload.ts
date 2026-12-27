@@ -32,10 +32,13 @@ import type {
 } from '../src/shared/focusSessionTypes';
 import type {
   FocusLockEarlyExitEntry,
+  FocusLockEmergencyUnlockMode,
   FocusLockExtensionExportResult,
   FocusLockExtensionPairingInfo,
   FocusLockMode,
+  FocusLockRecoveryNotice,
   FocusLockSnapshot,
+  FocusLockUnlockChallenge,
   FocusLockUnlockRequest,
   FocusLockUnlockResult,
 } from '../src/shared/focusLockTypes';
@@ -188,10 +191,8 @@ if (isTamperedAuxPreload) {
     },
     focusLockDismissBlockedPrompt: (): Promise<FocusLockSnapshot | null> =>
       ipcRenderer.invoke('focus-lock:dismiss-blocked-prompt'),
-    focusLockRevealMain: (): Promise<boolean> =>
-      ipcRenderer.invoke('focus-lock:reveal-main'),
-    focusLockRequestUnlock: (request: FocusLockUnlockRequest): Promise<FocusLockUnlockResult> =>
-      ipcRenderer.invoke('focus-lock:request-unlock', request),
+    focusLockRevealMain: (options?: { openUnlockModal?: boolean }): Promise<boolean> =>
+      ipcRenderer.invoke('focus-lock:reveal-main', options),
   };
   contextBridge.exposeInMainWorld('electronAPI', overlayElectronAPI);
 } else if (isFocusFloatingPreload) {
@@ -292,6 +293,15 @@ if (isTamperedAuxPreload) {
       ipcRenderer.on('focus-floating:display-settings', listener);
       return () => ipcRenderer.removeListener('focus-floating:display-settings', listener);
     },
+    focusLockGetSnapshot: (): Promise<FocusLockSnapshot | null> =>
+      ipcRenderer.invoke('focus-lock:get-snapshot'),
+    focusLockSubscribe: (callback: (snapshot: FocusLockSnapshot) => void) => {
+      const listener = (_event: unknown, snapshot: FocusLockSnapshot) => callback(snapshot);
+      ipcRenderer.on('focus-lock:snapshot', listener);
+      return () => ipcRenderer.removeListener('focus-lock:snapshot', listener);
+    },
+    focusLockRevealMain: (options?: { openUnlockModal?: boolean }): Promise<boolean> =>
+      ipcRenderer.invoke('focus-lock:reveal-main', options),
   };
   contextBridge.exposeInMainWorld('electronAPI', focusFloatingElectronAPI);
 } else {
@@ -687,14 +697,27 @@ const mainElectronAPI: ElectronAPI = {
     ipcRenderer.on('focus-lock:snapshot', listener);
     return () => ipcRenderer.removeListener('focus-lock:snapshot', listener);
   },
-  focusLockArm: (mode: FocusLockMode): Promise<FocusLockSnapshot> =>
+  focusLockArm: (mode: Exclude<FocusLockMode, 'off'>): Promise<FocusLockSnapshot> =>
     ipcRenderer.invoke('focus-lock:arm', mode),
+  focusLockBeginUnlockChallenge: (
+    method: 'grace' | FocusLockEmergencyUnlockMode,
+  ): Promise<FocusLockUnlockChallenge | null> =>
+    ipcRenderer.invoke('focus-lock:begin-unlock-challenge', method),
+  focusLockCancelUnlockChallenge: (challengeId?: string): Promise<boolean> =>
+    ipcRenderer.invoke('focus-lock:cancel-unlock-challenge', challengeId),
   focusLockRequestUnlock: (request: FocusLockUnlockRequest): Promise<FocusLockUnlockResult> =>
     ipcRenderer.invoke('focus-lock:request-unlock', request),
   focusLockDismissBlockedPrompt: (): Promise<FocusLockSnapshot | null> =>
     ipcRenderer.invoke('focus-lock:dismiss-blocked-prompt'),
-  focusLockRevealMain: (): Promise<boolean> =>
-    ipcRenderer.invoke('focus-lock:reveal-main'),
+  focusLockRevealMain: (options?: { openUnlockModal?: boolean }): Promise<boolean> =>
+    ipcRenderer.invoke('focus-lock:reveal-main', options),
+  focusLockOnOpenUnlockModal: (callback: () => void) => {
+    const listener = () => callback();
+    ipcRenderer.on('focus-lock:open-unlock-modal', listener);
+    return () => ipcRenderer.removeListener('focus-lock:open-unlock-modal', listener);
+  },
+  focusLockConsumeRecoveryNotice: (): Promise<FocusLockRecoveryNotice | null> =>
+    ipcRenderer.invoke('focus-lock:consume-recovery-notice'),
   focusLockGetEarlyExitLogs: (): Promise<FocusLockEarlyExitEntry[]> =>
     ipcRenderer.invoke('focus-lock:get-early-exit-logs'),
   focusLockGetExtensionPairing: (): Promise<FocusLockExtensionPairingInfo> =>

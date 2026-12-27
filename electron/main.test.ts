@@ -170,7 +170,13 @@ class BrowserWindowMock {
     this.isFullScreen.mockReturnValue(enabled);
   });
   setAlwaysOnTop = vi.fn();
+  setClosable = vi.fn();
+  setMinimizable = vi.fn();
   setSkipTaskbar = vi.fn();
+  isMaximized = vi.fn(() => false);
+  maximize = vi.fn();
+  unmaximize = vi.fn();
+  destroy = vi.fn();
   bounds: { x: number; y: number; width: number; height: number };
   contentBounds: { x: number; y: number; width: number; height: number };
   getBounds = vi.fn(() => this.bounds);
@@ -226,10 +232,20 @@ const powerMonitorMock = {
 };
 
 const sessionPermissionRequestHandlerMock = vi.fn();
+const sessionHeadersReceivedMock = vi.fn();
 const sessionMock = {
   defaultSession: {
     setPermissionRequestHandler: sessionPermissionRequestHandlerMock,
+    webRequest: {
+      onHeadersReceived: sessionHeadersReceivedMock,
+    },
   },
+};
+
+const fakeAppMenu = { id: 'default-menu' };
+const menuMock = {
+  getApplicationMenu: vi.fn(() => fakeAppMenu),
+  setApplicationMenu: vi.fn(),
 };
 
 vi.mock('electron', () => {
@@ -237,6 +253,7 @@ vi.mock('electron', () => {
     app: appMock,
     BrowserWindow: BrowserWindowMock,
     ipcMain: ipcMainMock,
+    Menu: menuMock,
     protocol: protocolMock,
     nativeImage: nativeImageMock,
     nativeTheme: {
@@ -4089,5 +4106,230 @@ describe('main window bootstrap', () => {
     } finally {
       setSpy.mockRestore();
     }
+  });
+
+  it('FocusLock Batch 1: allows overlay snapshot IPC, blocks start re-entry disarm & native escapes, restores menu/fullscreen, handles fail-open crash/shutdown, CSP, and recovery notice', async () => {
+    const { registerAuxiliaryWindowSender } = await import('./ipcSenderGuard');
+
+    // 蓝图体验 3: 预埋未完成恢复草稿，启动后通过 consume-recovery-notice 一次性消费
+    mockStoreData.set('focusSession.recoveryDraft', {
+      version: 1,
+      savedAtMs: Date.now() - 60_000,
+      hasActiveSession: true,
+      mode: 'pomodoro',
+      customMinutes: 25,
+      initialTimeSeconds: 1500,
+      selection: { type: 'custom', label: '断电前深度写作' },
+      status: 'running',
+      startedAtMs: Date.now() - 10 * 60_000,
+      startedDate: '2026-12-27',
+      startedTime: '17:00',
+      elapsedMs: 9 * 60_000,
+      cumulativeFocusMs: 9 * 60_000,
+      cycle: null,
+      segments: [],
+    });
+
+    await import('./main');
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const mainWin = browserWindowInstances[0]!;
+    const mainEv = mainEvent(mainWin);
+
+    // 1. P0-2: 遮罩窗可合法调用 focus-session:get-snapshot 与 app:get-startup-theme-snapshot
+    const overlaySender = {
+      getURL: () => 'http://localhost:5173/?focusLockOverlay=1&overlayKind=nudge',
+      isDestroyed: () => false,
+    };
+    registerAuxiliaryWindowSender(overlaySender, 'focus-lock-overlay');
+    const overlayEv = { sender: overlaySender, senderFrame: { parent: null } };
+
+    const getFocusSnapHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'focus-session:get-snapshot')?.[1] as
+      | ((event: unknown) => unknown)
+      | undefined;
+    expect(getFocusSnapHandler!(overlayEv)).toBeTruthy();
+
+    const getThemeSnapHandler = ipcMainMock.on.mock.calls.find(([c]) => c === 'app:get-startup-theme-snapshot')?.[1] as
+      | ((event: { sender: unknown; senderFrame: { parent: null }; returnValue?: unknown }) => void)
+      | undefined;
+    const syncThemeEv = { sender: overlaySender, senderFrame: { parent: null }, returnValue: undefined as unknown };
+    getThemeSnapHandler!(syncThemeEv);
+    expect(syncThemeEv.returnValue).toBeTruthy();
+
+    // 2. 蓝图体验 3: 一次性消费启动恢复提示
+    const consumeRecoveryHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'focus-lock:consume-recovery-notice')?.[1] as
+      | ((event: unknown) => Promise<{ selectionLabel?: string; focusedMinutes: number } | null>)
+      | undefined;
+    const notice1 = await consumeRecoveryHandler!(mainEv);
+    expect(notice1).toMatchObject({ selectionLabel: '断电前深度写作', focusedMinutes: 9 });
+    const notice2 = await consumeRecoveryHandler!(mainEv);
+    expect(notice2).toBeNull();
+
+    // 3. P2-2: ?focusLockOverlay=1 最小 CSP（不含 https:/http:/file:）
+    const headersListener = sessionHeadersReceivedMock.mock.calls[0]?.[0] as
+      | ((details: { resourceType: string; url: string; responseHeaders?: Record<string, string[]> }, cb: (res: { responseHeaders?: Record<string, string[]> }) => void) => void)
+      | undefined;
+    expect(headersListener).toBeTypeOf('function');
+    let overlayCsp = '';
+    headersListener!(
+      { resourceType: 'mainFrame', url: 'http://localhost:5173/?focusLockOverlay=1', responseHeaders: {} },
+      (res) => {
+        overlayCsp = res.responseHeaders?.['Content-Security-Policy']?.[0] ?? '';
+      },
+    );
+    expect(overlayCsp).toContain("img-src 'self' data:");
+    expect(overlayCsp).not.toContain('https:');
+    expect(overlayCsp).not.toContain('lifemanager-file:');
+
+    // 4. P0-4: focus-session:start 校验 lockMode 白名单，且运行中重入传 lockMode='off' 不可撤锁
+    const startHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'focus-session:start')?.[1] as
+      | ((event: unknown, input: unknown) => Promise<unknown>)
+      | undefined;
+    const getLockSnapHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'focus-lock:get-snapshot')?.[1] as
+      | ((event: unknown) => { active: boolean; enforcing: boolean; mode: string })
+      | undefined;
+
+    await expect(startHandler!(mainEv, {
+      mode: 'pomodoro',
+      customMinutes: 25,
+      initialTimeSeconds: 1500,
+      selection: { type: 'custom', label: '测试' },
+      lockMode: 'invalid-mode',
+    })).rejects.toThrow(/锁定模式/);
+
+    menuMock.setApplicationMenu.mockClear();
+    await startHandler!(mainEv, {
+      mode: 'pomodoro',
+      customMinutes: 25,
+      initialTimeSeconds: 1500,
+      selection: { type: 'custom', label: '离屏锁屏任务' },
+      lockMode: 'offscreen',
+    });
+
+    expect(getLockSnapHandler!(mainEv)).toMatchObject({ active: true, enforcing: true, mode: 'offscreen' });
+    expect(capturedDbLifecycleHooks.isFocusLockActive?.()).toBe(true);
+    expect(menuMock.setApplicationMenu).toHaveBeenCalledWith(null);
+    if (process.platform !== 'darwin') {
+      expect(mainWin.setFullScreen).toHaveBeenCalledWith(true);
+    }
+
+    // 重入 focus-session:start({ lockMode: 'off' }) 绝对不能撤锁
+    await startHandler!(mainEv, {
+      mode: 'pomodoro',
+      customMinutes: 25,
+      initialTimeSeconds: 1500,
+      selection: { type: 'custom', label: '绕过尝试' },
+      lockMode: 'off',
+    });
+    expect(getLockSnapHandler!(mainEv)).toMatchObject({ active: true, enforcing: true, mode: 'offscreen' });
+
+    // 5. P0-5 / P1-11: 离屏锁屏期间拦截系统文件弹窗、悬浮窗 show/toggle、toggle-maximize，并在退全屏/最小化时拉回
+    const mediaSelectHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'media:select')?.[1] as
+      | ((event: unknown, opts: unknown) => Promise<unknown>)
+      | undefined;
+    const selectDirHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'dialog:select-directory')?.[1] as
+      | ((event: unknown, opts?: unknown) => Promise<unknown>)
+      | undefined;
+    const saveImageHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'dialog:save-image')?.[1] as
+      | ((event: unknown, payload: unknown) => Promise<unknown>)
+      | undefined;
+    BrowserWindowMock.fromWebContents.mockReturnValue(mainWin);
+    await expect(mediaSelectHandler!(mainEv, { kind: 'audio', mode: 'files' })).rejects.toThrow(/离屏锁屏/);
+    await expect(selectDirHandler!(mainEv, {})).rejects.toThrow(/离屏锁屏/);
+    await expect(saveImageHandler!(mainEv, { data: 'data:image/png;base64,AA==', fileName: 'a.png' })).rejects.toThrow(/离屏锁屏/);
+
+    const floatingShowHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'focus-floating:show')?.[1] as
+      | ((event: unknown) => Promise<boolean>)
+      | undefined;
+    const floatingToggleHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'focus-floating:toggle')?.[1] as
+      | ((event: unknown) => Promise<boolean>)
+      | undefined;
+    expect(await floatingShowHandler!(mainEv)).toBe(false);
+    expect(await floatingToggleHandler!(mainEv)).toBe(false);
+
+    const toggleMaximizeHandler = ipcMainMock.on.mock.calls.find(([c]) => c === 'window-control:toggle-maximize')?.[1] as
+      | ((event: unknown) => void)
+      | undefined;
+    mainWin.maximize.mockClear();
+    mainWin.unmaximize.mockClear();
+    toggleMaximizeHandler!(mainEv);
+    expect(mainWin.maximize).not.toHaveBeenCalled();
+    expect(mainWin.unmaximize).not.toHaveBeenCalled();
+
+    // 模拟意外退出全屏与最小化 -> 立即拉回全屏置顶
+    mainWin.isFullScreen.mockReturnValue(false);
+    mainWin.setFullScreen.mockClear();
+    const leaveFsHandler = mainWin.on.mock.calls.find(([ev]) => ev === 'leave-full-screen')?.[1] as (() => void) | undefined;
+    leaveFsHandler?.();
+    if (process.platform !== 'darwin') {
+      expect(mainWin.setFullScreen).toHaveBeenCalledWith(true);
+    }
+
+    mainWin.isMinimized.mockReturnValue(true);
+    mainWin.restore.mockClear();
+    const minimizeHandler = mainWin.on.mock.calls.find(([ev]) => ev === 'minimize')?.[1] as (() => void) | undefined;
+    minimizeHandler?.();
+    expect(mainWin.restore).toHaveBeenCalled();
+    mainWin.isMinimized.mockReturnValue(false);
+
+    // 6. focus-lock:reveal-main({ openUnlockModal: true }) 发送 focus-lock:open-unlock-modal
+    const revealMainHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'focus-lock:reveal-main')?.[1] as
+      | ((event: unknown, opts?: unknown) => boolean)
+      | undefined;
+    mainWin.webContents.send.mockClear();
+    expect(revealMainHandler!(overlayEv, { openUnlockModal: true })).toBe(true);
+    expect(mainWin.webContents.send).toHaveBeenCalledWith('lifemanager:open-page', 'focus-timer');
+    expect(mainWin.webContents.send).toHaveBeenCalledWith('focus-lock:open-unlock-modal');
+
+    // 7. P0-6: render-process-gone 崩溃触发 fail-open 撤锁、恢复应用菜单与 Windows 退全屏
+    mainWin.isFullScreen.mockReturnValue(true);
+    mainWin.setFullScreen.mockClear();
+    menuMock.setApplicationMenu.mockClear();
+    const renderGoneHandler = mainWin.webContents.on.mock.calls.find(([ev]) => ev === 'render-process-gone')?.[1] as
+      | ((event: unknown, details: { reason: string }) => void)
+      | undefined;
+    expect(renderGoneHandler).toBeTypeOf('function');
+    renderGoneHandler!({}, { reason: 'crashed' });
+
+    expect(getLockSnapHandler!(mainEv).active).toBe(false);
+    expect(capturedDbLifecycleHooks.isFocusLockActive?.()).toBe(false);
+    expect(menuMock.setApplicationMenu).toHaveBeenCalledWith(fakeAppMenu);
+    if (process.platform !== 'darwin') {
+      expect(mainWin.setFullScreen).toHaveBeenCalledWith(false);
+    }
+
+    // 8. P1-7: 配对码旋转更新 token
+    const getPairingHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'focus-lock:get-extension-pairing')?.[1] as
+      | ((event: unknown) => { token: string })
+      | undefined;
+    const rotateHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'focus-lock:rotate-extension-token')?.[1] as
+      | ((event: unknown) => { token: string; connected: boolean })
+      | undefined;
+    const tokenBefore = getPairingHandler!(mainEv).token;
+    const rotated = rotateHandler!(mainEv);
+    expect(rotated.token).not.toBe(tokenBefore);
+    expect(rotated.connected).toBe(false);
+
+    // 9. P0-6: 系统关机 shutdown 释放锁定并让 before-quit 无条件放行
+    const armHandler = ipcMainMock.handle.mock.calls.find(([c]) => c === 'focus-lock:arm')?.[1] as
+      | ((event: unknown, mode: string) => { active: boolean })
+      | undefined;
+    expect(armHandler!(mainEv, 'offscreen').active).toBe(true);
+
+    const shutdownHandler = powerMonitorMock.on.mock.calls.find(([ev]) => ev === 'shutdown')?.[1] as
+      | ((event?: { preventDefault?: () => void }) => void)
+      | undefined;
+    expect(shutdownHandler).toBeTypeOf('function');
+    shutdownHandler!({ preventDefault: vi.fn() });
+    expect(getLockSnapHandler!(mainEv).active).toBe(false);
+
+    const beforeQuitListener = appMock.on.mock.calls.find(([ev]) => ev === 'before-quit')?.[1] as
+      | ((event: { preventDefault: () => void }) => void)
+      | undefined;
+    const quitEv = { preventDefault: vi.fn() };
+    beforeQuitListener!(quitEv);
+    // 已安全撤锁，不会因 focusLockCoordinator 触发 trayManager.cancelQuit
+    expect(trayManagerInstance.cancelQuit).not.toHaveBeenCalled();
   });
 });

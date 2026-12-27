@@ -1,0 +1,255 @@
+// @vitest-environment node
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { Display } from 'electron';
+import { resetIpcSenderRegistryForTests } from '../ipcSenderGuard';
+import { createOverlayWindowManager, isBlockedOverlayShortcut } from './overlayWindowManager';
+
+class FakeOverlayWindow {
+  destroyed = false;
+  shown = false;
+  focused = false;
+  bounds: { x: number; y: number; width: number; height: number };
+  webContentsListeners = new Map<string, Array<(...args: unknown[]) => void>>();
+  windowListeners = new Map<string, Array<(...args: unknown[]) => void>>();
+
+  webContents = {
+    send: vi.fn(),
+    getURL: vi.fn(() => 'http://localhost:5173/?focusLockOverlay=1'),
+    isDestroyed: vi.fn(() => this.destroyed),
+    setWindowOpenHandler: vi.fn(),
+    on: vi.fn((event: string, listener: (...args: unknown[]) => void) => {
+      const list = this.webContentsListeners.get(event) ?? [];
+      list.push(listener);
+      this.webContentsListeners.set(event, list);
+    }),
+  };
+
+  setAlwaysOnTop = vi.fn();
+  setVisibleOnAllWorkspaces = vi.fn();
+  setClosable = vi.fn();
+  setBounds = vi.fn((next: { x: number; y: number; width: number; height: number }) => {
+    this.bounds = { ...next };
+  });
+  getBounds = vi.fn(() => ({ ...this.bounds }));
+  show = vi.fn(() => {
+    this.shown = true;
+  });
+  showInactive = vi.fn(() => {
+    this.shown = true;
+  });
+  focus = vi.fn(() => {
+    this.focused = true;
+  });
+  isDestroyed = vi.fn(() => this.destroyed);
+  destroy = vi.fn(() => {
+    if (this.destroyed) return;
+    this.destroyed = true;
+    for (const fn of this.windowListeners.get('closed') ?? []) {
+      fn();
+    }
+  });
+  on = vi.fn((event: string, listener: (...args: unknown[]) => void) => {
+    const list = this.windowListeners.get(event) ?? [];
+    list.push(listener);
+    this.windowListeners.set(event, list);
+  });
+
+  constructor(options: { x?: number; y?: number; width?: number; height?: number }) {
+    this.bounds = {
+      x: options.x ?? 0,
+      y: options.y ?? 0,
+      width: options.width ?? 1920,
+      height: options.height ?? 1080,
+    };
+  }
+}
+
+const makeDisplay = (id: number, x: number): Display => ({
+  id,
+  bounds: { x, y: 0, width: 1920, height: 1080 },
+  workArea: { x, y: 0, width: 1920, height: 1040 },
+} as Display);
+
+describe('OverlayWindowManager concurrency, multi-display coverage, and shortcut guards', () => {
+  afterEach(() => {
+    resetIpcSenderRegistryForTests();
+  });
+
+  it('prevents orphan windows during concurrent syncSecondaryOffscreenOverlays calls', async () => {
+    const createdWindows: FakeOverlayWindow[] = [];
+    const deferredLoads: Array<() => void> = [];
+
+    const primary = makeDisplay(1, 0);
+    const secondary = makeDisplay(2, 1920);
+
+    const manager = createOverlayWindowManager({
+      BrowserWindowCtor: class extends FakeOverlayWindow {
+        constructor(opts: { x?: number; y?: number; width?: number; height?: number }) {
+          super(opts);
+          createdWindows.push(this);
+        }
+      } as never,
+      screen: {
+        getAllDisplays: () => [primary, secondary],
+        getPrimaryDisplay: () => primary,
+        getDisplayMatching: () => primary,
+      },
+      getMainWindow: () => ({ isDestroyed: () => false, getBounds: () => primary.bounds } as never),
+      loadWindowUrl: () => new Promise<void>((resolve) => {
+        deferredLoads.push(resolve);
+      }),
+      iconPath: 'icon.ico',
+      preloadPath: 'preload.mjs',
+    });
+
+    // 并发连续触发两次同步（模拟 display-added + display-metrics-changed 连发）
+    const p1 = manager.syncSecondaryOffscreenOverlays(true);
+    const p2 = manager.syncSecondaryOffscreenOverlays(true);
+
+    expect(createdWindows).toHaveLength(2);
+    // 先完成旧请求，再完成新请求
+    deferredLoads[0]?.();
+    deferredLoads[1]?.();
+    await Promise.all([p1, p2]);
+
+    // 旧代次窗口必须已被强销毁且从未显示；只保留最新 1 个副屏遮罩
+    expect(createdWindows[0]?.destroyed).toBe(true);
+    expect(createdWindows[0]?.shown).toBe(false);
+    expect(createdWindows[1]?.destroyed).toBe(false);
+    expect(createdWindows[1]?.shown).toBe(true);
+    expect(manager.getOverlayWindows()).toHaveLength(1);
+
+    manager.dispose();
+    expect(createdWindows[1]?.destroyed).toBe(true);
+    expect(manager.getOverlayWindows()).toHaveLength(0);
+  });
+
+  it('covers all displays on showBlockedAppOverlay and destroys in-flight overlays when hideBlockedAppOverlay runs early', async () => {
+    const createdWindows: FakeOverlayWindow[] = [];
+    const deferredLoads: Array<() => void> = [];
+
+    const primary = makeDisplay(1, 0);
+    const secondary = makeDisplay(2, 1920);
+
+    const manager = createOverlayWindowManager({
+      BrowserWindowCtor: class extends FakeOverlayWindow {
+        constructor(opts: { x?: number; y?: number; width?: number; height?: number }) {
+          super(opts);
+          createdWindows.push(this);
+        }
+      } as never,
+      screen: {
+        getAllDisplays: () => [primary, secondary],
+        getPrimaryDisplay: () => primary,
+        getCursorScreenPoint: () => ({ x: 2100, y: 200 }),
+        getDisplayNearestPoint: () => secondary,
+      },
+      getMainWindow: () => null,
+      loadWindowUrl: () => new Promise<void>((resolve) => {
+        deferredLoads.push(resolve);
+      }),
+      iconPath: 'icon.ico',
+      preloadPath: 'preload.mjs',
+    });
+
+    // 1. 多屏覆盖：光标在副屏时，两个显示器都创建劝退窗，且副屏（活跃屏）优先创建并聚焦
+    const showPromise = manager.showBlockedAppOverlay({
+      appName: '微信',
+      processName: 'WeChat.exe',
+      detectedAtMs: 1,
+      minimized: false,
+    });
+    expect(createdWindows).toHaveLength(1);
+    expect(createdWindows[0]?.bounds.x).toBe(1920);
+    deferredLoads[0]?.();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(createdWindows).toHaveLength(2);
+    expect(createdWindows[1]?.bounds.x).toBe(0);
+    deferredLoads[1]?.();
+    await showPromise;
+
+    expect(manager.getOverlayWindows()).toHaveLength(2);
+    expect(createdWindows[0]?.focused).toBe(true);
+
+    // 2. 先隐藏再发起新劝退，加载中途触发 hideBlockedAppOverlay -> 迟到窗口必须被销毁且不弹出
+    manager.hideBlockedAppOverlay();
+    expect(manager.getOverlayWindows()).toHaveLength(0);
+
+    const raceShow = manager.showBlockedAppOverlay({
+      appName: 'Steam',
+      processName: 'steam.exe',
+      detectedAtMs: 2,
+      minimized: true,
+    });
+    const inFlightWin = createdWindows[createdWindows.length - 1]!;
+    manager.hideBlockedAppOverlay();
+    deferredLoads[deferredLoads.length - 1]?.();
+    await raceShow;
+
+    expect(inFlightWin.destroyed).toBe(true);
+    expect(inFlightWin.shown).toBe(false);
+    expect(manager.getOverlayWindows()).toHaveLength(0);
+
+    manager.dispose();
+  });
+
+  it('attaches before-input-event on every overlay window to block DevTools, reload, and close shortcuts', async () => {
+    const createdWindows: FakeOverlayWindow[] = [];
+    const primary = makeDisplay(1, 0);
+
+    const manager = createOverlayWindowManager({
+      BrowserWindowCtor: class extends FakeOverlayWindow {
+        constructor(opts: { x?: number; y?: number; width?: number; height?: number }) {
+          super(opts);
+          createdWindows.push(this);
+        }
+      } as never,
+      screen: {
+        getAllDisplays: () => [primary],
+        getPrimaryDisplay: () => primary,
+      },
+      getMainWindow: () => null,
+      loadWindowUrl: async () => {},
+      iconPath: 'icon.ico',
+      preloadPath: 'preload.mjs',
+    });
+
+    await manager.showBlockedAppOverlay({
+      appName: 'QQ',
+      processName: 'QQ.exe',
+      detectedAtMs: 10,
+      minimized: true,
+    });
+
+    const overlayWin = createdWindows[0]!;
+    const inputHandlers = overlayWin.webContentsListeners.get('before-input-event') ?? [];
+    expect(inputHandlers.length).toBeGreaterThan(0);
+
+    const blockedCombos = [
+      { key: 'I', control: true, shift: true },
+      { key: 'i', meta: true, alt: true },
+      { key: 'F12' },
+      { key: 'F5' },
+      { key: 'r', control: true },
+      { key: 'w', control: true },
+      { key: 'q', meta: true },
+      { key: 'F4', alt: true },
+      { key: 'f', control: true, meta: true },
+      { key: 'h', meta: true },
+      { key: 'm', meta: true },
+    ];
+    for (const combo of blockedCombos) {
+      expect(isBlockedOverlayShortcut(combo)).toBe(true);
+      const preventDefault = vi.fn();
+      inputHandlers[0]!({ preventDefault }, combo);
+      expect(preventDefault).toHaveBeenCalledTimes(1);
+    }
+
+    const normalKeyPrevent = vi.fn();
+    inputHandlers[0]!({ preventDefault: normalKeyPrevent }, { key: 'Enter' });
+    expect(normalKeyPrevent).not.toHaveBeenCalled();
+
+    manager.dispose();
+  });
+});

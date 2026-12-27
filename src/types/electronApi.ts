@@ -78,10 +78,13 @@ import type {
 } from '../shared/focusSessionTypes';
 import type {
   FocusLockEarlyExitEntry,
+  FocusLockEmergencyUnlockMode,
   FocusLockExtensionExportResult,
   FocusLockExtensionPairingInfo,
   FocusLockMode,
+  FocusLockRecoveryNotice,
   FocusLockSnapshot,
+  FocusLockUnlockChallenge,
   FocusLockUnlockRequest,
   FocusLockUnlockResult,
 } from '../shared/focusLockTypes';
@@ -396,6 +399,9 @@ export interface FocusFloatingElectronAPI {
   focusFloatingSubscribeDisplaySettings: (
     callback: (settings: FocusFloatingDisplaySettings) => void,
   ) => (() => void);
+  focusLockGetSnapshot?: () => Promise<FocusLockSnapshot | null>;
+  focusLockSubscribe?: (callback: (snapshot: FocusLockSnapshot) => void) => (() => void);
+  focusLockRevealMain?: (options?: { openUnlockModal?: boolean }) => Promise<boolean>;
 }
 
 /**
@@ -548,10 +554,17 @@ export interface ElectronAPI {
   // 专注锁定
   focusLockGetSnapshot?: () => Promise<FocusLockSnapshot | null>;
   focusLockSubscribe?: (callback: (snapshot: FocusLockSnapshot) => void) => (() => void);
-  focusLockArm?: (mode: FocusLockMode) => Promise<FocusLockSnapshot>;
+  /** 仅允许在非锁定态单向上锁（禁止传入 'off' 撤锁，亦禁止重入刷新反悔期） */
+  focusLockArm?: (mode: Exclude<FocusLockMode, 'off'>) => Promise<FocusLockSnapshot>;
+  focusLockBeginUnlockChallenge?: (
+    method: 'grace' | FocusLockEmergencyUnlockMode,
+  ) => Promise<FocusLockUnlockChallenge | null>;
+  focusLockCancelUnlockChallenge?: (challengeId?: string) => Promise<boolean>;
   focusLockRequestUnlock?: (request: FocusLockUnlockRequest) => Promise<FocusLockUnlockResult>;
   focusLockDismissBlockedPrompt?: () => Promise<FocusLockSnapshot | null>;
-  focusLockRevealMain?: () => Promise<boolean>;
+  focusLockRevealMain?: (options?: { openUnlockModal?: boolean }) => Promise<boolean>;
+  focusLockOnOpenUnlockModal?: (callback: () => void) => () => void;
+  focusLockConsumeRecoveryNotice?: () => Promise<FocusLockRecoveryNotice | null>;
   focusLockGetEarlyExitLogs?: () => Promise<FocusLockEarlyExitEntry[]>;
   focusLockGetExtensionPairing?: () => Promise<FocusLockExtensionPairingInfo>;
   focusLockRotateExtensionToken?: () => Promise<FocusLockExtensionPairingInfo>;

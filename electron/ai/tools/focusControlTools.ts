@@ -37,7 +37,11 @@ export interface FocusControlToolsDeps {
   focusFloatingManager?: FocusFloatingWindowManager | null;
   getFocusFloatingManager?: () => FocusFloatingWindowManager | null;
   getSnapshot?: () => DBData;
-  checkFocusLockGate?: (action: 'ai-focus-control' | 'cli-focus-control') => { allowed: boolean; reason?: string };
+  checkFocusLockGate?: (action: 'ai-focus-control' | 'cli-focus-control') => {
+    allowed: boolean;
+    reason?: string;
+    mode?: 'off' | 'offscreen' | 'work-focus';
+  };
 }
 
 const VALID_MODES = new Set<FocusSessionMode>(['pomodoro', 'custom', 'stopwatch']);
@@ -501,6 +505,17 @@ export const createFocusControlTools = (
               draftArgs: {},
               expectedVersions: [],
               execute: async () => {
+                const liveLockDecision = deps.checkFocusLockGate?.(
+                  ctx.bypassHitlWithSnapshot ? 'cli-focus-control' : 'ai-focus-control',
+                );
+                if (liveLockDecision && !liveLockDecision.allowed) {
+                  return {
+                    kind: 'blocked',
+                    code: 'permission_denied',
+                    message: liveLockDecision.reason ?? '当前处于专注锁定中，禁止代为暂停专注。',
+                    recoverable: false,
+                  };
+                }
                 const live = deps.focusRuntime!.getSnapshot();
                 if (live.status !== 'running') {
                   return {
@@ -673,6 +688,17 @@ export const createFocusControlTools = (
               draftArgs: { save, completed: requestedCompleted },
               expectedVersions: [],
               execute: async () => {
+                const liveLockDecision = deps.checkFocusLockGate?.(
+                  ctx.bypassHitlWithSnapshot ? 'cli-focus-control' : 'ai-focus-control',
+                );
+                if (liveLockDecision && !liveLockDecision.allowed) {
+                  return {
+                    kind: 'blocked',
+                    code: 'permission_denied',
+                    message: liveLockDecision.reason ?? '当前处于专注锁定中，禁止代为结束专注。',
+                    recoverable: false,
+                  };
+                }
                 const live = deps.focusRuntime!.getSnapshot();
                 if (live.status !== 'running' && live.status !== 'paused') {
                   return {
@@ -1254,6 +1280,22 @@ export const createFocusControlTools = (
             | 'toggle'
             | 'reveal_main'
             | 'update_settings';
+          if (action === 'show' || action === 'toggle') {
+            const lockDecision = deps.checkFocusLockGate?.(
+              ctx.bypassHitlWithSnapshot ? 'cli-focus-control' : 'ai-focus-control',
+            );
+            if (lockDecision && !lockDecision.allowed && lockDecision.mode !== 'work-focus') {
+              return {
+                ok: false,
+                outcome: {
+                  kind: 'blocked',
+                  code: 'permission_denied',
+                  message: '当前处于离屏锁屏模式，禁止呼出专注悬浮窗。',
+                  recoverable: false,
+                },
+              };
+            }
+          }
           return {
             ok: true,
             plan: {
@@ -1265,6 +1307,23 @@ export const createFocusControlTools = (
               },
               expectedVersions: [],
               execute: async () => {
+                if (action === 'show' || action === 'toggle') {
+                  const liveLockDecision = deps.checkFocusLockGate?.(
+                    ctx.bypassHitlWithSnapshot ? 'cli-focus-control' : 'ai-focus-control',
+                  );
+                  if (
+                    liveLockDecision
+                    && !liveLockDecision.allowed
+                    && liveLockDecision.mode !== 'work-focus'
+                  ) {
+                    return {
+                      kind: 'blocked',
+                      code: 'permission_denied',
+                      message: '当前处于离屏锁屏模式，禁止呼出专注悬浮窗。',
+                      recoverable: false,
+                    };
+                  }
+                }
                 const manager = deps.getFocusFloatingManager
                   ? deps.getFocusFloatingManager()
                   : deps.focusFloatingManager ?? null;

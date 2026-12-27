@@ -21,7 +21,11 @@ export type FocusLockGateAction =
 
 export interface FocusLockAppRule {
   id: string;
-  /** 进程名 / 可执行文件名 / macOS Bundle ID（匹配时自动忽略大小写与 .exe 后缀差异） */
+  /**
+   * 进程名 / 可执行文件名 / 完整路径 / macOS `.app` 名称或 Bundle ID
+   * （匹配时自动剥离首尾引号、忽略大小写并剥离 `.exe` 与 `.app` 后缀；
+   * 例如 `WeChat.exe` 可同时兼容 Windows 的 `WeChat.exe` 与 macOS 的 `WeChat.app`）
+   */
   name: string;
   /** 界面展示名（可选） */
   label?: string;
@@ -30,7 +34,7 @@ export interface FocusLockAppRule {
 
 export interface FocusLockSiteRule {
   id: string;
-  /** 域名或带路径前缀（如 bilibili.com、bilibili.com/video/BV1xx） */
+  /** 域名、路径前缀或带查询参数前缀（如 bilibili.com、bilibili.com/video/BV1xx、youtube.com/watch?v=AbCdEf） */
   pattern: string;
   label?: string;
   enabled: boolean;
@@ -113,13 +117,27 @@ export interface FocusLockGateDecision {
   reason?: string;
 }
 
+export interface FocusLockUnlockChallenge {
+  challengeId: string;
+  method: 'grace' | FocusLockEmergencyUnlockMode;
+  issuedAtMs: number;
+  requiredDurationMs: number;
+  minReasonLength: number;
+}
+
 export interface FocusLockUnlockRequest {
   method: 'grace' | FocusLockEmergencyUnlockMode;
+  /** 主进程签发的解锁挑战会话 ID（cooldown_reason 与 hold_5s 必传，由主进程以单调时钟校验实际耗时） */
+  challengeId?: string;
   reason?: string;
-  waitedMs?: number;
-  heldMs?: number;
   stopFocusAfterUnlock?: boolean;
   saveFocus?: boolean;
+}
+
+export interface FocusLockRecoveryNotice {
+  selectionLabel?: string;
+  focusedMinutes: number;
+  recoveredAtIso: string;
 }
 
 export interface FocusLockUnlockResult {
@@ -150,8 +168,10 @@ export const FOCUS_LOCK_MAX_RULES = 200;
 export const FOCUS_LOCK_MAX_EARLY_EXIT_LOGS = 50;
 
 export const SYSTEM_EXEMPT_PROCESS_NAMES: ReadonlySet<string> = new Set([
+  // LifeManager 自身标识（开发态 Electron 进程树由 activeAppMonitor 按 PID/路径精确豁免，严禁将通用 'electron' 列入免拦表）
   'lifemanager',
-  'electron',
+  'com.lifemanager.app',
+  // Windows 系统外壳、输入法、登录凭据与系统交互组件
   'explorer',
   'dwm',
   'searchhost',
@@ -167,6 +187,17 @@ export const SYSTEM_EXEMPT_PROCESS_NAMES: ReadonlySet<string> = new Set([
   'applicationframehost',
   'systemsettings',
   'sihost',
+  'credentialuibroker',
+  'consent',
+  'pickerhost',
+  'screenclippinghost',
+  'snippingtool',
+  'shellhost',
+  'runtimebroker',
+  'smartscreen',
+  'conhost',
+  'openwith',
+  // macOS 系统外壳、权限认证与系统交互组件
   'finder',
   'com.apple.finder',
   'loginwindow',
@@ -179,18 +210,42 @@ export const SYSTEM_EXEMPT_PROCESS_NAMES: ReadonlySet<string> = new Set([
   'windowserver',
   'activity monitor',
   'com.apple.activitymonitor',
+  'securityagent',
+  'com.apple.securityagent',
+  'controlcenter',
+  'com.apple.controlcenter',
+  'notificationcenter',
+  'com.apple.notificationcenterui',
+  'coreautha',
+  'com.apple.coreautha',
+  'systemuiserver',
+  'com.apple.systemuiserver',
+  'usernotificationcenter',
+  'screencaptureui',
 ]);
 
-export const FOCUS_LOCK_APP_PRESETS: ReadonlyArray<{ name: string; label: string }> = [
-  { name: 'Weixin.exe', label: '微信（新版）' },
-  { name: 'WeChat.exe', label: '微信（旧版）' },
-  { name: 'QQ.exe', label: 'QQ' },
-  { name: 'steam.exe', label: 'Steam' },
-  { name: 'Discord.exe', label: 'Discord' },
-  { name: 'Telegram.exe', label: 'Telegram' },
-  { name: 'Douyin.exe', label: '抖音桌面版' },
-  { name: 'bilibili.exe', label: '哔哩哔哩桌面版' },
-  { name: 'CloudMusic.exe', label: '网易云音乐' },
+export interface FocusLockAppPreset {
+  /** 规则进程标识（自动跨平台忽略大小写与 `.exe` / `.app` 后缀） */
+  name: string;
+  label: string;
+  /** 跨平台进程说明（可选） */
+  platformHint?: string;
+}
+
+/**
+ * 常见干扰软件预设（保留 Windows 常见 `.exe` 写法以兼容历史配置；
+ * `normalizeProcessIdentifier` 会自动剥离 `.exe` 与 `.app`，可跨平台匹配同名 macOS 应用）。
+ */
+export const FOCUS_LOCK_APP_PRESETS: ReadonlyArray<FocusLockAppPreset> = [
+  { name: 'Weixin.exe', label: '微信（新版）', platformHint: 'Windows 新版微信（macOS 微信可用 WeChat.exe 或 com.tencent.xinWeChat）' },
+  { name: 'WeChat.exe', label: '微信（旧版）', platformHint: '兼容 Windows WeChat.exe 与 macOS WeChat.app' },
+  { name: 'QQ.exe', label: 'QQ', platformHint: '兼容 Windows QQ.exe 与 macOS QQ.app' },
+  { name: 'steam.exe', label: 'Steam', platformHint: '兼容 Windows steam.exe 与 macOS Steam.app' },
+  { name: 'Discord.exe', label: 'Discord', platformHint: '兼容 Windows Discord.exe 与 macOS Discord.app' },
+  { name: 'Telegram.exe', label: 'Telegram', platformHint: '兼容 Windows Telegram.exe 与 macOS Telegram.app' },
+  { name: 'Douyin.exe', label: '抖音桌面版', platformHint: '兼容 Windows Douyin.exe 与 macOS Douyin.app' },
+  { name: 'bilibili.exe', label: '哔哩哔哩桌面版', platformHint: '兼容 Windows bilibili.exe 与 macOS bilibili.app' },
+  { name: 'CloudMusic.exe', label: '网易云音乐', platformHint: 'Windows 为 CloudMusic.exe（macOS 可额外添加 NeteaseMusic）' },
 ];
 
 export const FOCUS_LOCK_SITE_PRESETS: ReadonlyArray<{ pattern: string; label: string }> = [
@@ -231,11 +286,38 @@ const clampInt = (value: unknown, fallback: number, min: number, max: number): n
   return Math.min(max, Math.max(min, Math.round(value)));
 };
 
+const REVERSE_DNS_BUNDLE_ID_RE = /^[a-z0-9_-]+(?:\.[a-z0-9_-]+){2,}$/;
+const SITE_PATTERN_ILLEGAL_RE = /[|^*\s]/;
+
+const hasControlChar = (value: string): boolean => {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) {
+      return true;
+    }
+  }
+  return false;
+};
+
 export const normalizeProcessIdentifier = (raw: string): string => {
-  const trimmed = raw.trim().toLowerCase();
-  if (!trimmed) return '';
-  const basename = trimmed.replace(/^.*[\\/]/, '');
-  return basename.endsWith('.exe') ? basename.slice(0, -4) : basename;
+  if (typeof raw !== 'string') return '';
+  const unquoted = raw.trim().replace(/^["']+|["']+$/g, '').trim();
+  if (!unquoted) return '';
+  const withoutTrailingSlash = unquoted.replace(/[\\/]+$/, '');
+  if (!withoutTrailingSlash) return '';
+  const hasPathSeparator = /[\\/]/.test(withoutTrailingSlash);
+  const basename = withoutTrailingSlash.replace(/^.*[\\/]/, '').trim().toLowerCase();
+  if (!basename) return '';
+  if (basename.endsWith('.exe')) {
+    return basename.slice(0, -4);
+  }
+  if (
+    basename.endsWith('.app')
+    && (hasPathSeparator || !REVERSE_DNS_BUNDLE_ID_RE.test(basename))
+  ) {
+    return basename.slice(0, -4);
+  }
+  return basename;
 };
 
 export const isSystemExemptProcess = (rawProcessName: string, rawAppName?: string): boolean => {
@@ -253,14 +335,33 @@ export const isSystemExemptProcess = (rawProcessName: string, rawAppName?: strin
 };
 
 export const normalizeSitePattern = (raw: string): string => {
-  let value = raw.trim().toLowerCase();
-  if (!value) return '';
+  if (typeof raw !== 'string') return '';
+  let value = raw.trim();
+  if (!value || hasControlChar(value)) return '';
   value = value.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '');
-  value = value.replace(/^www\./, '');
   value = value.replace(/#.*$/, '');
-  value = value.replace(/\?.*$/, '');
-  value = value.replace(/\/+$/, '');
-  return value;
+  if (!value || SITE_PATTERN_ILLEGAL_RE.test(value)) return '';
+
+  const queryIndex = value.indexOf('?');
+  const beforeQuery = queryIndex === -1 ? value : value.slice(0, queryIndex);
+  const rawQuery = queryIndex === -1 ? '' : value.slice(queryIndex);
+
+  const slashIndex = beforeQuery.indexOf('/');
+  const rawHost = slashIndex === -1 ? beforeQuery : beforeQuery.slice(0, slashIndex);
+  const rawPath = slashIndex === -1 ? '' : beforeQuery.slice(slashIndex);
+
+  const host = rawHost.toLowerCase().replace(/^www\./, '');
+  if (!host || host.startsWith('.') || host.startsWith(':')) {
+    return '';
+  }
+
+  const cleanPath = rawPath.replace(/\/+$/, '');
+  const query = rawQuery === '?' ? '' : rawQuery;
+
+  if (query) {
+    return `${host}${cleanPath || '/'}${query}`;
+  }
+  return `${host}${cleanPath}`;
 };
 
 const normalizeAppRules = (raw: unknown): FocusLockAppRule[] => {
@@ -270,7 +371,9 @@ const normalizeAppRules = (raw: unknown): FocusLockAppRule[] => {
   for (const item of raw) {
     if (!item || typeof item !== 'object') continue;
     const rec = item as Partial<FocusLockAppRule>;
-    const rawName = typeof rec.name === 'string' ? rec.name.trim() : '';
+    const rawName = typeof rec.name === 'string'
+      ? rec.name.trim().replace(/^["']+|["']+$/g, '').trim()
+      : '';
     const key = normalizeProcessIdentifier(rawName);
     if (!key || isSystemExemptProcess(rawName) || seen.has(key)) {
       continue;
@@ -301,20 +404,20 @@ const normalizeSiteRules = (raw: unknown, idPrefix: string): FocusLockSiteRule[]
     if (!item || typeof item !== 'object') continue;
     const rec = item as Partial<FocusLockSiteRule>;
     const rawPattern = typeof rec.pattern === 'string' ? rec.pattern : '';
-    const normalized = normalizeSitePattern(rawPattern);
-    if (!normalized || seen.has(normalized)) {
+    const pattern = normalizeSitePattern(rawPattern).slice(0, 256);
+    if (!pattern || seen.has(pattern)) {
       continue;
     }
-    seen.add(normalized);
+    seen.add(pattern);
     const id = typeof rec.id === 'string' && rec.id.trim()
       ? rec.id.trim()
-      : `${idPrefix}:${normalized}`;
+      : `${idPrefix}:${pattern}`;
     const label = typeof rec.label === 'string' && rec.label.trim()
       ? rec.label.trim().slice(0, 48)
       : undefined;
     result.push({
       id,
-      pattern: normalized.slice(0, 256),
+      pattern,
       ...(label ? { label } : {}),
       enabled: rec.enabled !== false,
     });

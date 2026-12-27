@@ -720,4 +720,95 @@ describe('focusControlTools (real FocusSessionRuntime + zero electron mock)', ()
     );
     expect(startAfterDelete).toMatchObject({ kind: 'blocked', code: 'not_found' });
   });
+
+  it('P1-11: blocks focus.floating_control show/toggle during offscreen lock, allows them in work-focus, and re-checks focus lock gate inside pause/stop execute()', async () => {
+    const runtime = createFocusSessionRuntime({
+      addFocusSession: async () => {},
+      setInterval: vi.fn(() => 1 as unknown as ReturnType<typeof setInterval>),
+      clearInterval: vi.fn(),
+    });
+    runtimes.push(runtime);
+    const { manager, state } = createStubFloatingManager();
+
+    let lockGateResult: { allowed: boolean; reason?: string; mode?: 'off' | 'offscreen' | 'work-focus' } = {
+      allowed: false,
+      reason: '当前处于离屏锁屏模式',
+      mode: 'offscreen',
+    };
+    const gateSpy = vi.fn(() => lockGateResult);
+
+    const bus = createAgentToolRegistry(
+      createFocusControlTools({
+        focusRuntime: runtime,
+        focusFloatingManager: manager,
+        checkFocusLockGate: gateSpy,
+      }),
+    );
+
+    await runtime.start({
+      mode: 'pomodoro',
+      customMinutes: 25,
+      initialTimeSeconds: 1500,
+      selection: { type: 'custom', label: '专注锁定测试' },
+    });
+
+    // 离屏锁屏禁止 show / toggle，但允许 hide 与 get_settings
+    const blockedShow = await bus.executeToolCall(
+      { id: 'fl-lock-show', name: 'focus.floating_control', args: { action: 'show' } },
+      makeContext(),
+    );
+    expect(blockedShow).toMatchObject({ kind: 'blocked', code: 'permission_denied' });
+    expect(state.visible).toBe(false);
+
+    const blockedToggle = await bus.executeToolCall(
+      { id: 'fl-lock-toggle', name: 'focus.floating_control', args: { action: 'toggle' } },
+      makeContext(),
+    );
+    expect(blockedToggle).toMatchObject({ kind: 'blocked', code: 'permission_denied' });
+
+    const allowedHide = await bus.executeToolCall(
+      { id: 'fl-lock-hide', name: 'focus.floating_control', args: { action: 'hide' } },
+      makeContext(),
+    );
+    expect(allowedHide.kind).toBe('ok');
+
+    // 工作防分心模式下允许呼出悬浮窗，但 pause/stop 仍被拦截
+    lockGateResult = { allowed: false, reason: '工作防分心锁定中', mode: 'work-focus' };
+    const allowedShowInWorkFocus = await bus.executeToolCall(
+      { id: 'fl-wf-show', name: 'focus.floating_control', args: { action: 'show' } },
+      makeContext(),
+    );
+    expect(allowedShowInWorkFocus.kind).toBe('ok');
+    expect(state.visible).toBe(true);
+
+    // 验证 pause/stop 在 execute() 阶段二次校验门禁（模拟 prepare 放行、execute 时刚上锁）
+    let pauseCalls = 0;
+    const toggleGate = vi.fn(() => {
+      pauseCalls += 1;
+      return pauseCalls === 1
+        ? { allowed: true as const }
+        : { allowed: false as const, reason: '执行瞬间已进入专注锁定', mode: 'offscreen' as const };
+    });
+    const recheckBus = createAgentToolRegistry(
+      createFocusControlTools({
+        focusRuntime: runtime,
+        focusFloatingManager: manager,
+        checkFocusLockGate: toggleGate,
+      }),
+    );
+    const blockedPauseAtExecute = await recheckBus.executeToolCall(
+      { id: 'fc-pause-recheck', name: 'focus.pause', args: {} },
+      makeContext(),
+    );
+    expect(blockedPauseAtExecute).toMatchObject({ kind: 'blocked', code: 'permission_denied' });
+    expect(runtime.getSnapshot().status).toBe('running');
+
+    pauseCalls = 0;
+    const blockedStopAtExecute = await recheckBus.executeToolCall(
+      { id: 'fc-stop-recheck', name: 'focus.stop', args: { save: false } },
+      makeContext(),
+    );
+    expect(blockedStopAtExecute).toMatchObject({ kind: 'blocked', code: 'permission_denied' });
+    expect(runtime.getSnapshot().status).toBe('running');
+  });
 });

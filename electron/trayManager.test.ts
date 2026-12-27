@@ -483,4 +483,55 @@ describe('tray manager close behavior', () => {
     expect(win2.hide).not.toHaveBeenCalled();
     expect(quitApp2).not.toHaveBeenCalled();
   });
+
+  it('blocks window close during offscreen lock and disables tray quit during work-focus lock', async () => {
+    const { createTrayManager } = await import('./trayManager');
+
+    const quitApp = vi.fn();
+    const restoreMainWindow = vi.fn();
+    let windowCloseBlocked = true;
+    let quitBlocked = true;
+
+    const manager = createTrayManager({
+      getCloseAction: () => 'quit',
+      saveCloseAction: vi.fn(),
+      confirmCloseAction: vi.fn(),
+      quitApp,
+      restoreMainWindow,
+      iconPath: 'build/icon.ico',
+      isWindowCloseBlocked: () => windowCloseBlocked,
+      isQuitBlocked: () => quitBlocked,
+    });
+
+    const win = { hide: vi.fn(), isDestroyed: () => false } as any;
+    const offscreenEvent = { preventDefault: vi.fn() } as any;
+
+    // 离屏锁屏：阻止关闭且不隐藏到托盘
+    await manager.handleWindowClose(offscreenEvent, win);
+    expect(offscreenEvent.preventDefault).toHaveBeenCalledTimes(1);
+    expect(win.hide).not.toHaveBeenCalled();
+    expect(quitApp).not.toHaveBeenCalled();
+
+    // 工作防分心：允许隐藏到托盘，但托盘退出按钮被禁用且调用 quitApp() 只会唤回主窗
+    windowCloseBlocked = false;
+    manager.setFocusLockNotice('工作防分心锁定中');
+    const workFocusEvent = { preventDefault: vi.fn() } as any;
+    await manager.handleWindowClose(workFocusEvent, win);
+    expect(win.hide).toHaveBeenCalledTimes(1);
+
+    const lastTemplate = buildMenuMock.mock.calls[buildMenuMock.mock.calls.length - 1]?.[0] as
+      | Array<{ label?: string; enabled?: boolean; click?: () => void }>
+      | undefined;
+    const lockedQuitItem = lastTemplate?.find((item) => item.label?.includes('专注锁定中'));
+    expect(lockedQuitItem?.enabled).toBe(false);
+
+    manager.quitApp();
+    expect(quitApp).not.toHaveBeenCalled();
+    expect(restoreMainWindow).toHaveBeenCalledTimes(1);
+
+    // 解除锁定后允许正常退出
+    quitBlocked = false;
+    manager.quitApp();
+    expect(quitApp).toHaveBeenCalledTimes(1);
+  });
 });

@@ -49,6 +49,7 @@ import { cancelAllAIRuns } from './ai/runCancellation';
 import type { ExternalWriteLeaseGuard } from './external/bridgeContract';
 import { renameWithTransientRetrySync } from './external/discovery';
 import { assertMainWindowSender } from './ipcSenderGuard';
+import * as ipcSenderGuardModule from './ipcSenderGuard';
 import {
   createChatCollectionsStore,
   createSerialWriteQueue,
@@ -676,6 +677,8 @@ export const normalizeUpdatedCollections = (
 
 export interface DbLifecycleHooks {
   prepareForDestructiveChange?: (reason: 'clear-all' | 'replace-all') => Promise<void>;
+  isFocusLockActive?: () => boolean;
+  getFocusLockBlockedReason?: () => string;
   reconcileJournalMirror?: (journals: DBData['journals']) => Promise<void>;
   purgeExternalUndoHistory?: () => Promise<void>;
   clearFocusDeferralTray?: () => Promise<void> | void;
@@ -684,6 +687,36 @@ export interface DbLifecycleHooks {
   onSqliteSwapped?: () => void;
   onDatabaseCleared?: () => void;
 }
+
+const assertNotFocusLockedForDestructiveDb = (channel: string): void => {
+  if (dbLifecycleHooks.isFocusLockActive?.()) {
+    throw new Error(
+      dbLifecycleHooks.getFocusLockBlockedReason?.()
+        ?? `当前处于专注锁定中，请先解锁并结束专注后再执行此操作（${channel}）。`,
+    );
+  }
+};
+
+const assertTrustedDbReadSender = (event: unknown, channel: string): void => {
+  const ev = event as { sender?: unknown; senderFrame?: unknown } | null | undefined;
+  if (process.env.VITEST && !ev?.sender) {
+    return;
+  }
+  let guardFn: ((evArg: unknown, ch: string) => void) | undefined;
+  try {
+    guardFn = ipcSenderGuardModule.assertTrustedMainOrFloatingSender as
+      | ((evArg: unknown, ch: string) => void)
+      | undefined;
+  } catch {
+    // Vitest partial module mock 未导出 assertTrustedMainOrFloatingSender 时退回 assertMainWindowSender
+    guardFn = undefined;
+  }
+  if (typeof guardFn === 'function') {
+    guardFn(ev, channel);
+  } else {
+    assertMainWindowSender(ev as Parameters<typeof assertMainWindowSender>[0], channel);
+  }
+};
 
 const notifyDbCollectionsWritten = (changedKeys: ReadonlyArray<keyof DBData>): void => {
   if (changedKeys.length === 0) {
@@ -1685,8 +1718,14 @@ export const setupDB = async () => {
       }),
   });
 
-  ipcMain.handle('db:read', () => cloneDBData(getMainDB().data));
-  ipcMain.handle('db:get-generations', () => getDBGenerationSnapshot());
+  ipcMain.handle('db:read', (event) => {
+    assertTrustedDbReadSender(event, 'db:read');
+    return cloneDBData(getMainDB().data);
+  });
+  ipcMain.handle('db:get-generations', (event) => {
+    assertTrustedDbReadSender(event, 'db:get-generations');
+    return getDBGenerationSnapshot();
+  });
 
   ipcMain.handle('db:chat-read', async (event, request: ChatCollectionReadRequest) => {
     assertMainWindowSender(event, 'db:chat-read');
@@ -1790,6 +1829,7 @@ export const setupDB = async () => {
 
   ipcMain.handle('db:replace-all', async (event, snapshot: Partial<DBData>) => {
     assertMainWindowSender(event, 'db:replace-all');
+    assertNotFocusLockedForDestructiveDb('db:replace-all');
     if (!isPlainObject(snapshot)) {
       throw new Error('Invalid data format');
     }
@@ -1797,6 +1837,7 @@ export const setupDB = async () => {
     assertNoExternalWriteLease('db:replace-all');
     assertNoBackupInFlight();
     return enqueueDBWrite(async () => {
+      assertNotFocusLockedForDestructiveDb('db:replace-all');
       assertNoExternalWriteLease('db:replace-all');
       assertNoBackupInFlight();
       cancelAllAIRuns();
@@ -1851,9 +1892,11 @@ export const setupDB = async () => {
 
   ipcMain.handle('db:clear-all', async (event, opts?: { keepSettings?: boolean }) => {
     assertMainWindowSender(event, 'db:clear-all');
+    assertNotFocusLockedForDestructiveDb('db:clear-all');
     assertNoExternalWriteLease('db:clear-all');
     assertNoBackupInFlight();
     return enqueueDBWrite(async () => {
+      assertNotFocusLockedForDestructiveDb('db:clear-all');
       assertNoExternalWriteLease('db:clear-all');
       assertNoBackupInFlight();
       cancelAllAIRuns();
