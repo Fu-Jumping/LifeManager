@@ -76,16 +76,18 @@ describe('DietFavoritesPanel（常吃快记带 + 管理 popover）', () => {
     });
   });
 
-  it('renders the band rows with meta and the recent-used marker', async () => {
+  it('renders the band pills with concise meal type label and full meta in title', async () => {
     renderPanel();
 
     const rows = await screen.findByTestId('diet-fav-band-rows');
     expect(rows.querySelectorAll('.diet-fav-item')).toHaveLength(2);
     expect(rows.textContent).toContain('燕麦酸奶蓝莓碗');
-    // meta：来源标签 · 感受 + 最近用过
-    expect(rows.textContent).toContain('自制/家常');
-    expect(rows.textContent).toContain('好吃');
-    expect(rows.textContent).toContain('最近用过');
+    expect(rows.textContent).toContain('餐食');
+    const firstFill = rows.querySelector('.diet-fav-item__fill') as HTMLElement;
+    expect(firstFill.getAttribute('title')).toContain('自制/家常');
+    expect(firstFill.getAttribute('title')).toContain('好吃');
+    expect(firstFill.getAttribute('title')).toContain('最近用过');
+    expect(screen.getByTestId('diet-fav-band-log-fav-1')).toHaveTextContent('+');
     expect(screen.getByTestId('fav-inline-manage')).toHaveTextContent('管理');
   });
 
@@ -182,8 +184,9 @@ describe('DietFavoritesPanel（常吃快记带 + 管理 popover）', () => {
     renderPanel();
 
     const rows = await screen.findByTestId('diet-fav-band-rows');
-    // 最近一条同名记录是 03-05 早餐 → meta 按原型顺序显示 餐次 · 感受 · 来源
-    expect(rows.textContent).toContain('早餐 · 好吃 · 自制/家常');
+    // 最近一条同名记录是 03-05 早餐 → 胶囊显示精简餐次短标，完整 meta（餐次 · 感受 · 来源）放在 title
+    expect(rows.textContent).toContain('早餐');
+    expect(rows.querySelector('.diet-fav-item__fill')?.getAttribute('title')).toContain('早餐 · 好吃 · 自制/家常');
     // period 图标 title 为派生餐次
     expect(rows.querySelector('.fav-period-icon')).toHaveAttribute('title', '早餐');
 

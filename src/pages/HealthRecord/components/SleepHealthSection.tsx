@@ -68,6 +68,14 @@ const QUICK_RECORD_MIN_NET_MINUTES = 60;
 const QUICK_RECORD_MAX_DURATION_MINUTES = 1435;
 const QUICK_RECORD_MAX_NET_MINUTES = QUICK_RECORD_MAX_DURATION_MINUTES - QUICK_RECORD_LATENCY_MINUTES;
 const SLEEP_CHART_END = SLEEP_CHART_START + SLEEP_CHART_SPAN;
+const COMMON_SLEEP_FACTOR_VALUES = new Set([
+  'caffeine',
+  'late_screen',
+  'stress',
+  'reading',
+  'exercise',
+  'meditation',
+]);
 
 const formatDuration = (minutes: number): string => fmtDur(minutes);
 const formatTrendRangeLabel = (startDate: string, endDate: string): string =>
@@ -98,6 +106,7 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
   const [saveState, setSaveState] = useState<'saved' | 'saving' | 'error'>('saved');
   const [chartRange, setChartRange] = useState<7 | 14>(7);
   const [chartTip, setChartTip] = useState<{ date: string } | null>(null);
+  const [factorsExpanded, setFactorsExpanded] = useState(false);
   const [memoDraft, setMemoDraft] = useState<string | null>(null);
   const memoDraftRef = useRef<string | null>(null);
   memoDraftRef.current = memoDraft;
@@ -791,31 +800,55 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
                 <span>点选当晚发生的情况</span>
               </div>
               <div className="factor-chips" data-testid="sleep-factor-chips">
-                {SLEEP_TAGS.map((tag) => {
-                  const on = (record.tags ?? []).includes(tag.value);
-                  return (
-                    <button
-                      key={tag.value}
-                      type="button"
-                      className={`factor-chip${on ? ' is-on' : ''}`}
-                      aria-pressed={on}
-                      data-testid={`sleep-factor-${tag.value}`}
-                      onClick={() => {
-                        commitSleepPatch((base) => {
-                          const currentTags = base.tags ?? [];
-                          const isSelected = currentTags.includes(tag.value);
-                          return {
-                            tags: isSelected
-                              ? currentTags.filter((value) => value !== tag.value)
-                              : [...currentTags, tag.value],
-                          };
-                        });
-                      }}
-                    >
-                      {tag.label}
-                    </button>
+                {(() => {
+                  const selectedTags = new Set(record.tags ?? []);
+                  const collapsedTags = SLEEP_TAGS.filter(
+                    (tag) => COMMON_SLEEP_FACTOR_VALUES.has(tag.value) || selectedTags.has(tag.value),
                   );
-                })}
+                  const visibleTags = factorsExpanded ? SLEEP_TAGS : collapsedTags;
+                  const hiddenFactorCount = SLEEP_TAGS.length - collapsedTags.length;
+
+                  return (
+                    <>
+                      {visibleTags.map((tag) => {
+                        const on = selectedTags.has(tag.value);
+                        return (
+                          <button
+                            key={tag.value}
+                            type="button"
+                            className={`factor-chip${on ? ' is-on' : ''}`}
+                            aria-pressed={on}
+                            data-testid={`sleep-factor-${tag.value}`}
+                            onClick={() => {
+                              commitSleepPatch((base) => {
+                                const currentTags = base.tags ?? [];
+                                const isSelected = currentTags.includes(tag.value);
+                                return {
+                                  tags: isSelected
+                                    ? currentTags.filter((value) => value !== tag.value)
+                                    : [...currentTags, tag.value],
+                                };
+                              });
+                            }}
+                          >
+                            {tag.label}
+                          </button>
+                        );
+                      })}
+                      {(hiddenFactorCount > 0 || factorsExpanded) ? (
+                        <button
+                          type="button"
+                          className="factor-chip factor-chip--more"
+                          aria-expanded={factorsExpanded}
+                          data-testid="sleep-factor-expand-toggle"
+                          onClick={() => setFactorsExpanded((prev) => !prev)}
+                        >
+                          {factorsExpanded ? '收起常用项' : `+ 更多归因 (${hiddenFactorCount})`}
+                        </button>
+                      ) : null}
+                    </>
+                  );
+                })()}
               </div>
             </div>
 

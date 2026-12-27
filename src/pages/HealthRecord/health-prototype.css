@@ -20,7 +20,16 @@
   --h-accent-strong: var(--lm-paper-accent-strong);
   --h-accent-soft: var(--lm-paper-accent-soft);
   --h-accent-line: var(--lm-paper-accent-line);
+  --h-zone-tint: #F6F3ED;
+  --h-chip-soft: rgba(27, 28, 26, 0.048);
+  --h-chip-soft-hover: rgba(27, 28, 26, 0.085);
   background: var(--h-bg);
+}
+
+html[data-color-mode='dark'] .health-shell {
+  --h-zone-tint: #262420;
+  --h-chip-soft: rgba(244, 240, 234, 0.075);
+  --h-chip-soft-hover: rgba(244, 240, 234, 0.125);
 }
 
 /* ===== 外壳（原型 13394-13403 + 原型 5745-5757） ===== */
@@ -385,7 +394,7 @@
   margin-inline: auto;
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 28px;
 }
 
 /* 扁平指标带（原型 13681-13735） */
@@ -423,11 +432,11 @@
 }
 
 .health-kpi-cell > strong {
-  font-size: 21px;
-  font-weight: 700;
+  font-size: 17.5px;
+  font-weight: 620;
   letter-spacing: -0.015em;
   font-variant-numeric: tabular-nums;
-  color: var(--h-text);
+  color: var(--h-text-2);
   line-height: 1.2;
 }
 
@@ -476,8 +485,8 @@
 }
 
 .section-head h3 {
-  font-size: 14px;
-  font-weight: 650;
+  font-size: 15.5px;
+  font-weight: 660;
   letter-spacing: -0.01em;
   color: var(--h-text);
 }
@@ -585,17 +594,19 @@ select.chip:focus {
   border-color: var(--h-accent);
 }
 
-/* ===== 饮食与饮水：一体化主舞台（原型 13868-13895） ===== */
-/* 中间栏分上下两行：录入条 + 时间线，其下是逐笔饮水记录（现状真实能力，原型饮水卡不含这段）；
-   右侧饮水卡纵向跨两行，这样饮水卡高度与原型一致，不会把下方常吃快记挤出首屏。 */
+/* ===== 饮食与饮水：一体化主舞台（右饮水舱升顶平齐、左吃右喝） ===== */
 .diet-workspace {
   display: grid;
   grid-template-columns: minmax(0, 1.55fr) minmax(300px, 1fr);
   grid-template-areas:
-    "flow side"
-    "records side";
-  gap: 14px 24px;
+    "kpi side"
+    "flow side";
+  gap: 16px 34px;
   align-items: start;
+}
+
+.diet-workspace > .health-kpi-strip {
+  grid-area: kpi;
 }
 
 .diet-flow {
@@ -606,20 +617,17 @@ select.chip:focus {
   min-inline-size: 0;
 }
 
-/* 逐笔饮水记录：原型没有这块（真实能力保留），压成时间线下方的一行——
-   标题在左、各笔记录以胶囊横向排开换行，不再逐条独占一行，
-   避免把下方的「常吃快记」挤出首屏（对比员 P1：首屏应直接看到常吃快记标题与前几行）。 */
+/* 逐笔饮水记录：收归右侧饮水舱内，去掉独立外框与底色融入舱底。 */
 .water-intake-panel {
-  grid-area: records;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 10px;
+  gap: 6px 10px;
   min-inline-size: 0;
-  padding: 6px 10px;
-  border-radius: 10px;
-  background: var(--h-bg);
-  border: 1px solid var(--h-line);
+  padding: 10px 0 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
 }
 
 .water-intake-panel__head {
@@ -631,6 +639,12 @@ select.chip:focus {
   gap: 8px;
   margin: 0;
   padding: 0;
+}
+
+.water-intake-panel__head h3 {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--h-text-2);
 }
 
 .diet-composer {
@@ -1094,16 +1108,16 @@ select.chip:focus {
   color: var(--h-accent-strong);
 }
 
-/* 右辅助区：浅暖灰承载面（原型 14285-14330） */
+/* 右辅助区：无边暖纸承载舱 */
 .diet-side-surface {
   grid-area: side;
   display: flex;
   flex-direction: column;
   gap: 14px;
-  padding: 16px 18px;
-  border-radius: 12px;
-  background: var(--h-subtle);
-  border: 1px solid var(--h-line);
+  padding: 20px 22px;
+  border-radius: 16px;
+  background: var(--h-zone-tint);
+  border: 0;
   min-inline-size: 0;
 }
 
@@ -1523,9 +1537,9 @@ select.chip:focus {
   border-color: var(--h-accent);
 }
 
-/* 饮食下半区整行常吃快记与统计入口（原型 14675-14776） */
+/* 饮食下半区：纯净主面上的横向一键快选常吃圆胶囊带 */
 .diet-lower-band {
-  padding-block-start: 20px;
+  padding-block-start: 12px;
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -1534,37 +1548,39 @@ select.chip:focus {
 .diet-fav-strip {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
   min-inline-size: 0;
 }
 
 .diet-fav-rows {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  column-gap: 28px;
-  row-gap: 2px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .diet-fav-item {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 10px;
-  padding: 9px 10px;
-  margin-inline: -10px;
-  border-radius: 8px;
+  gap: 6px;
+  max-inline-size: 100%;
+  padding: 3px 4px 3px 10px;
+  margin-inline: 0;
+  border-radius: 999px;
+  background: var(--h-chip-soft);
   transition: background-color 140ms var(--lm-ease);
 }
 
 .diet-fav-item:hover {
-  background: var(--lm-paper-ink-faint);
+  background: var(--h-chip-soft-hover);
 }
 
 .diet-fav-item__fill {
   flex: 1 1 auto;
   min-inline-size: 0;
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 10px;
+  gap: 6px;
+  min-block-size: 26px;
   padding: 0;
   border: 0;
   background: transparent;
@@ -1572,17 +1588,8 @@ select.chip:focus {
   cursor: pointer;
 }
 
-.diet-fav-item__body {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 10px;
-  flex: 1 1 auto;
-  min-inline-size: 0;
-}
-
 .diet-fav-item__name {
-  font-size: 13.5px;
+  font-size: 12.5px;
   font-weight: 540;
   color: var(--h-text);
   white-space: nowrap;
@@ -1592,9 +1599,31 @@ select.chip:focus {
 
 .diet-fav-item__meta {
   flex: none;
-  font-size: 12px;
+  font-size: 11px;
   color: var(--h-text-3);
   white-space: nowrap;
+}
+
+.diet-fav-item .fav-quick {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 26px;
+  block-size: 26px;
+  padding: 0;
+  border: 1px solid var(--h-line);
+  border-radius: 999px;
+  background: var(--h-bg);
+  color: var(--h-accent-strong);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.diet-fav-item .fav-quick:hover {
+  background: var(--h-accent-soft);
+  border-color: var(--h-accent-line);
 }
 
 .diet-lower-foot {
@@ -1626,11 +1655,14 @@ select.chip:focus {
   transform: translateX(2px);
 }
 
-/* ===== 睡眠作息：去卡片化统一主画布（原型 14778-14863） ===== */
+/* ===== 睡眠作息：合体唯一暖底今晚工作台 ===== */
 .sleep-core {
   display: grid;
   grid-template-columns: minmax(0, 1.28fr) minmax(0, 1fr);
-  gap: 28px;
+  gap: 42px;
+  padding: 22px 24px 24px;
+  border-radius: 16px;
+  background: var(--h-zone-tint);
   align-items: start;
 }
 
@@ -1638,7 +1670,6 @@ select.chip:focus {
   display: flex;
   flex-direction: column;
   min-inline-size: 0;
-  padding-inline-end: 16px;
 }
 
 .sleep-pane-right {
@@ -1704,7 +1735,7 @@ select.chip:focus {
 
 .sleep-hero__value {
   color: var(--h-text);
-  font-size: 32px;
+  font-size: 34px;
   font-weight: 700;
   letter-spacing: -0.025em;
   font-variant-numeric: tabular-nums;
@@ -1890,6 +1921,10 @@ select.chip:focus {
   font-variant-numeric: tabular-nums;
 }
 
+.sleep-core .sleep-times .chip {
+  background: var(--h-bg);
+}
+
 .sleep-awake-chip.is-warn {
   background: var(--lm-paper-warn-soft);
   border-color: color-mix(in srgb, var(--lm-paper-warn-strong) 36%, transparent);
@@ -2048,9 +2083,9 @@ select.chip:focus {
 .factor-chip {
   min-block-size: 29px;
   padding: 0 10px;
-  border: 1px solid var(--h-line);
+  border: 1px solid transparent;
   border-radius: 6px;
-  background: var(--h-bg);
+  background: var(--h-chip-soft);
   color: var(--h-text-2);
   font-family: var(--lm-paper-font);
   font-size: 12px;
@@ -2059,7 +2094,8 @@ select.chip:focus {
 
 .factor-chip:hover {
   border-color: var(--h-accent-line);
-  background: var(--h-subtle);
+  background: var(--h-chip-soft-hover);
+  color: var(--h-text);
 }
 
 .factor-chip.is-on {
@@ -2067,6 +2103,18 @@ select.chip:focus {
   border-color: var(--h-accent-line);
   color: var(--h-accent-strong);
   font-weight: 600;
+}
+
+.factor-chip--more {
+  border: 1px dashed var(--h-accent-line);
+  background: transparent;
+  color: var(--h-accent-strong);
+  font-weight: 560;
+}
+
+.factor-chip--more:hover {
+  background: var(--h-accent-soft);
+  color: var(--h-accent-strong);
 }
 
 .sleep-note {
@@ -2086,7 +2134,7 @@ select.chip:focus {
   padding: 0 11px;
   border: 1px solid var(--h-line);
   border-radius: 9px;
-  background: var(--h-subtle);
+  background: var(--h-bg);
   font-family: inherit;
   font-size: 12.5px;
   outline: none;
@@ -2224,7 +2272,10 @@ select.chip:focus {
 
 .chart-bar {
   position: absolute;
-  inset-inline: 28%;
+  inset-inline-start: 50%;
+  inset-inline-end: auto;
+  inline-size: 16px;
+  transform: translateX(-50%);
   border-radius: 999px;
   background: color-mix(in srgb, var(--h-accent) 36%, var(--h-bg));
   transition: background-color 140ms var(--lm-ease), transform 140ms var(--lm-ease);
@@ -2233,7 +2284,7 @@ select.chip:focus {
 .chart-col:hover .chart-bar,
 .chart-col:focus-visible .chart-bar {
   background: color-mix(in srgb, var(--h-accent) 56%, var(--h-bg));
-  transform: scaleX(1.1);
+  transform: translateX(-50%) scaleX(1.1);
 }
 
 .chart-col.is-selected .chart-bar {
@@ -2303,7 +2354,7 @@ select.chip:focus {
 }
 
 .chart-body.is-dense .chart-bar {
-  inset-inline: 30%;
+  inline-size: 12px;
 }
 
 .chart-tip {
@@ -2430,12 +2481,13 @@ select.chip:focus {
 @container health-stage (inline-size < 1040px) {
   .sleep-core {
     grid-template-columns: minmax(0, 1fr);
-    gap: 20px;
+    padding: 18px 18px 20px;
+    gap: 24px;
   }
 
   .sleep-pane-left {
     padding-inline-end: 0;
-    padding-block-end: 18px;
+    padding-block-end: 0;
   }
 }
 
@@ -2443,9 +2495,9 @@ select.chip:focus {
   .diet-workspace {
     grid-template-columns: minmax(0, 1fr);
     grid-template-areas:
+      "kpi"
       "flow"
-      "side"
-      "records";
+      "side";
   }
 }
 
@@ -2610,10 +2662,6 @@ select.chip:focus {
     grid-column: 3;
     grid-row: 2;
     justify-self: end;
-  }
-
-  .diet-fav-rows {
-    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -3058,9 +3106,9 @@ select.chip:focus {
 }
 
 .water-intake-panel .water-intake-scroll {
-  flex: 1 1 280px;
+  flex: 1 1 100%;
   min-inline-size: 0;
-  max-block-size: 60px;
+  max-block-size: 84px;
 }
 
 .water-intake-scroll {

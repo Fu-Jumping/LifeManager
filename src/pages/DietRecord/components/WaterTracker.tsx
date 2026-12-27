@@ -22,8 +22,7 @@ import { useLogicalToday } from '../../../hooks/useLogicalToday';
 import { DB_UPDATED_EVENT, getDB } from '../../../services/db';
 import { findWaterRecordForDate } from '../../../services/wellnessTrends';
 import { isSoftDeleted } from '../../../utils/syncFilters';
-import type { DailyWater, DietRecord } from '../../../types';
-import { FEELING_LABELS } from '../../../constants/diet';
+import type { DailyWater } from '../../../types';
 import { PaperModal } from '../../../components/paper';
 import { DSButton } from '../../../components/design-system';
 import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
@@ -32,9 +31,8 @@ import waterCupAsset from '../../../assets/home-v1/cards/imgImageDszeNxMpTIq2ALr
 
 /* 饮水面板（原型 .diet-side-surface / .water-*，14285-14490 + JS 32463-32487）。
    目标循环钮（1500/2000/2500/3000，写真实设置与当日目标）+「自定义」入口保留 PaperModal 任意值
-   （决策 H-5）；水杯网格点击置量；四格快捷（+200/+350/+500/撤回）；逐笔列表与目标弹窗全保留。
-   撤回 = 软删最近一笔真实 intake（决策 H-6：撤销位仅用于饮水撤回场景）。
-   面板底部按原型 32216-32221 条件渲染当日餐后感受摘要（.diet-digest）。 */
+   （决策 H-5）；水杯网格点击置量；四格快捷（+200/+350/+500/撤回）；逐笔列表收归饮水舱内并保留删除。
+   撤回 = 软删最近一笔真实 intake（决策 H-6：撤销位仅用于饮水撤回场景）。 */
 
 const WATER_CUP_ML = 200;
 const WATER_GOAL_PRESETS = [1500, 2000, 2500, 3000];
@@ -95,7 +93,6 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({
   const [targetGoal, setTargetGoal] = useState<number | null>(DEFAULT_WATER_GOAL_ML);
   const [goalError, setGoalError] = useState<string | null>(null);
   const [savingGoal, setSavingGoal] = useState(false);
-  const [feelingCounts, setFeelingCounts] = useState<Array<[string, number]>>([]);
   const [dbDayStartHour, setDbDayStartHour] = useState(0);
   const { showToast } = useHealthToast();
   const intakeScrollbar = useTransientScrollbar();
@@ -188,15 +185,6 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({
       const { record: nextRecord } = resolveDbWaterState(db, targetDate);
       commitWaterRecord(targetDate, nextRecord);
       setDbDayStartHour(db.settings?.schedule?.dayStartHour ?? 0);
-
-      // 当日餐后感受计数（原型 feelingEntries 32261-32266：按首次出现顺序聚合）
-      const counts = new Map<string, number>();
-      (db.dietRecords as DietRecord[] | undefined)?.forEach((record) => {
-        if (record.date !== targetDate || isSoftDeleted(record.deletedAt) || !record.feeling) return;
-        const label = FEELING_LABELS[record.feeling] || record.feeling;
-        counts.set(label, (counts.get(label) ?? 0) + 1);
-      });
-      setFeelingCounts(Array.from(counts.entries()));
     } catch (error) {
       if (
         isMountedRef.current
@@ -217,7 +205,6 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({
     const isCancelled = () => cancelled;
     const cachedRecord = waterRecordCacheRef.current.get(date);
     setLoadError(false);
-    setFeelingCounts([]);
     if (!savingGoalRef.current) {
       setIsGoalModalVisible(false);
       setGoalError(null);
@@ -249,12 +236,6 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({
         setLoadError(false);
         void fetchWater(isCancelled);
         return;
-      }
-      if (detail.key === 'dietRecords') {
-        if (activeLocalMutationCountRef.current > 0) {
-          return;
-        }
-        void fetchWater(isCancelled);
       }
     };
 
@@ -695,119 +676,109 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({
           </button>
         </div>
 
-        {feelingCounts.length > 0 ? (
-          <div className="diet-digest" data-testid="diet-digest">
-            <span className="diet-digest__head">{isToday ? '今日餐后感受' : '当日餐后感受'}</span>
-            <p className="diet-digest__summary">
-              {feelingCounts.map(([label, count]) => `${label} ${count} 餐`).join(' · ')}
-            </p>
-          </div>
-        ) : null}
-      </aside>
-
-      {/* 逐笔饮水列表：原型的饮水卡到「餐后感受」为止，所以把列表放到中间栏时间线下方，
-          既不撑高右侧饮水卡（否则会把下方的常吃快记挤出首屏），也保留逐条删除的能力。 */}
-      <section className="water-intake-panel" aria-label="逐笔饮水记录">
-        {!isHydrated ? null : (
-          <header className="section-head water-intake-panel__head">
-            <div className="section-head__title">
-              <h3>{isToday ? '今日饮水记录' : '当日饮水记录'}</h3>
-            </div>
-            <div className="section-head__meta">共 {activeIntakes.length} 次</div>
-          </header>
-        )}
-
-        <div
-          data-testid="water-intake-scroll"
-          data-record-count={isHydrated ? activeIntakes.length : 0}
-          className={`water-intake-scroll ${intakeScrollbar.scrollbarClassName}`}
-          onScroll={intakeScrollbar.handleScroll}
-        >
-          {!isHydrated ? (
-            loadError ? (
-              <div className="water-intake-note" data-testid="water-load-error">
-                <span>饮水记录加载失败，请重试。</span>{' '}
-                <button
-                  type="button"
-                  className="water-goal-btn"
-                  data-testid="water-load-retry"
-                  onClick={() => void fetchWater()}
-                >
-                  重试
-                </button>
+        {/* 逐笔饮水记录收归饮水舱内部，与左侧饮食流形成清晰的“左吃右喝”职责边界。 */}
+        <section className="water-intake-panel" aria-label="逐笔饮水记录">
+          {!isHydrated ? null : (
+            <header className="section-head water-intake-panel__head">
+              <div className="section-head__title">
+                <h3>{isToday ? '今日饮水记录' : '当日饮水记录'}</h3>
               </div>
-            ) : (
-              <span className="water-intake-note">正在同步饮水记录...</span>
-            )
-          ) : activeIntakes.length > 0 ? (
-            <div className="water-intake-list">
-              {activeIntakes.map((intake) => (
-                <div
-                  key={intake.intakeId}
-                  className="water-intake-item"
-                >
-                  <span className="water-intake-item__time">{intake.time}</span>
-                  <strong className="water-intake-item__amount">{intake.amount} mL</strong>
+              <div className="section-head__meta">共 {activeIntakes.length} 次</div>
+            </header>
+          )}
+
+          <div
+            data-testid="water-intake-scroll"
+            data-record-count={isHydrated ? activeIntakes.length : 0}
+            className={`water-intake-scroll ${intakeScrollbar.scrollbarClassName}`}
+            onScroll={intakeScrollbar.handleScroll}
+          >
+            {!isHydrated ? (
+              loadError ? (
+                <div className="water-intake-note" data-testid="water-load-error">
+                  <span>饮水记录加载失败，请重试。</span>{' '}
                   <button
                     type="button"
-                    className="water-intake-item__delete"
-                    data-testid={`water-intake-delete-${intake.intakeId}`}
-                    aria-label={`删除 ${intake.time} 的 ${intake.amount} mL 记录`}
-                    disabled={controlsDisabled}
-                    onClick={() => {
-                      const targetDate = date;
-                      if (!isDateReady(targetDate)) return;
-                      if (deletingIntakeIdsRef.current.has(intake.intakeId)) return;
-                      deletingIntakeIdsRef.current.add(intake.intakeId);
-                      void enqueueWaterMutation(async () => {
-                        try {
-                          const db = await getDB();
-                          const { settingGoal, recordInDb, record: dbRecord } = resolveDbWaterState(db, targetDate);
-                          const current = getLoadedRecordSnapshot(targetDate) ?? dbRecord;
-                          const defaultGoal = recordInDb
-                            ? resolvePositiveWaterGoal(recordInDb.goal, settingGoal)
-                            : resolvePositiveWaterGoal(db.settings?.diet?.dailyWaterGoal, current.goal);
-                          const { changed, record } = await softDeleteWaterIntake(
-                            {
-                              date: targetDate,
-                              intakeId: intake.intakeId,
-                            },
-                            {
-                              defaultGoal,
-                            },
-                          );
-                          if (!changed) {
-                            showToast('这条饮水记录已不存在');
-                            return;
-                          }
-                          if (activeDateRef.current === targetDate) {
-                            latestFetchSeqRef.current += 1;
-                          }
-                          commitWaterRecord(targetDate, record);
-                          showToast('已撤销这次饮水记录');
-                        } catch (error) {
-                          console.error(error);
-                          showToast('删除失败');
-                        } finally {
-                          deletingIntakeIdsRef.current.delete(intake.intakeId);
-                        }
-                      });
-                    }}
+                    className="water-goal-btn"
+                    data-testid="water-load-retry"
+                    onClick={() => void fetchWater()}
                   >
-                    ×
+                    重试
                   </button>
                 </div>
-              ))}
-            </div>
-          ) : (
-            <span className="water-intake-note">
-              {isHydrated
-                ? (isToday ? '今天还没有记录饮水，先喝第一口吧。' : '当天还没有记录饮水，先喝第一口吧。')
-                : ''}
-            </span>
-          )}
-        </div>
-      </section>
+              ) : (
+                <span className="water-intake-note">正在同步饮水记录...</span>
+              )
+            ) : activeIntakes.length > 0 ? (
+              <div className="water-intake-list">
+                {activeIntakes.map((intake) => (
+                  <div
+                    key={intake.intakeId}
+                    className="water-intake-item"
+                  >
+                    <span className="water-intake-item__time">{intake.time}</span>
+                    <strong className="water-intake-item__amount">{intake.amount} mL</strong>
+                    <button
+                      type="button"
+                      className="water-intake-item__delete"
+                      data-testid={`water-intake-delete-${intake.intakeId}`}
+                      aria-label={`删除 ${intake.time} 的 ${intake.amount} mL 记录`}
+                      disabled={controlsDisabled}
+                      onClick={() => {
+                        const targetDate = date;
+                        if (!isDateReady(targetDate)) return;
+                        if (deletingIntakeIdsRef.current.has(intake.intakeId)) return;
+                        deletingIntakeIdsRef.current.add(intake.intakeId);
+                        void enqueueWaterMutation(async () => {
+                          try {
+                            const db = await getDB();
+                            const { settingGoal, recordInDb, record: dbRecord } = resolveDbWaterState(db, targetDate);
+                            const current = getLoadedRecordSnapshot(targetDate) ?? dbRecord;
+                            const defaultGoal = recordInDb
+                              ? resolvePositiveWaterGoal(recordInDb.goal, settingGoal)
+                              : resolvePositiveWaterGoal(db.settings?.diet?.dailyWaterGoal, current.goal);
+                            const { changed, record } = await softDeleteWaterIntake(
+                              {
+                                date: targetDate,
+                                intakeId: intake.intakeId,
+                              },
+                              {
+                                defaultGoal,
+                              },
+                            );
+                            if (!changed) {
+                              showToast('这条饮水记录已不存在');
+                              return;
+                            }
+                            if (activeDateRef.current === targetDate) {
+                              latestFetchSeqRef.current += 1;
+                            }
+                            commitWaterRecord(targetDate, record);
+                            showToast('已撤销这次饮水记录');
+                          } catch (error) {
+                            console.error(error);
+                            showToast('删除失败');
+                          } finally {
+                            deletingIntakeIdsRef.current.delete(intake.intakeId);
+                          }
+                        });
+                      }}
+                    >
+                      ×
+                    </button>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <span className="water-intake-note">
+                {isHydrated
+                  ? (isToday ? '今天还没有记录饮水，先喝第一口吧。' : '当天还没有记录饮水，先喝第一口吧。')
+                  : ''}
+              </span>
+            )}
+          </div>
+        </section>
+      </aside>
 
       <PaperModal
         className="water-goal-paper-modal"

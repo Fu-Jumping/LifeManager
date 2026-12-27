@@ -263,7 +263,7 @@ export const FavoritePopoverContent: React.FC<FavoriteRowSharedProps> = ({ api, 
   );
 };
 
-/** 常吃快记带行（原型 .diet-fav-rows / .diet-fav-item）。 */
+/** 常吃快记带（横向圆胶囊形态：点主体填入输入框，点尾部 + 一键记入当日）。 */
 export const DietFavoriteBandRows: React.FC<FavoriteRowSharedProps> = ({ api }) => {
   if (api.favorites.length === 0) {
     return (
@@ -275,36 +275,37 @@ export const DietFavoriteBandRows: React.FC<FavoriteRowSharedProps> = ({ api }) 
 
   return (
     <div className="diet-fav-rows" data-testid="diet-fav-band-rows">
-      {api.favorites.map((favorite) => (
-        <div className="diet-fav-item" key={favorite.id} data-fav-id={favorite.id}>
-          <button
-            type="button"
-            className="diet-fav-item__fill"
-            title="填入上方输入框再调整"
-            onClick={() => api.applyFavorite(favorite)}
-          >
-            <span className="fav-period-icon" title={favoriteTypeLabel(api, favorite)}>
-              <MealPeriodIcon period={favoritePeriod(api, favorite)} />
-            </span>
-            <span className="diet-fav-item__body">
-              <span className="diet-fav-item__name">{favorite.name}</span>
-              <span className="diet-fav-item__meta">
-                {buildFavoriteMeta(api, favorite) || favoriteTypeLabel(api, favorite)}
-                {favorite.lastUsedAt ? ' · 最近用过' : ''}
+      {api.favorites.map((favorite) => {
+        const typeLabel = favoriteTypeLabel(api, favorite);
+        const fullMeta = `${buildFavoriteMeta(api, favorite) || typeLabel}${favorite.lastUsedAt ? ' · 最近用过' : ''}`;
+        return (
+          <div className="diet-fav-item" key={favorite.id} data-fav-id={favorite.id}>
+            <button
+              type="button"
+              className="diet-fav-item__fill"
+              title={`填入上方输入框 · ${fullMeta}`}
+              aria-label={`填入 ${favorite.name}（${fullMeta}）`}
+              onClick={() => api.applyFavorite(favorite)}
+            >
+              <span className="fav-period-icon" title={typeLabel}>
+                <MealPeriodIcon period={favoritePeriod(api, favorite)} size={14} />
               </span>
-            </span>
-          </button>
-          <button
-            type="button"
-            className="fav-quick"
-            data-testid={`diet-fav-band-log-${favorite.id}`}
-            title="按当前时间记入当日"
-            onClick={() => void api.quickLogFavorite(favorite)}
-          >
-            + 记一笔
-          </button>
-        </div>
-      ))}
+              <span className="diet-fav-item__name">{favorite.name}</span>
+              <span className="diet-fav-item__meta">{typeLabel}</span>
+            </button>
+            <button
+              type="button"
+              className="fav-quick"
+              data-testid={`diet-fav-band-log-${favorite.id}`}
+              title={`按当前时间记入「${favorite.name}」`}
+              aria-label={`记一笔 ${favorite.name}`}
+              onClick={() => void api.quickLogFavorite(favorite)}
+            >
+              +
+            </button>
+          </div>
+        );
+      })}
     </div>
   );
 };

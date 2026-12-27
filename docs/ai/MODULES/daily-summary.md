@@ -2,7 +2,7 @@
 
 适用范围：修改每日总结、日记联动、明日计划、今日视图逻辑、日期切换与导出联动
 
-最后更新时间：2026-12-25
+最后更新时间：2026-12-27
 
 > **温室拆除标注（2026-11-27）**：温室系统已整体拆除。`DailySummary` 的旧 garden 舞台分支（`layout='garden'`）与 `DailySummaryGardenScene`、`daily-summary-garden` 素材均已删除；App 挂载 `<DailySummary />` 不再传 layout，页面只保留纸面首页路径，首页 UI 由 `src/pages/home/`（`HomeDailySummaryPage.tsx` 等）承载。下文第 3 节「数字花园舞台结构」为已拆除的历史结构，仅作历史记录；Hero 温室窗景、天气装饰、花盆等描述不再对应任何现存代码。
 
@@ -30,6 +30,7 @@
 - 数据容器：`src/pages/DailySummary.tsx`（含 `homeModel.ts` 派生）
 - 纸面场景层：`src/pages/home/HomeDailySummaryPage.tsx`、`src/pages/home/HomeSummaryScene.tsx`、`src/pages/home/HomeSummaryScene.css`
 - 视觉基线：纸面（暖白底、白卡）与 4×6 外观强调色实时衔接，`HomeSummaryScene.css` 使用 `@container` 容器查询断点并在 3 列下采用 `flex: 0 0 auto` 防止卡片压缩裁切
+- 2026-12-27「动静聚焦（312）」分区升级：3 列模式下纯状态列（`focus / sleep / diet`）由 `HomeSummaryScene.tsx` 显式标记 `data-column-role="status"`，在 `HomeSummaryScene.css` 中使用无边框、无模糊、零投影的极淡半透明薄雾洗底（`--lm-home-veil-wash`），既成一整块状态栏又完整透出右上棕榈叶影与主题微光（2 列 / 1 列或隐藏卡片时不误染）；`HomeCardShell.tsx` 新增可选 `titleBadge` 插槽，`HomeGoalsCard.tsx` 将 `N 项` 计数与「明日计划 / + 添加」收进标题行并移除独立 `.lm-home-goals__count-row`；全站非书写分区标题提黑加实（`15.5px / 640`），列距拉宽至 `34px`、同列纵距拉宽至 `28px`，跳转按钮默认带柔和底色 `--lm-home-chip-soft`
 
 关键约束：
 

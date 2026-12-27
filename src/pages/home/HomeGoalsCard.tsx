@@ -35,13 +35,13 @@ const HomeGoalsCard: React.FC<HomeGoalsCardProps> = ({
     variant="section"
     testId="home-goals-card"
     className="lm-home-card--goals"
-  >
-    <div className="lm-home-goals__count-row">
-      <span className="lm-home-goals__count">
-        <span className="lm-home-goals__count-value">{tasks.length}</span>
-        <span className="lm-home-goals__count-unit"> 项</span>
+    titleBadge={(
+      <span className="lm-home-card__count" data-testid="home-goals-count">
+        {tasks.length} 项
       </span>
-      <div className="lm-home-goals__actions">
+    )}
+    actions={(
+      <>
         {showTomorrowPlan ? (
           <HomePill
             label="明日计划"
@@ -59,9 +59,9 @@ const HomeGoalsCard: React.FC<HomeGoalsCardProps> = ({
           testId="home-goals-add"
           ariaLabel="添加今日计划"
         />
-      </div>
-    </div>
-
+      </>
+    )}
+  >
     {tasks.length > 0 ? (
       <div
         ref={listRef}

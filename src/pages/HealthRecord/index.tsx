@@ -23,6 +23,7 @@ dayjs.locale('zh-cn');
 const SECTION_STORAGE_KEY = 'health-record:last-section';
 
 interface HealthRecordPageProps {
+  /** 预留给宿主页面的 AI 入口回调；当前健康页通过全局悬浮按钮打开 AI 抽屉。 */
   onOpenAIAssistant?: (request: AIAssistantLaunchRequest) => void;
   initialSection?: HealthRecordSection;
   onInitialSectionConsumed?: () => void;
@@ -64,6 +65,8 @@ const resolveInitialSelectedDate = (
 };
 
 const HealthRecordPage: React.FC<HealthRecordPageProps> = ({
+  initialSection,
+  onInitialSectionConsumed,
   restoreState,
   onRestoreStateApplied,
   onAIContextStateChange,
@@ -71,7 +74,7 @@ const HealthRecordPage: React.FC<HealthRecordPageProps> = ({
 }) => {
   const restoredSection = resolveSectionFromRestoreState(restoreState);
   const [activeSection, setActiveSection] = useState<HealthRecordSection>(
-    () => restoredSection ?? resolveStoredSection(),
+    () => initialSection ?? restoredSection ?? resolveStoredSection(),
   );
   const [dayStartHour, setDayStartHour] = useState<number>(0);
   const hookTodayText = useLogicalToday(dayStartHour);
@@ -129,17 +132,32 @@ const HealthRecordPage: React.FC<HealthRecordPageProps> = ({
   }, [syncDayStartHour]);
 
   useEffect(() => {
-    if (!restoreState?.selectedDate) {
+    if (!initialSection) {
+      return;
+    }
+    setActiveSection(initialSection);
+    onInitialSectionConsumed?.();
+  }, [initialSection, onInitialSectionConsumed]);
+
+  useEffect(() => {
+    if (!restoreState) {
       return;
     }
 
-    hasCustomDateRef.current = true;
-    const parsedRestoreDate = dayjs(restoreState.selectedDate);
-    setSelectedDate(parsedRestoreDate.isValid() ? parsedRestoreDate : resolveLogicalDate(undefined, dayStartHour));
+    let applied = false;
+    if (restoreState.selectedDate) {
+      hasCustomDateRef.current = true;
+      const parsedRestoreDate = dayjs(restoreState.selectedDate);
+      setSelectedDate(parsedRestoreDate.isValid() ? parsedRestoreDate : resolveLogicalDate(undefined, dayStartHour));
+      applied = true;
+    }
     if (restoredSection) {
       setActiveSection(restoredSection);
+      applied = true;
     }
-    onRestoreStateApplied?.();
+    if (applied) {
+      onRestoreStateApplied?.();
+    }
   }, [dayStartHour, onRestoreStateApplied, restoreState, restoredSection]);
 
   useEffect(() => {

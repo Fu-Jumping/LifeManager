@@ -108,6 +108,24 @@ describe('HomeSummaryScene layout', () => {
     expect(columns).toHaveAttribute('data-rendered-columns', '2');
     expect(columns).toHaveAttribute('data-lead-journal', 'false');
     expect(columns.querySelectorAll('.lm-home-column')).toHaveLength(2);
+    expect(columns.querySelectorAll('.lm-home-column[data-column-role="status"]')).toHaveLength(0);
+
+    rerender(
+      <HomeSummaryScene
+        hero={<div data-testid="mock-hero" />}
+        cards={{
+          journal: <div data-testid="mock-journal" />,
+          goals: <div data-testid="mock-goals" />,
+          focus: <div data-testid="mock-focus" />,
+          sleep: <div data-testid="mock-sleep" />,
+          diet: <div data-testid="mock-diet" />,
+        }}
+      />,
+    );
+    const threeCols = screen.getByTestId('home-summary-columns');
+    expect(threeCols).toHaveAttribute('data-rendered-columns', '3');
+    expect(threeCols.querySelectorAll('.lm-home-column[data-column-role="status"]')).toHaveLength(1);
+    expect(threeCols.querySelector('.lm-home-column[data-column-index="2"]')).toHaveAttribute('data-column-role', 'status');
 
     rerender(<HomeSummaryScene hero={<div data-testid="mock-hero" />} cards={{}} />);
     expect(screen.getByTestId('home-summary-empty')).toBeInTheDocument();
@@ -157,6 +175,12 @@ describe('HomeSummaryScene layout', () => {
     const sectionBlock = getCssBlock(sceneCss, /\.lm-home-card--section\s*\{([\s\S]*?)\n\}/);
     expect(sectionBlock).toContain('background: transparent');
     expect(sectionBlock).toContain('border: 0');
+
+    expect(sceneCss).toContain('--lm-home-veil-wash');
+    expect(sceneCss).toContain("data-column-role='status'");
+    const titleBlock = getCssBlock(sceneCss, /\r?\n\.lm-home-card__title\s*\{([\s\S]*?)\r?\n\}/);
+    expect(titleBlock).toContain('color: var(--lm-paper-text)');
+    expect(titleBlock).toContain('font-weight: 640');
 
     expect(sceneCss).toContain("html[data-color-mode='dark'] .lm-home-summary::before");
     expect(sceneCss).toContain("html[data-color-mode='dark'] .lm-home-palm-shadow");

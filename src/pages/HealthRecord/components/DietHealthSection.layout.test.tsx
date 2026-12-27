@@ -226,17 +226,17 @@ describe('DietHealthSection layout（原型饮食主舞台）', () => {
 
     const kpiStrip = screen.getByTestId('health-kpi-strip');
     expect(kpiStrip).toHaveClass('health-kpi-strip--two');
+    expect(workspace).toContainElement(kpiStrip);
     // KPI 1：1 正餐已记（早餐），缺 2 正餐，含 1 笔加餐（2026-05-10 非今天 → 「当日」口径）
     expect(kpiStrip.textContent).toContain('当日餐次');
     expect(kpiStrip.textContent).toContain('1');
     expect(kpiStrip.textContent).toContain('/ 3 正餐');
     expect(kpiStrip.textContent).toContain('未记 午餐、晚餐');
     expect(kpiStrip.textContent).toContain('含 1 笔加餐');
-    // KPI 2：饮水 1400 / 2000，还差 600
-    expect(kpiStrip.textContent).toContain('当日饮水');
-    expect(kpiStrip.textContent).toContain('1400');
-    expect(kpiStrip.textContent).toContain('/ 2000 mL');
-    expect(kpiStrip.textContent).toContain('还差 600 mL（约 3 杯）');
+    // KPI 2：餐后感受空态（不再在顶部重复展示饮水大数字）
+    expect(kpiStrip.textContent).toContain('当日餐后感受');
+    expect(kpiStrip.textContent).toContain('暂无记录');
+    expect(kpiStrip.textContent).not.toContain('mL');
 
     // 时间线区头：贴图 + 标题 + 四餐记录状态条 + 范围切换
     const timelineSection = screen.getByTestId('health-diet-timeline');
@@ -371,12 +371,17 @@ describe('DietHealthSection layout（原型饮食主舞台）', () => {
     });
   });
 
-  it('DIET-05 & DIET-06: uses positive water goal fallback and refreshes when settings update', async () => {
+  it('aggregates daily meal feelings into the second KPI cell and picks the dominant feeling', async () => {
     getDBMock.mockResolvedValue({
-      dietRecords: [],
-      waterRecords: [{ id: 'w0', date: '2026-05-10', amount: 0, goal: 0, deletedAt: null }],
+      dietRecords: [
+        { id: 'd1', date: '2026-05-10', type: 'breakfast', feeling: 'perfect', deletedAt: null },
+        { id: 'd2', date: '2026-05-10', type: 'lunch', feeling: 'energetic', deletedAt: null },
+        { id: 'd3', date: '2026-05-10', type: 'dinner', feeling: 'perfect', deletedAt: null },
+        { id: 'd-old', date: '2026-05-08', type: 'lunch', feeling: 'stuffed', deletedAt: null },
+      ],
+      waterRecords: [],
       dietFavorites: [],
-      settings: { diet: { dailyWaterGoal: 0 }, schedule: { dayStartHour: 0 } },
+      settings: { diet: { dailyWaterGoal: 2000 }, schedule: { dayStartHour: 0 } },
     });
 
     render(
@@ -389,25 +394,11 @@ describe('DietHealthSection layout（原型饮食主舞台）', () => {
 
     const kpiStrip = await screen.findByTestId('health-kpi-strip');
     await waitFor(() => {
-      expect(kpiStrip.textContent).toContain('/ 2000 mL');
+      expect(kpiStrip.textContent).toContain('正好');
     });
-    expect(kpiStrip.textContent).not.toContain('/ 0 mL');
-    expect(kpiStrip.textContent).toContain('还差 2000 mL');
-
-    getDBMock.mockResolvedValue({
-      dietRecords: [],
-      waterRecords: [],
-      dietFavorites: [],
-      settings: { diet: { dailyWaterGoal: 2800 }, schedule: { dayStartHour: 0 } },
-    });
-
-    act(() => {
-      window.dispatchEvent(new CustomEvent(DB_UPDATED_EVENT, { detail: { key: 'settings' } }));
-    });
-
-    await waitFor(() => {
-      expect(screen.getByTestId('health-kpi-strip').textContent).toContain('/ 2800 mL');
-    });
+    expect(kpiStrip.textContent).toContain('正好 2 餐 · 精力充沛 1 餐');
+    expect(kpiStrip.textContent).not.toContain('吃撑');
+    expect(kpiStrip.textContent).not.toContain('mL');
   });
 
   it('DIET-07: uses uuid for timeline favorites so renaming does not overwrite, and syncs activeFavorite', async () => {
@@ -492,8 +483,7 @@ describe('DietHealthSection layout（原型饮食主舞台）', () => {
     await waitFor(() => {
       expect(screen.getByTestId('health-kpi-strip').textContent).toContain('今日餐次');
     });
-    expect(screen.getByTestId('health-kpi-strip').textContent).toContain('今日饮水');
-    expect(screen.getByTestId('health-kpi-strip').textContent).toContain('已达成今日目标');
+    expect(screen.getByTestId('health-kpi-strip').textContent).toContain('今日餐后感受');
     expect(screen.getByTestId('health-diet-timeline').textContent).toContain('今日饮食时间线');
 
     rerender(
@@ -507,7 +497,7 @@ describe('DietHealthSection layout（原型饮食主舞台）', () => {
     await waitFor(() => {
       expect(screen.getByTestId('health-kpi-strip').textContent).toContain('当日餐次');
     });
-    expect(screen.getByTestId('health-kpi-strip').textContent).toContain('当日饮水');
+    expect(screen.getByTestId('health-kpi-strip').textContent).toContain('当日餐后感受');
     expect(screen.getByTestId('health-diet-timeline').textContent).toContain('当日饮食时间线');
   });
 

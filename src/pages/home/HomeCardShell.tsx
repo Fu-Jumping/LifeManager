@@ -5,6 +5,7 @@ type HomeCardShellProps = {
   icon: string;
   children: React.ReactNode;
   variant?: 'surface' | 'section';
+  titleBadge?: React.ReactNode;
   actions?: React.ReactNode;
   footer?: React.ReactNode;
   className?: string;
@@ -17,6 +18,7 @@ const HomeCardShell: React.FC<HomeCardShellProps> = ({
   icon,
   children,
   variant = 'section',
+  titleBadge,
   actions,
   footer,
   className,
@@ -30,7 +32,14 @@ const HomeCardShell: React.FC<HomeCardShellProps> = ({
   >
     <div className="lm-home-card__header">
       <img className="lm-home-card__icon" src={icon} width={22} height={22} decoding="async" alt="" />
-      <span className="lm-home-card__title">{title}</span>
+      {titleBadge ? (
+        <div className="lm-home-card__title-group">
+          <span className="lm-home-card__title">{title}</span>
+          {titleBadge}
+        </div>
+      ) : (
+        <span className="lm-home-card__title">{title}</span>
+      )}
       {actions ? <div className="lm-home-card__actions">{actions}</div> : null}
     </div>
     <div className={`lm-home-card__body${bodyClassName ? ` ${bodyClassName}` : ''}`}>

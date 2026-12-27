@@ -155,9 +155,17 @@ describe('SleepHealthSection layout（原型睡眠主舞台）', () => {
       );
     });
 
-    // 全量 20 项 SLEEP_TAGS 归因 chips
+    // 归因默认折叠为 6 项高频常用项 + 展开按钮；点击展开后呈现全量 20 项 SLEEP_TAGS
     const chips = screen.getByTestId('sleep-factor-chips');
-    expect(chips.querySelectorAll('.factor-chip')).toHaveLength(SLEEP_TAGS.length);
+    expect(chips.querySelectorAll('.factor-chip:not(.factor-chip--more)')).toHaveLength(6);
+    const toggleBtn = screen.getByTestId('sleep-factor-expand-toggle');
+    expect(toggleBtn).toHaveAttribute('aria-expanded', 'false');
+    expect(toggleBtn).toHaveTextContent(`+ 更多归因 (${SLEEP_TAGS.length - 6})`);
+
+    fireEvent.click(toggleBtn);
+    expect(toggleBtn).toHaveAttribute('aria-expanded', 'true');
+    expect(toggleBtn).toHaveTextContent('收起常用项');
+    expect(chips.querySelectorAll('.factor-chip:not(.factor-chip--more)')).toHaveLength(SLEEP_TAGS.length);
 
     fireEvent.click(screen.getByTestId(`sleep-factor-${SLEEP_TAGS[0].value}`));
     await waitFor(() => {
@@ -167,6 +175,19 @@ describe('SleepHealthSection layout（原型睡眠主舞台）', () => {
         { rejectIfDeleted: true },
       );
     });
+  });
+
+  it('keeps non-common selected sleep factors visible even while collapsed', async () => {
+    getDBMock.mockResolvedValue({
+      sleepRecords: [createSleepRecord({ tags: ['hot_bath'] })],
+    });
+
+    renderSection();
+
+    const chips = await screen.findByTestId('sleep-factor-chips');
+    expect(chips.querySelectorAll('.factor-chip:not(.factor-chip--more)')).toHaveLength(7);
+    expect(screen.getByTestId('sleep-factor-hot_bath')).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('sleep-factor-expand-toggle')).toHaveTextContent(`+ 更多归因 (${SLEEP_TAGS.length - 7})`);
   });
 
   it('saves the one-line memo on blur', async () => {

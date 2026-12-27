@@ -336,42 +336,26 @@ describe('WaterTracker（原型水面板）', () => {
     expect(updateUserSettingsMock).not.toHaveBeenCalled();
   });
 
-  it('renders the per-meal feeling digest inside the water panel when the day has feelings', async () => {
+  it('houses the per-item water intake panel inside the water bay and omits the duplicate diet feeling digest', async () => {
     const date = dateFor(8);
     getDBMock.mockResolvedValue({
       settings: { diet: { dailyWaterGoal: 2000 } },
-      waterRecords: [waterRecord(date)],
+      waterRecords: [waterRecord(date, {
+        amount: 350,
+        intakes: [intake({ intakeId: 'i-inside', amount: 350, time: '14:20' })],
+      })],
       dietRecords: [
         { id: 'r1', date, time: '08:10', type: 'breakfast', name: 'A', icons: [], tags: [], feeling: 'perfect', deletedAt: null },
-        { id: 'r2', date, time: '12:25', type: 'lunch', name: 'B', icons: [], tags: [], feeling: 'perfect', deletedAt: null },
-        { id: 'r3', date, time: '18:40', type: 'dinner', name: 'C', icons: [], tags: [], feeling: 'stuffed', deletedAt: null },
-        { id: 'r4', date: '2000-01-01', time: '12:00', type: 'lunch', name: 'Old', icons: [], tags: [], feeling: 'light', deletedAt: null },
       ],
     });
 
     renderTracker(date);
-    await waitForHydrated();
+    const panel = await waitForHydrated();
 
-    // 原型 32216-32221：水面板内条件渲染当日感受分布（其他日期不计入；dateFor(8) 非今天 → 「当日」）
-    const digest = screen.getByTestId('diet-digest');
-    expect(digest).toHaveClass('diet-digest');
-    expect(digest.textContent).toContain('当日餐后感受');
-    expect(digest.textContent).toContain('正好 2 餐');
-    expect(digest.textContent).toContain('吃撑 1 餐');
-    expect(digest.textContent).not.toContain('好吃');
-  });
-
-  it('hides the feeling digest when the day has no meal records', async () => {
-    const date = dateFor(9);
-    getDBMock.mockResolvedValue({
-      settings: { diet: { dailyWaterGoal: 2000 } },
-      waterRecords: [waterRecord(date)],
-      dietRecords: [],
-    });
-
-    renderTracker(date);
-    await waitForHydrated();
-
+    const intakePanel = panel.querySelector('.water-intake-panel');
+    expect(intakePanel).not.toBeNull();
+    expect(panel).toContainElement(screen.getByTestId('water-intake-scroll'));
+    expect(screen.getByTestId('water-intake-delete-i-inside')).toBeInTheDocument();
     expect(screen.queryByTestId('diet-digest')).not.toBeInTheDocument();
   });
 

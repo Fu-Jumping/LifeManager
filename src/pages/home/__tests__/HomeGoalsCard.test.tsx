@@ -72,6 +72,13 @@ describe('HomeGoalsCard tomorrow plan entry', () => {
     const card = screen.getByTestId('home-goals-card');
     expect(card).toHaveAttribute('data-home-surface', 'section');
     expect(card).toHaveClass('lm-home-card--section');
+    expect(card.querySelector('.lm-home-goals__count-row')).toBeNull();
+    const header = card.querySelector('.lm-home-card__header');
+    expect(header).not.toBeNull();
+    expect(header).toContainElement(screen.getByTestId('home-goals-count'));
+    expect(screen.getByTestId('home-goals-count')).toHaveTextContent('1 项');
+    expect(header).toContainElement(screen.getByTestId('home-goals-tomorrow-plan'));
+    expect(header).toContainElement(screen.getByTestId('home-goals-add'));
 
     const row = screen.getByTestId(`home-task-${task.id}`);
     expect(row.style.backgroundColor).toBe('');

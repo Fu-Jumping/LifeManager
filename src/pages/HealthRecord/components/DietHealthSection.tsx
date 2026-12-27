@@ -2,20 +2,18 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { App } from 'antd';
 import { type Dayjs } from 'dayjs';
 import { v4 as uuidv4 } from 'uuid';
-import type { DailyWater, DietFavorite, DietRecord, MealType } from '../../../types';
+import type { DietFavorite, DietRecord, MealType } from '../../../types';
 import {
   normalizeFavoriteNameKey,
   saveDietFavorite,
 } from '../../../commands/wellness';
-import { clampWaterGoal, DEFAULT_WATER_GOAL_ML } from '../../../commands/waterModel';
 import { useLogicalToday } from '../../../hooks/useLogicalToday';
 import { DB_UPDATED_EVENT, getDB } from '../../../services/db';
-import { findWaterRecordForDate } from '../../../services/wellnessTrends';
 import { formatLogicalDate } from '../../../utils/logicalDate';
 import { isActiveSyncEntity, isSoftDeleted } from '../../../utils/syncFilters';
 import { CORE_MEAL_TYPES } from './healthMetrics';
 import { HEALTH_RECORD_SCROLL_TOP_EVENT } from './HealthRecordScene';
-import { MEAL_LABELS } from '../../../constants/diet';
+import { FEELING_LABELS, MEAL_LABELS } from '../../../constants/diet';
 import { MealPeriodIcon } from './healthPrototypeIcons';
 import { FigmaIcon } from '../../../components/design-system';
 import boardDietAsset from '../../../assets/home-v1/cards/imgImageDszeNxMpTIq2ALr6UadbQFi1COdkbG3.png';
@@ -42,18 +40,6 @@ interface PrefilledSlot {
   nonce: number;
 }
 
-const resolvePositiveWaterGoal = (value: unknown, fallback = DEFAULT_WATER_GOAL_ML): number => {
-  const safeFallback =
-    typeof fallback === 'number' && Number.isFinite(fallback) && fallback > 0
-      ? clampWaterGoal(fallback, DEFAULT_WATER_GOAL_ML)
-      : DEFAULT_WATER_GOAL_ML;
-
-  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
-    return safeFallback;
-  }
-  return clampWaterGoal(value, safeFallback);
-};
-
 const DietHealthSection: React.FC<DietHealthSectionProps> = ({
   selectedDate,
   todayText: todayTextProp,
@@ -68,12 +54,10 @@ const DietHealthSection: React.FC<DietHealthSectionProps> = ({
   const [recordDates, setRecordDates] = useState<string[]>([]);
   const [dayDietRecords, setDayDietRecords] = useState<DietRecord[]>([]);
   const [dietRecordsLoaded, setDietRecordsLoaded] = useState(false);
-  const [dayWaterRecord, setDayWaterRecord] = useState<DailyWater | null>(null);
-  const [waterGoalSetting, setWaterGoalSetting] = useState(DEFAULT_WATER_GOAL_ML);
   const [dbDayStartHour, setDbDayStartHour] = useState(0);
   const [prefilledSlot, setPrefilledSlot] = useState<PrefilledSlot | null>(null);
   const dietFetchSeqRef = useRef(0);
-  const waterAndSettingsFetchSeqRef = useRef(0);
+  const settingsFetchSeqRef = useRef(0);
   const prefillNonceRef = useRef(0);
   const effectiveDayStartHour = dayStartHourProp ?? dbDayStartHour;
   const hookTodayText = useLogicalToday(effectiveDayStartHour, { enabled: !todayTextProp });
@@ -106,24 +90,20 @@ const DietHealthSection: React.FC<DietHealthSectionProps> = ({
     }
   }, []);
 
-  const fetchWaterAndSettings = useCallback(async () => {
-    const requestId = ++waterAndSettingsFetchSeqRef.current;
+  const fetchDayStartHour = useCallback(async () => {
+    const requestId = ++settingsFetchSeqRef.current;
     try {
       const db = await getDB();
-      if (waterAndSettingsFetchSeqRef.current !== requestId) {
+      if (settingsFetchSeqRef.current !== requestId) {
         return;
       }
-      setDayWaterRecord(
-        findWaterRecordForDate(db.waterRecords, selectedDateText) ?? null,
-      );
-      setWaterGoalSetting(resolvePositiveWaterGoal(db.settings?.diet?.dailyWaterGoal));
       setDbDayStartHour(db.settings?.schedule?.dayStartHour ?? 0);
     } catch (error) {
-      if (waterAndSettingsFetchSeqRef.current === requestId) {
-        console.error('Failed to fetch water and settings data:', error);
+      if (settingsFetchSeqRef.current === requestId) {
+        console.error('Failed to fetch schedule settings:', error);
       }
     }
-  }, [selectedDateText]);
+  }, []);
 
   const syncActiveFavoriteWithList = useCallback((favoritesList: DietFavorite[]) => {
     setActiveFavorite((current) => {
@@ -190,12 +170,12 @@ const DietHealthSection: React.FC<DietHealthSectionProps> = ({
 
   useEffect(() => {
     void fetchDietData();
-    void fetchWaterAndSettings();
+    void fetchDayStartHour();
     const handler = (event: Event) => {
       const detail = (event as CustomEvent).detail as { key?: string; value?: unknown } | undefined;
       if (!detail || !detail.key) {
         void fetchDietData();
-        void fetchWaterAndSettings();
+        void fetchDayStartHour();
         void refreshActiveFavorite();
         return;
       }
@@ -216,8 +196,8 @@ const DietHealthSection: React.FC<DietHealthSectionProps> = ({
         return;
       }
 
-      if (detail.key === 'waterRecords' || detail.key === 'settings') {
-        void fetchWaterAndSettings();
+      if (detail.key === 'settings') {
+        void fetchDayStartHour();
         return;
       }
 
@@ -229,7 +209,7 @@ const DietHealthSection: React.FC<DietHealthSectionProps> = ({
     };
     window.addEventListener(DB_UPDATED_EVENT, handler);
     return () => window.removeEventListener(DB_UPDATED_EVENT, handler);
-  }, [fetchDietData, fetchWaterAndSettings, refreshActiveFavorite]);
+  }, [fetchDayStartHour, fetchDietData, refreshActiveFavorite]);
 
   const dayMeals = useMemo(
     () => dayDietRecords.filter((record) => record.date === selectedDateText && !isSoftDeleted(record.deletedAt)),
@@ -243,11 +223,31 @@ const DietHealthSection: React.FC<DietHealthSectionProps> = ({
   const coreRecorded = CORE_MEAL_TYPES.length - missingCore.length;
   const snackCount = dayMeals.length - dayMeals.filter((meal) => CORE_MEAL_TYPES.includes(meal.type)).length;
 
-  const waterAmount = dayWaterRecord?.amount ?? 0;
-  const waterGoal = resolvePositiveWaterGoal(dayWaterRecord?.goal, waterGoalSetting);
-  const waterReached = waterAmount >= waterGoal;
-  const remainMl = Math.max(0, waterGoal - waterAmount);
-  const remainCups = Math.ceil(remainMl / 200);
+  const feelingCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    dayMeals.forEach((meal) => {
+      if (!meal.feeling) return;
+      const label = FEELING_LABELS[meal.feeling] || meal.feeling;
+      counts.set(label, (counts.get(label) ?? 0) + 1);
+    });
+    return Array.from(counts.entries());
+  }, [dayMeals]);
+
+  const topFeelingLabel = useMemo(() => {
+    if (feelingCounts.length === 0) return null;
+    let best = feelingCounts[0];
+    for (let i = 1; i < feelingCounts.length; i += 1) {
+      if (feelingCounts[i][1] > best[1]) {
+        best = feelingCounts[i];
+      }
+    }
+    return best[0];
+  }, [feelingCounts]);
+
+  const feelingSummary = useMemo(
+    () => feelingCounts.map(([label, count]) => `${label} ${count} 餐`).join(' · '),
+    [feelingCounts],
+  );
 
   const handleEditTimelineRecord = (record: DietRecord) => {
     setEditingRecord(record);
@@ -307,35 +307,40 @@ const DietHealthSection: React.FC<DietHealthSectionProps> = ({
 
   return (
     <>
-      <div
-        className="health-kpi-strip health-kpi-strip--two"
-        data-testid="health-kpi-strip"
-        aria-label="饮食与饮水概况"
-      >
-        <div className="health-kpi-cell">
-          <span>{isToday ? '今日餐次' : '当日餐次'}</span>
-          <strong>
-            {coreRecorded} <em>/ 3 正餐</em>
-          </strong>
-          <small>
-            {missingCore.length
-              ? `未记 ${missingCore.map((type) => MEAL_LABELS[type] || type).join('、')}`
-              : '三餐已全部记录'}
-            {snackCount > 0 ? ` · 含 ${snackCount} 笔加餐` : ''}
-          </small>
-        </div>
-        <div className="health-kpi-cell">
-          <span>{isToday ? '今日饮水' : '当日饮水'}</span>
-          <strong>
-            {waterAmount} <em>/ {waterGoal} mL</em>
-          </strong>
-          <small>
-            {waterReached ? (isToday ? '已达成今日目标' : '已达成当日目标') : `还差 ${remainMl} mL（约 ${remainCups} 杯）`}
-          </small>
-        </div>
-      </div>
-
       <div className="diet-workspace" data-testid="health-diet-workspace">
+        <div
+          className="health-kpi-strip health-kpi-strip--two"
+          data-testid="health-kpi-strip"
+          aria-label="饮食概况"
+        >
+          <div className="health-kpi-cell">
+            <span>{isToday ? '今日餐次' : '当日餐次'}</span>
+            <strong>
+              {coreRecorded} <em>/ 3 正餐</em>
+            </strong>
+            <small>
+              {missingCore.length
+                ? `未记 ${missingCore.map((type) => MEAL_LABELS[type] || type).join('、')}`
+                : '三餐已全部记录'}
+              {snackCount > 0 ? ` · 含 ${snackCount} 笔加餐` : ''}
+            </small>
+          </div>
+          <div className="health-kpi-cell">
+            <span>{isToday ? '今日餐后感受' : '当日餐后感受'}</span>
+            {topFeelingLabel ? (
+              <>
+                <strong>{topFeelingLabel}</strong>
+                <small>{feelingSummary}</small>
+              </>
+            ) : (
+              <>
+                <span className="health-kpi-cell__empty">暂无记录</span>
+                <small>记录餐次时可顺手标记感受</small>
+              </>
+            )}
+          </div>
+        </div>
+
         <div className="diet-flow">
           <DietQuickEntryCard
             date={selectedDateText}

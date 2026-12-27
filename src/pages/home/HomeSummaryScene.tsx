@@ -50,13 +50,25 @@ const HomeSummaryScene: React.FC<HomeSummarySceneProps> = ({ hero, cards }) => {
             data-lead-journal={hasLeadJournal ? 'true' : 'false'}
             style={{ '--lm-home-columns': Math.max(columns.length, 1) } as React.CSSProperties}
           >
-            {columns.map((keys, index) => (
-              <div className="lm-home-column" key={index} data-column-index={index}>
-                {keys.map((key) => (
-                  cards[key] ? <Fragment key={key}>{cards[key]}</Fragment> : null
-                ))}
-              </div>
-            ))}
+            {columns.map((keys, index) => {
+              const isStatusColumn = (
+                columns.length >= 3
+                && keys.length > 0
+                && keys.every((key) => key === 'focus' || key === 'sleep' || key === 'diet')
+              );
+              return (
+                <div
+                  className="lm-home-column"
+                  key={index}
+                  data-column-index={index}
+                  data-column-role={isStatusColumn ? 'status' : undefined}
+                >
+                  {keys.map((key) => (
+                    cards[key] ? <Fragment key={key}>{cards[key]}</Fragment> : null
+                  ))}
+                </div>
+              );
+            })}
           </div>
         ) : (
           <div className="lm-home-stage-empty" data-testid="home-summary-empty">

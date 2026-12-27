@@ -2614,3 +2614,13 @@
 - 误改踩坑回填（`BUG-02`）：专注时钟 `FocusCanvas` 与 `FocusFullscreenScene` 此前直接内联替换单层 `style={{ backgroundImage }}`，切换瞬间未解码新图导致闪烁硬切。正确做法是由共享 `FocusBackgroundBackdrop.tsx` + `preloadFocusBackground.ts` 按 URL 合并破损探测与 `Image.decode()` 预解码（`initialListener` 先入集保留同步 `onerror` 语义），底层保持旧图并通过 `.focus-bg-backdrop.is-active` 铺实底色遮挡外层未解码背景，双帧 rAF 驱动双层 `opacity`/`transform` 交叉淡入淡出（适配 `prefers-reduced-motion: reduce`）。
 - 落地动作与新增权威入口：详见 `docs/plans/2026-12-27-early-dec-prototype-parity-completion-plan.md`；`ProgressTaskItem.{tsx,css,test.tsx}` 已彻底删除；新增 `focus-session:skip-break`、`notes:undo-delete` / `notes:delete-folder-keep-notes` / `notes:duplicate` / `notes:export-markdown` / `notes:import-folder`、`ai:memory-restore`（配合 `ai:memory-forget` `soft: true`），以及 `AppSettings.ai` 5 项真实运行时权限开关（`autoLowRiskWrites`、`allowLocalRecordsRead`、`notesReadOnly`、`enableWebSearch`、`outboundPolicy`）。
 - 关联模块：全局外壳 / DailySummary / 设置中心 / TaskManager / Calendar / Notes / JournalLibrary / AIAssistant / FocusTimer / HealthRecord / ProjectCompanion / Statistics / SummaryExport
+
+- 日期：2026-12-27（多分区纸面页面“动静聚焦”偏好定稿，组合 `312`）
+- 对话类型：关键偏好 / 关键修改（禁止堆卡片、禁止滥用分隔线）
+- 对话摘要：用户反馈「每日总结」和「健康记录」等多分区去卡片化页面区分度不足，同时明确传递设计师评价「此前用小细线分隔属于滥用分隔线」且反对典型 AI 堆砌圆角小卡片；经交互对比原型（`docs/design/partition-schemes-prototype/`）多轮比选后，拍板定稿组合 `312`（每日总结 3 号右透影薄雾、健康睡眠 1 号合体唯一暖底今晚工作台、健康饮食 2 号右饮水升顶平齐 + 底部横向常吃圆胶囊），并指出每日总结右列若用不透明实底会盖住右上角棕榈叶影。
+- 落地动作：按 `docs/plans/2026-12-27-daily-summary-and-health-partition-refinement-plan.md` 完成三页结构与样式升级；每日总结 3 列纯状态列挂 `data-column-role="status"` 使用零边框/零模糊/零投影的半透明薄雾 `--lm-home-veil-wash`；健康页浅/深双态暖底令牌 `--h-zone-tint`（浅 `#F6F3ED` / 深 `#262420`）保证与主面清晰阶差；睡眠归因保留全量 20 项并默认折叠至 6 项高频常用 + 当晚已选；饮食页移除重复大号饮水 KPI 与 `.diet-digest`，逐笔饮水收归饮水舱，常吃快记改为纯白底横向圆胶囊。
+- 后续约束：
+  1. 维护或新建信息密集的多分区纸面页面时，禁止回退为满屏描边小卡片，也禁止到处画横竖细分隔线；优先依靠“无边暖纸/透影薄雾色阶 + 组内紧组间宽留白倍率 + 提黑扶正标题 + 相邻区块形态差异”区分。
+  2. 带有背景光影/叶影的页面（如每日总结）严禁在光影区域铺不透明实心色块裁断背景；若需收口整列，须使用低透明度无模糊薄雾底。
+  3. 深色暖炭主面为 `#1E1C1A` 时，局部工作台暖底不得压低至 `#1D1B18`，应使用 `#262420` 等清晰阶差色。
+- 关联模块：`HomeSummaryScene` / `HomeCardShell` / `HomeGoalsCard` / `SleepHealthSection` / `DietHealthSection` / `WaterTracker` / `DietFavoriteViews` / `health-prototype.css`

@@ -24,6 +24,7 @@
   - 首屏后切日期不再回到整页 loading；切页时先等待草稿队列落盘成功再清理 `clearRendererDirty`
   - 页面滚动容器接入 transient scrollbar；历史日期通过 `onAIContextStateChange` 实时同步给全局 AI 入口
   - 顶栏新增「导出长图」按钮（紧跟日期与周次右侧细竖线后，`26px` 轻透纸面风并悬停显主题色）；全部 4 套导出长图（`DailySummaryExport` / `WeeklySummaryExport` / `MonthlySummaryExport` / `RangeSummaryExport`）已于 2026-12-25 按新版原型重构为统一 `1080px` 宽、自动跟随浅/深色与 6 套主题色的纯前端排版长图（共享内核 `src/components/summary-export/*`，`scripts/visual-qa/summary-export-v2-check.mjs` 负责 13 场景真实 `html2canvas` 验收）
+  - 2026-12-27「动静聚焦（312）」分区升级：3 列纯状态右列（`data-column-role="status"`）使用半透明薄雾洗底完整透出棕榈叶影；「目标计划」计数与操作按钮收进 `HomeCardShell` 标题行；非书写分区标题提黑、列距/段距拉宽且跳转按钮附带柔和底色
 - 典型测试：
   - `src/pages/DailySummary.PastButton.test.tsx`
   - `src/pages/DailySummary.JournalLibrary.test.tsx`
@@ -463,6 +464,7 @@
   - 业务滚动白名单包括睡眠历史、睡眠导入预览、饮食时间线、饮食录入、饮食右栏、常吃列表和餐盘图标选择；这些容器必须使用 transient scrollbar。
   - 2026-07-27 细节打磨收口：睡眠历史条目可点击切换日期，选中项带右缘箭头；睡眠与饮食左栏 `查看全部记录` 可在"最近窗口 / 全部或最近 14 天"间切换；`编辑睡眠` 按钮位于床图卡底部；趋势卡藤蔓在左、植物在右；饮水卡蓝色笔触对齐进度环盒。排查与计划见 `docs/plans/2026-07-27-health-record-greenhouse-polish-audit.md` 与 `docs/plans/2026-07-27-health-record-greenhouse-polish-fix-plan.md`。
   - 2026-12-07 去卡片化收尾：逐笔饮水记录改为一行横向小胶囊（`.water-intake-panel`）；睡眠 CSV 导入弹窗文件选择改为「选择文件｜已选文件名 / 未选择任何文件」组合控件，解析预览后主按钮显示「导入 N 条记录」；睡眠质量 / 晨间精力五档显示文字照原型为 很差 / 较差 / 一般 / 较好 / 很好 与 极差 / 疲惫 / 一般 / 恢复 / 充沛（`src/components/Sleep/constants.ts`，记录仍存 1～5）；餐后感受与睡眠影响因素标签去掉表情小图标；健康页五个弹窗（睡眠 CSV 导入 / 睡眠记录 / 饮食录入 / 饮水目标 / 餐盘图标）当时在弹窗范围内补的 `box-sizing: border-box` 与内容区 `position: relative` 临时补丁，已于 2026-12-07 被全站统一修复取代（改在 `PaperModal.css` 公共样式统一处理，`HealthRecordScene.css` 里的逐弹窗补丁已删，紧凑设计规则保留，见任务管理条目同日收口点）。
+  - 2026-12-27「动静聚焦（312）」分区升级：睡眠页将当晚调节与主观感受合进全页唯一无边暖底工作台（`.sleep-core`，浅 `#F6F3ED` / 深 `#262420`），20 项影响归因默认展示 6 项常用 + 当晚已选（其余经 `sleep-factor-expand-toggle` 折叠展开），未选标签去硬边框，节律图收窄为 `16px`/`12px` 细柱；饮食页顶部移除重复大号饮水数字改「餐次 + 餐后感受」并与右饮水舱升顶平齐（`grid-template-areas: "kpi side" "flow side"`），`WaterTracker` 成为唯一饮水 UI 真源并把 `.water-intake-panel` 迁入 `.diet-side-surface` 内部（移除重复 `.diet-digest`），底部「常吃快记」改为纯白底横向圆胶囊（点主体填表、点尾部 `+` 一键记入）。
 - 典型测试：
   - `src/App.scenicPageLayout.test.tsx`
   - `src/pages/HealthRecord/HealthRecordScene.test.tsx`

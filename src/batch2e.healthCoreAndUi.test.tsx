@@ -1052,7 +1052,7 @@ describe('Wave 2 Batch 2E — Health Core & UI Acceptance/Regression', () => {
       );
 
       await waitFor(() => {
-        expect(screen.getByTestId('health-kpi-strip')).toHaveTextContent('1600');
+        expect(screen.getByTestId('water-tracker')).toHaveTextContent('1600');
       });
 
       const favBtns = screen.getAllByRole('button', { name: /常吃|收藏/ });
