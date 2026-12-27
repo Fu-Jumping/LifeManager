@@ -163,6 +163,7 @@ type HomeJournalCardProps = {
   view: HomeJournalView;
   modalOpen: boolean;
   readOnly?: boolean;
+  targetDate?: string;
   templateMenuItems?: JournalTemplateItem[];
   clearConfirmOpen?: boolean;
   undoBanner?: HomeJournalUndoBanner | null;
@@ -172,14 +173,16 @@ type HomeJournalCardProps = {
   onClear: () => void;
   onConfirmClear?: () => void;
   onCancelClear?: () => void;
-  onTemplate: () => void;
+  onTemplate: (targetDate?: string) => void;
   onQuickApplyTemplate?: (template: JournalTemplateItem) => void;
+  onSaveCurrentJournalAsTemplate?: (targetDate?: string) => void;
 };
 
 const HomeJournalCard: React.FC<HomeJournalCardProps> = ({
   view,
   modalOpen,
   readOnly = false,
+  targetDate,
   templateMenuItems = [],
   clearConfirmOpen = false,
   undoBanner = null,
@@ -191,31 +194,44 @@ const HomeJournalCard: React.FC<HomeJournalCardProps> = ({
   onCancelClear,
   onTemplate,
   onQuickApplyTemplate,
+  onSaveCurrentJournalAsTemplate,
 }) => {
-  const menuItems = [
+  const menuItems = useMemo(() => [
     { key: 'export', label: '导出图片' },
-    { key: 'template', label: '模板设置' },
-    { key: 'clear', label: '清空内容' },
-  ];
+    ...(onSaveCurrentJournalAsTemplate
+      ? [{ key: 'save-as-template', label: '将当前内容存为新模板', disabled: readOnly }]
+      : []),
+    { key: 'template', label: '模板设置', disabled: readOnly },
+    { key: 'clear', label: '清空内容', disabled: readOnly },
+  ], [onSaveCurrentJournalAsTemplate, readOnly]);
 
   const templateDropdownItems = useMemo(() => [
-    ...templateMenuItems.slice(0, 6).map((item) => ({
+    ...templateMenuItems.map((item) => ({
       key: `apply:${item.id}`,
       label: `套用：${item.name}`,
+      disabled: readOnly,
     })),
     ...(templateMenuItems.length > 0 ? [{ type: 'divider' as const }] : []),
-    { key: 'manage', label: '管理模板库…' },
-  ], [templateMenuItems]);
+    ...(onSaveCurrentJournalAsTemplate
+      ? [{ key: 'save-as-template', label: '将当前内容存为新模板', disabled: readOnly }]
+      : []),
+    { key: 'manage', label: '管理模板库…', disabled: readOnly },
+  ], [onSaveCurrentJournalAsTemplate, readOnly, templateMenuItems]);
 
   const previewBlocks = useMemo(() => {
     if (!modalOpen || !view.value.trim()) return [];
-    let olIndex = 0;
+    const indentCounters = new Map<number, number>();
     return parseMarkdown(view.value).map((block) => {
+      const indent = block.indent ?? 0;
       if (block.type === 'ol') {
-        olIndex += 1;
-        return { block, olIndex };
+        for (const key of Array.from(indentCounters.keys())) {
+          if (key > indent) indentCounters.delete(key);
+        }
+        const nextNum = block.orderedNumber ?? ((indentCounters.get(indent) ?? 0) + 1);
+        indentCounters.set(indent, nextNum);
+        return { block, olIndex: nextNum };
       }
-      olIndex = 0;
+      indentCounters.clear();
       return { block, olIndex: 0 };
     });
   }, [modalOpen, view.value]);
@@ -245,12 +261,17 @@ const HomeJournalCard: React.FC<HomeJournalCardProps> = ({
           {onQuickApplyTemplate ? (
             <Dropdown
               trigger={['click']}
+              disabled={readOnly}
               classNames={{ root: paperFloatingPanelClassNames.dropdown }}
               menu={{
                 items: templateDropdownItems,
                 onClick: ({ key }) => {
                   if (key === 'manage') {
-                    onTemplate();
+                    onTemplate(targetDate);
+                    return;
+                  }
+                  if (key === 'save-as-template') {
+                    onSaveCurrentJournalAsTemplate?.(targetDate);
                     return;
                   }
                   if (typeof key === 'string' && key.startsWith('apply:')) {
@@ -264,6 +285,7 @@ const HomeJournalCard: React.FC<HomeJournalCardProps> = ({
               <button
                 type="button"
                 className="lm-home-journal__template-btn"
+                disabled={readOnly}
                 aria-label="今日记录模板菜单"
                 title="模板"
                 data-testid="home-journal-template"
@@ -276,10 +298,11 @@ const HomeJournalCard: React.FC<HomeJournalCardProps> = ({
             <button
               type="button"
               className="lm-home-journal__template-btn"
+              disabled={readOnly}
               aria-label="今日记录模板设置"
               title="模板设置"
               data-testid="home-journal-template"
-              onClick={onTemplate}
+              onClick={() => onTemplate(targetDate)}
             >
               <FigmaIcon name="file-text" size={12} />
               <span>模板</span>
@@ -297,19 +320,22 @@ const HomeJournalCard: React.FC<HomeJournalCardProps> = ({
           </button>
           <Dropdown
             trigger={['click']}
+            disabled={readOnly}
             classNames={{ root: paperFloatingPanelClassNames.dropdown }}
             menu={{
               items: menuItems,
               onClick: ({ key }) => {
                 if (key === 'export') onExport();
+                if (key === 'save-as-template') onSaveCurrentJournalAsTemplate?.(targetDate);
                 if (key === 'clear') onClear();
-                if (key === 'template') onTemplate();
+                if (key === 'template') onTemplate(targetDate);
               },
             }}
           >
             <button
               type="button"
               className="lm-home-icon-button"
+              disabled={readOnly}
               aria-label="更多今日记录操作"
               title="更多"
               data-testid="home-journal-more"
@@ -327,7 +353,7 @@ const HomeJournalCard: React.FC<HomeJournalCardProps> = ({
           role="alertdialog"
           aria-label="确认清空今日记录"
         >
-          <span>确定清空当前记录内容？</span>
+          <span className="lm-home-journal__inline-text">确定清空当前记录内容？</span>
           <div className="lm-home-journal__inline-actions">
             <DSButton
               size="sm"
@@ -356,7 +382,9 @@ const HomeJournalCard: React.FC<HomeJournalCardProps> = ({
           role="status"
           aria-live="polite"
         >
-          <span>{undoBanner.message}</span>
+          <span className="lm-home-journal__inline-text" title={undoBanner.message}>
+            {undoBanner.message}
+          </span>
           <div className="lm-home-journal__inline-actions">
             <DSButton
               size="sm"
@@ -394,27 +422,110 @@ const HomeJournalCard: React.FC<HomeJournalCardProps> = ({
                 if (block.type === 'h2') {
                   return <h2 key={block.id} className="lm-home-journal__preview-h2">{renderPreviewInline(block.content)}</h2>;
                 }
-                if (block.type === 'h3') {
+                if (block.type === 'h3' || block.type === 'h4' || block.type === 'h5' || block.type === 'h6') {
                   return <h3 key={block.id} className="lm-home-journal__preview-h3">{renderPreviewInline(block.content)}</h3>;
                 }
+                if (block.type === 'hr') {
+                  return <hr key={block.id} className="lm-home-journal__preview-hr" style={{ border: 'none', borderTop: '1px solid var(--lm-paper-line-soft)', margin: '8px 0' }} />;
+                }
+                if (block.type === 'code') {
+                  return (
+                    <pre
+                      key={block.id}
+                      style={{
+                        margin: '6px 0',
+                        padding: '8px 10px',
+                        borderRadius: 6,
+                        background: 'var(--lm-paper-inset-bg)',
+                        border: '1px solid var(--lm-paper-line-soft)',
+                        fontSize: 12,
+                        lineHeight: 1.5,
+                        overflowX: 'auto',
+                        whiteSpace: 'pre',
+                      }}
+                    >
+                      <code>{block.content}</code>
+                    </pre>
+                  );
+                }
+                if (block.type === 'table' && block.tableRows && block.tableRows.length > 0) {
+                  return (
+                    <div key={block.id} style={{ overflowX: 'auto', margin: '6px 0' }}>
+                      <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+                        <thead>
+                          <tr>
+                            {block.tableRows[0]!.map((cell, ci) => (
+                              <th
+                                key={ci}
+                                style={{
+                                  padding: '4px 6px',
+                                  border: '1px solid var(--lm-paper-line-soft)',
+                                  background: 'var(--lm-paper-inset-bg)',
+                                  textAlign: block.tableAlignments?.[ci] ?? 'left',
+                                }}
+                              >
+                                {cell}
+                              </th>
+                            ))}
+                          </tr>
+                        </thead>
+                        {block.tableRows.length > 1 ? (
+                          <tbody>
+                            {block.tableRows.slice(1).map((row, ri) => (
+                              <tr key={ri}>
+                                {row.map((cell, ci) => (
+                                  <td
+                                    key={ci}
+                                    style={{
+                                      padding: '4px 6px',
+                                      border: '1px solid var(--lm-paper-line-soft)',
+                                      textAlign: block.tableAlignments?.[ci] ?? 'left',
+                                    }}
+                                  >
+                                    {cell}
+                                  </td>
+                                ))}
+                              </tr>
+                            ))}
+                          </tbody>
+                        ) : null}
+                      </table>
+                    </div>
+                  );
+                }
+                const indentPx = Math.min(block.indent ?? 0, 6) * 16;
                 if (block.type === 'checkbox') {
                   return (
-                    <div key={block.id} className="lm-home-journal__preview-task">
+                    <div
+                      key={block.id}
+                      className="lm-home-journal__preview-task"
+                      style={indentPx > 0 ? { paddingLeft: indentPx } : undefined}
+                    >
                       <span aria-hidden="true">{block.checked ? '☑' : '☐'}</span>
-                      <span>{renderPreviewInline(block.content)}</span>
+                      <span style={block.checked ? { textDecoration: 'line-through', opacity: 0.7 } : undefined}>
+                        {renderPreviewInline(block.content)}
+                      </span>
                     </div>
                   );
                 }
                 if (block.type === 'ol') {
                   return (
-                    <p key={block.id} className="lm-home-journal__preview-list-item">
+                    <p
+                      key={block.id}
+                      className="lm-home-journal__preview-list-item"
+                      style={indentPx > 0 ? { paddingLeft: indentPx } : undefined}
+                    >
                       {olIndex}. {renderPreviewInline(block.content)}
                     </p>
                   );
                 }
                 if (block.type === 'ul') {
                   return (
-                    <p key={block.id} className="lm-home-journal__preview-list-item">
+                    <p
+                      key={block.id}
+                      className="lm-home-journal__preview-list-item"
+                      style={indentPx > 0 ? { paddingLeft: indentPx } : undefined}
+                    >
                       · {renderPreviewInline(block.content)}
                     </p>
                   );

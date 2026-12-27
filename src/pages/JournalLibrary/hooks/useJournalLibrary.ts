@@ -674,6 +674,9 @@ export const useJournalLibrary = () => {
             ? pendingSwitchTargetRef.current.path
             : path;
         const result = await api.readFile(targetPath);
+      if (requestId !== openRequestIdRef.current) {
+        return false;
+      }
         if (requestId !== openRequestIdRef.current) {
           return false;
         }
@@ -837,12 +840,12 @@ export const useJournalLibrary = () => {
   );
 
   const updateDraft = useCallback(
-    (path: string, content: string) => {
+    (path: string, content: string): boolean => {
       if (openingTargetPathRef.current && !isSamePath(openingTargetPathRef.current, path)) {
-        return;
+        return false;
       }
       if (!activeFileRef.current || !isSamePath(activeFileRef.current, path)) {
-        return;
+        return false;
       }
 
       syncDraftContent(content);
@@ -861,12 +864,13 @@ export const useJournalLibrary = () => {
           setSaveState(activeWriteMatches ? 'saving' : 'idle');
           clearRendererDirty('journal-library-editor');
         }
-        return;
+        return true;
       }
 
       setSaveState('dirty');
       markRendererDirty('journal-library-editor', '日记库');
       scheduleSave(path, content);
+      return true;
     },
     [clearSaveTimer, scheduleSave, syncDraftContent],
   );

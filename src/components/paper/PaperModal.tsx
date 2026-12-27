@@ -40,7 +40,7 @@ export interface PaperModalProps {
   footer?: React.ReactNode;
   headerActions?: PaperModalAction[];
   readonly?: boolean;
-  stackLevel?: 1 | 2;
+  stackLevel?: 1 | 2 | 3;
   className?: string;
   bodyClassName?: string;
   destroyOnHidden?: boolean;
@@ -305,17 +305,59 @@ const findFallbackFocusableElement = (closingShell: HTMLElement | null): HTMLEle
   }
 
   for (const openShell of openShells) {
-    const closeBtn = openShell.querySelector('.paper-modal__header-action--close');
-    if (isElementFocusable(closeBtn) && closeBtn.tabIndex >= 0) {
-      return closeBtn;
+    const pickSafeFocusable = (container: Element | null, selector: string): HTMLElement | null => {
+      if (!container) return null;
+      const candidates = container.querySelectorAll(selector);
+      for (const candidate of candidates) {
+        if (
+          candidate.classList.contains('paper-modal__header-action--close')
+          || candidate.classList.contains('paper-modal__header-action--danger')
+        ) {
+          continue;
+        }
+        if (isElementFocusable(candidate) && candidate.tabIndex >= 0) {
+          return candidate;
+        }
+      }
+      return null;
+    };
+
+    const bodyEl = openShell.querySelector('.paper-modal__body');
+    const primaryTarget = pickSafeFocusable(
+      bodyEl,
+      '[data-paper-focus-fallback], [contenteditable="true"], [contenteditable=""], textarea, input:not([type="hidden"]), select',
+    );
+    if (primaryTarget) {
+      return primaryTarget;
     }
-    const candidates = openShell.querySelectorAll(
+
+    const safeBodyControl = pickSafeFocusable(
+      bodyEl,
+      'button, [href], [tabindex]:not([tabindex="-1"])',
+    );
+    if (safeBodyControl) {
+      return safeBodyControl;
+    }
+
+    const safeFooterControl = pickSafeFocusable(
+      openShell.querySelector('.paper-modal__footer'),
       'button, [href], input:not([type="hidden"]), select, textarea, [tabindex]:not([tabindex="-1"])',
     );
-    for (const candidate of candidates) {
-      if (isElementFocusable(candidate) && candidate.tabIndex >= 0) {
-        return candidate;
-      }
+    if (safeFooterControl) {
+      return safeFooterControl;
+    }
+
+    const safeHeaderControl = pickSafeFocusable(
+      openShell.querySelector('.paper-modal__header'),
+      'button, [href], input:not([type="hidden"]), select, textarea, [tabindex]:not([tabindex="-1"])',
+    );
+    if (safeHeaderControl) {
+      return safeHeaderControl;
+    }
+
+    // 避免兜底焦点落在关闭（×）按钮上导致误触 Enter/Space 关闭外层弹窗
+    if (isElementVisibleForFocus(openShell)) {
+      return openShell;
     }
   }
 
@@ -524,13 +566,24 @@ export const PaperModal: React.FC<PaperModalProps> = ({
   const [isHeightTransitionReady, setIsHeightTransitionReady] = useState(false);
 
   const resolvedWidth = width ?? SIZE_WIDTH[size];
-  const effectiveStackLevel: 1 | 2 = stackLevel === 2 || parentZIndex != null ? 2 : 1;
-  const stackClass = effectiveStackLevel === 2 ? 'paper-modal--stack-top' : 'paper-modal--stack-base';
-  const baseZIndex = zIndex ?? (effectiveStackLevel === 2 ? 1020 : 1000);
+  const effectiveStackLevel: 1 | 2 | 3 = stackLevel === 3
+    ? 3
+    : (stackLevel === 2 || parentZIndex != null ? 2 : 1);
+  const stackClass = effectiveStackLevel === 3
+    ? 'paper-modal--stack-top paper-modal--stack-l3'
+    : (effectiveStackLevel === 2 ? 'paper-modal--stack-top' : 'paper-modal--stack-base');
+  const rootStackClass = effectiveStackLevel === 3
+    ? 'paper-modal-root paper-modal-root--stack-3'
+    : (effectiveStackLevel === 2 ? 'paper-modal-root paper-modal-root--stack-2' : 'paper-modal-root');
+  const baseZIndex = zIndex ?? (
+    effectiveStackLevel === 3
+      ? 1040
+      : (effectiveStackLevel === 2 ? 1020 : 1000)
+  );
   const resolvedZIndex = parentZIndex != null
     ? Math.max(baseZIndex, parentZIndex + 100)
-    : (zIndex ?? (effectiveStackLevel === 2 ? 1020 : undefined));
-  const providedZIndex = resolvedZIndex ?? 1000;
+    : (zIndex ?? baseZIndex);
+  const providedZIndex = resolvedZIndex;
 
   const clearCloseMotionFrame = useCallback(() => {
     if (closeMotionFrameRef.current != null && typeof window !== 'undefined') {
@@ -991,7 +1044,7 @@ export const PaperModal: React.FC<PaperModalProps> = ({
       transitionName={antModalTransitionName}
       maskTransitionName=""
       wrapClassName={isClosing ? 'paper-modal-wrap--closing' : undefined}
-      rootClassName="paper-modal-root"
+      rootClassName={rootStackClass}
       className={mergeClassNames(
         'paper-modal',
         'paper-modal--motion-stable',
@@ -1010,6 +1063,7 @@ export const PaperModal: React.FC<PaperModalProps> = ({
     >
       <section
         ref={setShellRef}
+        tabIndex={-1}
         className={mergeClassNames(
           'paper-modal__shell',
           fixedFooter && 'paper-modal__shell--fixed-footer',

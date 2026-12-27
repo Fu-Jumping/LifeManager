@@ -5,7 +5,7 @@
   left: var(--lm-sidebar-width, 232px);
   right: var(--lm-shell-inset, 8px);
   padding: 0 var(--lm-paper-space-4);
-  z-index: 1100;
+  z-index: 970;
   display: flex;
   justify-content: center;
   pointer-events: none;

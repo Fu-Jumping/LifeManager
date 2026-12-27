@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { App as AntdApp } from 'antd';
 
 import {
   DSButton,
@@ -11,7 +12,6 @@ import {
 } from '../../components/design-system';
 import { PaperModal } from '../../components/paper';
 import {
-  JOURNAL_TEMPLATE_VARS,
   PRESET_JOURNAL_TEMPLATES,
   createCustomTemplate,
   deleteCustomTemplate,
@@ -23,47 +23,91 @@ import {
   type JournalTemplateItem,
   type JournalTemplateStore,
 } from '../../services/dailyJournalTemplates';
+import {
+  TemplateMarkdownPreview,
+  TemplateRichEditor,
+  type TemplateRichEditorHandle,
+} from '../../components/templates/TemplateRichEditor';
+import '../../components/templates/JournalTemplateModals.css';
 
-type HomeTemplateStudioModalProps = {
+export interface HomeTemplateStudioModalProps {
   open: boolean;
   store: JournalTemplateStore;
   context: JournalTemplateContext;
-  initialTemplateId?: string | null;
-  onSaveStore: (nextStore: JournalTemplateStore) => boolean;
+  targetDate?: string;
+  contextKind?: 'daily' | 'journal-library';
+  initialActiveTemplateId?: string | null;
+  onSaveStore: (nextStore: JournalTemplateStore) => boolean | Promise<boolean>;
   onApplyTemplate: (template: { name: string; content: string }) => void;
   onClose: () => void;
+}
+
+type StudioViewMode = 'edit' | 'preview' | 'source';
+type SaveStatus = 'idle' | 'saving' | 'saved' | 'dirty' | 'error';
+
+const AUTO_SAVE_DELAY_MS = 400;
+
+const formatNowHHMM = (): string => {
+  const now = new Date();
+  const h = String(now.getHours()).padStart(2, '0');
+  const m = String(now.getMinutes()).padStart(2, '0');
+  return `${h}:${m}`;
 };
 
-const QUICK_FORMAT_SNIPPETS: ReadonlyArray<{ label: string; snippet: string }> = [
-  { label: '小标题', snippet: '\n### 新小节\n' },
-  { label: '圆点列表', snippet: '\n- ' },
-  { label: '待办清单', snippet: '\n- [ ] ' },
-  { label: '引导提示', snippet: '\n> ' },
-];
+const isPromiseLike = (value: boolean | Promise<boolean>): value is Promise<boolean> => (
+  typeof value === 'object' && value !== null && typeof (value as Promise<boolean>).then === 'function'
+);
 
 const HomeTemplateStudioModal: React.FC<HomeTemplateStudioModalProps> = ({
   open,
   store,
   context,
-  initialTemplateId,
+  targetDate,
+  contextKind = 'daily',
+  initialActiveTemplateId,
   onSaveStore,
   onApplyTemplate,
   onClose,
 }) => {
+  const { message } = AntdApp.useApp();
+
   const [workingStore, setWorkingStore] = useState<JournalTemplateStore>(store);
   const [selectedId, setSelectedId] = useState<string>(
-    initialTemplateId
+    initialActiveTemplateId
       ?? store.defaultTemplateId
       ?? store.customTemplates[0]?.id
       ?? PRESET_JOURNAL_TEMPLATES[0].id,
   );
   const [draftName, setDraftName] = useState('');
   const [draftContent, setDraftContent] = useState('');
-  const [viewMode, setViewMode] = useState<'edit' | 'preview'>('edit');
+  const [viewMode, setViewMode] = useState<StudioViewMode>('edit');
+  const [searchQuery, setSearchQuery] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [hasUnsavedDraft, setHasUnsavedDraft] = useState(false);
-  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const [saveStatus, setSaveStatus] = useState<SaveStatus>('idle');
+  const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
+
   const wasOpenRef = useRef(false);
+  const autoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const richEditorRef = useRef<TemplateRichEditorHandle | null>(null);
+  const nameInputRef = useRef<HTMLInputElement | null>(null);
+  const cancelDeleteBtnRef = useRef<HTMLButtonElement | null>(null);
+  const isClosingFlushRef = useRef(false);
+
+  const workingStoreRef = useRef(workingStore);
+  const selectedIdRef = useRef(selectedId);
+  const draftNameRef = useRef(draftName);
+  const draftContentRef = useRef(draftContent);
+  const dirtyRef = useRef(hasUnsavedDraft);
+  const draftRevisionRef = useRef(0);
+
+  useEffect(() => {
+    workingStoreRef.current = workingStore;
+    selectedIdRef.current = selectedId;
+    draftNameRef.current = draftName;
+    draftContentRef.current = draftContent;
+    dirtyRef.current = hasUnsavedDraft;
+  }, [draftContent, draftName, hasUnsavedDraft, selectedId, workingStore]);
 
   const selectedTemplate: JournalTemplateItem | null = useMemo(
     () => findJournalTemplateById(workingStore, selectedId)
@@ -72,174 +116,465 @@ const HomeTemplateStudioModal: React.FC<HomeTemplateStudioModalProps> = ({
     [selectedId, workingStore],
   );
 
+  const confirmDeleteTarget = useMemo(
+    () => (confirmDeleteId ? workingStore.customTemplates.find((item) => item.id === confirmDeleteId) ?? null : null),
+    [confirmDeleteId, workingStore.customTemplates],
+  );
+
+  const clearAutoSaveTimer = useCallback(() => {
+    if (autoSaveTimerRef.current) {
+      clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
+    }
+  }, []);
+
+  const notifySuccess = useCallback((text: string) => {
+    try {
+      message?.success?.(text);
+    } catch {
+      // 孤立测试渲染时忽略上下文提示异常
+    }
+  }, [message]);
+
+  const notifyError = useCallback((text: string) => {
+    try {
+      message?.error?.(text);
+    } catch {
+      // 孤立测试渲染时忽略上下文提示异常
+    }
+  }, [message]);
+
+  useEffect(() => () => clearAutoSaveTimer(), [clearAutoSaveTimer]);
+
   useEffect(() => {
     if (open && !wasOpenRef.current) {
       wasOpenRef.current = true;
+      clearAutoSaveTimer();
+      isClosingFlushRef.current = false;
       setWorkingStore(store);
+      workingStoreRef.current = store;
       const nextId = (
-        (initialTemplateId && findJournalTemplateById(store, initialTemplateId)?.id)
+        (initialActiveTemplateId && findJournalTemplateById(store, initialActiveTemplateId)?.id)
         ?? store.defaultTemplateId
         ?? store.customTemplates[0]?.id
         ?? PRESET_JOURNAL_TEMPLATES[0].id
       );
       const nextItem = findJournalTemplateById(store, nextId) ?? PRESET_JOURNAL_TEMPLATES[0];
       setSelectedId(nextItem.id);
+      selectedIdRef.current = nextItem.id;
       setDraftName(nextItem.name);
+      draftNameRef.current = nextItem.name;
       setDraftContent(nextItem.content);
+      draftContentRef.current = nextItem.content;
       setViewMode(nextItem.isPreset ? 'preview' : 'edit');
+      setSearchQuery('');
       setConfirmDeleteId(null);
       setHasUnsavedDraft(false);
+      dirtyRef.current = false;
+      setSaveStatus('idle');
+      setLastSavedAt(null);
+      if (initialActiveTemplateId && !nextItem.isPreset) {
+        window.requestAnimationFrame(() => {
+          nameInputRef.current?.focus();
+          nameInputRef.current?.select();
+        });
+      }
     } else if (!open && wasOpenRef.current) {
       wasOpenRef.current = false;
+      clearAutoSaveTimer();
+      isClosingFlushRef.current = false;
       setConfirmDeleteId(null);
     }
-  }, [initialTemplateId, open, store]);
+  }, [clearAutoSaveTimer, initialActiveTemplateId, open, store]);
 
-  const selectTemplate = (item: JournalTemplateItem, baseStore: JournalTemplateStore = workingStore) => {
-    if (!selectedTemplate?.isPreset && selectedTemplate && hasUnsavedDraft) {
-      const committed = upsertCustomTemplate(baseStore, {
-        id: selectedTemplate.id,
-        name: draftName,
-        content: draftContent,
-      });
-      setWorkingStore(committed);
-      onSaveStore(committed);
+  // 删除确认打开时自动聚焦「取消」按钮，并让 Esc 优先取消删除确认而不关闭整个模板库
+  useEffect(() => {
+    if (!open || !confirmDeleteId) return undefined;
+    window.requestAnimationFrame(() => {
+      cancelDeleteBtnRef.current?.focus();
+    });
+    const handleEscCapture = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.isComposing) return;
+      event.preventDefault();
+      event.stopPropagation();
+      event.stopImmediatePropagation?.();
+      setConfirmDeleteId(null);
+    };
+    window.addEventListener('keydown', handleEscCapture, true);
+    return () => {
+      window.removeEventListener('keydown', handleEscCapture, true);
+    };
+  }, [confirmDeleteId, open]);
+
+  const commitStore = useCallback(async (nextStore: JournalTemplateStore): Promise<boolean> => {
+    try {
+      const result = await onSaveStore(nextStore);
+      return result !== false;
+    } catch {
+      return false;
+    }
+  }, [onSaveStore]);
+
+  const flushDraft = useCallback(async (options?: { normalizeBlankName?: boolean }): Promise<boolean> => {
+    clearAutoSaveTimer();
+    const active = findJournalTemplateById(workingStoreRef.current, selectedIdRef.current);
+    if (!active || active.isPreset || !dirtyRef.current) {
+      return true;
+    }
+
+    const revisionAtStart = draftRevisionRef.current;
+    const rawName = draftNameRef.current;
+    const normalizedName = rawName.trim() || '未命名模板';
+    const contentToSave = draftContentRef.current;
+
+    if (options?.normalizeBlankName && !rawName.trim()) {
+      setDraftName(normalizedName);
+      draftNameRef.current = normalizedName;
+    }
+
+    const nextStore = upsertCustomTemplate(workingStoreRef.current, {
+      id: active.id,
+      name: normalizedName,
+      content: contentToSave,
+    });
+
+    setSaveStatus('saving');
+    const ok = await commitStore(nextStore);
+    if (!ok) {
+      setSaveStatus('error');
+      notifyError('模板保存失败，请检查只读状态或重试');
+      return false;
+    }
+
+    setWorkingStore(nextStore);
+    workingStoreRef.current = nextStore;
+    setLastSavedAt(formatNowHHMM());
+    if (draftRevisionRef.current === revisionAtStart) {
+      setHasUnsavedDraft(false);
+      dirtyRef.current = false;
+      setSaveStatus('saved');
+    } else {
+      setSaveStatus('dirty');
+    }
+    return true;
+  }, [clearAutoSaveTimer, commitStore, notifyError]);
+
+  const scheduleAutoSave = useCallback(() => {
+    clearAutoSaveTimer();
+    autoSaveTimerRef.current = setTimeout(() => {
+      autoSaveTimerRef.current = null;
+      void flushDraft();
+    }, AUTO_SAVE_DELAY_MS);
+  }, [clearAutoSaveTimer, flushDraft]);
+
+  const markDraftChanged = useCallback((nextName: string, nextContent: string) => {
+    draftRevisionRef.current += 1;
+    setDraftName(nextName);
+    draftNameRef.current = nextName;
+    setDraftContent(nextContent);
+    draftContentRef.current = nextContent;
+    setHasUnsavedDraft(true);
+    dirtyRef.current = true;
+    setSaveStatus('dirty');
+    scheduleAutoSave();
+  }, [scheduleAutoSave]);
+
+  const handleSelectTemplate = async (item: JournalTemplateItem) => {
+    // 重复点击当前已选中模板时绝不回退编辑框内容
+    if (item.id === selectedIdRef.current) {
+      return;
+    }
+    if (dirtyRef.current) {
+      const saved = await flushDraft({ normalizeBlankName: true });
+      if (!saved) return;
     }
     setSelectedId(item.id);
+    selectedIdRef.current = item.id;
     setDraftName(item.name);
+    draftNameRef.current = item.name;
     setDraftContent(item.content);
+    draftContentRef.current = item.content;
     setViewMode(item.isPreset ? 'preview' : 'edit');
     setConfirmDeleteId(null);
     setHasUnsavedDraft(false);
+    dirtyRef.current = false;
+    setSaveStatus('idle');
   };
 
-  const handleCreateTemplate = () => {
-    let nextBase = workingStore;
-    if (selectedTemplate && !selectedTemplate.isPreset && hasUnsavedDraft) {
-      nextBase = upsertCustomTemplate(nextBase, {
-        id: selectedTemplate.id,
-        name: draftName,
-        content: draftContent,
-      });
+  const handleCreateTemplate = async () => {
+    if (dirtyRef.current) {
+      const saved = await flushDraft({ normalizeBlankName: true });
+      if (!saved) return;
     }
-    const { store: updatedStore, created } = createCustomTemplate(nextBase);
-    if (!onSaveStore(updatedStore)) return;
-    setWorkingStore(updatedStore);
-    setSelectedId(created.id);
-    setDraftName(created.name);
-    setDraftContent(created.content);
-    setViewMode('edit');
-    setConfirmDeleteId(null);
-    setHasUnsavedDraft(false);
-  };
-
-  const handleDuplicateTemplate = (sourceId: string) => {
-    let nextBase = workingStore;
-    if (selectedTemplate && !selectedTemplate.isPreset && hasUnsavedDraft) {
-      nextBase = upsertCustomTemplate(nextBase, {
-        id: selectedTemplate.id,
-        name: draftName,
-        content: draftContent,
-      });
-    }
-    const duplicated = duplicateJournalTemplate(nextBase, sourceId);
-    if (!duplicated) return;
-    if (!onSaveStore(duplicated.store)) return;
-    setWorkingStore(duplicated.store);
-    setSelectedId(duplicated.created.id);
-    setDraftName(duplicated.created.name);
-    setDraftContent(duplicated.created.content);
-    setViewMode('edit');
-    setConfirmDeleteId(null);
-    setHasUnsavedDraft(false);
-  };
-
-  const handleDeleteTemplate = (templateId: string) => {
-    const nextStore = deleteCustomTemplate(workingStore, templateId);
-    if (!onSaveStore(nextStore)) return;
-    setWorkingStore(nextStore);
-    setConfirmDeleteId(null);
-    if (selectedId === templateId) {
-      const fallback = nextStore.customTemplates[0] ?? PRESET_JOURNAL_TEMPLATES[0];
-      setSelectedId(fallback.id);
-      setDraftName(fallback.name);
-      setDraftContent(fallback.content);
-      setViewMode(fallback.isPreset ? 'preview' : 'edit');
-      setHasUnsavedDraft(false);
-    }
-  };
-
-  const handleSaveCurrent = (): JournalTemplateStore | null => {
-    if (!selectedTemplate || selectedTemplate.isPreset) return workingStore;
-    const nextStore = upsertCustomTemplate(workingStore, {
-      id: selectedTemplate.id,
-      name: draftName,
-      content: draftContent,
-    });
-    if (!onSaveStore(nextStore)) return null;
-    setWorkingStore(nextStore);
-    setHasUnsavedDraft(false);
-    return nextStore;
-  };
-
-  const handleToggleDefault = (checked: boolean) => {
-    if (!selectedTemplate) return;
-    const baseStore = (!selectedTemplate.isPreset && hasUnsavedDraft)
-      ? upsertCustomTemplate(workingStore, {
-          id: selectedTemplate.id,
-          name: draftName,
-          content: draftContent,
-        })
-      : workingStore;
-    const nextStore: JournalTemplateStore = {
-      ...baseStore,
-      defaultTemplateId: checked ? selectedTemplate.id : (
-        baseStore.defaultTemplateId === selectedTemplate.id ? null : baseStore.defaultTemplateId
-      ),
-    };
-    if (!onSaveStore(nextStore)) return;
-    setWorkingStore(nextStore);
-    setHasUnsavedDraft(false);
-  };
-
-  const handleToggleAutoApply = (checked: boolean) => {
-    const baseStore = (selectedTemplate && !selectedTemplate.isPreset && hasUnsavedDraft)
-      ? upsertCustomTemplate(workingStore, {
-          id: selectedTemplate.id,
-          name: draftName,
-          content: draftContent,
-        })
-      : workingStore;
-    const nextStore: JournalTemplateStore = {
-      ...baseStore,
-      autoApplyOnNewDay: checked,
-    };
-    if (!onSaveStore(nextStore)) return;
-    setWorkingStore(nextStore);
-    setHasUnsavedDraft(false);
-  };
-
-  const insertSnippet = (snippet: string) => {
-    if (!selectedTemplate || selectedTemplate.isPreset) return;
-    const el = textareaRef.current;
-    if (!el) {
-      setDraftContent((prev) => `${prev}${snippet}`);
-      setHasUnsavedDraft(true);
-      setViewMode('edit');
+    const { store: updatedStore, created } = createCustomTemplate(workingStoreRef.current);
+    setSaveStatus('saving');
+    const ok = await commitStore(updatedStore);
+    if (!ok) {
+      setSaveStatus('error');
+      notifyError('新建模板失败，请重试');
       return;
     }
-    const start = el.selectionStart ?? draftContent.length;
-    const end = el.selectionEnd ?? start;
-    const nextText = `${draftContent.slice(0, start)}${snippet}${draftContent.slice(end)}`;
-    setDraftContent(nextText);
-    setHasUnsavedDraft(true);
+    setWorkingStore(updatedStore);
+    workingStoreRef.current = updatedStore;
+    setSelectedId(created.id);
+    selectedIdRef.current = created.id;
+    setDraftName(created.name);
+    draftNameRef.current = created.name;
+    setDraftContent(created.content);
+    draftContentRef.current = created.content;
     setViewMode('edit');
+    setConfirmDeleteId(null);
+    setHasUnsavedDraft(false);
+    dirtyRef.current = false;
+    setSaveStatus('saved');
+    setLastSavedAt(formatNowHHMM());
+    notifySuccess(`已新建模板「${created.name}」`);
     window.requestAnimationFrame(() => {
-      el.focus();
-      const cursor = start + snippet.length;
-      el.setSelectionRange(cursor, cursor);
+      nameInputRef.current?.focus();
+      nameInputRef.current?.select();
     });
   };
+
+  const handleDuplicateTemplate = async (sourceId: string) => {
+    if (dirtyRef.current) {
+      const saved = await flushDraft({ normalizeBlankName: true });
+      if (!saved) return;
+    }
+    const duplicated = duplicateJournalTemplate(workingStoreRef.current, sourceId);
+    if (!duplicated) return;
+    setSaveStatus('saving');
+    const ok = await commitStore(duplicated.store);
+    if (!ok) {
+      setSaveStatus('error');
+      notifyError('复制模板失败，请重试');
+      return;
+    }
+    setWorkingStore(duplicated.store);
+    workingStoreRef.current = duplicated.store;
+    setSelectedId(duplicated.created.id);
+    selectedIdRef.current = duplicated.created.id;
+    setDraftName(duplicated.created.name);
+    draftNameRef.current = duplicated.created.name;
+    setDraftContent(duplicated.created.content);
+    draftContentRef.current = duplicated.created.content;
+    setViewMode('edit');
+    setConfirmDeleteId(null);
+    setHasUnsavedDraft(false);
+    dirtyRef.current = false;
+    setSaveStatus('saved');
+    setLastSavedAt(formatNowHHMM());
+    notifySuccess(`已复制为自定义模板「${duplicated.created.name}」`);
+    window.requestAnimationFrame(() => {
+      nameInputRef.current?.focus();
+      nameInputRef.current?.select();
+    });
+  };
+
+  const handleDeleteTemplate = async (templateId: string) => {
+    const target = workingStoreRef.current.customTemplates.find((item) => item.id === templateId);
+    clearAutoSaveTimer();
+    const nextStore = deleteCustomTemplate(workingStoreRef.current, templateId);
+    setSaveStatus('saving');
+    const ok = await commitStore(nextStore);
+    if (!ok) {
+      setSaveStatus('error');
+      notifyError('删除模板失败，请重试');
+      return;
+    }
+    setWorkingStore(nextStore);
+    workingStoreRef.current = nextStore;
+    setConfirmDeleteId(null);
+    if (selectedIdRef.current === templateId) {
+      const fallback = nextStore.customTemplates[0] ?? PRESET_JOURNAL_TEMPLATES[0];
+      setSelectedId(fallback.id);
+      selectedIdRef.current = fallback.id;
+      setDraftName(fallback.name);
+      draftNameRef.current = fallback.name;
+      setDraftContent(fallback.content);
+      draftContentRef.current = fallback.content;
+      setViewMode(fallback.isPreset ? 'preview' : 'edit');
+      setHasUnsavedDraft(false);
+      dirtyRef.current = false;
+    }
+    setSaveStatus('saved');
+    setLastSavedAt(formatNowHHMM());
+    notifySuccess(target ? `已删除模板「${target.name}」` : '已删除模板');
+  };
+
+  const handleToggleDefault = async (checked: boolean, overrideId?: string) => {
+    const targetId = overrideId ?? selectedTemplate?.id;
+    if (!targetId) return;
+    if (dirtyRef.current) {
+      const saved = await flushDraft({ normalizeBlankName: true });
+      if (!saved) return;
+    }
+    const nextStore: JournalTemplateStore = {
+      ...workingStoreRef.current,
+      defaultTemplateId: checked ? targetId : (
+        workingStoreRef.current.defaultTemplateId === targetId ? null : workingStoreRef.current.defaultTemplateId
+      ),
+    };
+    const ok = await commitStore(nextStore);
+    if (!ok) {
+      setSaveStatus('error');
+      notifyError('设置默认模板失败，请重试');
+      return;
+    }
+    setWorkingStore(nextStore);
+    workingStoreRef.current = nextStore;
+    setLastSavedAt(formatNowHHMM());
+    setSaveStatus('saved');
+    const targetItem = findJournalTemplateById(nextStore, targetId);
+    if (checked && targetItem) {
+      notifySuccess(`已将「${targetItem.name}」设为默认模板`);
+    } else {
+      notifySuccess('已取消默认模板');
+    }
+  };
+
+  const handleToggleAutoApply = async (checked: boolean) => {
+    if (dirtyRef.current) {
+      const saved = await flushDraft({ normalizeBlankName: true });
+      if (!saved) return;
+    }
+    const nextStore: JournalTemplateStore = {
+      ...workingStoreRef.current,
+      autoApplyOnNewDay: checked,
+    };
+    const ok = await commitStore(nextStore);
+    if (!ok) {
+      setSaveStatus('error');
+      notifyError('更新自动套用开关失败，请重试');
+      return;
+    }
+    setWorkingStore(nextStore);
+    workingStoreRef.current = nextStore;
+    setLastSavedAt(formatNowHHMM());
+    setSaveStatus('saved');
+    notifySuccess(checked ? '已开启新的一天自动套用默认模板' : '已关闭新的一天自动套用');
+  };
+
+  const handleManualSave = () => {
+    void flushDraft({ normalizeBlankName: true });
+  };
+
+  const handleBeforeClose = useCallback((): boolean => {
+    clearAutoSaveTimer();
+    const active = findJournalTemplateById(workingStoreRef.current, selectedIdRef.current);
+    if (!active || active.isPreset || !dirtyRef.current) {
+      return true;
+    }
+    if (isClosingFlushRef.current) {
+      return false;
+    }
+    const rawName = draftNameRef.current;
+    const normalizedName = rawName.trim() || '未命名模板';
+    if (!rawName.trim()) {
+      setDraftName(normalizedName);
+      draftNameRef.current = normalizedName;
+    }
+    const nextStore = upsertCustomTemplate(workingStoreRef.current, {
+      id: active.id,
+      name: normalizedName,
+      content: draftContentRef.current,
+    });
+
+    let maybeResult: boolean | Promise<boolean>;
+    try {
+      maybeResult = onSaveStore(nextStore);
+    } catch {
+      setSaveStatus('error');
+      notifyError('保存失败，未关闭模板库以免丢稿');
+      return false;
+    }
+
+    if (isPromiseLike(maybeResult)) {
+      isClosingFlushRef.current = true;
+      setSaveStatus('saving');
+      void maybeResult
+        .then((ok) => {
+          isClosingFlushRef.current = false;
+          if (!ok) {
+            setSaveStatus('error');
+            notifyError('保存失败，未关闭模板库以免丢稿');
+            return;
+          }
+          setWorkingStore(nextStore);
+          workingStoreRef.current = nextStore;
+          setHasUnsavedDraft(false);
+          dirtyRef.current = false;
+          setLastSavedAt(formatNowHHMM());
+          setSaveStatus('saved');
+          onClose();
+        })
+        .catch(() => {
+          isClosingFlushRef.current = false;
+          setSaveStatus('error');
+          notifyError('保存失败，未关闭模板库以免丢稿');
+        });
+      return false;
+    }
+
+    if (!maybeResult) {
+      setSaveStatus('error');
+      notifyError('保存失败，未关闭模板库以免丢稿');
+      return false;
+    }
+
+    setWorkingStore(nextStore);
+    workingStoreRef.current = nextStore;
+    setHasUnsavedDraft(false);
+    dirtyRef.current = false;
+    setLastSavedAt(formatNowHHMM());
+    setSaveStatus('saved');
+    return true;
+  }, [clearAutoSaveTimer, notifyError, onClose, onSaveStore]);
+
+  const handleRequestClose = useCallback(() => {
+    if (handleBeforeClose()) {
+      onClose();
+    }
+  }, [handleBeforeClose, onClose]);
+
+  const handleSourceKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+      event.preventDefault();
+      event.stopPropagation();
+      handleManualSave();
+      return;
+    }
+    if (event.key === 'Tab' && !selectedTemplate?.isPreset) {
+      event.preventDefault();
+      const target = event.currentTarget;
+      const start = target.selectionStart ?? draftContent.length;
+      const end = target.selectionEnd ?? start;
+      const next = `${draftContent.slice(0, start)}  ${draftContent.slice(end)}`;
+      markDraftChanged(draftName, next);
+      window.requestAnimationFrame(() => {
+        target.setSelectionRange(start + 2, start + 2);
+      });
+    }
+  };
+
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const filteredCustomTemplates = useMemo(
+    () => (normalizedQuery
+      ? workingStore.customTemplates.filter((item) => (
+          item.name.toLowerCase().includes(normalizedQuery)
+          || item.content.toLowerCase().includes(normalizedQuery)
+        ))
+      : workingStore.customTemplates),
+    [normalizedQuery, workingStore.customTemplates],
+  );
+  const filteredPresetTemplates = useMemo(
+    () => (normalizedQuery
+      ? PRESET_JOURNAL_TEMPLATES.filter((item) => (
+          item.name.toLowerCase().includes(normalizedQuery)
+          || item.content.toLowerCase().includes(normalizedQuery)
+        ))
+      : PRESET_JOURNAL_TEMPLATES),
+    [normalizedQuery],
+  );
 
   const previewResolvedText = useMemo(
     () => resolveJournalTemplateVariables(
@@ -249,56 +584,97 @@ const HomeTemplateStudioModal: React.FC<HomeTemplateStudioModalProps> = ({
     [context, draftContent, selectedTemplate],
   );
 
-  const handleApplyClick = () => {
+  const handleApplyClick = async () => {
     if (!selectedTemplate) return;
-    if (!selectedTemplate.isPreset && hasUnsavedDraft) {
-      if (!handleSaveCurrent()) return;
+    if (!selectedTemplate.isPreset && dirtyRef.current) {
+      const saved = await flushDraft({ normalizeBlankName: true });
+      if (!saved) return;
     }
+    const finalName = selectedTemplate.isPreset
+      ? selectedTemplate.name
+      : (draftNameRef.current.trim() || '未命名模板');
     onApplyTemplate({
-      name: selectedTemplate.isPreset ? selectedTemplate.name : (draftName.trim() || '未命名模板'),
+      name: finalName,
       content: previewResolvedText,
     });
   };
 
   const isDefault = Boolean(selectedTemplate && workingStore.defaultTemplateId === selectedTemplate.id);
   const isPreset = Boolean(selectedTemplate?.isPreset);
+  const needsDefaultGuidance = workingStore.autoApplyOnNewDay && !workingStore.defaultTemplateId;
+  const effectiveViewMode: StudioViewMode = isPreset
+    ? (viewMode === 'source' ? 'source' : 'preview')
+    : viewMode;
+
+  const modalTitle = contextKind === 'journal-library' ? '日记模板库' : '记录模板库';
+  const modalSubtitle = targetDate
+    ? `${targetDate} · 管理多套复盘模板与动态数据芯片`
+    : (contextKind === 'journal-library' ? '管理多套日记模板与动态数据芯片' : '管理多套复盘模板与动态数据芯片');
+  const applyBtnLabel = contextKind === 'journal-library'
+    ? '套用到当前日记'
+    : (targetDate ? `套用到 ${targetDate}` : '套用到当前日期');
+  const closeAriaLabel = contextKind === 'journal-library' ? '关闭日记模板库' : '关闭记录模板库';
+  const previewDateLabel = targetDate || context.date;
+
+  let statusLabel = isPreset ? '预设仅支持只读预览与源码查看' : '修改自动保存至模板库';
+  if (!isPreset) {
+    if (saveStatus === 'saving') {
+      statusLabel = '正在保存…';
+    } else if (saveStatus === 'error') {
+      statusLabel = '保存失败，请点击保存修改重试';
+    } else if (hasUnsavedDraft) {
+      statusLabel = '有未保存修改…';
+    } else if (lastSavedAt) {
+      statusLabel = `已自动保存 · ${lastSavedAt}`;
+    }
+  }
 
   return (
     <PaperModal
       open={open}
-      title="今日记录模板库"
-      subtitle="管理多套复盘模板与动态数据芯片"
+      title={modalTitle}
+      subtitle={modalSubtitle}
       kind="form"
       size="wide"
-      width={920}
+      width={940}
+      stackLevel={2}
       fixedFooter
+      onBeforeClose={handleBeforeClose}
       onClose={onClose}
-      closeLabel="关闭今日记录模板库"
+      closeLabel={closeAriaLabel}
       dataTestId="home-template-dialog"
       footer={(
         <div className="lm-htpl-footer">
-          <div className="lm-htpl-footer__switches">
-            <label className="lm-htpl-switch">
-              <DSSwitch
-                checked={isDefault}
-                onChange={handleToggleDefault}
-                aria-label="设为默认模板"
-                data-testid="home-template-default-switch"
-              />
-              <span>设为默认</span>
-            </label>
-            <label className="lm-htpl-switch">
-              <DSSwitch
-                checked={workingStore.autoApplyOnNewDay}
-                onChange={handleToggleAutoApply}
-                aria-label="新的一天自动套用默认模板"
-                data-testid="home-template-auto-apply-switch"
-              />
-              <span>新的一天自动套用</span>
-            </label>
+          <div className="lm-htpl-footer__left">
+            <div className="lm-htpl-footer__switches">
+              <label className="lm-htpl-switch">
+                <DSSwitch
+                  checked={isDefault}
+                  onChange={(checked) => { void handleToggleDefault(checked); }}
+                  aria-label="设为默认模板"
+                  data-testid="home-template-default-switch"
+                />
+                <span>设为默认</span>
+              </label>
+              <label className="lm-htpl-switch">
+                <DSSwitch
+                  checked={workingStore.autoApplyOnNewDay}
+                  onChange={(checked) => { void handleToggleAutoApply(checked); }}
+                  aria-label="新的一天自动套用默认模板"
+                  data-testid="home-template-auto-apply-switch"
+                />
+                <span>新的一天自动套用</span>
+              </label>
+            </div>
+            <span
+              className={`lm-htpl-status-text${saveStatus === 'error' ? ' is-error' : ''}`}
+              data-testid="home-template-save-status"
+            >
+              {statusLabel}
+            </span>
           </div>
           <div className="lm-htpl-footer__actions">
-            <DSButton intent="solid" mode="outlined" onClick={onClose}>
+            <DSButton intent="solid" mode="outlined" onClick={handleRequestClose}>
               关闭
             </DSButton>
             {!isPreset ? (
@@ -306,8 +682,10 @@ const HomeTemplateStudioModal: React.FC<HomeTemplateStudioModalProps> = ({
                 intent="solid"
                 mode="secondary"
                 icon="check"
+                disabled={!hasUnsavedDraft || saveStatus === 'saving'}
+                loading={saveStatus === 'saving'}
                 data-testid="home-template-save-btn"
-                onClick={handleSaveCurrent}
+                onClick={handleManualSave}
               >
                 {hasUnsavedDraft ? '保存修改' : '已保存'}
               </DSButton>
@@ -317,9 +695,9 @@ const HomeTemplateStudioModal: React.FC<HomeTemplateStudioModalProps> = ({
               mode="primary"
               icon="file-text"
               data-testid="home-template-apply-btn"
-              onClick={handleApplyClick}
+              onClick={() => { void handleApplyClick(); }}
             >
-              套用到今日
+              {applyBtnLabel}
             </DSButton>
           </div>
         </div>
@@ -327,118 +705,126 @@ const HomeTemplateStudioModal: React.FC<HomeTemplateStudioModalProps> = ({
     >
       <div className="lm-htpl-studio">
         <aside className="lm-htpl-sidebar" aria-label="模板列表">
-          <DSButton
-            intent="solid"
-            mode="outlined"
-            icon="plus"
-            size="sm"
-            className="lm-htpl-create-btn"
-            data-testid="home-template-new-btn"
-            onClick={handleCreateTemplate}
-          >
-            新建模板
-          </DSButton>
-
-          <div className="lm-htpl-group">
-            <div className="lm-htpl-group__label">我的模板</div>
-            {workingStore.customTemplates.length === 0 ? (
-              <div className="lm-htpl-empty-tip">暂无自定义模板</div>
-            ) : (
-              workingStore.customTemplates.map((item) => {
-                const active = selectedTemplate?.id === item.id;
-                const itemIsDefault = workingStore.defaultTemplateId === item.id;
-                const confirming = confirmDeleteId === item.id;
-                return (
-                  <div
-                    key={item.id}
-                    className={`lm-htpl-item${active ? ' is-active' : ''}`}
-                    data-testid={`home-template-item-${item.id}`}
-                  >
-                    <button
-                      type="button"
-                      className="lm-htpl-item__select"
-                      onClick={() => selectTemplate(item)}
-                    >
-                      <span className="lm-htpl-item__name">{item.name}</span>
-                      {itemIsDefault ? <span className="lm-htpl-badge">默认</span> : null}
-                    </button>
-                    {confirming ? (
-                      <div className="lm-htpl-item__confirm">
-                        <DSButton
-                          size="sm"
-                          intent="danger"
-                          mode="primary"
-                          data-testid={`home-template-delete-confirm-${item.id}`}
-                          onClick={() => handleDeleteTemplate(item.id)}
-                        >
-                          删除
-                        </DSButton>
-                        <DSGhostButton
-                          size="sm"
-                          onClick={() => setConfirmDeleteId(null)}
-                        >
-                          取消
-                        </DSGhostButton>
-                      </div>
-                    ) : (
-                      <div className="lm-htpl-item__ops">
-                        <DSGhostButton
-                          size="sm"
-                          iconOnly
-                          aria-label={`复制 ${item.name}`}
-                          title="复制模板"
-                          icon={<FigmaIcon name="copy" size={13} />}
-                          onClick={() => handleDuplicateTemplate(item.id)}
-                        />
-                        <DSGhostButton
-                          size="sm"
-                          iconOnly
-                          aria-label={`删除 ${item.name}`}
-                          title="删除模板"
-                          icon={<FigmaIcon name="trash" size={13} />}
-                          data-testid={`home-template-delete-${item.id}`}
-                          onClick={() => setConfirmDeleteId(item.id)}
-                        />
-                      </div>
-                    )}
-                  </div>
-                );
-              })
-            )}
+          <div className="lm-htpl-sidebar__controls">
+            <DSButton
+              intent="solid"
+              mode="outlined"
+              icon="plus"
+              size="sm"
+              className="lm-htpl-create-btn"
+              data-testid="home-template-new-btn"
+              onClick={() => { void handleCreateTemplate(); }}
+            >
+              新建模板
+            </DSButton>
+            <DSInput
+              size="sm"
+              value={searchQuery}
+              placeholder="搜索模板…"
+              aria-label="搜索模板"
+              prefix={<FigmaIcon name="search" size={13} />}
+              allowClear
+              data-testid="home-template-search-input"
+              onChange={(event) => setSearchQuery(event.target.value)}
+            />
           </div>
 
-          <div className="lm-htpl-group">
-            <div className="lm-htpl-group__label">推荐预设</div>
-            {PRESET_JOURNAL_TEMPLATES.map((item) => {
-              const active = selectedTemplate?.id === item.id;
-              const itemIsDefault = workingStore.defaultTemplateId === item.id;
-              return (
-                <div
-                  key={item.id}
-                  className={`lm-htpl-item${active ? ' is-active' : ''}`}
-                  data-testid={`home-template-item-${item.id}`}
-                >
-                  <button
-                    type="button"
-                    className="lm-htpl-item__select"
-                    onClick={() => selectTemplate(item)}
-                  >
-                    <span className="lm-htpl-item__name">{item.name}</span>
-                    {itemIsDefault ? <span className="lm-htpl-badge">默认</span> : null}
-                  </button>
-                  <div className="lm-htpl-item__ops">
-                    <DSGhostButton
-                      size="sm"
-                      iconOnly
-                      aria-label={`复制并编辑 ${item.name}`}
-                      title="复制并编辑"
-                      icon={<FigmaIcon name="copy" size={13} />}
-                      onClick={() => handleDuplicateTemplate(item.id)}
-                    />
-                  </div>
+          <div className="lm-htpl-sidebar__list">
+            {filteredCustomTemplates.length === 0 && filteredPresetTemplates.length === 0 ? (
+              <div className="lm-htpl-empty-tip">未找到匹配的模板</div>
+            ) : (
+              <>
+                <div className="lm-htpl-group">
+                  <div className="lm-htpl-group__label">我的模板</div>
+                  {filteredCustomTemplates.length === 0 ? (
+                    <div className="lm-htpl-empty-tip">
+                      {normalizedQuery ? '无匹配项' : '暂无自定义模板'}
+                    </div>
+                  ) : (
+                    filteredCustomTemplates.map((item) => {
+                      const active = selectedTemplate?.id === item.id;
+                      const itemIsDefault = workingStore.defaultTemplateId === item.id;
+                      return (
+                        <div
+                          key={item.id}
+                          className={`lm-htpl-item${active ? ' is-active' : ''}`}
+                          data-testid={`home-template-item-${item.id}`}
+                        >
+                          <button
+                            type="button"
+                            className="lm-htpl-item__select"
+                            aria-current={active ? 'true' : undefined}
+                            onClick={() => { void handleSelectTemplate(item); }}
+                          >
+                            <span className="lm-htpl-item__name">{item.name}</span>
+                            {itemIsDefault ? <span className="lm-htpl-badge">默认</span> : null}
+                          </button>
+                          <div className="lm-htpl-item__ops">
+                            <DSGhostButton
+                              size="sm"
+                              iconOnly
+                              aria-label={`复制 ${item.name}`}
+                              title="复制模板"
+                              icon={<FigmaIcon name="copy" size={13} />}
+                              onClick={() => { void handleDuplicateTemplate(item.id); }}
+                            />
+                            <DSGhostButton
+                              size="sm"
+                              iconOnly
+                              intent="danger"
+                              aria-label={`删除 ${item.name}`}
+                              title="删除模板"
+                              icon={<FigmaIcon name="trash" size={13} />}
+                              data-testid={`home-template-delete-${item.id}`}
+                              onClick={() => setConfirmDeleteId(item.id)}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
                 </div>
-              );
-            })}
+
+                <div className="lm-htpl-group">
+                  <div className="lm-htpl-group__label">推荐预设</div>
+                  {filteredPresetTemplates.length === 0 ? (
+                    <div className="lm-htpl-empty-tip">无匹配项</div>
+                  ) : (
+                    filteredPresetTemplates.map((item) => {
+                      const active = selectedTemplate?.id === item.id;
+                      const itemIsDefault = workingStore.defaultTemplateId === item.id;
+                      return (
+                        <div
+                          key={item.id}
+                          className={`lm-htpl-item${active ? ' is-active' : ''}`}
+                          data-testid={`home-template-item-${item.id}`}
+                        >
+                          <button
+                            type="button"
+                            className="lm-htpl-item__select"
+                            aria-current={active ? 'true' : undefined}
+                            onClick={() => { void handleSelectTemplate(item); }}
+                          >
+                            <span className="lm-htpl-item__name">{item.name}</span>
+                            {itemIsDefault ? <span className="lm-htpl-badge">默认</span> : null}
+                          </button>
+                          <div className="lm-htpl-item__ops">
+                            <DSGhostButton
+                              size="sm"
+                              iconOnly
+                              aria-label={`复制并编辑 ${item.name}`}
+                              title="复制并编辑"
+                              icon={<FigmaIcon name="copy" size={13} />}
+                              onClick={() => { void handleDuplicateTemplate(item.id); }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              </>
+            )}
           </div>
         </aside>
 
@@ -446,95 +832,162 @@ const HomeTemplateStudioModal: React.FC<HomeTemplateStudioModalProps> = ({
           <div className="lm-htpl-editor__top">
             {isPreset ? (
               <div className="lm-htpl-preset-bar">
-                <span className="lm-htpl-preset-bar__title">{selectedTemplate?.name}</span>
-                <DSButton
-                  size="sm"
-                  intent="solid"
-                  mode="outlined"
-                  icon="copy"
-                  data-testid="home-template-duplicate-preset-btn"
-                  onClick={() => selectedTemplate && handleDuplicateTemplate(selectedTemplate.id)}
-                >
-                  复制并编辑
-                </DSButton>
+                <div className="lm-htpl-preset-bar__meta">
+                  <span className="lm-htpl-preset-bar__title">{selectedTemplate?.name}</span>
+                  <span className="lm-htpl-preset-bar__tag">预设只读</span>
+                </div>
+                <div className="lm-htpl-preset-bar__actions">
+                  <DSButton
+                    size="sm"
+                    intent="solid"
+                    mode="outlined"
+                    icon={effectiveViewMode === 'source' ? 'eye' : 'code'}
+                    data-testid="home-template-preset-source-toggle"
+                    onClick={() => setViewMode((prev) => (prev === 'source' ? 'preview' : 'source'))}
+                  >
+                    {effectiveViewMode === 'source' ? '查看预览' : '查看源码'}
+                  </DSButton>
+                  <DSButton
+                    size="sm"
+                    intent="solid"
+                    mode="outlined"
+                    icon="copy"
+                    data-testid="home-template-duplicate-preset-btn"
+                    onClick={() => {
+                      if (selectedTemplate) void handleDuplicateTemplate(selectedTemplate.id);
+                    }}
+                  >
+                    复制并编辑
+                  </DSButton>
+                </div>
               </div>
             ) : (
               <DSInput
+                ref={nameInputRef}
                 size="md"
                 value={draftName}
                 placeholder="模板名称"
                 aria-label="模板名称"
                 data-testid="home-template-name-input"
                 onChange={(event) => {
-                  setDraftName(event.target.value);
-                  setHasUnsavedDraft(true);
+                  markDraftChanged(event.target.value, draftContent);
+                }}
+                onBlur={() => {
+                  if (!draftName.trim()) {
+                    setDraftName('未命名模板');
+                    draftNameRef.current = '未命名模板';
+                  }
                 }}
               />
             )}
             <DSSegmented
               size="sm"
               aria-label="编辑与预览切换"
-              value={viewMode}
-              onChange={(next) => setViewMode(next as 'edit' | 'preview')}
+              value={effectiveViewMode}
+              onChange={(next) => setViewMode(next as StudioViewMode)}
               options={[
                 { value: 'edit', label: '编辑', disabled: isPreset },
                 { value: 'preview', label: '实时预览' },
+                { value: 'source', label: '源码' },
               ]}
             />
           </div>
 
-          {!isPreset ? (
-            <div className="lm-htpl-toolbars">
-              <div className="lm-htpl-toolbar">
-                {QUICK_FORMAT_SNIPPETS.map((tool) => (
-                  <DSButton
-                    key={tool.label}
-                    size="sm"
-                    intent="solid"
-                    mode="outlined"
-                    onClick={() => insertSnippet(tool.snippet)}
-                  >
-                    {tool.label}
-                  </DSButton>
-                ))}
-              </div>
-              <div className="lm-htpl-toolbar" aria-label="动态数据芯片">
-                {JOURNAL_TEMPLATE_VARS.map((chip) => (
-                  <button
-                    key={chip.key}
-                    type="button"
-                    className="lm-htpl-chip"
-                    data-testid={`home-template-chip-${chip.key}`}
-                    title={`插入 ${chip.token}（当前示例：${chip.sample}）`}
-                    onClick={() => insertSnippet(chip.token)}
-                  >
-                    <FigmaIcon name="plus" size={11} />
-                    <span>{chip.label}</span>
-                  </button>
-                ))}
+          {needsDefaultGuidance ? (
+            <div className="lm-htpl-notice-bar" role="status" data-testid="home-template-no-default-notice">
+              <span className="lm-htpl-notice-bar__text">
+                <FigmaIcon name="warning" size={14} />
+                <span>已开启自动套用，但尚未指定默认模板。</span>
+              </span>
+              {selectedTemplate ? (
+                <DSButton
+                  size="sm"
+                  intent="solid"
+                  mode="outlined"
+                  onClick={() => { void handleToggleDefault(true, selectedTemplate.id); }}
+                >
+                  将当前设为默认
+                </DSButton>
+              ) : null}
+            </div>
+          ) : null}
+
+          {confirmDeleteTarget ? (
+            <div
+              className="lm-htpl-del-confirm-bar"
+              role="alertdialog"
+              aria-label={`确认删除模板 ${confirmDeleteTarget.name}`}
+              data-testid="home-template-delete-confirm-bar"
+            >
+              <span className="lm-htpl-del-confirm-bar__text">
+                <FigmaIcon name="trash" size={14} />
+                <span>确定删除「{confirmDeleteTarget.name}」？删除后无法恢复。</span>
+              </span>
+              <div className="lm-htpl-del-confirm-bar__actions">
+                <DSButton
+                  ref={cancelDeleteBtnRef}
+                  size="sm"
+                  intent="solid"
+                  mode="outlined"
+                  onClick={() => setConfirmDeleteId(null)}
+                >
+                  取消
+                </DSButton>
+                <DSButton
+                  size="sm"
+                  intent="danger"
+                  mode="primary"
+                  data-testid={`home-template-delete-confirm-${confirmDeleteTarget.id}`}
+                  onClick={() => { void handleDeleteTemplate(confirmDeleteTarget.id); }}
+                >
+                  确认删除
+                </DSButton>
               </div>
             </div>
           ) : null}
 
-          {viewMode === 'preview' || isPreset ? (
-            <pre className="lm-htpl-preview" data-testid="home-template-preview">
-              {previewResolvedText || '（模板内容为空）'}
-            </pre>
-          ) : (
-            <DSTextarea
-              ref={textareaRef}
-              className="lm-htpl-textarea"
-              value={draftContent}
-              rows={14}
-              placeholder="输入模板内容，或点击上方芯片插入动态数据..."
-              aria-label="模板正文"
-              data-testid="home-template-content-input"
-              onChange={(event) => {
-                setDraftContent(event.target.value);
-                setHasUnsavedDraft(true);
-              }}
-            />
-          )}
+          <TemplateRichEditor
+            ref={richEditorRef}
+            value={isPreset ? (selectedTemplate?.content ?? '') : draftContent}
+            context={context}
+            readOnly={isPreset}
+            toolbarDisabled={isPreset || effectiveViewMode !== 'edit'}
+            showCanvas={!isPreset && effectiveViewMode === 'edit'}
+            onChange={(nextMarkdown) => markDraftChanged(draftName, nextMarkdown)}
+            onSaveShortcut={handleManualSave}
+            renderContent={effectiveViewMode === 'source' ? (
+              <DSTextarea
+                wrapperClassName="lm-htpl-source-textarea-wrap"
+                className="lm-htpl-source-textarea"
+                resizable={false}
+                readOnly={isPreset}
+                value={isPreset ? (selectedTemplate?.content ?? '') : draftContent}
+                placeholder="输入模板 Markdown 内容…"
+                aria-label="模板源码"
+                data-testid="home-template-source-input"
+                onKeyDown={handleSourceKeyDown}
+                onChange={(event) => {
+                  if (isPreset) return;
+                  markDraftChanged(draftName, event.target.value);
+                }}
+              />
+            ) : (
+              <div className="lm-htpl-preview-wrap">
+                <div className="lm-htpl-preview-banner" data-testid="home-template-preview-banner">
+                  <span className="lm-htpl-preview-banner__left">
+                    <FigmaIcon name="calendar-day" size={13} />
+                    <span>实时数据预览 · 当前按「{previewDateLabel}」真实数据展开</span>
+                  </span>
+                </div>
+                <TemplateMarkdownPreview
+                  markdown={previewResolvedText}
+                  emptyText="（模板内容为空）"
+                  className="lm-htpl-preview"
+                  dataTestId="home-template-preview"
+                />
+              </div>
+            )}
+          />
         </section>
       </div>
     </PaperModal>

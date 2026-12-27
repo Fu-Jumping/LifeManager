@@ -1,47 +1,64 @@
 import React, { Suspense, lazy, useMemo } from 'react';
 import { Dropdown } from 'antd';
 
-import { DSButton } from '../../components/design-system';
+import { DSButton, DSGhostButton, FigmaIcon } from '../../components/design-system';
 import { PaperModal, paperFloatingPanelClassNames } from '../../components/paper';
 import type { JournalTemplateItem } from '../../services/dailyJournalTemplates';
+import type { HomeJournalUndoBanner } from './HomeJournalCard';
 
 const MarkdownEditor = lazy(() => import('../../components/MarkdownEditor'));
 
-type HomeJournalModalProps = {
+export interface HomeJournalModalProps {
   open: boolean;
   dateLabel: string;
+  targetDate?: string;
   value: string;
   chars: number;
   saving: boolean;
   readOnly?: boolean;
+  undoBanner?: HomeJournalUndoBanner | null;
   templateMenuItems?: JournalTemplateItem[];
   onQuickApplyTemplate?: (template: JournalTemplateItem) => void;
-  onOpenTemplateStudio?: () => void;
+  onOpenTemplateStudio?: (targetDate?: string) => void;
+  onSaveCurrentJournalAsTemplate?: (targetDate?: string) => void;
   onChange: (value: string) => void;
   onClose: () => void;
-};
+}
 
 const HomeJournalModal: React.FC<HomeJournalModalProps> = ({
   open,
   dateLabel,
+  targetDate,
   value,
   chars,
   saving,
   readOnly = false,
+  undoBanner = null,
   templateMenuItems = [],
   onQuickApplyTemplate,
   onOpenTemplateStudio,
+  onSaveCurrentJournalAsTemplate,
   onChange,
   onClose,
 }) => {
   const dropdownItems = useMemo(() => [
-    ...templateMenuItems.slice(0, 6).map((item) => ({
+    ...templateMenuItems.map((item) => ({
       key: `apply:${item.id}`,
       label: `套用：${item.name}`,
+      disabled: readOnly,
     })),
-    ...(templateMenuItems.length > 0 ? [{ type: 'divider' as const }] : []),
-    { key: 'manage', label: '管理模板库…' },
-  ], [templateMenuItems]);
+    ...(templateMenuItems.length > 0 && (onSaveCurrentJournalAsTemplate || onOpenTemplateStudio)
+      ? [{ type: 'divider' as const }]
+      : []),
+    ...(onSaveCurrentJournalAsTemplate
+      ? [{ key: 'save-as-template', label: '将当前内容存为新模板', disabled: readOnly }]
+      : []),
+    ...(onOpenTemplateStudio
+      ? [{ key: 'manage', label: '管理模板库…', disabled: readOnly }]
+      : []),
+  ], [onOpenTemplateStudio, onSaveCurrentJournalAsTemplate, readOnly, templateMenuItems]);
+
+  const showTopToolbar = Boolean(onOpenTemplateStudio || onSaveCurrentJournalAsTemplate || templateMenuItems.length > 0);
 
   return (
     <PaperModal
@@ -53,42 +70,12 @@ const HomeJournalModal: React.FC<HomeJournalModalProps> = ({
       kind="form"
       size="wide"
       width={960}
+      stackLevel={1}
       fixedFooter
       closeLabel="关闭今日记录编辑"
       dataTestId="home-journal-modal"
       footer={[
         <span key="meta" className="lm-home-journal__modal-meta">{chars} 字</span>,
-        onOpenTemplateStudio ? (
-          <Dropdown
-            key="template"
-            trigger={['click']}
-            classNames={{ root: paperFloatingPanelClassNames.dropdown }}
-            menu={{
-              items: dropdownItems,
-              onClick: ({ key }) => {
-                if (key === 'manage') {
-                  onOpenTemplateStudio();
-                  return;
-                }
-                if (typeof key === 'string' && key.startsWith('apply:')) {
-                  const id = key.slice('apply:'.length);
-                  const hit = templateMenuItems.find((item) => item.id === id);
-                  if (hit) onQuickApplyTemplate?.(hit);
-                }
-              },
-            }}
-          >
-            <DSButton
-              intent="solid"
-              mode="outlined"
-              icon="file-text"
-              disabled={readOnly}
-              data-testid="home-journal-modal-template"
-            >
-              模板
-            </DSButton>
-          </Dropdown>
-        ) : null,
         <DSButton
           key="close"
           intent="solid"
@@ -100,20 +87,122 @@ const HomeJournalModal: React.FC<HomeJournalModalProps> = ({
         >
           关闭
         </DSButton>,
-      ].filter(Boolean)}
+      ]}
     >
-      <div className="lm-home-journal__modal-editor" data-testid="home-journal-modal-editor">
-        <Suspense fallback={<div className="lm-home-journal__loading">正在准备编辑器…</div>}>
-          <MarkdownEditor
-            value={value}
-            onChange={(next) => onChange(next ?? '')}
-            placeholder="记录今天发生的趣事、感悟..."
-            height={520}
-            preview="live"
-            readOnly={readOnly}
-            focusToEndOnContainerClick
-          />
-        </Suspense>
+      <div className="lm-home-journal__modal-body">
+        {showTopToolbar ? (
+          <div className="lm-home-journal__modal-toolbar" aria-label="记录模板工具栏">
+            <div className="lm-home-journal__modal-toolbar-actions">
+              <Dropdown
+                trigger={['click']}
+                disabled={readOnly}
+                classNames={{ root: paperFloatingPanelClassNames.dropdown }}
+                menu={{
+                  items: dropdownItems,
+                  onClick: ({ key }) => {
+                    if (key === 'manage') {
+                      onOpenTemplateStudio?.(targetDate);
+                      return;
+                    }
+                    if (key === 'save-as-template') {
+                      onSaveCurrentJournalAsTemplate?.(targetDate);
+                      return;
+                    }
+                    if (typeof key === 'string' && key.startsWith('apply:')) {
+                      const id = key.slice('apply:'.length);
+                      const hit = templateMenuItems.find((item) => item.id === id);
+                      if (hit) onQuickApplyTemplate?.(hit);
+                    }
+                  },
+                }}
+              >
+                <DSButton
+                  size="sm"
+                  intent="solid"
+                  mode="outlined"
+                  icon="file-text"
+                  disabled={readOnly}
+                  data-testid="home-journal-modal-template"
+                >
+                  套用模板
+                </DSButton>
+              </Dropdown>
+              {onSaveCurrentJournalAsTemplate ? (
+                <DSButton
+                  size="sm"
+                  intent="solid"
+                  mode="outlined"
+                  icon="plus"
+                  disabled={readOnly}
+                  data-testid="home-journal-modal-save-template"
+                  onClick={() => onSaveCurrentJournalAsTemplate(targetDate)}
+                >
+                  存为模板
+                </DSButton>
+              ) : null}
+              {onOpenTemplateStudio ? (
+                <DSButton
+                  size="sm"
+                  intent="solid"
+                  mode="outlined"
+                  icon="settings"
+                  disabled={readOnly}
+                  data-testid="home-journal-modal-manage-templates"
+                  onClick={() => onOpenTemplateStudio(targetDate)}
+                >
+                  管理模板
+                </DSButton>
+              ) : null}
+            </div>
+            <span className="lm-home-journal__modal-meta-top">{chars} 字</span>
+          </div>
+        ) : null}
+
+        {undoBanner ? (
+          <div
+            className="lm-home-journal__inline-bar"
+            data-testid="home-journal-modal-undo-bar"
+            role="status"
+            aria-live="polite"
+          >
+            <span className="lm-home-journal__inline-text" title={undoBanner.message}>
+              {undoBanner.message}
+            </span>
+            <div className="lm-home-journal__inline-actions">
+              <DSButton
+                size="sm"
+                intent="themed"
+                mode="outlined"
+                icon="undo"
+                data-testid="home-journal-modal-undo-btn"
+                onClick={undoBanner.onUndo}
+              >
+                撤销
+              </DSButton>
+              <DSGhostButton
+                size="sm"
+                iconOnly
+                aria-label="关闭提示"
+                icon={<FigmaIcon name="close" size={12} />}
+                onClick={undoBanner.onDismiss}
+              />
+            </div>
+          </div>
+        ) : null}
+
+        <div className="lm-home-journal__modal-editor" data-testid="home-journal-modal-editor">
+          <Suspense fallback={<div className="lm-home-journal__loading">正在准备编辑器…</div>}>
+            <MarkdownEditor
+              value={value}
+              onChange={(next) => onChange(next ?? '')}
+              placeholder="记录今天发生的趣事、感悟..."
+              height="100%"
+              preview="live"
+              readOnly={readOnly}
+              focusToEndOnContainerClick
+            />
+          </Suspense>
+        </div>
       </div>
     </PaperModal>
   );

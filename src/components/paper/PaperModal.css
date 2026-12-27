@@ -26,6 +26,22 @@
   -webkit-backdrop-filter: none !important;
 }
 
+.paper-modal-root.paper-modal-root--stack-2 .ant-modal-mask {
+  background: rgba(43, 37, 30, 0.14) !important;
+}
+
+.paper-modal-root.paper-modal-root--stack-3 .ant-modal-mask {
+  background: rgba(43, 37, 30, 0.08) !important;
+}
+
+html[data-color-mode='dark'] .paper-modal-root.paper-modal-root--stack-2 .ant-modal-mask {
+  background: rgba(6, 5, 4, 0.22) !important;
+}
+
+html[data-color-mode='dark'] .paper-modal-root.paper-modal-root--stack-3 .ant-modal-mask {
+  background: rgba(6, 5, 4, 0.14) !important;
+}
+
 .paper-modal-root .ant-modal-mask.ant-fade-leave,
 .paper-modal-root .ant-modal-mask.ant-fade-leave-active,
 .paper-modal-root .ant-modal-wrap.paper-modal-wrap--closing,
@@ -41,7 +57,7 @@
 }
 
 .paper-modal.ant-modal {
-  max-width: min(84vw, 980px);
+  max-width: min(calc(100dvw - 32px), 980px);
   top: auto;
   padding-bottom: 0;
   transform: translateZ(0) scale(1);
@@ -52,11 +68,11 @@
 }
 
 .paper-modal--compact.ant-modal {
-  max-width: min(82vw, 760px);
+  max-width: min(calc(100dvw - 32px), 760px);
 }
 
 .paper-modal--wide.ant-modal {
-  max-width: min(86vw, 1040px);
+  max-width: min(calc(100dvw - 32px), 1040px);
 }
 
 .paper-modal-root .paper-modal-motion-appear,

@@ -66,7 +66,8 @@ type HomeDailySummaryPageProps = {
   journalUndoBanner?: HomeJournalUndoBanner | null;
   templateMenuItems?: JournalTemplateItem[];
   onQuickApplyTemplate?: (template: JournalTemplateItem, targetDate?: string) => void;
-  onOpenJournalTemplate: () => void;
+  onOpenJournalTemplate: (targetDate?: string) => void;
+  onSaveCurrentJournalAsTemplate?: (targetDate?: string) => void;
   onJournalChange: (value: string, targetDate?: string) => void;
   onFlushJournalSave: () => Promise<void>;
   journalReadOnly?: boolean;
@@ -111,6 +112,7 @@ const HomeDailySummaryPage: React.FC<HomeDailySummaryPageProps> = ({
   templateMenuItems = [],
   onQuickApplyTemplate,
   onOpenJournalTemplate,
+  onSaveCurrentJournalAsTemplate,
   onJournalChange,
   onFlushJournalSave,
   journalReadOnly = false,
@@ -173,6 +175,18 @@ const HomeDailySummaryPage: React.FC<HomeDailySummaryPageProps> = ({
   const handleQuickApplyModal = useCallback((template: JournalTemplateItem) => {
     onQuickApplyTemplate?.(template, modalTargetDate);
   }, [modalTargetDate, onQuickApplyTemplate]);
+  const handleOpenTemplateCurrent = useCallback((targetDate?: string) => {
+    onOpenJournalTemplate(targetDate ?? currentDate);
+  }, [currentDate, onOpenJournalTemplate]);
+  const handleOpenTemplateModal = useCallback((targetDate?: string) => {
+    onOpenJournalTemplate(targetDate ?? modalTargetDate);
+  }, [modalTargetDate, onOpenJournalTemplate]);
+  const handleSaveTemplateCurrent = useCallback((targetDate?: string) => {
+    onSaveCurrentJournalAsTemplate?.(targetDate ?? currentDate);
+  }, [currentDate, onSaveCurrentJournalAsTemplate]);
+  const handleSaveTemplateModal = useCallback((targetDate?: string) => {
+    onSaveCurrentJournalAsTemplate?.(targetDate ?? modalTargetDate);
+  }, [modalTargetDate, onSaveCurrentJournalAsTemplate]);
   const openWeek = useCallback(() => onNavigate?.('7'), [onNavigate]);
   const openManageTarget = useMemo(
     () => (onNavigate ? () => onNavigate('12') : undefined),
@@ -308,6 +322,7 @@ const HomeDailySummaryPage: React.FC<HomeDailySummaryPageProps> = ({
               view={model.journal}
               modalOpen={journalModalOpen}
               readOnly={journalReadOnly}
+              targetDate={currentDate}
               templateMenuItems={templateMenuItems}
               clearConfirmOpen={clearConfirmOpen}
               undoBanner={journalUndoBanner}
@@ -317,8 +332,9 @@ const HomeDailySummaryPage: React.FC<HomeDailySummaryPageProps> = ({
               onClear={onClearJournal}
               onConfirmClear={onConfirmClearJournal}
               onCancelClear={onCancelClearJournal}
-              onTemplate={onOpenJournalTemplate}
+              onTemplate={handleOpenTemplateCurrent}
               onQuickApplyTemplate={onQuickApplyTemplate ? handleQuickApplyCurrent : undefined}
+              onSaveCurrentJournalAsTemplate={onSaveCurrentJournalAsTemplate ? handleSaveTemplateCurrent : undefined}
             />
           ) : null,
         }}
@@ -327,13 +343,16 @@ const HomeDailySummaryPage: React.FC<HomeDailySummaryPageProps> = ({
       <HomeJournalModal
         open={journalModalOpen}
         dateLabel={modalDateLabel}
+        targetDate={modalTargetDate}
         value={modalJournalValue}
         chars={modalJournalChars}
         saving={journalSaving}
         readOnly={journalReadOnly}
+        undoBanner={modalTargetDate === currentDate ? journalUndoBanner : null}
         templateMenuItems={templateMenuItems}
         onQuickApplyTemplate={onQuickApplyTemplate ? handleQuickApplyModal : undefined}
-        onOpenTemplateStudio={onOpenJournalTemplate}
+        onOpenTemplateStudio={handleOpenTemplateModal}
+        onSaveCurrentJournalAsTemplate={onSaveCurrentJournalAsTemplate ? handleSaveTemplateModal : undefined}
         onChange={handleModalJournalChange}
         onClose={handleJournalModalClose}
       />

@@ -352,23 +352,20 @@ html[data-color-mode='dark'] .ant-image-mask {
 html .paper-floating-panel.ant-select-dropdown,
 html .paper-floating-panel.ant-picker-dropdown .ant-picker-panel-container,
 html .paper-floating-panel.ant-dropdown,
-html .paper-floating-panel.ant-dropdown .ant-dropdown-menu,
 html .ant-select-dropdown,
 html .ant-picker-dropdown .ant-picker-panel-container,
-html .ant-dropdown,
-html .ant-dropdown .ant-dropdown-menu {
+html .ant-dropdown {
   overflow: hidden;
 }
 
 html .paper-floating-panel.ant-select-dropdown,
 html .paper-floating-panel.ant-picker-dropdown .ant-picker-panel-container,
 html .paper-floating-panel.ant-dropdown,
-html .paper-floating-panel.ant-dropdown .ant-dropdown-menu,
 html .paper-floating-panel.ant-popover .ant-popover-container,
 html .ant-select-dropdown,
 html .ant-picker-dropdown .ant-picker-panel-container,
 html .ant-dropdown,
-html .ant-dropdown .ant-dropdown-menu,
+html .ant-dropdown-menu-submenu-popup > .ant-dropdown-menu,
 html .ant-popover .ant-popover-container,
 html .ant-popconfirm .ant-popover-container {
   color: var(--lm-paper-text) !important;
@@ -388,9 +385,13 @@ html .ant-popconfirm .ant-popover-container {
 .paper-floating-panel .ant-picker-content,
 .paper-floating-panel .ant-picker-time-panel,
 .paper-floating-panel .ant-picker-time-panel-column,
-.paper-floating-panel .ant-dropdown-menu {
+html .paper-floating-panel.ant-dropdown > .ant-dropdown-menu,
+html .ant-dropdown > .ant-dropdown-menu {
   color: var(--lm-paper-text) !important;
+  border: 0 !important;
   background: transparent !important;
+  background-color: transparent !important;
+  box-shadow: none !important;
 }
 
 .paper-floating-panel .ant-select-item-option-active,
@@ -590,12 +591,11 @@ html[data-color-mode='dark'] .ant-popconfirm {
 html[data-color-mode='dark'] .paper-floating-panel.ant-select-dropdown,
 html[data-color-mode='dark'] .paper-floating-panel.ant-picker-dropdown .ant-picker-panel-container,
 html[data-color-mode='dark'] .paper-floating-panel.ant-dropdown,
-html[data-color-mode='dark'] .paper-floating-panel.ant-dropdown .ant-dropdown-menu,
 html[data-color-mode='dark'] .paper-floating-panel.ant-popover .ant-popover-container,
 html[data-color-mode='dark'] .ant-select-dropdown,
 html[data-color-mode='dark'] .ant-picker-dropdown .ant-picker-panel-container,
 html[data-color-mode='dark'] .ant-dropdown,
-html[data-color-mode='dark'] .ant-dropdown .ant-dropdown-menu,
+html[data-color-mode='dark'] .ant-dropdown-menu-submenu-popup > .ant-dropdown-menu,
 html[data-color-mode='dark'] .ant-popover .ant-popover-container,
 html[data-color-mode='dark'] .ant-popover:not(.ant-popconfirm) .ant-popover-inner,
 html[data-color-mode='dark'] .ant-popconfirm .ant-popover-container,
@@ -605,6 +605,14 @@ html[data-color-mode='dark'] .ant-popconfirm .ant-popover-inner {
   background: var(--lm-paper-surface-elevated) !important;
   background-color: var(--lm-paper-surface-elevated) !important;
   box-shadow: var(--lm-paper-shadow-float) !important;
+}
+
+html[data-color-mode='dark'] .paper-floating-panel.ant-dropdown > .ant-dropdown-menu,
+html[data-color-mode='dark'] .ant-dropdown > .ant-dropdown-menu {
+  border: 0 !important;
+  background: transparent !important;
+  background-color: transparent !important;
+  box-shadow: none !important;
 }
 
 html[data-color-mode='dark'] .paper-floating-panel.ant-tooltip .ant-tooltip-container,
