@@ -40,6 +40,24 @@ describe('UserOptionsAboutTab', () => {
     }
   });
 
+  it('renders v1.0.0 version, Fu-Jumping author credit, and clickable GitHub repository link', () => {
+    render(
+      <UserOptionsAboutTab
+        appIconUrl="/logo.ico"
+        appVersion="1.0.0"
+        coreSpirit="测试精神"
+        search={computeSettingsSearchState('')}
+      />,
+    );
+
+    expect(screen.getByText(/版本 v1\.0\.0/)).toBeInTheDocument();
+    expect(screen.getByText(/© 2026 Fu-Jumping/)).toBeInTheDocument();
+    const repoLink = screen.getByTestId('about-github-repo-link');
+    expect(repoLink).toHaveAttribute('href', 'https://github.com/Fu-Jumping/LifeManager');
+    expect(repoLink).toHaveAttribute('target', '_blank');
+    expect(repoLink).toHaveAttribute('rel', 'noopener noreferrer');
+  });
+
   it('renders Cmd shortcuts on macOS and Ctrl shortcuts on Windows, including K / Shift+N / F / Space', () => {
     stubNavigatorPlatform('MacIntel');
     const search = computeSettingsSearchState('');

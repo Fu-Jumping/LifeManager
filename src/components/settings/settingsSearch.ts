@@ -65,7 +65,7 @@ export const USER_OPTIONS_NAV_GROUPS: ReadonlyArray<ReadonlyArray<UserOptionsNav
       key: 'about',
       label: '关于',
       icon: 'info',
-      keywords: '关于 版本 LifeManager 版权 理念 快捷键 Ctrl Esc 键盘',
+      keywords: '关于 版本 LifeManager 版权 理念 快捷键 Ctrl Esc 键盘 Fu-Jumping GitHub 仓库 源码',
     },
   ],
 ];
@@ -168,7 +168,7 @@ export const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItemSpec[] = [
   { id: 'data-clear', section: 'data', group: 'data-danger', keywords: '数据与备份 危险区域 清除所有本地数据 清除所有数据 危险 清除 清空 删除 所有数据 重置' },
 
   // 关于
-  { id: 'about-info', section: 'about', group: 'about-info', keywords: '关于 应用信息 版本 LifeManager 版权 理念 应用信息' },
+  { id: 'about-info', section: 'about', group: 'about-info', keywords: '关于 应用信息 版本 LifeManager 版权 理念 应用信息 Fu-Jumping GitHub 仓库 源码' },
   { id: 'about-shortcuts', section: 'about', group: 'about-shortcuts', keywords: '关于 常用快捷键 查看全部常用快捷键 打开设置中心 搜索设置项 放大 缩小 恢复默认缩放 关闭当前弹窗 快捷键 键盘 Ctrl 缩放 Esc 打开设置 搜索 110% / 逗号 , + - 0' },
   { id: 'about-reset-defaults', section: 'about', group: 'about-reset', keywords: '关于 偏好重置 恢复默认 恢复默认设置 重置偏好 默认设置' },
 ];

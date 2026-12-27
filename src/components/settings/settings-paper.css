@@ -1461,6 +1461,43 @@ html[data-color-mode='dark'] .ai-provider-logo--mono {
   color: var(--lm-paper-text-secondary);
 }
 
+.about-footer__meta,
+.about-footer__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.about-repo-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--lm-paper-line-strong);
+  border-radius: var(--lm-paper-radius-sm);
+  background: var(--lm-paper-surface);
+  color: var(--lm-paper-text);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.about-repo-link:hover {
+  border-color: var(--lm-paper-accent);
+  background: var(--lm-paper-accent-soft);
+  color: var(--lm-paper-accent-strong);
+}
+
+.about-repo-link:focus-visible {
+  outline: 2px solid var(--lm-paper-accent);
+  outline-offset: 2px;
+}
+
 .shortcut-list {
   margin: 0;
   display: flex;

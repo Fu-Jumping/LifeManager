@@ -1,7 +1,7 @@
 {
   "name": "lifemanager",
   "private": true,
-  "version": "2.3.0",
+  "version": "1.0.0",
   "main": "dist-electron/main.js",
   "bin": {
     "lm": "./bin/lm.mjs"
@@ -79,7 +79,7 @@
   "build": {
     "appId": "com.lifemanager.app",
     "productName": "LifeManager",
-    "copyright": "Copyright © 2026 付jumping",
+    "copyright": "Copyright © 2026 Fu-Jumping",
     "directories": {
       "output": "release/${version}",
       "buildResources": "build"
@@ -112,7 +112,7 @@
     "publish": [
       {
         "provider": "github",
-        "owner": "sjsjysfj",
+        "owner": "Fu-Jumping",
         "repo": "LifeManager",
         "releaseType": "release"
       }

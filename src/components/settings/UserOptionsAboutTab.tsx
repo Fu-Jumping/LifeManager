@@ -18,6 +18,9 @@ interface UpdateCheckFeedback {
   text: string;
 }
 
+const GITHUB_AUTHOR_NAME = 'Fu-Jumping';
+const GITHUB_REPO_URL = 'https://github.com/Fu-Jumping/LifeManager';
+
 const normalizeVersion = (version?: string): string =>
   typeof version === 'string' ? version.trim().replace(/^v/i, '') : '';
 
@@ -217,9 +220,22 @@ const UserOptionsAboutTab: React.FC<UserOptionsAboutTabProps> = ({
           <blockquote className="about-quote">“{coreSpirit}”</blockquote>
 
           <div className="about-footer">
-            <span>陪伴你的个人成长与日常记录 · © 2026 付jumping</span>
+            <div className="about-footer__meta">
+              <span>陪伴你的个人成长与日常记录 · © 2026 {GITHUB_AUTHOR_NAME}</span>
+              <a
+                className="about-repo-link"
+                href={GITHUB_REPO_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label="前往 GitHub 仓库（Fu-Jumping/LifeManager）"
+                data-testid="about-github-repo-link"
+              >
+                <FigmaIcon name="external-link" size={13} aria-hidden={true} />
+                <span>GitHub 仓库</span>
+              </a>
+            </div>
             {UPDATES_ENABLED ? (
-              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+              <div className="about-footer__actions">
                 {updateFeedback ? (
                   <span
                     role="status"

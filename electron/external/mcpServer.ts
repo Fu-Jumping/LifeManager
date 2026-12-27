@@ -692,7 +692,7 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
             },
             serverInfo: {
               name: 'lifemanager-mcp',
-              version: '2.3.0',
+              version: '1.0.0',
             },
             instructions:
               'LifeManager 外部桌面协同 MCP 服务：支持按域分组、预演差异、操作前快照与整批一键撤销，R3 禁区永久阻断。',
