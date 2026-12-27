@@ -52,6 +52,7 @@ export interface WeeklySummaryExportProps {
     avgFocus: number;
     completionRate: string;
     completionDetail?: string;
+    elapsedDays?: number;
   };
   dailyFocus: { date: string; value: number; label: string }[];
   tagDistribution: { name: string; value: number }[];
@@ -128,6 +129,9 @@ const WeeklySummaryExport: React.FC<WeeklySummaryExportProps> = ({
   );
 
   const dayCount = Math.max(1, dailyFocus.length || 7);
+  const elapsedDays = stats.elapsedDays !== undefined && stats.elapsedDays > 0 && stats.elapsedDays < dayCount
+    ? stats.elapsedDays
+    : undefined;
   const hasDailyMatrix = habits.some((h) => Array.isArray(h.dailyChecks) && h.dailyChecks.length > 0);
   const hasReview = Boolean(reviewContent.trim() || nextWeekPlan.trim());
 
@@ -181,7 +185,9 @@ const WeeklySummaryExport: React.FC<WeeklySummaryExportProps> = ({
             <span className="lm-export-kpi-cell__value">
               <ExportDurationValue minutes={stats.totalFocus} />
             </span>
-            <span className="lm-export-kpi-cell__sub">共 {dayCount} 天</span>
+            <span className="lm-export-kpi-cell__sub">
+              {elapsedDays !== undefined ? `已过 ${elapsedDays}/${dayCount} 天` : `共 ${dayCount} 天`}
+            </span>
           </div>
         </div>
         <div className="lm-export-kpi-cell">
@@ -190,7 +196,9 @@ const WeeklySummaryExport: React.FC<WeeklySummaryExportProps> = ({
             <span className="lm-export-kpi-cell__value">
               <ExportDurationValue minutes={stats.avgFocus} />
             </span>
-            <span className="lm-export-kpi-cell__sub">每日均值</span>
+            <span className="lm-export-kpi-cell__sub">
+              {elapsedDays !== undefined ? `已过 ${elapsedDays}/${dayCount} 天均值` : '每日均值'}
+            </span>
           </div>
         </div>
         <div className="lm-export-kpi-cell">
@@ -410,24 +418,38 @@ const WeeklySummaryExport: React.FC<WeeklySummaryExportProps> = ({
                   <span className="lm-export-sq-tag lm-export-sq-tag--accent">{obs.dimension}</span>
                   <span className="lm-export-sq-tag">{obs.status}</span>
                 </div>
-                <p className="lm-export-ai-obs-item__text">{obs.text}</p>
-                {obs.evidence ? <p className="lm-export-ai-obs-item__ev">{obs.evidence}</p> : null}
+                <div className="lm-export-ai-obs-item__text">
+                  <ExportMarkdownContent markdown={obs.text} palette={palette} compact />
+                </div>
+                {obs.evidence ? (
+                  <div className="lm-export-ai-obs-item__ev">
+                    <ExportMarkdownContent markdown={obs.evidence} palette={palette} compact />
+                  </div>
+                ) : null}
               </div>
             ))}
           </div>
           {aiReflection.action ? (
             <div className="lm-export-ai-action-row">
-              <div>
-                <strong>已确认的下周小行动：</strong>
+              <div style={{ minWidth: 0, flex: '1 1 auto' }}>
+                <strong>
+                  {aiReflection.actionAccepted === false
+                    ? '待确认的下周小行动：'
+                    : '已确认的下周小行动：'}
+                </strong>
                 {aiReflection.action}
               </div>
               {aiReflection.actionAccepted !== false ? (
                 <span className="lm-export-sq-tag lm-export-sq-tag--accent">已写入任务</span>
-              ) : null}
+              ) : (
+                <span className="lm-export-sq-tag">待确认</span>
+              )}
             </div>
           ) : null}
           {aiReflection.encouragement ? (
-            <p style={{ fontSize: 13.5, color: palette.textSecondary }}>{aiReflection.encouragement}</p>
+            <div style={{ fontSize: 13.5, color: palette.textSecondary, overflowWrap: 'anywhere' }}>
+              <ExportMarkdownContent markdown={aiReflection.encouragement} palette={palette} compact />
+            </div>
           ) : null}
         </section>
       ) : null}

@@ -26,21 +26,34 @@ import './chatRichContent.css';
  */
 
 const INLINE_TOKEN_SOURCE = [
-  '`[^`\\n]+`',
+  '(`+)[^\\n]*?\\1',
+  '<br\\s*/?>',
+  '\\\\\\((?!\\s)(?:[^\\\\\\n]|\\\\(?!\\)))+?\\\\\\)',
+  '\\\\\\[(?!\\s)(?:[^\\\\\\n]|\\\\(?!\\]))+?\\\\\\]',
+  '\\$\\$(?!\\s)(?:[^$\\n\\\\]|\\\\.)+?\\$\\$',
   '\\*\\*\\*(?!\\s)[^*\\n]+?(?<!\\s)\\*\\*\\*',
+  '___(?!\\s)[^_\\n]+?(?<!\\s)___',
   '\\*\\*(?!\\s)(?:[^*\\n]|\\*(?!\\*))+?(?<!\\s)\\*\\*',
+  '(?<![\\p{L}\\p{N}_])__(?!\\s)(?:[^_\\n]|_(?!_))+?(?<!\\s)__(?![\\p{L}\\p{N}_])',
   '(?<!\\*)\\*(?!\\*)(?!\\s)[^*\\n]+?(?<!\\s)\\*(?!\\*)',
+  '(?<![\\p{L}\\p{N}_])_(?!_)(?!\\s)[^_\\n]+?(?<!\\s)_(?![\\p{L}\\p{N}_])',
   '~~(?!\\s)[^~\\n]+?(?<!\\s)~~',
-  '(?<!\\\\)(?<!\\$)\\$(?!\\$)(?!\\s)(?:[^$\\n\\\\]|\\\\.)+?(?<!\\s)(?<!\\\\)\\$(?!\\$)(?!\\d)',
+  '(?<!\\\\)(?<!\\$)\\$(?!\\$)(?!\\s)(?:[^$\\n\\\\]|\\\\.)+?(?<!\\s)(?<!\\\\)\\$(?!\\$)(?![\\da-zA-Z_])',
+  '\\\\[\\\\`*_{}[\\]()#+\\-.!~<>|&=$]',
 ].join('|');
 
 const WHITESPACE_CHAR_PATTERN = /\s/;
+const AUTOLINK_IN_TEXT_RE = /^https?:\/\/[^\s<>]+/i;
+const TRAILING_AUTOLINK_PUNCT_RE = /[.,;:!?'"，。；：！？、）》】」』]+$/;
+const ENV_VAR_PATH_MATH_RE = /^[A-Z_][A-Z0-9_]*\//;
 
 interface ScannedInlineLink {
   start: number;
   end: number;
   label: string;
   url: string;
+  title?: string;
+  isImage: boolean;
 }
 
 interface InlineLinkScanResult {
@@ -85,25 +98,58 @@ const findNextInlineLinkBefore = (
     if (openBracket === -1) {
       return { link: null, nextSearchFloor: len };
     }
-    if (openBracket >= maxStartExclusive) {
-      return { link: null, nextSearchFloor: openBracket };
+    const isImage = openBracket > 0 && text[openBracket - 1] === '!' && (openBracket < 2 || text[openBracket - 2] !== '\\');
+    const tokenStart = isImage ? openBracket - 1 : openBracket;
+    if (tokenStart >= maxStartExclusive) {
+      return { link: null, nextSearchFloor: tokenStart };
     }
 
+    // Bare URL check only when preceded by neither word chars nor markdown link opener `](`
     let closeBracket = -1;
     let newlinePos = -1;
-    for (let i = openBracket + 1; i < len; i += 1) {
+    let bracketDepth = 0;
+    let sawUnmatchedClose = false;
+    for (let i = openBracket; i < len; i += 1) {
       const ch = text[i];
-      if (ch === ']') {
-        closeBracket = i;
-        break;
-      }
       if (ch === '\n') {
         newlinePos = i;
         break;
       }
+      if (ch === '\\' && i + 1 < len) {
+        i += 1;
+        continue;
+      }
+      if (ch === '`') {
+        let tickLen = 1;
+        while (i + tickLen < len && text[i + tickLen] === '`') tickLen += 1;
+        const closeTick = text.indexOf('`'.repeat(tickLen), i + tickLen);
+        if (closeTick !== -1 && closeTick < len) {
+          i = closeTick + tickLen - 1;
+          continue;
+        }
+        i += tickLen - 1;
+        continue;
+      }
+      if (ch === '[') {
+        bracketDepth += 1;
+      } else if (ch === ']') {
+        bracketDepth -= 1;
+        if (bracketDepth === 0) {
+          closeBracket = i;
+          break;
+        }
+        if (bracketDepth < 0) {
+          sawUnmatchedClose = true;
+          break;
+        }
+      }
     }
 
     if (closeBracket === -1) {
+      if (sawUnmatchedClose) {
+        searchPos = openBracket + 1;
+        continue;
+      }
       if (newlinePos === -1) {
         return { link: null, nextSearchFloor: len };
       }
@@ -111,73 +157,132 @@ const findNextInlineLinkBefore = (
       continue;
     }
 
-    // 空标签 `[]` 或 `]` 后未紧跟 `(`：该区间内其余 `[` 共享同一首个 `]`，均不可闭合。
+    // 空标签 `[]`（仅对普通链接禁止，图片允许 `![](url)`）或 `]` 后未紧跟 `(`。
     if (
-      closeBracket === openBracket + 1
+      (!isImage && closeBracket === openBracket + 1)
       || closeBracket + 1 >= len
       || text[closeBracket + 1] !== '('
     ) {
-      searchPos = closeBracket + 1;
+      searchPos = openBracket + 1;
       continue;
     }
 
     const urlStart = closeBracket + 2;
+    let i = urlStart;
+    while (i < len && isWhitespaceChar(text[i]) && text[i] !== '\n') {
+      i += 1;
+    }
+    const destStart = i;
     let parenDepth = 0;
-    let closeParen = -1;
+    let urlEnd = -1;
 
-    for (let i = urlStart; i < len; i += 1) {
-      const ch = text[i];
-      if (isWhitespaceChar(ch)) {
-        break;
+    if (text[i] === '<') {
+      const closeAngle = text.indexOf('>', i + 1);
+      if (closeAngle !== -1 && text.slice(i + 1, closeAngle).indexOf('\n') === -1) {
+        urlEnd = closeAngle;
+        i = closeAngle + 1;
       }
-      if (ch === '(') {
-        if (parenDepth >= 1) {
-          break;
-        }
-        parenDepth = 1;
-      } else if (ch === ')') {
-        if (parenDepth === 1) {
-          parenDepth = 0;
-        } else {
-          if (i > urlStart) {
-            closeParen = i;
+    } else {
+      while (i < len) {
+        const ch = text[i];
+        if (ch === '\n') break;
+        if (isWhitespaceChar(ch)) {
+          if (i > destStart) {
+            urlEnd = i;
           }
           break;
         }
+        if (ch === '(') {
+          if (parenDepth >= 1) {
+            break;
+          }
+          parenDepth = 1;
+        } else if (ch === ')') {
+          if (parenDepth === 1) {
+            parenDepth = 0;
+          } else {
+            if (i > destStart) {
+              urlEnd = i;
+            }
+            break;
+          }
+        }
+        i += 1;
       }
     }
 
-    if (closeParen !== -1) {
-      return {
-        link: {
-          start: openBracket,
-          end: closeParen + 1,
-          label: text.slice(openBracket + 1, closeBracket),
-          url: text.slice(urlStart, closeParen),
-        },
-        nextSearchFloor: closeParen + 1,
-      };
+    let title: string | undefined;
+    let closeParen = -1;
+    if (urlEnd !== -1) {
+      const rawUrl = text[destStart] === '<'
+        ? text.slice(destStart + 1, urlEnd).trim()
+        : text.slice(destStart, urlEnd);
+      while (i < len && isWhitespaceChar(text[i]) && text[i] !== '\n') {
+        i += 1;
+      }
+      if (text[i] === '"' || text[i] === "'") {
+        const quote = text[i];
+        let titleEnd = -1;
+        for (let j = i + 1; j < len; j += 1) {
+          const ch = text[j];
+          if (ch === '\n') break;
+          if (ch === '\\' && j + 1 < len) {
+            j += 1;
+            continue;
+          }
+          if (ch === quote) {
+            titleEnd = j;
+            break;
+          }
+        }
+        if (titleEnd !== -1) {
+          title = text.slice(i + 1, titleEnd).replace(/\\(["'\\])/g, '$1');
+          i = titleEnd + 1;
+          while (i < len && isWhitespaceChar(text[i]) && text[i] !== '\n') {
+            i += 1;
+          }
+        }
+      }
+      if (text[i] === ')') {
+        closeParen = i;
+      }
+      if (closeParen !== -1 && rawUrl) {
+        return {
+          link: {
+            start: tokenStart,
+            end: closeParen + 1,
+            label: text.slice(openBracket + 1, closeBracket),
+            url: rawUrl,
+            ...(title ? { title } : {}),
+            isImage,
+          },
+          nextSearchFloor: closeParen + 1,
+        };
+      }
     }
 
-    // URL 未闭合或非法：同区间内 `[` 共享同一 `closeBracket` 与 `(`，安全推进到 `closeBracket + 1`。
-    searchPos = closeBracket + 1;
+    searchPos = openBracket + 1;
   }
 
   return { link: null, nextSearchFloor: Math.max(fromIndex, searchPos) };
 };
-const HEADING_PATTERN = /^(#{1,4})\s+(.*)$/;
-const HR_PATTERN = /^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/;
+const HEADING_PATTERN = /^(#{1,6})\s+(.*)$/;
+const HR_PATTERN = /^\s*(?:(?:-\s*){3,}|(?:\*\s*){3,}|(?:_\s*){3,})\s*$/;
 const BLOCKQUOTE_PATTERN = /^\s*>\s?(.*)$/;
-const BULLET_LINE_PATTERN = /^(\s*)[-*•]\s+(.*)$/;
-const ORDERED_LINE_PATTERN = /^(\s*)\d+[.、)]\s+(.*)$/;
-const FENCE_OPEN_PATTERN = /^\s*(`{3,})/;
-const FENCE_CLOSE_PATTERN = /^\s*(`{3,})\s*$/;
-/** 围栏开栏行语言解析：3 个及以上反引号后到行尾的首个非空白词（小写归一），无词返回 null。 */
-const FENCE_LANGUAGE_PATTERN = /^\s*`{3,}\s*(\S+)/;
+const TASK_LIST_LINE_PATTERN = /^(\s*)[-*+•]\s+\[([ xX])\](?:\s+(.*)|$)/;
+const BULLET_LINE_PATTERN = /^(\s*)[-*+•]\s+(.*)$/;
+const ORDERED_LINE_PATTERN = /^(\s*)(\d+)[.、)]\s+(.*)$/;
+const FENCE_OPEN_PATTERN = /^\s{0,3}(`{3,}|~{3,})(.*)$/;
+const FENCE_CLOSE_PATTERN = /^\s{0,3}(`{3,}|~{3,})\s*$/;
+/** 围栏开栏行语言解析：反引号/波浪线后首个非空白词（小写归一），无词返回 null。 */
+const FENCE_LANGUAGE_PATTERN = /^\s{0,3}(?:`{3,}|~{3,})\s*(\S+)/;
 
-const SINGLE_LINE_MATH_BLOCK_PATTERN = /^\s*\$\$(.+)\$\$\s*$/;
+const SINGLE_LINE_MATH_BLOCK_PATTERN = /^\s*\$\$(.+?)\$\$\s*[。，,.;；:：!?！？]*\s*$/;
+const SINGLE_LINE_BRACKET_MATH_PATTERN = /^\s*\\\[(.+?)\\\]\s*[。，,.;；:：!?！？]*\s*$/;
 const MULTI_LINE_MATH_OPEN_PATTERN = /^\s*\$\$(?!.*\$\$)/;
-const MULTI_LINE_MATH_CLOSE_PATTERN = /\$\$\s*$/;
+const MULTI_LINE_MATH_CLOSE_PATTERN = /\$\$\s*([。，,.;；:：!?！？]*)\s*$/;
+const MULTI_LINE_BRACKET_MATH_OPEN_PATTERN = /^\s*\\\[(?!.*\\\])/;
+const MULTI_LINE_BRACKET_MATH_CLOSE_PATTERN = /\\\]\s*([。，,.;；:：!?！？]*)\s*$/;
 
 const DETAILS_OPEN_PATTERN = /^\s*<details(\s[^>]*)?>/i;
 const DETAILS_OPEN_TAG_AT_START = /^<details(?:\s[^>]*)?>/i;
@@ -266,19 +371,22 @@ const findDetailsBlockEnd = (
   let depth = 0;
   let sawCloseTag = false;
   let activeFenceLength = 0;
+  let activeFenceChar = '';
 
   for (let idx = startIndex; idx < lines.length; idx += 1) {
     const currentLine = lines[idx];
     if (idx > startIndex) {
       if (activeFenceLength > 0) {
-        if (isFenceCloseLine(currentLine, activeFenceLength)) {
+        if (isFenceCloseLine(currentLine, activeFenceLength, activeFenceChar)) {
           activeFenceLength = 0;
+          activeFenceChar = '';
         }
         continue;
       }
-      const fenceOpenLength = getFenceOpenLength(currentLine);
-      if (fenceOpenLength > 0) {
-        activeFenceLength = fenceOpenLength;
+      const fenceOpen = parseFenceOpen(currentLine);
+      if (fenceOpen) {
+        activeFenceLength = fenceOpen.length;
+        activeFenceChar = fenceOpen.char;
         continue;
       }
     }
@@ -316,28 +424,45 @@ type ListKind = 'bullet' | 'ordered';
 interface ParsedListLine {
   kind: ListKind;
   indent: number;
+  start: number;
+  checked?: boolean;
   text: string;
 }
 
 interface ListItemNode {
   text: string;
+  checked?: boolean;
   children: ListNode[];
 }
 
 interface ListNode {
   kind: ListKind;
   indent: number;
+  start: number;
   items: ListItemNode[];
 }
 
-const getFenceOpenLength = (line: string): number => {
+const parseFenceOpen = (line: string): { char: '`' | '~'; length: number } | null => {
   const match = line.match(FENCE_OPEN_PATTERN);
-  return match ? match[1].length : 0;
+  if (!match) return null;
+  const marker = match[1];
+  const info = match[2] ?? '';
+  const char = marker[0] as '`' | '~';
+  // CommonMark §4.5: backtick fence info string cannot contain backticks (prevents ```foo``` opening a fence).
+  if (char === '`' && info.includes('`')) {
+    return null;
+  }
+  return { char, length: marker.length };
 };
 
-const isFenceCloseLine = (line: string, openLength: number): boolean => {
+const getFenceOpenLength = (line: string): number => parseFenceOpen(line)?.length ?? 0;
+
+const isFenceCloseLine = (line: string, openLength: number, openChar?: string): boolean => {
   const match = line.match(FENCE_CLOSE_PATTERN);
-  return Boolean(match && match[1].length >= openLength);
+  if (!match) return false;
+  const marker = match[1];
+  if (openChar && marker[0] !== openChar) return false;
+  return marker.length >= openLength;
 };
 
 const parseFenceLanguage = (fenceLine: string): string | null => {
@@ -376,6 +501,9 @@ const pushTextNode = (nodes: ReactNode[], chunk: string): void => {
 
 const isRejectedCurrencyMathExpr = (expr: string): boolean => {
   if (!expr || expr.trim() !== expr) {
+    return true;
+  }
+  if (ENV_VAR_PATH_MATH_RE.test(expr) || expr.endsWith('/')) {
     return true;
   }
   return (
@@ -446,7 +574,7 @@ const parseInlineTokens = (
   let linkSearchFloor = 0;
   let tokenIndex = 0;
 
-  const pattern = new RegExp(INLINE_TOKEN_SOURCE, 'g');
+  const pattern = new RegExp(INLINE_TOKEN_SOURCE, 'gu');
   let nextRegexMatch: RegExpExecArray | null = pattern.exec(text);
 
   while (lastIndex < text.length) {
@@ -470,9 +598,31 @@ const parseInlineTokens = (
       if (linkMatch.start > lastIndex) {
         pushTextNode(nodes, text.slice(lastIndex, linkMatch.start));
       }
-      if (isSafeHttpUrl(linkMatch.url)) {
+      if (linkMatch.isImage) {
+        if (isSafeHttpUrl(linkMatch.url)) {
+          nodes.push(
+            <img
+              key={key}
+              className="aiwb-md__img"
+              src={linkMatch.url}
+              alt={linkMatch.label}
+              title={linkMatch.title}
+              loading="lazy"
+            />,
+          );
+        } else {
+          const cleanAlt = linkMatch.label.trim();
+          pushTextNode(nodes, cleanAlt ? `[图片：${cleanAlt}]` : '[图片]');
+        }
+      } else if (isSafeHttpUrl(linkMatch.url)) {
         nodes.push(
-          <a key={key} href={linkMatch.url} target="_blank" rel="noreferrer noopener">
+          <a
+            key={key}
+            href={linkMatch.url}
+            title={linkMatch.title}
+            target="_blank"
+            rel="noreferrer noopener"
+          >
             {depth < MAX_INLINE_DEPTH
               ? parseInlineTokens(linkMatch.label, key, depth + 1)
               : linkMatch.label}
@@ -486,6 +636,39 @@ const parseInlineTokens = (
     }
 
     if (nextRegexMatch === null) {
+      // Bare URL scan across remaining text (fast path skips strings without "http"; skips markdown link `](url`)
+      const lowerHttpIdx = text.indexOf('http', lastIndex);
+      if (lowerHttpIdx >= 0) {
+        const bareIdx = text.slice(lastIndex).search(/https?:\/\//i);
+        if (bareIdx >= 0) {
+          const absStart = lastIndex + bareIdx;
+          const prevCh = absStart > 0 ? text[absStart - 1] : '';
+          const isInsideMarkdownLinkDest = absStart >= 2 && text[absStart - 1] === '(' && text[absStart - 2] === ']';
+          if (!isInsideMarkdownLinkDest && (!prevCh || !/[\w\p{L}\p{N}]/u.test(prevCh))) {
+            const m = AUTOLINK_IN_TEXT_RE.exec(text.slice(absStart));
+            if (m) {
+              const cleanUrl = m[0].replace(TRAILING_AUTOLINK_PUNCT_RE, '');
+              if (cleanUrl && isSafeHttpUrl(cleanUrl)) {
+                if (absStart > lastIndex) {
+                  pushTextNode(nodes, text.slice(lastIndex, absStart));
+                }
+                nodes.push(
+                  <a
+                    key={`${keyPrefix}-t${tokenIndex++}`}
+                    href={cleanUrl}
+                    target="_blank"
+                    rel="noreferrer noopener"
+                  >
+                    {cleanUrl}
+                  </a>,
+                );
+                lastIndex = absStart + cleanUrl.length;
+                continue;
+              }
+            }
+          }
+        }
+      }
       break;
     }
 
@@ -494,7 +677,41 @@ const parseInlineTokens = (
     const key = `${keyPrefix}-t${tokenIndex}`;
     tokenIndex += 1;
 
-    if (token.startsWith('$')) {
+    // Bare autolink appearing before the next markdown token (fast-skip when segment has no "http")
+    if (match.index > lastIndex && text.indexOf('http', lastIndex) >= 0 && text.indexOf('http', lastIndex) < match.index) {
+      const between = text.slice(lastIndex, match.index);
+      const bareIdx = between.search(/https?:\/\//i);
+      if (bareIdx >= 0) {
+        const absStart = lastIndex + bareIdx;
+        const prevCh = absStart > 0 ? text[absStart - 1] : '';
+        const isInsideMarkdownLinkDest = absStart >= 2 && text[absStart - 1] === '(' && text[absStart - 2] === ']';
+        if (!isInsideMarkdownLinkDest && (!prevCh || !/[\w\p{L}\p{N}]/u.test(prevCh))) {
+          const m = AUTOLINK_IN_TEXT_RE.exec(between.slice(bareIdx));
+          if (m) {
+            const cleanUrl = m[0].replace(TRAILING_AUTOLINK_PUNCT_RE, '');
+            if (cleanUrl && isSafeHttpUrl(cleanUrl)) {
+              if (absStart > lastIndex) {
+                pushTextNode(nodes, text.slice(lastIndex, absStart));
+              }
+              nodes.push(
+                <a
+                  key={`${keyPrefix}-url-${tokenIndex}`}
+                  href={cleanUrl}
+                  target="_blank"
+                  rel="noreferrer noopener"
+                >
+                  {cleanUrl}
+                </a>,
+              );
+              lastIndex = absStart + cleanUrl.length;
+              continue;
+            }
+          }
+        }
+      }
+    }
+
+    if (token.startsWith('$') && !token.startsWith('$$')) {
       const expr = token.slice(1, -1);
       if (isRejectedCurrencyMathExpr(expr)) {
         // 仅跳过当前开头的 '$'，以免遮蔽同一行后续合法的 $...$ 公式。
@@ -518,12 +735,28 @@ const parseInlineTokens = (
     }
 
     if (token.startsWith('`')) {
+      let tickCount = 1;
+      while (tickCount < token.length && token[tickCount] === '`') {
+        tickCount += 1;
+      }
+      const rawCode = token.slice(tickCount, -tickCount);
+      const codeText = rawCode.length >= 2 && rawCode.startsWith(' ') && rawCode.endsWith(' ') && rawCode.trim()
+        ? rawCode.slice(1, -1)
+        : rawCode;
       nodes.push(
         <code key={key} className="aiwb-md__icode">
-          {token.slice(1, -1)}
+          {codeText}
         </code>,
       );
-    } else if (token.startsWith('***')) {
+    } else if (/^<br\s*\/?>$/i.test(token)) {
+      nodes.push(<br key={key} />);
+    } else if (token.startsWith('\\(') && token.endsWith('\\)')) {
+      nodes.push(renderKatexInline(token.slice(2, -2).trim(), key));
+    } else if ((token.startsWith('\\[') && token.endsWith('\\]')) || (token.startsWith('$$') && token.endsWith('$$'))) {
+      nodes.push(renderKatexInline(token.slice(2, -2).trim(), key));
+    } else if (token.startsWith('\\') && token.length === 2) {
+      pushTextNode(nodes, token[1]);
+    } else if (token.startsWith('***') || token.startsWith('___')) {
       const inner = token.slice(3, -3);
       nodes.push(
         <strong key={key}>
@@ -534,7 +767,7 @@ const parseInlineTokens = (
           </em>
         </strong>,
       );
-    } else if (token.startsWith('**')) {
+    } else if (token.startsWith('**') || token.startsWith('__')) {
       const inner = token.slice(2, -2);
       nodes.push(
         <strong key={key}>
@@ -543,7 +776,7 @@ const parseInlineTokens = (
             : inner}
         </strong>,
       );
-    } else if (token.startsWith('*')) {
+    } else if (token.startsWith('*') || token.startsWith('_')) {
       const inner = token.slice(1, -1);
       nodes.push(
         <em key={key}>
@@ -591,11 +824,25 @@ const measureIndentWidth = (leadingWhitespace: string): number => {
 };
 
 const parseListLine = (line: string): ParsedListLine | null => {
+  if (HR_PATTERN.test(line)) {
+    return null;
+  }
+  const taskMatch = line.match(TASK_LIST_LINE_PATTERN);
+  if (taskMatch) {
+    return {
+      kind: 'bullet',
+      indent: measureIndentWidth(taskMatch[1]),
+      start: 1,
+      checked: taskMatch[2].toLowerCase() === 'x',
+      text: taskMatch[3] ?? '',
+    };
+  }
   const bullet = line.match(BULLET_LINE_PATTERN);
   if (bullet) {
     return {
       kind: 'bullet',
       indent: measureIndentWidth(bullet[1]),
+      start: 1,
       text: bullet[2],
     };
   }
@@ -604,19 +851,33 @@ const parseListLine = (line: string): ParsedListLine | null => {
     return {
       kind: 'ordered',
       indent: measureIndentWidth(ordered[1]),
-      text: ordered[2],
+      start: Number.parseInt(ordered[2], 10) || 1,
+      text: ordered[3],
     };
   }
   return null;
 };
 
 const isSingleLineMathBlock = (line: string): boolean => {
-  const match = line.match(SINGLE_LINE_MATH_BLOCK_PATTERN);
-  return Boolean(match && !match[1].includes('$$') && match[1].trim().length > 0);
+  const dollarMatch = line.match(SINGLE_LINE_MATH_BLOCK_PATTERN);
+  if (dollarMatch && !dollarMatch[1].includes('$$') && dollarMatch[1].trim().length > 0) {
+    return true;
+  }
+  const bracketMatch = line.match(SINGLE_LINE_BRACKET_MATH_PATTERN);
+  return Boolean(bracketMatch && bracketMatch[1].trim().length > 0);
 };
 
 const isMultiLineMathOpen = (line: string): boolean =>
-  MULTI_LINE_MATH_OPEN_PATTERN.test(line);
+  MULTI_LINE_MATH_OPEN_PATTERN.test(line) || MULTI_LINE_BRACKET_MATH_OPEN_PATTERN.test(line);
+
+const hasClosingMathAhead = (lines: string[], fromIndex: number, closePattern: RegExp): boolean => {
+  for (let i = fromIndex; i < lines.length; i += 1) {
+    if (closePattern.test(lines[i])) {
+      return true;
+    }
+  }
+  return false;
+};
 
 const parseTableCells = (line: string): string[] => {
   let trimmed = line.trim();
@@ -709,7 +970,6 @@ const isTableBodyRow = (line: string): boolean =>
   && !HEADING_PATTERN.test(line)
   && !BLOCKQUOTE_PATTERN.test(line)
   && !HR_PATTERN.test(line)
-  && parseListLine(line) === null
   && !DETAILS_OPEN_PATTERN.test(line)
   && !isSingleLineMathBlock(line)
   && !isMultiLineMathOpen(line);
@@ -734,7 +994,7 @@ const isBlockBoundary = (
   );
 };
 
-const splitLinesIntoChunkArrays = (lines: string[], depth = 0): string[][] => {
+const splitLinesIntoChunkArrays = (lines: string[], depth = 0, streaming = false): string[][] => {
   const chunkLinesList: string[][] = [];
   let pendingEmptyLines: string[] = [];
   let cursor = 0;
@@ -750,7 +1010,8 @@ const splitLinesIntoChunkArrays = (lines: string[], depth = 0): string[][] => {
     }
 
     let currentChunkLines: string[];
-    const fenceOpenLength = getFenceOpenLength(line);
+    const fenceOpen = parseFenceOpen(line);
+    const fenceOpenLength = fenceOpen?.length ?? 0;
     const detailsScan =
       fenceOpenLength === 0
       && !noMoreDetailsClose
@@ -762,12 +1023,12 @@ const splitLinesIntoChunkArrays = (lines: string[], depth = 0): string[][] => {
       noMoreDetailsClose = true;
     }
 
-    if (fenceOpenLength > 0) {
+    if (fenceOpen) {
       currentChunkLines = pendingEmptyLines;
       pendingEmptyLines = [];
       currentChunkLines.push(line);
       cursor += 1;
-      while (cursor < lines.length && !isFenceCloseLine(lines[cursor], fenceOpenLength)) {
+      while (cursor < lines.length && !isFenceCloseLine(lines[cursor], fenceOpen.length, fenceOpen.char)) {
         currentChunkLines.push(lines[cursor]);
         cursor += 1;
       }
@@ -775,7 +1036,19 @@ const splitLinesIntoChunkArrays = (lines: string[], depth = 0): string[][] => {
         currentChunkLines.push(lines[cursor]);
         cursor += 1;
       }
-    } else if (isMultiLineMathOpen(line)) {
+    } else if (
+      isMultiLineMathOpen(line)
+      && hasClosingMathAhead(
+        lines,
+        cursor + 1,
+        MULTI_LINE_BRACKET_MATH_OPEN_PATTERN.test(line)
+          ? MULTI_LINE_BRACKET_MATH_CLOSE_PATTERN
+          : MULTI_LINE_MATH_CLOSE_PATTERN,
+      )
+    ) {
+      const closeRe = MULTI_LINE_BRACKET_MATH_OPEN_PATTERN.test(line)
+        ? MULTI_LINE_BRACKET_MATH_CLOSE_PATTERN
+        : MULTI_LINE_MATH_CLOSE_PATTERN;
       currentChunkLines = pendingEmptyLines;
       pendingEmptyLines = [];
       currentChunkLines.push(line);
@@ -784,17 +1057,18 @@ const splitLinesIntoChunkArrays = (lines: string[], depth = 0): string[][] => {
         const mathLine = lines[cursor];
         currentChunkLines.push(mathLine);
         cursor += 1;
-        if (MULTI_LINE_MATH_CLOSE_PATTERN.test(mathLine)) {
+        if (closeRe.test(mathLine)) {
           break;
         }
       }
-    } else if (detailsScan && detailsScan.endIndex !== -1) {
+    } else if (detailsScan && (detailsScan.endIndex !== -1 || (streaming && !detailsScan.sawCloseTag))) {
       currentChunkLines = pendingEmptyLines;
       pendingEmptyLines = [];
-      for (let i = cursor; i <= detailsScan.endIndex; i += 1) {
+      const endLine = detailsScan.endIndex !== -1 ? detailsScan.endIndex : lines.length - 1;
+      for (let i = cursor; i <= endLine; i += 1) {
         currentChunkLines.push(lines[i]);
       }
-      cursor = detailsScan.endIndex + 1;
+      cursor = endLine + 1;
     } else {
       const previousChunk = chunkLinesList[chunkLinesList.length - 1];
       if (previousChunk) {
@@ -899,7 +1173,8 @@ const buildNestedListTree = (listLines: ParsedListLine[]): ListNode => {
   const root: ListNode = {
     kind: first.kind,
     indent: first.indent,
-    items: [{ text: first.text, children: [] }],
+    start: first.start,
+    items: [{ text: first.text, ...(first.checked !== undefined ? { checked: first.checked } : {}), children: [] }],
   };
   const stack: ListNode[] = [root];
 
@@ -916,7 +1191,8 @@ const buildNestedListTree = (listLines: ParsedListLine[]): ListNode => {
       const childList: ListNode = {
         kind: entry.kind,
         indent: entry.indent,
-        items: [{ text: entry.text, children: [] }],
+        start: entry.start,
+        items: [{ text: entry.text, ...(entry.checked !== undefined ? { checked: entry.checked } : {}), children: [] }],
       };
       parentItem.children.push(childList);
       stack.push(childList);
@@ -930,14 +1206,15 @@ const buildNestedListTree = (listLines: ParsedListLine[]): ListNode => {
       const siblingList: ListNode = {
         kind: entry.kind,
         indent: entry.indent,
-        items: [{ text: entry.text, children: [] }],
+        start: entry.start,
+        items: [{ text: entry.text, ...(entry.checked !== undefined ? { checked: entry.checked } : {}), children: [] }],
       };
       parentItem.children.push(siblingList);
       stack.push(siblingList);
       continue;
     }
 
-    current.items.push({ text: entry.text, children: [] });
+    current.items.push({ text: entry.text, ...(entry.checked !== undefined ? { checked: entry.checked } : {}), children: [] });
   }
 
   return root;
@@ -958,6 +1235,26 @@ const renderListNode = (
   const className = classNames.join(' ');
   const children = node.items.map((item, itemIndex) => {
     const itemKey = `${key}-i${itemIndex}`;
+    if (item.checked !== undefined) {
+      return (
+        <li key={itemKey} className="aiwb-md__task-item">
+          <input
+            type="checkbox"
+            className="aiwb-md__task-check"
+            checked={item.checked}
+            disabled
+            readOnly
+            aria-label={item.checked ? '已完成' : '未完成'}
+          />
+          <span className="aiwb-md__task-content">
+            {parseInlineTokens(item.text, itemKey)}
+            {item.children.map((child, childIndex) =>
+              renderListNode(child, `${itemKey}-sub${childIndex}`, true),
+            )}
+          </span>
+        </li>
+      );
+    }
     return (
       <li key={itemKey}>
         {parseInlineTokens(item.text, itemKey)}
@@ -969,7 +1266,7 @@ const renderListNode = (
   });
 
   return node.kind === 'ordered' ? (
-    <ol key={key} className={className}>
+    <ol key={key} className={className} start={node.start > 1 ? node.start : undefined}>
       {children}
     </ol>
   ) : (
@@ -1022,6 +1319,7 @@ const parseInnerMarkdownBlocks = (
 const parseChatChunkUncached = (
   chunk: string,
   depth = 0,
+  streaming = false,
 ): ReactElement | null => {
   const lines = chunk.split('\n');
   let cursor = 0;
@@ -1033,11 +1331,11 @@ const parseChatChunkUncached = (
       continue;
     }
 
-    const fenceOpenLength = getFenceOpenLength(line);
-    if (fenceOpenLength > 0) {
+    const fenceOpen = parseFenceOpen(line);
+    if (fenceOpen) {
       const codeLines: string[] = [];
       cursor += 1;
-      while (cursor < lines.length && !isFenceCloseLine(lines[cursor], fenceOpenLength)) {
+      while (cursor < lines.length && !isFenceCloseLine(lines[cursor], fenceOpen.length, fenceOpen.char)) {
         codeLines.push(lines[cursor]);
         cursor += 1;
       }
@@ -1046,10 +1344,21 @@ const parseChatChunkUncached = (
       const language = parseFenceLanguage(line);
       const rawBody = codeLines.join('\n');
 
-      if (language === 'mermaid' && closed) {
-        return <ChatMermaidBlock key="md-c" source={rawBody} />;
+      if (language === 'mermaid') {
+        return <ChatMermaidBlock key="md-c" source={rawBody} closed={closed} />;
       }
-      if ((language === 'chart' || language === 'lm-chart') && closed) {
+      if (language === 'chart' || language === 'lm-chart') {
+        if (!closed) {
+          return (
+            <section
+              key="md-c"
+              className="aiwb-minichart aiwb-minichart--pending"
+              data-testid="ai-chat-minichart-pending"
+            >
+              <p className="aiwb-mermaid__loading">图表生成中…</p>
+            </section>
+          );
+        }
         const spec = parseAgentMiniChartSpec(rawBody);
         if (spec !== null) {
           return <ChatMiniChartBlock key="md-c" spec={spec} />;
@@ -1065,69 +1374,86 @@ const parseChatChunkUncached = (
       );
     }
 
-    const singleMath = line.match(SINGLE_LINE_MATH_BLOCK_PATTERN);
-    if (singleMath && !singleMath[1].includes('$$') && singleMath[1].trim().length > 0) {
+    const singleMath = line.match(SINGLE_LINE_MATH_BLOCK_PATTERN)
+      ?? line.match(SINGLE_LINE_BRACKET_MATH_PATTERN);
+    if (singleMath && singleMath[1].trim().length > 0 && !(line.trimStart().startsWith('$$') && singleMath[1].includes('$$'))) {
       return renderKatexBlock(singleMath[1].trim(), 'md-c');
     }
 
     if (isMultiLineMathOpen(line)) {
-      const mathLines: string[] = [line];
-      cursor += 1;
-      let closed = false;
-      while (cursor < lines.length) {
-        const nextLine = lines[cursor];
-        mathLines.push(nextLine);
+      const isBracketMath = MULTI_LINE_BRACKET_MATH_OPEN_PATTERN.test(line);
+      const closeRe = isBracketMath ? MULTI_LINE_BRACKET_MATH_CLOSE_PATTERN : MULTI_LINE_MATH_CLOSE_PATTERN;
+      if (hasClosingMathAhead(lines, cursor + 1, closeRe)) {
+        const mathLines: string[] = [line];
         cursor += 1;
-        if (MULTI_LINE_MATH_CLOSE_PATTERN.test(nextLine)) {
-          closed = true;
-          break;
+        let trailingPunct = '';
+        while (cursor < lines.length) {
+          const nextLine = lines[cursor];
+          mathLines.push(nextLine);
+          cursor += 1;
+          const closeMatch = nextLine.match(closeRe);
+          if (closeMatch) {
+            trailingPunct = closeMatch[1] ?? '';
+            break;
+          }
         }
+        const innerMathLines = [...mathLines];
+        innerMathLines[0] = innerMathLines[0].replace(isBracketMath ? /^\s*\\\[/ : /^\s*\$\$/, '');
+        const lastIdx = innerMathLines.length - 1;
+        innerMathLines[lastIdx] = innerMathLines[lastIdx].replace(closeRe, '');
+        const tex = innerMathLines.join('\n').trim();
+        if (!tex) {
+          return (
+            <p key="md-c" className="aiwb-msg__text aiwb-md__p">
+              {mathLines.join('\n')}
+            </p>
+          );
+        }
+        const rendered = renderKatexBlock(tex, 'md-c');
+        return trailingPunct ? (
+          <div key="md-c" style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+            {rendered}
+            <span>{trailingPunct}</span>
+          </div>
+        ) : rendered;
       }
-      if (!closed) {
-        return (
-          <p key="md-c" className="aiwb-msg__text aiwb-md__p">
-            {mathLines.join('\n')}
-          </p>
-        );
-      }
-      const innerMathLines = [...mathLines];
-      innerMathLines[0] = innerMathLines[0].replace(/^\s*\$\$/, '');
-      const lastIdx = innerMathLines.length - 1;
-      innerMathLines[lastIdx] = innerMathLines[lastIdx].replace(/\$\$\s*$/, '');
-      const tex = innerMathLines.join('\n').trim();
-      if (!tex) {
-        return (
-          <p key="md-c" className="aiwb-msg__text aiwb-md__p">
-            {mathLines.join('\n')}
-          </p>
-        );
-      }
-      return renderKatexBlock(tex, 'md-c');
     }
 
     if (depth < MAX_NESTED_BLOCK_DEPTH && DETAILS_OPEN_PATTERN.test(line)) {
       const detailsScan = findDetailsBlockEnd(lines, cursor);
-      if (detailsScan.endIndex !== -1) {
-        const detailLines = lines.slice(cursor, detailsScan.endIndex + 1);
-        cursor = detailsScan.endIndex + 1;
+      if (detailsScan.endIndex !== -1 || (streaming && !detailsScan.sawCloseTag)) {
+        const isClosed = detailsScan.endIndex !== -1;
+        const endLine = isClosed ? detailsScan.endIndex : lines.length - 1;
+        const detailLines = lines.slice(cursor, endLine + 1);
+        cursor = endLine + 1;
         const rawDetailBlock = detailLines.join('\n');
-        const extracted = rawDetailBlock.match(DETAILS_EXTRACT_PATTERN);
-        if (!extracted) {
-          return (
-            <p key="md-c" className="aiwb-msg__text aiwb-md__p">
-              {parseParagraphLines(detailLines, 'md-c')}
-            </p>
-          );
+        let openAttrs = '';
+        let innerRaw = '';
+        let isOpen = !isClosed;
+        if (isClosed) {
+          const extracted = rawDetailBlock.match(DETAILS_EXTRACT_PATTERN);
+          if (!extracted) {
+            return (
+              <p key="md-c" className="aiwb-msg__text aiwb-md__p">
+                {parseParagraphLines(detailLines, 'md-c')}
+              </p>
+            );
+          }
+          openAttrs = extracted[1] ?? '';
+          isOpen = /\bopen\b/i.test(openAttrs);
+          innerRaw = extracted[2] ?? '';
+        } else {
+          const openMatch = rawDetailBlock.match(/^\s*<details((?:\s[^>]*)?)>/i);
+          innerRaw = openMatch ? rawDetailBlock.slice(openMatch[0].length) : rawDetailBlock;
         }
-
-        const openAttrs = extracted[1] ?? '';
-        const isOpen = /\bopen\b/i.test(openAttrs);
-        const innerRaw = extracted[2] ?? '';
         const summaryMatch = innerRaw.match(SUMMARY_EXTRACT_PATTERN);
-        const summaryText = (summaryMatch?.[1] ?? '详细信息').trim() || '详细信息';
-        const bodyRaw = stripBlankOuterLines(
-          summaryMatch ? innerRaw.replace(summaryMatch[0], '') : innerRaw,
-        );
+        const summaryText = summaryMatch
+          ? ((summaryMatch[1] ?? '详细信息').trim() || '详细信息')
+          : '详细信息';
+        const bodySource = summaryMatch
+          ? innerRaw.replace(summaryMatch[0], '')
+          : (!isClosed ? innerRaw.replace(/^\s*<summary[^>]*>[\s\S]*$/i, '') : innerRaw);
+        const bodyRaw = stripBlankOuterLines(bodySource);
 
         return (
           <details
@@ -1559,7 +1885,9 @@ export const renderChatMarkdownStreaming = (
   streamCuts?: readonly number[],
 ): { blocks: ReactNode[]; visibleLength: number } => {
   const normalizedSource = source.replace(/\r\n/g, '\n');
-  const chunks = splitChatMarkdownChunks(normalizedSource);
+  const chunks = splitLinesIntoChunkArrays(normalizeSourceLines(normalizedSource), 0, true).map(
+    (chunkLines) => chunkLines.join('\n'),
+  );
   const chunkCacheLimit = Math.max(CHUNK_CACHE_LIMIT, chunks.length + 64);
   const blocks: ReactNode[] = [];
   const occurrenceCounts = new Map<string, number>();
@@ -1572,7 +1900,7 @@ export const renderChatMarkdownStreaming = (
     occurrenceCounts.set(chunk, occurrence + 1);
 
     if (index === lastChunkIndex) {
-      const parsed = parseChatChunkUncached(chunk);
+      const parsed = parseChatChunkUncached(chunk, 0, true);
       if (parsed) {
         const { element, nextOffset } = decorateStreamingTailBlock(
           parsed,

@@ -10,8 +10,67 @@ import './chatRichContent.css';
  * execCommand 兜底，成功后短暂显示「已复制」。
  */
 
-/** 徽标显示用语言归一化（fence 信息串里的常见别名映射到规范名）。 */
-const LANGUAGE_LABELS: Record<string, string> = {
+/** 徽标显示名（保留 html / svg 等准确标签，避免全部显示为 xml）。 */
+const LANGUAGE_DISPLAY_LABELS: Record<string, string> = {
+  javascript: 'javascript',
+  js: 'javascript',
+  jsx: 'jsx',
+  typescript: 'typescript',
+  ts: 'typescript',
+  tsx: 'tsx',
+  xml: 'xml',
+  html: 'html',
+  htm: 'html',
+  svg: 'svg',
+  css: 'css',
+  scss: 'scss',
+  less: 'less',
+  json: 'json',
+  bash: 'bash',
+  sh: 'bash',
+  shell: 'bash',
+  zsh: 'bash',
+  powershell: 'powershell',
+  ps1: 'powershell',
+  pwsh: 'powershell',
+  python: 'python',
+  py: 'python',
+  sql: 'sql',
+  java: 'java',
+  kotlin: 'kotlin',
+  kt: 'kotlin',
+  go: 'go',
+  golang: 'go',
+  rust: 'rust',
+  rs: 'rust',
+  c: 'c',
+  h: 'c',
+  cpp: 'cpp',
+  cc: 'cpp',
+  cxx: 'cpp',
+  hpp: 'cpp',
+  csharp: 'csharp',
+  cs: 'csharp',
+  ruby: 'ruby',
+  rb: 'ruby',
+  php: 'php',
+  swift: 'swift',
+  yaml: 'yaml',
+  yml: 'yaml',
+  ini: 'ini',
+  toml: 'toml',
+  markdown: 'markdown',
+  md: 'md',
+  diff: 'diff',
+  dockerfile: 'dockerfile',
+  docker: 'dockerfile',
+  text: 'text',
+  plaintext: 'text',
+  txt: 'text',
+};
+
+/** 高亮引擎语法别名映射。 */
+const LANGUAGE_HIGHLIGHT_ALIASES: Record<string, string> = {
   javascript: 'javascript',
   js: 'javascript',
   jsx: 'javascript',
@@ -20,22 +79,53 @@ const LANGUAGE_LABELS: Record<string, string> = {
   tsx: 'typescript',
   xml: 'xml',
   html: 'xml',
+  htm: 'xml',
   svg: 'xml',
   css: 'css',
+  scss: 'scss',
+  less: 'less',
   json: 'json',
   bash: 'bash',
   sh: 'bash',
   shell: 'bash',
   zsh: 'bash',
+  powershell: 'powershell',
+  ps1: 'powershell',
+  pwsh: 'powershell',
   python: 'python',
   py: 'python',
   sql: 'sql',
   java: 'java',
+  kotlin: 'kotlin',
+  kt: 'kotlin',
   go: 'go',
   golang: 'go',
   rust: 'rust',
+  rs: 'rust',
+  c: 'c',
+  h: 'c',
+  cpp: 'cpp',
+  cc: 'cpp',
+  cxx: 'cpp',
+  hpp: 'cpp',
+  csharp: 'csharp',
+  cs: 'csharp',
+  ruby: 'ruby',
+  rb: 'ruby',
+  php: 'php',
+  swift: 'swift',
   yaml: 'yaml',
   yml: 'yaml',
+  ini: 'ini',
+  toml: 'ini',
+  markdown: 'markdown',
+  md: 'markdown',
+  diff: 'diff',
+  dockerfile: 'dockerfile',
+  docker: 'dockerfile',
+  text: 'plaintext',
+  plaintext: 'plaintext',
+  txt: 'plaintext',
 };
 
 type HljsCore = HLJSApi;
@@ -52,41 +142,86 @@ const loadHljs = (): Promise<HljsCore> => {
       import('highlight.js/lib/languages/typescript'),
       import('highlight.js/lib/languages/xml'),
       import('highlight.js/lib/languages/css'),
+      import('highlight.js/lib/languages/scss'),
+      import('highlight.js/lib/languages/less'),
       import('highlight.js/lib/languages/json'),
       import('highlight.js/lib/languages/bash'),
+      import('highlight.js/lib/languages/powershell'),
       import('highlight.js/lib/languages/python'),
       import('highlight.js/lib/languages/sql'),
       import('highlight.js/lib/languages/java'),
+      import('highlight.js/lib/languages/kotlin'),
       import('highlight.js/lib/languages/go'),
       import('highlight.js/lib/languages/rust'),
+      import('highlight.js/lib/languages/c'),
+      import('highlight.js/lib/languages/cpp'),
+      import('highlight.js/lib/languages/csharp'),
+      import('highlight.js/lib/languages/ruby'),
+      import('highlight.js/lib/languages/php'),
+      import('highlight.js/lib/languages/swift'),
       import('highlight.js/lib/languages/yaml'),
+      import('highlight.js/lib/languages/ini'),
+      import('highlight.js/lib/languages/markdown'),
+      import('highlight.js/lib/languages/diff'),
+      import('highlight.js/lib/languages/dockerfile'),
+      import('highlight.js/lib/languages/plaintext'),
     ]).then(([
       core,
       javascript,
       typescript,
       xml,
       css,
+      scss,
+      less,
       json,
       bash,
+      powershell,
       python,
       sql,
       java,
+      kotlin,
       go,
       rust,
+      c,
+      cpp,
+      csharp,
+      ruby,
+      php,
+      swift,
       yaml,
+      ini,
+      markdown,
+      diff,
+      dockerfile,
+      plaintext,
     ]) => {
       core.default.registerLanguage('javascript', javascript.default);
       core.default.registerLanguage('typescript', typescript.default);
       core.default.registerLanguage('xml', xml.default);
       core.default.registerLanguage('css', css.default);
+      core.default.registerLanguage('scss', scss.default);
+      core.default.registerLanguage('less', less.default);
       core.default.registerLanguage('json', json.default);
       core.default.registerLanguage('bash', bash.default);
+      core.default.registerLanguage('powershell', powershell.default);
       core.default.registerLanguage('python', python.default);
       core.default.registerLanguage('sql', sql.default);
       core.default.registerLanguage('java', java.default);
+      core.default.registerLanguage('kotlin', kotlin.default);
       core.default.registerLanguage('go', go.default);
       core.default.registerLanguage('rust', rust.default);
+      core.default.registerLanguage('c', c.default);
+      core.default.registerLanguage('cpp', cpp.default);
+      core.default.registerLanguage('csharp', csharp.default);
+      core.default.registerLanguage('ruby', ruby.default);
+      core.default.registerLanguage('php', php.default);
+      core.default.registerLanguage('swift', swift.default);
       core.default.registerLanguage('yaml', yaml.default);
+      core.default.registerLanguage('ini', ini.default);
+      core.default.registerLanguage('markdown', markdown.default);
+      core.default.registerLanguage('diff', diff.default);
+      core.default.registerLanguage('dockerfile', dockerfile.default);
+      core.default.registerLanguage('plaintext', plaintext.default);
       return core.default;
     }).catch((cause) => {
       hljsPromise = null;
@@ -156,13 +291,12 @@ export const ChatCodeBlock = ({
       return;
     }
     const normalizedLang = language.trim().toLowerCase();
-    const resolvedLang = LANGUAGE_LABELS[normalizedLang] ?? normalizedLang;
-    if (!resolvedLang) {
+    const resolvedLang = LANGUAGE_HIGHLIGHT_ALIASES[normalizedLang] ?? normalizedLang;
+    if (!resolvedLang || resolvedLang === 'plaintext') {
       setHighlightedHtml(null);
       return;
     }
     let cancelled = false;
-    setHighlightedHtml(null);
     loadHljs()
       .then((hljs) => {
         if (cancelled) {
@@ -170,6 +304,7 @@ export const ChatCodeBlock = ({
         }
         // 未注册语言退回纯文本，不使用自动检测（避免整段高亮噪音）。
         if (!hljs.getLanguage(resolvedLang)) {
+          setHighlightedHtml(null);
           return;
         }
         setHighlightedHtml(hljs.highlight(code, { language: resolvedLang }).value);
@@ -192,7 +327,7 @@ export const ChatCodeBlock = ({
 
   const normalizedBadgeLang = language?.trim().toLowerCase();
   const badgeLabel = normalizedBadgeLang
-    ? (LANGUAGE_LABELS[normalizedBadgeLang] ?? language?.trim() ?? '代码')
+    ? (LANGUAGE_DISPLAY_LABELS[normalizedBadgeLang] ?? language?.trim() ?? '代码')
     : '代码';
 
   return (

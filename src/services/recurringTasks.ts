@@ -184,6 +184,13 @@ export const matchesRecurringTaskOnDate = (
     return false;
   }
 
+  if (task.endDate && isValidCalendarDate(task.endDate)) {
+    const endDiff = diffCalendarDaysUtc(targetResolved.ymd, task.endDate);
+    if (endDiff === null || endDiff < 0) {
+      return false;
+    }
+  }
+
   if (recurringRule.until) {
     if (!isValidCalendarDate(recurringRule.until)) {
       return false;

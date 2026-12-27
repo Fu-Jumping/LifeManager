@@ -7,6 +7,7 @@ import {
 } from './AgentPendingApprovalCard';
 import { ReflectionLetterBody } from '../reflection-letter/ReflectionLetterBody';
 import { DSTag, type DSTagColor } from '../design-system';
+import { stripMarkdownToPlainText } from '../../utils/markdownPlainText';
 import { aiAssistantRenderCounters } from './useAIChatController';
 import { EVIDENCE_SOURCE_TYPE_LABELS } from './chatCardUtils';
 import {
@@ -232,7 +233,7 @@ export const InspectorPanel = memo(function InspectorPanel({
           className="aiwb-card__subtitle"
           style={{ whiteSpace: 'pre-wrap', paddingTop: 6, minWidth: 0, overflowWrap: 'anywhere' }}
         >
-          {selectedCitation.excerpt}
+          {stripMarkdownToPlainText(selectedCitation.excerpt, { preserveLineBreaks: true }) || selectedCitation.excerpt}
         </p>
       ) : null}
       {/^https?:\/\//u.test(selectedCitation.sourceId) ? (

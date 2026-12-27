@@ -13,6 +13,7 @@ const EXPORT_CAPTURE_HOST_ATTR = 'data-export-capture-host';
 const EXPORT_CAPTURE_HOST_ACTIVE_ATTR = 'data-export-capture-host-active';
 const EXPORT_CAPTURE_TARGET_ATTR = 'data-export-capture-target';
 const EXPORT_IMAGE_FAILED_ATTR = 'data-export-image-failed';
+const EXPORT_THUMB_CROP_ATTR = 'data-export-thumb-crop-id';
 
 // Chrome 会把 color-mix() 的计算值序列化为 CSS Color 4 的 color(srgb …)；
 // html2canvas 的颜色解析器只认 rgba/hsl 等经典函数，遇到 color(…) 直接抛错。
@@ -485,6 +486,7 @@ const getImageSrcForClassification = (img: HTMLImageElement): string => (
 const sanitizeFailedExportImagesInClone = (
   root: HTMLElement,
   stripMode: ImageStripMode,
+  croppedThumbs?: Map<string, string>,
 ) => {
   root.querySelectorAll<HTMLImageElement>('img').forEach((img) => {
     const isMarkedFailed = img.getAttribute(EXPORT_IMAGE_FAILED_ATTR) === '1';
@@ -493,11 +495,69 @@ const sanitizeFailedExportImagesInClone = (
       (stripMode === 'strip-remote' && kind === 'remote-http')
       || (stripMode === 'strip-remote-and-local' && (kind === 'remote-http' || kind === 'local-user'));
     if (isMarkedFailed || shouldStripByMode) {
+      const figureShell = img.closest<HTMLElement>('.lm-export-md__image');
+      if (figureShell) {
+        figureShell.style.display = 'none';
+      }
+      const thumbShell = img.closest<HTMLElement>('.lm-export-meal-card__thumb');
+      if (thumbShell) {
+        thumbShell.style.display = 'none';
+      }
       img.removeAttribute('src');
       img.removeAttribute('srcset');
       img.style.visibility = 'hidden';
+      img.style.display = 'none';
+      return;
+    }
+
+    const cropId = img.getAttribute(EXPORT_THUMB_CROP_ATTR);
+    const croppedSrc = cropId ? croppedThumbs?.get(cropId) : undefined;
+    if (croppedSrc) {
+      img.src = croppedSrc;
+      img.removeAttribute('srcset');
+      img.style.objectFit = 'fill';
     }
   });
+};
+
+const prepareMealThumbCrops = (
+  element: HTMLElement,
+  failedImages: ReadonlySet<HTMLImageElement>,
+): { croppedThumbs: Map<string, string>; markedThumbs: HTMLImageElement[] } => {
+  const croppedThumbs = new Map<string, string>();
+  const markedThumbs: HTMLImageElement[] = [];
+  if (typeof document === 'undefined') {
+    return { croppedThumbs, markedThumbs };
+  }
+  element.querySelectorAll<HTMLImageElement>('.lm-export-meal-card__thumb img').forEach((img, index) => {
+    if (failedImages.has(img) || !img.complete || img.naturalWidth <= 0 || img.naturalHeight <= 0) {
+      return;
+    }
+    const ratio = img.naturalWidth / img.naturalHeight;
+    if (Math.abs(ratio - 1) <= 0.02) {
+      return;
+    }
+    try {
+      const side = Math.max(92, Math.min(256, Math.min(img.naturalWidth, img.naturalHeight)));
+      const canvas = document.createElement('canvas');
+      canvas.width = side;
+      canvas.height = side;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      const cropSize = Math.min(img.naturalWidth, img.naturalHeight);
+      const sx = (img.naturalWidth - cropSize) / 2;
+      const sy = (img.naturalHeight - cropSize) / 2;
+      ctx.drawImage(img, sx, sy, cropSize, cropSize, 0, 0, side, side);
+      const dataUrl = canvas.toDataURL('image/png');
+      const cropId = `thumb-${index}`;
+      img.setAttribute(EXPORT_THUMB_CROP_ATTR, cropId);
+      croppedThumbs.set(cropId, dataUrl);
+      markedThumbs.push(img);
+    } catch {
+      // Ignore CORS taint; existing taint fallback handles recovery.
+    }
+  });
+  return { croppedThumbs, markedThumbs };
 };
 
 const isImageOrTaintExportError = (error: unknown): boolean => {
@@ -557,6 +617,7 @@ export const captureElementToPngDataUrl = (
 
   let captureId: string | null = null;
   const markedFailedImages: HTMLImageElement[] = [];
+  const { croppedThumbs, markedThumbs } = prepareMealThumbCrops(element, failedImages);
   const baseHtml2canvasOptions: Html2CanvasOptions = {
     ...html2canvasOptions,
     ...(captureHeight > 0 && (html2canvasOptions.height !== undefined || dynamicHeight > 0)
@@ -578,7 +639,14 @@ export const captureElementToPngDataUrl = (
         ? { scale: scaleOverride }
         : {}),
     };
-    const needsOnclone = Boolean(exportHost || userOnclone || hasSvg || failedImages.size > 0 || stripMode !== 'none');
+    const needsOnclone = Boolean(
+      exportHost
+      || userOnclone
+      || hasSvg
+      || failedImages.size > 0
+      || croppedThumbs.size > 0
+      || stripMode !== 'none',
+    );
     if (!needsOnclone) {
       return scaledOptions;
     }
@@ -597,7 +665,7 @@ export const captureElementToPngDataUrl = (
           ?? clonedDocument.body;
 
         if (targetElement) {
-          sanitizeFailedExportImagesInClone(targetElement, stripMode);
+          sanitizeFailedExportImagesInClone(targetElement, stripMode, croppedThumbs);
           inlineSvgComputedColors(targetElement, clonedDocument);
         }
 
@@ -684,9 +752,24 @@ export const captureElementToPngDataUrl = (
 
     const notifyIfSkippedImages = () => {
       if (skippedNonBundledImages.size > 0) {
+        let localCount = 0;
+        let remoteCount = 0;
+        skippedNonBundledImages.forEach((img) => {
+          const kind = classifyExportImageSource(getImageSrcForClassification(img));
+          if (kind === 'local-user') localCount += 1;
+          else if (kind === 'remote-http') remoteCount += 1;
+        });
+        let content: string;
+        if (localCount > 0 && remoteCount > 0) {
+          content = `已跳过 ${localCount} 张本地图片和 ${remoteCount} 张网络图片`;
+        } else if (localCount > 0) {
+          content = `已跳过 ${localCount} 张无法读取的本地图片`;
+        } else {
+          content = `已跳过 ${remoteCount || skippedNonBundledImages.size} 张无法读取的网络图片`;
+        }
         showGlobalToast({
           type: 'warning',
-          content: `已跳过 ${skippedNonBundledImages.size} 张无法读取的外部图片`,
+          content,
         });
       }
     };
@@ -736,6 +819,9 @@ export const captureElementToPngDataUrl = (
     restoreDocumentBackground();
     markedFailedImages.forEach((image) => {
       image.removeAttribute(EXPORT_IMAGE_FAILED_ATTR);
+    });
+    markedThumbs.forEach((image) => {
+      image.removeAttribute(EXPORT_THUMB_CROP_ATTR);
     });
     if (captureId) {
       element.removeAttribute(EXPORT_CAPTURE_TARGET_ATTR);

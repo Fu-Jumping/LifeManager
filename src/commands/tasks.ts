@@ -617,7 +617,10 @@ export const createTaskCommands = (
           (item) => item.id === task.id && !item.deletedAt,
         );
         const effectiveDate =
-          task.planDate !== task.occurrenceMeta?.occurrenceDate ? task.planDate : undefined;
+          task.planDate && task.planDate !== task.occurrenceMeta?.occurrenceDate ? task.planDate : undefined;
+        if (effectiveDate && !isValidCalendarDate(effectiveDate)) {
+          throw new Error('重复日程日期格式无效');
+        }
         const nextRecord: TaskOccurrenceRecord = {
           ...buildOccurrenceRecordBase(task, nowIso, existingRecord),
           ...(effectiveDate ? { effectiveDate } : {}),
@@ -715,7 +718,10 @@ export const createTaskCommands = (
     existingRecord?: TaskOccurrenceRecord,
   ): TaskOccurrenceRecord => {
     const effectiveDate =
-      nextTask.planDate !== nextTask.occurrenceMeta?.occurrenceDate ? nextTask.planDate : undefined;
+      nextTask.planDate && nextTask.planDate !== nextTask.occurrenceMeta?.occurrenceDate ? nextTask.planDate : undefined;
+    if (effectiveDate && !isValidCalendarDate(effectiveDate)) {
+      throw new Error('重复日程日期格式无效');
+    }
     return {
       ...buildOccurrenceRecordBase(nextTask, nowIso, existingRecord),
       ...(effectiveDate ? { effectiveDate } : {}),
@@ -833,8 +839,10 @@ export const createTaskCommands = (
     const hasColorPatch = Object.prototype.hasOwnProperty.call(patch, 'color');
     const hasScenePatch = Object.prototype.hasOwnProperty.call(patch, 'scene');
     const hasQuadrantPatch = Object.prototype.hasOwnProperty.call(patch, 'quadrant');
-    const nextPlanDate = hasPlanDatePatch ? patch.planDate : existingTask.planDate;
     const isRecurringTemplate = existingTask.dateMode === 'recurring' && !existingTask.occurrenceMeta;
+    const nextPlanDate = isRecurringTemplate
+      ? existingTask.planDate
+      : (hasPlanDatePatch ? patch.planDate : existingTask.planDate);
     const nextStatus = isRecurringTemplate
       ? 'todo'
       : (patch.status ?? existingTask.status);
@@ -914,7 +922,7 @@ export const createTaskCommands = (
   ): Promise<UpdateTaskResult> => {
     const parsedOccurrenceId = parseRecurringOccurrenceId(taskId);
     if (!parsedOccurrenceId) {
-      return enqueueCollectionOp('tasks', () =>
+      return enqueueCollectionOps(['taskOccurrences', 'tasks'], () =>
         updateTaskFieldsRegularUnlocked(taskId, patch, nowIso),
       );
     }
@@ -1102,6 +1110,9 @@ export const createTaskCommands = (
             planDate && planDate !== occurrenceTask.occurrenceMeta?.occurrenceDate
               ? planDate
               : undefined;
+          if (nextEffectiveDate && !isValidCalendarDate(nextEffectiveDate)) {
+            throw new Error('重复日程日期格式无效');
+          }
           return {
             ...restExisting,
             ...buildOccurrenceRecordBase(occurrenceTask, nowIso, existingRecord),

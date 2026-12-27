@@ -2,6 +2,7 @@ import { Fragment, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo
 import type { ComponentType, ReactNode } from 'react';
 import { getQuickTaskModeById } from '../../shared/ai/quickTaskModes';
 import { tryCopyTextSafely } from '../../utils/clipboard';
+import { stripMarkdownToPlainText } from '../../utils/markdownPlainText';
 import { SectionErrorBoundary } from '../ErrorBoundary';
 import {
   CalendarIcon,
@@ -1306,7 +1307,7 @@ export const ChatMessageItem = memo(function ChatMessageItem (item: {
                   <span
                     key={ref.id}
                     className="aiwb-msg__ref-chip"
-                    title={ref.excerpt || ref.subtitle || ref.title}
+                    title={stripMarkdownToPlainText(ref.excerpt) || stripMarkdownToPlainText(ref.subtitle) || ref.title}
                   >
                     <span className="aiwb-msg__ref-kind">{LOCAL_REF_KIND_META[ref.kind]?.label ?? '资料'}</span>
                     <span className="aiwb-msg__ref-title">{ref.title}</span>

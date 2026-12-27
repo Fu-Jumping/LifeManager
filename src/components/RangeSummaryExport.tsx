@@ -43,6 +43,7 @@ export interface RangeSummaryExportProps {
     avgFocus: number;
     completionRate: string;
     completionDetail?: string;
+    elapsedDays?: number;
   };
   dailyFocus: { date: string; value: number; label: string }[];
   tagDistribution: { name: string; value: number }[];
@@ -107,6 +108,9 @@ const RangeSummaryExport: React.FC<RangeSummaryExportProps> = ({
   );
 
   const dayCount = computeInclusiveDayCount(startDate, endDate);
+  const elapsedDays = stats.elapsedDays !== undefined && stats.elapsedDays > 0 && stats.elapsedDays < dayCount
+    ? stats.elapsedDays
+    : undefined;
   const layoutMode = resolveRangeLayoutMode(startDate, endDate);
   const isWeeklyLayout = layoutMode === 'weekly';
   const viewBadge = isWeeklyLayout
@@ -194,7 +198,9 @@ const RangeSummaryExport: React.FC<RangeSummaryExportProps> = ({
             <span className="lm-export-kpi-cell__value">
               <ExportDurationValue minutes={stats.totalFocus} />
             </span>
-            <span className="lm-export-kpi-cell__sub">共 {dayCount} 天</span>
+            <span className="lm-export-kpi-cell__sub">
+              {elapsedDays !== undefined ? `已过 ${elapsedDays}/${dayCount} 天` : `共 ${dayCount} 天`}
+            </span>
           </div>
         </div>
         <div className="lm-export-kpi-cell">
@@ -203,7 +209,9 @@ const RangeSummaryExport: React.FC<RangeSummaryExportProps> = ({
             <span className="lm-export-kpi-cell__value">
               <ExportDurationValue minutes={stats.avgFocus} />
             </span>
-            <span className="lm-export-kpi-cell__sub">每日均值</span>
+            <span className="lm-export-kpi-cell__sub">
+              {elapsedDays !== undefined ? `已过 ${elapsedDays}/${dayCount} 天均值` : '每日均值'}
+            </span>
           </div>
         </div>
         <div className="lm-export-kpi-cell">
@@ -278,7 +286,12 @@ const RangeSummaryExport: React.FC<RangeSummaryExportProps> = ({
                 虚线为日均 {formatExportDurationPlain(stats.avgFocus)}
               </span>
             </div>
-            <AreaTrendChart days={dailyFocus} palette={palette} gradientId="lm-export-range-area" />
+            <AreaTrendChart
+              days={dailyFocus}
+              avgMinutes={stats.avgFocus}
+              palette={palette}
+              gradientId="lm-export-range-area"
+            />
           </section>
         </>
       )}

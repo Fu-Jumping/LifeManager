@@ -1,6 +1,7 @@
 import React from 'react';
 import dayjs from 'dayjs';
 import { FigmaIcon } from '../../components/design-system';
+import { stripMarkdownToPlainText } from '../../utils/markdownPlainText';
 import { useFocusRecentResizer } from './useFocusRecentResizer';
 import type { FocusLog } from '../../types';
 import type { FocusRecentRecordView } from './types';
@@ -46,20 +47,23 @@ export const FocusRecentRecords: React.FC<FocusRecentRecordsProps> = ({
         ) : null}
       </div>
       <div className="focus-recent-list transient-scrollbars">
-        {records.slice(0, 5).map((record) => (
-          <button
-            key={record.id}
-            type="button"
-            data-testid="focus-recent-record"
-            className="focus-recent-flat-row"
-            title={`${record.label} · ${record.duration} 分钟`}
-            onClick={() => onOpenRecord(record.log)}
-          >
-            <span>{formatRecordDate(record.date)}</span>
-            <strong>{record.label}</strong>
-            <span>{record.duration} 分</span>
-          </button>
-        ))}
+        {records.slice(0, 5).map((record) => {
+          const displayLabel = stripMarkdownToPlainText(record.label) || record.label;
+          return (
+            <button
+              key={record.id}
+              type="button"
+              data-testid="focus-recent-record"
+              className="focus-recent-flat-row"
+              title={`${displayLabel} · ${record.duration} 分钟`}
+              onClick={() => onOpenRecord(record.log)}
+            >
+              <span>{formatRecordDate(record.date)}</span>
+              <strong>{displayLabel}</strong>
+              <span>{record.duration} 分</span>
+            </button>
+          );
+        })}
         {records.length === 0 ? (
           <div className="focus-empty-line">暂无专注记录</div>
         ) : null}

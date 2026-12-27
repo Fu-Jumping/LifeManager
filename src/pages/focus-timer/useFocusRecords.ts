@@ -2,6 +2,7 @@ import React from 'react';
 import dayjs from 'dayjs';
 import { DB_UPDATED_EVENT, getDB } from '../../services/db';
 import { resolveLogicalDateTime } from '../../utils/logicalDate';
+import { stripMarkdownToPlainText } from '../../utils/markdownPlainText';
 import { isActiveFocusLog } from '../../utils/syncFilters';
 import type { AppSettings, DBData, FocusLog } from '../../types';
 import type {
@@ -83,7 +84,7 @@ const compareLogsDesc = (a: FocusLog, b: FocusLog, dayStartHour: number): number
 };
 
 const getLogLabel = (log: FocusLog): string => {
-  const label = log.tag?.trim() || log.content?.trim();
+  const label = log.tag?.trim() || stripMarkdownToPlainText(log.content);
   return label || '专注';
 };
 

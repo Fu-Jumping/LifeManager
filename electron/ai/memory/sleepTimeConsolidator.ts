@@ -1,4 +1,5 @@
 import { formatLocalDateFromIso } from '../../../src/utils/logicalDate';
+import { stripMarkdownToPlainText } from '../../../src/utils/markdownPlainText';
 import type { DBData } from '../../../src/types';
 import type { MemoryConsolidationResult } from '../../../src/types/aiMemory';
 import type {
@@ -230,7 +231,7 @@ const extractStructuredObservationsFromClause = (
         sourceType,
         sourceId,
         sourceDate,
-        sourceExcerpt: clause.slice(0, 120),
+        sourceExcerpt: stripMarkdownToPlainText(clause).slice(0, 120) || clause.slice(0, 120),
         profileField: {
           fieldKey: 'sleep_target',
           valueText: time,
@@ -238,6 +239,9 @@ const extractStructuredObservationsFromClause = (
       });
     }
   }
+
+  const cleanClause = stripMarkdownToPlainText(clause) || clause;
+  const excerpt = cleanClause.slice(0, 120);
 
   // 2. 稳定起床作息
   const wakeMatch = clause.match(
@@ -257,7 +261,7 @@ const extractStructuredObservationsFromClause = (
         sourceType,
         sourceId,
         sourceDate,
-        sourceExcerpt: clause.slice(0, 120),
+        sourceExcerpt: excerpt,
         profileField: {
           fieldKey: 'wake_target',
           valueText: time,
@@ -294,7 +298,7 @@ const extractStructuredObservationsFromClause = (
         sourceType,
         sourceId,
         sourceDate,
-        sourceExcerpt: clause.slice(0, 120),
+        sourceExcerpt: excerpt,
         profileField: {
           fieldKey: 'caffeine_habit',
           valueText: normalizedDrink,
@@ -324,7 +328,7 @@ const extractStructuredObservationsFromClause = (
       sourceType,
       sourceId,
       sourceDate,
-      sourceExcerpt: clause.slice(0, 120),
+      sourceExcerpt: excerpt,
       profileField: {
         fieldKey: 'current_focus',
         valueText: target,
@@ -349,7 +353,7 @@ const extractStructuredObservationsFromClause = (
         sourceType,
         sourceId,
         sourceDate,
-        sourceExcerpt: clause.slice(0, 120),
+        sourceExcerpt: excerpt,
       });
     }
   }
@@ -419,17 +423,18 @@ const extractObservationsFromText = (
     const clusterKey = `generic:${domain}:${tokens.slice(0, 6).join('_')}`;
     if (!seenKeysForSource.has(clusterKey)) {
       seenKeysForSource.add(clusterKey);
+      const plainGeneric = stripMarkdownToPlainText(normalizedGeneric) || normalizedGeneric;
       collected.push({
         clusterKey,
         domain,
-        title: normalizedGeneric.slice(0, 24),
-        content: normalizedGeneric,
+        title: plainGeneric.slice(0, 24),
+        content: plainGeneric,
         tags: [domain, ...tokens.slice(0, 4)],
         importance: 7,
         sourceType,
         sourceId,
         sourceDate,
-        sourceExcerpt: clause.slice(0, 120),
+        sourceExcerpt: (stripMarkdownToPlainText(clause) || clause).slice(0, 120),
         isGeneric: true,
         substantiveTokens: tokens,
       });

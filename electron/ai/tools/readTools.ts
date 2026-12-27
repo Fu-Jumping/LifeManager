@@ -1,4 +1,5 @@
 import { isValidCalendarDate } from '../../../src/utils/logicalDate';
+import { stripMarkdownToPlainText } from '../../../src/utils/markdownPlainText';
 import {
   resolveScheduledCoursesForDate,
   selectActiveSemesterForRead,
@@ -779,7 +780,7 @@ const computeCollectionAggregate = (
 };
 
 const extractSnippet = (text: string, maxLength = 160): string => {
-  const compact = text.replace(/\s+/g, ' ').trim();
+  const compact = stripMarkdownToPlainText(text).replace(/\s+/g, ' ').trim();
   if (compact.length <= maxLength) {
     return compact;
   }
@@ -791,7 +792,7 @@ const buildExcerptAroundQuery = (
   terms: readonly string[],
   maxLength = 160,
 ): string => {
-  const compact = rawText.replace(/\s+/g, ' ').trim();
+  const compact = stripMarkdownToPlainText(rawText).replace(/\s+/g, ' ').trim();
   if (!compact) {
     return '';
   }

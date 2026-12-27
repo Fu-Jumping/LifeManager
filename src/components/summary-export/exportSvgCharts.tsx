@@ -581,9 +581,10 @@ export const DailyBarTrendChart: React.FC<{
 
 export const AreaTrendChart: React.FC<{
   days: TrendDayPoint[];
+  avgMinutes?: number;
   palette: ExportPalette;
   gradientId?: string;
-}> = ({ days, palette, gradientId = 'lm-export-area-fill' }) => {
+}> = ({ days, avgMinutes, palette, gradientId = 'lm-export-area-fill' }) => {
   const safeDays = days.map((d) => ({ ...d, value: toSafeFiniteNonNegative(d.value) }));
   const hasPositive = safeDays.some((day) => day.value > 0);
   if (!safeDays.length || !hasPositive) {
@@ -600,7 +601,10 @@ export const AreaTrendChart: React.FC<{
   const plotH = H - padT - padB;
   const rawMax = Math.max(60, ...safeDays.map((d) => d.value));
   const maxVal = Number.isFinite(rawMax) && rawMax > 0 ? Math.ceil(rawMax / 60) * 60 : 60;
-  const avg = safeDays.reduce((s, d) => s + d.value, 0) / Math.max(1, safeDays.length);
+  const computedAvg = safeDays.reduce((s, d) => s + d.value, 0) / Math.max(1, safeDays.length);
+  const avg = typeof avgMinutes === 'number' && Number.isFinite(avgMinutes) && avgMinutes >= 0
+    ? avgMinutes
+    : computedAvg;
 
   const pts = safeDays.map((d, i) => ({
     ...d,

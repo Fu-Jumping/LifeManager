@@ -15,6 +15,7 @@ import type {
 } from '../../../components/AIAssistant/useAIChatController';
 import { getDB } from '../../../services/db';
 import { toUserFriendlyErrorMessage } from '../../../shared/ai/userFacingCopy';
+import { stripMarkdownToPlainText } from '../../../utils/markdownPlainText';
 import type {
   AIActionExecution,
   AIChatMessage,
@@ -237,7 +238,7 @@ export function useAIAssistantInspectorContent({
                           overflowWrap: 'anywhere',
                         }}
                       >
-                        {item.summary}
+                        {stripMarkdownToPlainText(item.summary) || item.summary}
                       </Paragraph>
                       {item.excerpt ? (
                         <Paragraph
@@ -249,7 +250,7 @@ export function useAIAssistantInspectorContent({
                             overflowWrap: 'anywhere',
                           }}
                         >
-                          {item.excerpt}
+                          {stripMarkdownToPlainText(item.excerpt) || item.excerpt}
                         </Paragraph>
                       ) : null}
                     </Space>

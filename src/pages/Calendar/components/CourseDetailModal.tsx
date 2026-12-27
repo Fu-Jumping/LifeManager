@@ -1,6 +1,6 @@
 // src/pages/Calendar/components/CourseDetailModal.tsx
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { App } from 'antd';
+import { App, Tooltip } from 'antd';
 import dayjs from 'dayjs';
 import { v4 as uuidv4 } from 'uuid';
 import {
@@ -493,20 +493,28 @@ const CourseDetailModal: React.FC<CourseDetailModalProps> = ({
                 <ul className="course-detail-task-list">
                   {courseTasks.map((task) => {
                     const done = task.status === 'completed';
+                    const isUnmatchedRecurringTemplate = task.dateMode === 'recurring' && !task.occurrenceMeta;
                     const taskTimeLabel = task.startTime && task.endTime
                       ? `${formatCalendarTime(task.startTime, timeFormat)} - ${formatCalendarTime(task.endTime, timeFormat)}`
                       : task.startTime
                         ? `${formatCalendarTime(task.startTime, timeFormat)} 起`
                         : (task.startDate || task.planDate || '全天');
+                    const checkboxNode = (
+                      <DSCheckbox
+                        checked={done}
+                        disabled={pendingTaskIds.has(task.id) || isUnmatchedRecurringTemplate}
+                        data-testid={`course-detail-task-toggle-${task.id}`}
+                        aria-label={`标记完成 ${task.title}`}
+                        onChange={(next) => handleTaskCheck(task.id, next)}
+                      />
+                    );
                     return (
                       <li key={task.id} className="course-detail-task-row">
-                        <DSCheckbox
-                          checked={done}
-                          disabled={pendingTaskIds.has(task.id) || (task.dateMode === 'recurring' && !task.occurrenceMeta)}
-                          data-testid={`course-detail-task-toggle-${task.id}`}
-                          aria-label={`标记完成 ${task.title}`}
-                          onChange={(next) => handleTaskCheck(task.id, next)}
-                        />
+                        {isUnmatchedRecurringTemplate ? (
+                          <Tooltip title="该重复任务今日不触发，仅在触发日可打卡">
+                            <span style={{ display: 'inline-flex' }}>{checkboxNode}</span>
+                          </Tooltip>
+                        ) : checkboxNode}
                         <span className="course-detail-task-main">
                           <span
                             className={
@@ -518,7 +526,7 @@ const CourseDetailModal: React.FC<CourseDetailModalProps> = ({
                             {task.title}
                           </span>
                           <span className="course-detail-task-time">
-                            {taskTimeLabel}
+                            {isUnmatchedRecurringTemplate ? `${taskTimeLabel} · 今日不触发` : taskTimeLabel}
                           </span>
                         </span>
                       </li>

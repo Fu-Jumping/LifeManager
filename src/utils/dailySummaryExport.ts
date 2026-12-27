@@ -11,6 +11,7 @@ import { resolveLogicalDate, toLogicalDayMinutes } from './logicalDate';
 import { isRegularTaskVisibleOnDate } from './taskDateVisibility';
 import { formatDuration } from './timeUtils';
 import { DEFAULT_DAILY_SUMMARY_SECTIONS } from '../shared/settings';
+import { countMarkdownVisibleChars } from './markdownPlainText';
 import { sumSafePositive, toSafePositiveNumber } from './numberSanitize';
 
 export type DailySummaryDisplayFocusLog = FocusLog & {
@@ -184,7 +185,7 @@ export function buildDailySummaryExportData(
     date: targetDate,
     stats: {
       focus: formatDailySummaryDurationText(totalFocusTime),
-      words: data.journals[targetDate]?.lifeLog?.length || 0,
+      words: countMarkdownVisibleChars(data.journals[targetDate]?.lifeLog),
       completion: `${displayRegularTasks.filter((task) => task.status === 'completed').length}/${displayRegularTasks.length}`,
       tomorrow: tomorrowTasks.length,
     },

@@ -1,4 +1,5 @@
 import { EVIDENCE_SOURCE_TYPE_LABELS } from '../../../components/AIAssistant/chatCardUtils';
+import { stripMarkdownToPlainText } from '../../../utils/markdownPlainText';
 import type { DBData } from '../../../types';
 
 export type InspectorEvidenceSourceType =
@@ -68,7 +69,7 @@ const scoreText = (haystack: string, tokens: readonly string[]): number => {
 };
 
 const buildExcerpt = (text: string, tokens: readonly string[]): string | undefined => {
-  const compact = text.replace(/\s+/g, ' ').trim();
+  const compact = stripMarkdownToPlainText(text).replace(/\s+/g, ' ').trim();
   if (!compact) {
     return undefined;
   }
@@ -182,7 +183,7 @@ export const searchLocalEvidence = (
         id: `weeklyReview:${review.id}`,
         sourceType: 'weeklyReview',
         title: `周回顾（${rangeLabel}）`,
-        summary: review.content?.trim().slice(0, 60) || '周期总结记录',
+        summary: stripMarkdownToPlainText(review.content).slice(0, 60) || '周期总结记录',
         date: review.endDate || review.startDate,
       },
       [review.startDate, review.endDate, body],

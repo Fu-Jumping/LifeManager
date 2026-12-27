@@ -1,4 +1,5 @@
 import { formatLocalDateFromIso } from '../../../src/utils/logicalDate';
+import { stripMarkdownToPlainText } from '../../../src/utils/markdownPlainText';
 import type {
   AgentMemoryRepository,
   MemorySearchResult,
@@ -293,6 +294,13 @@ export const isBarnumOrVagueStatement = (text: string): boolean => {
 
   return BARNUM_OR_VAGUE_PATTERNS.some((pattern) => pattern.test(normalized));
 };
+
+/**
+ * 将记忆出处或摘录文本剥离为纯文本，避免 Markdown 标记直接暴露给用户。
+ */
+export const stripMarkdownForMemoryExcerpt = (text: string): string => (
+  stripMarkdownToPlainText(text)
+);
 
 /**
  * 剥离用户输入中夹带的助手引用块、注入记忆标签与 Markdown 引用行，防止模型自污染循环。

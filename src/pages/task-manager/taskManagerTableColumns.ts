@@ -130,6 +130,36 @@ export const formatTaskDateTime = (task: Task, settings?: AppSettings | null) =>
 
 export type RelativeTaskDateTone = 'today' | 'tomorrow' | 'overdue' | 'soon' | 'plain' | 'none';
 
+const RECURRING_WEEKDAY_LABELS = ['日', '一', '二', '三', '四', '五', '六'];
+
+export const formatRecurringRuleShortSummary = (task: Task): string => {
+  const rule = task.recurringRule;
+  if (!rule) return '重复规则';
+  const unitMap: Record<string, string> = {
+    daily: '天',
+    weekly: '周',
+    monthly: '月',
+    yearly: '年',
+  };
+  const freqMap: Record<string, string> = {
+    daily: '每天',
+    weekly: '每周',
+    monthly: '每月',
+    yearly: '每年',
+  };
+  const intervalText = rule.interval && rule.interval > 1
+    ? `每${rule.interval}${unitMap[rule.frequency] || ''}`
+    : (freqMap[rule.frequency] || '重复');
+  const byDayText = rule.frequency === 'weekly' && Array.isArray(rule.byDay) && rule.byDay.length > 0
+    ? ` ${Array.from(new Set(rule.byDay.map((d) => (d === 7 ? 0 : d))))
+        .map((d) => RECURRING_WEEKDAY_LABELS[d])
+        .filter(Boolean)
+        .map((d) => `周${d}`)
+        .join('、')}`
+    : '';
+  return `${intervalText}${byDayText}`;
+};
+
 export const formatRelativeTaskDate = (
   task: Task,
   logicalDate: string,
@@ -138,6 +168,22 @@ export const formatRelativeTaskDate = (
 ): { date: string; time: string; title: string; tone: RelativeTaskDateTone } => {
   const timeText = task.startTime ? formatTime(task.startTime, settings || undefined) : '';
   const startStr = task.occurrenceMeta?.effectiveDate || task.occurrenceMeta?.occurrenceDate || task.startDate || task.planDate;
+
+  if (task.dateMode === 'recurring' && !task.occurrenceMeta) {
+    const ruleSummary = formatRecurringRuleShortSummary(task);
+    const titleParts = [
+      ruleSummary,
+      startStr ? `起始 ${startStr}` : '',
+      timeText,
+    ].filter(Boolean);
+    return {
+      date: ruleSummary,
+      time: timeText,
+      title: titleParts.join(' · '),
+      tone: 'plain',
+    };
+  }
+
   const endStr = task.endDate;
   const isRangeLike = task.dateMode === 'range' || (isProjectTask(task) && getProjectKind(task) === 'stage');
 

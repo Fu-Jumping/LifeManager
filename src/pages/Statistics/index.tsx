@@ -807,6 +807,7 @@ const HiddenExportArea: React.FC<{
         avgFocus,
         completionRate: `${completionRate}%`,
         completionDetail: `${computedTaskStats.completed}/${activeTaskTotal} 项`,
+        elapsedDays: elapsedDaysCount,
       },
       dailyFocus,
       tagDistribution,
@@ -858,7 +859,7 @@ const HiddenExportArea: React.FC<{
       }
 
       const MonthlySummaryExportComponent = monthlySummaryExportComponent;
-      return <MonthlySummaryExportComponent {...exportProps} />;
+      return <MonthlySummaryExportComponent {...exportProps} logicalToday={logicalToday} />;
     }
 
     if (activeExportRequest.exportTemplate === 'range') {

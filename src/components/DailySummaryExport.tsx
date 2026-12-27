@@ -315,6 +315,7 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
   const leftColRef = useRef<HTMLDivElement>(null);
   const rightColRef = useRef<HTMLDivElement>(null);
   const didMeasureRef = useRef(false);
+  const [imgMeasureTick, setImgMeasureTick] = useState(0);
 
   // 数据变化时重置到初始基准，允许在真实浏览器里重新测量
   const layoutSignature = [
@@ -349,6 +350,40 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
     const R = rightEl.offsetHeight;
     if (L === 0 && R === 0) return; // jsdom 无真实排版高度
 
+    const pendingImages = [
+      ...Array.from(leftEl.querySelectorAll('img')),
+      ...Array.from(rightEl.querySelectorAll('img')),
+    ].filter((img) => Boolean(img.getAttribute('src')) && !img.complete);
+
+    if (pendingImages.length > 0) {
+      let settled = false;
+      let remaining = pendingImages.length;
+      const triggerRemeasure = () => {
+        if (settled) return;
+        settled = true;
+        setImgMeasureTick((tick) => tick + 1);
+      };
+      const onSettle = () => {
+        remaining -= 1;
+        if (remaining <= 0) {
+          triggerRemeasure();
+        }
+      };
+      const timer = window.setTimeout(triggerRemeasure, 2000);
+      pendingImages.forEach((img) => {
+        img.addEventListener('load', onSettle, { once: true });
+        img.addEventListener('error', onSettle, { once: true });
+      });
+      return () => {
+        settled = true;
+        window.clearTimeout(timer);
+        pendingImages.forEach((img) => {
+          img.removeEventListener('load', onSettle);
+          img.removeEventListener('error', onSettle);
+        });
+      };
+    }
+
     didMeasureRef.current = true;
     const diff = Math.abs(L - R);
     if (diff < 120) {
@@ -375,6 +410,7 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
     adaptiveState.layout,
     hasJournalText,
     hasLeftContent,
+    imgMeasureTick,
     showJournalSection,
     showTomorrowSection,
     tomorrowTasks.length,

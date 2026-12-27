@@ -6,6 +6,7 @@ import {
   formatProfileFieldLabel,
 } from '../../shared/ai/userFacingCopy';
 import { formatLocalDateFromIso } from '../../utils/logicalDate';
+import { stripMarkdownToPlainText } from '../../utils/markdownPlainText';
 import type {
   AgentMemoryCenterSnapshot,
   MemoryForgetResult,
@@ -1136,7 +1137,7 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
                               <span>已置顶</span>
                             </span>
                           ) : null}
-                          <span className="aiwb-mem-row__title">{memory.title}</span>
+                          <span className="aiwb-mem-row__title">{stripMarkdownToPlainText(memory.title) || memory.title}</span>
                         </div>
                         <div className="aiwb-mem-row__right-meta">
                           <span className="aiwb-mem-enable-toggle">
@@ -1238,7 +1239,7 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
                           </div>
                         </div>
                       ) : (
-                        <p className="aiwb-mem-row__body">{memory.content}</p>
+                        <p className="aiwb-mem-row__body">{stripMarkdownToPlainText(memory.content) || memory.content}</p>
                       )}
 
                       {memory.tags.length > 0 ? (
@@ -1255,7 +1256,7 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
                         <div className="aiwb-mem-provenance">
                           {provenanceExcerpts.map((prov) => (
                             <p key={prov.id} className="aiwb-mem-provenance__line">
-                              {`出处${prov.sourceDate ? `（${formatDisplayDate(prov.sourceDate)}）` : ''}：${prov.sourceExcerpt}`}
+                              {`出处${prov.sourceDate ? `（${formatDisplayDate(prov.sourceDate)}）` : ''}：${stripMarkdownToPlainText(prov.sourceExcerpt) || prov.sourceExcerpt}`}
                             </p>
                           ))}
                         </div>

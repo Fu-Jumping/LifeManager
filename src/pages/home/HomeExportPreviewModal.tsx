@@ -2,6 +2,7 @@ import React from 'react';
 
 import { DSButton, DSTag } from '../../components/design-system';
 import { PaperModal } from '../../components/paper';
+import { stripMarkdownToPlainText } from '../../utils/markdownPlainText';
 import type { DailySummarySections } from '../../types';
 
 export interface HomeExportPreviewSummary {
@@ -22,6 +23,16 @@ type HomeExportPreviewModalProps = {
   exporting: boolean;
   onConfirmSave: () => void;
   onCancel: () => void;
+};
+
+const formatPreviewSnippet = (raw: string): string => {
+  const plain = stripMarkdownToPlainText(raw);
+  if (!plain) return '';
+  const codePoints = Array.from(plain);
+  if (codePoints.length > 140) {
+    return `${codePoints.slice(0, 140).join('')}…`;
+  }
+  return plain;
 };
 
 const SECTION_LABELS: ReadonlyArray<{ key: keyof DailySummarySections; label: string }> = [
@@ -110,7 +121,7 @@ const HomeExportPreviewModal: React.FC<HomeExportPreviewModalProps> = ({
                 <span>今日记录</span>
                 <span>{summary.journalChars} 字</span>
               </div>
-              <p>{summary.journalSnippet || '暂无正文内容'}</p>
+              <p>{formatPreviewSnippet(summary.journalSnippet) || '暂无正文内容'}</p>
             </div>
           ) : null}
 

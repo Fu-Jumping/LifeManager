@@ -27,6 +27,7 @@ const MERMAID_FONT_FAMILY =
 
 /** 纸面浅色 themeVariables：与 --lm-paper-* 观感一致。 */
 const PAPER_THEME_VARIABLES = {
+  darkMode: false,
   background: '#ffffff',
   primaryColor: '#f6f3ee',
   primaryTextColor: '#1b1c1a',
@@ -39,17 +40,22 @@ const PAPER_THEME_VARIABLES = {
   tertiaryBorderColor: '#e7e2da',
   lineColor: '#8a8b88',
   textColor: '#1b1c1a',
+  labelTextColor: '#1b1c1a',
   mainBkg: '#ffffff',
   nodeBorder: '#d6d1c9',
   clusterBkg: '#f6f3ee',
   clusterBorder: '#e7e2da',
   titleColor: '#1b1c1a',
   edgeLabelBackground: '#ffffff',
+  noteBkgColor: '#faf6ec',
+  noteTextColor: '#1b1c1a',
+  noteBorderColor: '#d9ceb2',
   fontFamily: MERMAID_FONT_FAMILY,
 };
 
 /** 纸面深色暖炭 themeVariables：与 html[data-color-mode='dark'] 对齐。 */
 const DARK_PAPER_THEME_VARIABLES = {
+  darkMode: true,
   background: '#1e1c1a',
   primaryColor: '#252320',
   primaryTextColor: '#eceae6',
@@ -58,16 +64,35 @@ const DARK_PAPER_THEME_VARIABLES = {
   secondaryTextColor: '#eceae6',
   secondaryBorderColor: '#36332e',
   tertiaryColor: '#252320',
-  tertiaryTextColor: '#b8b4ac',
+  tertiaryTextColor: '#c9c4bc',
   tertiaryBorderColor: '#36332e',
-  lineColor: '#9b968e',
+  lineColor: '#a6a098',
   textColor: '#eceae6',
-  mainBkg: '#1e1c1a',
-  nodeBorder: '#524d45',
-  clusterBkg: '#252320',
-  clusterBorder: '#36332e',
+  labelTextColor: '#eceae6',
+  mainBkg: '#252320',
+  nodeBorder: '#5a544b',
+  clusterBkg: '#282521',
+  clusterBorder: '#454039',
   titleColor: '#eceae6',
   edgeLabelBackground: '#1e1c1a',
+  noteBkgColor: '#332e27',
+  noteTextColor: '#eceae6',
+  noteBorderColor: '#635b4f',
+  altSectionBkgColor: '#2c2824',
+  sectionBkgColor: '#23201d',
+  doneTaskBkgColor: '#2f4b3b',
+  doneTaskBorderColor: '#609174',
+  activeTaskBkgColor: '#303f52',
+  activeTaskBorderColor: '#6f8ab0',
+  critBkgColor: '#522e2b',
+  critBorderColor: '#a86059',
+  excludeBkgColor: '#3a3630',
+  taskTextColor: '#eceae6',
+  taskTextOutsideColor: '#eceae6',
+  taskTextLightColor: '#eceae6',
+  taskTextDarkColor: '#eceae6',
+  attributeBackgroundColorOdd: '#272420',
+  attributeBackgroundColorEven: '#1e1c1a',
   fontFamily: MERMAID_FONT_FAMILY,
 };
 
@@ -594,6 +619,7 @@ const ChatMermaidBlockInner = ({
   const [error, setError] = useState<string | null>(null);
   const [colorMode, setColorMode] = useState<ColorMode>(getDocumentColorMode);
   const [modalOpen, setModalOpen] = useState(false);
+  const [modalZoom, setModalZoom] = useState(1);
   const [containerVisible, setContainerVisible] = useState(true);
 
   const modalTitleId = useId();
@@ -660,6 +686,7 @@ const ChatMermaidBlockInner = ({
 
   useEffect(() => {
     setModalOpen(false);
+    setModalZoom(1);
   }, [source, closed]);
 
   useEffect(() => {
@@ -695,7 +722,13 @@ const ChatMermaidBlockInner = ({
           startOnLoad: false,
           securityLevel: 'strict',
           suppressErrorRendering: true,
+          darkMode: colorMode === 'dark',
           theme: 'base',
+          htmlLabels: false,
+          flowchart: { htmlLabels: false },
+          class: { htmlLabels: false },
+          state: { htmlLabels: false } as Record<string, unknown>,
+          mindmap: { htmlLabels: false } as Record<string, unknown>,
           themeVariables:
             colorMode === 'dark' ? DARK_PAPER_THEME_VARIABLES : PAPER_THEME_VARIABLES,
         });
@@ -868,7 +901,10 @@ const ChatMermaidBlockInner = ({
             type="button"
             className="aiwb-mermaid__zoom"
             aria-label="放大查看图表"
-            onClick={() => setModalOpen(true)}
+            onClick={() => {
+              setModalZoom(1);
+              setModalOpen(true);
+            }}
           >
             <FigmaIcon name="expand" size={14} aria-hidden={true} />
             <span>放大查看</span>
@@ -899,21 +935,60 @@ const ChatMermaidBlockInner = ({
                 <div ref={dialogContainerRef} className="aiwb-mermaid__modal-dialog">
                   <div className="aiwb-mermaid__modal-head">
                     <h2 id={modalTitleId} className="aiwb-mermaid__modal-title">图表预览</h2>
-                    <button
-                      ref={closeButtonRef}
-                      type="button"
-                      className="aiwb-mermaid__modal-close"
-                      aria-label="关闭预览"
-                      onClick={() => setModalOpen(false)}
-                    >
-                      <CloseIcon size={14} strokeWidth={2} />
-                      <span>关闭预览</span>
-                    </button>
+                    <div className="aiwb-mermaid__modal-controls">
+                      <button
+                        type="button"
+                        className="aiwb-mermaid__modal-ctrl"
+                        aria-label="缩小图表"
+                        disabled={modalZoom <= 0.5}
+                        onClick={() => setModalZoom((z) => Math.max(0.5, Number((z - 0.25).toFixed(2))))}
+                      >
+                        缩小
+                      </button>
+                      <span className="aiwb-mermaid__modal-zoom-val" aria-live="polite">
+                        {Math.round(modalZoom * 100)}%
+                      </span>
+                      <button
+                        type="button"
+                        className="aiwb-mermaid__modal-ctrl"
+                        aria-label="放大图表"
+                        disabled={modalZoom >= 3}
+                        onClick={() => setModalZoom((z) => Math.min(3, Number((z + 0.25).toFixed(2))))}
+                      >
+                        放大
+                      </button>
+                      <button
+                        type="button"
+                        className="aiwb-mermaid__modal-ctrl"
+                        aria-label="重置缩放"
+                        disabled={modalZoom === 1}
+                        onClick={() => setModalZoom(1)}
+                      >
+                        重置
+                      </button>
+                      <button
+                        ref={closeButtonRef}
+                        type="button"
+                        className="aiwb-mermaid__modal-close"
+                        aria-label="关闭预览"
+                        onClick={() => setModalOpen(false)}
+                      >
+                        <CloseIcon size={14} strokeWidth={2} />
+                        <span>关闭预览</span>
+                      </button>
+                    </div>
                   </div>
-                  <div
-                    className="aiwb-mermaid__modal-body aiwb-scroll"
-                    dangerouslySetInnerHTML={{ __html: modalSvg }}
-                  />
+                  <div className="aiwb-mermaid__modal-body aiwb-scroll">
+                    <div
+                      className="aiwb-mermaid__modal-canvas"
+                      style={
+                        modalZoom === 1
+                          ? undefined
+                          : { transform: `scale(${modalZoom})`, transformOrigin: 'top left' }
+                      }
+                      dangerouslySetInnerHTML={{ __html: modalSvg }}
+                    />
+                  </div>
                 </div>
               </dialog>,
               document.body,

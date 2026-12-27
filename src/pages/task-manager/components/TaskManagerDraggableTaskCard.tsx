@@ -1,6 +1,7 @@
 import React from 'react';
 import { Popconfirm } from 'antd';
 import { DSGhostButton, DSTag } from '../../../components/design-system';
+import { stripMarkdownToPlainText } from '../../../utils/markdownPlainText';
 import dayjs from 'dayjs';
 import type {
   DraggableProvidedDragHandleProps,
@@ -145,7 +146,7 @@ const TaskManagerDraggableTaskCard = React.forwardRef<HTMLElement, TaskManagerDr
           <div className="task-manager-task-card__title-wrap">
             <h3 className="task-manager-task-card__title">{task.title}</h3>
             {task.description && !compact ? (
-              <p className="task-manager-task-card__description">{task.description}</p>
+              <p className="task-manager-task-card__description">{stripMarkdownToPlainText(task.description)}</p>
             ) : null}
           </div>
         </div>
@@ -235,22 +236,52 @@ const TaskManagerDraggableTaskCard = React.forwardRef<HTMLElement, TaskManagerDr
           title="编辑"
           aria-label="编辑"
         />
-        {onDelete ? (
-          <Popconfirm
-            title="确定删除此任务吗？"
-            onConfirm={(event) => {
-              event?.stopPropagation();
-              return onDelete(task);
-            }}
-            onCancel={(event) => event?.stopPropagation()}
-            okText="删除"
-            cancelText="取消"
-            okButtonProps={{ danger: true }}
-            classNames={{ root: 'task-manager-paper-popconfirm' }}
-          >
-            <DSGhostButton size="sm" iconOnly icon="trash" intent="danger" title="删除" aria-label="删除" />
-          </Popconfirm>
-        ) : null}
+        {onDelete ? (() => {
+          const isRecurringOccurrence = task.occurrenceMeta?.source === 'resolved-recurring-occurrence';
+          const isRecurringTemplate = task.dateMode === 'recurring' && !task.occurrenceMeta;
+          return (
+            <Popconfirm
+              title={
+                isRecurringOccurrence
+                  ? '跳过此次重复日程？'
+                  : isRecurringTemplate
+                    ? '删除整条重复规则？'
+                    : '确定删除此任务吗？'
+              }
+              description={
+                isRecurringOccurrence
+                  ? '仅跳过本次日程，不影响整条重复规则。'
+                  : isRecurringTemplate
+                    ? '将删除该重复任务规则及相关未来日程。'
+                    : undefined
+              }
+              onConfirm={(event) => {
+                event?.stopPropagation();
+                return onDelete(task);
+              }}
+              onCancel={(event) => event?.stopPropagation()}
+              okText={
+                isRecurringOccurrence
+                  ? '跳过此次'
+                  : isRecurringTemplate
+                    ? '删除规则'
+                    : '删除'
+              }
+              cancelText="取消"
+              okButtonProps={{ danger: true }}
+              classNames={{ root: 'task-manager-paper-popconfirm' }}
+            >
+              <DSGhostButton
+                size="sm"
+                iconOnly
+                icon="trash"
+                intent="danger"
+                title={isRecurringOccurrence ? '跳过此次重复日程' : isRecurringTemplate ? '删除重复规则' : '删除'}
+                aria-label={isRecurringOccurrence ? '跳过此次重复日程' : isRecurringTemplate ? '删除重复规则' : '删除'}
+              />
+            </Popconfirm>
+          );
+        })() : null}
       </div>
     </article>
   );

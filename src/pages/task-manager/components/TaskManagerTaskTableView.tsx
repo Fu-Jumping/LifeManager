@@ -1,7 +1,8 @@
 import React, { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { App, Dropdown, Popconfirm, message as staticMessage, type MenuProps } from 'antd';
-import { DSButton, DSGhostButton, FigmaIcon } from '../../../components/design-system';
+import { DSButton, DSGhostButton, DSTag, FigmaIcon } from '../../../components/design-system';
 import { paperFloatingPanelClassNames } from '../../../components/paper/paperFloatingPanel';
+import { stripMarkdownToPlainText } from '../../../utils/markdownPlainText';
 import dayjs from 'dayjs';
 import type { AppSettings, Task, TaskStatus } from '../../../types';
 import { setProjectTaskStatus } from '../../../commands/taskProgress';
@@ -311,18 +312,25 @@ const TaskManagerTaskTableRow = memo<TaskManagerTaskTableRowProps>(({
           aria-hidden="true"
         />
         <div className="task-manager-table-row__copy">
-          <button
-            type="button"
-            className="task-manager-table-row__title"
-            onClick={(event) => {
-              event.stopPropagation();
-              onView(task);
-            }}
-          >
-            {task.title}
-          </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="task-manager-table-row__title"
+              onClick={(event) => {
+                event.stopPropagation();
+                onView(task);
+              }}
+            >
+              {task.title}
+            </button>
+            {isRecurringTemplate ? (
+              <DSTag size="sm" color="purple" icon="sync">重复规则</DSTag>
+            ) : isRecurringOccurrence ? (
+              <DSTag size="sm" color="grey">重复日程</DSTag>
+            ) : null}
+          </div>
           {task.description ? (
-            <p className="task-manager-table-row__description">{task.description}</p>
+            <p className="task-manager-table-row__description">{stripMarkdownToPlainText(task.description)}</p>
           ) : null}
         </div>
       </div>
@@ -416,13 +424,32 @@ const TaskManagerTaskTableRow = memo<TaskManagerTaskTableRowProps>(({
             onClick={() => onEdit(task)}
           />
           <Popconfirm
-            title={isRecurringOccurrence ? '确定跳过此次重复日程吗？' : '确定删除此任务吗？'}
+            title={
+              isRecurringOccurrence
+                ? '确定跳过此次重复日程吗？'
+                : isRecurringTemplate
+                  ? '删除整条重复规则？'
+                  : '确定删除此任务吗？'
+            }
+            description={
+              isRecurringOccurrence
+                ? '仅跳过本次日程，不影响整条重复规则。'
+                : isRecurringTemplate
+                  ? '将删除该重复任务规则及相关未来日程。'
+                  : undefined
+            }
             onConfirm={(event) => {
               event?.stopPropagation();
               return onDelete(task);
             }}
             onCancel={(event) => event?.stopPropagation()}
-            okText={isRecurringOccurrence ? '跳过此次' : '删除'}
+            okText={
+              isRecurringOccurrence
+                ? '跳过此次'
+                : isRecurringTemplate
+                  ? '删除规则'
+                  : '删除'
+            }
             cancelText="取消"
             okButtonProps={{ danger: true }}
             classNames={{ root: paperFloatingPanelClassNames.popconfirm }}
@@ -432,8 +459,20 @@ const TaskManagerTaskTableRow = memo<TaskManagerTaskTableRowProps>(({
               iconOnly
               icon="trash"
               intent="danger"
-              aria-label={isRecurringOccurrence ? '跳过此次重复日程' : '删除'}
-              title={isRecurringOccurrence ? '跳过此次重复日程' : '删除'}
+              aria-label={
+                isRecurringOccurrence
+                  ? '跳过此次重复日程'
+                  : isRecurringTemplate
+                    ? '删除重复规则'
+                    : '删除'
+              }
+              title={
+                isRecurringOccurrence
+                  ? '跳过此次重复日程'
+                  : isRecurringTemplate
+                    ? '删除重复规则'
+                    : '删除'
+              }
             />
           </Popconfirm>
         </div>

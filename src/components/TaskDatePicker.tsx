@@ -1,7 +1,8 @@
 import React, { Suspense, lazy, useEffect, useMemo, useState } from 'react';
-import { DatePicker, Typography } from 'antd';
+import { DatePicker, Popconfirm, Typography } from 'antd';
 import dayjs from 'dayjs';
 import { DB_UPDATED_EVENT, getDB } from '../services/db';
+import { paperFloatingPanelClassNames } from './paper/paperFloatingPanel';
 import type { AppSettings, DBData } from '../types';
 import { formatMonthDay } from '../utils/dateFormatting';
 import { normalizeDayStartHour } from '../utils/logicalDate';
@@ -121,12 +122,57 @@ const TaskDatePicker: React.FC<TaskDatePickerProps> = ({
     return <Text type="secondary">无日期</Text>;
   };
 
+  const isRecurringValue = value?.dateMode === 'recurring';
+
+  const renderQuickAction = (
+    type: 'today' | 'tomorrow' | 'none',
+    node: React.ReactElement,
+  ) => {
+    if (!isRecurringValue) {
+      return node;
+    }
+    return (
+      <Popconfirm
+        title="改为单日任务？"
+        description="将取消重复规则，保存后历史打卡记录会被清除。"
+        okText="仍要更改"
+        cancelText="保留重复"
+        okButtonProps={{ danger: true }}
+        onConfirm={() => handleQuickSelect(type)}
+        classNames={{ root: paperFloatingPanelClassNames.popconfirm }}
+      >
+        {node}
+      </Popconfirm>
+    );
+  };
+
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
       <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-        <DSButton intent="solid" mode="outlined" size="sm" onClick={() => handleQuickSelect('today')}>今天</DSButton>
-        <DSButton intent="solid" mode="outlined" size="sm" onClick={() => handleQuickSelect('tomorrow')}>明天</DSButton>
-        {!singleDateOnly ? (
+        {renderQuickAction(
+          'today',
+          <DSButton
+            intent="solid"
+            mode="outlined"
+            size="sm"
+            onClick={isRecurringValue ? undefined : () => handleQuickSelect('today')}
+          >
+            今天
+          </DSButton>,
+        )}
+        {renderQuickAction(
+          'tomorrow',
+          <DSButton
+            intent="solid"
+            mode="outlined"
+            size="sm"
+            onClick={isRecurringValue ? undefined : () => handleQuickSelect('tomorrow')}
+          >
+            明天
+          </DSButton>,
+        )}
+        {!singleDateOnly ? renderQuickAction(
+          'none',
           <DSGhostButton
             iconOnly
             size="sm"
@@ -134,8 +180,8 @@ const TaskDatePicker: React.FC<TaskDatePickerProps> = ({
             aria-label="清除日期"
             title="清除日期"
             disabled={!value?.startDate}
-            onClick={() => handleQuickSelect('none')}
-          />
+            onClick={isRecurringValue ? undefined : () => handleQuickSelect('none')}
+          />,
         ) : null}
       </div>
 

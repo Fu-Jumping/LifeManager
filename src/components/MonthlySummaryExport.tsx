@@ -2,6 +2,7 @@ import React, { useMemo } from 'react';
 import dayjs from 'dayjs';
 import { getProjectDateSummary, getProjectStatus } from '../services/projectRules';
 import { resolveTaskProgressMetrics } from '../services/taskProgressMetrics';
+import { formatLogicalDate, isValidCalendarDate } from '../utils/logicalDate';
 import { useTheme, type ThemeMode } from '../context/ThemeContext';
 import type { Task } from '../types';
 import {
@@ -39,6 +40,7 @@ export interface MonthlySummaryExportProps {
     avgFocus: number;
     completionRate: string;
     completionDetail?: string;
+    elapsedDays?: number;
   };
   dailyFocus: { date: string; value: number; label: string }[];
   tagDistribution: { name: string; value: number }[];
@@ -73,6 +75,7 @@ export interface MonthlySummaryExportProps {
   username?: string;
   dayStartHour?: number;
   startOfWeek?: 0 | 1;
+  logicalToday?: string;
 }
 
 const MonthlySummaryExport: React.FC<MonthlySummaryExportProps> = ({
@@ -90,6 +93,7 @@ const MonthlySummaryExport: React.FC<MonthlySummaryExportProps> = ({
   username: _username = '用户',
   dayStartHour = 0,
   startOfWeek = 1,
+  logicalToday,
 }) => {
   const themeCtx = useTheme();
   const resolvedTheme = resolveExportTheme(theme, themeCtx.currentTheme);
@@ -100,6 +104,15 @@ const MonthlySummaryExport: React.FC<MonthlySummaryExportProps> = ({
   );
 
   const dayCount = computeInclusiveDayCount(startDate, endDate);
+  const elapsedDays = stats.elapsedDays !== undefined && stats.elapsedDays > 0 && stats.elapsedDays < dayCount
+    ? stats.elapsedDays
+    : undefined;
+  const effectiveToday = useMemo(() => {
+    const resolvedToday = logicalToday && isValidCalendarDate(logicalToday)
+      ? logicalToday
+      : formatLogicalDate(new Date(), dayStartHour);
+    return endDate > resolvedToday ? resolvedToday : endDate;
+  }, [dayStartHour, endDate, logicalToday]);
   const parsedStart = dayjs(startDate);
   const issueBadge = parsedStart.isValid() ? parsedStart.format('YYYY 年 MM 月刊') : '月刊';
 
@@ -117,13 +130,13 @@ const MonthlySummaryExport: React.FC<MonthlySummaryExportProps> = ({
       (progressTasks || [])
         .map((task) => ({
           task,
-          metrics: resolveTaskProgressMetrics(task, endDate, dayStartHour),
+          metrics: resolveTaskProgressMetrics(task, effectiveToday, dayStartHour),
         }))
         .filter(
           (item): item is { task: Task & { trend?: number[] }; metrics: NonNullable<ReturnType<typeof resolveTaskProgressMetrics>> } =>
             item.metrics !== null,
         ),
-    [dayStartHour, endDate, progressTasks],
+    [dayStartHour, effectiveToday, progressTasks],
   );
 
   const hasHealthSummary = Boolean(
@@ -162,7 +175,9 @@ const MonthlySummaryExport: React.FC<MonthlySummaryExportProps> = ({
             <span className="lm-export-kpi-cell__value">
               <ExportDurationValue minutes={stats.totalFocus} />
             </span>
-            <span className="lm-export-kpi-cell__sub">共 {dayCount} 天</span>
+            <span className="lm-export-kpi-cell__sub">
+              {elapsedDays !== undefined ? `已过 ${elapsedDays}/${dayCount} 天` : `共 ${dayCount} 天`}
+            </span>
           </div>
         </div>
         <div className="lm-export-kpi-cell">
@@ -171,7 +186,9 @@ const MonthlySummaryExport: React.FC<MonthlySummaryExportProps> = ({
             <span className="lm-export-kpi-cell__value">
               <ExportDurationValue minutes={stats.avgFocus} />
             </span>
-            <span className="lm-export-kpi-cell__sub">每日均值</span>
+            <span className="lm-export-kpi-cell__sub">
+              {elapsedDays !== undefined ? `已过 ${elapsedDays}/${dayCount} 天均值` : '每日均值'}
+            </span>
           </div>
         </div>
         <div className="lm-export-kpi-cell">
@@ -226,7 +243,12 @@ const MonthlySummaryExport: React.FC<MonthlySummaryExportProps> = ({
             虚线为日均 {formatExportDurationPlain(stats.avgFocus)}
           </span>
         </div>
-        <AreaTrendChart days={dailyFocus} palette={palette} gradientId="lm-export-monthly-area" />
+        <AreaTrendChart
+          days={dailyFocus}
+          avgMinutes={stats.avgFocus}
+          palette={palette}
+          gradientId="lm-export-monthly-area"
+        />
       </section>
 
       {habits.length > 0 ? (
@@ -270,8 +292,8 @@ const MonthlySummaryExport: React.FC<MonthlySummaryExportProps> = ({
           <div className="lm-export-projects-grid">
             {resolvedProjects.map(({ task, metrics }) => {
               const pct = Math.max(0, Math.min(100, Math.round(metrics.percent)));
-              const status = getProjectStatus(task, endDate, dayStartHour);
-              const dateSummary = getProjectDateSummary(task, endDate, dayStartHour);
+              const status = getProjectStatus(task, effectiveToday, dayStartHour);
+              const dateSummary = getProjectDateSummary(task, effectiveToday, dayStartHour);
               return (
                 <div className="lm-export-project-card" key={task.id} data-project-status={status}>
                   <div className="lm-export-project-card__top">

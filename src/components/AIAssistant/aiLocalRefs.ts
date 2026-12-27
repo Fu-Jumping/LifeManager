@@ -1,4 +1,5 @@
 import { readRawDbSnapshot } from '../../services/dbSnapshot';
+import { stripMarkdownToPlainText } from '../../utils/markdownPlainText';
 import type { FileNode } from '../../types/electronApi';
 import type { AIAttachedLocalRef } from '../../types/ai';
 
@@ -34,15 +35,15 @@ const stripPlainText = (raw: string | undefined, maxLen = 120): string | undefin
   if (!raw || typeof raw !== 'string') {
     return undefined;
   }
-  const plain = raw
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/[#>*_`~[\]()]+/g, ' ')
+  const plain = stripMarkdownToPlainText(raw)
+    .replace(/(?:lifemanager-file|local-media|file):\/\/\S+/gi, '')
     .replace(/\s+/g, ' ')
     .trim();
   if (!plain) {
     return undefined;
   }
-  return plain.length > maxLen ? `${plain.slice(0, maxLen)}…` : plain;
+  const codePoints = Array.from(plain);
+  return codePoints.length > maxLen ? `${codePoints.slice(0, maxLen).join('')}…` : plain;
 };
 
 const flattenMarkdownNodes = (

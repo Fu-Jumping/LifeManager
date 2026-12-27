@@ -1,11 +1,13 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { App, Popconfirm, message as staticMessage } from 'antd';
 import dayjs from 'dayjs';
 import { isImeComposingEvent } from '../../../utils/interactionGuards';
 import { hasVisibleAntdOverlay } from '../../../utils/overlayVisibility';
 import { applyTaskProgress, setProjectTaskStatus } from '../../../commands/taskProgress';
-import { DSTextarea, DSTodoCheck, FigmaIcon } from '../../../components/design-system';
+import { DSTodoCheck, FigmaIcon } from '../../../components/design-system';
 import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
+
+const MarkdownEditor = lazy(() => import('../../../components/MarkdownEditor'));
 import {
   PROJECT_KIND_META,
   PROJECT_STATUS_META,
@@ -652,34 +654,46 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
           />
         </div>
 
-        <DSTextarea
-          wrapperClassName="task-manager-inspector__desc-wrap"
-          className="task-manager-inspector__desc"
+        <div
+          className="task-manager-inspector__desc-wrap"
           aria-label="任务说明"
-          placeholder={isRecurringTemplate ? '重复规则任务请点击右上角「完整编辑」修改说明…' : '添加备注、复盘要点或子任务…'}
-          autoSize={{ minRows: 3, maxRows: 12 }}
-          resizable={false}
-          value={descDraft}
-          readOnly={isRecurringTemplate}
-          onChange={(event) => {
-            setDescDraft(event.target.value);
-            if (descDebounceRef.current !== null) {
-              window.clearTimeout(descDebounceRef.current);
-              descDebounceRef.current = null;
-            }
-            if (!isRecurringTemplate && !acting) {
-              descDebounceRef.current = window.setTimeout(() => {
-                descDebounceRef.current = null;
-                const nextDesc = descDraftRef.current;
-                const baseline = latestTaskRef.current;
-                if (baseline && nextDesc !== (baseline.description ?? '')) {
-                  void runTaskUpdate((base) => ({ ...base, description: nextDesc || undefined }));
-                }
-              }, 450);
+          onBlurCapture={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+              commitDescription();
             }
           }}
-          onBlur={commitDescription}
-        />
+        >
+          <Suspense fallback={<div className="task-manager-inspector__desc-loading">正在准备编辑器…</div>}>
+            <MarkdownEditor
+              value={descDraft}
+              height="auto"
+              preview={isRecurringTemplate ? 'preview' : 'live'}
+              readOnly={isRecurringTemplate}
+              hideToolbar={isRecurringTemplate}
+              collapsibleToolbar={!isRecurringTemplate}
+              placeholder={isRecurringTemplate ? '重复规则任务请点击右上角「完整编辑」修改说明…' : '添加备注、复盘要点或子任务…'}
+              onChange={(nextVal) => {
+                const nextDesc = nextVal ?? '';
+                descDraftRef.current = nextDesc;
+                setDescDraft(nextDesc);
+                if (descDebounceRef.current !== null) {
+                  window.clearTimeout(descDebounceRef.current);
+                  descDebounceRef.current = null;
+                }
+                if (!isRecurringTemplate && !acting) {
+                  descDebounceRef.current = window.setTimeout(() => {
+                    descDebounceRef.current = null;
+                    const latestDesc = descDraftRef.current;
+                    const baseline = latestTaskRef.current;
+                    if (baseline && latestDesc !== (baseline.description ?? '')) {
+                      void runTaskUpdate((base) => ({ ...base, description: latestDesc || undefined }));
+                    }
+                  }, 450);
+                }
+              }}
+            />
+          </Suspense>
+        </div>
 
         {isRecurringTemplate ? (
           <div className="task-manager-inspector__notice" role="note">

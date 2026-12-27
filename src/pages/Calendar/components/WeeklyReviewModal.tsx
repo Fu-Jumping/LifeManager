@@ -22,6 +22,8 @@ import { buildNonProjectTaskRangeSummary, getTaskDateRangeViews } from '../../..
 import MarkdownEditor from '../../../components/MarkdownEditor';
 import { PaperModal } from '../../../components/paper/Paper';
 import { DSButton, DSCheckbox, DSGhostButton, DSTag, DSTextarea, FigmaIcon } from '../../../components/design-system';
+import { ExportMarkdownContent } from '../../../components/summary-export/ExportMarkdownContent';
+import { getExportPalette } from '../../../components/summary-export/exportThemeTokens';
 import { formatDuration, formatWeekday } from '../../../utils/timeUtils';
 import { resolveLogicalDate } from '../../../utils/logicalDate';
 import { getWeekRange } from '../utils';
@@ -188,6 +190,10 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
     onOpenAIAssistant,
 }) => {
     const { currentTheme, resolvedColorMode } = useTheme();
+    const previewPalette = useMemo(
+        () => getExportPalette(currentTheme, resolvedColorMode),
+        [currentTheme, resolvedColorMode],
+    );
     const { message, modal } = App.useApp();
     const [data, setData] = useState<DBData | null>(null);
     const [content, setContent] = useState('');
@@ -1449,8 +1455,27 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                                                                     }}
                                                                 />
                                                                 <Popconfirm
-                                                                    title="确定删除吗？"
-                                                                    okText="删除"
+                                                                    title={
+                                                                        item.occurrenceMeta
+                                                                            ? '跳过此次重复日程？'
+                                                                            : item.dateMode === 'recurring'
+                                                                                ? '删除整条重复规则？'
+                                                                                : '确定删除此任务吗？'
+                                                                    }
+                                                                    description={
+                                                                        item.occurrenceMeta
+                                                                            ? '仅跳过本次日程，不影响整条重复规则。'
+                                                                            : item.dateMode === 'recurring'
+                                                                                ? '将删除该重复任务规则及相关未来日程。'
+                                                                                : undefined
+                                                                    }
+                                                                    okText={
+                                                                        item.occurrenceMeta
+                                                                            ? '跳过此次'
+                                                                            : item.dateMode === 'recurring'
+                                                                                ? '删除规则'
+                                                                                : '删除'
+                                                                    }
                                                                     cancelText="取消"
                                                                     okButtonProps={{ danger: true, loading: pendingTaskIds.has(item.id), disabled: pendingTaskIds.has(item.id) }}
                                                                     onConfirm={() => handleTaskDelete(item.id)}
@@ -1560,14 +1585,13 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                                 复盘记录
                             </div>
                             <div className="markdown-body" style={{ fontSize: 13, color: 'var(--lm-ds-label-secondary)', lineHeight: 1.6 }}>
-                                {content ? (
-                                    <div>
-                                        {content.split('\n').map((line, i) => (
-                                            <p key={i} style={{ margin: '4px 0', minHeight: line.trim() ? 'auto' : '1em' }}>
-                                                {line}
-                                            </p>
-                                        ))}
-                                    </div>
+                                {content.trim() ? (
+                                    <ExportMarkdownContent
+                                        markdown={content}
+                                        palette={previewPalette}
+                                        compact
+                                        useInlinePaletteVars
+                                    />
                                 ) : (
                                     <Text type="secondary" italic>暂无内容</Text>
                                 )}
@@ -1580,13 +1604,35 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                                     <span style={{ width: 4, height: 16, background: 'var(--lm-ds-success-base)', borderRadius: 2, marginRight: 8 }}></span>
                                     下周计划
                                 </div>
-                                <div style={{ fontSize: 13, color: 'var(--lm-ds-label-secondary)' }}>
-                                    {previewNextWeekPlanDocument.split('\n').map((line, i) => (
-                                        <div key={i} style={{ display: 'flex', alignItems: 'start', marginBottom: 4 }}>
-                                            <span style={{ marginRight: 8, color: 'var(--lm-ds-label-tertiary)' }}>{line.startsWith('- [') ? '•' : ''}</span>
-                                            <span>{line.replace(/^- \[(?:\d{2}-\d{2}|待定)\]\s/, '').replace(/^[-*]\s/, '')}</span>
-                                        </div>
-                                    ))}
+                                <div style={{ fontSize: 13, color: 'var(--lm-ds-label-secondary)', display: 'flex', flexDirection: 'column', gap: 6 }}>
+                                    {previewNextWeekPlanDocument.split(/\r?\n/).map((line, i) => {
+                                        const trimmed = line.trim();
+                                        if (!trimmed) return null;
+                                        const taskMatch = NEXT_WEEK_TASK_LINE_CAPTURE_REGEX.exec(trimmed);
+                                        if (taskMatch) {
+                                            return (
+                                                <div key={i} style={{ display: 'flex', alignItems: 'flex-start', gap: 6 }}>
+                                                    <span style={{ color: 'var(--lm-ds-label-tertiary)', flexShrink: 0 }}>•</span>
+                                                    <span style={{ fontVariantNumeric: 'tabular-nums', color: 'var(--lm-ds-label-tertiary)', flexShrink: 0 }}>
+                                                        [{taskMatch[1]}]
+                                                    </span>
+                                                    <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>{taskMatch[2]}</span>
+                                                </div>
+                                            );
+                                        }
+                                        if (trimmed === NEXT_WEEK_PLAN_NOTES_HEADER) {
+                                            return (
+                                                <div key={i} style={{ fontWeight: 600, color: 'var(--lm-ds-label-primary)', marginTop: 4 }}>
+                                                    {trimmed}
+                                                </div>
+                                            );
+                                        }
+                                        return (
+                                            <div key={i} style={{ overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' }}>
+                                                {line}
+                                            </div>
+                                        );
+                                    })}
                                 </div>
                             </div>
                         )}

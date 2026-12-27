@@ -237,6 +237,10 @@ export function useTaskManagerActions({
           await onRefreshData?.();
           return;
         }
+        if (targetTask.dateMode === 'recurring' && !targetTask.occurrenceMeta) {
+          onWarning?.('重复规则模板不支持直接拖拽更改分类，请打开编辑弹窗修改规则');
+          return;
+        }
         const patchResult = await updateTaskFields(targetTask.id, { scene: nextScene });
         if (patchResult.tasks) {
           setTasks(patchResult.tasks);
@@ -338,6 +342,11 @@ export function useTaskManagerActions({
         return;
       }
 
+      if (targetTask.dateMode === 'recurring' && !targetTask.occurrenceMeta) {
+        onWarning?.('重复规则模板不支持直接拖拽更改象限，请打开编辑弹窗修改规则');
+        return;
+      }
+
       const patchResult = await updateTaskFields(targetTask.id, { quadrant: newQuadrant });
       if (patchResult.tasks) {
         setTasks(patchResult.tasks);
@@ -348,7 +357,7 @@ export function useTaskManagerActions({
     } finally {
       updatingTaskIdsRef.current.delete(draggableId);
     }
-  }, [findTargetTask, onError, onRefreshData, setTasks]);
+  }, [findTargetTask, onError, onRefreshData, onWarning, setTasks]);
 
   return {
     handleTaskUpdate,
