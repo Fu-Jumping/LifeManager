@@ -103,6 +103,18 @@ export interface McpHttpHandler {
 const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
   Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 
+const hasAnyAllowedGroup = (allowedGroups: readonly string[] | undefined): boolean =>
+  allowedGroups === undefined || allowedGroups.length > 0;
+
+const intersectDomainGroups = (
+  left: McpToolDomainGroup,
+  right: McpToolDomainGroup,
+): McpToolDomainGroup | null => {
+  if (left === 'all') return right;
+  if (right === 'all') return left;
+  return left === right ? left : null;
+};
+
 const normalizeGroup = (raw: unknown, fallback: McpToolDomainGroup): McpToolDomainGroup | null => {
   if (raw === undefined || raw === null || raw === '') {
     return fallback;
@@ -715,12 +727,31 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
         );
 
         const fallbackGroup = context.hasExplicitQueryGroup
-          ? context.queryGroup
+          ? (context.session
+              ? intersectDomainGroups(context.session.group, context.queryGroup)
+              : context.queryGroup)
           : (context.session?.group ?? context.queryGroup);
+        if (!fallbackGroup) {
+          return {
+            response: jsonRpcSuccess(rpcId, {
+              tools: [],
+            }),
+          };
+        }
         const requestedGroup = normalizeGroup(params.group, fallbackGroup);
         if (!requestedGroup) {
           return {
             response: jsonRpcError(rpcId, -32602, '无效的 tools/list 分组参数 group'),
+          };
+        }
+        const effectiveListGroup = context.session
+          ? intersectDomainGroups(context.session.group, requestedGroup)
+          : requestedGroup;
+        if (!effectiveListGroup) {
+          return {
+            response: jsonRpcSuccess(rpcId, {
+              tools: [],
+            }),
           };
         }
 
@@ -732,7 +763,7 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
             }
             return (
               isToolAllowedByGroups(def.name, effectiveAllowedGroups)
-              && matchToolDomainGroup(def.name, requestedGroup)
+              && matchToolDomainGroup(def.name, effectiveListGroup)
             );
           })
           .map((def) => {
@@ -753,9 +784,11 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
             };
           });
 
+        const showBatchTools =
+          activeScope !== 'read' && hasAnyAllowedGroup(effectiveAllowedGroups);
         return {
           response: jsonRpcSuccess(rpcId, {
-            tools: activeScope === 'read' ? defs : [...defs, ...MCP_BATCH_META_TOOL_DEFS],
+            tools: showBatchTools ? [...defs, ...MCP_BATCH_META_TOOL_DEFS] : defs,
           }),
         };
       }
@@ -811,9 +844,30 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
         if (context.session) {
           context.session.scope = activeScope;
         }
-        const activeGroup = context.session?.group ?? context.queryGroup;
+        const intersectedGroup =
+          context.session && context.hasExplicitQueryGroup
+            ? intersectDomainGroups(context.session.group, context.queryGroup)
+            : (context.session?.group ?? context.queryGroup);
 
         if (isMcpBatchMetaToolName(rawToolName)) {
+          if (!hasAnyAllowedGroup(effectiveAllowedGroups)) {
+            const groupPayload = {
+              ok: false,
+              toolName: rawToolName,
+              mcpToolName: rawToolName,
+              riskLevel: 'R1',
+              undoAvailable: false,
+              errorCode: 'GROUP_FORBIDDEN',
+              errorMessage: `当前客户端权限组为空，不允许执行批次控制工具「${rawToolName}」`,
+            };
+            return {
+              response: jsonRpcSuccess(rpcId, {
+                content: [{ type: 'text', text: JSON.stringify(groupPayload, null, 2) }],
+                structuredContent: groupPayload,
+                isError: true,
+              }),
+            };
+          }
           if (activeScope === 'read') {
             const scopePayload = {
               ok: false,
@@ -967,7 +1021,9 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
           };
         }
 
-        if (!dryRun && !isAllowedByBridgeScope(riskLevel, activeScope)) {
+        const isReadDryRunWrite =
+          dryRun && activeScope === 'read' && (riskLevel === 'R1' || riskLevel === 'R2');
+        if (isReadDryRunWrite || (!dryRun && !isAllowedByBridgeScope(riskLevel, activeScope))) {
           const scopePayload = {
             ok: false,
             toolName,
@@ -975,7 +1031,9 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
             riskLevel,
             undoAvailable: false,
             errorCode: 'SCOPE_DENIED',
-            errorMessage: `当前作用域「${activeScope}」不允许执行 ${riskLevel} 工具「${toolName}」`,
+            errorMessage: isReadDryRunWrite
+              ? `当前作用域「${activeScope}」不允许对 ${riskLevel} 写工具「${toolName}」执行预演`
+              : `当前作用域「${activeScope}」不允许执行 ${riskLevel} 工具「${toolName}」`,
           };
           return {
             response: jsonRpcSuccess(rpcId, {
@@ -1004,6 +1062,26 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
             }),
           };
         }
+
+        if (!intersectedGroup) {
+          const groupPayload = {
+            ok: false,
+            toolName,
+            mcpToolName: toExternalMcpToolName(toolName),
+            riskLevel,
+            undoAvailable: false,
+            errorCode: 'GROUP_FORBIDDEN',
+            errorMessage: `请求分组「${context.queryGroup}」与会话分组「${context.session?.group ?? context.queryGroup}」无交集，已拒绝访问工具「${toolName}」`,
+          };
+          return {
+            response: jsonRpcSuccess(rpcId, {
+              content: [{ type: 'text', text: JSON.stringify(groupPayload, null, 2) }],
+              structuredContent: groupPayload,
+              isError: true,
+            }),
+          };
+        }
+        const activeGroup = intersectedGroup;
 
         if (!matchToolDomainGroup(toolName, activeGroup)) {
           const groupPayload = {
@@ -1111,7 +1189,7 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
         const resolvedBatchId = activeBatchId ?? execRes.batchId;
         if (autoCreatedBatch && activeBatchId) {
           if (execRes.ok) {
-            const committed = await deps.executor.commitBatch(activeBatchId);
+            const committed = await deps.executor.commitBatch(activeBatchId, { clientId: activeClientId });
             const commitWarnings = (committed as { warnings?: string[] }).warnings;
             if (Array.isArray(commitWarnings) && commitWarnings.length > 0) {
               finalWarnings = commitWarnings;

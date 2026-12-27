@@ -73,7 +73,13 @@ const executeChatMutation = async (
   try {
     await db.write();
   } catch (error) {
-    db.data = previousData;
+    db.data = {
+      ...db.data,
+      aiChatSessions: previousData.aiChatSessions,
+      aiChatMessages: previousData.aiChatMessages,
+      aiActionProposals: previousData.aiActionProposals,
+      aiActionExecutions: previousData.aiActionExecutions,
+    };
     throw error;
   }
 

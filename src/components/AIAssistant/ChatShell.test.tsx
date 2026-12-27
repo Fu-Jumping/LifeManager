@@ -870,4 +870,193 @@ describe('ChatShell 边界与极限加固（防抢滚动 / 内层滚动 / Resize
       /\.aiwb-dock__list\s*\{[^}]*min-height:\s*0;[^}]*overflow-y:\s*auto;/s,
     );
   });
+
+  it('AI-126: ignores header double click originating inside .aiwb-ctx-pop or [role="dialog"]', () => {
+    const onHeaderDoubleClick = vi.fn();
+    render(
+      <ChatShell
+        header={
+          <div>
+            <div className="aiwb-ctx-pop" data-testid="ctx-pop-text">已读明细文字</div>
+            <div role="dialog" data-testid="hdr-dialog-text">对话框文字</div>
+            <div data-testid="hdr-blank">空白区</div>
+          </div>
+        }
+        onHeaderDoubleClick={onHeaderDoubleClick}
+        stream={<div>Stream</div>}
+        inspector={<div>Inspector</div>}
+        inspectorOpen={false}
+        composer={<div>Composer</div>}
+      />,
+    );
+
+    fireEvent.doubleClick(screen.getByTestId('ctx-pop-text'));
+    fireEvent.doubleClick(screen.getByTestId('hdr-dialog-text'));
+    expect(onHeaderDoubleClick).not.toHaveBeenCalled();
+
+    fireEvent.doubleClick(screen.getByTestId('hdr-blank'));
+    expect(onHeaderDoubleClick).toHaveBeenCalledTimes(1);
+  });
+
+  it('AI-127: does not persist width on click without movement, reverts on pointercancel, and updates aria-valuemax dynamically', () => {
+    window.localStorage.setItem(AI_CHAT_INSPECTOR_WIDTH_STORAGE_KEY, '520');
+    const rectSpy = vi
+      .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+      .mockImplementation(function (this: HTMLElement) {
+        const w = this.classList.contains('aiwb-workbench-body') ? 770 : 300;
+        return {
+          width: w,
+          height: 600,
+          top: 0,
+          left: 0,
+          right: w,
+          bottom: 600,
+          x: 0,
+          y: 0,
+          toJSON: () => ({}),
+        } as DOMRect;
+      });
+
+    try {
+      render(
+        <ChatShell
+          header={<div>Header</div>}
+          stream={<div>Stream</div>}
+          inspector={<div>Inspector</div>}
+          inspectorOpen
+          composer={<div>Composer</div>}
+        />,
+      );
+
+      const rightResizer = screen.getByTestId('ai-inspector-resizer');
+      // 770px 容器下右栏动态上限应等于 770 - MAIN_STREAM_MIN_WIDTH(420) = 350，严格小于 520
+      expect(Number(rightResizer.getAttribute('aria-valuemax'))).toBe(350);
+
+      // 单击不移动：不得覆盖 localStorage 里保存的 520px 偏好
+      fireEvent.pointerDown(rightResizer, { clientX: 340, button: 0 });
+      act(() => {
+        dispatchWindowPointer('pointerup', 340);
+      });
+      expect(window.localStorage.getItem(AI_CHAT_INSPECTOR_WIDTH_STORAGE_KEY)).toBe('520');
+
+      // 拖拽中途 pointercancel：放弃保存并回退起始宽度
+      const beforeDrag = rightResizer.getAttribute('aria-valuenow');
+      fireEvent.pointerDown(rightResizer, { clientX: 340, button: 0 });
+      act(() => {
+        dispatchWindowPointer('pointermove', 420);
+        dispatchWindowPointer('pointercancel', 420);
+      });
+      expect(window.localStorage.getItem(AI_CHAT_INSPECTOR_WIDTH_STORAGE_KEY)).toBe('520');
+      expect(rightResizer.getAttribute('aria-valuenow')).toBe(beforeDrag);
+    } finally {
+      rectSpy.mockRestore();
+    }
+  });
+
+  it('AI-193: closes overlay inspector then overlay sidebar on Escape while deferring to dialogs/popovers, and tracks replaced stream child', () => {
+    const onCloseInspector = vi.fn();
+    const onCloseSidebar = vi.fn();
+    const observed: Element[] = [];
+    const unobserved: Element[] = [];
+    const originalRO = globalThis.ResizeObserver;
+    class MockRO {
+      observe(el: Element) { observed.push(el); }
+      unobserve(el: Element) { unobserved.push(el); }
+      disconnect() {}
+    }
+    globalThis.ResizeObserver = MockRO as unknown as typeof ResizeObserver;
+
+    const rectSpy = vi
+      .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+      .mockImplementation(function (this: HTMLElement) {
+        const w = this.classList.contains('aiwb-workbench-body') ? 700 : 300;
+        return {
+          width: w,
+          height: 600,
+          top: 0,
+          left: 0,
+          right: w,
+          bottom: 600,
+          x: 0,
+          y: 0,
+          toJSON: () => ({}),
+        } as DOMRect;
+      });
+
+    try {
+      const { rerender } = render(
+        <ChatShell
+          header={<div>Header</div>}
+          sidebar={<div>Sidebar</div>}
+          sidebarOpen
+          onCloseSidebar={onCloseSidebar}
+          onCloseInspector={onCloseInspector}
+          inspector={<div>Inspector</div>}
+          inspectorOpen
+          stream={<div key="first" data-testid="stream-child-1">First</div>}
+          composer={<div>Composer</div>}
+        />,
+      );
+
+      // 有弹层打开时让路
+      rerender(
+        <ChatShell
+          header={<div>Header</div>}
+          sidebar={<div>Sidebar</div>}
+          sidebarOpen
+          onCloseSidebar={onCloseSidebar}
+          onCloseInspector={onCloseInspector}
+          composerPopoverOpen
+          inspector={<div>Inspector</div>}
+          inspectorOpen
+          stream={<div key="first" data-testid="stream-child-1">First</div>}
+          composer={<div>Composer</div>}
+        />,
+      );
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      expect(onCloseInspector).not.toHaveBeenCalled();
+
+      // 无弹层时优先关闭详情栏，再关闭侧栏
+      rerender(
+        <ChatShell
+          header={<div>Header</div>}
+          sidebar={<div>Sidebar</div>}
+          sidebarOpen
+          onCloseSidebar={onCloseSidebar}
+          onCloseInspector={onCloseInspector}
+          inspector={<div>Inspector</div>}
+          inspectorOpen
+          stream={<div key="second" data-testid="stream-child-2">Second</div>}
+          composer={<div>Composer</div>}
+        />,
+      );
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      expect(onCloseInspector).toHaveBeenCalledTimes(1);
+
+      rerender(
+        <ChatShell
+          header={<div>Header</div>}
+          sidebar={<div>Sidebar</div>}
+          sidebarOpen
+          onCloseSidebar={onCloseSidebar}
+          onCloseInspector={onCloseInspector}
+          inspector={<div>Inspector</div>}
+          inspectorOpen={false}
+          stream={<div key="second" data-testid="stream-child-2">Second</div>}
+          composer={<div>Composer</div>}
+        />,
+      );
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      expect(onCloseSidebar).toHaveBeenCalledTimes(1);
+
+      // 流容器子节点替换后 ResizeObserver 跟绑新子节点
+      return Promise.resolve().then(() => {
+        expect(observed.some((el) => el.getAttribute('data-testid') === 'stream-child-2')).toBe(true);
+        expect(unobserved.some((el) => el.getAttribute('data-testid') === 'stream-child-1')).toBe(true);
+      });
+    } finally {
+      globalThis.ResizeObserver = originalRO;
+      rectSpy.mockRestore();
+    }
+  });
 });

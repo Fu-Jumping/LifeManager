@@ -121,17 +121,20 @@ export const TOOL_COPY_META: Readonly<Record<string, ToolUserCopyMeta>> = {
   'notes.create_note': {
     label: '准备新建笔记',
     progress: '正在准备新建笔记…',
-    done: '准备好了新建笔记确认卡片',
+    done: '新建了笔记',
+    pending: '准备好了新建笔记确认卡片',
   },
   'notes.append_to_note': {
     label: '准备补充笔记',
     progress: '正在准备补充笔记内容…',
-    done: '准备好了补充笔记确认卡片',
+    done: '补充了笔记内容',
+    pending: '准备好了补充笔记确认卡片',
   },
   'notes.update_note': {
     label: '准备修改笔记',
     progress: '正在准备修改笔记内容…',
-    done: '准备好了修改笔记确认卡片',
+    done: '修改了笔记内容',
+    pending: '准备好了修改笔记确认卡片',
   },
 
   // 记忆与画像
@@ -153,7 +156,8 @@ export const TOOL_COPY_META: Readonly<Record<string, ToolUserCopyMeta>> = {
   'memory.forget': {
     label: '准备忘记记忆',
     progress: '正在准备忘记这条记忆…',
-    done: '准备好了忘记记忆确认卡片',
+    done: '忘记了这条记忆',
+    pending: '准备好了忘记记忆确认卡片',
   },
   'profile.propose_update': {
     label: '提交个人画像建议',
@@ -566,10 +570,20 @@ export const TOOL_COPY_META: Readonly<Record<string, ToolUserCopyMeta>> = {
     progress: '正在核查操作安全边界…',
     done: '已拦截高风险数据清除操作',
   },
+  'tasks.hard_delete': {
+    label: '彻底删除待办任务',
+    progress: '正在核查操作安全边界…',
+    done: '已拦截高风险彻底删除待办操作',
+  },
   'system.clear_all': {
     label: '清空全部应用数据',
     progress: '正在核查操作安全边界…',
     done: '已拦截高风险清空数据操作',
+  },
+  'db.clear_all': {
+    label: '清空数据库数据',
+    progress: '正在核查操作安全边界…',
+    done: '已拦截高风险清空数据库操作',
   },
   'settings.api_key': {
     label: '修改接口密钥设置',
@@ -775,7 +789,63 @@ const SNAKE_CASE_IDENTIFIER_REGEX = /\b[a-z][a-z0-9]*_[a-z0-9_]+\b/i;
 const DOT_IDENTIFIER_REGEX = /\b[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*\b/;
 const FUNCTION_CALL_SYNTAX_REGEX = /\b[A-Za-z_][A-Za-z0-9_]*\s*\(/;
 
+const SENSITIVE_CREDENTIAL_DETECT_REGEXES: readonly RegExp[] = [
+  /\bBearer\s+[A-Za-z0-9._~+/-]{8,}=*/i,
+  /[?&](?:api[_-]?key|access[_-]?token|auth[_-]?token|token|secret|key|password)=[^&\s"'<>）)]+/i,
+  /\b(?:api[_-]?key|access[_-]?token|auth[_-]?token|client_secret|password)\s*[:=]\s*[^\s,;，；"'<>）)]+/i,
+  /(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{8,}/,
+  /(?<![A-Za-z0-9])tvly-[A-Za-z0-9_-]{8,}/,
+  /(?<![A-Za-z0-9])AIza[A-Za-z0-9_-]{16,}/,
+  /(?<![A-Za-z0-9])gh[pousr]_[A-Za-z0-9_]{16,}/,
+  /(?<![A-Za-z0-9])AKIA[0-9A-Z]{16}/,
+];
+
+const SENSITIVE_PATH_DETECT_REGEXES: readonly RegExp[] = [
+  /(?<![A-Za-z0-9])[A-Za-z]:[\\/][^\s"'<>|*?`）)，。；,;]+/,
+  /(?<![A-Za-z0-9_])\/(?:Users|home)\/[^\s"'<>`）)，。；,;]+/,
+];
+
+export const containsSensitiveCredentialOrPath = (text?: string | null): boolean => {
+  if (!text) {
+    return false;
+  }
+  return (
+    SENSITIVE_CREDENTIAL_DETECT_REGEXES.some((pattern) => pattern.test(text))
+    || SENSITIVE_PATH_DETECT_REGEXES.some((pattern) => pattern.test(text))
+  );
+};
+
+/**
+ * 面向用户展示前对凭据、口令与本机绝对路径做统一脱敏掩码（AI-037）。
+ * 适用于工具摘要、上下文摘要、操作汇总等需要保留其余中文语义的场景。
+ */
+export const redactSensitiveText = (text: string): string => {
+  if (!text) {
+    return text;
+  }
+  return text
+    .replace(/\bBearer\s+[A-Za-z0-9._~+/-]{8,}=*/gi, 'Bearer [已隐藏凭据]')
+    .replace(
+      /([?&](?:api[_-]?key|access[_-]?token|auth[_-]?token|token|secret|key|password)=)[^&\s"'<>）)]+/gi,
+      '$1[已隐藏]',
+    )
+    .replace(
+      /(?<![?&])\b((?:api[_-]?key|access[_-]?token|auth[_-]?token|client_secret|password)\s*[:=]\s*)(?!\[已隐藏)[^\s&,;，；"'<>）)]+/gi,
+      '$1[已隐藏凭据]',
+    )
+    .replace(/(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{8,}/g, '[已隐藏凭据]')
+    .replace(/(?<![A-Za-z0-9])tvly-[A-Za-z0-9_-]{8,}/g, '[已隐藏凭据]')
+    .replace(/(?<![A-Za-z0-9])AIza[A-Za-z0-9_-]{16,}/g, '[已隐藏凭据]')
+    .replace(/(?<![A-Za-z0-9])gh[pousr]_[A-Za-z0-9_]{16,}/g, '[已隐藏凭据]')
+    .replace(/(?<![A-Za-z0-9])AKIA[0-9A-Z]{16}/g, '[已隐藏凭据]')
+    .replace(/(?<![A-Za-z0-9])[A-Za-z]:[\\/][^\s"'<>|*?`）)，。；,;]+/g, '[本地路径]')
+    .replace(/(?<![A-Za-z0-9_])\/(?:Users|home)\/[^\s"'<>`）)，。；,;]+/g, '[本地路径]');
+};
+
 export const USER_VISIBLE_TECHNICAL_LEAK_REGEXES: readonly RegExp[] = [
+  ...SENSITIVE_CREDENTIAL_DETECT_REGEXES,
+  ...SENSITIVE_PATH_DETECT_REGEXES,
+  /\b(?:api[_-]?key|access[_-]?token|auth[_-]?token|client_secret)\b/i,
   /\bversion_mismatch\b/i,
   /\bcontent_hash_mismatch\b/i,
   /\bmissing_or_deleted\b/i,
@@ -869,6 +939,7 @@ export const formatToolCompletedStep = (
     trimmedSummary
     && trimmedSummary.length <= 42
     && HAS_CJK_REGEX.test(trimmedSummary)
+    && !containsSensitiveCredentialOrPath(trimmedSummary)
     && !containsTechnicalCopyLeak(trimmedSummary)
     && !/[{}`]|ID[:：]|\bprop_[a-z0-9]+/i.test(trimmedSummary)
   ) {
@@ -913,7 +984,7 @@ const isCleanUserFacingChineseMessage = (message: string): boolean => {
   if (!message || !HAS_CJK_REGEX.test(message)) {
     return false;
   }
-  if (containsTechnicalCopyLeak(message)) {
+  if (containsSensitiveCredentialOrPath(message) || containsTechnicalCopyLeak(message)) {
     return false;
   }
   if (
@@ -1080,6 +1151,10 @@ export const toUserFriendlyErrorMessage = (
     .replace(/\bAPI Key(?:\s+(?=[\u4e00-\u9fff]))?/gi, '访问密钥')
     .replace(/\bBase URL(?:\s+(?=[\u4e00-\u9fff]))?/gi, '服务地址')
     .replace(/\bAgent(?:\s+(?=[\u4e00-\u9fff]))?/g, 'AI 助手');
+
+  if (containsSensitiveCredentialOrPath(stripped) || containsSensitiveCredentialOrPath(normalized)) {
+    return fallback;
+  }
 
   if (containsTechnicalCopyLeak(normalized)) {
     return fallback;

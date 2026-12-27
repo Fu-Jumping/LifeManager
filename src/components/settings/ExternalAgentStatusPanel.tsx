@@ -30,8 +30,16 @@ const SCOPE_LABELS: Record<BridgeScope, string> = {
 
 const getRuntimeStatusMeta = (
   status: ExternalBridgeStatusSnapshot | null,
-): { tone: 'success' | 'info' | 'muted'; label: string; detail: string } => {
-  if (!status || !status.running) {
+  statusLoadFailed: boolean,
+): { tone: 'success' | 'info' | 'muted' | 'warn'; label: string; detail: string } => {
+  if (!status) {
+    return {
+      tone: 'muted',
+      label: '状态未知',
+      detail: statusLoadFailed ? '暂无法读取协同服务状态' : '正在读取协同服务状态',
+    };
+  }
+  if (!status.running) {
     return {
       tone: 'muted',
       label: '未启动',
@@ -92,6 +100,8 @@ export const ExternalAgentStatusPanel: React.FC<ExternalAgentStatusPanelProps> =
   const [loadedStatus, setLoadedStatus] = useState<ExternalBridgeStatusSnapshot | null>(
     injectedStatus ?? null,
   );
+  const [statusLoadFailed, setStatusLoadFailed] = useState(false);
+  const [statusSettled, setStatusSettled] = useState(injectedStatus !== undefined);
   const [selectedClient, setSelectedClient] = useState<ExternalClientId>('antigravity');
   const [snippet, setSnippet] = useState<GeneratedClientConfigSnippet | null>(null);
   const [generatingSnippet, setGeneratingSnippet] = useState(false);
@@ -102,6 +112,7 @@ export const ExternalAgentStatusPanel: React.FC<ExternalAgentStatusPanelProps> =
   const [userExpanded, setUserExpanded] = useState(false);
   const [expandedDuringSearch, setExpandedDuringSearch] = useState(true);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingLeaseStateRef = useRef<ExternalAgentLeaseState | null>(null);
   const mountedRef = useRef(true);
   const refreshSeqRef = useRef(0);
   const selectedClientRef = useRef<ExternalClientId>(selectedClient);
@@ -124,20 +135,35 @@ export const ExternalAgentStatusPanel: React.FC<ExternalAgentStatusPanelProps> =
 
   const refreshStatus = useCallback(async () => {
     const api = window.electronAPI;
-    if (!api?.externalAgentGetStatus) return;
+    if (!api?.externalAgentGetStatus) {
+      if (mountedRef.current) {
+        setStatusLoadFailed(true);
+        setStatusSettled(true);
+      }
+      return;
+    }
     const seq = ++refreshSeqRef.current;
     try {
       const next = await api.externalAgentGetStatus();
       if (mountedRef.current && seq === refreshSeqRef.current) {
-        setLoadedStatus(next);
+        const pendingLease = pendingLeaseStateRef.current;
+        pendingLeaseStateRef.current = null;
+        setStatusLoadFailed(false);
+        setStatusSettled(true);
+        setLoadedStatus(pendingLease ? { ...next, leaseState: pendingLease } : next);
       }
     } catch {
-      // 未初始化或测试环境缺省时保持当前态
+      if (mountedRef.current && seq === refreshSeqRef.current) {
+        setStatusLoadFailed(true);
+        setStatusSettled(true);
+      }
     }
   }, []);
 
   useEffect(() => {
     if (injectedStatus !== undefined) {
+      setStatusLoadFailed(false);
+      setStatusSettled(true);
       setLoadedStatus(injectedStatus);
       return;
     }
@@ -146,16 +172,37 @@ export const ExternalAgentStatusPanel: React.FC<ExternalAgentStatusPanelProps> =
     const api = window.electronAPI;
     const seq = ++refreshSeqRef.current;
     if (api?.externalAgentGetStatus) {
+      setStatusSettled(false);
       void api.externalAgentGetStatus()
         .then((next) => {
-          if (!cancelled && seq === refreshSeqRef.current) setLoadedStatus(next);
+          if (!cancelled && seq === refreshSeqRef.current) {
+            const pendingLease = pendingLeaseStateRef.current;
+            pendingLeaseStateRef.current = null;
+            setStatusLoadFailed(false);
+            setStatusSettled(true);
+            setLoadedStatus(pendingLease ? { ...next, leaseState: pendingLease } : next);
+          }
         })
-        .catch(() => undefined);
+        .catch(() => {
+          if (!cancelled && seq === refreshSeqRef.current) {
+            setStatusLoadFailed(true);
+            setStatusSettled(true);
+          }
+        });
+    } else {
+      setStatusLoadFailed(true);
+      setStatusSettled(true);
     }
 
     const unsubscribeLease = api?.externalAgentSubscribeLeaseState?.((leaseState) => {
       if (cancelled) return;
-      setLoadedStatus((prev) => (prev ? { ...prev, leaseState } : prev));
+      setLoadedStatus((prev) => {
+        if (!prev) {
+          pendingLeaseStateRef.current = leaseState;
+          return prev;
+        }
+        return { ...prev, leaseState };
+      });
     });
     const unsubscribeHub = api?.externalAgentSubscribeHubUpdated?.(() => {
       if (cancelled) return;
@@ -170,7 +217,8 @@ export const ExternalAgentStatusPanel: React.FC<ExternalAgentStatusPanelProps> =
   }, [injectedStatus, refreshStatus]);
 
   const currentPolicy = effectiveStatus?.clientPolicies?.[selectedClient];
-  const currentScope: BridgeScope = currentPolicy?.scope ?? 'write_r2_trusted_snapshot';
+  const hasKnownPolicy = Boolean(currentPolicy);
+  const currentScope: BridgeScope = currentPolicy?.scope ?? 'read';
 
   useEffect(() => {
     setCopied(false);
@@ -207,6 +255,10 @@ export const ExternalAgentStatusPanel: React.FC<ExternalAgentStatusPanelProps> =
       return;
     }
 
+    if (!statusSettled) {
+      return;
+    }
+
     let cancelled = false;
     setGeneratingSnippet(true);
     setSnippetFallbackWarning(null);
@@ -239,7 +291,7 @@ export const ExternalAgentStatusPanel: React.FC<ExternalAgentStatusPanelProps> =
     return () => {
       cancelled = true;
     };
-  }, [selectedClient, currentScope, configSnippets]);
+  }, [selectedClient, currentScope, configSnippets, statusSettled]);
 
   useEffect(() => () => {
     if (copyTimerRef.current) {
@@ -248,7 +300,7 @@ export const ExternalAgentStatusPanel: React.FC<ExternalAgentStatusPanelProps> =
     }
   }, []);
 
-  const runtimeMeta = getRuntimeStatusMeta(effectiveStatus);
+  const runtimeMeta = getRuntimeStatusMeta(effectiveStatus, statusLoadFailed);
   const leaseLabel = getLeaseLabel(effectiveStatus?.leaseState);
   const clientMeta = EXTERNAL_CLIENT_META[selectedClient];
 
@@ -367,7 +419,9 @@ export const ExternalAgentStatusPanel: React.FC<ExternalAgentStatusPanelProps> =
             </div>
 
             <div className="code-preview-meta">
-              <span className="meta-text">权限：{SCOPE_LABELS[currentScope]}</span>
+              <span className="meta-text">
+                {`权限：${hasKnownPolicy ? SCOPE_LABELS[currentScope] : '状态未知'}`}
+              </span>
               {currentPolicy?.enabled === false ? (
                 <span className="plain-status plain-status--danger">已停用</span>
               ) : null}

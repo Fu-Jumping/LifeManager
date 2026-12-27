@@ -14,6 +14,7 @@
 import type Database from 'better-sqlite3';
 import type { DBData } from '../../src/types';
 import { SqliteSchemaVersionTooNewError } from './sqliteErrors';
+import { containsSensitiveCredential } from '../ai/memory/memoryGuards';
 import { segmentForFtsIndex } from './zhSegmenter';
 
 /** 当前 schema 版本。破坏性变更时递增，并实现 `applySchemaUpgrades` 升级路径。 */
@@ -154,7 +155,7 @@ export const COLLECTION_EXTRACTORS: Record<ArrayCollection, CollectionFieldExtra
   dietFavorites: { extId: 'id' },
   // DailyWater: id / date
   waterRecords: { extId: 'id', date: 'date' },
-  // AIMemoryCard: id / status('pending'|'active'|'archived') / kind(记忆类别)
+  // AIMemoryCard: id / status('pending'|'active'|'archived'；v1→v2 迁移跳过 pending) / kind(记忆类别)
   aiMemoryCards: { extId: 'id', status: 'status', type: 'kind' },
   // AIChatSession: id / activeDate / source(入口来源)
   aiChatSessions: { extId: 'id', date: 'activeDate', type: 'source' },
@@ -240,6 +241,7 @@ const V2_SCHEMA_DDL: readonly string[] = [
   created_at TEXT NOT NULL,
   resolved_at TEXT
 )`,
+  `CREATE INDEX IF NOT EXISTS "idx_profile_proposals_field_status" ON "profile_revision_proposals" (field_key, status, cooldown_until)`,
   `CREATE TABLE IF NOT EXISTS "memory_items" (
   id TEXT PRIMARY KEY,
   memory_type TEXT NOT NULL CHECK (memory_type IN ('episodic', 'semantic', 'procedural')),
@@ -460,7 +462,7 @@ const migrateV1AiMemoryCardsToV2 = (db: Database.Database): void => {
       ?, ?, ?, ?, ?, ?, ?,
       ?, NULL, ?, NULL, NULL, ?,
       ?, ?, ?, ?, ?,
-      0, 'ai_inferred', 'standard', NULL
+      0, 'ai_inferred', ?, NULL
     )
   `);
 
@@ -477,6 +479,9 @@ const migrateV1AiMemoryCardsToV2 = (db: Database.Database): void => {
   const nowIso = new Date().toISOString();
   let migratedCount = 0;
   let skippedDeletedCount = 0;
+  let skippedPendingCount = 0;
+  let skippedEmptyCount = 0;
+  let downgradedSensitiveCount = 0;
 
   for (const row of rows) {
     let parsed: LegacyMemoryCardPayload;
@@ -493,6 +498,11 @@ const migrateV1AiMemoryCardsToV2 = (db: Database.Database): void => {
       continue;
     }
 
+    if (parsed.status === 'pending') {
+      skippedPendingCount += 1;
+      continue;
+    }
+
     const id = typeof parsed.id === 'string' ? parsed.id.trim() : '';
     if (id.length === 0) continue;
 
@@ -502,6 +512,25 @@ const migrateV1AiMemoryCardsToV2 = (db: Database.Database): void => {
     const title = typeof parsed.title === 'string' ? parsed.title.trim() : '';
     const summary = typeof parsed.summary === 'string' ? parsed.summary.trim() : '';
     const content = summary.length > 0 ? summary : title;
+    if (title.length === 0 && content.length === 0) {
+      skippedEmptyCount += 1;
+      continue;
+    }
+
+    const sourceRefs = Array.isArray(parsed.sourceRefs)
+      ? (parsed.sourceRefs as LegacyMemorySourceRef[]).filter(
+          (ref) => typeof ref === 'object' && ref !== null,
+        )
+      : [];
+    const excerptTexts = sourceRefs
+      .map((ref) => (typeof ref.excerpt === 'string' ? ref.excerpt : typeof ref.label === 'string' ? ref.label : ''))
+      .filter(Boolean)
+      .join('\n');
+    const hasSensitive =
+      containsSensitiveCredential(`${title}\n${content}`).matched
+      || (excerptTexts.length > 0 && containsSensitiveCredential(excerptTexts).matched);
+    const privacyLevel = hasSensitive ? 'local_only' : 'standard';
+
     const segmentedText = segmentForFtsIndex(`${title}\n${content}`);
     const tags = kind !== 'general' ? [kind] : [];
     const tagsJson = JSON.stringify(tags);
@@ -531,11 +560,6 @@ const migrateV1AiMemoryCardsToV2 = (db: Database.Database): void => {
         ? Math.min(1, Math.max(0, parsed.confidence))
         : 0.7;
 
-    const sourceRefs = Array.isArray(parsed.sourceRefs)
-      ? (parsed.sourceRefs as LegacyMemorySourceRef[]).filter(
-          (ref) => typeof ref === 'object' && ref !== null,
-        )
-      : [];
     const evidenceCount = Math.max(1, sourceRefs.length);
 
     const insertResult = insertMemory.run(
@@ -554,9 +578,13 @@ const migrateV1AiMemoryCardsToV2 = (db: Database.Database): void => {
       evidenceCount,
       lastAccessedAt,
       lastConfirmedAt,
+      privacyLevel,
     );
 
     if (insertResult.changes > 0) {
+      if (hasSensitive) {
+        downgradedSensitiveCount += 1;
+      }
       insertFts.run(id, segmentedText, tagsText);
 
       for (const ref of sourceRefs) {
@@ -600,7 +628,14 @@ const migrateV1AiMemoryCardsToV2 = (db: Database.Database): void => {
     'v1_to_v2_migration',
     'migrate_from_aiMemoryCards',
     'system',
-    JSON.stringify({ migratedCount, skippedDeletedCount, totalLegacyRows: rows.length }),
+    JSON.stringify({
+      migratedCount,
+      skippedDeletedCount,
+      skippedPendingCount,
+      skippedEmptyCount,
+      downgradedSensitiveCount,
+      totalLegacyRows: rows.length,
+    }),
     'Schema upgrade v1 -> v2: migrated active/archived aiMemoryCards without modifying legacy table',
     nowIso,
   );
@@ -623,7 +658,15 @@ const applySchemaUpgrades = (db: Database.Database, fromVersion: number): void =
   );
 };
 
+const ftsRecordsRebuildNeededDbs = new WeakSet<Database.Database>();
 const ftsNotesRebuildNeededDbs = new WeakSet<Database.Database>();
+
+export const hasFtsRecordsRebuildPending = (db: Database.Database): boolean =>
+  ftsRecordsRebuildNeededDbs.has(db);
+
+export const clearFtsRecordsRebuildPending = (db: Database.Database): void => {
+  ftsRecordsRebuildNeededDbs.delete(db);
+};
 
 export const hasFtsNotesRebuildPending = (db: Database.Database): boolean =>
   ftsNotesRebuildNeededDbs.has(db);
@@ -667,6 +710,7 @@ export const ensureSchema = (db: Database.Database): void => {
       .all() as Array<{ name: string }>;
     if (ftsRecordsCols.length > 0 && !ftsRecordsCols.some((col) => col.name === 'segmented_title')) {
       db.exec('DROP TABLE IF EXISTS "fts_records"');
+      ftsRecordsRebuildNeededDbs.add(db);
     }
     const ftsNotesCols = db
       .prepare('PRAGMA table_info("fts_notes")')

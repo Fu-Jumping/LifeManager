@@ -397,6 +397,9 @@ export const splitMixedRiskSettingsPatch = (
   if (!isPlainRecord(rawArgs)) {
     return null;
   }
+  if (rawArgs.requireConfirmation === true) {
+    return null;
+  }
   if (hasExplicitTierCFlagDeep(rawArgs) || findSensitiveSettingsField(rawArgs) !== null) {
     return null;
   }
@@ -406,8 +409,27 @@ export const splitMixedRiskSettingsPatch = (
     if (!isPlainRecord(rawArgs.patch)) {
       return null;
     }
+    const allowedSiblingKeys = new Set<string>(['patch', 'expectedVersions']);
+    if (
+      Object.keys(rawArgs).some(
+        (key) => rawArgs[key] !== undefined && !allowedSiblingKeys.has(key),
+      )
+    ) {
+      return null;
+    }
     sourcePatch = rawArgs.patch;
   } else {
+    const allowedTopLevelKeys = new Set<string>([
+      ...PUBLIC_SETTINGS_SECTIONS,
+      'expectedVersions',
+    ]);
+    if (
+      Object.keys(rawArgs).some(
+        (key) => rawArgs[key] !== undefined && !allowedTopLevelKeys.has(key),
+      )
+    ) {
+      return null;
+    }
     const picked: Record<string, unknown> = {};
     for (const section of PUBLIC_SETTINGS_SECTIONS) {
       if (rawArgs[section] !== undefined) {
@@ -477,6 +499,14 @@ export const classifyWriteRisk = (input: ClassifyWriteRiskInput): AgentToolRiskT
   }
 
   if (READ_ONLY_EXACT_TOOLS.has(toolName)) {
+    return 'read';
+  }
+
+  if (
+    toolName === 'focus.floating_control'
+    && isPlainRecord(input.args)
+    && input.args.action === 'get_settings'
+  ) {
     return 'read';
   }
 

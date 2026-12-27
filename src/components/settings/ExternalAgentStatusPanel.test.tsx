@@ -398,4 +398,49 @@ describe('ExternalAgentStatusPanel', () => {
       errorSpy.mockRestore();
     }
   });
+
+  it('AI-135: shows unknown status and least-privilege label when status fails, and buffers early leaseState', async () => {
+    let leaseListener: ((state: ExternalAgentLeaseState) => void) | undefined;
+    let resolveStatus: ((status: ExternalBridgeStatusSnapshot) => void) | undefined;
+
+    Object.defineProperty(window, 'electronAPI', {
+      configurable: true,
+      value: {
+        externalAgentGetStatus: vi.fn(
+          () => new Promise<ExternalBridgeStatusSnapshot>((resolve) => {
+            resolveStatus = resolve;
+          }),
+        ),
+        externalAgentSubscribeLeaseState: vi.fn((cb: (state: ExternalAgentLeaseState) => void) => {
+          leaseListener = cb;
+          return () => {
+            leaseListener = undefined;
+          };
+        }),
+      },
+    });
+
+    render(<ExternalAgentStatusPanel forceExpand />);
+    expect(screen.getByText('状态未知')).toBeInTheDocument();
+    expect(screen.getByText('权限：状态未知')).toBeInTheDocument();
+
+    act(() => {
+      leaseListener?.(
+        createLeaseState({
+          mode: 'active_write_lease',
+          clientId: 'claude',
+          clientDisplayName: 'Claude',
+        }),
+      );
+    });
+    await act(async () => {
+      resolveStatus?.(createStatus({
+        clientPolicies: {} as Record<ExternalClientId, BridgeClientPolicy>,
+      }));
+      await Promise.resolve();
+    });
+
+    expect(await screen.findByText('只读观战中')).toBeInTheDocument();
+    expect(screen.getByText('权限：状态未知')).toBeInTheDocument();
+  });
 });

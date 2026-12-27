@@ -31,8 +31,43 @@ const CREDENTIAL_GUARD_EXEMPT_ARG_KEYS = new Set<string>([
   'fieldKey',
 ]);
 
-const SENSITIVE_CREDENTIAL_BLOCK_MESSAGE =
+export const SENSITIVE_CREDENTIAL_BLOCK_MESSAGE =
   '出于隐私安全考虑，系统已拦截疑似密码、密钥或银行卡号等敏感凭证，不会保存到本地记录。';
+
+const isValidExpectedVersionsArg = (value: unknown): boolean => {
+  if (!Array.isArray(value)) {
+    return false;
+  }
+  return value.every((item) => {
+    if (!isPlainObject(item)) {
+      return false;
+    }
+    if (typeof item.collection !== 'string' || item.collection.trim().length === 0) {
+      return false;
+    }
+    if (typeof item.entityId !== 'string') {
+      return false;
+    }
+    if (
+      item.expectedUpdatedAt !== undefined
+      && item.expectedUpdatedAt !== null
+      && typeof item.expectedUpdatedAt !== 'string'
+    ) {
+      return false;
+    }
+    if (
+      item.expectedContentHash !== undefined
+      && item.expectedContentHash !== null
+      && typeof item.expectedContentHash !== 'string'
+    ) {
+      return false;
+    }
+    if (item.notePath !== undefined && typeof item.notePath !== 'string') {
+      return false;
+    }
+    return true;
+  });
+};
 
 export const findSensitiveCredentialInArgs = (
   value: unknown,
@@ -237,18 +272,13 @@ export const createAgentToolRegistry = (
       };
     }
 
-    let normalizedArgs: Record<string, unknown> = rawArgs;
-    if (tool.validateArgs) {
-      const validation = tool.validateArgs(rawArgs);
-      if (!validation.ok) {
-        return {
-          kind: 'blocked',
-          code: 'invalid_args',
-          message: validation.error,
-          recoverable: true,
-        };
-      }
-      normalizedArgs = validation.normalized;
+    if (rawArgs.expectedVersions !== undefined && !isValidExpectedVersionsArg(rawArgs.expectedVersions)) {
+      return {
+        kind: 'blocked',
+        code: 'invalid_args',
+        message: '操作参数 expectedVersions 格式有误，必须为包含 collection 和 entityId 的数组',
+        recoverable: true,
+      };
     }
 
     const { unknownKeys, supportedKeys } = findUnknownTopLevelArgKeys(
@@ -256,6 +286,24 @@ export const createAgentToolRegistry = (
       rawArgs,
       tool.acceptedArgAliases,
     );
+
+    let normalizedArgs: Record<string, unknown> = rawArgs;
+    if (tool.validateArgs) {
+      const validation = tool.validateArgs(rawArgs);
+      if (!validation.ok) {
+        const message = unknownKeys.length > 0
+          ? `${validation.error}（同时包含不支持的字段：${unknownKeys.join('、')}）`
+          : validation.error;
+        return {
+          kind: 'blocked',
+          code: 'invalid_args',
+          message,
+          recoverable: true,
+        };
+      }
+      normalizedArgs = validation.normalized;
+    }
+
     if (unknownKeys.length > 0) {
       const message = supportedKeys.length > 0
         ? `操作参数包含不支持的字段（${unknownKeys.join('、')}），请改用受支持的参数：${supportedKeys.join('、')}`

@@ -715,7 +715,10 @@ describe('UserOptionsModal redesign behaviors', () => {
     fireEvent.click(screen.getByTestId('ai-settings-validate-connection'));
 
     await waitFor(() => {
-      expect(aiSecretSave).toHaveBeenCalledWith('sk-fail-key');
+      expect(aiSecretSave).toHaveBeenCalledWith('sk-fail-key', {
+        providerPreset: 'openai',
+        endpointKey: 'https://api.openai.com/v1',
+      });
     });
     expect(aiValidateConnection).not.toHaveBeenCalled();
 

@@ -76,6 +76,49 @@ describe('riskPolicy (single authoritative risk classifier)', () => {
         }),
       ).toBeNull();
     });
+
+    it('AI-014: refuses to split mixed-risk settings patches with requireConfirmation=true or unknown sibling keys', () => {
+      expect(
+        splitMixedRiskSettingsPatch({
+          requireConfirmation: true,
+          patch: {
+            interface: { colorModePref: 'dark' },
+            ai: { allowWellnessWrites: false },
+          },
+        }),
+      ).toBeNull();
+      expect(
+        splitMixedRiskSettingsPatch({
+          unknownExtra: 123,
+          patch: {
+            interface: { colorModePref: 'dark' },
+            ai: { allowWellnessWrites: false },
+          },
+        }),
+      ).toBeNull();
+      expect(
+        splitMixedRiskSettingsPatch({
+          unknownTopLevel: true,
+          interface: { colorModePref: 'dark' },
+          ai: { allowWellnessWrites: false },
+        }),
+      ).toBeNull();
+    });
+
+    it('AI-084: classifies focus.floating_control action=get_settings as read without adding a new tool name', () => {
+      expect(
+        classifyWriteRisk({
+          toolName: 'focus.floating_control',
+          args: { action: 'get_settings' },
+        }),
+      ).toBe('read');
+      expect(
+        classifyWriteRisk({
+          toolName: 'focus.floating_control',
+          args: { action: 'show' },
+        }),
+      ).toBe('tier_a');
+    });
   });
 
   describe('wellness write policy (allowWellnessWrites)', () => {

@@ -140,4 +140,15 @@ describe('jsonRecovery', () => {
       sub: { title: '内层' },
     });
   });
+
+  it('AI-065: does not steal first object from prose-prefixed truncated JSON array and recovers JSON after stray quote inside placeholder brace', () => {
+    const truncatedArrayWithProse = '结果如下：[{"name":"a","x":1}, {"name":"b"';
+    expect(extractFirstBalancedJsonObject(truncatedArrayWithProse)).toBeNull();
+    expect(() => parseJsonLenient(truncatedArrayWithProse)).toThrow();
+    expect(() => parseJsonObjectLenient(truncatedArrayWithProse)).toThrow();
+
+    const quoteMisaligned = '说明：占位符 {例如 "未闭合示例}，真正结果：{"ok": true}';
+    expect(parseJsonObjectLenient(quoteMisaligned)).toEqual({ ok: true });
+    expect(parseJsonLenient(quoteMisaligned)).toEqual({ ok: true });
+  });
 });

@@ -238,6 +238,7 @@ export interface BuildMemoryTailContextInput {
   userInput: string;
   softCommitmentsSection?: string;
   nowIso?: string;
+  dayStartHour?: number;
   profileTokenBudget?: number;
   memoryTokenBudget?: number;
   softCommitmentsTokenBudget?: number;
@@ -414,18 +415,22 @@ const sortProfileFieldsForTail = (fields: readonly UserProfileField[]): UserProf
   });
 
 const CONTROL_TAG_BREAKOUT_PATTERN =
-  /<\/?(?:recalled_memories|stable_user_profile|user_profile|active_soft_commitments|system|assistant|tool_call|ds_safety)\b[^>]*>|\[(?:系统提示|系统指令|系统自检提醒|系统审批状态|当前通道说明|动态运行上下文)\]/iu;
+  /<\/?(?:recalled_memories|stable_user_profile|user_profile|active_soft_commitments|system|assistant|tool_call|ds_safety)\b[^>]*>|\[(?:系统提示|系统指令|系统自检提醒|系统审批状态|当前通道说明|动态运行上下文|记忆与画像使用边界|用户显式选择的快捷模式|技能路由提示|可用技能目录)\]|\[已加载技能规程/iu;
 
 export const containsControlTagBreakout = (text: string): boolean =>
   typeof text === 'string' && CONTROL_TAG_BREAKOUT_PATTERN.test(text);
 
-const escapeMemoryPromptControlTags = (text: string): string =>
+export const escapeMemoryPromptControlTags = (text: string): string =>
   text
     .replace(
       /<(\/?(?:recalled_memories|stable_user_profile|user_profile|active_soft_commitments|system|assistant|tool_call|ds_safety)\b[^>]*)>/giu,
       '[$1]',
     )
-    .replace(/\[(系统提示|系统指令|系统自检提醒|系统审批状态|当前通道说明|动态运行上下文)\]/gu, '（$1）');
+    .replace(
+      /\[(系统提示|系统指令|系统自检提醒|系统审批状态|当前通道说明|动态运行上下文|记忆与画像使用边界|用户显式选择的快捷模式|技能路由提示|可用技能目录)\]/gu,
+      '（$1）',
+    )
+    .replace(/\[(已加载技能规程)/gu, '（$1');
 
 const formatProfileLine = (field: UserProfileField): string => {
   const label = escapeMemoryPromptControlTags(field.label.trim() || field.fieldKey);
@@ -446,7 +451,8 @@ const buildProfileSection = (
       (field) =>
         field.privacyLevel === 'standard' &&
         field.valueText.trim().length > 0 &&
-        !isBarnumOrVagueStatement(field.valueText),
+        !isBarnumOrVagueStatement(field.valueText) &&
+        !containsSensitiveCredential(`${field.label}\n${field.valueText}`).matched,
     ),
   ).slice(0, PROFILE_FIELD_SLOTS_MAX);
 
@@ -471,8 +477,8 @@ const buildProfileSection = (
   return `<stable_user_profile>\n${selectedLines.join('\n')}\n</stable_user_profile>`;
 };
 
-const formatMemoryLine = (item: MemorySearchResult): string => {
-  const datePart = formatLocalDateFromIso(item.validFrom) || item.validFrom.slice(0, 10);
+const formatMemoryLine = (item: MemorySearchResult, dayStartHour?: number): string => {
+  const datePart = formatLocalDateFromIso(item.validFrom, dayStartHour) || item.validFrom.slice(0, 10);
   const pinnedPart = item.pinned ? ', pinned' : '';
   return `- [${item.memoryType}/${item.domain} | ${datePart}${pinnedPart}] ${escapeMemoryPromptControlTags(item.title.trim())}: ${escapeMemoryPromptControlTags(item.content.trim())}`;
 };
@@ -490,17 +496,36 @@ const isEligibleMemoryForContext = (item: MemorySearchResult): boolean => {
   if (isBarnumOrVagueStatement(item.title) && !hasConcreteBehavioralAnchor(item.content)) {
     return false;
   }
+  if (
+    containsSensitiveCredential(
+      `${item.title}\n${item.content}\n${item.tags.join('\n')}`,
+    ).matched
+  ) {
+    return false;
+  }
   return true;
 };
+
+interface BuiltMemoryLine {
+  id: string;
+  pinned: boolean;
+  line: string;
+}
+
+interface BuiltMemoriesSection {
+  section: string;
+  lines: BuiltMemoryLine[];
+}
 
 const buildMemoriesSection = (
   memoryRepo: AgentMemoryRepository,
   userInput: string,
   nowIso: string | undefined,
   memoryTokenBudget: number,
-): string => {
+  dayStartHour?: number,
+): BuiltMemoriesSection => {
   if (memoryTokenBudget <= 0) {
-    return '';
+    return { section: '', lines: [] };
   }
 
   const sanitizedQuery = sanitizeUserUtteranceForMemory(userInput);
@@ -510,31 +535,34 @@ const buildMemoriesSection = (
     includeInvalidated: false,
     includeExcluded: false,
     includeLocalOnly: false,
-    touchLastAccessed: true,
+    touchLastAccessed: false,
     limit: 15,
     nowIso,
   });
 
   const eligible = results.filter(isEligibleMemoryForContext);
   if (eligible.length === 0) {
-    return '';
+    return { section: '', lines: [] };
   }
 
-  const selectedLines: string[] = [];
+  const selectedLines: BuiltMemoryLine[] = [];
   for (const item of eligible) {
-    const line = formatMemoryLine(item);
-    const candidateLines = [...selectedLines, line];
+    const line = formatMemoryLine(item, dayStartHour);
+    const candidateLines = [...selectedLines.map((entry) => entry.line), line];
     const candidateBlock = `<recalled_memories>\n${candidateLines.join('\n')}\n</recalled_memories>`;
     if (estimateTokenCount(candidateBlock) <= memoryTokenBudget) {
-      selectedLines.push(line);
+      selectedLines.push({ id: item.id, pinned: item.pinned, line });
     }
   }
 
   if (selectedLines.length === 0) {
-    return '';
+    return { section: '', lines: [] };
   }
 
-  return `<recalled_memories>\n${selectedLines.join('\n')}\n</recalled_memories>`;
+  return {
+    section: `<recalled_memories>\n${selectedLines.map((entry) => entry.line).join('\n')}\n</recalled_memories>`,
+    lines: selectedLines,
+  };
 };
 
 const MEMORY_TAIL_BOUNDARY_NOTICE =
@@ -588,7 +616,9 @@ const buildSoftCommitmentsSection = (
   const lines = unwrapped
     .split('\n')
     .map((line) => line.trim())
-    .filter((line) => line.length > 0);
+    .filter((line) => line.length > 0)
+    .filter((line) => !containsSensitiveCredential(line).matched)
+    .map((line) => escapeMemoryPromptControlTags(line));
   if (lines.length === 0) {
     return '';
   }
@@ -684,13 +714,13 @@ export const buildMemoryTailContext = (input: BuildMemoryTailContextInput): stri
     totalTokenBudget - (footerText ? estimateTokenCount(footerText) + separatorOverhead : 0),
   );
 
-  const sections: string[] = [];
-  const pushSection = (section: string): void => {
+  const sections: Array<{ kind: 'profile' | 'soft' | 'memory'; text: string }> = [];
+  const pushSection = (kind: 'profile' | 'soft' | 'memory', section: string): void => {
     if (!section) {
       return;
     }
     const cost = estimateTokenCount(section) + (sections.length > 0 ? separatorOverhead : 0);
-    sections.push(section);
+    sections.push({ kind, text: section });
     remainingDataBudget = Math.max(0, remainingDataBudget - cost);
   };
 
@@ -698,28 +728,34 @@ export const buildMemoryTailContext = (input: BuildMemoryTailContextInput): stri
     input.memoryRepo,
     Math.min(profileTokenBudget, remainingDataBudget),
   );
-  pushSection(profileSection);
+  pushSection('profile', profileSection);
 
   const softSection = buildSoftCommitmentsSection(
     input.softCommitmentsSection,
     Math.min(softCommitmentsTokenBudget, remainingDataBudget),
   );
-  pushSection(softSection);
+  pushSection('soft', softSection);
 
-  const memorySection = buildMemoriesSection(
+  const builtMemory = buildMemoriesSection(
     input.memoryRepo,
     input.userInput,
     input.nowIso,
     Math.min(memoryTokenBudget, remainingDataBudget),
+    input.dayStartHour,
   );
-  pushSection(memorySection);
+  pushSection('memory', builtMemory.section);
 
   if (sections.length === 0) {
     return '';
   }
 
-  const assemble = (activeSections: string[], activeFooter: string): string =>
-    (activeFooter ? [...activeSections, activeFooter] : activeSections).join('\n\n');
+  const assemble = (
+    activeSections: ReadonlyArray<{ kind: 'profile' | 'soft' | 'memory'; text: string }>,
+    activeFooter: string,
+  ): string =>
+    (activeFooter
+      ? [...activeSections.map((entry) => entry.text), activeFooter]
+      : activeSections.map((entry) => entry.text)).join('\n\n');
 
   let activeSections = [...sections];
   let activeFooter = footerText;
@@ -740,9 +776,10 @@ export const buildMemoryTailContext = (input: BuildMemoryTailContextInput): stri
     const lastIdx = activeSections.length - 1;
     const prefix = assemble(activeSections.slice(0, lastIdx), activeFooter);
     const available = totalTokenBudget - (prefix ? estimateTokenCount(prefix) + separatorOverhead : 0);
-    const trimmedLast = trimTagBlockToTokenBudget(activeSections[lastIdx]!, available);
+    const lastSection = activeSections[lastIdx]!;
+    const trimmedLast = trimTagBlockToTokenBudget(lastSection.text, available);
     if (trimmedLast) {
-      activeSections[lastIdx] = trimmedLast;
+      activeSections[lastIdx] = { kind: lastSection.kind, text: trimmedLast };
       assembled = assemble(activeSections, activeFooter);
       if (estimateTokenCount(assembled) <= totalTokenBudget) {
         break;
@@ -750,6 +787,23 @@ export const buildMemoryTailContext = (input: BuildMemoryTailContextInput): stri
     }
     activeSections = activeSections.slice(0, lastIdx);
     assembled = activeSections.length > 0 ? assemble(activeSections, activeFooter) : '';
+  }
+
+  const finalMemorySection = activeSections.find((entry) => entry.kind === 'memory');
+  if (finalMemorySection && builtMemory.lines.length > 0 && typeof input.memoryRepo.touchMemoriesAccessed === 'function') {
+    const finalBodyLines = new Set(
+      finalMemorySection.text
+        .replace(/^<recalled_memories>\n?/, '')
+        .replace(/\n?<\/recalled_memories>$/, '')
+        .split('\n')
+        .filter((line) => line.length > 0),
+    );
+    const nonPinnedIdsToTouch = builtMemory.lines
+      .filter((entry) => !entry.pinned && finalBodyLines.has(entry.line))
+      .map((entry) => entry.id);
+    if (nonPinnedIdsToTouch.length > 0) {
+      input.memoryRepo.touchMemoriesAccessed(nonPinnedIdsToTouch, input.nowIso);
+    }
   }
 
   return assembled;

@@ -133,10 +133,14 @@ export const dedupeChatItemsById = <T extends { id: string }>(items: readonly T[
 
   for (let index = items.length - 1; index >= 0; index -= 1) {
     const item = items[index];
-    if (!item || typeof item.id !== 'string' || !item.id.trim() || seen.has(item.id)) {
+    if (!item || typeof item.id !== 'string') {
       continue;
     }
-    seen.add(item.id);
+    const normalizedId = item.id.trim();
+    if (!normalizedId || seen.has(normalizedId)) {
+      continue;
+    }
+    seen.add(normalizedId);
     reversed.push(item);
   }
 
@@ -148,7 +152,8 @@ export const upsertChatItemById = <T extends { id: string }>(
   nextItem: T,
 ): T[] => {
   const deduped = dedupeChatItemsById(items);
-  const index = deduped.findIndex((item) => item.id === nextItem.id);
+  const nextId = typeof nextItem.id === 'string' ? nextItem.id.trim() : '';
+  const index = deduped.findIndex((item) => item.id.trim() === nextId);
   if (index < 0) {
     return [...deduped, nextItem];
   }
@@ -198,21 +203,37 @@ export const compareChatMessageCreatedAsc = (
 export const applyChatSessionRetention = (
   sessions: readonly AIChatSession[],
   archivedAt: string,
+  protectedSessionIds?: ReadonlySet<string>,
 ): AIChatSession[] => {
   const deduped = dedupeChatItemsById(sessions);
   const activeSessions = deduped.filter((session) => !session.archivedAt);
   const pinnedActive = activeSessions.filter((session) => session.pinned === true);
+  const normalizedProtectedIds = new Set<string>();
+  if (protectedSessionIds) {
+    for (const id of protectedSessionIds) {
+      if (typeof id === 'string' && id.trim()) {
+        normalizedProtectedIds.add(id.trim());
+      }
+    }
+  }
+  const retainedActiveIds = new Set<string>(
+    pinnedActive.map((session) => session.id.trim()),
+  );
+  for (const session of activeSessions) {
+    if (normalizedProtectedIds.has(session.id.trim())) {
+      retainedActiveIds.add(session.id.trim());
+    }
+  }
   const unpinnedActive = activeSessions
-    .filter((session) => session.pinned !== true)
+    .filter((session) => session.pinned !== true && !retainedActiveIds.has(session.id.trim()))
     .sort(compareChatSessionUpdatedDesc);
-  const remainingSlots = Math.max(0, MAX_ACTIVE_CHAT_SESSIONS - pinnedActive.length);
-  const retainedActiveIds = new Set([
-    ...pinnedActive.map((session) => session.id),
-    ...unpinnedActive.slice(0, remainingSlots).map((session) => session.id),
-  ]);
+  const remainingSlots = Math.max(0, MAX_ACTIVE_CHAT_SESSIONS - retainedActiveIds.size);
+  for (const session of unpinnedActive.slice(0, remainingSlots)) {
+    retainedActiveIds.add(session.id.trim());
+  }
 
   return deduped.map((session) => {
-    if (session.archivedAt || retainedActiveIds.has(session.id)) {
+    if (session.archivedAt || retainedActiveIds.has(session.id.trim())) {
       return session;
     }
 
@@ -226,8 +247,78 @@ export const applyChatSessionRetention = (
   });
 };
 
+const hasClarificationBlock = (message: AIChatMessage): boolean =>
+  Array.isArray(message.blocks)
+  && message.blocks.some(
+    (block) =>
+      block.kind === 'clarification'
+      && Array.isArray(block.questions)
+      && block.questions.length > 0,
+  );
+
+/**
+ * 收集裁剪 200 条消息时必须豁免保护的消息 ID：
+ * 包含所有尚未清空的 pending 提案关联消息，以及尚未被后续用户消息回答的澄清提问消息。
+ */
+export const collectProtectedChatMessageIds = (
+  messages: readonly AIChatMessage[],
+  proposals: readonly AIActionProposal[] = [],
+  extraProtectedIds?: ReadonlySet<string>,
+): Set<string> => {
+  const protectedIds = new Set<string>();
+  if (extraProtectedIds) {
+    for (const id of extraProtectedIds) {
+      if (typeof id === 'string' && id.trim()) {
+        protectedIds.add(id.trim());
+      }
+    }
+  }
+
+  for (const proposal of proposals) {
+    if (
+      proposal
+      && !proposal.clearedAt
+      && proposal.status === 'pending'
+      && typeof proposal.messageId === 'string'
+    ) {
+      const normalizedMessageId = proposal.messageId.trim();
+      if (normalizedMessageId && normalizedMessageId !== 'assistant-message-pending') {
+        protectedIds.add(normalizedMessageId);
+      }
+    }
+  }
+
+  const latestUserCreatedAtBySession = new Map<string, string>();
+  for (const message of messages) {
+    if (!message || message.clearedAt || message.role !== 'user' || typeof message.sessionId !== 'string') {
+      continue;
+    }
+    const sid = message.sessionId.trim();
+    const prev = latestUserCreatedAtBySession.get(sid);
+    const current = message.createdAt ?? '';
+    if (!prev || current.localeCompare(prev) > 0) {
+      latestUserCreatedAtBySession.set(sid, current);
+    }
+  }
+
+  for (const message of messages) {
+    if (!message || message.clearedAt || message.role !== 'assistant' || !hasClarificationBlock(message)) {
+      continue;
+    }
+    const sid = typeof message.sessionId === 'string' ? message.sessionId.trim() : '';
+    const latestUserAt = latestUserCreatedAtBySession.get(sid);
+    const messageAt = message.createdAt ?? '';
+    if (!latestUserAt || messageAt.localeCompare(latestUserAt) >= 0) {
+      protectedIds.add(message.id.trim());
+    }
+  }
+
+  return protectedIds;
+};
+
 export const retainLatestChatMessagesPerSession = (
   messages: readonly AIChatMessage[],
+  options?: { protectedMessageIds?: ReadonlySet<string> },
 ): {
   messages: AIChatMessage[];
   droppedMessageIds: Set<string>;
@@ -235,11 +326,21 @@ export const retainLatestChatMessagesPerSession = (
   const deduped = dedupeChatItemsById(messages);
   const sessions = new Map<string, AIChatMessage[]>();
   for (const message of deduped) {
-    const bucket = sessions.get(message.sessionId);
+    const sid = typeof message.sessionId === 'string' ? message.sessionId.trim() : message.sessionId;
+    const bucket = sessions.get(sid);
     if (bucket) {
       bucket.push(message);
     } else {
-      sessions.set(message.sessionId, [message]);
+      sessions.set(sid, [message]);
+    }
+  }
+
+  const protectedIds = new Set<string>();
+  if (options?.protectedMessageIds) {
+    for (const id of options.protectedMessageIds) {
+      if (typeof id === 'string' && id.trim()) {
+        protectedIds.add(id.trim());
+      }
     }
   }
 
@@ -249,10 +350,16 @@ export const retainLatestChatMessagesPerSession = (
       continue;
     }
 
-    for (const message of [...bucket]
-      .sort(compareChatMessageCreatedAsc)
-      .slice(0, bucket.length - MAX_CHAT_MESSAGES_PER_SESSION)) {
-      droppedMessageIds.add(message.id);
+    let overflow = bucket.length - MAX_CHAT_MESSAGES_PER_SESSION;
+    for (const message of [...bucket].sort(compareChatMessageCreatedAsc)) {
+      if (overflow <= 0) {
+        break;
+      }
+      if (protectedIds.has(message.id.trim())) {
+        continue;
+      }
+      droppedMessageIds.add(message.id.trim());
+      overflow -= 1;
     }
   }
 
@@ -264,14 +371,14 @@ export const retainLatestChatMessagesPerSession = (
   }
 
   return {
-    messages: deduped.filter((message) => !droppedMessageIds.has(message.id)),
+    messages: deduped.filter((message) => !droppedMessageIds.has(message.id.trim())),
     droppedMessageIds,
   };
 };
 
 /**
  * M10 联动裁剪：当消息因超过每会话 200 条被裁掉后，移除绑定在已裁掉消息上的非 pending 提案，
- * 并同步清理不再关联任何现存 proposalId 的执行记录；pending 提案与有效消息保持不动。
+ * 并同步清理不再关联任何现存 proposalId 的旧式执行记录；pending 提案与现代 Agent 执行记录保持不动。
  */
 export const pruneUnreachableProposalsAndExecutions = (input: {
   proposals: readonly AIActionProposal[];
@@ -293,26 +400,33 @@ export const pruneUnreachableProposalsAndExecutions = (input: {
 
   const droppedProposalIds = new Set(
     dedupedProposals
-      .filter((proposal) => input.droppedMessageIds.has(proposal.messageId) && proposal.status !== 'pending')
-      .map((proposal) => proposal.id),
+      .filter((proposal) => (
+        input.droppedMessageIds.has(proposal.messageId.trim())
+        && proposal.status !== 'pending'
+      ))
+      .map((proposal) => proposal.id.trim()),
   );
   const nextProposals = dedupedProposals.filter(
-    (proposal) => !droppedProposalIds.has(proposal.id),
+    (proposal) => !droppedProposalIds.has(proposal.id.trim()),
   );
-  const remainingProposalIds = new Set(nextProposals.map((proposal) => proposal.id));
+  const remainingProposalIds = new Set(nextProposals.map((proposal) => proposal.id.trim()));
   const nextExecutions = dedupedExecutions.filter((execution) => {
-    if (droppedProposalIds.has(execution.proposalId)) {
-      return false;
-    }
-    if (execution.messageId && input.droppedMessageIds.has(execution.messageId)) {
-      return false;
-    }
-    // Agent 工具直写产生的执行记录（agent-call:* 或显式绑定 sessionId）没有旧式 proposal 行，
-    // 不能在消息达 200 条裁剪时被误判为孤儿而全部清空。
-    if (execution.sessionId || execution.proposalId.startsWith('agent-call:')) {
+    const proposalId = execution.proposalId.trim();
+    // 现代 Agent 执行记录（agent-call:* 或显式绑定 sessionId）没有旧式 proposal 行，
+    // 必须在消息裁剪判定之前保留，以免 200 条消息裁剪误删本周操作汇总与撤销账目。
+    if (proposalId.startsWith('agent-call:')) {
       return true;
     }
-    return remainingProposalIds.has(execution.proposalId);
+    if (droppedProposalIds.has(proposalId)) {
+      return false;
+    }
+    if (typeof execution.sessionId === 'string' && execution.sessionId.trim()) {
+      return true;
+    }
+    if (execution.messageId && input.droppedMessageIds.has(execution.messageId.trim())) {
+      return false;
+    }
+    return remainingProposalIds.has(proposalId);
   });
 
   return {
@@ -325,7 +439,7 @@ const requireNonEmptyString = (value: unknown, label: string): string => {
   if (typeof value !== 'string' || !value.trim()) {
     throw new Error(`Invalid ${label}: expected a non-empty string`);
   }
-  return value;
+  return value.trim();
 };
 
 const assertPersistedSessionId = (sessionId: string, label: string): void => {
@@ -340,8 +454,8 @@ const readSessionVisibleMessageIds = (
 ): Set<string> =>
   new Set(
     messages
-      .filter((message) => message.sessionId === sessionId && !message.clearedAt)
-      .map((message) => message.id),
+      .filter((message) => message.sessionId.trim() === sessionId && !message.clearedAt)
+      .map((message) => message.id.trim()),
   );
 
 const selectSessionProposals = (
@@ -353,14 +467,15 @@ const selectSessionProposals = (
     return [];
   }
 
-  const visibleMessageIds = readSessionVisibleMessageIds(messages, sessionId);
+  const normalizedSessionId = sessionId.trim();
+  const visibleMessageIds = readSessionVisibleMessageIds(messages, normalizedSessionId);
   return proposals.filter((proposal) => (
-    proposal.sessionId === sessionId
+    proposal.sessionId.trim() === normalizedSessionId
     && !proposal.clearedAt
     && (
       proposal.status === 'pending'
-      || proposal.messageId === 'assistant-message-pending'
-      || visibleMessageIds.has(proposal.messageId)
+      || proposal.messageId.trim() === 'assistant-message-pending'
+      || visibleMessageIds.has(proposal.messageId.trim())
     )
   ));
 };
@@ -387,7 +502,7 @@ export const readFromChatCollections = <T extends ChatCollectionReadRequest>(
       const sessionId = requireNonEmptyString(request.sessionId, 'sessionId');
       return cloneChatValue(
         messages
-          .filter((message) => message.sessionId === sessionId && !message.clearedAt)
+          .filter((message) => message.sessionId.trim() === sessionId && !message.clearedAt)
           .sort(compareChatMessageCreatedAsc),
       ) as ChatCollectionReadResult<T>;
     }
@@ -399,18 +514,14 @@ export const readFromChatCollections = <T extends ChatCollectionReadRequest>(
     }
     case 'executions': {
       const sessionId = requireNonEmptyString(request.sessionId, 'sessionId');
-      const visibleMessageIds = readSessionVisibleMessageIds(messages, sessionId);
       const sessionProposals = selectSessionProposals(proposals, messages, sessionId);
-      const proposalIds = new Set(sessionProposals.map((proposal) => proposal.id));
+      const proposalIds = new Set(sessionProposals.map((proposal) => proposal.id.trim()));
       return cloneChatValue(
         executions.filter((execution) => (
           !execution.clearedAt
           && (
-            proposalIds.has(execution.proposalId)
-            || (
-              execution.sessionId === sessionId
-              && (!execution.messageId || visibleMessageIds.has(execution.messageId))
-            )
+            proposalIds.has(execution.proposalId.trim())
+            || execution.sessionId?.trim() === sessionId
           )
         )),
       ) as ChatCollectionReadResult<T>;
@@ -483,11 +594,15 @@ export const applyChatCollectionMutation = (
       }
       const sessionId = requireNonEmptyString(session.id, 'session.id');
       assertPersistedSessionId(sessionId, 'chat session');
-      const clonedSession = cloneChatValue(session);
-      const retentionArchivedAt = clonedSession.updatedAt || clonedSession.createdAt || new Date().toISOString();
+      const clonedSession: AIChatSession = {
+        ...cloneChatValue(session),
+        id: sessionId,
+      };
+      const retentionArchivedAt = new Date().toISOString();
       nextSessions = applyChatSessionRetention(
         upsertChatItemById(currentSessions, clonedSession),
         retentionArchivedAt,
+        new Set([sessionId]),
       );
       break;
     }
@@ -495,13 +610,13 @@ export const applyChatCollectionMutation = (
     case 'renameSession': {
       const sessionId = requireNonEmptyString(mutation.sessionId, 'sessionId');
       assertPersistedSessionId(sessionId, 'chat session');
-      const normalizedTitle = Array.from(requireNonEmptyString(mutation.title, 'title').trim())
+      const normalizedTitle = Array.from(requireNonEmptyString(mutation.title, 'title'))
         .slice(0, 40)
         .join('');
       const dedupedSessions = dedupeChatItemsById(currentSessions);
       // 重命名刻意保留原 updatedAt，避免修改标题后改变会话所在时间分组。
       nextSessions = dedupedSessions.map((session) => (
-        session.id === sessionId
+        session.id.trim() === sessionId
           ? {
               ...session,
               title: normalizedTitle,
@@ -517,13 +632,13 @@ export const applyChatCollectionMutation = (
       const pinned = mutation.pinned === true;
       const pinnedAt = pinned
         ? (typeof mutation.pinnedAt === 'string' && mutation.pinnedAt.trim()
-            ? mutation.pinnedAt
+            ? mutation.pinnedAt.trim()
             : new Date().toISOString())
         : null;
       const dedupedSessions = dedupeChatItemsById(currentSessions);
       // 置顶/取消置顶刻意保留原 updatedAt，确保取消置顶后回到原时间分组。
       nextSessions = dedupedSessions.map((session) => (
-        session.id === sessionId
+        session.id.trim() === sessionId
           ? {
               ...session,
               pinned,
@@ -540,7 +655,7 @@ export const applyChatCollectionMutation = (
       const archivedAt = requireNonEmptyString(mutation.archivedAt, 'archivedAt');
       const dedupedSessions = dedupeChatItemsById(currentSessions);
       nextSessions = dedupedSessions.map((session) => (
-        session.id === sessionId
+        session.id.trim() === sessionId
           ? {
               ...session,
               pinned: false,
@@ -560,7 +675,7 @@ export const applyChatCollectionMutation = (
       const dedupedSessions = dedupeChatItemsById(currentSessions);
       const dedupedMessages = dedupeChatItemsById(currentMessages);
       nextSessions = dedupedSessions.map((session) => (
-        session.id === sessionId
+        session.id.trim() === sessionId
           ? {
               ...session,
               contextClearedAt: clearedAt,
@@ -569,7 +684,7 @@ export const applyChatCollectionMutation = (
           : session
       ));
       nextMessages = dedupedMessages.map((message) => (
-        message.sessionId === sessionId && !message.clearedAt
+        message.sessionId.trim() === sessionId && !message.clearedAt
           ? {
               ...message,
               contextExcluded: true,
@@ -588,7 +703,7 @@ export const applyChatCollectionMutation = (
       const dedupedExecutions = dedupeChatItemsById(currentExecutions);
 
       nextMessages = dedupedMessages.map((message) => (
-        message.sessionId === sessionId && !message.clearedAt
+        message.sessionId.trim() === sessionId && !message.clearedAt
           ? {
               ...message,
               clearedAt,
@@ -596,7 +711,7 @@ export const applyChatCollectionMutation = (
           : message
       ));
       nextProposals = dedupedProposals.map((proposal) => (
-        proposal.sessionId === sessionId && !proposal.clearedAt
+        proposal.sessionId.trim() === sessionId && !proposal.clearedAt
           ? {
               ...proposal,
               clearedAt,
@@ -605,11 +720,11 @@ export const applyChatCollectionMutation = (
       ));
       const clearedProposalIds = new Set(
         nextProposals
-          .filter((proposal) => proposal.sessionId === sessionId && Boolean(proposal.clearedAt))
-          .map((proposal) => proposal.id),
+          .filter((proposal) => proposal.sessionId.trim() === sessionId && Boolean(proposal.clearedAt))
+          .map((proposal) => proposal.id.trim()),
       );
       nextExecutions = dedupedExecutions.map((execution) => (
-        (clearedProposalIds.has(execution.proposalId) || execution.sessionId === sessionId)
+        (clearedProposalIds.has(execution.proposalId.trim()) || execution.sessionId?.trim() === sessionId)
         && !execution.clearedAt
           ? {
               ...execution,
@@ -629,16 +744,27 @@ export const applyChatCollectionMutation = (
       const sessionId = requireNonEmptyString(message.sessionId, 'message.sessionId');
       assertPersistedSessionId(sessionId, 'chat message');
       const dedupedMessages = dedupeChatItemsById(currentMessages);
-      const existing = dedupedMessages.find((item) => item.id === messageId);
-      if (existing && existing.sessionId !== sessionId) {
+      const existing = dedupedMessages.find((item) => item.id.trim() === messageId);
+      if (existing && existing.sessionId.trim() !== sessionId) {
         throw new Error(
           `Message ${messageId} belongs to session ${existing.sessionId}, cannot reassign to ${sessionId}`,
         );
       }
 
-      const clonedMessage = cloneChatValue(message);
+      const clonedMessage: AIChatMessage = {
+        ...cloneChatValue(message),
+        id: messageId,
+        sessionId,
+      };
       const upserted = upsertChatItemById(dedupedMessages, clonedMessage);
-      const retained = retainLatestChatMessagesPerSession(upserted);
+      const protectedMessageIds = collectProtectedChatMessageIds(
+        upserted,
+        currentProposals,
+        new Set([messageId]),
+      );
+      const retained = retainLatestChatMessagesPerSession(upserted, {
+        protectedMessageIds,
+      });
       nextMessages = retained.messages;
 
       if (retained.droppedMessageIds.size > 0) {
@@ -662,7 +788,7 @@ export const applyChatCollectionMutation = (
       }
 
       const dedupedMessages = dedupeChatItemsById(currentMessages);
-      const messageById = new Map(dedupedMessages.map((message) => [message.id, message]));
+      const messageById = new Map(dedupedMessages.map((message) => [message.id.trim(), message]));
       let workingProposals = dedupeChatItemsById(currentProposals);
 
       for (const proposal of mutation.proposals) {
@@ -674,8 +800,8 @@ export const applyChatCollectionMutation = (
         assertPersistedSessionId(sessionId, 'chat proposal');
         const messageId = requireNonEmptyString(proposal.messageId, 'proposal.messageId');
 
-        const existingProposal = workingProposals.find((item) => item.id === proposalId);
-        if (existingProposal && existingProposal.sessionId !== sessionId) {
+        const existingProposal = workingProposals.find((item) => item.id.trim() === proposalId);
+        if (existingProposal && existingProposal.sessionId.trim() !== sessionId) {
           throw new Error(
             `Proposal ${proposalId} belongs to session ${existingProposal.sessionId}, cannot reassign to ${sessionId}`,
           );
@@ -683,14 +809,20 @@ export const applyChatCollectionMutation = (
 
         if (messageId !== 'assistant-message-pending') {
           const boundMessage = messageById.get(messageId);
-          if (boundMessage && boundMessage.sessionId !== sessionId) {
+          if (boundMessage && boundMessage.sessionId.trim() !== sessionId) {
             throw new Error(
               `Proposal ${proposalId} messageId ${messageId} belongs to session ${boundMessage.sessionId}, not ${sessionId}`,
             );
           }
         }
 
-        workingProposals = upsertChatItemById(workingProposals, cloneChatValue(proposal));
+        const clonedProposal: AIActionProposal = {
+          ...cloneChatValue(proposal),
+          id: proposalId,
+          sessionId,
+          messageId,
+        };
+        workingProposals = upsertChatItemById(workingProposals, clonedProposal);
       }
 
       nextProposals = workingProposals;
@@ -704,18 +836,73 @@ export const applyChatCollectionMutation = (
       }
       const executionId = requireNonEmptyString(execution.id, 'execution.id');
       const proposalId = requireNonEmptyString(execution.proposalId, 'execution.proposalId');
-      if (typeof execution.sessionId === 'string' && execution.sessionId.trim()) {
-        assertPersistedSessionId(execution.sessionId, 'chat execution');
+      const rawSessionId = typeof execution.sessionId === 'string' && execution.sessionId.trim()
+        ? execution.sessionId.trim()
+        : undefined;
+      const rawMessageId = typeof execution.messageId === 'string' && execution.messageId.trim()
+        ? execution.messageId.trim()
+        : undefined;
+      if (rawSessionId) {
+        assertPersistedSessionId(rawSessionId, 'chat execution');
       }
+
+      const dedupedProposals = dedupeChatItemsById(currentProposals);
+      const boundProposal = dedupedProposals.find((item) => item.id.trim() === proposalId);
+      if (boundProposal) {
+        const boundProposalSessionId = boundProposal.sessionId.trim();
+        assertPersistedSessionId(boundProposalSessionId, 'chat execution proposal');
+        if (rawSessionId && boundProposalSessionId !== rawSessionId) {
+          throw new Error(
+            `Execution ${executionId} sessionId ${rawSessionId} does not match proposal ${proposalId} session ${boundProposalSessionId}`,
+          );
+        }
+        const boundProposalMessageId = boundProposal.messageId.trim();
+        if (
+          rawMessageId
+          && boundProposalMessageId !== 'assistant-message-pending'
+          && boundProposalMessageId !== rawMessageId
+        ) {
+          throw new Error(
+            `Execution ${executionId} messageId ${rawMessageId} does not match proposal ${proposalId} message ${boundProposalMessageId}`,
+          );
+        }
+      }
+
+      if (rawMessageId && rawMessageId !== 'assistant-message-pending') {
+        const dedupedMessages = dedupeChatItemsById(currentMessages);
+        const boundMessage = dedupedMessages.find((item) => item.id.trim() === rawMessageId);
+        if (boundMessage) {
+          const boundMessageSessionId = boundMessage.sessionId.trim();
+          assertPersistedSessionId(boundMessageSessionId, 'chat execution message');
+          if (rawSessionId && boundMessageSessionId !== rawSessionId) {
+            throw new Error(
+              `Execution ${executionId} messageId ${rawMessageId} belongs to session ${boundMessageSessionId}, not ${rawSessionId}`,
+            );
+          }
+          if (boundProposal && boundProposal.sessionId.trim() !== boundMessageSessionId) {
+            throw new Error(
+              `Execution ${executionId} messageId ${rawMessageId} belongs to session ${boundMessageSessionId}, not proposal session ${boundProposal.sessionId}`,
+            );
+          }
+        }
+      }
+
       const dedupedExecutions = dedupeChatItemsById(currentExecutions);
-      const existingExecution = dedupedExecutions.find((item) => item.id === executionId);
-      if (existingExecution && existingExecution.proposalId !== proposalId) {
+      const existingExecution = dedupedExecutions.find((item) => item.id.trim() === executionId);
+      if (existingExecution && existingExecution.proposalId.trim() !== proposalId) {
         throw new Error(
           `Execution ${executionId} belongs to proposal ${existingExecution.proposalId}, cannot reassign to ${proposalId}`,
         );
       }
 
-      nextExecutions = upsertChatItemById(dedupedExecutions, cloneChatValue(execution));
+      const clonedExecution: AIActionExecution = {
+        ...cloneChatValue(execution),
+        id: executionId,
+        proposalId,
+        ...(rawSessionId !== undefined ? { sessionId: rawSessionId } : {}),
+        ...(rawMessageId !== undefined ? { messageId: rawMessageId } : {}),
+      };
+      nextExecutions = upsertChatItemById(dedupedExecutions, clonedExecution);
       break;
     }
 
@@ -733,7 +920,7 @@ export const applyChatCollectionMutation = (
 
       const dedupedProposals = dedupeChatItemsById(currentProposals);
       nextProposals = dedupedProposals.map((proposal) => {
-        if (proposal.id !== proposalId) {
+        if (proposal.id.trim() !== proposalId) {
           return proposal;
         }
         if (patch.sessionId !== undefined && patch.sessionId !== proposal.sessionId) {
@@ -771,7 +958,7 @@ export const applyChatCollectionMutation = (
       const clonedPatch = cloneChatValue(patch);
       const dedupedMessages = dedupeChatItemsById(currentMessages);
       nextMessages = dedupedMessages.map((message) => {
-        if (message.id !== messageId) {
+        if (message.id.trim() !== messageId) {
           return message;
         }
         if (clonedPatch.sessionId !== undefined && clonedPatch.sessionId !== message.sessionId) {

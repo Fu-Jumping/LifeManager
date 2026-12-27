@@ -2813,7 +2813,7 @@ export const AGENT_EVAL_SUITE: readonly AgentEvalCase[] = [
       );
 
       const localProfile = memoryRepo.getProfileField('local_only_secret_field');
-      const localMemories = memoryRepo.searchMemories({ includeExcluded: true, limit: 20 });
+      const localMemories = memoryRepo.searchMemories({ includeExcluded: true, includeLocalOnly: true, limit: 20 });
       check(localProfile?.valueText === 'LOCAL_ONLY_PROFILE_TOKEN_7788', 'local_only 画像应保留在本地仓库');
       check(
         localMemories.some((m) => m.id === 'mem-rl15-local-only')

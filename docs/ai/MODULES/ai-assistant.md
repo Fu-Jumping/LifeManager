@@ -2,7 +2,7 @@
 
 适用范围：修改 AI 解析、候选结构、候选确认动作、提示词、provider 适配、对话助手与自动执行策略
 
-最后更新时间：2026-12-24（完成 AI 助手界面边界与极限压测全量加固 55 项缺陷清零；此前已完成桌面端现代交互第二轮 6 项升级、首轮五项交互升级、Wave 3 架构瘦身与 74 场景真模型评测加固）
+最后更新时间：2026-12-27（完成 AI 助手前后端 194 项全面排查问题全量修复与验证；此前已完成口述事件归口日记与工具错误三分类自修、界面边界 55 项加固、桌面端现代交互两轮升级与 Wave 3 单轨重构）
 
 ## 1. 模块边界
 
@@ -1562,3 +1562,11 @@ UI 实现注意：
 - **提示词与技能规程升级（`runPreflight.ts` / `capture-and-triage/SKILL.md` / `emotional-support/SKILL.md`）**：明确不把记录触发绑死在“帮我记一下”等指令词上——口述中出现当日已发生事件（时间+行为）且夹带轻吐槽时先简短共情，有专属入口的项直接记录，无专属入口的事实默认归口当日日记正文（追加并告知可一键撤销，或做轻量询问），绝不擅自建待办；明确假设/条件句不记录；明确报错三分类自修、禁说“系统限制/被拦住”、禁许诺未来自动补上、用户说“再试一下”必须重调、声明“做不到”前先查 `tools.load_extra`。
 - **运行期防假“系统限制”与强制重调护栏（`responseGuards.ts` / `stepRunner.ts` / `agentLoop.ts` / `checkpointLifecycle.ts`）**：新增 `hasActualPermissionOrPolicyBlock`、`hasUnresolvedValidationError`、`detectFalseSystemRestrictionClaim`、`detectFabricatedFutureCompensationClaim`、`isExplicitRetryRequest`；在非真实权限拦截且非联网关闭提示场景下，自动拦截并静默自修“系统限制/写入被拦/等放开后补上”与“再试一下却 0 工具调用”回复。
 - **离线回归与口语化盲测扩容（`eval:wild` 18 → 22 组）**：新增 `W19`（复现黑椒肠/墨鱼蛋+充电+早八+烦人同学）、`W20`（非法饮食标签诱导自修与禁假系统限制）、`W21`（回收站彻底删除先查 `tools.load_extra` 再给任务管理右上角「回收站」路径）、`W22`（假设句零写入）；独立评委同步纳入假系统限制/漏收口述事件检查。
+
+### 前后端全量排查 194 项问题集中修复（2026-12-27，当前生效形态）
+
+基于 10 路只读全面排查汇总去重后的 **194 项** 问题（`AI-001`–`AI-194`：P0=1 / P1=48 / P2=96 / P3=49），按实施计划 `docs/plans/2026-12-27-ai-assistant-full-194-audit-remediation-plan.md` 分两阶段并行完成全部修复与验证，完整映射台账见 `artifacts/ai-assistant-audit-2026-12-27/ai-assistant-remediation-report.md`：
+
+- **安全与权限边界加固**：为 `agentIpc.ts`、`runCancellation.ts`、`memoryIpc.ts`、`providerValidation.ts`、`modelDiscovery.ts`、`webSearch.ts` 及 `db:chat-read` 统一补齐 `assertMainWindowSender` 主窗口来源守卫（`AI-003`）；`networkSafety.ts` 补齐 IPv6 过渡段（NAT64 / 6to4 / Teredo）拦截与可注入 `lookupHost` 的真实网络 DNS 防重绑定校验（`AI-007`）；`secretStore.ts` 旁保存非敏感 `ai.apiKey.confirmedEndpoint` 绑定元数据，切换地址/服务商后暂停自动保存并提示确认（`AI-045` / `AI-131`）；报错摘要与流错误统一密钥脱敏（`AI-008`）；`webSearch.ts` 拒绝静默清空非法自定义地址（`AI-010`）。
+- **工具、存储、撤销与运行期稳定性**：`src/commands/settings.ts` 补齐此前遗漏的 5 项 AI 设置归一化/差量键并启用编译期穷举校验（`AI-001`）；新增 `src/shared/ai/dateKeyedLock.ts` 供跨日并发串行化；`electron/focusSessionCommandAdapter.ts` 在单次 DB 写锁内直接生成并返回 `FocusStopMutationReceipt` 供 `focus.stop` 精准撤销（`AI-019`）；`xmlReactFallback.ts` 统一围栏保护与原生模式 `skipAllCodeFences: true`，同时 `stripInternalToolMarkup` 仅对包裹语言围栏剥离泄漏的工具调用块而继续保护普通代码围栏与 `<think>`/`<ds_safety>` 示例（`AI-011` / `RL19`）；`chatCollections.ts` 保护带 `pending` 提案与未答澄清的消息及当前写入会话不被裁剪误删，并使用统一当前时间戳归档（`AI-036`）；`agentMemoryRepository.ts` 默认屏蔽 `local_only` 记忆（本地管理视图与离线整固/去重显式传 `includeLocalOnly: true`），恢复 `active` 时清理 `superseded_by`（`AI-095` / `AI-161`）；`focus.floating_control` 的 `get_settings` 归为只读（`AI-084`）；统一 `DEFAULT_SEMESTER_TOTAL_WEEKS = 16`（`AI-069`）；`riskPolicy.ts` 与 `hasActualPermissionOrPolicyBlock` 收紧无痕/策略误判（`AI-148`）。
+- **前端工作台、记忆、反思与设置体验修复**：修复 `src/App.tsx` 复用唯一 `externalAgentSubscribeLeaseState` 订阅并通过 `flushPendingPromptedDateRef` 补记待落盘周复盘提醒日期（同时在非同日清空陈旧 `promptedInMemoryDateRef`）；移除 `src/pages/AIAssistant/index.css` 越界 `::-webkit-scrollbar` 规则以保持 `overlay-scrollbars.css` 单一真源；为 AI 抽屉启用 `destroyOnHidden`；同步完善 `ChatMessageList` / `ComposerBar` / `CompletedActionsCard` / `MemoryCenterModal` / `UserOptionsModal` 状态并发锁、无障碍提示与错误回退；同步修复跨边界类型（`WriteToolsDeps.generateReflectionLetter` 使用 `ReflectionPackDomain[]`）。

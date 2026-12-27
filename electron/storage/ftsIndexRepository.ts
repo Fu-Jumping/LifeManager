@@ -23,6 +23,7 @@ import {
   segmentForFtsIndex,
   tokenizeForSearch,
 } from './zhSegmenter';
+import { formatLocalDateFromIso } from '../../src/utils/logicalDate';
 
 export type FtsRecordSourceType = 'journal' | 'task' | 'weeklyReview' | 'reflectionLetter';
 
@@ -63,6 +64,8 @@ export interface FtsNoteSearchOptions {
   query: string;
   limit?: number;
   requireAllTerms?: boolean;
+  /** FTS 异常降级时可选提供的全量笔记枚举源，避免受 500 条内存 LRU 缓存上限限制。 */
+  noteListFallback?: () => readonly FtsNoteIndexInput[];
 }
 
 export interface FtsNoteSearchResult {
@@ -74,27 +77,33 @@ export interface FtsNoteSearchResult {
   matchSource: 'fts' | 'like';
 }
 
-interface PreparedRecordDoc {
+interface RecordDocCandidate {
   recordKey: string;
   sourceType: FtsRecordSourceType;
   recordDate: string;
   title: string;
-  segmentedTitle: string;
   rawText: string;
-  segmentedText: string;
   contentHash: string;
 }
 
-interface PreparedNoteDoc {
+interface PreparedRecordDoc extends RecordDocCandidate {
+  segmentedTitle: string;
+  segmentedText: string;
+}
+
+interface NoteDocCandidate {
   notePath: string;
   title: string;
-  segmentedTitle: string;
   content: string;
   tags: string[];
-  segmentedText: string;
-  tagsText: string;
   tagsJson: string;
   contentHash: string;
+}
+
+interface PreparedNoteDoc extends NoteDocCandidate {
+  segmentedTitle: string;
+  segmentedText: string;
+  tagsText: string;
 }
 
 interface ExistingRecordRow {
@@ -186,18 +195,13 @@ const getLruCacheEntry = <K, V>(cache: Map<K, V>, key: K): V | undefined => {
   return value;
 };
 
-const toLocalDateKey = (value: string | undefined): string => {
+const toLocalDateKey = (value: string | undefined, dayStartHour = 0): string => {
   if (typeof value !== 'string') return '';
   const trimmed = value.trim();
   if (trimmed.length === 0) return '';
   if (PURE_DATE_RE.test(trimmed)) return trimmed;
-  const ms = Date.parse(trimmed);
-  if (!Number.isFinite(ms)) return trimmed.slice(0, 10);
-  const date = new Date(ms);
-  const y = date.getFullYear();
-  const m = String(date.getMonth() + 1).padStart(2, '0');
-  const d = String(date.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
+  const formatted = formatLocalDateFromIso(trimmed, dayStartHour);
+  return formatted || trimmed.slice(0, 10);
 };
 
 const sha256 = (parts: readonly unknown[]): string =>
@@ -258,11 +262,12 @@ const extractReflectionLetterRawText = (letter: ReflectionLetter): string => {
   return parts.join('\n');
 };
 
-const collectRecordDocs = (
+const collectRecordCandidates = (
   data: Partial<DBData>,
   targetSourceTypes: ReadonlySet<FtsRecordSourceType> | null = null,
-): PreparedRecordDoc[] => {
-  const docs: PreparedRecordDoc[] = [];
+): RecordDocCandidate[] => {
+  const docs: RecordDocCandidate[] = [];
+  const dayStartHour = data.settings?.schedule?.dayStartHour ?? 0;
 
   if (!targetSourceTypes || targetSourceTypes.has('journal')) {
     for (const [dateKey, journal] of Object.entries(data.journals ?? {})) {
@@ -276,9 +281,7 @@ const collectRecordDocs = (
         sourceType: 'journal',
         recordDate,
         title,
-        segmentedTitle: segmentForFtsIndex(title),
         rawText,
-        segmentedText: segmentForFtsIndex(`${title}\n${rawText}`),
         contentHash: sha256(['journal', recordDate, title, rawText]),
       });
     }
@@ -289,16 +292,14 @@ const collectRecordDocs = (
       if (!task || task.deletedAt) continue;
       const rawText = extractTaskRawText(task);
       if (rawText.length === 0) continue;
-      const recordDate = task.planDate || task.startDate || toLocalDateKey(task.createdAt);
+      const recordDate = task.planDate || task.startDate || toLocalDateKey(task.createdAt, dayStartHour);
       const title = task.title ?? '';
       docs.push({
         recordKey: `task:${task.id}`,
         sourceType: 'task',
         recordDate,
         title,
-        segmentedTitle: segmentForFtsIndex(title),
         rawText,
-        segmentedText: segmentForFtsIndex(`${title}\n${rawText}`),
         contentHash: sha256(['task', recordDate, title, rawText]),
       });
     }
@@ -316,9 +317,7 @@ const collectRecordDocs = (
         sourceType: 'weeklyReview',
         recordDate,
         title,
-        segmentedTitle: segmentForFtsIndex(title),
         rawText,
-        segmentedText: segmentForFtsIndex(`${title}\n${rawText}`),
         contentHash: sha256(['weeklyReview', recordDate, title, rawText]),
       });
     }
@@ -336,9 +335,7 @@ const collectRecordDocs = (
         sourceType: 'reflectionLetter',
         recordDate,
         title,
-        segmentedTitle: segmentForFtsIndex(title),
         rawText,
-        segmentedText: segmentForFtsIndex(`${title}\n${rawText}`),
         contentHash: sha256(['reflectionLetter', recordDate, title, rawText]),
       });
     }
@@ -346,6 +343,12 @@ const collectRecordDocs = (
 
   return docs;
 };
+
+const finalizeRecordDoc = (candidate: RecordDocCandidate): PreparedRecordDoc => ({
+  ...candidate,
+  segmentedTitle: segmentForFtsIndex(candidate.title),
+  segmentedText: segmentForFtsIndex(`${candidate.title}\n${candidate.rawText}`),
+});
 
 const buildExcerpt = (
   rawText: string,
@@ -530,6 +533,7 @@ export interface FtsIndexRepository {
   searchRecords: (options: FtsRecordSearchOptions) => FtsRecordSearchResult[];
   searchNotes: (options: FtsNoteSearchOptions) => FtsNoteSearchResult[];
   setNoteRawFallback: (reader: ((notePath: string) => FtsNoteRawFallback | null) | null) => void;
+  setNoteListFallback: (reader: (() => readonly FtsNoteIndexInput[]) | null) => void;
 }
 
 const sharedFtsRepoByDb = new WeakMap<Database.Database, FtsIndexRepository>();
@@ -548,6 +552,7 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
   const recordRawCache = new Map<string, string>();
   const noteRawCache = new Map<string, { content: string; tags: string[] }>();
   let noteRawFallbackReader: ((notePath: string) => FtsNoteRawFallback | null) | null = null;
+  let noteListFallbackReader: (() => readonly FtsNoteIndexInput[]) | null = null;
 
   const hasTableColumn = (tableName: string, columnName: string): boolean => {
     try {
@@ -681,7 +686,7 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
     );
   };
 
-  const prepareNoteDoc = (input: FtsNoteIndexInput): PreparedNoteDoc => {
+  const buildNoteCandidate = (input: FtsNoteIndexInput): NoteDocCandidate => {
     const normalizedTags = (input.tags ?? [])
       .map((tag) => tag.trim())
       .filter((tag) => tag.length > 0);
@@ -690,15 +695,19 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
     return {
       notePath: input.notePath,
       title,
-      segmentedTitle: segmentForFtsIndex(title),
       content,
       tags: normalizedTags,
-      segmentedText: segmentForFtsIndex(`${title}\n${content}`),
-      tagsText: segmentForFtsIndex(normalizedTags.join(' ')),
       tagsJson: JSON.stringify(normalizedTags),
       contentHash: sha256([title, content, normalizedTags]),
     };
   };
+
+  const finalizeNoteDoc = (candidate: NoteDocCandidate): PreparedNoteDoc => ({
+    ...candidate,
+    segmentedTitle: segmentForFtsIndex(candidate.title),
+    segmentedText: segmentForFtsIndex(`${candidate.title}\n${candidate.content}`),
+    tagsText: segmentForFtsIndex(candidate.tags.join(' ')),
+  });
 
   const syncRecordsFromSnapshot = (
     data: Partial<DBData>,
@@ -709,12 +718,12 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
       return { inserted: 0, updated: 0, skipped: 0, deleted: 0 };
     }
 
-    const rawDocs = collectRecordDocs(data, targetSourceTypes);
-    const dedupedDocsByKey = new Map<string, PreparedRecordDoc>();
-    for (const doc of rawDocs) {
-      dedupedDocsByKey.set(doc.recordKey, doc);
+    const rawCandidates = collectRecordCandidates(data, targetSourceTypes);
+    const dedupedByKey = new Map<string, RecordDocCandidate>();
+    for (const candidate of rawCandidates) {
+      dedupedByKey.set(candidate.recordKey, candidate);
     }
-    const docs = [...dedupedDocsByKey.values()];
+    const candidates = [...dedupedByKey.values()];
 
     const runSync = db.transaction((): FtsSyncStats => {
       const existingRows = targetSourceTypes
@@ -745,23 +754,23 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
       let skipped = 0;
       let deleted = 0;
 
-      for (const doc of docs) {
-        setLruCacheEntry(recordRawCache, doc.recordKey, doc.rawText);
-        const existingList = existingByKey.get(doc.recordKey);
+      for (const candidate of candidates) {
+        setLruCacheEntry(recordRawCache, candidate.recordKey, candidate.rawText);
+        const existingList = existingByKey.get(candidate.recordKey);
 
         if (existingList && existingList.length > 0) {
-          existingByKey.delete(doc.recordKey);
-          if (existingList.length === 1 && existingList[0]!.content_hash === doc.contentHash) {
+          existingByKey.delete(candidate.recordKey);
+          if (existingList.length === 1 && existingList[0]!.content_hash === candidate.contentHash) {
             skipped += 1;
             continue;
           }
           for (const existingRow of existingList) {
             deleteRecordByRowIdStmt.run(existingRow.rowid);
           }
-          runInsertRecord(doc);
+          runInsertRecord(finalizeRecordDoc(candidate));
           updated += 1;
         } else {
-          runInsertRecord(doc);
+          runInsertRecord(finalizeRecordDoc(candidate));
           inserted += 1;
         }
       }
@@ -783,18 +792,22 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
   const upsertNoteIndex = (
     input: FtsNoteIndexInput,
   ): { action: 'inserted' | 'updated' | 'skipped' } => {
-    const doc = prepareNoteDoc(input);
+    const candidate = buildNoteCandidate(input);
     const runUpsert = db.transaction((): { action: 'inserted' | 'updated' | 'skipped' } => {
-      setLruCacheEntry(noteRawCache, doc.notePath, { content: doc.content, tags: doc.tags });
-      const existing = selectNoteByPathStmt.all(doc.notePath) as Array<{
+      setLruCacheEntry(noteRawCache, candidate.notePath, {
+        content: candidate.content,
+        tags: candidate.tags,
+      });
+      const existing = selectNoteByPathStmt.all(candidate.notePath) as Array<{
         rowid: number;
         content_hash: string;
       }>;
 
-      if (existing.length === 1 && existing[0]!.content_hash === doc.contentHash) {
+      if (existing.length === 1 && existing[0]!.content_hash === candidate.contentHash) {
         return { action: 'skipped' };
       }
 
+      const doc = finalizeNoteDoc(candidate);
       if (existing.length > 0) {
         for (const row of existing) {
           deleteNoteByRowIdStmt.run(row.rowid);
@@ -825,12 +838,12 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
   };
 
   const syncNotesBatch = (notes: readonly FtsNoteIndexInput[]): FtsSyncStats => {
-    const dedupedDocsByPath = new Map<string, PreparedNoteDoc>();
+    const dedupedByPath = new Map<string, NoteDocCandidate>();
     for (const note of notes) {
-      const doc = prepareNoteDoc(note);
-      dedupedDocsByPath.set(doc.notePath, doc);
+      const candidate = buildNoteCandidate(note);
+      dedupedByPath.set(candidate.notePath, candidate);
     }
-    const docs = [...dedupedDocsByPath.values()];
+    const candidates = [...dedupedByPath.values()];
 
     const runBatch = db.transaction((): FtsSyncStats => {
       const existingRows = selectExistingNotesStmt.all() as ExistingNoteRow[];
@@ -849,23 +862,26 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
       let skipped = 0;
       let deleted = 0;
 
-      for (const doc of docs) {
-        setLruCacheEntry(noteRawCache, doc.notePath, { content: doc.content, tags: doc.tags });
-        const existingList = existingByPath.get(doc.notePath);
+      for (const candidate of candidates) {
+        setLruCacheEntry(noteRawCache, candidate.notePath, {
+          content: candidate.content,
+          tags: candidate.tags,
+        });
+        const existingList = existingByPath.get(candidate.notePath);
 
         if (existingList && existingList.length > 0) {
-          existingByPath.delete(doc.notePath);
-          if (existingList.length === 1 && existingList[0]!.content_hash === doc.contentHash) {
+          existingByPath.delete(candidate.notePath);
+          if (existingList.length === 1 && existingList[0]!.content_hash === candidate.contentHash) {
             skipped += 1;
             continue;
           }
           for (const existingRow of existingList) {
             deleteNoteByRowIdStmt.run(existingRow.rowid);
           }
-          runInsertNote(doc);
+          runInsertNote(finalizeNoteDoc(candidate));
           updated += 1;
         } else {
-          runInsertNote(doc);
+          runInsertNote(finalizeNoteDoc(candidate));
           inserted += 1;
         }
       }
@@ -1081,6 +1097,22 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
     }
 
     if ((!allowedTypes || allowedTypes.has('task')) && tableExists('tasks')) {
+      let dayStartHour = 0;
+      if (tableExists('settings_kv')) {
+        try {
+          const scheduleRow = db
+            .prepare(`SELECT value FROM "settings_kv" WHERE key = 'schedule'`)
+            .get() as { value: string } | undefined;
+          if (scheduleRow) {
+            const parsedSchedule = JSON.parse(scheduleRow.value) as { dayStartHour?: unknown };
+            if (typeof parsedSchedule?.dayStartHour === 'number') {
+              dayStartHour = parsedSchedule.dayStartHour;
+            }
+          }
+        } catch {
+          // Ignore malformed settings_kv row.
+        }
+      }
       try {
         const rows = db.prepare('SELECT payload FROM "tasks"').all() as Array<{ payload: string }>;
         for (const row of rows) {
@@ -1089,7 +1121,7 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
             if (!task || task.deletedAt) continue;
             const rawText = extractTaskRawText(task);
             if (rawText.length === 0) continue;
-            const recordDate = task.planDate || task.startDate || toLocalDateKey(task.createdAt);
+            const recordDate = task.planDate || task.startDate || toLocalDateKey(task.createdAt, dayStartHour);
             const title = task.title ?? '';
             pushCandidate(`task:${task.id}`, 'task', recordDate, title, rawText);
           } catch {
@@ -1155,6 +1187,44 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
 
     candidates.sort((left, right) => right.recordDate.localeCompare(left.recordDate));
     return candidates.slice(0, limit);
+  };
+
+  const searchNotesFromListFallback = (
+    reader: () => readonly FtsNoteIndexInput[],
+    requireAllTerms: boolean,
+    fallbackTerms: readonly string[],
+    likeChunkGroups: readonly (readonly string[])[],
+    seenPaths: ReadonlySet<string>,
+    limit: number,
+  ): FtsNoteSearchResult[] => {
+    let notes: readonly FtsNoteIndexInput[] = [];
+    try {
+      notes = reader();
+    } catch {
+      return [];
+    }
+    const matches: FtsNoteSearchResult[] = [];
+    const sortedNotes = [...notes].sort((left, right) => left.notePath.localeCompare(right.notePath));
+    for (const note of sortedNotes) {
+      if (seenPaths.has(note.notePath)) continue;
+      const tags = (note.tags ?? []).map((t) => t.trim()).filter((t) => t.length > 0);
+      const title = note.title.trim();
+      const content = note.content ?? '';
+      const searchable = `${title}\n${content}\n${tags.join(' ')}`;
+      if (!matchesFallbackTerms(searchable, requireAllTerms, fallbackTerms, likeChunkGroups)) {
+        continue;
+      }
+      matches.push({
+        notePath: note.notePath,
+        title,
+        excerpt: buildExcerpt(content, fallbackTerms, title),
+        tags,
+        score: LIKE_FALLBACK_SCORE,
+        matchSource: 'like',
+      });
+      if (matches.length >= limit) break;
+    }
+    return matches;
   };
 
   const searchNotesFromCacheFallback = (
@@ -1420,7 +1490,22 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
       const remaining = limit - results.length;
       if (remaining > 0) {
         let ranCacheFallback = false;
-        if (ftsFailed && noteRawCache.size > 0) {
+        const activeListFallback = options.noteListFallback ?? noteListFallbackReader;
+        if (ftsFailed && activeListFallback) {
+          ranCacheFallback = true;
+          const listHits = searchNotesFromListFallback(
+            activeListFallback,
+            requireAllTerms,
+            fallbackTerms,
+            likeChunkGroups,
+            seenPaths,
+            remaining,
+          );
+          for (const item of listHits) {
+            seenPaths.add(item.notePath);
+            results.push(item);
+          }
+        } else if (ftsFailed && noteRawCache.size > 0) {
           ranCacheFallback = true;
           const cacheHits = searchNotesFromCacheFallback(
             requireAllTerms,
@@ -1511,6 +1596,12 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
     noteRawFallbackReader = reader;
   };
 
+  const setNoteListFallback = (
+    reader: (() => readonly FtsNoteIndexInput[]) | null,
+  ): void => {
+    noteListFallbackReader = reader;
+  };
+
   return {
     syncRecordsFromSnapshot,
     upsertNoteIndex,
@@ -1519,5 +1610,6 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
     searchRecords,
     searchNotes,
     setNoteRawFallback,
+    setNoteListFallback,
   };
 };

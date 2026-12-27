@@ -118,6 +118,10 @@ export interface ResolveProfileProposalOptions {
   cooldownDays?: number;
   category?: string;
   label?: string;
+  /** 接受提案时是否保留 user_locked 锁状态（默认 false -> user_edited）。 */
+  preserveLock?: boolean;
+  /** 接受提案时用户内联编辑后的新值（单事务原子落盘）。 */
+  editedValueText?: string;
 }
 
 export interface ResolveProfileProposalResult {
@@ -280,7 +284,7 @@ export interface SearchMemoriesOptions {
   includeDeleted?: boolean;
   limit?: number;
   nowIso?: string;
-  /** 是否将命中的活跃记忆批量刷新 last_accessed_at（默认在有 query 召回时为 true，无 query 浏览时为 false）。 */
+  /** 是否将命中的活跃记忆批量刷新 last_accessed_at（默认 false，纯读无写库副作用）。 */
   touchLastAccessed?: boolean;
 }
 
@@ -380,7 +384,7 @@ interface RawAuditLogRow {
 
 const DEFAULT_COOLDOWN_DAYS = 14;
 const DEFAULT_SEARCH_LIMIT = 20;
-const MAX_SEARCH_LIMIT = 200;
+export const MAX_SEARCH_LIMIT = 200;
 const MS_PER_DAY = 86_400_000;
 const SINGLE_HANZI_REGEX = /^[\u3400-\u4dbf\u4e00-\u9fff]$/;
 
@@ -542,6 +546,8 @@ export interface AgentMemoryRepository {
     targetTable?: string;
     targetId?: string;
     limit?: number;
+    /** SQL 层排除历史上包含 hard_delete/forget 或 local_only/excluded_from_ai 记录的目标实体全部审计条目。 */
+    excludeRedactedHistory?: boolean;
   }) => MemoryAuditLogEntry[];
 }
 
@@ -599,7 +605,7 @@ export const createAgentMemoryRepository = (
     if (!options?.includeExcluded) {
       clauses.push(`privacy_level != 'excluded_from_ai'`);
     }
-    if (options?.includeLocalOnly === false) {
+    if (!options?.includeLocalOnly) {
       clauses.push(`privacy_level != 'local_only'`);
     }
     if (typeof options?.category === 'string' && options.category.trim().length > 0) {
@@ -935,21 +941,32 @@ export const createAgentMemoryRepository = (
           ? currentField.label
           : options?.label ?? currentField?.label;
 
+      const editedValue =
+        typeof options?.editedValueText === 'string' ? options.editedValueText.trim() : '';
+      const resolvedValueText = editedValue.length > 0 ? editedValue : existing.proposedValue;
+      const resolvedAuthority: ProfileAuthority =
+        options?.preserveLock === true ? 'user_locked' : 'user_edited';
+      const resolvedConfidence = editedValue.length > 0 ? 1 : existing.confidence;
+      const resolvedReason =
+        editedValue.length > 0
+          ? 'User edited and accepted profile proposal'
+          : `Accepted revision proposal ${id}`;
+
       const upsertResult = upsertProfileField({
         fieldKey: existing.fieldKey,
         category: currentField?.category ?? options?.category ?? 'general',
         label: formatProfileFieldLabel(existing.fieldKey, rawPreferredLabel),
-        valueText: existing.proposedValue,
+        valueText: resolvedValueText,
         actor: 'user',
-        authority: 'user_edited',
-        confidence: existing.confidence,
+        authority: resolvedAuthority,
+        confidence: resolvedConfidence,
         evidenceCount: Math.max(
           currentField?.evidenceCount ?? 1,
           existing.evidenceRefs.length,
         ),
         evidenceRefs: existing.evidenceRefs,
         privacyLevel: currentField?.privacyLevel ?? 'standard',
-        reason: `Accepted revision proposal ${id}`,
+        reason: resolvedReason,
         nowIso,
       });
 
@@ -1109,6 +1126,7 @@ export const createAgentMemoryRepository = (
           : nextStatus === 'invalidated'
             ? (existing.invalidAt ?? nowIso)
             : existing.invalidAt;
+      const nextSupersededBy = nextStatus === 'active' ? null : existing.supersededBy;
 
       db.prepare(`
         UPDATE "memory_items"
@@ -1122,6 +1140,7 @@ export const createAgentMemoryRepository = (
           valid_from = ?,
           valid_to = ?,
           invalid_at = ?,
+          superseded_by = ?,
           status = ?,
           importance = ?,
           confidence = ?,
@@ -1142,6 +1161,7 @@ export const createAgentMemoryRepository = (
         patch.validFrom ?? existing.validFrom,
         patch.validTo !== undefined ? patch.validTo : existing.validTo,
         nextInvalidAt,
+        nextSupersededBy,
         nextStatus,
         patch.importance !== undefined
           ? clampImportance(patch.importance, existing.importance)
@@ -1432,7 +1452,7 @@ export const createAgentMemoryRepository = (
     if (!options?.includeExcluded) {
       filterClauses.push(`m.privacy_level != 'excluded_from_ai'`);
     }
-    if (options?.includeLocalOnly === false) {
+    if (!options?.includeLocalOnly) {
       filterClauses.push(`m.privacy_level != 'local_only'`);
     }
     if (Array.isArray(options?.domains) && options.domains.length > 0) {
@@ -1631,9 +1651,7 @@ export const createAgentMemoryRepository = (
       finalResults = scored.slice(0, limit);
     }
 
-    const shouldTouchLastAccessed =
-      options?.touchLastAccessed === true
-      || (options?.touchLastAccessed !== false && hasQueryString);
+    const shouldTouchLastAccessed = options?.touchLastAccessed === true;
     if (shouldTouchLastAccessed && finalResults.length > 0) {
       const idsToTouch = finalResults
         .filter((item) => item.status === 'active' && item.invalidAt === null && item.deletedAt === null)
@@ -1676,6 +1694,7 @@ export const createAgentMemoryRepository = (
     targetTable?: string;
     targetId?: string;
     limit?: number;
+    excludeRedactedHistory?: boolean;
   }): MemoryAuditLogEntry[] => {
     const clauses: string[] = [];
     const params: unknown[] = [];
@@ -1686,6 +1705,20 @@ export const createAgentMemoryRepository = (
     if (options?.targetId) {
       clauses.push('target_id = ?');
       params.push(options.targetId);
+    }
+    if (options?.excludeRedactedHistory) {
+      clauses.push(`NOT EXISTS (
+        SELECT 1 FROM "memory_audit_log" AS red
+        WHERE red.target_table = "memory_audit_log".target_table
+          AND red.target_id = "memory_audit_log".target_id
+          AND (
+            red.action IN ('hard_delete', 'forget')
+            OR red.before_json LIKE '%"local_only"%'
+            OR red.after_json LIKE '%"local_only"%'
+            OR red.before_json LIKE '%"excluded_from_ai"%'
+            OR red.after_json LIKE '%"excluded_from_ai"%'
+          )
+      )`);
     }
     const whereClause = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
     const limit = clampSafeLimit(options?.limit, 100, 500);

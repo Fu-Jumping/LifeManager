@@ -176,10 +176,19 @@ export const createFocusWriteTools = (
         }
       }
 
+      const createVersionRefs = [
+        ...(typeof args.taskId === 'string'
+          ? [{ collection: 'tasks' as const, entityId: args.taskId }]
+          : []),
+        ...(typeof args.habitId === 'string'
+          ? [{ collection: 'habits' as const, entityId: args.habitId }]
+          : []),
+      ];
+
       return {
         ok: true,
         plan: {
-          versionRefs: [],
+          versionRefs: createVersionRefs,
           targetCount: 1,
           label: '补记专注',
           summary: `补记 ${date} ${startTime}-${endTime}（${duration} 分钟，${tag}）`,
@@ -384,16 +393,17 @@ export const createFocusWriteTools = (
       const sessionGroup = target.sessionId
         ? (snapshot.focusLogs ?? []).filter((l) => !l.deletedAt && l.sessionId === target.sessionId)
         : [target];
-      // 若跨午夜会话被拆成多日切片：
-      // - 显式 scope='slice'、或保持当前切片同时间窗仅改标签/关联、或贴齐午夜边界只调整该切片时，仅替换该切片，绝不误删兄弟切片；
-      // - 否则（如把整段跨夜会话改到白天其他时段，或显式 scope='session'），替换整组会话并清掉孤儿切片。
+      // 若跨换日边界会话被拆成多日切片：
+      // - 显式 scope='slice'、或保持当前切片同时间窗仅改标签/关联、或贴齐换日边界只调整该切片时，仅替换该切片，绝不误删兄弟切片；
+      // - 否则（如把整段跨边界会话改到白天其他时段，或显式 scope='session'），替换整组会话并清掉孤儿切片。
+      const boundaryTime = `${String(dayStartHour).padStart(2, '0')}:00`;
       const isActuallyCrossMidnight = toMinutesOfDay(endTime) < toMinutesOfDay(startTime);
       const isPureSameWindowEdit =
         nextDate === target.date && startTime === target.startTime && endTime === target.endTime;
       const isPreMidnightSliceBoundaryEdit =
-        nextDate === target.date && target.endTime === '00:00' && endTime === '00:00';
+        nextDate === target.date && target.endTime === boundaryTime && endTime === boundaryTime;
       const isPostMidnightSliceBoundaryEdit =
-        nextDate === target.date && target.startTime === '00:00' && startTime === '00:00' && !isActuallyCrossMidnight;
+        nextDate === target.date && target.startTime === boundaryTime && startTime === boundaryTime && !isActuallyCrossMidnight;
       const isSingleSliceOnlyEdit =
         sessionGroup.length > 1 && (
           args.scope === 'slice'
@@ -423,10 +433,20 @@ export const createFocusWriteTools = (
         }
       }
 
+      const replaceVersionRefs = [
+        ...relatedActive.map((l) => ({ collection: 'focusLogs' as const, entityId: l.id })),
+        ...(typeof args.taskId === 'string'
+          ? [{ collection: 'tasks' as const, entityId: args.taskId }]
+          : []),
+        ...(typeof args.habitId === 'string'
+          ? [{ collection: 'habits' as const, entityId: args.habitId }]
+          : []),
+      ];
+
       return {
         ok: true,
         plan: {
-          versionRefs: relatedActive.map((l) => ({ collection: 'focusLogs' as const, entityId: l.id })),
+          versionRefs: replaceVersionRefs,
           targetCount: relatedActive.length,
           overwritesExisting: true,
           label: '修改专注记录',
@@ -449,7 +469,7 @@ export const createFocusWriteTools = (
             }
             const previousLogs = activeGroup.map((l) => structuredClone(l));
             const resolvedSessionId = prevPrimary.sessionId ?? makeId();
-            const replacements = materializeFocusLogs(
+            const rawReplacements = materializeFocusLogs(
               {
                 ...draftLog,
                 sessionId: resolvedSessionId,
@@ -463,6 +483,17 @@ export const createFocusWriteTools = (
                 dateKind: 'logical',
               },
             );
+            const hasActiveSiblings = isSingleSliceOnlyEdit && sessionGroup.length > 1;
+            const replacements =
+              hasActiveSiblings && rawReplacements.length > 1
+                ? (() => {
+                    const detachedSessionId = makeId();
+                    return rawReplacements.map((slice) => ({
+                      ...slice,
+                      sessionId: detachedSessionId,
+                    }));
+                  })()
+                : rawReplacements;
 
             const replacementById = new Map<string, FocusLog>(replacements.map((item) => [item.id, item]));
             const extraSlicesByDate = new Map<string, FocusLog[]>();

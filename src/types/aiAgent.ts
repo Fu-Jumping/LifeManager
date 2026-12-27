@@ -68,6 +68,8 @@ export interface AgentToolTraceItem {
   errorCode?: string;
   errorMessage?: string;
   durationMs: number;
+  startedAt?: string;
+  finishedAt?: string;
 }
 
 export interface AgentClarificationPrompt {
@@ -170,6 +172,7 @@ export interface AgentRunResult {
   reasoningSteps?: AgentReasoningStep[];
   toolTrace: AgentToolTraceItem[];
   pendingActions?: AgentPendingActionDraft[];
+  pendingExpiresAt?: string;
   clarificationPrompt?: AgentClarificationPrompt;
   usageSummary: AgentUsageSummary;
   diagnostics?: AgentRunDiagnostics;
@@ -216,6 +219,11 @@ export interface AgentRefreshPendingResult {
   status: 'refreshed' | 'not_found' | 'status_mismatch' | 'expired' | 'error';
   message: string;
   pendingRun?: AgentPendingRunSummary;
+}
+
+export interface AgentListPendingOptions {
+  /** 是否允许读取指定无痕会话的内存暂存待审批运行。 */
+  incognito?: boolean;
 }
 
 export interface AgentPendingRunSummary {

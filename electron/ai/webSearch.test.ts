@@ -6,9 +6,50 @@ import {
   createAIWebSearchService,
   normalizeAIWebSearchConfigForTest,
   normalizeWebSearchEndpoint,
+  setupAIWebSearch,
 } from './webSearch';
 import { cancelAIRun, resetAIRunCancellationForTests } from './runCancellation';
 import type { AISecretStore } from './secretStore';
+import {
+  registerAuxiliaryWindowSender,
+  registerMainWindowSender,
+  resetIpcSenderRegistryForTests,
+} from '../ipcSenderGuard';
+
+const ipcHandlersMock = vi.hoisted(() => new Map<string, (...args: unknown[]) => unknown>());
+vi.mock('electron', async () => {
+  return {
+    app: {
+      isPackaged: false,
+      getAppPath: () => process.cwd(),
+    },
+    safeStorage: {
+      isEncryptionAvailable: () => false,
+      encryptString: vi.fn(),
+      decryptString: vi.fn(),
+    },
+    ipcMain: {
+      removeHandler: vi.fn((channel: string) => {
+        ipcHandlersMock.delete(channel);
+      }),
+      handle: vi.fn((channel: string, handler: (...args: unknown[]) => unknown) => {
+        ipcHandlersMock.set(channel, handler);
+      }),
+    },
+  };
+});
+vi.mock('../safeStore', () => ({
+  getSharedConfigStore: () => ({ get: vi.fn(), set: vi.fn(), delete: vi.fn() }),
+}));
+vi.mock('./secretStore', async () => {
+  const actual = await vi.importActual<typeof import('./secretStore')>('./secretStore');
+  return {
+    ...actual,
+    getAiSecretStore: () => ({
+      readSearchApiKey: vi.fn(() => null),
+    }),
+  };
+});
 
 const createMemoryConfigStore = () => {
   const data = new Map<string, unknown>();
@@ -301,6 +342,121 @@ describe('AI web search service', () => {
     expect(result.ok).toBe(false);
     expect(result.status).toBe('error');
     expect(result.message).toContain('HTTPS');
+    expect(result.error?.code).toBe('bad-request');
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('AI-010: saveConfig rejects invalid non-empty custom endpoint instead of silently clearing to Tavily default', () => {
+    const configStore = createMemoryConfigStore();
+    const service = createAIWebSearchService({ configStore });
+    const initial = service.saveConfig({
+      enabled: true,
+      provider: 'tavily',
+      endpoint: 'https://search.example.com/api',
+    });
+
+    expect(() => service.saveConfig({
+      enabled: true,
+      provider: 'tavily',
+      endpoint: 'http://127.0.0.1:8080/search',
+    })).toThrow();
+    expect(() => service.saveConfig({
+      enabled: true,
+      provider: 'tavily',
+      endpoint: 'search.mycorp.com/api',
+    })).toThrow();
+    expect(service.readConfig()).toEqual(initial);
+  });
+
+  it('AI-007 & AI-149: blocks DNS-resolved private hosts and cancels redirected response body', async () => {
+    const configStore = createMemoryConfigStore();
+    configStore.set('ai.webSearch.config', {
+      enabled: true,
+      provider: 'tavily',
+      endpoint: 'https://169.254.169.254.nip.io/search',
+    });
+    const fetchMock = vi.fn();
+    const dnsBlockedService = createAIWebSearchService({
+      configStore,
+      secretStore: createSecretStoreMock('tvly-secret'),
+      fetchImpl: fetchMock as typeof fetch,
+      lookupHost: async () => [{ address: '169.254.169.254', family: 4 }],
+    });
+    const dnsBlocked = await dnsBlockedService.runSearch('test');
+    expect(dnsBlocked.ok).toBe(false);
+    expect(dnsBlocked.error?.code).toBe('forbidden');
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    const cancelMock = vi.fn(async () => undefined);
+    configStore.set('ai.webSearch.config', { enabled: true, provider: 'tavily' });
+    const redirectService = createAIWebSearchService({
+      configStore,
+      secretStore: createSecretStoreMock('tvly-secret'),
+      fetchImpl: vi.fn(async () => ({
+        status: 302,
+        ok: false,
+        headers: new Headers({ location: 'https://evil.example' }),
+        body: { cancel: cancelMock },
+      } as unknown as Response)) as typeof fetch,
+    });
+    const redirectRes = await redirectService.runSearch('test');
+    expect(redirectRes.ok).toBe(false);
+    expect(redirectRes.error?.code).toBe('forbidden');
+    expect(cancelMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('AI-066: filters unsafe URL protocols, truncates oversized content, and returns structured errors for 429/401/5xx', async () => {
+    const configStore = createMemoryConfigStore();
+    configStore.set('ai.webSearch.config', { enabled: true, provider: 'tavily' });
+
+    const service = createAIWebSearchService({
+      configStore,
+      secretStore: createSecretStoreMock('tvly-secret'),
+      fetchImpl: vi.fn(async () => createTavilyResponse({
+        answer: '答'.repeat(8000),
+        results: [
+          { title: 'evil', url: 'javascript:alert(1)', content: 'bad' },
+          { title: 'data', url: 'data:text/html,hi', content: 'bad' },
+          { title: '标'.repeat(400), url: 'https://safe.example/doc', content: '摘'.repeat(2000) },
+        ],
+      })) as typeof fetch,
+    });
+    const res = await service.runSearch('q');
+    expect(res.ok).toBe(true);
+    expect(res.citations).toHaveLength(1);
+    expect(res.citations[0]?.sourceId).toBe('https://safe.example/doc');
+    expect(res.citations[0]?.label.length).toBeLessThanOrEqual(201);
+    expect(res.citations[0]?.excerpt?.length).toBeLessThanOrEqual(1001);
+    expect(res.answer.length).toBeLessThanOrEqual(6001);
+
+    const rateLimitService = createAIWebSearchService({
+      configStore,
+      secretStore: createSecretStoreMock('tvly-secret'),
+      fetchImpl: vi.fn(async () => new Response('too many', { status: 429 })) as typeof fetch,
+    });
+    const rl = await rateLimitService.runSearch('q');
+    expect(rl.ok).toBe(false);
+    expect(rl.message).toContain('429');
+    expect(rl.message).toContain('限流');
+    expect(rl.error).toMatchObject({ code: 'rate-limit', retryable: true });
+  });
+
+  it('AI-003: enforces assertMainWindowSender on web search config IPC channels', async () => {
+    resetIpcSenderRegistryForTests();
+    ipcHandlersMock.clear();
+    setupAIWebSearch();
+    const readHandler = ipcHandlersMock.get('ai:web-search-config:read');
+    const saveHandler = ipcHandlersMock.get('ai:web-search-config:save');
+    expect(readHandler).toBeDefined();
+    expect(saveHandler).toBeDefined();
+
+    const mainSender = { getURL: () => 'http://localhost:5173/', isDestroyed: () => false };
+    const auxSender = { getURL: () => 'http://localhost:5173/?notes-export=1', isDestroyed: () => false };
+    registerMainWindowSender(mainSender);
+    registerAuxiliaryWindowSender(auxSender, 'notes-export');
+
+    expect(() => readHandler!({ sender: auxSender, senderFrame: { parent: null } })).toThrow('未授权');
+    expect(() => saveHandler!({ sender: mainSender, senderFrame: { parent: {} } }, { enabled: false, provider: 'tavily' })).toThrow('子框架');
+    resetIpcSenderRegistryForTests();
   });
 });

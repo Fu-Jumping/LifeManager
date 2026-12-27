@@ -5,6 +5,7 @@ import type { AgentUndoResult } from '../../../src/types/aiAgent';
 import { atomicWriteFileSafe } from '../../external/atomicFile';
 import {
   cleanupNotesMetaOnDelete,
+  isCaseOnlyRename,
   NOTES_META_DIR,
   readNotesMetaFromRoot,
   writeNotesMetaToRoot,
@@ -29,6 +30,7 @@ import {
   pathExists,
   readMetaEntryForPosixPath,
   readTrashManifests,
+  renameCaseOnlyWithTemp,
   resolveSafeNotesTarget,
   toPosixMetaDocs,
   toPosixRelativePath,
@@ -53,15 +55,6 @@ const SAFE_INTERNAL_ID_REGEX = /^[a-zA-Z0-9_-]{1,128}$/;
 
 const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
   Boolean(value) && typeof value === 'object' && !Array.isArray(value);
-
-const isCaseOnlySamePath = (left: string, right: string): boolean => {
-  if (process.platform !== 'win32' && process.platform !== 'darwin') {
-    return false;
-  }
-  const resolvedLeft = path.resolve(left);
-  const resolvedRight = path.resolve(right);
-  return resolvedLeft !== resolvedRight && resolvedLeft.toLowerCase() === resolvedRight.toLowerCase();
-};
 
 const conflictResult = (message: string): AgentUndoResult => ({
   ok: false,
@@ -506,9 +499,13 @@ export const executeNotesUndoToken = async (
       throw error;
     }
 
+    const caseOnlySamePath = isCaseOnlyRename(
+      targetResolved.resolvedPath,
+      sourceResolved.resolvedPath,
+    );
     const sourceOccupied =
       (await pathExists(sourceResolved.resolvedPath))
-      && !isCaseOnlySamePath(sourceResolved.resolvedPath, targetResolved.resolvedPath);
+      && !caseOnlySamePath;
     if (sourceOccupied && !force) {
       return conflictResult(
         `原位置「${sourceResolved.relativePath}」已有新文件或目录占用，继续撤销会覆盖原位置内容。`,
@@ -546,7 +543,14 @@ export const executeNotesUndoToken = async (
       return { ok: false, message: sourceSymlinkCheck.reason };
     }
 
-    await fs.rename(targetResolved.resolvedPath, sourceResolved.resolvedPath);
+    if (caseOnlySamePath) {
+      await renameCaseOnlyWithTemp(
+        targetResolved.resolvedPath,
+        sourceResolved.resolvedPath,
+      );
+    } else {
+      await fs.rename(targetResolved.resolvedPath, sourceResolved.resolvedPath);
+    }
 
     const currentMeta = await readNotesMetaFromRoot(sourceResolved.rootPath);
     const nextDocs = toPosixMetaDocs(currentMeta);
@@ -645,6 +649,13 @@ export const executeNotesUndoToken = async (
       );
     }
 
+    const payloadSymlinkCheck = await assertNoSymlinkSegments(
+      matched.bucketDir,
+      matched.payloadPath,
+    );
+    if (!payloadSymlinkCheck.ok) {
+      return { ok: false, message: payloadSymlinkCheck.reason };
+    }
     const payloadStat = await fs.lstat(matched.payloadPath).catch(() => null);
     if (!payloadStat || payloadStat.isSymbolicLink()) {
       return { ok: false, message: '回收记录中的目标文件异常或包含符号链接，已拒绝还原。' };
@@ -680,11 +691,12 @@ export const executeNotesUndoToken = async (
     const origPrefix = matched.manifest.relativePath;
     for (const [oldKey, metaEntry] of Object.entries(matched.manifest.previousMetaDocs ?? {})) {
       const posixOld = toPosixRelativePath(oldKey);
+      if (posixOld !== origPrefix && !posixOld.startsWith(`${origPrefix}/`)) {
+        continue;
+      }
       const mappedKey = posixOld === origPrefix
         ? targetResolved.relativePath
-        : posixOld.startsWith(`${origPrefix}/`)
-          ? `${targetResolved.relativePath}${posixOld.slice(origPrefix.length)}`
-          : posixOld;
+        : `${targetResolved.relativePath}${posixOld.slice(origPrefix.length)}`;
       nextDocs[mappedKey] = {
         tags: [...(metaEntry.tags ?? [])],
         ...(metaEntry.starred ? { starred: true } : {}),

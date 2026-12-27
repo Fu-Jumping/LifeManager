@@ -60,7 +60,10 @@ export const useAIChatModelOptions = (
     now?: () => number;
   } = {},
 ): UseAIChatModelOptionsResult => {
-  const [models, setModels] = useState<AIModelDiscoveryServiceResultModels>([]);
+  const [modelsState, setModelsState] = useState<{
+    key: string;
+    models: AIModelDiscoveryServiceResultModels;
+  }>({ key: '', models: [] });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const requestIdRef = useRef(0);
@@ -79,8 +82,8 @@ export const useAIChatModelOptions = (
       requestIdRef.current += 1;
       setLoading(false);
       setError(null);
-      setModels([]);
-      return;
+      setModelsState({ key: '', models: [] });
+      return undefined;
     }
 
     const cached = cacheStore.get(cacheKey);
@@ -88,15 +91,19 @@ export const useAIChatModelOptions = (
     consumedRefreshTickRef.current = refreshTick;
     // 仅在本次用户显式点击刷新时跳过缓存；后续切换 preset/baseUrl 仍正常命中缓存。
     if (!forceRefresh && cached && isAIModelOptionsCacheFresh(cached.cachedAt, nowRef.current())) {
+      requestIdRef.current += 1;
       setCachedModelOptions(cacheKey, cached);
-      setModels(cached.models);
+      setModelsState({ key: cacheKey, models: cached.models });
       setLoading(false);
       setError(null);
-      return;
+      return () => {
+        requestIdRef.current += 1;
+      };
     }
 
     const requestId = requestIdRef.current + 1;
     requestIdRef.current = requestId;
+    setModelsState((prev) => (prev.key === cacheKey ? prev : { key: cacheKey, models: [] }));
     setLoading(true);
     setError(null);
 
@@ -112,7 +119,7 @@ export const useAIChatModelOptions = (
           return;
         }
 
-        setModels(result.models);
+        setModelsState({ key: cacheKey, models: result.models });
         if (result.ok) {
           // 只缓存成功结果：失败不落缓存，下次进入页面自动重试而不是静默展示空列表。
           setCachedModelOptions(cacheKey, { cachedAt: nowRef.current(), models: result.models });
@@ -130,6 +137,7 @@ export const useAIChatModelOptions = (
           return;
         }
         cacheStore.delete(cacheKey);
+        setModelsState({ key: cacheKey, models: [] });
         setError(toUserFriendlyErrorMessage(caught, '模型列表获取失败，请检查网络或配置'));
       } finally {
         if (requestIdRef.current === requestId) {
@@ -137,6 +145,10 @@ export const useAIChatModelOptions = (
         }
       }
     })();
+
+    return () => {
+      requestIdRef.current += 1;
+    };
   }, [baseUrl, cacheKey, enabled, providerPreset, refreshTick]);
 
   const refresh = useCallback(() => {
@@ -144,7 +156,7 @@ export const useAIChatModelOptions = (
   }, []);
 
   return {
-    models,
+    models: modelsState.key === cacheKey ? modelsState.models : [],
     loading,
     error,
     notConfigured: !enabled,

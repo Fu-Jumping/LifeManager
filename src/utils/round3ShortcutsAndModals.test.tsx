@@ -131,11 +131,15 @@ describe('round3 Slice E: shortcuts, IME, nested PaperModal & a11y', () => {
     render(
       <BlockItem
         block={{ id: 'img-1', type: 'image', content: '', src: 'https://example.com/a.png' }}
+        blockIndex={0}
         isFocused={false}
+        forceSyncVersion={0}
         updateBlock={vi.fn()}
         addBlock={addBlock}
         splitBlock={vi.fn()}
+        insertMarkdownBlocks={vi.fn()}
         mergeBlock={vi.fn()}
+        mergeWithNextBlock={vi.fn()}
         removeBlock={removeBlock}
         focusBlock={vi.fn()}
         focusPrevious={focusPrevious}

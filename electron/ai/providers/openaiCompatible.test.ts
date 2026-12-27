@@ -8,7 +8,15 @@ import {
   STREAM_FIRST_BYTE_TIMEOUT_MS,
   STREAM_TOTAL_DEADLINE_TIMEOUT_MS,
 } from './openaiCompatible';
-import { isTransientNetworkError } from './httpTransport';
+import {
+  consumeStreamingBody,
+  createStreamTimeoutController,
+  getJson,
+  isTransientNetworkError,
+  joinEndpointPath,
+  postJson,
+  readBoundedJsonBody,
+} from './httpTransport';
 
 const createEventStreamResponse = (chunks: string[]) =>
   new Response(chunks.join('\n'), {
@@ -612,10 +620,11 @@ describe('openai-compatible provider streaming', () => {
 });
 
 describe('openai-compatible provider reasoning effort', () => {
-  it('injects reasoning_effort on chat-completions when explicitly selected', async () => {
+  it('injects reasoning_effort on chat-completions when explicitly selected for reasoning-capable preset', async () => {
     const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
       const body = JSON.parse(String(init?.body));
       expect(body.reasoning_effort).toBe('high');
+      expect(body.temperature).toBeUndefined();
 
       return createJsonResponse(200, {
         id: 'chatcmpl_effort',
@@ -636,10 +645,10 @@ describe('openai-compatible provider reasoning effort', () => {
     });
 
     const result = await provider.parseInput({
-      providerPreset: 'siliconflow',
-      baseUrl: 'https://api.siliconflow.com/v1',
-      model: 'Qwen/Qwen3-8B',
-      apiKey: 'sk-sf',
+      providerPreset: 'deepseek',
+      baseUrl: 'https://api.deepseek.com/v1',
+      model: 'deepseek-v4-pro',
+      apiKey: 'sk-ds',
       timeoutMs: 10_000,
       enableStreaming: false,
       reasoningEffort: 'high',
@@ -768,7 +777,7 @@ describe('openai-compatible provider reasoning effort', () => {
     const result = await provider.parseInput({
       providerPreset: 'openai',
       baseUrl: 'https://api.openai.com/v1',
-      model: 'gpt-4.1-mini',
+      model: 'o4-mini',
       apiKey: 'sk-openai',
       timeoutMs: 10_000,
       enableStreaming: false,
@@ -1622,5 +1631,137 @@ describe('openai-compatible provider true streaming deltas & split timeouts', ()
       tools: [],
     })).rejects.toBeInstanceOf(ProviderRunCancelledError);
     expect(abortedFetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('AI-007 & AI-061 & AI-149 & AI-186: blocks DNS-resolved private hosts, preserves query strings, cancels 3xx bodies, distinguishes readBoundedJsonBody errors, and reacts to totalDeadlineSignal', async () => {
+    expect(joinEndpointPath('https://my.openai.azure.com/openai/deployments/d1?api-version=2025-01-01#h', '/responses')).toBe(
+      'https://my.openai.azure.com/openai/deployments/d1/responses?api-version=2025-01-01',
+    );
+
+    const fetchMock = vi.fn();
+    await expect(postJson(
+      fetchMock as typeof fetch,
+      'https://127.0.0.1.nip.io/v1/responses',
+      {},
+      {},
+      5000,
+      'responses',
+      undefined,
+      undefined,
+      undefined,
+      { lookupHost: async () => [{ address: '127.0.0.1', family: 4 }] },
+    )).rejects.toThrow('已拦截');
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    const cancelMock = vi.fn(async () => undefined);
+    await expect(getJson(
+      vi.fn(async () => ({
+        status: 302,
+        ok: false,
+        headers: new Headers({ location: 'https://evil.example' }),
+        body: { cancel: cancelMock },
+      } as unknown as Response)) as typeof fetch,
+      'https://api.openai.com/v1/models',
+      {},
+      5000,
+      'responses',
+    )).rejects.toMatchObject({ statusCode: 302 });
+    expect(cancelMock).toHaveBeenCalledTimes(1);
+
+    const oversizeRes = new Response('a'.repeat(200), { status: 200 });
+    await expect(readBoundedJsonBody(oversizeRes, 50)).rejects.toThrow('过大');
+
+    const badJsonRes = new Response('{not-json', { status: 200 });
+    await expect(readBoundedJsonBody(badJsonRes, 500)).rejects.toThrow('bad-response');
+
+    const totalController = new AbortController();
+    const hangingReader = {
+      read: vi.fn(() => new Promise<ReadableStreamReadResult<Uint8Array>>(() => {})),
+      cancel: vi.fn(async () => undefined),
+      releaseLock: vi.fn(),
+    };
+    const streamRes = {
+      body: { getReader: () => hangingReader },
+    } as unknown as Response;
+    const timeout = createStreamTimeoutController({ firstByteTimeoutMs: 5_000, chunkIntervalTimeoutMs: 5_000 });
+    setTimeout(() => totalController.abort(new Error('deadline')), 20);
+    await expect(consumeStreamingBody(streamRes, {
+      timeout,
+      totalDeadlineSignal: totalController.signal,
+      onChunkText: () => {},
+      onEnd: () => {},
+    })).rejects.toThrow('timeout');
+    expect(hangingReader.cancel).toHaveBeenCalled();
+    expect(hangingReader.releaseLock).toHaveBeenCalled();
+  });
+
+  it('AI-060 & AI-008: routes DashScope enable_thinking, skips disabling Kimi thinking/R1, and redacts SSE error events with apiKey', async () => {
+    const capturedBodies: Array<Record<string, unknown>> = [];
+    const provider = createOpenAICompatibleProvider({
+      fetchImpl: vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        capturedBodies.push(JSON.parse(String(init?.body)));
+        return createJsonResponse(200, {
+          output_text: 'ok',
+          choices: [{ message: { role: 'assistant', content: 'ok' } }],
+        });
+      }) as typeof fetch,
+    });
+
+    await provider.runChat({
+      providerPreset: 'dashscope-qwen',
+      baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+      model: 'qwen-plus',
+      apiKey: 'sk-qwen',
+      timeoutMs: 10_000,
+      reasoningEffort: 'high',
+      systemPrompt: 'sys',
+      messages: [{ role: 'user', content: 'hi' }],
+    });
+    expect(capturedBodies[0]?.enable_thinking).toBe(true);
+    expect(capturedBodies[0]?.reasoning_effort).toBeUndefined();
+
+    await provider.runChat({
+      providerPreset: 'moonshot-kimi',
+      baseUrl: 'https://api.moonshot.cn/v1',
+      model: 'kimi-k2-thinking',
+      apiKey: 'sk-kimi',
+      timeoutMs: 10_000,
+      systemPrompt: 'sys',
+      messages: [{ role: 'user', content: 'hi' }],
+    });
+    expect(capturedBodies[1]?.thinking).toBeUndefined();
+
+    await provider.runChat({
+      providerPreset: 'siliconflow',
+      baseUrl: 'https://api.siliconflow.cn/v1',
+      model: 'deepseek-ai/DeepSeek-R1',
+      apiKey: 'sk-sf',
+      timeoutMs: 10_000,
+      systemPrompt: 'sys',
+      messages: [{ role: 'user', content: 'hi' }],
+    });
+    expect(capturedBodies[2]?.thinking).toBeUndefined();
+    expect(capturedBodies[2]?.enable_thinking).toBeUndefined();
+
+    const secretKey = 'sk-sse-raw-secret-999888777';
+    const sseFailProvider = createOpenAICompatibleProvider({
+      fetchImpl: vi.fn(async () => createEventStreamResponse([
+        'event: error',
+        `data: {"error":{"message":"echoed ${secretKey}"}}`,
+        '',
+      ])) as typeof fetch,
+    });
+    await expect(sseFailProvider.runChat({
+      providerPreset: 'deepseek',
+      baseUrl: 'https://api.deepseek.com/v1',
+      model: 'deepseek-chat',
+      apiKey: secretKey,
+      timeoutMs: 10_000,
+      enableStreaming: true,
+      systemPrompt: 'sys',
+      messages: [{ role: 'user', content: 'hi' }],
+    })).rejects.toMatchObject({
+      message: expect.not.stringContaining(secretKey),
+    });
   });
 });

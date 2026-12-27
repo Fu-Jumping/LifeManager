@@ -415,5 +415,46 @@ describe('contextHygiene', () => {
       expect(underTightWindow.compacted).toBe(true);
       expect(underTightWindow.messages.length).toBeLessThan(history.length);
     });
+
+    it('protects current-turn user0 tail anchors during multi-step compaction and trims tool outputs first (AI-006)', () => {
+      const longUserText = '请整理这些内容：' + '任务条目'.repeat(600);
+      const tailAnchor = [
+        '[动态运行上下文]',
+        '- 当前时间: 2026-12-27T10:00:00.000Z',
+        '- 情绪状态: neutral',
+        '',
+        '[无痕对话模式] 当前已开启无痕模式。',
+        '',
+        '[联网状态] 当前联网搜索功能未开启。',
+        '',
+        '[已加载技能规程：capture-and-triage]',
+        '严格按分拣规则处理所有条目。',
+      ].join('\n');
+      const messages: AgentMessage[] = [
+        { role: 'user', content: `${longUserText}\n\n${tailAnchor}` },
+        { role: 'assistant', content: '', toolCalls: [{ id: 'c1', name: 't1', argumentsRaw: '{}' }] },
+        { role: 'tool', toolCallId: 'c1', toolName: 't1', content: 'A'.repeat(4000) },
+        { role: 'assistant', content: '', toolCalls: [{ id: 'c2', name: 't2', argumentsRaw: '{}' }] },
+        { role: 'tool', toolCallId: 'c2', toolName: 't2', content: 'B'.repeat(4000) },
+        { role: 'assistant', content: '', toolCalls: [{ id: 'c3', name: 't3', argumentsRaw: '{}' }] },
+        { role: 'tool', toolCallId: 'c3', toolName: 't3', content: 'C'.repeat(4000) },
+        { role: 'assistant', content: '', toolCalls: [{ id: 'c4', name: 't4', argumentsRaw: '{}' }] },
+        { role: 'tool', toolCallId: 'c4', toolName: 't4', content: 'D'.repeat(4000) },
+      ];
+
+      const result = compactConversationHistory(messages, {
+        maxTokens: 2500,
+        triggerRatio: 0.72,
+        keepTailTurns: 4,
+      });
+
+      const firstMsg = result.messages[0]!;
+      expect(firstMsg.role).toBe('user');
+      expect(firstMsg.content).not.toContain('[历史对话结构化摘要]');
+      expect(firstMsg.content).toContain('[动态运行上下文]');
+      expect(firstMsg.content).toContain('[无痕对话模式]');
+      expect(firstMsg.content).toContain('[联网状态]');
+      expect(firstMsg.content).toContain('[已加载技能规程：capture-and-triage]');
+    });
   });
 });

@@ -651,4 +651,87 @@ describe('aiAssistantDraftStorage', () => {
     expect(findLocalAIAssistantDraftBySessionId(sessionA)).toBeNull();
     expect(readLocalAIAssistantDraft(keyB)?.chatComposerText).toBe('草稿B');
   });
+
+  it('guards incognito session scope/writes, preserves shared page fields on session clear, keeps cancelled error code, and avoids mutating v1 on find (AI-114/AI-115/AI-143)', () => {
+    const baseEntry: AIAssistantEntryContext = {
+      requestId: 'req-ds-2',
+      source: 'daily-summary',
+      currentPage: 'daily-summary',
+      sourceLabel: '每日总结',
+      description: '每日总结',
+      activeDate: '2026-12-27',
+      sourceState: { activeDate: '2026-12-27' },
+    };
+    const baseKey = getLocalAIAssistantDraftScopeKey(baseEntry);
+    const sessionA = 'ai-chat-session:s-shared';
+
+    expect(getLocalAIAssistantSessionDraftScopeKey(baseEntry, 'incognito:123')).toBeNull();
+    expect(
+      writeLocalAIAssistantDraft(
+        createSnapshot({ chatComposerText: '秘密草稿', chatComposerSessionId: 'incognito:123' }),
+        baseKey,
+      ),
+    ).toBe(false);
+
+    writeLocalAIAssistantDraft(
+      createSnapshot({
+        input: '解析表单原文',
+        chatComposerText: '会话A草稿',
+        chatComposerSessionId: sessionA,
+        recallQuery: '回看关键词',
+        parseResult: {
+          ok: false,
+          providerPreset: 'openai',
+          providerKind: 'openai-compatible',
+          normalizedBaseUrl: 'https://api.openai.com/v1',
+          normalizedModel: 'gpt-4o',
+          surface: 'chat-completions',
+          readiness: 'green',
+          parsedAt: '2026-12-27T01:00:00.000Z',
+          latencyMs: 12,
+          message: '已取消',
+          warnings: [],
+          parsed: {
+            clarifications: [],
+            clarificationQuestions: [],
+            tasks: [],
+            taskUpdates: [],
+            dailySummaryDraft: null,
+            weeklyReviewDraft: null,
+            sleepCandidate: null,
+            focusCandidates: [],
+            dietCandidates: [],
+            habitRecordCandidates: [],
+            habitCandidates: [],
+            waterCandidate: null,
+            memoryDrafts: [],
+            unclassifiedText: '',
+          },
+          error: {
+            code: 'cancelled',
+            retryable: false,
+            message: '已取消解析',
+          },
+        },
+      }),
+      baseKey,
+    );
+
+    expect(readLocalAIAssistantDraft(baseKey)?.parseResult?.error?.code).toBe('cancelled');
+
+    clearLocalAIAssistantDraftsBySessionId(sessionA);
+    const remaining = readLocalAIAssistantDraft(baseKey);
+    expect(remaining?.chatComposerText).toBe('');
+    expect(remaining?.chatComposerSessionId).toBeUndefined();
+    expect(remaining?.input).toBe('解析表单原文');
+    expect(remaining?.recallQuery).toBe('回看关键词');
+
+    window.localStorage.clear();
+    const legacyV1 = JSON.stringify(
+      createSnapshot({ chatComposerText: '旧版草稿', chatComposerSessionId: 'legacy-s1' }),
+    );
+    window.localStorage.setItem(AI_ASSISTANT_DRAFT_STORAGE_KEY, legacyV1);
+    expect(findLocalAIAssistantDraftBySessionId('legacy-s1')?.snapshot.chatComposerText).toBe('旧版草稿');
+    expect(window.localStorage.getItem(AI_ASSISTANT_DRAFT_STORAGE_KEY)).toBe(legacyV1);
+  });
 });

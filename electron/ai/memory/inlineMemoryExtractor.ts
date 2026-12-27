@@ -37,6 +37,9 @@ interface ProfileFieldCandidate {
 
 interface ExtractedMemoryCandidate {
   slotKey: string;
+  baseSlotKey?: string;
+  itemValue?: string;
+  isRevocation?: boolean;
   domain: string;
   memoryType: MemoryType;
   title: string;
@@ -48,6 +51,93 @@ interface ExtractedMemoryCandidate {
   contradictionQuery: string;
   profileField?: ProfileFieldCandidate;
 }
+
+const MULTI_VALUE_SLOTS = new Set([
+  'diet_allergies',
+  'diet_preference',
+  'current_focus',
+  'exercise_routine',
+  'communication_style',
+]);
+
+const getBaseSlotKey = (candidate: Pick<ExtractedMemoryCandidate, 'slotKey' | 'baseSlotKey'>): string =>
+  candidate.baseSlotKey ?? candidate.slotKey.split(':')[0]!;
+
+const THIRD_PERSON_ENTITY_PATTERN =
+  /(?:(?:我|本人)(?:的)?(?:好?朋友|室友|舍友|同学|同事|家人|爸妈|父母|父亲|母亲|爸爸|妈妈|哥哥?|姐姐?|弟弟?|妹妹?|伴侣|对象|老公|老婆|男友|女友|猫咪?|小?猫|狗狗?|小?狗|宠物|宝宝|孩子|儿子|女儿|老板|老师|客户)|(?:好?朋友|室友|舍友|同学|同事|家人|爸妈|父母|父亲|母亲|爸爸|妈妈|哥哥?|姐姐?|弟弟?|妹妹?|伴侣|对象|老公|老婆|男友|女友|猫咪?|小?猫|狗狗?|小?狗|宠物|宝宝|孩子|儿子|女儿|老板|老师|客户)|(?:他|她|它)(?:们)?)/u;
+
+const FIRST_PERSON_RESET_AFTER_THIRD_PATTERN =
+  /(?:不过|但是|但|而|至于|换|说|叫|喊|告诉|问)\s*(?:我|本人)(?![的]?(?:好?朋友|室友|舍友|同学|同事|家人|爸妈|父母|父亲|母亲|爸爸|妈妈|哥哥?|姐姐?|弟弟?|妹妹?|伴侣|对象|老公|老婆|男友|女友|猫咪?|小?猫|狗狗?|小?狗|宠物|宝宝|孩子|儿子|女儿|老板|老师|客户))/u;
+
+const NAP_OR_DAYTIME_SLEEP_PATTERN =
+  /(?:午睡|午休|小睡|打盹|打个盹|午觉|打瞌睡|补觉|中午|午间|午后|下午|白天)/u;
+
+const getLocalClauseAround = (sentence: string, matchIndex: number): { clause: string; localStart: number } => {
+  const parts: Array<{ start: number; end: number; text: string }> = [];
+  let cursor = 0;
+  for (const part of sentence.split(/([，,；;]+)/)) {
+    if (!part) continue;
+    parts.push({ start: cursor, end: cursor + part.length, text: part });
+    cursor += part.length;
+  }
+  const hit = parts.find((p) => matchIndex >= p.start && matchIndex < p.end) ?? {
+    start: 0,
+    end: sentence.length,
+    text: sentence,
+  };
+  return {
+    clause: hit.text,
+    localStart: Math.max(0, matchIndex - hit.start),
+  };
+};
+
+const isThirdPersonSubjectAt = (sentence: string, matchIndex: number): boolean => {
+  const { clause, localStart } = getLocalClauseAround(sentence, matchIndex);
+  const prefix = clause.slice(Math.max(0, localStart - 18), localStart);
+  const thirdMatches = [...prefix.matchAll(new RegExp(THIRD_PERSON_ENTITY_PATTERN.source, 'gu'))];
+  if (thirdMatches.length === 0) {
+    return false;
+  }
+  const lastThird = thirdMatches[thirdMatches.length - 1]!;
+  const afterLastThird = prefix.slice((lastThird.index ?? 0) + lastThird[0].length);
+  return !FIRST_PERSON_RESET_AFTER_THIRD_PATTERN.test(afterLastThird);
+};
+
+const isNapOrDaytimeAt = (sentence: string, matchIndex: number): boolean => {
+  const { clause } = getLocalClauseAround(sentence, matchIndex);
+  return NAP_OR_DAYTIME_SLEEP_PATTERN.test(clause);
+};
+
+const splitMultiValueItems = (raw: string): string[] =>
+  raw
+    .split(/[、；;]+/)
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0);
+
+const mergeMultiValueProfileText = (existing: string, incoming: string): string => {
+  const items = splitMultiValueItems(existing);
+  const seen = new Set(items.map((item) => normalizeTextForCompare(item)));
+  const incomingItems = splitMultiValueItems(incoming);
+  for (const item of incomingItems) {
+    const norm = normalizeTextForCompare(item);
+    if (!norm || seen.has(norm)) continue;
+    // 若既有集合已包含更具体的同义短语，避免重复追加
+    if ([...seen].some((existingNorm) => existingNorm === norm)) continue;
+    items.push(item);
+    seen.add(norm);
+  }
+  return items.join('、');
+};
+
+const removeMultiValueProfileItem = (existing: string, target: string): string => {
+  const normTarget = normalizeTextForCompare(target);
+  return splitMultiValueItems(existing)
+    .filter((item) => {
+      const normItem = normalizeTextForCompare(item);
+      return normItem !== normTarget && !normItem.includes(normTarget);
+    })
+    .join('、');
+};
 
 const GREETING_OR_CHITCHAT_REGEX =
   /^(?:你好|您好|嗨|哈喽|早安|早上好|上午好|中午好|下午好|晚上好|晚安|在吗|在不在|谢谢(?:你|您|啦)?|多谢|感谢(?:你|您)?|辛苦了|拜拜|再见|好的|好哒|收到|明白|ok|okay|hi|hello|hey|good\s+(?:morning|afternoon|evening|night)|thanks|thank\s+you|bye|got\s+it)[呀啊呢哦啦吧!！?？。.,，~～\s]*$/iu;
@@ -226,7 +316,7 @@ const extractPreferredNameCandidate = (sentence: string): ExtractedMemoryCandida
 
 const extractCommunicationStyleCandidate = (
   sentence: string,
-): ExtractedMemoryCandidate | null => {
+): ExtractedMemoryCandidate[] => {
   const hasTopic = /(?:回复|回答|建议|沟通|表达|总结|输出)/u.test(sentence);
   const hasConstraint =
     /(?:简短|简洁|精炼|直接给结论|直奔主题|先给结论|分点|要点|清单|表格|别太长|别啰嗦|少说废话|不要用?emoji|不用表情|不用感叹号|少用感叹号|\bconcise\b|\bbullet\b)/iu.test(
@@ -236,7 +326,7 @@ const extractCommunicationStyleCandidate = (
     /(?:请|以后|今后|尽量|希望|偏好|喜欢|习惯|不要|别|少|直接|麻烦|风格|方式)/u.test(sentence);
 
   if (!hasTopic || !hasConstraint || !hasIntent) {
-    return null;
+    return [];
   }
 
   const matchedClause =
@@ -250,7 +340,7 @@ const extractCommunicationStyleCandidate = (
       ?.trim() ?? sentence;
 
   if (isBarnumOrVagueStatement(matchedClause)) {
-    return null;
+    return [];
   }
 
   const styleHighlights: string[] = [];
@@ -273,16 +363,43 @@ const extractCommunicationStyleCandidate = (
     styleHighlights.push('少用感叹号');
   }
 
-  const valueText =
-    styleHighlights.length > 0 ? styleHighlights.join('、') : matchedClause.slice(0, 40);
+  if (styleHighlights.length === 0) {
+    const fallbackVal = matchedClause.slice(0, 40);
+    const norm = normalizeTextForCompare(fallbackVal).slice(0, 20);
+    return [
+      {
+        slotKey: `communication_style:${norm}`,
+        baseSlotKey: 'communication_style',
+        itemValue: fallbackVal,
+        domain: 'communication',
+        memoryType: 'procedural',
+        title: '沟通与回复风格偏好',
+        content: matchedClause,
+        tags: ['slot:communication_style', `slot:communication_style:${norm}`, '沟通偏好'],
+        importance: 7,
+        confidence: 0.86,
+        excerpt: sentence.slice(0, 120),
+        contradictionQuery: '回复 沟通 简短 分点 风格',
+        profileField: {
+          fieldKey: 'communication_style',
+          category: 'communication',
+          label: '沟通偏好',
+          valueText: fallbackVal,
+          confidence: 0.86,
+        },
+      },
+    ];
+  }
 
-  return {
-    slotKey: 'communication_style',
+  return styleHighlights.map((highlight) => ({
+    slotKey: `communication_style:${highlight}`,
+    baseSlotKey: 'communication_style',
+    itemValue: highlight,
     domain: 'communication',
     memoryType: 'procedural',
-    title: '沟通与回复风格偏好',
-    content: matchedClause,
-    tags: ['slot:communication_style', '沟通偏好', ...styleHighlights],
+    title: `沟通风格偏好：${highlight}`,
+    content: `沟通与回复偏好：${highlight}`,
+    tags: ['slot:communication_style', `slot:communication_style:${highlight}`, '沟通偏好', highlight],
     importance: 7,
     confidence: 0.86,
     excerpt: sentence.slice(0, 120),
@@ -291,32 +408,45 @@ const extractCommunicationStyleCandidate = (
       fieldKey: 'communication_style',
       category: 'communication',
       label: '沟通偏好',
-      valueText,
+      valueText: highlight,
       confidence: 0.86,
     },
-  };
+  }));
 };
 
 const extractSleepScheduleCandidates = (sentence: string): ExtractedMemoryCandidate[] => {
   const results: ExtractedMemoryCandidate[] = [];
 
-  // 忽略纯回忆昨夜或纯时长抱怨（如“昨天只睡了5小时”）
+  // 忽略纯回忆昨夜或纯时长抱怨（如“昨天只睡了5小时”）、午睡/午休/下午睡觉与他称主语
   const sleepBeforeVerbMatch = sentence.match(
-    /(晚上|夜间|夜里|凌晨|半夜)?\s*(\d{1,2}[:：]\d{2}|\d{1,2}\s*点(?:\s*(?:半|\d{1,2}\s*分?))?)\s*(?:左右|前|之前|准时|准点)?\s*(?:睡觉|入睡|上床|熄灯|就寝|睡(?!觉|了|眠|得|过|\d))/u,
+    /(晚上|夜间|夜里|凌晨|半夜|中午|午间|午后|下午|白天)?\s*(\d{1,2}[:：]\d{2}|\d{1,2}\s*点(?:\s*(?:半|\d{1,2}\s*分?))?)\s*(?:左右|前|之前|准时|准点)?\s*(?:睡觉|入睡|上床|熄灯|就寝|睡(?!觉|了|眠|得|过|\d))/u,
   );
   const sleepAfterVerbMatch = sentence.match(
-    /(?:睡觉|入睡|就寝)(?:时间)?\s*(?:改[成到]|调整[为成到]?|定在|提前到|推迟到|在|是)\s*(晚上|夜间|夜里|凌晨|半夜)?\s*(\d{1,2}[:：]\d{2}|\d{1,2}\s*点(?:\s*(?:半|\d{1,2}\s*分?))?)/u,
+    /(?:睡觉|入睡|就寝)(?:时间)?\s*(?:改[成到]|调整[为成到]?|定在|提前到|推迟到|在|是)\s*(晚上|夜间|夜里|凌晨|半夜|中午|午间|午后|下午|白天)?\s*(\d{1,2}[:：]\d{2}|\d{1,2}\s*点(?:\s*(?:半|\d{1,2}\s*分?))?)/u,
   );
   const sleepEnMatch = sentence.match(
     /\b(?:go\s+to\s+bed|bedtime|sleep\s+target)\s+(?:at|by|around|is|to)\s+(\d{1,2}(?::\d{2})?\s*(?:am|pm)?)\b/i,
   );
 
   const sleepRaw = sleepBeforeVerbMatch ?? sleepAfterVerbMatch;
+  const sleepMatchIdx = sleepRaw?.index ?? sleepEnMatch?.index ?? -1;
+  const sleepPeriodHint = sleepRaw?.[1] ?? '';
+  const isSleepNegated =
+    sleepMatchIdx >= 0
+    && /(?:不打算|不想|没打算|不会|不要|别)\s*$/u.test(sentence.slice(Math.max(0, sleepMatchIdx - 6), sleepMatchIdx));
   let sleepTime: string | null = null;
-  if (sleepRaw) {
-    sleepTime = normalizeClockTime(sleepRaw[2]!, sleepRaw[1] ?? '', 'sleep');
-  } else if (sleepEnMatch?.[1]) {
-    sleepTime = normalizeClockTime(sleepEnMatch[1], '', 'sleep');
+  if (
+    sleepMatchIdx >= 0
+    && !isSleepNegated
+    && !isNapOrDaytimeAt(sentence, sleepMatchIdx)
+    && !/(?:中午|午间|午后|下午|白天)/u.test(sleepPeriodHint)
+    && !isThirdPersonSubjectAt(sentence, sleepMatchIdx)
+  ) {
+    if (sleepRaw) {
+      sleepTime = normalizeClockTime(sleepRaw[2]!, sleepPeriodHint, 'sleep');
+    } else if (sleepEnMatch?.[1]) {
+      sleepTime = normalizeClockTime(sleepEnMatch[1], '', 'sleep');
+    }
   }
 
   if (sleepTime && !/昨天|昨夜|昨晚/u.test(sentence)) {
@@ -342,21 +472,34 @@ const extractSleepScheduleCandidates = (sentence: string): ExtractedMemoryCandid
   }
 
   const wakeBeforeVerbMatch = sentence.match(
-    /(早上|早晨|清晨|上午)?\s*(\d{1,2}[:：]\d{2}|\d{1,2}\s*点(?:\s*(?:半|\d{1,2}\s*分?))?)\s*(?:左右|前|之前|准时|准点)?\s*(?:起床|早起|醒来|起来)/u,
+    /(早上|早晨|清晨|上午|中午|午后|下午)?\s*(\d{1,2}[:：]\d{2}|\d{1,2}\s*点(?:\s*(?:半|\d{1,2}\s*分?))?)\s*(?:左右|前|之前|准时|准点)?\s*(?:起床|早起|醒来|起来)/u,
   );
   const wakeAfterVerbMatch = sentence.match(
-    /(?:起床|早起)(?:时间)?\s*(?:改[成到]|调整[为成到]?|定在|提前到|推迟到|在|是)\s*(早上|早晨|清晨|上午)?\s*(\d{1,2}[:：]\d{2}|\d{1,2}\s*点(?:\s*(?:半|\d{1,2}\s*分?))?)/u,
+    /(?:起床|早起)(?:时间)?\s*(?:改[成到]|调整[为成到]?|定在|提前到|推迟到|在|是)\s*(早上|早晨|清晨|上午|中午|午后|下午)?\s*(\d{1,2}[:：]\d{2}|\d{1,2}\s*点(?:\s*(?:半|\d{1,2}\s*分?))?)/u,
   );
   const wakeEnMatch = sentence.match(
     /\b(?:wake\s+up|get\s+up|wake\s+target)\s+(?:at|by|around|is|to)\s+(\d{1,2}(?::\d{2})?\s*(?:am|pm)?)\b/i,
   );
 
   const wakeRaw = wakeBeforeVerbMatch ?? wakeAfterVerbMatch;
+  const wakeMatchIdx = wakeRaw?.index ?? wakeEnMatch?.index ?? -1;
+  const wakePeriodHint = wakeRaw?.[1] ?? '';
+  const isWakeNegated =
+    wakeMatchIdx >= 0
+    && /(?:不打算|不想|没打算|不会|不要|别|不用)\s*$/u.test(sentence.slice(Math.max(0, wakeMatchIdx - 6), wakeMatchIdx));
   let wakeTime: string | null = null;
-  if (wakeRaw) {
-    wakeTime = normalizeClockTime(wakeRaw[2]!, wakeRaw[1] ?? '', 'wake');
-  } else if (wakeEnMatch?.[1]) {
-    wakeTime = normalizeClockTime(wakeEnMatch[1], '', 'wake');
+  if (
+    wakeMatchIdx >= 0
+    && !isWakeNegated
+    && !isNapOrDaytimeAt(sentence, wakeMatchIdx)
+    && !/(?:中午|午后|下午)/u.test(wakePeriodHint)
+    && !isThirdPersonSubjectAt(sentence, wakeMatchIdx)
+  ) {
+    if (wakeRaw) {
+      wakeTime = normalizeClockTime(wakeRaw[2]!, wakePeriodHint, 'wake');
+    } else if (wakeEnMatch?.[1]) {
+      wakeTime = normalizeClockTime(wakeEnMatch[1], '', 'wake');
+    }
   }
 
   if (wakeTime && !/昨天|昨早/u.test(sentence)) {
@@ -404,6 +547,13 @@ const extractCaffeineCandidate = (sentence: string): ExtractedMemoryCandidate | 
     return null;
   }
 
+  const drinkMatch = sentence.match(
+    /(?:咖啡|美式|拿铁|摩卡|卡布奇诺|咖啡因|奶茶|绿茶|红茶|乌龙茶|抹茶|\bcoffee\b|\bcaffeine\b|\blatte\b|\bamericano\b)/iu,
+  );
+  if (drinkMatch && drinkMatch.index !== undefined && isThirdPersonSubjectAt(sentence, drinkMatch.index)) {
+    return null;
+  }
+
   const relevantClauses = sentence
     .split(/[，,]+/)
     .map((part) => part.trim())
@@ -442,24 +592,65 @@ const extractCaffeineCandidate = (sentence: string): ExtractedMemoryCandidate | 
 const extractDietPreferenceCandidates = (sentence: string): ExtractedMemoryCandidate[] => {
   const results: ExtractedMemoryCandidate[] = [];
 
-  const allergyMatch = sentence.match(
-    /(?:我对|本人对|对)([^\n，。,！？!?]{1,18})(?:严重)?(?:过敏|不耐受)|((?:乳糖|花生|海鲜|牛奶|坚果|芒果|麸质)(?:过敏|不耐受))/u,
-  );
-  if (allergyMatch) {
-    const rawTarget = (allergyMatch[1] ?? allergyMatch[2] ?? '').trim();
-    const content = allergyMatch[2] ? rawTarget : `对${rawTarget}${/不耐受/u.test(sentence) ? '不耐受' : '过敏'}`;
-    if (!isBarnumOrVagueStatement(content)) {
+  const allergyPattern =
+    /(?:((?:已?不再|已经?不|不|并?没(?:有)?|无)\s*)|(?:我对|本人对|对))([^\n，。,！？!?]{1,18}?)(?:现在|已经)?(?:严重)?(?:过敏|不耐受)|((?:乳糖|花生|海鲜|牛奶|坚果|芒果|麸质)(?:过敏|不耐受))/gu;
+  for (const allergyMatch of sentence.matchAll(allergyPattern)) {
+    const matchIndex = allergyMatch.index ?? 0;
+    if (isThirdPersonSubjectAt(sentence, matchIndex)) {
+      continue;
+    }
+
+    const negPrefix = allergyMatch[1] ?? '';
+    const beforeSlice = sentence.slice(Math.max(0, matchIndex - 8), matchIndex);
+    const hasRevocationSignal =
+      /(?:不再|已不再|已经不)/u.test(negPrefix)
+      || /(?:不再|已不再|已经不)\s*$/u.test(beforeSlice);
+    const hasSimpleNegation =
+      Boolean(negPrefix)
+      || /(?:不对|不是对|并不对|并没有对|没有对|没对|不|没|没有|并未|并无|毫无|无|从不)\s*$/u.test(
+        beforeSlice,
+      );
+
+    const rawBody = (allergyMatch[2] ?? allergyMatch[3] ?? '').trim();
+    const cleanedBody = rawBody
+      .replace(/^(?:对|于)/u, '')
+      .replace(/(?:过敏|不耐受)$/u, '')
+      .replace(/(?:也|都|还|一直|有点|比较|严重|轻微|非常|很|确实|其实)$/u, '')
+      .trim();
+    if (!cleanedBody || /不过敏|不不耐受/u.test(rawBody)) {
+      continue;
+    }
+    const isIntolerance = /不耐受/u.test(allergyMatch[0]);
+    const targets = cleanedBody
+      .split(/[和与及、/]+/u)
+      .map((part) => part.replace(/(?:也|都|等|之类的|的)$/u, '').trim())
+      .filter((part) => part.length >= 1 && part.length <= 12);
+    const finalTargets = targets.length > 0 ? targets : [cleanedBody];
+
+    if (hasSimpleNegation && !hasRevocationSignal) {
+      continue;
+    }
+
+    for (const target of finalTargets) {
+      const content = `对${target}${isIntolerance ? '不耐受' : '过敏'}`;
+      if (isBarnumOrVagueStatement(content)) {
+        continue;
+      }
+      const normTarget = normalizeTextForCompare(target);
       results.push({
-        slotKey: 'diet_allergies',
+        slotKey: `diet_allergies:${normTarget}`,
+        baseSlotKey: 'diet_allergies',
+        itemValue: content,
+        ...(hasRevocationSignal ? { isRevocation: true } : {}),
         domain: 'diet',
         memoryType: 'semantic',
-        title: '饮食过敏与禁忌',
+        title: `饮食过敏与禁忌：${target}`,
         content,
-        tags: ['slot:diet_allergies', '饮食禁忌', '过敏'],
+        tags: ['slot:diet_allergies', `slot:diet_allergies:${normTarget}`, '饮食禁忌', '过敏', target],
         importance: 9,
         confidence: 0.95,
         excerpt: sentence.slice(0, 120),
-        contradictionQuery: '过敏 不耐受 禁忌',
+        contradictionQuery: `${target} 过敏 不耐受 禁忌`,
         profileField: {
           fieldKey: 'diet_allergies',
           category: 'wellness',
@@ -471,35 +662,41 @@ const extractDietPreferenceCandidates = (sentence: string): ExtractedMemoryCandi
     }
   }
 
-  // 非咖啡因类的长期饮食偏好/忌口
-  const hasFoodPref =
-    /(?:不吃辣|不吃香菜|不吃葱|不吃蒜|戒糖|控糖|少油|少盐|吃素|素食|纯素|生酮|轻食|不吃夜宵|少吃甜食|忌口|偏好清淡)/u.test(
-      sentence,
-    );
-  if (hasFoodPref && !isBarnumOrVagueStatement(sentence)) {
-    const prefClauses = sentence
-      .split(/[，,]+/)
-      .map((part) => part.trim())
-      .filter((part) =>
-        /(?:不吃|戒糖|控糖|少油|少盐|素食|吃素|生酮|轻食|夜宵|甜食|忌口|清淡)/u.test(part),
-      );
-    const content = (prefClauses.length > 0 ? prefClauses.join('，') : sentence).trim();
+  // 非咖啡因类的长期饮食偏好/忌口（多值并存，按规范化条目拆分槽位）
+  const foodPrefPattern =
+    /(?:不吃辣|不吃香菜|不吃葱|不吃蒜|不吃[^\n，。,！？!?、和与及]{1,8}|戒糖|控糖|少油|少盐|吃素|素食|纯素|生酮|轻食|不吃夜宵|少吃甜食|忌口[^\n，。,！？!?、]{0,10}|偏好清淡)/gu;
+  for (const prefMatch of sentence.matchAll(foodPrefPattern)) {
+    const matchIndex = prefMatch.index ?? 0;
+    if (isThirdPersonSubjectAt(sentence, matchIndex)) {
+      continue;
+    }
+    const beforePref = sentence.slice(Math.max(0, matchIndex - 6), matchIndex);
+    if (/(?:没|没有|不|不再|并未|并无|并非|不是)\s*$/u.test(beforePref)) {
+      continue;
+    }
+    const phrase = prefMatch[0].replace(/(?:的|了|啦|呀|哦)$/u, '').trim();
+    if (!phrase || phrase === '忌口' || isBarnumOrVagueStatement(phrase)) {
+      continue;
+    }
+    const normPref = normalizeTextForCompare(phrase).slice(0, 20);
     results.push({
-      slotKey: 'diet_preference',
+      slotKey: `diet_preference:${normPref}`,
+      baseSlotKey: 'diet_preference',
+      itemValue: phrase,
       domain: 'diet',
       memoryType: 'semantic',
-      title: '长期饮食偏好',
-      content,
-      tags: ['slot:diet_preference', '饮食偏好'],
+      title: `长期饮食偏好：${phrase}`,
+      content: phrase,
+      tags: ['slot:diet_preference', `slot:diet_preference:${normPref}`, '饮食偏好', phrase],
       importance: 7,
       confidence: 0.85,
       excerpt: sentence.slice(0, 120),
-      contradictionQuery: '饮食 忌口 不吃 控糖 戒糖 素食 清淡',
+      contradictionQuery: `${phrase} 饮食 忌口 不吃 控糖 戒糖 素食 清淡`,
       profileField: {
         fieldKey: 'diet_preference',
         category: 'wellness',
         label: '饮食偏好',
-        valueText: content.slice(0, 48),
+        valueText: phrase.slice(0, 48),
         confidence: 0.85,
       },
     });
@@ -510,14 +707,18 @@ const extractDietPreferenceCandidates = (sentence: string): ExtractedMemoryCandi
 
 const extractFocusGoalCandidate = (sentence: string): ExtractedMemoryCandidate | null => {
   const focusMatch = sentence.match(
-    /(?:最近|目前|这段时间|今年|这学期|接下来|正在|一直|开始|重点|主攻|全力|改)(?:在|去)?(?:准备|备考|冲刺|复习|做|负责|推进|开发|写|主攻|转向|换成)(?:一个)?([^\n。！？!?]{2,36}?(?:考研|考公|四级|六级|雅思|托福|GRE|GMAT|法考|CPA|教资|高数|线代|概率论|期末|毕业论文|开题报告|论文|毕设|课程设计|项目|系统|重构|产品|实验|实习|面试|答辩|算法|真题))/u,
+    /(?:最近|目前|这段时间|今年|这学期|接下来|正在|一直|开始|重点|主攻|全力|改)(?:同时|也|还|又)?(?:在|去)?(?:准备|备考|冲刺|复习|做|负责|推进|开发|写|主攻|转向|换成)(?:一个)?([^\n。！？!?]{0,36}?(?:考研|考公|四级|六级|雅思|托福|GRE|GMAT|法考|CPA|教资|高数|线代|概率论|期末|毕业论文|开题报告|论文|毕设|课程设计|项目|系统|重构|产品|实验|实习|面试|答辩|算法|真题))/u,
   );
   const switchFocusMatch = sentence.match(
     /(?:重点|重心|目标)(?:已经)?(?:转向|换成|改成|定为|是)\s*([^\n。！？!?]{2,36})/u,
   );
 
+  const activeFocusMatch = focusMatch ?? switchFocusMatch;
   const matchedFocus = (focusMatch?.[1] ?? switchFocusMatch?.[1] ?? '').trim();
   if (!matchedFocus) {
+    return null;
+  }
+  if (activeFocusMatch?.index !== undefined && isThirdPersonSubjectAt(sentence, activeFocusMatch.index)) {
     return null;
   }
 
@@ -535,18 +736,21 @@ const extractFocusGoalCandidate = (sentence: string): ExtractedMemoryCandidate |
       cleanedFocus,
     );
   const domain = isStudyDomain ? 'study' : 'work';
+  const normFocus = normalizeTextForCompare(cleanedFocus).slice(0, 20);
 
   return {
-    slotKey: 'current_focus',
+    slotKey: `current_focus:${normFocus}`,
+    baseSlotKey: 'current_focus',
+    itemValue: cleanedFocus.slice(0, 48),
     domain,
     memoryType: 'semantic',
-    title: '当前重点目标与项目',
+    title: `当前重点目标：${cleanedFocus.slice(0, 20)}`,
     content: sentence.trim(),
-    tags: ['slot:current_focus', domain, '当前重点', cleanedFocus.slice(0, 20)],
+    tags: ['slot:current_focus', `slot:current_focus:${normFocus}`, domain, '当前重点', cleanedFocus.slice(0, 20)],
     importance: 8,
     confidence: 0.87,
     excerpt: sentence.slice(0, 120),
-    contradictionQuery: '重点 目标 备考 考研 考公 雅思 托福 毕业论文 项目',
+    contradictionQuery: `${cleanedFocus.slice(0, 20)} 重点 目标 备考`,
     profileField: {
       fieldKey: 'current_focus',
       category: 'goals',
@@ -621,22 +825,28 @@ const extractRoutineCandidates = (sentence: string): ExtractedMemoryCandidate[] 
   }
 
   const exerciseMatch = sentence.match(
-    /((?:每天|每周[一二三四五六日天、和,，]*|固定|坚持|改成|改到)[^\n。！？!?]{0,16}(?:跑步|慢跑|游泳|骑行|健身|力量训练|瑜伽|拉伸|散步)[^\n。！？!?]{0,20})/u,
+    /((?:每天|每周[一二三四五六日天、和,，]*|固定|坚持|改成|改到)[^\n。！？!?]{0,16}(跑步|慢跑|游泳|骑行|健身|力量训练|瑜伽|拉伸|散步)[^\n。！？!?]{0,20})/u,
   );
-  if (exerciseMatch?.[1]) {
+  if (
+    exerciseMatch?.[1]
+    && (exerciseMatch.index === undefined || !isThirdPersonSubjectAt(sentence, exerciseMatch.index))
+  ) {
     const clause = exerciseMatch[1].trim();
+    const sport = exerciseMatch[2]!.trim();
     if (hasConcreteBehavioralAnchor(clause) && !isBarnumOrVagueStatement(clause)) {
       results.push({
-        slotKey: 'exercise_routine',
+        slotKey: `exercise_routine:${sport}`,
+        baseSlotKey: 'exercise_routine',
+        itemValue: clause.slice(0, 48),
         domain: 'fitness',
         memoryType: 'procedural',
-        title: '固定运动习惯',
+        title: `固定运动习惯：${sport}`,
         content: clause,
-        tags: ['slot:exercise_routine', '运动', '习惯'],
+        tags: ['slot:exercise_routine', `slot:exercise_routine:${sport}`, '运动', '习惯', sport],
         importance: 7,
         confidence: 0.84,
         excerpt: sentence.slice(0, 120),
-        contradictionQuery: '跑步 慢跑 游泳 骑行 健身 瑜伽 拉伸 散步 运动',
+        contradictionQuery: `${sport} 运动 习惯`,
         profileField: {
           fieldKey: 'exercise_routine',
           category: 'wellness',
@@ -680,20 +890,19 @@ const extractExplicitRememberCandidate = (sentence: string): ExtractedMemoryCand
   };
 };
 
-const isSlotConflictMatch = (
+const isSameBaseSlotItem = (
   oldItem: MemoryItemWithProvenance,
-  candidate: ExtractedMemoryCandidate,
+  baseSlotKey: string,
+  domain: string,
 ): boolean => {
-  if (oldItem.tags.includes(`slot:${candidate.slotKey}`)) {
+  if (
+    oldItem.tags.includes(`slot:${baseSlotKey}`)
+    || oldItem.tags.some((tag) => tag.startsWith(`slot:${baseSlotKey}:`))
+  ) {
     return true;
   }
-  if (oldItem.domain === candidate.domain && oldItem.title === candidate.title) {
-    return true;
-  }
-
   const oldText = `${oldItem.title} ${oldItem.content} ${oldItem.tags.join(' ')}`;
-
-  switch (candidate.slotKey) {
+  switch (baseSlotKey) {
     case 'preferred_name':
       return /(?:称呼|叫我|昵称|preferred_name)/iu.test(oldText);
     case 'communication_style':
@@ -732,6 +941,39 @@ const isSlotConflictMatch = (
   }
 };
 
+const isSlotConflictMatch = (
+  oldItem: MemoryItemWithProvenance,
+  candidate: ExtractedMemoryCandidate,
+): boolean => {
+  const baseSlotKey = getBaseSlotKey(candidate);
+  if (oldItem.tags.includes(`slot:${candidate.slotKey}`)) {
+    return true;
+  }
+  if (MULTI_VALUE_SLOTS.has(baseSlotKey)) {
+    // 多值并存槽位仅在命中同一细分对象时才视为更替或去重，绝不互相作废其他项。
+    const normValue = normalizeTextForCompare(candidate.itemValue ?? candidate.content);
+    const subTagSuffix = candidate.slotKey.includes(':')
+      ? normalizeTextForCompare(candidate.slotKey.split(':').slice(1).join(':'))
+      : '';
+    const oldNorm = normalizeTextForCompare(`${oldItem.title} ${oldItem.content}`);
+    if (normValue && oldNorm.includes(normValue)) {
+      return true;
+    }
+    if (
+      subTagSuffix.length >= 2
+      && isSameBaseSlotItem(oldItem, baseSlotKey, candidate.domain)
+      && oldNorm.includes(subTagSuffix)
+    ) {
+      return true;
+    }
+    return false;
+  }
+  if (oldItem.domain === candidate.domain && oldItem.title === candidate.title) {
+    return true;
+  }
+  return isSameBaseSlotItem(oldItem, baseSlotKey, candidate.domain);
+};
+
 const isEquivalentActiveFact = (
   oldItem: MemoryItemWithProvenance,
   candidate: ExtractedMemoryCandidate,
@@ -756,6 +998,59 @@ const isEquivalentActiveFact = (
     }
   }
 
+  return false;
+};
+
+const hasProtectedSameSlotMemory = (
+  memoryRepo: AgentMemoryRepository,
+  candidate: ExtractedMemoryCandidate,
+  nowIso: string,
+): boolean => {
+  const baseSlotKey = getBaseSlotKey(candidate);
+  const byDomain = memoryRepo.searchMemories({
+    domains: [candidate.domain],
+    includeArchived: false,
+    includeInvalidated: false,
+    includeExcluded: true,
+    includeLocalOnly: true,
+    touchLastAccessed: false,
+    limit: 200,
+    nowIso,
+  });
+  const bySlotQuery = memoryRepo.searchMemories({
+    query: `slot:${baseSlotKey}`,
+    includeArchived: false,
+    includeInvalidated: false,
+    includeExcluded: true,
+    includeLocalOnly: true,
+    touchLastAccessed: false,
+    limit: 100,
+    nowIso,
+  });
+  const byQuery = candidate.contradictionQuery
+    ? memoryRepo.searchMemories({
+        query: candidate.contradictionQuery,
+        includeArchived: false,
+        includeInvalidated: false,
+        includeExcluded: true,
+        includeLocalOnly: true,
+        touchLastAccessed: false,
+        limit: 100,
+        nowIso,
+      })
+    : [];
+
+  for (const item of [...byDomain, ...bySlotQuery, ...byQuery]) {
+    if (item.status !== 'active' || item.invalidAt !== null) {
+      continue;
+    }
+    if (item.privacyLevel !== 'excluded_from_ai' && item.privacyLevel !== 'local_only') {
+      continue;
+    }
+    if (isSameBaseSlotItem(item, baseSlotKey, candidate.domain)) {
+      return true;
+    }
+  }
   return false;
 };
 
@@ -916,8 +1211,8 @@ export const extractAndPersistInlineMemories = async (
     const nickname = extractPreferredNameCandidate(cleanedSentence);
     if (nickname) extractedForSentence.push(nickname);
 
-    const commStyle = extractCommunicationStyleCandidate(cleanedSentence);
-    if (commStyle) extractedForSentence.push(commStyle);
+    const commStyles = extractCommunicationStyleCandidate(cleanedSentence);
+    if (commStyles.length > 0) extractedForSentence.push(...commStyles);
 
     extractedForSentence.push(...extractSleepScheduleCandidates(cleanedSentence));
 
@@ -993,7 +1288,77 @@ export const extractAndPersistInlineMemories = async (
       continue;
     }
 
+    const baseSlotKey = getBaseSlotKey(candidate);
+    const existingField = candidate.profileField
+      ? input.memoryRepo.getProfileField(candidate.profileField.fieldKey)
+      : input.memoryRepo.getProfileField(baseSlotKey);
+
+    // AI-028：写入 memory_items 前先检查同槽位画像与活跃记忆是否已被设为 local_only / excluded_from_ai。
+    if (
+      existingField?.privacyLevel === 'excluded_from_ai'
+      || existingField?.privacyLevel === 'local_only'
+      || hasProtectedSameSlotMemory(input.memoryRepo, candidate, nowIso)
+    ) {
+      continue;
+    }
+
     const conflictingOld = findConflictingActiveMemories(input.memoryRepo, candidate, nowIso);
+
+    if (candidate.isRevocation) {
+      for (const oldItem of conflictingOld) {
+        input.memoryRepo.invalidateMemoryItem(oldItem.id, {
+          invalidAt: nowIso,
+          reason: 'Revoked by explicit user negation',
+          actor: 'ai',
+        });
+        invalidatedIdSet.add(oldItem.id);
+      }
+      if (candidate.profileField && existingField && MULTI_VALUE_SLOTS.has(baseSlotKey)) {
+        const nextMerged = removeMultiValueProfileItem(
+          existingField.valueText,
+          candidate.itemValue ?? candidate.profileField.valueText,
+        );
+        if (nextMerged !== existingField.valueText) {
+          if (existingField.authority === 'user_locked' || existingField.authority === 'user_edited') {
+            if (nextMerged) {
+              const proposalResult = input.memoryRepo.proposeProfileRevision({
+                fieldKey: candidate.profileField.fieldKey,
+                currentValue: existingField.valueText,
+                proposedValue: nextMerged,
+                rationale: `用户在对话中取消了旧偏好项：${candidate.excerpt}`,
+                evidenceRefs: [
+                  { sourceType: 'chat', sourceId, date: sourceDate, excerpt: candidate.excerpt },
+                ],
+                confidence: candidate.profileField.confidence,
+                nowIso,
+              });
+              if (proposalResult.created) {
+                proposedFieldKeys.push(candidate.profileField.fieldKey);
+              }
+            }
+          } else if (nextMerged) {
+            input.memoryRepo.upsertProfileField({
+              fieldKey: candidate.profileField.fieldKey,
+              category: candidate.profileField.category,
+              label: candidate.profileField.label,
+              valueText: nextMerged,
+              actor: 'ai',
+              authority: 'ai_inferred',
+              confidence: candidate.profileField.confidence,
+              evidenceCount: existingField.evidenceCount + 1,
+              evidenceRefs: [
+                ...existingField.evidenceRefs,
+                { sourceType: 'chat', sourceId, date: sourceDate, excerpt: candidate.excerpt },
+              ],
+              reason: 'Revoked item from multi-value profile field',
+              nowIso,
+            });
+          }
+        }
+      }
+      continue;
+    }
+
     const exactMatch = conflictingOld.find((item) => isEquivalentActiveFact(item, candidate));
 
     if (exactMatch && conflictingOld.length === 1) {
@@ -1049,24 +1414,20 @@ export const extractAndPersistInlineMemories = async (
 
     if (candidate.profileField) {
       const pf = candidate.profileField;
-      const existingField = input.memoryRepo.getProfileField(pf.fieldKey);
-
-      if (
-        existingField?.privacyLevel === 'excluded_from_ai'
-        || existingField?.privacyLevel === 'local_only'
-      ) {
-        continue;
-      }
+      const resolvedValueText =
+        MULTI_VALUE_SLOTS.has(baseSlotKey) && existingField?.valueText
+          ? mergeMultiValueProfileText(existingField.valueText, pf.valueText)
+          : pf.valueText;
 
       if (
         existingField &&
         (existingField.authority === 'user_locked' || existingField.authority === 'user_edited')
       ) {
-        if (existingField.valueText !== pf.valueText) {
+        if (existingField.valueText !== resolvedValueText) {
           const proposalResult = input.memoryRepo.proposeProfileRevision({
             fieldKey: pf.fieldKey,
             currentValue: existingField.valueText,
-            proposedValue: pf.valueText,
+            proposedValue: resolvedValueText,
             rationale: `用户在对话中更新表达：${candidate.content}`,
             evidenceRefs: [
               {
@@ -1088,7 +1449,7 @@ export const extractAndPersistInlineMemories = async (
           fieldKey: pf.fieldKey,
           category: pf.category,
           label: pf.label,
-          valueText: pf.valueText,
+          valueText: resolvedValueText,
           actor: 'ai',
           authority: 'ai_inferred',
           confidence: pf.confidence,

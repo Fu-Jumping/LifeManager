@@ -377,4 +377,21 @@ describe('tier0Perception', () => {
       expect(defaultDetailed.dynamicTailContext).toContain('绝不为凑字数写教程');
     });
   });
+
+  describe('Phase 2 regressions (AI-005 / AI-052)', () => {
+    it('routes confirmation acks to fast_path only on turn 1 and to agent_loop when history exists (AI-005)', () => {
+      for (const word of ['好的', '好哒', '收到', '明白', 'ok', 'okay']) {
+        expect(routeTier0(word, { hasHistory: false }).route).toBe('fast_path');
+        expect(routeTier0(word, { hasHistory: true }).route).toBe('agent_loop');
+      }
+      expect(routeTier0('你好', { hasHistory: true }).route).toBe('fast_path');
+      expect(routeTier0('谢谢', { hasHistory: true }).route).toBe('fast_path');
+    });
+
+    it('detects real crisis even when the same sentence contains exempt words in another clause (AI-052)', () => {
+      expect(detectEmotionLevel('我不会自杀的，但今天真的活不下去了，想割腕结束生命')).toBe('crisis');
+      expect(detectEmotionLevel('刚上完心理课，现在真的不想活了')).toBe('crisis');
+      expect(detectEmotionLevel('笑死我了，其实我最近天天想写遗书跳楼')).toBe('crisis');
+    });
+  });
 });

@@ -103,6 +103,7 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
     const actionModalLetterRef = useRef<ReflectionLetter | null>(null);
     const actionModalOpenRef = useRef(false);
     const conflictConfirmRef = useRef<{ destroy: () => void } | null>(null);
+    const forceUndoInFlightRef = useRef(false);
 
     useEffect(() => {
         actionModalOpenRef.current = actionModalOpen;
@@ -119,10 +120,13 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
 
     const today = useLogicalToday(resolvedDayStartHour, { enabled: visible });
     const anchor = useMemo(
-        () => resolveCalendarReflectionAnchor(viewedWeekEnd, today),
-        [viewedWeekEnd, today],
+        () => resolveCalendarReflectionAnchor(viewedWeekEnd, today, resolvedDayStartHour),
+        [viewedWeekEnd, today, resolvedDayStartHour],
     );
-    const reflectionWindow = useMemo(() => resolveReflectionWindow(anchor), [anchor]);
+    const reflectionWindow = useMemo(
+        () => resolveReflectionWindow(anchor, resolvedDayStartHour),
+        [anchor, resolvedDayStartHour],
+    );
 
     const refreshLetters = useCallback(async (opts?: { externalSync?: boolean }) => {
         const seq = ++refreshSeqRef.current;
@@ -170,6 +174,9 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
             setSettingsLoading(false);
             conflictConfirmRef.current?.destroy();
             conflictConfirmRef.current = null;
+            actionBusyRef.current = false;
+            forceUndoInFlightRef.current = false;
+            setActionBusy(false);
             return;
         }
         let alive = true;
@@ -227,8 +234,19 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
         };
     }, [visible, refreshLetters]);
 
-    const currentWindowLetter = letters.find(
-        (letter) => letter.weekStart === reflectionWindow.weekStart,
+    const overlappingLetters = letters.filter(
+        (letter) => !letter.deletedAt
+            && letter.weekEnd >= reflectionWindow.weekStart
+            && letter.weekStart <= reflectionWindow.weekEnd,
+    );
+    const currentWindowLetter =
+        overlappingLetters.find((letter) => letter.weekStart === reflectionWindow.weekStart)
+        ?? overlappingLetters.reduce<ReflectionLetter | undefined>(
+            (latest, letter) => (!latest || letter.weekEnd > latest.weekEnd ? letter : latest),
+            undefined,
+        );
+    const isExactWindowMatch = Boolean(
+        currentWindowLetter && currentWindowLetter.weekStart === reflectionWindow.weekStart,
     );
     const selectedLetter = letters.find((letter) => letter.id === selectedLetterId) ?? null;
 
@@ -343,10 +361,21 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
         actionBusyRef.current = true;
         setActionBusy(true);
         setActionError(null);
+        let keepBusyForConfirm = false;
         try {
-            const result = await undoReflectionLetterAction(targetLetter);
+            const result = await undoReflectionLetterAction(
+                targetLetter,
+                undefined,
+                { dayStartHour: resolvedDayStartHour },
+            );
             if (!result.ok) {
                 if (result.conflict) {
+                    keepBusyForConfirm = true;
+                    const releaseBusy = () => {
+                        actionBusyRef.current = false;
+                        forceUndoInFlightRef.current = false;
+                        setActionBusy(false);
+                    };
                     conflictConfirmRef.current?.destroy();
                     conflictConfirmRef.current = modal.confirm({
                         rootClassName: 'calendar-paper-confirm-root',
@@ -358,14 +387,19 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
                         cancelText: '取消',
                         onCancel: () => {
                             conflictConfirmRef.current = null;
+                            releaseBusy();
                         },
                         afterClose: () => {
                             conflictConfirmRef.current = null;
+                            if (!forceUndoInFlightRef.current) {
+                                releaseBusy();
+                            }
                         },
                         onOk: async () => {
-                            if (actionBusyRef.current) {
+                            if (forceUndoInFlightRef.current) {
                                 return;
                             }
+                            forceUndoInFlightRef.current = true;
                             actionBusyRef.current = true;
                             setActionBusy(true);
                             setActionError(null);
@@ -373,7 +407,7 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
                                 const forceResult = await undoReflectionLetterAction(
                                     targetLetter,
                                     undefined,
-                                    { force: true },
+                                    { force: true, dayStartHour: resolvedDayStartHour },
                                 );
                                 if (!forceResult.ok) {
                                     setActionError(toAppUserFriendlyError(forceResult.reason, '撤销未完成'));
@@ -382,8 +416,7 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
                             } catch (error) {
                                 setActionError(toAppUserFriendlyError(error, '撤销失败'));
                             } finally {
-                                actionBusyRef.current = false;
-                                setActionBusy(false);
+                                releaseBusy();
                             }
                         },
                     });
@@ -397,8 +430,10 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
         } catch (error) {
             setActionError(toAppUserFriendlyError(error, '撤销失败'));
         } finally {
-            actionBusyRef.current = false;
-            setActionBusy(false);
+            if (!keepBusyForConfirm) {
+                actionBusyRef.current = false;
+                setActionBusy(false);
+            }
         }
     };
 
@@ -478,8 +513,9 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
                         <p
                             className="calendar-reflection-launcher__paragraph calendar-reflection-launcher__paragraph--muted"
                         >
-                            这一周已有过一份复盘（{formatLocalGeneratedDate(currentWindowLetter.generatedAt)} 生成），
-                            重新发起会替换掉原来的那一份。
+                            {isExactWindowMatch
+                                ? `这一周已有过一份复盘（${formatLocalGeneratedDate(currentWindowLetter.generatedAt)} 生成），重新发起会替换掉原来的那一份。`
+                                : `当前窗口与近期复盘有重叠（${currentWindowLetter.weekStart} 至 ${currentWindowLetter.weekEnd}，${formatLocalGeneratedDate(currentWindowLetter.generatedAt)} 生成），继续发起会新增当前窗口复盘。`}
                         </p>
                     )}
                 </section>
@@ -564,12 +600,13 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
                                                     确认写入任务（可改写）
                                                 </DSButton>
                                                 <span className="calendar-reflection-launcher__hint">
-                                                    计划日期 {getReflectionActionPlanDate(selectedLetter)} · 可随时撤销
+                                                    计划日期 {getReflectionActionPlanDate(selectedLetter, resolvedDayStartHour)} · 可随时撤销
                                                 </span>
                                             </div>
                                         )}
                                         <ReflectionLetterView
                                             letter={selectedLetter}
+                                            dayStartHour={resolvedDayStartHour}
                                             undoLoading={actionBusy}
                                             onOpenActionModal={() => openActionModal(selectedLetter)}
                                             onUndoAction={() => void handleUndoAction()}

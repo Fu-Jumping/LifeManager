@@ -1,21 +1,29 @@
 import * as electron from 'electron';
 import type {
+  AgentPendingRunSummary,
   AgentRefreshPendingInput,
+  AgentRefreshPendingResult,
   AgentRejectInput,
+  AgentRejectResult,
   AgentResumeInput,
   AgentRunInput,
+  AgentRunResult,
   AgentUndoInput,
+  AgentUndoResult,
 } from '../../src/types/aiAgent';
+import { assertMainWindowSender } from '../ipcSenderGuard';
 import {
   createAIAgentService,
   type AIAgentService,
   type CreateAIAgentServiceDeps,
+  type ListPendingRunsOptions,
 } from './agentRuntimeService';
 
 export {
   createAIAgentService,
   type AIAgentService,
   type CreateAIAgentServiceDeps,
+  type ListPendingRunsOptions,
 } from './agentRuntimeService';
 
 const { ipcMain } = electron;
@@ -42,6 +50,114 @@ const assertNoExternalWriteLease = (channel: string): void => {
   externalWriteLeaseGuard?.(channel);
 };
 
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const isOptionalString = (value: unknown): boolean =>
+  value === undefined || value === null || typeof value === 'string';
+
+const isOptionalBoolean = (value: unknown): boolean =>
+  value === undefined || typeof value === 'boolean';
+
+const isOptionalStringArray = (value: unknown): boolean =>
+  value === undefined || (Array.isArray(value) && value.every((item) => typeof item === 'string'));
+
+const buildInvalidRunResult = (message: string): AgentRunResult => ({
+  ok: false,
+  status: 'error',
+  runId: '',
+  sessionId: '',
+  assistantMessageId: '',
+  route: 'fast_path',
+  emotionLevel: 'neutral',
+  circadianWindow: 'morning',
+  replyText: '',
+  toolTrace: [],
+  usageSummary: { promptTokens: 0, completionTokens: 0, cachedInputTokens: 0, steps: 0, durationMs: 0 },
+  error: { code: 'invalid_input', message, retryable: false },
+});
+
+const validateAgentRunPayload = (input: unknown): input is AgentRunInput => {
+  if (!isPlainObject(input)) return false;
+  return (
+    isOptionalString(input.runId)
+    && typeof input.sessionId === 'string'
+    && typeof input.assistantMessageId === 'string'
+    && typeof input.providerPreset === 'string'
+    && typeof input.input === 'string'
+    && isOptionalString(input.baseUrl)
+    && isOptionalString(input.model)
+    && isOptionalBoolean(input.enableStreaming)
+    && isOptionalBoolean(input.webSearchEnabled)
+    && isOptionalBoolean(input.complexMode)
+    && isOptionalBoolean(input.isProactiveSuggestion)
+    && isOptionalBoolean(input.incognito)
+    && isOptionalStringArray(input.allowedTools)
+    && (input.history === undefined || Array.isArray(input.history))
+  );
+};
+
+const validateAgentResumePayload = (input: unknown): input is AgentResumeInput => {
+  if (!isPlainObject(input)) return false;
+  const modifiedArgs = input.modifiedArgsByToolCallId;
+  const modifiedArgsValid =
+    modifiedArgs === undefined
+    || (isPlainObject(modifiedArgs)
+      && Object.values(modifiedArgs).every((entry) => isPlainObject(entry)));
+  return (
+    typeof input.runId === 'string'
+    && typeof input.providerPreset === 'string'
+    && isOptionalString(input.baseUrl)
+    && isOptionalString(input.model)
+    && isOptionalBoolean(input.enableStreaming)
+    && isOptionalBoolean(input.webSearchEnabled)
+    && isOptionalStringArray(input.approvedToolCallIds)
+    && modifiedArgsValid
+  );
+};
+
+const validateAgentRejectPayload = (input: unknown): input is AgentRejectInput =>
+  isPlainObject(input)
+  && typeof input.runId === 'string'
+  && isOptionalString(input.reason)
+  && isOptionalString(input.nowIso);
+
+const validateAgentRefreshPayload = (input: unknown): input is AgentRefreshPendingInput =>
+  isPlainObject(input)
+  && typeof input.runId === 'string'
+  && isOptionalString(input.nowIso);
+
+const validateAgentUndoPayload = (input: unknown): input is AgentUndoInput =>
+  isPlainObject(input)
+  && typeof input.undoToken === 'string'
+  && isOptionalString(input.toolName)
+  && isOptionalString(input.summary)
+  && isOptionalBoolean(input.force);
+
+const parseListPendingArgs = (
+  sessionId: unknown,
+  options: unknown,
+): { ok: true; sessionId?: string; options?: ListPendingRunsOptions } | { ok: false } => {
+  if (!isOptionalString(sessionId)) {
+    return { ok: false };
+  }
+  if (options !== undefined && options !== null) {
+    if (!isPlainObject(options)) {
+      return { ok: false };
+    }
+    if (options.incognito !== undefined && typeof options.incognito !== 'boolean') {
+      return { ok: false };
+    }
+  }
+  return {
+    ok: true,
+    ...(typeof sessionId === 'string' ? { sessionId } : {}),
+    ...(isPlainObject(options) && typeof options.incognito === 'boolean'
+      ? { options: { incognito: options.incognito } }
+      : {}),
+  };
+};
+
 export const getSharedAIAgentService = (): AIAgentService | null => activeAgentService;
 
 export const setupAIAgent = (deps?: CreateAIAgentServiceDeps): AIAgentService => {
@@ -54,31 +170,73 @@ export const setupAIAgent = (deps?: CreateAIAgentServiceDeps): AIAgentService =>
   ipcMain.removeHandler?.(AI_AGENT_IPC_CHANNELS.listPending);
   ipcMain.removeHandler?.(AI_AGENT_IPC_CHANNELS.undo);
 
-  ipcMain.handle(AI_AGENT_IPC_CHANNELS.run, (_event, input: AgentRunInput) => {
+  ipcMain.handle(AI_AGENT_IPC_CHANNELS.run, (event, input: unknown): Promise<AgentRunResult> => {
+    assertMainWindowSender(event, AI_AGENT_IPC_CHANNELS.run);
     assertNoExternalWriteLease(AI_AGENT_IPC_CHANNELS.run);
+    if (!validateAgentRunPayload(input)) {
+      return Promise.resolve(buildInvalidRunResult('对话请求参数格式有误，请重试。'));
+    }
     return activeAgentService!.run(input);
   });
 
-  ipcMain.handle(AI_AGENT_IPC_CHANNELS.resume, (_event, input: AgentResumeInput) => {
+  ipcMain.handle(AI_AGENT_IPC_CHANNELS.resume, (event, input: unknown): Promise<AgentRunResult> => {
+    assertMainWindowSender(event, AI_AGENT_IPC_CHANNELS.resume);
     assertNoExternalWriteLease(AI_AGENT_IPC_CHANNELS.resume);
+    if (!validateAgentResumePayload(input)) {
+      return Promise.resolve(buildInvalidRunResult('审批恢复参数格式有误，请重试。'));
+    }
     return activeAgentService!.resume(input);
   });
 
-  ipcMain.handle(AI_AGENT_IPC_CHANNELS.reject, (_event, input: AgentRejectInput) => {
+  ipcMain.handle(AI_AGENT_IPC_CHANNELS.reject, (event, input: unknown): Promise<AgentRejectResult> => {
+    assertMainWindowSender(event, AI_AGENT_IPC_CHANNELS.reject);
     assertNoExternalWriteLease(AI_AGENT_IPC_CHANNELS.reject);
+    if (!validateAgentRejectPayload(input)) {
+      return Promise.resolve({
+        ok: false,
+        runId: isPlainObject(input) && typeof input.runId === 'string' ? input.runId : '',
+        status: 'not_found',
+        message: '拒绝请求参数格式有误，请重试。',
+      });
+    }
     return activeAgentService!.reject(input);
   });
 
-  ipcMain.handle(AI_AGENT_IPC_CHANNELS.refreshPending, (_event, input: AgentRefreshPendingInput) => {
+  ipcMain.handle(AI_AGENT_IPC_CHANNELS.refreshPending, (event, input: unknown): Promise<AgentRefreshPendingResult> => {
+    assertMainWindowSender(event, AI_AGENT_IPC_CHANNELS.refreshPending);
     assertNoExternalWriteLease(AI_AGENT_IPC_CHANNELS.refreshPending);
+    if (!validateAgentRefreshPayload(input)) {
+      return Promise.resolve({
+        ok: false,
+        runId: isPlainObject(input) && typeof input.runId === 'string' ? input.runId : '',
+        status: 'error',
+        message: '刷新待确认操作参数格式有误，请重试。',
+      });
+    }
     return activeAgentService!.refreshPending(input);
   });
 
-  ipcMain.handle(AI_AGENT_IPC_CHANNELS.listPending, (_event, sessionId?: string) =>
-    activeAgentService!.listPending(sessionId));
+  ipcMain.handle(
+    AI_AGENT_IPC_CHANNELS.listPending,
+    (event, sessionId?: unknown, options?: unknown): AgentPendingRunSummary[] => {
+      assertMainWindowSender(event, AI_AGENT_IPC_CHANNELS.listPending);
+      const parsed = parseListPendingArgs(sessionId, options);
+      if (!parsed.ok) {
+        return [];
+      }
+      return activeAgentService!.listPending(parsed.sessionId, parsed.options);
+    },
+  );
 
-  ipcMain.handle(AI_AGENT_IPC_CHANNELS.undo, (_event, input: AgentUndoInput) => {
+  ipcMain.handle(AI_AGENT_IPC_CHANNELS.undo, (event, input: unknown): Promise<AgentUndoResult> => {
+    assertMainWindowSender(event, AI_AGENT_IPC_CHANNELS.undo);
     assertNoExternalWriteLease(AI_AGENT_IPC_CHANNELS.undo);
+    if (!validateAgentUndoPayload(input)) {
+      return Promise.resolve({
+        ok: false,
+        message: '撤销请求参数格式有误，请重试。',
+      });
+    }
     return activeAgentService!.undo(input);
   });
 

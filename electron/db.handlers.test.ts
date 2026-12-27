@@ -405,8 +405,9 @@ describe('electron db IPC handlers', () => {
       ]),
     });
 
-    const activeSessions = await chatReadHandler!({}, { target: 'activeSessions' });
-    const sessionMessages = await chatReadHandler!({}, { target: 'messages', sessionId: 'session-1' });
+    await expect(chatReadHandler!({}, { target: 'activeSessions' })).rejects.toThrow(/未授权/);
+    const activeSessions = await chatReadHandler!(mainEvent, { target: 'activeSessions' });
+    const sessionMessages = await chatReadHandler!(mainEvent, { target: 'messages', sessionId: 'session-1' });
     expect(activeSessions).toHaveLength(1);
     expect(sessionMessages).toHaveLength(1);
     expect(sessionMessages[0].contextExcluded).toBe(true);
@@ -471,11 +472,11 @@ describe('electron db IPC handlers', () => {
     expect(maxConcurrentWrites).toBe(1);
     expect(writeOrder).toEqual(['write:1', 'write:1']);
 
-    const afterReplace = await chatReadHandler({}, { target: 'sessions' });
+    const afterReplace = await chatReadHandler(mainEvent, { target: 'sessions' });
     expect(afterReplace.map((session: { id: string }) => session.id)).toEqual(['imported-session']);
 
     await clearAllHandler(mainEvent, { keepSettings: true });
-    const afterClear = await chatReadHandler({}, { target: 'sessions' });
+    const afterClear = await chatReadHandler(mainEvent, { target: 'sessions' });
     expect(afterClear).toEqual([]);
   });
 

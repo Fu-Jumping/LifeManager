@@ -1,12 +1,17 @@
-import { buildTaskOccurrenceRecordId } from '../../../../src/services/recurringTasks';
+import {
+  buildTaskOccurrenceRecordId,
+  matchesRecurringTaskOnDate,
+} from '../../../../src/services/recurringTasks';
 import type {
   DBData,
+  ProgressRecord,
   Task,
   TaskOccurrenceRecord,
   TaskOccurrenceStatusOverride,
   TaskQuadrant,
   TaskScene,
 } from '../../../../src/types';
+import { reconcileUpdatedTaskSideEffects } from './tasks';
 import { normalizeDayStartHour } from '../../../../src/utils/logicalDate';
 import type { ExpectedVersionRef } from '../hitlGate';
 import { resolveLogicalTodayDate } from '../readTools';
@@ -125,6 +130,22 @@ export const createTaskBatchWriteTools = (
       for (const item of items) {
         const occTarget = resolveRecurringOccurrenceTarget(snapshot, item.taskId);
         if (occTarget) {
+          const mergedOccStart = item.startTime
+            ?? occTarget.existingRecord?.startTimeOverride
+            ?? occTarget.baseTask.startTime;
+          const mergedOccEnd = item.endTime
+            ?? occTarget.existingRecord?.endTimeOverride
+            ?? occTarget.baseTask.endTime;
+          if (mergedOccStart && mergedOccEnd && mergedOccStart >= mergedOccEnd) {
+            return {
+              ok: false,
+              outcome: blockedOutcome(
+                'invalid_args',
+                `周期任务「${occTarget.baseTask.title}」(${occTarget.occurrenceDate}) 的开始时间（${mergedOccStart}）必须早于结束时间（${mergedOccEnd}）`,
+                true,
+              ),
+            };
+          }
           resolvedOccMap.set(item.taskId, occTarget);
           summaryTitles.push(`${occTarget.baseTask.title}(${occTarget.occurrenceDate})`);
           versionRefs.push({ collection: 'tasks', entityId: occTarget.baseTask.id });
@@ -327,6 +348,22 @@ export const createTaskBatchWriteTools = (
               ),
             };
           }
+          const mergedOccStart = 'startTime' in item.changes
+            ? (item.changes.startTime === null ? undefined : item.changes.startTime as string | undefined)
+            : (occTarget.existingRecord?.startTimeOverride ?? occTarget.baseTask.startTime);
+          const mergedOccEnd = 'endTime' in item.changes
+            ? (item.changes.endTime === null ? undefined : item.changes.endTime as string | undefined)
+            : (occTarget.existingRecord?.endTimeOverride ?? occTarget.baseTask.endTime);
+          if (mergedOccStart && mergedOccEnd && mergedOccStart >= mergedOccEnd) {
+            return {
+              ok: false,
+              outcome: blockedOutcome(
+                'invalid_args',
+                `周期任务「${occTarget.baseTask.title}」(${occTarget.occurrenceDate}) 的开始时间（${mergedOccStart}）必须早于结束时间（${mergedOccEnd}）`,
+                true,
+              ),
+            };
+          }
           resolvedOccMap.set(item.taskId, occTarget);
           summaryTitles.push(`${occTarget.baseTask.title}(${occTarget.occurrenceDate})`);
           versionRefs.push({ collection: 'tasks', entityId: occTarget.baseTask.id });
@@ -347,6 +384,37 @@ export const createTaskBatchWriteTools = (
           return {
             ok: false,
             outcome: blockedOutcome('invalid_args', `任务 ${found.title}：${mergedCheck.error}`, true),
+          };
+        }
+        const mergedStart = 'startTime' in item.changes
+          ? (item.changes.startTime === null ? undefined : item.changes.startTime as string | undefined)
+          : found.startTime;
+        const mergedEnd = 'endTime' in item.changes
+          ? (item.changes.endTime === null ? undefined : item.changes.endTime as string | undefined)
+          : found.endTime;
+        if (mergedStart && mergedEnd && mergedStart >= mergedEnd) {
+          return {
+            ok: false,
+            outcome: blockedOutcome(
+              'invalid_args',
+              `任务「${found.title}」的开始时间（${mergedStart}）必须早于结束时间（${mergedEnd}）`,
+              true,
+            ),
+          };
+        }
+        if (
+          found.dateMode === 'recurring'
+          && !found.occurrenceMeta
+          && ((item.changes.dateMode as string | undefined) ?? found.dateMode) === 'recurring'
+          && item.changes.status === 'completed'
+        ) {
+          return {
+            ok: false,
+            outcome: blockedOutcome(
+              'invalid_args',
+              `周期母任务「${found.title}」不能直接标为已完成；请改传单日实例 ID（${found.id}:YYYY-MM-DD）`,
+              true,
+            ),
           };
         }
         summaryTitles.push(found.title);
@@ -374,6 +442,10 @@ export const createTaskBatchWriteTools = (
             const previousItems: Task[] = [];
             const updatedTasks: Task[] = [];
             const createdProgressIds: string[] = [];
+            const previousProgressRecords: ProgressRecord[] = [];
+            const previousTaskOccurrences: TaskOccurrenceRecord[] = [];
+            let occurrencesChangedByTemplate = false;
+            let progressChangedByTemplate = false;
             const dayStartHour = normalizeDayStartHour(draft.settings?.schedule?.dayStartHour);
             const logicalToday = resolveLogicalTodayDate(ctx.nowIso, nowIso, dayStartHour);
 
@@ -383,15 +455,34 @@ export const createTaskBatchWriteTools = (
                 if (!changes || task.deletedAt) {
                   return task;
                 }
-                previousItems.push(structuredClone(task));
+                const prevClone = structuredClone(task);
+                previousItems.push(prevClone);
 
-                const nextTask = applyTaskChangesToRecord(
+                const rawNextTask = applyTaskChangesToRecord(
                   task,
                   changes,
                   nowIso,
                   dayStartHour,
                   logicalToday,
                 );
+                const reconciled = reconcileUpdatedTaskSideEffects(
+                  draft,
+                  prevClone,
+                  rawNextTask,
+                  changes,
+                  nowIso,
+                  dayStartHour,
+                  logicalToday,
+                );
+                if (reconciled.changedOccurrences) {
+                  occurrencesChangedByTemplate = true;
+                  previousTaskOccurrences.push(...reconciled.previousTaskOccurrences);
+                }
+                if (reconciled.changedProgress) {
+                  progressChangedByTemplate = true;
+                  previousProgressRecords.push(...reconciled.previousProgressRecords);
+                }
+                const nextTask = reconciled.task;
                 const incomingProg = changes.progressConfig as NormalizedProgressConfigInput | undefined;
                 if (
                   incomingProg?.currentCount !== undefined
@@ -416,7 +507,6 @@ export const createTaskBatchWriteTools = (
             }
 
             const updatedOccurrences: TaskOccurrenceRecord[] = [];
-            const previousTaskOccurrences: TaskOccurrenceRecord[] = [];
             const createdTaskOccurrenceIds: string[] = [];
             for (const item of occItems) {
               const occTarget = resolvedOccMap.get(item.taskId)!;
@@ -439,8 +529,8 @@ export const createTaskBatchWriteTools = (
 
             const changedKeys: Array<keyof DBData> = [];
             if (updatedTasks.length > 0) changedKeys.push('tasks');
-            if (updatedOccurrences.length > 0) changedKeys.push('taskOccurrences');
-            if (createdProgressIds.length > 0) changedKeys.push('progressRecords');
+            if (updatedOccurrences.length > 0 || occurrencesChangedByTemplate) changedKeys.push('taskOccurrences');
+            if (createdProgressIds.length > 0 || progressChangedByTemplate) changedKeys.push('progressRecords');
             const totalUpdated = updatedTasks.length + updatedOccurrences.length;
 
             return {
@@ -458,6 +548,7 @@ export const createTaskBatchWriteTools = (
                 ...(previousTaskOccurrences.length > 0 ? { previousTaskOccurrences } : {}),
                 ...(createdTaskOccurrenceIds.length > 0 ? { createdTaskOccurrenceIds } : {}),
                 ...(createdProgressIds.length > 0 ? { createdProgressIds } : {}),
+                ...(previousProgressRecords.length > 0 ? { previousProgressRecords } : {}),
               }),
               mutatedCollections: [...changedKeys],
             };
@@ -594,6 +685,20 @@ export const createTaskBatchWriteTools = (
       }
       const occId = buildTaskOccurrenceRecordId(taskId, date);
       const existing = (snapshot.taskOccurrences ?? []).find((o) => o.id === occId);
+      const startOfWeek: 0 | 1 = snapshot.settings?.schedule?.startOfWeek === 0 ? 0 : 1;
+      const effectiveDateForMatch = args.effectiveDate === null
+        ? undefined
+        : (typeof args.effectiveDate === 'string' ? args.effectiveDate : existing?.effectiveDate);
+      if (!effectiveDateForMatch && !matchesRecurringTaskOnDate(baseTask, date, { startOfWeek })) {
+        return {
+          ok: false,
+          outcome: blockedOutcome(
+            'invalid_args',
+            `日期 ${date} 不在周期任务「${baseTask.title}」的重复规则内；如需挪到该日请同时传入 effectiveDate。`,
+            true,
+          ),
+        };
+      }
       const mergedStart = args.startTime === null ? undefined : (args.startTime as string | undefined) ?? existing?.startTimeOverride ?? baseTask.startTime;
       const mergedEnd = args.endTime === null ? undefined : (args.endTime as string | undefined) ?? existing?.endTimeOverride ?? baseTask.endTime;
       if (mergedStart && mergedEnd && mergedStart >= mergedEnd) {

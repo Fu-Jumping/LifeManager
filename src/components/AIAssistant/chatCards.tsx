@@ -1,5 +1,4 @@
-import { useState } from 'react';
-import type { AIAssistantParsePayload } from '../../types/ai';
+import { useEffect, useRef, useState } from 'react';
 import type { ReflectionLetter } from '../../types';
 import { DSTag, type DSTagColor } from '../design-system';
 import type { AIClarificationAnswerInput } from './useAIChatController';
@@ -9,205 +8,266 @@ import type {
 } from '../../types/ai';
 import {
   CheckIcon,
-  ChevronUpIcon,
-  ClipboardIcon,
   LightbulbIcon,
   MessageQuestionIcon,
 } from './aiWorkbenchIcons';
-import {
-  buildCandidateSummaryRows,
-  hasMidHighRiskCandidates,
-} from './chatCardUtils';
 
 /**
  * 流内卡片 renderer（规格 AREA-07/08/09/10）：只消费结构化 block/proposal/evidence 数据并回调交互，
  * 完整字段编辑、完整 before/after 与依据一律进右侧详情栏（信息分层硬约束）。
  */
 
-export interface CandidateGroupCardProps {
-  payload: AIAssistantParsePayload;
-  busy?: boolean;
-  onConfirmAll: () => void;
-  onIgnoreAll: () => void;
-  onInspect: () => void;
-}
-
-export const CandidateGroupCard = ({
-  payload,
-  busy = false,
-  onConfirmAll,
-  onIgnoreAll,
-  onInspect,
-}: CandidateGroupCardProps) => {
-  const [expanded, setExpanded] = useState(false);
-  const rows = buildCandidateSummaryRows(payload);
-  const midHighRisk = hasMidHighRiskCandidates(payload);
-  const canConfirmAll = !midHighRisk && payload.tasks.length > 0;
-  const confirmLabel = canConfirmAll ? '确认全部' : '去确认';
-  const primaryAction = canConfirmAll ? onConfirmAll : onInspect;
-
-  return (
-    <section
-      className="aiwb-card"
-      role="group"
-      aria-label="候选摘要"
-    >
-      <div className="aiwb-card__main">
-        <span className="aiwb-card__icon">
-          <ClipboardIcon size={16} strokeWidth={2.1} />
-        </span>
-        <div className="aiwb-card__spacer">
-          <p className="aiwb-card__title">{`${rows.length} 条候选待确认`}</p>
-        </div>
-        <div className="aiwb-card__actions">
-          <button
-            type="button"
-            className="aiwb-btn aiwb-btn--primary"
-            title={midHighRisk ? '包含任务更新或睡眠修改，请逐条确认' : undefined}
-            aria-label={confirmLabel}
-            disabled={canConfirmAll && busy}
-            onClick={() => {
-              if (canConfirmAll && busy) return;
-              primaryAction();
-            }}
-          >
-            {confirmLabel}
-          </button>
-          <button
-            type="button"
-            className="aiwb-btn aiwb-btn--soft"
-            aria-label="忽略"
-            disabled={busy}
-            onClick={() => {
-              if (busy) return;
-              onIgnoreAll();
-            }}
-          >
-            忽略
-          </button>
-          <button
-            type="button"
-            className="aiwb-icon-btn"
-            aria-label={expanded ? '收起候选列表' : '展开候选列表'}
-            aria-expanded={expanded}
-            onClick={() => setExpanded((current) => !current)}
-          >
-            <ChevronUpIcon
-              size={13}
-              strokeWidth={2.6}
-              style={expanded ? undefined : { transform: 'rotate(180deg)' }}
-            />
-          </button>
-        </div>
-      </div>
-      {expanded ? (
-        <div className="aiwb-card__body">
-          <ul className="aiwb-summary-list">
-            {rows.map((row) => (
-              <li key={row.key} className="aiwb-summary-row">
-                <span className="aiwb-summary-row__group">{row.groupLabel}</span>
-                <span className="aiwb-summary-row__text">{row.summary}</span>
-                <button
-                  type="button"
-                  className="aiwb-btn aiwb-btn--soft"
-                  aria-label={`查看 ${row.summary}`}
-                  onClick={onInspect}
-                >
-                  查看
-                </button>
-              </li>
-            ))}
-          </ul>
-        </div>
-      ) : null}
-    </section>
-  );
-};
-
 export interface ClarificationCardProps {
   questions: AIAssistantClarificationQuestion[];
   busy?: boolean;
-  onAnswer: (input: AIClarificationAnswerInput) => void;
+  onAnswer: (input: AIClarificationAnswerInput) => void | Promise<unknown>;
 }
 
-export const ClarificationCard = ({ questions, busy = false, onAnswer }: ClarificationCardProps) => (
-  <div className="aiwb-card-stack">
-    {questions.map((question) => (
-      <section
-        key={question.id}
-        className="aiwb-card"
-        role="group"
-        aria-label={`澄清 ${question.question}`}
-      >
-        <div className="aiwb-card__main">
-          <span className="aiwb-card__icon">
-            <MessageQuestionIcon size={16} strokeWidth={2.1} />
-          </span>
-          <div className="aiwb-card__spacer">
-            <p className="aiwb-question">{question.question}</p>
-          </div>
-        </div>
-        <div className="aiwb-card__body">
-          <div className="aiwb-chiplist">
-            {question.options.map((option) => (
-              <button
-                key={option.id}
-                type="button"
-                className="aiwb-chip"
-                disabled={busy}
-                onClick={() => {
-                  if (busy) return;
-                  onAnswer({ questionId: question.id, optionId: option.id });
+interface ClarificationCardDraft {
+  selectedOptionIds: string[];
+  freeformText: string;
+}
+
+const EMPTY_CLARIFICATION_DRAFT: ClarificationCardDraft = {
+  selectedOptionIds: [],
+  freeformText: '',
+};
+
+export const ClarificationCard = ({ questions, busy = false, onAnswer }: ClarificationCardProps) => {
+  const [drafts, setDrafts] = useState<Record<string, ClarificationCardDraft>>({});
+  const [localSubmitting, setLocalSubmitting] = useState(false);
+  const submittingRef = useRef(false);
+  const isComposingRef = useRef(false);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!busy && !localSubmitting) {
+      submittingRef.current = false;
+    }
+  }, [busy, localSubmitting]);
+
+  const effectiveBusy = busy || localSubmitting;
+  const getDraft = (questionId: string): ClarificationCardDraft =>
+    drafts[questionId] ?? EMPTY_CLARIFICATION_DRAFT;
+
+  const updateDraft = (questionId: string, patch: Partial<ClarificationCardDraft>) => {
+    setDrafts((current) => ({
+      ...current,
+      [questionId]: {
+        ...(current[questionId] ?? EMPTY_CLARIFICATION_DRAFT),
+        ...patch,
+      },
+    }));
+  };
+
+  const dispatchAnswer = (payload: AIClarificationAnswerInput, clearQuestionId?: string) => {
+    if (effectiveBusy || submittingRef.current) {
+      return;
+    }
+    submittingRef.current = true;
+    const clearDraft = () => {
+      if (!clearQuestionId || !mountedRef.current) {
+        return;
+      }
+      setDrafts((current) => ({
+        ...current,
+        [clearQuestionId]: { ...EMPTY_CLARIFICATION_DRAFT },
+      }));
+    };
+    const isSuccessResult = (result: unknown): boolean => (
+      result !== false
+      && !(
+        result
+        && typeof result === 'object'
+        && 'ok' in result
+        && (result as { ok?: unknown }).ok === false
+      )
+    );
+
+    let maybePromise: unknown;
+    try {
+      maybePromise = onAnswer(payload);
+    } catch {
+      submittingRef.current = false;
+      return;
+    }
+
+    if (maybePromise && typeof (maybePromise as Promise<unknown>).then === 'function') {
+      setLocalSubmitting(true);
+      const release = () => {
+        submittingRef.current = false;
+        if (mountedRef.current) {
+          setLocalSubmitting(false);
+        }
+      };
+      Promise.resolve(maybePromise).then(
+        (result) => {
+          if (isSuccessResult(result)) {
+            clearDraft();
+          }
+          release();
+        },
+        () => {
+          release();
+        },
+      );
+    } else {
+      if (isSuccessResult(maybePromise)) {
+        clearDraft();
+      }
+      queueMicrotask(() => {
+        submittingRef.current = false;
+      });
+    }
+  };
+
+  const submitQuestionDraft = (question: AIAssistantClarificationQuestion) => {
+    const draft = getDraft(question.id);
+    const freeformText = draft.freeformText.trim();
+    const selectedLabels = draft.selectedOptionIds
+      .map((optionId) => question.options.find((option) => option.id === optionId)?.label?.trim())
+      .filter((label): label is string => Boolean(label));
+
+    if (freeformText && selectedLabels.length > 0) {
+      dispatchAnswer(
+        {
+          questionId: question.id,
+          text: `${selectedLabels.join('、')}（补充：${freeformText}）`,
+        },
+        question.id,
+      );
+      return;
+    }
+    if (freeformText) {
+      dispatchAnswer({ questionId: question.id, text: freeformText }, question.id);
+      return;
+    }
+    if (question.selectionMode === 'multiple' && selectedLabels.length > 0) {
+      dispatchAnswer(
+        { questionId: question.id, text: selectedLabels.join('、') },
+        question.id,
+      );
+    }
+  };
+
+  return (
+    <div className="aiwb-card-stack">
+      {questions.map((question) => {
+        const isMultiple = question.selectionMode === 'multiple';
+        const draft = getDraft(question.id);
+        const canSubmit =
+          !effectiveBusy
+          && (Boolean(draft.freeformText.trim()) || (isMultiple && draft.selectedOptionIds.length > 0));
+        return (
+          <section
+            key={question.id}
+            className="aiwb-card"
+            role="group"
+            aria-label={`澄清 ${question.question}`}
+          >
+            <div className="aiwb-card__main">
+              <span className="aiwb-card__icon">
+                <MessageQuestionIcon size={16} strokeWidth={2.1} />
+              </span>
+              <div className="aiwb-card__spacer">
+                <p className="aiwb-question">{question.question}</p>
+              </div>
+            </div>
+            <div className="aiwb-card__body">
+              <div className="aiwb-chiplist">
+                {question.options.map((option) => {
+                  const selected = draft.selectedOptionIds.includes(option.id);
+                  return (
+                    <button
+                      key={option.id}
+                      type="button"
+                      className={`aiwb-chip${selected ? ' aiwb-chip--selected' : ''}`}
+                      aria-pressed={isMultiple ? selected : undefined}
+                      disabled={effectiveBusy}
+                      onClick={() => {
+                        if (effectiveBusy || submittingRef.current) return;
+                        if (isMultiple) {
+                          updateDraft(question.id, {
+                            selectedOptionIds: selected
+                              ? draft.selectedOptionIds.filter((id) => id !== option.id)
+                              : [...draft.selectedOptionIds, option.id],
+                          });
+                          return;
+                        }
+                        dispatchAnswer({ questionId: question.id, optionId: option.id }, question.id);
+                      }}
+                    >
+                      {option.label}
+                    </button>
+                  );
+                })}
+              </div>
+              <form
+                className="aiwb-freeform"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  if (effectiveBusy || submittingRef.current || isComposingRef.current) return;
+                  submitQuestionDraft(question);
                 }}
               >
-                {option.label}
-              </button>
-            ))}
-          </div>
-          <form
-            className="aiwb-freeform"
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (busy) return;
-              const input = event.currentTarget.elements.namedItem('freeform');
-              if (input instanceof HTMLInputElement && input.value.trim()) {
-                const value = input.value.trim();
-                input.value = '';
-                onAnswer({ questionId: question.id, text: value });
-              }
-            }}
-          >
-            <input
-              name="freeform"
-              placeholder="或直接补充说明…"
-              aria-label={`补充回答 ${question.question}`}
-              disabled={busy}
-            />
-            <button
-              type="button"
-              className="aiwb-btn aiwb-btn--soft"
-              aria-label="提交补充"
-              disabled={busy}
-              onClick={(event) => {
-                if (busy) return;
-                const form = (event.currentTarget as HTMLButtonElement).form;
-                if (form) {
-                  form.requestSubmit();
-                }
-              }}
-            >
-              发送
-            </button>
-          </form>
-        </div>
-      </section>
-    ))}
-  </div>
-);
+                <input
+                  name="freeform"
+                  value={draft.freeformText}
+                  placeholder="或直接补充说明…"
+                  aria-label={`补充回答 ${question.question}`}
+                  disabled={effectiveBusy}
+                  onCompositionStart={() => {
+                    isComposingRef.current = true;
+                  }}
+                  onCompositionEnd={() => {
+                    isComposingRef.current = false;
+                  }}
+                  onChange={(event) => {
+                    updateDraft(question.id, { freeformText: event.target.value });
+                  }}
+                  onKeyDown={(event) => {
+                    if (
+                      event.key === 'Enter'
+                      && (event.nativeEvent.isComposing || event.keyCode === 229 || isComposingRef.current)
+                    ) {
+                      event.preventDefault();
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  className="aiwb-btn aiwb-btn--soft"
+                  aria-label="提交补充"
+                  disabled={!canSubmit}
+                  onClick={() => {
+                    if (!canSubmit || submittingRef.current) return;
+                    submitQuestionDraft(question);
+                  }}
+                >
+                  {isMultiple && draft.selectedOptionIds.length > 0 && !draft.freeformText.trim()
+                    ? `确认（${draft.selectedOptionIds.length}）`
+                    : '发送'}
+                </button>
+              </form>
+            </div>
+          </section>
+        );
+      })}
+    </div>
+  );
+};
 
 export interface ExecutionCardProps {
   execution: AIActionExecution;
   undoBusy?: boolean;
+  anyUndoBusy?: boolean;
   onUndo: (executionId: string) => void;
 }
 
@@ -267,9 +327,15 @@ export const ClarificationStaticCard = ({
   </div>
 );
 
-export const ExecutionCard = ({ execution, undoBusy = false, onUndo }: ExecutionCardProps) => {
+export const ExecutionCard = ({
+  execution,
+  undoBusy = false,
+  anyUndoBusy = false,
+  onUndo,
+}: ExecutionCardProps) => {
   const undone = Boolean(execution.undoneAt);
   const failed = Boolean(execution.failureMessage);
+  const undoDisabled = undoBusy || anyUndoBusy;
 
   return (
     <section
@@ -293,9 +359,9 @@ export const ExecutionCard = ({ execution, undoBusy = false, onUndo }: Execution
               type="button"
               className="aiwb-btn aiwb-btn--undo"
               aria-label="撤销"
-              disabled={undoBusy}
+              disabled={undoDisabled}
               onClick={() => {
-                if (undoBusy) return;
+                if (undoDisabled) return;
                 onUndo(execution.id);
               }}
             >

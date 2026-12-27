@@ -1,6 +1,11 @@
 import * as electron from 'electron';
+import { assertMainWindowSender } from '../ipcSenderGuard';
 import { getAIProviderPreset } from '../../src/shared/ai/providerPresets';
 import { resolveAIEndpointProfile } from '../../src/shared/ai/endpointProfile';
+import {
+  clearModelNativeToolCapabilityCache,
+  resolveAgentModelToolProfile,
+} from '../../src/shared/ai/agentModelCapabilities';
 import {
   getProviderPrimarySurface,
   isProviderFallbackSurface,
@@ -17,6 +22,7 @@ import type {
 import { getAiSecretStore } from './secretStore';
 import {
   createProviderRegistry,
+  ProviderRunCancelledError,
   ProviderValidationHttpError,
   type AIProviderAdapter,
   type AIProviderRegistry,
@@ -26,8 +32,16 @@ import {
   isRedirectStatus,
   readBoundedJson,
   readBoundedText,
+  resolveAndAssertSafeUrl,
   validateAiProviderBaseUrl,
+  type HostLookupFn,
 } from './networkSafety';
+import {
+  INVALID_API_KEY_CHARS_MESSAGE,
+  createLinkedAbortSignal,
+  isByteStringHeaderError,
+  joinEndpointPath,
+} from './providers/httpTransport';
 
 const MAX_VALIDATION_RESPONSE_BYTES = 2 * 1024 * 1024;
 
@@ -137,8 +151,32 @@ const postJson = async (
   headers: Record<string, string>,
   body: Record<string, unknown>,
   timeoutMs: number,
+  options?: { externalSignal?: AbortSignal; lookupHost?: HostLookupFn },
 ): Promise<Response> => {
+  const shouldCheckDns = Boolean(options?.lookupHost) || fetchImpl === globalThis.fetch;
+  if (shouldCheckDns) {
+    try {
+      await resolveAndAssertSafeUrl(url, {
+        mode: 'ai-provider',
+        lookupHost: options?.lookupHost,
+      });
+    } catch (dnsError) {
+      throw new ProviderValidationHttpError(
+        403,
+        dnsError instanceof Error ? dnsError.message : 'AI 服务域名解析不安全，已拦截请求。',
+        'responses',
+      );
+    }
+  }
+
+  const linked = createLinkedAbortSignal(
+    createAbortSignal(timeoutMs),
+    options?.externalSignal,
+  );
   try {
+    if (options?.externalSignal?.aborted) {
+      throw new ProviderRunCancelledError();
+    }
     const response = await fetchImpl(url, {
       method: 'POST',
       redirect: 'manual',
@@ -147,9 +185,10 @@ const postJson = async (
         ...headers,
       },
       body: JSON.stringify(body),
-      signal: createAbortSignal(timeoutMs),
+      signal: linked.signal,
     });
     if (isRedirectStatus(response.status)) {
+      void response.body?.cancel?.().catch(() => undefined);
       throw new ProviderValidationHttpError(
         response.status,
         'AI 服务地址发生重定向，为防止密钥泄露已拦截，请填写最终地址。',
@@ -161,11 +200,19 @@ const postJson = async (
     if (error instanceof ProviderValidationHttpError) {
       throw error;
     }
+    if (error instanceof ProviderRunCancelledError || options?.externalSignal?.aborted) {
+      throw new ProviderRunCancelledError();
+    }
+    if (isByteStringHeaderError(error)) {
+      throw new ProviderValidationHttpError(400, INVALID_API_KEY_CHARS_MESSAGE, 'responses');
+    }
     if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
       throw new Error('timeout');
     }
 
     throw new Error('network:responses');
+  } finally {
+    linked.dispose();
   }
 };
 
@@ -218,9 +265,10 @@ const buildUnverifiedProbeCheck = (
 const buildProbeFailureCheck = (
   label: string,
   error: unknown,
+  apiKey?: string | null,
 ): AIProviderCapabilityCheck => {
   if (error instanceof ProviderValidationHttpError) {
-    const detail = error.message.trim() || `HTTP ${error.statusCode}`;
+    const detail = formatSafeErrorSnippet(error.message, [apiKey]) || `HTTP ${error.statusCode}`;
     return [400, 404, 405, 422, 501].includes(error.statusCode)
       ? buildUnsupportedProbeCheck(label, detail)
       : buildUnverifiedProbeCheck(label, detail);
@@ -231,7 +279,7 @@ const buildProbeFailureCheck = (
   }
 
   if (error instanceof Error && error.message.trim()) {
-    return buildUnverifiedProbeCheck(label, error.message);
+    return buildUnverifiedProbeCheck(label, formatSafeErrorSnippet(error.message, [apiKey]));
   }
 
   return buildUnverifiedProbeCheck(label, '网络探测失败');
@@ -244,6 +292,7 @@ const probeStreamingCapability = async (
     baseUrl: string;
     model: string;
     apiKey: string;
+    signal?: AbortSignal;
   },
 ): Promise<AIProviderCapabilityCheck> => {
   try {
@@ -271,7 +320,7 @@ const probeStreamingCapability = async (
       ? createCapabilityCheck(true, 'verified', '已通过最小流式响应探测')
       : buildUnsupportedProbeCheck('流式输出', '返回内容不符合预期');
   } catch (error) {
-    return buildProbeFailureCheck('流式输出', error);
+    return buildProbeFailureCheck('流式输出', error, request.apiKey);
   }
 };
 
@@ -282,6 +331,7 @@ const probeChineseStableCapability = async (
     baseUrl: string;
     model: string;
     apiKey: string;
+    signal?: AbortSignal;
   },
 ): Promise<AIProviderCapabilityCheck> => {
   try {
@@ -310,28 +360,36 @@ const probeChineseStableCapability = async (
       ? createCapabilityCheck(true, 'verified', '已通过最小中文输出探测')
       : buildUnsupportedProbeCheck('中文稳定性', '返回内容没有稳定落在中文文本');
   } catch (error) {
-    return buildProbeFailureCheck('中文稳定性', error);
+    return buildProbeFailureCheck('中文稳定性', error, request.apiKey);
   }
 };
 
 const probeToolCallingCapability = async (
   fetchImpl: typeof fetch,
   request: {
+    providerPreset: AIConnectionValidationInput['providerPreset'];
     providerKind: AIConnectionValidationResult['providerKind'];
     baseUrl: string;
     model: string;
     apiKey: string;
+    signal?: AbortSignal;
+    lookupHost?: HostLookupFn;
   },
 ): Promise<AIProviderCapabilityCheck> => {
   try {
+    const profile = resolveAgentModelToolProfile(
+      request.providerPreset,
+      request.model,
+      request.baseUrl,
+    );
     const response = await postJson(
       fetchImpl,
-      `${request.baseUrl}/responses`,
+      joinEndpointPath(request.baseUrl, '/responses'),
       buildAuthHeaders(request.providerKind, request.apiKey),
       {
         model: request.model,
         input: 'Call the validation_probe_tool function with {"ok":true}.',
-        max_output_tokens: 64,
+        max_output_tokens: profile.supportsReasoningEffort ? 512 : 64,
         tool_choice: {
           type: 'function',
           name: 'validation_probe_tool',
@@ -356,12 +414,13 @@ const probeToolCallingCapability = async (
         ],
       },
       VALIDATION_TIMEOUT_MS,
+      { externalSignal: request.signal, lookupHost: request.lookupHost },
     );
 
     if (!response.ok) {
       throw new ProviderValidationHttpError(
         response.status,
-        await parseErrorMessage(response),
+        await parseErrorMessage(response, request.apiKey),
         'responses',
       );
     }
@@ -380,7 +439,7 @@ const probeToolCallingCapability = async (
       ? createCapabilityCheck(true, 'verified', '已通过最小工具调用探测')
       : buildUnsupportedProbeCheck('工具调用', '响应里没有返回预期的函数调用');
   } catch (error) {
-    return buildProbeFailureCheck('工具调用', error);
+    return buildProbeFailureCheck('工具调用', error, request.apiKey);
   }
 };
 
@@ -393,6 +452,8 @@ const runOfficialCapabilityProbes = async (
     model: string;
     apiKey: string;
     fetchImpl: typeof fetch;
+    signal?: AbortSignal;
+    lookupHost?: HostLookupFn;
   },
 ): Promise<OfficialCapabilityProbeChecks> => ({
   toolCalling: await probeToolCallingCapability(request.fetchImpl, request),
@@ -556,6 +617,22 @@ const buildValidationWarnings = (
   return Array.from(new Set(warnings));
 };
 
+const appendAzureEndpointHintIfNeeded = (
+  providerPreset: AIConnectionValidationInput['providerPreset'],
+  baseUrl: string,
+  warnings: string[],
+): string[] => {
+  if (
+    providerPreset === 'azure-openai'
+    && (baseUrl.includes('/deployments/') || /[?&]api-version=/i.test(baseUrl))
+  ) {
+    warnings.push(
+      '检测到经典 Azure 部署路径或 api-version 参数；若当前资源支持新版接口，建议使用 /openai/v1 格式地址。',
+    );
+  }
+  return Array.from(new Set(warnings));
+};
+
 const mapStatusCodeToErrorCode = (
   statusCode: number,
 ): AIConnectionValidationErrorCode => {
@@ -662,7 +739,21 @@ const normalizeThrownError = (
   testedAt: string,
   latencyMs: number,
   secretVersion: number,
+  apiKey?: string | null,
 ): AIConnectionValidationResult => {
+  if (error instanceof ProviderRunCancelledError) {
+    return buildFailureResult(input, {
+      testedAt,
+      latencyMs,
+      secretVersion,
+      error: {
+        code: 'unknown',
+        retryable: false,
+        message: '已取消连接校验',
+      },
+    });
+  }
+
   if (error instanceof ProviderValidationHttpError) {
     const code = mapStatusCodeToErrorCode(error.statusCode);
     return buildFailureResult(input, {
@@ -674,7 +765,7 @@ const normalizeThrownError = (
         code,
         statusCode: error.statusCode,
         retryable: code === 'rate-limit' || code === 'server-error',
-        message: error.message,
+        message: formatSafeErrorSnippet(error.message, [apiKey]),
       },
     });
   }
@@ -692,6 +783,19 @@ const normalizeThrownError = (
     });
   }
 
+  if (isByteStringHeaderError(error)) {
+    return buildFailureResult(input, {
+      testedAt,
+      latencyMs,
+      secretVersion,
+      error: {
+        code: 'bad-request',
+        retryable: false,
+        message: INVALID_API_KEY_CHARS_MESSAGE,
+      },
+    });
+  }
+
   return buildFailureResult(input, {
     testedAt,
     latencyMs,
@@ -700,7 +804,7 @@ const normalizeThrownError = (
       code: 'network',
       retryable: true,
       message: error instanceof Error && error.message.trim()
-        ? error.message
+        ? formatSafeErrorSnippet(error.message, [apiKey])
         : '网络连接失败',
     },
   });
@@ -713,6 +817,8 @@ export const validateAIConnection = async (
     secretVersion?: number;
     now?: () => string;
     fetchImpl?: typeof fetch;
+    lookupHost?: HostLookupFn;
+    signal?: AbortSignal;
     registry?: AIProviderRegistry;
   } = {},
 ): Promise<AIConnectionValidationResult> => {
@@ -765,7 +871,7 @@ export const validateAIConnection = async (
   } catch (err) {
     return buildPreflightError(
       input,
-      'missing-base-url',
+      'bad-request',
       err instanceof Error ? err.message : 'Base URL 格式无效',
       testedAt,
       secretVersion,
@@ -796,6 +902,7 @@ export const validateAIConnection = async (
       model: normalizedModel,
       apiKey,
       timeoutMs: VALIDATION_TIMEOUT_MS,
+      signal: deps.signal,
     });
 
     let parseSurface = providerResult.surface;
@@ -808,6 +915,7 @@ export const validateAIConnection = async (
         apiKey,
         timeoutMs: getParseProbeTimeoutMs(input.providerPreset),
         enableStreaming: false,
+        signal: deps.signal,
         systemPrompt: 'Return JSON that strictly matches the provided schema.',
         userPrompt: 'Return {"ok":true}.',
         schemaName: 'validation_probe',
@@ -835,6 +943,7 @@ export const validateAIConnection = async (
         testedAt,
         Date.now() - startedAt,
         secretVersion,
+        apiKey,
       );
       const probeFailureCapabilities = buildProbeFailureCapabilities(
         cloneCapabilities(preset.capabilities),
@@ -852,11 +961,15 @@ export const validateAIConnection = async (
           endpointProfile.endpointTier,
         ),
         message: '结构化解析探测失败',
-        warnings: buildValidationWarnings(
+        warnings: appendAzureEndpointHintIfNeeded(
           input.providerPreset,
-          endpointProfile.endpointTier,
-          probeFailure.surface,
-          endpointProfile.warnings,
+          normalizedBaseUrl,
+          buildValidationWarnings(
+            input.providerPreset,
+            endpointProfile.endpointTier,
+            probeFailure.surface,
+            endpointProfile.warnings,
+          ),
         ),
       };
     }
@@ -876,6 +989,8 @@ export const validateAIConnection = async (
           model: normalizedModel,
           apiKey,
           fetchImpl,
+          signal: deps.signal,
+          lookupHost: deps.lookupHost,
         })
         : undefined;
     const capabilities = buildEffectiveCapabilities(
@@ -907,6 +1022,12 @@ export const validateAIConnection = async (
       warnings.push('当前运行时只会依赖最近一次真实探测通过的能力，其余能力请按待验证或不支持处理。');
     }
 
+    clearModelNativeToolCapabilityCache({
+      providerPreset: input.providerPreset,
+      model: normalizedModel,
+      baseUrl: validatedBaseUrl,
+    });
+
     return {
       ok: true,
       providerPreset: input.providerPreset,
@@ -928,7 +1049,11 @@ export const validateAIConnection = async (
       testedAt,
       latencyMs: Date.now() - startedAt,
       message,
-      warnings: Array.from(new Set(warnings)),
+      warnings: appendAzureEndpointHintIfNeeded(
+        input.providerPreset,
+        normalizedBaseUrl,
+        warnings,
+      ),
       error: null,
     };
   } catch (error) {
@@ -942,8 +1067,26 @@ export const validateAIConnection = async (
       testedAt,
       Date.now() - startedAt,
       secretVersion,
+      apiKey,
     );
   }
+};
+
+const isValidValidationInput = (value: unknown): value is AIConnectionValidationInput => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return false;
+  }
+  const record = value as { providerPreset?: unknown; baseUrl?: unknown; model?: unknown };
+  if (typeof record.providerPreset !== 'string' || !record.providerPreset.trim()) {
+    return false;
+  }
+  if (record.baseUrl !== undefined && typeof record.baseUrl !== 'string') {
+    return false;
+  }
+  if (record.model !== undefined && typeof record.model !== 'string') {
+    return false;
+  }
+  return true;
 };
 
 export const setupAIProviderValidation = (): void => {
@@ -951,8 +1094,9 @@ export const setupAIProviderValidation = (): void => {
 
   ipcMain.handle(
     'ai:validate-connection',
-    async (_event, input: AIConnectionValidationInput) => {
-      if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    async (event, input: AIConnectionValidationInput) => {
+      assertMainWindowSender(event, 'ai:validate-connection');
+      if (!isValidValidationInput(input)) {
         throw new Error('连接校验参数无效');
       }
       const secretStore = getAiSecretStore();

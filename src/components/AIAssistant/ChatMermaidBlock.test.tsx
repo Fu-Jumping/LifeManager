@@ -439,4 +439,106 @@ describe('ChatMermaidBlock', () => {
       expect(container.querySelector('[data-testid="mermaid-new-source-svg"]')).not.toBeNull();
     });
   });
+
+  it('scopes <style> selectors to SVG root id, strips position:fixed, and drops style tags with < or </style (AI-144)', async () => {
+    mermaidRender.mockResolvedValueOnce({
+      svg: [
+        '<svg id="mermaid-scope-1" data-testid="scoped-svg">',
+        '<style>body { color: red; } .node { position: fixed; fill: #fff; } .aiwb-root { display: none; }</style>',
+        '<style>.bad { content: "&lt;/style&gt;&lt;img src=x onerror=alert(1)&gt;"; }</style>',
+        '<rect class="node" width="10" height="10" />',
+        '</svg>',
+      ].join(''),
+      bindFunctions: undefined,
+    });
+
+    const { container } = render(<ChatMermaidBlock source={'graph TD\nA-->B'} />);
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="scoped-svg"]')).not.toBeNull();
+    });
+
+    const styles = Array.from(container.querySelectorAll('style')).map((el) => el.textContent ?? '');
+    expect(styles).toHaveLength(1);
+    expect(styles[0]).toContain('#mermaid-scope-1 .node');
+    expect(styles[0]).toContain('#mermaid-scope-1 .aiwb-root');
+    expect(styles[0]).not.toMatch(/(?:^|[,}\s])body\s*\{/i);
+    expect(styles[0]).not.toMatch(/position\s*:\s*fixed/i);
+    expect(styles[0]).not.toContain('</style');
+    expect(container.querySelector('img')).toBeNull();
+  });
+
+  it('converts venn-text-node-fo foreignObject into safe SVG <text> without allowing raw foreignObject (AI-174)', async () => {
+    mermaidRender.mockResolvedValueOnce({
+      svg: [
+        '<svg viewBox="0 0 200 100" data-testid="venn-svg">',
+        '<foreignObject class="venn-text-node-fo" x="20" y="10" width="80" height="40"><span class="venn-text-node" style="color: rgb(20, 40, 60);">交集标签<img src=x onerror=alert(1)></span></foreignObject>',
+        '<foreignObject class="other-fo"><div xmlns="http://www.w3.org/1999/xhtml">危险节点</div></foreignObject>',
+        '</svg>',
+      ].join(''),
+      bindFunctions: undefined,
+    });
+
+    const { container } = render(<ChatMermaidBlock source={'venn-beta\nset A'} />);
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="venn-svg"]')).not.toBeNull();
+    });
+
+    expect(container.querySelector('foreignObject')).toBeNull();
+    expect(container.querySelector('img')).toBeNull();
+    const fallbackText = container.querySelector('text.venn-text-node-fallback');
+    expect(fallbackText).not.toBeNull();
+    expect(fallbackText?.textContent).toBe('交集标签');
+    expect(fallbackText?.getAttribute('x')).toBe('60');
+    expect(fallbackText?.getAttribute('y')).toBe('30');
+    expect(container.textContent).not.toContain('危险节点');
+  });
+
+  it('shares a single data-color-mode MutationObserver across multiple instances and re-checks hidden ancestor visibility (AI-121, AI-192)', async () => {
+    mermaidRender.mockResolvedValue({
+      svg: '<svg data-testid="shared-obs-svg"><text>ok</text></svg>',
+      bindFunctions: undefined,
+    });
+
+    const observeCalls: Node[] = [];
+    const OrigMO = window.MutationObserver;
+    class TrackingMO extends OrigMO {
+      override observe(target: Node, options?: MutationObserverInit) {
+        observeCalls.push(target);
+        super.observe(target, options);
+      }
+    }
+    window.MutationObserver = TrackingMO;
+
+    try {
+      const wrapper = document.createElement('div');
+      wrapper.setAttribute('aria-hidden', 'true');
+      document.body.appendChild(wrapper);
+
+      const view = render(
+        <>
+          <ChatMermaidBlock source={'graph TD\nA-->1'} />
+          <ChatMermaidBlock source={'graph TD\nA-->2'} />
+          <ChatMermaidBlock source={'graph TD\nA-->3'} />
+        </>,
+        { container: wrapper },
+      );
+
+      // 三张图共享一个 documentElement observer
+      const docElObservers = observeCalls.filter((node) => node === document.documentElement);
+      expect(docElObservers).toHaveLength(1);
+      // 初始隐藏态暂缓渲染
+      expect(mermaidRender).not.toHaveBeenCalled();
+
+      // 仅移除 aria-hidden 属性（尺寸未变）后自动恢复渲染
+      wrapper.removeAttribute('aria-hidden');
+      await waitFor(() => {
+        expect(mermaidRender).toHaveBeenCalledTimes(3);
+      });
+
+      view.unmount();
+      wrapper.remove();
+    } finally {
+      window.MutationObserver = OrigMO;
+    }
+  });
 });

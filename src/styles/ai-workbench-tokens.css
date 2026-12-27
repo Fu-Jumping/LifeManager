@@ -61,7 +61,6 @@
   --awb-font: var(--lm-paper-font);
 
   /* 尺寸（保持新版 AI 工作台尺度，不随纸面适配改变） */
-  --awb-rail-width: 64px;
   --awb-panel-width: 400px;
   --awb-column-max: 760px;
 

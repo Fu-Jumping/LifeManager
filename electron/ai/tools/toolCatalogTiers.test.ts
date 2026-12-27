@@ -133,5 +133,23 @@ describe('toolCatalogTiers & tools.load_extra', () => {
       { runId: 'run-3', sessionId: 'sess-3', nowIso: '2026-12-23T10:00:00.000Z', incognito: false },
     );
     expect(badOutcome.kind).toBe('blocked');
+
+    // AI-152: when allowedTools filters out every tool in a requested domain, onLoadExtraDomains is NOT called
+    loadedDomains.clear();
+    const emptyAllowedOutcome = await bus.executeToolCall(
+      { id: 'call-load-4', name: 'tools.load_extra', args: { domains: ['habits_manage'] } },
+      {
+        runId: 'run-4',
+        sessionId: 'sess-4',
+        nowIso: '2026-12-23T10:00:00.000Z',
+        incognito: false,
+        allowedTools: new Set(['tools.load_extra']),
+      },
+    );
+    expect(emptyAllowedOutcome.kind).toBe('ok');
+    expect(loadedDomains.size).toBe(0);
+    if (emptyAllowedOutcome.kind === 'ok') {
+      expect((emptyAllowedOutcome.data as { loadedDomains: string[] }).loadedDomains).toEqual([]);
+    }
   });
 });

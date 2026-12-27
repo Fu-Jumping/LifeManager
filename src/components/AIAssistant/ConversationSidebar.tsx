@@ -31,6 +31,11 @@ export interface ConversationSidebarProps {
   searchFocusSignal?: number;
 }
 
+const isMacPlatform = (): boolean => (
+  typeof navigator !== 'undefined'
+  && /mac/i.test(navigator.platform || navigator.userAgent || '')
+);
+
 /** 左侧会话侧边栏：新对话 + 搜索过滤 + 时间分组对话列表。 */
 export const ConversationSidebar = ({
   open,
@@ -183,7 +188,9 @@ export const ConversationSidebar = ({
           >
             <PlusIcon size={15} strokeWidth={2.2} />
             <span>新对话</span>
-            <kbd className="aiwb-sidebar__kbd" aria-hidden="true">Ctrl+Shift+N</kbd>
+            <kbd className="aiwb-sidebar__kbd" aria-hidden="true">
+              {isMacPlatform() ? '⌘⇧N' : 'Ctrl+Shift+N'}
+            </kbd>
           </button>
           <label className="aiwb-sidebar__search">
             <SearchIcon size={13} strokeWidth={2.1} />

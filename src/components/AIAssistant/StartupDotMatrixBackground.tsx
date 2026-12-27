@@ -319,8 +319,86 @@ export const StartupDotMatrixBackground = () => {
     };
 
     let rafId: number | null = null;
+    let scrollRafId: number | null = null;
     let destroyed = false;
     let observedSlot: Element | null = null;
+    let ambientCacheCanvas: HTMLCanvasElement | null = null;
+    let ambientCacheKey = '';
+
+    const rebuildAmbientCache = (
+      bgSpacing: number,
+      cols: number,
+      rows: number,
+      offsetX: number,
+      offsetY: number,
+    ): HTMLCanvasElement | null => {
+      try {
+        if (!ctx || typeof ctx.drawImage !== 'function') {
+          return null;
+        }
+        const nextKey = `${width}x${height}@${dpr}|${bgSpacing}|${palette.isDark ? 1 : 0}|${palette.ink.join(',')}`;
+        if (ambientCacheCanvas && ambientCacheKey === nextKey) {
+          return ambientCacheCanvas;
+        }
+        const off = ambientCacheCanvas ?? document.createElement('canvas');
+        off.width = Math.max(1, Math.floor(width * dpr));
+        off.height = Math.max(1, Math.floor(height * dpr));
+        const offCtx = off.getContext('2d');
+        if (!offCtx) {
+          return null;
+        }
+        offCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        offCtx.clearRect(0, 0, width, height);
+
+        const cx = width * 0.5;
+        const cy = height * 0.44;
+        const maxDistX = width * 0.56;
+        const maxDistY = height * 0.56;
+        const buckets = new Map<string, Array<[number, number, number]>>();
+        const baseAlphaScale = palette.isDark ? 0.075 : 0.055;
+
+        for (let row = 0; row < rows; row += 1) {
+          const y = offsetY + row * bgSpacing;
+          const edgeY = (y - cy) / maxDistY;
+          for (let col = 0; col < cols; col += 1) {
+            const x = offsetX + col * bgSpacing;
+            const edgeX = (x - cx) / maxDistX;
+            const radial = Math.min(1, Math.hypot(edgeX, edgeY));
+            const fade = Math.max(0, 1 - radial * radial);
+            if (fade < 0.08) {
+              continue;
+            }
+            const alphaBucket = Math.round(fade * 12) / 12;
+            const alpha = (baseAlphaScale * alphaBucket).toFixed(3);
+            const radius = 0.85 + alphaBucket * 0.2;
+            let list = buckets.get(alpha);
+            if (!list) {
+              list = [];
+              buckets.set(alpha, list);
+            }
+            list.push([x, y, radius]);
+          }
+        }
+
+        const inkRgb = `${palette.ink[0]}, ${palette.ink[1]}, ${palette.ink[2]}`;
+        for (const [alpha, dots] of buckets) {
+          offCtx.fillStyle = `rgba(${inkRgb}, ${alpha})`;
+          offCtx.beginPath();
+          for (let i = 0; i < dots.length; i += 1) {
+            const [x, y, r] = dots[i];
+            offCtx.moveTo?.(x + r, y);
+            offCtx.arc(x, y, r, 0, Math.PI * 2);
+          }
+          offCtx.fill();
+        }
+
+        ambientCacheCanvas = off;
+        ambientCacheKey = nextKey;
+        return off;
+      } catch {
+        return null;
+      }
+    };
 
     const getCanvasOriginRect = (): DOMRect | null => {
       const canvasRect = canvas.getBoundingClientRect();
@@ -376,43 +454,105 @@ export const StartupDotMatrixBackground = () => {
       const maxDistX = width * 0.56;
       const maxDistY = height * 0.56;
 
-      // 第一层：稀疏柔和的环境微点
+      // 第一层：稀疏柔和的环境微点（静态层离屏缓存 + 仅在光晕半径内增量绘制悬停高光）
       const cols = Math.ceil(width / bgSpacing);
       const rows = Math.ceil(height / bgSpacing);
       const offsetX = (width - (cols - 1) * bgSpacing) * 0.5;
       const offsetY = (height - (rows - 1) * bgSpacing) * 0.5;
+      const cachedAmbient = rebuildAmbientCache(bgSpacing, cols, rows, offsetX, offsetY);
 
-      for (let row = 0; row < rows; row += 1) {
-        const y = offsetY + row * bgSpacing;
-        const edgeY = (y - cy) / maxDistY;
-        for (let col = 0; col < cols; col += 1) {
-          const x = offsetX + col * bgSpacing;
-          const edgeX = (x - cx) / maxDistX;
-          const radial = Math.min(1, Math.hypot(edgeX, edgeY));
-          const fade = Math.max(0, 1 - radial * radial);
-
-          let hover = 0;
-          if (!reducedMotion && pointer.strength > 0.005) {
-            const dx = x - pointer.x;
-            const dy = y - pointer.y;
-            const dSq = dx * dx + dy * dy;
-            if (dSq < ambientRadiusSq) {
+      if (cachedAmbient) {
+        ctx.drawImage(cachedAmbient, 0, 0, width, height);
+        if (!reducedMotion && pointer.strength > 0.005) {
+          const minCol = Math.max(0, Math.floor((pointer.x - ambientRadius - offsetX) / bgSpacing));
+          const maxCol = Math.min(cols - 1, Math.ceil((pointer.x + ambientRadius - offsetX) / bgSpacing));
+          const minRow = Math.max(0, Math.floor((pointer.y - ambientRadius - offsetY) / bgSpacing));
+          const maxRow = Math.min(rows - 1, Math.ceil((pointer.y + ambientRadius - offsetY) / bgSpacing));
+          const hoverBuckets = new Map<string, Array<[number, number, number]>>();
+          for (let row = minRow; row <= maxRow; row += 1) {
+            const y = offsetY + row * bgSpacing;
+            for (let col = minCol; col <= maxCol; col += 1) {
+              const x = offsetX + col * bgSpacing;
+              const dx = x - pointer.x;
+              const dy = y - pointer.y;
+              const dSq = dx * dx + dy * dy;
+              if (dSq >= ambientRadiusSq) {
+                continue;
+              }
               const t = 1 - Math.sqrt(dSq) / ambientRadius;
-              hover = t * t * (3 - 2 * t) * pointer.strength;
+              const hover = t * t * (3 - 2 * t) * pointer.strength;
+              if (hover < 0.04) {
+                continue;
+              }
+              const qHover = Math.round(hover * 10) / 10;
+              const alpha = (qHover * (palette.isDark ? 0.24 : 0.18)).toFixed(3);
+              const radius = 0.85 + 0.2 + qHover * 0.9;
+              const rgb = mixRgb(palette.ink, palette.accent, Math.min(1, qHover * 0.85));
+              const fillKey = `rgba(${rgb}, ${alpha})`;
+              let list = hoverBuckets.get(fillKey);
+              if (!list) {
+                list = [];
+                hoverBuckets.set(fillKey, list);
+              }
+              list.push([x, y, radius]);
             }
           }
-
-          if (fade < 0.08 && hover < 0.04) {
-            continue;
+          for (const [fillKey, dots] of hoverBuckets) {
+            ctx.fillStyle = fillKey;
+            ctx.beginPath();
+            for (let i = 0; i < dots.length; i += 1) {
+              const [x, y, r] = dots[i];
+              ctx.moveTo?.(x + r, y);
+              ctx.arc(x, y, r, 0, Math.PI * 2);
+            }
+            ctx.fill();
           }
-          const alpha = (palette.isDark ? 0.075 : 0.055) * fade + hover * (palette.isDark ? 0.24 : 0.18);
-          const radius = 0.85 + fade * 0.2 + hover * 0.9;
-          const rgb = hover > 0.01
-            ? mixRgb(palette.ink, palette.accent, Math.min(1, hover * 0.85))
-            : `${palette.ink[0]}, ${palette.ink[1]}, ${palette.ink[2]}`;
-          ctx.fillStyle = `rgba(${rgb}, ${alpha.toFixed(3)})`;
+        }
+      } else {
+        const directBuckets = new Map<string, Array<[number, number, number]>>();
+        for (let row = 0; row < rows; row += 1) {
+          const y = offsetY + row * bgSpacing;
+          const edgeY = (y - cy) / maxDistY;
+          for (let col = 0; col < cols; col += 1) {
+            const x = offsetX + col * bgSpacing;
+            const edgeX = (x - cx) / maxDistX;
+            const radial = Math.min(1, Math.hypot(edgeX, edgeY));
+            const fade = Math.max(0, 1 - radial * radial);
+            let hover = 0;
+            if (!reducedMotion && pointer.strength > 0.005) {
+              const dx = x - pointer.x;
+              const dy = y - pointer.y;
+              const dSq = dx * dx + dy * dy;
+              if (dSq < ambientRadiusSq) {
+                const t = 1 - Math.sqrt(dSq) / ambientRadius;
+                hover = t * t * (3 - 2 * t) * pointer.strength;
+              }
+            }
+            if (fade < 0.08 && hover < 0.04) {
+              continue;
+            }
+            const alpha = ((palette.isDark ? 0.075 : 0.055) * fade + hover * (palette.isDark ? 0.24 : 0.18)).toFixed(2);
+            const radius = 0.85 + fade * 0.2 + hover * 0.9;
+            const rgb = hover > 0.01
+              ? mixRgb(palette.ink, palette.accent, Math.min(1, Math.round(hover * 10) / 10 * 0.85))
+              : `${palette.ink[0]}, ${palette.ink[1]}, ${palette.ink[2]}`;
+            const fillKey = `rgba(${rgb}, ${alpha})`;
+            let list = directBuckets.get(fillKey);
+            if (!list) {
+              list = [];
+              directBuckets.set(fillKey, list);
+            }
+            list.push([x, y, radius]);
+          }
+        }
+        for (const [fillKey, dots] of directBuckets) {
+          ctx.fillStyle = fillKey;
           ctx.beginPath();
-          ctx.arc(x, y, radius, 0, Math.PI * 2);
+          for (let i = 0; i < dots.length; i += 1) {
+            const [x, y, r] = dots[i];
+            ctx.moveTo?.(x + r, y);
+            ctx.arc(x, y, r, 0, Math.PI * 2);
+          }
           ctx.fill();
         }
       }
@@ -442,6 +582,7 @@ export const StartupDotMatrixBackground = () => {
           : mixRgbTuple(midStop, brightStop, (t - 0.52) / 0.48)
       );
 
+      const emblemBuckets = new Map<string, Array<[number, number, number]>>();
       for (let i = 0; i < emblemSamples.length; i += 1) {
         const sample = emblemSamples[i];
         if (sample.kind === 0) {
@@ -475,36 +616,52 @@ export const StartupDotMatrixBackground = () => {
         let radius = 0;
         let alpha = 0;
         let rgb = '';
+        const qHover = Math.round(hover * 12) / 12;
+        const qTone = Math.round(sample.tone * 10) / 10;
 
         if (sample.kind === 2) {
           // 白色尖叶镂空负空间：静息克制突出尖叶与弯曲叶脉，悬停浮现暖金春绿高光
           const restAlpha = palette.isDark ? 0.055 : 0.04;
-          alpha = restAlpha + hover * (palette.isDark ? 0.72 : 0.64);
-          radius = (0.55 + hover * 1.45) * scale;
-          rgb = hover > 0.01
-            ? mixRgb(brightStop, palette.warm, Math.min(1, hover * 0.92))
+          alpha = restAlpha + qHover * (palette.isDark ? 0.72 : 0.64);
+          radius = (0.55 + qHover * 1.45) * scale;
+          rgb = qHover > 0.01
+            ? mixRgb(brightStop, palette.warm, Math.min(1, qHover * 0.92))
             : `${brightStop[0]}, ${brightStop[1]}, ${brightStop[2]}`;
         } else {
           // 三根独立阶梯柱 + 弯曲中央叶脉：三段对角渐变（深青绿 → 翠绿 → 春嫩黄绿）
-          const baseRgb = sampleGradient(sample.tone);
-          const hoverRgb = mixRgbTuple(brightStop, palette.warm, 0.28 + sample.tone * 0.42);
+          const baseRgb = sampleGradient(qTone);
+          const hoverRgb = mixRgbTuple(brightStop, palette.warm, 0.28 + qTone * 0.42);
           const baseAlpha = palette.isDark
-            ? (0.58 + sample.tone * 0.30)
-            : (0.54 + sample.tone * 0.28);
-          const restRadius = (1.78 + sample.tone * 0.32) * scale;
-          alpha = Math.min(0.98, baseAlpha + hover * (palette.isDark ? 0.26 : 0.32));
-          radius = restRadius + hover * 0.95 * scale;
-          rgb = hover > 0.01
-            ? mixRgb(baseRgb, hoverRgb, Math.min(1, hover * 1.05))
+            ? (0.58 + qTone * 0.30)
+            : (0.54 + qTone * 0.28);
+          const restRadius = (1.78 + qTone * 0.32) * scale;
+          alpha = Math.min(0.98, baseAlpha + qHover * (palette.isDark ? 0.26 : 0.32));
+          radius = restRadius + qHover * 0.95 * scale;
+          rgb = qHover > 0.01
+            ? mixRgb(baseRgb, hoverRgb, Math.min(1, qHover * 1.05))
             : `${baseRgb[0]}, ${baseRgb[1]}, ${baseRgb[2]}`;
         }
 
         if (alpha <= 0.008 || radius <= 0.1) {
           continue;
         }
-        ctx.fillStyle = `rgba(${rgb}, ${alpha.toFixed(3)})`;
+        const fillKey = `rgba(${rgb}, ${alpha.toFixed(2)})`;
+        let list = emblemBuckets.get(fillKey);
+        if (!list) {
+          list = [];
+          emblemBuckets.set(fillKey, list);
+        }
+        list.push([bx + pushX, by + pushY, radius]);
+      }
+
+      for (const [fillKey, dots] of emblemBuckets) {
+        ctx.fillStyle = fillKey;
         ctx.beginPath();
-        ctx.arc(bx + pushX, by + pushY, radius, 0, Math.PI * 2);
+        for (let i = 0; i < dots.length; i += 1) {
+          const [x, y, r] = dots[i];
+          ctx.moveTo?.(x + r, y);
+          ctx.arc(x, y, r, 0, Math.PI * 2);
+        }
         ctx.fill();
       }
     };
@@ -513,6 +670,10 @@ export const StartupDotMatrixBackground = () => {
       if (rafId !== null) {
         window.cancelAnimationFrame(rafId);
         rafId = null;
+      }
+      if (scrollRafId !== null) {
+        window.cancelAnimationFrame(scrollRafId);
+        scrollRafId = null;
       }
     };
 
@@ -605,7 +766,19 @@ export const StartupDotMatrixBackground = () => {
     };
 
     const handleScroll = () => {
-      draw();
+      if (destroyed || scrollRafId !== null) {
+        return;
+      }
+      if (typeof window.requestAnimationFrame !== 'function') {
+        draw();
+        return;
+      }
+      scrollRafId = window.requestAnimationFrame(() => {
+        scrollRafId = null;
+        if (!destroyed) {
+          draw();
+        }
+      });
     };
 
     const handleMotionPreferenceChange = (event?: MediaQueryListEvent) => {

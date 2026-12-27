@@ -4,9 +4,47 @@ import { createProviderRegistry } from './providerRegistry';
 import {
   isCloudMetadataOrLinkLocalHost,
   isPrivateOrRestrictedHost,
+  resolveAndAssertSafeUrl,
   validateAiProviderBaseUrl,
 } from './networkSafety';
-import { validateAIConnection } from './providerValidation';
+import {
+  setupAIProviderValidation,
+  validateAIConnection,
+} from './providerValidation';
+import {
+  markModelNativeToolUnsupported,
+  isModelNativeToolUnsupported,
+  resetAgentModelCapabilityCacheForTests,
+} from '../../src/shared/ai/agentModelCapabilities';
+import {
+  registerAuxiliaryWindowSender,
+  registerMainWindowSender,
+  resetIpcSenderRegistryForTests,
+  setIpcSenderGuardBypassForTests,
+} from '../ipcSenderGuard';
+
+const ipcHandlersMock = vi.hoisted(() => new Map<string, (...args: unknown[]) => unknown>());
+vi.mock('electron', async () => {
+  return {
+    app: {
+      isPackaged: false,
+      getAppPath: () => process.cwd(),
+    },
+    safeStorage: {
+      isEncryptionAvailable: () => false,
+      encryptString: vi.fn(),
+      decryptString: vi.fn(),
+    },
+    ipcMain: {
+      removeHandler: vi.fn((channel: string) => {
+        ipcHandlersMock.delete(channel);
+      }),
+      handle: vi.fn((channel: string, handler: (...args: unknown[]) => unknown) => {
+        ipcHandlersMock.set(channel, handler);
+      }),
+    },
+  };
+});
 
 const createJsonResponse = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), {
@@ -537,8 +575,162 @@ describe('AI provider validation', () => {
         },
       );
       expect(res.ok).toBe(false);
-      expect(res.error?.code).toBe('missing-base-url');
+      expect(res.error?.code).toBe('bad-request');
     }
     expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('AI-007: blocks IPv6 transition ranges and DNS-resolved private/loopback/metadata IPs', async () => {
+    expect(isCloudMetadataOrLinkLocalHost('[64:ff9b::169.254.169.254]')).toBe(true);
+    expect(isCloudMetadataOrLinkLocalHost('[64:ff9b:1::1]')).toBe(true);
+    expect(isCloudMetadataOrLinkLocalHost('[2002:a9fe:a9fe::1]')).toBe(true);
+    expect(isCloudMetadataOrLinkLocalHost('[2001:0:4136:e378:8000:63bf:5601:5601]')).toBe(true);
+    expect(isPrivateOrRestrictedHost('[64:ff9b::127.0.0.1]')).toBe(true);
+    expect(isPrivateOrRestrictedHost('[2002:7f00:1::1]')).toBe(true);
+    expect(isPrivateOrRestrictedHost('[64:ff9b:1::1]')).toBe(true);
+    expect(isPrivateOrRestrictedHost('[2001:0:4136:e378:8000:63bf:c0a8:0101]')).toBe(true);
+
+    expect(() => validateAiProviderBaseUrl('https://[64:ff9b::169.254.169.254]/v1')).toThrow();
+    expect(() => validateAiProviderBaseUrl('https://[2002:a9fe:a9fe::1]/v1')).toThrow();
+
+    await expect(resolveAndAssertSafeUrl('https://169.254.169.254.nip.io/v1', {
+      mode: 'ai-provider',
+      lookupHost: async () => [{ address: '169.254.169.254', family: 4 }],
+    })).rejects.toThrow();
+
+    await expect(resolveAndAssertSafeUrl('https://rebind.example/v1', {
+      mode: 'ai-provider',
+      lookupHost: async () => [{ address: '93.184.216.34', family: 4 }, { address: '127.0.0.1', family: 4 }],
+    })).rejects.toThrow();
+
+    await expect(resolveAndAssertSafeUrl('https://safe.example/v1', {
+      mode: 'ai-provider',
+      lookupHost: async () => [{ address: '93.184.216.34', family: 4 }],
+    })).resolves.toHaveLength(1);
+  });
+
+  it('AI-003: enforces assertMainWindowSender and input validation on ai:validate-connection', async () => {
+    resetIpcSenderRegistryForTests();
+    ipcHandlersMock.clear();
+    setupAIProviderValidation();
+    const handler = ipcHandlersMock.get('ai:validate-connection');
+    expect(handler).toBeDefined();
+
+    const mainSender = { getURL: () => 'http://localhost:5173/', isDestroyed: () => false };
+    const auxSender = { getURL: () => 'http://localhost:5173/?notes-export=1', isDestroyed: () => false };
+    registerMainWindowSender(mainSender);
+    registerAuxiliaryWindowSender(auxSender, 'notes-export');
+
+    await expect(handler!({ sender: null, senderFrame: null }, { providerPreset: 'openai' })).rejects.toThrow('未授权');
+    await expect(handler!({ sender: auxSender, senderFrame: { parent: null } }, { providerPreset: 'openai' })).rejects.toThrow('未授权');
+    await expect(handler!({ sender: mainSender, senderFrame: { parent: {} } }, { providerPreset: 'openai' })).rejects.toThrow('子框架');
+
+    setIpcSenderGuardBypassForTests(true);
+    await expect(handler!({ sender: null }, null)).rejects.toThrow('连接校验参数无效');
+    await expect(handler!({ sender: null }, { providerPreset: 'openai', baseUrl: 123 })).rejects.toThrow('连接校验参数无效');
+    resetIpcSenderRegistryForTests();
+  });
+
+  it('AI-008 & AI-063 & AI-061: redacts echoed apiKey in tool-calling probe, raises max_output_tokens for reasoning models, clears capability cache on ok, and hints classic Azure URLs', async () => {
+    resetAgentModelCapabilityCacheForTests();
+    const secretKey = 'sk-echoed-secret-key-99887766';
+    markModelNativeToolUnsupported('openai', 'o4-mini', 'https://api.openai.com/v1');
+    expect(isModelNativeToolUnsupported('openai', 'o4-mini', 'https://api.openai.com/v1')).toBe(true);
+
+    let capturedToolProbeMaxTokens = 0;
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body));
+      if (body.input === 'ping') {
+        return createJsonResponse(200, { id: 'ping', output: [] });
+      }
+      if (body.tool_choice) {
+        capturedToolProbeMaxTokens = body.max_output_tokens;
+        return createJsonResponse(400, { error: { message: `Incorrect API key: ${secretKey}` } });
+      }
+      if (body.stream === true) {
+        return createJsonResponse(200, { output_text: '{"mode":"streaming-ok"}' });
+      }
+      const userPrompt = body.input?.[1]?.content?.[0]?.text;
+      if (typeof userPrompt === 'string' && userPrompt.includes('简体中文')) {
+        return createJsonResponse(200, { output_text: '{"text":"中文稳定"}' });
+      }
+      return createJsonResponse(200, { output_text: '{"ok":true}' });
+    });
+
+    const result = await validateAIConnection(
+      {
+        providerPreset: 'openai',
+        baseUrl: 'https://api.openai.com/v1',
+        model: 'o4-mini',
+      },
+      {
+        apiKey: secretKey,
+        fetchImpl: fetchMock as typeof fetch,
+      },
+    );
+    expect(result.ok).toBe(true);
+    expect(capturedToolProbeMaxTokens).toBe(512);
+    expect(result.capabilityChecks?.toolCalling.detail).not.toContain(secretKey);
+    expect(result.capabilityChecks?.toolCalling.detail).toContain('[REDACTED]');
+    expect(isModelNativeToolUnsupported('openai', 'o4-mini', 'https://api.openai.com/v1')).toBe(false);
+
+    const azureHintRes = await validateAIConnection(
+      {
+        providerPreset: 'azure-openai',
+        baseUrl: 'https://example-resource.openai.azure.com/openai/deployments/gpt4?api-version=2025-01-01-preview',
+        model: 'gpt-4.1-mini',
+      },
+      {
+        apiKey: 'az-key',
+        fetchImpl: vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+          expect(String(input)).toBe(
+            'https://example-resource.openai.azure.com/openai/deployments/gpt4/responses?api-version=2025-01-01-preview',
+          );
+          const body = JSON.parse(String(init?.body));
+          if (body.input === 'ping') {
+            return createJsonResponse(200, { id: 'ping', output: [] });
+          }
+          return createJsonResponse(200, { output_text: '{"ok":true}' });
+        }) as typeof fetch,
+      },
+    );
+    expect(azureHintRes.ok).toBe(true);
+    expect(azureHintRes.warnings?.some((w) => w.includes('api-version'))).toBe(true);
+  });
+
+  it('AI-186: supports AbortSignal cancellation and surfaces ByteString key errors clearly', async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const cancelledRes = await validateAIConnection(
+      {
+        providerPreset: 'openai',
+        baseUrl: 'https://api.openai.com/v1',
+        model: 'gpt-4.1-mini',
+      },
+      {
+        apiKey: 'sk-ok',
+        signal: controller.signal,
+        fetchImpl: vi.fn() as typeof fetch,
+      },
+    );
+    expect(cancelledRes.ok).toBe(false);
+    expect(cancelledRes.error?.message).toContain('已取消');
+
+    const byteStrRes = await validateAIConnection(
+      {
+        providerPreset: 'openai',
+        baseUrl: 'https://api.openai.com/v1',
+        model: 'gpt-4.1-mini',
+      },
+      {
+        apiKey: 'sk-中文',
+        fetchImpl: vi.fn(async () => {
+          throw new TypeError('Cannot convert argument to a ByteString');
+        }) as typeof fetch,
+      },
+    );
+    expect(byteStrRes.ok).toBe(false);
+    expect(byteStrRes.error?.code).toBe('bad-request');
+    expect(byteStrRes.error?.message).toContain('非英文');
   });
 });

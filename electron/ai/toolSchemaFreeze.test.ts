@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentMessage, AgentToolDefinition } from './agentToolTypes';
 import {
+  buildToolWireNameCodec,
   canonicalizeJsonValue,
   freezeToolDefinitions,
   stripForeignProviderMeta,
@@ -245,5 +246,53 @@ describe('toolSchemaFreeze', () => {
     expect(freezeToolDefinitions(resorted.tools)).toBe(resorted);
     expect(freezeToolDefinitions(resorted.tools, { preserveOrder: true })).toBe(resorted);
     expect(freezeToolDefinitions(resorted.tools, { preserveOrder: false })).toBe(resorted);
+  });
+
+  it('AI-150: detects circular canonicalization, wire name collisions, missing sourcePreset, and model mismatch', () => {
+    const circular: Record<string, unknown> = { a: 1 };
+    circular.self = circular;
+    expect(() => canonicalizeJsonValue(circular)).toThrow('circular');
+
+    // Non-circular shared reference (DAG) must still succeed
+    const sharedLeaf = { b: 2, a: 1 };
+    expect(JSON.stringify(canonicalizeJsonValue({ x: sharedLeaf, y: sharedLeaf }))).toBe(
+      '{"x":{"a":1,"b":2},"y":{"a":1,"b":2}}',
+    );
+
+    expect(() => buildToolWireNameCodec([
+      { name: 'foo.bar', description: 'a', parameters: {} },
+      { name: 'foo__bar', description: 'b', parameters: {} },
+    ], true)).toThrow('collision');
+
+    const messages: AgentMessage[] = [
+      {
+        role: 'assistant',
+        content: '',
+        providerMeta: {
+          extraContent: { google: { thought_signature: 'orphan' } },
+        },
+        toolCalls: [
+          {
+            id: 'c1',
+            name: 't',
+            argumentsRaw: '{}',
+            extraContent: { google: { thought_signature: 'tc-orphan' } },
+          },
+        ],
+      },
+      {
+        role: 'assistant',
+        content: '',
+        providerMeta: {
+          providerPreset: 'new-api',
+          model: 'gemini-2.5-pro',
+          extraContent: { google: { thought_signature: 'gem' } },
+        },
+      },
+    ];
+    const strippedMissingPreset = stripForeignProviderMeta(messages, 'new-api', 'deepseek-chat');
+    expect((strippedMissingPreset[0] as Extract<AgentMessage, { role: 'assistant' }>).providerMeta).toBeUndefined();
+    expect((strippedMissingPreset[0] as Extract<AgentMessage, { role: 'assistant' }>).toolCalls?.[0].extraContent).toBeUndefined();
+    expect((strippedMissingPreset[1] as Extract<AgentMessage, { role: 'assistant' }>).providerMeta).toBeUndefined();
   });
 });

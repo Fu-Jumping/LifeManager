@@ -105,6 +105,36 @@ const getDocumentColorMode = (): ColorMode => {
     : 'light';
 };
 
+/** 模块级共享 data-color-mode 监听：无论同时渲染多少张图表，仅维持单一 MutationObserver。 */
+const colorModeListeners = new Set<(mode: ColorMode) => void>();
+let sharedColorModeObserver: MutationObserver | null = null;
+
+const subscribeColorMode = (listener: (mode: ColorMode) => void): (() => void) => {
+  if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') {
+    return () => undefined;
+  }
+  colorModeListeners.add(listener);
+  if (!sharedColorModeObserver) {
+    sharedColorModeObserver = new MutationObserver(() => {
+      const nextMode = getDocumentColorMode();
+      for (const callback of colorModeListeners) {
+        callback(nextMode);
+      }
+    });
+    sharedColorModeObserver.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['data-color-mode'],
+    });
+  }
+  return () => {
+    colorModeListeners.delete(listener);
+    if (colorModeListeners.size === 0 && sharedColorModeObserver) {
+      sharedColorModeObserver.disconnect();
+      sharedColorModeObserver = null;
+    }
+  };
+};
+
 /** 模块级单例加载 mermaid，并通过串行队列保护全局 initialize + parse + render。 */
 let mermaidModulePromise: Promise<Mermaid> | null = null;
 let initializedColorMode: ColorMode | null = null;
@@ -360,6 +390,190 @@ const DANGEROUS_SVG_ATTR_NAMES = new Set<string>([
 ]);
 
 const DANGEROUS_CSS_PATTERN = /@import|expression\s*\(|-moz-binding|behavior\s*:|javascript\s*:|vbscript\s*:/i;
+const DISALLOWED_CSS_DECL_RE = /^\s*position\s*:\s*fixed(?:\s*!important)?\s*$/i;
+const GLOBAL_ROOT_SELECTOR_RE = /^(?:html|body|:root|:host)(?=$|[\s>+~.:#[])/i;
+const UNSAFE_STYLE_TAG_CONTENT_RE = /<|<\/style/i;
+const SAFE_SVG_COLOR_RE = /^[#a-zA-Z0-9(),.\s%-]+$/;
+
+const escapeRegExp = (value: string): string =>
+  value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+const splitTopLevelCssSelectors = (selectorList: string): string[] => {
+  const parts: string[] = [];
+  let start = 0;
+  let parenDepth = 0;
+  let bracketDepth = 0;
+  let i = 0;
+
+  while (i < selectorList.length) {
+    const ch = selectorList[i];
+    if (ch === '/' && selectorList[i + 1] === '*') {
+      const endComment = selectorList.indexOf('*/', i + 2);
+      i = endComment >= 0 ? endComment + 2 : selectorList.length;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      i = readCssQuotedString(selectorList, i);
+      continue;
+    }
+    if (ch === '\\' && i + 1 < selectorList.length) {
+      i += 2;
+      continue;
+    }
+    if (ch === '(') parenDepth += 1;
+    else if (ch === ')' && parenDepth > 0) parenDepth -= 1;
+    else if (ch === '[') bracketDepth += 1;
+    else if (ch === ']' && bracketDepth > 0) bracketDepth -= 1;
+    else if (ch === ',' && parenDepth === 0 && bracketDepth === 0) {
+      parts.push(selectorList.slice(start, i));
+      start = i + 1;
+    }
+    i += 1;
+  }
+  parts.push(selectorList.slice(start));
+  return parts;
+};
+
+const scopeSelectorPrelude = (prelude: string, scopeId: string): string => {
+  const trimmedPrelude = prelude.trim();
+  if (!trimmedPrelude) {
+    return '';
+  }
+  const alreadyScopedRe = new RegExp(`^(?:svg)?#${escapeRegExp(scopeId)}(?=$|[\\s>+~.:#\\[])`, 'i');
+  const scopedSelectors: string[] = [];
+  for (const rawSelector of splitTopLevelCssSelectors(prelude)) {
+    const sel = rawSelector.trim();
+    if (!sel || GLOBAL_ROOT_SELECTOR_RE.test(sel) || sel === '*') {
+      continue;
+    }
+    if (alreadyScopedRe.test(sel)) {
+      scopedSelectors.push(sel);
+    } else {
+      scopedSelectors.push(`#${scopeId} ${sel}`);
+    }
+  }
+  return scopedSelectors.join(', ');
+};
+
+const stripDisallowedCssDeclarations = (declText: string): string => {
+  const kept: string[] = [];
+  for (const part of declText.split(';')) {
+    const decodedPart = decodeCssBackslashEscapes(part);
+    if (!part.trim() || DISALLOWED_CSS_DECL_RE.test(decodedPart)) {
+      continue;
+    }
+    kept.push(part);
+  }
+  if (kept.length === 0) {
+    return '';
+  }
+  const endsWithSemicolon = declText.trimEnd().endsWith(';');
+  return endsWithSemicolon ? `${kept.join(';')};` : kept.join(';');
+};
+
+/** 强制为 Mermaid <style> 规则添加 #scopeId 作用域前缀，并剔除全局根选择器与 position: fixed 声明。 */
+const scopeMermaidCssToRoot = (cssBody: string, scopeId: string): string => {
+  type BlockFrame = { mode: 'rules' | 'declarations' | 'keyframes'; drop?: boolean };
+  const blockStack: BlockFrame[] = [];
+  let out = '';
+  let bufferStart = 0;
+  let i = 0;
+
+  const currentFrame = (): BlockFrame | null =>
+    (blockStack.length > 0 ? blockStack[blockStack.length - 1] : null);
+  const isDropping = (): boolean => blockStack.some((frame) => frame.drop);
+
+  while (i < cssBody.length) {
+    const ch = cssBody[i];
+    if (ch === '/' && cssBody[i + 1] === '*') {
+      const endComment = cssBody.indexOf('*/', i + 2);
+      i = endComment >= 0 ? endComment + 2 : cssBody.length;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      i = readCssQuotedString(cssBody, i);
+      continue;
+    }
+    if (ch === '\\' && i + 1 < cssBody.length) {
+      i += 2;
+      continue;
+    }
+
+    if (ch === '{') {
+      const prelude = cssBody.slice(bufferStart, i);
+      const frame = currentFrame();
+      const atKeyword = extractLeadingAtKeyword(prelude);
+      if (isDropping()) {
+        blockStack.push({ mode: 'declarations', drop: true });
+      } else if (frame?.mode === 'declarations') {
+        out += `${stripDisallowedCssDeclarations(prelude)}{`;
+        blockStack.push({ mode: 'declarations' });
+      } else if (frame?.mode === 'keyframes') {
+        out += `${prelude}{`;
+        blockStack.push({ mode: 'declarations' });
+      } else if (atKeyword !== null) {
+        if (/^@(?:-webkit-)?keyframes$/i.test(atKeyword)) {
+          out += `${prelude}{`;
+          blockStack.push({ mode: 'keyframes' });
+        } else if (RULE_LIST_AT_RULE_RE.test(atKeyword)) {
+          out += `${prelude}{`;
+          blockStack.push({ mode: 'rules' });
+        } else {
+          // 其余未白名单 at-rule（如 @font-face / @page）直接丢弃，避免污染全局。
+          blockStack.push({ mode: 'declarations', drop: true });
+        }
+      } else {
+        const scopedPrelude = scopeSelectorPrelude(prelude, scopeId);
+        if (!scopedPrelude) {
+          blockStack.push({ mode: 'declarations', drop: true });
+        } else {
+          out += `${scopedPrelude}{`;
+          blockStack.push({ mode: 'declarations' });
+        }
+      }
+      i += 1;
+      bufferStart = i;
+      continue;
+    }
+
+    if (ch === ';' && currentFrame()?.mode !== 'declarations') {
+      if (!isDropping()) {
+        const segment = cssBody.slice(bufferStart, i + 1);
+        const atKeyword = extractLeadingAtKeyword(segment);
+        if (!atKeyword || !/^@(?:import|namespace|charset)$/i.test(atKeyword)) {
+          out += segment;
+        }
+      }
+      i += 1;
+      bufferStart = i;
+      continue;
+    }
+
+    if (ch === '}') {
+      const closingFrame = blockStack.pop();
+      if (closingFrame && !closingFrame.drop && !isDropping()) {
+        const inner = cssBody.slice(bufferStart, i);
+        out += closingFrame.mode === 'declarations'
+          ? stripDisallowedCssDeclarations(inner)
+          : inner;
+        out += '}';
+      }
+      i += 1;
+      bufferStart = i;
+      continue;
+    }
+
+    i += 1;
+  }
+
+  if (bufferStart < cssBody.length && !isDropping()) {
+    const tail = cssBody.slice(bufferStart);
+    out += currentFrame()?.mode === 'declarations'
+      ? stripDisallowedCssDeclarations(tail)
+      : tail;
+  }
+  return out;
+};
 
 const decodeCssBackslashEscapes = (cssText: string): string =>
   cssText.replace(
@@ -462,7 +676,7 @@ const sanitizeMermaidCssText = (cssText: string): string => {
  * 在注入 DOM 前对 Mermaid 生成的 SVG 做二次 DOM 白名单清洗，
  * 拦截 script / foreignObject / SMIL 动画脚本 / 事件属性 / 危险协议与外部 url(...)。
  */
-const sanitizeMermaidSvgMarkup = (rawSvg: string): string => {
+const sanitizeMermaidSvgMarkup = (rawSvg: string, fallbackScopeId: string): string => {
   if (typeof rawSvg !== 'string' || !rawSvg.trim()) {
     return '';
   }
@@ -478,7 +692,14 @@ const sanitizeMermaidSvgMarkup = (rawSvg: string): string => {
     return '';
   }
 
-  for (const svgRoot of rootSvgs) {
+  rootSvgs.forEach((svgRoot, svgIdx) => {
+    const existingId = svgRoot.getAttribute('id')?.trim() ?? '';
+    const scopeId = existingId || (svgIdx === 0 ? fallbackScopeId : `${fallbackScopeId}-${svgIdx}`);
+    const hasStyleChild = svgRoot.querySelector('style') !== null;
+    if (!existingId && hasStyleChild && scopeId) {
+      svgRoot.setAttribute('id', scopeId);
+    }
+
     const descendants = [svgRoot, ...Array.from(svgRoot.querySelectorAll('*'))];
     for (const element of descendants) {
       if (!element.parentNode) {
@@ -486,13 +707,57 @@ const sanitizeMermaidSvgMarkup = (rawSvg: string): string => {
       }
       const tagLower = element.tagName.toLowerCase();
       if (tagLower === 'style') {
-        element.textContent = sanitizeMermaidCssText(element.textContent ?? '');
+        const rawCss = element.textContent ?? '';
+        if (UNSAFE_STYLE_TAG_CONTENT_RE.test(rawCss)) {
+          element.remove();
+          continue;
+        }
+        const cleanedCss = sanitizeMermaidCssText(rawCss);
+        if (UNSAFE_STYLE_TAG_CONTENT_RE.test(cleanedCss)) {
+          element.remove();
+          continue;
+        }
+        const scopedCss = scopeId ? scopeMermaidCssToRoot(cleanedCss, scopeId) : cleanedCss;
+        if (UNSAFE_STYLE_TAG_CONTENT_RE.test(scopedCss) || !scopedCss.trim()) {
+          element.remove();
+          continue;
+        }
+        element.textContent = scopedCss;
         for (const attrName of Array.from(element.getAttributeNames())) {
           const lower = attrName.toLowerCase();
           if (lower.startsWith('on') || DANGEROUS_SVG_ATTR_NAMES.has(lower)) {
             element.removeAttribute(attrName);
           }
         }
+        continue;
+      }
+
+      if (tagLower === 'foreignobject' && element.classList.contains('venn-text-node-fo')) {
+        const labelText = (element.textContent ?? '').trim();
+        if (labelText) {
+          const x = Number.parseFloat(element.getAttribute('x') ?? '0');
+          const y = Number.parseFloat(element.getAttribute('y') ?? '0');
+          const width = Number.parseFloat(element.getAttribute('width') ?? '0');
+          const height = Number.parseFloat(element.getAttribute('height') ?? '0');
+          const cx = (Number.isFinite(x) ? x : 0) + (Number.isFinite(width) ? width : 0) / 2;
+          const cy = (Number.isFinite(y) ? y : 0) + (Number.isFinite(height) ? height : 0) / 2;
+          const textEl = parsedDoc.createElementNS('http://www.w3.org/2000/svg', 'text');
+          textEl.setAttribute('x', String(cx));
+          textEl.setAttribute('y', String(cy));
+          textEl.setAttribute('text-anchor', 'middle');
+          textEl.setAttribute('dominant-baseline', 'central');
+          textEl.setAttribute('class', 'venn-text-node-fallback');
+          const spanEl = element.querySelector('.venn-text-node');
+          const rawColor = spanEl instanceof HTMLElement ? spanEl.style.color.trim() : '';
+          textEl.setAttribute(
+            'fill',
+            rawColor && SAFE_SVG_COLOR_RE.test(rawColor) ? rawColor : 'currentColor',
+          );
+          textEl.textContent = labelText;
+          element.replaceWith(textEl);
+          continue;
+        }
+        element.remove();
         continue;
       }
 
@@ -537,7 +802,7 @@ const sanitizeMermaidSvgMarkup = (rawSvg: string): string => {
 
       if (element.hasAttribute('style')) {
         const rawStyle = element.getAttribute('style') ?? '';
-        const cleanedStyle = sanitizeMermaidCssText(rawStyle).trim();
+        const cleanedStyle = stripDisallowedCssDeclarations(sanitizeMermaidCssText(rawStyle)).trim();
         if (!cleanedStyle) {
           element.removeAttribute('style');
         } else if (cleanedStyle !== rawStyle) {
@@ -545,34 +810,44 @@ const sanitizeMermaidSvgMarkup = (rawSvg: string): string => {
         }
       }
     }
-  }
+  });
 
   return rootSvgs.map((el) => el.outerHTML).join('');
 };
 
-const isMermaidContainerHidden = (element: HTMLElement): boolean => {
+const findHiddenAncestor = (element: HTMLElement): HTMLElement | null => {
   if (
     element.hasAttribute('hidden')
     || element.getAttribute('aria-hidden') === 'true'
     || element.style.display === 'none'
     || element.style.visibility === 'hidden'
   ) {
-    return true;
+    return element;
   }
-  if (element.closest('[hidden], [aria-hidden="true"], .ant-drawer-content-wrapper-hidden')) {
-    return true;
+  const hiddenAncestor = element.closest<HTMLElement>(
+    '[hidden], [aria-hidden="true"], .ant-drawer-content-wrapper-hidden',
+  );
+  if (hiddenAncestor) {
+    return hiddenAncestor;
   }
-  const drawerRoot = element.closest('.ant-drawer');
+  const drawerRoot = element.closest<HTMLElement>('.ant-drawer');
   if (drawerRoot && !drawerRoot.classList.contains('ant-drawer-open')) {
-    return true;
+    return drawerRoot;
+  }
+  let curr: HTMLElement | null = element.parentElement;
+  while (curr) {
+    if (curr.style.display === 'none' || curr.style.visibility === 'hidden') {
+      return curr;
+    }
+    curr = curr.parentElement;
   }
   if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
     const computed = window.getComputedStyle(element);
     if (computed.display === 'none' || computed.visibility === 'hidden') {
-      return true;
+      return element;
     }
   }
-  return false;
+  return null;
 };
 
 const DIALOG_FOCUSABLE_SELECTOR = [
@@ -636,11 +911,38 @@ const ChatMermaidBlockInner = ({
     if (!element) {
       return undefined;
     }
+    let ancestorObserver: MutationObserver | null = null;
+    let observedAncestor: HTMLElement | null = null;
+
+    const syncAncestorObserver = (target: HTMLElement | null) => {
+      if (target === observedAncestor) {
+        return;
+      }
+      if (ancestorObserver) {
+        ancestorObserver.disconnect();
+        ancestorObserver = null;
+      }
+      observedAncestor = target;
+      if (!target || typeof MutationObserver === 'undefined') {
+        return;
+      }
+      ancestorObserver = new MutationObserver(() => {
+        syncVisibility();
+      });
+      ancestorObserver.observe(target, {
+        attributes: true,
+        attributeFilter: ['class', 'hidden', 'aria-hidden', 'style'],
+      });
+    };
+
     const syncVisibility = () => {
-      if (isMermaidContainerHidden(element)) {
+      const hiddenAncestor = findHiddenAncestor(element);
+      if (hiddenAncestor) {
+        syncAncestorObserver(hiddenAncestor);
         setContainerVisible(false);
         return;
       }
+      syncAncestorObserver(null);
       const rect = element.getBoundingClientRect();
       if (rect.width > 0) {
         setContainerVisible(true);
@@ -651,38 +953,32 @@ const ChatMermaidBlockInner = ({
     };
     syncVisibility();
 
-    if (typeof ResizeObserver === 'undefined') {
-      return undefined;
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver((entries) => {
+        const entry = entries[0];
+        if (!entry) {
+          return;
+        }
+        const hiddenAncestor = findHiddenAncestor(element);
+        if (hiddenAncestor) {
+          syncAncestorObserver(hiddenAncestor);
+          setContainerVisible(false);
+          return;
+        }
+        syncAncestorObserver(null);
+        setContainerVisible(entry.contentRect.width > 0);
+      });
+      resizeObserver.observe(element);
     }
-    const observer = new ResizeObserver((entries) => {
-      const entry = entries[0];
-      if (!entry) {
-        return;
-      }
-      if (isMermaidContainerHidden(element)) {
-        setContainerVisible(false);
-        return;
-      }
-      setContainerVisible(entry.contentRect.width > 0);
-    });
-    observer.observe(element);
-    return () => observer.disconnect();
+
+    return () => {
+      syncAncestorObserver(null);
+      resizeObserver?.disconnect();
+    };
   }, []);
 
-  useEffect(() => {
-    if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') {
-      return;
-    }
-    const root = document.documentElement;
-    const observer = new MutationObserver(() => {
-      setColorMode(getDocumentColorMode());
-    });
-    observer.observe(root, {
-      attributes: true,
-      attributeFilter: ['data-color-mode'],
-    });
-    return () => observer.disconnect();
-  }, []);
+  useEffect(() => subscribeColorMode(setColorMode), []);
 
   useEffect(() => {
     setModalOpen(false);
@@ -742,7 +1038,7 @@ const ChatMermaidBlockInner = ({
       }
       try {
         const result = await mermaid.render(renderId, source);
-        return sanitizeMermaidSvgMarkup(result.svg);
+        return sanitizeMermaidSvgMarkup(result.svg, renderId);
       } finally {
         cleanupMermaidTempElements(renderId);
       }

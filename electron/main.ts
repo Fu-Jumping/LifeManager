@@ -7,7 +7,12 @@ import { autoUpdater } from 'electron-updater';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { getAiSecretStore, setupAiSecretStore } from './ai/secretStore';
-import { cancelAllAIRuns, setupAIRunCancellation } from './ai/runCancellation';
+import {
+  cancelAIRun,
+  cancelAllAIRuns,
+  clearAIRunCancellationTombstone,
+  setupAIRunCancellation,
+} from './ai/runCancellation';
 import { setupAIStreamBridge } from './ai/streamBridge';
 import { setupAIWebSearch } from './ai/webSearch';
 import { generateReflectionLetterWithAI } from './ai/reflection';
@@ -202,7 +207,10 @@ import {
   resolveStartupAppearance,
 } from '../src/shared/startupTheme';
 import type { TempColorModeOverridePayload } from '../src/types/electronApi';
-import { buildWeeklyReflectionPack } from '../src/services/weeklyReflectionPack';
+import {
+  buildWeeklyReflectionPack,
+  detectReflectionExcludedDomains,
+} from '../src/services/weeklyReflectionPack';
 import { formatLogicalDate, isValidCalendarDate, normalizeDayStartHour } from '../src/utils/logicalDate';
 import type {
   BridgeClientPolicy,
@@ -256,6 +264,8 @@ const LAST_MEMORY_CONSOLIDATED_DATE_KEY = 'ai.lastMemoryConsolidatedDate';
 const PENDING_UI_ZOOM_FACTOR_STORE_KEY = 'interface.pendingUiZoomFactor';
 const BRIDGE_STARTING_FILENAME = 'bridge-starting.json';
 const MEMORY_CONSOLIDATION_IDLE_DELAY_MS = 90_000;
+const MEMORY_CONSOLIDATION_BUSY_RETRY_DELAY_MS = 5 * 60_000;
+const MEMORY_CONSOLIDATION_CROSS_DAY_CHECK_MS = 60 * 60_000;
 const STARTUP_FOCUS_TRAY_RETRY_DELAY_MS = 10_000;
 const STARTUP_FOCUS_TRAY_MAX_AUTO_RETRIES = 3;
 const BACKUP_QUIT_WAIT_TIMEOUT_MS = 30_000;
@@ -1926,24 +1936,43 @@ function createWindow () {
 }
 
 const buildAIAgentService = (): AIAgentService | null => {
+  const syncJournalsFtsBestEffort = (): void => {
+    const sqliteDb = getMainSqliteDatabase();
+    if (!sqliteDb || !sqliteDb.open) {
+      return;
+    }
+    try {
+      getSharedFtsIndexRepository(sqliteDb).syncRecordsFromSnapshot(getMainDB().data, {
+        collections: new Set<keyof DBData>(['journals']),
+      });
+    } catch (error) {
+      console.warn('[AgentIPC FTS Sync] Failed to refresh journals FTS after journal mutation:', error);
+    }
+  };
+
   const service = setupAIAgent({
     getLiveFocusSnapshot: () => focusSessionRuntime?.getSnapshot() ?? null,
     focusRuntime: focusSessionRuntime,
     getFocusFloatingManager: () => focusFloatingWindowManager,
     onNotesMutated: broadcastNotesChanged,
     onJournalMutated: async (date, entry) => {
+      syncJournalsFtsBestEffort();
       await syncJournalMirror(getJournalRoot(), date, entry?.lifeLog ?? '', {
         showInLibrary: entry?.showInLibrary,
       });
       broadcastJournalLibraryChanged();
     },
     syncJournalMirror: async (date, entry) => {
+      syncJournalsFtsBestEffort();
       await syncJournalMirror(getJournalRoot(), date, entry?.lifeLog ?? '', {
         showInLibrary: entry?.showInLibrary,
       });
       broadcastJournalLibraryChanged();
     },
-    generateReflectionLetter: async ({ weekStart, weekEnd }) => {
+    generateReflectionLetter: async ({ weekStart, weekEnd, userRequest, excludedDomains, signal, runId }) => {
+      if (signal?.aborted) {
+        throw new Error('已手动停止生成。');
+      }
       const snapshot = getMainDB().data;
       const dayStartHour = normalizeDayStartHour(snapshot.settings?.schedule?.dayStartHour);
       const currentDate = formatLogicalDate(new Date(), dayStartHour);
@@ -1953,30 +1982,63 @@ const buildAIAgentService = (): AIAgentService | null => {
       if (!isValidCalendarDate(resolvedWeekStart) || !isValidCalendarDate(resolvedWeekEnd) || resolvedWeekStart > resolvedWeekEnd) {
         throw new Error('回顾信日期范围无效');
       }
+      const normalizedUserRequest = typeof userRequest === 'string' && userRequest.trim().length > 0
+        ? userRequest.trim()
+        : undefined;
+      const effectiveExcludedDomains = Array.isArray(excludedDomains)
+        ? excludedDomains
+        : normalizedUserRequest
+          ? detectReflectionExcludedDomains(normalizedUserRequest)
+          : [];
       const weekPack = buildWeeklyReflectionPack(snapshot, {
         weekStart: resolvedWeekStart,
         weekEnd: resolvedWeekEnd,
+        excludedDomains: effectiveExcludedDomains,
       });
       const aiSettings = snapshot.settings?.ai;
       const apiKey = getAiSecretStore().readApiKey();
-      const result = await generateReflectionLetterWithAI(
-        {
-          providerPreset: aiSettings?.providerPreset ?? 'openai',
-          baseUrl: aiSettings?.baseUrl,
-          model: aiSettings?.model,
-          currentDate,
-          timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Shanghai',
-          weekPack,
-        },
-        { apiKey },
-      );
-      if (!result.ok) {
-        throw new Error(result.error?.message || result.message || '回顾信生成失败');
+      const trimmedRunId = typeof runId === 'string' && runId.trim().length > 0 ? runId.trim() : '';
+      const usesSyntheticRunId = Boolean(signal && !trimmedRunId);
+      const effectiveRunId = trimmedRunId || (signal ? `reflection-${randomUUID()}` : undefined);
+      const onAbort = signal && effectiveRunId
+        ? () => {
+            cancelAIRun(effectiveRunId);
+          }
+        : null;
+      if (signal && onAbort) {
+        signal.addEventListener('abort', onAbort, { once: true });
       }
-      return {
-        ...result.letter,
-        providerModel: result.normalizedModel,
-      };
+      try {
+        const result = await generateReflectionLetterWithAI(
+          {
+            providerPreset: aiSettings?.providerPreset ?? 'openai',
+            baseUrl: aiSettings?.baseUrl,
+            model: aiSettings?.model,
+            currentDate,
+            timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Shanghai',
+            weekPack,
+            ...(normalizedUserRequest ? { userRequest: normalizedUserRequest } : {}),
+          },
+          {
+            apiKey,
+            ...(effectiveRunId ? { runId: effectiveRunId } : {}),
+          },
+        );
+        if (!result.ok) {
+          throw new Error(result.error?.message || result.message || '回顾信生成失败');
+        }
+        return {
+          ...result.letter,
+          providerModel: result.normalizedModel,
+        };
+      } finally {
+        if (signal && onAbort) {
+          signal.removeEventListener('abort', onAbort);
+        }
+        if (usesSyntheticRunId && effectiveRunId) {
+          clearAIRunCancellationTombstone(effectiveRunId);
+        }
+      }
     },
   });
   return service ?? null;
@@ -2550,7 +2612,9 @@ const setupExternalAgentRuntime = () => {
 
   const directFocusCommands = createMainProcessFocusSessionCommands();
   focusDeferralTray = createFocusDeferralTray({
-    persistFocusSession: directFocusCommands.addFocusSession,
+    persistFocusSession: async (log) => {
+      await directFocusCommands.addFocusSession(log);
+    },
     persistPath: path.join(userDataDir, 'focus-deferral-tray.json'),
     onChange: () => {
       if (leaseManager) {
@@ -2956,6 +3020,8 @@ if (acquiredSingleInstanceLock) {
       );
     }
 
+    // AI-039 兼容注记：聊天消息里的外部图片已在渲染层 chatMarkdown.tsx 默认拦截为“点击后再加载”；
+    // 此处保留 img-src https: http: 以兼容笔记图片、用户主动点击放行的外部图片与导出窗口。
     return (
       `default-src 'self'; ${scriptSrc}; object-src 'none'; frame-src 'none'; base-uri 'self'; form-action 'none'; `
       + `img-src 'self' file: lifemanager-file: data: blob: https: http:; media-src 'self' file: lifemanager-file: data: blob:; `
@@ -4465,69 +4531,95 @@ if (acquiredSingleInstanceLock) {
     revealMainWindow();
   }
 
-  // 每日空闲记忆沉淀调度器（按逻辑日节流，每天至多触发一次，仅在无写入/备份/对话占用时静默执行）
+  // 每日空闲记忆沉淀调度器（按逻辑日节流，忙碌时退避重试，完成后按跨日周期重新调度）
   if (!process.env.VITEST && !isHeadlessBridgeMode) {
-    if (memoryConsolidationTimer) {
-      clearTimeout(memoryConsolidationTimer);
-    }
-    memoryConsolidationTimer = setTimeout(() => {
-      memoryConsolidationTimer = null;
-      if (
-        isAppQuitting
-        || isBackupInFlightSafe()
-        || leaseManager?.isWriteLeaseActive()
-        || agentService?.hasActiveRun()
-      ) {
+    const scheduleMemoryConsolidation = (delayMs: number) => {
+      if (isAppQuitting) {
         return;
       }
-      void runWithMainDBWriteLock(async () => {
+      if (memoryConsolidationTimer) {
+        clearTimeout(memoryConsolidationTimer);
+      }
+      memoryConsolidationTimer = setTimeout(() => {
+        memoryConsolidationTimer = null;
+        if (isAppQuitting) {
+          return;
+        }
         if (
-          isAppQuitting
-          || isBackupInFlightSafe()
+          isBackupInFlightSafe()
           || leaseManager?.isWriteLeaseActive()
           || agentService?.hasActiveRun()
         ) {
+          scheduleMemoryConsolidation(MEMORY_CONSOLIDATION_BUSY_RETRY_DELAY_MS);
           return;
         }
-        const sqliteDb = getMainSqliteDatabase();
-        if (!sqliteDb || !sqliteDb.open) {
-          return;
-        }
-        const generationAtStart = typeof getMainDBGeneration === 'function' ? getMainDBGeneration() : 0;
-        const snapshot = getMainDB().data;
-        const dayStartHour = normalizeDayStartHour(snapshot.settings?.schedule?.dayStartHour);
-        const nowIso = new Date().toISOString();
-        const logicalToday = formatLogicalDate(new Date(nowIso), dayStartHour);
-        const lastDate = store.get(LAST_MEMORY_CONSOLIDATED_DATE_KEY);
-        if (typeof lastDate === 'string' && lastDate === logicalToday) {
-          return;
-        }
-        const shouldAbort = () =>
-          isAppQuitting
-          || isBackupInFlightSafe()
-          || Boolean(leaseManager?.isWriteLeaseActive())
-          || Boolean(agentService?.hasActiveRun())
-          || !sqliteDb.open
-          || getMainSqliteDatabase() !== sqliteDb
-          || (typeof getMainDBGeneration === 'function' && getMainDBGeneration() !== generationAtStart);
-        if (shouldAbort()) {
-          return;
-        }
-        const memoryRepo = createAgentMemoryRepository(sqliteDb);
-        consolidateOfflineMemories({
-          dbData: snapshot,
-          memoryRepo,
-          nowIso,
-          shouldAbort,
-        });
-        if (!shouldAbort()) {
-          store.set(LAST_MEMORY_CONSOLIDATED_DATE_KEY, logicalToday);
-        }
-      }).catch((err) => {
-        console.warn('[MemoryConsolidation] Idle daily consolidation skipped:', err);
-      });
-    }, MEMORY_CONSOLIDATION_IDLE_DELAY_MS);
-    memoryConsolidationTimer.unref?.();
+        let busyOrAborted = false;
+        void runWithMainDBWriteLock(async () => {
+          if (
+            isAppQuitting
+            || isBackupInFlightSafe()
+            || leaseManager?.isWriteLeaseActive()
+            || agentService?.hasActiveRun()
+          ) {
+            busyOrAborted = true;
+            return;
+          }
+          const sqliteDb = getMainSqliteDatabase();
+          if (!sqliteDb || !sqliteDb.open) {
+            busyOrAborted = true;
+            return;
+          }
+          const generationAtStart = typeof getMainDBGeneration === 'function' ? getMainDBGeneration() : 0;
+          const snapshot = getMainDB().data;
+          const dayStartHour = normalizeDayStartHour(snapshot.settings?.schedule?.dayStartHour);
+          const nowIso = new Date().toISOString();
+          const logicalToday = formatLogicalDate(new Date(nowIso), dayStartHour);
+          const lastDate = store.get(LAST_MEMORY_CONSOLIDATED_DATE_KEY);
+          if (typeof lastDate === 'string' && lastDate === logicalToday) {
+            return;
+          }
+          const shouldAbort = () =>
+            isAppQuitting
+            || isBackupInFlightSafe()
+            || Boolean(leaseManager?.isWriteLeaseActive())
+            || Boolean(agentService?.hasActiveRun())
+            || !sqliteDb.open
+            || getMainSqliteDatabase() !== sqliteDb
+            || (typeof getMainDBGeneration === 'function' && getMainDBGeneration() !== generationAtStart);
+          if (shouldAbort()) {
+            busyOrAborted = true;
+            return;
+          }
+          const memoryRepo = createAgentMemoryRepository(sqliteDb);
+          consolidateOfflineMemories({
+            dbData: snapshot,
+            memoryRepo,
+            nowIso,
+            shouldAbort,
+          });
+          if (!shouldAbort()) {
+            store.set(LAST_MEMORY_CONSOLIDATED_DATE_KEY, logicalToday);
+          } else {
+            busyOrAborted = true;
+          }
+        })
+          .catch((err) => {
+            busyOrAborted = true;
+            console.warn('[MemoryConsolidation] Idle daily consolidation skipped:', err);
+          })
+          .finally(() => {
+            if (!isAppQuitting) {
+              scheduleMemoryConsolidation(
+                busyOrAborted
+                  ? MEMORY_CONSOLIDATION_BUSY_RETRY_DELAY_MS
+                  : MEMORY_CONSOLIDATION_CROSS_DAY_CHECK_MS,
+              );
+            }
+          });
+      }, delayMs);
+      memoryConsolidationTimer.unref?.();
+    };
+    scheduleMemoryConsolidation(MEMORY_CONSOLIDATION_IDLE_DELAY_MS);
   }
 
   // Check for updates on startup

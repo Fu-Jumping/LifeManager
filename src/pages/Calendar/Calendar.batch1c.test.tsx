@@ -451,7 +451,7 @@ describe('Calendar Batch 1C black-box regressions', () => {
       2,
       confirmedLetter,
       undefined,
-      { force: true },
+      { force: true, dayStartHour: 0 },
     );
   });
 });

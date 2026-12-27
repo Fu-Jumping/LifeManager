@@ -51,8 +51,10 @@ import {
   ProviderRunCancelledError,
   ProviderValidationHttpError,
 } from '../providerRegistry';
+import { formatSafeErrorSnippet } from '../networkSafety';
 import {
   getJson,
+  joinEndpointPath,
   normalizeModelOptions,
   parseErrorMessage,
   postJson,
@@ -117,18 +119,37 @@ const buildValidationBody = (
       }
 );
 
+const sanitizeCaughtProviderError = (
+  error: unknown,
+  apiKey: string,
+): unknown => {
+  if (error instanceof ProviderValidationHttpError) {
+    const sanitized = new ProviderValidationHttpError(
+      error.statusCode,
+      formatSafeErrorSnippet(error.message, [apiKey]),
+      error.surface,
+    );
+    const reasoning = (error as { reasoning?: unknown }).reasoning;
+    if (typeof reasoning === 'string' && reasoning.trim()) {
+      (sanitized as { reasoning?: string }).reasoning = reasoning;
+    }
+    return sanitized;
+  }
+  return error;
+};
+
 const shouldDisableThinking = (
   providerPreset: ProviderParseRequest['providerPreset'],
   model: string,
 ): boolean => {
   const normalizedModel = model.trim().toLowerCase();
 
-  if (providerPreset === 'deepseek' || providerPreset === 'moonshot-kimi') {
+  if (providerPreset === 'deepseek') {
     return true;
   }
 
-  if (providerPreset === 'siliconflow') {
-    return /deepseek|r1|reason/i.test(normalizedModel);
+  if (providerPreset === 'moonshot-kimi') {
+    return !/thinking|reason/.test(normalizedModel);
   }
 
   if (providerPreset === 'zhipu') {
@@ -147,36 +168,50 @@ const shouldDisableSiliconFlowEnableThinking = (
   }
 
   const normalizedModel = model.trim().toLowerCase();
-  return /(?:qwen3|glm[-_/. ]?(?:4\.[567]|5)|kimi|seed-oss)/i.test(normalizedModel);
+  if (/(?:r1|reasoner|qwq)/.test(normalizedModel)) {
+    return false;
+  }
+  return /(?:qwen3|glm[-_/. ]?(?:4\.[567]|5)|kimi|seed-oss|deepseek)/i.test(normalizedModel);
 };
 
-const buildReasoningExtras = (
-  request: Pick<ProviderParseRequest, 'providerPreset' | 'model' | 'reasoningEffort'>,
+export const resolveProviderReasoningExtras = (
+  providerPreset: ProviderParseRequest['providerPreset'],
+  model: string,
+  reasoningEffort: ProviderParseRequest['reasoningEffort'],
+  profile: AgentModelToolProfile,
+  isThinkingActive: boolean,
 ): {
   chatExtras: Record<string, unknown>;
   responsesExtras: Record<string, unknown>;
 } => {
-  // 显式思考强度映射为真实请求参数；default/缺省不发送，跟随服务商默认。
-  const explicitReasoningEffort = isExplicitAIReasoningEffort(request.reasoningEffort)
-    ? request.reasoningEffort
+  const explicitReasoningEffort = isExplicitAIReasoningEffort(reasoningEffort)
+    ? reasoningEffort
     : null;
 
+  if (profile.supportsDashscopeEnableThinking) {
+    return explicitReasoningEffort
+      ? {
+          chatExtras: { enable_thinking: true },
+          responsesExtras: { enable_thinking: true },
+        }
+      : { chatExtras: {}, responsesExtras: {} };
+  }
+
+  const canSendReasoningEffort = profile.supportsReasoningEffort && explicitReasoningEffort !== null;
+  const shouldSendDisabledThinking = !explicitReasoningEffort
+    && !isThinkingActive
+    && shouldDisableThinking(providerPreset, model);
+  const shouldSendSiliconFlowDisable = !explicitReasoningEffort
+    && !isThinkingActive
+    && shouldDisableSiliconFlowEnableThinking(providerPreset, model);
+
   return {
-    // 显式选择思考强度时尊重用户决定，不再自动注入「禁用思考」。
     chatExtras: {
-      ...(!explicitReasoningEffort && shouldDisableThinking(request.providerPreset, request.model)
-        ? {
-            thinking: {
-              type: 'disabled',
-            },
-          }
-        : {}),
-      ...(!explicitReasoningEffort && shouldDisableSiliconFlowEnableThinking(request.providerPreset, request.model)
-        ? { enable_thinking: false }
-        : {}),
-      ...(explicitReasoningEffort ? { reasoning_effort: explicitReasoningEffort } : {}),
+      ...(shouldSendDisabledThinking ? { thinking: { type: 'disabled' } } : {}),
+      ...(shouldSendSiliconFlowDisable ? { enable_thinking: false } : {}),
+      ...(canSendReasoningEffort ? { reasoning_effort: explicitReasoningEffort } : {}),
     },
-    responsesExtras: explicitReasoningEffort
+    responsesExtras: canSendReasoningEffort
       ? { reasoning: { effort: explicitReasoningEffort } }
       : {},
   };
@@ -186,7 +221,21 @@ const buildParseBody = (
   surface: AIValidationSurface,
   request: ProviderParseRequest,
 ): Record<string, unknown> => {
-  const { chatExtras, responsesExtras } = buildReasoningExtras(request);
+  const profile = resolveAgentModelToolProfile(
+    request.providerPreset,
+    request.model,
+    request.baseUrl,
+  );
+  const isThinkingActive = isExplicitAIReasoningEffort(request.reasoningEffort)
+    || isModelInherentThinkingMode(request.providerPreset, request.model, profile);
+  const { chatExtras, responsesExtras } = resolveProviderReasoningExtras(
+    request.providerPreset,
+    request.model,
+    request.reasoningEffort,
+    profile,
+    isThinkingActive,
+  );
+  const defaultResponsesMaxTokens = isThinkingActive ? 4096 : 900;
 
   if (surface === 'responses') {
     return {
@@ -201,7 +250,7 @@ const buildParseBody = (
           content: [{ type: 'input_text', text: request.userPrompt }],
         },
       ],
-      max_output_tokens: request.maxTokens ?? 900,
+      max_output_tokens: request.maxTokens ?? defaultResponsesMaxTokens,
       ...(request.enableStreaming ? { stream: true } : {}),
       ...responsesExtras,
       text: {
@@ -226,8 +275,8 @@ const buildParseBody = (
       type: 'json_object',
     },
     ...chatExtras,
-    temperature: 0.2,
-    max_tokens: request.maxTokens ?? 900,
+    ...(profile.supportsReasoningEffort ? {} : { temperature: 0.2 }),
+    max_tokens: request.maxTokens ?? (isThinkingActive ? 4096 : 900),
   };
 };
 
@@ -314,7 +363,7 @@ export const resolveDefaultAgentStepMaxTokens = (
   return DEFAULT_AGENT_STEP_MAX_TOKENS;
 };
 
-const isModelInherentThinkingMode = (
+export const isModelInherentThinkingMode = (
   providerPreset: AgentStepRequest['providerPreset'],
   model: string,
   profile: AgentModelToolProfile,
@@ -329,6 +378,9 @@ const isModelInherentThinkingMode = (
   if (providerPreset === 'siliconflow') {
     return /(?:r1|reasoner|qwq)/.test(normalizedModel);
   }
+  if (providerPreset === 'moonshot-kimi') {
+    return /(?:thinking|reason)/.test(normalizedModel);
+  }
   if (providerPreset === 'openai' || providerPreset === 'azure-openai') {
     return profile.supportsReasoningEffort;
   }
@@ -339,7 +391,11 @@ export const prepareAgentStepContext = (
   request: AgentStepRequest,
 ): PreparedAgentStepContext => {
   const frozen = freezeToolDefinitions(request.tools ?? []);
-  const sanitizedMessages = stripForeignProviderMeta(request.messages, request.providerPreset);
+  const sanitizedMessages = stripForeignProviderMeta(
+    request.messages,
+    request.providerPreset,
+    request.model,
+  );
   const profile = resolveAgentModelToolProfile(
     request.providerPreset,
     request.model,
@@ -376,43 +432,13 @@ const buildAgentReasoningExtras = (
 ): {
   chatExtras: Record<string, unknown>;
   responsesExtras: Record<string, unknown>;
-} => {
-  if (ctx.profile.supportsDashscopeEnableThinking) {
-    return ctx.explicitReasoningEffort
-      ? {
-          chatExtras: { enable_thinking: true },
-          responsesExtras: { enable_thinking: true },
-        }
-      : { chatExtras: {}, responsesExtras: {} };
-  }
-
-  if (request.providerPreset === 'openai' || request.providerPreset === 'azure-openai') {
-    return ctx.profile.supportsReasoningEffort && ctx.explicitReasoningEffort
-      ? {
-          chatExtras: { reasoning_effort: ctx.explicitReasoningEffort },
-          responsesExtras: { reasoning: { effort: ctx.explicitReasoningEffort } },
-        }
-      : { chatExtras: {}, responsesExtras: {} };
-  }
-
-  const shouldSendDisabledThinking = !ctx.explicitReasoningEffort
-    && !ctx.isThinkingActive
-    && shouldDisableThinking(request.providerPreset, request.model);
-  const shouldSendSiliconFlowDisable = !ctx.explicitReasoningEffort
-    && !ctx.isThinkingActive
-    && shouldDisableSiliconFlowEnableThinking(request.providerPreset, request.model);
-
-  return {
-    chatExtras: {
-      ...(shouldSendDisabledThinking ? { thinking: { type: 'disabled' } } : {}),
-      ...(shouldSendSiliconFlowDisable ? { enable_thinking: false } : {}),
-      ...(ctx.explicitReasoningEffort ? { reasoning_effort: ctx.explicitReasoningEffort } : {}),
-    },
-    responsesExtras: ctx.explicitReasoningEffort
-      ? { reasoning: { effort: ctx.explicitReasoningEffort } }
-      : {},
-  };
-};
+} => resolveProviderReasoningExtras(
+  request.providerPreset,
+  request.model,
+  ctx.explicitReasoningEffort ?? 'default',
+  ctx.profile,
+  ctx.isThinkingActive,
+);
 
 const buildAgentSystemPrompt = (
   systemPrompt: string,
@@ -679,7 +705,7 @@ export const isNativeToolUnsupportedHttpError = (
     return false;
   }
 
-  if (error.statusCode !== 400) {
+  if (![400, 422, 501].includes(error.statusCode)) {
     return false;
   }
 
@@ -691,6 +717,22 @@ export const isNativeToolUnsupportedHttpError = (
   return mentionsToolFeature && indicatesUnsupported;
 };
 
+const collectExistingToolCallIds = (messages: readonly AgentMessage[]): Set<string> => {
+  const ids = new Set<string>();
+  for (const message of messages) {
+    if (message.role === 'assistant') {
+      for (const toolCall of message.toolCalls ?? []) {
+        if (toolCall.id) {
+          ids.add(toolCall.id);
+        }
+      }
+    } else if (message.role === 'tool' && message.toolCallId) {
+      ids.add(message.toolCallId);
+    }
+  }
+  return ids;
+};
+
 export const finalizeAgentStepResult = (
   parsed: AgentStepParsedResult,
   surface: AIValidationSurface,
@@ -698,6 +740,7 @@ export const finalizeAgentStepResult = (
   ctx: PreparedAgentStepContext,
   usedXmlFallback: boolean,
 ): AgentStepSuccess => {
+  const existingCallIds = collectExistingToolCallIds(ctx.sanitizedMessages);
   const normalizeDecodedToolCalls = (calls: AgentStepSuccess['toolCalls']) =>
     calls.map((toolCall) => ({
       ...toolCall,
@@ -705,7 +748,7 @@ export const finalizeAgentStepResult = (
     }));
 
   if (usedXmlFallback) {
-    const xmlParsed = parseXmlToolCalls(parsed.text);
+    const xmlParsed = parseXmlToolCalls(parsed.text, { existingCallIds });
     const toolCalls = normalizeDecodedToolCalls(xmlParsed.toolCalls);
     return {
       surface,
@@ -721,17 +764,17 @@ export const finalizeAgentStepResult = (
     };
   }
 
-  if (ctx.hasTools && ctx.profile.nativeToolsMode === 'probe') {
-    markModelNativeToolSupported(request.providerPreset, request.model, request.baseUrl);
-  }
-
   let visibleText = parsed.text;
   let toolCalls = normalizeDecodedToolCalls(parsed.toolCalls);
   let finishReason = parsed.finishReason;
   let salvagedFromTextMarkup = false;
 
   if (containsInternalToolOrThinkingMarkup(parsed.text)) {
-    const salvaged = parseXmlToolCalls(parsed.text);
+    // 原生工具模式下跳过全部围栏代码块（含 ```xml/```json），防止把教学示范当真实工具执行。
+    const salvaged = parseXmlToolCalls(parsed.text, {
+      existingCallIds,
+      skipAllCodeFences: true,
+    });
     visibleText = salvaged.visibleText;
     const decodedSalvagedCalls = normalizeDecodedToolCalls(salvaged.toolCalls);
     const shouldPreserveSalvagedCalls =
@@ -745,6 +788,10 @@ export const finalizeAgentStepResult = (
     } else {
       visibleText = stripInternalToolMarkup(parsed.text);
     }
+  }
+
+  if (ctx.hasTools && ctx.profile.nativeToolsMode === 'probe' && !salvagedFromTextMarkup) {
+    markModelNativeToolSupported(request.providerPreset, request.model, request.baseUrl);
   }
 
   return {
@@ -762,6 +809,7 @@ export const finalizeAgentStepResult = (
       ? {
           providerMeta: {
             providerPreset: request.providerPreset,
+            model: request.model,
             extraContent: parsed.extraContent,
           },
         }
@@ -784,12 +832,14 @@ export const createOpenAICompatibleProvider = (deps: {
     ) => {
       const response = await getJson(
         fetchImpl,
-        `${request.baseUrl}/models`,
+        joinEndpointPath(request.baseUrl, '/models'),
         {
           Authorization: `Bearer ${request.apiKey}`,
         },
         request.timeoutMs,
         'responses',
+        undefined,
+        { externalSignal: request.signal },
       );
 
       if (!response.ok) {
@@ -819,11 +869,13 @@ export const createOpenAICompatibleProvider = (deps: {
         execute: async (targetSurface) => {
           const response = await postJson(
             fetchImpl,
-            `${request.baseUrl}${getSurfacePath(targetSurface)}`,
+            joinEndpointPath(request.baseUrl, getSurfacePath(targetSurface)),
             authHeaders,
             buildValidationBody(targetSurface, request.model),
             request.timeoutMs,
             targetSurface,
+            request.signal,
+            request.signal,
           );
           if (!response.ok) {
             throw new ProviderValidationHttpError(
@@ -856,9 +908,9 @@ export const createOpenAICompatibleProvider = (deps: {
         fallbackSurface,
         signal: request.signal,
         execute: async (surface): Promise<StructuredBodyWithReasoning> => {
-          const { response, timeout, disposeSignal } = await postJsonWithStreamSupport(
+          const { response, timeout, totalDeadlineSignal, disposeSignal } = await postJsonWithStreamSupport(
             fetchImpl,
-            `${request.baseUrl}${getSurfacePath(surface)}`,
+            joinEndpointPath(request.baseUrl, getSurfacePath(surface)),
             authHeaders,
             buildParseBody(surface, request),
             request,
@@ -887,12 +939,13 @@ export const createOpenAICompatibleProvider = (deps: {
               onDelta,
               'structured',
               request.signal,
+              { apiKey: request.apiKey, totalDeadlineSignal },
             );
           } catch (error) {
             if (error instanceof ProviderRunCancelledError || request.signal?.aborted) {
               throw new ProviderRunCancelledError();
             }
-            throw error;
+            throw sanitizeCaughtProviderError(error, request.apiKey);
           } finally {
             disposeSignal();
             timeout?.dispose();
@@ -917,7 +970,20 @@ export const createOpenAICompatibleProvider = (deps: {
         Authorization: `Bearer ${request.apiKey}`,
       };
       const { onDelta } = request as ProviderChatRequestWithStream;
-      const { chatExtras, responsesExtras } = buildReasoningExtras(request);
+      const profile = resolveAgentModelToolProfile(
+        request.providerPreset,
+        request.model,
+        request.baseUrl,
+      );
+      const isThinkingActive = isExplicitAIReasoningEffort(request.reasoningEffort)
+        || isModelInherentThinkingMode(request.providerPreset, request.model, profile);
+      const { chatExtras, responsesExtras } = resolveProviderReasoningExtras(
+        request.providerPreset,
+        request.model,
+        request.reasoningEffort,
+        profile,
+        isThinkingActive,
+      );
       const historyMessages = request.messages.map((message) => ({
         role: message.role,
         content: message.content,
@@ -926,7 +992,7 @@ export const createOpenAICompatibleProvider = (deps: {
       const defaultChatMaxTokens = resolveDefaultAgentStepMaxTokens(
         request.providerPreset,
         request.model,
-        isExplicitAIReasoningEffort(request.reasoningEffort),
+        isThinkingActive,
       );
       const buildChatBody = (surface: AIValidationSurface): Record<string, unknown> => {
         if (surface === 'responses') {
@@ -959,7 +1025,9 @@ export const createOpenAICompatibleProvider = (deps: {
           ],
           ...(request.enableStreaming ? { stream: true } : {}),
           ...chatExtras,
-          temperature: request.temperature ?? 0.6,
+          ...(profile.supportsReasoningEffort
+            ? {}
+            : { temperature: request.temperature ?? 0.6 }),
           max_tokens: request.maxTokens ?? defaultChatMaxTokens,
         };
       };
@@ -969,9 +1037,9 @@ export const createOpenAICompatibleProvider = (deps: {
         fallbackSurface,
         signal: request.signal,
         execute: async (surface): Promise<PlainTextWithReasoning> => {
-          const { response, timeout, disposeSignal } = await postJsonWithStreamSupport(
+          const { response, timeout, totalDeadlineSignal, disposeSignal } = await postJsonWithStreamSupport(
             fetchImpl,
-            `${request.baseUrl}${getSurfacePath(surface)}`,
+            joinEndpointPath(request.baseUrl, getSurfacePath(surface)),
             authHeaders,
             buildChatBody(surface),
             request,
@@ -1000,12 +1068,13 @@ export const createOpenAICompatibleProvider = (deps: {
               onDelta,
               'plain-text',
               request.signal,
+              { apiKey: request.apiKey, totalDeadlineSignal },
             );
           } catch (error) {
             if (error instanceof ProviderRunCancelledError || request.signal?.aborted) {
               throw new ProviderRunCancelledError();
             }
-            throw error;
+            throw sanitizeCaughtProviderError(error, request.apiKey);
           } finally {
             disposeSignal();
             timeout?.dispose();
@@ -1040,16 +1109,15 @@ export const createOpenAICompatibleProvider = (deps: {
           primarySurface,
           fallbackSurface,
           signal: request.signal,
-          shouldBypassFallback: (primaryError) =>
-            !useXmlFallback && isNativeToolUnsupportedHttpError(primaryError, ctx.hasTools),
+          // 当 /responses 报 tool-unsupported 时先回退到 /chat/completions 原生工具面，仅在两者均不支持时再降级 XML。
           execute: async (targetSurface): Promise<AgentStepParsedResult> => {
             const body = targetSurface === 'responses'
               ? buildResponsesAgentBody(request, ctx, useXmlFallback)
               : buildChatAgentBody(request, ctx, useXmlFallback);
 
-            const { response, timeout, disposeSignal } = await postJsonWithStreamSupport(
+            const { response, timeout, totalDeadlineSignal, disposeSignal } = await postJsonWithStreamSupport(
               fetchImpl,
-              `${request.baseUrl}${getSurfacePath(targetSurface)}`,
+              joinEndpointPath(request.baseUrl, getSurfacePath(targetSurface)),
               authHeaders,
               body,
               request,
@@ -1068,7 +1136,12 @@ export const createOpenAICompatibleProvider = (deps: {
               }
 
               if (!timeout) {
-                return await readAgentStepNonStreamingBody(response, targetSurface, request.signal);
+                return await readAgentStepNonStreamingBody(
+                  response,
+                  targetSurface,
+                  request.signal,
+                  request.apiKey,
+                );
               }
 
               return await readAgentStepStreamingBody(
@@ -1078,12 +1151,13 @@ export const createOpenAICompatibleProvider = (deps: {
                 request.onDelta,
                 useXmlFallback,
                 request.signal,
+                { apiKey: request.apiKey, totalDeadlineSignal },
               );
             } catch (error) {
               if (error instanceof ProviderRunCancelledError || request.signal?.aborted) {
                 throw new ProviderRunCancelledError();
               }
-              throw error;
+              throw sanitizeCaughtProviderError(error, request.apiKey);
             } finally {
               disposeSignal();
               timeout?.dispose();

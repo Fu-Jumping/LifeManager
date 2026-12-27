@@ -24,7 +24,7 @@ const isLoopbackOrLinkLocalHost = (hostname: string): boolean =>
 
 /**
  * 校验并规范化自定义联网搜索接口地址：
- * 仅允许无内嵌账号密码、非回环/非链路本地主机的 HTTPS 网址。
+ * 仅允许无内嵌账号密码、非回环/非内网/非受限或过渡 IPv6 主机的 HTTPS 网址。
  */
 export const normalizeWebSearchEndpoint = (rawEndpoint: unknown): string | undefined => {
   if (typeof rawEndpoint !== 'string') {

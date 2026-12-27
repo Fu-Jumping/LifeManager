@@ -453,16 +453,25 @@ describe('AIAssistant Batch 1C black-box regressions', () => {
     const stopBtn = await screen.findByTestId('ai-chat-stop');
     fireEvent.click(stopBtn);
 
-    // 取消后立刻点击拒绝同一 runId，新锁建立
-    const rejectBtn = await screen.findByRole('button', { name: '取消操作' });
-    fireEvent.click(rejectBtn);
-    expect(rejectBtn).toBeDisabled();
+    // AI-034: 取消后旧 resume 仍在途时，runLockToken 保持锁定直到旧 resume finally 才释放，防止并发二次操作同一 runId。
+    const rejectBtnWhileOldInFlight = await screen.findByRole('button', { name: '取消操作' });
+    expect(rejectBtnWhileOldInFlight).toBeDisabled();
+    fireEvent.click(rejectBtnWhileOldInFlight);
 
-    // 旧 approve 请求迟到 reject 并进入 finally：不得释放 reject 的锁
+    // 旧 approve 请求迟到 reject 并进入 finally 后才释放 runLockToken
     await act(async () => {
       rejectOldResume(new Error('cancelled late'));
     });
-    expect(screen.getByRole('button', { name: '取消操作' })).toBeDisabled();
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '取消操作' })).not.toBeDisabled();
+    });
+
+    // 解锁后点击拒绝同一 runId，新锁建立
+    const rejectBtn = screen.getByRole('button', { name: '取消操作' });
+    fireEvent.click(rejectBtn);
+    await waitFor(() => {
+      expect(rejectBtn).toBeDisabled();
+    });
 
     // 新 reject 完成后卡片移除
     await act(async () => {

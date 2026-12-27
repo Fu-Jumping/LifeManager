@@ -7,6 +7,7 @@ import {
   type ReplyLengthOption,
 } from './replyLengthOptions';
 import { isImeComposingEvent } from '../../utils/interactionGuards';
+import { shouldDeferEscapeToHigherLayer } from './usePopoverPlacement';
 
 export interface ReplyLengthSelectProps {
   value: AIReplyLength;
@@ -81,6 +82,9 @@ export const ReplyLengthSelect = ({
     if (!open) return undefined;
     const handleCaptureEsc = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || isImeComposingEvent(event)) return;
+      if (shouldDeferEscapeToHigherLayer(event, rootRef.current, { ignoredDialogSelector: '.aiwb-effort-menu' })) {
+        return;
+      }
       event.preventDefault();
       event.stopImmediatePropagation();
       setOpen(false);

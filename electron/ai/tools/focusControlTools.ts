@@ -13,10 +13,12 @@ import type {
   FocusSessionStartInput,
 } from '../../../src/shared/focusSessionTypes';
 import { normalizePomodoroSettings } from '../../../src/shared/pomodoroSettings';
+import { FOCUS_FLOATING_SIZE_LIMITS } from '../../../src/focus-floating/focusFloatingDisplaySettings';
 import type { FocusFloatingWindowManager } from '../../focusFloatingWindow';
 import type {
   FocusSessionIdlePreviewInput,
   FocusSessionRuntime,
+  FocusSessionStopSnapshot,
 } from '../../focusSessionRuntime';
 import { attachPostWriteCheckToUndoToken } from './agentUndo';
 import type {
@@ -367,6 +369,20 @@ export const createFocusControlTools = (
             }
           }
 
+          const boundSelection = input.selection;
+          const expectedVersions = deps.getSnapshot && boundSelection.type === 'task'
+            ? [{
+                collection: 'tasks' as const,
+                entityId: boundSelection.taskId,
+                expectedUpdatedAt: (deps.getSnapshot().tasks ?? []).find((t) => t.id === boundSelection.taskId)?.updatedAt ?? null,
+              }]
+            : deps.getSnapshot && boundSelection.type === 'habit'
+              ? [{
+                  collection: 'habits' as const,
+                  entityId: boundSelection.habitId,
+                  expectedUpdatedAt: (deps.getSnapshot().habits ?? []).find((h) => h.id === boundSelection.habitId)?.updatedAt ?? null,
+                }]
+              : [];
           return {
             ok: true,
             plan: {
@@ -377,7 +393,7 @@ export const createFocusControlTools = (
                   : `（${Math.max(1, Math.round(input.initialTimeSeconds / 60))} 分钟）`
               }`,
               draftArgs: { ...args },
-              expectedVersions: [],
+              expectedVersions,
               execute: async () => {
                 const live = deps.focusRuntime!.getSnapshot();
                 if (live.status === 'running' || live.status === 'paused') {
@@ -387,6 +403,34 @@ export const createFocusControlTools = (
                     message: '当前已有进行中或暂停中的专注会话，请先结束当前专注。',
                     recoverable: true,
                   };
+                }
+                if (deps.getSnapshot) {
+                  const liveSnap = deps.getSnapshot();
+                  if (boundSelection.type === 'task') {
+                    const activeTask = (liveSnap.tasks ?? []).find(
+                      (t) => t.id === boundSelection.taskId && !t.deletedAt,
+                    );
+                    if (!activeTask) {
+                      return {
+                        kind: 'blocked',
+                        code: 'not_found',
+                        message: `目标任务已删除或不存在：${boundSelection.taskId}`,
+                        recoverable: true,
+                      };
+                    }
+                  } else if (boundSelection.type === 'habit') {
+                    const activeHabit = (liveSnap.habits ?? []).find(
+                      (h) => h.id === boundSelection.habitId && !h.deletedAt && !h.archived,
+                    );
+                    if (!activeHabit) {
+                      return {
+                        kind: 'blocked',
+                        code: 'not_found',
+                        message: `目标习惯已删除、归档或不存在：${boundSelection.habitId}`,
+                        recoverable: true,
+                      };
+                    }
+                  }
                 }
                 const snapshot = await deps.focusRuntime!.start(input);
                 return {
@@ -613,7 +657,10 @@ export const createFocusControlTools = (
                 const liveElapsedSeconds = Math.max(0, Math.floor((live.elapsedMs ?? 0) / 1000));
                 const effectiveCompleted = requestedCompleted && liveElapsedSeconds >= 60;
                 const beforeSnapshot = save && deps.getSnapshot ? structuredClone(deps.getSnapshot()) : null;
-                const snapshot = await deps.focusRuntime!.stop({ save, completed: effectiveCompleted });
+                const snapshot: FocusSessionStopSnapshot = await deps.focusRuntime!.stop({
+                  save,
+                  completed: effectiveCompleted,
+                });
                 const actuallySaved = snapshot.lastStopSaved === true;
                 const finalElapsedSeconds = Math.max(
                   liveElapsedSeconds,
@@ -624,7 +671,48 @@ export const createFocusControlTools = (
                 let undoToken: string | undefined;
                 let mutatedCollections: string[] | undefined = actuallySaved ? ['focusLogs', 'focusSession'] : ['focusSession'];
 
-                if (actuallySaved && beforeSnapshot && deps.getSnapshot) {
+                const receipt = snapshot.lastStopMutationReceipt;
+                if (actuallySaved && receipt && receipt.createdFocusLogIds.length > 0) {
+                  const afterSnapshot = deps.getSnapshot?.();
+                  const createdIds = receipt.createdFocusLogIds;
+                  if (typeof receipt.persistedDurationMinutes === 'number' && Number.isFinite(receipt.persistedDurationMinutes)) {
+                    persistedDurationMinutes = receipt.persistedDurationMinutes;
+                  } else if (afterSnapshot) {
+                    const createdIdSet = new Set(createdIds);
+                    persistedDurationMinutes = (afterSnapshot.focusLogs ?? [])
+                      .filter((log) => createdIdSet.has(log.id))
+                      .reduce((sum, log) => sum + (Number.isFinite(Number(log.duration)) ? Number(log.duration) : 0), 0);
+                  }
+                  const previousTasks = receipt.previousTasks ?? [];
+                  const createdProgressIds = receipt.createdProgressIds ?? [];
+                  const previousProgressRecords = receipt.previousProgressRecords ?? [];
+                  const createdHabitIds = receipt.createdHabitIds ?? [];
+                  const previousHabitRecords = receipt.previousHabitRecords ?? [];
+
+                  const rawToken = serializeTypedUndoToken({
+                    kind: 'create-rollback',
+                    domain: 'focusLogs',
+                    createdIds,
+                    ...(previousTasks.length > 0 ? { previousTasks } : {}),
+                    ...(createdProgressIds.length > 0 ? { createdProgressIds } : {}),
+                    ...(previousProgressRecords.length > 0 ? { previousProgressRecords } : {}),
+                    ...(createdHabitIds.length > 0 ? { createdHabitIds } : {}),
+                    ...(previousHabitRecords.length > 0 ? { previousHabitRecords } : {}),
+                  });
+                  undoToken = afterSnapshot
+                    ? attachPostWriteCheckToUndoToken(afterSnapshot, rawToken)
+                    : rawToken;
+
+                  const collections = new Set<string>(['focusLogs']);
+                  if (previousTasks.length > 0) collections.add('tasks');
+                  if (createdProgressIds.length > 0 || previousProgressRecords.length > 0) {
+                    collections.add('progressRecords');
+                  }
+                  if (createdHabitIds.length > 0 || previousHabitRecords.length > 0) {
+                    collections.add('habitRecords');
+                  }
+                  mutatedCollections = [...collections];
+                } else if (actuallySaved && !receipt && beforeSnapshot && deps.getSnapshot) {
                   const afterSnapshot = deps.getSnapshot();
                   const beforeFocusIds = new Set((beforeSnapshot.focusLogs ?? []).map((item) => item.id));
                   const createdLogs = (afterSnapshot.focusLogs ?? [])
@@ -920,13 +1008,27 @@ export const createFocusControlTools = (
               }
             }
           }
+          const boundPreviewSel = previewInput.selection;
+          const previewExpectedVersions = deps.getSnapshot && boundPreviewSel?.type === 'task'
+            ? [{
+                collection: 'tasks' as const,
+                entityId: boundPreviewSel.taskId,
+                expectedUpdatedAt: (deps.getSnapshot().tasks ?? []).find((t) => t.id === boundPreviewSel.taskId)?.updatedAt ?? null,
+              }]
+            : deps.getSnapshot && boundPreviewSel?.type === 'habit'
+              ? [{
+                  collection: 'habits' as const,
+                  entityId: boundPreviewSel.habitId,
+                  expectedUpdatedAt: (deps.getSnapshot().habits ?? []).find((h) => h.id === boundPreviewSel.habitId)?.updatedAt ?? null,
+                }]
+              : [];
           return {
             ok: true,
             plan: {
               label: '设置专注预设',
               summary: '更新专注计时器空闲预览设置',
               draftArgs: previewInput as Record<string, unknown>,
-              expectedVersions: [],
+              expectedVersions: previewExpectedVersions,
               execute: async () => {
                 const live = deps.focusRuntime!.getSnapshot();
                 if (live.status === 'running' || live.status === 'paused') {
@@ -936,6 +1038,34 @@ export const createFocusControlTools = (
                     message: '当前专注计时正在进行或处于暂停状态，请先停止当前会话后再修改空闲预览参数。',
                     recoverable: true,
                   };
+                }
+                if (deps.getSnapshot && boundPreviewSel) {
+                  const liveSnap = deps.getSnapshot();
+                  if (boundPreviewSel.type === 'task') {
+                    const activeTask = (liveSnap.tasks ?? []).find(
+                      (t) => t.id === boundPreviewSel.taskId && !t.deletedAt,
+                    );
+                    if (!activeTask) {
+                      return {
+                        kind: 'blocked',
+                        code: 'not_found',
+                        message: `目标任务已删除或不存在：${boundPreviewSel.taskId}`,
+                        recoverable: true,
+                      };
+                    }
+                  } else if (boundPreviewSel.type === 'habit') {
+                    const activeHabit = (liveSnap.habits ?? []).find(
+                      (h) => h.id === boundPreviewSel.habitId && !h.deletedAt && !h.archived,
+                    );
+                    if (!activeHabit) {
+                      return {
+                        kind: 'blocked',
+                        code: 'not_found',
+                        message: `目标习惯已删除、归档或不存在：${boundPreviewSel.habitId}`,
+                        recoverable: true,
+                      };
+                    }
+                  }
                 }
                 const snapshot = deps.focusRuntime!.setIdlePreview(previewInput);
                 return {
@@ -965,7 +1095,7 @@ export const createFocusControlTools = (
           },
           settingsPatch: {
             type: 'object',
-            description: '外观补丁：{ layoutPreset?: "compact"|"standard"|"bar", showTargetName?: boolean, width?: 120..800, height?: 48..600 }',
+            description: `外观补丁：{ layoutPreset?: "compact"|"standard"|"bar", showTargetName?: boolean, width?: ${FOCUS_FLOATING_SIZE_LIMITS.minWidth}..${FOCUS_FLOATING_SIZE_LIMITS.maxWidth}, height?: ${FOCUS_FLOATING_SIZE_LIMITS.minHeight}..${FOCUS_FLOATING_SIZE_LIMITS.maxHeight} }`,
           },
         },
       },
@@ -999,15 +1129,29 @@ export const createFocusControlTools = (
         }
         if (args.settingsPatch.width !== undefined) {
           const width = Number(args.settingsPatch.width);
-          if (!Number.isFinite(width) || width < 120 || width > 800) {
-            return { ok: false, error: 'width 必须是 120..800 之间的数字' };
+          if (
+            !Number.isFinite(width)
+            || width < FOCUS_FLOATING_SIZE_LIMITS.minWidth
+            || width > FOCUS_FLOATING_SIZE_LIMITS.maxWidth
+          ) {
+            return {
+              ok: false,
+              error: `width 必须是 ${FOCUS_FLOATING_SIZE_LIMITS.minWidth}..${FOCUS_FLOATING_SIZE_LIMITS.maxWidth} 之间的数字`,
+            };
           }
           patch.width = Math.trunc(width);
         }
         if (args.settingsPatch.height !== undefined) {
           const height = Number(args.settingsPatch.height);
-          if (!Number.isFinite(height) || height < 48 || height > 600) {
-            return { ok: false, error: 'height 必须是 48..600 之间的数字' };
+          if (
+            !Number.isFinite(height)
+            || height < FOCUS_FLOATING_SIZE_LIMITS.minHeight
+            || height > FOCUS_FLOATING_SIZE_LIMITS.maxHeight
+          ) {
+            return {
+              ok: false,
+              error: `height 必须是 ${FOCUS_FLOATING_SIZE_LIMITS.minHeight}..${FOCUS_FLOATING_SIZE_LIMITS.maxHeight} 之间的数字`,
+            };
           }
           patch.height = Math.trunc(height);
         }
@@ -1024,8 +1168,51 @@ export const createFocusControlTools = (
         },
       };
     },
-    execute: async (args, ctx) =>
-      middleware.run({
+    execute: async (args, ctx) => {
+      if (args.action === 'get_settings') {
+        if (ctx.allowedTools !== undefined && !ctx.allowedTools.has('focus.floating_control')) {
+          return {
+            kind: 'blocked',
+            code: 'tool_not_allowed',
+            message: '当前对话状态下暂不允许读取专注悬浮窗显示设置。',
+            recoverable: false,
+          };
+        }
+        if (ctx.signal?.aborted) {
+          return {
+            kind: 'blocked',
+            code: 'error',
+            message: '当前运行已取消，未读取悬浮窗设置。',
+            recoverable: false,
+          };
+        }
+        const manager = deps.getFocusFloatingManager
+          ? deps.getFocusFloatingManager()
+          : deps.focusFloatingManager ?? null;
+        if (!manager) {
+          return {
+            kind: 'ok',
+            data: {
+              available: false,
+              headless: true,
+              action: 'get_settings',
+              message: '当前处于无窗口或后台运行模式，暂不支持操作桌面悬浮窗。',
+            },
+            summary: '当前处于无窗口或后台运行模式，暂不支持操作桌面悬浮窗。',
+          };
+        }
+        return {
+          kind: 'ok',
+          data: {
+            available: true,
+            action: 'get_settings',
+            visible: manager.isVisible(),
+            displaySettings: manager.getDisplaySettings(),
+          },
+          summary: '已读取专注悬浮窗显示设置。',
+        };
+      }
+      return middleware.run({
         toolName: 'focus.floating_control',
         defaultRiskTier: 'tier_a',
         rawArgs: args,
@@ -1037,7 +1224,6 @@ export const createFocusControlTools = (
             | 'hide'
             | 'toggle'
             | 'reveal_main'
-            | 'get_settings'
             | 'update_settings';
           return {
             ok: true,
@@ -1089,19 +1275,18 @@ export const createFocusControlTools = (
                     visible: manager.isVisible(),
                     displaySettings: nextSettings,
                   },
-                  summary: action === 'get_settings'
-                    ? '已读取专注悬浮窗显示设置。'
-                    : action === 'update_settings'
-                      ? '已更新专注悬浮窗外观设置。'
-                      : action === 'reveal_main'
-                        ? '已呼出主窗口。'
-                        : `已执行专注悬浮窗操作（当前${manager.isVisible() ? '显示' : '隐藏'}）。`,
+                  summary: action === 'update_settings'
+                    ? `已更新专注悬浮窗外观设置（${nextSettings.width}×${nextSettings.height}）。`
+                    : action === 'reveal_main'
+                      ? '已呼出主窗口。'
+                      : `已执行专注悬浮窗操作（当前${manager.isVisible() ? '显示' : '隐藏'}）。`,
                 };
               },
             },
           };
         },
-      }),
+      });
+    },
   };
 
   return [

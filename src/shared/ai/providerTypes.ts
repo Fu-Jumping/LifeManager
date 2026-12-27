@@ -44,11 +44,18 @@ export interface AIProviderPresetDefinition {
 
 export type AISecretStorageMode = 'safe-storage' | 'session-only';
 
+export interface AISecretEndpointBinding {
+  providerPreset: string;
+  endpointKey: string;
+}
+
 export interface AISecretStatus {
   hasKey: boolean;
   storageMode: AISecretStorageMode;
   canPersist: boolean;
   secretVersion: number;
+  confirmedEndpoint?: AISecretEndpointBinding | null;
+  decryptFailed?: boolean;
 }
 
 export interface AISecretValueSnapshot {

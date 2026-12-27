@@ -712,5 +712,46 @@ describe('hitlGate', () => {
         expect(missingReaderRes.conflicts[0].reason).toBe('note_reader_unavailable');
       }
     });
+
+    it('AI-072: treats archived AND soft-deleted habits as non-existent in captureExpectedVersions/verifyExpectedVersions', async () => {
+      const snapshot = {
+        habits: [
+          {
+            id: 'h-archived-deleted',
+            title: '已归档且已软删习惯',
+            type: 'boolean',
+            goal: 1,
+            unit: '次',
+            frequency: { type: 'daily' },
+            archived: true,
+            createdAt: '2026-10-01T00:00:00.000Z',
+            updatedAt: '2026-10-02T00:00:00.000Z',
+            deletedAt: '2026-10-03T00:00:00.000Z',
+          },
+        ],
+      } as unknown as DBData;
+
+      const captured = captureExpectedVersions(snapshot, [
+        { collection: 'habits', entityId: 'h-archived-deleted' },
+      ]);
+      expect(captured).toEqual([
+        { collection: 'habits', entityId: 'h-archived-deleted', expectedUpdatedAt: null },
+      ]);
+
+      const verified = await verifyExpectedVersions({
+        snapshot,
+        expectedVersions: [
+          {
+            collection: 'habits',
+            entityId: 'h-archived-deleted',
+            expectedUpdatedAt: '2026-10-02T00:00:00.000Z',
+          },
+        ],
+      });
+      expect(verified.ok).toBe(false);
+      if (!verified.ok) {
+        expect(verified.conflicts[0]?.reason).toBe('missing_or_deleted');
+      }
+    });
   });
 });

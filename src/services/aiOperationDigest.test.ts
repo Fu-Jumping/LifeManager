@@ -194,4 +194,20 @@ describe('ai operation digest', () => {
       items: [],
     });
   });
+
+  it('redacts sensitive credentials and absolute paths in resultSummary (AI-037)', () => {
+    const digest = buildAIOperationDigest(
+      {
+        aiActionExecutions: [
+          createExecution({
+            resultSummary: '已写入 C:\\Users\\alice\\notes\\daily.md 并使用 sk-proj-1234567890abcdef',
+          }),
+        ],
+      },
+      { weekStart: WEEK_START, weekEnd: WEEK_END },
+    );
+
+    expect(digest.items[0]?.resultSummary).not.toContain('C:\\Users\\alice');
+    expect(digest.items[0]?.resultSummary).not.toContain('sk-proj-1234567890abcdef');
+  });
 });

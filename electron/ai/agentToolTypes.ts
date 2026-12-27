@@ -35,6 +35,7 @@ export type AgentMessage =
       toolCalls?: AgentToolCall[];
       providerMeta?: {
         providerPreset?: AIProviderPreset;
+        model?: string;
         extraContent?: Record<string, unknown>;
       };
     }
@@ -88,6 +89,7 @@ export interface AgentStepSuccess {
   schemaHash?: string;
   providerMeta?: {
     providerPreset?: AIProviderPreset;
+    model?: string;
     extraContent?: Record<string, unknown>;
   };
 }

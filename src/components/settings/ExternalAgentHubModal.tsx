@@ -3,7 +3,6 @@ import {
   EXTERNAL_CLIENT_IDS,
   EXTERNAL_CLIENT_META,
   type BatchUndoRecord,
-  type BridgeClientPolicy,
   type BridgeScope,
   type ExternalAgentLeaseMode,
   type ExternalBridgeStatusSnapshot,
@@ -146,13 +145,6 @@ const isPostBatchConflict = (
   result: { ok?: boolean; conflict?: boolean; errorCode?: string } | null | undefined,
 ): boolean => Boolean(result && !result.ok && (result.conflict || result.errorCode === 'POST_BATCH_CONFLICT'));
 
-const buildDefaultPolicy = (clientId: ExternalClientId): BridgeClientPolicy => ({
-  clientId,
-  enabled: true,
-  scope: 'write_r2_trusted_snapshot',
-  updatedAt: '',
-});
-
 export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
   open,
   onClose,
@@ -171,7 +163,10 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
   const [busyActions, setBusyActions] = useState<ReadonlySet<string>>(() => new Set());
   const [feedback, setFeedback] = useState<{ type: 'info' | 'error'; text: string } | null>(null);
   const [pendingForceUndoBatch, setPendingForceUndoBatch] = useState<BatchUndoRecord | null>(null);
+  const [pendingForceAbortOpen, setPendingForceAbortOpen] = useState(false);
+  const [statusLoadFailed, setStatusLoadFailed] = useState(false);
   const busyActionsRef = useRef<Set<string>>(new Set());
+  const pendingLeaseStateRef = useRef<ExternalBridgeStatusSnapshot['leaseState'] | null>(null);
   const generateSeqRef = useRef(0);
   const loadingHubRef = useRef(false);
   const pendingReloadRef = useRef(false);
@@ -248,7 +243,14 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
           : Promise.resolve(null),
       ]);
       if (!mountedRef.current || !openRef.current) return;
-      if (nextStatus) setStatus(nextStatus);
+      if (nextStatus) {
+        const pendingLease = pendingLeaseStateRef.current;
+        pendingLeaseStateRef.current = null;
+        setStatusLoadFailed(false);
+        setStatus(pendingLease ? { ...nextStatus, leaseState: pendingLease } : nextStatus);
+      } else {
+        setStatusLoadFailed(true);
+      }
       if (nextBatches) {
         setBatches(nextBatches);
       } else if (nextStatus?.recentBatches) {
@@ -259,6 +261,7 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
       }
     } catch (error) {
       if (!mountedRef.current || !openRef.current) return;
+      setStatusLoadFailed(true);
       setFeedback({
         type: 'error',
         text: toAppUserFriendlyError(error, '读取协同状态失败'),
@@ -283,6 +286,8 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
       setFeedback(null);
       setGeneratedSnippet(null);
       setPendingForceUndoBatch(null);
+      setPendingForceAbortOpen(false);
+      pendingLeaseStateRef.current = null;
       let cleared = false;
       for (const key of Array.from(busyActionsRef.current)) {
         if (key.startsWith('config:')) {
@@ -301,7 +306,13 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
     }
 
     const unsubscribeLease = api?.externalAgentSubscribeLeaseState?.((leaseState) => {
-      setStatus((prev) => (prev ? { ...prev, leaseState } : prev));
+      setStatus((prev) => {
+        if (!prev) {
+          pendingLeaseStateRef.current = leaseState;
+          return prev;
+        }
+        return { ...prev, leaseState };
+      });
     });
     const unsubscribeHub = api?.externalAgentSubscribeHubUpdated?.(() => {
       void loadHubData({ clearErrorFeedback: false, trackRefreshBusy: false });
@@ -328,9 +339,24 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
     if (busyActionsRef.current.has(policyKey) || busyActionsRef.current.has(scopeKey)) return;
     const api = window.electronAPI;
     const previousPolicy = status?.clientPolicies?.[clientId];
+    if (!api?.externalAgentUpdateClientPolicy) {
+      setFeedback({
+        type: 'error',
+        text: '外部协同配置接口暂不可用，未保存修改',
+      });
+      return;
+    }
+    if (!previousPolicy) {
+      setFeedback({
+        type: 'error',
+        text: '尚未获取到该客户端权限状态，请先刷新状态',
+      });
+      return;
+    }
     setStatus((prev) => {
       if (!prev) return prev;
-      const existing = prev.clientPolicies[clientId] ?? buildDefaultPolicy(clientId);
+      const existing = prev.clientPolicies[clientId];
+      if (!existing) return prev;
       return {
         ...prev,
         clientPolicies: {
@@ -340,7 +366,6 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
       };
     });
 
-    if (!api?.externalAgentUpdateClientPolicy) return;
     setBusyFlag(policyKey, true);
     try {
       const updated = await api.externalAgentUpdateClientPolicy(clientId, { enabled });
@@ -387,9 +412,24 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
     if (busyActionsRef.current.has(policyKey) || busyActionsRef.current.has(scopeKey)) return;
     const api = window.electronAPI;
     const previousPolicy = status?.clientPolicies?.[clientId];
+    if (!api?.externalAgentUpdateClientPolicy) {
+      setFeedback({
+        type: 'error',
+        text: '外部协同配置接口暂不可用，未保存修改',
+      });
+      return;
+    }
+    if (!previousPolicy) {
+      setFeedback({
+        type: 'error',
+        text: '尚未获取到该客户端权限状态，请先刷新状态',
+      });
+      return;
+    }
     setStatus((prev) => {
       if (!prev) return prev;
-      const existing = prev.clientPolicies[clientId] ?? buildDefaultPolicy(clientId);
+      const existing = prev.clientPolicies[clientId];
+      if (!existing) return prev;
       return {
         ...prev,
         clientPolicies: {
@@ -399,7 +439,6 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
       };
     });
 
-    if (!api?.externalAgentUpdateClientPolicy) return;
     setBusyFlag(scopeKey, true);
     try {
       const updated = await api.externalAgentUpdateClientPolicy(clientId, { scope });
@@ -514,6 +553,9 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
           ? (approve ? '已放行延后写入' : '已暂缓外部写入')
           : toAppUserFriendlyError(result.errorMessage, approve ? '放行失败' : '暂缓写入失败'),
       });
+      if (result.ok) {
+        await loadHubData({ clearErrorFeedback: false, trackRefreshBusy: false });
+      }
     } catch (error) {
       if (!mountedRef.current || !openRef.current) return;
       setFeedback({
@@ -571,8 +613,17 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
     try {
       const result = await api.externalAgentForceAbortLease();
       if (!mountedRef.current || !openRef.current) return;
-      if (result.ok && typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
-        const abortedBatchId = (result as { batchId?: string }).batchId ?? status?.leaseState?.batchId;
+      setPendingForceAbortOpen(false);
+      if (
+        result.ok
+        && typeof window !== 'undefined'
+        && typeof window.dispatchEvent === 'function'
+        && typeof CustomEvent === 'function'
+      ) {
+        const rawBatchId = (result as { batchId?: unknown }).batchId;
+        const abortedBatchId = typeof rawBatchId === 'string' && rawBatchId.trim().length > 0
+          ? rawBatchId.trim()
+          : '';
         if (abortedBatchId) {
           window.dispatchEvent(
             new CustomEvent(EXTERNAL_AGENT_BATCH_UNDONE_EVENT, {
@@ -698,14 +749,20 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
     busyActions.has('flush-tray') || busyActions.has('force-abort');
 
   const bridgeBadge = useMemo(() => {
-    if (!status?.running) {
+    if (!status) {
+      return {
+        color: 'grey' as const,
+        label: statusLoadFailed ? '状态未知（读取失败）' : '状态未知',
+      };
+    }
+    if (!status.running) {
       return { color: 'grey' as const, label: '未启动' };
     }
     if (status.mode === 'headless') {
       return { color: 'blue' as const, label: `后台服务 · ${status.host}:${status.port ?? '-'}` };
     }
     return { color: 'green' as const, label: `在线 · ${status.host}:${status.port ?? '-'}` };
-  }, [status]);
+  }, [status, statusLoadFailed]);
 
   const tabOptions = useMemo(
     () =>
@@ -812,7 +869,8 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
             ) : (
               EXTERNAL_CLIENT_IDS.map((clientId) => {
                 const meta = EXTERNAL_CLIENT_META[clientId];
-                const policy = status?.clientPolicies?.[clientId] ?? buildDefaultPolicy(clientId);
+                const policy = status?.clientPolicies?.[clientId];
+                const policyKnown = Boolean(policy);
                 const isPolicyBusy =
                   busyActions.has(`policy:${clientId}`) || busyActions.has(`scope:${clientId}`);
                 return (
@@ -820,14 +878,16 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
                     <div className="external-agent-hub__client-row">
                       <div className="external-agent-hub__client-info">
                         <span className="external-agent-hub__client-name">{meta.displayName}</span>
-                        <span className="external-agent-hub__client-path">{meta.targetPathHint}</span>
+                        <span className="external-agent-hub__client-path">
+                          {policyKnown ? meta.targetPathHint : '状态未知，暂不可用'}
+                        </span>
                       </div>
                       <div className="external-agent-hub__client-actions">
                         <DSSegmented
                           size="sm"
                           aria-label={`${meta.shortName} 写入权限`}
-                          value={policy.scope}
-                          disabled={!policy.enabled || isPolicyBusy}
+                          value={policy?.scope ?? 'read'}
+                          disabled={!policyKnown || !policy?.enabled || isPolicyBusy}
                           onChange={(nextScope) => void handleScopeChange(clientId, nextScope)}
                           options={SCOPE_OPTIONS}
                         />
@@ -838,14 +898,14 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
                           icon="copy"
                           aria-label={`${meta.shortName} 生成并复制配置`}
                           loading={busyActions.has(`config:${clientId}`)}
-                          disabled={busyActions.has(`config:${clientId}`)}
-                          onClick={() => void handleGenerateAndCopy(clientId, policy.scope)}
+                          disabled={!policyKnown || busyActions.has(`config:${clientId}`)}
+                          onClick={() => policy && void handleGenerateAndCopy(clientId, policy.scope)}
                         >
                           生成并复制
                         </DSButton>
                         <DSSwitch
-                          checked={policy.enabled}
-                          disabled={isPolicyBusy}
+                          checked={policy?.enabled ?? false}
+                          disabled={!policyKnown || isPolicyBusy}
                           aria-label={`${meta.shortName} 启用开关`}
                           onChange={(checked) => void handleToggleClient(clientId, checked)}
                         />
@@ -988,7 +1048,7 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
                   icon="undo"
                   disabled={leaseMode === 'idle' || leaseMode === 'rolling_back' || isTrayOrAbortBusy}
                   loading={busyActions.has('force-abort')}
-                  onClick={() => void handleForceAbortLease()}
+                  onClick={() => setPendingForceAbortOpen(true)}
                 >
                   强制收回并还原
                 </DSButton>
@@ -1057,6 +1117,56 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
             )}
           </div>
         ) : null}
+      </div>
+    </PaperModal>
+
+    <PaperModal
+      open={pendingForceAbortOpen}
+      onClose={() => {
+        if (!busyActions.has('force-abort')) {
+          setPendingForceAbortOpen(false);
+        }
+      }}
+      closeDisabled={busyActions.has('force-abort')}
+      kind="detail"
+      size="compact"
+      width={440}
+      stackLevel={2}
+      zIndex={1320}
+      fixedFooter
+      title="确认强制收回写入锁定？"
+      dataTestId="external-agent-force-abort-modal"
+      footer={(
+        <div className="external-agent-hub__footer">
+          <div />
+          <div className="external-agent-hub__footer-right">
+            <DSButton
+              intent="solid"
+              mode="outlined"
+              disabled={busyActions.has('force-abort')}
+              onClick={() => setPendingForceAbortOpen(false)}
+            >
+              取消
+            </DSButton>
+            <DSButton
+              intent="danger"
+              mode="primary"
+              icon="undo"
+              loading={busyActions.has('force-abort')}
+              disabled={busyActions.has('force-abort')}
+              onClick={() => void handleForceAbortLease()}
+              data-testid="external-agent-force-abort-confirm"
+            >
+              确认收回并还原
+            </DSButton>
+          </div>
+        </div>
+      )}
+    >
+      <div className="external-agent-hub__list">
+        <div className="external-agent-hub__batch-summary">
+          收回写入锁定后会立即中断当前外部协同会话，并尝试将尚未提交的改动还原到操作前快照。
+        </div>
       </div>
     </PaperModal>
 

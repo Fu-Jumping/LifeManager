@@ -80,8 +80,6 @@ export const createToolDiscoveryTools = (
         };
       }
 
-      deps.onLoadExtraDomains(ctx.runId, uniqueValid);
-
       const bus = deps.getToolBus();
       const allowedTools = ctx.allowedTools;
       const loadedDetails: Array<{
@@ -115,6 +113,13 @@ export const createToolDiscoveryTools = (
         });
       }
 
+      const actuallyLoadedDomains = loadedDetails
+        .filter((d) => d.tools.length > 0)
+        .map((d) => d.domain);
+      if (actuallyLoadedDomains.length > 0) {
+        deps.onLoadExtraDomains(ctx.runId, actuallyLoadedDomains);
+      }
+
       const loadedNames = loadedDetails.flatMap((d) => d.tools.map((t) => t.name));
       const labelsText = loadedDetails.map((d) => d.label).join('、');
 
@@ -124,7 +129,7 @@ export const createToolDiscoveryTools = (
           ? `已加载扩展工具包：${labelsText}（共 ${loadedNames.length} 项），下一步可直接调用。`
           : `当前处于只读模式，扩展领域（${labelsText}）中的写入工具已按权限限制跳过。`,
         data: {
-          loadedDomains: uniqueValid,
+          loadedDomains: actuallyLoadedDomains,
           loadedTools: loadedDetails,
           ...(skippedByReadOnly.length > 0 ? { skippedByGuardrail: skippedByReadOnly } : {}),
         },

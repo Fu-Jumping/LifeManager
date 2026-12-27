@@ -576,4 +576,129 @@ describe('sleepTimeConsolidator', () => {
 
     store.close();
   });
+
+  it('AI-025/AI-090/AI-091/AI-190：全类型隐私保护、否定/他称/午睡守卫、按最新确认排序与置顶/遗忘抑制、跳过 contextClearedAt 旧消息', () => {
+    const store = SqliteStore.open(':memory:');
+    const repo = createAgentMemoryRepository(store.getDatabase());
+    const nowIso = '2026-12-30T10:00:00.000Z';
+
+    // AI-025：procedural + local_only 的 wake_target 须阻止离线整固创建公开 semantic 副本
+    repo.addMemoryItem({
+      memoryType: 'procedural',
+      domain: 'sleep',
+      title: '目标起床时间',
+      content: '目标起床时间为 07:00',
+      tags: ['slot:wake_target', '睡眠', '起床', '07:00'],
+      privacyLevel: 'local_only',
+      validFrom: '2026-12-01T00:00:00.000Z',
+    });
+
+    // AI-091：手动置顶的 log_derived 记忆不得被自动作废
+    const pinnedSleep = repo.addMemoryItem({
+      memoryType: 'semantic',
+      domain: 'sleep',
+      title: '稳定入睡作息',
+      content: '规律于 22:30 左右入睡',
+      tags: ['slot:sleep_target', '睡眠', '作息', '22:30'],
+      authority: 'log_derived',
+      pinned: true,
+      validFrom: '2026-12-01T00:00:00.000Z',
+      lastConfirmedAt: '2026-12-01T00:00:00.000Z',
+    });
+
+    // AI-091：近期被用户显式遗忘的 log_derived 记忆次日不得复活
+    const forgottenItem = repo.addMemoryItem({
+      memoryType: 'semantic',
+      domain: 'diet',
+      title: '咖啡因与饮品规律',
+      content: '多日记录显示饮品习惯：偏好拿铁咖啡',
+      tags: ['slot:caffeine_habit', '饮食', '咖啡因'],
+      authority: 'log_derived',
+      validFrom: '2026-12-05T00:00:00.000Z',
+    });
+    repo.forgetMemoryItem(forgottenItem.id, {
+      actor: 'user',
+      reason: '不再需要',
+      nowIso: '2026-12-28T10:00:00.000Z',
+    });
+
+    const dbData = createEmptyDBData({
+      journals: {
+        '2026-12-01': { date: '2026-12-01', lifeLog: '晚上 01:00 睡觉，早上 07:00 起床，午睡 12 点半，朋友不吃香菜，每天喝拿铁。' },
+        '2026-12-02': { date: '2026-12-02', lifeLog: '晚上 01:00 睡觉，早上 07:00 起床，下午 1 点睡觉，昨天没忌口，每天喝拿铁。' },
+        '2026-12-10': { date: '2026-12-10', lifeLog: '晚上 23:00 睡觉，早上 07:00 起床。' },
+        '2026-12-11': { date: '2026-12-11', lifeLog: '晚上 23:00 睡觉，朋友不吃香菜，昨天没忌口。' },
+        '2026-12-12': { date: '2026-12-12', lifeLog: '晚上 23:00 睡觉，下午 1 点睡觉，朋友不吃香菜，昨天没忌口，每天喝拿铁。' },
+        '2026-12-29': { date: '2026-12-29', lifeLog: '晚上 01:00 睡觉。' },
+      },
+      aiChatSessions: [
+        {
+          id: 'sess-cleared',
+          title: '已清上下文会话',
+          createdAt: '2026-12-01T00:00:00.000Z',
+          updatedAt: '2026-12-20T00:00:00.000Z',
+          contextClearedAt: '2026-12-20T00:00:00.000Z',
+        },
+      ],
+      aiChatMessages: [
+        {
+          id: 'mc-1',
+          sessionId: 'sess-cleared',
+          role: 'user',
+          text: '每天晚上 21:00 固定弹吉他 30 分钟。',
+          blocks: [],
+          status: 'complete',
+          createdAt: '2026-12-05T21:00:00.000Z',
+        },
+        {
+          id: 'mc-2',
+          sessionId: 'sess-cleared',
+          role: 'user',
+          text: '每天晚上 21:00 固定弹吉他 30 分钟。',
+          blocks: [],
+          status: 'complete',
+          createdAt: '2026-12-06T21:00:00.000Z',
+        },
+        {
+          id: 'mc-3',
+          sessionId: 'sess-cleared',
+          role: 'user',
+          text: '每天晚上 21:00 固定弹吉他 30 分钟。',
+          blocks: [],
+          status: 'complete',
+          createdAt: '2026-12-07T21:00:00.000Z',
+        },
+      ],
+    });
+
+    consolidateOfflineMemories({
+      dbData,
+      memoryRepo: repo,
+      lookbackDays: 30,
+      nowIso,
+    });
+
+    const publicActive = repo.searchMemories({
+      includeExcluded: false,
+      includeLocalOnly: false,
+      includeArchived: false,
+      includeInvalidated: false,
+      limit: 50,
+      nowIso,
+    });
+
+    // AI-025：无公开起床副本
+    expect(publicActive.some((m) => m.tags.includes('slot:wake_target'))).toBe(false);
+    // AI-090：无午睡/下午睡/朋友不吃香菜/没忌口脏记忆
+    expect(publicActive.some((m) => m.content.includes('12:30') || m.content.includes('13:00') || m.content.includes('香菜') || m.content.includes('忌口'))).toBe(false);
+    // AI-091：置顶记忆仍保持 active；最新确认 01:00 胜出且 23:00 被作废；遗忘的拿铁未复活
+    expect(repo.getMemoryItem(pinnedSleep.id)?.status).toBe('active');
+    expect(publicActive.some((m) => m.content.includes('01:00'))).toBe(true);
+    expect(publicActive.some((m) => m.content.includes('23:00'))).toBe(false);
+    expect(publicActive.some((m) => m.content.includes('拿铁'))).toBe(false);
+    // AI-190：contextClearedAt 之前的聊天记录未参与提炼
+    expect(publicActive.some((m) => m.content.includes('弹吉他'))).toBe(false);
+
+    store.close();
+  });
 });

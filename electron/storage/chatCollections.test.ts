@@ -252,12 +252,18 @@ describe('electron/storage/chatCollections', () => {
       aiChatMessages: [...s1Messages, ...s2Messages],
     });
 
+    const beforeArchiveIso = new Date().toISOString();
     await mutateChatCollections(store, {
       type: 'saveSession',
       session: createSession('s-newest', { updatedAt: '2026-06-02T00:00:00.000Z' }),
     });
+    const afterArchiveIso = new Date().toISOString();
     expect(readChatCollection(store, { target: 'activeSessions' })).toHaveLength(MAX_ACTIVE_CHAT_SESSIONS);
-    expect(store.data.aiChatSessions?.find((s) => s.id === 's-001')?.archivedAt).toBe('2026-06-02T00:00:00.000Z');
+    const archivedAt = store.data.aiChatSessions?.find((s) => s.id === 's-001')?.archivedAt;
+    expect(archivedAt).toBeTruthy();
+    expect(Number.isNaN(Date.parse(archivedAt!))).toBe(false);
+    expect(archivedAt!.localeCompare(beforeArchiveIso)).toBeGreaterThanOrEqual(0);
+    expect(archivedAt!.localeCompare(afterArchiveIso)).toBeLessThanOrEqual(0);
 
     await mutateChatCollections(store, {
       type: 'appendMessage',
@@ -279,11 +285,11 @@ describe('electron/storage/chatCollections', () => {
     );
 
     const proposals: AIActionProposal[] = [
-      // 绑定到最早被裁掉消息 m-001 的非 pending 提案：应被裁除
-      createProposal('p-executed-old', 's-1', 'm-001', { status: 'executed' }),
-      createProposal('p-failed-old', 's-1', 'm-001', { status: 'failed' }),
-      createProposal('p-rejected-old', 's-1', 'm-001', { status: 'rejected' }),
-      // 绑定到最早消息 m-001 的 pending 提案：必须保留不被误删
+      // 绑定到最早被裁掉的未受保护消息 m-002 的非 pending 提案：应被裁除（m-001 因绑定 pending 提案受 AI-036 保护）
+      createProposal('p-executed-old', 's-1', 'm-002', { status: 'executed' }),
+      createProposal('p-failed-old', 's-1', 'm-002', { status: 'failed' }),
+      createProposal('p-rejected-old', 's-1', 'm-002', { status: 'rejected' }),
+      // 绑定到最早消息 m-001 的 pending 提案：必须保留且其关联消息 m-001 不被误裁
       createProposal('p-pending-old', 's-1', 'm-001', { status: 'pending' }),
       // 绑定到保留消息 m-200 的非 pending 提案：必须保留
       createProposal('p-executed-recent', 's-1', 'm-200', { status: 'executed' }),
@@ -317,7 +323,13 @@ describe('electron/storage/chatCollections', () => {
     const remainingExecutionIds = (store.data.aiActionExecutions ?? []).map((e) => e.id);
     expect(remainingExecutionIds).toEqual(['e-pending-old', 'e-recent-executed']);
 
-    // pending 提案虽原消息被裁掉，仍可在会话提案读取中访问
+    // m-001 因关联 pending 提案受保护，被裁掉的是未受保护的最早消息 m-002
+    const remainingMessageIds = new Set(readChatCollection(store, { target: 'messages', sessionId: 's-1' }).map((m) => m.id));
+    expect(remainingMessageIds.has('m-001')).toBe(true);
+    expect(remainingMessageIds.has('m-002')).toBe(false);
+    expect(remainingMessageIds.has('m-201')).toBe(true);
+
+    // pending 提案虽原消息受保护，仍可在会话提案读取中访问
     expect(readChatCollection(store, { target: 'proposals', sessionId: 's-1' }).map((p) => p.id)).toEqual([
       'p-pending-old',
       'p-executed-recent',
@@ -514,5 +526,34 @@ describe('electron/storage/chatCollections', () => {
     expect(renamed?.id).toBe('s-rename');
     expect(Array.from(renamed?.title ?? '')).toHaveLength(40);
     expect(renamed?.updatedAt).toBe('2026-04-01T08:00:00.000Z');
+  });
+
+  it('AI-189: write failure rollback restores only the 4 chat collection keys without clobbering concurrent unrelated keys', async () => {
+    const initialTask = { id: 't-init', title: '初始任务' } as unknown as NonNullable<DBData['tasks']>[number];
+    const concurrentTask = { id: 't-concurrent', title: '并发新增任务' } as unknown as NonNullable<DBData['tasks']>[number];
+    const store = {
+      data: {
+        tasks: [initialTask],
+        aiChatSessions: [createSession('s-keep', { title: '原标题' })],
+        aiChatMessages: [],
+        aiActionProposals: [],
+        aiActionExecutions: [],
+      } as Partial<DBData>,
+      write: vi.fn(async () => {
+        store.data = { ...store.data, tasks: [initialTask, concurrentTask] };
+        throw new Error('disk full');
+      }),
+    };
+
+    await expect(
+      mutateChatCollections(store, {
+        type: 'renameSession',
+        sessionId: 's-keep',
+        title: '新标题',
+      }),
+    ).rejects.toThrow('disk full');
+
+    expect(store.data.aiChatSessions?.[0]?.title).toBe('原标题');
+    expect(store.data.tasks?.map((t) => t.id)).toEqual(['t-init', 't-concurrent']);
   });
 });

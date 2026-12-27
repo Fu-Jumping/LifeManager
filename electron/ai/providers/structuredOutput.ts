@@ -10,6 +10,7 @@ import {
   extractJsonCandidates,
   stripOuterMarkdownFence,
 } from '../jsonRecovery';
+import { formatSafeErrorSnippet } from '../networkSafety';
 import { ProviderValidationHttpError } from '../providerRegistry';
 import type { ProviderChatRequest, ProviderParseRequest } from '../providerRegistry';
 
@@ -271,6 +272,7 @@ export const extractResponsesOutputText = (payload: unknown): string | null => {
       continue;
     }
 
+    const parts: string[] = [];
     for (const item of source.output) {
       if (!isPlainObject(item) || !Array.isArray(item.content)) {
         continue;
@@ -284,11 +286,15 @@ export const extractResponsesOutputText = (payload: unknown): string | null => {
         if (
           (part.type === 'output_text' || part.type === 'text')
           && typeof part.text === 'string'
-          && part.text.trim()
         ) {
-          return part.text;
+          parts.push(part.text);
         }
       }
+    }
+
+    const joined = parts.join('');
+    if (joined.trim()) {
+      return joined;
     }
   }
 
@@ -392,6 +398,41 @@ export interface AgentStepParsedResult {
 const readFiniteNumber = (value: unknown): number | undefined =>
   typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 
+const UNSAFE_MERGE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+const mergePlainObjectsRecursive = (
+  base: Record<string, unknown>,
+  incoming: Record<string, unknown>,
+  seen = new WeakSet<object>(),
+): Record<string, unknown> => {
+  if (seen.has(incoming)) {
+    return { ...base };
+  }
+  seen.add(incoming);
+
+  const merged: Record<string, unknown> = { ...base };
+  try {
+    for (const key of Object.keys(incoming)) {
+      if (UNSAFE_MERGE_KEYS.has(key)) {
+        continue;
+      }
+      const nextVal = incoming[key];
+      const prevVal = merged[key];
+      if (isPlainObject(prevVal) && isPlainObject(nextVal)) {
+        // 避免后帧空子对象（如 `{ google: {} }`）覆盖前帧已有字段。
+        merged[key] = Object.keys(nextVal).length === 0
+          ? mergePlainObjectsRecursive(prevVal, {}, seen)
+          : mergePlainObjectsRecursive(prevVal, nextVal, seen);
+      } else {
+        merged[key] = nextVal;
+      }
+    }
+  } finally {
+    seen.delete(incoming);
+  }
+  return merged;
+};
+
 const mergePlainExtraContent = (
   existing: Record<string, unknown> | undefined,
   incoming: unknown,
@@ -400,7 +441,9 @@ const mergePlainExtraContent = (
     return existing;
   }
 
-  return existing ? { ...existing, ...incoming } : { ...incoming };
+  return existing
+    ? mergePlainObjectsRecursive(existing, incoming)
+    : mergePlainObjectsRecursive({}, incoming);
 };
 
 const parseToolCallArguments = (
@@ -455,6 +498,8 @@ interface MutableToolCallSlot {
   id: string;
   name: string;
   argumentsRaw: string;
+  argumentsFromPlaceholder?: boolean;
+  hasReceivedArgumentDelta?: boolean;
   extraContent?: Record<string, unknown>;
 }
 
@@ -760,6 +805,7 @@ const createResponsesToolCallTracker = () => {
     item: Record<string, unknown>,
     outputIndex: number | undefined,
     callbacks?: AgentStepStreamCallbacks,
+    isItemAdded = false,
   ): void => {
     const itemId = readNonEmptyString(item.id);
     const explicitCallId = readNonEmptyString(item.call_id);
@@ -785,9 +831,18 @@ const createResponsesToolCallTracker = () => {
 
     let argumentsDelta: string | undefined;
     const incomingArgs = typeof item.arguments === 'string' ? item.arguments : '';
-    if (incomingArgs && !slot.argumentsRaw) {
-      slot.argumentsRaw = incomingArgs;
-      argumentsDelta = incomingArgs;
+    if (incomingArgs) {
+      if (!slot.argumentsRaw) {
+        slot.argumentsRaw = incomingArgs;
+        slot.argumentsFromPlaceholder = isItemAdded && incomingArgs.trim() === '{}';
+        if (!slot.argumentsFromPlaceholder) {
+          argumentsDelta = incomingArgs;
+        }
+      } else if (!isItemAdded && slot.argumentsFromPlaceholder && !slot.hasReceivedArgumentDelta && incomingArgs.trim() !== '{}') {
+        slot.argumentsRaw = incomingArgs;
+        slot.argumentsFromPlaceholder = false;
+        argumentsDelta = incomingArgs;
+      }
     }
 
     if (newlyCapturedId || nameDelta || argumentsDelta) {
@@ -815,7 +870,12 @@ const createResponsesToolCallTracker = () => {
 
     if (eventName === 'response.output_item.added' || eventName === 'response.output_item.done') {
       if (isPlainObject(payload.item) && payload.item.type === 'function_call') {
-        applyFunctionCallItem(payload.item, outputIndex, callbacks);
+        applyFunctionCallItem(
+          payload.item,
+          outputIndex,
+          callbacks,
+          eventName === 'response.output_item.added',
+        );
         return true;
       }
       return false;
@@ -826,7 +886,13 @@ const createResponsesToolCallTracker = () => {
       const slot = resolveOrCreateSlot(itemId, outputIndex);
       const delta = typeof payload.delta === 'string' ? payload.delta : '';
       if (delta) {
-        slot.argumentsRaw += delta;
+        if (!slot.hasReceivedArgumentDelta && slot.argumentsFromPlaceholder) {
+          slot.argumentsRaw = delta;
+          slot.argumentsFromPlaceholder = false;
+        } else {
+          slot.argumentsRaw += delta;
+        }
+        slot.hasReceivedArgumentDelta = true;
         callbacks?.onToolCallDelta?.({
           index: slot.index,
           argumentsDelta: delta,
@@ -839,8 +905,9 @@ const createResponsesToolCallTracker = () => {
       const itemId = readNonEmptyString(payload.item_id);
       const slot = resolveOrCreateSlot(itemId, outputIndex);
       const finalArgs = typeof payload.arguments === 'string' ? payload.arguments : '';
-      if (finalArgs && !slot.argumentsRaw) {
+      if (finalArgs && (!slot.argumentsRaw || slot.argumentsFromPlaceholder)) {
         slot.argumentsRaw = finalArgs;
+        slot.argumentsFromPlaceholder = false;
         callbacks?.onToolCallDelta?.({
           index: slot.index,
           argumentsDelta: finalArgs,
@@ -1276,7 +1343,7 @@ export class ChatCompletionsSseAccumulator implements SseStreamAccumulator<Agent
     ) {
       throw new ProviderValidationHttpError(
         200,
-        extractStreamErrorMessage(payload) ?? 'Provider returned an error event',
+        formatSafeErrorSnippet(extractStreamErrorMessage(payload) ?? 'Provider returned an error event'),
         'chat-completions',
       );
     }
@@ -1413,7 +1480,7 @@ export class ChatCompletionsSseAccumulator implements SseStreamAccumulator<Agent
       return parseNonSseChatStructured(nonSsePayload);
     }
 
-    if (options?.requireStreamTerminator === true) {
+    if (options?.requireStreamTerminator !== false) {
       this.assertStreamTerminated();
     }
 
@@ -1568,7 +1635,7 @@ export class ResponsesSseAccumulator implements SseStreamAccumulator<AgentStepPa
     ) {
       throw new ProviderValidationHttpError(
         200,
-        extractStreamErrorMessage(payload) ?? 'Provider returned an error event',
+        formatSafeErrorSnippet(extractStreamErrorMessage(payload) ?? 'Provider returned an error event'),
         'responses',
       );
     }
@@ -1597,7 +1664,13 @@ export class ResponsesSseAccumulator implements SseStreamAccumulator<AgentStepPa
       return;
     }
 
-    if (effectiveEventName === 'response.output_text.delta' || event.event === 'message') {
+    const hasExplicitPayloadType = isPlainObject(payload)
+      && typeof payload.type === 'string'
+      && payload.type.length > 0;
+    if (
+      effectiveEventName === 'response.output_text.delta'
+      || (effectiveEventName === 'message' && !hasExplicitPayloadType)
+    ) {
       const deltaText = extractResponsesDeltaText(payload);
       if (deltaText) {
         this.accumulatedText += deltaText;
@@ -1708,7 +1781,7 @@ export class ResponsesSseAccumulator implements SseStreamAccumulator<AgentStepPa
       return parseNonSseResponsesStructured(nonSsePayload);
     }
 
-    if (options?.requireStreamTerminator === true) {
+    if (options?.requireStreamTerminator !== false) {
       this.assertStreamTerminated();
     }
 

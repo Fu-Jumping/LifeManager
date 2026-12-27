@@ -30,10 +30,12 @@ import type {
   AIModelDiscoveryResult,
   AIConnectionValidationInput,
   AIConnectionValidationResult,
+  AISecretEndpointBinding,
   AISecretStatus,
   AISecretValueSnapshot,
 } from '../shared/ai/providerTypes';
 import type {
+  AgentListPendingOptions,
   AgentPendingRunSummary,
   AgentRefreshPendingInput,
   AgentRefreshPendingResult,
@@ -422,7 +424,10 @@ export interface ElectronAPI {
   // AI 密钥与模型连接
   aiSecretReadStatus?: () => Promise<AISecretStatus>;
   aiSecretRead?: () => Promise<AISecretValueSnapshot>;
-  aiSecretSave?: (apiKey: string) => Promise<AISecretStatus>;
+  aiSecretSave?: (
+    apiKey: string,
+    binding?: AISecretEndpointBinding | null,
+  ) => Promise<AISecretStatus>;
   aiSecretClear?: () => Promise<AISecretStatus>;
   aiSearchSecretReadStatus?: () => Promise<AISecretStatus>;
   aiSearchSecretRead?: () => Promise<AISecretValueSnapshot>;
@@ -440,7 +445,10 @@ export interface ElectronAPI {
   aiAgentResume?: (input: AgentResumeInput) => Promise<AgentRunResult>;
   aiAgentReject?: (input: AgentRejectInput) => Promise<AgentRejectResult>;
   aiAgentRefreshPending?: (input: AgentRefreshPendingInput) => Promise<AgentRefreshPendingResult>;
-  aiAgentListPending?: (sessionId?: string) => Promise<AgentPendingRunSummary[]>;
+  aiAgentListPending?: (
+    sessionId?: string,
+    options?: AgentListPendingOptions,
+  ) => Promise<AgentPendingRunSummary[]>;
   aiAgentUndo?: (input: AgentUndoInput) => Promise<AgentUndoResult>;
   aiMemoryGetSnapshot?: (query?: MemorySnapshotQueryInput) => Promise<AgentMemoryCenterSnapshot>;
   aiProfileUpsert?: (req: ProfileFieldUpsertRequest) => Promise<ProfileFieldMutationResult>;

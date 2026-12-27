@@ -4,6 +4,7 @@ import {
   formatVersionConflictMessage as formatUserFacingConflictMessage,
 } from '../../../src/shared/ai/userFacingCopy';
 import type { DailyJournal, DBData } from '../../../src/types';
+import type { ReflectionPackDomain } from '../../../src/types/ai';
 import type {
   AgentExpectedVersion,
   AgentPendingActionDraft,
@@ -32,6 +33,10 @@ import type {
   AgentToolValidationResult,
 } from './toolContract';
 import {
+  findSensitiveCredentialInArgs,
+  SENSITIVE_CREDENTIAL_BLOCK_MESSAGE,
+} from './toolRegistry';
+import {
   serializeTypedUndoToken,
   type UndoArrayEntityDomain,
   type UndoEntityRecord,
@@ -53,6 +58,10 @@ export interface WriteToolsDeps {
   generateReflectionLetter?: (input: {
     weekStart?: string;
     weekEnd?: string;
+    userRequest?: string;
+    excludedDomains?: ReflectionPackDomain[];
+    runId?: string;
+    signal?: AbortSignal;
   }) => Promise<unknown>;
 }
 
@@ -334,6 +343,10 @@ export const createDbWriteToolFactory = (deps: WriteToolsDeps): DbWriteToolFacto
         return blockedOutcome('invalid_args', validation.error, true);
       }
       const normalizedArgs = validation.normalized;
+
+      if (findSensitiveCredentialInArgs(normalizedArgs).matched) {
+        return blockedOutcome('permission_denied', SENSITIVE_CREDENTIAL_BLOCK_MESSAGE, false);
+      }
 
       const nowIso = ctx.nowIso?.trim() ? ctx.nowIso.trim() : nowFallback();
       const toolCallId = ctx.currentToolCallId?.trim() ?? '';
@@ -644,6 +657,10 @@ export const createScopedWriteMiddleware = (): ScopedWriteMiddleware => {
 
       if (ctx.signal?.aborted) {
         return blockedOutcome('error', '当前运行已取消，未执行写入。', false);
+      }
+
+      if (findSensitiveCredentialInArgs(normalizedArgs).matched) {
+        return blockedOutcome('permission_denied', SENSITIVE_CREDENTIAL_BLOCK_MESSAGE, false);
       }
 
       const preBlocked = input.beforeGuard?.();

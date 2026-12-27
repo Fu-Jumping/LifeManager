@@ -757,4 +757,86 @@ describe('AI weekly reflection letter failure reasoning and stream gating', () =
     expect(localRes.ok).toBe(true);
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
+
+  it('AI-086: aborts immediately via external AbortSignal without requiring runId', async () => {
+    const controller = new AbortController();
+    const fetchMock = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => new Promise<Response>(
+      (_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => {
+          const err = new Error('aborted');
+          err.name = 'AbortError';
+          reject(err);
+        });
+      },
+    ));
+
+    const pending = generateReflectionLetterWithAI(
+      {
+        providerPreset: 'openai',
+        baseUrl: 'https://api.openai.com/v1',
+        model: 'gpt-4.1-mini',
+        currentDate: '2026-03-15',
+        timezone: 'Asia/Shanghai',
+        weekPack: createWeekPack(),
+      },
+      {
+        apiKey: 'sk-openai',
+        registry: createProviderRegistry({ fetchImpl: fetchMock as typeof fetch }),
+        signal: controller.signal,
+      },
+    );
+
+    controller.abort();
+    const result = await pending;
+    expect(result).toMatchObject({
+      ok: false,
+      error: { code: 'cancelled', retryable: false },
+    });
+  });
+
+  it('AI-088: demotes only the unverified numeric segment and preserves dates and other valid numbers', async () => {
+    const fetchMock = vi.fn(async () =>
+      createJsonResponse(200, {
+        id: 'resp_demote_targeted',
+        output_text: JSON.stringify({
+          observations: [
+            {
+              dimension: 'sleep',
+              text: '2026-03-09 至 2026-03-15 凌晨 0 点后入睡 5 天，少于 7 小时 2 天。',
+              dataStatus: 'sufficient',
+              evidence: [],
+            },
+          ],
+          suggestedAction: { title: '提前半小时上床' },
+          lastWeekReviewComment: '',
+          encouragement: '慢慢来。',
+        }),
+      }),
+    );
+
+    const result = await generateReflectionLetterWithAI(
+      {
+        providerPreset: 'openai',
+        baseUrl: 'https://api.openai.com/v1',
+        model: 'gpt-4.1-mini',
+        currentDate: '2026-03-15',
+        timezone: 'Asia/Shanghai',
+        weekPack: createWeekPack({
+          sleepSummary: '记录天数 6；平均睡眠时长 7h 15m；凌晨 0 点后入睡 1 天；少于 7 小时 2 天。',
+        }),
+      },
+      {
+        apiKey: 'sk-openai',
+        registry: createProviderRegistry({ fetchImpl: fetchMock as typeof fetch }),
+      },
+    );
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const text = result.letter.observations[0]!.text;
+    expect(text).toContain('2026-03-09 至 2026-03-15');
+    expect(text).toContain('凌晨 0 点后入睡 N 天');
+    expect(text).toContain('少于 7 小时 2 天');
+    expect(result.letter.observations[0]!.dataStatus).toBe('limited');
+  });
 });

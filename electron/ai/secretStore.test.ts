@@ -289,4 +289,88 @@ describe('AI secret store', () => {
       secretVersion: 2,
     });
   });
+
+  it('AI-045: persists confirmedEndpoint binding on saveApiKey, preserves it on single-arg save, and clears on clearApiKey', () => {
+    const persistentStore = createMemoryStore();
+    const secretStore = createAiSecretStore({
+      persistentStore,
+      safeStorageImpl: {
+        isEncryptionAvailable: () => true,
+        encryptString: (value: string) => Buffer.from(`enc:${value}`, 'utf-8'),
+        decryptString: (value: Buffer) => value.toString('utf-8').replace(/^enc:/, ''),
+      },
+    });
+
+    const binding = { providerPreset: 'openai', endpointKey: 'https://api.openai.com/v1' };
+    expect(secretStore.saveApiKey('sk-bound', binding)).toMatchObject({
+      hasKey: true,
+      confirmedEndpoint: binding,
+    });
+    expect(persistentStore.data.get('ai.apiKey.confirmedEndpoint')).toEqual(binding);
+
+    // Single-arg save keeps existing binding
+    expect(secretStore.saveApiKey('sk-rotated')).toMatchObject({
+      hasKey: true,
+      confirmedEndpoint: binding,
+    });
+    expect(secretStore.getStatus().confirmedEndpoint).toEqual(binding);
+
+    // Clear removes binding metadata
+    expect(secretStore.clearApiKey().confirmedEndpoint).toBeUndefined();
+    expect(persistentStore.data.has('ai.apiKey.confirmedEndpoint')).toBe(false);
+  });
+
+  it('AI-064: retains ciphertext and flags decryptFailed on transient decrypt error, and persists versionKey on session-only stale delete', () => {
+    const persistentStore = createMemoryStore();
+    let failDecrypt = false;
+    let encryptionAvailable = true;
+    const secretStore = createAiSecretStore({
+      persistentStore,
+      safeStorageImpl: {
+        isEncryptionAvailable: () => encryptionAvailable,
+        encryptString: (value: string) => Buffer.from(`enc:${value}`, 'utf-8'),
+        decryptString: (value: Buffer) => {
+          if (failDecrypt) {
+            throw new Error('keychain locked');
+          }
+          return value.toString('utf-8').replace(/^enc:/, '');
+        },
+      },
+    });
+
+    secretStore.saveApiKey('sk-persist');
+    failDecrypt = true;
+    expect(secretStore.readApiKey()).toBeNull();
+    expect(secretStore.getStatus()).toMatchObject({
+      hasKey: false,
+      decryptFailed: true,
+      secretVersion: 1,
+    });
+    expect(persistentStore.data.has('ai.apiKey.encrypted')).toBe(true);
+
+    // Recovery succeeds and clears decryptFailed
+    failDecrypt = false;
+    expect(secretStore.readApiKey()).toBe('sk-persist');
+    expect(secretStore.getStatus().decryptFailed).toBeUndefined();
+
+    // session-only save deleting stale ciphertext persists monotonic versionKey
+    encryptionAvailable = false;
+    const status = secretStore.saveApiKey('sk-session-override');
+    expect(status.secretVersion).toBe(2);
+    expect(persistentStore.data.has('ai.apiKey.encrypted')).toBe(false);
+    expect(persistentStore.data.get('ai.apiKey.version')).toBe(2);
+  });
+
+  it('AI-186: rejects non-ASCII characters in API key with a clear message', () => {
+    const secretStore = createAiSecretStore({
+      persistentStore: createMemoryStore(),
+      safeStorageImpl: {
+        isEncryptionAvailable: () => true,
+        encryptString: (v) => Buffer.from(v),
+        decryptString: (v) => v.toString(),
+      },
+    });
+    expect(() => secretStore.saveApiKey('sk-中文密钥')).toThrow('可见英文/ASCII');
+    expect(() => secretStore.saveApiKey('sk-“fullwidth”')).toThrow('可见英文/ASCII');
+  });
 });

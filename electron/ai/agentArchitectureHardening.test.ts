@@ -1812,7 +1812,7 @@ describe('Agent Deep Hardening & Uncovered Tools Regressions (Round 2)', () => {
     }
   });
 
-  it('CALFOC-9: clamps semester totalWeeks <= 0 to default 20 in sharedCourseSchedule and matches fallback startDate DESC selection', async () => {
+  it('CALFOC-9: clamps semester totalWeeks <= 0 to default 16 in sharedCourseSchedule and matches fallback startDate DESC selection', async () => {
     const { selectActiveSemesterForRead, normalizeSemesterTotalWeeks } = await import('./tools/sharedCourseSchedule');
     const zeroWeekSemester = {
       id: 'sem-zero',
@@ -1835,8 +1835,8 @@ describe('Agent Deep Hardening & Uncovered Tools Regressions (Round 2)', () => {
       deletedAt: null,
     };
 
-    expect(normalizeSemesterTotalWeeks(0)).toBe(20);
-    expect(normalizeSemesterTotalWeeks(-3)).toBe(20);
+    expect(normalizeSemesterTotalWeeks(0)).toBe(16);
+    expect(normalizeSemesterTotalWeeks(-3)).toBe(16);
     expect(selectActiveSemesterForRead([olderSemester, zeroWeekSemester])?.id).toBe('sem-zero');
 
     const db = makeDbHarness({
@@ -1857,9 +1857,9 @@ describe('Agent Deep Hardening & Uncovered Tools Regressions (Round 2)', () => {
       ],
     }).getDb();
 
-    // Week 20 (2027-01-18): within clamped 20-week semester -> course returned
-    expect(resolveScheduledCoursesForDate(db, '2027-01-18')).toHaveLength(1);
-    // Week 21 (2027-01-25): outside clamped 20-week semester -> no longer unbounded
-    expect(resolveScheduledCoursesForDate(db, '2027-01-25')).toHaveLength(0);
+    // Week 16 (2026-12-21): within clamped 16-week semester -> course returned
+    expect(resolveScheduledCoursesForDate(db, '2026-12-21')).toHaveLength(1);
+    // Week 17 (2026-12-28): outside clamped 16-week semester -> no longer unbounded
+    expect(resolveScheduledCoursesForDate(db, '2026-12-28')).toHaveLength(0);
   });
 });

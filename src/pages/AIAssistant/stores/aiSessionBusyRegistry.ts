@@ -6,6 +6,7 @@
  */
 
 const locksBySession = new Map<string, Map<string, number>>();
+const undoLocksBySession = new Map<string, Map<string, number>>();
 const listeners = new Set<() => void>();
 
 const emitChange = (): void => {
@@ -18,7 +19,8 @@ const emitChange = (): void => {
   }
 };
 
-export const acquireSessionBusyLock = (
+const acquireLockInMap = (
+  targetMap: Map<string, Map<string, number>>,
   sessionId: string,
   ownerId: string,
 ): (() => void) => {
@@ -28,10 +30,10 @@ export const acquireSessionBusyLock = (
     return () => {};
   }
 
-  let owners = locksBySession.get(sid);
+  let owners = targetMap.get(sid);
   if (!owners) {
     owners = new Map<string, number>();
-    locksBySession.set(sid, owners);
+    targetMap.set(sid, owners);
   }
   const prevCount = owners.get(oid) ?? 0;
   owners.set(oid, prevCount + 1);
@@ -45,7 +47,7 @@ export const acquireSessionBusyLock = (
       return;
     }
     released = true;
-    const currentOwners = locksBySession.get(sid);
+    const currentOwners = targetMap.get(sid);
     if (!currentOwners) {
       return;
     }
@@ -53,7 +55,7 @@ export const acquireSessionBusyLock = (
     if (count <= 1) {
       currentOwners.delete(oid);
       if (currentOwners.size === 0) {
-        locksBySession.delete(sid);
+        targetMap.delete(sid);
       }
       emitChange();
     } else {
@@ -62,16 +64,27 @@ export const acquireSessionBusyLock = (
   };
 };
 
-export const isSessionBusyElsewhere = (
+export const acquireSessionBusyLock = (
   sessionId: string,
-  currentOwnerId: string,
+  ownerId: string,
+): (() => void) => acquireLockInMap(locksBySession, sessionId, ownerId);
+
+/**
+ * 撤销操作独立子锁作用域（AI-030）：
+ * 与常规回合锁解耦，防止同 ownerId 引用计数嵌套绕过撤销互斥；
+ * 同时对外表现为会话忙碌，并允许澄清提交 → sendMessage 继续显式嵌套。
+ */
+export const acquireSessionUndoBusyLock = (
+  sessionId: string,
+  ownerId: string,
+): (() => void) => acquireLockInMap(undoLocksBySession, sessionId, ownerId);
+
+const hasOtherOwnerInMap = (
+  targetMap: Map<string, Map<string, number>>,
+  sid: string,
+  oid: string,
 ): boolean => {
-  const sid = sessionId.trim();
-  const oid = currentOwnerId.trim();
-  if (!sid) {
-    return false;
-  }
-  const owners = locksBySession.get(sid);
+  const owners = targetMap.get(sid);
   if (!owners || owners.size === 0) {
     return false;
   }
@@ -83,12 +96,11 @@ export const isSessionBusyElsewhere = (
   return false;
 };
 
-export const isSessionBusyAny = (sessionId: string): boolean => {
-  const sid = sessionId.trim();
-  if (!sid) {
-    return false;
-  }
-  const owners = locksBySession.get(sid);
+const hasAnyOwnerInMap = (
+  targetMap: Map<string, Map<string, number>>,
+  sid: string,
+): boolean => {
+  const owners = targetMap.get(sid);
   if (!owners || owners.size === 0) {
     return false;
   }
@@ -100,6 +112,37 @@ export const isSessionBusyAny = (sessionId: string): boolean => {
   return false;
 };
 
+export const isSessionBusyElsewhere = (
+  sessionId: string,
+  currentOwnerId: string,
+): boolean => {
+  const sid = sessionId.trim();
+  const oid = currentOwnerId.trim();
+  if (!sid) {
+    return false;
+  }
+  return (
+    hasOtherOwnerInMap(locksBySession, sid, oid)
+    || hasOtherOwnerInMap(undoLocksBySession, sid, oid)
+  );
+};
+
+export const isSessionUndoBusy = (sessionId: string): boolean => {
+  const sid = sessionId.trim();
+  if (!sid) {
+    return false;
+  }
+  return hasAnyOwnerInMap(undoLocksBySession, sid);
+};
+
+export const isSessionBusyAny = (sessionId: string): boolean => {
+  const sid = sessionId.trim();
+  if (!sid) {
+    return false;
+  }
+  return hasAnyOwnerInMap(locksBySession, sid) || hasAnyOwnerInMap(undoLocksBySession, sid);
+};
+
 export const subscribeSessionBusy = (listener: () => void): (() => void) => {
   listeners.add(listener);
   return () => {
@@ -108,9 +151,10 @@ export const subscribeSessionBusy = (listener: () => void): (() => void) => {
 };
 
 export const resetSessionBusyRegistryForTests = (): void => {
-  if (locksBySession.size === 0) {
+  if (locksBySession.size === 0 && undoLocksBySession.size === 0) {
     return;
   }
   locksBySession.clear();
+  undoLocksBySession.clear();
   emitChange();
 };

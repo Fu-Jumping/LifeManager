@@ -26,6 +26,7 @@ import type {
   TaskScene,
   TaskStatus,
 } from '../../../src/types';
+import { isValidCalendarDate } from '../../../src/utils/logicalDate';
 import { toMinutes } from '../../../src/utils/progressTime';
 import { resolveLogicalTodayDate } from './readTools';
 import type { AgentToolContext, AgentToolExecutionOutcome } from './toolContract';
@@ -196,22 +197,8 @@ export const isPlainRecord = (value: unknown): value is Record<string, unknown> 
 export const isNonEmptyString = (value: unknown): value is string =>
   typeof value === 'string' && value.trim().length > 0;
 
-export const isValidIsoDate = (value: unknown): value is string => {
-  if (typeof value !== 'string') {
-    return false;
-  }
-  const trimmed = value.trim();
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
-    return false;
-  }
-  const [year, month, day] = trimmed.split('-').map(Number);
-  const dt = new Date(Date.UTC(year, month - 1, day));
-  return (
-    dt.getUTCFullYear() === year
-    && dt.getUTCMonth() === month - 1
-    && dt.getUTCDate() === day
-  );
-};
+export const isValidIsoDate = (value: unknown): value is string =>
+  typeof value === 'string' && isValidCalendarDate(value.trim());
 
 export const normalizeClockTime = (value: unknown): string | null => {
   if (typeof value !== 'string') {
@@ -898,10 +885,14 @@ export const applyTaskChangesToRecord = (
           nextTask.timeSpent = mins;
           resolvedCurrentCount = mins;
         } else {
+          const fallbackSpent = Math.max(
+            0,
+            Math.round(Number.isFinite(current.timeSpent) ? current.timeSpent : 0),
+          );
           resolvedCurrentCount =
             prevCfg?.type === 'time' && prevCfg.unit !== '天'
-              ? (prevCfg.currentCount ?? 0)
-              : 0;
+              ? (prevCfg.currentCount ?? fallbackSpent)
+              : fallbackSpent;
         }
       } else {
         resolvedCurrentCount =

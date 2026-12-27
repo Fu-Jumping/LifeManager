@@ -414,6 +414,7 @@ describe('ProfileAndMemoryPanel', () => {
         snapshot={createMockSnapshot()}
         onUpdateMemory={onUpdateMemory}
         onForgetMemory={onForgetMemory}
+        onRestoreMemory={vi.fn()}
       />,
     );
 
@@ -608,6 +609,97 @@ describe('ProfileAndMemoryPanel', () => {
       valueText: '上午专注攻克难题',
       privacyLevel: 'standard',
       lock: false,
+    });
+  });
+
+  it('AI-046 & AI-137: adapts forget hint without restore handler, submits edited proposal on primary accept, stacks undo entries, and confirms re-enabling invalidated memory', () => {
+    const onForgetWithoutRestore = vi.fn();
+    const { unmount } = render(
+      <ProfileAndMemoryPanel
+        snapshot={createMockSnapshot()}
+        onForgetMemory={onForgetWithoutRestore}
+      />,
+    );
+    fireEvent.click(screen.getByTestId('ai-memory-tab-memories'));
+    const mem1NoRestore = screen.getByTestId('ai-memory-item-mem-1');
+    fireEvent.click(within(mem1NoRestore).getByRole('button', { name: '遗忘' }));
+    expect(screen.getByText('确认后将移除这条记忆')).toBeInTheDocument();
+    expect(screen.queryByText('遗忘后可在下方撤销恢复')).not.toBeInTheDocument();
+    unmount();
+
+    const onResolveProposal = vi.fn();
+    const onUpdateMemory = vi.fn();
+    const onForgetMemory = vi.fn((req: { id: string }) => ({
+      ok: true,
+      forgotten: true,
+      deletedAt: `2026-12-27T00:00:0${req.id === 'mem-1' ? '1' : '2'}.000Z`,
+      previousStatus: 'active' as const,
+      previousInvalidAt: null,
+    }));
+    const onRestoreMemory = vi.fn();
+
+    render(
+      <ProfileAndMemoryPanel
+        snapshot={createMockSnapshot({
+          memories: [
+            ...createMockSnapshot().memories,
+            {
+              ...createMockSnapshot().memories[2],
+              id: 'mem-invalid',
+              title: '已失效作息记忆',
+              status: 'invalidated',
+            },
+          ],
+        })}
+        onResolveProposal={onResolveProposal}
+        onUpdateMemory={onUpdateMemory}
+        onForgetMemory={onForgetMemory}
+        onRestoreMemory={onRestoreMemory}
+      />,
+    );
+
+    // 1) AI-137: 修改草稿后点主按钮「采纳」直接提交改写值
+    const proposalGroup = screen.getByTestId('ai-profile-proposal-prop-1');
+    fireEvent.change(within(proposalGroup).getByTestId('ai-proposal-input-prop-1'), {
+      target: { value: '22:30 前准备休息' },
+    });
+    fireEvent.click(within(proposalGroup).getByRole('button', { name: '采纳' }));
+    expect(onResolveProposal).toHaveBeenCalledWith({
+      proposalId: 'prop-1',
+      decision: 'accepted',
+      editedValueText: '22:30 前准备休息',
+    });
+
+    // 2) AI-137: 连续遗忘保留撤销栈（按后进先出撤销）
+    fireEvent.click(screen.getByTestId('ai-memory-tab-memories'));
+    const mem1 = screen.getByTestId('ai-memory-item-mem-1');
+    fireEvent.click(within(mem1).getByRole('button', { name: '遗忘' }));
+    fireEvent.click(within(screen.getByTestId('ai-memory-forget-confirm-mem-1')).getByRole('button', { name: '确认遗忘' }));
+    const mem2 = screen.getByTestId('ai-memory-item-mem-2');
+    fireEvent.click(within(mem2).getByRole('button', { name: '遗忘' }));
+    fireEvent.click(within(screen.getByTestId('ai-memory-forget-confirm-mem-2')).getByRole('button', { name: '确认遗忘' }));
+
+    const undoBar = screen.getByTestId('memory-undo-bar');
+    expect(undoBar).toHaveTextContent('咖啡敏感时段');
+    expect(undoBar).toHaveTextContent('另有 1 条可撤销');
+
+    fireEvent.click(screen.getByTestId('memory-undo-bar-restore'));
+    expect(onRestoreMemory).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'mem-2' }));
+    expect(screen.getByTestId('memory-undo-bar')).toHaveTextContent('高数错题复盘法');
+
+    fireEvent.click(screen.getByTestId('memory-undo-bar-restore'));
+    expect(onRestoreMemory).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'mem-1' }));
+
+    // 3) AI-137: 已失效记忆重新启用需先确认
+    const invalidSwitch = screen.getByTestId('ai-memory-enable-mem-invalid');
+    fireEvent.click(invalidSwitch);
+    expect(onUpdateMemory).not.toHaveBeenCalled();
+    const reenableBar = screen.getByTestId('ai-memory-reenable-confirm-mem-invalid');
+    expect(reenableBar).toHaveTextContent('这条记忆已失效，确认重新启用？');
+    fireEvent.click(within(reenableBar).getByTestId('ai-memory-reenable-confirm-btn-mem-invalid'));
+    expect(onUpdateMemory).toHaveBeenCalledWith({
+      id: 'mem-invalid',
+      status: 'active',
     });
   });
 });

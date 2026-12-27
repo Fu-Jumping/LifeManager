@@ -4,12 +4,9 @@ import type {
   AIActionExecution,
   AIChatBlock,
   AIChatMessage,
-  AIChatMessageQuickMode,
   AIChatSession,
   AIModelRuntimeSettings,
 } from '../../types/ai';
-import type { AIChatStreamEvent } from '../../types/aiStream';
-import { aiClientService } from '../../services/aiClient';
 export {
   createStreamDeltaPump,
   THINKING_STREAM_CAP,
@@ -17,61 +14,25 @@ export {
   type StreamDeltaSnapshot,
 } from './streamDeltaPump';
 import { createStreamDeltaPump, type StreamDeltaSnapshot } from './streamDeltaPump';
-
-export type AIInspectorTab = 'candidates' | 'actions' | 'evidence' | 'history';
-
-export interface AIInspectorSelection {
-  tab: AIInspectorTab;
-  /** 候选快照定位键：承载消息 id（历史字段名沿用，避免破坏草稿 / 持久化合同）。 */
-  blockId?: string;
-  candidatePath?: string;
-  proposalId?: string;
-  executionId?: string;
-  citationId?: string;
-}
-
-export interface AIClarificationAnswerInput {
-  questionId: string;
-  optionId?: string;
-  text?: string;
-}
-
-/**
- * 渲染收敛测试观察计数器（流式#1/#2/#6 验收线）。
- * 计数器集中在控制器文件导出：组件文件受 react-refresh 单组件导出约束。
- */
-export const aiAssistantRenderCounters = {
-  chatMessageItem: 0,
-  inspectorPanel: 0,
-  composerBar: 0,
-};
-
-/** 优先直接调用 window.electronAPI.aiCancelRun（强类型 ElectronAPI，无强转），缺失时回退 aiClientService.cancelRun。 */
-export const invokeCancelRun = (runId: string): Promise<boolean> => {
-  const normalized = runId.trim();
-  if (!normalized) {
-    return Promise.resolve(false);
-  }
-  if (typeof window !== 'undefined' && typeof window.electronAPI?.aiCancelRun === 'function') {
-    return window.electronAPI.aiCancelRun(normalized).catch(() => false);
-  }
-  return aiClientService.cancelRun(normalized);
-};
-
-/** 回合句柄：控制器为每次请求生成唯一 runId、预指定 assistantMessageId 与取消探测；流式开启时附带 onDelta。 */
-export interface AIChatTurnStreamHandle {
-  runId: string;
-  assistantMessageId: string;
-  isCancelled: () => boolean;
-  onDelta?: (event: AIChatStreamEvent) => void;
-}
-
-export interface AIChatCancelledTurnPayload {
-  runId: string;
-  userMessage: AIChatMessage;
-  assistantMessage: AIChatMessage;
-  session: AIChatSession | null;
-}
+export {
+  aiAssistantRenderCounters,
+  invokeCancelRun,
+  type AIChatCancelledTurnPayload,
+  type AIChatSendMessageOptions,
+  type AIChatTurnStreamHandle,
+  type AIClarificationAnswerInput,
+  type AIInspectorSelection,
+  type AIInspectorTab,
+} from './types';
+import {
+  invokeCancelRun,
+  type AIChatCancelledTurnPayload,
+  type AIChatSendMessageOptions,
+  type AIChatTurnStreamHandle,
+  type AIClarificationAnswerInput,
+  type AIInspectorSelection,
+  type AIInspectorTab,
+} from './types';
 
 interface ActiveChatRunState {
   runId: string;
@@ -86,12 +47,6 @@ interface ActiveChatRunState {
     userMessage: AIChatMessage;
     assistantMessage: AIChatMessage;
   };
-}
-
-/** 单轮发送附加选项：显式快捷模式标记及是否包含用户补充内容。 */
-export interface AIChatSendMessageOptions {
-  quickMode?: AIChatMessageQuickMode | null;
-  hasUserSupplement?: boolean;
 }
 
 export interface UseAIChatControllerOptions {
@@ -303,6 +258,11 @@ const chatControllerReducer = (
   }
 };
 
+/**
+ * @deprecated 遗留单体 Hook（AI-170）：生产工作台已迁移至三套单向 Store
+ * （`useAIChatSessionStore` / `useAgentTurnRunner` / `useAgentApprovalAndUndo`）。
+ * 此处仅保留以兼容既有单测；共享类型、`aiAssistantRenderCounters` 与 `invokeCancelRun` 已迁至 `./types`。
+ */
 export const useAIChatController = (
   options: UseAIChatControllerOptions,
 ): UseAIChatControllerResult => {

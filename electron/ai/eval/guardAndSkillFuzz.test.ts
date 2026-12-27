@@ -342,7 +342,10 @@ describe('Permanent Regression: Guard, Skill Tiering, Markup & Copy Leak Fuzz Su
           { toolCallId: 'c1', toolName: 'diet.create', step: 0, riskTier: 'tier_a', status: 'blocked', argumentSummary: '{}', errorCode: 'permission_denied', durationMs: 1 },
         ]),
       ).toBe(true);
-      expect(hasActualPermissionOrPolicyBlock([], { incognito: true })).toBe(true);
+      expect(hasActualPermissionOrPolicyBlock([], { incognito: true })).toBe(false);
+      expect(
+        hasActualPermissionOrPolicyBlock([], { incognito: true, replyText: '当前处于无痕模式，无法保存长期记忆。' }),
+      ).toBe(true);
 
       expect(
         hasUnresolvedValidationError([

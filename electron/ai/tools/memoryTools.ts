@@ -416,7 +416,7 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
             };
           }
 
-          if (containsControlTagBreakout(`${titleRes.value}\n${contentRes.value}`)) {
+          if (containsControlTagBreakout([domainRes.value, titleRes.value, contentRes.value, ...tagsRes.value].join('\n'))) {
             return {
               ok: false,
               outcome: blockedOutcome(
@@ -553,7 +553,11 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
             };
           }
 
-          if (containsControlTagBreakout(`${titleRes.value}\n${contentRes.value}`)) {
+          const tagsRes = parseTagsArray(args.tags);
+          if (!tagsRes.ok) {
+            return { ok: false, outcome: blockedOutcome('validation_error', tagsRes.error, true) };
+          }
+          if (containsControlTagBreakout([titleRes.value, contentRes.value, ...tagsRes.value].join('\n'))) {
             return {
               ok: false,
               outcome: blockedOutcome(
@@ -568,10 +572,6 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
           if (!validToRes.ok) {
             return { ok: false, outcome: blockedOutcome('validation_error', validToRes.error, true) };
           }
-          const tagsRes = parseTagsArray(args.tags);
-          if (!tagsRes.ok) {
-            return { ok: false, outcome: blockedOutcome('validation_error', tagsRes.error, true) };
-          }
           const importanceRes = parseImportance(args.importance, 6);
           if (!importanceRes.ok) {
             return { ok: false, outcome: blockedOutcome('validation_error', importanceRes.error, true) };
@@ -583,6 +583,7 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
             includeArchived: false,
             includeInvalidated: false,
             includeExcluded: true,
+            includeLocalOnly: true,
             touchLastAccessed: false,
             limit: 10,
             nowIso: ctx.nowIso,
@@ -777,6 +778,20 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
           const reason = (reasonRes as { ok: true; value: string | undefined }).value;
           const existing = deps.memoryRepo!.getMemoryItem(memoryId);
 
+          if (
+            existing
+            && (existing.privacyLevel === 'excluded_from_ai' || existing.privacyLevel === 'local_only')
+          ) {
+            return {
+              ok: false,
+              outcome: blockedOutcome(
+                'permission_denied',
+                '该条记忆被设为仅本地或禁止 AI 读取，不能由助手直接删除，请在记忆管理界面手动操作。',
+                false,
+              ),
+            };
+          }
+
           const expectedVersions: AgentExpectedVersion[] = existing
             ? [
                 {
@@ -812,16 +827,6 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
             return {
               ok: false,
               outcome: blockedOutcome('not_found', '未找到要遗忘的那条记忆，可能已经被删除了。', false),
-            };
-          }
-          if (existing.privacyLevel === 'excluded_from_ai' || existing.privacyLevel === 'local_only') {
-            return {
-              ok: false,
-              outcome: blockedOutcome(
-                'permission_denied',
-                '该条记忆被设为仅本地或禁止 AI 读取，不能由助手直接删除，请在记忆管理界面手动操作。',
-                false,
-              ),
             };
           }
 
@@ -983,6 +988,29 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
           const evidenceRes = parseEvidenceRefs(args.evidenceRefs);
           if (!evidenceRes.ok) {
             return { ok: false, outcome: blockedOutcome('validation_error', evidenceRes.error, true) };
+          }
+
+          const controlCheckText = [
+            fieldKeyRes.value,
+            proposedValueRes.value,
+            rationaleRes.value,
+            ...evidenceRes.value.flatMap((ref) => [
+              ref.sourceType,
+              ref.sourceId,
+              ref.date ?? '',
+              ref.excerpt ?? '',
+              ref.label ?? '',
+            ]),
+          ].join('\n');
+          if (containsControlTagBreakout(controlCheckText)) {
+            return {
+              ok: false,
+              outcome: blockedOutcome(
+                'permission_denied',
+                '检测到疑似系统控制标签或提示词注入片段，出于安全红线禁止写入个人画像建议。',
+                false,
+              ),
+            };
           }
 
           const existingField = deps.memoryRepo!.getProfileField(fieldKeyRes.value);

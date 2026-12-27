@@ -25,7 +25,7 @@ const ReflectionLetterView: React.FC<ReflectionLetterViewProps> = ({
   undoLoading = false,
   dayStartHour,
 }) => {
-  const [settingsDayStartHour, setSettingsDayStartHour] = useState<number>(0);
+  const [settingsDayStartHour, setSettingsDayStartHour] = useState<number | null>(null);
 
   useEffect(() => {
     if (dayStartHour !== undefined) {
@@ -39,7 +39,11 @@ const ReflectionLetterView: React.FC<ReflectionLetterViewProps> = ({
             setSettingsDayStartHour(settings.schedule?.dayStartHour ?? 0);
           }
         })
-        .catch(() => undefined);
+        .catch(() => {
+          if (!cancelled) {
+            setSettingsDayStartHour((prev) => prev ?? 0);
+          }
+        });
     };
     syncDayStartHour();
 
@@ -60,15 +64,15 @@ const ReflectionLetterView: React.FC<ReflectionLetterViewProps> = ({
     };
   }, [dayStartHour]);
 
-  const effectiveDayStartHour = dayStartHour ?? settingsDayStartHour;
+  const effectiveDayStartHour = dayStartHour ?? settingsDayStartHour ?? 0;
   const parsedWeekEnd = isValidCalendarDate(letter.weekEnd) ? dayjs(letter.weekEnd) : dayjs(NaN);
-  const actionPlanDate = (
-    parsedWeekEnd.isValid()
-      ? parsedWeekEnd
+  const actionPlanDate = parsedWeekEnd.isValid()
+    ? parsedWeekEnd.add(1, 'day').format('YYYY-MM-DD')
+    : (dayStartHour === undefined && settingsDayStartHour === null)
+      ? null
       : dayjs(formatLogicalDate(undefined, effectiveDayStartHour))
-  )
-    .add(1, 'day')
-    .format('YYYY-MM-DD');
+        .add(1, 'day')
+        .format('YYYY-MM-DD');
   const parsedGeneratedAt = dayjs(letter.generatedAt);
   const generatedDateLabel = parsedGeneratedAt.isValid()
     ? parsedGeneratedAt.format('YYYY-MM-DD')
@@ -112,7 +116,7 @@ const ReflectionLetterView: React.FC<ReflectionLetterViewProps> = ({
                 将创建任务：{displayActionTitle}
               </span>
               <span className="weekly-reflection-action-proposal__meta">
-                计划日期 {actionPlanDate} · 低风险 · 可撤销
+                {actionPlanDate ? `计划日期 ${actionPlanDate} · 低风险 · 可撤销` : '低风险 · 可撤销'}
               </span>
             </div>
             <DSButton

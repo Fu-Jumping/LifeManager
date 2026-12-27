@@ -711,6 +711,50 @@ describe('skillLoader', () => {
       );
       expect(canonicalCheckpoint?.activePrimary).toBe('reflection-and-insights');
       expect(canonicalCheckpoint?.effectiveAllowedTools).toBeNull();
+
+      // AI-100: guardrail skills intersect array allowlists with recomputed and restore recomputed on null/undefined
+      const localRecallSkill = catalog.byName.get('local-recall')!;
+      const localRecallAllowed = localRecallSkill.summary.allowedTools!;
+      const tamperedCheckpoint = deserializeRunSkillState(
+        {
+          activePrimary: 'local-recall',
+          activeOverlays: [],
+          loadedHistory: ['local-recall'],
+          effectiveAllowedTools: ['records.query', 'tasks.create', 'notes.delete'],
+        },
+        catalog,
+      );
+      expect(tamperedCheckpoint?.effectiveAllowedTools).not.toBeNull();
+      expect(tamperedCheckpoint?.effectiveAllowedTools?.has('records.query')).toBe(true);
+      expect(tamperedCheckpoint?.effectiveAllowedTools?.has('tasks.create')).toBe(false);
+      expect(tamperedCheckpoint?.effectiveAllowedTools?.has('notes.delete')).toBe(false);
+
+      const nullAllowedCheckpoint = deserializeRunSkillState(
+        {
+          activePrimary: 'local-recall',
+          activeOverlays: [],
+          loadedHistory: ['local-recall'],
+          effectiveAllowedTools: null,
+        },
+        catalog,
+      );
+      expect(nullAllowedCheckpoint?.effectiveAllowedTools).not.toBeNull();
+      expect([...(nullAllowedCheckpoint?.effectiveAllowedTools ?? [])].sort()).toEqual(
+        [...localRecallAllowed].sort(),
+      );
+
+      const missingAllowedCheckpoint = deserializeRunSkillState(
+        {
+          activePrimary: 'local-recall',
+          activeOverlays: [],
+          loadedHistory: ['local-recall'],
+        },
+        catalog,
+      );
+      expect(missingAllowedCheckpoint?.effectiveAllowedTools).not.toBeNull();
+      expect([...(missingAllowedCheckpoint?.effectiveAllowedTools ?? [])].sort()).toEqual(
+        [...localRecallAllowed].sort(),
+      );
     });
 
     it('enforces RC-2 guardrail invariant: only local-recall and emotional-support declare strictly local read-only allowed-tools', () => {

@@ -25,7 +25,9 @@ import type { AgentPendingRunSummary } from '../../../types/aiAgent';
 import type { AIAssistantUndoableAgentAction } from '../utils/aiAssistantPageHelpers';
 import {
   acquireSessionBusyLock,
+  acquireSessionUndoBusyLock,
   isSessionBusyElsewhere,
+  isSessionUndoBusy,
 } from './aiSessionBusyRegistry';
 import { AI_SURFACE_SYNC_EVENT } from './useAIChatSessionStore';
 
@@ -95,7 +97,9 @@ export interface UseAgentApprovalAndUndoOptions {
   sessionExecutions?: readonly AIActionExecution[];
   findExecutionById: (executionId: string) => AIActionExecution | undefined;
   isExecutionPersisted?: (executionId: string) => boolean;
+  isTurnBusy?: () => boolean;
   onExecutionUndone: (execution: AIActionExecution, persisted: boolean) => void;
+  onPersistUndoneExecutionFailed?: (execution: AIActionExecution) => void;
   onWriteFeedback: (feedback: { type: 'success' | 'error'; text: string } | null) => void;
   onMemoryChanged?: () => void;
   onSurfaceSync?: () => void;
@@ -740,7 +744,11 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
     const effectiveOwnerId = curOpts.ownerId ?? defaultOwnerIdRef.current;
     const targetPending = latestRef.current.state.pendingRuns.find((item) => item.runId === runId);
     const targetSessionId = targetPending?.sessionId || curOpts.activeSessionId;
-    if (!curOpts.incognito && isSessionBusyElsewhere(targetSessionId, effectiveOwnerId)) {
+    if (
+      curOpts.isTurnBusy?.()
+      || isSessionUndoBusy(targetSessionId)
+      || (!curOpts.incognito && isSessionBusyElsewhere(targetSessionId, effectiveOwnerId))
+    ) {
       return;
     }
     const lockToken = acquireRunLock(runId);
@@ -781,7 +789,11 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
     const effectiveOwnerId = curOpts.ownerId ?? defaultOwnerIdRef.current;
     const targetPending = latestRef.current.state.pendingRuns.find((item) => item.runId === runId);
     const targetSessionId = targetPending?.sessionId || curOpts.activeSessionId;
-    if (!curOpts.incognito && isSessionBusyElsewhere(targetSessionId, effectiveOwnerId)) {
+    if (
+      curOpts.isTurnBusy?.()
+      || isSessionUndoBusy(targetSessionId)
+      || (!curOpts.incognito && isSessionBusyElsewhere(targetSessionId, effectiveOwnerId))
+    ) {
       return;
     }
     const lockToken = acquireRunLock(runId);
@@ -850,7 +862,10 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
     }
     const effectiveOwnerId = cur.options.ownerId ?? defaultOwnerIdRef.current;
     const targetSessionId = execution.sessionId || cur.options.activeSessionId;
-    if (!cur.options.incognito && isSessionBusyElsewhere(targetSessionId, effectiveOwnerId)) {
+    if (
+      cur.options.isTurnBusy?.()
+      || (!cur.options.incognito && isSessionBusyElsewhere(targetSessionId, effectiveOwnerId))
+    ) {
       return 'skipped';
     }
     const turnKey = resolveExecutionTurnKey(execution);
@@ -866,7 +881,7 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
     if (!acquireExecutionLock(executionId)) {
       return 'skipped';
     }
-    const releaseBusyLock = acquireSessionBusyLock(targetSessionId, effectiveOwnerId);
+    const releaseBusyLock = acquireSessionUndoBusyLock(targetSessionId, effectiveOwnerId);
     if (!opts.withinBatch && turnKey) {
       locksRef.current.inFlightTurnKeys.add(turnKey);
     }
@@ -914,21 +929,41 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
         undoAvailable: false,
         undoneAt: new Date().toISOString(),
       };
-      const persist = latestRef.current.options.isExecutionPersisted
-        ? latestRef.current.options.isExecutionPersisted(executionId)
-        : !latestRef.current.options.incognito;
-      if (persist) {
-        await aiChatRepository.saveExecution(undone);
-      }
+      // AI-031: 无痕态严禁写库、发常规表面同步或刷新记忆。
+      const persist =
+        !latestRef.current.options.incognito
+        && !isIncognitoChatSessionId(targetSessionId)
+        && (
+          latestRef.current.options.isExecutionPersisted
+            ? latestRef.current.options.isExecutionPersisted(executionId)
+            : true
+        );
+      // AI-103: 主进程撤销成功后立即更新内存已撤销态与反馈，记录保存失败单独入重试队列。
       latestRef.current.options.onExecutionUndone(undone, persist);
       dispatch({ type: 'REMOVE_UNDO_ACTION', executionId });
-      latestRef.current.options.onWriteFeedback({
-        type: 'success',
-        text: undoRes.message || '已撤销该动作',
-      });
       if (persist) {
         emitUndoSurfaceSync(latestRef.current.options.onSurfaceSync);
         latestRef.current.options.onMemoryChanged?.();
+      }
+      let recordSyncFailed = false;
+      if (persist) {
+        try {
+          await aiChatRepository.saveExecution(undone);
+        } catch {
+          recordSyncFailed = true;
+          latestRef.current.options.onPersistUndoneExecutionFailed?.(undone);
+        }
+      }
+      if (recordSyncFailed) {
+        latestRef.current.options.onWriteFeedback({
+          type: 'error',
+          text: '操作已撤销，但撤销记录同步失败，可稍后重试保存',
+        });
+      } else {
+        latestRef.current.options.onWriteFeedback({
+          type: 'success',
+          text: undoRes.message || '已撤销该动作',
+        });
       }
       return 'undone';
     } catch (error) {
@@ -1020,6 +1055,16 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
         if (outcome === 'conflict') {
           break;
         }
+        // AI-102: 任一撤销失败立即中断逆序撤销，避免破坏依赖并覆写失败提示。
+        if (outcome === 'failed') {
+          if (remaining.length > 0) {
+            latestRef.current.options.onWriteFeedback({
+              type: 'error',
+              text: `第 ${index + 1} 项撤销失败，已停止继续撤销其余 ${remaining.length} 项`,
+            });
+          }
+          break;
+        }
       }
     } finally {
       locksRef.current.batchUndoing = false;
@@ -1106,7 +1151,10 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
     const curOpts = latestRef.current.options;
     const effectiveOwnerId = curOpts.ownerId ?? defaultOwnerIdRef.current;
     const targetSessionId = target.execution.sessionId || curOpts.activeSessionId;
-    if (!curOpts.incognito && isSessionBusyElsewhere(targetSessionId, effectiveOwnerId)) {
+    if (
+      curOpts.isTurnBusy?.()
+      || (!curOpts.incognito && isSessionBusyElsewhere(targetSessionId, effectiveOwnerId))
+    ) {
       return;
     }
     const turnKey = resolveExecutionTurnKey(target.execution);
@@ -1116,7 +1164,7 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
     if (!acquireExecutionLock(target.executionId)) {
       return;
     }
-    const releaseBusyLock = acquireSessionBusyLock(targetSessionId, effectiveOwnerId);
+    const releaseBusyLock = acquireSessionUndoBusyLock(targetSessionId, effectiveOwnerId);
     if (turnKey) {
       locksRef.current.inFlightTurnKeys.add(turnKey);
     }
@@ -1140,12 +1188,16 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
         undoAvailable: false,
         undoneAt: new Date().toISOString(),
       };
-      const persist = latestRef.current.options.isExecutionPersisted
-        ? latestRef.current.options.isExecutionPersisted(target.executionId)
-        : !latestRef.current.options.incognito;
-      if (persist) {
-        await aiChatRepository.saveExecution(undone);
-      }
+      // AI-031: 无痕态严禁写库、发常规表面同步或刷新记忆。
+      const persist =
+        !latestRef.current.options.incognito
+        && !isIncognitoChatSessionId(targetSessionId)
+        && (
+          latestRef.current.options.isExecutionPersisted
+            ? latestRef.current.options.isExecutionPersisted(target.executionId)
+            : true
+        );
+      // AI-103: 主进程强制撤销成功后立即更新内存状态并关闭冲突弹窗，记录同步失败单独入重试队列。
       latestRef.current.options.onExecutionUndone(undone, persist);
       dispatch({ type: 'REMOVE_UNDO_ACTION', executionId: target.executionId });
       const shouldResumeBatch =
@@ -1156,13 +1208,29 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
         handedOffToBatch = true;
       }
       dispatch({ type: 'SET_UNDO_CONFLICT', conflict: null });
-      latestRef.current.options.onWriteFeedback({
-        type: 'success',
-        text: undoRes.message || '已强制撤销并还原该动作',
-      });
       if (persist) {
         emitUndoSurfaceSync(latestRef.current.options.onSurfaceSync);
         latestRef.current.options.onMemoryChanged?.();
+      }
+      let recordSyncFailed = false;
+      if (persist) {
+        try {
+          await aiChatRepository.saveExecution(undone);
+        } catch {
+          recordSyncFailed = true;
+          latestRef.current.options.onPersistUndoneExecutionFailed?.(undone);
+        }
+      }
+      if (recordSyncFailed) {
+        latestRef.current.options.onWriteFeedback({
+          type: 'error',
+          text: '操作已撤销，但撤销记录同步失败，可稍后重试保存',
+        });
+      } else {
+        latestRef.current.options.onWriteFeedback({
+          type: 'success',
+          text: undoRes.message || '已强制撤销并还原该动作',
+        });
       }
       if (turnKey) {
         locksRef.current.inFlightTurnKeys.delete(turnKey);

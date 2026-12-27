@@ -463,6 +463,12 @@ export const createStreamDeltaPump = (params: {
       if (stepReasoning !== undefined) {
         displayedReasoningByStep.set(step, stepReasoning);
       }
+      if (!hasFiniteStepIndex) {
+        const unsteppedReasoning = targetReasoningByStep.get(UNSTEPPED_KEY);
+        if (unsteppedReasoning !== undefined) {
+          displayedReasoningByStep.set(UNSTEPPED_KEY, unsteppedReasoning);
+        }
+      }
       leadingFlushDone = true;
       state.dirty = false;
       params.onFlush(buildDisplayedSnapshot());
@@ -481,11 +487,16 @@ export const createStreamDeltaPump = (params: {
           ? activeStepIndex
           : UNSTEPPED_KEY;
       const remainingCap = Math.max(0, THINKING_STREAM_CAP - getTotalTargetThinkingLength());
+      let appended = false;
       if (remainingCap > 0 && event.payload.length > 0) {
         const accepted = truncateUtf16Safe(event.payload, remainingCap);
         if (accepted.length > 0) {
           targetReasoningByStep.set(stepKey, (targetReasoningByStep.get(stepKey) ?? '') + accepted);
+          appended = true;
         }
+      }
+      if (!appended && leadingFlushDone) {
+        return;
       }
     } else if (event.kind === 'status') {
       if (event.payload === state.statusText && leadingFlushDone && !hasPendingCatchup()) {

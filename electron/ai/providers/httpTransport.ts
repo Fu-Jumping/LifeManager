@@ -6,9 +6,10 @@ import type { AgentStepStreamCallbacks } from '../agentToolTypes';
 import {
   formatSafeErrorSnippet,
   isRedirectStatus,
-  readBoundedJson,
   readBoundedText,
+  resolveAndAssertSafeUrl,
   validateAiProviderBaseUrl,
+  type HostLookupFn,
 } from '../networkSafety';
 import {
   ProviderRunCancelledError,
@@ -40,7 +41,54 @@ export const STREAM_TOTAL_DEADLINE_TIMEOUT_MS = 120_000;
 export const DEFAULT_REDIRECT_BLOCK_MESSAGE =
   'AI 服务地址发生重定向，为防止密钥泄露已拦截，请填写最终地址。';
 
+export const INVALID_API_KEY_CHARS_MESSAGE =
+  '当前保存的 API Key 包含非英文/非法字符，请在设置中重新填写。';
+
 const SURFACE_FALLBACK_STATUS_CODES = new Set([400, 404, 405, 422, 501]);
+
+export const isByteStringHeaderError = (error: unknown, depth = 0): boolean => {
+  if (!error || depth > 4) {
+    return false;
+  }
+  if (typeof error === 'object') {
+    const record = error as { message?: unknown; cause?: unknown };
+    if (typeof record.message === 'string' && /ByteString/i.test(record.message)) {
+      return true;
+    }
+    if (record.cause !== undefined && record.cause !== error) {
+      return isByteStringHeaderError(record.cause, depth + 1);
+    }
+  }
+  return false;
+};
+
+/**
+ * 仅在 URL 的 pathname 尾部拼接 API 路径，保留原始查询参数（如 Azure `?api-version=`）并清空 `#hash`。
+ */
+export const joinEndpointPath = (baseUrl: string, suffix: string): string => {
+  const parsed = new URL(baseUrl);
+  const cleanBasePath = parsed.pathname.replace(/\/+$/, '');
+  const cleanSuffix = suffix.startsWith('/') ? suffix : `/${suffix}`;
+  parsed.pathname = `${cleanBasePath}${cleanSuffix}`;
+  parsed.hash = '';
+  return parsed.toString();
+};
+
+const sanitizeProviderHttpError = (
+  error: ProviderValidationHttpError,
+  apiKey?: string | null,
+): ProviderValidationHttpError => {
+  const sanitized = new ProviderValidationHttpError(
+    error.statusCode,
+    formatSafeErrorSnippet(error.message, [apiKey]),
+    error.surface,
+  );
+  const reasoning = (error as { reasoning?: unknown }).reasoning;
+  if (typeof reasoning === 'string' && reasoning.trim()) {
+    (sanitized as { reasoning?: string }).reasoning = reasoning;
+  }
+  return sanitized;
+};
 
 /**
  * 读取并解析 provider HTTP 错误响应，强制对 apiKey 与敏感凭据做脱敏截断。
@@ -345,6 +393,11 @@ const waitForRetryBackoff = (
   });
 };
 
+export interface TransportRequestOptions {
+  lookupHost?: HostLookupFn;
+  externalSignal?: AbortSignal;
+}
+
 export const postJson = async (
   fetchImpl: typeof fetch,
   url: string,
@@ -355,6 +408,7 @@ export const postJson = async (
   signalOverride?: AbortSignal,
   externalSignal?: AbortSignal,
   redirectMessage = DEFAULT_REDIRECT_BLOCK_MESSAGE,
+  options?: Pick<TransportRequestOptions, 'lookupHost'>,
 ): Promise<Response> => {
   try {
     validateAiProviderBaseUrl(url);
@@ -364,6 +418,22 @@ export const postJson = async (
       urlError instanceof Error ? urlError.message : 'AI 服务地址不安全或格式无效',
       surface,
     );
+  }
+
+  const shouldCheckDns = Boolean(options?.lookupHost) || fetchImpl === globalThis.fetch;
+  if (shouldCheckDns) {
+    try {
+      await resolveAndAssertSafeUrl(url, {
+        mode: 'ai-provider',
+        lookupHost: options?.lookupHost,
+      });
+    } catch (dnsError) {
+      throw new ProviderValidationHttpError(
+        403,
+        dnsError instanceof Error ? dnsError.message : 'AI 服务域名解析不安全，已拦截请求。',
+        surface,
+      );
+    }
   }
 
   for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -380,6 +450,7 @@ export const postJson = async (
         signal: signalOverride ?? createAbortSignal(timeoutMs),
       });
       if (isRedirectStatus(response.status)) {
+        void response.body?.cancel?.().catch(() => undefined);
         throw new ProviderValidationHttpError(
           response.status,
           redirectMessage,
@@ -393,6 +464,9 @@ export const postJson = async (
       }
       if (error instanceof ProviderRunCancelledError || externalSignal?.aborted) {
         throw new ProviderRunCancelledError();
+      }
+      if (isByteStringHeaderError(error)) {
+        throw new ProviderValidationHttpError(400, INVALID_API_KEY_CHARS_MESSAGE, surface);
       }
       if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
         throw new Error('timeout');
@@ -421,6 +495,7 @@ export const getJson = async (
   timeoutMs: number,
   surface: AIValidationSurface,
   redirectMessage = DEFAULT_REDIRECT_BLOCK_MESSAGE,
+  options?: TransportRequestOptions,
 ): Promise<Response> => {
   try {
     validateAiProviderBaseUrl(url);
@@ -432,14 +507,37 @@ export const getJson = async (
     );
   }
 
+  throwIfRunCancelled(options?.externalSignal);
+  const shouldCheckDns = Boolean(options?.lookupHost) || fetchImpl === globalThis.fetch;
+  if (shouldCheckDns) {
+    try {
+      await resolveAndAssertSafeUrl(url, {
+        mode: 'ai-provider',
+        lookupHost: options?.lookupHost,
+      });
+    } catch (dnsError) {
+      throw new ProviderValidationHttpError(
+        403,
+        dnsError instanceof Error ? dnsError.message : 'AI 服务域名解析不安全，已拦截请求。',
+        surface,
+      );
+    }
+  }
+
+  const linked = createLinkedAbortSignal(
+    createAbortSignal(timeoutMs),
+    options?.externalSignal,
+  );
   try {
+    throwIfRunCancelled(options?.externalSignal);
     const response = await fetchImpl(url, {
       method: 'GET',
       redirect: 'manual',
       headers,
-      signal: createAbortSignal(timeoutMs),
+      signal: linked.signal,
     });
     if (isRedirectStatus(response.status)) {
+      void response.body?.cancel?.().catch(() => undefined);
       throw new ProviderValidationHttpError(
         response.status,
         redirectMessage,
@@ -451,11 +549,19 @@ export const getJson = async (
     if (error instanceof ProviderValidationHttpError) {
       throw error;
     }
+    if (error instanceof ProviderRunCancelledError || options?.externalSignal?.aborted) {
+      throw new ProviderRunCancelledError();
+    }
+    if (isByteStringHeaderError(error)) {
+      throw new ProviderValidationHttpError(400, INVALID_API_KEY_CHARS_MESSAGE, surface);
+    }
     if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
       throw new Error('timeout');
     }
 
     throw new Error(`network:${surface}`);
+  } finally {
+    linked.dispose();
   }
 };
 
@@ -469,9 +575,11 @@ export const postJsonWithStreamSupport = async (
   surface: AIValidationSurface,
   timeouts: StreamTimeoutOptions,
   redirectMessage = DEFAULT_REDIRECT_BLOCK_MESSAGE,
+  options?: Pick<TransportRequestOptions, 'lookupHost'>,
 ): Promise<{
   response: Response;
   timeout: StreamTimeoutController | null;
+  totalDeadlineSignal?: AbortSignal;
   disposeSignal: () => void;
 }> => {
   throwIfRunCancelled(request.signal);
@@ -492,6 +600,7 @@ export const postJsonWithStreamSupport = async (
         linked.signal,
         request.signal,
         redirectMessage,
+        options,
       );
       return { response, timeout: null, disposeSignal: linked.dispose };
     } catch (error) {
@@ -520,8 +629,9 @@ export const postJsonWithStreamSupport = async (
       linked.signal,
       request.signal,
       redirectMessage,
+      options,
     );
-    return { response, timeout, disposeSignal: disposeAll };
+    return { response, timeout, totalDeadlineSignal, disposeSignal: disposeAll };
   } catch (error) {
     disposeAll();
     timeout.dispose();
@@ -557,8 +667,18 @@ export const readBoundedJsonBody = async (
   response: Response,
   maxBytes = MAX_PROVIDER_RESPONSE_BYTES,
 ): Promise<unknown> => {
+  let raw: string;
   try {
-    return await readBoundedJson(response, maxBytes);
+    raw = await readBoundedText(response, maxBytes);
+  } catch (error) {
+    if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
+      throw new Error('timeout');
+    }
+    throw error;
+  }
+
+  try {
+    return JSON.parse(raw) as unknown;
   } catch {
     throw new Error('bad-response');
   }
@@ -566,7 +686,7 @@ export const readBoundedJsonBody = async (
 
 /**
  * 单遍受限流式响应体消费：
- * 逐 chunk 解码并立刻交给 `onChunkText`（零整段原始字符串拼接），同时强制字节上限、分块超时与外部取消。
+ * 逐 chunk 解码并立刻交给 `onChunkText`（零整段原始字符串拼接），同时强制字节上限、分块超时、总兜底超时与外部取消。
  */
 export const consumeStreamingBody = async (
   response: Response,
@@ -575,17 +695,24 @@ export const consumeStreamingBody = async (
     onChunkText: (chunkText: string) => void;
     onEnd: () => void;
     externalSignal?: AbortSignal;
+    totalDeadlineSignal?: AbortSignal;
     maxBytes?: number;
   },
 ): Promise<void> => {
   const maxBytes = deps.maxBytes ?? MAX_PROVIDER_RESPONSE_BYTES;
   throwIfRunCancelled(deps.externalSignal);
+  if (deps.totalDeadlineSignal?.aborted) {
+    throw new Error('timeout');
+  }
   deps.timeout.onHeaders();
   const body = response.body;
   if (!body || typeof body.getReader !== 'function') {
     try {
       const text = await readBoundedText(response, maxBytes);
       throwIfRunCancelled(deps.externalSignal);
+      if (deps.totalDeadlineSignal?.aborted) {
+        throw new Error('timeout');
+      }
       deps.timeout.onChunk();
       deps.onChunkText(text);
       deps.onEnd();
@@ -594,7 +721,10 @@ export const consumeStreamingBody = async (
       if (error instanceof ProviderRunCancelledError || deps.externalSignal?.aborted) {
         throw new ProviderRunCancelledError();
       }
-      if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
+      if (
+        deps.totalDeadlineSignal?.aborted
+        || (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError'))
+      ) {
         throw new Error('timeout');
       }
       throw error;
@@ -605,24 +735,41 @@ export const consumeStreamingBody = async (
 
   const reader = body.getReader();
   const decoder = new TextDecoder();
-  const onExternalAbort = () => {
-    void reader.cancel(new ProviderRunCancelledError()).catch(() => undefined);
+  let totalBytes = 0;
+  let completed = false;
+  let rejectAbortWait: ((err: unknown) => void) | null = null;
+  const abortPromise = new Promise<never>((_resolve, reject) => {
+    rejectAbortWait = reject;
+  });
+  // 防止无人消费时产生 unhandledRejection
+  abortPromise.catch(() => undefined);
+
+  const onExternalAbortRace = () => {
+    const err = new ProviderRunCancelledError();
+    void reader.cancel(err).catch(() => undefined);
+    rejectAbortWait?.(err);
   };
-  const onTimeoutAbort = () => {
+  const onTimeoutAbortRace = () => {
     const err = new Error('timeout');
     err.name = 'TimeoutError';
     void reader.cancel(err).catch(() => undefined);
+    rejectAbortWait?.(err);
   };
-  deps.externalSignal?.addEventListener('abort', onExternalAbort, { once: true });
-  deps.timeout.signal.addEventListener('abort', onTimeoutAbort, { once: true });
+  deps.externalSignal?.addEventListener('abort', onExternalAbortRace, { once: true });
+  deps.timeout.signal.addEventListener('abort', onTimeoutAbortRace, { once: true });
+  deps.totalDeadlineSignal?.addEventListener('abort', onTimeoutAbortRace, { once: true });
 
-  let totalBytes = 0;
-  let completed = false;
   try {
     for (;;) {
       throwIfRunCancelled(deps.externalSignal);
-      const { done, value } = await reader.read();
+      if (deps.totalDeadlineSignal?.aborted) {
+        throw new Error('timeout');
+      }
+      const { done, value } = await Promise.race([reader.read(), abortPromise]);
       throwIfRunCancelled(deps.externalSignal);
+      if (deps.totalDeadlineSignal?.aborted) {
+        throw new Error('timeout');
+      }
       if (done) {
         completed = true;
         break;
@@ -649,7 +796,10 @@ export const consumeStreamingBody = async (
     if (error instanceof ProviderRunCancelledError || deps.externalSignal?.aborted) {
       throw new ProviderRunCancelledError();
     }
-    if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
+    if (
+      deps.totalDeadlineSignal?.aborted
+      || (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError'))
+    ) {
       throw new Error('timeout');
     }
     throw error;
@@ -657,8 +807,14 @@ export const consumeStreamingBody = async (
     if (!completed) {
       void reader.cancel().catch(() => undefined);
     }
-    deps.externalSignal?.removeEventListener('abort', onExternalAbort);
-    deps.timeout.signal.removeEventListener('abort', onTimeoutAbort);
+    deps.externalSignal?.removeEventListener('abort', onExternalAbortRace);
+    deps.timeout.signal.removeEventListener('abort', onTimeoutAbortRace);
+    deps.totalDeadlineSignal?.removeEventListener('abort', onTimeoutAbortRace);
+    try {
+      reader.releaseLock?.();
+    } catch {
+      // Ignore releaseLock failure if stream is already errored/cancelled.
+    }
     deps.timeout.dispose();
   }
 };
@@ -700,6 +856,7 @@ export function readAndParseStreamingBody(
   onDelta: ProviderStreamDeltaCallbacks | undefined,
   mode: 'plain-text',
   externalSignal?: AbortSignal,
+  options?: { apiKey?: string | null; totalDeadlineSignal?: AbortSignal },
 ): Promise<PlainTextWithReasoning>;
 export function readAndParseStreamingBody(
   response: Response,
@@ -708,6 +865,7 @@ export function readAndParseStreamingBody(
   onDelta: ProviderStreamDeltaCallbacks | undefined,
   mode: 'structured',
   externalSignal?: AbortSignal,
+  options?: { apiKey?: string | null; totalDeadlineSignal?: AbortSignal },
 ): Promise<StructuredBodyWithReasoning>;
 export async function readAndParseStreamingBody(
   response: Response,
@@ -716,6 +874,7 @@ export async function readAndParseStreamingBody(
   onDelta: ProviderStreamDeltaCallbacks | undefined,
   mode: 'plain-text' | 'structured',
   externalSignal?: AbortSignal,
+  options?: { apiKey?: string | null; totalDeadlineSignal?: AbortSignal },
 ): Promise<PlainTextWithReasoning | StructuredBodyWithReasoning> {
   try {
     const eventStream = isEventStreamResponse(response);
@@ -733,6 +892,7 @@ export async function readAndParseStreamingBody(
       },
       onEnd: () => accumulator.end(),
       externalSignal,
+      totalDeadlineSignal: options?.totalDeadlineSignal,
     });
     if (eventStream && !receivedAnyText) {
       throw new ProviderStreamTruncatedError(surface);
@@ -740,6 +900,11 @@ export async function readAndParseStreamingBody(
     return mode === 'structured'
       ? accumulator.finalizeStructured({ requireStreamTerminator: true })
       : accumulator.finalizePlainText();
+  } catch (error) {
+    if (error instanceof ProviderValidationHttpError) {
+      throw sanitizeProviderHttpError(error, options?.apiKey);
+    }
+    throw error;
   } finally {
     timeout.dispose();
   }
@@ -757,6 +922,7 @@ export const readAgentStepStreamingBody = async (
   onDelta: AgentStepStreamCallbacks | undefined,
   _useXmlFallback: boolean,
   externalSignal?: AbortSignal,
+  options?: { apiKey?: string | null; totalDeadlineSignal?: AbortSignal },
 ): Promise<AgentStepParsedResult> => {
   try {
     // 无论原生工具调用还是 XML 备选通道，流式正文均经过统一标签过滤器，防止 DSML / <tool_call> / <think> / <ds_safety> 漏出。
@@ -794,6 +960,7 @@ export const readAgentStepStreamingBody = async (
       },
       onEnd: () => accumulator.end(),
       externalSignal,
+      totalDeadlineSignal: options?.totalDeadlineSignal,
     });
 
     if (eventStream && !receivedAnyText) {
@@ -804,6 +971,11 @@ export const readAgentStepStreamingBody = async (
     xmlFilter?.flush();
 
     return result;
+  } catch (error) {
+    if (error instanceof ProviderValidationHttpError) {
+      throw sanitizeProviderHttpError(error, options?.apiKey);
+    }
+    throw error;
   } finally {
     timeout.dispose();
   }
@@ -813,11 +985,19 @@ export const readAgentStepNonStreamingBody = async (
   response: Response,
   surface: AIValidationSurface,
   externalSignal?: AbortSignal,
+  apiKey?: string | null,
 ): Promise<AgentStepParsedResult> => {
   const text = await readBoundedBody(response, externalSignal);
-  return surface === 'responses'
-    ? parseResponsesAgentStep(text)
-    : parseChatCompletionsAgentStep(text);
+  try {
+    return surface === 'responses'
+      ? parseResponsesAgentStep(text)
+      : parseChatCompletionsAgentStep(text);
+  } catch (error) {
+    if (error instanceof ProviderValidationHttpError) {
+      throw sanitizeProviderHttpError(error, apiKey);
+    }
+    throw error;
+  }
 };
 
 /* ---------- 主/备 API 面自动回退调度 ---------- */

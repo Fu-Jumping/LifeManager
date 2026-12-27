@@ -529,14 +529,13 @@ describe('aiAgentBridge', () => {
       expect(deltaKinds).toEqual([
         'status',
         'tool-call-start',
-        'status',
         'reasoning-delta',
         'text-delta',
         'status',
         'reset',
         'replace-final-reply',
       ]);
-      expect(onDelta.mock.calls[7]?.[0]).toEqual({
+      expect(onDelta.mock.calls[6]?.[0]).toEqual({
         runId: 'run-stream-1',
         kind: 'replace-final-reply',
         payload: '终态对账后的正文',
@@ -545,8 +544,6 @@ describe('aiAgentBridge', () => {
       });
       expect(onDelta.mock.calls[0]?.[0]?.payload).toBe('正在准备「排期规划与学业陪跑」…');
       expect(onDelta.mock.calls[0]?.[0]?.payload).not.toContain('planning-and-study');
-      expect(onDelta.mock.calls[2]?.[0]?.payload).toBe('正在查看你的待办任务…');
-      expect(onDelta.mock.calls[2]?.[0]?.payload).not.toContain('tasks.list');
       expect(output.userMessage.id).toBe('user-stream-1');
       expect(output.assistantMessage.id).toBe('msg-stream-1');
     });
@@ -596,10 +593,9 @@ describe('aiAgentBridge', () => {
 
       expect(res.ok).toBe(true);
       expect(unsubscribe).toHaveBeenCalledTimes(1);
-      expect(onDelta).toHaveBeenCalledTimes(3);
+      expect(onDelta).toHaveBeenCalledTimes(2);
       expect(onDelta.mock.calls[0]?.[0]?.kind).toBe('tool-call-start');
-      expect(onDelta.mock.calls[1]?.[0]?.kind).toBe('status');
-      expect(onDelta.mock.calls[2]?.[0]).toMatchObject({
+      expect(onDelta.mock.calls[1]?.[0]).toMatchObject({
         kind: 'text-delta',
         payload: '审批后流式回复片段',
       });
@@ -811,6 +807,71 @@ describe('aiAgentBridge', () => {
       expect(mocks.aiAgentListPending).toHaveBeenCalledWith('session-1');
       expect(mocks.aiMemoryGetSnapshot).toHaveBeenCalledWith({ limit: 20 });
       expect(mocks.aiMemoryConsolidate).toHaveBeenCalledWith({ lookbackDays: 7 });
+    });
+
+    it('redacts sensitive secrets/paths, forwards incognito option, prefers backend timestamps/expiresAt, and converts IPC rejections (AI-037/AI-116/AI-146/AI-173)', async () => {
+      const mapped = mapAgentRunResultToChatTurn({
+        sessionId: 'param-session',
+        userMessageId: 'u-sec',
+        assistantMessageId: 'param-assistant',
+        userText: '读取日记',
+        createdAt: NOW,
+        result: createBaseRunResult({
+          sessionId: 'server-session',
+          assistantMessageId: 'server-assistant',
+          status: 'awaiting_approval',
+          pendingExpiresAt: '2026-12-15T00:00:00.000Z',
+          pendingActions: [
+            {
+              toolCallId: 'tc-p',
+              toolName: 'notes.update_note',
+              riskTier: 'tier_b',
+              label: '更新笔记',
+              summary: '更新内容',
+              args: {},
+              expectedVersions: [],
+              idempotencyKey: 'idem-p',
+            },
+          ],
+          toolTrace: [
+            {
+              toolCallId: 'tc-sec',
+              toolName: 'notes.read',
+              step: 0,
+              riskTier: 'read',
+              status: 'succeeded',
+              argumentSummary: 'path=C:\\Users\\alice\\notes\\secret.md',
+              resultSummary: 'Bearer sk-proj-1234567890abcdef',
+              startedAt: '2026-12-11T07:59:50.000Z',
+              finishedAt: '2026-12-11T07:59:52.000Z',
+              durationMs: 2000,
+            },
+          ],
+        }),
+      });
+
+      expect(mapped.pendingRun?.sessionId).toBe('param-session');
+      expect(mapped.pendingRun?.assistantMessageId).toBe('param-assistant');
+      expect(mapped.pendingRun?.expiresAt).toBe('2026-12-15T00:00:00.000Z');
+      const toolBlock = mapped.assistantMessage.blocks.find((block) => block.kind === 'tool-call');
+      expect(toolBlock?.kind).toBe('tool-call');
+      if (toolBlock?.kind === 'tool-call') {
+        expect(toolBlock.toolCalls[0]?.startedAt).toBe('2026-12-11T07:59:50.000Z');
+        expect(toolBlock.toolCalls[0]?.finishedAt).toBe('2026-12-11T07:59:52.000Z');
+        expect(toolBlock.toolCalls[0]?.argumentSummary).not.toContain('C:\\Users\\alice');
+        expect(toolBlock.toolCalls[0]?.resultSummary).not.toContain('sk-proj-1234567890abcdef');
+      }
+
+      const aiAgentListPending = vi.fn().mockResolvedValue([]);
+      const aiAgentReject = vi.fn().mockRejectedValue(new Error('Error invoking remote method: EXTERNAL_WRITE_LEASE_ACTIVE'));
+      setMockElectronAPI({ aiAgentListPending, aiAgentReject });
+
+      await listPendingAgentRuns('incognito:1', { incognito: true });
+      expect(aiAgentListPending).toHaveBeenCalledWith('incognito:1', { incognito: true });
+
+      const rejected = await rejectAgentRun({ runId: 'run-lease' });
+      expect(rejected.ok).toBe(false);
+      expect(rejected.message).not.toContain('Error invoking remote method');
     });
   });
 });

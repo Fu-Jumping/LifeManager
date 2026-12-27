@@ -1865,4 +1865,306 @@ describe('readTools', () => {
       });
     }
   });
+
+  it('AI-013, AI-015, AI-067, AI-068, AI-069, AI-070, AI-071, AI-075, AI-153, AI-187 regression coverage', async () => {
+    const { DEFAULT_SEMESTER_TOTAL_WEEKS } = await import('../../../src/shared/courseVisibility');
+    const { normalizeSemesterTotalWeeks, resolveScheduledCoursesForDate } = await import('./sharedCourseSchedule');
+    expect(DEFAULT_SEMESTER_TOTAL_WEEKS).toBe(16);
+    expect(normalizeSemesterTotalWeeks(0)).toBe(16);
+
+    // AI-067: web.search blocks credentials, forward-slash paths, and %APPDATA%
+    const searchBus = createAgentToolRegistry(createReadTools({ getSnapshot: buildSampleSnapshot }));
+    for (const badQuery of [
+      'ghp_1234567890abcdefghij12345',
+      'AIzaSyDummyKeyValue123456789012345',
+      'AKIAIOSFODNN7EXAMPLE',
+      'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abc12345678',
+      '6222021001123456789',
+      '密码是：123456',
+      'C:/Users/alice/secret.md',
+      '%APPDATA%\\lifemanager',
+    ]) {
+      const res = await searchBus.executeToolCall(
+        { id: `sec-${badQuery.slice(0, 6)}`, name: 'web.search', args: { query: badQuery } },
+        makeContext(),
+      );
+      expect(res.kind, `web.search should block: ${badQuery}`).toBe('blocked');
+    }
+
+    // AI-015: cross-day modify exception without originalStartTime only pulls slot active on originalDate
+    const courseDb = buildSampleSnapshot();
+    courseDb.semesters = [
+      {
+        id: 'sem-1',
+        name: '2026秋',
+        startDate: '2026-09-07',
+        totalWeeks: 16,
+        isCurrent: true,
+        createdAt: '2026-09-01T00:00:00.000Z',
+        updatedAt: '2026-09-01T00:00:00.000Z',
+        deletedAt: null,
+      },
+    ];
+    courseDb.courses = [
+      {
+        id: 'c-odd-even',
+        name: '实验物理',
+        semesterId: 'sem-1',
+        color: '#2563eb',
+        schedule: [
+          { id: 's-odd', dayOfWeek: 1, startTime: '08:00', endTime: '09:40', location: '实验室1', weekType: 'odd', startWeek: 1, endWeek: 16 },
+          { id: 's-even', dayOfWeek: 1, startTime: '14:00', endTime: '15:40', location: '实验室2', weekType: 'even', startWeek: 1, endWeek: 16 },
+          { id: 's-late', dayOfWeek: 3, startTime: '19:00', endTime: '20:40', location: '实验室3', weekType: 'all', startWeek: 14, endWeek: 16 },
+        ],
+        createdAt: '2026-09-01T00:00:00.000Z',
+        updatedAt: '2026-09-01T00:00:00.000Z',
+        deletedAt: null,
+      },
+      {
+        id: 'c-second-half',
+        name: '后半学期课程',
+        semesterId: 'sem-1',
+        color: '#10b981',
+        schedule: [
+          { id: 's-half', dayOfWeek: 2, startTime: '10:00', endTime: '11:40', location: 'B201', weekType: 'all', startWeek: 12, endWeek: 16 },
+        ],
+        createdAt: '2026-09-01T00:00:00.000Z',
+        updatedAt: '2026-09-01T00:00:00.000Z',
+        deletedAt: null,
+      },
+    ];
+    // 2026-09-07 is Week 1 Monday (odd) -> only s-odd should move to 2026-09-09
+    courseDb.courseExceptions = [
+      {
+        id: 'ex-move',
+        courseId: 'c-odd-even',
+        originalDate: '2026-09-07',
+        type: 'modify',
+        newDate: '2026-09-09',
+        createdAt: '2026-09-05T00:00:00.000Z',
+        updatedAt: '2026-09-05T00:00:00.000Z',
+        deletedAt: null,
+      },
+    ];
+    const movedCourses = resolveScheduledCoursesForDate(courseDb, '2026-09-09');
+    expect(movedCourses).toHaveLength(1);
+    expect(movedCourses[0]?.startTime).toBe('08:00');
+
+    // AI-068: full-semester courses query >62 days still includes second-half course
+    const courseQueryBus = createAgentToolRegistry(createReadTools({ getSnapshot: () => courseDb }));
+    const semesterCourses = await courseQueryBus.executeToolCall(
+      {
+        id: 'q-sem-courses',
+        name: 'records.query',
+        args: { collection: 'courses', dateRange: { start: '2026-09-07', end: '2026-12-27' } },
+      },
+      makeContext(),
+    );
+    expect(semesterCourses.kind).toBe('ok');
+    if (semesterCourses.kind === 'ok') {
+      const ids = (semesterCourses.data as { items: Array<{ id: string }> }).items.map((x) => x.id);
+      expect(ids).toContain('c-second-half');
+    }
+
+    // AI-070: habits include isDueToday, dueHabitsCount, dueCompletedCount
+    courseDb.habits = [
+      {
+        id: 'h-mon',
+        title: '周一复盘',
+        type: 'boolean',
+        goal: 1,
+        unit: '次',
+        frequency: { type: 'weekly', days: [1] },
+        archived: false,
+        createdAt: '2026-09-01T00:00:00.000Z',
+        updatedAt: '2026-09-01T00:00:00.000Z',
+        deletedAt: null,
+      },
+      {
+        id: 'h-daily',
+        title: '每天阅读',
+        type: 'boolean',
+        goal: 1,
+        unit: '次',
+        frequency: { type: 'daily' },
+        archived: false,
+        createdAt: '2026-09-01T00:00:00.000Z',
+        updatedAt: '2026-09-01T00:00:00.000Z',
+        deletedAt: null,
+      },
+    ];
+    courseDb.habitRecords = [];
+    // AI-153: archived overdue task excluded from planned/overdue
+    courseDb.tasks.push({
+      id: 't-archived-overdue',
+      title: '已归档逾期任务',
+      planDate: '2026-10-01',
+      status: 'todo',
+      archived: true,
+      isDailyPlan: false,
+      timeSpent: 0,
+      createdAt: '2026-09-20T00:00:00.000Z',
+      updatedAt: '2026-09-20T00:00:00.000Z',
+    } as Task);
+    // 2026-10-20 is Tuesday -> only h-daily is due
+    const snapDue = await courseQueryBus.executeToolCall(
+      { id: 'snap-due', name: 'context.get_daily_snapshot', args: { date: '2026-10-20' } },
+      makeContext(),
+    );
+    expect(snapDue.kind).toBe('ok');
+    if (snapDue.kind === 'ok') {
+      const data = snapDue.data as {
+        habits: {
+          totalActiveHabits: number;
+          dueHabitsCount: number;
+          dueCompletedCount: number;
+          items: Array<{ habitId: string; isDueToday: boolean }>;
+        };
+        tasks: { overdue: Array<{ id: string }> };
+      };
+      expect(data.habits.totalActiveHabits).toBe(2);
+      expect(data.habits.dueHabitsCount).toBe(1);
+      expect(data.habits.dueCompletedCount).toBe(0);
+      expect(data.habits.items.find((h) => h.habitId === 'h-mon')?.isDueToday).toBe(false);
+      expect(data.habits.items.find((h) => h.habitId === 'h-daily')?.isDueToday).toBe(true);
+      expect(data.tasks.overdue.map((t) => t.id)).not.toContain('t-archived-overdue');
+    }
+
+    // AI-071: one-sided task dateRange exposes recurringWindow.defaultedBound=true
+    const oneSided = await courseQueryBus.executeToolCall(
+      { id: 'q-one-side', name: 'records.query', args: { collection: 'tasks', dateRange: { start: '2026-10-18' } } },
+      makeContext(),
+    );
+    expect(oneSided.kind).toBe('ok');
+    if (oneSided.kind === 'ok') {
+      const data = oneSided.data as { recurringWindow?: { defaultedBound: boolean } };
+      expect(data.recurringWindow?.defaultedBound).toBe(true);
+      expect(oneSided.summary).toContain('30 天窗口');
+    }
+
+    // AI-187: fallbackSearchSnapshotRecords redacts tokens & FTS sync error marks indexMayBeStale
+    const secretDb = buildSampleSnapshot();
+    secretDb.journals = {
+      '2026-10-18': {
+        date: '2026-10-18',
+        lifeLog: '笔记测试 sk-1234567890abcdef1234 完成',
+      },
+    };
+    const fallbackBus = createAgentToolRegistry(createReadTools({ getSnapshot: () => secretDb }));
+    const fbRes = await fallbackBus.executeToolCall(
+      { id: 'fb-sec', name: 'records.search_fulltext', args: { query: '笔记测试' } },
+      makeContext(),
+    );
+    expect(fbRes.kind).toBe('ok');
+    if (fbRes.kind === 'ok') {
+      expect(JSON.stringify(fbRes.data)).not.toContain('sk-1234567890abcdef1234');
+    }
+    const staleWarn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    let syncCalls = 0;
+    let gen = 1;
+    const staleBus = createAgentToolRegistry(
+      createReadTools({
+        getSnapshot: () => secretDb,
+        getSnapshotGeneration: () => gen,
+        ftsRepo: {
+          syncRecordsFromSnapshot: () => {
+            syncCalls += 1;
+            if (syncCalls === 1) throw new Error('disk busy');
+            return { inserted: 0, updated: 0, skipped: 0, deleted: 0 };
+          },
+          upsertNoteIndex: () => ({ action: 'skipped' }),
+          removeNoteIndex: () => false,
+          syncNotesBatch: () => ({ inserted: 0, updated: 0, skipped: 0, deleted: 0 }),
+          searchRecords: () => [],
+          searchNotes: () => [],
+          setNoteRawFallback: () => undefined,
+          setNoteListFallback: () => undefined,
+        },
+      }),
+    );
+    const staleRes = await staleBus.executeToolCall(
+      { id: 'stale-1', name: 'records.search_fulltext', args: { query: '笔记' } },
+      makeContext(),
+    );
+    expect(staleRes.kind).toBe('ok');
+    if (staleRes.kind === 'ok') {
+      expect((staleRes.data as { indexMayBeStale?: boolean }).indexMayBeStale).toBe(true);
+    }
+    // AI-075: same snapshot generation skips duplicate sync
+    await staleBus.executeToolCall(
+      { id: 'stale-2', name: 'records.search_fulltext', args: { query: '笔记' } },
+      makeContext(),
+    );
+    await staleBus.executeToolCall(
+      { id: 'stale-3', name: 'records.search_fulltext', args: { query: '笔记' } },
+      makeContext(),
+    );
+    expect(syncCalls).toBe(2);
+    gen = 2;
+    await staleBus.executeToolCall(
+      { id: 'stale-4', name: 'records.search_fulltext', args: { query: '笔记' } },
+      makeContext(),
+    );
+    expect(syncCalls).toBe(3);
+    staleWarn.mockRestore();
+
+    // AI-013: profile_revision_proposals audit for deleted profile field is hidden conservatively
+    const memDb = new Database(':memory:');
+    ensureSchema(memDb);
+    const memRepo = createAgentMemoryRepository(memDb);
+    memRepo.proposeProfileRevision({
+      id: 'prop-orphan',
+      fieldKey: 'deleted_secret_field',
+      proposedValue: '敏感修订明文',
+      rationale: '测已删字段保守隐藏',
+      evidenceRefs: [{ sourceType: 'journal', sourceId: 'j1', date: '2026-10-01' }],
+      confidence: 0.8,
+    });
+    const auditBus = createAgentToolRegistry(
+      createReadTools({ getSnapshot: buildSampleSnapshot, memoryRepo: memRepo }),
+    );
+    const orphanAudit = await auditBus.executeToolCall(
+      { id: 'aud-orphan', name: 'memory.audit_list', args: { targetTable: 'profile_revision_proposals' } },
+      makeContext(),
+    );
+    expect(orphanAudit.kind).toBe('ok');
+    if (orphanAudit.kind === 'ok') {
+      expect((orphanAudit.data as { items: unknown[] }).items).toEqual([]);
+    }
+    memDb.close();
+
+    // AI-187: chat.search_history also excludes session with incognito: true
+    const chatDb = buildSampleSnapshot();
+    chatDb.aiChatSessions = [
+      {
+        id: 'sess-inc-flag',
+        title: '隐身会话',
+        source: 'ai-assistant',
+        createdAt: '2026-10-01T00:00:00.000Z',
+        updatedAt: '2026-10-01T00:00:00.000Z',
+        archivedAt: null,
+        incognito: true,
+      } as unknown as NonNullable<DBData['aiChatSessions']>[number],
+    ];
+    chatDb.aiChatMessages = [
+      {
+        id: 'msg-inc-flag',
+        sessionId: 'sess-inc-flag',
+        role: 'user',
+        createdAt: '2026-10-01T00:01:00.000Z',
+        status: 'complete',
+        text: '绝密关键词XYZZY',
+        blocks: [{ kind: 'text', text: '绝密关键词XYZZY' }],
+      },
+    ];
+    const chatBus = createAgentToolRegistry(createReadTools({ getSnapshot: () => chatDb }));
+    const chatRes = await chatBus.executeToolCall(
+      { id: 'ch-inc-flag', name: 'chat.search_history', args: { query: 'XYZZY' } },
+      makeContext(),
+    );
+    expect(chatRes.kind).toBe('ok');
+    if (chatRes.kind === 'ok') {
+      expect((chatRes.data as { items: unknown[] }).items).toEqual([]);
+    }
+  });
 });

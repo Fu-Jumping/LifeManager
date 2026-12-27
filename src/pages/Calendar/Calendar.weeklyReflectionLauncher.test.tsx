@@ -541,4 +541,59 @@ describe('CalendarPage weekly reflection launcher', () => {
       expect(screen.queryByTestId('weekly-reflection-letter-view-letter-1')).not.toBeInTheDocument();
     });
   });
+
+  it('AI-138: warns on overlapping rolling-window letter and keeps actionBusy locked while conflict modal is open', async () => {
+    const overlappingLetter = createLetter({
+      id: 'letter-overlap',
+      weekStart: '2026-03-09',
+      weekEnd: '2026-03-15',
+      generatedAt: '2026-03-15T12:00:00.000Z',
+      suggestedAction: {
+        title: '早睡打卡',
+        status: 'confirmed',
+        confirmedTaskId: 'task-modified',
+      },
+    });
+    listActiveReflectionLettersMock.mockResolvedValue([overlappingLetter]);
+    (window as any).electronAPI.dbRead.mockResolvedValue(
+      buildCalendarDb({
+        tasks: [
+          {
+            id: 'task-modified',
+            title: '用户已改名的任务',
+            status: 'todo',
+            planDate: '2026-03-16',
+            startDate: '2026-03-16',
+            isDailyPlan: false,
+            timeSpent: 0,
+            createdAt: '2026-03-15T12:00:00.000Z',
+            updatedAt: '2026-03-15T13:00:00.000Z',
+          },
+        ],
+      }),
+    );
+
+    render(
+      <AntdApp>
+        <CalendarPage />
+      </AntdApp>,
+    );
+
+    await openWeeklyReflection();
+    const launcher = await screen.findByTestId('weekly-reflection-launcher-modal', {}, { timeout: 15000 });
+    expect(await within(launcher).findByText(/当前窗口与近期复盘有重叠/)).toBeInTheDocument();
+
+    fireEvent.click(await screen.findByTestId('weekly-reflection-letter-view-letter-overlap'));
+    fireEvent.click(await screen.findByTestId('weekly-reflection-undo-action'));
+
+    expect((await screen.findAllByText('任务已被手动修改，确认强制撤销？')).length).toBeGreaterThan(0);
+    expect(screen.getByTestId('weekly-reflection-undo-action')).toBeDisabled();
+
+    const confirmEl = document.querySelector<HTMLElement>('.calendar-paper-confirm');
+    expect(confirmEl).not.toBeNull();
+    fireEvent.click(within(confirmEl!).getByRole('button', { name: /取\s*消/ }));
+    await waitFor(() => {
+      expect(screen.getByTestId('weekly-reflection-undo-action')).toBeEnabled();
+    });
+  });
 });

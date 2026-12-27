@@ -1,7 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { isImeComposingEvent } from '../../utils/interactionGuards';
 import type { SessionContextReadSummary } from './aiConversationContext';
 import { ChevronDownIcon, EyeOffIcon, FileTextIcon } from './aiWorkbenchIcons';
+import {
+  shouldDeferEscapeToHigherLayer,
+  usePopoverHorizontalClamp,
+} from './usePopoverPlacement';
 
 export interface ChatInfoBarProps {
   sourceLabel?: string | null;
@@ -33,7 +37,15 @@ export const ChatInfoBar = ({
   const [popOpen, setPopOpen] = useState(false);
   const anchorRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const popRef = useRef<HTMLDivElement | null>(null);
   const readCount = contextReads.length;
+  const popShiftX = usePopoverHorizontalClamp({
+    open: popOpen,
+    triggerRef,
+    menuRef: popRef,
+    boundarySelector: '.aiwb-workspace',
+    padding: 8,
+  });
 
   useEffect(() => {
     if (readCount === 0 && popOpen) {
@@ -52,6 +64,9 @@ export const ChatInfoBar = ({
     };
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.isComposing || isImeComposingEvent(event)) {
+        return;
+      }
+      if (shouldDeferEscapeToHigherLayer(event, anchorRef.current, { ignoredDialogSelector: '#ai-context-pop' })) {
         return;
       }
       event.preventDefault();
@@ -103,10 +118,12 @@ export const ChatInfoBar = ({
           {popOpen ? (
             <div
               id="ai-context-pop"
+              ref={popRef}
               className="aiwb-ctx-pop aiwb-scroll"
               data-testid="ai-context-pop"
               role="dialog"
               aria-label="已查阅本机记录明细"
+              style={popShiftX !== 0 ? ({ '--aiwb-popover-shift-x': `${popShiftX}px` } as CSSProperties) : undefined}
             >
               <div className="aiwb-ctx-pop__head">
                 <span>本轮会话查阅来源</span>

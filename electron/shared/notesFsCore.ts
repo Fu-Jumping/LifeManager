@@ -83,7 +83,7 @@ const isSameResolvedPath = (leftPath: string, rightPath: string): boolean => {
     : resolvedLeft === resolvedRight;
 };
 
-const isCaseOnlyRename = (sourcePath: string, targetPath: string): boolean => {
+export const isCaseOnlyRename = (sourcePath: string, targetPath: string): boolean => {
   if (process.platform !== 'win32' && process.platform !== 'darwin') {
     return false;
   }
@@ -717,6 +717,26 @@ const normalizeVisitedRealDir = async (dirPath: string): Promise<string> => {
   return isCaseInsensitivePlatform() ? realDir.toLowerCase() : realDir;
 };
 
+const isRealPathWithinRoot = async (candidatePath: string, rootPath: string): Promise<boolean> => {
+  if (!isPathWithinRoot(candidatePath, rootPath)) {
+    return false;
+  }
+  if (typeof fs.realpath !== 'function') {
+    return true;
+  }
+  try {
+    const [realRoot, realCandidate] = await Promise.all([
+      fs.realpath(rootPath),
+      fs.realpath(candidatePath),
+    ]);
+    const normalizedRoot = isCaseInsensitivePlatform() ? realRoot.toLowerCase() : realRoot;
+    const normalizedCandidate = isCaseInsensitivePlatform() ? realCandidate.toLowerCase() : realCandidate;
+    return isPathWithinRoot(normalizedCandidate, normalizedRoot);
+  } catch {
+    return false;
+  }
+};
+
 const collectSearchResults = async (
   dirPath: string,
   rootPath: string,
@@ -726,6 +746,9 @@ const collectSearchResults = async (
   visitedRealDirs: Set<string> = new Set(),
 ): Promise<ScoredNoteSearchResult[]> => {
   if (depth > MAX_NOTES_TREE_DEPTH) {
+    return [];
+  }
+  if (!(await isRealPathWithinRoot(dirPath, rootPath))) {
     return [];
   }
   const realDirKey = await normalizeVisitedRealDir(dirPath);
@@ -760,6 +783,7 @@ const collectSearchResults = async (
     if (typeof entry.isSymbolicLink === 'function' && entry.isSymbolicLink()) continue;
 
     const fullPath = path.join(dirPath, entry.name);
+    if (!(await isRealPathWithinRoot(fullPath, rootPath))) continue;
 
     if (entry.isDirectory()) {
       results.push(...await collectSearchResults(fullPath, rootPath, normalizedQuery, tokens, depth + 1, visitedRealDirs));
@@ -887,8 +911,12 @@ export const buildFileTree = async (
   dirPath: string,
   depth = 0,
   visitedRealDirs: Set<string> = new Set(),
+  rootPath: string = dirPath,
 ): Promise<FileNode[]> => {
   if (depth > MAX_NOTES_TREE_DEPTH) {
+    return [];
+  }
+  if (!(await isRealPathWithinRoot(dirPath, rootPath))) {
     return [];
   }
   const realDirKey = await normalizeVisitedRealDir(dirPath);
@@ -922,6 +950,7 @@ export const buildFileTree = async (
     if (!entry.isDirectory() && !entry.isFile()) continue;
 
     const fullPath = path.join(dirPath, entry.name);
+    if (!(await isRealPathWithinRoot(fullPath, rootPath))) continue;
     let stat: { mtimeMs?: number } | null = null;
     try {
       stat = await fs.stat(fullPath);
@@ -937,7 +966,7 @@ export const buildFileTree = async (
     };
 
     if (entry.isDirectory()) {
-      node.children = await buildFileTree(fullPath, depth + 1, visitedRealDirs);
+      node.children = await buildFileTree(fullPath, depth + 1, visitedRealDirs, rootPath);
     }
 
     nodes.push(node);

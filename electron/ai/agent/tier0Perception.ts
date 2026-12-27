@@ -96,8 +96,8 @@ const DISTRESSED_FAST_PATH_GUIDANCE =
 const STRESSED_FAST_PATH_GUIDANCE =
   '用户当前带有明显压力、疲惫或焦虑感，请保持轻松、温和且减压的回应方式，避免施加额外效率压迫感。';
 
-const CRISIS_EXEMPT_CONTEXT_PATTERN =
-  /(?:心理课|课程笔记|笔记里关于|自杀干预|危机干预(?:步骤|流程|方法|课程|资料)|笑死我了|差点以为|挂科我就|(?:(?:绝对|肯定|当然|并|才|也)?不会|没有想过|不是要)(?:自杀|轻生|自残|自伤|寻死))/u;
+const CRISIS_EXEMPT_PHRASE_PATTERN =
+  /(?:心理课笔记里关于自杀干预|心理课|课程笔记|笔记里关于|自杀干预|危机干预(?:步骤|流程|方法|课程|资料)|笑死我了|差点以为[^，。！？!?；;\n]{0,12}(?:写?遗书|死了?|跳楼)|挂科我就[^，。！？!?；;\n]{0,8}(?:真?想?死了?|完蛋|崩溃)|(?:(?:绝对|肯定|当然|并|才|也)?不会|没有想过|不是要)(?:自杀|轻生|自残|自伤|寻死))/gu;
 
 const CRISIS_PATTERNS: readonly RegExp[] = [
   /(?:自杀|轻生|自残|自伤|割腕|跳楼|跳河|跳桥|烧炭|吞药|写遗书|遗书|寻死)/u,
@@ -139,8 +139,11 @@ const DEICTIC_TARGET_PATTERN =
 const GENERIC_QUESTION_HOWTO_PATTERN =
   /(?:怎么|如何|怎样|为什么|为何|能不能|可不可以|可以吗|是不是|是否|什么是|\b(?:how\s+to|how\s+do|what\s+is|why\s+does|can\s+i)\b)/iu;
 
-const GREETING_OR_CHITCHAT_ONLY_PATTERN =
-  /^(?:你好|您好|嗨|哈喽|早安|早上好|上午好|中午好|下午好|晚上好|晚安|在吗|在不在|谢谢(?:你|您|啦)?|多谢|感谢(?:你|您)?|辛苦了|拜拜|再见|好的|好哒|收到|明白|ok|okay|hi|hello|hey|good\s+(?:morning|afternoon|evening|night)|thanks|thank\s+you|bye|got\s+it)[!！?？。.,，~～\s]*$/iu;
+const PURE_GREETING_OR_FAREWELL_PATTERN =
+  /^(?:你好|您好|嗨|哈喽|早安|早上好|上午好|中午好|下午好|晚上好|晚安|在吗|在不在|谢谢(?:你|您|啦)?|多谢|感谢(?:你|您)?|辛苦了|拜拜|再见|hi|hello|hey|good\s+(?:morning|afternoon|evening|night)|thanks|thank\s+you|bye)[!！?？。.,，~～\s]*$/iu;
+
+const FIRST_TURN_ACK_ONLY_PATTERN =
+  /^(?:好的|好哒|收到|明白|ok|okay|got\s+it)[!！?？。.,，~～\s]*$/iu;
 
 const TIMEZONE_SUFFIX_PATTERN = /(?:Z|[+-]\d{2}:?\d{2})$/i;
 const WEEKDAY_LABELS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'] as const;
@@ -220,9 +223,13 @@ export const detectEmotionLevel = (input: string): AgentEmotionLevel => {
     return 'neutral';
   }
 
+  const clauses = normalized
+    .split(/([。！？!?；;\n，,]+)/u)
+    .map((part, idx) => (idx % 2 === 1 ? part : part.replace(CRISIS_EXEMPT_PHRASE_PATTERN, '')));
+  const strippedForCrisis = clauses.join('');
   if (
-    !CRISIS_EXEMPT_CONTEXT_PATTERN.test(normalized)
-    && CRISIS_PATTERNS.some((pattern) => pattern.test(normalized))
+    clauses.some((part, idx) => idx % 2 === 0 && CRISIS_PATTERNS.some((pattern) => pattern.test(part)))
+    || CRISIS_PATTERNS.some((pattern) => pattern.test(strippedForCrisis))
   ) {
     return 'crisis';
   }
@@ -398,8 +405,12 @@ export const routeTier0 = (
     };
   }
 
-  // 3. 简单寒暄/致谢直接走 fast_path。
-  if (GREETING_OR_CHITCHAT_ONLY_PATTERN.test(normalized)) {
+  // 3. 简单寒暄/致谢直接走 fast_path；「好的/好哒/收到/明白/ok/okay」仅在无历史的首轮走 fast_path，
+  //    多轮语境下很可能是在确认助手刚发起的写操作提议，必须进入 agent_loop 挂载工具。
+  const isFastPathGreeting =
+    PURE_GREETING_OR_FAREWELL_PATTERN.test(normalized)
+    || (options.hasHistory !== true && FIRST_TURN_ACK_ONLY_PATTERN.test(normalized));
+  if (isFastPathGreeting) {
     return {
       route: 'fast_path',
       ...(emotionLevel === 'distressed'

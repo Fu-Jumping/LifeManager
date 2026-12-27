@@ -9,6 +9,7 @@ import {
 import {
   assertValidMoveTarget,
   cleanupNotesMetaOnDelete,
+  isCaseOnlyRename,
   isMarkdownFileName,
   migrateNotesMetaOnPathChange,
   NOTES_META_DIR,
@@ -16,6 +17,8 @@ import {
   resolveAndValidateTargetPath,
   resolvePathInRoot as defaultResolvePathInRoot,
   searchNotes,
+  validateNoteSegmentName,
+  writeMergedNotesMetaToRoot,
   writeNotesMetaToRoot,
   type NoteMetaEntry,
   type NotesLibraryMeta,
@@ -69,8 +72,82 @@ export interface NotesTrashManifest {
 export const NOTES_TRASH_MANIFEST_FILE = 'trash-manifest.json';
 export const NOTES_UNDO_INLINE_MAX_BYTES = 128 * 1024;
 export const NOTES_UNDO_SNAPSHOT_DIR = 'undo-snapshots';
+export const NOTES_UNDO_SNAPSHOT_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+export const NOTES_UNDO_SNAPSHOT_MAX_COUNT = 50;
+export const NOTES_UNDO_SNAPSHOT_MAX_TOTAL_BYTES = 50 * 1024 * 1024;
+const UNDO_SNAPSHOT_FILE_RE = /^snap_[a-f0-9]+\.md$/;
 /** 单篇笔记读写、OCC 哈希与撤销快照的安全字节上限（5 MiB，与 notesFsCore 检索上限保持一致）。 */
 export const MAX_NOTE_FILE_BYTES = 5 * 1024 * 1024;
+
+export const renameCaseOnlyWithTemp = async (
+  sourcePath: string,
+  targetPath: string,
+): Promise<void> => {
+  const tempTarget = path.join(path.dirname(targetPath), `.~lm-${randomUUID().slice(0, 8)}`);
+  await fs.rename(sourcePath, tempTarget);
+  try {
+    await fs.rename(tempTarget, targetPath);
+  } catch (renameErr) {
+    await fs.rename(tempTarget, sourcePath).catch(() => undefined);
+    throw renameErr;
+  }
+};
+
+const pruneNotesUndoSnapshots = async (
+  snapshotDir: string,
+  protectedFileName?: string,
+  nowMs = Date.now(),
+): Promise<void> => {
+  let entries;
+  try {
+    entries = await fs.readdir(snapshotDir, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  const candidates: Array<{ name: string; fullPath: string; mtimeMs: number; size: number }> = [];
+  for (const entry of entries) {
+    if (!entry.isFile() || entry.isSymbolicLink() || !UNDO_SNAPSHOT_FILE_RE.test(entry.name)) {
+      continue;
+    }
+    const fullPath = path.join(snapshotDir, entry.name);
+    try {
+      const stat = await fs.lstat(fullPath);
+      if (stat.isSymbolicLink() || !stat.isFile()) {
+        continue;
+      }
+      candidates.push({
+        name: entry.name,
+        fullPath,
+        mtimeMs: stat.mtimeMs,
+        size: stat.size,
+      });
+    } catch {
+      // ignore disappearing snapshot file
+    }
+  }
+  candidates.sort((a, b) => a.mtimeMs - b.mtimeMs);
+  let remainingCount = candidates.length;
+  let remainingBytes = candidates.reduce((sum, item) => sum + item.size, 0);
+  for (const item of candidates) {
+    if (item.name === protectedFileName) {
+      continue;
+    }
+    const expired = nowMs - item.mtimeMs > NOTES_UNDO_SNAPSHOT_MAX_AGE_MS;
+    const overLimits =
+      remainingCount > NOTES_UNDO_SNAPSHOT_MAX_COUNT
+      || remainingBytes > NOTES_UNDO_SNAPSHOT_MAX_TOTAL_BYTES;
+    if (!expired && !overLimits) {
+      continue;
+    }
+    try {
+      await fs.unlink(item.fullPath);
+      remainingCount -= 1;
+      remainingBytes -= item.size;
+    } catch {
+      // best-effort snapshot cleanup
+    }
+  }
+};
 
 export class NoteFileTooLargeError extends Error {
   readonly relativePath: string;
@@ -142,11 +219,51 @@ export const writeNotesUndoContentSnapshot = async (
   if (Buffer.byteLength(previousContent, 'utf8') <= NOTES_UNDO_INLINE_MAX_BYTES) {
     return { previousContent };
   }
+  const resolvedRoot = path.resolve(rootPath);
+  const snapshotDir = path.join(resolvedRoot, NOTES_META_DIR, NOTES_UNDO_SNAPSHOT_DIR);
+  const preCheck = await assertNoSymlinkSegments(resolvedRoot, snapshotDir);
+  if (!preCheck.ok) {
+    throw new Error(preCheck.reason);
+  }
+  await fs.mkdir(snapshotDir, { recursive: true });
+  const postCheck = await assertNoSymlinkSegments(resolvedRoot, snapshotDir);
+  if (!postCheck.ok) {
+    throw new Error(postCheck.reason);
+  }
+  const realRoot = await fs.realpath(resolvedRoot);
+  const realSnapshotDir = await fs.realpath(snapshotDir);
+  if (!isWithinResolvedRoot(realSnapshotDir, realRoot)) {
+    throw new Error('撤销快照目录越界，已拒绝写入');
+  }
   const snapshotId = `snap_${randomUUID().replace(/-/g, '')}`;
-  const snapshotDir = path.join(rootPath, NOTES_META_DIR, NOTES_UNDO_SNAPSHOT_DIR);
-  const snapshotFile = path.join(snapshotDir, `${snapshotId}.md`);
+  const snapshotFileName = `${snapshotId}.md`;
+  const snapshotFile = path.join(snapshotDir, snapshotFileName);
   await atomicWriteFileSafe(snapshotFile, previousContent);
+  await pruneNotesUndoSnapshots(snapshotDir, snapshotFileName);
   return { previousContentSnapshotId: snapshotId };
+};
+
+const isSafeTrashRelativePath = (rawRel: string): string | null => {
+  const trimmed = rawRel.trim();
+  if (!trimmed || trimmed.includes('\0') || path.isAbsolute(trimmed) || /^[a-zA-Z]:/.test(trimmed) || /^[/\\]/.test(trimmed)) {
+    return null;
+  }
+  const normalized = toPosixRelativePath(trimmed);
+  if (normalized.endsWith('/')) {
+    return null;
+  }
+  const segments = normalized.split('/');
+  if (segments.length === 0) {
+    return null;
+  }
+  for (const segment of segments) {
+    try {
+      validateNoteSegmentName(segment);
+    } catch {
+      return null;
+    }
+  }
+  return segments.join('/');
 };
 
 export const readTrashManifests = async (
@@ -164,10 +281,14 @@ export const readTrashManifests = async (
   }
   const items: Array<{ manifest: NotesTrashManifest; bucketDir: string; payloadPath: string }> = [];
   for (const entry of buckets) {
-    if (!entry.isDirectory()) continue;
+    if (!entry.isDirectory() || entry.isSymbolicLink()) continue;
     const bucketDir = path.join(trashRoot, entry.name);
     const manifestPath = path.join(bucketDir, NOTES_TRASH_MANIFEST_FILE);
     try {
+      const manifestStat = await fs.lstat(manifestPath).catch(() => null);
+      if (!manifestStat || manifestStat.isSymbolicLink() || !manifestStat.isFile()) {
+        continue;
+      }
       const raw = await fs.readFile(manifestPath, 'utf8');
       const parsed = JSON.parse(raw) as Partial<NotesTrashManifest>;
       if (
@@ -178,8 +299,15 @@ export const readTrashManifests = async (
       ) {
         continue;
       }
-      const normalizedRel = toPosixRelativePath(parsed.relativePath);
-      const payloadPath = path.join(bucketDir, ...normalizedRel.split('/'));
+      const normalizedRel = isSafeTrashRelativePath(parsed.relativePath);
+      if (!normalizedRel) {
+        continue;
+      }
+      const payloadPath = path.resolve(bucketDir, ...normalizedRel.split('/'));
+      const relFromBucket = path.relative(path.resolve(bucketDir), payloadPath);
+      if (!relFromBucket || relFromBucket.startsWith('..') || path.isAbsolute(relFromBucket)) {
+        continue;
+      }
       if (!(await pathExists(payloadPath))) {
         continue;
       }
@@ -326,6 +454,15 @@ export const resolveSafeNotesTarget = async (
 
   if (relSegments.some((seg) => seg === '..' || seg.startsWith('.'))) {
     return { ok: false, outcome: pathDenied('禁止访问以点号开头的隐藏目录或隐藏文件') };
+  }
+
+  for (const seg of relSegments) {
+    try {
+      validateNoteSegmentName(seg);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : '目标路径包含非法字符或保留设备名';
+      return { ok: false, outcome: pathDenied(msg) };
+    }
   }
 
   if (relativeNative === '' && !options.allowRoot) {
@@ -993,7 +1130,9 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
       const limit = args.limit as number;
 
       if (deps.ftsRepo && (deps.isNotesFtsInitialized ? deps.isNotesFtsInitialized() : true)) {
-        const ftsHits = deps.ftsRepo
+        const rawRoot = await deps.getNotesRoot();
+        const resolvedRoot = path.resolve(rawRoot);
+        const ftsCandidates = deps.ftsRepo
           .searchNotes({ query, limit })
           .filter((item) => isSafeRelativeNotePath(item.notePath))
           .map((item) => ({
@@ -1004,6 +1143,21 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
             score: item.score,
             matchSource: item.matchSource,
           }));
+        const ftsHits: typeof ftsCandidates = [];
+        for (const hit of ftsCandidates) {
+          const absPath = path.resolve(resolvedRoot, ...hit.relativePath.split('/'));
+          if (!isWithinResolvedRoot(absPath, resolvedRoot)) {
+            continue;
+          }
+          try {
+            const stat = await fs.lstat(absPath);
+            if (!stat.isSymbolicLink() && stat.isFile()) {
+              ftsHits.push(hit);
+            }
+          } catch {
+            // Skip stale FTS entry whose backing note no longer exists on disk
+          }
+        }
         if (ftsHits.length > 0) {
           return {
             kind: 'ok',
@@ -2043,16 +2197,27 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
               ],
               customOccToken: computeSha256(JSON.stringify(previousMeta)),
               execute: async () => {
-                const nextDocs = toPosixMetaDocs(currentMeta);
-                if (nextTags.length === 0 && !nextStarred) {
-                  delete nextDocs[resolved.relativePath];
-                } else {
-                  nextDocs[resolved.relativePath] = {
-                    tags: nextTags,
-                    ...(nextStarred ? { starred: true } : {}),
+                const liveMetaBeforeWrite = await readNotesMetaFromRoot(resolved.rootPath);
+                const liveEntry = readMetaEntryForPosixPath(liveMetaBeforeWrite, resolved.relativePath);
+                const expectedToken = computeSha256(JSON.stringify(previousMeta));
+                if (computeSha256(JSON.stringify(liveEntry)) !== expectedToken) {
+                  return {
+                    kind: 'blocked',
+                    code: 'version_conflict',
+                    message: '目标笔记的标签或星标在你确认期间发生了变化，为避免覆盖最新修改，请重新查看后再试。',
+                    recoverable: false,
                   };
                 }
-                await writeNotesMetaToRoot(resolved.rootPath, { version: 1, docs: nextDocs });
+                const nextEntry: NoteMetaEntry | null = nextTags.length === 0 && !nextStarred
+                  ? null
+                  : {
+                      tags: nextTags,
+                      ...(nextStarred ? { starred: true } : {}),
+                    };
+                await writeMergedNotesMetaToRoot(resolved.rootPath, {
+                  version: 1,
+                  docs: { [resolved.relativePath]: nextEntry },
+                });
 
                 deps.ftsRepo?.upsertNoteIndex({
                   notePath: resolved.relativePath,
@@ -2312,9 +2477,10 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
           }
         }
 
-        const isCaseOnlyRename =
-          sourceResolved.relativePath.toLowerCase() === targetResolved.relativePath.toLowerCase()
-          && sourceResolved.relativePath !== targetResolved.relativePath;
+        const caseOnlyRename = isCaseOnlyRename(
+          sourceResolved.resolvedPath,
+          targetResolved.resolvedPath,
+        );
         let autoCreateTargetParent = false;
 
         try {
@@ -2322,7 +2488,7 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
         } catch (error) {
           const code = (error as { code?: string })?.code;
           const msg = error instanceof Error ? error.message : '移动或重命名目标不合法';
-          if (code === 'TARGET_ALREADY_EXISTS' && isCaseOnlyRename) {
+          if (code === 'TARGET_ALREADY_EXISTS' && caseOnlyRename) {
             // Windows / macOS 大小写不敏感文件系统上的仅大小写改名合法放行，落盘时走两步临时名迁移。
           } else if (code === 'TARGET_PARENT_MISSING' && toolName === 'notes.move') {
             autoCreateTargetParent = true;
@@ -2359,7 +2525,7 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
             notePath: file.relativePath,
             expectedContentHash: file.contentHash,
           })),
-          ...(!isCaseOnlyRename
+          ...(!caseOnlyRename
             ? [{
                 collection: 'notes' as const,
                 entityId: targetResolved.relativePath,
@@ -2369,7 +2535,7 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
             : []),
         ];
         const srcFp = await computePathTreeFingerprint(sourceResolved.resolvedPath, sourceResolved.rootPath);
-        const dstExists = isCaseOnlyRename ? false : await pathExists(targetResolved.resolvedPath);
+        const dstExists = caseOnlyRename ? false : await pathExists(targetResolved.resolvedPath);
         const customOccToken = computeSha256(JSON.stringify({ srcFp, dstExists }));
 
         return {
@@ -2400,15 +2566,11 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
               if (!targetSymlinkCheck.ok) {
                 return pathDenied(targetSymlinkCheck.reason);
               }
-              if (isCaseOnlyRename) {
-                const tempTarget = `${targetResolved.resolvedPath}.lm-case-rename-${randomUUID().slice(0, 8)}`;
-                await fs.rename(sourceResolved.resolvedPath, tempTarget);
-                try {
-                  await fs.rename(tempTarget, targetResolved.resolvedPath);
-                } catch (renameErr) {
-                  await fs.rename(tempTarget, sourceResolved.resolvedPath).catch(() => undefined);
-                  throw renameErr;
-                }
+              if (caseOnlyRename) {
+                await renameCaseOnlyWithTemp(
+                  sourceResolved.resolvedPath,
+                  targetResolved.resolvedPath,
+                );
               } else {
                 await fs.rename(sourceResolved.resolvedPath, targetResolved.resolvedPath);
               }
@@ -2899,12 +3061,24 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
               ],
               customOccToken,
               execute: async () => {
+                const payloadSymlinkCheck = await assertNoSymlinkSegments(
+                  matched.bucketDir,
+                  matched.payloadPath,
+                );
+                if (!payloadSymlinkCheck.ok) {
+                  return pathDenied(payloadSymlinkCheck.reason);
+                }
                 const payloadStat = await fs.lstat(matched.payloadPath).catch(() => null);
                 if (!payloadStat || payloadStat.isSymbolicLink()) {
                   return pathDenied('回收目录中的目标文件异常或包含符号链接，已拒绝恢复');
                 }
                 if (payloadStat.isFile() && payloadStat.size > MAX_NOTE_FILE_BYTES) {
                   return noteTooLargeOutcome();
+                }
+                const realBucketDir = await fs.realpath(matched.bucketDir);
+                const realPayload = await fs.realpath(matched.payloadPath);
+                if (!isWithinResolvedRoot(realPayload, realBucketDir)) {
+                  return pathDenied('回收目录中的目标路径越界，已拒绝恢复');
                 }
                 const parentSafe = await ensureSafeNotesParentDir(
                   targetResolved.rootPath,
@@ -2927,11 +3101,12 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
                 const origPrefix = matched.manifest.relativePath;
                 for (const [oldKey, metaEntry] of Object.entries(matched.manifest.previousMetaDocs ?? {})) {
                   const posixOld = toPosixRelativePath(oldKey);
+                  if (posixOld !== origPrefix && !posixOld.startsWith(`${origPrefix}/`)) {
+                    continue;
+                  }
                   const mappedKey = posixOld === origPrefix
                     ? targetResolved.relativePath
-                    : posixOld.startsWith(`${origPrefix}/`)
-                      ? `${targetResolved.relativePath}${posixOld.slice(origPrefix.length)}`
-                      : posixOld;
+                    : `${targetResolved.relativePath}${posixOld.slice(origPrefix.length)}`;
                   nextDocs[mappedKey] = {
                     tags: [...(metaEntry.tags ?? [])],
                     ...(metaEntry.starred ? { starred: true } : {}),

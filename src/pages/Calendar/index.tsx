@@ -86,11 +86,19 @@ const SemesterConfigModal = lazy(() => import('./components/SemesterConfigModal'
 
 const LAYER_STORAGE_KEY = 'calendarLayerVisibility';
 
+export interface CalendarAIContextState {
+  activeDate: string;
+  weekStart: string;
+  weekEnd: string;
+  contextSummary: string;
+}
+
 interface CalendarPageProps {
   onOpenAIAssistant?: (request: AIAssistantLaunchRequest) => void;
   onOpenTaskInManager?: (taskId: string) => void;
   restoreState?: AIAssistantCalendarSourceState | null;
   onRestoreStateApplied?: () => void;
+  onAIContextStateChange?: (state: CalendarAIContextState | null) => void;
 }
 
 const DEFAULT_LAYERS: Record<CalendarLayerKey, boolean> = {
@@ -118,6 +126,7 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
   onOpenTaskInManager,
   restoreState,
   onRestoreStateApplied,
+  onAIContextStateChange,
 }) => {
   const initialRestoredDate = restoreState?.viewedDate && isValidCalendarDate(restoreState.viewedDate)
     ? restoreState.viewedDate
@@ -1114,16 +1123,18 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
     setIsReflectionLauncherVisible(true);
   };
 
-  const openAIAssistant = () => {
-    if (!onOpenAIAssistant || !data) return;
+  const calendarAIContextState = useMemo<CalendarAIContextState | null>(() => {
+    if (!data) return null;
     const studyTasks = weekTasks.filter((task) => task.scene === 'study');
-    onOpenAIAssistant(buildAIAssistantLaunchRequest('calendar', {
-      initialIntent: 'coach',
-      activeDate: weekStart.format('YYYY-MM-DD'),
-      suggestedInput: '请结合本周课程、任务和周回顾，帮我分析安排、找风险并给后续建议：\n\n',
+    const weekStartText = weekStart.format('YYYY-MM-DD');
+    const weekEndText = weekEnd.format('YYYY-MM-DD');
+    return {
+      activeDate: currentDate.format('YYYY-MM-DD'),
+      weekStart: weekStartText,
+      weekEnd: weekEndText,
       contextSummary: buildCalendarAIContextSummary({
-        weekStart: weekStart.format('YYYY-MM-DD'),
-        weekEnd: weekEnd.format('YYYY-MM-DD'),
+        weekStart: weekStartText,
+        weekEnd: weekEndText,
         semesterName: currentSemester?.name,
         currentWeekNumber: inSemester ? weekNum : null,
         weeklyCourseCount: activeCourses.length,
@@ -1136,10 +1147,24 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
           .map((task) => `${task.title}（${task.planDate ?? task.startDate}）`),
         hasWeeklyReview: Boolean(data.weeklyReviews.some((review) => (
           !review.deletedAt
-          && review.startDate === weekStart.format('YYYY-MM-DD')
-          && review.endDate === weekEnd.format('YYYY-MM-DD')
+          && review.startDate === weekStartText
+          && review.endDate === weekEndText
         ))),
       }),
+    };
+  }, [activeCourses.length, currentDate, currentSemester?.name, data, inSemester, weekEnd, weekNum, weekStart, weekTasks]);
+
+  useEffect(() => {
+    onAIContextStateChange?.(calendarAIContextState);
+  }, [calendarAIContextState, onAIContextStateChange]);
+
+  const openAIAssistant = () => {
+    if (!onOpenAIAssistant || !data || !calendarAIContextState) return;
+    onOpenAIAssistant(buildAIAssistantLaunchRequest('calendar', {
+      initialIntent: 'coach',
+      activeDate: weekStart.format('YYYY-MM-DD'),
+      suggestedInput: '请结合本周课程、任务和周回顾，帮我分析安排、找风险并给后续建议：\n\n',
+      contextSummary: calendarAIContextState.contextSummary,
       sourceState: { viewedDate: currentDate.format('YYYY-MM-DD') },
     }));
   };

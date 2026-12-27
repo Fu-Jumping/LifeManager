@@ -9,6 +9,7 @@ import type {
   AgentCircadianWindow,
   AgentEmotionLevel,
   AgentExpectedVersion,
+  AgentPendingActionDraft,
   AgentReasoningStep,
   AgentRunDiagnostics,
   AgentRunError,
@@ -127,6 +128,9 @@ export interface AgentLoopDeps {
     versions: readonly AgentExpectedVersion[],
     ctx?: { runId: string; sessionId: string },
   ) => Promise<AgentExpectedVersion[]>;
+  refreshCustomOccToken?: (
+    draft: AgentPendingActionDraft,
+  ) => Promise<string | undefined>;
   getDynamicAllowedTools?: (runId: string) => ReadonlySet<string> | undefined;
   /** 本轮通过 `tools.load_extra` 动态按需加载的扩展工具名集合（保持加载顺序以尾部追加）。 */
   getDynamicExtraToolNames?: (runId: string) => ReadonlySet<string> | undefined;

@@ -1,9 +1,12 @@
+import { buildFocusDayRecords, resolveFocusTaskTargetId } from '../../../../src/commands/focus';
 import {
   applyManualProjectStatus,
   getProjectStatus,
   isProjectTask,
+  resolveProjectStartDate,
   syncProjectTask,
 } from '../../../../src/services/projectRules';
+import { matchesRecurringTaskOnDate } from '../../../../src/services/recurringTasks';
 import {
   TASK_FIELD_LABELS,
   TASK_STATUS_LABELS,
@@ -21,13 +24,14 @@ import type {
   ProgressRecord,
   ProjectKind,
   Task,
+  TaskOccurrenceRecord,
   TaskQuadrant,
   TaskScene,
   TaskStatus,
 } from '../../../../src/types';
 import { clampDaysCount } from '../../../../src/utils/dayCountProgress';
 import { formatLogicalDate, normalizeDayStartHour } from '../../../../src/utils/logicalDate';
-import { toMinutes } from '../../../../src/utils/progressTime';
+import { MAX_SAFE_PROGRESS_VALUE, toMinutes } from '../../../../src/utils/progressTime';
 import { containsSensitiveCredential } from '../../memory/memoryGuards';
 import { resolveLogicalTodayDate } from '../readTools';
 import {
@@ -58,6 +62,146 @@ import {
 import type { AgentRegisteredTool } from '../toolContract';
 import type { DbWriteToolFactory } from '../toolMiddleware';
 import { serializeTypedUndoToken } from '../undoTypes';
+
+const getTaskProgressUnitType = (task: Task): ProgressRecord['unitType'] | null => {
+  if (!isProjectTask(task) || !task.progressConfig) {
+    return null;
+  }
+  if (task.progressConfig.unit === '天') return 'day';
+  return task.progressConfig.type === 'time' ? 'minute' : 'count';
+};
+
+const hasRecurringScheduleChanged = (prev: Task, next: Task): boolean =>
+  prev.startDate !== next.startDate
+  || prev.planDate !== next.planDate
+  || JSON.stringify(prev.recurringRule ?? null) !== JSON.stringify(next.recurringRule ?? null);
+
+/**
+ * 统一处理任务更新后的副表对账与周期母任务保护（供 `task.updateFields` 与 `tasks.batch_update` 复用）：
+ * - 非周期任务清空残留 `recurringRule`；
+ * - 周期母任务禁置 `completed`；
+ * - 周期规则变更或退出周期模式时软删孤儿 `taskOccurrences`；
+ * - 任务模式/进度单位变化时软删失配 `progressRecords`；
+ * - 普通有 `timeSpent` 任务转为非天数时间进度型且未传 `currentCount` 时，对齐初始 `currentCount = round(timeSpent)`。
+ */
+export const reconcileUpdatedTaskSideEffects = (
+  draft: DBData,
+  previousTask: Task,
+  updatedTask: Task,
+  changes: Record<string, unknown>,
+  nowIso: string,
+  dayStartHour: number,
+  logicalToday: string,
+): {
+  task: Task;
+  previousTaskOccurrences: TaskOccurrenceRecord[];
+  previousProgressRecords: ProgressRecord[];
+  changedOccurrences: boolean;
+  changedProgress: boolean;
+} => {
+  let nextTask: Task = { ...updatedTask };
+  const startOfWeek: 0 | 1 = draft.settings?.schedule?.startOfWeek === 0 ? 0 : 1;
+
+  if (nextTask.dateMode !== 'recurring' && nextTask.recurringRule !== undefined) {
+    delete nextTask.recurringRule;
+  }
+
+  if (
+    previousTask.dateMode === 'recurring'
+    && !previousTask.occurrenceMeta
+    && !nextTask.occurrenceMeta
+    && nextTask.dateMode === 'recurring'
+    && nextTask.status === 'completed'
+  ) {
+    nextTask = { ...nextTask, status: 'todo' };
+  }
+
+  const incomingProg = changes.progressConfig as NormalizedProgressConfigInput | undefined;
+  if (
+    previousTask.dateMode !== 'progress'
+    && nextTask.dateMode === 'progress'
+    && nextTask.progressConfig?.type === 'time'
+    && nextTask.progressConfig.unit !== '天'
+    && incomingProg?.currentCount === undefined
+    && Number(previousTask.timeSpent || 0) > 0
+    && (nextTask.progressConfig.currentCount || 0) === 0
+  ) {
+    const baselineMinutes = Math.round(Number(previousTask.timeSpent || 0));
+    nextTask = {
+      ...nextTask,
+      timeSpent: baselineMinutes,
+      progressConfig: {
+        ...nextTask.progressConfig,
+        currentCount: baselineMinutes,
+      },
+    };
+    nextTask = {
+      ...syncProjectTask(nextTask, logicalToday, dayStartHour).task,
+      updatedAt: nowIso,
+    };
+  }
+
+  const previousTaskOccurrences: TaskOccurrenceRecord[] = [];
+  let changedOccurrences = false;
+  if (
+    previousTask.dateMode === 'recurring'
+    && !previousTask.occurrenceMeta
+    && !nextTask.occurrenceMeta
+    && Array.isArray(draft.taskOccurrences)
+    && draft.taskOccurrences.length > 0
+    && (nextTask.dateMode !== 'recurring' || hasRecurringScheduleChanged(previousTask, nextTask))
+  ) {
+    draft.taskOccurrences = draft.taskOccurrences.map((record) => {
+      if (record.deletedAt || record.taskId !== nextTask.id) {
+        return record;
+      }
+      if (nextTask.dateMode !== 'recurring') {
+        changedOccurrences = true;
+        previousTaskOccurrences.push(structuredClone(record));
+        return { ...record, updatedAt: nowIso, deletedAt: nowIso };
+      }
+      if (
+        !record.effectiveDate
+        && !matchesRecurringTaskOnDate(nextTask, record.occurrenceDate, { startOfWeek })
+      ) {
+        changedOccurrences = true;
+        previousTaskOccurrences.push(structuredClone(record));
+        return { ...record, updatedAt: nowIso, deletedAt: nowIso };
+      }
+      return record;
+    });
+  }
+
+  const previousProgressRecords: ProgressRecord[] = [];
+  let changedProgress = false;
+  const prevUnitType = getTaskProgressUnitType(previousTask);
+  const nextUnitType = getTaskProgressUnitType(nextTask);
+  if (
+    prevUnitType !== nextUnitType
+    && Array.isArray(draft.progressRecords)
+    && draft.progressRecords.length > 0
+  ) {
+    draft.progressRecords = draft.progressRecords.map((record) => {
+      if (record.taskId !== nextTask.id || record.deletedAt) {
+        return record;
+      }
+      if (nextUnitType !== null && record.unitType === nextUnitType) {
+        return record;
+      }
+      changedProgress = true;
+      previousProgressRecords.push(structuredClone(record));
+      return { ...record, updatedAt: nowIso, deletedAt: nowIso };
+    });
+  }
+
+  return {
+    task: nextTask,
+    previousTaskOccurrences,
+    previousProgressRecords,
+    changedOccurrences,
+    changedProgress,
+  };
+};
 
 export const createTaskWriteTools = (
   factory: DbWriteToolFactory,
@@ -150,7 +294,7 @@ export const createTaskWriteTools = (
       }
       if (dateMode === 'recurring') {
         if (args.endDate !== undefined) {
-          return { ok: false, error: 'recurring 模式不能设置 endDate（如需截止日期请写在 recurringRule.untilDate 中）' };
+          return { ok: false, error: 'recurring 模式不能设置 endDate（如需截止日期请写在 recurringRule.until 中）' };
         }
         if (args.recurringRule === undefined) {
           return { ok: false, error: 'recurring 模式必须提供 recurringRule' };
@@ -219,6 +363,9 @@ export const createTaskWriteTools = (
       const endTime = args.endTime !== undefined ? normalizeClockTime(args.endTime) : undefined;
       if (args.endTime !== undefined && !endTime) {
         return { ok: false, error: 'endTime 必须为有效的 HH:MM' };
+      }
+      if (startTime && endTime && startTime >= endTime) {
+        return { ok: false, error: 'startTime 必须早于 endTime' };
       }
       if (args.description !== undefined && typeof args.description !== 'string') {
         return { ok: false, error: 'description 必须为字符串' };
@@ -486,6 +633,22 @@ export const createTaskWriteTools = (
             ),
           };
         }
+        const mergedOccStart = 'startTime' in changes
+          ? (changes.startTime === null ? undefined : changes.startTime as string | undefined)
+          : (occTarget.existingRecord?.startTimeOverride ?? occTarget.baseTask.startTime);
+        const mergedOccEnd = 'endTime' in changes
+          ? (changes.endTime === null ? undefined : changes.endTime as string | undefined)
+          : (occTarget.existingRecord?.endTimeOverride ?? occTarget.baseTask.endTime);
+        if (mergedOccStart && mergedOccEnd && mergedOccStart >= mergedOccEnd) {
+          return {
+            ok: false,
+            outcome: blockedOutcome(
+              'invalid_args',
+              `开始时间（${mergedOccStart}）必须早于结束时间（${mergedOccEnd}）`,
+              true,
+            ),
+          };
+        }
         const changedLabels = Object.keys(changes).map((key) => TASK_FIELD_LABELS[key] ?? '相关内容');
         return {
           ok: true,
@@ -540,6 +703,38 @@ export const createTaskWriteTools = (
           outcome: blockedOutcome('invalid_args', mergedCheck.error, true),
         };
       }
+      const mergedStart = 'startTime' in changes
+        ? (changes.startTime === null ? undefined : changes.startTime as string | undefined)
+        : target.startTime;
+      const mergedEnd = 'endTime' in changes
+        ? (changes.endTime === null ? undefined : changes.endTime as string | undefined)
+        : target.endTime;
+      if (mergedStart && mergedEnd && mergedStart >= mergedEnd) {
+        return {
+          ok: false,
+          outcome: blockedOutcome(
+            'invalid_args',
+            `开始时间（${mergedStart}）必须早于结束时间（${mergedEnd}）`,
+            true,
+          ),
+        };
+      }
+      const nextDateMode = (changes.dateMode as DateMode | undefined) ?? target.dateMode;
+      if (
+        target.dateMode === 'recurring'
+        && !target.occurrenceMeta
+        && nextDateMode === 'recurring'
+        && changes.status === 'completed'
+      ) {
+        return {
+          ok: false,
+          outcome: blockedOutcome(
+            'invalid_args',
+            '周期母任务本身不能直接标为已完成；请指定具体日期的单日实例（如 taskId:YYYY-MM-DD）或改用 taskOccurrence.upsert。',
+            true,
+          ),
+        };
+      }
 
       const changedLabels = Object.keys(changes).map((key) => TASK_FIELD_LABELS[key] ?? '相关内容');
 
@@ -565,13 +760,23 @@ export const createTaskWriteTools = (
             const dayStartHour = normalizeDayStartHour(draft.settings?.schedule?.dayStartHour);
             const logicalToday = resolveLogicalTodayDate(ctx.nowIso, nowIso, dayStartHour);
 
-            const updatedTask = applyTaskChangesToRecord(
+            const rawUpdatedTask = applyTaskChangesToRecord(
               current,
               changes,
               nowIso,
               dayStartHour,
               logicalToday,
             );
+            const reconciled = reconcileUpdatedTaskSideEffects(
+              draft,
+              previousTask,
+              rawUpdatedTask,
+              changes,
+              nowIso,
+              dayStartHour,
+              logicalToday,
+            );
+            const updatedTask = reconciled.task;
 
             draft.tasks = draft.tasks.map((item, i) => (i === idx ? updatedTask : item));
 
@@ -595,9 +800,10 @@ export const createTaskWriteTools = (
               }
             }
 
-            const changedKeys: Array<keyof DBData> = createdProgressIds.length > 0
-              ? ['tasks', 'progressRecords']
-              : ['tasks'];
+            const changedKeySet = new Set<keyof DBData>(['tasks']);
+            if (reconciled.changedOccurrences) changedKeySet.add('taskOccurrences');
+            if (reconciled.changedProgress || createdProgressIds.length > 0) changedKeySet.add('progressRecords');
+            const changedKeys = [...changedKeySet];
             return {
               changedKeys,
               data: { task: updatedTask },
@@ -607,8 +813,14 @@ export const createTaskWriteTools = (
                 domain: 'tasks',
                 previousSnapshot: previousTask,
                 ...(createdProgressIds.length > 0 ? { createdProgressIds } : {}),
+                ...(reconciled.previousTaskOccurrences.length > 0
+                  ? { previousTaskOccurrences: reconciled.previousTaskOccurrences }
+                  : {}),
+                ...(reconciled.previousProgressRecords.length > 0
+                  ? { previousProgressRecords: reconciled.previousProgressRecords }
+                  : {}),
               }),
-              mutatedCollections: createdProgressIds.length > 0 ? ['tasks', 'progressRecords'] : ['tasks'],
+              mutatedCollections: changedKeys,
             };
           },
         },
@@ -696,10 +908,31 @@ export const createTaskWriteTools = (
         };
       }
 
+      if (target.dateMode === 'recurring' && !target.occurrenceMeta && status === 'completed') {
+        return {
+          ok: false,
+          outcome: blockedOutcome(
+            'invalid_args',
+            '周期母任务本身不能直接标为已完成；请指定具体日期的单日实例（如 taskId:YYYY-MM-DD）或改用 taskOccurrence.upsert。',
+            true,
+          ),
+        };
+      }
+      if (isProjectTask(target) && (status === 'blocked' || status === 'in_review')) {
+        return {
+          ok: false,
+          outcome: blockedOutcome(
+            'invalid_args',
+            '项目进度任务不支持 blocked / in_review 状态；如需暂停或搁置项目，请改用 taskProgress.set_status({ status: "paused" })。',
+            true,
+          ),
+        };
+      }
+
       const dayStartHour = normalizeDayStartHour(snapshot.settings?.schedule?.dayStartHour);
       const logicalToday = resolveLogicalTodayDate(ctx.nowIso, nowIso, dayStartHour);
       if (isProjectTask(target) && status !== 'completed') {
-        const probeTask = applyManualProjectStatus(target, 'in_progress', logicalToday);
+        const probeTask = applyManualProjectStatus(target, 'in_progress', logicalToday, dayStartHour);
         const probeStatus = getProjectStatus(
           { ...probeTask, updatedAt: target.updatedAt },
           logicalToday,
@@ -738,11 +971,15 @@ export const createTaskWriteTools = (
             if (isProjectTask(current)) {
               const previousTask = structuredClone(current);
               const nextProjStatus = status === 'completed' ? 'completed' : 'in_progress';
-              const manuallyUpdated = applyManualProjectStatus(current, nextProjStatus, logicalToday);
+              const manuallyUpdated = applyManualProjectStatus(
+                current,
+                nextProjStatus,
+                logicalToday,
+                dayStartHour,
+              );
               const synced = syncProjectTask(manuallyUpdated, logicalToday, dayStartHour).task;
               const updatedTask: Task = {
                 ...synced,
-                ...(status !== 'completed' && status !== 'todo' ? { status } : {}),
                 updatedAt: writeNowIso,
               };
               draft.tasks = draft.tasks.map((item, i) => (i === idx ? updatedTask : item));
@@ -934,6 +1171,7 @@ export const createTaskWriteTools = (
               };
             }
             const prev = draft.tasks[idx];
+            const deletedAtMs = prev.deletedAt ? Date.parse(prev.deletedAt) : Number.NaN;
             let restored: Task = {
               ...prev,
               deletedAt: null,
@@ -942,20 +1180,64 @@ export const createTaskWriteTools = (
             const changedKeys: Array<keyof DBData> = ['tasks'];
             let createdProgressIds: string[] = [];
             let previousTaskProgressRecords: ProgressRecord[] = [];
+            const dayStartHour = normalizeDayStartHour(draft.settings?.schedule?.dayStartHour);
+            const logicalToday = formatLogicalDate(new Date(writeNowIso), dayStartHour);
+            const taskMap = new Map((draft.tasks ?? []).map((item) => [item.id, item] as const));
             const focusLogs = Array.isArray(draft.focusLogs) ? draft.focusLogs : [];
-            const focusDuration = focusLogs
-              .filter((log) => !log.deletedAt && log.taskId === prev.id && Number(log.duration) > 0)
+            const existingProgress = draft.progressRecords ?? [];
+
+            const activeFocusDuration = focusLogs
+              .filter((log) => (
+                !log.deletedAt
+                && resolveFocusTaskTargetId(log.taskId, taskMap) === prev.id
+                && Number(log.duration) > 0
+              ))
               .reduce((sum, log) => sum + Number(log.duration || 0), 0);
-            if (focusDuration > Number(restored.timeSpent || 0)) {
-              restored = { ...restored, timeSpent: focusDuration };
+            const focusDurationAtDelete = focusLogs
+              .filter((log) => {
+                if (resolveFocusTaskTargetId(log.taskId, taskMap) !== prev.id || !(Number(log.duration) > 0)) {
+                  return false;
+                }
+                const createdMs = log.createdAt ? Date.parse(log.createdAt) : Number.NaN;
+                if (Number.isFinite(deletedAtMs) && Number.isFinite(createdMs) && createdMs > deletedAtMs) {
+                  return false;
+                }
+                if (!log.deletedAt) {
+                  return true;
+                }
+                const logDeletedMs = Date.parse(log.deletedAt);
+                return Number.isFinite(deletedAtMs) && Number.isFinite(logDeletedMs) && logDeletedMs > deletedAtMs;
+              })
+              .reduce((sum, log) => sum + Number(log.duration || 0), 0);
+            const hasTaskFocusLogs = focusLogs.some(
+              (log) => resolveFocusTaskTargetId(log.taskId, taskMap) === prev.id,
+            );
+            const manualTimeSpentBaseline = Math.max(
+              0,
+              Math.round(Number(prev.timeSpent || 0)) - Math.round(focusDurationAtDelete),
+            );
+            const reconciledTimeSpent = Math.min(
+              MAX_SAFE_PROGRESS_VALUE,
+              Math.max(0, manualTimeSpentBaseline + Math.round(activeFocusDuration)),
+            );
+            if (hasTaskFocusLogs || activeFocusDuration > Number(restored.timeSpent || 0)) {
+              restored = { ...restored, timeSpent: reconciledTimeSpent };
             }
+
             if (restored.dateMode === 'progress' && restored.progressConfig?.type === 'time' && restored.progressConfig.unit !== '天') {
-              const dayStartHour = normalizeDayStartHour(draft.settings?.schedule?.dayStartHour);
-              const logicalToday = formatLogicalDate(new Date(writeNowIso), dayStartHour);
-              const manualMinutes = (draft.progressRecords ?? [])
-                .filter((record) => record.taskId === prev.id && record.unitType === 'minute' && !record.deletedAt)
-                .reduce((sum, record) => sum + Number(record.delta || 0), 0);
-              const totalMinutes = Math.max(0, focusDuration + manualMinutes);
+              const manualMinutes = existingProgress
+                .filter(
+                  (record) =>
+                    record.taskId === prev.id
+                    && record.unitType === 'minute'
+                    && record.source !== 'focus'
+                    && !record.deletedAt,
+                )
+                .reduce((sum, record) => sum + (Number.isFinite(Number(record.delta)) ? Number(record.delta) : 0), 0);
+              const totalMinutes = Math.min(
+                MAX_SAFE_PROGRESS_VALUE,
+                Math.max(0, Math.round(activeFocusDuration + manualMinutes)),
+              );
               restored = {
                 ...restored,
                 timeSpent: totalMinutes,
@@ -966,52 +1248,79 @@ export const createTaskWriteTools = (
               };
               restored = syncProjectTask(restored, logicalToday, dayStartHour).task;
             } else if (restored.dateMode === 'progress' && restored.progressConfig?.unit === '天') {
-              const dayStartHour = normalizeDayStartHour(draft.settings?.schedule?.dayStartHour);
-              const logicalToday = formatLogicalDate(new Date(writeNowIso), dayStartHour);
-              const existing = draft.progressRecords ?? [];
-              const dates = new Set(
-                focusLogs
-                  .filter((log) => !log.deletedAt && log.taskId === prev.id && Number(log.duration) > 0)
-                  .map((log) => log.date),
+              const taskFocusLogs = focusLogs.filter(
+                (log) => resolveFocusTaskTargetId(log.taskId, taskMap) === prev.id,
               );
-              const existingFocusRecords = existing.filter(
+              const existingFocusRecords = existingProgress.filter(
                 (record) => record.taskId === prev.id && record.source === 'focus' && record.unitType === 'day',
               );
               const existingFocusMap = new Map(
                 existingFocusRecords.map((record) => [record.id, record]),
               );
               previousTaskProgressRecords = existingFocusRecords.map((record) => ({ ...record }));
-              const rebuilt = [...dates].sort().map((date) => {
-                const id = `${prev.id}:${date}:focus-day`;
-                const prevRec = existingFocusMap.get(id);
-                return {
-                  id,
-                  taskId: prev.id,
-                  date,
-                  unitType: 'day' as const,
-                  delta: 1,
-                  note: '专注计时',
-                  source: 'focus' as const,
-                  createdAt: prevRec?.createdAt || writeNowIso,
-                  updatedAt: writeNowIso,
-                  ...(prevRec?.deletedAt ? { deletedAt: prevRec.deletedAt } : {}),
-                };
-              });
+              const rebuilt = buildFocusDayRecords(
+                taskFocusLogs,
+                existingProgress,
+                [restored],
+                writeNowIso,
+              );
               createdProgressIds = rebuilt
                 .filter((record) => !existingFocusMap.has(record.id))
                 .map((record) => record.id);
-              const others = existing.filter(
+              const others = existingProgress.filter(
                 (record) => !(record.taskId === prev.id && record.source === 'focus' && record.unitType === 'day'),
               );
               const nextProgress = [...others, ...rebuilt];
-              if (nextProgress.length !== existing.length || rebuilt.length > 0) {
+              const progressChanged =
+                rebuilt.length !== existingFocusRecords.length
+                || rebuilt.some((record) => !existingFocusRecords.some(
+                  (old) => old.id === record.id && old.delta === record.delta && old.deletedAt === record.deletedAt,
+                ));
+              if (progressChanged) {
                 draft.progressRecords = nextProgress;
                 changedKeys.push('progressRecords');
               }
-              const totalDays = nextProgress
-                .filter((record) => record.taskId === prev.id && record.unitType === 'day' && !record.deletedAt)
-                .reduce((sum, record) => sum + Number(record.delta || 0), 0);
-              const nextCount = clampDaysCount(totalDays, restored.startDate, logicalToday);
+
+              const oldFocusDayCount = existingFocusRecords
+                .filter((record) => !record.deletedAt)
+                .reduce((sum, record) => sum + (Number.isFinite(Number(record.delta)) ? Number(record.delta) : 0), 0);
+              const newFocusDayCount = rebuilt
+                .filter((record) => !record.deletedAt)
+                .reduce((sum, record) => sum + (Number.isFinite(Number(record.delta)) ? Number(record.delta) : 0), 0);
+              const nonFocusDayDeltaWhileDeleted = existingProgress
+                .filter((record) => record.taskId === prev.id && record.unitType === 'day' && record.source !== 'focus')
+                .reduce((sum, record) => {
+                  const delta = Number.isFinite(Number(record.delta)) ? Number(record.delta) : 0;
+                  if (delta === 0 || !Number.isFinite(deletedAtMs)) {
+                    return sum;
+                  }
+                  const createdMs = record.createdAt ? Date.parse(record.createdAt) : Number.NaN;
+                  const recDeletedMs = record.deletedAt ? Date.parse(record.deletedAt) : Number.NaN;
+                  if (!record.deletedAt && Number.isFinite(createdMs) && createdMs > deletedAtMs) {
+                    return sum + delta;
+                  }
+                  if (
+                    record.deletedAt
+                    && Number.isFinite(recDeletedMs)
+                    && recDeletedMs > deletedAtMs
+                    && (!Number.isFinite(createdMs) || createdMs <= deletedAtMs)
+                  ) {
+                    return sum - delta;
+                  }
+                  return sum;
+                }, 0);
+
+              const savedCurrentCount = Math.max(0, Math.round(Number(prev.progressConfig?.currentCount || 0)));
+              const manualBaseline = Math.max(0, savedCurrentCount - oldFocusDayCount);
+              const reconciledDays = Math.min(
+                MAX_SAFE_PROGRESS_VALUE,
+                Math.max(0, manualBaseline + newFocusDayCount + nonFocusDayDeltaWhileDeleted),
+              );
+              const nextCount = clampDaysCount(
+                reconciledDays,
+                resolveProjectStartDate(restored, dayStartHour),
+                logicalToday,
+              );
               if (restored.progressConfig.currentCount !== nextCount) {
                 restored = {
                   ...restored,

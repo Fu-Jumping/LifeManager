@@ -1688,9 +1688,10 @@ export const setupDB = async () => {
   ipcMain.handle('db:read', () => cloneDBData(getMainDB().data));
   ipcMain.handle('db:get-generations', () => getDBGenerationSnapshot());
 
-  ipcMain.handle('db:chat-read', async (_event, request: ChatCollectionReadRequest) =>
-    chatCollections.read(request),
-  );
+  ipcMain.handle('db:chat-read', async (event, request: ChatCollectionReadRequest) => {
+    assertMainWindowSender(event, 'db:chat-read');
+    return chatCollections.read(request);
+  });
 
   ipcMain.handle('db:chat-mutate', async (event, mutation: ChatCollectionMutation) => {
     assertMainWindowSender(event, 'db:chat-mutate');

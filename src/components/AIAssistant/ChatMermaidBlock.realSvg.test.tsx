@@ -30,7 +30,7 @@ describe('ChatMermaidBlock (MD-28 & MD-29)', () => {
     });
 
     const { container } = render(
-      <ChatMermaidBlock code={'flowchart TD\nA[开始节点] --> B[结束]'} closed />,
+      <ChatMermaidBlock source={'flowchart TD\nA[开始节点] --> B[结束]'} closed />,
     );
 
     await waitFor(() => {
@@ -57,7 +57,7 @@ describe('ChatMermaidBlock (MD-28 & MD-29)', () => {
 
     try {
       const { container } = render(
-        <ChatMermaidBlock code={'sequenceDiagram\nA->>B: Hi'} closed />,
+        <ChatMermaidBlock source={'sequenceDiagram\nA->>B: Hi'} closed />,
       );
       await waitFor(() => {
         expect(container.querySelector('svg text')?.textContent).toBe('暗色节点');

@@ -1,9 +1,16 @@
 import {
   addWaterIntakeToRecords,
+  MAX_WATER_AMOUNT_ML,
+  MAX_WATER_GOAL_ML,
+  MIN_WATER_GOAL_ML,
   restoreWaterIntakeToRecords,
   setWaterGoalOnRecords,
   softDeleteWaterIntakeFromRecords,
 } from '../../../../src/commands/waterModel';
+import {
+  MAX_DIET_CALORIES,
+  MAX_DIET_COST,
+} from '../../../../src/shared/expandedSyncNormalization';
 import { mergeSettingsPatch } from '../../../../src/shared/settings';
 import type {
   AppSettingsPatch,
@@ -80,15 +87,15 @@ export const createWellnessWriteTools = (
       }
       if (
         args.cost !== undefined
-        && (typeof args.cost !== 'number' || !Number.isFinite(args.cost) || args.cost < 0)
+        && (typeof args.cost !== 'number' || !Number.isFinite(args.cost) || args.cost < 0 || args.cost > MAX_DIET_COST)
       ) {
-        return { ok: false, error: 'diet.create cost 必须为非负数字' };
+        return { ok: false, error: `diet.create cost 必须为 0..${MAX_DIET_COST} 之间的数字` };
       }
       if (
         args.calories !== undefined
-        && (typeof args.calories !== 'number' || !Number.isFinite(args.calories) || args.calories < 0)
+        && (typeof args.calories !== 'number' || !Number.isFinite(args.calories) || args.calories < 0 || Math.round(args.calories) > MAX_DIET_CALORIES)
       ) {
-        return { ok: false, error: 'diet.create calories 必须为非负整数' };
+        return { ok: false, error: `diet.create calories 必须为 0..${MAX_DIET_CALORIES} 之间的非负整数` };
       }
       if (
         args.healthScore !== undefined
@@ -282,16 +289,16 @@ export const createWellnessWriteTools = (
       if (
         args.cost !== undefined
         && args.cost !== null
-        && (typeof args.cost !== 'number' || !Number.isFinite(args.cost) || args.cost < 0)
+        && (typeof args.cost !== 'number' || !Number.isFinite(args.cost) || args.cost < 0 || args.cost > MAX_DIET_COST)
       ) {
-        return { ok: false, error: 'diet.update cost 必须为非负数字或 null' };
+        return { ok: false, error: `diet.update cost 必须为 0..${MAX_DIET_COST} 之间的数字或 null` };
       }
       if (
         args.calories !== undefined
         && args.calories !== null
-        && (typeof args.calories !== 'number' || !Number.isFinite(args.calories) || args.calories < 0)
+        && (typeof args.calories !== 'number' || !Number.isFinite(args.calories) || args.calories < 0 || Math.round(args.calories) > MAX_DIET_CALORIES)
       ) {
-        return { ok: false, error: 'diet.update calories 必须为非负整数或 null' };
+        return { ok: false, error: `diet.update calories 必须为 0..${MAX_DIET_CALORIES} 之间的非负整数或 null` };
       }
       if (
         args.healthScore !== undefined
@@ -521,6 +528,22 @@ export const createWellnessWriteTools = (
             outcome: blockedOutcome('not_found', `未找到要更新的饮食常吃收藏：${args.id as string}`, true),
           };
         }
+        const duplicate = list.find(
+          (f) =>
+            f.id !== existing!.id
+            && !f.deletedAt
+            && f.name.trim().toLowerCase() === name.toLowerCase(),
+        );
+        if (duplicate) {
+          return {
+            ok: false,
+            outcome: blockedOutcome(
+              'conflict',
+              `已存在同名的饮食常吃收藏「${duplicate.name}」，请换一个名称。`,
+              true,
+            ),
+          };
+        }
       } else {
         existing = list.find((f) => !f.deletedAt && f.name.trim().toLowerCase() === name.toLowerCase());
       }
@@ -621,8 +644,13 @@ export const createWellnessWriteTools = (
       intakeId: { type: 'string' },
     }),
     validateArgs: (args) => {
-      if (typeof args.amount !== 'number' || !Number.isFinite(args.amount) || args.amount <= 0) {
-        return { ok: false, error: 'water.setAmount amount 必须为正数' };
+      if (
+        typeof args.amount !== 'number'
+        || !Number.isFinite(args.amount)
+        || args.amount <= 0
+        || args.amount > MAX_WATER_AMOUNT_ML
+      ) {
+        return { ok: false, error: `water.setAmount amount 必须为 1..${MAX_WATER_AMOUNT_ML} 毫升之间的正数` };
       }
       if (args.date !== undefined && !isValidIsoDate(args.date)) {
         return { ok: false, error: 'water.setAmount date 必须为 YYYY-MM-DD' };
@@ -633,9 +661,14 @@ export const createWellnessWriteTools = (
       }
       if (
         args.goal !== undefined
-        && (typeof args.goal !== 'number' || !Number.isFinite(args.goal) || args.goal <= 0)
+        && (
+          typeof args.goal !== 'number'
+          || !Number.isFinite(args.goal)
+          || args.goal < MIN_WATER_GOAL_ML
+          || args.goal > MAX_WATER_GOAL_ML
+        )
       ) {
-        return { ok: false, error: 'water.setAmount goal 必须为正数' };
+        return { ok: false, error: `water.setAmount goal 必须为 ${MIN_WATER_GOAL_ML}..${MAX_WATER_GOAL_ML} 毫升之间的数字` };
       }
       if (args.intakeId !== undefined && !isNonEmptyString(args.intakeId)) {
         return { ok: false, error: 'water.setAmount intakeId 不能为空字符串' };
@@ -683,7 +716,7 @@ export const createWellnessWriteTools = (
           summary: `记录 ${date} 饮水 ${amount}ml`,
           mutate: (draft, writeNowIso, makeId) => {
             let currentRecords = draft.waterRecords ?? [];
-            const prevDayBeforeGoal = currentRecords.find((r) => r.date === date);
+            const prevDayBeforeGoal = currentRecords.find((r) => r.date === date && !r.deletedAt);
             const previousGoal = typeof args.goal === 'number'
               ? (prevDayBeforeGoal?.goal ?? defaultGoal)
               : undefined;
@@ -708,7 +741,7 @@ export const createWellnessWriteTools = (
             return {
               changedKeys: ['waterRecords'],
               data: { record: added.record, intake: added.intake },
-              summary: `已记录 ${date} 饮水 ${amount}ml（当日累计 ${added.record.amount}ml）`,
+              summary: `已记录 ${date} 饮水 ${added.intake.amount}ml（当日累计 ${added.record.amount}ml）`,
               undoToken: serializeTypedUndoToken({
                 kind: 'create-rollback',
                 domain: 'waterRecords',
@@ -867,8 +900,8 @@ export const createWellnessWriteTools = (
         return { ok: false, error: 'date 必须为 YYYY-MM-DD' };
       }
       const rawGoal = args.goal ?? args.dailyWaterGoal ?? args.target;
-      if (!isFiniteNumber(rawGoal) || rawGoal < 100 || rawGoal > 10000) {
-        return { ok: false, error: 'goal 必须是 100..10000 毫升之间的数字' };
+      if (!isFiniteNumber(rawGoal) || rawGoal < MIN_WATER_GOAL_ML || rawGoal > MAX_WATER_GOAL_ML) {
+        return { ok: false, error: `goal 必须是 ${MIN_WATER_GOAL_ML}..${MAX_WATER_GOAL_ML} 毫升之间的数字` };
       }
       if (args.syncGlobalDefault !== undefined && typeof args.syncGlobalDefault !== 'boolean') {
         return { ok: false, error: 'syncGlobalDefault 必须为布尔值' };
@@ -888,7 +921,7 @@ export const createWellnessWriteTools = (
       const goal = args.goal as number;
       const syncGlobalDefault = args.syncGlobalDefault === true;
       const defaultGoal = snapshot.settings?.diet?.dailyWaterGoal ?? 2000;
-      const existing = (snapshot.waterRecords ?? []).find((r) => r.date === date);
+      const existing = (snapshot.waterRecords ?? []).find((r) => r.date === date && !r.deletedAt);
 
       return {
         ok: true,
@@ -897,9 +930,9 @@ export const createWellnessWriteTools = (
           targetCount: 1,
           label: '调整饮水目标',
           summary: `将 ${date} 饮水目标调整为 ${goal}ml`,
-          mutate: (draft, writeNowIso, makeId) => {
+          mutate: (draft, writeNowIso) => {
             const current = draft.waterRecords ?? [];
-            const prev = current.find((r) => r.date === date) ?? null;
+            const prev = current.find((r) => r.date === date && !r.deletedAt) ?? null;
             const prevDefaultGoal = draft.settings?.diet?.dailyWaterGoal ?? 2000;
             const res = setWaterGoalOnRecords(
               current,
@@ -907,17 +940,18 @@ export const createWellnessWriteTools = (
               { defaultGoal, nowIso: writeNowIso },
             );
             draft.waterRecords = res.records;
+            const persistedGoal = res.record.goal;
             const changedKeys: Array<keyof DBData> = ['waterRecords'];
             if (syncGlobalDefault) {
               draft.settings = mergeSettingsPatch(draft.settings ?? {}, {
-                diet: { dailyWaterGoal: goal },
+                diet: { dailyWaterGoal: persistedGoal },
               } as AppSettingsPatch);
               changedKeys.push('settings');
             }
             return {
               changedKeys,
-              data: { water: res.record, ...(syncGlobalDefault ? { globalDefaultGoal: goal } : {}) },
-              summary: `已将 ${date} 饮水目标调整为 ${goal}ml${syncGlobalDefault ? '（并同步全局默认目标）' : ''}`,
+              data: { water: res.record, ...(syncGlobalDefault ? { globalDefaultGoal: persistedGoal } : {}) },
+              summary: `已将 ${date} 饮水目标调整为 ${persistedGoal}ml${syncGlobalDefault ? '（并同步全局默认目标）' : ''}`,
               undoToken: serializeTypedUndoToken({
                 kind: 'snapshot-restore',
                 domain: 'waterRecords',

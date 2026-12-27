@@ -14,6 +14,7 @@ export interface PermissionPrivacyPopoverProps {
   menuRef: RefObject<HTMLDivElement | null>;
   placement: 'top' | 'bottom';
   maxHeight: number;
+  shiftX?: number;
   permissions: AIPermissionSnapshot;
   busy?: boolean;
   onChange: (patch: AIPermissionPatch) => void;
@@ -36,6 +37,7 @@ export const PermissionPrivacyPopover = ({
   menuRef,
   placement,
   maxHeight,
+  shiftX = 0,
   permissions,
   busy = false,
   onChange,
@@ -49,7 +51,10 @@ export const PermissionPrivacyPopover = ({
       className="aiwb-composer-menu aiwb-composer-menu--left aiwb-perm-menu aiwb-scroll"
       data-testid="ai-perm-menu"
       data-placement={placement}
-      style={{ '--aiwb-popover-max-height': `${maxHeight}px` } as CSSProperties}
+      style={{
+        '--aiwb-popover-max-height': `${maxHeight}px`,
+        ...(shiftX !== 0 ? { '--aiwb-popover-shift-x': `${shiftX}px` } : {}),
+      } as CSSProperties}
       role="dialog"
       aria-label="权限与隐私"
     >

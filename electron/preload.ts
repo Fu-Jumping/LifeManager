@@ -5,6 +5,7 @@ import type {
   AIModelDiscoveryResult,
   AIConnectionValidationInput,
   AIConnectionValidationResult,
+  AISecretEndpointBinding,
   AISecretValueSnapshot,
 } from '../src/shared/ai/providerTypes';
 import type {
@@ -55,6 +56,7 @@ import type {
   TempColorModeOverridePayload,
 } from '../src/types/electronApi';
 import type {
+  AgentListPendingOptions,
   AgentPendingRunSummary,
   AgentRefreshPendingInput,
   AgentRefreshPendingResult,
@@ -340,7 +342,14 @@ const mainElectronAPI: ElectronAPI = {
     ipcRenderer.invoke('backup:restore-package', payload),
   aiSecretReadStatus: () => ipcRenderer.invoke('ai-secret:status'),
   aiSecretRead: (): Promise<AISecretValueSnapshot> => ipcRenderer.invoke('ai-secret:read'),
-  aiSecretSave: (apiKey: string) => ipcRenderer.invoke('ai-secret:save', apiKey),
+  aiSecretSave: (
+    apiKey: string,
+    binding?: AISecretEndpointBinding | null,
+  ) => (
+    binding !== undefined
+      ? ipcRenderer.invoke('ai-secret:save', apiKey, binding)
+      : ipcRenderer.invoke('ai-secret:save', apiKey)
+  ),
   aiSecretClear: () => ipcRenderer.invoke('ai-secret:clear'),
   // 联网搜索服务的独立密钥槽（与主 API key 同一加密机制）。
   aiSearchSecretReadStatus: () => ipcRenderer.invoke('ai-search-secret:status'),
@@ -366,8 +375,14 @@ const mainElectronAPI: ElectronAPI = {
     input: AgentRefreshPendingInput,
   ): Promise<AgentRefreshPendingResult> =>
     ipcRenderer.invoke('ai:agent-refresh-pending', input),
-  aiAgentListPending: (sessionId?: string): Promise<AgentPendingRunSummary[]> =>
-    ipcRenderer.invoke('ai:agent-pending-list', sessionId),
+  aiAgentListPending: (
+    sessionId?: string,
+    options?: AgentListPendingOptions,
+  ): Promise<AgentPendingRunSummary[]> => (
+    options !== undefined
+      ? ipcRenderer.invoke('ai:agent-pending-list', sessionId, options)
+      : ipcRenderer.invoke('ai:agent-pending-list', sessionId)
+  ),
   aiAgentUndo: (input: AgentUndoInput): Promise<AgentUndoResult> =>
     ipcRenderer.invoke('ai:agent-undo', input),
   aiMemoryGetSnapshot: (query?: MemorySnapshotQueryInput): Promise<AgentMemoryCenterSnapshot> =>

@@ -21,7 +21,13 @@ export const resolveMessageMetrics = (
 
   if (Array.isArray(message.metrics) && message.metrics.length >= 3) {
     const valid = message.metrics
-      .filter((item) => item && item.label.trim().length > 0 && item.value.trim().length > 0)
+      .filter((item) => (
+        Boolean(item)
+        && typeof item.label === 'string'
+        && typeof item.value === 'string'
+        && item.label.trim().length > 0
+        && item.value.trim().length > 0
+      ))
       .slice(0, 3);
     if (valid.length === 3) {
       return valid;

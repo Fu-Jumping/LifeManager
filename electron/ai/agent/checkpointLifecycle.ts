@@ -385,7 +385,7 @@ export const resumeAgentLoop = async (
         ? [{
             role: 'user',
             content:
-              `[系统审批状态] 以上待确认操作卡片已由用户在界面完成审批并处理完毕：\n${draftExec.approvalOutcomeLines.join('\n')}\n请直接基于上述真实工具结果如实向用户汇报最终完成或取消情况，严禁再声称“已放进待确认操作卡片”或“需要点击确认才会生效”。`,
+              `[系统审批状态] 以上待确认操作卡片已由用户在界面完成审批并处理完毕：\n${draftExec.approvalOutcomeLines.join('\n')}\n[当前最新时间] ${nowIso}（若与前序对话日期不同，请以当前最新时间为准）\n请直接基于上述真实工具结果如实向用户汇报最终完成或取消情况，严禁再声称“已放进待确认操作卡片”或“需要点击确认才会生效”。`,
           }]
         : [];
 
@@ -490,6 +490,10 @@ export const resumeAgentLoop = async (
       );
 
       if (!resumeLoopResult.ok && draftExec.anyWriteSucceeded) {
+        const hasPartialFailure = draftExec.approvalOutcomeLines.some((line) =>
+          line.startsWith('- 已取消：')
+          || line.startsWith('- 已批准但被拦截：')
+          || line.startsWith('- 已批准但执行失败：'));
         return {
           ...resumeLoopResult,
           committedMutations: true,
@@ -497,7 +501,9 @@ export const resumeAgentLoop = async (
             ? {
                 error: {
                   ...resumeLoopResult.error,
-                  message: '已确认的操作均已生效，但生成回复摘要时遇到异常（你仍可在历史记录中撤销刚才的操作）。',
+                  message: hasPartialFailure
+                    ? '部分已确认操作已生效，详情请看下方记录（生成回复摘要时遇到异常，已生效的操作仍可在历史记录中撤销）。'
+                    : '已确认的操作均已生效，但生成回复摘要时遇到异常（你仍可在历史记录中撤销刚才的操作）。',
                 },
               }
             : {}),
@@ -565,7 +571,7 @@ export const rejectPendingAgentRun = async (
  */
 export const refreshPendingAgentRun = async (
   input: AgentRefreshPendingInput,
-  deps: Pick<AgentLoopDeps, 'pendingRunRepo' | 'refreshExpectedVersions' | 'now'>,
+  deps: Pick<AgentLoopDeps, 'pendingRunRepo' | 'refreshExpectedVersions' | 'refreshCustomOccToken' | 'now'>,
 ): Promise<AgentRefreshPendingResult> => {
   const runId = normalizeOptionalString(input.runId);
   const nowIso = normalizeOptionalString(input.nowIso) || (deps.now?.() ?? new Date().toISOString());
@@ -596,24 +602,41 @@ export const refreshPendingAgentRun = async (
 
   const refreshedPendingActions: AgentPendingActionDraft[] = [];
   for (const draft of checkpoint.pendingActions) {
-    if (deps.refreshExpectedVersions && Array.isArray(draft.expectedVersions) && draft.expectedVersions.length > 0) {
-      const nextVersions = await deps.refreshExpectedVersions(draft.expectedVersions, {
+    let nextVersions = Array.isArray(draft.expectedVersions) ? [...draft.expectedVersions] : [];
+    let nextArgs = draft.args;
+    if (deps.refreshExpectedVersions && nextVersions.length > 0) {
+      nextVersions = await deps.refreshExpectedVersions(nextVersions, {
         runId,
         sessionId: existing.sessionId,
       });
-      const nextArgs =
-        typeof draft.args?.expectedContentHash === 'string'
-        && nextVersions.length === 1
-        && typeof nextVersions[0]?.expectedContentHash === 'string'
-          ? { ...draft.args, expectedContentHash: nextVersions[0].expectedContentHash }
-          : draft.args;
-      refreshedPendingActions.push({ ...draft, args: nextArgs, expectedVersions: nextVersions });
-    } else {
-      refreshedPendingActions.push({
-        ...draft,
-        expectedVersions: Array.isArray(draft.expectedVersions) ? [...draft.expectedVersions] : [],
-      });
+      if (typeof draft.args?.expectedContentHash === 'string' && nextVersions.length === 1) {
+        const freshHash = nextVersions[0]?.expectedContentHash;
+        if (typeof freshHash === 'string') {
+          nextArgs = { ...draft.args, expectedContentHash: freshHash };
+        } else {
+          const restArgs = { ...draft.args };
+          delete restArgs.expectedContentHash;
+          nextArgs = restArgs;
+        }
+      }
     }
+    let nextCustomOccToken = draft.customOccToken;
+    if (deps.refreshCustomOccToken && draft.customOccToken !== undefined) {
+      const recomputedToken = await deps.refreshCustomOccToken({
+        ...draft,
+        args: nextArgs,
+        expectedVersions: nextVersions,
+      });
+      if (typeof recomputedToken === 'string') {
+        nextCustomOccToken = recomputedToken;
+      }
+    }
+    refreshedPendingActions.push({
+      ...draft,
+      args: nextArgs,
+      expectedVersions: nextVersions,
+      ...(nextCustomOccToken !== undefined ? { customOccToken: nextCustomOccToken } : {}),
+    });
   }
 
   let nextMergedVersions = mergeExpectedVersions(refreshedPendingActions);

@@ -158,13 +158,54 @@ const startsLikeJsonObjectMember = (text: string, openIndex: number): boolean =>
   return false;
 };
 
+const startsLikeJsonArrayValue = (text: string, openIndex: number): boolean => {
+  if (text[openIndex] !== '[') {
+    return false;
+  }
+  let idx = openIndex + 1;
+  while (
+    idx < text.length
+    && (text[idx] === ' ' || text[idx] === '\t' || text[idx] === '\r' || text[idx] === '\n')
+  ) {
+    idx += 1;
+  }
+  if (idx >= text.length) {
+    return false;
+  }
+  const ch = text[idx]!;
+  if (ch === '{' || ch === '[' || ch === '"' || ch === '-' || (ch >= '0' && ch <= '9')) {
+    return true;
+  }
+  for (const literal of ['true', 'false', 'null'] as const) {
+    if (text.startsWith(literal, idx)) {
+      const end = idx + literal.length;
+      if (end >= text.length) {
+        return true;
+      }
+      const next = text[end]!;
+      if (
+        next === ' '
+        || next === '\t'
+        || next === '\r'
+        || next === '\n'
+        || next === ','
+        || next === ']'
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+};
+
 const isJsonRootOpener = (
   text: string,
   entry: { opener: '{' | '['; start: number },
   rootAnchorIndex: number,
 ): boolean =>
   entry.start === rootAnchorIndex
-  || (entry.opener === '{' && startsLikeJsonObjectMember(text, entry.start));
+  || (entry.opener === '{' && startsLikeJsonObjectMember(text, entry.start))
+  || (entry.opener === '[' && startsLikeJsonArrayValue(text, entry.start));
 
 /**
  * 单遍 O(N) 括号栈扫描器：
@@ -178,11 +219,13 @@ const scanBalancedJsonSpans = (
     stopAfterFirstBalancedOpener?: '{' | '[';
     maxTopLevelSpans?: number;
     maxNestedSpans?: number;
+    remainingPlaceholderRetries?: number;
   },
 ): BalancedScanResult => {
   const safeFrom = Math.max(0, Math.min(fromIndex, text.length));
   const maxTopLevelSpans = options?.maxTopLevelSpans ?? MAX_STORED_SPANS_PER_BUCKET;
   const maxNestedSpans = options?.maxNestedSpans ?? MAX_STORED_SPANS_PER_BUCKET;
+  let remainingPlaceholderRetries = options?.remainingPlaceholderRetries ?? 4;
 
   let firstNonWs = safeFrom;
   while (
@@ -215,6 +258,10 @@ const scanBalancedJsonSpans = (
 
   let inString = false;
   let escaped = false;
+  let firstBadPlaceholderQuoteIndex: number | null = null;
+
+  const hasJsonRootOnStack = (): boolean =>
+    stack.some((entry) => isJsonRootOpener(text, entry, rootAnchorIndex));
 
   for (let index = safeFrom; index < text.length; index += 1) {
     const char = text[index];
@@ -235,6 +282,9 @@ const scanBalancedJsonSpans = (
 
     if (char === '"') {
       if (stack.length > 0) {
+        if (firstBadPlaceholderQuoteIndex === null && !hasJsonRootOnStack()) {
+          firstBadPlaceholderQuoteIndex = index;
+        }
         inString = true;
       }
       continue;
@@ -257,10 +307,14 @@ const scanBalancedJsonSpans = (
         stack.length = 0;
         inString = false;
         escaped = false;
+        firstBadPlaceholderQuoteIndex = null;
         continue;
       }
 
       stack.pop();
+      if (stack.length === 0) {
+        firstBadPlaceholderQuoteIndex = null;
+      }
       const span: ScannedBalancedSpan = {
         opener: top.opener,
         candidate: text.slice(top.start, index + 1),
@@ -291,7 +345,56 @@ const scanBalancedJsonSpans = (
     }
   }
 
-  if (stack.length > 0) {
+  // 说明文字占位符（如 `{例如 "未闭合}，{"ok":true}`）里的孤立引号会吞噬后文合法 JSON：
+  // 仅当栈中不含真正 JSON 根且存在未闭合引号时，从该引号之后线性重扫（严格有界重试）。
+  if (
+    stack.length > 0
+    && inString
+    && !hasJsonRootOnStack()
+    && firstBadPlaceholderQuoteIndex !== null
+    && remainingPlaceholderRetries > 0
+  ) {
+    let retryFrom = firstBadPlaceholderQuoteIndex + 1;
+    while (retryFrom < text.length && remainingPlaceholderRetries > 0) {
+      remainingPlaceholderRetries -= 1;
+      const nextBrace = text.indexOf('{', retryFrom);
+      const nextBracket = text.indexOf('[', retryFrom);
+      const nextStart = nextBrace >= 0 && nextBracket >= 0
+        ? Math.min(nextBrace, nextBracket)
+        : nextBrace >= 0
+          ? nextBrace
+          : nextBracket;
+      if (nextStart < 0) {
+        break;
+      }
+      const recovered = scanBalancedJsonSpans(text, nextStart, {
+        ...options,
+        maxTopLevelSpans,
+        maxNestedSpans,
+        remainingPlaceholderRetries,
+      });
+      if (recovered.firstTruncatedJsonRootStart !== null) {
+        firstTruncatedJsonRootStart = firstTruncatedJsonRootStart === null
+          ? recovered.firstTruncatedJsonRootStart
+          : Math.min(firstTruncatedJsonRootStart, recovered.firstTruncatedJsonRootStart);
+        break;
+      }
+      if (
+        recovered.earliestObject !== null
+        || recovered.earliestArray !== null
+        || recovered.topLevelSpans.length > 0
+      ) {
+        return {
+          topLevelSpans: [...topLevelSpans, ...recovered.topLevelSpans].slice(0, maxTopLevelSpans),
+          nestedSpans: [...nestedSpans, ...recovered.nestedSpans].slice(0, maxNestedSpans),
+          earliestObject: earliestObject ?? recovered.earliestObject,
+          earliestArray: earliestArray ?? recovered.earliestArray,
+          firstTruncatedJsonRootStart: firstTruncatedJsonRootStart ?? recovered.firstTruncatedJsonRootStart,
+        };
+      }
+      retryFrom = nextStart + 1;
+    }
+  } else if (stack.length > 0) {
     recordUnclosedRootsFromStack();
   }
 

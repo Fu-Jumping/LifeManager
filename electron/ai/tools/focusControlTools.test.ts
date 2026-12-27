@@ -559,4 +559,165 @@ describe('focusControlTools (real FocusSessionRuntime + zero electron mock)', ()
     );
     expect(badPreview).toMatchObject({ kind: 'blocked', code: 'invalid_args' });
   });
+
+  it('AI-019: prefers lastStopMutationReceipt over full-DB diff so concurrent writes are never rolled back', async () => {
+    const db: DBData = {
+      tasks: [
+        {
+          id: 'task-concurrent',
+          title: '并行手动任务',
+          status: 'todo',
+          isDailyPlan: true,
+          timeSpent: 0,
+          createdAt: '2026-12-18T08:00:00.000Z',
+          updatedAt: '2026-12-18T08:00:00.000Z',
+        },
+      ],
+      taskOccurrences: [],
+      habits: [],
+      habitRecords: [],
+      focusLogs: [],
+      progressRecords: [],
+      countdowns: [],
+      journals: {},
+      dailyStats: [],
+      courses: [],
+      courseExceptions: [],
+      semesters: [],
+      weeklyReviews: [],
+      sleepRecords: [],
+      dietRecords: [],
+      dietFavorites: [],
+      waterRecords: [],
+      reflectionLetters: [],
+    };
+    let fakeNowMs = new Date('2026-12-18T10:00:00.000Z').getTime();
+    const runtime = createFocusSessionRuntime({
+      addFocusSession: async (log) => {
+        // Real write from focusRuntime
+        db.focusLogs.push({ ...log, id: 'focus-real-1' });
+        // Simulate unrelated concurrent user writes during await
+        db.focusLogs.push({
+          id: 'focus-unrelated-1',
+          date: '2026-12-18',
+          startTime: '08:00',
+          endTime: '08:20',
+          duration: 20,
+          tag: '并行手动专注',
+        });
+        db.tasks[0] = { ...db.tasks[0]!, title: '并行修改标题', updatedAt: '2026-12-18T10:15:00.000Z' };
+        db.dailyStats = buildDailyStatsFromFocusLogs(db.focusLogs);
+        return {
+          createdFocusLogIds: ['focus-real-1'],
+          persistedDurationMinutes: log.duration,
+        };
+      },
+      now: () => fakeNowMs,
+      setInterval: vi.fn(() => 1 as unknown as ReturnType<typeof setInterval>),
+      clearInterval: vi.fn(),
+    });
+    runtimes.push(runtime);
+
+    const bus = createAgentToolRegistry(createFocusControlTools({ focusRuntime: runtime, getSnapshot: () => db }));
+    await bus.executeToolCall(
+      { id: 'r-start', name: 'focus.start', args: { mode: 'pomodoro', customMinutes: 15 } },
+      makeContext(),
+    );
+    fakeNowMs += 15 * 60_000;
+    const stopRes = await bus.executeToolCall(
+      { id: 'r-stop', name: 'focus.stop', args: { save: true, completed: true } },
+      makeContext(),
+    );
+    expect(stopRes.kind).toBe('ok');
+    if (stopRes.kind !== 'ok' || !stopRes.undoToken) throw new Error('expected ok');
+    expect((stopRes.data as { persistedDurationMinutes: number }).persistedDurationMinutes).toBe(15);
+
+    const undoRes = await executeAgentUndoToken(
+      { undoToken: stopRes.undoToken, toolName: 'focus.stop' },
+      {
+        mutateDB: async (mutator) => mutator(db).result,
+      },
+    );
+    expect(undoRes.ok).toBe(true);
+    expect(db.focusLogs.map((l) => l.id)).toEqual(['focus-unrelated-1']);
+    expect(db.tasks[0]!.title).toBe('并行修改标题');
+  });
+
+  it('AI-084 & AI-155: executes get_settings read-only under autoLowRiskWrites=false, enforces FOCUS_FLOATING_SIZE_LIMITS, and rechecks bound task on approved resume', async () => {
+    const { manager } = createStubFloatingManager();
+    const db: DBData = {
+      tasks: [
+        {
+          id: 'task-bound',
+          title: '绑定任务',
+          status: 'todo',
+          isDailyPlan: true,
+          timeSpent: 0,
+          createdAt: '2026-12-18T08:00:00.000Z',
+          updatedAt: '2026-12-18T08:00:00.000Z',
+        },
+      ],
+      taskOccurrences: [],
+      habits: [],
+      habitRecords: [],
+      focusLogs: [],
+      progressRecords: [],
+      countdowns: [],
+      journals: {},
+      dailyStats: [],
+      courses: [],
+      courseExceptions: [],
+      semesters: [],
+      weeklyReviews: [],
+      sleepRecords: [],
+      dietRecords: [],
+      dietFavorites: [],
+      waterRecords: [],
+      reflectionLetters: [],
+    };
+    const runtime = createFocusSessionRuntime({
+      addFocusSession: async () => {},
+      setInterval: vi.fn(() => 1 as unknown as ReturnType<typeof setInterval>),
+      clearInterval: vi.fn(),
+    });
+    runtimes.push(runtime);
+
+    const bus = createAgentToolRegistry(
+      createFocusControlTools({ focusRuntime: runtime, focusFloatingManager: manager, getSnapshot: () => db }),
+    );
+    const getSettingsRes = await bus.executeToolCall(
+      { id: 'fl-get', name: 'focus.floating_control', args: { action: 'get_settings' } },
+      makeContext({ autoLowRiskWrites: false }),
+    );
+    expect(getSettingsRes.kind).toBe('ok');
+    if (getSettingsRes.kind === 'ok') {
+      expect(getSettingsRes.undoToken).toBeUndefined();
+    }
+
+    const oversized = await bus.executeToolCall(
+      { id: 'fl-big', name: 'focus.floating_control', args: { action: 'update_settings', settingsPatch: { width: 700, height: 500 } } },
+      makeContext(),
+    );
+    expect(oversized).toMatchObject({ kind: 'blocked', code: 'invalid_args' });
+
+    const startDraft = await bus.executeToolCall(
+      {
+        id: 'fs-bound',
+        name: 'focus.start',
+        args: { mode: 'pomodoro', customMinutes: 25, selection: { type: 'task', taskId: 'task-bound', label: '绑定任务' } },
+      },
+      makeContext({ isProactiveSuggestion: true }),
+    );
+    expect(startDraft.kind).toBe('needs_approval');
+    db.tasks[0]!.deletedAt = '2026-12-18T10:05:00.000Z';
+    const startAfterDelete = await bus.executeToolCall(
+      {
+        id: 'fs-bound',
+        name: 'focus.start',
+        args: { mode: 'pomodoro', customMinutes: 25, selection: { type: 'task', taskId: 'task-bound', label: '绑定任务' } },
+      },
+      makeContext({ isProactiveSuggestion: true, approvedToolCallIds: new Set(['fs-bound']) }),
+    );
+    expect(startAfterDelete).toMatchObject({ kind: 'blocked', code: 'not_found' });
+  });
 });

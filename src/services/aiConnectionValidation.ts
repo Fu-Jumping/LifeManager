@@ -17,8 +17,22 @@ export interface AIConnectionValidationComparableConfig {
   secretVersion?: number | null;
 }
 
-const normalizeComparableBaseUrl = (value: string | null | undefined): string =>
-  typeof value === 'string' ? value.trim().replace(/\/+$/, '') : '';
+const normalizeComparableBaseUrl = (value: string | null | undefined): string => {
+  if (typeof value !== 'string') {
+    return '';
+  }
+  const trimmed = value.trim().replace(/\/+$/, '');
+  if (!trimmed) {
+    return '';
+  }
+  try {
+    const parsed = new URL(trimmed);
+    const normalizedPath = parsed.pathname.replace(/\/+$/, '');
+    return `${parsed.origin}${normalizedPath}${parsed.search}${parsed.hash}`.replace(/\/+$/, '');
+  } catch {
+    return trimmed;
+  }
+};
 
 const normalizeComparableModel = (value: string | null | undefined): string =>
   typeof value === 'string' ? value.trim() : '';
@@ -55,12 +69,10 @@ export const doesAIValidationMatchConfig = (
   const normalizedConfig = normalizeAIValidationComparableConfig(config);
   return (
     normalizedConfig.providerPreset === validationResult.providerPreset
-    && normalizedConfig.baseUrl === validationResult.normalizedBaseUrl
+    && normalizedConfig.baseUrl === normalizeComparableBaseUrl(validationResult.normalizedBaseUrl)
     && normalizedConfig.model === validationResult.normalizedModel
-    && (
-      normalizedConfig.secretVersion === null
-      || normalizedConfig.secretVersion === validationResult.secretVersion
-    )
+    && normalizedConfig.secretVersion !== null
+    && normalizedConfig.secretVersion === validationResult.secretVersion
   );
 };
 
@@ -79,7 +91,7 @@ export const getAIValidationMismatchLabels = (
     labels.push('AI 服务商');
   }
 
-  if (normalizedConfig.baseUrl !== validationResult.normalizedBaseUrl) {
+  if (normalizedConfig.baseUrl !== normalizeComparableBaseUrl(validationResult.normalizedBaseUrl)) {
     labels.push('Base URL');
   }
 
@@ -88,8 +100,8 @@ export const getAIValidationMismatchLabels = (
   }
 
   if (
-    normalizedConfig.secretVersion !== null
-    && normalizedConfig.secretVersion !== validationResult.secretVersion
+    normalizedConfig.secretVersion === null
+    || normalizedConfig.secretVersion !== validationResult.secretVersion
   ) {
     labels.push('API Key');
   }

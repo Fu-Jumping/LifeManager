@@ -11,9 +11,15 @@ const { ipcMain, safeStorage } = electron;
 
 const AI_API_KEY_STORE_KEY = 'ai.apiKey.encrypted';
 const AI_API_KEY_VERSION_STORE_KEY = 'ai.apiKey.version';
+const AI_API_KEY_CONFIRMED_ENDPOINT_STORE_KEY = 'ai.apiKey.confirmedEndpoint';
 // 联网搜索服务（Tavily 等）的 API key 独立槽：同一加密机制、独立读写/清除与版本号。
 const AI_SEARCH_API_KEY_STORE_KEY = 'ai.searchApiKey.encrypted';
 const AI_SEARCH_API_KEY_VERSION_STORE_KEY = 'ai.searchApiKey.version';
+
+export interface AISecretEndpointBinding {
+  providerPreset: string;
+  endpointKey: string;
+}
 
 interface SafeStorageLike {
   isEncryptionAvailable: () => boolean;
@@ -31,22 +37,35 @@ interface PersistentSecretStore {
 interface SecretSlot {
   valueKey: string;
   versionKey: string;
+  confirmedEndpointKey?: string;
   sessionValue: string | null;
   sessionVersion: number;
+  sessionConfirmedEndpoint?: AISecretEndpointBinding | null;
+  decryptFailed: boolean;
 }
 
-const createSecretSlot = (valueKey: string, versionKey: string): SecretSlot => ({
+const createSecretSlot = (
+  valueKey: string,
+  versionKey: string,
+  confirmedEndpointKey?: string,
+): SecretSlot => ({
   valueKey,
   versionKey,
+  confirmedEndpointKey,
   sessionValue: null,
   sessionVersion: 0,
+  sessionConfirmedEndpoint: undefined,
+  decryptFailed: false,
 });
 
 export interface AISecretStore {
   readApiKey: () => string | null;
   readApiKeySnapshot: () => AISecretValueSnapshot;
   getStatus: () => AISecretStatus;
-  saveApiKey: (apiKey: string) => AISecretStatus;
+  saveApiKey: (
+    apiKey: string,
+    binding?: AISecretEndpointBinding | null,
+  ) => AISecretStatus;
   clearApiKey: () => AISecretStatus;
   /** 联网搜索服务 key（独立槽，同机制）。 */
   readSearchApiKey: () => string | null;
@@ -67,6 +86,16 @@ const hasControlChar = (value: string): boolean => {
   return false;
 };
 
+const hasNonVisibleAsciiChar = (value: string): boolean => {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code < 0x20 || code > 0x7e) {
+      return true;
+    }
+  }
+  return false;
+};
+
 const normalizeApiKey = (value: unknown): string => {
   if (typeof value !== 'string') {
     throw new Error('AI API Key must be a string');
@@ -81,8 +110,30 @@ const normalizeApiKey = (value: unknown): string => {
   if (hasControlChar(normalized)) {
     throw new Error('AI API Key contains invalid control characters');
   }
+  if (hasNonVisibleAsciiChar(normalized)) {
+    throw new Error('AI API Key 只能包含可见英文/ASCII 字符，请检查是否误粘贴了中文或全角符号');
+  }
 
   return normalized;
+};
+
+const normalizeEndpointBinding = (
+  value: unknown,
+): AISecretEndpointBinding | null => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return null;
+  }
+  const record = value as { providerPreset?: unknown; endpointKey?: unknown };
+  const providerPreset = typeof record.providerPreset === 'string'
+    ? record.providerPreset.trim()
+    : '';
+  const endpointKey = typeof record.endpointKey === 'string'
+    ? record.endpointKey.trim()
+    : '';
+  if (!providerPreset || !endpointKey) {
+    return null;
+  }
+  return { providerPreset, endpointKey };
 };
 
 const canPersistSafely = (
@@ -108,11 +159,37 @@ export const createAiSecretStore = (deps: {
 } = {}): AISecretStore => {
   const persistentStore = deps.persistentStore;
   const safeStorageImpl = deps.safeStorageImpl ?? safeStorage;
-  const mainKeySlot = createSecretSlot(AI_API_KEY_STORE_KEY, AI_API_KEY_VERSION_STORE_KEY);
+  const mainKeySlot = createSecretSlot(
+    AI_API_KEY_STORE_KEY,
+    AI_API_KEY_VERSION_STORE_KEY,
+    AI_API_KEY_CONFIRMED_ENDPOINT_STORE_KEY,
+  );
   const searchKeySlot = createSecretSlot(
     AI_SEARCH_API_KEY_STORE_KEY,
     AI_SEARCH_API_KEY_VERSION_STORE_KEY,
   );
+
+  const readConfirmedEndpoint = (slot: SecretSlot): AISecretEndpointBinding | null => {
+    if (!slot.confirmedEndpointKey) {
+      return null;
+    }
+    if (slot.sessionConfirmedEndpoint !== undefined) {
+      return slot.sessionConfirmedEndpoint;
+    }
+    return normalizeEndpointBinding(persistentStore?.get(slot.confirmedEndpointKey));
+  };
+
+  const attachStatusMetadata = (
+    slot: SecretSlot,
+    baseStatus: AISecretStatus,
+  ): AISecretStatus => {
+    const confirmedEndpoint = readConfirmedEndpoint(slot);
+    return {
+      ...baseStatus,
+      ...(confirmedEndpoint ? { confirmedEndpoint } : {}),
+      ...(slot.decryptFailed ? { decryptFailed: true } : {}),
+    } as AISecretStatus;
+  };
 
   const getStorageMode = (): AISecretStorageMode =>
     canPersistSafely(persistentStore, safeStorageImpl)
@@ -126,24 +203,23 @@ export const createAiSecretStore = (deps: {
 
   const readPersistedValue = (slot: SecretSlot): string | null => {
     if (!canPersistSafely(persistentStore, safeStorageImpl)) {
+      slot.decryptFailed = false;
       return null;
     }
 
     const encoded = persistentStore?.get(slot.valueKey);
     if (typeof encoded !== 'string' || !encoded.trim()) {
+      slot.decryptFailed = false;
       return null;
     }
 
     try {
-      return safeStorageImpl.decryptString(decodeEncryptedValue(encoded));
+      const decrypted = safeStorageImpl.decryptString(decodeEncryptedValue(encoded));
+      slot.decryptFailed = false;
+      return decrypted;
     } catch {
-      try {
-        const currentVersion = normalizeSecretVersion(persistentStore?.get(slot.versionKey)) ?? 1;
-        persistentStore?.delete(slot.valueKey);
-        persistentStore?.set(slot.versionKey, getNextSecretVersion(currentVersion));
-      } catch {
-        // Ignore cleanup failure on corrupted entry.
-      }
+      // 单次解密失败不删除密文、不递增版本号，保留用户恢复机会并通过 decryptFailed 显式提示。
+      slot.decryptFailed = true;
       return null;
     }
   };
@@ -192,16 +268,57 @@ export const createAiSecretStore = (deps: {
     const storageMode = getSlotStorageMode(slot);
     return {
       apiKey: value,
-      status: {
+      status: attachStatusMetadata(slot, {
         hasKey: Boolean(value),
         storageMode,
         canPersist: storageMode === 'safe-storage',
         secretVersion: getCurrentSecretVersion(slot, persistedValue),
-      },
+      }),
     };
   };
 
-  const saveValue = (slot: SecretSlot, value: string): AISecretStatus => {
+  const applyBindingOnSave = (
+    slot: SecretSlot,
+    binding: AISecretEndpointBinding | null | undefined,
+    persistBinding: boolean,
+  ): void => {
+    if (!slot.confirmedEndpointKey || binding === undefined) {
+      return;
+    }
+    const normalizedBinding = normalizeEndpointBinding(binding);
+    if (!persistBinding) {
+      slot.sessionConfirmedEndpoint = normalizedBinding;
+      return;
+    }
+    slot.sessionConfirmedEndpoint = undefined;
+    try {
+      if (normalizedBinding) {
+        persistentStore?.set(slot.confirmedEndpointKey, normalizedBinding);
+      } else {
+        persistentStore?.delete(slot.confirmedEndpointKey);
+      }
+    } catch {
+      slot.sessionConfirmedEndpoint = normalizedBinding;
+    }
+  };
+
+  const clearPersistedBinding = (slot: SecretSlot): void => {
+    if (!slot.confirmedEndpointKey) {
+      return;
+    }
+    slot.sessionConfirmedEndpoint = undefined;
+    try {
+      persistentStore?.delete(slot.confirmedEndpointKey);
+    } catch {
+      // Ignore binding cleanup failure when clearing key.
+    }
+  };
+
+  const saveValue = (
+    slot: SecretSlot,
+    value: string,
+    binding?: AISecretEndpointBinding | null,
+  ): AISecretStatus => {
     const normalized = normalizeApiKey(value);
 
     if (canPersistSafely(persistentStore, safeStorageImpl)) {
@@ -210,17 +327,20 @@ export const createAiSecretStore = (deps: {
         const encrypted = encodeEncryptedValue(safeStorageImpl.encryptString(normalized));
         slot.sessionValue = null;
         slot.sessionVersion = nextSecretVersion;
+        slot.decryptFailed = false;
         persistentStore?.set(slot.valueKey, encrypted);
         persistentStore?.set(slot.versionKey, nextSecretVersion);
-        return {
+        applyBindingOnSave(slot, binding, true);
+        return attachStatusMetadata(slot, {
           hasKey: true,
           storageMode: 'safe-storage',
           canPersist: true,
           secretVersion: nextSecretVersion,
-        };
+        });
       } catch {
         slot.sessionValue = normalized;
         slot.sessionVersion = nextSecretVersion;
+        slot.decryptFailed = false;
         try {
           persistentStore?.delete(slot.valueKey);
         } catch {
@@ -231,50 +351,66 @@ export const createAiSecretStore = (deps: {
         } catch {
           // Ignore version persistence failure while keeping monotonic sessionVersion.
         }
-        return {
+        applyBindingOnSave(slot, binding, binding === undefined ? false : Boolean(persistentStore));
+        return attachStatusMetadata(slot, {
           hasKey: true,
           storageMode: 'session-only',
           canPersist: false,
           secretVersion: nextSecretVersion,
-        };
+        });
       }
     }
 
     const nextSessionVersion = getNextSecretVersion(getCurrentSecretVersion(slot));
     slot.sessionValue = normalized;
     slot.sessionVersion = nextSessionVersion;
+    slot.decryptFailed = false;
     if (persistentStore && persistentStore.get(slot.valueKey) !== undefined) {
       try {
         persistentStore.delete(slot.valueKey);
       } catch {
         // Ignore stale ciphertext cleanup failure when safe storage is unavailable.
       }
+      try {
+        persistentStore.set(slot.versionKey, nextSessionVersion);
+      } catch {
+        // Ignore version persistence failure while keeping monotonic sessionVersion.
+      }
+      if (binding === undefined) {
+        clearPersistedBinding(slot);
+      }
     }
-    return {
+    applyBindingOnSave(slot, binding, false);
+    return attachStatusMetadata(slot, {
       hasKey: true,
       storageMode: 'session-only',
       canPersist: false,
       secretVersion: slot.sessionVersion,
-    };
+    });
   };
 
   const clearValue = (slot: SecretSlot): AISecretStatus => {
     const storageMode = getStorageMode();
     const currentVersion = getCurrentSecretVersion(slot);
-    const hadValue = Boolean(readValue(slot));
+    const hadPersistedCiphertext = Boolean(
+      persistentStore && persistentStore.get(slot.valueKey) !== undefined,
+    );
+    const hadValue = Boolean(readValue(slot)) || slot.decryptFailed || hadPersistedCiphertext;
     const nextSecretVersion = hadValue
       ? getNextSecretVersion(currentVersion)
       : currentVersion;
 
     slot.sessionValue = null;
     slot.sessionVersion = nextSecretVersion;
+    slot.decryptFailed = false;
     try {
       persistentStore?.delete(slot.valueKey);
     } catch {
       // Ignore cleanup failure when clearing key.
     }
+    clearPersistedBinding(slot);
 
-    if (storageMode === 'safe-storage') {
+    if (storageMode === 'safe-storage' || hadPersistedCiphertext) {
       try {
         persistentStore?.set(slot.versionKey, nextSecretVersion);
       } catch {
@@ -282,19 +418,19 @@ export const createAiSecretStore = (deps: {
       }
     }
 
-    return {
+    return attachStatusMetadata(slot, {
       hasKey: false,
       storageMode,
       canPersist: storageMode === 'safe-storage',
       secretVersion: nextSecretVersion,
-    };
+    });
   };
 
   return {
     readApiKey: () => readValue(mainKeySlot),
     readApiKeySnapshot: () => buildSnapshot(mainKeySlot),
     getStatus: () => buildSnapshot(mainKeySlot).status,
-    saveApiKey: (apiKey) => saveValue(mainKeySlot, apiKey),
+    saveApiKey: (apiKey, binding) => saveValue(mainKeySlot, apiKey, binding),
     clearApiKey: () => clearValue(mainKeySlot),
     readSearchApiKey: () => readValue(searchKeySlot),
     readSearchApiKeySnapshot: () => buildSnapshot(searchKeySlot),
@@ -335,9 +471,9 @@ export const setupAiSecretStore = (): void => {
     assertMainWindowSender(event, 'ai-secret:read');
     return aiSecretStore?.readApiKeySnapshot();
   });
-  ipcMain.handle('ai-secret:save', (event, apiKey: string) => {
+  ipcMain.handle('ai-secret:save', (event, apiKey: string, binding?: AISecretEndpointBinding | null) => {
     assertMainWindowSender(event, 'ai-secret:save');
-    return aiSecretStore?.saveApiKey(apiKey);
+    return aiSecretStore?.saveApiKey(apiKey, binding);
   });
   ipcMain.handle('ai-secret:clear', (event) => {
     assertMainWindowSender(event, 'ai-secret:clear');

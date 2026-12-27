@@ -132,6 +132,71 @@ describe('reflectionContract prompts', () => {
     expect(prompt).not.toContain('平均摄入量 1400 ml');
     expect(prompt).not.toContain('今天很累');
   });
+
+  it('masks lastWeek lines and memoryCardTitles referencing excluded domains (AI-047)', () => {
+    const promptWithExcludedAction = buildReflectionUserPrompt(
+      '2026-03-15',
+      'Asia/Shanghai',
+      {
+        ...createPack({
+          letterId: 'letter-prev',
+          actionTitle: '本周尝试 23:30 前入睡',
+          actionStatus: 'confirmed',
+          confirmedTaskId: 'task-sleep',
+          taskStatus: 'open',
+          audit: {
+            total: 1,
+            confirmedCount: 1,
+            completedCount: 0,
+            notDoneItems: ['本周尝试 23:30 前入睡'],
+            aiUndoneItems: [],
+          },
+        }),
+        excludedDomains: ['sleep', 'diet'],
+        memoryCardTitles: [
+          '习惯在 23:30 前熬夜刷手机后入睡',
+          '早饭偏好全麦面包',
+          '每天喝水目标 2000ml',
+          '喜欢用番茄钟专注学习',
+        ],
+      },
+      '别提睡眠和饮食',
+    );
+
+    expect(promptWithExcludedAction).toContain('上周行动：（本次复盘已按用户要求排除该维度）');
+    expect(promptWithExcludedAction).not.toContain('23:30 前入睡');
+    expect(promptWithExcludedAction).not.toContain('熬夜刷手机');
+    expect(promptWithExcludedAction).not.toContain('早饭偏好全麦面包');
+    expect(promptWithExcludedAction).not.toContain('每天喝水目标 2000ml');
+    expect(promptWithExcludedAction).toContain('已确认记忆卡标题：喜欢用番茄钟专注学习');
+
+    const promptWithMixedAudit = buildReflectionUserPrompt(
+      '2026-03-15',
+      'Asia/Shanghai',
+      {
+        ...createPack({
+          letterId: 'letter-prev',
+          actionTitle: '每天专注 2 个番茄钟',
+          actionStatus: 'confirmed',
+          confirmedTaskId: 'task-focus',
+          taskStatus: 'open',
+          audit: {
+            total: 2,
+            confirmedCount: 2,
+            completedCount: 0,
+            notDoneItems: ['每天专注 2 个番茄钟', '今晚早睡不熬夜'],
+            aiUndoneItems: ['补记早餐热量'],
+          },
+        }),
+        excludedDomains: ['sleep', 'diet'],
+      },
+    );
+
+    expect(promptWithMixedAudit).toContain('上周建议的行动：每天专注 2 个番茄钟');
+    expect(promptWithMixedAudit).not.toContain('今晚早睡不熬夜');
+    expect(promptWithMixedAudit).not.toContain('补记早餐热量');
+    expect(promptWithMixedAudit).toContain('另有 2 条关联条目涉及本次已排除维度，已略去');
+  });
 });
 
 describe('reflectionContract request detection & normalization', () => {

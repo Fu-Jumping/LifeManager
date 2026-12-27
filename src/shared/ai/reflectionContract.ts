@@ -316,6 +316,34 @@ const REFLECTION_DOMAIN_LABELS: Record<string, string> = {
   journal: '日记',
 };
 
+const REFLECTION_DOMAIN_MATCH_PATTERNS: Readonly<Record<string, RegExp>> = {
+  task: /任务|待办|清单|逾期|截止|完成率/u,
+  focus: /专注|番茄钟?|心流|沉浸/u,
+  sleep: /睡眠|睡觉|入睡|早睡|熬夜|起床|午睡|作息|失眠|晚睡/u,
+  diet: /饮食|吃饭|三餐|早饭|早餐|午饭|午餐|晚饭|晚餐|宵夜|加餐|夜宵|热量|卡路里|忌口|食堂|外卖/u,
+  water: /饮水|喝水|补水|喝了多少水|水分|摄入量|\bml\b|毫升/iu,
+  habit: /习惯|打卡/u,
+  journal: /日记|随笔|今日记录|每日总结|复盘笔记/u,
+};
+
+const textMentionsExcludedReflectionDomain = (
+  text: string,
+  excluded: ReadonlySet<string>,
+): boolean => {
+  if (!text || excluded.size === 0) {
+    return false;
+  }
+  for (const domain of excluded) {
+    if (REFLECTION_DOMAIN_MATCH_PATTERNS[domain]?.test(text)) {
+      return true;
+    }
+    if (domain === 'diet' && REFLECTION_DOMAIN_MATCH_PATTERNS.water?.test(text)) {
+      return true;
+    }
+  }
+  return false;
+};
+
 export const buildReflectionUserPrompt = (
   currentDate: string,
   timezone: string,
@@ -357,16 +385,36 @@ export const buildReflectionUserPrompt = (
         return entry.excerpt ? `${base}，开头：「${entry.excerpt}」` : base;
       })
       : ['- 本周没有日记'];
-  const lastWeekLines = weekPack.lastWeek
-    ? [
+
+  let lastWeekLines: string[];
+  if (!weekPack.lastWeek) {
+    lastWeekLines = ['- 没有上周反思信'];
+  } else if (textMentionsExcludedReflectionDomain(weekPack.lastWeek.actionTitle, excluded)) {
+    lastWeekLines = [`- 上周行动：${REFLECTION_EXCLUDED_DOMAIN_MARKER}`];
+  } else {
+    const visibleNotDone = weekPack.lastWeek.audit.notDoneItems.filter(
+      (item) => !textMentionsExcludedReflectionDomain(item, excluded),
+    );
+    const visibleUndone = weekPack.lastWeek.audit.aiUndoneItems.filter(
+      (item) => !textMentionsExcludedReflectionDomain(item, excluded),
+    );
+    const omittedCount =
+      (weekPack.lastWeek.audit.notDoneItems.length - visibleNotDone.length)
+      + (weekPack.lastWeek.audit.aiUndoneItems.length - visibleUndone.length);
+    lastWeekLines = [
       `上周建议的行动：${weekPack.lastWeek.actionTitle}`,
       `行动确认状态：${weekPack.lastWeek.actionStatus}`,
       `对应任务状态：${weekPack.lastWeek.taskStatus}`,
       `对账：上周 ${weekPack.lastWeek.audit.total} 条行动建议，确认 ${weekPack.lastWeek.audit.confirmedCount} 条，完成 ${weekPack.lastWeek.audit.completedCount} 条`,
-      ...weekPack.lastWeek.audit.notDoneItems.map((item) => `未完成：${item}（还没有开始或已删除任务）`),
-      ...weekPack.lastWeek.audit.aiUndoneItems.map((item) => `已由用户撤销 AI 写入：${item}`),
-    ]
-    : ['- 没有上周反思信'];
+      ...visibleNotDone.map((item) => `未完成：${item}（还没有开始或已删除任务）`),
+      ...visibleUndone.map((item) => `已由用户撤销 AI 写入：${item}`),
+      ...(omittedCount > 0 ? [`- 另有 ${omittedCount} 条关联条目涉及本次已排除维度，已略去`] : []),
+    ];
+  }
+
+  const visibleMemoryCardTitles = weekPack.memoryCardTitles.filter(
+    (title) => !textMentionsExcludedReflectionDomain(title, excluded),
+  );
 
   return [
     `当前日期：${currentDate}`,
@@ -390,8 +438,8 @@ export const buildReflectionUserPrompt = (
     '上周行动回顾：',
     ...lastWeekLines,
     '',
-    ...(weekPack.memoryCardTitles.length > 0
-      ? [`已确认记忆卡标题：${weekPack.memoryCardTitles.join('；')}`, '']
+    ...(visibleMemoryCardTitles.length > 0
+      ? [`已确认记忆卡标题：${visibleMemoryCardTitles.join('；')}`, '']
       : []),
     ...(userRequest?.trim() ? [`用户本次要求：${userRequest.trim()}`, ''] : []),
     ...(excluded.size > 0

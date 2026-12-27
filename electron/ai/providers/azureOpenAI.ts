@@ -1,6 +1,10 @@
 import type { AIModelOption, AIProviderKind } from '../../../src/shared/ai/providerTypes';
 import { isExplicitAIReasoningEffort } from '../../../src/shared/ai/modelRuntimeSettings';
-import { markModelNativeToolUnsupported } from '../../../src/shared/ai/agentModelCapabilities';
+import {
+  markModelNativeToolUnsupported,
+  resolveAgentModelToolProfile,
+} from '../../../src/shared/ai/agentModelCapabilities';
+import { formatSafeErrorSnippet } from '../networkSafety';
 import type { AgentStepRequest, AgentStepSuccess } from '../agentToolTypes';
 import type {
   AIProviderAdapter,
@@ -18,6 +22,7 @@ import {
 } from '../providerRegistry';
 import {
   getJson,
+  joinEndpointPath,
   normalizeModelOptions,
   parseErrorMessage,
   postJson,
@@ -41,13 +46,31 @@ import {
 import {
   buildResponsesAgentBody,
   finalizeAgentStepResult,
+  isModelInherentThinkingMode,
   isNativeToolUnsupportedHttpError,
   prepareAgentStepContext,
   resolveDefaultAgentStepMaxTokens,
+  resolveProviderReasoningExtras,
 } from './openaiCompatible';
 
 const AZURE_REDIRECT_BLOCK_MESSAGE =
   'Azure 服务地址发生重定向，为防止密钥泄露已拦截，请填写最终地址。';
+
+const sanitizeAzureHttpError = (error: unknown, apiKey: string): unknown => {
+  if (error instanceof ProviderValidationHttpError) {
+    const sanitized = new ProviderValidationHttpError(
+      error.statusCode,
+      formatSafeErrorSnippet(error.message, [apiKey]),
+      error.surface,
+    );
+    const reasoning = (error as { reasoning?: unknown }).reasoning;
+    if (typeof reasoning === 'string' && reasoning.trim()) {
+      (sanitized as { reasoning?: string }).reasoning = reasoning;
+    }
+    return sanitized;
+  }
+  return error;
+};
 
 export const createAzureOpenAIProvider = (deps: {
   fetchImpl?: typeof fetch;
@@ -68,11 +91,12 @@ export const createAzureOpenAIProvider = (deps: {
     ): Promise<AIModelOption[]> => {
       const response = await getJson(
         fetchImpl,
-        `${request.baseUrl}/models`,
+        joinEndpointPath(request.baseUrl, '/models'),
         buildAuthHeaders(request.apiKey),
         request.timeoutMs,
         'responses',
         AZURE_REDIRECT_BLOCK_MESSAGE,
+        { externalSignal: request.signal },
       );
 
       if (!response.ok) {
@@ -91,7 +115,7 @@ export const createAzureOpenAIProvider = (deps: {
     ): Promise<ProviderValidationSuccess> => {
       const response = await postJson(
         fetchImpl,
-        `${request.baseUrl}/responses`,
+        joinEndpointPath(request.baseUrl, '/responses'),
         buildAuthHeaders(request.apiKey),
         {
           model: request.model,
@@ -100,8 +124,8 @@ export const createAzureOpenAIProvider = (deps: {
         },
         request.timeoutMs,
         'responses',
-        undefined,
-        undefined,
+        request.signal,
+        request.signal,
         AZURE_REDIRECT_BLOCK_MESSAGE,
       );
 
@@ -122,9 +146,23 @@ export const createAzureOpenAIProvider = (deps: {
       request: ProviderParseRequest,
     ): Promise<ProviderParseSuccess> => {
       const { onDelta } = request as ProviderParseRequestWithStream;
-      const { response, timeout, disposeSignal } = await postJsonWithStreamSupport(
+      const profile = resolveAgentModelToolProfile(
+        'azure-openai',
+        request.model,
+        request.baseUrl,
+      );
+      const isThinkingActive = isExplicitAIReasoningEffort(request.reasoningEffort)
+        || isModelInherentThinkingMode('azure-openai', request.model, profile);
+      const { responsesExtras } = resolveProviderReasoningExtras(
+        'azure-openai',
+        request.model,
+        request.reasoningEffort,
+        profile,
+        isThinkingActive,
+      );
+      const { response, timeout, totalDeadlineSignal, disposeSignal } = await postJsonWithStreamSupport(
         fetchImpl,
-        `${request.baseUrl}/responses`,
+        joinEndpointPath(request.baseUrl, '/responses'),
         buildAuthHeaders(request.apiKey),
         {
           model: request.model,
@@ -138,11 +176,9 @@ export const createAzureOpenAIProvider = (deps: {
               content: [{ type: 'input_text', text: request.userPrompt }],
             },
           ],
-          max_output_tokens: request.maxTokens ?? 900,
+          max_output_tokens: request.maxTokens ?? (isThinkingActive ? 4096 : 900),
           ...(request.enableStreaming ? { stream: true } : {}),
-          ...(isExplicitAIReasoningEffort(request.reasoningEffort)
-            ? { reasoning: { effort: request.reasoningEffort } }
-            : {}),
+          ...responsesExtras,
           text: {
             format: {
               type: 'json_schema',
@@ -177,6 +213,7 @@ export const createAzureOpenAIProvider = (deps: {
             onDelta,
             'structured',
             request.signal,
+            { apiKey: request.apiKey, totalDeadlineSignal },
           );
         } else {
           structured = parseResponsesStructuredBodyWithMeta(
@@ -187,7 +224,7 @@ export const createAzureOpenAIProvider = (deps: {
         if (error instanceof ProviderRunCancelledError || request.signal?.aborted) {
           throw new ProviderRunCancelledError();
         }
-        throw error;
+        throw sanitizeAzureHttpError(error, request.apiKey);
       } finally {
         disposeSignal();
         timeout?.dispose();
@@ -204,9 +241,23 @@ export const createAzureOpenAIProvider = (deps: {
       request: ProviderChatRequest,
     ): Promise<ProviderChatSuccess> => {
       const { onDelta } = request as ProviderChatRequestWithStream;
-      const { response, timeout, disposeSignal } = await postJsonWithStreamSupport(
+      const profile = resolveAgentModelToolProfile(
+        'azure-openai',
+        request.model,
+        request.baseUrl,
+      );
+      const isThinkingActive = isExplicitAIReasoningEffort(request.reasoningEffort)
+        || isModelInherentThinkingMode('azure-openai', request.model, profile);
+      const { responsesExtras } = resolveProviderReasoningExtras(
+        'azure-openai',
+        request.model,
+        request.reasoningEffort,
+        profile,
+        isThinkingActive,
+      );
+      const { response, timeout, totalDeadlineSignal, disposeSignal } = await postJsonWithStreamSupport(
         fetchImpl,
-        `${request.baseUrl}/responses`,
+        joinEndpointPath(request.baseUrl, '/responses'),
         buildAuthHeaders(request.apiKey),
         {
           model: request.model,
@@ -227,12 +278,10 @@ export const createAzureOpenAIProvider = (deps: {
             ?? resolveDefaultAgentStepMaxTokens(
               'azure-openai',
               request.model,
-              isExplicitAIReasoningEffort(request.reasoningEffort),
+              isThinkingActive,
             ),
           ...(request.enableStreaming ? { stream: true } : {}),
-          ...(isExplicitAIReasoningEffort(request.reasoningEffort)
-            ? { reasoning: { effort: request.reasoningEffort } }
-            : {}),
+          ...responsesExtras,
         },
         request,
         'responses',
@@ -259,6 +308,7 @@ export const createAzureOpenAIProvider = (deps: {
             onDelta,
             'plain-text',
             request.signal,
+            { apiKey: request.apiKey, totalDeadlineSignal },
           );
         } else {
           chatMeta = extractResponsesPlainTextWithMeta(
@@ -269,7 +319,7 @@ export const createAzureOpenAIProvider = (deps: {
         if (error instanceof ProviderRunCancelledError || request.signal?.aborted) {
           throw new ProviderRunCancelledError();
         }
-        throw error;
+        throw sanitizeAzureHttpError(error, request.apiKey);
       } finally {
         disposeSignal();
         timeout?.dispose();
@@ -290,9 +340,9 @@ export const createAzureOpenAIProvider = (deps: {
 
       const runSingleAttempt = async (useXmlFallback: boolean): Promise<AgentStepSuccess> => {
         const body = buildResponsesAgentBody(request, ctx, useXmlFallback);
-        const { response, timeout, disposeSignal } = await postJsonWithStreamSupport(
+        const { response, timeout, totalDeadlineSignal, disposeSignal } = await postJsonWithStreamSupport(
           fetchImpl,
-          `${request.baseUrl}/responses`,
+          joinEndpointPath(request.baseUrl, '/responses'),
           buildAuthHeaders(request.apiKey),
           body,
           request,
@@ -319,15 +369,21 @@ export const createAzureOpenAIProvider = (deps: {
                 request.onDelta,
                 useXmlFallback,
                 request.signal,
+                { apiKey: request.apiKey, totalDeadlineSignal },
               )
-            : await readAgentStepNonStreamingBody(response, 'responses', request.signal);
+            : await readAgentStepNonStreamingBody(
+                response,
+                'responses',
+                request.signal,
+                request.apiKey,
+              );
 
           return finalizeAgentStepResult(parsed, 'responses', request, ctx, useXmlFallback);
         } catch (error) {
           if (error instanceof ProviderRunCancelledError || request.signal?.aborted) {
             throw new ProviderRunCancelledError();
           }
-          throw error;
+          throw sanitizeAzureHttpError(error, request.apiKey);
         } finally {
           disposeSignal();
           timeout?.dispose();

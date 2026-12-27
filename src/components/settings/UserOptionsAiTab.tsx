@@ -179,6 +179,12 @@ const getSecretStatusLine = (
   if (!status) {
     return { tone: 'warn', text: '无法读取本机 API Key 状态。' };
   }
+  if (status.decryptFailed) {
+    return {
+      tone: 'warn',
+      text: '本机已保存的 API Key 暂时无法解密，原密钥仍保留在本地，请检查系统钥匙串或重新填写保存。',
+    };
+  }
   if (status.storageMode === 'safe-storage') {
     return status.hasKey
       ? { tone: 'success', text: 'API Key 已加密保存在本机安全存储。' }
@@ -402,7 +408,7 @@ const UserOptionsAiTab: React.FC<UserOptionsAiTabProps> = ({
     setIsExternalHubOpen(true);
   };
 
-  const showWebSearchDetails = webSearchConfig.enabled
+  const showWebSearchDetails = effectiveWebSearchEnabled
     || (search.isSearching && search.matchesItem('ai-web-search'));
 
   return (
@@ -590,7 +596,7 @@ const UserOptionsAiTab: React.FC<UserOptionsAiTabProps> = ({
               >
                 保存密钥
               </DSButton>
-              {aiSecretStatus?.hasKey ? (
+              {aiSecretStatus?.hasKey || aiSecretStatus?.decryptFailed ? (
                 <DSButton
                   intent="solid"
                   mode="outlined"

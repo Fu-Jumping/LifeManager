@@ -1,10 +1,8 @@
 import React from 'react';
 import {
   DSButton,
-  DSCheckbox,
   DSInput,
   DSTag,
-  DSTextarea,
   type DSTagColor,
 } from '../design-system';
 
@@ -209,28 +207,3 @@ export const DSAlertCompat: React.FC<{
     {action ? <div className="aiwb-candidate-alert__action">{action}</div> : null}
   </div>
 );
-
-export const DSEmptyCompat: React.FC<{ description?: React.ReactNode }> = ({ description }) => (
-  <div className="aiwb-candidate-empty">{description}</div>
-);
-
-export const DSCheckboxCompat: React.FC<{
-  checked?: boolean;
-  disabled?: boolean;
-  onChange?: (event: { target: { checked: boolean } }) => void;
-  children?: React.ReactNode;
-  className?: string;
-  'data-testid'?: string;
-}> = ({ checked = false, disabled = false, onChange, children, className, ...rest }) => (
-  <DSCheckbox
-    checked={checked}
-    disabled={disabled}
-    onChange={(nextChecked) => onChange?.({ target: { checked: nextChecked } })}
-    className={className}
-    {...rest}
-  >
-    {children}
-  </DSCheckbox>
-);
-
-export const DSTextAreaCompat = DSTextarea;

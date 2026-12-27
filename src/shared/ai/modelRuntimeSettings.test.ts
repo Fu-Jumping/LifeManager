@@ -117,6 +117,21 @@ describe('resolveAIModelRuntimeSettings', () => {
     expect(settings.customParameters ?? {}).not.toHaveProperty('reasoning_effort');
     expect(settings.customParameters ?? {}).not.toHaveProperty('thinking');
   });
+
+  it('uses { thinking: { type: "enabled" } } for deep mode when provider supportsThinking (AI-060)', () => {
+    const settings = resolveAIModelRuntimeSettings({
+      mode: 'deep',
+      model: 'deepseek-reasoner',
+      providerCapabilities: {
+        supportsStreaming: true,
+        supportsThinking: true,
+      },
+    });
+
+    expect(settings.customParameters).toEqual({
+      thinking: { type: 'enabled' },
+    });
+  });
 });
 
 describe('reasoning effort helpers', () => {

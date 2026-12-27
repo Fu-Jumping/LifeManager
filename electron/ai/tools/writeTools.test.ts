@@ -1520,6 +1520,7 @@ describe('writeTools', () => {
           title: '每周复盘',
           status: 'todo',
           dateMode: 'recurring',
+          startDate: '2026-12-11',
           recurringRule: { frequency: 'weekly', interval: 1 },
           isDailyPlan: true,
           timeSpent: 0,
@@ -3346,6 +3347,314 @@ describe('writeTools', () => {
         bypass,
       );
       expect(badUnknown).toMatchObject({ kind: 'blocked', code: 'invalid_args' });
+    });
+
+    it('Phase 2 regressions: AI-016/020/021/022/073/076/078/079/080/081/082/083/086/088/089/154/157', async () => {
+      const db = createSeedSnapshot();
+      db.settings = mergeSettings({
+        schedule: { dayStartHour: 4, startHour: 8, endHour: 20, startOfWeek: 1 },
+        diet: { dailyWaterGoal: 2000 },
+      });
+      db.tasks.push(
+        {
+          id: 'day-proj',
+          title: '连续阅读 10 天',
+          status: 'todo',
+          dateMode: 'progress',
+          startDate: '2026-12-01',
+          isDailyPlan: true,
+          timeSpent: 0,
+          progressConfig: { type: 'time', total: 10, unit: '天', currentCount: 6, logs: [] },
+          projectMeta: { kind: 'continuous', status: 'in_progress' },
+          createdAt: '2026-12-01T08:00:00.000Z',
+          updatedAt: '2026-12-06T08:00:00.000Z',
+          deletedAt: null,
+        },
+        {
+          id: 'rec-tpl',
+          title: '每日晨跑',
+          status: 'todo',
+          dateMode: 'recurring',
+          startDate: '2026-12-01',
+          recurringRule: { frequency: 'daily', interval: 1 },
+          isDailyPlan: true,
+          timeSpent: 0,
+          createdAt: '2026-12-01T08:00:00.000Z',
+          updatedAt: '2026-12-01T08:00:00.000Z',
+          deletedAt: null,
+        },
+      );
+      db.focusLogs = [
+        {
+          id: 'fl-pre',
+          sessionId: 'sess-boundary',
+          date: '2026-12-10',
+          startTime: '23:00',
+          endTime: '04:00',
+          duration: 300,
+          tag: '夜读',
+          createdAt: NOW_ISO,
+          updatedAt: NOW_ISO,
+          deletedAt: null,
+        },
+        {
+          id: 'fl-post',
+          sessionId: 'sess-boundary',
+          date: '2026-12-11',
+          startTime: '04:00',
+          endTime: '05:00',
+          duration: 60,
+          tag: '夜读',
+          createdAt: NOW_ISO,
+          updatedAt: NOW_ISO,
+          deletedAt: null,
+        },
+      ];
+      db.waterRecords = [
+        {
+          id: 'w-deleted',
+          date: '2026-12-11',
+          amount: 999,
+          goal: 1500,
+          goalUpdatedAt: NOW_ISO,
+          intakes: [],
+          deletedAt: '2026-12-11T05:00:00.000Z',
+        },
+      ];
+      db.habits = [
+        {
+          id: 'hab-count',
+          title: '俯卧撑',
+          type: 'count',
+          goal: 10,
+          unit: '个',
+          frequency: { type: 'daily' },
+          timeOfDay: 'any',
+          archived: false,
+          createdAt: NOW_ISO,
+          updatedAt: NOW_ISO,
+          deletedAt: null,
+        },
+      ];
+      db.habitRecords = [
+        {
+          id: 'hr-today',
+          habitId: 'hab-count',
+          date: '2026-12-11',
+          value: 6,
+          completed: false,
+          createdAt: NOW_ISO,
+          updatedAt: NOW_ISO,
+          deletedAt: null,
+        },
+      ];
+      db.semesters = [
+        {
+          id: 'sem-1',
+          name: '2026 秋',
+          startDate: '2026-09-07',
+          totalWeeks: 16,
+          isCurrent: true,
+          createdAt: '2026-09-01T00:00:00.000Z',
+          updatedAt: '2026-09-01T00:00:00.000Z',
+          deletedAt: null,
+        },
+        {
+          id: 'sem-2',
+          name: '2026 春',
+          startDate: '2026-03-02',
+          totalWeeks: 16,
+          isCurrent: false,
+          createdAt: '2026-02-20T00:00:00.000Z',
+          updatedAt: '2026-02-20T00:00:00.000Z',
+          deletedAt: null,
+        },
+      ];
+      db.dietFavorites = [
+        { id: 'fav-1', name: '全麦面包', icons: ['🍞'], tags: ['healthy'], lastUsedAt: null, createdAt: NOW_ISO, updatedAt: NOW_ISO, deletedAt: null },
+        { id: 'fav-2', name: '鸡胸肉', icons: ['🍗'], tags: ['healthy'], lastUsedAt: null, createdAt: NOW_ISO, updatedAt: NOW_ISO, deletedAt: null },
+      ];
+      db.reflectionLetters = [
+        {
+          id: 'let-prev',
+          weekStart: '2026-11-30',
+          weekEnd: '2026-12-06',
+          generatedAt: '2026-12-06T20:00:00.000Z',
+          observations: [],
+          suggestedAction: { title: '早睡半小时', status: 'suggested' },
+          encouragement: '加油',
+          privacyLevel: 'S1-local',
+          derivedFrom: [],
+          createdAt: '2026-12-06T20:00:00.000Z',
+          updatedAt: '2026-12-06T20:00:00.000Z',
+          deletedAt: null,
+        },
+      ];
+
+      let liveDb = structuredClone(db);
+      let seq = 0;
+      const capturedGenInputs: unknown[] = [];
+      const tools = createWriteTools({
+        getSnapshot: () => structuredClone(liveDb),
+        mutateDB: async (mutator) => {
+          const draft = structuredClone(liveDb);
+          const { changedKeys, result } = mutator(draft);
+          if (changedKeys.length > 0) liveDb = draft;
+          return result;
+        },
+        createId: () => `p2-${++seq}`,
+        now: () => NOW_ISO,
+        generateReflectionLetter: (async (input: unknown) => {
+          capturedGenInputs.push(input);
+          return {
+            weekStart: '2026-12-07',
+            weekEnd: '2026-12-13',
+            observations: [{ dimension: 'focus', text: '稳步推进', dataStatus: 'sufficient', evidence: [] }],
+            suggestedAction: { title: '继续保持' },
+            lastWeekReviewComment: '上周早睡目标有了起色',
+            encouragement: '真不错',
+            derivedFrom: ['focus'],
+          };
+        }) as unknown as (input: { weekStart?: string; weekEnd?: string }) => Promise<unknown>,
+      });
+      const getTool = (name: string) => tools.find((t) => t.definition.name === name)!;
+      const bypass = createCtx({ bypassHitlWithSnapshot: true, userInput: '写本周回顾信，别提我的饮食和睡眠' });
+
+      // AI-016 / AI-086 / AI-088
+      const genRes = await getTool('reflectionLetter.generate_or_save').execute(
+        { weekStart: '2026-12-07' },
+        bypass,
+      );
+      expect(genRes.kind).toBe('ok');
+      expect(capturedGenInputs[0]).toMatchObject({
+        weekStart: '2026-12-07',
+        userRequest: '写本周回顾信，别提我的饮食和睡眠',
+        excludedDomains: expect.arrayContaining(['diet', 'water', 'sleep']),
+      });
+      const savedLetter = liveDb.reflectionLetters?.find((l) => l.weekStart === '2026-12-07');
+      expect(savedLetter?.lastWeekReview).toMatchObject({
+        lastLetterId: 'let-prev',
+        actionTitle: '早睡半小时',
+        comment: '上周早睡目标有了起色',
+      });
+
+      // AI-020: historical day progress log uses logicalToday instead of truncating currentCount 6 -> 2
+      const histLog = await getTool('progress.log').execute(
+        { taskId: 'day-proj', value: 1, mode: 'delta', date: '2026-12-02' },
+        bypass,
+      );
+      expect(histLog.kind).toBe('ok');
+      expect(liveDb.tasks.find((t) => t.id === 'day-proj')?.progressConfig?.currentCount).toBe(7);
+      const futureLog = await getTool('progress.log').execute(
+        { taskId: 'day-proj', value: 1, mode: 'delta', date: '2026-12-20' },
+        bypass,
+      );
+      expect(futureLog).toMatchObject({ kind: 'blocked', code: 'invalid_args' });
+
+      // AI-021: dayStartHour=4 boundary edit keeps post-boundary sibling slice
+      const editPre = await getTool('focusLog.replace').execute(
+        { recordId: 'fl-pre', startTime: '23:30', endTime: '04:00' },
+        bypass,
+      );
+      expect(editPre.kind).toBe('ok');
+      expect(liveDb.focusLogs.find((f) => f.id === 'fl-post')?.deletedAt).toBeNull();
+
+      // AI-022 / AI-073: water goal bounds & ignores soft-deleted record
+      const badWaterGoal = await getTool('water.set_goal').execute({ date: '2026-12-11', goal: 8000 }, bypass);
+      expect(badWaterGoal).toMatchObject({ kind: 'blocked', code: 'invalid_args' });
+      const waterGoalOk = await getTool('water.set_goal').execute({ date: '2026-12-11', goal: 2200 }, bypass);
+      expect(waterGoalOk.kind).toBe('ok');
+      if (waterGoalOk.kind === 'ok') {
+        expect(waterGoalOk.summary).toContain('2200ml');
+      }
+
+      // AI-076 / AI-079 / AI-154
+      const tplDone = await getTool('task.markStatus').execute({ taskId: 'rec-tpl', status: 'completed' }, bypass);
+      expect(tplDone).toMatchObject({ kind: 'blocked', code: 'invalid_args' });
+      const projBlocked = await getTool('task.markStatus').execute({ taskId: 'day-proj', status: 'blocked' }, bypass);
+      expect(projBlocked).toMatchObject({ kind: 'blocked', code: 'invalid_args' });
+      const badRecErr = await getTool('task.create').execute(
+        { title: '坏周期', dateMode: 'recurring', endDate: '2026-12-31', recurringRule: { frequency: 'daily', interval: 1 } },
+        bypass,
+      );
+      expect(badRecErr.kind).toBe('blocked');
+      if (badRecErr.kind === 'blocked') {
+        expect(badRecErr.message).toContain('recurringRule.until');
+        expect(badRecErr.message).not.toContain('untilDate');
+      }
+
+      // AI-078: inverted startTime/endTime rejected
+      const badTaskTime = await getTool('task.create').execute(
+        { title: '倒挂任务', startTime: '16:00', endTime: '09:00' },
+        bypass,
+      );
+      expect(badTaskTime).toMatchObject({ kind: 'blocked', code: 'invalid_args' });
+
+      // AI-080: overlapping semester rejected; deleting current promotes remaining active
+      const overlapSem = await getTool('semester.upsert').execute(
+        { name: '重叠学期', startDate: '2026-10-01', totalWeeks: 8 },
+        bypass,
+      );
+      expect(overlapSem).toMatchObject({ kind: 'blocked', code: 'conflict' });
+      const delCurSem = await getTool('semester.soft_delete').execute({ semesterId: 'sem-1' }, bypass);
+      expect(delCurSem.kind).toBe('ok');
+      expect(liveDb.semesters.find((s) => s.id === 'sem-2')?.isCurrent).toBe(true);
+
+      // AI-081: boolean habit forces goal=1; lowering count goal recomputes today's completed
+      const boolHab = await getTool('habit.create').execute({ title: '喝早茶', type: 'boolean', goal: 5 }, bypass);
+      expect(boolHab.kind).toBe('ok');
+      expect(liveDb.habits.find((h) => h.title === '喝早茶')?.goal).toBe(1);
+      const updHab = await getTool('habit.update').execute({ habitId: 'hab-count', goal: 5 }, bypass);
+      expect(updHab.kind).toBe('ok');
+      expect(liveDb.habitRecords.find((r) => r.id === 'hr-today')?.completed).toBe(true);
+
+      // AI-082: theme rejects 'dark'; schedule endHour=0 & startHour>=endHour rejected
+      const badTheme = await getTool('settings.update_public').execute({ patch: { general: { theme: 'dark' } } }, bypass);
+      expect(badTheme).toMatchObject({ kind: 'blocked', code: 'invalid_args' });
+      const badHour = await getTool('settings.update_public').execute({ patch: { schedule: { startHour: 22 } } }, bypass);
+      expect(badHour).toMatchObject({ kind: 'blocked', code: 'invalid_args' });
+
+      // AI-083: journal.replaceDay allows empty clear
+      const clearJournal = await getTool('journal.replaceDay').execute({ date: '2026-12-11', content: '' }, bypass);
+      expect(clearJournal.kind).toBe('ok');
+      if (clearJournal.kind === 'ok') {
+        expect(clearJournal.summary).toContain('清空');
+      }
+
+      // AI-089: dietFavorite rename duplicate blocked; sleep nightAwakenings cap enforced
+      const dupFav = await getTool('dietFavorite.upsert').execute({ id: 'fav-2', name: '全麦面包' }, bypass);
+      expect(dupFav).toMatchObject({ kind: 'blocked', code: 'conflict' });
+      const badSleep = await getTool('sleep.upsert').execute(
+        { date: '2026-12-10', bedTime: '23:00', wakeTime: '07:00', nightAwakenings: 500 },
+        bypass,
+      );
+      expect(badSleep).toMatchObject({ kind: 'blocked', code: 'invalid_args' });
+
+      // AI-157: countdown repeatYearly & all-day targetDate normalization
+      const cdRes = await getTool('countdown.upsert').execute(
+        { title: '生日', targetDate: '2026-12-31 14:30', isAllDay: true, repeatYearly: true },
+        bypass,
+      );
+      expect(cdRes.kind).toBe('ok');
+      const savedCd = liveDb.countdowns.find((c) => c.title === '生日');
+      expect(savedCd?.targetDate).toBe('2026-12-31');
+      expect(savedCd?.repeatYearly).toBe(true);
+
+      // AI-085: verify toolMiddleware recursive credential guard across taskBatch/wellness/sleep/habits/calendar
+      const fakeSecret = 'sk-' + 'abcdefghijklmnopqrstuvwxyz123456';
+      const credChecks: Array<{ name: string; args: Record<string, unknown> }> = [
+        { name: 'tasks.batch_update', args: { items: [{ taskId: 'task-1', changes: { title: `key=${fakeSecret}` } }] } },
+        { name: 'diet.create', args: { name: `饭 ${fakeSecret}`, type: 'lunch' } },
+        { name: 'sleep.upsert', args: { date: '2026-12-10', bedTime: '23:00', wakeTime: '07:00', tags: [fakeSecret] } },
+        { name: 'habit.update', args: { habitId: 'hab-count', title: `习惯 ${fakeSecret}` } },
+        { name: 'habit.checkIn', args: { habitId: 'hab-count', note: fakeSecret } },
+        { name: 'course.upsert', args: { name: `课程 ${fakeSecret}`, semesterId: 'sem-2', schedule: [{ dayOfWeek: 1, startTime: '08:00', endTime: '09:40', weekType: 'all', startWeek: 1, endWeek: 16 }] } },
+        { name: 'semester.upsert', args: { name: `学期 ${fakeSecret}`, startDate: '2027-03-01', totalWeeks: 16 } },
+      ];
+      for (const check of credChecks) {
+        const res = await getTool(check.name).execute(check.args, bypass);
+        expect(res, `${check.name} should block credential`).toMatchObject({ kind: 'blocked', code: 'permission_denied' });
+      }
     });
   });
 });

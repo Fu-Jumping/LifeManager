@@ -9,40 +9,39 @@ export interface SessionContextReadSummary {
   timestamp: string;
 }
 
-const READ_TOOL_PREFIXES = [
-  'records.',
-  'context.',
-  'planning.',
-  'patterns.',
-  'reflectionLetters.',
-  'dietFavorites.',
-  'taskOccurrences.',
-  'focus.get_',
-  'settings.get_',
-  'chat.search_',
+/**
+ * 显式只读本机工具白名单（与主进程 `electron/ai/tools/riskPolicy.ts` 的 `READ_ONLY_EXACT_TOOLS` 对齐，
+ * 排除 `web.search` / `skills.*` / `tools.load_extra` 等非本机记录读取工具，避免整命名空间通配误归类未来写工具）。
+ */
+const LOCAL_READ_ONLY_EXACT_TOOLS = new Set<string>([
+  'chat.search_history',
+  'context.get_daily_snapshot',
+  'dietFavorites.list',
+  'focus.get_live_snapshot',
+  'journal.read_range',
+  'memory.audit_list',
+  'memory.list_commitments',
   'memory.search',
-  'memory.list_',
-  'memory.audit_',
-  'profile.get',
-  'notes.list',
+  'notes.list_tree',
+  'notes.meta_get',
   'notes.read',
   'notes.search',
-  'notes.get_',
-];
+  'patterns.correlate',
+  'planning.get_energy_budget',
+  'profile.get',
+  'records.query',
+  'records.search_fulltext',
+  'reflectionLetters.list',
+  'settings.get_public',
+  'taskOccurrences.list',
+]);
 
 const isLocalReadTool = (toolName: string): boolean => {
   const normalized = toolName.trim();
   if (!normalized || normalized === 'web.search') {
     return false;
   }
-  return (
-    READ_TOOL_PREFIXES.some((prefix) => normalized.startsWith(prefix))
-    || normalized.endsWith('.list')
-    || normalized.endsWith('.get')
-    || normalized.endsWith('.read')
-    || normalized.endsWith('.search')
-    || normalized.endsWith('.query')
-  );
+  return LOCAL_READ_ONLY_EXACT_TOOLS.has(normalized);
 };
 
 /**

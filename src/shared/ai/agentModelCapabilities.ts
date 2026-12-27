@@ -22,7 +22,34 @@ export interface AgentModelToolProfile {
 
 type CachedCapabilityState = 'supported' | 'xml-fallback';
 
-const runtimeCapabilityCache = new Map<string, CachedCapabilityState>();
+interface CachedCapabilityEntry {
+  state: CachedCapabilityState;
+  expiresAt: number;
+}
+
+/** 运行时原生工具能力缓存默认有效期（30 分钟），避免网关临时故障导致进程内永久降级。 */
+export const MODEL_NATIVE_TOOL_CAPABILITY_CACHE_TTL_MS = 30 * 60 * 1000;
+
+const runtimeCapabilityCache = new Map<string, CachedCapabilityEntry>();
+
+const readCachedCapabilityState = (key: string): CachedCapabilityState | undefined => {
+  const entry = runtimeCapabilityCache.get(key);
+  if (!entry) {
+    return undefined;
+  }
+  if (Date.now() >= entry.expiresAt) {
+    runtimeCapabilityCache.delete(key);
+    return undefined;
+  }
+  return entry.state;
+};
+
+const writeCachedCapabilityState = (key: string, state: CachedCapabilityState): void => {
+  runtimeCapabilityCache.set(key, {
+    state,
+    expiresAt: Date.now() + MODEL_NATIVE_TOOL_CAPABILITY_CACHE_TTL_MS,
+  });
+};
 
 const normalizeModelKey = (model: string): string => model.trim().toLowerCase();
 
@@ -268,7 +295,7 @@ export const markModelNativeToolUnsupported = (
     return;
   }
 
-  runtimeCapabilityCache.set(key, 'xml-fallback');
+  writeCachedCapabilityState(key, 'xml-fallback');
 };
 
 export const markModelNativeToolSupported = (
@@ -281,7 +308,43 @@ export const markModelNativeToolSupported = (
     return;
   }
 
-  runtimeCapabilityCache.set(key, 'supported');
+  writeCachedCapabilityState(key, 'supported');
+};
+
+export const clearModelNativeToolCapabilityCache = (
+  key?:
+    | string
+    | { providerPreset: AIProviderPreset; model: string; baseUrl?: string },
+): void => {
+  if (key === undefined) {
+    runtimeCapabilityCache.clear();
+    return;
+  }
+  if (typeof key === 'string') {
+    const normalized = key.trim().toLowerCase();
+    if (normalized) {
+      runtimeCapabilityCache.delete(normalized);
+    }
+    return;
+  }
+  const cacheKey = normalizeCacheKey(key.providerPreset, key.model, key.baseUrl);
+  if (!cacheKey) {
+    return;
+  }
+  runtimeCapabilityCache.delete(cacheKey);
+  if (!normalizeBaseUrlKey(key.baseUrl)) {
+    const prefix = `${key.providerPreset}::`;
+    const suffix = `::${normalizeModelKey(key.model)}`;
+    for (const entryKey of Array.from(runtimeCapabilityCache.keys())) {
+      if (
+        entryKey.startsWith(prefix)
+        && entryKey.endsWith(suffix)
+        && entryKey.length > prefix.length + suffix.length
+      ) {
+        runtimeCapabilityCache.delete(entryKey);
+      }
+    }
+  }
 };
 
 export const isModelNativeToolUnsupported = (
@@ -297,23 +360,23 @@ export const isModelNativeToolUnsupported = (
   const normalizedBaseUrl = normalizeBaseUrlKey(baseUrl);
   if (normalizedBaseUrl) {
     const scopedKey = `${providerPreset}::${normalizedBaseUrl}::${normalizedModel}`;
-    return runtimeCapabilityCache.get(scopedKey) === 'xml-fallback';
+    return readCachedCapabilityState(scopedKey) === 'xml-fallback';
   }
 
   const unscopedKey = `${providerPreset}::${normalizedModel}`;
-  if (runtimeCapabilityCache.get(unscopedKey) === 'xml-fallback') {
+  if (readCachedCapabilityState(unscopedKey) === 'xml-fallback') {
     return true;
   }
 
   // 向后兼容 2 参查询：未提供 baseUrl 时，同时匹配任意 `${preset}::*::${model}` 作用域条目。
   const prefix = `${providerPreset}::`;
   const suffix = `::${normalizedModel}`;
-  for (const [entryKey, state] of runtimeCapabilityCache.entries()) {
+  for (const entryKey of Array.from(runtimeCapabilityCache.keys())) {
     if (
-      state === 'xml-fallback'
-      && entryKey.startsWith(prefix)
+      entryKey.startsWith(prefix)
       && entryKey.endsWith(suffix)
       && entryKey.length > prefix.length + suffix.length
+      && readCachedCapabilityState(entryKey) === 'xml-fallback'
     ) {
       return true;
     }
@@ -333,7 +396,7 @@ export const resolveAgentModelToolProfile = (
     return baseProfile;
   }
 
-  const cachedState = runtimeCapabilityCache.get(key);
+  const cachedState = readCachedCapabilityState(key);
   if (cachedState === 'xml-fallback') {
     return {
       ...baseProfile,

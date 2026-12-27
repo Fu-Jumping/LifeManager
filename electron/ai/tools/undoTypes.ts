@@ -75,6 +75,7 @@ export interface UndoJournalFingerprint {
 
 export interface UndoWaterFingerprint {
   date: string;
+  recordId?: string;
   exists: boolean;
   hash: string | null;
   defaultGoal?: number | null;
@@ -134,6 +135,7 @@ export interface CreateRollbackUndoToken extends BaseUndoToken, TaskUndoExtraRes
   entityId?: string;
   createdIds?: string[];
   date?: string;
+  recordId?: string;
   intakeId?: string;
   previousGoal?: number;
   previousSemesters?: Semester[];

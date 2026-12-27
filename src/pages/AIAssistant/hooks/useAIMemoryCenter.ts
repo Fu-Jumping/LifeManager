@@ -104,7 +104,12 @@ export function useAIMemoryCenter(
       }
       setMemorySnapshot(snapshot ?? undefined);
     } catch (error) {
-      if (!mountedRef.current || seq !== snapshotSeqRef.current) {
+      if (
+        !mountedRef.current
+        || !availableRef.current
+        || !activeRef.current
+        || seq !== snapshotSeqRef.current
+      ) {
         return;
       }
       optionsRef.current?.onError?.(formatErrorMessage(error, '读取个人画像与记忆失败'));
@@ -142,7 +147,15 @@ export function useAIMemoryCenter(
     task: () => Promise<{ ok: boolean; error?: string; reason?: string }>,
     fallbackErrorMessage: string,
   ): Promise<boolean> => {
-    if (!availableRef.current || !isMemoryCenterAvailable() || mutationInFlightRef.current || consolidatingRef.current) {
+    if (!availableRef.current || !isMemoryCenterAvailable()) {
+      return false;
+    }
+    if (mutationInFlightRef.current || consolidatingRef.current) {
+      optionsRef.current?.onError?.(
+        consolidatingRef.current
+          ? '正在整理记忆，请稍后再试'
+          : '上一项记忆修改尚未完成，请稍后再试',
+      );
       return false;
     }
 
@@ -175,7 +188,15 @@ export function useAIMemoryCenter(
   }, [refreshMemory]);
 
   const consolidateMemory = useCallback(async (req?: MemoryConsolidateRequest): Promise<void> => {
-    if (!availableRef.current || !isMemoryCenterAvailable() || consolidatingRef.current || mutationInFlightRef.current) {
+    if (!availableRef.current || !isMemoryCenterAvailable()) {
+      return;
+    }
+    if (consolidatingRef.current || mutationInFlightRef.current) {
+      optionsRef.current?.onError?.(
+        consolidatingRef.current
+          ? '正在整理记忆，请稍候'
+          : '上一项记忆修改尚未完成，请稍后再整理',
+      );
       return;
     }
 
@@ -255,8 +276,15 @@ export function useAIMemoryCenter(
   const softForgetMemoryItem = useCallback(async (
     req: MemoryItemForgetRequest,
   ): Promise<MemoryForgetResult> => {
-    if (!availableRef.current || !isMemoryCenterAvailable() || mutationInFlightRef.current || consolidatingRef.current) {
+    if (!availableRef.current || !isMemoryCenterAvailable()) {
       return { ok: false, forgotten: false, error: '当前暂无法执行遗忘操作' };
+    }
+    if (mutationInFlightRef.current || consolidatingRef.current) {
+      const busyMessage = consolidatingRef.current
+        ? '正在整理记忆，请稍后再遗忘'
+        : '上一项记忆修改尚未完成，请稍后再试';
+      optionsRef.current?.onError?.(busyMessage);
+      return { ok: false, forgotten: false, error: busyMessage };
     }
     mutationInFlightRef.current = true;
     try {

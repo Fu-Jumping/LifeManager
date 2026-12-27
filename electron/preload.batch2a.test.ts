@@ -21,6 +21,8 @@ vi.mock('electron', () => ({
   },
 }));
 
+import { ipcRenderer } from 'electron';
+
 describe('preload debug snapshot gating (AUD-105)', () => {
   const prevDevUrl = process.env.VITE_DEV_SERVER_URL;
   const prevVitest = process.env.VITEST;
@@ -31,6 +33,7 @@ describe('preload debug snapshot gating (AUD-105)', () => {
     for (const key of Object.keys(exposedApis)) {
       delete exposedApis[key];
     }
+    vi.mocked(ipcRenderer.invoke).mockClear();
     if (prevDevUrl !== undefined) process.env.VITE_DEV_SERVER_URL = prevDevUrl;
     else delete process.env.VITE_DEV_SERVER_URL;
     if (prevVitest !== undefined) process.env.VITEST = prevVitest;
@@ -67,5 +70,38 @@ describe('preload debug snapshot gating (AUD-105)', () => {
     process.env.LM_ENABLE_FOCUS_DEBUG = '1';
     await import('./preload');
     expect(exposedApis.electronAPI?.focusFloatingGetDebugSnapshot).toBeTypeOf('function');
+  });
+
+  it('forwards optional options to aiAgentListPending (AI-146) and optional binding to aiSecretSave', async () => {
+    (globalThis as { window?: unknown }).window = {
+      location: { protocol: 'file:', search: '' },
+    };
+    await import('./preload');
+
+    const listPending = exposedApis.electronAPI?.aiAgentListPending as (
+      sessionId?: string,
+      options?: { incognito?: boolean },
+    ) => Promise<unknown>;
+    await listPending('s1');
+    expect(ipcRenderer.invoke).toHaveBeenLastCalledWith('ai:agent-pending-list', 's1');
+    await listPending('incognito:1', { incognito: true });
+    expect(ipcRenderer.invoke).toHaveBeenLastCalledWith('ai:agent-pending-list', 'incognito:1', {
+      incognito: true,
+    });
+
+    const secretSave = exposedApis.electronAPI?.aiSecretSave as (
+      apiKey: string,
+      binding?: { providerPreset: string; endpointKey: string } | null,
+    ) => Promise<unknown>;
+    await secretSave('sk-test');
+    expect(ipcRenderer.invoke).toHaveBeenLastCalledWith('ai-secret:save', 'sk-test');
+    await secretSave('sk-test', {
+      providerPreset: 'openai',
+      endpointKey: 'https://api.openai.com/v1',
+    });
+    expect(ipcRenderer.invoke).toHaveBeenLastCalledWith('ai-secret:save', 'sk-test', {
+      providerPreset: 'openai',
+      endpointKey: 'https://api.openai.com/v1',
+    });
   });
 });

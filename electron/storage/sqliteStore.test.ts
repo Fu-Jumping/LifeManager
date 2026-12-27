@@ -1275,4 +1275,49 @@ describe('SqliteStore', () => {
     expect(reopened.data.habits.map((h) => h.id)).toContain('habit-rollback-dirty');
     reopened.close();
   });
+
+  it('AI-027, AI-029, AI-161: v1->v2 migration skips pending/empty cards, downgrades sensitive cards to local_only, and creates idx_profile_proposals_field_status', () => {
+    const dbPath = makeTempDbPath();
+    const v1Db = new Database(dbPath);
+    v1Db.exec('CREATE TABLE "meta" (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
+    v1Db.prepare('INSERT INTO "meta" (key, value) VALUES (?, ?)').run('schema_version', '1');
+    v1Db.exec(`
+      CREATE TABLE "aiMemoryCards" (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        ext_id TEXT,
+        date TEXT,
+        status TEXT,
+        type TEXT,
+        payload TEXT NOT NULL
+      )
+    `);
+    const ins = v1Db.prepare(
+      'INSERT INTO "aiMemoryCards" (ext_id, date, status, type, payload) VALUES (?, NULL, ?, ?, ?)',
+    );
+    ins.run('card-pending', 'pending', 'preference', JSON.stringify({
+      id: 'card-pending', kind: 'preference', title: '未确认卡片', summary: '不应升级为 active', status: 'pending', deletedAt: null,
+    }));
+    ins.run('card-empty', 'active', 'general', JSON.stringify({
+      id: 'card-empty', kind: 'general', title: '   ', summary: '', status: 'active', deletedAt: null,
+    }));
+    ins.run('card-secret', 'active', 'preference', JSON.stringify({
+      id: 'card-secret', kind: 'preference', title: '旧密钥备忘', summary: 'API key: sk-1234567890abcdef1234', status: 'active', deletedAt: null,
+    }));
+    v1Db.close();
+
+    const store = SqliteStore.open(dbPath);
+    const db = store.getDatabase();
+    const repo = createAgentMemoryRepository(db);
+    expect(repo.getMemoryItem('card-pending')).toBeNull();
+    expect(repo.getMemoryItem('card-empty')).toBeNull();
+    expect(repo.getMemoryItem('card-secret')?.privacyLevel).toBe('local_only');
+    expect(repo.searchMemories({ query: '旧密钥' })).toEqual([]);
+    expect(repo.searchMemories({ query: '旧密钥', includeLocalOnly: true }).map((m) => m.id)).toEqual(['card-secret']);
+
+    const idx = db
+      .prepare(`SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_profile_proposals_field_status'`)
+      .get() as { name: string } | undefined;
+    expect(idx?.name).toBe('idx_profile_proposals_field_status');
+    store.close();
+  });
 });

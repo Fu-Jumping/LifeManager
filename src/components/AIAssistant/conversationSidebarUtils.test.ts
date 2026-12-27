@@ -169,4 +169,18 @@ describe('conversationSidebarUtils', () => {
     expect(parsePendingNewConversationPointer(`${AI_CHAT_NEW_CONVERSATION_POINTER_PREFIX}   `)).toBeNull();
     expect(parsePendingNewConversationPointer(null)).toBeNull();
   });
+
+  it('AI-184: sorts sessions with mixed timezone offsets by numeric Date.parse timestamp', () => {
+    const earlierUtc = '2026-10-12T08:00:00Z';
+    const laterOffset = '2026-10-12T10:30:00+02:00'; // 08:30Z > 08:00Z
+    const earlierOffset = '2026-10-12T12:00:00+05:00'; // 07:00Z < 08:00Z
+    const groups = groupConversationsByRecency([
+      createSession({ id: 'earlier-offset', updatedAt: earlierOffset }),
+      createSession({ id: 'earlier-utc', updatedAt: earlierUtc }),
+      createSession({ id: 'later-offset', updatedAt: laterOffset }),
+    ], NOW_ISO);
+
+    const ordered = groups.flatMap((g) => g.sessions.map((s) => s.id));
+    expect(ordered).toEqual(['later-offset', 'earlier-utc', 'earlier-offset']);
+  });
 });

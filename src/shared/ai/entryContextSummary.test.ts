@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  MAX_ENTRY_CONTEXT_SUMMARY_LENGTH,
+  MAX_ENTRY_SUMMARY_ITEM_LENGTH,
   buildCalendarAIContextSummary,
   buildDailySummaryAIContextSummary,
   buildHealthRecordAIContextSummary,
@@ -168,5 +170,65 @@ describe('entryContextSummary', () => {
     })).toBe(
       '当前日期：2026-04-21；当前健康板块：饮食/饮水；可围绕饮食、饮水、感受和健康线索继续补记、回看或分析',
     );
+  });
+
+  it('caps list counts, truncates long items and total length, and redacts credentials/paths (AI-171)', () => {
+    const longItem = `超长重点任务_${'字'.repeat(MAX_ENTRY_SUMMARY_ITEM_LENGTH + 40)}`;
+    const taskSummary = buildTaskManagerAIContextSummary({
+      activeViewLabel: '表格视图 Bearer eyJhbGciOiJIUzI1NiJ9.secret',
+      visibleTaskCount: 10,
+      openTaskCount: 8,
+      overdueTaskCount: 1,
+      upcomingAcademicDeadlines: Array.from({ length: 8 }, (_, i) => `考试提醒${i + 1}`),
+      highlightedTaskTitles: [
+        '密钥 sk-proj-1234567890abcdef',
+        '文件 C:\\Users\\alice\\notes\\secret.md',
+        longItem,
+        '任务4',
+        '任务5',
+        '任务6_应截断',
+      ],
+    });
+
+    expect(taskSummary).not.toContain('sk-proj-1234567890abcdef');
+    expect(taskSummary).not.toContain('eyJhbGciOiJIUzI1NiJ9.secret');
+    expect(taskSummary).not.toContain('C:\\Users\\alice\\notes\\secret.md');
+    expect(taskSummary).toContain('[已隐藏凭据]');
+    expect(taskSummary).toContain('[本地路径]');
+    expect(taskSummary).not.toContain('考试提醒6');
+    expect(taskSummary).not.toContain('任务6_应截断');
+    expect(taskSummary.length).toBeLessThanOrEqual(MAX_ENTRY_CONTEXT_SUMMARY_LENGTH);
+
+    const oversizedDaily = buildDailySummaryAIContextSummary({
+      currentDate: '2026-04-21',
+      todayTaskTotal: 10,
+      todayTaskCompleted: 5,
+      tomorrowTaskCount: 3,
+      sleepSummary: {
+        highlights: Array.from({ length: 8 }, (_, i) => `睡眠亮点${i + 1}_${'a'.repeat(80)}`),
+      },
+      dietSummary: {
+        mealCount: 4,
+        highlights: Array.from({ length: 8 }, (_, i) => ({
+          title: `餐次${i + 1}_${'b'.repeat(80)}`,
+          meta: ['m1', 'm2', 'm3', 'm4', 'm5', 'm6'],
+        })),
+      },
+      focusSummary: {
+        totalMinutes: 120,
+        sessionCount: 3,
+        highlights: Array.from({ length: 8 }, (_, i) => `专注${i + 1}_${'c'.repeat(80)}`),
+      },
+      habitSummary: {
+        completedCount: 1,
+        dueCount: 3,
+        pendingTitles: Array.from({ length: 8 }, (_, i) => `习惯${i + 1}_${'d'.repeat(80)}`),
+      },
+      projectProgressSummary: {
+        activeCount: 2,
+        highlights: Array.from({ length: 8 }, (_, i) => `项目${i + 1}_${'e'.repeat(80)}`),
+      },
+    });
+    expect(oversizedDaily.length).toBeLessThanOrEqual(MAX_ENTRY_CONTEXT_SUMMARY_LENGTH);
   });
 });

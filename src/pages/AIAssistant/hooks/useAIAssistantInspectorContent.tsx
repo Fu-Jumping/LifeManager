@@ -12,10 +12,9 @@ import {
 import type {
   AIInspectorSelection,
   AIInspectorTab,
-} from '../../../components/AIAssistant/useAIChatController';
+} from '../../../components/AIAssistant/types';
 import { getDB } from '../../../services/db';
 import { toUserFriendlyErrorMessage } from '../../../shared/ai/userFacingCopy';
-import { stripMarkdownToPlainText } from '../../../utils/markdownPlainText';
 import type {
   AIActionExecution,
   AIChatMessage,
@@ -23,7 +22,6 @@ import type {
 import {
   buildMergedExecutionHistoryItems,
   formatDateTimeLabel,
-  getObjectIdentityId,
   RECALL_INPUT_PLACEHOLDER,
 } from '../utils/aiAssistantPageHelpers';
 import {
@@ -34,6 +32,8 @@ import {
 
 export interface UseAIAssistantInspectorContentOptions {
   busyExecutionIds: ReadonlySet<string>;
+  chatBusy?: boolean;
+  incognito?: boolean;
   persistedChatExecutions: AIActionExecution[];
   chatMessages: AIChatMessage[];
   chatExecutions: AIActionExecution[];
@@ -47,6 +47,8 @@ export interface UseAIAssistantInspectorContentOptions {
 
 export function useAIAssistantInspectorContent({
   busyExecutionIds,
+  chatBusy = false,
+  incognito = false,
   persistedChatExecutions,
   chatMessages,
   chatExecutions,
@@ -111,8 +113,8 @@ export function useAIAssistantInspectorContent({
   );
 
   const mergedExecutionHistoryItems = useMemo(
-    () => buildMergedExecutionHistoryItems(chatExecutions, persistedChatExecutions),
-    [chatExecutions, persistedChatExecutions],
+    () => buildMergedExecutionHistoryItems(chatExecutions, incognito ? [] : persistedChatExecutions),
+    [chatExecutions, incognito, persistedChatExecutions],
   );
 
   const historyInspectorContent = useMemo(() => (mergedExecutionHistoryItems.length > 0 ? (
@@ -129,7 +131,7 @@ export function useAIAssistantInspectorContent({
                   type="button"
                   className="aiwb-btn aiwb-btn--undo"
                   data-testid={`ai-inspector-history-undo-${item.id}`}
-                  disabled={busyExecutionIds.has(item.id)}
+                  disabled={chatBusy || busyExecutionIds.has(item.id)}
                   onClick={() => {
                     void onUndoExecution(item.id);
                   }}
@@ -145,20 +147,78 @@ export function useAIAssistantInspectorContent({
     </Card>
   ) : (
     <p className="ai-inspector-empty">暂无执行记录</p>
-  )), [busyExecutionIds, mergedExecutionHistoryItems, onUndoExecution]);
+  )), [busyExecutionIds, chatBusy, mergedExecutionHistoryItems, onUndoExecution]);
 
-  // 从消息流聚合 citations 块（查看内容 chip / 联网搜索来源），经 WeakMap 键缓存保持引用稳定。
-  const nextInspectorCitations = chatMessages.flatMap((message) =>
-    message.blocks.flatMap((block) => (block.kind === 'citations' ? block.citations : [])));
-  const inspectorCitationsKey = nextInspectorCitations
-    .map((citation) => getObjectIdentityId(citation))
-    .join(',');
-  const nextInspectorCitationsRef = useRef(nextInspectorCitations);
-  nextInspectorCitationsRef.current = nextInspectorCitations;
-  const inspectorCitations = useMemo(() => {
-    void inspectorCitationsKey;
-    return nextInspectorCitationsRef.current;
-  }, [inspectorCitationsKey]);
+  // 纯粹从消息流聚合 citations 块，避免渲染期写 Ref（AI-164）。
+  const inspectorCitations = useMemo(
+    () => chatMessages.flatMap((message) =>
+      message.blocks.flatMap((block) => (block.kind === 'citations' ? block.citations : []))),
+    [chatMessages],
+  );
+
+  // 拆分检索结果列表与输入框依赖，避免每输入一字重绘全部结果卡片（AI-164）。
+  const evidenceResultContent = useMemo(() => {
+    if (!evidenceSearch.result) {
+      return null;
+    }
+    if (evidenceSearch.result.items.length === 0) {
+      return (
+        <p
+          className="ai-inspector-empty"
+          data-testid="ai-inspector-evidence-empty"
+          style={{ minWidth: 0, overflowWrap: 'anywhere' }}
+        >
+          未找到与「{evidenceSearch.result.query}」相关的本地记录
+        </p>
+      );
+    }
+    return (
+      <Space orientation="vertical" size={10} style={{ width: '100%', minWidth: 0 }}>
+        {evidenceSearch.result.items.map((item) => (
+          <div
+            key={item.id}
+            data-testid={`ai-inspector-evidence-item-${item.id}`}
+            style={{ minWidth: 0 }}
+          >
+            <Card size="small">
+              <Space orientation="vertical" size={6} style={{ width: '100%', minWidth: 0 }}>
+                <Space wrap style={{ width: '100%', minWidth: 0 }}>
+                  <Text strong style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+                    {item.title}
+                  </Text>
+                  <Tag>{INSPECTOR_EVIDENCE_SOURCE_LABELS[item.sourceType]}</Tag>
+                  {item.date ? <Tag>{item.date}</Tag> : null}
+                </Space>
+                <Paragraph
+                  style={{
+                    whiteSpace: 'pre-wrap',
+                    marginBottom: 0,
+                    minWidth: 0,
+                    overflowWrap: 'anywhere',
+                  }}
+                >
+                  {item.summary}
+                </Paragraph>
+                {item.excerpt ? (
+                  <Paragraph
+                    type="secondary"
+                    style={{
+                      whiteSpace: 'pre-wrap',
+                      marginBottom: 0,
+                      minWidth: 0,
+                      overflowWrap: 'anywhere',
+                    }}
+                  >
+                    {item.excerpt}
+                  </Paragraph>
+                ) : null}
+              </Space>
+            </Card>
+          </div>
+        ))}
+      </Space>
+    );
+  }, [evidenceSearch.result]);
 
   const evidenceInspectorContent = useMemo(() => (
     <Card title="本地检索">
@@ -169,6 +229,11 @@ export function useAIAssistantInspectorContent({
             value={evidenceSearch.query}
             onChange={(event) => {
               const nextQuery = event.target.value;
+              if (!nextQuery.trim()) {
+                searchSeqRef.current += 1;
+                setEvidenceSearch({ query: nextQuery, result: null, searching: false, error: null });
+                return;
+              }
               setEvidenceSearch((current) => ({ ...current, query: nextQuery }));
             }}
             onKeyDown={(event) => {
@@ -191,6 +256,18 @@ export function useAIAssistantInspectorContent({
             placeholder={RECALL_INPUT_PLACEHOLDER}
             disabled={evidenceSearch.searching}
           />
+          {evidenceSearch.query ? (
+            <button
+              type="button"
+              className="aiwb-btn aiwb-btn--undo"
+              data-testid="ai-inspector-evidence-clear"
+              aria-label="清空检索"
+              disabled={evidenceSearch.searching}
+              onClick={resetEvidenceSearch}
+            >
+              清空
+            </button>
+          ) : null}
           <Button
             type="primary"
             onClick={() => {
@@ -212,65 +289,17 @@ export function useAIAssistantInspectorContent({
           />
         ) : null}
 
-        {evidenceSearch.result ? (
-          evidenceSearch.result.items.length > 0 ? (
-            <Space orientation="vertical" size={10} style={{ width: '100%', minWidth: 0 }}>
-              {evidenceSearch.result.items.map((item) => (
-                <div
-                  key={item.id}
-                  data-testid={`ai-inspector-evidence-item-${item.id}`}
-                  style={{ minWidth: 0 }}
-                >
-                  <Card size="small">
-                    <Space orientation="vertical" size={6} style={{ width: '100%', minWidth: 0 }}>
-                      <Space wrap style={{ width: '100%', minWidth: 0 }}>
-                        <Text strong style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
-                          {item.title}
-                        </Text>
-                        <Tag>{INSPECTOR_EVIDENCE_SOURCE_LABELS[item.sourceType]}</Tag>
-                        {item.date ? <Tag>{item.date}</Tag> : null}
-                      </Space>
-                      <Paragraph
-                        style={{
-                          whiteSpace: 'pre-wrap',
-                          marginBottom: 0,
-                          minWidth: 0,
-                          overflowWrap: 'anywhere',
-                        }}
-                      >
-                        {stripMarkdownToPlainText(item.summary) || item.summary}
-                      </Paragraph>
-                      {item.excerpt ? (
-                        <Paragraph
-                          type="secondary"
-                          style={{
-                            whiteSpace: 'pre-wrap',
-                            marginBottom: 0,
-                            minWidth: 0,
-                            overflowWrap: 'anywhere',
-                          }}
-                        >
-                          {stripMarkdownToPlainText(item.excerpt) || item.excerpt}
-                        </Paragraph>
-                      ) : null}
-                    </Space>
-                  </Card>
-                </div>
-              ))}
-            </Space>
-          ) : (
-            <p
-              className="ai-inspector-empty"
-              data-testid="ai-inspector-evidence-empty"
-              style={{ minWidth: 0, overflowWrap: 'anywhere' }}
-            >
-              未找到与「{evidenceSearch.result.query}」相关的本地记录
-            </p>
-          )
-        ) : null}
+        {evidenceResultContent}
       </Space>
     </Card>
-  ), [evidenceSearch, handleEvidenceSearch]);
+  ), [
+    evidenceResultContent,
+    evidenceSearch.error,
+    evidenceSearch.query,
+    evidenceSearch.searching,
+    handleEvidenceSearch,
+    resetEvidenceSearch,
+  ]);
 
   const handleToggleWorkbench = useCallback(() => {
     if (chatInspectorOpen) {

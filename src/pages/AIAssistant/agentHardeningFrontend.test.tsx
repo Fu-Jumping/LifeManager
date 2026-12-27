@@ -69,7 +69,8 @@ describe('Frontend AI Workbench Hardening Regressions (Phase 4)', () => {
       executions: [agentExec, droppedAgentExec],
       droppedMessageIds: new Set(['msg-dropped']),
     });
-    expect(pruned.executions.map((e) => e.id)).toEqual(['agent-exec:call-1']);
+    // Phase 1 AI-035: 现代 Agent 执行记录（agent-call:* 前缀）在 200 条消息裁剪后保留，以免丢失撤销入口。
+    expect(pruned.executions.map((e) => e.id)).toEqual(['agent-exec:call-1', 'agent-exec:call-old']);
 
     const keepMsg: AIChatMessage = {
       id: 'msg-keep',
@@ -808,23 +809,12 @@ describe('Store Lifecycle, Incognito, Approval, Undo & Turn Runner Hardening Reg
     expect(result.current.activeSession?.id.startsWith('incognito:')).toBe(true);
     expect(result.current.activeSession?.id).not.toBe(firstIncognitoId);
 
-    // 无痕态允许置顶持久化会话且拒绝并发重复点击，同时拒绝置顶 incognito: 会话
+    // AI-169: 无痕态纵深禁止置顶（含 incognito: 与持久化会话）。
     await act(async () => {
       await result.current.handleTogglePinConversation(result.current.activeSession!.id);
+      await result.current.handleTogglePinConversation('sess-2');
     });
     expect(pinSpy).not.toHaveBeenCalled();
-
-    let p1!: Promise<void>;
-    let p2!: Promise<void>;
-    act(() => {
-      p1 = result.current.handleTogglePinConversation('sess-2');
-      p2 = result.current.handleTogglePinConversation('sess-2');
-    });
-    expect(pinSpy).toHaveBeenCalledTimes(1);
-    await act(async () => {
-      releasePin();
-      await Promise.all([p1, p2]);
-    });
 
     // 无痕态点击持久化会话：自动清理无痕待审批单并退出无痕再加载该会话
     let selected = false;
@@ -837,6 +827,19 @@ describe('Store Lifecycle, Incognito, Approval, Undo & Turn Runner Hardening Reg
     expect(result.current.incognitoPinStreamLayout).toBe(false);
     expect(result.current.activeSession?.id).toBe('sess-2');
     expect(result.current.messages[0]?.id).toBe('m-2');
+
+    // 常规态允许置顶持久化会话且拒绝并发重复点击
+    let p1!: Promise<void>;
+    let p2!: Promise<void>;
+    act(() => {
+      p1 = result.current.handleTogglePinConversation('sess-2');
+      p2 = result.current.handleTogglePinConversation('sess-2');
+    });
+    expect(pinSpy).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      releasePin();
+      await Promise.all([p1, p2]);
+    });
   });
 
   it('hydrates runtimeSettings/toolState on sync, clears localStorage draft on empty/switch/delete, normalizes legacy candidates tab, and falls back on delete read failure (#68 #13, #14, #19b, #19c)', async () => {

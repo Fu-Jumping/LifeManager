@@ -160,4 +160,49 @@ describe('agentPendingRunRepository', () => {
 
     db.close();
   });
+
+  it('AI-147: prunes terminal runs older than 30 days while keeping awaiting and recent terminal runs', () => {
+    const db = new Database(':memory:');
+    ensureSchema(db);
+    const repo = createAgentPendingRunRepository(db);
+
+    repo.savePendingRun({
+      runId: 'run-old-resumed',
+      sessionId: 's',
+      assistantMessageId: 'm1',
+      stateJson: '{}',
+      status: 'resumed',
+      createdAt: '2026-08-01T00:00:00.000Z',
+      updatedAt: '2026-08-01T00:00:00.000Z',
+      expiresAt: '2026-08-02T00:00:00.000Z',
+    });
+    repo.savePendingRun({
+      runId: 'run-recent-rejected',
+      sessionId: 's',
+      assistantMessageId: 'm2',
+      stateJson: '{}',
+      status: 'rejected',
+      createdAt: '2026-10-15T00:00:00.000Z',
+      updatedAt: '2026-10-15T00:00:00.000Z',
+      expiresAt: '2026-10-16T00:00:00.000Z',
+    });
+    repo.savePendingRun({
+      runId: 'run-old-awaiting',
+      sessionId: 's',
+      assistantMessageId: 'm3',
+      stateJson: '{}',
+      status: 'awaiting_approval',
+      createdAt: '2026-08-01T00:00:00.000Z',
+      updatedAt: '2026-08-01T00:00:00.000Z',
+      expiresAt: '2026-11-01T00:00:00.000Z',
+    });
+
+    const pruned = repo.pruneTerminalRuns('2026-10-20T00:00:00.000Z', 30);
+    expect(pruned).toBe(1);
+    expect(repo.getPendingRun('run-old-resumed')).toBeNull();
+    expect(repo.getPendingRun('run-recent-rejected')?.status).toBe('rejected');
+    expect(repo.getPendingRun('run-old-awaiting')?.status).toBe('awaiting_approval');
+
+    db.close();
+  });
 });

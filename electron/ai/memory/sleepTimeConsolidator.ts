@@ -205,19 +205,57 @@ const inferDomainFromText = (text: string): string => {
   return 'lifestyle';
 };
 
+const THIRD_PERSON_CLAUSE_PATTERN =
+  /(?:(?:我|本人)(?:的)?(?:好?朋友|室友|舍友|同学|同事|家人|爸妈|父母|父亲|母亲|爸爸|妈妈|哥哥?|姐姐?|弟弟?|妹妹?|伴侣|对象|老公|老婆|男友|女友|猫咪?|小?猫|狗狗?|小?狗|宠物|宝宝|孩子|儿子|女儿|老板|老师|客户)|(?:好?朋友|室友|舍友|同学|同事|家人|爸妈|父母|父亲|母亲|爸爸|妈妈|哥哥?|姐姐?|弟弟?|妹妹?|伴侣|对象|老公|老婆|男友|女友|猫咪?|小?猫|狗狗?|小?狗|宠物|宝宝|孩子|儿子|女儿|老板|老师|客户)|(?:他|她|它)(?:们)?)/u;
+
+const FIRST_PERSON_SELF_PATTERN =
+  /(?:我|本人)(?![的]?(?:好?朋友|室友|舍友|同学|同事|家人|爸妈|父母|父亲|母亲|爸爸|妈妈|哥哥?|姐姐?|弟弟?|妹妹?|伴侣|对象|老公|老婆|男友|女友|猫咪?|小?猫|狗狗?|小?狗|宠物|宝宝|孩子|儿子|女儿|老板|老师|客户))/u;
+
+const NAP_OR_DAYTIME_SLEEP_PATTERN =
+  /(?:午睡|午休|小睡|打盹|打个盹|午觉|打瞌睡|补觉|中午|午间|午后|下午|白天)/u;
+
+const isThirdPersonObservation = (
+  clause: string,
+  matchIndex: number,
+  inheritedThirdPersonLead: boolean,
+): boolean => {
+  const prefix = clause.slice(Math.max(0, matchIndex - 18), matchIndex);
+  const thirdMatches = [...prefix.matchAll(new RegExp(THIRD_PERSON_CLAUSE_PATTERN.source, 'gu'))];
+  if (thirdMatches.length > 0) {
+    const lastThird = thirdMatches[thirdMatches.length - 1]!;
+    const afterLast = prefix.slice((lastThird.index ?? 0) + lastThird[0].length);
+    if (!/(?:不过|但是|但|而|说|叫|告诉|问)\s*(?:我|本人)/u.test(afterLast)) {
+      return true;
+    }
+  }
+  if (inheritedThirdPersonLead && !FIRST_PERSON_SELF_PATTERN.test(prefix)) {
+    return true;
+  }
+  return false;
+};
+
 const extractStructuredObservationsFromClause = (
   clause: string,
   sourceType: 'journal' | 'weeklyReview' | 'chat',
   sourceId: string,
   sourceDate: string,
+  inheritedThirdPersonLead = false,
 ): ObservationCandidate[] => {
   const observations: ObservationCandidate[] = [];
 
-  // 1. 稳定入睡作息
+  // 1. 稳定入睡作息（跳过午睡/午休/下午睡觉与他称主语）
   const sleepMatch = clause.match(
-    /(晚上|夜间|夜里|凌晨|半夜)?\s*(\d{1,2}[:：]\d{2}|\d{1,2}\s*点(?:\s*(?:半|\d{1,2}\s*分?))?)\s*(?:左右|前|之前|准时|准点)?\s*(?:睡觉|入睡|上床|熄灯|就寝|睡(?!觉|了|眠|得|过|\d))/u,
+    /(晚上|夜间|夜里|凌晨|半夜|中午|午间|午后|下午|白天)?\s*(\d{1,2}[:：]\d{2}|\d{1,2}\s*点(?:\s*(?:半|\d{1,2}\s*分?))?)\s*(?:左右|前|之前|准时|准点)?\s*(?:睡觉|入睡|上床|熄灯|就寝|睡(?!觉|了|眠|得|过|\d))/u,
   );
-  if (sleepMatch?.[2]) {
+  if (
+    sleepMatch?.[2]
+    && !NAP_OR_DAYTIME_SLEEP_PATTERN.test(clause)
+    && !/(?:中午|午间|午后|下午|白天)/u.test(sleepMatch[1] ?? '')
+    && !isThirdPersonObservation(clause, sleepMatch.index ?? 0, inheritedThirdPersonLead)
+    && !/(?:没|没有|不|不再|不想|不打算|别)\s*$/u.test(
+      clause.slice(Math.max(0, (sleepMatch.index ?? 0) - 6), sleepMatch.index ?? 0),
+    )
+  ) {
     const time = normalizeClockTime(sleepMatch[2], sleepMatch[1] ?? '', 'sleep');
     if (time) {
       observations.push({
@@ -243,11 +281,19 @@ const extractStructuredObservationsFromClause = (
   const cleanClause = stripMarkdownToPlainText(clause) || clause;
   const excerpt = cleanClause.slice(0, 120);
 
-  // 2. 稳定起床作息
+  // 2. 稳定起床作息（跳过午睡/下午醒来与他称主语）
   const wakeMatch = clause.match(
-    /(早上|早晨|清晨|上午)?\s*(\d{1,2}[:：]\d{2}|\d{1,2}\s*点(?:\s*(?:半|\d{1,2}\s*分?))?)\s*(?:左右|前|之前|准时|准点)?\s*(?:起床|早起|醒来)/u,
+    /(早上|早晨|清晨|上午|中午|午后|下午)?\s*(\d{1,2}[:：]\d{2}|\d{1,2}\s*点(?:\s*(?:半|\d{1,2}\s*分?))?)\s*(?:左右|前|之前|准时|准点)?\s*(?:起床|早起|醒来)/u,
   );
-  if (wakeMatch?.[2]) {
+  if (
+    wakeMatch?.[2]
+    && !NAP_OR_DAYTIME_SLEEP_PATTERN.test(clause)
+    && !/(?:中午|午后|下午)/u.test(wakeMatch[1] ?? '')
+    && !isThirdPersonObservation(clause, wakeMatch.index ?? 0, inheritedThirdPersonLead)
+    && !/(?:没|没有|不|不再|不想|不打算|不用)\s*$/u.test(
+      clause.slice(Math.max(0, (wakeMatch.index ?? 0) - 6), wakeMatch.index ?? 0),
+    )
+  ) {
     const time = normalizeClockTime(wakeMatch[2], wakeMatch[1] ?? '', 'wake');
     if (time) {
       observations.push({
@@ -271,7 +317,8 @@ const extractStructuredObservationsFromClause = (
   }
 
   // 3. 咖啡因 / 饮品规律
-  if (/(?:咖啡|美式|拿铁|摩卡|咖啡因|绿茶|乌龙茶|奶茶)/u.test(clause)) {
+  const drinkMatch = clause.match(/(?:咖啡|美式|拿铁|摩卡|咖啡因|绿茶|乌龙茶|奶茶)/u);
+  if (drinkMatch && !isThirdPersonObservation(clause, drinkMatch.index ?? 0, inheritedThirdPersonLead)) {
     let normalizedDrink = '';
     if (/(?:戒掉?咖啡|不喝咖啡|不再喝咖啡)/u.test(clause)) {
       normalizedDrink = '戒咖啡';
@@ -311,7 +358,10 @@ const extractStructuredObservationsFromClause = (
   const focusMatch = clause.match(
     /(?:准备|备考|冲刺|复习|刷|主攻|推进|开发|撰写|整理|学)\s*([^\n，。,！？!?]{0,16}?(?:考研|考公|四级|六级|雅思|托福|GRE|GMAT|高数|线代|毕业论文|毕设|开题报告|论文|算法题|项目))/iu,
   );
-  if (focusMatch?.[1]) {
+  if (
+    focusMatch?.[1]
+    && !isThirdPersonObservation(clause, focusMatch.index ?? 0, inheritedThirdPersonLead)
+  ) {
     const rawTarget = focusMatch[1]
       .replace(/^(?:一下|一轮|二轮|第[一二三四五六七八九十\d]+轮|真题|错题)/u, '')
       .trim();
@@ -336,11 +386,19 @@ const extractStructuredObservationsFromClause = (
     });
   }
 
-  // 5. 长期饮食禁忌或运动习惯（适配聊天记录与日记口语）
+  // 5. 长期饮食禁忌或运动习惯（排除否定词如“没忌口/不过敏”与他称主语）
   const dietTabooMatch = clause.match(
     /(?:平时|一直|向来|从)?(?:绝不|绝对不|从来不|不吃|忌口|过敏)[^\n，。,！？!?]{0,6}?([^\n，。,！？!?]{2,18})/u,
   );
-  if (dietTabooMatch?.[1] && !/(?:咖啡|美式|拿铁|绿茶|乌龙茶|奶茶)/u.test(clause)) {
+  if (
+    dietTabooMatch?.[1]
+    && !/(?:咖啡|美式|拿铁|绿茶|乌龙茶|奶茶)/u.test(clause)
+    && !isThirdPersonObservation(clause, dietTabooMatch.index ?? 0, inheritedThirdPersonLead)
+    && !/(?:没|没有|不|不再|并未|并无|无)\s*(?:忌口|过敏|不吃)/u.test(clause)
+    && !/(?:没|没有|不|不再|并未|并无|不是)\s*$/u.test(
+      clause.slice(Math.max(0, (dietTabooMatch.index ?? 0) - 4), dietTabooMatch.index ?? 0),
+    )
+  ) {
     const food = dietTabooMatch[1].replace(/(?:的|之类的|等)$/u, '').trim();
     if (food.length >= 2) {
       observations.push({
@@ -372,72 +430,106 @@ const extractObservationsFromText = (
     return [];
   }
 
-  const clauses = sanitized
-    .split(/[。\n！？!?;；，,]+/)
+  const sentences = sanitized
+    .split(/[。\n！？!?;；]+/)
     .map((part) => part.trim())
     .filter((part) => part.length >= 4);
 
   const collected: ObservationCandidate[] = [];
   const seenKeysForSource = new Set<string>();
 
-  for (const clause of clauses) {
-    if (isBarnumOrVagueStatement(clause) || containsSensitiveCredential(clause).matched) {
-      continue;
-    }
+  for (const sentence of sentences) {
+    const clauses = sentence
+      .split(/[，,]+/)
+      .map((part) => part.trim())
+      .filter((part) => part.length >= 2);
+    let inheritedThirdPersonLead = false;
 
-    const structured = extractStructuredObservationsFromClause(
-      clause,
-      sourceType,
-      sourceId,
-      sourceDate,
-    );
-
-    if (structured.length > 0) {
-      for (const obs of structured) {
-        if (!seenKeysForSource.has(obs.clusterKey)) {
-          seenKeysForSource.add(obs.clusterKey);
-          collected.push(obs);
+    for (const clause of clauses) {
+      if (clause.length < 4) {
+        if (
+          THIRD_PERSON_CLAUSE_PATTERN.test(clause)
+          && !FIRST_PERSON_SELF_PATTERN.test(clause)
+        ) {
+          inheritedThirdPersonLead = true;
         }
+        continue;
       }
-      continue;
-    }
+      if (isBarnumOrVagueStatement(clause) || containsSensitiveCredential(clause).matched) {
+        continue;
+      }
 
-    // 兜底：保留带明确行为锚点的通用规律句，通过实词重合度跨日期聚类
-    if (!hasConcreteBehavioralAnchor(clause)) {
-      continue;
-    }
-
-    const normalizedGeneric = clause
-      .replace(/^(?:(?:我)?(?:每)?周[一二三四五六日天][早午晚]?|今天|昨晚|今晚|昨天|继续|又|还是|依然|按计划|顺利|终于|感觉)\s*/gu, '')
-      .trim();
-    if (!normalizedGeneric || isBarnumOrVagueStatement(normalizedGeneric)) {
-      continue;
-    }
-
-    const tokens = extractSubstantiveTokens(normalizedGeneric);
-    if (tokens.length === 0) {
-      continue;
-    }
-
-    const domain = inferDomainFromText(normalizedGeneric);
-    const clusterKey = `generic:${domain}:${tokens.slice(0, 6).join('_')}`;
-    if (!seenKeysForSource.has(clusterKey)) {
-      seenKeysForSource.add(clusterKey);
-      const plainGeneric = stripMarkdownToPlainText(normalizedGeneric) || normalizedGeneric;
-      collected.push({
-        clusterKey,
-        domain,
-        title: plainGeneric.slice(0, 24),
-        content: plainGeneric,
-        tags: [domain, ...tokens.slice(0, 4)],
-        importance: 7,
+      const structured = extractStructuredObservationsFromClause(
+        clause,
         sourceType,
         sourceId,
         sourceDate,
-        sourceExcerpt: (stripMarkdownToPlainText(clause) || clause).slice(0, 120),
-        isGeneric: true,
-        substantiveTokens: tokens,
-      });
+        inheritedThirdPersonLead,
+      );
+
+      if (structured.length > 0) {
+        for (const obs of structured) {
+          if (!seenKeysForSource.has(obs.clusterKey)) {
+            seenKeysForSource.add(obs.clusterKey);
+            collected.push(obs);
+          }
+        }
+        inheritedThirdPersonLead = false;
+        continue;
+      }
+
+      if (
+        THIRD_PERSON_CLAUSE_PATTERN.test(clause)
+        && /(?:说|讲|告诉|提到|吐槽|抱怨|问)\s*$/u.test(clause)
+      ) {
+        inheritedThirdPersonLead = true;
+        continue;
+      }
+      inheritedThirdPersonLead = false;
+
+      // 兜底：保留带明确行为锚点的通用规律句，通过实词重合度跨日期聚类
+      // 跳过午睡/午休/下午睡、他称主语以及明确否定（没忌口/不过敏）子句，避免绕过结构化守卫污染记忆库。
+      if (
+        (NAP_OR_DAYTIME_SLEEP_PATTERN.test(clause) && /(?:睡|醒|起)/u.test(clause))
+        || /(?:没|没有|不|不再|并未|并无|无)\s*(?:忌口|过敏|不吃)/u.test(clause)
+        || isThirdPersonObservation(clause, clause.length, inheritedThirdPersonLead)
+        || !hasConcreteBehavioralAnchor(clause)
+      ) {
+        continue;
+      }
+
+      const normalizedGeneric = clause
+        .replace(/^(?:(?:我)?(?:每)?周[一二三四五六日天][早午晚]?|今天|昨晚|今晚|昨天|继续|又|还是|依然|按计划|顺利|终于|感觉)\s*/gu, '')
+        .trim();
+      if (!normalizedGeneric || isBarnumOrVagueStatement(normalizedGeneric)) {
+        continue;
+      }
+
+      const tokens = extractSubstantiveTokens(normalizedGeneric);
+      if (tokens.length === 0) {
+        continue;
+      }
+
+      const domain = inferDomainFromText(normalizedGeneric);
+      const clusterKey = `generic:${domain}:${tokens.slice(0, 6).join('_')}`;
+      if (!seenKeysForSource.has(clusterKey)) {
+        seenKeysForSource.add(clusterKey);
+        const plainGeneric = stripMarkdownToPlainText(normalizedGeneric) || normalizedGeneric;
+        collected.push({
+          clusterKey,
+          domain,
+          title: plainGeneric.slice(0, 24),
+          content: plainGeneric,
+          tags: [domain, ...tokens.slice(0, 4)],
+          importance: 7,
+          sourceType,
+          sourceId,
+          sourceDate,
+          sourceExcerpt: (stripMarkdownToPlainText(clause) || clause).slice(0, 120),
+          isGeneric: true,
+          substantiveTokens: tokens,
+        });
+      }
     }
   }
 
@@ -555,6 +647,17 @@ const analyzeSlotDuplicateOrSupersede = (
       ) {
         return { duplicate: true, supersedeIds: [] };
       }
+      // 多重点目标并存，不让一个目标自动作废另一个不同目标。
+      if (cluster.slotTag === 'slot:current_focus') {
+        if (existing.domain === cluster.domain && existing.title === cluster.title) {
+          return { duplicate: true, supersedeIds: [] };
+        }
+        continue;
+      }
+      // 保护用户手动置顶的记忆，禁止在自动整固中被作废替换。
+      if (existing.pinned) {
+        continue;
+      }
       // 同一演化槽位（如 sleep_target 从 23:00 演变为 00:30）：归档旧 log_derived 记忆并允许写入新值
       if (existing.authority === 'log_derived') {
         supersedeIds.push(existing.id);
@@ -671,21 +774,47 @@ export const consolidateOfflineMemories = (
     }
   }
 
-  // 补充扫描已结束的常规用户聊天消息（排除已删除/无痕会话与疑似凭证语句），避免仅在聊天提及的跨日习惯遗漏
+  // 补充扫描已结束的常规用户聊天消息（排除已删除/无痕会话、contextClearedAt 之前及疑似凭证语句），避免仅在聊天提及的跨日习惯遗漏
   const deletedSessionIds = new Set<string>(
     (input.dbData.aiChatSessions ?? [])
       .filter((sess) => Boolean((sess as unknown as { deletedAt?: unknown })?.deletedAt))
       .map((sess) => sess.id),
   );
+  const contextClearedAtBySessionId = new Map<string, string>();
+  for (const sess of input.dbData.aiChatSessions ?? []) {
+    if (
+      sess
+      && typeof sess.id === 'string'
+      && typeof sess.contextClearedAt === 'string'
+      && sess.contextClearedAt.trim().length > 0
+    ) {
+      contextClearedAtBySessionId.set(sess.id, sess.contextClearedAt.trim());
+    }
+  }
   const chatEntries = [...(input.dbData.aiChatMessages ?? [])].sort((a, b) =>
     (a.createdAt || '').localeCompare(b.createdAt || ''),
   );
   for (const msg of chatEntries) {
     const legacyDeleted = Boolean((msg as unknown as { deletedAt?: unknown })?.deletedAt);
+    const sessionClearedAt = typeof msg?.sessionId === 'string'
+      ? contextClearedAtBySessionId.get(msg.sessionId)
+      : undefined;
+    const isBeforeContextClear = (() => {
+      if (!sessionClearedAt || typeof msg?.createdAt !== 'string') {
+        return false;
+      }
+      const msgMs = Date.parse(msg.createdAt);
+      const clearedMs = Date.parse(sessionClearedAt);
+      if (Number.isFinite(msgMs) && Number.isFinite(clearedMs)) {
+        return msgMs <= clearedMs;
+      }
+      return msg.createdAt <= sessionClearedAt;
+    })();
     if (
       !msg
       || legacyDeleted
       || Boolean(msg.clearedAt)
+      || isBeforeContextClear
       || msg.contextExcluded === true
       || (typeof msg.sessionId === 'string' && (msg.sessionId.startsWith('incognito:') || deletedSessionIds.has(msg.sessionId)))
       || msg.role !== 'user'
@@ -730,23 +859,147 @@ export const consolidateOfflineMemories = (
       ranAt: nowIso,
     };
   }
-  const existingSemantic = input.memoryRepo.searchMemories({
-    includeArchived: false,
-    includeInvalidated: false,
-    includeExcluded: true,
-    includeLocalOnly: true,
-    memoryTypes: ['semantic'],
-    touchLastAccessed: false,
-    limit: 200,
-    nowIso,
-  });
+  // AI-025：去掉 memoryTypes: ['semantic'] 限制，覆盖 procedural 槽位与全部 local_only/excluded_from_ai 保护项。
+  const existingMap = new Map<string, MemoryItemWithProvenance>();
+  const mergeSearchPool = (items: readonly MemoryItemWithProvenance[]): void => {
+    for (const item of items) {
+      existingMap.set(item.id, item);
+    }
+  };
+  for (const memoryType of ['semantic', 'procedural', 'episodic'] as const) {
+    mergeSearchPool(
+      input.memoryRepo.searchMemories({
+        includeArchived: false,
+        includeInvalidated: false,
+        includeExcluded: true,
+        includeLocalOnly: true,
+        memoryTypes: [memoryType],
+        touchLastAccessed: false,
+        limit: 200,
+        nowIso,
+      }),
+    );
+  }
+  const qualifyingClusters = clusters
+    .filter((cluster) => cluster.dates.size >= MIN_EVIDENCE_DATES)
+    .sort((left, right) => {
+      const leftSorted = [...left.dates].sort();
+      const rightSorted = [...right.dates].sort();
+      const leftLast = leftSorted[leftSorted.length - 1] ?? '';
+      const rightLast = rightSorted[rightSorted.length - 1] ?? '';
+      if (leftLast !== rightLast) {
+        return leftLast.localeCompare(rightLast);
+      }
+      if (leftSorted.length !== rightSorted.length) {
+        return leftSorted.length - rightSorted.length;
+      }
+      return left.clusterKey.localeCompare(right.clusterKey);
+    });
 
-  for (const cluster of clusters) {
+  const queriedDomains = new Set<string>();
+  const queriedSlotTags = new Set<string>();
+  for (const cluster of qualifyingClusters) {
+    if (!queriedDomains.has(cluster.domain)) {
+      queriedDomains.add(cluster.domain);
+      mergeSearchPool(
+        input.memoryRepo.searchMemories({
+          domains: [cluster.domain],
+          includeArchived: false,
+          includeInvalidated: false,
+          includeExcluded: true,
+          includeLocalOnly: true,
+          touchLastAccessed: false,
+          limit: 200,
+          nowIso,
+        }),
+      );
+    }
+    if (cluster.slotTag && !queriedSlotTags.has(cluster.slotTag)) {
+      queriedSlotTags.add(cluster.slotTag);
+      mergeSearchPool(
+        input.memoryRepo.searchMemories({
+          query: cluster.slotTag,
+          includeArchived: false,
+          includeInvalidated: false,
+          includeExcluded: true,
+          includeLocalOnly: true,
+          touchLastAccessed: false,
+          limit: 200,
+          nowIso,
+        }),
+      );
+    }
+  }
+  const existingSemantic = [...existingMap.values()];
+
+  // AI-091：读取近期 forget 审计记录，防止次日离线整固复活用户显式遗忘的 log_derived 记忆。
+  interface ForgottenSuppressionEntry {
+    forgetDate: string;
+    domain: string;
+    title: string;
+    content: string;
+    tags: string[];
+  }
+  const forgottenSuppressed: ForgottenSuppressionEntry[] = [];
+  if (typeof input.memoryRepo.listAuditLogs === 'function') {
+    const suppressionCutoffMs = nowMs - Math.max(lookbackDays, DEFAULT_LOOKBACK_DAYS) * MS_PER_DAY;
+    const recentAudits = input.memoryRepo.listAuditLogs({
+      targetTable: 'memory_items',
+      limit: 200,
+    });
+    for (const entry of recentAudits) {
+      if (entry.action !== 'forget' || !entry.beforeJson) continue;
+      const entryMs = Date.parse(entry.createdAt);
+      if (Number.isFinite(entryMs) && entryMs < suppressionCutoffMs) continue;
+      try {
+        const before = JSON.parse(entry.beforeJson) as Partial<{
+          authority: string;
+          domain: string;
+          title: string;
+          content: string;
+          tags: string[];
+        }>;
+        if (before.authority !== 'log_derived') continue;
+        const forgetDate = normalizeIsoDate(entry.createdAt, dayStartHour) ?? entry.createdAt.slice(0, 10);
+        forgottenSuppressed.push({
+          forgetDate,
+          domain: typeof before.domain === 'string' ? before.domain : '',
+          title: typeof before.title === 'string' ? before.title : '',
+          content: typeof before.content === 'string' ? before.content : '',
+          tags: Array.isArray(before.tags) ? before.tags.filter((t): t is string => typeof t === 'string') : [],
+        });
+      } catch {
+        // 忽略损坏的历史审计 JSON
+      }
+    }
+  }
+
+  const isSuppressedByRecentForget = (cluster: CandidateCluster, lastConfirmedDate: string): boolean => {
+    for (const item of forgottenSuppressed) {
+      if (lastConfirmedDate > item.forgetDate) {
+        continue;
+      }
+      if (
+        cluster.slotTag
+        && item.tags.includes(cluster.slotTag)
+        && cluster.profileField
+        && item.content.includes(cluster.profileField.valueText)
+      ) {
+        return true;
+      }
+      if (item.domain === cluster.domain && item.title === cluster.title) {
+        return true;
+      }
+      if (item.content && item.content.trim() === cluster.content.trim()) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  for (const cluster of qualifyingClusters) {
     if (isAborted()) {
       break;
-    }
-    if (cluster.dates.size < MIN_EVIDENCE_DATES) {
-      continue;
     }
     if (
       isBarnumOrVagueStatement(cluster.content)
@@ -758,10 +1011,25 @@ export const consolidateOfflineMemories = (
     }
 
     const sortedDates = [...cluster.dates].sort();
+    const lastConfirmedDate = sortedDates[sortedDates.length - 1]!;
+    if (isSuppressedByRecentForget(cluster, lastConfirmedDate)) {
+      continue;
+    }
     const validFrom = `${sortedDates[0]!}T00:00:00.000Z`;
-    const lastConfirmedAt = `${sortedDates[sortedDates.length - 1]!}T00:00:00.000Z`;
+    const lastConfirmedAt = `${lastConfirmedDate}T00:00:00.000Z`;
     const confidence = Math.min(0.95, 0.65 + sortedDates.length * 0.06);
     const provenances = [...cluster.provenances.values()];
+
+    const existingFieldForGuard = cluster.profileField
+      ? input.memoryRepo.getProfileField(cluster.profileField.fieldKey)
+      : null;
+    if (
+      existingFieldForGuard?.privacyLevel === 'excluded_from_ai'
+      || existingFieldForGuard?.privacyLevel === 'local_only'
+    ) {
+      skippedExcluded += 1;
+      continue;
+    }
 
     const dupCheck = analyzeSlotDuplicateOrSupersede(existingSemantic, cluster);
     if (!dupCheck.duplicate) {
@@ -798,11 +1066,7 @@ export const consolidateOfflineMemories = (
           existingSemantic.splice(removeIdx, 1);
         }
       }
-      existingSemantic.push({
-        ...created,
-        score: 1,
-        relevanceScore: 1,
-      });
+      existingSemantic.push(created);
       promotedSemantic += 1;
     }
 

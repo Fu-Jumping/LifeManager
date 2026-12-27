@@ -1743,14 +1743,23 @@ describe('external leaseManager', () => {
       expect(sleepR2Res.ok).toBe(true);
       expect(sleepR2Res.riskLevel).toBe('R2');
 
-      // EXT-6: dryRun under read scope succeeds for R1/R2 while R3 remains blocked
+      // AI-097: read scope is forbidden from dry-running R1/R2 write tools; write_r1/R2 dryRun still works while R3 stays blocked
       const readDryRunRes = await customLeaseManager.executeTool({
         toolName: 'journal.replaceDay',
         args: { date: '2026-12-18', lifeLog: 'preview' },
         context: { clientId: 'claude', scope: 'read', dryRun: true },
       });
-      expect(readDryRunRes.ok).toBe(true);
-      expect(readDryRunRes.dryRunSummary?.dryRun).toBe(true);
+      expect(readDryRunRes.ok).toBe(false);
+      expect(readDryRunRes.errorCode).toBe('SCOPE_INSUFFICIENT');
+      expect(dryRunSpy).toHaveBeenCalledTimes(0);
+
+      const writeDryRunRes = await customLeaseManager.executeTool({
+        toolName: 'journal.replaceDay',
+        args: { date: '2026-12-18', lifeLog: 'preview' },
+        context: { clientId: 'codex', scope: 'write_r2_trusted_snapshot', dryRun: true },
+      });
+      expect(writeDryRunRes.ok).toBe(true);
+      expect(writeDryRunRes.dryRunSummary?.dryRun).toBe(true);
       expect(dryRunSpy).toHaveBeenCalledTimes(1);
 
       const r3DryRunRes = await customLeaseManager.executeTool({

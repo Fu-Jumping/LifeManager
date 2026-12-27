@@ -19,28 +19,40 @@ const compareLexicographical = (left: string, right: string): number => {
 /**
  * 递归对 JSON 兼容值做规范化：对象键按字典序稳定排序、跳过 undefined 属性、保留数组原序。
  */
-export const canonicalizeJsonValue = (value: unknown): unknown => {
+export const canonicalizeJsonValue = (
+  value: unknown,
+  seen = new WeakSet<object>(),
+): unknown => {
   if (value === null || typeof value !== 'object') {
     return value;
   }
 
-  if (Array.isArray(value)) {
-    return value.map((item) => (item === undefined ? null : canonicalizeJsonValue(item)));
+  if (seen.has(value)) {
+    throw new Error('Cannot canonicalize circular JSON structure');
   }
+  seen.add(value);
 
-  const record = value as Record<string, unknown>;
-  const sortedKeys = Object.keys(record).sort(compareLexicographical);
-  const canonicalObject: Record<string, unknown> = {};
-
-  for (const key of sortedKeys) {
-    const propertyValue = record[key];
-    if (propertyValue === undefined) {
-      continue;
+  try {
+    if (Array.isArray(value)) {
+      return value.map((item) => (item === undefined ? null : canonicalizeJsonValue(item, seen)));
     }
-    canonicalObject[key] = canonicalizeJsonValue(propertyValue);
-  }
 
-  return canonicalObject;
+    const record = value as Record<string, unknown>;
+    const sortedKeys = Object.keys(record).sort(compareLexicographical);
+    const canonicalObject: Record<string, unknown> = {};
+
+    for (const key of sortedKeys) {
+      const propertyValue = record[key];
+      if (propertyValue === undefined) {
+        continue;
+      }
+      canonicalObject[key] = canonicalizeJsonValue(propertyValue, seen);
+    }
+
+    return canonicalObject;
+  } finally {
+    seen.delete(value);
+  }
 };
 
 const deepFreeze = <T>(value: T, seen = new WeakSet<object>()): T => {
@@ -177,19 +189,34 @@ export const freezeToolDefinitions = (
 };
 
 /**
- * 清洗跨渠道历史助手消息元数据：当消息来自不同于 targetPreset 的渠道时，
- * 剥离不兼容的 providerMeta、extraContent 与 toolCalls[].extraContent。
+ * 清洗跨渠道或跨模型历史助手消息元数据：
+ * - 当消息来自不同于 targetPreset 的渠道时，剥离 providerMeta、extraContent 与 toolCalls[].extraContent；
+ * - 携带 extraContent 却缺失 sourcePreset 时默认 fail-closed 剥离；
+ * - 同 preset 下若同时记录了 sourceModel 与 targetModel 且不一致，也剥离模型私有 extraContent。
  */
 export const stripForeignProviderMeta = (
   messages: readonly AgentMessage[],
   targetPreset: AIProviderPreset,
+  targetModel?: string,
 ): AgentMessage[] => messages.map((message) => {
   if (message.role !== 'assistant') {
     return message;
   }
 
+  const hasExtraContent = Boolean(message.providerMeta?.extraContent)
+    || Boolean(message.toolCalls?.some((toolCall) => Boolean(toolCall.extraContent)));
   const sourcePreset = message.providerMeta?.providerPreset;
-  if (!sourcePreset || sourcePreset === targetPreset) {
+  const sourceModel = message.providerMeta?.model?.trim().toLowerCase() ?? '';
+  const normalizedTargetModel = targetModel?.trim().toLowerCase() ?? '';
+
+  const isForeignPreset = sourcePreset
+    ? sourcePreset !== targetPreset
+    : hasExtraContent;
+  const isForeignModel = Boolean(
+    sourceModel && normalizedTargetModel && sourceModel !== normalizedTargetModel,
+  );
+
+  if (!isForeignPreset && !isForeignModel) {
     return message;
   }
 
@@ -247,6 +274,12 @@ export const buildToolWireNameCodec = (
     canonicalSet.add(tool.name);
     if (encodeDots) {
       const wireName = encodeToolWireName(tool.name);
+      const existing = wireToCanonical.get(wireName);
+      if (existing && existing !== tool.name) {
+        throw new Error(
+          `Tool wire name collision: "${existing}" and "${tool.name}" both encode to "${wireName}"`,
+        );
+      }
       wireToCanonical.set(wireName, tool.name);
     }
   }

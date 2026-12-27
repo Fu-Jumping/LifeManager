@@ -79,4 +79,17 @@ describe('ReplyLengthSelect', () => {
       'concise',
     ]);
   });
+
+  it('AI-184: defers Escape when a higher modal dialog is open', () => {
+    render(
+      <div>
+        <div role="dialog" aria-label="外部弹窗">modal</div>
+        <ReplyLengthSelect value="detailed" onChange={vi.fn()} />
+      </div>,
+    );
+    fireEvent.click(screen.getByTestId('ai-chat-reply-length-trigger'));
+    expect(screen.getByTestId('ai-chat-reply-length-menu')).toBeInTheDocument();
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    expect(screen.getByTestId('ai-chat-reply-length-menu')).toBeInTheDocument();
+  });
 });

@@ -765,4 +765,83 @@ describe('toolRegistry', () => {
         .map((d) => d.name),
     ).toEqual(['records.query']);
   });
+
+  it('AI-151 & AI-085: rejects malformed expectedVersions, merges unknown-key hints, and blocks credentials directly in toolMiddleware', async () => {
+    const registry = createAgentToolRegistry([
+      makeTool('custom.echo', {
+        riskTier: 'tier_a',
+        readOnly: false,
+        definition: {
+          name: 'custom.echo',
+          description: 'echo',
+          parameters: {
+            type: 'object',
+            properties: { title: { type: 'string' } },
+          },
+        },
+        validateArgs: (args) =>
+          typeof args.title === 'string' && args.title.trim().length > 0
+            ? { ok: true, normalized: { title: args.title.trim() } }
+            : { ok: false, error: 'title 不能为空' },
+      }),
+    ]);
+
+    const badVersions = await registry.executeToolCall(
+      { id: 'v1', name: 'custom.echo', args: { title: 'ok', expectedVersions: [{ bad: 1 }] } },
+      makeContext(),
+    );
+    expect(badVersions).toMatchObject({ kind: 'blocked', code: 'invalid_args' });
+
+    const mergedHint = await registry.executeToolCall(
+      { id: 'm1', name: 'custom.echo', args: { title: '', mystery: 123 } },
+      makeContext(),
+    );
+    expect(mergedHint.kind).toBe('blocked');
+    if (mergedHint.kind === 'blocked') {
+      expect(mergedHint.message).toContain('title 不能为空');
+      expect(mergedHint.message).toContain('mystery');
+    }
+
+    const { createScopedWriteMiddleware } = await import('./toolMiddleware');
+    const mw = createScopedWriteMiddleware();
+    const mwBlocked = await mw.run({
+      toolName: 'notes.create_note',
+      defaultRiskTier: 'tier_a',
+      rawArgs: { content: 'API key: sk-1234567890abcdef1234' },
+      normalizedArgs: { content: 'API key: sk-1234567890abcdef1234' },
+      ctx: makeContext(),
+      prepare: async () => ({
+        ok: true,
+        plan: {
+          label: '写笔记',
+          summary: 's',
+          draftArgs: {},
+          expectedVersions: [],
+          execute: async () => ({ kind: 'ok', data: {}, summary: 'done' }),
+        },
+      }),
+    });
+    expect(mwBlocked).toMatchObject({ kind: 'blocked', code: 'permission_denied' });
+
+    // AI-157: converting to non-day time progress without currentCount initializes from current.timeSpent
+    const { applyTaskChangesToRecord } = await import('./sharedToolUtils');
+    const converted = applyTaskChangesToRecord(
+      {
+        id: 't-conv',
+        title: '写作项目',
+        status: 'todo',
+        isDailyPlan: false,
+        dateMode: 'single',
+        planDate: '2026-10-18',
+        timeSpent: 47.6,
+        createdAt: '2026-10-01T00:00:00.000Z',
+        updatedAt: '2026-10-01T00:00:00.000Z',
+      } as unknown as Parameters<typeof applyTaskChangesToRecord>[0],
+      { dateMode: 'progress', progressConfig: { type: 'time', total: 120, unit: '分钟' } },
+      '2026-10-18T10:00:00.000Z',
+      0,
+      '2026-10-18',
+    );
+    expect(converted.progressConfig?.currentCount).toBe(48);
+  });
 });

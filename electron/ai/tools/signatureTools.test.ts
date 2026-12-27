@@ -828,22 +828,161 @@ describe('signatureTools', () => {
         const data = res.data as {
           energyLevel: string;
           recommendedFocusCapMinutes: number;
-          days: Array<{ date: string; plannedTaskCount: number; plannedTaskMinutes: number }>;
+          days: Array<{
+            date: string;
+            plannedTaskCount: number;
+            plannedTaskMinutes: number;
+            ongoingProjectTasks?: Array<{ taskId: string; title: string; totalEstimatedMinutes?: number }>;
+          }>;
         };
         // 390 + 70 nap = 460 >= 450 & quality 4 >= 3.5 -> high (360 min)
         expect(data.energyLevel).toBe('high');
         expect(data.recommendedFocusCapMinutes).toBe(360);
-        // 60 (range) + 45 (recurring) + 50 (progress) = 155 min, 3 tasks
+        // AI-087: 60 (range) + 45 (recurring) = 105 min, 2 tasks; cross-day project separated into ongoingProjectTasks
         expect(data.days[0]).toMatchObject({
           date: '2026-10-18',
-          plannedTaskCount: 3,
-          plannedTaskMinutes: 155,
+          plannedTaskCount: 2,
+          plannedTaskMinutes: 105,
+          ongoingProjectTasks: [
+            { taskId: 't-proj', title: '持续刷题项目', totalEstimatedMinutes: 50 },
+          ],
         });
         expect(data.days[1]).toMatchObject({
           date: '2026-10-19',
-          plannedTaskCount: 3,
-          plannedTaskMinutes: 155,
+          plannedTaskCount: 2,
+          plannedTaskMinutes: 105,
+          ongoingProjectTasks: [
+            { taskId: 't-proj', title: '持续刷题项目', totalEstimatedMinutes: 50 },
+          ],
         });
+      }
+    });
+
+    it('AI-087 & AI-159: excludes archived tasks from energy budget, includes naps/dedupes sleep in patterns.correlate, and skips unknown moods', async () => {
+      const snapshot: DBData = {
+        ...makeEmptySnapshot(),
+        tasks: [
+          {
+            id: 't-archived',
+            title: '已归档任务',
+            status: 'todo',
+            dateMode: 'single',
+            planDate: '2026-10-18',
+            startDate: '2026-10-18',
+            archived: true,
+            isDailyPlan: true,
+            estimatedTime: 120,
+            timeSpent: 0,
+            createdAt: ISO,
+            updatedAt: ISO,
+          },
+        ],
+        sleepRecords: [
+          {
+            id: 's-dup-nap',
+            date: '2026-10-11',
+            bedTime: '',
+            wakeTime: '',
+            duration: 0,
+            quality: 3,
+            tags: [],
+            naps: [{ id: 'n1', startTime: '13:00', endTime: '13:30', duration: 30 }],
+            createdAt: ISO,
+            updatedAt: ISO,
+          },
+          {
+            id: 's-1',
+            date: '2026-10-11',
+            bedTime: '23:00',
+            wakeTime: '06:00',
+            duration: 420,
+            quality: 4,
+            tags: [],
+            naps: [{ id: 'n2', startTime: '13:00', endTime: '13:40', duration: 40 }],
+            createdAt: ISO,
+            updatedAt: ISO,
+          },
+          {
+            id: 's-2',
+            date: '2026-10-12',
+            bedTime: '23:00',
+            wakeTime: '06:00',
+            duration: 420,
+            quality: 4,
+            tags: [],
+            createdAt: ISO,
+            updatedAt: ISO,
+          },
+          {
+            id: 's-3',
+            date: '2026-10-13',
+            bedTime: '23:00',
+            wakeTime: '06:00',
+            duration: 420,
+            quality: 4,
+            tags: [],
+            createdAt: ISO,
+            updatedAt: ISO,
+          },
+          {
+            id: 's-4',
+            date: '2026-10-14',
+            bedTime: '23:00',
+            wakeTime: '06:00',
+            duration: 420,
+            quality: 4,
+            tags: [],
+            createdAt: ISO,
+            updatedAt: ISO,
+          },
+          {
+            id: 's-5',
+            date: '2026-10-15',
+            bedTime: '23:00',
+            wakeTime: '06:00',
+            duration: 420,
+            quality: 4,
+            tags: [],
+            createdAt: ISO,
+            updatedAt: ISO,
+          },
+        ],
+        journals: {
+          '2026-10-11': { date: '2026-10-11', lifeLog: 'a', mood: '未知自定义词xyz', updatedAt: ISO },
+          '2026-10-12': { date: '2026-10-12', lifeLog: 'b', mood: '未知自定义词xyz', updatedAt: ISO },
+          '2026-10-13': { date: '2026-10-13', lifeLog: 'c', mood: 'calm', updatedAt: ISO },
+          '2026-10-14': { date: '2026-10-14', lifeLog: 'd', mood: 'happy', updatedAt: ISO },
+          '2026-10-15': { date: '2026-10-15', lifeLog: 'e', mood: 'tired', updatedAt: ISO },
+        },
+      };
+
+      const bus = createAgentToolRegistry(createSignatureTools({ getSnapshot: () => snapshot }));
+      const budgetRes = await bus.executeToolCall(
+        { id: 'eb-arch', name: 'planning.get_energy_budget', args: { startDate: '2026-10-18', endDate: '2026-10-18' } },
+        makeContext(),
+      );
+      expect(budgetRes.kind).toBe('ok');
+      if (budgetRes.kind === 'ok') {
+        const d0 = (budgetRes.data as { days: Array<{ plannedTaskCount: number; plannedTaskMinutes: number }> }).days[0]!;
+        expect(d0.plannedTaskCount).toBe(0);
+        expect(d0.plannedTaskMinutes).toBe(0);
+      }
+
+      const corrRes = await bus.executeToolCall(
+        {
+          id: 'corr-mood-skip',
+          name: 'patterns.correlate',
+          args: { dimensions: ['sleep', 'mood'], startDate: '2026-10-11', endDate: '2026-10-15' },
+        },
+        makeContext(),
+      );
+      expect(corrRes.kind).toBe('ok');
+      if (corrRes.kind === 'ok') {
+        const data = corrRes.data as { validSampleDays: number; dimensionCoverage: Record<string, number> };
+        // Unknown moods on 10-11 and 10-12 skipped -> only 3 mood days, sleep deduped to 5 days
+        expect(data.dimensionCoverage.sleep).toBe(5);
+        expect(data.dimensionCoverage.mood).toBe(3);
+        expect(data.validSampleDays).toBe(3);
       }
     });
   });

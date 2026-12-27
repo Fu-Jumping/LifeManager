@@ -1,6 +1,13 @@
-import { isCourseVisibleInSemester } from '../../../../src/shared/courseVisibility';
+import {
+  doSemesterDateRangesOverlap,
+  isCourseVisibleInSemester,
+} from '../../../../src/shared/courseVisibility';
 import { COURSE_EXCEPTION_ACTION_LABELS } from '../../../../src/shared/ai/userFacingCopy';
 import { selectActiveSemesterForRead } from '../sharedCourseSchedule';
+import {
+  isCountdownAllDay,
+  normalizeAllDayTargetDate,
+} from '../../../../src/services/countdownMetrics';
 import type {
   Countdown,
   Course,
@@ -695,6 +702,28 @@ export const createCalendarWriteTools = (
         );
       }
 
+      const startOfWeek: 0 | 1 = snapshot.settings?.schedule?.startOfWeek === 0 ? 0 : 1;
+      const candidateRange = {
+        startDate: args.startDate as string,
+        totalWeeks: args.totalWeeks as number,
+      };
+      const overlapping = semesters.find(
+        (s) =>
+          !s.deletedAt
+          && s.id !== existing?.id
+          && doSemesterDateRangesOverlap(candidateRange, s, startOfWeek),
+      );
+      if (overlapping) {
+        return {
+          ok: false,
+          outcome: blockedOutcome(
+            'conflict',
+            `学期时间范围与现有学期「${overlapping.name}」（${overlapping.startDate} 起 ${overlapping.totalWeeks} 周）重叠，请调整开始日期或总周数。`,
+            true,
+          ),
+        };
+      }
+
       return {
         ok: true,
         plan: {
@@ -768,12 +797,11 @@ export const createCalendarWriteTools = (
     },
   });
 
-  const semesterSoftDeleteTool = defineSoftDeleteTool<'semesters', Semester>({
+  const semesterSoftDeleteTool = buildWriteTool({
     name: 'semester.soft_delete',
     description: '软删除学期配置',
     label: '删除学期',
-    collection: 'semesters',
-    resultKey: 'semester',
+    defaultRiskTier: 'tier_b',
     parameters: buildObjectSchema(['semesterId'], {
       semesterId: { type: 'string' },
     }),
@@ -783,22 +811,84 @@ export const createCalendarWriteTools = (
       }
       return { ok: true, normalized: { semesterId: args.semesterId.trim() } };
     },
-    resolveTarget: (args, snapshot) => {
+    prepare: (args, snapshot) => {
       const semesterId = args.semesterId as string;
       const target = (snapshot.semesters ?? []).find((s) => s.id === semesterId && !s.deletedAt);
       if (!target) {
-        return { ok: false, outcome: blockedOutcome('not_found', `未找到学期：${semesterId}`, true) };
+        return {
+          ok: false,
+          outcome: blockedOutcome('not_found', `未找到学期：${semesterId}`, true),
+        };
       }
-      return { ok: true, target };
+      return {
+        ok: true,
+        plan: {
+          versionRefs: [{ collection: 'semesters', entityId: target.id }],
+          targetCount: 1,
+          label: '删除学期',
+          summary: `删除学期「${target.name}」`,
+          mutate: (draft, nowIso) => {
+            const list = draft.semesters ?? [];
+            const idx = list.findIndex((s) => s.id === target.id && !s.deletedAt);
+            if (idx < 0) {
+              return {
+                changedKeys: [],
+                data: { missing: true, semesterId: target.id },
+                summary: `学期已不存在：${target.id}`,
+                mutatedCollections: [],
+              };
+            }
+            const prevTarget = structuredClone(list[idx]);
+            const deleted: Semester = {
+              ...prevTarget,
+              isCurrent: false,
+              updatedAt: nowIso,
+              deletedAt: nowIso,
+            };
+            const previousSemesters: Semester[] = [prevTarget];
+            let promotedSemester: Semester | undefined;
+            let promotedId: string | undefined;
+            if (prevTarget.isCurrent) {
+              const remainingActive = list.filter((s) => s.id !== prevTarget.id && !s.deletedAt);
+              const alreadyHasCurrent = remainingActive.some((s) => s.isCurrent);
+              if (!alreadyHasCurrent && remainingActive.length > 0) {
+                const candidate = [...remainingActive].sort((a, b) => {
+                  const startDiff = (b.startDate ?? '').localeCompare(a.startDate ?? '');
+                  if (startDiff !== 0) return startDiff;
+                  const updDiff = (b.updatedAt ?? '').localeCompare(a.updatedAt ?? '');
+                  if (updDiff !== 0) return updDiff;
+                  return (b.createdAt ?? '').localeCompare(a.createdAt ?? '');
+                })[0]!;
+                promotedId = candidate.id;
+                previousSemesters.push(structuredClone(candidate));
+              }
+            }
+            draft.semesters = list.map((item) => {
+              if (item.id === deleted.id) return deleted;
+              if (promotedId && item.id === promotedId) {
+                promotedSemester = { ...item, isCurrent: true, updatedAt: nowIso };
+                return promotedSemester;
+              }
+              return item;
+            });
+            return {
+              changedKeys: ['semesters'],
+              data: { semester: deleted, ...(promotedSemester ? { promotedSemester } : {}) },
+              summary: promotedSemester
+                ? `已删除学期「${deleted.name}」，并自动切换「${promotedSemester.name}」为当前学期`
+                : `已删除学期「${deleted.name}」`,
+              undoToken: serializeTypedUndoToken({
+                kind: 'restore-soft-delete',
+                domain: 'semesters',
+                previousSnapshot: prevTarget,
+                previousSemesters,
+              }),
+              mutatedCollections: ['semesters'],
+            };
+          },
+        },
+      };
     },
-    patchDeleted: (prev, nowIso) => ({
-      ...prev,
-      isCurrent: false,
-      updatedAt: nowIso,
-      deletedAt: nowIso,
-    }),
-    buildSummary: (target) => `删除学期「${target.name}」`,
-    buildDoneSummary: (target) => `已删除学期「${target.name}」`,
   });
 
   const countdownUpsertTool = buildWriteTool({
@@ -811,6 +901,7 @@ export const createCalendarWriteTools = (
       title: { type: 'string' },
       targetDate: { type: 'string' },
       isAllDay: { type: 'boolean' },
+      repeatYearly: { type: 'boolean' },
       category: { type: 'string' },
       color: { type: ['string', 'null'] },
       motto: { type: ['string', 'null'] },
@@ -832,6 +923,9 @@ export const createCalendarWriteTools = (
       if (args.isAllDay !== undefined && typeof args.isAllDay !== 'boolean') {
         return { ok: false, error: 'countdown.upsert isAllDay 必须为布尔值' };
       }
+      if (args.repeatYearly !== undefined && typeof args.repeatYearly !== 'boolean') {
+        return { ok: false, error: 'countdown.upsert repeatYearly 必须为布尔值' };
+      }
       if (args.color !== undefined && args.color !== null && typeof args.color !== 'string') {
         return { ok: false, error: 'countdown.upsert color 必须为字符串或 null' };
       }
@@ -840,13 +934,17 @@ export const createCalendarWriteTools = (
       }
       const normNullable = (v: unknown): string | null =>
         v === null || (typeof v === 'string' && v.trim() === '') ? null : (v as string).trim();
+      const resolvedTargetDate = isCountdownAllDay(rawTargetDate, args.isAllDay as boolean | undefined)
+        ? normalizeAllDayTargetDate(rawTargetDate) || rawTargetDate
+        : rawTargetDate;
       return {
         ok: true,
         normalized: {
           ...(isNonEmptyString(args.countdownId) ? { countdownId: args.countdownId.trim() } : {}),
           title: args.title.trim(),
-          targetDate: rawTargetDate,
+          targetDate: resolvedTargetDate,
           ...(args.isAllDay !== undefined ? { isAllDay: args.isAllDay } : {}),
+          ...(args.repeatYearly !== undefined ? { repeatYearly: args.repeatYearly } : {}),
           ...(isNonEmptyString(args.category) ? { category: args.category.trim() } : {}),
           ...(args.color !== undefined ? { color: normNullable(args.color) } : {}),
           ...(args.motto !== undefined ? { motto: normNullable(args.motto) } : {}),
@@ -897,15 +995,22 @@ export const createCalendarWriteTools = (
             const list = draft.countdowns ?? [];
             const idx = existing ? list.findIndex((c) => c.id === existing.id) : -1;
             const prev = idx >= 0 ? list[idx] : undefined;
+            const resolvedIsAllDay = args.isAllDay !== undefined
+              ? (args.isAllDay as boolean)
+              : isCountdownAllDay(args.targetDate as string, prev?.isAllDay);
+            const normalizedTargetDate = resolvedIsAllDay
+              ? (normalizeAllDayTargetDate(args.targetDate as string) || (args.targetDate as string))
+              : (args.targetDate as string);
 
             const countdown: Countdown = {
               id: prev?.id ?? makeId(),
               title: args.title as string,
-              targetDate: args.targetDate as string,
-              ...(args.isAllDay !== undefined
-                ? { isAllDay: args.isAllDay as boolean }
-                : prev?.isAllDay !== undefined
-                  ? { isAllDay: prev.isAllDay }
+              targetDate: normalizedTargetDate,
+              isAllDay: resolvedIsAllDay,
+              ...(args.repeatYearly !== undefined
+                ? { repeatYearly: args.repeatYearly as boolean }
+                : prev?.repeatYearly !== undefined
+                  ? { repeatYearly: prev.repeatYearly }
                   : {}),
               category: (args.category as string | undefined) ?? prev?.category ?? 'Other',
               ...(args.color !== undefined

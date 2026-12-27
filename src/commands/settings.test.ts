@@ -355,5 +355,109 @@ describe('settings commands', () => {
       expect(afterFullDiff.settings.ai.baseUrl).toBeUndefined();
       expect(afterFullDiff.settings.ai.model).toBeUndefined();
     });
+
+    it('persists all 5 AI permission and search switches on partial and full-settings saves (AI-001)', async () => {
+      let storedSettingsJson = JSON.stringify(
+        mergeSettings({
+          general: { username: '小满' },
+          ai: {
+            providerPreset: 'openai',
+            autoLowRiskWrites: true,
+            allowLocalRecordsRead: true,
+            notesReadOnly: false,
+            outboundPolicy: 'query-only',
+            enableWebSearch: false,
+          },
+        }),
+      );
+
+      const dbRead = vi.fn(async () => ({
+        settings: mergeSettings(JSON.parse(storedSettingsJson) as AppSettingsPatch),
+      }));
+      const dbUpdate = vi.fn(async (key: string, value: unknown) => {
+        if (key === 'settings') {
+          const current = mergeSettings(JSON.parse(storedSettingsJson) as AppSettingsPatch);
+          const next = normalizeSettings(
+            mergeSettingsPatch(current, value as AppSettingsPatch),
+          ).settings;
+          storedSettingsJson = JSON.stringify(next);
+        }
+        return {
+          settings: mergeSettings(JSON.parse(storedSettingsJson) as AppSettingsPatch),
+        };
+      });
+
+      (window as { electronAPI?: unknown }).electronAPI = {
+        dbRead,
+        dbUpdate,
+      };
+      resetRawDbSnapshotForTests();
+
+      const commands = createSettingsCommands();
+
+      const partialSaved = await commands.saveSettings({
+        ai: {
+          autoLowRiskWrites: false,
+          allowLocalRecordsRead: false,
+          notesReadOnly: true,
+          outboundPolicy: 'local-only',
+          enableWebSearch: true,
+        },
+      });
+      expect(dbUpdate).toHaveBeenLastCalledWith('settings', {
+        ai: {
+          autoLowRiskWrites: false,
+          allowLocalRecordsRead: false,
+          notesReadOnly: true,
+          outboundPolicy: 'local-only',
+          enableWebSearch: true,
+        },
+      });
+      expect(partialSaved.settings.ai).toMatchObject({
+        autoLowRiskWrites: false,
+        allowLocalRecordsRead: false,
+        notesReadOnly: true,
+        outboundPolicy: 'local-only',
+        enableWebSearch: true,
+      });
+
+      const reloaded = mergeSettings(JSON.parse(storedSettingsJson) as AppSettingsPatch);
+      expect(reloaded.ai).toMatchObject({
+        autoLowRiskWrites: false,
+        allowLocalRecordsRead: false,
+        notesReadOnly: true,
+        outboundPolicy: 'local-only',
+        enableWebSearch: true,
+      });
+
+      const fullDiffPayload: AppSettings = {
+        ...reloaded,
+        ai: {
+          ...reloaded.ai,
+          autoLowRiskWrites: true,
+          allowLocalRecordsRead: true,
+          notesReadOnly: false,
+          outboundPolicy: 'confirm-local',
+          enableWebSearch: false,
+        },
+      };
+      const fullSaved = await commands.saveSettings(fullDiffPayload);
+      expect(dbUpdate).toHaveBeenLastCalledWith('settings', {
+        ai: {
+          autoLowRiskWrites: true,
+          allowLocalRecordsRead: true,
+          notesReadOnly: false,
+          outboundPolicy: 'confirm-local',
+          enableWebSearch: false,
+        },
+      });
+      expect(fullSaved.settings.ai).toMatchObject({
+        autoLowRiskWrites: true,
+        allowLocalRecordsRead: true,
+        notesReadOnly: false,
+        outboundPolicy: 'confirm-local',
+        enableWebSearch: false,
+      });
+    });
   });
 });

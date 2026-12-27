@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { spawnSync } from 'node:child_process';
 import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -2560,7 +2561,7 @@ describe('MCP 2025-11-25 Server, stdio proxy & lmCli', () => {
       expect(escalateJson.result.isError).toBe(true);
       expect(escalateJson.result.structuredContent?.errorCode).toBe('SCOPE_DENIED');
 
-      // 3. EXT-6: dry-run (`_dryRun: true`) under `read` scope succeeds end-to-end across mcpServer + leaseManager
+      // 3. AI-097: dry-run (`_dryRun: true`) under `read` scope is blocked on R1/R2 write tools
       const dryRunRes = await fetch(mcpUrl, {
         method: 'POST',
         headers: {
@@ -2578,11 +2579,11 @@ describe('MCP 2025-11-25 Server, stdio proxy & lmCli', () => {
         }),
       });
       const dryRunJson = (await dryRunRes.json()) as {
-        result: { isError?: boolean; structuredContent?: { ok?: boolean; dryRunSummary?: { dryRun: boolean } } };
+        result: { isError?: boolean; structuredContent?: { ok?: boolean; errorCode?: string } };
       };
-      expect(dryRunJson.result.isError).not.toBe(true);
-      expect(dryRunJson.result.structuredContent?.ok).toBe(true);
-      expect(dryRunJson.result.structuredContent?.dryRunSummary?.dryRun).toBe(true);
+      expect(dryRunJson.result.isError).toBe(true);
+      expect(dryRunJson.result.structuredContent?.ok).toBe(false);
+      expect(dryRunJson.result.structuredContent?.errorCode).toBe('SCOPE_DENIED');
 
       // 4. EXT-9: disable `claude` -> resources/list, resources/read, prompts/list, prompts/get MUST all reject (-32003)
       claudeEnabled = false;
@@ -2736,5 +2737,110 @@ describe('MCP 2025-11-25 Server, stdio proxy & lmCli', () => {
         'http://[::1]:46401/mcp',
       ]),
     );
+  });
+
+  it('AI-097: intersects ?group= on tools/call, hides/blocks batch tools when allowedGroups is empty, and passes clientId on auto-batch commit', async () => {
+    const harness = createInMemoryBridgeHarness();
+    const commitBatch = vi.fn(async (batchId: string, opts?: { clientId?: string }) => {
+      void opts;
+      return {
+        ok: true,
+        batchId,
+        record: {
+          batchId,
+          clientId: 'codex',
+          scope: 'write_r2_trusted_snapshot' as const,
+          status: 'committed' as const,
+          startedAt: '2026-12-27T10:00:00.000Z',
+          summary: 'ok',
+          hasFullSnapshot: true,
+          entries: [],
+          affectedCollections: [],
+          affectedPaths: [],
+          undoAvailable: true,
+        },
+      };
+    });
+    const beginBatch = vi.fn(async () => ({ ok: true, batchId: 'b-auto-1' }));
+    const executeTool = vi.fn(async (req: { toolName: string }) => ({
+      ok: true,
+      toolName: req.toolName,
+      riskLevel: 'R1' as const,
+      undoAvailable: true,
+      outcome: { kind: 'ok' as const, data: {}, summary: 'ok' },
+    }));
+    let allowedGroups: Array<'all' | 'core' | 'wellness'> | undefined = undefined;
+    const mcpHandler = createMcpHttpHandler({
+      executor: {
+        ...harness.executor,
+        handlesAutoBatch: false,
+        beginBatch,
+        commitBatch,
+        undoBatch: vi.fn(async (batchId: string) => ({ ok: true, batchId })),
+        executeTool,
+      },
+      toolBus: harness.toolBus,
+      defaultClientId: 'codex',
+      defaultScope: 'write_r2_trusted_snapshot',
+    });
+
+    const server = http.createServer(async (req, res) => {
+      await mcpHandler.handleHttpRequest(req, res, {
+        clientId: 'codex',
+        scope: 'write_r2_trusted_snapshot',
+        ...(allowedGroups !== undefined ? { allowedGroups } : {}),
+      });
+    });
+    activeServers.push(server);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+    const address = server.address() as AddressInfo;
+    const mcpUrl = `http://127.0.0.1:${address.port}/mcp`;
+
+    const initRes = await fetch(`${mcpUrl}?group=all`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25', clientInfo: { name: 'codex', version: '1' } } }),
+    });
+    const sid = initRes.headers.get('mcp-session-id')!;
+
+    // Explicit ?group=notes narrows session group=all -> calling memory_search must be blocked
+    const narrowBlockedRes = await fetch(`${mcpUrl}?group=notes`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Mcp-Session-Id': sid },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'memory_search', arguments: {} } }),
+    });
+    const narrowBlockedJson = (await narrowBlockedRes.json()) as { result: { isError?: boolean; structuredContent?: { errorCode?: string } } };
+    expect(narrowBlockedJson.result.isError).toBe(true);
+    expect(narrowBlockedJson.result.structuredContent?.errorCode).toBe('GROUP_FORBIDDEN');
+
+    // Empty allowedGroups hides and blocks batch meta-tools
+    allowedGroups = [];
+    const listRes = await fetch(mcpUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Mcp-Session-Id': sid },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/list', params: {} }),
+    });
+    const listJson = (await listRes.json()) as { result: { tools: Array<{ name: string }> } };
+    expect(listJson.result.tools.map((t) => t.name)).toEqual([]);
+
+    const batchBlockedRes = await fetch(mcpUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Mcp-Session-Id': sid },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'batch_begin', arguments: {} } }),
+    });
+    const batchBlockedJson = (await batchBlockedRes.json()) as { result: { isError?: boolean; structuredContent?: { errorCode?: string } } };
+    expect(batchBlockedJson.result.isError).toBe(true);
+    expect(batchBlockedJson.result.structuredContent?.errorCode).toBe('GROUP_FORBIDDEN');
+
+    // Auto-batch commit passes { clientId: activeClientId }
+    allowedGroups = undefined;
+    const callRes = await fetch(mcpUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Mcp-Session-Id': sid },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'task_create', arguments: { title: 'auto' } } }),
+    });
+    const callJson = (await callRes.json()) as { result: { isError?: boolean } };
+    expect(callJson.result.isError).not.toBe(true);
+    expect(commitBatch).toHaveBeenCalledWith('b-auto-1', { clientId: 'codex' });
   });
 });

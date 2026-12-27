@@ -356,4 +356,31 @@ describe('UserOptionsModal AI settings - 连接验证状态与失效清理', () 
       });
     });
   });
+
+  it('AI-130: cancels in-flight connection validation when baseUrl or model changes and ignores stale response', async () => {
+    let resolveStale: ((value: ReturnType<typeof createValidationResult>) => void) | undefined;
+    aiValidateConnectionMock.mockImplementationOnce(
+      () => new Promise((resolve) => {
+        resolveStale = resolve;
+      }),
+    );
+
+    const { baseUrlInput, validateConnectionButton } = await renderAiSettingsModal();
+    fireEvent.click(validateConnectionButton);
+    await waitFor(() => {
+      expect(aiValidateConnectionMock).toHaveBeenCalledTimes(1);
+    });
+
+    fireEvent.change(baseUrlInput, { target: { value: 'https://api.new-endpoint.example/v1' } });
+    resolveStale?.(createValidationResult({
+      normalizedBaseUrl: 'https://api.openai.com/v1',
+      normalizedModel: 'gpt-4.1-mini',
+      message: 'stale-validation-ok',
+    }));
+
+    await waitFor(() => {
+      expect(screen.queryByText('stale-validation-ok')).not.toBeInTheDocument();
+    });
+    expect(within(screen.getByTestId('ai-validation-status')).getByLabelText('未验证')).toBeInTheDocument();
+  });
 });

@@ -399,4 +399,55 @@ describe('ModelSelect', () => {
       window.removeEventListener('keydown', externalEscSpy);
     }
   });
+
+  it('AI-181: binds aria-activedescendant to option ids and recalculates menuShiftX on window resize', () => {
+    const mockRight = 900;
+    let mockBoundaryRight = 800;
+    const rectSpy = vi
+      .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+      .mockImplementation(function (this: HTMLElement) {
+        if (this.classList.contains('aiwb-workspace__main')) {
+          return { width: mockBoundaryRight, height: 600, top: 0, left: 0, right: mockBoundaryRight, bottom: 600, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+        }
+        if (this.classList.contains('aiwb-model-menu')) {
+          const shift = Number.parseFloat(this.style.getPropertyValue('--aiwb-model-menu-shift-x')) || 0;
+          return { width: 300, height: 320, top: 200, left: mockRight - 300 + shift, right: mockRight + shift, bottom: 520, x: mockRight - 300 + shift, y: 200, toJSON: () => ({}) } as DOMRect;
+        }
+        return { width: 120, height: 32, top: 530, left: 600, right: 720, bottom: 562, x: 600, y: 530, toJSON: () => ({}) } as DOMRect;
+      });
+
+    try {
+      render(
+        <div className="aiwb-workspace__main">
+          <ModelSelect
+            model="Qwen/Qwen3-8B"
+            options={options}
+            loading={false}
+            error={null}
+            notConfigured={false}
+            onChange={vi.fn()}
+            onRefresh={vi.fn()}
+          />
+        </div>,
+      );
+
+      openMenu();
+      const search = screen.getByLabelText('搜索模型');
+      const opts = screen.getAllByTestId('ai-chat-model-option');
+      expect(opts[0].id).toBeTruthy();
+      expect(search).toHaveAttribute('aria-activedescendant', opts[0].id);
+
+      fireEvent.keyDown(search, { key: 'ArrowDown' });
+      expect(search).toHaveAttribute('aria-activedescendant', opts[1].id);
+
+      const menu = screen.getByTestId('ai-chat-model-menu');
+      expect(menu.style.getPropertyValue('--aiwb-model-menu-shift-x')).toBe('-108px');
+
+      mockBoundaryRight = 760;
+      fireEvent(window, new Event('resize'));
+      expect(menu.style.getPropertyValue('--aiwb-model-menu-shift-x')).toBe('-148px');
+    } finally {
+      rectSpy.mockRestore();
+    }
+  });
 });

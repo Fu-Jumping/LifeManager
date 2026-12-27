@@ -23,10 +23,15 @@ import {
   setupAIRunCancellation,
   withRunCancellation,
 } from './runCancellation';
+import {
+  resetIpcSenderRegistryForTests,
+  setIpcSenderGuardBypassForTests,
+} from '../ipcSenderGuard';
 
 describe('AI runCancellation registry', () => {
   beforeEach(() => {
     resetAIRunCancellationForTests();
+    resetIpcSenderRegistryForTests();
     vi.clearAllMocks();
   });
 
@@ -90,7 +95,7 @@ describe('AI runCancellation registry', () => {
     })).rejects.toThrow('boom');
   });
 
-  it('registers the ai:cancel-run IPC handler via setupAIRunCancellation', async () => {
+  it('registers the ai:cancel-run IPC handler via setupAIRunCancellation with sender guard and type validation', async () => {
     setupAIRunCancellation();
 
     expect(ipcMainRemoveHandlerMock).toHaveBeenCalledWith(AI_CANCEL_RUN_CHANNEL);
@@ -101,13 +106,44 @@ describe('AI runCancellation registry', () => {
 
     const handler = ipcMainHandleMock.mock.calls[0]?.[1] as (
       event: unknown,
-      runId: string,
+      runId: unknown,
     ) => boolean;
     const reg = registerAIRun('run-ipc-1');
+    expect(reg.signal?.aborted).toBe(false);
+
+    // 未授权调用方会被主窗口来源守卫拒绝
+    expect(() => handler({}, 'run-ipc-1')).toThrow(/未授权/);
+    expect(reg.signal?.aborted).toBe(false);
+
+    setIpcSenderGuardBypassForTests(true);
+    expect(handler({}, 12345)).toBe(false);
     expect(reg.signal?.aborted).toBe(false);
 
     expect(handler({}, 'run-ipc-1')).toBe(true);
     expect(reg.signal?.aborted).toBe(true);
     reg.cleanup();
+  });
+
+  it('bounds cancelledTombstones size to prevent unbounded growth (AI-003)', () => {
+    const currentTime = 1_000;
+    const registry = createAIRunCancellationRegistry({
+      tombstoneTtlMs: AI_RUN_CANCEL_TOMBSTONE_TTL_MS,
+      maxTombstones: 3,
+      now: () => currentTime,
+    });
+
+    registry.cancelAIRun('r1');
+    registry.cancelAIRun('r2');
+    registry.cancelAIRun('r3');
+    registry.cancelAIRun('r4');
+
+    // r1 应被容量上限淘汰，而 r2/r3/r4 仍被墓碑命中
+    const r1 = registry.registerAIRun('r1');
+    expect(r1.signal?.aborted).toBe(false);
+    r1.cleanup();
+
+    const r4 = registry.registerAIRun('r4');
+    expect(r4.signal?.aborted).toBe(true);
+    r4.cleanup();
   });
 });

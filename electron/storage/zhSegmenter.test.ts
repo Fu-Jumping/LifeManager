@@ -54,12 +54,12 @@ describe('zhSegmenter', () => {
     expect(tokens).toContain('图书');
   });
 
-  it('buildFtsMatchQuery 对空查询、纯标点和纯布尔关键字返回 null', () => {
+  it('buildFtsMatchQuery 对空查询和纯标点返回 null，独立大写布尔关键词转字面词', () => {
     expect(buildFtsMatchQuery('')).toBeNull();
     expect(buildFtsMatchQuery('   ')).toBeNull();
     expect(buildFtsMatchQuery('() * : " ^ - ！@#￥%')).toBeNull();
-    expect(buildFtsMatchQuery('AND OR NOT NEAR')).toBeNull();
-    expect(buildFtsMatchQuery('  AND * (OR) -NOT ^NEAR:  ')).toBeNull();
+    expect(buildFtsMatchQuery('AND OR NOT NEAR')).toBe('"and" OR "or" OR "not" OR "near"');
+    expect(buildFtsMatchQuery('  AND * (OR) -NOT ^NEAR:  ')).toBe('"and" OR "or" OR "not" OR "near"');
   });
 
   it('buildFtsMatchQuery 支持 1/2/3+ 字与中英混合，并彻底剥离危险 FTS5 符号与操作符（默认 OR 召回 & 显式 AND 交集）', () => {
@@ -162,7 +162,7 @@ describe('zhSegmenter', () => {
     expect(extractFallbackSearchTerms('高数')).toEqual(['高数']);
     expect(extractFallbackSearchTerms('图书馆')).not.toContain('馆');
     expect(extractFallbackSearchTerms('水')).toEqual(['水']);
-    expect(extractFallbackSearchTerms('AND OR NOT *')).toEqual([]);
+    expect(extractFallbackSearchTerms('AND OR NOT *')).toEqual(['and', 'or', 'not']);
   });
 
   it('AUD-087: avoids double TF on 3+ char Hanzi bigrams, handles CJK Ext-B surrogate pairs, and preserves AND inside mixed chunks', () => {
@@ -186,12 +186,25 @@ describe('zhSegmenter', () => {
     expect(extBFtsQuery).toContain('"𠮷野"');
     expect(extBFtsQuery).toContain('"野家"');
 
-    // 3. Mixed chunk '学习AND复习' preserves quoted "and" instead of dropping it, while standalone 'AND' is still stripped
+    // 3. Mixed chunk '学习AND复习' and standalone 'AND' both preserve quoted "and" instead of dropping it
     const mixedQuery = buildFtsMatchQuery('学习AND复习');
     expect(mixedQuery).toContain('"and"');
     expect(mixedQuery).toContain('"学习"');
     expect(mixedQuery).toContain('"复习"');
     expect(extractFallbackSearchTerms('学习AND复习')).toContain('and');
-    expect(buildFtsMatchQuery('学习 AND 复习')).toBe('"学习" OR "复习"');
+    expect(buildFtsMatchQuery('学习 AND 复习')).toBe('"学习" OR "and" OR "复习"');
+    expect(buildFtsMatchQuery('学习 AND 复习', { termOperator: 'AND' })).toBe('"学习" AND "and" AND "复习"');
+  });
+
+  it('AI-099: preserves tail keywords in long Chinese queries and joins multi-word Hanzi segments with AND when termOperator=AND', () => {
+    const longSentence = '今天早上我在图书馆一直学习了很多基础内容最后突然决定晚上去操场跑步锻炼身体';
+    const longQuery = buildFtsMatchQuery(longSentence);
+    expect(longQuery).not.toBeNull();
+    expect(longQuery).toContain('"操场"');
+    expect(longQuery).toContain('"跑步"');
+    expect(longQuery).toContain('"身体"');
+
+    const andCompound = buildFtsMatchQuery('睡眠质量', { termOperator: 'AND' });
+    expect(andCompound).toBe('"睡眠" AND "质量"');
   });
 });

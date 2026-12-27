@@ -38,6 +38,12 @@ describe('isEmbeddingOrRerankModelId', () => {
       'THUDM/GLM-4-9B',
       'moonshot-v1-8k',
       'claude-3-5-sonnet',
+      'eclipse-chat',
+      'code5-turbo',
+      'base5-pro',
+      'magte-chat',
+      'am3e-assistant',
+      'embedded-chat',
     ];
 
     for (const id of kept) {

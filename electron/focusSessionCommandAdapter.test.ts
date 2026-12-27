@@ -58,19 +58,29 @@ describe('focus session command adapter', () => {
     broadcastDBUpdatedMock.mockClear();
   });
 
-  it('persists focus sessions through mutateMainDB, keeps derived stats aligned, and broadcasts db:updated', async () => {
+  it('persists focus sessions through mutateMainDB, returns FocusStopMutationReceipt, keeps derived stats aligned, and broadcasts db:updated', async () => {
     const { createMainProcessFocusSessionCommands } = await import('./focusSessionCommandAdapter');
     const commands = createMainProcessFocusSessionCommands({
       createId: () => 'focus-1',
       now: () => '2026-06-05T09:30:00.000Z',
     });
 
-    await commands.addFocusSession({
+    const receipt = await commands.addFocusSession({
       date: '2026-06-05',
       startTime: '09:00',
       endTime: '09:01',
       duration: 1,
       tag: '写计划',
+    });
+
+    expect(receipt).toEqual({
+      createdFocusLogIds: ['focus-1'],
+      persistedDurationMinutes: 1,
+      previousTasks: [],
+      createdProgressIds: [],
+      previousProgressRecords: [],
+      createdHabitIds: [],
+      previousHabitRecords: [],
     });
 
     expect(dbMock.data.focusLogs).toEqual([

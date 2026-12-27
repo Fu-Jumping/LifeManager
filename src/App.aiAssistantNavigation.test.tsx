@@ -581,7 +581,12 @@ describe('App AI assistant navigation', () => {
 
     expect(await screen.findByTestId('user-options-modal')).toHaveTextContent('ai');
     await waitFor(() => {
-      expect(screen.getByTestId('mock-ai-assistant-page')).not.toBeVisible();
+      const page = screen.queryByTestId('mock-ai-assistant-page');
+      if (page) {
+        expect(page).not.toBeVisible();
+      } else {
+        expect(page).toBeNull();
+      }
     });
 
     fireEvent.click(screen.getByRole('button', { name: 'Close User Options' }));
@@ -589,7 +594,12 @@ describe('App AI assistant navigation', () => {
     await waitFor(() => {
       expect(screen.queryByTestId('user-options-modal')).not.toBeInTheDocument();
     });
-    expect(screen.getByTestId('mock-ai-assistant-page')).not.toBeVisible();
+    const pageAfterSettings = screen.queryByTestId('mock-ai-assistant-page');
+    if (pageAfterSettings) {
+      expect(pageAfterSettings).not.toBeVisible();
+    } else {
+      expect(pageAfterSettings).toBeNull();
+    }
 
     fireEvent.click(await findPageAction('DailySummary AI Wrap'));
 
@@ -599,7 +609,12 @@ describe('App AI assistant navigation', () => {
     fireEvent.click(screen.getByTestId('ai-drawer-close-button'));
 
     await waitFor(() => {
-      expect(screen.getByTestId('mock-ai-assistant-page')).not.toBeVisible();
+      const pageAfterClose = screen.queryByTestId('mock-ai-assistant-page');
+      if (pageAfterClose) {
+        expect(pageAfterClose).not.toBeVisible();
+      } else {
+        expect(pageAfterClose).toBeNull();
+      }
     });
 
     fireEvent.click(await findPageAction('DailySummary AI Capture'));

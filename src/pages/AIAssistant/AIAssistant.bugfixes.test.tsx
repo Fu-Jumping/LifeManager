@@ -1845,11 +1845,12 @@ describe('AIAssistant bugfixes (AI-02 ~ AI-09 & BUG-05b)', () => {
       ],
     };
 
+    const rejectPendingResumes: Array<(err: Error) => void> = [];
     const api = setupElectronApi(dbSnapshot, {
       withAgentRuntime: true,
       pendingRuns: [pendingRunA],
-      aiAgentResume: vi.fn(() => new Promise<AgentRunResult>(() => {
-        // 模拟在途恢复，等待用户点击停止生成
+      aiAgentResume: vi.fn(() => new Promise<AgentRunResult>((_resolve, reject) => {
+        rejectPendingResumes.push(reject);
       })),
     });
 
@@ -1890,6 +1891,10 @@ describe('AIAssistant bugfixes (AI-02 ~ AI-09 & BUG-05b)', () => {
     ).toBe(false);
 
     // 2. 切回会话 A，再次「确认执行」->「停止生成」-> 立刻切入无痕模式：会话 A 审批卡绝不泄漏进无痕模式
+    // AI-034: 释放第一次已取消的后台 resume，让 runLockToken 正常归还后再测试第二次。
+    await act(async () => {
+      rejectPendingResumes.shift()?.(new Error('cancelled 1'));
+    });
     const sessionABtn = (await screen.findAllByTestId('ai-chat-sidebar-item')).find(
       (item) => item.dataset.sessionId === sessionA.id,
     );
@@ -1897,6 +1902,9 @@ describe('AIAssistant bugfixes (AI-02 ~ AI-09 & BUG-05b)', () => {
       fireEvent.click(sessionABtn!);
     });
     expect(await screen.findByText('会话A专属审批卡')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getAllByRole('button', { name: '确认执行' })[0]).not.toBeDisabled();
+    });
     await act(async () => {
       fireEvent.click((await screen.findAllByRole('button', { name: '确认执行' }))[0]!);
     });
@@ -1916,11 +1924,17 @@ describe('AIAssistant bugfixes (AI-02 ~ AI-09 & BUG-05b)', () => {
     expect(screen.queryByText('会话A专属审批卡')).not.toBeInTheDocument();
     expect(listPendingMock).not.toHaveBeenCalled();
 
-    // 3. 退出无痕回到会话 A，再次「确认执行」->「停止生成」-> 立刻卸载页面：定时器必须被清理
+    // 3. 释放第二次已取消的后台 resume，退出无痕回到会话 A，再次「确认执行」->「停止生成」-> 立刻卸载页面：定时器必须被清理
+    await act(async () => {
+      rejectPendingResumes.shift()?.(new Error('cancelled 2'));
+    });
     await act(async () => {
       fireEvent.click(screen.getByTestId('ai-composer-flag-incognito'));
     });
     expect(await screen.findByText('会话A专属审批卡')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getAllByRole('button', { name: '确认执行' })[0]).not.toBeDisabled();
+    });
     await act(async () => {
       fireEvent.click((await screen.findAllByRole('button', { name: '确认执行' }))[0]!);
     });

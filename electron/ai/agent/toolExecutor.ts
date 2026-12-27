@@ -130,6 +130,7 @@ const executeSingleToolCall = async (params: {
   );
 
   const toolStartMs = Date.now();
+  const startedAtIso = new Date(toolStartMs).toISOString();
   let outcome: AgentToolExecutionOutcome;
   try {
     outcome = await deps.toolBus.executeToolCall(
@@ -140,7 +141,8 @@ const executeSingleToolCall = async (params: {
     if (isAIRunCancelledError(toolError, effectiveSignal)) {
       return { kind: 'cancelled' };
     }
-    const durationMs = Math.max(0, Date.now() - toolStartMs);
+    const toolEndMs = Date.now();
+    const durationMs = Math.max(0, toolEndMs - toolStartMs);
     const errorMessage = toolError instanceof Error && toolError.message.trim()
       ? toolError.message.trim()
       : (resumed ? '工具恢复执行异常' : '工具执行异常');
@@ -155,6 +157,8 @@ const executeSingleToolCall = async (params: {
       errorCode: 'tool_error',
       errorMessage: userFacingError,
       durationMs,
+      startedAt: startedAtIso,
+      finishedAt: new Date(toolEndMs).toISOString(),
     });
     emitDelta('tool-call-result', JSON.stringify({
       toolCallId,
@@ -181,7 +185,9 @@ const executeSingleToolCall = async (params: {
     return { kind: 'cancelled' };
   }
 
-  const durationMs = Math.max(0, Date.now() - toolStartMs);
+  const toolEndMs = Date.now();
+  const durationMs = Math.max(0, toolEndMs - toolStartMs);
+  const finishedAtIso = new Date(toolEndMs).toISOString();
 
   if (outcome.kind === 'ok') {
     upsertToolTraceItem(toolTrace, {
@@ -195,6 +201,8 @@ const executeSingleToolCall = async (params: {
       resultSummary: summarizeShortText(outcome.summary),
       ...(outcome.undoToken ? { undoToken: outcome.undoToken } : {}),
       durationMs,
+      startedAt: startedAtIso,
+      finishedAt: finishedAtIso,
     });
     emitDelta('tool-call-result', JSON.stringify({
       toolCallId,
@@ -229,6 +237,8 @@ const executeSingleToolCall = async (params: {
         errorCode: 'unexpected_needs_approval',
         errorMessage: blockedText,
         durationMs,
+        startedAt: startedAtIso,
+        finishedAt: finishedAtIso,
       });
       emitDelta('tool-call-result', JSON.stringify({
         toolCallId,
@@ -260,6 +270,8 @@ const executeSingleToolCall = async (params: {
       argumentSummary,
       resultSummary: summarizeShortText(outcome.draft.summary),
       durationMs,
+      startedAt: startedAtIso,
+      finishedAt: finishedAtIso,
     });
     emitDelta('tool-call-result', JSON.stringify({
       toolCallId,
@@ -284,6 +296,8 @@ const executeSingleToolCall = async (params: {
     errorCode: outcome.code,
     errorMessage: userFacingBlocked,
     durationMs,
+    startedAt: startedAtIso,
+    finishedAt: finishedAtIso,
   });
   emitDelta('tool-call-result', JSON.stringify({
     toolCallId,
@@ -401,6 +415,7 @@ export const executeToolCallBatch = async (params: {
     const { call, callIndex, registeredTool, parsedArgsResult, effectiveRiskTier } = item;
 
     if (!parsedArgsResult.ok) {
+      const instantIso = new Date().toISOString();
       state.consecutiveFailureCount += 1;
       const attempts = (state.repairAttemptsByTool.get(call.name) ?? 0) + 1;
       state.repairAttemptsByTool.set(call.name, attempts);
@@ -415,6 +430,8 @@ export const executeToolCallBatch = async (params: {
         errorCode: 'invalid_args',
         errorMessage: userFacing,
         durationMs: 0,
+        startedAt: instantIso,
+        finishedAt: instantIso,
       });
       const guidance = attempts <= MAX_ARG_REPAIR_RETRIES
         ? '参数 JSON 格式校验未通过（非系统限制），请修正字段名、类型或引号格式后重新调用该工具（在本轮立即重试）。'
@@ -433,6 +450,7 @@ export const executeToolCallBatch = async (params: {
     const argumentSummary = summarizeArgsText(parsedArgs);
 
     if (!registeredTool) {
+      const instantIso = new Date().toISOString();
       state.consecutiveFailureCount += 1;
       if (state.consecutiveFailureCount >= MAX_CONSECUTIVE_TOOL_FAILURES) state.forceFinalAnswer = true;
       const errMsg = `未找到可用工具：${call.name}`;
@@ -447,6 +465,8 @@ export const executeToolCallBatch = async (params: {
         errorCode: 'not_found',
         errorMessage: userFacing,
         durationMs: 0,
+        startedAt: instantIso,
+        finishedAt: instantIso,
       });
       emitDelta('tool-call-start', JSON.stringify({ toolCallId: call.id, toolName: call.name }), step);
       emitDelta('tool-call-result', JSON.stringify({ toolCallId: call.id, toolName: call.name, status: 'blocked', code: 'not_found', error: userFacing }), step);
@@ -466,6 +486,7 @@ export const executeToolCallBatch = async (params: {
     }
 
     if (state.forceFinalAnswer) {
+      const instantIso = new Date().toISOString();
       const stopMsg = '已达到本轮操作次数限制，未继续执行下一步。';
       upsertToolTraceItem(state.toolTrace, {
         toolCallId: call.id,
@@ -477,7 +498,10 @@ export const executeToolCallBatch = async (params: {
         errorCode: 'loop_stopped',
         errorMessage: stopMsg,
         durationMs: 0,
+        startedAt: instantIso,
+        finishedAt: instantIso,
       });
+      emitDelta('tool-call-start', JSON.stringify({ toolCallId: call.id, toolName: call.name }), step);
       emitDelta('tool-call-result', JSON.stringify({
         toolCallId: call.id,
         toolName: call.name,
@@ -494,6 +518,8 @@ export const executeToolCallBatch = async (params: {
       && (isConsecutiveRepeatStagnation(state.recentCallSignatures, signature)
         || isPingPongStagnation(state.recentCallSignatures, signature))
     ) {
+      const instantIso = new Date().toISOString();
+      const stagnationMsg = '检测到连续重复的操作请求，已自动停止重复尝试。';
       state.forceFinalAnswer = true;
       state.recentCallSignatures.push(signature);
       upsertToolTraceItem(state.toolTrace, {
@@ -504,9 +530,19 @@ export const executeToolCallBatch = async (params: {
         status: 'blocked',
         argumentSummary,
         errorCode: 'loop_stagnation',
-        errorMessage: '检测到连续重复的操作请求，已自动停止重复尝试。',
+        errorMessage: stagnationMsg,
         durationMs: 0,
+        startedAt: instantIso,
+        finishedAt: instantIso,
       });
+      emitDelta('tool-call-start', JSON.stringify({ toolCallId: call.id, toolName: call.name }), step);
+      emitDelta('tool-call-result', JSON.stringify({
+        toolCallId: call.id,
+        toolName: call.name,
+        status: 'blocked',
+        code: 'loop_stagnation',
+        error: stagnationMsg,
+      }), step);
       toolMessageByIndex.set(
         callIndex,
         formatBlockedToolMessage(call.id, call.name, 'loop_stagnation', '检测到重复或交替循环调用相同工具与参数，已停止工具循环。', false, '请立即停止调用工具，直接基于目前掌握的信息向用户给出最终回复。'),
@@ -520,6 +556,7 @@ export const executeToolCallBatch = async (params: {
 
     if (registeredTool.readOnly === true && state.readCache.has(signature)) {
       const cached = state.readCache.get(signature)!;
+      const instantIso = new Date().toISOString();
       // 命中缓存不再重置 consecutiveFailureCount，避免缓存读掩盖连续失败死循环
       upsertToolTraceItem(state.toolTrace, {
         toolCallId: call.id,
@@ -532,6 +569,8 @@ export const executeToolCallBatch = async (params: {
         resultSummary: summarizeShortText(cached.outcome.summary),
         ...(cached.outcome.undoToken ? { undoToken: cached.outcome.undoToken } : {}),
         durationMs: 0,
+        startedAt: instantIso,
+        finishedAt: instantIso,
       });
       emitDelta('tool-call-start', JSON.stringify({ toolCallId: call.id, toolName: call.name, fromCache: true }), step);
       emitDelta('tool-call-result', JSON.stringify({ toolCallId: call.id, toolName: call.name, status: 'succeeded', fromCache: true, summary: cached.outcome.summary }), step);
@@ -698,6 +737,7 @@ export const executeApprovedPendingDrafts = async (params: {
     }
 
     if (!approvedSet.has(draft.toolCallId)) {
+      const instantIso = new Date().toISOString();
       upsertToolTraceItem(workingTrace, {
         toolCallId: draft.toolCallId,
         toolName: draft.toolName,
@@ -708,6 +748,8 @@ export const executeApprovedPendingDrafts = async (params: {
         errorCode: 'user_rejected',
         errorMessage: '用户取消执行该操作',
         durationMs: 0,
+        startedAt: instantIso,
+        finishedAt: instantIso,
       });
       toolResultByCallId.set(draft.toolCallId, {
         role: 'tool',

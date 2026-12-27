@@ -997,4 +997,112 @@ describe('ftsIndexRepository', () => {
       db.close();
     }
   });
+
+  it('AI-101, AI-160, AI-162: signals fts_records rebuild pending, applies dayStartHour to task dates, and supports noteListFallback beyond 500 cache', async () => {
+    const { hasFtsRecordsRebuildPending, clearFtsRecordsRebuildPending } = await import('./schema');
+    const legacyDb = new Database(':memory:');
+    legacyDb.exec(`
+      CREATE TABLE "meta" (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      INSERT INTO "meta" VALUES ('schema_version', '2');
+      CREATE VIRTUAL TABLE "fts_records" USING fts5(record_key UNINDEXED, source_type UNINDEXED, record_date UNINDEXED, content_hash UNINDEXED, title, segmented_text);
+    `);
+    ensureSchema(legacyDb);
+    expect(hasFtsRecordsRebuildPending(legacyDb)).toBe(true);
+    clearFtsRecordsRebuildPending(legacyDb);
+    expect(hasFtsRecordsRebuildPending(legacyDb)).toBe(false);
+    legacyDb.close();
+
+    const db = new Database(':memory:');
+    ensureSchema(db);
+    const repo = createFtsIndexRepository(db);
+
+    // AI-160: 01:30 local time with dayStartHour=4 maps to previous logical day
+    const localMidnight = new Date(2026, 9, 18, 1, 30, 0);
+    repo.syncRecordsFromSnapshot({
+      ...buildEmptyDbData(),
+      settings: { schedule: { dayStartHour: 4 } } as DBData['settings'],
+      tasks: [
+        {
+          id: 't-late-night',
+          title: '深夜任务',
+          description: '凌晨一点半创建',
+          status: 'todo',
+          isDailyPlan: false,
+          timeSpent: 0,
+          createdAt: localMidnight.toISOString(),
+          updatedAt: localMidnight.toISOString(),
+        } as DBData['tasks'][number],
+      ],
+    });
+    const dateHits = repo.searchRecords({ query: '深夜任务' });
+    expect(dateHits[0]?.recordDate).toBe('2026-10-17');
+
+    // AI-162: noteListFallback finds notes beyond 500-entry LRU cache when FTS fails
+    const origPrepare = db.prepare.bind(db);
+    const spy = vi.spyOn(db, 'prepare').mockImplementation((sql: string) => {
+      if (/\bfts_notes\s+MATCH\b/i.test(sql)) {
+        return {
+          all: () => {
+            throw new Error('SQLITE_CORRUPT_VTAB');
+          },
+        } as unknown as ReturnType<Database.Database['prepare']>;
+      }
+      return origPrepare(sql);
+    });
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const hits = repo.searchNotes({
+        query: '超早历史笔记',
+        noteListFallback: () => [
+          { notePath: 'notes/ancient.md', title: '远古笔记', content: '超早历史笔记内容', tags: ['历史'] },
+        ],
+      });
+      expect(hits.map((h) => h.notePath)).toEqual(['notes/ancient.md']);
+      expect(hits[0]?.matchSource).toBe('like');
+
+      // AI-098: two-phase sync skips segmentForFtsIndex on unchanged records & notes
+      const segMod = await import('./zhSegmenter');
+      const segSpy = vi.spyOn(segMod, 'segmentForFtsIndex');
+      try {
+        repo.syncNotesBatch([{ notePath: 'notes/skip.md', title: '跳过分词', content: '未变化内容', tags: ['tag'] }]);
+        expect(segSpy).toHaveBeenCalled();
+        segSpy.mockClear();
+
+        const unchangedRec = repo.syncRecordsFromSnapshot({
+          ...buildEmptyDbData(),
+          settings: { schedule: { dayStartHour: 4 } } as DBData['settings'],
+          tasks: [
+            {
+              id: 't-late-night',
+              title: '深夜任务',
+              description: '凌晨一点半创建',
+              status: 'todo',
+              isDailyPlan: false,
+              timeSpent: 0,
+              createdAt: localMidnight.toISOString(),
+              updatedAt: localMidnight.toISOString(),
+            } as DBData['tasks'][number],
+          ],
+        });
+        expect(unchangedRec.skipped).toBe(1);
+        expect(unchangedRec.updated).toBe(0);
+        expect(segSpy).not.toHaveBeenCalled();
+
+        const unchangedNote = repo.upsertNoteIndex({
+          notePath: 'notes/skip.md',
+          title: '跳过分词',
+          content: '未变化内容',
+          tags: ['tag'],
+        });
+        expect(unchangedNote.action).toBe('skipped');
+        expect(segSpy).not.toHaveBeenCalled();
+      } finally {
+        segSpy.mockRestore();
+      }
+    } finally {
+      spy.mockRestore();
+      errSpy.mockRestore();
+      db.close();
+    }
+  });
 });

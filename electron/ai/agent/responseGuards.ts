@@ -6,9 +6,35 @@ export { stripProviderSafetyTags };
 
 const DS_SAFETY_OPEN_RE = /<ds_safety(?:\s[^>]*)?>/i;
 const DS_SAFETY_CLOSE_RE = /<\/ds_safety\s*>/i;
+const MAX_SAFETY_OPEN_LOOKAHEAD = 512;
+const MAX_SAFETY_CLOSE_TAIL = 256;
+
+const parseSafetyOpeningFence = (trimmedLine: string): { char: '`' | '~'; length: number } | null => {
+  const match = trimmedLine.match(/^(`{3,}|~{3,})([^\r\n]*)$/);
+  if (!match || !match[1]) {
+    return null;
+  }
+  const fenceChar = match[1][0] as '`' | '~';
+  const info = match[2] ?? '';
+  if (fenceChar === '`' && info.includes('`')) {
+    return null;
+  }
+  return { char: fenceChar, length: match[1].length };
+};
+
+const isSafetyClosingFence = (
+  trimmedLine: string,
+  fenceChar: '`' | '~',
+  fenceLength: number,
+): boolean => {
+  const match = fenceChar === '`'
+    ? trimmedLine.match(/^(`+)[ \t\r]*$/)
+    : trimmedLine.match(/^(~+)[ \t\r]*$/);
+  return Boolean(match && match[1] && match[1].length >= fenceLength);
+};
 
 /**
- * 轻量流式 `<ds_safety>...</ds_safety>` 专用过滤器（避免在 stepRunner 中再次叠加 2000 行全量 XML 标签状态机）。
+ * 轻量流式 `<ds_safety>...</ds_safety>` 专用过滤器（含围栏代码块状态机，与非流式过滤逐字一致）。
  */
 export const createProviderSafetyTagStreamFilter = (): {
   push: (chunk: string) => string;
@@ -17,6 +43,21 @@ export const createProviderSafetyTagStreamFilter = (): {
   let buf = '';
   let insideSafety = false;
   let emittedVisible = false;
+  let activeFenceChar: '`' | '~' | null = null;
+  let activeFenceLength = 0;
+  let atLineStart = true;
+
+  const updateLineStart = (text: string): void => {
+    if (!text) return;
+    atLineStart = text.endsWith('\n');
+  };
+
+  const emitVisible = (text: string): string => {
+    if (!text) return '';
+    emittedVisible = true;
+    updateLineStart(text);
+    return text;
+  };
 
   const drain = (isFlush: boolean): string => {
     let out = '';
@@ -33,18 +74,87 @@ export const createProviderSafetyTagStreamFilter = (): {
         }
         if (isFlush) {
           buf = '';
-        } else if (buf.length > 32) {
-          buf = buf.slice(-32);
+        } else if (buf.length > MAX_SAFETY_CLOSE_TAIL) {
+          buf = buf.slice(-MAX_SAFETY_CLOSE_TAIL);
         }
         break;
       }
 
+      if (!buf) {
+        break;
+      }
+
+      if (atLineStart) {
+        const nlIdx = buf.indexOf('\n');
+        const maybeLine = nlIdx >= 0 ? buf.slice(0, nlIdx) : buf;
+        const trimmedStart = maybeLine.replace(/^[ \t]+/, '');
+        if (activeFenceChar !== null) {
+          if (nlIdx < 0 && !isFlush) {
+            const fencePrefix = trimmedStart.length === 0
+              || (activeFenceChar === '`' && /^`+[ \t\r]*$/.test(trimmedStart))
+              || (activeFenceChar === '~' && /^~+[ \t\r]*$/.test(trimmedStart));
+            if (fencePrefix) {
+              break;
+            }
+          } else {
+            const lineWithNl = nlIdx >= 0 ? buf.slice(0, nlIdx + 1) : buf;
+            if (isSafetyClosingFence(trimmedStart.replace(/\r$/, ''), activeFenceChar, activeFenceLength)) {
+              activeFenceChar = null;
+              activeFenceLength = 0;
+            }
+            buf = nlIdx >= 0 ? buf.slice(nlIdx + 1) : '';
+            out += emitVisible(lineWithNl);
+            continue;
+          }
+        } else {
+          const mayBeOpeningFence =
+            trimmedStart.length === 0
+            || (trimmedStart.length < 3 && ('```'.startsWith(trimmedStart) || '~~~'.startsWith(trimmedStart)))
+            || trimmedStart.startsWith('```')
+            || trimmedStart.startsWith('~~~');
+          if (mayBeOpeningFence) {
+            if (nlIdx < 0 && !isFlush) {
+              break;
+            }
+            const lineWithNl = nlIdx >= 0 ? buf.slice(0, nlIdx + 1) : buf;
+            const opening = parseSafetyOpeningFence(trimmedStart.replace(/\r$/, ''));
+            if (opening) {
+              activeFenceChar = opening.char;
+              activeFenceLength = opening.length;
+              buf = nlIdx >= 0 ? buf.slice(nlIdx + 1) : '';
+              out += emitVisible(lineWithNl);
+              continue;
+            }
+          }
+        }
+      }
+
+      if (activeFenceChar !== null) {
+        const nlIdx = buf.indexOf('\n');
+        if (nlIdx >= 0) {
+          const lineWithNl = buf.slice(0, nlIdx + 1);
+          buf = buf.slice(nlIdx + 1);
+          out += emitVisible(lineWithNl);
+          continue;
+        }
+        out += emitVisible(buf);
+        buf = '';
+        break;
+      }
+
       const openMatch = DS_SAFETY_OPEN_RE.exec(buf);
+      const nlIdx = buf.indexOf('\n');
+      if (nlIdx >= 0 && (!openMatch || nlIdx < openMatch.index)) {
+        const lineWithNl = buf.slice(0, nlIdx + 1);
+        buf = buf.slice(nlIdx + 1);
+        out += emitVisible(lineWithNl);
+        continue;
+      }
+
       if (openMatch) {
         const before = buf.slice(0, openMatch.index);
         if (before) {
-          out += before;
-          emittedVisible = true;
+          out += emitVisible(before);
         }
         buf = buf.slice(openMatch.index + openMatch[0].length);
         insideSafety = true;
@@ -52,11 +162,8 @@ export const createProviderSafetyTagStreamFilter = (): {
       }
 
       if (isFlush) {
-        if (buf) {
-          out += buf;
-          emittedVisible = true;
-          buf = '';
-        }
+        out += emitVisible(buf);
+        buf = '';
         break;
       }
 
@@ -65,23 +172,19 @@ export const createProviderSafetyTagStreamFilter = (): {
         const tail = buf.slice(lastLt).toLowerCase();
         if (
           ('<ds_safety>'.startsWith(tail) || /^<ds_safety\s[^>]*$/.test(tail))
-          && tail.length <= 64
+          && tail.length <= MAX_SAFETY_OPEN_LOOKAHEAD
         ) {
           const safe = buf.slice(0, lastLt);
           if (safe) {
-            out += safe;
-            emittedVisible = true;
+            out += emitVisible(safe);
           }
           buf = buf.slice(lastLt);
           break;
         }
       }
 
-      if (buf) {
-        out += buf;
-        emittedVisible = true;
-        buf = '';
-      }
+      out += emitVisible(buf);
+      buf = '';
       break;
     }
     return out;
@@ -394,16 +497,34 @@ const PERMISSION_OR_POLICY_ERROR_CODES = new Set<string>([
 
 export const hasActualPermissionOrPolicyBlock = (
   toolTrace: readonly AgentToolTraceItem[],
-  options?: { incognito?: boolean },
+  options?: { incognito?: boolean; replyText?: string },
 ): boolean => {
-  if (options?.incognito === true) {
-    return true;
-  }
-  return toolTrace.some(
+  const hasTraceBlock = toolTrace.some(
     (item) =>
       typeof item.errorCode === 'string'
       && PERMISSION_OR_POLICY_ERROR_CODES.has(item.errorCode.trim().toLowerCase()),
   );
+  if (hasTraceBlock) {
+    return true;
+  }
+  if (options?.incognito === true) {
+    const hasMemoryBlock = toolTrace.some(
+      (item) =>
+        (item.toolName?.startsWith('memory.') || item.toolName?.startsWith('profile.'))
+        && (item.status === 'blocked' || item.status === 'failed'),
+    );
+    if (hasMemoryBlock) {
+      return true;
+    }
+    if (
+      typeof options.replyText === 'string'
+      && /无痕|长期记忆|个人画像|记忆/u.test(options.replyText)
+      && !hasUnresolvedValidationError(toolTrace)
+    ) {
+      return true;
+    }
+  }
+  return false;
 };
 
 export const hasUnresolvedValidationError = (

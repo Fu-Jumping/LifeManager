@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent } from 'react';
 import type { AIProviderPreset } from '../../shared/ai/providerTypes';
 import { AI_PROVIDER_PRESETS } from '../../shared/ai/providerPresets';
@@ -13,7 +13,11 @@ import {
 import { filterAIModelOptions, type ResolvedAIModelOption } from './modelSelectUtils';
 import { REASONING_EFFORT_OPTIONS } from './reasoningEffortOptions';
 import { REPLY_LENGTH_OPTIONS } from './replyLengthOptions';
-import { usePopoverPlacement } from './usePopoverPlacement';
+import {
+  shouldDeferEscapeToHigherLayer,
+  usePopoverHorizontalClamp,
+  usePopoverPlacement,
+} from './usePopoverPlacement';
 import { isImeComposingEvent } from '../../utils/interactionGuards';
 
 export interface ModelSelectProps {
@@ -35,77 +39,6 @@ export interface ModelSelectProps {
   onChange: (model: string) => void;
   onRefresh: () => void;
 }
-
-const isHiddenOverlayElement = (el: HTMLElement): boolean => {
-  if (
-    el.hasAttribute('hidden')
-    || el.getAttribute('aria-hidden') === 'true'
-    || el.hasAttribute('inert')
-    || el.style.display === 'none'
-    || el.style.visibility === 'hidden'
-  ) {
-    return true;
-  }
-  if (el.closest('[hidden], [aria-hidden="true"], [inert], .ant-drawer-content-wrapper-hidden')) {
-    return true;
-  }
-  const modalWrap = el.closest('.ant-modal-wrap') as HTMLElement | null;
-  if (modalWrap && modalWrap.style.display === 'none') {
-    return true;
-  }
-  const drawerRoot = el.closest('.ant-drawer') as HTMLElement | null;
-  if (drawerRoot && !drawerRoot.classList.contains('ant-drawer-open')) {
-    return true;
-  }
-  return false;
-};
-
-const shouldDeferEscapeToHigherLayer = (
-  event: KeyboardEvent,
-  rootEl: HTMLElement | null,
-): boolean => {
-  if (typeof document === 'undefined') {
-    return false;
-  }
-  const focusTarget = (
-    event.target instanceof HTMLElement
-    && event.target !== document.body
-    && event.target !== document.documentElement
-      ? event.target
-      : document.activeElement instanceof HTMLElement
-        ? document.activeElement
-        : null
-  );
-  if (focusTarget?.closest('.aiwb-sidebar__rename-input')) {
-    return true;
-  }
-  const modalWraps = document.querySelectorAll('.ant-modal-wrap:not([style*="display: none"])');
-  for (const wrap of modalWraps) {
-    if (
-      wrap instanceof HTMLElement
-      && !isHiddenOverlayElement(wrap)
-      && !(rootEl && wrap.contains(rootEl))
-    ) {
-      return true;
-    }
-  }
-  const dialogs = document.querySelectorAll('[role="dialog"]');
-  for (const dialog of dialogs) {
-    if (!(dialog instanceof HTMLElement)) {
-      continue;
-    }
-    if (dialog.classList.contains('aiwb-model-menu')) {
-      continue;
-    }
-    if (rootEl && (rootEl.contains(dialog) || dialog.contains(rootEl))) {
-      continue;
-    }
-    if (!isHiddenOverlayElement(dialog)) {
-      return true;
-    }
-  }
-  return false;
-};
 
 /**
  * 模型选择器：chip 触发 + 向上弹层（搜索 / 键盘导航 / 状态与刷新）。
@@ -133,7 +66,6 @@ export const ModelSelect = ({
   const [open, setOpen] = useState(false);
   const [keyword, setKeyword] = useState('');
   const [highlightIndex, setHighlightIndex] = useState(0);
-  const [menuShiftX, setMenuShiftX] = useState(0);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
@@ -147,6 +79,14 @@ export const ModelSelect = ({
     menuRef,
     preferredPlacement: 'top',
     maxPreferredHeight: 440,
+  });
+  const menuShiftX = usePopoverHorizontalClamp({
+    open,
+    triggerRef,
+    menuRef,
+    cssVarName: '--aiwb-model-menu-shift-x',
+    boundarySelector: '.aiwb-workspace__main',
+    padding: 8,
   });
 
   useEffect(() => {
@@ -207,6 +147,9 @@ export const ModelSelect = ({
   const clampedHighlightIndex = filteredOptions.length > 0
     ? Math.min(Math.max(highlightIndex, 0), filteredOptions.length - 1)
     : 0;
+  const activeOptionId = !notConfigured && filteredOptions.length > 0
+    ? `${listboxId}-opt-${clampedHighlightIndex}`
+    : undefined;
 
   const currentIndex = filteredOptions.findIndex((option) => option.id === model);
   const prevOpenRef = useRef(false);
@@ -254,30 +197,8 @@ export const ModelSelect = ({
       } else {
         searchRef.current?.focus();
       }
-    } else {
-      setMenuShiftX(0);
     }
   }, [open, notConfigured]);
-
-  useLayoutEffect(() => {
-    if (!open || !menuRef.current) {
-      return;
-    }
-    const menuRect = menuRef.current.getBoundingClientRect();
-    if (menuRect.width <= 0) {
-      return;
-    }
-    const boundaryEl = rootRef.current?.closest('.aiwb-workspace__main') as HTMLElement | null;
-    const leftLimit = boundaryEl ? boundaryEl.getBoundingClientRect().left + 8 : 8;
-    const rightLimit = boundaryEl ? boundaryEl.getBoundingClientRect().right - 8 : window.innerWidth - 8;
-    if (menuRect.left < leftLimit) {
-      const neededShift = Math.ceil(leftLimit - menuRect.left);
-      const maxShift = Math.max(0, Math.floor(rightLimit - menuRect.right));
-      setMenuShiftX(Math.min(neededShift, maxShift));
-    } else if (menuRect.right > rightLimit) {
-      setMenuShiftX(-Math.ceil(menuRect.right - rightLimit));
-    }
-  }, [open]);
 
   useEffect(() => {
     if (!open) {
@@ -286,7 +207,13 @@ export const ModelSelect = ({
     }
     const handleCaptureEsc = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.isComposing || isImeComposingEvent(event)) return;
-      if (shouldDeferEscapeToHigherLayer(event, rootRef.current)) return;
+      if (
+        shouldDeferEscapeToHigherLayer(event, rootRef.current, {
+          ignoredDialogSelector: '.aiwb-model-menu',
+        })
+      ) {
+        return;
+      }
       event.preventDefault();
       event.stopImmediatePropagation();
       setOpen(false);
@@ -434,6 +361,8 @@ export const ModelSelect = ({
                 ref={searchRef}
                 type="text"
                 aria-label="搜索模型"
+                aria-controls={listboxId}
+                aria-activedescendant={activeOptionId}
                 placeholder="搜索模型…"
                 value={keyword}
                 onChange={(event) => setKeyword(event.target.value)}
@@ -456,6 +385,7 @@ export const ModelSelect = ({
                   {filteredOptions.map((option, index) => (
                     <button
                       key={option.id}
+                      id={`${listboxId}-opt-${index}`}
                       type="button"
                       role="option"
                       className="aiwb-model-menu__item"

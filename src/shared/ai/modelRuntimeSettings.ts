@@ -83,7 +83,7 @@ const resolveDeepReasoningParameters = (
   }
 
   if (capabilities?.supportsThinking) {
-    return { thinking: { enabled: true } };
+    return { thinking: { type: 'enabled' } };
   }
 
   return {};

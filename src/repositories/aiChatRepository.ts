@@ -128,6 +128,16 @@ export const createAIChatRepository = (
   deps: AIChatRepositoryDeps = {},
 ): AIChatRepository => {
   const appRepo = deps.appRepo ?? appRepository;
+  let fallbackWriteTail: Promise<void> = Promise.resolve();
+
+  const enqueueFallbackWrite = <T,>(task: () => Promise<T>): Promise<T> => {
+    const run = fallbackWriteTail.then(task, task);
+    fallbackWriteTail = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  };
 
   const readAllSessions = async (): Promise<AIChatSession[]> =>
     ensureChatArray(await appRepo.readCollection('aiChatSessions'));
@@ -154,6 +164,18 @@ export const createAIChatRepository = (
     changedKeys: readonly ChatCollectionKey[],
     collections: ChatCollectionsSnapshot,
   ): Promise<void> => {
+    if (changedKeys.length === 0) {
+      return;
+    }
+    if (changedKeys.length > 1 && typeof appRepo.writeCollections === 'function') {
+      const patch: Partial<DBData> = {};
+      for (const key of changedKeys) {
+        (patch as Record<ChatCollectionKey, ChatCollectionsSnapshot[ChatCollectionKey]>)[key] =
+          collections[key];
+      }
+      await appRepo.writeCollections(patch);
+      return;
+    }
     for (const key of changedKeys) {
       await appRepo.writeCollection(key, collections[key]);
     }
@@ -235,13 +257,15 @@ export const createAIChatRepository = (
         return ensureChatArray(result.collections.aiChatSessions);
       }
 
-      const sessions = await readAllSessions();
-      const result = applyChatCollectionMutation(
-        { aiChatSessions: sessions },
-        { type: 'saveSession', session },
-      );
-      await writeChangedViaAppRepo(result.changedKeys, result.collections);
-      return result.collections.aiChatSessions;
+      return enqueueFallbackWrite(async () => {
+        const sessions = await readAllSessions();
+        const result = applyChatCollectionMutation(
+          { aiChatSessions: sessions },
+          { type: 'saveSession', session },
+        );
+        await writeChangedViaAppRepo(result.changedKeys, result.collections);
+        return result.collections.aiChatSessions;
+      });
     },
     renameSession: async (sessionId, title) => {
       const bridge = resolveChatBridge(deps);
@@ -254,13 +278,15 @@ export const createAIChatRepository = (
         return ensureChatArray(result.collections.aiChatSessions);
       }
 
-      const sessions = await readAllSessions();
-      const result = applyChatCollectionMutation(
-        { aiChatSessions: sessions },
-        { type: 'renameSession', sessionId, title },
-      );
-      await writeChangedViaAppRepo(result.changedKeys, result.collections);
-      return result.collections.aiChatSessions;
+      return enqueueFallbackWrite(async () => {
+        const sessions = await readAllSessions();
+        const result = applyChatCollectionMutation(
+          { aiChatSessions: sessions },
+          { type: 'renameSession', sessionId, title },
+        );
+        await writeChangedViaAppRepo(result.changedKeys, result.collections);
+        return result.collections.aiChatSessions;
+      });
     },
     setSessionPinned: async (sessionId, pinned, pinnedAt = null) => {
       const resolvedPinnedAt = pinned ? (pinnedAt || new Date().toISOString()) : null;
@@ -275,13 +301,15 @@ export const createAIChatRepository = (
         return ensureChatArray(result.collections.aiChatSessions);
       }
 
-      const sessions = await readAllSessions();
-      const result = applyChatCollectionMutation(
-        { aiChatSessions: sessions },
-        { type: 'setSessionPinned', sessionId, pinned, pinnedAt: resolvedPinnedAt },
-      );
-      await writeChangedViaAppRepo(result.changedKeys, result.collections);
-      return result.collections.aiChatSessions;
+      return enqueueFallbackWrite(async () => {
+        const sessions = await readAllSessions();
+        const result = applyChatCollectionMutation(
+          { aiChatSessions: sessions },
+          { type: 'setSessionPinned', sessionId, pinned, pinnedAt: resolvedPinnedAt },
+        );
+        await writeChangedViaAppRepo(result.changedKeys, result.collections);
+        return result.collections.aiChatSessions;
+      });
     },
     archiveSession: async (sessionId, archivedAt) => {
       const bridge = resolveChatBridge(deps);
@@ -294,13 +322,15 @@ export const createAIChatRepository = (
         return ensureChatArray(result.collections.aiChatSessions);
       }
 
-      const sessions = await readAllSessions();
-      const result = applyChatCollectionMutation(
-        { aiChatSessions: sessions },
-        { type: 'archiveSession', sessionId, archivedAt },
-      );
-      await writeChangedViaAppRepo(result.changedKeys, result.collections);
-      return result.collections.aiChatSessions;
+      return enqueueFallbackWrite(async () => {
+        const sessions = await readAllSessions();
+        const result = applyChatCollectionMutation(
+          { aiChatSessions: sessions },
+          { type: 'archiveSession', sessionId, archivedAt },
+        );
+        await writeChangedViaAppRepo(result.changedKeys, result.collections);
+        return result.collections.aiChatSessions;
+      });
     },
     markContextCleared: async (sessionId, clearedAt) => {
       const bridge = resolveChatBridge(deps);
@@ -316,19 +346,21 @@ export const createAIChatRepository = (
         };
       }
 
-      const [sessions, messages] = await Promise.all([
-        readAllSessions(),
-        readAllMessages(),
-      ]);
-      const result = applyChatCollectionMutation(
-        { aiChatSessions: sessions, aiChatMessages: messages },
-        { type: 'markContextCleared', sessionId, clearedAt },
-      );
-      await writeChangedViaAppRepo(result.changedKeys, result.collections);
-      return {
-        sessions: result.collections.aiChatSessions,
-        messages: result.collections.aiChatMessages,
-      };
+      return enqueueFallbackWrite(async () => {
+        const [sessions, messages] = await Promise.all([
+          readAllSessions(),
+          readAllMessages(),
+        ]);
+        const result = applyChatCollectionMutation(
+          { aiChatSessions: sessions, aiChatMessages: messages },
+          { type: 'markContextCleared', sessionId, clearedAt },
+        );
+        await writeChangedViaAppRepo(result.changedKeys, result.collections);
+        return {
+          sessions: result.collections.aiChatSessions,
+          messages: result.collections.aiChatMessages,
+        };
+      });
     },
     clearSessionMessages: async (sessionId, clearedAt) => {
       const bridge = resolveChatBridge(deps);
@@ -345,25 +377,27 @@ export const createAIChatRepository = (
         };
       }
 
-      const [messages, proposals, executions] = await Promise.all([
-        readAllMessages(),
-        readAllProposals(),
-        readAllExecutions(),
-      ]);
-      const result = applyChatCollectionMutation(
-        {
-          aiChatMessages: messages,
-          aiActionProposals: proposals,
-          aiActionExecutions: executions,
-        },
-        { type: 'clearSessionMessages', sessionId, clearedAt },
-      );
-      await writeChangedViaAppRepo(result.changedKeys, result.collections);
-      return {
-        messages: result.collections.aiChatMessages,
-        proposals: result.collections.aiActionProposals,
-        executions: result.collections.aiActionExecutions,
-      };
+      return enqueueFallbackWrite(async () => {
+        const [messages, proposals, executions] = await Promise.all([
+          readAllMessages(),
+          readAllProposals(),
+          readAllExecutions(),
+        ]);
+        const result = applyChatCollectionMutation(
+          {
+            aiChatMessages: messages,
+            aiActionProposals: proposals,
+            aiActionExecutions: executions,
+          },
+          { type: 'clearSessionMessages', sessionId, clearedAt },
+        );
+        await writeChangedViaAppRepo(result.changedKeys, result.collections);
+        return {
+          messages: result.collections.aiChatMessages,
+          proposals: result.collections.aiActionProposals,
+          executions: result.collections.aiActionExecutions,
+        };
+      });
     },
     appendMessage: async (message) => {
       const bridge = resolveChatBridge(deps);
@@ -372,24 +406,26 @@ export const createAIChatRepository = (
         return ensureChatArray(result.collections.aiChatMessages);
       }
 
-      const messages = await readAllMessages();
-      const previewRetained = retainLatestChatMessagesPerSession(
-        upsertChatItemById(messages, message),
-      );
-      const [proposals, executions] = previewRetained.droppedMessageIds.size > 0
-        ? await Promise.all([readAllProposals(), readAllExecutions()])
-        : [[], []];
+      return enqueueFallbackWrite(async () => {
+        const messages = await readAllMessages();
+        const previewRetained = retainLatestChatMessagesPerSession(
+          upsertChatItemById(messages, message),
+        );
+        const [proposals, executions] = previewRetained.droppedMessageIds.size > 0
+          ? await Promise.all([readAllProposals(), readAllExecutions()])
+          : [[], []];
 
-      const result = applyChatCollectionMutation(
-        {
-          aiChatMessages: messages,
-          aiActionProposals: proposals,
-          aiActionExecutions: executions,
-        },
-        { type: 'appendMessage', message },
-      );
-      await writeChangedViaAppRepo(result.changedKeys, result.collections);
-      return result.collections.aiChatMessages;
+        const result = applyChatCollectionMutation(
+          {
+            aiChatMessages: messages,
+            aiActionProposals: proposals,
+            aiActionExecutions: executions,
+          },
+          { type: 'appendMessage', message },
+        );
+        await writeChangedViaAppRepo(result.changedKeys, result.collections);
+        return result.collections.aiChatMessages;
+      });
     },
     saveProposals: async (proposals) => {
       const bridge = resolveChatBridge(deps);
@@ -398,19 +434,21 @@ export const createAIChatRepository = (
         return ensureChatArray(result.collections.aiActionProposals);
       }
 
-      const [currentProposals, currentMessages] = await Promise.all([
-        readAllProposals(),
-        readAllMessages(),
-      ]);
-      const result = applyChatCollectionMutation(
-        {
-          aiActionProposals: currentProposals,
-          aiChatMessages: currentMessages,
-        },
-        { type: 'saveProposals', proposals },
-      );
-      await writeChangedViaAppRepo(result.changedKeys, result.collections);
-      return result.collections.aiActionProposals;
+      return enqueueFallbackWrite(async () => {
+        const [currentProposals, currentMessages] = await Promise.all([
+          readAllProposals(),
+          readAllMessages(),
+        ]);
+        const result = applyChatCollectionMutation(
+          {
+            aiActionProposals: currentProposals,
+            aiChatMessages: currentMessages,
+          },
+          { type: 'saveProposals', proposals },
+        );
+        await writeChangedViaAppRepo(result.changedKeys, result.collections);
+        return result.collections.aiActionProposals;
+      });
     },
     saveExecution: async (execution) => {
       const bridge = resolveChatBridge(deps);
@@ -419,13 +457,15 @@ export const createAIChatRepository = (
         return ensureChatArray(result.collections.aiActionExecutions);
       }
 
-      const executions = await readAllExecutions();
-      const result = applyChatCollectionMutation(
-        { aiActionExecutions: executions },
-        { type: 'saveExecution', execution },
-      );
-      await writeChangedViaAppRepo(result.changedKeys, result.collections);
-      return result.collections.aiActionExecutions;
+      return enqueueFallbackWrite(async () => {
+        const executions = await readAllExecutions();
+        const result = applyChatCollectionMutation(
+          { aiActionExecutions: executions },
+          { type: 'saveExecution', execution },
+        );
+        await writeChangedViaAppRepo(result.changedKeys, result.collections);
+        return result.collections.aiActionExecutions;
+      });
     },
     updateProposalStatus: async (proposalId, patch) => {
       const bridge = resolveChatBridge(deps);
@@ -438,13 +478,15 @@ export const createAIChatRepository = (
         return ensureChatArray(result.collections.aiActionProposals);
       }
 
-      const proposals = await readAllProposals();
-      const result = applyChatCollectionMutation(
-        { aiActionProposals: proposals },
-        { type: 'updateProposalStatus', proposalId, patch },
-      );
-      await writeChangedViaAppRepo(result.changedKeys, result.collections);
-      return result.collections.aiActionProposals;
+      return enqueueFallbackWrite(async () => {
+        const proposals = await readAllProposals();
+        const result = applyChatCollectionMutation(
+          { aiActionProposals: proposals },
+          { type: 'updateProposalStatus', proposalId, patch },
+        );
+        await writeChangedViaAppRepo(result.changedKeys, result.collections);
+        return result.collections.aiActionProposals;
+      });
     },
     patchMessage: async (messageId, patch) => {
       const bridge = resolveChatBridge(deps);
@@ -457,13 +499,15 @@ export const createAIChatRepository = (
         return ensureChatArray(result.collections.aiChatMessages);
       }
 
-      const messages = await readAllMessages();
-      const result = applyChatCollectionMutation(
-        { aiChatMessages: messages },
-        { type: 'patchMessage', messageId, patch },
-      );
-      await writeChangedViaAppRepo(result.changedKeys, result.collections);
-      return result.collections.aiChatMessages;
+      return enqueueFallbackWrite(async () => {
+        const messages = await readAllMessages();
+        const result = applyChatCollectionMutation(
+          { aiChatMessages: messages },
+          { type: 'patchMessage', messageId, patch },
+        );
+        await writeChangedViaAppRepo(result.changedKeys, result.collections);
+        return result.collections.aiChatMessages;
+      });
     },
   };
 };

@@ -16,6 +16,7 @@ export interface ProviderValidationRequest
   model: string;
   apiKey: string;
   timeoutMs: number;
+  signal?: AbortSignal;
 }
 
 export interface ProviderListModelsRequest
@@ -23,6 +24,7 @@ export interface ProviderListModelsRequest
   baseUrl: string;
   apiKey: string;
   timeoutMs: number;
+  signal?: AbortSignal;
 }
 
 export interface ProviderValidationSuccess {

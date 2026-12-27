@@ -965,5 +965,94 @@ describe('executeAgentUndoToken', () => {
       expect(legacySettingsUndo.ok).toBe(true);
       expect(h.getDb().settings?.general.username).toBe('旧版持久化用户名');
     });
+
+    it('AI-073 & AI-074: ignores soft-deleted waterRecords on fingerprint/undo, hashes deletedAt, and sums all focusLog slices in fallback rollback', async () => {
+      const h = createHarness();
+
+      // AI-073: soft-deleted water record on the same day must not be matched or clobbered
+      h.getDb().waterRecords = [
+        {
+          id: 'w-deleted-old',
+          date: '2026-12-12',
+          amount: 100,
+          goal: 2000,
+          intakes: [{ intakeId: 'old-in', amount: 100, time: '08:00' }],
+          updatedAt: '2026-12-12T08:00:00.000Z',
+          deletedAt: '2026-12-12T08:30:00.000Z',
+        },
+        {
+          id: 'w-active-new',
+          date: '2026-12-12',
+          amount: 300,
+          goal: 2000,
+          intakes: [{ intakeId: 'new-in', amount: 300, time: '09:00' }],
+          updatedAt: '2026-12-12T09:00:00.000Z',
+          deletedAt: null,
+        },
+      ];
+      const waterToken = attachPostWriteCheckToUndoToken(
+        h.getDb(),
+        JSON.stringify({
+          kind: 'create-rollback',
+          domain: 'waterRecords',
+          date: '2026-12-12',
+          recordId: 'w-active-new',
+          intakeId: 'new-in',
+        }),
+      );
+      const parsedWater = JSON.parse(waterToken) as { postWriteCheck: { water: { hash: string; recordId?: string } } };
+      expect(parsedWater.postWriteCheck.water.recordId).toBe('w-active-new');
+      const waterUndo = await executeAgentUndoToken({ undoToken: waterToken }, { mutateDB: h.mutateDB });
+      expect(waterUndo.ok).toBe(true);
+      expect(h.getDb().waterRecords.find((r) => r.id === 'w-deleted-old')?.amount).toBe(100);
+      expect(h.getDb().waterRecords.find((r) => r.id === 'w-active-new')?.amount).toBe(0);
+
+      // Soft-deleting the active water record after write must trigger conflict
+      h.getDb().waterRecords.find((r) => r.id === 'w-active-new')!.deletedAt = '2026-12-12T10:00:00.000Z';
+      const waterConflict = await executeAgentUndoToken({ undoToken: waterToken }, { mutateDB: h.mutateDB });
+      expect(waterConflict.ok).toBe(false);
+      expect(waterConflict.conflict).toBe(true);
+
+      // AI-074: focusLogs create-rollback fallback sums durations across all removed cross-midnight slices
+      const task = h.getDb().tasks.find((t) => t.id === 't-1')!;
+      task.timeSpent = 90;
+      h.getDb().focusLogs = [
+        {
+          id: 'fl-slice-1',
+          date: '2026-12-12',
+          startTime: '23:30',
+          endTime: '23:59',
+          duration: 30,
+          tag: '学习',
+          taskId: 't-1',
+          createdAt: '2026-12-12T23:59:00.000Z',
+          updatedAt: '2026-12-12T23:59:00.000Z',
+        },
+        {
+          id: 'fl-slice-2',
+          date: '2026-12-13',
+          startTime: '00:00',
+          endTime: '00:45',
+          duration: 45,
+          tag: '学习',
+          taskId: 't-1',
+          createdAt: '2026-12-13T00:45:00.000Z',
+          updatedAt: '2026-12-13T00:45:00.000Z',
+        },
+      ];
+      const focusUndo = await executeAgentUndoToken(
+        {
+          undoToken: JSON.stringify({
+            kind: 'create-rollback',
+            domain: 'focusLogs',
+            createdIds: ['fl-slice-1', 'fl-slice-2'],
+          }),
+        },
+        { mutateDB: h.mutateDB },
+      );
+      expect(focusUndo.ok).toBe(true);
+      expect(h.getDb().focusLogs).toHaveLength(0);
+      expect(h.getDb().tasks.find((t) => t.id === 't-1')?.timeSpent).toBe(15);
+    });
   });
 });

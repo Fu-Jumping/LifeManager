@@ -1,6 +1,12 @@
 import { performance } from 'node:perf_hooks';
 import dayjs from 'dayjs';
-import type { FocusLog, PomodoroSettings } from '../src/types';
+import type {
+  FocusLog,
+  HabitRecord,
+  PomodoroSettings,
+  ProgressRecord,
+  Task,
+} from '../src/types';
 import type {
   FocusActiveSegment,
   FocusCycleState,
@@ -15,6 +21,20 @@ type TimerId = ReturnType<typeof setInterval>;
 
 export type FocusSessionPersistInput = Omit<FocusLog, 'id'> & {
   segments?: FocusActiveSegment[];
+};
+
+export interface FocusStopMutationReceipt {
+  createdFocusLogIds: string[];
+  persistedDurationMinutes?: number;
+  previousTasks?: Task[];
+  createdProgressIds?: string[];
+  previousProgressRecords?: ProgressRecord[];
+  createdHabitIds?: string[];
+  previousHabitRecords?: HabitRecord[];
+}
+
+export type FocusSessionStopSnapshot = FocusSessionSnapshot & {
+  lastStopMutationReceipt?: FocusStopMutationReceipt;
 };
 
 export const FOCUS_SESSION_RECOVERY_DRAFT_KEY = 'focusSession.recoveryDraft';
@@ -81,7 +101,7 @@ export const createStoreBackedRecoveryDraftStore = (
 });
 
 export interface FocusSessionRuntimeDeps {
-  addFocusSession: (log: FocusSessionPersistInput) => Promise<void>;
+  addFocusSession: (log: FocusSessionPersistInput) => Promise<void | FocusStopMutationReceipt>;
   onPersistFailed?: (
     log: FocusSessionPersistInput,
     error: unknown,
@@ -117,7 +137,7 @@ export interface FocusSessionRuntime {
   pause: () => FocusSessionSnapshot;
   resume: () => FocusSessionSnapshot;
   skipBreak: () => FocusSessionSnapshot;
-  stop: (options: FocusSessionStopOptions) => Promise<FocusSessionSnapshot>;
+  stop: (options: FocusSessionStopOptions) => Promise<FocusSessionStopSnapshot>;
   abortForDatabaseChange: () => Promise<FocusSessionSnapshot>;
   flushPendingPersistence: () => Promise<number>;
   getPendingPersistenceCount: () => number;
@@ -340,10 +360,11 @@ export const createFocusSessionRuntime = ({
   const isStopSaveDuringCompletion = () => userActionDuringCompletion === 'stop-save';
   let inFlightCompletionPromise: Promise<void> | null = null;
   let activeCompletionToken: object | null = null;
-  let inFlightStopPromise: Promise<FocusSessionSnapshot> | null = null;
+  let inFlightStopPromise: Promise<FocusSessionStopSnapshot> | null = null;
   let currentPhasePersisted = false;
   let isPersistingPhase = false;
   let currentPhaseToken: object = {};
+  let lastPhaseMutationReceipt: FocusStopMutationReceipt | null = null;
   let pendingPersistFailures: FocusSessionPersistInput[] = [];
   let inFlightFlushPromise: Promise<number> | null = null;
   let lastRecoveryWriteMonoMs: number | null = null;
@@ -923,13 +944,49 @@ export const createFocusSessionRuntime = ({
     }
   };
 
+  const normalizeMutationReceipt = (raw: unknown): FocusStopMutationReceipt | null => {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      return null;
+    }
+    const candidate = raw as Partial<FocusStopMutationReceipt>;
+    if (!Array.isArray(candidate.createdFocusLogIds)) {
+      return null;
+    }
+    const createdFocusLogIds = candidate.createdFocusLogIds.filter(
+      (id): id is string => typeof id === 'string' && id.trim().length > 0,
+    );
+    return {
+      createdFocusLogIds,
+      ...(typeof candidate.persistedDurationMinutes === 'number' && Number.isFinite(candidate.persistedDurationMinutes)
+        ? { persistedDurationMinutes: candidate.persistedDurationMinutes }
+        : {}),
+      ...(Array.isArray(candidate.previousTasks) ? { previousTasks: structuredClone(candidate.previousTasks) } : {}),
+      ...(Array.isArray(candidate.createdProgressIds)
+        ? { createdProgressIds: [...candidate.createdProgressIds] }
+        : {}),
+      ...(Array.isArray(candidate.previousProgressRecords)
+        ? { previousProgressRecords: structuredClone(candidate.previousProgressRecords) }
+        : {}),
+      ...(Array.isArray(candidate.createdHabitIds)
+        ? { createdHabitIds: [...candidate.createdHabitIds] }
+        : {}),
+      ...(Array.isArray(candidate.previousHabitRecords)
+        ? { previousHabitRecords: structuredClone(candidate.previousHabitRecords) }
+        : {}),
+    };
+  };
+
   const persistPayload = async (payload: FocusSessionPersistInput): Promise<boolean> => {
     const phaseToken = currentPhaseToken;
     isPersistingPhase = true;
     try {
-      await addFocusSession(payload);
+      const maybeReceipt = await addFocusSession(payload);
       if (phaseToken === currentPhaseToken) {
         currentPhasePersisted = true;
+        const normalizedReceipt = normalizeMutationReceipt(maybeReceipt);
+        if (normalizedReceipt) {
+          lastPhaseMutationReceipt = normalizedReceipt;
+        }
       }
       if (pendingPersistFailures.length > 0) {
         await flushPendingPersistence().catch((flushErr) => {
@@ -969,6 +1026,7 @@ export const createFocusSessionRuntime = ({
     currentPhaseToken = {};
     currentPhasePersisted = false;
     isPersistingPhase = false;
+    lastPhaseMutationReceipt = null;
     elapsedMsSnapshot = 0;
     runningSinceMonoMs = autoStart ? phaseStartedMonoMs : null;
     lastTickWallMs = autoStart ? phaseStartedWallMs : null;
@@ -1327,7 +1385,7 @@ export const createFocusSessionRuntime = ({
     timerId = scheduleInterval(tick, 1000);
   };
 
-  const stopInternal = (options: FocusSessionStopOptions): Promise<FocusSessionSnapshot> => {
+  const stopInternal = (options: FocusSessionStopOptions): Promise<FocusSessionStopSnapshot> => {
     if (inFlightStopPromise) {
       return inFlightStopPromise;
     }
@@ -1356,7 +1414,7 @@ export const createFocusSessionRuntime = ({
     snapshot = stopSnapshot;
     clearTimer();
 
-    const stopTask = (async (): Promise<FocusSessionSnapshot> => {
+    const stopTask = (async (): Promise<FocusSessionStopSnapshot> => {
       const awaitedCompletion = Boolean(inFlightCompletionPromise);
       if (inFlightCompletionPromise) {
         try {
@@ -1402,11 +1460,15 @@ export const createFocusSessionRuntime = ({
         return snapshot;
       }
 
+      const stopReceipt = lastStopSaved && lastPhaseMutationReceipt
+        ? structuredClone(lastPhaseMutationReceipt)
+        : undefined;
+
       if (options.completed) {
         const completedWallMs = activeSegments.length > 0
           ? activeSegments[activeSegments.length - 1]!.endMs
           : stopWallMs;
-        const completedSnapshot: FocusSessionSnapshot = {
+        const completedSnapshot: FocusSessionStopSnapshot = {
           ...stopSnapshot,
           status: 'completed',
           hasStarted: false,
@@ -1430,15 +1492,19 @@ export const createFocusSessionRuntime = ({
         currentPhaseToken = {};
         currentPhasePersisted = false;
         isPersistingPhase = false;
+        lastPhaseMutationReceipt = null;
         clearRecoveryDraftNow();
-        return publish(completedSnapshot);
+        const published = publish(completedSnapshot);
+        return stopReceipt ? { ...published, lastStopMutationReceipt: stopReceipt } : published;
       }
 
+      lastPhaseMutationReceipt = null;
       clearRecoveryDraftNow();
-      return resetToIdle('stopped', { lastStoppedElapsedMs: stoppedElapsedMs, lastStopSaved });
+      const idlePublished = resetToIdle('stopped', { lastStoppedElapsedMs: stoppedElapsedMs, lastStopSaved });
+      return stopReceipt ? { ...idlePublished, lastStopMutationReceipt: stopReceipt } : idlePublished;
     })();
 
-    const trackedStopPromise: Promise<FocusSessionSnapshot> = stopTask.finally(() => {
+    const trackedStopPromise: Promise<FocusSessionStopSnapshot> = stopTask.finally(() => {
       if (inFlightStopPromise === trackedStopPromise) {
         inFlightStopPromise = null;
       }
@@ -1548,6 +1614,7 @@ export const createFocusSessionRuntime = ({
       currentPhaseToken = {};
       currentPhasePersisted = false;
       isPersistingPhase = false;
+      lastPhaseMutationReceipt = null;
       userActionDuringCompletion = 'none';
       cumulativeFocusMs = 0;
       resetActiveSegments();
@@ -1714,6 +1781,7 @@ export const createFocusSessionRuntime = ({
       sessionGeneration += 1;
       currentPhaseToken = {};
       isPersistingPhase = false;
+      lastPhaseMutationReceipt = null;
       userActionDuringCompletion = 'abort';
       pendingPersistFailures = [];
       clearTimer();

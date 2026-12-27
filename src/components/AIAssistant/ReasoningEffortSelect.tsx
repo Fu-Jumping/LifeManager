@@ -7,6 +7,7 @@ import {
   type ReasoningEffortOption,
 } from './reasoningEffortOptions';
 import { isImeComposingEvent } from '../../utils/interactionGuards';
+import { shouldDeferEscapeToHigherLayer } from './usePopoverPlacement';
 
 export interface ReasoningEffortSelectProps {
   value: AIModelReasoningEffort;
@@ -86,6 +87,9 @@ export const ReasoningEffortSelect = ({
     if (!open) return undefined;
     const handleCaptureEsc = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || isImeComposingEvent(event)) return;
+      if (shouldDeferEscapeToHigherLayer(event, rootRef.current, { ignoredDialogSelector: '.aiwb-effort-menu' })) {
+        return;
+      }
       event.preventDefault();
       event.stopImmediatePropagation();
       setOpen(false);

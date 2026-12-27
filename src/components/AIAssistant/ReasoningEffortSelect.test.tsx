@@ -87,4 +87,17 @@ describe('ReasoningEffortSelect', () => {
       'high',
     ]);
   });
+
+  it('AI-184: defers Escape when a higher modal dialog is open', () => {
+    render(
+      <div>
+        <div role="dialog" aria-label="外部弹窗">modal</div>
+        <ReasoningEffortSelect value="default" onChange={vi.fn()} />
+      </div>,
+    );
+    fireEvent.click(screen.getByTestId('ai-chat-effort-trigger'));
+    expect(screen.getByTestId('ai-chat-effort-menu')).toBeInTheDocument();
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    expect(screen.getByTestId('ai-chat-effort-menu')).toBeInTheDocument();
+  });
 });

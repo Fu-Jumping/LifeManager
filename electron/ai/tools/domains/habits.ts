@@ -1,4 +1,5 @@
-import type { Habit, HabitRecord } from '../../../../src/types';
+import type { DBData, Habit, HabitRecord } from '../../../../src/types';
+import { MAX_SAFE_PROGRESS_VALUE } from '../../../../src/utils/progressTime';
 import { containsSensitiveCredential } from '../../memory/memoryGuards';
 import {
   blockedOutcome,
@@ -54,9 +55,14 @@ export const createHabitWriteTools = (
       const rawGoal = args.goal !== undefined ? args.goal : args.target;
       if (
         rawGoal !== undefined
-        && (typeof rawGoal !== 'number' || !Number.isFinite(rawGoal) || rawGoal <= 0)
+        && (
+          typeof rawGoal !== 'number'
+          || !Number.isFinite(rawGoal)
+          || rawGoal <= 0
+          || rawGoal > MAX_SAFE_PROGRESS_VALUE
+        )
       ) {
-        return { ok: false, error: 'habit.create goal 必须为正数' };
+        return { ok: false, error: `habit.create goal 必须为 1..${MAX_SAFE_PROGRESS_VALUE} 之间的正数` };
       }
       if (args.unit !== undefined && !isNonEmptyString(args.unit)) {
         return { ok: false, error: 'habit.create unit 必须为非空字符串' };
@@ -78,8 +84,9 @@ export const createHabitWriteTools = (
         frequency = freqRes.value;
       }
 
-      const goal = (rawGoal as number | undefined) ?? 1;
-      const type = (args.type as Habit['type'] | undefined) ?? (goal > 1 ? 'count' : 'boolean');
+      const requestedGoal = (rawGoal as number | undefined) ?? 1;
+      const type = (args.type as Habit['type'] | undefined) ?? (requestedGoal > 1 ? 'count' : 'boolean');
+      const goal = type === 'boolean' ? 1 : requestedGoal;
       const defaultUnit = type === 'time' ? '分钟' : '次';
 
       return {
@@ -217,8 +224,11 @@ export const createHabitWriteTools = (
       ) {
         return { ok: false, error: 'habit.update type 仅支持 boolean / count / time' };
       }
-      if (goalValue !== undefined && (!isFiniteNumber(goalValue) || goalValue <= 0)) {
-        return { ok: false, error: 'goal 必须是正数' };
+      if (
+        goalValue !== undefined
+        && (!isFiniteNumber(goalValue) || goalValue <= 0 || goalValue > MAX_SAFE_PROGRESS_VALUE)
+      ) {
+        return { ok: false, error: `goal 必须是 1..${MAX_SAFE_PROGRESS_VALUE} 之间的正数` };
       }
       if (args.unit !== undefined && !isNonEmptyString(args.unit)) {
         return { ok: false, error: 'unit 必须是非空字符串' };
@@ -262,7 +272,7 @@ export const createHabitWriteTools = (
         },
       };
     },
-    prepare: (args, snapshot) => {
+    prepare: (args, snapshot, ctx, nowIso) => {
       const habitId = args.habitId as string;
       const target = (snapshot.habits ?? []).find((h) => h.id === habitId && (!h.deletedAt || h.archived));
       if (!target) {
@@ -289,6 +299,7 @@ export const createHabitWriteTools = (
           };
         }
       }
+      const logicalToday = resolveDefaultDate(ctx, nowIso, snapshot.settings?.schedule?.dayStartHour);
       return {
         ok: true,
         plan: {
@@ -308,11 +319,14 @@ export const createHabitWriteTools = (
               };
             }
             const prev = list[idx];
+            const nextType = (args.type as Habit['type'] | undefined) ?? prev.type;
+            const rawNextGoal = typeof args.goal === 'number' && args.goal > 0 ? args.goal : prev.goal;
+            const nextGoal = nextType === 'boolean' ? 1 : rawNextGoal;
             const updated: Habit = {
               ...prev,
               ...(typeof args.title === 'string' ? { title: args.title.trim() } : {}),
-              ...(args.type !== undefined ? { type: args.type as Habit['type'] } : {}),
-              ...(typeof args.goal === 'number' && args.goal > 0 ? { goal: args.goal } : {}),
+              type: nextType,
+              goal: nextGoal,
               ...(typeof args.unit === 'string' ? { unit: args.unit.trim() } : {}),
               ...(args.frequency !== undefined ? { frequency: args.frequency as Habit['frequency'] } : {}),
               ...(args.timeOfDay !== undefined ? { timeOfDay: args.timeOfDay as Habit['timeOfDay'] } : {}),
@@ -324,16 +338,45 @@ export const createHabitWriteTools = (
               updatedAt: writeNowIso,
             };
             draft.habits = list.map((h, i) => (i === idx ? updated : h));
+
+            const changedKeys: Array<keyof DBData> = ['habits'];
+            const previousHabitRecords: HabitRecord[] = [];
+            if (prev.goal !== updated.goal || prev.type !== updated.type) {
+              const existingRecords = draft.habitRecords ?? [];
+              let recordsChanged = false;
+              const nextRecords = existingRecords.map((rec) => {
+                if (rec.deletedAt || rec.habitId !== updated.id || rec.date !== logicalToday) {
+                  return rec;
+                }
+                const nextCompleted = rec.value >= updated.goal;
+                if (nextCompleted === rec.completed) {
+                  return rec;
+                }
+                recordsChanged = true;
+                previousHabitRecords.push(structuredClone(rec));
+                return {
+                  ...rec,
+                  completed: nextCompleted,
+                  updatedAt: writeNowIso,
+                };
+              });
+              if (recordsChanged) {
+                draft.habitRecords = nextRecords;
+                changedKeys.push('habitRecords');
+              }
+            }
+
             return {
-              changedKeys: ['habits'],
+              changedKeys,
               data: { habit: updated },
               summary: `已更新习惯「${updated.title}」`,
               undoToken: serializeTypedUndoToken({
                 kind: 'snapshot-restore',
                 domain: 'habits',
                 previousSnapshot: prev,
+                ...(previousHabitRecords.length > 0 ? { previousHabitRecords } : {}),
               }),
-              mutatedCollections: ['habits'],
+              mutatedCollections: changedKeys,
             };
           },
         },
@@ -362,9 +405,14 @@ export const createHabitWriteTools = (
       }
       if (
         args.value !== undefined
-        && (typeof args.value !== 'number' || !Number.isFinite(args.value) || args.value < 0)
+        && (
+          typeof args.value !== 'number'
+          || !Number.isFinite(args.value)
+          || args.value < 0
+          || args.value > MAX_SAFE_PROGRESS_VALUE
+        )
       ) {
-        return { ok: false, error: 'habit.checkIn value 必须为非负数字' };
+        return { ok: false, error: `habit.checkIn value 必须为 0..${MAX_SAFE_PROGRESS_VALUE} 之间的非负数字` };
       }
       if (args.mode !== undefined && args.mode !== 'set' && args.mode !== 'increment') {
         return { ok: false, error: 'habit.checkIn mode 仅支持 set 或 increment' };
@@ -422,9 +470,12 @@ export const createHabitWriteTools = (
             const targetIdx = existingIdx >= 0 ? existingIdx : fallbackDeletedIdx;
             const prev = targetIdx >= 0 ? records[targetIdx] : undefined;
             const activePrev = existingIdx >= 0 ? records[existingIdx] : undefined;
-            const nextValue = mode === 'increment'
-              ? Math.max(0, (activePrev?.value ?? 0) + inputValue)
-              : inputValue;
+            const nextValue = Math.min(
+              MAX_SAFE_PROGRESS_VALUE,
+              mode === 'increment'
+                ? Math.max(0, (activePrev?.value ?? 0) + inputValue)
+                : inputValue,
+            );
             const completed = nextValue >= habit.goal;
 
             const resolvedNote = args.note !== undefined
@@ -438,7 +489,7 @@ export const createHabitWriteTools = (
               value: nextValue,
               completed,
               ...(resolvedNote !== undefined ? { note: resolvedNote } : {}),
-              createdAt: prev?.createdAt ?? writeNowIso,
+              createdAt: prev && !prev.deletedAt ? prev.createdAt : writeNowIso,
               updatedAt: writeNowIso,
               deletedAt: null,
             };

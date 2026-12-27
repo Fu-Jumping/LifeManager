@@ -79,6 +79,7 @@ import {
   setExternalWriteLeaseGuard,
   setupAIAgent,
 } from '../agentIpc';
+import { setIpcSenderGuardBypassForTests } from '../../ipcSenderGuard';
 import type { AgentStepRequest } from '../agentToolTypes';
 import { containsSensitiveCredential } from '../memory/memoryGuards';
 import { consolidateOfflineMemories } from '../memory/sleepTimeConsolidator';
@@ -3045,6 +3046,7 @@ describe('Permanent Stress Suite: HITL, Full-Tool Undo, Recovery, Large/Dirty DB
       });
 
       try {
+        setIpcSenderGuardBypassForTests(true);
         setExternalWriteLeaseGuard((channel) => {
           leaseManager.assertCanHumanEdit(channel);
         });
@@ -3127,6 +3129,7 @@ describe('Permanent Stress Suite: HITL, Full-Tool Undo, Recovery, Large/Dirty DB
         expect(extAfter.ok).toBe(true);
         await leaseManager.commitBatch(extAfter.batchId);
       } finally {
+        setIpcSenderGuardBypassForTests(false);
         leaseManager.dispose();
       }
     });

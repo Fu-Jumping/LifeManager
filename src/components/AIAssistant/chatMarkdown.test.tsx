@@ -1,4 +1,4 @@
-import { render, waitFor } from '@testing-library/react';
+import { fireEvent, render, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { describe, expect, it, vi } from 'vitest';
 import type { ReactNode } from 'react';
@@ -883,5 +883,47 @@ describe('T14-13 嵌套 <details> 深度计数与未闭合退化保护', () => {
     expect(details).toHaveLength(1);
     expect(details[0].querySelector('summary')).toHaveTextContent('内层已闭合');
     expect(imbalancedHost.querySelector(':scope > p.aiwb-md__p')).toHaveTextContent('外层未闭合');
+  });
+
+  it('blocks external http(s) images behind a click-to-load placeholder button (AI-039)', () => {
+    const host = renderBlocks('![示例图](https://tracker.example/pixel.png "外部图")');
+    expect(host.querySelector('img')).toBeNull();
+    const btn = host.querySelector('[data-testid="ai-md-external-image-placeholder"]') as HTMLButtonElement | null;
+    expect(btn).not.toBeNull();
+    expect(btn?.textContent).toContain('外部图片（已拦截，点击加载）');
+    expect(btn?.textContent).toContain('tracker.example');
+    expect(btn?.textContent).toContain('示例图');
+
+    fireEvent.click(btn!);
+    const img = host.querySelector('img.aiwb-md__img') as HTMLImageElement | null;
+    expect(img).not.toBeNull();
+    expect(img?.getAttribute('src')).toBe('https://tracker.example/pixel.png');
+    expect(img?.getAttribute('referrerpolicy')).toBe('no-referrer');
+  });
+
+  it('avoids chunkCache collision between number-prefixed blocks and repeated blocks (AI-119)', () => {
+    const host = renderBlocks('1 hello\n\nhello\n\nhello\n\nend');
+    const paragraphs = Array.from(host.querySelectorAll('p.aiwb-md__p')).map((p) => p.textContent);
+    expect(paragraphs).toEqual(['1 hello', 'hello', 'hello', 'end']);
+  });
+
+  it('handles uppercase autolinks, balanced parens, adjacent pipe list after table, and newline-bounded backticks (AI-122)', () => {
+    const upperHost = renderBlocks('访问 HTTPS://example.com/Path 查看详情');
+    const upperLink = upperHost.querySelector('a');
+    expect(upperLink?.getAttribute('href')).toBe('HTTPS://example.com/Path');
+
+    const wrappedHost = renderBlocks('(https://example.com/a) 和 https://en.wikipedia.org/wiki/Foo_(bar)');
+    const links = Array.from(wrappedHost.querySelectorAll('a')).map((a) => a.getAttribute('href'));
+    expect(links).toEqual([
+      'https://example.com/a',
+      'https://en.wikipedia.org/wiki/Foo_(bar)',
+    ]);
+
+    const tableListHost = renderBlocks('| 列1 | 列2 |\n| --- | --- |\n| a | b |\n- X | Y');
+    expect(tableListHost.querySelectorAll('tbody tr')).toHaveLength(1);
+    expect(tableListHost.querySelector('ul li')?.textContent).toContain('X | Y');
+
+    const tickHost = renderBlocks('[标签 `未闭合\n[正常](https://example.com/ok) 结尾`');
+    expect(tickHost.querySelector('a')?.getAttribute('href')).toBe('https://example.com/ok');
   });
 });

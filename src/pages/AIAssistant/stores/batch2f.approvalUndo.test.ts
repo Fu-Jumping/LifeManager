@@ -368,4 +368,119 @@ describe('Batch 2F AUD-148 & AUD-175: expired pending run removal & LIFO undo qu
     expect(enqueuedUndoActions).toHaveLength(2);
     expect(enqueuedUndoActions[1]!.executedAt > enqueuedUndoActions[0]!.executedAt).toBe(true);
   });
+
+  it('blocks undo while turn is busy, blocks persist/sync in incognito, stops LIFO batch on failed, and queues undone saveExecution failure (AI-030/AI-031/AI-102/AI-103)', async () => {
+    const exec1 = makeExecution('exec-b1', '2026-05-10T10:00:00.000Z', '步骤一');
+    const exec2 = makeExecution('exec-b2', '2026-05-10T10:00:01.000Z', '步骤二');
+    const executions = [exec1, exec2];
+    const onExecutionUndone = vi.fn();
+    const onPersistUndoneExecutionFailed = vi.fn();
+    const onWriteFeedback = vi.fn();
+    const onMemoryChanged = vi.fn();
+    const onSurfaceSync = vi.fn();
+
+    // AI-030: 同表面 turn 忙碌时拦截撤销
+    const busyHook = renderHook(() =>
+      useAgentApprovalAndUndo({
+        ownerId: 'owner-p2',
+        activeSessionId: 'session-1',
+        incognito: false,
+        isSurfaceActive: true,
+        sessionExecutions: executions,
+        findExecutionById: (id) => executions.find((e) => e.id === id),
+        isTurnBusy: () => true,
+        onExecutionUndone,
+        onPersistUndoneExecutionFailed,
+        onWriteFeedback,
+        onMemoryChanged,
+        onSurfaceSync,
+      }),
+    );
+    let busyOutcome: string | undefined;
+    await act(async () => {
+      busyOutcome = await busyHook.result.current.handleUndoExecution('exec-b2');
+    });
+    expect(busyOutcome).toBe('skipped');
+    expect(mocks.undoAgentActionViaBridge).not.toHaveBeenCalled();
+
+    // AI-031: 无痕态即使 isExecutionPersisted 返回 true 也禁写库/禁同步/禁刷记忆
+    mocks.undoAgentActionViaBridge.mockResolvedValueOnce({ ok: true, message: '已撤销' });
+    const incogHook = renderHook(() =>
+      useAgentApprovalAndUndo({
+        ownerId: 'owner-incog',
+        activeSessionId: 'incognito:1',
+        incognito: true,
+        isSurfaceActive: true,
+        sessionExecutions: executions,
+        findExecutionById: (id) => executions.find((e) => e.id === id),
+        isExecutionPersisted: () => true,
+        onExecutionUndone,
+        onPersistUndoneExecutionFailed,
+        onWriteFeedback,
+        onMemoryChanged,
+        onSurfaceSync,
+      }),
+    );
+    await act(async () => {
+      await incogHook.result.current.handleUndoExecution('exec-b2');
+    });
+    expect(mocks.saveExecution).not.toHaveBeenCalled();
+    expect(onSurfaceSync).not.toHaveBeenCalled();
+    expect(onMemoryChanged).not.toHaveBeenCalled();
+    expect(onExecutionUndone).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'exec-b2', undoAvailable: false }),
+      false,
+    );
+
+    // AI-102: 逆序批量撤销遇 failed 立即中断并保留错误汇总提示
+    mocks.undoAgentActionViaBridge.mockReset();
+    onWriteFeedback.mockClear();
+    mocks.undoAgentActionViaBridge.mockResolvedValueOnce({ ok: false, message: '数据库繁忙' });
+    const batchHook = renderHook(() =>
+      useAgentApprovalAndUndo({
+        ownerId: 'owner-batch',
+        activeSessionId: 'session-1',
+        incognito: false,
+        isSurfaceActive: true,
+        sessionExecutions: executions,
+        findExecutionById: (id) => executions.find((e) => e.id === id),
+        onExecutionUndone,
+        onPersistUndoneExecutionFailed,
+        onWriteFeedback,
+        onMemoryChanged,
+        onSurfaceSync,
+      }),
+    );
+    await act(async () => {
+      await batchHook.result.current.handleUndoMultipleExecutions(['exec-b1', 'exec-b2']);
+    });
+    expect(mocks.undoAgentActionViaBridge).toHaveBeenCalledTimes(1);
+    expect(onWriteFeedback).toHaveBeenLastCalledWith({
+      type: 'error',
+      text: expect.stringContaining('已停止继续撤销其余 1 项'),
+    });
+
+    // AI-103: 主进程撤销 ok 后 saveExecution 失败仍立即更新内存状态并入重试队列
+    mocks.undoAgentActionViaBridge.mockReset();
+    mocks.saveExecution.mockReset();
+    onExecutionUndone.mockClear();
+    onPersistUndoneExecutionFailed.mockClear();
+    onWriteFeedback.mockClear();
+    mocks.undoAgentActionViaBridge.mockResolvedValueOnce({ ok: true, message: '已撤销' });
+    mocks.saveExecution.mockRejectedValueOnce(new Error('SQLite busy'));
+    await act(async () => {
+      await batchHook.result.current.handleUndoExecution('exec-b2');
+    });
+    expect(onExecutionUndone).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'exec-b2', undoAvailable: false }),
+      true,
+    );
+    expect(onPersistUndoneExecutionFailed).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'exec-b2', undoAvailable: false }),
+    );
+    expect(onWriteFeedback).toHaveBeenLastCalledWith({
+      type: 'error',
+      text: '操作已撤销，但撤销记录同步失败，可稍后重试保存',
+    });
+  });
 });

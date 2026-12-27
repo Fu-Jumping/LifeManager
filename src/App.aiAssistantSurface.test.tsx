@@ -220,7 +220,12 @@ describe('App AI assistant surface', () => {
 
     fireEvent.click(screen.getByTestId('mock-ai-open-settings'));
     expect(await screen.findByTestId('user-options-modal')).toHaveTextContent('ai');
+    await waitFor(() => {
+      expect(document.querySelector('.ant-drawer-open')).toBeNull();
+    });
 
+    fireEvent.click(await screen.findByTestId('global-ai-float-button'));
+    expect(await screen.findByTestId('ai-drawer-close-button')).toBeInTheDocument();
     fireEvent.click(screen.getByTestId('ai-drawer-close-button'));
     await waitFor(() => {
       expect(document.querySelector('.ant-drawer-open')).toBeNull();

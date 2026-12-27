@@ -64,6 +64,11 @@ import { SqliteStore } from '../storage/sqliteStore';
 import type { AgentStepRequest, AgentStepSuccess } from './agentToolTypes';
 import type { AIProviderAdapter, AIProviderRegistry } from './providerRegistry';
 import { AI_AGENT_IPC_CHANNELS, createAIAgentService, setupAIAgent } from './agentIpc';
+import {
+  registerAuxiliaryWindowSender,
+  resetIpcSenderRegistryForTests,
+  setIpcSenderGuardBypassForTests,
+} from '../ipcSenderGuard';
 
 const createSeedDBData = (): DBData => ({
   tasks: [
@@ -595,6 +600,7 @@ describe('agentIpc integration (real SQLite v2 + real notes workspace)', () => {
         registry,
         now: () => '2026-12-11T11:00:00.000Z',
       });
+      setIpcSenderGuardBypassForTests(true);
 
       expect(handlers.has(AI_AGENT_IPC_CHANNELS.run)).toBe(true);
       expect(handlers.has(AI_AGENT_IPC_CHANNELS.resume)).toBe(true);
@@ -1370,6 +1376,7 @@ describe('agentIpc integration (real SQLite v2 + real notes workspace)', () => {
         registry,
         now: () => '2026-12-11T16:30:00.000Z',
       });
+      setIpcSenderGuardBypassForTests(true);
 
       expect(handlers.has(AI_AGENT_IPC_CHANNELS.undo)).toBe(true);
 
@@ -1414,6 +1421,7 @@ describe('agentIpc integration (real SQLite v2 + real notes workspace)', () => {
         registry,
         now: () => '2026-12-11T16:30:00.000Z',
       });
+      setIpcSenderGuardBypassForTests(true);
 
       const guardFn = (channel: string) => {
         throw new Error(`外部 AI 正在只读观战模式写入，已拦截 ${channel}`);
@@ -1723,6 +1731,7 @@ describe('agentIpc integration (real SQLite v2 + real notes workspace)', () => {
         registry,
         now: () => '2026-12-11T18:00:00.000Z',
       });
+      setIpcSenderGuardBypassForTests(true);
 
       expect(AI_AGENT_IPC_CHANNELS.refreshPending).toBe('ai:agent-refresh-pending');
       expect(handlers.has(AI_AGENT_IPC_CHANNELS.refreshPending)).toBe(true);
@@ -1900,6 +1909,180 @@ describe('agentIpc integration (real SQLite v2 + real notes workspace)', () => {
         expect(replayOutcome.code).toBe('duplicate_idempotency');
       }
       expect(store.data.tasks.find((t) => t.id === 'task-1')?.title).toBe('幂等持久化验证标题');
+    } finally {
+      store.close();
+    }
+  });
+
+  it('rejects unauthorized/auxiliary senders and malformed payloads across all agent IPC channels (AI-003 / AI-146)', async () => {
+    resetIpcSenderRegistryForTests();
+    const { store, notesRoot, mutateDB } = await setupRealEnvironment();
+    try {
+      setupAIAgent({
+        getSnapshot: () => store.data,
+        mutateDB,
+        getSqliteDatabase: () => store.getDatabase(),
+        getNotesRoot: () => notesRoot,
+        getApiKey: () => 'sk-test-key',
+        registry: createStubRegistry([]).registry,
+        now: () => '2026-12-11T20:00:00.000Z',
+      });
+
+      const auxSender = { getURL: () => 'file:///app/index.html?notes-export=1', isDestroyed: () => false };
+      registerAuxiliaryWindowSender(auxSender, 'notes-export');
+      for (const channel of Object.values(AI_AGENT_IPC_CHANNELS)) {
+        expect(() => handlers.get(channel)!({ sender: auxSender, senderFrame: { parent: null } }, {})).toThrow(/未授权/);
+      }
+
+      setIpcSenderGuardBypassForTests(true);
+      expect(await handlers.get(AI_AGENT_IPC_CHANNELS.run)!({}, null)).toMatchObject({
+        ok: false,
+        error: { code: 'invalid_input' },
+      });
+      expect(await handlers.get(AI_AGENT_IPC_CHANNELS.resume)!({}, 'bad')).toMatchObject({
+        ok: false,
+        error: { code: 'invalid_input' },
+      });
+      expect(await handlers.get(AI_AGENT_IPC_CHANNELS.reject)!({}, { runId: 123 })).toMatchObject({
+        ok: false,
+        status: 'not_found',
+      });
+      expect(await handlers.get(AI_AGENT_IPC_CHANNELS.refreshPending)!({}, null)).toMatchObject({
+        ok: false,
+        status: 'error',
+      });
+      expect(await handlers.get(AI_AGENT_IPC_CHANNELS.undo)!({}, {})).toMatchObject({
+        ok: false,
+      });
+      expect(handlers.get(AI_AGENT_IPC_CHANNELS.listPending)!({}, 'sess', { incognito: 'yes' })).toEqual([]);
+      expect(handlers.get(AI_AGENT_IPC_CHANNELS.listPending)!({}, 'incognito:s1', { incognito: true })).toEqual([]);
+    } finally {
+      resetIpcSenderRegistryForTests();
+      store.close();
+    }
+  });
+
+  it('auto-detects incognito:* prefix, isolates incognito idempotency keys, records key-only approvals, and rejects duplicate runId (AI-004 / AI-050 / AI-051 / AI-116)', async () => {
+    const { store, notesRoot, mutateDB } = await setupRealEnvironment();
+    try {
+      let releaseFirst!: () => void;
+      const firstStarted = new Promise<void>((resolve) => {
+        setTimeout(resolve, 0);
+      });
+      let firstCall = true;
+      const registry: AIProviderRegistry = {
+        get: () => ({
+          kind: 'openai-compatible',
+          validateConnection: async () => { throw new Error('unused'); },
+          listModels: async () => { throw new Error('unused'); },
+          parseInput: async () => { throw new Error('unused'); },
+          runAgentStep: async (req) => {
+            if (req.messages.some((m) => m.role === 'tool')) {
+              return { surface: 'chat-completions', message: 'done', text: '已完成操作。', toolCalls: [], finishReason: 'stop' };
+            }
+            if (firstCall && req.systemPrompt) {
+              firstCall = false;
+              return {
+                surface: 'chat-completions',
+                message: 'pause-meta',
+                text: '',
+                toolCalls: [{ id: 'tc-del', name: 'task.softDelete', argumentsRaw: '{"taskId":"task-1"}' }],
+                finishReason: 'tool_calls',
+              };
+            }
+            await new Promise<void>((resolve) => { releaseFirst = resolve; });
+            return { surface: 'chat-completions', message: 'ok', text: '你好', toolCalls: [], finishReason: 'stop' };
+          },
+        }),
+      };
+
+      const service = createAIAgentService({
+        getSnapshot: () => store.data,
+        mutateDB,
+        getSqliteDatabase: () => store.getDatabase(),
+        getNotesRoot: () => notesRoot,
+        getApiKey: () => 'sk-test-key',
+        registry,
+        now: () => '2026-12-27T10:00:00.000Z',
+      });
+
+      // AI-050: incognito:* prefix without explicit incognito: true flag must stay ephemeral
+      const paused = await service.run({
+        runId: 'run-incog-prefix',
+        sessionId: 'incognito:prefix-test',
+        assistantMessageId: 'msg-incog-prefix',
+        providerPreset: 'deepseek',
+        baseUrl: 'https://api.deepseek.com',
+        model: 'deepseek-chat',
+        input: '删除 task-1',
+      });
+      expect(paused.status).toBe('awaiting_approval');
+      expect(paused.pendingExpiresAt).toBe('2026-12-28T10:00:00.000Z');
+      expect(paused.toolTrace[0]?.startedAt).toBeTruthy();
+      expect(paused.toolTrace[0]?.finishedAt).toBeTruthy();
+      expect(service.listPending('incognito:prefix-test').map((r) => r.runId)).toContain('run-incog-prefix');
+      expect(service.listPending().map((r) => r.runId)).not.toContain('run-incog-prefix');
+
+      // AI-051: approved incognito write must NOT persist row in SQLite agent_committed_idempotency
+      const resumed = await service.resume({
+        runId: 'run-incog-prefix',
+        approvedToolCallIds: ['tc-del'],
+        providerPreset: 'deepseek',
+        baseUrl: 'https://api.deepseek.com',
+        model: 'deepseek-chat',
+      });
+      expect(resumed.ok).toBe(true);
+      const leakedRows = store
+        .getDatabase()
+        .prepare('SELECT idempotency_key FROM agent_committed_idempotency WHERE run_id = ?')
+        .all('run-incog-prefix');
+      expect(leakedRows).toHaveLength(0);
+
+      // AI-051: approvedIdempotencyKeys-only execution records idempotency key for non-incognito run
+      const keyOnly = 'idem-key-only-ai051';
+      const updateTool = service.getToolBus().getTool('task.updateFields')!;
+      const okKeyOnly = await updateTool.execute(
+        { taskId: 'task-2', changes: { title: '仅幂等键批准标题' } },
+        {
+          runId: 'run-key-only',
+          sessionId: 'sess-normal',
+          nowIso: '2026-12-27T10:05:00.000Z',
+          currentToolCallId: 'call-key-only',
+          approvedIdempotencyKeys: new Set([keyOnly]),
+          idempotencyKey: keyOnly,
+        },
+      );
+      expect(okKeyOnly.kind).toBe('ok');
+      const keyOnlyRows = store
+        .getDatabase()
+        .prepare('SELECT idempotency_key FROM agent_committed_idempotency WHERE idempotency_key = ?')
+        .all(keyOnly);
+      expect(keyOnlyRows).toHaveLength(1);
+
+      // AI-004: duplicate runId while active must be rejected with SESSION_BUSY
+      const slowPromise = service.run({
+        runId: 'run-dup-id',
+        sessionId: 'sess-a',
+        assistantMessageId: 'm-a',
+        providerPreset: 'deepseek',
+        baseUrl: 'https://api.deepseek.com',
+        model: 'deepseek-chat',
+        input: '你好',
+      });
+      await firstStarted;
+      const dupRes = await service.run({
+        runId: 'run-dup-id',
+        sessionId: 'sess-b',
+        assistantMessageId: 'm-b',
+        providerPreset: 'deepseek',
+        baseUrl: 'https://api.deepseek.com',
+        model: 'deepseek-chat',
+        input: '你好',
+      });
+      expect(dupRes.ok).toBe(false);
+      expect(dupRes.error?.code).toBe('SESSION_BUSY');
+      releaseFirst?.();
+      await slowPromise;
     } finally {
       store.close();
     }

@@ -15,6 +15,10 @@ import { getIsoWeekdayForRead, resolveScheduledCoursesForDate } from './sharedCo
 import { resolveSemesterWeekNumber } from '../../../src/utils/semesterWeek';
 import { resolveTasksForDate } from '../../../src/services/recurringTasks';
 import { isProjectTask, shouldShowProjectInDailySummary } from '../../../src/services/projectRules';
+import {
+  dedupeSleepRecordsByDate,
+  resolveEffectiveSleepDurationMinutes,
+} from '../../../src/services/wellnessTrends';
 import { normalizeDayStartHour } from '../../../src/utils/logicalDate';
 import {
   CORRELATION_DIRECTION_LABELS,
@@ -505,7 +509,7 @@ export const createSignatureTools = (deps: SignatureToolsDeps): AgentRegisteredT
       const activeSemester = selectActiveSemester(snapshot.semesters ?? []);
 
       const activeTasks = (snapshot.tasks ?? []).filter((task) => {
-        if (!isNotDeleted(task) || task.dateMode === 'recurring') return false;
+        if (!isNotDeleted(task) || task.archived || task.dateMode === 'recurring') return false;
         const status = task.status as string;
         return status !== 'completed' && status !== 'done' && status !== 'cancelled';
       });
@@ -568,6 +572,7 @@ export const createSignatureTools = (deps: SignatureToolsDeps): AgentRegisteredT
         let plannedTaskMinutes = 0;
         let plannedTaskCount = 0;
         let tasksWithoutEstimateCount = 0;
+        const ongoingProjectTasks: Array<{ taskId: string; title: string; totalEstimatedMinutes?: number }> = [];
 
         const recurringOnDate = resolveTasksForDate(snapshot, date, { startOfWeek }).filter((occ) => {
           const status = occ.status as string;
@@ -576,7 +581,16 @@ export const createSignatureTools = (deps: SignatureToolsDeps): AgentRegisteredT
 
         const dayPlannedNonRecurring = activeTasks.filter((task) => {
           if (isProjectTask(task)) {
-            return shouldShowProjectInDailySummary(task, date, dayStartHour);
+            if (shouldShowProjectInDailySummary(task, date, dayStartHour)) {
+              ongoingProjectTasks.push({
+                taskId: task.id,
+                title: task.title,
+                ...(typeof task.estimatedTime === 'number' && Number.isFinite(task.estimatedTime) && task.estimatedTime > 0
+                  ? { totalEstimatedMinutes: task.estimatedTime }
+                  : {}),
+              });
+            }
+            return false;
           }
           if (task.dateMode === 'range' && task.startDate && task.endDate) {
             return task.startDate <= date && task.endDate >= date;
@@ -612,6 +626,7 @@ export const createSignatureTools = (deps: SignatureToolsDeps): AgentRegisteredT
           plannedTaskMinutes,
           plannedTaskCount,
           tasksWithoutEstimateCount,
+          ...(ongoingProjectTasks.length > 0 ? { ongoingProjectTasks } : {}),
           energyLevel: effectiveDaySleep.energyLevel,
           recommendedFocusCapMinutes: dayFocusCapMinutes,
           remainingFreeMinutes,
@@ -753,12 +768,10 @@ export const createSignatureTools = (deps: SignatureToolsDeps): AgentRegisteredT
         };
       }
 
-      const sleepByDate = new Map<string, SleepRecord[]>();
-      for (const rec of snapshot.sleepRecords ?? []) {
-        if (!isNotDeleted(rec) || rec.date < startDate || rec.date > endDate) continue;
-        const list = sleepByDate.get(rec.date) ?? [];
-        list.push(rec);
-        sleepByDate.set(rec.date, list);
+      const sleepByDate = new Map<string, SleepRecord>();
+      for (const rec of dedupeSleepRecordsByDate(snapshot.sleepRecords ?? [])) {
+        if (!rec.date || rec.date < startDate || rec.date > endDate) continue;
+        sleepByDate.set(rec.date, rec);
       }
 
       const dietByDate = new Map<string, DietRecord[]>();
@@ -832,20 +845,18 @@ export const createSignatureTools = (deps: SignatureToolsDeps): AgentRegisteredT
               const rawMood = snapshot.journals?.[date]?.mood?.trim();
               if (rawMood) {
                 const mapped = MOOD_VALENCE_MAP[rawMood.toLowerCase()]
-                  ?? MOOD_VALENCE_MAP[rawMood]
-                  ?? { score: 3, category: 'neutral' as const };
-                series.set(date, mapped.score);
-                observedDimensionsOnDay += 1;
+                  ?? MOOD_VALENCE_MAP[rawMood];
+                if (mapped) {
+                  series.set(date, mapped.score);
+                  observedDimensionsOnDay += 1;
+                }
               }
               break;
             }
             case 'sleep': {
-              const recs = sleepByDate.get(date);
-              if (recs && recs.length > 0) {
-                const totalDuration = recs.reduce(
-                  (sum, r) => sum + (Number.isFinite(r.duration) ? r.duration : 0),
-                  0,
-                );
+              const rec = sleepByDate.get(date);
+              if (rec) {
+                const totalDuration = resolveEffectiveSleepDurationMinutes(rec);
                 if (totalDuration > 0) {
                   series.set(date, totalDuration);
                   observedDimensionsOnDay += 1;

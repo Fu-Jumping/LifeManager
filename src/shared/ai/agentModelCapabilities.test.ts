@@ -1,6 +1,8 @@
 // @vitest-environment node
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  MODEL_NATIVE_TOOL_CAPABILITY_CACHE_TTL_MS,
+  clearModelNativeToolCapabilityCache,
   isModelNativeToolUnsupported,
   markModelNativeToolSupported,
   markModelNativeToolUnsupported,
@@ -11,6 +13,10 @@ import {
 describe('agentModelCapabilities', () => {
   beforeEach(() => {
     resetAgentModelCapabilityCacheForTests();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it('resolves OpenAI and Azure OpenAI profiles with strict schema and reasoning effort only on reasoning models', () => {
@@ -203,5 +209,57 @@ describe('agentModelCapabilities', () => {
     // Backward-compatible 2-arg query (baseUrl omitted) matches scoped unsupported entries too.
     expect(isModelNativeToolUnsupported('new-api', 'shared-model')).toBe(true);
     expect(isModelNativeToolUnsupported('new-api', 'other-model')).toBe(false);
+  });
+
+  it('expires cached native tool capability after TTL and supports targeted clearing (AI-063)', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-27T07:00:00.000Z'));
+
+    markModelNativeToolUnsupported('new-api', 'temp-down-model', 'https://relay-a.example.com/v1');
+    markModelNativeToolUnsupported('new-api', 'temp-down-model', 'https://relay-b.example.com/v1');
+
+    expect(
+      isModelNativeToolUnsupported('new-api', 'temp-down-model', 'https://relay-a.example.com/v1'),
+    ).toBe(true);
+
+    // 仅清理 relay-a，不影响 relay-b
+    clearModelNativeToolCapabilityCache({
+      providerPreset: 'new-api',
+      model: 'temp-down-model',
+      baseUrl: 'https://relay-a.example.com/v1/',
+    });
+    expect(
+      isModelNativeToolUnsupported('new-api', 'temp-down-model', 'https://relay-a.example.com/v1'),
+    ).toBe(false);
+    expect(
+      isModelNativeToolUnsupported('new-api', 'temp-down-model', 'https://relay-b.example.com/v1'),
+    ).toBe(true);
+
+    // 经过 30 分钟 TTL 后自动失效并恢复为 probe
+    vi.advanceTimersByTime(MODEL_NATIVE_TOOL_CAPABILITY_CACHE_TTL_MS - 1);
+    expect(
+      resolveAgentModelToolProfile('new-api', 'temp-down-model', 'https://relay-b.example.com/v1')
+        .nativeToolsMode,
+    ).toBe('xml-fallback');
+
+    vi.advanceTimersByTime(1);
+    expect(
+      isModelNativeToolUnsupported('new-api', 'temp-down-model', 'https://relay-b.example.com/v1'),
+    ).toBe(false);
+    expect(
+      isModelNativeToolUnsupported('new-api', 'temp-down-model'),
+    ).toBe(false);
+    expect(
+      resolveAgentModelToolProfile('new-api', 'temp-down-model', 'https://relay-b.example.com/v1')
+        .nativeToolsMode,
+    ).toBe('probe');
+
+    // 字符串 key 清理与无参全量清理
+    markModelNativeToolSupported('custom-openai-compatible', 'my-model');
+    clearModelNativeToolCapabilityCache('custom-openai-compatible::my-model');
+    expect(resolveAgentModelToolProfile('custom-openai-compatible', 'my-model').nativeToolsMode).toBe('probe');
+    markModelNativeToolUnsupported('custom-openai-compatible', 'other-model');
+    clearModelNativeToolCapabilityCache();
+    expect(isModelNativeToolUnsupported('custom-openai-compatible', 'other-model')).toBe(false);
   });
 });

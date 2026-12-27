@@ -1,7 +1,8 @@
-import { cloneElement, isValidElement } from 'react';
+import { cloneElement, isValidElement, useState } from 'react';
 import type { CSSProperties, ReactElement, ReactNode } from 'react';
 import katex from 'katex';
 import 'katex/dist/katex.min.css';
+import { GlobeIcon } from './aiWorkbenchIcons';
 import { ChatCodeBlock } from './ChatCodeBlock';
 import { ChatMermaidBlock } from './ChatMermaidBlock';
 import { ChatMiniChartBlock, parseAgentMiniChartSpec } from './ChatMiniChartBlock';
@@ -44,8 +45,94 @@ const INLINE_TOKEN_SOURCE = [
 
 const WHITESPACE_CHAR_PATTERN = /\s/;
 const AUTOLINK_IN_TEXT_RE = /^https?:\/\/[^\s<>]+/i;
+const BARE_HTTP_SCHEME_RE = /https?:\/\//i;
 const TRAILING_AUTOLINK_PUNCT_RE = /[.,;:!?'"，。；：！？、）》】」』]+$/;
 const ENV_VAR_PATH_MATH_RE = /^[A-Z_][A-Z0-9_]*\//;
+
+const getExternalImageHost = (url: string): string => {
+  try {
+    return new URL(url).hostname || url;
+  } catch {
+    return url;
+  }
+};
+
+/** 外部图片默认拦截占位组件：未获用户主动点击前绝不发起外网请求，防止跟踪像素与隐私外带。 */
+// eslint-disable-next-line react-refresh/only-export-components
+const ExternalMarkdownImage = ({
+  src,
+  alt,
+  title,
+}: {
+  src: string;
+  alt: string;
+  title?: string;
+}) => {
+  const [loaded, setLoaded] = useState(false);
+
+  if (loaded) {
+    return (
+      <img
+        className="aiwb-md__img"
+        src={src}
+        alt={alt}
+        title={title}
+        loading="lazy"
+        referrerPolicy="no-referrer"
+      />
+    );
+  }
+
+  const host = getExternalImageHost(src);
+  const cleanAlt = alt.trim();
+  const detailText = cleanAlt ? `${host} · ${cleanAlt}` : host;
+
+  return (
+    <button
+      type="button"
+      className="aiwb-md__img-placeholder"
+      data-testid="ai-md-external-image-placeholder"
+      aria-label={`外部图片（已拦截，点击加载）：${detailText}`}
+      title={title || src}
+      onClick={() => setLoaded(true)}
+    >
+      <span className="aiwb-md__img-placeholder__icon" aria-hidden="true">
+        <GlobeIcon size={14} strokeWidth={2} />
+      </span>
+      <span className="aiwb-md__img-placeholder__body">
+        <span className="aiwb-md__img-placeholder__label">外部图片（已拦截，点击加载）</span>
+        <span className="aiwb-md__img-placeholder__meta">{detailText}</span>
+      </span>
+    </button>
+  );
+};
+
+const countChar = (text: string, target: string): number => {
+  let count = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    if (text[i] === target) {
+      count += 1;
+    }
+  }
+  return count;
+};
+
+const stripTrailingAutolinkPunct = (rawUrl: string): string => {
+  let url = rawUrl.replace(TRAILING_AUTOLINK_PUNCT_RE, '');
+  while (url.length > 0) {
+    const last = url[url.length - 1];
+    if (last === ')' && countChar(url, ')') > countChar(url, '(')) {
+      url = url.slice(0, -1).replace(TRAILING_AUTOLINK_PUNCT_RE, '');
+      continue;
+    }
+    if (last === ']' && countChar(url, ']') > countChar(url, '[')) {
+      url = url.slice(0, -1).replace(TRAILING_AUTOLINK_PUNCT_RE, '');
+      continue;
+    }
+    break;
+  }
+  return url;
+};
 
 interface ScannedInlineLink {
   start: number;
@@ -122,8 +209,10 @@ const findNextInlineLinkBefore = (
       if (ch === '`') {
         let tickLen = 1;
         while (i + tickLen < len && text[i + tickLen] === '`') tickLen += 1;
+        const lineEnd = text.indexOf('\n', i + tickLen);
+        const closeLimit = lineEnd === -1 ? len : lineEnd;
         const closeTick = text.indexOf('`'.repeat(tickLen), i + tickLen);
-        if (closeTick !== -1 && closeTick < len) {
+        if (closeTick !== -1 && closeTick < closeLimit) {
           i = closeTick + tickLen - 1;
           continue;
         }
@@ -601,13 +690,11 @@ const parseInlineTokens = (
       if (linkMatch.isImage) {
         if (isSafeHttpUrl(linkMatch.url)) {
           nodes.push(
-            <img
+            <ExternalMarkdownImage
               key={key}
-              className="aiwb-md__img"
               src={linkMatch.url}
               alt={linkMatch.label}
               title={linkMatch.title}
-              loading="lazy"
             />,
           );
         } else {
@@ -636,35 +723,32 @@ const parseInlineTokens = (
     }
 
     if (nextRegexMatch === null) {
-      // Bare URL scan across remaining text (fast path skips strings without "http"; skips markdown link `](url`)
-      const lowerHttpIdx = text.indexOf('http', lastIndex);
-      if (lowerHttpIdx >= 0) {
-        const bareIdx = text.slice(lastIndex).search(/https?:\/\//i);
-        if (bareIdx >= 0) {
-          const absStart = lastIndex + bareIdx;
-          const prevCh = absStart > 0 ? text[absStart - 1] : '';
-          const isInsideMarkdownLinkDest = absStart >= 2 && text[absStart - 1] === '(' && text[absStart - 2] === ']';
-          if (!isInsideMarkdownLinkDest && (!prevCh || !/[\w\p{L}\p{N}]/u.test(prevCh))) {
-            const m = AUTOLINK_IN_TEXT_RE.exec(text.slice(absStart));
-            if (m) {
-              const cleanUrl = m[0].replace(TRAILING_AUTOLINK_PUNCT_RE, '');
-              if (cleanUrl && isSafeHttpUrl(cleanUrl)) {
-                if (absStart > lastIndex) {
-                  pushTextNode(nodes, text.slice(lastIndex, absStart));
-                }
-                nodes.push(
-                  <a
-                    key={`${keyPrefix}-t${tokenIndex++}`}
-                    href={cleanUrl}
-                    target="_blank"
-                    rel="noreferrer noopener"
-                  >
-                    {cleanUrl}
-                  </a>,
-                );
-                lastIndex = absStart + cleanUrl.length;
-                continue;
+      // Bare URL scan across remaining text (case-insensitive; skips markdown link `](url`)
+      const bareIdx = text.slice(lastIndex).search(BARE_HTTP_SCHEME_RE);
+      if (bareIdx >= 0) {
+        const absStart = lastIndex + bareIdx;
+        const prevCh = absStart > 0 ? text[absStart - 1] : '';
+        const isInsideMarkdownLinkDest = absStart >= 2 && text[absStart - 1] === '(' && text[absStart - 2] === ']';
+        if (!isInsideMarkdownLinkDest && (!prevCh || !/[\w\p{L}\p{N}]/u.test(prevCh))) {
+          const m = AUTOLINK_IN_TEXT_RE.exec(text.slice(absStart));
+          if (m) {
+            const cleanUrl = stripTrailingAutolinkPunct(m[0]);
+            if (cleanUrl && isSafeHttpUrl(cleanUrl)) {
+              if (absStart > lastIndex) {
+                pushTextNode(nodes, text.slice(lastIndex, absStart));
               }
+              nodes.push(
+                <a
+                  key={`${keyPrefix}-t${tokenIndex++}`}
+                  href={cleanUrl}
+                  target="_blank"
+                  rel="noreferrer noopener"
+                >
+                  {cleanUrl}
+                </a>,
+              );
+              lastIndex = absStart + cleanUrl.length;
+              continue;
             }
           }
         }
@@ -677,10 +761,10 @@ const parseInlineTokens = (
     const key = `${keyPrefix}-t${tokenIndex}`;
     tokenIndex += 1;
 
-    // Bare autolink appearing before the next markdown token (fast-skip when segment has no "http")
-    if (match.index > lastIndex && text.indexOf('http', lastIndex) >= 0 && text.indexOf('http', lastIndex) < match.index) {
+    // Bare autolink appearing before the next markdown token (case-insensitive)
+    if (match.index > lastIndex) {
       const between = text.slice(lastIndex, match.index);
-      const bareIdx = between.search(/https?:\/\//i);
+      const bareIdx = between.search(BARE_HTTP_SCHEME_RE);
       if (bareIdx >= 0) {
         const absStart = lastIndex + bareIdx;
         const prevCh = absStart > 0 ? text[absStart - 1] : '';
@@ -688,7 +772,7 @@ const parseInlineTokens = (
         if (!isInsideMarkdownLinkDest && (!prevCh || !/[\w\p{L}\p{N}]/u.test(prevCh))) {
           const m = AUTOLINK_IN_TEXT_RE.exec(between.slice(bareIdx));
           if (m) {
-            const cleanUrl = m[0].replace(TRAILING_AUTOLINK_PUNCT_RE, '');
+            const cleanUrl = stripTrailingAutolinkPunct(m[0]);
             if (cleanUrl && isSafeHttpUrl(cleanUrl)) {
               if (absStart > lastIndex) {
                 pushTextNode(nodes, text.slice(lastIndex, absStart));
@@ -970,6 +1054,7 @@ const isTableBodyRow = (line: string): boolean =>
   && !HEADING_PATTERN.test(line)
   && !BLOCKQUOTE_PATTERN.test(line)
   && !HR_PATTERN.test(line)
+  && parseListLine(line) === null
   && !DETAILS_OPEN_PATTERN.test(line)
   && !isSingleLineMathBlock(line)
   && !isMultiLineMathOpen(line);
@@ -1890,14 +1975,11 @@ export const renderChatMarkdownStreaming = (
   );
   const chunkCacheLimit = Math.max(CHUNK_CACHE_LIMIT, chunks.length + 64);
   const blocks: ReactNode[] = [];
-  const occurrenceCounts = new Map<string, number>();
   const lastChunkIndex = chunks.length - 1;
   let visibleOffset = 0;
 
   for (let index = 0; index < chunks.length; index += 1) {
     const chunk = chunks[index];
-    const occurrence = occurrenceCounts.get(chunk) ?? 0;
-    occurrenceCounts.set(chunk, occurrence + 1);
 
     if (index === lastChunkIndex) {
       const parsed = parseChatChunkUncached(chunk, 0, true);
@@ -1914,7 +1996,7 @@ export const renderChatMarkdownStreaming = (
     }
 
     const parsed = parseChunkWithCache(
-      occurrence === 0 ? chunk : `${occurrence} ${chunk}`,
+      chunk,
       chunk,
       chunkCacheLimit,
     );
@@ -1947,15 +2029,12 @@ export const renderChatMarkdown = (
   const chunks = splitChatMarkdownChunks(source);
   const chunkCacheLimit = Math.max(CHUNK_CACHE_LIMIT, chunks.length + 64);
   const blocks: ReactNode[] = [];
-  const occurrenceCounts = new Map<string, number>();
 
   for (let index = 0; index < chunks.length; index += 1) {
     const chunk = chunks[index];
-    const occurrence = occurrenceCounts.get(chunk) ?? 0;
-    occurrenceCounts.set(chunk, occurrence + 1);
 
     const parsed = parseChunkWithCache(
-      occurrence === 0 ? chunk : `${occurrence} ${chunk}`,
+      chunk,
       chunk,
       chunkCacheLimit,
     );

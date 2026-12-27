@@ -57,6 +57,8 @@ interface RawPendingRunRow {
 }
 
 const DEFAULT_TTL_MS = 24 * 60 * 60 * 1000;
+const DEFAULT_TERMINAL_RETENTION_DAYS = 30;
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
 const normalizeUtcIso = (input: string): string => {
   const ms = Date.parse(input);
@@ -105,6 +107,7 @@ export interface AgentPendingRunRepository {
     updatedAt?: string,
   ) => TransitionRunStatusResult;
   expireStaleRuns: (nowIso?: string) => number;
+  pruneTerminalRuns: (nowIso?: string, retentionDays?: number) => number;
   hasIdempotencyKey: (idempotencyKey: string) => boolean;
 }
 
@@ -155,6 +158,10 @@ export const createAgentPendingRunRepository = (
     UPDATE "agent_pending_runs"
     SET status = 'expired', updated_at = ?
     WHERE status = 'awaiting_approval' AND expires_at <= ?
+  `);
+  const pruneTerminalStmt = db.prepare(`
+    DELETE FROM "agent_pending_runs"
+    WHERE status IN ('resumed', 'rejected', 'expired') AND updated_at <= ?
   `);
   const hasIdempotencyStmt = db.prepare(
     'SELECT 1 AS found FROM "agent_pending_runs" WHERE idempotency_key = ? LIMIT 1',
@@ -232,9 +239,24 @@ export const createAgentPendingRunRepository = (
     return execute();
   };
 
+  const pruneTerminalRuns = (
+    nowIso = new Date().toISOString(),
+    retentionDays = DEFAULT_TERMINAL_RETENTION_DAYS,
+  ): number => {
+    const normalizedNowIso = normalizeUtcIso(nowIso);
+    const baseMs = Date.parse(normalizedNowIso);
+    const safeDays =
+      typeof retentionDays === 'number' && Number.isFinite(retentionDays) && retentionDays >= 0
+        ? retentionDays
+        : DEFAULT_TERMINAL_RETENTION_DAYS;
+    const cutoffIso = new Date((Number.isFinite(baseMs) ? baseMs : Date.now()) - safeDays * MS_PER_DAY).toISOString();
+    return pruneTerminalStmt.run(cutoffIso).changes;
+  };
+
   const expireStaleRuns = (nowIso = new Date().toISOString()): number => {
     const normalizedNowIso = normalizeUtcIso(nowIso);
     const result = expireStmt.run(normalizedNowIso, normalizedNowIso);
+    pruneTerminalRuns(normalizedNowIso, DEFAULT_TERMINAL_RETENTION_DAYS);
     return result.changes;
   };
 
@@ -293,6 +315,7 @@ export const createAgentPendingRunRepository = (
     listAwaitingRuns,
     transitionRunStatus,
     expireStaleRuns,
+    pruneTerminalRuns,
     hasIdempotencyKey,
   };
 };

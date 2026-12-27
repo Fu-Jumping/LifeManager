@@ -107,9 +107,9 @@ export const CompletedActionsCard = ({
               className="aiwb-done-card__btn aiwb-done-card__btn--undo-all"
               data-testid="ai-completed-actions-undo-all"
               aria-label="全部撤销"
-              disabled={anyUndoBusy}
+              disabled={anyUndoBusy || busy}
               onClick={() => {
-                if (anyUndoBusy) {
+                if (anyUndoBusy || busy) {
                   return;
                 }
                 onUndoMultipleExecutions(undoableIds);
@@ -126,14 +126,15 @@ export const CompletedActionsCard = ({
         {visibleExecutions.map((exec) => {
           const undone = Boolean(exec.undoneAt);
           const isBusy = Boolean(busyExecutionIds?.has(exec.id));
-          const undoDisabled = isBusy || anyUndoBusy;
+          const itemUndoBusy = isBusy || anyUndoBusy;
+          const undoDisabled = itemUndoBusy || busy;
           const { kind, label: kindLabel } = classifyCompletedAction(exec.commandName);
           const resolvedTarget = undone ? null : resolveCompletedActionTarget(exec.commandName);
           const target = resolvedTarget && (!canNavigateToTarget || canNavigateToTarget(resolvedTarget))
             ? resolvedTarget
             : null;
           const isNavigateDisabled =
-            undoDisabled || navigationDisabled || Boolean(busy && target?.kind === 'page');
+            itemUndoBusy || navigationDisabled || Boolean(busy && target?.kind === 'page');
 
           return (
             <li

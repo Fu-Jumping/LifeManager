@@ -4743,4 +4743,241 @@ describe('agentLoop', () => {
       expect(res.replyText).not.toContain('系统限制');
     });
   });
+
+  describe('Phase 2 runtime hardening regressions (AI-002 / AI-005 / AI-054 / AI-055 / AI-056 / AI-148)', () => {
+    it('escalates fast_path to agent_loop when toolCalls are present even with leading text (AI-005)', async () => {
+      let callIndex = 0;
+      const registry = createTestRegistry(async () => {
+        callIndex += 1;
+        if (callIndex === 1) {
+          return {
+            surface: 'chat-completions',
+            message: 'fast-with-text-and-tool',
+            text: '好的，我这就帮你查一下。',
+            toolCalls: [{ id: 'tc-1', name: 'water.add', argumentsRaw: '{"amountMl":500}' }],
+            finishReason: 'tool_calls',
+          };
+        }
+        return {
+          surface: 'chat-completions',
+          message: 'loop-final',
+          text: '已经为你记下 500ml 饮水。',
+          toolCalls: [],
+          finishReason: 'stop',
+        };
+      });
+
+      const res = await runAgentLoop(
+        createBaseInput({ runId: 'run-ai005-esc', input: '你好' }),
+        { apiKey: 'sk-ok', toolBus: createMockToolBus([]), registry },
+      );
+      expect(callIndex).toBe(2);
+      expect(res.route).toBe('agent_loop');
+      expect(res.replyText).toContain('500ml');
+    });
+
+    it('locks identity args including favoriteId/courseName/originalDate/occurrenceDate and course.setException date (AI-054)', async () => {
+      const { hasForbiddenIdentityArgModification } = await import('./checkpointState');
+      const courseDraft: AgentPendingActionDraft = {
+        toolCallId: 'c-course',
+        toolName: 'course.setException',
+        riskTier: 'tier_b',
+        label: '调课',
+        summary: '调课',
+        args: { courseId: 'c1', courseName: '高数', date: '2026-12-28', originalDate: '2026-12-28', newDate: '2026-12-29' },
+        expectedVersions: [{ collection: 'courses', entityId: 'c1', expectedUpdatedAt: '2026-12-01T00:00:00.000Z' }],
+        idempotencyKey: 'k-course',
+      };
+      expect(hasForbiddenIdentityArgModification(courseDraft, { date: '2026-12-29' })).toBe(true);
+      expect(hasForbiddenIdentityArgModification(courseDraft, { originalDate: '2026-12-29' })).toBe(true);
+      expect(hasForbiddenIdentityArgModification(courseDraft, { courseName: '线代' })).toBe(true);
+      expect(hasForbiddenIdentityArgModification(courseDraft, { newDate: '2026-12-30' })).toBe(false);
+
+      const favDraft: AgentPendingActionDraft = {
+        toolCallId: 'c-fav',
+        toolName: 'dietFavorite.soft_delete',
+        riskTier: 'tier_b',
+        label: '删收藏',
+        summary: '删收藏',
+        args: { favoriteId: 'fav-1' },
+        expectedVersions: [],
+        idempotencyKey: 'k-fav',
+      };
+      expect(hasForbiddenIdentityArgModification(favDraft, { favoriteId: 'fav-2' })).toBe(true);
+
+      const occDraft: AgentPendingActionDraft = {
+        toolCallId: 'c-occ',
+        toolName: 'taskOccurrence.upsert',
+        riskTier: 'tier_b',
+        label: '实例',
+        summary: '实例',
+        args: { taskId: 't1', occurrenceDate: '2026-12-28' },
+        expectedVersions: [],
+        idempotencyKey: 'k-occ',
+      };
+      expect(hasForbiddenIdentityArgModification(occDraft, { occurrenceDate: '2026-12-29' })).toBe(true);
+    });
+
+    it('appends verification notice on isSoftLanding even when fakeWriteRepairCount is 0 and distinguishes delete vs save (AI-055)', async () => {
+      const writeTool: AgentRegisteredTool = {
+        definition: { name: 'task.softDelete', description: '软删', parameters: { type: 'object', properties: { taskId: { type: 'string' } } } },
+        riskTier: 'tier_b',
+        readOnly: false,
+        execute: async () => ({ kind: 'ok', summary: 'deleted', data: {} }),
+      };
+      const registry = createTestRegistry(async () => ({
+        surface: 'chat-completions',
+        message: 'soft-landing-fake-del',
+        text: '已经帮你把任务移入回收站了。',
+        toolCalls: [],
+        finishReason: 'stop',
+      }));
+
+      const res = await runAgentLoop(
+        createBaseInput({ runId: 'run-ai055', input: '帮我把「旧任务」删掉', maxSteps: 1 }),
+        { apiKey: 'sk-ok', toolBus: createMockToolBus([writeTool]), registry },
+      );
+      expect(res.replyText).toContain('【核验提示】');
+      expect(res.replyText).toContain('删除');
+    });
+
+    it('preserves <ds_safety> inside fenced code blocks and strips long-attribute/whitespace tags outside fences (AI-056)', async () => {
+      const { createProviderSafetyTagStreamFilter } = await import('./responseGuards');
+      const filter = createProviderSafetyTagStreamFilter();
+      const input = [
+        '```xml',
+        '<ds_safety>demo</ds_safety>',
+        '```',
+        '',
+        '<ds_safety attr="' + 'x'.repeat(120) + '">secret' + ' '.repeat(80) + '</ds_safety' + ' '.repeat(60) + '>可见正文',
+      ].join('\n');
+
+      let out = '';
+      for (let i = 0; i < input.length; i += 7) {
+        out += filter.push(input.slice(i, i + 7));
+      }
+      out += filter.flush();
+      expect(out).toContain('<ds_safety>demo</ds_safety>');
+      expect(out).not.toContain('secret');
+      expect(out).toContain('可见正文');
+    });
+
+    it('clears stale expectedContentHash and refreshes customOccToken during refreshPendingAgentRun (AI-002)', async () => {
+      const sqliteDb = new Database(':memory:');
+      ensureSchema(sqliteDb);
+      try {
+        const repo = createAgentPendingRunRepository(sqliteDb);
+        repo.savePendingRun({
+          runId: 'run-ai002',
+          sessionId: 'sess-ai002',
+          assistantMessageId: 'msg-ai002',
+          stateJson: {
+            inputContext: {
+              sessionId: 'sess-ai002',
+              assistantMessageId: 'msg-ai002',
+              input: '更新笔记标签',
+              nowIso: '2026-12-27T10:00:00.000Z',
+              route: 'agent_loop',
+              emotionLevel: 'neutral',
+              circadianWindow: 'morning',
+            },
+            messagesBeforePausedTools: [],
+            pausedAssistantMessage: { role: 'assistant', content: '', toolCalls: [] },
+            alreadyExecutedToolMessages: [],
+            pendingActions: [
+              {
+                toolCallId: 'call-meta',
+                toolName: 'notes.meta_set',
+                riskTier: 'tier_b',
+                label: '更新标签',
+                summary: '更新标签',
+                args: { relativePath: 'a.md', tags: ['x'], expectedContentHash: 'stale-hash' },
+                expectedVersions: [{ collection: 'notes', entityId: 'a.md', notePath: 'a.md', expectedContentHash: 'stale-hash' }],
+                idempotencyKey: 'idem-meta',
+                customOccToken: 'old-token',
+              },
+            ],
+            step: 0,
+            toolTrace: [],
+            usageSummary: { promptTokens: 0, completionTokens: 0, cachedInputTokens: 0, steps: 1, durationMs: 1 },
+          },
+          expectedVersions: [{ collection: 'notes', entityId: 'a.md', notePath: 'a.md', expectedContentHash: 'stale-hash' }],
+          idempotencyKey: 'idem-meta',
+          status: 'awaiting_approval',
+          expiresAt: '2026-12-28T10:00:00.000Z',
+          createdAt: '2026-12-27T10:00:00.000Z',
+          updatedAt: '2026-12-27T10:00:00.000Z',
+        });
+
+        const refreshed = await refreshPendingAgentRun(
+          { runId: 'run-ai002', nowIso: '2026-12-27T10:05:00.000Z' },
+          {
+            pendingRunRepo: repo,
+            refreshExpectedVersions: async () => [
+              { collection: 'notes', entityId: 'a.md', notePath: 'a.md', expectedContentHash: null },
+            ],
+            refreshCustomOccToken: async () => 'new-token-sha256',
+          },
+        );
+        expect(refreshed.ok).toBe(true);
+        const draft = refreshed.pendingRun?.pendingActions[0];
+        expect(draft?.customOccToken).toBe('new-token-sha256');
+        expect('expectedContentHash' in (draft?.args ?? {})).toBe(false);
+      } finally {
+        sqliteDb.close();
+      }
+    });
+
+    it('rolls back lastReasoning on reset, emits stagnation stream events, and checks incognito policy block strictly (AI-148)', async () => {
+      const { hasActualPermissionOrPolicyBlock } = await import('./responseGuards');
+      expect(
+        hasActualPermissionOrPolicyBlock(
+          [{ toolCallId: 't1', toolName: 'task.create', step: 0, riskTier: 'tier_a', status: 'blocked', argumentSummary: '{}', errorCode: 'invalid_args', errorMessage: 'bad', durationMs: 0 }],
+          { incognito: true, replyText: '系统限制无法创建任务' },
+        ),
+      ).toBe(false);
+      expect(
+        hasActualPermissionOrPolicyBlock([], { incognito: true, replyText: '当前处于无痕模式，无法保存长期记忆。' }),
+      ).toBe(true);
+
+      const events: Array<{ kind: AIStreamDeltaKind; payload: string }> = [];
+      let callCount = 0;
+      const readTool: AgentRegisteredTool = {
+        definition: { name: 'records.query', description: '查询', parameters: { type: 'object', properties: {} } },
+        riskTier: 'read',
+        readOnly: true,
+        execute: async () => ({ kind: 'ok', summary: 'ok', data: {} }),
+      };
+      const registry = createTestRegistry(async () => {
+        callCount += 1;
+        if (callCount <= 3) {
+          return {
+            surface: 'chat-completions',
+            message: `dup-${callCount}`,
+            text: '',
+            toolCalls: [{ id: `dup-${callCount}`, name: 'records.query', argumentsRaw: '{}' }],
+            finishReason: 'tool_calls',
+          };
+        }
+        return {
+          surface: 'chat-completions',
+          message: 'final',
+          text: '已整理结果。',
+          toolCalls: [],
+          finishReason: 'stop',
+        };
+      });
+      await runAgentLoop(
+        createBaseInput({ runId: 'run-ai148-stag', input: '查询一下' }),
+        {
+          apiKey: 'sk-ok',
+          toolBus: createMockToolBus([readTool]),
+          registry,
+          onStreamDelta: (_runId, ev) => events.push({ kind: ev.kind, payload: ev.payload }),
+        },
+      );
+      expect(events.some((e) => e.kind === 'tool-call-start' && e.payload.includes('dup-3'))).toBe(true);
+      expect(events.some((e) => e.kind === 'tool-call-result' && e.payload.includes('loop_stagnation'))).toBe(true);
+    });
+  });
 });

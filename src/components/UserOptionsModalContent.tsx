@@ -29,7 +29,7 @@ import {
   doesAIValidationMatchConfig,
 } from '../services/aiConnectionValidation';
 import { aiModelDiscoveryService } from '../services/aiModelDiscovery';
-import { aiSecretStore } from '../services/aiSecretStore';
+import { AI_SECRET_STATUS_CHANGED_EVENT, aiSecretStore } from '../services/aiSecretStore';
 import { getElectronAPIWithAIStream } from '../types/aiStream';
 import { useTransientScrollbar } from '../hooks/useTransientScrollbar';
 import { PaperModal } from './paper';
@@ -108,6 +108,7 @@ interface PendingAiKeyWriteRequest {
   showSavedToast: boolean;
   forceClear: boolean;
   skipModelDiscovery: boolean;
+  confirmBinding?: boolean;
 }
 
 interface ConfirmedAiKeyEndpoint {
@@ -787,7 +788,12 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
 
   const persistAiApiKey = useCallback(async (
     requestedValue = aiKeyDraftRef.current,
-    options?: { showSavedToast?: boolean; forceClear?: boolean; skipModelDiscovery?: boolean },
+    options?: {
+      showSavedToast?: boolean;
+      forceClear?: boolean;
+      skipModelDiscovery?: boolean;
+      confirmBinding?: boolean;
+    },
   ): Promise<boolean> => {
     const prevPending = pendingAiKeyWriteRef.current;
     const mergedShowToast = Boolean(
@@ -802,6 +808,10 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
       effectiveForceClear
       || (prevPending?.forceClear && prevPending.value === requestedValue),
     );
+    const mergedConfirmBinding = Boolean(
+      options?.confirmBinding
+      || (prevPending?.confirmBinding && prevPending.value === requestedValue),
+    );
     if (mergedForceClear) {
       aiKeyPendingForceClearRef.current = true;
     }
@@ -810,6 +820,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
       showSavedToast: mergedShowToast,
       forceClear: mergedForceClear,
       skipModelDiscovery: Boolean(options?.skipModelDiscovery),
+      ...(mergedConfirmBinding ? { confirmBinding: true } : {}),
     };
 
     while (aiKeyPersistInFlightRef.current) {
@@ -839,23 +850,26 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
 
           try {
             const currentCommittedValue = aiCommittedKeyValueRef.current;
-            if (!req.forceClear && (!req.value.trim() || req.value === (currentCommittedValue ?? ''))) {
+            const currentAiForBinding = settingsRef.current?.ai ?? DEFAULT_AI_SETTINGS;
+            const targetBinding: ConfirmedAiKeyEndpoint = {
+              providerPreset: currentAiForBinding.providerPreset ?? DEFAULT_AI_SETTINGS.providerPreset,
+              endpointKey: normalizeEndpointForComparison(currentAiForBinding.baseUrl),
+            };
+            const needsBindingConfirmation = Boolean(
+              req.confirmBinding && aiEndpointNeedsKeyConfirmRef.current,
+            );
+            if (
+              !req.forceClear
+              && !needsBindingConfirmation
+              && (!req.value.trim() || req.value === (currentCommittedValue ?? ''))
+            ) {
               if (req.showSavedToast && visibleRef.current && req.value.trim()) {
-                if (aiEndpointNeedsKeyConfirmRef.current) {
-                  const currentAi = settingsRef.current?.ai ?? DEFAULT_AI_SETTINGS;
-                  confirmedKeyEndpointRef.current = {
-                    providerPreset: currentAi.providerPreset ?? DEFAULT_AI_SETTINGS.providerPreset,
-                    endpointKey: normalizeEndpointForComparison(currentAi.baseUrl),
-                  };
-                  updateAiEndpointNeedsKeyConfirm(false);
-                  message.success('已确认当前密钥用于新接口');
-                  if (!req.skipModelDiscovery) {
-                    discoverAiModels({ confirmedByUser: true });
-                  }
-                } else {
-                  message.info('当前 API Key 未变更');
-                }
+                message.info('当前 API Key 未变更');
               }
+              lastAttemptSucceeded = true;
+              continue;
+            }
+            if (!req.forceClear && !req.value.trim()) {
               lastAttemptSucceeded = true;
               continue;
             }
@@ -896,17 +910,28 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
               continue;
             }
 
-            const nextStatus = await aiSecretStore.save(req.value);
+            const shouldBindEndpoint = Boolean(
+              req.confirmBinding && targetBinding.endpointKey,
+            );
+            const nextStatus = shouldBindEndpoint && window.electronAPI?.aiSecretSave
+              ? await (async () => {
+                  const saved = await window.electronAPI.aiSecretSave!(req.value, targetBinding);
+                  if (typeof window !== 'undefined') {
+                    window.dispatchEvent(
+                      new CustomEvent<AISecretStatus>(AI_SECRET_STATUS_CHANGED_EVENT, {
+                        detail: saved,
+                      }),
+                    );
+                  }
+                  return saved;
+                })()
+              : await aiSecretStore.save(req.value);
             aiKeyPendingForceClearRef.current = false;
             aiKeyClearedInSessionRef.current = false;
             if (visibleRef.current) setAiSecretStatus(nextStatus);
             aiCommittedKeyValueRef.current = req.value;
             if (nextStatus.hasKey) {
-              const currentAi = settingsRef.current?.ai ?? DEFAULT_AI_SETTINGS;
-              confirmedKeyEndpointRef.current = {
-                providerPreset: currentAi.providerPreset ?? DEFAULT_AI_SETTINGS.providerPreset,
-                endpointKey: normalizeEndpointForComparison(currentAi.baseUrl),
-              };
+              confirmedKeyEndpointRef.current = targetBinding;
               if (visibleRef.current) {
                 updateAiEndpointNeedsKeyConfirm(false);
               }
@@ -915,7 +940,11 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
               invalidateAiValidationState({ persistNull: true });
               resetAiModelDiscoveryState();
               if (req.showSavedToast) {
-                message.success('API Key 已加密保存在本机');
+                message.success(
+                  needsBindingConfirmation && req.value === (currentCommittedValue ?? '')
+                    ? '已确认当前密钥用于新接口'
+                    : 'API Key 已加密保存在本机',
+                );
               }
               if (!req.skipModelDiscovery && nextStatus.hasKey) {
                 discoverAiModels({ secretStatus: nextStatus, confirmedByUser: true });
@@ -996,14 +1025,45 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
 
   const scheduleAiApiKeyPersist = useCallback(() => {
     clearAiKeyAutosaveTimer();
+    const currentAi = settingsRef.current?.ai ?? DEFAULT_AI_SETTINGS;
+    if (
+      aiEndpointNeedsKeyConfirmRef.current
+      || (
+        aiSecretStatus?.hasKey
+        && !doesEndpointMatchConfirmedKey(currentAi.providerPreset, currentAi.baseUrl)
+      )
+    ) {
+      return;
+    }
     aiKeyAutosaveTimerRef.current = window.setTimeout(() => {
       aiKeyAutosaveTimerRef.current = null;
+      const latestAi = settingsRef.current?.ai ?? DEFAULT_AI_SETTINGS;
+      if (
+        aiEndpointNeedsKeyConfirmRef.current
+        || (
+          aiSecretStatus?.hasKey
+          && !doesEndpointMatchConfirmedKey(latestAi.providerPreset, latestAi.baseUrl)
+        )
+      ) {
+        return;
+      }
       void persistAiApiKey(aiKeyDraftRef.current);
     }, AI_API_KEY_AUTOSAVE_DELAY_MS);
-  }, [clearAiKeyAutosaveTimer, persistAiApiKey]);
+  }, [
+    aiSecretStatus?.hasKey,
+    clearAiKeyAutosaveTimer,
+    doesEndpointMatchConfirmedKey,
+    persistAiApiKey,
+    settingsRef,
+  ]);
 
   const flushAiApiKeyPersist = useCallback(async (
-    options?: { showSavedToast?: boolean; forceClear?: boolean; skipModelDiscovery?: boolean },
+    options?: {
+      showSavedToast?: boolean;
+      forceClear?: boolean;
+      skipModelDiscovery?: boolean;
+      confirmBinding?: boolean;
+    },
   ): Promise<boolean> => {
     clearAiKeyAutosaveTimer();
     return persistAiApiKey(aiKeyDraftRef.current, options);
@@ -1073,10 +1133,16 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
     ) {
       return;
     }
-    const initialConfirmed = hydratedAiEndpointRef.current ?? {
-      providerPreset: settings.ai.providerPreset ?? DEFAULT_AI_SETTINGS.providerPreset,
-      endpointKey: normalizeEndpointForComparison(settings.ai.baseUrl),
-    };
+    const persistedConfirmed = aiSecretStatus.confirmedEndpoint;
+    const initialConfirmed: ConfirmedAiKeyEndpoint = persistedConfirmed
+      ? {
+          providerPreset: persistedConfirmed.providerPreset as AIProviderPreset,
+          endpointKey: normalizeEndpointForComparison(persistedConfirmed.endpointKey),
+        }
+      : (hydratedAiEndpointRef.current ?? {
+          providerPreset: settings.ai.providerPreset ?? DEFAULT_AI_SETTINGS.providerPreset,
+          endpointKey: normalizeEndpointForComparison(settings.ai.baseUrl),
+        });
     confirmedKeyEndpointRef.current = initialConfirmed;
     const currentMatches = (
       initialConfirmed.providerPreset === (settings.ai.providerPreset ?? DEFAULT_AI_SETTINGS.providerPreset)
@@ -1087,6 +1153,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
     }
   }, [
     aiSecretHydrated,
+    aiSecretStatus?.confirmedEndpoint,
     aiSecretStatus?.hasKey,
     settings,
     updateAiEndpointNeedsKeyConfirm,
@@ -1238,25 +1305,42 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
     void (async () => {
       try {
         setAiValidationLoading(true);
-        const keyOk = await flushAiApiKeyPersist({ skipModelDiscovery: true });
+        const keyOk = await flushAiApiKeyPersist({
+          skipModelDiscovery: true,
+          confirmBinding: true,
+        });
         if (!keyOk || requestId !== aiValidationRequestIdRef.current || !visibleRef.current) return;
 
         const currentAi = settingsRef.current?.ai ?? DEFAULT_AI_SETTINGS;
+        const requestedProviderPreset = currentAi.providerPreset ?? DEFAULT_AI_SETTINGS.providerPreset;
+        const requestedEndpointKey = normalizeEndpointForComparison(currentAi.baseUrl);
+        const requestedModel = typeof currentAi.model === 'string' ? currentAi.model.trim() : '';
         if (aiSecretStatus?.hasKey || aiCommittedKeyValueRef.current) {
           confirmedKeyEndpointRef.current = {
-            providerPreset: currentAi.providerPreset ?? DEFAULT_AI_SETTINGS.providerPreset,
-            endpointKey: normalizeEndpointForComparison(currentAi.baseUrl),
+            providerPreset: requestedProviderPreset,
+            endpointKey: requestedEndpointKey,
           };
         }
         updateAiEndpointNeedsKeyConfirm(false);
 
         const result = await aiConnectionValidationService.validateConnection({
-          providerPreset: currentAi.providerPreset ?? DEFAULT_AI_SETTINGS.providerPreset,
+          providerPreset: requestedProviderPreset,
           baseUrl: currentAi.baseUrl,
           model: currentAi.model,
         });
 
         if (requestId !== aiValidationRequestIdRef.current || !visibleRef.current) return;
+        const latestAi = settingsRef.current?.ai ?? DEFAULT_AI_SETTINGS;
+        const latestProviderPreset = latestAi.providerPreset ?? DEFAULT_AI_SETTINGS.providerPreset;
+        const latestEndpointKey = normalizeEndpointForComparison(latestAi.baseUrl);
+        const latestModel = typeof latestAi.model === 'string' ? latestAi.model.trim() : '';
+        if (
+          latestProviderPreset !== requestedProviderPreset
+          || latestEndpointKey !== requestedEndpointKey
+          || latestModel !== requestedModel
+        ) {
+          return;
+        }
         setAiValidationResult(result);
         commitSettings({
           ai: {
@@ -1848,12 +1932,20 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
     message.success('已恢复默认设置');
   }, [applyExternalZoomFactor, commitSettings, message, settingsRef]);
 
-  const finalizeClose = useCallback(() => {
+  const finalizeClose = useCallback((options?: { skipAiKeyPersist?: boolean }) => {
     if (closingInFlightRef.current) return;
     closingInFlightRef.current = true;
     void (async () => {
       try {
-        const keyOk = await flushAiApiKeyPersist({ skipModelDiscovery: true });
+        const currentAi = settingsRef.current?.ai ?? DEFAULT_AI_SETTINGS;
+        const unconfirmedEndpoint = aiEndpointNeedsKeyConfirmRef.current
+          || (
+            Boolean(aiSecretStatus?.hasKey)
+            && !doesEndpointMatchConfirmedKey(currentAi.providerPreset, currentAi.baseUrl)
+          );
+        const keyOk = (options?.skipAiKeyPersist || unconfirmedEndpoint)
+          ? true
+          : await flushAiApiKeyPersist({ skipModelDiscovery: true });
         const settingsOk = await flushPendingSaves();
         if (keyOk && settingsOk) {
           onClose();
@@ -1884,27 +1976,51 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
         closingInFlightRef.current = false;
       }
     })();
-  }, [flushAiApiKeyPersist, flushPendingSaves, modal, onClose]);
+  }, [
+    aiSecretStatus?.hasKey,
+    doesEndpointMatchConfirmedKey,
+    flushAiApiKeyPersist,
+    flushPendingSaves,
+    modal,
+    onClose,
+    settingsRef,
+  ]);
 
   const confirmBeforeClose = useCallback(() => {
     if (backupBusyRef.current || reloadingAfterMutationRef.current) {
       return false;
     }
+    const currentAi = settingsRef.current?.ai ?? DEFAULT_AI_SETTINGS;
+    const unconfirmedEndpoint = aiEndpointNeedsKeyConfirmRef.current
+      || (
+        Boolean(aiSecretStatus?.hasKey)
+        && !doesEndpointMatchConfirmedKey(currentAi.providerPreset, currentAi.baseUrl)
+      );
     const hasPendingWebSearchKeyDraft = aiWebSearchKeyDraft.trim().length > 0;
-    if (!hasPendingWebSearchKeyDraft) {
+    const hasUnsavedMainKeyDraft = (
+      unconfirmedEndpoint
+      && aiKeyDraftRef.current.trim().length > 0
+      && aiKeyDraftRef.current !== (aiCommittedKeyValueRef.current ?? '')
+    );
+    if (!hasPendingWebSearchKeyDraft && !hasUnsavedMainKeyDraft) {
       return true;
     }
     if (!closeConfirmRef.current) {
+      const content = hasUnsavedMainKeyDraft && hasPendingWebSearchKeyDraft
+        ? '输入的 API Key 和 Tavily 密钥尚未确认保存，关闭后将不会保留。'
+        : hasUnsavedMainKeyDraft
+          ? '新接口地址下的 API Key 尚未确认保存，关闭后将不会保留。'
+          : '输入的 Tavily 密钥尚未点击保存，关闭后将不会保留。';
       closeConfirmRef.current = modal.confirm({
         ...confirmModalClassNames,
         title: '密钥有未保存更改，是否直接关闭？',
-        content: '输入的 Tavily 密钥尚未点击保存，关闭后将不会保留。',
+        content,
         okText: '直接关闭',
         cancelText: '继续编辑',
         okType: 'danger',
         onOk: () => {
           closeConfirmRef.current = null;
-          finalizeClose();
+          finalizeClose({ skipAiKeyPersist: hasUnsavedMainKeyDraft });
         },
         onCancel: () => {
           closeConfirmRef.current = null;
@@ -1912,7 +2028,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
       });
     }
     return false;
-  }, [aiWebSearchKeyDraft, finalizeClose, modal]);
+  }, [aiSecretStatus?.hasKey, aiWebSearchKeyDraft, doesEndpointMatchConfirmedKey, finalizeClose, modal, settingsRef]);
 
   const handleRequestClose = useCallback(() => {
     if (confirmBeforeClose()) {
@@ -2475,20 +2591,32 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
                   showWebSearchKey={showWebSearchKey}
                   onCommit={commitSettings}
                   onAiKeyDraftChange={handleAiKeyDraftChange}
-                  onAiKeySaveClick={() => void flushAiApiKeyPersist({ showSavedToast: true })}
+                  onAiKeySaveClick={() => void flushAiApiKeyPersist({ showSavedToast: true, confirmBinding: true })}
                   onAiKeyClearClick={() => {
                     void flushAiApiKeyPersist({
                       showSavedToast: true,
                       forceClear: true,
                     });
                   }}
-                  onAiKeyBlur={() => void flushAiApiKeyPersist()}
-                  onAiKeyPressEnter={() => void flushAiApiKeyPersist()}
+                  onAiKeyBlur={() => {
+                    const currentAi = settingsRef.current?.ai ?? DEFAULT_AI_SETTINGS;
+                    if (
+                      aiEndpointNeedsKeyConfirmRef.current
+                      || (
+                        aiSecretStatus?.hasKey
+                        && !doesEndpointMatchConfirmedKey(currentAi.providerPreset, currentAi.baseUrl)
+                      )
+                    ) {
+                      return;
+                    }
+                    void flushAiApiKeyPersist();
+                  }}
+                  onAiKeyPressEnter={() => void flushAiApiKeyPersist({ confirmBinding: true })}
                   onValidateAiConnection={handleValidateAiConnection}
                   onRefreshModels={handleManualRefreshModels}
                   onAiProviderPresetChange={handleAiProviderPresetChange}
                   onAiBaseUrlCommit={handleAiBaseUrlCommit}
-                  onAiConfigFieldMutated={() => invalidateAiValidationState()}
+                  onAiConfigFieldMutated={() => invalidateAiValidationState({ cancelInFlight: true })}
                   onAiWebSearchKeyDraftChange={setAiWebSearchKeyDraft}
                   onToggleShowWebSearchKey={() => setShowWebSearchKey((prev) => !prev)}
                   onSaveWebSearchKey={() => void saveAIWebSearchKey()}

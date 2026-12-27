@@ -46,6 +46,8 @@ interface EditingMemoryDraft {
   content: string;
 }
 
+const MAX_FORGOTTEN_UNDO_STACK = 5;
+
 interface ForgottenMemoryUndoState {
   id: string;
   title: string;
@@ -271,7 +273,8 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
   const [showAllCommitments, setShowAllCommitments] = useState(false);
   const [editingMemory, setEditingMemory] = useState<EditingMemoryDraft | null>(null);
   const [confirmingForgetId, setConfirmingForgetId] = useState<string | null>(null);
-  const [forgottenUndo, setForgottenUndo] = useState<ForgottenMemoryUndoState | null>(null);
+  const [confirmingReenableId, setConfirmingReenableId] = useState<string | null>(null);
+  const [forgottenUndoStack, setForgottenUndoStack] = useState<ForgottenMemoryUndoState[]>([]);
 
   useEffect(() => {
     setVisibleMemoryLimit(MEMORIES_PAGE_SIZE);
@@ -377,6 +380,8 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
     }
 
     const editedText = (proposalDrafts[proposal.id] ?? proposal.proposedValue).trim();
+    const hasDraftEdit = proposal.id in proposalDrafts
+      && editedText !== proposal.proposedValue.trim();
     if (mode === 'edit' && !editedText) {
       return;
     }
@@ -388,7 +393,7 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
             decision: 'rejected',
             cooldownDays: 14,
           }
-        : mode === 'edit'
+        : mode === 'edit' || (mode === 'accept' && hasDraftEdit && Boolean(editedText))
           ? {
               proposalId: proposal.id,
               decision: 'accepted',
@@ -1118,6 +1123,7 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
                     (item) => typeof item.sourceExcerpt === 'string' && item.sourceExcerpt.trim().length > 0,
                   );
                   const isConfirmingForget = confirmingForgetId === memory.id;
+                  const isConfirmingReenable = confirmingReenableId === memory.id;
                   const isEditingThisMemory = editingMemory?.id === memory.id;
                   const isMemoryEnabled = memory.status === 'active';
 
@@ -1146,14 +1152,21 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
                               disabled={controlsBusy || !onUpdateMemory}
                               aria-label={`${isMemoryEnabled ? '停用' : '启用'}记忆 ${memory.title}`}
                               data-testid={`ai-memory-enable-${memory.id}`}
-                              onChange={(checked) =>
+                              onChange={(checked) => {
+                                if (checked && memory.status === 'invalidated') {
+                                  setConfirmingReenableId(memory.id);
+                                  return;
+                                }
+                                setConfirmingReenableId((current) =>
+                                  current === memory.id ? null : current,
+                                );
                                 runAction(`status:${memory.id}`, () =>
                                   onUpdateMemory?.({
                                     id: memory.id,
                                     status: checked ? 'active' : 'archived',
                                   }),
-                                )
-                              }
+                                );
+                              }}
                             />
                           </span>
                           <span className="aiwb-mem-status">
@@ -1353,12 +1366,58 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
                         ) : null}
                       </div>
 
+                      {isConfirmingReenable ? (
+                        <div
+                          className="aiwb-mem-confirm-bar"
+                          data-testid={`ai-memory-reenable-confirm-${memory.id}`}
+                        >
+                          <span className="aiwb-mem-confirm-bar__hint">
+                            这条记忆已失效，确认重新启用？
+                          </span>
+                          <div className="aiwb-mem-actions">
+                            <DSButton
+                              size="sm"
+                              intent="solid"
+                              mode="secondary"
+                              className="aiwb-mem-btn aiwb-mem-btn--ghost"
+                              icon={<FigmaIcon name="close" size={12} />}
+                              disabled={controlsBusy}
+                              onClick={() => setConfirmingReenableId(null)}
+                            >
+                              取消
+                            </DSButton>
+                            <DSButton
+                              size="sm"
+                              intent="themed"
+                              mode="primary"
+                              className="aiwb-mem-btn aiwb-mem-btn--primary"
+                              icon={<FigmaIcon name="check" size={12} />}
+                              disabled={controlsBusy || !onUpdateMemory}
+                              data-testid={`ai-memory-reenable-confirm-btn-${memory.id}`}
+                              onClick={() => {
+                                setConfirmingReenableId(null);
+                                runAction(`status:${memory.id}`, () =>
+                                  onUpdateMemory?.({
+                                    id: memory.id,
+                                    status: 'active',
+                                  }),
+                                );
+                              }}
+                            >
+                              确认启用
+                            </DSButton>
+                          </div>
+                        </div>
+                      ) : null}
+
                       {isConfirmingForget ? (
                         <div
                           className="aiwb-mem-confirm-bar"
                           data-testid={`ai-memory-forget-confirm-${memory.id}`}
                         >
-                          <span className="aiwb-mem-confirm-bar__hint">遗忘后可在下方撤销恢复</span>
+                          <span className="aiwb-mem-confirm-bar__hint">
+                            {onRestoreMemory ? '遗忘后可在下方撤销恢复' : '确认后将移除这条记忆'}
+                          </span>
                           <div className="aiwb-mem-actions">
                             <DSButton
                               size="sm"
@@ -1395,7 +1454,7 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
                                   }
                                   setConfirmingForgetId(null);
                                   if (onRestoreMemory) {
-                                    setForgottenUndo({
+                                    const entry: ForgottenMemoryUndoState = {
                                       id: memory.id,
                                       title: memory.title,
                                       ...(typeof res === 'object' && res !== null
@@ -1405,7 +1464,11 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
                                             previousInvalidAt: res.previousInvalidAt,
                                           }
                                         : {}),
-                                    });
+                                    };
+                                    setForgottenUndoStack((prev) => [
+                                      entry,
+                                      ...prev.filter((item) => item.id !== entry.id),
+                                    ].slice(0, MAX_FORGOTTEN_UNDO_STACK));
                                   }
                                 };
                                 let result: boolean | MemoryForgetResult | void | Promise<boolean | MemoryForgetResult | void>;
@@ -1456,7 +1519,7 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
                 ) : null}
               </div>
             )}
-            {forgottenUndo && onRestoreMemory ? (
+            {forgottenUndoStack.length > 0 && onRestoreMemory ? (
               <div
                 id="memory-undo-bar"
                 className="aiwb-mem-undo-bar"
@@ -1465,7 +1528,9 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
                 aria-live="polite"
               >
                 <span className="aiwb-mem-undo-bar__text">
-                  {`已遗忘「${forgottenUndo.title}」`}
+                  {forgottenUndoStack.length > 1
+                    ? `已遗忘「${forgottenUndoStack[0].title}」（另有 ${forgottenUndoStack.length - 1} 条可撤销）`
+                    : `已遗忘「${forgottenUndoStack[0].title}」`}
                 </span>
                 <div className="aiwb-mem-actions">
                   <DSButton
@@ -1477,7 +1542,7 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
                     icon={<UndoIcon size={12} />}
                     disabled={controlsBusy}
                     onClick={() => {
-                      const target = forgottenUndo;
+                      const target = forgottenUndoStack[0];
                       runAction(
                         `restore:${target.id}`,
                         () =>
@@ -1487,7 +1552,10 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
                             previousStatus: target.previousStatus,
                             previousInvalidAt: target.previousInvalidAt ?? null,
                           }),
-                        () => setForgottenUndo(null),
+                        () =>
+                          setForgottenUndoStack((prev) =>
+                            prev.filter((item) => item.id !== target.id),
+                          ),
                       );
                     }}
                   >
@@ -1497,7 +1565,7 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
                     type="button"
                     className="aiwb-mem-undo-bar__close"
                     aria-label="关闭撤销提示"
-                    onClick={() => setForgottenUndo(null)}
+                    onClick={() => setForgottenUndoStack([])}
                   >
                     <CloseIcon size={12} />
                   </button>

@@ -105,6 +105,13 @@ describe('StartupDotMatrixBackground', () => {
       };
     });
 
+    const rafCallbacks: FrameRequestCallback[] = [];
+    const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      rafCallbacks.push(cb);
+      return rafCallbacks.length;
+    });
+    const cafSpy = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {});
+
     try {
       const { container, unmount } = render(
         <div className="aiwb-startup-shell">
@@ -132,7 +139,12 @@ describe('StartupDotMatrixBackground', () => {
         value: 100,
       });
       arcCalls.length = 0;
+      // AI-129：连续滚动应合并到单帧 rAF 重绘。
       fireEvent.scroll(scrollEl);
+      fireEvent.scroll(scrollEl);
+      expect(rafSpy).toHaveBeenCalledTimes(1);
+      const pending = rafCallbacks.shift();
+      pending?.(16);
 
       const meanYAfterScroll = getEmblemMeanY();
       // 向上滚 100px 时徽标必须准确上移 100px（1:1 对齐，绝不出现 200px 的 2 倍偏移）。
@@ -140,6 +152,8 @@ describe('StartupDotMatrixBackground', () => {
 
       unmount();
     } finally {
+      rafSpy.mockRestore();
+      cafSpy.mockRestore();
       getContextSpy.mockRestore();
       rectSpy.mockRestore();
     }

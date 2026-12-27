@@ -29,7 +29,37 @@ export interface LocalRefGroup {
   kind: LocalRefKind;
   label: string;
   items: AIAttachedLocalRef[];
+  totalMatched?: number;
+  truncated?: boolean;
 }
+
+export interface LocalRefCatalogEntry {
+  ref: AIAttachedLocalRef;
+  sortTimeMs?: number;
+}
+
+export interface LocalRefFilteredResult {
+  groups: LocalRefGroup[];
+  totalShown: number;
+  totalMatched: number;
+  truncated: boolean;
+}
+
+const LOCAL_REF_DISPLAY_LIMITS: Record<LocalRefKind, number> = {
+  task: 20,
+  project: 15,
+  course: 15,
+  health: 20,
+  journal: 12,
+  note: 30,
+};
+
+const NOTES_DIR_CACHE_TTL_MS = 15_000;
+let notesDirCache: { fetchedAt: number; entries: LocalRefCatalogEntry[] } | null = null;
+
+export const clearLocalRefCatalogCache = (): void => {
+  notesDirCache = null;
+};
 
 const stripPlainText = (raw: string | undefined, maxLen = 120): string | undefined => {
   if (!raw || typeof raw !== 'string') {
@@ -48,18 +78,14 @@ const stripPlainText = (raw: string | undefined, maxLen = 120): string | undefin
 
 const flattenMarkdownNodes = (
   nodes: readonly FileNode[] | undefined,
-  output: AIAttachedLocalRef[],
-  limit = 30,
+  output: LocalRefCatalogEntry[],
 ): void => {
-  if (!nodes || output.length >= limit) {
+  if (!nodes) {
     return;
   }
   for (const node of nodes) {
-    if (output.length >= limit) {
-      return;
-    }
     if (!node.isLeaf && Array.isArray(node.children)) {
-      flattenMarkdownNodes(node.children, output, limit);
+      flattenMarkdownNodes(node.children, output);
       continue;
     }
     if (!node.isLeaf) {
@@ -75,10 +101,15 @@ const flattenMarkdownNodes = (
     const lastSlash = normalized.lastIndexOf('/');
     const folder = lastSlash > 0 ? normalized.slice(0, lastSlash) : undefined;
     output.push({
-      id: `note:${rawKey}`,
-      kind: 'note',
-      title: cleanTitle,
-      ...(folder ? { subtitle: folder } : {}),
+      ref: {
+        id: `note:${rawKey}`,
+        kind: 'note',
+        title: cleanTitle,
+        ...(folder ? { subtitle: folder } : {}),
+      },
+      ...(typeof node.mtimeMs === 'number' && Number.isFinite(node.mtimeMs)
+        ? { sortTimeMs: node.mtimeMs }
+        : {}),
     });
   }
 };
@@ -86,12 +117,18 @@ const flattenMarkdownNodes = (
 const WEEKDAY_LABELS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
 
 /**
- * 从当前本地数据快照与笔记目录只读聚合可引用的真实资料条目（零假数据、零新增 IPC）。
+ * 从当前本地数据快照与笔记目录只读聚合全量可引用条目（先过滤后截断展示，零假数据、零新增 IPC）。
+ * 笔记目录读取结果保留短 TTL 内存缓存，避免反复开关 `@引用` 触发全盘目录遍历。
  */
 export const loadLocalRefCatalog = async (
   logicalToday?: string,
+  options?: { allowLocalRecordsRead?: boolean; now?: number },
 ): Promise<AIAttachedLocalRef[]> => {
+  if (options?.allowLocalRecordsRead === false) {
+    return [];
+  }
   const refs: AIAttachedLocalRef[] = [];
+  const now = options?.now ?? Date.now();
 
   try {
     const db = await readRawDbSnapshot();
@@ -104,16 +141,12 @@ export const loadLocalRefCatalog = async (
           if (leftDate !== rightDate) {
             return rightDate.localeCompare(leftDate);
           }
-          return (right.updatedAt || '').localeCompare(left.updatedAt || '');
+          return (Date.parse(right.updatedAt || '') || 0) - (Date.parse(left.updatedAt || '') || 0);
         });
 
-      let taskCount = 0;
-      let projectCount = 0;
       for (const task of activeTasks) {
         const isProject = Boolean(task.progressConfig);
         if (isProject && task.progressConfig) {
-          if (projectCount >= 15) continue;
-          projectCount += 1;
           const progressText =
             typeof task.progressConfig.currentCount === 'number' && typeof task.progressConfig.total === 'number'
               ? `${task.progressConfig.currentCount}/${task.progressConfig.total} ${task.progressConfig.unit || ''}`.trim()
@@ -129,8 +162,6 @@ export const loadLocalRefCatalog = async (
             ...(task.description ? { excerpt: stripPlainText(task.description, 100) } : {}),
           });
         } else {
-          if (taskCount >= 20) continue;
-          taskCount += 1;
           const statusLabel =
             task.status === 'completed'
               ? '已完成'
@@ -152,8 +183,7 @@ export const loadLocalRefCatalog = async (
       }
 
       const activeCourses = (Array.isArray(db.courses) ? db.courses : [])
-        .filter((course) => course && !course.deletedAt)
-        .slice(0, 15);
+        .filter((course) => course && !course.deletedAt);
       for (const course of activeCourses) {
         const firstSlot = Array.isArray(course.schedule) ? course.schedule[0] : undefined;
         const slotText = firstSlot
@@ -170,8 +200,7 @@ export const loadLocalRefCatalog = async (
 
       const sleepRecords = (Array.isArray(db.sleepRecords) ? db.sleepRecords : [])
         .filter((record) => record && !record.deletedAt)
-        .sort((left, right) => (right.date || '').localeCompare(left.date || ''))
-        .slice(0, 7);
+        .sort((left, right) => (right.date || '').localeCompare(left.date || ''));
       for (const record of sleepRecords) {
         const hours = typeof record.duration === 'number'
           ? `${(record.duration / 60).toFixed(1)}h`
@@ -189,8 +218,7 @@ export const loadLocalRefCatalog = async (
 
       const dietRecords = (Array.isArray(db.dietRecords) ? db.dietRecords : [])
         .filter((record) => record && !record.deletedAt)
-        .sort((left, right) => (right.date || '').localeCompare(left.date || ''))
-        .slice(0, 8);
+        .sort((left, right) => (right.date || '').localeCompare(left.date || ''));
       for (const record of dietRecords) {
         refs.push({
           id: `health:diet:${record.id}`,
@@ -203,8 +231,7 @@ export const loadLocalRefCatalog = async (
 
       const waterRecords = (Array.isArray(db.waterRecords) ? db.waterRecords : [])
         .filter((record) => record && !record.deletedAt)
-        .sort((left, right) => (right.date || '').localeCompare(left.date || ''))
-        .slice(0, 5);
+        .sort((left, right) => (right.date || '').localeCompare(left.date || ''));
       for (const record of waterRecords) {
         refs.push({
           id: `health:water:${record.id}`,
@@ -219,8 +246,7 @@ export const loadLocalRefCatalog = async (
       const journalEntries = Object.entries(journalsObj)
         .map(([key, entry]) => ({ key, entry }))
         .filter(({ entry }) => entry && stripPlainText(entry.lifeLog, 10))
-        .sort((left, right) => (right.entry.date || right.key).localeCompare(left.entry.date || left.key))
-        .slice(0, 12);
+        .sort((left, right) => (right.entry.date || right.key).localeCompare(left.entry.date || left.key));
       for (const { key, entry } of journalEntries) {
         const dateText = entry.date || key;
         const snippet = stripPlainText(entry.lifeLog, 100);
@@ -239,10 +265,27 @@ export const loadLocalRefCatalog = async (
   }
 
   try {
-    if (typeof window !== 'undefined' && typeof window.notesAPI?.readDir === 'function') {
+    if (notesDirCache && now - notesDirCache.fetchedAt < NOTES_DIR_CACHE_TTL_MS) {
+      for (const entry of notesDirCache.entries) {
+        refs.push(entry.ref);
+      }
+    } else if (typeof window !== 'undefined' && typeof window.notesAPI?.readDir === 'function') {
       const res = await window.notesAPI.readDir();
       if (res?.success && Array.isArray(res.data)) {
-        flattenMarkdownNodes(res.data, refs, refs.length + 30);
+        const noteEntries: LocalRefCatalogEntry[] = [];
+        flattenMarkdownNodes(res.data, noteEntries);
+        noteEntries.sort((left, right) => {
+          const lm = left.sortTimeMs ?? -1;
+          const rm = right.sortTimeMs ?? -1;
+          if (lm !== rm) {
+            return rm - lm;
+          }
+          return left.ref.title.localeCompare(right.ref.title);
+        });
+        notesDirCache = { fetchedAt: now, entries: noteEntries };
+        for (const entry of noteEntries) {
+          refs.push(entry.ref);
+        }
       }
     }
   } catch {
@@ -252,16 +295,29 @@ export const loadLocalRefCatalog = async (
   return refs;
 };
 
-export const filterAndGroupLocalRefs = (
+const getRefMatchScore = (item: AIAttachedLocalRef, keyword: string): number => {
+  if (!keyword) {
+    return 0;
+  }
+  const title = item.title.toLowerCase();
+  if (title === keyword) return 4;
+  if (title.startsWith(keyword)) return 3;
+  if (title.includes(keyword)) return 2;
+  return 1;
+};
+
+export const filterAndGroupLocalRefsWithMeta = (
   refs: readonly AIAttachedLocalRef[],
   query: string,
-): LocalRefGroup[] => {
+): LocalRefFilteredResult => {
   const keyword = query.trim().toLowerCase();
-  const buckets = new Map<LocalRefKind, AIAttachedLocalRef[]>();
+  const buckets = new Map<LocalRefKind, Array<{ item: AIAttachedLocalRef; score: number; order: number }>>();
   for (const kind of LOCAL_REF_KIND_ORDER) {
     buckets.set(kind, []);
   }
-  for (const item of refs) {
+  for (let i = 0; i < refs.length; i += 1) {
+    const item = refs[i];
+    let score = 0;
     if (keyword) {
       const haystack = [item.title, item.subtitle, item.date, item.excerpt, LOCAL_REF_KIND_META[item.kind].label]
         .filter(Boolean)
@@ -270,17 +326,48 @@ export const filterAndGroupLocalRefs = (
       if (!haystack.includes(keyword)) {
         continue;
       }
+      score = getRefMatchScore(item, keyword);
     }
     const list = buckets.get(item.kind);
     if (list) {
-      list.push(item);
+      list.push({ item, score, order: i });
     }
   }
-  return LOCAL_REF_KIND_ORDER
-    .map((kind) => ({
+
+  let totalShown = 0;
+  let totalMatched = 0;
+  let truncated = false;
+
+  const groups: LocalRefGroup[] = [];
+  for (const kind of LOCAL_REF_KIND_ORDER) {
+    const matched = buckets.get(kind) ?? [];
+    if (matched.length === 0) {
+      continue;
+    }
+    if (keyword) {
+      matched.sort((left, right) => right.score - left.score || left.order - right.order);
+    }
+    const limit = LOCAL_REF_DISPLAY_LIMITS[kind];
+    const kindTruncated = matched.length > limit;
+    const sliced = kindTruncated ? matched.slice(0, limit) : matched;
+    totalMatched += matched.length;
+    totalShown += sliced.length;
+    if (kindTruncated) {
+      truncated = true;
+    }
+    groups.push({
       kind,
       label: LOCAL_REF_KIND_META[kind].label,
-      items: buckets.get(kind) ?? [],
-    }))
-    .filter((group) => group.items.length > 0);
+      items: sliced.map((entry) => entry.item),
+      totalMatched: matched.length,
+      truncated: kindTruncated,
+    });
+  }
+
+  return { groups, totalShown, totalMatched, truncated };
 };
+
+export const filterAndGroupLocalRefs = (
+  refs: readonly AIAttachedLocalRef[],
+  query: string,
+): LocalRefGroup[] => filterAndGroupLocalRefsWithMeta(refs, query).groups;

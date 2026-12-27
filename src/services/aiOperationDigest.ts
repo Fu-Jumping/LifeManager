@@ -1,4 +1,4 @@
-import { formatToolDisplayName } from '../shared/ai/userFacingCopy';
+import { formatToolDisplayName, redactSensitiveText } from '../shared/ai/userFacingCopy';
 import { formatLocalDateFromIso } from '../utils/logicalDate';
 import type {
   AIReflectionOperationDigest,
@@ -43,7 +43,7 @@ export const buildAIOperationDigest = (
 
   const items: AIReflectionOperationDigestItem[] = weekExecutions.map((execution) => ({
     commandLabel: resolveCommandLabel(execution.commandName),
-    resultSummary: execution.resultSummary,
+    resultSummary: redactSensitiveText(execution.resultSummary),
     executedAt: execution.executedAt,
     executor: execution.executor,
     undone: Boolean(execution.undoneAt),

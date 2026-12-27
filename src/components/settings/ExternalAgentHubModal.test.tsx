@@ -337,6 +337,9 @@ describe('ExternalAgentHubModal', () => {
     });
 
     fireEvent.click(screen.getByRole('button', { name: '强制收回并还原' }));
+    const forceAbortModal = await screen.findByTestId('external-agent-force-abort-modal');
+    expect(forceAbortMock).not.toHaveBeenCalled();
+    fireEvent.click(within(forceAbortModal).getByTestId('external-agent-force-abort-confirm'));
     await waitFor(() => {
       expect(forceAbortMock).toHaveBeenCalledTimes(1);
     });
@@ -916,6 +919,124 @@ describe('ExternalAgentHubModal', () => {
       expect(document.activeElement).toBe(undoBtn);
     } finally {
       vi.useRealTimers();
+    }
+  });
+
+  it('AI-135 & AI-136: avoids fake elevated defaults when policies missing, buffers early leaseState, skips stale batchId event, and refreshes batches after deferred approval', async () => {
+    let leaseListener: ((state: ExternalAgentLeaseState) => void) | undefined;
+    let resolveStatus: ((value: ExternalBridgeStatusSnapshot) => void) | undefined;
+    const listBatchesMock = vi.fn(async () => createBatches());
+    const approveDeferredMock = vi.fn(async () => ({
+      ok: true,
+      batchId: 'batch-defer',
+      leaseState: createLeaseState({ mode: 'idle' }),
+    }));
+    const forceAbortMock = vi.fn(async () => ({
+      ok: true,
+      restored: true,
+      // 刻意不返回 batchId，验证不得回退派发旧 leaseState.batchId
+    }));
+
+    const partialStatus = createStatus({
+      leaseState: createLeaseState({
+        mode: 'active_write_lease',
+        batchId: 'stale-lease-batch',
+        clientId: 'claude',
+      }),
+      clientPolicies: {
+        antigravity: createPolicies().antigravity,
+      } as Record<ExternalClientId, BridgeClientPolicy>,
+    });
+
+    Object.defineProperty(window, 'electronAPI', {
+      configurable: true,
+      value: {
+        externalAgentGetStatus: vi.fn(
+          () => new Promise<ExternalBridgeStatusSnapshot>((resolve) => {
+            resolveStatus = resolve;
+          }),
+        ),
+        externalAgentListAuditBatches: listBatchesMock,
+        externalAgentSubscribeLeaseState: vi.fn((cb: (state: ExternalAgentLeaseState) => void) => {
+          leaseListener = cb;
+          return () => {
+            leaseListener = undefined;
+          };
+        }),
+        externalAgentApproveDeferredWrite: approveDeferredMock,
+        externalAgentForceAbortLease: forceAbortMock,
+      },
+    });
+
+    const undoneEvents: string[] = [];
+    const onUndone = (event: Event) => {
+      const id = (event as CustomEvent<{ batchId?: string } | undefined>).detail?.batchId;
+      if (id) undoneEvents.push(id);
+    };
+    window.addEventListener(EXTERNAL_AGENT_BATCH_UNDONE_EVENT, onUndone as EventListener);
+    try {
+      render(<ExternalAgentHubModal open onClose={vi.fn()} />);
+
+      // 初始化快照返回前先推送 leaseState（应被暂存并在快照到达后保留）
+      act(() => {
+        leaseListener?.(
+          createLeaseState({
+            mode: 'deferred_focus_active',
+            batchId: 'early-batch',
+            clientId: 'claude',
+            clientDisplayName: 'Claude',
+          }),
+        );
+      });
+      await act(async () => {
+        resolveStatus?.(partialStatus);
+        await Promise.resolve();
+      });
+
+      // 缺失策略的客户端禁用开关与权限，不伪造 enabled=true / write_r2_trusted_snapshot
+      const codexSwitch = await screen.findByRole('switch', { name: 'Codex 启用开关' });
+      expect(codexSwitch).toBeDisabled();
+      expect(codexSwitch).toHaveAttribute('aria-checked', 'false');
+      expect(screen.getAllByText('状态未知，暂不可用').length).toBeGreaterThanOrEqual(1);
+
+      // 缺 externalAgentUpdateClientPolicy 时不乐观更新已有客户端开关
+      const antigravitySwitch = screen.getByRole('switch', { name: 'Antigravity 启用开关' });
+      expect(antigravitySwitch).toHaveAttribute('aria-checked', 'true');
+      fireEvent.click(antigravitySwitch);
+      expect(antigravitySwitch).toHaveAttribute('aria-checked', 'true');
+      expect(await screen.findByRole('alert')).toHaveTextContent('暂不可用');
+
+      // 切到实时观战，确认暂存的 deferred_focus_active 已生效
+      fireEvent.click(screen.getByRole('tab', { name: '实时观战' }));
+      const spectatorPanel = await screen.findByRole('tabpanel', { name: '实时观战' });
+      expect(await within(spectatorPanel).findByText('等待放行延后写入')).toBeInTheDocument();
+
+      const batchesCallsBeforeApprove = listBatchesMock.mock.calls.length;
+      fireEvent.click(screen.getByRole('button', { name: '放行延后写入' }));
+      await waitFor(() => {
+        expect(approveDeferredMock).toHaveBeenCalledWith(true);
+        expect(listBatchesMock.mock.calls.length).toBeGreaterThan(batchesCallsBeforeApprove);
+      });
+
+      // 再次推送可强退态，确认强制收回无 batchId 时不误发 stale batchId
+      act(() => {
+        leaseListener?.(
+          createLeaseState({
+            mode: 'active_write_lease',
+            batchId: 'stale-lease-batch',
+            clientId: 'claude',
+          }),
+        );
+      });
+      fireEvent.click(screen.getByRole('button', { name: '强制收回并还原' }));
+      const confirmModal = await screen.findByTestId('external-agent-force-abort-modal');
+      fireEvent.click(within(confirmModal).getByTestId('external-agent-force-abort-confirm'));
+      await waitFor(() => {
+        expect(forceAbortMock).toHaveBeenCalledTimes(1);
+      });
+      expect(undoneEvents).toEqual([]);
+    } finally {
+      window.removeEventListener(EXTERNAL_AGENT_BATCH_UNDONE_EVENT, onUndone as EventListener);
     }
   });
 });

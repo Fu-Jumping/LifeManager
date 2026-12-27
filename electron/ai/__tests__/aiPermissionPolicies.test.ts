@@ -2,7 +2,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { DBData } from '../../../src/types';
 import { mergeSettings } from '../../../src/shared/settings';
-import { wrapToolWithPermissionPolicy } from '../agentRuntimeService';
+import { createAIAgentService, wrapToolWithPermissionPolicy } from '../agentRuntimeService';
+import { LOCAL_RECORDS_READ_TOOLS } from '../tools/riskPolicy';
 import {
   DEFAULT_AGENT_SYSTEM_PROMPT,
   formatAttachedLocalRefsTailContext,
@@ -94,6 +95,41 @@ describe('Wave 0 AI permission policies (A-18) and @ref tail context (A-19)', ()
       code: 'permission_denied',
     });
     expect(await settingsRead.execute({}, makeCtx())).toMatchObject({ kind: 'ok' });
+  });
+
+  it('blocks every LOCAL_RECORDS_READ_TOOLS entry including signatureTools when allowLocalRecordsRead is false (AI-012)', async () => {
+    const db = makeBaseDB({ allowLocalRecordsRead: false });
+    const service = createAIAgentService({
+      getSnapshot: () => db,
+      mutateDB: async (mutator) => mutator(db).result,
+      getSqliteDatabase: () => null,
+      getNotesRoot: () => '.',
+      getApiKey: () => 'sk-test-key',
+    });
+    const bus = service.getToolBus();
+    const minimalArgsByTool: Record<string, Record<string, unknown>> = {
+      'records.query': { collection: 'tasks' },
+      'records.search_fulltext': { query: '高数' },
+      'journal.read_range': { startDate: '2026-12-01', endDate: '2026-12-10' },
+      'context.get_daily_snapshot': { date: '2026-12-27' },
+      'reflectionLetters.list': {},
+      'dietFavorites.list': {},
+      'focus.get_live_snapshot': {},
+      'taskOccurrences.list': { dateRange: { start: '2026-12-01', end: '2026-12-10' } },
+      'chat.search_history': { query: '你好' },
+      'patterns.correlate': { dimensions: ['sleep', 'mood'] },
+      'planning.get_energy_budget': { startDate: '2026-12-27', endDate: '2026-12-27' },
+    };
+    for (const toolName of LOCAL_RECORDS_READ_TOOLS) {
+      const outcome = await bus.executeToolCall(
+        { id: `call-${toolName}`, name: toolName, args: minimalArgsByTool[toolName] ?? {} },
+        makeCtx({ currentToolCallId: `call-${toolName}` }),
+      );
+      expect(outcome, `expected ${toolName} to be blocked when allowLocalRecordsRead=false`).toMatchObject({
+        kind: 'blocked',
+        code: 'permission_denied',
+      });
+    }
   });
 
   it('blocks notes write tools when notesReadOnly is true while allowing notes read tools', async () => {

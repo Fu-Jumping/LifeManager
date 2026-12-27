@@ -1,12 +1,23 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
+import path from 'node:path';
 import type { DBData } from '../../../src/types';
-import type { AgentExpectedVersion } from '../../../src/types/aiAgent';
+import type { AgentExpectedVersion, AgentPendingActionDraft } from '../../../src/types/aiAgent';
+import { readNotesMetaFromRoot } from '../../shared/notesFsCore';
 import type { AgentMemoryRepository } from '../../storage/agentMemoryRepository';
 import { computeMemoryItemFingerprint } from '../tools/agentUndo';
 import { captureExpectedVersions, verifyExpectedVersions } from '../tools/hitlGate';
 import { assertRealRelativePathSafe } from '../tools/notes/notesSecurity';
-import { MAX_NOTE_FILE_BYTES, resolveSafeNotesTarget } from '../tools/notesTools';
+import {
+  collectMarkdownFilesRecursive,
+  computeSha256,
+  MAX_NOTE_FILE_BYTES,
+  NoteFileTooLargeError,
+  pathExists,
+  readMetaEntryForPosixPath,
+  readTrashManifests,
+  resolveSafeNotesTarget,
+} from '../tools/notesTools';
 import type { VerifyExpectedVersionsResult } from '../agent/runPreflight';
 
 export interface OccVersionServiceDeps {
@@ -26,6 +37,7 @@ export interface OccVersionService {
   refreshForPending: (
     expectedVersions: readonly AgentExpectedVersion[],
   ) => Promise<AgentExpectedVersion[]>;
+  refreshCustomOccToken: (draft: AgentPendingActionDraft) => Promise<string | undefined>;
 }
 
 type OccNoteInspectionResult =
@@ -218,10 +230,128 @@ export const createOccVersionService = (deps: OccVersionServiceDeps): OccVersion
     return refreshed;
   };
 
+  const computePathTreeFingerprint = async (
+    targetAbs: string,
+    rootAbs: string,
+  ): Promise<string> => {
+    try {
+      const st = await fs.lstat(targetAbs);
+      if (st.isSymbolicLink()) {
+        return 'invalid';
+      }
+      const realRoot = await fs.realpath(rootAbs);
+      const realTarget = await fs.realpath(targetAbs);
+      if (!assertRealRelativePathSafe(realRoot, realTarget).ok) {
+        return 'invalid';
+      }
+      const files = await collectMarkdownFilesRecursive(targetAbs, rootAbs, realRoot);
+      const entries = files
+        .map((f) => [f.relativePath, f.contentHash])
+        .sort((a, b) => a[0].localeCompare(b[0]));
+      return computeSha256(JSON.stringify({ type: st.isDirectory() ? 'dir' : 'file', entries }));
+    } catch (error) {
+      if (error instanceof NoteFileTooLargeError) {
+        return 'invalid';
+      }
+      return 'missing';
+    }
+  };
+
+  const refreshCustomOccToken = async (
+    draft: AgentPendingActionDraft,
+  ): Promise<string | undefined> => {
+    const args = draft.args ?? {};
+    switch (draft.toolName) {
+      case 'notes.meta_set': {
+        const relativePath = typeof args.relativePath === 'string' ? args.relativePath : '';
+        if (!relativePath) return 'invalid';
+        const res = await resolveSafeNotesTarget(
+          { getNotesRoot: deps.resolveNotesRoot },
+          relativePath,
+          { requireMarkdown: true },
+        );
+        if (!res.ok) return 'invalid';
+        const liveMeta = await readNotesMetaFromRoot(res.rootPath);
+        return computeSha256(JSON.stringify(readMetaEntryForPosixPath(liveMeta, res.relativePath)));
+      }
+      case 'notes.create_dir': {
+        const relativePath = typeof args.relativePath === 'string' ? args.relativePath : '';
+        if (!relativePath) return 'invalid';
+        const res = await resolveSafeNotesTarget(
+          { getNotesRoot: deps.resolveNotesRoot },
+          relativePath,
+          { requireMarkdown: false },
+        );
+        if (!res.ok) return 'invalid';
+        return (await pathExists(res.resolvedPath)) ? 'exists' : 'absent';
+      }
+      case 'notes.rename':
+      case 'notes.move': {
+        const sourcePath = typeof args.sourcePath === 'string' ? args.sourcePath : '';
+        const targetPath = typeof args.targetPath === 'string' ? args.targetPath : '';
+        if (!sourcePath || !targetPath) return 'invalid';
+        const srcRes = await resolveSafeNotesTarget(
+          { getNotesRoot: deps.resolveNotesRoot },
+          sourcePath,
+          { requireMarkdown: false },
+        );
+        const dstRes = await resolveSafeNotesTarget(
+          { getNotesRoot: deps.resolveNotesRoot },
+          targetPath,
+          { requireMarkdown: false },
+        );
+        if (!srcRes.ok || !dstRes.ok) return 'invalid';
+        const srcFp = await computePathTreeFingerprint(srcRes.resolvedPath, srcRes.rootPath);
+        const dstExists = await pathExists(dstRes.resolvedPath);
+        return computeSha256(JSON.stringify({ srcFp, dstExists }));
+      }
+      case 'notes.soft_delete': {
+        const relativePath = typeof args.relativePath === 'string' ? args.relativePath : '';
+        if (!relativePath) return 'invalid';
+        const res = await resolveSafeNotesTarget(
+          { getNotesRoot: deps.resolveNotesRoot },
+          relativePath,
+          { requireMarkdown: false },
+        );
+        if (!res.ok) return 'invalid';
+        return computePathTreeFingerprint(res.resolvedPath, res.rootPath);
+      }
+      case 'notes.restore': {
+        const rootPath = path.resolve(await deps.resolveNotesRoot());
+        const manifests = await readTrashManifests(rootPath);
+        const trashId = typeof args.trashId === 'string' ? args.trashId : undefined;
+        const requestedRel = typeof args.relativePath === 'string' ? args.relativePath : undefined;
+        const hit = trashId
+          ? manifests.find((item) => item.manifest.trashId === trashId)
+          : manifests.find((item) => item.manifest.relativePath === requestedRel);
+        if (!hit) return 'trash-missing';
+        const restoreRelInput =
+          (typeof args.targetPath === 'string' ? args.targetPath : undefined)
+          ?? hit.manifest.relativePath;
+        const targetRes = await resolveSafeNotesTarget(
+          { getNotesRoot: deps.resolveNotesRoot },
+          restoreRelInput,
+          { requireMarkdown: hit.manifest.targetType === 'file' },
+        );
+        if (!targetRes.ok) return 'invalid';
+        const dstExists = await pathExists(targetRes.resolvedPath);
+        const payloadExists = await pathExists(hit.payloadPath);
+        return computeSha256(JSON.stringify({
+          trashId: hit.manifest.trashId,
+          dstExists,
+          payloadExists,
+        }));
+      }
+      default:
+        return undefined;
+    }
+  };
+
   return {
     readNoteContentHash,
     readMemoryVersion,
     verifyForResume,
     refreshForPending,
+    refreshCustomOccToken,
   };
 };

@@ -749,4 +749,174 @@ describe('buildWeeklyReflectionPack excludedDomains', () => {
     expect(pack.lastWeek?.actionTitle).toBe('每天 23:00 前放下手机');
     expect(pack.lastWeek?.audit.notDoneItems).toEqual(['每天 23:00 前放下手机']);
   });
+
+  it('AI-047: handles multi-domain exclusion lists, oral synonyms, whitelist scoping, and strips excluded data from pack', () => {
+    expect(detectReflectionExcludedDomains('帮我做本周复盘，别提饮食、饮水、睡眠')).toEqual(
+      expect.arrayContaining(['diet', 'water', 'sleep']),
+    );
+    expect(detectReflectionExcludedDomains('不要写睡眠、任务和专注')).toEqual(
+      expect.arrayContaining(['sleep', 'task', 'focus']),
+    );
+    expect(detectReflectionExcludedDomains('别提熬夜和作息')).toEqual(['sleep']);
+    expect(detectReflectionExcludedDomains('别提喝了多少水')).toEqual(['water']);
+    expect(detectReflectionExcludedDomains('别提早饭午饭')).toEqual(
+      expect.arrayContaining(['diet', 'water']),
+    );
+    expect(detectReflectionExcludedDomains('别提睡眠，但是要复盘专注')).toEqual(['sleep']);
+    expect(detectReflectionExcludedDomains('只复盘任务和专注')).toEqual(
+      expect.arrayContaining(['sleep', 'diet', 'water', 'habit', 'journal']),
+    );
+    expect(detectReflectionExcludedDomains('只复盘任务和专注')).not.toContain('task');
+    expect(detectReflectionExcludedDomains('只复盘任务和专注')).not.toContain('focus');
+
+    const snapshot: DBData = {
+      ...createBaseSnapshot(),
+      sleepRecords: [
+        {
+          id: 'sleep-1',
+          date: '2026-03-10',
+          bedTime: '01:00',
+          wakeTime: '07:00',
+          duration: 360,
+          quality: 3,
+          tags: [],
+          createdAt: '2026-03-10T00:00:00.000Z',
+          updatedAt: '2026-03-10T00:00:00.000Z',
+        },
+      ],
+      aiMemoryCards: [
+        {
+          id: 'card-sleep',
+          kind: 'routine',
+          title: '本周尝试 23:30 前入睡',
+          summary: '',
+          status: 'active',
+          confidence: 0.8,
+          riskLevel: 'low',
+          sourceRefs: [],
+          createdAt: '2026-03-08T00:00:00.000Z',
+          updatedAt: '2026-03-08T00:00:00.000Z',
+          deletedAt: null,
+          lastConfirmedAt: null,
+          lastUsedAt: null,
+        },
+        {
+          id: 'card-focus',
+          kind: 'effective_method',
+          title: '上午专注更高效',
+          summary: '',
+          status: 'active',
+          confidence: 0.9,
+          riskLevel: 'low',
+          sourceRefs: [],
+          createdAt: '2026-03-08T00:00:00.000Z',
+          updatedAt: '2026-03-08T00:00:00.000Z',
+          deletedAt: null,
+          lastConfirmedAt: null,
+          lastUsedAt: null,
+        },
+      ],
+      reflectionLetters: [
+        {
+          id: 'letter-prev',
+          weekStart: '2026-03-02',
+          weekEnd: '2026-03-08',
+          generatedAt: '2026-03-08T20:00:00.000Z',
+          observations: [],
+          suggestedAction: {
+            title: '本周尝试 23:30 前入睡',
+            status: 'suggested',
+          },
+          encouragement: '加油',
+          privacyLevel: 'S1-local',
+          derivedFrom: ['sleepRecords'],
+          createdAt: '2026-03-08T20:00:00.000Z',
+          updatedAt: '2026-03-08T20:00:00.000Z',
+          deletedAt: null,
+        },
+      ],
+    };
+
+    const pack = buildWeeklyReflectionPack(snapshot, {
+      weekStart: WEEK_START,
+      weekEnd: WEEK_END,
+      excludedDomains: ['sleep'],
+    });
+    expect(pack.coverage.sleep).toBe(0);
+    expect(pack.derivedFrom).not.toContain('sleepRecords');
+    expect(pack.sleepSummary).toBe('（本次复盘已按用户要求排除该维度）');
+    expect(pack.memoryCardTitles).toEqual(['上午专注更高效']);
+    expect(pack.lastWeek).toBeNull();
+  });
+
+  it('AI-132: ignores negated count claims during reflection number verification', () => {
+    const pack: WeeklyReflectionPack = {
+      ...buildWeeklyReflectionPack(createBaseSnapshot(), {
+        weekStart: WEEK_START,
+        weekEnd: WEEK_END,
+      }),
+      waterSummary: '本周饮水记录天数 7，达标 3 天，平均摄入量 1800ml',
+      dietSummary: '本周早餐有记录 3 天，午餐有记录 5 天，晚餐有记录 6 天，加餐 1 次',
+    };
+
+    expect(
+      verifyReflectionLetterNumbers(
+        '本周饮水未达标 4 天，达标 3 天；早餐漏记 4 天，有记录 3 天；加餐漏记 2 次，实际加餐 1 次。',
+        pack,
+      ),
+    ).toEqual([]);
+  });
+
+  it('AI-134: falls back to previousConfirmedTaskId when confirmedTaskId is empty on regenerated letter', () => {
+    const snapshot: DBData = {
+      ...createBaseSnapshot(),
+      tasks: [
+        {
+          id: 'task-prev-bound',
+          title: '前一版已写入任务',
+          status: 'completed',
+          isDailyPlan: false,
+          timeSpent: 0,
+          planDate: '2026-03-09',
+          startDate: '2026-03-09',
+          createdAt: '2026-03-08T18:00:00.000Z',
+          updatedAt: '2026-03-09T18:00:00.000Z',
+        },
+      ],
+      reflectionLetters: [
+        {
+          id: 'letter-replaced',
+          weekStart: '2026-03-02',
+          weekEnd: '2026-03-08',
+          generatedAt: '2026-03-08T22:00:00.000Z',
+          observations: [],
+          suggestedAction: {
+            title: '新版未确认建议',
+            status: 'suggested',
+            previousConfirmedTaskId: 'task-prev-bound',
+          },
+          encouragement: '加油',
+          privacyLevel: 'S1-local',
+          derivedFrom: ['tasks'],
+          createdAt: '2026-03-08T22:00:00.000Z',
+          updatedAt: '2026-03-08T22:00:00.000Z',
+          deletedAt: null,
+        },
+      ],
+    };
+
+    const pack = buildWeeklyReflectionPack(snapshot, {
+      weekStart: WEEK_START,
+      weekEnd: WEEK_END,
+    });
+    expect(pack.lastWeek?.confirmedTaskId).toBe('task-prev-bound');
+    expect(pack.lastWeek?.taskStatus).toBe('completed');
+    expect(pack.lastWeek?.audit).toMatchObject({
+      total: 1,
+      confirmedCount: 1,
+      completedCount: 1,
+      notDoneItems: [],
+      aiUndoneItems: [],
+    });
+  });
 });

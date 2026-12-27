@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { render, screen } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentMiniChartSpec } from '../../types/aiWorkbench';
@@ -390,5 +390,35 @@ describe('ChatMiniChartBlock', () => {
       series: [{ key: 'day', label: '同键冲突' }],
       data: [{ day: '01' }],
     }))).toBeNull();
+  });
+
+  it('re-checks visibility and mounts chart when ancestor removes aria-hidden without resizing (AI-192)', async () => {
+    const wrapper = document.createElement('div');
+    wrapper.setAttribute('aria-hidden', 'true');
+    document.body.appendChild(wrapper);
+
+    const spec: AgentMiniChartSpec = {
+      title: '恢复可见图表',
+      kind: 'bar',
+      xKey: 'day',
+      series: [{ key: 'ml', label: '饮水' }],
+      data: [{ day: '周一', ml: 1500 }],
+    };
+
+    try {
+      const { unmount } = render(<ChatMiniChartBlock spec={spec} />, { container: wrapper });
+      expect(screen.queryByTestId('recharts-responsive')).toBeNull();
+
+      act(() => {
+        wrapper.removeAttribute('aria-hidden');
+      });
+      await waitFor(() => {
+        expect(screen.getByTestId('recharts-responsive')).toBeInTheDocument();
+      });
+
+      unmount();
+    } finally {
+      wrapper.remove();
+    }
   });
 });

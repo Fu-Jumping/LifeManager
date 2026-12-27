@@ -14,7 +14,17 @@ import type {
   AgentUndoInput,
   AgentUndoResult,
 } from '../../src/types/aiAgent';
-import { getMainDB, getMainSqliteDatabase, mutateMainDB } from '../db';
+import {
+  getDBGenerationSnapshot,
+  getMainDB,
+  getMainSqliteDatabase,
+  mutateMainDB,
+} from '../db';
+import type { ReflectionPackDomain } from '../../src/services/weeklyReflectionPack';
+import {
+  clearFtsRecordsRebuildPending,
+  hasFtsRecordsRebuildPending,
+} from '../storage/schema';
 import { formatSkillDisplayName } from '../../src/shared/ai/userFacingCopy';
 import { ensureRootExists, isNotesFtsInitialized } from '../notes';
 import type { FocusFloatingWindowManager } from '../focusFloatingWindow';
@@ -136,6 +146,10 @@ export interface CreateAIAgentServiceDeps {
   generateReflectionLetter?: (input: {
     weekStart?: string;
     weekEnd?: string;
+    userRequest?: string;
+    excludedDomains?: ReflectionPackDomain[];
+    signal?: AbortSignal;
+    runId?: string;
   }) => Promise<unknown>;
 }
 
@@ -165,8 +179,16 @@ const HIGH_STEP_BUDGET_SKILLS = new Set<string>([
 const HIGH_STEP_BUDGET_MIN_STEPS = 12;
 const MAX_EPHEMERAL_PENDING_RUNS = 200;
 const MAX_SESSION_STICKY_CACHE = 64;
-const SESSION_SKILL_DEDUP_TURN_WINDOW = 6;
 const INCOGNITO_SESSION_PREFIX = 'incognito:';
+const EMPTY_SESSION_LOCK_KEY = '__empty_session__';
+const FTS_RECORD_COLLECTIONS: ReadonlyArray<keyof DBData> = [
+  'tasks',
+  'journals',
+  'weeklyReviews',
+  'reflectionLetters',
+];
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
+const DEFAULT_TERMINAL_RETENTION_DAYS = 30;
 
 const isIncognitoSessionId = (sessionId: string | undefined): boolean =>
   typeof sessionId === 'string' && sessionId.trim().startsWith(INCOGNITO_SESSION_PREFIX);
@@ -333,6 +355,20 @@ const createEphemeralPendingRunRepository = (
       prune();
       return expired;
     },
+    pruneTerminalRuns: (nowIso = now(), retentionDays = DEFAULT_TERMINAL_RETENTION_DAYS) => {
+      const safeDays = Number.isFinite(retentionDays) ? Math.max(0, retentionDays) : DEFAULT_TERMINAL_RETENTION_DAYS;
+      const nowMs = Date.parse(normalizeUtcIso(nowIso));
+      const cutoffMs = (Number.isFinite(nowMs) ? nowMs : Date.now()) - safeDays * MS_PER_DAY;
+      const cutoffIso = new Date(cutoffMs).toISOString();
+      let removed = 0;
+      for (const [id, item] of Array.from(store.entries())) {
+        if (item.status !== 'awaiting_approval' && normalizeUtcIso(item.updatedAt) <= cutoffIso) {
+          store.delete(id);
+          removed += 1;
+        }
+      }
+      return removed;
+    },
     hasIdempotencyKey: (idempotencyKey) => {
       const needle = typeof idempotencyKey === 'string' ? idempotencyKey.trim() : '';
       if (!needle) return false;
@@ -454,11 +490,25 @@ export const createAIAgentService = (
   const inFlightPendingRunIds = new Set<string>();
   const ephemeralPendingRuns = new Map<string, AgentPendingRun>();
   const ephemeralPendingRunRepo = createEphemeralPendingRunRepository(ephemeralPendingRuns, now);
+  let ephemeralIdempotencyRepo = createInMemoryAgentIdempotencyRepository();
+  let activeUndoCount = 0;
+  /** FTS 增量同步快照/代数跟踪（避免同快照重复全量扫描与中文分词）。 */
+  let lastSyncedFtsSqliteDb: Database.Database | null = null;
+  let lastSyncedMainGen: number | null = null;
+  let lastSyncedCollectionGens: Partial<Record<keyof DBData, number>> = {};
+  let lastSyncedSnapshotRef: DBData | null = null;
+  let lastSyncedCollectionRefs: Partial<Record<keyof DBData, unknown>> = {};
   /** 同会话跨轮延续已加载的低频工具领域（仅尾部追加保 KV 缓存，消除跨轮遗忘与重复 load_extra）。 */
   const sessionStickyExtraDomains = new Map<string, Set<ExtraToolDomainId>>();
-  /** 同会话技能正文最近注入轮次表（避免短窗内反复重复注入 4KB 相同技能全文）。 */
   const sessionTurnCounter = new Map<string, number>();
-  const sessionSkillInjectedTurn = new Map<string, Map<string, number>>();
+
+  const resetFtsSyncCursor = (): void => {
+    lastSyncedFtsSqliteDb = null;
+    lastSyncedMainGen = null;
+    lastSyncedCollectionGens = {};
+    lastSyncedSnapshotRef = null;
+    lastSyncedCollectionRefs = {};
+  };
 
   const touchBoundedSessionMap = <V>(map: Map<string, V>, key: string, value: V): void => {
     if (map.has(key)) {
@@ -478,22 +528,6 @@ export const createAIAgentService = (
     const existing = sessionStickyExtraDomains.get(sessionId) ?? new Set<ExtraToolDomainId>();
     existing.add(domain);
     touchBoundedSessionMap(sessionStickyExtraDomains, sessionId, existing);
-  };
-
-  const recordSessionSkillInjected = (sessionId: string, skillName: string, incognito: boolean): void => {
-    if (!sessionId || incognito) return;
-    const turn = sessionTurnCounter.get(sessionId) ?? 1;
-    const map = sessionSkillInjectedTurn.get(sessionId) ?? new Map<string, number>();
-    map.set(skillName, turn);
-    touchBoundedSessionMap(sessionSkillInjectedTurn, sessionId, map);
-  };
-
-  const wasSkillRecentlyInjectedInSession = (sessionId: string, skillName: string, incognito: boolean): boolean => {
-    if (!sessionId || incognito) return false;
-    const turn = sessionTurnCounter.get(sessionId) ?? 0;
-    const lastTurn = sessionSkillInjectedTurn.get(sessionId)?.get(skillName);
-    if (lastTurn === undefined) return false;
-    return turn > lastTurn && turn - lastTurn <= SESSION_SKILL_DEDUP_TURN_WINDOW;
   };
 
   const ensureActiveRunState = (runId: string): ActiveRunState => {
@@ -580,17 +614,9 @@ export const createAIAgentService = (
       getRunSkillState: (runId) => ensureActiveRunState(runId).skillState,
       getEmotionLevel: (runId) => activeRuns.get(runId)?.skillState.emotionLevel,
       hasExplicitWriteRequest: (runId) => activeRuns.get(runId)?.explicitWrite === true,
-      wasSkillBodyInjectedInSession: (runId, skillName, ctx) => {
-        const state = activeRuns.get(runId);
-        const sid = state?.sessionId || ctx.sessionId;
-        const incog = state?.incognito === true || ctx.incognito === true;
-        return wasSkillRecentlyInjectedInSession(sid, skillName, incog);
-      },
+      // 取消跨轮省略 skills.load 正文：历史消息不包含前轮工具返回的技能全文，始终返回完整规程。
+      wasSkillBodyInjectedInSession: () => false,
       onSkillLoaded: (runId, summary) => {
-        const state = activeRuns.get(runId);
-        if (state?.sessionId) {
-          recordSessionSkillInjected(state.sessionId, summary.name, state.incognito);
-        }
         emitDelta(runId, {
           kind: 'skill-loaded',
           payload: JSON.stringify({
@@ -609,33 +635,48 @@ export const createAIAgentService = (
       mutateDB: async (mutator) => await mutateDB(mutator),
       now,
       createId: deps.createId,
-      hasExecutedIdempotencyKey: (key) => idempotencyRepo.hasKey(key, now()),
+      hasExecutedIdempotencyKey: (key) =>
+        idempotencyRepo.hasKey(key, now()) || ephemeralIdempotencyRepo.hasKey(key, now()),
       onJournalMutated: deps.onJournalMutated,
       generateReflectionLetter: deps.generateReflectionLetter,
     });
 
+    const isIncognitoContext = (ctx: { runId: string; incognito?: boolean }): boolean =>
+      ctx.incognito === true
+      || activeRuns.get(ctx.runId)?.incognito === true
+      || ephemeralPendingRuns.has(ctx.runId);
+
     const recordCommittedExecution = (ctx: {
       runId: string;
+      incognito?: boolean;
       currentToolCallId?: string;
       idempotencyKey?: string;
       approvedToolCallIds?: ReadonlySet<string>;
       approvedIdempotencyKeys?: ReadonlySet<string>;
     }): void => {
-      const callId = ctx.currentToolCallId ?? '';
-      if (!callId || !ctx.approvedToolCallIds?.has(callId)) return;
+      const callId = ctx.currentToolCallId?.trim() ?? '';
+      const explicitKey = ctx.idempotencyKey?.trim() ?? '';
+      const approvedByCallId = Boolean(callId && ctx.approvedToolCallIds?.has(callId));
+      const approvedByKey = Boolean(explicitKey && ctx.approvedIdempotencyKeys?.has(explicitKey));
+      if (!approvedByCallId && !approvedByKey) return;
       const key =
-        ctx.idempotencyKey?.trim()
+        explicitKey
         || (ctx.approvedIdempotencyKeys?.size === 1 ? [...ctx.approvedIdempotencyKeys][0] : '');
-      if (key) {
-        idempotencyRepo.recordKey({ key, runId: ctx.runId, toolCallId: callId, nowIso: now() });
-      }
+      if (!key) return;
+      const targetRepo = isIncognitoContext(ctx) ? ephemeralIdempotencyRepo : idempotencyRepo;
+      targetRepo.recordKey({ key, runId: ctx.runId, toolCallId: callId || key, nowIso: now() });
     };
 
     const checkExplicitIdempotencyReplay = (ctx: {
+      runId: string;
+      incognito?: boolean;
       idempotencyKey?: string;
     }) => {
       const explicitKey = ctx.idempotencyKey?.trim();
-      if (explicitKey && idempotencyRepo.hasKey(explicitKey, now())) {
+      if (!explicitKey) return null;
+      const currentNow = now();
+      const targetRepo = isIncognitoContext(ctx) ? ephemeralIdempotencyRepo : idempotencyRepo;
+      if (targetRepo.hasKey(explicitKey, currentNow)) {
         return {
           kind: 'blocked' as const,
           code: 'duplicate_idempotency' as const,
@@ -663,6 +704,7 @@ export const createAIAgentService = (
       ));
 
     const wrappedReadTools = readTools.map((tool) => wrapToolWithPermissionPolicy(tool, getSnapshot));
+    const wrappedSignatureTools = signatureTools.map((tool) => wrapToolWithPermissionPolicy(tool, getSnapshot));
     const wrappedWriteTools = wrapWithPersistentIdempotency(writeTools).map((tool) =>
       wrapToolWithPermissionPolicy(tool, getSnapshot),
     );
@@ -709,7 +751,7 @@ export const createAIAgentService = (
       ...wrappedReadTools,
       ...wrappedNotesTools,
       ...wrappedFocusControlTools,
-      ...signatureTools,
+      ...wrappedSignatureTools,
       ...skillTools,
       ...toolDiscoveryTools,
       ...wrappedWriteTools,
@@ -736,11 +778,72 @@ export const createAIAgentService = (
 
   const verifyVersionsForResume = occVersionService.verifyForResume;
   const refreshVersionsForPending = occVersionService.refreshForPending;
+  const refreshCustomOccToken = occVersionService.refreshCustomOccToken;
 
-  const syncFtsBestEffort = (ftsRepo: FtsIndexRepository | null) => {
+  const syncFtsBestEffort = (ftsRepo: FtsIndexRepository | null, sqliteDb: Database.Database | null) => {
     if (!ftsRepo) return;
     try {
-      ftsRepo.syncRecordsFromSnapshot(getSnapshot());
+      const snapshot = getSnapshot();
+      const pendingRebuild = sqliteDb !== null && hasFtsRecordsRebuildPending(sqliteDb);
+      const isDifferentDb = lastSyncedFtsSqliteDb !== sqliteDb;
+
+      if (pendingRebuild || isDifferentDb) {
+        ftsRepo.syncRecordsFromSnapshot(snapshot);
+        if (sqliteDb && pendingRebuild) {
+          clearFtsRecordsRebuildPending(sqliteDb);
+        }
+        lastSyncedFtsSqliteDb = sqliteDb;
+        if (!deps.getSnapshot) {
+          const genSnap = getDBGenerationSnapshot();
+          lastSyncedMainGen = genSnap.mainDBGeneration;
+          lastSyncedCollectionGens = { ...genSnap.collectionGenerations };
+        }
+        lastSyncedSnapshotRef = snapshot;
+        lastSyncedCollectionRefs = Object.fromEntries(
+          FTS_RECORD_COLLECTIONS.map((col) => [col, snapshot[col]]),
+        );
+        return;
+      }
+
+      const dirtyCollections = new Set<keyof DBData>();
+      if (!deps.getSnapshot) {
+        const genSnap = getDBGenerationSnapshot();
+        if (lastSyncedMainGen === genSnap.mainDBGeneration) {
+          return;
+        }
+        for (const col of FTS_RECORD_COLLECTIONS) {
+          if (genSnap.collectionGenerations[col] !== lastSyncedCollectionGens[col]) {
+            dirtyCollections.add(col);
+          }
+        }
+        if (dirtyCollections.size === 0) {
+          lastSyncedMainGen = genSnap.mainDBGeneration;
+          lastSyncedCollectionGens = { ...genSnap.collectionGenerations };
+          return;
+        }
+        ftsRepo.syncRecordsFromSnapshot(snapshot, { collections: dirtyCollections });
+        lastSyncedMainGen = genSnap.mainDBGeneration;
+        lastSyncedCollectionGens = { ...genSnap.collectionGenerations };
+        return;
+      }
+
+      if (lastSyncedSnapshotRef === snapshot) {
+        return;
+      }
+      for (const col of FTS_RECORD_COLLECTIONS) {
+        if (lastSyncedCollectionRefs[col] !== snapshot[col]) {
+          dirtyCollections.add(col);
+        }
+      }
+      if (dirtyCollections.size === 0) {
+        lastSyncedSnapshotRef = snapshot;
+        return;
+      }
+      ftsRepo.syncRecordsFromSnapshot(snapshot, { collections: dirtyCollections });
+      lastSyncedSnapshotRef = snapshot;
+      lastSyncedCollectionRefs = Object.fromEntries(
+        FTS_RECORD_COLLECTIONS.map((col) => [col, snapshot[col]]),
+      );
     } catch (error) {
       console.error('[AgentIPC FTS Sync] Failed to refresh FTS index before run:', error);
     }
@@ -771,12 +874,17 @@ export const createAIAgentService = (
     const runId = typeof input.runId === 'string' && input.runId.trim().length > 0
       ? input.runId.trim()
       : randomUUID();
-    const isIncognito = input.incognito === true;
     const rawSessionKey = input.sessionId?.trim() || '';
+    const isIncognito = input.incognito === true || isIncognitoSessionId(rawSessionKey);
     const sessionKey = isIncognito
       ? normalizeIncognitoSessionId(rawSessionKey, runId)
       : rawSessionKey;
-    if (sessionKey && activeRunBySessionId.has(sessionKey)) {
+    const sessionLockKey = sessionKey || EMPTY_SESSION_LOCK_KEY;
+    if (
+      activeRuns.has(runId)
+      || inFlightPendingRunIds.has(runId)
+      || activeRunBySessionId.has(sessionLockKey)
+    ) {
       return {
         ok: false,
         status: 'error',
@@ -816,7 +924,6 @@ export const createAIAgentService = (
     if (!isIncognito && sessionKey) {
       if (!hasNormalizedHistory) {
         sessionStickyExtraDomains.delete(sessionKey);
-        sessionSkillInjectedTurn.delete(sessionKey);
         touchBoundedSessionMap(sessionTurnCounter, sessionKey, 1);
       } else {
         touchBoundedSessionMap(
@@ -835,11 +942,11 @@ export const createAIAgentService = (
       extraToolDomains: new Set<ExtraToolDomainId>(stickyDomains ?? []),
     };
     activeRuns.set(runId, runState);
-    if (sessionKey) activeRunBySessionId.set(sessionKey, runId);
+    activeRunBySessionId.set(sessionLockKey, runId);
 
     try {
       const bundle = ensureReposBundle();
-      syncFtsBestEffort(bundle.ftsRepo);
+      syncFtsBestEffort(bundle.ftsRepo, bundle.sqliteDb);
 
       const requestedExplicitSkill =
         typeof input.explicitSkill === 'string' ? input.explicitSkill.trim() : '';
@@ -900,7 +1007,6 @@ export const createAIAgentService = (
                 readOnlyMode,
               }),
             );
-            recordSessionSkillInjected(sessionKey, loaded.summary.name, isIncognito);
           }
         }
       }
@@ -928,6 +1034,7 @@ export const createAIAgentService = (
         {
           ...input,
           sessionId: sessionKey || input.sessionId,
+          incognito: isIncognito,
           webSearchEnabled: effectiveWebSearchEnabled,
           dayStartHour: effectiveDayStartHour,
           startOfWeek: effectiveStartOfWeek,
@@ -985,9 +1092,11 @@ export const createAIAgentService = (
 
       return result;
     } finally {
-      activeRuns.delete(runId);
-      if (sessionKey && activeRunBySessionId.get(sessionKey) === runId) {
-        activeRunBySessionId.delete(sessionKey);
+      if (activeRuns.get(runId) === runState) {
+        activeRuns.delete(runId);
+      }
+      if (activeRunBySessionId.get(sessionLockKey) === runId) {
+        activeRunBySessionId.delete(sessionLockKey);
       }
     }
   };
@@ -1014,18 +1123,20 @@ export const createAIAgentService = (
     if (normalizedRunId) {
       inFlightPendingRunIds.add(normalizedRunId);
     }
-    let pendingSessionKey = '';
+    let pendingSessionLockKey = '';
+    let ownsActiveRun = false;
+    let ownedRunState: ActiveRunState | null = null;
 
     try {
       const bundle = ensureReposBundle();
-      syncFtsBestEffort(bundle.ftsRepo);
+      syncFtsBestEffort(bundle.ftsRepo, bundle.sqliteDb);
       const isEphemeral = ephemeralPendingRuns.has(normalizedRunId);
       const pendingRepo: AgentPendingRunRepository | null = isEphemeral
         ? ephemeralPendingRunRepo
         : bundle.pendingRunRepo;
       const pending = pendingRepo?.getPendingRun(normalizedRunId) ?? null;
-      const candidateSessionKey = pending?.sessionId?.trim() || '';
-      if (candidateSessionKey && activeRunBySessionId.has(candidateSessionKey)) {
+      const candidateSessionKey = pending?.sessionId?.trim() || EMPTY_SESSION_LOCK_KEY;
+      if (activeRunBySessionId.has(candidateSessionKey)) {
         return {
           ok: false,
           status: 'error',
@@ -1041,10 +1152,8 @@ export const createAIAgentService = (
           error: { code: 'SESSION_BUSY', message: '当前对话正在执行中，请稍候再处理审批。', retryable: true },
         };
       }
-      if (candidateSessionKey) {
-        pendingSessionKey = candidateSessionKey;
-        activeRunBySessionId.set(pendingSessionKey, normalizedRunId);
-      }
+      pendingSessionLockKey = candidateSessionKey;
+      activeRunBySessionId.set(pendingSessionLockKey, normalizedRunId);
 
       const resumeAiSettings = getSnapshot().settings?.ai;
       const effectiveWebSearchEnabled =
@@ -1068,6 +1177,8 @@ export const createAIAgentService = (
           ...(deps.exposeFullCatalog !== undefined ? { exposeFullCatalog: deps.exposeFullCatalog } : {}),
           onResumeInit: (activeRunId, resumeCtx) => {
             const runState = ensureActiveRunState(activeRunId);
+            ownsActiveRun = true;
+            ownedRunState = runState;
             runState.sessionId = resumeCtx.sessionId;
             runState.incognito = resumeCtx.incognito || isEphemeral;
             runState.explicitWrite = hasExplicitWriteRequest(resumeCtx.userInput);
@@ -1110,9 +1221,11 @@ export const createAIAgentService = (
     } finally {
       if (normalizedRunId) {
         inFlightPendingRunIds.delete(normalizedRunId);
-        activeRuns.delete(normalizedRunId);
-        if (pendingSessionKey && activeRunBySessionId.get(pendingSessionKey) === normalizedRunId) {
-          activeRunBySessionId.delete(pendingSessionKey);
+        if (ownsActiveRun && (!ownedRunState || activeRuns.get(normalizedRunId) === ownedRunState)) {
+          activeRuns.delete(normalizedRunId);
+        }
+        if (pendingSessionLockKey && activeRunBySessionId.get(pendingSessionLockKey) === normalizedRunId) {
+          activeRunBySessionId.delete(pendingSessionLockKey);
         }
       }
     }
@@ -1174,6 +1287,7 @@ export const createAIAgentService = (
         {
           pendingRunRepo: pendingRepo,
           refreshExpectedVersions: refreshVersionsForPending,
+          refreshCustomOccToken,
           now,
         },
       );
@@ -1244,27 +1358,36 @@ export const createAIAgentService = (
   };
 
   const undo = async (input: AgentUndoInput): Promise<AgentUndoResult> => {
-    const bundle = ensureReposBundle();
-    return executeAgentUndoToken(input, {
-      mutateDB,
-      syncJournalMirror: deps.syncJournalMirror ?? deps.onJournalMutated,
-      memoryRepo: bundle.memoryRepo,
-      getNotesRoot: resolveNotesRoot,
-      ftsRepo: bundle.ftsRepo,
-      onNotesMutated: deps.onNotesMutated,
-      now,
-    });
+    activeUndoCount += 1;
+    try {
+      const bundle = ensureReposBundle();
+      return await executeAgentUndoToken(input, {
+        mutateDB,
+        syncJournalMirror: deps.syncJournalMirror ?? deps.onJournalMutated,
+        memoryRepo: bundle.memoryRepo,
+        getNotesRoot: resolveNotesRoot,
+        ftsRepo: bundle.ftsRepo,
+        onNotesMutated: deps.onNotesMutated,
+        now,
+      });
+    } finally {
+      activeUndoCount -= 1;
+    }
   };
 
   const hasActiveRun = (): boolean =>
-    activeRuns.size > 0 || activeRunBySessionId.size > 0 || inFlightPendingRunIds.size > 0;
+    activeRuns.size > 0
+    || activeRunBySessionId.size > 0
+    || inFlightPendingRunIds.size > 0
+    || activeUndoCount > 0;
 
   const resetAfterDatabaseChange = (): void => {
     cachedBundle = null;
+    resetFtsSyncCursor();
     ephemeralPendingRuns.clear();
+    ephemeralIdempotencyRepo = createInMemoryAgentIdempotencyRepository();
     sessionStickyExtraDomains.clear();
     sessionTurnCounter.clear();
-    sessionSkillInjectedTurn.clear();
   };
 
   return {

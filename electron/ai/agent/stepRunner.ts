@@ -97,13 +97,48 @@ const upsertReasoningStep = (
 };
 
 const removeReasoningStep = (
-  steps: LoopExecutionState['reasoningSteps'],
+  state: Pick<LoopExecutionState, 'reasoningSteps' | 'lastReasoning'>,
   step: number,
 ): void => {
-  const idx = steps.findIndex((item) => item.step === step);
+  const idx = state.reasoningSteps.findIndex((item) => item.step === step);
   if (idx >= 0) {
-    steps.splice(idx, 1);
+    state.reasoningSteps.splice(idx, 1);
   }
+  state.lastReasoning = state.reasoningSteps.length > 0
+    ? state.reasoningSteps[state.reasoningSteps.length - 1]!.text
+    : '';
+};
+
+const appendUserPromptMerging = (
+  messages: readonly AgentMessage[],
+  content: string,
+): AgentMessage[] => {
+  const prev = messages[messages.length - 1];
+  if (prev?.role === 'user') {
+    return [
+      ...messages.slice(0, -1),
+      {
+        role: 'user',
+        content: prev.content && content ? `${prev.content}\n\n${content}` : (prev.content || content),
+      },
+    ];
+  }
+  return [...messages, { role: 'user', content }];
+};
+
+const MAX_REPAIR_STEP_CEILING = 20;
+
+const expandMaxStepsForRepair = (
+  state: Pick<LoopExecutionState, 'hasExplicitMaxSteps' | 'maxSteps'>,
+  currentMaxSteps: number,
+  step: number,
+): number => {
+  if (state.hasExplicitMaxSteps) {
+    return currentMaxSteps;
+  }
+  const desired = Math.max(currentMaxSteps, step + 3);
+  const ceiling = Math.max(state.maxSteps + 3, Math.min(MAX_REPAIR_STEP_CEILING, Math.max(currentMaxSteps, state.maxSteps + 3)));
+  return Math.min(desired, ceiling, MAX_REPAIR_STEP_CEILING);
 };
 
 const hasCommittedWriteTool = (
@@ -357,7 +392,7 @@ export const executeFastPathStep = async (params: {
         : polishAssistantReplyStyle(rawSanitized);
       const trimmedText = sanitizedFastText.trim();
 
-      if (!trimmedText && state.emotionLevel !== 'crisis' && stepResult.toolCalls.length > 0) {
+      if (state.emotionLevel !== 'crisis' && stepResult.toolCalls.length > 0) {
         if (stepStreamedText || stepStreamedReasoning) emitDelta('reset', '', 0);
         return {
           kind: 'escalate',
@@ -558,15 +593,12 @@ export const executeAgentSteps = async (
     }).messages;
 
     const stepMessages: AgentMessage[] = isSoftLanding
-      ? [
-          ...state.messages,
-          {
-            role: 'user',
-            content: state.forceFinalAnswer
-              ? '[系统提示] 已停止继续调用工具，请直接基于目前已掌握的信息与实际情况向用户给出清晰、诚实的最终答复（严禁将参数错误或单次异常说成“系统限制/被拦住”，严禁许诺日后自动补上）。'
-              : '[系统提示] 工具调用已接近本轮步数上限，请不要再调用工具，直接基于目前获取的信息向用户给出清晰、完整的最终答复。',
-          },
-        ]
+      ? appendUserPromptMerging(
+          state.messages,
+          state.forceFinalAnswer
+            ? '[系统提示] 已停止继续调用工具，请直接基于目前已掌握的信息与实际情况向用户给出清晰、诚实的最终答复（严禁将参数错误或单次异常说成“系统限制/被拦住”，严禁许诺日后自动补上）。'
+            : '[系统提示] 工具调用已接近本轮步数上限，请不要再调用工具，直接基于目前获取的信息向用户给出清晰、完整的最终答复。',
+        )
       : state.messages;
 
     let stepOutcome: SingleModelStepOutcome;
@@ -625,29 +657,30 @@ export const executeAgentSteps = async (
 
       const hasPermBlock = hasActualPermissionOrPolicyBlock(state.toolTrace, {
         incognito: state.incognito,
+        replyText: sanitizedStepText,
       });
       const hasWebDisabledMention =
         state.webSearchEnabled === false && /联网搜索|联网功能/.test(sanitizedStepText);
       const hasFalseRestriction =
         !hasPermBlock && !hasWebDisabledMention && detectFalseSystemRestrictionClaim(sanitizedStepText);
       const hasFakeFuturePromise = detectFabricatedFutureCompensationClaim(sanitizedStepText);
+      const canExpandForFalseRestriction = !state.hasExplicitMaxSteps || step + 1 < effectiveMaxSteps;
       if (
         (hasFalseRestriction || hasFakeFuturePromise)
         && state.emotionLevel !== 'crisis'
         && state.emotionLevel !== 'distressed'
         && !isSoftLanding
         && state.falseRestrictionRepairCount < 1
+        && canExpandForFalseRestriction
       ) {
         state.falseRestrictionRepairCount += 1;
-        if (effectiveMaxSteps <= step + 2) {
-          effectiveMaxSteps = step + 3;
-        }
+        effectiveMaxSteps = expandMaxStepsForRepair(state, effectiveMaxSteps, step);
         const repairPrompt = hasUnresolvedValidationError(state.toolTrace)
           ? FALSE_RESTRICTION_VALIDATION_REPAIR_INSTRUCTION
           : FALSE_RESTRICTION_GENERAL_REPAIR_INSTRUCTION;
-        state.messages = [...state.messages, { role: 'user', content: repairPrompt }];
+        state.messages = appendUserPromptMerging(state.messages, repairPrompt);
         state.streamedVisibleText = '';
-        removeReasoningStep(state.reasoningSteps, step);
+        removeReasoningStep(state, step);
         emitDelta('reset', '', step);
         continue;
       }
@@ -671,19 +704,18 @@ export const executeAgentSteps = async (
           && hasExplicitWriteRequest(state.userInput)
           && detectUnverifiedWriteClaim(sanitizedStepText))
         || isUnverifiedFakeDelete;
-      if (isUnverifiedFakeSave && !isSoftLanding && state.fakeWriteRepairCount < 1) {
+      const canExpandForFakeWrite = !state.hasExplicitMaxSteps || step + 1 < effectiveMaxSteps;
+      if (isUnverifiedFakeSave && !isSoftLanding && state.fakeWriteRepairCount < 1 && canExpandForFakeWrite) {
         state.fakeWriteRepairCount += 1;
         // 避免修复步撞上 isSoftLanding（toolChoice='none'）或 maxSteps=1 直接退出；
         // 且不把假声称正文拼成 assistant 历史，防止推理模型自我锚定。
-        if (effectiveMaxSteps <= step + 2) {
-          effectiveMaxSteps = step + 3;
-        }
+        effectiveMaxSteps = expandMaxStepsForRepair(state, effectiveMaxSteps, step);
         const repairPrompt = isUnverifiedFakeDelete
           ? '系统自检提醒：你的回复声称已经完成删除、软删除或移入回收站，但本轮尚未实际调用任何删除类工具。如果用户要求删除的记录还没处理，请现在立即调用对应的删除/软删除工具（需确认的直接发起工具调用以生成确认卡片）；如果并不打算删除，请如实说明尚未删除，绝不虚构已删除。'
           : FAKE_WRITE_REPAIR_INSTRUCTION;
-        state.messages = [...state.messages, { role: 'user', content: repairPrompt }];
+        state.messages = appendUserPromptMerging(state.messages, repairPrompt);
         state.streamedVisibleText = '';
-        removeReasoningStep(state.reasoningSteps, step);
+        removeReasoningStep(state, step);
         emitDelta('reset', '', step);
         continue;
       }
@@ -701,14 +733,13 @@ export const executeAgentSteps = async (
         && state.emotionLevel !== 'distressed'
         && !executedDataRead
         && ((hasExplicitPersonalLookupRequest(state.userInput) && detectUnverifiedReadClaim(sanitizedStepText)) || requiresMandatoryMultiTurnRead);
-      if (isUnverifiedFakeRead && !isSoftLanding && state.fakeReadRepairCount < 1) {
+      const canExpandForFakeRead = !state.hasExplicitMaxSteps || step + 1 < effectiveMaxSteps;
+      if (isUnverifiedFakeRead && !isSoftLanding && state.fakeReadRepairCount < 1 && canExpandForFakeRead) {
         state.fakeReadRepairCount += 1;
-        if (effectiveMaxSteps <= step + 2) {
-          effectiveMaxSteps = step + 3;
-        }
-        state.messages = [...state.messages, { role: 'user', content: FAKE_READ_REPAIR_INSTRUCTION }];
+        effectiveMaxSteps = expandMaxStepsForRepair(state, effectiveMaxSteps, step);
+        state.messages = appendUserPromptMerging(state.messages, FAKE_READ_REPAIR_INSTRUCTION);
         state.streamedVisibleText = '';
-        removeReasoningStep(state.reasoningSteps, step);
+        removeReasoningStep(state, step);
         emitDelta('reset', '', step);
         continue;
       }
@@ -722,14 +753,13 @@ export const executeAgentSteps = async (
         && state.toolTrace.length === 0
         && state.emotionLevel !== 'crisis'
         && state.emotionLevel !== 'distressed';
-      if (shouldForceExplicitRetry && !isSoftLanding && state.retryExecutionRepairCount < 1) {
+      const canExpandForRetry = !state.hasExplicitMaxSteps || step + 1 < effectiveMaxSteps;
+      if (shouldForceExplicitRetry && !isSoftLanding && state.retryExecutionRepairCount < 1 && canExpandForRetry) {
         state.retryExecutionRepairCount += 1;
-        if (effectiveMaxSteps <= step + 2) {
-          effectiveMaxSteps = step + 3;
-        }
-        state.messages = [...state.messages, { role: 'user', content: EXPLICIT_RETRY_REQUIRED_INSTRUCTION }];
+        effectiveMaxSteps = expandMaxStepsForRepair(state, effectiveMaxSteps, step);
+        state.messages = appendUserPromptMerging(state.messages, EXPLICIT_RETRY_REQUIRED_INSTRUCTION);
         state.streamedVisibleText = '';
-        removeReasoningStep(state.reasoningSteps, step);
+        removeReasoningStep(state, step);
         emitDelta('reset', '', step);
         continue;
       }
@@ -739,11 +769,11 @@ export const executeAgentSteps = async (
         state.lengthTruncationRepairCount += 1;
         state.stepMaxTokensOverride = Math.max(state.stepMaxTokensOverride ?? 0, THINKING_AGENT_STEP_MAX_TOKENS);
         state.disableToolsForRepair = true;
-        if (step >= effectiveMaxSteps - 1) effectiveMaxSteps += 1;
-        state.messages = [...state.messages, { role: 'user', content: LENGTH_TRUNCATED_EMPTY_REPAIR_INSTRUCTION }];
+        if (!state.hasExplicitMaxSteps && step >= effectiveMaxSteps - 1) effectiveMaxSteps += 1;
+        state.messages = appendUserPromptMerging(state.messages, LENGTH_TRUNCATED_EMPTY_REPAIR_INSTRUCTION);
         if (stepStreamedText || stepStreamedReasoning) {
           state.streamedVisibleText = '';
-          removeReasoningStep(state.reasoningSteps, step);
+          removeReasoningStep(state, step);
           emitDelta('reset', '', step);
         }
         continue;
@@ -756,10 +786,26 @@ export const executeAgentSteps = async (
           : isSoftLanding || step >= effectiveMaxSteps - 1
             ? 'step_limit'
             : 'empty_response';
-      // 若经历一次防伪造写入修复后仍坚持声称“已保存/已发出确认卡”而实际 0 写入，附加显式核验纠偏防止误导用户。
+      // 无论是否经历过防伪造修复（包括末步或强制收口 isSoftLanding），只要声称已保存/已删除而实际 0 执行，都附加核验提示。
+      const verificationNotes: string[] = [];
+      if (sanitizedStepText.trim()) {
+        if (isUnverifiedFakeDelete) {
+          verificationNotes.push('刚才这一步尚未真正执行删除或移入回收站，也未生成待确认卡片；如果你希望现在处理，请再告诉我一次，我立刻为你处理。');
+        } else if (isUnverifiedFakeSave) {
+          verificationNotes.push('刚才这一步尚未真正执行数据保存，也未生成待确认卡片；如果你希望现在落库或发起确认卡，请再告诉我一次，我立刻为你处理。');
+        }
+        if (
+          isSoftLanding
+          && state.emotionLevel !== 'crisis'
+          && state.emotionLevel !== 'distressed'
+          && (hasFalseRestriction || hasFakeFuturePromise)
+        ) {
+          verificationNotes.push('刚才的失败属于单次参数或执行问题，并非系统永久限制，也不会在后台自动补录；你可以换个说法或稍后让我再试一次。');
+        }
+      }
       const guardedStepText =
-        isUnverifiedFakeSave && state.fakeWriteRepairCount >= 1 && sanitizedStepText.trim()
-          ? `${sanitizedStepText.trim()}\n\n【核验提示】刚才这一步尚未真正执行数据保存，也未生成待确认卡片；如果你希望现在落库或发起确认卡，请再告诉我一次，我立刻为你处理。`
+        verificationNotes.length > 0 && sanitizedStepText.trim()
+          ? `${sanitizedStepText.trim()}\n\n【核验提示】${verificationNotes.join(' ')}`
           : sanitizedStepText;
       const replyText = guardedStepText.trim() ? guardedStepText : buildFallbackSummary(state.toolTrace, fallbackReason);
 
@@ -866,6 +912,7 @@ export const executeAgentSteps = async (
         ...(state.reasoningSteps.length > 0 ? { reasoningSteps: state.reasoningSteps } : {}),
         toolTrace: state.toolTrace,
         pendingActions: batchResult.pendingActions,
+        pendingExpiresAt: checkpointState.pendingExpiresAt,
         usageSummary: checkpointState.usageSummary,
         diagnostics: buildRunDiagnostics(state, null),
         error: null,

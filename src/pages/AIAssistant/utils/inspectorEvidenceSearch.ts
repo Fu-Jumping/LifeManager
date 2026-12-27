@@ -52,16 +52,26 @@ const tokenizeQuery = (rawQuery: string): string[] => {
     .split(/[\s,，。；;、！？?!：:()（）【】[\]]+/u)
     .map((part) => part.trim())
     .filter(Boolean);
-  const unique = new Set<string>(parts.length > 0 ? parts : [normalized]);
+  if (parts.length <= 1) {
+    return parts.length === 1 ? [parts[0]!] : [normalized];
+  }
+  const unique = new Set<string>(parts);
   unique.add(normalized);
   return [...unique];
 };
 
-const scoreText = (haystack: string, tokens: readonly string[]): number => {
-  const lower = haystack.toLowerCase();
+const scoreFields = (
+  fields: ReadonlyArray<string>,
+  tokens: readonly string[],
+): number => {
+  if (fields.length === 0) {
+    return 0;
+  }
+  // 按字段分别匹配（用换行分隔并拒绝跨字段整句伪命中，AI-165）。
+  const loweredFields = fields.map((field) => field.toLowerCase());
   let score = 0;
   for (const token of tokens) {
-    if (lower.includes(token)) {
+    if (loweredFields.some((field) => field.includes(token))) {
       score += 1;
     }
   }
@@ -93,6 +103,9 @@ interface ScoredEvidenceItem {
   item: InspectorEvidenceItem;
   score: number;
   sortDate: string;
+  excerptSource?: string;
+  summaryMarkdownSource?: string;
+  summaryFallback?: string;
 }
 
 /**
@@ -116,20 +129,25 @@ export const searchLocalEvidence = (
     item: InspectorEvidenceItem,
     searchableParts: Array<string | undefined | null>,
     excerptSource?: string,
+    summaryMeta?: { markdownSource?: string; fallback?: string },
   ) => {
-    const combined = searchableParts.filter(Boolean).join(' ');
-    if (!combined) {
+    const fields = searchableParts
+      .filter((part): part is string => typeof part === 'string' && part.trim().length > 0)
+      .map((part) => stripMarkdownToPlainText(part) || part);
+    if (fields.length === 0) {
       return;
     }
-    const score = scoreText(combined, tokens);
+    const score = scoreFields(fields, tokens);
     if (score <= 0) {
       return;
     }
-    const excerpt = excerptSource ? buildExcerpt(excerptSource, tokens) : undefined;
     scored.push({
-      item: excerpt ? { ...item, excerpt } : item,
+      item,
       score,
       sortDate: item.date ?? '',
+      ...(excerptSource ? { excerptSource } : {}),
+      ...(summaryMeta?.markdownSource ? { summaryMarkdownSource: summaryMeta.markdownSource } : {}),
+      ...(summaryMeta?.fallback ? { summaryFallback: summaryMeta.fallback } : {}),
     });
   };
 
@@ -177,17 +195,18 @@ export const searchLocalEvidence = (
   for (const review of snapshot.weeklyReviews ?? []) {
     if (review.deletedAt) continue;
     const rangeLabel = `${review.startDate} 至 ${review.endDate}`;
-    const body = [review.content, review.nextWeekPlan].filter(Boolean).join(' ');
+    const body = [review.content, review.nextWeekPlan].filter(Boolean).join('\n');
     pushIfMatched(
       {
         id: `weeklyReview:${review.id}`,
         sourceType: 'weeklyReview',
         title: `周回顾（${rangeLabel}）`,
-        summary: stripMarkdownToPlainText(review.content).slice(0, 60) || '周期总结记录',
+        summary: '周期总结记录',
         date: review.endDate || review.startDate,
       },
-      [review.startDate, review.endDate, body],
+      [review.startDate, review.endDate, review.content, review.nextWeekPlan],
       body,
+      { markdownSource: review.content, fallback: '周期总结记录' },
     );
   }
 
@@ -251,6 +270,17 @@ export const searchLocalEvidence = (
 
   return {
     query,
-    items: scored.slice(0, limit).map((entry) => entry.item),
+    items: scored.slice(0, limit).map((entry) => {
+      // 仅对最终命中的前 limit 条记录做摘要与摘录 Markdown 剥离，避免未命中记录空耗（AI-164）。
+      const summary = entry.summaryMarkdownSource
+        ? (stripMarkdownToPlainText(entry.summaryMarkdownSource).slice(0, 60) || entry.summaryFallback || entry.item.summary)
+        : entry.item.summary;
+      const excerpt = entry.excerptSource ? buildExcerpt(entry.excerptSource, tokens) : undefined;
+      return {
+        ...entry.item,
+        summary,
+        ...(excerpt ? { excerpt } : {}),
+      };
+    }),
   };
 };

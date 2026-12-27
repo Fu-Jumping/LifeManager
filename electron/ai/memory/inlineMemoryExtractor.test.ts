@@ -126,11 +126,12 @@ describe('inlineMemoryExtractor', () => {
       nowIso: '2026-10-20T14:00:00.000Z',
     });
 
-    expect(res.extractedCount).toBe(2);
+    expect(res.extractedCount).toBe(3);
     const active = repo.searchMemories({ includeExcluded: false, limit: 20 });
     expect(active.map((m) => m.title)).toEqual(
-      expect.arrayContaining(['用户称呼偏好', '沟通与回复风格偏好']),
+      expect.arrayContaining(['用户称呼偏好', '沟通风格偏好：简短直接', '沟通风格偏好：分点列出']),
     );
+    expect(repo.getProfileField('communication_style')?.valueText).toBe('简短直接、分点列出');
     const joinedContents = active.map((m) => m.content).join('\n');
     expect(joinedContents).not.toContain('大明');
     expect(joinedContents).not.toContain('6:00');
@@ -313,7 +314,8 @@ describe('inlineMemoryExtractor', () => {
       nowIso: '2026-10-20T09:00:00.000Z',
     });
 
-    expect(res.extractedCount).toBe(2);
+    // AI-028：diet_allergies 画像为 excluded_from_ai，跳过新建公开 standard 副本（仅保存 drink water）
+    expect(res.extractedCount).toBe(1);
     expect(res.proposedFieldKeys).not.toContain('diet_allergies');
     expect(repo.getProfileField('diet_allergies')?.valueText).toBe('私人饮食禁忌');
     expect(repo.getProfileField('hydration_target')?.valueText).toBe('2000ml');
@@ -321,7 +323,7 @@ describe('inlineMemoryExtractor', () => {
 
     const active = repo.searchMemories({ includeExcluded: false, limit: 10 });
     expect(active.some((m) => m.content.includes('细腻敏感') || m.content.includes('顺应内心节律'))).toBe(false);
-    expect(active.some((m) => m.content.includes('花生过敏'))).toBe(true);
+    expect(active.some((m) => m.content.includes('花生过敏'))).toBe(false);
     expect(active.some((m) => m.content.includes('2000ml'))).toBe(true);
 
     db.close();
@@ -411,6 +413,85 @@ describe('inlineMemoryExtractor', () => {
         limit: 20,
       }),
     ).toEqual([]);
+
+    db.close();
+  });
+
+  it('AI-026：过敏源/忌口/目标/运动/沟通风格支持多值并存合并，明确否定更替时仅作废对应项', async () => {
+    const { db, repo } = createInMemoryRepo();
+
+    await extractAndPersistInlineMemories({
+      memoryRepo: repo,
+      userInput: '我对花生过敏。不吃辣。最近在准备考研。每周三固定跑步 5 公里。',
+      sessionId: 'sess-mv-1',
+      nowIso: '2026-10-20T09:00:00.000Z',
+    });
+    await extractAndPersistInlineMemories({
+      memoryRepo: repo,
+      userInput: '我对海鲜也过敏。也不吃香菜。这段时间同时在写毕设。每周五游泳 1 小时。',
+      sessionId: 'sess-mv-2',
+      nowIso: '2026-10-21T09:00:00.000Z',
+    });
+
+    const active = repo.searchMemories({ includeExcluded: false, limit: 50 });
+    expect(active.some((m) => m.content === '对花生过敏')).toBe(true);
+    expect(active.some((m) => m.content === '对海鲜过敏')).toBe(true);
+    expect(active.some((m) => m.content === '不吃辣')).toBe(true);
+    expect(active.some((m) => m.content === '不吃香菜')).toBe(true);
+    expect(active.some((m) => m.content.includes('考研'))).toBe(true);
+    expect(active.some((m) => m.content.includes('毕设'))).toBe(true);
+    expect(active.some((m) => m.content.includes('跑步'))).toBe(true);
+    expect(active.some((m) => m.content.includes('游泳'))).toBe(true);
+
+    expect(repo.getProfileField('diet_allergies')?.valueText).toBe('对花生过敏、对海鲜过敏');
+    expect(repo.getProfileField('diet_preference')?.valueText).toBe('不吃辣、不吃香菜');
+
+    // 明确撤销花生过敏，仅作废花生并保留海鲜
+    await extractAndPersistInlineMemories({
+      memoryRepo: repo,
+      userInput: '我不再对花生过敏了。',
+      sessionId: 'sess-mv-3',
+      nowIso: '2026-10-22T09:00:00.000Z',
+    });
+    const activeAfterRevoke = repo.searchMemories({ includeExcluded: false, limit: 50 });
+    expect(activeAfterRevoke.some((m) => m.content === '对花生过敏')).toBe(false);
+    expect(activeAfterRevoke.some((m) => m.content === '对海鲜过敏')).toBe(true);
+    expect(repo.getProfileField('diet_allergies')?.valueText).toBe('对海鲜过敏');
+
+    db.close();
+  });
+
+  it('AI-028/AI-090：local_only 同槽位记忆阻止新建公开副本；忽略否定词/他称主语/午睡语境', async () => {
+    const { db, repo } = createInMemoryRepo();
+
+    repo.addMemoryItem({
+      memoryType: 'procedural',
+      domain: 'sleep',
+      title: '目标入睡时间',
+      content: '目标入睡时间为 22:30',
+      tags: ['slot:sleep_target', '睡眠', '入睡', '22:30'],
+      privacyLevel: 'local_only',
+      validFrom: '2026-10-10T00:00:00.000Z',
+    });
+
+    const protectedRes = await extractAndPersistInlineMemories({
+      memoryRepo: repo,
+      userInput: '我晚上 23:00 睡觉。',
+      sessionId: 'sess-prot',
+      nowIso: '2026-10-20T09:00:00.000Z',
+    });
+    expect(protectedRes.extractedCount).toBe(0);
+    expect(repo.searchMemories({ includeExcluded: false, limit: 10 })).toHaveLength(0);
+
+    const guardRes = await extractAndPersistInlineMemories({
+      memoryRepo: repo,
+      userInput: '我不对花生过敏。朋友对海鲜过敏。我室友晚上 10 点睡觉。下午 1 点半睡觉。中午 12 点半午睡。',
+      sessionId: 'sess-guard',
+      nowIso: '2026-10-20T10:00:00.000Z',
+    });
+    expect(guardRes.extractedCount).toBe(0);
+    expect(repo.getProfileField('diet_allergies')).toBeNull();
+    expect(repo.getProfileField('sleep_target')).toBeNull();
 
     db.close();
   });

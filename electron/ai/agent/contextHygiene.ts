@@ -293,12 +293,50 @@ const groupIntoAtomicUnits = (messages: readonly AgentMessage[]): AgentMessage[]
   return units;
 };
 
+const KNOWN_TAIL_BLOCK_HEADERS = [
+  '[动态运行上下文]',
+  '[回复篇幅与表达风格]',
+  '[当前通道说明]',
+  '[联网状态]',
+  '[无痕对话模式]',
+  '[响应指引]',
+  '[用户附带的本机参考资料',
+  '[技能路由提示]',
+  '[用户显式选择的快捷模式]',
+  '[已加载技能规程：',
+  '[记忆与画像使用边界]',
+] as const;
+
+const stripKnownInternalTailBlocks = (text: string): string =>
+  text
+    .replace(/\[动态运行上下文\](?:\r?\n[ \t]*-[^\n]*)*/gu, '')
+    .replace(/\[回复篇幅与表达风格\](?:\r?\n[ \t]*-[^\n]*)*/gu, '')
+    .replace(/\[(?:当前通道说明|联网状态|无痕对话模式)\][^\n]*(?:\r?\n(?![ \t]*\[)(?!\s*$)[^\n]*)*/gu, '')
+    .replace(/\[响应指引\](?:\r?\n(?![ \t]*\[)(?!\s*$)[^\n]*)*/gu, '');
+
+const splitUserBodyAndTailAnchor = (content: string): { body: string; tail: string } => {
+  let firstAnchorIdx = -1;
+  for (const header of KNOWN_TAIL_BLOCK_HEADERS) {
+    const marker = `\n\n${header}`;
+    const idx = content.indexOf(marker);
+    if (idx >= 0 && (firstAnchorIdx < 0 || idx < firstAnchorIdx)) {
+      firstAnchorIdx = idx;
+    }
+  }
+  if (firstAnchorIdx < 0) {
+    return { body: content, tail: '' };
+  }
+  return {
+    body: content.slice(0, firstAnchorIdx),
+    tail: content.slice(firstAnchorIdx),
+  };
+};
+
 const truncateSnippet = (text: string | undefined | null, maxChars: number): string => {
   if (typeof text !== 'string' || !text) {
     return '';
   }
-  const cleaned = text
-    .replace(/\[动态运行上下文\][\s\S]*$/u, '')
+  const cleaned = stripKnownInternalTailBlocks(text)
     .replace(/\s+/g, ' ')
     .trim();
   if (!cleaned) {
@@ -480,24 +518,77 @@ const trimMessagesToFitBudget = (
     1000,
     Math.floor((Math.max(200, availableBodyTokens) * 3) / Math.max(1, body.length)),
   );
+  let lastUserIdx = -1;
+  body.forEach((msg, idx) => {
+    if (msg.role === 'user') lastUserIdx = idx;
+  });
+
   let trimmedAny = false;
-  const trimmedBody = body.map((msg, idx) => {
+  const working: AgentMessage[] = body.map((msg, idx) => {
     const isLatestAssistant = idx === body.length - 1;
     const stripReasoning = msg.role === 'assistant' && !isLatestAssistant && Boolean(msg.reasoningContent);
     if (stripReasoning) {
       trimmedAny = true;
     }
-    const cloned = cloneAgentMessage(msg, { stripReasoning });
-    if ((cloned.role === 'tool' || cloned.role === 'user' || cloned.role === 'assistant') && cloned.content.length > perMessageCap) {
+    return cloneAgentMessage(msg, { stripReasoning });
+  });
+
+  const isWithinBudget = () => estimateConversationTokens(working) <= availableBodyTokens;
+
+  // 1. 优先裁剪工具结果（从最老到最新），尽量不动用户当轮输入与约束尾块。
+  for (let i = 0; i < working.length && !isWithinBudget(); i += 1) {
+    const msg = working[i]!;
+    if (msg.role === 'tool' && msg.content.length > perMessageCap) {
       trimmedAny = true;
-      return {
-        ...cloned,
-        content: truncateUtf16Safe(cloned.content, perMessageCap, '\n…[内容过长已截断]'),
+      working[i] = {
+        ...msg,
+        content: truncateUtf16Safe(msg.content, perMessageCap, '\n…[内容过长已截断]'),
       };
     }
-    return cloned;
-  });
-  return { messages: trimmedBody, trimmedAny };
+  }
+
+  // 2. 仍超预算时裁剪历史助手消息。
+  for (let i = 0; i < working.length && !isWithinBudget(); i += 1) {
+    const msg = working[i]!;
+    if (msg.role === 'assistant' && msg.content.length > perMessageCap) {
+      trimmedAny = true;
+      working[i] = {
+        ...msg,
+        content: truncateUtf16Safe(msg.content, perMessageCap, '\n…[内容过长已截断]'),
+      };
+    }
+  }
+
+  // 3. 仍超预算时裁剪更早用户消息的正文（保留尾部约束锚点）。
+  for (let i = 0; i < working.length && !isWithinBudget(); i += 1) {
+    const msg = working[i]!;
+    if (msg.role !== 'user' || i === lastUserIdx) continue;
+    const { body: userBody, tail } = splitUserBodyAndTailAnchor(msg.content);
+    if (userBody.length > perMessageCap) {
+      trimmedAny = true;
+      working[i] = {
+        role: 'user',
+        content: `${truncateUtf16Safe(userBody, perMessageCap, '\n…[内容过长已截断]')}${tail}`,
+      };
+    }
+  }
+
+  // 4. 仅在万不得已时裁剪当轮 user 消息的用户正文部分，完整保留动态时间/无痕/联网关闭/显式技能尾块。
+  if (lastUserIdx >= 0 && !isWithinBudget()) {
+    const msg = working[lastUserIdx]!;
+    if (msg.role === 'user') {
+      const { body: userBody, tail } = splitUserBodyAndTailAnchor(msg.content);
+      if (userBody.length > perMessageCap) {
+        trimmedAny = true;
+        working[lastUserIdx] = {
+          role: 'user',
+          content: `${truncateUtf16Safe(userBody, perMessageCap, '\n…[内容过长已截断]')}${tail}`,
+        };
+      }
+    }
+  }
+
+  return { messages: working, trimmedAny };
 };
 export const compactConversationHistory = (
   messages: readonly AgentMessage[],
@@ -546,9 +637,21 @@ export const compactConversationHistory = (
   const leadingSystems = messages.slice(0, leadingSystemCount);
   const conversationBody = messages.slice(leadingSystemCount);
   const atomicUnits = groupIntoAtomicUnits(conversationBody);
+  let lastUserUnitIndex = -1;
+  atomicUnits.forEach((unit, idx) => {
+    if (unit.some((msg) => msg.role === 'user')) {
+      lastUserUnitIndex = idx;
+    }
+  });
 
-  if (atomicUnits.length <= keepTailTurns) {
-    // 轮次虽少但总长度已超预算时，仍对超长单条文本/工具输出与历史思考执行安全裁剪，防止挤爆上下文窗口。
+  const maxSplitIndexByTail = atomicUnits.length - keepTailTurns;
+  const maxSplitIndex = lastUserUnitIndex >= 0
+    ? Math.min(maxSplitIndexByTail, lastUserUnitIndex)
+    : maxSplitIndexByTail;
+
+  if (atomicUnits.length <= keepTailTurns || maxSplitIndex <= 0) {
+    // 轮次虽少或当前轮仍含多步工具调用时，绝不把当轮 user0（含动态时间/无痕/技能尾块）压入摘要；
+    // 优先裁剪工具结果与历史思考，保护当轮锚点完整。
     const availableBodyTokens = Math.max(200, effectiveMaxTokens * triggerRatio - prefixOverheadTokens);
     const { messages: trimmedBody, trimmedAny } = trimMessagesToFitBudget(
       conversationBody,
@@ -569,7 +672,6 @@ export const compactConversationHistory = (
     };
   }
 
-  const maxSplitIndex = atomicUnits.length - keepTailTurns;
   const targetBudgetTokens = effectiveMaxTokens * targetRatio;
   let splitIndex = maxSplitIndex;
 

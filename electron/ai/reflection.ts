@@ -147,10 +147,69 @@ const buildPreflightError = (
   });
 
 // 评测线#8 防复发：观察文本中的统计数字经 weekPack 回验不符时，
-// 去掉具体数字降级为线索级表述（方向性描述保留），并把该维度标记为 limited。
+// 仅替换未通过核验的具体数字片段，保留日期与其余已核验/无关数字。
+const CLAIM_LABEL_PATTERNS: Record<string, RegExp> = {
+  '凌晨0点后入睡天数': /(凌晨[^。；\n前]{0,12}?入睡[^。；\n]{0,8}?)(\d+)(\s*天)|((?<!\d)0?[0-4][:：]\d{2}\s*(?:后|以后|之后|才)[^。；\n前]{0,6}?入睡[^。；\n]{0,8}?)(\d+)(\s*天)/g,
+  '少于7小时天数': /(少于\s*7\s*小时[^。；\n]{0,8}?)(\d+)(\s*天)/g,
+  '饮水达标天数': /(达标[^。；\n]{0,8}?)(\d+)(\s*天)/g,
+  '平均饮水量': /((?:平均|日均)[^。；\n]{0,10}?)(\d+)(\s*(?:ml|毫升))/g,
+  '早餐记录天数': /(早餐[^。；\n]{0,10}?)(\d+)(\s*天)/g,
+  '午餐记录天数': /(午餐[^。；\n]{0,10}?)(\d+)(\s*天)/g,
+  '晚餐记录天数': /(晚餐[^。；\n]{0,10}?)(\d+)(\s*天)/g,
+  '加餐次数': /(加餐[^。；\n]{0,8}?)(\d+)(\s*次)/g,
+};
+
+const replaceSpecificMismatchNumber = (
+  text: string,
+  label: string,
+  actual: string,
+): string => {
+  const claimPattern = CLAIM_LABEL_PATTERNS[label];
+  if (claimPattern) {
+    let replaced = false;
+    claimPattern.lastIndex = 0;
+    const next = text.replace(claimPattern, (...args) => {
+      const full = args[0] as string;
+      if (replaced) return full;
+      // 单个分支：prefix, num, unit；双分支（凌晨0点后入睡天数）：可能有两组 prefix, num, unit
+      if (args[2] !== undefined && args[2] === actual) {
+        replaced = true;
+        return `${args[1] as string}N${args[3] as string}`;
+      }
+      if (args[5] !== undefined && args[5] === actual) {
+        replaced = true;
+        return `${args[4] as string}N${args[6] as string}`;
+      }
+      return full;
+    });
+    if (replaced) {
+      return next;
+    }
+  }
+  const escaped = actual.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const standaloneRe = new RegExp(`(?<![\\d/-])${escaped}(?![\\d/-])`);
+  return text.replace(standaloneRe, 'N');
+};
+
 const demoteObservationToHintLevel = (
   text: string,
-): string => text.replace(/\d+(?:\.\d+)?/g, 'N');
+  mismatches: readonly string[],
+): string => {
+  let next = text;
+  let replacedAny = false;
+  for (const mismatch of mismatches) {
+    const parsed = mismatch.match(/^(.+?)：信件写\s*(\d+(?:\.\d+)?)\s*，本周数据重算为/);
+    if (!parsed) continue;
+    const label = parsed[1]!.trim();
+    const actual = parsed[2]!;
+    const updated = replaceSpecificMismatchNumber(next, label, actual);
+    if (updated !== next) {
+      replacedAny = true;
+      next = updated;
+    }
+  }
+  return replacedAny ? next : `${next}（部分统计数字与本地记录不符，请以实际记录为准）`;
+};
 
 const verifyAndDemoteLetterObservations = (
   letter: ReturnType<typeof normalizeAIReflectionLetterResult>,
@@ -167,7 +226,7 @@ const verifyAndDemoteLetterObservations = (
     );
     return {
       ...observation,
-      text: demoteObservationToHintLevel(observation.text),
+      text: demoteObservationToHintLevel(observation.text, mismatches),
       dataStatus: 'limited' as const,
     };
   });
@@ -310,6 +369,8 @@ export const generateReflectionLetterWithAI = async (
     registry?: AIProviderRegistry;
     /** 流式 runId：存在时 provider 增量经 streamBridge 推送（尽力语义，不影响整段返回）。 */
     runId?: string | null;
+    /** 外部取消信号（如对话被中止时立刻中断请求并释放 reflectionLock）。 */
+    signal?: AbortSignal;
   } = {},
 ): Promise<AIReflectionLetterResponse> => {
   const generatedAt = deps.now?.() ?? new Date().toISOString();
@@ -362,7 +423,31 @@ export const generateReflectionLetterWithAI = async (
   const registry = deps.registry ?? createProviderRegistry();
   const startedAt = Date.now();
 
-  return withRunCancellation(deps.runId, async (signal) => {
+  return withRunCancellation(deps.runId, async (runSignal) => {
+    const externalSignal = deps.signal;
+    let combinedController: AbortController | undefined;
+    let detachAbortListeners: (() => void) | undefined;
+    let signal: AbortSignal | undefined = runSignal;
+    if (externalSignal && runSignal) {
+      combinedController = new AbortController();
+      const onRunAbort = () => combinedController?.abort(runSignal.reason);
+      const onExternalAbort = () => combinedController?.abort(externalSignal.reason);
+      if (runSignal.aborted) {
+        onRunAbort();
+      } else if (externalSignal.aborted) {
+        onExternalAbort();
+      } else {
+        runSignal.addEventListener('abort', onRunAbort, { once: true });
+        externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+      }
+      detachAbortListeners = () => {
+        runSignal.removeEventListener('abort', onRunAbort);
+        externalSignal.removeEventListener('abort', onExternalAbort);
+      };
+      signal = combinedController.signal;
+    } else if (externalSignal) {
+      signal = externalSignal;
+    }
     // providerResult 提升到 try 外：归一化失败等 catch 路径也能取到已捕获的思考。
     let providerResult: ProviderParseSuccess | null = null;
     try {
@@ -465,6 +550,8 @@ export const generateReflectionLetterWithAI = async (
         providerResult?.reasoning?.trim() || readErrorReasoning(error) || undefined,
         signal,
       );
+    } finally {
+      detachAbortListeners?.();
     }
   });
 };

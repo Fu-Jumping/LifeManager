@@ -174,7 +174,7 @@ describe('azure-openai provider streaming', () => {
   it('maps an explicit reasoning effort to reasoning.effort on parse requests', async () => {
     const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
       expect(JSON.parse(String(init?.body))).toMatchObject({
-        model: 'deployment-name',
+        model: 'o4-mini',
         reasoning: {
           effort: 'high',
         },
@@ -197,7 +197,7 @@ describe('azure-openai provider streaming', () => {
     const result = await provider.parseInput({
       providerPreset: 'azure-openai',
       baseUrl: 'https://example-resource.openai.azure.com/openai/v1',
-      model: 'deployment-name',
+      model: 'o4-mini',
       apiKey: 'azure-secret',
       timeoutMs: 10_000,
       enableStreaming: false,
@@ -296,7 +296,7 @@ describe('azure-openai provider runChat', () => {
     const result = await provider.runChat({
       providerPreset: 'azure-openai',
       baseUrl: 'https://example-resource.openai.azure.com/openai/v1',
-      model: 'deployment-name',
+      model: 'o4-mini',
       apiKey: 'azure-secret',
       timeoutMs: 10_000,
       reasoningEffort: 'high',
@@ -460,6 +460,9 @@ describe('azure-openai provider true streaming deltas & split timeouts', () => {
       return createEventStreamResponse([
         'event: response.output_text.delta',
         `data: ${JSON.stringify({ delta: STREAM_JSON })}`,
+        '',
+        'event: response.completed',
+        'data: {"id":"resp_non_stream_signal"}',
         '',
       ]);
     });
@@ -685,5 +688,49 @@ describe('azure-openai provider true streaming deltas & split timeouts', () => {
     });
 
     expect(result.text).toBe('azure stream ok');
+  });
+
+  it('AI-060 & AI-061: omits reasoning on non-reasoning Azure model, raises max_output_tokens for reasoning parse, and preserves query string via joinEndpointPath', async () => {
+    const capturedUrls: string[] = [];
+    const capturedBodies: Array<Record<string, unknown>> = [];
+    const provider = createAzureOpenAIProvider({
+      fetchImpl: vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        capturedUrls.push(String(input));
+        capturedBodies.push(JSON.parse(String(init?.body)));
+        return createJsonResponse(200, { output_text: '{"ok":true}' });
+      }) as typeof fetch,
+    });
+
+    await provider.parseInput({
+      providerPreset: 'azure-openai',
+      baseUrl: 'https://res.openai.azure.com/openai/deployments/gpt4?api-version=2025-01-01-preview#frag',
+      model: 'gpt-4.1-mini',
+      apiKey: 'az-key',
+      timeoutMs: 10_000,
+      reasoningEffort: 'high',
+      systemPrompt: 'sys',
+      userPrompt: 'usr',
+      schemaName: 'schema',
+      schema: { type: 'object' },
+    });
+    expect(capturedUrls[0]).toBe(
+      'https://res.openai.azure.com/openai/deployments/gpt4/responses?api-version=2025-01-01-preview',
+    );
+    expect(capturedBodies[0]?.reasoning).toBeUndefined();
+
+    await provider.parseInput({
+      providerPreset: 'azure-openai',
+      baseUrl: 'https://res.openai.azure.com/openai/v1',
+      model: 'o4-mini',
+      apiKey: 'az-key',
+      timeoutMs: 10_000,
+      reasoningEffort: 'high',
+      systemPrompt: 'sys',
+      userPrompt: 'usr',
+      schemaName: 'schema',
+      schema: { type: 'object' },
+    });
+    expect(capturedBodies[1]?.reasoning).toEqual({ effort: 'high' });
+    expect(capturedBodies[1]?.max_output_tokens).toBe(4096);
   });
 });

@@ -1,9 +1,16 @@
 import { isValidCalendarDate } from '../../../src/utils/logicalDate';
+import { isHabitDueOnDate } from '../../../src/utils/habitSchedule';
+import { resolveSemesterWeekNumber } from '../../../src/utils/semesterWeek';
 import { stripMarkdownToPlainText } from '../../../src/utils/markdownPlainText';
 import {
+  DEFAULT_SEMESTER_TOTAL_WEEKS,
+  getIsoWeekdayForRead,
+  isCourseVisibleInSemester,
+  normalizeSemesterTotalWeeks,
   resolveScheduledCoursesForDate,
   selectActiveSemesterForRead,
 } from './sharedCourseSchedule';
+import { containsSensitiveCredential } from '../memory/memoryGuards';
 import type {
   AppSettings,
   AppSettingsPatch,
@@ -106,6 +113,10 @@ export interface ReadToolsDeps {
   memoryRepo?: AgentMemoryRepository | null;
   webSearch?: AIWebSearchService | null;
   getLiveFocusSnapshot?: () => unknown;
+  /** 可选：返回当前主库快照代数/版本号，避免同快照重复执行全量 FTS 同步。 */
+  getSnapshotGeneration?: () => number | string | null;
+  /** 可选：返回自上次同步以来发生变化的集合键集合，供增量 FTS 同步缩小扫描范围。 */
+  getDirtyFtsCollections?: () => ReadonlySet<keyof DBData> | null;
   now?: () => string;
 }
 
@@ -139,37 +150,28 @@ const FTS_SOURCE_TYPES = new Set<FtsRecordSourceType>([
 ]);
 const MEMORY_TYPES = new Set<MemoryType>(['episodic', 'semantic', 'procedural']);
 
-const ISO_DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 const MS_PER_DAY = 86_400_000;
 const MAX_READ_DATE_SPAN_DAYS = 3660;
+const MAX_RECURRING_PRUNE_SPAN_DAYS = 366;
 const MIN_SAFE_UTC_DAY_MS = Date.UTC(100, 0, 1);
 const MAX_SAFE_UTC_DAY_MS = Date.UTC(9999, 11, 31);
 const MAX_WEB_QUERY_LENGTH = 300;
 const PRIVATE_QUERY_PATTERNS: readonly RegExp[] = [
-  /[a-zA-Z]:\\[^\s]+/,
+  /[a-zA-Z]:[\\/][^\s]+/,
+  /%(?:APPDATA|LOCALAPPDATA|USERPROFILE|HOMEPATH|TEMP|TMP)%/i,
   /(?:^|\s)\/(?:Users|home|etc|var|Windows)\/[^\s]+/i,
   /file:\/\//i,
   /\b(?:sk|tvly)-[A-Za-z0-9_-]{8,}\b/,
   /\bBearer\s+[A-Za-z0-9._-]{8,}\b/i,
   /\b(?:127\.0\.0\.1|localhost|0\.0\.0\.0)(?::\d+)?\b/i,
-  /\b(?:lifeLog|sleepRecords|dietRecords|waterRecords|aiSecretStore)\b/,
+  /\b(?:lifeLog|sleepRecords|dietRecords|waterRecords|aiSecretStore|aiMemoryCards|aiChatMessages|aiChatSessions|user_profile_fields|agent_pending_runs)\b/,
 ];
 
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
-const isValidIsoDate = (value: unknown): value is string => {
-  if (typeof value !== 'string' || !ISO_DATE_REGEX.test(value)) {
-    return false;
-  }
-  const [year, month, day] = value.split('-').map(Number);
-  const utc = new Date(Date.UTC(year, month - 1, day));
-  return (
-    utc.getUTCFullYear() === year
-    && utc.getUTCMonth() === month - 1
-    && utc.getUTCDate() === day
-  );
-};
+const isValidIsoDate = (value: unknown): value is string =>
+  typeof value === 'string' && isValidCalendarDate(value);
 
 const addDays = (isoDate: string, deltaDays: number): string => {
   const [year, month, day] = isoDate.split('-').map(Number);
@@ -384,7 +386,7 @@ const matchesDateRange = (
       }
       const totalWeeks = Number.isFinite(sem.totalWeeks) && sem.totalWeeks > 0
         ? Math.trunc(sem.totalWeeks)
-        : 16;
+        : DEFAULT_SEMESTER_TOTAL_WEEKS;
       const semEnd = addDays(sem.startDate, totalWeeks * 7 - 1);
       return inSpan(sem.startDate, semEnd);
     }
@@ -413,25 +415,123 @@ const courseMatchesDateSpan = (
   if (!range || (!range.start && !range.end)) {
     return true;
   }
-  const start = range.start ?? range.end!;
-  const end = range.end ?? range.start!;
+  const rangeStart = range.start ?? null;
+  const rangeEnd = range.end ?? null;
+  const inRange = (date: string): boolean =>
+    (!rangeStart || date >= rangeStart) && (!rangeEnd || date <= rangeEnd);
+
   if (!Array.isArray(course.schedule) || course.schedule.length === 0) {
     const dayStartHour = snapshot.settings?.schedule?.dayStartHour;
     const createdDate = typeof course.createdAt === 'string'
       ? formatLocalDateFromIso(course.createdAt, dayStartHour)
       : '';
-    return Boolean(createdDate && createdDate >= start && createdDate <= end);
+    return Boolean(createdDate && inRange(createdDate));
   }
+
   const courseSemester = (snapshot.semesters ?? []).find(
     (sem) => isNotDeleted(sem) && sem.id === course.semesterId && isValidIsoDate(sem.startDate),
   );
   const semesterOverride = courseSemester ?? selectActiveSemesterForRead(snapshot.semesters ?? []);
-  const spanDays = Math.min(62, Math.max(0, diffDays(start, end) ?? 0) + 1);
-  for (let offset = 0; offset < spanDays; offset += 1) {
-    const checkDate = addDays(start, offset);
-    const scheduled = resolveScheduledCoursesForDate(snapshot, checkDate, { semesterOverride });
+  if (!isCourseVisibleInSemester(course, semesterOverride, snapshot.semesters ?? [])) {
+    return false;
+  }
+
+  const activeExceptions = (snapshot.courseExceptions ?? []).filter(
+    (ex) => ex && isNotDeleted(ex) && ex.courseId === course.id,
+  );
+  const startOfWeek: 0 | 1 = snapshot.settings?.schedule?.startOfWeek === 0 ? 0 : 1;
+
+  // 1) 单独检查通过 modify(newDate) 调入查询区间 [start, end] 的跨日调课例外。
+  const movedInDates = new Set<string>();
+  for (const ex of activeExceptions) {
+    if (
+      ex.type === 'modify'
+      && ex.newDate
+      && isValidIsoDate(ex.newDate)
+      && ex.newDate !== ex.originalDate
+      && inRange(ex.newDate)
+    ) {
+      movedInDates.add(ex.newDate);
+    }
+  }
+  for (const targetDate of movedInDates) {
+    const scheduled = resolveScheduledCoursesForDate(snapshot, targetDate, { semesterOverride });
     if (scheduled.some((item) => item.courseId === course.id)) {
       return true;
+    }
+  }
+
+  const isSlotMovedAwayOnDate = (slotStartTime: string, date: string): boolean => {
+    const slotExs = activeExceptions.filter((ex) => {
+      if (ex.originalDate !== date) return false;
+      const origStart = typeof ex.originalStartTime === 'string' ? ex.originalStartTime.trim() : '';
+      return !origStart || origStart === slotStartTime;
+    });
+    const cancelEx = [...slotExs].reverse().find((ex) => ex.type === 'cancel');
+    const modifyEx = [...slotExs].reverse().find((ex) => ex.type === 'modify');
+    return Boolean(
+      !cancelEx
+      && modifyEx?.newDate
+      && isValidIsoDate(modifyEx.newDate)
+      && modifyEx.newDate !== date,
+    );
+  };
+
+  // 2) 对常规排课做数学区间求交（消除 62 天硬截断）。
+  if (semesterOverride) {
+    const effectiveTotalWeeks = normalizeSemesterTotalWeeks(semesterOverride.totalWeeks);
+    const semStartWeekday = getIsoWeekdayForRead(semesterOverride.startDate);
+    const semStartOffset = ((semStartWeekday === 7 ? 0 : semStartWeekday) - startOfWeek + 7) % 7;
+    const week1Start = addDays(semesterOverride.startDate, -semStartOffset);
+
+    for (const slot of course.schedule) {
+      const slotStartWeek = Math.max(1, Math.floor(slot.startWeek));
+      const slotEndWeek = Math.min(effectiveTotalWeeks, Math.floor(slot.endWeek));
+      if (slotStartWeek > slotEndWeek) continue;
+
+      const dayOffset = ((slot.dayOfWeek - startOfWeek) + 7) % 7;
+      let minWeek = slotStartWeek;
+      if (rangeStart) {
+        const delta = diffDays(week1Start, rangeStart);
+        if (delta === null) continue;
+        minWeek = Math.max(minWeek, Math.ceil((delta - dayOffset) / 7) + 1);
+      }
+      let maxWeek = slotEndWeek;
+      if (rangeEnd) {
+        const delta = diffDays(week1Start, rangeEnd);
+        if (delta === null) continue;
+        maxWeek = Math.min(maxWeek, Math.floor((delta - dayOffset) / 7) + 1);
+      }
+      if (minWeek > maxWeek) continue;
+
+      const step = slot.weekType === 'all' ? 1 : 2;
+      let firstWeek = minWeek;
+      if (slot.weekType === 'odd' && firstWeek % 2 === 0) firstWeek += 1;
+      if (slot.weekType === 'even' && firstWeek % 2 !== 0) firstWeek += 1;
+
+      for (let week = firstWeek; week <= maxWeek; week += step) {
+        const occDate = addDays(week1Start, (week - 1) * 7 + dayOffset);
+        if (inRange(occDate) && !isSlotMovedAwayOnDate(slot.startTime, occDate)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  // 无活动学期：weekType !== 'all' 的时段不生效（与 resolveScheduledCoursesForDate 一致）。
+  const windowStart = rangeStart ?? addDays(rangeEnd!, -6);
+  const windowEnd = rangeEnd ?? addDays(rangeStart!, 6);
+  const checkSpanDays = Math.min(14, Math.max(0, diffDays(windowStart, windowEnd) ?? 0) + 1);
+  for (const slot of course.schedule) {
+    if (slot.weekType !== 'all') continue;
+    for (let offset = 0; offset < checkSpanDays; offset += 1) {
+      const checkDate = addDays(windowStart, offset);
+      const isoWeekday = getIsoWeekdayForRead(checkDate);
+      const weekdayMatches = slot.dayOfWeek === isoWeekday || (isoWeekday === 7 && slot.dayOfWeek === 0);
+      if (weekdayMatches && inRange(checkDate) && !isSlotMovedAwayOnDate(slot.startTime, checkDate)) {
+        return true;
+      }
     }
   }
   return false;
@@ -935,8 +1035,10 @@ const fallbackSearchSnapshotRecords = (
       continue;
     }
 
-    const titleLower = doc.title.toLowerCase();
-    const combinedLower = `${titleLower}\n${doc.rawText.toLowerCase()}`;
+    const safeTitle = redactSensitiveTokensOnly(doc.title);
+    const safeRawText = redactSensitiveTokensOnly(doc.rawText);
+    const titleLower = safeTitle.toLowerCase();
+    const combinedLower = `${titleLower}\n${safeRawText.toLowerCase()}`;
     const fullMatched = combinedLower.includes(trimmed);
     const termHits = terms.filter((term) => combinedLower.includes(term)).length;
     if (!fullMatched && termHits === 0) {
@@ -948,8 +1050,8 @@ const fallbackSearchSnapshotRecords = (
       recordKey: doc.recordKey,
       sourceType: doc.sourceType,
       recordDate: doc.recordDate,
-      title: doc.title,
-      excerpt: buildExcerptAroundQuery(doc.rawText, terms),
+      title: safeTitle,
+      excerpt: buildExcerptAroundQuery(safeRawText, terms),
       score,
       matchSource: 'like',
     });
@@ -966,7 +1068,7 @@ const fallbackSearchSnapshotRecords = (
 };
 
 const isTaskPlannedOnDate = (task: Task, date: string, dayStartHour = 0): boolean => {
-  if (!isNotDeleted(task) || task.dateMode === 'recurring') {
+  if (!isNotDeleted(task) || task.archived || task.dateMode === 'recurring') {
     return false;
   }
   if (isProjectTask(task) && !task.endDate) {
@@ -980,7 +1082,7 @@ const isTaskPlannedOnDate = (task: Task, date: string, dayStartHour = 0): boolea
 };
 
 const isTaskOverdueOnDate = (task: Task, date: string): boolean => {
-  if (!isNotDeleted(task) || task.dateMode === 'recurring' || task.recurringRule) {
+  if (!isNotDeleted(task) || task.archived || task.dateMode === 'recurring' || task.recurringRule) {
     return false;
   }
   if (task.status === 'completed' || (task.status as string) === 'done' || (task.status as string) === 'cancelled') {
@@ -1000,6 +1102,8 @@ const isTaskOverdueOnDate = (task: Task, date: string): boolean => {
  * 离散记忆检索、用户画像读取、以及受隐私守卫保护的联网检索。
  */
 export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
+  let lastSyncedFtsGeneration: number | string | null = null;
+
   const recordsQueryTool: AgentRegisteredTool = {
     definition: {
       name: 'records.query',
@@ -1119,8 +1223,12 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
         ? {
             start: dateRange.start ?? addDays(dateRange.end!, -30),
             end: dateRange.end ?? addDays(dateRange.start!, 30),
+            defaultedBound: !dateRange.start || !dateRange.end,
           }
         : null;
+      let effectiveRecurringStart = recurringWindow?.start;
+      let effectiveRecurringEnd = recurringWindow?.end;
+      let recurringPruned = false;
       if (recurringWindow) {
         const spanDays = (diffDays(recurringWindow.start, recurringWindow.end) ?? 0) + 1;
         if (spanDays > MAX_READ_DATE_SPAN_DAYS) {
@@ -1130,6 +1238,14 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
             message: `查询任务（含重复任务展开）的日期跨度不能超过 ${MAX_READ_DATE_SPAN_DAYS} 天（约 10 年），请缩小 dateRange 范围后重试`,
             recoverable: true,
           };
+        }
+        if (spanDays > MAX_RECURRING_PRUNE_SPAN_DAYS) {
+          recurringPruned = true;
+          if (sortOrder === 'asc') {
+            effectiveRecurringEnd = addDays(recurringWindow.start, MAX_RECURRING_PRUNE_SPAN_DAYS - 1);
+          } else {
+            effectiveRecurringStart = addDays(recurringWindow.end, -(MAX_RECURRING_PRUNE_SPAN_DAYS - 1));
+          }
         }
       }
 
@@ -1145,8 +1261,8 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
                 ))
                 .filter((item) => matchesDateRange(collection, item, dateRange, dayStartHour)),
               ...(resolveTasksForDateRange(snapshot, {
-                startDate: recurringWindow.start,
-                endDate: recurringWindow.end,
+                startDate: effectiveRecurringStart!,
+                endDate: effectiveRecurringEnd!,
                 startOfWeek,
               }) as unknown as Record<string, unknown>[]),
             ]
@@ -1199,6 +1315,18 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
       const compactItems = paged.map((item) => compactCollectionItem(collection, item, includeDeleted));
       const aggregateResult = computeCollectionAggregate(collection, filtered, aggregate);
 
+      const summaryHints: string[] = [];
+      if (recurringWindow?.defaultedBound) {
+        summaryHints.push(
+          `重复任务默认按 ${recurringWindow.start} ~ ${recurringWindow.end} 的 30 天窗口展开${aggregate !== 'none' ? '，统计不含窗口外实例' : ''}；如需更长范围请同时提供 start 与 end`,
+        );
+      }
+      if (recurringPruned) {
+        summaryHints.push(
+          `日期跨度超过 ${MAX_RECURRING_PRUNE_SPAN_DAYS} 天，重复任务仅展开 ${effectiveRecurringStart} ~ ${effectiveRecurringEnd} 区间，建议缩小 dateRange`,
+        );
+      }
+
       return {
         kind: 'ok',
         data: {
@@ -1208,8 +1336,18 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
           returned: compactItems.length,
           offset,
           aggregateResult,
+          ...(recurringWindow
+            ? {
+                recurringWindow: {
+                  start: effectiveRecurringStart!,
+                  end: effectiveRecurringEnd!,
+                  defaultedBound: recurringWindow.defaultedBound,
+                  ...(recurringPruned ? { pruned: true } : {}),
+                },
+              }
+            : {}),
         },
-        summary: `已查看${formatCollectionDisplayName(collection)}：共符合 ${filtered.length} 条，当前查看 ${compactItems.length} 条。`,
+        summary: `已查看${formatCollectionDisplayName(collection)}：共符合 ${filtered.length} 条，当前查看 ${compactItems.length} 条。${summaryHints.length > 0 ? `（${summaryHints.join('；')}。）` : ''}`,
       };
     },
   };
@@ -1291,11 +1429,24 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
       const limit = args.limit as number;
 
       if (deps.ftsRepo) {
+        let indexMayBeStale = false;
         if (typeof deps.ftsRepo.syncRecordsFromSnapshot === 'function') {
-          try {
-            deps.ftsRepo.syncRecordsFromSnapshot(deps.getSnapshot());
-          } catch (error) {
-            console.warn('[readTools] FTS sync before search failed:', error);
+          const snapshotGen = deps.getSnapshotGeneration?.() ?? null;
+          const shouldSkipSync = snapshotGen !== null && snapshotGen === lastSyncedFtsGeneration;
+          if (!shouldSkipSync) {
+            const dirtyCollections = deps.getDirtyFtsCollections?.() ?? null;
+            try {
+              deps.ftsRepo.syncRecordsFromSnapshot(
+                deps.getSnapshot(),
+                dirtyCollections ? { collections: dirtyCollections } : undefined,
+              );
+              if (snapshotGen !== null) {
+                lastSyncedFtsGeneration = snapshotGen;
+              }
+            } catch (error) {
+              indexMayBeStale = true;
+              console.warn('[readTools] FTS sync before search failed:', error);
+            }
           }
         }
         const results = deps.ftsRepo.searchRecords({
@@ -1304,7 +1455,11 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
           startDate,
           endDate,
           limit,
-        });
+        }).map((item) => ({
+          ...item,
+          title: redactSensitiveTokensOnly(item.title),
+          excerpt: redactSensitiveTokensOnly(item.excerpt),
+        }));
         return {
           kind: 'ok',
           data: {
@@ -1312,8 +1467,9 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
             results,
             total: results.length,
             usedFts: true,
+            ...(indexMayBeStale ? { indexMayBeStale: true } : {}),
           },
-          summary: `全文索引检索「${query}」命中 ${results.length} 条记录。`,
+          summary: `全文索引检索「${query}」命中 ${results.length} 条记录。${indexMayBeStale ? '（注意：索引同步失败，结果可能不包含最新改动。）' : ''}`,
         };
       }
 
@@ -1678,10 +1834,8 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
             })),
           },
           water: waterSummary,
-          habits: {
-            totalActiveHabits: activeHabits.length,
-            completedCount: completedHabitsCount,
-            items: activeHabits.map((habit) => {
+          habits: (() => {
+            const habitItems = activeHabits.map((habit) => {
               const rec = habitRecordByHabitId.get(habit.id);
               return {
                 habitId: habit.id,
@@ -1690,20 +1844,28 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
                 goal: habit.goal,
                 unit: habit.unit,
                 timeOfDay: habit.timeOfDay ?? 'any',
+                isDueToday: isHabitDueOnDate(habit, date, dayStartHour),
                 completedToday: Boolean(rec?.completed),
                 todayValue: rec?.value ?? 0,
                 recordId: rec?.id ?? null,
               };
-            }),
-            records: dayHabitRecords.map((rec: HabitRecord) => ({
-              id: rec.id,
-              habitId: rec.habitId,
-              habitTitle: habitById.get(rec.habitId)?.title ?? null,
-              value: rec.value,
-              completed: rec.completed,
-              note: rec.note ?? null,
-            })),
-          },
+            });
+            return {
+              totalActiveHabits: activeHabits.length,
+              completedCount: completedHabitsCount,
+              dueHabitsCount: habitItems.filter((item) => item.isDueToday).length,
+              dueCompletedCount: habitItems.filter((item) => item.isDueToday && item.completedToday).length,
+              items: habitItems,
+              records: dayHabitRecords.map((rec: HabitRecord) => ({
+                id: rec.id,
+                habitId: rec.habitId,
+                habitTitle: habitById.get(rec.habitId)?.title ?? null,
+                value: rec.value,
+                completed: rec.completed,
+                note: rec.note ?? null,
+              })),
+            };
+          })(),
           focus: {
             totalMinutes: Math.round(focusTotalMinutes),
             sessionCount: focusLogs.length,
@@ -1938,10 +2100,13 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
           error: `联网检索关键词过长或包含多行原始内容（上限 ${MAX_WEB_QUERY_LENGTH} 字），请提炼为简短公开检索词`,
         };
       }
-      if (PRIVATE_QUERY_PATTERNS.some((pattern) => pattern.test(trimmed))) {
+      if (
+        containsSensitiveCredential(trimmed).matched
+        || PRIVATE_QUERY_PATTERNS.some((pattern) => pattern.test(trimmed))
+      ) {
         return {
           ok: false,
-          error: '联网检索词包含本地路径、密钥或内部字段标识，已拦截以防隐私泄露',
+          error: '联网检索词包含本地路径、敏感凭证或内部字段标识，已拦截以防隐私泄露',
         };
       }
       return {
@@ -2324,24 +2489,29 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
       }
     }
     if (entry.targetTable === 'profile_revision_proposals') {
+      let foundValidFieldKey = false;
       for (const blob of [entry.afterJson, entry.beforeJson]) {
         if (!blob) continue;
         try {
           const parsed = JSON.parse(blob) as { fieldKey?: unknown; field_key?: unknown };
           const fieldKey =
-            typeof parsed.fieldKey === 'string'
-              ? parsed.fieldKey
-              : typeof parsed.field_key === 'string'
-                ? parsed.field_key
+            typeof parsed.fieldKey === 'string' && parsed.fieldKey.trim().length > 0
+              ? parsed.fieldKey.trim()
+              : typeof parsed.field_key === 'string' && parsed.field_key.trim().length > 0
+                ? parsed.field_key.trim()
                 : '';
           if (!fieldKey) continue;
+          foundValidFieldKey = true;
           const field = memoryRepo.getProfileField(fieldKey);
-          if (field && (field.privacyLevel === 'local_only' || field.privacyLevel === 'excluded_from_ai')) {
+          if (!field || field.privacyLevel === 'local_only' || field.privacyLevel === 'excluded_from_ai') {
             return true;
           }
         } catch {
-          // Ignore malformed audit JSON.
+          return true;
         }
+      }
+      if (!foundValidFieldKey) {
+        return true;
       }
     }
     return false;
@@ -2418,6 +2588,7 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
         targetTable: mappedTargetTable,
         targetId: args.targetId as string | undefined,
         limit: Math.min(500, limit * 3),
+        excludeRedactedHistory: true,
       });
       // 若同一目标存在任意私密/硬删除历史记录，统一隐藏该目标全部审计明文，杜绝通过早期条目倒推隐私。
       const redactedTargetIds = new Set<string>();
@@ -2541,7 +2712,7 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
             return false;
           }
           const sess = sessionMap.get(msg.sessionId);
-          if (sess && (sess as { deletedAt?: string | null }).deletedAt) {
+          if (sess && ((sess as { deletedAt?: string | null }).deletedAt || (sess as { incognito?: boolean }).incognito === true)) {
             return false;
           }
           if (sessionIdFilter && msg.sessionId !== sessionIdFilter) {
@@ -2549,10 +2720,14 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
           }
           return true;
         })
-        .map((msg) => {
-          const fullText = redactSensitiveTokensOnly(extractChatMessageText(msg));
-          return { msg, fullText };
+        .map((msg) => ({ msg, rawText: extractChatMessageText(msg) }))
+        .filter(({ rawText }) => {
+          if (!rawText) return false;
+          if (queryTerms.length === 0) return true;
+          const lower = rawText.toLowerCase();
+          return queryTerms.every((term) => lower.includes(term));
         })
+        .map(({ msg, rawText }) => ({ msg, fullText: redactSensitiveTokensOnly(rawText) }))
         .filter(({ fullText }) => {
           if (!fullText) return false;
           if (queryTerms.length === 0) return true;

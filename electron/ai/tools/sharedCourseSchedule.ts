@@ -1,11 +1,12 @@
-import type { CourseException, DBData, Semester } from '../../../src/types';
+import type { Course, CourseException, DBData, Semester } from '../../../src/types';
 import { isValidCalendarDate } from '../../../src/utils/logicalDate';
 import { resolveSemesterWeekNumber } from '../../../src/utils/semesterWeek';
-import { isCourseVisibleInSemester } from '../../../src/shared/courseVisibility';
+import {
+  DEFAULT_SEMESTER_TOTAL_WEEKS,
+  isCourseVisibleInSemester,
+} from '../../../src/shared/courseVisibility';
 
-export { isCourseVisibleInSemester };
-
-export const DEFAULT_SEMESTER_TOTAL_WEEKS = 20;
+export { DEFAULT_SEMESTER_TOTAL_WEEKS, isCourseVisibleInSemester };
 
 export const normalizeSemesterTotalWeeks = (totalWeeks?: number | null): number => {
   if (typeof totalWeeks !== 'number' || !Number.isFinite(totalWeeks) || totalWeeks <= 0) {
@@ -62,6 +63,34 @@ const exceptionMatchesSlot = (ex: CourseException, slotStartTime: string): boole
   return !origStart || origStart === slotStartTime;
 };
 
+const isSlotActiveOnDate = (
+  slot: NonNullable<Course['schedule']>[number],
+  isoWeekday: number,
+  weekNumber: number | null,
+): boolean => {
+  const weekdayMatches = slot.dayOfWeek === isoWeekday
+    || (isoWeekday === 7 && slot.dayOfWeek === 0);
+  if (!weekdayMatches) {
+    return false;
+  }
+
+  if (weekNumber !== null) {
+    if (weekNumber < slot.startWeek || weekNumber > slot.endWeek) {
+      return false;
+    }
+    if (slot.weekType === 'odd' && weekNumber % 2 === 0) {
+      return false;
+    }
+    if (slot.weekType === 'even' && weekNumber % 2 !== 0) {
+      return false;
+    }
+  } else if (slot.weekType !== 'all') {
+    return false;
+  }
+
+  return true;
+};
+
 /**
  * 统一解析指定日期的有效课表（`readTools.ts` 与 `signatureTools.ts` 共享唯一真源）：
  * - 精准按 `originalStartTime` 匹配同日多时段课程的调停课例外，避免误伤另一时段；
@@ -103,23 +132,7 @@ export const resolveScheduledCoursesForDate = (
       );
 
       for (const slot of course.schedule ?? []) {
-        const weekdayMatches = slot.dayOfWeek === isoWeekday
-          || (isoWeekday === 7 && slot.dayOfWeek === 0);
-        if (!weekdayMatches) {
-          continue;
-        }
-
-        if (weekNumber !== null) {
-          if (weekNumber < slot.startWeek || weekNumber > slot.endWeek) {
-            continue;
-          }
-          if (slot.weekType === 'odd' && weekNumber % 2 === 0) {
-            continue;
-          }
-          if (slot.weekType === 'even' && weekNumber % 2 !== 0) {
-            continue;
-          }
-        } else if (slot.weekType !== 'all') {
+        if (!isSlotActiveOnDate(slot, isoWeekday, weekNumber)) {
           continue;
         }
 
@@ -171,17 +184,33 @@ export const resolveScheduledCoursesForDate = (
     if (!course) {
       continue;
     }
-    const origWeekday = isValidIsoDate(ex.originalDate) ? getIsoWeekdayForRead(ex.originalDate) : null;
-    const origDaySlots = (course.schedule ?? []).filter((slot) => {
-      if (origWeekday !== null) {
-        const wdMatch = slot.dayOfWeek === origWeekday || (origWeekday === 7 && slot.dayOfWeek === 0);
-        if (!wdMatch) return false;
-      }
-      return exceptionMatchesSlot(ex, slot.startTime);
-    });
+    const origValid = isValidIsoDate(ex.originalDate);
+    const origWeekday = origValid ? getIsoWeekdayForRead(ex.originalDate) : null;
+    const origWeekNumber = origValid && activeSemester
+      ? resolveSemesterWeekNumber(activeSemester.startDate, ex.originalDate, startOfWeek)
+      : null;
+    const origWithinSemester = activeSemester === null
+      || (origWeekNumber !== null
+        && origWeekNumber >= 1
+        && origWeekNumber <= effectiveTotalWeeks);
+    const origDaySlots = origValid && origWeekday !== null && origWithinSemester
+      ? (course.schedule ?? []).filter(
+          (slot) =>
+            isSlotActiveOnDate(slot, origWeekday, origWeekNumber)
+            && exceptionMatchesSlot(ex, slot.startTime),
+        )
+      : [];
+    const trimmedOrigStart =
+      typeof ex.originalStartTime === 'string' ? ex.originalStartTime.trim() : '';
+    const uniqueStartFallback =
+      origDaySlots.length === 0 && trimmedOrigStart.length > 0
+        ? (course.schedule ?? []).filter((slot) => slot.startTime === trimmedOrigStart)
+        : [];
     const fallbackSlots = origDaySlots.length > 0
       ? origDaySlots
-      : (course.schedule ?? []).filter((slot) => exceptionMatchesSlot(ex, slot.startTime)).slice(0, 1);
+      : uniqueStartFallback.length === 1
+        ? uniqueStartFallback
+        : [];
 
     const sameOrigDateCancels = activeExceptions.filter(
       (other) =>

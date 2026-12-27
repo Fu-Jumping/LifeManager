@@ -3,6 +3,10 @@ import type {
   AgentReasoningStep,
   AgentUsageSummary,
 } from '../../../src/types/aiAgent';
+import {
+  EXTRA_PROTECTED_IDENTITY_ARG_KEYS,
+  isDateKeyedArgLocked,
+} from '../../../src/shared/ai/dateKeyedLock';
 import type { AgentMessage } from '../agentToolTypes';
 import { canonicalizeJsonValue } from '../toolSchemaFreeze';
 import {
@@ -16,6 +20,7 @@ import {
 import { mergeExpectedVersions } from './toolExecutor';
 
 export interface AgentPendingCheckpointState {
+  pendingExpiresAt?: string;
   inputContext: {
     sessionId: string;
     assistantMessageId: string;
@@ -71,25 +76,7 @@ const PROTECTED_IDENTITY_ARG_KEYS = new Set<string>([
   'id',
   'taskIds',
   'ids',
-]);
-
-const DATE_KEYED_ENTITY_COLLECTIONS = new Set<string>([
-  'journals',
-  'waterRecords',
-  'sleepRecords',
-  'weeklyReviews',
-]);
-
-const DATE_KEYED_TOOL_PREFIXES = ['journal.', 'sleep.', 'water.', 'weeklyReview.', 'reflectionLetter.'];
-
-const DATE_KEYED_ARG_KEYS = new Set<string>([
-  'date',
-  'weekStart',
-  'weekStartDate',
-  'startDate',
-  'weekEnd',
-  'weekEndDate',
-  'endDate',
+  ...EXTRA_PROTECTED_IDENTITY_ARG_KEYS,
 ]);
 
 const NESTED_BATCH_ARRAY_KEYS = new Set<string>([
@@ -108,7 +95,11 @@ const extractNestedItemIdentityKeys = (value: unknown): string[] => {
     return String(
       rec.taskId
       ?? rec.recordId
+      ?? rec.favoriteId
       ?? rec.id
+      ?? rec.courseName
+      ?? rec.originalDate
+      ?? rec.occurrenceDate
       ?? rec.date
       ?? rec.weekStart
       ?? rec.startDate
@@ -126,13 +117,9 @@ export const hasForbiddenIdentityArgModification = (
     return false;
   }
   const orig = draft.args ?? {};
-  const locksDateKey =
-    DATE_KEYED_TOOL_PREFIXES.some((prefix) => draft.toolName.startsWith(prefix))
-    || (Array.isArray(draft.expectedVersions)
-      && draft.expectedVersions.some((v) => DATE_KEYED_ENTITY_COLLECTIONS.has(v.collection)));
 
   for (const [key, nextVal] of Object.entries(modifiedArgs)) {
-    const isDateIdentity = DATE_KEYED_ARG_KEYS.has(key) && locksDateKey;
+    const isDateIdentity = isDateKeyedArgLocked(draft.toolName, key, draft.expectedVersions);
     if (PROTECTED_IDENTITY_ARG_KEYS.has(key) || isDateIdentity) {
       if (JSON.stringify(canonicalizeJsonValue(orig[key])) !== JSON.stringify(canonicalizeJsonValue(nextVal))) {
         return true;
@@ -218,6 +205,8 @@ export const persistAwaitingApprovalCheckpoint = (params: {
   };
 
   const checkpointCreatedAt = deps.now?.() ?? state.nowIso;
+  const expiresAt = computeExpiresAtIso(checkpointCreatedAt, PENDING_RUN_TTL_MS);
+  checkpointState.pendingExpiresAt = expiresAt;
   const pendingRecord = {
     runId: state.runId,
     sessionId: state.sessionId,
@@ -226,7 +215,7 @@ export const persistAwaitingApprovalCheckpoint = (params: {
     expectedVersions: mergeExpectedVersions(pendingActions),
     idempotencyKey: pendingActions[0]?.idempotencyKey ?? null,
     status: 'awaiting_approval' as const,
-    expiresAt: computeExpiresAtIso(checkpointCreatedAt, PENDING_RUN_TTL_MS),
+    expiresAt,
     createdAt: checkpointCreatedAt,
     updatedAt: checkpointCreatedAt,
   };

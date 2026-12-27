@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  containsSensitiveCredentialOrPath,
   containsTechnicalCopyLeak,
   formatCollectionDisplayName,
   formatProfileCategoryLabel,
@@ -11,6 +12,7 @@ import {
   formatToolErrorForUser,
   formatToolProgressStatus,
   formatVersionConflictMessage,
+  redactSensitiveText,
   toUserFriendlyErrorMessage,
 } from './userFacingCopy';
 
@@ -176,5 +178,58 @@ describe('userFacingCopy', () => {
     expect(formatProfileFieldLabel('unknown_snake_key', 'unknown_snake_key')).toBe('个人偏好');
     expect(formatProfileFieldLabel('other_key', 'rawCamelKey')).toBe('个人偏好');
     expect(formatProfileFieldLabel('other_key', 'raw-kebab-key')).toBe('个人偏好');
+  });
+
+  it('detects and redacts credentials, query tokens, and absolute paths even with Chinese prefixes (AI-037)', () => {
+    const samples = [
+      '请求被拒绝：sk-proj-1234567890abcdef',
+      '搜索报错：tvly-1234567890abcdef',
+      '鉴权失败：AIzaSyDummyKey1234567890',
+      '令牌失效：ghp_1234567890abcdefghijklmnop',
+      '密钥错误：AKIAIOSFODNN7EXAMPLE',
+      '请求头被拒绝：Bearer eyJhbGciOiJIUzI1NiJ9.payload',
+      '请求失败：https://api.example.com/search?api_key=supersecret123&q=test',
+      '请求失败：https://api.example.com/search?token=tok_secret_456',
+      '读取失败：无法访问 C:\\Users\\alice\\notes\\secret.md',
+      '读取失败：无法访问 /Users/alice/Documents/diary.md',
+      '读取失败：无法访问 /home/alice/notes/plan.md',
+    ];
+
+    for (const sample of samples) {
+      expect(containsSensitiveCredentialOrPath(sample), sample).toBe(true);
+      expect(containsTechnicalCopyLeak(sample), sample).toBe(true);
+      expect(toUserFriendlyErrorMessage(sample, '安全兜底'), sample).toBe('安全兜底');
+      expect(formatToolErrorForUser('notes.read', 'unknown', sample), sample)
+        .toBe('执行「查看笔记内容」时遇到一点问题，请稍后再试');
+      expect(formatToolCompletedStep('notes.read', 'succeeded', sample), sample).toBe('查看了笔记内容');
+    }
+
+    expect(toUserFriendlyErrorMessage('请检查 api_key 参数', '配置异常')).toBe('配置异常');
+    expect(containsSensitiveCredentialOrPath('普通中文提示 task-12345678')).toBe(false);
+    expect(redactSensitiveText('密钥 sk-proj-1234567890abcdef 与路径 C:\\Users\\alice\\secret.md'))
+      .toBe('密钥 [已隐藏凭据] 与路径 [本地路径]');
+    expect(redactSensitiveText('https://example.com?api_key=abc123&token=def456'))
+      .toBe('https://example.com?api_key=[已隐藏]&token=[已隐藏]');
+  });
+
+  it('uses past-tense done copy and explicit pending copy for notes writes and memory.forget (AI-112)', () => {
+    const cases = [
+      ['notes.create_note', '新建了笔记', '准备好了新建笔记确认卡片'],
+      ['notes.append_to_note', '补充了笔记内容', '准备好了补充笔记确认卡片'],
+      ['notes.update_note', '修改了笔记内容', '准备好了修改笔记确认卡片'],
+      ['memory.forget', '忘记了这条记忆', '准备好了忘记记忆确认卡片'],
+    ] as const;
+
+    for (const [toolName, expectedDone, expectedPending] of cases) {
+      expect(formatToolCompletedStep(toolName, 'succeeded', '')).toBe(expectedDone);
+      expect(formatToolCompletedStep(toolName, 'awaiting_approval', '')).toBe(expectedPending);
+    }
+  });
+
+  it('provides plain Chinese labels for db.clear_all and tasks.hard_delete (AI-191)', () => {
+    expect(formatToolDisplayName('db.clear_all')).toBe('清空数据库数据');
+    expect(formatToolCompletedStep('db.clear_all', 'succeeded')).toBe('已拦截高风险清空数据库操作');
+    expect(formatToolDisplayName('tasks.hard_delete')).toBe('彻底删除待办任务');
+    expect(formatToolCompletedStep('tasks.hard_delete', 'succeeded')).toBe('已拦截高风险彻底删除待办操作');
   });
 });

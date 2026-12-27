@@ -1,4 +1,5 @@
 import * as electron from 'electron';
+import { assertMainWindowSender } from '../ipcSenderGuard';
 import { resolveAIEndpointProfile } from '../../src/shared/ai/endpointProfile';
 import { getAIProviderPreset } from '../../src/shared/ai/providerPresets';
 import { excludeNonChatModels } from '../../src/shared/ai/modelIdClassification';
@@ -8,9 +9,15 @@ import type {
   AIModelDiscoveryInput,
   AIModelDiscoveryResult,
 } from '../../src/shared/ai/providerTypes';
-import { createProviderRegistry, type AIProviderRegistry, ProviderValidationHttpError } from './providerRegistry';
+import {
+  createProviderRegistry,
+  ProviderRunCancelledError,
+  ProviderValidationHttpError,
+  type AIProviderRegistry,
+} from './providerRegistry';
 import { getAiSecretStore } from './secretStore';
 import { formatSafeErrorSnippet, validateAiProviderBaseUrl } from './networkSafety';
+import { INVALID_API_KEY_CHARS_MESSAGE, isByteStringHeaderError } from './providers/httpTransport';
 
 const { ipcMain } = electron;
 
@@ -129,6 +136,19 @@ const normalizeThrownError = (
   latencyMs: number,
   secretVersion: number,
 ): AIModelDiscoveryResult => {
+  if (error instanceof ProviderRunCancelledError) {
+    return buildFailureResult(input, {
+      discoveredAt,
+      latencyMs,
+      secretVersion,
+      error: {
+        code: 'unknown',
+        retryable: false,
+        message: '已取消模型探测',
+      },
+    });
+  }
+
   if (error instanceof ProviderValidationHttpError) {
     const code = mapStatusCodeToErrorCode(error.statusCode);
     return buildFailureResult(input, {
@@ -170,6 +190,19 @@ const normalizeThrownError = (
     });
   }
 
+  if (isByteStringHeaderError(error)) {
+    return buildFailureResult(input, {
+      discoveredAt,
+      latencyMs,
+      secretVersion,
+      error: {
+        code: 'bad-request',
+        retryable: false,
+        message: INVALID_API_KEY_CHARS_MESSAGE,
+      },
+    });
+  }
+
   return buildFailureResult(input, {
     discoveredAt,
     latencyMs,
@@ -191,6 +224,7 @@ export const discoverAIModels = async (
     secretVersion?: number;
     now?: () => string;
     fetchImpl?: typeof fetch;
+    signal?: AbortSignal;
     registry?: AIProviderRegistry;
   } = {},
 ): Promise<AIModelDiscoveryResult> => {
@@ -242,7 +276,7 @@ export const discoverAIModels = async (
   } catch (err) {
     return buildPreflightError(
       input,
-      'missing-base-url',
+      'bad-request',
       err instanceof Error ? err.message : 'Base URL 格式无效',
       discoveredAt,
       secretVersion,
@@ -261,6 +295,7 @@ export const discoverAIModels = async (
       baseUrl: validatedBaseUrl,
       apiKey,
       timeoutMs: MODEL_DISCOVERY_TIMEOUT_MS,
+      signal: deps.signal,
     });
     // 嵌入/重排模型对对话与解析不可用，发现环节直接不检测。
     const models = excludeNonChatModels(discovered);
@@ -282,6 +317,18 @@ export const discoverAIModels = async (
       error: null,
     };
   } catch (error) {
+    if (error instanceof ProviderRunCancelledError) {
+      return normalizeThrownError(
+        error,
+        {
+          ...input,
+          baseUrl: normalizedBaseUrl,
+        },
+        discoveredAt,
+        Date.now() - startedAt,
+        secretVersion,
+      );
+    }
     const sanitizedError = error instanceof Error
       ? new Error(formatSafeErrorSnippet(error.message, [apiKey]))
       : error;
@@ -314,13 +361,28 @@ export const discoverAIModels = async (
   }
 };
 
+const isValidModelDiscoveryInput = (value: unknown): value is AIModelDiscoveryInput => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return false;
+  }
+  const record = value as { providerPreset?: unknown; baseUrl?: unknown };
+  if (typeof record.providerPreset !== 'string' || !record.providerPreset.trim()) {
+    return false;
+  }
+  if (record.baseUrl !== undefined && typeof record.baseUrl !== 'string') {
+    return false;
+  }
+  return true;
+};
+
 export const setupAIModelDiscovery = (): void => {
   ipcMain.removeHandler('ai:list-models');
 
   ipcMain.handle(
     'ai:list-models',
-    async (_event, input: AIModelDiscoveryInput) => {
-      if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    async (event, input: AIModelDiscoveryInput) => {
+      assertMainWindowSender(event, 'ai:list-models');
+      if (!isValidModelDiscoveryInput(input)) {
         throw new Error('模型探测参数无效');
       }
       const secretStore = getAiSecretStore();

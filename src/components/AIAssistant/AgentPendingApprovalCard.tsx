@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { DSCheckbox, DSInput, DSTextarea } from '../design-system';
+import { isDateKeyedArgLocked } from '../../shared/ai/dateKeyedLock';
 import {
   CheckIcon,
   CloseIcon,
@@ -25,6 +26,9 @@ export type AgentPendingApprovalEditableFieldKey =
   | 'dueDate'
   | 'targetDate'
   | 'weekStart'
+  | 'weekStartDate'
+  | 'weekEnd'
+  | 'weekEndDate'
   | 'date'
   | 'startTime'
   | 'endTime'
@@ -84,33 +88,18 @@ interface EditableFieldSchemaEntry {
 
 interface EditableFieldSpec extends EditableFieldSchemaEntry {
   initialValue: string;
+  initialIsNull: boolean;
+  allowNull: boolean;
   valueType: 'string' | 'number';
   nestedInChanges: boolean;
   readOnly: boolean;
 }
 
-/** 日期主键类工具：后端禁止在审批恢复时偷换日期实体主键，前端对应日期字段锁定为只读展示。 */
-const DATE_KEYED_LOCKED_TOOLS = new Set([
-  'journal.appendDailySummary',
-  'journal.replaceDay',
-  'journal.update_meta',
-  'sleep.upsert',
-  'sleep.batch_upsert',
-  'sleep.softDelete',
-  'diet.update',
-  'diet.softDelete',
-  'habitRecord.soft_delete',
-  'taskOccurrence.upsert',
-  'focusLog.replace',
-  'course.setException',
-  'water.setAmount',
-  'water.set_goal',
-  'water.softDeleteIntake',
-  'water.restore_intake',
-  'weeklyReview.append',
-  'weeklyReview.replace',
-  'weeklyReview.softDelete',
-]);
+/** 允许显式传 null 清空原值的工具字段清单（与后端工具参数校验对齐）。 */
+const NULLABLE_FIELDS_BY_TOOL: Readonly<Record<string, ReadonlySet<EditableFieldKey>>> = {
+  'diet.update': new Set<EditableFieldKey>(['calories', 'cost']),
+  'focusLog.replace': new Set<EditableFieldKey>(['content']),
+};
 
 /** Schema 驱动的可编辑字段定义：按字段出现顺序声明，工具草稿 args 或 args.changes 命中即自动渲染编辑控件。 */
 const EDITABLE_FIELD_SCHEMA: readonly EditableFieldSchemaEntry[] = [
@@ -122,6 +111,9 @@ const EDITABLE_FIELD_SCHEMA: readonly EditableFieldSchemaEntry[] = [
   { field: 'dueDate', label: '截止日期', control: 'text', placeholder: '日期，如 2026-05-10' },
   { field: 'targetDate', label: '目标日期', control: 'text', placeholder: '日期，如 2026-05-10' },
   { field: 'weekStart', label: '周起始日期', control: 'text', placeholder: '日期，如 2026-05-10' },
+  { field: 'weekStartDate', label: '周开始日期', control: 'text', placeholder: '日期，如 2026-05-10' },
+  { field: 'weekEnd', label: '周结束日期', control: 'text', placeholder: '日期，如 2026-05-16' },
+  { field: 'weekEndDate', label: '周截止日期', control: 'text', placeholder: '日期，如 2026-05-16' },
   { field: 'date', label: '日期', control: 'text', placeholder: '日期，如 2026-05-10' },
   { field: 'startTime', label: '开始时间', control: 'text', placeholder: '时间，如 09:00' },
   { field: 'endTime', label: '结束时间', control: 'text', placeholder: '时间，如 10:30' },
@@ -132,7 +124,7 @@ const EDITABLE_FIELD_SCHEMA: readonly EditableFieldSchemaEntry[] = [
   { field: 'estimatedMinutes', label: '预计时长（分钟）', control: 'number', placeholder: '例如 45' },
   { field: 'duration', label: '时长（分钟）', control: 'number', placeholder: '例如 30' },
   { field: 'amount', label: '数量 / 毫升', control: 'number', placeholder: '例如 300' },
-  { field: 'calories', label: '热量（千卡）', control: 'number', placeholder: '例如 450' },
+  { field: 'calories', label: '热量（千卡）', control: 'number', placeholder: '例如 450（整数）' },
   { field: 'cost', label: '花费（元）', control: 'number', placeholder: '例如 25' },
   { field: 'description', label: '说明', control: 'textarea' },
   { field: 'note', label: '备注', control: 'textarea' },
@@ -140,32 +132,41 @@ const EDITABLE_FIELD_SCHEMA: readonly EditableFieldSchemaEntry[] = [
   { field: 'content', label: '内容', control: 'textarea' },
 ];
 
-const isFieldIdentityLockedForTool = (toolName: string, field: EditableFieldKey): boolean => {
-  if ((field === 'date' || field === 'targetDate') && DATE_KEYED_LOCKED_TOOLS.has(toolName)) {
-    return true;
-  }
-  if (
-    (field === 'startDate' || field === 'endDate' || field === 'weekStart')
-    && toolName.startsWith('weeklyReview.')
-  ) {
-    return true;
-  }
-  return false;
-};
-
 const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
   Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 
+const isFieldNullableForTool = (toolName: string, field: EditableFieldKey): boolean =>
+  Boolean(NULLABLE_FIELDS_BY_TOOL[toolName]?.has(field));
+
 const readEditableFieldValue = (
+  toolName: string,
   record: Record<string, unknown>,
   entry: EditableFieldSchemaEntry,
-): { initialValue: string; valueType: 'string' | 'number' } | null => {
+): {
+  initialValue: string;
+  initialIsNull: boolean;
+  allowNull: boolean;
+  valueType: 'string' | 'number';
+} | null => {
   const raw = record[entry.field];
-  if (typeof raw === 'string') {
-    return { initialValue: raw, valueType: 'string' };
+  const allowNull = isFieldNullableForTool(toolName, entry.field);
+  if (entry.control === 'number') {
+    if (typeof raw === 'number' && Number.isFinite(raw)) {
+      return { initialValue: String(raw), initialIsNull: false, allowNull, valueType: 'number' };
+    }
+    if (typeof raw === 'string') {
+      return { initialValue: raw, initialIsNull: false, allowNull, valueType: 'number' };
+    }
+    if (raw === null && allowNull) {
+      return { initialValue: '', initialIsNull: true, allowNull: true, valueType: 'number' };
+    }
+    return null;
   }
-  if (entry.control === 'number' && typeof raw === 'number' && Number.isFinite(raw)) {
-    return { initialValue: String(raw), valueType: 'number' };
+  if (typeof raw === 'string') {
+    return { initialValue: raw, initialIsNull: false, allowNull, valueType: 'string' };
+  }
+  if (raw === null && allowNull) {
+    return { initialValue: '', initialIsNull: true, allowNull: true, valueType: 'string' };
   }
   return null;
 };
@@ -173,13 +174,14 @@ const readEditableFieldValue = (
 const extractEditableFields = (
   toolName: string,
   args: Record<string, unknown>,
+  expectedVersions?: ReadonlyArray<{ collection: string }>,
 ): EditableFieldSpec[] => {
   const fields: EditableFieldSpec[] = [];
   const nestedChanges = isPlainRecord(args.changes) ? args.changes : null;
 
   for (const entry of EDITABLE_FIELD_SCHEMA) {
-    const readOnly = isFieldIdentityLockedForTool(toolName, entry.field);
-    const topMatch = readEditableFieldValue(args, entry);
+    const readOnly = isDateKeyedArgLocked(toolName, entry.field, expectedVersions);
+    const topMatch = readEditableFieldValue(toolName, args, entry);
     if (topMatch) {
       fields.push({
         ...entry,
@@ -190,7 +192,7 @@ const extractEditableFields = (
       continue;
     }
     if (nestedChanges) {
-      const nestedMatch = readEditableFieldValue(nestedChanges, entry);
+      const nestedMatch = readEditableFieldValue(toolName, nestedChanges, entry);
       if (nestedMatch) {
         fields.push({
           ...entry,
@@ -214,6 +216,9 @@ const STRICT_DATE_FIELDS = new Set<EditableFieldKey>([
   'dueDate',
   'targetDate',
   'weekStart',
+  'weekStartDate',
+  'weekEnd',
+  'weekEndDate',
   'date',
 ]);
 
@@ -226,8 +231,6 @@ const STRICT_TIME_FIELDS = new Set<EditableFieldKey>([
 ]);
 
 const MIN_POSITIVE_NUMERIC_FIELDS = new Set<EditableFieldKey>([
-  'estimatedTime',
-  'estimatedMinutes',
   'duration',
   'amount',
 ]);
@@ -236,6 +239,9 @@ const MAX_NUMERIC_FIELD_VALUE = 1_000_000_000;
 
 const getNumericLowerBound = (field: EditableFieldKey): number =>
   (MIN_POSITIVE_NUMERIC_FIELDS.has(field) ? 1 : 0);
+
+const getNumericUpperBound = (toolName: string, field: EditableFieldKey): number =>
+  (toolName.startsWith('focusLog.') && field === 'duration' ? 1439 : MAX_NUMERIC_FIELD_VALUE);
 
 const isValidStrictIsoDate = (value: string): boolean => {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
@@ -256,6 +262,14 @@ const isValidStrictIsoDate = (value: string): boolean => {
   );
 };
 
+const isValidIsoDateTime = (value: string): boolean => {
+  const match = /^(\d{4}-\d{2}-\d{2})\s+(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.exec(value);
+  if (!match) {
+    return false;
+  }
+  return isValidStrictIsoDate(match[1]);
+};
+
 const isValidStrictTime = (value: string): boolean => {
   const match = /^(\d{2}):(\d{2})$/.exec(value);
   if (!match) {
@@ -266,25 +280,57 @@ const isValidStrictTime = (value: string): boolean => {
   return hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59;
 };
 
-const validateEditedFieldValue = (spec: EditableFieldSpec, rawValue: string): string | null => {
+const toClockMinutes = (clockTime: string): number => {
+  const [hours, minutes] = clockTime.split(':').map(Number);
+  return hours * 60 + minutes;
+};
+
+const computeClockDurationMinutes = (startTime: string, endTime: string): number => {
+  const start = toClockMinutes(startTime);
+  const end = toClockMinutes(endTime);
+  return end > start ? end - start : end + 24 * 60 - start;
+};
+
+const isPlausibleCrossMidnightRange = (startTime: string, endTime: string): boolean => {
+  const start = toClockMinutes(startTime);
+  const end = toClockMinutes(endTime);
+  if (end >= start) {
+    return false;
+  }
+  const span = end + 24 * 60 - start;
+  return start >= 12 * 60 && span > 0 && span <= 12 * 60;
+};
+
+const validateEditedFieldValue = (
+  toolName: string,
+  spec: EditableFieldSpec,
+  rawValue: string,
+): string | null => {
   if (spec.readOnly) {
     return null;
   }
   const trimmed = rawValue.trim();
+  if (spec.allowNull && !trimmed) {
+    return null;
+  }
   if (spec.valueType === 'number') {
     if (!trimmed) {
       return `请输入有效的${spec.label}`;
     }
     const numeric = Number(trimmed);
     const minValue = getNumericLowerBound(spec.field);
+    const maxValue = getNumericUpperBound(toolName, spec.field);
     if (!Number.isFinite(numeric) || numeric < 0) {
       return `${spec.label}必须是非负数字`;
     }
     if (numeric < minValue) {
       return `${spec.label}不能小于 ${minValue}`;
     }
-    if (numeric > MAX_NUMERIC_FIELD_VALUE) {
-      return `${spec.label}不能超过 ${MAX_NUMERIC_FIELD_VALUE}`;
+    if (numeric > maxValue) {
+      return `${spec.label}不能超过 ${maxValue}`;
+    }
+    if (spec.field === 'calories' && !Number.isInteger(numeric)) {
+      return `${spec.label}必须为非负整数`;
     }
     return null;
   }
@@ -296,6 +342,12 @@ const validateEditedFieldValue = (spec: EditableFieldSpec, rawValue: string): st
   }
   if (STRICT_DATE_FIELDS.has(spec.field)) {
     if (!trimmed && !spec.initialValue.trim()) {
+      return null;
+    }
+    if (toolName === 'countdown.upsert' && spec.field === 'targetDate') {
+      if (!isValidStrictIsoDate(trimmed) && !isValidIsoDateTime(trimmed)) {
+        return `${spec.label}必须为有效日期（YYYY-MM-DD）或日期时间（YYYY-MM-DD HH:mm[:ss]）`;
+      }
       return null;
     }
     if (!isValidStrictIsoDate(trimmed)) {
@@ -316,6 +368,8 @@ const validateEditedFieldValue = (spec: EditableFieldSpec, rawValue: string): st
 };
 
 const validateFields = (
+  toolName: string,
+  draftArgs: Record<string, unknown>,
   specs: readonly EditableFieldSpec[],
   edited?: Partial<Record<EditableFieldKey, string>>,
 ): Map<EditableFieldKey, string> => {
@@ -327,7 +381,7 @@ const validateFields = (
     specByField.set(spec.field, spec);
     const currentValue = edited?.[spec.field] ?? spec.initialValue;
     valueByField.set(spec.field, currentValue);
-    const err = validateEditedFieldValue(spec, currentValue);
+    const err = validateEditedFieldValue(toolName, spec, currentValue);
     if (err) {
       errors.set(spec.field, err);
     }
@@ -357,6 +411,7 @@ const validateFields = (
 
   const startTimeSpec = specByField.get('startTime');
   const endTimeSpec = specByField.get('endTime');
+  let spanMinutes: number | null = null;
   if (
     !hasMultiDaySpan
     && startTimeSpec
@@ -372,9 +427,38 @@ const validateFields = (
       && endTime
       && isValidStrictTime(startTime)
       && isValidStrictTime(endTime)
-      && endTime <= startTime
     ) {
-      errors.set(endTimeSpec.readOnly ? 'startTime' : 'endTime', '结束时间必须晚于开始时间');
+      const supportsCrossMidnight =
+        toolName.startsWith('focusLog.') || draftArgs.allowCrossMidnight === true;
+      if (supportsCrossMidnight) {
+        if (endTime === startTime) {
+          errors.set(endTimeSpec.readOnly ? 'startTime' : 'endTime', '结束时间不能与开始时间相同');
+        } else if (
+          endTime < startTime
+          && !(draftArgs.allowCrossMidnight === true || isPlausibleCrossMidnightRange(startTime, endTime))
+        ) {
+          errors.set(
+            endTimeSpec.readOnly ? 'startTime' : 'endTime',
+            '结束时间早于开始时间；如确系跨午夜请确认时间范围',
+          );
+        } else {
+          spanMinutes = computeClockDurationMinutes(startTime, endTime);
+        }
+      } else if (endTime <= startTime) {
+        errors.set(endTimeSpec.readOnly ? 'startTime' : 'endTime', '结束时间必须晚于开始时间');
+      } else {
+        spanMinutes = computeClockDurationMinutes(startTime, endTime);
+      }
+    }
+  }
+
+  if (toolName.startsWith('focusLog.') && spanMinutes !== null && !errors.has('duration')) {
+    const durationRaw = (valueByField.get('duration') ?? '').trim();
+    if (durationRaw) {
+      const durationNum = Number(durationRaw);
+      if (Number.isFinite(durationNum) && durationNum > spanMinutes) {
+        errors.set('duration', '时长不能超过起止时间跨度');
+      }
     }
   }
 
@@ -382,23 +466,34 @@ const validateFields = (
 };
 
 const serializeEditedFieldValue = (
+  toolName: string,
   spec: EditableFieldSpec,
   rawValue: string,
 ): { ok: true; value: unknown } | { ok: false } => {
-  if (validateEditedFieldValue(spec, rawValue)) {
+  if (validateEditedFieldValue(toolName, spec, rawValue)) {
     return { ok: false };
   }
+  const trimmed = rawValue.trim();
+  if (spec.allowNull && !trimmed) {
+    return { ok: true, value: null };
+  }
   if (spec.valueType === 'number') {
-    const trimmed = rawValue.trim();
     const numeric = Number(trimmed);
     const minValue = getNumericLowerBound(spec.field);
-    if (!trimmed || !Number.isFinite(numeric) || numeric < minValue || numeric > MAX_NUMERIC_FIELD_VALUE) {
+    const maxValue = getNumericUpperBound(toolName, spec.field);
+    if (
+      !trimmed
+      || !Number.isFinite(numeric)
+      || numeric < minValue
+      || numeric > maxValue
+      || (spec.field === 'calories' && !Number.isInteger(numeric))
+    ) {
       return { ok: false };
     }
     return { ok: true, value: numeric };
   }
   if (STRICT_DATE_FIELDS.has(spec.field) || STRICT_TIME_FIELDS.has(spec.field)) {
-    return { ok: true, value: rawValue.trim() };
+    return { ok: true, value: trimmed };
   }
   return { ok: true, value: rawValue };
 };
@@ -445,40 +540,68 @@ export const AgentPendingApprovalCard = ({
   }, [busy, isExpired, actionSignature, conflictMessage]);
 
   useEffect(() => {
+    let cancelled = false;
+    let timerId: number | undefined;
+
     const syncNow = () => {
-      setNowMs(Date.now());
+      if (cancelled) {
+        return;
+      }
+      const nextNow = Date.now();
+      setNowMs((prev) => (prev === nextNow ? prev : nextNow));
     };
-    syncNow();
+
+    const scheduleNextTick = () => {
+      if (
+        cancelled
+        || typeof window === 'undefined'
+        || pendingRun.status === 'expired'
+        || !Number.isFinite(expiresAtMs)
+      ) {
+        return;
+      }
+      const remainingMs = expiresAtMs - Date.now();
+      if (remainingMs <= 0) {
+        return;
+      }
+      const delayMs = Math.min(60_000, Math.max(100, remainingMs + 50));
+      timerId = window.setTimeout(() => {
+        if (cancelled) {
+          return;
+        }
+        syncNow();
+        scheduleNextTick();
+      }, delayMs);
+    };
+
+    const reschedule = () => {
+      syncNow();
+      if (timerId !== undefined && typeof window !== 'undefined') {
+        window.clearTimeout(timerId);
+        timerId = undefined;
+      }
+      scheduleNextTick();
+    };
 
     const handleVisibilityChange = () => {
       if (typeof document !== 'undefined' && !document.hidden) {
-        syncNow();
+        reschedule();
       }
     };
 
+    syncNow();
     if (typeof window !== 'undefined') {
-      window.addEventListener('focus', syncNow);
+      window.addEventListener('focus', reschedule);
     }
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', handleVisibilityChange);
     }
-
-    let timerId: number | undefined;
-    if (
-      typeof window !== 'undefined'
-      && pendingRun.status !== 'expired'
-      && Number.isFinite(expiresAtMs)
-    ) {
-      const remainingMs = expiresAtMs - Date.now();
-      if (remainingMs > 0) {
-        const delayMs = Math.min(60_000, Math.max(100, remainingMs + 50));
-        timerId = window.setTimeout(syncNow, delayMs);
-      }
-    }
+    scheduleNextTick();
 
     return () => {
+      cancelled = true;
       if (typeof window !== 'undefined') {
-        window.removeEventListener('focus', syncNow);
+        window.removeEventListener('focus', reschedule);
         if (timerId !== undefined) {
           window.clearTimeout(timerId);
         }
@@ -487,7 +610,7 @@ export const AgentPendingApprovalCard = ({
         document.removeEventListener('visibilitychange', handleVisibilityChange);
       }
     };
-  }, [expiresAtMs, nowMs, pendingRun.status]);
+  }, [expiresAtMs, pendingRun.status]);
 
   const [uncontrolledSelectedIds, setUncontrolledSelectedIds] = useState<string[]>(() =>
     pendingRun.pendingActions.map((action) => action.toolCallId));
@@ -519,7 +642,10 @@ export const AgentPendingApprovalCard = ({
   const editableFieldsByToolCallId = useMemo(() => {
     const map = new Map<string, EditableFieldSpec[]>();
     for (const draft of pendingRun.pendingActions) {
-      map.set(draft.toolCallId, extractEditableFields(draft.toolName, draft.args));
+      map.set(
+        draft.toolCallId,
+        extractEditableFields(draft.toolName, draft.args, draft.expectedVersions),
+      );
     }
     return map;
   }, [pendingRun.pendingActions]);
@@ -533,7 +659,7 @@ export const AgentPendingApprovalCard = ({
       }
       const specs = editableFieldsByToolCallId.get(draft.toolCallId) ?? [];
       const edited = editedValuesByToolCallId[draft.toolCallId];
-      const fieldErrors = validateFields(specs, edited);
+      const fieldErrors = validateFields(draft.toolName, draft.args, specs, edited);
       for (const [field, err] of fieldErrors.entries()) {
         map.set(`${draft.toolCallId}:${field}`, err);
       }
@@ -613,7 +739,7 @@ export const AgentPendingApprovalCard = ({
 
       const specs = editableFieldsByToolCallId.get(draft.toolCallId) ?? [];
       const edited = editedValuesByToolCallId[draft.toolCallId];
-      if (validateFields(specs, edited).size > 0) {
+      if (validateFields(draft.toolName, draft.args, specs, edited).size > 0) {
         return;
       }
       if (!edited || specs.length === 0) {
@@ -629,7 +755,7 @@ export const AgentPendingApprovalCard = ({
         }
         const nextVal = edited[spec.field];
         if (nextVal !== undefined && nextVal !== spec.initialValue) {
-          const serialized = serializeEditedFieldValue(spec, nextVal);
+          const serialized = serializeEditedFieldValue(draft.toolName, spec, nextVal);
           if (!serialized.ok) {
             return;
           }
@@ -778,6 +904,15 @@ export const AgentPendingApprovalCard = ({
               const currentValue = edited?.[spec.field] ?? spec.initialValue;
               const fieldError = validationErrorsByFieldKey.get(`${draft.toolCallId}:${spec.field}`);
               const fieldDisabled = controlsDisabled || spec.readOnly;
+              const willClearNull = spec.allowNull && currentValue.trim() === '';
+              const labelText = spec.readOnly
+                ? `${spec.label}（不可更改）`
+                : willClearNull
+                  ? `${spec.label}（将清空）`
+                  : spec.label;
+              const placeholderText = spec.allowNull && !spec.readOnly
+                ? '留空将清空原值'
+                : spec.placeholder;
               return (
                 <div
                   key={spec.field}
@@ -791,7 +926,7 @@ export const AgentPendingApprovalCard = ({
                       color: 'var(--awb-text-muted)',
                     }}
                   >
-                    {spec.readOnly ? `${spec.label}（不可更改）` : spec.label}
+                    {labelText}
                   </label>
                   {spec.control === 'textarea' ? (
                     <DSTextarea
@@ -800,6 +935,7 @@ export const AgentPendingApprovalCard = ({
                       rows={3}
                       disabled={fieldDisabled}
                       value={currentValue}
+                      placeholder={placeholderText}
                       onChange={(event) =>
                         updateFieldValue(draft.toolCallId, spec.field, event.target.value)
                       }
@@ -811,7 +947,7 @@ export const AgentPendingApprovalCard = ({
                       disabled={fieldDisabled}
                       inputMode={spec.control === 'number' ? 'decimal' : undefined}
                       value={currentValue}
-                      placeholder={spec.placeholder}
+                      placeholder={placeholderText}
                       onChange={(event) =>
                         updateFieldValue(draft.toolCallId, spec.field, event.target.value)
                       }

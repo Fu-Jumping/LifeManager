@@ -249,20 +249,27 @@ const captureWaterFingerprint = (
   draft: DBData,
   date: string,
   includeDefaultGoal: boolean,
+  recordId?: string,
 ): WaterFingerprint => {
-  const record = (draft.waterRecords ?? []).find((item) => item.date === date);
+  const activeRecords = (draft.waterRecords ?? []).filter((item) => !item.deletedAt);
+  const record =
+    (recordId ? activeRecords.find((item) => item.id === recordId) : undefined)
+    ?? activeRecords.find((item) => item.date === date);
   const fingerprint: WaterFingerprint = !record
     ? {
         date,
+        ...(recordId ? { recordId } : {}),
         exists: false,
         hash: null,
       }
     : {
         date,
+        ...(recordId ? { recordId } : {}),
         exists: true,
         hash: sha256Canonical({
           amount: record.amount,
           goal: record.goal,
+          deletedAt: record.deletedAt ?? null,
           intakes: record.intakes ?? [],
         }),
       };
@@ -376,9 +383,15 @@ const buildPostWriteCheck = (draft: DBData, token: ParsedUndoToken): PostWriteCh
     if (!date) return null;
     const includeDefaultGoal =
       typeof token.previousDefaultGoal === 'number' && Number.isFinite(token.previousDefaultGoal);
+    const recordId =
+      typeof token.recordId === 'string' && token.recordId.trim().length > 0
+        ? token.recordId.trim()
+        : typeof token.entityId === 'string' && token.entityId.trim().length > 0
+          ? token.entityId.trim()
+          : undefined;
     return {
       version: 1,
-      water: captureWaterFingerprint(draft, date, includeDefaultGoal),
+      water: captureWaterFingerprint(draft, date, includeDefaultGoal, recordId),
     };
   }
 
@@ -550,7 +563,11 @@ const verifyPostWriteCheck = (draft: DBData, rawCheck: unknown): boolean => {
 
   if (isPlainRecord(rawCheck.water) && typeof rawCheck.water.date === 'string') {
     const includeDefaultGoal = rawCheck.water.defaultGoal !== undefined;
-    const current = captureWaterFingerprint(draft, rawCheck.water.date, includeDefaultGoal);
+    const recordId =
+      typeof rawCheck.water.recordId === 'string' && rawCheck.water.recordId.trim().length > 0
+        ? rawCheck.water.recordId.trim()
+        : undefined;
+    const current = captureWaterFingerprint(draft, rawCheck.water.date, includeDefaultGoal, recordId);
     const expectedExists = Boolean(rawCheck.water.exists);
     const expectedHash = typeof rawCheck.water.hash === 'string' ? rawCheck.water.hash : null;
     const expectedDefaultGoal =
@@ -622,6 +639,12 @@ const undoWaterRecords = (
 ): { ok: boolean; changedKeys: Array<keyof DBData>; message: string } => {
   const defaultGoal = draft.settings?.diet?.dailyWaterGoal ?? 2000;
   const date = typeof token.date === 'string' ? token.date : '';
+  const tokenRecordId =
+    typeof token.recordId === 'string' && token.recordId.trim().length > 0
+      ? token.recordId.trim()
+      : typeof token.entityId === 'string' && token.entityId.trim().length > 0
+        ? token.entityId.trim()
+        : undefined;
   const currentRecords = draft.waterRecords ?? [];
 
   if (token.kind === 'create-rollback') {
@@ -629,7 +652,11 @@ const undoWaterRecords = (
     if (!date || !intakeId) {
       return { ok: false, changedKeys: [], message: '撤销信息缺少日期或记录明细，暂时无法撤销' };
     }
-    const targetRecord = currentRecords.find((record) => record.date === date);
+    const targetRecord =
+      (tokenRecordId
+        ? currentRecords.find((record) => record.id === tokenRecordId && !record.deletedAt)
+        : undefined)
+      ?? currentRecords.find((record) => record.date === date && !record.deletedAt);
     if (!targetRecord) {
       return { ok: false, changedKeys: [], message: `未找到 ${date} 的饮水记录` };
     }
@@ -650,7 +677,7 @@ const undoWaterRecords = (
       previousGoal ?? defaultGoal,
     );
     draft.waterRecords = currentRecords.map((record) =>
-      record.date === date ? updatedRecord : record,
+      record.id === targetRecord.id ? updatedRecord : record,
     );
     return {
       ok: true,
@@ -686,8 +713,10 @@ const undoWaterRecords = (
     ) as DailyWater | null | undefined;
     if (previousRecord) {
       draft.waterRecords = upsertEntityById(currentRecords, previousRecord);
+    } else if (tokenRecordId) {
+      draft.waterRecords = currentRecords.filter((record) => record.id !== tokenRecordId);
     } else {
-      draft.waterRecords = currentRecords.filter((record) => record.date !== date);
+      draft.waterRecords = currentRecords.filter((record) => !(record.date === date && !record.deletedAt));
     }
     const changedKeys: Array<keyof DBData> = ['waterRecords'];
     if (typeof token.previousDefaultGoal === 'number' && Number.isFinite(token.previousDefaultGoal)) {
@@ -1152,7 +1181,7 @@ export const applyAgentUndoTokenToDraft = (
         return { ok: false, changedKeys: [], message: '记录撤销信息不完整，暂时无法撤回新增' };
       }
       const currentList = (draft[collectionKey] ?? []) as Array<{ id: string }>;
-      const targetItem = currentList.find((item) => idsToRemove.has(item.id));
+      const removedItems = currentList.filter((item) => idsToRemove.has(item.id));
       let nextList = currentList.filter((item) => !idsToRemove.has(item.id));
       if (collectionKey === 'semesters' && Array.isArray(parsed.previousSemesters)) {
         for (const prevSem of parsed.previousSemesters as Semester[]) {
@@ -1164,7 +1193,6 @@ export const applyAgentUndoTokenToDraft = (
         applyTaskExtraRestores(draft, parsed, changedKeys);
       }
       if (collectionKey === 'focusLogs') {
-        const logItem = targetItem as unknown as FocusLog | undefined;
         draft.dailyStats = buildDailyStatsFromFocusLogs(draft.focusLogs ?? []);
         changedKeys.push('dailyStats');
         let restoredAnyExtra = false;
@@ -1203,17 +1231,26 @@ export const applyAgentUndoTokenToDraft = (
           changedKeys.push('habitRecords');
           restoredAnyExtra = true;
         }
-        if (!restoredAnyExtra && logItem?.taskId) {
-          draft.tasks = (draft.tasks ?? []).map((task) =>
-            task.id === logItem.taskId
-              ? {
-                  ...task,
-                  timeSpent: Math.max(0, (task.timeSpent || 0) - (logItem.duration || 0)),
-                  updatedAt: nowIso,
-                }
-              : task,
-          );
-          changedKeys.push('tasks');
+        if (!restoredAnyExtra) {
+          const deductByTaskId = new Map<string, number>();
+          for (const removed of removedItems) {
+            const logItem = removed as unknown as FocusLog;
+            if (!logItem?.taskId) continue;
+            const duration = Number.isFinite(logItem.duration) ? logItem.duration : 0;
+            deductByTaskId.set(logItem.taskId, (deductByTaskId.get(logItem.taskId) ?? 0) + duration);
+          }
+          if (deductByTaskId.size > 0) {
+            draft.tasks = (draft.tasks ?? []).map((task) => {
+              const deduct = deductByTaskId.get(task.id);
+              if (deduct === undefined) return task;
+              return {
+                ...task,
+                timeSpent: Math.max(0, (task.timeSpent || 0) - deduct),
+                updatedAt: nowIso,
+              };
+            });
+            changedKeys.push('tasks');
+          }
         }
       }
       return {

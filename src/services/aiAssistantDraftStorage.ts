@@ -26,8 +26,13 @@ import type {
 } from '../types/ai';
 
 export const AI_ASSISTANT_DRAFT_STORAGE_KEY = 'lifemanager:ai-assistant-draft';
+const CORRUPT_BACKUP_STORAGE_KEY = `${AI_ASSISTANT_DRAFT_STORAGE_KEY}:corrupt-backup`;
+const CORRUPT_BACKUP_META_STORAGE_KEY = `${AI_ASSISTANT_DRAFT_STORAGE_KEY}:corrupt-backup-at`;
+const MAX_CORRUPT_BACKUP_CHARS = 16_384;
+const CORRUPT_BACKUP_TTL_MS = 24 * 60 * 60 * 1000;
 export const MAX_DRAFT_SCOPES = 30;
 export const MAX_DRAFT_TEXT_CHARS = 50_000;
+const MAX_FOLLOW_UP_ENTRIES = 50;
 const AI_ASSISTANT_DRAFT_STORAGE_VERSION = 2;
 const AI_ASSISTANT_ROOT_DRAFT_SCOPE = 'source:ai-assistant';
 
@@ -182,6 +187,7 @@ const normalizeParseErrorCode = (
     case 'missing-input':
     case 'invalid-json':
     case 'invalid-schema':
+    case 'cancelled':
       return value;
     default:
       return 'unknown';
@@ -299,6 +305,17 @@ const normalizeStoredMemoryDrafts = (value: unknown): AIMemoryDraft[] => {
     if (!title || !summary) {
       return [];
     }
+    const safeSourceRefs = Array.isArray(item.sourceRefs)
+      ? item.sourceRefs.filter((ref) => {
+        if (!isPlainObject(ref)) {
+          return false;
+        }
+        return (
+          typeof ref.sourceType === 'string'
+          && normalizeString(ref.sourceId).length > 0
+        );
+      })
+      : [];
     return [{
       ...(item as unknown as AIMemoryDraft),
       title,
@@ -307,20 +324,69 @@ const normalizeStoredMemoryDrafts = (value: unknown): AIMemoryDraft[] => {
         ? item.confidence
         : 0.5,
       riskLevel: item.riskLevel === 'high' || item.riskLevel === 'medium' ? item.riskLevel : 'low',
-      sourceRefs: Array.isArray(item.sourceRefs) ? item.sourceRefs : [],
+      sourceRefs: safeSourceRefs as AIMemoryDraft['sourceRefs'],
     }];
   });
 };
 
+const normalizeStoredRecordArray = <T>(
+  value: unknown,
+  predicate: (item: Record<string, unknown>) => boolean,
+): T[] => {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  return value.filter((item): item is T & Record<string, unknown> => isPlainObject(item) && predicate(item));
+};
+
+const normalizeStoredWaterCandidate = (
+  value: unknown,
+): AIAssistantParsePayload['waterCandidate'] => {
+  if (!isPlainObject(value) || !Array.isArray(value.intakes)) {
+    return null;
+  }
+  const intakes = value.intakes.filter(
+    (entry) => isPlainObject(entry) && typeof entry.amount === 'number' && Number.isFinite(entry.amount) && entry.amount >= 0,
+  );
+  if (intakes.length === 0) {
+    return null;
+  }
+  return {
+    ...(value as unknown as NonNullable<AIAssistantParsePayload['waterCandidate']>),
+    intakes: intakes as unknown as NonNullable<AIAssistantParsePayload['waterCandidate']>['intakes'],
+  };
+};
+
 const normalizeStoredParsePayload = (value: unknown): AIAssistantParsePayload => {
   const raw = isPlainObject(value) ? value : {};
+  const projectProgressCandidates = normalizeStoredRecordArray<
+    NonNullable<AIAssistantParsePayload['projectProgressCandidates']>[number]
+  >(raw.projectProgressCandidates, (item) => (
+    normalizeString(item.summary).length > 0
+    || normalizeString(item.targetHint).length > 0
+    || normalizeString(item.taskTitle).length > 0
+  ));
+  const sleepCandidate = isPlainObject(raw.sleepCandidate) && (
+    normalizeString(raw.sleepCandidate.bedtime).length > 0
+    || normalizeString(raw.sleepCandidate.wakeTime).length > 0
+    || normalizeString(raw.sleepCandidate.date).length > 0
+    || normalizeString(raw.sleepCandidate.note).length > 0
+  )
+    ? (raw.sleepCandidate as AIAssistantParsePayload['sleepCandidate'])
+    : null;
+  const weeklyReviewDraft = isPlainObject(raw.weeklyReviewDraft) && (
+    normalizeString(raw.weeklyReviewDraft.contentAppend).length > 0
+    || normalizeString(raw.weeklyReviewDraft.nextWeekPlanAppend).length > 0
+  )
+    ? (raw.weeklyReviewDraft as AIAssistantParsePayload['weeklyReviewDraft'])
+    : null;
   return {
     clarifications: normalizeStringArray(raw.clarifications),
     clarificationQuestions: normalizeStoredClarificationQuestions(raw.clarificationQuestions),
     tasks: normalizeStoredTaskCandidates(raw.tasks),
     taskUpdates: normalizeStoredTaskUpdateCandidates(raw.taskUpdates),
     ...(Array.isArray(raw.projectProgressCandidates)
-      ? { projectProgressCandidates: raw.projectProgressCandidates as AIAssistantParsePayload['projectProgressCandidates'] }
+      ? { projectProgressCandidates }
       : {}),
     dailySummaryDraft: isPlainObject(raw.dailySummaryDraft) && normalizeString(raw.dailySummaryDraft.appendText)
       ? {
@@ -330,27 +396,34 @@ const normalizeStoredParsePayload = (value: unknown): AIAssistantParsePayload =>
           : {}),
       }
       : null,
-    weeklyReviewDraft: isPlainObject(raw.weeklyReviewDraft)
-      ? (raw.weeklyReviewDraft as AIAssistantParsePayload['weeklyReviewDraft'])
-      : null,
-    sleepCandidate: isPlainObject(raw.sleepCandidate)
-      ? (raw.sleepCandidate as AIAssistantParsePayload['sleepCandidate'])
-      : null,
-    focusCandidates: Array.isArray(raw.focusCandidates)
-      ? (raw.focusCandidates as AIAssistantParsePayload['focusCandidates'])
-      : [],
-    dietCandidates: Array.isArray(raw.dietCandidates)
-      ? (raw.dietCandidates as AIAssistantParsePayload['dietCandidates'])
-      : [],
-    habitRecordCandidates: Array.isArray(raw.habitRecordCandidates)
-      ? (raw.habitRecordCandidates as AIAssistantParsePayload['habitRecordCandidates'])
-      : [],
-    habitCandidates: Array.isArray(raw.habitCandidates)
-      ? (raw.habitCandidates as AIAssistantParsePayload['habitCandidates'])
-      : [],
-    waterCandidate: isPlainObject(raw.waterCandidate) && Array.isArray(raw.waterCandidate.intakes)
-      ? (raw.waterCandidate as unknown as AIAssistantParsePayload['waterCandidate'])
-      : null,
+    weeklyReviewDraft,
+    sleepCandidate,
+    focusCandidates: normalizeStoredRecordArray<AIAssistantParsePayload['focusCandidates'][number]>(
+      raw.focusCandidates,
+      (item) => (
+        normalizeString(item.label).length > 0
+        || normalizeString(item.title).length > 0
+        || (typeof item.duration === 'number' && Number.isFinite(item.duration))
+        || (typeof item.durationMinutes === 'number' && Number.isFinite(item.durationMinutes))
+      ),
+    ),
+    dietCandidates: normalizeStoredRecordArray<AIAssistantParsePayload['dietCandidates'][number]>(
+      raw.dietCandidates,
+      (item) => normalizeString(item.name).length > 0,
+    ),
+    habitRecordCandidates: normalizeStoredRecordArray<AIAssistantParsePayload['habitRecordCandidates'][number]>(
+      raw.habitRecordCandidates,
+      (item) => (
+        normalizeString(item.targetHint).length > 0
+        || normalizeString(item.title).length > 0
+        || normalizeString(item.habitTitle).length > 0
+      ),
+    ),
+    habitCandidates: normalizeStoredRecordArray<AIAssistantParsePayload['habitCandidates'][number]>(
+      raw.habitCandidates,
+      (item) => normalizeString(item.title).length > 0,
+    ),
+    waterCandidate: normalizeStoredWaterCandidate(raw.waterCandidate),
     memoryDrafts: normalizeStoredMemoryDrafts(raw.memoryDrafts),
     unclassifiedText: normalizeString(raw.unclassifiedText),
   };
@@ -423,7 +496,9 @@ const normalizeClarificationThread = (
 
   return {
     baseInput: truncateDraftText(normalizeString(value.baseInput)) || fallbackInput,
-    followUps: normalizeStringArray(value.followUps),
+    followUps: normalizeStringArray(value.followUps)
+      .slice(0, MAX_FOLLOW_UP_ENTRIES)
+      .map((item) => truncateDraftText(item)),
   };
 };
 
@@ -689,14 +764,26 @@ export const getLocalAIAssistantDraftScopeKey = (
   }
 };
 
+export const isIncognitoDraftScopeKey = (scopeKey: string): boolean => {
+  const markerIndex = scopeKey.indexOf('|session:');
+  if (markerIndex < 0) {
+    return isIncognitoChatSessionId(scopeKey);
+  }
+  const sessionPart = scopeKey.slice(markerIndex + '|session:'.length).trim();
+  return isIncognitoChatSessionId(sessionPart);
+};
+
 export const getLocalAIAssistantSessionDraftScopeKey = (
   entryContext?: AIAssistantEntryContext | null,
   sessionId?: string | null,
-): string => {
+): string | null => {
   const baseScopeKey = getLocalAIAssistantDraftScopeKey(entryContext);
   const trimmedSessionId = typeof sessionId === 'string' ? sessionId.trim() : '';
-  if (!trimmedSessionId || isIncognitoChatSessionId(trimmedSessionId)) {
+  if (!trimmedSessionId) {
     return baseScopeKey;
+  }
+  if (isIncognitoChatSessionId(trimmedSessionId)) {
+    return null;
   }
   return `${baseScopeKey}|session:${trimmedSessionId}`;
 };
@@ -768,16 +855,58 @@ const hasOversizedDraftText = (raw: unknown): boolean => {
   if (!isPlainObject(raw)) {
     return false;
   }
+  const thread = isPlainObject(raw.clarificationThread) ? raw.clarificationThread : null;
+  const followUpsOversized = Boolean(
+    thread
+    && Array.isArray(thread.followUps)
+    && (
+      thread.followUps.length > MAX_FOLLOW_UP_ENTRIES
+      || thread.followUps.some((item) => typeof item === 'string' && item.trim().length > MAX_DRAFT_TEXT_CHARS)
+    ),
+  );
   return (
     (typeof raw.input === 'string' && raw.input.trim().length > MAX_DRAFT_TEXT_CHARS)
     || (typeof raw.chatComposerText === 'string' && raw.chatComposerText.length > MAX_DRAFT_TEXT_CHARS)
     || (typeof raw.followUpInput === 'string' && raw.followUpInput.trim().length > MAX_DRAFT_TEXT_CHARS)
     || (typeof raw.coachInput === 'string' && raw.coachInput.trim().length > MAX_DRAFT_TEXT_CHARS)
     || (typeof raw.recallQuery === 'string' && raw.recallQuery.trim().length > MAX_DRAFT_TEXT_CHARS)
+    || Boolean(thread && typeof thread.baseInput === 'string' && thread.baseInput.trim().length > MAX_DRAFT_TEXT_CHARS)
+    || followUpsOversized
   );
 };
 
+const clearCorruptBackup = (): void => {
+  try {
+    safeLocalStorageRemoveItem(CORRUPT_BACKUP_STORAGE_KEY);
+    safeLocalStorageRemoveItem(CORRUPT_BACKUP_META_STORAGE_KEY);
+  } catch {
+    // ignore storage errors
+  }
+};
+
+const cleanupExpiredCorruptBackup = (): void => {
+  try {
+    const backup = safeLocalStorageGetItem(CORRUPT_BACKUP_STORAGE_KEY);
+    if (!backup) {
+      safeLocalStorageRemoveItem(CORRUPT_BACKUP_META_STORAGE_KEY);
+      return;
+    }
+    if (backup.length > MAX_CORRUPT_BACKUP_CHARS) {
+      clearCorruptBackup();
+      return;
+    }
+    const rawTimestamp = safeLocalStorageGetItem(CORRUPT_BACKUP_META_STORAGE_KEY);
+    const savedAtMs = rawTimestamp ? Number(rawTimestamp) : NaN;
+    if (!Number.isFinite(savedAtMs) || Date.now() - savedAtMs > CORRUPT_BACKUP_TTL_MS) {
+      clearCorruptBackup();
+    }
+  } catch {
+    // ignore storage errors
+  }
+};
+
 const readRawDraftStorage = (): unknown => {
+  cleanupExpiredCorruptBackup();
   const raw = safeLocalStorageGetItem(AI_ASSISTANT_DRAFT_STORAGE_KEY);
   if (!raw) {
     return null;
@@ -788,6 +917,7 @@ const readRawDraftStorage = (): unknown => {
 
 const normalizeDraftEnvelope = (
   value: unknown,
+  protectedScopeKey?: string,
 ): { envelope: AIAssistantDraftStorageEnvelope; changed: boolean } => {
   if (isPlainObject(value) && value.version === AI_ASSISTANT_DRAFT_STORAGE_VERSION && isPlainObject(value.scopes)) {
     let changed = false;
@@ -804,7 +934,7 @@ const normalizeDraftEnvelope = (
     });
 
     const rawScopes = Object.fromEntries(normalizedEntries);
-    const capped = capDraftScopes(rawScopes, MAX_DRAFT_SCOPES);
+    const capped = capDraftScopes(rawScopes, MAX_DRAFT_SCOPES, protectedScopeKey);
     if (capped.evicted) {
       changed = true;
     }
@@ -827,12 +957,22 @@ const normalizeDraftEnvelope = (
   };
 };
 
+const stripRegenerableSnapshots = (
+  snapshot: AIAssistantLocalDraftSnapshot,
+): AIAssistantLocalDraftSnapshot => ({
+  ...snapshot,
+  parseResult: null,
+  recallResult: null,
+  coachResult: null,
+});
+
 const persistDraftEnvelope = (
   envelope: AIAssistantDraftStorageEnvelope,
   protectedScopeKey?: string,
 ): boolean => {
   const entries = Object.entries(envelope.scopes);
   if (entries.length === 0) {
+    clearCorruptBackup();
     return safeLocalStorageRemoveItem(AI_ASSISTANT_DRAFT_STORAGE_KEY);
   }
 
@@ -840,32 +980,58 @@ const persistDraftEnvelope = (
     return true;
   }
 
-  if (entries.length <= 1) {
-    return false;
+  // 循环淘汰最旧的非保护作用域，直至写入成功或仅剩保护项（AI-114）。
+  let currentScopes: Record<string, AIAssistantLocalDraftSnapshot> = { ...envelope.scopes };
+  let currentCount = Object.keys(currentScopes).length;
+  while (currentCount > 1) {
+    const nextKeepCount = Math.max(1, Math.min(currentCount - 1, Math.ceil(currentCount / 2)));
+    const { scopes: reducedScopes } = capDraftScopes(
+      currentScopes,
+      nextKeepCount,
+      protectedScopeKey,
+    );
+    const reducedCount = Object.keys(reducedScopes).length;
+    if (reducedCount >= currentCount) {
+      break;
+    }
+    currentScopes = reducedScopes;
+    currentCount = reducedCount;
+    const reducedEnvelope: AIAssistantDraftStorageEnvelope = {
+      version: AI_ASSISTANT_DRAFT_STORAGE_VERSION,
+      scopes: currentScopes,
+    };
+    if (safeLocalStorageSetItem(AI_ASSISTANT_DRAFT_STORAGE_KEY, JSON.stringify(reducedEnvelope))) {
+      envelope.scopes = currentScopes;
+      return true;
+    }
   }
 
-  const keepCount = Math.max(1, Math.ceil(entries.length / 2));
-  const { scopes: reducedScopes } = capDraftScopes(
-    envelope.scopes,
-    keepCount,
-    protectedScopeKey,
-  );
-  const reducedEnvelope: AIAssistantDraftStorageEnvelope = {
-    version: AI_ASSISTANT_DRAFT_STORAGE_VERSION,
-    scopes: reducedScopes,
-  };
-  const persisted = safeLocalStorageSetItem(
-    AI_ASSISTANT_DRAFT_STORAGE_KEY,
-    JSON.stringify(reducedEnvelope),
-  );
-  if (persisted) {
-    envelope.scopes = reducedScopes;
+  // 仍超配额时剥离可再生的只读结果快照（优先保留用户手打的输入框文本）。
+  const strippedScopes: Record<string, AIAssistantLocalDraftSnapshot> = {};
+  for (const [scopeKey, snapshot] of Object.entries(currentScopes)) {
+    const stripped = stripRegenerableSnapshots(snapshot);
+    if (hasDraftContent(stripped)) {
+      strippedScopes[scopeKey] = stripped;
+    }
   }
-  return persisted;
+  if (Object.keys(strippedScopes).length === 0) {
+    clearCorruptBackup();
+    return false;
+  }
+  const strippedEnvelope: AIAssistantDraftStorageEnvelope = {
+    version: AI_ASSISTANT_DRAFT_STORAGE_VERSION,
+    scopes: strippedScopes,
+  };
+  if (safeLocalStorageSetItem(AI_ASSISTANT_DRAFT_STORAGE_KEY, JSON.stringify(strippedEnvelope))) {
+    envelope.scopes = strippedScopes;
+    return true;
+  }
+  return false;
 };
 
 const migrateLegacyDraftIfNeeded = (
   scopeInput?: AIAssistantDraftScopeInput,
+  options?: { readOnly?: boolean },
 ): AIAssistantDraftStorageEnvelope => {
   try {
     const rawValue = readRawDraftStorage();
@@ -876,23 +1042,41 @@ const migrateLegacyDraftIfNeeded = (
       };
     }
 
-    const { envelope: normalizedEnvelope, changed } = normalizeDraftEnvelope(rawValue);
+    const protectedScopeKey = scopeInput ? resolveDraftScopeKey(scopeInput) : undefined;
+    const { envelope: normalizedEnvelope, changed } = normalizeDraftEnvelope(
+      rawValue,
+      protectedScopeKey,
+    );
 
     if (
       isPlainObject(rawValue)
       && rawValue.version === AI_ASSISTANT_DRAFT_STORAGE_VERSION
       && isPlainObject(rawValue.scopes)
     ) {
-      if (changed) {
-        persistDraftEnvelope(normalizedEnvelope);
+      if (changed && !options?.readOnly) {
+        persistDraftEnvelope(normalizedEnvelope, protectedScopeKey);
       }
       return normalizedEnvelope;
     }
 
     const legacySnapshot = normalizeDraftSnapshot(rawValue);
     if (!legacySnapshot) {
-      persistDraftEnvelope(normalizedEnvelope);
+      if (!options?.readOnly) {
+        persistDraftEnvelope(normalizedEnvelope, protectedScopeKey);
+      }
       return normalizedEnvelope;
+    }
+
+    if (options?.readOnly) {
+      const virtualScopeKey = legacySnapshot.chatComposerSessionId
+        ? `${AI_ASSISTANT_ROOT_DRAFT_SCOPE}|session:${legacySnapshot.chatComposerSessionId}`
+        : AI_ASSISTANT_ROOT_DRAFT_SCOPE;
+      return {
+        version: AI_ASSISTANT_DRAFT_STORAGE_VERSION,
+        scopes: {
+          [virtualScopeKey]: legacySnapshot,
+        },
+      };
     }
 
     const targetScopeKey = resolveDraftScopeKey(scopeInput);
@@ -908,11 +1092,11 @@ const migrateLegacyDraftIfNeeded = (
     try {
       try {
         const corruptRaw = safeLocalStorageGetItem(AI_ASSISTANT_DRAFT_STORAGE_KEY);
-        if (corruptRaw) {
-          safeLocalStorageSetItem(
-            `${AI_ASSISTANT_DRAFT_STORAGE_KEY}:corrupt-backup`,
-            corruptRaw,
-          );
+        if (corruptRaw && corruptRaw.length <= MAX_CORRUPT_BACKUP_CHARS) {
+          safeLocalStorageSetItem(CORRUPT_BACKUP_STORAGE_KEY, corruptRaw);
+          safeLocalStorageSetItem(CORRUPT_BACKUP_META_STORAGE_KEY, String(Date.now()));
+        } else {
+          clearCorruptBackup();
         }
       } catch {
         // ignore backup error when storage is unavailable
@@ -931,6 +1115,9 @@ const migrateLegacyDraftIfNeeded = (
 export const readLocalAIAssistantDraft = (
   scopeInput?: AIAssistantDraftScopeInput,
 ): AIAssistantLocalDraftSnapshot | null => {
+  if (typeof scopeInput === 'string' && isIncognitoDraftScopeKey(scopeInput)) {
+    return null;
+  }
   const envelope = migrateLegacyDraftIfNeeded(scopeInput);
   return envelope.scopes[resolveDraftScopeKey(scopeInput)] ?? null;
 };
@@ -939,7 +1126,16 @@ export const writeLocalAIAssistantDraft = (
   snapshot: AIAssistantLocalDraftSnapshot,
   scopeInput?: AIAssistantDraftScopeInput,
 ): boolean => {
+  if (isIncognitoChatSessionId(snapshot.chatComposerSessionId)) {
+    return false;
+  }
+  if (typeof scopeInput === 'string' && isIncognitoDraftScopeKey(scopeInput)) {
+    return false;
+  }
   const scopeKey = resolveDraftScopeKey(scopeInput);
+  if (isIncognitoDraftScopeKey(scopeKey)) {
+    return false;
+  }
   const envelope = migrateLegacyDraftIfNeeded(scopeInput);
 
   if (!hasDraftContent(snapshot)) {
@@ -961,7 +1157,14 @@ export const writeLocalAIAssistantDraft = (
 export const clearLocalAIAssistantDraft = (
   scopeInput?: AIAssistantDraftScopeInput,
 ): void => {
+  if (typeof scopeInput === 'string' && isIncognitoDraftScopeKey(scopeInput)) {
+    return;
+  }
   const scopeKey = resolveDraftScopeKey(scopeInput);
+  if (isIncognitoDraftScopeKey(scopeKey)) {
+    return;
+  }
+  clearCorruptBackup();
   const envelope = migrateLegacyDraftIfNeeded(scopeInput);
   delete envelope.scopes[scopeKey];
   persistDraftEnvelope(envelope);
@@ -974,7 +1177,7 @@ export const findLocalAIAssistantDraftBySessionId = (
   if (!trimmed || isIncognitoChatSessionId(trimmed)) {
     return null;
   }
-  const envelope = migrateLegacyDraftIfNeeded();
+  const envelope = migrateLegacyDraftIfNeeded(undefined, { readOnly: true });
   const suffix = `|session:${trimmed}`;
   const matches = Object.entries(envelope.scopes).filter(
     ([scopeKey, snapshot]) =>
@@ -994,12 +1197,43 @@ export const clearLocalAIAssistantDraftsBySessionId = (
   if (!trimmed || isIncognitoChatSessionId(trimmed)) {
     return [];
   }
+  clearCorruptBackup();
   const envelope = migrateLegacyDraftIfNeeded();
   const suffix = `|session:${trimmed}`;
   const clearedKeys: string[] = [];
   for (const [scopeKey, snapshot] of Object.entries(envelope.scopes)) {
-    if (scopeKey.endsWith(suffix) || snapshot.chatComposerSessionId === trimmed) {
+    if (scopeKey.endsWith(suffix)) {
       delete envelope.scopes[scopeKey];
+      clearedKeys.push(scopeKey);
+    } else if (snapshot.chatComposerSessionId === trimmed) {
+      const composerTrimmed = snapshot.chatComposerText?.trim() ?? '';
+      const shouldClearMirroredInput = Boolean(
+        composerTrimmed && snapshot.input.trim() === composerTrimmed,
+      );
+      const shouldClearMirroredBaseInput = Boolean(
+        composerTrimmed
+        && snapshot.clarificationThread.followUps.length === 0
+        && snapshot.clarificationThread.baseInput.trim() === composerTrimmed,
+      );
+      const remaining: AIAssistantLocalDraftSnapshot = {
+        ...snapshot,
+        chatComposerText: '',
+        ...(shouldClearMirroredInput ? { input: '' } : {}),
+        ...(shouldClearMirroredBaseInput
+          ? {
+              clarificationThread: {
+                ...snapshot.clarificationThread,
+                baseInput: '',
+              },
+            }
+          : {}),
+      };
+      delete remaining.chatComposerSessionId;
+      if (hasDraftContent(remaining)) {
+        envelope.scopes[scopeKey] = remaining;
+      } else {
+        delete envelope.scopes[scopeKey];
+      }
       clearedKeys.push(scopeKey);
     }
   }

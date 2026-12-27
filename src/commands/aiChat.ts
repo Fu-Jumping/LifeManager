@@ -44,6 +44,11 @@ export interface AIChatCommands {
   ): Promise<AIActionProposal[]>;
 }
 
+/**
+ * @deprecated 零生产调用的历史命令封装（AI-173）：现代 AI 工作台已改为直接通过
+ * `aiChatRepository` 与 `useAIChatSessionStore` 管理会话持久化。
+ * 保留导出仅兼容潜在旧调用与测试。
+ */
 export const createAIChatCommands = (
   deps: {
     repository?: AIChatRepository;

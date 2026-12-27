@@ -297,6 +297,7 @@ export const ChatCodeBlock = ({
       return;
     }
     let cancelled = false;
+    setHighlightedHtml(null);
     loadHljs()
       .then((hljs) => {
         if (cancelled) {
@@ -311,6 +312,9 @@ export const ChatCodeBlock = ({
       })
       .catch(() => {
         // 高亮加载/执行失败保持纯文本渲染，不阻塞、不报错。
+        if (!cancelled) {
+          setHighlightedHtml(null);
+        }
       });
     return () => {
       cancelled = true;

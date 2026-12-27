@@ -12,14 +12,20 @@
 
 import * as electron from 'electron';
 import { getSharedConfigStore } from '../safeStore';
+import { assertMainWindowSender } from '../ipcSenderGuard';
 import {
   formatSafeErrorSnippet,
   isRedirectStatus,
   readBoundedJson,
   readBoundedText,
+  resolveAndAssertSafeUrl,
+  type HostLookupFn,
 } from './networkSafety';
 
 const MAX_WEB_SEARCH_BYTES = 2 * 1024 * 1024;
+const MAX_RESULT_TITLE_CHARS = 200;
+const MAX_RESULT_SNIPPET_CHARS = 1000;
+const MAX_ANSWER_CHARS = 6000;
 import type {
   AIAssistantCitation,
   AIAssistantParseErrorCode,
@@ -97,6 +103,103 @@ interface PersistentConfigStore {
 
 const CONFIG_STORE_KEY = 'ai.webSearch.config';
 
+const truncatePreservingSurrogates = (value: string, maxLength: number): string => {
+  if (value.length <= maxLength) {
+    return value;
+  }
+  let cut = maxLength;
+  const code = value.charCodeAt(cut - 1);
+  if (code >= 0xd800 && code <= 0xdbff) {
+    cut -= 1;
+  }
+  return `${value.slice(0, cut)}…`;
+};
+
+const sanitizeSearchResultUrl = (rawUrl: unknown): string | null => {
+  if (typeof rawUrl !== 'string') {
+    return null;
+  }
+  const trimmed = rawUrl.trim();
+  if (!trimmed) {
+    return null;
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    return null;
+  }
+  if (parsed.username || parsed.password) {
+    return null;
+  }
+  return parsed.toString();
+};
+
+const buildErrorSearchResult = (
+  status: Extract<AIWebSearchRunStatus, 'unavailable' | 'error'>,
+  code: AIAssistantParseErrorCode,
+  retryable: boolean,
+  message: string,
+): AIWebSearchRunResult => ({
+  ok: false,
+  status,
+  message,
+  answer: '',
+  citations: [],
+  error: {
+    code,
+    retryable,
+    message,
+  },
+});
+
+const mapWebSearchHttpStatusError = (
+  statusCode: number,
+  apiKey: string,
+  errorText: string,
+): AIWebSearchRunResult => {
+  if (statusCode === 401) {
+    return buildErrorSearchResult(
+      'error',
+      'unauthorized',
+      false,
+      `联网搜索密钥认证失败（HTTP ${statusCode}），请在设置中检查联网搜索 API Key 是否有效。`,
+    );
+  }
+  if (statusCode === 403) {
+    return buildErrorSearchResult(
+      'error',
+      'forbidden',
+      false,
+      `联网搜索密钥认证失败（HTTP ${statusCode}），请在设置中检查联网搜索 API Key 是否有效。`,
+    );
+  }
+  if (statusCode === 429) {
+    return buildErrorSearchResult(
+      'error',
+      'rate-limit',
+      true,
+      '联网搜索请求过于频繁（HTTP 429），已触发限流，请稍后再试。',
+    );
+  }
+  const code: AIAssistantParseErrorCode = statusCode >= 500
+    ? 'server-error'
+    : statusCode === 400
+      ? 'bad-request'
+      : statusCode === 404
+        ? 'not-found'
+        : 'unknown';
+  const retryable = statusCode >= 500;
+  const message = toUserFriendlyErrorMessage(
+    `HTTP ${statusCode} ${formatSafeErrorSnippet(errorText, [apiKey], 120)}`,
+    '联网搜索服务暂时不可用，请稍后重试。',
+  );
+  return buildErrorSearchResult('error', code, retryable, message);
+};
+
 const buildResultCitations = (results: AIWebSearchRawResult[]): AIAssistantCitation[] =>
   results.map((result) => ({
     evidenceId: result.url,
@@ -113,7 +216,10 @@ const buildAnswerFromResults = (query: string, results: AIWebSearchRawResult[]):
 
   const lines = results.map((result, index) =>
     `${index + 1}. [${result.title || result.url}](${result.url})\n   ${result.snippet}`);
-  return `「${query}」的联网检索结果（${results.length} 条来源）：\n\n${lines.join('\n\n')}`;
+  return truncatePreservingSurrogates(
+    `「${query}」的联网检索结果（${results.length} 条来源）：\n\n${lines.join('\n\n')}`,
+    MAX_ANSWER_CHARS,
+  );
 };
 
 export interface AIWebSearchService {
@@ -129,6 +235,7 @@ export interface CreateAIWebSearchServiceDeps {
   configStore?: PersistentConfigStore;
   secretStore?: AISecretStore;
   fetchImpl?: typeof fetch;
+  lookupHost?: HostLookupFn;
   now?: () => string;
 }
 
@@ -136,6 +243,7 @@ export const createAIWebSearchService = (
   deps: CreateAIWebSearchServiceDeps = {},
 ): AIWebSearchService => {
   const fetchImpl = deps.fetchImpl ?? fetch;
+  const shouldRunDnsGuard = Boolean(deps.lookupHost) || fetchImpl === globalThis.fetch;
   const secretStore = deps.secretStore ?? null;
   const now = deps.now ?? (() => new Date().toISOString());
 
@@ -151,24 +259,22 @@ export const createAIWebSearchService = (
       return buildCancelledSearchResult();
     }
     if (!secretStore) {
-      return {
-        ok: false,
-        status: 'unavailable',
-        message: '搜索密钥存储尚未就绪，暂时无法联网搜索。',
-        answer: '',
-        citations: [],
-      };
+      return buildErrorSearchResult(
+        'unavailable',
+        'missing-api-key',
+        false,
+        '搜索密钥存储尚未就绪，暂时无法联网搜索。',
+      );
     }
 
     const apiKey = secretStore.readSearchApiKey();
     if (!apiKey) {
-      return {
-        ok: false,
-        status: 'unavailable',
-        message: '尚未填写联网搜索密钥，暂时无法联网查询，请先在设置中配置。',
-        answer: '',
-        citations: [],
-      };
+      return buildErrorSearchResult(
+        'unavailable',
+        'missing-api-key',
+        false,
+        '尚未填写联网搜索密钥，暂时无法联网查询，请先在设置中配置。',
+      );
     }
 
     if (signal?.aborted) {
@@ -176,6 +282,28 @@ export const createAIWebSearchService = (
     }
 
     const endpoint = config.endpoint?.trim() || AI_WEB_SEARCH_DEFAULT_ENDPOINT;
+    if (shouldRunDnsGuard) {
+      try {
+        await resolveAndAssertSafeUrl(endpoint, {
+          mode: 'web-search',
+          lookupHost: deps.lookupHost,
+        });
+      } catch (error) {
+        return buildErrorSearchResult(
+          'error',
+          'forbidden',
+          false,
+          formatSafeErrorSnippet(
+            error instanceof Error ? error.message : '联网搜索地址不安全，已拦截请求。',
+            [apiKey],
+          ),
+        );
+      }
+      if (signal?.aborted) {
+        return buildCancelledSearchResult();
+      }
+    }
+
     const linked = createLinkedAbortSignal(createAbortSignal(15_000), signal);
     let payload: unknown;
     try {
@@ -194,40 +322,23 @@ export const createAIWebSearchService = (
       });
 
       if (signal?.aborted) {
+        void response.body?.cancel?.().catch(() => undefined);
         return buildCancelledSearchResult();
       }
 
       if (isRedirectStatus(response.status)) {
-        return {
-          ok: false,
-          status: 'error',
-          message: '联网搜索接口发生了重定向，为防止密钥泄露已拒绝请求，请填写最终地址。',
-          answer: '',
-          citations: [],
-        };
+        void response.body?.cancel?.().catch(() => undefined);
+        return buildErrorSearchResult(
+          'error',
+          'forbidden',
+          false,
+          '联网搜索接口发生了重定向，为防止密钥泄露已拒绝请求，请填写最终地址。',
+        );
       }
 
       if (!response.ok) {
         const errorText = await readBoundedText(response, 64 * 1024).catch(() => '');
-        if (response.status === 401 || response.status === 403) {
-          return {
-            ok: false,
-            status: 'error',
-            message: `联网搜索密钥认证失败（HTTP ${response.status}），请在设置中检查联网搜索 API Key 是否有效。`,
-            answer: '',
-            citations: [],
-          };
-        }
-        return {
-          ok: false,
-          status: 'error',
-          message: toUserFriendlyErrorMessage(
-            `HTTP ${response.status} ${formatSafeErrorSnippet(errorText, [apiKey], 120)}`,
-            '联网搜索服务暂时不可用，请稍后重试。',
-          ),
-          answer: '',
-          citations: [],
-        };
+        return mapWebSearchHttpStatusError(response.status, apiKey, errorText);
       }
 
       payload = await readBoundedJson(response, MAX_WEB_SEARCH_BYTES);
@@ -238,19 +349,24 @@ export const createAIWebSearchService = (
       if (isAIRunCancelledError(error, signal)) {
         return buildCancelledSearchResult();
       }
-      return {
-        ok: false,
-        status: 'error',
-        message: toUserFriendlyErrorMessage(
+      const isTimeout = error instanceof Error
+        && (error.name === 'TimeoutError' || error.name === 'AbortError' || error.message === 'timeout');
+      const isByteString = error instanceof Error && /ByteString/i.test(error.message);
+      const code: AIAssistantParseErrorCode = isTimeout
+        ? 'timeout'
+        : isByteString
+          ? 'bad-request'
+          : 'network';
+      const message = isByteString
+        ? '联网搜索密钥包含非英文/非法字符，请在设置中重新填写。'
+        : toUserFriendlyErrorMessage(
           formatSafeErrorSnippet(
             error instanceof Error ? error.message : String(error ?? ''),
             [apiKey],
           ),
           '联网搜索请求失败，请检查网络连接后重试。',
-        ),
-        answer: '',
-        citations: [],
-      };
+        );
+      return buildErrorSearchResult('error', code, !isByteString, message);
     } finally {
       linked.dispose();
     }
@@ -265,21 +381,31 @@ export const createAIWebSearchService = (
           return null;
         }
         const record = item as { title?: unknown; url?: unknown; content?: unknown };
-        if (typeof record.url !== 'string' || !record.url.trim()) {
+        const safeUrl = sanitizeSearchResultUrl(record.url);
+        if (!safeUrl) {
           return null;
         }
         return {
-          url: record.url,
-          title: typeof record.title === 'string' ? record.title : '',
-          snippet: typeof record.content === 'string' ? record.content : '',
+          url: safeUrl,
+          title: truncatePreservingSurrogates(
+            typeof record.title === 'string' ? record.title.trim() : '',
+            MAX_RESULT_TITLE_CHARS,
+          ),
+          snippet: truncatePreservingSurrogates(
+            typeof record.content === 'string' ? record.content.trim() : '',
+            MAX_RESULT_SNIPPET_CHARS,
+          ),
         };
       })
       .filter((item): item is AIWebSearchRawResult => item !== null)
       .slice(0, 5);
 
-    const providerAnswer = typeof payload === 'object' && payload !== null
+    const providerAnswerRaw = typeof payload === 'object' && payload !== null
       && typeof (payload as { answer?: unknown }).answer === 'string'
-      ? ((payload as { answer: string }).answer || '')
+      ? ((payload as { answer: string }).answer || '').trim()
+      : '';
+    const providerAnswer = providerAnswerRaw
+      ? truncatePreservingSurrogates(providerAnswerRaw, MAX_ANSWER_CHARS)
       : '';
 
     return {
@@ -293,6 +419,18 @@ export const createAIWebSearchService = (
   return {
     readConfig,
     saveConfig: (config) => {
+      if (config && typeof config === 'object' && !Array.isArray(config)) {
+        const rawEndpoint = (config as { endpoint?: unknown }).endpoint;
+        if (rawEndpoint !== undefined && rawEndpoint !== null) {
+          if (typeof rawEndpoint !== 'string') {
+            throw new Error('自定义联网搜索服务地址格式无效，请填写有效的 HTTPS 网址。');
+          }
+          const trimmedEndpoint = rawEndpoint.trim();
+          if (trimmedEndpoint && !normalizeWebSearchEndpoint(trimmedEndpoint)) {
+            throw new Error('自定义联网搜索服务地址无效，请填写有效的 HTTPS 网址（不支持本机、内网或带账号密码的地址）。');
+          }
+        }
+      }
       const normalized = normalizeWebSearchConfig(config);
       deps.configStore?.set(CONFIG_STORE_KEY, normalized);
       return normalized;
@@ -300,13 +438,7 @@ export const createAIWebSearchService = (
     runSearch: async (query, options) => {
       const trimmedQuery = typeof query === 'string' ? query.trim() : '';
       if (!trimmedQuery) {
-        return {
-          ok: false,
-          status: 'error',
-          message: '搜索内容为空。',
-          answer: '',
-          citations: [],
-        };
+        return buildErrorSearchResult('error', 'missing-input', false, '搜索内容为空。');
       }
 
       return withRunCancellation(options?.runId, async (runSignal) => {
@@ -326,13 +458,12 @@ export const createAIWebSearchService = (
             ? (rawConfig as { endpoint: string }).endpoint.trim()
             : '';
           if (rawEndpoint && !normalizeWebSearchEndpoint(rawEndpoint)) {
-            return {
-              ok: false,
-              status: 'error',
-              message: '自定义联网搜索服务地址无效，请填写有效的 HTTPS 网址。',
-              answer: '',
-              citations: [],
-            };
+            return buildErrorSearchResult(
+              'error',
+              'bad-request',
+              false,
+              '自定义联网搜索服务地址无效，请填写有效的 HTTPS 网址。',
+            );
           }
 
           const config = normalizeWebSearchConfig(rawConfig);
@@ -348,13 +479,12 @@ export const createAIWebSearchService = (
 
           if (config.provider === 'native') {
             // provider 原生搜索工具面尚未接入（无对应 provider 端点实现），如实返回结构化不可用。
-            return {
-              ok: false,
-              status: 'unavailable',
-              message: '当前所选 AI 服务暂不支持直接联网搜索，请在设置中切换为专用搜索服务。',
-              answer: '',
-              citations: [],
-            };
+            return buildErrorSearchResult(
+              'unavailable',
+              'unknown',
+              false,
+              '当前所选 AI 服务暂不支持直接联网搜索，请在设置中切换为专用搜索服务。',
+            );
           }
 
           return await tavilySearch(trimmedQuery, config, linked.signal);
@@ -379,9 +509,14 @@ export const setupAIWebSearch = (): void => {
   ipcMain.removeHandler('ai:web-search-config:read');
   ipcMain.removeHandler('ai:web-search-config:save');
 
-  ipcMain.handle('ai:web-search-config:read', () => webSearchService?.readConfig());
-  ipcMain.handle('ai:web-search-config:save', (_event, config: AIWebSearchConfig) =>
-    webSearchService?.saveConfig(config));
+  ipcMain.handle('ai:web-search-config:read', (event) => {
+    assertMainWindowSender(event, 'ai:web-search-config:read');
+    return webSearchService?.readConfig();
+  });
+  ipcMain.handle('ai:web-search-config:save', (event, config: AIWebSearchConfig) => {
+    assertMainWindowSender(event, 'ai:web-search-config:save');
+    return webSearchService?.saveConfig(config);
+  });
 };
 
 /** 供 webSearch.test.ts 观测内部行为的确定性回答拼装。 */

@@ -21,29 +21,39 @@ import './chatRichContent.css';
 const MAX_MINI_CHART_SERIES = 12;
 const MAX_MINI_CHART_DATA_POINTS = 500;
 
-const isElementExplicitlyHidden = (element: HTMLElement): boolean => {
+const findHiddenAncestor = (element: HTMLElement): HTMLElement | null => {
   if (
     element.hasAttribute('hidden')
     || element.getAttribute('aria-hidden') === 'true'
     || element.style.display === 'none'
     || element.style.visibility === 'hidden'
   ) {
-    return true;
+    return element;
   }
-  if (element.closest('[hidden], [aria-hidden="true"], .ant-drawer-content-wrapper-hidden')) {
-    return true;
+  const hiddenAncestor = element.closest<HTMLElement>(
+    '[hidden], [aria-hidden="true"], .ant-drawer-content-wrapper-hidden',
+  );
+  if (hiddenAncestor) {
+    return hiddenAncestor;
   }
-  const drawerRoot = element.closest('.ant-drawer');
+  const drawerRoot = element.closest<HTMLElement>('.ant-drawer');
   if (drawerRoot && !drawerRoot.classList.contains('ant-drawer-open')) {
-    return true;
+    return drawerRoot;
+  }
+  let curr: HTMLElement | null = element.parentElement;
+  while (curr) {
+    if (curr.style.display === 'none' || curr.style.visibility === 'hidden') {
+      return curr;
+    }
+    curr = curr.parentElement;
   }
   if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
     const computed = window.getComputedStyle(element);
     if (computed.display === 'none' || computed.visibility === 'hidden') {
-      return true;
+      return element;
     }
   }
-  return false;
+  return null;
 };
 
 /** AI 对话内置迷你图表卡片默认色板，沿用纸面主题 --chart-c1..c6。 */
@@ -283,11 +293,38 @@ const ChatMiniChartBlockInner = ({ spec }: { spec: AgentMiniChartSpec }) => {
       return undefined;
     }
 
+    let ancestorObserver: MutationObserver | null = null;
+    let observedAncestor: HTMLElement | null = null;
+
+    const syncAncestorObserver = (target: HTMLElement | null) => {
+      if (target === observedAncestor) {
+        return;
+      }
+      if (ancestorObserver) {
+        ancestorObserver.disconnect();
+        ancestorObserver = null;
+      }
+      observedAncestor = target;
+      if (!target || typeof MutationObserver === 'undefined') {
+        return;
+      }
+      ancestorObserver = new MutationObserver(() => {
+        syncVisibilityAndSize();
+      });
+      ancestorObserver.observe(target, {
+        attributes: true,
+        attributeFilter: ['class', 'hidden', 'aria-hidden', 'style'],
+      });
+    };
+
     const syncVisibilityAndSize = () => {
-      if (isElementExplicitlyHidden(element)) {
+      const hiddenAncestor = findHiddenAncestor(element);
+      if (hiddenAncestor) {
+        syncAncestorObserver(hiddenAncestor);
         setCanRenderChart(false);
         return;
       }
+      syncAncestorObserver(null);
       const rect = element.getBoundingClientRect();
       if (rect.width > 0 && rect.height > 0) {
         setCanRenderChart(true);
@@ -301,24 +338,30 @@ const ChatMiniChartBlockInner = ({ spec }: { spec: AgentMiniChartSpec }) => {
 
     syncVisibilityAndSize();
 
-    if (typeof ResizeObserver === 'undefined') {
-      return undefined;
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver((entries) => {
+        const entry = entries[0];
+        if (!entry) {
+          return;
+        }
+        const hiddenAncestor = findHiddenAncestor(element);
+        if (hiddenAncestor) {
+          syncAncestorObserver(hiddenAncestor);
+          setCanRenderChart(false);
+          return;
+        }
+        syncAncestorObserver(null);
+        const { width, height } = entry.contentRect;
+        setCanRenderChart(width > 0 && height > 0);
+      });
+      resizeObserver.observe(element);
     }
 
-    const observer = new ResizeObserver((entries) => {
-      const entry = entries[0];
-      if (!entry) {
-        return;
-      }
-      if (isElementExplicitlyHidden(element)) {
-        setCanRenderChart(false);
-        return;
-      }
-      const { width, height } = entry.contentRect;
-      setCanRenderChart(width > 0 && height > 0);
-    });
-    observer.observe(element);
-    return () => observer.disconnect();
+    return () => {
+      syncAncestorObserver(null);
+      resizeObserver?.disconnect();
+    };
   }, [hasFiniteSeriesValue]);
 
   const formatTooltipValue = (

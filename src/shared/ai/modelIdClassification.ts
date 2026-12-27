@@ -1,9 +1,10 @@
 import type { AIModelOption } from './providerTypes';
 
 /**
- * 嵌入（embedding）与重排（rerank）模型的 id 名称模式（大小写不敏感子串匹配）。
- * `/models` 端点不返回模型类型元数据，只能按命名识别；主流 chat 模型 id 不含这些子串。
- * `clip` 覆盖多模态嵌入（如 jina-clip-v2）。
+ * 嵌入（embedding）与重排（rerank）模型的 id 名称模式。
+ * `/models` 端点不返回模型类型元数据，只能按命名识别；
+ * 短模式（`embed`、`bge-`、`gte-`、`e5-`、`voyage-`、`m3e-`、`clip`）使用分隔符/词边界匹配，
+ * 避免误伤 `eclipse-chat`、`code5-turbo`、`base5-pro` 等正常对话模型。
  */
 export const EMBEDDING_RERANK_MODEL_ID_PATTERNS: readonly string[] = [
   'embedding',
@@ -18,14 +19,27 @@ export const EMBEDDING_RERANK_MODEL_ID_PATTERNS: readonly string[] = [
   'clip',
 ];
 
+const EMBEDDING_RERANK_MODEL_ID_REGEXES: readonly RegExp[] = [
+  /embedding/,
+  /(?:^|[-_/.:])embed(?:der)?(?:$|[-_/.:])/,
+  /(?:^|[-_/.:])bge-/,
+  /rerank/,
+  /ranker/,
+  /(?:^|[-_/.:])gte-/,
+  /(?:^|[-_/.:])e5-/,
+  /(?:^|[-_/.:])voyage-/,
+  /(?:^|[-_/.:])m3e-/,
+  /(?:^|[-_/.:])clip(?:$|[-_/.:])/,
+];
+
 export const isEmbeddingOrRerankModelId = (id: string): boolean => {
   const normalized = id.trim().toLowerCase();
   if (!normalized) {
     return false;
   }
 
-  return EMBEDDING_RERANK_MODEL_ID_PATTERNS.some((pattern) =>
-    normalized.includes(pattern));
+  return EMBEDDING_RERANK_MODEL_ID_REGEXES.some((pattern) =>
+    pattern.test(normalized));
 };
 
 /**

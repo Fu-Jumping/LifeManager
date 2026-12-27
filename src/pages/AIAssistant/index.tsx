@@ -84,6 +84,7 @@ import '../../styles/ai-workbench-tokens.css';
 import './index.css';
 
 const SAVE_TO_NOTE_MAX_CHARS = 20_000;
+let mountedAIAssistantPageCount = 0;
 
 const isHiddenExternalOverlay = (el: HTMLElement): boolean => {
   if (
@@ -161,6 +162,11 @@ interface PageChromeState {
 
 type PageChromeAction =
   | { type: 'SET_SETTINGS_AND_SECRET'; settings?: AppSettings; secretStatus?: AISecretStatus }
+  | {
+      type: 'ROLLBACK_AI_SETTINGS_PATCH';
+      appliedPatch: AIPermissionPatch;
+      previousAiValues: Partial<AppSettings['ai']>;
+    }
   | { type: 'SET_STATUS_ERROR'; error: string | null }
   | { type: 'SET_ERROR_FEEDBACK'; text: string | null }
   | { type: 'SET_MEMORY_MODAL_OPEN'; open: boolean }
@@ -184,6 +190,24 @@ const pageChromeReducer = (
         ...(action.secretStatus !== undefined ? { secretStatus: action.secretStatus } : {}),
         statusError: null,
       };
+    case 'ROLLBACK_AI_SETTINGS_PATCH': {
+      // AI-142: 仅按本次 patch 涉及字段做局部回滚，避免覆盖后续并发修改的设置。
+      if (!state.settings) {
+        return state;
+      }
+      const nextAi = { ...state.settings.ai };
+      let changed = false;
+      for (const rawKey of Object.keys(action.appliedPatch)) {
+        const key = rawKey as keyof AIPermissionPatch;
+        if (nextAi[key] === action.appliedPatch[key]) {
+          (nextAi as Record<string, unknown>)[key] = action.previousAiValues[key];
+          changed = true;
+        }
+      }
+      return changed
+        ? { ...state, settings: { ...state.settings, ai: nextAi } }
+        : state;
+    }
     case 'SET_STATUS_ERROR':
       return { ...state, statusError: action.error };
     case 'SET_ERROR_FEEDBACK':
@@ -317,10 +341,15 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       }
     };
 
+    mountedAIAssistantPageCount += 1;
     window.addEventListener(DB_UPDATED_EVENT, handleDbResetForMarkdownCache);
     return () => {
       window.removeEventListener(DB_UPDATED_EVENT, handleDbResetForMarkdownCache);
-      clearChatMarkdownCaches();
+      // AI-167: 仅当最后一个 AIAssistantPage 实例卸载时清空全局 Markdown 渲染缓存。
+      mountedAIAssistantPageCount = Math.max(0, mountedAIAssistantPageCount - 1);
+      if (mountedAIAssistantPageCount === 0) {
+        clearChatMarkdownCaches();
+      }
     };
   }, []);
 
@@ -347,7 +376,11 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         if (cancelled) {
           return;
         }
-        if (nextWebSearchConfig && typeof nextWebSearchConfig.enabled === 'boolean') {
+        if (
+          currentLoadSeq === loadSeq
+          && nextWebSearchConfig
+          && typeof nextWebSearchConfig.enabled === 'boolean'
+        ) {
           setWebSearchConfigEnabled(nextWebSearchConfig.enabled);
         }
         dispatchChrome({
@@ -491,6 +524,17 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     [upsertSessionExecution],
   );
 
+  const isTurnBusyForApproval = useCallback(
+    () => turnRunnerRef.current?.isBusy() ?? false,
+    [],
+  );
+  const handlePersistUndoneExecutionFailed = useCallback(
+    (execution: AIActionExecution) => {
+      turnRunnerRef.current?.enqueueUndoneExecutionRetry(execution);
+    },
+    [],
+  );
+
   // Store 2: 待审批共享草稿 / OCC 冲突真刷新 / 多写撤销栈 / 强制撤销冲突弹窗
   const approvalStore = useAgentApprovalAndUndo({
     ownerId: surfaceOwnerIdRef.current,
@@ -500,7 +544,9 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     sessionExecutions: sessionStore.executions,
     findExecutionById,
     isExecutionPersisted,
+    isTurnBusy: isTurnBusyForApproval,
     onExecutionUndone: handleExecutionUndone,
+    onPersistUndoneExecutionFailed: handlePersistUndoneExecutionFailed,
     onWriteFeedback: handleWriteFeedback,
     onMemoryChanged: memoryCenter.refreshMemory,
     onSurfaceSync: sessionStore.emitSurfaceSync,
@@ -553,6 +599,12 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     [handleUndoExecutionFromApproval],
   );
 
+  const turnBusyOrExternal =
+    turnRunner.chatBusy || turnRunner.clarificationBusy || turnRunner.externalSessionBusy;
+  const localSurfaceBusy =
+    turnRunner.chatBusy || turnRunner.clarificationBusy || approvalStore.busyExecutionIds.size > 0;
+  const surfaceBusy = turnBusyOrExternal || approvalStore.busyExecutionIds.size > 0;
+
   const {
     historyInspectorContent,
     inspectorCitations,
@@ -561,6 +613,8 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     handleToggleWorkbench,
   } = useAIAssistantInspectorContent({
     busyExecutionIds: approvalStore.busyExecutionIds,
+    chatBusy: turnBusyOrExternal,
+    incognito: sessionStore.incognito,
     persistedChatExecutions: sessionStore.persistedExecutions,
     chatMessages: sessionStore.messages,
     chatExecutions: sessionStore.executions,
@@ -901,7 +955,13 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
 
   const handleUpdatePermissions = useCallback((patch: AIPermissionPatch) => {
     const previousSettings = chrome.settings;
+    const previousAiValues: Partial<AppSettings['ai']> = {};
+    for (const rawKey of Object.keys(patch)) {
+      const key = rawKey as keyof AIPermissionPatch;
+      (previousAiValues as Record<string, unknown>)[key] = previousSettings?.ai?.[key];
+    }
     const previousToolState = sessionStore.chatToolState;
+    const originSessionId = sessionStore.chatSession.id;
     const hasWebSearchPatch = 'enableWebSearch' in patch && patch.enableWebSearch !== undefined;
     if (previousSettings) {
       dispatchChrome({
@@ -924,15 +984,17 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     void applyPermissionPatchWithRollback(() => saveSettings({ ai: patch }), {
       hasWebSearchPatch,
       onRollbackSettings: () => {
-        if (previousSettings) {
-          dispatchChrome({
-            type: 'SET_SETTINGS_AND_SECRET',
-            settings: previousSettings,
-          });
-        }
+        dispatchChrome({
+          type: 'ROLLBACK_AI_SETTINGS_PATCH',
+          appliedPatch: patch,
+          previousAiValues,
+        });
       },
       onRollbackToolState: () => {
-        sessionStore.handleChatToolStateChange(previousToolState);
+        sessionStore.handleChatToolStateChange(previousToolState, {
+          targetSessionId: originSessionId,
+          patchFieldOnly: 'webSearch',
+        });
       },
       onError: (error: unknown) => {
         handleWriteFeedback({
@@ -951,15 +1013,23 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     sessionStore.handleEditUserMessage(promptText);
   }, [sessionStore]);
 
-  const handleSendFromComposer = useCallback((rawText: string) => {
+  const handleSendFromComposer = useCallback((rawText: string): boolean => {
     const refsToSend = attachedRefs.length > 0 ? [...attachedRefs] : undefined;
-    if (refsToSend) {
+    const accepted = turnRunner.handleSendComposerMessage(
+      rawText,
+      refsToSend
+        ? {
+            attachedRefs: refsToSend,
+            onRestoreAttachments: () => {
+              setAttachedRefs((current) => (current.length === 0 ? refsToSend : current));
+            },
+          }
+        : undefined,
+    );
+    if (accepted && refsToSend) {
       setAttachedRefs([]);
     }
-    turnRunner.handleSendComposerMessage(
-      rawText,
-      refsToSend ? { attachedRefs: refsToSend } : undefined,
-    );
+    return accepted;
   }, [attachedRefs, turnRunner]);
 
   const handleDismissDeleteUndo = useCallback(() => {
@@ -1026,8 +1096,15 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             data-testid="ai-chat-persist-warning"
           >
             <span className="aiwb-notice__text">
-              <span className="aiwb-notice__title">对话记录保存失败</span>
+              <span className="aiwb-notice__title">
+                {turnRunner.persistRetryCount > 0
+                  ? `对话记录保存失败（待重试 ${turnRunner.persistRetryCount} 条）`
+                  : '对话记录保存失败'}
+              </span>
               <span className="aiwb-notice__desc">
+                {turnRunner.persistRetrySessionTitles.length > 0
+                  ? `涉及对话：${turnRunner.persistRetrySessionTitles.slice(0, 3).join('、')}${turnRunner.persistRetrySessionTitles.length > 3 ? ' 等' : ''}。`
+                  : ''}
                 本轮内容已生成并展示，已自动完成操作的撤销记录已优先保存；其余记录可重试写入。
               </span>
             </span>
@@ -1067,7 +1144,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             open={sessionStore.sidebarOpen}
             sessions={sessionStore.sessions}
             activeSessionId={sessionStore.activeSession?.id ?? null}
-            busy={turnRunner.chatBusy}
+            busy={localSurfaceBusy}
             searchFocusSignal={chrome.searchFocusSignal}
             onSelectSession={(session) => {
               const flushed = composerHandleRef.current?.flushDraft();
@@ -1118,7 +1195,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             key={sessionStore.chatSession.id}
             states={sessionStore.pendingClarifications}
             onAnswer={turnRunner.handleAnswerClarification}
-            busy={turnRunner.chatBusy || turnRunner.clarificationBusy || turnRunner.externalSessionBusy}
+            busy={surfaceBusy}
             compact={chrome.composerPopoverOpen}
             onRequestExpand={handleRequestExpandDock}
           />
@@ -1282,7 +1359,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
               onRejectAgentRun={approvalStore.handleRejectAgentRun}
               agentConflictByRunId={approvalStore.conflictByRunId}
               onRefreshAgentConflict={approvalStore.handleRefreshAgentConflict}
-              busy={turnRunner.chatBusy || turnRunner.externalSessionBusy}
+              busy={surfaceBusy}
               savingNoteMessageIds={chrome.savingNoteMessageIds}
             />
           </SectionErrorBoundary>
@@ -1304,7 +1381,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             onPendingApprovalSelectionChange={approvalStore.handlePendingApprovalSelectionChange}
             onPendingApprovalEditsChange={approvalStore.handlePendingApprovalEditsChange}
             busyAgentRunIds={approvalStore.busyRunIds}
-            chatBusy={turnRunner.chatBusy || turnRunner.externalSessionBusy}
+            chatBusy={surfaceBusy}
             onApproveAgentRun={turnRunner.handleApproveAgentRun}
             onRejectAgentRun={approvalStore.handleRejectAgentRun}
             agentConflictByRunId={approvalStore.conflictByRunId}
@@ -1333,7 +1410,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             quickModes={COMPOSER_TOOLS_QUICK_MODES}
             slashModes={AI_QUICK_TASK_MODES}
             activeQuickMode={sessionStore.activeQuickMode}
-            busy={turnRunner.chatBusy || turnRunner.externalSessionBusy}
+            busy={surfaceBusy}
             focusSignal={sessionStore.composerFocusSignal}
             collapsePopoversSignal={chrome.collapsePopoversSignal}
             openPermissionsSignal={openPermissionsSignal}
@@ -1499,7 +1576,14 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
                 const deletedSnapshot = { ...target };
                 dispatchChrome({ type: 'SET_DELETING_SESSION', deleting: true });
                 void sessionStore.handleDeleteConversation(target.id)
-                  .then(() => {
+                  .then((deleted) => {
+                    if (!deleted) {
+                      dispatchChrome({
+                        type: 'SET_DELETE_SESSION_ERROR',
+                        error: '该对话正在运行或状态已变化，暂未删除',
+                      });
+                      return;
+                    }
                     dispatchChrome({ type: 'SET_PENDING_DELETE_SESSION', session: null });
                     if (deleteUndoTimerRef.current !== null) {
                       window.clearTimeout(deleteUndoTimerRef.current);

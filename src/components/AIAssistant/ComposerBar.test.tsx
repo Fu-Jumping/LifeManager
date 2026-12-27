@@ -795,5 +795,177 @@ describe('ComposerBar', () => {
         rectSpy.mockRestore();
       }
     });
+
+    it('AI-041 & AI-123 & AI-124 & AI-145 & AI-105: handles @ keyboard nav, cursor-aware newline-preserving replace, symmetric reset, permission guard, and rejected onSend', async () => {
+      const localRefs = await import('./aiLocalRefs');
+      const loadSpy = vi.spyOn(localRefs, 'loadLocalRefCatalog').mockResolvedValue([
+        { id: 'task:1', kind: 'task', title: '任务甲', subtitle: '今日' },
+        { id: 'task:2', kind: 'task', title: '任务乙', subtitle: '今日' },
+        { id: 'task:3', kind: 'task', title: '任务丙', subtitle: '今日' },
+      ]);
+      const onAttachedRefsChange = vi.fn();
+      const onSend = vi.fn().mockReturnValue(false);
+      const { rerender } = render(
+        <ComposerBar
+          value=""
+          sessionKey="s-1"
+          model="gpt-test"
+          modelOptions={modelOptions}
+          modelOptionsLoading={false}
+          modelOptionsError={null}
+          modelOptionsNotConfigured={false}
+          reasoningEffort="default"
+          toolState={{ localRecords: true, webSearch: false, knowledgeBase: false, mcp: false }}
+          quickPhrases={['本周复盘']}
+          busy={false}
+          attachedRefs={[]}
+          onAttachedRefsChange={onAttachedRefsChange}
+          permissionSettings={{
+            allowLocalRecordsRead: true,
+            autoLowRiskWrites: true,
+            allowWellnessWrites: true,
+            notesReadOnly: false,
+            enableWebSearch: false,
+            outboundPolicy: 'query-only',
+          }}
+          onUpdatePermissions={vi.fn()}
+          onChange={vi.fn()}
+          onSend={onSend}
+          onModelChange={vi.fn()}
+          onModelOptionsRefresh={vi.fn()}
+          onReasoningEffortChange={vi.fn()}
+          onToolStateChange={vi.fn()}
+          onQuickPhrase={vi.fn()}
+          onClearContext={vi.fn()}
+        />,
+      );
+
+      try {
+        const input = screen.getByRole('textbox', { name: 'AI 输入' }) as HTMLTextAreaElement;
+
+        // AI-124：换行后键入 @，按 ArrowDown / End / Enter 选中高亮项且不吞换行、不发消息
+        fireEvent.change(input, { target: { value: '帮我看看\n@', selectionStart: 6 } });
+        expect(await screen.findByTestId('ai-at-menu')).toBeInTheDocument();
+        await screen.findByText('任务丙');
+
+        fireEvent.keyDown(input, { key: 'ArrowDown' });
+        fireEvent.keyDown(input, { key: 'End' });
+        expect(screen.getAllByTestId('ai-at-option')[2]).toHaveAttribute('data-highlighted', 'true');
+        fireEvent.keyDown(input, { key: 'Home' });
+        expect(screen.getAllByTestId('ai-at-option')[0]).toHaveAttribute('data-highlighted', 'true');
+        fireEvent.keyDown(input, { key: 'ArrowDown' });
+        expect(screen.getAllByTestId('ai-at-option')[1]).toHaveAttribute('data-highlighted', 'true');
+        // IME 组合中 Enter 不触发选中
+        fireEvent.keyDown(input, { key: 'Enter', isComposing: true, keyCode: 229 });
+        expect(onAttachedRefsChange).not.toHaveBeenCalled();
+
+        fireEvent.keyDown(input, { key: 'Enter' });
+        expect(onSend).not.toHaveBeenCalled();
+        expect(onAttachedRefsChange).toHaveBeenCalledWith([
+          expect.objectContaining({ id: 'task:2', title: '任务乙' }),
+        ]);
+        expect(input.value).toBe('帮我看看\n');
+
+        // AI-124：草稿中间输入 @（光标位于句中）也能触发并仅替换该区间
+        fireEvent.change(input, { target: { value: '前面 @ 后面', selectionStart: 4 } });
+        expect(await screen.findByTestId('ai-at-menu')).toBeInTheDocument();
+        fireEvent.keyDown(input, { key: 'Enter' });
+        expect(input.value).toBe('前面  后面');
+
+        // AI-123：按 Esc 关闭后切换会话应重置 atDismissed，再打 @ 正常自动弹出
+        fireEvent.change(input, { target: { value: '测试 @', selectionStart: 4 } });
+        expect(screen.getByTestId('ai-at-menu')).toBeInTheDocument();
+        fireEvent.keyDown(window, { key: 'Escape' });
+        expect(screen.queryByTestId('ai-at-menu')).not.toBeInTheDocument();
+
+        rerender(
+          <ComposerBar
+            value=""
+            sessionKey="s-2"
+            model="gpt-test"
+            modelOptions={modelOptions}
+            modelOptionsLoading={false}
+            modelOptionsError={null}
+            modelOptionsNotConfigured={false}
+            reasoningEffort="default"
+            toolState={{ localRecords: true, webSearch: false, knowledgeBase: false, mcp: false }}
+            quickPhrases={['本周复盘']}
+            busy={false}
+            attachedRefs={[]}
+            onAttachedRefsChange={onAttachedRefsChange}
+            permissionSettings={{
+              allowLocalRecordsRead: true,
+              autoLowRiskWrites: true,
+              allowWellnessWrites: true,
+              notesReadOnly: false,
+              enableWebSearch: false,
+              outboundPolicy: 'query-only',
+            }}
+            onUpdatePermissions={vi.fn()}
+            onChange={vi.fn()}
+            onSend={onSend}
+            onModelChange={vi.fn()}
+            onModelOptionsRefresh={vi.fn()}
+            onReasoningEffortChange={vi.fn()}
+            onToolStateChange={vi.fn()}
+            onQuickPhrase={vi.fn()}
+            onClearContext={vi.fn()}
+          />,
+        );
+        fireEvent.change(input, { target: { value: '@', selectionStart: 1 } });
+        expect(await screen.findByTestId('ai-at-menu')).toBeInTheDocument();
+
+        // AI-105：onSend 返回 false 时保留草稿不清空
+        fireEvent.keyDown(window, { key: 'Escape' });
+        fireEvent.change(input, { target: { value: '待保留草稿', selectionStart: 5 } });
+        fireEvent.keyDown(input, { key: 'Enter' });
+        expect(onSend).toHaveBeenCalledWith('待保留草稿');
+        expect(input.value).toBe('待保留草稿');
+
+        // AI-145：关闭本地记录读取权限时阻止 loadLocalRefCatalog 并显示权限提示与跳转按钮
+        loadSpy.mockClear();
+        rerender(
+          <ComposerBar
+            value=""
+            sessionKey="s-3"
+            model="gpt-test"
+            modelOptions={modelOptions}
+            modelOptionsLoading={false}
+            modelOptionsError={null}
+            modelOptionsNotConfigured={false}
+            reasoningEffort="default"
+            toolState={{ localRecords: true, webSearch: false, knowledgeBase: false, mcp: false }}
+            quickPhrases={['本周复盘']}
+            busy={false}
+            attachedRefs={[]}
+            onAttachedRefsChange={onAttachedRefsChange}
+            permissionSettings={{
+              allowLocalRecordsRead: false,
+              autoLowRiskWrites: false,
+              allowWellnessWrites: false,
+              notesReadOnly: true,
+              enableWebSearch: false,
+              outboundPolicy: 'local-only',
+            }}
+            onUpdatePermissions={vi.fn()}
+            onChange={vi.fn()}
+            onSend={onSend}
+            onModelChange={vi.fn()}
+            onModelOptionsRefresh={vi.fn()}
+            onReasoningEffortChange={vi.fn()}
+            onToolStateChange={vi.fn()}
+            onQuickPhrase={vi.fn()}
+            onClearContext={vi.fn()}
+          />,
+        );
+        fireEvent.click(screen.getByTestId('ai-composer-at-trigger'));
+        expect(loadSpy).not.toHaveBeenCalled();
+        expect(screen.getByTestId('ai-at-permission-blocked')).toBeInTheDocument();
+        fireEvent.click(screen.getByTestId('ai-at-open-permissions'));
+        expect(screen.getByTestId('ai-perm-menu')).toBeInTheDocument();
+      } finally {
+        loadSpy.mockRestore();
+      }
+    });
   });
 });

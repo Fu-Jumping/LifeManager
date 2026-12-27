@@ -337,10 +337,12 @@ export const useSettingsAutosave = ({ onError }: UseSettingsAutosaveOptions = {}
         );
         queuedSettingsPatchRef.current = null;
 
+        let didCommitWebSearch = false;
+        const previousCommittedWebSearch: AIWebSearchSettingsConfig = lastCommittedWebSearchRef.current;
         if (batchWebSearchPatch) {
           inFlightWebSearchPatchRef.current = batchWebSearchPatch;
           const targetWebSearch: AIWebSearchSettingsConfig = {
-            ...lastCommittedWebSearchRef.current,
+            ...previousCommittedWebSearch,
             ...batchWebSearchPatch,
           };
           try {
@@ -354,6 +356,7 @@ export const useSettingsAutosave = ({ onError }: UseSettingsAutosaveOptions = {}
                   : {}),
               };
               await electronAPI.aiWebSearchSaveConfig(payload);
+              didCommitWebSearch = true;
             }
             inFlightWebSearchPatchRef.current = null;
             if (epoch !== sessionEpochRef.current) {
@@ -451,6 +454,34 @@ export const useSettingsAutosave = ({ onError }: UseSettingsAutosaveOptions = {}
             settingsRef.current = reverted;
             if (mountedRef.current) {
               setSettings(reverted);
+            }
+            if (
+              didCommitWebSearch
+              && batchPatch.ai
+              && Object.prototype.hasOwnProperty.call(batchPatch.ai, 'enableWebSearch')
+            ) {
+              const electronAPI = getElectronAPIWithAIStream();
+              if (electronAPI?.aiWebSearchSaveConfig) {
+                try {
+                  const rollbackPayload: AIWebSearchSettingsConfig = {
+                    enabled: previousCommittedWebSearch.enabled === true,
+                    provider: previousCommittedWebSearch.provider === 'native' ? 'native' : 'tavily',
+                    ...(previousCommittedWebSearch.endpoint && previousCommittedWebSearch.endpoint.trim()
+                      ? { endpoint: previousCommittedWebSearch.endpoint.trim() }
+                      : {}),
+                  };
+                  await electronAPI.aiWebSearchSaveConfig(rollbackPayload);
+                  lastCommittedWebSearchRef.current = previousCommittedWebSearch;
+                  const revertedWebSearch = buildDisplayedWebSearch(previousCommittedWebSearch);
+                  webSearchRef.current = revertedWebSearch;
+                  if (mountedRef.current) {
+                    setWebSearchConfig(revertedWebSearch);
+                  }
+                } catch (rollbackError) {
+                  console.error('Failed to roll back web search config after settings save failure', rollbackError);
+                  latestErrorMessage = '设置保存失败，联网搜索配置未能自动恢复，请重新检查';
+                }
+              }
             }
             for (const callback of batchErrorCallbacks) {
               callback(reverted);

@@ -360,11 +360,14 @@ const ThinkingContent = ({
     };
   }, [measureOverflow]);
 
+  const isTailTruncated = mainText.length > THINKING_TAIL_CHARS;
+  const canToggleExpand = overflowing || (!expanded && isTailTruncated) || (expanded && isTailTruncated);
+
   return (
     <>
       <div
         className={`aiwb-trace__thinkingbox${
-          overflowing && !expanded ? ' aiwb-trace__thinkingbox--clamped' : ''
+          (overflowing || isTailTruncated) && !expanded ? ' aiwb-trace__thinkingbox--clamped' : ''
         }`}
       >
         <div
@@ -379,7 +382,7 @@ const ThinkingContent = ({
           <span className="aiwb-trace__thinking-truncated">{THINKING_TRUNCATION_SUFFIX.trim()}</span>
         ) : null}
       </div>
-      {overflowing ? (
+      {canToggleExpand ? (
         <button
           type="button"
           className="aiwb-trace__more"
@@ -1048,8 +1051,8 @@ const renderBlock = (
         role="alert"
       >
         <div className="aiwb-warning__messages">
-          {block.warnings.map((warning) => (
-            <span key={warning} className="aiwb-warning__item">{warning}</span>
+          {block.warnings.map((warning, idx) => (
+            <span key={`${warning}-${idx}`} className="aiwb-warning__item">{warning}</span>
           ))}
         </div>
         {showGuardActions ? (
@@ -1083,18 +1086,21 @@ const renderBlock = (
   }
 
   if (block.kind === 'execution-status') {
+    const blockExecutions = shared.executions.filter((execution) =>
+      block.executionIds.includes(execution.id));
+    const anyUndoBusy = blockExecutions.some((execution) =>
+      shared.busyExecutionIds?.has(execution.id));
     return (
       <div key={`${message.id}-executions`} className="aiwb-card-stack">
-        {shared.executions
-          .filter((execution) => block.executionIds.includes(execution.id))
-          .map((execution) => (
-            <ExecutionCard
-              key={execution.id}
-              execution={execution}
-              undoBusy={shared.busyExecutionIds?.has(execution.id)}
-              onUndo={shared.onUndoExecution}
-            />
-          ))}
+        {blockExecutions.map((execution) => (
+          <ExecutionCard
+            key={execution.id}
+            execution={execution}
+            undoBusy={shared.busyExecutionIds?.has(execution.id)}
+            anyUndoBusy={anyUndoBusy}
+            onUndo={shared.onUndoExecution}
+          />
+        ))}
       </div>
     );
   }
@@ -1512,6 +1518,7 @@ export const ChatMessageItem = memo(function ChatMessageItem (item: {
 
 const LONG_CONVERSATION_WINDOW_SIZE = 50;
 const LONG_CONVERSATION_LOAD_STEP = 40;
+const LONG_CONVERSATION_COLLAPSE_THRESHOLD = 80;
 
 /**
  * 消息流——用户右对齐胶囊气泡，AI 无头像内容列（工作过程/正文/卡片/操作）。
@@ -1689,19 +1696,23 @@ export const ChatMessageList = memo(function ChatMessageList (props: ChatMessage
   }, [pendingRunsByMessageId, props.messages]);
 
   const activeSessionKey = props.messages[0]?.sessionId ?? '';
+  const earliestPendingIndex = useMemo(() => {
+    if (pendingRunsByMessageId.size === 0) {
+      return -1;
+    }
+    return props.messages.findIndex((m) => pendingRunsByMessageId.has(m.id));
+  }, [pendingRunsByMessageId, props.messages]);
+
   const defaultStartIndex = useMemo(() => {
     if (props.messages.length <= LONG_CONVERSATION_WINDOW_SIZE) {
       return 0;
     }
     let candidate = props.messages.length - LONG_CONVERSATION_WINDOW_SIZE;
-    if (pendingRunsByMessageId.size > 0) {
-      const firstPendingIdx = props.messages.findIndex((m) => pendingRunsByMessageId.has(m.id));
-      if (firstPendingIdx >= 0 && firstPendingIdx < candidate) {
-        candidate = firstPendingIdx;
-      }
+    if (earliestPendingIndex >= 0 && earliestPendingIndex < candidate) {
+      candidate = earliestPendingIndex;
     }
     return candidate;
-  }, [pendingRunsByMessageId, props.messages]);
+  }, [earliestPendingIndex, props.messages.length]);
 
   const [expandedWindow, setExpandedWindow] = useState<{
     sessionKey: string;
@@ -1709,42 +1720,69 @@ export const ChatMessageList = memo(function ChatMessageList (props: ChatMessage
   }>(() => ({ sessionKey: activeSessionKey, startIndex: defaultStartIndex }));
 
   useEffect(() => {
-    setExpandedWindow((prev) => (
-      prev.sessionKey === activeSessionKey
-        ? prev
-        : { sessionKey: activeSessionKey, startIndex: defaultStartIndex }
-    ));
-  }, [activeSessionKey, defaultStartIndex]);
+    setExpandedWindow((prev) => {
+      if (prev.sessionKey !== activeSessionKey) {
+        return { sessionKey: activeSessionKey, startIndex: defaultStartIndex };
+      }
+      if (earliestPendingIndex >= 0 && earliestPendingIndex < prev.startIndex) {
+        return { sessionKey: activeSessionKey, startIndex: earliestPendingIndex };
+      }
+      return prev;
+    });
+  }, [activeSessionKey, defaultStartIndex, earliestPendingIndex]);
 
-  const visibleStartIndex = expandedWindow.sessionKey === activeSessionKey
+  const baseVisibleStartIndex = expandedWindow.sessionKey === activeSessionKey
     ? Math.min(expandedWindow.startIndex, Math.max(0, props.messages.length - 1))
     : defaultStartIndex;
+  const visibleStartIndex = earliestPendingIndex >= 0
+    ? Math.min(baseVisibleStartIndex, earliestPendingIndex)
+    : baseVisibleStartIndex;
   const hiddenCount = props.messages.length > 0 ? Math.max(0, visibleStartIndex) : 0;
   const visibleMessages = useMemo(
     () => (hiddenCount > 0 ? props.messages.slice(hiddenCount) : props.messages),
     [hiddenCount, props.messages],
   );
+  const canCollapseHistory =
+    props.messages.length > LONG_CONVERSATION_COLLAPSE_THRESHOLD
+    && visibleMessages.length > LONG_CONVERSATION_COLLAPSE_THRESHOLD;
 
   return (
     <div className="aiwb-thread">
-      {hiddenCount > 0 ? (
+      {hiddenCount > 0 || canCollapseHistory ? (
         <div
-          style={{ display: 'flex', justifyContent: 'center', padding: '4px 0 8px' }}
+          style={{ display: 'flex', justifyContent: 'center', gap: 8, flexWrap: 'wrap', padding: '4px 0 8px' }}
           data-testid="ai-chat-history-window-bar"
         >
-          <button
-            type="button"
-            className="aiwb-btn aiwb-btn--secondary"
-            data-testid="ai-chat-load-earlier"
-            onClick={() => {
-              setExpandedWindow({
-                sessionKey: activeSessionKey,
-                startIndex: Math.max(0, visibleStartIndex - LONG_CONVERSATION_LOAD_STEP),
-              });
-            }}
-          >
-            {`显示更早的 ${Math.min(hiddenCount, LONG_CONVERSATION_LOAD_STEP)} 条消息（共隐藏 ${hiddenCount} 条）`}
-          </button>
+          {hiddenCount > 0 ? (
+            <button
+              type="button"
+              className="aiwb-btn aiwb-btn--secondary"
+              data-testid="ai-chat-load-earlier"
+              onClick={() => {
+                setExpandedWindow({
+                  sessionKey: activeSessionKey,
+                  startIndex: Math.max(0, visibleStartIndex - LONG_CONVERSATION_LOAD_STEP),
+                });
+              }}
+            >
+              {`显示更早的 ${Math.min(hiddenCount, LONG_CONVERSATION_LOAD_STEP)} 条消息（共隐藏 ${hiddenCount} 条）`}
+            </button>
+          ) : null}
+          {canCollapseHistory ? (
+            <button
+              type="button"
+              className="aiwb-btn aiwb-btn--secondary"
+              data-testid="ai-chat-collapse-earlier"
+              onClick={() => {
+                setExpandedWindow({
+                  sessionKey: activeSessionKey,
+                  startIndex: Math.max(0, props.messages.length - LONG_CONVERSATION_COLLAPSE_THRESHOLD),
+                });
+              }}
+            >
+              {`仅看最近 ${LONG_CONVERSATION_COLLAPSE_THRESHOLD} 条`}
+            </button>
+          ) : null}
         </div>
       ) : null}
       {visibleMessages.map((message, offset) => {

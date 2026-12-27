@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { describe, expect, it, vi } from 'vitest';
 import {
@@ -457,7 +457,7 @@ describe('AgentPendingApprovalCard', () => {
           },
           {
             toolCallId: 'tc-wellness-sleep',
-            toolName: 'sleep.record',
+            toolName: 'wellness.record',
             riskTier: 'tier_b',
             label: '补录昨晚睡眠与饮水',
             summary: '修改日期、作息时间、名称、数量与备注',
@@ -762,7 +762,7 @@ describe('AgentPendingApprovalCard', () => {
       expect(approveBtn).toBeEnabled();
     });
 
-    it('locks date/targetDate for diet, sleep batch, habit record, focus replace, task occurrence, and course exception tools', () => {
+    it('locks date-keyed tools and collection fields via shared dateKeyedLock.ts contract (AI-118)', () => {
       const lockedRun = makePendingRun({
         runId: 'run-locked-tools',
         pendingActions: [
@@ -771,8 +771,8 @@ describe('AgentPendingApprovalCard', () => {
             toolName: 'diet.update',
             riskTier: 'tier_b',
             label: '修改饮食记录',
-            summary: '修改饮食日期锁定',
-            args: { date: '2026-12-20', calories: 400 },
+            summary: 'diet.update 按 recordId 定位，日期可改',
+            args: { recordId: 'd-1', date: '2026-12-20', calories: 400 },
             expectedVersions: [],
             idempotencyKey: 'idem-diet',
           },
@@ -791,10 +791,38 @@ describe('AgentPendingApprovalCard', () => {
             toolName: 'course.setException',
             riskTier: 'tier_b',
             label: '调停课安排',
-            summary: '调停课日期锁定',
-            args: { targetDate: '2026-12-21', note: '调课' },
+            summary: '调停课原日期锁定',
+            args: { date: '2026-12-21', note: '调课' },
             expectedVersions: [],
             idempotencyKey: 'idem-course',
+          },
+          {
+            toolCallId: 'tc-reflection',
+            toolName: 'reflectionLetter.generate_or_save',
+            riskTier: 'tier_b',
+            label: '每周回顾信',
+            summary: '回顾信周区间锁定',
+            args: {
+              weekStart: '2026-12-14',
+              weekStartDate: '2026-12-14',
+              weekEnd: '2026-12-20',
+              weekEndDate: '2026-12-20',
+              startDate: '2026-12-14',
+              endDate: '2026-12-20',
+              date: '2026-12-20',
+            },
+            expectedVersions: [],
+            idempotencyKey: 'idem-reflection',
+          },
+          {
+            toolCallId: 'tc-journal-version',
+            toolName: 'custom.journal_patch',
+            riskTier: 'tier_b',
+            label: '日记补丁',
+            summary: '通过 expectedVersions 锁定',
+            args: { date: '2026-12-22', note: '补记' },
+            expectedVersions: [{ collection: 'journals', entityId: 'j-1' }],
+            idempotencyKey: 'idem-journal-ver',
           },
         ],
       });
@@ -808,9 +836,18 @@ describe('AgentPendingApprovalCard', () => {
         />,
       );
 
-      expect(within(screen.getByRole('group', { name: '修改饮食记录' })).getByLabelText('日期（不可更改）')).toBeDisabled();
+      expect(within(screen.getByRole('group', { name: '修改饮食记录' })).getByLabelText('日期')).toBeEnabled();
       expect(within(screen.getByRole('group', { name: '批量睡眠写入' })).getByLabelText('日期（不可更改）')).toBeDisabled();
-      expect(within(screen.getByRole('group', { name: '调停课安排' })).getByLabelText('目标日期（不可更改）')).toBeDisabled();
+      expect(within(screen.getByRole('group', { name: '调停课安排' })).getByLabelText('日期（不可更改）')).toBeDisabled();
+      const reflectionGroup = screen.getByRole('group', { name: '每周回顾信' });
+      expect(within(reflectionGroup).getByLabelText('周起始日期（不可更改）')).toBeDisabled();
+      expect(within(reflectionGroup).getByLabelText('周开始日期（不可更改）')).toBeDisabled();
+      expect(within(reflectionGroup).getByLabelText('周结束日期（不可更改）')).toBeDisabled();
+      expect(within(reflectionGroup).getByLabelText('周截止日期（不可更改）')).toBeDisabled();
+      expect(within(reflectionGroup).getByLabelText('开始日期（不可更改）')).toBeDisabled();
+      expect(within(reflectionGroup).getByLabelText('结束日期（不可更改）')).toBeDisabled();
+      expect(within(reflectionGroup).getByLabelText('日期（不可更改）')).toBeDisabled();
+      expect(within(screen.getByRole('group', { name: '日记补丁' })).getByLabelText('日期（不可更改）')).toBeDisabled();
     });
 
     it('prevents synchronous double-invocation on Approve and Reject via submittingRef', async () => {
@@ -867,6 +904,191 @@ describe('AgentPendingApprovalCard', () => {
 
       fireEvent.click(asyncRejectBtn);
       expect(asyncReject).toHaveBeenCalledTimes(1);
+    });
+
+    it('aligns validation contracts for countdown datetime, 0-min estimate, cross-midnight focusLog, duration<=1439, and integer calories (AI-040)', () => {
+      const onApprove = vi.fn();
+      const contractRun = makePendingRun({
+        runId: 'run-ai-040',
+        pendingActions: [
+          {
+            toolCallId: 'tc-countdown',
+            toolName: 'countdown.upsert',
+            riskTier: 'tier_b',
+            label: '新增倒计时',
+            summary: '支持带时刻目标时间',
+            args: { title: '跨年', targetDate: '2026-12-31 23:59:59' },
+            expectedVersions: [],
+            idempotencyKey: 'idem-cd',
+          },
+          {
+            toolCallId: 'tc-task-zero',
+            toolName: 'task.create',
+            riskTier: 'tier_b',
+            label: '新建零预估任务',
+            summary: '允许 0 分钟',
+            args: { title: '零预估', estimatedTime: 0 },
+            expectedVersions: [],
+            idempotencyKey: 'idem-tz',
+          },
+          {
+            toolCallId: 'tc-focus-overnight',
+            toolName: 'focusLog.replace',
+            riskTier: 'tier_b',
+            label: '修改跨午夜专注',
+            summary: '允许 23:30 到 01:00',
+            args: { startTime: '23:30', endTime: '01:00', duration: 90 },
+            expectedVersions: [],
+            idempotencyKey: 'idem-fo',
+          },
+          {
+            toolCallId: 'tc-diet-cal',
+            toolName: 'diet.update',
+            riskTier: 'tier_b',
+            label: '调整饮食热量',
+            summary: '热量需整数',
+            args: { recordId: 'd-1', calories: 400 },
+            expectedVersions: [],
+            idempotencyKey: 'idem-dc',
+          },
+        ],
+      });
+
+      render(
+        <AgentPendingApprovalCard
+          pendingRun={contractRun}
+          presentation="full"
+          onApprove={onApprove}
+          onReject={vi.fn()}
+        />,
+      );
+
+      const approveBtn = screen.getByRole('button', { name: '确认执行' });
+      expect(approveBtn).toBeEnabled();
+
+      // focusLog.duration 超出 1439 需报错
+      const focusGroup = screen.getByRole('group', { name: '修改跨午夜专注' });
+      fireEvent.change(within(focusGroup).getByLabelText('时长（分钟）'), { target: { value: '1440' } });
+      expect(screen.getByTestId('ai-agent-field-error-tc-focus-overnight-duration')).toHaveTextContent('1439');
+      expect(approveBtn).toBeDisabled();
+
+      // focusLog.duration 超过跨度 (90) 需报错
+      fireEvent.change(within(focusGroup).getByLabelText('时长（分钟）'), { target: { value: '120' } });
+      expect(screen.getByTestId('ai-agent-field-error-tc-focus-overnight-duration')).toHaveTextContent('起止时间跨度');
+      fireEvent.change(within(focusGroup).getByLabelText('时长（分钟）'), { target: { value: '90' } });
+
+      // calories 小数提示非负整数
+      const dietGroup = screen.getByRole('group', { name: '调整饮食热量' });
+      fireEvent.change(within(dietGroup).getByLabelText('热量（千卡）'), { target: { value: '450.5' } });
+      expect(screen.getByTestId('ai-agent-field-error-tc-diet-cal-calories')).toHaveTextContent('非负整数');
+      expect(approveBtn).toBeDisabled();
+      fireEvent.change(within(dietGroup).getByLabelText('热量（千卡）'), { target: { value: '450' } });
+      expect(approveBtn).toBeEnabled();
+    });
+
+    it('validates stringified numeric args and renders nullable clear-value state for diet.update (AI-178)', () => {
+      const onApprove = vi.fn();
+      const run = makePendingRun({
+        runId: 'run-ai-178',
+        pendingActions: [
+          {
+            toolCallId: 'tc-str-num',
+            toolName: 'task.create',
+            riskTier: 'tier_b',
+            label: '字符串数值任务',
+            summary: '异常字符串数字仍需校验',
+            args: { title: '任务A', estimatedTime: 'abc' },
+            expectedVersions: [],
+            idempotencyKey: 'idem-sn',
+          },
+          {
+            toolCallId: 'tc-diet-null',
+            toolName: 'diet.update',
+            riskTier: 'tier_b',
+            label: '清空饮食数值',
+            summary: '支持 null 清空态',
+            args: { recordId: 'd-2', calories: null, cost: 18 },
+            expectedVersions: [],
+            idempotencyKey: 'idem-dn',
+          },
+        ],
+      });
+
+      render(
+        <AgentPendingApprovalCard
+          pendingRun={run}
+          presentation="full"
+          onApprove={onApprove}
+          onReject={vi.fn()}
+        />,
+      );
+
+      const approveBtn = screen.getByRole('button', { name: '确认执行' });
+      expect(screen.getByTestId('ai-agent-field-error-tc-str-num-estimatedTime')).toBeInTheDocument();
+      expect(approveBtn).toBeDisabled();
+
+      const strGroup = screen.getByRole('group', { name: '字符串数值任务' });
+      fireEvent.change(within(strGroup).getByLabelText('预计时长（分钟）'), { target: { value: '30' } });
+
+      const dietGroup = screen.getByRole('group', { name: '清空饮食数值' });
+      expect(within(dietGroup).getByLabelText('热量（千卡）（将清空）')).toHaveValue('');
+      fireEvent.change(within(dietGroup).getByLabelText('花费（元）'), { target: { value: '' } });
+      expect(within(dietGroup).getByLabelText('花费（元）（将清空）')).toHaveValue('');
+      expect(approveBtn).toBeEnabled();
+
+      fireEvent.click(approveBtn);
+      expect(onApprove).toHaveBeenCalledWith({
+        runId: 'run-ai-178',
+        approvedToolCallIds: ['tc-str-num', 'tc-diet-null'],
+        modifiedArgsByToolCallId: {
+          'tc-str-num': { estimatedTime: 30 },
+          'tc-diet-null': { cost: null },
+        },
+      });
+    });
+
+    it('uses chained timer without re-subscribing listeners on every millisecond render (AI-038)', () => {
+      vi.useFakeTimers();
+      try {
+        const addSpy = vi.spyOn(window, 'addEventListener');
+        const removeSpy = vi.spyOn(window, 'removeEventListener');
+        const baseNow = new Date('2026-12-27T08:00:00.000Z').getTime();
+        vi.setSystemTime(baseNow);
+
+        const run = makePendingRun({
+          runId: 'run-ai-038',
+          expiresAt: new Date(baseNow + 120_000).toISOString(),
+        });
+
+        render(
+          <AgentPendingApprovalCard
+            pendingRun={run}
+            onApprove={vi.fn()}
+            onReject={vi.fn()}
+          />,
+        );
+
+        const focusAddsInitial = addSpy.mock.calls.filter(([event]) => event === 'focus').length;
+        expect(focusAddsInitial).toBe(1);
+
+        // 推进 60s 链式定时触发，不应反复解绑/重绑 window focus 监听
+        act(() => {
+          vi.advanceTimersByTime(60_000);
+        });
+        expect(addSpy.mock.calls.filter(([event]) => event === 'focus').length).toBe(1);
+        expect(removeSpy.mock.calls.filter(([event]) => event === 'focus').length).toBe(0);
+        expect(screen.queryByTestId('ai-agent-expired-run-ai-038')).toBeNull();
+
+        // 推进至过期时刻后应显示已过期提示
+        act(() => {
+          vi.advanceTimersByTime(61_000);
+        });
+        expect(screen.getByTestId('ai-agent-expired-run-ai-038')).toBeInTheDocument();
+        addSpy.mockRestore();
+        removeSpy.mockRestore();
+      } finally {
+        vi.useRealTimers();
+      }
     });
   });
 });

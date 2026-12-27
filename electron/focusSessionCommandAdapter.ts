@@ -31,6 +31,7 @@ import {
   resolveLogicalDateTime,
 } from '../src/utils/logicalDate';
 import { broadcastDBUpdated, enqueueMainDBWrite, getMainDB, mutateMainDB } from './db';
+import type { FocusStopMutationReceipt } from './focusSessionRuntime';
 
 export type MainProcessFocusPersistInput = Omit<FocusLog, 'id'> & {
   segments?: FocusActiveSegment[];
@@ -40,7 +41,7 @@ export interface MainProcessFocusSessionCommands extends Omit<FocusCommands, 'ad
   addFocusSession: (
     log: MainProcessFocusPersistInput,
     writeOptions?: FocusSessionWriteOptions,
-  ) => Promise<void>;
+  ) => Promise<FocusStopMutationReceipt | void>;
 }
 
 export interface MainProcessFocusCommandOptions {
@@ -522,6 +523,80 @@ export const createMainProcessFocusSessionCommands = (
     };
   };
 
+  const buildFocusStopMutationReceipt = (
+    createdLogs: readonly FocusLog[],
+    previousTasksSnapshot: readonly Task[],
+    previousProgressSnapshot: readonly ProgressRecord[],
+    previousHabitsSnapshot: readonly HabitRecord[],
+    mutation: ReturnType<typeof computeFocusMutationDraft>,
+  ): FocusStopMutationReceipt => {
+    const createdFocusLogIds = createdLogs.map((entry) => entry.id);
+    const persistedDurationMinutes = createdLogs.reduce(
+      (sum, entry) => sum + (Number.isFinite(entry.duration) ? Math.max(0, Math.round(entry.duration)) : 0),
+      0,
+    );
+    const previousTasks: Task[] = [];
+    if (mutation.updatedTasks) {
+      const prevTaskById = new Map(previousTasksSnapshot.map((task) => [task.id, task]));
+      for (const nextTask of mutation.updatedTasks) {
+        const prevTask = prevTaskById.get(nextTask.id);
+        if (prevTask && JSON.stringify(prevTask) !== JSON.stringify(nextTask)) {
+          previousTasks.push(cloneDBValue(prevTask));
+        }
+      }
+    }
+
+    const createdProgressIds: string[] = [];
+    const previousProgressRecords: ProgressRecord[] = [];
+    if (mutation.updatedProgressRecords) {
+      const prevProgressById = new Map(previousProgressSnapshot.map((rec) => [rec.id, rec]));
+      const nextProgressById = new Map(mutation.updatedProgressRecords.map((rec) => [rec.id, rec]));
+      for (const nextRec of mutation.updatedProgressRecords) {
+        const prevRec = prevProgressById.get(nextRec.id);
+        if (!prevRec) {
+          createdProgressIds.push(nextRec.id);
+        } else if (JSON.stringify(prevRec) !== JSON.stringify(nextRec)) {
+          previousProgressRecords.push(cloneDBValue(prevRec));
+        }
+      }
+      for (const prevRec of previousProgressSnapshot) {
+        if (!nextProgressById.has(prevRec.id)) {
+          previousProgressRecords.push(cloneDBValue(prevRec));
+        }
+      }
+    }
+
+    const createdHabitIds: string[] = [];
+    const previousHabitRecords: HabitRecord[] = [];
+    if (mutation.updatedHabitRecords) {
+      const prevHabitById = new Map(previousHabitsSnapshot.map((rec) => [rec.id, rec]));
+      const nextHabitById = new Map(mutation.updatedHabitRecords.map((rec) => [rec.id, rec]));
+      for (const nextRec of mutation.updatedHabitRecords) {
+        const prevRec = prevHabitById.get(nextRec.id);
+        if (!prevRec) {
+          createdHabitIds.push(nextRec.id);
+        } else if (JSON.stringify(prevRec) !== JSON.stringify(nextRec)) {
+          previousHabitRecords.push(cloneDBValue(prevRec));
+        }
+      }
+      for (const prevRec of previousHabitsSnapshot) {
+        if (!nextHabitById.has(prevRec.id)) {
+          previousHabitRecords.push(cloneDBValue(prevRec));
+        }
+      }
+    }
+
+    return {
+      createdFocusLogIds,
+      persistedDurationMinutes,
+      previousTasks,
+      createdProgressIds,
+      previousProgressRecords,
+      createdHabitIds,
+      previousHabitRecords,
+    };
+  };
+
   return {
     ...commands,
     addFocusSession: async (log: MainProcessFocusPersistInput, writeOptions?: FocusSessionWriteOptions) => {
@@ -544,12 +619,15 @@ export const createMainProcessFocusSessionCommands = (
       const shouldSplitSegments = sortedSegments.length > 1
         || (sortedSegments.length === 1 && sortedSegments[0]!.endMs - sortedSegments[0]!.startMs >= MS_PER_DAY - MS_PER_MINUTE);
 
-      await runMainProcessMutation((draft) => {
+      return runMainProcessMutation((draft) => {
         const nowIso = now();
         const dayStartHour = normalizeDayStartHour(
           getDayStartHour() ?? draft.settings?.schedule?.dayStartHour,
         );
         const previousLogs = draft.focusLogs ?? [];
+        const previousTasksSnapshot = draft.tasks ?? [];
+        const previousProgressSnapshot = draft.progressRecords ?? [];
+        const previousHabitsSnapshot = draft.habitRecords ?? [];
         const logsToInsert: FocusLog[] = [];
         const dateKind = writeOptions?.dateKind ?? 'physical';
 
@@ -613,7 +691,18 @@ export const createMainProcessFocusSessionCommands = (
         const sanitizedLogs = sanitizePersistedFocusLogs(logsToInsert, dayStartHour, createId);
         const nextFocusLogs = [...previousLogs, ...sanitizedLogs];
         const mutation = computeFocusMutationDraft(draft, nextFocusLogs, previousLogs, nowIso, createId);
-        return applyDraftToDB(draft, mutation);
+        const receipt = buildFocusStopMutationReceipt(
+          sanitizedLogs,
+          previousTasksSnapshot,
+          previousProgressSnapshot,
+          previousHabitsSnapshot,
+          mutation,
+        );
+        const applied = applyDraftToDB(draft, mutation);
+        return {
+          changedKeys: applied.changedKeys,
+          result: receipt,
+        };
       });
     },
     replaceFocusSession: async (recordId, log, writeOptions) => {

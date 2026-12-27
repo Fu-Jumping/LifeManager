@@ -120,6 +120,36 @@ const diffFlatSection = <T extends Record<string, unknown>>(
 const GENERAL_CLEARABLE_STRING_KEYS = new Set(['exportPath']);
 const AI_CLEARABLE_STRING_KEYS = new Set(['baseUrl', 'model']);
 
+type AIScalarKey = Exclude<keyof AppSettings['ai'], 'weeklyReflectionSchedule'>;
+// 编译期全键守卫：AppSettings['ai'] 新增或删减非嵌套键时立即报错，防止保存白名单静默漏掉开关。
+const AI_SCALAR_KEY_MAP: Record<AIScalarKey, true> = {
+  providerPreset: true,
+  baseUrl: true,
+  model: true,
+  enableStreaming: true,
+  allowWellnessWrites: true,
+  autoLowRiskWrites: true,
+  allowLocalRecordsRead: true,
+  notesReadOnly: true,
+  enableWebSearch: true,
+  outboundPolicy: true,
+  replyLength: true,
+  lastValidatedAt: true,
+  lastValidation: true,
+};
+const AI_SCALAR_KEYS = Object.keys(AI_SCALAR_KEY_MAP) as readonly AIScalarKey[];
+const AI_NULLABLE_SCALAR_KEYS = new Set(['lastValidatedAt', 'lastValidation']);
+
+type WeeklyReflectionScheduleKey = keyof WeeklyReflectionScheduleSettings;
+const WEEKLY_REFLECTION_SCHEDULE_KEY_MAP: Record<WeeklyReflectionScheduleKey, true> = {
+  enabled: true,
+  weekday: true,
+  lastPromptedDate: true,
+};
+const WEEKLY_REFLECTION_SCHEDULE_KEYS = Object.keys(
+  WEEKLY_REFLECTION_SCHEDULE_KEY_MAP,
+) as readonly WeeklyReflectionScheduleKey[];
+
 const FULL_SETTINGS_SECTION_KEYS = [
   'general',
   'schedule',
@@ -277,17 +307,8 @@ const buildExplicitNormalizedPatch = (
     const aiPatch = pickDefinedFromNormalized(
       rawPatch.ai as Record<string, unknown>,
       merged.ai as unknown as Record<string, unknown>,
-      [
-        'providerPreset',
-        'baseUrl',
-        'model',
-        'enableStreaming',
-        'allowWellnessWrites',
-        'replyLength',
-        'lastValidatedAt',
-        'lastValidation',
-      ],
-      new Set(['lastValidatedAt', 'lastValidation']),
+      AI_SCALAR_KEYS,
+      AI_NULLABLE_SCALAR_KEYS,
       AI_CLEARABLE_STRING_KEYS,
     ) as NonNullable<AppSettingsPatch['ai']> | undefined;
 
@@ -296,7 +317,7 @@ const buildExplicitNormalizedPatch = (
       ? pickDefinedFromNormalized(
           rawPatch.ai.weeklyReflectionSchedule as Record<string, unknown> | undefined,
           mergedReflection as unknown as Record<string, unknown>,
-          ['enabled', 'weekday', 'lastPromptedDate'],
+          WEEKLY_REFLECTION_SCHEDULE_KEYS,
           new Set(['lastPromptedDate']),
         )
       : undefined;
@@ -456,16 +477,7 @@ const diffSettingsPatch = (
   const aiScalar = diffFlatSection(
     current.ai as unknown as Record<string, unknown>,
     next.ai as unknown as Record<string, unknown>,
-    [
-      'providerPreset',
-      'baseUrl',
-      'model',
-      'enableStreaming',
-      'allowWellnessWrites',
-      'replyLength',
-      'lastValidatedAt',
-      'lastValidation',
-    ],
+    AI_SCALAR_KEYS,
     AI_CLEARABLE_STRING_KEYS,
   );
   const currentReflection = (current.ai.weeklyReflectionSchedule ?? {}) as Record<string, unknown>;
@@ -473,7 +485,7 @@ const diffSettingsPatch = (
   const reflectionDiff = diffFlatSection(
     currentReflection,
     nextReflection,
-    ['enabled', 'weekday', 'lastPromptedDate'],
+    WEEKLY_REFLECTION_SCHEDULE_KEYS,
   );
   if (aiScalar || reflectionDiff) {
     diff.ai = {

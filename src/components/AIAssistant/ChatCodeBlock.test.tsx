@@ -163,4 +163,40 @@ describe('ChatCodeBlock 语法高亮（highlight.js 异步加载）', () => {
       expect(container.querySelector('.hljs-keyword')).not.toBeNull();
     });
   });
+
+  it('clears stale highlightedHtml immediately when code changes or highlight throws (AI-175)', async () => {
+    const { container, rerender } = render(
+      <ChatCodeBlock code="const first = 1;" language="typescript" />,
+    );
+    await waitFor(() => {
+      expect(container.querySelector('.hljs-keyword')).not.toBeNull();
+    });
+
+    vi.resetModules();
+    vi.doMock('highlight.js/lib/core', () => ({
+      default: {
+        registerLanguage: vi.fn(),
+        getLanguage: vi.fn(() => true),
+        highlight: vi.fn(() => {
+          throw new Error('boom');
+        }),
+      },
+    }));
+    try {
+      const { ChatCodeBlock: ThrowingBlock } = await import('./ChatCodeBlock');
+      rerender(<ChatCodeBlock code="const second = 2;" language="typescript" />);
+      // 同步更新瞬间应先退回纯文本，不保留上一份代码的 HTML
+      expect(container.querySelector('code')?.textContent).toBe('const second = 2;');
+
+      const failing = render(<ThrowingBlock code="const fail = 3;" language="typescript" />);
+      await waitFor(() => {
+        expect(failing.container.querySelector('[class*="hljs-"]')).toBeNull();
+        expect(failing.container.querySelector('code')?.textContent).toBe('const fail = 3;');
+      });
+      failing.unmount();
+    } finally {
+      vi.doUnmock('highlight.js/lib/core');
+      vi.resetModules();
+    }
+  });
 });

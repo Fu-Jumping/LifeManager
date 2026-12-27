@@ -4,11 +4,13 @@ import {
   getFallbackTaskScene,
   inferTaskSceneFromText,
 } from '../../../../src/shared/taskDefaults';
+import { detectReflectionExcludedDomains } from '../../../../src/services/weeklyReflectionPack';
 import type {
   DailyJournal,
   DBData,
   ReflectionLetter,
   ReflectionLetterActionStatus,
+  ReflectionLetterLastWeekReview,
   ReflectionLetterObservation,
   Task,
   WeeklyReview,
@@ -168,8 +170,8 @@ export const createJournalWriteTools = (
       showInLibrary: { type: 'boolean' },
     }),
     validateArgs: (args) => {
-      if (!isNonEmptyString(args.content)) {
-        return { ok: false, error: 'journal.replaceDay 缺少有效 content' };
+      if (typeof args.content !== 'string') {
+        return { ok: false, error: 'journal.replaceDay content 必须是字符串' };
       }
       if (args.date !== undefined && !isValidIsoDate(args.date)) {
         return { ok: false, error: 'journal.replaceDay date 必须为 YYYY-MM-DD' };
@@ -190,7 +192,8 @@ export const createJournalWriteTools = (
       const date = (args.date as string | undefined)
         ?? resolveDefaultDate(ctx, nowIso, snapshot.settings?.schedule?.dayStartHour);
       const content = args.content as string;
-      if (containsSensitiveCredential(content).matched) {
+      const isClearing = content.length === 0;
+      if (content && containsSensitiveCredential(content).matched) {
         return {
           ok: false,
           outcome: blockedOutcome(
@@ -206,8 +209,8 @@ export const createJournalWriteTools = (
         plan: {
           versionRefs: [{ collection: 'journals', entityId: date, date }],
           targetCount: 1,
-          label: '替换每日总结',
-          summary: `替换 ${date} 的每日总结`,
+          label: isClearing ? '清空每日总结' : '替换每日总结',
+          summary: isClearing ? `清空 ${date} 的每日总结` : `替换 ${date} 的每日总结`,
           mutate: (draft, writeNowIso) => {
             const previous = draft.journals?.[date] ?? null;
             const nextJournal: DailyJournal = {
@@ -230,7 +233,7 @@ export const createJournalWriteTools = (
             return {
               changedKeys: ['journals'],
               data: { journal: nextJournal },
-              summary: `已替换 ${date} 的每日总结`,
+              summary: isClearing ? `已清空 ${date} 的每日总结` : `已替换 ${date} 的每日总结`,
               undoToken: serializeTypedUndoToken({
                 kind: 'snapshot-restore',
                 domain: 'journals',
@@ -436,17 +439,11 @@ export const createJournalWriteTools = (
         };
       }
       const targetSection = args.targetSection as 'content' | 'nextWeekPlan';
-      const existing = (snapshot.weeklyReviews ?? []).find(
-        (r) => !r.deletedAt && r.startDate === startDate,
-      );
-
       return {
         ok: true,
         plan: {
           versionRefs: [
-            args.recordId && existing
-              ? { collection: 'weeklyReviews', entityId: existing.id }
-              : { collection: 'weeklyReviews', entityId: startDate, date: startDate },
+            { collection: 'weeklyReviews', entityId: startDate, date: startDate },
           ],
           targetCount: 1,
           label: '追加周回顾',
@@ -767,6 +764,8 @@ export const createJournalWriteTools = (
       let encouragement = args.encouragement as string | undefined;
       let derivedFrom = Array.isArray(args.derivedFrom) ? (args.derivedFrom as string[]) : undefined;
       let providerModel = typeof args.providerModel === 'string' ? args.providerModel : undefined;
+      let lastWeekReviewComment: string | undefined;
+      let explicitLastWeekReview: ReflectionLetterLastWeekReview | undefined;
 
       const hasFullDirectPayload =
         Array.isArray(observations)
@@ -899,8 +898,36 @@ export const createJournalWriteTools = (
             ),
           };
         }
-        const generateFn = deps.generateReflectionLetter;
-        const locked = await runWithReflectionLock(() => generateFn({ weekStart, weekEnd }));
+        if (ctx.signal?.aborted) {
+          return {
+            ok: false,
+            outcome: blockedOutcome('error', '当前运行已取消，未生成回顾信。', false),
+          };
+        }
+        const userRequest = typeof ctx.userInput === 'string' && ctx.userInput.trim()
+          ? ctx.userInput.trim()
+          : undefined;
+        const excludedDomains = userRequest
+          ? detectReflectionExcludedDomains(userRequest)
+          : [];
+        const generateFn = deps.generateReflectionLetter as (input: {
+          weekStart?: string;
+          weekEnd?: string;
+          userRequest?: string;
+          excludedDomains?: ReturnType<typeof detectReflectionExcludedDomains>;
+          runId?: string;
+          signal?: AbortSignal;
+        }) => Promise<unknown>;
+        const locked = await runWithReflectionLock(() =>
+          generateFn({
+            weekStart,
+            weekEnd,
+            ...(userRequest ? { userRequest } : {}),
+            ...(excludedDomains.length > 0 ? { excludedDomains } : {}),
+            ...(ctx.runId ? { runId: ctx.runId } : {}),
+            ...(ctx.signal ? { signal: ctx.signal } : {}),
+          }),
+        );
         if (locked && typeof locked === 'object' && 'busy' in locked && locked.busy === true) {
           return {
             ok: false,
@@ -947,6 +974,42 @@ export const createJournalWriteTools = (
         if (typeof letterPayload.providerModel === 'string') {
           providerModel = letterPayload.providerModel;
         }
+        if (
+          typeof letterPayload.lastWeekReviewComment === 'string'
+          && letterPayload.lastWeekReviewComment.trim()
+        ) {
+          lastWeekReviewComment = letterPayload.lastWeekReviewComment.trim();
+        } else if (
+          typeof generated.lastWeekReviewComment === 'string'
+          && generated.lastWeekReviewComment.trim()
+        ) {
+          lastWeekReviewComment = generated.lastWeekReviewComment.trim();
+        }
+        const rawLastWeekReview = isPlainRecord(letterPayload.lastWeekReview)
+          ? letterPayload.lastWeekReview
+          : isPlainRecord(generated.lastWeekReview)
+            ? generated.lastWeekReview
+            : null;
+        if (
+          rawLastWeekReview
+          && isNonEmptyString(rawLastWeekReview.lastLetterId)
+          && isNonEmptyString(rawLastWeekReview.actionTitle)
+          && (
+            rawLastWeekReview.taskStatus === 'completed'
+            || rawLastWeekReview.taskStatus === 'partial'
+            || rawLastWeekReview.taskStatus === 'open'
+            || rawLastWeekReview.taskStatus === 'missing'
+          )
+          && typeof rawLastWeekReview.comment === 'string'
+          && rawLastWeekReview.comment.trim().length > 0
+        ) {
+          explicitLastWeekReview = {
+            lastLetterId: rawLastWeekReview.lastLetterId.trim(),
+            actionTitle: rawLastWeekReview.actionTitle.trim(),
+            taskStatus: rawLastWeekReview.taskStatus,
+            comment: rawLastWeekReview.comment.trim(),
+          };
+        }
       }
 
       const existing = (snapshot.reflectionLetters ?? []).find(
@@ -965,6 +1028,44 @@ export const createJournalWriteTools = (
             const list = draft.reflectionLetters ?? [];
             const idx = list.findIndex((l) => !l.deletedAt && l.weekStart === weekStart);
             const prev = idx >= 0 ? list[idx] : undefined;
+            let resolvedLastWeekReview: ReflectionLetterLastWeekReview | undefined =
+              explicitLastWeekReview ?? prev?.lastWeekReview;
+            if (!explicitLastWeekReview && lastWeekReviewComment) {
+              if (prev?.lastWeekReview) {
+                resolvedLastWeekReview = {
+                  ...prev.lastWeekReview,
+                  comment: lastWeekReviewComment,
+                };
+              } else {
+                const priorLetter = list
+                  .filter((item) => !item.deletedAt && item.weekEnd < weekStart)
+                  .reduce<ReflectionLetter | undefined>(
+                    (latest, item) => (!latest || item.weekEnd > latest.weekEnd ? item : latest),
+                    undefined,
+                  );
+                if (priorLetter) {
+                  const actionTitle = priorLetter.suggestedAction.status === 'rewritten'
+                    && priorLetter.suggestedAction.rewrittenTitle
+                    ? priorLetter.suggestedAction.rewrittenTitle
+                    : priorLetter.suggestedAction.title;
+                  const confirmedTaskId = priorLetter.suggestedAction.confirmedTaskId;
+                  const confirmedTask = confirmedTaskId
+                    ? (draft.tasks ?? []).find((t) => t.id === confirmedTaskId && !t.deletedAt)
+                    : undefined;
+                  const taskStatus: ReflectionLetterLastWeekReview['taskStatus'] = !confirmedTask
+                    ? 'missing'
+                    : confirmedTask.status === 'completed'
+                      ? 'completed'
+                      : 'open';
+                  resolvedLastWeekReview = {
+                    lastLetterId: priorLetter.id,
+                    actionTitle,
+                    taskStatus,
+                    comment: lastWeekReviewComment,
+                  };
+                }
+              }
+            }
             const nextLetter: ReflectionLetter = {
               id: prev?.id ?? (isNonEmptyString(args.id) ? args.id.trim() : makeId()),
               weekStart,
@@ -980,7 +1081,7 @@ export const createJournalWriteTools = (
               encouragement: encouragement!,
               privacyLevel: 'S1-local',
               derivedFrom: derivedFrom ?? [],
-              ...(prev?.lastWeekReview ? { lastWeekReview: prev.lastWeekReview } : {}),
+              ...(resolvedLastWeekReview ? { lastWeekReview: resolvedLastWeekReview } : {}),
               ...(prev?.aiOperationDigest ? { aiOperationDigest: prev.aiOperationDigest } : {}),
               createdAt: prev?.createdAt ?? writeNowIso,
               updatedAt: writeNowIso,
@@ -1130,7 +1231,7 @@ export const createJournalWriteTools = (
                 timeSpent: 0,
                 createdAt: writeNowIso,
                 updatedAt: writeNowIso,
-                deletedAt: undefined,
+                deletedAt: null,
               };
               draft.tasks = [...(draft.tasks ?? []), newTask];
               changedKeys.push('tasks');

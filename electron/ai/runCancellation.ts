@@ -1,10 +1,12 @@
 import * as electron from 'electron';
+import { assertMainWindowSender } from '../ipcSenderGuard';
 import { ProviderRunCancelledError } from './providerRegistry';
 
 const { ipcMain } = electron;
 
 export const AI_CANCEL_RUN_CHANNEL = 'ai:cancel-run';
 export const AI_RUN_CANCEL_TOMBSTONE_TTL_MS = 30_000;
+export const DEFAULT_MAX_CANCEL_TOMBSTONES = 1024;
 export const AI_RUN_CANCELLED_MESSAGE = '已手动停止生成。';
 
 export const isAIRunCancelledError = (
@@ -36,12 +38,14 @@ export interface AIRunCancellationRegistry {
 const normalizeRunId = (value: unknown): string =>
   typeof value === 'string' ? value.trim() : '';
 
-/** 创建按 runId 维护 AbortController 与短时墓碑表的取消注册表。 */
+/** 创建按 runId 维护 AbortController 与有界短时墓碑表的取消注册表。 */
 export const createAIRunCancellationRegistry = (options: {
   tombstoneTtlMs?: number;
+  maxTombstones?: number;
   now?: () => number;
 } = {}): AIRunCancellationRegistry => {
   const tombstoneTtlMs = options.tombstoneTtlMs ?? AI_RUN_CANCEL_TOMBSTONE_TTL_MS;
+  const maxTombstones = Math.max(1, options.maxTombstones ?? DEFAULT_MAX_CANCEL_TOMBSTONES);
   const now = options.now ?? (() => Date.now());
   const activeControllers = new Map<string, Set<AbortController>>();
   const cancelledTombstones = new Map<string, number>();
@@ -51,6 +55,21 @@ export const createAIRunCancellationRegistry = (options: {
       if (expiresAt <= currentTimeMs) {
         cancelledTombstones.delete(id);
       }
+    }
+  };
+
+  const setTombstone = (runId: string, expiresAt: number, currentTimeMs: number) => {
+    pruneExpiredTombstones(currentTimeMs);
+    if (cancelledTombstones.has(runId)) {
+      cancelledTombstones.delete(runId);
+    }
+    cancelledTombstones.set(runId, expiresAt);
+    while (cancelledTombstones.size > maxTombstones) {
+      const oldest = cancelledTombstones.keys().next().value;
+      if (oldest === undefined) {
+        break;
+      }
+      cancelledTombstones.delete(oldest);
     }
   };
 
@@ -118,8 +137,7 @@ export const createAIRunCancellationRegistry = (options: {
     }
 
     const currentTimeMs = now();
-    pruneExpiredTombstones(currentTimeMs);
-    cancelledTombstones.set(runId, currentTimeMs + tombstoneTtlMs);
+    setTombstone(runId, currentTimeMs + tombstoneTtlMs, currentTimeMs);
 
     const group = activeControllers.get(runId);
     if (group) {
@@ -160,9 +178,10 @@ export const createAIRunCancellationRegistry = (options: {
 
   const cancelAllAIRuns = (): number => {
     let count = 0;
-    const expiresAt = now() + tombstoneTtlMs;
+    const currentTimeMs = now();
+    const expiresAt = currentTimeMs + tombstoneTtlMs;
     for (const [id, controllers] of Array.from(activeControllers.entries())) {
-      cancelledTombstones.set(id, expiresAt);
+      setTombstone(id, expiresAt, currentTimeMs);
       for (const controller of controllers) {
         if (!controller.signal.aborted) {
           controller.abort(new Error('cancelled'));
@@ -195,5 +214,11 @@ export const resetAIRunCancellationForTests = defaultRegistry.resetForTests;
 /** 注册主进程 AI 运行取消通道（ai:cancel-run）。 */
 export const setupAIRunCancellation = (): void => {
   ipcMain.removeHandler(AI_CANCEL_RUN_CHANNEL);
-  ipcMain.handle(AI_CANCEL_RUN_CHANNEL, (_event, runId: string) => cancelAIRun(runId));
+  ipcMain.handle(AI_CANCEL_RUN_CHANNEL, (event, runId: unknown): boolean => {
+    assertMainWindowSender(event, AI_CANCEL_RUN_CHANNEL);
+    if (typeof runId !== 'string') {
+      return false;
+    }
+    return cancelAIRun(runId);
+  });
 };

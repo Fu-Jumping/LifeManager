@@ -234,7 +234,7 @@ const lookupCollectionVersion = (
   const found =
     items.find((item) => item.id === entityId && isActiveEntity(item))
     ?? (collection === 'habits'
-      ? items.find((item) => item.id === entityId && item.archived === true)
+      ? items.find((item) => item.id === entityId && isActiveEntity(item) && item.archived === true)
       : undefined);
   if (!found) {
     return { exists: false, version: null };

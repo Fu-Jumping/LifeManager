@@ -501,4 +501,79 @@ describe('Wave 1 AI Workbench Parity (A-18..20, B-16..19, B-21..22)', () => {
       });
     });
   });
+
+  it('AI-125 & AI-129: filters full catalog before truncating, sorts notes by mtimeMs, shows truncation hint, and caches notes readDir', async () => {
+    const {
+      clearLocalRefCatalogCache,
+      filterAndGroupLocalRefsWithMeta,
+      loadLocalRefCatalog,
+    } = await import('./aiLocalRefs');
+    clearLocalRefCatalogCache();
+
+    const readDir = vi.fn().mockResolvedValue({
+      success: true,
+      data: Array.from({ length: 35 }, (_, i) => ({
+        key: i === 34 ? 'Z/最后目录笔记.md' : `A/笔记-${i}.md`,
+        title: i === 34 ? '最后目录笔记.md' : `笔记-${i}.md`,
+        isLeaf: true,
+        type: 'file',
+        mtimeMs: i === 34 ? 999999 : i,
+      })),
+    });
+    const prevNotesApi = window.notesAPI;
+    window.notesAPI = { ...(prevNotesApi ?? {}), readDir } as typeof window.notesAPI;
+
+    try {
+      const first = await loadLocalRefCatalog('2026-12-27', { now: 1000 });
+      const second = await loadLocalRefCatalog('2026-12-27', { now: 5000 });
+      expect(readDir).toHaveBeenCalledTimes(1);
+      expect(second.length).toBe(first.length);
+
+      const unfiltered = filterAndGroupLocalRefsWithMeta(first, '');
+      expect(unfiltered.truncated).toBe(true);
+      const noteGroup = unfiltered.groups.find((g) => g.kind === 'note');
+      expect(noteGroup?.items).toHaveLength(30);
+      expect(noteGroup?.items[0]?.title).toBe('最后目录笔记');
+
+      const searched = filterAndGroupLocalRefsWithMeta(first, '笔记-1');
+      expect(searched.groups.find((g) => g.kind === 'note')?.items.some((i) => i.title === '笔记-1')).toBe(true);
+    } finally {
+      window.notesAPI = prevNotesApi;
+      clearLocalRefCatalogCache();
+    }
+  });
+
+  it('AI-126 & AI-183: ChatInfoBar defers Escape to higher modal, and extractSessionContextReads matches notes.meta_get while blocking unknown future writes', () => {
+    const messages: AIChatMessage[] = [
+      {
+        id: 'a-meta',
+        sessionId: 's1',
+        role: 'assistant',
+        createdAt: '2026-12-27T09:00:00.000Z',
+        status: 'complete',
+        blocks: [
+          {
+            kind: 'tool-call',
+            toolCalls: [
+              { id: 't1', toolName: 'notes.meta_get', status: 'succeeded', startedAt: '2026-12-27T09:00:00.000Z', resultSummary: '读取笔记属性' },
+              { id: 't2', toolName: 'records.future_write', status: 'succeeded', startedAt: '2026-12-27T09:00:00.000Z', resultSummary: '未来写操作' },
+            ],
+          },
+        ],
+      },
+    ];
+    const reads = extractSessionContextReads(messages);
+    expect(reads.map((r) => r.toolName)).toEqual(['notes.meta_get']);
+
+    render(
+      <div>
+        <div role="dialog" aria-label="高层弹窗">modal</div>
+        <ChatInfoBar contextReads={reads} />
+      </div>,
+    );
+    fireEvent.click(screen.getByTestId('ai-ctx-trigger'));
+    expect(screen.getByTestId('ai-context-pop')).toBeInTheDocument();
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    expect(screen.getByTestId('ai-context-pop')).toBeInTheDocument();
+  });
 });

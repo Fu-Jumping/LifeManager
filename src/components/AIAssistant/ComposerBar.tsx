@@ -24,7 +24,10 @@ import {
   SparkleIcon,
   StopIcon,
 } from './aiWorkbenchIcons';
-import { AtRefPopover } from './AtRefPopover';
+import {
+  AtRefPopover,
+  type AtRefPopoverHandle,
+} from './AtRefPopover';
 import {
   loadLocalRefCatalog,
   LOCAL_REF_KIND_META,
@@ -38,7 +41,11 @@ import {
   type AIPermissionSnapshot,
 } from './permissionPrivacyUtils';
 import { ModelSelect } from './ModelSelect';
-import { usePopoverPlacement } from './usePopoverPlacement';
+import {
+  shouldDeferEscapeToHigherLayer,
+  usePopoverHorizontalClamp,
+  usePopoverPlacement,
+} from './usePopoverPlacement';
 import { aiAssistantRenderCounters } from './useAIChatController';
 import type { ResolvedAIModelOption } from './modelSelectUtils';
 import { isImeComposingEvent } from '../../utils/interactionGuards';
@@ -91,7 +98,7 @@ export interface ComposerBarProps {
   /** 任一输入区向上弹层展开/收起回调，供澄清停靠坞自动退让收折实现零重叠。 */
   onPopoverOpenChange?: (open: boolean) => void;
   onChange: (value: string) => void;
-  onSend: (text: string) => void;
+  onSend: (text: string) => boolean | void;
   onCancel?: () => void;
   onModelChange: (model: string) => void;
   onModelOptionsRefresh: () => void;
@@ -128,78 +135,29 @@ const supportsFieldSizing = (
 
 /** 仅单 token 的前导斜杠查询（不含空格或换行）自动唤出 `/` 菜单，避免粘贴路径/多词文本误劫持回车。 */
 const SINGLE_TOKEN_SLASH_PATTERN = /^\/[^\s]*$/;
-/** 尾随单 token 的 `@` 查询，支持中英文关键词筛选本地资料。 */
-const TRAILING_AT_PATTERN = /(?:^|\s)@([^\s@]*)$/;
+/** 尾随单 token 的 `@` 查询，支持中英文关键词筛选本地资料（捕获前导空白以保留换行/制表符）。 */
+const TRAILING_AT_PATTERN = /(?:^|(\s))@([^\s@]*)$/;
 
-const isHiddenOverlayElement = (el: HTMLElement): boolean => {
-  if (
-    el.hasAttribute('hidden')
-    || el.getAttribute('aria-hidden') === 'true'
-    || el.hasAttribute('inert')
-    || el.style.display === 'none'
-    || el.style.visibility === 'hidden'
-  ) {
-    return true;
-  }
-  if (el.closest('[hidden], [aria-hidden="true"], [inert], .ant-drawer-content-wrapper-hidden')) {
-    return true;
-  }
-  const modalWrap = el.closest('.ant-modal-wrap') as HTMLElement | null;
-  if (modalWrap && modalWrap.style.display === 'none') {
-    return true;
-  }
-  const drawerRoot = el.closest('.ant-drawer') as HTMLElement | null;
-  if (drawerRoot && !drawerRoot.classList.contains('ant-drawer-open')) {
-    return true;
-  }
-  return false;
-};
+interface AtMatchRange {
+  start: number;
+  end: number;
+  query: string;
+}
 
-const shouldDeferEscapeToHigherLayer = (
-  event: KeyboardEvent,
-  containerEl: HTMLElement | null,
-): boolean => {
-  if (typeof document === 'undefined') {
-    return false;
+const findAtMatchAtCursor = (text: string, cursorPos: number): AtMatchRange | null => {
+  const safeCursor = Math.max(0, Math.min(cursorPos, text.length));
+  const beforeCursor = text.slice(0, safeCursor);
+  const match = TRAILING_AT_PATTERN.exec(beforeCursor);
+  if (!match) {
+    return null;
   }
-  const focusTarget = (
-    event.target instanceof HTMLElement
-    && event.target !== document.body
-    && event.target !== document.documentElement
-      ? event.target
-      : document.activeElement instanceof HTMLElement
-        ? document.activeElement
-        : null
-  );
-  if (focusTarget?.closest('.aiwb-sidebar__rename-input')) {
-    return true;
-  }
-  const modalWraps = document.querySelectorAll('.ant-modal-wrap:not([style*="display: none"])');
-  for (const wrap of modalWraps) {
-    if (
-      wrap instanceof HTMLElement
-      && !isHiddenOverlayElement(wrap)
-      && !(containerEl && wrap.contains(containerEl))
-    ) {
-      return true;
-    }
-  }
-  const dialogs = document.querySelectorAll('[role="dialog"]');
-  for (const dialog of dialogs) {
-    if (!(dialog instanceof HTMLElement)) {
-      continue;
-    }
-    if (dialog.classList.contains('aiwb-model-menu') || dialog.id === 'ai-perm-menu' || dialog.id === 'ai-at-menu') {
-      continue;
-    }
-    if (containerEl && (containerEl.contains(dialog) || dialog.contains(containerEl))) {
-      continue;
-    }
-    if (!isHiddenOverlayElement(dialog)) {
-      return true;
-    }
-  }
-  return false;
+  const leadingWs = match[1] ?? '';
+  const start = match.index + leadingWs.length;
+  return {
+    start,
+    end: safeCursor,
+    query: match[2] ?? '',
+  };
 };
 
 /**
@@ -271,6 +229,9 @@ export const ComposerBar = memo(function ComposerBar({
   const atMenuRef = useRef<HTMLDivElement | null>(null);
   const permMenuRef = useRef<HTMLDivElement | null>(null);
   const slashItemRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const atPopoverRef = useRef<AtRefPopoverHandle | null>(null);
+  const atMatchRangeRef = useRef<{ start: number; end: number } | null>(null);
+  const pendingCaretRestoreRef = useRef<number | null>(null);
   const [draft, setDraft] = useState(value);
   const [activeMenu, setActiveMenu] = useState<'tools' | 'slash' | 'at' | 'perm' | null>(null);
   const [slashDismissed, setSlashDismissed] = useState(false);
@@ -279,10 +240,12 @@ export const ComposerBar = memo(function ComposerBar({
   const [atQuery, setAtQuery] = useState('');
   const [atOpenedByTyping, setAtOpenedByTyping] = useState(false);
   const [atDismissed, setAtDismissed] = useState(false);
+  const [atActiveOptionId, setAtActiveOptionId] = useState<string | undefined>(undefined);
   const [atCatalog, setAtCatalog] = useState<AIAttachedLocalRef[]>([]);
   const [atLoading, setAtLoading] = useState(false);
   const [modelOpen, setModelOpen] = useState(false);
   const [localModelCloseSignal, setLocalModelCloseSignal] = useState(0);
+  const localRecordsReadDisabled = permissionSettings?.allowLocalRecordsRead === false;
 
   const draftRef = useRef(draft);
   const valueRef = useRef(value);
@@ -348,9 +311,14 @@ export const ComposerBar = memo(function ComposerBar({
     if (activeMenu !== 'at' || !onAttachedRefsChange) {
       return undefined;
     }
+    if (localRecordsReadDisabled) {
+      setAtCatalog([]);
+      setAtLoading(false);
+      return undefined;
+    }
     let cancelled = false;
     setAtLoading(true);
-    void loadLocalRefCatalog(logicalToday)
+    void loadLocalRefCatalog(logicalToday, { allowLocalRecordsRead: true })
       .then((items) => {
         if (!cancelled) {
           setAtCatalog(items);
@@ -364,7 +332,7 @@ export const ComposerBar = memo(function ComposerBar({
     return () => {
       cancelled = true;
     };
-  }, [activeMenu, logicalToday, onAttachedRefsChange]);
+  }, [activeMenu, localRecordsReadDisabled, logicalToday, onAttachedRefsChange]);
 
   useEffect(() => {
     const sessionChanged = prevSessionKeyRef.current !== sessionKey;
@@ -372,10 +340,15 @@ export const ComposerBar = memo(function ComposerBar({
     if (sessionChanged) {
       draftRef.current = value;
       valueRef.current = value;
+      atMatchRangeRef.current = null;
+      pendingCaretRestoreRef.current = null;
       setDraft(value);
       setActiveMenu(null);
       setSlashOpenedByTyping(false);
       setSlashDismissed(false);
+      setAtOpenedByTyping(false);
+      setAtDismissed(false);
+      setAtQuery('');
       return;
     }
     setDraft((current) => {
@@ -387,6 +360,17 @@ export const ComposerBar = memo(function ComposerBar({
     });
     if (!value.startsWith('/')) {
       setSlashDismissed((current) => (current ? false : current));
+    }
+    if (!findAtMatchAtCursor(value, value.length)) {
+      atMatchRangeRef.current = null;
+      setAtDismissed((current) => (current ? false : current));
+      setAtOpenedByTyping((current) => {
+        if (current) {
+          setAtQuery('');
+          return false;
+        }
+        return current;
+      });
     }
   }, [value, sessionKey]);
 
@@ -408,11 +392,20 @@ export const ComposerBar = memo(function ComposerBar({
   }, []);
 
   useLayoutEffect(() => {
-    if (supportsFieldSizing) {
-      return;
-    }
     const node = textareaRef.current;
     if (!node) {
+      return;
+    }
+    if (pendingCaretRestoreRef.current !== null) {
+      const targetPos = Math.max(0, Math.min(pendingCaretRestoreRef.current, node.value.length));
+      pendingCaretRestoreRef.current = null;
+      try {
+        node.setSelectionRange(targetPos, targetPos);
+      } catch {
+        // 忽略不支持 selection 的环境
+      }
+    }
+    if (supportsFieldSizing) {
       return;
     }
     node.style.height = 'auto';
@@ -434,6 +427,7 @@ export const ComposerBar = memo(function ComposerBar({
       if (composerRef.current && !composerRef.current.contains(event.target as Node)) {
         setActiveMenu(null);
         setSlashOpenedByTyping(false);
+        setAtOpenedByTyping(false);
       }
     };
     const handleFocusOut = (event: FocusEvent) => {
@@ -445,13 +439,18 @@ export const ComposerBar = memo(function ComposerBar({
       ) {
         setActiveMenu(null);
         setSlashOpenedByTyping(false);
+        setAtOpenedByTyping(false);
       }
     };
     const handleCaptureEsc = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.isComposing || isImeComposingEvent(event)) {
         return;
       }
-      if (shouldDeferEscapeToHigherLayer(event, composerRef.current)) {
+      if (
+        shouldDeferEscapeToHigherLayer(event, composerRef.current, {
+          ignoredDialogSelector: '.aiwb-model-menu, #ai-perm-menu, #ai-at-menu, .aiwb-effort-menu',
+        })
+      ) {
         return;
       }
       event.preventDefault();
@@ -537,6 +536,26 @@ export const ComposerBar = memo(function ComposerBar({
     preferredPlacement: 'top',
     maxPreferredHeight: 440,
   });
+  const toolsShiftX = usePopoverHorizontalClamp({
+    open: activeMenu === 'tools',
+    triggerRef: toolsTriggerRef,
+    menuRef: toolsMenuRef,
+  });
+  const slashShiftX = usePopoverHorizontalClamp({
+    open: activeMenu === 'slash',
+    triggerRef: slashTriggerRef,
+    menuRef: slashMenuRef,
+  });
+  const atShiftX = usePopoverHorizontalClamp({
+    open: activeMenu === 'at',
+    triggerRef: atTriggerRef,
+    menuRef: atMenuRef,
+  });
+  const permShiftX = usePopoverHorizontalClamp({
+    open: activeMenu === 'perm',
+    triggerRef: permTriggerRef,
+    menuRef: permMenuRef,
+  });
   const clampedSlashIndex = slashItemCount > 0
     ? Math.min(Math.max(slashActiveIndex, 0), slashItemCount - 1)
     : 0;
@@ -563,24 +582,34 @@ export const ComposerBar = memo(function ComposerBar({
       return;
     }
     const submittedText = draft;
+    const accepted = onSend(submittedText);
+    if (accepted === false) {
+      return;
+    }
+    atMatchRangeRef.current = null;
+    pendingCaretRestoreRef.current = null;
     setActiveMenu(null);
     setSlashOpenedByTyping(false);
     setSlashDismissed(false);
-    onSend(submittedText);
+    setAtOpenedByTyping(false);
+    setAtDismissed(false);
+    setAtQuery('');
     commitDraft('');
   };
 
-  const handleDraftChange = (nextValue: string) => {
+  const handleDraftChange = (nextValue: string, selectionStart?: number | null) => {
     draftRef.current = nextValue;
     setDraft(nextValue);
-    const atMatch = onAttachedRefsChange ? TRAILING_AT_PATTERN.exec(nextValue) : null;
+    const cursorPos = typeof selectionStart === 'number' ? selectionStart : nextValue.length;
+    const atMatch = onAttachedRefsChange ? findAtMatchAtCursor(nextValue, cursorPos) : null;
     if (atMatch && !nextValue.startsWith('/')) {
+      atMatchRangeRef.current = { start: atMatch.start, end: atMatch.end };
       if (!atDismissed) {
         if (modelOpen) {
           setModelOpen(false);
           setLocalModelCloseSignal((current) => current + 1);
         }
-        setAtQuery(atMatch[1] ?? '');
+        setAtQuery(atMatch.query);
         setActiveMenu('at');
         setAtOpenedByTyping(true);
         setSlashOpenedByTyping(false);
@@ -588,12 +617,14 @@ export const ComposerBar = memo(function ComposerBar({
       return;
     }
     if (!atMatch) {
+      atMatchRangeRef.current = null;
       if (atDismissed) {
         setAtDismissed(false);
       }
       if (activeMenu === 'at' && atOpenedByTyping) {
         setActiveMenu(null);
         setAtOpenedByTyping(false);
+        setAtQuery('');
       }
     }
     if (!nextValue.startsWith('/')) {
@@ -692,6 +723,34 @@ export const ComposerBar = memo(function ComposerBar({
     ) {
       return;
     }
+    if (activeMenu === 'at' && atOpenedByTyping) {
+      const atCount = atPopoverRef.current?.getItemCount() ?? 0;
+      if (event.key === 'ArrowDown' && atCount > 0) {
+        event.preventDefault();
+        atPopoverRef.current?.moveHighlight(1);
+        return;
+      }
+      if (event.key === 'ArrowUp' && atCount > 0) {
+        event.preventDefault();
+        atPopoverRef.current?.moveHighlight(-1);
+        return;
+      }
+      if (event.key === 'Home' && atCount > 0) {
+        event.preventDefault();
+        atPopoverRef.current?.setHighlightToStart();
+        return;
+      }
+      if (event.key === 'End' && atCount > 0) {
+        event.preventDefault();
+        atPopoverRef.current?.setHighlightToEnd();
+        return;
+      }
+      if (!event.repeat && event.key === 'Enter' && !event.shiftKey) {
+        event.preventDefault();
+        atPopoverRef.current?.selectActive();
+        return;
+      }
+    }
     if (activeMenu === 'slash' && slashItemCount > 0) {
       if (event.key === 'ArrowDown') {
         event.preventDefault();
@@ -763,10 +822,24 @@ export const ComposerBar = memo(function ComposerBar({
     }
     onAttachedRefsChange([...currentList, item]);
     if (atOpenedByTyping) {
-      const stripped = draft.replace(TRAILING_AT_PATTERN, (full) => (full.startsWith(' ') ? ' ' : ''));
+      const range = atMatchRangeRef.current;
+      let stripped: string;
+      let restorePos: number | null = null;
+      if (range && range.start >= 0 && range.end <= draft.length && draft[range.start] === '@') {
+        stripped = draft.slice(0, range.start) + draft.slice(range.end);
+        restorePos = range.start;
+      } else {
+        stripped = draft.replace(TRAILING_AT_PATTERN, (full) => {
+          const atIdx = full.indexOf('@');
+          return atIdx > 0 ? full.slice(0, atIdx) : '';
+        });
+      }
+      atMatchRangeRef.current = null;
+      pendingCaretRestoreRef.current = restorePos;
       commitDraft(stripped);
       setActiveMenu(null);
       setAtOpenedByTyping(false);
+      setAtDismissed(false);
       setAtQuery('');
       textareaRef.current?.focus();
     }
@@ -839,9 +912,10 @@ export const ComposerBar = memo(function ComposerBar({
           ref={textareaRef}
           className="aiwb-composer__input"
           aria-label="AI 输入"
+          aria-activedescendant={activeMenu === 'at' && atOpenedByTyping ? atActiveOptionId : undefined}
           value={draft}
           placeholder={effectivePlaceholder}
-          onChange={(event) => handleDraftChange(event.target.value)}
+          onChange={(event) => handleDraftChange(event.target.value, event.target.selectionStart)}
           onBlur={() => {
             valueRef.current = draft;
             onChange(draft);
@@ -898,6 +972,7 @@ export const ComposerBar = memo(function ComposerBar({
                   setLocalModelCloseSignal((current) => current + 1);
                 }
                 setSlashOpenedByTyping(false);
+                setAtOpenedByTyping(false);
                 setActiveMenu((current) => (current === 'tools' ? null : 'tools'));
               }}
             >
@@ -909,7 +984,10 @@ export const ComposerBar = memo(function ComposerBar({
                 className="aiwb-composer-menu aiwb-composer-menu--left"
                 data-testid="ai-composer-tools-menu"
                 data-placement={toolsPlacement.placement}
-                style={{ '--aiwb-popover-max-height': `${toolsPlacement.maxHeight}px` } as CSSProperties}
+                style={{
+                  '--aiwb-popover-max-height': `${toolsPlacement.maxHeight}px`,
+                  ...(toolsShiftX !== 0 ? { '--aiwb-popover-shift-x': `${toolsShiftX}px` } : {}),
+                } as CSSProperties}
                 role="menu"
                 aria-label="工具与选项"
               >
@@ -1000,6 +1078,7 @@ export const ComposerBar = memo(function ComposerBar({
                 const willOpen = activeMenu !== 'slash';
                 setSlashDismissed(false);
                 setSlashOpenedByTyping(false);
+                setAtOpenedByTyping(false);
                 setActiveMenu(willOpen ? 'slash' : null);
                 if (willOpen) {
                   textareaRef.current?.focus();
@@ -1014,7 +1093,10 @@ export const ComposerBar = memo(function ComposerBar({
                 className="aiwb-composer-menu aiwb-composer-menu--left aiwb-composer-menu--slash"
                 data-testid="ai-composer-slash-menu"
                 data-placement={slashPlacement.placement}
-                style={{ '--aiwb-popover-max-height': `${slashPlacement.maxHeight}px` } as CSSProperties}
+                style={{
+                  '--aiwb-popover-max-height': `${slashPlacement.maxHeight}px`,
+                  ...(slashShiftX !== 0 ? { '--aiwb-popover-shift-x': `${slashShiftX}px` } : {}),
+                } as CSSProperties}
                 role="menu"
                 aria-label="快捷指令"
               >
@@ -1093,8 +1175,8 @@ export const ComposerBar = memo(function ComposerBar({
                 type="button"
                 className={`aiwb-pill-tool${activeRefCount > 0 ? ' is-active' : ''}`}
                 data-testid="ai-composer-at-trigger"
-                aria-label="引用本地资料"
-                title="引用本地资料 (@)"
+                aria-label={activeRefCount > 0 ? `引用本地资料（已选 ${activeRefCount} 项）` : '引用本地资料'}
+                title={localRecordsReadDisabled ? '已关闭读取本机记录，点击调整权限' : '引用本地资料 (@)'}
                 aria-haspopup="dialog"
                 aria-expanded={activeMenu === 'at'}
                 onMouseDown={(event) => {
@@ -1108,6 +1190,7 @@ export const ComposerBar = memo(function ComposerBar({
                   const willOpen = activeMenu !== 'at';
                   setAtDismissed(false);
                   setAtOpenedByTyping(false);
+                  setSlashOpenedByTyping(false);
                   if (willOpen) {
                     setAtQuery('');
                   }
@@ -1115,13 +1198,20 @@ export const ComposerBar = memo(function ComposerBar({
                 }}
               >
                 <span aria-hidden="true">@</span>
-                <span>{activeRefCount > 0 ? `引用 ${activeRefCount}` : '引用'}</span>
+                <span className="aiwb-pill-tool__label">
+                  {activeRefCount > 0 ? `引用 ${activeRefCount}` : '引用'}
+                </span>
+                {activeRefCount > 0 ? (
+                  <span className="aiwb-pill-tool__count" aria-hidden="true">{activeRefCount}</span>
+                ) : null}
               </button>
               {activeMenu === 'at' ? (
                 <AtRefPopover
                   menuRef={atMenuRef}
+                  popoverHandleRef={atPopoverRef}
                   placement={atPlacement.placement}
                   maxHeight={atPlacement.maxHeight}
+                  shiftX={atShiftX}
                   catalog={atCatalog}
                   loading={atLoading}
                   selectedRefs={attachedRefs ?? []}
@@ -1129,6 +1219,17 @@ export const ComposerBar = memo(function ComposerBar({
                   onQueryChange={setAtQuery}
                   onToggleRef={handleToggleLocalRef}
                   autoFocusSearch={!atOpenedByTyping}
+                  localRecordsReadDisabled={localRecordsReadDisabled}
+                  onActiveOptionChange={setAtActiveOptionId}
+                  onOpenPermissions={
+                    permissionSettings && onUpdatePermissions
+                      ? () => {
+                          setAtOpenedByTyping(false);
+                          setAtDismissed(false);
+                          setActiveMenu('perm');
+                        }
+                      : undefined
+                  }
                   onClose={() => {
                     setActiveMenu(null);
                     setAtOpenedByTyping(false);
@@ -1164,13 +1265,16 @@ export const ComposerBar = memo(function ComposerBar({
                 }}
               >
                 <ShieldIcon size={13} strokeWidth={2} />
-                <span>{activePermPreset ? getPermissionPresetLabel(activePermPreset) : '权限'}</span>
+                <span className="aiwb-pill-tool__label">
+                  {activePermPreset ? getPermissionPresetLabel(activePermPreset) : '权限'}
+                </span>
               </button>
               {activeMenu === 'perm' ? (
                 <PermissionPrivacyPopover
                   menuRef={permMenuRef}
                   placement={permPlacement.placement}
                   maxHeight={permPlacement.maxHeight}
+                  shiftX={permShiftX}
                   permissions={permissionSettings}
                   busy={busy}
                   onChange={onUpdatePermissions}
@@ -1199,6 +1303,7 @@ export const ComposerBar = memo(function ComposerBar({
               if (open) {
                 setActiveMenu(null);
                 setSlashOpenedByTyping(false);
+                setAtOpenedByTyping(false);
               }
             }}
             onOpenSettings={onOpenSettings}

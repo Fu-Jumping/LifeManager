@@ -22,7 +22,23 @@ const MAX_QUERY_TERMS = 64;
 const MAX_FALLBACK_TERMS = 24;
 const MAX_RAW_QUERY_LENGTH = 2048;
 const MAX_SINGLE_NON_HANZI_TOKEN_LENGTH = 128;
-const MAX_BIGRAMS_PER_HANZI_RUN = 16;
+const MAX_BIGRAMS_PER_HANZI_RUN = 64;
+
+const CHINESE_STOP_CHARS = new Set<string>(
+  '的了是在我你他她它们这那就也都和有个人吗呢吧啊哦嗯请帮给说把被到对为与及而但还又很太真么着过得地之其以从向于',
+);
+
+const isStopwordBigram = (bigram: string): boolean => {
+  const chars = Array.from(bigram);
+  return chars.length > 0 && chars.every((ch) => CHINESE_STOP_CHARS.has(ch));
+};
+
+const containsStopChar = (token: string): boolean => {
+  for (const ch of token) {
+    if (CHINESE_STOP_CHARS.has(ch)) return true;
+  }
+  return false;
+};
 
 const isHanziRun = (text: string): boolean => {
   if (text.length === 0) return false;
@@ -137,14 +153,14 @@ const stripReservedFromRaw = (rawQuery: string): string =>
     .replaceAll('\0', ' ')
     .replace(FTS5_RESERVED_SYMBOLS_REGEX, ' ')
     .split(/\s+/)
-    .filter((chunk) => chunk.length > 0 && !FTS5_BOOLEAN_OPERATOR_REGEX.test(chunk))
+    .filter((chunk) => chunk.length > 0)
     .join(' ');
 
 const quoteFtsToken = (token: string): string => `"${token.replace(/"/g, '""')}"`;
 
 /**
  * 从原始用户输入中提取用于参数化 LIKE 降级保底与摘录高亮的干净检索词。
- * 自动剥离 FTS5 保留符号与独立大写布尔关键词，避免误把运算符当检索词。
+ * 自动剥离 FTS5 保留符号；独立大写布尔关键词转小写作为字面检索词保留。
  */
 export const extractFallbackSearchTerms = (rawQuery: string): string[] => {
   if (typeof rawQuery !== 'string') return [];
@@ -153,10 +169,8 @@ export const extractFallbackSearchTerms = (rawQuery: string): string[] => {
 
   const terms: string[] = [];
   const seen = new Set<string>();
-  const standaloneTokens = new Set(sanitized.trim().split(/\s+/).filter(Boolean));
 
   for (const seg of collectWordLikeSegments(sanitized)) {
-    if (standaloneTokens.has(seg) && FTS5_BOOLEAN_OPERATOR_REGEX.test(seg)) continue;
     if (isHanziRun(seg)) continue;
     const cleaned = seg.replace(FTS5_RESERVED_SYMBOLS_REGEX, '').trim().toLowerCase();
     if (cleaned.length > 0) {
@@ -188,7 +202,10 @@ export const extractFallbackSearchTerms = (rawQuery: string): string[] => {
   return terms.slice(0, MAX_FALLBACK_TERMS);
 };
 
-const buildHanziRunClause = (run: string): { clause: string; isCompoundOr: boolean } | null => {
+const buildHanziRunClause = (
+  run: string,
+  termOperator: FtsTermOperator = 'OR',
+): { clause: string; isCompoundOr: boolean } | null => {
   const chars = Array.from(run);
   if (chars.length === 0) return null;
   if (chars.length === 1) {
@@ -203,17 +220,53 @@ const buildHanziRunClause = (run: string): { clause: string; isCompoundOr: boole
     return { clause: `${quoteFtsToken(run)} OR ${combo}`, isCompoundOr: true };
   }
 
+  const segs = collectWordLikeSegments(run);
+  const multiCharSegs: string[] = [];
+  const seenSeg = new Set<string>();
+  for (const seg of segs) {
+    if (Array.from(seg).length >= 2) {
+      addUnique(multiCharSegs, seenSeg, seg);
+    }
+  }
+
+  if (termOperator === 'AND' && multiCharSegs.length >= 2) {
+    const contentSegs = multiCharSegs.filter((s) => !isStopwordBigram(s));
+    const chosen = (contentSegs.length >= 2 ? contentSegs : multiCharSegs).slice(0, MAX_BIGRAMS_PER_HANZI_RUN);
+    return {
+      clause: chosen.map(quoteFtsToken).join(' AND '),
+      isCompoundOr: false,
+    };
+  }
+
   const parts: string[] = [];
   const seen = new Set<string>();
-  for (const seg of collectWordLikeSegments(run)) {
-    if (Array.from(seg).length >= 2) {
+  for (const seg of multiCharSegs) {
+    if (!isStopwordBigram(seg)) {
       addUnique(parts, seen, quoteFtsToken(seg));
     }
   }
-  let bigramCount = 0;
+
+  const contentBigrams: string[] = [];
+  const partialStopBigrams: string[] = [];
+  const pureStopBigrams: string[] = [];
+  const seenBigrams = new Set<string>();
   for (let index = 0; index <= chars.length - 2; index += 1) {
+    const rawBg = chars[index]! + chars[index + 1]!;
+    if (seenBigrams.has(rawBg)) continue;
+    seenBigrams.add(rawBg);
+    if (isStopwordBigram(rawBg)) {
+      pureStopBigrams.push(rawBg);
+    } else if (containsStopChar(rawBg)) {
+      partialStopBigrams.push(rawBg);
+    } else {
+      contentBigrams.push(rawBg);
+    }
+  }
+
+  let bigramCount = 0;
+  for (const bg of [...contentBigrams, ...partialStopBigrams, ...pureStopBigrams]) {
     if (bigramCount >= MAX_BIGRAMS_PER_HANZI_RUN) break;
-    const token = quoteFtsToken(chars[index]! + chars[index + 1]!);
+    const token = quoteFtsToken(bg);
     if (!seen.has(token)) {
       seen.add(token);
       parts.push(token);
@@ -232,13 +285,17 @@ const buildChunkClause = (
   chunk: string,
   termOperator: FtsTermOperator,
 ): { clause: string; isCompoundOr: boolean } | null => {
-  if (!chunk || FTS5_BOOLEAN_OPERATOR_REGEX.test(chunk)) {
+  if (!chunk) {
     return null;
+  }
+
+  if (FTS5_BOOLEAN_OPERATOR_REGEX.test(chunk)) {
+    return { clause: quoteFtsToken(chunk.toLowerCase()), isCompoundOr: false };
   }
 
   const hanziMatches = [...chunk.matchAll(HANZI_RUN_REGEX)];
   if (hanziMatches.length === 1 && hanziMatches[0]![0] === chunk) {
-    return buildHanziRunClause(chunk);
+    return buildHanziRunClause(chunk, termOperator);
   }
 
   const subClauses: Array<{ clause: string; isCompoundOr: boolean }> = [];
@@ -252,7 +309,7 @@ const buildChunkClause = (
   for (const part of wordSegmenter.segment(chunk)) {
     if (!part.isWordLike) continue;
     const rawSeg = part.segment.trim();
-    if (rawSeg.length === 0 || (rawSeg === chunk && FTS5_BOOLEAN_OPERATOR_REGEX.test(rawSeg))) {
+    if (rawSeg.length === 0) {
       continue;
     }
     if (isHanziRun(rawSeg)) continue;
@@ -263,7 +320,7 @@ const buildChunkClause = (
   }
 
   for (const match of hanziMatches) {
-    pushSubClause(buildHanziRunClause(match[0]));
+    pushSubClause(buildHanziRunClause(match[0], termOperator));
   }
 
   if (subClauses.length === 0) {
@@ -321,7 +378,6 @@ export const buildFtsMatchQuery = (
       .find(
         (chunk) =>
           chunk.length > 0
-          && !FTS5_BOOLEAN_OPERATOR_REGEX.test(chunk)
           && collectWordLikeSegments(chunk).length > 0,
       );
     if (!fallbackWord) return null;

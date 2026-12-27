@@ -1,7 +1,36 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
 import { createProviderRegistry } from './providerRegistry';
-import { discoverAIModels } from './modelDiscovery';
+import { discoverAIModels, setupAIModelDiscovery } from './modelDiscovery';
+import {
+  registerAuxiliaryWindowSender,
+  registerMainWindowSender,
+  resetIpcSenderRegistryForTests,
+  setIpcSenderGuardBypassForTests,
+} from '../ipcSenderGuard';
+
+const ipcHandlersMock = vi.hoisted(() => new Map<string, (...args: unknown[]) => unknown>());
+vi.mock('electron', async () => {
+  return {
+    app: {
+      isPackaged: false,
+      getAppPath: () => process.cwd(),
+    },
+    safeStorage: {
+      isEncryptionAvailable: () => false,
+      encryptString: vi.fn(),
+      decryptString: vi.fn(),
+    },
+    ipcMain: {
+      removeHandler: vi.fn((channel: string) => {
+        ipcHandlersMock.delete(channel);
+      }),
+      handle: vi.fn((channel: string, handler: (...args: unknown[]) => unknown) => {
+        ipcHandlersMock.set(channel, handler);
+      }),
+    },
+  };
+});
 
 const createJsonResponse = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), {
@@ -217,5 +246,60 @@ describe('AI model discovery', () => {
       },
       models: [],
     });
+  });
+
+  it('AI-003: enforces assertMainWindowSender and input validation on ai:list-models', async () => {
+    resetIpcSenderRegistryForTests();
+    ipcHandlersMock.clear();
+    setupAIModelDiscovery();
+    const handler = ipcHandlersMock.get('ai:list-models');
+    expect(handler).toBeDefined();
+
+    const mainSender = { getURL: () => 'http://localhost:5173/', isDestroyed: () => false };
+    const auxSender = { getURL: () => 'http://localhost:5173/?focusFloating=1', isDestroyed: () => false };
+    registerMainWindowSender(mainSender);
+    registerAuxiliaryWindowSender(auxSender, 'focus-floating');
+
+    await expect(handler!({ sender: null, senderFrame: null }, { providerPreset: 'openai' })).rejects.toThrow('未授权');
+    await expect(handler!({ sender: auxSender, senderFrame: { parent: null } }, { providerPreset: 'openai' })).rejects.toThrow('未授权');
+    await expect(handler!({ sender: mainSender, senderFrame: { parent: {} } }, { providerPreset: 'openai' })).rejects.toThrow('子框架');
+    setIpcSenderGuardBypassForTests(true);
+    await expect(handler!({ sender: null }, { providerPreset: '' })).rejects.toThrow('模型探测参数无效');
+    resetIpcSenderRegistryForTests();
+  });
+
+  it('AI-149 & AI-186: distinguishes missing vs unsafe baseUrl, supports AbortSignal, and surfaces ByteString errors', async () => {
+    const emptyRes = await discoverAIModels(
+      { providerPreset: 'openai', baseUrl: '  ' },
+      { apiKey: 'sk-ok', fetchImpl: vi.fn() as typeof fetch },
+    );
+    expect(emptyRes.error?.code).toBe('missing-base-url');
+
+    const unsafeRes = await discoverAIModels(
+      { providerPreset: 'custom-openai-compatible', baseUrl: 'http://169.254.169.254/v1' },
+      { apiKey: 'sk-ok', fetchImpl: vi.fn() as typeof fetch },
+    );
+    expect(unsafeRes.error?.code).toBe('bad-request');
+
+    const controller = new AbortController();
+    controller.abort();
+    const cancelledRes = await discoverAIModels(
+      { providerPreset: 'openai', baseUrl: 'https://api.openai.com/v1' },
+      { apiKey: 'sk-ok', signal: controller.signal, fetchImpl: vi.fn() as typeof fetch },
+    );
+    expect(cancelledRes.ok).toBe(false);
+    expect(cancelledRes.error?.message).toContain('已取消');
+
+    const byteStrRes = await discoverAIModels(
+      { providerPreset: 'openai', baseUrl: 'https://api.openai.com/v1' },
+      {
+        apiKey: 'sk-中文',
+        fetchImpl: vi.fn(async () => {
+          throw new TypeError('Cannot convert argument to a ByteString');
+        }) as typeof fetch,
+      },
+    );
+    expect(byteStrRes.error?.code).toBe('bad-request');
+    expect(byteStrRes.error?.message).toContain('非英文');
   });
 });

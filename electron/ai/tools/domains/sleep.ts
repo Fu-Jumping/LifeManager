@@ -1,8 +1,12 @@
+import { findPreferredSleepIndexByDate } from '../../../../src/commands/wellness';
+import { MAX_SLEEP_NIGHT_AWAKENINGS } from '../../../../src/services/sleepImport';
 import type {
   SleepNapSession,
   SleepQuality,
   SleepRecord,
 } from '../../../../src/types';
+
+const MAX_SLEEP_LATENCY_MINUTES = 360;
 import { containsSensitiveCredential } from '../../memory/memoryGuards';
 import type { ExpectedVersionRef } from '../hitlGate';
 import {
@@ -99,18 +103,20 @@ export const createSleepWriteTools = (
         && args.sleepLatencyMinutes !== null
         && (typeof args.sleepLatencyMinutes !== 'number'
           || !Number.isFinite(args.sleepLatencyMinutes)
-          || args.sleepLatencyMinutes < 0)
+          || args.sleepLatencyMinutes < 0
+          || args.sleepLatencyMinutes > MAX_SLEEP_LATENCY_MINUTES)
       ) {
-        return { ok: false, error: 'sleepLatencyMinutes 必须为非负数字或 null' };
+        return { ok: false, error: `sleepLatencyMinutes 必须为 0..${MAX_SLEEP_LATENCY_MINUTES} 分钟之间的数字或 null` };
       }
       if (
         args.nightAwakenings !== undefined
         && args.nightAwakenings !== null
         && (typeof args.nightAwakenings !== 'number'
           || !Number.isFinite(args.nightAwakenings)
-          || args.nightAwakenings < 0)
+          || args.nightAwakenings < 0
+          || args.nightAwakenings > MAX_SLEEP_NIGHT_AWAKENINGS)
       ) {
-        return { ok: false, error: 'nightAwakenings 必须为非负数字或 null' };
+        return { ok: false, error: `nightAwakenings 必须为 0..${MAX_SLEEP_NIGHT_AWAKENINGS} 之间的数字或 null` };
       }
       if (
         args.tags !== undefined
@@ -206,9 +212,9 @@ export const createSleepWriteTools = (
     prepare: (args, snapshot, ctx, nowIso) => {
       const date = (args.date as string | undefined)
         ?? resolveDefaultDate(ctx, nowIso, snapshot.settings?.schedule?.dayStartHour);
-      const existing = (snapshot.sleepRecords ?? []).find(
-        (record) => record.date === date && !record.deletedAt,
-      );
+      const sleepList = snapshot.sleepRecords ?? [];
+      const existingIdx = findPreferredSleepIndexByDate(sleepList, date);
+      const existing = existingIdx >= 0 ? sleepList[existingIdx] : undefined;
       const hasProvidedNaps = Array.isArray(args.naps) && args.naps.length > 0;
       const isMetadataOnlyUpdate =
         Boolean(existing) && args.bedTime === undefined && args.wakeTime === undefined;
@@ -301,6 +307,20 @@ export const createSleepWriteTools = (
         };
       }
       const duration = hasMainSleepWindow ? computeClockDurationMinutes(bedTime, wakeTime) : 0;
+      if (
+        hasMainSleepWindow
+        && typeof args.sleepLatencyMinutes === 'number'
+        && args.sleepLatencyMinutes > duration
+      ) {
+        return {
+          ok: false,
+          outcome: blockedOutcome(
+            'invalid_args',
+            `入睡耗时（${args.sleepLatencyMinutes} 分钟）不能大于总睡眠时长（${duration} 分钟）`,
+            true,
+          ),
+        };
+      }
       const napTotalMinutes = Array.isArray(args.naps)
         ? (args.naps as Array<Omit<SleepNapSession, 'id'>>).reduce((sum, nap) => sum + nap.duration, 0)
         : (existing?.naps ?? []).reduce((sum, nap) => sum + nap.duration, 0);
@@ -359,7 +379,7 @@ export const createSleepWriteTools = (
                       : `记录 ${date} 午睡（共 ${napTotalMinutes} 分钟${percentageSummarySuffix}）`),
           mutate: (draft, writeNowIso, makeId) => {
             const list = draft.sleepRecords ?? [];
-            const idx = list.findIndex((r) => r.date === date && !r.deletedAt);
+            const idx = findPreferredSleepIndexByDate(list, date);
             const prev = idx >= 0 ? list[idx] : undefined;
             const naps = Array.isArray(args.naps)
               ? (args.naps as Array<Omit<SleepNapSession, 'id'>>).map((nap) => ({
@@ -476,9 +496,13 @@ export const createSleepWriteTools = (
     },
     resolveTarget: (args, snapshot) => {
       const records = snapshot.sleepRecords ?? [];
-      const target = args.recordId
-        ? records.find((r) => r.id === args.recordId && !r.deletedAt)
-        : records.find((r) => r.date === args.date && !r.deletedAt);
+      let target: SleepRecord | undefined;
+      if (args.recordId) {
+        target = records.find((r) => r.id === args.recordId && !r.deletedAt);
+      } else if (typeof args.date === 'string') {
+        const idx = findPreferredSleepIndexByDate(records, args.date);
+        target = idx >= 0 ? records[idx] : undefined;
+      }
       if (!target) {
         return { ok: false, outcome: blockedOutcome('not_found', '未找到可删除的睡眠记录', true) };
       }
@@ -576,16 +600,33 @@ export const createSleepWriteTools = (
         if (
           item.sleepLatencyMinutes !== undefined
           && item.sleepLatencyMinutes !== null
-          && (typeof item.sleepLatencyMinutes !== 'number' || !Number.isFinite(item.sleepLatencyMinutes) || item.sleepLatencyMinutes < 0)
+          && (
+            typeof item.sleepLatencyMinutes !== 'number'
+            || !Number.isFinite(item.sleepLatencyMinutes)
+            || item.sleepLatencyMinutes < 0
+            || item.sleepLatencyMinutes > MAX_SLEEP_LATENCY_MINUTES
+          )
         ) {
-          return { ok: false, error: 'sleepLatencyMinutes 必须为非负数字或 null' };
+          return { ok: false, error: `sleepLatencyMinutes 必须为 0..${MAX_SLEEP_LATENCY_MINUTES} 分钟之间的数字或 null` };
+        }
+        if (
+          item.sleepLatencyMinutes !== undefined
+          && item.sleepLatencyMinutes !== null
+          && item.sleepLatencyMinutes > computeClockDurationMinutes(bedTime, wakeTime)
+        ) {
+          return { ok: false, error: `${trimmedDate} 的入睡耗时不能大于总睡眠时长` };
         }
         if (
           item.nightAwakenings !== undefined
           && item.nightAwakenings !== null
-          && (typeof item.nightAwakenings !== 'number' || !Number.isFinite(item.nightAwakenings) || item.nightAwakenings < 0)
+          && (
+            typeof item.nightAwakenings !== 'number'
+            || !Number.isFinite(item.nightAwakenings)
+            || item.nightAwakenings < 0
+            || item.nightAwakenings > MAX_SLEEP_NIGHT_AWAKENINGS
+          )
         ) {
-          return { ok: false, error: 'nightAwakenings 必须为非负数字或 null' };
+          return { ok: false, error: `nightAwakenings 必须为 0..${MAX_SLEEP_NIGHT_AWAKENINGS} 之间的数字或 null` };
         }
         if (
           item.wakeEnergy !== undefined
@@ -643,14 +684,12 @@ export const createSleepWriteTools = (
         nightAwakenings?: number | null;
         wakeEnergy?: 1 | 2 | 3 | 4 | 5 | null;
       }>;
-      const existingByDate = new Map<string, SleepRecord>();
-      for (const rec of snapshot.sleepRecords ?? []) {
-        if (!rec.deletedAt) existingByDate.set(rec.date, rec);
-      }
+      const snapshotSleepRecords = snapshot.sleepRecords ?? [];
       const versionRefs: ExpectedVersionRef[] = [];
       let hasExistingOverwrite = false;
       for (const item of items) {
-        const hit = existingByDate.get(item.date);
+        const hitIdx = findPreferredSleepIndexByDate(snapshotSleepRecords, item.date);
+        const hit = hitIdx >= 0 ? snapshotSleepRecords[hitIdx] : undefined;
         if (hit) {
           hasExistingOverwrite = true;
           versionRefs.push({ collection: 'sleepRecords', entityId: hit.id, date: item.date });
@@ -673,7 +712,7 @@ export const createSleepWriteTools = (
             const savedRecords: SleepRecord[] = [];
 
             for (const item of items) {
-              const idx = list.findIndex((r) => !r.deletedAt && r.date === item.date);
+              const idx = findPreferredSleepIndexByDate(list, item.date);
               const prev = idx >= 0 ? list[idx] : undefined;
               if (prev) {
                 previousRecords.push(structuredClone(prev));

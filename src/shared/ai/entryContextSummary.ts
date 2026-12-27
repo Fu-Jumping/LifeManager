@@ -1,3 +1,10 @@
+import { truncateUtf16Safe } from '../textTruncate';
+import { redactSensitiveText } from './userFacingCopy';
+
+export const MAX_ENTRY_SUMMARY_ITEMS = 5;
+export const MAX_ENTRY_SUMMARY_ITEM_LENGTH = 60;
+export const MAX_ENTRY_CONTEXT_SUMMARY_LENGTH = 480;
+
 type DailySummaryAIDietHighlight =
   | string
   | {
@@ -74,28 +81,54 @@ export interface HealthRecordAIContextSummaryInput {
 const getTrimmedLength = (value?: string | null): number => value?.trim().length ?? 0;
 const isPositiveNumber = (value?: number | null): value is number => typeof value === 'number' && value > 0;
 const isNonNegativeNumber = (value?: number | null): value is number => typeof value === 'number' && value >= 0;
+
+const sanitizeSummaryText = (
+  value: string,
+  maxLength = MAX_ENTRY_SUMMARY_ITEM_LENGTH,
+): string => {
+  const masked = redactSensitiveText(value.trim());
+  if (!masked) {
+    return '';
+  }
+  if (masked.length <= maxLength) {
+    return masked;
+  }
+  return `${truncateUtf16Safe(masked, Math.max(1, maxLength - 1))}…`;
+};
+
+const finalizeSummaryText = (parts: string[]): string => {
+  const joined = parts.join('；');
+  if (joined.length <= MAX_ENTRY_CONTEXT_SUMMARY_LENGTH) {
+    return joined;
+  }
+  return `${truncateUtf16Safe(joined, Math.max(1, MAX_ENTRY_CONTEXT_SUMMARY_LENGTH - 1))}…`;
+};
+
 const normalizeSummaryItems = (items?: string[]): string[] =>
   (items ?? [])
-    .map((item) => item.trim())
-    .filter((item) => item.length > 0);
+    .map((item) => sanitizeSummaryText(item))
+    .filter((item) => item.length > 0)
+    .slice(0, MAX_ENTRY_SUMMARY_ITEMS);
+
 const normalizeDietHighlights = (
   items?: DailySummaryAIDietHighlight[],
 ): string[] =>
   (items ?? [])
     .map((item) => {
       if (typeof item === 'string') {
-        return item.trim();
+        return sanitizeSummaryText(item);
       }
 
-      const title = item.title?.trim() ?? '';
+      const title = item.title ? sanitizeSummaryText(item.title) : '';
       if (!title) {
         return '';
       }
 
       const meta = normalizeSummaryItems(item.meta);
-      return meta.length > 0 ? `${title}（${meta.join(' / ')}）` : title;
+      return sanitizeSummaryText(meta.length > 0 ? `${title}（${meta.join(' / ')}）` : title);
     })
-    .filter((item) => item.length > 0);
+    .filter((item) => item.length > 0)
+    .slice(0, MAX_ENTRY_SUMMARY_ITEMS);
 
 const buildDailySummarySleepPart = (
   sleepSummary?: DailySummaryAIContextSummaryInput['sleepSummary'],
@@ -105,16 +138,18 @@ const buildDailySummarySleepPart = (
   }
 
   const fragments = [];
-  const hasTimeRange = sleepSummary.bedTime?.trim() && sleepSummary.wakeTime?.trim();
+  const bedTime = sleepSummary.bedTime ? sanitizeSummaryText(sleepSummary.bedTime, 20) : '';
+  const wakeTime = sleepSummary.wakeTime ? sanitizeSummaryText(sleepSummary.wakeTime, 20) : '';
+  const hasTimeRange = Boolean(bedTime && wakeTime);
 
   if (hasTimeRange) {
-    fragments.push(`${sleepSummary.bedTime!.trim()}-${sleepSummary.wakeTime!.trim()}`);
+    fragments.push(`${bedTime}-${wakeTime}`);
   }
   if (isPositiveNumber(sleepSummary.durationMinutes)) {
     fragments.push(`${sleepSummary.durationMinutes} 分钟`);
   }
   if (sleepSummary.qualityLabel?.trim()) {
-    fragments.push(`质量${sleepSummary.qualityLabel.trim()}`);
+    fragments.push(`质量${sanitizeSummaryText(sleepSummary.qualityLabel, 20)}`);
   }
   fragments.push(...normalizeSummaryItems(sleepSummary.highlights));
 
@@ -240,7 +275,7 @@ export const buildDailySummaryAIContextSummary = (
   input: DailySummaryAIContextSummaryInput,
 ): string => {
   const parts = [
-    `当前日期：${input.currentDate}`,
+    `当前日期：${sanitizeSummaryText(input.currentDate, 24)}`,
     `今日任务完成 ${input.todayTaskCompleted}/${input.todayTaskTotal}`,
     `明日已排任务 ${input.tomorrowTaskCount} 项`,
     buildDailySummarySleepPart(input.sleepSummary),
@@ -254,14 +289,14 @@ export const buildDailySummaryAIContextSummary = (
       : '今日记录仍为空',
   ];
 
-  return parts.join('；');
+  return finalizeSummaryText(parts);
 };
 
 export const buildTaskManagerAIContextSummary = (
   input: TaskManagerAIContextSummaryInput,
 ): string => {
   const parts = [
-    `当前视图：${input.activeViewLabel}`,
+    `当前视图：${sanitizeSummaryText(input.activeViewLabel, 40)}`,
     `当前视图内任务 ${input.visibleTaskCount} 项`,
     `未完成任务 ${input.openTaskCount} 项`,
     input.overdueTaskCount > 0
@@ -269,6 +304,7 @@ export const buildTaskManagerAIContextSummary = (
       : '当前没有逾期任务',
   ];
   const academicDeadlines = normalizeSummaryItems(input.upcomingAcademicDeadlines);
+  const highlightedTaskTitles = normalizeSummaryItems(input.highlightedTaskTitles);
 
   if (typeof input.studyTaskCount === 'number') {
     parts.push(`学习任务 ${input.studyTaskCount} 项`);
@@ -277,32 +313,34 @@ export const buildTaskManagerAIContextSummary = (
     parts.push(`近期考试/作业提醒：${academicDeadlines.join(' / ')}`);
   }
 
-  if (input.highlightedTaskTitles.length > 0) {
-    parts.push(`当前视图重点：${input.highlightedTaskTitles.join(' / ')}`);
+  if (highlightedTaskTitles.length > 0) {
+    parts.push(`当前视图重点：${highlightedTaskTitles.join(' / ')}`);
   }
 
-  return parts.join('；');
+  return finalizeSummaryText(parts);
 };
 
 export const buildCalendarAIContextSummary = (
   input: CalendarAIContextSummaryInput,
 ): string => {
+  const academicDeadlines = normalizeSummaryItems(input.upcomingAcademicDeadlines);
+  const semesterName = input.semesterName ? sanitizeSummaryText(input.semesterName, 40) : '';
   const parts = [
-    `当前周：${input.weekStart} 至 ${input.weekEnd}`,
-    `学期：${input.semesterName?.trim() || '未设置'}`,
+    `当前周：${sanitizeSummaryText(input.weekStart, 24)} 至 ${sanitizeSummaryText(input.weekEnd, 24)}`,
+    `学期：${semesterName || '未设置'}`,
     typeof input.currentWeekNumber === 'number' && input.currentWeekNumber > 0
       ? `学期周次：第 ${input.currentWeekNumber} 周`
       : null,
     `本周课程 ${input.weeklyCourseCount} 门`,
     `本周任务 ${input.weeklyTaskCount} 项`,
     typeof input.studyTaskCount === 'number' ? `学业任务 ${input.studyTaskCount} 项` : null,
-    normalizeSummaryItems(input.upcomingAcademicDeadlines).length > 0
-      ? `近期考试/作业提醒：${normalizeSummaryItems(input.upcomingAcademicDeadlines).join(' / ')}`
+    academicDeadlines.length > 0
+      ? `近期考试/作业提醒：${academicDeadlines.join(' / ')}`
       : null,
     input.hasWeeklyReview ? '本周周回顾已有记录' : '本周周回顾尚未开始',
-  ].filter(Boolean);
+  ].filter((part): part is string => Boolean(part));
 
-  return parts.join('；');
+  return finalizeSummaryText(parts);
 };
 
 export const buildHealthRecordAIContextSummary = (
@@ -313,9 +351,9 @@ export const buildHealthRecordAIContextSummary = (
     ? '睡眠、午睡、恢复感和健康线索'
     : '饮食、饮水、感受和健康线索';
 
-  return [
-    `当前日期：${input.selectedDate}`,
+  return finalizeSummaryText([
+    `当前日期：${sanitizeSummaryText(input.selectedDate, 24)}`,
     `当前健康板块：${sectionLabel}`,
     `可围绕${focusText}继续补记、回看或分析`,
-  ].join('；');
+  ]);
 };

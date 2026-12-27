@@ -7,6 +7,11 @@ import type {
   WheelEvent as ReactWheelEvent,
 } from 'react';
 import { ArrowDownIcon } from './aiWorkbenchIcons';
+import { isImeComposingEvent } from '../../utils/interactionGuards';
+import {
+  isHiddenOverlayElement,
+  shouldDeferEscapeToHigherLayer,
+} from './usePopoverPlacement';
 import {
   LEFT_SIDEBAR_DEFAULT_WIDTH,
   LEFT_SIDEBAR_MAX_WIDTH,
@@ -114,6 +119,7 @@ export const ChatShell = ({
   sessionKey,
   latestUserMessageId,
 }: ChatShellProps) => {
+  const workspaceRef = useRef<HTMLElement | null>(null);
   const streamRef = useRef<HTMLElement | null>(null);
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const dockWrapRef = useRef<HTMLDivElement | null>(null);
@@ -437,19 +443,93 @@ export const ChatShell = ({
       }
     });
     observer.observe(node);
-    const innerThread = node.firstElementChild;
-    if (innerThread instanceof Element) {
-      observer.observe(innerThread);
+    let observedChild: Element | null = node.firstElementChild;
+    if (observedChild instanceof Element) {
+      observer.observe(observedChild);
     }
-    return () => observer.disconnect();
+    let mutationObserver: MutationObserver | null = null;
+    if (typeof MutationObserver !== 'undefined') {
+      mutationObserver = new MutationObserver(() => {
+        const nextChild = node.firstElementChild;
+        if (nextChild === observedChild) {
+          return;
+        }
+        if (observedChild instanceof Element) {
+          observer.unobserve(observedChild);
+        }
+        observedChild = nextChild instanceof Element ? nextChild : null;
+        if (observedChild) {
+          observer.observe(observedChild);
+        }
+        if (nearBottomRef.current && !userUnlockedScrollRef.current) {
+          scheduleScrollToBottom();
+        } else {
+          syncEdgeFades();
+        }
+      });
+      mutationObserver.observe(node, { childList: true });
+    }
+    return () => {
+      mutationObserver?.disconnect();
+      observer.disconnect();
+    };
   }, [isEmpty, scheduleScrollToBottom, syncEdgeFades]);
+
+  useEffect(() => {
+    if (overlayMode === 'none' || (!inspectorOpen && !isLeftVisible)) {
+      return undefined;
+    }
+    const handleOverlayEsc = (event: KeyboardEvent) => {
+      if (
+        event.key !== 'Escape'
+        || event.defaultPrevented
+        || event.isComposing
+        || isImeComposingEvent(event)
+      ) {
+        return;
+      }
+      if (composerPopoverOpen) {
+        return;
+      }
+      if (
+        shouldDeferEscapeToHigherLayer(event, workspaceRef.current, {
+          deferToContainedDialogs: true,
+        })
+      ) {
+        return;
+      }
+      const openPopovers = document.querySelectorAll(
+        '.aiwb-composer-menu, .aiwb-model-menu, .aiwb-ctx-pop, .aiwb-effort-menu',
+      );
+      for (const pop of openPopovers) {
+        if (pop instanceof HTMLElement && !isHiddenOverlayElement(pop)) {
+          return;
+        }
+      }
+      if (inspectorOpen && onCloseInspector) {
+        event.preventDefault();
+        onCloseInspector();
+        return;
+      }
+      if (overlayMode === 'both' && isLeftVisible && onCloseSidebar) {
+        event.preventDefault();
+        onCloseSidebar();
+      }
+    };
+    window.addEventListener('keydown', handleOverlayEsc);
+    return () => window.removeEventListener('keydown', handleOverlayEsc);
+  }, [composerPopoverOpen, inspectorOpen, isLeftVisible, onCloseInspector, onCloseSidebar, overlayMode]);
 
   const handleHeaderDoubleClick = (event: React.MouseEvent<HTMLElement>) => {
     if (surfaceMode === 'drawer' || !onHeaderDoubleClick) {
       return;
     }
     const target = event.target as HTMLElement | null;
-    if (target?.closest('button, a, input, textarea, select, [role="button"], [role="tab"], .aiwb-header-pill, .aiwb-header-status')) {
+    if (
+      target?.closest(
+        'button, a, input, textarea, select, [role="button"], [role="tab"], [role="dialog"], .aiwb-header-pill, .aiwb-header-status, .aiwb-ctx-pop',
+      )
+    ) {
       return;
     }
     onHeaderDoubleClick();
@@ -466,17 +546,35 @@ export const ChatShell = ({
     event.preventDefault();
     dragCleanupRef.current?.();
 
+    const pointerId = event.pointerId;
+    const hasPointerId = typeof pointerId === 'number' && Number.isFinite(pointerId);
+    const captureTarget = event.currentTarget;
+    if (hasPointerId) {
+      try {
+        captureTarget.setPointerCapture?.(pointerId);
+      } catch {
+        // 忽略不支持指针捕获的测试环境
+      }
+    }
     const startX = event.clientX;
     const containerWidth = bodyRef.current?.getBoundingClientRect().width ?? 0;
     const startWidth = side === 'left'
       ? effectiveLeftWidthRef.current
       : effectiveRightWidthRef.current;
     let latestWidth = startWidth;
+    let moved = false;
 
     setResizingSide(side);
 
     const handlePointerMove = (moveEvent: PointerEvent) => {
+      if (hasPointerId && typeof moveEvent.pointerId === 'number' && moveEvent.pointerId !== pointerId) {
+        return;
+      }
       const delta = moveEvent.clientX - startX;
+      if (delta === 0) {
+        return;
+      }
+      moved = true;
       const rawWidth = side === 'left' ? startWidth + delta : startWidth - delta;
       const { min, max, applyWidth } = getResizeSpec(side, containerWidth);
       const nextWidth = clampPaneWidth(rawWidth, min, max);
@@ -486,20 +584,40 @@ export const ChatShell = ({
 
     const cleanup = (shouldPersist: boolean) => {
       window.removeEventListener('pointermove', handlePointerMove);
-      window.removeEventListener('pointerup', handlePointerEnd);
-      window.removeEventListener('pointercancel', handlePointerEnd);
+      window.removeEventListener('pointerup', handlePointerUp);
+      window.removeEventListener('pointercancel', handlePointerCancel);
+      if (hasPointerId) {
+        try {
+          captureTarget.releasePointerCapture?.(pointerId);
+        } catch {
+          // 忽略已释放或不支持的环境
+        }
+      }
       dragCleanupRef.current = null;
       setResizingSide(null);
-      if (shouldPersist) {
+      if (shouldPersist && moved) {
         getResizeSpec(side, containerWidth).persistWidth(latestWidth);
+      } else if (!shouldPersist && moved) {
+        getResizeSpec(side, containerWidth).applyWidth(startWidth);
       }
     };
 
-    const handlePointerEnd = () => cleanup(true);
+    const handlePointerUp = (upEvent: PointerEvent) => {
+      if (hasPointerId && typeof upEvent.pointerId === 'number' && upEvent.pointerId !== pointerId) {
+        return;
+      }
+      cleanup(true);
+    };
+    const handlePointerCancel = (cancelEvent: PointerEvent) => {
+      if (hasPointerId && typeof cancelEvent.pointerId === 'number' && cancelEvent.pointerId !== pointerId) {
+        return;
+      }
+      cleanup(false);
+    };
 
     window.addEventListener('pointermove', handlePointerMove);
-    window.addEventListener('pointerup', handlePointerEnd);
-    window.addEventListener('pointercancel', handlePointerEnd);
+    window.addEventListener('pointerup', handlePointerUp);
+    window.addEventListener('pointercancel', handlePointerCancel);
     dragCleanupRef.current = () => cleanup(false);
   }, [getResizeSpec, inspectorOpen, isLeftVisible]);
 
@@ -597,8 +715,22 @@ export const ChatShell = ({
     </footer>
   );
 
+  const leftMaxWidth = bodyWidth > 0
+    ? computeLeftSidebarMaxWidth(
+        bodyWidth,
+        inspectorOpen && overlayMode === 'none' ? effectivePaneWidths.rightWidth : 0,
+      )
+    : LEFT_SIDEBAR_MAX_WIDTH;
+  const rightMaxWidth = bodyWidth > 0
+    ? computeRightInspectorMaxWidth(
+        bodyWidth,
+        isLeftVisible ? effectivePaneWidths.leftWidth : 0,
+      )
+    : RIGHT_INSPECTOR_MAX_WIDTH;
+
   return (
     <section
+      ref={workspaceRef}
       className="aiwb-workspace"
       aria-label="AI 对话工作台"
       data-inspector-open={inspectorOpen}
@@ -643,7 +775,7 @@ export const ChatShell = ({
             aria-orientation="vertical"
             aria-label="调整左侧会话栏宽度"
             aria-valuemin={LEFT_SIDEBAR_MIN_WIDTH}
-            aria-valuemax={LEFT_SIDEBAR_MAX_WIDTH}
+            aria-valuemax={leftMaxWidth}
             aria-valuenow={effectivePaneWidths.leftWidth}
             tabIndex={sidebarOpen ? 0 : -1}
             className="aiwb-resizer aiwb-resizer--left"
@@ -720,7 +852,7 @@ export const ChatShell = ({
           aria-orientation="vertical"
           aria-label="调整右侧边栏宽度"
           aria-valuemin={RIGHT_INSPECTOR_MIN_WIDTH}
-          aria-valuemax={RIGHT_INSPECTOR_MAX_WIDTH}
+          aria-valuemax={rightMaxWidth}
           aria-valuenow={effectivePaneWidths.rightWidth}
           tabIndex={inspectorOpen ? 0 : -1}
           className="aiwb-resizer aiwb-resizer--right"

@@ -663,8 +663,22 @@ describe('agentMemoryRepository', () => {
     expect(recalled.map((m) => m.id)).not.toContain('mem-pinned-local');
     expect(recalled.map((m) => m.id)).not.toContain('mem-pinned-excluded');
 
-    // 所有被召回的记忆均已批量更新 last_accessed_at（返回值与 SQLite 持久化一致）
+    // AI-093: 默认纯读不改写 last_accessed_at
     for (const item of recalled) {
+      expect(item.lastAccessedAt).toBeNull();
+      expect(repo.getMemoryItem(item.id)?.lastAccessedAt).toBeNull();
+    }
+
+    // 显式传 touchLastAccessed: true 时才批量刷新 last_accessed_at
+    const touchedRecall = repo.searchMemories({
+      query: '高数',
+      includeLocalOnly: false,
+      touchLastAccessed: true,
+      limit: 3,
+      nowIso: recallIso,
+    });
+    expect(touchedRecall).toHaveLength(3);
+    for (const item of touchedRecall) {
       expect(item.lastAccessedAt).toBe(recallIso);
       expect(repo.getMemoryItem(item.id)?.lastAccessedAt).toBe(recallIso);
     }
@@ -838,6 +852,125 @@ describe('agentMemoryRepository', () => {
       nowIso: recallIso,
     });
     expect(hiddenWhenArchivedExcluded).toEqual([]);
+
+    db.close();
+  });
+
+  it('AI-095, AI-013, AI-101, AI-161: defaults exclude local_only, filters redacted audit history in SQL, supports atomic proposal options, and clears superseded_by on reactivate', async () => {
+    const { MAX_SEARCH_LIMIT } = await import('./agentMemoryRepository');
+    expect(MAX_SEARCH_LIMIT).toBe(200);
+
+    const db = new Database(':memory:');
+    ensureSchema(db);
+    const repo = createAgentMemoryRepository(db);
+
+    // AI-095: getProfileFields & searchMemories default exclude local_only
+    repo.upsertProfileField({
+      fieldKey: 'local_field',
+      category: 'personal',
+      label: '仅本地画像',
+      valueText: '私有偏好',
+      actor: 'user',
+      privacyLevel: 'local_only',
+    });
+    repo.upsertProfileField({
+      fieldKey: 'std_field',
+      category: 'personal',
+      label: '标准画像',
+      valueText: '公开偏好',
+      actor: 'user',
+      privacyLevel: 'standard',
+    });
+    expect(repo.getProfileFields().map((f) => f.fieldKey)).toEqual(['std_field']);
+    expect(repo.getProfileFields({ includeLocalOnly: true }).map((f) => f.fieldKey)).toEqual([
+      'local_field',
+      'std_field',
+    ]);
+
+    const localMem = repo.addMemoryItem({
+      id: 'mem-local-only',
+      memoryType: 'semantic',
+      domain: 'study',
+      title: '仅本地笔记记忆',
+      content: '不应默认返回',
+      privacyLevel: 'local_only',
+    });
+    const stdMem = repo.addMemoryItem({
+      id: 'mem-std-only',
+      memoryType: 'semantic',
+      domain: 'study',
+      title: '标准笔记记忆',
+      content: '应该默认返回',
+      privacyLevel: 'standard',
+    });
+    expect(repo.searchMemories({ query: '笔记记忆' }).map((m) => m.id)).toEqual([stdMem.id]);
+    expect(repo.searchMemories({ query: '笔记记忆', includeLocalOnly: true }).map((m) => m.id)).toEqual(
+      expect.arrayContaining([stdMem.id, localMem.id]),
+    );
+
+    // AI-161: reactivating an invalidated memory clears superseded_by
+    const replacement = repo.addMemoryItem({
+      id: 'mem-replacement',
+      memoryType: 'semantic',
+      domain: 'study',
+      title: '新方案',
+      content: '替代方案',
+    });
+    repo.invalidateMemoryItem(stdMem.id, { supersededBy: replacement.id });
+    expect(repo.getMemoryItem(stdMem.id)?.supersededBy).toBe(replacement.id);
+    const reactivated = repo.updateMemoryItem(stdMem.id, { status: 'active' });
+    expect(reactivated?.status).toBe('active');
+    expect(reactivated?.supersededBy).toBeNull();
+
+    // AI-101: resolveProfileProposal supports preserveLock + editedValueText in single transaction
+    repo.upsertProfileField({
+      fieldKey: 'locked_pref',
+      category: 'study',
+      label: '锁定偏好',
+      valueText: '旧值',
+      actor: 'user',
+      authority: 'user_locked',
+    });
+    repo.proposeProfileRevision({
+      id: 'prop-atomic-1',
+      fieldKey: 'locked_pref',
+      proposedValue: 'AI提议值',
+      rationale: '测试原子接受',
+      evidenceRefs: [{ sourceType: 'journal', sourceId: 'j1', date: '2026-10-01' }],
+      confidence: 0.7,
+    });
+    const resolvedAtomic = repo.resolveProfileProposal('prop-atomic-1', 'accepted', {
+      preserveLock: true,
+      editedValueText: '  用户改后新值  ',
+    });
+    expect(resolvedAtomic.ok).toBe(true);
+    expect(resolvedAtomic.field?.valueText).toBe('用户改后新值');
+    expect(resolvedAtomic.field?.authority).toBe('user_locked');
+    expect(resolvedAtomic.field?.confidence).toBe(1);
+
+    // AI-013: SQL NOT EXISTS excludes redacted targets even across >500 filler audit rows
+    const oldTarget = repo.addMemoryItem({
+      id: 'mem-far-forget',
+      memoryType: 'episodic',
+      domain: 'life',
+      title: '很久前创建的秘密',
+      content: '敏感明文ABC',
+    });
+    const insertFiller = db.prepare(`
+      INSERT INTO "memory_audit_log" (target_table, target_id, action, actor, before_json, after_json, reason, created_at)
+      VALUES ('memory_items', ?, 'update', 'ai', '{}', '{"ok":true}', 'filler', '2026-10-02T00:00:00.000Z')
+    `);
+    for (let i = 0; i < 520; i += 1) {
+      insertFiller.run(`filler-${i}`);
+    }
+    repo.forgetMemoryItem(oldTarget.id, '遗忘远端记录');
+    const filteredAudit = repo.listAuditLogs({
+      targetTable: 'memory_items',
+      targetId: oldTarget.id,
+      excludeRedactedHistory: true,
+      limit: 50,
+    });
+    expect(filteredAudit).toEqual([]);
 
     db.close();
   });

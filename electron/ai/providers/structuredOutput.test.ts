@@ -8,6 +8,7 @@ import {
   createSseDeltaFeeder,
   extractChatPlainText,
   extractChatPlainTextWithMeta,
+  extractResponsesOutputText,
   extractResponsesPlainTextWithMeta,
   parseChatCompletionsAgentStep,
   parseChatCompletionsStructuredBody,
@@ -266,6 +267,8 @@ describe('structured output streaming callback variant', () => {
       'data: {"choices":[{"delta":{"content":"{\\"ok\\""}}]}',
       '',
       'data: {"choices":[{"delta":{"content":":true}"}}]}',
+      '',
+      'data: [DONE]',
       '',
     ].join('\n');
     const collected = collectCallbacks();
@@ -798,5 +801,62 @@ describe('single-pass SSE accumulators (ChatCompletionsSseAccumulator & Response
     expect(() => respAcc.finalizeStructured({ requireStreamTerminator: true })).toThrow(
       ProviderStreamTruncatedError,
     );
+  });
+
+  it('AI-062 & AI-008 & AI-186: handles placeholder "{}" args, ignores refusal delta, joins multi-part output text, truncates SSE errors, rejects non-streaming truncated SSE, and deep-merges extra_content', () => {
+    const placeholderSse = [
+      'event: response.output_item.added',
+      'data: {"type":"response.output_item.added","output_index":0,"item":{"id":"fc_p","type":"function_call","call_id":"call_p","name":"task.create","arguments":"{}"}}',
+      '',
+      'event: response.function_call_arguments.delta',
+      'data: {"type":"response.function_call_arguments.delta","item_id":"fc_p","output_index":0,"delta":"{\\"title\\":\\"买菜\\"}"}',
+      '',
+      'event: response.completed',
+      'data: {"type":"response.completed","response":{"status":"completed"}}',
+      '',
+    ].join('\n');
+    const parsedPlaceholder = parseResponsesAgentStep(placeholderSse);
+    expect(parsedPlaceholder.toolCalls[0]?.argumentsParsed).toEqual({ title: '买菜' });
+
+    const refusalSse = [
+      'data: {"type":"response.refusal.delta","delta":"抱歉无法处理"}',
+      '',
+      'data: {"type":"response.output_text.delta","delta":"正常回答"}',
+      '',
+      'event: response.completed',
+      'data: {"type":"response.completed","response":{"status":"completed"}}',
+      '',
+    ].join('\n');
+    expect(parseResponsesAgentStep(refusalSse).text).toBe('正常回答');
+
+    expect(extractResponsesOutputText({
+      output: [
+        { type: 'message', content: [{ type: 'output_text', text: '第一段' }] },
+        { type: 'message', content: [{ type: 'output_text', text: '第二段' }] },
+      ],
+    })).toBe('第一段第二段');
+
+    expect(() => parseResponsesStructuredBodyWithMeta(
+      'event: response.output_text.delta\ndata: {"delta":"{\\"ok\\":true}"}\n\n',
+    )).toThrow(ProviderStreamTruncatedError);
+    expect(() => parseChatCompletionsStructuredBodyWithMeta(
+      'data: {"choices":[{"delta":{"content":"{\\"ok\\":true}"}}]}\n\n',
+    )).toThrow(ProviderStreamTruncatedError);
+
+    expect(() => parseChatCompletionsAgentStep(
+      `event: error\ndata: {"error":{"message":"fail Bearer sk-live-secret-1234567890 ${'x'.repeat(300)}"}}\n\n`,
+    )).toThrow(/\[REDACTED\]/);
+
+    const mergedStep = parseChatCompletionsAgentStep([
+      'data: {"choices":[{"delta":{"extra_content":{"google":{"thought_signature":"sig-1"}}}}]}',
+      '',
+      'data: {"choices":[{"delta":{"extra_content":{"google":{}}},"finish_reason":"stop"}]}',
+      '',
+      'data: [DONE]',
+      '',
+    ].join('\n'));
+    expect(mergedStep.extraContent).toEqual({
+      google: { thought_signature: 'sig-1' },
+    });
   });
 });

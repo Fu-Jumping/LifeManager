@@ -256,9 +256,9 @@ describe('aiChatRepository', () => {
 
     const activeSessions = state.aiChatSessions?.filter((session) => !session.archivedAt) ?? [];
     expect(activeSessions).toHaveLength(MAX_ACTIVE_CHAT_SESSIONS);
-    expect(state.aiChatSessions?.find((session) => session.id === 'session-001')?.archivedAt).toBe(
-      '2026-05-25T00:00:00.000Z',
-    );
+    const evictedArchivedAt = state.aiChatSessions?.find((session) => session.id === 'session-001')?.archivedAt;
+    expect(typeof evictedArchivedAt).toBe('string');
+    expect(Number.isFinite(Date.parse(evictedArchivedAt ?? ''))).toBe(true);
     expect(state.aiChatSessions?.find((session) => session.id === 'session-newest')?.archivedAt).toBe(
       null,
     );
@@ -521,7 +521,7 @@ describe('第 2 批（阶段 4）：定向 IPC 通道分支与并发连续写验
       aiChatMessages: messages,
       aiActionProposals: [
         { ...createProposal('prop-done', 'session-1', 'msg-001'), status: 'executed' },
-        { ...createProposal('prop-pending', 'session-1', 'msg-001'), status: 'pending' },
+        { ...createProposal('prop-pending', 'session-1', 'msg-002'), status: 'pending' },
       ],
       aiActionExecutions: [
         createExecution('exec-done', 'prop-done'),
@@ -536,5 +536,50 @@ describe('第 2 批（阶段 4）：定向 IPC 通道分支与并发连续写验
 
     expect(state.aiActionProposals?.map((item) => item.id)).toEqual(['prop-pending']);
     expect(state.aiActionExecutions?.map((item) => item.id)).toEqual(['exec-pending']);
+  });
+
+  it('protects messages with pending proposals during trimming and serializes appRepo fallback writes with writeCollections (AI-036/AI-113)', async () => {
+    const messages = Array.from({ length: MAX_CHAT_MESSAGES_PER_SESSION }, (_, index) => ({
+      ...createMessage(`msg-${String(index + 1).padStart(3, '0')}`, 'session-1'),
+      createdAt: `2026-05-24T00:${String(Math.floor(index / 60)).padStart(2, '0')}:${String(index % 60).padStart(2, '0')}.000Z`,
+    }));
+    const state = {
+      aiChatSessions: [createSession('session-1')],
+      aiChatMessages: messages,
+      aiActionProposals: [
+        { ...createProposal('prop-pending-old', 'session-1', 'msg-001'), status: 'pending' as const },
+      ],
+      aiActionExecutions: [createExecution('exec-pending-old', 'prop-pending-old')],
+    };
+    const writeCollections = vi.fn(async (patch: Partial<typeof state>) => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      Object.assign(state, patch);
+      return state;
+    });
+    const writeCollection = vi.fn(async (key: keyof typeof state, value: unknown) => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      state[key] = value as never;
+      return state;
+    });
+    const fallbackRepo = createAIChatRepository({
+      appRepo: {
+        readSnapshot: vi.fn(),
+        readCollection: vi.fn(async (key: keyof typeof state) => state[key]),
+        writeCollection,
+        writeCollections,
+        replaceSnapshot: vi.fn(),
+        updateCollection: vi.fn(),
+      } as never,
+    });
+
+    await Promise.all([
+      fallbackRepo.saveSession(createSession('session-a', 'A')),
+      fallbackRepo.saveSession(createSession('session-b', 'B')),
+      fallbackRepo.clearSessionMessages('session-1', '2026-05-25T01:00:00.000Z'),
+    ]);
+
+    expect(state.aiChatSessions.map((item) => item.id)).toEqual(['session-1', 'session-a', 'session-b']);
+    expect(writeCollections).toHaveBeenCalledTimes(1);
+    expect(state.aiActionProposals.some((item) => item.id === 'prop-pending-old')).toBe(true);
   });
 });

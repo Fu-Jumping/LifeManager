@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   isModelNativeToolUnsupported,
   resetAgentModelCapabilityCacheForTests,
+  resolveAgentModelToolProfile,
 } from '../../../src/shared/ai/agentModelCapabilities';
 import type { AgentToolDefinition } from '../agentToolTypes';
 import { createProviderRegistry, ProviderRunCancelledError } from '../providerRegistry';
@@ -413,6 +414,7 @@ describe('provider runAgentStep', () => {
     });
     expect(geminiResult.providerMeta).toEqual({
       providerPreset: 'gemini-openai',
+      model: 'gemini-2.5-flash',
       extraContent: { google: { thought_signature: 'msg-sig-2' } },
     });
 
@@ -554,14 +556,24 @@ describe('provider runAgentStep', () => {
     ]);
   });
 
-  it('auto-falls back to XML ReAct on HTTP 400 unsupported tools, filters split <tool_call> tags during streaming, and caches unsupported state', async () => {
+  it('auto-falls back to chat-completions then XML ReAct on HTTP 400 unsupported tools, filters split <tool_call> tags during streaming, and caches unsupported state', async () => {
     const fetchMock = vi
       .fn()
-      .mockImplementationOnce(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      .mockImplementationOnce(async (input: RequestInfo | URL, init?: RequestInit) => {
+        expect(String(input)).toContain('/responses');
         const body = JSON.parse(String(init?.body));
         expect(body.tools).toBeDefined();
         return createJsonResponse(400, {
           error: { message: 'Model does not support function calling tools' },
+        });
+      })
+      .mockImplementationOnce(async (input: RequestInfo | URL, init?: RequestInit) => {
+        // AI-063: try /chat/completions native tools before degrading to XML fallback
+        expect(String(input)).toContain('/chat/completions');
+        const body = JSON.parse(String(init?.body));
+        expect(body.tools).toBeDefined();
+        return createJsonResponse(422, {
+          error: { message: 'tools parameter is unsupported on this gateway' },
         });
       })
       .mockImplementationOnce(async (_input: RequestInfo | URL, init?: RequestInit) => {
@@ -637,7 +649,7 @@ describe('provider runAgentStep', () => {
       ],
     });
 
-    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(fetchMock).toHaveBeenCalledTimes(4);
     expect(step2.usedXmlFallback).toBe(true);
     expect(step2.text).toBe('没有任务。');
   });
@@ -769,7 +781,7 @@ describe('provider runAgentStep', () => {
       messages: [{ role: 'user', content: '仔细想' }],
     });
     expect(capturedBodies[3].enable_thinking).toBeUndefined();
-    expect(capturedBodies[3].reasoning_effort).toBe('high');
+    expect(capturedBodies[3].reasoning_effort).toBeUndefined();
 
     // Zhipu GLM-5 uses thinking: { type: 'disabled' }
     await provider.runAgentStep!({
@@ -1226,7 +1238,7 @@ describe('provider runAgentStep', () => {
     expect(orphanVisible).toBe('真正回答。');
     expect(orphanStep.text).toBe('真正回答。');
 
-    // 3. 围栏包裹 DSML 流式不留 ```xml 空壳并正常打捞工具调用
+    // 3. 围栏包裹 DSML 流式不留 ```xml 空壳；原生工具模式下不把 ```xml 示范块当作真实工具执行（AI-011）
     const fencedDeltas: string[] = [];
     const fencedStep = await provider.runAgentStep!({
       providerPreset: 'deepseek',
@@ -1242,7 +1254,62 @@ describe('provider runAgentStep', () => {
     });
     expect(fencedDeltas.join('')).toBe('先查一下。\n\n稍候。');
     expect(fencedDeltas.join('')).not.toContain('```');
-    expect(fencedStep.toolCalls[0]?.name).toBe('list_tasks');
+    expect(fencedStep.toolCalls).toEqual([]);
+  });
+
+  it('AI-063: does not mark probe model supported on salvaged markup, handles 501 fallback, and prefers chat-completions native tools before XML', async () => {
+    resetAgentModelCapabilityCacheForTests();
+    const fetchMock = vi
+      .fn()
+      // 1) Salvaged DSML text leak on probe model must NOT cache as supported
+      .mockResolvedValueOnce(createJsonResponse(200, {
+        output: [{
+          type: 'message',
+          content: [{ type: 'output_text', text: '<｜DSML｜invoke name="list_tasks">{"date":"2026-12-27"}</｜DSML｜invoke>' }],
+        }],
+      }))
+      // 2) /responses returns 501 tool-unsupported -> /chat/completions native tools succeeds
+      .mockResolvedValueOnce(createJsonResponse(501, {
+        error: { message: 'tools not supported on responses endpoint' },
+      }))
+      .mockResolvedValueOnce(createJsonResponse(200, {
+        choices: [{
+          finish_reason: 'tool_calls',
+          message: {
+            role: 'assistant',
+            content: '',
+            tool_calls: [{ id: 'c1', type: 'function', function: { name: 'list_tasks', arguments: '{"date":"2026-12-27"}' } }],
+          },
+        }],
+      }));
+
+    const provider = createOpenAICompatibleProvider({ fetchImpl: fetchMock as typeof fetch });
+    const salvaged = await provider.runAgentStep!({
+      providerPreset: 'new-api',
+      baseUrl: 'https://relay.example.com/v1',
+      model: 'probe-model-salvaged',
+      apiKey: 'sk-relay',
+      timeoutMs: 10_000,
+      systemPrompt: 'sys',
+      tools: SAMPLE_TOOLS,
+      messages: [{ role: 'user', content: '查任务' }],
+    });
+    expect(salvaged.salvagedFromTextMarkup).toBe(true);
+    expect(resolveAgentModelToolProfile('new-api', 'probe-model-salvaged', 'https://relay.example.com/v1').nativeToolsMode).toBe('probe');
+
+    const fallbackNative = await provider.runAgentStep!({
+      providerPreset: 'new-api',
+      baseUrl: 'https://relay.example.com/v1',
+      model: 'chat-native-only',
+      apiKey: 'sk-relay',
+      timeoutMs: 10_000,
+      systemPrompt: 'sys',
+      tools: SAMPLE_TOOLS,
+      messages: [{ role: 'user', content: '查任务' }],
+    });
+    expect(fallbackNative.surface).toBe('chat-completions');
+    expect(fallbackNative.usedXmlFallback).toBe(false);
+    expect(fallbackNative.toolCalls[0]?.name).toBe('list_tasks');
   });
 
   it('attaches stream_options.include_usage on streaming chat completions when supported and captures trailing usage chunk', async () => {

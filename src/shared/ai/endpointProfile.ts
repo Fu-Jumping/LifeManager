@@ -13,7 +13,7 @@ const OFFICIAL_HOST_MATCHERS: Partial<Record<
   deepseek: (url) => url.hostname === 'api.deepseek.com',
   'dashscope-qwen': (url) => url.hostname === 'dashscope.aliyuncs.com',
   'gemini-openai': (url) => url.hostname === 'generativelanguage.googleapis.com',
-  'moonshot-kimi': (url) => url.hostname === 'api.moonshot.cn',
+  'moonshot-kimi': (url) => url.hostname === 'api.moonshot.cn' || url.hostname === 'api.moonshot.ai',
   siliconflow: (url) => url.hostname === 'api.siliconflow.cn' || url.hostname === 'api.siliconflow.com',
   zhipu: (url) => url.hostname === 'open.bigmodel.cn',
 };

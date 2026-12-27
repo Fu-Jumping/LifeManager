@@ -7,6 +7,7 @@ import type {
   AIToolCallTrace,
 } from '../types/ai';
 import type {
+  AgentListPendingOptions,
   AgentPendingRunSummary,
   AgentRefreshPendingInput,
   AgentRefreshPendingResult,
@@ -40,7 +41,7 @@ import type {
 import type { AIChatStreamEvent } from '../types/aiStream';
 import {
   formatSkillLoadingStatus,
-  formatToolProgressStatus,
+  redactSensitiveText,
   toUserFriendlyErrorMessage,
 } from '../shared/ai/userFacingCopy';
 
@@ -166,9 +167,13 @@ const extractToolNameFromPayload = (payload: string): string => {
     if (typeof parsed.name === 'string' && parsed.name.trim()) {
       return parsed.name.trim();
     }
+    return '';
   }
   if (typeof parsed === 'string') {
     return parsed.trim();
+  }
+  if (Array.isArray(parsed) || trimmed.startsWith('{') || trimmed.startsWith('[')) {
+    return '';
   }
   return trimmed;
 };
@@ -210,28 +215,13 @@ const subscribeAgentRunStream = (
       }
       return;
     }
-    if (event.kind === 'tool-call-start') {
-      const toolName = extractToolNameFromPayload(event.payload);
+    if (event.kind === 'tool-call-start' || event.kind === 'tool-call-result') {
+      // 进度文案统一由 streamDeltaPump 维护，避免重复派发 status 事件引发多余刷新（AI-116）。
+      extractToolNameFromPayload(event.payload);
       streamHandle?.onDelta?.(event);
-      streamHandle?.onDelta?.({
-        runId: event.runId || runId,
-        kind: 'status',
-        payload: formatToolProgressStatus(toolName),
-        at: event.at,
-        ...(event.stepIndex !== undefined ? { stepIndex: event.stepIndex } : {}),
-      });
-      return;
     }
-    if (event.kind === 'tool-call-result') {
-      streamHandle?.onDelta?.(event);
-      streamHandle?.onDelta?.({
-        runId: event.runId || runId,
-        kind: 'status',
-        payload: '正在整理结果…',
-        at: event.at,
-        ...(event.stepIndex !== undefined ? { stepIndex: event.stepIndex } : {}),
-      });
-    }
+    // 其余流事件（error / done / proposal-created / ui-artifact-open / ui-state-snapshot / ui-state-delta）
+    // 由终态 AgentRunResult 统一收敛，此处不重复透传。
   });
   const safeUnsub = () => {
     if (unsubscribed) return;
@@ -248,19 +238,33 @@ const mapToolTraceToChatTrace = (
 ): AIToolCallTrace[] =>
   toolTrace.map((item) => {
     const status = TOOL_STATUS_MAP[item.status] ?? 'failed';
+    const startedAt =
+      typeof item.startedAt === 'string' && item.startedAt.trim()
+        ? item.startedAt.trim()
+        : createdAt;
     const finishedAt = item.status === 'awaiting_approval'
       ? undefined
-      : computeOffsetIso(createdAt, item.durationMs);
+      : (
+          typeof item.finishedAt === 'string' && item.finishedAt.trim()
+            ? item.finishedAt.trim()
+            : computeOffsetIso(startedAt, item.durationMs)
+        );
+    const argumentSummary = item.argumentSummary
+      ? redactSensitiveText(item.argumentSummary)
+      : undefined;
+    const resultSummary = item.resultSummary
+      ? redactSensitiveText(item.resultSummary)
+      : undefined;
 
     return {
       id: item.toolCallId,
       toolName: item.toolName,
       status,
-      startedAt: createdAt,
+      startedAt,
       ...(typeof item.step === 'number' && Number.isFinite(item.step) ? { step: item.step } : {}),
       ...(finishedAt ? { finishedAt } : {}),
-      ...(item.argumentSummary ? { argumentSummary: item.argumentSummary } : {}),
-      ...(item.resultSummary ? { resultSummary: item.resultSummary } : {}),
+      ...(argumentSummary ? { argumentSummary } : {}),
+      ...(resultSummary ? { resultSummary } : {}),
       ...(item.errorMessage
         ? { errorMessage: toUserFriendlyErrorMessage(item.errorMessage, '操作未能完成') }
         : {}),
@@ -491,11 +495,14 @@ export const mapAgentRunResultToChatTurn = (
   ) {
     pendingRun = {
       runId: result.runId,
-      sessionId: result.sessionId || sessionId,
-      assistantMessageId: result.assistantMessageId || assistantMessageId,
+      sessionId,
+      assistantMessageId,
       status: 'awaiting_approval',
       pendingActions: result.pendingActions,
-      expiresAt: computeOffsetIso(createdAt, DEFAULT_PENDING_RUN_TTL_MS),
+      expiresAt:
+        typeof result.pendingExpiresAt === 'string' && result.pendingExpiresAt.trim()
+          ? result.pendingExpiresAt.trim()
+          : computeOffsetIso(createdAt, DEFAULT_PENDING_RUN_TTL_MS),
       createdAt,
       updatedAt: createdAt,
     };
@@ -612,7 +619,16 @@ export const rejectAgentRun = async (input: AgentRejectInput): Promise<AgentReje
       message: '当前环境暂不支持 AI 助手自动执行功能',
     };
   }
-  return api.aiAgentReject(input);
+  try {
+    return await api.aiAgentReject(input);
+  } catch (error) {
+    return {
+      ok: false,
+      runId: input.runId,
+      status: 'status_mismatch',
+      message: toUserFriendlyErrorMessage(error, '取消待确认操作失败，请稍后重试'),
+    };
+  }
 };
 
 export const refreshPendingAgentRun = async (
@@ -627,17 +643,37 @@ export const refreshPendingAgentRun = async (
       message: '当前环境暂不支持刷新待确认操作',
     };
   }
-  return api.aiAgentRefreshPending(input);
+  try {
+    return await api.aiAgentRefreshPending(input);
+  } catch (error) {
+    return {
+      ok: false,
+      runId: input.runId,
+      status: 'error',
+      message: toUserFriendlyErrorMessage(error, '刷新待确认操作失败，请稍后重试'),
+    };
+  }
 };
 
 export const listPendingAgentRuns = async (
   sessionId?: string,
+  options?: AgentListPendingOptions,
 ): Promise<AgentPendingRunSummary[]> => {
   const api = getElectronApi();
   if (!api || typeof api.aiAgentListPending !== 'function') {
     return [];
   }
-  return api.aiAgentListPending(sessionId);
+  const normalizedOptions =
+    options && typeof options.incognito === 'boolean'
+      ? { incognito: options.incognito }
+      : undefined;
+  try {
+    return normalizedOptions
+      ? await api.aiAgentListPending(sessionId, normalizedOptions)
+      : await api.aiAgentListPending(sessionId);
+  } catch {
+    return [];
+  }
 };
 
 export const undoAgentActionViaBridge = async (
@@ -650,7 +686,14 @@ export const undoAgentActionViaBridge = async (
       message: '当前环境暂不支持撤销该操作',
     };
   }
-  return api.aiAgentUndo(input);
+  try {
+    return await api.aiAgentUndo(input);
+  } catch (error) {
+    return {
+      ok: false,
+      message: toUserFriendlyErrorMessage(error, '撤销该操作失败，请稍后重试'),
+    };
+  }
 };
 
 export const getMemoryCenterSnapshot = async (
@@ -660,7 +703,11 @@ export const getMemoryCenterSnapshot = async (
   if (!api || typeof api.aiMemoryGetSnapshot !== 'function') {
     return null;
   }
-  return api.aiMemoryGetSnapshot(query);
+  try {
+    return await api.aiMemoryGetSnapshot(query);
+  } catch (error) {
+    throw new Error(toUserFriendlyErrorMessage(error, '读取个人画像与记忆失败'));
+  }
 };
 
 export const upsertProfileFieldViaBridge = async (
@@ -670,7 +717,11 @@ export const upsertProfileFieldViaBridge = async (
   if (!api || typeof api.aiProfileUpsert !== 'function') {
     return { ok: false, error: '当前环境暂不支持个人画像与记忆功能' };
   }
-  return api.aiProfileUpsert(req);
+  try {
+    return await api.aiProfileUpsert(req);
+  } catch (error) {
+    return { ok: false, error: toUserFriendlyErrorMessage(error, '保存个人偏好失败，请稍后重试') };
+  }
 };
 
 export const setProfileLockViaBridge = async (
@@ -680,7 +731,11 @@ export const setProfileLockViaBridge = async (
   if (!api || typeof api.aiProfileSetLock !== 'function') {
     return { ok: false, error: '当前环境暂不支持个人画像与记忆功能' };
   }
-  return api.aiProfileSetLock(req);
+  try {
+    return await api.aiProfileSetLock(req);
+  } catch (error) {
+    return { ok: false, error: toUserFriendlyErrorMessage(error, '更新画像锁定状态失败，请稍后重试') };
+  }
 };
 
 export const resolveProfileProposalViaBridge = async (
@@ -696,7 +751,17 @@ export const resolveProfileProposalViaBridge = async (
       field: null,
     };
   }
-  return api.aiProfileResolveProposal(req);
+  try {
+    return await api.aiProfileResolveProposal(req);
+  } catch (error) {
+    return {
+      ok: false,
+      reason: 'error',
+      error: toUserFriendlyErrorMessage(error, '处理画像更新建议失败，请稍后重试'),
+      proposal: null,
+      field: null,
+    };
+  }
 };
 
 export const updateMemoryItemViaBridge = async (
@@ -706,7 +771,11 @@ export const updateMemoryItemViaBridge = async (
   if (!api || typeof api.aiMemoryUpdate !== 'function') {
     return { ok: false, error: '当前环境暂不支持个人画像与记忆功能' };
   }
-  return api.aiMemoryUpdate(req);
+  try {
+    return await api.aiMemoryUpdate(req);
+  } catch (error) {
+    return { ok: false, error: toUserFriendlyErrorMessage(error, '更新长期记忆失败，请稍后重试') };
+  }
 };
 
 export const forgetMemoryItemViaBridge = async (
@@ -716,7 +785,15 @@ export const forgetMemoryItemViaBridge = async (
   if (!api || typeof api.aiMemoryForget !== 'function') {
     return { ok: false, forgotten: false, error: '当前环境暂不支持个人画像与记忆功能' };
   }
-  return api.aiMemoryForget(req);
+  try {
+    return await api.aiMemoryForget(req);
+  } catch (error) {
+    return {
+      ok: false,
+      forgotten: false,
+      error: toUserFriendlyErrorMessage(error, '遗忘长期记忆失败，请稍后重试'),
+    };
+  }
 };
 
 export const restoreMemoryItemViaBridge = async (
@@ -726,7 +803,15 @@ export const restoreMemoryItemViaBridge = async (
   if (!api || typeof api.aiMemoryRestore !== 'function') {
     return { ok: false, restored: false, error: '当前环境暂不支持恢复记忆功能' };
   }
-  return api.aiMemoryRestore(req);
+  try {
+    return await api.aiMemoryRestore(req);
+  } catch (error) {
+    return {
+      ok: false,
+      restored: false,
+      error: toUserFriendlyErrorMessage(error, '恢复长期记忆失败，请稍后重试'),
+    };
+  }
 };
 
 export const consolidateMemoriesViaBridge = async (
@@ -736,5 +821,9 @@ export const consolidateMemoriesViaBridge = async (
   if (!api || typeof api.aiMemoryConsolidate !== 'function') {
     return null;
   }
-  return api.aiMemoryConsolidate(req);
+  try {
+    return await api.aiMemoryConsolidate(req);
+  } catch (error) {
+    throw new Error(toUserFriendlyErrorMessage(error, '整理沉淀记忆失败'));
+  }
 };

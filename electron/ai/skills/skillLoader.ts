@@ -947,19 +947,28 @@ export const deserializeRunSkillState = (
   if (rawAllowed instanceof Set || Array.isArray(rawAllowed)) {
     const entries = [...rawAllowed].filter((item): item is string => typeof item === 'string');
     if (catalog && activeNames.length > 0) {
-      const { allKnownInCatalog, anyDeclaredGuardrail } = recomputeAllowedToolsFromCatalog(
+      const { allKnownInCatalog, anyDeclaredGuardrail, recomputed } = recomputeAllowedToolsFromCatalog(
         activeNames,
         catalog,
       );
-      effectiveAllowedTools = allKnownInCatalog && !anyDeclaredGuardrail
-        ? null
-        : new Set(entries);
+      if (anyDeclaredGuardrail && recomputed) {
+        effectiveAllowedTools = new Set(entries.filter((tool) => recomputed.has(tool)));
+      } else {
+        effectiveAllowedTools = allKnownInCatalog && !anyDeclaredGuardrail
+          ? null
+          : new Set(entries);
+      }
     } else {
       effectiveAllowedTools = new Set(entries);
     }
-  } else if (rawAllowed && typeof rawAllowed === 'object' && catalog) {
-    // 兼容早期把 Set 直接 JSON.stringify 成 `{}` 的历史检查点：仅按已激活护栏技能重新计算权限交集。
-    effectiveAllowedTools = recomputeAllowedToolsFromCatalog(activeNames, catalog).recomputed;
+  } else if (catalog && activeNames.length > 0) {
+    // 兼容 null/undefined 或早期把 Set 直接 JSON.stringify 成 `{}` 的历史检查点：
+    // 只要存在已激活护栏技能，就按护栏声明重新计算权限交集，防止丢失只读收窄。
+    const { anyDeclaredGuardrail, recomputed } = recomputeAllowedToolsFromCatalog(
+      activeNames,
+      catalog,
+    );
+    effectiveAllowedTools = anyDeclaredGuardrail ? recomputed : null;
   }
 
   const emotionLevel = typeof obj.emotionLevel === 'string'

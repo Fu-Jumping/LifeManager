@@ -111,12 +111,29 @@ const resolveConversationGroupKey = (session: AIChatSession, now: Date): Convers
   return 'earlier';
 };
 
+const parseIsoTimestamp = (value: string | undefined): number => {
+  if (!value) {
+    return 0;
+  }
+  const parsed = Date.parse(value);
+  return Number.isNaN(parsed) ? 0 : parsed;
+};
+
+const compareIsoDesc = (left: string | undefined, right: string | undefined): number => {
+  const diff = parseIsoTimestamp(right) - parseIsoTimestamp(left);
+  if (diff !== 0) {
+    return diff;
+  }
+  return (right || '').localeCompare(left || '');
+};
+
 const compareSessionUpdatedDesc = (left: AIChatSession, right: AIChatSession): number =>
-  (right.updatedAt || right.createdAt).localeCompare(left.updatedAt || left.createdAt);
+  compareIsoDesc(left.updatedAt || left.createdAt, right.updatedAt || right.createdAt);
 
 const comparePinnedSessionDesc = (left: AIChatSession, right: AIChatSession): number =>
-  (right.pinnedAt || right.updatedAt || right.createdAt).localeCompare(
+  compareIsoDesc(
     left.pinnedAt || left.updatedAt || left.createdAt,
+    right.pinnedAt || right.updatedAt || right.createdAt,
   ) || compareSessionUpdatedDesc(left, right);
 
 /** 列表分组：置顶优先（按 pinnedAt 倒序），其余按 今天/昨天/最近 7 天/更早 分组并按 updatedAt 倒序，空组不出现。 */

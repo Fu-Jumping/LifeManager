@@ -331,4 +331,73 @@ describe('UserOptionsModal AI settings - API Key 自动保存与回填', () => {
     fireEvent.click(await screen.findByTestId('ai-settings-clear-api-key-confirm'));
     expect(onAiKeyClearClick).toHaveBeenCalledTimes(1);
   });
+
+  it('AI-045 & AI-131: uses persisted confirmedEndpoint on reopen, pauses autosave and prompts on close when unconfirmed, and warns on decryptFailed', async () => {
+    const { aiListModels: aiListModelsMock } = userOptionsAiSettingsMocks;
+    aiSecretReadMock.mockResolvedValueOnce({
+      apiKey: 'sk-old-openai-key',
+      status: {
+        hasKey: true,
+        storageMode: 'safe-storage',
+        canPersist: true,
+        secretVersion: 5,
+        confirmedEndpoint: {
+          providerPreset: 'deepseek',
+          endpointKey: 'https://api.deepseek.com/v1',
+        },
+      },
+    });
+    const onClose = vi.fn();
+    const { unmount } = render(
+      <AntdApp>
+        <UserOptionsModal visible onClose={onClose} initialTab="ai" />
+      </AntdApp>,
+    );
+
+    const apiKeyInput = await screen.findByLabelText('API Key');
+    expect(await screen.findByTestId('ai-endpoint-key-confirm-hint')).toBeInTheDocument();
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+    expect(aiListModelsMock).not.toHaveBeenCalled();
+
+    // 未确认新端点时，输入草稿不触发 450ms 自动保存，关闭弹窗需二次确认
+    fireEvent.change(apiKeyInput, { target: { value: 'sk-new-openai-key' } });
+    await flushAiKeyAutosave();
+    expect(aiSecretSaveMock).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: '关闭弹窗' }));
+    expect((await screen.findAllByText('密钥有未保存更改，是否直接关闭？')).length).toBeGreaterThan(0);
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '继续编辑' }));
+
+    // 显式点击「保存密钥」后才带新端点绑定落盘
+    fireEvent.click(screen.getByTestId('ai-settings-save-api-key'));
+    await waitFor(() => {
+      expect(aiSecretSaveMock).toHaveBeenCalledWith('sk-new-openai-key', {
+        providerPreset: 'openai',
+        endpointKey: 'https://api.openai.com/v1',
+      });
+    });
+    unmount();
+
+    // decryptFailed 场景显式给出温和提示而非「尚未保存 API Key」
+    aiSecretReadMock.mockResolvedValueOnce({
+      apiKey: null,
+      status: {
+        hasKey: false,
+        storageMode: 'safe-storage',
+        canPersist: true,
+        secretVersion: 5,
+        decryptFailed: true,
+      },
+    });
+    render(
+      <AntdApp>
+        <UserOptionsModal visible onClose={vi.fn()} initialTab="ai" />
+      </AntdApp>,
+    );
+    expect(await screen.findByText(/暂时无法解密/)).toBeInTheDocument();
+    expect(screen.queryByText('当前设备尚未保存 API Key。')).not.toBeInTheDocument();
+  });
 });

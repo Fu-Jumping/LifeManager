@@ -2363,4 +2363,276 @@ describe('ChatMessageList 边界与极限加固（单调计时 / 流式渐入 / 
     expect(screen.getByText('长对话第 0 条')).toBeInTheDocument();
     expect(screen.queryByTestId('ai-chat-load-earlier')).not.toBeInTheDocument();
   });
+
+  it('reveals asynchronously arriving awaiting_approval run on earlier history messages (AI-120)', () => {
+    const messages: AIChatMessage[] = Array.from({ length: 70 }, (_, idx) => ({
+      id: `p-msg-${idx}`,
+      sessionId: 'sess-pending-async',
+      role: idx % 2 === 0 ? 'user' : 'assistant',
+      createdAt: `2026-12-27T09:${String(idx % 60).padStart(2, '0')}:00.000Z`,
+      status: 'complete',
+      text: `异步审批测试第 ${idx} 条`,
+      blocks: [{ kind: 'text', text: `异步审批测试第 ${idx} 条` }],
+    }));
+
+    const { rerender } = render(
+      <ChatMessageList
+        {...baseProps}
+        messages={messages}
+        pendingAgentRuns={[]}
+        onInspect={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByText('异步审批测试第 5 条')).not.toBeInTheDocument();
+
+    const lateRun = {
+      runId: 'run-late-pending',
+      sessionId: 'sess-pending-async',
+      assistantMessageId: 'p-msg-5',
+      status: 'awaiting_approval' as const,
+      createdAt: '2026-12-27T09:05:00.000Z',
+      updatedAt: '2026-12-27T09:05:00.000Z',
+      expiresAt: '2099-12-31T00:00:00.000Z',
+      pendingActions: [
+        {
+          toolCallId: 'tc-late-1',
+          toolName: 'task.create',
+          riskTier: 'tier_b' as const,
+          label: '晚到待审批操作',
+          summary: '应立即自动展开可见',
+          args: { title: '复习' },
+          expectedVersions: [],
+          idempotencyKey: 'idem-late-1',
+        },
+      ],
+    };
+
+    rerender(
+      <ChatMessageList
+        {...baseProps}
+        messages={messages}
+        pendingAgentRuns={[lateRun]}
+        onInspect={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText('异步审批测试第 5 条')).toBeInTheDocument();
+    expect(screen.getByTestId('ai-agent-pending-approval-run-late-pending')).toBeInTheDocument();
+  });
+
+  it('offers collapsing back to recent 80 messages after expanding long conversation (AI-121)', () => {
+    const messages: AIChatMessage[] = Array.from({ length: 95 }, (_, idx) => ({
+      id: `col-msg-${idx}`,
+      sessionId: 'sess-collapse-80',
+      role: idx % 2 === 0 ? 'user' : 'assistant',
+      createdAt: `2026-12-27T09:${String(idx % 60).padStart(2, '0')}:00.000Z`,
+      status: 'complete',
+      text: `收起历史测试第 ${idx} 条`,
+      blocks: [{ kind: 'text', text: `收起历史测试第 ${idx} 条` }],
+    }));
+
+    render(
+      <ChatMessageList
+        {...baseProps}
+        messages={messages}
+        onInspect={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByTestId('ai-chat-collapse-earlier')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('ai-chat-load-earlier'));
+    expect(screen.getByTestId('ai-chat-collapse-earlier')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('ai-chat-collapse-earlier'));
+    expect(screen.queryByText('收起历史测试第 0 条')).not.toBeInTheDocument();
+    expect(screen.getByText('收起历史测试第 94 条')).toBeInTheDocument();
+  });
+
+  it('disables CompletedActionsCard undo and undo-all when busy is true (AI-030)', () => {
+    const onUndoExecution = vi.fn();
+    const onUndoMultipleExecutions = vi.fn();
+    const executions: AIActionExecution[] = [
+      {
+        id: 'exec-busy-1',
+        proposalId: 'agent-call:b1',
+        sessionId: 's-busy',
+        messageId: 'm-busy',
+        executedAt: '2026-12-27T09:00:00.000Z',
+        executor: 'auto',
+        commandName: 'task.create',
+        resultSummary: '已创建任务一',
+        undoAvailable: true,
+      },
+      {
+        id: 'exec-busy-2',
+        proposalId: 'agent-call:b2',
+        sessionId: 's-busy',
+        messageId: 'm-busy',
+        executedAt: '2026-12-27T09:00:01.000Z',
+        executor: 'auto',
+        commandName: 'task.create',
+        resultSummary: '已创建任务二',
+        undoAvailable: true,
+      },
+    ];
+    const message: AIChatMessage = {
+      id: 'm-busy',
+      sessionId: 's-busy',
+      role: 'assistant',
+      createdAt: '2026-12-27T09:00:02.000Z',
+      status: 'complete',
+      text: '已完成两项操作',
+      blocks: [{ kind: 'text', text: '已完成两项操作' }],
+    };
+
+    render(
+      <ChatMessageList
+        {...baseProps}
+        messages={[message]}
+        executions={executions}
+        busy
+        onUndoExecution={onUndoExecution}
+        onUndoMultipleExecutions={onUndoMultipleExecutions}
+        onInspect={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByTestId('ai-completed-actions-undo-all')).toBeDisabled();
+    expect(screen.getByTestId('ai-completed-action-undo-exec-busy-1')).toBeDisabled();
+    expect(screen.getByTestId('ai-completed-action-undo-exec-busy-2')).toBeDisabled();
+    fireEvent.click(screen.getByTestId('ai-completed-actions-undo-all'));
+    fireEvent.click(screen.getByTestId('ai-completed-action-undo-exec-busy-1'));
+    expect(onUndoMultipleExecutions).not.toHaveBeenCalled();
+    expect(onUndoExecution).not.toHaveBeenCalled();
+  });
+
+  it('supports multiple selection, IME guard, double-click guard in ClarificationCard, and sibling undo mutex in ExecutionCard (AI-176)', () => {
+    const onAnswer = vi.fn();
+    const onUndo = vi.fn();
+    const executions: AIActionExecution[] = [
+      {
+        id: 'ex-m-1',
+        proposalId: 'p-m-1',
+        executedAt: '2026-12-27T09:00:00.000Z',
+        executor: 'user-confirmed',
+        commandName: 'task.create',
+        resultSummary: '旧式执行一',
+        undoAvailable: true,
+      },
+      {
+        id: 'ex-m-2',
+        proposalId: 'p-m-2',
+        executedAt: '2026-12-27T09:00:01.000Z',
+        executor: 'user-confirmed',
+        commandName: 'task.create',
+        resultSummary: '旧式执行二',
+        undoAvailable: true,
+      },
+    ];
+    const message: AIChatMessage = {
+      id: 'm-cards-176',
+      sessionId: 's-176',
+      role: 'assistant',
+      createdAt: '2026-12-27T09:00:02.000Z',
+      status: 'complete',
+      text: '请确认',
+      blocks: [
+        {
+          kind: 'clarification',
+          questions: [
+            {
+              id: 'q-multi-1',
+              question: '你想优先做哪些？',
+              selectionMode: 'multiple',
+              options: [
+                { id: 'opt-a', label: '复习数学', contextAppend: '复习数学' },
+                { id: 'opt-b', label: '背英语单词', contextAppend: '背英语单词' },
+              ],
+            },
+          ],
+        },
+        {
+          kind: 'execution-status',
+          executionIds: ['ex-m-1', 'ex-m-2'],
+        },
+      ],
+    };
+
+    render(
+      <ChatMessageList
+        {...baseProps}
+        messages={[message]}
+        executions={executions}
+        busyExecutionIds={new Set(['ex-m-1'])}
+        onAnswerClarification={onAnswer}
+        onUndoExecution={onUndo}
+        onInspect={vi.fn()}
+      />,
+    );
+
+    // 多选模式点击选项不会立即提交
+    fireEvent.click(screen.getByRole('button', { name: '复习数学' }));
+    fireEvent.click(screen.getByRole('button', { name: '背英语单词' }));
+    expect(onAnswer).not.toHaveBeenCalled();
+
+    // IME 合成期 Enter 不提交
+    const input = screen.getByLabelText('补充回答 你想优先做哪些？');
+    fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 });
+    expect(onAnswer).not.toHaveBeenCalled();
+
+    // 同一帧连点提交仅调用一次
+    const submitBtn = screen.getByRole('button', { name: '提交补充' });
+    submitBtn.click();
+    submitBtn.click();
+    expect(onAnswer).toHaveBeenCalledTimes(1);
+    expect(onAnswer).toHaveBeenCalledWith({
+      questionId: 'q-multi-1',
+      text: '复习数学、背英语单词',
+    });
+
+    // 同消息内任一执行撤销中时，兄弟 ExecutionCard 的撤销按钮也禁用
+    const undoButtons = screen.getAllByRole('button', { name: '撤销' });
+    expect(undoButtons).toHaveLength(2);
+    expect(undoButtons[0]).toBeDisabled();
+    expect(undoButtons[1]).toBeDisabled();
+  });
+
+  it('shows expand button when thinking text exceeds tail limit even if height is 0, deduplicates warning keys, and guards non-string metrics (AI-179, AI-180)', () => {
+    const longThinking = 'a'.repeat(2100);
+    const message: AIChatMessage = {
+      id: 'm-179-180',
+      sessionId: 's-179',
+      role: 'assistant',
+      createdAt: '2026-12-27T09:00:00.000Z',
+      status: 'complete',
+      text: '正文仍可正常展示',
+      metrics: [
+        { label: 12 as unknown as string, value: '坏指标' },
+        { label: '有效', value: null as unknown as string },
+        { label: '完成', value: '3 项' },
+      ],
+      blocks: [
+        { kind: 'thinking', text: longThinking },
+        { kind: 'text', text: '正文仍可正常展示' },
+        { kind: 'warning', warnings: ['重复提示', '重复提示'] },
+      ],
+    };
+
+    const { container } = render(
+      <ChatMessageList
+        {...baseProps}
+        messages={[message]}
+        onInspect={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText('正文仍可正常展示')).toBeInTheDocument();
+    expect(screen.getAllByText('重复提示')).toHaveLength(2);
+    const traceToggle = container.querySelector('.aiwb-trace__toggle') as HTMLButtonElement | null;
+    if (traceToggle) {
+      fireEvent.click(traceToggle);
+    }
+    expect(screen.getByRole('button', { name: '展开全部思考内容' })).toBeInTheDocument();
+  });
 });

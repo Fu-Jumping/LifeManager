@@ -186,4 +186,88 @@ describe('useAIChatModelOptions', () => {
     });
     expect(result.current.models).toEqual([{ id: 'fresh-model', label: 'fresh-model' }]);
   });
+
+  it('AI-042: invalidates in-flight request when switching to a cached provider', async () => {
+    let resolveSlowA: (value: AIModelDiscoveryResult) => void = () => {};
+    let call = 0;
+    const service = createService(() => {
+      call += 1;
+      if (call === 1) {
+        // 先为渠道 B 写入新鲜缓存
+        return Promise.resolve(createResult({
+          models: [{ id: 'provider-b-model', label: 'provider-b-model' }],
+        }));
+      }
+      // 渠道 A 的慢请求
+      return new Promise<AIModelDiscoveryResult>((resolve) => {
+        resolveSlowA = resolve;
+      });
+    });
+
+    const { result, rerender } = renderHook(
+      ({ preset, baseUrl }: { preset: string; baseUrl: string }) => useAIChatModelOptions(
+        { providerPreset: preset, baseUrl, secretVersion: 1, enabled: true },
+        { service },
+      ),
+      { initialProps: { preset: 'openai', baseUrl: 'https://api.openai.com/v1' } },
+    );
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.models).toEqual([{ id: 'provider-b-model', label: 'provider-b-model' }]);
+
+    // 切到慢渠道 A：切换瞬间必须清空上一渠道模型列表
+    rerender({ preset: 'siliconflow', baseUrl: 'https://api.siliconflow.cn/v1' });
+    expect(result.current.models).toEqual([]);
+    expect(result.current.loading).toBe(true);
+
+    // 切回已有新鲜缓存的渠道 B：应立即展示 B 模型并作废 A 的在途请求
+    rerender({ preset: 'openai', baseUrl: 'https://api.openai.com/v1' });
+    expect(result.current.loading).toBe(false);
+    expect(result.current.models).toEqual([{ id: 'provider-b-model', label: 'provider-b-model' }]);
+
+    await act(async () => {
+      resolveSlowA(createResult({
+        models: [{ id: 'provider-a-stale', label: 'provider-a-stale' }],
+      }));
+    });
+    expect(result.current.models).toEqual([{ id: 'provider-b-model', label: 'provider-b-model' }]);
+  });
+
+  it('AI-042: clears previous provider models when next provider throws and invalidates on unmount', async () => {
+    let resolveUnmounted: (value: AIModelDiscoveryResult) => void = () => {};
+    let call = 0;
+    const service = createService(() => {
+      call += 1;
+      if (call === 1) {
+        return Promise.resolve(createResult({
+          models: [{ id: 'provider-a-model', label: 'provider-a-model' }],
+        }));
+      }
+      if (call === 2) {
+        return Promise.reject(new Error('network fail'));
+      }
+      return new Promise<AIModelDiscoveryResult>((resolve) => {
+        resolveUnmounted = resolve;
+      });
+    });
+
+    const { result, rerender, unmount } = renderHook(
+      ({ preset, baseUrl }: { preset: string; baseUrl: string }) => useAIChatModelOptions(
+        { providerPreset: preset, baseUrl, secretVersion: 1, enabled: true },
+        { service },
+      ),
+      { initialProps: { preset: 'openai', baseUrl: 'https://api.openai.com/v1' } },
+    );
+    await waitFor(() => expect(result.current.models).toHaveLength(1));
+
+    rerender({ preset: 'siliconflow', baseUrl: 'https://api.siliconflow.cn/v1' });
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.error).toBe('模型列表获取失败，请检查网络或配置');
+    expect(result.current.models).toEqual([]);
+
+    rerender({ preset: 'deepseek', baseUrl: 'https://api.deepseek.com/v1' });
+    unmount();
+    await act(async () => {
+      resolveUnmounted(createResult({ models: [{ id: 'late-after-unmount', label: 'late-after-unmount' }] }));
+    });
+  });
 });

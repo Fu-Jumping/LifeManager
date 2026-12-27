@@ -1446,7 +1446,11 @@ export const createExternalAgentLeaseManager = (
       };
     }
 
-    if (riskLevel === 'R3' || request.context.dryRun !== true) {
+    if (
+      riskLevel === 'R3'
+      || request.context.dryRun !== true
+      || (request.context.scope === 'read' && (riskLevel === 'R1' || riskLevel === 'R2'))
+    ) {
       try {
         assertScopeAllowsExecution(riskLevel, request.context.scope);
       } catch (error) {

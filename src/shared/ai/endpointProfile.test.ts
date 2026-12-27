@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { resolveAIEndpointProfile } from './endpointProfile';
+import { AI_PROVIDER_PRESETS } from './providerPresets';
 
 describe('resolveAIEndpointProfile', () => {
   it('keeps official tier for matching official endpoints', () => {
@@ -32,5 +33,31 @@ describe('resolveAIEndpointProfile', () => {
       warnings: [],
       normalizedBaseUrl: 'https://open.bigmodel.cn/api/paas/v4',
     });
+  });
+
+  it('keeps official tier for both moonshot-kimi official hosts (AI-009)', () => {
+    expect(resolveAIEndpointProfile('moonshot-kimi', 'https://api.moonshot.ai/v1')).toEqual({
+      endpointTier: 'official',
+      warnings: [],
+      normalizedBaseUrl: 'https://api.moonshot.ai/v1',
+    });
+    expect(resolveAIEndpointProfile('moonshot-kimi', 'https://api.moonshot.cn/v1')).toEqual({
+      endpointTier: 'official',
+      warnings: [],
+      normalizedBaseUrl: 'https://api.moonshot.cn/v1',
+    });
+  });
+
+  it('recognizes defaultBaseUrl of every official provider preset as official with no warnings (AI-009)', () => {
+    const officialPresets = AI_PROVIDER_PRESETS.filter(
+      (preset) => preset.endpointTier === 'official' && preset.defaultBaseUrl,
+    );
+    expect(officialPresets.length).toBeGreaterThan(0);
+
+    for (const preset of officialPresets) {
+      const profile = resolveAIEndpointProfile(preset.id, preset.defaultBaseUrl);
+      expect(profile.endpointTier, `${preset.id} (${preset.defaultBaseUrl})`).toBe('official');
+      expect(profile.warnings, `${preset.id} (${preset.defaultBaseUrl})`).toEqual([]);
+    }
   });
 });

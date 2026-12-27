@@ -9,8 +9,14 @@ import {
 import type { DBData, ProgressRecord, Task } from '../../../../src/types';
 import { clampDaysCount } from '../../../../src/utils/dayCountProgress';
 import { formatLogicalDate, normalizeDayStartHour } from '../../../../src/utils/logicalDate';
-import { fromMinutes, toMinutes } from '../../../../src/utils/progressTime';
+import {
+  fromMinutes,
+  isSafeProgressValue,
+  MAX_SAFE_PROGRESS_VALUE,
+  toMinutes,
+} from '../../../../src/utils/progressTime';
 import { containsSensitiveCredential } from '../../memory/memoryGuards';
+import { resolveLogicalTodayDate } from '../readTools';
 import {
   blockedOutcome,
   buildObjectSchema,
@@ -161,10 +167,66 @@ export const createProgressWriteTools = (
       }
 
       const resolvedTaskId = task.id;
-      const date = (args.date as string | undefined)
-        ?? resolveDefaultDate(ctx, nowIso, snapshot.settings?.schedule?.dayStartHour);
+      const dayStartHour = normalizeDayStartHour(snapshot.settings?.schedule?.dayStartHour);
+      const logicalToday = resolveLogicalTodayDate(ctx.nowIso, nowIso, dayStartHour);
+      const date = (args.date as string | undefined) ?? logicalToday;
       const mode = args.mode as 'delta' | 'absolute';
       const value = args.value as number;
+
+      if (date > logicalToday) {
+        return {
+          ok: false,
+          outcome: blockedOutcome('invalid_args', `不能记录未来日期（${date}）的进度，当前逻辑日期为 ${logicalToday}`, true),
+        };
+      }
+      const configSnap = task.progressConfig;
+      const isTimeSnap = configSnap.type === 'time';
+      const isDaySnap = configSnap.unit === '天';
+      if ((isDaySnap || !isTimeSnap) && !Number.isInteger(value)) {
+        return {
+          ok: false,
+          outcome: blockedOutcome('invalid_args', '计次或按天进度任务的 value 必须为整数', true),
+        };
+      }
+      const inputBaseSnap = isDaySnap
+        ? value
+        : isTimeSnap
+          ? toMinutes(value, configSnap.unit)
+          : value;
+      if (!isSafeProgressValue(inputBaseSnap)) {
+        return {
+          ok: false,
+          outcome: blockedOutcome('invalid_args', `进度数值超出安全上限（${MAX_SAFE_PROGRESS_VALUE}）`, true),
+        };
+      }
+      const projectStartSnap = resolveProjectStartDate(task, dayStartHour);
+      const rawCurrentSnap = isTimeSnap
+        ? (isDaySnap ? configSnap.currentCount || 0 : Math.round(task.timeSpent || 0))
+        : Math.round(configSnap.currentCount || 0);
+      const currentBaseSnap = isDaySnap
+        ? clampDaysCount(Math.max(0, rawCurrentSnap), projectStartSnap, logicalToday)
+        : Math.max(0, rawCurrentSnap);
+      const rawNextSnap = mode === 'absolute' ? inputBaseSnap : currentBaseSnap + inputBaseSnap;
+      if (!Number.isFinite(rawNextSnap) || rawNextSnap < 0 || rawNextSnap > MAX_SAFE_PROGRESS_VALUE) {
+        return {
+          ok: false,
+          outcome: blockedOutcome('invalid_args', `累计进度超出安全范围（0..${MAX_SAFE_PROGRESS_VALUE}）`, true),
+        };
+      }
+      if (
+        projectStartSnap
+        && logicalToday < projectStartSnap
+        && (rawNextSnap > currentBaseSnap || (mode === 'delta' && value > 0))
+      ) {
+        return {
+          ok: false,
+          outcome: blockedOutcome(
+            'invalid_args',
+            `项目「${task.title}」尚未到开始日期（${projectStartSnap}），暂不能提前记录正进度`,
+            true,
+          ),
+        };
+      }
 
       return {
         ok: true,
@@ -185,8 +247,9 @@ export const createProgressWriteTools = (
             }
             const currentTask = draft.tasks[taskIdx];
             const config = currentTask.progressConfig!;
-            const dayStartHour = normalizeDayStartHour(draft.settings?.schedule?.dayStartHour);
-            const projectStartDate = resolveProjectStartDate(currentTask, dayStartHour);
+            const draftDayStartHour = normalizeDayStartHour(draft.settings?.schedule?.dayStartHour);
+            const draftLogicalToday = resolveLogicalTodayDate(ctx.nowIso, writeNowIso, draftDayStartHour);
+            const projectStartDate = resolveProjectStartDate(currentTask, draftDayStartHour);
             const isTime = config.type === 'time';
             const isDayProgress = config.unit === '天';
             const unitType: ProgressRecord['unitType'] = isDayProgress
@@ -201,18 +264,30 @@ export const createProgressWriteTools = (
                 : Math.round(currentTask.timeSpent || 0)
               : Math.round(config.currentCount || 0);
             const currentBase = isDayProgress
-              ? clampDaysCount(Math.max(0, rawCurrentBase), projectStartDate, date)
+              ? clampDaysCount(Math.max(0, rawCurrentBase), projectStartDate, draftLogicalToday)
               : Math.max(0, rawCurrentBase);
             const inputValueBase = isDayProgress
-              ? Math.round(value)
+              ? value
               : isTime
                 ? toMinutes(value, config.unit)
-                : Math.round(value);
+                : value;
             const rawNext = mode === 'absolute' ? inputValueBase : currentBase + inputValueBase;
             const nextCount = isDayProgress
-              ? clampDaysCount(Math.max(0, rawNext), projectStartDate, date)
-              : Math.max(0, rawNext);
+              ? clampDaysCount(Math.max(0, Math.min(MAX_SAFE_PROGRESS_VALUE, rawNext)), projectStartDate, draftLogicalToday)
+              : Math.max(0, Math.min(MAX_SAFE_PROGRESS_VALUE, rawNext));
             const delta = nextCount - currentBase;
+
+            if (delta === 0) {
+              const displayCurrent = isTime && !isDayProgress
+                ? fromMinutes(currentBase, config.unit)
+                : currentBase;
+              return {
+                changedKeys: [],
+                data: { task: currentTask, unchanged: true },
+                summary: `「${currentTask.title}」当前进度已为 ${displayCurrent}/${config.total}${config.unit}，未新增空记录`,
+                mutatedCollections: [],
+              };
+            }
 
             const record: ProgressRecord = {
               id: makeId(),
@@ -238,7 +313,7 @@ export const createProgressWriteTools = (
             };
 
             if (isProjectTask(nextTask)) {
-              nextTask = { ...syncProjectTask(nextTask, date, dayStartHour).task, updatedAt: writeNowIso };
+              nextTask = { ...syncProjectTask(nextTask, draftLogicalToday, draftDayStartHour).task, updatedAt: writeNowIso };
             } else {
               const totalBase = isTime && !isDayProgress
                 ? toMinutes(config.total || 100, config.unit)
@@ -347,7 +422,12 @@ export const createProgressWriteTools = (
       const dayStartHour = normalizeDayStartHour(snapshot.settings?.schedule?.dayStartHour);
       const nextManualStatus = args.status as 'not_started' | 'in_progress' | 'paused' | 'completed';
       if (nextManualStatus !== 'completed') {
-        const manuallyUpdatedProbe = applyManualProjectStatus(target, nextManualStatus, effectiveDate);
+        const manuallyUpdatedProbe = applyManualProjectStatus(
+          target,
+          nextManualStatus,
+          effectiveDate,
+          dayStartHour,
+        );
         const effectiveStatus = getProjectStatus(
           { ...manuallyUpdatedProbe, updatedAt: target.updatedAt },
           effectiveDate,
@@ -401,7 +481,7 @@ export const createProgressWriteTools = (
             }
             const prev = draft.tasks[idx];
             const updated: Task = {
-              ...applyManualProjectStatus(prev, nextManualStatus, effectiveDate),
+              ...applyManualProjectStatus(prev, nextManualStatus, effectiveDate, dayStartHour),
               updatedAt: writeNowIso,
             };
             draft.tasks = (draft.tasks ?? []).map((t, i) => (i === idx ? updated : t));

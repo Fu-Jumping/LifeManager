@@ -42,7 +42,8 @@ const AppMemoryCenterHost: React.FC<AppMemoryCenterHostProps> = ({
       onUpsertProfileField={memoryCenter.upsertProfileField}
       onSetProfileLock={memoryCenter.setProfileLock}
       onUpdateMemoryItem={memoryCenter.updateMemoryItem}
-      onForgetMemoryItem={memoryCenter.forgetMemoryItem}
+      onForgetMemoryItem={memoryCenter.softForgetMemoryItem}
+      onRestoreMemoryItem={memoryCenter.restoreMemoryItem}
     />
   );
 };

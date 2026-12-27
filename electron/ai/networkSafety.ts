@@ -1,6 +1,17 @@
+import dns from 'node:dns';
 import net from 'node:net';
 
 const DEFAULT_MAX_ERROR_TEXT = 200;
+
+export interface ResolvedHostAddress {
+  address: string;
+  family?: number;
+}
+
+export type HostLookupFn = (hostname: string) => Promise<readonly ResolvedHostAddress[]>;
+
+const defaultLookupHost: HostLookupFn = async (hostname: string) =>
+  dns.promises.lookup(hostname, { all: true, verbatim: true });
 
 const normalizeHostCandidate = (hostname: string): string => {
   const lower = hostname.toLowerCase().trim();
@@ -117,20 +128,72 @@ const isIpv4CompatibleIpv6 = (groups: readonly number[]): boolean =>
   && groups[5] === 0
   && !(groups[6] === 0 && (groups[7] === 0 || groups[7] === 1));
 
-const extractTrailingIpv4Octets = (groups: readonly number[]): [number, number, number, number] => [
-  (groups[6]! >> 8) & 0xff,
-  groups[6]! & 0xff,
-  (groups[7]! >> 8) & 0xff,
-  groups[7]! & 0xff,
+/** RFC 6052 NAT64 well-known prefix: `64:ff9b::/96`（尾部 32 位嵌 IPv4）。 */
+const isNat64WellKnownIpv6 = (groups: readonly number[]): boolean =>
+  groups[0] === 0x0064
+  && groups[1] === 0xff9b
+  && groups[2] === 0
+  && groups[3] === 0
+  && groups[4] === 0
+  && groups[5] === 0;
+
+/** RFC 8215 NAT64 local-use prefix: `64:ff9b:1::/48`。 */
+const isNat64LocalUseIpv6 = (groups: readonly number[]): boolean =>
+  groups[0] === 0x0064
+  && groups[1] === 0xff9b
+  && groups[2] === 0x0001;
+
+/** RFC 3056 6to4 prefix: `2002::/16`（第 1、2 组 32 位嵌 IPv4）。 */
+const is6to4Ipv6 = (groups: readonly number[]): boolean =>
+  groups[0] === 0x2002;
+
+/** RFC 4380 Teredo prefix: `2001:0000::/32`（第 2、3 组为 server IPv4，第 6、7 组按位取反为 client IPv4）。 */
+const isTeredoIpv6 = (groups: readonly number[]): boolean =>
+  groups[0] === 0x2001
+  && groups[1] === 0x0000;
+
+const extractIpv4FromGroups = (
+  hiGroup: number,
+  loGroup: number,
+): [number, number, number, number] => [
+  (hiGroup >> 8) & 0xff,
+  hiGroup & 0xff,
+  (loGroup >> 8) & 0xff,
+  loGroup & 0xff,
 ];
 
-const isDeprecatedIpv4CompatibleIpv6Host = (hostname: string): boolean => {
+const extractTrailingIpv4Octets = (groups: readonly number[]): [number, number, number, number] =>
+  extractIpv4FromGroups(groups[6]!, groups[7]!);
+
+const extract6to4Ipv4Octets = (groups: readonly number[]): [number, number, number, number] =>
+  extractIpv4FromGroups(groups[1]!, groups[2]!);
+
+const extractTeredoIpv4Candidates = (
+  groups: readonly number[],
+): [[number, number, number, number], [number, number, number, number]] => [
+  extractIpv4FromGroups(groups[2]!, groups[3]!),
+  extractIpv4FromGroups(~groups[6]! & 0xffff, ~groups[7]! & 0xffff),
+];
+
+const isDeprecatedOrBlockedTransitionIpv6Host = (hostname: string): boolean => {
   const host = normalizeHostCandidate(hostname);
   if (!host || net.isIP(host) !== 6) {
     return false;
   }
   const groups = expandIpv6Groups(host);
-  return groups ? isIpv4CompatibleIpv6(groups) : false;
+  if (!groups) {
+    return false;
+  }
+  if (isIpv4CompatibleIpv6(groups) || isNat64LocalUseIpv6(groups) || isTeredoIpv6(groups)) {
+    return true;
+  }
+  if (isNat64WellKnownIpv6(groups)) {
+    return isBlockedIpv4Octets(extractTrailingIpv4Octets(groups), { allowLoopback: false });
+  }
+  if (is6to4Ipv6(groups)) {
+    return isBlockedIpv4Octets(extract6to4Ipv4Octets(groups), { allowLoopback: false });
+  }
+  return false;
 };
 
 export const isLoopbackHost = (hostname: string): boolean => {
@@ -196,8 +259,14 @@ export const isPrivateOrRestrictedHost = (hostname: string): boolean => {
     if ((groups[0]! & 0xffc0) === 0xfe80) return true; // fe80::/10
     if ((groups[0]! & 0xfe00) === 0xfc00) return true; // fc00::/7 ULA (含 fd00:ec2::254)
     if (groups[0] === 0xff00 || (groups[0]! & 0xff00) === 0xff00) return true; // multicast
-    if (isIpv4MappedIpv6(groups) || isIpv4CompatibleIpv6(groups)) {
+    if (isIpv4MappedIpv6(groups) || isIpv4CompatibleIpv6(groups) || isNat64WellKnownIpv6(groups)) {
       return isBlockedIpv4Octets(extractTrailingIpv4Octets(groups), { allowLoopback: false });
+    }
+    if (isNat64LocalUseIpv6(groups) || isTeredoIpv6(groups)) {
+      return true;
+    }
+    if (is6to4Ipv6(groups)) {
+      return isBlockedIpv4Octets(extract6to4Ipv4Octets(groups), { allowLoopback: false });
     }
     return false;
   }
@@ -234,8 +303,18 @@ export const isCloudMetadataOrLinkLocalHost = (hostname: string): boolean => {
     if (groups.every((g) => g === 0)) return true; // ::
     if ((groups[0]! & 0xffc0) === 0xfe80) return true; // fe80::/10
     if (isAwsIpv6Imds(groups)) return true; // AWS IPv6 IMDS fd00:ec2::254
-    if (isIpv4MappedIpv6(groups) || isIpv4CompatibleIpv6(groups)) {
+    if (isIpv4MappedIpv6(groups) || isIpv4CompatibleIpv6(groups) || isNat64WellKnownIpv6(groups)) {
       return isCloudMetadataOrLinkLocalIpv4(extractTrailingIpv4Octets(groups));
+    }
+    if (isNat64LocalUseIpv6(groups)) {
+      return true;
+    }
+    if (is6to4Ipv6(groups)) {
+      return isCloudMetadataOrLinkLocalIpv4(extract6to4Ipv4Octets(groups));
+    }
+    if (isTeredoIpv6(groups)) {
+      const [serverIpv4, clientIpv4] = extractTeredoIpv4Candidates(groups);
+      return isCloudMetadataOrLinkLocalIpv4(serverIpv4) || isCloudMetadataOrLinkLocalIpv4(clientIpv4);
     }
   }
   return false;
@@ -269,9 +348,9 @@ export const validateAiProviderBaseUrl = (rawUrl: unknown): string => {
   if (
     !parsed.hostname
     || isCloudMetadataOrLinkLocalHost(parsed.hostname)
-    || isDeprecatedIpv4CompatibleIpv6Host(parsed.hostname)
+    || isDeprecatedOrBlockedTransitionIpv6Host(parsed.hostname)
   ) {
-    throw new Error('AI 服务地址不允许指向链路本地、系统元数据或已废弃的兼容 IPv6 地址');
+    throw new Error('AI 服务地址不允许指向链路本地、系统元数据或受限/过渡 IPv6 地址');
   }
   if (parsed.protocol === 'http:' && !isLoopbackHost(parsed.hostname)) {
     throw new Error('远程 AI 服务地址必须使用 https，仅本地回环地址（localhost / 127.0.0.1 / [::1]）允许使用 http');
@@ -364,3 +443,68 @@ export const readBoundedJson = async (
 
 export const isRedirectStatus = (status: number): boolean =>
   status >= 300 && status < 400;
+
+/**
+ * 异步 DNS 解析防 SSRF / DNS rebinding 校验：
+ * - 字面量 IP 与 `localhost`（仅 `ai-provider` 模式允许）跳过 DNS 查询；
+ * - 其他域名解析全部 A/AAAA 记录，若任一记录落入回环、内网、链路本地、云元数据或受限 IPv6 过渡段则一律拦截。
+ */
+export const resolveAndAssertSafeUrl = async (
+  rawUrl: string,
+  options: {
+    mode: 'ai-provider' | 'web-search';
+    lookupHost?: HostLookupFn;
+  },
+): Promise<readonly ResolvedHostAddress[]> => {
+  const parsed = new URL(rawUrl);
+  const host = normalizeHostCandidate(parsed.hostname);
+  if (!host) {
+    throw new Error(
+      options.mode === 'web-search'
+        ? '联网搜索地址无效，已拦截请求。'
+        : 'AI 服务地址无效，已拦截请求。',
+    );
+  }
+
+  if (options.mode === 'web-search') {
+    if (isPrivateOrRestrictedHost(host)) {
+      throw new Error('联网搜索地址不允许指向本机、内网或受限地址，已拦截请求。');
+    }
+  } else if (isCloudMetadataOrLinkLocalHost(host) || isDeprecatedOrBlockedTransitionIpv6Host(host)) {
+    throw new Error('AI 服务地址不允许指向链路本地、系统元数据或受限/过渡 IPv6 地址');
+  }
+
+  if (net.isIP(host) !== 0) {
+    return [];
+  }
+
+  if (host === 'localhost' || host.endsWith('.localhost')) {
+    if (options.mode === 'web-search') {
+      throw new Error('联网搜索地址不允许指向本机地址，已拦截请求。');
+    }
+    return [];
+  }
+
+  const lookup = options.lookupHost ?? defaultLookupHost;
+  const records = await lookup(host);
+  if (!Array.isArray(records) || records.length === 0) {
+    throw new Error(
+      options.mode === 'web-search'
+        ? '未能解析联网搜索服务域名地址，已拦截请求。'
+        : '未能解析 AI 服务域名地址，已拦截请求。',
+    );
+  }
+
+  for (const record of records) {
+    const address = typeof record?.address === 'string' ? record.address : '';
+    if (!address || isPrivateOrRestrictedHost(address)) {
+      throw new Error(
+        options.mode === 'web-search'
+          ? '联网搜索域名解析到了本机、内网或受限 IP，已拦截请求。'
+          : 'AI 服务域名解析到了本机、内网或受限 IP，已拦截请求。',
+      );
+    }
+  }
+
+  return records;
+};

@@ -1,3 +1,7 @@
+import {
+  MAX_WATER_GOAL_ML,
+  MIN_WATER_GOAL_ML,
+} from '../../../../src/commands/waterModel';
 import { mergeSettingsPatch } from '../../../../src/shared/settings';
 import type { AppSettingsPatch } from '../../../../src/types';
 import { normalizeDayStartHour } from '../../../../src/utils/logicalDate';
@@ -123,11 +127,16 @@ export const createSettingsWriteTools = (
           g.username = rawPatch.general.username.trim();
         }
         if (rawPatch.general.theme !== undefined) {
-          const validThemes = new Set([
-            'emerald', 'sunrise', 'sunset', 'mist', 'sky', 'soil', 'auto', 'light', 'dark', 'system',
-          ]);
+          const validThemes = new Set(['emerald', 'sunrise', 'sunset', 'mist', 'sky', 'soil']);
           if (typeof rawPatch.general.theme !== 'string' || !validThemes.has(rawPatch.general.theme)) {
-            return { ok: false, outcome: blockedOutcome('invalid_args', 'general.theme 值不受支持。', true) };
+            return {
+              ok: false,
+              outcome: blockedOutcome(
+                'invalid_args',
+                'general.theme 仅支持六种主题色（emerald / sunrise / sunset / mist / sky / soil）；如需切换深浅色模式，请改用 interface.colorModePref 或 interface.themeTimeAuto。',
+                true,
+              ),
+            };
           }
           g.theme = rawPatch.general.theme;
         }
@@ -238,7 +247,34 @@ export const createSettingsWriteTools = (
             if (typeof val !== 'number' || !Number.isFinite(val)) {
               return { ok: false, outcome: blockedOutcome('invalid_args', `schedule.${hourKey} 必须为有效数字。`, true) };
             }
-            safeSchedule[hourKey] = clampIntRange(val, 0, hourKey === 'endHour' ? 24 : 23);
+            const rounded = Math.round(val);
+            const minHour = hourKey === 'endHour' ? 1 : 0;
+            const maxHour = hourKey === 'endHour' ? 24 : 23;
+            if (rounded < minHour || rounded > maxHour) {
+              return {
+                ok: false,
+                outcome: blockedOutcome('invalid_args', `schedule.${hourKey} 必须为 ${minHour}..${maxHour} 之间的整数。`, true),
+              };
+            }
+            safeSchedule[hourKey] = rounded;
+          }
+        }
+        if (safeSchedule.startHour !== undefined || safeSchedule.endHour !== undefined) {
+          const mergedStartHour = (safeSchedule.startHour as number | undefined)
+            ?? snapshot.settings?.schedule?.startHour
+            ?? 8;
+          const mergedEndHour = (safeSchedule.endHour as number | undefined)
+            ?? snapshot.settings?.schedule?.endHour
+            ?? 22;
+          if (mergedStartHour >= mergedEndHour) {
+            return {
+              ok: false,
+              outcome: blockedOutcome(
+                'invalid_args',
+                `schedule.startHour（${mergedStartHour}）必须小于 schedule.endHour（${mergedEndHour}）。`,
+                true,
+              ),
+            };
           }
         }
         if (rawPatch.schedule.timeFormat !== undefined) {
@@ -549,10 +585,22 @@ export const createSettingsWriteTools = (
         }
 
         if (rawPatch.diet.dailyWaterGoal !== undefined) {
-          if (typeof rawPatch.diet.dailyWaterGoal !== 'number' || !Number.isFinite(rawPatch.diet.dailyWaterGoal)) {
-            return { ok: false, outcome: blockedOutcome('invalid_args', 'diet.dailyWaterGoal 必须为有效数字。', true) };
+          if (
+            typeof rawPatch.diet.dailyWaterGoal !== 'number'
+            || !Number.isFinite(rawPatch.diet.dailyWaterGoal)
+            || rawPatch.diet.dailyWaterGoal < MIN_WATER_GOAL_ML
+            || rawPatch.diet.dailyWaterGoal > MAX_WATER_GOAL_ML
+          ) {
+            return {
+              ok: false,
+              outcome: blockedOutcome(
+                'invalid_args',
+                `diet.dailyWaterGoal 必须为 ${MIN_WATER_GOAL_ML}..${MAX_WATER_GOAL_ML} 毫升之间的数字。`,
+                true,
+              ),
+            };
           }
-          safePatch.diet = { dailyWaterGoal: Math.max(100, Math.round(rawPatch.diet.dailyWaterGoal)) };
+          safePatch.diet = { dailyWaterGoal: Math.round(rawPatch.diet.dailyWaterGoal) };
         }
       }
 

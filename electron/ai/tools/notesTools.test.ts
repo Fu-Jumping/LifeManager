@@ -1530,4 +1530,112 @@ describe('notesTools (real fs + os.tmpdir + FTS5)', () => {
     );
     expect(restoreConflict).toMatchObject({ kind: 'blocked', code: 'version_conflict' });
   });
+
+  it('AI-017/018/158/188: meta_set merges incrementally, readTrashManifests rejects traversal, search drops deleted FTS hits, and ADS/foreign trash meta keys are blocked', async () => {
+    const ftsRepo = createFtsIndexRepository(db!);
+    const bus = createAgentToolRegistry(
+      createNotesTools({
+        getNotesRoot: () => rootDir,
+        ftsRepo,
+        now: () => '2026-12-27T10:00:00.000Z',
+      }),
+    );
+    const bypass = makeContext({ bypassHitlWithSnapshot: true });
+
+    await bus.executeToolCall(
+      { id: 'c-a', name: 'notes.create_note', args: { relativePath: 'a.md', content: '笔记 A' } },
+      bypass,
+    );
+    await bus.executeToolCall(
+      { id: 'c-b', name: 'notes.create_note', args: { relativePath: 'b.md', content: '笔记 B' } },
+      bypass,
+    );
+
+    // AI-017: prepare meta_set for A, concurrently modify B's meta, then approve A -> B's meta must survive!
+    const metaDraft = await bus.executeToolCall(
+      { id: 'm-a', name: 'notes.meta_set', args: { relativePath: 'a.md', tags: ['标签A'] } },
+      makeContext(),
+    );
+    expect(metaDraft.kind).toBe('needs_approval');
+    await bus.executeToolCall(
+      { id: 'm-b', name: 'notes.meta_set', args: { relativePath: 'b.md', tags: ['标签B'], starred: true } },
+      bypass,
+    );
+    const metaApprove = await bus.executeToolCall(
+      { id: 'm-a', name: 'notes.meta_set', args: { relativePath: 'a.md', tags: ['标签A'] } },
+      makeContext({ approvedToolCallIds: new Set(['m-a']) }),
+    );
+    expect(metaApprove.kind).toBe('ok');
+    const finalMeta = await bus.executeToolCall({ id: 'm-get', name: 'notes.meta_get', args: {} }, makeContext());
+    expect(finalMeta).toMatchObject({
+      kind: 'ok',
+      data: {
+        docs: {
+          'a.md': { tags: ['标签A'] },
+          'b.md': { tags: ['标签B'], starred: true },
+        },
+      },
+    });
+
+    // AI-188: ADS colon segment blocked in notes.read
+    const adsRes = await bus.executeToolCall(
+      { id: 'ads-1', name: 'notes.read', args: { relativePath: 'a.md:stream.md' } },
+      makeContext(),
+    );
+    expect(adsRes).toMatchObject({ kind: 'blocked', code: 'path_denied' });
+
+    // AI-158: FTS ghost hit whose backing file was deleted externally is excluded
+    await fs.unlink(path.join(rootDir, 'b.md'));
+    const ghostSearch = await bus.executeToolCall(
+      { id: 'ghost-s', name: 'notes.search', args: { query: '笔记 B' } },
+      makeContext(),
+    );
+    expect(ghostSearch).toMatchObject({ kind: 'ok', data: { results: [], total: 0 } });
+
+    // AI-018: tampered trash manifest with '..' is ignored
+    const evilBucket = path.join(rootDir, '.lifemanager', 'trash', 'evil-1');
+    await fs.mkdir(evilBucket, { recursive: true });
+    await fs.writeFile(
+      path.join(evilBucket, 'trash-manifest.json'),
+      JSON.stringify({
+        version: 1,
+        trashId: 'evil-1',
+        relativePath: '../../outside.md',
+        targetType: 'file',
+        deletedAt: '2026-12-27T09:00:00.000Z',
+        deletedNotePaths: [],
+        previousMetaDocs: {},
+      }),
+      'utf8',
+    );
+    const evilRestore = await bus.executeToolCall(
+      { id: 'evil-r', name: 'notes.restore', args: { trashId: 'evil-1' } },
+      bypass,
+    );
+    expect(evilRestore).toMatchObject({ kind: 'blocked', code: 'not_found' });
+
+    // AI-188: foreign key in trash manifest previousMetaDocs is not injected
+    const validDel = await bus.executeToolCall(
+      { id: 'vd-a', name: 'notes.soft_delete', args: { relativePath: 'a.md' } },
+      bypass,
+    );
+    expect(validDel.kind).toBe('ok');
+    const trashId = validDel.kind === 'ok' ? (validDel.data as { trashId?: string }).trashId! : '';
+    const manifestPath = path.join(rootDir, '.lifemanager', 'trash', trashId, 'trash-manifest.json');
+    const rawManifest = JSON.parse(await fs.readFile(manifestPath, 'utf8'));
+    rawManifest.previousMetaDocs['other.md'] = { tags: ['污染'], starred: true };
+    await fs.writeFile(manifestPath, JSON.stringify(rawManifest), 'utf8');
+    const restoreOk = await bus.executeToolCall(
+      { id: 'vr-a', name: 'notes.restore', args: { trashId } },
+      bypass,
+    );
+    expect(restoreOk.kind).toBe('ok');
+    const metaAfter = await bus.executeToolCall({ id: 'm-after', name: 'notes.meta_get', args: {} }, makeContext());
+    expect(metaAfter.kind).toBe('ok');
+    if (metaAfter.kind === 'ok') {
+      const docs = (metaAfter.data as { docs: Record<string, unknown> }).docs;
+      expect(docs['other.md']).toBeUndefined();
+      expect(docs['a.md']).toMatchObject({ tags: ['标签A'] });
+    }
+  });
 });

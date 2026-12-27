@@ -62,7 +62,6 @@ import {
   getAIAssistantEntrySourceUi,
 } from './shared/ai/entrySourceUi';
 import {
-  buildCalendarAIContextSummary,
   buildHealthRecordAIContextSummary,
 } from './shared/ai/entryContextSummary';
 import { resolveAppAssetUrl } from './utils/urlUtils';
@@ -704,6 +703,12 @@ const AppInner: React.FC = () => {
       ? { viewedDate: VISUAL_PREVIEW_FIXTURE_DATE }
       : null
   ));
+  const [calendarAIContextState, setCalendarAIContextState] = useState<{
+    activeDate: string;
+    weekStart: string;
+    weekEnd: string;
+    contextSummary: string;
+  } | null>(null);
   const [healthRecordRestoreState, setHealthRecordRestoreState] = useState<
     AIAssistantHealthRecordSourceState | AIAssistantDietRecordSourceState | null
   >(() => resolveInitialHealthRecordRestoreState(visualPage));
@@ -785,8 +790,9 @@ const AppInner: React.FC = () => {
   const deferredToastsRef = useRef<
     Array<Parameters<Parameters<typeof registerGlobalToastHandler>[0]>[0]>
   >([]);
+  const flushPendingPromptedDateRef = useRef<(() => void) | null>(null);
 
-  const { message: messageApi } = AntdApp.useApp();
+  const { message: messageApi, modal: modalApi } = AntdApp.useApp();
   const {
     isDarkMode,
     colorModePref,
@@ -974,6 +980,9 @@ const AppInner: React.FC = () => {
     const unsubscribeLease = api?.externalAgentSubscribeLeaseState?.((nextState) => {
       receivedLivePush = true;
       applyLeaseState(nextState);
+      if (nextState.mode === 'idle') {
+        flushPendingPromptedDateRef.current?.();
+      }
     });
 
     const unsubscribeHub = api?.externalAgentSubscribeHubUpdated?.(() => {
@@ -1580,6 +1589,12 @@ const AppInner: React.FC = () => {
     if (currentKey !== '2') {
       setTaskManagerAIContextState(null);
     }
+    if (currentKey !== '7') {
+      setCalendarAIContextState(null);
+    }
+    if (currentKey !== '8') {
+      setHealthRecordAIContextState(null);
+    }
   }, [currentKey, restoreSidebarAfterAI]);
 
   const handleNavigate = (key: string) => {
@@ -1812,21 +1827,14 @@ const AppInner: React.FC = () => {
     }
 
     if (currentKey === '7') {
-      const viewedDate = calendarRestoreState?.viewedDate ?? activeDate;
+      const viewedDate = calendarAIContextState?.activeDate
+        ?? calendarRestoreState?.viewedDate
+        ?? activeDate;
       return createAIAssistantEntryContext(buildAIAssistantLaunchRequest('calendar', {
         initialIntent: 'coach',
-        activeDate: viewedDate,
-        contextSummary: buildCalendarAIContextSummary({
-          weekStart: viewedDate,
-          weekEnd: viewedDate,
-          semesterName: null,
-          currentWeekNumber: null,
-          weeklyCourseCount: 0,
-          weeklyTaskCount: 0,
-          studyTaskCount: 0,
-          upcomingAcademicDeadlines: [],
-          hasWeeklyReview: false,
-        }),
+        activeDate: calendarAIContextState?.weekStart ?? viewedDate,
+        contextSummary: calendarAIContextState?.contextSummary
+          ?? '已了解你当前在「周历」页面（本周统计尚在加载中）。',
         sourceState: {
           viewedDate,
         },
@@ -1919,11 +1927,35 @@ const AppInner: React.FC = () => {
   const [weeklyReflectionDue, setWeeklyReflectionDue] = useState(false);
   const weeklyReflectionDueDateRef = useRef<string | null>(null);
   const promptedInMemoryDateRef = useRef<string | null>(null);
+  const pendingPromptPersistDateRef = useRef<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
+    const flushPendingPromptedDate = async () => {
+      const pendingDate = pendingPromptPersistDateRef.current;
+      if (!pendingDate || isExternalAgentWriteBlocked()) {
+        return;
+      }
+      try {
+        const { updateDeviceSettings } = await import('./commands/settings');
+        await updateDeviceSettings({
+          ai: {
+            weeklyReflectionSchedule: {
+              lastPromptedDate: pendingDate,
+            },
+          },
+        });
+        if (pendingPromptPersistDateRef.current === pendingDate) {
+          pendingPromptPersistDateRef.current = null;
+        }
+      } catch {
+        // 写入失败继续保留待补记日期，等待下次轮询或锁释放后重试。
+      }
+    };
+
     const checkWeeklyReflectionDue = async () => {
       try {
+        await flushPendingPromptedDate();
         // App.tsx 自身不直接静态导入 ./services/db（由首屏 DailySummary 使用；定时周复盘检查在此动态导入并延后首查）。
         const [{ getDB }, { updateDeviceSettings }] = await Promise.all([
           import('./services/db'),
@@ -1954,6 +1986,9 @@ const AppInner: React.FC = () => {
             )
           );
           if (!cancelled && !isSameDayPrompted) {
+            if (promptedInMemoryDateRef.current && promptedInMemoryDateRef.current !== today) {
+              promptedInMemoryDateRef.current = null;
+            }
             weeklyReflectionDueDateRef.current = null;
             setWeeklyReflectionDue(false);
           }
@@ -1974,24 +2009,36 @@ const AppInner: React.FC = () => {
         ) {
           return;
         }
+        promptedInMemoryDateRef.current = latestToday;
         weeklyReflectionDueDateRef.current = latestToday;
         setWeeklyReflectionDue(true);
         if (isExternalAgentWriteBlocked()) {
-          promptedInMemoryDateRef.current = latestToday;
+          pendingPromptPersistDateRef.current = latestToday;
           return;
         }
-        await updateDeviceSettings({
-          ai: {
-            weeklyReflectionSchedule: {
-              lastPromptedDate: latestToday,
+        try {
+          await updateDeviceSettings({
+            ai: {
+              weeklyReflectionSchedule: {
+                lastPromptedDate: latestToday,
+              },
             },
-          },
-        });
+          });
+          if (pendingPromptPersistDateRef.current === latestToday) {
+            pendingPromptPersistDateRef.current = null;
+          }
+        } catch {
+          pendingPromptPersistDateRef.current = latestToday;
+        }
       } catch {
         // 提醒检查失败静默跳过，不影响主流程。
       }
     };
 
+    // 复用 App 顶部唯一的 externalAgentSubscribeLeaseState 订阅，避免重复注册覆盖单回调测试替身。
+    flushPendingPromptedDateRef.current = () => {
+      void flushPendingPromptedDate();
+    };
     const initialTimer = window.setTimeout(() => {
       void checkWeeklyReflectionDue();
     }, 5_000);
@@ -2000,6 +2047,7 @@ const AppInner: React.FC = () => {
     }, 30 * 60 * 1000);
     return () => {
       cancelled = true;
+      flushPendingPromptedDateRef.current = null;
       window.clearTimeout(initialTimer);
       window.clearInterval(timer);
     };
@@ -2010,8 +2058,6 @@ const AppInner: React.FC = () => {
       return;
     }
     const activeDate = weeklyReflectionDueDateRef.current;
-    weeklyReflectionDueDateRef.current = null;
-    setWeeklyReflectionDue(false);
     const entry = createAIAssistantEntryContext({
       source: 'ai-assistant',
       currentPage: 'ai-assistant',
@@ -2023,11 +2069,23 @@ const AppInner: React.FC = () => {
       activeDate,
     });
     if (currentKey === '11') {
-      setIsAIDrawerOpen(false);
-      setAiDrawerEntry(null);
-      setAiWorkbenchEntry(entry);
+      modalApi.confirm({
+        title: '切换到周复盘对话？',
+        content: '你当前正在 AI 工作台中，继续后会切换当前工作台的入口上下文到「周复盘」。',
+        okText: '切换并开始复盘',
+        cancelText: '暂不切换',
+        onOk: () => {
+          weeklyReflectionDueDateRef.current = null;
+          setWeeklyReflectionDue(false);
+          setIsAIDrawerOpen(false);
+          setAiDrawerEntry(null);
+          setAiWorkbenchEntry(entry);
+        },
+      });
       return;
     }
+    weeklyReflectionDueDateRef.current = null;
+    setWeeklyReflectionDue(false);
     setAiDrawerEntry(entry);
     setIsAIDrawerOpen(true);
   };
@@ -2202,6 +2260,7 @@ const AppInner: React.FC = () => {
           onOpenAIAssistant={handleOpenAIAssistant}
           onOpenTaskInManager={handleOpenTaskInManager}
           restoreState={calendarRestoreState}
+          onAIContextStateChange={setCalendarAIContextState}
           onRestoreStateApplied={() => setCalendarRestoreState(null)}
         />
       );
@@ -2799,7 +2858,7 @@ const AppInner: React.FC = () => {
         open={isAIDrawerOpen}
         onClose={handleCloseAIDrawer}
         closable={false}
-        destroyOnHidden={false}
+        destroyOnHidden
         rootClassName={paperModalCompatClassNames.drawer}
         extra={(
           <DSGhostButton

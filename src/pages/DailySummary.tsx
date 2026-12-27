@@ -161,6 +161,7 @@ interface DailySummaryProps {
     onOpenFocus?: () => void;
     onOpenHealth?: (tab?: 'sleep' | 'diet') => void;
     onOpenTaskManager?: () => void;
+    /** 保留给宿主与导航测试接线；每日总结页当前统一使用全局右下角 AI 悬浮入口。 */
     onOpenAIAssistant?: (request: AIAssistantLaunchRequest) => void;
     restoreState?: AIAssistantDailySummarySourceState | null;
     onRestoreStateApplied?: () => void;
