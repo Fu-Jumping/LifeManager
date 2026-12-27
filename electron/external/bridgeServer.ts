@@ -21,12 +21,18 @@ import {
 } from './bridgeContract';
 import {
   createBridgeAuthManager,
+  extractBearerToken,
   isAllowedLoopbackHost,
   isForbiddenBrowserOrigin,
   narrowBridgeScope,
   type BridgeAuthManager,
   type BridgeAuthSuccess,
 } from './bridgeAuth';
+import type {
+  FocusLockBridgeStatePayload,
+  FocusLockExtensionHeartbeatInput,
+} from '../focusLockdown/coordinator';
+import type { FocusLockExtensionStatus } from '../../src/shared/focusLockTypes';
 import {
   BRIDGE_PROTOCOL_VERSION,
   getBridgeDiscoveryPath,
@@ -56,16 +62,24 @@ export type BridgeMcpHandler = (
   context: BridgeMcpRequestContext,
 ) => Promise<void> | void;
 
+export interface FocusLockBridgeHandlers {
+  validateToken: (token: string) => boolean;
+  getState: () => FocusLockBridgeStatePayload;
+  recordHeartbeat: (input?: FocusLockExtensionHeartbeatInput) => FocusLockExtensionStatus;
+}
+
 export interface ExternalBridgeServerDeps {
   userDataDir?: string;
   discoveryPath?: string;
   port?: number;
+  preferredPorts?: readonly number[];
   mode?: ExternalBridgeMode;
   authManager?: BridgeAuthManager;
   masterToken?: string;
   defaultScope?: BridgeScope;
   executor: ExternalBridgeExecutor;
   mcpHandler?: BridgeMcpHandler;
+  focusLockBridge?: FocusLockBridgeHandlers;
   classifyToolRisk?: (
     toolName: string,
     args: Record<string, unknown>,
@@ -436,6 +450,35 @@ export function createExternalBridgeServer(
     };
   };
 
+const CHROME_EXTENSION_ORIGIN_RE = /^chrome-extension:\/\/[a-z]{32}$/i;
+
+function matchChromeExtensionOrigin(
+  originHeader: string | string[] | undefined,
+): string | null {
+  if (typeof originHeader !== 'string') return null;
+  const trimmed = originHeader.trim();
+  return CHROME_EXTENSION_ORIGIN_RE.test(trimmed) ? trimmed : null;
+}
+
+function isFocusLockExtensionPath(pathname: string): boolean {
+  return pathname === '/v1/focus-lock/state' || pathname === '/v1/focus-lock/heartbeat';
+}
+
+function applyFocusLockCorsHeaders(
+  req: IncomingMessage,
+  res: ServerResponse,
+  extensionOrigin: string | null,
+): void {
+  if (extensionOrigin) {
+    res.setHeader('Access-Control-Allow-Origin', extensionOrigin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    return;
+  }
+  applyTrustedCorsHeaders(req, res);
+}
+
   const handleRequest = async (
     req: IncomingMessage,
     res: ServerResponse,
@@ -445,6 +488,75 @@ export function createExternalBridgeServer(
         ok: false,
         errorCode: 'FORBIDDEN_HOST',
         errorMessage: 'Host header is not an allowed loopback address.',
+      });
+      return;
+    }
+
+    const parsedUrl = new URL(req.url ?? '/', 'http://127.0.0.1');
+    const pathname = parsedUrl.pathname;
+    const method = (req.method ?? 'GET').toUpperCase();
+
+    // 浏览器伴侣插件独立只读/心跳通道：严格隔离独立配对码与 chrome-extension:// Origin，绝不触碰工具或 MCP 通道。
+    if (deps.focusLockBridge && isFocusLockExtensionPath(pathname)) {
+      const extOrigin = matchChromeExtensionOrigin(req.headers.origin);
+      if (
+        req.headers.origin !== undefined
+        && !extOrigin
+        && isForbiddenBrowserOrigin(req.headers.origin, deps.trustedOrigins)
+      ) {
+        sendJson(res, 403, {
+          ok: false,
+          errorCode: 'FORBIDDEN_ORIGIN',
+          errorMessage: 'Origin header is not allowed on focus-lock extension endpoints.',
+        });
+        return;
+      }
+
+      applyFocusLockCorsHeaders(req, res, extOrigin);
+
+      if (method === 'OPTIONS') {
+        res.statusCode = 204;
+        res.end();
+        return;
+      }
+
+      const providedToken = extractBearerToken(req.headers.authorization);
+      if (!providedToken || !deps.focusLockBridge.validateToken(providedToken)) {
+        sendJson(res, 401, {
+          ok: false,
+          errorCode: 'INVALID_TOKEN',
+          errorMessage: 'Invalid focus-lock extension pairing token.',
+        });
+        return;
+      }
+
+      if (method === 'GET' && pathname === '/v1/focus-lock/state') {
+        sendJson(res, 200, {
+          ok: true,
+          state: deps.focusLockBridge.getState(),
+        });
+        return;
+      }
+
+      if (method === 'POST' && pathname === '/v1/focus-lock/heartbeat') {
+        const body = await readJsonBody(req);
+        const status = deps.focusLockBridge.recordHeartbeat({
+          extensionVersion: typeof body.extensionVersion === 'string' ? body.extensionVersion : undefined,
+          incognitoAllowed: typeof body.incognitoAllowed === 'boolean' ? body.incognitoAllowed : null,
+          activeRuleCount: typeof body.activeRuleCount === 'number' ? body.activeRuleCount : undefined,
+        });
+        sendJson(res, 200, {
+          ok: true,
+          status,
+          state: deps.focusLockBridge.getState(),
+        });
+        return;
+      }
+
+      sendJson(res, 405, {
+        ok: false,
+        errorCode: 'METHOD_NOT_ALLOWED',
+        errorMessage: `Method ${method} is not allowed on ${pathname}.`,
       });
       return;
     }
@@ -460,15 +572,11 @@ export function createExternalBridgeServer(
 
     applyTrustedCorsHeaders(req, res);
 
-    if (req.method === 'OPTIONS') {
+    if (method === 'OPTIONS') {
       res.statusCode = 204;
       res.end();
       return;
     }
-
-    const parsedUrl = new URL(req.url ?? '/', 'http://127.0.0.1');
-    const pathname = parsedUrl.pathname;
-    const method = (req.method ?? 'GET').toUpperCase();
 
     if (method === 'GET' && pathname === '/health') {
       if (req.headers.authorization !== undefined) {
@@ -931,8 +1039,14 @@ export function createExternalBridgeServer(
       });
       startingServer = server;
 
-      try {
-        await new Promise<void>((resolve, reject) => {
+      const portsToTry: number[] = deps.port !== undefined
+        ? [deps.port]
+        : deps.preferredPorts && deps.preferredPorts.length > 0
+          ? [...deps.preferredPorts, 0]
+          : [0];
+
+      const listenOnPort = (targetPort: number): Promise<void> =>
+        new Promise<void>((resolve, reject) => {
           const onError = (err: Error) => {
             server.off('listening', onListening);
             reject(err);
@@ -943,8 +1057,29 @@ export function createExternalBridgeServer(
           };
           server.once('error', onError);
           server.once('listening', onListening);
-          server.listen(deps.port ?? 0, '127.0.0.1');
+          server.listen(targetPort, '127.0.0.1');
         });
+
+      try {
+        let lastError: unknown;
+        let bound = false;
+        for (const candidatePort of portsToTry) {
+          try {
+            await listenOnPort(candidatePort);
+            bound = true;
+            break;
+          } catch (err) {
+            lastError = err;
+            const code = (err as NodeJS.ErrnoException | undefined)?.code;
+            if (candidatePort !== 0 && (code === 'EADDRINUSE' || code === 'EACCES')) {
+              continue;
+            }
+            throw err;
+          }
+        }
+        if (!bound) {
+          throw lastError ?? new Error('Failed to bind external bridge server port.');
+        }
       } catch (error) {
         if (startingServer === server) {
           startingServer = null;

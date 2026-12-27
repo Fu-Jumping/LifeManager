@@ -1,0 +1,35 @@
+{
+  "manifest_version": 3,
+  "name": "LifeManager 专注守卫",
+  "version": "1.0.0",
+  "description": "配合 LifeManager 桌面端在工作防分心模式下按黑白名单拦截分心网站，支持学习例外路径与失联 15 秒自动恢复上网。",
+  "permissions": [
+    "declarativeNetRequest",
+    "storage",
+    "alarms"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "incognito": "spanning",
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "LifeManager 专注守卫"
+  },
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "blocked.html",
+        "blocked.css",
+        "blocked.js"
+      ],
+      "matches": [
+        "<all_urls>"
+      ]
+    }
+  ]
+}

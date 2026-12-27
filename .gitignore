@@ -19,6 +19,7 @@ dist
 dist-ssr
 dist-electron/
 dist-cli/
+dist-extension/
 release/
 lifemanager/
 /.tmp/

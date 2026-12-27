@@ -14,8 +14,9 @@
   },
   "scripts": {
     "dev": "vite",
-    "build": "node scripts/clean-dist-electron.mjs && tsc -b && vite build && npm run build:cli && node scripts/verify-startup-build.mjs --skip-unpacked && electron-builder && node scripts/verify-startup-build.mjs --require-unpacked",
+    "build": "node scripts/clean-dist-electron.mjs && tsc -b && vite build && npm run build:cli && npm run build:extension && node scripts/verify-startup-build.mjs --skip-unpacked && electron-builder && node scripts/verify-startup-build.mjs --require-unpacked",
     "build:cli": "node scripts/build-cli.mjs",
+    "build:extension": "node scripts/build-focus-extension.mjs",
     "lint": "eslint . && node scripts/verify-icon-clipping.mjs",
     "migrate": "node scripts/migrate-db.cjs",
     "preview": "vite preview",
@@ -109,6 +110,10 @@
         "filter": [
           "**/*.md"
         ]
+      },
+      {
+        "from": "dist-extension/focus-guard-chromium",
+        "to": "focus-guard-extension"
       }
     ],
     "publish": [

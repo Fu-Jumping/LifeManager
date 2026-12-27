@@ -78,6 +78,7 @@ import { atomicWriteFileSafe } from './external/atomicFile';
 import { createBatchUndoManager } from './external/batchUndoManager';
 import {
   createBridgeAuthManager,
+  verifyBearerToken,
   type BridgeAuthManager,
   type PersistedScopedTokenRecord,
 } from './external/bridgeAuth';
@@ -210,6 +211,7 @@ import {
   type OverlayWindowManager,
 } from './focusLockdown/overlayWindowManager';
 import { registerFocusLockIpc } from './focusLockdown/focusLockIpc';
+import { exportFocusLockExtensionBundle } from './focusLockdown/extensionBundleService';
 import {
   FOCUS_LOCK_PREFERRED_BRIDGE_PORTS,
   normalizeFocusLockSettings,
@@ -1374,10 +1376,14 @@ const setupFocusLockdown = () => {
   });
 };
 
-const exportFocusLockExtensionPlaceholder = async (): Promise<FocusLockExtensionExportResult> => ({
-  ok: false,
-  error: '浏览器伴侣插件导出模块正在初始化中',
-});
+const exportFocusLockExtension = async (): Promise<FocusLockExtensionExportResult> =>
+  exportFocusLockExtensionBundle({
+    dialog,
+    shell: electron.shell,
+    getParentWindow: () => mainWindow,
+    resourcesPath: process.resourcesPath,
+    appRootPath: process.env.APP_ROOT || path.join(__dirname, '..'),
+  });
 
 function registerFocusLockdownIpcHandlers () {
   if (focusLockIpcRegistered) return;
@@ -1386,7 +1392,7 @@ function registerFocusLockdownIpcHandlers () {
     getCoordinator: () => focusLockCoordinator,
     getPairingInfo: getFocusLockPairingInfo,
     rotateExtensionToken: rotateFocusLockExtensionToken,
-    exportExtensionBundle: exportFocusLockExtensionPlaceholder,
+    exportExtensionBundle: exportFocusLockExtension,
     revealMainFocusWindow: revealFocusTimerInMainWindow,
   });
 }
@@ -3047,9 +3053,35 @@ const setupExternalAgentRuntime = () => {
 
   const bridgeServer = createExternalBridgeServer({
     userDataDir,
+    preferredPorts: FOCUS_LOCK_PREFERRED_BRIDGE_PORTS,
     mode: isHeadlessBridgeMode ? 'headless' : 'gui',
     authManager: bridgeAuthManager,
     executor: leaseManager,
+    focusLockBridge: {
+      validateToken: (token) => verifyBearerToken(token, getOrCreateFocusLockExtensionToken()),
+      getState: () =>
+        focusLockCoordinator?.getBridgeStatePayload() ?? {
+          active: false,
+          enforcing: false,
+          phase: 'inactive',
+          mode: 'off',
+          focusLabel: '专注进行中',
+          displayTime: '00:00',
+          remainingSeconds: 0,
+          siteListMode: 'blacklist',
+          siteRules: [],
+          siteAllowExceptions: [],
+          serverTimeMs: Date.now(),
+        },
+      recordHeartbeat: (input) =>
+        focusLockCoordinator?.recordExtensionHeartbeat(input) ?? {
+          connected: false,
+          lastHeartbeatAtMs: null,
+          incognitoAllowed: null,
+          activeRuleCount: 0,
+          bridgePort: externalBridgeServer?.getPort() ?? null,
+        },
+    },
     resolveToolName: (rawName) =>
       resolveInternalToolName(
         rawName,
