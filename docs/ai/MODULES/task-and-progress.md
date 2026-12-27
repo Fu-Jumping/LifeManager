@@ -23,7 +23,6 @@
 - `src/pages/TaskManager.tsx`
 - `src/components/TaskEditModal.tsx`
 - `src/components/TaskInfoModal.tsx`
-- `src/components/ProgressTaskItem.tsx`
 - `src/components/ProgressTaskInfoModal.tsx`
 
 ### 服务层
@@ -162,5 +161,5 @@
 - **含冒号任务 ID 与实例拆分解耦（`T06-01`、`T06-02`）**：`src/commands/tasks.ts` 废弃 `includes(':')` 粗判，改为先查普通任务 `id` 存在性，再按严格末尾 `:YYYY-MM-DD` 正则 + `isValidCalendarDate` + 母任务为 `recurring` 判定循环实例；退出 `recurring` 模式保存时同步软删名下 `taskOccurrences`。
 - **DST 安全日差与范围统计（`T06-03`、`T06-06`、`T06-10`）**：`src/services/recurringTasks.ts` 与 `src/pages/task-manager/components/TaskManagerGanttView.tsx` 统一消费 `src/utils/logicalDate.ts` 的 `diffCalendarDaysUtc` 纯 `Date.UTC` 整天差；`recurringTaskRangeSummary.ts` 补齐持续型项目与单 `endDate` 判定并预建母任务 `Map` 索引。
 - **筛选、清理、列表与弹窗懒挂载（`T06-04`、`T06-05`、`T06-07`、`T06-08`、`T06-09`）**：`src/pages/taskManagerFilters.ts` 的 `if (project)` 分支同步响应 `showCompleted`；`src/shared/taskCleanup.ts` 彻底删任务时解绑 `focusLogs[].taskId` 与子任务，恢复时保留非专注投入；`TaskManagerTaskTableView.tsx` 支持双击重置列宽与表头双向滚动同步；`TaskManager.tsx` 按首次打开懒挂载弹窗后保持挂载并用 `visible` 控制显隐；`TaskEditModal.tsx` / `TaskDateConfigModal.tsx` 补全时间序校验、IME 防误触与 `paperFloatingPanelClassNames` 透传。
-- **项目进度不归零、封顶与校验（`T07-02`~`T07-06`、`T07-09`、`T07-10`）**：`src/services/projectRules.ts` 的被动 `syncProjectTask` 在 `date < startDate` 时仅做展示/状态裁剪，严禁清零已累计的 `progressConfig.currentCount`；`src/services/taskProgressMetrics.ts` 在 `currentBase < totalBase` 时进度百分比封顶 `99%`；`ProjectCompanionProgressView.tsx`、`ProgressTaskItem.tsx` 与 `ProgressTaskInfoModal.tsx` 严拒负数、`0`、超天数与非法小数输入（小时制支持 `0.5` 精度），未开始计数/时长项目禁止推进并将「解除搁置 + 记推进」合并为原子命令；变更进度单位软删旧流水时同步归零 `timeSpent`。
+- **项目进度不归零、封顶与校验（`T07-02`~`T07-06`、`T07-09`、`T07-10`）**：`src/services/projectRules.ts` 的被动 `syncProjectTask` 在 `date < startDate` 时仅做展示/状态裁剪，严禁清零已累计的 `progressConfig.currentCount`；`src/services/taskProgressMetrics.ts` 在 `currentBase < totalBase` 时进度百分比封顶 `99%`；`ProjectCompanionProgressView.tsx` 与 `ProgressTaskInfoModal.tsx` 严拒负数、`0`、超天数与非法小数输入（小时制支持 `0.5` 精度），未开始计数/时长项目禁止推进并将「解除搁置 + 记推进」合并为原子命令；变更进度单位软删旧流水时同步归零 `timeSpent`。
 - **多学期与时间/统计关联对齐（`T09-02`、`T14-04`）**：`src/shared/courseVisibility.ts`（`resolveSemesterForWeek`、`doSemesterDateRangesOverlap`）与 `SemesterConfigModal.tsx` 补齐多学期新建/切换/软删、日期重叠校验与按浏览周自动匹配学期（保留「未配置学期时默认课程每周生效」规则）；`TaskManager.tsx` 通过 `onAIContextStateChange` 向全局 AI 入口同步当前视图与日期上下文（保留页内不显示 AI 入口按钮的规则）。

@@ -122,7 +122,7 @@ npx vitest run src/pages/taskManagerFilters.test.ts src/services/taskProgressMet
 任务大弹窗（PaperModal）推荐定向命令：
 
 ```powershell
-npx vitest run src/components/TaskDatePicker.progressInput.test.tsx src/components/TaskDatePicker.lazyModal.test.tsx src/components/ProgressTaskItem.test.tsx src/components/ProgressTaskInfoModal.test.tsx --reporter=verbose
+npx vitest run src/components/TaskDatePicker.progressInput.test.tsx src/components/TaskDatePicker.lazyModal.test.tsx src/components/ProgressTaskInfoModal.test.tsx --reporter=verbose
 npx vitest run src/components/TaskEditModal.projectMode.test.tsx src/components/TaskInfoModal.test.tsx src/components/ProgressTaskInfoModal.test.tsx src/components/RecycleBinModal.commands.test.tsx --reporter=verbose
 npx vitest run src/pages/TaskManager.lazyModals.test.tsx --reporter=verbose
 ```
@@ -161,7 +161,6 @@ node scripts/visual-qa/task-manager-paper-parity.mjs --base-url http://127.0.0.1
 - `src/pages/ProjectCompanion/components/ProjectQuickEditModal.test.tsx`
 - `src/pages/ProjectCompanion/components/ProjectCompanionProgressView.test.tsx`
 - `src/App.projectCompanionNavigation.test.tsx`
-- `src/components/ProgressTaskItem.test.tsx`
 - `src/pages/HabitTracker.Sync.test.tsx`
 - `src/pages/HabitTracker/HabitTracker.figmaScene.test.tsx`
 - `src/pages/CountdownTimer.test.tsx`
@@ -171,7 +170,7 @@ node scripts/visual-qa/task-manager-paper-parity.mjs --base-url http://127.0.0.1
 项目陪跑纸面场景推荐定向命令：
 
 ```powershell
-npx vitest run src/pages/ProjectCompanion/ProjectCompanion.test.tsx src/pages/ProjectCompanion/ProjectCompanion.figmaScene.test.tsx src/pages/ProjectCompanion/ProjectCompanion.paperContract.test.tsx src/pages/ProjectCompanion/components/ProjectCompanionProgressView.test.tsx src/App.projectCompanionNavigation.test.tsx src/components/ProgressTaskItem.test.tsx src/pages/HabitTracker.Sync.test.tsx src/pages/HabitTracker/HabitTracker.figmaScene.test.tsx src/pages/CountdownTimer.test.tsx src/pages/CountdownTimer.lazyTimeUtils.test.tsx src/pages/CountdownTimer/CountdownTimer.figmaScene.test.tsx src/App.scenicPageLayout.test.tsx --reporter=verbose
+npx vitest run src/pages/ProjectCompanion/ProjectCompanion.test.tsx src/pages/ProjectCompanion/ProjectCompanion.figmaScene.test.tsx src/pages/ProjectCompanion/ProjectCompanion.paperContract.test.tsx src/pages/ProjectCompanion/components/ProjectCompanionProgressView.test.tsx src/App.projectCompanionNavigation.test.tsx src/pages/HabitTracker.Sync.test.tsx src/pages/HabitTracker/HabitTracker.figmaScene.test.tsx src/pages/CountdownTimer.test.tsx src/pages/CountdownTimer.lazyTimeUtils.test.tsx src/pages/CountdownTimer/CountdownTimer.figmaScene.test.tsx src/App.scenicPageLayout.test.tsx --reporter=verbose
 ```
 
 项目陪跑视觉 QA：

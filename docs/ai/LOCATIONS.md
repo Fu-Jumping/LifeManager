@@ -2,7 +2,7 @@
 
 适用范围：当你已经知道想改什么，只需要最快找到入口文件
 
-最后更新时间：2026-12-25
+最后更新时间：2026-12-27
 
 > **温室拆除标注（2026-11-27）**：温室系统已整体拆除，纸面是唯一视觉基线。主弹窗用 `PaperModal`（`src/components/paper/PaperModal.tsx`），互斥切换统一切到 `DSSegmented`，浮层类名用 `paperFloatingPanelClassNames` / `paperModalCompatClassNames`，全屏页集合是 `FULL_BLEED_PAGE_KEYS`。旧 `greenhouse.css`、`greenhouse-modal`、`figma-greenhouse`、`daily-summary-garden`、`generated-ui-assets` 与旧温室 QA 脚本均已删除；下文残留的「温室 / greenhouse」字样为历史收口点叙述或已删除素材的历史说明；旧 `*-greenhouse-*` 类名/测试 id 已于 2026-11-28 收口为 paper 命名，不代表温室视觉还在。
 
@@ -114,7 +114,6 @@
 - `src/components/ProgressTaskInfoModal.tsx` / `ProgressTaskInfoModal.css`
 - `src/components/RecycleBinModal.tsx`
 - `src/components/TaskDateConfigModal.tsx`
-- `src/components/ProgressTaskItem.tsx`
 
 搜索：
 
@@ -177,7 +176,6 @@
 - 左栏筛选与速览：`src/pages/ProjectCompanion/components/ProjectCompanionLeftRail.tsx`
 - 进度任务：`src/pages/ProjectCompanion/components/ProjectCompanionProgressPanel.tsx`、`src/pages/ProjectCompanion/components/ProjectCompanionProgressView.tsx`
 - 项目快编弹窗与页内 toast：`src/pages/ProjectCompanion/components/ProjectQuickEditModal.tsx`、`src/pages/ProjectCompanion/pcToastContext.ts`
-- 进度任务紧凑卡：`src/components/ProgressTaskItem.tsx`、`src/components/ProgressTaskItem.css`
 - 习惯数据壳：`src/pages/HabitTracker.tsx`
 - 习惯场景：`src/pages/HabitTracker/HabitTrackerScene.tsx`
 - 倒计时数据壳：`src/pages/CountdownTimer.tsx`
@@ -226,6 +224,12 @@
 - `src/pages/Statistics/components/StatExportModal.tsx`（导出弹窗，仅 PNG 通道）
 - `src/components/summary-export/*`（2026-12-25 v2 导出共享内核：`exportThemeTokens.ts`、`exportFormatters.ts`、`exportFocusMath.ts`、`exportSvgCharts.tsx`、`ExportMarkdownContent.tsx`、`ExportPosterShell.tsx`、`SummaryExport.css`）
 - `src/components/DailySummaryExport.tsx`、`src/components/WeeklySummaryExport.tsx`、`src/components/MonthlySummaryExport.tsx`、`src/components/RangeSummaryExport.tsx`（统一 1080px 双态 6 主题长图；旧 `SummaryExportPrimitives.tsx` 已删除）
+- `src/utils/weeklyReflectionExport.ts`（周复盘导出摘要纯函数，供 `Statistics/index.tsx` 与 `WeeklyReviewModal.tsx` 共享）
+- `src/pages/home/HomeTemplateStudioModal.tsx`、`src/pages/home/HomeTemplateApplyModal.tsx`、`src/pages/home/HomeExportPreviewModal.tsx`、`src/services/dailyJournalTemplates.ts`（方案 121 今日记录模板库双栏工作台、防误覆盖二选一与导出预览弹窗）
+- `src/pages/Calendar/components/CalCompactStepper.tsx`（周历弹窗紧凑步进器）
+- `src/components/AIAssistant/PermissionPrivacyPopover.tsx`、`src/components/AIAssistant/permissionPrivacyUtils.ts`、`src/components/AIAssistant/AtRefPopover.tsx`、`src/components/AIAssistant/aiLocalRefs.ts`、`src/components/AIAssistant/aiConversationContext.ts`、`src/components/AIAssistant/ChatMetricsStrip.tsx`、`src/components/AIAssistant/chatMetricsStripUtils.ts`、`src/components/AIAssistant/ChatToast.tsx`、`src/components/AppMemoryCenterHost.tsx`（AI 权限与隐私面板、`@引用`、已查阅汇总、指标条、撤销条与设置页按需懒挂载记忆中心宿主）
+- `src/pages/focus-timer/focusClockSub.ts`（专注时钟动态环心副文案）、`src/pages/focus-timer/FocusBackgroundBackdrop.tsx` 与 `src/pages/focus-timer/preloadFocusBackground.ts`（背景图预解码去重与双层交叉淡入淡出防闪烁）
+- 主进程新增 IPC：`focus-session:skip-break`（`focusSessionSkipBreak`）、`notes:undo-delete`、`notes:delete-folder-keep-notes`、`notes:duplicate`、`notes:export-markdown`、`notes:import-folder`、`ai:memory-restore`
 - `src/utils/dailySummaryExport.ts`、`src/utils/exportCapture.ts`、`src/utils/exportRender.ts`（捕获宿主默认宽度已统一为 `1080`）
 - `src/constants/sleepFactors.ts`（睡眠影响因素常量，导出链与派生共用）
 - 视觉 QA：`scripts/visual-qa/statistics-decarding-electron-check.mjs`、`scripts/visual-qa/decarding-batch-c-electron-check.mjs`、`scripts/visual-qa/summary-export-v2-check.mjs`（4 套导出长图双态 6 主题实机 `html2canvas` 验收，锚定 `2026-12-25`）（温室素材已拆除，不再有 Figma 资产清单）

@@ -2,7 +2,7 @@
 
 适用范围：本仓库所有 AI 工具（Claude / Codex / Cursor / Trae）
 
-最后更新时间：2026-12-25
+最后更新时间：2026-12-27
 
 ## 0. 阶段 6 用户硬性例外（2026-11-27）
 
@@ -2601,3 +2601,16 @@
 - 对话摘要：用户反馈每日总结顶栏原「导出总结图」按钮太丑，拍板选择 `11` 方案：紧跟日期与周次右侧以极细竖线隔开，采用轻透纸面风并将文案精简为「导出长图」。
 - 落地动作与当前权威规范：`HomeHero.tsx` 与 `HomeSummaryScene.css` 移除 `margin-inline-start: auto` 和生硬纯白线框 `DSButton`，改为与日期/周次同高 `26px` 的 `.lm-home-export-btn`（`color-mix` 轻透纸面底色 + 细弱边框 + 悬停柔和亮起主题强调色），导出中显示 `导出中…` 与旋转图标并禁用点击；后续不得将其重新推至中部悬空或改回纯白硬框按钮。
 - 关联模块：DailySummary / `src/pages/home/HomeHero.tsx` / `src/pages/home/HomeSummaryScene.css` / `src/pages/home/__tests__/HomeSummaryScene.test.tsx`
+
+- 日期：2026-12-27
+- 对话类型：用户硬性例外 / 关键对话记录 / 误改踩坑回填（12 月初原型对照 54 项补齐收口与 4 项明确忽略）
+- 对话摘要：对照 `2026-12-26` 原型缺失核查报告（`HEAD = 01bea371` 基线），用户明确拍板推进 **54 项**（`BUG-01`、`A-01..06`、`A-09..21`、`B-01..04`、`B-06..19`、`B-21..30`、`B-32..37`，原 `B-31` 已于 `00decd58` 解决）补齐，并追加修复 **`BUG-02`**（专注时钟背景图切换预解码双层交叉淡入淡出防闪烁，合计 **55 项**），明确**忽略 4 项**：
+  1. `A-07`（仅独立探索稿 `S30`）：外观 4 项扩展偏好（纸面底色 / 字号 / 侧栏密度 / 界面动效开关）；
+  2. `A-08`（仅独立探索稿 `S30`）：通用 / 专注 / 提醒 / 数据 / 关于 15 项规划设置；
+  3. `B-05`（仅独立探索稿 `S30`）：右栏实时速览面板（`settings-rail`）；
+  4. `B-20`：AI 助手右栏独立「产物」页签及复盘信全文预览 3 个快捷操作按钮。
+- 约束标签：**非 bug / 禁止自动纠偏 / 后续若要做需二次确认**（任何后续会话不得自动补回 `A-07`、`A-08`、`B-05`、`B-20`）。
+- 误改踩坑回填（`BUG-01`）：每日总结 3 列 / 2 列模式下，`.lm-home-column` 仅设 `overflow-y: auto` 导致 `overflow-x` 自动计算为 `auto`，而被 `.lm-home-goals__list` / `.lm-home-habits__list` / `.lm-home-projects__list` 的 `margin-inline: -8px` 撑宽 `+8px` 并点亮悬浮横向滚动条。正确做法是在 `.lm-home-column` 补齐 `box-sizing: border-box; padding-inline: 8px; margin-inline: -8px; overflow-x: hidden;`（必须配平内/外边距避免切掉行悬停圆角底色），并同步给三类列表与 1 列/矮屏 `.lm-home-stage` 补 `overflow-x: hidden`。
+- 误改踩坑回填（`BUG-02`）：专注时钟 `FocusCanvas` 与 `FocusFullscreenScene` 此前直接内联替换单层 `style={{ backgroundImage }}`，切换瞬间未解码新图导致闪烁硬切。正确做法是由共享 `FocusBackgroundBackdrop.tsx` + `preloadFocusBackground.ts` 按 URL 合并破损探测与 `Image.decode()` 预解码（`initialListener` 先入集保留同步 `onerror` 语义），底层保持旧图并通过 `.focus-bg-backdrop.is-active` 铺实底色遮挡外层未解码背景，双帧 rAF 驱动双层 `opacity`/`transform` 交叉淡入淡出（适配 `prefers-reduced-motion: reduce`）。
+- 落地动作与新增权威入口：详见 `docs/plans/2026-12-27-early-dec-prototype-parity-completion-plan.md`；`ProgressTaskItem.{tsx,css,test.tsx}` 已彻底删除；新增 `focus-session:skip-break`、`notes:undo-delete` / `notes:delete-folder-keep-notes` / `notes:duplicate` / `notes:export-markdown` / `notes:import-folder`、`ai:memory-restore`（配合 `ai:memory-forget` `soft: true`），以及 `AppSettings.ai` 5 项真实运行时权限开关（`autoLowRiskWrites`、`allowLocalRecordsRead`、`notesReadOnly`、`enableWebSearch`、`outboundPolicy`）。
+- 关联模块：全局外壳 / DailySummary / 设置中心 / TaskManager / Calendar / Notes / JournalLibrary / AIAssistant / FocusTimer / HealthRecord / ProjectCompanion / Statistics / SummaryExport

@@ -2,7 +2,7 @@
 
 适用范围：按功能定位页面、服务、主进程文件和测试
 
-最后更新时间：2026-12-25
+最后更新时间：2026-12-27
 
 > **温室拆除标注（2026-11-27）**：温室系统（`GreenhouseModal` / `GreenhouseSegmentedControl` / 共享温室背景 / 旧温室组件与样式目录 / 旧温室素材与 QA 脚本）已整体拆除，纸面（暖白底 `#FBF9F6`、白卡、近黑文字、暖灰线、12px 圆角）是唯一视觉基线；主弹窗统一用 `PaperModal`（`src/components/paper/PaperModal.tsx`），互斥切换统一用 `DSSegmented`，浮层类名用 `paperFloatingPanelClassNames` / `paperModalCompatClassNames`。下文残留的「温室」字样分两类：带日期的历史收口点保留原叙述；旧 `*-greenhouse-*` 类名与测试 id 已于 2026-11-28 收口为 paper 命名（如 `task-edit-paper-modal`），不代表温室视觉还在。已拆除的组件、素材与脚本路径不得再引用。
 
@@ -95,7 +95,6 @@
   - `src/components/ProgressTaskInfoModal.tsx`
   - `src/components/RecycleBinModal.tsx`
   - `src/components/TaskDateConfigModal.tsx`
-  - `src/components/ProgressTaskItem.tsx`
 - Figma 运行时资产：已拆除（旧 `figma-greenhouse` 整体删除，任务管理不再使用温室素材）
 - 相关命令与服务：
   - `src/commands/taskProgress.ts`
@@ -132,7 +131,6 @@
   - `src/components/TaskDatePicker.lazyModal.test.tsx`
   - `src/components/TaskInfoModal.test.tsx`
   - `src/components/ProgressTaskInfoModal.test.tsx`
-  - `src/components/ProgressTaskItem.test.tsx`
   - `src/components/RecycleBinModal.commands.test.tsx`
 - 视觉 QA：
   - `scripts/visual-qa/task-manager-paper-parity.mjs --base-url <renderer-only 服务地址>`
@@ -200,7 +198,6 @@
   - `src/pages/ProjectCompanion/components/ProjectQuickEditModal.test.tsx`
   - `src/pages/ProjectCompanion/components/ProjectCompanionProgressView.test.tsx`
   - `src/pages/HabitTracker/HabitTracker.figmaScene.test.tsx`
-  - `src/components/ProgressTaskItem.test.tsx`
   - `src/pages/CountdownTimer/CountdownTimer.figmaScene.test.tsx`
   - `src/pages/ProjectCompanion/ProjectCompanion.paperContract.test.tsx`（断言无 `GeneratedEmptyState` 等已拆除生成贴图引用）
   - `src/App.scenicPageLayout.test.tsx`
@@ -228,6 +225,8 @@
   - `src/pages/focus-timer/focus-prototype.css`（原型 `#page-focus` 1:1 样式，替代已删除的 `FocusTimerPaperScene.css`）
   - `src/pages/focus-timer/prototypeIcons.tsx`（原型内联 SVG 图标，含进入全屏 / 退出全屏 / 沉浸页退出三态）
   - `src/pages/focus-timer/FocusFullscreenScene.tsx`
+  - `src/pages/focus-timer/FocusBackgroundBackdrop.tsx`、`src/pages/focus-timer/preloadFocusBackground.ts`（`BUG-02`：背景图切换预解码去重与双层交叉淡入淡出防闪烁，兼容外层 `style={{ backgroundImage }}`、`::before` 暗衬底与 `prefers-reduced-motion`）
+  - `src/pages/focus-timer/focusClockSub.ts`（动态环心副文案）
   - `src/pages/focus-timer/FocusGrowthPanel.tsx`
   - `src/pages/focus-timer/FocusContentPicker.tsx`
   - `src/pages/focus-timer/FocusRecentRecords.tsx`
@@ -310,6 +309,8 @@
 - 三处展示端沿用 `modeStatusText`，并通过 `data-focus-phase` 暴露阶段：
   - `src/pages/focus-timer/FocusCanvas.tsx`（额外渲染 `第 N/M 轮 · 第 K 组` 短标签）
   - `src/pages/focus-timer/FocusFullscreenScene.tsx`
+  - `src/pages/focus-timer/FocusBackgroundBackdrop.tsx`、`src/pages/focus-timer/preloadFocusBackground.ts`（`BUG-02`：背景图切换预解码去重与双层交叉淡入淡出防闪烁，兼容外层 `style={{ backgroundImage }}`、`::before` 暗衬底与 `prefers-reduced-motion`）
+  - `src/pages/focus-timer/focusClockSub.ts`（动态环心副文案）
   - `src/focus-floating/FocusFloatingWindowApp.tsx` + `FocusFloatingWindowApp.css`（休息态独立配色）
 - 共享类型：`src/shared/focusSessionTypes.ts`；`cycle` 为可选字段，兼容历史 snapshot 与既有测试夹具。
 - 设置 UI：`src/components/settings/UserOptionsFocusTab.tsx` 的「番茄钟循环」分组，以及 `src/components/UserOptionsModalContent.tsx` 的回填 / 保存映射。
