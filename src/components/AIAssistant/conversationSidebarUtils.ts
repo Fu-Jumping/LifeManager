@@ -11,6 +11,21 @@ export const AI_CHAT_SIDEBAR_COLLAPSED_STORAGE_KEY = 'lifemanager:ai-chat-sideba
 
 export const AI_CHAT_LAST_WORKBENCH_SESSION_STORAGE_KEY = 'lifemanager:ai-chat-last-workbench-session';
 
+export const AI_CHAT_NEW_CONVERSATION_POINTER_PREFIX = '__new__:';
+
+export const createPendingNewConversationPointer = (sessionId: string): string =>
+  `${AI_CHAT_NEW_CONVERSATION_POINTER_PREFIX}${sessionId.trim()}`;
+
+export const parsePendingNewConversationPointer = (
+  value: string | null | undefined,
+): string | null => {
+  if (typeof value !== 'string' || !value.startsWith(AI_CHAT_NEW_CONVERSATION_POINTER_PREFIX)) {
+    return null;
+  }
+  const sessionId = value.slice(AI_CHAT_NEW_CONVERSATION_POINTER_PREFIX.length).trim();
+  return sessionId || null;
+};
+
 export const getAIChatActiveSessionStorageKey = (scopeKey: string): string =>
   `lifemanager:ai-chat-active-session:${scopeKey}`;
 

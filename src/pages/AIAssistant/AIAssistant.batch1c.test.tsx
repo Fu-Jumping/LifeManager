@@ -13,10 +13,21 @@ import {
   type ChatCollectionsSnapshot,
 } from '../../shared/ai/chatCollections';
 import {
+  AI_ASSISTANT_DRAFT_STORAGE_KEY,
   getLocalAIAssistantDraftScopeKey,
   getLocalAIAssistantSessionDraftScopeKey,
   readLocalAIAssistantDraft,
+  writeLocalAIAssistantDraft,
 } from '../../services/aiAssistantDraftStorage';
+import {
+  createPendingNewConversationPointer,
+  readAIChatActiveSessionId,
+  readLastWorkbenchAIChatSessionId,
+  writeAIChatActiveSessionId,
+  writeLastWorkbenchAIChatSessionId,
+} from '../../components/AIAssistant/conversationSidebarUtils';
+import { AI_SURFACE_SYNC_EVENT, useAIChatSessionStore } from './stores/useAIChatSessionStore';
+import type { AIAssistantEntryContext } from '../../types/ai';
 import { resetRawDbSnapshotForTests } from '../../services/dbSnapshot';
 import type {
   AgentPendingRunSummary,
@@ -702,5 +713,321 @@ describe('AIAssistant Batch 1C black-box regressions', () => {
     expect(persistedExec).toBeDefined();
     expect(persistedExec?.undoAvailable).toBe(false);
     expect(persistedExec?.undoneAt).toBeTruthy();
+  });
+
+  it('New conversation persistence: stays on blank new conversation with its draft after workbench same-source and cross-source remount', async () => {
+    const dbSnapshot = createEmptyDbSnapshot();
+    const dailyEntry: AIAssistantEntryContext = {
+      requestId: 'req-ds-1',
+      source: 'daily-summary',
+      currentPage: 'daily-summary',
+      sourceLabel: '每日总结',
+      description: '从每日总结进入',
+      activeDate: '2026-12-27',
+      sourceState: { activeDate: '2026-12-27' },
+    };
+    const taskEntry: AIAssistantEntryContext = {
+      requestId: 'req-task-1',
+      source: 'task-manager',
+      currentPage: 'task-manager',
+      sourceLabel: '任务管理',
+      description: '从任务管理进入',
+      activeDate: '2026-12-27',
+      suggestedInput: '请结合当前任务视图，帮我整理任务：',
+      sourceState: { activeView: 'table', activeDate: '2026-12-27' },
+    };
+    const s1 = createSession({
+      id: 'ai-chat-session:source-ai-assistant:100',
+      topicKey: getLocalAIAssistantDraftScopeKey(dailyEntry),
+      title: '最新已有对话',
+      updatedAt: '2026-12-27T09:00:00.000Z',
+    });
+    dbSnapshot.aiChatSessions = [s1];
+    dbSnapshot.aiChatMessages = [
+      {
+        id: 'm-existing-1',
+        sessionId: s1.id,
+        role: 'assistant',
+        createdAt: '2026-12-27T09:00:00.000Z',
+        text: '这是最新已有对话里的旧回复',
+        status: 'complete',
+        blocks: [{ kind: 'text', text: '这是最新已有对话里的旧回复' }],
+      },
+    ];
+    setupElectronApi(dbSnapshot);
+
+    const first = render(
+      <AntdApp>
+        <AIAssistantPage surfaceMode="workbench" isSurfaceActive entryContext={dailyEntry} />
+      </AntdApp>,
+    );
+
+    await screen.findByText('这是最新已有对话里的旧回复');
+    fireEvent.click(screen.getByRole('button', { name: '新对话' }));
+
+    const textbox = screen.getByRole('textbox', { name: 'AI 输入' }) as HTMLTextAreaElement;
+    expect(textbox.value).toBe('');
+    fireEvent.change(textbox, { target: { value: '新对话输入一半的草稿' } });
+    fireEvent.blur(textbox);
+
+    const pendingPointer = readLastWorkbenchAIChatSessionId();
+    expect(pendingPointer).toMatch(/^__new__:/);
+    first.unmount();
+
+    // 1) 同来源切回工作台：仍停留在空白新对话且保留草稿
+    const second = render(
+      <AntdApp>
+        <AIAssistantPage
+          surfaceMode="workbench"
+          isSurfaceActive
+          entryContext={{ ...dailyEntry, requestId: 'req-ds-2' }}
+        />
+      </AntdApp>,
+    );
+    await waitFor(() => {
+      expect((screen.getByRole('textbox', { name: 'AI 输入' }) as HTMLTextAreaElement).value).toBe('新对话输入一半的草稿');
+    });
+    expect(screen.queryByText('这是最新已有对话里的旧回复')).not.toBeInTheDocument();
+    second.unmount();
+
+    // 2) 跨页面切回工作台（任务管理自带默认引导语）：仍停留在原新对话且找回半截草稿
+    const third = render(
+      <AntdApp>
+        <AIAssistantPage surfaceMode="workbench" isSurfaceActive entryContext={taskEntry} />
+      </AntdApp>,
+    );
+    await waitFor(() => {
+      expect((screen.getByRole('textbox', { name: 'AI 输入' }) as HTMLTextAreaElement).value).toBe('新对话输入一半的草稿');
+    });
+    expect(screen.queryByText('这是最新已有对话里的旧回复')).not.toBeInTheDocument();
+
+    // 3) 发送首条消息后，指针升级为正式会话 ID 且所有关联草稿均被清空
+    fireEvent.click(screen.getByRole('button', { name: '发送' }));
+    await waitFor(() => {
+      expect(readLastWorkbenchAIChatSessionId()).toBeTruthy();
+      expect(readLastWorkbenchAIChatSessionId()?.startsWith('__new__:')).toBe(false);
+    });
+    await screen.findByText('已收到请求。');
+    expect(localStorage.getItem(AI_ASSISTANT_DRAFT_STORAGE_KEY)).toBeNull();
+    third.unmount();
+
+    // 4) 再次切走并切回：正确回到刚发过消息的正式会话且输入框为空
+    const fourth = render(
+      <AntdApp>
+        <AIAssistantPage surfaceMode="workbench" isSurfaceActive entryContext={{ ...dailyEntry, requestId: 'req-ds-3' }} />
+      </AntdApp>,
+    );
+    await screen.findByText('已收到请求。');
+    expect((screen.getByRole('textbox', { name: 'AI 输入' }) as HTMLTextAreaElement).value).toBe('');
+    fourth.unmount();
+  });
+
+  it('New conversation persistence: drawer hide/reopen and surface sync keep unsent new conversation and unblurred draft', async () => {
+    const dbSnapshot = createEmptyDbSnapshot();
+    const s1 = createSession({
+      id: 'ai-chat-session:source-ai-assistant:200',
+      title: '抽屉旧对话',
+      updatedAt: '2026-12-27T09:00:00.000Z',
+    });
+    dbSnapshot.aiChatSessions = [s1];
+    dbSnapshot.aiChatMessages = [
+      {
+        id: 'm-drawer-old-1',
+        sessionId: s1.id,
+        role: 'assistant',
+        createdAt: '2026-12-27T09:00:00.000Z',
+        text: '抽屉旧对话消息',
+        status: 'complete',
+        blocks: [{ kind: 'text', text: '抽屉旧对话消息' }],
+      },
+    ];
+    setupElectronApi(dbSnapshot);
+
+    const { result, rerender } = renderHook(
+      ({ active }: { active: boolean }) => useAIChatSessionStore({
+        settingsLoaded: true,
+        surfaceMode: 'drawer',
+        isSurfaceActive: active,
+        entryContext: null,
+        providerPreset: 'deepseek',
+        normalizedModel: 'deepseek-chat',
+        streamingEnabled: false,
+        defaultReplyLength: 'detailed',
+        dayStartHour: 0,
+        logicalToday: '2026-12-27',
+      }),
+      { initialProps: { active: true } },
+    );
+
+    await waitFor(() => {
+      expect(result.current.activeSession?.id).toBe(s1.id);
+    });
+
+    act(() => {
+      result.current.handleNewConversation();
+    });
+    const newId = result.current.activeSession?.id;
+    expect(newId).toBeTruthy();
+    expect(newId).not.toBe(s1.id);
+
+    act(() => {
+      result.current.setComposerText('抽屉新对话未发送草稿');
+    });
+
+    rerender({ active: false });
+    rerender({ active: true });
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent(AI_SURFACE_SYNC_EVENT));
+    });
+
+    await waitFor(() => {
+      expect(result.current.activeSession?.id).toBe(newId);
+    });
+    expect(result.current.messages).toHaveLength(0);
+    expect(result.current.composerText).toBe('抽屉新对话未发送草稿');
+  });
+
+  it('Draft isolation: real ai-chat-session:* conversations never share drafts, and foreign chatComposerSessionId never leaks into an existing session', async () => {
+    const dbSnapshot = createEmptyDbSnapshot();
+    const s1 = createSession({
+      id: 'ai-chat-session:source-ai-assistant:301',
+      title: '会话一',
+      updatedAt: '2026-12-27T10:00:00.000Z',
+    });
+    const s2 = createSession({
+      id: 'ai-chat-session:source-ai-assistant:302',
+      title: '会话二',
+      updatedAt: '2026-12-27T09:00:00.000Z',
+    });
+    dbSnapshot.aiChatSessions = [s1, s2];
+    dbSnapshot.aiChatMessages = [
+      {
+        id: 'm-301',
+        sessionId: s1.id,
+        role: 'assistant',
+        createdAt: '2026-12-27T10:00:00.000Z',
+        text: '会话一内容',
+        status: 'complete',
+        blocks: [{ kind: 'text', text: '会话一内容' }],
+      },
+      {
+        id: 'm-302',
+        sessionId: s2.id,
+        role: 'assistant',
+        createdAt: '2026-12-27T09:00:00.000Z',
+        text: '会话二内容',
+        status: 'complete',
+        blocks: [{ kind: 'text', text: '会话二内容' }],
+      },
+    ];
+    setupElectronApi(dbSnapshot);
+
+    const view = render(
+      <AntdApp>
+        <AIAssistantPage surfaceMode="workbench" isSurfaceActive />
+      </AntdApp>,
+    );
+
+    await screen.findByText('会话一内容');
+    const textbox = screen.getByRole('textbox', { name: 'AI 输入' }) as HTMLTextAreaElement;
+    fireEvent.change(textbox, { target: { value: '会话一草稿A' } });
+    fireEvent.blur(textbox);
+
+    fireEvent.click(screen.getByRole('button', { name: '新对话' }));
+    await waitFor(() => {
+      expect((screen.getByRole('textbox', { name: 'AI 输入' }) as HTMLTextAreaElement).value).toBe('');
+    });
+    const newTextbox = screen.getByRole('textbox', { name: 'AI 输入' }) as HTMLTextAreaElement;
+    fireEvent.change(newTextbox, { target: { value: '新对话草稿B' } });
+    fireEvent.blur(newTextbox);
+
+    const items = screen.getAllByTestId('ai-chat-sidebar-item');
+    fireEvent.click(items[0]!);
+    await waitFor(() => {
+      expect(screen.getByText('会话一内容')).toBeInTheDocument();
+      expect((screen.getByRole('textbox', { name: 'AI 输入' }) as HTMLTextAreaElement).value).toBe('会话一草稿A');
+    });
+
+    fireEvent.click(items[1]!);
+    await waitFor(() => {
+      expect(screen.getByText('会话二内容')).toBeInTheDocument();
+      expect((screen.getByRole('textbox', { name: 'AI 输入' }) as HTMLTextAreaElement).value).toBe('');
+    });
+    view.unmount();
+
+    // 模拟通用格存有归属新对话的草稿，但指针已指向已有对话 S1 -> 打开 S1 不得串入新对话草稿
+    localStorage.clear();
+    writeAIChatActiveSessionId('source:ai-assistant', s1.id);
+    writeLastWorkbenchAIChatSessionId(s1.id);
+    writeLocalAIAssistantDraft(
+      {
+        savedAt: '2026-12-27T10:10:00.000Z',
+        input: '属于新对话的串台草稿',
+        followUpInput: '',
+        clarificationThread: { baseInput: '', followUps: [] },
+        clarificationSelections: {},
+        parseResult: null,
+        chatComposerText: '属于新对话的串台草稿',
+        chatComposerSessionId: 'ai-chat-session:source-ai-assistant:new-other',
+      },
+      getLocalAIAssistantDraftScopeKey(null),
+    );
+    expect(readAIChatActiveSessionId('source:ai-assistant')).toBe(s1.id);
+    expect(createPendingNewConversationPointer('x')).toBe('__new__:x');
+
+    const isolatedView = render(
+      <AntdApp>
+        <AIAssistantPage surfaceMode="workbench" isSurfaceActive />
+      </AntdApp>,
+    );
+    await screen.findByText('会话一内容');
+    await waitFor(() => {
+      expect((screen.getByRole('textbox', { name: 'AI 输入' }) as HTMLTextAreaElement).value).toBe('');
+    });
+    isolatedView.unmount();
+  });
+
+  it('Draft flush: deactivating AIAssistantPage without blurring textarea persists the draft before hiding', async () => {
+    const dbSnapshot = createEmptyDbSnapshot();
+    const s1 = createSession({
+      id: 'ai-chat-session:source-ai-assistant:401',
+      title: '未失焦抽屉测试',
+      updatedAt: '2026-12-27T10:00:00.000Z',
+    });
+    dbSnapshot.aiChatSessions = [s1];
+    dbSnapshot.aiChatMessages = [
+      {
+        id: 'm-401',
+        sessionId: s1.id,
+        role: 'assistant',
+        createdAt: '2026-12-27T10:00:00.000Z',
+        text: '抽屉已水合标记',
+        status: 'complete',
+        blocks: [{ kind: 'text', text: '抽屉已水合标记' }],
+      },
+    ];
+    setupElectronApi(dbSnapshot);
+
+    const { rerender } = render(
+      <AntdApp>
+        <AIAssistantPage surfaceMode="drawer" isSurfaceActive />
+      </AntdApp>,
+    );
+
+    await screen.findByText('抽屉已水合标记');
+    const textbox = screen.getByRole('textbox', { name: 'AI 输入' });
+    textbox.focus();
+    fireEvent.change(textbox, { target: { value: '未失焦关闭抽屉草稿' } });
+    // 不触发 blur，直接隐藏表面
+    rerender(
+      <AntdApp>
+        <AIAssistantPage surfaceMode="drawer" isSurfaceActive={false} />
+      </AntdApp>,
+    );
+
+    const sessionDraftKey = getLocalAIAssistantSessionDraftScopeKey(null, s1.id);
+    await waitFor(() => {
+      expect(readLocalAIAssistantDraft(sessionDraftKey)?.chatComposerText).toBe('未失焦关闭抽屉草稿');
+    });
   });
 });

@@ -475,6 +475,30 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   });
 
   const handleUndoExecutionFromApproval = approvalStore.handleUndoExecution;
+  const prevIsSurfaceActiveForFlushRef = useRef(isSurfaceActive);
+  const flushOnDeactivateRef = useRef({
+    incognito: sessionStore.incognito,
+    composerText: sessionStore.composerText,
+    flushComposerDraft: sessionStore.flushComposerDraft,
+  });
+  flushOnDeactivateRef.current = {
+    incognito: sessionStore.incognito,
+    composerText: sessionStore.composerText,
+    flushComposerDraft: sessionStore.flushComposerDraft,
+  };
+  useEffect(() => {
+    const wasActive = prevIsSurfaceActiveForFlushRef.current;
+    prevIsSurfaceActiveForFlushRef.current = isSurfaceActive;
+    if (wasActive && !isSurfaceActive && !flushOnDeactivateRef.current.incognito) {
+      const flushed = composerHandleRef.current?.flushDraft();
+      if (
+        typeof flushed === 'string'
+        && flushed !== flushOnDeactivateRef.current.composerText
+      ) {
+        flushOnDeactivateRef.current.flushComposerDraft(flushed);
+      }
+    }
+  }, [isSurfaceActive]);
   const handleUndoExecutionForInspector = useCallback(
     async (executionId: string): Promise<void> => {
       await handleUndoExecutionFromApproval(executionId);

@@ -7,6 +7,8 @@ import {
   useRef,
 } from 'react';
 import {
+  createPendingNewConversationPointer,
+  parsePendingNewConversationPointer,
   readAIChatActiveSessionId,
   readAIChatSidebarCollapsed,
   readLastWorkbenchAIChatSessionId,
@@ -22,6 +24,8 @@ import { listActiveReflectionLetters } from '../../../commands/reflectionLetters
 import { aiChatRepository } from '../../../repositories/aiChatRepository';
 import {
   clearLocalAIAssistantDraft,
+  clearLocalAIAssistantDraftsBySessionId,
+  findLocalAIAssistantDraftBySessionId,
   getLocalAIAssistantDraftScopeKey,
   getLocalAIAssistantSessionDraftScopeKey,
   readLocalAIAssistantDraft,
@@ -568,6 +572,10 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
     appliedEntryRequestId: null as string | null,
     draftScopeKey: initialDraftScopeKey,
     preIncognitoSession: null as AIChatSession | null,
+    preIncognitoExplicitNewId: null as string | null,
+    explicitNewConversationSessionId: null as string | null,
+    initialHydratedComposerText: state.composerText,
+    userEditedComposerSinceMount: false,
     knownPersistedSessionIds: new Set<string>(),
     hadPersistedComposerDraft: hasMeaningfulComposerText(state.composerText, activeEntryContext),
     lastSeenDraftRevByScope: new Map<string, number>(
@@ -817,8 +825,22 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
   ]);
 
   // 3. 单一草稿落盘与入口上下文应用（无痕态严格不读不写 localStorage，保留用户正常草稿不被破坏）。
-  const buildDraftSnapshot = useCallback((draftText: string): AIAssistantLocalDraftSnapshot => {
+  const buildDraftSnapshot = useCallback((
+    draftText: string,
+    sessionIdOverride?: string | null,
+  ): AIAssistantLocalDraftSnapshot => {
     const cur = latestRef.current;
+    const rawTargetSessionId = sessionIdOverride !== undefined
+      ? sessionIdOverride
+      : cur.state.activeSession?.id;
+    const trimmedTargetSessionId = typeof rawTargetSessionId === 'string'
+      ? rawTargetSessionId.trim()
+      : '';
+    const ownerSessionId = (
+      trimmedTargetSessionId && !isIncognitoChatSessionId(trimmedTargetSessionId)
+        ? trimmedTargetSessionId
+        : undefined
+    );
     const existing = cur.isDrawerSurface
       ? readMeaningfulRecoverableDraft(cur.activeEntryContext)
       : null;
@@ -826,6 +848,7 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
       savedAt: new Date().toISOString(),
       input: draftText,
       chatComposerText: draftText,
+      ...(ownerSessionId ? { chatComposerSessionId: ownerSessionId } : {}),
       followUpInput: '',
       clarificationThread: EMPTY_CLARIFICATION_THREAD_DRAFT,
       clarificationSelections: EMPTY_CLARIFICATION_SELECTION_DRAFT,
@@ -876,7 +899,7 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
       clearDraftPersistFailureNotice();
       return false;
     }
-    const snapshot = buildDraftSnapshot(draftText);
+    const snapshot = buildDraftSnapshot(draftText, sessionId);
     const scopePersisted = writeLocalAIAssistantDraft(snapshot, scopeKey);
     if (scopePersisted) {
       recordDraftScopeMutation(lc, scopeKey, false);
@@ -919,7 +942,7 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
       clearDraftPersistFailureNotice();
       return;
     }
-    const snapshot = buildDraftSnapshot(draftText);
+    const snapshot = buildDraftSnapshot(draftText, activeSid);
     const scopePersisted = writeLocalAIAssistantDraft(snapshot, scopeKey);
     if (scopePersisted) {
       recordDraftScopeMutation(lc, scopeKey, false);
@@ -949,13 +972,20 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
     const scopeKey = lc.draftScopeKey;
     clearLocalAIAssistantDraft(scopeKey);
     recordDraftScopeMutation(lc, scopeKey, true);
+    const activeSid = cur.state.activeSession?.id;
     const sessionScopeKey = getLocalAIAssistantSessionDraftScopeKey(
       cur.activeEntryContext,
-      cur.state.activeSession?.id,
+      activeSid,
     );
     if (sessionScopeKey !== scopeKey) {
       clearLocalAIAssistantDraft(sessionScopeKey);
       recordDraftScopeMutation(lc, sessionScopeKey, true);
+    }
+    if (activeSid) {
+      const clearedKeys = clearLocalAIAssistantDraftsBySessionId(activeSid);
+      for (const clearedKey of clearedKeys) {
+        recordDraftScopeMutation(lc, clearedKey, true);
+      }
     }
     lc.hadPersistedComposerDraft = false;
     clearDraftPersistFailureNotice();
@@ -994,7 +1024,8 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
       prevDeps.composerText !== state.composerText
       || prevDeps.inspectorOpen !== state.inspectorOpen
       || prevDeps.inspectorSelection !== state.inspectorSelection
-      || prevDeps.activeEntryContext !== activeEntryContext;
+      || getLocalAIAssistantDraftScopeKey(prevDeps.activeEntryContext)
+        !== getLocalAIAssistantDraftScopeKey(activeEntryContext);
     if (!draftDepsChanged) {
       return;
     }
@@ -1050,8 +1081,12 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
       return;
     }
 
+    const isInitialSameScopeMount =
+      lc.appliedEntryRequestId === null
+      && lc.draftScopeKey === getLocalAIAssistantDraftScopeKey(incomingEntry);
     // 切换上下文前先保存传出上下文/会话的草稿，再切换并恢复新上下文已存草稿。
-    if (!cur.state.incognito) {
+    // 首次挂载且 scopeKey 未变化时跳过覆写，避免把已有草稿的 chatComposerSessionId 冲掉。
+    if (!cur.state.incognito && !isInitialSameScopeMount) {
       saveDraftForContextAndSession(
         cur.state.composerText,
         cur.activeEntryContext,
@@ -1062,7 +1097,12 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
 
     lc.appliedEntryRequestId = incomingEntry.requestId;
     lc.draftScopeKey = getLocalAIAssistantDraftScopeKey(incomingEntry);
-    dispatch({ type: 'SET_WORKING_ENTRY_CONTEXT', context: cloneEntryContext(incomingEntry) });
+    if (
+      !isInitialSameScopeMount
+      || cur.state.workingEntryContext?.requestId !== incomingEntry.requestId
+    ) {
+      dispatch({ type: 'SET_WORKING_ENTRY_CONTEXT', context: cloneEntryContext(incomingEntry) });
+    }
 
     const restored = cur.state.incognito ? null : readMeaningfulRecoverableDraft(incomingEntry);
     const restoredText = restored?.chatComposerText?.trim() ? restored.chatComposerText : '';
@@ -1138,17 +1178,26 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
         );
       }
 
+      const isWeeklyReflectionEntry =
+        latestRef.current.activeEntryContext?.initialIntent === 'weekly-reflection';
       const hasExplicitEntryIntent = Boolean(
         latestRef.current.activeEntryContext?.suggestedInput?.trim(),
       );
-      const lastWorkbenchSessionId =
-        latestRef.current.options.surfaceMode === 'workbench' && !hasExplicitEntryIntent
+      const rawWorkbenchPointer =
+        latestRef.current.options.surfaceMode === 'workbench' && !isWeeklyReflectionEntry
           ? readLastWorkbenchAIChatSessionId()
+          : null;
+      const pendingWorkbenchNewId = parsePendingNewConversationPointer(rawWorkbenchPointer);
+      const lastWorkbenchSessionId =
+        !pendingWorkbenchNewId && !hasExplicitEntryIntent
+          ? rawWorkbenchPointer
           : null;
       const lastWorkbenchSession = lastWorkbenchSessionId
         ? sessions.find((session) => session.id === lastWorkbenchSessionId && !session.archivedAt) ?? null
         : null;
-      const pointerSessionId = readAIChatActiveSessionId(latestRef.current.chatTopicKey);
+      const rawTopicPointer = readAIChatActiveSessionId(latestRef.current.chatTopicKey);
+      const pendingTopicNewId = parsePendingNewConversationPointer(rawTopicPointer);
+      const pointerSessionId = !pendingTopicNewId ? rawTopicPointer : null;
       const pointerSession = pointerSessionId
         ? sessions.find((session) => session.id === pointerSessionId && !session.archivedAt) ?? null
         : null;
@@ -1157,6 +1206,36 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
         ?? pointerSession
         ?? selectActiveChatSession(sessions, latestRef.current.chatTopicKeys)
         ?? null;
+      const isCurrentExplicitNew = Boolean(
+        currentActive?.id
+        && !currentInDb
+        && !currentActiveWasArchived
+        && (
+          lc.explicitNewConversationSessionId === currentActive.id
+          || pendingWorkbenchNewId === currentActive.id
+          || pendingTopicNewId === currentActive.id
+        ),
+      );
+      const isCurrentUnsentWithDraft = Boolean(
+        currentActive?.id
+        && !currentInDb
+        && !currentActiveWasArchived
+        && latestRef.current.state.messages.length === 0
+        && hasMeaningfulComposerText(
+          latestRef.current.state.composerText,
+          latestRef.current.activeEntryContext,
+        ),
+      );
+      const keepCurrentPendingNew = isCurrentExplicitNew || isCurrentUnsentWithDraft;
+      const pendingFallbackNewId =
+        currentActiveWasArchived
+        && !currentInDb
+        && (pendingWorkbenchNewId || pendingTopicNewId)
+          ? (pendingWorkbenchNewId ?? pendingTopicNewId)
+          : null;
+      const pendingFallbackPersisted = pendingFallbackNewId
+        ? sessions.find((session) => session.id === pendingFallbackNewId && !session.archivedAt) ?? null
+        : null;
 
       if (currentActiveWasArchived && currentActive?.id) {
         committedSessionByIdRef.current.delete(currentActive.id);
@@ -1218,9 +1297,23 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
       }
 
       const targetSession = currentActiveWasArchived
-        ? fallbackPersistedSession
+        ? (
+            pendingFallbackPersisted
+            ?? (
+              pendingFallbackNewId
+                ? createTransientAIChatSession({
+                    id: pendingFallbackNewId,
+                    topicKey: latestRef.current.chatTopicKey,
+                    activeDate: latestRef.current.effectiveActiveDate,
+                    runtimeSettings: latestRef.current.chatRuntimeSettings,
+                    toolState: latestRef.current.state.chatToolState,
+                  })
+                : fallbackPersistedSession
+            )
+          )
         : (
             currentInDb
+            ?? (keepCurrentPendingNew ? currentActive : null)
             ?? (latestRef.current.state.messages.length === 0 ? fallbackPersistedSession : null)
             ?? currentActive
           );
@@ -1487,27 +1580,55 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
             completed = true;
             return;
           }
+          const isWeeklyReflectionEntry =
+            latestRef.current.activeEntryContext?.initialIntent === 'weekly-reflection';
           const hasExplicitEntryIntent = Boolean(
             latestRef.current.activeEntryContext?.suggestedInput?.trim(),
           );
-          const lastWorkbenchSessionId =
-            options.surfaceMode === 'workbench' && !hasExplicitEntryIntent
+          const rawWorkbenchPointer =
+            options.surfaceMode === 'workbench' && !isWeeklyReflectionEntry
               ? readLastWorkbenchAIChatSessionId()
+              : null;
+          const pendingWorkbenchNewId = parsePendingNewConversationPointer(rawWorkbenchPointer);
+          const lastWorkbenchSessionId =
+            !pendingWorkbenchNewId && !hasExplicitEntryIntent
+              ? rawWorkbenchPointer
               : null;
           const lastWorkbenchSession = lastWorkbenchSessionId
             ? sessions.find((session) => session.id === lastWorkbenchSessionId && !session.archivedAt)
             : null;
-          const pointerSessionId = readAIChatActiveSessionId(chatTopicKey);
+          const rawTopicPointer = readAIChatActiveSessionId(chatTopicKey);
+          const pendingTopicNewId = parsePendingNewConversationPointer(rawTopicPointer);
+          const pointerSessionId = !pendingTopicNewId ? rawTopicPointer : null;
           const pointerSession = pointerSessionId
             ? sessions.find((session) => session.id === pointerSessionId && !session.archivedAt)
             : null;
+
+          const pendingCandidateId = pendingWorkbenchNewId ?? pendingTopicNewId ?? null;
+          const pendingCandidatePersisted = pendingCandidateId
+            ? sessions.find((session) => session.id === pendingCandidateId && !session.archivedAt) ?? null
+            : null;
+          const pendingNewSessionId =
+            pendingCandidateId && !pendingCandidatePersisted
+              ? pendingCandidateId
+              : null;
+
           const persistedSession =
-            lastWorkbenchSession
-            ?? pointerSession
-            ?? selectActiveChatSession(sessions, chatTopicKeys)
-            ?? null;
+            pendingCandidatePersisted
+            ?? (
+              pendingNewSessionId
+                ? null
+                : (
+                    lastWorkbenchSession
+                    ?? pointerSession
+                    ?? selectActiveChatSession(sessions, chatTopicKeys)
+                    ?? null
+                  )
+            );
+          lc.explicitNewConversationSessionId = pendingNewSessionId;
           const selectedSession = persistedSession
             ?? createTransientAIChatSession({
+              ...(pendingNewSessionId ? { id: pendingNewSessionId } : {}),
               topicKey: chatTopicKey,
               activeDate: effectiveActiveDate,
               runtimeSettings: latestRef.current.chatRuntimeSettings,
@@ -1610,21 +1731,70 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
           }
 
           let restoredSessionComposerText: string | undefined;
-          if (
-            persistedSession
-            && !hasMeaningfulComposerText(
-              latestRef.current.state.composerText,
-              latestRef.current.activeEntryContext,
-            )
-          ) {
+          const activeEntryCtx = latestRef.current.activeEntryContext;
+          const canRestoreHydratedComposer =
+            !lc.userEditedComposerSinceMount
+            && latestRef.current.state.composerText === lc.initialHydratedComposerText;
+          if (pendingNewSessionId) {
+            const directSessionDraftKey = getLocalAIAssistantSessionDraftScopeKey(
+              activeEntryCtx,
+              pendingNewSessionId,
+            );
+            const directSessionDraft = readLocalAIAssistantDraft(directSessionDraftKey);
+            const matchedDraft = directSessionDraft
+              ?? findLocalAIAssistantDraftBySessionId(pendingNewSessionId)?.snapshot
+              ?? null;
+            if (canRestoreHydratedComposer) {
+              if (matchedDraft?.chatComposerText?.trim()) {
+                restoredSessionComposerText = matchedDraft.chatComposerText;
+                lc.hadPersistedComposerDraft = true;
+                lc.skipNextDraftPersistText =
+                  restoredSessionComposerText !== latestRef.current.state.composerText
+                    ? restoredSessionComposerText
+                    : null;
+              } else {
+                const baseDraft = readMeaningfulRecoverableDraft(activeEntryCtx);
+                if (
+                  baseDraft?.chatComposerSessionId
+                  && baseDraft.chatComposerSessionId !== pendingNewSessionId
+                ) {
+                  restoredSessionComposerText = '';
+                  lc.hadPersistedComposerDraft = false;
+                  lc.skipNextDraftPersistText =
+                    latestRef.current.state.composerText !== '' ? '' : null;
+                }
+              }
+            }
+          } else if (persistedSession) {
             const sessionDraftKey = getLocalAIAssistantSessionDraftScopeKey(
-              latestRef.current.activeEntryContext,
+              activeEntryCtx,
               persistedSession.id,
             );
-            const sessionDraft = readLocalAIAssistantDraft(sessionDraftKey);
-            if (sessionDraft?.chatComposerText?.trim()) {
-              restoredSessionComposerText = sessionDraft.chatComposerText;
-              lc.hadPersistedComposerDraft = true;
+            const baseDraft = readMeaningfulRecoverableDraft(activeEntryCtx);
+            const hasForeignBaseDraft = Boolean(
+              baseDraft?.chatComposerSessionId
+              && baseDraft.chatComposerSessionId !== persistedSession.id,
+            );
+            if (canRestoreHydratedComposer && hasForeignBaseDraft) {
+              const sessionDraft = readLocalAIAssistantDraft(sessionDraftKey);
+              const ownText = sessionDraft?.chatComposerText?.trim()
+                ? sessionDraft.chatComposerText
+                : '';
+              restoredSessionComposerText = ownText;
+              lc.hadPersistedComposerDraft = hasMeaningfulComposerText(ownText, activeEntryCtx);
+              lc.skipNextDraftPersistText =
+                ownText !== latestRef.current.state.composerText ? ownText : null;
+            } else if (
+              !hasMeaningfulComposerText(
+                latestRef.current.state.composerText,
+                activeEntryCtx,
+              )
+            ) {
+              const sessionDraft = readLocalAIAssistantDraft(sessionDraftKey);
+              if (sessionDraft?.chatComposerText?.trim()) {
+                restoredSessionComposerText = sessionDraft.chatComposerText;
+                lc.hadPersistedComposerDraft = true;
+              }
             }
           }
 
@@ -1916,12 +2086,14 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
         dispatch({ type: 'SET_ACTIVE_SESSION', session: nextSession });
       }
       lc.knownPersistedSessionIds.add(nextSession.id);
-      if (
-        cur.options.surfaceMode === 'workbench'
-        && nextSession.id === latestAfterSaveId
-        && !cur.state.incognito
-      ) {
-        writeLastWorkbenchAIChatSessionId(nextSession.id);
+      if (lc.explicitNewConversationSessionId === nextSession.id) {
+        lc.explicitNewConversationSessionId = null;
+      }
+      if (nextSession.id === latestAfterSaveId && !cur.state.incognito) {
+        writeAIChatActiveSessionId(cur.chatTopicKey, nextSession.id);
+        if (cur.options.surfaceMode === 'workbench') {
+          writeLastWorkbenchAIChatSessionId(nextSession.id);
+        }
       }
       return nextSession;
     };
@@ -2075,7 +2247,7 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
             : latestRef.current.state.composerText;
           if (hasMeaningfulComposerText(outgoingText, latestRef.current.activeEntryContext)) {
             const outgoingPersisted = writeLocalAIAssistantDraft(
-              buildDraftSnapshot(outgoingText),
+              buildDraftSnapshot(outgoingText, outgoingSession.id),
               outgoingSessionKey,
             );
             if (outgoingPersisted) {
@@ -2103,7 +2275,9 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
       if (latestRef.current.state.incognito) {
         latestRef.current.options.bridgeCallbacksRef?.current?.cleanupIncognitoPendingRuns();
         lc.preIncognitoSession = null;
+        lc.preIncognitoExplicitNewId = null;
       }
+      lc.explicitNewConversationSessionId = null;
       latestRef.current.options.bridgeCallbacksRef?.current?.resetTransientState();
       committedSessionByIdRef.current.set(resolvedSession.id, resolvedSession);
       uncommittedInitialBaseByIdRef.current.delete(resolvedSession.id);
@@ -2130,7 +2304,7 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
 
       if (hasMeaningfulComposerText(nextComposerText, latestRef.current.activeEntryContext)) {
         const syncedPersisted = writeLocalAIAssistantDraft(
-          buildDraftSnapshot(nextComposerText),
+          buildDraftSnapshot(nextComposerText, session.id),
           lc.draftScopeKey,
         );
         if (syncedPersisted) {
@@ -2224,7 +2398,7 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
           : cur.state.composerText;
         if (hasMeaningfulComposerText(outgoingText, cur.activeEntryContext)) {
           const outgoingPersisted = writeLocalAIAssistantDraft(
-            buildDraftSnapshot(outgoingText),
+            buildDraftSnapshot(outgoingText, outgoingSession.id),
             outgoingSessionKey,
           );
           if (outgoingPersisted) {
@@ -2276,10 +2450,12 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
     clearLocalAIAssistantDraft(lc.draftScopeKey);
     recordDraftScopeMutation(lc, lc.draftScopeKey, true);
     lc.hadPersistedComposerDraft = false;
+    lc.explicitNewConversationSessionId = nextSession.id;
     clearDraftPersistFailureNotice();
-    writeAIChatActiveSessionId(cur.chatTopicKey, nextSession.id);
+    const pendingNewPointer = createPendingNewConversationPointer(nextSession.id);
+    writeAIChatActiveSessionId(cur.chatTopicKey, pendingNewPointer);
     if (cur.options.surfaceMode === 'workbench') {
-      writeLastWorkbenchAIChatSessionId(nextSession.id);
+      writeLastWorkbenchAIChatSessionId(pendingNewPointer);
     }
   }, [
     buildDraftSnapshot,
@@ -2521,6 +2697,10 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
       );
       clearLocalAIAssistantDraft(deletedSessionDraftKey);
       recordDraftScopeMutation(lc, deletedSessionDraftKey, true);
+      const clearedSessionDraftKeys = clearLocalAIAssistantDraftsBySessionId(sessionId);
+      for (const clearedKey of clearedSessionDraftKeys) {
+        recordDraftScopeMutation(lc, clearedKey, true);
+      }
       latestRef.current.options.bridgeCallbacksRef?.current?.clearPersistRetryForSession?.(sessionId);
       const listSeq = ++lc.sessionListSeq;
 
@@ -2544,6 +2724,7 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
       const latest = latestRef.current;
       if (lc.preIncognitoSession?.id === sessionId) {
         lc.preIncognitoSession = null;
+        lc.preIncognitoExplicitNewId = null;
       }
 
       const isLatestList = listSeq === lc.sessionListSeq;
@@ -2615,6 +2796,7 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
             recordDraftScopeMutation(lc, lc.draftScopeKey, true);
             lc.hadPersistedComposerDraft = false;
           }
+          lc.explicitNewConversationSessionId = null;
         }
       }
 
@@ -2639,12 +2821,19 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
     if (cur.state.incognito) {
       cur.options.bridgeCallbacksRef?.current?.cleanupIncognitoPendingRuns();
       cur.options.bridgeCallbacksRef?.current?.resetTransientState();
-      const preservedDraft = readMeaningfulRecoverableDraft(cur.activeEntryContext);
+      const restoredSession = lc.preIncognitoSession;
+      lc.preIncognitoSession = null;
+      lc.explicitNewConversationSessionId = lc.preIncognitoExplicitNewId;
+      lc.preIncognitoExplicitNewId = null;
+      const restoredSessionDraft = restoredSession?.id
+        ? readLocalAIAssistantDraft(
+            getLocalAIAssistantSessionDraftScopeKey(cur.activeEntryContext, restoredSession.id),
+          )
+        : null;
+      const preservedDraft = restoredSessionDraft ?? readMeaningfulRecoverableDraft(cur.activeEntryContext);
       const restoredComposerText = preservedDraft?.chatComposerText?.trim()
         ? preservedDraft.chatComposerText
         : '';
-      const restoredSession = lc.preIncognitoSession;
-      lc.preIncognitoSession = null;
       dispatch({ type: 'EXIT_INCOGNITO', restoredSession, restoredComposerText });
       queueMicrotask(() => {
         void syncCurrentSurfaceSession();
@@ -2660,6 +2849,7 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
         cur.state.activeSession?.id,
       );
       lc.preIncognitoSession = cur.state.activeSession;
+      lc.preIncognitoExplicitNewId = lc.explicitNewConversationSessionId;
       cur.options.bridgeCallbacksRef?.current?.resetTransientState();
       const incognitoSession = createTransientAIChatSession({
         id: createIncognitoAIChatSessionId(),
@@ -2673,6 +2863,7 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
   }, [isTurnBusy, saveDraftForContextAndSession, syncCurrentSurfaceSession]);
 
   const setComposerText = useCallback((value: string) => {
+    lifecycleRef.current.userEditedComposerSinceMount = true;
     dispatch({ type: 'SET_COMPOSER_TEXT', value });
   }, []);
 

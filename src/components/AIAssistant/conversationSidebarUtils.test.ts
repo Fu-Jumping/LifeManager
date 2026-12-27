@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import type { AIChatSession } from '../../types/ai';
 import {
+  AI_CHAT_NEW_CONVERSATION_POINTER_PREFIX,
   AI_CHAT_SIDEBAR_COLLAPSED_STORAGE_KEY,
+  createPendingNewConversationPointer,
   deriveConversationTitle,
   formatConversationTime,
   getAIChatActiveSessionStorageKey,
   groupConversationsByRecency,
+  parsePendingNewConversationPointer,
   readAIChatActiveSessionId,
   readAIChatSidebarCollapsed,
   readLastWorkbenchAIChatSessionId,
@@ -156,5 +159,14 @@ describe('conversationSidebarUtils', () => {
 
     writeLastWorkbenchAIChatSessionId(null);
     expect(readLastWorkbenchAIChatSessionId()).toBeNull();
+  });
+
+  it('encodes and parses pending new conversation pointers without confusing normal session ids', () => {
+    const pointer = createPendingNewConversationPointer('ai-chat-session:source-ai:123');
+    expect(pointer).toBe(`${AI_CHAT_NEW_CONVERSATION_POINTER_PREFIX}ai-chat-session:source-ai:123`);
+    expect(parsePendingNewConversationPointer(pointer)).toBe('ai-chat-session:source-ai:123');
+    expect(parsePendingNewConversationPointer('ai-chat-session:source-ai:123')).toBeNull();
+    expect(parsePendingNewConversationPointer(`${AI_CHAT_NEW_CONVERSATION_POINTER_PREFIX}   `)).toBeNull();
+    expect(parsePendingNewConversationPointer(null)).toBeNull();
   });
 });

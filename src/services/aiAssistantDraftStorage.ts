@@ -52,6 +52,7 @@ export interface AIAssistantLocalDraftSnapshot {
   coachInput?: string;
   coachResult?: AIAssistantCoachResponse | null;
   chatComposerText?: string;
+  chatComposerSessionId?: string;
   chatInspectorOpen?: boolean;
   chatInspectorSelection?: AIAssistantChatInspectorSelectionDraft | null;
 }
@@ -651,6 +652,9 @@ const normalizeDraftSnapshot = (
     coachInput: truncateDraftText(normalizeString(value.coachInput)),
     coachResult: normalizeCoachResult(value.coachResult),
     chatComposerText: truncateDraftText(normalizeRawString(value.chatComposerText)),
+    ...(normalizeOptionalDraftString(value.chatComposerSessionId)
+      ? { chatComposerSessionId: normalizeOptionalDraftString(value.chatComposerSessionId) }
+      : {}),
     chatInspectorOpen: value.chatInspectorOpen === true,
     chatInspectorSelection: normalizeChatInspectorSelection(value.chatInspectorSelection),
   };
@@ -691,11 +695,7 @@ export const getLocalAIAssistantSessionDraftScopeKey = (
 ): string => {
   const baseScopeKey = getLocalAIAssistantDraftScopeKey(entryContext);
   const trimmedSessionId = typeof sessionId === 'string' ? sessionId.trim() : '';
-  if (
-    !trimmedSessionId
-    || isIncognitoChatSessionId(trimmedSessionId)
-    || trimmedSessionId.startsWith('ai-chat-session:')
-  ) {
+  if (!trimmedSessionId || isIncognitoChatSessionId(trimmedSessionId)) {
     return baseScopeKey;
   }
   return `${baseScopeKey}|session:${trimmedSessionId}`;
@@ -965,4 +965,46 @@ export const clearLocalAIAssistantDraft = (
   const envelope = migrateLegacyDraftIfNeeded(scopeInput);
   delete envelope.scopes[scopeKey];
   persistDraftEnvelope(envelope);
+};
+
+export const findLocalAIAssistantDraftBySessionId = (
+  sessionId: string | null | undefined,
+): { scopeKey: string; snapshot: AIAssistantLocalDraftSnapshot } | null => {
+  const trimmed = typeof sessionId === 'string' ? sessionId.trim() : '';
+  if (!trimmed || isIncognitoChatSessionId(trimmed)) {
+    return null;
+  }
+  const envelope = migrateLegacyDraftIfNeeded();
+  const suffix = `|session:${trimmed}`;
+  const matches = Object.entries(envelope.scopes).filter(
+    ([scopeKey, snapshot]) =>
+      scopeKey.endsWith(suffix) || snapshot.chatComposerSessionId === trimmed,
+  );
+  if (matches.length === 0) {
+    return null;
+  }
+  const [scopeKey, snapshot] = sortScopeEntriesBySavedAtDesc(matches)[0]!;
+  return { scopeKey, snapshot };
+};
+
+export const clearLocalAIAssistantDraftsBySessionId = (
+  sessionId: string | null | undefined,
+): string[] => {
+  const trimmed = typeof sessionId === 'string' ? sessionId.trim() : '';
+  if (!trimmed || isIncognitoChatSessionId(trimmed)) {
+    return [];
+  }
+  const envelope = migrateLegacyDraftIfNeeded();
+  const suffix = `|session:${trimmed}`;
+  const clearedKeys: string[] = [];
+  for (const [scopeKey, snapshot] of Object.entries(envelope.scopes)) {
+    if (scopeKey.endsWith(suffix) || snapshot.chatComposerSessionId === trimmed) {
+      delete envelope.scopes[scopeKey];
+      clearedKeys.push(scopeKey);
+    }
+  }
+  if (clearedKeys.length > 0) {
+    persistDraftEnvelope(envelope);
+  }
+  return clearedKeys;
 };

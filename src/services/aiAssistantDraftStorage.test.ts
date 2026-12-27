@@ -3,6 +3,8 @@ import { describe, expect, it, beforeEach } from 'vitest';
 import {
   AI_ASSISTANT_DRAFT_STORAGE_KEY,
   clearLocalAIAssistantDraft,
+  clearLocalAIAssistantDraftsBySessionId,
+  findLocalAIAssistantDraftBySessionId,
   getLocalAIAssistantDraftScopeKey,
   getLocalAIAssistantSessionDraftScopeKey,
   readLocalAIAssistantDraft,
@@ -578,5 +580,75 @@ describe('aiAssistantDraftStorage', () => {
 
     expect(readLocalAIAssistantDraft(key1)?.chatComposerText).toBe('会话1草稿');
     expect(readLocalAIAssistantDraft(key2)?.chatComposerText).toBe('会话2草稿');
+  });
+
+  it('isolates drafts for real ai-chat-session:* ids, preserves chatComposerSessionId, and supports cross-scope find/clear', () => {
+    const baseEntry: AIAssistantEntryContext = {
+      requestId: 'req-ai-1',
+      source: 'ai-assistant',
+      currentPage: 'ai-assistant',
+      sourceLabel: 'AI 助手',
+      description: 'AI 助手',
+    };
+    const dailyEntry: AIAssistantEntryContext = {
+      requestId: 'req-ds-1',
+      source: 'daily-summary',
+      currentPage: 'daily-summary',
+      sourceLabel: '每日总结',
+      description: '每日总结',
+      activeDate: '2026-12-27',
+      sourceState: { activeDate: '2026-12-27' },
+    };
+    const sessionA = 'ai-chat-session:source-ai-assistant:1';
+    const sessionB = 'ai-chat-session:source-ai-assistant:2';
+    const keyA = getLocalAIAssistantSessionDraftScopeKey(baseEntry, sessionA);
+    const keyB = getLocalAIAssistantSessionDraftScopeKey(baseEntry, sessionB);
+    const crossKeyA = getLocalAIAssistantSessionDraftScopeKey(dailyEntry, sessionA);
+
+    expect(keyA).not.toBe(getLocalAIAssistantDraftScopeKey(baseEntry));
+    expect(keyA).not.toBe(keyB);
+
+    writeLocalAIAssistantDraft(
+      createSnapshot({
+        savedAt: '2026-12-27T01:00:00.000Z',
+        chatComposerText: '旧来源草稿A',
+        chatComposerSessionId: sessionA,
+      }),
+      crossKeyA,
+    );
+    writeLocalAIAssistantDraft(
+      createSnapshot({
+        savedAt: '2026-12-27T02:00:00.000Z',
+        chatComposerText: '最新草稿A',
+        chatComposerSessionId: sessionA,
+      }),
+      keyA,
+    );
+    writeLocalAIAssistantDraft(
+      createSnapshot({
+        savedAt: '2026-12-27T02:05:00.000Z',
+        chatComposerText: '草稿B',
+        chatComposerSessionId: sessionB,
+      }),
+      keyB,
+    );
+    writeLocalAIAssistantDraft(
+      createSnapshot({
+        savedAt: '2026-12-27T02:01:00.000Z',
+        chatComposerText: '最新草稿A',
+        chatComposerSessionId: sessionA,
+      }),
+      getLocalAIAssistantDraftScopeKey(baseEntry),
+    );
+
+    expect(readLocalAIAssistantDraft(keyA)?.chatComposerSessionId).toBe(sessionA);
+    expect(readLocalAIAssistantDraft(keyB)?.chatComposerText).toBe('草稿B');
+    expect(findLocalAIAssistantDraftBySessionId(sessionA)?.snapshot.chatComposerText).toBe('最新草稿A');
+    expect(findLocalAIAssistantDraftBySessionId('incognito:1')).toBeNull();
+
+    const cleared = clearLocalAIAssistantDraftsBySessionId(sessionA);
+    expect(cleared.length).toBe(3);
+    expect(findLocalAIAssistantDraftBySessionId(sessionA)).toBeNull();
+    expect(readLocalAIAssistantDraft(keyB)?.chatComposerText).toBe('草稿B');
   });
 });
