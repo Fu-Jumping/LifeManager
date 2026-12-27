@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import * as electron from 'electron';
 import type { BrowserWindow, Dialog, Shell } from 'electron';
 import type { FocusLockExtensionExportResult } from '../../src/shared/focusLockTypes';
 
@@ -9,9 +10,13 @@ export interface ExportFocusLockExtensionDeps {
   getParentWindow?: () => BrowserWindow | null;
   resourcesPath?: string;
   appRootPath?: string;
+  isPackaged?: boolean;
 }
 
-const EXTENSION_REQUIRED_FILES = [
+export const FOCUS_LOCK_EXTENSION_EXPORT_DIR_NAME = 'LifeManager-Focus-Guard';
+export const FOCUS_LOCK_EXTENSION_README_NAME = 'README-安装说明.txt';
+
+export const EXTENSION_REQUIRED_FILES = [
   'manifest.json',
   'background.js',
   'ruleBuilder.js',
@@ -32,6 +37,13 @@ const INSTALL_GUIDE_TEXT = [
   '第 3 步：打开页面右上角的「开发者模式」开关，点击「加载已解压的扩展程序」，选中本文件夹。',
   '第 4 步：点击浏览器右上角的「LifeManager 专注守卫」图标，粘贴你在 LifeManager 设置页复制的配对码并点击「保存并连接」。',
   '',
+  '本地端口说明：',
+  '- 插件默认会自动扫描本地回环端口 47831–47835，无需手动配置即可与 LifeManager 桌面端配对。',
+  '- 若本机 47831–47835 这 5 个端口全部被其他软件或系统端口段占用，LifeManager 会自动回退到随机本地端口；届时请到 LifeManager「设置 → 专注与提醒 → 专注锁定」查看当前实际端口，填入插件弹窗的「自定义本地端口」输入框后再点「保存并连接」。',
+  '',
+  '更新方式：',
+  '- 升级版本重新导出时，可直接选中已有的 LifeManager-Focus-Guard 文件夹原地覆盖更新（不会嵌套生成子文件夹，也会自动清理旧版本残留文件），随后在浏览器扩展页点击该扩展的刷新图标即可生效。',
+  '',
   '安全说明：',
   '- 建议在扩展「详情」页面勾选「在无痕模式下启用」，防止无痕窗口绕过拦截。',
   '- 若 LifeManager 主程序退出或意外崩溃，插件会在失联 15 秒后自动清空所有网站拦截规则，绝不会导致断网。',
@@ -39,45 +51,84 @@ const INSTALL_GUIDE_TEXT = [
   '',
 ].join('\r\n');
 
-const pathExists = async (target: string): Promise<boolean> => {
+const detectIsPackaged = (explicit?: boolean): boolean => {
+  if (typeof explicit === 'boolean') {
+    return explicit;
+  }
+  return Boolean(electron.app?.isPackaged);
+};
+
+const isExistingFile = async (target: string): Promise<boolean> => {
   try {
-    await fs.access(target);
-    return true;
+    const stat = await fs.stat(target);
+    return stat.isFile();
   } catch {
     return false;
   }
 };
 
+const listMissingRequiredFiles = async (dir: string): Promise<string[]> => {
+  const checks = await Promise.all(
+    EXTENSION_REQUIRED_FILES.map(async (fileName) => ({
+      fileName,
+      exists: await isExistingFile(path.join(dir, fileName)),
+    })),
+  );
+  return checks.filter((item) => !item.exists).map((item) => item.fileName);
+};
+
 export const resolveBundledFocusExtensionDir = async (
   resourcesPath?: string,
   appRootPath?: string,
+  isPackaged?: boolean,
 ): Promise<string | null> => {
+  const packaged = detectIsPackaged(isPackaged);
   const candidates: string[] = [];
-  if (resourcesPath) {
-    candidates.push(path.join(resourcesPath, 'focus-guard-extension'));
-  }
-  if (appRootPath) {
-    candidates.push(path.join(appRootPath, 'dist-extension', 'focus-guard-chromium'));
-    candidates.push(path.join(appRootPath, 'extensions', 'focus-guard-chromium'));
+
+  if (packaged) {
+    if (resourcesPath) {
+      candidates.push(path.join(resourcesPath, 'focus-guard-extension'));
+    }
+  } else {
+    if (appRootPath) {
+      candidates.push(path.join(appRootPath, 'extensions', 'focus-guard-chromium'));
+      candidates.push(path.join(appRootPath, 'dist-extension', 'focus-guard-chromium'));
+    }
+    if (resourcesPath) {
+      candidates.push(path.join(resourcesPath, 'focus-guard-extension'));
+    }
   }
 
   for (const dir of candidates) {
-    if (await pathExists(path.join(dir, 'manifest.json'))) {
+    const missing = await listMissingRequiredFiles(dir);
+    if (missing.length === 0) {
       return dir;
     }
   }
   return null;
 };
 
+const resolveExportTargetDir = (selectedDir: string): string => {
+  const resolvedSelected = path.resolve(selectedDir);
+  if (path.basename(resolvedSelected).toLowerCase() === FOCUS_LOCK_EXTENSION_EXPORT_DIR_NAME.toLowerCase()) {
+    return resolvedSelected;
+  }
+  return path.join(resolvedSelected, FOCUS_LOCK_EXTENSION_EXPORT_DIR_NAME);
+};
+
 export const exportFocusLockExtensionBundle = async (
   deps: ExportFocusLockExtensionDeps,
 ): Promise<FocusLockExtensionExportResult> => {
   try {
-    const sourceDir = await resolveBundledFocusExtensionDir(deps.resourcesPath, deps.appRootPath);
+    const sourceDir = await resolveBundledFocusExtensionDir(
+      deps.resourcesPath,
+      deps.appRootPath,
+      deps.isPackaged,
+    );
     if (!sourceDir) {
       return {
         ok: false,
-        error: '未找到内置的浏览器伴侣插件资源，请先构建插件或重新安装应用。',
+        error: '未找到完整的内置浏览器伴侣插件资源，请先构建插件或重新安装应用。',
       };
     }
 
@@ -94,26 +145,46 @@ export const exportFocusLockExtensionBundle = async (
       return { ok: false, canceled: true };
     }
 
-    const baseDir = selection.filePaths[0]!;
-    const targetDir = path.join(baseDir, 'LifeManager-Focus-Guard');
+    // 写入前先校验并读取全量源文件内容，避免后半程缺文件导致目标目录被写坏
+    const missingFiles = await listMissingRequiredFiles(sourceDir);
+    if (missingFiles.length > 0) {
+      return {
+        ok: false,
+        error: `插件文件不完整（缺少 ${missingFiles.join('、')}），请先执行构建后再导出。`,
+      };
+    }
+
+    const filePayloads = await Promise.all(
+      EXTENSION_REQUIRED_FILES.map(async (fileName) => ({
+        fileName,
+        content: await fs.readFile(path.join(sourceDir, fileName)),
+      })),
+    );
+
+    const targetDir = resolveExportTargetDir(selection.filePaths[0]!);
     await fs.mkdir(targetDir, { recursive: true });
 
-    for (const fileName of EXTENSION_REQUIRED_FILES) {
-      const srcFile = path.join(sourceDir, fileName);
-      if (!(await pathExists(srcFile))) {
-        return {
-          ok: false,
-          error: `插件文件不完整（缺少 ${fileName}），请先执行构建后再导出。`,
-        };
-      }
-      await fs.copyFile(srcFile, path.join(targetDir, fileName));
+    for (const { fileName, content } of filePayloads) {
+      await fs.writeFile(path.join(targetDir, fileName), content);
     }
 
     await fs.writeFile(
-      path.join(targetDir, 'README-安装说明.txt'),
+      path.join(targetDir, FOCUS_LOCK_EXTENSION_README_NAME),
       INSTALL_GUIDE_TEXT,
       'utf8',
     );
+
+    // 清理目标目录中不再属于预期清单的陈旧文件（保留目录本身，避免 Windows 资源管理器或浏览器占用报错）
+    const expectedLowerNames = new Set<string>([
+      ...EXTENSION_REQUIRED_FILES.map((name) => name.toLowerCase()),
+      FOCUS_LOCK_EXTENSION_README_NAME.toLowerCase(),
+    ]);
+    const existingEntries = await fs.readdir(targetDir, { withFileTypes: true });
+    for (const entry of existingEntries) {
+      if (!expectedLowerNames.has(entry.name.toLowerCase())) {
+        await fs.rm(path.join(targetDir, entry.name), { recursive: true, force: true });
+      }
+    }
 
     void deps.shell.openPath(targetDir).catch(() => undefined);
 

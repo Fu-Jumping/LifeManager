@@ -1,110 +1,407 @@
-import { buildSessionRules } from './ruleBuilder.js';
+import {
+  buildBlockedPageUrl,
+  buildSessionRules,
+  evaluateUrlAgainstLockState,
+} from './ruleBuilder.js';
 
-const PREFERRED_PORTS = [47831, 47832, 47833, 47834, 47835];
-const POLL_INTERVAL_MS = 5000;
-const REQUEST_TIMEOUT_MS = 2500;
-const DEAD_MAN_MAX_FAILURES = 3;
-const DEAD_MAN_TIMEOUT_MS = 15000;
-const KEEPALIVE_ALARM_NAME = 'lifemanager-focus-guard-keepalive';
+export const PREFERRED_PORTS = [47831, 47832, 47833, 47834, 47835];
+export const POLL_INTERVAL_MS = 5000;
+export const REQUEST_TIMEOUT_MS = 2500;
+export const DEAD_MAN_MAX_FAILURES = 3;
+export const DEAD_MAN_TIMEOUT_MS = 15000;
+export const KEEPALIVE_ALARM_NAME = 'lifemanager-focus-guard-keepalive';
+export const KEEPALIVE_ALARM_PERIOD_MINUTES = 0.5;
+export const NAV_HEARTBEAT_MIN_GAP_MS = 2000;
+export const SESSION_STATE_KEY = 'guardSessionState';
 
-let consecutiveFailures = 0;
-let lastSuccessAtMs = 0;
-let activeRuleCount = 0;
-let pollInFlight = false;
-let intervalId = null;
+const BRIDGE_HEADER_NAME = 'x-lifemanager-bridge';
+const BRIDGE_HEADER_VALUE = 'focus-lock';
+const RETRYING_ERROR_TEXT = '主程序暂时失联，正在重试（超过 15 秒将自动解除拦截）';
+const DISCONNECTED_ERROR_TEXT = '未检测到 LifeManager 运行，网站拦截已自动解除';
 
-const getIncognitoAllowed = async () => {
+const parseValidPort = (raw) => {
+  if (typeof raw === 'number') {
+    return Number.isInteger(raw) && raw >= 1 && raw <= 65535 ? raw : null;
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!/^\d{1,5}$/.test(trimmed)) return null;
+    const num = Number(trimmed);
+    return Number.isInteger(num) && num >= 1 && num <= 65535 ? num : null;
+  }
+  return null;
+};
+
+const isHttpUrl = (rawUrl) => {
+  if (typeof rawUrl !== 'string') return false;
+  return rawUrl.startsWith('http://') || rawUrl.startsWith('https://');
+};
+
+const stripCountdownParamsFromUrl = (rawUrl) => {
   try {
-    return await new Promise((resolve) => {
-      chrome.extension.isAllowedIncognitoAccess((allowed) => resolve(Boolean(allowed)));
-    });
+    const parsed = new URL(rawUrl);
+    parsed.searchParams.delete('remainingSeconds');
+    parsed.searchParams.delete('displayTime');
+    return parsed.toString();
   } catch {
-    return null;
+    return rawUrl;
   }
 };
 
-const clearAllSessionRules = async () => {
-  try {
-    const existing = await chrome.declarativeNetRequest.getSessionRules();
-    const ids = existing.map((rule) => rule.id);
-    if (ids.length > 0) {
-      await chrome.declarativeNetRequest.updateSessionRules({
-        removeRuleIds: ids,
+export const computeRulesSignature = (rules) => {
+  if (!Array.isArray(rules) || rules.length === 0) {
+    return 'EMPTY';
+  }
+  const normalized = rules.map((rule) => {
+    if (rule?.action?.type === 'redirect' && rule.action.redirect?.url) {
+      return {
+        ...rule,
+        action: {
+          ...rule.action,
+          redirect: {
+            ...rule.action.redirect,
+            url: stripCountdownParamsFromUrl(rule.action.redirect.url),
+          },
+        },
+      };
+    }
+    return rule;
+  });
+  return JSON.stringify(normalized);
+};
+
+export const createFocusGuardBackground = ({
+  chromeApi = globalThis.chrome,
+  fetchImpl = globalThis.fetch,
+  now = () => Date.now(),
+  setIntervalFn = globalThis.setInterval,
+  clearIntervalFn = globalThis.clearInterval,
+  setTimeoutFn = globalThis.setTimeout,
+  clearTimeoutFn = globalThis.clearTimeout,
+} = {}) => {
+  const sessionState = {
+    consecutiveFailures: 0,
+    lastSuccessAtMs: 0,
+    activeRuleCount: 0,
+    lastRulesSig: '',
+    lastLockState: null,
+  };
+
+  let sessionLoadPromise = null;
+  let alarmEnsurePromise = null;
+  let intervalId = null;
+  let inFlightPoll = null;
+  let queuedPoll = null;
+  let lastNavHeartbeatAtMs = -Infinity;
+  let listenersRegistered = false;
+  const recentRedirects = new Map();
+
+  const ensureSessionStateLoaded = async () => {
+    if (sessionLoadPromise) {
+      return sessionLoadPromise;
+    }
+    sessionLoadPromise = (async () => {
+      try {
+        const sessionStorage = chromeApi?.storage?.session;
+        if (!sessionStorage?.get) return;
+        const stored = await sessionStorage.get([SESSION_STATE_KEY]);
+        const saved = stored?.[SESSION_STATE_KEY];
+        if (!saved || typeof saved !== 'object') return;
+        if (typeof saved.consecutiveFailures === 'number' && Number.isFinite(saved.consecutiveFailures)) {
+          sessionState.consecutiveFailures = Math.max(0, Math.floor(saved.consecutiveFailures));
+        }
+        if (typeof saved.lastSuccessAtMs === 'number' && Number.isFinite(saved.lastSuccessAtMs)) {
+          sessionState.lastSuccessAtMs = Math.max(0, saved.lastSuccessAtMs);
+        }
+        if (typeof saved.activeRuleCount === 'number' && Number.isFinite(saved.activeRuleCount)) {
+          sessionState.activeRuleCount = Math.max(0, Math.floor(saved.activeRuleCount));
+        }
+        if (typeof saved.lastRulesSig === 'string') {
+          sessionState.lastRulesSig = saved.lastRulesSig;
+        }
+        if (saved.lastLockState && typeof saved.lastLockState === 'object') {
+          sessionState.lastLockState = saved.lastLockState;
+        }
+      } catch (err) {
+        console.warn('[LifeManager Focus Guard] Failed to load session state, using memory fallback:', err);
+      }
+    })();
+    return sessionLoadPromise;
+  };
+
+  const persistSessionState = async () => {
+    try {
+      const sessionStorage = chromeApi?.storage?.session;
+      if (!sessionStorage?.set) return;
+      await sessionStorage.set({
+        [SESSION_STATE_KEY]: {
+          consecutiveFailures: sessionState.consecutiveFailures,
+          lastSuccessAtMs: sessionState.lastSuccessAtMs,
+          activeRuleCount: sessionState.activeRuleCount,
+          lastRulesSig: sessionState.lastRulesSig,
+          lastLockState: sessionState.lastLockState,
+        },
       });
+    } catch (err) {
+      console.warn('[LifeManager Focus Guard] Failed to persist session state:', err);
     }
-    activeRuleCount = 0;
-  } catch (err) {
-    console.warn('[LifeManager Focus Guard] Failed to clear session rules:', err);
-  }
-};
+  };
 
-const applyRulesFromState = async (state) => {
-  const blockedPageUrl = chrome.runtime.getURL('blocked.html');
-  const nextRules = buildSessionRules(state, blockedPageUrl);
-  const existing = await chrome.declarativeNetRequest.getSessionRules();
-  const removeRuleIds = existing.map((rule) => rule.id);
-  await chrome.declarativeNetRequest.updateSessionRules({
-    removeRuleIds,
-    addRules: nextRules,
-  });
-  activeRuleCount = nextRules.length;
-  return nextRules.length;
-};
+  const getIncognitoAllowed = async () => {
+    try {
+      if (!chromeApi?.extension?.isAllowedIncognitoAccess) {
+        return null;
+      }
+      return await new Promise((resolve) => {
+        chromeApi.extension.isAllowedIncognitoAccess((allowed) => resolve(Boolean(allowed)));
+      });
+    } catch {
+      return null;
+    }
+  };
 
-const saveStatus = async (patch) => {
-  await chrome.storage.local.set({
-    guardStatus: {
-      updatedAtMs: Date.now(),
-      ...patch,
-    },
-  });
-};
+  const clearAllSessionRules = async () => {
+    try {
+      const existing = await chromeApi.declarativeNetRequest.getSessionRules();
+      const ids = existing.map((rule) => rule.id);
+      if (ids.length > 0) {
+        await chromeApi.declarativeNetRequest.updateSessionRules({
+          removeRuleIds: ids,
+        });
+      }
+      sessionState.activeRuleCount = 0;
+      sessionState.lastRulesSig = 'EMPTY';
+      await persistSessionState();
+    } catch (err) {
+      console.warn('[LifeManager Focus Guard] Failed to clear session rules:', err);
+    }
+  };
 
-const tryHeartbeatOnPort = async (port, token, payload) => {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
-  try {
-    const response = await fetch(`http://127.0.0.1:${port}/v1/focus-lock/heartbeat`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${token}`,
+  const applyRulesFromState = async (state) => {
+    const blockedPageUrl = chromeApi.runtime.getURL('blocked.html');
+    const nextRules = buildSessionRules(state, blockedPageUrl);
+    const nextSig = computeRulesSignature(nextRules);
+
+    if (sessionState.lastRulesSig !== '' && nextSig === sessionState.lastRulesSig) {
+      return { count: sessionState.activeRuleCount, updated: false, error: null };
+    }
+
+    try {
+      const existing = await chromeApi.declarativeNetRequest.getSessionRules();
+      const removeRuleIds = existing.map((rule) => rule.id);
+      if (removeRuleIds.length > 0 || nextRules.length > 0) {
+        await chromeApi.declarativeNetRequest.updateSessionRules({
+          removeRuleIds,
+          addRules: nextRules,
+        });
+      }
+      sessionState.activeRuleCount = nextRules.length;
+      sessionState.lastRulesSig = nextSig;
+      await persistSessionState();
+      return { count: nextRules.length, updated: true, error: null };
+    } catch (err) {
+      console.warn('[LifeManager Focus Guard] Failed to apply session rules:', err);
+      sessionState.lastRulesSig = '';
+      await persistSessionState();
+      return { count: sessionState.activeRuleCount, updated: false, error: String(err) };
+    }
+  };
+
+  const saveStatus = async (patch) => {
+    await chromeApi.storage.local.set({
+      guardStatus: {
+        updatedAtMs: now(),
+        ...patch,
       },
-      body: JSON.stringify(payload),
-      signal: controller.signal,
     });
-    if (response.status === 401 || response.status === 403) {
-      return { kind: 'auth_error', status: response.status };
-    }
-    if (!response.ok) {
-      return { kind: 'network_error' };
-    }
-    const data = await response.json();
-    if (!data || data.ok !== true) {
-      return { kind: 'network_error' };
-    }
-    return { kind: 'ok', port, data };
-  } catch {
-    return { kind: 'network_error' };
-  } finally {
-    clearTimeout(timer);
-  }
-};
+  };
 
-const pollOnce = async () => {
-  if (pollInFlight) return;
-  pollInFlight = true;
-  try {
-    const stored = await chrome.storage.local.get(['pairingToken', 'lastPort']);
+  const buildRedirectUrlForDecision = (lockState, decision) => {
+    const blockedPageUrl = chromeApi.runtime.getURL('blocked.html');
+    const listMode = lockState.siteListMode === 'whitelist' ? 'whitelist' : 'blacklist';
+    const matchedRule = decision.matchedRule;
+    const displayRule = matchedRule
+      ? (
+        (typeof matchedRule.label === 'string' && matchedRule.label.trim())
+        || (typeof matchedRule.pattern === 'string' && matchedRule.pattern.trim())
+        || ''
+      )
+      : '';
+    const focusLabel = typeof lockState.focusLabel === 'string' && lockState.focusLabel.trim()
+      ? lockState.focusLabel.trim()
+      : '专注进行中';
+    const params = {
+      mode: listMode,
+      label: focusLabel,
+    };
+    if (listMode === 'blacklist' && displayRule) {
+      params.rule = displayRule;
+    }
+    if (
+      typeof lockState.remainingSeconds === 'number'
+      && Number.isFinite(lockState.remainingSeconds)
+      && lockState.remainingSeconds >= 0
+    ) {
+      params.remainingSeconds = Math.floor(lockState.remainingSeconds);
+    }
+    if (typeof lockState.displayTime === 'string' && lockState.displayTime.trim()) {
+      params.displayTime = lockState.displayTime.trim();
+    }
+    return buildBlockedPageUrl(blockedPageUrl, params);
+  };
+
+  const enforceTabUrl = async (tabId, rawUrl, lockState) => {
+    if (
+      typeof tabId !== 'number'
+      || tabId < 0
+      || typeof rawUrl !== 'string'
+      || !lockState
+      || !lockState.enforcing
+      || lockState.mode === 'off'
+    ) {
+      return false;
+    }
+
+    const blockedPageUrl = chromeApi.runtime.getURL('blocked.html');
+    if (rawUrl.startsWith(blockedPageUrl)) {
+      return false;
+    }
+
+    const decision = evaluateUrlAgainstLockState(rawUrl, lockState);
+    if (!decision.blocked) {
+      return false;
+    }
+
+    const currentNow = now();
+    const dedupKey = `${tabId}:${rawUrl}`;
+    const lastRedirectMs = recentRedirects.get(dedupKey);
+    if (typeof lastRedirectMs === 'number' && currentNow - lastRedirectMs < 500) {
+      return false;
+    }
+    recentRedirects.set(dedupKey, currentNow);
+    if (recentRedirects.size > 64) {
+      for (const [key, ts] of recentRedirects.entries()) {
+        if (currentNow - ts >= 1000) {
+          recentRedirects.delete(key);
+        }
+      }
+    }
+
+    const redirectUrl = buildRedirectUrlForDecision(lockState, decision);
+    try {
+      if (chromeApi?.tabs?.update) {
+        await chromeApi.tabs.update(tabId, { url: redirectUrl });
+        return true;
+      }
+    } catch (err) {
+      console.warn('[LifeManager Focus Guard] Failed to redirect blocked tab:', err);
+    }
+    return false;
+  };
+
+  const scanAndEnforceOpenTabs = async (lockState) => {
+    if (!lockState?.enforcing || lockState.mode === 'off' || !chromeApi?.tabs?.query) {
+      return 0;
+    }
+    try {
+      const tabs = await chromeApi.tabs.query({});
+      if (!Array.isArray(tabs) || tabs.length === 0) {
+        return 0;
+      }
+      const results = await Promise.allSettled(
+        tabs.map((tab) => {
+          const targetUrl = typeof tab?.url === 'string' && tab.url
+            ? tab.url
+            : (typeof tab?.pendingUrl === 'string' ? tab.pendingUrl : '');
+          if (typeof tab?.id !== 'number' || !targetUrl) {
+            return Promise.resolve(false);
+          }
+          return enforceTabUrl(tab.id, targetUrl, lockState);
+        }),
+      );
+      return results.filter((item) => item.status === 'fulfilled' && item.value === true).length;
+    } catch (err) {
+      console.warn('[LifeManager Focus Guard] Failed to scan open tabs:', err);
+      return 0;
+    }
+  };
+
+  const tryHeartbeatOnPort = async (port, token, payload) => {
+    const controller = new AbortController();
+    const timer = setTimeoutFn(() => controller.abort(), REQUEST_TIMEOUT_MS);
+    try {
+      const response = await fetchImpl(`http://127.0.0.1:${port}/v1/focus-lock/heartbeat`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(payload),
+        signal: controller.signal,
+      });
+
+      const bridgeHeader = response.headers?.get?.(BRIDGE_HEADER_NAME) ?? null;
+      const isBridgeHeaderMatch = typeof bridgeHeader === 'string'
+        && bridgeHeader.toLowerCase() === BRIDGE_HEADER_VALUE;
+
+      if (response.status === 401 || response.status === 403) {
+        let errorBody = null;
+        try {
+          errorBody = await response.json();
+        } catch {
+          errorBody = null;
+        }
+        const confirmedLifeManager = isBridgeHeaderMatch || Boolean(
+          errorBody
+          && errorBody.ok === false
+          && (errorBody.errorCode === 'INVALID_TOKEN' || errorBody.errorCode === 'FORBIDDEN_ORIGIN'),
+        );
+        return {
+          kind: 'auth_error',
+          status: response.status,
+          confirmedLifeManager,
+        };
+      }
+
+      if (!response.ok) {
+        return { kind: 'network_error' };
+      }
+
+      const data = await response.json();
+      if (!data || data.ok !== true || !data.state || typeof data.state !== 'object') {
+        return { kind: 'network_error' };
+      }
+      return { kind: 'ok', port, data };
+    } catch {
+      return { kind: 'network_error' };
+    } finally {
+      clearTimeoutFn(timer);
+    }
+  };
+
+  const executePollOnce = async () => {
+    await ensureSessionStateLoaded();
+
+    const stored = await chromeApi.storage.local.get(['pairingToken', 'lastPort', 'customPort']);
     const token = typeof stored.pairingToken === 'string' ? stored.pairingToken.trim() : '';
+    const customPort = parseValidPort(stored.customPort);
+    const lastPort = parseValidPort(stored.lastPort);
     const incognitoAllowed = await getIncognitoAllowed();
 
     if (!token) {
+      sessionState.consecutiveFailures = 0;
+      sessionState.lastSuccessAtMs = 0;
+      sessionState.lastLockState = null;
       await clearAllSessionRules();
       await saveStatus({
         state: 'unpaired',
         connected: false,
         enforcing: false,
+        mode: 'off',
+        phase: 'inactive',
+        focusLabel: '',
+        displayTime: '',
+        remainingSeconds: 0,
         incognitoAllowed,
         activeRuleCount: 0,
         lastError: null,
@@ -113,31 +410,42 @@ const pollOnce = async () => {
     }
 
     const portsToTry = [];
-    if (typeof stored.lastPort === 'number' && stored.lastPort > 0) {
-      portsToTry.push(stored.lastPort);
+    if (customPort !== null) {
+      portsToTry.push(customPort);
     }
-    for (const p of PREFERRED_PORTS) {
-      if (!portsToTry.includes(p)) {
-        portsToTry.push(p);
+    if (lastPort !== null && !portsToTry.includes(lastPort)) {
+      portsToTry.push(lastPort);
+    }
+    for (const port of PREFERRED_PORTS) {
+      if (!portsToTry.includes(port)) {
+        portsToTry.push(port);
       }
     }
 
-    const version = chrome.runtime.getManifest().version;
+    const version = chromeApi.runtime.getManifest().version;
     const heartbeatBody = {
       extensionVersion: version,
       incognitoAllowed,
-      activeRuleCount,
+      activeRuleCount: sessionState.activeRuleCount,
     };
 
-    let authFailed = false;
+    let confirmedAuthFailed = false;
     for (const port of portsToTry) {
       const result = await tryHeartbeatOnPort(port, token, heartbeatBody);
       if (result.kind === 'ok') {
-        consecutiveFailures = 0;
-        lastSuccessAtMs = Date.now();
-        const lockState = result.data.state || {};
-        const count = await applyRulesFromState(lockState);
-        await chrome.storage.local.set({ lastPort: port });
+        const wasEnforcing = Boolean(sessionState.lastLockState?.enforcing);
+        const lockState = result.data.state;
+        sessionState.consecutiveFailures = 0;
+        sessionState.lastSuccessAtMs = now();
+        sessionState.lastLockState = lockState;
+        await persistSessionState();
+
+        const ruleApply = await applyRulesFromState(lockState);
+        if (Boolean(lockState.enforcing) && (!wasEnforcing || ruleApply.updated)) {
+          await scanAndEnforceOpenTabs(lockState);
+        }
+
+        await chromeApi.storage.local.set({ lastPort: port });
         await saveStatus({
           state: 'connected',
           connected: true,
@@ -147,25 +455,36 @@ const pollOnce = async () => {
           phase: lockState.phase || 'inactive',
           focusLabel: lockState.focusLabel || '',
           displayTime: lockState.displayTime || '',
+          remainingSeconds:
+            typeof lockState.remainingSeconds === 'number' && Number.isFinite(lockState.remainingSeconds)
+              ? Math.max(0, Math.floor(lockState.remainingSeconds))
+              : 0,
           incognitoAllowed,
-          activeRuleCount: count,
-          lastError: null,
+          activeRuleCount: ruleApply.count,
+          lastError: ruleApply.error ? '规则同步出现异常，将在下次心跳重试。' : null,
         });
         return;
       }
-      if (result.kind === 'auth_error') {
-        authFailed = true;
-        break;
+
+      if (result.kind === 'auth_error' && result.confirmedLifeManager) {
+        confirmedAuthFailed = true;
       }
     }
 
-    if (authFailed) {
-      consecutiveFailures = DEAD_MAN_MAX_FAILURES;
+    if (confirmedAuthFailed) {
+      sessionState.consecutiveFailures = DEAD_MAN_MAX_FAILURES;
+      sessionState.lastSuccessAtMs = 0;
+      sessionState.lastLockState = null;
       await clearAllSessionRules();
       await saveStatus({
         state: 'invalid_token',
         connected: false,
         enforcing: false,
+        mode: 'off',
+        phase: 'inactive',
+        focusLabel: '',
+        displayTime: '',
+        remainingSeconds: 0,
         incognitoAllowed,
         activeRuleCount: 0,
         lastError: '配对码无效或已在 LifeManager 中重置，请重新复制粘贴配对码。',
@@ -173,72 +492,255 @@ const pollOnce = async () => {
       return;
     }
 
-    // 死人开关（Dead Man's Switch）：主软件退出、崩溃或断联满 15 秒（3 次心跳失败）立即自动清空拦截规则
-    consecutiveFailures += 1;
-    const elapsedSinceSuccess = lastSuccessAtMs > 0 ? Date.now() - lastSuccessAtMs : DEAD_MAN_TIMEOUT_MS;
-    if (consecutiveFailures >= DEAD_MAN_MAX_FAILURES || elapsedSinceSuccess >= DEAD_MAN_TIMEOUT_MS) {
-      await clearAllSessionRules();
+    // 死人开关（Dead Man's Switch）：第 1~2 次失败保留规则并报告 retrying；
+    // 满 3 次或距上次成功超过 15 秒时立刻清空全部规则并置为 disconnected。
+    const hadActiveProtection = sessionState.activeRuleCount > 0 || sessionState.lastSuccessAtMs > 0;
+    sessionState.consecutiveFailures += 1;
+    const elapsedSinceSuccess = sessionState.lastSuccessAtMs > 0
+      ? Math.max(0, now() - sessionState.lastSuccessAtMs)
+      : 0;
+    const shouldClearRules = !hadActiveProtection
+      || sessionState.consecutiveFailures >= DEAD_MAN_MAX_FAILURES
+      || (sessionState.lastSuccessAtMs > 0 && elapsedSinceSuccess >= DEAD_MAN_TIMEOUT_MS);
+
+    if (!shouldClearRules) {
+      await persistSessionState();
+      await saveStatus({
+        state: 'retrying',
+        connected: false,
+        enforcing: Boolean(sessionState.lastLockState?.enforcing && sessionState.activeRuleCount > 0),
+        mode: sessionState.lastLockState?.mode || 'off',
+        phase: sessionState.lastLockState?.phase || 'inactive',
+        focusLabel: sessionState.lastLockState?.focusLabel || '',
+        displayTime: sessionState.lastLockState?.displayTime || '',
+        remainingSeconds:
+          typeof sessionState.lastLockState?.remainingSeconds === 'number'
+            ? Math.max(0, Math.floor(sessionState.lastLockState.remainingSeconds))
+            : 0,
+        incognitoAllowed,
+        activeRuleCount: sessionState.activeRuleCount,
+        consecutiveFailures: sessionState.consecutiveFailures,
+        lastError: RETRYING_ERROR_TEXT,
+      });
+      return;
     }
 
+    sessionState.lastLockState = null;
+    sessionState.lastSuccessAtMs = 0;
+    await clearAllSessionRules();
     await saveStatus({
       state: 'disconnected',
       connected: false,
       enforcing: false,
+      mode: 'off',
+      phase: 'inactive',
+      focusLabel: '',
+      displayTime: '',
+      remainingSeconds: 0,
       incognitoAllowed,
-      activeRuleCount,
-      lastError: '未检测到 LifeManager 桌面端运行，网站拦截已自动解除。',
+      activeRuleCount: 0,
+      lastError: DISCONNECTED_ERROR_TEXT,
     });
-  } finally {
-    pollInFlight = false;
-  }
-};
+  };
 
-const ensurePollingLoop = () => {
-  chrome.alarms.create(KEEPALIVE_ALARM_NAME, { periodInMinutes: 1 });
-  if (intervalId === null) {
-    intervalId = setInterval(() => {
-      void pollOnce();
-    }, POLL_INTERVAL_MS);
-  }
-};
+  const schedulePoll = ({ forceNew = false } = {}) => {
+    if (!inFlightPoll) {
+      const run = executePollOnce().finally(() => {
+        inFlightPoll = null;
+        if (queuedPoll) {
+          const next = queuedPoll;
+          queuedPoll = null;
+          const rerun = schedulePoll({ forceNew: false });
+          rerun.then(next.resolve, next.reject);
+        }
+      });
+      inFlightPoll = run;
+      return run;
+    }
 
-chrome.runtime.onInstalled.addListener(() => {
-  ensurePollingLoop();
-  void pollOnce();
-});
+    if (!forceNew) {
+      return inFlightPoll;
+    }
 
-chrome.runtime.onStartup.addListener(() => {
-  ensurePollingLoop();
-  void pollOnce();
-});
+    if (!queuedPoll) {
+      let resolveFn;
+      let rejectFn;
+      const promise = new Promise((resolve, reject) => {
+        resolveFn = resolve;
+        rejectFn = reject;
+      });
+      queuedPoll = { promise, resolve: resolveFn, reject: rejectFn };
+    }
+    return queuedPoll.promise;
+  };
 
-chrome.alarms.onAlarm.addListener((alarm) => {
-  if (alarm.name === KEEPALIVE_ALARM_NAME) {
+  const triggerNavigationHeartbeat = (url) => {
+    if (url !== undefined && !isHttpUrl(url)) {
+      return;
+    }
+    const currentNow = now();
+    if (currentNow - lastNavHeartbeatAtMs < NAV_HEARTBEAT_MIN_GAP_MS) {
+      return;
+    }
+    if (sessionState.lastSuccessAtMs > 0 && currentNow - sessionState.lastSuccessAtMs < NAV_HEARTBEAT_MIN_GAP_MS) {
+      return;
+    }
+    lastNavHeartbeatAtMs = currentNow;
+    void schedulePoll({ forceNew: false });
+  };
+
+  const handleSpaNavigation = async (tabId, url) => {
+    if (!isHttpUrl(url)) return;
+    await ensureSessionStateLoaded();
+    if (sessionState.lastLockState?.enforcing) {
+      await enforceTabUrl(tabId, url, sessionState.lastLockState);
+    }
+  };
+
+  const ensureKeepAliveAlarm = async () => {
+    if (!chromeApi?.alarms) return;
+    if (alarmEnsurePromise) {
+      return alarmEnsurePromise;
+    }
+    alarmEnsurePromise = (async () => {
+      try {
+        const existing = chromeApi.alarms.get
+          ? await chromeApi.alarms.get(KEEPALIVE_ALARM_NAME)
+          : null;
+        if (!existing || existing.periodInMinutes !== KEEPALIVE_ALARM_PERIOD_MINUTES) {
+          chromeApi.alarms.create(KEEPALIVE_ALARM_NAME, {
+            periodInMinutes: KEEPALIVE_ALARM_PERIOD_MINUTES,
+          });
+        }
+      } catch {
+        try {
+          chromeApi.alarms.create(KEEPALIVE_ALARM_NAME, {
+            periodInMinutes: KEEPALIVE_ALARM_PERIOD_MINUTES,
+          });
+        } catch {
+          // Ignore alarm creation error in restricted test/browser contexts
+        }
+      } finally {
+        alarmEnsurePromise = null;
+      }
+    })();
+    return alarmEnsurePromise;
+  };
+
+  const ensurePollingLoop = () => {
+    void ensureKeepAliveAlarm();
+    if (intervalId === null) {
+      intervalId = setIntervalFn(() => {
+        void schedulePoll({ forceNew: false });
+      }, POLL_INTERVAL_MS);
+    }
+  };
+
+  const handleRuntimeMessage = (message, _sender, sendResponse) => {
+    if (!message || typeof message !== 'object') return false;
+    if (message.type === 'SAVE_TOKEN') {
+      const token = typeof message.token === 'string' ? message.token.trim() : '';
+      const storagePatch = { pairingToken: token };
+      if ('customPort' in message) {
+        storagePatch.customPort = parseValidPort(message.customPort);
+      }
+      void chromeApi.storage.local.set(storagePatch)
+        .then(() => schedulePoll({ forceNew: true }))
+        .then(() => chromeApi.storage.local.get(['guardStatus']))
+        .then((res) => sendResponse({ ok: true, guardStatus: res.guardStatus || null }))
+        .catch((err) => sendResponse({ ok: false, error: String(err) }));
+      return true;
+    }
+    if (message.type === 'SYNC_NOW') {
+      void schedulePoll({ forceNew: true })
+        .then(() => chromeApi.storage.local.get(['guardStatus']))
+        .then((res) => sendResponse({ ok: true, guardStatus: res.guardStatus || null }))
+        .catch((err) => sendResponse({ ok: false, error: String(err) }));
+      return true;
+    }
+    return false;
+  };
+
+  const registerListeners = () => {
+    if (listenersRegistered) return;
+    listenersRegistered = true;
+
+    chromeApi?.runtime?.onInstalled?.addListener?.(() => {
+      ensurePollingLoop();
+      void schedulePoll({ forceNew: false });
+    });
+
+    chromeApi?.runtime?.onStartup?.addListener?.(() => {
+      ensurePollingLoop();
+      void schedulePoll({ forceNew: false });
+    });
+
+    chromeApi?.alarms?.onAlarm?.addListener?.((alarm) => {
+      if (alarm?.name === KEEPALIVE_ALARM_NAME) {
+        ensurePollingLoop();
+        void schedulePoll({ forceNew: false });
+      }
+    });
+
+    chromeApi?.runtime?.onMessage?.addListener?.(handleRuntimeMessage);
+
+    chromeApi?.webNavigation?.onHistoryStateUpdated?.addListener?.((details) => {
+      if (!details || details.frameId !== 0 || typeof details.tabId !== 'number' || typeof details.url !== 'string') {
+        return;
+      }
+      void handleSpaNavigation(details.tabId, details.url);
+      triggerNavigationHeartbeat(details.url);
+    });
+
+    chromeApi?.webNavigation?.onBeforeNavigate?.addListener?.((details) => {
+      if (!details || details.frameId !== 0 || typeof details.url !== 'string') {
+        return;
+      }
+      triggerNavigationHeartbeat(details.url);
+    });
+
+    chromeApi?.tabs?.onUpdated?.addListener?.((tabId, changeInfo) => {
+      if (typeof changeInfo?.url !== 'string') {
+        return;
+      }
+      void handleSpaNavigation(tabId, changeInfo.url);
+      triggerNavigationHeartbeat(changeInfo.url);
+    });
+
+    chromeApi?.tabs?.onActivated?.addListener?.(() => {
+      triggerNavigationHeartbeat();
+    });
+  };
+
+  const start = ({ skipInitialPoll = false } = {}) => {
+    registerListeners();
     ensurePollingLoop();
-    void pollOnce();
-  }
-});
+    if (!skipInitialPoll) {
+      void schedulePoll({ forceNew: false });
+    }
+  };
 
-chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
-  if (!message || typeof message !== 'object') return false;
-  if (message.type === 'SAVE_TOKEN') {
-    const token = typeof message.token === 'string' ? message.token.trim() : '';
-    void chrome.storage.local.set({ pairingToken: token })
-      .then(() => pollOnce())
-      .then(() => chrome.storage.local.get(['guardStatus']))
-      .then((res) => sendResponse({ ok: true, guardStatus: res.guardStatus || null }))
-      .catch((err) => sendResponse({ ok: false, error: String(err) }));
-    return true;
-  }
-  if (message.type === 'SYNC_NOW') {
-    void pollOnce()
-      .then(() => chrome.storage.local.get(['guardStatus']))
-      .then((res) => sendResponse({ ok: true, guardStatus: res.guardStatus || null }))
-      .catch((err) => sendResponse({ ok: false, error: String(err) }));
-    return true;
-  }
-  return false;
-});
+  const stop = () => {
+    if (intervalId !== null) {
+      clearIntervalFn(intervalId);
+      intervalId = null;
+    }
+  };
 
-ensurePollingLoop();
-void pollOnce();
+  return {
+    start,
+    stop,
+    pollOnce: (options) => schedulePoll(options),
+    ensureKeepAliveAlarm,
+    applyRulesFromState,
+    scanAndEnforceOpenTabs,
+    enforceTabUrl,
+    handleRuntimeMessage,
+    getSessionStateSnapshot: () => ({ ...sessionState }),
+  };
+};
+
+if (typeof chrome !== 'undefined' && !globalThis.__LM_FOCUS_GUARD_MANUAL_INIT__) {
+  const runtime = createFocusGuardBackground();
+  runtime.start();
+}

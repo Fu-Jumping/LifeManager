@@ -228,17 +228,33 @@ const asarUnpack = Array.isArray(packageJson.build?.asarUnpack) ? packageJson.bu
 const hasDistCliFile = buildFiles.includes('dist-cli/**/*');
 const hasDistCliUnpack =
   asarUnpack.includes('dist-cli/**/*') || asarUnpack.includes('dist-cli/lm-cli.mjs');
+const hasKoffiNativeUnpack = asarUnpack.includes('**/node_modules/@koromix/koffi-*/**');
+const badBroadKoffiUnpack = asarUnpack.filter(
+  (item) => typeof item === 'string' && /^(?:\*\*\/)?node_modules\/koffi(?:\/\*\*|\/\*|\/)?$/.test(item),
+);
 const badDistElectronUnpack = asarUnpack.filter(
   (item) => typeof item === 'string' && item.startsWith('dist-electron/'),
 );
 const asarConfigOk =
-  hasDistCliFile && hasDistCliUnpack && badDistElectronUnpack.length === 0;
+  hasDistCliFile
+  && hasDistCliUnpack
+  && hasKoffiNativeUnpack
+  && badBroadKoffiUnpack.length === 0
+  && badDistElectronUnpack.length === 0;
 
 if (!hasDistCliFile) {
   failures.push('package.json build.files 缺少 dist-cli/**/* 配置');
 }
 if (!hasDistCliUnpack) {
   failures.push('package.json build.asarUnpack 缺少 dist-cli/**/* 配置');
+}
+if (!hasKoffiNativeUnpack) {
+  failures.push('package.json build.asarUnpack 缺少 **/node_modules/@koromix/koffi-*/** 原生二进制解包配置');
+}
+if (badBroadKoffiUnpack.length > 0) {
+  failures.push(
+    `package.json build.asarUnpack 应精确解包 **/node_modules/@koromix/koffi-*/** 而非整包 koffi: ${badBroadKoffiUnpack.join(', ')}`,
+  );
 }
 if (badDistElectronUnpack.length > 0) {
   failures.push(
@@ -257,6 +273,30 @@ const hasSkillsExtraResource = extraResources.some(
 );
 if (!hasSkillsExtraResource) {
   failures.push('package.json build.extraResources 缺少 electron/ai/skills -> skills (**/*.md) 配置');
+}
+
+const EXPECTED_FOCUS_EXTENSION_FILES = [
+  'manifest.json',
+  'background.js',
+  'ruleBuilder.js',
+  'blocked.html',
+  'blocked.css',
+  'blocked.js',
+  'popup.html',
+  'popup.css',
+  'popup.js',
+];
+
+const hasFocusExtensionExtraResource = extraResources.some(
+  (item) =>
+    item
+    && item.from === 'dist-extension/focus-guard-chromium'
+    && item.to === 'focus-guard-extension',
+);
+if (!hasFocusExtensionExtraResource) {
+  failures.push(
+    'package.json build.extraResources 缺少 dist-extension/focus-guard-chromium -> focus-guard-extension 配置',
+  );
 }
 
 const sourceSkillsDir = path.join(repoRoot, 'electron', 'ai', 'skills');
@@ -318,15 +358,22 @@ const getAsarEntry = (header, relPath) => {
 
 const unpackedResourcesDir = skipUnpacked ? null : findUnpackedResourcesDir();
 const unpackedSkillsDir = unpackedResourcesDir ? path.join(unpackedResourcesDir, 'skills') : null;
+const unpackedFocusExtensionDir = unpackedResourcesDir
+  ? path.join(unpackedResourcesDir, 'focus-guard-extension')
+  : null;
 let packagedSkillsStatus = 'skipped_no_unpacked';
 let packagedSkillMdCount = 0;
 let packagedSkillLeakedTsFiles = [];
+let packagedFocusExtensionStatus = 'skipped_no_unpacked';
+let packagedFocusExtensionFileCount = 0;
+let packagedFocusExtensionLeakedTestFiles = [];
 let packagedAsarStatus = 'skipped_no_unpacked';
 let packagedAsarDetails = {};
 
 if (!unpackedResourcesDir) {
   if (requireUnpacked) {
     packagedSkillsStatus = 'missing_unpacked';
+    packagedFocusExtensionStatus = 'missing_unpacked';
     packagedAsarStatus = 'missing_unpacked';
     failures.push(`未找到已解包的打包产物目录（${path.relative(repoRoot, releaseVersionDir)}）`);
   }
@@ -356,6 +403,47 @@ if (!unpackedResourcesDir) {
     }
   }
 
+  if (!fs.existsSync(unpackedFocusExtensionDir)) {
+    packagedFocusExtensionStatus = 'missing_dir';
+    failures.push(`打包产物缺少浏览器伴侣插件目录: ${path.relative(repoRoot, unpackedFocusExtensionDir)}`);
+  } else {
+    const packagedExtFiles = collectRelativeFiles(unpackedFocusExtensionDir, () => true);
+    packagedFocusExtensionLeakedTestFiles = packagedExtFiles.filter((rel) =>
+      /\.test\.[a-z]+$/i.test(rel),
+    );
+    const packagedExtSet = new Set(packagedExtFiles);
+    const missingExtFiles = EXPECTED_FOCUS_EXTENSION_FILES.filter((rel) => !packagedExtSet.has(rel));
+    packagedFocusExtensionFileCount = EXPECTED_FOCUS_EXTENSION_FILES.filter((rel) =>
+      packagedExtSet.has(rel),
+    ).length;
+
+    let manifestValid = false;
+    const packagedManifestPath = path.join(unpackedFocusExtensionDir, 'manifest.json');
+    if (fs.existsSync(packagedManifestPath)) {
+      try {
+        const parsedManifest = JSON.parse(fs.readFileSync(packagedManifestPath, 'utf8'));
+        manifestValid = parsedManifest?.manifest_version === 3;
+      } catch {
+        manifestValid = false;
+      }
+    }
+
+    if (missingExtFiles.length > 0) {
+      packagedFocusExtensionStatus = 'incomplete';
+      failures.push(`打包产物 focus-guard-extension 目录缺失必需文件: ${missingExtFiles.join(', ')}`);
+    } else if (packagedFocusExtensionLeakedTestFiles.length > 0) {
+      packagedFocusExtensionStatus = 'leaked_test';
+      failures.push(
+        `打包产物 focus-guard-extension 目录意外包含测试文件: ${packagedFocusExtensionLeakedTestFiles.join(', ')}`,
+      );
+    } else if (!manifestValid) {
+      packagedFocusExtensionStatus = 'invalid_manifest';
+      failures.push('打包产物 focus-guard-extension/manifest.json 解析失败或 manifest_version !== 3');
+    } else {
+      packagedFocusExtensionStatus = 'ok';
+    }
+  }
+
   const asarPath = path.join(unpackedResourcesDir, 'app.asar');
   const unpackedCliBin = path.join(unpackedResourcesDir, 'app.asar.unpacked', 'bin', 'lm.mjs');
   const unpackedCliBundle = path.join(
@@ -363,6 +451,12 @@ if (!unpackedResourcesDir) {
     'app.asar.unpacked',
     'dist-cli',
     'lm-cli.mjs',
+  );
+  const unpackedKoromixDir = path.join(
+    unpackedResourcesDir,
+    'app.asar.unpacked',
+    'node_modules',
+    '@koromix',
   );
   if (!fs.existsSync(asarPath)) {
     packagedAsarStatus = 'missing_asar';
@@ -377,11 +471,16 @@ if (!unpackedResourcesDir) {
     );
     const cliBinExists = fs.existsSync(unpackedCliBin);
     const cliBundleExists = fs.existsSync(unpackedCliBundle);
+    const unpackedKoffiNodeFiles = collectRelativeFiles(unpackedKoromixDir, (rel) =>
+      /^koffi-[^/]+\/.*\.node$/i.test(rel),
+    );
+    const koffiNativeUnpacked = unpackedKoffiNodeFiles.length > 0;
     packagedAsarDetails = {
       mainPackedOk,
       preloadPackedOk,
       cliBinExists,
       cliBundleExists,
+      koffiNativeUnpacked,
     };
 
     if (!mainPackedOk) {
@@ -398,9 +497,16 @@ if (!unpackedResourcesDir) {
         `打包产物缺少 app.asar.unpacked/dist-cli/lm-cli.mjs: ${path.relative(repoRoot, unpackedCliBundle)}`,
       );
     }
+    if (!koffiNativeUnpacked) {
+      failures.push(
+        `打包产物缺少 app.asar.unpacked/node_modules/@koromix/koffi-*/**/*.node 原生模块: ${path.relative(repoRoot, unpackedKoromixDir)}`,
+      );
+    }
 
     packagedAsarStatus =
-      mainPackedOk && preloadPackedOk && cliBinExists && cliBundleExists ? 'ok' : 'invalid';
+      mainPackedOk && preloadPackedOk && cliBinExists && cliBundleExists && koffiNativeUnpacked
+        ? 'ok'
+        : 'invalid';
   }
 }
 
@@ -509,6 +615,13 @@ const summary = {
     packagedMarkdownCount: packagedSkillMdCount,
     leakedTsCount: packagedSkillLeakedTsFiles.length,
   },
+  packagedFocusExtension: {
+    extraResourceConfigured: hasFocusExtensionExtraResource,
+    status: packagedFocusExtensionStatus,
+    expectedFileCount: EXPECTED_FOCUS_EXTENSION_FILES.length,
+    packagedFileCount: packagedFocusExtensionFileCount,
+    leakedTestCount: packagedFocusExtensionLeakedTestFiles.length,
+  },
   indexPreloads: (() => {
     if (!fs.existsSync(indexHtmlPath)) return [];
     const html = fs.readFileSync(indexHtmlPath, 'utf8');
@@ -536,6 +649,9 @@ console.log(
 );
 console.log(
   `- packaged skills: ${summary.packagedSkills.status} (${summary.packagedSkills.packagedMarkdownCount}/${summary.packagedSkills.expectedMarkdownCount} md, config=${summary.packagedSkills.extraResourceConfigured ? 'ok' : 'missing'})`,
+);
+console.log(
+  `- packaged focus-guard-extension: ${summary.packagedFocusExtension.status} (${summary.packagedFocusExtension.packagedFileCount}/${summary.packagedFocusExtension.expectedFileCount} files, config=${summary.packagedFocusExtension.extraResourceConfigured ? 'ok' : 'missing'})`,
 );
 
 for (const chunk of summary.largestChunks) {

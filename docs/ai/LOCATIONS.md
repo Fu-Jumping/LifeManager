@@ -339,7 +339,7 @@
 
 - 普通页是纸面执行台（历史称温室执行台；2026-11-27 温室拆除；2026-12-06 去卡片化起按原型重建为左栏 + 中央画布 + 底部控制坞，样式在 `focus-prototype.css`），全屏态是独立沉浸窗；唯一内置背景预设为「纸面光影」（`focus-paper-background.png`）。
 - 2026-06-05 后专注会话运行态不再属于 renderer 页面本地 hook；主进程 `focusSessionRuntime` 是唯一 source of truth，主页面和悬浮窗都只能订阅 snapshot 并通过 IPC 发起 start/pause/resume/stop。
-- 悬浮窗 renderer 是 `src/focus-floating/FocusFloatingWindowApp.tsx`，由 `src/main.tsx` 的 `focusFloating=1` 分流加载；`notes-export=1` 必须继续优先于 `focusFloating=1`。
+- 悬浮窗 renderer 是 `src/focus-floating/FocusFloatingWindowApp.tsx`，由 `src/main.tsx` 的 `focusFloating=1` 分流加载；专注锁定副屏/劝退遮罩 renderer 是 `src/focus-lock-overlay/FocusLockOverlayApp.tsx`，由 `focusLockOverlay=1` 分流加载；`notes-export=1` 必须继续优先于 `focusFloating=1` 与 `focusLockOverlay=1`。
 - 专注记录保存必须经过 `electron/focusSessionCommandAdapter.ts` 复用 `src/commands/focus.ts`，不要把跨午夜拆分、dailyStats、任务耗时、习惯记录或 progress 派生重新写回 renderer。
 - 后续改专注 UI 时必须先跑 renderer 定向测试和 `focus-timer-paper-parity.mjs` / `focus-paper-background-panel-qa.mjs` 截图 QA；不得恢复底部小贴士横条、伪造植物等级/经验，或把用户背景铺成整页温室背景。
 
@@ -363,21 +363,22 @@
 
 看：
 
-- `src/shared/focusLockTypes.ts`（锁定模式、黑白名单、系统免拦进程、规范化与类型）
-- `src/shared/focusLockUrlMatch.ts`（网站与学习例外子路径匹配）
-- `electron/focusLockdown/coordinator.ts`（主进程锁定总控、番茄钟休息自动暂解、双档紧急解锁校验、防绕过门禁）
-- `electron/focusLockdown/overlayWindowManager.ts`（多屏副屏黑屏遮罩与防分心全屏劝退窗）
-- `electron/focusLockdown/activeAppMonitor.ts`、`winActiveAppMonitor.ts`（`koffi` 免管理员 Win32 FFI）、`macActiveAppMonitor.ts`
+- `src/shared/focusLockTypes.ts`（锁定模式、黑白名单、双端系统免拦进程、单调时钟解锁挑战与恢复提示契约、规范化与类型）
+- `src/shared/focusLockUrlMatch.ts`（网站与学习例外子路径/查询参数匹配）
+- `src/commands/settings.ts`（`focus.lock` 增量保存与恢复默认重置）
+- `electron/focusLockdown/coordinator.ts`（主进程锁定总控、番茄钟休息自动暂解、单调时钟挑战式双档紧急解锁校验、防绕过门禁、15s 扩展心跳超时广播）
+- `electron/focusLockdown/overlayWindowManager.ts`（多屏副屏计时提示遮罩与防分心全屏劝退窗，含代次防并发与快捷键拦截）
+- `electron/focusLockdown/activeAppMonitor.ts`、`winActiveAppMonitor.ts`（`koffi` 免管理员 Win32 FFI、`ShowWindowAsync` 异步最小化与 UWP 解包）、`macActiveAppMonitor.ts`（`osascript` `argv` 隐藏与 `-1743` 指数退避）
 - `electron/focusLockdown/focusLockIpc.ts`、`extensionBundleService.ts`
 - `electron/external/bridgeServer.ts`（`/v1/focus-lock/state` 与 `/v1/focus-lock/heartbeat` 独立配对码只读/心跳通道与优先端口段 `47831..47835` 回退）
-- `src/pages/focus-timer/useFocusLockBridge.ts`、`FocusLockModeToggle.tsx`、`FocusLockUnlockModal.tsx`
+- `src/pages/focus-timer/useFocusLockBridge.ts`、`FocusLockModeToggle.tsx`、`FocusLockUnlockModal.tsx`（由 `src/App.tsx` 壳层托管防崩溃死锁）
 - `src/focus-lock-overlay/FocusLockOverlayApp.tsx`（由 `src/main.tsx` 的 `focusLockOverlay=1` 分流加载）
-- `src/components/settings/FocusLockSettingsGroup.tsx`（用户选项 → 专注设置 → 专注锁定）
-- `extensions/focus-guard-chromium/`（Chromium MV3 伴侣小插件、`ruleBuilder.js`、15 秒心跳断连自动恢复）
+- `src/components/settings/FocusLockSettingsGroup.tsx`（用户选项 → 专注与提醒 → 专注锁定：规则编辑、自定义冷静/长按时长、最近 50 条提前解锁记录复盘区、配对码与端口展示）
+- `extensions/focus-guard-chromium/`（Chromium MV3 伴侣小插件、`background.js`、`ruleBuilder.js`、`blocked.*` 实时倒计时拦截页、`popup.*` 自定义本地端口、SPA/已开标签页拦截与 15 秒心跳断连自动恢复）
 - `scripts/build-focus-extension.mjs`（构建产物输出到 `dist-extension/focus-guard-chromium/`）
-- 测试：`src/shared/focusLockTypes.test.ts`、`src/shared/focusLockUrlMatch.test.ts`、`electron/focusLockdown/coordinator.test.ts`、`electron/focusLockdown/activeAppMonitor.test.ts`、`electron/focusLockdown/extensionBridge.test.ts`、`src/pages/focus-timer/FocusLockUnlockModal.test.tsx`、`src/pages/focus-timer/FocusTimer.lockdown.test.tsx`、`src/components/settings/FocusLockSettingsGroup.test.tsx`、`extensions/focus-guard-chromium/ruleBuilder.test.mjs`
+- 测试：`src/shared/focusLockTypes.test.ts`、`src/shared/focusLockUrlMatch.test.ts`、`src/commands/settings.focusLock.test.ts`、`electron/focusLockdown/coordinator.test.ts`、`electron/focusLockdown/focusLockIpc.test.ts`、`electron/focusLockdown/overlayWindowManager.test.ts`、`electron/focusLockdown/activeAppMonitor.test.ts`、`electron/focusLockdown/extensionBridge.test.ts`、`src/pages/focus-timer/FocusLockUnlockModal.test.tsx`、`src/pages/focus-timer/FocusTimer.lockdown.test.tsx`、`src/App.focusLock.test.tsx`、`src/focus-lock-overlay/FocusLockOverlayApp.test.tsx`、`src/components/settings/FocusLockSettingsGroup.test.tsx`、`extensions/focus-guard-chromium/ruleBuilder.test.mjs`、`extensions/focus-guard-chromium/background.test.mjs`
 
-搜索：`focus.pomodoro`、`PomodoroSettings`、`FocusCycleState`、`resolveNextCycleState`、`phase-changed`、`data-focus-phase`、`番茄钟循环`。
+搜索：`focus.pomodoro`、`PomodoroSettings`、`FocusCycleState`、`resolveNextCycleState`、`phase-changed`、`data-focus-phase`、`番茄钟循环`、`focus.lock`、`FocusLockSettings`、`FocusLockSnapshot`、`FocusLockSettingsGroup`、`focusLockOverlay`、`focus-lock:snapshot`、`focus-lock:begin-unlock-challenge`、`focus-lock:consume-recovery-notice`、`专注锁定`、`紧急解锁`。
 
 注意：
 
@@ -430,10 +431,10 @@
 
 - `src/components/UserOptionsModalContent.tsx`（无顶栏定高 `PaperModal` 编排外壳）
 - `src/components/settings/settingsSearch.ts`、`src/components/settings/useSettingsAutosave.ts`、`src/components/settings/SettingsControls.tsx`
-- `src/components/settings/UserOptionsGeneralTab.tsx`、`UserOptionsDisplayTab.tsx`、`UserOptionsScheduleTab.tsx`、`UserOptionsFocusTab.tsx`、`UserOptionsAiTab.tsx`、`UserOptionsDataTab.tsx`、`UserOptionsAboutTab.tsx`
+- `src/components/settings/UserOptionsGeneralTab.tsx`、`UserOptionsDisplayTab.tsx`、`UserOptionsScheduleTab.tsx`、`UserOptionsFocusTab.tsx`、`FocusLockSettingsGroup.tsx`、`UserOptionsAiTab.tsx`、`UserOptionsDataTab.tsx`、`UserOptionsAboutTab.tsx`
 - `src/components/settings/ExternalAgentStatusPanel.tsx`、`src/components/settings/settings-paper.css`
-- `src/shared/pomodoroSettings.ts`
-- 检查文件（共 6 份 AI 测试 + 新增 `UserOptionsModal.redesign.test.tsx`）：`src/components/UserOptionsModal.aiSettings.core.test.tsx`、`.layout.test.tsx`、`.validation.test.tsx`、`.apiKey.test.tsx`、`.models.test.tsx`、`.providers.test.tsx`、`src/components/UserOptionsModal.redesign.test.tsx`
+- `src/shared/pomodoroSettings.ts`、`src/shared/focusLockTypes.ts`
+- 检查文件（共 6 份 AI 测试 + 设置中心与专注锁定回归）：`src/components/UserOptionsModal.aiSettings.core.test.tsx`、`.layout.test.tsx`、`.validation.test.tsx`、`.apiKey.test.tsx`、`.models.test.tsx`、`.providers.test.tsx`、`src/components/UserOptionsModal.redesign.test.tsx`、`src/components/settings/FocusLockSettingsGroup.test.tsx`、`src/commands/settings.focusLock.test.ts`
 - 共享夹具：`src/test/userOptionsAiSettingsMocks.ts`、`src/test/userOptionsAiSettingsHarness.tsx`
 
 搜索：
@@ -443,6 +444,9 @@
 - `时间与日程`
 - `专注与提醒`
 - `番茄钟循环`
+- `专注锁定`
+- `FocusLockSettingsGroup`
+- `focus.lock`
 - `数据与备份`
 - `aiValidationResult`
 - `useSettingsAutosave`
@@ -687,7 +691,7 @@
 
 注意：
 
-- `notes-export=1` 与 `focusFloating=1` 入口不加载 startupWarmup，也不发起启动 dbRead 预热。
+- `notes-export=1`、`focusFloating=1` 与 `focusLockOverlay=1` 入口不加载 startupWarmup，也不发起启动 dbRead 预热（`public/lm-boot.js` 亦将其作为独立入口直接隐藏原生启动遮罩）。
 - 修改 vite 分包时必须保持 NotesExportApp 仍能运行时加载 mdxeditor；`vendor-runtime` 承载 Vite preload-helper，不得删掉后让 App 重新静态引用 vendor-mdxeditor。
 - 改动启动预热后必须跑 `scripts/verify-startup-build.mjs`，并最后补一次 `npm run dev`。
 

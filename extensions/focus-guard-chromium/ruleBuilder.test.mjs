@@ -1,13 +1,43 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
-import { buildSessionRules, buildUrlFilter } from './ruleBuilder.js';
+import {
+  buildSessionRules,
+  buildUrlFilter,
+  evaluateUrlAgainstLockState,
+  normalizePattern,
+} from './ruleBuilder.js';
 
 const BLOCKED_URL = 'chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/blocked.html';
+const ASCII_ONLY_RE = /^[\x21-\x7E]+$/;
 
 describe('focus-guard-chromium ruleBuilder', () => {
-  it('buildUrlFilter 正确区分整站域名与带子路径前缀', () => {
+  it('buildUrlFilter 正确保留路径大小写与查询参数，并统一附加 ^ 边界符', () => {
     expect(buildUrlFilter('https://www.bilibili.com/')).toBe('||bilibili.com^');
-    expect(buildUrlFilter('bilibili.com/video/BV1xx')).toBe('||bilibili.com/video/bv1xx');
+    expect(buildUrlFilter('bilibili.com/video/BV1xx')).toBe('||bilibili.com/video/BV1xx^');
+    expect(buildUrlFilter('https://www.youtube.com/watch?v=AbCdEf')).toBe('||youtube.com/watch?v=AbCdEf^');
+    expect(buildUrlFilter('example.com/study/')).toBe('||example.com/study^');
     expect(buildUrlFilter('   ')).toBeNull();
+  });
+
+  it('中文路径、中文域名转纯 ASCII，拒绝非法 DNR 保留符 | / ^ / * 与控制字符', () => {
+    expect(buildUrlFilter('zh.wikipedia.org/wiki/高等数学')).toBe(
+      '||zh.wikipedia.org/wiki/%E9%AB%98%E7%AD%89%E6%95%B0%E5%AD%A6^',
+    );
+    expect(buildUrlFilter('zh.wikipedia.org/wiki/%e9%ab%98%e7%ad%89%e6%95%b0%e5%ad%a6')).toBe(
+      '||zh.wikipedia.org/wiki/%E9%AB%98%E7%AD%89%E6%95%B0%E5%AD%A6^',
+    );
+
+    const idnFilter = buildUrlFilter('https://例子.测试/学习?q=高数');
+    expect(idnFilter).toBe('||xn--fsqu00a.xn--0zwm56d/%E5%AD%A6%E4%B9%A0?q=%E9%AB%98%E6%95%B0^');
+    expect(ASCII_ONLY_RE.test(idnFilter)).toBe(true);
+
+    expect(normalizePattern('evil.com|other.com')).toBe('');
+    expect(buildUrlFilter('evil.com|other.com')).toBeNull();
+    expect(buildUrlFilter('evil.com/*')).toBeNull();
+    expect(buildUrlFilter('evil.com^foo')).toBeNull();
+    expect(buildUrlFilter('evil.com/path with space')).toBeNull();
+    expect(buildUrlFilter('evil.com/\u0007bell')).toBeNull();
+    expect(buildUrlFilter('user:pass@evil.com')).toBeNull();
   });
 
   it('未处于强制锁定状态时返回空规则数组，确保自动放行', () => {
@@ -23,30 +53,62 @@ describe('focus-guard-chromium ruleBuilder', () => {
     expect(rules).toEqual([]);
   });
 
-  it('黑名单模式支持学习例外路径且例外优先级高于拦截规则', () => {
+  it('黑名单模式支持学习例外、YouTube 查询参数、中文 URL、跳过脏规则，并在重定向 URL 附加倒计时参数', () => {
     const rules = buildSessionRules(
       {
         enforcing: true,
         mode: 'work-focus',
         focusLabel: '刷高数网课',
+        remainingSeconds: 1495,
+        displayTime: '24:55',
         siteListMode: 'blacklist',
-        siteRules: [{ pattern: 'bilibili.com', label: 'B 站', enabled: true }],
-        siteAllowExceptions: [{ pattern: 'bilibili.com/video/BV1xx', enabled: true }],
+        siteRules: [
+          { pattern: 'bilibili.com', label: 'B 站', enabled: true },
+          { pattern: 'youtube.com', label: 'YouTube', enabled: true },
+          { pattern: 'zh.wikipedia.org/wiki/电子游戏', enabled: true },
+          { pattern: 'bad|pattern.com', enabled: true },
+        ],
+        siteAllowExceptions: [
+          { pattern: 'bilibili.com/video/BV1xx', enabled: true },
+          { pattern: 'https://www.youtube.com/watch?v=AbCdEf', enabled: true },
+          { pattern: 'zh.wikipedia.org/wiki/高等数学', enabled: true },
+        ],
       },
       BLOCKED_URL,
     );
 
-    const allowException = rules.find((r) => r.condition.urlFilter === '||bilibili.com/video/bv1xx');
-    const blockRule = rules.find((r) => r.condition.urlFilter === '||bilibili.com^');
+    // 全部 DNR urlFilter 必须 100% 纯 ASCII，且无脏规则混入
+    for (const rule of rules) {
+      expect(ASCII_ONLY_RE.test(rule.condition.urlFilter)).toBe(true);
+      expect(rule.condition.urlFilter).not.toContain('bad|pattern');
+    }
 
-    expect(allowException).toBeTruthy();
-    expect(allowException.action.type).toBe('allow');
-    expect(blockRule).toBeTruthy();
-    expect(blockRule.action.type).toBe('redirect');
-    expect(allowException.priority).toBeGreaterThan(blockRule.priority);
+    const allowBili = rules.find((r) => r.condition.urlFilter === '||bilibili.com/video/BV1xx^');
+    const allowYt = rules.find((r) => r.condition.urlFilter === '||youtube.com/watch?v=AbCdEf^');
+    const allowWiki = rules.find(
+      (r) => r.condition.urlFilter === '||zh.wikipedia.org/wiki/%E9%AB%98%E7%AD%89%E6%95%B0%E5%AD%A6^',
+    );
+    const blockBili = rules.find((r) => r.condition.urlFilter === '||bilibili.com^');
+
+    expect(allowBili?.action.type).toBe('allow');
+    expect(allowBili?.condition.isUrlFilterCaseSensitive).toBe(true);
+    expect(allowYt?.action.type).toBe('allow');
+    expect(allowYt?.condition.isUrlFilterCaseSensitive).toBe(true);
+    expect(allowWiki?.action.type).toBe('allow');
+
+    expect(blockBili?.action.type).toBe('redirect');
+    expect(blockBili?.condition.isUrlFilterCaseSensitive).toBe(false);
+    expect(allowBili.priority).toBeGreaterThan(blockBili.priority);
+
+    const redirectUrl = new URL(blockBili.action.redirect.url);
+    expect(redirectUrl.searchParams.get('mode')).toBe('blacklist');
+    expect(redirectUrl.searchParams.get('rule')).toBe('B 站');
+    expect(redirectUrl.searchParams.get('label')).toBe('刷高数网课');
+    expect(redirectUrl.searchParams.get('remainingSeconds')).toBe('1495');
+    expect(redirectUrl.searchParams.get('displayTime')).toBe('24:55');
   });
 
-  it('白名单模式放行名单内网站与本机回环地址，名单为空时不拦截全网', () => {
+  it('本地放行规则带 ^ 边界符且包含 [::1]，防止 localhost.evil.com 绕过，并支持 remainingSeconds=0', () => {
     const emptyWhitelist = buildSessionRules(
       {
         enforcing: true,
@@ -62,20 +124,92 @@ describe('focus-guard-chromium ruleBuilder', () => {
       {
         enforcing: true,
         mode: 'work-focus',
+        remainingSeconds: 0,
+        displayTime: '00:00',
         siteListMode: 'whitelist',
         siteRules: [{ pattern: 'docs.python.org', enabled: true }],
       },
       BLOCKED_URL,
     );
 
+    const allow127 = rules.find((r) => r.condition.urlFilter === '||127.0.0.1^');
+    const allowLocalhost = rules.find((r) => r.condition.urlFilter === '||localhost^');
+    const allowIpv6 = rules.find((r) => r.condition.urlFilter === '||[::1]^');
     const allowSite = rules.find((r) => r.condition.urlFilter === '||docs.python.org^');
-    const allowLocalhost = rules.find((r) => r.condition.urlFilter === '||localhost');
     const catchAll = rules.find((r) => r.condition.urlFilter === '|http');
 
-    expect(allowSite?.action.type).toBe('allow');
+    expect(allow127?.action.type).toBe('allow');
     expect(allowLocalhost?.action.type).toBe('allow');
+    expect(allowIpv6?.action.type).toBe('allow');
+    expect(rules.some((r) => r.condition.urlFilter === '||localhost')).toBe(false);
+    expect(allowSite?.action.type).toBe('allow');
     expect(catchAll?.action.type).toBe('redirect');
     expect(allowSite.priority).toBeGreaterThan(catchAll.priority);
     expect(allowLocalhost.priority).toBeGreaterThan(allowSite.priority);
+
+    const catchAllRedirect = new URL(catchAll.action.redirect.url);
+    expect(catchAllRedirect.searchParams.get('remainingSeconds')).toBe('0');
+    expect(catchAllRedirect.searchParams.get('displayTime')).toBe('00:00');
+  });
+
+  it('evaluateUrlAgainstLockState 正确处理 SPA 站内跳转、YouTube 参数、中文路径、路径边界与本机豁免', () => {
+    const state = {
+      enforcing: true,
+      mode: 'work-focus',
+      siteListMode: 'blacklist',
+      siteRules: [
+        { pattern: 'bilibili.com', label: 'B 站', enabled: true },
+        { pattern: 'youtube.com', label: 'YouTube', enabled: true },
+        { pattern: 'example.com', label: '示例站', enabled: true },
+        { pattern: 'zh.wikipedia.org', label: '维基百科', enabled: true },
+      ],
+      siteAllowExceptions: [
+        { pattern: 'bilibili.com/video/BV1study', enabled: true },
+        { pattern: 'youtube.com/watch?v=AbCdEf', enabled: true },
+        { pattern: 'example.com/study', enabled: true },
+        { pattern: 'zh.wikipedia.org/wiki/高等数学', enabled: true },
+      ],
+    };
+
+    // 非 enforcing 时放行
+    expect(evaluateUrlAgainstLockState('https://www.bilibili.com/', { ...state, enforcing: false }).blocked).toBe(false);
+
+    // B 站学习例外放行，站内 SPA 跳转到推荐视频或首页则拦截
+    expect(evaluateUrlAgainstLockState('https://www.bilibili.com/video/BV1study?p=3', state).blocked).toBe(false);
+    expect(evaluateUrlAgainstLockState('https://www.bilibili.com/video/BV1game', state).blocked).toBe(true);
+    expect(evaluateUrlAgainstLockState('https://www.bilibili.com/video/bv1study', state).blocked).toBe(true);
+    expect(evaluateUrlAgainstLockState('https://www.bilibili.com/', state).blocked).toBe(true);
+
+    // YouTube 单视频查询参数例外
+    expect(evaluateUrlAgainstLockState('https://www.youtube.com/watch?v=AbCdEf&t=30', state).blocked).toBe(false);
+    expect(evaluateUrlAgainstLockState('https://www.youtube.com/watch?v=Other99', state).blocked).toBe(true);
+    expect(evaluateUrlAgainstLockState('https://www.youtube.com/watch?v=Other99&v=AbCdEf', state).blocked).toBe(true);
+
+    // 路径段边界：example.com/study 不误放 study-games
+    expect(evaluateUrlAgainstLockState('https://example.com/study/ch1', state).blocked).toBe(false);
+    expect(evaluateUrlAgainstLockState('https://example.com/study-games', state).blocked).toBe(true);
+
+    // 中文路径编码/解码一致
+    expect(evaluateUrlAgainstLockState('https://zh.wikipedia.org/wiki/高等数学', state).blocked).toBe(false);
+    expect(
+      evaluateUrlAgainstLockState('https://zh.wikipedia.org/wiki/%E9%AB%98%E7%AD%89%E6%95%B0%E5%AD%A6', state).blocked,
+    ).toBe(false);
+    expect(
+      evaluateUrlAgainstLockState('https://zh.wikipedia.org/wiki/%E9%AB%98%E7%AD%89%E6%95%B0%E5%AD%A6%E4%B8%8A', state).blocked,
+    ).toBe(true);
+
+    // 白名单模式 + 本机豁免边界（localhost.evil.com 不可绕过）
+    const wlState = {
+      enforcing: true,
+      mode: 'work-focus',
+      siteListMode: 'whitelist',
+      siteRules: [{ pattern: 'docs.python.org', enabled: true }],
+      siteAllowExceptions: [],
+    };
+    expect(evaluateUrlAgainstLockState('http://127.0.0.1:47831/', wlState).blocked).toBe(false);
+    expect(evaluateUrlAgainstLockState('http://localhost:5173/', wlState).blocked).toBe(false);
+    expect(evaluateUrlAgainstLockState('http://[::1]:5173/', wlState).blocked).toBe(false);
+    expect(evaluateUrlAgainstLockState('https://localhost.evil.com/', wlState).blocked).toBe(true);
+    expect(evaluateUrlAgainstLockState('chrome://extensions/', wlState).blocked).toBe(false);
   });
 });

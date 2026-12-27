@@ -6,32 +6,121 @@ import {
 
 export interface ParsedSitePattern {
   host: string;
+  port: string;
   pathPrefix: string;
+  query: string;
 }
+
+const ASCII_PRINTABLE_RE = /^[\x21-\x7E]+$/;
+const DNR_RESERVED_RE = /[|^*]/;
+const IPV4_LITERAL_RE = /^\d{1,3}(?:\.\d{1,3}){3}$/;
+
+const canonicalizePercentHex = (value: string): string =>
+  value.replace(/%[0-9a-fA-F]{2}/g, (match) => match.toUpperCase());
+
+const stripLeadingWww = (hostname: string): string => {
+  const lower = hostname.toLowerCase();
+  if (lower.startsWith('www.') && lower.indexOf('.', 4) !== -1) {
+    return lower.slice(4);
+  }
+  return lower;
+};
 
 export const parseSitePattern = (rawPattern: string): ParsedSitePattern | null => {
   const normalized = normalizeSitePattern(rawPattern);
   if (!normalized) return null;
-  const slashIndex = normalized.indexOf('/');
-  if (slashIndex === -1) {
-    return { host: normalized, pathPrefix: '' };
+
+  let parsed: URL;
+  try {
+    parsed = new URL(`https://${normalized}`);
+  } catch {
+    return null;
   }
-  const host = normalized.slice(0, slashIndex).trim();
-  const pathPrefix = normalized.slice(slashIndex).replace(/\/+$/, '');
-  if (!host) return null;
-  return { host, pathPrefix };
+
+  if (parsed.username || parsed.password) {
+    return null;
+  }
+
+  const host = stripLeadingWww(parsed.hostname);
+  if (!host || host.startsWith('.') || host.endsWith('.')) {
+    return null;
+  }
+
+  const port = parsed.port || '';
+  const query = canonicalizePercentHex(parsed.search === '?' ? '' : parsed.search);
+  const rawPathname = canonicalizePercentHex(parsed.pathname);
+  const strippedPath = rawPathname.replace(/\/+$/, '');
+  const pathPrefix = query ? (strippedPath || '/') : strippedPath;
+
+  const reconstructed = `${host}${port ? `:${port}` : ''}${pathPrefix}${query}`;
+  if (!ASCII_PRINTABLE_RE.test(reconstructed) || DNR_RESERVED_RE.test(reconstructed)) {
+    return null;
+  }
+
+  return { host, port, pathPrefix, query };
 };
 
 const matchesHost = (targetHost: string, ruleHost: string): boolean => {
   if (!targetHost || !ruleHost) return false;
+  if (IPV4_LITERAL_RE.test(ruleHost) || ruleHost.startsWith('[')) {
+    return targetHost === ruleHost;
+  }
   return targetHost === ruleHost || targetHost.endsWith(`.${ruleHost}`);
 };
 
-const matchesPathPrefix = (targetPath: string, rulePathPrefix: string): boolean => {
-  if (!rulePathPrefix) return true;
-  const cleanTarget = targetPath.toLowerCase().replace(/\/+$/, '') || '/';
-  const cleanRule = rulePathPrefix.toLowerCase().replace(/\/+$/, '');
-  return cleanTarget === cleanRule || cleanTarget.startsWith(`${cleanRule}/`);
+const matchesPort = (parsedUrl: URL, rulePort: string): boolean => {
+  if (!rulePort) return true;
+  const targetPort = parsedUrl.port || (parsedUrl.protocol === 'https:' ? '443' : '80');
+  return targetPort === rulePort;
+};
+
+const matchesPathAndQuery = (
+  parsedUrl: URL,
+  rulePathPrefix: string,
+  ruleQuery: string,
+): boolean => {
+  const cleanTargetPath = canonicalizePercentHex(parsedUrl.pathname).replace(/\/+$/, '') || '/';
+
+  if (ruleQuery) {
+    const cleanRulePath = rulePathPrefix.replace(/\/+$/, '') || '/';
+    if (cleanTargetPath !== cleanRulePath) {
+      return false;
+    }
+
+    const ruleParams = new URLSearchParams(ruleQuery);
+    const targetParams = new URLSearchParams(parsedUrl.search);
+    const groupedRuleParams = new Map<string, string[]>();
+
+    for (const [key, value] of ruleParams.entries()) {
+      const existing = groupedRuleParams.get(key);
+      if (existing) {
+        existing.push(value);
+      } else {
+        groupedRuleParams.set(key, [value]);
+      }
+    }
+
+    for (const [key, expectedValues] of groupedRuleParams.entries()) {
+      const actualValues = targetParams.getAll(key);
+      if (actualValues.length !== expectedValues.length) {
+        return false;
+      }
+      for (let i = 0; i < expectedValues.length; i += 1) {
+        if (actualValues[i] !== expectedValues[i]) {
+          return false;
+        }
+      }
+    }
+
+    return true;
+  }
+
+  if (!rulePathPrefix) {
+    return true;
+  }
+
+  const cleanRulePath = rulePathPrefix.replace(/\/+$/, '') || '/';
+  return cleanTargetPath === cleanRulePath || cleanTargetPath.startsWith(`${cleanRulePath}/`);
 };
 
 export const doesUrlMatchSiteRule = (rawUrl: string, rulePattern: string): boolean => {
@@ -49,12 +138,16 @@ export const doesUrlMatchSiteRule = (rawUrl: string, rulePattern: string): boole
     return false;
   }
 
-  const targetHost = parsedUrl.hostname.toLowerCase().replace(/^www\./, '');
+  const targetHost = stripLeadingWww(parsedUrl.hostname);
   if (!matchesHost(targetHost, parsedRule.host)) {
     return false;
   }
 
-  return matchesPathPrefix(parsedUrl.pathname, parsedRule.pathPrefix);
+  if (!matchesPort(parsedUrl, parsedRule.port)) {
+    return false;
+  }
+
+  return matchesPathAndQuery(parsedUrl, parsedRule.pathPrefix, parsedRule.query);
 };
 
 export interface UrlMatchDecision {
@@ -90,13 +183,17 @@ export const evaluateFocusLockUrl = (
     return { blocked: false };
   }
 
-  const enabledExceptions = settings.siteAllowExceptions.filter((rule) => rule.enabled);
+  const enabledExceptions = settings.siteAllowExceptions.filter(
+    (rule) => rule.enabled && parseSitePattern(rule.pattern) !== null,
+  );
   const matchedException = enabledExceptions.find((rule) => doesUrlMatchSiteRule(rawUrl, rule.pattern));
   if (matchedException) {
     return { blocked: false, matchedException };
   }
 
-  const enabledRules = settings.siteRules.filter((rule) => rule.enabled);
+  const enabledRules = settings.siteRules.filter(
+    (rule) => rule.enabled && parseSitePattern(rule.pattern) !== null,
+  );
   const matchedRule = enabledRules.find((rule) => doesUrlMatchSiteRule(rawUrl, rule.pattern));
 
   if (settings.siteListMode === 'whitelist') {

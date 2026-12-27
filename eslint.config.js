@@ -150,6 +150,38 @@ export default defineConfig([
     },
   },
   {
+    name: 'focus-guard-extension',
+    files: ['extensions/focus-guard-chromium/**/*.js'],
+    extends: [js.configs.recommended],
+    languageOptions: {
+      ecmaVersion: 2022,
+      globals: {
+        ...globals.browser,
+        chrome: 'readonly',
+      },
+    },
+    rules: {
+      'no-unused-vars': ['error', UNUSED_VARS_OPTIONS],
+      'no-undef': 'error',
+    },
+  },
+  {
+    name: 'focus-guard-extension-tests',
+    files: ['extensions/focus-guard-chromium/**/*.test.mjs'],
+    extends: [js.configs.recommended],
+    languageOptions: {
+      ecmaVersion: 2022,
+      globals: {
+        ...globals.node,
+        ...VITEST_GLOBALS,
+      },
+    },
+    rules: {
+      'no-unused-vars': ['error', UNUSED_VARS_OPTIONS],
+      'no-undef': 'error',
+    },
+  },
+  {
     name: 'ai-exempt-legacy',
     files: ['electron/ai/**/*.ts'],
     extends: [

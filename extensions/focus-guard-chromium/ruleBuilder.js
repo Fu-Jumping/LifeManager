@@ -1,42 +1,287 @@
 /**
- * 纯函数：把 LifeManager 主程序返回的专注锁定规则转换为 Chrome MV3 declarativeNetRequest 会话规则。
+ * 纯函数：把 LifeManager 主程序返回的专注锁定规则转换为 Chrome MV3 declarativeNetRequest 会话规则，
+ * 并提供与桌面端 `src/shared/focusLockUrlMatch.ts` 口径一致的 URL 匹配函数用于 SPA 路由与已开标签页拦截。
  * 优先级设计：
- * - 100: 本地回环地址（127.0.0.1 / localhost）永远放行
+ * - 100: 本地回环地址（127.0.0.1 / localhost / [::1]）永远放行
  * - 50:  学习例外放行路径（高于黑名单与白名单拦截）
  * - 20:  白名单模式下的允许网站
  * - 10:  黑名单模式下的拦截网站
  * - 1:   白名单模式下的全站兜底拦截
  */
 
-export const normalizePattern = (raw) => {
+const SITE_PATTERN_ILLEGAL_RE = /[|^*\s]/;
+const ASCII_PRINTABLE_RE = /^[\x21-\x7E]+$/;
+const DNR_RESERVED_RE = /[|^*]/;
+const IPV4_LITERAL_RE = /^\d{1,3}(?:\.\d{1,3}){3}$/;
+const LOCAL_ALLOW_FILTERS = ['||127.0.0.1^', '||localhost^', '||[::1]^'];
+
+const hasControlChar = (value) => {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) {
+      return true;
+    }
+  }
+  return false;
+};
+
+const canonicalizePercentHex = (value) =>
+  value.replace(/%[0-9a-fA-F]{2}/g, (match) => match.toUpperCase());
+
+const stripLeadingWww = (hostname) => {
+  const lower = hostname.toLowerCase();
+  if (lower.startsWith('www.') && lower.indexOf('.', 4) !== -1) {
+    return lower.slice(4);
+  }
+  return lower;
+};
+
+/**
+ * 与 `src/shared/focusLockTypes.ts` 中的 `normalizeSitePattern` 对齐的基础预处理：
+ * - 保留查询参数 `?v=...` 与路径/查询原始大小写
+ * - 拒绝控制字符及非法 DNR 保留符 `|`、`^`、`*`、空白
+ */
+const preprocessRawPattern = (raw) => {
   if (typeof raw !== 'string') return '';
-  let value = raw.trim().toLowerCase();
-  if (!value) return '';
+  let value = raw.trim();
+  if (!value || hasControlChar(value)) return '';
   value = value.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '');
-  value = value.replace(/^www\./, '');
   value = value.replace(/#.*$/, '');
-  value = value.replace(/\?.*$/, '');
-  value = value.replace(/\/+$/, '');
-  return value;
+  if (!value || SITE_PATTERN_ILLEGAL_RE.test(value)) return '';
+
+  const queryIndex = value.indexOf('?');
+  const beforeQuery = queryIndex === -1 ? value : value.slice(0, queryIndex);
+  const rawQuery = queryIndex === -1 ? '' : value.slice(queryIndex);
+
+  const slashIndex = beforeQuery.indexOf('/');
+  const rawHost = slashIndex === -1 ? beforeQuery : beforeQuery.slice(0, slashIndex);
+  const rawPath = slashIndex === -1 ? '' : beforeQuery.slice(slashIndex);
+
+  const host = stripLeadingWww(rawHost);
+  if (!host || host.startsWith('.') || host.startsWith(':')) {
+    return '';
+  }
+
+  const cleanPath = rawPath.replace(/\/+$/, '');
+  const query = rawQuery === '?' ? '' : rawQuery;
+
+  if (query) {
+    return `${host}${cleanPath || '/'}${query}`;
+  }
+  return `${host}${cleanPath}`;
+};
+
+export const parsePattern = (raw) => {
+  const preprocessed = preprocessRawPattern(raw);
+  if (!preprocessed) return null;
+
+  let parsed;
+  try {
+    parsed = new URL(`https://${preprocessed}`);
+  } catch {
+    return null;
+  }
+
+  if (parsed.username || parsed.password) {
+    return null;
+  }
+
+  const host = stripLeadingWww(parsed.hostname);
+  if (!host || host.startsWith('.') || host.endsWith('.')) {
+    return null;
+  }
+
+  const port = parsed.port || '';
+  const query = canonicalizePercentHex(parsed.search === '?' ? '' : parsed.search);
+  const rawPathname = canonicalizePercentHex(parsed.pathname);
+  const strippedPath = rawPathname.replace(/\/+$/, '');
+  const pathPrefix = query ? (strippedPath || '/') : strippedPath;
+
+  const normalized = `${host}${port ? `:${port}` : ''}${pathPrefix}${query}`;
+  if (!ASCII_PRINTABLE_RE.test(normalized) || DNR_RESERVED_RE.test(normalized)) {
+    return null;
+  }
+
+  return {
+    host,
+    port,
+    pathPrefix,
+    query,
+    normalized,
+    hasPathOrQuery: Boolean(pathPrefix || query),
+  };
+};
+
+export const normalizePattern = (raw) => {
+  const parsed = parsePattern(raw);
+  return parsed ? parsed.normalized : '';
 };
 
 export const buildUrlFilter = (rawPattern) => {
-  const normalized = normalizePattern(rawPattern);
-  if (!normalized) return null;
-  if (normalized.includes('/')) {
-    return `||${normalized}`;
+  const parsed = parsePattern(rawPattern);
+  if (!parsed) return null;
+  const filter = `||${parsed.normalized}^`;
+  if (!ASCII_PRINTABLE_RE.test(filter)) {
+    return null;
   }
-  return `||${normalized}^`;
+  return filter;
 };
 
-const createRedirectUrl = (blockedPageUrl, params) => {
+const matchesHost = (targetHost, ruleHost) => {
+  if (!targetHost || !ruleHost) return false;
+  if (IPV4_LITERAL_RE.test(ruleHost) || ruleHost.startsWith('[')) {
+    return targetHost === ruleHost;
+  }
+  return targetHost === ruleHost || targetHost.endsWith(`.${ruleHost}`);
+};
+
+const matchesPort = (parsedUrl, rulePort) => {
+  if (!rulePort) return true;
+  const targetPort = parsedUrl.port || (parsedUrl.protocol === 'https:' ? '443' : '80');
+  return targetPort === rulePort;
+};
+
+const matchesPathAndQuery = (parsedUrl, rulePathPrefix, ruleQuery) => {
+  const cleanTargetPath = canonicalizePercentHex(parsedUrl.pathname).replace(/\/+$/, '') || '/';
+
+  if (ruleQuery) {
+    const cleanRulePath = rulePathPrefix.replace(/\/+$/, '') || '/';
+    if (cleanTargetPath !== cleanRulePath) {
+      return false;
+    }
+
+    const ruleParams = new URLSearchParams(ruleQuery);
+    const targetParams = new URLSearchParams(parsedUrl.search);
+    const groupedRuleParams = new Map();
+
+    for (const [key, value] of ruleParams.entries()) {
+      const existing = groupedRuleParams.get(key);
+      if (existing) {
+        existing.push(value);
+      } else {
+        groupedRuleParams.set(key, [value]);
+      }
+    }
+
+    for (const [key, expectedValues] of groupedRuleParams.entries()) {
+      const actualValues = targetParams.getAll(key);
+      if (actualValues.length !== expectedValues.length) {
+        return false;
+      }
+      for (let i = 0; i < expectedValues.length; i += 1) {
+        if (actualValues[i] !== expectedValues[i]) {
+          return false;
+        }
+      }
+    }
+
+    return true;
+  }
+
+  if (!rulePathPrefix) {
+    return true;
+  }
+
+  const cleanRulePath = rulePathPrefix.replace(/\/+$/, '') || '/';
+  return cleanTargetPath === cleanRulePath || cleanTargetPath.startsWith(`${cleanRulePath}/`);
+};
+
+export const doesUrlMatchPattern = (rawUrl, rawPattern) => {
+  const parsedRule = parsePattern(rawPattern);
+  if (!parsedRule) return false;
+
+  let parsedUrl;
+  try {
+    parsedUrl = new URL(rawUrl);
+  } catch {
+    return false;
+  }
+
+  if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
+    return false;
+  }
+
+  const targetHost = stripLeadingWww(parsedUrl.hostname);
+  if (!matchesHost(targetHost, parsedRule.host)) {
+    return false;
+  }
+
+  if (!matchesPort(parsedUrl, parsedRule.port)) {
+    return false;
+  }
+
+  return matchesPathAndQuery(parsedUrl, parsedRule.pathPrefix, parsedRule.query);
+};
+
+export const evaluateUrlAgainstLockState = (rawUrl, state) => {
+  if (!state || !state.enforcing || state.mode === 'off') {
+    return { blocked: false };
+  }
+
+  let parsedUrl;
+  try {
+    parsedUrl = new URL(rawUrl);
+  } catch {
+    return { blocked: false };
+  }
+
+  if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
+    return { blocked: false };
+  }
+
+  const hostLower = parsedUrl.hostname.toLowerCase();
+  if (
+    hostLower === 'localhost'
+    || hostLower === '127.0.0.1'
+    || hostLower === '::1'
+    || hostLower === '[::1]'
+  ) {
+    return { blocked: false };
+  }
+
+  const enabledExceptions = Array.isArray(state.siteAllowExceptions)
+    ? state.siteAllowExceptions.filter((item) => item && item.enabled !== false && parsePattern(item.pattern))
+    : [];
+  const matchedException = enabledExceptions.find((item) => doesUrlMatchPattern(rawUrl, item.pattern));
+  if (matchedException) {
+    return { blocked: false, matchedException };
+  }
+
+  const enabledRules = Array.isArray(state.siteRules)
+    ? state.siteRules.filter((item) => item && item.enabled !== false && parsePattern(item.pattern))
+    : [];
+  const matchedRule = enabledRules.find((item) => doesUrlMatchPattern(rawUrl, item.pattern));
+
+  const listMode = state.siteListMode === 'whitelist' ? 'whitelist' : 'blacklist';
+  if (listMode === 'whitelist') {
+    if (enabledRules.length === 0) {
+      return { blocked: false };
+    }
+    return matchedRule ? { blocked: false, matchedRule } : { blocked: true };
+  }
+
+  return matchedRule ? { blocked: true, matchedRule } : { blocked: false };
+};
+
+export const buildBlockedPageUrl = (blockedPageUrl, params = {}) => {
   const url = new URL(blockedPageUrl);
   for (const [key, value] of Object.entries(params)) {
-    if (value) {
+    if (value !== undefined && value !== null && value !== '') {
       url.searchParams.set(key, String(value));
     }
   }
   return url.toString();
+};
+
+const extractCountdownParams = (state) => {
+  const params = {};
+  if (typeof state?.remainingSeconds === 'number' && Number.isFinite(state.remainingSeconds) && state.remainingSeconds >= 0) {
+    params.remainingSeconds = Math.floor(state.remainingSeconds);
+  }
+  if (typeof state?.displayTime === 'string' && state.displayTime.trim()) {
+    params.displayTime = state.displayTime.trim();
+  }
+  return params;
 };
 
 export const buildSessionRules = (state, blockedPageUrl) => {
@@ -46,10 +291,16 @@ export const buildSessionRules = (state, blockedPageUrl) => {
 
   const listMode = state.siteListMode === 'whitelist' ? 'whitelist' : 'blacklist';
   const enabledRules = Array.isArray(state.siteRules)
-    ? state.siteRules.filter((item) => item && item.enabled !== false && normalizePattern(item.pattern))
+    ? state.siteRules
+        .filter((item) => item && item.enabled !== false)
+        .map((item) => ({ item, parsed: parsePattern(item.pattern) }))
+        .filter((entry) => entry.parsed !== null)
     : [];
   const enabledExceptions = Array.isArray(state.siteAllowExceptions)
-    ? state.siteAllowExceptions.filter((item) => item && item.enabled !== false && normalizePattern(item.pattern))
+    ? state.siteAllowExceptions
+        .filter((item) => item && item.enabled !== false)
+        .map((item) => ({ item, parsed: parsePattern(item.pattern) }))
+        .filter((entry) => entry.parsed !== null)
     : [];
 
   // 安全防线：名单为空时不生效，避免白名单空表导致全网断网
@@ -62,55 +313,60 @@ export const buildSessionRules = (state, blockedPageUrl) => {
   const focusLabel = typeof state.focusLabel === 'string' && state.focusLabel.trim()
     ? state.focusLabel.trim()
     : '专注进行中';
+  const countdownParams = extractCountdownParams(state);
 
-  // 1. 本地开发服务与主软件桥接地址永久放行
-  for (const localFilter of ['||127.0.0.1', '||localhost']) {
+  // 1. 本地开发服务与主软件桥接地址永久放行（带 `^` 边界符，防止 localhost.evil.com 绕过）
+  for (const localFilter of LOCAL_ALLOW_FILTERS) {
     rules.push({
       id: nextId++,
       priority: 100,
       action: { type: 'allow' },
       condition: {
         urlFilter: localFilter,
+        isUrlFilterCaseSensitive: false,
         resourceTypes: ['main_frame'],
       },
     });
   }
 
   // 2. 学习例外路径（最高业务优先级，允许在拦截整站的同时放行指定课程/文档页）
-  for (const exception of enabledExceptions) {
-    const urlFilter = buildUrlFilter(exception.pattern);
-    if (!urlFilter) continue;
+  for (const { parsed } of enabledExceptions) {
+    const urlFilter = `||${parsed.normalized}^`;
     rules.push({
       id: nextId++,
       priority: 50,
       action: { type: 'allow' },
       condition: {
         urlFilter,
+        isUrlFilterCaseSensitive: parsed.hasPathOrQuery,
         resourceTypes: ['main_frame'],
       },
     });
   }
 
   if (listMode === 'blacklist') {
-    for (const rule of enabledRules) {
-      const normalized = normalizePattern(rule.pattern);
-      const urlFilter = buildUrlFilter(normalized);
-      if (!urlFilter) continue;
+    for (const { item, parsed } of enabledRules) {
+      const urlFilter = `||${parsed.normalized}^`;
+      const displayRule = (typeof item.label === 'string' && item.label.trim())
+        || (typeof item.pattern === 'string' && item.pattern.trim())
+        || parsed.normalized;
       rules.push({
         id: nextId++,
         priority: 10,
         action: {
           type: 'redirect',
           redirect: {
-            url: createRedirectUrl(blockedPageUrl, {
+            url: buildBlockedPageUrl(blockedPageUrl, {
               mode: 'blacklist',
-              rule: rule.label || normalized,
+              rule: displayRule,
               label: focusLabel,
+              ...countdownParams,
             }),
           },
         },
         condition: {
           urlFilter,
+          isUrlFilterCaseSensitive: parsed.hasPathOrQuery,
           resourceTypes: ['main_frame'],
         },
       });
@@ -119,15 +375,15 @@ export const buildSessionRules = (state, blockedPageUrl) => {
   }
 
   // 白名单模式：放行名单内站点 + 其余 http/https 主文档页面重定向到专注提示页
-  for (const rule of enabledRules) {
-    const urlFilter = buildUrlFilter(rule.pattern);
-    if (!urlFilter) continue;
+  for (const { parsed } of enabledRules) {
+    const urlFilter = `||${parsed.normalized}^`;
     rules.push({
       id: nextId++,
       priority: 20,
       action: { type: 'allow' },
       condition: {
         urlFilter,
+        isUrlFilterCaseSensitive: parsed.hasPathOrQuery,
         resourceTypes: ['main_frame'],
       },
     });
@@ -139,14 +395,16 @@ export const buildSessionRules = (state, blockedPageUrl) => {
     action: {
       type: 'redirect',
       redirect: {
-        url: createRedirectUrl(blockedPageUrl, {
+        url: buildBlockedPageUrl(blockedPageUrl, {
           mode: 'whitelist',
           label: focusLabel,
+          ...countdownParams,
         }),
       },
     },
     condition: {
       urlFilter: '|http',
+      isUrlFilterCaseSensitive: false,
       resourceTypes: ['main_frame'],
     },
   });

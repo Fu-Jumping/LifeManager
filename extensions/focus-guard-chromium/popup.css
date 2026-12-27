@@ -55,6 +55,11 @@ body {
   color: var(--accent);
 }
 
+.status-pill.is-warn {
+  background: rgba(233, 185, 73, 0.16);
+  color: var(--warn);
+}
+
 .status-pill.is-error {
   background: rgba(235, 114, 108, 0.16);
   color: var(--danger);
@@ -155,4 +160,18 @@ input:focus {
 .btn-secondary {
   background: transparent;
   color: var(--text);
+}
+
+.btn:hover:not(:disabled) {
+  opacity: 0.9;
+}
+
+.btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }

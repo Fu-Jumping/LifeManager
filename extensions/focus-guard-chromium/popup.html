@@ -39,6 +39,16 @@
           autocomplete="off"
           placeholder="粘贴 lmfg_ 开头的配对码"
         />
+        <label class="field-label" for="custom-port-input">自定义本地端口（可选，默认自动扫描 47831–47835）</label>
+        <input
+          id="custom-port-input"
+          type="number"
+          inputmode="numeric"
+          min="1"
+          max="65535"
+          autocomplete="off"
+          placeholder="留空自动扫描，回退随机端口时填入"
+        />
         <div class="actions">
           <button type="submit" class="btn btn-primary" id="save-btn">保存并连接</button>
           <button type="button" class="btn btn-secondary" id="refresh-btn">刷新状态</button>

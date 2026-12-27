@@ -4,7 +4,7 @@
 
 `专注时钟` 是执行态页面，当前形态是暖白纸面工作台。它让用户在同一屏内选择任务/习惯/自定义内容、启动计时、切换背景音、查看最近专注，并通过全屏模式或置顶悬浮窗进入更少干扰的沉浸计时。
 
-番茄钟默认按「专注 → 间隔休息 → 专注 → … → 组末长休息」循环推进，循环参数在 `用户选项 > 专注设置 > 番茄钟循环` 中调整并跨设备同步；关闭循环开关后回到单次倒计时。
+番茄钟默认按「专注 → 间隔休息 → 专注 → … → 组末长休息」循环推进，循环参数在 `用户选项 > 专注与提醒 > 番茄钟循环` 中调整并跨设备同步；关闭循环开关后回到单次倒计时。
 
 ## 界面结构
 
@@ -55,7 +55,7 @@ graph TD
 
 ### 番茄钟循环机制
 
-设置项位于 `用户选项 > 专注设置 > 番茄钟循环`：
+设置项位于 `用户选项 > 专注与提醒 > 番茄钟循环`：
 
 | 设置项 | 默认 | 说明 |
 | --- | --- | --- |
@@ -127,19 +127,20 @@ graph TD
 
 ### 专注锁定（免管理员双模式）
 
-专注锁定默认关闭，可在专注时钟开始前随时切换，或在 `用户选项 > 专注设置 > 专注锁定` 中调整默认模式与规则：
+专注锁定默认关闭，可在专注时钟开始前随时切换，或在 `用户选项 > 专注与提醒 > 专注锁定` 中调整默认模式、自定义紧急解锁时长与规则：
 
 - **双模式可选**：
-  1. `离屏锁屏`：适合纯看书、写笔记或需要彻底远离屏幕干扰的场景。进入专注后主窗口自动全屏置顶、多显示器副屏弹出纯色遮罩，并封堵应用内切页、关闭/最小化窗口、快捷键退出、`Esc`/`F`/`Space`、托盘退出、AI 助手与外部命令行工具代停、备份恢复和更新重启等绕过路径。
-  2. `工作防分心`：适合仍需使用办公软件与浏览器的电脑工作场景。允许正常使用文档/IDE/浏览器；一旦切到受限桌面软件，弹出全屏置顶劝退遮罩并按开关顺手将其安全最小化（绝不强杀进程，不丢未保存文档）；配合 Chrome/Edge 伴侣小插件按黑白名单与学习例外路径拦截分心网站。
+  1. `离屏锁屏`：适合纯看书、写笔记或需要彻底远离屏幕干扰的场景。进入专注后主窗口自动全屏置顶、多显示器副屏弹出计时提示遮罩（展示当前专注目标与实时计时并引导回主屏操作），并封堵应用内切页、关闭/最小化窗口、应用菜单与系统快捷键退出、`Esc`/`F`/`Space`、托盘退出、悬浮窗操作、AI 助手与外部命令行工具代停、本地文件导入、备份恢复和更新重启等绕过路径；若渲染页面异常崩溃，壳层降级界面与主进程均提供紧急逃生/自动撤锁保护，绝不死锁。
+  2. `工作防分心`：适合仍需使用办公软件与浏览器的电脑工作场景。允许正常使用文档/IDE/浏览器；一旦切到受限桌面软件，全显示器弹出置顶劝退遮罩并按开关顺手将其安全最小化（异步最小化且绝不强杀进程，不丢未保存文档；「回到专注」仅收起遮罩不抢办公软件焦点）；配合 Chrome/Edge 伴侣小插件按黑白名单与学习例外路径（含查询参数与中文路径）拦截新打开页面、已打开标签页及站内 SPA 路由跳转，并在拦截页实时展示当前专注倒计时；主动进入全屏专注时同样启用全屏防手滑退出保护。
 - **黑白名单与安全保护**：
-  - 桌面软件与网站均支持切换「黑名单（仅拦截以下）」或「白名单（仅放行以下）」，网站额外支持「学习例外放行路径」（如拦截整站 `bilibili.com` 的同时放行指定课程页 `bilibili.com/video/BV...`）。
-  - 操作系统外壳、任务管理器及 LifeManager 自身位于不可修改的系统永久免拦名单中；白名单为空时不拦截全网或全部软件。
-- **番茄钟休息自动暂解**：开启后，进入短休息/长休息时自动暂时解除软件与网站限制，下一轮专注开始自动重新上锁。
-- **可配置的紧急解锁与三条安全防线**：
-  - 可在设置中选择 `严格冷静（等待 60 秒 + 填写至少 12 字放弃原因，原因留档本地）` 或 `轻门槛（持续长按 5 秒进度按钮）`。
-  - 三条固定安全底线：开始后前 60 秒可无责一键取消；程序崩溃、断电或重启后绝不自动重新死锁；浏览器伴侣插件与主软件断联超过 15 秒自动清空全部网站拦截规则，绝不造成断网。
-- **浏览器伴侣插件（Chrome / Edge）**：设置页提供「一键导出插件文件夹」「复制/重置独立配对码」「3 步安装引导」及无痕模式权限提醒。插件仅持有独立只读/心跳配对码，无法访问个人笔记、日记或业务工具。
+  - 桌面软件与网站均支持切换「黑名单（仅拦截以下）」或「白名单（仅放行以下）」，网站额外支持「学习例外放行路径」（如拦截整站 `bilibili.com` 或 `youtube.com` 的同时放行指定课程页 `bilibili.com/video/BV...`、`youtube.com/watch?v=...`）。
+  - 操作系统外壳、任务管理器、系统认证/截屏/输入法组件及 LifeManager 自身进程树位于不可修改的系统永久免拦名单中；白名单为空时不拦截全网或全部软件，并在设置页给出明确提醒。
+- **番茄钟休息自动暂解**：开启后，进入短休息/长休息时自动暂时解除副屏遮罩、软件与网站限制，下一轮专注恢复运行时自动重新上锁。
+- **可自定义紧急解锁、提前解锁复盘与三条安全防线**：
+  - 可在设置中切换并自定义两档紧急解锁方式：`严格冷静`（默认等待 `60` 秒 + 至少 `12` 字放弃原因，支持在 `15–300` 秒与 `6–120` 字范围内自定义；切焦或失焦会重置计时）或 `轻门槛长按`（默认持续长按 `5` 秒进度按钮，支持在 `3–15` 秒范围内自定义；松手或失焦即清零）。两档耗时均由主进程单调时钟挑战核验。
+  - 提前解锁原因与已专注时长会留档本地（保留最近 `50` 条），可在 `用户选项 > 专注与提醒 > 专注锁定` 折叠展开「最近提前解锁记录」随时复盘。
+  - 三条固定安全底线：开始后前 `60` 秒（单调时钟）可无责一键取消；程序崩溃、断电或重启后绝不自动重新死锁，若启动时结算了上次未完成的专注草稿，页面顶部会弹出温和轻提示询问是否前往专注页重新开始；浏览器伴侣插件与主软件断联后，前 `1–2` 次先保留规则并提示重试，连续失联满 `3` 次或超过 `15` 秒自动清空全部网站拦截规则，绝不造成断网。
+- **浏览器伴侣插件（Chrome / Edge）**：设置页提供「一键导出插件文件夹」（选中已有文件夹可原地覆盖更新并自动清理旧文件）、可切换显隐的配对码与当前本地端口展示（默认优先 `47831–47835`，全部被占时回退随机端口并支持在插件弹窗手动填写自定义端口）、「复制/重置独立配对码」、「3 步安装引导」、实时在线状态及无痕模式权限提醒。插件仅持有独立只读/心跳配对码，无法访问个人笔记、日记或业务工具。
 
 ## 功能逻辑
 
@@ -191,7 +192,7 @@ flowchart LR
 - 全屏沉浸场景：`src/pages/focus-timer/FocusFullscreenScene.tsx`
 - 手动补录：`src/components/SupplementaryFocusModal.tsx`
 - 专注记录详情：`src/components/FocusRecordDetailModal.tsx`
-- 专注锁定共享规则与总控：`src/shared/focusLockTypes.ts`、`src/shared/focusLockUrlMatch.ts`、`electron/focusLockdown/coordinator.ts`、`electron/focusLockdown/overlayWindowManager.ts`、`electron/focusLockdown/activeAppMonitor.ts`、`electron/focusLockdown/extensionBundleService.ts`
-- 专注锁定界面与设置：`src/pages/focus-timer/FocusLockModeToggle.tsx`、`src/pages/focus-timer/FocusLockUnlockModal.tsx`、`src/focus-lock-overlay/FocusLockOverlayApp.tsx`、`src/components/settings/FocusLockSettingsGroup.tsx`
-- 浏览器伴侣小插件：`extensions/focus-guard-chromium/`、`scripts/build-focus-extension.mjs`
+- 专注锁定共享规则与总控：`src/shared/focusLockTypes.ts`、`src/shared/focusLockUrlMatch.ts`、`electron/focusLockdown/coordinator.ts`、`electron/focusLockdown/focusLockIpc.ts`、`electron/focusLockdown/overlayWindowManager.ts`、`electron/focusLockdown/activeAppMonitor.ts`、`electron/focusLockdown/winActiveAppMonitor.ts`、`electron/focusLockdown/macActiveAppMonitor.ts`、`electron/focusLockdown/extensionBundleService.ts`、`electron/external/bridgeServer.ts`
+- 专注锁定界面、壳层恢复提示与设置：`src/App.tsx`、`src/pages/focus-timer/useFocusLockBridge.ts`、`src/pages/focus-timer/FocusLockModeToggle.tsx`、`src/pages/focus-timer/FocusLockUnlockModal.tsx`、`src/focus-lock-overlay/FocusLockOverlayApp.tsx`、`src/components/settings/FocusLockSettingsGroup.tsx`
+- 浏览器伴侣小插件：`extensions/focus-guard-chromium/`（`manifest.json`、`background.js`、`ruleBuilder.js`、`blocked.*`、`popup.*`）、`scripts/build-focus-extension.mjs`
 - 详细实施计划：`docs/plans/2026-11-04-pomodoro-interval-break-and-repeat-implementation-plan.md`、`docs/plans/2026-12-27-focus-lockdown-implementation-plan.md`

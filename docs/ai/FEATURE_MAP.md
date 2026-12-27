@@ -233,9 +233,9 @@
   - `src/pages/focus-timer/FocusContentPicker.tsx`
   - `src/pages/focus-timer/FocusRecentRecords.tsx`
   - `src/pages/focus-timer/FocusTargetRow.tsx`
-  - `src/pages/focus-timer/useFocusLockBridge.ts`、`FocusLockModeToggle.tsx`、`FocusLockUnlockModal.tsx`
-  - `src/focus-lock-overlay/FocusLockOverlayApp.tsx`（副屏黑屏遮罩与桌面软件分心劝退页）
-  - `src/components/settings/FocusLockSettingsGroup.tsx`（设置页专注锁定规则与伴侣插件配对区）
+  - `src/pages/focus-timer/useFocusLockBridge.ts`、`FocusLockModeToggle.tsx`、`FocusLockUnlockModal.tsx`（壳层挂载于 `src/App.tsx`）
+  - `src/focus-lock-overlay/FocusLockOverlayApp.tsx`（副屏计时提示遮罩与桌面软件分心劝退页）
+  - `src/components/settings/FocusLockSettingsGroup.tsx`（用户选项 → 专注与提醒 → 专注锁定：规则、自定义时长、最近 50 条提前解锁记录复盘与伴侣插件配对区）
 - 相关服务与工具：
   - `src/shared/focusSessionTypes.ts`
   - `src/shared/focusLockTypes.ts`、`src/shared/focusLockUrlMatch.ts`
@@ -264,13 +264,13 @@
   - 悬浮窗 renderer 通过实际宽高推导 `bar / stack / standard` 响应式布局，并在入口层填满视口；窗口本体使用非透明原生可缩放 `BrowserWindow`，避免透明窗口导致 Windows 边缘 resize 失效
   - 专注会话保存从 renderer 页面移到主进程 runtime + command adapter，必须继续复用 `src/commands/focus.ts` 的跨午夜、dailyStats、任务耗时、习惯记录和 progress 派生链路
   - 2026-12-06/07 去卡片化 1:1 收尾：普通页为左栏 + 中央画布 + 底部控制坞骨架；计时参数浮层在深色 / 照片画布下按 `is-dark-surface` 反转为深底可读文字；补录与专注记录详情弹窗收紧为 `focus-log-paper-modal`（时长与快捷时长一行、「关联任务 | 关联习惯」两列）；全屏按钮与沉浸退出改用 `prototypeIcons.tsx` 原型内联 SVG
-  - 2026-12-27 新增免管理员「专注锁定」体系：支持离屏锁屏（全屏 + 多屏副屏遮罩 + 应用内/托盘/快捷键/AI/CLI/更新/恢复防绕过）与工作防分心（`koffi` Win32 用户态前台识别 + macOS 适配 + 全屏劝退遮罩与安全最小化 + Chromium MV3 伴侣小插件按黑白名单与学习例外拦截网站）；支持番茄钟休息自动暂解、首分钟无责反悔期、双档紧急解锁（严格冷静 60s+12 字原因 / 轻门槛长按 5s）及插件 15 秒心跳断连自动清空规则
+  - 2026-12-27 新增免管理员「专注锁定」体系：支持离屏锁屏（全屏 + 多屏副屏计时提示遮罩 + 应用内/菜单/托盘/快捷键/悬浮窗/AI/CLI/更新/恢复防绕过 + 渲染进程崩溃 fail-open 防死锁）与工作防分心（`koffi` Win32 用户态前台识别、UWP 解包与 `ShowWindowAsync` 异步最小化 + macOS `osascript` 适配 + 全屏劝退遮罩 + Chromium MV3 伴侣小插件按黑白名单与学习例外拦截网站、已开标签页与 SPA 路由并在拦截页展示实时倒计时）；支持番茄钟休息自动暂解、首分钟单调时钟无责反悔期、可自定义时长的双档单调时钟挑战式紧急解锁（严格冷静 + 原因 / 轻门槛长按）、最近 50 条提前解锁记录复盘区、崩溃/重启草稿结算轻提示，以及插件 15 秒心跳断连自动清空规则
 - 典型测试：
-  - `src/shared/focusLockTypes.test.ts`、`src/shared/focusLockUrlMatch.test.ts`
-  - `electron/focusLockdown/coordinator.test.ts`、`activeAppMonitor.test.ts`、`extensionBridge.test.ts`
-  - `src/pages/focus-timer/FocusLockUnlockModal.test.tsx`、`FocusTimer.lockdown.test.tsx`
+  - `src/shared/focusLockTypes.test.ts`、`src/shared/focusLockUrlMatch.test.ts`、`src/commands/settings.focusLock.test.ts`
+  - `electron/focusLockdown/coordinator.test.ts`、`focusLockIpc.test.ts`、`overlayWindowManager.test.ts`、`activeAppMonitor.test.ts`、`extensionBridge.test.ts`
+  - `src/pages/focus-timer/FocusLockUnlockModal.test.tsx`、`FocusTimer.lockdown.test.tsx`、`src/App.focusLock.test.tsx`、`src/focus-lock-overlay/FocusLockOverlayApp.test.tsx`
   - `src/components/settings/FocusLockSettingsGroup.test.tsx`
-  - `extensions/focus-guard-chromium/ruleBuilder.test.mjs`
+  - `extensions/focus-guard-chromium/ruleBuilder.test.mjs`、`extensions/focus-guard-chromium/background.test.mjs`
   - `electron/focusSessionRuntime.test.ts`
   - `electron/focusSessionCommandAdapter.test.ts`
   - `electron/focusFloatingWindow.test.ts`
@@ -306,6 +306,15 @@
   - `mpnkv0zl-z71efwx.svg`
   - `成长预览`
   - `refreshFocusRecords`
+  - `focus.lock`
+  - `FocusLockSnapshot`
+  - `FocusLockSettingsGroup`
+  - `focusLockOverlay`
+  - `focus-lock:snapshot`
+  - `focus-lock:begin-unlock-challenge`
+  - `focus-lock:consume-recovery-notice`
+  - `专注锁定`
+  - `紧急解锁`
 
 ### 4.1 番茄钟间隔休息与多轮循环（2026-11-04）
 
@@ -517,7 +526,7 @@
 - 设置入口：
   - `src/components/UserOptionsModalContent.tsx`
   - `src/components/settings/settingsSearch.ts`、`useSettingsAutosave.ts`、`SettingsControls.tsx`
-  - `src/components/settings/UserOptions*.tsx`、`ExternalAgentStatusPanel.tsx`、`settings-paper.css`
+  - `src/components/settings/UserOptions*.tsx`、`FocusLockSettingsGroup.tsx`、`ExternalAgentStatusPanel.tsx`、`settings-paper.css`
 - 近期收口点：
   - 2026-12-24 重构为无顶栏、无底部强制保存栏的现代桌面设置中心：左侧 `218px` 搜索与 3 组 7 项导航（`通用 / 外观 / 时间与日程 / 专注与提醒` — `AI 助手` — `数据与备份 / 关于`），右侧独立顶级标题 + 卡片外二级子分区标题；常规偏好经串行队列即时自动保存；新增 `Ctrl + ,` 全局入口、`/` 搜索聚焦、`Esc` 先清搜索再关窗
   - 外观区采用 4 张高精内联 SVG 模式预览卡、单行 6 色「一日天色滑轨」与左减右加缩放步进器；每日总结板块改为 2×4 全格开关网格；专注与提醒并入每日总结/专注久坐/每周复盘提醒
@@ -529,6 +538,8 @@
   - `src/components/UserOptionsModal.redesign.test.tsx`
   - `src/components/UserOptionsModal.pomodoro.test.tsx`
   - `src/components/settings/UserOptionsFocusTab.test.tsx`
+  - `src/components/settings/FocusLockSettingsGroup.test.tsx`
+  - `src/commands/settings.focusLock.test.ts`
   - `src/components/settings/__tests__/UserOptionsDisplayTab.zoom.test.tsx`
   - `src/App.aiAssistantSurface.test.tsx`
 - 适合搜索的关键词：
@@ -536,6 +547,9 @@
   - `focus.pomodoro`
   - `pomodoroEnabled`
   - `normalizePomodoroSettings`
+  - `focus.lock`
+  - `FocusLockSettingsGroup`
+  - `专注锁定`
   - `notifyFocusReminderInterval`
   - `transient-scrollbars`
   - `ant-tooltip`

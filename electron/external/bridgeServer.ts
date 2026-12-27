@@ -450,7 +450,9 @@ export function createExternalBridgeServer(
     };
   };
 
-const CHROME_EXTENSION_ORIGIN_RE = /^chrome-extension:\/\/[a-z]{32}$/i;
+const CHROME_EXTENSION_ORIGIN_RE = /^chrome-extension:\/\/[a-p]{32}$/;
+const FOCUS_LOCK_BRIDGE_HEADER = 'X-LifeManager-Bridge';
+const FOCUS_LOCK_BRIDGE_HEADER_VALUE = 'focus-lock';
 
 function matchChromeExtensionOrigin(
   originHeader: string | string[] | undefined,
@@ -473,10 +475,17 @@ function applyFocusLockCorsHeaders(
     res.setHeader('Access-Control-Allow-Origin', extensionOrigin);
     res.setHeader('Vary', 'Origin');
     res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+    res.setHeader('Access-Control-Expose-Headers', FOCUS_LOCK_BRIDGE_HEADER);
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
     return;
   }
   applyTrustedCorsHeaders(req, res);
+  if (req.headers.origin) {
+    res.setHeader(
+      'Access-Control-Expose-Headers',
+      `Mcp-Session-Id, MCP-Protocol-Version, ${FOCUS_LOCK_BRIDGE_HEADER}`,
+    );
+  }
 }
 
   const handleRequest = async (
@@ -512,6 +521,7 @@ function applyFocusLockCorsHeaders(
         return;
       }
 
+      res.setHeader(FOCUS_LOCK_BRIDGE_HEADER, FOCUS_LOCK_BRIDGE_HEADER_VALUE);
       applyFocusLockCorsHeaders(req, res, extOrigin);
 
       if (method === 'OPTIONS') {

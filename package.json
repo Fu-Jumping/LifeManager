@@ -95,7 +95,7 @@
     ],
     "asarUnpack": [
       "**/node_modules/better-sqlite3/**",
-      "**/node_modules/koffi/**",
+      "**/node_modules/@koromix/koffi-*/**",
       "bin/**/*",
       "dist-cli/**/*"
     ],
@@ -138,6 +138,9 @@
     },
     "mac": {
       "identity": null,
+      "extendInfo": {
+        "NSAppleEventsUsageDescription": "LifeManager 在「工作防分心」专注锁定模式下需要通过系统自动化权限识别当前前台软件，并在你切入受限软件时将其温和隐藏，帮助你保持专注。"
+      },
       "target": [
         {
           "target": "dmg",
