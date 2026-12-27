@@ -233,8 +233,13 @@
   - `src/pages/focus-timer/FocusContentPicker.tsx`
   - `src/pages/focus-timer/FocusRecentRecords.tsx`
   - `src/pages/focus-timer/FocusTargetRow.tsx`
+  - `src/pages/focus-timer/useFocusLockBridge.ts`、`FocusLockModeToggle.tsx`、`FocusLockUnlockModal.tsx`
+  - `src/focus-lock-overlay/FocusLockOverlayApp.tsx`（副屏黑屏遮罩与桌面软件分心劝退页）
+  - `src/components/settings/FocusLockSettingsGroup.tsx`（设置页专注锁定规则与伴侣插件配对区）
 - 相关服务与工具：
   - `src/shared/focusSessionTypes.ts`
+  - `src/shared/focusLockTypes.ts`、`src/shared/focusLockUrlMatch.ts`
+  - `extensions/focus-guard-chromium/*`、`scripts/build-focus-extension.mjs`
   - `src/pages/focus-timer/focusDisplaySettings.ts`
   - `src/focus-floating/focusFloatingDisplaySettings.ts`
   - `src/commands/focus.ts`
@@ -245,6 +250,7 @@
   - `electron/focusSessionRuntime.ts`
   - `electron/focusSessionCommandAdapter.ts`
   - `electron/focusFloatingWindow.ts`
+  - `electron/focusLockdown/coordinator.ts`、`overlayWindowManager.ts`、`activeAppMonitor.ts`、`winActiveAppMonitor.ts`、`macActiveAppMonitor.ts`、`focusLockIpc.ts`、`extensionBundleService.ts`
   - `electron/main.ts`
   - `electron/preload.ts`
 - 近期收口点：
@@ -258,7 +264,13 @@
   - 悬浮窗 renderer 通过实际宽高推导 `bar / stack / standard` 响应式布局，并在入口层填满视口；窗口本体使用非透明原生可缩放 `BrowserWindow`，避免透明窗口导致 Windows 边缘 resize 失效
   - 专注会话保存从 renderer 页面移到主进程 runtime + command adapter，必须继续复用 `src/commands/focus.ts` 的跨午夜、dailyStats、任务耗时、习惯记录和 progress 派生链路
   - 2026-12-06/07 去卡片化 1:1 收尾：普通页为左栏 + 中央画布 + 底部控制坞骨架；计时参数浮层在深色 / 照片画布下按 `is-dark-surface` 反转为深底可读文字；补录与专注记录详情弹窗收紧为 `focus-log-paper-modal`（时长与快捷时长一行、「关联任务 | 关联习惯」两列）；全屏按钮与沉浸退出改用 `prototypeIcons.tsx` 原型内联 SVG
+  - 2026-12-27 新增免管理员「专注锁定」体系：支持离屏锁屏（全屏 + 多屏副屏遮罩 + 应用内/托盘/快捷键/AI/CLI/更新/恢复防绕过）与工作防分心（`koffi` Win32 用户态前台识别 + macOS 适配 + 全屏劝退遮罩与安全最小化 + Chromium MV3 伴侣小插件按黑白名单与学习例外拦截网站）；支持番茄钟休息自动暂解、首分钟无责反悔期、双档紧急解锁（严格冷静 60s+12 字原因 / 轻门槛长按 5s）及插件 15 秒心跳断连自动清空规则
 - 典型测试：
+  - `src/shared/focusLockTypes.test.ts`、`src/shared/focusLockUrlMatch.test.ts`
+  - `electron/focusLockdown/coordinator.test.ts`、`activeAppMonitor.test.ts`、`extensionBridge.test.ts`
+  - `src/pages/focus-timer/FocusLockUnlockModal.test.tsx`、`FocusTimer.lockdown.test.tsx`
+  - `src/components/settings/FocusLockSettingsGroup.test.tsx`
+  - `extensions/focus-guard-chromium/ruleBuilder.test.mjs`
   - `electron/focusSessionRuntime.test.ts`
   - `electron/focusSessionCommandAdapter.test.ts`
   - `electron/focusFloatingWindow.test.ts`

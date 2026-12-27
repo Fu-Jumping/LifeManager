@@ -359,6 +359,24 @@
 - `src/components/UserOptionsModal.pomodoro.test.tsx`
 - `docs/plans/2026-11-04-pomodoro-interval-break-and-repeat-implementation-plan.md`
 
+**专注锁定（离屏锁屏 / 工作防分心 / 浏览器伴侣插件，2026-12-27）**
+
+看：
+
+- `src/shared/focusLockTypes.ts`（锁定模式、黑白名单、系统免拦进程、规范化与类型）
+- `src/shared/focusLockUrlMatch.ts`（网站与学习例外子路径匹配）
+- `electron/focusLockdown/coordinator.ts`（主进程锁定总控、番茄钟休息自动暂解、双档紧急解锁校验、防绕过门禁）
+- `electron/focusLockdown/overlayWindowManager.ts`（多屏副屏黑屏遮罩与防分心全屏劝退窗）
+- `electron/focusLockdown/activeAppMonitor.ts`、`winActiveAppMonitor.ts`（`koffi` 免管理员 Win32 FFI）、`macActiveAppMonitor.ts`
+- `electron/focusLockdown/focusLockIpc.ts`、`extensionBundleService.ts`
+- `electron/external/bridgeServer.ts`（`/v1/focus-lock/state` 与 `/v1/focus-lock/heartbeat` 独立配对码只读/心跳通道与优先端口段 `47831..47835` 回退）
+- `src/pages/focus-timer/useFocusLockBridge.ts`、`FocusLockModeToggle.tsx`、`FocusLockUnlockModal.tsx`
+- `src/focus-lock-overlay/FocusLockOverlayApp.tsx`（由 `src/main.tsx` 的 `focusLockOverlay=1` 分流加载）
+- `src/components/settings/FocusLockSettingsGroup.tsx`（用户选项 → 专注设置 → 专注锁定）
+- `extensions/focus-guard-chromium/`（Chromium MV3 伴侣小插件、`ruleBuilder.js`、15 秒心跳断连自动恢复）
+- `scripts/build-focus-extension.mjs`（构建产物输出到 `dist-extension/focus-guard-chromium/`）
+- 测试：`src/shared/focusLockTypes.test.ts`、`src/shared/focusLockUrlMatch.test.ts`、`electron/focusLockdown/coordinator.test.ts`、`electron/focusLockdown/activeAppMonitor.test.ts`、`electron/focusLockdown/extensionBridge.test.ts`、`src/pages/focus-timer/FocusLockUnlockModal.test.tsx`、`src/pages/focus-timer/FocusTimer.lockdown.test.tsx`、`src/components/settings/FocusLockSettingsGroup.test.tsx`、`extensions/focus-guard-chromium/ruleBuilder.test.mjs`
+
 搜索：`focus.pomodoro`、`PomodoroSettings`、`FocusCycleState`、`resolveNextCycleState`、`phase-changed`、`data-focus-phase`、`番茄钟循环`。
 
 注意：

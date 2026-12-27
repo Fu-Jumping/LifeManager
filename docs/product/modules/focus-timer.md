@@ -125,6 +125,22 @@ graph TD
 - 运行中会话不跨应用重启恢复；应用真正退出时若有进行中专注，会先确认是否退出并结束专注
 - 运行中专注触发应用退出确认后，用户取消退出时，本次专注和悬浮窗继续保持当前状态，后续仍可通过主窗口关闭、托盘、second-instance 或悬浮窗返回恢复主界面
 
+### 专注锁定（免管理员双模式）
+
+专注锁定默认关闭，可在专注时钟开始前随时切换，或在 `用户选项 > 专注设置 > 专注锁定` 中调整默认模式与规则：
+
+- **双模式可选**：
+  1. `离屏锁屏`：适合纯看书、写笔记或需要彻底远离屏幕干扰的场景。进入专注后主窗口自动全屏置顶、多显示器副屏弹出纯色遮罩，并封堵应用内切页、关闭/最小化窗口、快捷键退出、`Esc`/`F`/`Space`、托盘退出、AI 助手与外部命令行工具代停、备份恢复和更新重启等绕过路径。
+  2. `工作防分心`：适合仍需使用办公软件与浏览器的电脑工作场景。允许正常使用文档/IDE/浏览器；一旦切到受限桌面软件，弹出全屏置顶劝退遮罩并按开关顺手将其安全最小化（绝不强杀进程，不丢未保存文档）；配合 Chrome/Edge 伴侣小插件按黑白名单与学习例外路径拦截分心网站。
+- **黑白名单与安全保护**：
+  - 桌面软件与网站均支持切换「黑名单（仅拦截以下）」或「白名单（仅放行以下）」，网站额外支持「学习例外放行路径」（如拦截整站 `bilibili.com` 的同时放行指定课程页 `bilibili.com/video/BV...`）。
+  - 操作系统外壳、任务管理器及 LifeManager 自身位于不可修改的系统永久免拦名单中；白名单为空时不拦截全网或全部软件。
+- **番茄钟休息自动暂解**：开启后，进入短休息/长休息时自动暂时解除软件与网站限制，下一轮专注开始自动重新上锁。
+- **可配置的紧急解锁与三条安全防线**：
+  - 可在设置中选择 `严格冷静（等待 60 秒 + 填写至少 12 字放弃原因，原因留档本地）` 或 `轻门槛（持续长按 5 秒进度按钮）`。
+  - 三条固定安全底线：开始后前 60 秒可无责一键取消；程序崩溃、断电或重启后绝不自动重新死锁；浏览器伴侣插件与主软件断联超过 15 秒自动清空全部网站拦截规则，绝不造成断网。
+- **浏览器伴侣插件（Chrome / Edge）**：设置页提供「一键导出插件文件夹」「复制/重置独立配对码」「3 步安装引导」及无痕模式权限提醒。插件仅持有独立只读/心跳配对码，无法访问个人笔记、日记或业务工具。
+
 ## 功能逻辑
 
 ```mermaid
@@ -175,4 +191,7 @@ flowchart LR
 - 全屏沉浸场景：`src/pages/focus-timer/FocusFullscreenScene.tsx`
 - 手动补录：`src/components/SupplementaryFocusModal.tsx`
 - 专注记录详情：`src/components/FocusRecordDetailModal.tsx`
-- 详细实施计划：`docs/plans/2026-11-04-pomodoro-interval-break-and-repeat-implementation-plan.md`
+- 专注锁定共享规则与总控：`src/shared/focusLockTypes.ts`、`src/shared/focusLockUrlMatch.ts`、`electron/focusLockdown/coordinator.ts`、`electron/focusLockdown/overlayWindowManager.ts`、`electron/focusLockdown/activeAppMonitor.ts`、`electron/focusLockdown/extensionBundleService.ts`
+- 专注锁定界面与设置：`src/pages/focus-timer/FocusLockModeToggle.tsx`、`src/pages/focus-timer/FocusLockUnlockModal.tsx`、`src/focus-lock-overlay/FocusLockOverlayApp.tsx`、`src/components/settings/FocusLockSettingsGroup.tsx`
+- 浏览器伴侣小插件：`extensions/focus-guard-chromium/`、`scripts/build-focus-extension.mjs`
+- 详细实施计划：`docs/plans/2026-11-04-pomodoro-interval-break-and-repeat-implementation-plan.md`、`docs/plans/2026-12-27-focus-lockdown-implementation-plan.md`
