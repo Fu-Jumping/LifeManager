@@ -202,12 +202,17 @@ import {
   type FocusLockCoordinator,
 } from './focusLockdown/coordinator';
 import {
+  createActiveAppMonitor,
+  type ActiveAppMonitor,
+} from './focusLockdown/activeAppMonitor';
+import {
   createOverlayWindowManager,
   type OverlayWindowManager,
 } from './focusLockdown/overlayWindowManager';
 import { registerFocusLockIpc } from './focusLockdown/focusLockIpc';
 import {
   FOCUS_LOCK_PREFERRED_BRIDGE_PORTS,
+  normalizeFocusLockSettings,
   type FocusLockExtensionExportResult,
   type FocusLockExtensionPairingInfo,
   type FocusLockMode,
@@ -311,6 +316,7 @@ let focusSessionRuntime: FocusSessionRuntime | null = null;
 let focusFloatingWindowManager: FocusFloatingWindowManager | null = null;
 let focusLockCoordinator: FocusLockCoordinator | null = null;
 let focusLockOverlayManager: OverlayWindowManager | null = null;
+let focusLockActiveAppMonitor: ActiveAppMonitor | null = null;
 let agentService: AIAgentService | null = null;
 let bridgeAuthManager: BridgeAuthManager | null = null;
 let externalAuditStore: ReturnType<typeof createExternalAuditStore> | null = null;
@@ -1332,6 +1338,15 @@ const setupFocusLockOverlayManager = () => {
 
 const setupFocusLockdown = () => {
   if (focusLockCoordinator) return;
+  focusLockActiveAppMonitor = createActiveAppMonitor({
+    getSettings: () => normalizeFocusLockSettings(getMainDB().data.settings?.focus?.lock),
+    onBlockedAppDetected: (event) => {
+      focusLockCoordinator?.reportBlockedApp(event);
+    },
+    onError: (err) => {
+      console.warn('[focusLock:activeAppMonitor] Probe warning:', err);
+    },
+  });
   focusLockCoordinator = createFocusLockCoordinator({
     getSettings: () => getMainDB().data.settings?.focus?.lock,
     getFocusSnapshot: () => focusSessionRuntime?.getSnapshot() ?? null,
@@ -1343,6 +1358,11 @@ const setupFocusLockdown = () => {
     onSnapshotChanged: broadcastFocusLockSnapshot,
     onEnforcingChanged: ({ enforcing, mode }) => {
       applyMainWindowFocusLockVisuals(enforcing, mode);
+      if (enforcing && mode === 'work-focus') {
+        focusLockActiveAppMonitor?.start();
+      } else {
+        focusLockActiveAppMonitor?.stop();
+      }
     },
     onBlockedAppPromptChanged: (prompt) => {
       if (prompt) {
@@ -5283,6 +5303,8 @@ if (acquiredSingleInstanceLock) {
     notificationManager = null;
     focusSessionRuntime?.dispose();
     focusSessionRuntime = null;
+    focusLockActiveAppMonitor?.stop();
+    focusLockActiveAppMonitor = null;
     focusLockOverlayManager?.dispose();
     focusLockOverlayManager = null;
     focusLockCoordinator?.dispose();

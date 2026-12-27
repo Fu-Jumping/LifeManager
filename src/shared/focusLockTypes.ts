@@ -182,7 +182,8 @@ export const SYSTEM_EXEMPT_PROCESS_NAMES: ReadonlySet<string> = new Set([
 ]);
 
 export const FOCUS_LOCK_APP_PRESETS: ReadonlyArray<{ name: string; label: string }> = [
-  { name: 'WeChat.exe', label: '微信' },
+  { name: 'Weixin.exe', label: '微信（新版）' },
+  { name: 'WeChat.exe', label: '微信（旧版）' },
   { name: 'QQ.exe', label: 'QQ' },
   { name: 'steam.exe', label: 'Steam' },
   { name: 'Discord.exe', label: 'Discord' },
