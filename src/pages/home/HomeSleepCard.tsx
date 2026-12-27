@@ -5,7 +5,7 @@ import HomeCardShell from './HomeCardShell';
 import { buildHomeDuration } from './homeModel';
 import type { HomeSleepView } from './homeModel';
 import { HomeDuration, HomeEmpty } from './HomePrimitives';
-import { DSTimeDivider } from '../../components/design-system';
+import { DSTimeDivider, FigmaIcon } from '../../components/design-system';
 
 type HomeSleepCardProps = {
   view: HomeSleepView;
@@ -13,6 +13,19 @@ type HomeSleepCardProps = {
 };
 
 const HomeSleepCard: React.FC<HomeSleepCardProps> = ({ view, onOpenHealth }) => {
+  const jumpAction = (
+    <button
+      type="button"
+      className="lm-home-card__jump"
+      data-testid="home-jump-sleep-btn"
+      aria-label="前往健康记录查看睡眠"
+      onClick={onOpenHealth}
+    >
+      <span>健康记录</span>
+      <FigmaIcon name="chevron-right" size={12} />
+    </button>
+  );
+
   if (!view.record) {
     return (
       <HomeCardShell
@@ -21,6 +34,7 @@ const HomeSleepCard: React.FC<HomeSleepCardProps> = ({ view, onOpenHealth }) => 
         variant="section"
         testId="home-sleep-card"
         className="lm-home-card--sleep"
+        actions={jumpAction}
       >
         <HomeEmpty
           title="昨晚还没有睡眠记录"
@@ -53,6 +67,7 @@ const HomeSleepCard: React.FC<HomeSleepCardProps> = ({ view, onOpenHealth }) => 
       variant="section"
       testId="home-sleep-card"
       className="lm-home-card--sleep"
+      actions={jumpAction}
     >
       <div className="lm-home-sleep__main">
         <div className="lm-home-sleep__value">

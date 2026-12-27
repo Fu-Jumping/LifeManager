@@ -740,15 +740,16 @@ describe('DailySummary journal library integration', () => {
 
       fireEvent.click(screen.getByTestId('home-journal-more'));
       fireEvent.click(await screen.findByRole('menuitem', { name: '清空内容' }));
-      await waitFor(() => {
-        expect(document.querySelector('.ant-modal-confirm-title')?.textContent).toContain('确定清空今日记录？');
-      });
-      const confirmBtn = document.querySelector('.ant-modal-confirm-btns .ant-btn-primary') as HTMLElement;
-      expect(confirmBtn).not.toBeNull();
-      fireEvent.click(confirmBtn);
+      expect(await screen.findByTestId('home-journal-clear-confirm')).toBeInTheDocument();
+      fireEvent.click(screen.getByTestId('home-journal-clear-confirm-btn'));
 
       await waitFor(() => {
         expect(screen.getAllByRole('textbox', { name: '今日记录编辑器' })[0]).toHaveValue('');
+      });
+      expect(screen.getByTestId('home-journal-undo-bar')).toBeInTheDocument();
+      fireEvent.click(screen.getByTestId('home-journal-undo-btn'));
+      await waitFor(() => {
+        expect(screen.getAllByRole('textbox', { name: '今日记录编辑器' })[0]).toHaveValue('   \n  ');
       });
 
       fireEvent.click(screen.getByTestId('home-habit-start-habit-focus-1'));

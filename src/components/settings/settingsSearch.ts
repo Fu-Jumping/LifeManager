@@ -151,6 +151,11 @@ export const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItemSpec[] = [
   { id: 'ai-validate', section: 'ai', group: 'ai-connection', keywords: 'AI 助手 模型连接 测试连接 验证 状态 连接失败 正常 连接' },
   { id: 'ai-stream', section: 'ai', group: 'ai-chat', keywords: 'AI 助手 对话与记忆 流式输出 逐字 显示 回复' },
   { id: 'ai-wellness', section: 'ai', group: 'ai-chat', keywords: 'AI 助手 对话与记忆 健康记录 写入 权限 睡眠 饮食 饮水' },
+  { id: 'ai-auto-low-risk', section: 'ai', group: 'ai-chat', keywords: 'AI 助手 对话与记忆 自动执行 低风险 修改 权限' },
+  { id: 'ai-local-read', section: 'ai', group: 'ai-chat', keywords: 'AI 助手 对话与记忆 读取 本机记录 数据 权限' },
+  { id: 'ai-notes-readonly', section: 'ai', group: 'ai-chat', keywords: 'AI 助手 对话与记忆 笔记 只读 保护 权限' },
+  { id: 'ai-outbound-policy', section: 'ai', group: 'ai-chat', keywords: 'AI 助手 对话与记忆 联网 外发 策略 隐私 仅本地 仅搜索词 发前确认' },
+  { id: 'ai-memory-center', section: 'ai', group: 'ai-chat', keywords: 'AI 助手 对话与记忆 打开记忆中心 记忆中心 个人画像 记忆 管理' },
   { id: 'ai-reply-length', section: 'ai', group: 'ai-chat', keywords: 'AI 助手 对话与记忆 回复篇幅 风格 简洁 中等 详尽' },
   { id: 'ai-web-search', section: 'ai', group: 'ai-web-search', keywords: 'AI 助手 联网搜索 tavily 搜索 密钥 网页 接口地址' },
   { id: 'ai-external-agent', section: 'ai', group: 'ai-external-agent', keywords: 'AI 助手 外部桌面 AI 协同 外部桌面 MCP 配置 Antigravity Claude Code Codex WorkBuddy Z Code 观战 审计 客户端' },
@@ -165,6 +170,7 @@ export const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItemSpec[] = [
   // 关于
   { id: 'about-info', section: 'about', group: 'about-info', keywords: '关于 应用信息 版本 LifeManager 版权 理念 应用信息' },
   { id: 'about-shortcuts', section: 'about', group: 'about-shortcuts', keywords: '关于 常用快捷键 查看全部常用快捷键 打开设置中心 搜索设置项 放大 缩小 恢复默认缩放 关闭当前弹窗 快捷键 键盘 Ctrl 缩放 Esc 打开设置 搜索 110% / 逗号 , + - 0' },
+  { id: 'about-reset-defaults', section: 'about', group: 'about-reset', keywords: '关于 偏好重置 恢复默认 恢复默认设置 重置偏好 默认设置' },
 ];
 
 export const normalizeSearchTokens = (query: string): string[] =>

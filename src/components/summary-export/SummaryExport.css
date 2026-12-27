@@ -1220,6 +1220,39 @@ ol.lm-export-md__list {
   background: var(--lm-export-accent);
 }
 
+/* 11–14 天短区间紧凑习惯矩阵：适配 1080px 海报内宽（952px），避免横向溢出与日期表头重叠 */
+.lm-export-habit-matrix--compact th {
+  padding: 0 2px 10px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.lm-export-habit-matrix--compact td {
+  padding: 9px 2px;
+}
+
+.lm-export-habit-matrix--compact th:not(:first-child):not(:last-child),
+.lm-export-habit-matrix--compact td:not(:first-child):not(:last-child) {
+  width: 44px;
+}
+
+.lm-export-habit-matrix--compact th:last-child {
+  width: 74px;
+}
+
+.lm-export-habit-matrix--compact .lm-export-matrix-cell {
+  width: 22px;
+  height: 22px;
+}
+
+.lm-export-habit-matrix--compact .lm-export-matrix-cell img,
+.lm-export-habit-matrix--compact .lm-export-matrix-cell svg {
+  top: 4px;
+  left: 4px;
+  width: 12px;
+  height: 12px;
+}
+
 /* ---------------- 项目推进双列网格（无左彩条） ---------------- */
 .lm-export-projects-grid {
   display: grid;

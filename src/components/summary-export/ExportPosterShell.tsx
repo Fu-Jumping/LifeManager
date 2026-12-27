@@ -206,7 +206,7 @@ export const ExportHealthSummaryGrid: React.FC<{
             </div>
             <div className="lm-export-diet-mini__item">
               <span>饮食总支出</span>
-              <strong>{Number(dietStats.totalCost.toFixed(2))} 元</strong>
+              <strong>{dietStats.totalCost.toLocaleString('zh-CN', { maximumFractionDigits: 2 })} 元</strong>
             </div>
           </div>
         </div>

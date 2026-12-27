@@ -34,6 +34,7 @@ import { getElectronAPIWithAIStream } from '../types/aiStream';
 import { useTransientScrollbar } from '../hooks/useTransientScrollbar';
 import { PaperModal } from './paper';
 import { DSButton, DSGhostButton, DSInput, FigmaIcon } from './design-system';
+import { DEFAULT_UI_ZOOM_FACTOR } from '../shared/settings';
 import { isOverlayElementVisible } from '../utils/overlayVisibility';
 import {
   computeSettingsSearchState,
@@ -56,6 +57,8 @@ interface UserOptionsModalProps {
   visible: boolean;
   onClose: () => void;
   initialTab?: string;
+  initialAiProviderPreset?: AIProviderPreset;
+  onOpenMemoryCenter?: () => void;
 }
 
 const AI_API_KEY_AUTOSAVE_DELAY_MS = 450;
@@ -200,6 +203,8 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
   visible,
   onClose,
   initialTab = 'profile',
+  initialAiProviderPreset,
+  onOpenMemoryCenter,
 }) => {
   const { message, modal } = App.useApp();
   const normalizedInitialTab = normalizeUserOptionsTab(initialTab);
@@ -255,6 +260,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
   >('idle');
   const [aiKeySaveError, setAiKeySaveError] = useState<string | null>(null);
   const [resetSessionToken, setResetSessionToken] = useState(0);
+  const [resetDefaultsConfirmOpen, setResetDefaultsConfirmOpen] = useState(false);
 
   const aiModelDiscoveryRequestIdRef = useRef(0);
   const aiModelDiscoveryHandledKeyRef = useRef<string | null>(null);
@@ -1768,6 +1774,71 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
     applyExternalZoomFactor(factor);
   }, [applyExternalZoomFactor]);
 
+  const handleConfirmResetDefaults = useCallback(() => {
+    setResetDefaultsConfirmOpen(false);
+    const currentAi = settingsRef.current?.ai;
+    const currentExportPath = settingsRef.current?.general?.exportPath;
+    commitSettings({
+      general: {
+        ...DEFAULT_SETTINGS.general,
+        exportPath: currentExportPath,
+      },
+      companion: {
+        ...DEFAULT_SETTINGS.companion,
+      },
+      schedule: {
+        ...DEFAULT_SETTINGS.schedule,
+      },
+      focus: {
+        ...DEFAULT_SETTINGS.focus,
+        sounds: {
+          ...DEFAULT_SETTINGS.focus.sounds,
+        },
+        pomodoro: {
+          ...DEFAULT_SETTINGS.focus.pomodoro,
+        },
+        display: {
+          ...DEFAULT_SETTINGS.focus.display,
+        },
+      },
+      notifications: {
+        dailySummary: {
+          ...DEFAULT_SETTINGS.notifications.dailySummary,
+        },
+        focusReminder: {
+          ...DEFAULT_SETTINGS.notifications.focusReminder,
+        },
+      },
+      interface: {
+        ...DEFAULT_SETTINGS.interface,
+      },
+      diet: {
+        ...DEFAULT_SETTINGS.diet,
+      },
+      dailySummary: {
+        sections: {
+          ...DEFAULT_SETTINGS.dailySummary.sections,
+        },
+      },
+      ai: {
+        ...(currentAi ?? {}),
+        enableStreaming: DEFAULT_SETTINGS.ai.enableStreaming,
+        allowWellnessWrites: DEFAULT_SETTINGS.ai.allowWellnessWrites,
+        autoLowRiskWrites: DEFAULT_SETTINGS.ai.autoLowRiskWrites,
+        allowLocalRecordsRead: DEFAULT_SETTINGS.ai.allowLocalRecordsRead,
+        notesReadOnly: DEFAULT_SETTINGS.ai.notesReadOnly,
+        outboundPolicy: DEFAULT_SETTINGS.ai.outboundPolicy,
+        replyLength: DEFAULT_SETTINGS.ai.replyLength,
+        weeklyReflectionSchedule: {
+          ...DEFAULT_SETTINGS.ai.weeklyReflectionSchedule!,
+        },
+      },
+    }, { immediate: true });
+    applyExternalZoomFactor(DEFAULT_UI_ZOOM_FACTOR);
+    void window.electronAPI?.setZoomFactor?.(DEFAULT_UI_ZOOM_FACTOR, { silent: true })?.catch?.(() => undefined);
+    message.success('已恢复默认设置');
+  }, [applyExternalZoomFactor, commitSettings, message, settingsRef]);
+
   const finalizeClose = useCallback(() => {
     if (closingInFlightRef.current) return;
     closingInFlightRef.current = true;
@@ -2413,6 +2484,8 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
                   onToggleShowWebSearchKey={() => setShowWebSearchKey((prev) => !prev)}
                   onSaveWebSearchKey={() => void saveAIWebSearchKey()}
                   onClearWebSearchKey={() => void clearAIWebSearchKey()}
+                  initialAiProviderPreset={initialAiProviderPreset}
+                  onOpenMemoryCenter={onOpenMemoryCenter}
                 />
 
                 <UserOptionsDataTab
@@ -2439,12 +2512,51 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
                   coreSpirit={coreSpirit}
                   search={searchState}
                   sectionRef={(node) => { sectionRefs.current.about = node; }}
+                  onResetDefaults={() => setResetDefaultsConfirmOpen(true)}
                 />
               </div>
             )}
           </div>
         </div>
       </div>
+
+      <PaperModal
+        open={resetDefaultsConfirmOpen}
+        title="恢复默认设置"
+        subtitle="保留业务数据与 API 密钥"
+        kind="form"
+        size="compact"
+        width={420}
+        stackLevel={2}
+        fixedFooter
+        destroyOnHidden
+        onClose={() => setResetDefaultsConfirmOpen(false)}
+        closeLabel="取消恢复默认设置"
+        dataTestId="settings-reset-defaults-modal"
+        footer={(
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+            <DSButton
+              intent="solid"
+              mode="outlined"
+              onClick={() => setResetDefaultsConfirmOpen(false)}
+            >
+              取消
+            </DSButton>
+            <DSButton
+              intent="danger"
+              mode="primary"
+              data-testid="settings-reset-defaults-confirm"
+              onClick={handleConfirmResetDefaults}
+            >
+              确认恢复默认
+            </DSButton>
+          </div>
+        )}
+      >
+        <div style={{ lineHeight: 1.65 }}>
+          仅重置界面外观、缩放比例（恢复 110%）、日程规则、专注与提醒以及 AI 对话体验偏好，不会删除你的任务、习惯、日记、笔记数据，也不会清除已保存的 API 密钥或默认导出目录。
+        </div>
+      </PaperModal>
     </PaperModal>
   );
 };

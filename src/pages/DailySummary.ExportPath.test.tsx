@@ -187,6 +187,7 @@ describe('DailySummary export path persistence', () => {
 
     fireEvent.click(await screen.findByTestId('home-journal-more'));
     fireEvent.click(await screen.findByRole('menuitem', { name: '导出图片' }));
+    fireEvent.click(await screen.findByTestId('home-export-confirm-save'));
 
     await waitFor(() => {
       expect(updateDeviceSettingsMock).toHaveBeenCalledWith({
@@ -282,6 +283,7 @@ describe('DailySummary export path persistence', () => {
 
     fireEvent.click(await screen.findByTestId('home-journal-more'));
     fireEvent.click(await screen.findByRole('menuitem', { name: '导出图片' }));
+    fireEvent.click(await screen.findByTestId('home-export-confirm-save'));
 
     await waitFor(() => {
       expect(captureElementToPngDataUrlMock).toHaveBeenCalledWith(

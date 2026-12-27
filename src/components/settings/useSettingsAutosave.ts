@@ -330,7 +330,7 @@ export const useSettingsAutosave = ({ onError }: UseSettingsAutosaveOptions = {}
         const batchWebSearchPatch = queuedWebSearchPatchRef.current;
         queuedWebSearchPatchRef.current = null;
 
-        const batchPatch = queuedSettingsPatchRef.current;
+        let batchPatch = queuedSettingsPatchRef.current;
         const batchErrorCallbacks = pendingErrorCallbacksRef.current.splice(
           0,
           pendingErrorCallbacksRef.current.length,
@@ -386,6 +386,21 @@ export const useSettingsAutosave = ({ onError }: UseSettingsAutosaveOptions = {}
             webSearchRef.current = revertedWebSearch;
             if (mountedRef.current) {
               setWebSearchConfig(revertedWebSearch);
+            }
+            if (batchPatch?.ai && Object.prototype.hasOwnProperty.call(batchPatch.ai, 'enableWebSearch')) {
+              const { enableWebSearch: _ignored, ...restAi } = batchPatch.ai;
+              const nextBatch: AppSettingsPatch = { ...batchPatch };
+              if (Object.keys(restAi).length > 0) {
+                nextBatch.ai = restAi;
+              } else {
+                delete nextBatch.ai;
+              }
+              batchPatch = Object.keys(nextBatch).length > 0 ? nextBatch : null;
+              const revertedSettings = buildDisplayedSettings(lastCommittedSettingsRef.current);
+              settingsRef.current = revertedSettings;
+              if (mountedRef.current) {
+                setSettings(revertedSettings);
+              }
             }
             if (!isExternalWriteLeaseError(error) && mountedRef.current) {
               onErrorRef.current?.(latestErrorMessage);

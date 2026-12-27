@@ -147,6 +147,7 @@ describe('DailySummary export path recovery flow (T04-03)', () => {
 
     fireEvent.click(await screen.findByTestId('home-journal-more'));
     fireEvent.click(await screen.findByRole('menuitem', { name: '导出图片' }));
+    fireEvent.click(await screen.findByTestId('home-export-confirm-save'));
 
     expect(await screen.findByText(/默认导出路径当前不可用/, {}, { timeout: 5000 })).toBeInTheDocument();
     expect(screen.getAllByText('设置默认导出路径').length).toBeGreaterThan(0);

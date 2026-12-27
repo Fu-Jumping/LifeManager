@@ -70,6 +70,7 @@ export type HomeDietMealView = {
   id: string;
   time: string;
   typeLabel: string;
+  name: string;
   icons: string[];
   title: string;
 };
@@ -454,13 +455,15 @@ const buildHomeDiet = (data: DBData, currentDate: string): HomeDietView => {
 
   const meals = visibleRecords.map((record) => {
     const typeLabel = MEAL_LABELS[record.type] ?? record.type;
+    const dishName = record.name.trim();
     const icons = mealIconSetForType(record.type, record.time, dayStartHour).slice(0, MAX_HOME_MEAL_ICONS);
     return {
       id: record.id,
       time: formatHomeClock(record.time),
       typeLabel,
+      name: dishName,
       icons,
-      title: `${typeLabel} ${record.name.trim()}`.trim(),
+      title: `${typeLabel} ${dishName}`.trim(),
     };
   });
 

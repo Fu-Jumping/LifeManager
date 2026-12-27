@@ -188,4 +188,75 @@ describe('RangeSummaryExport', () => {
     );
     expect(screen.getByTestId('export-monthly-heatmap')).toBeInTheDocument();
   });
+
+  it('B-36: keeps compact daily habit matrix for 11-14 day weekly-layout ranges', () => {
+    const days = Array.from({ length: 14 }, (_, idx) => {
+      const day = String(idx + 1).padStart(2, '0');
+      return { date: `2026-04-${day}`, value: 30, label: `04/${day}` };
+    });
+
+    const { container } = render(
+      <RangeSummaryExport
+        startDate="2026-04-01"
+        endDate="2026-04-14"
+        stats={{ totalFocus: 420, avgFocus: 30, completionRate: '80%' }}
+        dailyFocus={days}
+        tagDistribution={[{ name: '学习', value: 420 }]}
+        habits={[
+          {
+            id: 'h-14',
+            title: '晨读二十分钟',
+            completedDays: 12,
+            goal: 20,
+            unit: '分钟',
+            dailyChecks: days.map((_, idx) => idx % 2 === 0),
+          },
+        ]}
+      />,
+    );
+
+    expect(screen.getByTestId('range-summary-export')).toHaveAttribute('data-range-layout', 'weekly');
+    expect(screen.getByText('逐日完成情况')).toBeInTheDocument();
+    const matrix = container.querySelector('table.lm-export-habit-matrix');
+    expect(matrix).not.toBeNull();
+    expect(matrix).toHaveClass('lm-export-habit-matrix--compact');
+    expect(matrix?.querySelectorAll('thead th')).toHaveLength(16);
+    expect(screen.getByText('7/14 天')).toBeInTheDocument();
+    expect(container.querySelector('.lm-export-monthly-habits-grid')).toBeNull();
+  });
+
+  it('B-37: formats dietStats.totalCost with thousands separators and up to two decimals', () => {
+    const baseProps = {
+      startDate: '2026-04-01',
+      endDate: '2026-04-07',
+      stats: { totalFocus: 0, avgFocus: 0, completionRate: '0%' },
+      dailyFocus: [],
+      tagDistribution: [],
+      habits: [],
+    };
+
+    const { rerender } = render(
+      <RangeSummaryExport
+        {...baseProps}
+        dietStats={{ totalWater: 12000, avgWater: 1714, totalMeals: 14, takeoutRate: 20, totalCost: 0 }}
+      />,
+    );
+    expect(screen.getByText('0 元')).toBeInTheDocument();
+
+    rerender(
+      <RangeSummaryExport
+        {...baseProps}
+        dietStats={{ totalWater: 12000, avgWater: 1714, totalMeals: 14, takeoutRate: 20, totalCost: 12.5 }}
+      />,
+    );
+    expect(screen.getByText('12.5 元')).toBeInTheDocument();
+
+    rerender(
+      <RangeSummaryExport
+        {...baseProps}
+        dietStats={{ totalWater: 12000, avgWater: 1714, totalMeals: 14, takeoutRate: 20, totalCost: 15840.56 }}
+      />,
+    );
+    expect(screen.getByText('15,840.56 元')).toBeInTheDocument();
+  });
 });

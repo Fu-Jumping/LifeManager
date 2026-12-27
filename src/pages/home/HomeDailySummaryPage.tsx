@@ -12,12 +12,13 @@ import HomeFocusCard from './HomeFocusCard';
 import HomeGoalsCard from './HomeGoalsCard';
 import HomeHabitsCard from './HomeHabitsCard';
 import HomeHero from './HomeHero';
-import HomeJournalCard from './HomeJournalCard';
+import HomeJournalCard, { type HomeJournalUndoBanner } from './HomeJournalCard';
 import HomeJournalModal from './HomeJournalModal';
 import HomeProjectProgressCard from './HomeProjectProgressCard';
 import HomeSleepCard from './HomeSleepCard';
 import HomeSummaryScene from './HomeSummaryScene';
 import { buildHomeSummaryModel } from './homeModel';
+import type { JournalTemplateItem } from '../../services/dailyJournalTemplates';
 
 const HOME_MODAL_WEEKDAYS = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
 
@@ -42,12 +43,16 @@ type HomeDailySummaryPageProps = {
   onSelectYesterday: () => void;
   onSelectPast: (date: string) => void;
   onNavigate?: (key: string) => void;
+  onOpenFocus?: () => void;
+  onOpenHealth?: (tab?: 'sleep' | 'diet') => void;
   onToggleTask: (taskId: string, completed: boolean) => void;
   onOpenTask: (task: Task) => void;
   onAddTask: () => void;
   onOpenTomorrowPlan: () => void;
   onSetHabitValue: (habit: Habit, value: number, recordId?: string) => void;
   onIncrementHabit?: (habit: Habit) => void;
+  onSetWaterCups?: (cupCount: number, goalMl: number) => void;
+  waterSaving?: boolean;
   pendingTaskIds?: ReadonlySet<string>;
   pendingHabitIds?: ReadonlySet<string>;
   onStartHabitFocus: (habit: Habit) => void;
@@ -55,6 +60,12 @@ type HomeDailySummaryPageProps = {
   onExportJournal: () => void;
   exporting?: boolean;
   onClearJournal: () => void;
+  clearConfirmOpen?: boolean;
+  onConfirmClearJournal?: () => void;
+  onCancelClearJournal?: () => void;
+  journalUndoBanner?: HomeJournalUndoBanner | null;
+  templateMenuItems?: JournalTemplateItem[];
+  onQuickApplyTemplate?: (template: JournalTemplateItem, targetDate?: string) => void;
   onOpenJournalTemplate: () => void;
   onJournalChange: (value: string, targetDate?: string) => void;
   onFlushJournalSave: () => Promise<void>;
@@ -76,12 +87,16 @@ const HomeDailySummaryPage: React.FC<HomeDailySummaryPageProps> = ({
   onSelectYesterday,
   onSelectPast,
   onNavigate,
+  onOpenFocus,
+  onOpenHealth,
   onToggleTask,
   onOpenTask,
   onAddTask,
   onOpenTomorrowPlan,
   onSetHabitValue,
   onIncrementHabit,
+  onSetWaterCups,
+  waterSaving = false,
   pendingTaskIds,
   pendingHabitIds,
   onStartHabitFocus,
@@ -89,6 +104,12 @@ const HomeDailySummaryPage: React.FC<HomeDailySummaryPageProps> = ({
   onExportJournal,
   exporting = false,
   onClearJournal,
+  clearConfirmOpen = false,
+  onConfirmClearJournal,
+  onCancelClearJournal,
+  journalUndoBanner = null,
+  templateMenuItems = [],
+  onQuickApplyTemplate,
   onOpenJournalTemplate,
   onJournalChange,
   onFlushJournalSave,
@@ -122,7 +143,36 @@ const HomeDailySummaryPage: React.FC<HomeDailySummaryPageProps> = ({
   const habitsRef = useRef(model.habits);
   habitsRef.current = model.habits;
 
-  const openHealth = useCallback(() => onNavigate?.('8'), [onNavigate]);
+  const openHealthSleep = useCallback(() => {
+    if (onOpenHealth) {
+      onOpenHealth('sleep');
+      return;
+    }
+    onNavigate?.('8');
+  }, [onNavigate, onOpenHealth]);
+  const openHealthDiet = useCallback(() => {
+    if (onOpenHealth) {
+      onOpenHealth('diet');
+      return;
+    }
+    onNavigate?.('8');
+  }, [onNavigate, onOpenHealth]);
+  const openFocus = useCallback(() => {
+    if (onOpenFocus) {
+      onOpenFocus();
+      return;
+    }
+    onNavigate?.('3');
+  }, [onNavigate, onOpenFocus]);
+  const handleSetWaterCups = useCallback((cupCount: number) => {
+    onSetWaterCups?.(cupCount, model.diet.waterGoal);
+  }, [model.diet.waterGoal, onSetWaterCups]);
+  const handleQuickApplyCurrent = useCallback((template: JournalTemplateItem) => {
+    onQuickApplyTemplate?.(template, currentDate);
+  }, [currentDate, onQuickApplyTemplate]);
+  const handleQuickApplyModal = useCallback((template: JournalTemplateItem) => {
+    onQuickApplyTemplate?.(template, modalTargetDate);
+  }, [modalTargetDate, onQuickApplyTemplate]);
   const openWeek = useCallback(() => onNavigate?.('7'), [onNavigate]);
   const openManageTarget = useMemo(
     () => (onNavigate ? () => onNavigate('12') : undefined),
@@ -203,7 +253,7 @@ const HomeDailySummaryPage: React.FC<HomeDailySummaryPageProps> = ({
         )}
         cards={{
           sleep: sectionVisibility.sleep ? (
-            <HomeSleepCard view={model.sleep} onOpenHealth={openHealth} />
+            <HomeSleepCard view={model.sleep} onOpenHealth={openHealthSleep} />
           ) : null,
           goals: (sectionVisibility.tasks || (sectionVisibility.projectProgress && model.projects.length > 0)) ? (
             <>
@@ -228,7 +278,12 @@ const HomeDailySummaryPage: React.FC<HomeDailySummaryPageProps> = ({
             </>
           ) : null,
           diet: sectionVisibility.diet ? (
-            <HomeDietCard view={model.diet} onOpenHealth={openHealth} />
+            <HomeDietCard
+              view={model.diet}
+              onOpenHealth={openHealthDiet}
+              onSetWaterCups={onSetWaterCups ? handleSetWaterCups : undefined}
+              waterSaving={waterSaving}
+            />
           ) : null,
           habits: sectionVisibility.habits ? (
             <HomeHabitsCard
@@ -245,6 +300,7 @@ const HomeDailySummaryPage: React.FC<HomeDailySummaryPageProps> = ({
               view={model.focus}
               canRecord={allowManualFocusEntry}
               onRecord={onOpenFocusRecord}
+              onOpenFocus={openFocus}
             />
           ) : null,
           journal: sectionVisibility.journal ? (
@@ -252,11 +308,17 @@ const HomeDailySummaryPage: React.FC<HomeDailySummaryPageProps> = ({
               view={model.journal}
               modalOpen={journalModalOpen}
               readOnly={journalReadOnly}
+              templateMenuItems={templateMenuItems}
+              clearConfirmOpen={clearConfirmOpen}
+              undoBanner={journalUndoBanner}
               onChange={handleJournalChange}
               onExpand={handleJournalExpand}
               onExport={onExportJournal}
               onClear={onClearJournal}
+              onConfirmClear={onConfirmClearJournal}
+              onCancelClear={onCancelClearJournal}
               onTemplate={onOpenJournalTemplate}
+              onQuickApplyTemplate={onQuickApplyTemplate ? handleQuickApplyCurrent : undefined}
             />
           ) : null,
         }}
@@ -269,6 +331,9 @@ const HomeDailySummaryPage: React.FC<HomeDailySummaryPageProps> = ({
         chars={modalJournalChars}
         saving={journalSaving}
         readOnly={journalReadOnly}
+        templateMenuItems={templateMenuItems}
+        onQuickApplyTemplate={onQuickApplyTemplate ? handleQuickApplyModal : undefined}
+        onOpenTemplateStudio={onOpenJournalTemplate}
         onChange={handleModalJournalChange}
         onClose={handleJournalModalClose}
       />

@@ -382,6 +382,10 @@ describe('Wave 2 Batch 2E — Summary Export, Markdown & WCAG Contrast Acceptanc
       });
 
       fireEvent.click(screen.getByTestId('home-export-summary-image'));
+      await waitFor(() => {
+        expect(screen.getByTestId('home-export-confirm-save')).toBeInTheDocument();
+      });
+      fireEvent.click(screen.getByTestId('home-export-confirm-save'));
 
       await waitFor(() => {
         expect(mockRunExportWithDefaultPath).toHaveBeenCalled();
@@ -399,6 +403,10 @@ describe('Wave 2 Batch 2E — Summary Export, Markdown & WCAG Contrast Acceptanc
       // ExportCancelledError exits silently
       mockCaptureOverride.mockRejectedValueOnce(new ExportCancelledError());
       fireEvent.click(screen.getByTestId('home-export-summary-image'));
+      await waitFor(() => {
+        expect(screen.getByTestId('home-export-confirm-save')).toBeInTheDocument();
+      });
+      fireEvent.click(screen.getByTestId('home-export-confirm-save'));
       await waitFor(() => {
         expect(mockCaptureOverride).toHaveBeenCalledTimes(2);
       });

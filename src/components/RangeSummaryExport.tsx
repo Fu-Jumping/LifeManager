@@ -152,9 +152,10 @@ const RangeSummaryExport: React.FC<RangeSummaryExportProps> = ({
   );
 
   const hasDailyMatrix = isWeeklyLayout
-    && dayCount <= 10
+    && dayCount <= 14
     && dailyFocus.length > 0
     && habits.some((h) => Array.isArray(h.dailyChecks) && h.dailyChecks.length > 0);
+  const isCompactHabitMatrix = hasDailyMatrix && dailyFocus.length > 10;
 
   const hasHealthSummary = Boolean(
     dietStats
@@ -296,7 +297,7 @@ const RangeSummaryExport: React.FC<RangeSummaryExportProps> = ({
             </span>
           </div>
           {hasDailyMatrix ? (
-            <table className="lm-export-habit-matrix">
+            <table className={`lm-export-habit-matrix${isCompactHabitMatrix ? ' lm-export-habit-matrix--compact' : ''}`}>
               <thead>
                 <tr>
                   <th>习惯名称</th>
@@ -321,7 +322,13 @@ const RangeSummaryExport: React.FC<RangeSummaryExportProps> = ({
                       {checks.map((ok, idx) => (
                         <td key={idx}>
                           <span className={`lm-export-matrix-cell${ok ? ' is-done' : ''}`}>
-                            {ok ? <ExportCheckmarkSvg color={palette.onAccent} size={14} strokeWidth={3.2} /> : null}
+                            {ok ? (
+                              <ExportCheckmarkSvg
+                                color={palette.onAccent}
+                                size={isCompactHabitMatrix ? 12 : 14}
+                                strokeWidth={3.2}
+                              />
+                            ) : null}
                           </span>
                         </td>
                       ))}

@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { UPDATES_ENABLED } from '../../constants/features';
 import { DSButton, FigmaIcon } from '../design-system';
-import { SettingsGroup, SettingsSection } from './SettingsControls';
+import { SettingsGroup, SettingsRow, SettingsSection } from './SettingsControls';
 import type { SettingsSearchMatchState } from './settingsSearch';
 
 interface UserOptionsAboutTabProps {
@@ -10,6 +10,7 @@ interface UserOptionsAboutTabProps {
   coreSpirit: string;
   search: SettingsSearchMatchState;
   sectionRef?: (node: HTMLElement | null) => void;
+  onResetDefaults?: () => void;
 }
 
 interface UpdateCheckFeedback {
@@ -48,6 +49,7 @@ const UserOptionsAboutTab: React.FC<UserOptionsAboutTabProps> = ({
   coreSpirit,
   search,
   sectionRef,
+  onResetDefaults,
 }) => {
   const [shortcutsExpanded, setShortcutsExpanded] = useState(false);
   const [expandedDuringSearch, setExpandedDuringSearch] = useState(true);
@@ -284,6 +286,27 @@ const UserOptionsAboutTab: React.FC<UserOptionsAboutTabProps> = ({
           </div>
         </details>
       </SettingsGroup>
+
+      {onResetDefaults ? (
+        <SettingsGroup title="偏好重置" hidden={!search.matchesGroup('about-reset')}>
+          <SettingsRow
+            name="恢复默认设置"
+            description="仅重置界面、外观、日程、专注与提醒偏好，不会删除业务数据与 API 密钥"
+            hidden={!search.matchesItem('about-reset-defaults')}
+            control={(
+              <DSButton
+                intent="danger"
+                mode="outlined"
+                icon="refresh"
+                data-testid="options-reset-btn"
+                onClick={onResetDefaults}
+              >
+                恢复默认设置
+              </DSButton>
+            )}
+          />
+        </SettingsGroup>
+      ) : null}
     </SettingsSection>
   );
 };

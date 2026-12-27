@@ -2,11 +2,12 @@ import React, { Suspense, lazy, useMemo } from 'react';
 import { Dropdown } from 'antd';
 
 import { homeV1Assets } from '../../assets/home-v1/homeV1AssetManifest';
-import { FigmaIcon } from '../../components/design-system';
+import { DSButton, DSGhostButton, FigmaIcon } from '../../components/design-system';
 import { paperFloatingPanelClassNames } from '../../components/paper';
 import { useScrollEdgeFade } from '../../hooks/useScrollEdgeFade';
 import { parseMarkdown } from '../../utils/markdownUtils';
 import { isSafeExternalLinkUrl } from '../../utils/urlUtils';
+import type { JournalTemplateItem } from '../../services/dailyJournalTemplates';
 import HomeCardShell from './HomeCardShell';
 import type { HomeJournalView } from './homeModel';
 
@@ -152,32 +153,59 @@ const renderPreviewInline = (html: string): React.ReactNode => {
   return stack[0]!.children;
 };
 
+export type HomeJournalUndoBanner = {
+  message: string;
+  onUndo: () => void;
+  onDismiss: () => void;
+};
+
 type HomeJournalCardProps = {
   view: HomeJournalView;
   modalOpen: boolean;
   readOnly?: boolean;
+  templateMenuItems?: JournalTemplateItem[];
+  clearConfirmOpen?: boolean;
+  undoBanner?: HomeJournalUndoBanner | null;
   onChange: (value: string) => void;
   onExpand: () => void;
   onExport: () => void;
   onClear: () => void;
+  onConfirmClear?: () => void;
+  onCancelClear?: () => void;
   onTemplate: () => void;
+  onQuickApplyTemplate?: (template: JournalTemplateItem) => void;
 };
 
 const HomeJournalCard: React.FC<HomeJournalCardProps> = ({
   view,
   modalOpen,
   readOnly = false,
+  templateMenuItems = [],
+  clearConfirmOpen = false,
+  undoBanner = null,
   onChange,
   onExpand,
   onExport,
   onClear,
+  onConfirmClear,
+  onCancelClear,
   onTemplate,
+  onQuickApplyTemplate,
 }) => {
   const menuItems = [
     { key: 'export', label: '导出图片' },
     { key: 'template', label: '模板设置' },
     { key: 'clear', label: '清空内容' },
   ];
+
+  const templateDropdownItems = useMemo(() => [
+    ...templateMenuItems.slice(0, 6).map((item) => ({
+      key: `apply:${item.id}`,
+      label: `套用：${item.name}`,
+    })),
+    ...(templateMenuItems.length > 0 ? [{ type: 'divider' as const }] : []),
+    { key: 'manage', label: '管理模板库…' },
+  ], [templateMenuItems]);
 
   const previewBlocks = useMemo(() => {
     if (!modalOpen || !view.value.trim()) return [];
@@ -214,16 +242,49 @@ const HomeJournalCard: React.FC<HomeJournalCardProps> = ({
       )}
       actions={(
         <>
-          <button
-            type="button"
-            className="lm-home-journal__template-btn"
-            aria-label="今日记录模板设置"
-            title="模板设置"
-            data-testid="home-journal-template"
-            onClick={onTemplate}
-          >
-            <span>模板</span>
-          </button>
+          {onQuickApplyTemplate ? (
+            <Dropdown
+              trigger={['click']}
+              classNames={{ root: paperFloatingPanelClassNames.dropdown }}
+              menu={{
+                items: templateDropdownItems,
+                onClick: ({ key }) => {
+                  if (key === 'manage') {
+                    onTemplate();
+                    return;
+                  }
+                  if (typeof key === 'string' && key.startsWith('apply:')) {
+                    const id = key.slice('apply:'.length);
+                    const hit = templateMenuItems.find((item) => item.id === id);
+                    if (hit) onQuickApplyTemplate(hit);
+                  }
+                },
+              }}
+            >
+              <button
+                type="button"
+                className="lm-home-journal__template-btn"
+                aria-label="今日记录模板菜单"
+                title="模板"
+                data-testid="home-journal-template"
+              >
+                <FigmaIcon name="file-text" size={12} />
+                <span>模板</span>
+              </button>
+            </Dropdown>
+          ) : (
+            <button
+              type="button"
+              className="lm-home-journal__template-btn"
+              aria-label="今日记录模板设置"
+              title="模板设置"
+              data-testid="home-journal-template"
+              onClick={onTemplate}
+            >
+              <FigmaIcon name="file-text" size={12} />
+              <span>模板</span>
+            </button>
+          )}
           <button
             type="button"
             className="lm-home-icon-button"
@@ -259,6 +320,65 @@ const HomeJournalCard: React.FC<HomeJournalCardProps> = ({
         </>
       )}
     >
+      {clearConfirmOpen ? (
+        <div
+          className="lm-home-journal__inline-bar is-danger"
+          data-testid="home-journal-clear-confirm"
+          role="alertdialog"
+          aria-label="确认清空今日记录"
+        >
+          <span>确定清空当前记录内容？</span>
+          <div className="lm-home-journal__inline-actions">
+            <DSButton
+              size="sm"
+              intent="solid"
+              mode="outlined"
+              data-testid="home-journal-clear-cancel"
+              onClick={onCancelClear}
+            >
+              取消
+            </DSButton>
+            <DSButton
+              size="sm"
+              intent="danger"
+              mode="primary"
+              data-testid="home-journal-clear-confirm-btn"
+              onClick={onConfirmClear}
+            >
+              确认清空
+            </DSButton>
+          </div>
+        </div>
+      ) : undoBanner ? (
+        <div
+          className="lm-home-journal__inline-bar"
+          data-testid="home-journal-undo-bar"
+          role="status"
+          aria-live="polite"
+        >
+          <span>{undoBanner.message}</span>
+          <div className="lm-home-journal__inline-actions">
+            <DSButton
+              size="sm"
+              intent="themed"
+              mode="outlined"
+              icon="undo"
+              data-testid="home-journal-undo-btn"
+              onClick={undoBanner.onUndo}
+            >
+              撤销
+            </DSButton>
+            <DSGhostButton
+              size="sm"
+              iconOnly
+              aria-label="关闭提示"
+              icon={<FigmaIcon name="close" size={12} />}
+              onClick={undoBanner.onDismiss}
+            />
+          </div>
+        </div>
+      ) : null}
+
       <div
         ref={editorRef}
         className="lm-home-journal__editor"

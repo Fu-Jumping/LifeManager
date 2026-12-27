@@ -1,6 +1,5 @@
 import React, { Suspense, lazy, useCallback, useEffect, useState, useRef, useMemo } from 'react';
 import { App } from 'antd';
-import { DSButton } from '../components/design-system';
 import { flushSync } from 'react-dom';
 import dayjs from 'dayjs';
 import 'dayjs/locale/zh-cn';
@@ -34,6 +33,19 @@ import { buildDailySummaryExportData, getTomorrowPlanTasks } from '../utils/dail
 import { buildDailySummaryAIContextSummary } from '../shared/ai/entryContextSummary';
 import { DEFAULT_DAILY_SUMMARY_SECTIONS, mergeSettings } from '../shared/settings';
 import HomeDailySummaryPage from './home/HomeDailySummaryPage';
+import HomeTemplateStudioModal from './home/HomeTemplateStudioModal';
+import HomeTemplateApplyModal from './home/HomeTemplateApplyModal';
+import HomeExportPreviewModal, { type HomeExportPreviewSummary } from './home/HomeExportPreviewModal';
+import { buildHomeDuration } from './home/homeModel';
+import {
+  buildJournalTemplateContextFromData,
+  getAllJournalTemplates,
+  loadJournalTemplateStore,
+  resolveAutoApplyJournalContent,
+  saveJournalTemplateStore,
+  type JournalTemplateItem,
+  type JournalTemplateStore,
+} from '../services/dailyJournalTemplates';
 import { formatLogicalDate, resolveLogicalDate, toLogicalDayMinutes } from '../utils/logicalDate';
 import { sumSafePositive, toSafeFiniteNonNegative } from '../utils/numberSanitize';
 import type {
@@ -41,8 +53,6 @@ import type {
   AIAssistantLaunchRequest,
 } from '../types/ai';
 
-import { PaperModal } from '../components/paper';
-import PageLoadingState from '../components/PageLoadingState';
 import { safeLocalStorageSetItem } from '../utils/storage';
 import { showGlobalToast } from '../services/globalToast';
 import { toAppUserFriendlyError } from '../shared/userFacingErrors';
@@ -137,9 +147,6 @@ const isExternalWriteLeaseError = (error: unknown): boolean => {
 
 dayjs.locale('zh-cn');
 
-const MarkdownEditor = lazy(() => import('../components/MarkdownEditor'));
-
-
 const SupplementaryFocusModal = lazy(() => import('../components/SupplementaryFocusModal'));
 const TomorrowPlanningModal = lazy(() => import('../components/TomorrowPlanningModal'));
 const TaskEditModal = lazy(() => import('../components/TaskEditModal'));
@@ -148,6 +155,9 @@ const ProgressTaskInfoModal = lazy(() => import('../components/ProgressTaskInfoM
 
 interface DailySummaryProps {
     onNavigate?: (key: string) => void;
+    onOpenFocus?: () => void;
+    onOpenHealth?: (tab?: 'sleep' | 'diet') => void;
+    onOpenTaskManager?: () => void;
     onOpenAIAssistant?: (request: AIAssistantLaunchRequest) => void;
     restoreState?: AIAssistantDailySummarySourceState | null;
     onRestoreStateApplied?: () => void;
@@ -267,6 +277,9 @@ type PendingJournalSaveEntry = {
 
 const DailySummary: React.FC<DailySummaryProps> = ({
   onNavigate,
+  onOpenFocus,
+  onOpenHealth,
+  onOpenTaskManager,
   onOpenAIAssistant: _onOpenAIAssistant,
   restoreState,
   onRestoreStateApplied,
@@ -282,8 +295,6 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   const initialRestoreDate = restoreState?.activeDate;
   const initialRestoreDateRef = useRef(initialRestoreDate);
   initialRestoreDateRef.current = initialRestoreDate;
-  const [templateInitialContent, setTemplateInitialContent] = useState('');
-  const templateDiscardConfirmRef = useRef<ReturnType<typeof modal.confirm> | null>(null);
   const [externalLeaseBlocked, setExternalLeaseBlocked] = useState(() => isExternalAgentWriteBlocked());
   const onAIContextStateChangeRef = useRef(onAIContextStateChange);
   onAIContextStateChangeRef.current = onAIContextStateChange;
@@ -310,14 +321,15 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   const mountedRef = useRef(true);
   const fetchRequestIdRef = useRef(0);
   const isProcessingRef = useRef(false);
-  const clearConfirmRef = useRef<ReturnType<typeof modal.confirm> | null>(null);
-  const isTemplateModalVisibleRef = useRef(false);
+  const waterSavingRef = useRef(false);
   const pendingTaskIdsRef = useRef<Set<string>>(new Set());
   const pendingHabitIdsRef = useRef<Set<string>>(new Set());
   const failedAutoInitDatesRef = useRef<Set<string>>(new Set());
   const [pendingTaskIds, setPendingTaskIds] = useState<ReadonlySet<string>>(() => new Set());
   const [pendingHabitIds, setPendingHabitIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [waterSaving, setWaterSaving] = useState(false);
   const [exportingDate, setExportingDate] = useState<string | null>(null);
+  const [exportPreviewOpen, setExportPreviewOpen] = useState(false);
   const defaultViewModeInitializedRef = useRef(Boolean(initialRestoreDate));
   const appliedRestoreDateRef = useRef<string | null>(initialRestoreDate ?? null);
   const pendingAlignRestoreDateRef = useRef<string | null>(initialRestoreDate ?? null);
@@ -334,10 +346,20 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   const [editingTask, setEditingTask] = useState<Task | null>(null);
   const [viewingTask, setViewingTask] = useState<Task | null>(null);
 
-  // Template States
+  // Template Studio & Apply States
   const [isTemplateModalVisible, setIsTemplateModalVisible] = useState(false);
-  isTemplateModalVisibleRef.current = isTemplateModalVisible;
-  const [templateContent, setTemplateContent] = useState('');
+  const [templateStore, setTemplateStore] = useState<JournalTemplateStore>(() => loadJournalTemplateStore());
+  const [pendingTemplateApply, setPendingTemplateApply] = useState<{
+    name: string;
+    content: string;
+    targetDate: string;
+  } | null>(null);
+  const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
+  const [journalUndoState, setJournalUndoState] = useState<{
+    date: string;
+    previousContent: string;
+    message: string;
+  } | null>(null);
   const [showExportContent, setShowExportContent] = useState(false);
 
   useEffect(() => {
@@ -345,10 +367,6 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     return () => {
       mountedRef.current = false;
       fetchRequestIdRef.current += 1;
-      clearConfirmRef.current?.destroy();
-      clearConfirmRef.current = null;
-      templateDiscardConfirmRef.current?.destroy();
-      templateDiscardConfirmRef.current = null;
       conflictConfirmRef.current?.destroy();
       conflictConfirmRef.current = null;
       activeConflictPromptDateRef.current = null;
@@ -416,10 +434,12 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   }, []);
 
   useEffect(() => {
-      // Load template on mount
-      const savedTemplate = localStorage.getItem('dailyJournalTemplate') || '';
-      setTemplateContent(savedTemplate);
+    setTemplateStore(loadJournalTemplateStore());
   }, []);
+
+  useEffect(() => {
+    setClearConfirmOpen(false);
+  }, [currentDate]);
 
   useEffect(() => {
     const restoreDate = restoreState?.activeDate;
@@ -442,59 +462,18 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   }, [dayStartHour, onRestoreStateApplied, restoreState]);
 
   const handleOpenTemplateModal = useCallback(() => {
-    const saved = localStorage.getItem('dailyJournalTemplate') || '';
-    setTemplateInitialContent(saved);
-    setTemplateContent(saved);
+    setTemplateStore(loadJournalTemplateStore());
     setIsTemplateModalVisible(true);
   }, []);
 
-  const closeTemplateModalNow = () => {
-    setIsTemplateModalVisible(false);
-    const saved = localStorage.getItem('dailyJournalTemplate') || '';
-    setTemplateInitialContent(saved);
-    setTemplateContent(saved);
-  };
-
-  const confirmCloseTemplateModal = (): boolean => {
-    if (templateContent === templateInitialContent) {
-      return true;
+  const handleSaveTemplateStore = useCallback((nextStore: JournalTemplateStore): boolean => {
+    if (!saveJournalTemplateStore(nextStore)) {
+      message.error('模板保存失败，本地存储空间可能已满');
+      return false;
     }
-    if (!templateDiscardConfirmRef.current) {
-      templateDiscardConfirmRef.current = modal.confirm({
-        title: '尚未保存模板修改，是否直接关闭？',
-        content: '关闭后将丢失当前未保存的模板内容。',
-        okText: '直接关闭',
-        cancelText: '继续编辑',
-        okType: 'danger',
-        onOk: () => {
-          templateDiscardConfirmRef.current = null;
-          closeTemplateModalNow();
-        },
-        onCancel: () => {
-          templateDiscardConfirmRef.current = null;
-        },
-      });
-    }
-    return false;
-  };
-
-  const handleCloseTemplateModal = () => {
-    if (confirmCloseTemplateModal()) {
-      closeTemplateModalNow();
-    }
-  };
-
-  const handleSaveTemplate = () => {
-      if (!isTemplateModalVisibleRef.current) return;
-      if (!safeLocalStorageSetItem('dailyJournalTemplate', templateContent)) {
-        message.error('模板保存失败，本地存储空间可能已满');
-        return;
-      }
-      isTemplateModalVisibleRef.current = false;
-      setTemplateInitialContent(templateContent);
-      setIsTemplateModalVisible(false);
-      message.success('模板已保存');
-  };
+    setTemplateStore(nextStore);
+    return true;
+  }, [message]);
 
   const mergeJournalsPreservingPending = React.useCallback(
     (incomingJournals: DBData['journals']): DBData['journals'] => {
@@ -1021,7 +1000,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
       return;
     }
 
-    const template = localStorage.getItem('dailyJournalTemplate') || '';
+    const template = resolveAutoApplyJournalContent(data, currentDate, nowMs);
     const newJournal: DailyJournal = {
       date: currentDate,
       lifeLog: template,
@@ -1101,6 +1080,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     data,
     externalLeaseBlocked,
     mergeJournalsPreservingPending,
+    nowMs,
     patchData,
     persistJournalEntry,
     sectionVisibility.journal,
@@ -1387,30 +1367,161 @@ const DailySummary: React.FC<DailySummaryProps> = ({
       });
       return;
     }
-    if (clearConfirmRef.current) return;
     const currentContent = dataRef.current?.journals[currentDate]?.lifeLog ?? '';
     if (!currentContent) {
       message.info('当前记录已经是空的');
       return;
     }
+    setClearConfirmOpen(true);
+  }, [currentDate, message]);
+
+  const handleConfirmClearContent = useCallback(() => {
+    if (isExternalAgentWriteBlocked()) {
+      message.warning({
+        key: 'external-agent-write-blocked',
+        content: getExternalAgentWriteBlockedMessage(),
+      });
+      setClearConfirmOpen(false);
+      return;
+    }
     const targetDate = currentDate;
-    const targetLabel = viewMode === 'today'
-      ? '今日'
-      : viewMode === 'yesterday'
-        ? '昨日'
-        : targetDate;
-    clearConfirmRef.current = modal.confirm({
-      title: `确定清空${targetLabel}记录？`,
-      content: '此操作将清除当前输入的所有内容。',
-      onOk: () => {
-        clearConfirmRef.current = null;
-        handleLifeLogChange('', targetDate);
-      },
-      onCancel: () => {
-        clearConfirmRef.current = null;
-      },
+    const previousContent = dataRef.current?.journals[targetDate]?.lifeLog ?? '';
+    setClearConfirmOpen(false);
+    if (!previousContent) {
+      return;
+    }
+    handleLifeLogChange('', targetDate);
+    setJournalUndoState({
+      date: targetDate,
+      previousContent,
+      message: '已清空当前记录',
     });
-  }, [currentDate, handleLifeLogChange, message, modal, viewMode]);
+  }, [currentDate, handleLifeLogChange, message]);
+
+  const handleCancelClearContent = useCallback(() => {
+    setClearConfirmOpen(false);
+  }, []);
+
+  const handleUndoJournalChange = useCallback(() => {
+    if (!journalUndoState) return;
+    if (isExternalAgentWriteBlocked()) {
+      message.warning({
+        key: 'external-agent-write-blocked',
+        content: getExternalAgentWriteBlockedMessage(),
+      });
+      return;
+    }
+    handleLifeLogChange(journalUndoState.previousContent, journalUndoState.date);
+    setJournalUndoState(null);
+    message.success('已恢复之前的内容');
+  }, [handleLifeLogChange, journalUndoState, message]);
+
+  const handleDismissJournalUndo = useCallback(() => {
+    setJournalUndoState(null);
+  }, []);
+
+  const executeApplyTemplate = useCallback((
+    templateName: string,
+    resolvedContent: string,
+    targetDate: string,
+    mode: 'append' | 'replace',
+  ) => {
+    if (isExternalAgentWriteBlocked()) {
+      message.warning({
+        key: 'external-agent-write-blocked',
+        content: getExternalAgentWriteBlockedMessage(),
+      });
+      return;
+    }
+    const existing = dataRef.current?.journals[targetDate]?.lifeLog ?? '';
+    const nextValue = mode === 'append' && existing.trim().length > 0
+      ? `${existing.trimEnd()}\n\n${resolvedContent}`
+      : resolvedContent;
+    handleLifeLogChange(nextValue, targetDate);
+    setPendingTemplateApply(null);
+    setIsTemplateModalVisible(false);
+    setJournalUndoState({
+      date: targetDate,
+      previousContent: existing,
+      message: `已套用模板「${templateName}」`,
+    });
+    message.success(`已套用模板「${templateName}」`);
+  }, [handleLifeLogChange, message]);
+
+  const handleRequestApplyTemplate = useCallback((
+    template: { name: string; content: string },
+    targetDate?: string,
+  ) => {
+    if (isExternalAgentWriteBlocked()) {
+      message.warning({
+        key: 'external-agent-write-blocked',
+        content: getExternalAgentWriteBlockedMessage(),
+      });
+      return;
+    }
+    const resolvedDate = targetDate ?? currentDate;
+    const existing = dataRef.current?.journals[resolvedDate]?.lifeLog ?? '';
+    if (existing.trim().length === 0) {
+      executeApplyTemplate(template.name, template.content, resolvedDate, 'replace');
+      return;
+    }
+    setPendingTemplateApply({
+      name: template.name,
+      content: template.content,
+      targetDate: resolvedDate,
+    });
+  }, [currentDate, executeApplyTemplate, message]);
+
+  const handleQuickApplyTemplate = useCallback((
+    template: JournalTemplateItem,
+    targetDate?: string,
+  ) => {
+    const resolvedDate = targetDate ?? currentDate;
+    const context = buildJournalTemplateContextFromData(dataRef.current, resolvedDate, nowMs);
+    const resolved = template.content
+      .replaceAll('{{date}}', context.date)
+      .replaceAll('{{doneTasks}}', context.doneTasks)
+      .replaceAll('{{focusDuration}}', context.focusDuration)
+      .replaceAll('{{sleepSummary}}', context.sleepSummary)
+      .replaceAll('{{waterSummary}}', context.waterSummary);
+    handleRequestApplyTemplate({ name: template.name, content: resolved }, resolvedDate);
+  }, [currentDate, handleRequestApplyTemplate, nowMs]);
+
+  const handleSetWaterCups = useCallback(async (cupCount: number, goalMl: number) => {
+    if (waterSavingRef.current) return;
+    if (isExternalAgentWriteBlocked()) {
+      message.warning({
+        key: 'external-agent-write-blocked',
+        content: getExternalAgentWriteBlockedMessage(),
+      });
+      return;
+    }
+    const safeCups = Math.max(0, Math.min(10, Math.round(cupCount)));
+    const targetMl = Math.round((goalMl / 10) * safeCups);
+    const targetDate = currentDate;
+    waterSavingRef.current = true;
+    setWaterSaving(true);
+    try {
+      const { setDailyWaterAmount } = await import('../commands/wellness');
+      const result = await setDailyWaterAmount(targetDate, targetMl, {
+        defaultGoal: goalMl,
+      });
+      if (mountedRef.current) {
+        patchData((prev) => ({
+          ...prev,
+          waterRecords: result.records,
+        }));
+      }
+      message.success(targetMl > 0 ? `已记录饮水 ${targetMl} mL` : '已清空今日饮水记录');
+    } catch (error) {
+      message.error(toAppUserFriendlyError(error, '更新饮水记录失败，请重试'));
+    } finally {
+      waterSavingRef.current = false;
+      if (mountedRef.current) {
+        setWaterSaving(false);
+      }
+    }
+  }, [currentDate, message, patchData]);
 
   const handleTaskCheck = useCallback(async (taskId: string, checked: boolean) => {
     if (pendingTaskIdsRef.current.has(taskId)) return;
@@ -1773,8 +1884,54 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   }, []);
 
   const handleExportJournal = useCallback(() => {
+    setExportPreviewOpen(true);
+  }, []);
+
+  const handleConfirmExportSave = useCallback(() => {
+    setExportPreviewOpen(false);
     void handleExport();
   }, [handleExport]);
+
+  const templateMenuItems = useMemo(
+    () => getAllJournalTemplates(templateStore),
+    [templateStore],
+  );
+
+  const templateContext = useMemo(
+    () => buildJournalTemplateContextFromData(data, currentDate, nowMs),
+    [currentDate, data, nowMs],
+  );
+
+  const journalUndoBanner = useMemo(() => (
+    journalUndoState && journalUndoState.date === currentDate
+      ? {
+          message: journalUndoState.message,
+          onUndo: handleUndoJournalChange,
+          onDismiss: handleDismissJournalUndo,
+        }
+      : null
+  ), [currentDate, handleDismissJournalUndo, handleUndoJournalChange, journalUndoState]);
+
+  const exportPreviewSummary = useMemo<HomeExportPreviewSummary | null>(() => {
+    if (!exportPreviewOpen || !data) return null;
+    const waterRecord = findWaterRecordForDate(data.waterRecords, currentDate);
+    const sleepRecord = dedupeSleepRecordsByDate(
+      data.sleepRecords.filter((item) => !item.deletedAt),
+    ).find((item) => item.date === currentDate);
+    const sleepMinutes = sleepRecord ? resolveNetSleepDurationMinutes(sleepRecord) : 0;
+    const journalText = data.journals[currentDate]?.lifeLog ?? '';
+    return {
+      date: currentDate,
+      title: '每日总结',
+      focusText: buildHomeDuration(totalFocusTime).text,
+      taskText: `${displayRegularTasks.filter((task) => task.status === 'completed').length}/${displayRegularTasks.length} 项`,
+      sleepText: sleepMinutes > 0 ? buildHomeDuration(sleepMinutes).text : '无记录',
+      waterText: `${waterRecord?.amount ?? 0} mL`,
+      journalSnippet: journalText.trim().slice(0, 140),
+      journalChars: journalText.length,
+      sectionVisibility,
+    };
+  }, [currentDate, data, displayRegularTasks, exportPreviewOpen, sectionVisibility, totalFocusTime]);
 
   const dailySummaryExportData = useMemo(
     () => (
@@ -1852,6 +2009,8 @@ const DailySummary: React.FC<DailySummaryProps> = ({
           onSelectYesterday={handleSelectYesterday}
           onSelectPast={handleSelectPast}
           onNavigate={onNavigate}
+          onOpenFocus={onOpenFocus}
+          onOpenHealth={onOpenHealth}
           pendingTaskIds={pendingTaskIds}
           pendingHabitIds={pendingHabitIds}
           onToggleTask={handleToggleTask}
@@ -1860,11 +2019,19 @@ const DailySummary: React.FC<DailySummaryProps> = ({
           onOpenTomorrowPlan={handleOpenTomorrowPlan}
           onSetHabitValue={handleSetHabitValue}
           onIncrementHabit={handleIncrementHabitProp}
+          onSetWaterCups={(cupCount, goalMl) => { void handleSetWaterCups(cupCount, goalMl); }}
+          waterSaving={waterSaving}
           onStartHabitFocus={handleStartHabitFocus}
           onOpenFocusRecord={handleOpenFocusRecord}
           onExportJournal={handleExportJournal}
           exporting={Boolean(exportingDate)}
           onClearJournal={handleClearContent}
+          clearConfirmOpen={clearConfirmOpen}
+          onConfirmClearJournal={handleConfirmClearContent}
+          onCancelClearJournal={handleCancelClearContent}
+          journalUndoBanner={journalUndoBanner}
+          templateMenuItems={templateMenuItems}
+          onQuickApplyTemplate={handleQuickApplyTemplate}
           onOpenJournalTemplate={handleOpenTemplateModal}
           onJournalChange={handleLifeLogChange}
           onFlushJournalSave={flushJournalSave}
@@ -1887,6 +2054,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
           <TomorrowPlanningModal
             visible={isPlanningModalVisible}
             targetDate={logicalTomorrowDate}
+            onOpenTaskManager={onOpenTaskManager ?? (onNavigate ? () => onNavigate('2') : undefined)}
             onCancel={() => {
                 setIsPlanningModalVisible(false);
                 fetchData();
@@ -1951,61 +2119,47 @@ const DailySummary: React.FC<DailySummaryProps> = ({
         ) : null}
       </Suspense>
 
-      <PaperModal
-        title="今日记录模板设置"
+      <HomeTemplateStudioModal
         open={isTemplateModalVisible}
-        subtitle="新的一天开始时自动填充"
-        onBeforeClose={confirmCloseTemplateModal}
-        onClose={closeTemplateModalNow}
-        kind="form"
-        size="wide"
-        width={800}
-        fixedFooter
-        closeLabel="关闭今日记录模板设置"
-        dataTestId="daily-summary-template-paper-modal"
-        footer={[
-          <DSButton key="cancel" intent="solid" mode="secondary" onClick={handleCloseTemplateModal}>
-            取消
-          </DSButton>,
-          <DSButton key="save" onClick={handleSaveTemplate}>
-            保存
-          </DSButton>,
-        ]}
-      >
-        <div className="paper-form-stack">
-        <section className="paper-section-card">
-            <span style={{ color: 'var(--lm-paper-text-secondary)' }}>在此设置今日记录的默认模板。新的一天开始时，今日记录将自动填充此内容。</span>
-        </section>
-        <section className="paper-section-card">
-        <div className="paper-field-preview" style={{ overflow: 'hidden' }}>
-            <Suspense
-              fallback={(
-                <div
-                  data-testid="daily-summary-template-editor-loading"
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    height: 400,
-                    color: 'var(--lm-paper-text-tertiary)',
-                  }}
-                >
-                  <PageLoadingState size={32} />
-                </div>
-              )}
-            >
-              <MarkdownEditor
-                  value={templateContent}
-                  onChange={(val) => setTemplateContent(val || '')}
-                  placeholder="输入每日记录模板内容..."
-                  height={400}
-                  preview="live"
-              />
-            </Suspense>
-        </div>
-        </section>
-        </div>
-      </PaperModal>
+        store={templateStore}
+        context={templateContext}
+        onSaveStore={handleSaveTemplateStore}
+        onApplyTemplate={(tpl) => handleRequestApplyTemplate(tpl, currentDate)}
+        onClose={() => setIsTemplateModalVisible(false)}
+      />
+
+      <HomeTemplateApplyModal
+        open={Boolean(pendingTemplateApply)}
+        templateName={pendingTemplateApply?.name ?? ''}
+        previewText={pendingTemplateApply?.content ?? ''}
+        onAppend={() => {
+          if (!pendingTemplateApply) return;
+          executeApplyTemplate(
+            pendingTemplateApply.name,
+            pendingTemplateApply.content,
+            pendingTemplateApply.targetDate,
+            'append',
+          );
+        }}
+        onReplace={() => {
+          if (!pendingTemplateApply) return;
+          executeApplyTemplate(
+            pendingTemplateApply.name,
+            pendingTemplateApply.content,
+            pendingTemplateApply.targetDate,
+            'replace',
+          );
+        }}
+        onCancel={() => setPendingTemplateApply(null)}
+      />
+
+      <HomeExportPreviewModal
+        open={exportPreviewOpen}
+        summary={exportPreviewSummary}
+        exporting={Boolean(exportingDate)}
+        onConfirmSave={handleConfirmExportSave}
+        onCancel={() => setExportPreviewOpen(false)}
+      />
 
       {/* Hidden Export Component */}
       {showExportContent && dailySummaryExportData && DailySummaryExportComponent && (

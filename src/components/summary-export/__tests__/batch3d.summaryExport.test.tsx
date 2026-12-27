@@ -99,6 +99,9 @@ describe('Batch 3D M3: Summary Export charts & CSS regressions', () => {
       expect(css).not.toMatch(/color-mix\(/i);
       expect(css).toMatch(/\.lm-export-habit-matrix\s*\{[^}]*table-layout:\s*fixed/s);
       expect(css).toMatch(/\.lm-export-habit-matrix\s+td:first-child\s*\{[^}]*overflow-wrap:\s*anywhere/s);
+      expect(css).toMatch(/\.lm-export-habit-matrix--compact\s+th:not\(:first-child\):not\(:last-child\)[^}]*width:\s*44px/s);
+      expect(css).toMatch(/\.lm-export-habit-matrix--compact\s+th:last-child\s*\{[^}]*width:\s*74px/s);
+      expect(css).toMatch(/\.lm-export-habit-matrix--compact\s+th\s*\{[^}]*white-space:\s*nowrap/s);
       expect(css).toMatch(/\.lm-export-sq-tag\s*\{[^}]*max-width:\s*100%[^}]*overflow:\s*hidden[^}]*text-overflow:\s*ellipsis/s);
       expect(css).toMatch(/\.lm-export-meal-card__top\s*\{[^}]*flex-wrap:\s*wrap/s);
       expect(css).toMatch(/\.lm-export-meal-card__meta\s*\{[^}]*max-width:\s*100%[^}]*overflow:\s*hidden[^}]*text-overflow:\s*ellipsis/s);

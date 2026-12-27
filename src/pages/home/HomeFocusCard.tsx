@@ -1,6 +1,7 @@
 import React from 'react';
 
 import { homeV1Assets } from '../../assets/home-v1/homeV1AssetManifest';
+import { FigmaIcon } from '../../components/design-system';
 import HomeCardShell from './HomeCardShell';
 import { buildHomeDuration } from './homeModel';
 import type { HomeFocusView } from './homeModel';
@@ -11,11 +12,12 @@ type HomeFocusCardProps = {
   view: HomeFocusView;
   canRecord: boolean;
   onRecord: () => void;
+  onOpenFocus?: () => void;
 };
 
 const HOME_FOCUS_TICKS = Array.from({ length: 13 }, (_, index) => index * 2);
 
-const HomeFocusCard: React.FC<HomeFocusCardProps> = ({ view, canRecord, onRecord }) => {
+const HomeFocusCard: React.FC<HomeFocusCardProps> = ({ view, canRecord, onRecord, onOpenFocus }) => {
   const showDeltaTrend = (
     view.hasRecords
     && view.yesterdayHasRecords
@@ -40,6 +42,18 @@ const HomeFocusCard: React.FC<HomeFocusCardProps> = ({ view, canRecord, onRecord
       variant="section"
       testId="home-focus-card"
       className="lm-home-card--focus"
+      actions={onOpenFocus ? (
+        <button
+          type="button"
+          className="lm-home-card__jump"
+          data-testid="home-jump-focus-btn"
+          aria-label="前往专注时钟"
+          onClick={onOpenFocus}
+        >
+          <span>专注时钟</span>
+          <FigmaIcon name="chevron-right" size={12} />
+        </button>
+      ) : undefined}
     >
       <div className="lm-home-focus__row">
         <div className="lm-home-focus__value-block">

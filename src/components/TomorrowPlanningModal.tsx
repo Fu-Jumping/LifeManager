@@ -18,6 +18,7 @@ import { isProjectTask } from '../services/projectRules';
 import { getTomorrowPlanTasks } from '../utils/dailySummaryExport';
 import { useLogicalToday } from '../hooks/useLogicalToday';
 import { parseStrictDateInput } from '../utils/logicalDate';
+import { isRegularTaskVisibleOnDate } from '../utils/taskDateVisibility';
 import { patchTask, saveTask, setTaskPlanDate } from '../commands/tasks';
 import { useTransientScrollbar } from '../hooks/useTransientScrollbar';
 import { isImeComposingEvent } from '../utils/interactionGuards';
@@ -57,6 +58,7 @@ interface TomorrowPlanningModalProps {
   onCancel: () => void;
   onSuccess: () => void;
   targetDate?: string;
+  onOpenTaskManager?: () => void;
 }
 
 const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
@@ -64,6 +66,7 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
   onCancel,
   onSuccess,
   targetDate,
+  onOpenTaskManager,
 }) => {
   const { message, modal } = App.useApp();
   const [tasks, setTasks] = useState<Task[]>([]);
@@ -75,6 +78,7 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
   const [showTaskPool, setShowTaskPool] = useState(false);
   const [isAddTaskModalVisible, setIsAddTaskModalVisible] = useState(false);
   const [isSavingTask, setIsSavingTask] = useState(false);
+  const [isCarryingOver, setIsCarryingOver] = useState(false);
   const [pendingTaskIds, setPendingTaskIds] = useState<ReadonlySet<string>>(() => new Set());
   const isSavingTaskRef = useRef(false);
   const pendingTaskIdsRef = useRef<Set<string>>(new Set());
@@ -215,7 +219,7 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
     return undefined;
   }, [isAddTaskModalVisible]);
 
-  const { poolTasks, editableTomorrowTasks, readonlyTomorrowTasks, tomorrowCount } = useMemo(() => {
+  const { poolTasks, editableTomorrowTasks, readonlyTomorrowTasks, tomorrowCount, todayUnfinishedTasks } = useMemo(() => {
     const unifiedTomorrow = getTomorrowPlanTasks({ tasks, taskOccurrences }, planAnchorDate, { startOfWeek });
     const unifiedTomorrowIds = new Set(unifiedTomorrow.map((task) => task.id));
     const editableList: Task[] = [];
@@ -230,6 +234,7 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
     });
 
     const pool: Task[] = [];
+    const carryCandidates: Task[] = [];
     tasks.forEach((task) => {
       if (
         task.deletedAt
@@ -244,6 +249,9 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
 
       if (!unifiedTomorrowIds.has(task.id)) {
         pool.push(task);
+        if (isRegularTaskVisibleOnDate(task, planAnchorDate)) {
+          carryCandidates.push(task);
+        }
       }
     });
 
@@ -252,8 +260,58 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
       editableTomorrowTasks: editableList,
       readonlyTomorrowTasks: readonlyList,
       tomorrowCount: unifiedTomorrow.length,
+      todayUnfinishedTasks: carryCandidates,
     };
   }, [planAnchorDate, startOfWeek, taskOccurrences, tasks]);
+
+  const handleCarryOverTodayUnfinished = async () => {
+    if (isCarryingOver || isWaitingForSettings || todayUnfinishedTasks.length === 0) {
+      return;
+    }
+    const candidates = [...todayUnfinishedTasks];
+    setIsCarryingOver(true);
+    candidates.forEach((task) => pendingTaskIdsRef.current.add(task.id));
+    setPendingTaskIds(new Set(pendingTaskIdsRef.current));
+    let movedCount = 0;
+    let latestTasks: Task[] | null = null;
+    try {
+      for (const task of candidates) {
+        try {
+          const commandResult = task.dateMode === 'range' && !isMultiDayRangeTask(task)
+            ? await patchTask(task.id, (latest) => ({
+              ...latest,
+              dateMode: 'single',
+              planDate: tomorrow,
+              startDate: tomorrow,
+              endDate: undefined,
+            }))
+            : await setTaskPlanDate(task.id, tomorrow);
+          if (commandResult.tasks) {
+            latestTasks = commandResult.tasks;
+          }
+          movedCount += 1;
+        } catch (error) {
+          console.error('Failed to carry over task to tomorrow:', task.id, error);
+        } finally {
+          pendingTaskIdsRef.current.delete(task.id);
+        }
+      }
+      if (latestTasks) {
+        fetchRequestIdRef.current += 1;
+        setTasks(latestTasks);
+      }
+      if (movedCount === candidates.length) {
+        message.success(`已顺延 ${movedCount} 项今日未完成计划到明天`);
+      } else if (movedCount > 0) {
+        message.warning(`已顺延 ${movedCount}/${candidates.length} 项，其余请稍后重试`);
+      } else {
+        message.error('顺延失败，请重试');
+      }
+    } finally {
+      setIsCarryingOver(false);
+      setPendingTaskIds(new Set(pendingTaskIdsRef.current));
+    }
+  };
 
   const handleDragEnd = async (result: DropResult) => {
     const { source, destination, draggableId } = result;
@@ -608,7 +666,7 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
     );
   };
 
-  const hasPendingMutation = pendingTaskIds.size > 0 || isSavingTask;
+  const hasPendingMutation = pendingTaskIds.size > 0 || isSavingTask || isCarryingOver;
 
   return (
     <>
@@ -617,11 +675,45 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
         open={visible}
         subtitle="整理明天任务池与计划"
         closeDisabled={hasPendingMutation}
-        onBeforeClose={() => pendingTaskIdsRef.current.size === 0 && !isSavingTaskRef.current}
+        onBeforeClose={() => pendingTaskIdsRef.current.size === 0 && !isSavingTaskRef.current && !isCarryingOver}
         onClose={onCancel}
         kind="detail"
         size="wide"
-        footer={[
+        footer={(
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%', gap: 8, flexWrap: 'wrap' }}>
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <DSButton
+                key="carry"
+                intent="solid"
+                mode="outlined"
+                icon="refresh"
+                loading={isCarryingOver}
+                disabled={isWaitingForSettings || hasPendingMutation || todayUnfinishedTasks.length === 0}
+                data-testid="tomorrow-plan-carry-btn"
+                onClick={() => { void handleCarryOverTodayUnfinished(); }}
+              >
+                {todayUnfinishedTasks.length > 0
+                  ? `顺延今日未完成 (${todayUnfinishedTasks.length})`
+                  : '顺延今日未完成'}
+              </DSButton>
+              {onOpenTaskManager ? (
+                <DSButton
+                  key="go-tm"
+                  intent="solid"
+                  mode="secondary"
+                  icon="external-link"
+                  disabled={hasPendingMutation}
+                  data-testid="tomorrow-plan-go-tm"
+                  onClick={() => {
+                    if (hasPendingMutation) return;
+                    onCancel();
+                    onOpenTaskManager();
+                  }}
+                >
+                  去任务管理页
+                </DSButton>
+              ) : null}
+            </div>
             <DSButton
               key="close"
               intent="themed"
@@ -635,7 +727,8 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
             >
               完成计划
             </DSButton>
-        ]}
+          </div>
+        )}
         width={showTaskPool ? 900 : 500}
         fixedFooter
         closeLabel="关闭明日计划"

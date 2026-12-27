@@ -69,6 +69,8 @@ interface UserOptionsAiTabProps {
   onToggleShowWebSearchKey: () => void;
   onSaveWebSearchKey: () => void;
   onClearWebSearchKey: () => void;
+  initialAiProviderPreset?: AIProviderPreset;
+  onOpenMemoryCenter?: () => void;
 }
 
 const PROVIDER_DISPLAY_META: Record<AIProviderPreset, { primary: string; secondary: string }> = {
@@ -301,6 +303,8 @@ const UserOptionsAiTab: React.FC<UserOptionsAiTabProps> = ({
   onToggleShowWebSearchKey,
   onSaveWebSearchKey,
   onClearWebSearchKey,
+  initialAiProviderPreset,
+  onOpenMemoryCenter,
 }) => {
   const [showApiKey, setShowApiKey] = useState(false);
   const [clearKeyConfirmOpen, setClearKeyConfirmOpen] = useState(false);
@@ -339,6 +343,11 @@ const UserOptionsAiTab: React.FC<UserOptionsAiTabProps> = ({
     lastValidation: null,
   };
   const providerPreset = ai.providerPreset ?? 'openai';
+  const highlightedPresetMeta = initialAiProviderPreset && initialAiProviderPreset !== providerPreset
+    ? PROVIDER_DISPLAY_META[initialAiProviderPreset]
+    : null;
+  const effectiveWebSearchEnabled = ai.enableWebSearch ?? webSearchConfig.enabled ?? false;
+  const outboundPolicy = ai.outboundPolicy ?? 'query-only';
   const baseUrlValue = ai.baseUrl ?? '';
   const modelValue = ai.model ?? '';
   const replyLength: AIReplyLength = ai.replyLength ?? 'detailed';
@@ -405,8 +414,32 @@ const UserOptionsAiTab: React.FC<UserOptionsAiTabProps> = ({
     >
       <SettingsGroup title="模型接入" hidden={!search.matchesGroup('ai-connection')}>
         <div className="set-block" hidden={!search.matchesItem('ai-provider')}>
-          <div className="field-group" data-testid="ai-provider-field">
+          <div
+            className="field-group"
+            data-testid="ai-provider-field"
+            data-highlighted-preset={initialAiProviderPreset ?? undefined}
+          >
             <label className="field-label" htmlFor="settings-ai-provider">提供商</label>
+            {highlightedPresetMeta && initialAiProviderPreset ? (
+              <div
+                className="status-banner"
+                data-tone="info"
+                data-testid="ai-provider-preset-hint"
+                style={{ marginBottom: 8 }}
+              >
+                <div className="status-banner__copy">
+                  <span>当前推荐前往配置「{highlightedPresetMeta.primary}」（{highlightedPresetMeta.secondary}）。</span>
+                </div>
+                <DSButton
+                  size="sm"
+                  intent="themed"
+                  mode="outlined"
+                  onClick={() => handleProviderChange(initialAiProviderPreset)}
+                >
+                  切换到 {highlightedPresetMeta.primary}
+                </DSButton>
+              </div>
+            ) : null}
             <Select
               id="settings-ai-provider"
               aria-label="提供商"
@@ -664,6 +697,102 @@ const UserOptionsAiTab: React.FC<UserOptionsAiTabProps> = ({
         />
 
         <SettingsRow
+          name="自动执行低风险修改"
+          description="允许直接完成可撤销的日常小改动，重要修改仍需确认"
+          htmlFor="settings-sw-ai-auto-low-risk"
+          hidden={!search.matchesItem('ai-auto-low-risk')}
+          control={(
+            <DSSwitch
+              id="settings-sw-ai-auto-low-risk"
+              aria-label="自动执行低风险修改"
+              data-testid="ai-settings-auto-low-risk"
+              checked={ai.autoLowRiskWrites !== false}
+              onChange={(autoLowRiskWrites) => onCommit({
+                ai: { autoLowRiskWrites },
+              }, { immediate: true })}
+            />
+          )}
+        />
+
+        <SettingsRow
+          name="允许 AI 读取本机记录"
+          description="允许对话按需查询任务、习惯、专注、健康与日程信息"
+          htmlFor="settings-sw-ai-local-read"
+          hidden={!search.matchesItem('ai-local-read')}
+          control={(
+            <DSSwitch
+              id="settings-sw-ai-local-read"
+              aria-label="允许 AI 读取本机记录"
+              data-testid="ai-settings-local-read"
+              checked={ai.allowLocalRecordsRead !== false}
+              onChange={(allowLocalRecordsRead) => onCommit({
+                ai: { allowLocalRecordsRead },
+              }, { immediate: true })}
+            />
+          )}
+        />
+
+        <SettingsRow
+          name="笔记库仅允许只读"
+          description="开启后 AI 只可检索阅读笔记，不能新建或修改笔记文件"
+          htmlFor="settings-sw-ai-notes-readonly"
+          hidden={!search.matchesItem('ai-notes-readonly')}
+          control={(
+            <DSSwitch
+              id="settings-sw-ai-notes-readonly"
+              aria-label="笔记库仅允许只读"
+              data-testid="ai-settings-notes-readonly"
+              checked={ai.notesReadOnly === true}
+              onChange={(notesReadOnly) => onCommit({
+                ai: { notesReadOnly },
+              }, { immediate: true })}
+            />
+          )}
+        />
+
+        <SettingsRow
+          name="联网外发数据策略"
+          description="控制开启联网搜索时允许发往外部搜索接口的内容范围"
+          stackNarrow
+          hidden={!search.matchesItem('ai-outbound-policy')}
+          control={(
+            <SettingsSegmentedRadio
+              name="lm-opt-ai-outbound-policy"
+              ariaLabel="联网外发数据策略"
+              testId="ai-settings-outbound-policy"
+              options={[
+                { value: 'local-only', label: '仅本地' },
+                { value: 'query-only', label: '仅搜索词' },
+                { value: 'confirm-local', label: '发前确认' },
+              ]}
+              value={outboundPolicy}
+              onChange={(nextPolicy) => onCommit({
+                ai: { outboundPolicy: nextPolicy },
+              }, { immediate: true })}
+            />
+          )}
+        />
+
+        {onOpenMemoryCenter ? (
+          <SettingsRow
+            name="个人画像与记忆中心"
+            description="查看、管理或清理 AI 记住的偏好与对话记忆"
+            hidden={!search.matchesItem('ai-memory-center')}
+            control={(
+              <DSButton
+                intent="solid"
+                mode="outlined"
+                icon="memory-stack"
+                data-testid="ai-settings-open-memory-center"
+                onClick={onOpenMemoryCenter}
+              >
+                打开记忆中心
+              </DSButton>
+            )}
+          />
+        ) : null}
+
+        <SettingsRow
           name="默认回复篇幅"
           description={REPLY_LENGTH_DESC[replyLength]}
           stackNarrow
@@ -699,8 +828,10 @@ const UserOptionsAiTab: React.FC<UserOptionsAiTabProps> = ({
                 id="settings-sw-web-search"
                 aria-label="启用联网搜索"
                 data-testid="ai-web-search-enabled"
-                checked={webSearchConfig.enabled}
-                onChange={(enabled) => onCommit(null, {
+                checked={effectiveWebSearchEnabled}
+                onChange={(enabled) => onCommit({
+                  ai: { enableWebSearch: enabled },
+                }, {
                   immediate: true,
                   webSearchPatch: { enabled, provider: 'tavily' },
                 })}
