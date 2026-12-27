@@ -1597,6 +1597,13 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
                 数据概览：任务 {summary.tasks} 项 · 习惯 {summary.habits} 项 · 日记 {summary.journals} 篇 · 专注 {summary.focusLogs} 条 · 长期记忆 {summary.memoryItems} 条 · 笔记 {summary.notesFiles} 个
               </div>
             ) : null}
+            {inspection.kind === 'zip' &&
+            !inspection.includesNotes &&
+            !inspection.warnings.some((w) => w.includes('不包含笔记')) ? (
+              <div style={{ color: 'var(--lm-paper-warn-strong)' }}>
+                此备份不含笔记文件，恢复后会保留当前本机笔记不删除。
+              </div>
+            ) : null}
             {inspection.warnings.length > 0 ? (
               <div style={{ color: 'var(--lm-paper-warn-strong)' }}>
                 注意：{inspection.warnings.map((w) => toBackupUserWarning(w)).filter(Boolean).join('；')}

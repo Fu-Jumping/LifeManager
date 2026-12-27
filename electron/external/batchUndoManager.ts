@@ -10,7 +10,10 @@ import type {
   FocusDeferralItem,
 } from '../../src/shared/externalAgentTypes';
 import type { DBData } from '../../src/types';
-import { executeAgentUndoToken } from '../ai/tools/agentUndo';
+import {
+  applyAgentUndoTokenToDraft,
+  executeAgentUndoToken,
+} from '../ai/tools/agentUndo';
 import {
   NOTES_META_DIR,
   NOTES_META_FILE,
@@ -955,36 +958,20 @@ export const createBatchUndoManager = (
         (entry) => parseUndoTokenDomain(entry.undoToken!) === 'memoryItems',
       );
 
-      // 1. 若存在 getDBData + mutateDB，先在内存副本上原子预演全部 DB 域撤销并校验指纹；
-      // 任何失败或异常都会在触碰磁盘/记忆/笔记前立即中止，确保零副作用。
-      let stagedDraft: DBData | null = null;
-      const stagedChangedKeys = new Set<keyof DBData>();
+      // 1. 若存在 getDBData + mutateDB，先在内存副本上做只读预演校验指纹；
+      // 预演副本用完即弃，绝不跨异步 I/O 缓存并在第 4 步整表覆写主库（LM-003）。
       if (dbEntries.length > 0 && deps.getDBData && deps.mutateDB) {
-        stagedDraft = structuredClone(deps.getDBData());
-        const stagedMutateDB: NonNullable<BatchUndoManagerDeps['mutateDB']> = async (mutator) => {
-          const { changedKeys, result } = mutator(stagedDraft!);
-          for (const key of changedKeys) {
-            stagedChangedKeys.add(key);
-          }
-          return result;
-        };
-
+        const preflightDraft = structuredClone(deps.getDBData());
+        const preflightNowIso = now();
         for (const entry of dbEntries) {
-          let undoRes: Awaited<ReturnType<typeof executeAgentUndoToken>>;
+          let undoRes: ReturnType<typeof applyAgentUndoTokenToDraft>;
           try {
-            undoRes = await executeAgentUndoToken(
-              {
-                undoToken: entry.undoToken!,
-                summary: entry.summary,
-                force: effectiveForce,
-              },
-              {
-                mutateDB: stagedMutateDB,
-                memoryRepo,
-                getNotesRoot: deps.getNotesRoot,
-                ftsRepo,
-                now,
-              },
+            undoRes = applyAgentUndoTokenToDraft(
+              preflightDraft,
+              entry.undoToken!,
+              preflightNowIso,
+              entry.summary,
+              { force: effectiveForce },
             );
           } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
@@ -1001,7 +988,7 @@ export const createBatchUndoManager = (
               batchId,
               ...(undoRes.conflict ? { conflict: true } : {}),
               errorCode: undoRes.conflict ? 'POST_BATCH_CONFLICT' : 'TOKEN_UNDO_FAILED',
-              errorMessage: undoRes.message,
+              errorMessage: undoRes.conflictMessage ?? undoRes.message,
             };
           }
         }
@@ -1125,84 +1112,60 @@ export const createBatchUndoManager = (
           }
         }
 
-        // 4. 所有 nonDbEntries 成功后再提交 dbEntries（内存预演草稿或无 getDBData 时的兜底循环）。
+        // 4. 所有 nonDbEntries 成功后再在单次写锁内针对实时 draft 原子重放全部 dbEntries，
+        // 避免跨异步 I/O 的过期整表副本覆盖并发新写入（LM-003）。
         if (dbEntries.length > 0) {
-          if (stagedDraft && deps.mutateDB) {
-            if (stagedChangedKeys.size > 0) {
-              const changedKeyList = Array.from(stagedChangedKeys);
-              try {
-                await deps.mutateDB((draft) => {
-                  for (const key of changedKeyList) {
-                    (draft as unknown as Record<string, unknown>)[key] = (
-                      stagedDraft as unknown as Record<string, unknown>
-                    )[key];
-                  }
-                  return { changedKeys: changedKeyList, result: undefined };
-                });
-                anyDbCommitted = true;
-              } catch (error) {
-                const baseMsg = error instanceof Error ? error.message : String(error);
-                const compWarnings = await compensateNonDbChanges();
-                const combinedMessage = compWarnings.length > 0
-                  ? `${baseMsg}；${compWarnings.join('；')}`
-                  : baseMsg;
-                return {
-                  ok: false,
-                  batchId,
-                  ...(compWarnings.length > 0 ? { warnings: compWarnings } : {}),
-                  errorCode: 'TOKEN_UNDO_FAILED',
-                  errorMessage: combinedMessage,
-                };
-              }
+          class BatchDbReplayAbortError extends Error {
+            readonly conflict: boolean;
+            constructor(message: string, conflict: boolean) {
+              super(message);
+              this.name = 'BatchDbReplayAbortError';
+              this.conflict = conflict;
             }
-          } else {
-            for (const entry of dbEntries) {
-              let undoRes: Awaited<ReturnType<typeof executeAgentUndoToken>>;
-              try {
-                undoRes = await executeAgentUndoToken(
-                  {
-                    undoToken: entry.undoToken!,
-                    summary: entry.summary,
-                    force: effectiveForce,
-                  },
-                  {
-                    mutateDB: safeMutateDB,
-                    memoryRepo,
-                    getNotesRoot: deps.getNotesRoot,
-                    ftsRepo,
-                    now,
-                  },
+          }
+          const replayNowIso = now();
+          try {
+            await safeMutateDB((draft) => {
+              const changedKeySet = new Set<keyof DBData>();
+              for (const entry of dbEntries) {
+                const undoRes = applyAgentUndoTokenToDraft(
+                  draft,
+                  entry.undoToken!,
+                  replayNowIso,
+                  entry.summary,
+                  { force: effectiveForce },
                 );
-              } catch (error) {
-                const baseMsg = error instanceof Error ? error.message : String(error);
-                const compWarnings = await compensateNonDbChanges();
-                const combinedMessage = compWarnings.length > 0
-                  ? `${baseMsg}；${compWarnings.join('；')}`
-                  : baseMsg;
-                return {
-                  ok: false,
-                  batchId,
-                  ...(compWarnings.length > 0 ? { warnings: compWarnings } : {}),
-                  errorCode: 'TOKEN_UNDO_FAILED',
-                  errorMessage: combinedMessage,
-                };
+                if (!undoRes.ok) {
+                  throw new BatchDbReplayAbortError(
+                    undoRes.conflictMessage ?? undoRes.message,
+                    Boolean(undoRes.conflict),
+                  );
+                }
+                for (const key of undoRes.changedKeys) {
+                  changedKeySet.add(key);
+                }
               }
-              if (!undoRes.ok) {
-                const compWarnings = await compensateNonDbChanges();
-                const combinedMessage = compWarnings.length > 0
-                  ? `${undoRes.message}；${compWarnings.join('；')}`
-                  : undoRes.message;
-                return {
-                  ok: false,
-                  batchId,
-                  ...(undoRes.conflict ? { conflict: true } : {}),
-                  ...(compWarnings.length > 0 ? { warnings: compWarnings } : {}),
-                  errorCode: undoRes.conflict ? 'POST_BATCH_CONFLICT' : 'TOKEN_UNDO_FAILED',
-                  errorMessage: combinedMessage,
-                };
-              }
-              anyDbCommitted = true;
-            }
+              return {
+                changedKeys: Array.from(changedKeySet),
+                result: undefined,
+              };
+            });
+            anyDbCommitted = true;
+          } catch (error) {
+            const isConflictAbort = error instanceof BatchDbReplayAbortError && error.conflict;
+            const baseMsg = error instanceof Error ? error.message : String(error);
+            const compWarnings = await compensateNonDbChanges();
+            const combinedMessage = compWarnings.length > 0
+              ? `${baseMsg}；${compWarnings.join('；')}`
+              : baseMsg;
+            return {
+              ok: false,
+              batchId,
+              ...(isConflictAbort ? { conflict: true } : {}),
+              ...(compWarnings.length > 0 ? { warnings: compWarnings } : {}),
+              errorCode: isConflictAbort ? 'POST_BATCH_CONFLICT' : 'TOKEN_UNDO_FAILED',
+              errorMessage: combinedMessage,
+            };
           }
         }
       } finally {

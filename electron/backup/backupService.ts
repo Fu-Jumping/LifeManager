@@ -1767,6 +1767,7 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
         notesFiles: collectedNotes.notesFiles,
       });
 
+      const effectiveNotesMode = options.notesMode ?? 'all';
       const manifest: BackupManifest = {
         formatVersion: BACKUP_FORMAT_VERSION,
         appVersion: deps.getAppVersion(),
@@ -1774,6 +1775,7 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
         storageBackend,
         schemaVersion,
         secretsExcluded: true,
+        notesIncluded: effectiveNotesMode !== 'none',
         sourceNotesRootHint: notesRoot,
         summary,
         entries: entryDigests,
@@ -2064,6 +2066,21 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
             kind: 'zip',
             filePath: resolvedPath,
             error: `备份数据库版本（v${manifest.schemaVersion}）高于当前应用支持版本（v${SCHEMA_VERSION}），请先升级应用`,
+            includesNotes: false,
+            includesPrefs: false,
+            secretsExcluded: true,
+            warnings: [],
+          },
+        };
+      }
+
+      if (manifest.notesIncluded !== undefined && typeof manifest.notesIncluded !== 'boolean') {
+        return {
+          inspection: {
+            valid: false,
+            kind: 'zip',
+            filePath: resolvedPath,
+            error: 'manifest.json 中的 notesIncluded 字段无效',
             includesNotes: false,
             includesPrefs: false,
             secretsExcluded: true,
@@ -2421,10 +2438,14 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
         }
       }
 
-      const includesNotes = [...zipIndex.entries.keys()].some((name) => name.startsWith('notes/'));
+      const hasNoteEntries = [...zipIndex.entries.keys()].some((name) => name.startsWith('notes/'));
+      const includesNotes = manifest.notesIncluded !== false && hasNoteEntries;
       const warnings: string[] = [];
       if (manifest.storageBackend === 'json') {
         warnings.push('此备份来自旧版 JSON 存储模式，不包含 AI 画像与离散记忆表。');
+      }
+      if (!includesNotes) {
+        warnings.push('此备份压缩包不包含笔记文件，恢复时将保留当前本机笔记不删除。');
       }
 
       const currentNotesRoot = path.resolve(await deps.getNotesRoot());
@@ -2511,6 +2532,7 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
         }
       }
       if (
+        includesNotes &&
         typeof manifest.sourceNotesRootHint === 'string' &&
         manifest.sourceNotesRootHint.trim().length > 0 &&
         path.resolve(manifest.sourceNotesRootHint) !== currentNotesRoot
@@ -2607,25 +2629,28 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
       let inspectedNotesBytes = 0;
       let inspectedMediaBytes = 0;
 
+      const shouldRestoreNotes = inspection.kind === 'zip' && inspection.includesNotes;
       if (inspection.kind === 'zip') {
         const zipIndex = inspected.zipIndex!;
-        notesRootForRollback = notesRoot;
-        const seenPreparedLower = new Map<string, string>();
-        for (const [entryName, meta] of zipIndex.entries.entries()) {
-          if (entryName.startsWith('notes/')) {
-            const relPosix = entryName.slice('notes/'.length).replace(/\\/g, '/');
-            const lowerRel = relPosix.toLowerCase();
-            const conflict = seenPreparedLower.get(lowerRel);
-            if (conflict !== undefined) {
-              throw new Error(
-                `备份压缩包中存在仅大小写不同的冲突笔记路径（${conflict} 与 ${entryName}），已中止恢复`,
-              );
+        if (shouldRestoreNotes) {
+          notesRootForRollback = notesRoot;
+          const seenPreparedLower = new Map<string, string>();
+          for (const [entryName, meta] of zipIndex.entries.entries()) {
+            if (entryName.startsWith('notes/')) {
+              const relPosix = entryName.slice('notes/'.length).replace(/\\/g, '/');
+              const lowerRel = relPosix.toLowerCase();
+              const conflict = seenPreparedLower.get(lowerRel);
+              if (conflict !== undefined) {
+                throw new Error(
+                  `备份压缩包中存在仅大小写不同的冲突笔记路径（${conflict} 与 ${entryName}），已中止恢复`,
+                );
+              }
+              seenPreparedLower.set(lowerRel, entryName);
+              const destPath = validateBackupNoteEntryPath(entryName, notesRoot);
+              preparedNoteWrites.push({ entryName, meta, destPath, relPosix });
+              overwriteTargetRelLowerSet.add(lowerRel);
+              inspectedNotesBytes += meta.uncompressedSize;
             }
-            seenPreparedLower.set(lowerRel, entryName);
-            const destPath = validateBackupNoteEntryPath(entryName, notesRoot);
-            preparedNoteWrites.push({ entryName, meta, destPath, relPosix });
-            overwriteTargetRelLowerSet.add(lowerRel);
-            inspectedNotesBytes += meta.uncompressedSize;
           }
         }
 
@@ -2696,7 +2721,7 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
           '应用数据目录',
         );
       }
-      if (inspection.kind === 'zip') {
+      if (shouldRestoreNotes) {
         await checkDiskSpaceForBackup(
           notesRoot,
           inspectedNotesBytes + 4 * 1024 * 1024,
@@ -2704,9 +2729,11 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
         );
       }
 
-      if (inspection.kind === 'zip') {
-        // T04-06: 在破坏性写入前预检笔记目录及托管媒体目录写删权限，避免中途因文件锁定/只读进入撕裂状态。
+      if (shouldRestoreNotes) {
+        // T04-06: 在破坏性写入前预检笔记目录写删权限，避免中途因文件锁定/只读进入撕裂状态。
         await precheckNotesDirWritableForRestore(notesRoot, preparedNoteWrites);
+      }
+      if (inspection.kind === 'zip') {
         // 媒体目录恢复保持增量覆盖/写入语义，避免误删本机其余未打包媒体文件。
         if (mediaRootForRollback && preparedMediaWrites.length > 0) {
           await precheckMediaDirWritableForRestore(mediaRootForRollback, preparedMediaWrites);
@@ -2728,7 +2755,7 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
           throw new Error(`创建恢复前安全快照失败，已中止恢复：${message}`);
         }
 
-        if (inspection.kind === 'json') {
+        if (!shouldRestoreNotes) {
           try {
             await exportBackupPackageInternal({
               targetPath: preRestoreBackupPath,
@@ -2738,7 +2765,9 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
             });
             preRestoreBackupCreated = true;
             warnings.push(
-              '当前笔记目录文件数或体积超出单包上限，恢复前安全快照仅包含数据库与偏好设置（纯 JSON 恢复不会修改笔记目录）。',
+              inspection.kind === 'json'
+                ? '当前笔记目录文件数或体积超出单包上限，恢复前安全快照仅包含数据库与偏好设置（纯 JSON 恢复不会修改笔记目录）。'
+                : '当前笔记目录文件数或体积超出单包上限，恢复前安全快照仅包含数据库与偏好设置（本次恢复不会修改当前笔记目录）。',
             );
           } catch (fallbackError) {
             const message = fallbackError instanceof Error ? fallbackError.message : String(fallbackError);
@@ -2844,19 +2873,21 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
         }
       } else {
         const zipIndex = inspected.zipIndex!;
-        const activeNotesRoot = notesRootForRollback!;
 
-        stagedRollbackNotesDir = path.join(tempDir, 'staged-rollback-notes');
-        stagedRollbackNoteRelPaths = await stageAffectedNotesToDir(
-          activeNotesRoot,
-          stagedRollbackNotesDir,
-          overwriteTargetRelLowerSet,
-        );
-        for (const { destPath, relPosix } of preparedNoteWrites) {
-          const isManagedByDeletePass =
-            relPosix === NOTES_META_POSIX_PATH || isMarkdownFileName(path.basename(relPosix));
-          if (!isManagedByDeletePass && !(await pathExists(destPath))) {
-            newlyCreatedNonMdDestPaths.push(destPath);
+        if (shouldRestoreNotes && notesRootForRollback) {
+          const activeNotesRoot = notesRootForRollback;
+          stagedRollbackNotesDir = path.join(tempDir, 'staged-rollback-notes');
+          stagedRollbackNoteRelPaths = await stageAffectedNotesToDir(
+            activeNotesRoot,
+            stagedRollbackNotesDir,
+            overwriteTargetRelLowerSet,
+          );
+          for (const { destPath, relPosix } of preparedNoteWrites) {
+            const isManagedByDeletePass =
+              relPosix === NOTES_META_POSIX_PATH || isMarkdownFileName(path.basename(relPosix));
+            if (!isManagedByDeletePass && !(await pathExists(destPath))) {
+              newlyCreatedNonMdDestPaths.push(destPath);
+            }
           }
         }
 
@@ -2923,18 +2954,21 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
           }
         }
 
-        await fs.mkdir(activeNotesRoot, { recursive: true });
-        notesMutated = true;
-        await deleteExistingNotesFiles(activeNotesRoot);
+        if (shouldRestoreNotes && notesRootForRollback) {
+          const activeNotesRoot = notesRootForRollback;
+          await fs.mkdir(activeNotesRoot, { recursive: true });
+          notesMutated = true;
+          await deleteExistingNotesFiles(activeNotesRoot);
 
-        for (const { meta, destPath, relPosix } of preparedNoteWrites) {
-          await fs.mkdir(path.dirname(destPath), { recursive: true });
-          if (relPosix === NOTES_META_POSIX_PATH) {
-            const metaBuf = await extractZipEntryToBuffer(inspection.filePath, meta, zipLimits);
-            const transformedMeta = transformNoteMetaDocKeys(metaBuf.toString('utf-8'), false);
-            await atomicWriteFileSafe(destPath, transformedMeta);
-          } else {
-            await extractZipEntryToFile(inspection.filePath, meta, destPath, zipLimits);
+          for (const { meta, destPath, relPosix } of preparedNoteWrites) {
+            await fs.mkdir(path.dirname(destPath), { recursive: true });
+            if (relPosix === NOTES_META_POSIX_PATH) {
+              const metaBuf = await extractZipEntryToBuffer(inspection.filePath, meta, zipLimits);
+              const transformedMeta = transformNoteMetaDocKeys(metaBuf.toString('utf-8'), false);
+              await atomicWriteFileSafe(destPath, transformedMeta);
+            } else {
+              await extractZipEntryToFile(inspection.filePath, meta, destPath, zipLimits);
+            }
           }
         }
 

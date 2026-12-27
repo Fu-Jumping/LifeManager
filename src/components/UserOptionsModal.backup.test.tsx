@@ -307,4 +307,52 @@ describe('UserOptionsModal 本地完整备份与恢复', () => {
     expect(screen.queryByText(/SHA-256/)).toBeNull();
     expect(backupRestorePackageMock).not.toHaveBeenCalled();
   }, LAZY_TAB_TIMEOUT_MS);
+
+  it('LM-001: 无笔记的 zip 备份在确认框中明确提示保留当前本机笔记', async () => {
+    backupPickAndInspectMock.mockResolvedValue({
+      valid: true,
+      kind: 'zip',
+      filePath: 'D:\\Backups\\db-only.zip',
+      exportedAt: '2026-12-27T04:00:00.000Z',
+      appVersion: '2.3.0',
+      schemaVersion: 2,
+      storageBackend: 'sqlite',
+      summary: {
+        tasks: 3,
+        habits: 1,
+        journals: 2,
+        focusLogs: 4,
+        weeklyReviews: 0,
+        aiChatSessions: 1,
+        userProfileFields: 0,
+        memoryItems: 0,
+        notesFiles: 0,
+      },
+      includesNotes: false,
+      includesPrefs: true,
+      secretsExcluded: true,
+      warnings: [],
+    });
+
+    render(
+      <AntdApp>
+        <UserOptionsModal visible onClose={() => {}} initialTab="data" />
+      </AntdApp>,
+    );
+
+    const pickBtn = await screen.findByRole(
+      'button',
+      { name: /选择备份文件/ },
+      { timeout: LAZY_TAB_TIMEOUT_MS },
+    );
+    fireEvent.click(pickBtn);
+
+    await waitFor(() => {
+      expect(screen.getAllByRole('dialog').length).toBeGreaterThan(1);
+    });
+    const dialogs = screen.getAllByRole('dialog');
+    const confirmDialog = dialogs[dialogs.length - 1] as HTMLElement;
+    expect(within(confirmDialog).getByText(/此备份不含笔记文件，恢复后会保留当前本机笔记不删除/)).toBeInTheDocument();
+    fireEvent.click(within(confirmDialog).getByRole('button', { name: /取\s*消/ }));
+  }, LAZY_TAB_TIMEOUT_MS);
 });

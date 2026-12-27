@@ -11,9 +11,12 @@ export type NotesPathSecurityOutcome =
 const toPosixRelative = (relativeNative: string): string =>
   relativeNative.split(path.sep).join('/');
 
+const isRelativePathOutside = (relativePath: string): boolean =>
+  relativePath === '..' || relativePath.startsWith(`..${path.sep}`) || path.isAbsolute(relativePath);
+
 export const isWithinRealRoot = (realTarget: string, realRoot: string): boolean => {
   const rel = path.relative(realRoot, realTarget);
-  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+  return rel === '' || !isRelativePathOutside(rel);
 };
 
 /**
@@ -46,7 +49,7 @@ export const assertNoSymlinkSegments = async (
   candidatePath: string,
 ): Promise<NotesPathSecurityOutcome> => {
   const relNative = path.relative(resolvedRoot, candidatePath);
-  if (relNative.startsWith('..') || path.isAbsolute(relNative)) {
+  if (isRelativePathOutside(relNative)) {
     return { ok: false, reason: '路径越界：目标不在笔记根目录内' };
   }
   if (!relNative) {

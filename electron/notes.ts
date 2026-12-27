@@ -1743,6 +1743,74 @@ export const setupNotesHandlers = (options?: SetupNotesHandlersOptions) => {
     }
   };
 
+  const isRelPathOutside = (relativePath: string): boolean =>
+    relativePath === '..' || relativePath.startsWith(`..${path.sep}`) || path.isAbsolute(relativePath);
+
+  const assertSafeNotePathTarget = async (
+    root: string,
+    candidatePath: string,
+    options?: { allowRoot?: boolean; allowConflictBackup?: boolean },
+  ): Promise<string> => {
+    const resolvedRoot = path.resolve(root);
+    const resolvedCandidate = path.resolve(candidatePath);
+    const symlinkCheck = await assertNoSymlinkSegments(resolvedRoot, resolvedCandidate);
+    if (!symlinkCheck.ok) {
+      throw createNotesError('INVALID_PATH', symlinkCheck.reason);
+    }
+    const realRoot = await fs.realpath(resolvedRoot).catch(() => resolvedRoot);
+    let targetLstat: Awaited<ReturnType<typeof fs.lstat>> | null = null;
+    try {
+      targetLstat = await fs.lstat(resolvedCandidate);
+    } catch (error) {
+      const code = (error as { code?: string } | null)?.code;
+      if (code !== 'ENOENT' && code !== 'ENOTDIR') {
+        throw createNotesError('INVALID_PATH', '无法安全校验目标路径权限，已拒绝访问');
+      }
+    }
+    if (targetLstat) {
+      if (typeof targetLstat.isSymbolicLink === 'function' && targetLstat.isSymbolicLink()) {
+        throw createNotesError('INVALID_PATH', '检测到符号链接路径，已拒绝访问');
+      }
+      const realTarget = await fs.realpath(resolvedCandidate);
+      assertNotRootOrInternalNotePath(realTarget, realRoot, options);
+      if (!options?.allowConflictBackup) {
+        const safeCheck = assertRealRelativePathSafe(realRoot, realTarget);
+        if (!safeCheck.ok) {
+          throw createNotesError('INVALID_PATH', safeCheck.reason);
+        }
+      }
+      return realTarget;
+    }
+
+    // 目标尚不存在时，复核其最深已存在父目录的真实路径也在根内且不落入隐藏目录
+    let cursor = path.dirname(resolvedCandidate);
+    while (!isRelPathOutside(path.relative(resolvedRoot, cursor)) && cursor !== resolvedRoot) {
+      const parentStat = await fs.lstat(cursor).catch((err) => {
+        const code = (err as { code?: string } | null)?.code;
+        if (code === 'ENOENT' || code === 'ENOTDIR') return null;
+        throw createNotesError('INVALID_PATH', '无法安全校验父目录权限，已拒绝访问');
+      });
+      if (parentStat) {
+        if (typeof parentStat.isSymbolicLink === 'function' && parentStat.isSymbolicLink()) {
+          throw createNotesError('INVALID_PATH', '检测到符号链接路径，已拒绝访问');
+        }
+        const realParent = await fs.realpath(cursor);
+        assertNotRootOrInternalNotePath(realParent, realRoot, { allowRoot: true });
+        if (!options?.allowConflictBackup) {
+          const safeParentCheck = assertRealRelativePathSafe(realRoot, realParent);
+          if (!safeParentCheck.ok) {
+            throw createNotesError('INVALID_PATH', safeParentCheck.reason);
+          }
+        }
+        break;
+      }
+      const nextParent = path.dirname(cursor);
+      if (nextParent === cursor) break;
+      cursor = nextParent;
+    }
+    return resolvedCandidate;
+  };
+
   registerHandle('notes:read-file', async (event, filePath: string) => {
     try {
       assertNotesReadSender(event, 'notes:read-file', true);
@@ -1754,6 +1822,7 @@ export const setupNotesHandlers = (options?: SetupNotesHandlersOptions) => {
       assertNotRootOrInternalNotePath(safePath, root);
       validateRelativeNoteSegments(safePath, root);
       const fileData = await runInNotesRootQueue(root, async () => {
+        await assertSafeNotePathTarget(root, safePath);
         const stat = await fs.stat(safePath).catch(() => null);
         if (stat && typeof stat.isFile === 'function' && !stat.isFile()) {
           throw createNotesError('INVALID_PATH', '目标不是有效的笔记文件');
@@ -1798,6 +1867,7 @@ export const setupNotesHandlers = (options?: SetupNotesHandlersOptions) => {
         return await runInNotesRootQueue(root, async () => {
           assertNoExternalWriteLease('notes:write-file');
           assertNoBackupInFlight();
+          await assertSafeNotePathTarget(root, safePath);
           await assertWritableNoteTarget(safePath);
 
           const diskRaw = await fs.readFile(safePath);
@@ -1866,6 +1936,7 @@ export const setupNotesHandlers = (options?: SetupNotesHandlersOptions) => {
       await runInNotesRootQueue(root, async () => {
         assertNoExternalWriteLease('notes:create');
         assertNoBackupInFlight();
+        await assertSafeNotePathTarget(root, safeTargetPath);
         if (type === 'directory') {
           if (await pathExists(safeTargetPath)) {
             throw createNotesError('TARGET_ALREADY_EXISTS', '目标文件夹已存在');
@@ -1898,6 +1969,8 @@ export const setupNotesHandlers = (options?: SetupNotesHandlersOptions) => {
       await runInNotesRootQueue(root, async () => {
         assertNoExternalWriteLease('notes:rename');
         assertNoBackupInFlight();
+        await assertSafeNotePathTarget(root, safeOldPath);
+        await assertSafeNotePathTarget(root, safeNewPath);
         const sourceStat = await fs.stat(safeOldPath).catch(() => null);
         if (sourceStat && !sourceStat.isDirectory() && !isMarkdownFileName(safeNewPath)) {
           throw createNotesError('INVALID_PATH', '笔记文件必须使用 .md 扩展名');
@@ -1939,6 +2012,7 @@ export const setupNotesHandlers = (options?: SetupNotesHandlersOptions) => {
       return await runInNotesRootQueue(root, async () => {
         assertNoExternalWriteLease('notes:delete');
         assertNoBackupInFlight();
+        await assertSafeNotePathTarget(root, safePath);
         const deletingStat = await fs.stat(safePath).catch(() => null);
         const isDir = deletingStat?.isDirectory() ?? false;
         const undoToken = deletingStat
@@ -2482,17 +2556,19 @@ export const setupNotesHandlers = (options?: SetupNotesHandlersOptions) => {
       const realSourceDir = await fs.realpath(resolvedSourceDir).catch(() => resolvedSourceDir);
       const realTargetDir = await fs.realpath(resolvedTargetDir).catch(() => resolvedTargetDir);
       const targetRelToSource = path.relative(realSourceDir, realTargetDir);
-      if (!targetRelToSource.startsWith('..') && !path.isAbsolute(targetRelToSource)) {
+      if (!isRelPathOutside(targetRelToSource)) {
         throw createNotesError('INVALID_MOVE_TARGET', '不能将文件夹导入到其自身或子目录中');
       }
 
       const folderBaseName = validateNoteSegmentName(path.basename(resolvedSourceDir));
-      const importRootDest = path.join(resolvedTargetDir, folderBaseName);
+      const importRootDest = resolvePathInRoot(path.join(resolvedTargetDir, folderBaseName), root);
       assertNotRootOrInternalNotePath(importRootDest, root);
 
       return await runInNotesRootQueue(root, async () => {
         assertNoExternalWriteLease('notes:import-folder');
         assertNoBackupInFlight();
+        await assertSafeNotePathTarget(root, resolvedTargetDir, { allowRoot: true });
+        await assertSafeNotePathTarget(root, importRootDest);
         await fs.mkdir(importRootDest, { recursive: true });
         const importedPaths: string[] = [];
         let skippedCount = 0;
@@ -2509,7 +2585,7 @@ export const setupNotesHandlers = (options?: SetupNotesHandlersOptions) => {
             return;
           }
           const relToSource = path.relative(realSourceDir, realDir);
-          if (relToSource.startsWith('..') || path.isAbsolute(relToSource)) {
+          if (isRelPathOutside(relToSource)) {
             skippedCount += 1;
             return;
           }
@@ -2544,7 +2620,7 @@ export const setupNotesHandlers = (options?: SetupNotesHandlersOptions) => {
               continue;
             }
             const entryRelToSource = path.relative(realSourceDir, realEntry);
-            if (entryRelToSource.startsWith('..') || path.isAbsolute(entryRelToSource)) {
+            if (isRelPathOutside(entryRelToSource)) {
               skippedCount += 1;
               continue;
             }
@@ -2558,7 +2634,9 @@ export const setupNotesHandlers = (options?: SetupNotesHandlersOptions) => {
             }
 
             if (lstat.isDirectory()) {
-              const nextDestDir = path.join(destDir, safeSeg);
+              const nextDestDir = resolvePathInRoot(path.join(destDir, safeSeg), root);
+              assertNotRootOrInternalNotePath(nextDestDir, root);
+              await assertSafeNotePathTarget(root, nextDestDir);
               await fs.mkdir(nextDestDir, { recursive: true });
               await walkImport(srcEntry, nextDestDir, depth + 1);
               continue;
@@ -2579,11 +2657,15 @@ export const setupNotesHandlers = (options?: SetupNotesHandlersOptions) => {
               continue;
             }
             const content = decodeMarkdownBuffer(raw);
+            await assertSafeNotePathTarget(root, destDir);
             await fs.mkdir(destDir, { recursive: true });
             const destPath = await allocateUniquePath(destDir, safeSeg, { spacedNumber: true });
-            markSelfNoteWrite(destPath);
-            await atomicWriteFileSafe(destPath, content);
-            importedPaths.push(destPath);
+            const safeDestPath = resolvePathInRoot(destPath, root);
+            assertNotRootOrInternalNotePath(safeDestPath, root);
+            await assertSafeNotePathTarget(root, safeDestPath);
+            markSelfNoteWrite(safeDestPath);
+            await atomicWriteFileSafe(safeDestPath, content);
+            importedPaths.push(safeDestPath);
           }
         };
 
@@ -2613,6 +2695,8 @@ export const setupNotesHandlers = (options?: SetupNotesHandlersOptions) => {
       await runInNotesRootQueue(root, async () => {
         assertNoExternalWriteLease('notes:move');
         assertNoBackupInFlight();
+        await assertSafeNotePathTarget(root, safeSourcePath);
+        await assertSafeNotePathTarget(root, safeTargetPath);
         const sourceStat = await fs.stat(safeSourcePath).catch(() => null);
         if (sourceStat && !sourceStat.isDirectory() && !isMarkdownFileName(safeTargetPath)) {
           throw createNotesError('INVALID_PATH', '笔记文件必须使用 .md 扩展名');
@@ -2645,8 +2729,12 @@ export const setupNotesHandlers = (options?: SetupNotesHandlersOptions) => {
       const root = await ensureRootExists();
       const safePath = resolvePathInRoot(filePath, root);
       assertNotRootOrInternalNotePath(safePath, root, { allowRoot: true, allowConflictBackup: true });
-      await fs.access(safePath);
-      shell.showItemInFolder(safePath);
+      const realTarget = await assertSafeNotePathTarget(root, safePath, {
+        allowRoot: true,
+        allowConflictBackup: true,
+      });
+      await fs.access(realTarget);
+      shell.showItemInFolder(realTarget);
       return { success: true };
     } catch (error) {
       return toErrorResult(error, 'Failed to reveal note');
@@ -2717,6 +2805,7 @@ export const setupNotesHandlers = (options?: SetupNotesHandlersOptions) => {
       const destPath = await runInNotesRootQueue(root, async () => {
         assertNoExternalWriteLease('notes:import');
         assertNoBackupInFlight();
+        await assertSafeNotePathTarget(root, resolvedTargetDir, { allowRoot: true });
         await fs.mkdir(resolvedTargetDir, { recursive: true });
         let nextDestPath = path.join(resolvedTargetDir, baseName);
         if (await pathExists(nextDestPath)) {
@@ -2732,9 +2821,12 @@ export const setupNotesHandlers = (options?: SetupNotesHandlersOptions) => {
           nextDestPath = path.join(resolvedTargetDir, `${stem} (${index})${ext}`);
         }
 
-        await atomicWriteFileSafe(nextDestPath, content);
-        await syncSingleNoteFtsBestEffort(root, nextDestPath, content);
-        return nextDestPath;
+        const safeDestPath = resolvePathInRoot(nextDestPath, root);
+        assertNotRootOrInternalNotePath(safeDestPath, root);
+        await assertSafeNotePathTarget(root, safeDestPath);
+        await atomicWriteFileSafe(safeDestPath, content);
+        await syncSingleNoteFtsBestEffort(root, safeDestPath, content);
+        return safeDestPath;
       });
       return { success: true, importedPath: destPath };
     } catch (error) {
@@ -2775,6 +2867,7 @@ export const setupNotesHandlers = (options?: SetupNotesHandlersOptions) => {
 
       const safeFilePath = resolvePathInRoot(options.filePath, root);
       assertNotRootOrInternalNotePath(safeFilePath, root);
+      await assertSafeNotePathTarget(root, safeFilePath);
       await assertWritableNoteTarget(safeFilePath);
       const defaultPdfName = `${path.basename(safeFilePath, path.extname(safeFilePath))}.pdf`;
       const saveDialogResult = await dialog.showSaveDialog(win, {

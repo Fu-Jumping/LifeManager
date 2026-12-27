@@ -51,6 +51,7 @@ export interface MainProcessFocusCommandOptions {
   deferFocusPersistence?: boolean | (() => boolean);
   onDeferFocusSession?: (log: MainProcessFocusPersistInput) => Promise<void> | void;
   assertCanMutate?: (channel: string) => void;
+  bypassExternalWriteLeaseGuard?: boolean;
 }
 
 export type FocusLogMutateRequest =
@@ -385,10 +386,14 @@ const fallbackSerialQueue = (() => {
 
 const runMainProcessMutation = async <T>(
   mutator: (draft: DBData) => { changedKeys: Array<keyof DBData>; result: T },
+  options?: { channel?: string; bypassExternalWriteLeaseGuard?: boolean },
 ): Promise<T> => {
   if (typeof mutateMainDB === 'function') {
     try {
-      return await mutateMainDB(mutator);
+      return await mutateMainDB(mutator, {
+        channel: options?.channel ?? 'focus-log:mutate',
+        bypassExternalWriteLeaseGuard: options?.bypassExternalWriteLeaseGuard,
+      });
     } catch (error) {
       if (!(error instanceof Error) || error.message !== 'Database has not been initialized') {
         throw error;
@@ -422,7 +427,9 @@ const runMainProcessMutation = async <T>(
   });
 };
 
-const createMainProcessAppRepository = (): AppRepository => ({
+const createMainProcessAppRepository = (
+  mutationOptions?: { bypassExternalWriteLeaseGuard?: boolean },
+): AppRepository => ({
   readSnapshot: async () => cloneDBValue(getMainDB().data),
   readCollection: async <K extends keyof DBData>(key: K) => cloneDBValue(getMainDB().data[key]),
   writeCollection: async <K extends keyof DBData>(key: K, value: DBData[K]) =>
@@ -432,7 +439,7 @@ const createMainProcessAppRepository = (): AppRepository => ({
         changedKeys: [key],
         result: cloneDBValue(draft),
       };
-    }),
+    }, mutationOptions),
   replaceSnapshot: async (snapshot: Partial<DBData>) =>
     runMainProcessMutation((draft) => {
       const changedKeys = Object.keys(snapshot) as Array<keyof DBData>;
@@ -441,7 +448,7 @@ const createMainProcessAppRepository = (): AppRepository => ({
         changedKeys,
         result: cloneDBValue(draft),
       };
-    }),
+    }, mutationOptions),
   updateCollection: async <K extends keyof DBData>(
     key: K,
     updater: (current: DBData[K], snapshot: DBData) => DBData[K],
@@ -453,13 +460,15 @@ const createMainProcessAppRepository = (): AppRepository => ({
         changedKeys: [key],
         result: cloneDBValue(draft),
       };
-    }),
+    }, mutationOptions),
 });
 
 export const createMainProcessFocusSessionCommands = (
   options: MainProcessFocusCommandOptions = {},
 ): MainProcessFocusSessionCommands => {
-  const appRepo = createMainProcessAppRepository();
+  const appRepo = createMainProcessAppRepository({
+    bypassExternalWriteLeaseGuard: options.bypassExternalWriteLeaseGuard,
+  });
   const focusRepo: Pick<FocusRepository, 'writeAll'> = {
     writeAll: async (logs: FocusLog[]) => {
       await appRepo.writeCollection('focusLogs', logs);

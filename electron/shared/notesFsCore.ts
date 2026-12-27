@@ -179,10 +179,56 @@ export const assertNotRootOrInternalNotePath = (
   }
 };
 
+const lstatSyncOrNull = (targetPath: string): fsSync.Stats | null => {
+  try {
+    if (typeof fsSync.lstatSync === 'function') {
+      return fsSync.lstatSync(targetPath);
+    }
+    return fsSync.statSync(targetPath);
+  } catch {
+    return null;
+  }
+};
+
+export const assertNoSymlinkSegmentsInRootSync = (
+  candidatePath: string,
+  rootPath: string,
+): void => {
+  if (typeof fsSync.lstatSync !== 'function') {
+    return;
+  }
+  const resolvedRoot = path.resolve(rootPath);
+  const resolvedCandidate = path.resolve(candidatePath);
+  const relativePath = path.relative(resolvedRoot, resolvedCandidate);
+  if (isRelativePathOutside(relativePath)) {
+    throw createNotesError('INVALID_PATH', 'Path is outside notes root');
+  }
+  if (!relativePath) {
+    return;
+  }
+  let cursor = resolvedRoot;
+  for (const segment of relativePath.split(path.sep).filter(Boolean)) {
+    cursor = path.join(cursor, segment);
+    let stat: fsSync.Stats;
+    try {
+      stat = fsSync.lstatSync(cursor);
+    } catch (error) {
+      const code = (error as { code?: string } | null)?.code;
+      if (code === 'ENOENT' || code === 'ENOTDIR') {
+        break;
+      }
+      throw createNotesError('INVALID_PATH', '无法安全校验目标路径权限，已拒绝访问');
+    }
+    if (stat.isSymbolicLink()) {
+      throw createNotesError('INVALID_PATH', '检测到符号链接路径，已拒绝访问');
+    }
+  }
+};
+
 const findDeepestExistingAncestorSync = (targetPath: string): string | null => {
   let cursor = path.resolve(targetPath);
   while (true) {
-    if (fsSync.existsSync(cursor)) {
+    if (lstatSyncOrNull(cursor) !== null) {
       return cursor;
     }
     const parent = path.dirname(cursor);
@@ -203,13 +249,27 @@ export const resolvePathInRoot = (inputPath: string, rootPath: string): string =
     throw createNotesError('INVALID_PATH', 'Path is outside notes root');
   }
 
-  if (fsSync.existsSync(resolvedRoot)) {
+  if (lstatSyncOrNull(resolvedRoot) !== null) {
+    assertNoSymlinkSegmentsInRootSync(candidate, resolvedRoot);
     const realRoot = fsSync.realpathSync(resolvedRoot);
     const deepestAncestor = findDeepestExistingAncestorSync(candidate);
     if (deepestAncestor) {
+      const ancestorStat = lstatSyncOrNull(deepestAncestor);
+      if (ancestorStat?.isSymbolicLink()) {
+        throw createNotesError('INVALID_PATH', '检测到符号链接路径，已拒绝访问');
+      }
       const realAncestor = fsSync.realpathSync(deepestAncestor);
       if (!isPathWithinRoot(realAncestor, realRoot)) {
         throw createNotesError('INVALID_PATH', 'Path is outside notes root');
+      }
+      const lexicalRel = path.relative(resolvedRoot, candidate);
+      const lexicalHasHiddenSegment =
+        lexicalRel !== '' && lexicalRel.split(path.sep).some((seg) => seg.startsWith('.'));
+      if (!lexicalHasHiddenSegment) {
+        const realRel = path.relative(realRoot, realAncestor);
+        if (realRel !== '' && realRel.split(path.sep).some((seg) => seg.startsWith('.'))) {
+          throw createNotesError('INVALID_PATH', '不能访问或修改笔记内部系统目录');
+        }
       }
     }
   }

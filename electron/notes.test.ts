@@ -33,6 +33,8 @@ const fsMock = {
   readFile: vi.fn(),
   writeFile: vi.fn(),
   stat: vi.fn(),
+  lstat: vi.fn(),
+  realpath: vi.fn(),
   rename: vi.fn(),
   rm: vi.fn(),
   unlink: vi.fn(),
@@ -155,6 +157,15 @@ describe('electron notes handlers', () => {
     fsMock.readFile.mockReset();
     fsMock.writeFile.mockReset();
     fsMock.stat.mockReset();
+    fsMock.lstat.mockReset();
+    fsMock.realpath.mockReset();
+    fsMock.lstat.mockImplementation(async () => ({
+      isFile: () => true,
+      isDirectory: () => false,
+      isSymbolicLink: () => false,
+      size: 0,
+    }));
+    fsMock.realpath.mockImplementation(async (targetPath: string) => targetPath);
     fsMock.rename.mockReset();
     fsMock.rm.mockReset();
     fsMock.unlink.mockReset();
@@ -488,8 +499,10 @@ describe('electron notes handlers', () => {
       return { isDirectory: () => false, isFile: () => true };
     });
     fsMock.readFile.mockImplementation(async () => JSON.stringify(currentMeta));
-    fsMock.writeFile.mockImplementation(async (_target: string, content: string) => {
-      currentMeta = JSON.parse(content);
+    fsMock.writeFile.mockImplementation(async (target: string, content: string) => {
+      if (target.includes('.lifemanager') && !target.includes('undo-trash')) {
+        currentMeta = JSON.parse(content);
+      }
     });
     fsMock.rename.mockResolvedValue(undefined);
     shellMock.trashItem.mockResolvedValue(undefined);
@@ -600,8 +613,10 @@ describe('electron notes handlers', () => {
       return { isDirectory: () => false, isFile: () => true };
     });
     fsMock.readFile.mockResolvedValue(JSON.stringify(currentMeta));
-    fsMock.writeFile.mockImplementation(async (_target: string, content: string) => {
-      currentMeta = JSON.parse(content);
+    fsMock.writeFile.mockImplementation(async (target: string, content: string) => {
+      if (target.includes('.lifemanager') && !target.includes('undo-trash')) {
+        currentMeta = JSON.parse(content);
+      }
     });
     fsMock.rename.mockResolvedValue(undefined);
 
@@ -718,18 +733,23 @@ describe('electron notes handlers', () => {
     const deleteHandler = handlers.get('notes:delete')!;
     const deleteRes = await deleteHandler(mainEvent, 'C:\\Documents\\LifeManager\\Notes\\locked.md');
     expect(deleteRes.success).toBe(false);
-    expect(fsMock.rm).not.toHaveBeenCalled();
+    for (const call of fsMock.rm.mock.calls) {
+      expect(String(call[0])).toContain('undo-trash');
+    }
     expect(fsMock.unlink).not.toHaveBeenCalled();
 
     const permError = Object.assign(new Error('Permission denied'), { code: 'EPERM' });
     shellMock.trashItem.mockRejectedValueOnce(permError);
     const permRes = await deleteHandler(mainEvent, 'C:\\Documents\\LifeManager\\Notes\\locked.md');
     expect(permRes.success).toBe(false);
-    expect(fsMock.rm).not.toHaveBeenCalled();
+    for (const call of fsMock.rm.mock.calls) {
+      expect(String(call[0])).toContain('undo-trash');
+    }
     expect(fsMock.unlink).not.toHaveBeenCalled();
 
     const initialMeta = { version: 1 as const, docs: { 'note.md': { tags: ['重点'], starred: false } } };
     fsMock.readFile.mockResolvedValueOnce(JSON.stringify(initialMeta));
+    fsMock.readdir.mockClear();
     const writeMeta = handlers.get('notes:write-meta')!;
     const metaRes = await writeMeta(mainEvent, {
       version: 1,

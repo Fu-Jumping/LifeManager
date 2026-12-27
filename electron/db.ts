@@ -1031,11 +1031,20 @@ const commitDBDataWithRollback = async (
   }
 };
 
+export interface MutateMainDBOptions {
+  channel?: string;
+  bypassExternalWriteLeaseGuard?: boolean;
+}
+
 export const mutateMainDB = async <T>(
   mutator: (draft: DBData) => { changedKeys: Array<keyof DBData>; result: T },
+  options?: MutateMainDBOptions,
 ): Promise<T> =>
   enqueueDBWrite(async () => {
     assertNoBackupInFlight();
+    if (!options?.bypassExternalWriteLeaseGuard) {
+      externalWriteLeaseGuard?.(options?.channel ?? 'db:mutate-main');
+    }
     const activeDb = getMainDB();
 
     let changedKeys: Array<keyof DBData> = [];

@@ -3095,10 +3095,16 @@ const setupExternalAgentRuntime = () => {
     },
   });
 
+  const mutateMainDBForExternalBridge: typeof mutateMainDB = (mutator) =>
+    mutateMainDB(mutator, {
+      channel: 'external-bridge:mutate-db',
+      bypassExternalWriteLeaseGuard: true,
+    });
+
   const batchUndoManager = createBatchUndoManager({
     auditStore,
     snapshotService,
-    mutateDB: mutateMainDB,
+    mutateDB: mutateMainDBForExternalBridge,
     getDBData: () => getMainDB().data,
     getNotesRoot,
     getJournalRoot,
@@ -3110,7 +3116,9 @@ const setupExternalAgentRuntime = () => {
     },
   });
 
-  const directFocusCommands = createMainProcessFocusSessionCommands();
+  const directFocusCommands = createMainProcessFocusSessionCommands({
+    bypassExternalWriteLeaseGuard: true,
+  });
   focusDeferralTray = createFocusDeferralTray({
     persistFocusSession: async (log) => {
       await directFocusCommands.addFocusSession(log);
@@ -3189,7 +3197,7 @@ const setupExternalAgentRuntime = () => {
         nowIso: request.context.nowIso,
         activeViewContext: request.context.activeViewContext,
       }),
-    mutateDB: mutateMainDB,
+    mutateDB: mutateMainDBForExternalBridge,
     getDBData: () => getMainDB().data,
     getJournalRoot,
     reconcileJournalMirror: reconcileJournalLibraryMirror,

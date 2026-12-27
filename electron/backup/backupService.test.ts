@@ -2081,4 +2081,135 @@ describe('backupService', () => {
       vi.resetModules();
     }
   });
+
+  it('LM-001: preserves existing local notes and metadata when restoring a ZIP without notes/ or with notesIncluded=false', async () => {
+    const rootDir = makeTempDir('lm-backup-lm001-no-notes-');
+    const userDataDir = path.join(rootDir, 'userData');
+    const notesRoot = path.join(rootDir, 'Notes');
+    const metaDir = path.join(notesRoot, '.lifemanager');
+    fs.mkdirSync(userDataDir, { recursive: true });
+    fs.mkdirSync(metaDir, { recursive: true });
+
+    fs.writeFileSync(path.join(notesRoot, 'keep-me.md'), '# Existing Local Note', 'utf-8');
+    fs.writeFileSync(
+      path.join(metaDir, 'note-meta.json'),
+      JSON.stringify({ version: 1, docs: { 'keep-me.md': { tags: ['重要'], starred: true } } }),
+      'utf-8',
+    );
+
+    let liveSnapshot = createBaseDBData();
+    liveSnapshot.tasks = [
+      {
+        id: 'task-original',
+        title: '原始任务',
+        status: 'todo',
+        quadrant: 'q1',
+        dateMode: 'single',
+        planDate: '2026-12-27',
+        isDailyPlan: false,
+        estimatedTime: 30,
+        timeSpent: 0,
+        createdAt: '2026-12-27T00:00:00.000Z',
+        updatedAt: '2026-12-27T00:00:00.000Z',
+      },
+    ];
+
+    const service = createBackupService({
+      getUserDataDir: () => userDataDir,
+      getNotesRoot: () => notesRoot,
+      getAppVersion: () => '2.3.0',
+      getSqliteDatabase: () => null,
+      getLegacySnapshot: () => liveSnapshot,
+      normalizeSnapshot: normalizeTestSnapshot,
+      swapMainSqliteFile: async () => {},
+      replaceAllLegacySnapshot: async (next) => {
+        liveSnapshot = next;
+      },
+      reconcileJournalMirror: async () => {},
+      syncFtsAfterRestore: async () => {},
+      readSafeStorePrefs: () => ({}),
+      writeSafeStorePrefs: () => {},
+    });
+
+    const sha256 = (buf: Buffer) => crypto.createHash('sha256').update(buf).digest('hex');
+    const snapshotPayload = createBaseDBData();
+    snapshotPayload.tasks = [
+      {
+        id: 'task-from-no-notes-zip',
+        title: '无笔记备份任务',
+        status: 'todo',
+        quadrant: 'q2',
+        dateMode: 'single',
+        planDate: '2026-12-26',
+        isDailyPlan: false,
+        estimatedTime: 20,
+        timeSpent: 0,
+        createdAt: '2026-12-26T00:00:00.000Z',
+        updatedAt: '2026-12-26T00:00:00.000Z',
+      },
+    ];
+    const snapshotBytes = Buffer.from(JSON.stringify(snapshotPayload), 'utf-8');
+
+    const buildNoNotesZip = (fileName: string, extraManifest: Record<string, unknown>) => {
+      const manifest = {
+        formatVersion: BACKUP_FORMAT_VERSION,
+        appVersion: '2.3.0',
+        exportedAt: '2026-12-27T00:00:00.000Z',
+        storageBackend: 'json',
+        schemaVersion: SCHEMA_VERSION,
+        secretsExcluded: true,
+        sourceNotesRootHint: 'D:\\OtherDevice\\Notes',
+        summary: {
+          tasks: 1,
+          habits: 0,
+          journals: 0,
+          focusLogs: 0,
+          weeklyReviews: 0,
+          aiChatSessions: 0,
+          userProfileFields: 0,
+          memoryItems: 0,
+          notesFiles: 0,
+        },
+        entries: {
+          'db-snapshot.json': { bytes: snapshotBytes.length, sha256: sha256(snapshotBytes) },
+        },
+        ...extraManifest,
+      };
+      const zipPath = path.join(rootDir, fileName);
+      fs.writeFileSync(
+        zipPath,
+        createZipBuffer([
+          { name: 'manifest.json', data: Buffer.from(JSON.stringify(manifest), 'utf-8') },
+          { name: 'db-snapshot.json', data: snapshotBytes },
+        ]),
+      );
+      return zipPath;
+    };
+
+    const explicitFalseZip = buildNoNotesZip('explicit-false.zip', { notesIncluded: false });
+    const legacyNoNotesZip = buildNoNotesZip('legacy-empty-notes.zip', {});
+
+    for (const zipPath of [explicitFalseZip, legacyNoNotesZip]) {
+      const inspection = await service.inspectBackupFile(zipPath);
+      expect(inspection.valid).toBe(true);
+      expect(inspection.includesNotes).toBe(false);
+      expect(inspection.warnings.some((w) => w.includes('不包含笔记文件') && w.includes('保留当前本机笔记'))).toBe(true);
+      expect(inspection.warnings.some((w) => w.includes('恢复时将写入当前设备笔记目录'))).toBe(false);
+
+      const restored = await service.restoreBackupFile(zipPath);
+      expect(restored.ok).toBe(true);
+      expect(liveSnapshot.tasks.map((t) => t.id)).toEqual(['task-from-no-notes-zip']);
+      expect(fs.readFileSync(path.join(notesRoot, 'keep-me.md'), 'utf-8')).toBe('# Existing Local Note');
+      expect(JSON.parse(fs.readFileSync(path.join(metaDir, 'note-meta.json'), 'utf-8'))).toEqual({
+        version: 1,
+        docs: { 'keep-me.md': { tags: ['重要'], starred: true } },
+      });
+    }
+
+    // Also verify invalid notesIncluded type is rejected during inspection
+    const badManifestZip = buildNoNotesZip('bad-notes-included.zip', { notesIncluded: 'yes' });
+    const badInspect = await service.inspectBackupFile(badManifestZip);
+    expect(badInspect.valid).toBe(false);
+    expect(badInspect.error).toContain('notesIncluded');
+  });
 });

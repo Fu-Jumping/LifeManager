@@ -310,7 +310,7 @@ describe('SQLite error classification, busy retry, and external write lease guar
     expect(fs.readFileSync(sqlitePath, 'utf8')).toBe('locked-db-placeholder');
   });
 
-  it('enforces external write lease guard on renderer write IPC only, never blocking mutateMainDB, and exports broadcastAllDBCollections', async () => {
+  it('enforces external write lease guard on renderer write IPC and default mutateMainDB, allowing explicit bypass for trusted bridge', async () => {
     const dir = makeTempDir();
     currentUserData = dir;
     const mod = await import('./db');
@@ -334,22 +334,46 @@ describe('SQLite error classification, busy retry, and external write lease guar
     await expect(handlers.get('db:chat-mutate')!(mainEv, { type: 'delete-session', sessionId: 's1' })).rejects.toThrow(/只读观战模式/);
     await expect(handlers.get('db:replace-all')!(mainEv, { tasks: [], habits: [] })).rejects.toThrow(/只读观战模式/);
     await expect(handlers.get('db:clear-all')!(mainEv, { keepSettings: true })).rejects.toThrow(/只读观战模式/);
-    expect(blockedChannels).toEqual(['db:write', 'db:update', 'db:chat-mutate', 'db:replace-all', 'db:clear-all']);
+    await expect(
+      mod.mutateMainDB((draft) => {
+        draft.tasks.push({
+          id: 'blocked-main-mutated-task',
+          title: 'Should be blocked without explicit bypass',
+          status: 'todo',
+          isDailyPlan: false,
+          timeSpent: 0,
+          createdAt: '2026-12-18T00:00:00.000Z',
+          updatedAt: '2026-12-18T00:00:00.000Z',
+        });
+        return { changedKeys: ['tasks'], result: 'blocked' };
+      }),
+    ).rejects.toThrow(/只读观战模式/);
+    expect(blockedChannels).toEqual([
+      'db:write',
+      'db:update',
+      'db:chat-mutate',
+      'db:replace-all',
+      'db:clear-all',
+      'db:mutate-main',
+    ]);
 
-    // Read IPC and main-process mutateMainDB must remain unblocked
+    // Read IPC and trusted external bridge writes (explicit bypass) must remain unblocked
     expect(handlers.get('db:read')!(mainEv)).toBeTruthy();
-    const createdId = await mod.mutateMainDB((draft) => {
-      draft.tasks.push({
-        id: 'main-mutated-task',
-        title: 'External agent write via mutateMainDB',
-        status: 'todo',
-        isDailyPlan: false,
-        timeSpent: 0,
-        createdAt: '2026-12-18T00:00:00.000Z',
-        updatedAt: '2026-12-18T00:00:00.000Z',
-      });
-      return { changedKeys: ['tasks'], result: 'main-mutated-task' };
-    });
+    const createdId = await mod.mutateMainDB(
+      (draft) => {
+        draft.tasks.push({
+          id: 'main-mutated-task',
+          title: 'External agent write via mutateMainDB',
+          status: 'todo',
+          isDailyPlan: false,
+          timeSpent: 0,
+          createdAt: '2026-12-18T00:00:00.000Z',
+          updatedAt: '2026-12-18T00:00:00.000Z',
+        });
+        return { changedKeys: ['tasks'], result: 'main-mutated-task' };
+      },
+      { channel: 'external-bridge:mutate-db', bypassExternalWriteLeaseGuard: true },
+    );
     expect(createdId).toBe('main-mutated-task');
 
     // Clearing guard restores renderer write IPC
@@ -592,6 +616,78 @@ describe('SQLite error classification, busy retry, and external write lease guar
       expect(mod.getMainDB().data.tasks).toHaveLength(1);
     } finally {
       writeSpy.mockRestore();
+      const candidate = mod.getMainDB() as unknown as { close?: () => void };
+      candidate.close?.();
+    }
+  });
+
+  it('LM-003: mutateMainDB enforces externalWriteLeaseGuard by default and allows explicit bypass', async () => {
+    const dir = makeTempDir('lm-lm003-mutate-lease-');
+    currentUserData = dir;
+    const mod = await import('./db');
+    await mod.setupDB();
+
+    const guardCalls: string[] = [];
+    let leaseActive = true;
+    mod.setExternalWriteLeaseGuard((channel) => {
+      guardCalls.push(channel);
+      if (leaseActive) {
+        throw new Error(`blocked by external write lease: ${channel}`);
+      }
+    });
+
+    try {
+      await expect(
+        mod.mutateMainDB((draft) => {
+          draft.tasks.push({
+            id: 'blocked-task',
+            title: '不应写入',
+            status: 'todo',
+            isDailyPlan: false,
+            timeSpent: 0,
+            createdAt: '2026-12-27T00:00:00.000Z',
+            updatedAt: '2026-12-27T00:00:00.000Z',
+          });
+          return { changedKeys: ['tasks'], result: undefined };
+        }),
+      ).rejects.toThrow(/blocked by external write lease/);
+      expect(guardCalls).toEqual(['db:mutate-main']);
+      expect(mod.getMainDB().data.tasks.some((t) => t.id === 'blocked-task')).toBe(false);
+
+      await mod.mutateMainDB(
+        (draft) => {
+          draft.tasks.push({
+            id: 'bridge-task',
+            title: '受信任桥接写入',
+            status: 'todo',
+            isDailyPlan: false,
+            timeSpent: 0,
+            createdAt: '2026-12-27T00:00:00.000Z',
+            updatedAt: '2026-12-27T00:00:00.000Z',
+          });
+          return { changedKeys: ['tasks'], result: undefined };
+        },
+        { channel: 'external-bridge:mutate-db', bypassExternalWriteLeaseGuard: true },
+      );
+      expect(guardCalls).toEqual(['db:mutate-main']);
+      expect(mod.getMainDB().data.tasks.some((t) => t.id === 'bridge-task')).toBe(true);
+
+      leaseActive = false;
+      await mod.mutateMainDB((draft) => {
+        draft.tasks.push({
+          id: 'unlocked-task',
+          title: '租约释放后写入',
+          status: 'todo',
+          isDailyPlan: false,
+          timeSpent: 0,
+          createdAt: '2026-12-27T00:00:00.000Z',
+          updatedAt: '2026-12-27T00:00:00.000Z',
+        });
+        return { changedKeys: ['tasks'], result: undefined };
+      });
+      expect(mod.getMainDB().data.tasks.some((t) => t.id === 'unlocked-task')).toBe(true);
+    } finally {
+      mod.setExternalWriteLeaseGuard(null);
       const candidate = mod.getMainDB() as unknown as { close?: () => void };
       candidate.close?.();
     }

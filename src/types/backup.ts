@@ -46,6 +46,7 @@ export interface BackupManifest {
   storageBackend: 'sqlite' | 'json';
   schemaVersion: number;
   secretsExcluded: true;
+  notesIncluded?: boolean;
   sourceNotesRootHint?: string;
   summary: BackupSummaryCounts;
   entries: Record<string, BackupEntryDigest>;

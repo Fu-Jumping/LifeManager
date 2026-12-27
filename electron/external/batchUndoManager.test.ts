@@ -1343,4 +1343,185 @@ describe('external batchUndoManager + snapshotService + auditStore', () => {
       store.close();
     }
   });
+
+  it('LM-003: preserves concurrent DB writes during async note undo and aborts with note compensation on same-record conflict', async () => {
+    const { userDataDir, notesRoot, journalRoot } = await createTempWorkspace();
+    const dbPath = path.join(userDataDir, 'lifemanager.db');
+    const store = SqliteStore.open(dbPath);
+    store.data = buildSeedSnapshot();
+    await store.write();
+
+    const sqliteDb = store.getDatabase();
+    const ftsRepo = createFtsIndexRepository(sqliteDb);
+    await fs.writeFile(path.join(notesRoot, 'concurrent.md'), '# 原文\n', 'utf-8');
+
+    try {
+      const auditStore = createExternalAuditStore({ getUserDataDir: () => userDataDir });
+      const mutateLiveDB = async <T>(
+        mutator: (draft: DBData) => { changedKeys: Array<keyof DBData>; result: T },
+      ): Promise<T> => {
+        const draft = structuredClone(store.data);
+        const { result } = mutator(draft);
+        store.data = normalizeStoredDBSnapshot(draft);
+        await store.write();
+        return result;
+      };
+
+      let onNoteUndoHook: (() => Promise<void>) | null = null;
+      const hookedGetNotesRoot = async () => {
+        if (onNoteUndoHook) {
+          const hook = onNoteUndoHook;
+          onNoteUndoHook = null;
+          await hook();
+        }
+        return notesRoot;
+      };
+
+      // Omit snapshotService so undoBatch executes the token replay path (LM-003 target)
+      const batchUndoManager = createBatchUndoManager({
+        auditStore,
+        mutateDB: mutateLiveDB,
+        getDBData: () => store.data,
+        getNotesRoot: hookedGetNotesRoot,
+        getJournalRoot: () => journalRoot,
+        reconcileJournalMirror: reconcileJournalLibraryMirror,
+        getSqliteDatabase: () => store.getDatabase(),
+        getFtsRepo: () => ftsRepo,
+      });
+
+      const writeTools = createWriteTools({
+        getSnapshot: () => store.data,
+        mutateDB: mutateLiveDB,
+      });
+      const notesTools = createNotesTools({
+        getNotesRoot: () => notesRoot,
+        ftsRepo,
+      });
+
+      const toolCtx = {
+        runId: 'lm003-test',
+        sessionId: 'lm003-session',
+        nowIso: '2026-12-27T10:00:00.000Z',
+        userInput: 'lm003 test',
+        bypassHitlWithSnapshot: true,
+      };
+      const runLm003Tool = async (
+        list: ReturnType<typeof createWriteTools> | ReturnType<typeof createNotesTools>,
+        name: string,
+        args: Record<string, unknown>,
+      ) => {
+        const tool = list.find((item) => item.definition.name === name)!;
+        const validated = tool.validateArgs ? tool.validateArgs(args) : { ok: true as const, normalized: args };
+        if (!validated.ok) throw new Error(validated.error);
+        const outcome = await tool.execute(validated.normalized, toolCtx);
+        if (outcome.kind !== 'ok') throw new Error(`Tool ${name} failed: ${JSON.stringify(outcome)}`);
+        return outcome;
+      };
+
+      // Case A: unrelated concurrent focusLog write during async note undo MUST survive
+      await batchUndoManager.beginBatch({
+        batchId: 'lm003-preserve',
+        clientId: 'codex',
+        scope: 'write_r2_trusted_snapshot',
+        summary: '改任务与笔记',
+      });
+      const tRes = await runLm003Tool(writeTools, 'task.updateFields', {
+        taskId: 'task-seed-1',
+        changes: { title: '被外部改后的任务' },
+      });
+      const nRes = await runLm003Tool(notesTools, 'notes.update_note', {
+        relativePath: 'concurrent.md',
+        searchReplace: { oldText: '# 原文', newText: '# 外部修改后' },
+      });
+      await batchUndoManager.recordMutation('lm003-preserve', {
+        toolName: 'task.updateFields',
+        riskLevel: 'R1',
+        summary: '改任务标题',
+        undoToken: attachPostWriteCheckToUndoToken(store.data, tRes.undoToken!),
+      });
+      await batchUndoManager.recordMutation('lm003-preserve', {
+        toolName: 'notes.update_note',
+        riskLevel: 'R1',
+        summary: '改笔记',
+        undoToken: nRes.undoToken,
+        affectedPaths: ['concurrent.md'],
+      });
+      await batchUndoManager.commitBatch('lm003-preserve');
+
+      onNoteUndoHook = async () => {
+        await mutateLiveDB((draft) => {
+          draft.focusLogs = [
+            ...(draft.focusLogs ?? []),
+            {
+              id: 'focus-concurrent-1',
+              date: '2026-12-27',
+              duration: 25,
+              tag: '并发完成的专注',
+              startTime: '2026-12-27T09:35:00.000Z',
+              endTime: '2026-12-27T10:00:00.000Z',
+            },
+          ];
+          return { changedKeys: ['focusLogs'], result: undefined };
+        });
+      };
+
+      const undoA = await batchUndoManager.undoBatch('lm003-preserve', { force: false });
+      expect(undoA.ok, JSON.stringify(undoA)).toBe(true);
+      expect(onNoteUndoHook).toBeNull();
+      expect(store.data.tasks.find((t) => t.id === 'task-seed-1')?.title).toBe('初始任务：整理周计划');
+      expect(store.data.focusLogs?.some((l) => l.id === 'focus-concurrent-1')).toBe(true);
+      expect(await fs.readFile(path.join(notesRoot, 'concurrent.md'), 'utf-8')).toBe('# 原文\n');
+
+      // Case B: concurrent edit to the SAME task during async note undo with force=false MUST abort and compensate note
+      await batchUndoManager.beginBatch({
+        batchId: 'lm003-conflict',
+        clientId: 'codex',
+        scope: 'write_r2_trusted_snapshot',
+        summary: '再次改任务与笔记',
+      });
+      const tRes2 = await runLm003Tool(writeTools, 'task.updateFields', {
+        taskId: 'task-seed-1',
+        changes: { title: '第二次外部修改' },
+      });
+      const nRes2 = await runLm003Tool(notesTools, 'notes.update_note', {
+        relativePath: 'concurrent.md',
+        searchReplace: { oldText: '# 原文', newText: '# 第二次外部笔记' },
+      });
+      await batchUndoManager.recordMutation('lm003-conflict', {
+        toolName: 'task.updateFields',
+        riskLevel: 'R1',
+        summary: '改任务标题',
+        undoToken: attachPostWriteCheckToUndoToken(store.data, tRes2.undoToken!),
+      });
+      await batchUndoManager.recordMutation('lm003-conflict', {
+        toolName: 'notes.update_note',
+        riskLevel: 'R1',
+        summary: '改笔记',
+        undoToken: nRes2.undoToken,
+        affectedPaths: ['concurrent.md'],
+      });
+      await batchUndoManager.commitBatch('lm003-conflict');
+
+      onNoteUndoHook = async () => {
+        await mutateLiveDB((draft) => {
+          draft.tasks = draft.tasks.map((t) =>
+            t.id === 'task-seed-1'
+              ? { ...t, title: '用户并发手改的新标题', updatedAt: '2026-12-27T10:06:00.000Z' }
+              : t,
+          );
+          return { changedKeys: ['tasks'], result: undefined };
+        });
+      };
+
+      const undoB = await batchUndoManager.undoBatch('lm003-conflict', { force: false });
+      expect(undoB.ok).toBe(false);
+      expect(onNoteUndoHook).toBeNull();
+      expect(undoB.conflict).toBe(true);
+      expect(undoB.errorCode).toBe('POST_BATCH_CONFLICT');
+      expect(store.data.tasks.find((t) => t.id === 'task-seed-1')?.title).toBe('用户并发手改的新标题');
+      expect(await fs.readFile(path.join(notesRoot, 'concurrent.md'), 'utf-8')).toBe('# 第二次外部笔记\n');
+    } finally {
+      store.close();
+    }
+  });
 });

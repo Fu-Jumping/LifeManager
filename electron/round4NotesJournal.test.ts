@@ -14,6 +14,12 @@ const { handlers, fsMock, shellMock, mockDbData } = vi.hoisted(() => ({
     rename: vi.fn().mockResolvedValue(undefined),
     access: vi.fn().mockResolvedValue(undefined),
     stat: vi.fn().mockResolvedValue({ isDirectory: () => false, isFile: () => true, size: 12 }),
+    lstat: vi.fn().mockResolvedValue({
+      isDirectory: () => false,
+      isFile: () => true,
+      isSymbolicLink: () => false,
+      size: 12,
+    }),
     realpath: vi.fn(async (p: string) => p),
   },
   shellMock: {
@@ -107,7 +113,9 @@ describe('Round 4 Slice E — Notes & Journal Library Main Process Hardening', (
     const delRes = await deleteHandler({}, path.join(notesMod.getNotesRoot(), 'a.md')) as { success: boolean };
     if (process.platform === 'win32' || process.platform === 'darwin') {
       expect(delRes.success).toBe(false);
-      expect(fsMock.rm).not.toHaveBeenCalled();
+      for (const call of fsMock.rm.mock.calls) {
+        expect(String(call[0])).toContain('undo-trash');
+      }
       expect(fsMock.unlink).not.toHaveBeenCalled();
     }
 
