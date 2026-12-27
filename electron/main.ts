@@ -1208,6 +1208,10 @@ function registerFocusIpc () {
     assertTrustedMainOrFloatingSender(event, 'focus-session:resume');
     return focusSessionRuntime?.resume();
   });
+  ipcMain.handle('focus-session:skip-break', (event) => {
+    assertTrustedMainOrFloatingSender(event, 'focus-session:skip-break');
+    return focusSessionRuntime?.skipBreak();
+  });
   ipcMain.handle('focus-session:stop', async (event, options: FocusSessionStopOptions) => {
     assertTrustedMainOrFloatingSender(event, 'focus-session:stop');
     return focusSessionRuntime?.stop(options);

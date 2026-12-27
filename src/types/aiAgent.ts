@@ -1,5 +1,12 @@
 import type { AIProviderPreset, AIValidationSurface } from '../shared/ai/providerTypes';
-import type { AIModelReasoningEffort, AIReplyLength } from './ai';
+import type {
+  AIAttachedLocalRef,
+  AIModelReasoningEffort,
+  AIMessageMetricItem,
+  AIReplyLength,
+} from './ai';
+
+export type { AIAttachedLocalRef, AIMessageMetricItem };
 
 export type AgentEmotionLevel = 'neutral' | 'stressed' | 'distressed' | 'crisis';
 
@@ -120,6 +127,8 @@ export interface AgentRunInput {
   explicitSkill?: string;
   /** 显式模式补充元信息（用于用户轮次尾部注入补充优先级提示，不改静态 systemPrompt）。 */
   explicitSkillMeta?: AgentExplicitSkillMeta;
+  /** 用户通过输入框 `@引用` 附加的本地资料摘要（仅拼入动态用户尾上下文，不改静态 systemPrompt）。 */
+  attachedRefs?: AIAttachedLocalRef[];
   /** 用户自定义的换日小时（0-23），用于逻辑“今天”与感知窗口对齐。 */
   dayStartHour?: number;
   /** 用户自定义的周起始日（0=周日，1=周一）。 */

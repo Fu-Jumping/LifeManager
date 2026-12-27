@@ -116,6 +116,7 @@ export interface FocusSessionRuntime {
   start: (input: FocusSessionStartInput) => Promise<FocusSessionSnapshot>;
   pause: () => FocusSessionSnapshot;
   resume: () => FocusSessionSnapshot;
+  skipBreak: () => FocusSessionSnapshot;
   stop: (options: FocusSessionStopOptions) => Promise<FocusSessionSnapshot>;
   abortForDatabaseChange: () => Promise<FocusSessionSnapshot>;
   flushPendingPersistence: () => Promise<number>;
@@ -1655,6 +1656,58 @@ export const createFocusSessionRuntime = ({
       const resumedSnapshot = publishComputed('resumed');
       writeRecoveryDraftNow();
       return resumedSnapshot;
+    },
+    skipBreak: () => {
+      if (inFlightStopPromise || isCompletingPhase) return snapshot;
+      if (
+        snapshot.mode !== 'pomodoro'
+        || !cycleConfig
+        || !snapshot.cycle
+        || (snapshot.cycle.phase !== 'shortBreak' && snapshot.cycle.phase !== 'longBreak')
+      ) {
+        return snapshot;
+      }
+
+      const nextCycle = resolveNextCycleState(snapshot.cycle, cycleConfig);
+      if (!nextCycle) {
+        const completedWallMs = wallNow();
+        const completedSnapshot: FocusSessionSnapshot = {
+          ...snapshot,
+          status: 'completed',
+          hasStarted: false,
+          isActive: false,
+          timeSeconds: 0,
+          elapsedMs: elapsedMsSnapshot,
+          displayTime: formatTime(snapshot.initialTimeSeconds > 0 ? snapshot.initialTimeSeconds : 0),
+          statusLabel: '已完成',
+          modeStatusLabel: `${MODE_LABELS[snapshot.mode]} · 已完成`,
+          progressPercent: 100,
+          completedAtMs: completedWallMs,
+          lastEvent: 'completed',
+          cycle: snapshot.cycle,
+          cumulativeFocusMs: 0,
+        };
+        delete completedSnapshot.pendingClockJumpGapMs;
+        sessionGeneration += 1;
+        currentPhaseToken = {};
+        currentPhasePersisted = false;
+        isPersistingPhase = false;
+        runningSinceMonoMs = null;
+        elapsedMsSnapshot = 0;
+        lastTickWallMs = null;
+        lastTickRawMonoMs = null;
+        resetActiveSegments();
+        cycleConfig = null;
+        focusSecondsForCycle = 0;
+        cumulativeFocusMs = 0;
+        didComplete = false;
+        clearTimer();
+        clearRecoveryDraftNow();
+        return publish(completedSnapshot);
+      }
+
+      // 用户主动点击「跳过休息」属于明确意图：无论 autoStartNext 为何值，均直接启动下一轮专注且绝不写入 focusLogs。
+      return enterPhase(nextCycle, true, { notifyPhaseChanged: true });
     },
     stop: (options) => stopInternal(options),
     abortForDatabaseChange: async () => {

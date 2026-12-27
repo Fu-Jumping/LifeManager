@@ -27,7 +27,9 @@ import type {
   MemoryForgetResult,
   MemoryItemForgetRequest,
   MemoryItemMutationResult,
+  MemoryItemRestoreRequest,
   MemoryItemUpdateRequest,
+  MemoryRestoreResult,
   MemorySnapshotQueryInput,
   ProfileFieldMutationResult,
   ProfileFieldUpsertRequest,
@@ -715,6 +717,16 @@ export const forgetMemoryItemViaBridge = async (
     return { ok: false, forgotten: false, error: '当前环境暂不支持个人画像与记忆功能' };
   }
   return api.aiMemoryForget(req);
+};
+
+export const restoreMemoryItemViaBridge = async (
+  req: MemoryItemRestoreRequest,
+): Promise<MemoryRestoreResult> => {
+  const api = getElectronApi();
+  if (!api || typeof api.aiMemoryRestore !== 'function') {
+    return { ok: false, restored: false, error: '当前环境暂不支持恢复记忆功能' };
+  }
+  return api.aiMemoryRestore(req);
 };
 
 export const consolidateMemoriesViaBridge = async (

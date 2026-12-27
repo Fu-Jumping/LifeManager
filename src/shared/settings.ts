@@ -144,6 +144,10 @@ export const DEFAULT_DEVICE_SETTINGS: DeviceSettings = {
     // 真流式（runId 关联 delta 通道）落地后默认开启；关闭时回退整段行为。
     enableStreaming: true,
     allowWellnessWrites: true,
+    autoLowRiskWrites: true,
+    allowLocalRecordsRead: true,
+    notesReadOnly: false,
+    outboundPolicy: 'query-only',
     replyLength: 'detailed',
     lastValidatedAt: null,
     lastValidation: null,
@@ -278,6 +282,12 @@ const normalizeAIBaseUrl = (value: unknown): string | undefined => {
   const normalized = normalizeOptionalString(value);
   return normalized?.replace(/\/+$/, '') || undefined;
 };
+
+const AI_OUTBOUND_POLICY_VALUES = new Set<'local-only' | 'query-only' | 'confirm-local'>([
+  'local-only',
+  'query-only',
+  'confirm-local',
+]);
 
 const normalizeBoolean = (value: unknown, fallback = false): boolean =>
   typeof value === 'boolean' ? value : fallback;
@@ -989,6 +999,28 @@ export const mergeSettingsWithBase = (base: AppSettings, settings?: AppSettingsP
           settings?.ai?.allowWellnessWrites,
           base.ai?.allowWellnessWrites ?? DEFAULT_DEVICE_SETTINGS.ai.allowWellnessWrites,
         ),
+        autoLowRiskWrites: normalizeBoolean(
+          settings?.ai?.autoLowRiskWrites,
+          base.ai?.autoLowRiskWrites ?? DEFAULT_DEVICE_SETTINGS.ai.autoLowRiskWrites ?? true,
+        ),
+        allowLocalRecordsRead: normalizeBoolean(
+          settings?.ai?.allowLocalRecordsRead,
+          base.ai?.allowLocalRecordsRead ?? DEFAULT_DEVICE_SETTINGS.ai.allowLocalRecordsRead ?? true,
+        ),
+        notesReadOnly: normalizeBoolean(
+          settings?.ai?.notesReadOnly,
+          base.ai?.notesReadOnly ?? DEFAULT_DEVICE_SETTINGS.ai.notesReadOnly ?? false,
+        ),
+        ...(typeof settings?.ai?.enableWebSearch === 'boolean'
+          ? { enableWebSearch: settings.ai.enableWebSearch }
+          : (typeof base.ai?.enableWebSearch === 'boolean'
+            ? { enableWebSearch: base.ai.enableWebSearch }
+            : {})),
+        outboundPolicy: isInSet(settings?.ai?.outboundPolicy, AI_OUTBOUND_POLICY_VALUES)
+          ? settings.ai.outboundPolicy
+          : (isInSet(base.ai?.outboundPolicy, AI_OUTBOUND_POLICY_VALUES)
+            ? base.ai.outboundPolicy
+            : 'query-only'),
         replyLength: normalizeAIReplyLength(
           settings?.ai?.replyLength,
           normalizeAIReplyLength(

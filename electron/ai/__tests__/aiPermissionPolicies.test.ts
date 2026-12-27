@@ -1,0 +1,271 @@
+// @vitest-environment node
+import { describe, expect, it, vi } from 'vitest';
+import type { DBData } from '../../../src/types';
+import { mergeSettings } from '../../../src/shared/settings';
+import { wrapToolWithPermissionPolicy } from '../agentRuntimeService';
+import {
+  DEFAULT_AGENT_SYSTEM_PROMPT,
+  formatAttachedLocalRefsTailContext,
+  runAgentLoop,
+} from '../agent/agentLoop';
+import { createDbWriteToolFactory, createScopedWriteMiddleware } from '../tools/toolMiddleware';
+import { classifyWriteRisk } from '../tools/riskPolicy';
+import type { AgentRegisteredTool, AgentToolContext } from '../tools/toolContract';
+import { createProviderRegistry } from '../providerRegistry';
+import type { AgentToolBus } from '../tools/toolContract';
+
+const makeBaseDB = (aiPatch: NonNullable<DBData['settings']>['ai'] extends infer T ? Partial<T> : never = {}): DBData => ({
+  tasks: [],
+  taskOccurrences: [],
+  habits: [],
+  habitRecords: [],
+  focusLogs: [],
+  progressRecords: [],
+  countdowns: [],
+  journals: {},
+  dailyStats: [],
+  courses: [],
+  courseExceptions: [],
+  semesters: [],
+  weeklyReviews: [],
+  sleepRecords: [],
+  dietRecords: [],
+  dietFavorites: [],
+  waterRecords: [],
+  reflectionLetters: [],
+  settings: mergeSettings({ ai: aiPatch }),
+});
+
+const makeCtx = (overrides: Partial<AgentToolContext> = {}): AgentToolContext => ({
+  runId: 'run-perm-1',
+  sessionId: 'sess-perm-1',
+  nowIso: '2026-12-27T10:00:00.000Z',
+  userInput: '测试',
+  currentToolCallId: 'call-1',
+  ...overrides,
+});
+
+const makeDummyTool = (name: string, readOnly: boolean, riskTier: AgentRegisteredTool['riskTier']): AgentRegisteredTool => ({
+  definition: {
+    name,
+    description: name,
+    parameters: { type: 'object', properties: { query: { type: 'string' } } },
+  },
+  readOnly,
+  riskTier,
+  execute: vi.fn(async () => ({
+    kind: 'ok' as const,
+    data: { executed: true },
+    summary: `ok:${name}`,
+  })),
+});
+
+describe('Wave 0 AI permission policies (A-18) and @ref tail context (A-19)', () => {
+  it('keeps default settings backward compatible without changing existing tool behavior', async () => {
+    const db = makeBaseDB();
+    expect(db.settings?.ai.autoLowRiskWrites).toBe(true);
+    expect(db.settings?.ai.allowLocalRecordsRead).toBe(true);
+    expect(db.settings?.ai.notesReadOnly).toBe(false);
+    expect(db.settings?.ai.outboundPolicy).toBe('query-only');
+    expect(db.settings?.ai.enableWebSearch).toBeUndefined();
+
+    const readTool = wrapToolWithPermissionPolicy(makeDummyTool('records.query', true, 'read'), () => db);
+    const noteWrite = wrapToolWithPermissionPolicy(makeDummyTool('notes.update_note', false, 'tier_b'), () => db);
+    const webTool = wrapToolWithPermissionPolicy(makeDummyTool('web.search', true, 'read'), () => db);
+
+    expect(await readTool.execute({}, makeCtx())).toMatchObject({ kind: 'ok' });
+    expect(await noteWrite.execute({}, makeCtx())).toMatchObject({ kind: 'ok' });
+    expect(await webTool.execute({ query: '天气' }, makeCtx())).toMatchObject({ kind: 'ok' });
+    expect(classifyWriteRisk({ toolName: 'task.create', autoLowRiskWrites: true })).toBe('tier_a');
+  });
+
+  it('blocks local DB read tools when allowLocalRecordsRead is false while keeping notes/settings usable', async () => {
+    const db = makeBaseDB({ allowLocalRecordsRead: false });
+    const recordsRead = wrapToolWithPermissionPolicy(makeDummyTool('records.query', true, 'read'), () => db);
+    const journalRead = wrapToolWithPermissionPolicy(makeDummyTool('journal.read_range', true, 'read'), () => db);
+    const settingsRead = wrapToolWithPermissionPolicy(makeDummyTool('settings.get_public', true, 'read'), () => db);
+
+    expect(await recordsRead.execute({}, makeCtx())).toMatchObject({
+      kind: 'blocked',
+      code: 'permission_denied',
+    });
+    expect(await journalRead.execute({}, makeCtx())).toMatchObject({
+      kind: 'blocked',
+      code: 'permission_denied',
+    });
+    expect(await settingsRead.execute({}, makeCtx())).toMatchObject({ kind: 'ok' });
+  });
+
+  it('blocks notes write tools when notesReadOnly is true while allowing notes read tools', async () => {
+    const db = makeBaseDB({ notesReadOnly: true });
+    const notesWrite = wrapToolWithPermissionPolicy(makeDummyTool('notes.create_note', false, 'tier_b'), () => db);
+    const notesDelete = wrapToolWithPermissionPolicy(makeDummyTool('notes.soft_delete', false, 'tier_b'), () => db);
+    const notesRead = wrapToolWithPermissionPolicy(makeDummyTool('notes.read', true, 'read'), () => db);
+
+    expect(await notesWrite.execute({}, makeCtx())).toMatchObject({
+      kind: 'blocked',
+      code: 'permission_denied',
+    });
+    expect(await notesDelete.execute({}, makeCtx())).toMatchObject({
+      kind: 'blocked',
+      code: 'permission_denied',
+    });
+    expect(await notesRead.execute({}, makeCtx())).toMatchObject({ kind: 'ok' });
+  });
+
+  it('elevates Tier A write tools to Tier B approval when autoLowRiskWrites is false (both DB and scoped middleware)', async () => {
+    expect(classifyWriteRisk({ toolName: 'task.create', autoLowRiskWrites: false })).toBe('tier_b');
+    expect(classifyWriteRisk({ toolName: 'water.setAmount', autoLowRiskWrites: false })).toBe('tier_b');
+
+    let db = makeBaseDB({ autoLowRiskWrites: false });
+    const factory = createDbWriteToolFactory({
+      getSnapshot: () => db,
+      mutateDB: async (mutator) => {
+        const draft = structuredClone(db);
+        const res = mutator(draft);
+        db = draft;
+        return res.result;
+      },
+    });
+    const rawTaskCreate = factory.buildWriteTool({
+      name: 'task.create',
+      description: 'create',
+      label: '创建任务',
+      defaultRiskTier: 'tier_a',
+      parameters: { type: 'object', properties: { title: { type: 'string' } } },
+      validateArgs: (args) => ({ ok: true, normalized: args }),
+      prepare: (args) => ({
+        ok: true,
+        plan: {
+          versionRefs: [],
+          label: '创建任务',
+          summary: String(args.title ?? ''),
+          mutate: () => ({
+            changedKeys: ['tasks'],
+            data: { created: true },
+            summary: 'ok',
+            mutatedCollections: ['tasks'],
+          }),
+        },
+      }),
+    });
+    const wrapped = wrapToolWithPermissionPolicy(rawTaskCreate, () => db);
+    expect(await wrapped.execute({ title: '测试任务' }, makeCtx())).toMatchObject({
+      kind: 'needs_approval',
+      draft: { toolName: 'task.create', riskTier: 'tier_b' },
+    });
+
+    const scoped = createScopedWriteMiddleware();
+    const scopedRes = await scoped.run({
+      toolName: 'focus.start',
+      defaultRiskTier: 'tier_a',
+      rawArgs: {},
+      normalizedArgs: {},
+      ctx: makeCtx({ autoLowRiskWrites: false }),
+      prepare: async () => ({
+        ok: true,
+        plan: {
+          label: '开始专注',
+          summary: '开始 25 分钟专注',
+          draftArgs: {},
+          expectedVersions: [],
+          execute: async () => ({ kind: 'ok', data: {}, summary: 'started' }),
+        },
+      }),
+    });
+    expect(scopedRes).toMatchObject({
+      kind: 'needs_approval',
+      draft: { toolName: 'focus.start', riskTier: 'tier_b' },
+    });
+  });
+
+  it('enforces outboundPolicy (local-only / confirm-local) and explicit enableWebSearch=false on web.search', async () => {
+    const localOnlyDb = makeBaseDB({ outboundPolicy: 'local-only', enableWebSearch: true });
+    const webLocal = wrapToolWithPermissionPolicy(makeDummyTool('web.search', true, 'read'), () => localOnlyDb);
+    expect(await webLocal.execute({ query: '最新新闻' }, makeCtx())).toMatchObject({
+      kind: 'blocked',
+      code: 'permission_denied',
+    });
+
+    const disabledDb = makeBaseDB({ outboundPolicy: 'query-only', enableWebSearch: false });
+    const webDisabled = wrapToolWithPermissionPolicy(makeDummyTool('web.search', true, 'read'), () => disabledDb);
+    expect(await webDisabled.execute({ query: '最新新闻' }, makeCtx())).toMatchObject({
+      kind: 'blocked',
+      code: 'permission_denied',
+    });
+
+    const confirmDb = makeBaseDB({ outboundPolicy: 'confirm-local', enableWebSearch: true });
+    const webConfirm = wrapToolWithPermissionPolicy(makeDummyTool('web.search', true, 'read'), () => confirmDb);
+    const pending = await webConfirm.execute({ query: '天津天气' }, makeCtx({ currentToolCallId: 'web-call-1' }));
+    expect(pending).toMatchObject({
+      kind: 'needs_approval',
+      draft: { toolName: 'web.search', riskTier: 'tier_b' },
+    });
+    const approved = await webConfirm.execute(
+      { query: '天津天气' },
+      makeCtx({ currentToolCallId: 'web-call-1', approvedToolCallIds: new Set(['web-call-1']) }),
+    );
+    expect(approved).toMatchObject({ kind: 'ok' });
+  });
+
+  it('injects @attachedRefs into dynamic user tail without modifying static systemPrompt prefix', async () => {
+    expect(formatAttachedLocalRefsTailContext(undefined)).toBe('');
+    expect(formatAttachedLocalRefsTailContext([])).toBe('');
+
+    const captured: Array<{ systemPrompt: string; userMessage: string }> = [];
+    const registry = createProviderRegistry();
+    const adapter = registry.get('openai-compatible');
+    vi.spyOn(adapter, 'runAgentStep').mockImplementation(async (params) => {
+      const lastUser = [...params.messages].reverse().find((m) => m.role === 'user');
+      captured.push({
+        systemPrompt: params.systemPrompt,
+        userMessage: lastUser && 'content' in lastUser ? String(lastUser.content) : '',
+      });
+      return {
+        ok: true,
+        surface: 'chat-completions',
+        finishReason: 'stop',
+        text: '已收到。',
+        toolCalls: [],
+        usage: { promptTokens: 10, completionTokens: 5, cachedInputTokens: 0 },
+      };
+    });
+
+    const emptyBus: AgentToolBus = {
+      listDefinitions: () => [],
+      getTool: () => undefined,
+      executeToolCall: async () => ({ kind: 'blocked', code: 'not_found', message: 'none' }),
+    };
+
+    await runAgentLoop(
+      {
+        sessionId: 's1',
+        assistantMessageId: 'a1',
+        providerPreset: 'openai',
+        baseUrl: 'https://api.openai.com/v1',
+        model: 'gpt-4o-mini',
+        input: '帮我总结这份笔记',
+        attachedRefs: [
+          {
+            id: 'note-1',
+            kind: 'note',
+            title: '高数期末复习',
+            date: '2026-12-26',
+            excerpt: '重点看多元微积分和级数收敛。',
+          },
+        ],
+      },
+      {
+        apiKey: 'sk-test-key-123456',
+        registry,
+        toolBus: emptyBus,
+      },
+    );
+
+    expect(captured).toHaveLength(1);
+    expect(captured[0]!.systemPrompt).toBe(DEFAULT_AGENT_SYSTEM_PROMPT);
+    expect(captured[0]!.userMessage).toContain('用户附带的本机参考资料');
+    expect(captured[0]!.userMessage).toContain('高数期末复习');
+    expect(captured[0]!.userMessage).toContain('多元微积分和级数收敛');
+  });
+});

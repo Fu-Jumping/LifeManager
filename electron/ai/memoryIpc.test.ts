@@ -215,10 +215,36 @@ describe('memoryIpc', () => {
     expect(forgot).toEqual({ ok: true, forgotten: true });
     expect(repo.getMemoryItem(item.id)).toBeNull();
 
+    // B-21: 支持 soft 软遗忘 + restore 恢复（并重建 FTS）
+    const softItem = repo.addMemoryItem({
+      memoryType: 'semantic',
+      domain: 'routine',
+      title: '晚间阅读半小时',
+      content: '睡前十点半读纸质书',
+      validFrom: fixedNow,
+      actor: 'user',
+    });
+    const softForgot = service.forgetMemoryItem({ id: softItem.id, soft: true, reason: '误删测试' });
+    expect(softForgot.ok).toBe(true);
+    expect(softForgot.forgotten).toBe(true);
+    expect(softForgot.deletedAt).toBeTruthy();
+    expect(repo.getMemoryItem(softItem.id)).toBeNull();
+
+    const restored = service.restoreMemoryItem({
+      id: softItem.id,
+      expectedDeletedAt: softForgot.deletedAt,
+      previousStatus: softForgot.previousStatus,
+      previousInvalidAt: softForgot.previousInvalidAt,
+    });
+    expect(restored.ok).toBe(true);
+    expect(restored.restored).toBe(true);
+    expect(restored.memory?.title).toBe('晚间阅读半小时');
+    expect(repo.getMemoryItem(softItem.id)?.content).toBe('睡前十点半读纸质书');
+
     store.close();
   });
 
-  it('degrades gracefully when SQLite is unavailable and registers all 7 IPC handlers', () => {
+  it('degrades gracefully when SQLite is unavailable and registers all 8 IPC handlers', () => {
     handleMock.mockClear();
     removeHandlerMock.mockClear();
 
@@ -288,6 +314,7 @@ describe('memoryIpc', () => {
         AI_MEMORY_IPC_CHANNELS.profileResolveProposal,
         AI_MEMORY_IPC_CHANNELS.memoryUpdate,
         AI_MEMORY_IPC_CHANNELS.memoryForget,
+        AI_MEMORY_IPC_CHANNELS.memoryRestore,
         AI_MEMORY_IPC_CHANNELS.memoryConsolidate,
       ];
       for (const ch of mutatingChannels) {
@@ -375,6 +402,7 @@ describe('memoryIpc', () => {
         AI_MEMORY_IPC_CHANNELS.profileResolveProposal,
         AI_MEMORY_IPC_CHANNELS.memoryUpdate,
         AI_MEMORY_IPC_CHANNELS.memoryForget,
+        AI_MEMORY_IPC_CHANNELS.memoryRestore,
         AI_MEMORY_IPC_CHANNELS.memoryConsolidate,
       ];
       for (const ch of mutatingChannels) {

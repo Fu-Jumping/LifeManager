@@ -105,6 +105,11 @@ const browserMockNotesAPI: NotesAPI = {
   create: async () => ({ success: true }),
   rename: async () => ({ success: true }),
   delete: async () => ({ success: true }),
+  undoDelete: async () => ({ success: true }),
+  deleteFolderKeepNotes: async () => ({ success: true, movedCount: 0 }),
+  duplicate: async () => ({ success: true }),
+  exportMarkdown: async () => ({ success: true, canceled: true }),
+  importFolder: async () => ({ success: true, importedCount: 0, skippedCount: 0, importedPaths: [] }),
   move: async () => ({ success: true }),
   reveal: async () => ({ success: true }),
   openPath: async () => ({ success: true }),
@@ -174,6 +179,39 @@ const withSpectatorNotesGuard = (api: NotesAPI): NotesAPI => ({
     const blocked = getBlockedNotesWriteResult();
     if (blocked) return blocked;
     return api.delete(path);
+  },
+  undoDelete: async (undoToken: string) => {
+    const blocked = getBlockedNotesWriteResult();
+    if (blocked) return blocked;
+    return typeof api.undoDelete === 'function'
+      ? api.undoDelete(undoToken)
+      : { success: false, error: '当前环境暂不支持撤回删除笔记' };
+  },
+  deleteFolderKeepNotes: async (folderPath: string) => {
+    const blocked = getBlockedNotesWriteResult();
+    if (blocked) return blocked;
+    return typeof api.deleteFolderKeepNotes === 'function'
+      ? api.deleteFolderKeepNotes(folderPath)
+      : { success: false, error: '当前环境暂不支持删壳留笔记' };
+  },
+  duplicate: async (filePath: string) => {
+    const blocked = getBlockedNotesWriteResult();
+    if (blocked) return blocked;
+    return typeof api.duplicate === 'function'
+      ? api.duplicate(filePath)
+      : { success: false, error: '当前环境暂不支持创建笔记副本' };
+  },
+  exportMarkdown: async (filePath: string, defaultFileName?: string) => {
+    return typeof api.exportMarkdown === 'function'
+      ? api.exportMarkdown(filePath, defaultFileName)
+      : { success: false, error: '当前环境暂不支持导出 Markdown' };
+  },
+  importFolder: async (sourceDir: string, targetDir?: string) => {
+    const blocked = getBlockedNotesWriteResult();
+    if (blocked) return blocked;
+    return typeof api.importFolder === 'function'
+      ? api.importFolder(sourceDir, targetDir)
+      : { success: false, error: '当前环境暂不支持导入文件夹' };
   },
   move: async (sourcePath: string, targetPath: string) => {
     const blocked = getBlockedNotesWriteResult();

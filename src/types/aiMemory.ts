@@ -150,6 +150,16 @@ export interface MemoryItemUpdateRequest {
 export interface MemoryItemForgetRequest {
   id: string;
   reason?: string;
+  soft?: boolean;
+}
+
+export interface MemoryItemRestoreRequest {
+  id: string;
+  reason?: string;
+  expectedDeletedAt?: string | null;
+  previousStatus?: MemoryStatus;
+  previousInvalidAt?: string | null;
+  force?: boolean;
 }
 
 export interface MemoryConsolidateRequest {
@@ -192,5 +202,16 @@ export interface MemoryItemMutationResult {
 export interface MemoryForgetResult {
   ok: boolean;
   forgotten: boolean;
+  error?: string;
+  deletedAt?: string;
+  previousStatus?: MemoryStatus;
+  previousInvalidAt?: string | null;
+}
+
+export interface MemoryRestoreResult {
+  ok: boolean;
+  restored: boolean;
+  memory?: MemoryItemView | null;
+  conflict?: boolean;
   error?: string;
 }

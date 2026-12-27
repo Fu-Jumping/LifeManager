@@ -72,7 +72,9 @@ import type {
   MemoryForgetResult,
   MemoryItemForgetRequest,
   MemoryItemMutationResult,
+  MemoryItemRestoreRequest,
   MemoryItemUpdateRequest,
+  MemoryRestoreResult,
   MemorySnapshotQueryInput,
   ProfileFieldMutationResult,
   ProfileFieldUpsertRequest,
@@ -203,6 +205,8 @@ if (isTamperedAuxPreload) {
       ipcRenderer.invoke('focus-session:pause'),
     focusSessionResume: (): Promise<FocusSessionSnapshot> =>
       ipcRenderer.invoke('focus-session:resume'),
+    focusSessionSkipBreak: (): Promise<FocusSessionSnapshot> =>
+      ipcRenderer.invoke('focus-session:skip-break'),
     focusSessionStop: (options: FocusSessionStopOptions): Promise<FocusSessionSnapshot> =>
       ipcRenderer.invoke('focus-session:stop', options),
     focusFloatingShow: (): Promise<boolean> => ipcRenderer.invoke('focus-floating:show'),
@@ -379,6 +383,8 @@ const mainElectronAPI: ElectronAPI = {
     ipcRenderer.invoke('ai:memory-update', req),
   aiMemoryForget: (req: MemoryItemForgetRequest): Promise<MemoryForgetResult> =>
     ipcRenderer.invoke('ai:memory-forget', req),
+  aiMemoryRestore: (req: MemoryItemRestoreRequest): Promise<MemoryRestoreResult> =>
+    ipcRenderer.invoke('ai:memory-restore', req),
   aiMemoryConsolidate: (req?: MemoryConsolidateRequest): Promise<MemoryConsolidationResult> =>
     ipcRenderer.invoke('ai:memory-consolidate', req),
   aiCancelRun: (runId: string): Promise<boolean> =>
@@ -453,6 +459,8 @@ const mainElectronAPI: ElectronAPI = {
     ipcRenderer.invoke('focus-session:pause'),
   focusSessionResume: (): Promise<FocusSessionSnapshot> =>
     ipcRenderer.invoke('focus-session:resume'),
+  focusSessionSkipBreak: (): Promise<FocusSessionSnapshot> =>
+    ipcRenderer.invoke('focus-session:skip-break'),
   focusSessionStop: (options: FocusSessionStopOptions): Promise<FocusSessionSnapshot> =>
     ipcRenderer.invoke('focus-session:stop', options),
   focusLogMutate: (request: FocusLogMutateRequest): Promise<FocusLogMutateResult> =>
@@ -645,6 +653,11 @@ const mainNotesAPI: NotesAPI = {
   create: (path: string, type: 'file' | 'directory') => ipcRenderer.invoke('notes:create', path, type),
   rename: (oldPath: string, newPath: string) => ipcRenderer.invoke('notes:rename', oldPath, newPath),
   delete: (path: string) => ipcRenderer.invoke('notes:delete', path),
+  undoDelete: (undoToken: string) => ipcRenderer.invoke('notes:undo-delete', undoToken),
+  deleteFolderKeepNotes: (folderPath: string) => ipcRenderer.invoke('notes:delete-folder-keep-notes', folderPath),
+  duplicate: (filePath: string) => ipcRenderer.invoke('notes:duplicate', filePath),
+  exportMarkdown: (filePath: string, defaultFileName?: string) => ipcRenderer.invoke('notes:export-markdown', filePath, defaultFileName),
+  importFolder: (sourceDir: string, targetDir?: string) => ipcRenderer.invoke('notes:import-folder', sourceDir, targetDir),
   move: (sourcePath: string, targetPath: string) => ipcRenderer.invoke('notes:move', sourcePath, targetPath),
   reveal: (path: string) => ipcRenderer.invoke('notes:reveal', path),
   openPath: (path: string) => ipcRenderer.invoke('notes:open-path', path),

@@ -9,13 +9,48 @@ export interface ClassifyWriteRiskInput {
   overwritesExisting?: boolean;
   /** 当前是否允许 AI 写入健康记录（与 settings.ai.allowWellnessWrites 一致，默认 true）。 */
   allowWellnessWrites?: boolean;
+  /** 是否允许低风险写入自动执行（false 时 Tier A 升级为 Tier B 待确认，默认 true）。 */
+  autoLowRiskWrites?: boolean;
 }
+
+export type AIOutboundPolicy = 'local-only' | 'query-only' | 'confirm-local';
 
 export interface WellnessWriteSettingsLike {
   ai?: {
     allowWellnessWrites?: boolean;
+    autoLowRiskWrites?: boolean;
+    allowLocalRecordsRead?: boolean;
+    notesReadOnly?: boolean;
+    enableWebSearch?: boolean;
+    outboundPolicy?: AIOutboundPolicy;
   } | null;
 }
+
+export const LOCAL_RECORDS_READ_TOOLS = new Set<string>([
+  'records.query',
+  'records.search_fulltext',
+  'journal.read_range',
+  'context.get_daily_snapshot',
+  'reflectionLetters.list',
+  'dietFavorites.list',
+  'focus.get_live_snapshot',
+  'taskOccurrences.list',
+  'chat.search_history',
+  'patterns.correlate',
+  'planning.get_energy_budget',
+]);
+
+export const LOCAL_RECORDS_READ_BLOCKED_MESSAGE =
+  '当前已在权限设置中关闭「读取本地记录」，助手暂无法查询任务、日记或健康等本地记录。如需开启，请前往输入框「权限与隐私」菜单打开该开关。';
+
+export const NOTES_READ_ONLY_BLOCKED_MESSAGE =
+  '当前已在权限设置中开启「笔记只读」，助手仅可查阅笔记，无法新建、修改、移动或删除笔记。如需写入，请在输入框「权限与隐私」菜单关闭只读模式。';
+
+export const OUTBOUND_LOCAL_ONLY_BLOCKED_MESSAGE =
+  '当前外发策略为「仅本地」，已拦截联网搜索请求。如需联网查询，请在输入框「权限与隐私」菜单调整外发策略。';
+
+export const WEB_SEARCH_DISABLED_BLOCKED_MESSAGE =
+  '当前已关闭联网搜索开关，无法检索公开网页。如需启用，请在输入框「权限与隐私」菜单开启联网搜索。';
 
 export const WELLNESS_WRITE_TOOL_PREFIXES = [
   'sleep.',
@@ -211,6 +246,24 @@ export const isWellnessWriteBlocked = (
   toolName: string,
   settings?: WellnessWriteSettingsLike | null,
 ): boolean => isWellnessWriteTool(toolName) && settings?.ai?.allowWellnessWrites === false;
+
+export const isLocalRecordsReadTool = (toolName: string): boolean =>
+  LOCAL_RECORDS_READ_TOOLS.has(toolName.trim());
+
+export const isLocalRecordsReadBlocked = (
+  toolName: string,
+  settings?: WellnessWriteSettingsLike | null,
+): boolean => isLocalRecordsReadTool(toolName) && settings?.ai?.allowLocalRecordsRead === false;
+
+export const isNotesWriteTool = (toolName: string): boolean => {
+  const normalized = toolName.trim();
+  return normalized.startsWith('notes.') && !NOTES_READ_ONLY_TOOLS.has(normalized);
+};
+
+export const isNotesWriteBlocked = (
+  toolName: string,
+  settings?: WellnessWriteSettingsLike | null,
+): boolean => isNotesWriteTool(toolName) && settings?.ai?.notesReadOnly === true;
 
 const hasOverwriteArgs = (args?: Record<string, unknown>): boolean => {
   if (!isPlainRecord(args)) {
@@ -469,7 +522,7 @@ export const classifyWriteRisk = (input: ClassifyWriteRiskInput): AgentToolRiskT
   }
 
   if (TIER_A_EXACT_TOOLS.has(toolName)) {
-    return 'tier_a';
+    return input.autoLowRiskWrites === false ? 'tier_b' : 'tier_a';
   }
 
   return 'tier_b';

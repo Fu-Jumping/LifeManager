@@ -80,9 +80,18 @@ import type { RunSkillState } from './skills/skillTypes';
 import { sendAIStreamDelta, type AIStreamDeltaKind } from './streamBridge';
 import { executeAgentUndoToken } from './tools/agentUndo';
 import { createFocusControlTools } from './tools/focusControlTools';
+import { computeIdempotencyKey } from './tools/hitlGate';
 import { createMemoryTools } from './tools/memoryTools';
 import { createNotesTools } from './tools/notesTools';
 import { createReadTools } from './tools/readTools';
+import {
+  isLocalRecordsReadBlocked,
+  isNotesWriteBlocked,
+  LOCAL_RECORDS_READ_BLOCKED_MESSAGE,
+  NOTES_READ_ONLY_BLOCKED_MESSAGE,
+  OUTBOUND_LOCAL_ONLY_BLOCKED_MESSAGE,
+  WEB_SEARCH_DISABLED_BLOCKED_MESSAGE,
+} from './tools/riskPolicy';
 import { createSignatureTools } from './tools/signatureTools';
 import { createSkillTools } from './tools/skillTools';
 import { createToolDiscoveryTools } from './tools/toolDiscoveryTools';
@@ -91,7 +100,7 @@ import {
   isValidExtraToolDomain,
   type ExtraToolDomainId,
 } from './tools/toolCatalogTiers';
-import type { AgentToolBus } from './tools/toolContract';
+import type { AgentRegisteredTool, AgentToolBus } from './tools/toolContract';
 import { createAgentToolRegistry } from './tools/toolRegistry';
 import { createWriteTools } from './tools/writeTools';
 import { getAIWebSearchService, type AIWebSearchService } from './webSearch';
@@ -341,6 +350,88 @@ const createEphemeralPendingRunRepository = (
  * - 已提交幂等键持久化至 SQLite `agent_committed_idempotency`（带 TTL 清理，无 SQLite 时回退有界内存）；
  * - 单轮仅执行一次 `analyzeTier0Perception` 并向 `runAgentLoop` 透传复用。
  */
+export const wrapToolWithPermissionPolicy = (
+  tool: AgentRegisteredTool,
+  getSnapshot: () => DBData,
+): AgentRegisteredTool => ({
+  ...tool,
+  execute: async (args, ctx) => {
+    const settings = getSnapshot().settings;
+    const aiSettings = settings?.ai;
+    const toolName = tool.definition.name;
+
+    if (isLocalRecordsReadBlocked(toolName, settings)) {
+      return {
+        kind: 'blocked',
+        code: 'permission_denied',
+        message: LOCAL_RECORDS_READ_BLOCKED_MESSAGE,
+        recoverable: false,
+      };
+    }
+
+    if (isNotesWriteBlocked(toolName, settings)) {
+      return {
+        kind: 'blocked',
+        code: 'permission_denied',
+        message: NOTES_READ_ONLY_BLOCKED_MESSAGE,
+        recoverable: false,
+      };
+    }
+
+    if (toolName === 'web.search') {
+      if (aiSettings?.outboundPolicy === 'local-only') {
+        return {
+          kind: 'blocked',
+          code: 'permission_denied',
+          message: OUTBOUND_LOCAL_ONLY_BLOCKED_MESSAGE,
+          recoverable: false,
+        };
+      }
+      if (aiSettings?.enableWebSearch === false) {
+        return {
+          kind: 'blocked',
+          code: 'permission_denied',
+          message: WEB_SEARCH_DISABLED_BLOCKED_MESSAGE,
+          recoverable: false,
+        };
+      }
+      if (aiSettings?.outboundPolicy === 'confirm-local') {
+        const toolCallId = ctx.currentToolCallId?.trim() ?? '';
+        const idempotencyKey =
+          ctx.idempotencyKey?.trim()
+          || computeIdempotencyKey(ctx.runId, toolCallId, toolName, args);
+        const approved =
+          ctx.bypassHitlWithSnapshot === true
+          || (toolCallId.length > 0 && Boolean(ctx.approvedToolCallIds?.has(toolCallId)))
+          || Boolean(ctx.approvedIdempotencyKeys?.has(idempotencyKey));
+        if (!approved) {
+          const query = typeof args.query === 'string' ? args.query.trim() : '';
+          return {
+            kind: 'needs_approval',
+            draft: {
+              toolCallId,
+              toolName,
+              riskTier: 'tier_b',
+              label: '确认联网搜索',
+              summary: `当前外发策略要求联网前确认，是否允许搜索「${query || '公开网页'}」？`,
+              args,
+              expectedVersions: [],
+              idempotencyKey,
+            },
+          };
+        }
+      }
+    }
+
+    const effectiveCtx =
+      aiSettings?.autoLowRiskWrites === false && ctx.autoLowRiskWrites === undefined
+        ? { ...ctx, autoLowRiskWrites: false }
+        : ctx;
+
+    return tool.execute(args, effectiveCtx);
+  },
+});
+
 export const createAIAgentService = (
   deps: CreateAIAgentServiceDeps = {},
 ): AIAgentService => {
@@ -571,25 +662,37 @@ export const createAIAgentService = (
             }
       ));
 
-    const wrappedWriteTools = wrapWithPersistentIdempotency(writeTools);
-    const wrappedNotesTools = wrapWithPersistentIdempotency(notesTools);
-    const wrappedFocusControlTools = wrapWithPersistentIdempotency(focusControlTools);
+    const wrappedReadTools = readTools.map((tool) => wrapToolWithPermissionPolicy(tool, getSnapshot));
+    const wrappedWriteTools = wrapWithPersistentIdempotency(writeTools).map((tool) =>
+      wrapToolWithPermissionPolicy(tool, getSnapshot),
+    );
+    const wrappedNotesTools = wrapWithPersistentIdempotency(notesTools).map((tool) =>
+      wrapToolWithPermissionPolicy(tool, getSnapshot),
+    );
+    const wrappedFocusControlTools = wrapWithPersistentIdempotency(focusControlTools).map((tool) =>
+      wrapToolWithPermissionPolicy(tool, getSnapshot),
+    );
 
-    const wrappedMemoryTools = memoryTools.map((tool) => ({
-      ...tool,
-      execute: async (args: Record<string, unknown>, ctx: Parameters<typeof tool.execute>[1]) => {
-        const duplicateBlocked = checkExplicitIdempotencyReplay(ctx);
-        if (duplicateBlocked) return duplicateBlocked;
-        const isIncog =
-          ctx.incognito === true
-          || activeRuns.get(ctx.runId)?.incognito === true
-          || ephemeralPendingRuns.has(ctx.runId);
-        const effectiveCtx = isIncog ? { ...ctx, incognito: true } : ctx;
-        const outcome = await tool.execute(args, effectiveCtx);
-        if (outcome.kind === 'ok') recordCommittedExecution(effectiveCtx);
-        return outcome;
-      },
-    }));
+    const wrappedMemoryTools = memoryTools.map((tool) =>
+      wrapToolWithPermissionPolicy(
+        {
+          ...tool,
+          execute: async (args: Record<string, unknown>, ctx: Parameters<typeof tool.execute>[1]) => {
+            const duplicateBlocked = checkExplicitIdempotencyReplay(ctx);
+            if (duplicateBlocked) return duplicateBlocked;
+            const isIncog =
+              ctx.incognito === true
+              || activeRuns.get(ctx.runId)?.incognito === true
+              || ephemeralPendingRuns.has(ctx.runId);
+            const effectiveCtx = isIncog ? { ...ctx, incognito: true } : ctx;
+            const outcome = await tool.execute(args, effectiveCtx);
+            if (outcome.kind === 'ok') recordCommittedExecution(effectiveCtx);
+            return outcome;
+          },
+        },
+        getSnapshot,
+      ),
+    );
 
     const toolDiscoveryTools = createToolDiscoveryTools({
       getToolBus: () => toolBus,
@@ -603,7 +706,7 @@ export const createAIAgentService = (
     });
 
     const toolBus = createAgentToolRegistry([
-      ...readTools,
+      ...wrappedReadTools,
       ...wrappedNotesTools,
       ...wrappedFocusControlTools,
       ...signatureTools,
@@ -813,8 +916,11 @@ export const createAIAgentService = (
       }
 
       const memoryTailContext = tailSections.length > 0 ? tailSections.join('\n\n') : undefined;
+      const runAiSettings = getSnapshot().settings?.ai;
       const effectiveWebSearchEnabled =
-        input.webSearchEnabled === false
+        runAiSettings?.outboundPolicy === 'local-only'
+        || runAiSettings?.enableWebSearch === false
+        || input.webSearchEnabled === false
           ? false
           : Boolean(bundle.webSearchService?.readConfig().enabled);
 
@@ -940,8 +1046,11 @@ export const createAIAgentService = (
         activeRunBySessionId.set(pendingSessionKey, normalizedRunId);
       }
 
+      const resumeAiSettings = getSnapshot().settings?.ai;
       const effectiveWebSearchEnabled =
-        input.webSearchEnabled === false
+        resumeAiSettings?.outboundPolicy === 'local-only'
+        || resumeAiSettings?.enableWebSearch === false
+        || input.webSearchEnabled === false
           ? false
           : Boolean(bundle.webSearchService?.readConfig().enabled);
 

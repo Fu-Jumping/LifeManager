@@ -8,7 +8,9 @@ import type {
   MemoryForgetResult,
   MemoryItemForgetRequest,
   MemoryItemMutationResult,
+  MemoryItemRestoreRequest,
   MemoryItemUpdateRequest,
+  MemoryRestoreResult,
   MemorySnapshotQueryInput,
   ProfileFieldMutationResult,
   ProfileFieldUpsertRequest,
@@ -38,6 +40,7 @@ export const AI_MEMORY_IPC_CHANNELS = {
   profileResolveProposal: 'ai:profile-resolve-proposal',
   memoryUpdate: 'ai:memory-update',
   memoryForget: 'ai:memory-forget',
+  memoryRestore: 'ai:memory-restore',
   memoryConsolidate: 'ai:memory-consolidate',
 } as const;
 
@@ -54,6 +57,7 @@ export interface AIMemoryService {
   resolveProfileProposal: (req: ProfileResolveProposalRequest) => ProfileProposalResolveResultView;
   updateMemoryItem: (req: MemoryItemUpdateRequest) => MemoryItemMutationResult;
   forgetMemoryItem: (req: MemoryItemForgetRequest) => MemoryForgetResult;
+  restoreMemoryItem: (req: MemoryItemRestoreRequest) => MemoryRestoreResult;
   consolidate: (req?: MemoryConsolidateRequest) => MemoryConsolidationResult;
   resetCache: () => void;
 }
@@ -353,16 +357,72 @@ export const createAIMemoryService = (
       return { ok: false, forgotten: false, error: '记忆功能尚未准备好，请稍后再试' };
     }
 
+    const nowIso = now();
+    const reason = req.reason?.trim() || 'User forgot memory from Memory Center';
+    if (req.soft === true && typeof repo.softForgetMemoryItem === 'function') {
+      const result = repo.softForgetMemoryItem(req.id, {
+        actor: 'user',
+        reason,
+        nowIso,
+      });
+      if (!result.ok) {
+        return { ok: false, forgotten: false, error: '未找到对应记忆条目' };
+      }
+      return {
+        ok: true,
+        forgotten: true,
+        deletedAt: result.deletedAt,
+        previousStatus: result.previousStatus,
+        previousInvalidAt: result.previousInvalidAt,
+      };
+    }
+
     const forgotten = repo.forgetMemoryItem(req.id, {
       actor: 'user',
-      reason: req.reason?.trim() || 'User forgot memory from Memory Center',
-      nowIso: now(),
+      reason,
+      nowIso,
     });
 
     return {
       ok: forgotten,
       forgotten,
       ...(!forgotten ? { error: '未找到对应记忆条目' } : {}),
+    };
+  };
+
+  const restoreMemoryItem = (req: MemoryItemRestoreRequest): MemoryRestoreResult => {
+    const repo = ensureMemoryRepo();
+    if (!repo || typeof repo.restoreForgottenMemoryItem !== 'function') {
+      return { ok: false, restored: false, error: '记忆功能尚未准备好，请稍后再试' };
+    }
+    const id = typeof req?.id === 'string' ? req.id.trim() : '';
+    if (!id) {
+      return { ok: false, restored: false, error: '未指定要恢复的记忆条目' };
+    }
+
+    const res = repo.restoreForgottenMemoryItem(id, {
+      actor: 'user',
+      reason: req.reason?.trim() || 'User restored memory from Memory Center undo bar',
+      nowIso: now(),
+      ...(typeof req.expectedDeletedAt === 'string' ? { expectedDeletedAt: req.expectedDeletedAt } : {}),
+      ...(req.previousStatus !== undefined ? { previousStatus: req.previousStatus } : {}),
+      ...(req.previousInvalidAt !== undefined ? { previousInvalidAt: req.previousInvalidAt } : {}),
+      ...(req.force === true ? { force: true } : {}),
+    });
+
+    if (!res.ok) {
+      return {
+        ok: false,
+        restored: false,
+        ...(res.conflict ? { conflict: true } : {}),
+        error: res.message || '恢复记忆失败，请稍后重试',
+      };
+    }
+
+    return {
+      ok: true,
+      restored: true,
+      memory: res.item ?? null,
     };
   };
 
@@ -431,6 +491,7 @@ export const createAIMemoryService = (
     resolveProfileProposal,
     updateMemoryItem,
     forgetMemoryItem,
+    restoreMemoryItem,
     consolidate,
     resetCache,
   };
@@ -522,6 +583,16 @@ export const setupAIMemory = (deps?: CreateAIMemoryServiceDeps): AIMemoryService
       assertNoBackupInFlightSafe();
       return runSerializedMemoryMutation(AI_MEMORY_IPC_CHANNELS.memoryForget, () =>
         activeMemoryService!.forgetMemoryItem(req),
+      );
+    },
+  );
+  ipcMain.handle(
+    AI_MEMORY_IPC_CHANNELS.memoryRestore,
+    (_event, req: MemoryItemRestoreRequest) => {
+      assertNoExternalWriteLease(AI_MEMORY_IPC_CHANNELS.memoryRestore);
+      assertNoBackupInFlightSafe();
+      return runSerializedMemoryMutation(AI_MEMORY_IPC_CHANNELS.memoryRestore, () =>
+        activeMemoryService!.restoreMemoryItem(req),
       );
     },
   );

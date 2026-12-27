@@ -396,6 +396,7 @@ export const createDbWriteToolFactory = (deps: WriteToolsDeps): DbWriteToolFacto
         isProactiveSuggestion: ctx.isProactiveSuggestion,
         targetCount: plan.targetCount,
         overwritesExisting: plan.overwritesExisting,
+        autoLowRiskWrites: ctx.autoLowRiskWrites ?? snapshot.settings?.ai?.autoLowRiskWrites,
       });
 
       if (hitlRisk === 'tier_c') {
@@ -406,8 +407,9 @@ export const createDbWriteToolFactory = (deps: WriteToolsDeps): DbWriteToolFacto
         );
       }
 
+      const autoLowRiskWrites = ctx.autoLowRiskWrites ?? snapshot.settings?.ai?.autoLowRiskWrites;
       const resolvedRiskTier: Exclude<AgentToolRiskTier, 'read' | 'tier_c'> =
-        spec.defaultRiskTier === 'tier_b' || hitlRisk === 'tier_b'
+        spec.defaultRiskTier === 'tier_b' || hitlRisk === 'tier_b' || autoLowRiskWrites === false
           ? 'tier_b'
           : 'tier_a';
 
@@ -710,6 +712,7 @@ export const createScopedWriteMiddleware = (): ScopedWriteMiddleware => {
         isProactiveSuggestion: ctx.isProactiveSuggestion,
         targetCount: plan.targetCount,
         overwritesExisting: plan.overwritesExisting,
+        autoLowRiskWrites: ctx.autoLowRiskWrites,
       });
       if (hitlRisk === 'tier_c') {
         return blockedOutcome(
@@ -720,7 +723,7 @@ export const createScopedWriteMiddleware = (): ScopedWriteMiddleware => {
       }
 
       const resolvedRiskTier: Exclude<AgentToolRiskTier, 'read' | 'tier_c'> =
-        defaultRiskTier === 'tier_b' || hitlRisk === 'tier_b'
+        defaultRiskTier === 'tier_b' || hitlRisk === 'tier_b' || ctx.autoLowRiskWrites === false
           ? 'tier_b'
           : 'tier_a';
 

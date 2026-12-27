@@ -52,7 +52,9 @@ import type {
   MemoryForgetResult,
   MemoryItemForgetRequest,
   MemoryItemMutationResult,
+  MemoryItemRestoreRequest,
   MemoryItemUpdateRequest,
+  MemoryRestoreResult,
   MemorySnapshotQueryInput,
   ProfileFieldMutationResult,
   ProfileFieldUpsertRequest,
@@ -149,7 +151,12 @@ export interface NotesAPI {
   writeFile: (path: string, content: string, options?: NoteWriteOptions) => Promise<{ success: boolean; mtimeMs?: number; sha256?: string; conflict?: NoteWriteConflict; error?: string; code?: string }>;
   create: (path: string, type: 'file' | 'directory') => Promise<{ success: boolean; error?: string; code?: string }>;
   rename: (oldPath: string, newPath: string) => Promise<{ success: boolean; error?: string; code?: string }>;
-  delete: (path: string) => Promise<{ success: boolean; error?: string; code?: string }>;
+  delete: (path: string) => Promise<{ success: boolean; undoToken?: string; error?: string; code?: string }>;
+  undoDelete: (undoToken: string) => Promise<{ success: boolean; restoredPath?: string; restoredCount?: number; error?: string; code?: string }>;
+  deleteFolderKeepNotes: (folderPath: string) => Promise<{ success: boolean; movedCount?: number; undoToken?: string; error?: string; code?: string }>;
+  duplicate: (filePath: string) => Promise<{ success: boolean; duplicatedPath?: string; error?: string; code?: string }>;
+  exportMarkdown: (filePath: string, defaultFileName?: string) => Promise<{ success: boolean; savedPath?: string; canceled?: boolean; error?: string; code?: string }>;
+  importFolder: (sourceDir: string, targetDir?: string) => Promise<{ success: boolean; importedCount?: number; skippedCount?: number; importedPaths?: string[]; error?: string; code?: string }>;
   move: (sourcePath: string, targetPath: string) => Promise<{ success: boolean; error?: string; code?: string }>;
   reveal: (path: string) => Promise<{ success: boolean; error?: string; code?: string }>;
   openPath: (path: string) => Promise<{ success: boolean; error?: string; code?: string }>;
@@ -356,6 +363,7 @@ export interface FocusFloatingElectronAPI {
   onFocusPersistError: (callback: (payload: FocusPersistErrorPayload) => void) => (() => void);
   focusSessionPause: () => Promise<FocusSessionSnapshot>;
   focusSessionResume: () => Promise<FocusSessionSnapshot>;
+  focusSessionSkipBreak: () => Promise<FocusSessionSnapshot>;
   focusSessionStop: (options: FocusSessionStopOptions) => Promise<FocusSessionSnapshot>;
   focusFloatingShow: () => Promise<boolean>;
   focusFloatingHide: () => Promise<boolean>;
@@ -436,6 +444,7 @@ export interface ElectronAPI {
   ) => Promise<ProfileProposalResolveResultView>;
   aiMemoryUpdate?: (req: MemoryItemUpdateRequest) => Promise<MemoryItemMutationResult>;
   aiMemoryForget?: (req: MemoryItemForgetRequest) => Promise<MemoryForgetResult>;
+  aiMemoryRestore?: (req: MemoryItemRestoreRequest) => Promise<MemoryRestoreResult>;
   aiMemoryConsolidate?: (req?: MemoryConsolidateRequest) => Promise<MemoryConsolidationResult>;
   aiCancelRun?: (runId: string) => Promise<boolean>;
   aiStreamSubscribe?: (
@@ -495,6 +504,7 @@ export interface ElectronAPI {
   focusSessionStart?: (input: FocusSessionStartInput) => Promise<FocusSessionSnapshot>;
   focusSessionPause?: () => Promise<FocusSessionSnapshot>;
   focusSessionResume?: () => Promise<FocusSessionSnapshot>;
+  focusSessionSkipBreak?: () => Promise<FocusSessionSnapshot>;
   focusSessionStop?: (options: FocusSessionStopOptions) => Promise<FocusSessionSnapshot>;
   focusLogMutate?: (request: FocusLogMutateRequest) => Promise<FocusLogMutateResult>;
   focusFloatingShow?: () => Promise<boolean>;

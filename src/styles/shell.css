@@ -423,13 +423,17 @@ body[data-color-mode='dark'] .lm-app-shell .sidebar-item.active {
 }
 
 .lm-app-shell--sidebar-collapsed .lm-sidebar-user-copy,
-.lm-app-shell--sidebar-collapsed .lm-sidebar-user-options-indicator,
-.lm-app-shell--sidebar-collapsed .lm-sidebar-settings-button {
+.lm-app-shell--sidebar-collapsed .lm-sidebar-user-options-indicator {
   display: none;
+}
+
+.lm-app-shell--sidebar-collapsed .lm-sidebar-settings-button {
+  display: inline-flex;
 }
 
 .lm-app-shell--sidebar-collapsed .lm-sidebar-footer-actions {
   flex-direction: column;
+  align-items: center;
   gap: 6px;
 }
 

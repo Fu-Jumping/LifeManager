@@ -45,6 +45,7 @@ import { markStartupTrace } from './services/startupTrace';
 import { releaseBootSplash } from './startup/bootSplashBridge';
 import { scheduleStartupPreload } from './startup/startupPreload';
 import type { AppSettings } from './types';
+import type { AIProviderPreset } from './shared/ai/providerTypes';
 import type { ExternalAgentLeaseState, ExternalWriteReceipt } from './shared/externalAgentTypes';
 import type {
   AIAssistantDailySummarySourceState,
@@ -143,6 +144,7 @@ const NotesPage = lazyWithRetry(loadNotesPage);
 const ProjectCompanion = lazyWithRetry(loadProjectCompanionPage);
 const AIAssistantPage = lazyWithRetry(loadAIAssistantPage);
 const UserOptionsModal = lazyWithRetry(() => import('./components/UserOptionsModal'));
+const AppMemoryCenterHost = lazyWithRetry(() => import('./components/AppMemoryCenterHost'));
 const SplashScreen = lazyWithRetry(() => import('./components/SplashScreen'));
 const UpdateNotification = lazyWithRetry(() => import('./components/UpdateNotification'));
 const SidebarMenuDnd = lazyWithRetry(() => import('./components/SidebarMenuDnd'));
@@ -763,6 +765,10 @@ const AppInner: React.FC = () => {
   const [isMaximized, setIsMaximized] = useState(false);
   const [isUserOptionsVisible, setIsUserOptionsVisible] = useState(false);
   const [userOptionsInitialTab, setUserOptionsInitialTab] = useState('profile');
+  const [userOptionsInitialAiProviderPreset, setUserOptionsInitialAiProviderPreset] = useState<AIProviderPreset | undefined>(undefined);
+  const [isAppMemoryCenterOpen, setIsAppMemoryCenterOpen] = useState(false);
+  const [healthInitialSection, setHealthInitialSection] = useState<'sleep' | 'diet' | undefined>(undefined);
+  const [taskManagerInitialSelectedTaskId, setTaskManagerInitialSelectedTaskId] = useState<string | undefined>(undefined);
   const [userSettings, setUserSettings] = useState<AppSettings | null>(null);
   const formatCurrentDate = useCallback(
     (): string => formatLogicalDate(new Date(), userSettings?.schedule?.dayStartHour ?? 0),
@@ -1722,9 +1728,27 @@ const AppInner: React.FC = () => {
     }
   };
 
-  const openUserOptions = (initialTab: string = 'profile') => {
+  const openUserOptions = (initialTab: string = 'profile', aiProviderPreset?: AIProviderPreset) => {
     setUserOptionsInitialTab(initialTab);
+    setUserOptionsInitialAiProviderPreset(initialTab === 'ai' ? aiProviderPreset : undefined);
     setIsUserOptionsVisible(true);
+  };
+
+  const handleOpenHealthFromHome = (tab?: 'sleep' | 'diet') => {
+    if (tab) {
+      setHealthInitialSection(tab);
+    }
+    handleNavigate('8');
+  };
+
+  const handleOpenTaskInManager = (taskId: string) => {
+    setTaskManagerInitialSelectedTaskId(taskId);
+    handleNavigate('2');
+  };
+
+  const handleOpenMemoryCenterFromSettings = () => {
+    setIsUserOptionsVisible(false);
+    setIsAppMemoryCenterOpen(true);
   };
 
   const isUserOptionsVisibleRef = useRef(isUserOptionsVisible);
@@ -2144,6 +2168,9 @@ const AppInner: React.FC = () => {
       return (
         <DailySummary
           onNavigate={handleNavigate}
+          onOpenFocus={() => handleNavigate('3')}
+          onOpenHealth={handleOpenHealthFromHome}
+          onOpenTaskManager={() => handleNavigate('2')}
           onOpenAIAssistant={handleOpenAIAssistant}
           restoreState={dailySummaryRestoreState}
           onAIContextStateChange={setDailySummaryAIContextState}
@@ -2155,6 +2182,8 @@ const AppInner: React.FC = () => {
       return (
         <TaskManager
           onOpenAIAssistant={handleOpenAIAssistant}
+          initialSelectedTaskId={taskManagerInitialSelectedTaskId}
+          onInitialSelectedTaskConsumed={() => setTaskManagerInitialSelectedTaskId(undefined)}
           restoreState={taskManagerRestoreState}
           onAIContextStateChange={setTaskManagerAIContextState}
           onRestoreStateApplied={() => setTaskManagerRestoreState(null)}
@@ -2171,6 +2200,7 @@ const AppInner: React.FC = () => {
       return (
         <CalendarPage
           onOpenAIAssistant={handleOpenAIAssistant}
+          onOpenTaskInManager={handleOpenTaskInManager}
           restoreState={calendarRestoreState}
           onRestoreStateApplied={() => setCalendarRestoreState(null)}
         />
@@ -2180,6 +2210,8 @@ const AppInner: React.FC = () => {
       return (
         <DietRecordPage
           onOpenAIAssistant={handleOpenAIAssistant}
+          initialSection={healthInitialSection}
+          onInitialSectionConsumed={() => setHealthInitialSection(undefined)}
           restoreState={healthRecordRestoreState}
           onAIContextStateChange={setHealthRecordAIContextState}
           onRestoreStateApplied={() => setHealthRecordRestoreState(null)}
@@ -2205,6 +2237,7 @@ const AppInner: React.FC = () => {
           isSurfaceActive={!isAIDrawerOpen}
           entryContext={aiWorkbenchEntry}
           onOpenSettings={() => openUserOptions('ai')}
+          onOpenAISettings={(presetId) => openUserOptions('ai', presetId)}
           onReturnToSource={handleReturnFromAIAssistant}
           onNavigateToPage={handleNavigate}
         />
@@ -2216,6 +2249,9 @@ const AppInner: React.FC = () => {
     return (
       <DailySummary
         onNavigate={handleNavigate}
+        onOpenFocus={() => handleNavigate('3')}
+        onOpenHealth={handleOpenHealthFromHome}
+        onOpenTaskManager={() => handleNavigate('2')}
         onOpenAIAssistant={handleOpenAIAssistant}
         restoreState={dailySummaryRestoreState}
         onAIContextStateChange={setDailySummaryAIContextState}
@@ -2709,11 +2745,42 @@ const AppInner: React.FC = () => {
         <Suspense fallback={null}>
           <UserOptionsModal
             visible={isUserOptionsVisible}
-            onClose={() => setIsUserOptionsVisible(false)}
+            onClose={() => {
+              setIsUserOptionsVisible(false);
+              setUserOptionsInitialAiProviderPreset(undefined);
+            }}
             initialTab={userOptionsInitialTab}
+            initialAiProviderPreset={userOptionsInitialAiProviderPreset}
+            onOpenMemoryCenter={handleOpenMemoryCenterFromSettings}
           />
         </Suspense>
       </SectionErrorBoundary>
+      {isAppMemoryCenterOpen ? (
+        <SectionErrorBoundary
+          resetKeys={[isAppMemoryCenterOpen]}
+          onReset={resetLazyRetries}
+          title="记忆中心暂时无法显示"
+          description="记忆与画像加载出错，点击重新加载试一下。"
+          style={{
+            position: 'fixed',
+            bottom: 24,
+            right: 24,
+            width: 360,
+            zIndex: 1300,
+          }}
+          onError={(error) => {
+            console.error('[LifeManager] 记忆中心弹窗渲染异常：', error);
+          }}
+        >
+          <Suspense fallback={null}>
+            <AppMemoryCenterHost
+              open={isAppMemoryCenterOpen}
+              onClose={() => setIsAppMemoryCenterOpen(false)}
+              onError={(msg) => void messageApi.error(msg)}
+            />
+          </Suspense>
+        </SectionErrorBoundary>
+      ) : null}
       {showGlobalAIFloat ? (
         <FloatButton
           className="lm-global-ai-float"
@@ -2771,6 +2838,10 @@ const AppInner: React.FC = () => {
               isSurfaceActive={isAIDrawerOpen}
               entryContext={aiDrawerEntry}
               onOpenSettings={handleOpenAIDrawerSettings}
+              onOpenAISettings={(presetId) => {
+                handleCloseAIDrawer();
+                openUserOptions('ai', presetId);
+              }}
               onReturnToSource={handleReturnFromAIAssistant}
               onNavigateToPage={(pageKey) => {
                 handleCloseAIDrawer();

@@ -547,6 +547,21 @@ export type AIChatBlock =
   | { kind: 'reflection-letter'; letterId: string }
   | { kind: 'warning'; warnings: string[] };
 
+export interface AIAttachedLocalRef {
+  id: string;
+  kind: 'task' | 'course' | 'health' | 'project' | 'note' | 'journal';
+  title: string;
+  subtitle?: string;
+  date?: string;
+  excerpt?: string;
+}
+
+export interface AIMessageMetricItem {
+  label: string;
+  value: string;
+  hint?: string;
+}
+
 export interface AIChatMessageQuickMode {
   id: AIQuickTaskModeId;
   label: string;
@@ -566,6 +581,8 @@ export interface AIChatMessage {
   clearedAt?: string | null;
   streamStatus?: string;
   quickMode?: AIChatMessageQuickMode;
+  attachedRefs?: AIAttachedLocalRef[];
+  metrics?: AIMessageMetricItem[];
   durationMs?: number;
 }
 

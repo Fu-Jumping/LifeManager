@@ -683,6 +683,11 @@ export interface AppSettings {
     model?: string;
     enableStreaming: boolean;
     allowWellnessWrites: boolean;
+    autoLowRiskWrites?: boolean;
+    allowLocalRecordsRead?: boolean;
+    notesReadOnly?: boolean;
+    enableWebSearch?: boolean;
+    outboundPolicy?: 'local-only' | 'query-only' | 'confirm-local';
     replyLength?: AIReplyLength;
     lastValidatedAt?: string | null;
     lastValidation?: AIConnectionValidationResult | null;

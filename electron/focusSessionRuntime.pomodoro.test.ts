@@ -434,4 +434,83 @@ describe('focus session runtime - pomodoro cycle', () => {
     expect(stopped.cycle).toBeNull();
     runtime.dispose();
   });
+
+  it('A-21: skipBreak jumps from shortBreak directly into the next focus round without writing focusLogs', async () => {
+    const onPhaseChanged = vi.fn();
+    const addFocusSession = vi.fn(async () => {});
+    const runtime = createFocusSessionRuntime({
+      addFocusSession,
+      onPhaseChanged,
+      now: () => Date.now(),
+      setInterval: global.setInterval,
+      clearInterval: global.clearInterval,
+    });
+
+    await startPomodoro(runtime, makeConfig({
+      rounds: 2, sets: 1, shortBreakMinutes: 5, longBreakMinutes: 0, autoStartNext: false,
+    }), 60);
+
+    // 非休息态（focus 中）调用 skipBreak 应无副作用
+    const beforeComplete = runtime.getSnapshot();
+    const noopInFocus = runtime.skipBreak();
+    expect(noopInFocus).toEqual(beforeComplete);
+    expect(onPhaseChanged).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(addFocusSession).toHaveBeenCalledTimes(1);
+    expect(runtime.getSnapshot().cycle?.phase).toBe('shortBreak');
+    expect(runtime.getSnapshot().status).toBe('paused');
+
+    const skipped = runtime.skipBreak();
+    expect(addFocusSession).toHaveBeenCalledTimes(1);
+    expect(skipped).toMatchObject({
+      status: 'running',
+      isActive: true,
+      statusLabel: '专注中',
+      timeSeconds: 60,
+      initialTimeSeconds: 60,
+      displayTime: '01:00',
+      lastEvent: 'phase-changed',
+      cumulativeFocusMs: 60_000,
+    });
+    expect(skipped.cycle).toMatchObject({
+      phase: 'focus',
+      roundInSet: 2,
+      setIndex: 1,
+      completedFocusRounds: 1,
+    });
+    expect(onPhaseChanged).toHaveBeenCalledTimes(2);
+    runtime.dispose();
+  });
+
+  it('A-21: skipBreak jumps from longBreak into set 2 round 1 and is a no-op when idle', async () => {
+    const { runtime, addFocusSession } = createRuntime();
+    expect(runtime.skipBreak().status).toBe('idle');
+    expect(addFocusSession).not.toHaveBeenCalled();
+
+    await startPomodoro(runtime, makeConfig({
+      rounds: 1, sets: 2, shortBreakMinutes: 1, longBreakMinutes: 10,
+    }), 60);
+
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(runtime.getSnapshot().cycle?.phase).toBe('longBreak');
+    expect(addFocusSession).toHaveBeenCalledTimes(1);
+
+    const skipped = runtime.skipBreak();
+    expect(addFocusSession).toHaveBeenCalledTimes(1);
+    expect(skipped).toMatchObject({
+      status: 'running',
+      isActive: true,
+      timeSeconds: 60,
+      initialTimeSeconds: 60,
+      lastEvent: 'phase-changed',
+    });
+    expect(skipped.cycle).toMatchObject({
+      phase: 'focus',
+      setIndex: 2,
+      roundInSet: 1,
+      completedFocusRounds: 1,
+    });
+    runtime.dispose();
+  });
 });

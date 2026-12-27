@@ -32,6 +32,10 @@ import { atomicWriteFileSafe } from './external/atomicFile';
 import type { ExternalWriteLeaseGuard } from './external/bridgeContract';
 import { attachWindowNavigationGuards } from './windowNavigationGuard';
 import {
+  assertNoSymlinkSegments,
+  assertRealRelativePathSafe,
+} from './ai/tools/notes/notesSecurity';
+import {
   getSharedFtsIndexRepository,
   type FtsNoteIndexInput,
 } from './storage/ftsIndexRepository';
@@ -239,6 +243,315 @@ const toPosixRelativeNotePath = (root: string, targetPath: string): string =>
 const MAX_NOTES_FTS_DEPTH = 20;
 const MAX_NOTES_FTS_FILE_BYTES = 5 * 1024 * 1024;
 const MAX_NOTE_OPEN_BYTES = 20 * 1024 * 1024;
+const NOTES_UNDO_TRASH_DIR = 'undo-trash';
+const NOTES_UNDO_MANIFEST_FILE = 'manifest.json';
+const NOTES_UNDO_PAYLOAD_NAME = 'payload';
+const MAX_UNDO_TRASH_ITEMS = 50;
+const MAX_UNDO_TRASH_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+const UNDO_TOKEN_RE = /^[a-f0-9-]{8,64}$/i;
+const IGNORED_IMPORT_DIRS = new Set(['.git', 'node_modules', '.lifemanager', NOTES_CONFLICTS_DIR]);
+
+interface DeleteUndoManifest {
+  version: 1;
+  kind: 'delete';
+  token: string;
+  createdAt: string;
+  originalRelPath: string;
+  targetType: 'file' | 'directory';
+  metaDocs: Record<string, NoteMetaEntry>;
+}
+
+interface RelocatedNoteEntry {
+  originalRelPath: string;
+  movedRelPath: string;
+}
+
+interface DeleteFolderKeepNotesUndoManifest {
+  version: 1;
+  kind: 'delete-folder-keep-notes';
+  token: string;
+  createdAt: string;
+  folderRelPath: string;
+  emptyDirs: string[];
+  relocated: RelocatedNoteEntry[];
+  metaDocs: Record<string, NoteMetaEntry>;
+}
+
+type NotesUndoManifest = DeleteUndoManifest | DeleteFolderKeepNotesUndoManifest;
+
+const getUndoTrashRoot = (root: string): string =>
+  path.join(root, NOTES_META_DIR, NOTES_UNDO_TRASH_DIR);
+
+const getUndoEntryDir = (root: string, token: string): string => {
+  if (typeof token !== 'string' || !UNDO_TOKEN_RE.test(token.trim())) {
+    throw createNotesError('INVALID_PATH', '无效的撤回凭据');
+  }
+  const trashRoot = path.resolve(getUndoTrashRoot(root));
+  const entryDir = path.resolve(trashRoot, token.trim());
+  const rel = path.relative(trashRoot, entryDir);
+  if (!rel || rel.startsWith('..') || path.isAbsolute(rel) || rel.includes(path.sep)) {
+    throw createNotesError('INVALID_PATH', '无效的撤回凭据');
+  }
+  return entryDir;
+};
+
+const isRelPathEqualOrNested = (candidateRel: string, targetRel: string): boolean => {
+  const normCandidate = normalizeMetaLookupKey(candidateRel);
+  const normTarget = normalizeMetaLookupKey(targetRel);
+  return normCandidate === normTarget || normCandidate.startsWith(`${normTarget}/`);
+};
+
+const snapshotMetaDocsForTarget = async (
+  root: string,
+  targetAbsPath: string,
+): Promise<Record<string, NoteMetaEntry>> => {
+  try {
+    const detail = await readNotesMetaDetailedFromRoot(root);
+    if (detail.status !== 'ok') return {};
+    const targetRel = toPosixRelativeNotePath(root, targetAbsPath);
+    const matched: Record<string, NoteMetaEntry> = {};
+    for (const [key, entry] of Object.entries(detail.meta.docs)) {
+      if (isRelPathEqualOrNested(key, targetRel)) {
+        matched[key] = entry;
+      }
+    }
+    return matched;
+  } catch {
+    return {};
+  }
+};
+
+const copyPathNoSymlinks = async (
+  sourcePath: string,
+  destPath: string,
+  realBoundaryRoot: string,
+  depth = 0,
+): Promise<boolean> => {
+  if (depth > MAX_NOTES_FTS_DEPTH) {
+    return false;
+  }
+  const lstat = typeof fs.lstat === 'function'
+    ? await fs.lstat(sourcePath).catch(() => null)
+    : await fs.stat(sourcePath).catch(() => null);
+  if (!lstat) return false;
+  if (typeof lstat.isSymbolicLink === 'function' && lstat.isSymbolicLink()) {
+    return false;
+  }
+  const realSource = typeof fs.realpath === 'function'
+    ? await fs.realpath(sourcePath).catch(() => null)
+    : path.resolve(sourcePath);
+  if (!realSource) {
+    return false;
+  }
+  const relCheck = path.relative(realBoundaryRoot, realSource);
+  if (relCheck.startsWith('..') || path.isAbsolute(relCheck)) {
+    return false;
+  }
+
+  if (lstat.isDirectory()) {
+    await fs.mkdir(destPath, { recursive: true });
+    const entries = await fs.readdir(sourcePath, { withFileTypes: true });
+    for (const entry of entries) {
+      if (typeof entry.isSymbolicLink === 'function' && entry.isSymbolicLink()) continue;
+      await copyPathNoSymlinks(
+        path.join(sourcePath, entry.name),
+        path.join(destPath, entry.name),
+        realBoundaryRoot,
+        depth + 1,
+      );
+    }
+    return true;
+  }
+
+  if (lstat.isFile()) {
+    await fs.mkdir(path.dirname(destPath), { recursive: true });
+    const content = await fs.readFile(sourcePath);
+    await atomicWriteFileSafe(destPath, content);
+    return true;
+  }
+  return false;
+};
+
+const pruneUndoTrashBestEffort = async (root: string): Promise<void> => {
+  try {
+    const trashRoot = getUndoTrashRoot(root);
+    const entries = await fs.readdir(trashRoot, { withFileTypes: true }).catch(() => null);
+    if (!entries) return;
+    const nowMs = Date.now();
+    const candidates: Array<{ name: string; fullPath: string; timeMs: number }> = [];
+
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue;
+      const fullPath = path.join(trashRoot, entry.name);
+      let timeMs = 0;
+      try {
+        const manifestRaw = decodeUtfTextBuffer(
+          await fs.readFile(path.join(fullPath, NOTES_UNDO_MANIFEST_FILE)),
+        );
+        const parsed = JSON.parse(manifestRaw) as { createdAt?: string };
+        const parsedMs = parsed?.createdAt ? Date.parse(parsed.createdAt) : Number.NaN;
+        if (Number.isFinite(parsedMs)) {
+          timeMs = parsedMs;
+        }
+      } catch {
+        // Fallback to directory mtime.
+      }
+      if (!timeMs) {
+        const stat = await fs.stat(fullPath).catch(() => null);
+        timeMs = typeof stat?.mtimeMs === 'number' ? stat.mtimeMs : 0;
+      }
+      candidates.push({ name: entry.name, fullPath, timeMs });
+    }
+
+    candidates.sort((left, right) => right.timeMs - left.timeMs);
+    for (let idx = 0; idx < candidates.length; idx += 1) {
+      const item = candidates[idx]!;
+      const expired = item.timeMs > 0 && nowMs - item.timeMs > MAX_UNDO_TRASH_AGE_MS;
+      const overQuota = idx >= MAX_UNDO_TRASH_ITEMS;
+      if (expired || overQuota) {
+        await fs.rm(item.fullPath, { recursive: true, force: true }).catch(() => undefined);
+      }
+    }
+  } catch {
+    // Cleanup must never interrupt delete flows.
+  }
+};
+
+const allocateUniquePath = async (
+  dirPath: string,
+  baseName: string,
+  options?: { firstSuffix?: string; spacedNumber?: boolean },
+): Promise<string> => {
+  const ext = path.extname(baseName);
+  const stem = baseName.slice(0, baseName.length - ext.length);
+  if (options?.firstSuffix) {
+    const firstCandidate = path.join(dirPath, `${stem}${options.firstSuffix}${ext}`);
+    if (!(await pathExists(firstCandidate))) {
+      return firstCandidate;
+    }
+    let idx = 2;
+    while (idx <= 10_000) {
+      const nextCandidate = path.join(dirPath, `${stem}${options.firstSuffix} ${idx}${ext}`);
+      if (!(await pathExists(nextCandidate))) {
+        return nextCandidate;
+      }
+      idx += 1;
+    }
+    throw createNotesError('TARGET_ALREADY_EXISTS', '同名副本过多，请先重命名后再操作');
+  }
+
+  let candidate = path.join(dirPath, baseName);
+  if (!(await pathExists(candidate))) {
+    return candidate;
+  }
+  let idx = 2;
+  while (idx <= 10_000) {
+    const suffix = options?.spacedNumber === false ? `(${idx})` : ` (${idx})`;
+    candidate = path.join(dirPath, `${stem}${suffix}${ext}`);
+    if (!(await pathExists(candidate))) {
+      return candidate;
+    }
+    idx += 1;
+  }
+  throw createNotesError('TARGET_ALREADY_EXISTS', '同名文件过多，请先重命名后再操作');
+};
+
+// 仅迁移非隐藏、非符号链接且深度 <= MAX_NOTES_FTS_DEPTH 的真实条目；
+// 被跳过的隐藏文件、符号链接或超深层条目会随空壳文件夹一起移入系统回收站，不会永久丢失。
+const collectFolderContentsSafe = async (
+  root: string,
+  realRoot: string,
+  folderAbsPath: string,
+): Promise<{ filePaths: string[]; subDirRelPaths: string[] }> => {
+  const filePaths: string[] = [];
+  const subDirRelPaths: string[] = [];
+  const visitedRealDirs = new Set<string>();
+
+  const walk = async (currentDir: string, depth: number): Promise<void> => {
+    if (depth > MAX_NOTES_FTS_DEPTH) return;
+    const realDir = typeof fs.realpath === 'function'
+      ? await fs.realpath(currentDir).catch(() => null)
+      : path.resolve(currentDir);
+    if (!realDir) return;
+    const check = assertRealRelativePathSafe(realRoot, realDir);
+    if (!check.ok) return;
+    const dirKey = normalizeMetaLookupKey(realDir);
+    if (visitedRealDirs.has(dirKey)) return;
+    visitedRealDirs.add(dirKey);
+
+    const entries = await fs.readdir(currentDir, { withFileTypes: true }).catch(() => null);
+    if (!entries) return;
+    for (const entry of entries) {
+      if (entry.name.startsWith('.')) continue;
+      if (typeof entry.isSymbolicLink === 'function' && entry.isSymbolicLink()) continue;
+      const fullPath = path.join(currentDir, entry.name);
+      const lstat = await fs.lstat(fullPath).catch(() => null);
+      if (!lstat || (typeof lstat.isSymbolicLink === 'function' && lstat.isSymbolicLink())) continue;
+      const realEntry = typeof fs.realpath === 'function'
+        ? await fs.realpath(fullPath).catch(() => null)
+        : path.resolve(fullPath);
+      if (!realEntry || !assertRealRelativePathSafe(realRoot, realEntry).ok) continue;
+
+      if (lstat.isDirectory()) {
+        subDirRelPaths.push(toPosixRelativeNotePath(folderAbsPath, fullPath));
+        await walk(fullPath, depth + 1);
+      } else if (lstat.isFile()) {
+        filePaths.push(fullPath);
+      }
+    }
+  };
+
+  await walk(folderAbsPath, 0);
+  return { filePaths, subDirRelPaths };
+};
+
+const stageDeleteUndoBackup = async (
+  root: string,
+  safePath: string,
+  isDir: boolean,
+): Promise<string | undefined> => {
+  try {
+    const symlinkCheck = await assertNoSymlinkSegments(path.resolve(root), safePath);
+    if (!symlinkCheck.ok) return undefined;
+    const realRoot = typeof fs.realpath === 'function'
+      ? await fs.realpath(root).catch(() => path.resolve(root))
+      : path.resolve(root);
+    const realTarget = typeof fs.realpath === 'function'
+      ? await fs.realpath(safePath).catch(() => path.resolve(safePath))
+      : path.resolve(safePath);
+    if (!assertRealRelativePathSafe(realRoot, realTarget).ok) return undefined;
+
+    const token = crypto.randomUUID();
+    const entryDir = getUndoEntryDir(root, token);
+    const payloadPath = path.join(entryDir, NOTES_UNDO_PAYLOAD_NAME);
+    const metaDocs = await snapshotMetaDocsForTarget(root, safePath);
+    await fs.mkdir(entryDir, { recursive: true });
+    const copied = await copyPathNoSymlinks(safePath, payloadPath, realRoot);
+    if (!copied) {
+      await fs.rm(entryDir, { recursive: true, force: true }).catch(() => undefined);
+      return undefined;
+    }
+
+    const manifest: DeleteUndoManifest = {
+      version: 1,
+      kind: 'delete',
+      token,
+      createdAt: new Date().toISOString(),
+      originalRelPath: toPosixRelativeNotePath(root, safePath),
+      targetType: isDir ? 'directory' : 'file',
+      metaDocs,
+    };
+    await atomicWriteFileSafe(
+      path.join(entryDir, NOTES_UNDO_MANIFEST_FILE),
+      JSON.stringify(manifest, null, 2),
+    );
+    await pruneUndoTrashBestEffort(root);
+    return token;
+  } catch (error) {
+    console.warn('[notes] Undo trash backup before delete failed:', error);
+    return undefined;
+  }
+};
 
 const isCaseInsensitiveNotesPlatform = () =>
   process.platform === 'win32' || process.platform === 'darwin';
@@ -1579,6 +1892,9 @@ export const setupNotesHandlers = () => {
         assertNoBackupInFlight();
         const deletingStat = await fs.stat(safePath).catch(() => null);
         const isDir = deletingStat?.isDirectory() ?? false;
+        const undoToken = deletingStat
+          ? await stageDeleteUndoBackup(root, safePath, isDir)
+          : undefined;
         let trashed = false;
         try {
           await shell.trashItem(safePath);
@@ -1590,6 +1906,9 @@ export const setupNotesHandlers = () => {
             || process.platform === 'darwin'
             || isRetryableFsLockError(trashError)
           ) {
+            if (undoToken) {
+              await fs.rm(getUndoEntryDir(root, undoToken), { recursive: true, force: true }).catch(() => undefined);
+            }
             return toErrorResult(trashError, '移至回收站失败，文件未被永久删除，请检查文件占用或回收站权限');
           }
           const stat = await fs.stat(safePath);
@@ -1613,10 +1932,622 @@ export const setupNotesHandlers = () => {
             removeNoteFtsBestEffort(root, safePath);
           }
         }
-        return { success: true };
+        return undoToken ? { success: true, undoToken } : { success: true };
       });
     } catch (error) {
       return toErrorResult(error, 'Failed to delete note');
+    }
+  });
+
+  registerHandle('notes:undo-delete', async (event, undoToken: string) => {
+    try {
+      assertMainWindowSender(event, 'notes:undo-delete');
+      assertNoExternalWriteLease('notes:undo-delete');
+      assertNoBackupInFlight();
+      const root = await ensureRootExists();
+      const entryDir = getUndoEntryDir(root, undoToken);
+      return await runInNotesRootQueue(root, async () => {
+        assertNoExternalWriteLease('notes:undo-delete');
+        assertNoBackupInFlight();
+        const assertSymlinkFreeTarget = async (
+          boundaryRoot: string,
+          candidatePath: string,
+          reason?: string,
+        ): Promise<void> => {
+          const check = await assertNoSymlinkSegments(path.resolve(boundaryRoot), candidatePath);
+          if (!check.ok) {
+            throw createNotesError('INVALID_PATH', reason || check.reason);
+          }
+        };
+
+        const realRoot = typeof fs.realpath === 'function'
+          ? await fs.realpath(root).catch(() => null)
+          : path.resolve(root);
+        if (!realRoot) {
+          throw createNotesError('INVALID_PATH', '无法校验笔记根目录路径');
+        }
+
+        await assertSymlinkFreeTarget(root, entryDir, '检测到撤回暂存目录包含符号链接，已拒绝恢复');
+        const realTrashRoot = typeof fs.realpath === 'function'
+          ? await fs.realpath(getUndoTrashRoot(root)).catch(() => null)
+          : path.resolve(getUndoTrashRoot(root));
+        const realEntryDir = typeof fs.realpath === 'function'
+          ? await fs.realpath(entryDir).catch(() => null)
+          : path.resolve(entryDir);
+        if (!realTrashRoot || !realEntryDir) {
+          throw createNotesError('NOTE_TARGET_MISSING', '撤回记录已过期或不存在，无法恢复');
+        }
+        const entryRelToTrash = path.relative(realTrashRoot, realEntryDir);
+        if (
+          !entryRelToTrash
+          || entryRelToTrash.startsWith('..')
+          || path.isAbsolute(entryRelToTrash)
+          || entryRelToTrash.includes(path.sep)
+        ) {
+          throw createNotesError('INVALID_PATH', '撤回暂存目录越界，已拒绝恢复');
+        }
+
+        const manifestPath = path.join(entryDir, NOTES_UNDO_MANIFEST_FILE);
+        await assertSymlinkFreeTarget(entryDir, manifestPath, '检测到撤回清单为符号链接，已拒绝恢复');
+        let manifest: NotesUndoManifest;
+        try {
+          const raw = decodeUtfTextBuffer(await fs.readFile(manifestPath));
+          manifest = JSON.parse(raw) as NotesUndoManifest;
+        } catch {
+          throw createNotesError('NOTE_TARGET_MISSING', '撤回记录已过期或不存在，无法恢复');
+        }
+        if (!manifest || manifest.version !== 1) {
+          throw createNotesError('INVALID_PATH', '撤回记录格式无效');
+        }
+
+        if (manifest.kind === 'delete') {
+          const restoreAbsPath = resolveAndValidateTargetPath(manifest.originalRelPath, root);
+          assertNotRootOrInternalNotePath(restoreAbsPath, root);
+          await assertSymlinkFreeTarget(root, restoreAbsPath, '目标恢复路径包含符号链接，已取消撤回');
+          if (await pathExists(restoreAbsPath)) {
+            throw createNotesError('TARGET_ALREADY_EXISTS', '原位置已存在同名文件或文件夹，为避免覆盖已取消撤回');
+          }
+          const payloadPath = path.join(entryDir, NOTES_UNDO_PAYLOAD_NAME);
+          await assertSymlinkFreeTarget(entryDir, payloadPath, '撤回暂存文件包含符号链接，已拒绝恢复');
+          const payloadExists = await pathExists(payloadPath);
+          if (!payloadExists) {
+            throw createNotesError('NOTE_TARGET_MISSING', '撤回暂存文件已丢失，无法恢复');
+          }
+          const realPayload = typeof fs.realpath === 'function'
+            ? await fs.realpath(payloadPath).catch(() => null)
+            : path.resolve(payloadPath);
+          if (!realPayload) {
+            throw createNotesError('NOTE_TARGET_MISSING', '撤回暂存文件已丢失，无法恢复');
+          }
+          const payloadRelToEntry = path.relative(realEntryDir, realPayload);
+          if (!payloadRelToEntry || payloadRelToEntry.startsWith('..') || path.isAbsolute(payloadRelToEntry)) {
+            throw createNotesError('INVALID_PATH', '撤回暂存文件越界，已拒绝恢复');
+          }
+
+          const restoreParent = path.dirname(restoreAbsPath);
+          await fs.mkdir(restoreParent, { recursive: true });
+          const realRestoreParent = typeof fs.realpath === 'function'
+            ? await fs.realpath(restoreParent).catch(() => null)
+            : path.resolve(restoreParent);
+          if (!realRestoreParent || !assertRealRelativePathSafe(realRoot, realRestoreParent).ok) {
+            throw createNotesError('INVALID_PATH', '目标恢复目录路径不合法，已取消撤回');
+          }
+          markSelfNoteWrite(restoreAbsPath);
+          const copied = await copyPathNoSymlinks(payloadPath, restoreAbsPath, realEntryDir);
+          if (!copied) {
+            throw createNotesError('NOTES_UNKNOWN_ERROR', '恢复文件失败，请稍后重试');
+          }
+          if (manifest.metaDocs && Object.keys(manifest.metaDocs).length > 0) {
+            try {
+              await writeMergedNotesMetaToRoot(root, { version: 1, docs: manifest.metaDocs });
+            } catch (metaError) {
+              console.warn('[notes] Metadata restore after undo-delete failed:', metaError);
+            }
+          }
+          if (manifest.targetType === 'directory') {
+            await syncAllNotesFtsBestEffort(root);
+          } else {
+            await syncSingleNoteFtsBestEffort(root, restoreAbsPath);
+          }
+          await fs.rm(entryDir, { recursive: true, force: true }).catch(() => undefined);
+          return { success: true, restoredPath: restoreAbsPath };
+        }
+
+        if (manifest.kind === 'delete-folder-keep-notes') {
+          const folderAbsPath = resolveAndValidateTargetPath(manifest.folderRelPath, root);
+          assertNotRootOrInternalNotePath(folderAbsPath, root);
+          await assertSymlinkFreeTarget(root, folderAbsPath, '原文件夹路径包含符号链接，已取消撤回');
+          if (await pathExists(folderAbsPath)) {
+            throw createNotesError('TARGET_ALREADY_EXISTS', '原文件夹位置已存在同名目录，为避免覆盖已取消撤回');
+          }
+
+          const safeSubDirs: string[] = [];
+          for (const subRel of manifest.emptyDirs ?? []) {
+            const safeSubAbs = resolveAndValidateTargetPath(
+              path.posix.join(manifest.folderRelPath, subRel),
+              root,
+            );
+            assertNotRootOrInternalNotePath(safeSubAbs, root);
+            await assertSymlinkFreeTarget(root, safeSubAbs, '待还原目录包含符号链接，已取消撤回');
+            safeSubDirs.push(safeSubAbs);
+          }
+
+          const verifiedPairs: Array<{ movedAbs: string; originalAbs: string; originalRel: string; movedRel: string }> = [];
+          for (const item of manifest.relocated ?? []) {
+            const movedAbs = resolveAndValidateTargetPath(item.movedRelPath, root);
+            const originalAbs = resolveAndValidateTargetPath(item.originalRelPath, root);
+            assertNotRootOrInternalNotePath(movedAbs, root);
+            assertNotRootOrInternalNotePath(originalAbs, root);
+            await assertSymlinkFreeTarget(root, movedAbs, '待还原笔记路径包含符号链接，已取消撤回');
+            await assertSymlinkFreeTarget(root, originalAbs, '目标恢复路径包含符号链接，已取消撤回');
+            if (!(await pathExists(movedAbs))) {
+              throw createNotesError('NOTE_TARGET_MISSING', `待还原笔记已不存在：${item.movedRelPath}`);
+            }
+            if (await pathExists(originalAbs)) {
+              throw createNotesError('TARGET_ALREADY_EXISTS', `原位置已存在同名笔记：${item.originalRelPath}`);
+            }
+            const realMoved = typeof fs.realpath === 'function'
+              ? await fs.realpath(movedAbs).catch(() => null)
+              : path.resolve(movedAbs);
+            if (!realMoved || !assertRealRelativePathSafe(realRoot, realMoved).ok) {
+              throw createNotesError('INVALID_PATH', '检测到异常路径，已取消撤回');
+            }
+            verifiedPairs.push({
+              movedAbs,
+              originalAbs,
+              originalRel: item.originalRelPath,
+              movedRel: item.movedRelPath,
+            });
+          }
+
+          await fs.mkdir(folderAbsPath, { recursive: true });
+          const realFolder = typeof fs.realpath === 'function'
+            ? await fs.realpath(folderAbsPath).catch(() => null)
+            : path.resolve(folderAbsPath);
+          if (!realFolder || !assertRealRelativePathSafe(realRoot, realFolder).ok) {
+            throw createNotesError('INVALID_PATH', '还原目录越界，已取消撤回');
+          }
+          for (const safeSubAbs of safeSubDirs) {
+            await fs.mkdir(safeSubAbs, { recursive: true });
+            const realSub = typeof fs.realpath === 'function'
+              ? await fs.realpath(safeSubAbs).catch(() => null)
+              : path.resolve(safeSubAbs);
+            if (!realSub || !assertRealRelativePathSafe(realRoot, realSub).ok) {
+              throw createNotesError('INVALID_PATH', '还原目录越界，已取消撤回');
+            }
+          }
+
+          const movedBack: Array<{ movedAbs: string; originalAbs: string }> = [];
+          try {
+            for (const pair of verifiedPairs) {
+              await fs.mkdir(path.dirname(pair.originalAbs), { recursive: true });
+              markSelfNoteWrite(pair.originalAbs);
+              await renameWithRetry(pair.movedAbs, pair.originalAbs);
+              movedBack.push({ movedAbs: pair.movedAbs, originalAbs: pair.originalAbs });
+            }
+          } catch (moveErr) {
+            for (const rolled of movedBack.reverse()) {
+              await renameWithRetry(rolled.originalAbs, rolled.movedAbs).catch(() => undefined);
+            }
+            throw moveErr;
+          }
+
+          if (verifiedPairs.length > 0 || (manifest.metaDocs && Object.keys(manifest.metaDocs).length > 0)) {
+            const metaPatch: Record<string, NoteMetaEntry | null> = {};
+            for (const pair of verifiedPairs) {
+              metaPatch[pair.movedRel] = null;
+            }
+            for (const [key, entry] of Object.entries(manifest.metaDocs ?? {})) {
+              metaPatch[key] = entry;
+            }
+            try {
+              await writeMergedNotesMetaToRoot(root, { version: 1, docs: metaPatch });
+            } catch (metaError) {
+              console.warn('[notes] Metadata restore after undo-delete-folder-keep-notes failed:', metaError);
+            }
+          }
+
+          await syncAllNotesFtsBestEffort(root);
+          await fs.rm(entryDir, { recursive: true, force: true }).catch(() => undefined);
+          return {
+            success: true,
+            restoredPath: folderAbsPath,
+            restoredCount: verifiedPairs.length,
+          };
+        }
+
+        throw createNotesError('INVALID_PATH', '不支持的撤回记录类型');
+      });
+    } catch (error) {
+      return toErrorResult(error, '撤回删除失败，请稍后重试');
+    }
+  });
+
+  registerHandle('notes:delete-folder-keep-notes', async (event, folderPath: string) => {
+    try {
+      assertMainWindowSender(event, 'notes:delete-folder-keep-notes');
+      assertNoExternalWriteLease('notes:delete-folder-keep-notes');
+      assertNoBackupInFlight();
+      const root = await ensureRootExists();
+      const safeFolderPath = resolvePathInRoot(folderPath, root);
+      assertNotRootOrInternalNotePath(safeFolderPath, root);
+      return await runInNotesRootQueue(root, async () => {
+        assertNoExternalWriteLease('notes:delete-folder-keep-notes');
+        assertNoBackupInFlight();
+        const symlinkCheck = await assertNoSymlinkSegments(path.resolve(root), safeFolderPath);
+        if (!symlinkCheck.ok) {
+          throw createNotesError('INVALID_PATH', symlinkCheck.reason);
+        }
+        const folderStat = await fs.stat(safeFolderPath).catch(() => null);
+        if (!folderStat || !folderStat.isDirectory()) {
+          throw createNotesError('INVALID_PATH', '目标不是有效的文件夹');
+        }
+        const realRoot = typeof fs.realpath === 'function'
+          ? await fs.realpath(root).catch(() => path.resolve(root))
+          : path.resolve(root);
+        const realFolder = typeof fs.realpath === 'function'
+          ? await fs.realpath(safeFolderPath).catch(() => path.resolve(safeFolderPath))
+          : path.resolve(safeFolderPath);
+        if (!assertRealRelativePathSafe(realRoot, realFolder).ok) {
+          throw createNotesError('INVALID_PATH', '目标文件夹路径不合法');
+        }
+
+        const { filePaths, subDirRelPaths } = await collectFolderContentsSafe(root, realRoot, safeFolderPath);
+        const originalMetaDocs = await snapshotMetaDocsForTarget(root, safeFolderPath);
+        const metaLookupByNorm = new Map<string, { origKey: string; entry: NoteMetaEntry }>();
+        for (const [k, v] of Object.entries(originalMetaDocs)) {
+          metaLookupByNorm.set(normalizeMetaLookupKey(k), { origKey: k, entry: v });
+        }
+
+        const movedRecords: Array<{
+          sourceAbs: string;
+          destAbs: string;
+          originalRelPath: string;
+          movedRelPath: string;
+        }> = [];
+        try {
+          for (const sourceAbs of filePaths) {
+            const baseName = path.basename(sourceAbs);
+            const destAbs = await allocateUniquePath(root, baseName, { spacedNumber: true });
+            markSelfNoteWrite(destAbs);
+            await renameWithRetry(sourceAbs, destAbs);
+            movedRecords.push({
+              sourceAbs,
+              destAbs,
+              originalRelPath: toPosixRelativeNotePath(root, sourceAbs),
+              movedRelPath: toPosixRelativeNotePath(root, destAbs),
+            });
+          }
+        } catch (moveError) {
+          for (const moved of movedRecords.reverse()) {
+            await renameWithRetry(moved.destAbs, moved.sourceAbs).catch(() => undefined);
+          }
+          throw moveError;
+        }
+
+        const token = crypto.randomUUID();
+        const entryDir = getUndoEntryDir(root, token);
+        const manifest: DeleteFolderKeepNotesUndoManifest = {
+          version: 1,
+          kind: 'delete-folder-keep-notes',
+          token,
+          createdAt: new Date().toISOString(),
+          folderRelPath: toPosixRelativeNotePath(root, safeFolderPath),
+          emptyDirs: subDirRelPaths,
+          relocated: movedRecords.map((item) => ({
+            originalRelPath: item.originalRelPath,
+            movedRelPath: item.movedRelPath,
+          })),
+          metaDocs: originalMetaDocs,
+        };
+
+        let manifestStaged = false;
+        try {
+          await fs.mkdir(entryDir, { recursive: true });
+          await atomicWriteFileSafe(
+            path.join(entryDir, NOTES_UNDO_MANIFEST_FILE),
+            JSON.stringify(manifest, null, 2),
+          );
+          manifestStaged = true;
+          await pruneUndoTrashBestEffort(root);
+        } catch (stageError) {
+          console.warn('[notes] Failed to stage delete-folder-keep-notes undo manifest:', stageError);
+          await fs.rm(entryDir, { recursive: true, force: true }).catch(() => undefined);
+        }
+
+        try {
+          await shell.trashItem(safeFolderPath);
+        } catch (trashError) {
+          // 回收空壳失败时完整回滚已移出的文件，避免把用户原文件夹拆散。
+          for (const moved of movedRecords.reverse()) {
+            await renameWithRetry(moved.destAbs, moved.sourceAbs).catch(() => undefined);
+          }
+          await fs.rm(entryDir, { recursive: true, force: true }).catch(() => undefined);
+          return toErrorResult(trashError, '移至回收站失败，文件夹与笔记均保持原状');
+        }
+
+        const metaPatch: Record<string, NoteMetaEntry | null> = {};
+        for (const origKey of Object.keys(originalMetaDocs)) {
+          metaPatch[origKey] = null;
+        }
+        for (const moved of movedRecords) {
+          const hit = metaLookupByNorm.get(normalizeMetaLookupKey(moved.originalRelPath));
+          if (hit) {
+            metaPatch[moved.movedRelPath] = hit.entry;
+          }
+        }
+        if (Object.keys(metaPatch).length > 0) {
+          try {
+            await writeMergedNotesMetaToRoot(root, { version: 1, docs: metaPatch });
+          } catch (metaError) {
+            console.warn('[notes] Metadata migration after delete-folder-keep-notes failed:', metaError);
+          }
+        }
+
+        await syncAllNotesFtsBestEffort(root);
+        return {
+          success: true,
+          movedCount: movedRecords.length,
+          ...(manifestStaged ? { undoToken: token } : {}),
+        };
+      });
+    } catch (error) {
+      return toErrorResult(error, '删除文件夹并保留笔记失败');
+    }
+  });
+
+  registerHandle('notes:duplicate', async (event, filePath: string) => {
+    try {
+      assertMainWindowSender(event, 'notes:duplicate');
+      assertNoExternalWriteLease('notes:duplicate');
+      assertNoBackupInFlight();
+      const root = await ensureRootExists();
+      const safePath = resolvePathInRoot(filePath, root);
+      assertNotRootOrInternalNotePath(safePath, root);
+      validateRelativeNoteSegments(safePath, root);
+      return await runInNotesRootQueue(root, async () => {
+        assertNoExternalWriteLease('notes:duplicate');
+        assertNoBackupInFlight();
+        const symlinkCheck = await assertNoSymlinkSegments(path.resolve(root), safePath);
+        if (!symlinkCheck.ok) {
+          throw createNotesError('INVALID_PATH', symlinkCheck.reason);
+        }
+        await assertWritableNoteTarget(safePath);
+        const stat = await fs.stat(safePath);
+        if (typeof stat.size === 'number' && stat.size > MAX_NOTE_OPEN_BYTES) {
+          throw createNotesError('INVALID_PATH', '笔记文件过大（超过 20 MB），暂不支持创建副本');
+        }
+        const content = decodeMarkdownBuffer(await fs.readFile(safePath));
+        const duplicatedPath = await allocateUniquePath(
+          path.dirname(safePath),
+          path.basename(safePath),
+          { firstSuffix: ' 副本' },
+        );
+        markSelfNoteWrite(duplicatedPath);
+        await atomicWriteFileSafe(duplicatedPath, content);
+
+        const sourceRel = toPosixRelativeNotePath(root, safePath);
+        const dupRel = toPosixRelativeNotePath(root, duplicatedPath);
+        const sourceMeta = await snapshotMetaDocsForTarget(root, safePath);
+        const matchedEntry = Object.entries(sourceMeta).find(
+          ([k]) => normalizeMetaLookupKey(k) === normalizeMetaLookupKey(sourceRel),
+        )?.[1];
+        if (matchedEntry) {
+          try {
+            await writeMergedNotesMetaToRoot(root, {
+              version: 1,
+              docs: { [dupRel]: matchedEntry },
+            });
+          } catch (metaError) {
+            console.warn('[notes] Metadata copy after duplicate failed:', metaError);
+          }
+        }
+
+        await syncSingleNoteFtsBestEffort(root, duplicatedPath, content);
+        return { success: true, duplicatedPath };
+      });
+    } catch (error) {
+      return toErrorResult(error, '创建笔记副本失败');
+    }
+  });
+
+  registerHandle('notes:export-markdown', async (event, filePath: string, defaultFileName?: string) => {
+    try {
+      assertMainWindowSender(event, 'notes:export-markdown');
+    } catch (error) {
+      return toErrorResult(error, '导出 Markdown 失败');
+    }
+
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (!win) {
+      return toErrorResult(
+        createNotesError('EXPORT_WINDOW_UNAVAILABLE', 'No source window found'),
+        '导出 Markdown 失败',
+      );
+    }
+
+    try {
+      const root = await ensureRootExists();
+      if (typeof filePath !== 'string' || !filePath.trim()) {
+        throw createNotesError('INVALID_EXPORT_TARGET', '未指定要导出的笔记文件');
+      }
+      const safePath = resolvePathInRoot(filePath, root);
+      assertNotRootOrInternalNotePath(safePath, root);
+      validateRelativeNoteSegments(safePath, root);
+      const symlinkCheck = await assertNoSymlinkSegments(path.resolve(root), safePath);
+      if (!symlinkCheck.ok) {
+        throw createNotesError('INVALID_PATH', symlinkCheck.reason);
+      }
+      await assertWritableNoteTarget(safePath);
+      const stat = await fs.stat(safePath);
+      if (typeof stat.size === 'number' && stat.size > MAX_NOTE_OPEN_BYTES) {
+        throw createNotesError('INVALID_PATH', '笔记文件过大（超过 20 MB），暂不支持导出');
+      }
+      const content = decodeMarkdownBuffer(await fs.readFile(safePath));
+      const fallbackName = path.basename(safePath);
+      const sanitizedDefaultName = typeof defaultFileName === 'string' && defaultFileName.trim()
+        ? (isMarkdownFileName(defaultFileName.trim()) ? path.basename(defaultFileName.trim()) : `${path.basename(defaultFileName.trim())}.md`)
+        : fallbackName;
+
+      const saveDialogResult = await dialog.showSaveDialog(win, {
+        title: '导出为 Markdown',
+        defaultPath: sanitizedDefaultName,
+        filters: [{ name: 'Markdown', extensions: ['md'] }],
+      });
+      if (saveDialogResult.canceled || !saveDialogResult.filePath) {
+        return { success: true, canceled: true };
+      }
+
+      await atomicWriteFileSafe(saveDialogResult.filePath, content);
+      return { success: true, savedPath: saveDialogResult.filePath };
+    } catch (error) {
+      return toErrorResult(error, '导出 Markdown 失败');
+    }
+  });
+
+  registerHandle('notes:import-folder', async (event, sourceDir: string, targetDir?: string) => {
+    try {
+      assertMainWindowSender(event, 'notes:import-folder');
+      assertNoExternalWriteLease('notes:import-folder');
+      assertNoBackupInFlight();
+      const root = await ensureRootExists();
+      const resolvedTargetDir = resolvePathInRoot(targetDir || root, root);
+      assertNotRootOrInternalNotePath(resolvedTargetDir, root, { allowRoot: true });
+      if (typeof sourceDir !== 'string' || !sourceDir.trim()) {
+        throw createNotesError('INVALID_PATH', '请选择要导入的文件夹');
+      }
+
+      const resolvedSourceDir = path.resolve(sourceDir);
+      const sourceLstat = typeof fs.lstat === 'function'
+        ? await fs.lstat(resolvedSourceDir).catch(() => null)
+        : null;
+      if (sourceLstat && typeof sourceLstat.isSymbolicLink === 'function' && sourceLstat.isSymbolicLink()) {
+        throw createNotesError('INVALID_PATH', '不支持导入符号链接或快捷方式目录');
+      }
+      const sourceStat = await fs.stat(resolvedSourceDir).catch(() => null);
+      if (!sourceStat || !sourceStat.isDirectory()) {
+        throw createNotesError('INVALID_PATH', '请选择有效的文件夹进行导入');
+      }
+
+      const realSourceDir = await fs.realpath(resolvedSourceDir).catch(() => resolvedSourceDir);
+      const realTargetDir = await fs.realpath(resolvedTargetDir).catch(() => resolvedTargetDir);
+      const targetRelToSource = path.relative(realSourceDir, realTargetDir);
+      if (!targetRelToSource.startsWith('..') && !path.isAbsolute(targetRelToSource)) {
+        throw createNotesError('INVALID_MOVE_TARGET', '不能将文件夹导入到其自身或子目录中');
+      }
+
+      const folderBaseName = validateNoteSegmentName(path.basename(resolvedSourceDir));
+      const importRootDest = path.join(resolvedTargetDir, folderBaseName);
+      assertNotRootOrInternalNotePath(importRootDest, root);
+
+      return await runInNotesRootQueue(root, async () => {
+        assertNoExternalWriteLease('notes:import-folder');
+        assertNoBackupInFlight();
+        await fs.mkdir(importRootDest, { recursive: true });
+        const importedPaths: string[] = [];
+        let skippedCount = 0;
+        const visitedRealDirs = new Set<string>();
+
+        const walkImport = async (srcDir: string, destDir: string, depth: number): Promise<void> => {
+          if (depth > MAX_NOTES_FTS_DEPTH) {
+            skippedCount += 1;
+            return;
+          }
+          const realDir = await fs.realpath(srcDir).catch(() => null);
+          if (!realDir) {
+            skippedCount += 1;
+            return;
+          }
+          const relToSource = path.relative(realSourceDir, realDir);
+          if (relToSource.startsWith('..') || path.isAbsolute(relToSource)) {
+            skippedCount += 1;
+            return;
+          }
+          const dirKey = normalizeMetaLookupKey(realDir);
+          if (visitedRealDirs.has(dirKey)) return;
+          visitedRealDirs.add(dirKey);
+
+          const entries = await fs.readdir(srcDir, { withFileTypes: true }).catch(() => null);
+          if (!entries) {
+            skippedCount += 1;
+            return;
+          }
+
+          for (const entry of entries) {
+            if (entry.name.startsWith('.') || IGNORED_IMPORT_DIRS.has(entry.name)) {
+              skippedCount += 1;
+              continue;
+            }
+            if (typeof entry.isSymbolicLink === 'function' && entry.isSymbolicLink()) {
+              skippedCount += 1;
+              continue;
+            }
+            const srcEntry = path.join(srcDir, entry.name);
+            const lstat = await fs.lstat(srcEntry).catch(() => null);
+            if (!lstat || (typeof lstat.isSymbolicLink === 'function' && lstat.isSymbolicLink())) {
+              skippedCount += 1;
+              continue;
+            }
+            const realEntry = await fs.realpath(srcEntry).catch(() => null);
+            if (!realEntry) {
+              skippedCount += 1;
+              continue;
+            }
+            const entryRelToSource = path.relative(realSourceDir, realEntry);
+            if (entryRelToSource.startsWith('..') || path.isAbsolute(entryRelToSource)) {
+              skippedCount += 1;
+              continue;
+            }
+
+            let safeSeg: string;
+            try {
+              safeSeg = validateNoteSegmentName(entry.name);
+            } catch {
+              skippedCount += 1;
+              continue;
+            }
+
+            if (lstat.isDirectory()) {
+              const nextDestDir = path.join(destDir, safeSeg);
+              await fs.mkdir(nextDestDir, { recursive: true });
+              await walkImport(srcEntry, nextDestDir, depth + 1);
+              continue;
+            }
+
+            if (!lstat.isFile() || !isMarkdownFileName(safeSeg)) {
+              skippedCount += 1;
+              continue;
+            }
+            if (typeof lstat.size === 'number' && lstat.size > MAX_NOTE_OPEN_BYTES) {
+              skippedCount += 1;
+              continue;
+            }
+
+            const raw = await fs.readFile(srcEntry).catch(() => null);
+            if (!raw) {
+              skippedCount += 1;
+              continue;
+            }
+            const content = decodeMarkdownBuffer(raw);
+            await fs.mkdir(destDir, { recursive: true });
+            const destPath = await allocateUniquePath(destDir, safeSeg, { spacedNumber: true });
+            markSelfNoteWrite(destPath);
+            await atomicWriteFileSafe(destPath, content);
+            importedPaths.push(destPath);
+          }
+        };
+
+        await walkImport(resolvedSourceDir, importRootDest, 0);
+        await syncAllNotesFtsBestEffort(root);
+        return {
+          success: true,
+          importedCount: importedPaths.length,
+          skippedCount,
+          importedPaths,
+        };
+      });
+    } catch (error) {
+      return toErrorResult(error, '导入文件夹失败');
     }
   });
 
