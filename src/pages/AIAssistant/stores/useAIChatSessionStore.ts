@@ -3060,7 +3060,7 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
   const handleEditUserMessage = useCallback((
     text: string,
     quickMode?: AIChatMessageQuickMode,
-  ) => {
+  ): boolean => {
     const cur = latestRef.current;
     const lc = lifecycleRef.current;
     const activeSessionId = cur.chatSession.id;
@@ -3069,7 +3069,7 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
       isTurnBusy()
       || (!cur.state.incognito && isSessionBusyElsewhere(activeSessionId, effectiveOwnerId))
     ) {
-      return;
+      return false;
     }
     dispatch({ type: 'SET_COMPOSER_TEXT', value: text });
     dispatch({
@@ -3077,6 +3077,7 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
       mode: quickMode ? (getQuickTaskModeById(quickMode.id) ?? null) : null,
       focusComposer: true,
     });
+    return true;
   }, [isTurnBusy]);
 
   const handleChatModelChange = useCallback((model: string) => {

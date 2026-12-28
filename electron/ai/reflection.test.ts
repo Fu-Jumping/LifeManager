@@ -839,4 +839,55 @@ describe('AI weekly reflection letter failure reasoning and stream gating', () =
     expect(text).toContain('少于 7 小时 2 天');
     expect(result.letter.observations[0]!.dataStatus).toBe('limited');
   });
+
+  it('LM-036: redacts raw API keys, Bearer tokens, and query api_key from plain thrown errors and stream error deltas', async () => {
+    const rawKey = 'sk-reflect-ultra-secret-987654';
+    const leakedMsg = `connect failed https://proxy.example/v1/responses?api_key=${rawKey} header Authorization: Bearer ${rawKey}`;
+    const streamDeltas: Array<{ kind: string; payload: string }> = [];
+    const { setupAIStreamBridge, resetAIStreamBridgeForTests } = await import('./streamBridge');
+    setupAIStreamBridge({
+      getWindow: () => ({
+        isDestroyed: () => false,
+        webContents: {
+          isDestroyed: () => false,
+          send: (_channel, delta) => {
+            streamDeltas.push({ kind: delta.kind, payload: String(delta.payload ?? '') });
+          },
+        },
+      }),
+    });
+
+    try {
+      const registry = createProviderRegistry();
+      const adapter = registry.get('openai-compatible');
+      vi.spyOn(adapter, 'parseInput').mockRejectedValueOnce(new Error(leakedMsg));
+
+      const result = await generateReflectionLetterWithAI(
+        {
+          providerPreset: 'openai',
+          baseUrl: 'https://api.openai.com/v1',
+          model: 'gpt-4.1-mini',
+          currentDate: '2026-03-15',
+          timezone: 'Asia/Shanghai',
+          weekPack: createWeekPack({}),
+        },
+        {
+          apiKey: rawKey,
+          runId: 'run-lm-036',
+          registry,
+        },
+      );
+
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.error?.message).not.toContain(rawKey);
+      expect(result.message).not.toContain(rawKey);
+      const errDeltas = streamDeltas.filter((d) => d.kind === 'error');
+      expect(errDeltas.length).toBeGreaterThan(0);
+      expect(errDeltas.map((d) => d.payload).join('\n')).not.toContain(rawKey);
+    } finally {
+      resetAIStreamBridgeForTests();
+      vi.restoreAllMocks();
+    }
+  });
 });

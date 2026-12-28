@@ -945,4 +945,32 @@ describe('xmlReactFallback', () => {
     );
     expect(badDsmlArray.toolCalls[0]?.parseError).toContain('JSON object');
   });
+
+  it('LM-033: handles 16,000 repeated unclosed and adversarial tags in linear time without stalling', () => {
+    const samples = [
+      `${'<tool_call>'.repeat(16000)}a`,
+      `${'<tool_call>'.repeat(16000)}</tool_call>`,
+      `${'<think>'.repeat(16000)}a`,
+      `${'<ds_safety>'.repeat(16000)}a`,
+      '<|DSML|parameter name="a">'.repeat(8000),
+      '<|tool_calls_section_begin|>'.repeat(8000),
+      '<|tool_call_begin|>a<|tool_call_argument_begin|>'.repeat(8000),
+      `${'<invoke name="a">'.repeat(16000)}a`,
+      `${'<tool_call '.repeat(16000)}a`,
+    ];
+
+    const start = performance.now();
+    for (const sample of samples) {
+      parseXmlToolCalls(sample);
+      stripInternalToolMarkup(sample);
+      stripProviderSafetyTags(sample);
+    }
+    const elapsedMs = performance.now() - start;
+    expect(elapsedMs).toBeLessThan(1500);
+
+    // 末尾带正常闭合时仍能正确剥离，不遗漏正常标签语义
+    const parsedTail = parseXmlToolCalls(`${'<tool_call>'.repeat(200)}{"name":"ping"}</tool_call>后文`);
+    expect(parsedTail.visibleText).toBe('后文');
+    expect(parsedTail.toolCalls).toHaveLength(1);
+  });
 });

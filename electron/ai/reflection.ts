@@ -21,7 +21,8 @@ import {
   type AIProviderRegistry,
   type ProviderParseSuccess,
 } from './providerRegistry';
-import { validateAiProviderBaseUrl } from './networkSafety';
+import { formatSafeErrorSnippet, validateAiProviderBaseUrl } from './networkSafety';
+import { toUserFriendlyErrorMessage } from '../../src/shared/ai/userFacingCopy';
 import {
   AI_RUN_CANCELLED_MESSAGE,
   isAIRunCancelledError,
@@ -287,6 +288,7 @@ const normalizeThrownError = (
   /** 结构解析失败时从错误对象读到的已累积思考，透传进失败结果（缺省不透传）。 */
   reasoning?: string,
   signal?: AbortSignal,
+  apiKey?: string | null,
 ): AIReflectionLetterResponse => {
   if (isAIRunCancelledError(error, signal)) {
     return buildFailureResult(
@@ -307,6 +309,7 @@ const normalizeThrownError = (
 
   if (error instanceof ProviderValidationHttpError) {
     const code = mapStatusCodeToErrorCode(error.statusCode, error.message);
+    const safeHttpMessage = formatSafeErrorSnippet(error.message, [apiKey]);
     return buildFailureResult(
       input,
       generatedAt,
@@ -315,7 +318,7 @@ const normalizeThrownError = (
         code,
         statusCode: error.statusCode,
         retryable: code === 'rate-limit' || code === 'server-error',
-        message: error.message,
+        message: safeHttpMessage,
       },
       {
         surface: error.surface,
@@ -351,13 +354,19 @@ const normalizeThrownError = (
     }, {}, reasoning);
   }
 
+  // LM-036: 异常与流式错误统一做 API Key 脱敏并转为用户可读提示，屏蔽原始凭据与内部堆栈。
+  const safeSnippet = error instanceof Error && error.message.trim()
+    ? formatSafeErrorSnippet(error.message, [apiKey])
+    : '';
+  const friendlyMessage = formatSafeErrorSnippet(
+    toUserFriendlyErrorMessage(safeSnippet, '反思信请求失败'),
+    [apiKey],
+  ) || '反思信请求失败';
+
   return buildFailureResult(input, generatedAt, latencyMs, {
     code: 'network',
     retryable: true,
-    message:
-      error instanceof Error && error.message.trim()
-        ? error.message
-        : '反思信请求失败',
+    message: friendlyMessage,
   }, {}, reasoning);
 };
 
@@ -528,16 +537,7 @@ export const generateReflectionLetterWithAI = async (
         error: null,
       };
     } catch (error) {
-      const cancelled = isAIRunCancelledError(error, signal);
-      if (deps.runId) {
-        sendAIStreamDelta(deps.runId, {
-          kind: 'error',
-          payload: cancelled
-            ? AI_RUN_CANCELLED_MESSAGE
-            : (error instanceof Error && error.message ? error.message : '反思信生成失败'),
-        });
-      }
-      return normalizeThrownError(
+      const failureResult = normalizeThrownError(
         error,
         {
           ...input,
@@ -549,7 +549,18 @@ export const generateReflectionLetterWithAI = async (
         // providerResult 在手（如归一化失败）优先用它的思考；否则读错误对象上挂的思考。
         providerResult?.reasoning?.trim() || readErrorReasoning(error) || undefined,
         signal,
+        apiKey,
       );
+      if (deps.runId) {
+        const streamErrorPayload = failureResult.ok
+          ? '反思信生成失败'
+          : (failureResult.error?.message || failureResult.message || '反思信生成失败');
+        sendAIStreamDelta(deps.runId, {
+          kind: 'error',
+          payload: formatSafeErrorSnippet(streamErrorPayload, [apiKey]) || '反思信生成失败',
+        });
+      }
+      return failureResult;
     } finally {
       detachAbortListeners?.();
     }

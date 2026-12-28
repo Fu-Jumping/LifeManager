@@ -218,7 +218,7 @@ describe('Round 4 Slice C — Calendar & Countdown AI Tools', () => {
       countdownId: 'cd-timed',
       title: '发布会（已改名）',
       targetDate: '2026-12-20 14:30:00',
-    }, makeContext());
+    }, { ...makeContext(), bypassHitlWithSnapshot: true });
     expect(res1.kind).toBe('ok');
     const updatedTimed = h.getDb().countdowns.find((item) => item.id === 'cd-timed');
     expect(updatedTimed?.category).toBe('Work');
@@ -228,7 +228,7 @@ describe('Round 4 Slice C — Calendar & Countdown AI Tools', () => {
       countdownId: 'cd-timed',
       title: '发布会（已改名）',
       targetDate: '2026-12-22 18:00:00',
-    }, makeContext());
+    }, { ...makeContext(), bypassHitlWithSnapshot: true });
     expect(res2.kind).toBe('ok');
     const updatedDate = h.getDb().countdowns.find((item) => item.id === 'cd-timed');
     expect(updatedDate?.targetDate).toBe('2026-12-22 18:00:00');

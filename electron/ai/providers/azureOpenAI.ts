@@ -340,6 +340,13 @@ export const createAzureOpenAIProvider = (deps: {
 
       const runSingleAttempt = async (useXmlFallback: boolean): Promise<AgentStepSuccess> => {
         const body = buildResponsesAgentBody(request, ctx, useXmlFallback);
+        const effectiveStreamTimeouts =
+          typeof request.totalDeadlineTimeoutMs === 'number'
+          && Number.isFinite(request.totalDeadlineTimeoutMs)
+          && request.totalDeadlineTimeoutMs > 0
+            ? { ...streamTimeoutOptions, totalDeadlineTimeoutMs: request.totalDeadlineTimeoutMs }
+            : streamTimeoutOptions;
+
         const { response, timeout, totalDeadlineSignal, disposeSignal } = await postJsonWithStreamSupport(
           fetchImpl,
           joinEndpointPath(request.baseUrl, '/responses'),
@@ -347,7 +354,7 @@ export const createAzureOpenAIProvider = (deps: {
           body,
           request,
           'responses',
-          streamTimeoutOptions,
+          effectiveStreamTimeouts,
           AZURE_REDIRECT_BLOCK_MESSAGE,
         );
 

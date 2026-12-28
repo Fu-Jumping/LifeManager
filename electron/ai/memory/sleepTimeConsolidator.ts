@@ -932,7 +932,7 @@ export const consolidateOfflineMemories = (
   }
   const existingSemantic = [...existingMap.values()];
 
-  // AI-091：读取近期 forget 审计记录，防止次日离线整固复活用户显式遗忘的 log_derived 记忆。
+  // AI-091 / LM-035：专用筛选全部来源的 forget / hard_delete 审计记录（不受 200 条混合日志截断），防止遗忘记忆复活。
   interface ForgottenSuppressionEntry {
     forgetDate: string;
     domain: string;
@@ -943,12 +943,15 @@ export const consolidateOfflineMemories = (
   const forgottenSuppressed: ForgottenSuppressionEntry[] = [];
   if (typeof input.memoryRepo.listAuditLogs === 'function') {
     const suppressionCutoffMs = nowMs - Math.max(lookbackDays, DEFAULT_LOOKBACK_DAYS) * MS_PER_DAY;
+    const suppressionCutoffIso = new Date(suppressionCutoffMs).toISOString();
     const recentAudits = input.memoryRepo.listAuditLogs({
       targetTable: 'memory_items',
-      limit: 200,
+      action: ['forget', 'hard_delete'],
+      sinceIso: suppressionCutoffIso,
+      limit: 5000,
     });
     for (const entry of recentAudits) {
-      if (entry.action !== 'forget' || !entry.beforeJson) continue;
+      if ((entry.action !== 'forget' && entry.action !== 'hard_delete') || !entry.beforeJson) continue;
       const entryMs = Date.parse(entry.createdAt);
       if (Number.isFinite(entryMs) && entryMs < suppressionCutoffMs) continue;
       try {
@@ -959,7 +962,6 @@ export const consolidateOfflineMemories = (
           content: string;
           tags: string[];
         }>;
-        if (before.authority !== 'log_derived') continue;
         const forgetDate = normalizeIsoDate(entry.createdAt, dayStartHour) ?? entry.createdAt.slice(0, 10);
         forgottenSuppressed.push({
           forgetDate,
@@ -983,7 +985,10 @@ export const consolidateOfflineMemories = (
         cluster.slotTag
         && item.tags.includes(cluster.slotTag)
         && cluster.profileField
-        && item.content.includes(cluster.profileField.valueText)
+        && (
+          item.content.includes(cluster.profileField.valueText)
+          || item.tags.includes(cluster.profileField.valueText)
+        )
       ) {
         return true;
       }

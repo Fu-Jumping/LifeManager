@@ -348,12 +348,16 @@ describe('L1 Offline Empty-DB Lifecycle & Protocol Gate (13 suites)', () => {
     expect(created.kind).toBe('ok');
     const cid = created.kind === 'ok' ? (created.data as { countdown: { id: string } }).countdown.id : '';
 
-    const cleared = await h.exec('countdown.upsert', {
-      countdownId: cid,
-      title: '期末答辩',
-      targetDate: '2027-01-15',
-      motto: null,
-    });
+    const cleared = await h.exec(
+      'countdown.upsert',
+      {
+        countdownId: cid,
+        title: '期末答辩',
+        targetDate: '2027-01-15',
+        motto: null,
+      },
+      { approved: true },
+    );
     expect(cleared.kind).toBe('ok');
     expect(h.getDb().countdowns.find((c) => c.id === cid)?.motto).toBeUndefined();
 

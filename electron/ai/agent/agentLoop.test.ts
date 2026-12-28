@@ -562,6 +562,35 @@ describe('agentLoop', () => {
       expect(result.replyText).not.toContain('list_tasks');
     });
 
+    it('LM-034: passes remaining budgetMs as totalDeadlineTimeoutMs to streaming runAgentStep', async () => {
+      const capturedDeadlines: Array<number | undefined> = [];
+      const toolBus = createMockToolBus([LIST_TASKS_TOOL]);
+      const registry = createTestRegistry(async (req) => {
+        capturedDeadlines.push(req.totalDeadlineTimeoutMs);
+        return {
+          surface: 'responses',
+          message: 'ok',
+          text: '完成',
+          toolCalls: [],
+          finishReason: 'stop',
+        };
+      });
+
+      const result = await runAgentLoop(
+        createBaseInput({ maxSteps: 3, enableStreaming: true }),
+        {
+          apiKey: 'sk-ok',
+          toolBus,
+          registry,
+          budgetMs: 8_000,
+        },
+      );
+
+      expect(result.ok).toBe(true);
+      expect(capturedDeadlines[0]).toBeGreaterThan(0);
+      expect(capturedDeadlines[0]!).toBeLessThanOrEqual(8_000);
+    });
+
     it('deduplicates repeated read-only calls using canonicalized args cache and marks fromCache: true', async () => {
       const executeSpy = vi.fn(async () => ({
         kind: 'ok' as const,

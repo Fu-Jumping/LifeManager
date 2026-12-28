@@ -517,18 +517,46 @@ export const readFromChatCollections = <T extends ChatCollectionReadRequest>(
       const sessionProposals = selectSessionProposals(proposals, messages, sessionId);
       const proposalIds = new Set(sessionProposals.map((proposal) => proposal.id.trim()));
       return cloneChatValue(
-        executions.filter((execution) => (
-          !execution.clearedAt
-          && (
-            proposalIds.has(execution.proposalId.trim())
-            || execution.sessionId?.trim() === sessionId
-          )
-        )),
+        executions
+          .filter((execution) => (
+            !execution.clearedAt
+            && (
+              proposalIds.has(execution.proposalId.trim())
+              || execution.sessionId?.trim() === sessionId
+            )
+          ))
+          .sort((left, right) => {
+            const leftMs = Date.parse(left.executedAt ?? '');
+            const rightMs = Date.parse(right.executedAt ?? '');
+            if (Number.isFinite(leftMs) && Number.isFinite(rightMs) && leftMs !== rightMs) {
+              return leftMs - rightMs;
+            }
+            const leftStr = left.executedAt ?? '';
+            const rightStr = right.executedAt ?? '';
+            if (leftStr !== rightStr) {
+              return leftStr.localeCompare(rightStr);
+            }
+            return left.id.localeCompare(right.id);
+          }),
       ) as ChatCollectionReadResult<T>;
     }
     case 'allExecutions':
       return cloneChatValue(
-        executions.filter((execution) => !execution.clearedAt),
+        executions
+          .filter((execution) => !execution.clearedAt)
+          .sort((left, right) => {
+            const leftMs = Date.parse(left.executedAt ?? '');
+            const rightMs = Date.parse(right.executedAt ?? '');
+            if (Number.isFinite(leftMs) && Number.isFinite(rightMs) && leftMs !== rightMs) {
+              return leftMs - rightMs;
+            }
+            const leftStr = left.executedAt ?? '';
+            const rightStr = right.executedAt ?? '';
+            if (leftStr !== rightStr) {
+              return leftStr.localeCompare(rightStr);
+            }
+            return left.id.localeCompare(right.id);
+          }),
       ) as ChatCollectionReadResult<T>;
     default: {
       const exhaustiveCheck: never = request;

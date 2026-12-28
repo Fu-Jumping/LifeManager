@@ -312,4 +312,19 @@ describe('chatCollections retention & integrity', () => {
       ),
     ).toThrow(/does not match|belongs to session/i);
   });
+
+  it('LM-030: returns executions sorted ascending by executedAt regardless of storage order', () => {
+    const out = readFromChatCollections(
+      {
+        aiChatMessages: [makeMessage('m1', 's1')],
+        aiActionProposals: [makeProposal('p1', 's1', 'm1')],
+        aiActionExecutions: [
+          makeExecution('e2', 'p1', { sessionId: 's1', messageId: 'm1', executedAt: '2026-12-28T10:00:02.000Z' }),
+          makeExecution('e1', 'p1', { sessionId: 's1', messageId: 'm1', executedAt: '2026-12-28T10:00:01.000Z' }),
+        ],
+      },
+      { target: 'executions', sessionId: 's1' },
+    );
+    expect(out.map((e) => e.id)).toEqual(['e1', 'e2']);
+  });
 });

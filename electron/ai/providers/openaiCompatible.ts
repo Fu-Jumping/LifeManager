@@ -1115,6 +1115,13 @@ export const createOpenAICompatibleProvider = (deps: {
               ? buildResponsesAgentBody(request, ctx, useXmlFallback)
               : buildChatAgentBody(request, ctx, useXmlFallback);
 
+            const effectiveStreamTimeouts =
+              typeof request.totalDeadlineTimeoutMs === 'number'
+              && Number.isFinite(request.totalDeadlineTimeoutMs)
+              && request.totalDeadlineTimeoutMs > 0
+                ? { ...streamTimeoutOptions, totalDeadlineTimeoutMs: request.totalDeadlineTimeoutMs }
+                : streamTimeoutOptions;
+
             const { response, timeout, totalDeadlineSignal, disposeSignal } = await postJsonWithStreamSupport(
               fetchImpl,
               joinEndpointPath(request.baseUrl, getSurfacePath(targetSurface)),
@@ -1122,7 +1129,7 @@ export const createOpenAICompatibleProvider = (deps: {
               body,
               request,
               targetSurface,
-              streamTimeoutOptions,
+              effectiveStreamTimeouts,
             );
 
             try {

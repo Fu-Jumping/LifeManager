@@ -25,6 +25,7 @@ import {
   clearFtsRecordsRebuildPending,
   hasFtsRecordsRebuildPending,
 } from '../storage/schema';
+import { isAttachedRefsBlockedByPermissions } from '../../src/shared/ai/permissionGuards';
 import { formatSkillDisplayName } from '../../src/shared/ai/userFacingCopy';
 import { ensureRootExists, isNotesFtsInitialized } from '../notes';
 import type { FocusFloatingWindowManager } from '../focusFloatingWindow';
@@ -1025,6 +1026,10 @@ export const createAIAgentService = (
 
       const memoryTailContext = tailSections.length > 0 ? tailSections.join('\n\n') : undefined;
       const runAiSettings = getSnapshot().settings?.ai;
+      // LM-028 (Q2=2): 关闭「允许读取本机记录」或设为「仅本地处理」时，主进程强制二次剥离 attachedRefs。
+      const sanitizedAttachedRefs = isAttachedRefsBlockedByPermissions(runAiSettings)
+        ? undefined
+        : input.attachedRefs;
       const effectiveWebSearchEnabled =
         runAiSettings?.outboundPolicy === 'local-only'
         || runAiSettings?.enableWebSearch === false
@@ -1035,6 +1040,7 @@ export const createAIAgentService = (
       const result = await runAgentLoop(
         {
           ...input,
+          attachedRefs: sanitizedAttachedRefs,
           sessionId: sessionKey || input.sessionId,
           incognito: isIncognito,
           webSearchEnabled: effectiveWebSearchEnabled,

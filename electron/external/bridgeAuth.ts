@@ -81,8 +81,28 @@ function readNormalizedHeaderValue(
   return undefined;
 }
 
+const KNOWN_CLIENT_ALIASES: Readonly<Record<string, ExternalClientId>> = {
+  antigravity: 'antigravity',
+  googleantigravity: 'antigravity',
+  codex: 'codex',
+  openaicodex: 'codex',
+  codexcli: 'codex',
+  codexdesktop: 'codex',
+  codexapp: 'codex',
+  claude: 'claude',
+  claudecode: 'claude',
+  claudedesktop: 'claude',
+  claudecowork: 'claude',
+  anthropicclaude: 'claude',
+  workbuddy: 'workbuddy',
+  tencentworkbuddy: 'workbuddy',
+  zcode: 'zcode',
+  zhipuzcode: 'zcode',
+};
+
 /**
- * 将客户端名称/别名规范化为已知客户端 ID（例如 `my-codex-app` -> `codex`）。
+ * 仅按受控精确别名表规范化已知客户端 ID（杜绝任意子串吞并导致的串户吊销或借名提权）。
+ * 未命中白名单的自定义标识保持原样小写返回，不与内置客户端策略表碰撞。
  */
 export function normalizeKnownClientId(rawClientId: string): string {
   if (typeof rawClientId !== 'string') {
@@ -94,10 +114,8 @@ export function normalizeKnownClientId(rawClientId: string): string {
   }
   const lower = trimmed.toLowerCase();
   const compact = lower.replace(/[\s_-]+/g, '');
-  for (const known of EXTERNAL_CLIENT_IDS) {
-    if (lower.includes(known) || compact.includes(known)) {
-      return known;
-    }
+  if (Object.prototype.hasOwnProperty.call(KNOWN_CLIENT_ALIASES, compact)) {
+    return KNOWN_CLIENT_ALIASES[compact]!;
   }
   return lower;
 }

@@ -1764,4 +1764,40 @@ describe('openai-compatible provider true streaming deltas & split timeouts', ()
       message: expect.not.stringContaining(secretKey),
     });
   });
+
+  it('LM-034: honors explicit totalDeadlineTimeoutMs on streaming runAgentStep instead of inflating to the 120s floor', async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(resolve, 200);
+        init?.signal?.addEventListener('abort', () => {
+          clearTimeout(timer);
+          reject(init.signal?.reason ?? new Error('aborted'));
+        }, { once: true });
+      });
+      return createChunkedStreamResponse(CHAT_SSE_CHUNKS, 10);
+    });
+
+    const provider = createOpenAICompatibleProvider({
+      fetchImpl: fetchMock as typeof fetch,
+      streamTimeouts: {
+        firstByteTimeoutMs: 5_000,
+        chunkIntervalTimeoutMs: 5_000,
+      },
+    });
+
+    await expect(
+      provider.runAgentStep!({
+        providerPreset: 'deepseek',
+        baseUrl: 'https://api.deepseek.com',
+        model: 'deepseek-chat',
+        apiKey: 'sk-relay',
+        timeoutMs: 50,
+        totalDeadlineTimeoutMs: 50,
+        enableStreaming: true,
+        systemPrompt: 'sys',
+        messages: [{ role: 'user', content: '你好' }],
+        tools: [],
+      }),
+    ).rejects.toThrow(/timeout/i);
+  });
 });

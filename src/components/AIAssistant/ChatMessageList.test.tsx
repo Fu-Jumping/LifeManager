@@ -2635,4 +2635,65 @@ describe('ChatMessageList 边界与极限加固（单调计时 / 流式渐入 / 
     }
     expect(screen.getByRole('button', { name: '展开全部思考内容' })).toBeInTheDocument();
   });
+
+  it('LM-031: preserves attachedRefs on quote, failed retry, and regenerate callbacks', () => {
+    const onRetry = vi.fn();
+    const onEditUserMessage = vi.fn();
+    const refs = [
+      {
+        id: 'note-ref-1',
+        kind: 'note' as const,
+        title: '高数笔记',
+        date: '2026-12-28',
+        excerpt: '泰勒展开复习',
+      },
+    ];
+    const userMsg: AIChatMessage = {
+      id: 'u-ref-1',
+      sessionId: 's-ref',
+      role: 'user',
+      createdAt: '2026-12-28T09:00:00.000Z',
+      status: 'complete',
+      text: '总结一下',
+      attachedRefs: refs,
+      blocks: [{ kind: 'text', text: '总结一下' }],
+    };
+    const failedReply: AIChatMessage = {
+      id: 'a-ref-fail',
+      sessionId: 's-ref',
+      role: 'assistant',
+      createdAt: '2026-12-28T09:00:05.000Z',
+      status: 'failed',
+      errorMessage: '网络波动',
+      blocks: [],
+    };
+    const completeReply: AIChatMessage = {
+      id: 'a-ref-ok',
+      sessionId: 's-ref',
+      role: 'assistant',
+      createdAt: '2026-12-28T09:01:00.000Z',
+      status: 'complete',
+      text: '已总结。',
+      blocks: [{ kind: 'text', text: '已总结。' }],
+    };
+
+    render(
+      <ChatMessageList
+        {...baseProps}
+        messages={[userMsg, failedReply, completeReply]}
+        onInspect={vi.fn()}
+        onRetry={onRetry}
+        onEditUserMessage={onEditUserMessage}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '引用到输入框' }));
+    expect(onEditUserMessage).toHaveBeenCalledWith('总结一下', undefined, refs);
+
+    fireEvent.click(screen.getByRole('button', { name: '重试' }));
+    expect(onRetry).toHaveBeenCalledWith('总结一下', undefined, refs);
+
+    fireEvent.click(screen.getByTestId('ai-msg-regenerate'));
+    expect(onRetry).toHaveBeenLastCalledWith('总结一下', undefined, refs);
+  });
 });

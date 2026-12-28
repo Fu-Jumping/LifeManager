@@ -3720,5 +3720,60 @@ describe('writeTools', () => {
       expect(restoreRes.kind).toBe('ok');
       expect(getDb().tasks.find((t) => t.id === 'proj-baseline')?.progressConfig?.currentCount).toBe(48);
     });
+
+    it('LM-042: escalates duplicate-name countdown.upsert and dietFavorite.upsert overwrites to tier_b approval while keeping new inserts tier_a', async () => {
+      const { getTool, getDb, setDb } = setupHarness();
+      const autoCtx = createCtx({ autoApproveLowRisk: true });
+      const seeded = structuredClone(getDb());
+      seeded.countdowns.push({
+        id: 'cd-existing',
+        title: '期末考试',
+        targetDate: '2026-12-30',
+        isAllDay: true,
+        category: 'Study',
+        createdAt: '2026-12-01T00:00:00.000Z',
+        updatedAt: '2026-12-01T00:00:00.000Z',
+      });
+      seeded.dietFavorites = seeded.dietFavorites ?? [];
+      seeded.dietFavorites.push({
+        id: 'fav-existing',
+        name: '全麦面包',
+        icons: ['🍞'],
+        tags: ['homemade'],
+        createdAt: '2026-12-01T00:00:00.000Z',
+        updatedAt: '2026-12-01T00:00:00.000Z',
+      });
+      setDb(seeded);
+
+      const newCd = await getTool('countdown.upsert').execute(
+        { title: '全新倒计时', targetDate: '2027-02-01' },
+        autoCtx,
+      );
+      expect(newCd.kind).toBe('ok');
+
+      const overwriteCd = await getTool('countdown.upsert').execute(
+        { title: '期末考试', targetDate: '2027-01-10' },
+        autoCtx,
+      );
+      expect(overwriteCd).toMatchObject({
+        kind: 'needs_approval',
+        draft: { toolName: 'countdown.upsert', riskTier: 'tier_b' },
+      });
+
+      const newFav = await getTool('dietFavorite.upsert').execute(
+        { name: '新收藏豆奶' },
+        autoCtx,
+      );
+      expect(newFav.kind).toBe('ok');
+
+      const overwriteFav = await getTool('dietFavorite.upsert').execute(
+        { name: '全麦面包' },
+        autoCtx,
+      );
+      expect(overwriteFav).toMatchObject({
+        kind: 'needs_approval',
+        draft: { toolName: 'dietFavorite.upsert', riskTier: 'tier_b' },
+      });
+    });
   });
 });

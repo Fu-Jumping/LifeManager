@@ -701,4 +701,60 @@ describe('sleepTimeConsolidator', () => {
 
     store.close();
   });
+
+  it('LM-035: suppresses forgotten user_explicit memories even after >200 non-forget audit log entries', () => {
+    const store = SqliteStore.open(':memory:');
+    const repo = createAgentMemoryRepository(store.getDatabase());
+    const nowIso = '2026-12-30T08:00:00.000Z';
+
+    const explicit = repo.addMemoryItem({
+      memoryType: 'semantic',
+      domain: 'sleep',
+      title: '稳定入睡作息',
+      content: '习惯晚上 23:00 左右入睡',
+      tags: ['slot:sleep_target', '睡眠', '入睡', '23:00'],
+      authority: 'user_explicit',
+      importance: 7,
+      confidence: 0.9,
+      createdAt: '2026-12-10T08:00:00.000Z',
+    });
+    repo.forgetMemoryItem(explicit.id, '用户主动遗忘');
+
+    // 插入 >200 条非 forget 审计日志挤爆旧 limit=200 窗口
+    const insertFiller = store.getDatabase().prepare(`
+      INSERT INTO "memory_audit_log" (target_table, target_id, action, actor, before_json, after_json, reason, created_at)
+      VALUES ('memory_items', ?, 'update', 'ai', '{}', '{"ok":true}', 'filler', '2026-12-20T00:00:00.000Z')
+    `);
+    for (let i = 0; i < 240; i += 1) {
+      insertFiller.run(`filler-${i}`);
+    }
+
+    const dbData = createEmptyDBData({
+      journals: {
+        '2026-12-10': { date: '2026-12-10', lifeLog: '晚上 23:00 睡觉。' },
+        '2026-12-11': { date: '2026-12-11', lifeLog: '晚上 23:00 睡觉。' },
+        '2026-12-12': { date: '2026-12-12', lifeLog: '晚上 23:00 睡觉。' },
+      },
+    });
+
+    consolidateOfflineMemories({
+      dbData,
+      memoryRepo: repo,
+      lookbackDays: 30,
+      nowIso,
+    });
+
+    const active = repo.searchMemories({
+      includeExcluded: false,
+      includeLocalOnly: false,
+      includeArchived: false,
+      includeInvalidated: false,
+      limit: 50,
+      nowIso,
+    });
+    expect(active.some((m) => m.tags.includes('slot:sleep_target') && m.content.includes('23:00'))).toBe(false);
+    expect(repo.listProfileProposals('pending').some((p) => p.fieldKey === 'sleep_target')).toBe(false);
+
+    store.close();
+  });
 });

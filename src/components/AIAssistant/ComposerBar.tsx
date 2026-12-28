@@ -1,5 +1,6 @@
 import { memo, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { isAttachedRefsBlockedByPermissions } from '../../shared/ai/permissionGuards';
 import {
   filterQuickTaskModes,
   type AIQuickTaskModeDefinition,
@@ -245,7 +246,7 @@ export const ComposerBar = memo(function ComposerBar({
   const [atLoading, setAtLoading] = useState(false);
   const [modelOpen, setModelOpen] = useState(false);
   const [localModelCloseSignal, setLocalModelCloseSignal] = useState(0);
-  const localRecordsReadDisabled = permissionSettings?.allowLocalRecordsRead === false;
+  const localRecordsReadDisabled = isAttachedRefsBlockedByPermissions(permissionSettings);
 
   const draftRef = useRef(draft);
   const valueRef = useRef(value);

@@ -165,5 +165,14 @@ describe('external riskEngine', () => {
       expect(() => assertScopeAllowsExecution(riskLevel, 'write_r1')).toThrow(ExternalRiskError);
       expect(() => assertScopeAllowsExecution(riskLevel, 'write_r2_trusted_snapshot')).not.toThrow();
     });
+
+    it('LM-042: treats countdown.upsert and dietFavorite.upsert conservatively as R2 unless overwritesExisting is explicitly false', () => {
+      expect(classifyExternalRisk({ toolName: 'countdown.upsert', args: { title: '期末考试' } })).toBe('R2');
+      expect(classifyExternalRisk({ toolName: 'dietFavorite.upsert', args: { name: '全麦面包' } })).toBe('R2');
+      expect(classifyExternalRisk({ toolName: 'countdown.upsert', overwritesExisting: true })).toBe('R2');
+      expect(classifyExternalRisk({ toolName: 'dietFavorite.upsert', overwritesExisting: true })).toBe('R2');
+      expect(classifyExternalRisk({ toolName: 'countdown.upsert', overwritesExisting: false })).toBe('R1');
+      expect(classifyExternalRisk({ toolName: 'dietFavorite.upsert', overwritesExisting: false })).toBe('R1');
+    });
   });
 });

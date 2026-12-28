@@ -40,6 +40,11 @@ import { mergeAIModelOptions } from '../../components/AIAssistant/modelSelectUti
 import { saveSettings } from '../../commands/settings';
 import { isAgentRuntimeAvailable } from '../../services/aiAgentBridge';
 import { DB_UPDATED_EVENT } from '../../services/dbEvents';
+import {
+  ATTACHED_REFS_ONLY_BLOCKED_NOTICE,
+  ATTACHED_REFS_STRIPPED_NOTICE,
+  isAttachedRefsBlockedByPermissions,
+} from '../../shared/ai/permissionGuards';
 import { showGlobalToast } from '../../services/globalToast';
 import { useLogicalToday } from '../../hooks/useLogicalToday';
 import { getAIProviderPreset } from '../../shared/ai/providerPresets';
@@ -1013,8 +1018,41 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     sessionStore.handleEditUserMessage(promptText);
   }, [sessionStore]);
 
+  const handleEditUserMessageWithRefs = useCallback((
+    text: string,
+    quickMode?: import('../../types/ai').AIChatMessageQuickMode,
+    refs?: readonly AIAttachedLocalRef[],
+  ) => {
+    const accepted = sessionStore.handleEditUserMessage(text, quickMode);
+    if (accepted) {
+      setAttachedRefs(refs && refs.length > 0 ? [...refs] : []);
+    }
+  }, [sessionStore]);
+
   const handleSendFromComposer = useCallback((rawText: string): boolean => {
     const refsToSend = attachedRefs.length > 0 ? [...attachedRefs] : undefined;
+    const refsBlocked = Boolean(refsToSend) && isAttachedRefsBlockedByPermissions(chrome.settings?.ai);
+    if (refsToSend && refsBlocked) {
+      // LM-028 (Q2=2): 权限关闭或设为仅本地时，照常发送文字并自动剥离已挂载引用 + 弹条提示。
+      if (!rawText.trim()) {
+        showGlobalToast({
+          type: 'info',
+          content: ATTACHED_REFS_ONLY_BLOCKED_NOTICE,
+          duration: 3,
+        });
+        return false;
+      }
+      const accepted = turnRunner.handleSendComposerMessage(rawText);
+      if (accepted) {
+        setAttachedRefs([]);
+        showGlobalToast({
+          type: 'info',
+          content: ATTACHED_REFS_STRIPPED_NOTICE,
+          duration: 3,
+        });
+      }
+      return accepted;
+    }
     const accepted = turnRunner.handleSendComposerMessage(
       rawText,
       refsToSend
@@ -1030,7 +1068,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       setAttachedRefs([]);
     }
     return accepted;
-  }, [attachedRefs, turnRunner]);
+  }, [attachedRefs, chrome.settings?.ai, turnRunner]);
 
   const handleDismissDeleteUndo = useCallback(() => {
     if (deleteUndoTimerRef.current !== null) {
@@ -1345,7 +1383,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
               onAnswerClarification={turnRunner.handleAnswerClarification}
               clarificationStatusByQuestionId={sessionStore.clarificationStatusByQuestionId}
               onRetry={turnRunner.handleRetryChatMessage}
-              onEditUserMessage={sessionStore.handleEditUserMessage}
+              onEditUserMessage={handleEditUserMessageWithRefs}
               onSaveToNote={handleSaveToNote}
               onOpenPermissionMenu={handleOpenPermissionMenu}
               onPrefillReadOnlyPrompt={handlePrefillReadOnlyPrompt}

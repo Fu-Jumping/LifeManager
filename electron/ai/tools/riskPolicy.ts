@@ -38,6 +38,11 @@ export const LOCAL_RECORDS_READ_TOOLS = new Set<string>([
   'chat.search_history',
   'patterns.correlate',
   'planning.get_energy_budget',
+  // LM-032 (Q1=1): 关闭「允许读取本机记录」时同步拦截 4 个 notes.* 只读工具。
+  'notes.list_tree',
+  'notes.search',
+  'notes.read',
+  'notes.meta_get',
 ]);
 
 export const LOCAL_RECORDS_READ_BLOCKED_MESSAGE =

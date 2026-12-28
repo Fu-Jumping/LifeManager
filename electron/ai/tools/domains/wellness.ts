@@ -553,6 +553,7 @@ export const createWellnessWriteTools = (
         plan: {
           versionRefs: existing ? [{ collection: 'dietFavorites', entityId: existing.id }] : [],
           targetCount: 1,
+          overwritesExisting: Boolean(existing),
           label: '保存饮食常吃收藏',
           summary: `保存饮食常吃「${name}」`,
           mutate: (draft, writeNowIso, makeId) => {

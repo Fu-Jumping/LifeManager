@@ -483,4 +483,77 @@ describe('Batch 2F AUD-148 & AUD-175: expired pending run removal & LIFO undo qu
       text: '操作已撤销，但撤销记录同步失败，可稍后重试保存',
     });
   });
+
+  it('LM-029 & LM-030: sorts batch undo strictly by executedAt LIFO and resets batchUndoing if context changes during confirmForceUndo', async () => {
+    const older = makeExecution('exec-old', '2026-12-28T10:00:01.000Z', '先创建');
+    const newer = makeExecution('exec-new', '2026-12-28T10:00:02.000Z', '后修改');
+    const executions = [newer, older]; // 存储顺序颠倒
+    const onWriteFeedback = vi.fn();
+    const calledIds: string[] = [];
+
+    mocks.undoAgentActionViaBridge.mockImplementation(async (payload: { undoToken: string }) => {
+      calledIds.push(payload.undoToken);
+      return { ok: true, message: '已撤销' };
+    });
+
+    const { result, rerender } = renderHook(
+      ({ sessionId }: { sessionId: string }) =>
+        useAgentApprovalAndUndo({
+          ownerId: 'owner-lm-029-030',
+          activeSessionId: sessionId,
+          incognito: false,
+          isSurfaceActive: true,
+          sessionExecutions: executions,
+          findExecutionById: (id) => executions.find((e) => e.id === id),
+          onExecutionUndone: vi.fn(),
+          onWriteFeedback,
+        }),
+      { initialProps: { sessionId: 'session-1' } },
+    );
+
+    // LM-030: 即使传入顺序为 [exec-old, exec-new] 或 [exec-new, exec-old]，仍应先撤 exec-new 再撤 exec-old
+    await act(async () => {
+      await result.current.handleUndoMultipleExecutions(['exec-new', 'exec-old']);
+    });
+    expect(calledIds).toEqual(['token-exec-new', 'token-exec-old']);
+
+    // LM-029: 冲突弹窗强制撤销后，在 saveExecution 挂起期间切会话（递增 contextGeneration）
+    calledIds.length = 0;
+    mocks.undoAgentActionViaBridge.mockClear();
+    let releaseSave!: () => void;
+    mocks.undoAgentActionViaBridge
+      .mockResolvedValueOnce({ ok: false, conflict: true, message: '内容已被修改' })
+      .mockResolvedValueOnce({ ok: true, message: '已强制撤销' });
+    mocks.saveExecution.mockImplementationOnce(
+      () => new Promise<AIActionExecution[]>((resolve) => {
+        releaseSave = () => resolve([]);
+      }),
+    );
+
+    await act(async () => {
+      await result.current.handleUndoMultipleExecutions(['exec-old', 'exec-new']);
+    });
+    expect(result.current.pendingUndoConflict?.executionId).toBe('exec-new');
+
+    let confirmPromise!: Promise<void>;
+    act(() => {
+      confirmPromise = result.current.confirmForceUndo();
+    });
+    await waitFor(() => expect(releaseSave).toBeDefined());
+
+    // 切换会话使 contextGeneration 递增，然后释放 saveExecution
+    rerender({ sessionId: 'session-2' });
+    await act(async () => {
+      releaseSave();
+      await confirmPromise;
+    });
+
+    // 不得继续撤销剩余的 exec-old；且 batchUndoing 锁已复位，后续批量撤销仍可正常工作
+    expect(mocks.undoAgentActionViaBridge).toHaveBeenCalledTimes(2);
+    mocks.undoAgentActionViaBridge.mockResolvedValueOnce({ ok: true, message: '已撤销' });
+    await act(async () => {
+      await result.current.handleUndoMultipleExecutions(['exec-old']);
+    });
+    expect(mocks.undoAgentActionViaBridge).toHaveBeenCalledTimes(3);
+  });
 });

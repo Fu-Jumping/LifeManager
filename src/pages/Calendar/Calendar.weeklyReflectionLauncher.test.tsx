@@ -162,7 +162,9 @@ describe('CalendarPage weekly reflection launcher', () => {
     const launcher = await screen.findByTestId('weekly-reflection-launcher-modal', {}, { timeout: 15000 });
     // 查看周为 03-16~03-22，锚点 = min(03-22, 今天03-16) = 03-16 → 窗口 03-10 ~ 03-16。
     expect(launcher.textContent).toContain('2026-03-10 至 2026-03-16');
-    expect(screen.getByTestId('weekly-reflection-launch-conversation')).toBeEnabled();
+    await waitFor(() => {
+      expect(screen.getByTestId('weekly-reflection-launch-conversation')).toBeEnabled();
+    });
     const footer = launcher.querySelector<HTMLElement>('.paper-modal__footer');
     expect(footer).not.toBeNull();
     expect(within(footer!).getByTestId('weekly-reflection-launch-conversation')).toBeEnabled();

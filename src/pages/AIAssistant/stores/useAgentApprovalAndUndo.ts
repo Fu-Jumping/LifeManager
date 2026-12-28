@@ -1087,18 +1087,37 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
       return;
     }
     const seen = new Set<string>();
-    const orderedLifo: string[] = [];
-    for (let index = executionIds.length - 1; index >= 0; index -= 1) {
+    const entries: Array<{ id: string; origIdx: number; exec: AIActionExecution | undefined }> = [];
+    for (let index = 0; index < executionIds.length; index += 1) {
       const id = executionIds[index];
       if (!id || seen.has(id)) {
         continue;
       }
       seen.add(id);
-      orderedLifo.push(id);
+      entries.push({
+        id,
+        origIdx: index,
+        exec: latestRef.current.options.findExecutionById(id),
+      });
     }
-    if (orderedLifo.length === 0) {
+    if (entries.length === 0) {
       return;
     }
+    // LM-030: 显式按 executedAt 最新在前（LIFO）排序，同毫秒或缺失时间戳时按原数组倒序回退。
+    entries.sort((left, right) => {
+      const leftMs = Date.parse(left.exec?.executedAt ?? '');
+      const rightMs = Date.parse(right.exec?.executedAt ?? '');
+      if (Number.isFinite(leftMs) && Number.isFinite(rightMs) && leftMs !== rightMs) {
+        return rightMs - leftMs;
+      }
+      const leftStr = left.exec?.executedAt ?? '';
+      const rightStr = right.exec?.executedAt ?? '';
+      if (leftStr && rightStr && leftStr !== rightStr) {
+        return rightStr.localeCompare(leftStr);
+      }
+      return right.origIdx - left.origIdx;
+    });
+    const orderedLifo = entries.map((entry) => entry.id);
     await runOrderedLifoBatch(orderedLifo);
   }, [runOrderedLifoBatch]);
 
@@ -1239,7 +1258,12 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
       releaseExecutionLock(target.executionId);
       releasedSelfLock = true;
       if (shouldResumeBatch) {
-        await runOrderedLifoBatch(remainingBatchIds, true);
+        if (locksRef.current.contextGeneration === expectedContextGen) {
+          await runOrderedLifoBatch(remainingBatchIds, true);
+        } else {
+          // LM-029: saveExecution 期间若已切会话或重置代际，跳过继续撤销并务必释放 batchUndoing 锁。
+          locksRef.current.batchUndoing = false;
+        }
       }
     } catch (error) {
       if (handedOffToBatch) {

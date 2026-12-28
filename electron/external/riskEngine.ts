@@ -90,6 +90,8 @@ const DYNAMIC_OVERWRITE_CAPABLE_TOOLS = new Set([
   'sleep.upsert',
   'sleep.batch_upsert',
   'course.upsert',
+  'countdown.upsert',
+  'dietFavorite.upsert',
   'reflectionLetter.generate_or_save',
 ]);
 

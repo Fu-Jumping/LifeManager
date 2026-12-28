@@ -1910,4 +1910,90 @@ describe('AIAssistantPage (Agent Runtime)', () => {
     expect(api.aiAgentRun).toHaveBeenCalledTimes(1);
     expect(screen.getByRole('textbox', { name: 'AI 输入' })).toHaveValue('还没写完的下一条草稿');
   });
+
+  it('LM-028 (Q2=2) & LM-031: restores attachedRefs on quote and strips them with notice when sending under local-only', async () => {
+    readSettingsSnapshotMock.mockResolvedValue({
+      general: { theme: 'paper', weekStartsOn: 'monday', defaultPage: 'daily-summary' },
+      interface: {},
+      diet: { dailyWaterGoal: 2000 },
+      ai: {
+        providerPreset: 'openai',
+        baseUrl: 'https://api.openai.com/v1',
+        model: 'gpt-4.1-mini',
+        enableStreaming: false,
+        allowWellnessWrites: true,
+        allowLocalRecordsRead: true,
+        outboundPolicy: 'local-only',
+      },
+    });
+    const dbSnapshot = createEmptyDbSnapshot();
+    dbSnapshot.settings = {
+      ...(dbSnapshot.settings as Record<string, unknown>),
+      ai: {
+        allowLocalRecordsRead: true,
+        outboundPolicy: 'local-only',
+      },
+    };
+    const session = createSession({
+      id: 'sess-lm-028-ui',
+      title: '引用测试会话',
+      updatedAt: '2026-12-28T09:01:00.000Z',
+    });
+    dbSnapshot.aiChatSessions = [session];
+    dbSnapshot.aiChatMessages = [
+      {
+        id: 'msg-lm-028-u',
+        sessionId: session.id,
+        role: 'user',
+        createdAt: '2026-12-28T09:00:00.000Z',
+        text: '请总结这段资料',
+        attachedRefs: [
+          {
+            id: 'note-ref-ui-1',
+            kind: 'note',
+            title: '隐私备忘录',
+            date: '2026-12-28',
+            excerpt: '不能外发的摘录',
+          },
+        ],
+        blocks: [{ kind: 'text', text: '请总结这段资料' }],
+        status: 'complete',
+      },
+      {
+        id: 'msg-lm-028-a',
+        sessionId: session.id,
+        role: 'assistant',
+        createdAt: '2026-12-28T09:00:05.000Z',
+        text: '已收到。',
+        blocks: [{ kind: 'text', text: '已收到。' }],
+        status: 'complete',
+      },
+    ];
+
+    const api = setupElectronApi(dbSnapshot, {
+      aiAgentRun: vi.fn(async (input) => createCompletedResult(input, { replyText: '纯文字回复。' })),
+    });
+
+    renderPage();
+    expect(await screen.findByText('请总结这段资料')).toBeInTheDocument();
+
+    // LM-031: 点击「引用到输入框」应一并恢复 @引用 筹码
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '引用到输入框' }));
+    });
+    expect(screen.getByTestId('ai-attached-refs')).toHaveTextContent('隐私备忘录');
+
+    // LM-028 (Q2=2): local-only 模式下点击发送 -> 照常发送文字，剥离 attachedRefs
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '发送' }));
+    });
+
+    expect(await screen.findByText('纯文字回复。')).toBeInTheDocument();
+    const aiAgentRunSpy = api.aiAgentRun as ReturnType<typeof vi.fn>;
+    expect(aiAgentRunSpy).toHaveBeenCalledTimes(1);
+    const sentInput = aiAgentRunSpy.mock.calls[0]?.[0] as { input?: string; attachedRefs?: unknown } | undefined;
+    expect(sentInput?.input).toBe('请总结这段资料');
+    expect(sentInput?.attachedRefs).toBeUndefined();
+    expect(screen.queryByTestId('ai-attached-refs')).not.toBeInTheDocument();
+  });
 });

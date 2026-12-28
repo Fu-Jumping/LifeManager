@@ -16,43 +16,55 @@ const DS_SAFETY_OPEN_TAG = '<ds_safety';
 const DS_SAFETY_OPEN_TAG_REGEX = /<ds_safety(?:\s[^>]*)?>/i;
 const DS_SAFETY_CLOSE_TAG = '</ds_safety>';
 const DS_SAFETY_CLOSE_TAG_REGEX = /<\/ds_safety\s*>/i;
-const TOOL_CALL_BLOCK_REGEX = /(?:```|~~~)(?:xml|json)?\s*<tool_call\b[^>]*>([\s\S]*?)<\/tool_call>\s*(?:```|~~~)|<tool_call\b[^>]*>([\s\S]*?)<\/tool_call>/gi;
-const DSML_CALLS_BLOCK_REGEX = /(?:```|~~~)(?:xml|dsml)?\s*<[｜|]{1,4}DSML[｜|]{1,4}\s*(?:(?:function|tool)_)?calls?\b[^>]*>([\s\S]*?)<\/[｜|]{1,4}DSML[｜|]{1,4}\s*(?:(?:function|tool)_)?calls?\s*>\s*(?:```|~~~)|<[｜|]{1,4}DSML[｜|]{1,4}\s*(?:(?:function|tool)_)?calls?\b[^>]*>([\s\S]*?)<\/[｜|]{1,4}DSML[｜|]{1,4}\s*(?:(?:function|tool)_)?calls?\s*>/gi;
-const DSML_INVOKE_OPEN_TAG_REGEX = /<[｜|]{1,4}DSML[｜|]{1,4}\s*invoke\b([^>]*)>/gi;
+const TOOL_CALL_OPEN_PREFIX_REGEX = /<tool_call\b/gi;
+const TOOL_CALL_CLOSE_TAG_REGEX = /<\/tool_call>/gi;
+const THINK_OPEN_PREFIX_REGEX = /<think(?=\s|>)/gi;
+const THINK_CLOSE_TAG_GLOBAL_REGEX = /<\/think\s*>/gi;
+const DS_SAFETY_OPEN_PREFIX_REGEX = /<ds_safety(?=\s|>)/gi;
+const DS_SAFETY_CLOSE_TAG_GLOBAL_REGEX = /<\/ds_safety\s*>/gi;
+const DSML_CALLS_OPEN_PREFIX_REGEX = /<[｜|]{1,4}DSML[｜|]{1,4}\s*(?:(?:function|tool)_)?calls?\b/gi;
+const DSML_CALLS_CLOSE_GLOBAL_REGEX = /<\/[｜|]{1,4}DSML[｜|]{1,4}\s*(?:(?:function|tool)_)?calls?\s*>/gi;
+const DSML_INVOKE_OPEN_PREFIX_REGEX = /<[｜|]{1,4}DSML[｜|]{1,4}\s*invoke\b/gi;
 const DSML_INVOKE_CLOSE_GLOBAL_REGEX = /<\/[｜|]{1,4}DSML[｜|]{1,4}\s*invoke\s*>/gi;
-const DSML_PARAMETER_OPEN_TAG_REGEX = /<[｜|]{1,4}DSML[｜|]{1,4}\s*parameter\b[^>]*>/gi;
+const DSML_PARAMETER_OPEN_PREFIX_REGEX = /<[｜|]{1,4}DSML[｜|]{1,4}\s*parameter\b/gi;
 const DSML_PARAMETER_CLOSE_TAG_REGEX = /<\/[｜|]{1,4}DSML[｜|]{1,4}\s*parameter\s*>/gi;
 const DSML_PARAMETER_OPEN_SINGLE_REGEX = /<[｜|]{1,4}DSML[｜|]{1,4}\s*parameter\b[^>]*>/i;
 const DSML_PARAMETER_CLOSE_SINGLE_REGEX = /<\/[｜|]{1,4}DSML[｜|]{1,4}\s*parameter\s*>/i;
-const DSML_PARAMETER_REGEX = /<[｜|]{1,4}DSML[｜|]{1,4}\s*parameter\b([^>]*)>([\s\S]*?)<\/[｜|]{1,4}DSML[｜|]{1,4}\s*parameter\s*>/gi;
 const DSML_OPEN_TAG_REGEX = /<[｜|]{1,4}DSML[｜|]{1,4}\s*(?:(?:(?:function|tool)_)?calls?|invoke)\b/i;
 const DSML_CALLS_CLOSE_TAG_REGEX = /<\/[｜|]{1,4}DSML[｜|]{1,4}\s*(?:(?:function|tool)_)?calls?\s*>/i;
 const DSML_INVOKE_CLOSE_TAG_REGEX = /<\/[｜|]{1,4}DSML[｜|]{1,4}\s*invoke\s*>/i;
-const DSML_STRAY_TAG_REGEX = /<\/?[｜|]{1,4}DSML[｜|]{1,4}[^>]*>/gi;
+const DSML_STRAY_OPEN_PREFIX_REGEX = /<\/?[｜|]{1,4}DSML[｜|]{1,4}/gi;
 const DSML_STRAY_CLOSE_TAG_REGEX = /<\/[｜|]{1,4}DSML[｜|]{1,4}[^>]*>/i;
-const KIMI_CALLS_BLOCK_REGEX = /(?:```|~~~)(?:xml|json|kimi)?\s*<[｜|]{1,4}tool_calls?_section_begin[｜|]{1,4}>([\s\S]*?)<[｜|]{1,4}tool_calls?_section_end[｜|]{1,4}>\s*(?:```|~~~)|<[｜|]{1,4}tool_calls?_section_begin[｜|]{1,4}>([\s\S]*?)<[｜|]{1,4}tool_calls?_section_end[｜|]{1,4}>/gi;
-const KIMI_SINGLE_CALL_REGEX = /<[｜|]{1,4}tool_call_begin[｜|]{1,4}>([^<\n]+?)<[｜|]{1,4}tool_call_argument_begin[｜|]{1,4}>([\s\S]*?)<[｜|]{1,4}tool_call_end[｜|]{1,4}>/gi;
+const KIMI_SECTION_OPEN_GLOBAL_REGEX = /<[｜|]{1,4}tool_calls?_section_begin[｜|]{1,4}>/gi;
+const KIMI_SECTION_CLOSE_GLOBAL_REGEX = /<[｜|]{1,4}tool_calls?_section_end[｜|]{1,4}>/gi;
+const KIMI_CALL_OPEN_GLOBAL_REGEX = /<[｜|]{1,4}tool_call_begin[｜|]{1,4}>/gi;
+const KIMI_ARG_BEGIN_STICKY_REGEX = /<[｜|]{1,4}tool_call_argument_begin[｜|]{1,4}>/iy;
+const KIMI_CALL_END_GLOBAL_REGEX = /<[｜|]{1,4}tool_call_end[｜|]{1,4}>/gi;
 const KIMI_SECTION_OPEN_REGEX = /<[｜|]{1,4}tool_calls?_section_begin[｜|]{1,4}>/i;
 const KIMI_SECTION_CLOSE_REGEX = /<[｜|]{1,4}tool_calls?_section_end[｜|]{1,4}>/i;
 const KIMI_CALL_OPEN_REGEX = /<[｜|]{1,4}tool_call_begin[｜|]{1,4}>/i;
 const KIMI_CALL_CLOSE_REGEX = /<[｜|]{1,4}tool_call_end[｜|]{1,4}>/i;
 const KIMI_STRAY_TAG_REGEX = /<[｜|]{1,4}tool_call(?:s?_section|_argument)?_(?:begin|end)[｜|]{1,4}>/gi;
-const BARE_FUNCTION_CALLS_BLOCK_REGEX = /(?:```|~~~)(?:xml|json)?\s*<(?:antml:)?function_calls\b[^>]*>([\s\S]*?)<\/(?:antml:)?function_calls\s*>\s*(?:```|~~~)|<(?:antml:)?function_calls\b[^>]*>([\s\S]*?)<\/(?:antml:)?function_calls\s*>/gi;
-const BARE_INVOKE_OPEN_TAG_REGEX = /<(?:antml:)?invoke\b([^>]*\bname\s*=\s*(?:"[^"]+"|'[^']+')[^>]*)>/gi;
+const BARE_FUNCTION_CALLS_OPEN_PREFIX_REGEX = /<(?:antml:)?function_calls\b/gi;
+const BARE_FUNCTION_CALLS_CLOSE_GLOBAL_REGEX = /<\/(?:antml:)?function_calls\s*>/gi;
+const BARE_INVOKE_OPEN_PREFIX_REGEX = /<(?:antml:)?invoke\b/gi;
+const BARE_INVOKE_NAME_ATTR_REGEX = /\bname\s*=\s*(?:"[^"]+"|'[^']+')/i;
 const BARE_INVOKE_CLOSE_GLOBAL_REGEX = /<\/(?:antml:)?invoke\s*>/gi;
-const BARE_PARAMETER_OPEN_TAG_REGEX = /<(?:antml:)?parameter\b[^>]*>/gi;
+const BARE_PARAMETER_OPEN_PREFIX_REGEX = /<(?:antml:)?parameter\b/gi;
 const BARE_PARAMETER_CLOSE_TAG_REGEX = /<\/(?:antml:)?parameter\s*>/gi;
 const BARE_PARAMETER_OPEN_SINGLE_REGEX = /<(?:antml:)?parameter\b[^>]*>/i;
 const BARE_PARAMETER_CLOSE_SINGLE_REGEX = /<\/(?:antml:)?parameter\s*>/i;
-const BARE_PARAMETER_REGEX = /<(?:antml:)?parameter\b([^>]*)>([\s\S]*?)<\/(?:antml:)?parameter\s*>/gi;
 const BARE_FUNCTION_CALLS_OPEN_TAG_REGEX = /<(?:antml:)?function_calls\b[^>]*>/i;
 const BARE_FUNCTION_CALLS_CLOSE_TAG_REGEX = /<\/(?:antml:)?function_calls\s*>/i;
 const BARE_INVOKE_OPEN_SINGLE_REGEX = /<(?:antml:)?invoke\b[^>]*\bname\s*=\s*(?:"[^"]+"|'[^']+')[^>]*>/i;
 const BARE_INVOKE_CLOSE_TAG_REGEX = /<\/(?:antml:)?invoke\s*>/i;
 const BARE_TOOL_STRAY_CLOSE_TAG_REGEX = /<\/(?:(?:antml:)?function_calls|(?:antml:)?invoke|(?:antml:)?parameter|result)\s*>/gi;
 const BARE_TOOL_STRAY_CLOSE_SINGLE_REGEX = /<\/(?:(?:antml:)?function_calls|(?:antml:)?invoke|(?:antml:)?parameter|result)\s*>/i;
-const UNCLOSED_TOOL_MARKUP_START_REGEX = /(?:<tool_call\b|<[｜|]{1,4}DSML[｜|]{1,4}|<[｜|]{1,4}tool_calls?_section_begin[｜|]{1,4}>|<[｜|]{1,4}tool_call_begin[｜|]{1,4}>|<(?:antml:)?function_calls\b|<(?:antml:)?invoke\b[^>]*\bname\s*=\s*(?:"[^"]+"|'[^']+'))/gi;
+const UNCLOSED_TOOL_MARKUP_PREFIX_REGEX = /(?:<tool_call\b|<[｜|]{1,4}DSML[｜|]{1,4}|<[｜|]{1,4}tool_calls?_section_begin[｜|]{1,4}>|<[｜|]{1,4}tool_call_begin[｜|]{1,4}>|<(?:antml:)?function_calls\b|<(?:antml:)?invoke\b)/gi;
 const INTERNAL_TOOL_OR_THINKING_MARKUP_REGEX = /(?:<tool_call\b|<\/?[｜|]{1,4}DSML[｜|]{1,4}|<[｜|]{1,4}tool_calls?_section_begin[｜|]{1,4}>|<[｜|]{1,4}tool_call_begin[｜|]{1,4}>|<(?:antml:)?function_calls\b|<(?:antml:)?invoke\b[^>]*\bname\s*=\s*(?:"[^"]+"|'[^']+')|<\/?think\b|<\/?ds_safety\b)/i;
+const XML_JSON_OUTER_FENCE_LANGS = new Set(['', 'xml', 'json']);
+const XML_DSML_OUTER_FENCE_LANGS = new Set(['', 'xml', 'dsml']);
+const XML_JSON_KIMI_OUTER_FENCE_LANGS = new Set(['', 'xml', 'json', 'kimi']);
 
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -269,6 +281,339 @@ interface DsmlInvokeBlockMatch {
   body: string;
 }
 
+interface LinearTagMatch {
+  start: number;
+  end: number;
+  attrs: string;
+}
+
+interface LinearPairedBlock {
+  start: number;
+  end: number;
+  attrs: string;
+  inner: string;
+}
+
+interface KimiSingleCallBlock {
+  start: number;
+  end: number;
+  name: string;
+  argsRaw: string;
+}
+
+const findNextTagWithAttrs = (
+  prefixRegex: RegExp,
+  text: string,
+  fromIndex: number,
+  attrPredicate?: (attrs: string) => boolean,
+): LinearTagMatch | null => {
+  let cursor = fromIndex;
+  while (cursor < text.length) {
+    prefixRegex.lastIndex = cursor;
+    const match = prefixRegex.exec(text);
+    if (!match) {
+      return null;
+    }
+    const attrsStart = match.index + match[0].length;
+    const gtIdx = text.indexOf('>', attrsStart);
+    if (gtIdx === -1) {
+      return null;
+    }
+    const attrs = text.slice(attrsStart, gtIdx);
+    if (!attrPredicate || attrPredicate(attrs)) {
+      return {
+        start: match.index,
+        end: gtIdx + 1,
+        attrs,
+      };
+    }
+    cursor = gtIdx + 1;
+  }
+  return null;
+};
+
+const isWhitespaceCharCode = (code: number): boolean =>
+  code === 32 || code === 9 || code === 10 || code === 13 || code === 12 || code === 11;
+
+const expandOuterFenceIfWrapped = (
+  text: string,
+  minStart: number,
+  openStart: number,
+  closeEnd: number,
+  allowedLangs: ReadonlySet<string>,
+): { start: number; end: number } | null => {
+  // Forward: \s*(```|~~~)
+  let afterWs = closeEnd;
+  while (afterWs < text.length && isWhitespaceCharCode(text.charCodeAt(afterWs))) {
+    afterWs += 1;
+  }
+  if (afterWs + 3 > text.length) {
+    return null;
+  }
+  const closeFence = text.slice(afterWs, afterWs + 3);
+  if (closeFence !== '```' && closeFence !== '~~~') {
+    return null;
+  }
+
+  // Backward: (```|~~~)(?:lang)?\s*
+  let beforeWs = openStart;
+  while (beforeWs > minStart && isWhitespaceCharCode(text.charCodeAt(beforeWs - 1))) {
+    beforeWs -= 1;
+  }
+  const scanLimit = Math.max(minStart, beforeWs - 16);
+  let fenceStart = -1;
+  for (let idx = beforeWs - 3; idx >= scanLimit; idx -= 1) {
+    const ch = text[idx];
+    if (ch !== '`' && ch !== '~') {
+      continue;
+    }
+    if (text[idx + 1] === ch && text[idx + 2] === ch) {
+      const lang = text.slice(idx + 3, beforeWs).toLowerCase();
+      if (allowedLangs.has(lang)) {
+        fenceStart = idx;
+        break;
+      }
+    }
+  }
+  if (fenceStart < 0) {
+    return null;
+  }
+  return {
+    start: fenceStart,
+    end: afterWs + 3,
+  };
+};
+
+/**
+ * LM-033: 单遍线性游标扫描成对标签块，彻底消除 `开标签 [\s\S]*? 闭标签` 与无界 `[^>]*>` 的 O(N^2) 回溯退化。
+ */
+const scanLinearPairedBlocks = (
+  text: string,
+  options: {
+    openPrefixRegex: RegExp;
+    hasClosingBracket: boolean;
+    closeTagRegex: RegExp;
+    codeRanges?: readonly CodeFenceRange[];
+    outerFenceLangs?: ReadonlySet<string>;
+    consumeTrailingHorizontalSpaces?: boolean;
+  },
+): LinearPairedBlock[] => {
+  if (!text) {
+    return [];
+  }
+  const {
+    openPrefixRegex,
+    hasClosingBracket,
+    closeTagRegex,
+    codeRanges,
+    outerFenceLangs,
+    consumeTrailingHorizontalSpaces,
+  } = options;
+  const blocks: LinearPairedBlock[] = [];
+  let cursor = 0;
+  let lastBlockEnd = 0;
+
+  while (cursor < text.length) {
+    let openStart = -1;
+    let openEnd = -1;
+    let attrs = '';
+
+    if (hasClosingBracket) {
+      const tag = findNextTagWithAttrs(openPrefixRegex, text, cursor);
+      if (!tag) {
+        break;
+      }
+      openStart = tag.start;
+      openEnd = tag.end;
+      attrs = tag.attrs;
+    } else {
+      openPrefixRegex.lastIndex = cursor;
+      const match = openPrefixRegex.exec(text);
+      if (!match) {
+        break;
+      }
+      openStart = match.index;
+      openEnd = match.index + match[0].length;
+    }
+
+    if (codeRanges && isIndexInsideCodeFence(codeRanges, openStart)) {
+      cursor = openEnd;
+      continue;
+    }
+
+    closeTagRegex.lastIndex = openEnd;
+    const closeMatch = closeTagRegex.exec(text);
+    if (!closeMatch) {
+      // 后文再无任何闭合标签，直接终止扫描（保证严格线性时间）。
+      break;
+    }
+
+    const closeStart = closeMatch.index;
+    let blockStart = openStart;
+    let blockEnd = closeMatch.index + closeMatch[0].length;
+
+    if (outerFenceLangs) {
+      const wrapped = expandOuterFenceIfWrapped(text, lastBlockEnd, openStart, blockEnd, outerFenceLangs);
+      if (wrapped) {
+        blockStart = wrapped.start;
+        blockEnd = wrapped.end;
+      }
+    }
+
+    if (consumeTrailingHorizontalSpaces) {
+      while (blockEnd < text.length) {
+        const ch = text.charCodeAt(blockEnd);
+        if (ch !== 32 && ch !== 9) {
+          break;
+        }
+        blockEnd += 1;
+      }
+    }
+
+    blocks.push({
+      start: blockStart,
+      end: blockEnd,
+      attrs,
+      inner: text.slice(openEnd, closeStart),
+    });
+    lastBlockEnd = blockEnd;
+    cursor = blockEnd;
+  }
+
+  return blocks;
+};
+
+const scanKimiSingleCalls = (
+  text: string,
+  codeRanges?: readonly CodeFenceRange[],
+): KimiSingleCallBlock[] => {
+  if (!text) {
+    return [];
+  }
+  const blocks: KimiSingleCallBlock[] = [];
+  let cursor = 0;
+
+  while (cursor < text.length) {
+    KIMI_CALL_OPEN_GLOBAL_REGEX.lastIndex = cursor;
+    const openMatch = KIMI_CALL_OPEN_GLOBAL_REGEX.exec(text);
+    if (!openMatch) {
+      break;
+    }
+    const nameStart = openMatch.index + openMatch[0].length;
+    if (codeRanges && isIndexInsideCodeFence(codeRanges, openMatch.index)) {
+      cursor = nameStart;
+      continue;
+    }
+
+    const nextLt = text.indexOf('<', nameStart);
+    if (nextLt === -1) {
+      break;
+    }
+    const rawName = text.slice(nameStart, nextLt);
+    if (!rawName || rawName.includes('\n')) {
+      cursor = nextLt;
+      continue;
+    }
+
+    KIMI_ARG_BEGIN_STICKY_REGEX.lastIndex = nextLt;
+    const argMatch = KIMI_ARG_BEGIN_STICKY_REGEX.exec(text);
+    if (!argMatch) {
+      cursor = nextLt;
+      continue;
+    }
+
+    const argStart = nextLt + argMatch[0].length;
+    KIMI_CALL_END_GLOBAL_REGEX.lastIndex = argStart;
+    const endMatch = KIMI_CALL_END_GLOBAL_REGEX.exec(text);
+    if (!endMatch) {
+      break;
+    }
+
+    blocks.push({
+      start: openMatch.index,
+      end: endMatch.index + endMatch[0].length,
+      name: rawName,
+      argsRaw: text.slice(argStart, endMatch.index),
+    });
+    cursor = endMatch.index + endMatch[0].length;
+  }
+
+  return blocks;
+};
+
+const stripLinearRanges = (
+  text: string,
+  ranges: readonly { start: number; end: number }[],
+): string => {
+  if (ranges.length === 0) {
+    return text;
+  }
+  let out = '';
+  let lastEnd = 0;
+  for (const range of ranges) {
+    out += text.slice(lastEnd, range.start);
+    lastEnd = range.end;
+  }
+  out += text.slice(lastEnd);
+  return out;
+};
+
+const stripTagWithAttrsOutsideCodeFences = (
+  text: string,
+  prefixRegex: RegExp,
+  fenceOptions?: { excludeWrapperLangs?: boolean },
+): string => {
+  if (!text) {
+    return '';
+  }
+  const codeRanges = computeProtectedCodeRanges(text, fenceOptions);
+  const ranges: Array<{ start: number; end: number }> = [];
+  let cursor = 0;
+  while (cursor < text.length) {
+    const tag = findNextTagWithAttrs(prefixRegex, text, cursor);
+    if (!tag) {
+      break;
+    }
+    if (!isIndexInsideCodeFence(codeRanges, tag.start)) {
+      ranges.push({ start: tag.start, end: tag.end });
+    }
+    cursor = tag.end;
+  }
+  return stripLinearRanges(text, ranges);
+};
+
+const findFirstUnclosedToolMarkupIndex = (
+  text: string,
+  codeRanges: readonly CodeFenceRange[],
+): number => {
+  let cursor = 0;
+  while (cursor < text.length) {
+    UNCLOSED_TOOL_MARKUP_PREFIX_REGEX.lastIndex = cursor;
+    const match = UNCLOSED_TOOL_MARKUP_PREFIX_REGEX.exec(text);
+    if (!match) {
+      return -1;
+    }
+    const token = match[0];
+    const tokenEnd = match.index + token.length;
+    if (/^<(?:antml:)?invoke\b/i.test(token)) {
+      const gtIdx = text.indexOf('>', tokenEnd);
+      if (gtIdx === -1) {
+        return -1;
+      }
+      const attrs = text.slice(tokenEnd, gtIdx);
+      if (!BARE_INVOKE_NAME_ATTR_REGEX.test(attrs)) {
+        cursor = gtIdx + 1;
+        continue;
+      }
+    }
+    if (!isIndexInsideCodeFence(codeRanges, match.index)) {
+      return match.index;
+    }
+    cursor = tokenEnd;
+  }
+  return -1;
+};
+
 const findNextRegexMatch = (
   regex: RegExp,
   text: string,
@@ -292,17 +637,17 @@ const extractDsmlInvokeBlocks = (
   let cursor = 0;
 
   while (cursor < text.length) {
-    const openMatch = findNextRegexMatch(DSML_INVOKE_OPEN_TAG_REGEX, text, cursor);
+    const openMatch = findNextTagWithAttrs(DSML_INVOKE_OPEN_PREFIX_REGEX, text, cursor);
     if (!openMatch) {
       break;
     }
-    if (isIndexInsideCodeFence(codeRanges, openMatch.index)) {
-      cursor = openMatch.index + openMatch[0].length;
+    if (isIndexInsideCodeFence(codeRanges, openMatch.start)) {
+      cursor = openMatch.end;
       continue;
     }
 
-    const attrs = openMatch[1] ?? '';
-    const bodyStart = openMatch.index + openMatch[0].length;
+    const attrs = openMatch.attrs;
+    const bodyStart = openMatch.end;
     let scanPos = bodyStart;
     let closeMatch: RegExpExecArray | null = null;
 
@@ -319,14 +664,13 @@ const extractDsmlInvokeBlocks = (
         ?? findNextRegexMatch(DSML_INVOKE_CLOSE_GLOBAL_REGEX, text, bodyStart);
     } else {
       while (scanPos < text.length) {
-        const nextParamOpen = findNextRegexMatch(DSML_PARAMETER_OPEN_TAG_REGEX, text, scanPos);
         const nextInvokeClose = findNextRegexMatch(DSML_INVOKE_CLOSE_GLOBAL_REGEX, text, scanPos);
         if (!nextInvokeClose) {
           break;
         }
-        if (nextParamOpen && nextParamOpen.index < nextInvokeClose.index) {
-          const paramBodyStart = nextParamOpen.index + nextParamOpen[0].length;
-          const nextParamClose = findNextRegexMatch(DSML_PARAMETER_CLOSE_TAG_REGEX, text, paramBodyStart);
+        const nextParamOpen = findNextTagWithAttrs(DSML_PARAMETER_OPEN_PREFIX_REGEX, text, scanPos);
+        if (nextParamOpen && nextParamOpen.start < nextInvokeClose.index) {
+          const nextParamClose = findNextRegexMatch(DSML_PARAMETER_CLOSE_TAG_REGEX, text, nextParamOpen.end);
           if (nextParamClose) {
             scanPos = nextParamClose.index + nextParamClose[0].length;
             continue;
@@ -344,7 +688,7 @@ const extractDsmlInvokeBlocks = (
     }
 
     blocks.push({
-      start: openMatch.index,
+      start: openMatch.start,
       end: closeMatch.index + closeMatch[0].length,
       attrs,
       body: text.slice(bodyStart, closeMatch.index),
@@ -383,17 +727,22 @@ const extractBareInvokeBlocks = (
   let cursor = 0;
 
   while (cursor < text.length) {
-    const openMatch = findNextRegexMatch(BARE_INVOKE_OPEN_TAG_REGEX, text, cursor);
+    const openMatch = findNextTagWithAttrs(
+      BARE_INVOKE_OPEN_PREFIX_REGEX,
+      text,
+      cursor,
+      (attrs) => BARE_INVOKE_NAME_ATTR_REGEX.test(attrs),
+    );
     if (!openMatch) {
       break;
     }
-    if (isIndexInsideCodeFence(codeRanges, openMatch.index)) {
-      cursor = openMatch.index + openMatch[0].length;
+    if (isIndexInsideCodeFence(codeRanges, openMatch.start)) {
+      cursor = openMatch.end;
       continue;
     }
 
-    const attrs = openMatch[1] ?? '';
-    const bodyStart = openMatch.index + openMatch[0].length;
+    const attrs = openMatch.attrs;
+    const bodyStart = openMatch.end;
     let scanPos = bodyStart;
     let closeMatch: RegExpExecArray | null = null;
 
@@ -410,14 +759,13 @@ const extractBareInvokeBlocks = (
         ?? findNextRegexMatch(BARE_INVOKE_CLOSE_GLOBAL_REGEX, text, bodyStart);
     } else {
       while (scanPos < text.length) {
-        const nextParamOpen = findNextRegexMatch(BARE_PARAMETER_OPEN_TAG_REGEX, text, scanPos);
         const nextInvokeClose = findNextRegexMatch(BARE_INVOKE_CLOSE_GLOBAL_REGEX, text, scanPos);
         if (!nextInvokeClose) {
           break;
         }
-        if (nextParamOpen && nextParamOpen.index < nextInvokeClose.index) {
-          const paramBodyStart = nextParamOpen.index + nextParamOpen[0].length;
-          const nextParamClose = findNextRegexMatch(BARE_PARAMETER_CLOSE_TAG_REGEX, text, paramBodyStart);
+        const nextParamOpen = findNextTagWithAttrs(BARE_PARAMETER_OPEN_PREFIX_REGEX, text, scanPos);
+        if (nextParamOpen && nextParamOpen.start < nextInvokeClose.index) {
+          const nextParamClose = findNextRegexMatch(BARE_PARAMETER_CLOSE_TAG_REGEX, text, nextParamOpen.end);
           if (nextParamClose) {
             scanPos = nextParamClose.index + nextParamClose[0].length;
             continue;
@@ -435,7 +783,7 @@ const extractBareInvokeBlocks = (
     }
 
     blocks.push({
-      start: openMatch.index,
+      start: openMatch.start,
       end: closeMatch.index + closeMatch[0].length,
       attrs,
       body: text.slice(bodyStart, closeMatch.index),
@@ -506,18 +854,19 @@ const parseBareInvokesFromContent = (
     const args: Record<string, unknown> = {};
     let hasParamTag = false;
 
-    BARE_PARAMETER_REGEX.lastIndex = 0;
-    let paramMatch: RegExpExecArray | null = BARE_PARAMETER_REGEX.exec(body);
-    while (paramMatch !== null) {
-      const paramAttrs = paramMatch[1] ?? '';
-      const paramName = readTagAttribute(paramAttrs, 'name');
-      const isStringAttr = readTagAttribute(paramAttrs, 'string').toLowerCase();
-      const rawParamValue = (paramMatch[2] ?? '').trim();
+    const paramBlocks = scanLinearPairedBlocks(body, {
+      openPrefixRegex: BARE_PARAMETER_OPEN_PREFIX_REGEX,
+      hasClosingBracket: true,
+      closeTagRegex: BARE_PARAMETER_CLOSE_TAG_REGEX,
+    });
+    for (const paramBlock of paramBlocks) {
+      const paramName = readTagAttribute(paramBlock.attrs, 'name');
+      const isStringAttr = readTagAttribute(paramBlock.attrs, 'string').toLowerCase();
+      const rawParamValue = paramBlock.inner.trim();
       if (paramName) {
         hasParamTag = true;
         args[paramName] = coerceBareParameterValue(rawParamValue, isStringAttr);
       }
-      paramMatch = BARE_PARAMETER_REGEX.exec(body);
     }
 
     let normalizedArgs: Record<string, unknown> = args;
@@ -649,13 +998,15 @@ const parseDsmlInvokesFromContent = (
     const args: Record<string, unknown> = {};
     let hasParamTag = false;
 
-    DSML_PARAMETER_REGEX.lastIndex = 0;
-    let paramMatch: RegExpExecArray | null = DSML_PARAMETER_REGEX.exec(body);
-    while (paramMatch !== null) {
-      const paramAttrs = paramMatch[1] ?? '';
-      const paramName = readTagAttribute(paramAttrs, 'name');
-      const isStringAttr = readTagAttribute(paramAttrs, 'string').toLowerCase();
-      const rawParamValue = (paramMatch[2] ?? '').trim();
+    const paramBlocks = scanLinearPairedBlocks(body, {
+      openPrefixRegex: DSML_PARAMETER_OPEN_PREFIX_REGEX,
+      hasClosingBracket: true,
+      closeTagRegex: DSML_PARAMETER_CLOSE_TAG_REGEX,
+    });
+    for (const paramBlock of paramBlocks) {
+      const paramName = readTagAttribute(paramBlock.attrs, 'name');
+      const isStringAttr = readTagAttribute(paramBlock.attrs, 'string').toLowerCase();
+      const rawParamValue = paramBlock.inner.trim();
       if (paramName) {
         hasParamTag = true;
         if (isStringAttr === 'false') {
@@ -668,7 +1019,6 @@ const parseDsmlInvokesFromContent = (
           args[paramName] = rawParamValue;
         }
       }
-      paramMatch = DSML_PARAMETER_REGEX.exec(body);
     }
 
     let normalizedArgs: Record<string, unknown> = args;
@@ -762,18 +1112,13 @@ const parseKimiInvokesFromContent = (
   fenceOptions?: { excludeWrapperLangs?: boolean },
 ): boolean => {
   const codeRanges = computeProtectedCodeRanges(innerContent, fenceOptions);
+  const kimiCalls = scanKimiSingleCalls(innerContent, codeRanges);
   let matchedAny = false;
-  KIMI_SINGLE_CALL_REGEX.lastIndex = 0;
-  let callMatch: RegExpExecArray | null = KIMI_SINGLE_CALL_REGEX.exec(innerContent);
-  while (callMatch !== null) {
-    if (isIndexInsideCodeFence(codeRanges, callMatch.index)) {
-      callMatch = KIMI_SINGLE_CALL_REGEX.exec(innerContent);
-      continue;
-    }
+  for (const call of kimiCalls) {
     matchedAny = true;
-    const rawName = (callMatch[1] ?? '').trim();
+    const rawName = call.name.trim();
     const cleanedName = rawName.replace(/^functions\./i, '').replace(/:\d+$/, '').trim();
-    const rawArgs = (callMatch[2] ?? '').trim() || '{}';
+    const rawArgs = call.argsRaw.trim() || '{}';
     const id = allocateCallId('kimi_call', toolCalls.length + 1);
 
     if (!cleanedName) {
@@ -810,7 +1155,6 @@ const parseKimiInvokesFromContent = (
         });
       }
     }
-    callMatch = KIMI_SINGLE_CALL_REGEX.exec(innerContent);
   }
   return matchedAny;
 };
@@ -1050,19 +1394,15 @@ const stripLeakedThinkingMarkup = (text: string): string => {
 
   const initialRanges = computeProtectedCodeRanges(text);
 
-  // 1) 剥离代码块及行内代码外成对出现的 `<think>...</think>`
-  const pairedThinkRegex = /<think(?:\s[^>]*)?>[\s\S]*?<\/think\s*>[ \t]*/gi;
-  let cleaned = '';
-  let lastIndex = 0;
-  let pairedMatch: RegExpExecArray | null = pairedThinkRegex.exec(text);
-  while (pairedMatch !== null) {
-    if (!isIndexInsideCodeFence(initialRanges, pairedMatch.index)) {
-      cleaned += text.slice(lastIndex, pairedMatch.index);
-      lastIndex = pairedMatch.index + pairedMatch[0].length;
-    }
-    pairedMatch = pairedThinkRegex.exec(text);
-  }
-  cleaned += text.slice(lastIndex);
+  // 1) 剥离代码块及行内代码外成对出现的 `<think>...</think>`（线性扫描防 ReDoS）
+  const pairedThinkBlocks = scanLinearPairedBlocks(text, {
+    openPrefixRegex: THINK_OPEN_PREFIX_REGEX,
+    hasClosingBracket: true,
+    closeTagRegex: THINK_CLOSE_TAG_GLOBAL_REGEX,
+    codeRanges: initialRanges,
+    consumeTrailingHorizontalSpaces: true,
+  });
+  const cleaned = stripLinearRanges(text, pairedThinkBlocks);
 
   // 2) 若仍残留代码外无开标签的孤立 `</think>`（模型跳过开标签直接在正文里思考并输出闭合标签），
   //    裁掉最后一个代码外 `</think>` 及之前全部思考独白与同行前缀空格，保留后面的 Markdown 表格/正文。
@@ -1098,30 +1438,32 @@ export const stripProviderSafetyTags = (text: string): string => {
   }
 
   const initialRanges = computeProtectedCodeRanges(text);
-  const pairedSafetyRegex = /<ds_safety(?:\s[^>]*)?>[\s\S]*?<\/ds_safety\s*>/gi;
-  let cleaned = '';
-  let lastIndex = 0;
-  let removedAny = false;
-  let match: RegExpExecArray | null = pairedSafetyRegex.exec(text);
-  while (match !== null) {
-    if (!isIndexInsideCodeFence(initialRanges, match.index)) {
-      cleaned += text.slice(lastIndex, match.index);
-      lastIndex = match.index + match[0].length;
-      removedAny = true;
-    }
-    match = pairedSafetyRegex.exec(text);
-  }
-  cleaned += text.slice(lastIndex);
+  const pairedSafetyBlocks = scanLinearPairedBlocks(text, {
+    openPrefixRegex: DS_SAFETY_OPEN_PREFIX_REGEX,
+    hasClosingBracket: true,
+    closeTagRegex: DS_SAFETY_CLOSE_TAG_GLOBAL_REGEX,
+    codeRanges: initialRanges,
+  });
+  let removedAny = pairedSafetyBlocks.length > 0;
+  let cleaned = stripLinearRanges(text, pairedSafetyBlocks);
 
   const afterPairedRanges = computeProtectedCodeRanges(cleaned);
-  const unclosedSafetyMatch = findFirstMatchOutsideCodeRanges(
-    cleaned,
-    /<ds_safety(?:\s[^>]*)?>/gi,
-    afterPairedRanges,
-  );
-  if (unclosedSafetyMatch) {
-    cleaned = cleaned.slice(0, unclosedSafetyMatch.index);
-    removedAny = true;
+  let safetyScanCursor = 0;
+  while (safetyScanCursor < cleaned.length) {
+    const unclosedSafetyTag = findNextTagWithAttrs(
+      DS_SAFETY_OPEN_PREFIX_REGEX,
+      cleaned,
+      safetyScanCursor,
+    );
+    if (!unclosedSafetyTag) {
+      break;
+    }
+    if (!isIndexInsideCodeFence(afterPairedRanges, unclosedSafetyTag.start)) {
+      cleaned = cleaned.slice(0, unclosedSafetyTag.start);
+      removedAny = true;
+      break;
+    }
+    safetyScanCursor = unclosedSafetyTag.end;
   }
 
   const afterUnclosedRanges = computeProtectedCodeRanges(cleaned);
@@ -1165,22 +1507,60 @@ export const stripInternalToolMarkup = (text: string): string => {
 
   let cleaned = stripLeakedThinkingMarkup(text);
   cleaned = stripProviderSafetyTags(cleaned);
-  cleaned = replaceOutsideCodeFences(cleaned, TOOL_CALL_BLOCK_REGEX, { excludeWrapperLangs: true });
-  cleaned = replaceOutsideCodeFences(cleaned, DSML_CALLS_BLOCK_REGEX, { excludeWrapperLangs: true });
-  cleaned = stripDsmlInvokeBlocks(cleaned);
-  cleaned = replaceOutsideCodeFences(cleaned, KIMI_CALLS_BLOCK_REGEX, { excludeWrapperLangs: true });
-  cleaned = replaceOutsideCodeFences(cleaned, KIMI_SINGLE_CALL_REGEX);
-  cleaned = replaceOutsideCodeFences(cleaned, BARE_FUNCTION_CALLS_BLOCK_REGEX);
-  cleaned = stripBareInvokeBlocks(cleaned);
-  const unclosedMatch = findFirstMatchOutsideCodeRanges(
+  cleaned = stripLinearRanges(
     cleaned,
-    UNCLOSED_TOOL_MARKUP_START_REGEX,
+    scanLinearPairedBlocks(cleaned, {
+      openPrefixRegex: TOOL_CALL_OPEN_PREFIX_REGEX,
+      hasClosingBracket: true,
+      closeTagRegex: TOOL_CALL_CLOSE_TAG_REGEX,
+      codeRanges: computeProtectedCodeRanges(cleaned, { excludeWrapperLangs: true }),
+      outerFenceLangs: XML_JSON_OUTER_FENCE_LANGS,
+    }),
+  );
+  cleaned = stripLinearRanges(
+    cleaned,
+    scanLinearPairedBlocks(cleaned, {
+      openPrefixRegex: DSML_CALLS_OPEN_PREFIX_REGEX,
+      hasClosingBracket: true,
+      closeTagRegex: DSML_CALLS_CLOSE_GLOBAL_REGEX,
+      codeRanges: computeProtectedCodeRanges(cleaned, { excludeWrapperLangs: true }),
+      outerFenceLangs: XML_DSML_OUTER_FENCE_LANGS,
+    }),
+  );
+  cleaned = stripDsmlInvokeBlocks(cleaned);
+  cleaned = stripLinearRanges(
+    cleaned,
+    scanLinearPairedBlocks(cleaned, {
+      openPrefixRegex: KIMI_SECTION_OPEN_GLOBAL_REGEX,
+      hasClosingBracket: false,
+      closeTagRegex: KIMI_SECTION_CLOSE_GLOBAL_REGEX,
+      codeRanges: computeProtectedCodeRanges(cleaned, { excludeWrapperLangs: true }),
+      outerFenceLangs: XML_JSON_KIMI_OUTER_FENCE_LANGS,
+    }),
+  );
+  cleaned = stripLinearRanges(
+    cleaned,
+    scanKimiSingleCalls(cleaned, computeProtectedCodeRanges(cleaned)),
+  );
+  cleaned = stripLinearRanges(
+    cleaned,
+    scanLinearPairedBlocks(cleaned, {
+      openPrefixRegex: BARE_FUNCTION_CALLS_OPEN_PREFIX_REGEX,
+      hasClosingBracket: true,
+      closeTagRegex: BARE_FUNCTION_CALLS_CLOSE_GLOBAL_REGEX,
+      codeRanges: computeProtectedCodeRanges(cleaned),
+      outerFenceLangs: XML_JSON_OUTER_FENCE_LANGS,
+    }),
+  );
+  cleaned = stripBareInvokeBlocks(cleaned);
+  const unclosedIdx = findFirstUnclosedToolMarkupIndex(
+    cleaned,
     computeProtectedCodeRanges(cleaned),
   );
-  if (unclosedMatch) {
-    cleaned = cleaned.slice(0, unclosedMatch.index);
+  if (unclosedIdx >= 0) {
+    cleaned = cleaned.slice(0, unclosedIdx);
   }
-  cleaned = replaceOutsideCodeFences(cleaned, DSML_STRAY_TAG_REGEX);
+  cleaned = stripTagWithAttrsOutsideCodeFences(cleaned, DSML_STRAY_OPEN_PREFIX_REGEX);
   cleaned = replaceOutsideCodeFences(cleaned, KIMI_STRAY_TAG_REGEX);
   cleaned = replaceOutsideCodeFences(cleaned, BARE_TOOL_STRAY_CLOSE_TAG_REGEX);
   return normalizeVisibleMarkupText(cleaned);
@@ -1202,39 +1582,31 @@ export const parseXmlToolCalls = (
     : { excludeWrapperLangs: true };
   const allocateCallId = createToolCallIdAllocator(options);
   const toolCalls: AgentToolCall[] = [];
-  let visibleIndex = 0;
-  let visibleText = '';
   const xmlCodeRanges = computeProtectedCodeRanges(text, fenceOptions);
-
-  TOOL_CALL_BLOCK_REGEX.lastIndex = 0;
-  let match: RegExpExecArray | null = TOOL_CALL_BLOCK_REGEX.exec(text);
-  while (match !== null) {
-    // 跳过普通编程语言/Markdown 示例代码块及行内代码内的 <tool_call>（XML 回退模式保留 ```xml/```json/裸 ``` 包裹块）
-    if (!isIndexInsideCodeFence(xmlCodeRanges, match.index)) {
-      visibleText += text.slice(visibleIndex, match.index);
-      const inner = match[1] ?? match[2] ?? '';
-      toolCalls.push(parseSingleXmlToolCallBlock(inner, allocateCallId('xml_call', toolCalls.length + 1)));
-      visibleIndex = match.index + match[0].length;
-    }
-    match = TOOL_CALL_BLOCK_REGEX.exec(text);
+  const xmlBlocks = scanLinearPairedBlocks(text, {
+    openPrefixRegex: TOOL_CALL_OPEN_PREFIX_REGEX,
+    hasClosingBracket: true,
+    closeTagRegex: TOOL_CALL_CLOSE_TAG_REGEX,
+    codeRanges: xmlCodeRanges,
+    outerFenceLangs: XML_JSON_OUTER_FENCE_LANGS,
+  });
+  for (const block of xmlBlocks) {
+    toolCalls.push(parseSingleXmlToolCallBlock(block.inner, allocateCallId('xml_call', toolCalls.length + 1)));
   }
-  visibleText += text.slice(visibleIndex);
+  const visibleText = stripLinearRanges(text, xmlBlocks);
 
-  let afterDsmlVisible = '';
-  let dsmlVisibleIndex = 0;
   const dsmlCodeRanges = computeProtectedCodeRanges(visibleText, fenceOptions);
-  DSML_CALLS_BLOCK_REGEX.lastIndex = 0;
-  let dsmlMatch: RegExpExecArray | null = DSML_CALLS_BLOCK_REGEX.exec(visibleText);
-  while (dsmlMatch !== null) {
-    if (!isIndexInsideCodeFence(dsmlCodeRanges, dsmlMatch.index)) {
-      afterDsmlVisible += visibleText.slice(dsmlVisibleIndex, dsmlMatch.index);
-      const inner = dsmlMatch[1] ?? dsmlMatch[2] ?? '';
-      parseDsmlInvokesFromContent(inner, toolCalls, allocateCallId, fenceOptions);
-      dsmlVisibleIndex = dsmlMatch.index + dsmlMatch[0].length;
-    }
-    dsmlMatch = DSML_CALLS_BLOCK_REGEX.exec(visibleText);
+  const dsmlBlocks = scanLinearPairedBlocks(visibleText, {
+    openPrefixRegex: DSML_CALLS_OPEN_PREFIX_REGEX,
+    hasClosingBracket: true,
+    closeTagRegex: DSML_CALLS_CLOSE_GLOBAL_REGEX,
+    codeRanges: dsmlCodeRanges,
+    outerFenceLangs: XML_DSML_OUTER_FENCE_LANGS,
+  });
+  for (const block of dsmlBlocks) {
+    parseDsmlInvokesFromContent(block.inner, toolCalls, allocateCallId, fenceOptions);
   }
-  afterDsmlVisible += visibleText.slice(dsmlVisibleIndex);
+  const afterDsmlVisible = stripLinearRanges(visibleText, dsmlBlocks);
 
   const afterDsmlCodeRanges = computeProtectedCodeRanges(afterDsmlVisible, fenceOptions);
   const strayDsmlOpenMatch = findFirstMatchOutsideCodeRanges(
@@ -1246,21 +1618,18 @@ export const parseXmlToolCalls = (
     parseDsmlInvokesFromContent(afterDsmlVisible, toolCalls, allocateCallId, fenceOptions);
   }
 
-  let afterKimiVisible = '';
-  let kimiVisibleIndex = 0;
   const kimiCodeRanges = computeProtectedCodeRanges(afterDsmlVisible, fenceOptions);
-  KIMI_CALLS_BLOCK_REGEX.lastIndex = 0;
-  let kimiMatch: RegExpExecArray | null = KIMI_CALLS_BLOCK_REGEX.exec(afterDsmlVisible);
-  while (kimiMatch !== null) {
-    if (!isIndexInsideCodeFence(kimiCodeRanges, kimiMatch.index)) {
-      afterKimiVisible += afterDsmlVisible.slice(kimiVisibleIndex, kimiMatch.index);
-      const inner = kimiMatch[1] ?? kimiMatch[2] ?? '';
-      parseKimiInvokesFromContent(inner, toolCalls, allocateCallId, fenceOptions);
-      kimiVisibleIndex = kimiMatch.index + kimiMatch[0].length;
-    }
-    kimiMatch = KIMI_CALLS_BLOCK_REGEX.exec(afterDsmlVisible);
+  const kimiBlocks = scanLinearPairedBlocks(afterDsmlVisible, {
+    openPrefixRegex: KIMI_SECTION_OPEN_GLOBAL_REGEX,
+    hasClosingBracket: false,
+    closeTagRegex: KIMI_SECTION_CLOSE_GLOBAL_REGEX,
+    codeRanges: kimiCodeRanges,
+    outerFenceLangs: XML_JSON_KIMI_OUTER_FENCE_LANGS,
+  });
+  for (const block of kimiBlocks) {
+    parseKimiInvokesFromContent(block.inner, toolCalls, allocateCallId, fenceOptions);
   }
-  afterKimiVisible += afterDsmlVisible.slice(kimiVisibleIndex);
+  const afterKimiVisible = stripLinearRanges(afterDsmlVisible, kimiBlocks);
 
   const afterKimiCodeRanges = computeProtectedCodeRanges(afterKimiVisible, fenceOptions);
   const strayKimiSection = findFirstMatchOutsideCodeRanges(
@@ -1277,28 +1646,29 @@ export const parseXmlToolCalls = (
     parseKimiInvokesFromContent(afterKimiVisible, toolCalls, allocateCallId, fenceOptions);
   }
 
-  let afterBareVisible = '';
-  let bareVisibleIndex = 0;
   const bareCodeRanges = computeProtectedCodeRanges(afterKimiVisible, { excludeWrapperLangs: false });
-  BARE_FUNCTION_CALLS_BLOCK_REGEX.lastIndex = 0;
-  let bareCallsMatch: RegExpExecArray | null = BARE_FUNCTION_CALLS_BLOCK_REGEX.exec(afterKimiVisible);
-  while (bareCallsMatch !== null) {
-    if (!isIndexInsideCodeFence(bareCodeRanges, bareCallsMatch.index)) {
-      afterBareVisible += afterKimiVisible.slice(bareVisibleIndex, bareCallsMatch.index);
-      const inner = bareCallsMatch[1] ?? bareCallsMatch[2] ?? '';
-      parseBareInvokesFromContent(inner, toolCalls, allocateCallId, { excludeWrapperLangs: false });
-      bareVisibleIndex = bareCallsMatch.index + bareCallsMatch[0].length;
-    }
-    bareCallsMatch = BARE_FUNCTION_CALLS_BLOCK_REGEX.exec(afterKimiVisible);
+  const bareBlocks = scanLinearPairedBlocks(afterKimiVisible, {
+    openPrefixRegex: BARE_FUNCTION_CALLS_OPEN_PREFIX_REGEX,
+    hasClosingBracket: true,
+    closeTagRegex: BARE_FUNCTION_CALLS_CLOSE_GLOBAL_REGEX,
+    codeRanges: bareCodeRanges,
+    outerFenceLangs: XML_JSON_OUTER_FENCE_LANGS,
+  });
+  for (const block of bareBlocks) {
+    parseBareInvokesFromContent(block.inner, toolCalls, allocateCallId, { excludeWrapperLangs: false });
   }
-  afterBareVisible += afterKimiVisible.slice(bareVisibleIndex);
+  const afterBareVisible = stripLinearRanges(afterKimiVisible, bareBlocks);
 
-  const strayBareMatch = findFirstMatchOutsideCodeRanges(
+  const strayBareMatch = findNextTagWithAttrs(
+    BARE_INVOKE_OPEN_PREFIX_REGEX,
     afterBareVisible,
-    BARE_INVOKE_OPEN_SINGLE_REGEX,
-    computeProtectedCodeRanges(afterBareVisible, { excludeWrapperLangs: false }),
+    0,
+    (attrs) => BARE_INVOKE_NAME_ATTR_REGEX.test(attrs),
   );
-  if (strayBareMatch) {
+  const strayBareCodeRanges = strayBareMatch
+    ? computeProtectedCodeRanges(afterBareVisible, { excludeWrapperLangs: false })
+    : [];
+  if (strayBareMatch && !isIndexInsideCodeFence(strayBareCodeRanges, strayBareMatch.start)) {
     parseBareInvokesFromContent(afterBareVisible, toolCalls, allocateCallId, { excludeWrapperLangs: false });
   }
 

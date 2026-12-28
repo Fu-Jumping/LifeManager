@@ -545,6 +545,8 @@ export interface AgentMemoryRepository {
   listAuditLogs: (options?: {
     targetTable?: string;
     targetId?: string;
+    action?: string | readonly string[];
+    sinceIso?: string;
     limit?: number;
     /** SQL 层排除历史上包含 hard_delete/forget 或 local_only/excluded_from_ai 记录的目标实体全部审计条目。 */
     excludeRedactedHistory?: boolean;
@@ -1693,6 +1695,8 @@ export const createAgentMemoryRepository = (
   const listAuditLogs = (options?: {
     targetTable?: string;
     targetId?: string;
+    action?: string | readonly string[];
+    sinceIso?: string;
     limit?: number;
     excludeRedactedHistory?: boolean;
   }): MemoryAuditLogEntry[] => {
@@ -1705,6 +1709,20 @@ export const createAgentMemoryRepository = (
     if (options?.targetId) {
       clauses.push('target_id = ?');
       params.push(options.targetId);
+    }
+    const actionFilterList = Array.isArray(options?.action)
+      ? options.action.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+      : (typeof options?.action === 'string' && options.action.trim().length > 0 ? [options.action.trim()] : []);
+    if (actionFilterList.length === 1) {
+      clauses.push('action = ?');
+      params.push(actionFilterList[0]);
+    } else if (actionFilterList.length > 1) {
+      clauses.push(`action IN (${actionFilterList.map(() => '?').join(', ')})`);
+      params.push(...actionFilterList);
+    }
+    if (typeof options?.sinceIso === 'string' && options.sinceIso.trim().length > 0) {
+      clauses.push('created_at >= ?');
+      params.push(options.sinceIso.trim());
     }
     if (options?.excludeRedactedHistory) {
       clauses.push(`NOT EXISTS (
@@ -1721,7 +1739,8 @@ export const createAgentMemoryRepository = (
       )`);
     }
     const whereClause = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
-    const limit = clampSafeLimit(options?.limit, 100, 500);
+    const maxLimit = actionFilterList.length > 0 ? 5000 : 500;
+    const limit = clampSafeLimit(options?.limit, 100, maxLimit);
     const rows = db
       .prepare(`SELECT * FROM "memory_audit_log" ${whereClause} ORDER BY id DESC LIMIT ?`)
       .all(...params, limit) as RawAuditLogRow[];

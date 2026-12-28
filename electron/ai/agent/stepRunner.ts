@@ -275,12 +275,18 @@ const runSingleModelStep = async (params: {
   let safetyTagFilter = createProviderSafetyTagStreamFilter();
   let stylePolisher = createPolisher();
 
+  const remainingBudgetMs =
+    Number.isFinite(state.budgetMs) && state.budgetMs > 0
+      ? Math.max(1, state.budgetMs - (Date.now() - state.startedAtMs))
+      : undefined;
+
   const stepResult = await adapter.runAgentStep!({
     providerPreset: state.providerPreset,
     baseUrl: state.normalizedBaseUrl,
     model: state.normalizedModel,
     apiKey: state.apiKey,
     timeoutMs: resolveStepTimeoutMs(state.providerPreset, state.budgetMs, state.startedAtMs, state.enableStreaming),
+    ...(remainingBudgetMs !== undefined ? { totalDeadlineTimeoutMs: remainingBudgetMs } : {}),
     ...(maxTokensOverride ? { maxTokens: maxTokensOverride } : {}),
     enableStreaming: state.enableStreaming,
     reasoningEffort: state.reasoningEffort,
@@ -533,7 +539,8 @@ export const executeAgentSteps = async (
     }
 
     const elapsedMs = Date.now() - state.startedAtMs;
-    if (state.budgetMs <= 0 || (step > state.startStep && elapsedMs >= state.budgetMs)) {
+    // LM-034: 入口无条件校验总预算，覆盖 fast_path 升级等 step === startStep 时已超预算的场景。
+    if (state.budgetMs <= 0 || elapsedMs >= state.budgetMs) {
       const budgetMessage = '本次处理耗时较长，已自动停止，先为你整理目前查到的情况。';
       emitDelta('error', budgetMessage, step);
       return {

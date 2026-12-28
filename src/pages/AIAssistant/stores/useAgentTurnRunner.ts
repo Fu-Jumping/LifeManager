@@ -25,6 +25,10 @@ import {
   resumeAgentRunThroughBridge,
   runAgentTurnThroughBridge,
 } from '../../../services/aiAgentBridge';
+import {
+  ATTACHED_REFS_STRIPPED_NOTICE,
+  isAttachedRefsBlockedByPermissions,
+} from '../../../shared/ai/permissionGuards';
 import { isIncognitoChatSessionId } from '../../../shared/ai/chatCollections';
 import type {
   AIProviderPreset,
@@ -1591,8 +1595,15 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
           'AI 助手配置尚未加载完成，请稍候重试。',
           assistantMessageId,
         );
-        const taggedFailed = quickModeSnapshot
-          ? { ...failedTurn, userMessage: { ...failedTurn.userMessage, quickMode: quickModeSnapshot } }
+        const taggedFailed = (quickModeSnapshot || attachedRefsSnapshot)
+          ? {
+              ...failedTurn,
+              userMessage: {
+                ...failedTurn.userMessage,
+                ...(quickModeSnapshot ? { quickMode: quickModeSnapshot } : {}),
+                ...(attachedRefsSnapshot ? { attachedRefs: attachedRefsSnapshot } : {}),
+              },
+            }
           : failedTurn;
         const outcome = isIncognitoTurn
           ? taggedFailed
@@ -1680,8 +1691,15 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
           toUserFriendlyErrorMessage(error, '回复生成失败，请重试。'),
           assistantMessageId,
         );
-        const taggedFailed = quickModeSnapshot
-          ? { ...failedTurn, userMessage: { ...failedTurn.userMessage, quickMode: quickModeSnapshot } }
+        const taggedFailed = (quickModeSnapshot || attachedRefsSnapshot)
+          ? {
+              ...failedTurn,
+              userMessage: {
+                ...failedTurn.userMessage,
+                ...(quickModeSnapshot ? { quickMode: quickModeSnapshot } : {}),
+                ...(attachedRefsSnapshot ? { attachedRefs: attachedRefsSnapshot } : {}),
+              },
+            }
           : failedTurn;
         const outcome = isIncognitoTurn
           ? taggedFailed
@@ -2814,13 +2832,27 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
   const handleRetryChatMessage = useCallback((
     text: string,
     quickMode?: AIChatMessageQuickMode,
+    attachedRefs?: readonly AIAttachedLocalRef[],
   ) => {
     const modeDef = quickMode ? getQuickTaskModeById(quickMode.id) : null;
     const hasUserSupplement = modeDef ? text.trim() !== modeDef.defaultPrompt : true;
-    void sendMessage(
-      text,
-      quickMode ? { quickMode, hasUserSupplement } : undefined,
-    );
+    const hasRefs = Boolean(attachedRefs && attachedRefs.length > 0);
+    const refsBlocked = hasRefs && isAttachedRefsBlockedByPermissions(latestRef.current.settings?.ai);
+    const nextRefs = hasRefs && !refsBlocked ? [...attachedRefs!] : undefined;
+    if (refsBlocked) {
+      showGlobalToast({
+        type: 'info',
+        content: ATTACHED_REFS_STRIPPED_NOTICE,
+        duration: 3,
+      });
+    }
+    const opts = (quickMode || nextRefs)
+      ? {
+          ...(quickMode ? { quickMode, hasUserSupplement } : {}),
+          ...(nextRefs ? { attachedRefs: nextRefs } : {}),
+        }
+      : undefined;
+    void sendMessage(text, opts);
   }, [sendMessage]);
 
   const isBusy = useCallback(

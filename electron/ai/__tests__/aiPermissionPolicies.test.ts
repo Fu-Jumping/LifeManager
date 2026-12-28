@@ -119,6 +119,10 @@ describe('Wave 0 AI permission policies (A-18) and @ref tail context (A-19)', ()
       'chat.search_history': { query: '你好' },
       'patterns.correlate': { dimensions: ['sleep', 'mood'] },
       'planning.get_energy_budget': { startDate: '2026-12-27', endDate: '2026-12-27' },
+      'notes.list_tree': {},
+      'notes.search': { query: '高数' },
+      'notes.read': { relativePath: 'study/math.md' },
+      'notes.meta_get': { relativePath: 'study/math.md' },
     };
     for (const toolName of LOCAL_RECORDS_READ_TOOLS) {
       const outcome = await bus.executeToolCall(
@@ -147,6 +151,61 @@ describe('Wave 0 AI permission policies (A-18) and @ref tail context (A-19)', ()
       code: 'permission_denied',
     });
     expect(await notesRead.execute({}, makeCtx())).toMatchObject({ kind: 'ok' });
+  });
+
+  it('LM-028 (Q2=2): strips attachedRefs in agentRuntimeService when allowLocalRecordsRead=false or outboundPolicy=local-only', async () => {
+    for (const aiPatch of [
+      { allowLocalRecordsRead: false, outboundPolicy: 'query-only' as const },
+      { allowLocalRecordsRead: true, outboundPolicy: 'local-only' as const },
+    ]) {
+      const db = makeBaseDB(aiPatch);
+      const capturedUsers: string[] = [];
+      const registry = createProviderRegistry();
+      const adapter = registry.get('openai-compatible');
+      vi.spyOn(adapter, 'runAgentStep').mockImplementation(async (params) => {
+        const lastUser = [...params.messages].reverse().find((m) => m.role === 'user');
+        capturedUsers.push(lastUser && 'content' in lastUser ? String(lastUser.content) : '');
+        return {
+          surface: 'chat-completions',
+          message: 'ok',
+          finishReason: 'stop',
+          text: '收到。',
+          toolCalls: [],
+        };
+      });
+
+      const service = createAIAgentService({
+        getSnapshot: () => db,
+        mutateDB: async (mutator) => mutator(db).result,
+        getSqliteDatabase: () => null,
+        getNotesRoot: () => '.',
+        getApiKey: () => 'sk-test-key-123456',
+        registry,
+      });
+
+      await service.run({
+        sessionId: 'sess-lm-028',
+        assistantMessageId: 'asst-lm-028',
+        providerPreset: 'openai',
+        baseUrl: 'https://api.openai.com/v1',
+        model: 'gpt-4o-mini',
+        input: '帮我打个招呼',
+        attachedRefs: [
+          {
+            id: 'note-secret-1',
+            kind: 'note',
+            title: '绝密日记摘录',
+            date: '2026-12-27',
+            excerpt: '这段本机敏感内容绝对不能发给外部模型',
+          },
+        ],
+      });
+
+      expect(capturedUsers.length).toBeGreaterThan(0);
+      expect(capturedUsers.join('\n')).not.toContain('绝密日记摘录');
+      expect(capturedUsers.join('\n')).not.toContain('这段本机敏感内容绝对不能发给外部模型');
+      vi.restoreAllMocks();
+    }
   });
 
   it('elevates Tier A write tools to Tier B approval when autoLowRiskWrites is false (both DB and scoped middleware)', async () => {

@@ -64,6 +64,8 @@ export interface AgentStepStreamCallbacks extends ProviderStreamDeltaCallbacks {
 
 export interface AgentStepRequest extends ProviderValidationRequest {
   enableStreaming?: boolean;
+  /** 单轮剩余总时间预算上限（ms）：流式请求必须尊重该上限，不得被默认 120s 地板放大。 */
+  totalDeadlineTimeoutMs?: number;
   reasoningEffort?: AIModelReasoningEffort;
   signal?: AbortSignal;
   systemPrompt: string;

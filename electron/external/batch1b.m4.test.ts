@@ -39,9 +39,32 @@ describe('Batch 1B M4 — AUD-023 scoped tokens/auth, AUD-025 startup timeout/ki
       },
     });
 
-    // 1. Alias normalization
-    expect(normalizeKnownClientId('my-codex-app')).toBe('codex');
+    // 1. Strict exact-alias normalization (LM-044: rejects arbitrary substring hijacking)
+    expect(normalizeKnownClientId('OpenAI Codex')).toBe('codex');
+    expect(normalizeKnownClientId('codex-cli')).toBe('codex');
     expect(normalizeKnownClientId('Claude Desktop')).toBe('claude');
+    expect(normalizeKnownClientId('claude-code')).toBe('claude');
+    expect(normalizeKnownClientId('my-codex-app')).toBe('my-codex-app');
+    expect(normalizeKnownClientId('my-codex-test')).toBe('my-codex-test');
+    expect(normalizeKnownClientId('not-claude-agent')).toBe('not-claude-agent');
+
+    // Revoking custom name containing "codex" must NOT revoke real codex token
+    const realCodexTok = auth1.issueClientToken('codex', { scope: 'write_r1' });
+    auth1.revokeClientToken('my-codex-test');
+    expect(
+      auth1.authenticateRequest({ authorization: `Bearer ${realCodexTok.token}` }),
+    ).toMatchObject({ ok: true, clientId: 'codex', scope: 'write_r1' });
+
+    // Master token spoofing "not-claude-agent" must stay capped to read
+    const masterAuthCheck = auth1.authenticateRequest({
+      authorization: `Bearer ${auth1.getMasterToken()}`,
+      'x-lm-client-id': 'not-claude-agent',
+    });
+    expect(masterAuthCheck).toMatchObject({
+      ok: true,
+      clientId: 'not-claude-agent',
+      scope: 'read',
+    });
 
     // 2. Scoped token issue -> persist -> reload -> rotate -> revoke
     const issued = auth1.issueClientToken('codex', {

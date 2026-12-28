@@ -989,6 +989,7 @@ export const createCalendarWriteTools = (
         plan: {
           versionRefs: existing ? [{ collection: 'countdowns', entityId: existing.id }] : [],
           targetCount: 1,
+          overwritesExisting: Boolean(existing),
           label: existing ? '更新倒计时' : '新建倒计时',
           summary: `${existing ? '更新' : '创建'}倒计时「${args.title as string}」`,
           mutate: (draft, nowIso, makeId) => {

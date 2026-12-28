@@ -59,6 +59,7 @@ import type { AIInspectorSelection } from './useAIChatController';
 import type { AIClarificationAnswerInput } from './useAIChatController';
 import type {
   AIActionExecution,
+  AIAttachedLocalRef,
   AIChatBlock,
   AIChatMessage,
   AIChatMessageQuickMode,
@@ -108,10 +109,18 @@ export interface ChatMessageListProps {
    * 静态卡（dock 是唯一回答入口），状态表缺省或未命中时保持可交互 ClarificationCard。
    */
   clarificationStatusByQuestionId?: ChatClarificationStatusByQuestionId;
-  /** 失败重试：页面把上一条用户消息文本（及当时所选模式）原样重发。 */
-  onRetry?: (text: string, quickMode?: AIChatMessageQuickMode) => void;
-  /** 引用用户消息：把原文（及当时所选模式）回填输入框，由页面负责聚焦。 */
-  onEditUserMessage?: (text: string, quickMode?: AIChatMessageQuickMode) => void;
+  /** 失败重试：页面把上一条用户消息文本（及当时所选模式与引用资料）原样重发。 */
+  onRetry?: (
+    text: string,
+    quickMode?: AIChatMessageQuickMode,
+    attachedRefs?: readonly AIAttachedLocalRef[],
+  ) => void;
+  /** 引用用户消息：把原文（及当时所选模式与引用资料）回填输入框，由页面负责聚焦。 */
+  onEditUserMessage?: (
+    text: string,
+    quickMode?: AIChatMessageQuickMode,
+    attachedRefs?: readonly AIAttachedLocalRef[],
+  ) => void;
   /** 将已完成的助手回复一键存入笔记。 */
   onSaveToNote?: (input: { messageId: string; content: string }) => void;
   /** 安全阻断条快捷动作：打开输入栏权限与隐私面板。 */
@@ -158,8 +167,16 @@ export interface ChatMessageRowSharedProps {
   onAnswerClarification: (input: AIClarificationAnswerInput) => void;
   /** 澄清状态表：命中的问题流内静态化（判定不依赖 isLatest），未命中保持可交互。 */
   clarificationStatusByQuestionId?: ChatClarificationStatusByQuestionId;
-  onRetry?: (text: string, quickMode?: AIChatMessageQuickMode) => void;
-  onEditUserMessage?: (text: string, quickMode?: AIChatMessageQuickMode) => void;
+  onRetry?: (
+    text: string,
+    quickMode?: AIChatMessageQuickMode,
+    attachedRefs?: readonly AIAttachedLocalRef[],
+  ) => void;
+  onEditUserMessage?: (
+    text: string,
+    quickMode?: AIChatMessageQuickMode,
+    attachedRefs?: readonly AIAttachedLocalRef[],
+  ) => void;
   onSaveToNote?: (input: { messageId: string; content: string }) => void;
   onOpenPermissionMenu?: () => void;
   onPrefillReadOnlyPrompt?: (promptText: string) => void;
@@ -1151,20 +1168,26 @@ const renderBlock = (
   return null;
 };
 
-/** 查找失败回复之前最近一条用户消息文本与当时所选快捷模式（重试原样重发；不跨越已清空上下文边界）。 */
+/** 查找失败回复之前最近一条用户消息文本、快捷模式与引用资料（重试原样重发；不跨越已清空上下文边界）。 */
 const findPrecedingUserTurn = (
   messages: AIChatMessage[],
   endIndex: number,
-): { text: string; quickMode?: AIChatMessageQuickMode } => {
+): {
+  text: string;
+  quickMode?: AIChatMessageQuickMode;
+  attachedRefs?: readonly AIAttachedLocalRef[];
+} => {
   const targetExcluded = Boolean(messages[endIndex]?.contextExcluded);
   for (let index = endIndex - 1; index >= 0; index -= 1) {
     if (Boolean(messages[index]?.contextExcluded) !== targetExcluded) {
       break;
     }
     if (messages[index].role === 'user') {
+      const refs = messages[index].attachedRefs;
       return {
         text: messages[index].text ?? '',
         ...(messages[index].quickMode ? { quickMode: messages[index].quickMode } : {}),
+        ...(refs && refs.length > 0 ? { attachedRefs: refs } : {}),
       };
     }
   }
@@ -1186,6 +1209,8 @@ export const ChatMessageItem = memo(function ChatMessageItem (item: {
   retryText: string;
   /** 失败重试时一并带回的快捷模式标记。 */
   retryQuickMode?: AIChatMessageQuickMode;
+  /** 失败重试或重新生成时一并带回的引用资料列表。 */
+  retryAttachedRefs?: readonly AIAttachedLocalRef[];
   /** 归属到本条助手回复的执行成果（列表层按 messageId 分组以维持无关行 memo 命中）。 */
   messageExecutions?: readonly AIActionExecution[];
   /** 关联到本条消息的待审批 Agent 运行（列表层按 assistantMessageId 派生以保持非匹配行引用稳定）。 */
@@ -1201,6 +1226,7 @@ export const ChatMessageItem = memo(function ChatMessageItem (item: {
     isLatest,
     retryText,
     retryQuickMode,
+    retryAttachedRefs,
     messageExecutions,
     pendingRuns,
     pendingApprovalDraftByRunId,
@@ -1339,11 +1365,15 @@ export const ChatMessageItem = memo(function ChatMessageItem (item: {
             type="button"
             className="aiwb-msg__action"
             aria-label="引用到输入框"
-            onClick={() => (
-              message.quickMode
-                ? shared.onEditUserMessage?.(message.text ?? '', message.quickMode)
-                : shared.onEditUserMessage?.(message.text ?? '')
-            )}
+            onClick={() => {
+              if (message.attachedRefs && message.attachedRefs.length > 0) {
+                shared.onEditUserMessage?.(message.text ?? '', message.quickMode, message.attachedRefs);
+              } else if (message.quickMode) {
+                shared.onEditUserMessage?.(message.text ?? '', message.quickMode);
+              } else {
+                shared.onEditUserMessage?.(message.text ?? '');
+              }
+            }}
           >
             <PenLineIcon size={13} strokeWidth={2.1} />
             <span>引用</span>
@@ -1452,7 +1482,9 @@ export const ChatMessageItem = memo(function ChatMessageItem (item: {
                 disabled={shared.busy}
                 onClick={() => {
                   if (shared.busy) return;
-                  if (retryQuickMode) {
+                  if (retryAttachedRefs && retryAttachedRefs.length > 0) {
+                    shared.onRetry?.(retryText, retryQuickMode, retryAttachedRefs);
+                  } else if (retryQuickMode) {
                     shared.onRetry?.(retryText, retryQuickMode);
                   } else {
                     shared.onRetry?.(retryText);
@@ -1472,7 +1504,9 @@ export const ChatMessageItem = memo(function ChatMessageItem (item: {
                 disabled={shared.busy}
                 onClick={() => {
                   if (shared.busy) return;
-                  if (retryQuickMode) {
+                  if (retryAttachedRefs && retryAttachedRefs.length > 0) {
+                    shared.onRetry?.(retryText, retryQuickMode, retryAttachedRefs);
+                  } else if (retryQuickMode) {
                     shared.onRetry?.(retryText, retryQuickMode);
                   } else {
                     shared.onRetry?.(retryText);
@@ -1806,6 +1840,7 @@ export const ChatMessageList = memo(function ChatMessageList (props: ChatMessage
               isLatest={isLatestAssistant}
               retryText={retryTurn.text}
               retryQuickMode={retryTurn.quickMode}
+              retryAttachedRefs={retryTurn.attachedRefs}
               messageExecutions={
                 message.role === 'assistant'
                   ? executionsByMessageId.get(message.id)
