@@ -14,6 +14,7 @@ export interface TaskProgressMetrics {
   percent: number;
   isTime: boolean;
   isDayProgress: boolean;
+  exceedsLogicalDateSpan?: boolean;
 }
 
 export const resolveTaskProgressMetrics = (
@@ -34,12 +35,19 @@ export const resolveTaskProgressMetrics = (
   const totalBase = isTime && !isDayProgress
     ? toMinutes(totalDisplay, unit)
     : totalDisplay;
+  const persistedDays = Number.isFinite(Number(config.currentCount))
+    ? Math.max(0, Math.round(Number(config.currentCount)))
+    : 0;
+  const beforeStart = isDayProgress && Boolean(startDate && asOfDate < startDate);
+  const exceedsLogicalDateSpan = isDayProgress
+    && !beforeStart
+    && persistedDays > clampDaysCount(persistedDays, startDate, asOfDate);
   const rawCurrentBase = isTime
     ? isDayProgress
-      ? clampDaysCount(config.currentCount || 0, startDate, asOfDate)
+      ? (beforeStart ? 0 : persistedDays)
       : Math.round(task.timeSpent || 0)
     : isDayProgress
-      ? clampDaysCount(config.currentCount || 0, startDate, asOfDate)
+      ? (beforeStart ? 0 : persistedDays)
       : config.currentCount || 0;
   const currentBase = Number.isFinite(rawCurrentBase) ? rawCurrentBase : 0;
   const currentDisplay = isTime && !isDayProgress
@@ -61,5 +69,6 @@ export const resolveTaskProgressMetrics = (
     percent,
     isTime,
     isDayProgress,
+    ...(exceedsLogicalDateSpan ? { exceedsLogicalDateSpan: true } : {}),
   };
 };

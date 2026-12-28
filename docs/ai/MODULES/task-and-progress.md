@@ -2,7 +2,7 @@
 
 适用范围：修改任务管理、项目型任务、进度记录、甘特/日历/看板交互、DailySummary 任务可见性
 
-最后更新时间：2026-12-25
+最后更新时间：2026-12-28
 
 ## 1. 模块角色
 
@@ -51,6 +51,9 @@
 
 - 当前展示优先 `Task.progressConfig.currentCount` / `Task.timeSpent`
 - `progressRecords` 是历史增量轨迹，不等同当前值
+- **Q11（`LM-006`）**：调大 `dayStartHour`、向西跨时区或时钟回拨导致逻辑日历跨度缩小时，`projectRules.ts` 与 `taskProgressMetrics.ts` 不再破坏性截断持久化 `progressConfig.currentCount`，仅通过 `isDayProjectAheadOfLogicalDate` / `exceedsLogicalDateSpan` 做展示提醒
+- **共享对账与回退口径（`LM-007` / `LM-041`）**：`src/services/progressRecords.ts` 提供 `computeNonFocusProgressDeltaWhileDeleted` 与 `computeRevertedProjectTaskForDeletedProgressRecord`，前端命令（`tasks.ts`、`taskProgress.ts`）与 AI 工具（`electron/ai/tools/domains/tasks.ts`、`progress.ts`）共用同一套计次/按天恢复对账与删除回退逻辑（保留无流水历史基线并做安全上限钳制）
+- **局部更新与原子恢复（`LM-008` / `LM-009`）**：任务管理常规更新与详情弹窗推迟改用 `patchTask` 基于最新库内记录合并改动字段，避免旧快照覆盖并发写入的专注时长或进度；`restoreDeletedTask` 优先走单快照多集合原子写入与 `expectedGenerations` 冲突重试，降级路径在写 `progressRecords` 失败时回滚 `tasks`
 
 ### 3.3 甘特图左列宽可拖拽（会话内）
 

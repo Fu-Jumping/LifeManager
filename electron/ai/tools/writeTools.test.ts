@@ -3656,5 +3656,69 @@ describe('writeTools', () => {
         expect(res, `${check.name} should block credential`).toMatchObject({ kind: 'blocked', code: 'permission_denied' });
       }
     });
+
+    it('LM-041 & LM-007: taskProgress.soft_delete preserves unlogged baseline and tasks.restore reconciles undone count progress', async () => {
+      const { getTool, getDb, setDb } = setupHarness();
+      const bypass = createCtx({ autoApproveLowRisk: true });
+
+      const nextDb = structuredClone(getDb());
+      nextDb.tasks.push({
+        id: 'proj-baseline',
+        title: '带历史基线的计次项目',
+        status: 'todo',
+        dateMode: 'progress',
+        startDate: '2026-12-01',
+        progressConfig: { type: 'count', total: 100, unit: '页', currentCount: 55 },
+        projectMeta: { kind: 'continuous', status: 'in_progress' },
+        isDailyPlan: false,
+        timeSpent: 0,
+        createdAt: '2026-12-01T00:00:00.000Z',
+        updatedAt: '2026-12-10T08:00:00.000Z',
+      });
+      nextDb.progressRecords.push({
+        id: 'pr-small-5',
+        taskId: 'proj-baseline',
+        date: '2026-12-10',
+        unitType: 'count',
+        delta: 5,
+        source: 'manual',
+        createdAt: '2026-12-10T07:00:00.000Z',
+      });
+      setDb(nextDb);
+
+      // 删除 5 页记录 -> 应从 55 扣到 50，保留无流水的 50 页历史基线
+      const delRes = await getTool('taskProgress.soft_delete').execute(
+        { recordId: 'pr-small-5' },
+        createCtx({ bypassHitlWithSnapshot: true }),
+      );
+      expect(delRes.kind).toBe('ok');
+      expect(getDb().tasks.find((t) => t.id === 'proj-baseline')?.progressConfig?.currentCount).toBe(50);
+
+      // 模拟回收站期间被撤销一笔计次记录后再恢复任务（删除时间设为 NOW_ISO 之后，与软删时间戳区分开）
+      const trashedDb = structuredClone(getDb());
+      const targetIdx = trashedDb.tasks.findIndex((t) => t.id === 'proj-baseline');
+      trashedDb.tasks[targetIdx] = {
+        ...trashedDb.tasks[targetIdx]!,
+        deletedAt: '2026-12-11T10:05:00.000Z',
+      };
+      trashedDb.progressRecords.push({
+        id: 'pr-trash-undo',
+        taskId: 'proj-baseline',
+        date: '2026-12-11',
+        unitType: 'count',
+        delta: 2,
+        source: 'manual',
+        createdAt: '2026-12-11T10:01:00.000Z',
+        deletedAt: '2026-12-11T10:06:00.000Z',
+      });
+      setDb(trashedDb);
+
+      const restoreRes = await getTool('task.restore').execute(
+        { taskId: 'proj-baseline' },
+        createCtx({ bypassHitlWithSnapshot: true }),
+      );
+      expect(restoreRes.kind).toBe('ok');
+      expect(getDb().tasks.find((t) => t.id === 'proj-baseline')?.progressConfig?.currentCount).toBe(48);
+    });
   });
 });

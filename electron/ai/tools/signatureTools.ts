@@ -17,7 +17,11 @@ import { resolveTasksForDate } from '../../../src/services/recurringTasks';
 import { isProjectTask, shouldShowProjectInDailySummary } from '../../../src/services/projectRules';
 import {
   dedupeSleepRecordsByDate,
+  hasMainNightSleepRecord,
+  isNapOnlySleepRecord,
   resolveEffectiveSleepDurationMinutes,
+  resolveNetSleepDurationMinutes,
+  resolveTotalNapDurationMinutes,
 } from '../../../src/services/wellnessTrends';
 import { normalizeDayStartHour } from '../../../src/utils/logicalDate';
 import {
@@ -242,14 +246,16 @@ const deriveSleepEnergyContext = (
   const windowStart = addDays(startDate, -3);
   const windowEnd = addDays(startDate, -1);
 
-  const relevant = sleepRecords.filter(
-    (rec) =>
-      isNotDeleted(rec)
-      && rec.date >= windowStart
-      && rec.date <= windowEnd
-      && Number.isFinite(rec.duration)
-      && rec.duration > 0,
+  const deduped = dedupeSleepRecordsByDate(
+    sleepRecords.filter(
+      (rec) => isNotDeleted(rec) && rec.date >= windowStart && rec.date <= windowEnd,
+    ),
   );
+  const relevant = deduped.filter((rec) => {
+    const netNight = hasMainNightSleepRecord(rec) ? resolveNetSleepDurationMinutes(rec) : 0;
+    const napMinutes = resolveTotalNapDurationMinutes(rec);
+    return netNight + napMinutes > 0;
+  });
 
   if (relevant.length === 0) {
     return {
@@ -263,19 +269,19 @@ const deriveSleepEnergyContext = (
     };
   }
 
+  // LM-043: 复用按日优选去重、净主睡（扣入睡耗时）与合并后午睡时长，避免重复记录拉高精力评级
   const durationByDate = new Map<string, number>();
   for (const rec of relevant) {
-    const napMinutes = (rec.naps ?? []).reduce(
-      (sum, nap) => sum + (Number.isFinite(nap.duration) && nap.duration > 0 ? nap.duration : 0),
-      0,
-    );
-    durationByDate.set(rec.date, (durationByDate.get(rec.date) ?? 0) + rec.duration + napMinutes);
+    const netNight = hasMainNightSleepRecord(rec) ? resolveNetSleepDurationMinutes(rec) : 0;
+    const napMinutes = resolveTotalNapDurationMinutes(rec);
+    durationByDate.set(rec.date, netNight + napMinutes);
   }
   const sampleDays = durationByDate.size;
   const avgSleepMinutes = Math.round(
     [...durationByDate.values()].reduce((sum, mins) => sum + mins, 0) / sampleDays,
   );
   const qualities = relevant
+    .filter((rec) => !isNapOnlySleepRecord(rec) && hasMainNightSleepRecord(rec))
     .map((rec) => rec.quality)
     .filter((q): q is SleepRecord['quality'] => typeof q === 'number' && Number.isFinite(q));
   const avgSleepQuality = qualities.length > 0

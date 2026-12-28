@@ -11,6 +11,7 @@ import {
   Divider,
 } from 'antd';
 import dayjs, { Dayjs } from 'dayjs';
+import { hasOverlappingNapSessions } from '../../services/wellnessTrends';
 import { v4 as uuidv4 } from 'uuid';
 import type { SleepNapSession, SleepRecord } from '../../types';
 import {
@@ -426,6 +427,10 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
         }
       }
       const naps = buildNapSessions(napValues);
+      if (hasOverlappingNapSessions(naps)) {
+        safeMessage.error('存在时间重叠的午睡分段，请调整起止时间后再保存');
+        return;
+      }
 
       const hasBed = values.bedTime !== undefined && values.bedTime !== null;
       const hasWake = values.wakeTime !== undefined && values.wakeTime !== null;

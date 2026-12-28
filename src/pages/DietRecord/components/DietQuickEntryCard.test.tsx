@@ -1100,4 +1100,83 @@ describe('DietQuickEntryCard（原型 composer 录入条）', () => {
       });
     }
   });
+
+  it('LM-020: updates meal type when switching between favorites while preserving user-selected meal type', async () => {
+    const favMilk: DietFavorite = {
+      id: 'fav-milk',
+      name: '牛奶',
+      icons: [],
+      tags: ['homemade'],
+      feeling: 'perfect',
+      createdAt: '2026-03-01T00:00:00.000Z',
+      updatedAt: '2026-03-01T00:00:00.000Z',
+      deletedAt: null,
+    };
+    const favPork: DietFavorite = {
+      id: 'fav-pork',
+      name: '红烧肉',
+      icons: [],
+      tags: ['canteen'],
+      feeling: 'perfect',
+      createdAt: '2026-03-01T00:00:00.000Z',
+      updatedAt: '2026-03-01T00:00:00.000Z',
+      deletedAt: null,
+    };
+    getDBMock.mockResolvedValue({
+      dietFavorites: [favMilk, favPork],
+      dietRecords: [
+        { id: 'r1', date: '2026-02-28', time: '08:00', type: 'breakfast', name: '牛奶', tags: [], feeling: 'perfect', createdAt: '', updatedAt: '2026-02-28T08:00:00.000Z' },
+        { id: 'r2', date: '2026-02-28', time: '12:00', type: 'lunch', name: '红烧肉', tags: [], feeling: 'perfect', createdAt: '', updatedAt: '2026-02-28T12:00:00.000Z' },
+      ],
+    } as never);
+
+    const view = renderCard({ date: '2026-03-01', activeFavorite: null });
+    await waitFor(() => {
+      expect(screen.getByTestId('fav-manage-trigger')).toHaveTextContent('常吃 (2)');
+    });
+
+    view.rerender(
+      <App>
+        <HealthToastProvider>
+          <DietQuickEntryCard date="2026-03-01" activeFavorite={favMilk} />
+        </HealthToastProvider>
+      </App>,
+    );
+    const nameInput = screen.getByPlaceholderText(/吃了什么/) as HTMLInputElement;
+    await waitFor(() => expect(nameInput.value).toBe('牛奶'));
+    expect(screen.getByTestId('diet-type-chip-breakfast')).toHaveClass('is-on');
+
+    // 切换常吃到红烧肉后直接提交 -> 应按红烧肉历史餐次 lunch 保存，而不是沿用 breakfast
+    view.rerender(
+      <App>
+        <HealthToastProvider>
+          <DietQuickEntryCard date="2026-03-01" activeFavorite={favPork} />
+        </HealthToastProvider>
+      </App>,
+    );
+    await waitFor(() => expect(nameInput.value).toBe('红烧肉'));
+    expect(screen.getByTestId('diet-type-chip-lunch')).toHaveClass('is-on');
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('diet-submit-btn'));
+    });
+    await waitFor(() => {
+      expect(saveDietRecordMock).toHaveBeenCalledWith(
+        expect.objectContaining({ name: '红烧肉', type: 'lunch' }),
+        expect.any(String),
+      );
+    });
+
+    // 手动选择晚餐后切换常吃 -> 仍应保留用户手选的晚餐餐次
+    fireEvent.click(screen.getByTestId('diet-type-chip-dinner'));
+    expect(screen.getByTestId('diet-type-chip-dinner')).toHaveClass('is-on');
+    view.rerender(
+      <App>
+        <HealthToastProvider>
+          <DietQuickEntryCard date="2026-03-01" activeFavorite={favMilk} />
+        </HealthToastProvider>
+      </App>,
+    );
+    await waitFor(() => expect(nameInput.value).toBe('牛奶'));
+    expect(screen.getByTestId('diet-type-chip-dinner')).toHaveClass('is-on');
+  });
 });

@@ -136,28 +136,34 @@ const SleepQuickAdjust: React.FC<SleepQuickAdjustProps> = ({
   const activeBedTime = isOutOfTrack ? record.bedTime : minToHm(bedMinutes);
   const activeWakeTime = isOutOfTrack ? record.wakeTime : minToHm(wakeMinutes);
 
+  const isClockUnchanged = activeBedTime === record.bedTime && activeWakeTime === record.wakeTime;
+  const hasStoredDuration = typeof record.duration === 'number' && Number.isFinite(record.duration) && record.duration > 0;
   const win = resolveSleepWindow({
     ...record,
     bedTime: activeBedTime,
     wakeTime: activeWakeTime,
     sleepLatencyMinutes: latency,
-  }, { preferClock: true });
+  }, { preferClock: !isClockUnchanged || !hasStoredDuration });
 
   const commitValues = useCallback((next: { bed: number; wake: number; latency: number }, nextAwakenings?: number) => {
     const bedTime = isOutOfTrack ? record.bedTime : minToHm(next.bed);
     const wakeTime = isOutOfTrack ? record.wakeTime : minToHm(next.wake);
-    const resolvedWin = resolveSleepWindow({
-      ...record,
-      bedTime,
-      wakeTime,
-      sleepLatencyMinutes: next.latency,
-    }, { preferClock: true });
+    const clockChanged = bedTime !== record.bedTime || wakeTime !== record.wakeTime;
+    const storedDurationValid = typeof record.duration === 'number' && Number.isFinite(record.duration) && record.duration > 0;
+    const nextDuration = clockChanged || !storedDurationValid
+      ? resolveSleepWindow({
+          ...record,
+          bedTime,
+          wakeTime,
+          sleepLatencyMinutes: next.latency,
+        }, { preferClock: true }).inBed
+      : Math.round(record.duration);
     onCommit({
       bedTime,
       wakeTime,
       sleepLatencyMinutes: next.latency,
       nightAwakenings: nextAwakenings ?? awakenings,
-      duration: resolvedWin.inBed,
+      duration: nextDuration,
     });
   }, [awakenings, isOutOfTrack, onCommit, record]);
 

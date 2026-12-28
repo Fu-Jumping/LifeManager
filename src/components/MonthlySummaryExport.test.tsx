@@ -125,4 +125,23 @@ describe('MonthlySummaryExport', () => {
     expect(screen.getByText('暂无趋势数据')).toBeInTheDocument();
     expect(screen.getByText('暂无数据')).toBeInTheDocument();
   });
+
+  it('LM-023: uses dueDays denominator for habit completion rates and shows 无到期日 when dueDays is 0', () => {
+    render(
+      <MonthlySummaryExport
+        startDate="2026-03-01"
+        endDate="2026-03-31"
+        stats={{ totalFocus: 60, avgFocus: 2, completionRate: '50%' }}
+        dailyFocus={[{ date: '2026-03-01', value: 60, label: '03-01' }]}
+        tagDistribution={[]}
+        habits={[
+          { id: 'h-weekly', title: '每周复盘', completedDays: 4, dueDays: 4, totalDays: 31, goal: 1, unit: '次' },
+          { id: 'h-zero', title: '暂停新习惯', completedDays: 0, dueDays: 0, totalDays: 31, goal: 1, unit: '次' },
+        ]}
+      />,
+    );
+
+    expect(screen.getByText('4 / 4 天 · 100%')).toBeInTheDocument();
+    expect(screen.getByText('无到期日')).toBeInTheDocument();
+  });
 });

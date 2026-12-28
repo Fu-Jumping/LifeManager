@@ -1,4 +1,4 @@
-import { sumTaskProgress } from '../../../../src/services/progressRecords';
+import { computeRevertedProjectTaskForDeletedProgressRecord, sumTaskProgress } from '../../../../src/services/progressRecords';
 import {
   applyManualProjectStatus,
   getProjectStatus,
@@ -569,41 +569,22 @@ export const createProgressWriteTools = (
             let previousTask: Task | undefined;
             const owner = (draft.tasks ?? []).find((item) => item.id === deleted.taskId && !item.deletedAt && Boolean(item.progressConfig));
             if (owner && owner.progressConfig) {
-              previousTask = structuredClone(owner);
               const dayStartHour = normalizeDayStartHour(draft.settings?.schedule?.dayStartHour);
               const effectiveDate = formatLogicalDate(writeNowIso, dayStartHour);
-              let nextOwner: Task = owner;
-              if (owner.progressConfig.type === 'time' && owner.progressConfig.unit !== '天') {
-                const focusMinutes = (draft.focusLogs ?? [])
-                  .filter((log) => !log.deletedAt && log.taskId === owner.id)
-                  .reduce((sum, log) => sum + (Number.isFinite(Number(log.duration)) ? Number(log.duration) : 0), 0);
-                const manualMinutes = sumTaskProgress(owner.id, draft.progressRecords, 'minute');
-                const recomputedMinutes = Math.max(0, focusMinutes + manualMinutes);
-                nextOwner = {
-                  ...owner,
-                  timeSpent: recomputedMinutes,
-                  progressConfig: {
-                    ...owner.progressConfig,
-                    currentCount: recomputedMinutes,
-                  },
-                  updatedAt: writeNowIso,
-                };
-              } else {
-                const unitType = owner.progressConfig.unit === '天' ? 'day' : 'count';
-                const recomputedCount = Math.max(0, sumTaskProgress(owner.id, draft.progressRecords, unitType));
-                nextOwner = {
-                  ...owner,
-                  progressConfig: {
-                    ...owner.progressConfig,
-                    currentCount: recomputedCount,
-                  },
-                  updatedAt: writeNowIso,
-                };
+              const synced = computeRevertedProjectTaskForDeletedProgressRecord({
+                owner,
+                deletedRecord: deleted,
+                effectiveDate,
+                dayStartHour,
+                nowIso: writeNowIso,
+                maxSafeProgressValue: MAX_SAFE_PROGRESS_VALUE,
+              });
+              if (synced) {
+                previousTask = structuredClone(owner);
+                draft.tasks = draft.tasks.map((item) => (item.id === owner.id ? synced : item));
+                changedKeys.push('tasks');
+                mutatedCollections.push('tasks');
               }
-              const synced = syncProjectTask(nextOwner, effectiveDate, dayStartHour).task;
-              draft.tasks = draft.tasks.map((item) => (item.id === owner.id ? synced : item));
-              changedKeys.push('tasks');
-              mutatedCollections.push('tasks');
             }
 
             return {

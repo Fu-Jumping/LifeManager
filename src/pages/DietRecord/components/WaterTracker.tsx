@@ -115,9 +115,14 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({
   const latestWaterRecordRef = useRef<DailyWater>(waterRecord);
   const waterMutationQueueRef = useRef<Promise<void>>(Promise.resolve());
   const activeLocalMutationCountRef = useRef(0);
+  const pendingRefetchAfterMutationRef = useRef(false);
+  const pendingCacheResetAfterMutationRef = useRef(false);
+  const fetchWaterRef = useRef<() => Promise<void>>(async () => {});
   const goalChangeSeqRef = useRef(0);
   const savingGoalRef = useRef(false);
   const deletingIntakeIdsRef = useRef<Set<string>>(new Set());
+
+  fetchWaterRef.current = () => fetchWater();
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -149,6 +154,23 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({
       .then(task, task)
       .finally(() => {
         activeLocalMutationCountRef.current = Math.max(0, activeLocalMutationCountRef.current - 1);
+        if (activeLocalMutationCountRef.current === 0 && isMountedRef.current) {
+          const needsCacheReset = pendingCacheResetAfterMutationRef.current;
+          const needsRefetch = (
+            pendingRefetchAfterMutationRef.current
+            || needsCacheReset
+            || loadedDateRef.current !== activeDateRef.current
+          );
+          if (needsRefetch) {
+            pendingRefetchAfterMutationRef.current = false;
+            pendingCacheResetAfterMutationRef.current = false;
+            if (needsCacheReset) {
+              waterRecordCacheRef.current.clear();
+              loadedDateRef.current = null;
+            }
+            void fetchWaterRef.current();
+          }
+        }
       });
     waterMutationQueueRef.current = run.catch(() => {});
     return run;
@@ -178,8 +200,11 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({
         || isCancelled?.()
         || latestFetchSeqRef.current !== requestId
         || activeDateRef.current !== targetDate
-        || activeLocalMutationCountRef.current > 0
       ) {
+        return;
+      }
+      if (activeLocalMutationCountRef.current > 0) {
+        pendingRefetchAfterMutationRef.current = true;
         return;
       }
       const { record: nextRecord } = resolveDbWaterState(db, targetDate);
@@ -199,6 +224,8 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({
       }
     }
   }, [commitWaterRecord, date]);
+
+  fetchWaterRef.current = () => fetchWater();
 
   useEffect(() => {
     let cancelled = false;
@@ -228,6 +255,8 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({
       const detail = (event as CustomEvent).detail as { key?: string } | undefined;
       if (!detail || !detail.key || detail.key === 'waterRecords' || detail.key === 'settings') {
         if (activeLocalMutationCountRef.current > 0) {
+          pendingRefetchAfterMutationRef.current = true;
+          pendingCacheResetAfterMutationRef.current = true;
           return;
         }
         waterRecordCacheRef.current.clear();

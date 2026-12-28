@@ -156,7 +156,8 @@ describe('RangeSummaryExport', () => {
     expect(futureCard).toHaveAttribute('data-project-status', 'not_started');
     expect(screen.getByText('0 / 100 天')).toBeInTheDocument();
 
-    expect(screen.getByText('15 / 100 天')).toBeInTheDocument();
+    // Q11 (LM-006): 已过开始日的持久化按天进度不因日历跨度缩小而被静默截断
+    expect(screen.getByText('50 / 100 天')).toBeInTheDocument();
   });
 
   it('T12-09: renders a visible peak dot for single-point area trend charts and compact 12-month grid for 365-day spans', () => {
@@ -258,5 +259,24 @@ describe('RangeSummaryExport', () => {
       />,
     );
     expect(screen.getByText('15,840.56 元')).toBeInTheDocument();
+  });
+
+  it('LM-023: uses dueDays denominator in monthly/range layout and displays 无到期日 for zero dueDays', () => {
+    render(
+      <RangeSummaryExport
+        startDate="2026-03-01"
+        endDate="2026-03-31"
+        stats={{ totalFocus: 60, avgFocus: 2, completionRate: '50%' }}
+        dailyFocus={[{ date: '2026-03-01', value: 60, label: '03-01' }]}
+        tagDistribution={[]}
+        habits={[
+          { id: 'h-w', title: '周日跑', completedDays: 4, dueDays: 4, totalDays: 31, goal: 1, unit: '次' },
+          { id: 'h-0', title: '未到期习惯', completedDays: 0, dueDays: 0, totalDays: 31, goal: 1, unit: '次' },
+        ]}
+      />,
+    );
+
+    expect(screen.getByText('4 / 4 天 · 100%')).toBeInTheDocument();
+    expect(screen.getByText('无到期日')).toBeInTheDocument();
   });
 });

@@ -1819,4 +1819,128 @@ describe('task commands', () => {
     expect(focusLogs.find((l) => l.id === 'fl-colon-keep')?.taskId).toBe('todo:2026-06-01');
     expect(tasks.find((t) => t.id === 'child-orphan')?.parentTaskId).toBeUndefined();
   });
+
+  it('LM-007 & LM-009: reconciles count-project progress undone while trashed and rolls back tasks on fallback progressRecords write failure', async () => {
+    let tasks: Task[] = [
+      {
+        id: 'proj-count-trash',
+        title: '计次项目',
+        status: 'todo',
+        dateMode: 'progress',
+        startDate: '2026-06-01',
+        progressConfig: { type: 'count', total: 10, unit: '次', currentCount: 4 },
+        projectMeta: { kind: 'continuous', status: 'in_progress' },
+        isDailyPlan: false,
+        timeSpent: 0,
+        createdAt: '2026-06-01T00:00:00.000Z',
+        updatedAt: '2026-06-05T08:00:00.000Z',
+        deletedAt: '2026-06-05T08:00:00.000Z',
+      },
+    ];
+    let progressRecords = [
+      {
+        id: 'pr-undone-while-trashed',
+        taskId: 'proj-count-trash',
+        date: '2026-06-05',
+        unitType: 'count' as const,
+        delta: 1,
+        source: 'manual' as const,
+        createdAt: '2026-06-05T07:59:00.000Z',
+        deletedAt: '2026-06-05T08:01:00.000Z',
+      },
+    ];
+
+    const commands = createTaskCommands({
+      taskRepo: {
+        readAll: async () => tasks,
+        writeAll: async (next) => {
+          tasks = next;
+          return next;
+        },
+        findById: async (id) => tasks.find((t) => t.id === id),
+      },
+      appRepo: {
+        readSnapshot: async () => ({
+          tasks,
+          focusLogs: [],
+          progressRecords,
+          settings: { schedule: { dayStartHour: 0 } },
+        }),
+        readCollection: async (key: string) => (key === 'progressRecords' ? progressRecords : []),
+        writeCollection: async (key: string, value: unknown) => {
+          if (key === 'progressRecords') progressRecords = value as typeof progressRecords;
+          return { tasks, progressRecords };
+        },
+      } as any,
+    });
+
+    const res = await commands.restoreDeletedTask('proj-count-trash', '2026-06-05T08:05:00.000Z');
+    expect(res.changed).toBe(true);
+    expect(res.task?.progressConfig?.currentCount).toBe(3);
+
+    // 降级分支写 progressRecords 失败时，tasks 自动回滚为删除态
+    const dayTasks: Task[] = [
+      {
+        id: 'proj-day-rb',
+        title: '按天回滚项目',
+        status: 'todo',
+        dateMode: 'progress',
+        startDate: '2026-06-01',
+        progressConfig: { type: 'count', total: 10, unit: '天', currentCount: 2 },
+        isDailyPlan: false,
+        timeSpent: 0,
+        createdAt: '2026-06-01T00:00:00.000Z',
+        updatedAt: '2026-06-05T08:00:00.000Z',
+        deletedAt: '2026-06-05T08:00:00.000Z',
+      },
+    ];
+    let rbTasks = dayTasks;
+    const rbCommands = createTaskCommands({
+      taskRepo: {
+        readAll: async () => rbTasks,
+        writeAll: async (next) => {
+          rbTasks = next;
+          return next;
+        },
+        findById: async (id) => rbTasks.find((t) => t.id === id),
+      },
+      appRepo: {
+        readSnapshot: async () => ({
+          tasks: rbTasks,
+          focusLogs: [
+            {
+              id: 'fl-day-1',
+              taskId: 'proj-day-rb',
+              date: '2026-06-05',
+              startTime: '09:00',
+              endTime: '09:30',
+              duration: 30,
+              tag: '学习',
+            },
+          ],
+          progressRecords: [],
+          settings: { schedule: { dayStartHour: 0 } },
+        }),
+        readCollection: async (key: string) =>
+          key === 'focusLogs'
+            ? [
+                {
+                  id: 'fl-day-1',
+                  taskId: 'proj-day-rb',
+                  date: '2026-06-05',
+                  startTime: '09:00',
+                  endTime: '09:30',
+                  duration: 30,
+                  tag: '学习',
+                },
+              ]
+            : [],
+        writeCollection: async () => {
+          throw new Error('disk full');
+        },
+      } as any,
+    });
+    await expect(rbCommands.restoreDeletedTask('proj-day-rb', '2026-06-05T09:00:00.000Z')).rejects.toThrow('disk full');
+    expect(rbTasks[0]?.deletedAt).toBe('2026-06-05T08:00:00.000Z');
+  });
 });

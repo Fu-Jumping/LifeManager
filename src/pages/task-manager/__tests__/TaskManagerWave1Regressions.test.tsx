@@ -460,15 +460,24 @@ describe('TaskManager Wave 1 regressions (TM-1..TM-19)', () => {
       }),
     );
 
-    // 1. Reopening future-start project persists not_started & clears completionSource
+    // 1. Reopening future-start project persists not_started & clears completionSource via patchTask (LM-008)
+    vi.mocked(patchTask).mockClear();
+    vi.mocked(patchTask).mockImplementationOnce(async (taskId, updater) => {
+      const latest = { ...futureCompletedProject, id: taskId, timeSpent: 99 };
+      const next = updater(latest);
+      return { changed: Boolean(next), task: next ?? latest, tasks: [next ?? latest] };
+    });
     await act(async () => {
       const ok = await result.current.handleTaskUpdate({ ...futureCompletedProject, status: 'todo' });
       expect(ok).toBe(true);
     });
-    expect(saveTask).toHaveBeenCalledWith(
+    expect(patchTask).toHaveBeenCalledWith('proj-future', expect.any(Function));
+    const reopenUpdater = vi.mocked(patchTask).mock.calls[0]?.[1];
+    expect(reopenUpdater?.({ ...futureCompletedProject, timeSpent: 99 })).toEqual(
       expect.objectContaining({
         id: 'proj-future',
         status: 'todo',
+        timeSpent: 99,
         projectMeta: expect.objectContaining({
           status: 'not_started',
           completionSource: undefined,
@@ -477,7 +486,12 @@ describe('TaskManager Wave 1 regressions (TM-1..TM-19)', () => {
     );
 
     // 2. Uncompleting 100%-reached project whose raw status drifted to 'todo' still warns & blocks
-    vi.mocked(saveTask).mockClear();
+    vi.mocked(patchTask).mockClear();
+    vi.mocked(patchTask).mockImplementationOnce(async (taskId, updater) => {
+      const latest = { ...driftedFullProject, id: taskId };
+      const next = updater(latest);
+      return { changed: Boolean(next), task: next ?? latest, tasks: [next ?? latest] };
+    });
     await act(async () => {
       const ok = await result.current.handleTaskUpdate({ ...driftedFullProject, status: 'todo' });
       expect(ok).toBe(false);

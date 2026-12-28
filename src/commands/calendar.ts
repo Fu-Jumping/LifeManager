@@ -1,5 +1,5 @@
 import { v4 as uuidv4 } from 'uuid';
-import type { Course, CourseException, Semester } from '../types';
+import type { Course, CourseException, DBData, Semester } from '../types';
 import {
   calendarRepository,
   type CalendarRepository,
@@ -8,7 +8,12 @@ import { appRepository } from '../repositories/appRepository';
 import { isValidCalendarDate } from '../utils/logicalDate';
 import { doSemesterDateRangesOverlap, getSemesterDateRange } from '../shared/courseVisibility';
 import { invalidateRawDbSnapshot } from '../services/dbSnapshot';
-import { enqueueCollectionOp } from '../utils/commandQueue';
+import { isDBGenerationConflictError } from '../services/db';
+import { enqueueCollectionOp, enqueueCollectionOps } from '../utils/commandQueue';
+import {
+  hasCourseScheduleMigrationCandidate,
+  planCourseExceptionReconciliation,
+} from '../pages/Calendar/utils';
 
 export interface SaveCourseResult {
   course: Course;
@@ -71,6 +76,15 @@ export interface PatchCourseResult {
 export interface CalendarCommands {
   getCurrentSemester: () => Promise<Semester | undefined>;
   saveCourse: (course: Course, nowIso?: string, options?: { rejectIfDeleted?: boolean }) => Promise<SaveCourseResult>;
+  updateCourseWithExceptionReconciliation: (
+    course: Course,
+    nowIso?: string,
+    options?: {
+      rejectIfDeleted?: boolean;
+      fallbackSemesters?: Semester[];
+      currentSemester?: Semester | null;
+    },
+  ) => Promise<SaveCourseResult>;
   patchCourse: (
     courseId: string,
     updater: (course: Course) => Course | null,
@@ -298,15 +312,16 @@ export const createCalendarCommands = (
   const isSingleSlotExceptionType = (type: CourseException['type']) =>
     type === 'cancel' || type === 'note' || type === 'modify';
 
-  const saveCourseException = (
+  const applyCourseExceptionUpsertInMemory = (
+    courseExceptions: CourseException[],
     courseException: Omit<CourseException, 'createdAt' | 'updatedAt' | 'deletedAt'> &
       Partial<Pick<CourseException, 'createdAt' | 'updatedAt' | 'deletedAt'>>,
-    nowIso = new Date().toISOString(),
-  ): Promise<SaveCourseExceptionResult> => enqueueCollectionOp('courseExceptions', async () => {
-    if (!deps.calendarRepository) {
-      invalidateRawDbSnapshot();
-    }
-    const courseExceptions = await repository.readCourseExceptions();
+    nowIso: string,
+  ): {
+    courseException: CourseException;
+    courseExceptions: CourseException[];
+    created: boolean;
+  } => {
     const byId = courseExceptions.find(
       (item) => item.id === courseException.id,
     );
@@ -380,14 +395,250 @@ export const createCalendarCommands = (
     const nextCourseExceptions = existingCourseException
       ? mappedCourseExceptions
       : [...mappedCourseExceptions, normalizedCourseException];
-
-    await repository.writeCourseExceptions(nextCourseExceptions);
-
     return {
       courseException: normalizedCourseException,
       courseExceptions: nextCourseExceptions,
       created,
     };
+  };
+
+  const MAX_CONFLICT_ATTEMPTS = 3;
+
+  const reconcileCourseWithExceptions = (params: {
+    courses: Course[];
+    courseExceptions: CourseException[];
+    semesters: Semester[];
+    startOfWeek: 0 | 1;
+    course: Course;
+    nowIso: string;
+    rejectIfDeleted?: boolean;
+    fallbackSemesters?: Semester[];
+    currentSemester?: Semester | null;
+  }) => {
+    const {
+      courses,
+      courseExceptions,
+      semesters,
+      startOfWeek,
+      course,
+      nowIso,
+      rejectIfDeleted,
+      fallbackSemesters,
+      currentSemester: currentSemesterHint,
+    } = params;
+    const existingCourse = courses.find((item) => item.id === course.id);
+    if (rejectIfDeleted && existingCourse?.deletedAt) {
+      throw new Error('该课程已被删除');
+    }
+    const pickedSemester = pickCurrentSemester(semesters);
+    const normalizedCourse = normalizeCourseForSave(
+      {
+        ...course,
+        semesterId:
+          course.semesterId
+          ?? existingCourse?.semesterId
+          ?? pickedSemester?.id
+          ?? 'default',
+      },
+      nowIso,
+      existingCourse,
+    );
+    const created = !existingCourse;
+    const nextCourses = existingCourse
+      ? courses.map((item) => (item.id === normalizedCourse.id ? normalizedCourse : item))
+      : [...courses, normalizedCourse];
+
+    let nextCourseExceptions = courseExceptions;
+    let exceptionsChanged = false;
+    const oldSchedules = existingCourse?.schedule ?? [];
+    if (
+      existingCourse
+      && hasCourseScheduleMigrationCandidate(oldSchedules, normalizedCourse.schedule)
+      && courseExceptions.some((item) => !item.deletedAt && item.courseId === normalizedCourse.id)
+    ) {
+      const loadedSemesters = semesters.length > 0
+        ? semesters
+        : (fallbackSemesters && fallbackSemesters.length > 0
+          ? fallbackSemesters
+          : (currentSemesterHint ? [currentSemesterHint] : []));
+      const effectiveCurrent = currentSemesterHint ?? pickedSemester;
+      const applicableSemester = effectiveCurrent
+        && !effectiveCurrent.deletedAt
+        && (
+          !normalizedCourse.semesterId
+          || normalizedCourse.semesterId === 'default'
+          || normalizedCourse.semesterId === effectiveCurrent.id
+        )
+        ? effectiveCurrent
+        : undefined;
+      const { updates, deleteIds } = planCourseExceptionReconciliation({
+        courseId: normalizedCourse.id,
+        oldSchedules,
+        newSchedules: normalizedCourse.schedule,
+        courseExceptions,
+        semester: applicableSemester,
+        semesters: loadedSemesters,
+        courseSemesterId: normalizedCourse.semesterId,
+        startOfWeek,
+      });
+      if (updates.length > 0 || deleteIds.length > 0) {
+        let working = courseExceptions;
+        for (const updatedException of updates) {
+          working = applyCourseExceptionUpsertInMemory(working, updatedException, nowIso).courseExceptions;
+        }
+        if (deleteIds.length > 0) {
+          const deleteSet = new Set(deleteIds);
+          working = working.map((item) => (
+            deleteSet.has(item.id) && !item.deletedAt
+              ? { ...item, updatedAt: nowIso, deletedAt: nowIso }
+              : item
+          ));
+        }
+        nextCourseExceptions = working;
+        exceptionsChanged = true;
+      }
+    }
+
+    return {
+      normalizedCourse,
+      nextCourses,
+      created,
+      nextCourseExceptions,
+      exceptionsChanged,
+    };
+  };
+
+  // LM-024: 跨集合原子更新课程与调休/调课记录，杜绝先改课程后写调休失败造成课表错位，也不静默吞错
+  const updateCourseWithExceptionReconciliation: CalendarCommands['updateCourseWithExceptionReconciliation'] = (
+    course,
+    nowIso = new Date().toISOString(),
+    options,
+  ) => enqueueCollectionOps(['courses', 'courseExceptions'], async () => {
+    const trimmedName = course.name.trim();
+    if (!trimmedName) {
+      throw new Error('课程名称不能为空');
+    }
+    if (!Array.isArray(course.schedule)) {
+      throw new Error('课程安排格式无效');
+    }
+
+    const canUseAtomicWrite =
+      !deps.calendarRepository
+      && typeof appRepository.readSnapshot === 'function'
+      && typeof appRepository.writeCollections === 'function'
+      && typeof window !== 'undefined'
+      && typeof window.electronAPI?.dbWrite === 'function';
+
+    if (canUseAtomicWrite) {
+      for (let attempt = 0; attempt < MAX_CONFLICT_ATTEMPTS; attempt += 1) {
+        invalidateRawDbSnapshot();
+        const [snapshot, genSnap] = await Promise.all([
+          appRepository.readSnapshot(),
+          window.electronAPI?.dbGetGenerations?.(),
+        ]);
+        const courses = Array.isArray(snapshot.courses) ? snapshot.courses : [];
+        const courseExceptions = Array.isArray(snapshot.courseExceptions) ? snapshot.courseExceptions : [];
+        const semesters = Array.isArray(snapshot.semesters) ? snapshot.semesters : [];
+        const startOfWeek: 0 | 1 = snapshot.settings?.schedule?.startOfWeek === 0 ? 0 : 1;
+
+        const reconciled = reconcileCourseWithExceptions({
+          courses,
+          courseExceptions,
+          semesters,
+          startOfWeek,
+          course,
+          nowIso,
+          rejectIfDeleted: options?.rejectIfDeleted,
+          fallbackSemesters: options?.fallbackSemesters,
+          currentSemester: options?.currentSemester,
+        });
+
+        const patch: Partial<DBData> = {
+          courses: reconciled.nextCourses,
+          ...(reconciled.exceptionsChanged
+            ? { courseExceptions: reconciled.nextCourseExceptions }
+            : {}),
+        };
+        const expectedGenerations: Partial<Record<keyof DBData, number>> = {};
+        for (const key of ['courses', 'courseExceptions'] as const) {
+          const gen = genSnap?.collectionGenerations?.[key];
+          if (typeof gen === 'number') {
+            expectedGenerations[key] = gen;
+          }
+        }
+
+        try {
+          await appRepository.writeCollections!(patch, {
+            ...(Object.keys(expectedGenerations).length > 0 ? { expectedGenerations } : {}),
+            conflictMode: 'reject',
+          });
+          return {
+            course: reconciled.normalizedCourse,
+            courses: reconciled.nextCourses,
+            created: reconciled.created,
+          };
+        } catch (error) {
+          if (isDBGenerationConflictError(error) && attempt + 1 < MAX_CONFLICT_ATTEMPTS) {
+            continue;
+          }
+          throw error;
+        }
+      }
+      throw new Error('课程与调休记录并发冲突重试失败');
+    }
+
+    // 降级路径（注入自定义 calendarRepository 或无原子写接口）：写调休失败时回滚课程
+    if (!deps.calendarRepository) {
+      invalidateRawDbSnapshot();
+    }
+    const [courses, courseExceptions, semesters, settings] = await Promise.all([
+      repository.readCourses(),
+      repository.readCourseExceptions(),
+      repository.readSemesters(),
+      !deps.calendarRepository ? appRepository.readCollection('settings') : Promise.resolve(undefined),
+    ]);
+    const startOfWeek: 0 | 1 = settings?.schedule?.startOfWeek === 0 ? 0 : 1;
+    const reconciled = reconcileCourseWithExceptions({
+      courses,
+      courseExceptions,
+      semesters,
+      startOfWeek,
+      course,
+      nowIso,
+      rejectIfDeleted: options?.rejectIfDeleted,
+      fallbackSemesters: options?.fallbackSemesters,
+      currentSemester: options?.currentSemester,
+    });
+
+    await repository.writeCourses(reconciled.nextCourses);
+    if (reconciled.exceptionsChanged) {
+      try {
+        await repository.writeCourseExceptions(reconciled.nextCourseExceptions);
+      } catch (error) {
+        await repository.writeCourses(courses).catch(() => undefined);
+        throw error;
+      }
+    }
+
+    return {
+      course: reconciled.normalizedCourse,
+      courses: reconciled.nextCourses,
+      created: reconciled.created,
+    };
+  });
+
+  const saveCourseException = (
+    courseException: Omit<CourseException, 'createdAt' | 'updatedAt' | 'deletedAt'> &
+      Partial<Pick<CourseException, 'createdAt' | 'updatedAt' | 'deletedAt'>>,
+    nowIso = new Date().toISOString(),
+  ): Promise<SaveCourseExceptionResult> => enqueueCollectionOp('courseExceptions', async () => {
+    if (!deps.calendarRepository) {
+      invalidateRawDbSnapshot();
+    }
+    const courseExceptions = await repository.readCourseExceptions();
+    const result = applyCourseExceptionUpsertInMemory(courseExceptions, courseException, nowIso);
+    await repository.writeCourseExceptions(result.courseExceptions);
+    return result;
   });
 
   const softDeleteCourseException = (
@@ -674,6 +925,7 @@ export const createCalendarCommands = (
       return pickCurrentSemester(semesters);
     },
     saveCourse,
+    updateCourseWithExceptionReconciliation,
     patchCourse,
     softDeleteCourse,
     softDeleteSemester,
@@ -688,6 +940,8 @@ const defaultCalendarCommands = createCalendarCommands();
 
 export const getCurrentSemester = defaultCalendarCommands.getCurrentSemester;
 export const saveCourse = defaultCalendarCommands.saveCourse;
+export const updateCourseWithExceptionReconciliation =
+  defaultCalendarCommands.updateCourseWithExceptionReconciliation;
 export const patchCourse = defaultCalendarCommands.patchCourse;
 export const softDeleteCourse = defaultCalendarCommands.softDeleteCourse;
 export const softDeleteSemester = defaultCalendarCommands.softDeleteSemester;

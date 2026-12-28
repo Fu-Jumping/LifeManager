@@ -48,6 +48,7 @@ export interface MonthlySummaryExportProps {
     id: string;
     title: string;
     completedDays: number;
+    dueDays?: number;
     goal: number;
     unit: string;
     color?: string;
@@ -262,13 +263,16 @@ const MonthlySummaryExport: React.FC<MonthlySummaryExportProps> = ({
           </div>
           <div className="lm-export-monthly-habits-grid">
             {habits.map((h) => {
-              const totalDays = Math.max(1, h.totalDays ?? dayCount);
-              const pct = Math.max(0, Math.min(100, Math.round((h.completedDays / totalDays) * 100)));
+              const denominator = typeof h.dueDays === 'number' ? h.dueDays : (h.totalDays ?? dayCount);
+              const hasDueDays = denominator > 0;
+              const pct = hasDueDays
+                ? Math.max(0, Math.min(100, Math.round((h.completedDays / denominator) * 100)))
+                : 0;
               return (
                 <div className="lm-export-monthly-habit-item" key={h.id}>
                   <div className="lm-export-monthly-habit-item__top">
                     <strong>{h.title}</strong>
-                    <span>{h.completedDays} / {totalDays} 天 · {pct}%</span>
+                    <span>{hasDueDays ? `${h.completedDays} / ${denominator} 天 · ${pct}%` : '无到期日'}</span>
                   </div>
                   <div className="lm-export-progress-track">
                     <div className="lm-export-progress-fill" style={{ width: `${pct}%` }} />

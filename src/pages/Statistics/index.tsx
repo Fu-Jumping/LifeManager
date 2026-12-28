@@ -626,7 +626,6 @@ const HiddenExportArea: React.FC<{
         )
       : [];
     const activeHabitRecordMap = buildActiveHabitRecordMap(activeHabitRecordsForRange);
-    const totalRangeHabitDays = Math.max(1, elapsedDaysCount || dailyFocus.length);
     const habitStats = habitRangeStats.perHabit
       .map((stat) => {
         const habit = activeHabitById.get(stat.habitId)!;
@@ -634,10 +633,12 @@ const HiddenExportArea: React.FC<{
           id: habit.id,
           title: habit.title,
           completedDays: stat.completedDays,
+          dueDays: stat.dueDays,
           goal: habit.goal,
           unit: habit.unit,
           color: habit.color,
-          totalDays: totalRangeHabitDays,
+          // LM-023: 导出长图按应打卡天数 dueDays 计算达成率，避免把非每日习惯或新建习惯除成区间总天数
+          totalDays: stat.dueDays,
           dailyChecks: dailyFocus.map((day) => {
             if (day.date > effectiveEndStr) {
               return false;

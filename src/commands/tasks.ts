@@ -11,6 +11,7 @@ import { isDBGenerationConflictError } from '../services/db';
 import { cleanupOrphanedTaskDependentsInCollections } from '../shared/taskCleanup';
 import { enqueueCollectionOp, enqueueCollectionOps } from '../utils/commandQueue';
 import { buildFocusDayRecords, resolveFocusTaskTargetId } from './focus';
+import { computeNonFocusProgressDeltaWhileDeleted } from '../services/progressRecords';
 import { resolveProjectStartDate, syncProjectTask } from '../services/projectRules';
 import { clampDaysCount } from '../utils/dayCountProgress';
 import { formatLogicalDate, isValidCalendarDate, normalizeDayStartHour } from '../utils/logicalDate';
@@ -1125,24 +1126,27 @@ export const createTaskCommands = (
     });
   };
 
-  const restoreDeletedTask = (
-    taskId: string,
-    nowIso = new Date().toISOString(),
-  ): Promise<UpdateTaskResult> => enqueueCollectionOps(['focusLogs', 'progressRecords', 'taskOccurrences', 'tasks'], async () => {
-    invalidateDefaultSnapshot();
-    const tasks = await taskRepo.readAll();
+  const reconcileRestoredTaskInCollections = (params: {
+    tasks: Task[];
+    focusLogs: DBData['focusLogs'];
+    progressRecords: NonNullable<DBData['progressRecords']>;
+    settings: DBData['settings'] | undefined;
+    hasLedgerAccess: boolean;
+    taskId: string;
+    nowIso: string;
+  }) => {
+    const {
+      tasks,
+      focusLogs,
+      progressRecords: existingProgressRecords,
+      settings,
+      hasLedgerAccess,
+      taskId,
+      nowIso,
+    } = params;
     let changed = false;
     let updatedTask: Task | undefined;
-
-    const snapshot = typeof appRepo.readSnapshot === 'function' ? await appRepo.readSnapshot() : null;
-    const focusLogs = Array.isArray(snapshot?.focusLogs)
-      ? snapshot.focusLogs
-      : (typeof appRepo.readCollection === 'function' ? await readAppCollection('focusLogs') : []);
-    const existingProgressRecords = typeof appRepo.readCollection === 'function'
-      ? await readAppCollection('progressRecords')
-      : (Array.isArray(snapshot?.progressRecords) ? snapshot.progressRecords : []);
-    const hasLedgerAccess = snapshot !== null || typeof appRepo.readCollection === 'function';
-    const dayStartHour = normalizeDayStartHour(snapshot?.settings?.schedule?.dayStartHour);
+    const dayStartHour = normalizeDayStartHour(settings?.schedule?.dayStartHour);
     const logicalToday = formatLogicalDate(nowIso, dayStartHour);
 
     const taskMap = new Map(tasks.map((item) => [item.id, item] as const));
@@ -1234,28 +1238,12 @@ export const createTaskCommands = (
           const newFocusDayCount = rebuiltForTask
             .filter((record) => !record.deletedAt)
             .reduce((sum, record) => sum + (Number.isFinite(Number(record.delta)) ? Number(record.delta) : 0), 0);
-          const nonFocusDayDeltaWhileDeleted = existingProgressRecords
-            .filter((record) => record.taskId === taskId && record.unitType === 'day' && record.source !== 'focus')
-            .reduce((sum, record) => {
-              const delta = Number.isFinite(Number(record.delta)) ? Number(record.delta) : 0;
-              if (delta === 0 || !Number.isFinite(deletedAtMs)) {
-                return sum;
-              }
-              const createdMs = record.createdAt ? Date.parse(record.createdAt) : Number.NaN;
-              const recDeletedMs = record.deletedAt ? Date.parse(record.deletedAt) : Number.NaN;
-              if (!record.deletedAt && Number.isFinite(createdMs) && createdMs > deletedAtMs) {
-                return sum + delta;
-              }
-              if (
-                record.deletedAt
-                && Number.isFinite(recDeletedMs)
-                && recDeletedMs > deletedAtMs
-                && (!Number.isFinite(createdMs) || createdMs <= deletedAtMs)
-              ) {
-                return sum - delta;
-              }
-              return sum;
-            }, 0);
+          const nonFocusDayDeltaWhileDeleted = computeNonFocusProgressDeltaWhileDeleted(
+            existingProgressRecords,
+            taskId,
+            'day',
+            deletedAtMs,
+          );
 
           const rawSavedCount = Math.round(Number(progressConfig.currentCount || 0));
           const savedCurrentCount = Number.isFinite(rawSavedCount) ? Math.max(0, rawSavedCount) : 0;
@@ -1310,6 +1298,32 @@ export const createTaskCommands = (
           }
           candidate = syncProjectTask(candidate, logicalToday, dayStartHour).task;
         } else {
+          // LM-007: 计次型项目同步对账处于回收站期间新增或被撤销的 count 流水净变化
+          if (hasLedgerAccess) {
+            const countDeltaWhileDeleted = computeNonFocusProgressDeltaWhileDeleted(
+              existingProgressRecords,
+              taskId,
+              'count',
+              deletedAtMs,
+            );
+            if (countDeltaWhileDeleted !== 0) {
+              const rawSavedCount = Math.round(Number(progressConfig.currentCount || 0));
+              const savedCount = Number.isFinite(rawSavedCount) ? Math.max(0, rawSavedCount) : 0;
+              const nextCount = Math.min(
+                MAX_SAFE_PROGRESS_VALUE,
+                Math.max(0, savedCount + countDeltaWhileDeleted),
+              );
+              if (nextCount !== progressConfig.currentCount) {
+                candidate = {
+                  ...candidate,
+                  progressConfig: {
+                    ...progressConfig,
+                    currentCount: nextCount,
+                  },
+                };
+              }
+            }
+          }
           if (hasTaskFocusLogs && reconciledNonTimeProjectMinutes !== Number(candidate.timeSpent || 0)) {
             candidate = { ...candidate, timeSpent: reconciledNonTimeProjectMinutes };
           }
@@ -1323,17 +1337,121 @@ export const createTaskCommands = (
       return updatedTask;
     });
 
-    if (changed) {
-      await taskRepo.writeAll(nextTasks);
-      if (progressRecordsChanged && typeof appRepo.writeCollection === 'function') {
-        await appRepo.writeCollection('progressRecords', nextProgressRecords);
+    return {
+      changed,
+      updatedTask,
+      nextTasks,
+      nextProgressRecords,
+      progressRecordsChanged,
+    };
+  };
+
+  const restoreDeletedTask = (
+    taskId: string,
+    nowIso = new Date().toISOString(),
+  ): Promise<UpdateTaskResult> => enqueueCollectionOps(['focusLogs', 'progressRecords', 'taskOccurrences', 'tasks'], async () => {
+    // LM-009: 优先使用单快照读取 + 多集合原子写入 + expectedGenerations 冲突重试
+    if (canUseAtomicPurge()) {
+      for (let attempt = 0; attempt < MAX_CONFLICT_ATTEMPTS; attempt += 1) {
+        invalidateDefaultSnapshot();
+        const [snapshot, genSnap] = await Promise.all([
+          appRepo.readSnapshot(),
+          !deps.appRepo && typeof window !== 'undefined'
+            ? window.electronAPI?.dbGetGenerations?.()
+            : undefined,
+        ]);
+        const tasks = Array.isArray(snapshot.tasks) ? snapshot.tasks : [];
+        const focusLogs = Array.isArray(snapshot.focusLogs) ? snapshot.focusLogs : [];
+        const progressRecords = Array.isArray(snapshot.progressRecords) ? snapshot.progressRecords : [];
+        const reconciled = reconcileRestoredTaskInCollections({
+          tasks,
+          focusLogs,
+          progressRecords,
+          settings: snapshot.settings,
+          hasLedgerAccess: true,
+          taskId,
+          nowIso,
+        });
+        if (!reconciled.changed) {
+          return {
+            changed: false,
+            task: reconciled.updatedTask,
+            tasks,
+          };
+        }
+
+        const patch: Partial<DBData> = {
+          tasks: reconciled.nextTasks,
+          ...(reconciled.progressRecordsChanged
+            ? { progressRecords: reconciled.nextProgressRecords }
+            : {}),
+        };
+        const expectedGenerations: Partial<Record<keyof DBData, number>> = {};
+        for (const key of ['tasks', 'progressRecords', 'focusLogs'] as const) {
+          const gen = genSnap?.collectionGenerations?.[key];
+          if (typeof gen === 'number') {
+            expectedGenerations[key] = gen;
+          }
+        }
+
+        try {
+          await appRepo.writeCollections!(patch, {
+            ...(Object.keys(expectedGenerations).length > 0 ? { expectedGenerations } : {}),
+            conflictMode: 'reject',
+          });
+          return {
+            changed: true,
+            task: reconciled.updatedTask,
+            tasks: reconciled.nextTasks,
+          };
+        } catch (error) {
+          if (isDBGenerationConflictError(error) && attempt + 1 < MAX_CONFLICT_ATTEMPTS) {
+            continue;
+          }
+          throw error;
+        }
+      }
+      throw new Error('Failed to restore deleted task after conflict retries');
+    }
+
+    // 降级路径（自定义 taskRepo 或测试桩无 writeCollections）：写 progressRecords 失败时回滚 tasks
+    invalidateDefaultSnapshot();
+    const tasks = await taskRepo.readAll();
+    const snapshot = typeof appRepo.readSnapshot === 'function' ? await appRepo.readSnapshot() : null;
+    const focusLogs = Array.isArray(snapshot?.focusLogs)
+      ? snapshot.focusLogs
+      : (typeof appRepo.readCollection === 'function' ? await readAppCollection('focusLogs') : []);
+    const existingProgressRecords = typeof appRepo.readCollection === 'function'
+      ? await readAppCollection('progressRecords')
+      : (Array.isArray(snapshot?.progressRecords) ? snapshot.progressRecords : []);
+    const hasLedgerAccess = snapshot !== null || typeof appRepo.readCollection === 'function';
+
+    const reconciled = reconcileRestoredTaskInCollections({
+      tasks,
+      focusLogs,
+      progressRecords: existingProgressRecords,
+      settings: snapshot?.settings,
+      hasLedgerAccess,
+      taskId,
+      nowIso,
+    });
+
+    if (reconciled.changed) {
+      await taskRepo.writeAll(reconciled.nextTasks);
+      if (reconciled.progressRecordsChanged && typeof appRepo.writeCollection === 'function') {
+        try {
+          await appRepo.writeCollection('progressRecords', reconciled.nextProgressRecords);
+        } catch (error) {
+          await taskRepo.writeAll(tasks).catch(() => undefined);
+          throw error;
+        }
       }
     }
 
     return {
-      changed,
-      task: updatedTask,
-      tasks: changed ? nextTasks : tasks,
+      changed: reconciled.changed,
+      task: reconciled.updatedTask,
+      tasks: reconciled.changed ? reconciled.nextTasks : tasks,
     };
   });
 

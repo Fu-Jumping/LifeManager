@@ -5,6 +5,7 @@ import {
   getProjectEffectiveRange,
   getProjectKind,
   getProjectStatus,
+  isDayProjectAheadOfLogicalDate,
   isProjectTask,
   resolveProjectStartDate,
   shouldShowProjectInDailySummary,
@@ -452,5 +453,34 @@ describe('projectRules', () => {
     );
     expect(restoredCountProject.task.projectMeta?.status).toBe('in_progress');
     expect(restoredCountProject.task.progressConfig?.currentCount).toBe(3);
+  });
+
+  it('LM-006 (Q11): does not truncate persisted day-project progress or reopen completed projects when dayStartHour increases', () => {
+    const completedDayProject = makeProjectTask({
+      id: 'proj-day-5',
+      startDate: '2026-05-01',
+      status: 'completed',
+      progressConfig: {
+        type: 'count',
+        total: 5,
+        unit: '天',
+        currentCount: 5,
+      },
+      projectMeta: {
+        kind: 'continuous',
+        status: 'completed',
+        completedAt: '2026-05-05',
+        completionSource: 'auto',
+      },
+    });
+
+    // 调大 dayStartHour 后逻辑日退回 2026-05-04（距开始仅 4 天），仍保留 5/5 且保持 completed
+    const synced = syncProjectTask(completedDayProject, '2026-05-04', 10);
+    expect(synced.task.progressConfig?.currentCount).toBe(5);
+    expect(synced.task.status).toBe('completed');
+    expect(synced.task.projectMeta?.status).toBe('completed');
+    expect(synced.reopened).toBe(false);
+    expect(isDayProjectAheadOfLogicalDate(completedDayProject, '2026-05-04', 10)).toBe(true);
+    expect(isDayProjectAheadOfLogicalDate(completedDayProject, '2026-05-05', 0)).toBe(false);
   });
 });

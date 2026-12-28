@@ -1068,13 +1068,14 @@ export const buildStatisticsViewModel = ({
   const elapsedEnd = endStr > todayStr ? todayStr : endStr;
   const elapsedDates = dates.filter((date) => date <= elapsedEnd);
   const elapsedDaysCount = elapsedDates.length;
-  const activeFocusLogs = getActiveFocusLogs(data.focusLogs || [], startStr, endStr);
+  const hasElapsedDates = elapsedEnd >= startStr;
+  const activeFocusLogs = hasElapsedDates ? getActiveFocusLogs(data.focusLogs || [], startStr, elapsedEnd) : [];
   const activeHabits = (data.habits || []).filter(isActiveHabit);
   const activeHabitRecords = (data.habitRecords || []).filter(isActiveHabitRecord);
   const activeHabitRecordMap = buildActiveHabitRecordMap(activeHabitRecords);
   const dueHabitsByDate = buildDueHabitsByDate(activeHabits, activeHabitRecordMap, elapsedDates, dayStartHour);
   const habitByDate = buildHabitDailyRateMap(dueHabitsByDate, activeHabitRecordMap, elapsedDates);
-  const rawTaskSummary = elapsedEnd >= startStr
+  const rawTaskSummary = hasElapsedDates
     ? buildNonProjectTaskRangeSummary(data, {
         startDate: startStr,
         endDate: elapsedEnd,
@@ -1097,24 +1098,29 @@ export const buildStatisticsViewModel = ({
     : 0;
   const projectTasks = getProjectTasksForStats(data.tasks || []);
   const activeProjectTaskIds = new Set(projectTasks.map((task) => task.id));
-  const activeProgressRecords = (data.progressRecords || []).filter(
-    (record) => !record.deletedAt
-      && Number.isFinite(record.delta)
-      && activeProjectTaskIds.has(record.taskId)
-      && inRange(record.date, startStr, endStr),
-  );
+  // Q6（LM-022）：全部指标统一剔除未来日期，与 elapsedDaysCount 日均分母及导出长图严格对齐
+  const activeProgressRecords = hasElapsedDates
+    ? (data.progressRecords || []).filter(
+        (record) => !record.deletedAt
+          && Number.isFinite(record.delta)
+          && activeProjectTaskIds.has(record.taskId)
+          && inRange(record.date, startStr, elapsedEnd),
+      )
+    : [];
   const allProgressRecords = (data.progressRecords || []).filter(
     (record) => !record.deletedAt && Number.isFinite(record.delta) && activeProjectTaskIds.has(record.taskId),
   );
-  const activeSleepRecords = getActiveSleepRecords(data.sleepRecords || [], startStr, endStr);
+  const activeSleepRecords = hasElapsedDates ? getActiveSleepRecords(data.sleepRecords || [], startStr, elapsedEnd) : [];
   const mainNightSleepRecords = activeSleepRecords.filter(
     (record) => !isNapOnlySleepRecord(record) && hasMainNightSleepRecord(record) && resolveNetSleepDurationMinutes(record) > 0,
   );
   const sleepMetrics = calculateSleepTrendMetricsFromRecords(mainNightSleepRecords);
-  const activeDietRecords = getActiveDietRecords(data.dietRecords || [], startStr, endStr);
-  const activeWaterRecords = dedupeWaterRecordsByDate(
-    (data.waterRecords || []).filter((record) => isActiveSyncEntity(record) && inRange(record.date, startStr, endStr)),
-  );
+  const activeDietRecords = hasElapsedDates ? getActiveDietRecords(data.dietRecords || [], startStr, elapsedEnd) : [];
+  const activeWaterRecords = hasElapsedDates
+    ? dedupeWaterRecordsByDate(
+        (data.waterRecords || []).filter((record) => isActiveSyncEntity(record) && inRange(record.date, startStr, elapsedEnd)),
+      )
+    : [];
   const totalWater = sumSafeNonNegative(activeWaterRecords.map((record) => record.amount));
   const avgWater = elapsedDaysCount > 0 ? Math.round(totalWater / elapsedDaysCount) : 0;
   const waterGoalSetting = resolvePositiveWaterGoal(data.settings?.diet?.dailyWaterGoal);

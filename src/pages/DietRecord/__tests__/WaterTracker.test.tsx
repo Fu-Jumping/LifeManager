@@ -1054,4 +1054,54 @@ describe('WaterTracker（原型水面板）', () => {
     );
     expect(panel.textContent).toContain('今日饮水');
   });
+
+  it('LM-016: recovers from switching to an uncached date while a water mutation is still in flight', async () => {
+    const today = '2026-05-20';
+    const yesterday = '2026-05-19';
+    let releaseAdd!: () => void;
+    addWaterIntakeMock.mockImplementationOnce(
+      () => new Promise((resolve) => {
+        releaseAdd = () => resolve({
+          record: waterRecord(today, { amount: 200, intakes: [intake({ amount: 200 })] }),
+          records: [waterRecord(today, { amount: 200, intakes: [intake({ amount: 200 })] })],
+        });
+      }),
+    );
+    getDBMock.mockResolvedValue({
+      settings: { diet: { dailyWaterGoal: 2000 }, schedule: { dayStartHour: 0 } },
+      waterRecords: [waterRecord(yesterday, { amount: 400, intakes: [intake({ intakeId: 'y-1', amount: 400 })] })],
+    });
+
+    const { rerender } = render(
+      <App>
+        <HealthToastProvider>
+          <WaterTracker date={today} todayText={today} dayStartHour={0} />
+        </HealthToastProvider>
+      </App>,
+    );
+    await waitForHydrated();
+
+    // 触发一次挂起中的 +200 写入，确认写入已进入在途状态后再切到未缓存的昨天
+    fireEvent.click(screen.getByTestId('water-quick-200'));
+    await waitFor(() => {
+      expect(addWaterIntakeMock).toHaveBeenCalledTimes(1);
+    });
+    rerender(
+      <App>
+        <HealthToastProvider>
+          <WaterTracker date={yesterday} todayText={today} dayStartHour={0} />
+        </HealthToastProvider>
+      </App>,
+    );
+
+    // 写入完成后应自动重拉昨天并恢复可操作
+    await act(async () => {
+      releaseAdd();
+      await Promise.resolve();
+    });
+
+    const hydratedPanel = await waitForHydrated();
+    expect(hydratedPanel.textContent).toContain('400');
+    expect(screen.getByTestId('water-quick-200')).not.toBeDisabled();
+  });
 });

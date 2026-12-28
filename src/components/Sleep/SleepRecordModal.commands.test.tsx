@@ -925,4 +925,39 @@ describe('SleepRecordModal command wiring', () => {
     expect(screen.queryByRole('button', { name: '删除记录' })).not.toBeInTheDocument();
     expect(softDeleteSleepRecordMock).not.toHaveBeenCalled();
   }, 60000);
+
+  it('LM-017: rejects saving overlapping nap sessions with error message', async () => {
+    getDBMock.mockResolvedValueOnce({
+      sleepRecords: [
+        {
+          id: 'sleep-overlap-naps',
+          date: '2026-03-01',
+          bedTime: '23:00',
+          wakeTime: '07:00',
+          duration: 480,
+          quality: 4,
+          tags: [],
+          naps: [
+            { id: 'nap-1', startTime: '13:00', endTime: '13:40', duration: 40 },
+            { id: 'nap-2', startTime: '13:20', endTime: '14:00', duration: 40 },
+          ],
+          createdAt: '2026-03-01T00:00:00.000Z',
+          updatedAt: '2026-03-01T07:00:00.000Z',
+          deletedAt: null,
+        },
+      ],
+    });
+
+    renderModal();
+    await screen.findByText('8h 0m');
+    const saveButton = screen.getByRole('button', { name: /保\s*存|OK/i });
+    await waitForSystemValues();
+    await waitFor(() => {
+      expect(saveButton).not.toBeDisabled();
+    });
+    await clickWithAct(saveButton);
+
+    expect(await screen.findByText('存在时间重叠的午睡分段，请调整起止时间后再保存')).toBeInTheDocument();
+    expect(saveSleepRecordMock).not.toHaveBeenCalled();
+  });
 });

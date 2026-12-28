@@ -19,7 +19,7 @@ const buildProgressTask = (overrides: Partial<Task> = {}): Task => ({
 });
 
 describe('resolveTaskProgressMetrics', () => {
-  it('clamps day-based progress to the available inclusive day count', () => {
+  it('LM-006 (Q11): preserves persisted day-based progress after startDate while flagging exceedsLogicalDateSpan', () => {
     const task = buildProgressTask({
       progressConfig: { type: 'count', total: 10, unit: '天', currentCount: 8 },
     });
@@ -27,9 +27,17 @@ describe('resolveTaskProgressMetrics', () => {
     expect(resolveTaskProgressMetrics(task, '2026-03-11')).toMatchObject({
       unit: '天',
       totalDisplay: 10,
-      currentBase: 2,
-      currentDisplay: 2,
-      percent: 20,
+      currentBase: 8,
+      currentDisplay: 8,
+      percent: 80,
+      exceedsLogicalDateSpan: true,
+    });
+
+    // 早于开始日仍展示为 0
+    expect(resolveTaskProgressMetrics(task, '2026-03-09')).toMatchObject({
+      currentBase: 0,
+      currentDisplay: 0,
+      percent: 0,
     });
   });
 

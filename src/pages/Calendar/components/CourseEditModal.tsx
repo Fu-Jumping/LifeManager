@@ -12,17 +12,14 @@ import { v4 as uuidv4 } from 'uuid';
 import {
   getCurrentSemester,
   saveCourse,
-  saveCourseException,
   softDeleteCourse,
   softDeleteCourseException,
+  updateCourseWithExceptionReconciliation,
 } from '../../../commands/calendar';
-import { appRepository } from '../../../repositories/appRepository';
 import { calendarRepository } from '../../../repositories/calendarRepository';
 import {
   formatCalendarTime,
-  hasCourseScheduleMigrationCandidate,
   normalizeSemesterTotalWeeks,
-  planCourseExceptionReconciliation,
 } from '../utils';
 import type { Course, CourseException, CourseSchedule, Semester } from '../../../types';
 import { PaperModal } from '../../../components/paper';
@@ -373,77 +370,18 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
       const targetCourse = snapshotCourse ?? course;
 
       if (targetCourse) {
-        await saveCourse({
+        await updateCourseWithExceptionReconciliation({
           ...targetCourse,
           name: values.name.trim(),
           teacher: values.teacher,
           color: values.color,
           defaultLocation: values.defaultLocation,
           schedule: schedules,
-        }, nowIso, { rejectIfDeleted: true });
-
-        const oldSchedules = targetCourse.schedule ?? [];
-        if (hasCourseScheduleMigrationCandidate(oldSchedules, schedules)) {
-          let existingExceptions: CourseException[] = [];
-          try {
-            const read = await calendarRepository.readCourseExceptions();
-            if (Array.isArray(read)) {
-              existingExceptions = read;
-            }
-          } catch {
-            existingExceptions = [];
-          }
-          if (existingExceptions.some((item) => !item.deletedAt && item.courseId === targetCourse.id)) {
-            let startOfWeek: 0 | 1 = 1;
-            try {
-              const settings = await appRepository.readCollection('settings');
-              if (settings?.schedule?.startOfWeek === 0 || settings?.schedule?.startOfWeek === 1) {
-                startOfWeek = settings.schedule.startOfWeek;
-              }
-            } catch {
-              startOfWeek = 1;
-            }
-            let loadedSemesters: Semester[] = Array.isArray(semestersPropRef.current) && semestersPropRef.current.length > 0
-              ? semestersPropRef.current
-              : [];
-            if (loadedSemesters.length === 0) {
-              try {
-                const readSemesters = await calendarRepository.readSemesters();
-                if (Array.isArray(readSemesters)) {
-                  loadedSemesters = readSemesters;
-                }
-              } catch {
-                loadedSemesters = currentSemesterRef.current ? [currentSemesterRef.current] : [];
-              }
-            }
-            if (loadedSemesters.length === 0 && currentSemesterRef.current) {
-              loadedSemesters = [currentSemesterRef.current];
-            }
-            const loadedSemester = currentSemesterRef.current;
-            const applicableSemester =
-              loadedSemester
-              && !loadedSemester.deletedAt
-              && (!targetCourse.semesterId || targetCourse.semesterId === 'default' || targetCourse.semesterId === loadedSemester.id)
-                ? loadedSemester
-                : undefined;
-            const { updates, deleteIds } = planCourseExceptionReconciliation({
-              courseId: targetCourse.id,
-              oldSchedules,
-              newSchedules: schedules,
-              courseExceptions: existingExceptions,
-              semester: applicableSemester,
-              semesters: loadedSemesters,
-              courseSemesterId: targetCourse.semesterId,
-              startOfWeek,
-            });
-            for (const updatedException of updates) {
-              await saveCourseException(updatedException, nowIso);
-            }
-            for (const deleteId of deleteIds) {
-              await softDeleteCourseException(deleteId, nowIso);
-            }
-          }
-        }
+        }, nowIso, {
+          rejectIfDeleted: true,
+          fallbackSemesters: semestersPropRef.current,
+          currentSemester: currentSemesterRef.current,
+        });
 
         message.success('课程已更新');
       } else {

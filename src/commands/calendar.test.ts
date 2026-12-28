@@ -389,4 +389,68 @@ describe('calendar commands', () => {
     expect(state.semesters.find((s) => s.id === 'sem-2')?.isCurrent).toBe(true);
     expect(state.semesters.find((s) => s.id === 'sem-1')?.isCurrent).toBe(false);
   });
+
+  it('LM-024: updateCourseWithExceptionReconciliation reconciles exceptions and rolls back courses on fallback write failure', async () => {
+    const initialCourse = {
+      id: 'c-atomic',
+      name: '高数',
+      color: '#10b981',
+      semesterId: 'sem-1',
+      schedule: [
+        { id: 'slot-1', dayOfWeek: 1, startTime: '08:00', endTime: '09:40', weekType: 'all' as const, startWeek: 1, endWeek: 16 },
+      ],
+      createdAt: '2026-03-01T00:00:00.000Z',
+      updatedAt: '2026-03-01T00:00:00.000Z',
+      deletedAt: null,
+    };
+    const { state, repo } = createInMemoryCalendarRepo({
+      courses: [initialCourse],
+      courseExceptions: [
+        {
+          id: 'exc-1',
+          courseId: 'c-atomic',
+          originalDate: '2026-03-02',
+          originalStartTime: '08:00',
+          type: 'cancel',
+          createdAt: '2026-03-01T00:00:00.000Z',
+          updatedAt: '2026-03-01T00:00:00.000Z',
+          deletedAt: null,
+        },
+      ],
+      semesters: [
+        {
+          id: 'sem-1',
+          name: '2026 春',
+          startDate: '2026-03-02',
+          totalWeeks: 16,
+          isCurrent: true,
+          createdAt: '2026-03-01T00:00:00.000Z',
+          updatedAt: '2026-03-01T00:00:00.000Z',
+          deletedAt: null,
+        },
+      ],
+    });
+    const failingRepo = {
+      ...repo,
+      writeCourseExceptions: async () => {
+        throw new Error('exceptions write failed');
+      },
+    };
+    const commands = createCalendarCommands({ calendarRepository: failingRepo });
+
+    await expect(
+      commands.updateCourseWithExceptionReconciliation(
+        {
+          ...initialCourse,
+          schedule: [
+            { id: 'slot-1', dayOfWeek: 1, startTime: '10:00', endTime: '11:40', weekType: 'all', startWeek: 1, endWeek: 16 },
+          ],
+        },
+        '2026-03-05T00:00:00.000Z',
+      ),
+    ).rejects.toThrow('exceptions write failed');
+
+    // 写调休记录失败后，课程必须恢复为修改前的时间 08:00
+    expect(state.courses[0]?.schedule[0]?.startTime).toBe('08:00');
+  });
 });

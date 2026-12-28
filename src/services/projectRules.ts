@@ -89,13 +89,14 @@ function getProjectTargetSnapshot(task: Task, date: string, dayStartHour = 0) {
     if (cfg.unit === DAY_UNIT) {
       const startDate = getProjectStartDate(task, dayStartHour);
       const beforeStart = isCalendarDateBefore(date, startDate);
-      const currentBase = beforeStart
-        ? 0
-        : clampDaysCount(cfg.currentCount || 0, startDate, date);
+      const persistedDays = Number.isFinite(Number(cfg.currentCount))
+        ? Math.max(0, Math.round(Number(cfg.currentCount)))
+        : 0;
+      // Q11（LM-006）：调大 dayStartHour、向西跨时区或时钟回拨时不得在读取/同步路径破坏性截断已存历史进度
       return {
-        currentBase,
+        currentBase: beforeStart ? 0 : persistedDays,
         totalBase: cfg.total || 0,
-        normalizedCurrentCount: beforeStart ? cfg.currentCount : currentBase,
+        normalizedCurrentCount: cfg.currentCount,
       };
     }
 
@@ -109,13 +110,13 @@ function getProjectTargetSnapshot(task: Task, date: string, dayStartHour = 0) {
   if (cfg.unit === DAY_UNIT) {
     const startDate = getProjectStartDate(task, dayStartHour);
     const beforeStart = isCalendarDateBefore(date, startDate);
-    const currentBase = beforeStart
-      ? 0
-      : clampDaysCount(cfg.currentCount || 0, startDate, date);
+    const persistedDays = Number.isFinite(Number(cfg.currentCount))
+      ? Math.max(0, Math.round(Number(cfg.currentCount)))
+      : 0;
     return {
-      currentBase,
+      currentBase: beforeStart ? 0 : persistedDays,
       totalBase: cfg.total || 0,
-      normalizedCurrentCount: beforeStart ? cfg.currentCount : currentBase,
+      normalizedCurrentCount: cfg.currentCount,
     };
   }
 
@@ -124,6 +125,25 @@ function getProjectTargetSnapshot(task: Task, date: string, dayStartHour = 0) {
     totalBase: cfg.total || 0,
     normalizedCurrentCount: cfg.currentCount,
   };
+}
+
+/** 判断天数型项目的已保存进度是否暂时超出当前逻辑日历跨度（仅用于展示提醒，不修改持久化数值）。 */
+export function isDayProjectAheadOfLogicalDate(
+  task: Task,
+  date: string,
+  dayStartHour = 0,
+): boolean {
+  if (!isProjectTask(task) || task.progressConfig?.unit !== DAY_UNIT) {
+    return false;
+  }
+  const startDate = getProjectStartDate(task, dayStartHour);
+  if (isCalendarDateBefore(date, startDate)) {
+    return false;
+  }
+  const persistedDays = Number.isFinite(Number(task.progressConfig.currentCount))
+    ? Math.max(0, Math.round(Number(task.progressConfig.currentCount)))
+    : 0;
+  return persistedDays > clampDaysCount(persistedDays, startDate, date);
 }
 
 export function isProjectTask(task?: Task | null): task is ProjectTask {

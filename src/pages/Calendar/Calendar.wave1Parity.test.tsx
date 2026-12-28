@@ -21,12 +21,13 @@ vi.mock('../../commands/calendar', () => ({
     updatedAt: '2026-03-01T00:00:00.000Z',
   })),
   saveCourse: vi.fn(async () => ({ changed: true, courses: [] })),
+  updateCourseWithExceptionReconciliation: vi.fn(async (course: Course) => ({ created: false, course, courses: [course] })),
   saveCourseException: vi.fn(async () => ({ changed: true })),
   softDeleteCourse: vi.fn(async () => ({ changed: true })),
   softDeleteCourseException: vi.fn(async () => ({ changed: true })),
 }));
 
-const { saveCourse } = await import('../../commands/calendar');
+const { updateCourseWithExceptionReconciliation } = await import('../../commands/calendar');
 
 const buildTask = (partial: Partial<Task> = {}): Task => ({
   id: partial.id ?? 'cal-task-1',
@@ -260,9 +261,9 @@ describe('Calendar Wave 1 parity (A-13, B-09, B-10, B-11)', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }));
     await waitFor(() => {
-      expect(saveCourse).toHaveBeenCalled();
+      expect(updateCourseWithExceptionReconciliation).toHaveBeenCalled();
     });
-    expect((saveCourse as ReturnType<typeof vi.fn>).mock.calls[0]?.[0]).toEqual(
+    expect((updateCourseWithExceptionReconciliation as ReturnType<typeof vi.fn>).mock.calls[0]?.[0]).toEqual(
       expect.objectContaining({
         id: 'c-custom',
         color: '#1677ff',

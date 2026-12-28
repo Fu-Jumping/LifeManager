@@ -61,14 +61,14 @@ describe('TaskManager progress display semantics', () => {
     document.body.innerHTML = '';
   });
 
-  it('clamps day-based project progress in the table view to the current day window', async () => {
+  it('LM-006 (Q11): preserves persisted day-based project progress in the table view instead of truncating it', async () => {
     const { default: TaskManager } = await import('./TaskManager');
 
     render(<TaskManager />);
 
     await waitFor(() => {
       expect(
-        screen.getAllByText((_, node) => node?.textContent === '2 / 10 天').length,
+        screen.getAllByText((_, node) => node?.textContent === '8 / 10 天').length,
       ).toBeGreaterThan(0);
     });
   });

@@ -985,5 +985,52 @@ describe('signatureTools', () => {
         expect(data.validSampleDays).toBe(3);
       }
     });
+
+    it('LM-043: deriveSleepEnergyContext deduplicates same-day sleep, deducts latency, and merges overlapping naps', async () => {
+      const snapshot: DBData = {
+        ...makeEmptySnapshot(),
+        sleepRecords: [
+          {
+            id: 's-old',
+            date: '2026-10-17',
+            bedTime: '23:00',
+            wakeTime: '06:00',
+            duration: 420,
+            quality: 2,
+            tags: [],
+            createdAt: ISO,
+            updatedAt: '2026-10-17T06:00:00.000Z',
+          },
+          {
+            id: 's-new',
+            date: '2026-10-17',
+            bedTime: '23:00',
+            wakeTime: '07:00',
+            duration: 420,
+            sleepLatencyMinutes: 60,
+            quality: 4,
+            tags: [],
+            naps: [
+              { id: 'n1', startTime: '13:00', endTime: '14:00', duration: 60 },
+              { id: 'n2', startTime: '13:30', endTime: '14:30', duration: 60 },
+            ],
+            createdAt: ISO,
+            updatedAt: '2026-10-17T08:00:00.000Z',
+          },
+        ],
+      };
+      const bus = createAgentToolRegistry(createSignatureTools({ getSnapshot: () => snapshot }));
+      const res = await bus.executeToolCall(
+        { id: 'eb-dedup', name: 'planning.get_energy_budget', args: { startDate: '2026-10-18', endDate: '2026-10-18' } },
+        makeContext(),
+      );
+      expect(res.kind).toBe('ok');
+      if (res.kind === 'ok') {
+        const data = res.data as { sleepContext: { sampleDays: number; avgSleepMinutes: number; energyLevel: string } };
+        // net night = 420 - 60 = 360; merged nap = 90 -> 450 (not 420+420+120=960)
+        expect(data.sleepContext.sampleDays).toBe(1);
+        expect(data.sleepContext.avgSleepMinutes).toBe(450);
+      }
+    });
   });
 });

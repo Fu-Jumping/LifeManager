@@ -1,4 +1,5 @@
 import { buildFocusDayRecords, resolveFocusTaskTargetId } from '../../../../src/commands/focus';
+import { computeNonFocusProgressDeltaWhileDeleted } from '../../../../src/services/progressRecords';
 import {
   applyManualProjectStatus,
   getProjectStatus,
@@ -1287,28 +1288,12 @@ export const createTaskWriteTools = (
               const newFocusDayCount = rebuilt
                 .filter((record) => !record.deletedAt)
                 .reduce((sum, record) => sum + (Number.isFinite(Number(record.delta)) ? Number(record.delta) : 0), 0);
-              const nonFocusDayDeltaWhileDeleted = existingProgress
-                .filter((record) => record.taskId === prev.id && record.unitType === 'day' && record.source !== 'focus')
-                .reduce((sum, record) => {
-                  const delta = Number.isFinite(Number(record.delta)) ? Number(record.delta) : 0;
-                  if (delta === 0 || !Number.isFinite(deletedAtMs)) {
-                    return sum;
-                  }
-                  const createdMs = record.createdAt ? Date.parse(record.createdAt) : Number.NaN;
-                  const recDeletedMs = record.deletedAt ? Date.parse(record.deletedAt) : Number.NaN;
-                  if (!record.deletedAt && Number.isFinite(createdMs) && createdMs > deletedAtMs) {
-                    return sum + delta;
-                  }
-                  if (
-                    record.deletedAt
-                    && Number.isFinite(recDeletedMs)
-                    && recDeletedMs > deletedAtMs
-                    && (!Number.isFinite(createdMs) || createdMs <= deletedAtMs)
-                  ) {
-                    return sum - delta;
-                  }
-                  return sum;
-                }, 0);
+              const nonFocusDayDeltaWhileDeleted = computeNonFocusProgressDeltaWhileDeleted(
+                existingProgress,
+                prev.id,
+                'day',
+                deletedAtMs,
+              );
 
               const savedCurrentCount = Math.max(0, Math.round(Number(prev.progressConfig?.currentCount || 0)));
               const manualBaseline = Math.max(0, savedCurrentCount - oldFocusDayCount);
@@ -1329,6 +1314,32 @@ export const createTaskWriteTools = (
                     currentCount: nextCount,
                   },
                 };
+              }
+              restored = syncProjectTask(restored, logicalToday, dayStartHour).task;
+            } else if (restored.dateMode === 'progress' && restored.progressConfig) {
+              // LM-007: AI 端恢复计次型项目同步对账回收站期间新增或撤销的 count 流水净变化
+              const countDeltaWhileDeleted = computeNonFocusProgressDeltaWhileDeleted(
+                existingProgress,
+                prev.id,
+                'count',
+                deletedAtMs,
+              );
+              if (countDeltaWhileDeleted !== 0) {
+                const rawSavedCount = Math.round(Number(restored.progressConfig.currentCount || 0));
+                const savedCount = Number.isFinite(rawSavedCount) ? Math.max(0, rawSavedCount) : 0;
+                const nextCount = Math.min(
+                  MAX_SAFE_PROGRESS_VALUE,
+                  Math.max(0, savedCount + countDeltaWhileDeleted),
+                );
+                if (nextCount !== restored.progressConfig.currentCount) {
+                  restored = {
+                    ...restored,
+                    progressConfig: {
+                      ...restored.progressConfig,
+                      currentCount: nextCount,
+                    },
+                  };
+                }
               }
               restored = syncProjectTask(restored, logicalToday, dayStartHour).task;
             }

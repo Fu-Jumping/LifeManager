@@ -1,3 +1,4 @@
+import { buildNormalizedSleepNapKey } from './wellnessTrends';
 import { v4 as uuidv4 } from 'uuid';
 import type {
   SleepImportBatchResult,
@@ -706,7 +707,7 @@ export const parseMappedSleepCsv = (
 
 const buildNapDedupKey = (
   nap: Pick<SleepNapSession, 'startTime' | 'endTime' | 'duration'>,
-): string => `${nap.startTime}|${nap.endTime}|${nap.duration}`;
+): string => buildNormalizedSleepNapKey(nap);
 
 const mergeDeduplicatedNaps = (
   existingNaps: readonly SleepNapSession[] | undefined,

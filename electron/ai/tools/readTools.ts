@@ -1,4 +1,11 @@
 import { isValidCalendarDate } from '../../../src/utils/logicalDate';
+import {
+  dedupeSleepRecordsByDate,
+  hasMainNightSleepRecord,
+  isNapOnlySleepRecord,
+  resolveNetSleepDurationMinutes,
+  resolveTotalNapDurationMinutes,
+} from '../../../src/services/wellnessTrends';
 import { isHabitDueOnDate } from '../../../src/utils/habitSchedule';
 import { resolveSemesterWeekNumber } from '../../../src/utils/semesterWeek';
 import { stripMarkdownToPlainText } from '../../../src/utils/markdownPlainText';
@@ -1659,19 +1666,32 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
       );
       const overdueTasks = allTasks.filter((task) => isTaskOverdueOnDate(task, date));
 
-      const sleepRecords = (snapshot.sleepRecords ?? []).filter(
-        (rec) => isNotDeleted(rec) && rec.date === date,
+      const sleepRecords = dedupeSleepRecordsByDate(
+        (snapshot.sleepRecords ?? []).filter(
+          (rec) => isNotDeleted(rec) && rec.date === date,
+        ),
       );
+      const nightSleepMinutes = sleepRecords.reduce(
+        (sum, rec) => sum + (hasMainNightSleepRecord(rec) ? resolveNetSleepDurationMinutes(rec) : 0),
+        0,
+      );
+      const napMinutes = sleepRecords.reduce(
+        (sum, rec) => sum + resolveTotalNapDurationMinutes(rec),
+        0,
+      );
+      const qualitySamples = sleepRecords
+        .filter((rec) => !isNapOnlySleepRecord(rec) && hasMainNightSleepRecord(rec))
+        .map((rec) => Number(rec.quality))
+        .filter((q) => Number.isFinite(q));
       const sleepSummary = sleepRecords.length > 0
         ? {
             count: sleepRecords.length,
-            totalDurationMinutes: sleepRecords.reduce(
-              (sum, rec) => sum + (Number.isFinite(rec.duration) ? rec.duration : 0),
-              0,
-            ),
-            averageQuality: Math.round(
-              (sleepRecords.reduce((sum, rec) => sum + rec.quality, 0) / sleepRecords.length) * 100,
-            ) / 100,
+            nightSleepMinutes,
+            napMinutes,
+            totalDurationMinutes: nightSleepMinutes + napMinutes,
+            averageQuality: qualitySamples.length > 0
+              ? Math.round((qualitySamples.reduce((sum, q) => sum + q, 0) / qualitySamples.length) * 100) / 100
+              : null,
             records: sleepRecords.map((rec) => ({
               id: rec.id,
               bedTime: rec.bedTime,

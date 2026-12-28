@@ -171,6 +171,7 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
   const hasUserChangedTimeRef = useRef(false);
   const hasAutoMealTimeRef = useRef(false);
   const hasUserChangedTypeRef = useRef(false);
+  const hasAutoFavoriteTypeRef = useRef(false);
   const hasPrefilledSlotRef = useRef(false);
   const wasEditingRef = useRef(false);
   const latestMealTypesRef = useRef<Map<string, MealType>>(new Map());
@@ -222,6 +223,7 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
         hasUserChangedTimeRef.current = false;
         hasAutoMealTimeRef.current = false;
         hasUserChangedTypeRef.current = false;
+        hasAutoFavoriteTypeRef.current = false;
         hasPrefilledSlotRef.current = false;
       }
       onCancelEdit?.();
@@ -307,6 +309,7 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
     hasUserChangedTimeRef.current = false;
     hasAutoMealTimeRef.current = false;
     hasUserChangedTypeRef.current = false;
+    hasAutoFavoriteTypeRef.current = false;
     hasPrefilledSlotRef.current = false;
     setTimePickerOpen(false);
     setTagsSelectOpen(false);
@@ -337,6 +340,7 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
       hasUserChangedTimeRef.current = true;
       hasAutoMealTimeRef.current = false;
       hasUserChangedTypeRef.current = true;
+      hasAutoFavoriteTypeRef.current = false;
       hasPrefilledSlotRef.current = false;
       skipNextFavoriteHydrateIdRef.current = null;
       setTimePickerOpen(false);
@@ -371,6 +375,7 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
         hasUserChangedTimeRef.current = false;
         hasAutoMealTimeRef.current = false;
         hasUserChangedTypeRef.current = false;
+        hasAutoFavoriteTypeRef.current = false;
         hasPrefilledSlotRef.current = false;
       }
       if (skipNextFavoriteHydrateIdRef.current === effectiveActiveFavorite.id) {
@@ -391,7 +396,10 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
         ?? latestMealTypesRef.current.get(effectiveActiveFavorite.name);
       const fallbackType = latestType ?? inferMealTypeByHour(dayjs().hour());
       if (!keepType && latestType) {
-        hasUserChangedTypeRef.current = true;
+        // LM-020: 区分「常吃自动带出餐次」与「用户手选餐次」，连续点选不同常吃时应切到新常吃餐次
+        hasAutoFavoriteTypeRef.current = true;
+      } else if (!keepType) {
+        hasAutoFavoriteTypeRef.current = false;
       }
       form.setFieldsValue({
         time: keepTime && currentTime ? currentTime : resolveTimeValue(),
@@ -559,6 +567,7 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
 
   const handleMealTypeChange = (mealType: MealType) => {
     hasUserChangedTypeRef.current = true;
+    hasAutoFavoriteTypeRef.current = false;
     if (editingRecord || hasUserChangedTimeRef.current || hasPrefilledSlotRef.current) {
       return;
     }
@@ -596,7 +605,13 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
       && !hasPrefilledSlotRef.current
       && !hasUserChangedTimeRef.current
       && !hasAutoMealTimeRef.current;
-    const useLiveType = !editingRecord && isToday && !hasPrefilledSlotRef.current && !hasUserChangedTypeRef.current;
+    const useLiveType = (
+      !editingRecord
+      && isToday
+      && !hasPrefilledSlotRef.current
+      && !hasUserChangedTypeRef.current
+      && !hasAutoFavoriteTypeRef.current
+    );
     const timeText = useLiveClock
       ? now.format('HH:mm')
       : (values.time && typeof values.time.format === 'function'

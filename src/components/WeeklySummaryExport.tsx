@@ -1,6 +1,7 @@
 import React, { useMemo } from 'react';
 import { getProjectDateSummary, getProjectStatus } from '../services/projectRules';
 import { resolveTaskProgressMetrics } from '../services/taskProgressMetrics';
+import { formatLogicalDate } from '../utils/logicalDate';
 import { useTheme, type ThemeMode } from '../context/ThemeContext';
 import type { Task } from '../types';
 import {
@@ -60,6 +61,7 @@ export interface WeeklySummaryExportProps {
     id: string;
     title: string;
     completedDays: number;
+    dueDays?: number;
     goal: number;
     unit: string;
     color?: string;
@@ -135,18 +137,23 @@ const WeeklySummaryExport: React.FC<WeeklySummaryExportProps> = ({
   const hasDailyMatrix = habits.some((h) => Array.isArray(h.dailyChecks) && h.dailyChecks.length > 0);
   const hasReview = Boolean(reviewContent.trim() || nextWeekPlan.trim());
 
+  const effectiveProgressDate = useMemo(() => {
+    const logicalToday = formatLogicalDate(new Date(), dayStartHour);
+    return endDate > logicalToday ? logicalToday : endDate;
+  }, [dayStartHour, endDate]);
+
   const resolvedProjects = useMemo(
     () =>
       (progressTasks || [])
         .map((task) => ({
           task,
-          metrics: resolveTaskProgressMetrics(task, endDate, dayStartHour),
+          metrics: resolveTaskProgressMetrics(task, effectiveProgressDate, dayStartHour),
         }))
         .filter(
           (item): item is { task: Task & { trend?: number[] }; metrics: NonNullable<ReturnType<typeof resolveTaskProgressMetrics>> } =>
             item.metrics !== null,
         ),
-    [dayStartHour, endDate, progressTasks],
+    [dayStartHour, effectiveProgressDate, progressTasks],
   );
 
   const hasHealthSummary = Boolean(
@@ -289,7 +296,11 @@ const WeeklySummaryExport: React.FC<WeeklySummaryExportProps> = ({
                           </span>
                         </td>
                       ))}
-                      <td>{doneCount}/{dailyFocus.length} 天</td>
+                      <td>
+                        {typeof h.dueDays === 'number'
+                          ? (h.dueDays > 0 ? `${doneCount}/${h.dueDays} 天` : '无到期日')
+                          : `${doneCount}/${dailyFocus.length} 天`}
+                      </td>
                     </tr>
                   );
                 })}
@@ -298,12 +309,16 @@ const WeeklySummaryExport: React.FC<WeeklySummaryExportProps> = ({
           ) : (
             <div className="lm-export-monthly-habits-grid">
               {habits.map((h) => {
-                const pct = Math.max(0, Math.min(100, Math.round((h.completedDays / dayCount) * 100)));
+                const denominator = typeof h.dueDays === 'number' ? h.dueDays : dayCount;
+                const hasDueDays = denominator > 0;
+                const pct = hasDueDays
+                  ? Math.max(0, Math.min(100, Math.round((h.completedDays / denominator) * 100)))
+                  : 0;
                 return (
                   <div className="lm-export-monthly-habit-item" key={h.id}>
                     <div className="lm-export-monthly-habit-item__top">
                       <strong>{h.title}</strong>
-                      <span>{h.completedDays} / {dayCount} 天 · {pct}%</span>
+                      <span>{hasDueDays ? `${h.completedDays} / ${denominator} 天 · ${pct}%` : '无到期日'}</span>
                     </div>
                     <div className="lm-export-progress-track">
                       <div className="lm-export-progress-fill" style={{ width: `${pct}%` }} />

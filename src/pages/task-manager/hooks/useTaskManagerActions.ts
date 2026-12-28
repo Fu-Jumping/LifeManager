@@ -110,60 +110,104 @@ export function useTaskManagerActions({
     try {
       const today = resolveToday();
       const originalTask = findTargetTask(task.id);
-      let nextTask = task;
+      const nextTask = task;
 
-      if (originalTask && isProjectTask(originalTask)) {
-        const wasCompleted = getProjectStatus(originalTask, today, normalizedDayStartHour) === 'completed';
-        const wantsCompleted = task.status === 'completed';
-        if (wasCompleted !== wantsCompleted) {
-          if (!wantsCompleted && hasProjectReachedTarget(originalTask, today, normalizedDayStartHour)) {
+      if (originalTask && !task.occurrenceMeta) {
+        if (isProjectTask(originalTask)) {
+          let blockedByFullProgress = false;
+          const patchResult = await patchTask(task.id, (latest) => {
+            const changedFields = Object.keys(task).filter(
+              (key) => (task as unknown as Record<string, unknown>)[key]
+                !== (originalTask as unknown as Record<string, unknown>)[key],
+            );
+            const merged: Task = { ...latest };
+            for (const key of changedFields) {
+              (merged as unknown as Record<string, unknown>)[key] =
+                (task as unknown as Record<string, unknown>)[key];
+            }
+            if (!isProjectTask(latest)) {
+              return merged;
+            }
+            const wasCompleted = getProjectStatus(latest, today, normalizedDayStartHour) === 'completed';
+            const wantsCompleted = merged.status === 'completed';
+            if (wasCompleted !== wantsCompleted) {
+              if (!wantsCompleted && hasProjectReachedTarget(latest, today, normalizedDayStartHour)) {
+                blockedByFullProgress = true;
+                return null;
+              }
+              const manuallyUpdated = applyManualProjectStatus(
+                merged,
+                wantsCompleted ? 'completed' : 'in_progress',
+                today,
+                normalizedDayStartHour,
+              );
+              if (wantsCompleted) {
+                return manuallyUpdated;
+              }
+              const reopenCandidate: Task = manuallyUpdated.projectMeta
+                ? {
+                    ...manuallyUpdated,
+                    projectMeta: {
+                      ...manuallyUpdated.projectMeta,
+                      status: latest.projectMeta?.status ?? 'completed',
+                    },
+                  }
+                : manuallyUpdated;
+              return syncProjectTask(reopenCandidate, today, normalizedDayStartHour).task;
+            }
+            return syncProjectTask(merged, today, normalizedDayStartHour).task;
+          });
+          if (blockedByFullProgress) {
             onWarning?.(PROJECT_PROGRESS_FULL_BLOCK_MESSAGE);
             return false;
           }
-          const manuallyUpdated = applyManualProjectStatus(
-            { ...originalTask, ...task },
-            wantsCompleted ? 'completed' : 'in_progress',
-            today,
-            normalizedDayStartHour,
-          );
-          if (wantsCompleted) {
-            nextTask = manuallyUpdated;
-          } else {
-            const reopenCandidate: Task = manuallyUpdated.projectMeta
-              ? {
-                  ...manuallyUpdated,
-                  projectMeta: {
-                    ...manuallyUpdated.projectMeta,
-                    status: originalTask.projectMeta?.status ?? 'completed',
-                  },
-                }
-              : manuallyUpdated;
-            nextTask = syncProjectTask(reopenCandidate, today, normalizedDayStartHour).task;
+          if (patchResult.tasks) {
+            setTasks(patchResult.tasks);
           }
-        } else {
-          nextTask = syncProjectTask(task, today, normalizedDayStartHour).task;
+          return true;
         }
-      } else if (
-        originalTask
-        && !task.occurrenceMeta
-        && task.status !== originalTask.status
-        && task.title === originalTask.title
-        && task.description === originalTask.description
-        && task.planDate === originalTask.planDate
-        && task.estimatedTime === originalTask.estimatedTime
-        && task.startTime === originalTask.startTime
-        && task.endTime === originalTask.endTime
-        && task.color === originalTask.color
-        && task.scene === originalTask.scene
-        && task.quadrant === originalTask.quadrant
-        && task.startDate === originalTask.startDate
-        && task.endDate === originalTask.endDate
-        && task.dateMode === originalTask.dateMode
-        && task.recurringRule === originalTask.recurringRule
-        && task.progressConfig === originalTask.progressConfig
-        && task.projectMeta === originalTask.projectMeta
-      ) {
-        const patchResult = await updateTaskFields(task.id, { status: task.status });
+
+        if (
+          task.status !== originalTask.status
+          && task.title === originalTask.title
+          && task.description === originalTask.description
+          && task.planDate === originalTask.planDate
+          && task.estimatedTime === originalTask.estimatedTime
+          && task.startTime === originalTask.startTime
+          && task.endTime === originalTask.endTime
+          && task.color === originalTask.color
+          && task.scene === originalTask.scene
+          && task.quadrant === originalTask.quadrant
+          && task.startDate === originalTask.startDate
+          && task.endDate === originalTask.endDate
+          && task.dateMode === originalTask.dateMode
+          && task.recurringRule === originalTask.recurringRule
+          && task.progressConfig === originalTask.progressConfig
+          && task.projectMeta === originalTask.projectMeta
+        ) {
+          const patchResult = await updateTaskFields(task.id, { status: task.status });
+          if (patchResult.tasks) {
+            setTasks(patchResult.tasks);
+          }
+          return true;
+        }
+
+        // LM-008: 常规任务更新改为基于数据库最新记录合并实际改动字段，避免旧快照覆写并发写入的 timeSpent 等高频字段
+        const changedKeys = Object.keys(task).filter(
+          (key) => (task as unknown as Record<string, unknown>)[key]
+            !== (originalTask as unknown as Record<string, unknown>)[key],
+        );
+        if (changedKeys.length === 0) {
+          return true;
+        }
+        const patchResult = await patchTask(task.id, (latest) => {
+          const merged: Task = { ...latest };
+          for (const key of changedKeys) {
+            (merged as unknown as Record<string, unknown>)[key] =
+              (task as unknown as Record<string, unknown>)[key];
+          }
+          return merged;
+        });
         if (patchResult.tasks) {
           setTasks(patchResult.tasks);
         }

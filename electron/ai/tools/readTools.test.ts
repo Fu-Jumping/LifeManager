@@ -2167,4 +2167,53 @@ describe('readTools', () => {
       expect((chatRes.data as { items: unknown[] }).items).toEqual([]);
     }
   });
+
+  it('LM-043: context.get_daily_snapshot deduplicates same-day sleep, deducts latency, and includes merged napMinutes', async () => {
+    const db = buildSampleSnapshot();
+    db.sleepRecords = [
+      {
+        id: 'sl-dup-1',
+        date: '2026-10-10',
+        bedTime: '23:00',
+        wakeTime: '06:00',
+        duration: 420,
+        quality: 2,
+        tags: [],
+        createdAt: '2026-10-10T06:00:00.000Z',
+        updatedAt: '2026-10-10T06:00:00.000Z',
+      },
+      {
+        id: 'sl-dup-2',
+        date: '2026-10-10',
+        bedTime: '23:00',
+        wakeTime: '07:00',
+        duration: 420,
+        sleepLatencyMinutes: 30,
+        quality: 4,
+        tags: [],
+        naps: [
+          { id: 'n1', startTime: '13:00', endTime: '13:45', duration: 45 },
+          { id: 'n2', startTime: '13:30', endTime: '14:00', duration: 30 },
+        ],
+        createdAt: '2026-10-10T07:00:00.000Z',
+        updatedAt: '2026-10-10T08:00:00.000Z',
+      },
+    ];
+    const bus = createAgentToolRegistry(createReadTools({ getSnapshot: () => db }));
+    const res = await bus.executeToolCall(
+      { id: 'snap-sleep', name: 'context.get_daily_snapshot', args: { date: '2026-10-10' } },
+      makeContext(),
+    );
+    expect(res.kind).toBe('ok');
+    if (res.kind === 'ok') {
+      const sleep = (res.data as {
+        sleep: { count: number; nightSleepMinutes: number; napMinutes: number; totalDurationMinutes: number; averageQuality: number };
+      }).sleep;
+      expect(sleep.count).toBe(1);
+      expect(sleep.nightSleepMinutes).toBe(390);
+      expect(sleep.napMinutes).toBe(60);
+      expect(sleep.totalDurationMinutes).toBe(450);
+      expect(sleep.averageQuality).toBe(4);
+    }
+  });
 });

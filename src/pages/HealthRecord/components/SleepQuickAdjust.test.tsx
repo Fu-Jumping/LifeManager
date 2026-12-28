@@ -178,10 +178,10 @@ describe('SleepQuickAdjust（当晚睡眠快速调节）', () => {
       />,
     );
 
-    // 切换日期 / 外部 record 更新
+    // 切换日期 / 外部 record 更新（LM-018: 起止时间未改时严格保留 record.duration）
     rerender(
       <SleepQuickAdjust
-        record={baseRecord({ id: 'sleep-b', date: '2026-05-10', bedTime: '22:30', wakeTime: '06:45', sleepLatencyMinutes: 10 })}
+        record={baseRecord({ id: 'sleep-b', date: '2026-05-10', bedTime: '22:30', wakeTime: '06:45', duration: 495, sleepLatencyMinutes: 10 })}
         previousNet={null}
         onCommit={onCommit}
       />,
@@ -490,5 +490,37 @@ describe('SleepQuickAdjust（当晚睡眠快速调节）', () => {
     } finally {
       document.removeEventListener('keydown', docKeyDownSpy);
     }
+  });
+
+  it('LM-018: honors stored record.duration when bed/wake clock is unchanged and avoids overwriting it on awakening/latency tweaks', () => {
+    const onCommit = vi.fn();
+    render(
+      <SleepQuickAdjust
+        record={baseRecord({
+          bedTime: '23:00',
+          wakeTime: '07:00',
+          duration: 420,
+          sleepLatencyMinutes: 0,
+          nightAwakenings: 0,
+        })}
+        previousNet={null}
+        onCommit={onCommit}
+      />,
+    );
+
+    // 钟面跨度 8h，但存储 duration=420 (7h)，卡片展示应与趋势/统计一致为 7h 00m
+    expect(screen.getByTestId('sleep-inbed-value')).toHaveTextContent('7h 00m');
+    expect(screen.getByTestId('sleep-net-value')).toHaveTextContent('7h 00m');
+
+    // 点击夜醒次数不应把 duration=420 覆写为 480
+    fireEvent.click(screen.getByTestId('sleep-awakenings-chip'));
+    expect(onCommit).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        bedTime: '23:00',
+        wakeTime: '07:00',
+        nightAwakenings: 1,
+        duration: 420,
+      }),
+    );
   });
 });

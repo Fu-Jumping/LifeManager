@@ -8,6 +8,7 @@ import { getDB, updateDB } from '../../../services/db';
 const {
   getCurrentSemesterMock,
   saveCourseMock,
+  updateCourseWithExceptionReconciliationMock,
   softDeleteCourseMock,
   saveCourseExceptionMock,
   softDeleteCourseExceptionMock,
@@ -23,6 +24,11 @@ const {
     deletedAt: null,
   })),
   saveCourseMock: vi.fn(async (course) => ({
+    created: false,
+    course,
+    courses: [course],
+  })),
+  updateCourseWithExceptionReconciliationMock: vi.fn(async (course) => ({
     created: false,
     course,
     courses: [course],
@@ -45,6 +51,7 @@ const {
 vi.mock('../../../commands/calendar', () => ({
   getCurrentSemester: getCurrentSemesterMock,
   saveCourse: saveCourseMock,
+  updateCourseWithExceptionReconciliation: updateCourseWithExceptionReconciliationMock,
   softDeleteCourse: softDeleteCourseMock,
   saveCourseException: saveCourseExceptionMock,
   softDeleteCourseException: softDeleteCourseExceptionMock,
@@ -97,7 +104,7 @@ describe('CourseEditModal command wiring', () => {
     fireEvent.click(await screen.findByRole('button', { name: /保\s*存/ }));
 
     await waitFor(() => {
-      expect(saveCourseMock).toHaveBeenCalledWith(
+      expect(updateCourseWithExceptionReconciliationMock).toHaveBeenCalledWith(
         expect.objectContaining({
           id: 'course-1',
           name: 'Linear Algebra',
@@ -106,7 +113,7 @@ describe('CourseEditModal command wiring', () => {
           semesterId: 'semester-1',
         }),
         expect.any(String),
-        { rejectIfDeleted: true },
+        expect.objectContaining({ rejectIfDeleted: true }),
       );
     });
     expect(updateDB).not.toHaveBeenCalled();
@@ -249,14 +256,14 @@ describe('CourseEditModal command wiring', () => {
       expect(endWeekInput).toHaveAttribute('aria-invalid', 'true');
       expect(endWeekInput.closest('.ant-form-item')).toHaveClass('ant-form-item-has-error');
     });
-    expect(saveCourseMock).not.toHaveBeenCalled();
+    expect(updateCourseWithExceptionReconciliationMock).not.toHaveBeenCalled();
     expect(document.querySelector('.ant-message-error')).toBeNull();
 
     // 修正为合法周次 endWeek >= startWeek 后即可正常保存
     fireEvent.change(endWeekInput, { target: { value: '12' } });
     fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }));
     await waitFor(() => {
-      expect(saveCourseMock).toHaveBeenCalledTimes(1);
+      expect(updateCourseWithExceptionReconciliationMock).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -307,7 +314,7 @@ describe('CourseEditModal command wiring', () => {
       expect(errorTexts).toContain('结束时间必须晚于开始时间');
     }, { timeout: 5000 });
     expect(screen.getAllByRole('spinbutton')[1]).toHaveAttribute('aria-valuemax', '20');
-    expect(saveCourseMock).not.toHaveBeenCalled();
+    expect(updateCourseWithExceptionReconciliationMock).not.toHaveBeenCalled();
   });
 
   it('CAL-15: displays course time range in 12h AM/PM format when timeFormat is 12h', async () => {
@@ -398,9 +405,9 @@ describe('CourseEditModal command wiring', () => {
     fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }));
 
     await waitFor(() => {
-      expect(saveCourseMock).toHaveBeenCalledTimes(1);
+      expect(updateCourseWithExceptionReconciliationMock).toHaveBeenCalledTimes(1);
     });
-    const savedCourse = saveCourseMock.mock.calls[0]?.[0];
+    const savedCourse = updateCourseWithExceptionReconciliationMock.mock.calls[0]?.[0];
     expect(savedCourse.schedule[0].id).toBe('schedule-1');
     expect(savedCourse.schedule[1].id).toBe('schedule-sun');
     expect(savedCourse.schedule[1].dayOfWeek).toBe(7);
@@ -612,20 +619,22 @@ describe('CourseEditModal command wiring', () => {
     fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }));
 
     await waitFor(() => {
-      expect(saveCourseMock).toHaveBeenCalledTimes(1);
-      expect(saveCourseExceptionMock).toHaveBeenCalledTimes(2);
+      expect(updateCourseWithExceptionReconciliationMock).toHaveBeenCalledTimes(1);
     });
-    expect(saveCourseExceptionMock).toHaveBeenCalledWith(
-      expect.objectContaining({ id: 'exc-pm-mod', originalStartTime: '14:30' }),
+    expect(updateCourseWithExceptionReconciliationMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: 'course-1',
+        schedule: expect.arrayContaining([
+          expect.objectContaining({ id: 'slot-pm', startTime: '14:30' }),
+        ]),
+      }),
       expect.any(String),
+      expect.objectContaining({ rejectIfDeleted: true }),
     );
-    expect(saveCourseExceptionMock).toHaveBeenCalledWith(
-      expect.objectContaining({ id: 'exc-pm-note', originalStartTime: '14:30' }),
-      expect.any(String),
-    );
+    expect(saveCourseExceptionMock).not.toHaveBeenCalled();
     expect(softDeleteCourseExceptionMock).not.toHaveBeenCalled();
 
-    // 删除下午时段时，自动软删对应的调课与备注，保留早课调休
+    // 删除下午时段时，统一经原子命令 updateCourseWithExceptionReconciliation 提交，不再分散写异常集合
     vi.clearAllMocks();
     rerender(
       <AntdApp>
@@ -653,11 +662,10 @@ describe('CourseEditModal command wiring', () => {
     fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }));
 
     await waitFor(() => {
-      expect(softDeleteCourseExceptionMock).toHaveBeenCalledTimes(2);
+      expect(updateCourseWithExceptionReconciliationMock).toHaveBeenCalledTimes(1);
     });
-    expect(softDeleteCourseExceptionMock).toHaveBeenCalledWith('exc-pm-mod', expect.any(String));
-    expect(softDeleteCourseExceptionMock).toHaveBeenCalledWith('exc-pm-note', expect.any(String));
-    expect(softDeleteCourseExceptionMock).not.toHaveBeenCalledWith('exc-am', expect.any(String));
+    expect(updateCourseWithExceptionReconciliationMock.mock.calls[0]?.[0]?.schedule).toHaveLength(1);
+    expect(softDeleteCourseExceptionMock).not.toHaveBeenCalled();
   });
 
   it('T09-10 (1/2): lists active cancel/modify CourseExceptions in CourseEditModal and restores them via softDeleteCourseException', async () => {

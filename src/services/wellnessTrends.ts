@@ -47,7 +47,7 @@ const parseTimeToMinutes = (value?: string): number | null => {
 };
 
 export const resolveSingleNapDurationMinutes = (
-  nap: NonNullable<SleepRecord['naps']>[number] | null | undefined,
+  nap: Pick<SleepNapSession, 'startTime' | 'endTime' | 'duration'> | null | undefined,
 ): number => {
   if (!nap) return 0;
   if (typeof nap.duration === 'number' && Number.isFinite(nap.duration) && nap.duration > 0) {
@@ -63,11 +63,106 @@ export const resolveSingleNapDurationMinutes = (
   return 0;
 };
 
+export const LATE_BEDTIME_CUTOFF_MINUTES = 720;
+
+/**
+ * Q5（LM-019）：全站统一「晚睡」分界线为凌晨 00:00 到中午 11:59 入睡（0 <= minutes < 720）。
+ */
+export const isLateBedtimeMinutes = (bedtimeMinutes: number | null): boolean => (
+  bedtimeMinutes !== null
+  && Number.isFinite(bedtimeMinutes)
+  && bedtimeMinutes >= 0
+  && bedtimeMinutes < LATE_BEDTIME_CUTOFF_MINUTES
+);
+
+const normalizeNapIntervalSegments = (
+  nap: Pick<SleepNapSession, 'startTime' | 'endTime'>,
+): Array<[number, number]> | null => {
+  const start = nap.startTime ? parseHourMinute(nap.startTime, { allow24: false }) : null;
+  const end = nap.endTime ? parseHourMinute(nap.endTime, { allow24: false }) : null;
+  if (!start || !end || start.totalMinutes === end.totalMinutes) {
+    return null;
+  }
+  if (end.totalMinutes > start.totalMinutes) {
+    return [[start.totalMinutes, end.totalMinutes]];
+  }
+  return [
+    [start.totalMinutes, 1440],
+    [0, end.totalMinutes],
+  ];
+};
+
+export const buildNormalizedSleepNapKey = (
+  nap: Pick<SleepNapSession, 'startTime' | 'endTime' | 'duration'>,
+): string => {
+  const start = nap.startTime ? parseHourMinute(nap.startTime, { allow24: false }) : null;
+  const end = nap.endTime ? parseHourMinute(nap.endTime, { allow24: false }) : null;
+  if (start && end && start.totalMinutes !== end.totalMinutes) {
+    const pad = (value: number) => String(value).padStart(2, '0');
+    return `${pad(start.hour)}:${pad(start.minute)}|${pad(end.hour)}:${pad(end.minute)}`;
+  }
+  return `${nap.startTime ?? ''}|${nap.endTime ?? ''}|${resolveSingleNapDurationMinutes(nap)}`;
+};
+
+export const hasOverlappingNapSessions = (
+  naps: readonly Pick<SleepNapSession, 'startTime' | 'endTime'>[],
+): boolean => {
+  const intervals: Array<[number, number]> = [];
+  for (const nap of naps) {
+    const segs = normalizeNapIntervalSegments(nap);
+    if (!segs) continue;
+    intervals.push(...segs);
+  }
+  if (intervals.length <= 1) {
+    return false;
+  }
+  intervals.sort((a, b) => (a[0] - b[0]) || (a[1] - b[1]));
+  let currentEnd = intervals[0]![1];
+  for (let i = 1; i < intervals.length; i += 1) {
+    const [start, end] = intervals[i]!;
+    if (start < currentEnd) {
+      return true;
+    }
+    currentEnd = Math.max(currentEnd, end);
+  }
+  return false;
+};
+
 export const resolveTotalNapDurationMinutes = (record: SleepRecord): number => {
   if (!Array.isArray(record.naps) || record.naps.length === 0) {
     return 0;
   }
-  return record.naps.reduce((sum, nap) => sum + resolveSingleNapDurationMinutes(nap), 0);
+  const timedIntervals: Array<[number, number]> = [];
+  let untimedMinutes = 0;
+
+  for (const nap of record.naps) {
+    if (!nap) continue;
+    const segs = normalizeNapIntervalSegments(nap);
+    if (segs) {
+      timedIntervals.push(...segs);
+    } else {
+      untimedMinutes += resolveSingleNapDurationMinutes(nap);
+    }
+  }
+
+  let mergedTimedMinutes = 0;
+  if (timedIntervals.length > 0) {
+    timedIntervals.sort((a, b) => (a[0] - b[0]) || (a[1] - b[1]));
+    let [curStart, curEnd] = timedIntervals[0]!;
+    for (let i = 1; i < timedIntervals.length; i += 1) {
+      const [start, end] = timedIntervals[i]!;
+      if (start <= curEnd) {
+        curEnd = Math.max(curEnd, end);
+      } else {
+        mergedTimedMinutes += curEnd - curStart;
+        curStart = start;
+        curEnd = end;
+      }
+    }
+    mergedTimedMinutes += curEnd - curStart;
+  }
+
+  return Math.min(1440, mergedTimedMinutes + untimedMinutes);
 };
 
 export const hasMainNightSleepTime = (record: SleepRecord): boolean => {
@@ -157,7 +252,21 @@ export const compareSleepRecordPriority = (
 
 const buildSleepNapKey = (
   nap: Pick<SleepNapSession, 'startTime' | 'endTime' | 'duration'>,
-): string => `${nap.startTime}|${nap.endTime}|${nap.duration}`;
+): string => buildNormalizedSleepNapKey(nap);
+
+const shouldReplaceMergedNap = (
+  existing: SleepNapSession,
+  candidate: SleepNapSession,
+): boolean => {
+  const existingHasPositive = Number.isFinite(existing.duration) && existing.duration > 0;
+  const candidateHasPositive = Number.isFinite(candidate.duration) && candidate.duration > 0;
+  if (candidateHasPositive !== existingHasPositive) {
+    return candidateHasPositive;
+  }
+  const existingHasNote = Boolean(existing.note?.trim());
+  const candidateHasNote = Boolean(candidate.note?.trim());
+  return candidateHasNote && !existingHasNote;
+};
 
 export const dedupeSleepRecordsByDate = (records: SleepRecord[]): SleepRecord[] => {
   const groupedByDate = new Map<string, SleepRecord[]>();
@@ -185,30 +294,37 @@ export const dedupeSleepRecordsByDate = (records: SleepRecord[]): SleepRecord[] 
 
     if (group.length > 1) {
       const winnerNaps = Array.isArray(winner.naps) ? winner.naps : [];
-      const seenNaps = new Set<string>();
+      const napIndexByKey = new Map<string, number>();
       const mergedNaps: SleepNapSession[] = [];
       for (const nap of winnerNaps) {
         const key = buildSleepNapKey(nap);
-        if (!seenNaps.has(key)) {
-          seenNaps.add(key);
+        const existingIdx = napIndexByKey.get(key);
+        if (existingIdx === undefined) {
+          napIndexByKey.set(key, mergedNaps.length);
           mergedNaps.push(nap);
+        } else if (shouldReplaceMergedNap(mergedNaps[existingIdx]!, nap)) {
+          mergedNaps[existingIdx] = nap;
         }
       }
-      let hasSecondaryNaps = false;
+      let hasSecondaryChanges = false;
       for (const record of group) {
         if (record === winner || !Array.isArray(record.naps)) {
           continue;
         }
         for (const nap of record.naps) {
           const key = buildSleepNapKey(nap);
-          if (!seenNaps.has(key)) {
-            seenNaps.add(key);
+          const existingIdx = napIndexByKey.get(key);
+          if (existingIdx === undefined) {
+            napIndexByKey.set(key, mergedNaps.length);
             mergedNaps.push(nap);
-            hasSecondaryNaps = true;
+            hasSecondaryChanges = true;
+          } else if (shouldReplaceMergedNap(mergedNaps[existingIdx]!, nap)) {
+            mergedNaps[existingIdx] = nap;
+            hasSecondaryChanges = true;
           }
         }
       }
-      if (hasSecondaryNaps) {
+      if (hasSecondaryChanges) {
         winner = {
           ...winner,
           naps: mergedNaps,
@@ -614,14 +730,11 @@ export const calculateSleepTrendMetricsFromRecords = (
   const wakeTimeRegularityDeltaMinutes = rawWakeRegularity === null
     ? (wakeValues.length >= 2 ? 360 : null)
     : rawWakeRegularity;
-  // 「晚睡」= 凌晨 00:00–04:59 入睡（分钟 0–299）。此前误用 `>= 60` 把 23:xx 的
-  // 正常睡前时段全部判成晚睡，导致反思信反复出现「4 天在 01:00 后入睡」这类
-  // 复现性错误数字（评测 F10/F12/F15/F17 同源根因），此处为唯一权威谓词。
+  // Q5（LM-019）：全站统一「晚睡」为凌晨 00:00–中午 11:59 入睡（0 <= minutes < 720）。
   // 仅统计含夜间主睡眠的记录，排除纯午睡归一化占位 '00:00' 的污染。
-  const lateBedtimeCount = mainNightRecords.filter((record) => {
-    const bedtime = parseTimeToMinutes(record.bedTime);
-    return bedtime !== null && bedtime < 300;
-  }).length;
+  const lateBedtimeCount = mainNightRecords.filter((record) =>
+    isLateBedtimeMinutes(parseTimeToMinutes(record.bedTime)),
+  ).length;
   const shortSleepCount = netDurations.filter((duration) => duration < 420).length;
 
   return {

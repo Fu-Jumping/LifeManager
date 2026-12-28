@@ -12,7 +12,7 @@ import TomorrowPlanningModal from './components/TomorrowPlanningModal';
 import StatExportModal from './pages/Statistics/components/StatExportModal';
 import DailySummary from './pages/DailySummary';
 import { getDB } from './services/db';
-import { saveTask } from './commands/tasks';
+import { patchTask } from './commands/tasks';
 import { incrementHabitRecord } from './commands/habits';
 
 vi.mock('./services/db', async () => {
@@ -28,6 +28,11 @@ vi.mock('./commands/tasks', async () => {
   return {
     ...actual,
     saveTask: vi.fn(async (task: Task) => ({ task, tasks: [task], created: false })),
+    patchTask: vi.fn(async (taskId: string, updater: (latest: Task) => Task | null) => {
+      const latest = makeTask({ id: taskId, timeSpent: 45 });
+      const updated = updater(latest);
+      return { changed: Boolean(updated), task: updated ?? latest, tasks: [updated ?? latest] };
+    }),
   };
 });
 
@@ -324,14 +329,16 @@ describe('Batch 2C DailySummary & Home (AUD-137, AUD-138, AUD-139, AUD-140, AUD-
         fireEvent.click(screen.getByRole('button', { name: '推迟到明天' }));
       });
       await waitFor(() => {
-        expect(saveTask).toHaveBeenCalledWith(
-          expect.objectContaining({
-            id: 'today-task',
-            planDate: '2026-12-11',
-            startDate: '2026-12-11',
-          }),
-        );
+        expect(patchTask).toHaveBeenCalledWith('today-task', expect.any(Function));
       });
+      const updater = vi.mocked(patchTask).mock.calls[0]?.[1];
+      const patched = updater?.(makeTask({ id: 'today-task', planDate: '2026-12-10', timeSpent: 45 }));
+      expect(patched).toEqual(expect.objectContaining({
+        id: 'today-task',
+        planDate: '2026-12-11',
+        startDate: '2026-12-11',
+        timeSpent: 45,
+      }));
     } finally {
       (window as { electronAPI?: unknown }).electronAPI = prevElectronApi;
     }

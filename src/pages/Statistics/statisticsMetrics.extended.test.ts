@@ -1397,4 +1397,39 @@ describe('buildStatisticsViewModel（独立核对修复的集成口径）', () =
       { date: '2026-06-18', status: 'not_due' },
     ]);
   });
+
+  it('LM-022 (Q6): filters future focus, sleep, diet, water, and progress records beyond todayStr', () => {
+    const model = buildStatisticsViewModel({
+      data: baseDb({
+        focusLogs: [
+          { id: 'f-past', date: '2026-06-16', startTime: '09:00', endTime: '10:00', duration: 60, tag: '学习', createdAt: '', updatedAt: '' },
+          { id: 'f-future', date: '2026-06-20', startTime: '09:00', endTime: '11:00', duration: 120, tag: '学习', createdAt: '', updatedAt: '' },
+        ],
+        sleepRecords: [
+          { id: 's-past', date: '2026-06-16', bedTime: '23:00', wakeTime: '07:00', duration: 480, quality: 4, tags: [], createdAt: '', updatedAt: '' },
+          { id: 's-future', date: '2026-06-20', bedTime: '23:00', wakeTime: '05:00', duration: 360, quality: 2, tags: [], createdAt: '', updatedAt: '' },
+        ],
+        waterRecords: [
+          { id: 'w-past', date: '2026-06-16', amount: 1500, goal: 2000, goalUpdatedAt: '', intakes: [], createdAt: '', updatedAt: '' },
+          { id: 'w-future', date: '2026-06-20', amount: 2500, goal: 2000, goalUpdatedAt: '', intakes: [], createdAt: '', updatedAt: '' },
+        ],
+        dietRecords: [
+          { id: 'd-past', date: '2026-06-16', time: '12:00', type: 'lunch', name: '午饭', tags: [], feeling: 'perfect', createdAt: '', updatedAt: '' },
+          { id: 'd-future', date: '2026-06-20', time: '12:00', type: 'lunch', name: '未来餐', tags: [], feeling: 'perfect', createdAt: '', updatedAt: '' },
+        ],
+      }),
+      dateRange: [dayjs('2026-06-15'), dayjs('2026-06-21')],
+      rangeLabel: '2026.06.15 - 06.21',
+      rangeType: 'week',
+      today: dayjs('2026-06-17'),
+    });
+
+    expect(model.elapsedDaysCount).toBe(3);
+    expect(model.focusTotalMinutes).toBe(60);
+    expect(model.focusMetrics.find((m) => m.id === 'daily-focus')?.value).toBe('20');
+    expect(model.dietMetrics.find((m) => m.id === 'water-total')?.value).toBe('1500');
+    expect(model.avgWaterPerDay).toBe(500);
+    expect(model.sleepAvgDurationMinutes).toBe(480);
+    expect(model.dietRecordCount).toBe(1);
+  });
 });

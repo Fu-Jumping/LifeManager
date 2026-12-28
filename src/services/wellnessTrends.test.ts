@@ -63,18 +63,71 @@ describe('late bedtime predicate（凌晨 00:00–04:59 入睡）', () => {
     expect(summary.summary).not.toContain('01:00 以后入睡');
   });
 
-  it('counts 04:59 as late but keeps 05:00 out', () => {
+  it('counts 04:59, 05:30, and 11:59 as late while keeping 12:00 out (Q5 / LM-019)', () => {
     const before5 = summarizeSleepTrend(
       [sleep('s-0459', '2026-10-12', '04:59', 2)],
       '2026-10-12',
     );
-    const at5 = summarizeSleepTrend(
-      [sleep('s-0500', '2026-10-12', '05:00', 2)],
+    const at530 = summarizeSleepTrend(
+      [sleep('s-0530', '2026-10-12', '05:30', 2)],
+      '2026-10-12',
+    );
+    const beforeNoon = summarizeSleepTrend(
+      [sleep('s-1159', '2026-10-12', '11:59', 2)],
+      '2026-10-12',
+    );
+    const atNoon = summarizeSleepTrend(
+      [sleep('s-1200', '2026-10-12', '12:00', 2)],
       '2026-10-12',
     );
 
     expect(before5.lateBedtimeCount).toBe(1);
-    expect(at5.lateBedtimeCount).toBe(0);
+    expect(at530.lateBedtimeCount).toBe(1);
+    expect(beforeNoon.lateBedtimeCount).toBe(1);
+    expect(atNoon.lateBedtimeCount).toBe(0);
+  });
+
+  it('LM-017: merges overlapping naps and deduplicates duration=0 duplicate nap entries', () => {
+    const overlapping: SleepRecord = {
+      id: 'nap-overlap',
+      date: '2026-10-12',
+      bedTime: '23:00',
+      wakeTime: '07:00',
+      duration: 480,
+      quality: 4,
+      tags: [],
+      naps: [
+        { id: 'n1', startTime: '13:00', endTime: '14:00', duration: 60 },
+        { id: 'n2', startTime: '13:30', endTime: '15:00', duration: 90 },
+      ],
+      createdAt: iso('2026-10-12'),
+      updatedAt: iso('2026-10-12'),
+      deletedAt: null,
+    };
+    const summaryOverlap = summarizeSleepTrend([overlapping], '2026-10-12');
+    expect(summaryOverlap.totalNapMinutes).toBe(120);
+
+    const primaryRec: SleepRecord = {
+      id: 'dup-main',
+      date: '2026-10-11',
+      bedTime: '23:00',
+      wakeTime: '07:00',
+      duration: 480,
+      quality: 4,
+      tags: [],
+      naps: [{ id: 'a1', startTime: '13:00', endTime: '13:30', duration: 30 }],
+      createdAt: iso('2026-10-11'),
+      updatedAt: '2026-10-11T09:00:00.000Z',
+      deletedAt: null,
+    };
+    const secondaryRec: SleepRecord = {
+      ...primaryRec,
+      id: 'dup-sec',
+      updatedAt: '2026-10-11T08:00:00.000Z',
+      naps: [{ id: 'a2', startTime: '13:00', endTime: '13:30', duration: 0 }],
+    };
+    const summaryDedup = summarizeSleepTrend([primaryRec, secondaryRec], '2026-10-12');
+    expect(summaryDedup.totalNapMinutes).toBe(30);
   });
 
   it('does not count a daytime 13:00 bedtime', () => {

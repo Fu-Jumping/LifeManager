@@ -7,7 +7,7 @@ import {
   Typography,
 } from 'antd';
 import dayjs from 'dayjs';
-import { saveTask, softDeleteTask } from '../commands/tasks';
+import { patchTask, softDeleteTask } from '../commands/tasks';
 import type { Task } from '../types';
 import { TASK_QUADRANTS, TASK_SCENES, TASK_STATUSES, type TaskQuadrant, type TaskScene } from '../utils/constants';
 import {
@@ -203,13 +203,15 @@ const TaskInfoModal: React.FC<Props> = ({
     try {
       setIsActing(true);
       const tomorrow = dayjs(effectiveToday).add(1, 'day').format('YYYY-MM-DD');
-      const result = await saveTask({
-        ...currentTask,
+      const result = await patchTask(currentTask.id, (latest) => ({
+        ...latest,
         dateMode: 'single',
         startDate: tomorrow,
         planDate: tomorrow,
-      });
-      setCurrentTask(result.task);
+      }));
+      if (result.task) {
+        setCurrentTask(result.task);
+      }
       message?.success?.(TEXT.postponedToTomorrow);
       onClose();
       onChanged?.();

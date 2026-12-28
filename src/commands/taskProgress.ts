@@ -17,7 +17,7 @@ import { clampDaysCount } from '../utils/dayCountProgress';
 import { enqueueCollectionOp, enqueueCollectionOps } from '../utils/commandQueue';
 import { diffCalendarDaysUtc, formatLogicalDate, isValidCalendarDate, normalizeDayStartHour } from '../utils/logicalDate';
 import { MAX_SAFE_PROGRESS_VALUE, isSafeProgressValue, toMinutes } from '../utils/progressTime';
-import { getUnitTypeForTask } from '../services/progressRecords';
+import { computeRevertedProjectTaskForDeletedProgressRecord, getUnitTypeForTask } from '../services/progressRecords';
 import { invalidateRawDbSnapshot } from '../services/dbSnapshot';
 import { isDBGenerationConflictError } from '../services/db';
 import { isActiveFocusLog } from '../utils/syncFilters';
@@ -400,66 +400,21 @@ export const createTaskProgressCommands = (
   ): Task[] | null => {
     const ownerId = deletedRecord.taskId;
     const owner = tasks.find((item) => item.id === ownerId && !item.deletedAt && isProjectTask(item));
-    if (!owner || !owner.progressConfig) {
+    if (!owner) {
       return null;
     }
 
-    const ownerUnitType = getUnitTypeForTask(owner);
-    const delta = Number.isFinite(Number(deletedRecord.delta)) ? Number(deletedRecord.delta) : 0;
-    if (deletedRecord.unitType !== ownerUnitType || delta === 0) {
+    const synced = computeRevertedProjectTaskForDeletedProgressRecord({
+      owner,
+      deletedRecord,
+      effectiveDate,
+      dayStartHour,
+      nowIso,
+      maxSafeProgressValue: MAX_SAFE_PROGRESS_VALUE,
+    });
+    if (!synced) {
       return null;
     }
-
-    let nextOwner: Task = owner;
-    if (ownerUnitType === 'minute') {
-      const rawCurrent = Math.round(owner.timeSpent || 0);
-      const currentMinutes = Number.isFinite(rawCurrent) ? Math.max(0, rawCurrent) : 0;
-      const revertedMinutes = Math.min(MAX_SAFE_PROGRESS_VALUE, Math.max(0, currentMinutes - delta));
-      nextOwner = {
-        ...owner,
-        timeSpent: revertedMinutes,
-        progressConfig: {
-          ...owner.progressConfig,
-          currentCount: revertedMinutes,
-        },
-        updatedAt: nowIso,
-      };
-    } else if (ownerUnitType === 'day') {
-      const startDate = resolveProjectStartDate(owner, dayStartHour);
-      const rawCurrentDays = Math.round(owner.progressConfig.currentCount || 0);
-      const currentDays = clampDaysCount(
-        Number.isFinite(rawCurrentDays) ? Math.max(0, rawCurrentDays) : 0,
-        startDate,
-        effectiveDate,
-      );
-      const revertedDays = clampDaysCount(
-        Math.min(MAX_SAFE_PROGRESS_VALUE, Math.max(0, currentDays - delta)),
-        startDate,
-        effectiveDate,
-      );
-      nextOwner = {
-        ...owner,
-        progressConfig: {
-          ...owner.progressConfig,
-          currentCount: revertedDays,
-        },
-        updatedAt: nowIso,
-      };
-    } else {
-      const rawCurrentCount = Math.round(owner.progressConfig.currentCount || 0);
-      const currentCount = Number.isFinite(rawCurrentCount) ? Math.max(0, rawCurrentCount) : 0;
-      const revertedCount = Math.min(MAX_SAFE_PROGRESS_VALUE, Math.max(0, currentCount - delta));
-      nextOwner = {
-        ...owner,
-        progressConfig: {
-          ...owner.progressConfig,
-          currentCount: revertedCount,
-        },
-        updatedAt: nowIso,
-      };
-    }
-
-    const synced = syncProjectTask(nextOwner, effectiveDate, dayStartHour).task;
     return tasks.map((item) => (item.id === ownerId ? synced : item));
   };
 

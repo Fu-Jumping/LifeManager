@@ -140,7 +140,7 @@ describe('Batch 1D M3 — AUD-042 WeeklyReviewModal alignment with Statistics', 
         dateRange: [dayjs('2026-06-15'), dayjs('2026-06-21')],
         rangeLabel: '2026.06.15 - 06.21',
         rangeType: 'week',
-        today: dayjs('2026-06-21'),
+        today: dayjs('2026-06-17'),
       });
       const statLastWeek = buildStatisticsViewModel({
         data: db,
@@ -167,8 +167,9 @@ describe('Batch 1D M3 — AUD-042 WeeklyReviewModal alignment with Statistics', 
         </AntdApp>,
       );
 
-      // Current week UI stats match Statistics (40% completion rate, 2 checkins)
+      // Current week UI stats match Statistics (Q6: elapsed 3/7 days up to 2026-06-17)
       expect(await screen.findByText(`${statCurrentWeek.taskCompletionRate}%`)).toBeInTheDocument();
+      expect(screen.getByText(/已过 3\/7 天/)).toBeInTheDocument();
       expect(screen.getByText(`${statCurrentWeek.habitStats.checkinCount} 次`)).toBeInTheDocument();
       expect(Math.round(statCurrentWeek.sleepAvgDurationMinutes ?? 0)).toBe(460);
 
@@ -195,6 +196,81 @@ describe('Batch 1D M3 — AUD-042 WeeklyReviewModal alignment with Statistics', 
       expect(exported.sleepStats.totalRecords).toBe(1);
       expect(exported.habits[0].completedDays).toBe(2);
       expect(exported.habits[0].dailyChecks).toEqual([true, false, false, false, true, false, false]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('LM-021: lastWeekExportData uses snapshot completionDetail without contradictory 0/0 项 when historical tasks are cleared', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date('2026-06-17T10:00:00.000Z'));
+    try {
+      const db: DBData = {
+        tasks: [],
+        taskOccurrences: [],
+        habits: [],
+        habitRecords: [],
+        sleepRecords: [],
+        focusLogs: [],
+        progressRecords: [],
+        countdowns: [],
+        journals: {},
+        dailyStats: [],
+        courses: [],
+        courseExceptions: [],
+        semesters: [],
+        weeklyReviews: [
+          {
+            id: 'wr-last-week',
+            startDate: '2026-06-08',
+            endDate: '2026-06-14',
+            content: '上周总结',
+            statsSnapshot: {
+              totalFocusMinutes: 300,
+              completedTasks: 4,
+              completionRate: 80,
+            },
+            createdAt: '2026-06-14T20:00:00.000Z',
+            updatedAt: '2026-06-14T20:00:00.000Z',
+          },
+        ],
+        dietRecords: [],
+        waterRecords: [],
+        settings: {
+          general: { theme: 'emerald' },
+          schedule: { startOfWeek: 1, dayStartHour: 0 },
+          focus: {},
+          notifications: {},
+          interface: {},
+        } as unknown as DBData['settings'],
+      };
+      (window as unknown as { electronAPI?: unknown }).electronAPI = {
+        dbRead: vi.fn(async () => db),
+        dbUpdate: vi.fn(async () => db),
+        saveImage: vi.fn(async () => ({ canceled: false, filePath: 'out.png' })),
+      };
+      exportPropsSpy.mockClear();
+      render(
+        <AntdApp>
+          <WeeklyReviewModal
+            visible
+            onCancel={() => undefined}
+            startDate={dayjs('2026-06-15')}
+            endDate={dayjs('2026-06-21')}
+          />
+        </AntdApp>,
+      );
+
+      fireEvent.click(await screen.findByTestId('weekly-review-export-button'));
+      await waitFor(() => {
+        expect(exportPropsSpy).toHaveBeenCalled();
+      });
+      const exported = exportPropsSpy.mock.calls[0][0] as {
+        stats: { completionRate: string; completionDetail: string };
+      };
+      expect(exported.stats.completionRate).toBe('80%');
+      expect(exported.stats.completionDetail).toContain('4 项');
+      expect(exported.stats.completionDetail).not.toBe('0/0 项');
     } finally {
       vi.useRealTimers();
     }

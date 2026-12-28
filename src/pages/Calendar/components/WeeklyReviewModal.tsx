@@ -82,6 +82,55 @@ const findActiveWeeklyReview = (
     endDate: string,
 ) => reviews?.find(review => !review.deletedAt && review.startDate === startDate && review.endDate === endDate);
 
+const resolveWeeklySnapshotFallback = (params: {
+    allowSnapshot: boolean;
+    snapshot: WeeklyReview['statsSnapshot'] | undefined;
+    liveFocusMinutes: number;
+    hasLiveFocus: boolean;
+    completedTasks: number;
+    activeTaskTotal: number;
+    completionRate: number;
+}) => {
+    const {
+        allowSnapshot,
+        snapshot,
+        liveFocusMinutes,
+        hasLiveFocus,
+        completedTasks,
+        activeTaskTotal,
+        completionRate,
+    } = params;
+    const effectiveSnapshot = allowSnapshot ? snapshot : undefined;
+    const hasLiveTasks = activeTaskTotal > 0;
+    const isUsingFocusSnapshot = Boolean(
+        effectiveSnapshot && !hasLiveFocus && effectiveSnapshot.totalFocusMinutes > 0,
+    );
+    const isUsingTaskSnapshot = Boolean(
+        effectiveSnapshot
+        && !hasLiveTasks
+        && (effectiveSnapshot.completedTasks > 0 || effectiveSnapshot.completionRate > 0),
+    );
+    const resolvedFocusTime = isUsingFocusSnapshot
+        ? effectiveSnapshot!.totalFocusMinutes
+        : liveFocusMinutes;
+    const resolvedCompletedTasks = isUsingTaskSnapshot
+        ? effectiveSnapshot!.completedTasks
+        : completedTasks;
+    const resolvedCompletionRate = isUsingTaskSnapshot
+        ? effectiveSnapshot!.completionRate
+        : completionRate;
+    const completionDetail = isUsingTaskSnapshot
+        ? (resolvedCompletedTasks > 0 ? `完成 ${resolvedCompletedTasks} 项（历史快照）` : '来自历史快照')
+        : `${resolvedCompletedTasks}/${activeTaskTotal} 项`;
+    return {
+        resolvedFocusTime,
+        resolvedCompletedTasks,
+        resolvedCompletionRate,
+        completionDetail,
+        isUsingSnapshot: isUsingFocusSnapshot || isUsingTaskSnapshot,
+    };
+};
+
 const NEXT_WEEK_PLAN_NOTES_HEADER = '补充说明：';
 const NEXT_WEEK_NOTES_HEADER_LINE_REGEX = /^补充说明：[ \t]*(?:\r?\n|$)/m;
 const NEXT_WEEK_TASK_LINE_REGEX = /^-\s\[(?:\d{2}-\d{2}|待定)\]\s+/;
@@ -430,29 +479,42 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
         if (!data) return { 
             focusTime: 0, 
             completedTasks: 0, 
-            completionRate: 0, 
+            completionRate: 0,
+            completionDetail: '0/0 项',
             habitCount: 0,
             totalTasks: 0,
             avgFocus: 0,
+            elapsedDays: undefined as number | undefined,
             dailyFocus: [],
             tagDistribution: [],
             habits: [],
             isUsingSnapshot: false,
         };
 
+        // Q6（LM-022）：未结束周剔除未来日期，日均除以截至今天的已过天数（不再硬除以 7）
+        const logicalTodayStr = logicalToday.format('YYYY-MM-DD');
+        const effectiveEndStr = endStr > logicalTodayStr ? logicalTodayStr : endStr;
+        const hasElapsedDates = effectiveEndStr >= startStr;
+
         // 1. Focus Time
-        const weekLogs = data.focusLogs.filter(
-            (l) => l.date >= startStr && l.date <= endStr && isActiveFocusLog(l) && toSafePositiveNumber(l.duration) > 0,
-        );
+        const weekLogs = hasElapsedDates
+            ? data.focusLogs.filter(
+                (l) => l.date >= startStr && l.date <= effectiveEndStr && isActiveFocusLog(l) && toSafePositiveNumber(l.duration) > 0,
+            )
+            : [];
         const focusTime = sumSafePositive(weekLogs.map((l) => l.duration));
 
         // Daily Focus Breakdown
         const dailyFocus = [];
+        const elapsedDates: string[] = [];
         let curr = currentViewStart.clone();
         const viewEnd = currentViewStart.add(6, 'day');
         while (curr.isBefore(viewEnd) || curr.isSame(viewEnd, 'day')) {
             const dateStr = curr.format('YYYY-MM-DD');
-            const dayLogs = weekLogs.filter(l => l.date === dateStr);
+            if (hasElapsedDates && dateStr <= effectiveEndStr) {
+                elapsedDates.push(dateStr);
+            }
+            const dayLogs = dateStr <= effectiveEndStr ? weekLogs.filter(l => l.date === dateStr) : [];
             const duration = sumSafePositive(dayLogs.map((l) => l.duration));
             dailyFocus.push({
                 date: dateStr,
@@ -461,6 +523,8 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
             });
             curr = curr.add(1, 'day');
         }
+        const elapsedDaysCount = elapsedDates.length;
+        const partialElapsedDays = elapsedDaysCount < 7 ? elapsedDaysCount : undefined;
 
         // Tag Distribution
         const tagMap = new Map<string, number>();
@@ -473,11 +537,13 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
             .sort((a, b) => b.value - a.value);
 
         // 2. Tasks
-        const weekTaskSummary = buildNonProjectTaskRangeSummary(data, {
-            startDate: startStr,
-            endDate: endStr,
-            startOfWeek: resolvedStartOfWeek,
-        });
+        const weekTaskSummary = hasElapsedDates
+            ? buildNonProjectTaskRangeSummary(data, {
+                startDate: startStr,
+                endDate: effectiveEndStr,
+                startOfWeek: resolvedStartOfWeek,
+            })
+            : { tasks: [], total: 0, completed: 0, skipped: 0 };
         const taskStats = computeTaskCompletionStats(weekTaskSummary);
         const completedTasks = taskStats.completed;
         const totalTasks = taskStats.activeTotal;
@@ -491,17 +557,19 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
         const habitRangeStats = buildHabitRangeStats(
             activeHabits,
             activeHabitRecords,
-            weekDates,
+            elapsedDates,
             resolvedDayStartHour,
         );
         const habitCount = habitRangeStats.checkinCount;
 
         // 4. Sleep Stats
-        const dedupedSleepRecords = dedupeSleepRecordsByDate(
-            (data.sleepRecords || []).filter(
-                (r) => r.date >= startStr && r.date <= endStr && isActiveSyncEntity(r),
-            ),
-        );
+        const dedupedSleepRecords = hasElapsedDates
+            ? dedupeSleepRecordsByDate(
+                (data.sleepRecords || []).filter(
+                    (r) => r.date >= startStr && r.date <= effectiveEndStr && isActiveSyncEntity(r),
+                ),
+            )
+            : [];
         const mainNightSleepRecords = dedupedSleepRecords.filter(
             (r) => !isNapOnlySleepRecord(r) && hasMainNightSleepRecord(r) && resolveNetSleepDurationMinutes(r) > 0,
         );
@@ -521,11 +589,13 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                     id: h.id,
                     title: h.title,
                     completedDays: stat.completedDays,
+                    dueDays: stat.dueDays,
                     goal: h.goal,
                     unit: h.unit,
                     color: h.color,
                     dailyChecks: weekDates.map((d) => (
-                        isHabitDueOnDate(h, d, resolvedDayStartHour)
+                        d <= effectiveEndStr
+                        && isHabitDueOnDate(h, d, resolvedDayStartHour)
                         && Boolean(activeHabitRecordMap.get(`${h.id}\u0000${d}`)?.completed)
                     )),
                 };
@@ -533,14 +603,18 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
             .sort((a, b) => b.completedDays - a.completedDays); // Sort by most active
 
         // 5. Diet Stats
-        const weekMeals = (data.dietRecords || []).filter(
-            (r) => r.date >= startStr && r.date <= endStr && isActiveSyncEntity(r),
-        );
-        const weekWater = dedupeWaterRecordsByDate(
-            (data.waterRecords || []).filter(
-                (r) => r.date >= startStr && r.date <= endStr && isActiveSyncEntity(r),
-            ),
-        );
+        const weekMeals = hasElapsedDates
+            ? (data.dietRecords || []).filter(
+                (r) => r.date >= startStr && r.date <= effectiveEndStr && isActiveSyncEntity(r),
+            )
+            : [];
+        const weekWater = hasElapsedDates
+            ? dedupeWaterRecordsByDate(
+                (data.waterRecords || []).filter(
+                    (r) => r.date >= startStr && r.date <= effectiveEndStr && isActiveSyncEntity(r),
+                ),
+            )
+            : [];
         const totalWater = sumSafeNonNegative(weekWater.map((r) => r.amount));
         const totalCost = Math.round(weekMeals.reduce((acc, cur) => acc + toSafeFiniteNonNegative(cur.cost), 0) * 100) / 100;
         const validBaseMeals = weekMeals.filter((r) =>
@@ -550,33 +624,36 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
         const dietStats = weekMeals.length > 0 || totalWater > 0
             ? {
                 totalWater,
-                avgWater: Math.round(totalWater / 7),
+                avgWater: elapsedDaysCount > 0 ? Math.round(totalWater / elapsedDaysCount) : 0,
                 totalMeals: weekMeals.length,
                 takeoutRate: validBaseMeals.length > 0 ? Math.round((takeoutCount / validBaseMeals.length) * 100) : 0,
                 totalCost,
             }
             : undefined;
 
-        const snapshot = isReadOnly ? currentViewReview?.statsSnapshot : undefined;
-        const hasLiveFocus = weekLogs.length > 0;
-        const hasLiveTasks = totalTasks > 0;
-        const isUsingFocusSnapshot = Boolean(snapshot && !hasLiveFocus && snapshot.totalFocusMinutes > 0);
-        const isUsingTaskSnapshot = Boolean(snapshot && !hasLiveTasks && (snapshot.completedTasks > 0 || snapshot.completionRate > 0));
-        const resolvedFocusTime = hasLiveFocus ? focusTime : (snapshot?.totalFocusMinutes ?? focusTime);
-        const resolvedCompletedTasks = hasLiveTasks ? completedTasks : (snapshot?.completedTasks ?? completedTasks);
-        const resolvedCompletionRate = hasLiveTasks ? completionRate : (snapshot?.completionRate ?? completionRate);
+        const snapshotResolved = resolveWeeklySnapshotFallback({
+            allowSnapshot: isReadOnly,
+            snapshot: currentViewReview?.statsSnapshot,
+            liveFocusMinutes: focusTime,
+            hasLiveFocus: weekLogs.length > 0,
+            completedTasks,
+            activeTaskTotal: totalTasks,
+            completionRate,
+        });
 
         return { 
-            focusTime: resolvedFocusTime, 
-            completedTasks: resolvedCompletedTasks, 
-            completionRate: resolvedCompletionRate, 
+            focusTime: snapshotResolved.resolvedFocusTime, 
+            completedTasks: snapshotResolved.resolvedCompletedTasks, 
+            completionRate: snapshotResolved.resolvedCompletionRate,
+            completionDetail: snapshotResolved.completionDetail,
             habitCount, 
             totalTasks,
-            avgFocus: Math.round(resolvedFocusTime / 7),
+            avgFocus: elapsedDaysCount > 0 ? Math.round(snapshotResolved.resolvedFocusTime / elapsedDaysCount) : 0,
+            elapsedDays: partialElapsedDays,
             dailyFocus,
             tagDistribution,
             habits,
-            isUsingSnapshot: isUsingFocusSnapshot || isUsingTaskSnapshot,
+            isUsingSnapshot: snapshotResolved.isUsingSnapshot,
             sleepStats: {
                 avgDuration,
                 avgQuality,
@@ -584,7 +661,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
             },
             dietStats,
         };
-    }, [currentViewReview, currentViewStart, data, endStr, isReadOnly, resolvedDayStartHour, resolvedStartOfWeek, startStr]);
+    }, [currentViewReview, currentViewStart, data, endStr, isReadOnly, logicalToday, resolvedDayStartHour, resolvedStartOfWeek, startStr]);
 
     // Next Week Tasks Logic
     const nextWeekStart = currentViewStart.add(1, 'week'); // Following week Monday
@@ -994,6 +1071,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                 id: h.id,
                 title: h.title,
                 completedDays: stat.completedDays,
+                dueDays: stat.dueDays,
                 goal: h.goal,
                 unit: h.unit,
                 color: h.color,
@@ -1049,20 +1127,29 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
         const review = findActiveWeeklyReview(data.weeklyReviews, lastWeekStartStr, lastWeekEndStr);
         const reviewContent = review?.content || '';
         const nextWeekPlanStr = review?.nextWeekPlan || ''; // Or regenerate? Usually use saved one.
-        const snapshot = review?.statsSnapshot;
-        const hasLiveFocus = logs.length > 0;
-        const hasLiveTasks = activeTaskTotal > 0;
-        const resolvedFocusTime = hasLiveFocus ? focusTime : (snapshot?.totalFocusMinutes ?? focusTime);
-        const resolvedCompletionRate = hasLiveTasks ? completionRate : (snapshot?.completionRate ?? completionRate);
+        // LM-021: 与 stats 共用只读快照回退条件与 completionDetail，消除“80% 配 0/0 项”
+        const isLastWeekReadOnly = lastWeekEnd.isBefore(
+            startDate.isBefore(realCurrentWeekStart, 'day') ? startDate : realCurrentWeekStart,
+            'day',
+        );
+        const lastWeekSnapshot = resolveWeeklySnapshotFallback({
+            allowSnapshot: isLastWeekReadOnly,
+            snapshot: review?.statsSnapshot,
+            liveFocusMinutes: focusTime,
+            hasLiveFocus: logs.length > 0,
+            completedTasks,
+            activeTaskTotal,
+            completionRate,
+        });
         
         return {
             startDate: lastWeekStartStr,
             endDate: lastWeekEndStr,
             stats: {
-                totalFocus: resolvedFocusTime,
-                avgFocus: Math.round(resolvedFocusTime / 7),
-                completionRate: `${resolvedCompletionRate}%`,
-                completionDetail: `${completedTasks}/${activeTaskTotal} 项`,
+                totalFocus: lastWeekSnapshot.resolvedFocusTime,
+                avgFocus: Math.round(lastWeekSnapshot.resolvedFocusTime / 7),
+                completionRate: `${lastWeekSnapshot.resolvedCompletionRate}%`,
+                completionDetail: lastWeekSnapshot.completionDetail,
             },
             dailyFocus,
             tagDistribution,
@@ -1078,7 +1165,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
             ),
             progressTasks: getWeeklyProjectCollections(data.tasks || [], lastWeekStartStr, lastWeekEndStr, resolvedDayStartHour)
         };
-    }, [data, currentViewStart, isCurrentWeek, resolvedDayStartHour, resolvedStartOfWeek]);
+    }, [data, currentViewStart, isCurrentWeek, realCurrentWeekStart, resolvedDayStartHour, resolvedStartOfWeek, startDate]);
 
     const currentWeekAiReflection = useMemo(
         () => resolveWeeklyReflectionExportSummary(data?.reflectionLetters, startStr, endStr),
@@ -1539,7 +1626,10 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                         <div style={{ textAlign: 'center', marginBottom: 24 }}>
                             <div style={{ fontSize: 12, color: 'var(--lm-ds-label-tertiary)', letterSpacing: 2, marginBottom: 4 }}>周度回顾</div>
                             <Title level={4} style={{ margin: 0, color: 'var(--lm-ds-label-primary)' }}>{weekTitle}</Title>
-                            <Text style={{ color: 'var(--lm-ds-label-secondary)', fontSize: 12 }}>{currentViewStart.format('YYYY.MM.DD')} - {currentViewStart.add(6, 'day').format('MM.DD')}</Text>
+                            <Text style={{ color: 'var(--lm-ds-label-secondary)', fontSize: 12 }}>
+                                {currentViewStart.format('YYYY.MM.DD')} - {currentViewStart.add(6, 'day').format('MM.DD')}
+                                {stats.elapsedDays !== undefined ? `（已过 ${stats.elapsedDays}/7 天）` : ''}
+                            </Text>
                             {stats.isUsingSnapshot ? (
                                 <div data-testid="weekly-review-snapshot-source" style={{ marginTop: 4, fontSize: 11, color: 'var(--lm-ds-label-tertiary)' }}>
                                     统计来自历史保存快照
@@ -1645,7 +1735,9 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                                 </div>
                                 <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                                     {weeklyProjects.map((task) => {
-                                        const projectStatus = getProjectStatus(task, endStr, resolvedDayStartHour);
+                                        const logicalTodayStr = logicalToday.format('YYYY-MM-DD');
+                                        const effectiveProjectEnd = endStr > logicalTodayStr ? logicalTodayStr : endStr;
+                                        const projectStatus = getProjectStatus(task, effectiveProjectEnd, resolvedDayStartHour);
                                         const statusMeta = PROJECT_STATUS_META[projectStatus];
                                         const kindMeta = PROJECT_KIND_META[getProjectKind(task)];
                                         return (
@@ -1702,7 +1794,8 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                                     totalFocus: stats.focusTime,
                                     avgFocus: stats.avgFocus,
                                     completionRate: `${stats.completionRate}%`,
-                                    completionDetail: `${stats.completedTasks}/${stats.totalTasks} 项`,
+                                    completionDetail: stats.completionDetail,
+                                    ...(stats.elapsedDays !== undefined ? { elapsedDays: stats.elapsedDays } : {}),
                                 }}
                                 dailyFocus={stats.dailyFocus}
                                 tagDistribution={stats.tagDistribution}
