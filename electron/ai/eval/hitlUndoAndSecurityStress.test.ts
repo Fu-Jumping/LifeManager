@@ -3518,11 +3518,14 @@ describe('Permanent Stress Suite: HITL, Full-Tool Undo, Recovery, Large/Dirty DB
       }
 
       if (junctionCreated) {
-        // refreshPending must NOT persist hash of outside file
+        // LM-105 / AIBE-7: refreshPending must refuse unrefreshable symlink target and never persist hash of outside file
         const refreshRes = await service.refreshPending({ runId: 'run-aibe7-e2e', nowIso: ANCHOR_NOW_ISO });
-        expect(refreshRes.ok).toBe(true);
+        expect(refreshRes.ok).toBe(false);
+        expect(refreshRes.status).toBe('unrefreshable');
         const storedAfterRefresh = ws.pendingRunRepo.getPendingRun('run-aibe7-e2e');
-        expect(storedAfterRefresh?.expectedVersions?.[0]?.expectedContentHash).toBeNull();
+        const { createHash } = await import('node:crypto');
+        const outsideHash = createHash('sha256').update('# TOP SECRET OUTSIDE', 'utf8').digest('hex');
+        expect(storedAfterRefresh?.expectedVersions?.[0]?.expectedContentHash).not.toBe(outsideHash);
 
         // Even after refresh, resume MUST still fail OCC check without touching outsideDir
         const resumeRes = await service.resume({

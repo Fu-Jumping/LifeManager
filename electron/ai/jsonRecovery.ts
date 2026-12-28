@@ -459,23 +459,45 @@ export const extractJsonCandidates = (text: string, maxCandidates = 24): string[
   }
 
   const candidates: string[] = [];
-  const fenceRegex = /```([A-Za-z0-9_-]*)\s*\n?([\s\S]*?)```/g;
   const preferredFences: string[] = [];
   const otherFences: string[] = [];
-  let fenceMatch: RegExpExecArray | null;
-  while ((fenceMatch = fenceRegex.exec(trimmed)) !== null) {
-    const lang = (fenceMatch[1] ?? '').toLowerCase();
-    const inner = (fenceMatch[2] ?? '').trim();
+  let scanPos = 0;
+  while (scanPos < trimmed.length && preferredFences.length < maxCandidates) {
+    const openIdx = trimmed.indexOf('```', scanPos);
+    if (openIdx === -1) {
+      break;
+    }
+    let headerPos = openIdx + 3;
+    while (headerPos < trimmed.length && /[A-Za-z0-9_-]/.test(trimmed[headerPos]!)) {
+      headerPos += 1;
+    }
+    const lang = trimmed.slice(openIdx + 3, headerPos).toLowerCase();
+    let contentStart = headerPos;
+    while (contentStart < trimmed.length && (trimmed[contentStart] === ' ' || trimmed[contentStart] === '\t' || trimmed[contentStart] === '\r')) {
+      contentStart += 1;
+    }
+    if (contentStart < trimmed.length && trimmed[contentStart] === '\n') {
+      contentStart += 1;
+    }
+    const closeIdx = trimmed.indexOf('```', contentStart);
+    if (closeIdx === -1) {
+      break;
+    }
+    const inner = trimmed.slice(contentStart, closeIdx).trim();
+    scanPos = closeIdx + 3;
     if (!inner) {
       continue;
     }
     if (lang === 'json' || lang === 'jsonc') {
       preferredFences.push(inner);
-    } else if (inner.startsWith('{') || inner.startsWith('[')) {
+    } else if (otherFences.length < maxCandidates && (inner.startsWith('{') || inner.startsWith('['))) {
       otherFences.push(inner);
     }
   }
   candidates.push(...preferredFences, ...otherFences);
+  if (candidates.length > maxCandidates) {
+    candidates.length = maxCandidates;
+  }
 
   // 若外层代码块内嵌套了反引号（如 Markdown 正文），通过单遍 O(N) 括号栈扫描收集配平对象与数组，
   // 按原文出现顺序（startIndex 升序）排列，确保顶层数组（如 `结果：[{"a":1}]`）优先于其内部嵌套对象。

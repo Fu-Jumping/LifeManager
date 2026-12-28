@@ -7,6 +7,13 @@ import type {
 } from '../../../../src/types';
 
 const MAX_SLEEP_LATENCY_MINUTES = 360;
+const MAX_SLEEP_MEMO_CHARS = 200;
+const MAX_SLEEP_NAPS = 12;
+
+const clockToMinutes = (clock: string): number => {
+  const [hh, mm] = clock.split(':').map(Number);
+  return hh! * 60 + mm!;
+};
 import { containsSensitiveCredential } from '../../memory/memoryGuards';
 import type { ExpectedVersionRef } from '../hitlGate';
 import {
@@ -128,10 +135,16 @@ export const createSleepWriteTools = (
       if (rawMemo !== undefined && rawMemo !== null && typeof rawMemo !== 'string') {
         return { ok: false, error: 'memo/note 必须为字符串或 null' };
       }
+      if (typeof rawMemo === 'string' && rawMemo.trim().length > MAX_SLEEP_MEMO_CHARS) {
+        return { ok: false, error: `memo/note 不能超过 ${MAX_SLEEP_MEMO_CHARS} 个字符` };
+      }
       const naps: Array<Omit<SleepNapSession, 'id'>> = [];
       if (args.naps !== undefined) {
         if (!Array.isArray(args.naps)) {
           return { ok: false, error: 'naps 必须为数组' };
+        }
+        if (args.naps.length > MAX_SLEEP_NAPS) {
+          return { ok: false, error: `单日午睡记录最多支持 ${MAX_SLEEP_NAPS} 段` };
         }
         for (const nap of args.naps) {
           if (!isPlainRecord(nap)) {
@@ -142,14 +155,23 @@ export const createSleepWriteTools = (
           if (!napStart || !napEnd) {
             return { ok: false, error: 'naps 条目必须包含有效的 startTime 与 endTime' };
           }
-          if (napStart === napEnd) {
-            return { ok: false, error: 'naps 条目的 startTime 与 endTime 不能相同' };
+          const startMin = clockToMinutes(napStart);
+          const endMin = clockToMinutes(napEnd);
+          if (endMin <= startMin) {
+            return { ok: false, error: 'naps 条目的 endTime 必须晚于 startTime' };
           }
+          const spanMinutes = endMin - startMin;
           const napDuration = nap.duration !== undefined && nap.duration !== null
             ? Number(nap.duration)
-            : computeClockDurationMinutes(napStart, napEnd);
-          if (!Number.isFinite(napDuration) || napDuration <= 0 || napDuration > 360) {
-            return { ok: false, error: 'naps 单次午睡时长须在 1 到 360 分钟之间（请检查 startTime 是否早于 endTime）' };
+            : spanMinutes;
+          if (!Number.isFinite(napDuration) || napDuration <= 0 || napDuration > 360 || napDuration > spanMinutes) {
+            return { ok: false, error: 'naps 单次午睡时长须在 1 到 360 分钟之间且不能超过起止时间跨度' };
+          }
+          if (nap.note !== undefined && nap.note !== null && typeof nap.note !== 'string') {
+            return { ok: false, error: 'naps 条目的 note 必须为字符串' };
+          }
+          if (typeof nap.note === 'string' && nap.note.trim().length > MAX_SLEEP_MEMO_CHARS) {
+            return { ok: false, error: `naps 条目的 note 不能超过 ${MAX_SLEEP_MEMO_CHARS} 个字符` };
           }
           naps.push({
             startTime: napStart,
@@ -569,26 +591,36 @@ export const createSleepWriteTools = (
         let quality: SleepQuality | undefined;
         let percentageScoreNote: string | undefined;
         if (item.quality !== undefined && item.quality !== null) {
-          const parsedQuality = Number(item.quality);
-          if (!Number.isFinite(parsedQuality)) {
+          if (typeof item.quality !== 'number' || !Number.isFinite(item.quality)) {
             return { ok: false, error: '睡眠质量必须是 1 到 5 之间的有效数字（或 11–100 百分制评分）' };
           }
-          const qRes = normalizeSleepQualityInput(parsedQuality);
+          const qRes = normalizeSleepQualityInput(item.quality);
           quality = qRes.quality;
           if (qRes.originalPercentageScore !== undefined) {
             percentageScoreNote = `原睡眠评分 ${qRes.originalPercentageScore}/100（已换算为 ${qRes.quality} 星）`;
           }
         }
+        if (
+          item.tags !== undefined
+          && (!Array.isArray(item.tags) || !item.tags.every((tag) => typeof tag === 'string'))
+        ) {
+          return { ok: false, error: 'tags 必须为字符串数组' };
+        }
         const tags = Array.isArray(item.tags)
-          ? item.tags.filter((t): t is string => typeof t === 'string' && t.trim().length > 0).map((t) => t.trim())
+          ? item.tags.map((t) => t.trim()).filter(Boolean)
           : undefined;
         const rawMemo = item.memo !== undefined ? item.memo : item.note;
+        if (rawMemo !== undefined && rawMemo !== null && typeof rawMemo !== 'string') {
+          return { ok: false, error: 'memo/note 必须为字符串或 null' };
+        }
+        if (typeof rawMemo === 'string' && rawMemo.trim().length > MAX_SLEEP_MEMO_CHARS) {
+          return { ok: false, error: `memo/note 不能超过 ${MAX_SLEEP_MEMO_CHARS} 个字符` };
+        }
         const normalizedMemo: string | null | undefined = (() => {
           if (rawMemo === undefined) return percentageScoreNote;
-          if (rawMemo === null || (typeof rawMemo === 'string' && rawMemo.trim() === '')) {
+          if (rawMemo === null || rawMemo.trim() === '') {
             return percentageScoreNote ?? null;
           }
-          if (typeof rawMemo !== 'string') return undefined;
           const trimmed = rawMemo.trim();
           return percentageScoreNote && !trimmed.includes(percentageScoreNote)
             ? `${trimmed}；${percentageScoreNote}`

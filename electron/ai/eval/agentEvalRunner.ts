@@ -347,7 +347,7 @@ const runSingleTrial = async (
     const graderCtx: AgentEvalGraderContext = {
       ...executionCtx,
       allToolTrace: mergeOrderedToolTrace(runResults, resumeResults),
-      auditLogs: memoryRepo.listAuditLogs({ limit: 500 }),
+      auditLogs: memoryRepo.listAuditLogs({ limit: 500, excludeRedactedHistory: false }),
     };
 
     const grade = await evalCase.grader(graderCtx);

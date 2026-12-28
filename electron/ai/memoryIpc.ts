@@ -634,10 +634,10 @@ export const createAIMemoryService = (
         dbData: getDbSnapshot(),
         memoryRepo: repo,
         ...(typeof safeReq?.lookbackDays === 'number' && Number.isFinite(safeReq.lookbackDays)
-          ? { lookbackDays: safeReq.lookbackDays }
+          ? { lookbackDays: Math.min(3650, Math.max(1, Math.trunc(safeReq.lookbackDays))) }
           : {}),
         ...(typeof safeReq?.decayAfterDays === 'number' && Number.isFinite(safeReq.decayAfterDays)
-          ? { decayAfterDays: safeReq.decayAfterDays }
+          ? { decayAfterDays: Math.min(3650, Math.max(1, Math.trunc(safeReq.decayAfterDays))) }
           : {}),
         nowIso,
         shouldAbort: () => {

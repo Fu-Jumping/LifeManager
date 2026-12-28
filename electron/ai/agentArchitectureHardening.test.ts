@@ -1862,4 +1862,82 @@ describe('Agent Deep Hardening & Uncovered Tools Regressions (Round 2)', () => {
     // Week 17 (2026-12-28): outside clamped 16-week semester -> no longer unbounded
     expect(resolveScheduledCoursesForDate(db, '2026-12-28')).toHaveLength(0);
   });
+
+  it('LM-105: refreshPendingAgentRun returns unrefreshable for oversized/denied/non-file note targets while refreshForPending stays non-throwing', async () => {
+    const notesRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'lm-lm105-'));
+    try {
+      await fs.mkdir(path.join(notesRoot, 'subdir'), { recursive: true });
+      const occ = createOccVersionService({
+        getSnapshot: () => makeDbHarness().getDb(),
+        resolveNotesRoot: async () => notesRoot,
+        getMemoryRepo: () => null,
+      });
+
+      const refreshedDir = await occ.refreshForPending([
+        { collection: 'notes', entityId: 'subdir', notePath: 'subdir', expectedContentHash: 'old' },
+      ]);
+      expect(refreshedDir[0]).toMatchObject({
+        expectedContentHash: null,
+        unrefreshableReason: 'not_file',
+      });
+
+      const saved = {
+        runId: 'run-lm105',
+        sessionId: 'sess-lm105',
+        assistantMessageId: 'msg-lm105',
+        status: 'awaiting_approval' as const,
+        idempotencyKey: 'idem-lm105',
+        expectedVersions: [{ collection: 'notes', entityId: 'subdir', notePath: 'subdir', expectedContentHash: 'old' }],
+        stateJson: JSON.stringify({
+          step: 0,
+          inputContext: {
+            sessionId: 'sess-lm105',
+            assistantMessageId: 'msg-lm105',
+            input: '修改笔记',
+            route: 'agent_loop',
+            emotionLevel: 'neutral',
+            circadianWindow: 'morning',
+          },
+          pendingActions: [{
+            toolCallId: 'c1',
+            toolName: 'notes.update_note',
+            riskTier: 'tier_b',
+            label: '更新笔记',
+            summary: '更新笔记',
+            args: { relativePath: 'subdir', content: 'x' },
+            expectedVersions: [{ collection: 'notes', entityId: 'subdir', notePath: 'subdir', expectedContentHash: 'old' }],
+            idempotencyKey: 'idem-lm105',
+          }],
+          messagesBeforePausedTools: [],
+          pausedAssistantMessage: { role: 'assistant', content: '' },
+          alreadyExecutedToolMessages: [],
+          toolTrace: [],
+          usageSummary: { promptTokens: 0, completionTokens: 0, cachedInputTokens: 0, steps: 0, durationMs: 0 },
+          recentCallSignatures: [],
+        }),
+        expiresAt: '2099-01-01T00:00:00.000Z',
+        createdAt: NOW,
+        updatedAt: NOW,
+      };
+      const { refreshPendingAgentRun } = await import('./agent/checkpointLifecycle');
+      const refreshRes = await refreshPendingAgentRun(
+        { runId: 'run-lm105', nowIso: NOW },
+        {
+          pendingRunRepo: {
+            expireStaleRuns: () => 0,
+            getPendingRun: () => saved,
+            savePendingRun: () => saved,
+            listPendingRuns: () => [saved],
+            transitionRunStatus: () => ({ transitioned: false, reason: 'status_mismatch' as const }),
+            purgeExpiredRuns: () => 0,
+          } as never,
+          refreshExpectedVersions: (versions) => occ.refreshForPending(versions),
+        },
+      );
+      expect(refreshRes.ok).toBe(false);
+      expect(refreshRes.status).toBe('unrefreshable');
+    } finally {
+      await fs.rm(notesRoot, { recursive: true, force: true });
+    }
+  });
 });

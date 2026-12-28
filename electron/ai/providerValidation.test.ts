@@ -733,4 +733,41 @@ describe('AI provider validation', () => {
     expect(byteStrRes.error?.code).toBe('bad-request');
     expect(byteStrRes.error?.message).toContain('非英文');
   });
+
+  it('LM-106: fetchWithPinnedDns connects via pinned IP and does not auto-follow 302 redirects', async () => {
+    const http = await import('node:http');
+    const { fetchWithPinnedDns } = await import('./networkSafety');
+    const server = http.createServer((req, res) => {
+      if (req.url === '/redirect') {
+        res.statusCode = 302;
+        res.setHeader('Location', 'http://127.0.0.1:1/never-follow');
+        res.end('redirect');
+        return;
+      }
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify({ host: req.headers.host ?? '' }));
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const port = (server.address() as { port: number }).port;
+    try {
+      const okRes = await fetchWithPinnedDns(
+        `http://pinned.local:${port}/ok`,
+        { method: 'GET' },
+        [{ address: '127.0.0.1', family: 4 }],
+      );
+      expect(okRes.status).toBe(200);
+      const data = await okRes.json() as { host: string };
+      expect(data.host).toBe(`pinned.local:${port}`);
+
+      const redirRes = await fetchWithPinnedDns(
+        `http://pinned.local:${port}/redirect`,
+        { method: 'GET' },
+        [{ address: '127.0.0.1', family: 4 }],
+      );
+      expect(redirRes.status).toBe(302);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
 });

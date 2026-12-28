@@ -16,7 +16,6 @@ import type {
   WeeklyReview,
 } from '../../../../src/types';
 import { containsSensitiveCredential } from '../../memory/memoryGuards';
-import { runWithReflectionLock } from '../../reflectionLock';
 import {
   addDaysIso,
   appendTextBlock,
@@ -918,23 +917,19 @@ export const createJournalWriteTools = (
           runId?: string;
           signal?: AbortSignal;
         }) => Promise<unknown>;
-        const locked = await runWithReflectionLock(() =>
-          generateFn({
-            weekStart,
-            weekEnd,
-            ...(userRequest ? { userRequest } : {}),
-            ...(excludedDomains.length > 0 ? { excludedDomains } : {}),
-            ...(ctx.runId ? { runId: ctx.runId } : {}),
-            ...(ctx.signal ? { signal: ctx.signal } : {}),
-          }),
-        );
-        if (locked && typeof locked === 'object' && 'busy' in locked && locked.busy === true) {
+        const generated = await generateFn({
+          weekStart,
+          weekEnd,
+          ...(userRequest ? { userRequest } : {}),
+          ...(excludedDomains.length > 0 ? { excludedDomains } : {}),
+          ...(ctx.signal ? { signal: ctx.signal } : {}),
+        });
+        if (generated && typeof generated === 'object' && 'busy' in generated && generated.busy === true) {
           return {
             ok: false,
             outcome: blockedOutcome('error', '正在生成回顾信，请稍候再试。', true),
           };
         }
-        const generated = locked;
         if (!isPlainRecord(generated)) {
           return {
             ok: false,

@@ -808,3 +808,57 @@ export const buildMemoryTailContext = (input: BuildMemoryTailContextInput): stri
 
   return assembled;
 };
+
+/**
+ * 判断既有记忆是否与指定基础槽位属于同一事实槽位（兼容带或不带 `slot:` 标签的历史记忆）。
+ */
+export const isSameBaseSlotItem = (
+  oldItem: Pick<import('../../storage/agentMemoryRepository').MemoryItemWithProvenance, 'tags' | 'title' | 'content'>,
+  baseSlotKey: string,
+  _domain?: string,
+): boolean => {
+  if (
+    oldItem.tags.includes(`slot:${baseSlotKey}`)
+    || oldItem.tags.some((tag) => tag.startsWith(`slot:${baseSlotKey}:`))
+  ) {
+    return true;
+  }
+  const oldText = `${oldItem.title} ${oldItem.content} ${oldItem.tags.join(' ')}`;
+  switch (baseSlotKey) {
+    case 'preferred_name':
+      return /(?:称呼|叫我|昵称|preferred_name)/iu.test(oldText);
+    case 'communication_style':
+      return /(?:沟通|回复|回答).*(?:风格|偏好|简短|简洁|分点|结论|emoji|表情)/iu.test(oldText);
+    case 'sleep_target':
+      return (
+        /(?:入睡|睡觉|上床|熄灯|就寝|sleep_target|bedtime)/iu.test(oldText) &&
+        !/(?:起床|早起|醒来|wake_target|wake\s*up)/iu.test(oldText)
+      );
+    case 'wake_target':
+      return (
+        /(?:起床|早起|醒来|wake_target|wake\s*up)/iu.test(oldText) &&
+        !/(?:入睡|睡觉|上床|熄灯|就寝|sleep_target|bedtime)/iu.test(oldText)
+      );
+    case 'caffeine_habit':
+      return /(?:咖啡|拿铁|美式|摩卡|卡布|咖啡因|奶茶|绿茶|红茶|乌龙茶|caffeine|coffee|latte)/iu.test(
+        oldText,
+      );
+    case 'diet_allergies':
+      return /(?:过敏|不耐受|allergy|lactose)/iu.test(oldText);
+    case 'diet_preference':
+      return (
+        /(?:饮食偏好|忌口|不吃|素食|控糖|戒糖|少油|少盐)/u.test(oldText) &&
+        !/(?:过敏|不耐受)/u.test(oldText)
+      );
+    case 'current_focus':
+      return /(?:当前重点|重点目标|备考|考研|考公|雅思|托福|六级|四级|毕业论文|毕设)/u.test(oldText);
+    case 'study_peak_hours':
+      return /(?:高效学习|高效专注|效率最高|study_peak_hours)/iu.test(oldText);
+    case 'hydration_target':
+      return /(?:喝水|饮水|hydration)/iu.test(oldText);
+    case 'exercise_routine':
+      return /(?:运动习惯|跑步|慢跑|游泳|骑行|健身|拉伸|瑜伽)/u.test(oldText);
+    default:
+      return false;
+  }
+};

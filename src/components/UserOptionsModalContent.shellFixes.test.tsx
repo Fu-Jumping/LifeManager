@@ -36,7 +36,13 @@ vi.mock('../services/db', async () => {
 
 vi.mock('./settings/UserOptionsDisplayTab', () => ({ default: () => <div data-testid="mock-display-tab" /> }));
 vi.mock('./settings/UserOptionsFocusTab', () => ({ default: () => <div data-testid="mock-focus-tab" /> }));
-vi.mock('./settings/UserOptionsAboutTab', () => ({ default: () => <div data-testid="mock-about-tab" /> }));
+vi.mock('./settings/UserOptionsAboutTab', () => ({
+  default: ({ onResetDefaults }: { onResetDefaults?: () => void }) => (
+    <div data-testid="mock-about-tab">
+      <button type="button" onClick={onResetDefaults}>恢复默认设置</button>
+    </div>
+  ),
+}));
 
 vi.setConfig({ testTimeout: SLOW_AI_SETTINGS_TEST_TIMEOUT_MS });
 
@@ -398,5 +404,25 @@ describe('UserOptionsModalContent shell fixes (SHELL-04/05/06/07)', () => {
     await waitFor(() => {
       expect(screen.getByText('已验证连接正常')).toBeInTheDocument();
     });
+  });
+
+  it('LM-124 (Q4): explicitly lists reset items and preserved items inside the reset-defaults confirmation modal', async () => {
+    render(
+      <AntdApp>
+        <UserOptionsModalContent visible onClose={() => undefined} initialTab="data" />
+      </AntdApp>,
+    );
+
+    const resetBtn = await screen.findByRole('button', { name: /恢复默认设置/ });
+    fireEvent.click(resetBtn);
+
+    const modal = await screen.findByTestId('settings-reset-defaults-modal');
+    expect(modal).toHaveTextContent('头像、昵称、签名、自定义问候语');
+    expect(modal).toHaveTextContent('应用锁定黑白名单与解锁规则');
+    expect(modal).toHaveTextContent('伴侣设定');
+    expect(modal).toHaveTextContent('饮水目标');
+    expect(modal).toHaveTextContent('每日总结栏目开关');
+    expect(modal).toHaveTextContent('以下内容会被保留');
+    expect(modal).toHaveTextContent('已保存的 API 密钥');
   });
 });

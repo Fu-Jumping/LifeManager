@@ -563,7 +563,34 @@ export const readNotesMetaFromRoot = async (root: string): Promise<NotesLibraryM
   return detail.meta;
 };
 
-export const writeNotesMetaToRoot = async (
+const metaWriteQueues = new Map<string, Promise<void>>();
+
+const getMetaQueueKey = (root: string): string => {
+  const resolved = path.resolve(root);
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+};
+
+const withNotesMetaWriteLock = async <T>(root: string, task: () => Promise<T>): Promise<T> => {
+  const queueKey = getMetaQueueKey(root);
+  const previous = metaWriteQueues.get(queueKey) ?? Promise.resolve();
+  let release!: () => void;
+  const current = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const chained = previous.then(() => current, () => current);
+  metaWriteQueues.set(queueKey, chained);
+  await previous.catch(() => undefined);
+  try {
+    return await task();
+  } finally {
+    release();
+    if (metaWriteQueues.get(queueKey) === chained) {
+      metaWriteQueues.delete(queueKey);
+    }
+  }
+};
+
+const writeNotesMetaToRootUnlocked = async (
   root: string,
   meta: NotesLibraryMeta,
 ): Promise<void> => {
@@ -573,18 +600,24 @@ export const writeNotesMetaToRoot = async (
   );
 };
 
+export const writeNotesMetaToRoot = async (
+  root: string,
+  meta: NotesLibraryMeta,
+): Promise<void> => withNotesMetaWriteLock(root, () => writeNotesMetaToRootUnlocked(root, meta));
+
 export const writeMergedNotesMetaToRoot = async (
   root: string,
   patch: { version?: 1; docs?: Record<string, NoteMetaEntry | null | undefined> },
-): Promise<NotesLibraryMeta> => {
-  const detail = await readNotesMetaDetailedFromRoot(root);
-  if (detail.status === 'unreadable') {
-    throw createNotesError('META_UNREADABLE', detail.error || '读取笔记标签配置失败');
-  }
-  const merged = mergeNotesMeta(detail.meta, patch);
-  await atomicWriteFileSafe(getNotesMetaPath(root), JSON.stringify(merged, null, 2));
-  return merged;
-};
+): Promise<NotesLibraryMeta> =>
+  withNotesMetaWriteLock(root, async () => {
+    const detail = await readNotesMetaDetailedFromRoot(root);
+    if (detail.status === 'unreadable') {
+      throw createNotesError('META_UNREADABLE', detail.error || '读取笔记标签配置失败');
+    }
+    const merged = mergeNotesMeta(detail.meta, patch);
+    await atomicWriteFileSafe(getNotesMetaPath(root), JSON.stringify(merged, null, 2));
+    return merged;
+  });
 
 const isConfirmedMissingFsError = (error: unknown): boolean => {
   const code = (error as { code?: unknown } | null)?.code;
@@ -637,88 +670,91 @@ const collectFileRelKeysFromTree = (root: string, nodes: readonly FileNode[], ou
 export const pruneStaleNotesMetaAfterScan = async (
   root: string,
   scannedRelKeys: ReadonlySet<string>,
-): Promise<{ prunedKeys: string[] }> => {
-  const meta = await readExistingNotesMeta(root);
-  if (!meta) return { prunedKeys: [] };
+): Promise<{ prunedKeys: string[] }> =>
+  withNotesMetaWriteLock(root, async () => {
+    const meta = await readExistingNotesMeta(root);
+    if (!meta) return { prunedKeys: [] };
 
-  const entries = Object.entries(meta.docs);
-  if (entries.length === 0) return { prunedKeys: [] };
+    const entries = Object.entries(meta.docs);
+    if (entries.length === 0) return { prunedKeys: [] };
 
-  const prunedKeys: string[] = [];
-  const nextDocs: Record<string, NoteMetaEntry> = {};
+    const prunedKeys: string[] = [];
+    const nextDocs: Record<string, NoteMetaEntry> = {};
 
-  for (const [key, entry] of entries) {
-    const normalizedKey = toNormalizedMetaKey(key);
-    if (scannedRelKeys.has(normalizedKey)) {
-      nextDocs[key] = entry;
-      continue;
+    for (const [key, entry] of entries) {
+      const normalizedKey = toNormalizedMetaKey(key);
+      if (scannedRelKeys.has(normalizedKey)) {
+        nextDocs[key] = entry;
+        continue;
+      }
+      const confirmedMissing = await isConfirmedMissingNoteInRoot(root, key);
+      if (confirmedMissing) {
+        prunedKeys.push(key);
+      } else {
+        nextDocs[key] = entry;
+      }
     }
-    const confirmedMissing = await isConfirmedMissingNoteInRoot(root, key);
-    if (confirmedMissing) {
-      prunedKeys.push(key);
-    } else {
-      nextDocs[key] = entry;
+
+    if (prunedKeys.length > 0) {
+      await writeNotesMetaToRootUnlocked(root, { version: 1, docs: nextDocs });
     }
-  }
 
-  if (prunedKeys.length > 0) {
-    await writeNotesMetaToRoot(root, { version: 1, docs: nextDocs });
-  }
-
-  return { prunedKeys };
-};
+    return { prunedKeys };
+  });
 
 export const migrateNotesMetaOnPathChange = async (
   root: string,
   oldAbsPath: string,
   newAbsPath: string,
-): Promise<void> => {
-  const meta = await readExistingNotesMeta(root);
-  if (!meta) return;
+): Promise<void> =>
+  withNotesMetaWriteLock(root, async () => {
+    const meta = await readExistingNotesMeta(root);
+    if (!meta) return;
 
-  let changed = false;
-  const nextDocs: Record<string, NoteMetaEntry> = {};
-  for (const [key, entry] of Object.entries(meta.docs)) {
-    const resolvedKey = path.resolve(root, key);
-    if (isSameResolvedPath(resolvedKey, oldAbsPath)) {
-      nextDocs[path.relative(root, newAbsPath)] = entry;
-      changed = true;
-    } else if (isNestedPath(resolvedKey, oldAbsPath)) {
-      const relocatedAbs = path.join(newAbsPath, path.relative(oldAbsPath, resolvedKey));
-      nextDocs[path.relative(root, relocatedAbs)] = entry;
-      changed = true;
-    } else {
-      nextDocs[key] = entry;
+    let changed = false;
+    const nextDocs: Record<string, NoteMetaEntry> = {};
+    for (const [key, entry] of Object.entries(meta.docs)) {
+      const resolvedKey = path.resolve(root, key);
+      if (isSameResolvedPath(resolvedKey, oldAbsPath)) {
+        nextDocs[path.relative(root, newAbsPath)] = entry;
+        changed = true;
+      } else if (isNestedPath(resolvedKey, oldAbsPath)) {
+        const relocatedAbs = path.join(newAbsPath, path.relative(oldAbsPath, resolvedKey));
+        nextDocs[path.relative(root, relocatedAbs)] = entry;
+        changed = true;
+      } else {
+        nextDocs[key] = entry;
+      }
     }
-  }
 
-  if (changed) {
-    await writeNotesMetaToRoot(root, { version: 1, docs: nextDocs });
-  }
-};
+    if (changed) {
+      await writeNotesMetaToRootUnlocked(root, { version: 1, docs: nextDocs });
+    }
+  });
 
 export const cleanupNotesMetaOnDelete = async (
   root: string,
   deletedAbsPath: string,
-): Promise<void> => {
-  const meta = await readExistingNotesMeta(root);
-  if (!meta) return;
+): Promise<void> =>
+  withNotesMetaWriteLock(root, async () => {
+    const meta = await readExistingNotesMeta(root);
+    if (!meta) return;
 
-  let changed = false;
-  const nextDocs: Record<string, NoteMetaEntry> = {};
-  for (const [key, entry] of Object.entries(meta.docs)) {
-    const resolvedKey = path.resolve(root, key);
-    if (isSameResolvedPath(resolvedKey, deletedAbsPath) || isNestedPath(resolvedKey, deletedAbsPath)) {
-      changed = true;
-      continue;
+    let changed = false;
+    const nextDocs: Record<string, NoteMetaEntry> = {};
+    for (const [key, entry] of Object.entries(meta.docs)) {
+      const resolvedKey = path.resolve(root, key);
+      if (isSameResolvedPath(resolvedKey, deletedAbsPath) || isNestedPath(resolvedKey, deletedAbsPath)) {
+        changed = true;
+        continue;
+      }
+      nextDocs[key] = entry;
     }
-    nextDocs[key] = entry;
-  }
 
-  if (changed) {
-    await writeNotesMetaToRoot(root, { version: 1, docs: nextDocs });
-  }
-};
+    if (changed) {
+      await writeNotesMetaToRootUnlocked(root, { version: 1, docs: nextDocs });
+    }
+  });
 
 const getSearchExcerpt = (content: string, matchIndex: number): string => {
   if (!content.trim()) return '空白笔记';

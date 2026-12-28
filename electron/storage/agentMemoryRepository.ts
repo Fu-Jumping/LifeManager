@@ -9,7 +9,7 @@
  *   `superseded_by`，保留演化历史与出处；用户一键遗忘则单事务物理级联删除主体、出处与 FTS 索引。
  * - 混合重排检索：`0.50 * normalizedRelevance + 0.20 * recency + 0.15 * importanceNorm + 0.15 * confidence`。
  */
-import { randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import {
   buildFtsMatchQuery,
@@ -1245,6 +1245,47 @@ export const createAgentMemoryRepository = (
     return execute();
   };
 
+  const computeForgetSuppressionStub = (item: MemoryItemWithProvenance): {
+    redacted: true;
+    salt: string;
+    suppressionHashes: {
+      domainTitle?: string;
+      content?: string;
+      slotValueHashes?: string[];
+    };
+  } => {
+    const salt = randomBytes(16).toString('hex');
+    const hashValue = (raw: string): string =>
+      createHash('sha256').update(`${salt}:${raw}`, 'utf8').digest('hex');
+    const trimmedContent = item.content.trim();
+    const slotTags = item.tags.filter((tag) => tag.startsWith('slot:'));
+    const valueCandidates = new Set<string>();
+    for (const tag of item.tags) {
+      if (!tag.startsWith('slot:') && tag.trim().length > 0) {
+        valueCandidates.add(tag.trim());
+      }
+    }
+    const clockMatches = trimmedContent.match(/\b\d{1,2}:\d{2}\b/g) ?? [];
+    for (const clock of clockMatches) {
+      valueCandidates.add(clock);
+    }
+    const slotValueHashes: string[] = [];
+    for (const slotTag of slotTags) {
+      for (const candidate of valueCandidates) {
+        slotValueHashes.push(hashValue(`sv:${slotTag}\u0000${candidate}`));
+      }
+    }
+    return {
+      redacted: true,
+      salt,
+      suppressionHashes: {
+        ...(item.domain || item.title ? { domainTitle: hashValue(`dt:${item.domain}\u0000${item.title}`) } : {}),
+        ...(trimmedContent ? { content: hashValue(`c:${trimmedContent}`) } : {}),
+        ...(slotValueHashes.length > 0 ? { slotValueHashes } : {}),
+      },
+    };
+  };
+
   const forgetMemoryItem = (
     id: string,
     reasonOrOptions?: ForgetMemoryOptions,
@@ -1264,15 +1305,19 @@ export const createAgentMemoryRepository = (
       db.prepare('DELETE FROM "memory_items_fts" WHERE memory_id = ?').run(id);
       db.prepare('DELETE FROM "memory_provenance" WHERE memory_id = ?').run(id);
       db.prepare('DELETE FROM "memory_items" WHERE id = ?').run(id);
+      // Q3（LM-109）：清除该记忆此前的明文审计记录，仅保留不含原文的脱敏记录与单向抑制哈希。
+      db.prepare('DELETE FROM "memory_audit_log" WHERE target_table = ? AND target_id = ?')
+        .run('memory_items', id);
 
+      const redactedStub = computeForgetSuppressionStub(existing);
       writeAudit({
         targetTable: 'memory_items',
         targetId: id,
         action: 'forget',
         actor: resolvedOptions.actor ?? 'user',
-        before: existing,
-        after: null,
-        reason: resolvedOptions.reason ?? 'User requested forget',
+        before: null,
+        after: redactedStub,
+        reason: '已彻底遗忘（原文已脱敏）',
         createdAt: nowIso,
       });
 
@@ -1724,7 +1769,8 @@ export const createAgentMemoryRepository = (
       clauses.push('created_at >= ?');
       params.push(options.sinceIso.trim());
     }
-    if (options?.excludeRedactedHistory) {
+    // Q3（LM-109）：审计查询默认隐藏已删/脱敏历史；仅内部防复抽等调用方显式传 excludeRedactedHistory: false 时返回。
+    if (options?.excludeRedactedHistory !== false) {
       clauses.push(`NOT EXISTS (
         SELECT 1 FROM "memory_audit_log" AS red
         WHERE red.target_table = "memory_audit_log".target_table

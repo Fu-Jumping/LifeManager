@@ -353,9 +353,16 @@ describe('memoryTools', () => {
     });
     expect(memoryRepo.getMemoryItem(added.id)).toBeNull();
 
+    expect(
+      memoryRepo.listAuditLogs({
+        targetTable: 'memory_items',
+        targetId: added.id,
+      }),
+    ).toEqual([]);
     const audits = memoryRepo.listAuditLogs({
       targetTable: 'memory_items',
       targetId: added.id,
+      excludeRedactedHistory: false,
     });
     expect(audits[0]).toMatchObject({
       action: 'forget',

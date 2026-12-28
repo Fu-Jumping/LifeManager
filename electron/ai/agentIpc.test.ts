@@ -1114,7 +1114,11 @@ describe('agentIpc integration (real SQLite v2 + real notes workspace)', () => {
       expect(resumed.status).toBe('completed');
       expect(memoryRepo.getMemoryItem(target.id)).toBeNull();
 
-      const logs = memoryRepo.listAuditLogs({ targetId: target.id });
+      expect(memoryRepo.listAuditLogs({ targetId: target.id })).toEqual([]);
+      const logs = memoryRepo.listAuditLogs({
+        targetId: target.id,
+        excludeRedactedHistory: false,
+      });
       expect(logs.some((entry) => entry.action === 'forget')).toBe(true);
     } finally {
       store.close();
@@ -2084,6 +2088,39 @@ describe('agentIpc integration (real SQLite v2 + real notes workspace)', () => {
       releaseFirst?.();
       await slowPromise;
     } finally {
+      store.close();
+    }
+  });
+
+  it('LM-103: rejects oversized input and malformed maxSteps/nowIso/activeViewContext via IPC validation', async () => {
+    resetIpcSenderRegistryForTests();
+    setIpcSenderGuardBypassForTests(true);
+    const { store } = await setupRealEnvironment();
+    try {
+      setupAIAgent();
+      const runHandler = handlers.get(AI_AGENT_IPC_CHANNELS.run);
+      expect(runHandler).toBeDefined();
+
+      const base = {
+        sessionId: 's-1',
+        assistantMessageId: 'm-1',
+        providerPreset: 'openai',
+        input: '你好',
+      };
+      const tooLong = await runHandler!({}, { ...base, input: 'a'.repeat(100_001) }) as { ok: boolean; error?: { code?: string } };
+      expect(tooLong.ok).toBe(false);
+      expect(tooLong.error?.code).toBe('invalid_input');
+
+      const badSteps = await runHandler!({}, { ...base, maxSteps: Number.POSITIVE_INFINITY }) as { ok: boolean; error?: { code?: string } };
+      expect(badSteps.ok).toBe(false);
+
+      const badNow = await runHandler!({}, { ...base, nowIso: 'invalid-date' }) as { ok: boolean; error?: { code?: string } };
+      expect(badNow.ok).toBe(false);
+
+      const badView = await runHandler!({}, { ...base, activeViewContext: { route: 123 } }) as { ok: boolean; error?: { code?: string } };
+      expect(badView.ok).toBe(false);
+    } finally {
+      resetIpcSenderRegistryForTests();
       store.close();
     }
   });

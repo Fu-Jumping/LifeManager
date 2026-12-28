@@ -530,4 +530,12 @@ describe('Batch 1B M4 — AUD-023 scoped tokens/auth, AUD-025 startup timeout/ki
       vi.useRealTimers();
     }
   });
+
+  it('LM-123: validates clientId, scope, and allowedGroups in rotateClientToken', () => {
+    const auth = createBridgeAuthManager();
+    expect(() => auth.rotateClientToken('   ')).toThrow();
+    expect(() => auth.rotateClientToken('codex', { scope: 'super_admin' as never })).toThrow();
+    expect(() => auth.rotateClientToken('codex', { allowedGroups: ['invalid_group' as never] })).toThrow();
+    expect(auth.revokeClientToken('x'.repeat(129))).toBe(false);
+  });
 });

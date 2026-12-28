@@ -14,12 +14,14 @@ import * as electron from 'electron';
 import { getSharedConfigStore } from '../safeStore';
 import { assertMainWindowSender } from '../ipcSenderGuard';
 import {
+  fetchWithPinnedDns,
   formatSafeErrorSnippet,
   isRedirectStatus,
   readBoundedJson,
   readBoundedText,
   resolveAndAssertSafeUrl,
   type HostLookupFn,
+  type ResolvedHostAddress,
 } from './networkSafety';
 
 const MAX_WEB_SEARCH_BYTES = 2 * 1024 * 1024;
@@ -282,9 +284,10 @@ export const createAIWebSearchService = (
     }
 
     const endpoint = config.endpoint?.trim() || AI_WEB_SEARCH_DEFAULT_ENDPOINT;
+    let pinnedAddresses: readonly ResolvedHostAddress[] = [];
     if (shouldRunDnsGuard) {
       try {
-        await resolveAndAssertSafeUrl(endpoint, {
+        pinnedAddresses = await resolveAndAssertSafeUrl(endpoint, {
           mode: 'web-search',
           lookupHost: deps.lookupHost,
         });
@@ -305,21 +308,36 @@ export const createAIWebSearchService = (
     }
 
     const linked = createLinkedAbortSignal(createAbortSignal(15_000), signal);
+    const serializedBody = JSON.stringify({
+      api_key: apiKey,
+      query,
+      max_results: 5,
+    });
+    const usePinnedFetch = fetchImpl === globalThis.fetch && pinnedAddresses.length > 0;
     let payload: unknown;
     try {
-      const response = await fetchImpl(endpoint, {
-        method: 'POST',
-        redirect: 'manual',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          api_key: apiKey,
-          query,
-          max_results: 5,
-        }),
-        signal: linked.signal,
-      });
+      const response = usePinnedFetch
+        ? await fetchWithPinnedDns(
+            endpoint,
+            {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+              },
+              body: serializedBody,
+              signal: linked.signal,
+            },
+            pinnedAddresses,
+          )
+        : await fetchImpl(endpoint, {
+            method: 'POST',
+            redirect: 'manual',
+            headers: {
+              'Content-Type': 'application/json',
+            },
+            body: serializedBody,
+            signal: linked.signal,
+          });
 
       if (signal?.aborted) {
         void response.body?.cancel?.().catch(() => undefined);

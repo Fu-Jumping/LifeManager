@@ -869,6 +869,7 @@ describe('AI weekly reflection letter failure reasoning and stream gating', () =
           model: 'gpt-4.1-mini',
           currentDate: '2026-03-15',
           timezone: 'Asia/Shanghai',
+          enableStreaming: true,
           weekPack: createWeekPack({}),
         },
         {
@@ -888,6 +889,73 @@ describe('AI weekly reflection letter failure reasoning and stream gating', () =
     } finally {
       resetAIStreamBridgeForTests();
       vi.restoreAllMocks();
+    }
+  });
+
+  it('LM-108: rejects concurrent reflection calls cleanly and suppresses stream deltas when enableStreaming is false', async () => {
+    const streamDeltas: Array<{ kind: string; payload: string }> = [];
+    const { setupAIStreamBridge, resetAIStreamBridgeForTests } = await import('./streamBridge');
+    setupAIStreamBridge({
+      getWindow: () => ({
+        isDestroyed: () => false,
+        webContents: {
+          isDestroyed: () => false,
+          send: (_channel, delta) => {
+            streamDeltas.push({ kind: delta.kind, payload: String(delta.payload ?? '') });
+          },
+        },
+      }),
+    });
+
+    let releaseFirst!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    const fetchMock = vi.fn(async () => {
+      await gate;
+      return createJsonResponse(200, {
+        id: 'resp_lock',
+        output_text: JSON.stringify({
+          observations: [{ dimension: 'sleep', text: '稳步改善', dataStatus: 'sufficient', evidence: [] }],
+          suggestedAction: { title: '继续保持' },
+          lastWeekReviewComment: '',
+          encouragement: '不错。',
+        }),
+      });
+    });
+    const registry = createProviderRegistry({ fetchImpl: fetchMock as typeof fetch });
+    const req = {
+      providerPreset: 'openai' as const,
+      baseUrl: 'https://api.openai.com/v1',
+      model: 'gpt-4.1-mini',
+      currentDate: '2026-03-15',
+      timezone: 'Asia/Shanghai',
+      enableStreaming: false,
+      weekPack: createWeekPack({}),
+    };
+
+    try {
+      const firstPromise = generateReflectionLetterWithAI(req, {
+        apiKey: 'sk-openai',
+        runId: 'run-lm-108-nonstream',
+        registry,
+      });
+      const secondResult = await generateReflectionLetterWithAI(req, {
+        apiKey: 'sk-openai',
+        runId: 'run-lm-108-second',
+        registry,
+      });
+      expect(secondResult.ok).toBe(false);
+      if (!secondResult.ok) {
+        expect(secondResult.error?.message).toContain('正在生成回顾信');
+      }
+      releaseFirst();
+      const firstResult = await firstPromise;
+      expect(firstResult.ok).toBe(true);
+      expect(streamDeltas).toEqual([]);
+    } finally {
+      releaseFirst();
+      resetAIStreamBridgeForTests();
     }
   });
 });

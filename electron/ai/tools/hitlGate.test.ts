@@ -543,16 +543,19 @@ describe('hitlGate', () => {
         {
           collection: 'journals',
           entityId: '2026-12-11',
+          date: '2026-12-11',
           expectedUpdatedAt: '2026-12-11T11:00:00.000Z',
         },
         {
           collection: 'journals',
           entityId: '2026-12-12',
+          date: '2026-12-12',
           expectedUpdatedAt: null,
         },
         {
           collection: 'waterRecords',
           entityId: 'intake-1',
+          date: '2026-12-11',
           expectedUpdatedAt: '2026-12-11T08:30:00.000Z',
         },
         {
@@ -751,6 +754,34 @@ describe('hitlGate', () => {
       expect(verified.ok).toBe(false);
       if (!verified.ok) {
         expect(verified.conflicts[0]?.reason).toBe('missing_or_deleted');
+      }
+    });
+
+    it('LM-112: hashes journal mood/starred/showInLibrary when updatedAt is absent and reports missing_or_deleted on deleted hash targets', async () => {
+      const snapshot = {
+        journals: {
+          '2026-12-20': { date: '2026-12-20', lifeLog: '平静的一天', mood: '开心', starred: false, showInLibrary: true },
+        },
+      } as unknown as DBData;
+
+      const captured = captureExpectedVersions(snapshot, [
+        { collection: 'journals', entityId: 'journal:2026-12-20', date: '2026-12-20' },
+      ]);
+      expect(captured[0]?.date).toBe('2026-12-20');
+      expect(captured[0]?.expectedContentHash).toBeTruthy();
+
+      snapshot.journals['2026-12-20']!.mood = '疲惫';
+      const moodConflict = await verifyExpectedVersions({ snapshot, expectedVersions: captured });
+      expect(moodConflict.ok).toBe(false);
+      if (!moodConflict.ok) {
+        expect(moodConflict.conflicts[0]?.reason).toBe('version_mismatch');
+      }
+
+      delete snapshot.journals['2026-12-20'];
+      const missingConflict = await verifyExpectedVersions({ snapshot, expectedVersions: captured });
+      expect(missingConflict.ok).toBe(false);
+      if (!missingConflict.ok) {
+        expect(missingConflict.conflicts[0]?.reason).toBe('missing_or_deleted');
       }
     });
   });

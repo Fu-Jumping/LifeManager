@@ -92,7 +92,7 @@ const readFileWithRetry = async (filePath: string): Promise<string> => {
 const cloneValue = <T>(value: T): T => structuredClone(value);
 
 const atomicWriteJson = async (filePath: string, payload: PersistedAuditFile): Promise<void> => {
-  await atomicWriteFileSafe(filePath, JSON.stringify(payload));
+  await atomicWriteFileSafe(filePath, JSON.stringify(payload), { mode: 0o600 });
 };
 
 export const createExternalAuditStore = (

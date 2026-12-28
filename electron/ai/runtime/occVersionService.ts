@@ -145,11 +145,11 @@ export const createOccVersionService = (deps: OccVersionServiceDeps): OccVersion
         inspected = await inspectNoteForOcc(notePath);
         inspectedByPath.set(notePath, inspected);
       }
-      if (inspected.kind === 'unsafe' || inspected.kind === 'too_large') {
+      if (inspected.kind === 'unsafe' || inspected.kind === 'too_large' || inspected.kind === 'not_file') {
         preConflicts.push({
           collection: version.collection,
           entityId: version.entityId,
-          reason: inspected.reason,
+          reason: inspected.kind === 'not_file' ? 'not_file' : inspected.reason,
         });
         continue;
       }
@@ -199,13 +199,23 @@ export const createOccVersionService = (deps: OccVersionServiceDeps): OccVersion
       const isNoteTarget = version.collection === 'notes' || typeof version.notePath === 'string';
       if (isNoteTarget) {
         const notePath = version.notePath ?? version.entityId;
-        const freshHash = await readNoteContentHash(notePath);
+        const inspected = await inspectNoteForOcc(notePath);
+        const freshHash = inspected.kind === 'ok' ? inspected.hash : null;
+        const unrefreshableReason =
+          inspected.kind === 'unsafe'
+            ? inspected.reason
+            : inspected.kind === 'too_large'
+              ? inspected.reason
+              : inspected.kind === 'not_file'
+                ? 'not_file'
+                : undefined;
         refreshed.push({
           collection: version.collection,
           entityId: version.entityId,
           ...(version.notePath !== undefined ? { notePath: version.notePath } : {}),
           expectedContentHash: freshHash,
           ...(version.expectedUpdatedAt !== undefined ? { expectedUpdatedAt: freshHash } : {}),
+          ...(unrefreshableReason ? { unrefreshableReason } : {}),
         });
         continue;
       }

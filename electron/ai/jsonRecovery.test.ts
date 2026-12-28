@@ -151,4 +151,15 @@ describe('jsonRecovery', () => {
     expect(parseJsonObjectLenient(quoteMisaligned)).toEqual({ ok: true });
     expect(parseJsonLenient(quoteMisaligned)).toEqual({ ok: true });
   });
+
+  it('LM-102: scans unclosed markdown fences in O(N) time and caps candidates at maxCandidates', () => {
+    const manyUnclosed = '```json\n'.repeat(20_000);
+    const start = performance.now();
+    expect(extractJsonCandidates(manyUnclosed, 8)).toEqual([]);
+    expect(performance.now() - start).toBeLessThan(250);
+
+    const manyClosed = Array.from({ length: 20 }, (_, i) => `\`\`\`json\n{"i":${i}}\n\`\`\``).join('\n');
+    const capped = extractJsonCandidates(manyClosed, 5);
+    expect(capped).toHaveLength(5);
+  });
 });

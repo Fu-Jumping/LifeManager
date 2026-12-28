@@ -209,4 +209,24 @@ describe('pure node notesFsCore (zero electron mock)', () => {
       await fs.rm(rootDir, { recursive: true, force: true });
     }
   });
+
+  it('LM-115: serializes concurrent writeMergedNotesMetaToRoot writes per root without losing updates', async () => {
+    const rootDir = await fs.mkdtemp(path.join(tmpdir(), 'lm-notes-meta-lock-'));
+    try {
+      const { writeMergedNotesMetaToRoot } = await import('./notesFsCore');
+      await Promise.all(
+        Array.from({ length: 12 }, (_, idx) =>
+          writeMergedNotesMetaToRoot(rootDir, {
+            docs: { [`note-${idx}.md`]: { tags: [`t-${idx}`] } },
+          }),
+        ),
+      );
+      const finalMeta = await readNotesMetaFromRoot(rootDir);
+      for (let idx = 0; idx < 12; idx += 1) {
+        expect(finalMeta.docs[`note-${idx}.md`]?.tags).toEqual([`t-${idx}`]);
+      }
+    } finally {
+      await fs.rm(rootDir, { recursive: true, force: true });
+    }
+  });
 });

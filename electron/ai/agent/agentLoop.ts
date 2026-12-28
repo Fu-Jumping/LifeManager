@@ -326,7 +326,11 @@ export const runAgentLoop = async (
         filterOutWebSearch,
       });
 
-      const maxSteps = Math.max(1, input.maxSteps ?? (input.complexMode ? 15 : 8));
+      const defaultMaxSteps = input.complexMode ? 15 : 8;
+      const maxSteps =
+        typeof input.maxSteps === 'number' && Number.isFinite(input.maxSteps)
+          ? Math.min(30, Math.max(1, Math.floor(input.maxSteps)))
+          : defaultMaxSteps;
       const loopTailBlocks = [perception.dynamicTailContext];
       const initialDynamicAllowedTools = deps.getDynamicAllowedTools?.(runId);
       const webSearchBlockedByActiveSkill =

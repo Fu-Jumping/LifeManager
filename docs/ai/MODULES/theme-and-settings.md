@@ -231,3 +231,9 @@ Tooltip 使用单一连续表面：主体取消独立阴影与描边，隐藏 An
 - `normalizePomodoroSettings`
 - `backup:export-package`
 - `backup:restore-package`
+
+### 3.9 2026-12-28 审计第三批第三组（Group 3C）外框与设置加固
+
+- **缩放持久化排队（`LM-121`）**：`getPersistedUiZoomFactor` 优先读取未落盘/落盘中的缩放比例（`pendingUiZoomFactor` / `activeZoomFlushFactor` / `pendingZoomFallbackOverride`）；`persistUiZoomFactor` 在外部写锁生效、备份进行中或写库返回空时不再静默丢弃，而是在 `onLeaseChanged` 释放及 `runExclusiveBackupOp` 结束后自动补刷写库。
+- **多屏窗口边界（`LM-122`）**：非最大化窗口顶部判定容许 `8px` 粗边框误差（`y = -30` 仍判不可见）；`computeConstrainedMainWindowMinSize` 防御非正数最小宽高；`reconcileMainWindowDisplayBounds` 优先按窗口所在屏幕计算最小尺寸。
+- **恢复默认设置明确告知（`LM-124` / Q4）**：`settings-reset-defaults-modal` 确认弹窗明确逐项列出会被还原的全部设置（头像、昵称、签名、自定义问候语、开机启动与关闭行为、伴侣设定、日程规则、饮食与饮水目标、番茄钟与专注应用锁定黑白名单/解锁规则、提醒、外观与 110% 缩放、每日总结栏目开关及 AI 偏好）及保留项（任务/习惯/日记/笔记、总结模板、默认导出目录、已保存 API 密钥）。

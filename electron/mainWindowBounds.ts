@@ -68,6 +68,8 @@ const computeHorizontalOverlap = (bounds: WindowBounds, area: DisplayWorkArea): 
 const computeVerticalOverlap = (bounds: WindowBounds, area: DisplayWorkArea): number =>
   Math.min(bounds.y + bounds.height, area.y + area.height) - Math.max(bounds.y, area.y);
 
+const NON_MAXIMIZED_TOP_EDGE_TOLERANCE_PX = 8;
+
 const isHeaderVisibleInWorkArea = (bounds: WindowBounds, area: DisplayWorkArea): boolean => {
   if (!isValidRect(bounds) || !isValidRect(area)) {
     return false;
@@ -78,7 +80,8 @@ const isHeaderVisibleInWorkArea = (bounds: WindowBounds, area: DisplayWorkArea):
   const horizontalOverlap = computeHorizontalOverlap(bounds, area);
   const requiredHorizontalOverlap = Math.min(MIN_VISIBLE_HEADER_WIDTH, bounds.width);
   const headerTopVisible =
-    bounds.y >= area.y && bounds.y <= area.y + area.height - MIN_VISIBLE_HEADER_HEIGHT;
+    bounds.y >= area.y - NON_MAXIMIZED_TOP_EDGE_TOLERANCE_PX
+    && bounds.y <= area.y + area.height - MIN_VISIBLE_HEADER_HEIGHT;
   return horizontalOverlap >= requiredHorizontalOverlap && headerTopVisible;
 };
 
@@ -171,15 +174,23 @@ export const computeConstrainedMainWindowMinSize = (
   baseMinWidth = MAIN_WINDOW_BASE_MIN_WIDTH,
   baseMinHeight = MAIN_WINDOW_BASE_MIN_HEIGHT,
 ): MainWindowMinSize => {
+  const safeBaseMinWidth =
+    typeof baseMinWidth === 'number' && Number.isFinite(baseMinWidth) && baseMinWidth > 0
+      ? Math.floor(baseMinWidth)
+      : MAIN_WINDOW_BASE_MIN_WIDTH;
+  const safeBaseMinHeight =
+    typeof baseMinHeight === 'number' && Number.isFinite(baseMinHeight) && baseMinHeight > 0
+      ? Math.floor(baseMinHeight)
+      : MAIN_WINDOW_BASE_MIN_HEIGHT;
   if (!isValidRect(primaryWorkArea)) {
     return {
-      minWidth: baseMinWidth,
-      minHeight: baseMinHeight,
+      minWidth: safeBaseMinWidth,
+      minHeight: safeBaseMinHeight,
     };
   }
   return {
-    minWidth: Math.min(baseMinWidth, Math.max(1, Math.floor(primaryWorkArea.width))),
-    minHeight: Math.min(baseMinHeight, Math.max(1, Math.floor(primaryWorkArea.height))),
+    minWidth: Math.min(safeBaseMinWidth, Math.max(1, Math.floor(primaryWorkArea.width))),
+    minHeight: Math.min(safeBaseMinHeight, Math.max(1, Math.floor(primaryWorkArea.height))),
   };
 };
 
@@ -247,23 +258,32 @@ export const reconcileMainWindowDisplayBounds = (
     ? screenApi.getPrimaryDisplay()
     : null;
 
-  if (primaryDisplay?.workArea && typeof win.setMinimumSize === 'function') {
+  const initialBounds = typeof win.getBounds === 'function' ? win.getBounds() : null;
+  const matchedDisplay =
+    initialBounds
+    && isValidRect(initialBounds)
+    && typeof screenApi?.getDisplayMatching === 'function'
+      ? screenApi.getDisplayMatching(initialBounds)
+      : null;
+  const minSizeWorkArea = isValidRect(matchedDisplay?.workArea)
+    ? matchedDisplay.workArea
+    : isValidRect(primaryDisplay?.workArea)
+      ? primaryDisplay.workArea
+      : null;
+
+  if (minSizeWorkArea && typeof win.setMinimumSize === 'function') {
     const { minWidth, minHeight } = computeConstrainedMainWindowMinSize(
-      primaryDisplay.workArea,
+      minSizeWorkArea,
       options?.baseMinWidth,
       options?.baseMinHeight,
     );
     win.setMinimumSize(minWidth, minHeight);
   }
 
-  if (typeof win.getBounds !== 'function') {
+  if (!initialBounds || !isValidRect(initialBounds)) {
     return { adjusted: false, action: 'none' };
   }
-
-  const bounds = win.getBounds();
-  if (!isValidRect(bounds)) {
-    return { adjusted: false, action: 'none' };
-  }
+  const bounds = initialBounds;
 
   if (win.isMaximized?.()) {
     if (isMaximizedWindowDisplayPresent(bounds, displays, screenApi ?? undefined)) {

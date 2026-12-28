@@ -517,14 +517,21 @@ export const executeAgentSteps = async (
   emitDelta: DeltaEmitter,
 ): Promise<AgentRunResult> => {
   const allowedToolsSet = Array.isArray(state.allowedTools) ? new Set(state.allowedTools) : undefined;
-  let effectiveMaxSteps = Math.max(state.maxSteps, state.startStep + 1);
+  const safeMaxSteps = Number.isFinite(state.maxSteps)
+    ? Math.min(30, Math.max(1, Math.floor(state.maxSteps)))
+    : 8;
+  state.maxSteps = safeMaxSteps;
+  let effectiveMaxSteps = Math.max(safeMaxSteps, state.startStep + 1);
 
   for (let step = state.startStep; step < effectiveMaxSteps; step += 1) {
     if (!state.hasExplicitMaxSteps && deps.getDynamicMinMaxSteps) {
       const dynamicMinSteps = deps.getDynamicMinMaxSteps(state.runId);
-      if (typeof dynamicMinSteps === 'number' && Number.isFinite(dynamicMinSteps) && dynamicMinSteps > effectiveMaxSteps) {
-        effectiveMaxSteps = Math.max(effectiveMaxSteps, Math.floor(dynamicMinSteps));
-        state.maxSteps = Math.max(state.maxSteps, effectiveMaxSteps);
+      if (typeof dynamicMinSteps === 'number' && Number.isFinite(dynamicMinSteps)) {
+        const clampedDynamicMin = Math.min(30, Math.max(1, Math.floor(dynamicMinSteps)));
+        if (clampedDynamicMin > effectiveMaxSteps) {
+          effectiveMaxSteps = clampedDynamicMin;
+          state.maxSteps = Math.max(state.maxSteps, effectiveMaxSteps);
+        }
       }
     }
 

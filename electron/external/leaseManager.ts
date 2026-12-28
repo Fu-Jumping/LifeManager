@@ -1810,15 +1810,62 @@ export const createExternalAgentLeaseManager = (
       }
       const affectedPaths = collectedPaths.length > 0 ? Array.from(new Set(collectedPaths)) : undefined;
 
-      await deps.batchUndoManager.recordMutation(targetBatchId, {
-        toolName: request.toolName,
-        riskLevel,
-        summary: outcome.summary,
-        undoToken: outcome.undoToken,
-        mutatedCollections: outcome.mutatedCollections,
-        affectedPaths,
-        executedAt: now(),
-      });
+      let recordOutcome: unknown;
+      try {
+        recordOutcome = await deps.batchUndoManager.recordMutation(targetBatchId, {
+          toolName: request.toolName,
+          riskLevel,
+          summary: outcome.summary,
+          undoToken: outcome.undoToken,
+          mutatedCollections: outcome.mutatedCollections,
+          affectedPaths,
+          executedAt: now(),
+        });
+      } catch (recordError) {
+        const message = recordError instanceof Error ? recordError.message : String(recordError);
+        recordOutcome = { ok: false, errorCode: 'AUDIT_RECORD_FAILED', errorMessage: message };
+      }
+      if (
+        recordOutcome
+        && typeof recordOutcome === 'object'
+        && 'ok' in recordOutcome
+        && (recordOutcome as { ok?: unknown }).ok === false
+      ) {
+        const recErr = recordOutcome as { errorCode?: unknown; errorMessage?: unknown };
+        const errorCode =
+          typeof recErr.errorCode === 'string' && recErr.errorCode.trim()
+            ? recErr.errorCode.trim()
+            : 'AUDIT_RECORD_FAILED';
+        const errorMessage =
+          typeof recErr.errorMessage === 'string' && recErr.errorMessage.trim()
+            ? recErr.errorMessage.trim()
+            : '写入撤销记录失败，本次变更已中止。';
+        if (managedAutoBatch) {
+          await rollbackActiveLeaseInternal(`撤销记录登记失败回滚：${errorMessage}`);
+        }
+        await recordAuditSafe({
+          id: createId(),
+          timestamp: now(),
+          clientId: request.context.clientId,
+          toolName: request.toolName,
+          riskLevel,
+          scope: request.context.scope,
+          batchId: targetBatchId,
+          outcome: 'failed',
+          summary: errorMessage,
+          durationMs: Math.max(0, watchdogNowMs() - startMs),
+          errorCode,
+        });
+        return {
+          ok: false,
+          toolName: request.toolName,
+          riskLevel,
+          batchId: targetBatchId,
+          undoAvailable: false,
+          errorCode,
+          errorMessage,
+        };
+      }
 
       await recordAuditSafe({
         id: createId(),

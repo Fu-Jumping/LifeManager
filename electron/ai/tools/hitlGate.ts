@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { findPreferredSleepIndexByDate } from '../../../src/commands/wellness';
 import type {
   Countdown,
   DailyJournal,
@@ -139,7 +140,12 @@ const lookupCollectionVersion = (
     return {
       exists: true,
       version: null,
-      contentHash: computeTextHash(journal.lifeLog ?? ''),
+      contentHash: computeTextHash(JSON.stringify({
+        lifeLog: journal.lifeLog ?? '',
+        mood: journal.mood ?? null,
+        starred: Boolean(journal.starred),
+        showInLibrary: journal.showInLibrary !== false,
+      })),
     };
   }
 
@@ -190,9 +196,9 @@ const lookupCollectionVersion = (
         ? date
         : undefined;
     if (dateKey) {
-      const byDate = sleepRecords.find((record) => record.date === dateKey && !record.deletedAt);
-      if (byDate) {
-        return { exists: true, version: readEntityVersion(byDate) };
+      const hitIdx = findPreferredSleepIndexByDate(sleepRecords, dateKey);
+      if (hitIdx >= 0) {
+        return { exists: true, version: readEntityVersion(sleepRecords[hitIdx]!) };
       }
     }
     return { exists: false, version: null };
@@ -262,6 +268,7 @@ export const captureExpectedVersions = (
     return {
       collection: String(ref.collection),
       entityId,
+      ...(ref.date ? { date: ref.date } : {}),
       expectedUpdatedAt: lookup.version,
       ...(lookup.contentHash !== undefined ? { expectedContentHash: lookup.contentHash } : {}),
     };
@@ -275,25 +282,31 @@ const verifyDbExpectedVersion = (
 
   if (expectedVersion.expectedContentHash !== undefined) {
     const expectedHash = expectedVersion.expectedContentHash ?? null;
-    const actualState = lookupCollectionVersion(snapshot, collection, entityId);
+    const actualState = lookupCollectionVersion(snapshot, collection, entityId, expectedVersion.date);
     const actualHash = actualState.exists
       ? (actualState.contentHash ?? actualState.version ?? null)
       : null;
 
     if (actualHash !== expectedHash) {
+      const reason: VersionConflict['reason'] =
+        expectedHash === null
+          ? 'created_concurrently'
+          : !actualState.exists
+            ? 'missing_or_deleted'
+            : 'version_mismatch';
       return {
         collection,
         entityId,
         expected: expectedHash,
         actual: actualHash,
-        reason: expectedHash === null ? 'created_concurrently' : 'version_mismatch',
+        reason,
       };
     }
     return null;
   }
 
   const expected = expectedVersion.expectedUpdatedAt ?? null;
-  const actualState = lookupCollectionVersion(snapshot, collection, entityId);
+  const actualState = lookupCollectionVersion(snapshot, collection, entityId, expectedVersion.date);
   const actual = actualState.exists ? actualState.version : null;
 
   if (expected === null) {

@@ -4,12 +4,14 @@ import type {
 } from '../../../src/shared/ai/providerTypes';
 import type { AgentStepStreamCallbacks } from '../agentToolTypes';
 import {
+  fetchWithPinnedDns,
   formatSafeErrorSnippet,
   isRedirectStatus,
   readBoundedText,
   resolveAndAssertSafeUrl,
   validateAiProviderBaseUrl,
   type HostLookupFn,
+  type ResolvedHostAddress,
 } from '../networkSafety';
 import {
   ProviderRunCancelledError,
@@ -52,7 +54,7 @@ export const isByteStringHeaderError = (error: unknown, depth = 0): boolean => {
   }
   if (typeof error === 'object') {
     const record = error as { message?: unknown; cause?: unknown };
-    if (typeof record.message === 'string' && /ByteString/i.test(record.message)) {
+    if (typeof record.message === 'string' && /ByteString|ERR_INVALID_CHAR|Invalid character in header/i.test(record.message)) {
       return true;
     }
     if (record.cause !== undefined && record.cause !== error) {
@@ -421,9 +423,10 @@ export const postJson = async (
   }
 
   const shouldCheckDns = Boolean(options?.lookupHost) || fetchImpl === globalThis.fetch;
+  let pinnedAddresses: readonly ResolvedHostAddress[] = [];
   if (shouldCheckDns) {
     try {
-      await resolveAndAssertSafeUrl(url, {
+      pinnedAddresses = await resolveAndAssertSafeUrl(url, {
         mode: 'ai-provider',
         lookupHost: options?.lookupHost,
       });
@@ -436,19 +439,35 @@ export const postJson = async (
     }
   }
 
+  const serializedBody = JSON.stringify(body);
+  const usePinnedFetch = fetchImpl === globalThis.fetch && pinnedAddresses.length > 0;
+
   for (let attempt = 0; attempt < 2; attempt += 1) {
     throwIfRunCancelled(externalSignal);
     try {
-      const response = await fetchImpl(url, {
-        method: 'POST',
-        redirect: 'manual',
-        headers: {
-          'Content-Type': 'application/json',
-          ...headers,
-        },
-        body: JSON.stringify(body),
-        signal: signalOverride ?? createAbortSignal(timeoutMs),
-      });
+      const requestHeaders: Record<string, string> = {
+        'Content-Type': 'application/json',
+        ...headers,
+      };
+      const requestSignal = signalOverride ?? createAbortSignal(timeoutMs);
+      const response = usePinnedFetch
+        ? await fetchWithPinnedDns(
+            url,
+            {
+              method: 'POST',
+              headers: requestHeaders,
+              body: serializedBody,
+              signal: requestSignal,
+            },
+            pinnedAddresses,
+          )
+        : await fetchImpl(url, {
+            method: 'POST',
+            redirect: 'manual',
+            headers: requestHeaders,
+            body: serializedBody,
+            signal: requestSignal,
+          });
       if (isRedirectStatus(response.status)) {
         void response.body?.cancel?.().catch(() => undefined);
         throw new ProviderValidationHttpError(
@@ -509,9 +528,10 @@ export const getJson = async (
 
   throwIfRunCancelled(options?.externalSignal);
   const shouldCheckDns = Boolean(options?.lookupHost) || fetchImpl === globalThis.fetch;
+  let pinnedAddresses: readonly ResolvedHostAddress[] = [];
   if (shouldCheckDns) {
     try {
-      await resolveAndAssertSafeUrl(url, {
+      pinnedAddresses = await resolveAndAssertSafeUrl(url, {
         mode: 'ai-provider',
         lookupHost: options?.lookupHost,
       });
@@ -528,14 +548,25 @@ export const getJson = async (
     createAbortSignal(timeoutMs),
     options?.externalSignal,
   );
+  const usePinnedFetch = fetchImpl === globalThis.fetch && pinnedAddresses.length > 0;
   try {
     throwIfRunCancelled(options?.externalSignal);
-    const response = await fetchImpl(url, {
-      method: 'GET',
-      redirect: 'manual',
-      headers,
-      signal: linked.signal,
-    });
+    const response = usePinnedFetch
+      ? await fetchWithPinnedDns(
+          url,
+          {
+            method: 'GET',
+            headers,
+            signal: linked.signal,
+          },
+          pinnedAddresses,
+        )
+      : await fetchImpl(url, {
+          method: 'GET',
+          redirect: 'manual',
+          headers,
+          signal: linked.signal,
+        });
     if (isRedirectStatus(response.status)) {
       void response.body?.cancel?.().catch(() => undefined);
       throw new ProviderValidationHttpError(

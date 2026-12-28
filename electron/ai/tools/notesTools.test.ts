@@ -1676,4 +1676,26 @@ describe('notesTools (real fs + os.tmpdir + FTS5)', () => {
       expect(results.some((r) => r.relativePath.includes('secret-note.md'))).toBe(false);
     }
   });
+
+  it('LM-114: refuses soft_delete controlled_trash when .lifemanager/trash is a symlink/junction escaping root', async () => {
+    await fs.writeFile(path.join(rootDir, 'victim.md'), '# 不可搬出根目录', 'utf8');
+    const escapedTrash = path.join(outsideDir, 'evil-trash');
+    await fs.mkdir(escapedTrash, { recursive: true });
+    await fs.mkdir(path.join(rootDir, '.lifemanager'), { recursive: true });
+    await fs.symlink(
+      escapedTrash,
+      path.join(rootDir, '.lifemanager', 'trash'),
+      process.platform === 'win32' ? 'junction' : 'dir',
+    );
+
+    const bus = createAgentToolRegistry(
+      createNotesTools({ getNotesRoot: () => rootDir }),
+    );
+    const delRes = await bus.executeToolCall(
+      { id: 'lm114-del', name: 'notes.soft_delete', args: { relativePath: 'victim.md' } },
+      makeContext({ bypassHitlWithSnapshot: true }),
+    );
+    expect(delRes).toMatchObject({ kind: 'blocked', code: 'path_denied' });
+    expect(await fs.readFile(path.join(rootDir, 'victim.md'), 'utf8')).toBe('# 不可搬出根目录');
+  });
 });

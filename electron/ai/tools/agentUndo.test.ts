@@ -1102,4 +1102,32 @@ describe('executeAgentUndoToken', () => {
     expect(undoBatchSnap.changedKeys).toEqual(expect.arrayContaining(['tasks', 'progressRecords']));
     expect(h.getDb().progressRecords.find((r) => r.id === 'pr-lm040-1')?.deletedAt ?? null).toBeNull();
   });
+
+  it('LM-111: restores soft-deleted reflectionLetters when kind is restore-soft-delete', async () => {
+    const h = createHarness();
+    const prevLetter = {
+      id: 'rl-lm111',
+      weekStart: '2026-12-07',
+      weekEnd: '2026-12-13',
+      observations: [],
+      suggestedAction: { title: '早睡', status: 'pending' as const },
+      encouragement: '加油',
+      createdAt: '2026-12-13T10:00:00.000Z',
+      updatedAt: '2026-12-13T10:00:00.000Z',
+      deletedAt: null,
+    };
+    h.getDb().reflectionLetters = [{ ...prevLetter, deletedAt: '2026-12-14T10:00:00.000Z' }];
+    const undoRes = await executeAgentUndoToken(
+      {
+        undoToken: JSON.stringify({
+          kind: 'restore-soft-delete',
+          domain: 'reflectionLetters',
+          previousSnapshot: prevLetter,
+        }),
+      },
+      { mutateDB: h.mutateDB },
+    );
+    expect(undoRes.ok).toBe(true);
+    expect(h.getDb().reflectionLetters?.[0]?.deletedAt ?? null).toBeNull();
+  });
 });

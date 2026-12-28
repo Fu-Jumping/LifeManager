@@ -77,6 +77,37 @@ const buildInvalidRunResult = (message: string): AgentRunResult => ({
   error: { code: 'invalid_input', message, retryable: false },
 });
 
+const isOptionalFiniteNumber = (value: unknown): boolean =>
+  value === undefined || (typeof value === 'number' && Number.isFinite(value));
+
+const isOptionalActiveViewContext = (value: unknown): boolean => {
+  if (value === undefined) return true;
+  if (!isPlainObject(value) || typeof value.route !== 'string') return false;
+  if (!isOptionalString(value.selectedDate) || !isOptionalString(value.selectedTaskId) || !isOptionalString(value.selectedNotePath)) {
+    return false;
+  }
+  if (value.selectedRange !== undefined) {
+    if (
+      !isPlainObject(value.selectedRange)
+      || typeof value.selectedRange.start !== 'string'
+      || typeof value.selectedRange.end !== 'string'
+    ) {
+      return false;
+    }
+  }
+  if (value.extra !== undefined) {
+    if (!isPlainObject(value.extra)) return false;
+    const entries = Object.entries(value.extra);
+    if (entries.length > 50) return false;
+    for (const [, entryVal] of entries) {
+      if (typeof entryVal !== 'string' && typeof entryVal !== 'number' && typeof entryVal !== 'boolean') {
+        return false;
+      }
+    }
+  }
+  return true;
+};
+
 const validateAgentRunPayload = (input: unknown): input is AgentRunInput => {
   if (!isPlainObject(input)) return false;
   return (
@@ -85,6 +116,7 @@ const validateAgentRunPayload = (input: unknown): input is AgentRunInput => {
     && typeof input.assistantMessageId === 'string'
     && typeof input.providerPreset === 'string'
     && typeof input.input === 'string'
+    && input.input.length <= 100_000
     && isOptionalString(input.baseUrl)
     && isOptionalString(input.model)
     && isOptionalBoolean(input.enableStreaming)
@@ -93,7 +125,16 @@ const validateAgentRunPayload = (input: unknown): input is AgentRunInput => {
     && isOptionalBoolean(input.isProactiveSuggestion)
     && isOptionalBoolean(input.incognito)
     && isOptionalStringArray(input.allowedTools)
-    && (input.history === undefined || Array.isArray(input.history))
+    && isOptionalFiniteNumber(input.maxSteps)
+    && isOptionalFiniteNumber(input.dayStartHour)
+    && (input.startOfWeek === undefined || input.startOfWeek === 0 || input.startOfWeek === 1)
+    && (input.nowIso === undefined || (typeof input.nowIso === 'string' && Number.isFinite(Date.parse(input.nowIso))))
+    && isOptionalActiveViewContext(input.activeViewContext)
+    && isOptionalString(input.reasoningEffort)
+    && isOptionalString(input.replyLength)
+    && isOptionalString(input.explicitSkill)
+    && (input.attachedRefs === undefined || (Array.isArray(input.attachedRefs) && input.attachedRefs.every(isPlainObject)))
+    && (input.history === undefined || (Array.isArray(input.history) && input.history.every(isPlainObject)))
   );
 };
 

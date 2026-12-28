@@ -123,23 +123,52 @@ class HttpRequestBodyError extends Error {
   }
 }
 
+const JSON_BODY_READ_TIMEOUT_MS = 15_000;
+
 async function readJsonBody(
   req: IncomingMessage,
 ): Promise<Record<string, unknown>> {
   const chunks: Buffer[] = [];
   let totalBytes = 0;
+  let timedOut = false;
+  const bodyTimer = setTimeout(() => {
+    timedOut = true;
+    req.destroy();
+  }, JSON_BODY_READ_TIMEOUT_MS);
+  bodyTimer.unref?.();
 
-  for await (const chunk of req) {
-    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-    totalBytes += buf.length;
-    if (totalBytes > MAX_JSON_BODY_BYTES) {
+  try {
+    for await (const chunk of req) {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      totalBytes += buf.length;
+      if (totalBytes > MAX_JSON_BODY_BYTES) {
+        req.pause();
+        throw new HttpRequestBodyError(
+          413,
+          'PAYLOAD_TOO_LARGE',
+          'Request body exceeds maximum allowed size.',
+        );
+      }
+      chunks.push(buf);
+    }
+  } catch (error) {
+    if (timedOut) {
       throw new HttpRequestBodyError(
-        413,
-        'PAYLOAD_TOO_LARGE',
-        'Request body exceeds maximum allowed size.',
+        408,
+        'REQUEST_TIMEOUT',
+        'Request body read timed out.',
       );
     }
-    chunks.push(buf);
+    throw error;
+  } finally {
+    clearTimeout(bodyTimer);
+  }
+  if (timedOut) {
+    throw new HttpRequestBodyError(
+      408,
+      'REQUEST_TIMEOUT',
+      'Request body read timed out.',
+    );
   }
 
   const raw = Buffer.concat(chunks).toString('utf8').trim();
@@ -995,6 +1024,12 @@ function applyFocusLockCorsHeaders(
 
       const effectiveScope = resolveEffectiveScope(auth.scope, req.headers);
 
+      if (method === 'GET') {
+        // SSE 长连接豁免请求体/空闲超时，防止正常事件流被误断。
+        req.setTimeout(0);
+        res.setTimeout(0);
+      }
+
       await deps.mcpHandler(req, res, {
         clientId: auth.clientId,
         scope: effectiveScope,
@@ -1032,6 +1067,17 @@ function applyFocusLockCorsHeaders(
       const server = http.createServer((req, res) => {
         void handleRequest(req, res).catch((err: unknown) => {
           if (err instanceof HttpRequestBodyError) {
+            if (err.statusCode === 413) {
+              if (!res.headersSent) {
+                res.setHeader('Connection', 'close');
+              }
+              res.once('finish', () => {
+                req.destroy();
+              });
+              res.once('close', () => {
+                req.destroy();
+              });
+            }
             sendJson(res, err.statusCode, {
               ok: false,
               errorCode: err.errorCode,
@@ -1047,6 +1093,9 @@ function applyFocusLockCorsHeaders(
           });
         });
       });
+      server.headersTimeout = 15_000;
+      server.requestTimeout = 60_000;
+      server.keepAliveTimeout = 5_000;
       startingServer = server;
 
       const portsToTry: number[] = deps.port !== undefined

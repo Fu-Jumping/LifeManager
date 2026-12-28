@@ -1420,4 +1420,34 @@ describe('createHeadlessBridgeLifecycle', () => {
       await server.stop();
     }
   });
+
+  it('LM-117: returns 413 with Connection: close for oversized JSON payloads', async () => {
+    const userDataDir = makeTempDir();
+    const authManager = createBridgeAuthManager();
+    const server = createExternalBridgeServer({
+      userDataDir,
+      authManager,
+      executor: createStubExecutor(),
+    });
+    const started = await server.start();
+    try {
+      const hugePayload = JSON.stringify({ pad: 'x'.repeat(2 * 1024 * 1024 + 4096) });
+      const res = await sendRawHttpRequest({
+        port: started.port,
+        method: 'POST',
+        path: '/v1/tools/call',
+        headers: {
+          Host: `127.0.0.1:${started.port}`,
+          Authorization: `Bearer ${started.token}`,
+          'Content-Type': 'application/json',
+        },
+        body: hugePayload,
+      });
+      expect(res.statusCode).toBe(413);
+      expect(String(res.headers.connection ?? '').toLowerCase()).toBe('close');
+      expect(JSON.parse(res.body)).toMatchObject({ ok: false, errorCode: 'PAYLOAD_TOO_LARGE' });
+    } finally {
+      await server.stop();
+    }
+  });
 });

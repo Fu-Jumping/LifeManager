@@ -64,6 +64,7 @@ export const createWellnessWriteTools = (
       calories: { type: 'number' },
       healthScore: { type: 'number' },
       icons: { type: 'array', items: { type: 'string' } },
+      allowDuplicate: { type: 'boolean' },
     }),
     validateArgs: (args) => {
       if (!isNonEmptyString(args.name)) {
@@ -121,6 +122,9 @@ export const createWellnessWriteTools = (
       ) {
         return { ok: false, error: 'diet.create icons 必须为字符串数组' };
       }
+      if (args.allowDuplicate !== undefined && typeof args.allowDuplicate !== 'boolean') {
+        return { ok: false, error: 'diet.create allowDuplicate 必须为布尔值' };
+      }
 
       return {
         ok: true,
@@ -137,6 +141,7 @@ export const createWellnessWriteTools = (
             ? { healthScore: clampIntRange(args.healthScore, 1, 5) }
             : {}),
           ...(Array.isArray(args.icons) && args.icons.length > 0 ? { icons: args.icons } : {}),
+          ...(args.allowDuplicate === true ? { allowDuplicate: true } : {}),
         },
       };
     },
@@ -152,7 +157,9 @@ export const createWellnessWriteTools = (
       const mealType = args.type as MealType;
       const normalizeDietName = (raw: string): string => raw.trim().replace(/\s+/g, '').toLowerCase();
       const targetName = normalizeDietName(args.name as string);
-      const isConfirmedRepeat = /(?:确实|真的|再记|重复记录|再来一|继续记|仍然记)/u.test(ctx.userInput ?? '');
+      const isConfirmedRepeat =
+        args.allowDuplicate === true
+        || /(?:确实|真的|再记|重复记录|再来一|继续记|仍然记)/u.test(ctx.userInput ?? '');
       const duplicateMeal = !isConfirmedRepeat
         ? (snapshot.dietRecords ?? []).find(
             (rec) =>
@@ -664,10 +671,10 @@ export const createWellnessWriteTools = (
       if (
         typeof args.amount !== 'number'
         || !Number.isFinite(args.amount)
-        || args.amount <= 0
+        || args.amount < 1
         || args.amount > MAX_WATER_AMOUNT_ML
       ) {
-        return { ok: false, error: `water.setAmount amount 必须为 1..${MAX_WATER_AMOUNT_ML} 毫升之间的正数` };
+        return { ok: false, error: `water.setAmount amount 必须为 1..${MAX_WATER_AMOUNT_ML} 毫升之间的正整数` };
       }
       if (args.date !== undefined && !isValidIsoDate(args.date)) {
         return { ok: false, error: 'water.setAmount date 必须为 YYYY-MM-DD' };
@@ -694,10 +701,10 @@ export const createWellnessWriteTools = (
       return {
         ok: true,
         normalized: {
-          amount: args.amount,
+          amount: Math.round(args.amount),
           ...(typeof args.date === 'string' ? { date: args.date.trim() } : {}),
           ...(time ? { time } : {}),
-          ...(args.goal !== undefined ? { goal: args.goal } : {}),
+          ...(args.goal !== undefined ? { goal: Math.round(args.goal) } : {}),
           ...(isNonEmptyString(args.intakeId) ? { intakeId: args.intakeId.trim() } : {}),
         },
       };

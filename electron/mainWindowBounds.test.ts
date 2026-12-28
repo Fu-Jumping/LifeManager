@@ -155,4 +155,41 @@ describe('mainWindowBounds (AUD-095)', () => {
     });
     expect(maximizedOnRemoved.maximize).toHaveBeenCalledTimes(1);
   });
+
+  it('LM-122: allows 8px thick-frame top tolerance, guards non-positive min sizes, and derives min size from matching display', () => {
+    const displays = [primaryDisplay, secondaryDisplay];
+    expect(
+      isMainWindowHeaderVisibleOnAnyDisplay({ x: 100, y: -6, width: 1200, height: 800 }, displays),
+    ).toBe(true);
+    expect(
+      isMainWindowHeaderVisibleOnAnyDisplay({ x: 100, y: -30, width: 1200, height: 800 }, displays),
+    ).toBe(false);
+
+    expect(computeConstrainedMainWindowMinSize(primaryDisplay.workArea, 0, -100)).toEqual({
+      minWidth: 960,
+      minHeight: 680,
+    });
+
+    const setMinimumSize = vi.fn();
+    const secondaryWin = {
+      isDestroyed: () => false,
+      isMinimized: () => false,
+      isFullScreen: () => false,
+      isMaximized: () => false,
+      getBounds: () => ({ x: 1950, y: 20, width: 1200, height: 900 }),
+      setBounds: vi.fn(),
+      setMinimumSize,
+    };
+    const smallSecondary = {
+      id: 2,
+      workArea: { x: 1920, y: 0, width: 800, height: 500 },
+      bounds: { x: 1920, y: 0, width: 800, height: 540 },
+    };
+    reconcileMainWindowDisplayBounds(secondaryWin, {
+      getAllDisplays: () => [primaryDisplay, smallSecondary],
+      getPrimaryDisplay: () => primaryDisplay,
+      getDisplayMatching: () => smallSecondary,
+    });
+    expect(setMinimumSize).toHaveBeenCalledWith(800, 500);
+  });
 });

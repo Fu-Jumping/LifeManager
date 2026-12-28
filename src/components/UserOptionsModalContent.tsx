@@ -2811,7 +2811,19 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
         )}
       >
         <div style={{ lineHeight: 1.65 }}>
-          仅重置界面外观、缩放比例（恢复 110%）、日程规则、专注与提醒以及 AI 对话体验偏好，不会删除你的任务、习惯、日记、笔记数据，也不会清除已保存的 API 密钥或默认导出目录。
+          <p style={{ marginTop: 0, marginBottom: 8 }}>
+            确认后将恢复以下所有设置项为默认值（包括自定义内容）：
+          </p>
+          <ul style={{ marginTop: 0, marginBottom: 10, paddingLeft: 20 }}>
+            <li>个人信息与常规设置（头像、昵称、签名、自定义问候语、开机启动与关闭窗口行为）</li>
+            <li>伴侣设定、日程与周起始规则、饮食与饮水目标</li>
+            <li>专注设定（番茄钟时长、提示音、显示选项、应用锁定黑白名单与解锁规则）</li>
+            <li>提醒通知、界面外观与缩放比例（恢复 110%）、每日总结栏目开关</li>
+            <li>AI 对话体验与安全开关（流式输出、写入与读取权限、回复篇幅、每周回顾定时规则）</li>
+          </ul>
+          <p style={{ margin: 0 }}>
+            以下内容会被保留：任务、习惯、日记、笔记数据、每日总结模板、默认导出目录，以及已保存的 API 密钥。
+          </p>
         </div>
       </PaperModal>
     </PaperModal>

@@ -1,5 +1,8 @@
 import dns from 'node:dns';
+import http from 'node:http';
+import https from 'node:https';
 import net from 'node:net';
+import { Readable } from 'node:stream';
 
 const DEFAULT_MAX_ERROR_TEXT = 200;
 
@@ -508,3 +511,119 @@ export const resolveAndAssertSafeUrl = async (
 
   return records;
 };
+
+/**
+ * 零外部依赖的 DNS 固定请求器（LM-106）：
+ * 将实际 TCP 连接目标固定为 `resolveAndAssertSafeUrl` 已校验通过的 IP，
+ * 同时保留原始 Host 与 TLS SNI，防止 DNS 重绑定绕过前检。
+ */
+export const fetchWithPinnedDns = (
+  rawUrl: string,
+  init: {
+    method: 'GET' | 'POST';
+    headers?: Record<string, string>;
+    body?: string;
+    signal?: AbortSignal;
+  },
+  pinnedAddresses: readonly ResolvedHostAddress[],
+): Promise<Response> =>
+  new Promise<Response>((resolve, reject) => {
+    let parsed: URL;
+    try {
+      parsed = new URL(rawUrl);
+    } catch (error) {
+      reject(error);
+      return;
+    }
+
+    const safeRecords: dns.LookupAddress[] = [];
+    for (const record of pinnedAddresses) {
+      const addr = typeof record?.address === 'string' ? record.address.trim() : '';
+      const ipVersion = net.isIP(addr);
+      if (ipVersion === 4 || ipVersion === 6) {
+        safeRecords.push({ address: addr, family: ipVersion });
+      }
+    }
+    if (safeRecords.length === 0) {
+      reject(new Error('No validated IP addresses available for pinned request'));
+      return;
+    }
+
+    const isHttps = parsed.protocol === 'https:';
+    const transport = isHttps ? https : http;
+    const rawHost = parsed.hostname.replace(/^\[|\]$/g, '');
+    const requestHeaders: Record<string, string> = { ...(init.headers ?? {}) };
+    if (init.body !== undefined) {
+      const hasContentLength = Object.keys(requestHeaders).some(
+        (key) => key.toLowerCase() === 'content-length',
+      );
+      if (!hasContentLength) {
+        requestHeaders['Content-Length'] = String(Buffer.byteLength(init.body, 'utf8'));
+      }
+    }
+
+    const lookup = (
+      _hostname: string,
+      opts: { all?: boolean; family?: number },
+      cb: (err: NodeJS.ErrnoException | null, address: string | dns.LookupAddress[], family?: number) => void,
+    ): void => {
+      const requestedFamily = opts?.family === 4 || opts?.family === 6 ? opts.family : 0;
+      const filtered = requestedFamily
+        ? safeRecords.filter((item) => item.family === requestedFamily)
+        : safeRecords;
+      const chosen = filtered.length > 0 ? filtered : safeRecords;
+      if (opts?.all) {
+        cb(null, chosen);
+        return;
+      }
+      const first = chosen[0]!;
+      cb(null, first.address, first.family);
+    };
+
+    let req: http.ClientRequest;
+    try {
+      req = transport.request(
+        {
+          protocol: parsed.protocol,
+          hostname: rawHost,
+          port: parsed.port ? Number(parsed.port) : isHttps ? 443 : 80,
+          path: `${parsed.pathname}${parsed.search}`,
+          method: init.method,
+          headers: requestHeaders,
+          lookup: lookup as unknown as http.RequestOptions['lookup'],
+          ...(isHttps && net.isIP(rawHost) === 0 ? { servername: rawHost } : {}),
+          ...(init.signal ? { signal: init.signal } : {}),
+        },
+        (res) => {
+          const responseHeaders = new Headers();
+          for (const [key, value] of Object.entries(res.headers)) {
+            if (Array.isArray(value)) {
+              for (const item of value) {
+                responseHeaders.append(key, item);
+              }
+            } else if (typeof value === 'string') {
+              responseHeaders.set(key, value);
+            }
+          }
+          const status = res.statusCode ?? 500;
+          const statusText = res.statusMessage ?? '';
+          if (status === 204 || status === 205 || status === 304 || isRedirectStatus(status)) {
+            res.resume();
+            resolve(new Response(null, { status, statusText, headers: responseHeaders }));
+            return;
+          }
+          const webStream = Readable.toWeb(res) as ReadableStream<Uint8Array>;
+          resolve(new Response(webStream, { status, statusText, headers: responseHeaders }));
+        },
+      );
+    } catch (syncError) {
+      reject(syncError);
+      return;
+    }
+
+    req.on('error', reject);
+    if (init.body !== undefined) {
+      req.write(init.body);
+    }
+    req.end();
+  });

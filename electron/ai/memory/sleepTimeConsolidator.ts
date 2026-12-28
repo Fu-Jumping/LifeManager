@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { formatLocalDateFromIso } from '../../../src/utils/logicalDate';
 import { stripMarkdownToPlainText } from '../../../src/utils/markdownPlainText';
 import type { DBData } from '../../../src/types';
@@ -12,6 +13,7 @@ import {
   containsSensitiveCredential,
   hasConcreteBehavioralAnchor,
   isBarnumOrVagueStatement,
+  isSameBaseSlotItem,
   sanitizeUserUtteranceForMemory,
 } from './memoryGuards';
 
@@ -629,11 +631,22 @@ const analyzeSlotDuplicateOrSupersede = (
   const clusterTokens = extractSubstantiveTokens(`${cluster.title} ${cluster.content}`);
   const supersedeIds: string[] = [];
 
+  const baseSlotKey = cluster.slotTag
+    ? cluster.slotTag.replace(/^slot:/, '').split(':')[0] ?? ''
+    : '';
+
   for (const existing of existingItems) {
     if (existing.status !== 'active' || existing.invalidAt !== null) {
       continue;
     }
-    if (cluster.slotTag && existing.tags.includes(cluster.slotTag)) {
+    const matchesSameSlot = Boolean(
+      cluster.slotTag
+      && (
+        existing.tags.includes(cluster.slotTag)
+        || (baseSlotKey && isSameBaseSlotItem(existing, baseSlotKey, cluster.domain))
+      ),
+    );
+    if (matchesSameSlot) {
       if (
         existing.privacyLevel === 'local_only'
         || existing.privacyLevel === 'excluded_from_ai'
@@ -658,7 +671,7 @@ const analyzeSlotDuplicateOrSupersede = (
       if (existing.pinned) {
         continue;
       }
-      // 同一演化槽位（如 sleep_target 从 23:00 演变为 00:30）：归档旧 log_derived 记忆并允许写入新值
+      // 同一演化槽位（如 sleep_target 从 23:00 演变为 00:30）：仅归档旧 log_derived 记忆并允许写入新值
       if (existing.authority === 'log_derived') {
         supersedeIds.push(existing.id);
       }
@@ -692,16 +705,28 @@ const analyzeSlotDuplicateOrSupersede = (
 export const consolidateOfflineMemories = (
   input: ConsolidateOfflineMemoriesInput,
 ): MemoryConsolidationResult => {
-  const nowIso = input.nowIso ?? new Date().toISOString();
-  const isAborted = () => Boolean(input.shouldAbort?.());
-  const parsedNowMs = Date.parse(nowIso);
+  const rawNowIso = typeof input.nowIso === 'string' && input.nowIso.trim().length > 0
+    ? input.nowIso.trim()
+    : '';
+  const parsedNowMs = rawNowIso ? Date.parse(rawNowIso) : Number.NaN;
   const nowMs = Number.isFinite(parsedNowMs) ? parsedNowMs : Date.now();
-  const lookbackDays = Math.max(1, Math.trunc(input.lookbackDays ?? DEFAULT_LOOKBACK_DAYS));
-  const decayAfterDays = Math.max(1, Math.trunc(input.decayAfterDays ?? DEFAULT_DECAY_AFTER_DAYS));
+  const nowIso = Number.isFinite(parsedNowMs) ? rawNowIso : new Date(nowMs).toISOString();
+  const isAborted = () => Boolean(input.shouldAbort?.());
+  const rawLookbackDays = typeof input.lookbackDays === 'number' && Number.isFinite(input.lookbackDays)
+    ? Math.trunc(input.lookbackDays)
+    : DEFAULT_LOOKBACK_DAYS;
+  const rawDecayAfterDays = typeof input.decayAfterDays === 'number' && Number.isFinite(input.decayAfterDays)
+    ? Math.trunc(input.decayAfterDays)
+    : DEFAULT_DECAY_AFTER_DAYS;
+  const lookbackDays = Math.min(3650, Math.max(1, rawLookbackDays));
+  const decayAfterDays = Math.min(3650, Math.max(1, rawDecayAfterDays));
 
   const dayStartHour = input.dbData?.settings?.schedule?.dayStartHour;
   const nowDateStr = formatLocalDateFromIso(new Date(nowMs), dayStartHour);
-  const cutoffDateStr = formatLocalDateFromIso(new Date(nowMs - lookbackDays * MS_PER_DAY), dayStartHour);
+  const cutoffDate = new Date(nowMs - lookbackDays * MS_PER_DAY);
+  const cutoffDateStr = Number.isFinite(cutoffDate.getTime())
+    ? formatLocalDateFromIso(cutoffDate, dayStartHour)
+    : nowDateStr;
 
   let scannedJournals = 0;
   let scannedReviews = 0;
@@ -932,13 +957,20 @@ export const consolidateOfflineMemories = (
   }
   const existingSemantic = [...existingMap.values()];
 
-  // AI-091 / LM-035：专用筛选全部来源的 forget / hard_delete 审计记录（不受 200 条混合日志截断），防止遗忘记忆复活。
+  // AI-091 / LM-035 / LM-109(Q3)：筛选全部 forget / hard_delete 审计记录（含已脱敏记录），
+  // 通过单向加盐哈希（新记录）与历史明文（旧记录）双重匹配阻止遗忘记忆复活。
   interface ForgottenSuppressionEntry {
     forgetDate: string;
     domain: string;
     title: string;
     content: string;
     tags: string[];
+    salt?: string;
+    suppressionHashes?: {
+      domainTitle?: string;
+      content?: string;
+      slotValueHashes?: string[];
+    };
   }
   const forgottenSuppressed: ForgottenSuppressionEntry[] = [];
   if (typeof input.memoryRepo.listAuditLogs === 'function') {
@@ -949,11 +981,42 @@ export const consolidateOfflineMemories = (
       action: ['forget', 'hard_delete'],
       sinceIso: suppressionCutoffIso,
       limit: 5000,
+      excludeRedactedHistory: false,
     });
     for (const entry of recentAudits) {
-      if ((entry.action !== 'forget' && entry.action !== 'hard_delete') || !entry.beforeJson) continue;
+      if (entry.action !== 'forget' && entry.action !== 'hard_delete') continue;
       const entryMs = Date.parse(entry.createdAt);
       if (Number.isFinite(entryMs) && entryMs < suppressionCutoffMs) continue;
+      const forgetDate = normalizeIsoDate(entry.createdAt, dayStartHour) ?? entry.createdAt.slice(0, 10);
+      let pushedRedacted = false;
+      if (entry.afterJson) {
+        try {
+          const after = JSON.parse(entry.afterJson) as Partial<{
+            redacted: boolean;
+            salt: string;
+            suppressionHashes: {
+              domainTitle?: string;
+              content?: string;
+              slotValueHashes?: string[];
+            };
+          }>;
+          if (after.redacted === true && typeof after.salt === 'string' && after.suppressionHashes) {
+            forgottenSuppressed.push({
+              forgetDate,
+              domain: '',
+              title: '',
+              content: '',
+              tags: [],
+              salt: after.salt,
+              suppressionHashes: after.suppressionHashes,
+            });
+            pushedRedacted = true;
+          }
+        } catch {
+          // 忽略损坏的脱敏审计 JSON
+        }
+      }
+      if (pushedRedacted || !entry.beforeJson) continue;
       try {
         const before = JSON.parse(entry.beforeJson) as Partial<{
           authority: string;
@@ -962,7 +1025,6 @@ export const consolidateOfflineMemories = (
           content: string;
           tags: string[];
         }>;
-        const forgetDate = normalizeIsoDate(entry.createdAt, dayStartHour) ?? entry.createdAt.slice(0, 10);
         forgottenSuppressed.push({
           forgetDate,
           domain: typeof before.domain === 'string' ? before.domain : '',
@@ -979,6 +1041,33 @@ export const consolidateOfflineMemories = (
   const isSuppressedByRecentForget = (cluster: CandidateCluster, lastConfirmedDate: string): boolean => {
     for (const item of forgottenSuppressed) {
       if (lastConfirmedDate > item.forgetDate) {
+        continue;
+      }
+      if (item.salt && item.suppressionHashes) {
+        const hashValue = (raw: string): string =>
+          createHash('sha256').update(`${item.salt}:${raw}`, 'utf8').digest('hex');
+        if (
+          item.suppressionHashes.domainTitle
+          && hashValue(`dt:${cluster.domain}\u0000${cluster.title}`) === item.suppressionHashes.domainTitle
+        ) {
+          return true;
+        }
+        if (
+          item.suppressionHashes.content
+          && hashValue(`c:${cluster.content.trim()}`) === item.suppressionHashes.content
+        ) {
+          return true;
+        }
+        if (
+          cluster.slotTag
+          && cluster.profileField
+          && Array.isArray(item.suppressionHashes.slotValueHashes)
+          && item.suppressionHashes.slotValueHashes.includes(
+            hashValue(`sv:${cluster.slotTag}\u0000${cluster.profileField.valueText}`),
+          )
+        ) {
+          return true;
+        }
         continue;
       }
       if (

@@ -2588,6 +2588,7 @@ describe('ChatMessageList 边界与极限加固（单调计时 / 流式渐入 / 
     expect(onAnswer).toHaveBeenCalledTimes(1);
     expect(onAnswer).toHaveBeenCalledWith({
       questionId: 'q-multi-1',
+      optionIds: ['opt-a', 'opt-b'],
       text: '复习数学、背英语单词',
     });
 

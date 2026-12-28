@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import {
   assertNoSymlinkSegments,
   assertRealRelativePathSafe,
+  isWithinRealRoot,
 } from './notes/notesSecurity';
 import {
   assertValidMoveTarget,
@@ -19,7 +20,6 @@ import {
   searchNotes,
   validateNoteSegmentName,
   writeMergedNotesMetaToRoot,
-  writeNotesMetaToRoot,
   type NoteMetaEntry,
   type NotesLibraryMeta,
 } from '../../shared/notesFsCore';
@@ -2595,10 +2595,6 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
 
               const migratedMeta = await readNotesMetaFromRoot(sourceResolved.rootPath);
               const normalizedMigratedDocs = toPosixMetaDocs(migratedMeta);
-              await writeNotesMetaToRoot(sourceResolved.rootPath, {
-                version: 1,
-                docs: normalizedMigratedDocs,
-              });
 
               const movedMappings: Array<{ from: string; to: string }> = [];
               const expectedPostWriteFiles: Array<{ relativePath: string; contentHash: string }> = [];
@@ -2872,7 +2868,27 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
                   trashId = `${deletedAt.replace(/[:.]/g, '-')}-${randomUUID().slice(0, 8)}`;
                   const bucketDir = path.join(resolved.rootPath, NOTES_META_DIR, 'trash', trashId);
                   trashPath = path.join(bucketDir, ...resolved.relativePath.split('/'));
-                  await fs.mkdir(path.dirname(trashPath), { recursive: true });
+                  const bucketSymlinkCheck = await assertNoSymlinkSegments(
+                    resolved.rootPath,
+                    bucketDir,
+                  );
+                  if (!bucketSymlinkCheck.ok) {
+                    return pathDenied(bucketSymlinkCheck.reason);
+                  }
+                  const trashSymlinkCheck = await assertNoSymlinkSegments(
+                    resolved.rootPath,
+                    trashPath,
+                  );
+                  if (!trashSymlinkCheck.ok) {
+                    return pathDenied(trashSymlinkCheck.reason);
+                  }
+                  const trashParentDir = path.dirname(trashPath);
+                  await fs.mkdir(trashParentDir, { recursive: true });
+                  const realRoot = await fs.realpath(resolved.rootPath);
+                  const realTrashParent = await fs.realpath(trashParentDir);
+                  if (!isWithinRealRoot(realTrashParent, realRoot)) {
+                    return pathDenied('回收目录解析后越出笔记根目录，已拒绝移动');
+                  }
                   await fs.rename(resolved.resolvedPath, trashPath);
                   const manifest: NotesTrashManifest = {
                     version: 1,
@@ -2890,11 +2906,6 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
                 }
 
                 await cleanupNotesMetaOnDelete(resolved.rootPath, resolved.resolvedPath);
-                const remainingMeta = await readNotesMetaFromRoot(resolved.rootPath);
-                await writeNotesMetaToRoot(resolved.rootPath, {
-                  version: 1,
-                  docs: toPosixMetaDocs(remainingMeta),
-                });
 
                 for (const notePath of deletedNotePaths) {
                   deps.ftsRepo?.removeNoteIndex(notePath);
@@ -3109,8 +3120,7 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
                 }
                 await fs.rename(matched.payloadPath, targetResolved.resolvedPath);
 
-                const currentMeta = await readNotesMetaFromRoot(targetResolved.rootPath);
-                const nextDocs = toPosixMetaDocs(currentMeta);
+                const patchDocs: Record<string, NoteMetaEntry> = {};
                 const origPrefix = matched.manifest.relativePath;
                 for (const [oldKey, metaEntry] of Object.entries(matched.manifest.previousMetaDocs ?? {})) {
                   const posixOld = toPosixRelativePath(oldKey);
@@ -3120,15 +3130,16 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
                   const mappedKey = posixOld === origPrefix
                     ? targetResolved.relativePath
                     : `${targetResolved.relativePath}${posixOld.slice(origPrefix.length)}`;
-                  nextDocs[mappedKey] = {
+                  patchDocs[mappedKey] = {
                     tags: [...(metaEntry.tags ?? [])],
                     ...(metaEntry.starred ? { starred: true } : {}),
                   };
                 }
-                await writeNotesMetaToRoot(targetResolved.rootPath, {
+                const mergedMeta = await writeMergedNotesMetaToRoot(targetResolved.rootPath, {
                   version: 1,
-                  docs: nextDocs,
+                  docs: patchDocs,
                 });
+                const nextDocs = toPosixMetaDocs(mergedMeta);
 
                 const realRoot = await fs.realpath(targetResolved.rootPath);
                 const restoredFiles = await collectMarkdownFilesRecursive(

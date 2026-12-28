@@ -349,6 +349,12 @@ export const createTaskWriteTools = (
       ) {
         return { ok: false, error: 'status 值无效' };
       }
+      if (dateMode === 'recurring' && args.status === 'completed') {
+        return { ok: false, error: '周期母任务不能直接创建为 completed 状态' };
+      }
+      if (dateMode === 'progress' && (args.status === 'blocked' || args.status === 'in_review')) {
+        return { ok: false, error: '进度型任务不支持 blocked 或 in_review 状态' };
+      }
       if (args.isDailyPlan !== undefined && typeof args.isDailyPlan !== 'boolean') {
         return { ok: false, error: 'isDailyPlan 必须为布尔值' };
       }
@@ -654,12 +660,12 @@ export const createTaskWriteTools = (
         const mergedOccEnd = 'endTime' in changes
           ? (changes.endTime === null ? undefined : changes.endTime as string | undefined)
           : (occTarget.existingRecord?.endTimeOverride ?? occTarget.baseTask.endTime);
-        if (mergedOccStart && mergedOccEnd && mergedOccStart >= mergedOccEnd) {
+        if (mergedOccStart && mergedOccEnd && mergedOccStart === mergedOccEnd) {
           return {
             ok: false,
             outcome: blockedOutcome(
               'invalid_args',
-              `开始时间（${mergedOccStart}）必须早于结束时间（${mergedOccEnd}）`,
+              `开始时间（${mergedOccStart}）与结束时间（${mergedOccEnd}）不能相同`,
               true,
             ),
           };
@@ -724,12 +730,12 @@ export const createTaskWriteTools = (
       const mergedEnd = 'endTime' in changes
         ? (changes.endTime === null ? undefined : changes.endTime as string | undefined)
         : target.endTime;
-      if (mergedStart && mergedEnd && mergedStart >= mergedEnd) {
+      if (mergedStart && mergedEnd && mergedStart === mergedEnd) {
         return {
           ok: false,
           outcome: blockedOutcome(
             'invalid_args',
-            `开始时间（${mergedStart}）必须早于结束时间（${mergedEnd}）`,
+            `开始时间（${mergedStart}）与结束时间（${mergedEnd}）不能相同`,
             true,
           ),
         };

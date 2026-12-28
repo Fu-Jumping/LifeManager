@@ -684,6 +684,7 @@ describe('writeTools', () => {
           {
             collection: 'sleepRecords',
             entityId: 'sleep-existing',
+            date: '2026-12-10',
             expectedUpdatedAt: '2026-12-10T07:10:00.000Z',
           },
         ]);
@@ -3784,6 +3785,112 @@ describe('writeTools', () => {
         kind: 'needs_approval',
         draft: { toolName: 'dietFavorite.upsert', riskTier: 'tier_b' },
       });
+    });
+
+    it('LM-110/LM-113/LM-119/LM-120: enforces water >=1ml, diet allowDuplicate, task status/overnight Q9 rules, and strict sleep nap/memo/tags validation', async () => {
+      let liveDb: DBData = {
+        ...createSeedSnapshot(),
+        tasks: [
+          {
+            id: 't-overnight',
+            title: '夜间值班',
+            quadrant: 'q2',
+            scene: 'work',
+            status: 'todo',
+            dateMode: 'single',
+            planDate: '2026-12-12',
+            startTime: '22:00',
+            endTime: '23:00',
+            isDailyPlan: false,
+            createdAt: NOW_ISO,
+            updatedAt: NOW_ISO,
+          },
+        ],
+        dietRecords: [
+          {
+            id: 'd-existing',
+            date: '2026-12-12',
+            time: '12:00',
+            name: '牛肉面',
+            type: 'lunch',
+            tags: [],
+            createdAt: NOW_ISO,
+            updatedAt: NOW_ISO,
+          },
+        ],
+      };
+      let seq = 0;
+      const tools = createWriteTools({
+        getSnapshot: () => structuredClone(liveDb),
+        mutateDB: async (mutator) => {
+          const draft = structuredClone(liveDb);
+          const { changedKeys, result } = mutator(draft);
+          if (changedKeys.length > 0) liveDb = draft;
+          return result;
+        },
+        createId: () => `lm3c2-${++seq}`,
+        now: () => NOW_ISO,
+      });
+      const getTool = (name: string) => tools.find((t) => t.definition.name === name)!;
+      const bypass = createCtx({ bypassHitlWithSnapshot: true, userInput: '按指定参数执行' });
+
+      // LM-110: reject water amount < 1 (e.g. 0.4 rounding to 0ml)
+      const tinyWater = await getTool('water.setAmount').execute({ amount: 0.4, date: '2026-12-12' }, bypass);
+      expect(tinyWater).toMatchObject({ kind: 'blocked', code: 'invalid_args' });
+
+      // LM-120: diet.create blocks duplicate by default, allows explicit allowDuplicate: true
+      const dupBlocked = await getTool('diet.create').execute({ name: '牛肉面', type: 'lunch', date: '2026-12-12' }, bypass);
+      expect(dupBlocked).toMatchObject({ kind: 'blocked', code: 'invalid_args' });
+      const dupAllowed = await getTool('diet.create').execute(
+        { name: '牛肉面', type: 'lunch', date: '2026-12-12', allowDuplicate: true },
+        bypass,
+      );
+      expect(dupAllowed.kind).toBe('ok');
+
+      // LM-113: block recurring+completed and progress+blocked/in_review; allow overnight Q9 updateFields
+      const recDone = await getTool('task.create').execute(
+        {
+          title: '每日打卡',
+          dateMode: 'recurring',
+          startDate: '2026-12-12',
+          recurringRule: { type: 'daily', interval: 1 },
+          status: 'completed',
+        },
+        bypass,
+      );
+      expect(recDone).toMatchObject({ kind: 'blocked', code: 'invalid_args' });
+      const progBlocked = await getTool('task.create').execute(
+        {
+          title: '阅读进度',
+          dateMode: 'progress',
+          progressConfig: { type: 'pages', total: 100, unit: '页' },
+          status: 'blocked',
+        },
+        bypass,
+      );
+      expect(progBlocked).toMatchObject({ kind: 'blocked', code: 'invalid_args' });
+      const overnightUpd = await getTool('task.updateFields').execute(
+        { taskId: 't-overnight', changes: { startTime: '23:00', endTime: '02:00' } },
+        bypass,
+      );
+      expect(overnightUpd.kind).toBe('ok');
+
+      // LM-119: reject reversed nap even with explicit duration, >200 char memo, and invalid tags in batch_upsert
+      const revNap = await getTool('sleep.upsert').execute(
+        { date: '2026-12-12', naps: [{ startTime: '14:00', endTime: '13:00', duration: 30 }] },
+        bypass,
+      );
+      expect(revNap).toMatchObject({ kind: 'blocked', code: 'invalid_args' });
+      const longMemo = await getTool('sleep.upsert').execute(
+        { date: '2026-12-12', bedTime: '23:00', wakeTime: '07:00', memo: '长'.repeat(201) },
+        bypass,
+      );
+      expect(longMemo).toMatchObject({ kind: 'blocked', code: 'invalid_args' });
+      const badBatchTags = await getTool('sleep.batch_upsert').execute(
+        { records: [{ date: '2026-12-12', bedTime: '23:00', wakeTime: '07:00', tags: [123] }] },
+        bypass,
+      );
+      expect(badBatchTags).toMatchObject({ kind: 'blocked', code: 'invalid_args' });
     });
   });
 });

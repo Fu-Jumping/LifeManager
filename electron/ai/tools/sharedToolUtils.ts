@@ -848,6 +848,14 @@ export const validateMergedTaskUpdate = (
     return { ok: false, error: 'startTime 与 endTime 不能相同' };
   }
 
+  const effectiveStatus = (changes.status as Task['status'] | undefined) ?? target.status;
+  if (
+    effectiveDateMode === 'progress'
+    && (effectiveStatus === 'blocked' || effectiveStatus === 'in_review')
+  ) {
+    return { ok: false, error: '进度型任务不支持 blocked 或 in_review 状态' };
+  }
+
   return { ok: true };
 };
 

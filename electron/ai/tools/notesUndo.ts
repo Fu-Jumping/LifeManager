@@ -8,13 +8,14 @@ import {
   isCaseOnlyRename,
   NOTES_META_DIR,
   readNotesMetaFromRoot,
-  writeNotesMetaToRoot,
+  writeMergedNotesMetaToRoot,
   type NoteMetaEntry,
 } from '../../shared/notesFsCore';
 import type { FtsIndexRepository } from '../../storage/ftsIndexRepository';
 import {
   assertNoSymlinkSegments,
   assertRealRelativePathSafe,
+  isWithinRealRoot,
 } from './notes/notesSecurity';
 import {
   collectMarkdownFilesRecursive,
@@ -367,16 +368,16 @@ export const executeNotesUndoToken = async (
     }
 
     const previousEntry = sanitizeMetaEntry(token.previousMeta);
-    const nextDocs = toPosixMetaDocs(currentMeta);
+    const metaPatch: Record<string, NoteMetaEntry | null> = {};
     if (previousEntry.tags.length === 0 && !previousEntry.starred) {
-      delete nextDocs[resolved.relativePath];
+      metaPatch[resolved.relativePath] = null;
     } else {
-      nextDocs[resolved.relativePath] = {
+      metaPatch[resolved.relativePath] = {
         tags: [...previousEntry.tags],
         ...(previousEntry.starred ? { starred: true } : {}),
       };
     }
-    await writeNotesMetaToRoot(resolved.rootPath, { version: 1, docs: nextDocs });
+    await writeMergedNotesMetaToRoot(resolved.rootPath, { version: 1, docs: metaPatch });
 
     try {
       const stat = await fs.lstat(resolved.resolvedPath);
@@ -553,13 +554,14 @@ export const executeNotesUndoToken = async (
     }
 
     const currentMeta = await readNotesMetaFromRoot(sourceResolved.rootPath);
-    const nextDocs = toPosixMetaDocs(currentMeta);
-    for (const key of Object.keys(nextDocs)) {
+    const currentPosixDocs = toPosixMetaDocs(currentMeta);
+    const metaPatch: Record<string, NoteMetaEntry | null> = {};
+    for (const key of Object.keys(currentPosixDocs)) {
       if (
         key === targetResolved.relativePath
         || key.startsWith(`${targetResolved.relativePath}/`)
       ) {
-        delete nextDocs[key];
+        metaPatch[key] = null;
       }
     }
     if (isPlainRecord(token.previousMetaDocs)) {
@@ -571,7 +573,7 @@ export const executeNotesUndoToken = async (
         ) {
           const entry = sanitizeMetaEntry(rawEntry);
           if (entry.tags.length > 0 || entry.starred) {
-            nextDocs[posixKey] = {
+            metaPatch[posixKey] = {
               tags: entry.tags,
               ...(entry.starred ? { starred: true } : {}),
             };
@@ -579,7 +581,11 @@ export const executeNotesUndoToken = async (
         }
       }
     }
-    await writeNotesMetaToRoot(sourceResolved.rootPath, { version: 1, docs: nextDocs });
+    const mergedMeta = await writeMergedNotesMetaToRoot(sourceResolved.rootPath, {
+      version: 1,
+      docs: metaPatch,
+    });
+    const nextDocs = toPosixMetaDocs(mergedMeta);
 
     for (const file of currentFiles) {
       deps.ftsRepo?.removeNoteIndex(file.relativePath);
@@ -686,8 +692,7 @@ export const executeNotesUndoToken = async (
 
     await fs.rename(matched.payloadPath, targetResolved.resolvedPath);
 
-    const currentMeta = await readNotesMetaFromRoot(targetResolved.rootPath);
-    const nextDocs = toPosixMetaDocs(currentMeta);
+    const metaPatch: Record<string, NoteMetaEntry> = {};
     const origPrefix = matched.manifest.relativePath;
     for (const [oldKey, metaEntry] of Object.entries(matched.manifest.previousMetaDocs ?? {})) {
       const posixOld = toPosixRelativePath(oldKey);
@@ -697,12 +702,16 @@ export const executeNotesUndoToken = async (
       const mappedKey = posixOld === origPrefix
         ? targetResolved.relativePath
         : `${targetResolved.relativePath}${posixOld.slice(origPrefix.length)}`;
-      nextDocs[mappedKey] = {
+      metaPatch[mappedKey] = {
         tags: [...(metaEntry.tags ?? [])],
         ...(metaEntry.starred ? { starred: true } : {}),
       };
     }
-    await writeNotesMetaToRoot(targetResolved.rootPath, { version: 1, docs: nextDocs });
+    const mergedMeta = await writeMergedNotesMetaToRoot(targetResolved.rootPath, {
+      version: 1,
+      docs: metaPatch,
+    });
+    const nextDocs = toPosixMetaDocs(mergedMeta);
 
     const restoredFiles = await collectMarkdownFilesRecursive(
       targetResolved.resolvedPath,
@@ -790,7 +799,20 @@ export const executeNotesUndoToken = async (
     const trashId = `${deletedAt.replace(/[:.]/g, '-')}-${randomUUID().slice(0, 8)}`;
     const bucketDir = path.join(resolved.rootPath, NOTES_META_DIR, 'trash', trashId);
     const trashPath = path.join(bucketDir, ...resolved.relativePath.split('/'));
-    await fs.mkdir(path.dirname(trashPath), { recursive: true });
+    const bucketSymlinkCheck = await assertNoSymlinkSegments(resolved.rootPath, bucketDir);
+    if (!bucketSymlinkCheck.ok) {
+      return { ok: false, message: bucketSymlinkCheck.reason };
+    }
+    const trashSymlinkCheck = await assertNoSymlinkSegments(resolved.rootPath, trashPath);
+    if (!trashSymlinkCheck.ok) {
+      return { ok: false, message: trashSymlinkCheck.reason };
+    }
+    const trashParentDir = path.dirname(trashPath);
+    await fs.mkdir(trashParentDir, { recursive: true });
+    const realTrashParent = await fs.realpath(trashParentDir);
+    if (!isWithinRealRoot(realTrashParent, realRoot)) {
+      return { ok: false, message: '回收目录解析后越出笔记根目录，已拒绝移回回收目录。' };
+    }
     await fs.rename(resolved.resolvedPath, trashPath);
 
     const manifest: NotesTrashManifest = {
@@ -808,11 +830,6 @@ export const executeNotesUndoToken = async (
     );
 
     await cleanupNotesMetaOnDelete(resolved.rootPath, resolved.resolvedPath);
-    const remainingMeta = await readNotesMetaFromRoot(resolved.rootPath);
-    await writeNotesMetaToRoot(resolved.rootPath, {
-      version: 1,
-      docs: toPosixMetaDocs(remainingMeta),
-    });
 
     for (const file of currentFiles) {
       deps.ftsRepo?.removeNoteIndex(file.relativePath);

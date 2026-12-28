@@ -1352,7 +1352,7 @@ export const applyAgentUndoTokenToDraft = (
       };
     }
 
-    if (collectionKey === 'reflectionLetters' && kind === 'snapshot-restore') {
+    if (collectionKey === 'reflectionLetters' && (kind === 'snapshot-restore' || kind === 'restore-soft-delete')) {
       const prevLetter = (parsed.previousSnapshot ?? parsed.previousRecord) as ReflectionLetter | undefined;
       if (!prevLetter?.id) {
         return { ok: false, changedKeys: [], message: '缺少回顾信恢复信息，暂时无法恢复' };

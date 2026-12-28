@@ -1944,6 +1944,12 @@ function registerStartupSnapshotIpc () {
 }
 
 const getPersistedUiZoomFactor = (): number => {
+  if (pendingUiZoomFactor !== null) {
+    return pendingUiZoomFactor;
+  }
+  if (activeZoomFlushFactor !== null) {
+    return activeZoomFlushFactor;
+  }
   if (pendingZoomFallbackOverride !== null) {
     return pendingZoomFallbackOverride;
   }
@@ -2114,7 +2120,13 @@ const persistUiZoomFactor = async (
   if (normalized === current && normalized === getPersistedUiZoomFactor()) {
     return normalized;
   }
-  if (leaseManager?.isWriteLeaseActive()) {
+  if (leaseManager?.isWriteLeaseActive() || isBackupInFlightSafe()) {
+    if (uiZoomPersistTimer) {
+      clearTimeout(uiZoomPersistTimer);
+      uiZoomPersistTimer = null;
+    }
+    pendingUiZoomFactor = normalized;
+    zoomShutdownFlushed = false;
     return normalized;
   }
   const debounceMs = options?.debounceMs ?? 0;
@@ -2140,6 +2152,9 @@ const persistUiZoomFactor = async (
   const persisted = await updateMainDBUiZoomFactor(normalized);
   if (persisted !== null) {
     pendingZoomFallbackOverride = null;
+  } else if (pendingUiZoomFactor === null) {
+    pendingUiZoomFactor = normalized;
+    zoomShutdownFlushed = false;
   }
   return normalized;
 };
@@ -2550,6 +2565,7 @@ const buildAIAgentService = (): AIAgentService | null => {
           {
             apiKey,
             ...(effectiveRunId ? { runId: effectiveRunId } : {}),
+            ...(signal ? { signal } : {}),
           },
         );
         if (!result.ok) {
@@ -2940,7 +2956,11 @@ function registerExternalAgentIpc () {
         }
         sanitizedPatch.allowedGroups = [...rawPatch.allowedGroups] as McpToolDomainGroup[];
       }
-      const updated = bridgeAuthManager.updateClientPolicy(clientId as ExternalClientId, sanitizedPatch);
+      const trimmedClientId = clientId.trim();
+      if (!trimmedClientId) {
+        throw new Error('客户端标识无效');
+      }
+      const updated = bridgeAuthManager.updateClientPolicy(trimmedClientId as ExternalClientId, sanitizedPatch);
       store.set(EXTERNAL_CLIENT_POLICIES_STORE_KEY, bridgeAuthManager.getClientPolicies());
       emitExternalAgentHubUpdated();
       return updated;
@@ -2949,14 +2969,18 @@ function registerExternalAgentIpc () {
 
   registerExternalHandle(
     'external-agent:revoke-client-token',
-    (_event, clientIdOrTokenId: ExternalClientId | string) => {
+    (_event, clientIdOrTokenId: unknown) => {
       if (!bridgeAuthManager) {
         throw new Error('External agent auth manager is not initialized');
       }
-      if (typeof clientIdOrTokenId !== 'string' || !clientIdOrTokenId.trim()) {
+      if (typeof clientIdOrTokenId !== 'string') {
         throw new Error('无效的客户端或令牌标识');
       }
-      const revoked = bridgeAuthManager.revokeClientToken(clientIdOrTokenId);
+      const trimmedTarget = clientIdOrTokenId.trim();
+      if (!trimmedTarget || trimmedTarget.length > 128) {
+        throw new Error('无效的客户端或令牌标识');
+      }
+      const revoked = bridgeAuthManager.revokeClientToken(trimmedTarget);
       store.set(EXTERNAL_CLIENT_POLICIES_STORE_KEY, bridgeAuthManager.getClientPolicies());
       emitExternalAgentHubUpdated();
       return revoked;
@@ -2967,13 +2991,44 @@ function registerExternalAgentIpc () {
     'external-agent:rotate-client-token',
     (
       _event,
-      clientId: ExternalClientId,
-      options?: { scope?: BridgeScope; allowedGroups?: McpToolDomainGroup[] },
+      clientId: unknown,
+      options?: unknown,
     ) => {
       if (!bridgeAuthManager) {
         throw new Error('External agent auth manager is not initialized');
       }
-      const rotated = bridgeAuthManager.rotateClientToken(clientId, options);
+      if (typeof clientId !== 'string') {
+        throw new Error('客户端标识无效');
+      }
+      const trimmedClientId = clientId.trim();
+      if (!trimmedClientId || trimmedClientId.length > 64) {
+        throw new Error('客户端标识无效');
+      }
+      let sanitizedOptions: { scope?: BridgeScope; allowedGroups?: McpToolDomainGroup[] } | undefined;
+      if (options !== undefined) {
+        if (!options || typeof options !== 'object' || Array.isArray(options)) {
+          throw new Error('令牌轮换参数无效');
+        }
+        const rawOptions = options as Record<string, unknown>;
+        sanitizedOptions = {};
+        if (Object.prototype.hasOwnProperty.call(rawOptions, 'scope') && rawOptions.scope !== undefined) {
+          if (typeof rawOptions.scope !== 'string' || !rawOptions.scope.trim() || rawOptions.scope.length > 64) {
+            throw new Error('令牌 scope 参数无效');
+          }
+          sanitizedOptions.scope = rawOptions.scope as BridgeScope;
+        }
+        if (Object.prototype.hasOwnProperty.call(rawOptions, 'allowedGroups') && rawOptions.allowedGroups !== undefined) {
+          if (
+            !Array.isArray(rawOptions.allowedGroups)
+            || rawOptions.allowedGroups.length > 32
+            || !rawOptions.allowedGroups.every((item) => typeof item === 'string' && item.trim().length > 0 && item.length <= 64)
+          ) {
+            throw new Error('令牌 allowedGroups 参数无效');
+          }
+          sanitizedOptions.allowedGroups = [...rawOptions.allowedGroups] as McpToolDomainGroup[];
+        }
+      }
+      const rotated = bridgeAuthManager.rotateClientToken(trimmedClientId as ExternalClientId, sanitizedOptions);
       store.set(EXTERNAL_CLIENT_POLICIES_STORE_KEY, bridgeAuthManager.getClientPolicies());
       emitExternalAgentHubUpdated();
       return rotated;
@@ -3272,6 +3327,11 @@ const setupExternalAgentRuntime = () => {
         void flushPendingCloseActionPreference().catch((error) => {
           console.error('[trayManager] Failed to flush deferred closeAction after lease release:', error);
         });
+        if (!isBackupInFlightSafe() && pendingUiZoomFactor !== null) {
+          void flushPendingZoomSave().catch((error) => {
+            console.error('[Zoom] Failed to flush deferred uiZoomFactor after lease release:', error);
+          });
+        }
       }
     },
     onHubUpdated: () => {
@@ -4545,6 +4605,16 @@ if (acquiredSingleInstanceLock) {
         ) {
           void flushPendingCloseActionPreference().catch((flushErr) => {
             console.error('[Backup] Failed to flush deferred closeAction preference after backup:', flushErr);
+          });
+        }
+        if (
+          !isAppQuitting
+          && !leaseManager?.isWriteLeaseActive()
+          && !isBackupInFlightSafe()
+          && pendingUiZoomFactor !== null
+        ) {
+          void flushPendingZoomSave().catch((flushErr) => {
+            console.error('[Backup] Failed to flush deferred uiZoomFactor after backup:', flushErr);
           });
         }
       }

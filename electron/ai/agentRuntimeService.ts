@@ -910,15 +910,37 @@ export const createAIAgentService = (
     const effectiveStartOfWeek: 0 | 1 = input.startOfWeek ?? (scheduleSettings?.startOfWeek === 0 ? 0 : 1);
     const hasNormalizedHistory = normalizeInputHistory(input.history).length > 0;
 
-    // 每轮仅计算一次 Tier 0 感知，并在下方透传给 runAgentLoop 复用。
-    const perception = analyzeTier0Perception(input.input, {
-      activeViewContext: input.activeViewContext,
-      nowIso: resolvedNowIso,
-      hasHistory: hasNormalizedHistory,
-      dayStartHour: effectiveDayStartHour,
-      startOfWeek: effectiveStartOfWeek,
-      replyLength: input.replyLength,
-    });
+    // 每轮仅计算一次 Tier 0 感知，并在下方透传给 runAgentLoop 复用；出错时统一返回受控错误。
+    let perception: ReturnType<typeof analyzeTier0Perception>;
+    try {
+      perception = analyzeTier0Perception(input.input, {
+        activeViewContext: input.activeViewContext,
+        nowIso: resolvedNowIso,
+        hasHistory: hasNormalizedHistory,
+        dayStartHour: effectiveDayStartHour,
+        startOfWeek: effectiveStartOfWeek,
+        replyLength: input.replyLength,
+      });
+    } catch (perceptionError) {
+      return {
+        ok: false,
+        status: 'error',
+        runId,
+        sessionId: input.sessionId,
+        assistantMessageId: input.assistantMessageId,
+        route: 'fast_path',
+        emotionLevel: 'neutral',
+        circadianWindow: 'morning',
+        replyText: '',
+        toolTrace: [],
+        usageSummary: { promptTokens: 0, completionTokens: 0, cachedInputTokens: 0, steps: 0, durationMs: 0 },
+        error: {
+          code: 'invalid_input',
+          message: perceptionError instanceof Error ? perceptionError.message : '请求参数无效，无法启动对话。',
+          retryable: false,
+        },
+      };
+    }
 
     const stickyDomains =
       !isIncognito && sessionKey && hasNormalizedHistory

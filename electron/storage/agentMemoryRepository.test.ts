@@ -369,9 +369,17 @@ describe('agentMemoryRepository', () => {
     expect(ftsCount).toBe(0);
     expect(provCount).toBe(0);
 
-    // 审计日志留下遗忘凭证
-    const logs = repo.listAuditLogs({ targetTable: 'memory_items', targetId: base.id });
-    expect(logs.some((log) => log.action === 'forget')).toBe(true);
+    // 审计日志默认隐藏已彻底遗忘记录（Q3 / LM-109）；显式放开时仅保留脱敏编号与单向哈希，不含明文。
+    expect(repo.listAuditLogs({ targetTable: 'memory_items', targetId: base.id })).toEqual([]);
+    const logs = repo.listAuditLogs({
+      targetTable: 'memory_items',
+      targetId: base.id,
+      excludeRedactedHistory: false,
+    });
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toMatchObject({ action: 'forget', beforeJson: null });
+    expect(logs[0]?.afterJson ?? '').not.toContain('喝水');
+    expect(logs[0]?.afterJson ?? '').toContain('"redacted":true');
 
     db.close();
   });
@@ -512,7 +520,11 @@ describe('agentMemoryRepository', () => {
     expect(repo.getMemoryItem(added.id)?.title).toBe('图书馆四楼复习高数');
     expect(repo.searchMemories({ query: '图书馆' }).map((m) => m.id)).toEqual([added.id]);
 
-    const audits = repo.listAuditLogs({ targetTable: 'memory_items', targetId: added.id });
+    const audits = repo.listAuditLogs({
+      targetTable: 'memory_items',
+      targetId: added.id,
+      excludeRedactedHistory: false,
+    });
     expect(audits.map((a) => a.action)).toEqual(expect.arrayContaining(['forget', 'restore']));
 
     // 再次恢复已处于活跃态的记录，无 force 时冲突，force: true 时允许强制恢复

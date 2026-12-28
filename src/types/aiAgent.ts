@@ -40,6 +40,8 @@ export interface AgentExpectedVersion {
   expectedUpdatedAt?: string | null;
   expectedContentHash?: string | null;
   notePath?: string;
+  date?: string;
+  unrefreshableReason?: 'path_denied' | 'file_too_large' | 'not_file';
 }
 
 export interface AgentPendingActionDraft {
@@ -216,7 +218,7 @@ export interface AgentRefreshPendingInput {
 export interface AgentRefreshPendingResult {
   ok: boolean;
   runId: string;
-  status: 'refreshed' | 'not_found' | 'status_mismatch' | 'expired' | 'error';
+  status: 'refreshed' | 'not_found' | 'status_mismatch' | 'expired' | 'unrefreshable' | 'error';
   message: string;
   pendingRun?: AgentPendingRunSummary;
 }

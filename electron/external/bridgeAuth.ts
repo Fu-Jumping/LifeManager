@@ -452,10 +452,35 @@ export function createBridgeAuthManager(
     issueOptions: { scope?: BridgeScope; allowedGroups?: McpToolDomainGroup[] } | undefined,
     revokeAllForClient: boolean,
   ): { token: string; tokenId: string } => {
-    const normalized = normalizeKnownClientId(rawClientId);
+    if (typeof rawClientId !== 'string') {
+      throw new Error('客户端标识无效');
+    }
+    const trimmedRaw = rawClientId.trim();
+    if (!trimmedRaw || trimmedRaw.length > 64) {
+      throw new Error('客户端标识无效');
+    }
+    if (issueOptions?.scope !== undefined) {
+      if (typeof issueOptions.scope !== 'string' || !isBridgeScope(issueOptions.scope)) {
+        throw new Error(`不支持的桥接作用域：${String(issueOptions.scope)}`);
+      }
+    }
+    let validatedIssueGroups: McpToolDomainGroup[] | undefined;
+    if (issueOptions?.allowedGroups !== undefined) {
+      if (!Array.isArray(issueOptions.allowedGroups) || issueOptions.allowedGroups.length > 32) {
+        throw new Error('令牌 allowedGroups 参数无效');
+      }
+      validatedIssueGroups = [];
+      for (const group of issueOptions.allowedGroups) {
+        if (typeof group !== 'string' || !VALID_MCP_DOMAIN_GROUPS.has(group as McpToolDomainGroup)) {
+          throw new Error(`不支持的工具分组：${String(group)}`);
+        }
+        validatedIssueGroups.push(group as McpToolDomainGroup);
+      }
+    }
+    const normalized = normalizeKnownClientId(trimmedRaw);
     const clientId = isKnownExternalClientId(normalized)
       ? normalized
-      : rawClientId.trim() || 'external';
+      : trimmedRaw;
     const existingPolicy = isKnownExternalClientId(clientId)
       ? policies[clientId]
       : undefined;
@@ -479,8 +504,8 @@ export function createBridgeAuthManager(
       ?? fallbackActiveRecord?.scope
       ?? defaultScope;
     const allowedGroups =
-      issueOptions?.allowedGroups !== undefined
-        ? [...issueOptions.allowedGroups]
+      validatedIssueGroups !== undefined
+        ? [...validatedIssueGroups]
         : existingPolicy?.allowedGroups
           ? [...existingPolicy.allowedGroups]
           : fallbackActiveRecord?.allowedGroups
@@ -583,8 +608,14 @@ export function createBridgeAuthManager(
       issueClientTokenInternal(clientId, issueOptions, true),
 
     revokeClientToken: (clientIdOrTokenId) => {
+      if (typeof clientIdOrTokenId !== 'string') {
+        return false;
+      }
       let revokedAny = false;
       const trimmedTarget = clientIdOrTokenId.trim();
+      if (!trimmedTarget || trimmedTarget.length > 128) {
+        return false;
+      }
       const normalizedTarget = normalizeKnownClientId(trimmedTarget);
       const directRecord = scopedTokens.get(trimmedTarget);
       const timestamp = nowIso();

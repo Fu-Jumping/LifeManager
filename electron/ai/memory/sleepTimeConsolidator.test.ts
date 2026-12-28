@@ -757,4 +757,46 @@ describe('sleepTimeConsolidator', () => {
 
     store.close();
   });
+
+  it('LM-107 & LM-104: blocks re-extracting untagged local_only memories and clamps extreme lookbackDays/invalid nowIso', () => {
+    const store = SqliteStore.open(':memory:');
+    const repo = createAgentMemoryRepository(store.getDatabase());
+
+    repo.addMemoryItem({
+      memoryType: 'semantic',
+      domain: 'sleep',
+      title: '私密入睡约定',
+      content: '我的作息习惯：晚上 23:00 睡觉',
+      tags: ['隐私'],
+      privacyLevel: 'local_only',
+      validFrom: '2026-12-01T00:00:00.000Z',
+    });
+
+    const dbData = createEmptyDBData({
+      journals: {
+        '2026-12-10': { date: '2026-12-10', lifeLog: '晚上 23:00 睡觉。' },
+        '2026-12-11': { date: '2026-12-11', lifeLog: '晚上 23:00 睡觉。' },
+        '2026-12-12': { date: '2026-12-12', lifeLog: '晚上 23:00 睡觉。' },
+      },
+    });
+
+    const res = consolidateOfflineMemories({
+      dbData,
+      memoryRepo: repo,
+      lookbackDays: 999_999,
+      decayAfterDays: -5,
+      nowIso: 'not-a-valid-iso',
+    });
+    expect(Number.isFinite(Date.parse(res.ranAt))).toBe(true);
+    const publicActive = repo.searchMemories({
+      includeExcluded: false,
+      includeLocalOnly: false,
+      includeArchived: false,
+      includeInvalidated: false,
+      limit: 50,
+    });
+    expect(publicActive.some((m) => m.tags.includes('slot:sleep_target'))).toBe(false);
+
+    store.close();
+  });
 });

@@ -618,18 +618,22 @@ describe('NOTES-4 & NOTES-5: MarkdownReadRenderer and NotesExportApp hardening',
       expect(onRendered).toHaveBeenCalledTimes(1);
     });
 
-    it('NotesExportApp pre-authorizes local <img src="..."> paths via electronAPI.authorizeMediaPaths before export', async () => {
+    it('NotesExportApp pre-authorizes local <img src="..."> paths inside rootDir via electronAPI.authorizeMediaPaths and skips out-of-root paths (LM-087)', async () => {
       mockControl.mode = 'normal';
-      window.history.pushState({}, '', '/?notes-export=1&filePath=C%3A%5Cnotes%5Cresized.md');
+      window.history.pushState(
+        {},
+        '',
+        '/?notes-export=1&filePath=C%3A%5Cnotes%5Cresized.md&rootPath=C%3A%5Cnotes',
+      );
       notesReadFileMock.mockResolvedValue({
         success: true,
-        content: '# 含缩放图\n\n<img src="C:\\Users\\alice\\Pictures\\chart.png" width="320" />',
+        content: '# 含缩放图\n\n<img src="C:\\notes\\assets\\chart.png" width="320" />\n\n<img src="C:\\Users\\alice\\Pictures\\outside.png" width="320" />',
       });
 
       render(<NotesExportApp />);
 
       await waitFor(() => {
-        expect(authorizeMediaPathsMock).toHaveBeenCalledWith(['C:/Users/alice/Pictures/chart.png']);
+        expect(authorizeMediaPathsMock).toHaveBeenCalledWith(['C:/notes/assets/chart.png']);
       });
       expect(await screen.findByTestId('mdx-readonly')).toHaveTextContent('# 含缩放图');
     });

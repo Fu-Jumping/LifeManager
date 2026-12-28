@@ -223,3 +223,11 @@ Markdown 文件只是镜像层，由 `electron/journalLibrary.ts` 负责：
 - **日记库镜像冲突检测与 `.conflicts/` 备份（`T10-04`）**：`electron/journalLibrary.ts` 通过 `.lifemanager-mirror-meta.json`（`JOURNAL_MIRROR_META_FILE`）记录各镜像文件的 SHA-256 指纹；当 `reconcileJournalLibraryMirror` / 读写对账检测到外部手动改写镜像 `.md` 时，先将冲突副本备份至 `.conflicts/`（`JOURNAL_CONFLICTS_DIR`）再按内置主数据刷新，并对未受管外部 `.md` 文件保持原样不静默删除。前端 `JournalLibraryWorkspace.tsx` 与 `useJournalLibrary.ts` 展示只读镜像说明与冲突提示横幅（`journal-mirror-conflict-banner`）；`DBData.journals` 唯一主数据源地位与 `showInLibrary` 语义保持不变。
 - **外部写锁与切换文件草稿防丢（`T10-02`、`T10-03`、`T10-10`）**：`src/pages/Notes/hooks/useFileSystem.ts` 与 `src/pages/JournalLibrary/hooks/useJournalLibrary.ts` 在外部代理持有写锁期间阻断切换覆盖并回填草稿队列，切换文件等待冲洗成功后才推进 `openingTargetPathRef`，且仅在写盘彻底完成后调用 `clearRendererDirty`。
 - **锁内广播/索引与编码/路径校验（`T10-06`~`T10-09`、`T10-11`、`T10-12`）**：`electron/journalLibrary.ts` 将 `notifyJournalsUpdated` 与 `syncJournalsFtsSafely`（`getSharedFtsIndexRepository`）移入 `runSerializedDBWrite` 写锁内；`Notes/index.tsx` 与 `electron/shared/notesFsCore.ts` 在删/改名前排空 `note-meta.json` 写队列并在全目录扫描后清理孤立条目；`src/pages/Notes/utils/path.ts` 与 `electron/notes.ts` 对齐 Windows 保留文件名校验、UTF-16 `decodeMarkdownBuffer`、基准目录 `realpath` 防符号链接逃逸与相对图片安全解析；`MarkdownReadRenderer.tsx` 修正标题末尾 `#` 正则（保留 `C#` 等写法）。
+
+### 3.8 2026-12-28 审计第三批第三组（Group 3C）加固
+
+- **根目录边界、大小上限与元数据锁（`LM-087`–`LM-093`、`LM-114`、`LM-115`）**：
+  - `localMediaSourceToFilePath`（`requireRootDir: true`）与 `electron/notes.ts` `resolveNoteImageFilePath` 统一收口至根目录内并排除内部点号目录；`isSafeImageSrc` 对 `data:image/*` 增加 `7_000_000` 字符上限。
+  - `notes:write-file`、`journal-library:write-file`、`journal-library:upsert-entry` 增加字符串类型与 20 MB 写入上限校验；`notes:set-root` 阻断驱动器根、敏感系统目录及与日记库互相嵌套并广播变更；`onMirrorConflicts` 主动向日记库前端推送备份恢复/启动期产生的镜像冲突提醒。
+  - `electron/shared/notesFsCore.ts` 增加按规范化 `rootPath` 隔离的元数据串行队列，供 `notes.ts`、`notesTools.ts`、`notesUndo.ts` 共用；`notesUndo.ts` 全部改为 `writeMergedNotesMetaToRoot` 局部合并，并移除多处 `cleanupNotesMetaOnDelete` / `migrateNotesMetaOnPathChange` 之后的冗余全量重写；受控回收目录 `.lifemanager/trash` 在建目录与移动前执行 `assertNoSymlinkSegments` + `isWithinRealRoot` 真实路径校验。
+  - `src/utils/htmlSanitize.ts` 抽取并导出 O(N) `transformMarkdownOutsideCode` 供 `markdownRendererPlugins.ts` 复用，消除二次扫描与嵌套 HTML 卡顿。

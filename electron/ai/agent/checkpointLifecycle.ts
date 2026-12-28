@@ -406,10 +406,12 @@ export const resumeAgentLoop = async (
         explicitAllowedTools: allowedToolsSet,
         filterOutWebSearch,
       });
-      const maxSteps = Math.max(
-        1,
-        checkpoint.inputContext.maxSteps ?? (checkpoint.inputContext.complexMode ? 15 : 8),
-      );
+      const defaultResumeMaxSteps = checkpoint.inputContext.complexMode ? 15 : 8;
+      const maxSteps =
+        typeof checkpoint.inputContext.maxSteps === 'number'
+        && Number.isFinite(checkpoint.inputContext.maxSteps)
+          ? Math.min(30, Math.max(1, Math.floor(checkpoint.inputContext.maxSteps)))
+          : defaultResumeMaxSteps;
 
       const restoredReasoningSteps = Array.isArray(checkpoint.reasoningSteps)
         ? checkpoint.reasoningSteps.filter(
@@ -609,6 +611,19 @@ export const refreshPendingAgentRun = async (
         runId,
         sessionId: existing.sessionId,
       });
+      const unrefreshableVersion = nextVersions.find((item) => item.unrefreshableReason);
+      if (unrefreshableVersion?.unrefreshableReason) {
+        return {
+          ok: false,
+          runId,
+          status: 'unrefreshable',
+          message: formatVersionConflictMessage([{
+            collection: unrefreshableVersion.collection,
+            entityId: unrefreshableVersion.entityId,
+            reason: unrefreshableVersion.unrefreshableReason,
+          }]),
+        };
+      }
       if (typeof draft.args?.expectedContentHash === 'string' && nextVersions.length === 1) {
         const freshHash = nextVersions[0]?.expectedContentHash;
         if (typeof freshHash === 'string') {
@@ -627,6 +642,22 @@ export const refreshPendingAgentRun = async (
         args: nextArgs,
         expectedVersions: nextVersions,
       });
+      if (recomputedToken === 'invalid') {
+        return {
+          ok: false,
+          runId,
+          status: 'unrefreshable',
+          message: '目标笔记路径无效、存在安全风险或文件已损坏，无法刷新，请重新发起请求。',
+        };
+      }
+      if (recomputedToken === 'trash-missing') {
+        return {
+          ok: false,
+          runId,
+          status: 'unrefreshable',
+          message: '回收目录中的对应笔记已不存在，无法刷新恢复操作，请重新核对。',
+        };
+      }
       if (typeof recomputedToken === 'string') {
         nextCustomOccToken = recomputedToken;
       }
@@ -650,6 +681,19 @@ export const refreshPendingAgentRun = async (
       existing.expectedVersions as AgentExpectedVersion[],
       { runId, sessionId: existing.sessionId },
     );
+    const unrefreshableVersion = nextMergedVersions.find((item) => item.unrefreshableReason);
+    if (unrefreshableVersion?.unrefreshableReason) {
+      return {
+        ok: false,
+        runId,
+        status: 'unrefreshable',
+        message: formatVersionConflictMessage([{
+          collection: unrefreshableVersion.collection,
+          entityId: unrefreshableVersion.entityId,
+          reason: unrefreshableVersion.unrefreshableReason,
+        }]),
+      };
+    }
   }
 
   const latest = deps.pendingRunRepo!.getPendingRun(runId);

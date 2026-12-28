@@ -438,12 +438,17 @@ export const routeTier0 = (
  * 以确保多轮 Prompt Prefix Cache 命中稳定。
  */
 export const buildDynamicTailContext = (params: DynamicTailContextInput): string => {
-  const nowIso = typeof params.nowIso === 'string' && params.nowIso.trim().length > 0
+  const rawNowIso = typeof params.nowIso === 'string' && params.nowIso.trim().length > 0
     ? params.nowIso.trim()
+    : '';
+  const nowIso = rawNowIso && Number.isFinite(Date.parse(rawNowIso))
+    ? rawNowIso
     : new Date().toISOString();
   const circadianWindow = params.circadianWindow ?? getCircadianWindow(nowIso);
   const emotionLevel = params.emotionLevel ?? 'neutral';
-  const view = params.activeViewContext;
+  const view = params.activeViewContext && typeof params.activeViewContext === 'object'
+    ? params.activeViewContext
+    : undefined;
   const dayStartHour = normalizeDayStartHour(params.dayStartHour);
   const startOfWeek: 0 | 1 = params.startOfWeek === 0 ? 0 : 1;
   const { localDateTime, weekdayLabel, timeZone, dateObj } = formatLocalDateTimeSummary(nowIso);
@@ -461,25 +466,41 @@ export const buildDynamicTailContext = (params: DynamicTailContextInput): string
     `- 情绪状态: ${emotionLevel}`,
   ];
 
+  const capText = (value: unknown, maxLen = 200): string =>
+    typeof value === 'string' ? value.trim().slice(0, maxLen) : '';
+
   if (view) {
-    lines.push(`- 当前视图路由: ${view.route}`);
-    if (view.selectedDate?.trim()) {
-      lines.push(`- 选中日期: ${view.selectedDate.trim()}`);
+    const safeRoute = capText(view.route, 120);
+    if (safeRoute) {
+      lines.push(`- 当前视图路由: ${safeRoute}`);
     }
-    if (view.selectedTaskId?.trim()) {
-      lines.push(`- 选中任务ID: ${view.selectedTaskId.trim()}`);
+    const selectedDate = capText(view.selectedDate, 32);
+    if (selectedDate) {
+      lines.push(`- 选中日期: ${selectedDate}`);
     }
-    if (view.selectedNotePath?.trim()) {
-      lines.push(`- 选中笔记路径: ${view.selectedNotePath.trim()}`);
+    const selectedTaskId = capText(view.selectedTaskId, 128);
+    if (selectedTaskId) {
+      lines.push(`- 选中任务ID: ${selectedTaskId}`);
     }
-    if (view.selectedRange) {
-      lines.push(`- 选中日期范围: ${view.selectedRange.start} ~ ${view.selectedRange.end}`);
+    const selectedNotePath = capText(view.selectedNotePath, 500);
+    if (selectedNotePath) {
+      lines.push(`- 选中笔记路径: ${selectedNotePath}`);
     }
-    if (view.extra && Object.keys(view.extra).length > 0) {
-      const extraText = Object.entries(view.extra)
-        .map(([key, value]) => `${key}=${String(value)}`)
-        .join(', ');
-      lines.push(`- 视图附加状态: ${extraText}`);
+    if (view.selectedRange && typeof view.selectedRange === 'object') {
+      const rangeStart = capText(view.selectedRange.start, 32);
+      const rangeEnd = capText(view.selectedRange.end, 32);
+      if (rangeStart && rangeEnd) {
+        lines.push(`- 选中日期范围: ${rangeStart} ~ ${rangeEnd}`);
+      }
+    }
+    if (view.extra && typeof view.extra === 'object' && !Array.isArray(view.extra)) {
+      const extraEntries = Object.entries(view.extra).slice(0, 20);
+      if (extraEntries.length > 0) {
+        const extraText = extraEntries
+          .map(([key, value]) => `${key.slice(0, 64)}=${String(value).slice(0, 200)}`)
+          .join(', ');
+        lines.push(`- 视图附加状态: ${extraText}`);
+      }
     }
   }
 

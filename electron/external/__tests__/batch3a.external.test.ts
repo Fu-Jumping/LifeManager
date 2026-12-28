@@ -13,6 +13,7 @@ import type {
 import type { DBData, FocusLog } from '../../../src/types';
 import type { AgentToolBus } from '../../ai/tools/toolContract';
 import { ensureSchema } from '../../storage/schema';
+import { createExternalAuditStore } from '../auditStore';
 import { isForbiddenBrowserOrigin } from '../bridgeAuth';
 import type { ExternalBridgeExecutor } from '../bridgeContract';
 import { createExternalBridgeServer } from '../bridgeServer';
@@ -1102,5 +1103,78 @@ describe('Wave 3 Batch 3A — External Bridge, MCP, Lease, DryRun, Risk & Tray',
       expect(removeBridgeDiscoveryFile(matchingPath, process.pid)).toBe(true);
       expect(fs.existsSync(matchingPath)).toBe(false);
     });
+  });
+
+  it('LM-116 & LM-118: aborts auto-batch and returns failure when recordMutation returns ok: false, and writes audit store with mode 0o600', async () => {
+    const rollbackBatch = vi.fn(async (id: string) => ({ ok: true, batchId: id }));
+    const auditUserDataDir = createTempDir('lm-lm118-');
+    const auditStore = createExternalAuditStore({ getUserDataDir: () => auditUserDataDir });
+    const auditFilePath = auditStore.getAuditFilePath();
+    const mgr = createExternalAgentLeaseManager({
+      snapshotService: {
+        captureSnapshot: vi.fn(async ({ batchId }) => ({
+          batchId,
+          snapshotDir: os.tmpdir(),
+          hasFullSnapshot: true,
+          capturedAt: '2026-06-14T00:00:00.000Z',
+        })),
+        deleteSnapshot: vi.fn(async () => {}),
+        restoreSnapshot: vi.fn(async () => ({ ok: true })),
+      } as never,
+      batchUndoManager: {
+        beginBatch: vi.fn(async ({ batchId, clientId, scope, summary }) => ({
+          ok: true,
+          batchId,
+          record: {
+            batchId,
+            clientId,
+            scope,
+            status: 'open',
+            startedAt: '2026-06-14T00:00:00.000Z',
+            summary,
+            hasFullSnapshot: true,
+            entries: [],
+            affectedCollections: [],
+            affectedPaths: [],
+            undoAvailable: true,
+          },
+        })),
+        getBatch: vi.fn(async () => null),
+        commitBatch: vi.fn(async (id) => ({ ok: true, batchId: id })),
+        rollbackBatch,
+        undoBatch: vi.fn(async (id) => ({ ok: true, batchId: id })),
+        recordMutation: vi.fn(async () => ({
+          ok: false,
+          errorCode: 'BATCH_NOT_OPEN',
+          errorMessage: 'mock record failure',
+        })),
+        listBatches: vi.fn(async () => []),
+      } as never,
+      auditStore,
+      focusDeferralTray: createFocusDeferralTray({ persistFocusSession: vi.fn(async () => {}) }),
+      executeToolCall: vi.fn(async () => ({
+        kind: 'ok' as const,
+        data: {},
+        summary: 'mutated',
+        undoToken: 'tok',
+      })),
+      mutateDB: vi.fn(async () => undefined as never),
+      getDBData: () => createEmptyDbData(),
+    });
+
+    const res = await mgr.executeTool({
+      toolName: 'task.create',
+      args: { title: 't' },
+      context: { clientId: 'codex', scope: 'write_r2_trusted_snapshot' },
+    });
+    expect(res.ok).toBe(false);
+    expect(res.errorCode).toBe('BATCH_NOT_OPEN');
+    expect(mgr.isWriteLeaseActive()).toBe(false);
+    expect(rollbackBatch).toHaveBeenCalledTimes(1);
+    expect(fs.existsSync(auditFilePath)).toBe(true);
+    if (process.platform !== 'win32') {
+      expect(fs.statSync(auditFilePath).mode & 0o777).toBe(0o600);
+    }
+    mgr.dispose();
   });
 });

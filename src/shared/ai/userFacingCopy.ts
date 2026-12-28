@@ -1053,6 +1053,17 @@ export const formatToolErrorForUser = (
 export const formatVersionConflictMessage = (
   conflicts: ReadonlyArray<{ collection?: string; entityId?: string; reason?: string }> = [],
 ): string => {
+  const specialReasons = new Set(conflicts.map((conflict) => conflict.reason).filter(Boolean));
+  if (specialReasons.has('path_denied')) {
+    return '目标笔记路径超出安全访问范围或包含不安全链接，为保护数据安全已暂停执行。请检查目标路径后重新发起请求。';
+  }
+  if (specialReasons.has('file_too_large')) {
+    return '目标笔记文件体积过大，已超出安全校验上限，本次操作已暂停。请缩小文件后再试。';
+  }
+  if (specialReasons.has('not_file')) {
+    return '目标位置已变为文件夹或不再是普通笔记文件，本次操作已暂停。请核对后重新发起请求。';
+  }
+
   const domainNames: string[] = [];
   for (const conflict of conflicts) {
     const label = formatCollectionDisplayName(conflict.collection);
