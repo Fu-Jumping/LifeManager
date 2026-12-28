@@ -1493,6 +1493,20 @@ const setupFocusLockOverlayManager = () => {
     },
     iconPath: getAppIconPath(),
     preloadPath: path.join(__dirname, 'preload.mjs'),
+    onOverlayProcessAbnormal: ({ kind }) => {
+      if (kind !== 'nudge') return;
+      focusLockCoordinator?.dismissBlockedAppPrompt();
+      const win = mainWindow && !mainWindow.isDestroyed() ? mainWindow : null;
+      if (win) {
+        if (win.isMinimized?.()) {
+          win.restore?.();
+        }
+        if (!win.isVisible?.()) {
+          win.show?.();
+        }
+        win.focus?.();
+      }
+    },
   });
 };
 
@@ -1615,15 +1629,19 @@ function registerFocusIpc () {
     ) {
       throw new Error('专注锁定模式参数无效');
     }
-    const prevSnapshot = focusSessionRuntime?.getSnapshot() ?? null;
-    const wasAlreadyActive = Boolean(
-      prevSnapshot && (prevSnapshot.status === 'running' || prevSnapshot.status === 'paused'),
-    );
-    const snapshot = await focusSessionRuntime?.start(input);
-    if (!wasAlreadyActive && snapshot && snapshot.status === 'running') {
+    const startResult = await focusSessionRuntime?.startDetailed(input);
+    const snapshot = startResult?.snapshot ?? null;
+    if (startResult?.didStartNewSession && snapshot && snapshot.status === 'running') {
       const requestedMode: FocusLockMode = (rawLockMode as FocusLockMode | undefined) ?? 'off';
       if (requestedMode !== 'off') {
-        focusLockCoordinator?.armLock(requestedMode);
+        try {
+          focusLockCoordinator?.armLock(requestedMode);
+        } catch (lockError) {
+          await focusSessionRuntime?.stop({ save: false }).catch((stopError) => {
+            console.warn('[focusLock] Failed to rollback unlocked session after armLock error:', stopError);
+          });
+          throw lockError;
+        }
       } else if (!focusLockCoordinator?.getSnapshot().active) {
         focusLockCoordinator?.disarmLock();
       }

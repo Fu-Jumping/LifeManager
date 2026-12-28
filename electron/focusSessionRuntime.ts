@@ -129,11 +129,17 @@ export interface FocusSessionIdlePreviewInput {
   selection?: FocusSessionSnapshot['selection'];
 }
 
+export interface FocusSessionStartDetailedResult {
+  snapshot: FocusSessionSnapshot;
+  didStartNewSession: boolean;
+}
+
 export interface FocusSessionRuntime {
   getSnapshot: () => FocusSessionSnapshot;
   subscribe: (listener: (snapshot: FocusSessionSnapshot) => void) => () => void;
   setIdlePreview: (preview: FocusSessionIdlePreviewInput) => FocusSessionSnapshot;
   start: (input: FocusSessionStartInput) => Promise<FocusSessionSnapshot>;
+  startDetailed: (input: FocusSessionStartInput) => Promise<FocusSessionStartDetailedResult>;
   pause: () => FocusSessionSnapshot;
   resume: () => FocusSessionSnapshot;
   skipBreak: () => FocusSessionSnapshot;
@@ -577,6 +583,90 @@ export const createFocusSessionRuntime = ({
     return publish(snapshot);
   };
 
+const MAX_PERSIST_FOCUS_SEGMENTS = 500;
+const MS_PER_HOUR = 60 * 60 * 1000;
+
+const compactSegmentsForPersist = (segments: FocusActiveSegment[]): FocusActiveSegment[] => {
+  const valid = segments
+    .filter((seg) => seg.endMs > seg.startMs)
+    .map((seg) => ({ startMs: seg.startMs, endMs: seg.endMs }));
+  if (valid.length <= MAX_PERSIST_FOCUS_SEGMENTS) {
+    return valid;
+  }
+
+  // 先按整点小时桶拆分聚合精确活跃毫秒：天然对齐任意整数 dayStartHour（0..23），且零暂停空隙膨胀
+  const hourBuckets = new Map<number, { firstStartMs: number; activeMs: number }>();
+  for (const seg of valid) {
+    let cursorMs = seg.startMs;
+    while (cursorMs < seg.endMs) {
+      const hourStartMs = dayjs(cursorMs).startOf('hour').valueOf();
+      const hourEndMs = hourStartMs + MS_PER_HOUR;
+      const chunkEndMs = hourEndMs > cursorMs && hourEndMs < seg.endMs ? hourEndMs : seg.endMs;
+      if (chunkEndMs <= cursorMs) {
+        break;
+      }
+      const chunkMs = chunkEndMs - cursorMs;
+      const existing = hourBuckets.get(hourStartMs);
+      if (existing) {
+        existing.firstStartMs = Math.min(existing.firstStartMs, cursorMs);
+        existing.activeMs += chunkMs;
+      } else {
+        hourBuckets.set(hourStartMs, { firstStartMs: cursorMs, activeMs: chunkMs });
+      }
+      cursorMs = chunkEndMs;
+    }
+  }
+
+  const hourlyCompacted = Array.from(hourBuckets.entries())
+    .sort((a, b) => a[0] - b[0])
+    .map(([hourStartMs, bucket]) => {
+      const hourEndMs = hourStartMs + MS_PER_HOUR;
+      const clampedActiveMs = Math.min(MS_PER_HOUR, bucket.activeMs);
+      const startMs = Math.min(bucket.firstStartMs, hourEndMs - clampedActiveMs);
+      return { startMs, endMs: startMs + clampedActiveMs };
+    })
+    .filter((seg) => seg.endMs > seg.startMs);
+
+  if (hourlyCompacted.length <= MAX_PERSIST_FOCUS_SEGMENTS) {
+    return hourlyCompacted;
+  }
+
+  // 极端超长挂起（跨 >20 天）兜底按自然日聚合活跃毫秒，确保始终 <= MAX_PERSIST_FOCUS_SEGMENTS
+  const dayBuckets = new Map<number, { firstStartMs: number; activeMs: number }>();
+  for (const seg of hourlyCompacted) {
+    let cursorMs = seg.startMs;
+    while (cursorMs < seg.endMs) {
+      const dayStartMs = dayjs(cursorMs).startOf('day').valueOf();
+      const dayEndMs = dayjs(cursorMs).add(1, 'day').startOf('day').valueOf();
+      const chunkEndMs = dayEndMs > cursorMs && dayEndMs < seg.endMs ? dayEndMs : seg.endMs;
+      if (chunkEndMs <= cursorMs) {
+        break;
+      }
+      const chunkMs = chunkEndMs - cursorMs;
+      const existing = dayBuckets.get(dayStartMs);
+      if (existing) {
+        existing.firstStartMs = Math.min(existing.firstStartMs, cursorMs);
+        existing.activeMs += chunkMs;
+      } else {
+        dayBuckets.set(dayStartMs, { firstStartMs: cursorMs, activeMs: chunkMs });
+      }
+      cursorMs = chunkEndMs;
+    }
+  }
+
+  return Array.from(dayBuckets.entries())
+    .sort((a, b) => a[0] - b[0])
+    .map(([dayStartMs, bucket]) => {
+      const dayEndMs = dayjs(dayStartMs).add(1, 'day').startOf('day').valueOf();
+      const daySpanMs = Math.max(1, dayEndMs - dayStartMs);
+      const clampedActiveMs = Math.min(daySpanMs, bucket.activeMs);
+      const startMs = Math.min(bucket.firstStartMs, dayEndMs - clampedActiveMs);
+      return { startMs, endMs: startMs + clampedActiveMs };
+    })
+    .filter((seg) => seg.endMs > seg.startMs)
+    .slice(0, MAX_PERSIST_FOCUS_SEGMENTS);
+};
+
   const buildCurrentSessionPersistPayload = (
     completed: boolean,
   ): FocusSessionPersistInput | null => {
@@ -601,6 +691,8 @@ export const createFocusSessionRuntime = ({
     const startTime = segments.length > 0 ? dayjs(firstStartMs).format('HH:mm') : snapshot.startedTime;
     const endTime = dayjs(effectiveLastEndMs).format('HH:mm');
 
+    const compactedSegments = attachSegments ? compactSegmentsForPersist(segments) : [];
+
     return {
       date,
       startTime,
@@ -609,7 +701,7 @@ export const createFocusSessionRuntime = ({
       tag: snapshot.selection.label.trim() || '专注',
       taskId: snapshot.selection.type === 'task' ? snapshot.selection.taskId : undefined,
       habitId: snapshot.selection.type === 'habit' ? snapshot.selection.habitId : undefined,
-      ...(attachSegments ? { segments: segments.map((seg) => ({ ...seg })) } : {}),
+      ...(attachSegments && compactedSegments.length > 0 ? { segments: compactedSegments } : {}),
     };
   };
 
@@ -1514,6 +1606,86 @@ export const createFocusSessionRuntime = ({
     return inFlightStopPromise;
   };
 
+  const startDetailed = async (
+    input: FocusSessionStartInput,
+  ): Promise<FocusSessionStartDetailedResult> => {
+    while (inFlightStopPromise || inFlightCompletionPromise) {
+      if (inFlightStopPromise) {
+        await inFlightStopPromise.catch(() => undefined);
+      }
+      if (inFlightCompletionPromise) {
+        await inFlightCompletionPromise.catch(() => undefined);
+      }
+    }
+    if (snapshot.status === 'running' || snapshot.status === 'paused') {
+      return { snapshot, didStartNewSession: false };
+    }
+
+    if (input.mode !== 'stopwatch') {
+      const safeInitial = Number(input.initialTimeSeconds);
+      if (!Number.isFinite(safeInitial) || safeInitial <= 0) {
+        throw new Error('非正计时模式下初始时长必须大于 0 秒');
+      }
+    }
+
+    sessionGeneration += 1;
+    currentPhaseToken = {};
+    currentPhasePersisted = false;
+    isPersistingPhase = false;
+    lastPhaseMutationReceipt = null;
+    userActionDuringCompletion = 'none';
+    cumulativeFocusMs = 0;
+    resetActiveSegments();
+
+    const config = input.mode === 'pomodoro' && input.cycle?.enabled
+      ? normalizePomodoroSettings(input.cycle)
+      : null;
+    cycleConfig = config;
+    focusSecondsForCycle = Math.max(1, input.initialTimeSeconds);
+
+    const cycle = config ? buildCycleState(config) : null;
+    const initialTimeSeconds = cycle && config
+      ? phaseDurationSeconds(cycle, config, focusSecondsForCycle)
+      : input.initialTimeSeconds;
+    const startedWallMs = wallNow();
+    const startedRawMonoMs = rawMonoNow();
+    const startedMonoMs = startedRawMonoMs + monoSleepOffsetMs;
+    const statusLabel: FocusSessionSnapshot['statusLabel'] = '专注中';
+
+    runningSinceMonoMs = startedMonoMs;
+    lastTickWallMs = startedWallMs;
+    lastTickRawMonoMs = startedRawMonoMs;
+    elapsedMsSnapshot = 0;
+    didComplete = false;
+    snapshot = {
+      ...createIdleSnapshot(),
+      status: 'running',
+      mode: input.mode,
+      customMinutes: Math.max(1, Math.floor(input.customMinutes || 1)),
+      selection: input.selection,
+      cycle,
+      hasStarted: true,
+      isActive: true,
+      timeSeconds: initialTimeSeconds,
+      initialTimeSeconds,
+      elapsedMs: 0,
+      startedAtMs: startedWallMs,
+      startedDate: dayjs(startedWallMs).format('YYYY-MM-DD'),
+      startedTime: dayjs(startedWallMs).format('HH:mm'),
+      displayTime: formatTime(initialTimeSeconds),
+      statusLabel,
+      modeStatusLabel: buildModeStatusLabel(input.mode, statusLabel, cycle),
+      progressPercent: 0,
+      completedAtMs: null,
+      lastEvent: 'started',
+      cumulativeFocusMs: 0,
+    };
+    openActiveSegment(startedWallMs, startedMonoMs);
+    ensureTimer();
+    writeRecoveryDraftNow();
+    return { snapshot: publish(snapshot), didStartNewSession: true };
+  };
+
   return {
     getSnapshot: () => snapshot,
     subscribe: (listener) => {
@@ -1592,81 +1764,8 @@ export const createFocusSessionRuntime = ({
 
       return publish(nextSnapshot);
     },
-    start: async (input) => {
-      if (inFlightStopPromise) {
-        await inFlightStopPromise.catch(() => undefined);
-      }
-      if (inFlightCompletionPromise) {
-        await inFlightCompletionPromise.catch(() => undefined);
-      }
-      if (snapshot.status === 'running' || snapshot.status === 'paused') {
-        return snapshot;
-      }
-
-      if (input.mode !== 'stopwatch') {
-        const safeInitial = Number(input.initialTimeSeconds);
-        if (!Number.isFinite(safeInitial) || safeInitial <= 0) {
-          throw new Error('非正计时模式下初始时长必须大于 0 秒');
-        }
-      }
-
-      sessionGeneration += 1;
-      currentPhaseToken = {};
-      currentPhasePersisted = false;
-      isPersistingPhase = false;
-      lastPhaseMutationReceipt = null;
-      userActionDuringCompletion = 'none';
-      cumulativeFocusMs = 0;
-      resetActiveSegments();
-
-      const config = input.mode === 'pomodoro' && input.cycle?.enabled
-        ? normalizePomodoroSettings(input.cycle)
-        : null;
-      cycleConfig = config;
-      focusSecondsForCycle = Math.max(1, input.initialTimeSeconds);
-
-      const cycle = config ? buildCycleState(config) : null;
-      const initialTimeSeconds = cycle && config
-        ? phaseDurationSeconds(cycle, config, focusSecondsForCycle)
-        : input.initialTimeSeconds;
-      const startedWallMs = wallNow();
-      const startedRawMonoMs = rawMonoNow();
-      const startedMonoMs = startedRawMonoMs + monoSleepOffsetMs;
-      const statusLabel: FocusSessionSnapshot['statusLabel'] = '专注中';
-
-      runningSinceMonoMs = startedMonoMs;
-      lastTickWallMs = startedWallMs;
-      lastTickRawMonoMs = startedRawMonoMs;
-      elapsedMsSnapshot = 0;
-      didComplete = false;
-      snapshot = {
-        ...createIdleSnapshot(),
-        status: 'running',
-        mode: input.mode,
-        customMinutes: Math.max(1, Math.floor(input.customMinutes || 1)),
-        selection: input.selection,
-        cycle,
-        hasStarted: true,
-        isActive: true,
-        timeSeconds: initialTimeSeconds,
-        initialTimeSeconds,
-        elapsedMs: 0,
-        startedAtMs: startedWallMs,
-        startedDate: dayjs(startedWallMs).format('YYYY-MM-DD'),
-        startedTime: dayjs(startedWallMs).format('HH:mm'),
-        displayTime: formatTime(initialTimeSeconds),
-        statusLabel,
-        modeStatusLabel: buildModeStatusLabel(input.mode, statusLabel, cycle),
-        progressPercent: 0,
-        completedAtMs: null,
-        lastEvent: 'started',
-        cumulativeFocusMs: 0,
-      };
-      openActiveSegment(startedWallMs, startedMonoMs);
-      ensureTimer();
-      writeRecoveryDraftNow();
-      return publish(snapshot);
-    },
+    startDetailed,
+    start: async (input) => (await startDetailed(input)).snapshot,
     pause: () => {
       if (inFlightStopPromise) return snapshot;
       if (isCompletingPhase && snapshot.status === 'paused') {

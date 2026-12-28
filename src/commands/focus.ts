@@ -20,7 +20,7 @@ import {
   getExternalAgentWriteBlockedMessage,
   isExternalAgentWriteBlocked,
 } from '../services/externalAgentLeaseState';
-import { formatLogicalDate, normalizeDayStartHour } from '../utils/logicalDate';
+import { formatLogicalDate, isValidCalendarDate, normalizeDayStartHour } from '../utils/logicalDate';
 import type { ElectronAPI } from '../types/electronApi';
 import { findActiveHabitRecord, isActiveFocusLog } from '../utils/syncFilters';
 import { sumTaskProgress } from '../services/progressRecords';
@@ -74,7 +74,7 @@ export const resolveFocusTaskTargetId = (
     return taskId;
   }
   const match = RECURRING_TASK_OCCURRENCE_ID_REGEX.exec(taskId);
-  if (match && match[1]) {
+  if (match && match[1] && match[2] && isValidCalendarDate(match[2])) {
     return match[1];
   }
   return taskId;

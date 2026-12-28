@@ -252,4 +252,76 @@ describe('OverlayWindowManager concurrency, multi-display coverage, and shortcut
 
     manager.dispose();
   });
+
+  it('destroys abnormal overlay windows, deduplicates events, and notifies caller on render-process-gone / unresponsive (LM-010)', async () => {
+    const createdWindows: FakeOverlayWindow[] = [];
+    const onOverlayProcessAbnormal = vi.fn();
+    const primary = makeDisplay(1, 0);
+    const secondary = makeDisplay(2, 1920);
+
+    const manager = createOverlayWindowManager({
+      BrowserWindowCtor: class extends FakeOverlayWindow {
+        constructor(opts: { x?: number; y?: number; width?: number; height?: number }) {
+          super(opts);
+          createdWindows.push(this);
+        }
+      } as never,
+      screen: {
+        getAllDisplays: () => [primary, secondary],
+        getPrimaryDisplay: () => primary,
+        getDisplayMatching: () => primary,
+      },
+      getMainWindow: () => ({ isDestroyed: () => false, getBounds: () => primary.bounds } as never),
+      loadWindowUrl: async () => {},
+      iconPath: 'icon.ico',
+      preloadPath: 'preload.mjs',
+      onOverlayProcessAbnormal,
+    });
+
+    // 1. nudge 遮罩崩溃 -> 销毁全部 nudge 遮罩并去重触发一次回调
+    await manager.showBlockedAppOverlay({
+      appName: '微信',
+      processName: 'WeChat.exe',
+      detectedAtMs: 1,
+      minimized: false,
+    });
+    expect(createdWindows).toHaveLength(2);
+    const nudge0 = createdWindows[0]!;
+    const nudge1 = createdWindows[1]!;
+    const crashHandlers = nudge0.webContentsListeners.get('render-process-gone') ?? [];
+    const unresponsiveHandlers = nudge0.windowListeners.get('unresponsive') ?? [];
+    expect(crashHandlers.length).toBeGreaterThan(0);
+    expect(unresponsiveHandlers.length).toBeGreaterThan(0);
+
+    crashHandlers[0]!({}, { reason: 'crashed' });
+    unresponsiveHandlers[0]!();
+
+    expect(nudge0.destroyed).toBe(true);
+    expect(nudge1.destroyed).toBe(true);
+    expect(manager.getOverlayWindows()).toHaveLength(0);
+    expect(onOverlayProcessAbnormal).toHaveBeenCalledTimes(1);
+    expect(onOverlayProcessAbnormal).toHaveBeenCalledWith({
+      kind: 'nudge',
+      displayId: 1,
+      reason: 'render-process-gone',
+      detail: 'crashed',
+    });
+
+    // 2. secondary 遮罩无响应 -> 强制销毁并移除，通知回调
+    await manager.syncSecondaryOffscreenOverlays(true);
+    const secondaryWin = createdWindows[createdWindows.length - 1]!;
+    const secUnresponsive = secondaryWin.windowListeners.get('unresponsive') ?? [];
+    expect(secUnresponsive.length).toBeGreaterThan(0);
+    secUnresponsive[0]!();
+    expect(secondaryWin.destroyed).toBe(true);
+    expect(manager.getOverlayWindows()).toHaveLength(0);
+    expect(onOverlayProcessAbnormal).toHaveBeenCalledTimes(2);
+    expect(onOverlayProcessAbnormal).toHaveBeenLastCalledWith({
+      kind: 'secondary',
+      displayId: 2,
+      reason: 'unresponsive',
+    });
+
+    manager.dispose();
+  });
 });

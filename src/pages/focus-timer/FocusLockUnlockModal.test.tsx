@@ -6,6 +6,7 @@ import {
   createInactiveFocusLockSnapshot,
   type FocusLockSnapshot,
   type FocusLockUnlockChallenge,
+  type FocusLockUnlockRequest,
   type FocusLockUnlockResult,
 } from '../../shared/focusLockTypes';
 import { FocusLockUnlockModal } from './FocusLockUnlockModal';
@@ -77,7 +78,7 @@ describe('FocusLockUnlockModal', () => {
     }));
     const onCancelUnlockChallenge = vi.fn(async () => true);
     const onClose = vi.fn();
-    const onConfirmUnlock = vi.fn(async (): Promise<FocusLockUnlockResult> => ({
+    const onConfirmUnlock = vi.fn(async (_payload: FocusLockUnlockRequest): Promise<FocusLockUnlockResult> => ({
       ok: true,
       snapshot: createInactiveFocusLockSnapshot(),
     }));

@@ -5,7 +5,7 @@ import type { HabitRepository } from '../repositories/habitRepository';
 import type { ProgressRepository } from '../repositories/progressRepository';
 import type { TaskRepository } from '../repositories/taskRepository';
 import type { DBData, FocusLog, Habit, HabitRecord, ProgressRecord, Task } from '../types';
-import { createFocusCommands, removeFocusSessionLogs, replaceFocusSessionLogs } from './focus';
+import { createFocusCommands, removeFocusSessionLogs, replaceFocusSessionLogs, resolveFocusTaskTargetId } from './focus';
 
 const createBaseDeps = (snapshot: DBData) => {
   const appRepo = {
@@ -1010,5 +1010,19 @@ describe('focus commands', () => {
       'session',
     );
     expect(sessionDeleted.every((item) => item.deletedAt === '2026-03-20T10:05:00.000Z')).toBe(true);
+  });
+
+  it('LM-015: preserves colon-containing task IDs and only strips valid calendar date occurrence suffixes', () => {
+    const taskMap = new Map<string, Task>([
+      ['team:alpha', { id: 'team:alpha' } as Task],
+      ['team:beta:2026-12-27', { id: 'team:beta:2026-12-27' } as Task],
+    ]);
+
+    expect(resolveFocusTaskTargetId('team:alpha', taskMap)).toBe('team:alpha');
+    expect(resolveFocusTaskTargetId('team:alpha:2026-12-27', taskMap)).toBe('team:alpha');
+    expect(resolveFocusTaskTargetId('team:alpha:2026-99-99', taskMap)).toBe('team:alpha:2026-99-99');
+    expect(resolveFocusTaskTargetId('team:beta:2026-12-27', taskMap)).toBe('team:beta:2026-12-27');
+    expect(resolveFocusTaskTargetId('import:123', taskMap)).toBe('import:123');
+    expect(resolveFocusTaskTargetId('import:123:2026-05-01', taskMap)).toBe('import:123');
   });
 });

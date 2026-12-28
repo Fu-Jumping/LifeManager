@@ -834,4 +834,52 @@ describe('focus session command adapter', () => {
     expect(dbMock.data.focusLogs.every((item) => Boolean(item.deletedAt))).toBe(true);
     expect(dbMock.data.dailyStats).toEqual([]);
   });
+
+  it('LM-014: aggregates >64 segments by logical day without dropping later days or inflating pause gaps', async () => {
+    dbMock.data = {
+      ...createDbData(),
+      settings: { schedule: { dayStartHour: 4 } } as DBData['settings'],
+    };
+    const segments: Array<{ startMs: number; endMs: number }> = [];
+    // Day 1 (2026-06-05 logical): 80 short 1-minute segments separated by pauses (total 80 min active)
+    const day1Base = new Date(2026, 5, 5, 8, 0, 0).getTime();
+    for (let i = 0; i < 80; i += 1) {
+      const startMs = day1Base + i * 3 * 60_000;
+      segments.push({ startMs, endMs: startMs + 60_000 });
+    }
+    // Day 2 (2026-06-06 logical): 20 segments totaling 20 min active
+    const day2Base = new Date(2026, 5, 6, 8, 0, 0).getTime();
+    for (let i = 0; i < 20; i += 1) {
+      const startMs = day2Base + i * 3 * 60_000;
+      segments.push({ startMs, endMs: startMs + 60_000 });
+    }
+    // Day 3 (2026-06-07 logical): 1 active 20-min segment with huge pause before it
+    const day3Start = new Date(2026, 5, 7, 10, 0, 0).getTime();
+    segments.push({ startMs: day3Start, endMs: day3Start + 20 * 60_000 });
+
+    const { createMainProcessFocusSessionCommands } = await import('./focusSessionCommandAdapter');
+    let idSeq = 0;
+    const commands = createMainProcessFocusSessionCommands({
+      createId: () => `seg-${++idSeq}`,
+      now: () => '2026-06-08T00:00:00.000Z',
+    });
+
+    await commands.addFocusSession({
+      date: '2026-06-05',
+      startTime: '08:00',
+      endTime: '10:20',
+      duration: 120,
+      tag: '超多段测试',
+      segments,
+    });
+
+    const byDate = new Map<string, number>();
+    for (const log of dbMock.data.focusLogs) {
+      byDate.set(log.date, (byDate.get(log.date) ?? 0) + log.duration);
+    }
+    expect(byDate.get('2026-06-05')).toBe(80);
+    expect(byDate.get('2026-06-06')).toBe(20);
+    expect(byDate.get('2026-06-07')).toBe(20);
+    expect(dbMock.data.focusLogs.reduce((sum, item) => sum + item.duration, 0)).toBe(120);
+  });
 });

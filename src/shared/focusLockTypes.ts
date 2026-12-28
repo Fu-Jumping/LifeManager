@@ -334,6 +334,57 @@ export const isSystemExemptProcess = (rawProcessName: string, rawAppName?: strin
   return false;
 };
 
+const IPV4_LITERAL_RE = /^\d{1,3}(?:\.\d{1,3}){3}$/;
+const PORT_SUFFIX_RE = /^:\d{1,5}$/;
+
+const splitHostAndPort = (rawHost: string): { hostname: string; portSuffix: string } | null => {
+  if (!rawHost) return null;
+  if (rawHost.startsWith('[')) {
+    const closeIdx = rawHost.indexOf(']');
+    if (closeIdx === -1) return null;
+    const hostname = rawHost.slice(0, closeIdx + 1);
+    const portSuffix = rawHost.slice(closeIdx + 1);
+    if (portSuffix && !PORT_SUFFIX_RE.test(portSuffix)) return null;
+    return { hostname, portSuffix };
+  }
+  const colonIdx = rawHost.indexOf(':');
+  if (colonIdx === -1) {
+    return { hostname: rawHost, portSuffix: '' };
+  }
+  if (rawHost.indexOf(':', colonIdx + 1) !== -1) {
+    return null;
+  }
+  const hostname = rawHost.slice(0, colonIdx);
+  const portSuffix = rawHost.slice(colonIdx);
+  if (!PORT_SUFFIX_RE.test(portSuffix)) return null;
+  return { hostname, portSuffix };
+};
+
+const stripLeadingWwwHostname = (hostname: string): string => {
+  const lower = hostname.toLowerCase();
+  if (lower.startsWith('www.') && lower.indexOf('.', 4) !== -1) {
+    return lower.slice(4);
+  }
+  return lower;
+};
+
+export const isAllowedSiteHostname = (hostname: string): boolean => {
+  if (!hostname || hostname.startsWith('.') || hostname.endsWith('.')) {
+    return false;
+  }
+  if (hostname === 'localhost') {
+    return true;
+  }
+  if (hostname.startsWith('[') && hostname.endsWith(']')) {
+    return hostname.length > 2;
+  }
+  if (IPV4_LITERAL_RE.test(hostname)) {
+    return true;
+  }
+  const labels = hostname.split('.');
+  return labels.length >= 2 && labels.every((label) => label.length > 0);
+};
+
 export const normalizeSitePattern = (raw: string): string => {
   if (typeof raw !== 'string') return '';
   let value = raw.trim();
@@ -350,10 +401,15 @@ export const normalizeSitePattern = (raw: string): string => {
   const rawHost = slashIndex === -1 ? beforeQuery : beforeQuery.slice(0, slashIndex);
   const rawPath = slashIndex === -1 ? '' : beforeQuery.slice(slashIndex);
 
-  const host = rawHost.toLowerCase().replace(/^www\./, '');
-  if (!host || host.startsWith('.') || host.startsWith(':')) {
+  const parts = splitHostAndPort(rawHost.toLowerCase());
+  if (!parts) {
     return '';
   }
+  const hostname = stripLeadingWwwHostname(parts.hostname);
+  if (!isAllowedSiteHostname(hostname)) {
+    return '';
+  }
+  const host = `${hostname}${parts.portSuffix}`;
 
   const cleanPath = rawPath.replace(/\/+$/, '');
   const query = rawQuery === '?' ? '' : rawQuery;

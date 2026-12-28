@@ -38,6 +38,17 @@ describe('focus-guard-chromium ruleBuilder', () => {
     expect(buildUrlFilter('evil.com/path with space')).toBeNull();
     expect(buildUrlFilter('evil.com/\u0007bell')).toBeNull();
     expect(buildUrlFilter('user:pass@evil.com')).toBeNull();
+
+    // LM-011: preserve www.com and reject bare TLDs / empty labels in extension rule builder
+    expect(buildUrlFilter('www.com')).toBe('||www.com^');
+    expect(buildUrlFilter('https://www.com:8080/a')).toBe('||www.com:8080/a^');
+    expect(normalizePattern('com')).toBe('');
+    expect(normalizePattern('cn')).toBe('');
+    expect(normalizePattern('a..b.com')).toBe('');
+    expect(buildUrlFilter('org')).toBeNull();
+    expect(buildUrlFilter('localhost:5173')).toBe('||localhost:5173^');
+    expect(buildUrlFilter('127.0.0.1:4190')).toBe('||127.0.0.1:4190^');
+    expect(buildUrlFilter('[::1]:5173')).toBe('||[::1]:5173^');
   });
 
   it('未处于强制锁定状态时返回空规则数组，确保自动放行', () => {

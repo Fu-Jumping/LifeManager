@@ -2,7 +2,7 @@
 
 适用范围：修改强调色系统、固定浅色视觉基底、设置保存、用户选项分组与 AI 连接配置
 
-最后更新时间：2026-12-25
+最后更新时间：2026-12-28
 
 > **Figma 组件库全面对齐（2026-12-04）**：当前已落地统一 Figma 设计系统（`src/styles/figma-tokens.css` + `src/assets/figma-icons/` + `src/components/design-system/` 共 18 个组件/子组件及 `<FigmaIcon />`）。Light + Emerald 1:1 匹配 Figma 变量真源，并与 4 档外观模式（`light`/`dark`/`schedule`/`system`，含深色暖炭）× 6 套主题强调色（含 `soil` 沃土）实时衔接。历史 `greenhouse.css` 等温室资产已整体拆除。
 
@@ -74,7 +74,7 @@
 - 内部 key 保持 `profile` / `display` / `schedule` / `focus` / `ai` / `data` / `about`，兼容既有跳转入口
 - 历史 `general` 映射到 `profile`；`notifications` 映射到 `focus`（提醒项现并入 `专注与提醒`）；`companion` / `appearance` / `daily-summary` / `sync` 映射到 `display`
 - 全局按 `Ctrl + ,`（macOS `Cmd + ,`）打开设置中心；弹窗内按 `/` 聚焦搜索，搜索非空时按 `Esc` 优先清空搜索；搜索命中折叠区时自动展开原生 `<details>` 面板
-- 常规设置即时自动保存（开关、单选、滑轨、下拉、步进器按钮、头像、导出目录立即落盘；文本输入防抖 350ms 并在关窗时冲刷），统一经 `useSettingsAutosave` 串行队列合并最新数据库快照，避免覆盖后台写入的 `uiZoomFactor`、`weeklyReflectionSchedule.lastPromptedDate` 等字段
+- 常规设置即时自动保存（开关、单选、滑轨、下拉、步进器按钮、头像、导出目录立即落盘；文本输入防抖 350ms 并在关窗时冲刷），统一经 `useSettingsAutosave` 串行队列合并最新数据库快照，避免覆盖后台写入的 `uiZoomFactor`、`weeklyReflectionSchedule.lastPromptedDate` 等字段；同时已接入 `onBeforeQuitFlush`、`pagehide`、外部强制关闭（如专注锁定切 `visible=false`）与组件卸载后台刷盘（经 `trackInflightRendererFlush` 保活，失败弹窗主动选择「直接关闭」时明确取消并不再重刷）
 - 零带色文字胶囊徽章、零左侧彩色引用竖条；深色暖炭模式下 OpenAI 单色图标自动反色提亮
 
 ### 3.2 全局 tooltip / passive popover 纸面气泡基线（历史称温室绿色气泡，2026-11-27 温室拆除后为纸面气泡）

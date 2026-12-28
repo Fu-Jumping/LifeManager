@@ -37,6 +37,13 @@ interface ScreenLike {
   };
 }
 
+export interface OverlayProcessAbnormalEvent {
+  kind: 'secondary' | 'nudge';
+  displayId: number;
+  reason: 'render-process-gone' | 'unresponsive';
+  detail?: string;
+}
+
 export interface OverlayWindowManagerDeps {
   BrowserWindowCtor: BrowserWindowCtor;
   screen: ScreenLike;
@@ -45,6 +52,7 @@ export interface OverlayWindowManagerDeps {
   getBackgroundColor?: () => string;
   iconPath: string;
   preloadPath: string;
+  onOverlayProcessAbnormal?: (event: OverlayProcessAbnormalEvent) => void;
 }
 
 export interface OverlayWindowManager {
@@ -190,6 +198,44 @@ export const createOverlayWindowManager = (
           blockedAppOverlays.delete(displayId);
         }
       }
+    });
+
+    let abnormalHandled = false;
+    const handleOverlayProcessAbnormal = (
+      reason: OverlayProcessAbnormalEvent['reason'],
+      detail?: string,
+    ): void => {
+      if (disposed || abnormalHandled) return;
+      abnormalHandled = true;
+      console.warn(
+        `[focusLockOverlay] Overlay window abnormal (kind=${kind}, displayId=${display.id}, reason=${reason}${detail ? `, detail=${detail}` : ''})`,
+      );
+      if (kind === 'nudge') {
+        hideBlockedAppOverlay();
+      } else {
+        for (const [displayId, existing] of secondaryOverlays.entries()) {
+          if (existing === win) {
+            secondaryOverlays.delete(displayId);
+          }
+        }
+        destroyWindowForce(win);
+      }
+      deps.onOverlayProcessAbnormal?.({
+        kind,
+        displayId: display.id,
+        reason,
+        ...(detail ? { detail } : {}),
+      });
+    };
+
+    wc?.on?.('render-process-gone', (_event, details) => {
+      const detail = details && typeof details === 'object' && typeof details.reason === 'string'
+        ? details.reason
+        : undefined;
+      handleOverlayProcessAbnormal('render-process-gone', detail);
+    });
+    win.on?.('unresponsive', () => {
+      handleOverlayProcessAbnormal('unresponsive');
     });
 
     try {

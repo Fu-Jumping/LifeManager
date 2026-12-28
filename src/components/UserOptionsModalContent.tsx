@@ -32,6 +32,7 @@ import { aiModelDiscoveryService } from '../services/aiModelDiscovery';
 import { AI_SECRET_STATUS_CHANGED_EVENT, aiSecretStore } from '../services/aiSecretStore';
 import { getElectronAPIWithAIStream } from '../types/aiStream';
 import { useTransientScrollbar } from '../hooks/useTransientScrollbar';
+import { trackInflightRendererFlush } from '../services/externalAgentLeaseState';
 import { PaperModal } from './paper';
 import { DSButton, DSGhostButton, DSInput, FigmaIcon } from './design-system';
 import { DEFAULT_UI_ZOOM_FACTOR } from '../shared/settings';
@@ -283,6 +284,8 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
   const pendingAiKeyWriteRef = useRef<PendingAiKeyWriteRequest | null>(null);
   const lastAiKeyPersistOkRef = useRef(true);
   const closingInFlightRef = useRef(false);
+  const discardedOnCloseRef = useRef(false);
+  const closeFlushPromiseRef = useRef<Promise<void> | null>(null);
   const closeResetTimerRef = useRef<number | null>(null);
   const pendingVisualResetRef = useRef(false);
   const wasVisibleRef = useRef(false);
@@ -305,6 +308,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
     applyExternalZoomFactor,
     commitSettings,
     flushPendingSaves,
+    hasPendingWork,
     cancelPendingAutosave,
     resetAutosaveState,
   } = useSettingsAutosave({ onError: showAutosaveError });
@@ -316,7 +320,8 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
   const isSearchingRef = useRef(searchState.isSearching);
   isSearchingRef.current = searchState.isSearching;
 
-  const cleanupModalTransientResources = useCallback(() => {
+  const cleanupModalTransientResources = useCallback((options?: { preservePendingAiKey?: boolean }) => {
+    const preservePendingAiKey = Boolean(options?.preservePendingAiKey);
     closeConfirmRef.current?.destroy();
     closeConfirmRef.current = null;
     clearConfirmRef.current?.destroy();
@@ -366,11 +371,13 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
       window.clearTimeout(closeResetTimerRef.current);
       closeResetTimerRef.current = null;
     }
-    aiKeyTouchedRef.current = false;
-    aiKeyPendingForceClearRef.current = false;
-    pendingAiKeyWriteRef.current = null;
-    aiKeyDraftRef.current = '';
-    aiCommittedKeyValueRef.current = null;
+    if (!preservePendingAiKey) {
+      aiKeyTouchedRef.current = false;
+      aiKeyPendingForceClearRef.current = false;
+      pendingAiKeyWriteRef.current = null;
+      aiKeyDraftRef.current = '';
+      aiCommittedKeyValueRef.current = null;
+    }
     closingInFlightRef.current = false;
   }, []);
 
@@ -519,9 +526,14 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
     }
   }, [hydrateWebSearchConfig]);
 
+  const flushAllPendingSettingsRef = useRef<() => Promise<void>>(async () => undefined);
+  const hasPendingAiKeyFlushRef = useRef<() => boolean>(() => false);
+  const flushAiApiKeyPersistRef = useRef<() => Promise<boolean>>(async () => true);
+
   useEffect(() => {
     if (visible) {
       wasVisibleRef.current = true;
+      discardedOnCloseRef.current = false;
       if (closeResetTimerRef.current !== null) {
         window.clearTimeout(closeResetTimerRef.current);
         closeResetTimerRef.current = null;
@@ -535,9 +547,19 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
       setSearchQuery('');
       aiKeyTouchedRef.current = false;
       setAiSecretHydrated(false);
-      void fetchSettings();
-      void fetchAISecretStatus();
-      void fetchAIWebSearchConfig();
+      const pendingFlush = closeFlushPromiseRef.current;
+      if (pendingFlush) {
+        void pendingFlush.finally(() => {
+          if (!visibleRef.current) return;
+          void fetchSettings();
+          void fetchAISecretStatus();
+          void fetchAIWebSearchConfig();
+        });
+      } else {
+        void fetchSettings();
+        void fetchAISecretStatus();
+        void fetchAIWebSearchConfig();
+      }
       void (async () => {
         try {
           const v = await window.electronAPI?.getAppVersion?.();
@@ -554,16 +576,68 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
         }
         applyExternalSnapshot(detail.value);
       };
+      const unsubscribeBeforeQuit = window.electronAPI?.onBeforeQuitFlush?.(() =>
+        flushAllPendingSettingsRef.current(),
+      );
+      const handlePageHide = () => {
+        if (hasPendingWork() || hasPendingAiKeyFlushRef.current()) {
+          void trackInflightRendererFlush('settings-autosave', flushAllPendingSettingsRef.current());
+        }
+      };
       window.addEventListener(DB_UPDATED_EVENT, handleDbUpdate);
+      window.addEventListener('pagehide', handlePageHide);
       return () => {
         window.removeEventListener(DB_UPDATED_EVENT, handleDbUpdate);
+        window.removeEventListener('pagehide', handlePageHide);
+        unsubscribeBeforeQuit?.();
       };
+    }
+
+    const shouldFlushOnExternalClose = (
+      wasVisibleRef.current
+      && !discardedOnCloseRef.current
+      && (hasPendingWork() || hasPendingAiKeyFlushRef.current())
+    );
+    if (shouldFlushOnExternalClose) {
+      wasVisibleRef.current = false;
+      const shouldFlushAiKey = hasPendingAiKeyFlushRef.current();
+      cleanupModalTransientResources({ preservePendingAiKey: shouldFlushAiKey });
+      const tasks: Array<Promise<unknown>> = [];
+      if (shouldFlushAiKey) {
+        tasks.push(flushAiApiKeyPersistRef.current());
+      }
+      tasks.push(flushPendingSaves({ allowUnmounted: true }));
+      const combinedFlush = Promise.allSettled(tasks).then(() => undefined);
+      closeFlushPromiseRef.current = combinedFlush;
+      void trackInflightRendererFlush('settings-autosave', combinedFlush);
+      void combinedFlush.finally(() => {
+        if (closeFlushPromiseRef.current === combinedFlush) {
+          closeFlushPromiseRef.current = null;
+        }
+        if (!visibleRef.current) {
+          aiKeyTouchedRef.current = false;
+          aiKeyPendingForceClearRef.current = false;
+          pendingAiKeyWriteRef.current = null;
+          aiKeyDraftRef.current = '';
+          aiCommittedKeyValueRef.current = null;
+          setAiKeyDraft('');
+          setAiKeySaveStatus('idle');
+          setAiKeySaveError(null);
+          setAiWebSearchKeyDraft('');
+          setShowWebSearchKey(false);
+          setResetSessionToken((prev) => prev + 1);
+          pendingVisualResetRef.current = false;
+          resetVisualSessionState();
+        }
+      });
+      return undefined;
     }
 
     cleanupModalTransientResources();
     cancelPendingAutosave();
     if (wasVisibleRef.current) {
       wasVisibleRef.current = false;
+      discardedOnCloseRef.current = false;
       setAiKeyDraft('');
       setAiKeySaveStatus('idle');
       setAiKeySaveError(null);
@@ -592,6 +666,8 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
     fetchAISecretStatus,
     fetchAIWebSearchConfig,
     fetchSettings,
+    flushPendingSaves,
+    hasPendingWork,
     normalizedInitialTab,
     resetVisualSessionState,
     visible,
@@ -1068,6 +1144,40 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
     clearAiKeyAutosaveTimer();
     return persistAiApiKey(aiKeyDraftRef.current, options);
   }, [clearAiKeyAutosaveTimer, persistAiApiKey]);
+
+  const hasPendingAiKeyFlush = useCallback((): boolean => {
+    const currentAi = settingsRef.current?.ai ?? DEFAULT_AI_SETTINGS;
+    const unconfirmedEndpoint = aiEndpointNeedsKeyConfirmRef.current
+      || (
+        Boolean(aiSecretStatus?.hasKey)
+        && !doesEndpointMatchConfirmedKey(currentAi.providerPreset, currentAi.baseUrl)
+      );
+    if (unconfirmedEndpoint) return false;
+    return Boolean(
+      pendingAiKeyWriteRef.current
+      || aiKeyPersistInFlightRef.current
+      || aiKeyAutosaveTimerRef.current !== null
+      || aiKeyPendingForceClearRef.current
+      || (
+        aiKeyTouchedRef.current
+        && aiKeyDraftRef.current.trim().length > 0
+        && aiKeyDraftRef.current !== (aiCommittedKeyValueRef.current ?? '')
+      ),
+    );
+  }, [aiSecretStatus?.hasKey, doesEndpointMatchConfirmedKey, settingsRef]);
+
+  const flushAllPendingSettingsSilently = useCallback(async (): Promise<void> => {
+    const tasks: Array<Promise<unknown>> = [];
+    if (hasPendingAiKeyFlush()) {
+      tasks.push(flushAiApiKeyPersist({ skipModelDiscovery: true }));
+    }
+    tasks.push(flushPendingSaves({ allowUnmounted: true }));
+    await Promise.allSettled(tasks);
+  }, [flushAiApiKeyPersist, flushPendingSaves, hasPendingAiKeyFlush]);
+
+  hasPendingAiKeyFlushRef.current = hasPendingAiKeyFlush;
+  flushAiApiKeyPersistRef.current = () => flushAiApiKeyPersist({ skipModelDiscovery: true });
+  flushAllPendingSettingsRef.current = flushAllPendingSettingsSilently;
 
   const handleAiKeyDraftChange = (value: string) => {
     aiKeyTouchedRef.current = true;
@@ -1972,6 +2082,8 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
             okType: 'danger',
             onOk: () => {
               closeConfirmRef.current = null;
+              discardedOnCloseRef.current = true;
+              cancelPendingAutosave();
               onClose();
             },
             onCancel: () => {
@@ -1985,6 +2097,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
     })();
   }, [
     aiSecretStatus?.hasKey,
+    cancelPendingAutosave,
     doesEndpointMatchConfirmedKey,
     flushAiApiKeyPersist,
     flushPendingSaves,

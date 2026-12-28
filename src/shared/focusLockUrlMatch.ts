@@ -1,4 +1,5 @@
 import {
+  isAllowedSiteHostname,
   normalizeSitePattern,
   type FocusLockSettings,
   type FocusLockSiteRule,
@@ -42,7 +43,7 @@ export const parseSitePattern = (rawPattern: string): ParsedSitePattern | null =
   }
 
   const host = stripLeadingWww(parsed.hostname);
-  if (!host || host.startsWith('.') || host.endsWith('.')) {
+  if (!isAllowedSiteHostname(host)) {
     return null;
   }
 

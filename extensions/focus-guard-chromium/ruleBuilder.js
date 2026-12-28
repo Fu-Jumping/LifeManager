@@ -13,6 +13,7 @@ const SITE_PATTERN_ILLEGAL_RE = /[|^*\s]/;
 const ASCII_PRINTABLE_RE = /^[\x21-\x7E]+$/;
 const DNR_RESERVED_RE = /[|^*]/;
 const IPV4_LITERAL_RE = /^\d{1,3}(?:\.\d{1,3}){3}$/;
+const PORT_SUFFIX_RE = /^:\d{1,5}$/;
 const LOCAL_ALLOW_FILTERS = ['||127.0.0.1^', '||localhost^', '||[::1]^'];
 
 const hasControlChar = (value) => {
@@ -36,6 +37,46 @@ const stripLeadingWww = (hostname) => {
   return lower;
 };
 
+const splitHostAndPort = (rawHost) => {
+  if (!rawHost) return null;
+  if (rawHost.startsWith('[')) {
+    const closeIdx = rawHost.indexOf(']');
+    if (closeIdx === -1) return null;
+    const hostname = rawHost.slice(0, closeIdx + 1);
+    const portSuffix = rawHost.slice(closeIdx + 1);
+    if (portSuffix && !PORT_SUFFIX_RE.test(portSuffix)) return null;
+    return { hostname, portSuffix };
+  }
+  const colonIdx = rawHost.indexOf(':');
+  if (colonIdx === -1) {
+    return { hostname: rawHost, portSuffix: '' };
+  }
+  if (rawHost.indexOf(':', colonIdx + 1) !== -1) {
+    return null;
+  }
+  const hostname = rawHost.slice(0, colonIdx);
+  const portSuffix = rawHost.slice(colonIdx);
+  if (!PORT_SUFFIX_RE.test(portSuffix)) return null;
+  return { hostname, portSuffix };
+};
+
+const isAllowedSiteHostname = (hostname) => {
+  if (!hostname || hostname.startsWith('.') || hostname.endsWith('.')) {
+    return false;
+  }
+  if (hostname === 'localhost') {
+    return true;
+  }
+  if (hostname.startsWith('[') && hostname.endsWith(']')) {
+    return hostname.length > 2;
+  }
+  if (IPV4_LITERAL_RE.test(hostname)) {
+    return true;
+  }
+  const labels = hostname.split('.');
+  return labels.length >= 2 && labels.every((label) => label.length > 0);
+};
+
 /**
  * 与 `src/shared/focusLockTypes.ts` 中的 `normalizeSitePattern` 对齐的基础预处理：
  * - 保留查询参数 `?v=...` 与路径/查询原始大小写
@@ -57,10 +98,15 @@ const preprocessRawPattern = (raw) => {
   const rawHost = slashIndex === -1 ? beforeQuery : beforeQuery.slice(0, slashIndex);
   const rawPath = slashIndex === -1 ? '' : beforeQuery.slice(slashIndex);
 
-  const host = stripLeadingWww(rawHost);
-  if (!host || host.startsWith('.') || host.startsWith(':')) {
+  const hostParts = splitHostAndPort(rawHost.toLowerCase());
+  if (!hostParts) {
     return '';
   }
+  const hostname = stripLeadingWww(hostParts.hostname);
+  if (!isAllowedSiteHostname(hostname)) {
+    return '';
+  }
+  const host = `${hostname}${hostParts.portSuffix}`;
 
   const cleanPath = rawPath.replace(/\/+$/, '');
   const query = rawQuery === '?' ? '' : rawQuery;
@@ -87,7 +133,7 @@ export const parsePattern = (raw) => {
   }
 
   const host = stripLeadingWww(parsed.hostname);
-  if (!host || host.startsWith('.') || host.endsWith('.')) {
+  if (!isAllowedSiteHostname(host)) {
     return null;
   }
 

@@ -1,6 +1,7 @@
 import React from 'react';
 import { DB_UPDATED_EVENT, getDB } from '../../services/db';
 import { incrementHabitRecord, upsertHabitRecord } from '../../commands/habits';
+import { resolveFocusTaskTargetId } from '../../commands/focus';
 import { setTaskCompleted } from '../../commands/tasks';
 import { setProjectTaskStatus } from '../../commands/taskProgress';
 import { getDailyProjectCollections } from '../../services/projectCollections';
@@ -255,14 +256,10 @@ export const useFocusTargets = ({
     if (selection.type === 'task') {
       if (selection.taskId.startsWith('course-focus-')) {
         // 课程复习目标使用虚拟 ID，不在 tasks 集合内，跳过原始任务校验。
-      } else if (selection.taskId.includes(':')) {
-        const baseTaskId = selection.taskId.split(':')[0];
-        const baseTask = tasks.find((task) => task.id === baseTaskId);
-        if (!baseTask || baseTask.deletedAt) {
-          onSelectionChange(null);
-        }
       } else {
-        const sourceTask = tasks.find((task) => task.id === selection.taskId);
+        const taskMap = new Map(tasks.map((task) => [task.id, task]));
+        const resolvedTaskId = resolveFocusTaskTargetId(selection.taskId, taskMap);
+        const sourceTask = resolvedTaskId ? taskMap.get(resolvedTaskId) : undefined;
         if (!sourceTask || sourceTask.deletedAt) {
           onSelectionChange(null);
         }

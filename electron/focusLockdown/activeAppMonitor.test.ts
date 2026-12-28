@@ -250,7 +250,7 @@ describe('createActiveAppMonitor', () => {
         getForegroundApp: () => getAppDeferred.promise,
         minimizeOrHideApp: minimizeSpy,
       },
-      setInterval: (() => 1 as unknown as ReturnType<typeof setInterval>) as typeof setInterval,
+      setInterval: (() => 1 as unknown as ReturnType<typeof setInterval>) as unknown as typeof setInterval,
       clearInterval: vi.fn(),
       getSettings: () => makeSettings({
         appListMode: 'blacklist',
@@ -277,7 +277,7 @@ describe('createActiveAppMonitor', () => {
         getForegroundApp: async () => ({ pid: 3003, processName: 'WeChat.exe', appName: 'WeChat' }),
         minimizeOrHideApp: () => minimizeDeferred.promise,
       },
-      setInterval: (() => 2 as unknown as ReturnType<typeof setInterval>) as typeof setInterval,
+      setInterval: (() => 2 as unknown as ReturnType<typeof setInterval>) as unknown as typeof setInterval,
       clearInterval: vi.fn(),
       getSettings: () => makeSettings({
         appListMode: 'blacklist',
@@ -305,7 +305,7 @@ describe('createActiveAppMonitor', () => {
         getForegroundApp: () => getAppDeferred3.promise,
         minimizeOrHideApp: minimizeSpy3,
       },
-      setInterval: (() => 3 as unknown as ReturnType<typeof setInterval>) as typeof setInterval,
+      setInterval: (() => 3 as unknown as ReturnType<typeof setInterval>) as unknown as typeof setInterval,
       clearInterval: vi.fn(),
       getSettings: () => makeSettings({
         appListMode: 'blacklist',

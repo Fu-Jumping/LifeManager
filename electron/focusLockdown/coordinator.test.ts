@@ -187,7 +187,7 @@ describe('FocusLockCoordinator', () => {
     // autoStartNext=false: 短休结束切回 focus 但 status='paused'（等待用户点继续），不得提前复锁
     coordinator.syncFocusSessionSnapshot(makeFocusSnap({
       status: 'paused',
-      statusLabel: '等待开始下一轮',
+      statusLabel: '暂停中',
       cycle: {
         phase: 'focus',
         roundInSet: 2,

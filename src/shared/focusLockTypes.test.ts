@@ -154,6 +154,19 @@ describe('focusLockTypes', () => {
     expect(normalizeSitePattern('https://www.')).toBe('');
     expect(normalizeSitePattern('/only-path')).toBe('');
     expect(normalizeSitePattern('?v=AbCdEf')).toBe('');
+
+    // LM-011: preserve www.com (with optional port) while rejecting bare TLDs and empty labels
+    expect(normalizeSitePattern('www.com')).toBe('www.com');
+    expect(normalizeSitePattern('https://www.com:8080/a/')).toBe('www.com:8080/a');
+    expect(normalizeSitePattern('https://WWW.Bilibili.com:443/')).toBe('bilibili.com:443');
+    expect(normalizeSitePattern('com')).toBe('');
+    expect(normalizeSitePattern('cn')).toBe('');
+    expect(normalizeSitePattern('org')).toBe('');
+    expect(normalizeSitePattern('a..b.com')).toBe('');
+    expect(normalizeSitePattern('localhost:5173')).toBe('localhost:5173');
+    expect(normalizeSitePattern('127.0.0.1:4190')).toBe('127.0.0.1:4190');
+    expect(normalizeSitePattern('[::1]:5173')).toBe('[::1]:5173');
+    expect(normalizeSitePattern('例子.测试')).toBe('例子.测试');
   });
 
   it('deduplicates site rules case-insensitively on host while preserving distinct path/query casing', () => {

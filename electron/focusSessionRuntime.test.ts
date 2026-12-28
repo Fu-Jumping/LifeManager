@@ -1262,4 +1262,104 @@ describe('focus session runtime', () => {
     expect(addFocusSession).not.toHaveBeenCalled();
     runtime2.dispose();
   });
+
+  it('LM-012: startDetailed waits for in-flight stop and only reports didStartNewSession once under concurrency', async () => {
+    let releasePersist!: () => void;
+    const addFocusSession = vi.fn(
+      () => new Promise<void>((resolve) => {
+        releasePersist = resolve;
+      }),
+    );
+    const runtime = createFocusSessionRuntime({
+      addFocusSession,
+      now: () => Date.now(),
+      setInterval: global.setInterval,
+      clearInterval: global.clearInterval,
+    });
+
+    const firstStart = await runtime.startDetailed({
+      mode: 'stopwatch',
+      customMinutes: 25,
+      initialTimeSeconds: 0,
+      selection: { type: 'custom', label: '第一轮' },
+      soundsEnabled: false,
+    });
+    expect(firstStart.didStartNewSession).toBe(true);
+
+    vi.advanceTimersByTime(65_000);
+    const stopPromise = runtime.stop({ save: true });
+    await Promise.resolve();
+
+    const concurrentA = runtime.startDetailed({
+      mode: 'stopwatch',
+      customMinutes: 25,
+      initialTimeSeconds: 0,
+      selection: { type: 'custom', label: '并发A' },
+      soundsEnabled: false,
+    });
+    const concurrentB = runtime.startDetailed({
+      mode: 'stopwatch',
+      customMinutes: 25,
+      initialTimeSeconds: 0,
+      selection: { type: 'custom', label: '并发B' },
+      soundsEnabled: false,
+    });
+
+    releasePersist();
+    await stopPromise;
+    const [resA, resB] = await Promise.all([concurrentA, concurrentB]);
+    expect([resA.didStartNewSession, resB.didStartNewSession].filter(Boolean)).toHaveLength(1);
+    runtime.dispose();
+  });
+
+  it('LM-014: compacts >500 pause/resume segments into valid hourly buckets without pause inflation', async () => {
+    let capturedPayload: { segments?: Array<{ startMs: number; endMs: number }> } | null = null;
+    const addFocusSession = vi.fn(async (log: { segments?: Array<{ startMs: number; endMs: number }> }) => {
+      capturedPayload = log;
+    });
+    const { validateFocusLogMutateRequest } = await import('./focusSessionCommandAdapter');
+    let wallMs = new Date(2026, 5, 10, 22, 0, 0).getTime();
+    let monoMs = 1_000;
+    const runtime = createFocusSessionRuntime({
+      addFocusSession,
+      now: () => wallMs,
+      monotonicNow: () => monoMs,
+      setInterval: global.setInterval,
+      clearInterval: global.clearInterval,
+    });
+
+    await runtime.start({
+      mode: 'stopwatch',
+      customMinutes: 25,
+      initialTimeSeconds: 0,
+      selection: { type: 'custom', label: '高频暂停' },
+      soundsEnabled: false,
+    });
+
+    // Day 1 (22:00..23:59): 510 short 5s focus bursts separated by 10s pauses
+    for (let i = 0; i < 510; i += 1) {
+      wallMs += 5_000;
+      monoMs += 5_000;
+      runtime.pause();
+      wallMs += 10_000;
+      monoMs += 10_000;
+      runtime.resume();
+    }
+    // Day 2 (after midnight): 10 more 1-minute bursts
+    wallMs += 3600_000;
+    monoMs += 1_000;
+    runtime.pause();
+    runtime.resume();
+    wallMs += 10 * 60_000;
+    monoMs += 10 * 60_000;
+
+    await runtime.stop({ save: true });
+    expect(addFocusSession).toHaveBeenCalledTimes(1);
+    expect(capturedPayload).not.toBeNull();
+    const payload = capturedPayload!;
+    expect(payload.segments).toBeDefined();
+    expect(payload.segments!.length).toBeLessThanOrEqual(500);
+    expect(() => validateFocusLogMutateRequest({ action: 'add', log: payload })).not.toThrow();
+    runtime.dispose();
+  });
 });

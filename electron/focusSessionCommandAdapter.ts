@@ -24,6 +24,7 @@ import {
   MAX_FOCUS_SPAN_MS,
 } from '../src/utils/focusLogSplit';
 import {
+  formatLogicalDate,
   isValidCalendarDate,
   normalizeDayStartHour,
   parseHourMinute,
@@ -215,12 +216,12 @@ const splitSegmentsIntoLogicalDaySlices = (
   dayStartHour: number,
 ): RawActiveSlice[] => {
   const safeHour = normalizeDayStartHour(dayStartHour);
-  const slices: RawActiveSlice[] = [];
+  const rawSlices: RawActiveSlice[] = [];
 
   for (const segment of segments) {
     let cursorMs = segment.startMs;
     const endMs = segment.endMs;
-    while (cursorMs < endMs && slices.length < MAX_FOCUS_LOG_SLICES) {
+    while (cursorMs < endMs) {
       const logicalDay = resolveLogicalDate(cursorMs, safeHour);
       const nextBoundaryMs = logicalDay
         .add(1, 'day')
@@ -233,11 +234,71 @@ const splitSegmentsIntoLogicalDaySlices = (
       if (sliceEndMs <= cursorMs) {
         break;
       }
-      pushNormalizedLogicalDayRawSlices(slices, cursorMs, sliceEndMs);
+      pushNormalizedLogicalDayRawSlices(rawSlices, cursorMs, sliceEndMs);
       cursorMs = sliceEndMs;
     }
-    if (slices.length >= MAX_FOCUS_LOG_SLICES) {
-      break;
+  }
+
+  // 分段过多（> MAX_FOCUS_LOG_SLICES）时按逻辑日归并精确活跃毫秒，严禁提前截断丢弃后续天，也不让暂停空隙膨胀权重
+  let slices: RawActiveSlice[] = rawSlices;
+  if (rawSlices.length > MAX_FOCUS_LOG_SLICES) {
+    const dayBuckets = new Map<string, { startMs: number; endMs: number; activeDurationMs: number }>();
+    for (const slice of rawSlices) {
+      const dayKey = formatLogicalDate(slice.startMs, safeHour);
+      const existing = dayBuckets.get(dayKey);
+      if (existing) {
+        existing.startMs = Math.min(existing.startMs, slice.startMs);
+        existing.endMs = Math.max(existing.endMs, slice.endMs);
+        existing.activeDurationMs += slice.durationMs;
+      } else {
+        dayBuckets.set(dayKey, {
+          startMs: slice.startMs,
+          endMs: slice.endMs,
+          activeDurationMs: slice.durationMs,
+        });
+      }
+    }
+
+    slices = [];
+    const orderedBuckets = Array.from(dayBuckets.entries()).sort((a, b) => a[0].localeCompare(b[0]));
+    for (const [, bucket] of orderedBuckets) {
+      if (bucket.activeDurationMs <= 0 || bucket.endMs <= bucket.startMs) {
+        continue;
+      }
+      if (shouldSubdivideLongSlice(bucket.startMs, bucket.endMs)) {
+        const rawMidMs = Math.floor((bucket.startMs + bucket.endMs) / 2);
+        const alignedMidMs = Math.floor(rawMidMs / MS_PER_MINUTE) * MS_PER_MINUTE;
+        const midMs = alignedMidMs > bucket.startMs && alignedMidMs < bucket.endMs
+          ? alignedMidMs
+          : rawMidMs;
+        if (midMs > bucket.startMs && midMs < bucket.endMs) {
+          const firstDurationMs = Math.floor(bucket.activeDurationMs / 2);
+          const secondDurationMs = bucket.activeDurationMs - firstDurationMs;
+          if (firstDurationMs > 0) {
+            slices.push({
+              startMs: bucket.startMs,
+              endMs: midMs,
+              durationMs: firstDurationMs,
+              minutes: 0,
+            });
+          }
+          if (secondDurationMs > 0) {
+            slices.push({
+              startMs: midMs,
+              endMs: bucket.endMs,
+              durationMs: secondDurationMs,
+              minutes: 0,
+            });
+          }
+          continue;
+        }
+      }
+      slices.push({
+        startMs: bucket.startMs,
+        endMs: bucket.endMs,
+        durationMs: bucket.activeDurationMs,
+        minutes: 0,
+      });
     }
   }
 

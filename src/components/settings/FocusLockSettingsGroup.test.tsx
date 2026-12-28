@@ -16,8 +16,11 @@ import type { SettingsSearchMatchState } from './settingsSearch';
 const alwaysMatchSearch: SettingsSearchMatchState = {
   query: '',
   isSearching: false,
-  matchingTabs: new Set(['focus']),
-  matchesTab: () => true,
+  matchedItemIds: new Set(),
+  matchedGroups: new Set(),
+  matchedSections: new Set(['focus']),
+  totalMatches: 0,
+  matchesSection: () => true,
   matchesGroup: () => true,
   matchesItem: () => true,
 };

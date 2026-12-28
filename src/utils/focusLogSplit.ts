@@ -98,7 +98,7 @@ export function splitFocusSpanAcrossMidnight(
     ];
   }
 
-  const slices: Array<{ start: dayjs.Dayjs; end: dayjs.Dayjs; actualMinutes: number }> = [];
+  const slices: Array<{ start: dayjs.Dayjs; end: dayjs.Dayjs; spanMs: number }> = [];
   let cursor = start;
   while (cursor.isBefore(end) && slices.length < MAX_FOCUS_LOG_SLICES) {
     const logicalDay = resolveLogicalDate(cursor, dayStartHour);
@@ -115,12 +115,13 @@ export function splitFocusSpanAcrossMidnight(
     slices.push({
       start: cursor,
       end: sliceEnd,
-      actualMinutes: Math.max(0, sliceEnd.diff(cursor, 'minute')),
+      spanMs: Math.max(0, sliceEnd.valueOf() - cursor.valueOf()),
     });
     cursor = sliceEnd;
   }
 
-  if (slices.length === 0) {
+  const totalSpanMs = slices.reduce((sum, slice) => sum + slice.spanMs, 0);
+  if (slices.length === 0 || totalSpanMs <= 0) {
     return [
       {
         ...input,
@@ -131,49 +132,30 @@ export function splitFocusSpanAcrossMidnight(
     ];
   }
 
-  let assigned = 0;
-  const allocated = slices.map((slice, index) => {
-    const duration =
-      index === slices.length - 1
-        ? totalMinutes - assigned
-        : Math.round((slice.actualMinutes / actualMinutes) * totalMinutes);
-    assigned += duration;
-
-    return {
-      ...input,
-      sessionId,
-      date: formatLogicalDate(slice.start, dayStartHour),
-      startTime: slice.start.format('HH:mm'),
-      endTime: slice.end.format('HH:mm'),
-      duration,
-    };
+  const targetMinutes = Math.max(1, Math.round(totalMinutes));
+  const sliceDurations = new Array<number>(slices.length).fill(0);
+  const remainders = slices.map((slice, index) => {
+    const exact = (slice.spanMs / totalSpanMs) * targetMinutes;
+    const floored = Math.floor(exact);
+    sliceDurations[index] = floored;
+    return { index, remainder: exact - floored };
   });
 
-  const nonZeroSlices = allocated.filter((slice) => slice.duration > 0);
-  if (nonZeroSlices.length === 0) {
-    const fallbackSlice = allocated[0];
-    return [
-      {
-        ...fallbackSlice,
-        duration: totalMinutes,
-      },
-    ];
+  let deficit = targetMinutes - sliceDurations.reduce((sum, value) => sum + value, 0);
+  remainders.sort((a, b) => (b.remainder - a.remainder) || (a.index - b.index));
+  for (let i = 0; i < remainders.length && deficit > 0; i += 1) {
+    sliceDurations[remainders[i]!.index] += 1;
+    deficit -= 1;
   }
 
-  const sumDuration = nonZeroSlices.reduce((sum, slice) => sum + slice.duration, 0);
-  const diff = totalMinutes - sumDuration;
-  if (diff !== 0) {
-    let targetIndex = 0;
-    for (let index = 1; index < nonZeroSlices.length; index += 1) {
-      if (nonZeroSlices[index].duration > nonZeroSlices[targetIndex].duration) {
-        targetIndex = index;
-      }
-    }
-    nonZeroSlices[targetIndex] = {
-      ...nonZeroSlices[targetIndex],
-      duration: Math.max(1, nonZeroSlices[targetIndex].duration + diff),
-    };
-  }
+  const allocated = slices.map((slice, index) => ({
+    ...input,
+    sessionId,
+    date: formatLogicalDate(slice.start, dayStartHour),
+    startTime: slice.start.format('HH:mm'),
+    endTime: slice.end.format('HH:mm'),
+    duration: sliceDurations[index] ?? 0,
+  }));
 
-  return nonZeroSlices;
+  return allocated.filter((slice) => slice.duration > 0);
 }

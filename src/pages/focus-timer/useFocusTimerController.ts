@@ -437,11 +437,13 @@ export const useFocusTimerController = (
       options.onRequireEmergencyUnlock?.();
       return;
     }
+    if (actionInFlightRef.current) return;
     const openingSnapshot = latestSnapshotRef.current;
     if (openingSnapshot.status !== 'running' && openingSnapshot.status !== 'paused') return;
     const openedSessionKey = getSnapshotSessionKey(openingSnapshot);
     options.confirmStop({
       onOk: async () => {
+        if (actionInFlightRef.current) return;
         const latestBeforeStop = latestSnapshotRef.current;
         if (
           (latestBeforeStop.status !== 'running' && latestBeforeStop.status !== 'paused')
@@ -449,6 +451,7 @@ export const useFocusTimerController = (
         ) {
           return;
         }
+        actionInFlightRef.current = true;
         try {
           const stoppedSnapshot = await bridge.stop({ save: true });
           if (stoppedSnapshot.lastStopSaved === true) {
@@ -465,6 +468,8 @@ export const useFocusTimerController = (
           }
         } catch (error) {
           options.onError(toAppUserFriendlyError(error, '结束并保存专注失败，请重试'));
+        } finally {
+          actionInFlightRef.current = false;
         }
       },
     });

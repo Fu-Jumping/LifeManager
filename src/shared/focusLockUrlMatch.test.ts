@@ -133,5 +133,14 @@ describe('focusLockUrlMatch', () => {
     expect(parseSitePattern('evil.com^test')).toBeNull();
     expect(parseSitePattern('user:pass@evil.com')).toBeNull();
     expect(parseSitePattern('   ')).toBeNull();
+
+    // LM-011: preserve www.com and reject bare TLDs
+    expect(parseSitePattern('www.com')).toMatchObject({ host: 'www.com', port: '', pathPrefix: '', query: '' });
+    expect(parseSitePattern('https://www.com:8080/a')).toMatchObject({ host: 'www.com', port: '8080', pathPrefix: '/a' });
+    expect(parseSitePattern('com')).toBeNull();
+    expect(parseSitePattern('cn')).toBeNull();
+    expect(parseSitePattern('a..b')).toBeNull();
+    expect(doesUrlMatchSiteRule('https://www.com:8080/a/b', 'www.com:8080/a')).toBe(true);
+    expect(doesUrlMatchSiteRule('https://anything.com/', 'com')).toBe(false);
   });
 });

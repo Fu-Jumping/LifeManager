@@ -88,7 +88,7 @@ const createMockMedia = (): UseFocusTimerMediaResult => ({
   setCardOpacity: vi.fn(),
   startNoise: vi.fn(),
   pauseNoise: vi.fn(),
-  toggleMute: vi.fn(() => 'muted'),
+  toggleMute: vi.fn(() => 'muted' as const),
   playNoise: vi.fn(),
   nextTrack: vi.fn(),
   randomBackground: vi.fn(),
@@ -106,6 +106,7 @@ const mockTimeDisplay: FocusTimeDisplayState = {
   primaryText: '20:00',
   secondaryText: null,
   clockText: '10:00',
+  statusText: '专注中',
   modeStatusText: '番茄钟 · 专注中',
 };
 

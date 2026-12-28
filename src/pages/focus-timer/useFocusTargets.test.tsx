@@ -424,4 +424,31 @@ describe('useFocusTargets', () => {
     await waitFor(() => expect(day2.result.current.state.dbLoaded).toBe(true));
     expect(day2.result.current.state.habits.map((h) => h.id)).toEqual(['habit-every-2-days']);
   });
+
+  it('LM-015: keeps colon-containing task selections intact and resolves valid recurring date suffixes', async () => {
+    const colonTask = createTask({ id: 'import:123', title: '外部导入任务' });
+    const onSelectionChange = vi.fn();
+
+    const directSelection: FocusSelection = { type: 'task', taskId: 'import:123', label: '外部导入任务' };
+    const r1 = renderTargets(createDb({ tasks: [colonTask] }), {
+      selection: directSelection,
+      onSelectionChange,
+    });
+    await waitFor(() => expect(r1.result.current.state.dbLoaded).toBe(true));
+    expect(onSelectionChange).not.toHaveBeenCalledWith(null);
+    r1.unmount();
+
+    const occurrenceSelection: FocusSelection = {
+      type: 'task',
+      taskId: 'import:123:2026-05-27',
+      label: '外部导入任务',
+    };
+    const r2 = renderTargets(createDb({ tasks: [colonTask] }), {
+      selection: occurrenceSelection,
+      onSelectionChange,
+    });
+    await waitFor(() => expect(r2.result.current.state.dbLoaded).toBe(true));
+    expect(onSelectionChange).not.toHaveBeenCalledWith(null);
+    r2.unmount();
+  });
 });

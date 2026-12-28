@@ -29,6 +29,7 @@ import { useFocusTimerController } from './focus-timer/useFocusTimerController';
 import { useFocusTimerMedia } from './focus-timer/useFocusTimerMedia';
 import { useFocusTodayStats } from './focus-timer/useFocusTodayStats';
 import { hasVisibleAntdOverlay } from './focus-timer/useFocusZenAndShortcuts';
+import { resolveFocusTaskTargetId } from '../commands/focus';
 import { updateUserSettings } from '../commands/settings';
 
 const { Suspense, lazy } = React;
@@ -76,8 +77,8 @@ const sameSelection = (left: FocusSelection, right: FocusSelection): boolean => 
   return false;
 };
 
-const resolveBaseTaskId = (task: Task): string =>
-  task.occurrenceMeta?.taskId ?? (task.id.includes(':') ? task.id.split(':')[0] : task.id);
+const resolveBaseTaskId = (task: Task, taskMap: ReadonlyMap<string, Task>): string =>
+  task.occurrenceMeta?.taskId ?? resolveFocusTaskTargetId(task.id, taskMap) ?? task.id;
 
 const isSamePomodoroSettings = (
   left: ReturnType<typeof normalizePomodoroSettings>,
@@ -644,15 +645,18 @@ const FocusTimer: React.FC<FocusTimerProps> = ({
   });
 
   React.useEffect(() => {
+    const taskMap = new Map(targets.raw.tasks.map((item) => [item.id, item]));
     if (selectedTaskForDetail) {
-      const baseTaskId = resolveBaseTaskId(selectedTaskForDetail);
-      if (!targets.raw.tasks.some((item) => item.id === baseTaskId && !item.deletedAt)) {
+      const baseTaskId = resolveBaseTaskId(selectedTaskForDetail, taskMap);
+      const baseTask = taskMap.get(baseTaskId);
+      if (!baseTask || baseTask.deletedAt) {
         setSelectedTaskForDetail(null);
       }
     }
     if (editingTask) {
-      const baseTaskId = resolveBaseTaskId(editingTask);
-      if (!targets.raw.tasks.some((item) => item.id === baseTaskId && !item.deletedAt)) {
+      const baseTaskId = resolveBaseTaskId(editingTask, taskMap);
+      const baseTask = taskMap.get(baseTaskId);
+      if (!baseTask || baseTask.deletedAt) {
         setEditingTask(null);
         setIsTaskEditModalVisible(false);
       }

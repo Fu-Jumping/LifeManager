@@ -739,4 +739,50 @@ describe('useFocusTimerController', () => {
     expect(playSfx).not.toHaveBeenCalled();
     expect(onError).toHaveBeenCalledWith('结束并保存专注失败，请重试');
   });
+
+  it('LM-012: guards requestStop confirm onOk against rapid duplicate execution', async () => {
+    let capturedOnOk: (() => Promise<void>) | null = null;
+    let resolveStop!: (value: FocusSessionSnapshot) => void;
+    bridgeSnapshot = createSnapshot({
+      status: 'running',
+      hasStarted: true,
+      isActive: true,
+      selection: taskSelection,
+      elapsedMs: 120_000,
+    });
+    bridgeStop.mockImplementationOnce(
+      () => new Promise<FocusSessionSnapshot>((resolve) => {
+        resolveStop = resolve;
+      }),
+    );
+
+    const { result } = renderController(taskSelection, {
+      confirmStop: vi.fn(({ onOk }) => {
+        capturedOnOk = onOk;
+      }),
+    });
+
+    act(() => {
+      result.current.requestStop();
+    });
+    expect(capturedOnOk).not.toBeNull();
+
+    let first!: Promise<void>;
+    let second!: Promise<void>;
+    act(() => {
+      first = capturedOnOk!();
+      second = capturedOnOk!();
+    });
+    expect(bridgeStop).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      resolveStop(createSnapshot({
+        status: 'idle',
+        lastEvent: 'stopped',
+        lastStopSaved: true,
+        lastStoppedElapsedMs: 120_000,
+      }));
+      await Promise.all([first, second]);
+    });
+  });
 });

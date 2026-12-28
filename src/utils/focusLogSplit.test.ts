@@ -196,4 +196,54 @@ describe('splitFocusSpanAcrossMidnight', () => {
     expect(nanDuration).toHaveLength(1);
     expect(nanDuration[0]).toMatchObject({ date: '2026-04-10', duration: 0 });
   });
+
+  it('LM-013: preserves exact total duration via Largest Remainder across multi-day small-minute spans', () => {
+    const sevenDaysFourMin = splitFocusSpanAcrossMidnight(
+      {
+        date: '2026-03-01',
+        startTime: '00:00',
+        endTime: '00:00',
+        duration: 4,
+        tag: 'Multi-day tiny',
+      },
+      {
+        startAtMs: new Date(2026, 2, 1, 0, 0, 0).getTime(),
+        endAtMs: new Date(2026, 2, 8, 0, 0, 0).getTime(),
+      },
+    );
+    expect(sevenDaysFourMin.reduce((sum, item) => sum + item.duration, 0)).toBe(4);
+    expect(sevenDaysFourMin.every((item) => item.duration >= 1)).toBe(true);
+
+    const threeDaysTwoMin = splitFocusSpanAcrossMidnight(
+      {
+        date: '2026-03-01',
+        startTime: '00:00',
+        endTime: '01:00',
+        duration: 2,
+        tag: 'Three days 2m',
+      },
+      {
+        startAtMs: new Date(2026, 2, 1, 0, 0, 0).getTime(),
+        endAtMs: new Date(2026, 2, 4, 1, 0, 0).getTime(),
+      },
+    );
+    expect(threeDaysTwoMin.reduce((sum, item) => sum + item.duration, 0)).toBe(2);
+
+    const fiveDaysOneMin = splitFocusSpanAcrossMidnight(
+      {
+        date: '2026-03-01',
+        startTime: '04:00',
+        endTime: '04:00',
+        duration: 1,
+        tag: 'Five days 1m',
+      },
+      {
+        dayStartHour: 4,
+        startAtMs: new Date(2026, 2, 1, 4, 0, 0).getTime(),
+        endAtMs: new Date(2026, 2, 6, 4, 0, 0).getTime(),
+      },
+    );
+    expect(fiveDaysOneMin).toHaveLength(1);
+    expect(fiveDaysOneMin[0]?.duration).toBe(1);
+  });
 });

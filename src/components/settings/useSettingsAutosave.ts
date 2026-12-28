@@ -3,6 +3,7 @@ import { saveSettings } from '../../commands/settings';
 import {
   clearRendererDirty,
   markRendererDirty,
+  trackInflightRendererFlush,
 } from '../../services/externalAgentLeaseState';
 import { DEFAULT_SETTINGS, mergeSettingsWithBase, normalizeSettings } from '../../shared/settings';
 import { toAppUserFriendlyError } from '../../shared/userFacingErrors';
@@ -159,6 +160,9 @@ export const useSettingsAutosave = ({ onError }: UseSettingsAutosaveOptions = {}
   const debounceTimerRef = useRef<number | null>(null);
   const statusResetTimerRef = useRef<number | null>(null);
   const writeQueueRef = useRef<Promise<boolean> | null>(null);
+  const drainWriteQueueRef = useRef<(options?: { allowUnmounted?: boolean }) => Promise<boolean>>(
+    async () => true,
+  );
   const hasUnrevertedFailureRef = useRef(false);
   const dirtyReportedRef = useRef(false);
   const sessionEpochRef = useRef(0);
@@ -201,7 +205,12 @@ export const useSettingsAutosave = ({ onError }: UseSettingsAutosaveOptions = {}
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      sessionEpochRef.current += 1;
+      const hasPending = (
+        queuedSettingsPatchRef.current !== null
+        || queuedWebSearchPatchRef.current !== null
+        || debounceTimerRef.current !== null
+        || writeQueueRef.current !== null
+      );
       if (debounceTimerRef.current !== null) {
         window.clearTimeout(debounceTimerRef.current);
         debounceTimerRef.current = null;
@@ -210,7 +219,13 @@ export const useSettingsAutosave = ({ onError }: UseSettingsAutosaveOptions = {}
         window.clearTimeout(statusResetTimerRef.current);
         statusResetTimerRef.current = null;
       }
-      clearDirty();
+      if (hasPending) {
+        const flushPromise = drainWriteQueueRef.current({ allowUnmounted: true });
+        void trackInflightRendererFlush('settings-autosave', flushPromise);
+      } else {
+        sessionEpochRef.current += 1;
+        clearDirty();
+      }
     };
   }, [clearDirty]);
 
@@ -294,14 +309,17 @@ export const useSettingsAutosave = ({ onError }: UseSettingsAutosaveOptions = {}
     }
   }, [buildDisplayedSettings]);
 
-  const drainWriteQueue = useCallback(async (): Promise<boolean> => {
+  const drainWriteQueue = useCallback(async (
+    options?: { allowUnmounted?: boolean },
+  ): Promise<boolean> => {
+    const allowUnmounted = Boolean(options?.allowUnmounted);
     const epoch = sessionEpochRef.current;
     let priorOk = true;
     if (writeQueueRef.current) {
       priorOk = await writeQueueRef.current;
     }
 
-    if (epoch !== sessionEpochRef.current || !mountedRef.current) {
+    if (epoch !== sessionEpochRef.current || (!allowUnmounted && !mountedRef.current)) {
       return priorOk;
     }
 
@@ -536,9 +554,13 @@ export const useSettingsAutosave = ({ onError }: UseSettingsAutosaveOptions = {}
     markJustSaved,
   ]);
 
-  const flushPendingSaves = useCallback(async (): Promise<boolean> => {
+  drainWriteQueueRef.current = drainWriteQueue;
+
+  const flushPendingSaves = useCallback(async (
+    options?: { allowUnmounted?: boolean },
+  ): Promise<boolean> => {
     clearDebounceTimer();
-    return drainWriteQueue();
+    return drainWriteQueue(options);
   }, [clearDebounceTimer, drainWriteQueue]);
 
   const commitSettings = useCallback((
@@ -590,6 +612,7 @@ export const useSettingsAutosave = ({ onError }: UseSettingsAutosaveOptions = {}
     || queuedWebSearchPatchRef.current !== null
     || inFlightSettingsPatchRef.current !== null
     || inFlightWebSearchPatchRef.current !== null
+    || debounceTimerRef.current !== null
     || writeQueueRef.current !== null
   ), []);
 
