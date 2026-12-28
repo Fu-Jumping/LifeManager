@@ -76,7 +76,7 @@ export const normalizeImageExportDir = (
 };
 
 const DATA_URL_PNG_BASE64_PREFIX_RE = /^data:image\/png;base64,/i;
-const STRICT_BASE64_PAYLOAD_RE = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+const STRICT_BASE64_PAYLOAD_RE = /^[A-Za-z0-9+/]*={0,2}$/;
 const PNG_MAGIC_BYTES = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const WINDOWS_ILLEGAL_FILENAME_CHARS_RE = /[<>:"/\\|?*]/g;
 const WINDOWS_RESERVED_DEVICE_STEM_RE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;

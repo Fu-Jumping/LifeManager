@@ -366,4 +366,43 @@ describe('saveImageToDefaultPath', () => {
       errorMessage: '导出图片数据过大，无法保存',
     });
   });
+
+  it('saves large (>4MB base64) PNG payloads without regex stack overflow and still rejects invalid base64 padding', async () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lifemanager-save-image-large-'));
+    tempDirs.push(tempDir);
+
+    // 4MB payload produces ~5.33MB base64, which previously threw RangeError: Maximum call stack size exceeded
+    const largeBytes = Buffer.concat([PNG_MAGIC, Buffer.alloc(4 * 1024 * 1024, 0x42)]);
+    const largeDataUrl = `data:image/png;base64,${largeBytes.toString('base64')}`;
+
+    const largeRes = await saveImageToDefaultPath({
+      data: largeDataUrl,
+      fileName: 'large-summary.png',
+      defaultPath: tempDir,
+    });
+    expect(largeRes).toEqual({
+      canceled: false,
+      filePath: path.join(tempDir, 'large-summary.png'),
+      normalizedDir: tempDir,
+    });
+    const savedBytes = await fs.promises.readFile(path.join(tempDir, 'large-summary.png'));
+    expect(savedBytes.equals(largeBytes)).toBe(true);
+
+    // Malformed base64 padding must still be rejected
+    for (const invalidPayload of ['AA=A', '====']) {
+      await expect(
+        saveImageToDefaultPath({
+          data: `data:image/png;base64,${invalidPayload}`,
+          fileName: 'bad.png',
+          defaultPath: tempDir,
+        }),
+      ).resolves.toMatchObject({
+        canceled: true,
+        success: false,
+        errorCode: 'SAVE_IMAGE_FAILED',
+        error: '导出图片数据编码无效',
+        errorMessage: '导出图片数据编码无效',
+      });
+    }
+  });
 });
