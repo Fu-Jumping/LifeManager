@@ -28,7 +28,11 @@ import type {
 import { isDBValueEqual } from '../db';
 import type { FtsIndexRepository } from '../storage/ftsIndexRepository';
 import type { ExternalAuditStore } from './auditStore';
-import type { BatchOperationOutcome, BatchUndoManager } from './batchUndoManager';
+import {
+  extractPathsFromNoteUndoToken,
+  type BatchOperationOutcome,
+  type BatchUndoManager,
+} from './batchUndoManager';
 import {
   isToolAllowedByGroups,
   matchToolDomainGroup,
@@ -1782,6 +1786,28 @@ export const createExternalAgentLeaseManager = (
       ]
         .filter((value): value is string => typeof value === 'string' && value.trim().length > 0)
         .map((value) => value.trim());
+      if (outcome.data && typeof outcome.data === 'object' && !Array.isArray(outcome.data)) {
+        const dataRecord = outcome.data as Record<string, unknown>;
+        for (const key of ['path', 'relativePath', 'sourcePath', 'targetPath', 'oldPath', 'newPath']) {
+          const val = dataRecord[key];
+          if (typeof val === 'string' && val.trim().length > 0) {
+            collectedPaths.push(val.trim());
+          }
+        }
+        for (const listKey of ['deletedNotePaths', 'restoredPaths']) {
+          const listVal = dataRecord[listKey];
+          if (Array.isArray(listVal)) {
+            for (const item of listVal) {
+              if (typeof item === 'string' && item.trim().length > 0) {
+                collectedPaths.push(item.trim());
+              }
+            }
+          }
+        }
+      }
+      if (typeof outcome.undoToken === 'string' && outcome.undoToken.trim().length > 0) {
+        collectedPaths.push(...extractPathsFromNoteUndoToken(outcome.undoToken));
+      }
       const affectedPaths = collectedPaths.length > 0 ? Array.from(new Set(collectedPaths)) : undefined;
 
       await deps.batchUndoManager.recordMutation(targetBatchId, {

@@ -56,6 +56,8 @@ import type {
   FocusLogMutateResult,
   FocusPersistErrorPayload,
   JournalLibraryAPI,
+  JournalUpsertPayload,
+  JournalWriteOptions,
   MediaGrantsSnapshot,
   NoteWriteOptions,
   NotesAPI,
@@ -797,21 +799,17 @@ contextBridge.exposeInMainWorld('notesAPI', mainNotesAPI);
 const mainJournalLibraryAPI: JournalLibraryAPI = {
   readDir: () => ipcRenderer.invoke('journal-library:read-dir'),
   readFile: (path: string) => ipcRenderer.invoke('journal-library:read-file', path),
-  writeFile: (path: string, content: string) => ipcRenderer.invoke('journal-library:write-file', path, content),
+  writeFile: (path: string, content: string, options?: JournalWriteOptions) =>
+    ipcRenderer.invoke('journal-library:write-file', path, content, options),
   search: (query: string, options?: { limit?: number }) => ipcRenderer.invoke('journal-library:search', query, options),
   getRoot: () => ipcRenderer.invoke('journal-library:get-root'),
   openRoot: () => ipcRenderer.invoke('journal-library:open-root'),
   openPath: (path: string) => ipcRenderer.invoke('journal-library:open-path', path),
   reveal: (path: string) => ipcRenderer.invoke('journal-library:reveal', path),
-  upsertEntry: (payload: {
-    date: string;
-    lifeLog: string;
-    showInLibrary?: boolean;
-    mood?: string;
-    starred?: boolean;
-    createIfMissing?: boolean;
-  }) =>
+  upsertEntry: (payload: JournalUpsertPayload) =>
     ipcRenderer.invoke('journal-library:upsert-entry', payload),
+  saveConflictBackup: (payload: { date: string; content: string; label?: string }) =>
+    ipcRenderer.invoke('journal-library:save-conflict-backup', payload),
   getMeta: () => ipcRenderer.invoke('journal-library:get-meta'),
   updateMeta: (payload: { date: string; mood?: string; starred?: boolean }) =>
     ipcRenderer.invoke('journal-library:update-meta', payload),

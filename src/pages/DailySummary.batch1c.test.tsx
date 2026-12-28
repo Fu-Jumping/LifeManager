@@ -167,10 +167,10 @@ describe('DailySummary Batch 1C black-box regressions (AUD-060 & AUD-061)', () =
     expect(getInflightRendererFlushCount()).toBeGreaterThan(0);
     expect(beforeQuitFlushHandlers.size).toBe(1);
     await waitFor(() => {
-      expect(upsertEntryMock).toHaveBeenCalledWith({
+      expect(upsertEntryMock).toHaveBeenCalledWith(expect.objectContaining({
         date: '2026-03-18',
         lifeLog: '未经过 400ms 防抖的草稿内容',
-      });
+      }));
     });
 
     resolveFlush({

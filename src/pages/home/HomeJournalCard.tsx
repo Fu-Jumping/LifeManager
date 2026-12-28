@@ -159,6 +159,12 @@ export type HomeJournalUndoBanner = {
   onDismiss: () => void;
 };
 
+export type HomeJournalConflictBanner = {
+  message: string;
+  onKeepExternal: () => void;
+  onOverwriteLocal: () => void;
+};
+
 type HomeJournalCardProps = {
   view: HomeJournalView;
   modalOpen: boolean;
@@ -167,6 +173,7 @@ type HomeJournalCardProps = {
   templateMenuItems?: JournalTemplateItem[];
   clearConfirmOpen?: boolean;
   undoBanner?: HomeJournalUndoBanner | null;
+  conflictBanner?: HomeJournalConflictBanner | null;
   onChange: (value: string) => void;
   onExpand: () => void;
   onExport: () => void;
@@ -186,6 +193,7 @@ const HomeJournalCard: React.FC<HomeJournalCardProps> = ({
   templateMenuItems = [],
   clearConfirmOpen = false,
   undoBanner = null,
+  conflictBanner = null,
   onChange,
   onExpand,
   onExport,
@@ -346,7 +354,37 @@ const HomeJournalCard: React.FC<HomeJournalCardProps> = ({
         </>
       )}
     >
-      {clearConfirmOpen ? (
+      {conflictBanner ? (
+        <div
+          className="lm-home-journal__inline-bar is-danger"
+          data-testid="home-journal-conflict-bar"
+          role="alert"
+        >
+          <span className="lm-home-journal__inline-text" title={conflictBanner.message}>
+            {conflictBanner.message}
+          </span>
+          <div className="lm-home-journal__inline-actions">
+            <DSButton
+              size="sm"
+              intent="solid"
+              mode="outlined"
+              data-testid="home-journal-conflict-keep-external"
+              onClick={conflictBanner.onKeepExternal}
+            >
+              保留外部新版
+            </DSButton>
+            <DSButton
+              size="sm"
+              intent="themed"
+              mode="primary"
+              data-testid="home-journal-conflict-overwrite"
+              onClick={conflictBanner.onOverwriteLocal}
+            >
+              覆盖为当前草稿
+            </DSButton>
+          </div>
+        </div>
+      ) : clearConfirmOpen ? (
         <div
           className="lm-home-journal__inline-bar is-danger"
           data-testid="home-journal-clear-confirm"

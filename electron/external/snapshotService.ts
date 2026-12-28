@@ -138,6 +138,7 @@ export interface RestoreSnapshotResult {
   reconciledJournals: boolean;
   syncedFts: boolean;
   preservedDeferredFocusItems?: FocusDeferralItem[];
+  warnings?: string[];
   errorMessage?: string;
 }
 
@@ -1375,34 +1376,66 @@ export const createExternalSnapshotService = (
     }
 
     const restoredData = deps.getDBData?.();
+    const reconcileWarnings: string[] = [];
     if (deps.getJournalRoot && deps.reconcileJournalMirror && restoredData) {
-      const journalRoot = path.resolve(await deps.getJournalRoot());
-      await deps.reconcileJournalMirror(journalRoot, restoredData.journals ?? {});
-      reconciledJournals = true;
+      try {
+        const journalRoot = path.resolve(await deps.getJournalRoot());
+        await deps.reconcileJournalMirror(journalRoot, restoredData.journals ?? {});
+        reconciledJournals = true;
+      } catch (error) {
+        console.error('[snapshotService] Failed to reconcile journal mirror after restore:', error);
+        const msg = error instanceof Error ? error.message : String(error);
+        reconcileWarnings.push(
+          `数据库与外部变更已回退，但日记镜像目录同步失败（${msg}）；请检查日记库目录或稍后手动同步`,
+        );
+      }
     }
 
     const ftsRepo = resolveFtsRepo();
 
     if (restoredData) {
-      if (deps.syncFtsRecords) {
-        deps.syncFtsRecords(restoredData);
-        syncedFts = true;
-      } else if (ftsRepo) {
-        ftsRepo.syncRecordsFromSnapshot(restoredData);
-        syncedFts = true;
+      try {
+        if (deps.syncFtsRecords) {
+          deps.syncFtsRecords(restoredData);
+          syncedFts = true;
+        } else if (ftsRepo) {
+          ftsRepo.syncRecordsFromSnapshot(restoredData);
+          syncedFts = true;
+        }
+      } catch (error) {
+        console.warn('[snapshotService] Failed to sync FTS records after restore:', error);
       }
     }
 
     if (ftsRepo && deps.getNotesRoot) {
-      const notesRoot = path.resolve(await deps.getNotesRoot());
-      const noteInputs = await buildNoteFtsInputs(notesRoot);
-      ftsRepo.syncNotesBatch(noteInputs);
-      syncedFts = true;
+      try {
+        const notesRoot = path.resolve(await deps.getNotesRoot());
+        const noteInputs = await buildNoteFtsInputs(notesRoot);
+        ftsRepo.syncNotesBatch(noteInputs);
+        syncedFts = true;
+      } catch (error) {
+        console.warn('[snapshotService] Failed to sync FTS notes after restore:', error);
+      }
     }
 
     const preservedDeferredFocusItems = sanitizeDeferredFocusItems(
       manifest.flushedDeferredFocusItems,
     );
+
+    if (reconcileWarnings.length > 0) {
+      return {
+        ok: false,
+        batchId: safeBatchId,
+        restoredDb,
+        restoredNotes,
+        reconciledJournals: false,
+        syncedFts,
+        warnings: reconcileWarnings,
+        errorCode: 'JOURNAL_RECONCILE_FAILED',
+        errorMessage: reconcileWarnings.join('；'),
+        ...(preservedDeferredFocusItems.length > 0 ? { preservedDeferredFocusItems } : {}),
+      };
+    }
 
     return {
       ok: true,

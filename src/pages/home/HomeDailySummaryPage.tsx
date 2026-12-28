@@ -12,7 +12,7 @@ import HomeFocusCard from './HomeFocusCard';
 import HomeGoalsCard from './HomeGoalsCard';
 import HomeHabitsCard from './HomeHabitsCard';
 import HomeHero from './HomeHero';
-import HomeJournalCard, { type HomeJournalUndoBanner } from './HomeJournalCard';
+import HomeJournalCard, { type HomeJournalConflictBanner, type HomeJournalUndoBanner } from './HomeJournalCard';
 import HomeJournalModal from './HomeJournalModal';
 import HomeProjectProgressCard from './HomeProjectProgressCard';
 import HomeSleepCard from './HomeSleepCard';
@@ -64,6 +64,7 @@ type HomeDailySummaryPageProps = {
   onConfirmClearJournal?: () => void;
   onCancelClearJournal?: () => void;
   journalUndoBanner?: HomeJournalUndoBanner | null;
+  journalConflictBanner?: HomeJournalConflictBanner | null;
   templateMenuItems?: JournalTemplateItem[];
   onQuickApplyTemplate?: (template: JournalTemplateItem, targetDate?: string) => void;
   onOpenJournalTemplate: (targetDate?: string) => void;
@@ -109,6 +110,7 @@ const HomeDailySummaryPage: React.FC<HomeDailySummaryPageProps> = ({
   onConfirmClearJournal,
   onCancelClearJournal,
   journalUndoBanner = null,
+  journalConflictBanner = null,
   templateMenuItems = [],
   onQuickApplyTemplate,
   onOpenJournalTemplate,
@@ -326,6 +328,7 @@ const HomeDailySummaryPage: React.FC<HomeDailySummaryPageProps> = ({
               templateMenuItems={templateMenuItems}
               clearConfirmOpen={clearConfirmOpen}
               undoBanner={journalUndoBanner}
+              conflictBanner={journalConflictBanner}
               onChange={handleJournalChange}
               onExpand={handleJournalExpand}
               onExport={onExportJournal}
@@ -349,6 +352,7 @@ const HomeDailySummaryPage: React.FC<HomeDailySummaryPageProps> = ({
         saving={journalSaving}
         readOnly={journalReadOnly}
         undoBanner={modalTargetDate === currentDate ? journalUndoBanner : null}
+        conflictBanner={modalTargetDate === currentDate ? journalConflictBanner : null}
         templateMenuItems={templateMenuItems}
         onQuickApplyTemplate={onQuickApplyTemplate ? handleQuickApplyModal : undefined}
         onOpenTemplateStudio={handleOpenTemplateModal}

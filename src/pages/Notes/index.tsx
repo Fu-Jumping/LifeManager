@@ -367,6 +367,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
   const [isRecoveringMissingTarget, setIsRecoveringMissingTarget] = useState(false);
   const isResolvingWriteConflictRef = useRef(false);
   const [isResolvingWriteConflict, setIsResolvingWriteConflict] = useState(false);
+  const [pendingSwitchAfterMissingTarget, setPendingSwitchAfterMissingTarget] = useState<string | null>(null);
   const deleteConfirmOpenRef = useRef(false);
   const pendingPathOpsRef = useRef<Set<string>>(new Set());
   const importQueueRef = useRef<Promise<void>>(Promise.resolve());
@@ -2342,6 +2343,48 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
     }
   };
 
+  const requestOpenNoteFile = (targetPath: string, collapseNarrowSidebar = false) => {
+    if (
+      missingTarget
+      && activeFile
+      && isSamePath(missingTarget.path, activeFile)
+      && !isSamePath(activeFile, targetPath)
+    ) {
+      setPendingSwitchAfterMissingTarget(targetPath);
+      return;
+    }
+    void openFile(targetPath);
+    if (collapseNarrowSidebar && isNarrowStage) {
+      setSidebarCollapsed(true);
+    }
+  };
+
+  const handleConfirmSwitchAfterMissingTarget = async (action: 'recreate' | 'discard') => {
+    const targetPath = pendingSwitchAfterMissingTarget;
+    if (!targetPath || isRecoveringMissingTargetRef.current) return;
+    isRecoveringMissingTargetRef.current = true;
+    setIsRecoveringMissingTarget(true);
+    try {
+      if (action === 'recreate') {
+        const recreated = await recreateMissingTarget?.();
+        if (!recreated) {
+          return;
+        }
+        setPendingSwitchAfterMissingTarget(null);
+        await openFile(targetPath);
+      } else {
+        setPendingSwitchAfterMissingTarget(null);
+        await openFile(targetPath, true, { discardMissingTarget: true });
+      }
+      if (isNarrowStage) {
+        setSidebarCollapsed(true);
+      }
+    } finally {
+      isRecoveringMissingTargetRef.current = false;
+      setIsRecoveringMissingTarget(false);
+    }
+  };
+
   const handleRevealConflictBackup = async (backupPath: string) => {
     try {
       const res = await notesAPI.reveal(backupPath);
@@ -2599,10 +2642,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
                   rootPath={rootPath}
                   activeFile={activeFile}
                   onSelect={(path) => {
-                    void openFile(path);
-                    if (isNarrowStage) {
-                      setSidebarCollapsed(true);
-                    }
+                    requestOpenNoteFile(path, true);
                   }}
                   onRenameCommit={(path, nextName) => handleInlineRename(path, nextName)}
                   onDelete={handleDelete}
@@ -3189,6 +3229,57 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
           </Form.Item>
           </section>
         </Form>
+      </PaperModal>
+
+      <PaperModal
+        title="未保存内容尚未恢复"
+        open={pendingSwitchAfterMissingTarget !== null}
+        onClose={() => {
+          if (!isRecoveringMissingTarget) {
+            setPendingSwitchAfterMissingTarget(null);
+          }
+        }}
+        kind="form"
+        size="compact"
+        stackLevel={2}
+        fixedFooter
+        closeLabel="取消切换笔记"
+        dataTestId="notes-missing-target-switch-modal"
+        footer={[
+          <DSButton
+            key="cancel"
+            htmlType="button"
+            mode="secondary"
+            disabled={isRecoveringMissingTarget}
+            onClick={() => setPendingSwitchAfterMissingTarget(null)}
+          >
+            取消
+          </DSButton>,
+          <DSButton
+            key="discard"
+            htmlType="button"
+            mode="secondary"
+            disabled={isRecoveringMissingTarget}
+            onClick={() => { void handleConfirmSwitchAfterMissingTarget('discard'); }}
+          >
+            放弃草稿并切换
+          </DSButton>,
+          <DSButton
+            key="recreate"
+            htmlType="button"
+            mode="primary"
+            loading={isRecoveringMissingTarget}
+            disabled={isRecoveringMissingTarget}
+            onClick={() => { void handleConfirmSwitchAfterMissingTarget('recreate'); }}
+          >
+            重建并保存，再切换
+          </DSButton>,
+        ]}
+        destroyOnHidden
+      >
+        <p style={{ margin: 0, lineHeight: 1.6 }}>
+          当前笔记文件已在外部被删除或移动，未保存的草稿暂留在编辑器中。切换前请选择处理方式：
+        </p>
       </PaperModal>
     </div>
   );

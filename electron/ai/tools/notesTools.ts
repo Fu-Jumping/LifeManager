@@ -1143,19 +1143,32 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
             score: item.score,
             matchSource: item.matchSource,
           }));
+        const realRoot = await fs.realpath(resolvedRoot).catch(() => null);
         const ftsHits: typeof ftsCandidates = [];
-        for (const hit of ftsCandidates) {
-          const absPath = path.resolve(resolvedRoot, ...hit.relativePath.split('/'));
-          if (!isWithinResolvedRoot(absPath, resolvedRoot)) {
-            continue;
-          }
-          try {
-            const stat = await fs.lstat(absPath);
-            if (!stat.isSymbolicLink() && stat.isFile()) {
-              ftsHits.push(hit);
+        if (realRoot) {
+          for (const hit of ftsCandidates) {
+            const absPath = path.resolve(resolvedRoot, ...hit.relativePath.split('/'));
+            if (!isWithinResolvedRoot(absPath, resolvedRoot)) {
+              continue;
             }
-          } catch {
-            // Skip stale FTS entry whose backing note no longer exists on disk
+            try {
+              const segCheck = await assertNoSymlinkSegments(resolvedRoot, absPath);
+              if (!segCheck.ok) {
+                continue;
+              }
+              const stat = await fs.lstat(absPath);
+              if (stat.isSymbolicLink() || !stat.isFile()) {
+                continue;
+              }
+              const realTarget = await fs.realpath(absPath);
+              const realCheck = assertRealRelativePathSafe(realRoot, realTarget);
+              if (!realCheck.ok) {
+                continue;
+              }
+              ftsHits.push(hit);
+            } catch {
+              // Skip stale, symlink-escaped, or inaccessible FTS entry
+            }
           }
         }
         if (ftsHits.length > 0) {

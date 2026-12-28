@@ -2,7 +2,7 @@
 
 适用范围：修改 Notes 工作区、JournalLibrary、Markdown 编辑器、文件树、日记镜像链路
 
-最后更新时间：2026-12-25
+最后更新时间：2026-12-28
 
 > **温室拆除标注（2026-11-27）**：温室系统已整体拆除，Notes / JournalLibrary 现为纸面工作台（暖白底、白卡、近黑文字、暖灰线）。下文历史收口点中的温室视觉叙述为当时记录；旧 `.notes-greenhouse` 类名已于 2026-11-28 收口改名为 `.notes-paper-scene`。
 
@@ -115,6 +115,10 @@ Markdown 文件只是镜像层，由 `electron/journalLibrary.ts` 负责：
   - DOM 净化器停止截断未闭合普通标签，放行 `codeMirrorToolbar`、表格 `tfoot` 添加行与 `.cm-search`。
   - CSP `img-src` 放行 `https: http:`；主进程支持 `.avif` 魔数校验并对 `.svg` 附加 `Content-Security-Policy: sandbox`；新增受控图片上传通道 `notes:save-image-asset`（写入笔记同级 `assets/`）与 `media:save-managed-bytes`（`category: 'journal'`，写入 `userData/media/journal/`）。
   - 提升 `.mdxeditor-popup-container` 样式优先级，补齐 CodeMirror 亮/暗高亮、暗色 Admonition 对比度、表格 wrapper 横滚与跨页表头、`@media print` 分页重置及 PDF 等待 CodeMirror 挂载。
+  - 2026-12-28 审计第二批第一组（Group 2A）修复：
+  - 日记并发冲突保护（`LM-025`）：`journal-library:write-file`、`journal-library:upsert-entry` 新增可选乐观并发版本校验（优先 `expectedSha256`，其次 `expectedBaseLifeLog`，最后 `expectedUpdatedAt`，以及 `forceOverwrite`）；检测到并发修改时返回 `JOURNAL_CONFLICT` 并将外部新版备份至 `.conflicts/`；新增 `journal-library:save-conflict-backup` 通道供放弃本地草稿时留存备份；`JournalLibraryWorkspace` 与 `DailySummary`（卡片及宽弹窗）统一展示「保留外部新版 / 覆盖为当前草稿」冲突提示条，避免静默覆盖。
+  - 笔记外部删除待恢复保护（`LM-026`）：`useFileSystem` 在 `NOTE_TARGET_MISSING` 状态下保持 `notes-editor` 脏标记，未显式传入 `discardMissingTarget: true` 时阻止 `openFile` 直接切走；`Notes/index.tsx` 在切换其他笔记前弹出 `PaperModal` 供用户选择「取消 / 放弃草稿并切换 / 重建并保存，再切换」。
+  - Markdown 往返安全增强（`LM-027`）：HTML 注释保护改用私用区无碰撞哨兵并预转义字面哨兵字符；隔离数学公式片段，保护合法 LaTeX 转义（`\{`、`\}`, `\_`, `\&`, `\[`, `\]`, `\*`, `\^` 等），仅折叠序列化库的双重反斜杠；保留用户刻意转义的 HTML 标签（如 `\<script\>`、`\<img src=x\>`），避免往返保存后被净化器误删。
 
 
 ## 4. 高频修改场景

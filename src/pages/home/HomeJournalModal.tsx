@@ -4,7 +4,7 @@ import { Dropdown } from 'antd';
 import { DSButton, DSGhostButton, FigmaIcon } from '../../components/design-system';
 import { PaperModal, paperFloatingPanelClassNames } from '../../components/paper';
 import type { JournalTemplateItem } from '../../services/dailyJournalTemplates';
-import type { HomeJournalUndoBanner } from './HomeJournalCard';
+import type { HomeJournalConflictBanner, HomeJournalUndoBanner } from './HomeJournalCard';
 
 const MarkdownEditor = lazy(() => import('../../components/MarkdownEditor'));
 
@@ -17,6 +17,7 @@ export interface HomeJournalModalProps {
   saving: boolean;
   readOnly?: boolean;
   undoBanner?: HomeJournalUndoBanner | null;
+  conflictBanner?: HomeJournalConflictBanner | null;
   templateMenuItems?: JournalTemplateItem[];
   onQuickApplyTemplate?: (template: JournalTemplateItem) => void;
   onOpenTemplateStudio?: (targetDate?: string) => void;
@@ -34,6 +35,7 @@ const HomeJournalModal: React.FC<HomeJournalModalProps> = ({
   saving,
   readOnly = false,
   undoBanner = null,
+  conflictBanner = null,
   templateMenuItems = [],
   onQuickApplyTemplate,
   onOpenTemplateStudio,
@@ -158,7 +160,37 @@ const HomeJournalModal: React.FC<HomeJournalModalProps> = ({
           </div>
         ) : null}
 
-        {undoBanner ? (
+        {conflictBanner ? (
+          <div
+            className="lm-home-journal__inline-bar is-danger"
+            data-testid="home-journal-modal-conflict-bar"
+            role="alert"
+          >
+            <span className="lm-home-journal__inline-text" title={conflictBanner.message}>
+              {conflictBanner.message}
+            </span>
+            <div className="lm-home-journal__inline-actions">
+              <DSButton
+                size="sm"
+                intent="solid"
+                mode="outlined"
+                data-testid="home-journal-modal-conflict-keep-external"
+                onClick={conflictBanner.onKeepExternal}
+              >
+                保留外部新版
+              </DSButton>
+              <DSButton
+                size="sm"
+                intent="themed"
+                mode="primary"
+                data-testid="home-journal-modal-conflict-overwrite"
+                onClick={conflictBanner.onOverwriteLocal}
+              >
+                覆盖为当前草稿
+              </DSButton>
+            </div>
+          </div>
+        ) : undoBanner ? (
           <div
             className="lm-home-journal__inline-bar"
             data-testid="home-journal-modal-undo-bar"

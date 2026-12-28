@@ -367,6 +367,7 @@ describe('Batch 1B M3 — AUD-024 transactional token-fallback undo & AUD-047 mo
     // Now test non-silent reconcileJournalMirror failure surfacing warnings
     const errSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     try {
+      const onRestoredSpy = vi.fn();
       const managerWithFailingReconcile = createBatchUndoManager({
         auditStore,
         mutateDB,
@@ -376,6 +377,7 @@ describe('Batch 1B M3 — AUD-024 transactional token-fallback undo & AUD-047 mo
         reconcileJournalMirror: async () => {
           throw new Error('journal disk full');
         },
+        onRestored: onRestoredSpy,
         now: () => '2026-12-26T10:00:00.000Z',
       });
 
@@ -384,6 +386,13 @@ describe('Batch 1B M3 — AUD-024 transactional token-fallback undo & AUD-047 mo
       expect(reconcileWarnRes.errorCode).toBe('JOURNAL_RECONCILE_FAILED');
       expect(reconcileWarnRes.warnings?.length).toBeGreaterThan(0);
       expect(reconcileWarnRes.warnings?.[0]).toContain('journal disk full');
+      expect(reconcileWarnRes.record?.status).toBe('undone');
+      expect(reconcileWarnRes.record?.undoAvailable).toBe(false);
+      expect(onRestoredSpy).toHaveBeenCalledTimes(1);
+
+      const secondUndo = await managerWithFailingReconcile.undoBatch(batchId);
+      expect(secondUndo.ok).toBe(false);
+      expect(secondUndo.errorCode).toBe('BATCH_ALREADY_UNDONE');
     } finally {
       errSpy.mockRestore();
     }

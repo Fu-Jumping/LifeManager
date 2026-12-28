@@ -175,7 +175,7 @@ describe('DailySummary home v1 layout', () => {
 
     fireEvent.change(editor, { target: { value: '卡片里写的新内容' } });
     await waitFor(() => {
-      expect(upsertEntryMock).toHaveBeenCalledWith({ date: today(), lifeLog: '卡片里写的新内容' });
+      expect(upsertEntryMock).toHaveBeenCalledWith(expect.objectContaining({ date: today(), lifeLog: '卡片里写的新内容' }));
     }, { timeout: 2500 });
 
     await openDatePicker();
@@ -207,10 +207,10 @@ describe('DailySummary home v1 layout', () => {
     fireEvent.click(screen.getByTestId('home-journal-close'));
 
     await waitFor(() => {
-      expect(upsertEntryMock).toHaveBeenCalledWith({
+      expect(upsertEntryMock).toHaveBeenCalledWith(expect.objectContaining({
         date: today(),
         lifeLog: '宽弹窗里保存的最终内容',
-      });
+      }));
     });
     await waitFor(() => {
       expect(screen.queryByTestId('home-journal-preview')).not.toBeInTheDocument();
@@ -249,10 +249,10 @@ describe('DailySummary home v1 layout', () => {
     fireEvent.click(screen.getByTestId('home-summary-view-yesterday'));
 
     await waitFor(() => {
-      expect(upsertEntryMock).toHaveBeenCalledWith({
+      expect(upsertEntryMock).toHaveBeenCalledWith(expect.objectContaining({
         date: today(),
         lifeLog: '切日前的未落盘草稿',
-      });
+      }));
     });
 
     const yesterdayEditor = await getEditor();
@@ -262,10 +262,10 @@ describe('DailySummary home v1 layout', () => {
     fireEvent.click(screen.getByTestId('home-summary-view-today'));
 
     await waitFor(() => {
-      expect(upsertEntryMock).toHaveBeenCalledWith({
+      expect(upsertEntryMock).toHaveBeenCalledWith(expect.objectContaining({
         date: yesterday(),
         lifeLog: '昨日的新草稿',
-      });
+      }));
     });
     expect(await getEditor()).toHaveValue('切日前的未落盘草稿');
   });
@@ -488,10 +488,10 @@ describe('DailySummary home v1 layout', () => {
     fireEvent.click(screen.getByTestId('home-journal-close'));
 
     await waitFor(() => {
-      expect(upsertEntryMock).toHaveBeenCalledWith({
+      expect(upsertEntryMock).toHaveBeenCalledWith(expect.objectContaining({
         date: today(),
         lifeLog: '需要重试的草稿',
-      });
+      }));
     });
 
     // 保存失败时弹窗仍保持打开，用户可再次点击关闭重试
@@ -644,10 +644,10 @@ describe('DailySummary home v1 layout', () => {
 
     // Pending draft for 2026-03-17 must be flushed immediately on rollover
     await waitFor(() => {
-      expect(upsertEntryMock).toHaveBeenCalledWith({
+      expect(upsertEntryMock).toHaveBeenCalledWith(expect.objectContaining({
         date: '2026-03-17',
         lifeLog: '凌晨四点前写下的前半段',
-      });
+      }));
     });
 
     // Background page rolls over to 2026-03-18, while the open modal stays pinned to 2026-03-17!
@@ -663,10 +663,10 @@ describe('DailySummary home v1 layout', () => {
     fireEvent.click(screen.getByTestId('home-journal-close'));
 
     await waitFor(() => {
-      expect(upsertEntryMock).toHaveBeenCalledWith({
+      expect(upsertEntryMock).toHaveBeenCalledWith(expect.objectContaining({
         date: '2026-03-17',
         lifeLog: '凌晨四点前写下的前半段，跨点后继续写完',
-      });
+      }));
     });
     expect(
       upsertEntryMock.mock.calls.some(

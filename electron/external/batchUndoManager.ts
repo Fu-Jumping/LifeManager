@@ -128,6 +128,7 @@ const parseUndoTokenDomain = (rawToken: string): string | null => {
 };
 
 const NOTE_TOKEN_PATH_KEYS = new Set([
+  'relativePath',
   'notePath',
   'filePath',
   'oldPath',
@@ -157,7 +158,7 @@ const normalizePathDedupKey = (targetPath: string): string => {
     : resolved;
 };
 
-const extractPathsFromNoteUndoToken = (rawToken: string): string[] => {
+export const extractPathsFromNoteUndoToken = (rawToken: string): string[] => {
   let parsed: unknown;
   try {
     parsed = JSON.parse(rawToken);
@@ -867,7 +868,35 @@ export const createBatchUndoManager = (
       const restoreRes = restoreOptions
         ? await deps.snapshotService.restoreSnapshot(batchId, restoreOptions)
         : await deps.snapshotService.restoreSnapshot(batchId);
+      if (restoreRes.preservedDeferredFocusItems && restoreRes.preservedDeferredFocusItems.length > 0) {
+        preservedDeferredFocusItems = restoreRes.preservedDeferredFocusItems;
+      }
       if (!restoreRes.ok) {
+        if (restoreRes.errorCode === 'JOURNAL_RECONCILE_FAILED') {
+          // 主快照已恢复完成，仅派生日记镜像同步失败：必须先标记为已撤销防止重复撤销（LM-039）。
+          const nextStatusAfterSnapshotWarn: BatchUndoRecord['status'] =
+            mode === 'rollback' ? 'rolled_back' : 'undone';
+          const updatedAfterSnapshotWarn = await deps.auditStore.markBatchStatus(
+            batchId,
+            nextStatusAfterSnapshotWarn,
+            {
+              undoneAt: now(),
+              undoAvailable: false,
+            },
+          );
+          await deps.onRestored?.({ batchId, mode });
+          return {
+            ok: false,
+            batchId,
+            record: updatedAfterSnapshotWarn ?? undefined,
+            ...(restoreRes.warnings ? { warnings: restoreRes.warnings } : {}),
+            errorCode: 'JOURNAL_RECONCILE_FAILED',
+            errorMessage: restoreRes.errorMessage ?? '日记镜像目录同步失败',
+            ...(preservedDeferredFocusItems && preservedDeferredFocusItems.length > 0
+              ? { preservedDeferredFocusItems }
+              : {}),
+          };
+        }
         return {
           ok: false,
           batchId,
@@ -875,9 +904,6 @@ export const createBatchUndoManager = (
           errorCode: restoreRes.errorCode ?? 'SNAPSHOT_RESTORE_FAILED',
           errorMessage: restoreRes.errorMessage ?? '从操作前快照恢复失败',
         };
-      }
-      if (restoreRes.preservedDeferredFocusItems && restoreRes.preservedDeferredFocusItems.length > 0) {
-        preservedDeferredFocusItems = restoreRes.preservedDeferredFocusItems;
       }
     } else if (record.entries.length > 0) {
       const missingTokenEntry = record.entries.find((entry) => !entry.undoToken);
@@ -941,7 +967,7 @@ export const createBatchUndoManager = (
           throw new Error('数据库写入器当前不可用，无法执行撤销');
         });
 
-      const effectiveForce = mode === 'rollback' ? true : (options?.force ?? true);
+      const effectiveForce = mode === 'rollback' ? true : Boolean(options?.force);
       const dbEntries = entriesWithTokens.filter((entry) => {
         const domain = parseUndoTokenDomain(entry.undoToken!);
         return domain !== 'memoryItems' && domain !== 'notes';
@@ -1192,9 +1218,22 @@ export const createBatchUndoManager = (
       }
 
       if (reconcileWarnings.length > 0) {
+        // 主数据库/笔记/记忆已撤销完成，仅派生日记镜像同步失败：必须先标记为已撤销防止重复撤销（LM-039）。
+        const nextStatusAfterReconcileWarn: BatchUndoRecord['status'] =
+          mode === 'rollback' ? 'rolled_back' : 'undone';
+        const updatedAfterWarn = await deps.auditStore.markBatchStatus(
+          batchId,
+          nextStatusAfterReconcileWarn,
+          {
+            undoneAt: now(),
+            undoAvailable: false,
+          },
+        );
+        await deps.onRestored?.({ batchId, mode });
         return {
           ok: false,
           batchId,
+          record: updatedAfterWarn ?? undefined,
           warnings: reconcileWarnings,
           errorCode: 'JOURNAL_RECONCILE_FAILED',
           errorMessage: reconcileWarnings.join('；'),

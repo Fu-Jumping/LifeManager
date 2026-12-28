@@ -11,6 +11,7 @@ import {
 } from '../services/externalAgentLeaseState';
 
 const upsertEntryMock = vi.fn();
+const saveConflictBackupMock = vi.fn();
 const RealDate = Date;
 
 vi.mock('../services/db', () => ({
@@ -30,6 +31,7 @@ vi.mock('../services/journalLibrary', () => ({
     openPath: vi.fn(),
     reveal: vi.fn(),
     upsertEntry: upsertEntryMock,
+    saveConflictBackup: saveConflictBackupMock,
   }),
 }));
 
@@ -130,6 +132,7 @@ describe('DailySummary journal library integration', () => {
 
     (getDB as unknown as ReturnType<typeof vi.fn>).mockResolvedValue(buildDB());
     (updateDB as unknown as ReturnType<typeof vi.fn>).mockResolvedValue(buildDB());
+    saveConflictBackupMock.mockResolvedValue({ success: true, backupPath: 'C:\\Journals\\.conflicts\\ds.md' });
     upsertEntryMock.mockResolvedValue({
       success: true,
       journal: {
@@ -156,10 +159,11 @@ describe('DailySummary journal library integration', () => {
     fireEvent.change(editor, { target: { value: '新的今日记录' } });
 
     await waitFor(() => {
-      expect(upsertEntryMock).toHaveBeenCalledWith({
+      expect(upsertEntryMock).toHaveBeenCalledWith(expect.objectContaining({
         date: '2026-03-18',
         lifeLog: '新的今日记录',
-      });
+        expectedBaseLifeLog: '已有内容',
+      }));
     });
 
     expect(updateDB).not.toHaveBeenCalledWith('journals', expect.anything());
@@ -469,10 +473,10 @@ describe('DailySummary journal library integration', () => {
       });
 
       expect(upsertEntryMock).toHaveBeenCalledTimes(1);
-      expect(upsertEntryMock).toHaveBeenCalledWith({
+      expect(upsertEntryMock).toHaveBeenCalledWith(expect.objectContaining({
         date: '2026-03-18',
         lifeLog: '关窗前 100ms 刚刚写下的内容',
-      });
+      }));
 
       unmount();
       expect(capturedQuitFlush).toBeNull();
@@ -535,10 +539,10 @@ describe('DailySummary journal library integration', () => {
 
     // Debounced save then persists the user's typed content
     await waitFor(() => {
-      expect(upsertEntryMock).toHaveBeenCalledWith({
+      expect(upsertEntryMock).toHaveBeenCalledWith(expect.objectContaining({
         date: '2026-03-18',
         lifeLog: '用户抢先输入的新日记',
-      });
+      }));
     });
   });
 
@@ -570,10 +574,10 @@ describe('DailySummary journal library integration', () => {
     view1.unmount();
     expect(getDirtyRendererState().isDirty).toBe(true);
     await waitFor(() => {
-      expect(upsertEntryMock).toHaveBeenCalledWith({
+      expect(upsertEntryMock).toHaveBeenCalledWith(expect.objectContaining({
         date: '2026-03-18',
         lifeLog: '切页前待冲洗内容',
-      });
+      }));
     });
     expect(getDirtyRendererState().isDirty).toBe(true);
 
@@ -703,7 +707,8 @@ describe('DailySummary journal library integration', () => {
       const habitFocusListener = vi.fn();
       window.addEventListener('start-focus-habit', habitFocusListener);
 
-      upsertEntryMock.mockResolvedValue({
+      saveConflictBackupMock.mockResolvedValue({ success: true, backupPath: 'C:\\Journals\\.conflicts\\ds.md' });
+    upsertEntryMock.mockResolvedValue({
         success: true,
         journal: { date: '2026-03-18', lifeLog: '' },
         journals: { '2026-03-18': { date: '2026-03-18', lifeLog: '' } },
@@ -758,5 +763,66 @@ describe('DailySummary journal library integration', () => {
     } finally {
       consoleErrorSpy.mockRestore();
     }
+  });
+
+  it('LM-025: shows conflict bar on JOURNAL_CONFLICT and preserves external baseline across DB_UPDATED_EVENT', async () => {
+    render(
+      <AntdApp>
+        <DailySummary />
+      </AntdApp>,
+    );
+
+    const editor = await getPrimaryEditor();
+    fireEvent.change(editor, { target: { value: '每日总结本地草稿' } });
+
+    // External journal update arrives while local save is still pending -> baseline must stay '已有内容'
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent(DB_UPDATED_EVENT, {
+          detail: {
+            key: 'journals',
+            value: {
+              '2026-03-18': {
+                date: '2026-03-18',
+                lifeLog: '日记库先保存的新版',
+                updatedAt: '2026-03-18T12:00:05.000Z',
+              },
+            },
+          },
+        }),
+      );
+    });
+
+    upsertEntryMock.mockResolvedValueOnce({
+      success: false,
+      code: 'JOURNAL_CONFLICT',
+      error: 'conflict',
+      writeConflict: {
+        kind: 'concurrent-edit',
+        date: '2026-03-18',
+        latestContent: '日记库先保存的新版',
+        latestUpdatedAt: '2026-03-18T12:00:05.000Z',
+        latestSha256: 'sha-ext',
+        backupPath: 'C:\\Journals\\.conflicts\\2026-03-18.conflict-1.md',
+        detectedAt: '2026-03-18T12:00:06.000Z',
+      },
+    });
+
+    const bar = await screen.findByTestId('home-journal-conflict-bar', {}, { timeout: 5000 });
+    expect(bar).toBeInTheDocument();
+    expect(upsertEntryMock).toHaveBeenCalledWith(expect.objectContaining({
+      date: '2026-03-18',
+      lifeLog: '每日总结本地草稿',
+      expectedBaseLifeLog: '已有内容',
+    }));
+
+    fireEvent.click(screen.getByTestId('home-journal-conflict-keep-external'));
+    await waitFor(() => {
+      expect(saveConflictBackupMock).toHaveBeenCalledWith(expect.objectContaining({
+        date: '2026-03-18',
+        content: '每日总结本地草稿',
+      }));
+      expect(screen.getAllByRole('textbox', { name: '今日记录编辑器' })[0]).toHaveValue('日记库先保存的新版');
+    });
   });
 });

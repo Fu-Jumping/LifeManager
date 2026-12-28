@@ -72,10 +72,29 @@ type JournalMirrorOptions = {
   previousLifeLog?: string;
 };
 
+export interface JournalWriteConflict {
+  kind: 'concurrent-edit';
+  date: string;
+  filePath?: string;
+  backupPath?: string;
+  latestContent: string;
+  latestUpdatedAt?: string;
+  latestSha256: string;
+  detectedAt: string;
+}
+
+export interface JournalWriteOptions {
+  expectedUpdatedAt?: string;
+  expectedSha256?: string;
+  expectedBaseLifeLog?: string;
+  forceOverwrite?: boolean;
+}
+
 type JournalLibraryErrorCode =
   | 'INVALID_DATE'
   | 'INVALID_PATH'
   | 'ENTRY_NOT_FOUND'
+  | 'JOURNAL_CONFLICT'
   | 'FOCUS_LOCK_BLOCKED'
   | 'JOURNAL_LIBRARY_UNKNOWN_ERROR';
 
@@ -96,6 +115,81 @@ const toErrorResult = (error: unknown, fallbackMessage: string) => {
     success: false as const,
     error: toAppUserFriendlyError(resolvedError?.message || fallbackMessage, friendlyFallback),
     code: resolvedError?.code || 'JOURNAL_LIBRARY_UNKNOWN_ERROR',
+  };
+};
+
+const computeJournalSha256 = (content: string): string =>
+  crypto.createHash('sha256').update(content, 'utf8').digest('hex');
+
+const detectJournalWriteConflict = (
+  previous: DailyJournal | undefined,
+  nextContent: string,
+  options?: JournalWriteOptions,
+): { latestContent: string; latestUpdatedAt?: string; latestSha256: string } | null => {
+  if (options?.forceOverwrite === true) {
+    return null;
+  }
+  const currentLifeLog = typeof previous?.lifeLog === 'string' ? previous.lifeLog : '';
+  if (currentLifeLog === nextContent) {
+    return null;
+  }
+  const currentSha256 = computeJournalSha256(currentLifeLog);
+
+  const hasExpectedSha =
+    typeof options?.expectedSha256 === 'string' && options.expectedSha256.length > 0;
+  const hasExpectedBaseLifeLog = typeof options?.expectedBaseLifeLog === 'string';
+  const hasExpectedUpdatedAt =
+    typeof options?.expectedUpdatedAt === 'string' && options.expectedUpdatedAt.length > 0;
+
+  let mismatched = false;
+  if (hasExpectedSha) {
+    mismatched = currentSha256 !== options!.expectedSha256;
+  } else if (hasExpectedBaseLifeLog) {
+    mismatched = currentLifeLog !== options!.expectedBaseLifeLog;
+  } else if (hasExpectedUpdatedAt) {
+    mismatched =
+      typeof previous?.updatedAt === 'string'
+      && previous.updatedAt.length > 0
+      && previous.updatedAt !== options!.expectedUpdatedAt;
+  }
+
+  if (!mismatched) {
+    return null;
+  }
+  return {
+    latestContent: currentLifeLog,
+    ...(typeof previous?.updatedAt === 'string' && previous.updatedAt ? { latestUpdatedAt: previous.updatedAt } : {}),
+    latestSha256: currentSha256,
+  };
+};
+
+const createJournalWriteConflictPayload = async (
+  rootPath: string,
+  date: string,
+  detail: { latestContent: string; latestUpdatedAt?: string; latestSha256: string },
+) => {
+  const mirrorPath = getJournalMirrorPath(rootPath, date);
+  let backupPath: string | undefined;
+  try {
+    backupPath = await createConflictBackup(rootPath, mirrorPath, detail.latestContent);
+  } catch (backupError) {
+    console.warn('[journal-library] failed to save conflict backup:', backupError);
+  }
+  const writeConflict: JournalWriteConflict = {
+    kind: 'concurrent-edit',
+    date,
+    filePath: mirrorPath,
+    ...(backupPath ? { backupPath } : {}),
+    latestContent: detail.latestContent,
+    ...(detail.latestUpdatedAt ? { latestUpdatedAt: detail.latestUpdatedAt } : {}),
+    latestSha256: detail.latestSha256,
+    detectedAt: new Date().toISOString(),
+  };
+  return {
+    success: false as const,
+    code: 'JOURNAL_CONFLICT' as const,
+    error: '当前日期的日记已在其他位置被修改，请选择保留外部新版或覆盖为当前草稿',
+    writeConflict,
   };
 };
 
@@ -1162,6 +1256,8 @@ export const setupJournalLibraryHandlers = (options?: SetupJournalLibraryHandler
       return {
         success: true,
         content: safeLifeLog,
+        ...(typeof entry.updatedAt === 'string' && entry.updatedAt ? { updatedAt: entry.updatedAt } : {}),
+        sha256: computeJournalSha256(safeLifeLog),
         ...(conflict ? { conflict } : {}),
       };
     } catch (error) {
@@ -1169,7 +1265,9 @@ export const setupJournalLibraryHandlers = (options?: SetupJournalLibraryHandler
     }
   });
 
-  registerHandle('journal-library:write-file', async (event, filePath: string, content: string) => {
+  registerHandle(
+    'journal-library:write-file',
+    async (event, filePath: string, content: string, options?: JournalWriteOptions) => {
     try {
       assertMainWindowSender(event, 'journal-library:write-file');
       assertNoExternalWriteLease('journal-library:write-file');
@@ -1178,12 +1276,22 @@ export const setupJournalLibraryHandlers = (options?: SetupJournalLibraryHandler
       const date = await getJournalDateFromPath(filePath, root);
       const showInLibrary = true;
       const nowIso = new Date().toISOString();
-      const { mirrorPromise } = await runSerializedDBWrite(async () => {
+      const outcome = await runSerializedDBWrite(async () => {
         assertNoExternalWriteLease('journal-library:write-file');
         assertNoBackupInFlight();
         const db = getMainDB();
         const previousJournals = db.data.journals;
         const previous = findJournalEntryRecord(previousJournals, date)?.entry;
+        const conflictDetail = detectJournalWriteConflict(previous, content, options);
+        if (conflictDetail) {
+          return { conflicted: true as const, conflictDetail };
+        }
+        const overwrittenPreviousLifeLog =
+          options?.forceOverwrite === true
+          && typeof previous?.lifeLog === 'string'
+          && previous.lifeLog !== content
+            ? previous.lifeLog
+            : undefined;
         const normalizedMood = normalizeJournalMood(previous?.mood);
         const nextEntry: DailyJournal = {
           date,
@@ -1214,14 +1322,28 @@ export const setupJournalLibraryHandlers = (options?: SetupJournalLibraryHandler
           previousLifeLog: previous?.lifeLog,
         });
         queuedMirror.catch(() => undefined);
-        return { mirrorPromise: queuedMirror };
+        return {
+          conflicted: false as const,
+          mirrorPromise: queuedMirror,
+          overwrittenPreviousLifeLog,
+        };
       });
+      if (outcome.conflicted) {
+        return createJournalWriteConflictPayload(root, date, outcome.conflictDetail);
+      }
+      if (outcome.overwrittenPreviousLifeLog !== undefined) {
+        try {
+          await createConflictBackup(root, getJournalMirrorPath(root, date), outcome.overwrittenPreviousLifeLog);
+        } catch (backupError) {
+          console.warn('[journal-library] failed to backup overwritten journal version:', backupError);
+        }
+      }
       // 2026-11-12（D3）：主数据落库成功后，镜像文件失败不再作为整体失败上报——
       // 渲染层若收到失败会重试，导致同一段内容重复追加。镜像有自愈机制
       // （读树/搜索均以主数据为准、按需重写），失败仅记录警告。
       let conflict: JournalMirrorConflict | undefined;
       try {
-        const mirrorOutcome = await mirrorPromise;
+        const mirrorOutcome = await outcome.mirrorPromise;
         conflict = mirrorOutcome.conflict;
       } catch (mirrorError) {
         console.warn('[journal-library] journal mirror sync failed:', mirrorError);
@@ -1229,12 +1351,14 @@ export const setupJournalLibraryHandlers = (options?: SetupJournalLibraryHandler
       return {
         success: true,
         updatedAt: nowIso,
+        sha256: computeJournalSha256(content),
         ...(conflict ? { conflict } : {}),
       };
     } catch (error) {
       return toErrorResult(error, 'Failed to write journal');
     }
-  });
+    },
+  );
 
   registerHandle(
     'journal-library:upsert-entry',
@@ -1247,6 +1371,10 @@ export const setupJournalLibraryHandlers = (options?: SetupJournalLibraryHandler
         mood?: string;
         starred?: boolean;
         createIfMissing?: boolean;
+        expectedUpdatedAt?: string;
+        expectedSha256?: string;
+        expectedBaseLifeLog?: string;
+        forceOverwrite?: boolean;
       },
     ) => {
     try {
@@ -1267,13 +1395,33 @@ export const setupJournalLibraryHandlers = (options?: SetupJournalLibraryHandler
           });
           queuedMirror.catch(() => undefined);
           return {
+            conflicted: false as const,
             mutated: false as const,
             journal: previous,
             journals: db.data.journals || {},
             mirrorPromise: queuedMirror,
+            overwrittenPreviousLifeLog: undefined,
           };
         }
 
+        if (payload?.createIfMissing !== true) {
+          const conflictDetail = detectJournalWriteConflict(previous, payload.lifeLog, {
+            expectedUpdatedAt: payload.expectedUpdatedAt,
+            expectedSha256: payload.expectedSha256,
+            expectedBaseLifeLog: payload.expectedBaseLifeLog,
+            forceOverwrite: payload.forceOverwrite,
+          });
+          if (conflictDetail) {
+            return { conflicted: true as const, conflictDetail };
+          }
+        }
+
+        const overwrittenPreviousLifeLog =
+          payload?.forceOverwrite === true
+          && typeof previous?.lifeLog === 'string'
+          && previous.lifeLog !== payload.lifeLog
+            ? previous.lifeLog
+            : undefined;
         const showInLibrary = payload.showInLibrary ?? previous?.showInLibrary;
         const nowIso = new Date().toISOString();
         const normalizedMood = payload.mood !== undefined
@@ -1307,12 +1455,24 @@ export const setupJournalLibraryHandlers = (options?: SetupJournalLibraryHandler
         });
         queuedMirror.catch(() => undefined);
         return {
+          conflicted: false as const,
           mutated: true as const,
           journal: nextEntry,
           journals: updatedJournals,
           mirrorPromise: queuedMirror,
+          overwrittenPreviousLifeLog,
         };
       });
+      if (outcome.conflicted) {
+        return createJournalWriteConflictPayload(root, date, outcome.conflictDetail);
+      }
+      if (outcome.overwrittenPreviousLifeLog !== undefined) {
+        try {
+          await createConflictBackup(root, getJournalMirrorPath(root, date), outcome.overwrittenPreviousLifeLog);
+        } catch (backupError) {
+          console.warn('[journal-library] failed to backup overwritten journal version:', backupError);
+        }
+      }
       // 2026-11-12（D3）：镜像失败降级为警告（同 write-file 注释），主数据已落库
       // 即返回成功，避免渲染层把失败当「可重试」而重复追加日记内容。
       let filePath = '';
@@ -1324,16 +1484,40 @@ export const setupJournalLibraryHandlers = (options?: SetupJournalLibraryHandler
       } catch (mirrorError) {
         console.warn('[journal-library] journal mirror sync failed:', mirrorError);
       }
+      const persistedLifeLog = typeof outcome.journal?.lifeLog === 'string' ? outcome.journal.lifeLog : payload.lifeLog;
       return {
         success: true,
         journal: outcome.journal,
         filePath,
         journals: outcome.journals,
+        sha256: computeJournalSha256(persistedLifeLog),
         ...(conflict ? { conflict } : {}),
       };
     } catch (error) {
       return toErrorResult(error, 'Failed to save journal entry');
     }
+    },
+  );
+
+  registerHandle(
+    'journal-library:save-conflict-backup',
+    async (event, payload: { date?: string; content?: string; label?: string }) => {
+      try {
+        assertMainWindowSender(event, 'journal-library:save-conflict-backup');
+        const date = resolveTargetJournalDate(payload?.date);
+        if (typeof payload?.content !== 'string') {
+          throw createJournalLibraryError('INVALID_PATH', 'Invalid conflict backup content');
+        }
+        const root = getJournalRoot();
+        const backupPath = await createConflictBackup(
+          root,
+          getJournalMirrorPath(root, date),
+          payload.content,
+        );
+        return { success: true, backupPath };
+      } catch (error) {
+        return toErrorResult(error, 'Failed to save conflict backup');
+      }
     },
   );
 

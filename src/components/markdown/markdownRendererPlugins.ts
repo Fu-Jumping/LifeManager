@@ -428,8 +428,61 @@ const SAFE_HTML_TAGS = new Set([
 ]);
 const VOID_HTML_TAGS = new Set(['br', 'hr', 'img', 'wbr', 'source']);
 
-const COMMENT_OPEN_SENTINEL = '‹!--';
-const COMMENT_CLOSE_SENTINEL = '--›';
+const COMMENT_SENTINEL_ESC = '\uE000';
+const COMMENT_SENTINEL_ESC_ENCODED = '\uE000\uE002';
+const COMMENT_OPEN_SENTINEL = '\uE000LM_HTML_COMMENT_OPEN\uE001';
+const COMMENT_CLOSE_SENTINEL = '\uE000LM_HTML_COMMENT_CLOSE\uE001';
+
+const HTML_TAG_NAMES_KEEP_ESCAPED = new Set([
+  ...SAFE_HTML_TAGS,
+  'script', 'style', 'iframe', 'object', 'embed', 'applet', 'svg', 'math',
+  'form', 'input', 'button', 'textarea', 'select', 'option', 'link', 'meta',
+  'base', 'frame', 'frameset', 'noscript', 'template', 'audio', 'video',
+  'canvas', 'portal', 'dialog', 'marquee', 'body', 'head', 'html', 'title',
+  'section', 'article', 'nav', 'header', 'footer', 'main', 'aside', 'label',
+  'fieldset', 'legend', 'datalist', 'output', 'progress', 'meter', 'path',
+  'rect', 'circle', 'g', 'defs', 'use', 'foreignobject',
+]);
+
+const escapeMathForMdx = (expr: string): string => (
+  expr.replace(/\\([{}&[\]*_^<>])/g, (_m, ch: string) => {
+    if (ch === '_' || ch === '*' || ch === '[' || ch === '<') {
+      return `\\\\\\${ch}`;
+    }
+    return `\\\\${ch}`;
+  })
+);
+
+const restoreMathFromMdx = (expr: string): string => (
+  expr
+    .replace(/\\\\\\([_*[<])/g, '\\$1')
+    .replace(/\\\\([{}&\]^>])/g, '\\$1')
+);
+
+const protectMathSegments = (
+  segment: string,
+  transformer: (expr: string) => string,
+): { text: string; slots: string[] } => {
+  const slots: string[] = [];
+  const stash = (full: string, open: string, expr: string, close: string): string => {
+    const idx = slots.length;
+    slots.push(`${open}${transformer(expr)}${close}`);
+    return `\uE000LM_MATH_${idx}\uE001`;
+  };
+  let text = segment.replace(/\$\$([\s\S]*?)\$\$/g, (full, expr: string) => (
+    stash(full, '$$', expr, '$$')
+  ));
+  text = text.replace(/(?<!\$)\$(?!\$)([^\n$]+?)\$(?!\$)/g, (full, expr: string) => (
+    stash(full, '$', expr, '$')
+  ));
+  return { text, slots };
+};
+
+const unprotectMathSegments = (text: string, slots: string[]): string => (
+  text.replace(/\uE000LM_MATH_(\d+)\uE001/g, (_m, rawIdx: string) => (
+    slots[Number(rawIdx)] ?? ''
+  ))
+);
 
 const encodeRelativeImageUrlForMdx = (rawUrl: string): string => {
   const trimmed = rawUrl.trim();
@@ -445,10 +498,16 @@ const normalizeNonCodeInlineAndTags = (
   segment: string,
   preserveComments: boolean,
 ): string => {
-  // 1. 保护（编辑态）或剥离（阅读/导出态）HTML 注释 <!-- ... --> 避免编辑态保存时静默丢失。
+  // 1. 先转义字面哨兵字符，再保护（编辑态）或剥离（阅读/导出态）HTML 注释 <!-- ... -->。
   let out = preserveComments
-    ? segment.replace(/<!--([\s\S]*?)-->/g, `${COMMENT_OPEN_SENTINEL}$1${COMMENT_CLOSE_SENTINEL}`)
+    ? segment
+        .replaceAll(COMMENT_SENTINEL_ESC, COMMENT_SENTINEL_ESC_ENCODED)
+        .replace(/<!--([\s\S]*?)-->/g, `${COMMENT_OPEN_SENTINEL}$1${COMMENT_CLOSE_SENTINEL}`)
     : segment.replace(/<!--[\s\S]*?-->/g, '');
+
+  // 1b. 保护 LaTeX 公式中的合法反斜杠转义（\{ \} \_ \& \[ \] \* \^ \< \>），避免 CommonMark 吞掉反斜杠。
+  const protectedMath = protectMathSegments(out, escapeMathForMdx);
+  out = protectedMath.text;
 
   // 2. 自动链接 <https://...> / <http://...> / <mailto:...> -> [url](url)
   out = out.replace(/<((?:https?:\/\/|mailto:)[^\s<>]+)>/gi, (_m, url: string) => {
@@ -564,7 +623,7 @@ const normalizeNonCodeInlineAndTags = (
     return `\\${prefix}${name}`;
   });
 
-  return result;
+  return unprotectMathSegments(result, protectedMath.slots);
 };
 
 const transformOutsideCode = (
@@ -722,24 +781,14 @@ export const normalizeMarkdownForMdxEditor = (
 const restoreNonCodeSegment = (segment: string): string => {
   let out = segment;
 
-  // 1. 还原被保护的 HTML 注释
-  out = out.replace(
-    new RegExp(`${COMMENT_OPEN_SENTINEL}([\\s\\S]*?)${COMMENT_CLOSE_SENTINEL}`, 'g'),
-    '<!--$1-->',
-  );
+  // 1. 先保护数学公式，防止后续通用反斜杠清理误伤公式内的 \&、\=、\_、\{、\} 等语法。
+  const protectedMath = protectMathSegments(out, restoreMathFromMdx);
+  out = protectedMath.text;
 
   // 2. 还原无意义的过度转义符号（MD-06）
   // 链接/URL 内被误转义的 =、&、_
   out = out.replace(/\]\(([^)\n]+)\)/g, (_m, inner: string) => (
     `](${inner.replace(/\\([=&_~:])/g, '$1')})`
-  ));
-
-  // 行内/块级公式 $...$ 与 $$...$$ 内被误转义的 _、=、\、^、{、}
-  out = out.replace(/\$\$([\s\S]*?)\$\$/g, (_m, expr: string) => (
-    `$$${expr.replace(/\\([_=^&{}*[\]<>])/g, '$1')}$$`
-  ));
-  out = out.replace(/(?<!\$)\$(?!\$)([^\n$]+?)\$(?!\$)/g, (_m, expr: string) => (
-    `$${expr.replace(/\\([_=^&{}*<>])/g, '$1')}$`
   ));
 
   // 双向链接 [[...]]
@@ -753,14 +802,39 @@ const restoreNonCodeSegment = (segment: string): string => {
   // 任务清单空项 / 勾选框被过度转义（如 * \[ ] 或 - \[ ] ）
   out = out.replace(/^([ \t]*)[*-][ \t]+\\\[([ xX])\]([ \t]*)/gm, '$1- [$2] ');
 
-  // 常见普通符号过度转义：=、&、\<、~数字、间隔乘号、:emoji:
-  out = out.replace(/\\([=&<>])/g, '$1');
+  // 还原 mdast-util-to-markdown 对用户刻意转义标签（如 \<script\>）的多重反斜杠
+  out = out.replace(/\\\\\\</g, '\\<').replace(/\\\\>/g, '\\>');
+
+  // 常见普通符号过度转义：=、&、~数字、间隔乘号、:emoji:
+  out = out.replace(/\\([=&])/g, '$1');
+  // 仅对非 HTML 标签且未配对显式 `\>` 的裸尖括号（如 Array\<string>、\<待办>、x \< 10）还原 `<`，
+  // 保留用户刻意转义的 `\<script\>`、`\<img src=x\>`，防止被 sanitizeMarkdownHtml 误删。
+  out = out.replace(/\\<(?!\/?[A-Za-z][A-Za-z0-9:-]*\b|[^>\n]*\\>)/g, '<');
+  out = out.replace(/\\<(\/?)([A-Za-z][A-Za-z0-9:-]*)(?=[\s/>]|$)/g, (full, slash: string, tagName: string, offset: number, source: string) => {
+    if (HTML_TAG_NAMES_KEEP_ESCAPED.has(tagName.toLowerCase())) {
+      return full;
+    }
+    const rest = source.slice(offset + full.length);
+    const closeIdx = rest.search(/\\?>|\n/);
+    if (closeIdx >= 0 && rest.slice(closeIdx, closeIdx + 2) === '\\>') {
+      return full;
+    }
+    return `<${slash}${tagName}`;
+  });
   out = out.replace(/\\~(?=\d)/g, '~');
   out = out.replace(/(\s)\\\*(\s)/g, '$1*$2');
   out = out.replace(/\\:([a-zA-Z0-9_+-]+):/g, ':$1:');
 
   // 统一无序列表项前缀为 `- `（保护水平分割线）
   out = out.replace(/^([ \t]*)\*([ \t]+)(?!\*)/gm, '$1-$2');
+
+  // 3. 还原数学公式与被保护的 HTML 注释，最后反转义字面哨兵字符。
+  out = unprotectMathSegments(out, protectedMath.slots);
+  out = out.replace(
+    new RegExp(`${COMMENT_OPEN_SENTINEL}([\\s\\S]*?)${COMMENT_CLOSE_SENTINEL}`, 'g'),
+    '<!--$1-->',
+  );
+  out = out.replaceAll(COMMENT_SENTINEL_ESC_ENCODED, COMMENT_SENTINEL_ESC);
 
   return out;
 };

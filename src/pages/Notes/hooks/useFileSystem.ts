@@ -380,16 +380,14 @@ export const useFileSystem = () => {
               }
 
               // NOTES-1 Path A: 外部删除/移动导致的 NOTE_TARGET_MISSING 不再死循环回塞 pendingSaveRef，
-              // 改为进入可恢复的缺失目标态，允许用户重建保存、放弃修改或正常切换其他文件/目录。
+              // 改为进入可恢复的缺失目标态，并保持脏标记避免切换或关闭时静默丢稿（LM-026）。
               if (res.code === 'NOTE_TARGET_MISSING') {
                 syncMissingTarget({
                   path: effectivePath,
                   content: nextSave.content,
                 });
                 setSaveState('error');
-                if (pendingSaveRef.current.size === 0) {
-                  clearRendererDirty('notes-editor');
-                }
+                markRendererDirty('notes-editor', '本地笔记');
                 message.warning('当前笔记文件已在外部被删除或移动，可选择重建并保存或放弃修改');
                 return 'failed';
               }
@@ -854,9 +852,28 @@ export const useFileSystem = () => {
   );
 
   const openFile = useCallback(
-    async (path: string, pushHistory = true): Promise<boolean> => {
+    async (
+      path: string,
+      pushHistory = true,
+      options?: { discardMissingTarget?: boolean },
+    ): Promise<boolean> => {
       const pathKey = normalizePathKey(path);
       const switchingFiles = !activeFileRef.current || !isSamePath(activeFileRef.current, path);
+      if (
+        switchingFiles
+        && missingTargetRef.current !== null
+        && activeFileRef.current
+        && isSamePath(missingTargetRef.current.path, activeFileRef.current)
+      ) {
+        if (!options?.discardMissingTarget) {
+          message.warning('当前笔记文件已在外部被删除，请先选择重建保存或放弃修改后再切换');
+          return false;
+        }
+        syncMissingTarget(null);
+        if (pendingSaveRef.current.size === 0) {
+          clearRendererDirty('notes-editor');
+        }
+      }
       if (!switchingFiles) {
         const hasQueuedSave =
           pendingSaveRef.current.has(pathKey) ||

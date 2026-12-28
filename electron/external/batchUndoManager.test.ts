@@ -15,6 +15,7 @@ import { createExternalSnapshotService } from './snapshotService';
 import { attachPostWriteCheckToUndoToken } from '../ai/tools/agentUndo';
 import { createMemoryTools } from '../ai/tools/memoryTools';
 import { createNotesTools } from '../ai/tools/notesTools';
+import { createAgentToolRegistry } from '../ai/tools/toolRegistry';
 import { createWriteTools } from '../ai/tools/writeTools';
 
 const tempDirs: string[] = [];
@@ -621,7 +622,7 @@ describe('external batchUndoManager + snapshotService + auditStore', () => {
     await expect(fs.access(outsideEscape)).rejects.toThrow();
   });
 
-  it('RC-5: token-based fallback undoBatch forces reverse rollback even when undoTokens carry postWriteCheck fingerprints', async () => {
+  it('RC-5 / LM-038: token-based fallback undoBatch blocks post-commit drift by default and restores when force: true', async () => {
     const { userDataDir } = await createTempWorkspace();
     let db = buildSeedSnapshot();
     const auditStore = createExternalAuditStore({ getUserDataDir: () => userDataDir });
@@ -676,10 +677,17 @@ describe('external batchUndoManager + snapshotService + auditStore', () => {
 
     await batchUndoManager.commitBatch(batchId);
 
-    // Even if a field drifted slightly after step 2, batch rollback uses { force: true } and restores cleanly
+    // Post-commit manual drift must block default undoBatch (force defaults to false per LM-038)
     db.tasks[0].updatedAt = '2026-12-18T10:06:00.000Z';
 
-    const undoRes = await batchUndoManager.undoBatch(batchId);
+    const blockedRes = await batchUndoManager.undoBatch(batchId);
+    expect(blockedRes.ok).toBe(false);
+    expect(blockedRes.conflict).toBe(true);
+    expect(blockedRes.errorCode).toBe('POST_BATCH_CONFLICT');
+    expect(db.tasks[0].title).toBe('第二步修改标题');
+
+    // Explicit { force: true } restores cleanly through step 2 -> step 1
+    const undoRes = await batchUndoManager.undoBatch(batchId, { force: true });
     expect(undoRes.ok).toBe(true);
     expect(db.tasks[0].title).toBe('初始任务：整理周计划');
     expect(db.tasks[0].updatedAt).toBe('2026-12-18T08:00:00.000Z');
@@ -1520,6 +1528,86 @@ describe('external batchUndoManager + snapshotService + auditStore', () => {
       expect(undoB.errorCode).toBe('POST_BATCH_CONFLICT');
       expect(store.data.tasks.find((t) => t.id === 'task-seed-1')?.title).toBe('用户并发手改的新标题');
       expect(await fs.readFile(path.join(notesRoot, 'concurrent.md'), 'utf-8')).toBe('# 第二次外部笔记\n');
+    } finally {
+      store.close();
+    }
+  });
+
+  it('LM-037: extracts relativePath from note undoToken when args omit paths and compensates restored note on DB undo failure', async () => {
+    const { userDataDir, notesRoot } = await createTempWorkspace();
+    const dbPath = path.join(userDataDir, 'lifemanager.db');
+    const store = SqliteStore.open(dbPath);
+    store.data = buildSeedSnapshot();
+    await store.write();
+
+    try {
+      const ftsRepo = createFtsIndexRepository(store.getDatabase());
+      await fs.writeFile(path.join(notesRoot, 'trashed.md'), '# 待删除笔记\n原始正文\n', 'utf-8');
+
+      const notesTools = createNotesTools({
+        getNotesRoot: () => notesRoot,
+        ftsRepo,
+        now: () => '2026-12-28T09:00:00.000Z',
+      });
+      const registry = createAgentToolRegistry(notesTools);
+      const delRes = await registry.executeToolCall(
+        { id: 'del-1', name: 'notes.soft_delete', args: { relativePath: 'trashed.md' } },
+        { runId: 'r1', sessionId: 's1', nowIso: '2026-12-28T09:00:00.000Z', userInput: 'del', bypassHitlWithSnapshot: true },
+      );
+      expect(delRes.kind, JSON.stringify(delRes)).toBe('ok');
+      const trashId = delRes.kind === 'ok' ? (delRes.data as { trashId?: string }).trashId! : '';
+
+      const restoreRes = await registry.executeToolCall(
+        { id: 'res-1', name: 'notes.restore', args: { trashId } },
+        { runId: 'r1', sessionId: 's1', nowIso: '2026-12-28T09:01:00.000Z', userInput: 'restore', bypassHitlWithSnapshot: true },
+      );
+      expect(restoreRes.kind, JSON.stringify(restoreRes)).toBe('ok');
+      expect(await fs.readFile(path.join(notesRoot, 'trashed.md'), 'utf-8')).toBe('# 待删除笔记\n原始正文\n');
+
+      const auditStore = createExternalAuditStore({ getUserDataDir: () => userDataDir });
+      const batchUndoManager = createBatchUndoManager({
+        auditStore,
+        getNotesRoot: () => notesRoot,
+        getDBData: () => store.data,
+        mutateDB: async () => {
+          throw new Error('forced DB failure for LM-037 compensation');
+        },
+        now: () => '2026-12-28T09:05:00.000Z',
+      });
+
+      const batchId = 'lm037-relative-path';
+      await batchUndoManager.beginBatch({
+        batchId,
+        clientId: 'codex',
+        scope: 'write_r1',
+        summary: '仅传 trashId 的恢复与任务修改',
+      });
+
+      // Intentionally omit affectedPaths to mimic old args-only extraction
+      await batchUndoManager.recordMutation(batchId, {
+        toolName: 'task.updateFields',
+        riskLevel: 'R1',
+        summary: '任务修改',
+        undoToken: JSON.stringify({
+          kind: 'snapshot-restore',
+          domain: 'tasks',
+          previousTask: structuredClone(store.data.tasks[0]),
+        }),
+        mutatedCollections: ['tasks'],
+      });
+      await batchUndoManager.recordMutation(batchId, {
+        toolName: 'notes.restore',
+        riskLevel: 'R1',
+        summary: '按 trashId 恢复笔记',
+        undoToken: restoreRes.kind === 'ok' ? restoreRes.undoToken : undefined,
+      });
+      await batchUndoManager.commitBatch(batchId);
+
+      const undoOut = await batchUndoManager.undoBatch(batchId, { force: true });
+      expect(undoOut.ok).toBe(false);
+      expect(undoOut.errorMessage).toContain('forced DB failure');
+      // Because relativePath was backed up from undoToken, trashed.md MUST be restored back to post-restore state!
+      expect(await fs.readFile(path.join(notesRoot, 'trashed.md'), 'utf-8')).toBe('# 待删除笔记\n原始正文\n');
     } finally {
       store.close();
     }

@@ -95,10 +95,47 @@ const isExternalWriteLeaseOrBackupBlockedError = (error: unknown): boolean => {
 
 let pendingDBCleanupWarnings: string[] = [];
 let verifiedCleanKey: string | null = null;
+let lastObservedCollections: Partial<DBData> = {};
+
+const cloneObservedValue = <T>(value: T): T => {
+  if (value === undefined || value === null || typeof value !== 'object') {
+    return value;
+  }
+  try {
+    return structuredClone(value);
+  } catch {
+    return value;
+  }
+};
+
+const recordObservedCollections = (snapshot: Partial<DBData> | null | undefined): void => {
+  if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) {
+    return;
+  }
+  const next = { ...lastObservedCollections } as Record<string, unknown>;
+  for (const [key, value] of Object.entries(snapshot)) {
+    if (value !== undefined) {
+      next[key] = cloneObservedValue(value);
+    }
+  }
+  lastObservedCollections = next as Partial<DBData>;
+};
+
+const recordObservedCollection = <K extends keyof DBData>(key: K, value: DBData[K]): void => {
+  if (value === undefined) {
+    delete (lastObservedCollections as Record<string, unknown>)[key];
+    return;
+  }
+  (lastObservedCollections as Record<string, unknown>)[key] = cloneObservedValue(value);
+};
 
 if (typeof window !== 'undefined') {
-  window.addEventListener(DB_UPDATED_EVENT, () => {
+  window.addEventListener(DB_UPDATED_EVENT, (event: Event) => {
     verifiedCleanKey = null;
+    const detail = (event as CustomEvent<{ key?: keyof DBData; value?: unknown }> | undefined)?.detail;
+    if (detail?.key) {
+      recordObservedCollection(detail.key, detail.value as DBData[typeof detail.key]);
+    }
   });
 }
 
@@ -825,7 +862,27 @@ export const getDB = async (): Promise<DBData> => {
     verifiedCleanKey = currentCleanKey;
   }
 
+  recordObservedCollections(data);
   return data;
+};
+
+const dispatchImplicitlyChangedCollections = (
+  previousObserved: Partial<DBData>,
+  result: DBData | null | undefined,
+  explicitKeys: ReadonlySet<keyof DBData>,
+): void => {
+  if (!result || typeof result !== 'object' || Array.isArray(result)) {
+    return;
+  }
+  for (const key of Object.keys(result) as Array<keyof DBData>) {
+    if (explicitKeys.has(key)) continue;
+    if (!Object.prototype.hasOwnProperty.call(previousObserved, key)) continue;
+    const prevValue = previousObserved[key];
+    const nextValue = result[key];
+    if (!isDeepEqual(prevValue, nextValue)) {
+      dispatchDBUpdated(key, nextValue);
+    }
+  }
 };
 
 export const prewarmDB = async (): Promise<DBData> => getDB();
@@ -840,6 +897,7 @@ export const writeDB = async (
     throw new Error('Database persistence is unavailable');
   }
 
+  const previousObserved = { ...lastObservedCollections };
   verifiedCleanKey = null;
   invalidateRawDbSnapshot();
   let result: DBData;
@@ -851,7 +909,8 @@ export const writeDB = async (
     invalidateRawDbSnapshot();
   }
 
-  for (const key of Object.keys(patch) as Array<keyof DBData>) {
+  const explicitKeys = new Set(Object.keys(patch) as Array<keyof DBData>);
+  for (const key of explicitKeys) {
     const hasReturnedValue =
       result
       && typeof result === 'object'
@@ -867,6 +926,8 @@ export const writeDB = async (
         : (returnedValue ?? patch[key]);
     dispatchDBUpdated(key, dispatchedValue as DBData[typeof key]);
   }
+  dispatchImplicitlyChangedCollections(previousObserved, result, explicitKeys);
+  recordObservedCollections(result);
   return result;
 };
 
@@ -882,6 +943,7 @@ export const updateDB = async (
   assertExternalAgentWriteAllowed();
 
   if (window.electronAPI?.dbUpdate) {
+    const previousObserved = { ...lastObservedCollections };
     verifiedCleanKey = null;
     invalidateRawDbSnapshot();
     const dbUpdateOptions: DBUpdateOptions | undefined =
@@ -914,6 +976,8 @@ export const updateDB = async (
         ? resolveSettingsDispatchValue(returnedValue, options.fallbackDispatchValue as AppSettings)
         : (returnedValue ?? options?.fallbackDispatchValue ?? value);
     dispatchDBUpdated(key, dispatchedValue as DBData[typeof key]);
+    dispatchImplicitlyChangedCollections(previousObserved, result, new Set([key]));
+    recordObservedCollections(result);
     return result;
   }
 
@@ -928,6 +992,7 @@ export const replaceAllData = async (snapshot: Partial<DBData>): Promise<DBData>
   }
 
   verifiedCleanKey = null;
+  lastObservedCollections = {};
   invalidateRawDbSnapshot();
   let rawResult: DBData;
   try {
@@ -936,6 +1001,7 @@ export const replaceAllData = async (snapshot: Partial<DBData>): Promise<DBData>
     invalidateRawDbSnapshot();
   }
   const result = extractAndRecordCleanupWarnings(rawResult);
+  recordObservedCollections(result);
   dispatchAllDBUpdated(result);
   return result;
 };
@@ -945,6 +1011,7 @@ export const clearAllData = async (opts?: { keepSettings?: boolean }): Promise<D
 
   const keepSettings = opts?.keepSettings !== false;
   verifiedCleanKey = null;
+  lastObservedCollections = {};
 
   if (window.electronAPI?.dbClearAll) {
     invalidateRawDbSnapshot();
@@ -959,6 +1026,7 @@ export const clearAllData = async (opts?: { keepSettings?: boolean }): Promise<D
       !keepSettings && !Object.prototype.hasOwnProperty.call(result, 'settings')
         ? { ...result, settings: undefined }
         : result;
+    recordObservedCollections(dispatchedResult);
     dispatchAllDBUpdated(dispatchedResult);
     return result;
   }

@@ -642,7 +642,7 @@ describe('useFileSystem', () => {
     expect(result.current.missingTarget).toBeNull();
     expect(result.current.saveState).toBe('idle');
 
-    // 2) Trigger NOTE_TARGET_MISSING again, then verify openFile(b.md) and setRoot are NOT deadlocked!
+    // 2) Trigger NOTE_TARGET_MISSING again -> missingTarget stays dirty and plain openFile(b.md) must protect the draft (LM-026)
     writeFileMock.mockResolvedValueOnce({
       success: false,
       code: 'NOTE_TARGET_MISSING',
@@ -657,7 +657,15 @@ describe('useFileSystem', () => {
     expect(result.current.missingTarget?.path).toBe('C:\\notes\\a.md');
 
     await act(async () => {
-      const openedB = await result.current.openFile('C:\\notes\\b.md');
+      const blockedSwitch = await result.current.openFile('C:\\notes\\b.md');
+      expect(blockedSwitch).toBe(false);
+    });
+    expect(result.current.activeFile).toBe('C:\\notes\\a.md');
+    expect(result.current.missingTarget?.content).toBe('unsaved-v3');
+
+    // Explicitly discarding missing target allows clean switching without deadlocking
+    await act(async () => {
+      const openedB = await result.current.openFile('C:\\notes\\b.md', true, { discardMissingTarget: true });
       expect(openedB).toBe(true);
     });
     expect(result.current.activeFile).toBe('C:\\notes\\b.md');

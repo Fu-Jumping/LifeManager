@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { message } from 'antd';
-import type { FileNode, JournalMetaEntry, NoteSearchResult } from '../../../global';
+import type {
+  FileNode,
+  JournalMetaEntry,
+  JournalWriteConflict,
+  JournalWriteOptions,
+  NoteSearchResult,
+} from '../../../global';
 import type { DailyJournal } from '../../../types';
 import { DB_UPDATED_EVENT } from '../../../services/dbEvents';
 import { invalidateRawDbSnapshot } from '../../../services/dbSnapshot';
@@ -27,6 +33,13 @@ export interface JournalMirrorConflict {
   filePath: string;
   backupPath?: string;
   detectedAt: string;
+}
+
+export interface JournalWriteConflictState {
+  path: string;
+  date: string;
+  localContent: string;
+  conflict: JournalWriteConflict;
 }
 
 type NotesNavigationState = {
@@ -120,10 +133,13 @@ export const useJournalLibrary = () => {
   const [serverTodayDate, setServerTodayDate] = useState<string | null>(null);
   const [mirrorConflicts, setMirrorConflicts] = useState<JournalMirrorConflict[]>([]);
   const [lastMirrorConflict, setLastMirrorConflict] = useState<JournalMirrorConflict | null>(null);
+  const [writeConflict, setWriteConflict] = useState<JournalWriteConflictState | null>(null);
 
   const activeFileRef = useRef<string | null>(null);
   const draftContentRef = useRef('');
   const persistedContentRef = useRef('');
+  const persistedVersionByPathRef = useRef<Map<string, { updatedAt?: string; sha256?: string }>>(new Map());
+  const writeConflictRef = useRef<JournalWriteConflictState | null>(null);
   const navRef = useRef<NotesNavigationState>(EMPTY_NAVIGATION);
   const openRequestIdRef = useRef(0);
   const openingTargetPathRef = useRef<string | null>(null);
@@ -495,9 +511,40 @@ export const useJournalLibrary = () => {
     [syncMetaByDate],
   );
 
+  const syncWriteConflict = useCallback((nextConflict: JournalWriteConflictState | null) => {
+    writeConflictRef.current = nextConflict;
+    setWriteConflict(nextConflict);
+  }, []);
+
+  const recordPersistedVersion = useCallback(
+    (filePath: string, version: { updatedAt?: string; sha256?: string }) => {
+      const pathKey = normalizePathKey(filePath);
+      const prev = persistedVersionByPathRef.current.get(pathKey);
+      const next: { updatedAt?: string; sha256?: string } = {
+        ...(version.updatedAt !== undefined ? { updatedAt: version.updatedAt } : prev?.updatedAt ? { updatedAt: prev.updatedAt } : {}),
+        ...(version.sha256 !== undefined ? { sha256: version.sha256 } : {}),
+      };
+      if (next.updatedAt || next.sha256) {
+        persistedVersionByPathRef.current.set(pathKey, next);
+      }
+    },
+    [],
+  );
+
   const flushPendingSave = useCallback(
     async (_reason: string = 'manual') => {
       clearSaveTimer();
+
+      if (
+        writeConflictRef.current
+        && activeFileRef.current
+        && isSamePath(writeConflictRef.current.path, activeFileRef.current)
+      ) {
+        if (_reason !== 'unmount' && _reason !== 'before-quit' && _reason !== 'pagehide') {
+          message.warning('当前日期的日记存在并发编辑冲突，请先选择保留外部新版或覆盖为当前草稿');
+        }
+        return false;
+      }
 
       while (currentWritePromiseRef.current) {
         const writeSucceeded = await currentWritePromiseRef.current;
@@ -512,15 +559,45 @@ export const useJournalLibrary = () => {
           break;
         }
         const [pathKey, nextSave] = nextEntry;
+        if (writeConflictRef.current && isSamePath(writeConflictRef.current.path, nextSave.path)) {
+          if (_reason !== 'unmount' && _reason !== 'before-quit' && _reason !== 'pagehide') {
+            message.warning('当前日期的日记存在并发编辑冲突，请先选择保留外部新版或覆盖为当前草稿');
+          }
+          return false;
+        }
         clearSaveTimer();
         pendingSaveRef.current.delete(pathKey);
         currentWriteRef.current = nextSave;
         setSaveState('saving');
 
-        const writePromise = api
-          .writeFile(nextSave.path, nextSave.content)
+        const versionInfo = persistedVersionByPathRef.current.get(pathKey);
+        const writeOptions: JournalWriteOptions | undefined =
+          versionInfo?.sha256 || versionInfo?.updatedAt
+            ? {
+                ...(versionInfo.sha256 ? { expectedSha256: versionInfo.sha256 } : {}),
+                ...(versionInfo.updatedAt ? { expectedUpdatedAt: versionInfo.updatedAt } : {}),
+              }
+            : undefined;
+
+        const writePromise = (
+          writeOptions
+            ? api.writeFile(nextSave.path, nextSave.content, writeOptions)
+            : api.writeFile(nextSave.path, nextSave.content)
+        )
           .then((result) => {
             if (!result.success) {
+              if (result.code === 'JOURNAL_CONFLICT' && result.writeConflict) {
+                syncWriteConflict({
+                  path: nextSave.path,
+                  date: result.writeConflict.date || getJournalDateFromPath(nextSave.path),
+                  localContent: nextSave.content,
+                  conflict: result.writeConflict,
+                });
+                setSaveState('error');
+                markRendererDirty('journal-library-editor', '日记库');
+                message.warning('当前日期的日记已在其他位置被修改，请选择保留外部新版或覆盖为当前草稿');
+                return false;
+              }
               const isLeaseBlocked =
                 result.code === 'EXTERNAL_WRITE_LEASE_ACTIVE'
                 || String(result.error || '').includes('EXTERNAL_WRITE_LEASE_ACTIVE');
@@ -545,9 +622,16 @@ export const useJournalLibrary = () => {
               return false;
             }
 
-            const writeConflict = (result as { conflict?: JournalMirrorConflict }).conflict;
-            if (writeConflict) {
-              recordMirrorConflict(writeConflict);
+            const writeConflictNotice = (result as { conflict?: JournalMirrorConflict }).conflict;
+            if (writeConflictNotice) {
+              recordMirrorConflict(writeConflictNotice);
+            }
+
+            if (result.updatedAt || result.sha256) {
+              recordPersistedVersion(nextSave.path, {
+                updatedAt: result.updatedAt,
+                sha256: result.sha256,
+              });
             }
 
             if (activeFileRef.current && isSamePath(activeFileRef.current, nextSave.path)) {
@@ -632,7 +716,89 @@ export const useJournalLibrary = () => {
 
       return true;
     },
-    [api, clearActiveSelection, clearSaveTimer, recordMirrorConflict, syncMetaByDate, syncPersistedContent, syncTreeState],
+    [api, clearActiveSelection, clearSaveTimer, recordMirrorConflict, recordPersistedVersion, syncMetaByDate, syncPersistedContent, syncTreeState, syncWriteConflict],
+  );
+
+  const resolveWriteConflict = useCallback(
+    async (choice: 'keep-external' | 'overwrite-local'): Promise<boolean> => {
+      const current = writeConflictRef.current;
+      if (!current) {
+        return false;
+      }
+
+      const pathKey = normalizePathKey(current.path);
+      const localContent =
+        activeFileRef.current && isSamePath(activeFileRef.current, current.path)
+          ? draftContentRef.current
+          : current.localContent;
+
+      if (choice === 'keep-external') {
+        clearSaveTimer();
+        pendingSaveRef.current.delete(pathKey);
+        if (localContent !== current.conflict.latestContent) {
+          try {
+            await api.saveConflictBackup?.({
+              date: current.date,
+              content: localContent,
+              label: 'journal-library-local-draft',
+            });
+          } catch (backupError) {
+            console.warn('[journal-library] failed to backup discarded local draft:', backupError);
+          }
+        }
+        syncWriteConflict(null);
+        recordPersistedVersion(current.path, {
+          updatedAt: current.conflict.latestUpdatedAt,
+          sha256: current.conflict.latestSha256,
+        });
+        if (activeFileRef.current && isSamePath(activeFileRef.current, current.path)) {
+          syncDraftContent(current.conflict.latestContent);
+          syncPersistedContent(current.conflict.latestContent);
+        }
+        setSaveState('idle');
+        if (pendingSaveRef.current.size === 0) {
+          clearRendererDirty('journal-library-editor');
+        }
+        message.success('已保留外部新版，原草稿已另存至冲突备份');
+        return true;
+      }
+
+      setSaveState('saving');
+      try {
+        const res = await api.writeFile(current.path, localContent, { forceOverwrite: true });
+        if (!res.success) {
+          setSaveState('error');
+          message.error(toAppUserFriendlyError(res.error, '覆盖保存失败'));
+          return false;
+        }
+        syncWriteConflict(null);
+        pendingSaveRef.current.delete(pathKey);
+        recordPersistedVersion(current.path, {
+          updatedAt: res.updatedAt,
+          sha256: res.sha256,
+        });
+        if (activeFileRef.current && isSamePath(activeFileRef.current, current.path)) {
+          syncPersistedContent(localContent);
+          const stillDirty = draftContentRef.current !== localContent;
+          setSaveState(stillDirty ? 'dirty' : 'idle');
+          if (!stillDirty && pendingSaveRef.current.size === 0) {
+            clearRendererDirty('journal-library-editor');
+          }
+        } else if (pendingSaveRef.current.size === 0) {
+          setSaveState('idle');
+          clearRendererDirty('journal-library-editor');
+        }
+        invalidateRawDbSnapshot();
+        await syncTreeState();
+        message.success('已用当前草稿覆盖保存，外部旧版已保留在冲突备份中');
+        return true;
+      } catch (error) {
+        setSaveState('error');
+        message.error(toAppUserFriendlyError(error, '覆盖保存失败'));
+        return false;
+      }
+    },
+    [api, clearSaveTimer, recordPersistedVersion, syncDraftContent, syncPersistedContent, syncTreeState, syncWriteConflict],
   );
 
   const openFile = useCallback(
@@ -735,9 +901,16 @@ export const useJournalLibrary = () => {
           recordMirrorConflict(readConflict);
         }
 
+        syncWriteConflict(null);
         syncActiveFile(resolvedPath);
         syncDraftContent(result.content);
         syncPersistedContent(result.content);
+        if (result.updatedAt || result.sha256) {
+          recordPersistedVersion(resolvedPath, {
+            updatedAt: result.updatedAt,
+            sha256: result.sha256,
+          });
+        }
         const hasPending = pendingSaveRef.current.has(resolvedPathKey);
         setSaveState(hasPending ? 'dirty' : 'idle');
         if (!hasPending && pendingSaveRef.current.size === 0) {
@@ -774,7 +947,7 @@ export const useJournalLibrary = () => {
         }
       }
     },
-    [api, flushPendingSave, recordMirrorConflict, syncActiveFile, syncDraftContent, syncPersistedContent, updateNavigation],
+    [api, flushPendingSave, recordMirrorConflict, recordPersistedVersion, syncActiveFile, syncDraftContent, syncPersistedContent, syncWriteConflict, updateNavigation],
   );
 
   openFileRef.current = openFile;
@@ -829,6 +1002,15 @@ export const useJournalLibrary = () => {
 
   const scheduleSave = useCallback(
     (path: string, content: string) => {
+      if (writeConflictRef.current && isSamePath(writeConflictRef.current.path, path)) {
+        syncWriteConflict({
+          ...writeConflictRef.current,
+          localContent: content,
+        });
+        setSaveState('error');
+        markRendererDirty('journal-library-editor', '日记库');
+        return;
+      }
       pendingSaveRef.current.set(normalizePathKey(path), { path, content });
       markRendererDirty('journal-library-editor', '日记库');
       clearSaveTimer();
@@ -836,7 +1018,7 @@ export const useJournalLibrary = () => {
         void flushPendingSave('debounce');
       }, SAVE_DEBOUNCE_MS);
     },
-    [clearSaveTimer, flushPendingSave],
+    [clearSaveTimer, flushPendingSave, syncWriteConflict],
   );
 
   const updateDraft = useCallback(
@@ -1128,6 +1310,9 @@ export const useJournalLibrary = () => {
               syncDraftContent(incomingEntry.lifeLog);
               syncPersistedContent(incomingEntry.lifeLog);
             }
+            if (incomingEntry.updatedAt) {
+              recordPersistedVersion(currentPath, { updatedAt: incomingEntry.updatedAt });
+            }
             setSaveState('idle');
           }
           return;
@@ -1155,6 +1340,12 @@ export const useJournalLibrary = () => {
           if (fileResult.content !== persistedContentRef.current) {
             syncDraftContent(fileResult.content);
             syncPersistedContent(fileResult.content);
+          }
+          if (fileResult.updatedAt || fileResult.sha256) {
+            recordPersistedVersion(currentPath, {
+              updatedAt: fileResult.updatedAt,
+              sha256: fileResult.sha256,
+            });
           }
           setSaveState('idle');
         } catch (error) {
@@ -1224,6 +1415,7 @@ export const useJournalLibrary = () => {
     applyIncomingJournalsMeta,
     clearActiveSelection,
     ensureDayStartHour,
+    recordPersistedVersion,
     refreshMeta,
     syncDraftContent,
     syncPersistedContent,
@@ -1464,6 +1656,8 @@ export const useJournalLibrary = () => {
     mirrorConflicts,
     lastMirrorConflict,
     dismissMirrorConflict,
+    writeConflict,
+    resolveWriteConflict,
     updateJournalMeta,
     loadTree,
     openFile,

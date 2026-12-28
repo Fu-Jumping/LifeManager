@@ -5,6 +5,8 @@ import dayjs from 'dayjs';
 import 'dayjs/locale/zh-cn';
 import { DB_UPDATED_EVENT, getDB } from '../services/db';
 import { upsertJournalEntry } from '../commands/journals';
+import { getJournalLibraryAPI } from '../services/journalLibrary';
+import type { JournalWriteConflict } from '../global';
 import { incrementHabitRecord, upsertHabitRecord } from '../commands/habits';
 import { setTaskCompleted } from '../commands/tasks';
 import type { DBData, DailyJournal, Habit, Task, FocusLog, SleepRecord, DietRecord, DailyWater } from '../types';
@@ -320,6 +322,11 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   const scheduleJournalsUpdateRef = useRef<(journal: DailyJournal) => void>(() => undefined);
   const conflictConfirmRef = useRef<ReturnType<typeof modal.confirm> | null>(null);
   const activeConflictPromptDateRef = useRef<string | null>(null);
+  const journalWriteConflictRef = useRef<{
+    date: string;
+    localContent: string;
+    conflict: JournalWriteConflict;
+  } | null>(null);
   const prevExternalLeaseBlockedRef = useRef(externalLeaseBlocked);
   const currentDateRef = useRef('');
   const mountedRef = useRef(true);
@@ -374,6 +381,24 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     previousContent: string;
     message: string;
   } | null>(null);
+  const [journalWriteConflict, setJournalWriteConflict] = useState<{
+    date: string;
+    localContent: string;
+    conflict: JournalWriteConflict;
+  } | null>(null);
+  const syncJournalWriteConflict = useCallback(
+    (
+      next: {
+        date: string;
+        localContent: string;
+        conflict: JournalWriteConflict;
+      } | null,
+    ) => {
+      journalWriteConflictRef.current = next;
+      setJournalWriteConflict(next);
+    },
+    [],
+  );
   const [showExportContent, setShowExportContent] = useState(false);
 
   useEffect(() => {
@@ -539,6 +564,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     if (
       pendingJournalSaveRef.current.size === 0
       && inFlightJournalSavesRef.current.size === 0
+      && journalWriteConflictRef.current === null
       && Object.keys(readUnsavedJournalDrafts()).length === 0
     ) {
       clearRendererDirty('daily-summary-journal');
@@ -556,7 +582,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
 
   const persistJournalEntry = React.useCallback((
     journal: DailyJournal,
-    options?: { createIfMissing?: boolean },
+    options?: { createIfMissing?: boolean; forceOverwrite?: boolean },
   ) => {
     inFlightJournalSavesRef.current.set(journal.date, journal);
     const previous = journalSaveQueueRef.current.get(journal.date) ?? Promise.resolve();
@@ -565,18 +591,50 @@ const DailySummary: React.FC<DailySummaryProps> = ({
       .catch(() => undefined)
       .then(async () => {
         let saveSucceeded = false;
+        let conflicted = false;
         try {
+          const baseline = lastPersistedJournalByDateRef.current[journal.date];
+          const shouldAttachOcc = !options?.createIfMissing && !options?.forceOverwrite;
           const result = await upsertJournalEntry({
             date: journal.date,
             lifeLog: journal.lifeLog,
             ...(options?.createIfMissing ? { createIfMissing: true } : {}),
+            ...(options?.forceOverwrite ? { forceOverwrite: true } : {}),
+            ...(shouldAttachOcc && baseline
+              ? {
+                  expectedBaseLifeLog: baseline.lifeLog,
+                  ...(baseline.updatedAt ? { expectedUpdatedAt: baseline.updatedAt } : {}),
+                }
+              : shouldAttachOcc && dataRef.current !== null
+                ? { expectedBaseLifeLog: '' }
+                : {}),
           });
 
           if (!result.success) {
+            if (result.code === 'JOURNAL_CONFLICT' && result.writeConflict) {
+              conflicted = true;
+              const pendingEntry = pendingJournalSaveRef.current.get(journal.date);
+              if (pendingEntry?.timer) {
+                clearTimeout(pendingEntry.timer);
+              }
+              pendingJournalSaveRef.current.delete(journal.date);
+              saveUnsavedJournalDraft(journal);
+              markRendererDirty('daily-summary-journal', '今日记录');
+              syncJournalWriteConflict({
+                date: journal.date,
+                localContent: journal.lifeLog,
+                conflict: result.writeConflict,
+              });
+              message.warning('今日记录已在其他位置被修改，请选择保留外部新版或覆盖为当前草稿');
+              return result;
+            }
             throw new Error(result.error || 'Failed to save journal entry');
           }
 
           saveSucceeded = true;
+          if (journalWriteConflictRef.current?.date === journal.date) {
+            syncJournalWriteConflict(null);
+          }
           lastPersistedJournalByDateRef.current[journal.date] = result.journal ?? journal;
           if (
             !pendingJournalSaveRef.current.has(journal.date)
@@ -589,7 +647,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
           if (inFlightJournalSavesRef.current.get(journal.date) === journal) {
             inFlightJournalSavesRef.current.delete(journal.date);
           }
-          if (saveSucceeded) {
+          if (saveSucceeded && !conflicted) {
             clearRendererDirtyIfClean();
           }
         }
@@ -603,7 +661,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     });
 
     return task;
-  }, [clearRendererDirtyIfClean]);
+  }, [clearRendererDirtyIfClean, message, syncJournalWriteConflict]);
 
   const flushJournalSave = React.useCallback(async (options?: { suppressErrorToast?: boolean }) => {
     const suppressErrorToast = options?.suppressErrorToast === true;
@@ -828,7 +886,17 @@ const DailySummary: React.FC<DailySummaryProps> = ({
         return;
       }
 
-      lastPersistedJournalByDateRef.current = { ...rawSnapshot.journals };
+      const nextBaseline: Record<string, DailyJournal> = { ...rawSnapshot.journals };
+      Object.keys(lastPersistedJournalByDateRef.current).forEach((date) => {
+        if (
+          pendingJournalSaveRef.current.has(date)
+          || inFlightJournalSavesRef.current.has(date)
+          || journalWriteConflictRef.current?.date === date
+        ) {
+          nextBaseline[date] = lastPersistedJournalByDateRef.current[date];
+        }
+      });
+      lastPersistedJournalByDateRef.current = nextBaseline;
 
       const recoverableDrafts = readUnsavedJournalDrafts();
       Object.values(recoverableDrafts).forEach((draft) => {
@@ -963,7 +1031,17 @@ const DailySummary: React.FC<DailySummaryProps> = ({
       }
       if (detail.key === 'journals' && detail.value) {
         const incomingJournals = detail.value as DBData['journals'];
-        lastPersistedJournalByDateRef.current = { ...incomingJournals };
+        const nextBaseline: Record<string, DailyJournal> = { ...incomingJournals };
+        Object.keys(lastPersistedJournalByDateRef.current).forEach((date) => {
+          if (
+            pendingJournalSaveRef.current.has(date)
+            || inFlightJournalSavesRef.current.has(date)
+            || journalWriteConflictRef.current?.date === date
+          ) {
+            nextBaseline[date] = lastPersistedJournalByDateRef.current[date];
+          }
+        });
+        lastPersistedJournalByDateRef.current = nextBaseline;
         const nextJournals = mergeJournalsPreservingPending(incomingJournals);
         patchData((prev) => ({ ...prev, journals: nextJournals }));
       }
@@ -1405,8 +1483,85 @@ const DailySummary: React.FC<DailySummaryProps> = ({
         [targetDate]: nextJournal,
       },
     }));
+    if (journalWriteConflictRef.current?.date === targetDate) {
+      saveUnsavedJournalDraft(nextJournal);
+      markRendererDirty('daily-summary-journal', '今日记录');
+      syncJournalWriteConflict({
+        ...journalWriteConflictRef.current,
+        localContent: nextJournal.lifeLog,
+      });
+      return;
+    }
     scheduleJournalsUpdate(nextJournal);
-  }, [currentDate, message, patchData, scheduleJournalsUpdate]);
+  }, [currentDate, message, patchData, scheduleJournalsUpdate, syncJournalWriteConflict]);
+
+  const handleResolveJournalConflict = useCallback(
+    async (choice: 'keep-external' | 'overwrite-local') => {
+      const current = journalWriteConflictRef.current;
+      if (!current) return;
+      const targetDate = current.date;
+      const localContent = dataRef.current?.journals[targetDate]?.lifeLog ?? current.localContent;
+
+      if (choice === 'keep-external') {
+        if (localContent !== current.conflict.latestContent) {
+          try {
+            await getJournalLibraryAPI().saveConflictBackup?.({
+              date: targetDate,
+              content: localContent,
+              label: 'daily-summary-local-draft',
+            });
+          } catch (backupError) {
+            console.warn('[daily-summary] failed to backup discarded local draft:', backupError);
+          }
+        }
+        const existing = dataRef.current?.journals[targetDate];
+        const nextExternalJournal: DailyJournal = {
+          ...(existing ?? { date: targetDate }),
+          date: targetDate,
+          lifeLog: current.conflict.latestContent,
+          updatedAt: current.conflict.latestUpdatedAt ?? new Date().toISOString(),
+        };
+        const pendingEntry = pendingJournalSaveRef.current.get(targetDate);
+        if (pendingEntry?.timer) {
+          clearTimeout(pendingEntry.timer);
+        }
+        pendingJournalSaveRef.current.delete(targetDate);
+        syncJournalWriteConflict(null);
+        lastPersistedJournalByDateRef.current[targetDate] = nextExternalJournal;
+        removeUnsavedJournalDraft(targetDate);
+        patchData((prev) => ({
+          ...prev,
+          journals: {
+            ...prev.journals,
+            [targetDate]: nextExternalJournal,
+          },
+        }));
+        clearRendererDirtyIfClean();
+        message.success('已保留外部新版，原草稿已另存至冲突备份');
+        return;
+      }
+
+      const existing = dataRef.current?.journals[targetDate];
+      const overwriteJournal: DailyJournal = {
+        ...(existing ?? { date: targetDate }),
+        date: targetDate,
+        lifeLog: localContent,
+        updatedAt: new Date().toISOString(),
+      };
+      syncJournalWriteConflict(null);
+      try {
+        const res = await persistJournalEntry(overwriteJournal, { forceOverwrite: true });
+        if (res?.success) {
+          message.success('已用当前草稿覆盖保存，外部旧版已保留在冲突备份中');
+        }
+      } catch (error) {
+        console.error('Failed to overwrite journal conflict:', error);
+        syncJournalWriteConflict(current);
+        message.error('覆盖保存失败，请重试');
+      }
+    },
+    [clearRendererDirtyIfClean, message, patchData, persistJournalEntry, syncJournalWriteConflict],
+  );
 
   const handleLifeLogChange = useCallback((val: string, targetDate?: string) => {
     const resolvedDate = targetDate ?? currentDate;
@@ -1974,6 +2129,18 @@ const DailySummary: React.FC<DailySummaryProps> = ({
       : null
   ), [currentDate, handleDismissJournalUndo, handleUndoJournalChange, journalUndoState]);
 
+  const journalConflictBanner = useMemo(() => (
+    journalWriteConflict && journalWriteConflict.date === currentDate
+      ? {
+          message: journalWriteConflict.conflict.backupPath
+            ? '今日记录已在其他位置被修改，外部新版已自动备份，请选择处理方式。'
+            : '今日记录已在其他位置被修改，请选择保留外部新版或覆盖为当前草稿。',
+          onKeepExternal: () => { void handleResolveJournalConflict('keep-external'); },
+          onOverwriteLocal: () => { void handleResolveJournalConflict('overwrite-local'); },
+        }
+      : null
+  ), [currentDate, handleResolveJournalConflict, journalWriteConflict]);
+
   const exportPreviewSummary = useMemo<HomeExportPreviewSummary | null>(() => {
     if (!exportPreviewOpen || !data) return null;
     const waterRecord = findWaterRecordForDate(data.waterRecords, currentDate);
@@ -2102,6 +2269,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
           onConfirmClearJournal={handleConfirmClearContent}
           onCancelClearJournal={handleCancelClearContent}
           journalUndoBanner={journalUndoBanner}
+          journalConflictBanner={journalConflictBanner}
           templateMenuItems={templateMenuItems}
           onQuickApplyTemplate={handleQuickApplyTemplate}
           onOpenJournalTemplate={handleOpenTemplateModal}

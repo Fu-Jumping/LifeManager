@@ -692,4 +692,159 @@ describe('SQLite error classification, busy retry, and external write lease guar
       candidate.close?.();
     }
   });
+
+  it('LM-004: db:chat-mutate bumps generations and broadcasts BEFORE releasing the write lock to queued writes', async () => {
+    const dir = makeTempDir();
+    currentUserData = dir;
+    const mod = await import('./db');
+    await mod.setupDB();
+
+    new BrowserWindowMock();
+    const otherWin = new BrowserWindowMock();
+    const mainEv = await createMainSenderEvent();
+
+    const activeDb = mod.getMainDB();
+    const originalWrite = activeDb.write.bind(activeDb);
+    let releaseFirstWrite!: () => void;
+    let firstWriteEntered!: () => void;
+    const firstWriteStarted = new Promise<void>((resolve) => { firstWriteEntered = resolve; });
+    let blockedOnce = false;
+    activeDb.write = async () => {
+      if (!blockedOnce) {
+        blockedOnce = true;
+        firstWriteEntered();
+        await new Promise<void>((resolve) => { releaseFirstWrite = resolve; });
+      }
+      return originalWrite();
+    };
+
+    const events: string[] = [];
+    otherWin.webContents.send.mockImplementation((channel: string, payload: { key?: string }) => {
+      if (channel === 'db:updated' && payload?.key) {
+        events.push(`broadcast:${payload.key}`);
+      }
+    });
+
+    const chatPromise = handlers.get('db:chat-mutate')!(mainEv, {
+      type: 'saveSession',
+      session: {
+        id: 'sess-lm004',
+        title: '锁顺序验证',
+        createdAt: '2026-12-28T00:00:00.000Z',
+        updatedAt: '2026-12-28T00:00:00.000Z',
+      },
+    });
+    await firstWriteStarted;
+
+    let sessionGenSeenBySecondWrite = -1;
+    const secondWritePromise = mod.mutateMainDB((draft) => {
+      sessionGenSeenBySecondWrite = mod.getDBGenerationSnapshot().collectionGenerations.aiChatSessions ?? 0;
+      events.push('second-write-entered');
+      draft.tasks.push({
+        id: 'task-after-chat',
+        title: '后到的写入',
+        status: 'todo',
+        isDailyPlan: false,
+        timeSpent: 0,
+        createdAt: '2026-12-28T00:00:01.000Z',
+        updatedAt: '2026-12-28T00:00:01.000Z',
+      });
+      return { changedKeys: ['tasks'], result: undefined };
+    });
+
+    const genBeforeChatFinish = mod.getDBGenerationSnapshot().collectionGenerations.aiChatSessions ?? 0;
+    releaseFirstWrite();
+    await Promise.all([chatPromise, secondWritePromise]);
+
+    expect(sessionGenSeenBySecondWrite).toBeGreaterThan(genBeforeChatFinish);
+    const chatBroadcastIdx = events.indexOf('broadcast:aiChatSessions');
+    const secondWriteIdx = events.indexOf('second-write-entered');
+    expect(chatBroadcastIdx).toBeGreaterThanOrEqual(0);
+    expect(secondWriteIdx).toBeGreaterThan(chatBroadcastIdx);
+
+    const candidate = mod.getMainDB() as unknown as { close?: () => void };
+    candidate.close?.();
+  });
+
+  it('LM-005: db:update/db:write propagate generations, broadcasts (incl. sender), and notifications for implicitly cascaded collections', async () => {
+    const dir = makeTempDir();
+    currentUserData = dir;
+    const mod = await import('./db');
+    await mod.setupDB();
+
+    const senderWin = new BrowserWindowMock();
+    const otherWin = new BrowserWindowMock();
+    const mainEv = await createMainSenderEvent();
+
+    await mod.mutateMainDB((draft) => {
+      draft.tasks.push({
+        id: 'task-parent-lm005',
+        title: '将被永久移除的父任务',
+        status: 'todo',
+        isDailyPlan: false,
+        timeSpent: 0,
+        createdAt: '2026-12-28T00:00:00.000Z',
+        updatedAt: '2026-12-28T00:00:00.000Z',
+      });
+      draft.progressRecords = draft.progressRecords ?? [];
+      draft.progressRecords.push({
+        id: 'prog-orphan-lm005',
+        taskId: 'task-parent-lm005',
+        date: '2026-12-28',
+        unitType: 'count',
+        delta: 1,
+        createdAt: '2026-12-28T01:00:00.000Z',
+        updatedAt: '2026-12-28T01:00:00.000Z',
+      });
+      draft.taskOccurrences = draft.taskOccurrences ?? [];
+      draft.taskOccurrences.push({
+        id: 'occ-orphan-lm005',
+        taskId: 'task-parent-lm005',
+        date: '2026-12-28',
+        completed: true,
+        createdAt: '2026-12-28T01:00:00.000Z',
+        updatedAt: '2026-12-28T01:00:00.000Z',
+      } as never);
+      return { changedKeys: ['tasks', 'progressRecords', 'taskOccurrences'], result: undefined };
+    });
+
+    const gensBefore = mod.getDBGenerationSnapshot().collectionGenerations;
+    senderWin.webContents.send.mockClear();
+    otherWin.webContents.send.mockClear();
+
+    const writtenEvents: Array<ReadonlyArray<string>> = [];
+    mod.setDbLifecycleHooks({
+      onDbCollectionsWritten: (keys) => {
+        writtenEvents.push(keys);
+      },
+    });
+    try {
+      await handlers.get('db:update')!(mainEv, 'tasks', []);
+    } finally {
+      mod.setDbLifecycleHooks({});
+    }
+
+    const gensAfter = mod.getDBGenerationSnapshot().collectionGenerations;
+    expect(gensAfter.tasks).toBeGreaterThan(gensBefore.tasks ?? 0);
+    expect(gensAfter.progressRecords).toBeGreaterThan(gensBefore.progressRecords ?? 0);
+    expect(gensAfter.taskOccurrences).toBeGreaterThan(gensBefore.taskOccurrences ?? 0);
+
+    const otherBroadcastKeys = otherWin.webContents.send.mock.calls
+      .filter((call) => call[0] === 'db:updated')
+      .map((call) => call[1].key);
+    expect(otherBroadcastKeys).toEqual(expect.arrayContaining(['tasks', 'progressRecords', 'taskOccurrences']));
+
+    // Implicitly changed collections must also broadcast to the sender window itself
+    const senderBroadcastKeys = senderWin.webContents.send.mock.calls
+      .filter((call) => call[0] === 'db:updated')
+      .map((call) => call[1].key);
+    expect(senderBroadcastKeys).toEqual(expect.arrayContaining(['progressRecords', 'taskOccurrences']));
+    expect(senderBroadcastKeys).not.toContain('tasks');
+
+    const flatWritten = writtenEvents.flat();
+    expect(flatWritten).toEqual(expect.arrayContaining(['tasks', 'progressRecords', 'taskOccurrences']));
+
+    const candidate = mod.getMainDB() as unknown as { close?: () => void };
+    candidate.close?.();
+  });
 });

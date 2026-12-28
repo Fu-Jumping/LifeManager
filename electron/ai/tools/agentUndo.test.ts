@@ -1055,4 +1055,51 @@ describe('executeAgentUndoToken', () => {
       expect(h.getDb().tasks.find((t) => t.id === 't-1')?.timeSpent).toBe(15);
     });
   });
+
+  it('LM-040: restores previousProgressRecords for snapshot-restore and batch-snapshot-restore tokens', async () => {
+    const h = createHarness();
+    const activeRecord = {
+      id: 'pr-lm040-1',
+      taskId: 't-1',
+      date: '2026-12-11',
+      increment: 3,
+      timestamp: '2026-12-11T09:00:00.000Z',
+      createdAt: '2026-12-11T09:00:00.000Z',
+      updatedAt: '2026-12-11T09:00:00.000Z',
+      deletedAt: null,
+    };
+    const prevTask = structuredClone(h.getDb().tasks[0]);
+
+    // Simulate task mode conversion soft-deleting pr-lm040-1
+    h.getDb().progressRecords = [{ ...activeRecord, deletedAt: '2026-12-11T14:00:00.000Z' }];
+    const snapToken = JSON.stringify({
+      kind: 'snapshot-restore',
+      domain: 'tasks',
+      previousTask: prevTask,
+      previousProgressRecords: [activeRecord],
+    });
+    const undoSnap = await executeAgentUndoToken(
+      { undoToken: snapToken, toolName: 'task.updateFields' },
+      { mutateDB: h.mutateDB },
+    );
+    expect(undoSnap.ok).toBe(true);
+    expect(undoSnap.changedKeys).toEqual(expect.arrayContaining(['tasks', 'progressRecords']));
+    expect(h.getDb().progressRecords.find((r) => r.id === 'pr-lm040-1')?.deletedAt ?? null).toBeNull();
+
+    // Simulate batch-snapshot-restore
+    h.getDb().progressRecords = [{ ...activeRecord, deletedAt: '2026-12-11T15:00:00.000Z' }];
+    const batchSnapToken = JSON.stringify({
+      kind: 'batch-snapshot-restore',
+      domain: 'tasks',
+      previousSnapshots: [prevTask],
+      previousProgressRecords: [activeRecord],
+    });
+    const undoBatchSnap = await executeAgentUndoToken(
+      { undoToken: batchSnapToken, toolName: 'tasks.batch_update' },
+      { mutateDB: h.mutateDB },
+    );
+    expect(undoBatchSnap.ok).toBe(true);
+    expect(undoBatchSnap.changedKeys).toEqual(expect.arrayContaining(['tasks', 'progressRecords']));
+    expect(h.getDb().progressRecords.find((r) => r.id === 'pr-lm040-1')?.deletedAt ?? null).toBeNull();
+  });
 });

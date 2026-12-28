@@ -16,6 +16,7 @@ const readFileMock = vi.fn();
 const writeFileMock = vi.fn();
 const searchMock = vi.fn();
 const upsertEntryMock = vi.fn();
+const saveConflictBackupMock = vi.fn();
 const getMetaMock = vi.fn();
 const updateMetaMock = vi.fn();
 
@@ -30,6 +31,7 @@ vi.mock('../../services/journalLibrary', () => ({
     openPath: vi.fn(async () => ({ success: true })),
     reveal: vi.fn(async () => ({ success: true })),
     upsertEntry: upsertEntryMock,
+    saveConflictBackup: saveConflictBackupMock,
     getMeta: getMetaMock,
     updateMeta: updateMetaMock,
   }),
@@ -58,6 +60,8 @@ describe('useJournalLibrary NOTES-2 before-quit flush', () => {
     readFileMock.mockResolvedValue({ success: true, content: '初始日记内容' });
     writeFileMock.mockReset();
     writeFileMock.mockResolvedValue({ success: true, updatedAt: '2026-03-18T12:00:00.000Z' });
+    saveConflictBackupMock.mockReset();
+    saveConflictBackupMock.mockResolvedValue({ success: true, backupPath: 'C:\\Journals\\.conflicts\\backup.md' });
     getMetaMock.mockReset();
     getMetaMock.mockResolvedValue({ success: true, meta: {} });
     updateMetaMock.mockReset();
@@ -215,6 +219,7 @@ describe('useJournalLibrary NOTES-2 before-quit flush', () => {
       2,
       'C:\\Journals\\2026\\2026-03\\2026-03-18.md',
       '18日v2-冲洗期新增',
+      { expectedUpdatedAt: '2026-03-18T12:05:00.000Z' },
     );
     expect(result.current.activeFile).toBe('C:\\Journals\\2026\\2026-03\\2026-03-17.md');
   });
@@ -449,5 +454,95 @@ describe('useJournalLibrary NOTES-2 before-quit flush', () => {
     } finally {
       (window as { electronAPI?: unknown }).electronAPI = prevElectronAPI;
     }
+  });
+
+  it('LM-025: enters writeConflict on JOURNAL_CONFLICT, blocks auto-overwrite, and resolves both keep-external and overwrite-local', async () => {
+    vi.useRealTimers();
+    readFileMock.mockResolvedValue({
+      success: true,
+      content: '初始版本',
+      updatedAt: '2026-03-18T10:00:00.000Z',
+      sha256: 'sha-init',
+    });
+    const { result } = renderHook(() => useJournalLibrary());
+
+    await act(async () => {
+      await result.current.openFile('C:\\Journals\\2026\\2026-03\\2026-03-18.md');
+    });
+
+    act(() => {
+      result.current.updateDraft('C:\\Journals\\2026\\2026-03\\2026-03-18.md', '本地草稿 A');
+    });
+
+    writeFileMock.mockResolvedValueOnce({
+      success: false,
+      code: 'JOURNAL_CONFLICT',
+      error: 'conflict',
+      writeConflict: {
+        kind: 'concurrent-edit',
+        date: '2026-03-18',
+        latestContent: '外部新版 B',
+        latestUpdatedAt: '2026-03-18T10:05:00.000Z',
+        latestSha256: 'sha-external',
+        backupPath: 'C:\\Journals\\.conflicts\\2026-03-18.conflict-1.md',
+        detectedAt: '2026-03-18T10:05:01.000Z',
+      },
+    });
+
+    await act(async () => {
+      const flushed = await result.current.flushPendingSave('manual');
+      expect(flushed).toBe(false);
+    });
+    expect(result.current.writeConflict?.conflict.latestContent).toBe('外部新版 B');
+    expect(result.current.saveState).toBe('error');
+
+    // Keep external backs up discarded local draft and adopts external version
+    await act(async () => {
+      const ok = await result.current.resolveWriteConflict('keep-external');
+      expect(ok).toBe(true);
+    });
+    expect(saveConflictBackupMock).toHaveBeenCalledWith(expect.objectContaining({
+      date: '2026-03-18',
+      content: '本地草稿 A',
+    }));
+    expect(result.current.writeConflict).toBeNull();
+    expect(result.current.draftContent).toBe('外部新版 B');
+
+    // Trigger conflict again and overwrite-local
+    act(() => {
+      result.current.updateDraft('C:\\Journals\\2026\\2026-03\\2026-03-18.md', '本地覆盖 C');
+    });
+    writeFileMock.mockResolvedValueOnce({
+      success: false,
+      code: 'JOURNAL_CONFLICT',
+      error: 'conflict',
+      writeConflict: {
+        kind: 'concurrent-edit',
+        date: '2026-03-18',
+        latestContent: '外部新版 D',
+        latestUpdatedAt: '2026-03-18T10:08:00.000Z',
+        latestSha256: 'sha-external-2',
+        detectedAt: '2026-03-18T10:08:01.000Z',
+      },
+    });
+    await act(async () => {
+      await result.current.flushPendingSave('manual');
+    });
+    writeFileMock.mockResolvedValueOnce({
+      success: true,
+      updatedAt: '2026-03-18T10:09:00.000Z',
+      sha256: 'sha-local-c',
+    });
+    await act(async () => {
+      const ok = await result.current.resolveWriteConflict('overwrite-local');
+      expect(ok).toBe(true);
+    });
+    expect(writeFileMock).toHaveBeenLastCalledWith(
+      'C:\\Journals\\2026\\2026-03\\2026-03-18.md',
+      '本地覆盖 C',
+      { forceOverwrite: true },
+    );
+    expect(result.current.writeConflict).toBeNull();
+    expect(result.current.saveState).toBe('idle');
   });
 });

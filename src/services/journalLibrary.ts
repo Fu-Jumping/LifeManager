@@ -1,5 +1,5 @@
 import type { DailyJournal } from '../types';
-import type { JournalLibraryAPI, JournalUpsertPayload } from '../global';
+import type { JournalLibraryAPI, JournalUpsertPayload, JournalWriteOptions } from '../global';
 import { isDevRuntime } from './devEnv';
 import {
   getExternalAgentWriteBlockedMessage,
@@ -74,10 +74,10 @@ const getBlockedJournalWriteResult = (): {
 
 const withSpectatorJournalGuard = (api: JournalLibraryAPI): JournalLibraryAPI => ({
   ...api,
-  writeFile: async (path: string, content: string) => {
+  writeFile: async (path: string, content: string, options?: JournalWriteOptions) => {
     const blocked = getBlockedJournalWriteResult();
     if (blocked) return blocked;
-    return api.writeFile(path, content);
+    return options !== undefined ? api.writeFile(path, content, options) : api.writeFile(path, content);
   },
   upsertEntry: async (payload: JournalUpsertPayload) => {
     const blocked = getBlockedJournalWriteResult();
@@ -89,6 +89,9 @@ const withSpectatorJournalGuard = (api: JournalLibraryAPI): JournalLibraryAPI =>
     if (blocked) return blocked;
     return api.updateMeta(payload);
   },
+  saveConflictBackup: api.saveConflictBackup
+    ? async (payload: { date: string; content: string; label?: string }) => api.saveConflictBackup!(payload)
+    : undefined,
   onChanged: (callback: () => void) => {
     const disposeNative = typeof api.onChanged === 'function' ? api.onChanged(callback) : undefined;
     const handleEvent = () => callback();
@@ -154,6 +157,7 @@ export const getJournalLibraryAPI = (): JournalLibraryAPI => {
           filePath: FIGMA_JOURNALS_SAMPLE_PATH,
         };
       },
+      saveConflictBackup: async () => ({ success: true, backupPath: '' }),
       getMeta: async () => ({ success: true, meta: {} }),
       updateMeta: async () => ({ success: false }),
     });
@@ -185,6 +189,7 @@ export const getJournalLibraryAPI = (): JournalLibraryAPI => {
         filePath: '',
       };
     },
+    saveConflictBackup: async () => ({ success: true, backupPath: '' }),
     getMeta: async () => ({ success: true, meta: {} }),
     updateMeta: async () => ({ success: false }),
   });

@@ -204,10 +204,10 @@ describe('DailySummary Batch 3 regressions (T05-03, T05-05, T05-06, T05-09)', ()
     });
 
     await waitFor(() => {
-      expect(upsertEntryMock).toHaveBeenCalledWith({
+      expect(upsertEntryMock).toHaveBeenCalledWith(expect.objectContaining({
         date: '2026-03-18',
         lifeLog: '休眠前没来得及自动保存的文字',
-      });
+      }));
     });
     await waitFor(() => {
       expect(screen.getByTestId('home-summary-date-button')).toHaveTextContent('2026 年 3 月 19 日');

@@ -754,10 +754,19 @@ const applyTaskExtraRestores = (
       if (typeof id === 'string' && id) createdProgressIds.add(id);
     }
   }
-  if (createdProgressIds.size > 0) {
-    draft.progressRecords = (draft.progressRecords ?? []).filter((r) => !createdProgressIds.has(r.id));
+  const prevTaskProgress = Array.isArray(token.previousProgressRecords)
+    ? (token.previousProgressRecords as ProgressRecord[])
+    : [];
+  if (createdProgressIds.size > 0 || prevTaskProgress.length > 0) {
+    let nextProgress = (draft.progressRecords ?? []).filter((r) => !createdProgressIds.has(r.id));
+    for (const prevRec of prevTaskProgress) {
+      if (prevRec?.id) {
+        nextProgress = upsertEntityById(nextProgress, prevRec);
+      }
+    }
+    draft.progressRecords = nextProgress;
     if (!changedKeys.includes('progressRecords')) changedKeys.push('progressRecords');
-    touched += createdProgressIds.size;
+    touched += createdProgressIds.size + prevTaskProgress.length;
   }
 
   const createdOccIds = new Set<string>();
@@ -814,29 +823,8 @@ const undoTasks = (
       return { ok: false, changedKeys: [], message: '找不到原来的那条待办任务，可能已经被清理了' };
     }
     const changedKeys: Array<keyof DBData> = ['tasks'];
-    // 增量回滚目标任务关联进度（仅移除本次新建项并按 ID 恢复旧快照），严禁全表覆盖误删其他任务进度！
-    const createdProgressIds = new Set<string>();
-    if (typeof token.createdProgressRecordId === 'string' && token.createdProgressRecordId) {
-      createdProgressIds.add(token.createdProgressRecordId);
-    }
-    if (Array.isArray(token.createdProgressIds)) {
-      for (const id of token.createdProgressIds) {
-        if (typeof id === 'string' && id) createdProgressIds.add(id);
-      }
-    }
-    const prevTaskProgress = Array.isArray(token.previousProgressRecords)
-      ? (token.previousProgressRecords as ProgressRecord[])
-      : [];
-    if (createdProgressIds.size > 0 || prevTaskProgress.length > 0) {
-      let nextProgress = (draft.progressRecords ?? []).filter((r) => !createdProgressIds.has(r.id));
-      for (const prevRec of prevTaskProgress) {
-        if (prevRec?.id) {
-          nextProgress = upsertEntityById(nextProgress, prevRec);
-        }
-      }
-      draft.progressRecords = nextProgress;
-      changedKeys.push('progressRecords');
-    }
+    // 增量回滚目标任务关联进度与周期实例（复用 applyTaskExtraRestores），严禁全表覆盖误删其他任务记录。
+    applyTaskExtraRestores(draft, token, changedKeys);
     return { ok: true, changedKeys, message: '已恢复任务原有内容' };
   }
 

@@ -1150,4 +1150,37 @@ describe('NotesPage UI', () => {
     });
     expect(writeMetaMock).not.toHaveBeenCalled();
   });
+
+  it('LM-026: opens confirmation PaperModal before switching away from a missingTarget note', async () => {
+    hookState.rootPath = 'C:\\notes';
+    hookState.activeFile = 'C:\\notes\\deleted.md';
+    hookState.missingTarget = { path: 'C:\\notes\\deleted.md', content: '未保存草稿' };
+    hookState.fileTree = [
+      { key: 'C:\\notes\\deleted.md', title: 'deleted.md', isLeaf: true, type: 'file' },
+      { key: 'C:\\notes\\other.md', title: 'other.md', isLeaf: true, type: 'file' },
+    ];
+    hookState.recreateMissingTarget.mockResolvedValueOnce(true);
+
+    render(<NotesPage />);
+
+    // Click another note in the tree -> must open switch confirm modal instead of calling openFile directly
+    fireEvent.click(screen.getByText('other'));
+    expect(hookState.openFile).not.toHaveBeenCalled();
+
+    const modal = await screen.findByTestId('notes-missing-target-switch-modal');
+    fireEvent.click(within(modal).getByRole('button', { name: '重建并保存，再切换' }));
+    await waitFor(() => {
+      expect(hookState.recreateMissingTarget).toHaveBeenCalledTimes(1);
+      expect(hookState.openFile).toHaveBeenCalledWith('C:\\notes\\other.md');
+    });
+
+    // Re-open and test discard option
+    hookState.openFile.mockClear();
+    fireEvent.click(screen.getByText('other'));
+    const modal2 = await screen.findByTestId('notes-missing-target-switch-modal');
+    fireEvent.click(within(modal2).getByRole('button', { name: '放弃草稿并切换' }));
+    await waitFor(() => {
+      expect(hookState.openFile).toHaveBeenCalledWith('C:\\notes\\other.md', true, { discardMissingTarget: true });
+    });
+  });
 });

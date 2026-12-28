@@ -51,9 +51,14 @@ export const readChatCollection = <T extends ChatCollectionReadRequest>(
 ): ChatCollectionReadResult<T> =>
   readFromChatCollections(db.data ?? {}, request);
 
+export interface ChatMutationOptions {
+  onCommitted?: (result: ChatCollectionMutateFullResult) => void | Promise<void>;
+}
+
 const executeChatMutation = async (
   db: ChatStoreHandle,
   mutation: ChatCollectionMutation,
+  options?: ChatMutationOptions,
 ): Promise<ChatCollectionMutateFullResult> => {
   const result = applyChatCollectionMutation(db.data ?? {}, mutation);
   if (result.changedKeys.length === 0) {
@@ -83,15 +88,21 @@ const executeChatMutation = async (
     throw error;
   }
 
+  if (options?.onCommitted) {
+    // 落盘已成功，提交后回调（递增版本号、广播变更）必须在写锁内执行，且回调异常不回滚已落盘数据。
+    await options.onCommitted(result);
+  }
+
   return result;
 };
 
 export const mutateChatCollections = (
   db: ChatStoreHandle,
   mutation: ChatCollectionMutation,
+  options?: ChatMutationOptions,
 ): Promise<ChatCollectionMutateFullResult> => {
   const enqueueWrite = getQueueForStore(db);
-  return enqueueWrite(() => executeChatMutation(db, mutation));
+  return enqueueWrite(() => executeChatMutation(db, mutation, options));
 };
 
 export interface ChatCollectionsStore {
@@ -100,6 +111,7 @@ export interface ChatCollectionsStore {
   ) => ChatCollectionReadResult<T>;
   mutate: (
     mutation: ChatCollectionMutation,
+    options?: ChatMutationOptions,
   ) => Promise<ChatCollectionMutateFullResult>;
 }
 
@@ -111,7 +123,7 @@ export const createChatCollectionsStore = (options: {
 
   return {
     read: (request) => readChatCollection(options.getDb(), request),
-    mutate: (mutation) =>
-      enqueueWrite(() => executeChatMutation(options.getDb(), mutation)),
+    mutate: (mutation, mutationOptions) =>
+      enqueueWrite(() => executeChatMutation(options.getDb(), mutation, mutationOptions)),
   };
 };

@@ -1036,6 +1036,28 @@ export interface MutateMainDBOptions {
   bypassExternalWriteLeaseGuard?: boolean;
 }
 
+const collectEffectiveChangedCollectionKeys = (
+  previousData: DBData,
+  nextData: DBData,
+  requestedKeys: ReadonlyArray<keyof DBData>,
+): {
+  effectiveChangedKeys: Array<keyof DBData>;
+  implicitChangedKeys: Array<keyof DBData>;
+} => {
+  const requestedSet = new Set<keyof DBData>(requestedKeys);
+  const implicitChangedKeys: Array<keyof DBData> = [];
+  for (const key of DB_COLLECTIONS) {
+    if (requestedSet.has(key)) continue;
+    if (!isDBValueEqual(previousData[key], nextData[key])) {
+      implicitChangedKeys.push(key);
+    }
+  }
+  return {
+    effectiveChangedKeys: [...requestedSet, ...implicitChangedKeys],
+    implicitChangedKeys,
+  };
+};
+
 export const mutateMainDB = async <T>(
   mutator: (draft: DBData) => { changedKeys: Array<keyof DBData>; result: T },
   options?: MutateMainDBOptions,
@@ -1046,6 +1068,7 @@ export const mutateMainDB = async <T>(
       externalWriteLeaseGuard?.(options?.channel ?? 'db:mutate-main');
     }
     const activeDb = getMainDB();
+    const previousData = activeDb.data;
 
     let changedKeys: Array<keyof DBData> = [];
     let result!: T;
@@ -1056,7 +1079,11 @@ export const mutateMainDB = async <T>(
       return normalizeStoredDBSnapshot(draft);
     });
 
-    const uniqueKeys = [...new Set(changedKeys)];
+    const { effectiveChangedKeys: uniqueKeys } = collectEffectiveChangedCollectionKeys(
+      previousData,
+      activeDb.data,
+      changedKeys,
+    );
     bumpCollectionGenerations(uniqueKeys);
     for (const key of uniqueKeys) {
       broadcastDBUpdated(null, key, cloneDBValue(activeDb.data[key]));
@@ -1745,13 +1772,16 @@ export const setupDB = async () => {
     assertMainWindowSender(event, 'db:chat-mutate');
     assertNoExternalWriteLease('db:chat-mutate');
     assertNoBackupInFlight();
-    const result = await chatCollections.mutate(mutation);
-    if (result.changedKeys.length > 0) {
-      bumpCollectionGenerations(result.changedKeys);
-    }
-    for (const key of result.changedKeys) {
-      broadcastDBUpdated(event?.sender ?? null, key, result.collections[key]);
-    }
+    const result = await chatCollections.mutate(mutation, {
+      onCommitted: (committed) => {
+        if (committed.changedKeys.length > 0) {
+          bumpCollectionGenerations(committed.changedKeys);
+          for (const key of committed.changedKeys) {
+            broadcastDBUpdated(event?.sender ?? null, key, committed.collections[key]);
+          }
+        }
+      },
+    });
 
     const responseKeys = new Set<ChatCollectionKey>([
       ...result.changedKeys,
@@ -1783,6 +1813,7 @@ export const setupDB = async () => {
       assertNoExternalWriteLease('db:write');
       assertNoBackupInFlight();
       const activeDb = getMainDB();
+      const previousData = activeDb.data;
       await commitDBDataWithRollback(activeDb, (draft) => {
         const resolvedPatch: Partial<DBData> = {};
         for (const key of updatedKeys) {
@@ -1799,13 +1830,22 @@ export const setupDB = async () => {
         }
         return normalizeUpdatedCollections({ ...draft, ...resolvedPatch }, updatedKeys);
       });
-      bumpCollectionGenerations(updatedKeys);
-      syncFtsForChangedKeys(updatedKeys);
+      const { effectiveChangedKeys, implicitChangedKeys } = collectEffectiveChangedCollectionKeys(
+        previousData,
+        activeDb.data,
+        updatedKeys,
+      );
+      bumpCollectionGenerations(effectiveChangedKeys);
+      syncFtsForChangedKeys(effectiveChangedKeys);
       const nextSnapshot = cloneDBData(activeDb.data);
       for (const key of updatedKeys) {
         broadcastDBUpdated(event?.sender ?? null, key, nextSnapshot[key]);
       }
-      notifyDbCollectionsWritten(updatedKeys);
+      for (const key of implicitChangedKeys) {
+        // 规范化产生的隐式级联变更需同步广播给包含发送方在内的全部窗口。
+        broadcastDBUpdated(null, key, nextSnapshot[key]);
+      }
+      notifyDbCollectionsWritten(effectiveChangedKeys);
       return nextSnapshot;
     });
   });
@@ -1820,6 +1860,7 @@ export const setupDB = async () => {
       assertNoExternalWriteLease('db:update');
       assertNoBackupInFlight();
       const activeDb = getMainDB();
+      const previousData = activeDb.data;
       await commitDBDataWithRollback(activeDb, (draft) => {
         const nextValue = resolveCollectionWriteValue(validKey, value, draft, options);
         return normalizeUpdatedCollections({
@@ -1827,11 +1868,20 @@ export const setupDB = async () => {
           [validKey]: nextValue,
         }, [validKey]);
       });
-      bumpCollectionGenerations([validKey]);
-      syncFtsForChangedKeys([validKey]);
+      const { effectiveChangedKeys, implicitChangedKeys } = collectEffectiveChangedCollectionKeys(
+        previousData,
+        activeDb.data,
+        [validKey],
+      );
+      bumpCollectionGenerations(effectiveChangedKeys);
+      syncFtsForChangedKeys(effectiveChangedKeys);
       const nextSnapshot = cloneDBData(activeDb.data);
       broadcastDBUpdated(event?.sender ?? null, validKey, nextSnapshot[validKey]);
-      notifyDbCollectionsWritten([validKey]);
+      for (const implicitKey of implicitChangedKeys) {
+        // 规范化产生的隐式级联变更需同步广播给包含发送方在内的全部窗口。
+        broadcastDBUpdated(null, implicitKey, nextSnapshot[implicitKey]);
+      }
+      notifyDbCollectionsWritten(effectiveChangedKeys);
       return nextSnapshot;
     });
   });

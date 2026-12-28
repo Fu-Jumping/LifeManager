@@ -193,6 +193,24 @@ export interface FocusSessionIdlePreview {
   selection?: FocusSessionSelection;
 }
 
+export interface JournalWriteConflict {
+  kind: 'concurrent-edit';
+  date: string;
+  filePath?: string;
+  backupPath?: string;
+  latestContent: string;
+  latestUpdatedAt?: string;
+  latestSha256: string;
+  detectedAt: string;
+}
+
+export interface JournalWriteOptions {
+  expectedUpdatedAt?: string;
+  expectedSha256?: string;
+  expectedBaseLifeLog?: string;
+  forceOverwrite?: boolean;
+}
+
 export interface JournalUpsertPayload {
   date: string;
   lifeLog: string;
@@ -200,6 +218,10 @@ export interface JournalUpsertPayload {
   mood?: string;
   starred?: boolean;
   createIfMissing?: boolean;
+  expectedUpdatedAt?: string;
+  expectedSha256?: string;
+  expectedBaseLifeLog?: string;
+  forceOverwrite?: boolean;
 }
 
 export interface JournalMetaEntry {
@@ -210,8 +232,16 @@ export interface JournalMetaEntry {
 
 export interface JournalLibraryAPI {
   readDir: () => Promise<{ success: boolean; rootPath?: string; data?: FileNode[]; todayDate?: string; error?: string; code?: string }>;
-  readFile: (path: string) => Promise<{ success: boolean; content?: string; error?: string; code?: string }>;
-  writeFile: (path: string, content: string) => Promise<{ success: boolean; updatedAt?: string; error?: string; code?: string }>;
+  readFile: (path: string) => Promise<{ success: boolean; content?: string; updatedAt?: string; sha256?: string; conflict?: unknown; error?: string; code?: string }>;
+  writeFile: (path: string, content: string, options?: JournalWriteOptions) => Promise<{
+    success: boolean;
+    updatedAt?: string;
+    sha256?: string;
+    conflict?: unknown;
+    writeConflict?: JournalWriteConflict;
+    error?: string;
+    code?: string;
+  }>;
   search: (query: string, options?: { limit?: number }) => Promise<{ success: boolean; results?: NoteSearchResult[]; error?: string; code?: string }>;
   getRoot: () => Promise<string>;
   openRoot: () => Promise<{ success: boolean; error?: string; code?: string }>;
@@ -222,6 +252,15 @@ export interface JournalLibraryAPI {
     journal?: DailyJournal;
     filePath?: string;
     journals?: Record<string, DailyJournal>;
+    sha256?: string;
+    conflict?: unknown;
+    writeConflict?: JournalWriteConflict;
+    error?: string;
+    code?: string;
+  }>;
+  saveConflictBackup?: (payload: { date: string; content: string; label?: string }) => Promise<{
+    success: boolean;
+    backupPath?: string;
     error?: string;
     code?: string;
   }>;

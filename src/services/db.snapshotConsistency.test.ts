@@ -273,4 +273,39 @@ describe('T03-05: snapshot invalidation before writes, 26-key normalization, and
     const recovered = await getDB();
     expect(recovered.tasks).toEqual([{ id: 'real-task' }]);
   });
+
+  it('LM-005: updateDB and writeDB dispatch DB_UPDATED_EVENT for implicitly changed collections in returned snapshot', async () => {
+    const seeded = {
+      tasks: [{ id: 't-1' }],
+      progressRecords: [{ id: 'p-1', taskId: 't-1' }],
+      taskOccurrences: [{ id: 'o-1', seriesTaskId: 't-1' }],
+      settings: DEFAULT_SETTINGS,
+    };
+    const dbRead = vi.fn().mockResolvedValue(seeded);
+    const dbUpdate = vi.fn().mockResolvedValue({
+      tasks: [],
+      progressRecords: [],
+      taskOccurrences: [],
+      settings: DEFAULT_SETTINGS,
+    });
+    (window as any).electronAPI = { dbRead, dbUpdate };
+
+    await getDB();
+
+    const dispatched: Array<{ key: string; value: unknown }> = [];
+    const listener = (event: Event) => {
+      const detail = (event as CustomEvent<{ key: string; value: unknown }>).detail;
+      dispatched.push({ key: detail.key, value: detail.value });
+    };
+    window.addEventListener(DB_UPDATED_EVENT, listener);
+    try {
+      await updateDB('tasks', []);
+    } finally {
+      window.removeEventListener(DB_UPDATED_EVENT, listener);
+    }
+
+    expect(dispatched.map((item) => item.key)).toEqual(
+      expect.arrayContaining(['tasks', 'progressRecords', 'taskOccurrences']),
+    );
+  });
 });

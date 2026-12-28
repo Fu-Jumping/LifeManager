@@ -1638,4 +1638,42 @@ describe('notesTools (real fs + os.tmpdir + FTS5)', () => {
       expect(docs['a.md']).toMatchObject({ tags: ['标签A'] });
     }
   });
+
+  it('LM-045: rejects FTS hits whose parent directory is a symlink/junction escaping notesRoot', async () => {
+    const outsideSubDir = path.join(outsideDir, 'linked-sub');
+    await fs.mkdir(outsideSubDir, { recursive: true });
+    await fs.writeFile(path.join(outsideSubDir, 'secret-note.md'), '# 越界秘密\n关键词ZebraToken', 'utf8');
+
+    const linkPath = path.join(rootDir, 'sub');
+    await fs.symlink(outsideSubDir, linkPath, process.platform === 'win32' ? 'junction' : 'dir');
+
+    const ftsRepo = createFtsIndexRepository(db!);
+    ftsRepo.syncNotesBatch([
+      {
+        notePath: 'sub/secret-note.md',
+        title: '越界秘密',
+        content: '关键词ZebraToken',
+        tags: [],
+        mtimeMs: Date.now(),
+      },
+    ]);
+
+    const bus = createAgentToolRegistry(
+      createNotesTools({
+        getNotesRoot: () => rootDir,
+        ftsRepo,
+        isNotesFtsInitialized: () => true,
+      }),
+    );
+
+    const searchRes = await bus.executeToolCall(
+      { id: 'search-symlink', name: 'notes.search', args: { query: 'ZebraToken' } },
+      makeContext(),
+    );
+    expect(searchRes.kind).toBe('ok');
+    if (searchRes.kind === 'ok') {
+      const results = (searchRes.data as { results: Array<{ relativePath: string }> }).results;
+      expect(results.some((r) => r.relativePath.includes('secret-note.md'))).toBe(false);
+    }
+  });
 });

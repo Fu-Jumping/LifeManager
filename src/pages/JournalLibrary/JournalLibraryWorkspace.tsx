@@ -173,6 +173,8 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
     mirrorConflicts = [],
     lastMirrorConflict = null,
     dismissMirrorConflict = () => undefined,
+    writeConflict = null,
+    resolveWriteConflict,
     updateJournalMeta = async () => false,
     openFile,
     updateDraft,
@@ -935,11 +937,69 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
 
   const showOutlineRail = Boolean(activeFile && isOutlineOpen);
   const showNarrowBackdrop = isNarrowStage && (!isSidebarCollapsed || showOutlineRail);
-  const showConflictBanner = Boolean(lastMirrorConflict || mirrorConflicts.length > 0);
+  const showWriteConflictBanner = Boolean(
+    writeConflict && activeFile && isSamePath(writeConflict.path, activeFile),
+  );
+  const showConflictBanner = Boolean(showWriteConflictBanner || lastMirrorConflict || mirrorConflicts.length > 0);
   const readonlyMirrorTooltip = rootPath
     ? `${rootPath}（本地日记文件夹仅为只读镜像，数据以应用内记录为准）`
     : '本地日记文件夹仅为只读镜像，数据以应用内记录为准';
-  const conflictBannerNode = showConflictBanner ? (
+  const conflictBannerNode = showWriteConflictBanner && writeConflict ? (
+    <div
+      role="alert"
+      data-testid="journal-write-conflict-banner"
+      style={{
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: 12,
+        padding: '8px 16px',
+        borderBottom: '1px solid var(--lm-paper-line-strong)',
+        background: 'var(--lm-paper-surface-subtle)',
+        color: 'var(--lm-paper-text)',
+        fontSize: 13,
+        flexShrink: 0,
+      }}
+    >
+      <span>
+        {writeConflict.conflict.backupPath
+          ? `当前日期的日记已在其他位置被修改，外部新版已备份为 ${getBasename(writeConflict.conflict.backupPath)}，请选择处理方式。`
+          : '当前日期的日记已在其他位置被修改，请选择保留外部新版或覆盖为当前草稿。'}
+      </span>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+        <DSButton
+          htmlType="button"
+          mode="secondary"
+          size="sm"
+          onClick={() => { void resolveWriteConflict?.('keep-external'); }}
+        >
+          保留外部新版
+        </DSButton>
+        <DSButton
+          htmlType="button"
+          mode="primary"
+          size="sm"
+          onClick={() => { void resolveWriteConflict?.('overwrite-local'); }}
+        >
+          覆盖为当前草稿
+        </DSButton>
+        {writeConflict.conflict.backupPath ? (
+          <DSButton
+            htmlType="button"
+            mode="secondary"
+            size="sm"
+            onClick={() => {
+              void handleOpenConflictPath(
+                getDirname(writeConflict.conflict.backupPath!) || writeConflict.conflict.backupPath,
+              );
+            }}
+          >
+            查看冲突备份
+          </DSButton>
+        ) : null}
+      </div>
+    </div>
+  ) : showConflictBanner ? (
     <div
       role="alert"
       data-testid="journal-mirror-conflict-banner"

@@ -257,7 +257,11 @@ describe('journal library backend', () => {
       path.join('C:\\Documents\\LifeManager\\Journals', '2026', '2026-03', '2026-03-18.md'),
     );
 
-    expect(result).toEqual({ success: true, content: '' });
+    expect(result).toEqual(expect.objectContaining({
+      success: true,
+      content: '',
+      sha256: expect.any(String),
+    }));
     const createdTarget = path.join('C:\\Documents\\LifeManager\\Journals', '2026', '2026-03', '2026-03-18.md');
     const tempPattern = new RegExp(
       `^${path.dirname(createdTarget).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[\\\\/]\\.lm-[0-9a-f]+\\.tmp$`,
@@ -295,7 +299,11 @@ describe('journal library backend', () => {
     );
     const result = await handler!(mainEv, filePath, '');
 
-    expect(result).toEqual({ success: true, updatedAt: expect.any(String) });
+    expect(result).toEqual(expect.objectContaining({
+      success: true,
+      updatedAt: expect.any(String),
+      sha256: expect.any(String),
+    }));
     expect(journalsState.data.journals['2026-03-18']).toEqual(
       expect.objectContaining({
         date: '2026-03-18',
@@ -672,7 +680,11 @@ describe('journal library backend', () => {
       // Initial write via IPC records hash in .lifemanager-mirror-meta.json
       const readHandler = handlers.get('journal-library:read-file')!;
       const firstRead = await readHandler({}, mirrorPath);
-      expect(firstRead).toEqual({ success: true, content: '数据库里的版本' });
+      expect(firstRead).toEqual(expect.objectContaining({
+        success: true,
+        content: '数据库里的版本',
+        sha256: expect.any(String),
+      }));
       expect(vfs.files.get(mirrorPath)).toBe('数据库里的版本');
 
       const metaRaw = vfs.files.get(path.join(root, '.lifemanager-mirror-meta.json'));
@@ -981,7 +993,11 @@ describe('journal library backend', () => {
 
     releaseReadMkdir();
     const [readRes, upsertRes] = await Promise.all([readPromise, upsertV3Promise]);
-    expect(readRes).toEqual({ success: true, content: 'v2-latest' });
+    expect(readRes).toEqual(expect.objectContaining({
+      success: true,
+      content: 'v2-latest',
+      sha256: expect.any(String),
+    }));
     expect(upsertRes.success).toBe(true);
     expect(latestDiskMirror).toBe('v3-from-upsert');
     expect(writtenContents.every((content) => content === 'v3-from-upsert')).toBe(true);
@@ -1188,5 +1204,89 @@ describe('journal library backend', () => {
       delete (fsMock as Record<string, unknown>).realpath;
       delete (fsMock as Record<string, unknown>).lstat;
     }
+  });
+
+  it('LM-025: detects concurrent edits via expectedSha256/expectedBaseLifeLog/expectedUpdatedAt, backs up conflict, and honors forceOverwrite', async () => {
+    const mod = await import('./journalLibrary');
+    mod.setupJournalLibraryHandlers();
+
+    const targetDate = '2026-03-18';
+    const root = path.resolve('C:\\Documents\\LifeManager\\Journals');
+    const filePath = path.join(root, '2026', '2026-03', `${targetDate}.md`);
+    journalsState.data.journals = {
+      [targetDate]: {
+        date: targetDate,
+        lifeLog: '外部先保存的新版',
+        showInLibrary: true,
+        updatedAt: '2026-03-18T12:05:00.000Z',
+      },
+    };
+
+    const writeHandler = handlers.get('journal-library:write-file')!;
+    const upsertHandler = handlers.get('journal-library:upsert-entry')!;
+    const backupHandler = handlers.get('journal-library:save-conflict-backup')!;
+
+    // 1) Stale base content via write-file -> JOURNAL_CONFLICT without overwriting DB
+    const conflictWrite = await writeHandler(
+      mainEv,
+      filePath,
+      '日记库旧草稿',
+      { expectedBaseLifeLog: '初始基线' },
+    );
+    expect(conflictWrite).toMatchObject({
+      success: false,
+      code: 'JOURNAL_CONFLICT',
+      writeConflict: {
+        kind: 'concurrent-edit',
+        date: targetDate,
+        latestContent: '外部先保存的新版',
+        latestUpdatedAt: '2026-03-18T12:05:00.000Z',
+      },
+    });
+    expect(journalsState.data.journals[targetDate].lifeLog).toBe('外部先保存的新版');
+
+    // 2) Stale updatedAt via upsert-entry -> JOURNAL_CONFLICT
+    const conflictUpsert = await upsertHandler(
+      mainEv,
+      {
+        date: targetDate,
+        lifeLog: '每日总结旧草稿',
+        expectedUpdatedAt: '2026-03-18T12:00:00.000Z',
+      },
+    );
+    expect(conflictUpsert).toMatchObject({
+      success: false,
+      code: 'JOURNAL_CONFLICT',
+    });
+    expect(journalsState.data.journals[targetDate].lifeLog).toBe('外部先保存的新版');
+
+    // 3) Metadata-only updatedAt change with matching content must NOT trigger conflict
+    const identicalRes = await upsertHandler(
+      mainEv,
+      {
+        date: targetDate,
+        lifeLog: '外部先保存的新版',
+        expectedUpdatedAt: '2026-03-18T12:00:00.000Z',
+      },
+    );
+    expect(identicalRes.success).toBe(true);
+
+    // 4) forceOverwrite: true succeeds and backs up overwritten version
+    const forcedRes = await writeHandler(
+      mainEv,
+      filePath,
+      '用户确认覆盖的新草稿',
+      { forceOverwrite: true },
+    );
+    expect(forcedRes.success).toBe(true);
+    expect(journalsState.data.journals[targetDate].lifeLog).toBe('用户确认覆盖的新草稿');
+
+    // 5) Explicit save-conflict-backup works
+    const backupRes = await backupHandler(
+      mainEv,
+      { date: targetDate, content: '被放弃的本地草稿' },
+    );
+    expect(backupRes.success).toBe(true);
+    expect(backupRes.backupPath).toContain('.conflicts');
   });
 });
