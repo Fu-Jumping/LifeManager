@@ -233,13 +233,13 @@ describe('Wave 2 Batch 2D - Focus Timer, Audio/Stop Guard & Dates/DST', () => {
       expect(isHabitDueOnDate(habit, '0050-01-05')).toBe(true);
     });
 
-    it('rejects year 9999 rollover past 9999 with isValid: false instead of 10001 or days:0/isToday:true', () => {
+    it('caps year 9999 rollover cleanly at year 9999 as valid past instead of overflowing to 10000/10001 (AUD-168, LM-143d)', () => {
       const nextTarget = resolveCountdownNextTarget('9999-12-31', {
         now: '9999-12-31T12:00:00',
         isAllDay: true,
         repeatYearly: true,
       });
-      // 9999-12-31 当天尚未过期仍有效；若已过 9999-12-31 需滚到 10000 年则必须无效
+      // 9999-12-31 当天尚未过期仍有效；跨年超过 9999 上限时停留在原 9999 年并按已过期显示，避免溢出为 10000/10001 或报错无效
       expect(nextTarget.year()).toBe(9999);
 
       const overflowMetrics = getCountdownMetrics(
@@ -253,13 +253,14 @@ describe('Wave 2 Batch 2D - Focus Timer, Audio/Stop Guard & Dates/DST', () => {
         expect(overflowMetrics.isToday).toBe(false);
       }
 
-      // 明确已过 9999-12-31（如 timed 9999-12-31 08:00 在 9999-12-31 12:00 之后）尝试跨年到 10000 年
+      // 明确已过 9999-12-31（如 timed 9999-12-31 08:00 在 9999-12-31 12:00 之后）无法再滚到 10000 年，停留在原 9999 年已过期态
       const rolledPast9999 = resolveCountdownNextTarget('9999-12-31 08:00:00', {
         now: '9999-12-31 12:00:00',
         isAllDay: false,
         repeatYearly: true,
       });
-      expect(rolledPast9999.isValid()).toBe(false);
+      expect(rolledPast9999.isValid()).toBe(true);
+      expect(rolledPast9999.year()).toBe(9999);
 
       const rolledMetrics = getCountdownMetrics(
         '9999-12-31 08:00:00',
@@ -268,9 +269,9 @@ describe('Wave 2 Batch 2D - Focus Timer, Audio/Stop Guard & Dates/DST', () => {
         0,
         true,
       );
-      expect(rolledMetrics.isValid).toBe(false);
-      expect(rolledMetrics.days).toBe(0);
-      expect(rolledMetrics.isToday).toBe(false);
+      expect(rolledMetrics.isValid).toBe(true);
+      expect(rolledMetrics.isPast).toBe(true);
+      expect(rolledMetrics.isToday).toBe(true);
     });
   });
 

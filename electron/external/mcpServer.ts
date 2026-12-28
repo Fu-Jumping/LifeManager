@@ -1286,13 +1286,100 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
         }
         if (uri === 'lifemanager://status/bridge') {
           const status = await deps.executor.getStatus();
+          const effectiveAllowedGroups = policyAccess.policy
+            ? intersectAllowedGroups(context.allowedGroups, policyAccess.policy.allowedGroups)
+            : context.allowedGroups;
+          const activeScope = intersectBridgeScope(
+            context.session
+              ? intersectBridgeScope(context.scope, context.session.requestedScope)
+              : context.scope,
+            policyAccess.policy?.scope ?? 'write_r2_trusted_snapshot',
+          );
+          const groupAllowed = (toolName: string): boolean => {
+            if (effectiveAllowedGroups === undefined) return true;
+            return effectiveAllowedGroups.some((group) => matchToolDomainGroup(toolName, group));
+          };
+          const sameClient = (ownerClientId?: string | null): boolean =>
+            Boolean(activeClientId && ownerClientId === activeClientId);
+          const callerPolicy =
+            activeClientId && status.clientPolicies && typeof status.clientPolicies === 'object'
+              ? status.clientPolicies[activeClientId as keyof typeof status.clientPolicies]
+              : undefined;
+          const redactedPolicies = callerPolicy && activeClientId
+            ? {
+                [activeClientId]: {
+                  clientId: callerPolicy.clientId,
+                  enabled: callerPolicy.enabled,
+                  scope: callerPolicy.scope,
+                  ...(callerPolicy.allowedGroups ? { allowedGroups: callerPolicy.allowedGroups } : {}),
+                  updatedAt: callerPolicy.updatedAt,
+                },
+              }
+            : {};
+          const rawLease = status.leaseState;
+          const redactedLease = {
+            mode: rawLease.mode,
+            leaseId: sameClient(rawLease.clientId) ? rawLease.leaseId : null,
+            batchId: sameClient(rawLease.clientId) ? rawLease.batchId : null,
+            clientId: sameClient(rawLease.clientId) ? rawLease.clientId : null,
+            readCountActive: rawLease.readCountActive,
+            deferredFocusCount: rawLease.deferredFocusCount,
+            ...(rawLease.expiresAt ? { expiresAt: rawLease.expiresAt } : {}),
+          };
+          const redactedBatches = (Array.isArray(status.recentBatches) ? status.recentBatches : [])
+            .filter((batch) => sameClient(batch.clientId))
+            .map((batch) => {
+              const safeEntries = (Array.isArray(batch.entries) ? batch.entries : [])
+                .filter((entry) => groupAllowed(entry.toolName))
+                .map((entry) => ({
+                  seq: entry.seq,
+                  toolName: entry.toolName,
+                  riskLevel: entry.riskLevel,
+                  summary: entry.summary,
+                  executedAt: entry.executedAt,
+                  ...(activeScope !== 'read' && entry.mutatedCollections
+                    ? { mutatedCollections: entry.mutatedCollections }
+                    : {}),
+                }));
+              return {
+                batchId: batch.batchId,
+                clientId: batch.clientId,
+                scope: batch.scope,
+                status: batch.status,
+                startedAt: batch.startedAt,
+                ...(batch.committedAt !== undefined ? { committedAt: batch.committedAt } : {}),
+                ...(batch.undoneAt !== undefined ? { undoneAt: batch.undoneAt } : {}),
+                summary: batch.summary,
+                hasFullSnapshot: batch.hasFullSnapshot,
+                entries: safeEntries,
+                affectedCollections: activeScope === 'read' ? [] : batch.affectedCollections,
+                affectedPaths: activeScope === 'read' ? [] : batch.affectedPaths,
+                undoAvailable: batch.undoAvailable,
+              };
+            });
+          const redactedAuditEntries = (
+            Array.isArray(status.recentAuditEntries) ? status.recentAuditEntries : []
+          ).filter((entry) => sameClient(entry.clientId) && groupAllowed(entry.toolName));
+          const redactedStatus = {
+            running: status.running,
+            mode: status.mode,
+            host: status.host,
+            port: status.port,
+            protocolVersion: status.protocolVersion,
+            startedAt: status.startedAt,
+            idleTimeoutMs: status.idleTimeoutMs,
+            leaseState: redactedLease,
+            clientPolicies: redactedPolicies,
+            recentBatches: redactedBatches,
+            recentAuditEntries: redactedAuditEntries,
+          };
           return {
             response: jsonRpcSuccess(rpcId, {
               contents: [
                 {
                   uri,
                   mimeType: 'application/json',
-                  text: JSON.stringify(status, null, 2),
+                  text: JSON.stringify(redactedStatus, null, 2),
                 },
               ],
             }),

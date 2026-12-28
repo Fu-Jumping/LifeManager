@@ -345,7 +345,12 @@ const createEphemeralPendingRunRepository = (
       }
       const next: AgentPendingRun = { ...hit, status: nextStatus, updatedAt: normalizeUtcIso(updatedAt) };
       if (nextStatus === 'rejected') {
-        store.delete(runId);
+        store.set(runId, {
+          ...next,
+          stateJson: '{}',
+          expectedVersions: [],
+        });
+        prune();
       } else {
         store.set(runId, next);
         prune();

@@ -62,7 +62,7 @@ export const isMarkdownFileName = (name: string): boolean => {
   return name.toLowerCase().endsWith('.md');
 };
 
-const isRelativePathOutside = (relativePath: string): boolean =>
+export const isRelativePathOutside = (relativePath: string): boolean =>
   relativePath === '..' || relativePath.startsWith(`..${path.sep}`) || path.isAbsolute(relativePath);
 
 const isPathWithinRoot = (targetPath: string, rootPath: string): boolean => {
@@ -424,13 +424,7 @@ export const mergeNotesMeta = (
       continue;
     }
 
-    const tags = Array.isArray(entry.tags)
-      ? entry.tags
-          .filter((tag): tag is string => typeof tag === 'string')
-          .map((tag) => tag.trim())
-          .filter(Boolean)
-          .slice(0, 20)
-      : [];
+    const tags = Array.isArray(entry.tags) ? dedupeNormalizedTags(entry.tags) : [];
     const starred = entry.starred === true;
     if (tags.length === 0 && !starred) {
       delete nextDocs[rawKey];

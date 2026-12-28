@@ -74,17 +74,9 @@ export const isWeeklyReflectionDue = (
   }
 
   if (schedule.lastPromptedDate && isValidCalendarDate(schedule.lastPromptedDate)) {
-    const futureDays = diffCalendarDaysUtc(today, schedule.lastPromptedDate);
-    if (futureDays === null || futureDays <= 7) {
-      if (schedule.lastPromptedDate >= today) {
-        return false;
-      }
-      const daysSinceLastPrompt = dayjs(today)
-        .startOf('day')
-        .diff(dayjs(schedule.lastPromptedDate).startOf('day'), 'day');
-      if (daysSinceLastPrompt < 7) {
-        return false;
-      }
+    const elapsedDays = diffCalendarDaysUtc(schedule.lastPromptedDate, today);
+    if (elapsedDays === null || (elapsedDays >= -7 && elapsedDays < 7)) {
+      return false;
     }
   }
 

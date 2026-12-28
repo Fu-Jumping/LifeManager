@@ -29,6 +29,7 @@ export interface ConversationSidebarProps {
   onTogglePinSession?: (session: AIChatSession) => void;
   onRequestDeleteSession?: (session: AIChatSession) => void;
   searchFocusSignal?: number;
+  dayStartHour?: number;
 }
 
 const isMacPlatform = (): boolean => (
@@ -48,6 +49,7 @@ export const ConversationSidebar = ({
   onTogglePinSession,
   onRequestDeleteSession,
   searchFocusSignal,
+  dayStartHour = 0,
 }: ConversationSidebarProps) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [editingSessionId, setEditingSessionId] = useState<string | null>(null);
@@ -57,7 +59,7 @@ export const ConversationSidebar = ({
   const renameSettledRef = useRef(false);
   const editingTitleRef = useRef('');
   const editingSessionRef = useRef<AIChatSession | null>(null);
-  const todayKey = useLogicalToday(0);
+  const todayKey = useLogicalToday(dayStartHour);
   const now = useMemo(() => {
     void todayKey;
     void sessions;
@@ -152,8 +154,8 @@ export const ConversationSidebar = ({
   }, [searchQuery, sessions]);
 
   const groups = useMemo(
-    () => groupConversationsByRecency(filteredSessions, now.toISOString()),
-    [filteredSessions, now],
+    () => groupConversationsByRecency(filteredSessions, now.toISOString(), dayStartHour),
+    [dayStartHour, filteredSessions, now],
   );
 
   return (
@@ -298,7 +300,7 @@ export const ConversationSidebar = ({
                               ) : null}
                               <span className="aiwb-sidebar__item-title">{displayTitle}</span>
                               <span className="aiwb-sidebar__item-time">
-                                {formatConversationTime(session.updatedAt || session.createdAt, now)}
+                                {formatConversationTime(session.updatedAt || session.createdAt, now, dayStartHour)}
                               </span>
                             </button>
                             {(onRenameSession || onTogglePinSession || onRequestDeleteSession) ? (

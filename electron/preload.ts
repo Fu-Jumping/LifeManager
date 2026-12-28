@@ -423,8 +423,6 @@ const mainElectronAPI: ElectronAPI = {
   aiSecretClear: () => ipcRenderer.invoke('ai-secret:clear'),
   // 联网搜索服务的独立密钥槽（与主 API key 同一加密机制）。
   aiSearchSecretReadStatus: () => ipcRenderer.invoke('ai-search-secret:status'),
-  aiSearchSecretRead: (): Promise<AISecretValueSnapshot> =>
-    ipcRenderer.invoke('ai-search-secret:read'),
   aiSearchSecretSave: (apiKey: string) => ipcRenderer.invoke('ai-search-secret:save', apiKey),
   aiSearchSecretClear: () => ipcRenderer.invoke('ai-search-secret:clear'),
   aiValidateConnection: (

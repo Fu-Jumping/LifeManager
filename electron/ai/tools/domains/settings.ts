@@ -4,7 +4,6 @@ import {
 } from '../../../../src/commands/waterModel';
 import { mergeSettingsPatch } from '../../../../src/shared/settings';
 import type { AppSettingsPatch } from '../../../../src/types';
-import { normalizeDayStartHour } from '../../../../src/utils/logicalDate';
 import { projectPublicSettings } from '../readTools';
 import { findSensitiveSettingsField, PUBLIC_SETTINGS_SECTIONS } from '../riskPolicy';
 import {
@@ -124,7 +123,11 @@ export const createSettingsWriteTools = (
           if (typeof rawPatch.general.username !== 'string') {
             return { ok: false, outcome: blockedOutcome('invalid_args', 'general.username 必须为字符串。', true) };
           }
-          g.username = rawPatch.general.username.trim();
+          const trimmedUsername = rawPatch.general.username.trim();
+          if (trimmedUsername.length > 64) {
+            return { ok: false, outcome: blockedOutcome('invalid_args', 'general.username 最多 64 个字符。', true) };
+          }
+          g.username = trimmedUsername;
         }
         if (rawPatch.general.theme !== undefined) {
           const validThemes = new Set(['emerald', 'sunrise', 'sunset', 'mist', 'sky', 'soil']);
@@ -143,6 +146,9 @@ export const createSettingsWriteTools = (
         if (rawPatch.general.signature !== undefined) {
           if (typeof rawPatch.general.signature !== 'string') {
             return { ok: false, outcome: blockedOutcome('invalid_args', 'general.signature 必须为字符串。', true) };
+          }
+          if (rawPatch.general.signature.length > 200) {
+            return { ok: false, outcome: blockedOutcome('invalid_args', 'general.signature 最多 200 个字符。', true) };
           }
           g.signature = rawPatch.general.signature;
         }
@@ -163,6 +169,9 @@ export const createSettingsWriteTools = (
             if (val !== undefined) {
               if (typeof val !== 'string') {
                 return { ok: false, outcome: blockedOutcome('invalid_args', `general.greetings.${slot} 必须为字符串。`, true) };
+              }
+              if (val.length > 120) {
+                return { ok: false, outcome: blockedOutcome('invalid_args', `general.greetings.${slot} 最多 120 个字符。`, true) };
               }
               safeGreetings[slot] = val;
             }
@@ -301,13 +310,19 @@ export const createSettingsWriteTools = (
           safeSchedule.dateSeparator = rawPatch.schedule.dateSeparator;
         }
         if (rawPatch.schedule.dayStartHour !== undefined) {
-          const rawHour = typeof rawPatch.schedule.dayStartHour === 'number'
-            ? rawPatch.schedule.dayStartHour
-            : Number(rawPatch.schedule.dayStartHour);
-          if (!Number.isFinite(rawHour)) {
-            return { ok: false, outcome: blockedOutcome('invalid_args', 'schedule.dayStartHour 必须为有效数字。', true) };
+          const rawHour = rawPatch.schedule.dayStartHour;
+          if (
+            typeof rawHour !== 'number'
+            || !Number.isInteger(rawHour)
+            || rawHour < 0
+            || rawHour > 12
+          ) {
+            return {
+              ok: false,
+              outcome: blockedOutcome('invalid_args', 'schedule.dayStartHour 必须为 0 到 12 之间的整数。', true),
+            };
           }
-          safeSchedule.dayStartHour = normalizeDayStartHour(rawHour);
+          safeSchedule.dayStartHour = rawHour;
         }
         if (Object.keys(safeSchedule).length > 0) safePatch.schedule = safeSchedule;
       }
@@ -434,6 +449,20 @@ export const createSettingsWriteTools = (
           if (rawDisplay.fontFamily !== undefined) {
             if (typeof rawDisplay.fontFamily !== 'string') {
               return { ok: false, outcome: blockedOutcome('invalid_args', 'focus.display.fontFamily 必须为字符串。', true) };
+            }
+            if (rawDisplay.fontFamily.length > 120) {
+              return { ok: false, outcome: blockedOutcome('invalid_args', 'focus.display.fontFamily 最多 120 个字符。', true) };
+            }
+            let hasControlChar = false;
+            for (let idx = 0; idx < rawDisplay.fontFamily.length; idx += 1) {
+              const code = rawDisplay.fontFamily.charCodeAt(idx);
+              if (code < 32 || code === 127) {
+                hasControlChar = true;
+                break;
+              }
+            }
+            if (hasControlChar) {
+              return { ok: false, outcome: blockedOutcome('invalid_args', 'focus.display.fontFamily 不能包含控制字符。', true) };
             }
             safeDisplay.fontFamily = rawDisplay.fontFamily;
           }

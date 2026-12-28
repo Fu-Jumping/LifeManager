@@ -86,6 +86,7 @@ const REARM_BOTTOM_THRESHOLD = 24;
 const KEYBOARD_RESIZE_STEP = 16;
 const KEYBOARD_RESIZE_STEP_FAST = 32;
 const NARROW_OVERLAY_MEDIA_QUERY = '(max-width: 760px)';
+const INSPECTOR_OVERLAY_MEDIA_QUERY = '(max-width: 959px)';
 const BOTH_OVERLAY_MAX_WIDTH = 760;
 const INSPECTOR_OVERLAY_MAX_WIDTH = 960;
 
@@ -93,6 +94,12 @@ const readNarrowOverlayMatches = (): boolean => (
   typeof window !== 'undefined'
   && typeof window.matchMedia === 'function'
   && window.matchMedia(NARROW_OVERLAY_MEDIA_QUERY).matches
+);
+
+const readInspectorOverlayMatches = (): boolean => (
+  typeof window !== 'undefined'
+  && typeof window.matchMedia === 'function'
+  && window.matchMedia(INSPECTOR_OVERLAY_MEDIA_QUERY).matches
 );
 
 /** 三段纸面工作台壳层——顶栏贯通全宽并预留右上角窗口控制安全距，下方左会话栏 + 中对话流 + 右工作台。 */
@@ -137,6 +144,7 @@ export const ChatShell = ({
   const [resizingSide, setResizingSide] = useState<ResizeSide | null>(null);
   const [bodyWidth, setBodyWidth] = useState<number>(0);
   const [isNarrowOverlay, setIsNarrowOverlay] = useState<boolean>(readNarrowOverlayMatches);
+  const [isInspectorOverlayMedia, setIsInspectorOverlayMedia] = useState<boolean>(readInspectorOverlayMatches);
 
   const isLeftVisible = Boolean(sidebar) && sidebarOpen;
 
@@ -151,7 +159,9 @@ export const ChatShell = ({
             : 'none'
         : isNarrowOverlay
           ? 'both'
-          : 'none';
+          : isInspectorOverlayMedia && isLeftVisible && inspectorOpen
+            ? 'inspector'
+            : 'none';
 
   const effectivePaneWidths =
     surfaceMode === 'drawer' || overlayMode === 'both'
@@ -182,17 +192,30 @@ export const ChatShell = ({
       return;
     }
     const mql = window.matchMedia(NARROW_OVERLAY_MEDIA_QUERY);
+    const inspectorMql = window.matchMedia(INSPECTOR_OVERLAY_MEDIA_QUERY);
     const syncOverlay = (event?: MediaQueryListEvent) => {
       setIsNarrowOverlay(typeof event?.matches === 'boolean' ? event.matches : mql.matches);
     };
+    const syncInspectorOverlay = (event?: MediaQueryListEvent) => {
+      setIsInspectorOverlayMedia(typeof event?.matches === 'boolean' ? event.matches : inspectorMql.matches);
+    };
     syncOverlay();
+    syncInspectorOverlay();
     if (typeof mql.addEventListener === 'function') {
       mql.addEventListener('change', syncOverlay);
-      return () => mql.removeEventListener('change', syncOverlay);
+      inspectorMql.addEventListener?.('change', syncInspectorOverlay);
+      return () => {
+        mql.removeEventListener('change', syncOverlay);
+        inspectorMql.removeEventListener?.('change', syncInspectorOverlay);
+      };
     }
     if (typeof mql.addListener === 'function') {
       mql.addListener(syncOverlay);
-      return () => mql.removeListener(syncOverlay);
+      inspectorMql.addListener?.(syncInspectorOverlay);
+      return () => {
+        mql.removeListener(syncOverlay);
+        inspectorMql.removeListener?.(syncInspectorOverlay);
+      };
     }
     return undefined;
   }, []);

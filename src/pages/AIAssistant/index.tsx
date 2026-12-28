@@ -1184,6 +1184,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             activeSessionId={sessionStore.activeSession?.id ?? null}
             busy={localSurfaceBusy}
             searchFocusSignal={chrome.searchFocusSignal}
+            dayStartHour={dayStartHour}
             onSelectSession={(session) => {
               const flushed = composerHandleRef.current?.flushDraft();
               void sessionStore.handleSelectConversation(

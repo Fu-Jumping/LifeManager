@@ -1749,8 +1749,17 @@ describe('writeTools', () => {
       );
       expect(sensitiveReject).toMatchObject({ kind: 'blocked', code: 'permission_denied' });
 
+      const invalidDayStartCases = [18, -1, 4.5, '4', true];
+      for (const badHour of invalidDayStartCases) {
+        const badRes = await getTool('settings.update_public').execute(
+          { patch: { schedule: { dayStartHour: badHour } } },
+          bypassCtx,
+        );
+        expect(badRes).toMatchObject({ kind: 'blocked', code: 'invalid_args' });
+      }
+
       const publicSettingsOk = await getTool('settings.update_public').execute(
-        { patch: { general: { username: '阿满' }, schedule: { dayStartHour: 18 } } },
+        { patch: { general: { username: '阿满' }, schedule: { dayStartHour: 12 } } },
         bypassCtx,
       );
       expect(publicSettingsOk.kind).toBe('ok');

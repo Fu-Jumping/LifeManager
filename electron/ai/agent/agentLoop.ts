@@ -13,6 +13,7 @@ import type {
 } from '../../../src/types/aiAgent';
 import type { AgentMessage } from '../agentToolTypes';
 import { createProviderRegistry } from '../providerRegistry';
+import { escapeMemoryPromptControlTags } from '../memory/memoryGuards';
 import { AI_RUN_CANCELLED_MESSAGE, withRunCancellation } from '../runCancellation';
 import { clearAIStreamSettledRun } from '../streamBridge';
 import { analyzeTier0Perception } from './tier0Perception';
@@ -82,22 +83,24 @@ export const formatAttachedLocalRefsTailContext = (
   if (!Array.isArray(refs) || refs.length === 0) {
     return '';
   }
+  const sanitizeRefField = (raw: string, maxLen: number): string =>
+    escapeMemoryPromptControlTags(truncateUtf16Safe(raw.replace(/[\r\n]+/g, ' ').replace(/\s+/g, ' '), maxLen));
   const safeRefs = refs.slice(0, MAX_ATTACHED_LOCAL_REFS) as readonly AIAttachedLocalRef[];
   const lines: string[] = [];
   for (const ref of safeRefs) {
     if (!ref || typeof ref !== 'object') continue;
-    const title = truncateUtf16Safe(normalizeOptionalString(ref.title), 80);
+    const title = sanitizeRefField(normalizeOptionalString(ref.title), 80);
     if (!title) continue;
     const kindLabel = Object.prototype.hasOwnProperty.call(ATTACHED_REF_KIND_LABELS, ref.kind)
       ? ATTACHED_REF_KIND_LABELS[ref.kind]
       : '资料';
     const metaParts: string[] = [];
-    const subtitle = truncateUtf16Safe(normalizeOptionalString(ref.subtitle), 80);
-    const date = truncateUtf16Safe(normalizeOptionalString(ref.date), 24);
+    const subtitle = sanitizeRefField(normalizeOptionalString(ref.subtitle), 80);
+    const date = sanitizeRefField(normalizeOptionalString(ref.date), 24);
     if (date) metaParts.push(date);
     if (subtitle) metaParts.push(subtitle);
     const head = `- [${kindLabel}] ${title}${metaParts.length > 0 ? `（${metaParts.join(' · ')}）` : ''}`;
-    const excerpt = truncateUtf16Safe(normalizeOptionalString(ref.excerpt).replace(/\s+/g, ' '), 240);
+    const excerpt = sanitizeRefField(normalizeOptionalString(ref.excerpt), 240);
     lines.push(excerpt ? `${head}：${excerpt}` : head);
   }
   if (lines.length === 0) {

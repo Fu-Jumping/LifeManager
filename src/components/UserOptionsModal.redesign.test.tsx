@@ -656,7 +656,7 @@ describe('UserOptionsModal redesign behaviors', () => {
     (window as { electronAPI?: unknown }).electronAPI = {
       getAppVersion: vi.fn(async () => '2.3.0'),
       aiWebSearchReadConfig: vi.fn(async () => ({ enabled: false, provider: 'tavily', endpoint: '' })),
-      aiSearchSecretRead: vi.fn(async () => ({ apiKey: null, status: { hasKey: false, storageMode: 'safe-storage', canPersist: true, secretVersion: 0 } })),
+      aiSearchSecretReadStatus: vi.fn(async () => ({ hasKey: false, storageMode: 'safe-storage', canPersist: true, secretVersion: 0 })),
       aiWebSearchSaveConfig,
     };
 

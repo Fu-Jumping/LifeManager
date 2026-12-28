@@ -35,7 +35,6 @@ export const userOptionsAiSettingsMocks = {
     endpoint: string;
   }>>(),
   aiWebSearchSaveConfig: vi.fn<(config: unknown) => Promise<unknown>>(),
-  aiSearchSecretRead: vi.fn<() => Promise<AISecretValueSnapshot>>(),
   aiSearchSecretReadStatus: vi.fn<() => Promise<AISecretStatus>>(),
   aiSearchSecretSave: vi.fn<(value: string) => Promise<AISecretStatus>>(),
   aiSearchSecretClear: vi.fn<() => Promise<AISecretStatus>>(),
@@ -127,7 +126,6 @@ export const resetUserOptionsAiSettingsMocks = () => {
     aiListModels,
     aiWebSearchReadConfig,
     aiWebSearchSaveConfig,
-    aiSearchSecretRead,
     aiSearchSecretReadStatus,
     aiSearchSecretSave,
     aiSearchSecretClear,
@@ -173,9 +171,6 @@ export const resetUserOptionsAiSettingsMocks = () => {
   aiWebSearchSaveConfig.mockReset();
   aiWebSearchSaveConfig.mockImplementation(async (config) => config);
 
-  aiSearchSecretRead.mockReset();
-  aiSearchSecretRead.mockResolvedValue(createSecretSnapshot());
-
   aiSearchSecretReadStatus.mockReset();
   aiSearchSecretReadStatus.mockResolvedValue(createSecretStatus());
 
@@ -206,7 +201,6 @@ export const resetUserOptionsAiSettingsMocks = () => {
     aiWebSearchReadConfig,
     aiWebSearchSaveConfig,
     aiSearchSecretReadStatus,
-    aiSearchSecretRead,
     aiSearchSecretSave,
     aiSearchSecretClear,
   };

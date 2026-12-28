@@ -27,7 +27,7 @@ import {
 } from '../Notes/components/Editor/notesEditorDisplayMode';
 import NotesOutlineRail from '../Notes/components/Outline/NotesOutlineRail';
 import { scrollToOutlineHeading, type NotesOutlineItem } from '../Notes/utils/outline';
-import { getBasename, getDirname, getPathSeparator, isDescendantPath, isSamePath } from '../Notes/utils/path';
+import { getBasename, getDirname, getPathSeparator, isDescendantPath, isSamePath, normalizePathKey } from '../Notes/utils/path';
 import { useJournalLibrary } from './hooks/useJournalLibrary';
 import { useTransientScrollbar } from '../../hooks/useTransientScrollbar';
 import { hasVisibleAntdOverlay } from '../focus-timer/useFocusZenAndShortcuts';
@@ -74,13 +74,16 @@ const treeContainsFileName = (nodes: FileNode[], fileName: string): boolean => {
   return false;
 };
 
-const filterTreeByPaths = (nodes: FileNode[], paths: Set<string>): FileNode[] => (
-  nodes.flatMap((node) => {
-    if (node.isLeaf) return paths.has(node.key) ? [node] : [];
-    const children = filterTreeByPaths(node.children ?? [], paths);
-    return children.length ? [{ ...node, children }] : [];
-  })
-);
+const filterTreeByPaths = (nodes: FileNode[], paths: Set<string>): FileNode[] => {
+  const normalizedPaths = new Set(Array.from(paths, (item) => normalizePathKey(item)));
+  const visit = (items: FileNode[]): FileNode[] =>
+    items.flatMap((node) => {
+      if (node.isLeaf) return normalizedPaths.has(normalizePathKey(node.key)) ? [node] : [];
+      const children = visit(node.children ?? []);
+      return children.length ? [{ ...node, children }] : [];
+    });
+  return visit(nodes);
+};
 
 const filterTreeByPredicate = (nodes: FileNode[], predicate: (path: string) => boolean): FileNode[] => (
   nodes.flatMap((node) => {

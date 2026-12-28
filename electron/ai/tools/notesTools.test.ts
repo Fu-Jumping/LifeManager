@@ -367,14 +367,14 @@ describe('notesTools (real fs + os.tmpdir + FTS5)', () => {
       expect(data.results.map((r) => r.relativePath)).toContain('projects/thesis-outline.md');
     }
 
-    // 3) 多词 FTS LIKE 回退路径：当 FTS MATCH 返回 0 条且 fallbackTerms >= 2 时，仍可在 FTS 表中通过 LIKE 召回
+    // 3) 多词 FTS LIKE 回退路径：当未预分词导致 FTS MATCH 返回 0 条且全部关键词均存在时，仍可在 FTS 表中通过严格 AND-LIKE 召回
     db!.prepare(
       'INSERT INTO "fts_notes" (note_path, content_hash, title, segmented_text, tags_text) VALUES (?, ?, ?, ?, ?)',
     ).run(
       'projects/thesis-outline.md',
       'hash-like-fallback',
       'thesis-outline',
-      '毕业论文开题提纲采用中文预分词方法与排序检索',
+      '毕业论文开题提纲采用中文预分词与BM25方法排序检索',
       '',
     );
     const likeFallbackFtsRes = await bus.executeToolCall(

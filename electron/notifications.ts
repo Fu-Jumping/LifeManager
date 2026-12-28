@@ -288,7 +288,7 @@ export const createNotificationManager = (options: NotificationManagerOptions) =
       : undefined;
     const status: FocusSessionReminderPayload['status'] = payload.isRunning === true
       ? 'running'
-      : (payload.isRunning === false && payload.elapsedMs === 0 && payload.startedAtMs === null ? 'idle' : 'paused');
+      : (payload.isRunning === false && safeElapsed === 0 && safeStartedAt === null ? 'idle' : 'paused');
     tickFocusReminder({
       status,
       startedAtMs: safeStartedAt,

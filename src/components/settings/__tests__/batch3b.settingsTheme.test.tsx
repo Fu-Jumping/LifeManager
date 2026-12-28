@@ -132,8 +132,8 @@ describe('Batch 3B AUD-219, AUD-257, AUD-270, AUD-281, AUD-298 (settings): Setti
         provider: 'tavily',
         endpoint: '',
       }),
-      aiSearchSecretRead: vi.fn().mockResolvedValue({
-        apiKey: '',
+      aiSearchSecretReadStatus: vi.fn().mockResolvedValue({
+        hasKey: false,
       }),
       setAIWebSearchConfig: vi.fn().mockResolvedValue({ success: true }),
       setAIWebSearchKey: vi.fn().mockResolvedValue({ success: true, hasKey: true }),

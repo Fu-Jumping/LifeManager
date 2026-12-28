@@ -1252,7 +1252,6 @@ export const useFileSystem = () => {
       const flushed = await flushPendingSave('delete');
       if (!flushed) return { success: false };
 
-      const wasActiveAffected = Boolean(activeFileRef.current && isWithinPrefix(activeFileRef.current, folderPath));
       const res = await api.deleteFolderKeepNotes(folderPath);
       if (!res.success) {
         message.error(toAppUserFriendlyError(res.error, '删除文件夹失败'));
@@ -1263,9 +1262,7 @@ export const useFileSystem = () => {
       openRequestIdRef.current += 1;
       openingTargetPathRef.current = null;
       pendingSwitchTargetRef.current = null;
-      if (wasActiveAffected) {
-        clearSelectionForPrefix(folderPath);
-      }
+      clearSelectionForPrefix(folderPath);
       await loadTreeNodes();
       return {
         success: true,

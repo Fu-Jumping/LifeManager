@@ -483,10 +483,6 @@ export const setupAiSecretStore = (): void => {
     assertMainWindowSender(event, 'ai-search-secret:status');
     return aiSecretStore?.readSearchApiKeySnapshot().status;
   });
-  ipcMain.handle('ai-search-secret:read', (event) => {
-    assertMainWindowSender(event, 'ai-search-secret:read');
-    return aiSecretStore?.readSearchApiKeySnapshot();
-  });
   ipcMain.handle('ai-search-secret:save', (event, apiKey: string) => {
     assertMainWindowSender(event, 'ai-search-secret:save');
     return aiSecretStore?.saveSearchApiKey(apiKey);

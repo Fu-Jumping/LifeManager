@@ -182,11 +182,11 @@ const parseArgv = (argv: readonly string[]): ParsedCliArgs => {
     }
 
     const next = argv[i + 1];
-    if (next !== undefined && !next.startsWith('--')) {
+    if (next !== undefined && next !== '--' && !next.startsWith('--')) {
       flags.set(key, next);
       i += 1;
     } else {
-      flags.set(key, true);
+      flagErrors.push(`选项 --${key} 缺少参数值（若值以 -- 开头，请使用 --${key}=<值>）`);
     }
   }
 

@@ -1906,7 +1906,10 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
       cur.sessionStore.updateMessages((current) =>
         current.filter((m) => m.id !== optimisticId && m.id !== assistantMessageId));
       if (clearedComposer) {
-        cur.sessionStore.setComposerText(text);
+        const liveStore = latestRef.current.sessionStore;
+        if (liveStore.getSnapshot().state.composerText.length === 0) {
+          liveStore.setComposerText(rawText);
+        }
         sendOptions?.onRestoreAttachments?.();
       }
       cur.onWriteFeedback({
@@ -2722,7 +2725,7 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
           allowDuringClarificationSubmit: true,
           initialClarifications: nextStates,
           onFollowUpOutcome: (outcome) => {
-            if (outcome !== 'failed' && outcome !== 'cancelled') {
+            if (outcome !== 'failed') {
               return;
             }
             const afterSnap = latestRef.current.sessionStore.getSnapshot();

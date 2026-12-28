@@ -1,7 +1,9 @@
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { atomicWriteFileSafe } from './external/atomicFile';
+import { isSensitiveMediaPath, isUncOrNetworkPath } from './mediaAccess';
 
 export type SaveImageResult = {
   canceled: boolean;
@@ -45,6 +47,9 @@ export const normalizeImageExportDir = (
     return '';
   }
   const trimmed = defaultPath.trim();
+  if (trimmed.includes('\0') || isUncOrNetworkPath(trimmed)) {
+    return '';
+  }
   if (/^[a-zA-Z]:$/.test(trimmed)) {
     return `${trimmed}\\`;
   }
@@ -273,25 +278,47 @@ const enqueueSaveImage = <T>(task: () => Promise<T>): Promise<T> => {
   return next;
 };
 
+const isBlockedExportDirectory = (
+  candidateDir: string,
+  userDataDir?: string,
+): boolean => {
+  if (!candidateDir || candidateDir.includes('\0') || isUncOrNetworkPath(candidateDir)) {
+    return true;
+  }
+  if (process.platform !== 'win32') {
+    const tmpRoot = path.resolve(os.tmpdir());
+    const relToTmp = path.relative(tmpRoot, path.resolve(candidateDir));
+    if (relToTmp === '' || (relToTmp !== '..' && !relToTmp.startsWith(`..${path.sep}`) && !path.isAbsolute(relToTmp))) {
+      return false;
+    }
+  }
+  return isSensitiveMediaPath(candidateDir, {
+    userDataDir,
+    allowUserDataMediaSubdir: false,
+  });
+};
+
 export const saveImageToDefaultPath = ({
   data,
   fileName,
   defaultPath,
+  userDataDir,
 }: {
   data: string;
   fileName: string;
   defaultPath: string;
+  userDataDir?: string;
 }): Promise<SaveImageResult> => enqueueSaveImage(async () => {
   const dir = normalizeImageExportDir(defaultPath, { treatAsDirectory: true });
-  if (!dir) {
-    const errorMessage = '导出路径必须是有效的绝对文件夹路径，请重新设置后重试';
+  if (!dir || isBlockedExportDirectory(dir, userDataDir)) {
+    const errorMessage = '导出路径必须是有效的绝对文件夹路径，且不能指向系统或应用内部目录，请重新设置后重试';
     return {
       canceled: true,
       success: false,
       error: errorMessage,
       errorCode: 'INVALID_EXPORT_DIR',
       errorMessage,
-      normalizedDir: '',
+      normalizedDir: dir && !isBlockedExportDirectory(dir, userDataDir) ? dir : '',
     };
   }
 
@@ -324,6 +351,31 @@ export const saveImageToDefaultPath = ({
       success: false,
       error: errorMessage,
       errorCode: 'ENOTDIR',
+      errorMessage,
+      normalizedDir: dir,
+    };
+  }
+
+  try {
+    const realDir = await fs.promises.realpath(dir);
+    if (isBlockedExportDirectory(realDir, userDataDir)) {
+      const errorMessage = '导出路径指向系统或应用内部目录，已拒绝写入';
+      return {
+        canceled: true,
+        success: false,
+        error: errorMessage,
+        errorCode: 'INVALID_EXPORT_DIR',
+        errorMessage,
+        normalizedDir: '',
+      };
+    }
+  } catch {
+    const errorMessage = '导出路径不可访问，请重新设置后重试';
+    return {
+      canceled: true,
+      success: false,
+      error: errorMessage,
+      errorCode: 'STAT_FAILED',
       errorMessage,
       normalizedDir: dir,
     };

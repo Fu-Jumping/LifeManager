@@ -1,5 +1,6 @@
 import { truncateUtf16Safe } from '../../shared/textTruncate';
 import type { AIChatSession } from '../../types/ai';
+import { diffCalendarDaysUtc, formatLogicalDate } from '../../utils/logicalDate';
 
 /* 会话侧边栏的纯函数与本地偏好读写。
    列表按 ChatGPT 式时间分组展示；折叠状态与「上次会话」指针存 localStorage
@@ -56,16 +57,26 @@ const parseIsoDate = (value: string): Date | null => {
 
 const pad2 = (value: number): string => String(value).padStart(2, '0');
 
+const computeLogicalDayDiff = (date: Date, now: Date, dayStartHour = 0): number => {
+  const fromYmd = formatLogicalDate(date, dayStartHour);
+  const toYmd = formatLogicalDate(now, dayStartHour);
+  const diff = diffCalendarDaysUtc(fromYmd, toYmd);
+  if (diff !== null) {
+    return diff;
+  }
+  return Math.round(
+    (startOfDay(now).getTime() - startOfDay(date).getTime()) / 86_400_000,
+  );
+};
+
 /** 条目右侧时间：今天(含时钟回拨的未来时刻) HH:mm / 昨天 / 今年 M月D日 / 跨年完整日期。 */
-export const formatConversationTime = (iso: string, now: Date): string => {
+export const formatConversationTime = (iso: string, now: Date, dayStartHour = 0): string => {
   const date = parseIsoDate(iso);
   if (!date) {
     return '';
   }
 
-  const dayDiff = Math.round(
-    (startOfDay(now).getTime() - startOfDay(date).getTime()) / 86_400_000,
-  );
+  const dayDiff = computeLogicalDayDiff(date, now, dayStartHour);
   if (dayDiff === 0) {
     return `${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
   }
@@ -85,7 +96,11 @@ export const formatConversationTime = (iso: string, now: Date): string => {
   return `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日`;
 };
 
-const resolveConversationGroupKey = (session: AIChatSession, now: Date): ConversationGroup['key'] | null => {
+const resolveConversationGroupKey = (
+  session: AIChatSession,
+  now: Date,
+  dayStartHour = 0,
+): ConversationGroup['key'] | null => {
   if (session.pinned === true) {
     return 'pinned';
   }
@@ -95,9 +110,7 @@ const resolveConversationGroupKey = (session: AIChatSession, now: Date): Convers
     return 'earlier';
   }
 
-  const dayDiff = Math.round(
-    (startOfDay(now).getTime() - startOfDay(date).getTime()) / 86_400_000,
-  );
+  const dayDiff = computeLogicalDayDiff(date, now, dayStartHour);
   if (dayDiff <= 0) {
     return 'today';
   }
@@ -140,6 +153,7 @@ const comparePinnedSessionDesc = (left: AIChatSession, right: AIChatSession): nu
 export const groupConversationsByRecency = (
   sessions: AIChatSession[],
   nowIso: string,
+  dayStartHour = 0,
 ): ConversationGroup[] => {
   const now = parseIsoDate(nowIso) ?? new Date();
   const buckets = new Map<ConversationGroup['key'], AIChatSession[]>(
@@ -147,7 +161,7 @@ export const groupConversationsByRecency = (
   );
 
   for (const session of sessions) {
-    const key = resolveConversationGroupKey(session, now);
+    const key = resolveConversationGroupKey(session, now, dayStartHour);
     if (key) {
       buckets.get(key)!.push(session);
     }

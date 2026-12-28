@@ -485,7 +485,6 @@ export interface ElectronAPI {
   ) => Promise<AISecretStatus>;
   aiSecretClear?: () => Promise<AISecretStatus>;
   aiSearchSecretReadStatus?: () => Promise<AISecretStatus>;
-  aiSearchSecretRead?: () => Promise<AISecretValueSnapshot>;
   aiSearchSecretSave?: (apiKey: string) => Promise<AISecretStatus>;
   aiSearchSecretClear?: () => Promise<AISecretStatus>;
   aiValidateConnection?: (

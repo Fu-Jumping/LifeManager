@@ -84,6 +84,18 @@ const TOOLTIP_CONTENT_STYLE = {
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
+const FORBIDDEN_MINI_CHART_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const MAX_MINI_CHART_TITLE_LENGTH = 120;
+const MAX_MINI_CHART_SUBTITLE_LENGTH = 240;
+const MAX_MINI_CHART_KEY_LENGTH = 64;
+const MAX_MINI_CHART_LABEL_LENGTH = 64;
+const MAX_MINI_CHART_COLOR_LENGTH = 64;
+const MAX_MINI_CHART_UNIT_LENGTH = 24;
+const MAX_MINI_CHART_CELL_STRING_LENGTH = 120;
+const MAX_MINI_CHART_ROW_KEYS = 32;
+const MAX_MINI_CHART_ABS_VALUE = 1e12;
+const MAX_MINI_CHART_SAMPLE_DAYS = 36500;
+
 const parseSeriesItem = (item: unknown): AgentMiniChartSeries | null => {
   if (!isPlainObject(item)) {
     return null;
@@ -91,7 +103,15 @@ const parseSeriesItem = (item: unknown): AgentMiniChartSeries | null => {
   if (typeof item.key !== 'string' || item.key.trim().length === 0) {
     return null;
   }
+  const trimmedKey = item.key.trim();
+  if (trimmedKey.length > MAX_MINI_CHART_KEY_LENGTH || FORBIDDEN_MINI_CHART_KEYS.has(trimmedKey)) {
+    return null;
+  }
   if (typeof item.label !== 'string' || item.label.trim().length === 0) {
+    return null;
+  }
+  const trimmedLabel = item.label.trim();
+  if (trimmedLabel.length > MAX_MINI_CHART_LABEL_LENGTH) {
     return null;
   }
   if (item.color !== undefined && item.color !== null && typeof item.color !== 'string') {
@@ -102,20 +122,24 @@ const parseSeriesItem = (item: unknown): AgentMiniChartSeries | null => {
   }
 
   const normalized: AgentMiniChartSeries = {
-    key: item.key.trim(),
-    label: item.label.trim(),
+    key: trimmedKey,
+    label: trimmedLabel,
   };
 
   if (typeof item.color === 'string' && item.color.trim().length > 0) {
     const trimmedColor = item.color.trim();
-    if (!SAFE_COLOR_PATTERN.test(trimmedColor)) {
+    if (trimmedColor.length > MAX_MINI_CHART_COLOR_LENGTH || !SAFE_COLOR_PATTERN.test(trimmedColor)) {
       return null;
     }
     normalized.color = trimmedColor;
   }
 
   if (typeof item.unit === 'string' && item.unit.trim().length > 0) {
-    normalized.unit = item.unit.trim();
+    const trimmedUnit = item.unit.trim();
+    if (trimmedUnit.length > MAX_MINI_CHART_UNIT_LENGTH) {
+      return null;
+    }
+    normalized.unit = trimmedUnit;
   }
 
   return normalized;
@@ -129,24 +153,34 @@ const parseDataRecord = (
     return null;
   }
 
+  const entries = Object.entries(row);
+  if (entries.length > MAX_MINI_CHART_ROW_KEYS) {
+    return null;
+  }
   const normalized: Record<string, string | number | null> = {};
-  for (const [key, value] of Object.entries(row)) {
-    if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
+  for (const [key, value] of entries) {
+    if (FORBIDDEN_MINI_CHART_KEYS.has(key)) {
       continue;
+    }
+    if (key.length > MAX_MINI_CHART_KEY_LENGTH) {
+      return null;
     }
     if (seriesKeys.has(key)) {
       if (value === undefined) {
         continue;
       }
-      if (value === null || (typeof value === 'number' && Number.isFinite(value))) {
+      if (
+        value === null
+        || (typeof value === 'number' && Number.isFinite(value) && Math.abs(value) <= MAX_MINI_CHART_ABS_VALUE)
+      ) {
         normalized[key] = value;
       } else {
         return null;
       }
     } else if (
       value === null
-      || typeof value === 'string'
-      || (typeof value === 'number' && Number.isFinite(value))
+      || (typeof value === 'string' && value.length <= MAX_MINI_CHART_CELL_STRING_LENGTH)
+      || (typeof value === 'number' && Number.isFinite(value) && Math.abs(value) <= MAX_MINI_CHART_ABS_VALUE)
     ) {
       normalized[key] = value;
     } else {
@@ -179,7 +213,11 @@ export const parseAgentMiniChartSpec = (
     return null;
   }
 
-  if (typeof parsed.title !== 'string' || parsed.title.trim().length === 0) {
+  if (
+    typeof parsed.title !== 'string'
+    || parsed.title.trim().length === 0
+    || parsed.title.trim().length > MAX_MINI_CHART_TITLE_LENGTH
+  ) {
     return null;
   }
 
@@ -194,7 +232,7 @@ export const parseAgentMiniChartSpec = (
   if (
     parsed.subtitle !== undefined
     && parsed.subtitle !== null
-    && typeof parsed.subtitle !== 'string'
+    && (typeof parsed.subtitle !== 'string' || parsed.subtitle.trim().length > MAX_MINI_CHART_SUBTITLE_LENGTH)
   ) {
     return null;
   }
@@ -206,6 +244,7 @@ export const parseAgentMiniChartSpec = (
       typeof parsed.sampleDays !== 'number'
       || !Number.isFinite(parsed.sampleDays)
       || parsed.sampleDays < 0
+      || parsed.sampleDays > MAX_MINI_CHART_SAMPLE_DAYS
     )
   ) {
     return null;
@@ -220,6 +259,9 @@ export const parseAgentMiniChartSpec = (
   }
 
   const trimmedXKey = parsed.xKey.trim();
+  if (trimmedXKey.length > MAX_MINI_CHART_KEY_LENGTH || FORBIDDEN_MINI_CHART_KEYS.has(trimmedXKey)) {
+    return null;
+  }
   const series: AgentMiniChartSeries[] = [];
   const seriesKeys = new Set<string>();
   for (const rawSeries of parsed.series) {

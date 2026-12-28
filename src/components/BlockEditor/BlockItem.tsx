@@ -796,7 +796,14 @@ const BlockItem: React.FC<BlockItemProps> = ({
 
     if (href.startsWith('#')) {
       e.preventDefault();
-      const targetSlug = decodeURIComponent(href.slice(1)).trim().toLowerCase();
+      const rawSlug = href.slice(1);
+      let decodedSlug = rawSlug;
+      try {
+        decodedSlug = decodeURIComponent(rawSlug);
+      } catch {
+        decodedSlug = rawSlug;
+      }
+      const targetSlug = decodedSlug.trim().toLowerCase();
       if (!targetSlug) return;
       const root = anchor.closest('.block-editor-content');
       if (!root) return;

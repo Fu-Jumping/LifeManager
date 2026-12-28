@@ -58,6 +58,7 @@ import {
   createNotesError,
   decodeUtfTextBuffer,
   isMarkdownFileName,
+  isRelativePathOutside,
   mergeNotesMeta,
   migrateNotesMetaOnPathChange,
   normalizeNotesMeta,
@@ -93,6 +94,7 @@ export {
   createNotesError,
   decodeUtfTextBuffer,
   isMarkdownFileName,
+  isRelativePathOutside,
   mergeNotesMeta,
   migrateNotesMetaOnPathChange,
   normalizeNotesMeta,
@@ -292,7 +294,7 @@ const getUndoEntryDir = (root: string, token: string): string => {
   const trashRoot = path.resolve(getUndoTrashRoot(root));
   const entryDir = path.resolve(trashRoot, token.trim());
   const rel = path.relative(trashRoot, entryDir);
-  if (!rel || rel.startsWith('..') || path.isAbsolute(rel) || rel.includes(path.sep)) {
+  if (!rel || isRelativePathOutside(rel) || rel.includes(path.sep)) {
     throw createNotesError('INVALID_PATH', '无效的撤回凭据');
   }
   return entryDir;
@@ -347,7 +349,7 @@ const copyPathNoSymlinks = async (
     return false;
   }
   const relCheck = path.relative(realBoundaryRoot, realSource);
-  if (relCheck.startsWith('..') || path.isAbsolute(relCheck)) {
+  if (isRelativePathOutside(relCheck)) {
     return false;
   }
 
@@ -2137,8 +2139,7 @@ export const setupNotesHandlers = (options?: SetupNotesHandlersOptions) => {
         const entryRelToTrash = path.relative(realTrashRoot, realEntryDir);
         if (
           !entryRelToTrash
-          || entryRelToTrash.startsWith('..')
-          || path.isAbsolute(entryRelToTrash)
+          || isRelativePathOutside(entryRelToTrash)
           || entryRelToTrash.includes(path.sep)
         ) {
           throw createNotesError('INVALID_PATH', '撤回暂存目录越界，已拒绝恢复');
@@ -2177,7 +2178,7 @@ export const setupNotesHandlers = (options?: SetupNotesHandlersOptions) => {
             throw createNotesError('NOTE_TARGET_MISSING', '撤回暂存文件已丢失，无法恢复');
           }
           const payloadRelToEntry = path.relative(realEntryDir, realPayload);
-          if (!payloadRelToEntry || payloadRelToEntry.startsWith('..') || path.isAbsolute(payloadRelToEntry)) {
+          if (!payloadRelToEntry || isRelativePathOutside(payloadRelToEntry)) {
             throw createNotesError('INVALID_PATH', '撤回暂存文件越界，已拒绝恢复');
           }
 
@@ -3013,7 +3014,7 @@ export const setupNotesHandlers = (options?: SetupNotesHandlersOptions) => {
       };
       const isEqualOrInside = (child: string, parent: string): boolean => {
         const rel = path.relative(normalizeForOverlap(parent), normalizeForOverlap(child));
-        return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+        return rel === '' || !isRelativePathOutside(rel);
       };
       if (isEqualOrInside(resolvedRoot, journalRoot) || isEqualOrInside(journalRoot, resolvedRoot)) {
         throw createNotesError('INVALID_PATH', '笔记目录不能与日记库目录相同或互相包含');

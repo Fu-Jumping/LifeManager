@@ -231,3 +231,11 @@ Markdown 文件只是镜像层，由 `electron/journalLibrary.ts` 负责：
   - `notes:write-file`、`journal-library:write-file`、`journal-library:upsert-entry` 增加字符串类型与 20 MB 写入上限校验；`notes:set-root` 阻断驱动器根、敏感系统目录及与日记库互相嵌套并广播变更；`onMirrorConflicts` 主动向日记库前端推送备份恢复/启动期产生的镜像冲突提醒。
   - `electron/shared/notesFsCore.ts` 增加按规范化 `rootPath` 隔离的元数据串行队列，供 `notes.ts`、`notesTools.ts`、`notesUndo.ts` 共用；`notesUndo.ts` 全部改为 `writeMergedNotesMetaToRoot` 局部合并，并移除多处 `cleanupNotesMetaOnDelete` / `migrateNotesMetaOnPathChange` 之后的冗余全量重写；受控回收目录 `.lifemanager/trash` 在建目录与移动前执行 `assertNoSymlinkSegments` + `isWithinRealRoot` 真实路径校验。
   - `src/utils/htmlSanitize.ts` 抽取并导出 O(N) `transformMarkdownOutsideCode` 供 `markdownRendererPlugins.ts` 复用，消除二次扫描与嵌套 HTML 卡顿。
+
+### 2026-12-28 审计第四批（`LM-147`–`LM-151`）加固
+
+- **元数据标签去重顺序（`LM-147`）**：`electron/shared/notesFsCore.ts` 的 `mergeNotesMeta` 改用 `dedupeNormalizedTags`，避免重复标签提前挤占 20 个名额。
+- **路径越界段边界匹配（`LM-148`）**：导出 `isRelativePathOutside` 并在 `electron/notes.ts` 全部 5 处 `startsWith('..')` 校验统一复用。
+- **HTML 净化分层与编辑态闭包（`LM-149`）**：`'noembed'`, `'noframes'`, `'xmp'`, `'plaintext'` 移入/加入 `DANGEROUS_DROP_ELEMENT_TAGS`；`'svg'`, `'math'` 仅放入 `MARKDOWN_DROP_ELEMENT_TAGS` 供 `sanitizeNonCodeMarkdownSegment` 使用，不破坏 Mermaid/KaTeX/工具栏图标；`Notes/index.tsx` 的 `onChange` 改读 `activeFileRef.current`。
+- **日记过滤、导出与清理一致性（`LM-150`）**：`JournalLibraryWorkspace.tsx` 的 `filterTreeByPaths` 统一走 `normalizePathKey`；笔记顶部 `export-md` 复用 `handleExportMarkdownNode`；`deleteFolderKeepNotes` 无条件调用 `clearSelectionForPrefix(folderPath)`。
+- **锚点解码保护（`LM-151`）**：`BlockItem.tsx` 的 `decodeURIComponent` 包裹 `try/catch` 回退原始锚点文本。

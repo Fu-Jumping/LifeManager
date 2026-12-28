@@ -4269,6 +4269,7 @@ if (acquiredSingleInstanceLock) {
           data,
           fileName,
           defaultPath: explicitDefaultPath,
+          userDataDir: app.getPath('userData'),
         });
       }
 
@@ -4314,11 +4315,13 @@ if (acquiredSingleInstanceLock) {
     }
   });
 
-  ipcMain.handle('app:get-version', () => {
+  ipcMain.handle('app:get-version', (event) => {
+    assertMainWindowSender(event, 'app:get-version');
     return app.getVersion();
   });
 
-  ipcMain.handle('app:get-zoom-factor', () => {
+  ipcMain.handle('app:get-zoom-factor', (event) => {
+    assertMainWindowSender(event, 'app:get-zoom-factor');
     return getPersistedUiZoomFactor();
   });
 

@@ -45,6 +45,20 @@ export const DANGEROUS_DROP_ELEMENT_TAGS = new Set<string>([
   'animatetransform',
   'animatemotion',
   'handler',
+  'noembed',
+  'noframes',
+  'xmp',
+  'plaintext',
+]);
+
+/**
+ * 仅用于 Markdown 文本层净化的额外整块丢弃标签（含 svg/math），
+ * 避免直接加入 DANGEROUS_DROP_ELEMENT_TAGS 而误删 Mermaid、KaTeX 公式及编辑器工具栏图标。
+ */
+const MARKDOWN_DROP_ELEMENT_TAGS = new Set<string>([
+  ...DANGEROUS_DROP_ELEMENT_TAGS,
+  'svg',
+  'math',
 ]);
 
 /**
@@ -68,8 +82,6 @@ export const DANGEROUS_STRIP_TAG_ONLY = new Set<string>([
   'isindex',
   'keygen',
   'menuitem',
-  'plaintext',
-  'xmp',
 ]);
 
 const DANGEROUS_ATTR_NAMES = new Set<string>([
@@ -860,7 +872,7 @@ const sanitizeNonCodeMarkdownOnce = (
       const unclosedMatch = /^<\/?([a-zA-Z][a-zA-Z0-9:-]*)(?=[\s/>]|$)/.exec(withSafeLinks.slice(i, i + 128));
       if (unclosedMatch) {
         const tagLower = unclosedMatch[1]!.toLowerCase();
-        if (DANGEROUS_DROP_ELEMENT_TAGS.has(tagLower) || DANGEROUS_STRIP_TAG_ONLY.has(tagLower)) {
+        if (MARKDOWN_DROP_ELEMENT_TAGS.has(tagLower) || DANGEROUS_STRIP_TAG_ONLY.has(tagLower)) {
           // 仅转义未闭合起始尖括号，保留同一行与后续正文，避免 `<title` / `<select` 等普通文本截断文档
           out += '&lt;';
           i += 1;
@@ -874,7 +886,7 @@ const sanitizeNonCodeMarkdownOnce = (
 
     const tagLower = parsed.tagName.toLowerCase();
 
-    if (DANGEROUS_DROP_ELEMENT_TAGS.has(tagLower)) {
+    if (MARKDOWN_DROP_ELEMENT_TAGS.has(tagLower)) {
       if (parsed.isClosing || parsed.selfClosing) {
         i = parsed.endIndex;
         continue;

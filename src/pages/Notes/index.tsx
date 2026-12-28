@@ -1745,6 +1745,10 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
 
     if (key === 'export-md') {
       if (!activeFile) return;
+      if (typeof notesAPI.exportMarkdown === 'function') {
+        await handleExportMarkdownNode(activeFile);
+        return;
+      }
       const blob = new Blob([fileContent], { type: 'text/markdown;charset=utf-8' });
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement('a');
@@ -2916,7 +2920,10 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
                   rootDir={rootPath || null}
                   relativePath={activeRelativePath}
                   onChange={(markdown) => {
-                    updateDraft(activeFile, markdown);
+                    const currentFile = activeFileRef.current;
+                    if (currentFile) {
+                      updateDraft(currentFile, markdown);
+                    }
                   }}
                   onRename={async (newName) => {
                     const sourceFile = activeFileRef.current;

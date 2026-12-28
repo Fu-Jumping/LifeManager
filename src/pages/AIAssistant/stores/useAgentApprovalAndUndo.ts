@@ -871,7 +871,8 @@ export function useAgentApprovalAndUndo(options: UseAgentApprovalAndUndoOptions)
     const turnKey = resolveExecutionTurnKey(execution);
     if (!opts.withinBatch) {
       if (
-        locksRef.current.batchUndoing
+        Boolean(cur.state.pendingUndoConflict)
+        || locksRef.current.batchUndoing
         || locksRef.current.inFlightBatchExecutionIds.has(executionId)
         || (turnKey && locksRef.current.inFlightTurnKeys.has(turnKey))
       ) {

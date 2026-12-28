@@ -224,7 +224,11 @@ const FocusTimer: React.FC<FocusTimerProps> = ({
       try {
         const db = await getDB();
         if (!cancelled && seq === settingsSeq) {
-          const nextSettings = db.settings || null;
+          const rawSettings = db.settings;
+          const nextSettings =
+            rawSettings && typeof rawSettings === 'object' && !Array.isArray(rawSettings)
+              ? rawSettings
+              : null;
           setAppSettings(nextSettings);
           const defaultLockMode = nextSettings?.focus?.lock?.defaultMode;
           if (!userPickedLockModeRef.current && defaultLockMode) {
@@ -247,6 +251,9 @@ const FocusTimer: React.FC<FocusTimerProps> = ({
     const handler = (event: Event) => {
       const detail = (event as CustomEvent).detail as { key?: string; value?: unknown } | undefined;
       if (detail?.key === 'settings') {
+        if (!detail.value || typeof detail.value !== 'object' || Array.isArray(detail.value)) {
+          return;
+        }
         settingsSeq += 1;
         const nextSettings = detail.value as AppSettings;
         setAppSettings(nextSettings);

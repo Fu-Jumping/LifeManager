@@ -353,6 +353,8 @@ export const ComposerBar = memo(function ComposerBar({
       pendingCaretRestoreRef.current = null;
       setDraft(value);
       setActiveMenu(null);
+      setModelOpen(false);
+      setLocalModelCloseSignal((current) => current + 1);
       setSlashOpenedByTyping(false);
       setSlashDismissed(false);
       setAtOpenedByTyping(false);
@@ -805,10 +807,18 @@ export const ComposerBar = memo(function ComposerBar({
       return;
     }
     if (activeMenu === 'slash') {
-      event.preventDefault();
       if (slashItemCount > 0) {
+        event.preventDefault();
         confirmActiveSlashItem();
+        return;
       }
+      if (!slashOpenedByTyping) {
+        setActiveMenu(null);
+        event.preventDefault();
+        submitDraft();
+        return;
+      }
+      event.preventDefault();
       return;
     }
     event.preventDefault();

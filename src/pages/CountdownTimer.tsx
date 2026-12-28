@@ -100,11 +100,16 @@ const CountdownTimer: React.FC<CountdownTimerProps> = ({
     const handler = (event: Event) => {
       const detail = (event as CustomEvent).detail as { key?: keyof DBData; value?: unknown } | undefined;
       if (!detail?.key) return;
-      if (detail.key === 'settings' && detail.value) {
+      if (detail.key === 'settings' && detail.value && typeof detail.value === 'object' && !Array.isArray(detail.value)) {
         settingsSeqRef.current += 1;
         const nextSettings = detail.value as AppSettings;
-        dayStartHourRef.current = nextSettings.schedule?.dayStartHour;
+        const prevDayStartHour = dayStartHourRef.current;
+        const nextDayStartHour = nextSettings.schedule?.dayStartHour;
+        dayStartHourRef.current = nextDayStartHour;
         setSettings(nextSettings);
+        if (prevDayStartHour !== nextDayStartHour) {
+          setCountdowns((prev) => sortCountdowns(prev, nextDayStartHour));
+        }
       }
       if (detail.key === 'countdowns' && Array.isArray(detail.value)) {
         countdownsSeqRef.current += 1;

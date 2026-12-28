@@ -503,7 +503,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
   const fetchAIWebSearchConfig = useCallback(async () => {
     const seq = ++webSearchLoadSeqRef.current;
     const electronAPI = getElectronAPIWithAIStream();
-    if (!electronAPI?.aiWebSearchReadConfig || !electronAPI?.aiSearchSecretRead) {
+    if (!electronAPI?.aiWebSearchReadConfig || !electronAPI?.aiSearchSecretReadStatus) {
       if (!visibleRef.current || seq !== webSearchLoadSeqRef.current) return;
       hydrateWebSearchConfig({ enabled: false, provider: 'tavily', endpoint: '' });
       setAiWebSearchKeyStatus(null);
@@ -514,9 +514,9 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
       const config = await electronAPI.aiWebSearchReadConfig();
       if (!visibleRef.current || seq !== webSearchLoadSeqRef.current) return;
       hydrateWebSearchConfig(config);
-      const keySnapshot = await electronAPI.aiSearchSecretRead();
+      const keyStatus = await electronAPI.aiSearchSecretReadStatus();
       if (!visibleRef.current || seq !== webSearchLoadSeqRef.current) return;
-      setAiWebSearchKeyStatus(Boolean(keySnapshot?.apiKey));
+      setAiWebSearchKeyStatus(Boolean(keyStatus?.hasKey));
       setAiWebSearchKeyDraft('');
     } catch (error) {
       if (!visibleRef.current || seq !== webSearchLoadSeqRef.current) return;

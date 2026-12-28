@@ -237,3 +237,11 @@ Tooltip 使用单一连续表面：主体取消独立阴影与描边，隐藏 An
 - **缩放持久化排队（`LM-121`）**：`getPersistedUiZoomFactor` 优先读取未落盘/落盘中的缩放比例（`pendingUiZoomFactor` / `activeZoomFlushFactor` / `pendingZoomFallbackOverride`）；`persistUiZoomFactor` 在外部写锁生效、备份进行中或写库返回空时不再静默丢弃，而是在 `onLeaseChanged` 释放及 `runExclusiveBackupOp` 结束后自动补刷写库。
 - **多屏窗口边界（`LM-122`）**：非最大化窗口顶部判定容许 `8px` 粗边框误差（`y = -30` 仍判不可见）；`computeConstrainedMainWindowMinSize` 防御非正数最小宽高；`reconcileMainWindowDisplayBounds` 优先按窗口所在屏幕计算最小尺寸。
 - **恢复默认设置明确告知（`LM-124` / Q4）**：`settings-reset-defaults-modal` 确认弹窗明确逐项列出会被还原的全部设置（头像、昵称、签名、自定义问候语、开机启动与关闭行为、伴侣设定、日程规则、饮食与饮水目标、番茄钟与专注应用锁定黑白名单/解锁规则、提醒、外观与 110% 缩放、每日总结栏目开关及 AI 偏好）及保留项（任务/习惯/日记/笔记、总结模板、默认导出目录、已保存 API 密钥）。
+
+### 3.10 2026-12-28 审计第四批（`LM-140`, `LM-160`, `LM-167`–`LM-171`）加固
+
+- **遮罩窗单向主题同步（`LM-140`）**：新增最小权限只读广播通道 `focus-lock-overlay:theme-changed` 及 `subscribeStartupThemeSnapshot`，运行期切换主题或深浅色时同步更新遮罩窗背景色与主题属性。
+- **下线联网搜索密钥明文 IPC（`LM-160`）**：保留主进程 `AISecretStore` 读取方法，移除 IPC `ai-search-secret:read` 与渲染端桥接，设置页改用 `aiSearchSecretReadStatus` 判断是否存在密钥。
+- **提醒空闲态清洗与 IPC 发件人校验（`LM-167`, `LM-168`）**：`syncFocusReminderState` 改用清洗后的 `safeElapsed === 0 && safeStartedAt === null` 判断空闲态；`app:get-version` 与 `app:get-zoom-factor` 补齐 `assertMainWindowSender`。
+- **导出图片路径保护（`LM-169`）**：`normalizeImageExportDir` 拦截 `\0` 与 UNC 网络路径（保留 `'D:' -> 'D:\\'` 契约），`saveImageToDefaultPath` 同时对逻辑路径和 `realpath` 校验 `isSensitiveMediaPath`。
+- **设置变更联动与结构校验（`LM-170`, `LM-171`）**：`CountdownTimer.tsx` 在 `dayStartHour` 变更后立即重排倒数日；`FocusTimer.tsx` 与 `CountdownTimer.tsx` 均对 `settings` 对象做非空普通对象校验。

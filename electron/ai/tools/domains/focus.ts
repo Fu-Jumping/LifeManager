@@ -67,8 +67,13 @@ export const createFocusWriteTools = (
       }
       const computedDuration = computeClockDurationMinutes(startTime, endTime);
       const duration = args.duration !== undefined ? args.duration : computedDuration;
-      if (typeof duration !== 'number' || !Number.isFinite(duration) || duration <= 0 || duration >= 1440) {
-        return { ok: false, error: 'focusLog.create 时长须在 1 到 1439 分钟之间' };
+      if (
+        typeof duration !== 'number'
+        || !Number.isInteger(duration)
+        || duration < 1
+        || duration > 1439
+      ) {
+        return { ok: false, error: 'focusLog.create 时长须为 1 到 1439 之间的整数分钟' };
       }
       if (duration > computedDuration) {
         return { ok: false, error: 'focusLog.create 时长不能超过起止时间跨度' };
@@ -281,8 +286,16 @@ export const createFocusWriteTools = (
         return { ok: false, error: '结束时间早于开始时间，疑似起止倒挂；如确系跨午夜请显式传入 allowCrossMidnight: true' };
       }
       const spanMinutes = computeClockDurationMinutes(startTime, endTime);
-      if (args.duration !== undefined && (!isFiniteNumber(args.duration) || args.duration <= 0 || args.duration >= 1440)) {
-        return { ok: false, error: 'duration 须在 1 到 1439 分钟之间' };
+      if (
+        args.duration !== undefined
+        && (
+          typeof args.duration !== 'number'
+          || !Number.isInteger(args.duration)
+          || args.duration < 1
+          || args.duration > 1439
+        )
+      ) {
+        return { ok: false, error: 'duration 须为 1 到 1439 之间的整数分钟' };
       }
       if (typeof args.duration === 'number' && args.duration > spanMinutes) {
         return { ok: false, error: 'duration 不能超过起止时间跨度' };

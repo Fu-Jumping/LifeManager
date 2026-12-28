@@ -147,7 +147,8 @@ export const buildTaskRangeSummary = (
         }
 
         if (
-          !matchesRecurringTaskOnDate(baseTask, occurrence.occurrenceDate, { startOfWeek: resolvedStartOfWeek })
+          !occurrence.effectiveDate
+          && !matchesRecurringTaskOnDate(baseTask, occurrence.occurrenceDate, { startOfWeek: resolvedStartOfWeek })
         ) {
           return count;
         }
